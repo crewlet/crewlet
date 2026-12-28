@@ -45,6 +45,7 @@ type works struct {
 	t          *testing.T
 	definition string
 	program    asktest.Program
+	runner     ask.Runner // what runs it, where a test has another than the program itself
 	sealed     store
 	ledger     *seataccesstest.Ledger
 	addresses  func(agent string) ask.Addresses // none, where a test has no trips
@@ -55,6 +56,7 @@ type works struct {
 	changes []string // each step the program was asked for
 	deleted []string // each token that was, and the one it was asked with
 	cut     bool     // the line breaks once a request is on it
+	busy    bool     // no token can be ended now
 
 	hooks  map[string]hook // each robot's own webhook, by the agent it is for
 	seenTo []string        // whose webhook the program was asked about, and where it is to lead
@@ -199,8 +201,16 @@ func (w *works) change(ctx context.Context, q asktest.Question) (any, error) {
 func (w *works) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if r.URL.Path == "/v1/robots/me/hook" {
+	switch r.URL.Path {
+	case "/v1/robots/me/hook":
 		w.serveHook(rw, r)
+		return
+	case "/v1/tokens/end":
+		if w.busy {
+			http.Error(rw, "later", http.StatusServiceUnavailable)
+			return
+		}
+		w.changes = append(w.changes, "end of "+strings.TrimPrefix(r.FormValue("token"), "secret-of-"))
 		return
 	}
 	if r.Method == http.MethodDelete {
@@ -268,8 +278,12 @@ func (w *works) input(c *config.Company) seataccess.SyncInput {
 	if err != nil {
 		w.t.Fatal(err)
 	}
+	runner := w.runner
+	if runner == nil {
+		runner = w.program
+	}
 	asker, err := ask.New(ask.Options{Definition: of.Module, Connection: of.Name, Program: host.Program{Module: "robots"},
-		Runner: w.program, Sender: sender, Stored: stored, Addresses: w.addresses,
+		Runner: runner, Sender: sender, Stored: stored, Addresses: w.addresses,
 		Agents: func() ([]string, bool, error) { return nil, true, nil }})
 	if err != nil {
 		w.t.Fatal(err)
@@ -858,6 +872,19 @@ func TestAProgramSaysWhatCanBeGiven(t *testing.T) {
 	}
 }
 
+// WHAT THE COMPANY'S KEY LACKS FOR A GRANT is added at the vendor, called as its module is
+// and not by the connection's name.
+func TestAGrantThatWaitsNamesTheVendor(t *testing.T) {
+	t.Parallel()
+	w := newWorks(t)
+	w.options.Grants = []ask.GrantOffer{{Value: "billing", Closed: &ask.Closed{Why: "The key lacks it", Fix: "Billing: Edit"}}}
+	const remedy = "Add Billing: Edit to the company's own credential at Acme Robots, or remove the grant"
+	found := w.sync(strings.Replace(robotAda, "dns.write", "billing", 1))
+	if !slices.ContainsFunc(found, func(f integration.Finding) bool { return f.Kind == integration.FindingGrantShort && f.Remedy == remedy }) {
+		t.Errorf("it says %+v", found)
+	}
+}
+
 // THE FIRST AGENT'S PAGE IS OPEN WITH NOBODY ON, at a vendor that only the agents can look
 // at. The program is not asked then, and a person names what the agent reaches.
 func TestTheFirstAgentIsGivenWhatAPersonNames(t *testing.T) {
@@ -962,17 +989,6 @@ func TestAProgramsCredentialIsRenewedInTime(t *testing.T) {
 	}
 }
 
-// pasted is the robots' definition where a person makes each account, and the program
-// only looks at it.
-func pasted() string {
-	head, rest, _ := strings.Cut(moduletest.Robots, "\nagent:\n")
-	_, access, _ := strings.Cut(rest, "    levels:\n")
-	access, _, _ = strings.Cut(access, "    rotates: true\n")
-	_, auth, _ := strings.Cut(rest, "\nauth:\n")
-	return head + "\nagent:\n  settings:\n    token: {kind: secret, label: Token}\n  check: {by: program}\n  access:\n    levels:\n" +
-		access + "\nauth:\n" + auth
-}
-
 // THE TEST ON AN AGENT'S OWN FORM is the program's look at the account that what is typed
 // signs in to, before it is saved.
 func TestAProgramTestsAnAgentsForm(t *testing.T) {
@@ -1021,7 +1037,7 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 						return answer, errors.Join(q.Into(&asked), fails)
 					}}})
 			}
-			of := connected(t, pasted(), "integrations: {desk: {settings: {key: \"${KEY}\"}}}\n"+
+			of := connected(t, moduletest.Pasted(), "integrations: {desk: {settings: {key: \"${KEY}\"}}}\n"+
 				"roles: [{name: Ada, integrations: {desk: {enabled: true, level: build, scope: [p1]}}}]\n")
 			verdict, err := of.Probe("ada", variables{"KEY": "k"}.read, asks)(t.Context(), setup.Check{
 				Field: "token", Value: func(field string) string { return map[string]string{"token": "typed-token"}[field] }})
@@ -1043,7 +1059,7 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 func TestAProgramReadsAnAccountAPersonMade(t *testing.T) {
 	t.Parallel()
 	w := newWorks(t)
-	w.definition = pasted()
+	w.definition = moduletest.Pasted()
 	w.robots = []*robot{{ID: "rob-7", For: "ada", On: true, Tokens: []string{"t"}, Access: ask.Access{Level: "build", Scope: []string{"p2"}}}}
 
 	w.sync("Ada, integrations: {desk: {enabled: true, level: build, scope: [p1]}}")
@@ -1066,18 +1082,10 @@ func TestAProgramReadsAnAccountAPersonMade(t *testing.T) {
 	w.did("ada", "waiting: Acme Robots no longer takes its \"Token\". Paste a new one.")
 }
 
-// pastedWithWebhooks is [pasted] with a webhook of each agent's own, which a person adds with
-// the secret that the engine made for it.
+// pastedWithWebhooks is [moduletest.Hooked] where a person adds each webhook.
 func pastedWithWebhooks() string {
-	const token, auth = "    token: {kind: secret, label: Token}\n", "\nauth:\n"
-	return strings.NewReplacer(token, token+"  keeps:\n    hook: {secret: true, make: token}\n", auth, `
-webhook:
-  address: agent
-  steps: [Add the address with this secret.]
-  proof: {kind: token, header: X-Robots-Token, secret: "{agent.hook}"}
-  id: id
-  events: [{when: {type: run}, did: A run failed, for: {addressee: true}, by: nobody, about: on}]
-`+auth).Replace(pasted())
+	return strings.NewReplacer(register, "  steps: [Add the address with this secret.]\n",
+		"    number: {label: Webhook, by: program}\n", "").Replace(moduletest.Hooked())
 }
 
 // AN ACCOUNT THAT A PERSON MAKES IS NAMED TO THE PROGRAM ONCE IT SAID WHOSE IT IS. What the

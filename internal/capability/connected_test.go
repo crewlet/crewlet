@@ -11,6 +11,7 @@ import (
 	_ "github.com/crewlet/crewlet/internal/module/connection" // answers for a company's connections
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // atDesk is what an agent reaches at a company with two connections to one
@@ -66,6 +67,37 @@ func TestAnAgentReadsWhatItHasAtAModule(t *testing.T) {
 		}
 		if !slices.Equal(lines, []string{tc.told}) {
 			t.Errorf("%s: turning it on is told as %q, want %q", name, lines, tc.told)
+		}
+	}
+}
+
+// AN AGENT READS WHAT IT LACKS AT A MODULE, and how to ask for it: the permissions the
+// module gives one by one that its grant leaves out, by the names a person reads, and
+// the words request_access takes for them.
+//
+// Mutation: read the permissions of this build's own integrations alone, and the agent
+// is told neither.
+func TestAnAgentReadsWhatItLacksAtAModule(t *testing.T) {
+	t.Parallel()
+	c := &config.Company{Name: "Acme",
+		Modules:      map[string]config.Module{"hub": {Source: "ghcr.io/acme/crewlet-hub", Version: "1.0.0", Digest: moduletest.Digest}},
+		Integrations: config.Integrations{Connections: map[string]config.Connection{"hub": {}}},
+		Roles: []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
+			Connections: map[string]config.RoleConnection{"hub": {Enabled: on(), Scope: []string{"acme/web"},
+				Permissions: map[string]config.PermissionLevel{"contents": config.PermissionRead}}}}}}}
+	if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Hub}); err != nil {
+		t.Fatal(err)
+	}
+	text := capability.YourAccess(capability.Take(capability.Input{Company: c, Handle: "sre",
+		Observed: map[seataccess.Lane]seataccess.Observed{"hub": {Exists: true, Enabled: true,
+			Ceiling: seataccess.Permissions{"contents": config.PermissionRead}}}}), []string{toolname.RequestAccess})
+	for _, want := range []string{
+		"- Acme Hub (acme/web): Contents Read-only. Not in your Crewlet grant: Issues, Workflows. ",
+		"Acme Hub, Agents. Ask for one with request_access: `integration` is `hub`, `permission` its name here, " +
+			"and `level` `read` or `write`.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("Your access lacks %q:\n%s", want, text)
 		}
 	}
 }

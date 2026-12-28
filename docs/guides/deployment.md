@@ -373,8 +373,7 @@ about its frame), an MCP server's
 OAuth sign-in (its state and its record), a seat's
 [Slack install link](../integrations/slack.md#per-agent-access-from-the-agents-tab) (its state and the claims on
 its nonce), a model's [device sign-in](../concepts/llm-backends.md#codex-signs-in-by-device-code) and
-[check](../reference/api-endpoints.md#post-llmproviderskeycheck) (each record's deadline and how long it answers), a GitHub App
-creation's link, and a sign-in through an OpenID Connect issuer while the browser is away at it (its ten
+[check](../reference/api-endpoints.md#post-llmproviderskeycheck) (each record's deadline and how long it answers), and a sign-in through an OpenID Connect issuer while the browser is away at it (its ten
 minutes, and its start, refused only when it stands more than 60 seconds past the fleet's time), a scheduled
 turn's [wall-clock cap](../concepts/scheduling.md#hard-wall-clock-timeout) (wherever a segment, the poll or a
 collection judges it), and how long a seat's
@@ -495,7 +494,7 @@ logs' 7.88 GiB alone needs 10.50 GiB free. These are the least that **boots**:
 the mailboxes, the other coordination buckets and a joining node's snapshot
 reserve nothing and grow into whatever is left, so give a production host far more.
 The webhook delivery memory, `crewlet_deliveries`, is bounded by age alone:
-about 200 bytes for each delivery the fleet took of GitHub or a module
+about 200 bytes for each delivery the fleet took of a module
 whose app can send one again, kept eight days, so ten thousand such deliveries
 a day hold about 16 MB a replica
 ([Webhook catch-up](../concepts/webhook-catch-up.md)).
@@ -810,7 +809,7 @@ If the restarted node still raises the alarm with `not refilled at this node's s
 
 They stay in `<store_dir>/set-aside/<stream>/<time>/msgs`, those of a copy emptied at a start with their raft log in `log` beside them, until every copy of the stream has been whole for three days in a row, then the node removes them and logs `stream_blocks_removed`. What turns out to be missing on a Friday evening is still there on Monday. A member that restarts doesn't start the three days again unless it is away for more than an hour; a copy found short does. Until then the disk holds up to a second copy of the stream. With less than 1 GiB free the node logs `stream_blocks_hold_space` once an hour, and whether to delete them sooner is up to you. If all copies lack the same messages and nobody notices for three days, the old blocks are gone too.
 
-You need them only if the old copy held something that the others don't. The same goes for a `store_dir` that you copied after a clean stop of its node. Don't put either back into place:
+You need them only if the old copy held something that the others don't. The same goes for a `store_dir` that you copied after a clean stop of its node, or [once its broker no longer wrote the stream](#where-the-stopped-copies-may-be-the-last-whole-ones). Don't put either back into place:
 
 - **The old blocks** lack what the copy was refilled for. The member would either drop what only they hold, or take the lead, and what they lack then reads as missing.
 - **A copied `store_dir`** is behind the others by now, and the member drops what only it holds as it catches up.
@@ -852,16 +851,38 @@ While other members still write the stream, the node with the failed copy does t
 What to do: look at the volume under `stream.store_dir`, and once it is well, restart that node. With several members, restart one at a time, each once the one before it raises no [`stream_copy_short`](#a-member-whose-copy-is-short). [`crewlet fleet restart`](fleet.md#restarting-or-draining-a-node) refuses the other members where this one has to go first, and names it, and says so where its `store_dir` has to be copied before.
 
 - **Another node raises `stream_copy_short`**: don't wait for that alarm on a node that you haven't restarted, because its refill can be waiting for this restart, even one that is under way. If that alarm says to restart the node that raises it, do that first: this node may hold the only whole copy. If that order is refused because of this node, [repeat it](fleet.md#restarting-or-draining-a-node). Where two nodes say so, go on to the second as soon as the first one's broker answers again: until then the order is refused, so repeat it. Don't wait for the first one's engine, which gets up only after this node's restart.
-- **That alarm says to copy this node's `store_dir` first**: copy it while the node is stopped. Have its machine stop it then, since `crewlet fleet restart` starts it again at once.
+- **That alarm says to copy this node's `store_dir` first**: [copy it while the node runs](#where-the-stopped-copies-may-be-the-last-whole-ones), then restart it: `crewlet fleet restart` says when to force it.
 - **Only two nodes are left, and both are refused, each because the other's copy lacks messages**: the third was removed from the broker's cluster, and one of the two no longer writes the [list of streams](#when-it-is-the-list-of-streams). No order goes through then without `-force`. Copy the `store_dir` of the node with the stopped list first: copy it while the node is stopped. Have its machine stop it then, since `crewlet fleet restart` starts it again at once. Once it is back, go by the other one's alarm.
 - **Two nodes no longer write something**: neither waits for the other to be well again, and they go one after the other. The first one to restart logs `node_restart_leaves_one_copy` with the streams that the other no longer writes, the list among them: they take no writes until the first is back.
 - **Another node is down or can't get up while a [list of streams](#when-it-is-the-list-of-streams) is stopped**: restart the node with the stopped list all the same. It waits only for what can finish without its restart, so not for the other one, which gets up only after it, nor for one that somebody drained, whose own restart comes after this one. Where that one was restarted just now, the order is refused until its broker answers again, for ten minutes at most: repeat it. The node that goes logs `node_restart_leaves_one_copy` with the streams that take no writes meanwhile.
 
+##### Where the stopped copies may be the last whole ones
+
+A start writes the copies again, and can cut them down to what the others hold. So where another member that is up holds as much, the restart above goes. **A member that was away since counts for that only once its copy shows as many messages as before**, unless every other copy was whole: its start can have cut that one down too, to what a short leader holds. Where no member is known to hold as much, nothing starts the node again by itself:
+
+- **`crewlet fleet restart` and `crewlet fleet set` are refused**, and nothing is changed. The refusal says that these copies are the last whole ones, where every other member's was found to lack messages, or that they may be, where another one couldn't be compared or its node is down. If the start of a node that is down can still tell, it says to start that one first.
+- **A node that was told to restart, and whose copy stops while it finishes its work, stays**, and is listed with the same words as what it waits for.
+- **A node that would [go back to its settings from before](node-settings.md#changing-a-setting) stays on the changed ones**: for good where its copies are known to be the last whole ones, and for ten minutes where that can't be told. `/health` and the `stream_writes_stopped` alarm say so meanwhile, and when it goes.
+
+**Copy first, then force.** The broker writes these copies no more, so their files stand still and can be copied while the node runs:
+
+1. If the refusal says to start another node, start it and ask again once it is up. If it says to ask again in a minute or two, do that. Either may show that nothing would be lost.
+2. Once it says neither, or the other node won't come back, copy the `stream.store_dir` of the node that is refused, with `cp -a`, or with `kubectl cp` where it runs in a pod. The files of its other streams come and go meanwhile, so the tool may name some that are gone by then: those aren't what you need.
+3. `crewlet fleet restart <node> -force`, or the same change with `-force`. What only this node held can be lost by that. [Read it](#the-old-blocks) from the copy, which can't be put back into place.
+
+`-force` is a word on the copies that had stopped when it was given. If another one stops while the node finishes its work, the node stays, and is forced once more. A forced restart says in its answer what it can cost, and logs `node_restart_takes_last_copies`.
+
+**A stop goes**, since nothing starts the copies again after it by itself. Its answer says what the next start can cost, and so does `crewlet fleet start`: copy the `store_dir` before that.
+
+**A restart that nobody ordered asks nobody.** That is one by the machine (`SIGTERM`, a StatefulSet's rolling update, a reboot), and one after the engine ended by itself, because its [broker is lost for good](../concepts/seat-ownership.md#a-broker-that-declares-itself-dead) or the [watchdog](../concepts/seat-ownership.md#the-wedged-node-and-why-it-leaves) ended it: what runs the node starts it again at once. So don't leave a node like this for later.
+
 What this doesn't cover:
 
 - **A loss that only the failed copy could show.** If another member lost messages that this one still holds, that is noticed once this node is back.
+- **A member that was away while every other copy counted as whole.** Its own goes on counting as whole. That rests on the last look at each of the others: if one of them had lost messages since, unseen, the start may have cut this one down as well.
 - **A copy that fails right after another one lost messages.** A loss is told of once it has lasted a minute, or half a minute where the copy that showed it fails then. A shorter one goes unnoticed until this node is back.
-- **A single read that the broker places on the failed copy**, such as a listing of the dead letters. It can miss what is new, or fail. Repeat it.
+- **A copy that stops while its node is already going down.** Nothing holds the node any more once its work is done, or, where it goes [back to its settings from before](node-settings.md#changing-a-setting) by itself, once it begins to. What only that copy held can be lost then. From the order to the end of the broker it takes 11 to 13 s in an idle fleet of three, 48 to 67 s where the broker has no majority, and at most 150 s and up to 20 s of judging.
+- **A single read.** One that any copy may answer can miss what is new, where the broker places it on the failed copy: repeat it. One that only the stream's leader answers, such as that of a dead letter, mostly fails until the node has restarted if that node led the stream when its copy failed: its broker answers first, and says that the stream is unavailable.
 
 ##### When it is the list of streams
 
@@ -877,7 +898,7 @@ From then on the fleet has one copy of each stream fewer, and in a fleet of thre
 
 `crewlet fleet restart` refuses another node meanwhile and names the one that is aside. What rolls the fleet by itself, a StatefulSet for example, doesn't ask: mend and restart the node that is aside first, then roll.
 
-**On a full disk the broker switches all of its streams off by itself**, whether or not the others can spare it, and the alarm says only that they are off. The same three steps hold, and `crewlet fleet restart` takes that node without `-force`. With two such nodes of three nothing is written any more, orders included: give each one its order at the node itself, with `-force`, or restart its process.
+**On a full disk the broker switches all of its streams off by itself**, whether or not the others can spare it, and the alarm says only that they are off. The same three steps hold, and `crewlet fleet restart` takes that node without `-force`. With two such nodes of three nothing is written any more, orders included: [copy the `store_dir`](#where-the-stopped-copies-may-be-the-last-whole-ones) of each, then give it its order at the node itself, with `-force`, or restart its process.
 
 **Where the others can't spare it, the member stays**, logs `broker_member_stays`, and asks again every few seconds. The alarm then says what keeps it: another member is down, is behind, gives no answer, is about to go itself or has stepped aside already, or a stream would have too few whole copies left, or too few that are known to be whole, where a copy couldn't be compared. The node goes on writing its streams, and what is read there goes on. But until it steps aside or restarts:
 
@@ -1159,7 +1180,7 @@ secrets:
 crewlet run -config crewlet.yaml    # engine + embedded API on :80
 ```
 
-(`-api-port 8000` on the command line does the same.) Every single-host walkthrough in these docs uses this shape, and the embedded server **is** the webhook target the integrations register (e.g. `http://host.docker.internal:8000/webhooks/github`). **Port 80 buys exactly one thing**: a webhook URL with no `:port` suffix, which matters when the address is pasted into a vendor's UI by hand or must survive a proxy that rewrites ports. It costs a privileged bind: as a non-root process on Linux that needs `sudo sysctl net.ipv4.ip_unprivileged_port_start=80` (persist in `/etc/sysctl.d/`) or `CAP_NET_BIND_SERVICE`.
+(`-api-port 8000` on the command line does the same.) Every single-host walkthrough in these docs uses this shape, and the embedded server **is** the webhook target the integrations register (e.g. `http://host.docker.internal:8000/webhooks/jira`). **Port 80 buys exactly one thing**: a webhook URL with no `:port` suffix, which matters when the address is pasted into a vendor's UI by hand or must survive a proxy that rewrites ports. It costs a privileged bind: as a non-root process on Linux that needs `sudo sysctl net.ipv4.ip_unprivileged_port_start=80` (persist in `/etc/sysctl.d/`) or `CAP_NET_BIND_SERVICE`.
 
 A company with no inbound webhook at all (chat on the engine's own, no vendor code host or tracker) gets nothing for the privileged bind: the bundled example, `examples/nimbus.config.yaml`, runs every surface on the engine itself and takes `api.port: 8000`. A company that registers a vendor's webhooks is the one port 80 pays for. Either way the seats' `direct` boxes dial that port on loopback for their tools, at the address the node derives from the socket it binds, so nothing has to match it; `CREWLET_MCP_BRIDGE_URL` comes in only once an entry places its runs in `container`, or on a node without `ingress`. Make sure nothing else already owns the port you pick.
 
@@ -1171,7 +1192,7 @@ While seats are being claimed, `/health` lists the seats held so far, and nothin
 
 ### Exposing webhooks without the admin API
 
-By default every route an outside party calls shares `api.port` with everything else: the vendor webhooks, the admin API (`/config`, `/secrets`, `/setup`, `/operator`, the fleet and retention gestures), the read surface, the dashboard, and the sign-in routes under `/auth`. A deployment that must accept GitHub or Slack deliveries from the internet but keep the rest private would have to publish that one port and filter it **by path** in a proxy, an allow-list kept outside the engine, where one forgotten route or too-wide prefix puts `/config` on the internet unseen.
+By default every route an outside party calls shares `api.port` with everything else: the vendor webhooks, the admin API (`/config`, `/secrets`, `/setup`, `/operator`, the fleet and retention gestures), the read surface, the dashboard, and the sign-in routes under `/auth`. A deployment that must accept Jira or Slack deliveries from the internet but keep the rest private would have to publish that one port and filter it **by path** in a proxy, an allow-list kept outside the engine, where one forgotten route or too-wide prefix puts `/config` on the internet unseen.
 
 `api.public` splits the two onto separate sockets instead:
 
@@ -1189,7 +1210,7 @@ api:
 
 | Route | Served on |
 |---|---|
-| `/webhooks/*` — every vendor delivery, the Slack OAuth landing, the GitHub App return | `api.public` only |
+| `/webhooks/*` — every vendor delivery, the Slack OAuth landing | `api.public` only |
 | `/otlp/{token}/v1/{signal}` — sandbox telemetry | `api.public` only |
 | `/mcp/{token}` — the executors' tool bridge | `api.public` only |
 | `/box/git/*` — a box's git, a coding box's or a check's, on a node whose roles name `gitlet` | `api.public` only |
@@ -1264,7 +1285,7 @@ Both take the **Tier A** bootstrap file (`crewlet.yaml`); the founder-owned comp
 A solo node's fleet cannot move while it is stopped, so there the two differ only in timing. The one exception is a node stopped between an API write landing and its own reconciler recording it: its offline change is built on the revision before that write and withheld, with the warning naming both.
 - **`data`** holds the company's durable state — a copy of the replicated estate, the identity directory's included, and the node's own event log; `ingress` and `workers` need it, and a node without it is [stateless](fleet.md#nodes-that-hold-no-data)
 - **`seats`** runs the agents — claims seat leases, boots the instances, processes their turns
-- **`ingress`** serves the REST API — receives webhooks (Slack, Jira, GitHub, Confluence) and publishes them to the event queue
+- **`ingress`** serves the REST API — receives webhooks (Slack, Jira, Confluence, installed modules) and publishes them to the event queue
 - **`workers`** runs the company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the state logs' trim, the object store's collector, the storage count, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep
 
 They are one command and build the **same** application: every node learns the company from the active config revision and the live picture from the broadcast event stream. Point `CREWLET_SANDBOX_OTEL_RECEIVER_URL` at an externally reachable `ingress` node, which serves the `/otlp/{token}/v1/{signal}` receiver. A `direct` box needs neither: a node that runs seats, binds `api.port` and forwards to `OTEL_EXPORTER_OTLP_ENDPOINT` gives its own boxes its loopback listener for both. Tokens are per-run and signed with the Tier A keyring, so every node must hold the SAME keyring, or one node's tokens are forged to the other. Rotating it costs nothing in flight: a token names its signing key, so a run keeps working until the key is dropped (runbook: [Secret store](../concepts/secret-store.md)). `CREWLET_MCP_BRIDGE_URL`, which every seat's [executor box](../concepts/llm-backends.md#the-tool-bridge) dials, is likewise the fleet's address, the same on every node: an `ingress` node or a load balancer over several. A bridge session lives in the process holding the run's seat, and the node a call lands on relays it there over the broker, so a `seats` node without `ingress` serves the network no bridge. A `direct` box dials its own node's listener on loopback instead (on a node without `ingress`, `api.port`, served to that host alone). `CREWLET_BOX_GIT_URL`, if the company hosts code, is set on each `seats` node to the Gitlet nodes' public `/box/git` (any of them, or the balancer over them): a run's git token is signed with the same keyring and admitted by the run's row, which every Gitlet node reads.
@@ -2233,7 +2254,7 @@ Everything else is either:
 
 - **YAML config**: the org structure and every seat's definition
 - **In-memory**: agent runtime state, the execution tracker
-- **An external tool**: task state (Jira, GitHub issues)
+- **An external tool**: task state (Jira, a code host's issues)
 - **The event stream**: routing, with a durable per-subscription backlog
 
 ## Gitlet

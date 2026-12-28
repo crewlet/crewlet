@@ -49,9 +49,6 @@ type SeatAccessAPI struct {
 	// fleet is the fleet's company and revision, which a save's sync waits
 	// for this node to run.
 	fleet func(ctx context.Context) (*config.Company, string, error)
-	// managed reports a company document only named systems write
-	// ([config.Company.SeatCredentialMode]).
-	managed func() bool
 	// installLink mints one seat's Slack install link for its app
 	// ([SeatAccessAPI.UseSlackInstalls]); nil where this node mints none.
 	installLink func(ctx context.Context, handle, appID string) (string, error)
@@ -85,11 +82,9 @@ type cachedOffer struct {
 var _ setupapi.Access = (*SeatAccessAPI)(nil)
 
 // SeatAccessAPI builds the access routes' engine half. fleet reads the fleet's
-// company (configapi's FleetCompany), and managed whether only named systems
-// write the company document (configapi's Managed).
-func (e *Engine) SeatAccessAPI(fleet func(ctx context.Context) (*config.Company, string, error),
-	managed func() bool) *SeatAccessAPI {
-	return &SeatAccessAPI{engine: e, fleet: fleet, managed: managed,
+// company (configapi's FleetCompany).
+func (e *Engine) SeatAccessAPI(fleet func(ctx context.Context) (*config.Company, string, error)) *SeatAccessAPI {
+	return &SeatAccessAPI{engine: e, fleet: fleet,
 		running: map[integration.Kind]syncMark{}}
 }
 
@@ -166,10 +161,8 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		return answer, plan, err
 	}
 	vendor, registered := seataccess.VendorOf(q.Company, q.Kind)
-	provisioned := q.Company.SeatCredentialMode(string(q.Kind), a.managed()) ==
-		config.SeatCredentialEngine
-	answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision,
-		a.managed())
+	provisioned := q.Company.SeatCredentialMode(string(q.Kind)) == config.SeatCredentialEngine
+	answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision)
 	// A PLAN IS DRAWN ONLY WHERE THE SYNC TAKES STEPS (engine-provisioned,
 	// registered vendor); elsewhere it would promise steps that
 	// never run and hold the tab at "Next sync" for ever.
@@ -391,8 +384,7 @@ func (e *Engine) offerInput(company *config.Company, roster *org.Organization) s
 // ([seataccess.NeedsStepUp]), and an offer not read whole is not kept. An
 // empty revision (a document not yet stored) is never cached.
 func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
-	company *config.Company, roster *org.Organization, revision string,
-	managed bool) []seataccess.Options {
+	company *config.Company, roster *org.Organization, revision string) []seataccess.Options {
 
 	key := string(kind) + "\x00" + revision
 	if revision != "" {
@@ -404,8 +396,7 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 		}
 	}
 	vendor, registered := seataccess.VendorOf(company, kind)
-	provisioned := company.SeatCredentialMode(string(kind), managed) ==
-		config.SeatCredentialEngine
+	provisioned := company.SeatCredentialMode(string(kind)) == config.SeatCredentialEngine
 	base := seataccess.UnreadOffers(company, kind, !provisioned)
 	whole := !provisioned
 	var session seataccess.Session
@@ -497,15 +488,14 @@ func (e *Engine) SeatAccessRaises(ctx context.Context, prior *config.Company,
 	if prior != nil && reflect.DeepEqual(prior.Integrations, next.Integrations) {
 		company, revision = prior, priorRevision
 	}
-	return seataccess.RaisesBetween(prior, next, e.companyManaged, func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
+	return seataccess.RaisesBetween(prior, next, func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
 		roster, err := company.Organization()
 		if err != nil {
 			return seataccess.UnreadOffers(company, kind,
-				company.SeatCredentialMode(string(kind), e.companyManaged) !=
-					config.SeatCredentialEngine)
+				company.SeatCredentialMode(string(kind)) != config.SeatCredentialEngine)
 		}
 		out := map[seataccess.Lane]seataccess.Options{}
-		for _, o := range e.seatOffers(ctx, kind, company, roster, revision, e.companyManaged) {
+		for _, o := range e.seatOffers(ctx, kind, company, roster, revision) {
 			out[o.Lane] = o
 		}
 		return out

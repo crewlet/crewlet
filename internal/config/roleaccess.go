@@ -31,7 +31,7 @@ func SeatAccessOn(enabled *bool) bool { return enabled != nil && *enabled }
 // SeatAccessLanes is every per-seat block, by its key under
 // `roles[].integrations`.
 func SeatAccessLanes() []string {
-	return append([]string{"slack", "jira", "confluence", "github", "aws", "google_cloud", "ssh"}, growthSeatKeys()...)
+	return append([]string{"slack", "jira", "confluence", "google_cloud", "ssh"}, growthSeatKeys()...)
 }
 
 // SeatScope is the key and the entries of r's scope at lane: the containers
@@ -47,10 +47,6 @@ func (r *Role) SeatScope(lane string) (string, []string) {
 	case "confluence":
 		if in.Confluence != nil {
 			return "spaces", in.Confluence.Spaces
-		}
-	case "github":
-		if in.GitHub != nil {
-			return "repos", in.GitHub.Repos
 		}
 	case "google_cloud":
 		if in.GoogleCloud != nil {
@@ -145,17 +141,9 @@ func (r *Role) seatEnabledField(lane string) **bool {
 		if in.Confluence != nil {
 			return &in.Confluence.Enabled
 		}
-	case "github":
-		if in.GitHub != nil {
-			return &in.GitHub.Enabled
-		}
 	case "slack":
 		if in.Slack != nil {
 			return &in.Slack.Enabled
-		}
-	case "aws":
-		if in.AWS != nil {
-			return &in.AWS.Enabled
 		}
 	case "google_cloud":
 		if in.GoogleCloud != nil {
@@ -206,26 +194,6 @@ const (
 	PermissionRead  = module.PermissionRead
 	PermissionWrite = module.PermissionWrite
 )
-
-// The repository permissions a seat's GitHub App can hold, by GitHub's own
-// keys. Metadata is not here: GitHub grants every App read on it.
-const (
-	GitHubPermContents     = "contents"
-	GitHubPermIssues       = "issues"
-	GitHubPermPullRequests = "pull_requests"
-	GitHubPermChecks       = "checks"
-	GitHubPermActions      = "actions"
-	GitHubPermDeployments  = "deployments"
-	GitHubPermWorkflows    = "workflows"
-)
-
-// GitHubPermissionKeys is the closed set, in GitHub's settings-page order.
-func GitHubPermissionKeys() []string {
-	return []string{
-		GitHubPermContents, GitHubPermIssues, GitHubPermPullRequests,
-		GitHubPermChecks, GitHubPermActions, GitHubPermDeployments, GitHubPermWorkflows,
-	}
-}
 
 // RoleJira is a seat's access to Jira, through its Atlassian account.
 type RoleJira struct {

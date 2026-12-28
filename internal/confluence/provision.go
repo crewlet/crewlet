@@ -237,8 +237,7 @@ func reconcileCloud(ctx context.Context, opts Options, base string, res *Result)
 	// [HookState.Detail] unset. The loop reads the two answers oppositely:
 	// an error is a FAULT, retried on the waiting backoff for ever, while an
 	// ingress block is degraded and owed by the admin who can grant the
-	// permission. So a refusal is recorded per event and the walk continues,
-	// as github.ensureRepoWebhook does.
+	// permission. So a refusal is recorded per event and the walk continues.
 	for _, event := range WebhookEvents {
 		// STOP WORKING ON A DEAD CONTEXT rather than firing seven more
 		// doomed registrations at the instance and recording each refusal
@@ -576,8 +575,7 @@ func unhooked(hook HookState) string {
 
 // detailOr keeps a finding from ending in a dangling colon.
 //
-// The fallback the sibling github.detailOr has and this one did not: every
-// path that leaves a hook unregistered now records a reason, but a state
+// Every path that leaves a hook unregistered now records a reason, but a state
 // arriving from anywhere else would have rendered "…reach nobody: ".
 func detailOr(detail string) string {
 	if trimmed := strings.TrimSpace(detail); trimmed != "" {
@@ -615,7 +613,7 @@ func (r *Result) Findings() []integration.Finding {
 // Status reports the HTTP status a call was refused with, or 0 when the
 // failure was not an API error.
 //
-// The same accessor GitHub and Jira export, for the same reason: a
+// The same accessor Jira exports, for the same reason: a
 // caller deciding what a refusal MEANS needs the number, and the meaning is
 // decided once, in [integration.Reject], rather than per integration.
 func Status(err error) int {

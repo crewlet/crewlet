@@ -26,6 +26,7 @@ var wayCases = []suiteCase{
 	{"EveryRowNotAtRestIsDue", everyRowNotAtRestIsDue},
 	{"TheSameWakeIsSentAgainUntilTheSentence", theSameWakeIsSentAgain},
 	{"WhatMustWaitHidesNothingBehindIt", whatMustWaitHidesNothing},
+	{"WhatIsBegunHidesNothingBehindIt", whatIsBegunHidesNothing},
 	{"AClockThatRanAheadStrandsNoEmail", aClockThatRanAhead},
 	{"AClockThatRanAheadClosesNothing", aClockThatRanAheadClosesNothing},
 	{"ADayIsUsedUpOnce", aDayIsUsedUpOnce},
@@ -335,6 +336,64 @@ func whatMustWaitHidesNothing(w *world) {
 	}
 	if to := out(email.Ripe{Known: true}); !slices.Equal(to, []string{"tom@customer.example"}) {
 		w.Errorf("to domains that took an email of ours before, what can go goes to %q", to)
+	}
+}
+
+// WHAT IS BEGUN HIDES NOTHING BEHIND IT. Whoever asks names the emails that it took a step on,
+// and each is left out as long as it stands as it did, also one that has waited a day. Three
+// new writers' emails that nobody can read then keep no other new writer from an agent, though
+// it is handed three of them at a time. One whose step went well is on its way to its agent and
+// takes its place there, since the rows can be a moment behind.
+func whatIsBegunHidesNothing(w *world) {
+	wakes := []email.State{email.StateAccepted, email.StateHanded}
+	due := func(begun ...email.Begun) (ids []uuid.UUID) {
+		for _, m := range w.due(email.Ripe{States: wakes, Begun: begun}) {
+			ids = append(ids, m.ID)
+		}
+		return ids
+	}
+	begun := func(id uuid.UUID) email.Begun {
+		m := w.message(id)
+		return email.Begun{ID: id, State: m.State, Due: m.Due}
+	}
+	failed := func(id uuid.UUID) email.Begun {
+		b := begun(id)
+		b.Failed = true
+		return b
+	}
+	var in []uuid.UUID
+	for i := range 4 {
+		in = append(in, w.taken(outsider(fmt.Sprintf("s%d@domain%d.example", i, i)), "maya").ID)
+		w.pass(time.Second)
+	}
+	if got := due(); !slices.Equal(got, in[:3]) {
+		w.Fatalf("of four new writers' emails %v are due, want the first three", got)
+	}
+	if got := due(failed(in[0]), failed(in[1]), failed(in[2])); !slices.Equal(got, in[3:]) {
+		w.Errorf("behind three that failed %v are due, want the fourth", got)
+	}
+	if got := due(begun(in[0]), begun(in[1]), failed(in[2])); !slices.Equal(got, in[3:]) {
+		w.Errorf("with two on their way and one that failed %v are due, want the fourth in the last place", got)
+	}
+	if got := due(begun(in[0]), begun(in[1]), begun(in[2])); len(got) > 0 {
+		w.Errorf("with three on their way %v are due, want none", got)
+	}
+
+	// Once an email stands elsewhere it is one like any other, except while its step goes on.
+	before := failed(in[0])
+	w.hand(in[0])
+	w.pass(time.Hour)
+	if got := due(before); !slices.Contains(got, in[0]) {
+		w.Errorf("an email that was handed since the step on it is not due an hour later: %v", got)
+	}
+	if got := due(email.Begun{ID: in[0], UnderWay: true}); slices.Contains(got, in[0]) {
+		w.Errorf("an email that a step is under way on is due: %v", got)
+	}
+
+	w.pass(24 * time.Hour)
+	late := failed(in[0])
+	if got := due(late); slices.Contains(got, in[0]) || len(got) != 3 {
+		w.Errorf("a day later, where the step on the first one failed, %v are due, want the other three", got)
 	}
 }
 

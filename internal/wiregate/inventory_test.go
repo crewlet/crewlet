@@ -159,9 +159,6 @@ var omittedInventory = map[string][]string{
 	"internal/executorkeep": {
 		"Ending.delivered", "Ending.delivery_unknown", "Ending.went_on",
 	},
-	"internal/github": {
-		"Manifest.setup_on_update",
-	},
 	"internal/gitlet": {
 		"BlameCommit.author_bytes", "BlameCommit.author_email_bytes", "BlameCommit.committer_bytes",
 		"BlameCommit.committer_email_bytes", "BlameCommit.subject_bytes", "BlameLine.text_bytes",

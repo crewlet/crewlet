@@ -51,9 +51,9 @@ const DrainRetryAfter = 30 * time.Second
 func (a *App) servedWhileDraining(r *http.Request, git auth.GitOp) bool {
 	path := r.URL.Path
 	switch {
-	// Every delivery is new work, and a GET landing acts too (the GitHub App
-	// return seals a credential and writes a revision, and a trip's has a
-	// module's program run); no per-route list.
+	// Every delivery is new work, and a GET landing acts too (an agent's
+	// Slack install seals a credential, and a trip's has a module's program
+	// run); no per-route list.
 	case strings.HasPrefix(path, auth.WebhookPrefix), strings.HasPrefix(path, auth.TripPrefix):
 		return false
 	// A detached executor outlives its turn, so the drain never waits on one
@@ -98,9 +98,10 @@ func (a *App) servedWhileDraining(r *http.Request, git auth.GitOp) bool {
 	// leaves as soon as the engine is back. Its lift is refused like any other write.
 	case r.Method+" "+path == emailapi.StopRoute:
 		return true
-	// Every other read starts nothing and is how an operator watches the drain.
+	// Every other read starts nothing and is how an operator watches the drain, one that is
+	// asked in a body among them.
 	default:
-		return auth.IsRead(r.Method)
+		return auth.IsRead(r.Method) || asksInABody(r.Method, path)
 	}
 }
 

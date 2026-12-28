@@ -29,9 +29,10 @@ func set(names string) map[string]bool {
 	return set
 }
 
-// owner is the domain that stands for everybody at domain: the one that somebody registered,
-// or the name that one customer has below a domain that a service shares out.
-func owner(domain string) string {
+// Owner is the domain that stands for everybody at domain: the one that somebody registered,
+// or the name that one customer has below a domain that a service shares out. domain is in
+// lower case, as [mailtext.Address.Domain] is.
+func Owner(domain string) string {
 	own := mailtext.Registered(domain)
 	for shared()[own] && own != domain {
 		below := strings.TrimSuffix(domain, "."+own)

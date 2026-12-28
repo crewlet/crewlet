@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"reflect"
 	"slices"
 	"strconv"
@@ -123,29 +122,20 @@ type issuerRig struct {
 }
 
 // issuerCases is every issuer the shared paths serve, each built fresh by its
-// rig: refused builds it with the vendor refusing every issue. GitHub's and
-// Google Cloud's run through their own fakes, a module's through a made-up desk's
-// file; the fake cloud's proves no path keys on a kind.
+// rig: refused builds it with the vendor refusing every issue. Google Cloud's runs
+// through its own fake, a module's through a made-up desk's file; the fake cloud's
+// proves no path keys on a kind.
 var issuerCases = []struct {
 	name string
 	rig  func(t *testing.T, refused bool) issuerRig
 }{
-	{"github", func(t *testing.T, refused bool) issuerRig {
-		gh := newAppGitHub(t)
-		if refused {
-			gh.status = http.StatusForbidden
-		}
-		c := appCompany(t, gh.url, true)
-		return issuerRig{e: appEngine(t, c), c: c, kind: integration.KindGitHub,
-			ready: "builder", waiting: "planner", says: "403"}
-	}},
-	{"aws", awsRig},
 	{"google cloud", googleCloudRig},
 	{"a module", deskRig},
 	{"a second issuer", func(t *testing.T, refused bool) issuerRig {
-		// GITHUB OFF, so the fake is the only issuer that issues anything.
-		c := appCompany(t, "https://github.example.com", false)
-		e := appEngine(t, c)
+		// CONNECTED TO NOTHING, so the fake is the only issuer that issues anything.
+		c := specCompany(t, issuedFromNowhere)
+		e := &Engine{}
+		e.epoch.current.Store(c)
 		fake := newFakeIssuer("builder")
 		if refused {
 			fake.refuse = errors.New("fakecloud: POST /token: 403: the grant is not applied")
@@ -155,6 +145,19 @@ var issuerCases = []struct {
 			says: "the grant is not applied"}
 	}},
 }
+
+// issuedFromNowhere is a company of two agents and a person, connected to nothing.
+const issuedFromNowhere = `
+name: Acme
+providers:
+  llm:
+    zulu: {model: claude-sonnet-5}
+  sandbox: {fake: true}
+roles:
+  - {name: Owner, handle: owner, kind: human}
+  - {name: Builder, handle: builder, llm: zulu}
+  - {name: Planner, handle: planner, llm: zulu}
+`
 
 // issuerOf is r's issuer as its engine lists it, the last where a kind has several.
 func (r issuerRig) issuerOf(t *testing.T) seatIssuer {
@@ -297,22 +300,18 @@ func TestEveryIssuerMeetsTheContract(t *testing.T) {
 	}
 }
 
-// twoIssuers is a company on GitHub whose `builder` is issued its GitHub App
-// token and the fake cloud's token, and whose `planner` waits on its app.
+// twoIssuers is a company on Google Cloud whose `builder` is issued its token there
+// and the fake cloud's, and whose `idle` waits on a person turning it on there.
 func twoIssuers(t *testing.T) (*Engine, *Company, *fakeIssuer) {
 	t.Helper()
-	gh := newAppGitHub(t)
-	c := appCompany(t, gh.url, true)
-	e := appEngine(t, c)
-	fake := newFakeIssuer("builder", "planner")
+	c := googleCloudCompany(t)
+	e := googleCloudEngine(t, c, newSeatGoogle(t), time.Now().Add(-time.Hour))
+	fake := newFakeIssuer("builder", "planner", "idle")
 	e.issuers = append(e.seatIssuers(nil), fake)
 	return e, c, fake
 }
 
-const (
-	builderGitHub = "GITHUB_APP_TOKEN_BUILDER"
-	builderFake   = "FAKECLOUD_TOKEN_BUILDER"
-)
+const builderFake = "FAKECLOUD_TOKEN_BUILDER"
 
 // TWO ISSUERS ON ONE SEAT ARE ONE RESOLUTION: each variable answered by its
 // own source, both declared as their integrations', in the registry's order.
@@ -320,7 +319,7 @@ func TestTwoIssuersOnOneSeatAreOneResolution(t *testing.T) {
 	t.Parallel()
 	e, c, _ := twoIssuers(t)
 	got := e.mintedFor(c, "builder")
-	if got[builderGitHub] != integration.KindGitHub || got[builderFake] != fakeCloud {
+	if got[builderGoogle] != integration.KindGoogleCloud || got[builderFake] != fakeCloud {
 		t.Fatalf("mintedFor = %v, want both variables, each its integration's", got)
 	}
 	env, tokens := e.seatResolver(t.Context(), c, c.Org.AgentSeatByHandle("builder"), toolTokenLife)
@@ -328,14 +327,14 @@ func TestTwoIssuersOnOneSeatAreOneResolution(t *testing.T) {
 	for link := tokens; link != nil; link = link.next {
 		chain = append(chain, link.name)
 	}
-	if strings.Join(chain, ",") != builderGitHub+","+builderFake {
-		t.Errorf("the resolution chains %v, want GitHub's then the fake's", chain)
+	if strings.Join(chain, ",") != builderGoogle+","+builderFake {
+		t.Errorf("the resolution chains %v, want Google Cloud's then the fake's", chain)
 	}
-	if !strings.HasPrefix(env.Value("${"+builderGitHub+"}"), "ghs_test_") ||
+	if !strings.HasPrefix(env.Value("${"+builderGoogle+"}"), "ya29.seat-") ||
 		!strings.HasPrefix(env.Value("${"+builderFake+"}"), "fake_issued_") {
 		t.Error("one resolution did not answer both of the seat's issued variables")
 	}
-	if tokens.link(builderFake).SourceName() == tokens.link(builderGitHub).SourceName() {
+	if tokens.link(builderFake).SourceName() == tokens.link(builderGoogle).SourceName() {
 		t.Error("the two sources are named alike, so a shadow warning cannot say which hid a value")
 	}
 }
@@ -353,16 +352,16 @@ func TestRenewalArmsAtTheEarliestRenewTime(t *testing.T) {
 			e, c, fake := twoIssuers(t)
 			fake.renewIn = renewIn
 			_, tokens := e.seatResolver(t.Context(), c, c.Org.AgentSeatByHandle("builder"), toolTokenLife)
-			tokens.Lookup(builderGitHub)
+			tokens.Lookup(builderGoogle)
 			tokens.link(builderFake).Lookup(builderFake)
-			gh, _ := tokens.link(builderGitHub).issued()
+			google, _ := tokens.link(builderGoogle).issued()
 			fk, _ := tokens.link(builderFake).issued()
-			want := gh.RenewAt
+			want := google.RenewAt
 			if fk.RenewAt.Before(want) {
 				want = fk.RenewAt
 			}
 			if at, ok := tokens.renewAt(); !ok || !at.Equal(want) {
-				t.Errorf("the resolution renews at %v, want the earlier of %v and %v", at, gh.RenewAt, fk.RenewAt)
+				t.Errorf("the resolution renews at %v, want the earlier of %v and %v", at, google.RenewAt, fk.RenewAt)
 			}
 		})
 	}
@@ -376,19 +375,19 @@ func TestTokenFilesAreRefreshedPerVariable(t *testing.T) {
 	t.Parallel()
 	e, _, fake := twoIssuers(t)
 	delete(fake.ready, "builder")
-	const ghPath, fakePath = ".config/crewlet/github-token", ".config/crewlet/fake-token"
+	const googlePath, fakePath = ".config/crewlet/google-token", ".config/crewlet/fake-token"
 	defaults := []sandbox.SetupStep{{Name: "auth", Files: map[string]string{
-		ghPath: "${" + builderGitHub + "}", fakePath: "${" + builderFake + "}",
+		googlePath: "${" + builderGoogle + "}", fakePath: "${" + builderFake + "}",
 	}}}
 	box := sandbox.NewFakeSandbox("box-1")
-	box.Put(ghPath, "ghs_expired")
+	box.Put(googlePath, "ya29.expired")
 	box.Put(fakePath, "fake_expired")
 	run := sandbox.PendingRun{TurnID: "turn-1", LaunchID: "job-1", AgentHandle: "builder"}
 	job := run.TurnID + "/" + run.LaunchID
 
 	e.refreshTokenFiles(t.Context(), defaults, run, box, takesEveryToken)
-	if held, _ := box.ReadFile(t.Context(), ghPath); !strings.HasPrefix(string(held), "ghs_test_") {
-		t.Errorf("GitHub's file holds %q while the other variable waits, want its issued token", held)
+	if held, _ := box.ReadFile(t.Context(), googlePath); !strings.HasPrefix(string(held), "ya29.seat-") {
+		t.Errorf("Google Cloud's file holds %q while the other variable waits, want its issued token", held)
 	}
 	if held, _ := box.ReadFile(t.Context(), fakePath); string(held) != "fake_expired" {
 		t.Errorf("a file whose variable was not issued was rewritten to %q", held)
@@ -449,27 +448,27 @@ func TestAVendorThatHangsHoldsUpNoRefresh(t *testing.T) {
 	}
 }
 
-// EACH VARIABLE'S STORY IS ITS OWN ISSUER'S: one waiting on GitHub's app and
-// one its vendor refused are told in one sentence, each in its issuer's words,
+// EACH VARIABLE'S STORY IS ITS OWN ISSUER'S: one waiting on a person at Google
+// Cloud and one its vendor refused are told in one sentence, each in its issuer's words,
 // and two waits arrive with both issuers' steps.
 func TestEachIssuersStoryIsToldInItsWords(t *testing.T) {
 	t.Parallel()
 	e, c, fake := twoIssuers(t)
 	fake.refuse = errors.New("fakecloud: POST /token: 503: unavailable")
 	fake.passes = true
-	planner := c.Org.AgentSeatByHandle("planner")
-	ghPlanner, fakePlanner := "GITHUB_APP_TOKEN_PLANNER", "FAKECLOUD_TOKEN_PLANNER"
-	env, tokens := e.seatResolver(t.Context(), c, planner, toolTokenLife)
-	if env.Value("${"+ghPlanner+"} ${"+fakePlanner+"}") != " " {
-		t.Fatal("a seat waiting on its app, refused by the other vendor, was issued a credential")
+	idle := c.Org.AgentSeatByHandle("idle")
+	googleIdle, fakeIdle := "GOOGLE_CLOUD_ACCESS_TOKEN_IDLE", "FAKECLOUD_TOKEN_IDLE"
+	env, tokens := e.seatResolver(t.Context(), c, idle, toolTokenLife)
+	if env.Value("${"+googleIdle+"} ${"+fakeIdle+"}") != " " {
+		t.Fatal("a seat waiting on a person, refused by the other vendor, was issued a credential")
 	}
-	m := credentialGap("planner", []string{ghPlanner, fakePlanner}, env,
-		&seatMint{kinds: e.mintedFor(c, "planner"), token: tokens})
+	m := credentialGap("idle", []string{googleIdle, fakeIdle}, env,
+		&seatMint{kinds: e.mintedFor(c, "idle"), token: tokens})
 	says := m.Error()
 	for _, want := range []string{
-		"${" + fakePlanner + "} could not be issued: fakecloud: POST /token: 503: unavailable; " +
+		"${" + fakeIdle + "} could not be issued: fakecloud: POST /token: 503: unavailable; " +
 			fake.words().retried,
-		"waiting for the github integration to issue ${" + ghPlanner + "}",
+		"waiting for the google_cloud integration to issue ${" + googleIdle + "}",
 	} {
 		if !strings.Contains(says, want) {
 			t.Errorf("the sentence does not say %q: %s", want, says)
@@ -480,14 +479,15 @@ func TestEachIssuersStoryIsToldInItsWords(t *testing.T) {
 	}
 
 	fake.refuse = nil
-	delete(fake.ready, "planner")
-	env, tokens = e.seatResolver(t.Context(), c, planner, toolTokenLife)
-	env.Value("${" + ghPlanner + "} ${" + fakePlanner + "}")
-	m = credentialGap("planner", []string{ghPlanner, fakePlanner}, env,
-		&seatMint{kinds: e.mintedFor(c, "planner"), token: tokens})
-	want := "it starts once the agent's fake cloud account is made and the agent's GitHub App is installed"
-	if !m.waiting() || !strings.Contains(m.Error(), want) {
-		t.Errorf("two waits are told as %q, want it to say %q", m.Error(), want)
+	delete(fake.ready, "idle")
+	env, tokens = e.seatResolver(t.Context(), c, idle, toolTokenLife)
+	env.Value("${" + googleIdle + "} ${" + fakeIdle + "}")
+	m = credentialGap("idle", []string{googleIdle, fakeIdle}, env,
+		&seatMint{kinds: e.mintedFor(c, "idle"), token: tokens})
+	for _, want := range []string{"it starts once ", fake.words().arrival, googleCloudSeatIssuer{}.words().arrival} {
+		if !m.waiting() || !strings.Contains(m.Error(), want) {
+			t.Errorf("two waits are told as %q, want it to say %q", m.Error(), want)
+		}
 	}
 }
 

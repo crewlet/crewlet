@@ -142,18 +142,24 @@ func TestARemovalStillWaitingHoldsTheDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := accountsLeft(t.Context(), ledger, integration.KindSlack); err != nil {
+	if err := accountsLeft(t.Context(), ledger, integration.KindSlack, true, nil); err != nil {
 		t.Errorf("an empty ledger held the disconnect: %v", err)
 	}
 	if err := ledger.Put(t.Context(), seataccess.Record{
 		Kind: integration.KindSlack, Handle: "swe",
 		Account: &seataccess.Account{ID: "A0SWE", State: seataccess.AccountDisabled},
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneSlack: {
+			Applied: &seataccess.Desired{}, Sync: &seataccess.SyncResult{Outcome: seataccess.OutcomeOK},
+		}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := accountsLeft(t.Context(), ledger, integration.KindSlack); err == nil ||
+	if err := accountsLeft(t.Context(), ledger, integration.KindSlack, true, nil); err == nil ||
 		!strings.Contains(err.Error(), "swe") {
 		t.Errorf("an account still held answered %v, want a refusal naming it", err)
+	}
+	if err := accountsLeft(t.Context(), ledger, integration.KindSlack, false, nil); err != nil {
+		t.Errorf("one that is off held a disconnect that removes nothing: %v", err)
 	}
 }
 
@@ -354,6 +360,7 @@ func (w refusingWriter) Disconnect(context.Context, integration.Kind, string, ia
 // and a teardown before it would have taken away what they sign in with.
 func TestADisconnectOfWhatProductsRestOnTakesNothingAway(t *testing.T) {
 	e, _ := sealingEngine(t, "https://jira.example.com")
+	new(standInHost).on(e)
 	const suite, ads = "  suite: {settings: {account: acme, key: k}}\n", "  suite_ads: {base: suite}\n"
 	e.epoch.current.Store(revisedWith(t, e, moduletest.InstalledSuite, "integrations:\n"+suite+ads, moduletest.Suite()))
 	e.UseConfigWriter(noopWriter{})

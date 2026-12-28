@@ -114,7 +114,6 @@ export interface SeatForm {
   readonly schedules: Readonly<Record<string, boolean>>;
   /** The seat's `code.access`: its tier on Gitlet; "" for unset (read only). */
   readonly codeAccess: string;
-  readonly githubRepos: readonly string[];
   /**
    * The tracker project the seat writes in (`project`): a vendor-neutral key,
    * on the seat — and the one it owns when the seat sits at the root.
@@ -248,7 +247,6 @@ export function seatForm(data: ConfigRole, served: AgentAvatar | null | undefine
     tokenBudget: budgetForm(data.token_budget),
     schedules: scheduleToggles(data),
     codeAccess: text(getPath(data, ["code", "access"])),
-    githubRepos: strings(getPath(data, ["integrations", "github", "repos"])),
     project: text(data.project),
     space: text(data.space),
     phaseModels: Object.fromEntries(
@@ -548,11 +546,6 @@ export function seatParts(
       ),
     ),
     ...textPart(["code", "access"], initial.codeAccess, form.codeAccess, line),
-    ...changed(
-      ["integrations", "github", "repos"],
-      listValue(initial.githubRepos),
-      listValue(form.githubRepos),
-    ),
     ...textPart(["project"], initial.project, form.project, line),
     ...textPart(["space"], initial.space, form.space, line),
     // ONE PART PER PHASE, as `llm` is written: a chain written as a mapping

@@ -26,8 +26,13 @@ import (
 
 func init() {
 	left = processes
-	standIn = func() {
-		if err := walled.Run(standInCommand, os.Args[2:], plays); err != nil {
+	standIn = func(command string) {
+		job := plays
+		if command == plainCommand {
+			encryption.once.Do(func() {}) // so that there is none
+			job = work
+		}
+		if err := walled.Run(command, os.Args[2:], job); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			syscall.Exit(1)
 		}
@@ -35,15 +40,12 @@ func init() {
 	}
 }
 
-// theirs is a word of a stranger's, which a line of the log or an error may never hold.
-const theirs = "a-stranger-wrote-this"
-
 // early is the name of a server whose email has the process of its proof fall before it is there.
 const early = "early.example.com"
 
 // plays is a process behind the same walls that does what a script says, a step on each line,
-// where the package's own would do its job. The script is the email, or the name to say hello
-// with where there is none to open.
+// where the package's own would do its job. The script is the email, or where there is none to
+// open the name to say hello with, or the one that a talk answers by.
 func plays(ctx context.Context, ch *walled.Channel, conn *net.TCPConn) {
 	var do order
 	if ch.Receive(ctx, &do) != nil {
@@ -52,8 +54,8 @@ func plays(ctx context.Context, ch *walled.Channel, conn *net.TCPConn) {
 	if do.Envelope.Helo == early {
 		panic(theirs)
 	}
-	script := do.Visit.Name
-	if do.Job != JobDeliver {
+	script := do.Visit.Name + do.Caller.Name
+	if do.Job != JobDeliver && do.Job != JobTalk {
 		email, err := whole(ctx, ch, do.Size)
 		if err != nil {
 			return
@@ -85,6 +87,14 @@ var steps = map[string]func(ctx context.Context, ch *walled.Channel, conn *net.T
 	},
 	"stream": func(ctx context.Context, ch *walled.Channel, _ *net.TCPConn, with string) error {
 		_, err := ch.SendStream(ctx, strings.NewReader(with))
+		return err
+	},
+	// flood sends a stream of as many bytes.
+	"flood": func(ctx context.Context, ch *walled.Channel, _ *net.TCPConn, with string) error {
+		size, err := strconv.ParseInt(with, 10, 64)
+		if err == nil {
+			_, err = ch.SendStream(ctx, io.LimitReader(nothing{}, size))
+		}
 		return err
 	},
 	"wait": func(ctx context.Context, _ *walled.Channel, _ *net.TCPConn, _ string) error {
@@ -156,14 +166,6 @@ func played(t testing.TB, o Options) *Server {
 	return s
 }
 
-// opened is a server for one case.
-func opened(t testing.TB, o Options) *Server {
-	t.Helper()
-	s := New(o)
-	t.Cleanup(func() { _ = s.Close() })
-	return s
-}
-
 // children are the processes that this one started and has not heard the end of.
 func children() (pids []int) {
 	of, err := filepath.Glob("/proc/self/task/*/children")
@@ -188,7 +190,7 @@ func processes() []int {
 	return slices.DeleteFunc(children(), func(pid int) bool {
 		is, _ := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/cmdline")
 		args := strings.Split(string(is), "\x00")
-		return len(args) < 2 || !slices.Contains([]string{WorkerCommand, standInCommand}, args[1])
+		return len(args) < 2 || !slices.Contains([]string{WorkerCommand, standInCommand, plainCommand}, args[1])
 	})
 }
 

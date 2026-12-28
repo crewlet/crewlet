@@ -8,7 +8,10 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 
+import { artifactHref } from "~/components/ArtifactLink.tsx";
 import type { GrowthCard } from "~/contract/growth.ts";
+import { ClientContext } from "~/lib/store-hooks.ts";
+import { LiveSocket, Store } from "~/protocol/index.ts";
 import { GrowthDecisionCard, accountLine, growthCardRows } from "./GrowthDecisionCard.tsx";
 
 afterEach(() => {
@@ -65,6 +68,7 @@ function spend(extra: Partial<GrowthCard> = {}): GrowthCard {
     moved: false,
     other_open_asks: 0,
     sends: [],
+    files: [],
     ...extra,
   };
 }
@@ -533,6 +537,50 @@ test("a change that a module's program plans is read whole, in every class", () 
   draw(planned({ acts: [first!], sends: [] }));
   expect(screen.getByText("What changes")).toBeTruthy();
   expect(screen.getByText("Ticket 12")).toBeTruthy();
+});
+
+// A FILE IS ALLOWED BY ITS BYTES, which no card can show: so it says what they are, and
+// opens at the version that has them. Mutation: link to the artifact alone, and whoever
+// decides looks at whatever it holds by then.
+test("a module's call says which files it sends, and opens each where it can be looked at", async () => {
+  const sha256 = "9f2c".repeat(16);
+  const files = [
+    { label: "Image", type: "image/png", size: 48_123, sha256, version: 3 },
+    { label: "Sound", type: "audio/ogg", size: 512, sha256, version: 0 },
+  ].map((file) => ({ ...file, artifact: "0f3c", path: `media/${file.label}` }));
+  expect(growthCardRows(refund({ files })).map((row) => String(row.label))).toEqual([
+    "Account",
+    "Ticket",
+    "Note",
+    "Image",
+    "Sound",
+    "The agent's reason",
+    "What is sent",
+  ]);
+  draw(refund({ files }));
+  expect(screen.getByText("media/Image")).toBeTruthy();
+  expect(screen.getAllByText(sha256)).toHaveLength(2);
+  expect(
+    screen.getByText(/^image\/png, 47 KiB, from an artifact you can't open here$/),
+  ).toBeTruthy();
+  cleanup();
+
+  const store = new Store();
+  const socket = new LiveSocket(store);
+  vi.spyOn(socket, "query").mockResolvedValue({ kind: "html", title: "Posters" } as never);
+  render(
+    <ClientContext.Provider value={{ store, socket }}>
+      {growthCardRows(refund({ files })).map((row, index) => (
+        <div key={index}>{"value" in row ? row.value : null}</div>
+      ))}
+    </ClientContext.Provider>,
+  );
+  const links = await screen.findAllByRole("link", { name: /Posters/ });
+  expect(links.map((link) => link.getAttribute("href"))).toEqual([
+    artifactHref("0f3c", 3),
+    artifactHref("0f3c"),
+  ]);
+  expect(links[0]!.textContent).toContain("version 3");
 });
 
 test("a module's call says in whose name each of its requests goes", () => {

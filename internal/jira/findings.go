@@ -97,7 +97,7 @@ func (r *Result) Findings() []integration.Finding {
 		if !project.Exists {
 			// BOTH HALVES OF THE 404: Jira answers the same status for a
 			// project that is not there and for one this credential may
-			// not browse (see [github.ensureRepoWebhook]). Told only the
+			// not browse. Told only the
 			// first half, an operator hunts a typo in a key they can see.
 			//
 			// NOT AN ACCESS TIER: FindingUnknownTier's closed-set doc and
@@ -134,7 +134,7 @@ func reasonOr(reason, fallback string) string {
 // Status reports the HTTP status a call was refused with, or 0 when the
 // failure was not an API error.
 //
-// The same accessor GitHub and Confluence export, for the same reason: a
+// The same accessor Confluence exports, for the same reason: a
 // caller deciding what a refusal MEANS needs the number, and the meaning is
 // decided once, in [integration.Reject], rather than per integration.
 func Status(err error) int {

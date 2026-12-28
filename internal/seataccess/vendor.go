@@ -34,7 +34,7 @@ type Vendor interface {
 	// order Apply takes them, drawn in the vendor's words. PURE: no call to
 	// the vendor, because the preview route draws a plan with it and a
 	// preview must not depend on the vendor answering. An op the vendor
-	// cannot take for this lane (a rotate on GitHub, whose tokens are issued
+	// cannot take for this lane (a rotate where tokens are issued
 	// hourly) answers no steps, and the plan omits it.
 	Steps(seat SeatRef, lane Lane, op Op, want Desired, have Observed) []Step
 
@@ -162,6 +162,10 @@ type ObserveInput struct {
 	// Fleet is the fleet's time a record's [Settling] is judged on; a
 	// session that judges one refuses it unset.
 	Fleet fleettime.Clock
+
+	// Disconnect is a read for the integration's disconnect, which turns every
+	// seat off whatever the document says ([SyncInput.Disconnect]).
+	Disconnect bool
 }
 
 // Handles is every handle a pass reads back, sorted and each once: the
@@ -275,6 +279,11 @@ type StepResult struct {
 	// on.
 	Gone bool
 
+	// Leftover is what the step was to take away and is still there. Nil says
+	// nothing of any; one that has its title alone, that there is none of those,
+	// whatever an earlier try at the step left. The sync dates it.
+	Leftover *Leftover
+
 	// Did is the vendor's sentence for what the step actually did, where
 	// the drawn step covered more than one case ("Removed its memberships,
 	// since this token cannot block accounts"). The sync records it
@@ -381,8 +390,7 @@ type Catalog struct {
 
 	// Credentials are the fields the engine seals per seat for this kind, the
 	// credential itself first: `TOKEN` and `EMAIL`
-	// for Atlassian; `BOT_TOKEN` and `SIGNING_SECRET` for Slack; `APP_KEY`
-	// and `APP_WEBHOOK_SECRET` for GitHub. Each is sealed under
+	// for Atlassian; `BOT_TOKEN` and `SIGNING_SECRET` for Slack. Each is sealed under
 	// [Catalog.SinkName]. Empty only where every lane's credential is issued
 	// at use ([LaneSpec.Issued]).
 	Credentials []string
@@ -444,8 +452,8 @@ type ScopeWords struct {
 type LaneSpec struct {
 	Lane Lane
 
-	// Levels is whether the lane grants by level (every lane but GitHub,
-	// which grants permissions, and Slack, whose scopes live in the app's
+	// Levels is whether the lane grants by level (every lane but one
+	// that grants permissions, and Slack, whose scopes live in the app's
 	// manifest).
 	Levels bool
 
@@ -471,12 +479,12 @@ type LaneSpec struct {
 	ScopeWords *ScopeWords
 
 	// CreatedBy and EnabledBy are who makes the account and who turns it
-	// back on: [ByYou] for a GitHub App's creation and a Slack install.
+	// back on: [ByYou] for a Slack install.
 	CreatedBy StepActor
 	EnabledBy StepActor
 
 	// Rotatable is whether a person can ask to rotate the credential.
-	// GitHub issues hourly tokens, so it has nothing to rotate; Slack's
+	// A lane whose tokens are issued hourly has nothing to rotate; Slack's
 	// rotate revokes the bot token and waits for a person to approve the
 	// reinstall.
 	Rotatable bool
@@ -680,22 +688,66 @@ type BoxFile struct {
 	Git *GitHost
 }
 
+// permission is the one of the lane's permissions with that key.
+func (s LaneSpec) permission(key string) PermissionSpec {
+	i := slices.IndexFunc(s.Permissions, func(p PermissionSpec) bool { return p.Key == key })
+	if i < 0 {
+		return PermissionSpec{Key: key, Name: key}
+	}
+	return s.Permissions[i]
+}
+
+// PermissionName is what a person calls the permission with that key.
+func (s LaneSpec) PermissionName(key string) string { return s.permission(key).Name }
+
+// Needs is all that the permission with that key does nothing without: what it needs,
+// and what that needs in turn, each once at the most any of them asks for.
+func (s LaneSpec) Needs(key string) []PermissionNeed {
+	var out []PermissionNeed
+	for queue := s.permission(key).Needs; len(queue) > 0; queue = queue[1:] {
+		need := queue[0]
+		i := slices.IndexFunc(out, func(n PermissionNeed) bool { return n.Key == need.Key })
+		switch {
+		case need.Key == key || i >= 0 && out[i].Level.Rank() >= need.Level.Rank():
+			continue
+		case i >= 0:
+			out[i] = need
+		default:
+			out = append(out, need)
+		}
+		queue = append(slices.Clone(queue), s.permission(need.Key).Needs...)
+	}
+	return out
+}
+
 // PermissionSpec is one permission a seat can hold.
 type PermissionSpec struct {
 	// Key is the vendor's key (`contents`), Name its label (`Contents`).
 	Key  string `json:"key"`
 	Name string `json:"name"`
 
-	// WriteOnly is one the vendor grants as write or nothing (GitHub's Workflows).
+	// WriteOnly is one the vendor grants as write or nothing.
 	WriteOnly bool `json:"write_only,omitempty"`
 
 	// AdministersOnWrite marks a permission whose write is an
-	// administration grant for the step-up rule (D10): GitHub's Contents
-	// and Workflows.
+	// administration grant for the step-up rule (D10): writing
+	// a repository's workflows at a code host.
 	AdministersOnWrite bool `json:"administers_on_write,omitempty"`
 
 	// Unavailable is why no seat can be given it yet, as [Level.Unavailable] is.
 	Unavailable string `json:"unavailable,omitempty"`
+
+	// Needs is what it does nothing without, which a grant of it gives as well. The
+	// form's own rule refuses the pair half-set, so no surface reads this.
+	Needs []PermissionNeed `json:"-"`
+}
+
+// PermissionNeed is another permission, at that level or more.
+type PermissionNeed = module.PermissionNeed
+
+// Offers reports whether a seat can hold p at level.
+func (p PermissionSpec) Offers(level Access) bool {
+	return level == AccessWrite || level == AccessRead && !p.WriteOnly
 }
 
 // Options is what a vendor offers on one lane now.
@@ -713,7 +765,7 @@ type Options struct {
 
 	// Scope is every entry the company's connection reaches, which a seat's
 	// scope must be within. ScopeOpen is a connection that does not list its
-	// reach (a GitHub installation on every repository), where any entry the vendor accepts is within it.
+	// reach (an installation on every repository), where any entry the vendor accepts is within it.
 	Scope     []string `json:"scope,omitempty"`
 	ScopeOpen bool     `json:"scope_open,omitempty"`
 

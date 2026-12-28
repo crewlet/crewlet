@@ -406,7 +406,11 @@ const (
 	// [ActionConfigWrite] decides the switch in the settings, because it holds back what
 	// Crewlet's own AI does: Ask Crewlet may prepare a change of the switch and never
 	// takes this ([assistantNever]).
-	ActionEmailStop    Action = "email.stop"
+	ActionEmailStop Action = "email.stop"
+	// ActionEmailErase erases emails of the company's agents for good (`POST /email/erase`):
+	// those of an address, those older than a date, and with email off those that wait to go
+	// out, or all.
+	ActionEmailErase   Action = "email.erase"
 	ActionSecretList   Action = "secrets.list"
 	ActionSecretReveal Action = "secrets.reveal"
 	ActionSecretWrite  Action = "secrets.write"
@@ -419,8 +423,8 @@ const (
 	// so a person's assistant may prepare it for their approval.
 	ActionSetupAccessWrite Action = "setup.access.write"
 	// ActionSetupAccessRaise is that save when it raises a seat to an
-	// administration role at a vendor (Jira Administrators, Confluence Admin, GitHub write on
-	// Contents or Workflows). Asked ON TOP of
+	// administration role at a vendor (Jira Administrators, Confluence Admin, or a
+	// permission a module says administers). Asked ON TOP of
 	// [ActionSetupAccessWrite] and refused to a machine token: making an agent
 	// a vendor administrator is a person's decision at a keyboard.
 	ActionSetupAccessRaise Action = "setup.access.raise"
@@ -601,6 +605,12 @@ const (
 	// can show a credential in clear, which its pixels do not redact, so no
 	// agent and no assistant ever takes it ([assistantNever]).
 	ActionBrowserWatch Action = "executors.browser.watch"
+	// ActionEmailRead is a person's look at ONE AGENT'S EMAIL: the list of what it got and
+	// sent, one email's words and the original of one, refused and held ones included
+	// (`GET /email/messages`). Its trail's class and not its verb: a trail is the agent's own
+	// words, which it reads itself, and an email is a stranger's, which it gets only once the
+	// checks let it through. So no agent and no assistant ever takes it ([assistantNever]).
+	ActionEmailRead Action = "email.read"
 	// ActionBrowserControl is a person TAKING ONE SEAT'S BROWSER, which holds
 	// its agent off it, and acting in it while they hold it
 	// (internal/api/browserapi). DOTTED: no tool takes or acts in a browser.
@@ -1637,6 +1647,10 @@ var rules = map[Action]rule{
 	// assistant never does ([assistantNever]). No presence: a question may not
 	// be decided by a presence verb, and its state is one.
 	ActionBrowserWatch: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny, assist: AssistRead},
+	// AN AGENT'S EMAIL IS ITS LEADS' TO READ, and admin's, as its trail is, and A PERSON'S
+	// ALONE. Every agent's at once is this row too, asked of nobody's, which no lead's
+	// relation reaches.
+	ActionEmailRead: {class: ClassOwnOrLead, humanOnly: true, recency: iam.RecencyAny, assist: AssistRead},
 	// A SEAT'S BROWSER IS TAKEN BY THE PEOPLE WHO STEER IT, its leads and
 	// admin, as a steer is, and only BY A PERSON AT A KEYBOARD: never a token
 	// or a credential acting as itself. The routes decide it again on the
@@ -1682,6 +1696,10 @@ var rules = map[Action]rule{
 	ActionChatPrune: {class: ClassAdmin, humanOnly: true, irreversible: true,
 		recency: iam.RecencyStepUp, assist: AssistApprove},
 	ActionChatRetention: {class: ClassAdmin, humanOnly: true, irreversible: true,
+		recency: iam.RecencyStepUp, assist: AssistApprove},
+	// AN ERASE OF AGENTS' EMAIL IS THE SAME, and for its reasons: an agent could erase what
+	// somebody wrote to it, and what it answered.
+	ActionEmailErase: {class: ClassAdmin, humanOnly: true, irreversible: true,
 		recency: iam.RecencyStepUp, assist: AssistApprove},
 
 	// --- the org chart ------------------------------------------------- //
@@ -2248,6 +2266,8 @@ const (
 		"you: use the node's own settings, under Nodes in Settings."
 	tellEmail = "Stopping your agents' email and lifting that stop is how you hold them back, so " +
 		"this stays with you: use the commands crewlet email stop and crewlet email resume."
+	tellEmailRead = "An email can carry a way to sign in, and one that the checks stopped is kept from " +
+		"every AI, so reading your agents' email stays with you: use the command crewlet email list."
 	tellSeat     = "Only an agent does this, as part of its own work."
 	tellReady    = "Only an open artifact reports that it has finished drawing."
 	tellApproval = "A call an agent waits on is approved by a person, so this stays with " +
@@ -2346,6 +2366,8 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 		ActionBrowserWatch: {"an agent's browser is shown as its box reports it, unredacted: a page, a title " +
 			"or an address can carry a credential in clear, and pixels are not redacted by shape as live " +
 			"output is", tellBrowser},
+		ActionEmailRead: {"an email can carry a credential in clear, such as a link that signs somebody in or a " +
+			"code, and one that the checks refused or held must reach no model at all", tellEmailRead},
 		ActionBrowserControl: {"taking an agent's browser holds the agent off it for a person's own hands, " +
 			"and the agent, its run's record and its reviewer are told a person held it, which a grant " +
 			"taking it would falsify", tellControl},

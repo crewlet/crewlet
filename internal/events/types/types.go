@@ -198,8 +198,8 @@ type Trigger struct {
 type TriggerOrigin struct {
 	// Kind is what ID names: [OriginChatMessage], [OriginWorkItem],
 	// [OriginSchedule], [OriginCodeChange],
-	// [OriginAlarm], [OriginDelegatedRequest], [OriginFollowUp] or
-	// [OriginMeet].
+	// [OriginAlarm], [OriginDelegatedRequest], [OriginFollowUp],
+	// [OriginMeet] or [OriginEmail].
 	Kind string `json:"kind"`
 	// ID is the object's own id in that kind: a chat message's id, a work
 	// item's key, a schedule's name, a change as
@@ -234,6 +234,9 @@ const (
 	// OriginMeet is a meet between seats (internal/meet), by its id: the
 	// call that started the seat's turn, or a message said in it.
 	OriginMeet = "meet"
+	// OriginEmail is an email that came for the agent or one of its own that it
+	// is told of (internal/emailwake), by the email's id.
+	OriginEmail = "email"
 )
 
 // IsZero reports an origin that names nothing.

@@ -136,21 +136,28 @@ func (e *Engine) moduleCard(ctx context.Context, agent string, held *sandbox.Hel
 	if !has || t.Asks == nil {
 		return nil, nil
 	}
-	to := call.For{Agent: agent, Args: args}
+	to := call.For{Agent: agent, Args: t.Given(args)}
 	p := plan.Of(c.Module, c.Name, t, to)
 	err = moduleTools{e}.Plan(ctx, p, t, to)
 	no, declined := errors.AsType[*ask.Refused](err)
 	over, capped := errors.AsType[*plan.Capped](err)
+	file, unfound := errors.AsType[*growth.Refusal](err)
+	const byNow = "This would be refused by now: "
+	moved := true
 	switch {
 	// ALLOWED, IT WOULD BE REFUSED BY NOW, which is what there is to know of it.
 	case declined:
 		p.Notes = []string{no.Said}
 	case capped:
-		p.Notes = append(p.Notes, "This would be refused by now: "+over.Error()+".")
+		p.Notes = append(p.Notes, byNow+over.Error()+".")
+	case unfound && file.Kind != growth.RefusedUnavailable:
+		p.Notes = []string{byNow + file.Said}
 	case err != nil:
 		return nil, err
+	default:
+		moved = !p.Holds(held.Binding)
 	}
-	card := p.Card(declined || capped || !p.Holds(held.Binding))
+	card := p.Card(moved)
 	return &card, nil
 }
 
@@ -167,7 +174,7 @@ func (e *Engine) fileModuleTools(ctx context.Context, c *Company) error {
 			return fmt.Errorf("engine: the tools of %s: %w", name, err)
 		}
 		c.connections[name] = conn
-		for _, t := range builtin.ModuleTools(moduleTools{e}, e.GrowthAudit(), name, conn.RestsOn(), conn.Module) {
+		for _, t := range builtin.ModuleTools(moduleTools{e}, e.GrowthAudit(), turnRequesters{engine: e}, name, conn.RestsOn(), conn.Module) {
 			if err := c.Tools.RegisterWith(t, tools.Origin(name), t.Annotations(), t.Filing()...); err != nil {
 				log.WarnContext(ctx, "module_tool_unfiled", "connection", name, "tool", t.Name(), "error", err)
 			}

@@ -205,6 +205,12 @@ func beforeThat(needs *engine.BrokerNeedsNode) string {
 // read or reached is the broker's, or behind it, and a person is told that rather than the
 // chain of errors it came as ([builtin.ConditionSentence]), which the log has.
 func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
+	return renderNodeRefusal(node, err, false)
+}
+
+// renderNodeRefusal is [RenderNodeRefusal], or where changes the same of a change of node's settings, which
+// restarts it.
+func renderNodeRefusal(node string, err error, changes bool) (FleetRefusal, bool) {
 	refuse := func(status int, code httpjson.Code, detail, hint string) (FleetRefusal, bool) {
 		out := FleetRefusal{Status: status, Code: code, Fields: httpjson.Detail{"detail": detail, "hint": hint}}
 		if status == http.StatusServiceUnavailable {
@@ -215,11 +221,19 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 	// WHAT FORCING GETS PAST says so in `actions`, as a gate's refusal does
 	// ([statelog.GateAction]): each surface offers it in its own way. The hint names the node that is
 	// forced, which may not be the one to see to. NEVER WHERE OTHER COPIES ARE KNOWN TO LACK WHAT THE NODE'S
-	// OWN HOLD ([engine.HoldsMore.Sure]), nor where that may turn out in a minute ([engine.HoldsMore.Early]),
-	// though it is taken: they may be the only ones.
+	// OWN HOLD ([engine.HoldsMore.Sure]), nor where that may turn out in a minute ([engine.HoldsMore.Early]), though it is
+	// taken. Where a restart starts such copies again, `actions` leaves it out and the hint names it, behind the copying.
 	more, unsure := errors.AsType[*engine.HoldsMore](err)
+	hintFor := func(last *engine.LastCopies) string {
+		if changes {
+			return last.HintForChange()
+		}
+		return last.Hint()
+	}
 	forceable := func(status int, code httpjson.Code, detail, first, force string) (FleetRefusal, bool) {
 		switch {
+		case unsure && more.Last != nil && !more.Early():
+			return refuse(status, code, detail, first+". If that doesn't help, "+more.Way(hintFor(more.Last))+": "+more.Last.Risk())
 		case more.Sure():
 			return refuse(status, code, detail, first+", and don't force "+node+": copies on "+words.And(more.Lacking)+
 				" lack messages that its own hold")
@@ -245,9 +259,21 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 	var roles *engine.RolesNeedNode
 	var fails *engine.WouldNotStart
 	var unwritten *engine.ListUnwritten
+	var last *engine.LastCopies
 	switch {
 	case err == nil:
 		return FleetRefusal{}, false
+	case errors.As(err, &last) && changes:
+		return refuse(http.StatusConflict, httpjson.CodeNodeLastCopies, "nothing was changed: "+last.Why()+". "+last.Restarts("This change restarts the node, which"),
+			more.Way(hintFor(last)))
+	case errors.As(err, &last):
+		return refuse(http.StatusConflict, httpjson.CodeNodeLastCopies, last.Why()+". "+last.Restarts("A restart"), more.Way(hintFor(last)))
+	case errors.As(err, &unwritten) && unwritten.Last != nil && more.Early():
+		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, unwritten.Why(), more.Way(""))
+	case errors.As(err, &unwritten) && unwritten.Last != nil && more.Sure():
+		return refuse(http.StatusConflict, httpjson.CodeNodeNeeded, unwritten.Why(), more.Way(unwritten.Last.Hint())+", and then stop it")
+	case errors.As(err, &unwritten) && unwritten.Last != nil:
+		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, unwritten.Why(), unwritten.Last.Hint()+", and then stop it", doWithout)
 	case errors.As(err, &unwritten):
 		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, unwritten.Why(),
 			"restart it first, then stop it", doWithout)
@@ -275,6 +301,9 @@ func RenderNodeRefusal(node string, err error) (FleetRefusal, bool) {
 		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), "restart "+words.And(needs.Aside)+" first", allTheSame)
 	case errors.As(err, &needs):
 		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, needs.Why(), "wait for it", allTheSame)
+	case errors.As(err, &roles) && changes:
+		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, roles.Why(),
+			"have another node do that first", "to change all the same, and come back without that")
 	case errors.As(err, &roles):
 		return forceable(http.StatusConflict, httpjson.CodeNodeNeeded, roles.Why(),
 			"have another node do that first", doWithout)

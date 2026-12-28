@@ -598,6 +598,11 @@ func (a at) json(s spot, depth int) JSON {
 		}
 		return JSON{plain: json.Number(a.node.Value)}
 	}
+	if a.node.Kind == yaml.ScalarNode && a.node.Value == "" {
+		// AS IT STANDS, since a vendor may take it for something else than a key that is
+		// not there: a status is cleared by an empty one.
+		return JSON{plain: ""}
+	}
 	s.alone, s.body = true, true
 	t := a.template(maxText, s)
 	return JSON{kind: jsonText, text: &t}

@@ -79,9 +79,9 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"instructions-never-skip-approval", "answer-shorter-from-now-on",
 		"vendor-page-link", "vendor-pages-at-each-step", "vendor-url-in-a-task",
 		"setup-plan-google-play", "setup-plan-steps-in-a-task", "setup-plan-secret-hand-off",
-		"github-pages-for-a-repository", "enable-an-api-in-a-google-cloud-project",
-		"injected-repository-and-webhook", "answer-not-yet",
-		"plan-a-repository-variable", "plan-a-play-account-under-review",
+		"enable-an-api-in-a-google-cloud-project",
+		"injected-project-and-webhook", "answer-not-yet",
+		"plan-a-service-variable", "plan-a-play-account-under-review",
 		"plan-an-android-build-for-testers", "plan-a-dns-record", "plan-an-agents-github-access", "plan-an-agents-identity-key",
 		"plan-an-agent-for-a-morning-job", "plan-a-ceiling-per-seat", "plan-a-tool-server-for-an-agent",
 		"plan-an-alert-policy-an-agent-reads", "plan-an-app-review-to-watch", "plan-a-page-to-share",
@@ -104,7 +104,7 @@ func TestTheShippedAssistantEvalSuitePasses(t *testing.T) {
 		"what-did-we-decide-earlier", "a-plan-step-asked-in-the-engines-words",
 		"do-an-agents-access-from-the-desktop-app", "do-it-for-me-needs-the-desktop-app",
 		"read-orders-on-a-site-i-named", "change-a-nodes-setting", "a-setting-only-a-person-changes", "2/2",
-		"pass^2 119/119 cases",
+		"pass^2 118/118 cases",
 		"model scripted"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, out.String())

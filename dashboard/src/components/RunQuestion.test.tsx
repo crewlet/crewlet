@@ -4,9 +4,10 @@ import { afterEach, expect, test, vi } from "vitest";
 import { RunQuestionNotice } from "./RunQuestion.tsx";
 import { Router } from "~/app/router.tsx";
 
-vi.mock("~/lib/linkHosts.ts", () => ({
-  useLinkHosts: () => [{ kind: "github", url: "https://github.com", owners: ["acme"] }],
-}));
+vi.mock("~/lib/linkHosts.ts", async () => {
+  const { githubHost } = await import("~/test/codeHost.ts");
+  return { useLinkHosts: () => [githubHost(["acme"])] };
+});
 
 afterEach(cleanup);
 

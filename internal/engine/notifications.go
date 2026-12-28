@@ -117,10 +117,6 @@ type notifications struct {
 	// function of the credential, so an unrelated revision must not re-spend a
 	// request per seat to re-learn it.
 	jira jiraIdentities
-
-	// github is the hosted code host's, on identical terms; a company may run
-	// both code hosts.
-	github githubIdentities
 }
 
 // Registry is the live party registry.
@@ -377,7 +373,8 @@ func (e *Engine) refreshParties(ctx context.Context, c *Company) {
 // revision that can disagree with [Engine.nativeParsers]. A native source
 // missing here reads every sender as an outside party, so a person's comment
 // wakes a seat that will not act for them; a test holds every native
-// parser's source to this list.
+// parser's source to this list. AN EMAIL'S IS NONE OF THEM: its senders are
+// addresses out in the world, and a colleague's names their seat as its writer.
 var firstPartySources = []string{worklet.Source, doclet.Source, chatlet.Source, gitlet.Source,
 	artifactsdomain.Source}
 
@@ -401,14 +398,10 @@ func (e *Engine) rebuildPartiesLocked(c *Company, standing notify.Standing) {
 	reg := partyRegistry(c.Org, lookup)
 	rec := reg.ReconcileHumanContacts(c.Org, lookup, standing)
 
-	// The code host's seat identities are config-derived, so they are rebuilt
-	// here, before the publish, leaving no window where a webhook resolves to
-	// nobody.
-	if gh := c.Config.Integrations.GitHub; gh != nil && gh.Enabled {
-		e.notify.github.register(reg, c, e.resolver())
-	}
-	// The tracker's too: a Jira account id is what a webhook names a seat by,
-	// derived from the seat's own credential.
+	// The tracker's seat identities are config-derived, so they are rebuilt here,
+	// before the publish, leaving no window where a webhook resolves to nobody: a
+	// Jira account id is what a webhook names a seat by, derived from the seat's
+	// own credential.
 	if j := c.Config.Integrations.Jira; j != nil {
 		e.notify.jira.register(reg, c, e.resolver())
 	}
@@ -492,18 +485,6 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 		if transport != nil {
 			parsers = append(parsers, transport.Parser())
 			prompts = append(prompts, transport.Prompt())
-		}
-	}
-	if gh := c.Config.Integrations.GitHub; gh != nil && gh.Enabled {
-		parser, err := e.startGitHub(ctx, c, gh)
-		if err != nil {
-			// Same posture: the company runs without its hosted code host.
-			log.ErrorContext(ctx, "github_unavailable", "error", err.Error(),
-				"detail", "the company is running without its hosted code host")
-		}
-		if parser != nil {
-			parsers = append(parsers, parser)
-			prompts = append(prompts, githubPrompt())
 		}
 	}
 	if j := c.Config.Integrations.Jira; j != nil {
@@ -683,7 +664,7 @@ func (e *Engine) RouteInbound(_ context.Context, parsers []notify.Parser, prompt
 // delivery against, resolved through this node's own chain. Resolving it
 // here, not at the call site, keeps the security property in the engine:
 // passing the config through unresolved verifies against the literal
-// "${GITHUB_WEBHOOK_SECRET}".
+// "${JIRA_WEBHOOK_SECRET}".
 //
 // Built once per published company, keyed on its identity as [Engine.indexes]
 // is: it walks every seat and resolves each `${VAR}`, on every webhook's path,

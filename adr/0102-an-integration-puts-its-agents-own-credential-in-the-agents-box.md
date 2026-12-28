@@ -5,7 +5,7 @@
 - **Enforced-by:**
   - `internal/seataccess.TestBoxDefaultsReachOnlyASeatWithItsLaneOn`
   - `internal/seataccess.TestAVendorGainsBoxDefaultsOnlyByAReviewedChange`
-  - `internal/engine.TestAGitHubAgentsBoxHoldsItsAppTokenAndItsFileWithNoLine`
+  - `internal/engine.TestTheBuildIssuesGoogleCloudsToken`
   - `internal/engine.TestALineAnIntegrationsCredentialReplacesIsSaid`
   - `internal/engine.TestAToolTokenUnderASignInNameIsWithheldAndSaid`
   - `internal/engine.TestAVendorsBoxFileIsWrittenAtLaunchAndKeptByThePoll`
@@ -17,11 +17,11 @@
 **An integration that gives an agent a credential puts it in that agent's
 box itself, for as long as the agent is on at it.** A vendor whose agents use a
 CLI in the box declares what it reads as a `seataccess.BoxDefaulter`: a
-credential (GitHub's token for git), a setting, or a file. The launch resolves each credential through the seat's own
+credential (Google Cloud's access token), a setting, or a file. The launch resolves each credential through the seat's own
 resolution, scrubs it from the run's output, never counts it as the harness's
 sign-in, and withholds it under a name a member of the seat's executor chain
 signs in by. A sealed credential is put there where the engine provisions the
-integration and so seals it; an issued one (GitHub's app token) wherever the
+integration and so seals it; an issued one wherever the
 engine issues it.
 
 **A credential is the integration's, a setting the person's.** A line of the
@@ -50,7 +50,7 @@ state is the one authority on which identity the box acts as.
 ## What this does not decide
 
 How each credential is created, sealed, rotated or issued, which is each
-vendor's and [ADR-0058](0058-a-seats-github-app-token-is-issued-at-use-and-read-only-by-that-seat.md)'s.
+vendor's and [ADR-0058](0058-a-seats-issued-credential-is-issued-at-use-and-read-only-by-that-seat.md)'s.
 Whether a CLI is installed in the box, which is the box image's or a setup
 step's. And the credentials of an integration whose agents' accounts are made
 outside Crewlet, which the seat's own settings still name.

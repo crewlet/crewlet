@@ -22,7 +22,7 @@ import (
 // Version is the snapshot shape this build writes. A snapshot evolves by
 // addition only, so an older one decodes into this shape. Version 2 added the
 // seat's boxes, so a baseline below it never told them ([Snapshot.Boxes]).
-// Version 3 added the GitHub permissions the seat's app holds outside its
+// Version 3 added the permissions the seat's app holds outside its
 // grant, at the level it holds each ([Integration.AppHolds]), which "Your
 // access" says and no change does. Version 4 added the grants a seat's
 // credential holds beside its level ([Integration.Grants]).
@@ -48,15 +48,15 @@ type Words struct {
 	ScopeNames  map[string]string
 }
 
-// WordsOf is lane's words as this build knows them with no session: the levels
-// its vendor fixes ([seataccess.KnownLevels]) and the permissions its catalog
+// WordsOf is lane's words as c's build and modules know them with no session: the
+// levels its vendor fixes ([seataccess.KnownLevels]) and the permissions its catalog
 // declares. A level the vendor lists live is named by its id unless the
 // caller hands in what a sync recorded ([RecordedWords]) or an offer read now
 // ([OfferedWords]).
 func WordsOf(c *config.Company, kind integration.Kind, lane seataccess.Lane) Words {
 	var w Words
 	w.Levels, _ = seataccess.KnownLevels(c, kind, lane)
-	if v, ok := seataccess.Lookup(kind); ok {
+	if v, ok := seataccess.VendorOf(c, kind); ok {
 		if spec, ok := v.Catalog().Lane(lane); ok {
 			w.Permissions = spec.Permissions
 		}
@@ -635,7 +635,7 @@ func (s Snapshot) JSON() []byte {
 // coarsest level ([Snapshot.at]), so a shortened snapshot digests as a whole
 // one does, with the fields [Diff] never compares cleared. The vendor's names
 // for levels, permissions and scope entries, a level's note, an SSH host's
-// read commands, what the GitHub App holds, whose account it is, a module's
+// read commands, what the seat's app holds, whose account it is, a module's
 // name and the integrations not granted are said beside the access and are
 // never a change: one moving tells no change, asks for no review and leaves a
 // pending one as it was measured ([Snapshot.JSON] keeps them, for the turn to

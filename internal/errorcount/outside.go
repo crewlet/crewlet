@@ -11,8 +11,6 @@ var outside = map[string]bool{
 	"confluence_reconcile_failed":  true,
 	"confluence_unavailable":       true,
 	"forge_no_cloud_site":          true,
-	"github_reconcile_failed":      true,
-	"github_unavailable":           true,
 	"jira_reconcile_failed":        true,
 	"jira_unavailable":             true,
 	"slack_reconcile_failed":       true,

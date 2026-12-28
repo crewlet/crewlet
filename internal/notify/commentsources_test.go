@@ -30,10 +30,12 @@ var eventStated = regexp.MustCompile(`notify\.Happening(At)?\(`)
 func TestEverySourceSaysWhatARunIsToldOfItsWakes(t *testing.T) {
 	t.Parallel()
 	want := map[string]bool{
-		"artifactsdomain": true, "chatlet": true, "confluence": true, "doclet": true, "github": true,
+		"artifactsdomain": true, "chatlet": true, "confluence": true, "doclet": true,
 		"gitlet": true, "jira": true, "slack": true, "worklet": true,
 		// EVENTS ALONE, whoever wrote what they quote.
 		"accessreview": false, "alarmwake": false, "atlaswake": false,
+		// AN EMAIL IS READ BY NO RUN UNDER WAY: it waits for that of its own thread.
+		"emailwake": false,
 	}
 	parses, declares, states := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	root := filepath.Join(sourcetree.Root(t), "internal")
@@ -71,7 +73,7 @@ func TestEverySourceSaysWhatARunIsToldOfItsWakes(t *testing.T) {
 	// one run gives another.
 	maps.DeleteFunc(states, func(pkg string, _ bool) bool { return !parses[pkg] })
 	stating := map[string]bool{"alarmwake": true, "artifactsdomain": true, "confluence": true,
-		"doclet": true, "github": true, "gitlet": true, "jira": true, "worklet": true}
+		"doclet": true, "gitlet": true, "jira": true, "worklet": true}
 	if !maps.Equal(states, stating) {
 		t.Errorf("the sources that state their events are %v, want %v", states, stating)
 	}

@@ -41,7 +41,6 @@ import (
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/envref"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/integration"
@@ -69,8 +68,6 @@ type Deps struct {
 // AtlasValues are the company's targets the atlas holds, each taken from an
 // integration's own claims.
 type AtlasValues struct {
-	// Repos are GitHub repositories as owner/name.
-	Repos []string
 	// Addresses are public host names a vendor serves the company at.
 	Addresses []string
 	// Connections are the entries each connection to a module has there.
@@ -140,7 +137,7 @@ func open(ctx context.Context, c *config.Company, env *config.Resolver, seat str
 	if d.Connections != nil {
 		connected = d.Connections(held.Connections)
 	}
-	values := valuesOf(c, env, seat, held)
+	values := valuesOf(c, env, seat)
 	probers := probersOf(ctx, c, env, seat, d)
 	for name, of := range connected {
 		values[name], probers[name] = of.Values, of.Prober
@@ -158,7 +155,7 @@ func open(ctx context.Context, c *config.Company, env *config.Resolver, seat str
 // integration's together.
 func declared(connected map[string]connection.Checks) check.Probes {
 	var out check.Probes
-	for _, ps := range []check.Probes{github.Probes(), googleplay.Probes(), googlecloud.Probes()} {
+	for _, ps := range []check.Probes{googleplay.Probes(), googlecloud.Probes()} {
 		out = append(out, ps...)
 	}
 	for _, name := range slices.Sorted(maps.Keys(connected)) {
@@ -219,7 +216,6 @@ func probersOf(ctx context.Context, c *config.Company, env *config.Resolver, sea
 			out[string(kind)] = pr
 		}
 	}
-	add(integration.KindGitHub, func() (check.Prober, error) { return github.NewProber(c, env, d.HTTP) })
 	add(integration.KindGoogleCloud, func() (check.Prober, error) {
 		client, err := googlecloud.ClientFor(c, env, d.HTTP)
 		if err != nil {
@@ -238,7 +234,7 @@ func probersOf(ctx context.Context, c *config.Company, env *config.Resolver, sea
 }
 
 // valuesOf is the company's value of each bound parameter, by integration.
-func valuesOf(c *config.Company, env *config.Resolver, seat string, a AtlasValues) map[string]map[string][]string {
+func valuesOf(c *config.Company, env *config.Resolver, seat string) map[string]map[string][]string {
 	out := map[string]map[string][]string{}
 	put := func(kind integration.Kind, param string, lists ...[]string) {
 		var all []string
@@ -259,14 +255,10 @@ func valuesOf(c *config.Company, env *config.Resolver, seat string, a AtlasValue
 		out[string(kind)][param] = slices.Compact(all)
 	}
 	in := c.Integrations
-	var repos, apps []string
-	if in.GitHub != nil && in.GitHub.Provisioning != nil {
-		repos = in.GitHub.Provisioning.Repos
-	}
+	var apps []string
 	if in.GooglePlay != nil {
 		apps = in.GooglePlay.Apps
 	}
-	put(integration.KindGitHub, "repo", repos, a.Repos)
 	put(integration.KindGooglePlay, "app", apps, seatApps(c, seat))
 	put(integration.KindGoogleCloud, "project", preparedProjects(c, env))
 	return out

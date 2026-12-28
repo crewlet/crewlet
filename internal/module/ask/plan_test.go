@@ -182,7 +182,7 @@ func TestAPlanNobodyCouldAllowIsNone(t *testing.T) {
 		"a secret in a body": {map[string]any{"writes": []any{map[string]any{"method": "POST", "url": api, "as": "company",
 			"body": []any{map[string]any{"secret": "company.admin_key", "in": "json"}}}}}, "has a request that is not sent"},
 		"a file nobody has": {map[string]any{"writes": []any{map[string]any{"method": "POST", "url": api, "as": "company",
-			"body": []any{map[string]any{"file": "a.zip"}}}}}, `has no file to send`},
+			"body": []any{map[string]any{"file": "args.id"}}}}}, `"args.id" is no file of this call: a body names one by its argument`},
 		"something it would keep": {map[string]any{"writes": []any{map[string]any{"method": "POST", "url": api, "as": "company",
 			"keeps": map[string]any{"company.session": "session"}}}}, `the question "plan" keeps nothing`},
 		"another agent's": {map[string]any{"writes": []any{map[string]any{"method": "POST", "url": api, "as": "agent", "agent": "ops"}}},

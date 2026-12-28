@@ -59,9 +59,9 @@ const replayPoll = 10 * time.Second
 // replayRetry is the most a running replay waits before a pass nothing on its
 // subject asked for: one that tries again a copy kept for a reason that may
 // have cleared — a wake the broker did not take, a node that shed, a frame it
-// could not read, a drop that failed — or that lists the subject because the
-// dead letters' last sequence moved, a keep somewhere, which a keep and a drop
-// of the subject's own inside one poll leave its count unmoved by.
+// could not read, a drop that failed — or that lists the subject because its last
+// listing failed, or because the dead letters' last sequence moved: a keep and a drop
+// of its own inside one poll leave its count unmoved.
 //
 // A MINUTE: each of those copies already waited out its group's ten minutes
 // of deliveries, so a minute more is a fraction of its wait, and a pass that
@@ -96,6 +96,9 @@ type replayMemory struct {
 	// kept is how many copies the last pass kept for a reason that may
 	// clear ([letterKept]), which a later pass tries again.
 	kept int
+	// unlisted is whether the last pass could not list the subject, so it
+	// tried none of its copies.
+	unlisted bool
 }
 
 // newReplayMemory is a memory of no pass.
@@ -130,7 +133,8 @@ func (s *Service) replay(ctx context.Context, first chan<- struct{}) {
 		}
 		held := now.Counts[subject]
 		moved := held != marks.Counts[subject]
-		due := since >= replayRetry && held > 0 && (mem.kept > 0 || now.Last != marks.Last)
+		due := since >= replayRetry && held > 0 &&
+			(mem.unlisted || mem.kept > 0 || now.Last != marks.Last)
 		if !moved && !due {
 			continue
 		}
@@ -153,7 +157,7 @@ func (s *Service) replay(ctx context.Context, first chan<- struct{}) {
 func (s *Service) replayPass(ctx context.Context, mem *replayMemory) {
 	subject := UnhandledSubject()
 	kept, err := s.letters.DeadLettersOn(ctx, subject)
-	if err != nil {
+	if mem.unlisted = err != nil; mem.unlisted {
 		log.WarnContext(ctx, "inbound_dead_letters_unread", "subject", subject,
 			"error", err.Error(),
 			"detail", "the inbound group's unhandled deliveries could not be listed, so "+

@@ -241,13 +241,14 @@ func TestRosterOffersAPersonsHandleOnChatlet(t *testing.T) {
 		"`send_dm`")
 	excludes(t, p, "nobody to @-mention", "Working with them")
 
-	// AND A CODE-HOST ACCOUNT IS STILL LISTED, beside the handle.
-	o.Units[0].Roles[1].Contact.GitHubLogin = "jane"
+	// AND AN ACCOUNT ON AN APP IS STILL LISTED, beside the handle.
+	o.PeopleApps = map[string]org.PeopleApp{"hub": {Title: "Acme Hub", Mention: []string{"@", ""}}}
+	o.Units[0].Roles[1].Contact.Accounts = map[string]string{"hub": "jane"}
 	o.Normalize()
 	seat = seatIn(o, "lead")
 	seat.Chatlet = true
 	with := BuildExecutor(seat, ExecutorInput{}).Text
-	contains(t, with, "GitHub ID: jane", "  - Chat: @jane-founder")
+	contains(t, with, "Acme Hub ID: jane", "  - Chat: @jane-founder")
 	excludes(t, with, "nobody to @-mention", "Working with them")
 }
 
@@ -273,20 +274,20 @@ func TestRosterTellsHowToNameAPersonOnAConnectedApp(t *testing.T) {
 			},
 		}},
 	}
-	told := func(login string, accounts map[string]string) string {
-		contact.GitHubLogin, contact.Accounts = login, accounts
+	told := func(accounts map[string]string) string {
+		contact.Accounts = accounts
 		o.Normalize()
 		return BuildExecutor(seatIn(o, "lead"), ExecutorInput{}).Text
 	}
-	p := told("", map[string]string{"tracker": "jane"})
+	p := told(map[string]string{"tracker": "jane"})
 	contains(t, p, "  - Acme Tracker ID: jane", "  - To mention them on Acme Tracker, write: @[jane]")
 	excludes(t, p, "nobody to @-mention")
 
-	p = told("", map[string]string{"desk": "jane"})
+	p = told(map[string]string{"desk": "jane"})
 	contains(t, p, "  - Acme Desk ID: jane", "nobody to @-mention")
 	excludes(t, p, "To mention them on")
 
-	contains(t, told("jane", map[string]string{"desk": "jane"}), "  - GitHub ID: jane", "  - Acme Desk ID: jane")
+	contains(t, told(map[string]string{"desk": "jane", "tracker": "jane"}), "  - Acme Tracker ID: jane", "  - Acme Desk ID: jane")
 }
 
 // -- Document structure ---------------------------------------------------

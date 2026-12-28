@@ -15,9 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
-	"github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleads"
 	"github.com/crewlet/crewlet/internal/googleanalytics"
 	"github.com/crewlet/crewlet/internal/googlecloud"
@@ -170,16 +168,15 @@ func guides() []plan.Input {
 	seat := seated(plan.SeatRead{Identity: invited("none", "")})
 	seat.Seat.Level, seat.Seat.LevelName = "", ""
 	return []plan.Input{
-		play(), seated(plan.SeatRead{Identity: invited("none", "")}), seat, awsSeat(plan.SeatRead{}),
+		play(), seated(plan.SeatRead{Identity: invited("none", "")}), seat, analyticsSeat(plan.SeatRead{}),
 		slackSeat(plan.SeatRead{}),
 		in("google_analytics", googleanalytics.Guide(), googleanalytics.Requirements(nil)),
 		in("google_ads", googleads.Guide(), googleads.Requirements(nil)),
 		in("search_console", searchconsole.Guide(), searchconsole.Requirements(nil)),
 		in("admob", admob.Guide(), admob.Requirements(nil)),
 		in("adsense", adsense.Guide(), adsense.Requirements(nil)),
-		in("aws", aws.Guide(), aws.Requirements(nil, "Acme", nothing)),
 		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
-		in("github", github.Guide(), github.Requirements(nil, nothing)),
+		in("shop", setup.Guide{Prepare: shopGuide()}, shopForm("", "")),
 		in("meta_ads", metaads.Guide(), metaads.Requirements(nil, nothing)),
 		in("apple_ads", appleads.Guide(), appleads.Requirements(nil, nothing)),
 		in("google_cloud", googlecloud.Guide(), googlecloud.Requirements("Acme", nil, nothing)),
@@ -250,14 +247,14 @@ func TestNoStepTheEngineSeesIsThePersonsWord(t *testing.T) {
 	}
 }
 
-// awsSeat is AWS's setup with SRE's goal at Operate: a lane
+// analyticsSeat is Google Analytics' setup with SRE's goal at Operate: a lane
 // granted by a level that narrows nobody, read as read.
-func awsSeat(read plan.SeatRead) plan.Input {
-	read.Levelled, read.Integration = true, "AWS"
-	return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "aws", Requirements: aws.Requirements(nil, "Acme",
-		func(string) (string, bool) { return "", false }), Prepare: aws.Guide().Prepare},
+func analyticsSeat(read plan.SeatRead) plan.Input {
+	read.Levelled, read.Integration = true, "Google Analytics"
+	return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "google_analytics",
+		Requirements: googleanalytics.Requirements(nil), Prepare: googleanalytics.Guide().Prepare},
 		Values: outside.Values{},
-		Seat: &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "aws", LaneName: "AWS",
+		Seat: &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "google_analytics", LaneName: "Google Analytics",
 			Level: "operate", LevelName: "Operate"},
 		SeatRead: read}
 }
@@ -286,8 +283,8 @@ func TestASeatGoalFollowsItsLanesShapeAndCanFinish(t *testing.T) {
 		title string
 		args  map[string]any
 	}{
-		{"a levelled lane", awsSeat, "Turn SRE on at Operate",
-			map[string]any{"handle": "sre", "integration": "aws", "enabled": true, "access": "operate"}},
+		{"a levelled lane", analyticsSeat, "Turn SRE on at Operate",
+			map[string]any{"handle": "sre", "integration": "google_analytics", "enabled": true, "access": "operate"}},
 		{"an on-or-off lane", slackSeat, "Turn SRE on",
 			map[string]any{"handle": "sre", "integration": "slack", "enabled": true}},
 	} {

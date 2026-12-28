@@ -445,12 +445,13 @@ It restores, a line of progress for each step:
    then renamed into place with no stale `-wal` beside it.
 8. **The stop of the agents' [email](../concepts/email.md)**, where the backup
    holds any. The restored company knows nothing of what its emails did after
-   the backup: an answer that arrived long ago would go out once more, and one
-   that was erased since is back. So no node takes, checks or sends an email
-   until an administrator has looked at both and run `crewlet email resume`.
-   `crewlet email status` and the log line `email_stopped` of every node say
-   so. This stop takes the place of one that the backup holds, and names whose
-   that was, who has to agree as well.
+   the backup: an answer that arrived long ago would go out once more, whoever
+   got one since would be told that there is none, and an email that was erased
+   since is back. So no node takes, checks or sends an email until an
+   administrator has [looked at them](#before-email-goes-on) and run `crewlet
+   email resume`. `crewlet email status` and the log line `email_stopped` of
+   every node say so. This stop takes the place of one that the backup holds,
+   and names whose that was, who has to agree as well.
 
 Then the marker is removed.
 
@@ -461,6 +462,17 @@ store files and objects and points the record.
 
 Then start the node and, before anybody is told the restore is finished, run
 [`crewlet iam invalidate-all`](#the-last-step-is-crewlet-iam-invalidate-all).
+
+#### Before email goes on
+
+[`crewlet email list`](../reference/cli.md#crewlet-email) shows what goes out once the stop is lifted:
+
+| | Goes out |
+|---|---|
+| `-state checking,rewrite,waiting` | what your agents had written |
+| `-state accepted,handed` | Crewlet's fixed sentence that there is no answer, to each of these writers whose day is over by then, also to one who got an answer after the backup |
+
+[`crewlet email erase`](../concepts/email.md#erasing) takes out what must not go, and what has to be erased once more: `-address` one writer with everything to and from them, `-waiting` all that is written, `-all` everything. Without `-address` or `-all` the fixed sentence goes out, since `-waiting` doesn't hold it back.
 
 ### Restoring from a bucket
 
@@ -567,14 +579,15 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   the answers hold at the old largest totals, meter by meter, until the usage
   since passes them.
 - **Stop the agents' email** before any node starts, where the company has
-  any, for the reason [a restore does](#restoring): what went out since the
+  any and also where whole machines come back from a disk image, for the reason [a restore does](#restoring): what went out since the
   backup would go out again. It takes the place of a stop that stands, so ask
   whoever set that one too (`nats kv get` on the same key). An administrator
-  lifts it with `crewlet email resume`, once somebody has looked:
+  lifts it with `crewlet email resume`, once somebody has
+  [looked](#before-email-goes-on):
 
   ```sh
   nats kv put crewlet_statelog_positions email_stop.company "{\"by\":\"restore by hand\",\"by_kind\":\"system\",
-    \"reason\":\"Restored by hand. What went out since the backup would go out again, and what was erased since is back.\",
+    \"reason\":\"Restored by hand. What went out since the backup would go out again, whoever got an answer since would be told that there is none, and what was erased since is back.\",
     \"at\":\"$(date -u +%FT%TZ)\"}"
   ```
 - **Put back where every node stood**, before any node starts, with the

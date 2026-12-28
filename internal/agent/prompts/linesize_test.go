@@ -25,7 +25,7 @@ const lineBound = 400
 // is read where it is named prompt*.go or builds a notification's prompt.
 var speakers = []string{"internal/accessreview", "internal/advisor/modelpass", "internal/agent/prefetch",
 	"internal/agent/prompts", "internal/agent/runner", "internal/agent/turn", "internal/capability",
-	"internal/events/types", "internal/harnessprompt", "internal/notify"}
+	"internal/emailwake", "internal/events/types", "internal/harnessprompt", "internal/notify"}
 
 // wakePrompt is a notification source's prompt being built ([notify.Prompt]).
 var wakePrompt = regexp.MustCompile(`\) Build\(\w* ?(notify\.)?Inbound, \w* ?(notify\.)?Parties\) string`)
@@ -75,7 +75,7 @@ func TestEveryLineTheEngineWritesAModelIsShort(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	for _, dir := range append(slices.Clone(speakers), "internal/assistant", "internal/atlaswake", "internal/github") {
+	for _, dir := range append(slices.Clone(speakers), "internal/assistant", "internal/atlaswake", "internal/jira") {
 		if read[dir] == 0 {
 			t.Errorf("no string of %s was read", dir)
 		}

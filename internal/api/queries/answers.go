@@ -193,7 +193,7 @@ type Sources struct {
 	WithheldContacts func() func(handle string) bool
 
 	// Env resolves a `${VAR}` a seat's CONTACT IDS carry — a Slack user id,
-	// a GitHub login — through the serving node's own chain: its secret
+	// an account at a connected app — through the serving node's own chain: its secret
 	// store, then the environment it was handed (the engine's
 	// LookupSecret). `colleague` reports those ids, and a seat's own lookup
 	// resolves them through the same chain ([builtin.Corpus]). Nil reads
@@ -275,6 +275,10 @@ type Sources struct {
 	// Email is what the answering node knows of agents' email. Nil leaves `email_status`
 	// unregistered.
 	Email EmailReader
+
+	// EmailBook is the book of the company's emails, as people read it (emails.go). Nil
+	// leaves `email_messages` and `email_message` unregistered.
+	EmailBook EmailBook
 
 	// Insights is the fleet's record of the operating insights the company
 	// shares (ADR-0119); nil leaves `diagnostics_insights` unregistered.
@@ -944,6 +948,12 @@ func Register(r *Registry, s Sources) {
 		// as the switch and the stop are: it names servers, their addresses and what
 		// each lacks.
 		r.Register("email_status", Requires(iam.GrantAdmin), s.emailStatus)
+	}
+	if s.EmailBook != nil {
+		// WHAT AN AGENT GOT AND SENT BY EMAIL, its leads' and an administrator's to read as
+		// its trail is, and no agent's and never Ask Crewlet's.
+		r.Register("email_messages", DecidedBy(authz.ActionEmailRead), s.emailMessages)
+		r.Register("email_message", DecidedBy(authz.ActionEmailRead), s.emailMessage)
 	}
 	if s.OperatorLimits != nil {
 		// WHAT WHATEVER RUNS THE ENGINE TELLS THE MEMBERS, everybody's,

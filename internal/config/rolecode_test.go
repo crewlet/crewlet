@@ -18,7 +18,8 @@ import (
 // its tiers as config's constants; it is held here all the same, element by
 // element, because a tier added on one side and not the other would validate
 // here and be read as read-only there, or be refused here and be perfectly
-// good there. A GitHub App reads no tier: its access is its own permissions.
+// good there. An account at a connected code host reads no
+// tier: its access is its own setting there.
 func TestRoleCodeAccessIsTheOneVocabulary(t *testing.T) {
 	t.Parallel()
 	if tiers := gitlet.Tiers(); len(tiers) != len(config.CodeAccessTiers) {
@@ -70,8 +71,7 @@ func TestASeatsCodeAccessDefaultsToTheLeastAccess(t *testing.T) {
 // refused at the key it was written at with a sentence naming all three. No
 // tag shipped role.code.access, so nothing was ever written in another
 // spelling and nothing needs reading in one: a second spelling — `full-access`
-// beside `full_access`, or the case and space the tier's reader under
-// integrations.github folded — would be a compatibility path for a version
+// beside `full_access`, or one in another case — would be a compatibility path for a version
 // that never existed. The schema lists the same three as the field's enum
 // (TestSchemaEnumsMatchTheValidators), so an editor underlines exactly what
 // the engine refuses.
@@ -120,7 +120,7 @@ func TestACodeAccessIsOneOfItsThreeTiers(t *testing.T) {
 // document is refused for it; a block that says nothing is not, and a written
 // read_only is.
 //
-// AN ADMISSION RULE, like a human seat's own GitHub App beside it, because nothing
+// AN ADMISSION RULE, like an integration's block on a human seat beside it, because nothing
 // running reads a tier off a human seat: the native grant skips one. So a revision
 // being APPLIED that carries one runs, which lets a later build relax the rule without
 // this build refusing, mid rolling upgrade, a revision its newer peer admitted and

@@ -166,6 +166,68 @@ func TestAStopTheNodeHasNotHeardOfIsAnswered(t *testing.T) {
 	}
 }
 
+// EMAIL IS OFF FOR SURE ONLY BY WHAT HOLDS ON EVERY NODE: a stop or a hold that the store has at
+// this moment, or the switch of the revision the fleet is on. What a node has in its memory may
+// be over, and everything would be erased while the other nodes take email.
+//
+// Mutation: answer from emailOffs, or by the settings of a node that lags behind the fleet.
+func TestEmailIsOffOnlyByWhatHoldsOnEveryNode(t *testing.T) {
+	t.Parallel()
+	on, off := emailDoc, strings.Replace(emailDoc, "enabled: true", "enabled: false", 1)
+	const yes, no, unknown = "off", "on", "nobody can tell"
+	for name, tc := range map[string]struct {
+		doc    string
+		behind bool // the fleet is on another revision than the node
+		stands func(ctx context.Context, e *Engine, fleet *deafFleet) error
+		want   string
+	}{
+		"with email on":  {doc: on, want: no},
+		"with email off": {doc: off, want: yes},
+		"with email off in settings the fleet has left": {doc: off, behind: true, want: unknown},
+		"stopped, which the node hasn't heard yet": {doc: on, want: yes, stands: func(ctx context.Context, _ *Engine, fleet *deafFleet) error {
+			_, _, err := fleet.CreateEmailStop(ctx, coord.EmailStop{By: "jane-doe", ByKind: iam.ActorHuman, Reason: "a complaint", At: time.Now()})
+			return err
+		}},
+		"resumed, which the node hasn't heard yet": {doc: on, want: no, stands: func(ctx context.Context, e *Engine, _ *deafFleet) error {
+			e.adoptEmailStop(ctx, &coord.EmailStop{By: "jane-doe", Version: 7})
+			return nil
+		}},
+		"on hold, which the node hasn't heard yet": {doc: on, behind: true, want: yes, stands: func(ctx context.Context, _ *Engine, fleet *deafFleet) error {
+			_, _, err := fleet.SetOperatorLimits(ctx, coord.OperatorLimits{Hold: billingHold(), SetAt: time.Now()})
+			return err
+		}},
+		"no longer on hold, which the node hasn't heard yet": {doc: on, want: no, stands: func(ctx context.Context, e *Engine, _ *deafFleet) error {
+			e.adoptCompanyHold(ctx, billingHold())
+			return nil
+		}},
+		"with the store away": {doc: off, want: unknown, stands: func(_ context.Context, _ *Engine, fleet *deafFleet) error {
+			fleet.away = true
+			return nil
+		}},
+	} {
+		fleet, c := &deafFleet{memoryFleet: coordmem.NewFleet()}, emailCompany(t, tc.doc)
+		c.ActivatedAt = activate(t, &rosterFleet{memoryFleet: fleet.memoryFleet}, "r1").At
+		if tc.behind {
+			activate(t, &rosterFleet{memoryFleet: fleet.memoryFleet}, "r2")
+		}
+		e := emailNode(fleet.memoryFleet, "node-a", c)
+		e.backends.Fleet = fleet
+		if tc.stands != nil {
+			if err := tc.stands(t.Context(), e, fleet); err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+		}
+		is, err := e.EmailIsOff(t.Context())
+		got := map[bool]string{true: yes, false: no}[is]
+		if err != nil {
+			got = unknown
+		}
+		if got != tc.want {
+			t.Errorf("%s: the answer is %q (%v), want %q", name, got, err, tc.want)
+		}
+	}
+}
+
 // THE STOP WINS OVER THE SWITCH ON EVERY NODE UNTIL SOMEBODY LIFTS IT: no revision that
 // has email on changes that, nor a store that stops telling the nodes, which keep what
 // they read and hear the lift once they can. A watch that answered and ended is begun
@@ -947,7 +1009,7 @@ func TestWhatNeedsAnOpenDoorEndsWithEmail(t *testing.T) {
 // A NODE FOLLOWS THE COMPANY'S EMAIL FROM ITS START TO ITS END, as [New] and [Engine.Stop] wire
 // it: with email on it asks its tests, each of which has its answer, a stop in the store ends
 // that, one this build can't read too, and nothing of email goes on once the node is gone. The
-// door stays shut, since neither checking model has a program here.
+// door stays shut, since neither checking model has a program here and nobody outside answers.
 //
 // Mutation: leave watchEmailStop or startEmail out of New, or leaveEmailStop out of the
 // teardown, or raise a stop that doesn't decode.
@@ -963,7 +1025,7 @@ func TestANodeFollowsTheCompanysEmailFromStartToEnd(t *testing.T) {
 	off := func() bool { return e.mailStatus().State == coord.MailOff }
 	shut := func() bool {
 		got := e.mailStatus()
-		return got.State == coord.MailShut && len(got.Tests) == 3 && got.Tests[0].Answer == coord.MailYes &&
+		return got.State == coord.MailShut && len(got.Tests) == len(e.emailTests()) && got.Tests[0].Answer == coord.MailYes &&
 			got.Tests[1].Answer == coord.MailNo && got.Tests[2].Answer == coord.MailNo
 	}
 	waitFor(t, "a node whose company has email to ask its tests", shut)

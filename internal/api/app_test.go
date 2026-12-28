@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -35,6 +36,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
@@ -137,6 +139,7 @@ type fakeRuntime struct {
 	trusts repoconfigapi.Store
 
 	email      emailState
+	emailBook  emailapi.Book
 	emailStops emailapi.Store
 
 	// presenceHangs makes Fleet's presence read one that never returns on
@@ -212,6 +215,31 @@ type emailState engine.EmailState
 func (s emailState) EmailState(context.Context) (engine.EmailState, error) {
 	return engine.EmailState(s), nil
 }
+
+// EmailIsOff is off where a case has a reason why.
+func (f *fakeRuntime) EmailIsOff(context.Context) (bool, error) { return len(f.email.Off) > 0, nil }
+
+// EmailBook is the book of emails a case has, an empty one where it says nothing.
+func (f *fakeRuntime) EmailBook() emailapi.Book {
+	if f.emailBook == nil {
+		return noEmails{}
+	}
+	return f.emailBook
+}
+
+// noEmails is a book without an email in it.
+type noEmails struct{}
+
+func (noEmails) List(context.Context, email.Filter) ([]email.Message, bool, error) {
+	return nil, false, nil
+}
+func (noEmails) Body(context.Context, uuid.UUID) (email.Body, error) {
+	return email.Body{}, email.ErrLost
+}
+func (noEmails) Original(context.Context, uuid.UUID) (io.ReadCloser, error) {
+	return nil, email.ErrLost
+}
+func (noEmails) Delete(context.Context, email.Filter) (int, error) { return 0, nil }
 
 // EmailStops is the stop of email's store, nil where a case sets none.
 func (f *fakeRuntime) EmailStops() emailapi.Store { return f.emailStops }
@@ -431,12 +459,6 @@ func (nobodyHolds) HolderRecord(_ context.Context, login string) (string, error)
 	return "", fmt.Errorf("%w: %s", iam.ErrNoHolder, login)
 }
 
-// noAppFlow is a GitHub App completer that completes nothing.
-type noAppFlow struct{}
-
-func (noAppFlow) Complete(context.Context, string, string) (string, error) { return "", nil }
-func (noAppFlow) InstallURL(context.Context, string) string                { return "" }
-
 // active is a company revision that is active, for the cases about a
 // configured node.
 func active(t *testing.T) func() (*config.Company, *org.Organization) {
@@ -530,9 +552,6 @@ func withRequired(opts api.Options) api.Options {
 	}
 	if opts.Inbound.SettingsAt == nil {
 		opts.Inbound.SettingsAt = func() time.Time { return time.Time{} }
-	}
-	if opts.Inbound.AppFlow == nil {
-		opts.Inbound.AppFlow = noAppFlow{}
 	}
 	if opts.Inbound.CloudIDs == nil {
 		opts.Inbound.CloudIDs = atlassian.NewCloudIDs(atlassian.CloudIDOptions{})
@@ -629,7 +648,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 	for _, field := range []string{
 		"Runtime", "Sources.Company", "Sources.Events", "Sources.NodeID",
 		"Sources.Chart", "Sources.Holders", "Sources.WithheldContacts", "Sources.Coord",
-		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.SettingsAt", "Inbound.AppFlow", "Inbound.CloudIDs",
+		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.SettingsAt", "Inbound.CloudIDs",
 		"Config", "Secrets", "Setup", "Models", "Modules", "Retention", "Capacity", "FleetBroker", "FleetNodes", "Backup",
 		"AuthEvents", "Inbox", "Credentials", "ChatLive", "Nodes", "Code", "Audit",
 	} {

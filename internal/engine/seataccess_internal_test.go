@@ -215,14 +215,13 @@ func TestEveryAccessPassRunsThroughTheSeatAccessWrapper(t *testing.T) {
 // AN INTEGRATION WHOSE CREDENTIALS ARE HANDED IN IS NEVER SYNCED AT THE VENDOR
 // (D4b): the sync opens no session, writes no ledger record, and says once that
 // the agents' accounts are managed outside Crewlet; the same company on a
-// deployment the engine writes is synced. GitHub on a managed deployment is
-// the case: its apps are made outside Crewlet whatever the block says.
+// deployment the engine provisions is synced. Slack without a configuration token is the case.
 //
-// Mutation: drop the mode gate, and the managed deployment's sync reaches the
-// ledger and the vendor.
+// Mutation: drop the mode gate, and the first company's sync reaches the ledger and
+// the vendor.
 func TestAnExternalIntegrationIsNeverSyncedAtTheVendor(t *testing.T) {
 	t.Parallel()
-	company := specCompany(t, `
+	handedIn := specCompany(t, `
 name: Acme
 providers:
   sandbox: {fake: true}
@@ -230,38 +229,35 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  github:
-    enabled: true
-    webhook_secret: "whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM="
-    provisioning: {org: acme}
+  slack: {}
 roles:
   - name: Builder
     handle: builder
     llm: zulu
     integrations:
-      github: {enabled: true}
+      slack: {enabled: true, bot_token: "${BUILDER_BOT}", signing_secret: "${BUILDER_SIGNING}"}
 `)
 	// NO FLEET STORE: a sync that got past the gate would fail reading the
 	// ledger, which is how the test tells the two apart without a vendor.
-	managed := &Engine{companyManaged: true}
-	managed.epoch.current.Store(company)
-	report, err := managed.syncSeatAccess(t.Context(), integration.KindGitHub, seatSync{})
+	managed := &Engine{}
+	managed.epoch.current.Store(handedIn)
+	report, err := managed.syncSeatAccess(t.Context(), integration.KindSlack, seatSync{})
 	if err != nil {
-		t.Fatalf("a managed deployment's GitHub sync = %v, want it answered without the vendor", err)
+		t.Fatalf("the sync of credentials handed in = %v, want it answered without the vendor", err)
 	}
 	if len(report.Findings) != 1 || report.Findings[0].Kind != integration.FindingCoveragePartial ||
 		!strings.Contains(report.Findings[0].Title, "managed outside Crewlet") || len(report.Records) != 0 {
 		t.Fatalf("report = %+v, want the one managed-outside finding and no record", report)
 	}
 	written := &Engine{}
-	written.epoch.current.Store(company)
-	if _, err := written.syncSeatAccess(t.Context(), integration.KindGitHub, seatSync{}); err == nil ||
+	written.epoch.current.Store(googleCloudCompany(t))
+	if _, err := written.syncSeatAccess(t.Context(), integration.KindGoogleCloud, seatSync{}); err == nil ||
 		errors.Is(err, integration.ErrNotConfigured) {
-		t.Fatalf("an engine-written deployment's GitHub sync = %v, want it to reach the ledger", err)
+		t.Fatalf("the sync of a company the engine provisions = %v, want it to reach the ledger", err)
 	}
 	// AN INTEGRATION THE COMPANY DOES NOT CONNECT is not configured, and
 	// says nothing.
-	if _, err := managed.syncSeatAccess(t.Context(), integration.KindAWS, seatSync{}); !errors.Is(err, integration.ErrNotConfigured) {
+	if _, err := managed.syncSeatAccess(t.Context(), integration.KindGoogleCloud, seatSync{}); !errors.Is(err, integration.ErrNotConfigured) {
 		t.Fatalf("an unconnected integration's sync = %v, want it not configured", err)
 	}
 }

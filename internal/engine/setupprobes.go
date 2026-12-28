@@ -5,9 +5,7 @@ import (
 	"github.com/crewlet/crewlet/internal/adsense"
 	"github.com/crewlet/crewlet/internal/appleads"
 	"github.com/crewlet/crewlet/internal/atlassian"
-	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/confluence"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleads"
 	"github.com/crewlet/crewlet/internal/googleanalytics"
 	"github.com/crewlet/crewlet/internal/googlecloud"
@@ -36,8 +34,6 @@ func SetupProbes() map[integration.Kind]setup.Probe {
 		integration.KindMetaAds:         metaads.Probe(),
 		integration.KindAppleAds:        appleads.Probe(),
 		integration.KindConfluence:      confluence.Probe(nil),
-		integration.KindAWS:             awsint.Probe(nil),
-		integration.KindGitHub:          github.Probe(nil),
 		integration.KindGoogleCloud:     googlecloud.Probe(nil),
 		integration.KindGoogleAds:       googleads.Probe(nil),
 		integration.KindGooglePlay:      googleplay.Probe(nil),

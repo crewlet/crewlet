@@ -86,6 +86,7 @@ func TestARestoredCompanySendsNothingUnasked(t *testing.T) {
 			}
 			if stop != nil && (stop.By != restoreStopsAs || stop.ByKind != iam.ActorSystem ||
 				!strings.Contains(stop.Reason, m.TakenAt.UTC().Format("2 January 2006")) ||
+				!strings.Contains(stop.Reason, "hear there is none") ||
 				strings.Contains(stop.Reason, omarsStop.By) != (c.from == stopped)) {
 				t.Errorf("whoever asks is told: %+v", stop)
 			}
@@ -194,7 +195,7 @@ func TestARestoresStopTakesThePlaceOfAnother(t *testing.T) {
 				t.Fatalf("%s: %v, %v", name, made, err)
 			}
 		}
-		if err := stopEmailAnew(t.Context(), fleet, taken); err != nil {
+		if _, err := stopEmailAnew(t.Context(), fleet, restoresStop(taken)); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		stop, _, err := fleet.EmailStop(t.Context())
@@ -202,7 +203,7 @@ func TestARestoresStopTakesThePlaceOfAnother(t *testing.T) {
 			!strings.Contains(stop.Reason, "27 December 2026, 15:04 UTC") || !strings.Contains(stop.Reason, "`crewlet email resume`") {
 			t.Errorf("%s: whoever asks is told %+v, %v", name, stop, err)
 		}
-		if asks := "Ask " + c.names + " too, who had stopped email on 20 December 2026."; strings.Contains(stop.Reason, asks) != (c.names != "") ||
+		if asks := "Ask " + c.names + " too, who had stopped it on 20 December 2026."; strings.Contains(stop.Reason, asks) != (c.names != "") ||
 			strings.Contains(stop.Reason, "Ask") != (c.names != "") || strings.Contains(stop.Reason, omarsStop.Reason) {
 			t.Errorf("%s: whoever asks is told: %s", name, stop.Reason)
 		}

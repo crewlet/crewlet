@@ -194,6 +194,7 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a test that passes no word": {[]string{"[Usage, Members]", "{not: Delete}"}, "json.operationName to something else than its values"},
 		"a body and a part of it":    {[]string{`body: "{}"`, `body: "{}", when: {json.a: b}`}, "has both body, all that is sent, and when, a part of it"},
 		"a test of what is there":    {[]string{"[Usage, Members]", "{present: false}"}, "json.operationName to something else than its values"},
+		"a test that nothing passes": {[]string{"[Usage, Members]", `["", Usage]`}, "json.operationName to an empty text, which passes a request that says nothing of it"},
 
 		"a tool of no program":     {[]string{program, ""}, "tools.usage is done by the module's program, and the file has none"},
 		"a value of no program":    {[]string{program, ""}, "company.keeps.org.by is done by the module's program, and the file has none"},

@@ -203,8 +203,8 @@ type Proof struct {
 	Aligned Answer `json:"aligned"`
 }
 
-// proves is whether p proves the writer.
-func (p Proof) proves() Answer { return p.Verdict.holds().and(p.Aligned) }
+// Proves is whether p proves the writer: it holds, and its domain speaks for the writer's.
+func (p Proof) Proves() Answer { return p.Verdict.holds().and(p.Aligned) }
 
 // valid is whether p is one that there can be for a writer at that domain. relaxed is
 // whether his DMARC record takes a proof from another domain of his owner's.
@@ -266,10 +266,10 @@ func unread(why Reason) Result {
 func (r Result) sum(spent bool) Result {
 	signed, elsewhere := No, r.SPF.Verdict == VerdictPass
 	for _, s := range r.Signatures {
-		signed = signed.or(s.proves())
+		signed = signed.or(s.Proves())
 		elsewhere = elsewhere || s.Verdict == VerdictPass
 	}
-	r.Proven, r.Both = r.SPF.proves().or(signed), r.SPF.proves().and(signed)
+	r.Proven, r.Both = r.SPF.Proves().or(signed), r.SPF.Proves().and(signed)
 	r.Reason, r.Domain = "", ""
 	switch {
 	case r.Proven == Yes:
@@ -290,13 +290,13 @@ func (r Result) sum(spent bool) Result {
 // signatures are over the ones called over. Where SPF proves the writer, none is unproven:
 // all of the message came from a server that his domain lists.
 func (r Result) unproven(header mailtext.Header, over [][]string) (open []Line) {
-	if r.Proven != Yes || r.SPF.proves() == Yes {
+	if r.Proven != Yes || r.SPF.Proves() == Yes {
 		return nil
 	}
 	for _, line := range Lines {
 		_, found := header.First(string(line))
 		for i, s := range r.Signatures {
-			found = found && (s.proves() != Yes || !slices.Contains(over[i], string(line)))
+			found = found && (s.Proves() != Yes || !slices.Contains(over[i], string(line)))
 		}
 		if found {
 			open = append(open, line)
@@ -322,7 +322,7 @@ func (r Result) Valid() bool {
 			return !s.valid(writer, record && !r.DMARC.StrictDKIM) || s.Verdict == VerdictNone || s.Verdict == VerdictSoftFail
 		}) &&
 		(!record || r.DMARC.Policy.Valid() && within(writer, r.DMARC.Domain)) &&
-		slices.Equal(r.Unproven, unproven) && (len(unproven) == 0 || r.Proven == Yes && r.SPF.proves() != Yes) &&
+		slices.Equal(r.Unproven, unproven) && (len(unproven) == 0 || r.Proven == Yes && r.SPF.Proves() != Yes) &&
 		reflect.DeepEqual(r, r.sum(r.Reason == ReasonTooManyQuestions))
 }
 
