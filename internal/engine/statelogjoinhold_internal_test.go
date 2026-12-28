@@ -386,14 +386,11 @@ func TestAnAdoptionIsHeldToWhatTheNodeHadRead(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatalf("rejoin: %v", err)
 	}
-	s.recovering.Lock() // another recovery, right after
-	s.judgesReadAgain(ctx, running)
-	s.recovering.Unlock()
-	if !running.unjudged.Load() {
-		t.Error("a beat judged the rows while a recovery held them")
-	}
 	// UNTIL A BEAT JUDGES THEM it writes, and reads what it wrote, as the donor does.
 	writesIdentity(t, e, "before-the-first-beat")
+	s.recovering.Lock() // by another recovery, once the loop has read its checkpoint: a beat leaves its rows alone
+	s.judgesReadAgain(ctx, running)
+	s.recovering.Unlock()
 	if !running.unjudged.Load() || running.runner.LostRead() != nil {
 		t.Fatalf("with no beat since the adoption the node asks %+v, want nothing judged yet", running.runner.LostRead())
 	}
