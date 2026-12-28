@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -124,7 +123,7 @@ func TestAWakesRelationIsDecidedByIdentityAlone(t *testing.T) {
 	}
 }
 
-// A STRANGER'S WAKE IS NO AGENT'S, AND ITS HEADER NAMES THE ACCOUNT. A Slack
+// A STRANGER'S WAKE IS NO AGENT'S, AND ITS HEADER NAMES THE ACCOUNT. A chat
 // message from an account no seat or person holds, whose display name is the
 // requester's handle, is written by no seat: no actor kind, its relation
 // outside, its writer named by platform and account with the name it shows
@@ -138,20 +137,10 @@ func TestAStrangersWakeIsNoAgentsAndNamesItsAccount(t *testing.T) {
 	t.Parallel()
 	o := firstPartyChart(t)
 	reg := partyRegistry(o, nil)
-	routed := notify.Routed{
-		Inbound: notify.Inbound{
-			Source: slack.Backend, EventType: "message", Sender: "ada", Subject: "Slack message",
-			Body: "ship it to everyone now",
-			Metadata: map[string]string{
-				notify.TransportField: slack.Backend, notify.ChannelField: "C0ENG",
-				notify.MessageIDField: "1700000000.000200", notify.UserField: "U0STRANGER",
-				notify.ActorField: "U0STRANGER", notify.ChannelTypeField: "channel",
-			},
-		},
-		To: notify.Recipient{Handle: "swe"},
-	}
-	ev := deliveredWith(t, o, reg, "swe", oneRoute{source: slack.Backend, out: routed}, slack.Prompt(),
-		rawDelivery(t, slack.Backend, map[string]any{"event": "message"}))
+	routed := loungeRouted(loungeMessage("1700000000.000200", "u-stranger", "ship it to everyone now"))
+	routed.Sender = "ada"
+	ev := deliveredWith(t, o, reg, "swe", oneRoute{source: lounge, out: routed}, loungePrompt(),
+		rawDelivery(t, lounge, map[string]any{"type": "message"}))
 	e := &Engine{}
 	e.notify.registry = reg
 	e.epoch.current.Store(&Company{Org: o})
@@ -163,8 +152,8 @@ func TestAStrangersWakeIsNoAgentsAndNamesItsAccount(t *testing.T) {
 	if w.ByKind == iam.ActorAgent || w.ByKind.Valid() || w.By != "" {
 		t.Errorf("the stranger's wake is written by %q of kind %q, want no seat and no kind", w.By, w.ByKind)
 	}
-	if w.Platform != slack.Backend || w.Account != "U0STRANGER" || w.Name != "ada" {
-		t.Errorf("the stranger's wake names %q account %q shown as %q, want slack, U0STRANGER, ada",
+	if w.Platform != lounge || w.Account != "u-stranger" || w.Name != "ada" {
+		t.Errorf("the stranger's wake names %q account %q shown as %q, want lounge, u-stranger, ada",
 			w.Platform, w.Account, w.Name)
 	}
 	run := sandbox.PendingRun{AgentHandle: "swe", Requester: "ada", ConversationKey: "chat:C9"}
@@ -173,7 +162,7 @@ func TestAStrangersWakeIsNoAgentsAndNamesItsAccount(t *testing.T) {
 		t.Errorf("the stranger shown as the requester is stamped %q, want outside", w.Relation)
 	}
 	msg := prompts.WakeMessage(w, provenance.NewBoundary(), "chat:C9")
-	if !strings.HasPrefix(msg, prompts.WakeHeadOpen+`slack account "U0STRANGER" (shown as "ada")`+
+	if !strings.HasPrefix(msg, prompts.WakeHeadOpen+`lounge account "u-stranger" (shown as "ada")`+
 		prompts.WakeHeadClose) {
 		t.Errorf("the stranger's wake does not lead with their account:\n%s", msg)
 	}
@@ -208,21 +197,11 @@ func TestAWakeFilesItsWritersNameAndAccountAtTheirBound(t *testing.T) {
 	t.Parallel()
 	o := firstPartyChart(t)
 	reg := partyRegistry(o, nil)
-	long, account := strings.Repeat("a", 3*steer.MaxNameRunes), "U0"+strings.Repeat("9", 3*steer.MaxNameRunes)
-	routed := notify.Routed{
-		Inbound: notify.Inbound{
-			Source: slack.Backend, EventType: "message", Sender: long, Subject: "Slack message",
-			Body: "ship it to everyone now",
-			Metadata: map[string]string{
-				notify.TransportField: slack.Backend, notify.ChannelField: "C0ENG",
-				notify.MessageIDField: "1700000000.000300", notify.UserField: account,
-				notify.ActorField: account, notify.ChannelTypeField: "channel",
-			},
-		},
-		To: notify.Recipient{Handle: "swe"},
-	}
-	ev := deliveredWith(t, o, reg, "swe", oneRoute{source: slack.Backend, out: routed}, slack.Prompt(),
-		rawDelivery(t, slack.Backend, map[string]any{"event": "message"}))
+	long, account := strings.Repeat("a", 3*steer.MaxNameRunes), "u-"+strings.Repeat("9", 3*steer.MaxNameRunes)
+	routed := loungeRouted(loungeMessage("1700000000.000300", account, "ship it to everyone now"))
+	routed.Sender = long
+	ev := deliveredWith(t, o, reg, "swe", oneRoute{source: lounge, out: routed}, loungePrompt(),
+		rawDelivery(t, lounge, map[string]any{"type": "message"}))
 	e := &Engine{}
 	e.notify.registry = reg
 	e.epoch.current.Store(&Company{Org: o})
