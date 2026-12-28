@@ -901,6 +901,9 @@ func HoldHeard(t *testing.T, log string) (started map[string]any, lines []map[st
 	return holdHeard(t, log)
 }
 
+// TakeOpenings is [takeOpenings].
+func TakeOpenings(report map[string]any) map[string]any { return takeOpenings(report) }
+
 // HoldCopilotSettings holds Copilot's settings in box as a run's launch does ([holdHome]).
 func HoldCopilotSettings(ctx context.Context, box sandbox.Sandbox) error {
 	return holdHome(ctx, box, PathsFor(box).copilotSettings())

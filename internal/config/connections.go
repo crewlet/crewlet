@@ -190,7 +190,7 @@ func (c *Company) forms(of func(connection string) (*module.Definition, bool)) i
 	return func(yield func(form) bool) {
 		for _, name := range c.Connections() {
 			if d, ok := of(name); ok && !yield(form{Party: &d.Company, module: d, connection: name, space: c.space(name), on: true,
-				path: entry(field("integrations"), name), values: c.Integrations.Connections[name].Settings}) {
+				path: entry(field("integrations"), name), values: d.Company.WithUnits(c.Integrations.Connections[name].Settings, c.UnitsName)}) {
 				return
 			}
 		}

@@ -267,6 +267,11 @@ type Service struct {
 
 	mu      sync.RWMutex
 	started bool
+
+	// asides is what hands back the deliveries that wait aside, by their key, until
+	// [Service.Stop], which leaves nil ([Service.readmitAt]).
+	asides map[string]*time.Timer
+
 	// parsers, prompts and retired are guarded because a third-party app can
 	// JOIN after the service is running — an extension registering a custom
 	// transport, or a backend that came up late — and the delivery path
@@ -449,7 +454,7 @@ func (s *Service) Start(ctx context.Context) error {
 		s.mu.Unlock()
 		return fmt.Errorf("notify: subscribe inbound: %w", err)
 	}
-	s.started = true
+	s.started, s.asides = true, map[string]*time.Timer{}
 	// The list is built HERE rather than through Sources(): this holds
 	// the write lock, and Go's RWMutex is not reentrant — a read lock
 	// taken by the same goroutine deadlocks the boot.
@@ -464,6 +469,27 @@ func (s *Service) Start(ctx context.Context) error {
 		s.replay(replayCtx, run.first)
 	}()
 	return nil
+}
+
+// readmitAt has the deliveries that wait aside under key handled again at that time. One
+// timer is enough for a key: whatever still can't be handled then waits again. A delivery
+// that is only being set aside as it ends is handed back too ([queue.EventQueue.Readmit]).
+func (s *Service) readmitAt(ctx context.Context, key string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, waits := s.asides[key]; waits || s.asides == nil {
+		return // A stop hands back all that waits.
+	}
+	ctx = context.WithoutCancel(ctx)
+	s.asides[key] = time.AfterFunc(at.Sub(s.now()), func() {
+		s.mu.Lock()
+		delete(s.asides, key)
+		s.mu.Unlock()
+		if _, err := s.queue.Readmit(ctx, topics.NotificationsInbound, InboundGroup, key); err != nil {
+			log.WarnContext(ctx, "inbound_not_readmitted", "waits", key, "error", err,
+				"detail", "the deliveries come back once their acknowledgement is overdue")
+		}
+	})
 }
 
 // Stop leaves the inbound group and ends the replay, waiting for it to return, or
@@ -481,6 +507,10 @@ func (s *Service) Start(ctx context.Context) error {
 func (s *Service) Stop(ctx context.Context) error {
 	s.mu.Lock()
 	run := s.replaying
+	for _, timer := range s.asides {
+		timer.Stop()
+	}
+	s.asides = nil
 	s.mu.Unlock()
 	if run == nil {
 		return nil
@@ -621,6 +651,12 @@ func (s *Service) handle(ctx context.Context, ev *events.Event, replaying bool) 
 		// that it reached nobody.
 		log.InfoContext(ctx, "inbound_deferred", "source", ev.Source,
 			"event", ev.ID, "reason", string(d.Reason), "error", d.Err)
+		// ASIDE ONLY WHERE THERE IS ROOM: one past it would come back at once, over and over.
+		if room, known := queue.AsideRoom(ctx); !d.Until.IsZero() && known && room > 0 {
+			key := string(d.Reason) + ":" + ev.Source
+			s.readmitAt(ctx, key, d.Until)
+			return queue.Aside(key, string(d.Reason))
+		}
 		return queue.Pass(string(d.Reason), d)
 	}
 	if err != nil {

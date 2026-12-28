@@ -42,9 +42,14 @@ func (p Paths) HoldTries() string { return p.WorkDir() + "/hold-tries" }
 // holdFiles is what a job's hold leaves in its box, cleared before the next: an
 // earlier job's tries would be read as this one's.
 func (p Paths) holdFiles() []string {
-	return []string{p.HoldURL(), p.HoldURLFresh(), p.HoldTries(), p.HoldTries() + ".next", p.HoldSaid(),
+	return []string{p.HoldURL(), p.HoldURLFresh(), p.HoldTries(), p.HoldTries() + ".next", p.HoldSaid(), p.HoldSaid() + holdTurnsSuffix,
 		p.HoldBeat(), p.HoldEnded(), p.HoldAsking(), p.AgyTranscriptStart()}
 }
+
+// holdTurnsSuffix names what a Stop hook keeps of its run's turns, beside
+// [Paths.HoldSaid] (internal/notehelper's hookTurnsFile): an earlier job's would
+// date this one's work.
+const holdTurnsSuffix = ".turns"
 
 // holdEndedTemps is what a Stop hook killed while it marked the run's end
 // leaves beside the mark (internal/notehelper's markEnded), cleared before the
