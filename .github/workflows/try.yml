@@ -14,13 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'lint ./internal/engine ./internal/statelog ./internal/coord/... ./internal/api ./cmd/crewlet'
-          - 'race ./internal/engine TestAReanchorThatGivesEmailsUp|TestARestoresStop|TestAnEmailOnlyTheLog|TestARestoredCompany|TestAReanchorsReason 2'
-          - 'suite ./internal/statelog ./internal/coord/memory ./internal/coord/kv ./cmd/crewlet ./internal/fixedwait'
-          - 'brkset e01-every-reanchor-stops e02-force-uncounted e03-evicted-uncounted e04-no-flag-needed e05-not-in-an-open-one'
-          - 'brkset e06-not-before-a-new-one e07-every-log-stops e08-an-empty-book-stops e09-the-rows-alone e10-the-restores-is-replaced'
-          - 'brkset e11-the-persons-gains e12-sentences-pile-up e13-takes-the-date e14-unsaid-beside-an-error e15-stood-unsaid'
-          - 'brkset e16-a-twin-forgets-the-version e17-api-already-unsaid e18-api-failure-unsaid e19-cli-already-unsaid'
+          - 'brksay e07-every-log-stops'
+          - 'brksay e12-sentences-pile-up'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +24,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: afe8384b0cdb1ca48b84b662efcfc00bb1f71d55
+          ref: 1027c9bca7ef5cbd197d67eae6de3f8b4860b732
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
