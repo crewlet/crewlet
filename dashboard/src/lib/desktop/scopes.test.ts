@@ -20,7 +20,7 @@ const scope = "6f1c2a3e-1d2b-4c5d-8e9f-0a1b2c3d4e5f";
 
 /** Hold `scopeId` for the turn `t1`, as a plan step's start does. */
 function holdForT1(scopeId = scope): void {
-  holdScope({ scopeId, kind: "app_store_connect", upload: null });
+  holdScope({ scopeId, kind: "storefront", upload: null });
   bindTurn(scopeId, "c1", "t1");
 }
 
@@ -60,7 +60,7 @@ test("a scope's unconfirmed note goes with the scope, and storage that is not on
   expect(unconfirmedOf("t1")).toEqual([]);
 
   noteUnconfirmed(scope, "s7");
-  holdScope({ scopeId: scope, kind: "app_store_connect", upload: null });
+  holdScope({ scopeId: scope, kind: "storefront", upload: null });
   bindTurn(scope, "c1", "t1");
   expect(unconfirmedOf("t1")).toEqual([]);
 

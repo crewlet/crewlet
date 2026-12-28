@@ -12,7 +12,6 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/appleads"
-	"github.com/crewlet/crewlet/internal/appstoreconnect"
 	"github.com/crewlet/crewlet/internal/metaads"
 
 	"github.com/crewlet/crewlet/internal/authz"
@@ -385,18 +384,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		}
 		add("meta_ads", m.Enabled, nil, map[string]any{"app_id": m.AppID, "business_id": m.BusinessID,
 			"tokens": tokens, "ad_accounts": len(m.AdAccounts), "permissions": metaads.Catalog().Permissions})
-	}
-	if a := in.AppStoreConnect; a != nil {
-		// THE TEAMS AND THE ROLES: each connection's issuer, the apps this node
-		// last read an agent's key list (never asked of Apple here), and what
-		// each Apple role allows.
-		var held appstoreconnect.Reach
-		if s.AppStoreConnectReach != nil {
-			held = s.AppStoreConnectReach()
-		}
-		add("app_store_connect", a.Enabled, nil, map[string]any{
-			"connections": appstoreconnect.Connections(a, held),
-			"roles":       appstoreconnect.Catalog().RoleOffers()})
 	}
 	if a := in.AppleAds; a != nil {
 		// THE API USERS AND THE ROLES, never a key: each connection's client ID

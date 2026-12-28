@@ -12,7 +12,7 @@ import { DIRECTORY, SHOWN, shownDirectory } from "./categories.ts";
 
 /** A catalogue that also serves `keys`, each as a copy of a served entry under its own key. */
 function serving(...keys: string[]): Entry[] {
-  const base = CATALOG.find((e) => e.key === "app_store_connect")!;
+  const base = CATALOG.find((e) => e.key === "google_ads")!;
   return [
     ...CATALOG,
     ...keys.filter((key) => !CATALOG.some((e) => e.key === key)).map((key) => ({ ...base, key })),
@@ -25,7 +25,7 @@ const keysOf = (groups: ReturnType<typeof shownDirectory>) =>
 test("with every growth product served, each sits in the group of what it does", () => {
   const shown = keysOf(shownDirectory(serving(...GROWTH_PRODUCTS)));
   expect(shown.slice(-4)).toEqual([
-    ["Mobile apps", ["app_store_connect", "google_play"]],
+    ["Mobile apps", ["google_play"]],
     ["Advertising", ["google_ads", "meta_ads", "apple_ads"]],
     ["Analytics", ["google_analytics", "search_console"]],
     ["Ad revenue", ["adsense", "admob"]],

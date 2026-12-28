@@ -1082,8 +1082,8 @@ func (s *syncer) seatFinding(kind integration.FindingKind, h string, lane Lane, 
 	}
 }
 
-// refusedWhole is the report where the vendor refuses the company as configured (an App
-// Store Connect agreement nobody accepted, say), which stops every seat alike and only a
+// refusedWhole is the report where the vendor refuses the company as configured (new
+// terms nobody accepted, say), which stops every seat alike and only a
 // person can fix: one finding on the integration with the vendor's reason and remedy, and
 // nothing changed. Reported, not raised, because the pass ran and found exactly that; a
 // fault (the vendor not answering) still fails the pass.
@@ -1209,8 +1209,6 @@ func LaneName(lane Lane) string {
 		return "SSH"
 	case LaneMetaAds:
 		return "Meta Ads Manager"
-	case LaneAppStoreConnect:
-		return "App Store Connect"
 	case LaneAppleAds:
 		return "Apple Ads"
 	case LaneGoogleAnalytics:

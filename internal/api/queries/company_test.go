@@ -2510,7 +2510,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.GooglePlay = &config.GooglePlay{Enabled: true}
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
 	cfg.Integrations.MetaAds = &config.MetaAds{Enabled: true}
-	cfg.Integrations.AppStoreConnect = &config.AppStoreConnect{Enabled: true}
 	cfg.Integrations.AppleAds = &config.AppleAds{Enabled: true}
 
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),

@@ -138,7 +138,7 @@ func TestAConnectionsPassLooksAfterItsAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reads, _ := e.seatReads(t.Context(), "desk", e.Company().Config).(connection.Reads); reads.Sender != by.caller {
+	if reads, _ := e.seatReads("desk", e.Company().Config).(connection.Reads); reads.Sender != by.caller {
 		t.Error("a sync a person starts has a sender of its own, which knows of no wait the vendor asked for")
 	}
 

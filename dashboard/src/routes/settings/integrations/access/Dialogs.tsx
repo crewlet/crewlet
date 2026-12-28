@@ -659,7 +659,6 @@ export function ScopeDialog({
   lane,
   want,
   refused,
-  note,
   onChange,
   onClose,
 }: {
@@ -668,8 +667,6 @@ export function ScopeDialog({
   want: AccessDesired;
   /** The engine's refusal of this seat's scope, said over the list until the draft changes. */
   refused?: string | undefined;
-  /** Why the entries show by identifier and not by name, said under the list's label. */
-  note?: string | undefined;
   onChange: (scope: string[]) => void;
   onClose: () => void;
 }) {
@@ -690,8 +687,8 @@ export function ScopeDialog({
         `${c.label} ${c.value} ${c.description ?? ""}`.toLowerCase().includes(find),
       )
     : choices;
-  // A SEARCH IS NOT AN ENTRY: where the engine sends an entry's shape (an
-  // Apple ID's digits), a name typed to find one is never offered.
+  // A SEARCH IS NOT AN ENTRY: where the engine sends an entry's shape (a
+  // product number's digits), a name typed to find one is never offered.
   const typed =
     takesTyped(lane, term) && !choices.some((c) => c.value.toLowerCase() === find)
       ? term.trim()
@@ -717,8 +714,8 @@ export function ScopeDialog({
       ...(c.label !== c.value ? { id: c.value } : {}),
       ...(lane.scope_groups?.[c.value] ? { group: lane.scope_groups[c.value] } : {}),
     }));
-  // ENTRIES ARE CHOSEN BY NAME: where entries are IDs the vendor names (an
-  // Apple ID, a property's digits), are grouped or carry a second identifier,
+  // ENTRIES ARE CHOSEN BY NAME: where entries are IDs the vendor names (a
+  // customer ID, a property's digits), are grouped or carry a second identifier,
   // the list searches itself and is counted, with Choose all, and an entry it
   // does not list is added by its ID.
   const byName =
@@ -739,7 +736,6 @@ export function ScopeDialog({
           {refused ?? refusedScope(lane, want, seat.name)}
         </p>
       )}
-      {note && <p className="t-caption">{note}</p>}
     </>
   );
   const addWords = `Add ${one} by its ID`;

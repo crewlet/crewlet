@@ -1,9 +1,8 @@
 /**
  * A product's company connections, several where the company has several
- * (App Store Connect teams, ad accounts' owners, Google identities): who
- * Crewlet is at the vendor through each, the roles it holds there (none where
- * each agent signs with its own), and every account it reaches with the
- * currency and zone its figures are in.
+ * (an API user per organization): who Crewlet is at the vendor through each,
+ * the roles read for it there, and every account it reaches with the currency
+ * and zone its figures are in.
  *
  * NAMES WRAP AND IDS ARE WHOLE. An account's name is somebody's words and
  * may run long; its ID is how two accounts are told apart, so it is never cut.
@@ -12,7 +11,6 @@
 import { useId, type ReactNode } from "react";
 import { Tag, Text } from "@crewlethq/ui";
 import { AccountList } from "./AccountList.tsx";
-import { reachWords } from "./words.ts";
 import type { GrowthAccountState, GrowthConnection, GrowthRoleOffer } from "~/contract/growth.ts";
 import "~/styles/growth.css";
 
@@ -42,26 +40,19 @@ export function breakable(identifier: string): ReactNode[] {
 }
 
 export function GrowthConnections({
-  kind,
   product,
   connections,
   roles,
-  bare = false,
 }: {
-  /** The product's kind, whose words name what a connection reaches. */
-  kind: string;
   product: string;
   connections: readonly GrowthConnection[];
   /** The product's roles, to name the ones each connection holds. */
   roles: readonly GrowthRoleOffer[];
-  /** Draw only what each connection reaches: the settings above already name it and its roles. */
-  bare?: boolean;
 }) {
   const base = useId();
   if (connections.length === 0) {
     return <Text as="p">{product} has no connection yet.</Text>;
   }
-  const reach = reachWords(kind);
   const roleName = (id: string) => roles.find((role) => role.id === id)?.name ?? id;
   // A CONNECTION'S ID IS THE DOCUMENT'S, any text: the page's own ids are made here.
   const named = (index: number) => `${base}-${index}`;
@@ -76,48 +67,42 @@ export function GrowthConnections({
           className="growth-connection"
           aria-labelledby={lone && !connection.name ? undefined : named(index)}
         >
-          {bare ? null : (
-            <div className="growth-connection__head">
-              {/* A LONE, UNNAMED CONNECTION'S ID is the document's key, which tells a reader nothing. */}
-              {lone && !connection.name ? null : (
-                <Text as="h4" variant="label" id={named(index)} className="growth-connection__name">
-                  {nameOf(connection)}
-                </Text>
-              )}
-              <span className="growth-connection__identity">{breakable(connection.identity)}</span>
-              {/* Where it stands, in the engine's words: a team the engine cannot reach says so. */}
-              {connection.state ? (
-                <span className="growth-connection__state">{connection.state}</span>
-              ) : null}
-            </div>
-          )}
-          {bare || reach.agentsOwn ? null : (
+          <div className="growth-connection__head">
+            {/* A LONE, UNNAMED CONNECTION'S ID is the document's key, which tells a reader nothing. */}
+            {lone && !connection.name ? null : (
+              <Text as="h4" variant="label" id={named(index)} className="growth-connection__name">
+                {nameOf(connection)}
+              </Text>
+            )}
+            <span className="growth-connection__identity">{breakable(connection.identity)}</span>
+            {/* Where it stands, in the engine's words: a team the engine cannot reach says so. */}
+            {connection.state ? (
+              <span className="growth-connection__state">{connection.state}</span>
+            ) : null}
+          </div>
+          {connection.roles_held.length === 0 ? null : (
             <div className="growth-connection__roles">
-              {connection.roles_held.length === 0 ? (
-                <Text as="span" tone="secondary">
-                  Holds no role Crewlet can read.
-                </Text>
-              ) : (
-                connection.roles_held.map((id) => (
-                  <Tag key={id} size="sm">
-                    {roleName(id)}
-                  </Tag>
-                ))
-              )}
+              {connection.roles_held.map((id) => (
+                <Tag key={id} size="sm">
+                  {roleName(id)}
+                </Tag>
+              ))}
             </div>
           )}
           {/* AN OPEN CONNECTION NOT READ YET reaches what its credentials
               reach, which is not nothing. */}
           {connection.accounts.length === 0 ? (
             <Text as="p" tone="secondary">
-              {connection.open ? reach.every : reach.none}
+              {connection.open
+                ? "Reaches every account its sign-in reaches."
+                : "Reaches no account yet."}
             </Text>
           ) : (
             <AccountList
               label={
                 lone && !connection.name
-                  ? reach.noun
-                  : `${reach.noun} reached through ${nameOf(connection)}`
+                  ? "Accounts"
+                  : `Accounts reached through ${nameOf(connection)}`
               }
               rows={connection.accounts.map((account) => ({
                 key: account.account,
@@ -132,11 +117,6 @@ export function GrowthConnections({
               }))}
             />
           )}
-          {connection.unread ? (
-            <Text as="p" variant="caption" tone="secondary">
-              {connection.unread}
-            </Text>
-          ) : null}
         </section>
       ))}
     </div>
