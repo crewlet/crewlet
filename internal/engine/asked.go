@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/prefetch"
@@ -9,19 +10,62 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// askedOf is who asked for the work of a turn that evs woke, and for what: heard is what the chat
+// askedOf is who asked for the work of the turn that req began, and for what: heard is what the chat
 // thread of its trigger had said before ([builtin.AskedOf]).
-func askedOf(evs []*events.Event, turn *turnctx.Turn, heard prefetch.Heard) types.TurnAsked {
-	for _, ev := range evs {
+func (e *Engine) askedOf(req Request, turn *turnctx.Turn, heard prefetch.Heard) types.TurnAsked {
+	for _, ev := range req.Ask() {
 		if fire, ok := events.DataAs[*types.TaskAssigned](ev); ok && fire != nil && fire.FollowUp != nil {
-			return builtin.AskedOf(turn, heard, fire.FollowUp)
+			return builtin.AskedOf(turn, builtin.Woke{}, heard, fire.FollowUp)
 		}
 	}
-	return builtin.AskedOf(turn, heard, nil)
+	return builtin.AskedOf(turn, wokeBy(req.Ask(), e.notifyPrompts(), e.liveParties(), turn), heard, nil)
+}
+
+// wokeBy is what evs, which woke turn, say, by who wrote it: each message by its label
+// ([notify.SalientMessages]), under the name of a colleague who isn't the one that asked.
+//
+// A TITLE IS THE COMPANY'S ON A SURFACE OF THE ENGINE'S ALONE. A vendor's app doesn't say who wrote one, and a
+// stranger's ticket is handed on with it. Where evs say nothing the turn has its feed line, the engine's.
+func wokeBy(evs []*events.Event, prompts notify.Prompts, parties notify.Parties, turn *turnctx.Turn) builtin.Woke {
+	var ours, others []string
+	for _, ev := range evs {
+		if ev == nil {
+			continue
+		}
+		n, ok := events.DataAs[*types.ExternalNotification](ev)
+		if !ok || n == nil {
+			if part, says := eventAsk(prompts, parties, turn.Handle(), ev); says {
+				ours = append(ours, prefetch.Ask{part}.Text())
+			}
+			continue
+		}
+		if title := strings.TrimSpace(n.Subject); title != "" && !n.SubjectIsLabel {
+			if n.Writer != nil {
+				ours = append(ours, title)
+			} else {
+				others = append(others, title)
+			}
+		}
+		for _, m := range notify.SalientMessages(prompts, *n, parties, turn.Handle()) {
+			switch by := m.Label.Authors; {
+			case m.Label.Trust == provenance.TrustExternal, m.Label.Trust == provenance.TrustPage:
+				others = append(others, m.Text)
+			case len(by) == 1 && by[0].Seat != "" && by[0].Seat != turn.Requester:
+				ours = append(ours, by[0].Seat+": "+m.Text)
+			default:
+				ours = append(ours, m.Text)
+			}
+		}
+	}
+	if len(ours) == 0 && len(others) == 0 {
+		return builtin.Woke{Ours: turn.Title}
+	}
+	return builtin.Woke{Ours: strings.Join(ours, "\n\n"), Others: strings.Join(others, "\n\n")}
 }
 
 // said is what was written to turnID's run since that began ([builtin.SaidSince]), read off its record

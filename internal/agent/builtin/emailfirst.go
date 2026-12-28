@@ -392,7 +392,11 @@ func (t *sendEmail) orderByEmail(ctx context.Context, turn *turnctx.Turn, talk m
 		return ordered{}, nil
 	}
 	const between = "\n\n"
-	order := orderOf(turn, by, strings.Join(asked, between), len(forwarded) > 0)
+	apart := ""
+	if len(forwarded) > 0 {
+		apart = onlyForwarded
+	}
+	order := orderOf(turn, by, strings.Join(asked, between), apart)
 	return ordered{types.TurnAsked{Asked: types.Asked{Order: order, Proposed: strings.Join(proposed, between)}},
 		strings.Join(forwarded, between)}, nil
 }

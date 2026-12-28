@@ -186,6 +186,8 @@ What the agent itself had said there stands beside the order as its own words. S
 
 **What a colleague quotes or forwards is no order**, since somebody else wrote it. The check doesn't get to read it: it hears that there is something of the kind, and which number, link or address of the email stands nowhere else. That counts only where the order agrees to it, as to an offer that they forward. What a colleague copies into their own text by hand counts as theirs.
 
+**Neither is a ticket that a colleague hands to an agent** in an app of somebody else's, since the app doesn't say who wrote its title and its description. The check reads them as something that the agent read, and a comment of somebody outside too. What the colleague writes there as a comment is an order, and so is an item of the company's own tracker.
+
 | Nothing is sent | The agent hears |
 |---|---|
 | to somebody outside who had such an email of the company's and has not answered | that it is their turn |

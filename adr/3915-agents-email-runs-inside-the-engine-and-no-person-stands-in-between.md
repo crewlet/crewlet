@@ -90,6 +90,8 @@ engine has it, and never as the agent says it: what the agent had said to them
 before, and what it noted for a turn it planned itself, stand apart from the
 order as the agent's own words. What a colleague only quotes or forwards is no
 order either, since somebody else wrote it, and the check doesn't get to read it.
+A ticket of another app's that a colleague hands on may be anybody's: it counts as
+something the agent read.
 
 What no agent reads or wrote needs no model: a fixed sentence of the engine's
 own, such as the one for whoever waited in vain, and an automatic reply or a

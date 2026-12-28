@@ -140,7 +140,8 @@ type Asked struct {
 type TurnAsked struct {
 	Asked
 	// Others is what everybody else had said in the chat thread that woke it,
-	// each with their name.
+	// each with their name, and what of its wake somebody else wrote or may
+	// have written, such as a ticket that a colleague handed on.
 	Others string `json:"others,omitempty" untrusted:"fence"`
 	// Planned is when the seat planned the turn itself, zero where it did not,
 	// and Note what it wrote down for it then ([FollowUpFire]).

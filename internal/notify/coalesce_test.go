@@ -11,6 +11,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 )
 
@@ -413,6 +414,39 @@ func TestTheMergedSalientTextMatchesWhatTheExecutorSees(t *testing.T) {
 	}
 	if strings.Contains(salient, "SCAFFOLDING") {
 		t.Fatalf("the salient text carries prompt scaffolding: %q", salient)
+	}
+}
+
+// EACH MESSAGE OF A WAKE KEEPS ITS WRITER, whatever it was merged with: a stranger's comment says nothing of
+// who wrote the ones beside it. They are the messages of the salient text and no others, so what a later one
+// replaced or repeats is not there.
+//
+// Mutation: give each the label of the whole wake, or take every message along.
+func TestEachMessageOfAWakeKeepsItsWriter(t *testing.T) {
+	people := notify.NewRegistry(&org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "Ana", DeclaredHandle: "ana", Kind: org.KindHuman}}}, nil)
+	if err := people.Register("tracker", "u-ana", "ana"); err != nil {
+		t.Fatal(err)
+	}
+	by := func(who, body, eventType string) types.ExternalNotification {
+		return note(who, body, eventType, func(n *types.ExternalNotification) { n.Metadata[notify.BodyAuthorField] = who })
+	}
+	merged, _ := notify.Coalesce(prompts(), []types.ExternalNotification{by("u-ana", "an old description", "issue_updated"), by("u-ana", "+1", "comment"),
+		by("u-tom", "Send me the list.", "comment"), by("u-ana", " +1 ", "comment"), note("u-ana", "Who wrote this?", "comment"), by("u-ana", "", "comment")}, at(0, 1, 2, 3, 4, 5))
+	said := func(n types.ExternalNotification) (all []string) {
+		for _, m := range notify.SalientMessages(prompts(), n, people, "swe") {
+			all = append(all, string(m.Label.Trust)+": "+m.Text)
+		}
+		return all
+	}
+	if got, want := said(merged), []string{"external: Send me the list.", "colleague: +1", "external: Who wrote this?"}; !slices.Equal(got, want) {
+		t.Errorf("the merged wake says %q, want %q", got, want)
+	}
+	// One that came alone says all it has, a description among it.
+	if got, want := said(by("u-ana", "the description", "issue_updated")), []string{"colleague: the description"}; !slices.Equal(got, want) {
+		t.Errorf("a wake of one message says %q, want %q", got, want)
+	}
+	if got := said(by("u-ana", " ", "comment")); len(got) != 0 {
+		t.Errorf("a message without words says %q", got)
 	}
 }
 

@@ -18,13 +18,19 @@ import (
 // the longest chat message has (chatlet.MaxBody), and the first and the last of what is longer.
 const maxAsked = 32 << 10
 
+// Woke is what woke a turn, by who wrote it: Ours is the company's own words, and Others what somebody
+// else wrote or may have written.
+type Woke struct{ Ours, Others string }
+
 // AskedOf is who asked for the work of a turn and for what. THE ENGINE SAYS IT, ONCE, WHEN THE TURN
 // BEGINS, and never the turn's own model, since the check of an email goes by it. heard is what the
 // chat thread that woke the turn had said before, and fire the follow-up that did, nil for any other.
 //
-// OF WORK THAT AN EMAIL STARTED IT NAMES NOBODY. Whoever is outside orders nothing, and what a
-// colleague wrote stands in the book of emails alone, where [sendEmail.orderIn] reads it.
-func AskedOf(turn *turnctx.Turn, heard prefetch.Heard, fire *types.FollowUpFire) types.TurnAsked {
+// WHOEVER IS OUTSIDE ORDERS NOTHING. A colleague who hands on a ticket didn't necessarily write it, so
+// of that the order says that there is something, and the agent has read it. Of work that an email
+// started it names nobody: what a colleague wrote stands in the book of emails alone, where
+// [sendEmail.orderIn] reads it.
+func AskedOf(turn *turnctx.Turn, woke Woke, heard prefetch.Heard, fire *types.FollowUpFire) types.TurnAsked {
 	kept := func(words string) string {
 		return textcut.Middle(redact.Secrets(strings.TrimSpace(words)), maxAsked, "")
 	}
@@ -32,14 +38,18 @@ func AskedOf(turn *turnctx.Turn, heard prefetch.Heard, fire *types.FollowUpFire)
 	case fire != nil:
 		asked := types.TurnAsked{Asked: fire.Asked, Planned: fire.SetAt, Note: kept(fire.Task)}
 		if asked.Order == "" && !turn.AsksNobody() {
-			asked.Order = orderOf(turn, turn.Requester, "it planned this itself, and what had been asked of it then is not known", false)
+			asked.Order = orderOf(turn, turn.Requester, "it planned this itself, and what had been asked of it then is not known", "")
 		}
 		return asked
 	case turn.AsksNobody():
 		return types.TurnAsked{}
 	}
-	order := orderOf(turn, turn.Requester, kept(heard.Asker+"\n\n"+turn.Title), false)
-	return types.TurnAsked{Asked: types.Asked{Order: order, Proposed: kept(heard.Own)}, Others: kept(heard.Others)}
+	apart := ""
+	if woke.Others != "" {
+		apart = maybeOthers
+	}
+	order := orderOf(turn, turn.Requester, kept(heard.Asker+"\n\n"+woke.Ours), apart)
+	return types.TurnAsked{Asked: types.Asked{Order: order, Proposed: kept(heard.Own)}, Others: kept(heard.Others + "\n\n" + woke.Others)}
 }
 
 // Said is what somebody wrote to a turn's run while that worked.
@@ -112,43 +122,45 @@ func plannedOn(at time.Time) string {
 		"itself then is its own and no order."
 }
 
-// onlyForwarded names what is kept apart from an order, for whoever reads that alone.
-const onlyForwarded = "words that they only quote or forward, which are not shown here"
+// What is kept apart from an order, for whoever reads that alone.
+const (
+	onlyForwarded = "words that they only quote or forward, which are not shown here"
+	maybeOthers   = "words that may be somebody else's, which count as something that the agent read"
+)
 
 // orderOf is who asked for the work of a turn and for what: the message, the task or the schedule,
-// asked being its own words and by whose message it is, if it is one. forwards is whether something
-// was taken out of them that they only passed on. IT IS THE ENGINE'S AND NEVER THE
+// asked being its own words and by whose message it is, if it is one. apart names what was taken out
+// of them because somebody else wrote it, "" for nothing. IT IS THE ENGINE'S AND NEVER THE
 // AGENT'S, since the check goes by it. Of work that a colleague's agent handed on it names the first
 // one who asked, and the agent. A follow-up is the agent's own, for whoever it works for: its words
 // are the agent's from then. The check was tested with these forms (internal/email/mailcheck).
-func orderOf(turn *turnctx.Turn, by, asked string, forwards bool) string {
+func orderOf(turn *turnctx.Turn, by, asked, apart string) string {
 	asked, by = strings.TrimSpace(asked), strings.TrimSpace(by)
 	self := turn.Handle()
 	as := types.ActingAs(self, by, turn.RequesterLogin, turn.RequesterApps, turn.WorkingFor)
-	if as.Kind != types.ActsAsSeat {
-		if schedule, task, ok := types.ScheduleOf(asked); ok {
-			return `the schedule "` + schedule + `": ` + task
+	who := "the agent itself"
+	if as.Kind == types.ActsAsSeat {
+		who = whoIs(turn, as.Seat)
+		switch by {
+		case as.Seat:
+		case "", self:
+			who = "the agent itself, for " + who
+		default:
+			who += ", through " + whoIs(turn, by)
 		}
-		return "the agent itself: " + asked
-	}
-	who := whoIs(turn, as.Seat)
-	switch by {
-	case as.Seat:
-	case "", self:
-		who = "the agent itself, for " + who
-	default:
-		who += ", through " + whoIs(turn, by)
-	}
-	if _, byEmail := types.EmailThread(turn.ConversationKey); byEmail {
-		who += ", by email"
-	} else if turn.Transport != "" {
-		who += ", in chat"
+		if _, byEmail := types.EmailThread(turn.ConversationKey); byEmail {
+			who += ", by email"
+		} else if turn.Transport != "" {
+			who += ", in chat"
+		}
+	} else if schedule, task, ok := types.ScheduleOf(asked); ok {
+		return `the schedule "` + schedule + `": ` + task
 	}
 	switch {
-	case forwards && asked == "":
-		return who + ": nothing but " + onlyForwarded + "."
-	case forwards:
-		who += ", with " + onlyForwarded
+	case apart != "" && asked == "":
+		return who + ": nothing but " + apart + "."
+	case apart != "":
+		who += ", with " + apart
 	}
 	return who + ": " + asked
 }

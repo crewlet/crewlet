@@ -291,6 +291,41 @@ func mergedSalient(prompt Prompt, ordered []constituent, superseded map[int]bool
 	return &merged
 }
 
+// SalientMessage is one message of a delivered notification, and who wrote it.
+type SalientMessage struct {
+	Text  string
+	Label provenance.Label
+}
+
+// SalientMessages are the messages whose words the salient body of a delivered
+// notification holds, each under its own label ([SalientLabels]): of a coalesced
+// one what [mergedSalient] has of them, for a reader who has to tell one writer's
+// words from another's.
+func SalientMessages(prompts Prompts, n types.ExternalNotification, parties Parties, self string) []SalientMessage {
+	labels := SalientLabels(prompts, n, parties, self)
+	prompt := prompts.For(n.NotificationSource)
+	ordered := []constituent{{event: n}}
+	if len(n.Messages) > 0 {
+		ordered = ordered[:0]
+		for _, m := range n.Messages {
+			ordered = append(ordered, constituent{at: m.Timestamp, event: types.ExternalNotification{
+				Sender: m.Sender, SourceEventType: m.SourceEventType, SalientBody: &m.Body, Metadata: m.Metadata}})
+		}
+	}
+	superseded := laterDuplicates(prompt, ordered)
+	var said []SalientMessage
+	for i, c := range ordered {
+		text := rawBody(c.event)
+		if len(n.Messages) > 0 {
+			text = effectiveBody(prompt, c.event)
+		}
+		if text = strings.TrimSpace(text); text != "" && !superseded[i] {
+			said = append(said, SalientMessage{Text: text, Label: labels[i]})
+		}
+	}
+	return said
+}
+
 // constituents is every event in the conversation, at full fidelity.
 //
 // The flat fields mirror only the latest, which is right for replying but

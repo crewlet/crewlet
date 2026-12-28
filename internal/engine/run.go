@@ -4128,7 +4128,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		task, reply, e.WithheldContacts())
 	// Who asked, for the check of an email, made here alone and parked with the
 	// turn: it needs the thread as it stood when the turn began.
-	tel.asked = askedOf(req.Events, turnIdentity.Context, blocks.Heard)
+	tel.asked = e.askedOf(req, turnIdentity.Context, blocks.Heard)
 	turnIdentity.Context.Asked = tel.asked
 	// The meets whose message started it, which name it as the seat's turn in
 	// them from here (meetroute.go).

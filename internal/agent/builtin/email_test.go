@@ -432,7 +432,7 @@ func (m *mails) turnOf(by ...email.Message) *turnctx.Turn {
 func (m *mails) call(turn *turnctx.Turn, name string, args map[string]any) tools.Result {
 	m.Helper()
 	if turn != nil && turn.Asked == (types.TurnAsked{}) { // made when the turn begins (internal/engine/run.go)
-		turn.Asked = builtin.AskedOf(turn, prefetch.Heard{}, nil)
+		turn.Asked = builtin.AskedOf(turn, builtin.Woke{Ours: turn.Title}, prefetch.Heard{}, nil)
 	}
 	res := callFor(m.T, m.tools[name], turn, args)
 	if !res.Failed {
