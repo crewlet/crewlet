@@ -36,7 +36,7 @@ import (
 // THE TWO LARGEST THERE ARE. One of them is always up, neither notices one more hello, and what
 // agents send goes there more than anywhere else. And both say in their answer to a hello which
 // address they see, which a server behind a router learns nowhere else.
-var emailWitnesses = [...]string{"gmail.com", "outlook.com"}
+var emailWitnesses = [mailserver.Greetings]string{"gmail.com", "outlook.com"}
 
 const (
 	// emailGreetAgain is how long what came of a visit to one of them holds, so none is asked
@@ -261,15 +261,19 @@ func (e *Engine) emailProcesses() *mailserver.Server {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.processes == nil {
-		// The emails lie on the disk of this node's own data, which has one: a mail server holds that.
-		p.processes = mailserver.New(mailserver.Options{Metrics: e.metrics, Names: e.emailOutside().names,
-			Folder: filepath.Dir(e.boot.Store.Path), Name: func() string { return e.emailSettings().ServerName },
-			NotHeld: e.emailNotHeld})
+		p.processes = mailserver.New(e.emailProcessOptions())
 		if p.closed {
 			_ = p.processes.Close()
 		}
 	}
 	return p.processes
+}
+
+// emailProcessOptions is what they are made of. The emails lie on the disk of this node's own data, which
+// has one: a mail server holds that.
+func (e *Engine) emailProcessOptions() mailserver.Options {
+	return mailserver.Options{Metrics: e.metrics, Names: e.emailOutside().names, Folder: filepath.Dir(e.boot.Store.Path),
+		Name: func() string { return e.emailSettings().ServerName }, NotHeld: e.emailNotHeld}
 }
 
 // closeEmailProcesses ends them, and has whoever asks later find none.
