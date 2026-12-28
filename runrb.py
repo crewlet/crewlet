@@ -804,7 +804,7 @@ BREAKS+=[
 ('z07-past-peers-that-stand-unit',A,'if in.lostRead() && len(in.ReanchoredPeers) == 0 {','if in.lostRead() {','./internal/statelog','TestNoFlagTakes'),
 ('z20-the-checkpoint-was-read','internal/engine/lostread.go','		stood = coord.StoodIn{}\n','',EE,OT),
 ('z21-held-to-the-barrier',ST+'ownsnapshot.go','			case place != nil:\n','			case place != nil && place.At.Seq > 1<<40:\n',EE,OT),
-('z22-the-record-is-not-asked',ST+'ownsnapshot.go','err != nil || !on {','err != nil {','./internal/statelog','TestAnOwnSnapshotFits|TestRowsStandBack'),
+('z22-the-record-is-not-asked',ST+'ownsnapshot.go','err != nil || !on {','err != nil || !on && false {','./internal/statelog','TestAnOwnSnapshotFits|TestRowsStandBack'),
 ('z23-trimmed-goes-to-the-start',ST+'ownsnapshot.go','at.Generation > 0 || !Replayable(0, log.First)','at.Generation > 0','./internal/statelog','TestAnOwnSnapshotFits|TestRowsStandBack'),
 ('z24-another-generation-goes-back',ST+'ownsnapshot.go','at.Generation > 0 || !Replayable(0, log.First)','!Replayable(0, log.First)','./internal/statelog','TestAnOwnSnapshotFits|TestRowsStandBack'),
 ('z26-anchors-left-behind',ST+'placecopy.go','	case errors.Is(err, sql.ErrNoRows):\n		return t.placeCursor','	case err == nil || errors.Is(err, sql.ErrNoRows):\n		return t.placeCursor','./internal/statelog','TestAnOwnSnapshotFits|TestRowsStandBack'),
