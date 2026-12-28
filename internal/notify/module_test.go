@@ -456,6 +456,45 @@ func TestAnOutcomeReachesWhoCausedIt(t *testing.T) {
 	}
 }
 
+// AN EVENT STATES WHICH ITEM IT IS ABOUT, by its title and its link, before what else its
+// file says of it: a run at work is told of the event by that alone. An agent whose turn it
+// begins reads each once, and is told how many there was no room for.
+//
+// Mutations: state the file's facts alone; print the title beside what is stated; leave out
+// what was left.
+func TestAnEventStatesWhatItIsAbout(t *testing.T) {
+	m := newModuleRig(t, "facts: {State: issue.state,", "link: issue.url\n      facts: {State: issue.state,")
+	assigned := func(state, priority string) *types.ExternalNotification {
+		t.Helper()
+		woke, _ := m.send(t, `{"type":"issue","action":"opened","project":{"key":"WEB"},"actor":{"id":"u-x"},"issue":{"id":7,"number":7,
+			"title":"Fix the login","url":"https://tracker.example.com/7","state":"`+state+`","fields":{"Priority level":"`+priority+`"},"assignees":[{"id":"u-ana"}]}}`)
+		if woke["backend-engineer"] == nil {
+			t.Fatalf("an issue assigned to ana wakes %v", woken(woke))
+		}
+		return woke["backend-engineer"]
+	}
+	about := []types.NotificationFact{{Label: "Title", Value: "Fix the login"}, {Label: "Link", Value: "https://tracker.example.com/7"}}
+	n := assigned("open", "")
+	if want := append(slices.Clone(about), types.NotificationFact{Label: "State", Value: "open"}); n.Happened == nil ||
+		!slices.Equal(n.Happened.Facts, want) {
+		t.Errorf("it happened as %+v, want it to state %+v", n.Happened, want)
+	}
+	for _, f := range about {
+		if got := strings.Count(n.Body, "\n**"+f.Label+":** "+f.Value+"\n"); got != 1 {
+			t.Errorf("the agent reads its %s %d times, want once:\n%s", f.Label, got, n.Body)
+		}
+	}
+	if strings.Contains(n.Body, "Not shown") {
+		t.Errorf("all was stated, and the agent is told that something was not:\n%s", n.Body)
+	}
+
+	long := strings.Repeat("x", types.MaxFactRunes)
+	n = assigned(long, long)
+	if n.Happened == nil || n.Happened.Left != 1 || !strings.Contains(n.Body, "\n**Not shown:** 1 more, ") {
+		t.Errorf("a fact that there is no room for: it happened as %+v, and the agent reads\n%s", n.Happened, n.Body)
+	}
+}
+
 func audit(id string) string { return fmt.Sprintf(`{"type":"audit","audit":{"id":%q}}`, id) }
 
 // TestAnEventByNobodyCannotWakeForEver is the cap: by what the event is about,
