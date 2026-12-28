@@ -241,6 +241,12 @@ func (p *modulePass) run(
 	if err != nil {
 		return findings, reads, err
 	}
+	gaveUp, err := c.GaveUp(ctx, reads.Read, p.engine.backends.Fleet)
+	if err != nil {
+		// Advisory, so a memory that cannot be read reports nothing this pass.
+		log.WarnContext(ctx, "module_quiet_addresses_unreadable", "connection", c.Name, "error", err)
+	}
+	findings = append(findings, gaveUp...)
 	findings = append(findings, p.engine.unfiledTools(p.name, c.Module)...)
 	return append(findings, p.engine.moduleServerFindings(ctx, c)...), reads, nil
 }

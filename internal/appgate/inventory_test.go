@@ -158,7 +158,6 @@ var named = map[string]string{
 	"internal/api/webhooks/forge_route.go":                          "atlassian confluence jira",
 	"internal/api/webhooks/forge_site.go":                           "confluence jira",
 	"internal/api/webhooks/github_app.go":                           "github",
-	"internal/api/webhooks/memory.go":                               "slack",
 	"internal/api/webhooks/module.go":                               "slack",
 	"internal/api/webhooks/routes.go":                               "atlassian confluence github jira slack",
 	"internal/api/webhooks/secrets.go":                              "confluence github jira slack",

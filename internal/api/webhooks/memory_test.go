@@ -118,6 +118,56 @@ func TestASlackAppsDeliveryIsRemembered(t *testing.T) {
 	}
 }
 
+// THAT A MODULE'S ADDRESS TOOK A DELIVERY IS REMEMBERED WHERE ITS APP GIVES UP, as the file
+// says, for the company's and each agent's apart, and which delivery it was is not: the app
+// is never asked to send one again.
+func TestThatAnAddressTookADeliveryIsRememberedWhereItsAppGivesUp(t *testing.T) {
+	t.Parallel()
+	const missed, givesUp = "  missed: {by: program, horizon: 72h}\n", "  gives_up: {after: 5h, remedy: Switch it on again.}\n"
+	for says, noted := range map[string]bool{givesUp: true, "": false} {
+		d, err := module.Parse([]byte(strings.Replace(moduletest.Apps(), missed, says, 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		company := &connections{made: map[string]*module.Definition{"robots": d},
+			places: map[string]string{"/company.hook": "the-secret-of-the-company", "ana/agent.hook": "the-secret-of-anas-app"}}
+		e, memory, clock := rememberingEdge(t, company.option)
+		body := []byte(`{"type": "comment", "text": "@ana look", "by": "u-x", "on": "7"}`)
+		send := func(agent, secret, id string) {
+			t.Helper()
+			if code := e.post(t, "/webhooks/robots"+agent, body, map[string]string{"X-Robots-Delivery": id,
+				"X-Robots-Signature": "sha256=" + hexMAC(secret, body)}).Code; code != http.StatusOK {
+				t.Fatalf("the delivery is answered %d", code)
+			}
+		}
+		took := func(key string) (coord.Stored[coord.InDeliveries], bool) {
+			t.Helper()
+			at, ok, err := memory.DeliveryTaken(t.Context(), key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return at, ok
+		}
+		send("/ana", "the-secret-of-anas-app", "d-1")
+		if _, ok := took(redeliver.AppKey("robots", "ana")); ok != noted {
+			t.Errorf("a module that says %q: that ana's address took one is remembered: %v", says, ok)
+		}
+		if _, ok := took(redeliver.AppKey("robots", "")); ok {
+			t.Errorf("a module that says %q: ana's delivery passed for the company's", says)
+		}
+		*clock = pinned.Add(time.Hour)
+		send("", "the-secret-of-the-company", "d-2")
+		if at, ok := took(redeliver.AppKey("robots", "")); ok != noted || ok && !at.Equal(coord.StoredOn[coord.InDeliveries](*clock)) {
+			t.Errorf("a module that says %q: that the company's address took one is remembered: %v, at %v", says, ok, at)
+		}
+		for _, key := range []string{redeliver.DeliveryKey("robots", "ana", "d-1"), redeliver.DeliveryKey("robots", "", "d-2")} {
+			if _, ok := took(key); ok {
+				t.Errorf("a module that says %q: %s is remembered", says, key)
+			}
+		}
+	}
+}
+
 // unreadableMemory is a delivery memory whose reads fail.
 type unreadableMemory struct{ *coordmemory.Fleet }
 

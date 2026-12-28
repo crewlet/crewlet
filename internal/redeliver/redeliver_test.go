@@ -49,6 +49,18 @@ func TestTheMemoryOutlastsEveryVendorsRedeliveryWindow(t *testing.T) {
 	}
 }
 
+// THE EDGE KEEPS EVERY ABSENCE A MODULE MAY ASK ABOUT: one as short as the shortest a file
+// may name is recorded, and one as long as the longest leaves the record it is measured by.
+func TestTheEdgeKeepsEveryAbsenceAModuleMayName(t *testing.T) {
+	t.Parallel()
+	if module.MinGivesUp < coord.EdgeAwayThreshold {
+		t.Errorf("a module may name %v, and the edge records no absence under %v", module.MinGivesUp, coord.EdgeAwayThreshold)
+	}
+	if module.MaxGivesUp >= coord.DeliveryRetention {
+		t.Errorf("a module may name %v, and the record of when the edge last served is gone after %v", module.MaxGivesUp, coord.DeliveryRetention)
+	}
+}
+
 // ONLY WHAT A REDELIVERY CAN CURE IS OWED: no answer or a 5xx, on a delivery
 // no try of which succeeded. A 4xx is the edge refusing the delivery itself.
 func TestPendingAsksOnlyForADeliveryNoTryOfWhichSucceededAndWhoseNewestFailedRetryably(t *testing.T) {
@@ -313,7 +325,7 @@ func TestABeatAfterAnHourWithNoNodeServingRecordsTheAbsence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if rec, _ := store.EdgeServing(ctx); rec.Away() || !rec.StoredAt.Equal(taken(short)) {
+	if rec, _ := store.EdgeServing(ctx); len(rec.Absences) > 0 || !rec.StoredAt.Equal(taken(short)) {
 		t.Fatalf("after a 59-minute gap the record is %+v, want stamped at %v and no absence", rec, short)
 	}
 	back := short.Add(61 * time.Minute)
@@ -322,7 +334,7 @@ func TestABeatAfterAnHourWithNoNodeServingRecordsTheAbsence(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, _ := store.EdgeServing(ctx)
-	if !rec.Away() || !rec.AwayFrom.Equal(taken(short)) || !rec.AwayUntil.Equal(taken(back)) {
+	if away, was := rec.Away(coord.EdgeAwayThreshold); !was || !away.From.Equal(taken(short)) || !away.Until.Equal(taken(back)) {
 		t.Fatalf("after a 61-minute gap the record is %+v, want an absence from %v to %v", rec, short, back)
 	}
 	set(back.Add(time.Minute))
@@ -330,7 +342,7 @@ func TestABeatAfterAnHourWithNoNodeServingRecordsTheAbsence(t *testing.T) {
 		t.Fatal(err)
 	}
 	again, _ := store.EdgeServing(ctx)
-	if !again.AwayFrom.Equal(taken(short)) || !again.AwayUntil.Equal(taken(back)) ||
+	if away, was := again.Away(coord.EdgeAwayThreshold); !was || !away.From.Equal(taken(short)) || !away.Until.Equal(taken(back)) ||
 		!again.StoredAt.Equal(taken(back.Add(time.Minute))) {
 		t.Fatalf("a later beat left %+v, want the absence %v..%v kept and the record moved", again, short, back)
 	}
@@ -359,15 +371,18 @@ func TestQuietAppsNamesTheAppsThatTookNothingSinceTheEdgeReturned(t *testing.T) 
 	}
 	remember("after", back.Add(time.Minute))
 	set(back.Add(time.Hour))
-	_, quiet, err := redeliver.QuietApps(ctx, store, store, "slack", []string{"after", "before", "never"})
-	if err != nil || !slices.Equal(quiet, []string{"before", "never"}) {
-		t.Fatalf("QuietApps = %v, %v, want before and never", quiet, err)
+	away, quiet, err := redeliver.QuietApps(ctx, store, store, "slack", 2*time.Hour, []string{"after", "before", "never"})
+	if err != nil || !slices.Equal(quiet, []string{"before", "never"}) || !away.From.Equal(taken(t0)) || !away.Until.Equal(taken(back)) {
+		t.Fatalf("QuietApps = %+v, %v, %v, want before and never since %v", away, quiet, err, back)
 	}
-	if _, quiet, _ := redeliver.QuietApps(ctx, coordmemory.NewFleet(), store, "slack", []string{"never"}); quiet != nil {
+	if _, quiet, _ := redeliver.QuietApps(ctx, store, store, "slack", 3*time.Hour, []string{"never"}); quiet != nil {
+		t.Fatalf("of an app that bears three hours, %v read as quiet after two", quiet)
+	}
+	if _, quiet, _ := redeliver.QuietApps(ctx, coordmemory.NewFleet(), store, "slack", time.Hour, []string{"never"}); quiet != nil {
 		t.Fatalf("with no absence recorded, %v read as quiet", quiet)
 	}
 	set(back.Add(coord.DeliveryRetention))
-	if _, quiet, _ := redeliver.QuietApps(ctx, store, store, "slack", []string{"never"}); quiet != nil {
+	if _, quiet, _ := redeliver.QuietApps(ctx, store, store, "slack", time.Hour, []string{"never"}); quiet != nil {
 		t.Fatalf("a retention after the absence, when quiet reads as idle, %v read as quiet", quiet)
 	}
 }
