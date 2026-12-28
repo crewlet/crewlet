@@ -28,10 +28,13 @@ const (
 	// missing from it would be taken from every agent.
 	MostPages = 1000
 
-	// pagesAtOnce is how many pages one question reads, and MostText how many bytes of
-	// each: twice a skill's own bound ([skills.MaxBytes]). What an answer may be holds that.
+	// pagesAtOnce is how many pages one question reads. What an answer may be holds as many
+	// of [MostText].
 	pagesAtOnce = 20
-	MostText    = 64 << 10
+
+	// MostText is how many bytes of a page are read: twice a skill's own bound
+	// ([skills.MaxBytes]).
+	MostText = 64 << 10
 )
 
 // KnowledgeSearchQuestion asks for the pages that a text is best found in.
