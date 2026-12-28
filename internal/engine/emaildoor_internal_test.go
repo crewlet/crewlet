@@ -268,7 +268,7 @@ func TestAnOpenTryShutsTheDoor(t *testing.T) {
 // shown that it holds.
 //
 // Mutations, each red: take any error for a lock that is open, or for no answer; end the alarm with a
-// trial that shows nothing.
+// trial that shows nothing, or with an open lock that nobody says more of.
 func TestWhatATrialOfTheLockSays(t *testing.T) {
 	t.Parallel()
 	e := emailNode(coordmem.NewFleet(), "node-a", nil)
@@ -282,6 +282,8 @@ func TestWhatATrialOfTheLockSays(t *testing.T) {
 		"it holds": {nil, coord.MailYes, []string{"no file, no other program and nobody on the network"}, ""},
 		"it does not": {fmt.Errorf("mailserver: a trial: %w: it could start a program (Linux 7.0.0-44-generic)", walled.ErrNotHeld), coord.MailNo,
 			[]string{"it could start a program (Linux 7.0.0-44-generic).", "another server"}, "it could start a program (Linux 7.0.0-44-generic)"},
+		"it does not, and that is all":   {walled.ErrNotHeld, coord.MailNo, []string{walled.ErrNotHeld.Error() + "."}, walled.ErrNotHeld.Error()},
+		"there is none, and that is all": {walled.ErrNoLock, coord.MailNo, []string{walled.ErrNoLock.Error() + "."}, before},
 		"there is none": {fmt.Errorf("mailserver: %w: it needs Linux, and this is darwin", walled.ErrNoLock), coord.MailNo,
 			[]string{"it needs Linux, and this is darwin.", "a Linux server", "Kubernetes"}, before},
 		"no room for it": {fmt.Errorf("a trial: %w: 512.0 MiB are free", mailserver.ErrNoRoom), coord.MailCantTell, []string{"`room`"}, before},
