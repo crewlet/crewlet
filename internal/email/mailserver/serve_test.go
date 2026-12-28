@@ -145,20 +145,14 @@ func (p *acted) ask(q talking) (smtptalk.Answer, bool) {
 	}
 }
 
-// slow is a door that takes a while over a recipient, or, where that is less than nothing, for
-// as long as it may.
+// slow is a door that does something else before it answers to a recipient.
 type slow struct {
 	porter
-	takes time.Duration
+	first func(ctx context.Context)
 }
 
-//fixedwait:bubble
 func (s *slow) Rcpt(ctx context.Context, to mailtext.Address) smtptalk.Answer {
-	if s.takes < 0 {
-		<-ctx.Done()
-	} else {
-		time.Sleep(s.takes) // whatever ctx does
-	}
+	s.first(ctx)
 	return s.porter.Rcpt(ctx, to)
 }
 
@@ -207,7 +201,8 @@ func TestAGoodbyeHasAnEnd(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				ctx, stop := context.WithCancelCause(t.Context())
-				err, took := acts(ctx, t, &slow{takes: c.ponders}, func(p *acted) {
+				door := &slow{first: func(context.Context) { time.Sleep(c.ponders) }}
+				err, took := acts(ctx, t, door, func(p *acted) {
 					if say := <-p.hears; say.Answer != nil {
 						t.Errorf("it hears %+v, want that it is to end", say.Answer)
 					}
@@ -249,7 +244,7 @@ func TestATalkDoesNotGoOnForever(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				err, took := acts(t.Context(), t, &slow{takes: -1}, c.plays, func() {})
+				err, took := acts(t.Context(), t, &slow{first: func(ctx context.Context) { <-ctx.Done() }}, c.plays, func() {})
 				if want := smtptalk.MaxTalk + time.Minute; took != want {
 					t.Errorf("it takes %v, want %v", took, want)
 				}

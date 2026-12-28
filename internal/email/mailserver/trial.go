@@ -29,11 +29,9 @@ import (
 //
 // THE TRIES OF THE WALLS SHOW THAT NOTHING GETS OUT, AND ONLY THIS THAT THE WORK GETS DONE: a
 // kernel or a release of Go that wants one more call would else show with somebody's email.
-// The processes are new, so the walls were tried anew too (internal/walled).
-//
-// NOBODY CAN HAVE IT FAIL BY SENDING MUCH, since whoever could would shut this server to everybody
-// else. It has processes of its own, waits for no other email, and is none of those that share
-// what emails may take of the disk. The metrics do not count it.
+// NOBODY CAN HAVE IT FAIL BY SENDING MUCH, which would shut this server to everybody else: its
+// processes are new, behind walls that were tried anew, it waits for no other email, and it is
+// none of those that share what emails may take of the disk. No metric counts it.
 //
 // The error is [walled.ErrNotHeld] where something got past a wall, [walled.ErrNoLock] on a
 // machine that has none, and [ErrNoRoom] where its disk is full.
