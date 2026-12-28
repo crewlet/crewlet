@@ -29,11 +29,21 @@
 // There is no SPF entry for the server's own name, by which an email without a return address
 // is judged (RFC 7208 section 2.4): its signature proves that one.
 //
+// # Behind a relay
+//
+// A company's email may leave through a mail server of somebody else's ([Want.Relay]). The SPF
+// entry has to list that one's servers then, and which they are stands on its owner's pages alone.
+// So [Entries] has no value for it, and [Judge] finds what is wrong for sure: no entry, one that
+// can't be used, and one that lists nobody but the company's own servers, as it was right before.
+// The signature proves each email all the same, but many refuse one by SPF before they have it. The
+// address of our own server is nobody's concern then, and so is its reverse name.
+//
 // # How they are judged
 //
 // BY WHAT OTHERS WILL SEE, never by comparing texts: a sample is signed with the company's key
 // and proven over the entries as they stand, by the same code that proves everybody else's
-// email. An entry that is written another way and does the same is right.
+// email. An entry that is written another way and does the same is right. The SPF entry behind a
+// relay alone is read.
 //
 // NOBODY SAID IS NOT NO, as everywhere here: a DNS server that is away makes no entry wrong.
 //

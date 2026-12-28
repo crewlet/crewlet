@@ -75,8 +75,11 @@ func Lists(ctx context.Context, domain string, address netip.Addr, dns mailproof
 	return mailproof.No
 }
 
-// spf is whether the domain's SPF entry lists each address.
-func (p proven) spf() coord.MailTest {
+// spf is whether the domain's SPF entry lists each address, or can list the relay.
+func (p proven) spf(ctx context.Context) coord.MailTest {
+	if p.Relay != "" {
+		return p.relayed(ctx)
+	}
 	unsaid := false
 	for i, r := range p.results {
 		switch r.SPF.Verdict {
@@ -104,6 +107,59 @@ func (p proven) spf() coord.MailTest {
 			"address it sends from.", p.Domain)
 	}
 	return yes(TestSPF, "The SPF entry of %s lists %s.", p.Domain, said(p.from))
+}
+
+// relayed is whether the domain's SPF entry can list the relay. WHICH SERVERS A RELAY SENDS FROM
+// ONLY ITS OWNER KNOWS, so an entry that lists anybody but the company's own servers is taken for
+// one that lists it. One that was entered before there was a relay is found: it has others
+// refuse every email, however well it is signed.
+func (p proven) relayed(ctx context.Context) coord.MailTest {
+	const enter = "The relay's own pages say what an SPF entry needs, mostly a name behind `include:`, as in " +
+		"`TXT %s v=spf1 include:NAME -all`."
+	switch p.results[0].SPF.Verdict {
+	case "", mailproof.VerdictTempError:
+		return silent(TestSPF, "the SPF entry of "+p.Domain)
+	case mailproof.VerdictNone:
+		return no(TestSPF, "%s has no SPF entry, so others can't tell your agents' email from a forgery. It leaves from your "+
+			"relay, %s, which the entry has to list. "+enter, p.Domain, p.Relay, p.Domain)
+	case mailproof.VerdictPermError:
+		return no(TestSPF, "The SPF entry of %s can't be used: it is broken, asks too much, or there are two, and only one "+
+			"counts. Leave one alone there, which lists your relay, %s. "+enter, p.Domain, p.Relay, p.Domain)
+	}
+	ctx, cancel := context.WithTimeout(ctx, aQuestion)
+	defer cancel()
+	found, err := p.dns.LookupTXT(ctx, p.Domain+".")
+	switch {
+	case err != nil:
+		return silent(TestSPF, "the SPF entry of "+p.Domain)
+	case !slices.ContainsFunc(found, p.listsOthers):
+		return no(TestSPF, "The SPF entry of %s lists nobody but this server, and your agents' email leaves from your relay, %s. "+
+			"Put the relay in its place. "+enter, p.Domain, p.Relay, p.Domain)
+	}
+	return yes(TestSPF, "%s has an SPF entry that lists others than this server. Whether your relay, %s, is among them its own "+
+		"pages tell you.", p.Domain, p.Relay)
+}
+
+// listsOthers is whether text is an SPF entry with anybody in it but the company's own mail
+// servers (RFC 7208 section 5), whom it may name by their addresses, by their name, or as the
+// ones that take the domain's email.
+func (j judge) listsOthers(text string) bool {
+	terms := strings.Fields(strings.ToLower(text))
+	if len(terms) == 0 || terms[0] != "v=spf1" {
+		return false
+	}
+	return slices.ContainsFunc(terms[1:], func(term string) bool {
+		what, whom, _ := strings.Cut(strings.TrimLeft(term, "+?~"), ":")
+		switch what {
+		case "all", "-all", "mx":
+			return whom != ""
+		case "a":
+			return !j.is(whom, j.Server)
+		case "ip4":
+			return !slices.ContainsFunc(j.Addresses, func(a netip.Addr) bool { return strings.TrimSuffix(whom, "/32") == a.String() })
+		}
+		return true
+	})
 }
 
 // dkim is whether the domain publishes the key that signed the sample.

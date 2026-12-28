@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -293,6 +294,71 @@ func TestWhatIsWrongSaysWhatToDo(t *testing.T) {
 			t.Fatalf("%s: judged are %+v", name, tests)
 		}
 		for _, test := range tests {
+			if len(test.Said) > coord.MaxMailSaidBytes || test.Said == "" {
+				t.Errorf("%s: %s says %d bytes, and a node's record has room for %d", name, test.Name, len(test.Said), coord.MaxMailSaidBytes)
+			}
+			if test.Name != c.test {
+				if test.Answer == no {
+					t.Errorf("%s: %s says no as well: %s", name, test.Name, test.Said)
+				}
+				continue
+			}
+			for _, words := range c.says {
+				if !strings.Contains(test.Said, words) {
+					t.Errorf("%s: %s doesn't say %q: %s", name, test.Name, words, test.Said)
+				}
+			}
+			if test.Answer != c.answer {
+				t.Errorf("%s: %s is %q, want %q: %s", name, test.Name, test.Answer, c.answer, test.Said)
+			}
+		}
+	}
+}
+
+// BEHIND A RELAY THE ENTRIES ARE ABOUT ITS SERVERS AND NOT ABOUT OURS. Which those are nobody here
+// knows, so no value is printed, and an SPF entry that lists anybody but us is right. One from the
+// time before there was a relay is not, since others would refuse every email by it. Our reverse
+// name matters to nobody then.
+//
+// Mutation: print an entry that lists this server, take the one from before for a good one, or
+// look at our own reverse name.
+func TestBehindARelayTheEntriesAreAboutItsServers(t *testing.T) {
+	t.Parallel()
+	w, before := want(one, two), want(one, two)
+	w.Relay = "smtp.example.net"
+	entries := Entries(w)
+	for i, e := range Entries(before) {
+		if e.Test == TestSPF {
+			e.Value = ""
+		}
+		if last := i >= len(entries); last != (e.Type == "PTR") || !last && !reflect.DeepEqual(entries[i], e) {
+			t.Fatalf("behind a relay the entries are %+v", entries)
+		}
+	}
+	const spf, relays = "TXT agents.example.com", "TXT spf.example.net"
+	z := entered(entries).with(relays, "v=spf1 ip4:93.184.220.0/24 -all").with(spf, "v=spf1 include:spf.example.net -all")
+	const no, cantTell, yes = coord.MailNo, coord.MailCantTell, coord.MailYes
+	says := []string{w.Relay, "`TXT agents.example.com v=spf1 include:NAME -all`"}
+	for name, c := range map[string]struct {
+		dns    zone
+		test   string
+		answer coord.MailAnswer
+		says   []string
+	}{
+		"as its pages ask for":         {z, TestSPF, yes, []string{w.Relay}},
+		"one in our own network":       {z.with(spf, "v=spf1 ip4:93.184.220.7 ?all"), TestSPF, yes, nil},
+		"beside us":                    {z.with(spf, "V=SPF1 mx ip4:93.184.215.14 redirect=spf.example.net"), TestSPF, yes, nil},
+		"none":                         {z.with(spf), TestSPF, no, says},
+		"two":                          {z.with(spf, "v=spf1 -all", "v=spf1 include:spf.example.net -all"), TestSPF, no, append(says, "there are two")},
+		"a name of a relay's no more":  {z.with(relays), TestSPF, no, append(says, "it is broken")},
+		"the one from before":          {z.with(spf, Entries(before)[3].Value), TestSPF, no, append(says, "nobody but this server")},
+		"and by its name":              {z.with(spf, "v=spf1 a:MX.agents.example.com. mx ip4:93.184.215.14/32 ~all"), TestSPF, no, append(says, "nobody but this server")},
+		"nobody at all":                {z.with(spf, "v=spf1 -all"), TestSPF, no, says},
+		"as nobody says":               {zone{has: z.has, silent: func(q string) bool { return q == spf }}, TestSPF, cantTell, nil},
+		"a name that leads elsewhere":  {z.with("A "+theMX, elses.String()), TestA, no, []string{elses.String(), "nobody's email finds your agents", "`A " + theMX + " " + one.String() + "`"}},
+		"a reverse name of the host's": {z.with("PTR "+one.String(), "static.14.example.net."), TestReverse, yes, []string{w.Relay}},
+	} {
+		for _, test := range Judge(t.Context(), w, c.dns) {
 			if len(test.Said) > coord.MaxMailSaidBytes || test.Said == "" {
 				t.Errorf("%s: %s says %d bytes, and a node's record has room for %d", name, test.Name, len(test.Said), coord.MaxMailSaidBytes)
 			}

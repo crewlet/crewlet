@@ -33,8 +33,11 @@ type Want struct {
 	Server string
 	// Outgoing is the name it says when it sends, and empty where that is Server.
 	Outgoing string
-	// Addresses are the IPv4 addresses that the mail servers send from, none where nobody
-	// knows them.
+	// Relay is the mail server of somebody else's that the company's email leaves through, and
+	// empty where it goes straight to the receivers' own.
+	Relay string
+	// Addresses are the IPv4 addresses that the mail servers have, and send from without a
+	// Relay. None where nobody knows them.
 	Addresses []netip.Addr
 	// Own is the one address that [Judge] answers for, where a server asks for itself: what
 	// another one lacks is no fault of its. The zero address is all of them.
@@ -67,7 +70,8 @@ type Entry struct {
 	// rented and not with the domain's own.
 	Type string `json:"type"`
 	Name string `json:"name"`
-	// Value is empty for an address that nobody knows here.
+	// Value is empty where nobody here knows it: in an A entry the server's address, and in the
+	// SPF entry what a relay's own pages ask for.
 	Value string `json:"value,omitempty"`
 	// Split is a long Value in the pieces a TXT entry is made of, for a form that takes no
 	// longer one. Nil where Value is one piece.
@@ -84,8 +88,8 @@ func (e Entry) String() string {
 const aPiece = 255
 
 // Entries is every entry that w needs, in the order somebody enters them: the ones that lead
-// here, the ones that prove an email, the advice, and what is set at the server's host. None
-// without a domain and a key.
+// here, the ones that prove an email, the advice, and what is set at the server's host, which
+// nobody looks at behind a relay. None without a domain and a key.
 func Entries(w Want) []Entry {
 	w = w.whole()
 	if w.Domain == "" || w.Key == nil {
@@ -105,6 +109,9 @@ func Entries(w Want) []Entry {
 		Entry{Test: TestDKIM, Type: "TXT", Name: selector + "._domainkey." + w.Domain, Value: key, Split: split(key)},
 		Entry{Test: TestDMARC, Type: "TXT", Name: "_dmarc." + w.Domain, Value: "v=DMARC1; p=reject"},
 		Entry{Test: TestCAA, Type: "CAA", Name: w.Domain, Value: `0 issue ";"`})
+	if w.Relay != "" {
+		return out
+	}
 	for _, address := range w.Addresses {
 		out = append(out, Entry{Test: TestReverse, Type: "PTR", Name: address.String(), Value: w.Outgoing + "."})
 	}
@@ -123,9 +130,13 @@ func leads(w Want) []Entry {
 	return out
 }
 
-// spf is the SPF entry that lists the mail servers and nobody else.
+// spf is the SPF entry that lists the mail servers and nobody else, or "" for a relay, whose
+// servers its own pages name.
 func spf(w Want) string {
-	if len(w.Addresses) == 0 {
+	switch {
+	case w.Relay != "":
+		return ""
+	case len(w.Addresses) == 0:
 		return "v=spf1 a:" + w.Outgoing + " -all"
 	}
 	record := "v=spf1"

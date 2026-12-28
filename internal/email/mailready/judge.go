@@ -46,7 +46,7 @@ func Judge(ctx context.Context, w Want, dns mailproof.Resolver) []coord.MailTest
 	}
 	out := []coord.MailTest{j.mx(ctx), j.a(ctx)}
 	proof := j.prove(ctx)
-	return append(out, proof.spf(), proof.dkim(ctx), proof.dmarc(ctx), j.caa(ctx), j.reverse(ctx))
+	return append(out, proof.spf(ctx), proof.dkim(ctx), proof.dmarc(ctx), j.caa(ctx), j.reverse(ctx))
 }
 
 type judge struct {
@@ -202,7 +202,7 @@ func (j judge) lead(ctx context.Context, test string) (at []netip.Addr, settled 
 // put a proxy for web pages before each address by themselves, which takes no email.
 const behindAProxy = "If it is there already, a proxy hides it, such as Cloudflare's: turn that off for this name."
 
-// a is whether the mail server's name leads to where the company's email is sent from.
+// a is whether the mail server's name leads to it.
 func (j judge) a(ctx context.Context) coord.MailTest {
 	at, settled := j.lead(ctx, TestA)
 	switch ours := both(j.Addresses, at); {
@@ -215,7 +215,10 @@ func (j judge) a(ctx context.Context) coord.MailTest {
 		return no(TestA, "%s has no A entry, so nobody finds your mail server. Enter: %s", j.Server, j.enter(TestA))
 	case len(j.Addresses) == 0:
 		return cantTell(TestA, "%s points to %s. Whether that is your mail server can be said once Crewlet knows the "+
-			"address it sends from.", j.Server, said(at))
+			"address it has.", j.Server, said(at))
+	case len(ours) == 0 && j.Relay != "":
+		return no(TestA, "%s points to %s, and your mail server is at %s, so nobody's email finds your agents. Put this in its "+
+			"place: %s. %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy)
 	case len(ours) == 0:
 		return no(TestA, "%s points to %s, and your agents' email is sent from %s. Large mail servers want the two to be "+
 			"one. Put this in its place: %s. %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy)
@@ -261,6 +264,10 @@ func said(addresses []netip.Addr) string {
 // reverse is whether each address has the name that the server says of itself.
 func (j judge) reverse(ctx context.Context) coord.MailTest {
 	const where = "Set it to %s where you rent the server: its console calls it reverse DNS, rDNS or PTR."
+	if j.Relay != "" {
+		return yes(TestReverse, "Your agents' email leaves from your relay, %s, so nobody looks at the reverse name of this server.",
+			j.Relay)
+	}
 	from := j.sends()
 	if len(from) == 0 {
 		return cantTell(TestReverse, "The reverse name belongs to the address that this server sends from, which Crewlet "+
