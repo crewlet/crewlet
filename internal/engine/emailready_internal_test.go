@@ -917,29 +917,39 @@ func TestAVisitThatIsCutShortCounts(t *testing.T) {
 	})
 }
 
-// THE WAY OUT IS TRIED EVERY HOUR while the door is open, also where no container is, whose test asks
-// the same mail servers.
+// WHAT HOLDS IS TRIED EVERY HOUR while the door is open: the way out of the server, also where no
+// container is, whose test asks the same mail servers, and that of its containers.
 //
-// Mutation: ask the test `out_25` every hour only, which then finds what is just not old enough.
-func TestTheWayOutIsTriedEveryHour(t *testing.T) {
+// Mutation: ask `out_25` or `boxes_25` every hour only, which then finds what is just not old enough.
+func TestWhatHoldsIsTriedEveryHour(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
-		e.profile = placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}}}
-		o.is(func(o *mailWorld) { o.takes = time.Second })
-		e.startEmail(t.Context())
-		defer e.stopEmail()
-		time.Sleep(5 * time.Hour)
-		synctest.Wait()
-		o.is(func(o *mailWorld) {
-			visitedHourly(t, "the server", o.met)
-			for _, address := range witnessed {
-				if n := len(o.met[address]); n < 5 {
-					t.Errorf("in five hours %s was visited %d times, want about once an hour", address, n)
+	for name, boxes := range map[string]bool{"with containers": true, "without": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
+				if !boxes {
+					e.profile = placement.NodeProfile{Roles: placement.RoleSet{placement.RoleData: {}}}
 				}
-			}
+				o.is(func(o *mailWorld) { o.takes = time.Second })
+				e.startEmail(t.Context())
+				defer e.stopEmail()
+				time.Sleep(5 * time.Hour)
+				synctest.Wait()
+				o.is(func(o *mailWorld) {
+					visitedHourly(t, "the server", o.met)
+					for _, address := range witnessed {
+						if n := len(o.met[address]); n < 5 {
+							t.Errorf("in five hours %s was visited %d times, want about once an hour", address, n)
+						}
+					}
+					if enough := o.tried >= 5*len(witnessed); enough != boxes {
+						t.Errorf("in five hours %d containers were made, want one for each mail server every hour", o.tried)
+					}
+				})
+			})
 		})
-	})
+	}
 }
 
 // A SERVER BEHIND A ROUTER LEARNS ITS ADDRESS FROM OTHERS, says it on its record, and has it in the
