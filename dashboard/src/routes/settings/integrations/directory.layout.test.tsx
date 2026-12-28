@@ -26,8 +26,12 @@ const SERVICES: BuiltInService[] = (["chat", "worklet", "doclet", "gitlet"] as c
   }),
 );
 
-/** Every app connected and needing attention: the widest state a line draws ("Needs attention"). */
+/**
+ * Every app connected and needing attention, the widest state a line draws ("Needs attention"),
+ * and email with the widest of its own ("Can’t be read").
+ */
 const ATTENTION = {
+  email: { standing: null, unread: true },
   byKey: new Map(
     CATALOG.map((e) => [
       e.key,
@@ -96,10 +100,12 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
         ["Advertising", ["Meta Ads Manager"]],
       ]);
       const apps = new Set(
-        DIRECTORY.flatMap((g) => g.lines)
-          .filter((line) => line.kind !== "service")
-          .map((line) => (line.kind === "product" ? line.name : entryOf(line)!.name)),
+        DIRECTORY.flatMap((g) => g.lines).flatMap((line) => {
+          const app = entryOf(line);
+          return app ? [line.kind === "product" ? line.name : app.name] : [];
+        }),
       );
+      expect(host!.textContent).toContain("Can’t be read");
       expect(overflowing(host!)).toEqual([]);
       for (const label of host!.querySelectorAll<HTMLElement>(".crewlet-directory__label")) {
         // Whole on one line: never cut, never wrapped.
