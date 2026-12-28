@@ -355,7 +355,7 @@ func TestASystemsEmailIsAnsweredToNobody(t *testing.T) {
 func nobodyAnswers(t *testing.T, system, address string, after time.Duration) {
 	t.Helper()
 	s := listedLoop(t)
-	to := ""
+	var to string
 	if system != "" {
 		to = systemsAddress(t, s.e, system)
 	} else {
