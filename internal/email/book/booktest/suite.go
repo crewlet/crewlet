@@ -162,6 +162,11 @@ func system(name string) email.Party {
 	return email.Party{Who: email.WhoSystem, Address: address("noreply@" + name + ".example"), Name: name, Seat: name, Proof: "dkim"}
 }
 
+// site is a site that an agent signed up at, at its address there.
+func site(domain string) email.Party {
+	return email.Party{Who: email.WhoSite, Address: address("noreply@" + domain), Name: "Tool", Seat: domain, Proof: "dkim"}
+}
+
 // ---- what they write ---- //
 
 // mail is a new email from somebody to agents, before any model was asked about it.
@@ -177,6 +182,20 @@ func (w *world) mail(from email.Party, to ...string) email.Arrival {
 		a.To = append(a.To, email.Target{Agent: agent})
 	}
 	return a
+}
+
+// private is a new email to the private address that its writer has for one agent.
+func (w *world) private(from email.Party, agent string) email.Arrival {
+	a := w.mail(from, agent)
+	a.To = privately(from, agent)
+	return a
+}
+
+func privately(from email.Party, agent string) []email.Target {
+	if from.Who == email.WhoSite {
+		return []email.Target{{Agent: agent, Site: from.Seat}}
+	}
+	return []email.Target{{Agent: agent, System: from.Seat}}
 }
 
 // again is an email as its sender's server brings it once more.
@@ -310,10 +329,11 @@ func (w *world) hand(id uuid.UUID) {
 	w.end(id, "", email.Outcome{State: email.StateHanded})
 }
 
+// claim takes the next step of an email as it stands now.
 func (w *world) claim(id uuid.UUID) (email.Message, string) {
 	w.Helper()
 	by := fmt.Sprintf("claim %d", w.next())
-	m, err := w.book.Claim(w.Context(), id, by)
+	m, err := w.book.Claim(w.Context(), w.message(id), by)
 	w.must(err, "claim")
 	return m, by
 }
@@ -323,6 +343,14 @@ func (w *world) lost(err error, what string) {
 	w.Helper()
 	if !errors.Is(err, email.ErrLost) {
 		w.Fatalf("%s: got %v, want it refused", what, err)
+	}
+}
+
+// wrong wants an error to say that a step can't end so, whoever ends it.
+func (w *world) wrong(err error, what string) {
+	w.Helper()
+	if err == nil || errors.Is(err, email.ErrLost) {
+		w.Fatalf("%s: got %v, want a mistake", what, err)
 	}
 }
 

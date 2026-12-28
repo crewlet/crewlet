@@ -11,7 +11,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/admob"
 	"github.com/crewlet/crewlet/internal/adsense"
-	"github.com/crewlet/crewlet/internal/appleads"
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
@@ -25,7 +24,6 @@ import (
 	"github.com/crewlet/crewlet/internal/searchconsole"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/setup"
-	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/ssh"
 )
 
@@ -169,7 +167,7 @@ func guides() []plan.Input {
 	seat.Seat.Level, seat.Seat.LevelName = "", ""
 	return []plan.Input{
 		play(), seated(plan.SeatRead{Identity: invited("none", "")}), seat, analyticsSeat(plan.SeatRead{}),
-		slackSeat(plan.SeatRead{}),
+		loungeSeat(plan.SeatRead{}),
 		in("google_analytics", googleanalytics.Guide(), googleanalytics.Requirements(nil)),
 		in("google_ads", googleads.Guide(), googleads.Requirements(nil)),
 		in("search_console", searchconsole.Guide(), searchconsole.Requirements(nil)),
@@ -178,7 +176,6 @@ func guides() []plan.Input {
 		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
 		in("shop", setup.Guide{Prepare: shopGuide()}, shopForm("", "")),
 		in("meta_ads", metaads.Guide(), metaads.Requirements(nil, nothing)),
-		in("apple_ads", appleads.Guide(), appleads.Requirements(nil, nothing)),
 		in("google_cloud", googlecloud.Guide(), googlecloud.Requirements("Acme", nil, nothing)),
 	}
 }
@@ -259,13 +256,14 @@ func analyticsSeat(read plan.SeatRead) plan.Input {
 		SeatRead: read}
 }
 
-// slackSeat is Slack's setup with SRE's goal: a lane that is on or off, with
+// loungeSeat is the setup of a module's chat with SRE's goal: a lane that is on or off, with
 // no level and no entries, read as read.
-func slackSeat(read plan.SeatRead) plan.Input {
-	read.Integration = "Slack"
-	return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "slack", Prepare: slack.Guide().Prepare},
+func loungeSeat(read plan.SeatRead) plan.Input {
+	read.Integration = "Acme Lounge"
+	return plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "lounge",
+		Module: &plan.Module{Name: "lounge", Title: "Acme Lounge"}},
 		Values:   outside.Values{},
-		Seat:     &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "slack", LaneName: "Slack"},
+		Seat:     &wire.PlanSeat{Handle: "sre", Name: "SRE", Lane: "lounge", LaneName: "Acme Lounge"},
 		SeatRead: read}
 }
 
@@ -285,8 +283,8 @@ func TestASeatGoalFollowsItsLanesShapeAndCanFinish(t *testing.T) {
 	}{
 		{"a levelled lane", analyticsSeat, "Turn SRE on at Operate",
 			map[string]any{"handle": "sre", "integration": "google_analytics", "enabled": true, "access": "operate"}},
-		{"an on-or-off lane", slackSeat, "Turn SRE on",
-			map[string]any{"handle": "sre", "integration": "slack", "enabled": true}},
+		{"an on-or-off lane", loungeSeat, "Turn SRE on",
+			map[string]any{"handle": "sre", "integration": "lounge", "enabled": true}},
 	} {
 		first := plan.Build(c.seat(plan.SeatRead{}))
 		on, _ := plan.Step(first, plan.SeatStepsOf(*first.Seat).On)

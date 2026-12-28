@@ -494,7 +494,7 @@ func TestCloseEndsTheChecks(t *testing.T) {
 	before := len(w.has())
 	for _, to := range []string{"maya", "r1", "nobody"} { // one that the book has, one that no check reads, and one that is a no
 		w.hears(brings(d, letterTo(to)), Closed)
-		w.hears(bringNext(t.Context(), stands, letterTo(to)), Closed)
+		w.hears(bringNext(t.Context(), stands, letterTo(to)), LaterClosed)
 	}
 	if n := len(w.has()); n != before {
 		t.Errorf("the closed door put %d more into the book", n-before)
@@ -509,7 +509,7 @@ func TestADoorThatClosesHalfwaySaysNoYes(t *testing.T) {
 	d := w.door()
 	w.learns(d, email.WordFine)
 	w.prove = func(context.Context) error { d.Close(); return nil }
-	w.hears(brings(d, letterTo("maya")), Closed)
+	w.hears(brings(d, letterTo("maya")), LaterClosed)
 	if has := w.has(); len(has) != 1 || has[0].State != email.StateChecked {
 		t.Errorf("the book has %+v, want the word alone", has)
 	}

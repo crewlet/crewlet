@@ -450,6 +450,25 @@ func TestTheFloorUnknownAlarmFiresOnARunningNode(t *testing.T) {
 // domainAt is a log's bounds as a case read them.
 type domainAt struct{ First, Last uint64 }
 
+// WHAT HOLDS THE AGENTS' EMAIL UP REACHES THE REPORT: what the loop of a mail server counts is
+// read by the same table as every other alarm.
+//
+// Mutation: start the retention loop without the reading of email.
+func TestTheEmailNotSentAlarmFiresOnARunningNode(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	e := bootDirectoryNode(t, nil)
+	r := quietRetention(t, e)
+	if alarmed(r.Report(ctx), statelog.KindEmailNotSent) {
+		t.Fatal("a node without email raised email_not_sent")
+	}
+	e.noteEmailWaits([]emailWaits{{lane: "checks", count: 2, late: time.Hour, why: "The model is signed out."}})
+	fired, is := alarmOf(r.Report(ctx), statelog.KindEmailNotSent)
+	if !is || !strings.Contains(fired.Detail, "2 email(s)") || !strings.Contains(fired.Detail, "The model is signed out.") {
+		t.Errorf("with two emails that wait for an hour the report says %+v, want email_not_sent with why", fired)
+	}
+}
+
 // THE TABLE IS EVALUATED ON THE HEARTBEAT, not on the trim's quarter-hour,
 // which would stretch every threshold of a minute or more to fifteen. The
 // floor watch is observed on every beat, so two observations within one

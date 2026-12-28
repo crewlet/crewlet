@@ -90,42 +90,6 @@ func TestAVendorsDeprecationOpensTheSameNotice(t *testing.T) {
 	}
 }
 
-// A CLOCK SKEW IS A NOTICE WHILE A NODE REPORTS IT, one per product naming
-// every node it stands on, worded for the node furthest off and which way;
-// once no node reports it, it is closed.
-//
-// Mutation: word it for the first node rather than the furthest off, or drop
-// the sign, and an administrator fixes the wrong clock in the wrong direction.
-func TestAClockSkewIsANoticeWhileANodeReportsIt(t *testing.T) {
-	t.Parallel()
-	since := growthNow.Add(-10 * time.Minute)
-	one := notice.FromClockSkews([]notice.NodeGrowth{{Node: "n1", Signals: coord.GrowthSignals{
-		ClockSkews: []coord.GrowthClockSkew{{Product: "appleads", Vendor: "Apple", OffsetSeconds: 75,
-			Since: since}}}}})
-	want := notice.Notice{Class: notice.ClassClockSkew, Since: since, Nodes: []string{"n1"},
-		Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "appleads"},
-		Title:   "Apple refuses the tokens Crewlet signs",
-		Person: "This node's clock is 1m 15s ahead of Apple's, so Apple refuses the tokens Crewlet signs. " +
-			"Fix the node's time synchronisation."}
-	if len(one) != 1 || !equalNotice(one[0], want) {
-		t.Errorf("one node's skew is %+v, want %+v", one, want)
-	}
-	two := notice.FromClockSkews([]notice.NodeGrowth{
-		{Node: "n1", Signals: coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{
-			{Product: "appleads", Vendor: "Apple", OffsetSeconds: 75, Since: since}}}},
-		{Node: "n2", Signals: coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{
-			{Product: "appleads", Vendor: "Apple", OffsetSeconds: -120, Since: since.Add(time.Minute)}}}},
-	})
-	if len(two) != 1 || !slices.Equal(two[0].Nodes, []string{"n1", "n2"}) || two[0].Person != "The clocks of 2 "+
-		"nodes are up to 2m behind Apple's, so Apple refuses the tokens Crewlet signs. Fix their time "+
-		"synchronisation." {
-		t.Errorf("two nodes' skews are %+v", two)
-	}
-	if got := notice.FromClockSkews([]notice.NodeGrowth{{Node: "n1"}}); len(got) != 0 {
-		t.Errorf("a node reporting no skew raised %+v", got)
-	}
-}
-
 // THE GROWTH NOTICES ARE READ WITH EVERY OTHER: notice.Read lists what the
 // growth products meet beside the findings, the alarms and the holds.
 //

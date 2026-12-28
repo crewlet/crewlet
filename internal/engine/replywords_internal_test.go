@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
-	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -89,18 +88,15 @@ func TestAReplyIsLabelledAsItsTriggerLabelsTheMessage(t *testing.T) {
 	}}
 	o.Normalize()
 	reg := notify.NewRegistry(o, nil)
-	if err := reg.Register(slack.Backend, "U0ANA", "ana"); err != nil {
+	if err := reg.Register(lounge, "u-ana", "ana"); err != nil {
 		t.Fatal(err)
 	}
-	prompts := notify.NewPrompts(slack.Prompt())
-	said := func(source, user, body string) *events.Event {
-		salient := body
-		return events.New(types.ExternalNotification{
-			NotificationSource: source, SourceEventType: "message", Sender: user,
-			Body: body, SalientBody: &salient,
-			Metadata: map[string]string{notify.UserField: user, notify.ActorField: user,
-				notify.RecipientField: "swe"},
-		}, events.TraceContext{})
+	prompts := notify.NewPrompts(loungePrompt())
+	said := func(user, body string) *events.Event {
+		ev := loungeEvent(loungeMessage("1.1", user, body))
+		n, _ := events.DataAs[*types.ExternalNotification](ev)
+		n.SalientBody, n.Metadata[notify.RecipientField] = &body, "swe"
+		return ev
 	}
 	ana := provenance.Author{Kind: iam.ActorHuman, Seat: "ana"}
 	for name, tc := range map[string]struct {
@@ -108,13 +104,13 @@ func TestAReplyIsLabelledAsItsTriggerLabelsTheMessage(t *testing.T) {
 		want provenance.Label
 	}{
 		"a colleague's reply": {
-			evs: []*events.Event{said(slack.Backend, "U0ANA", "Use Postgres")},
+			evs: []*events.Event{said("u-ana", "Use Postgres")},
 			want: provenance.Label{Source: provenance.SourceChatThread,
 				Trust: provenance.TrustColleague, Authors: []provenance.Author{ana}},
 		},
 		"a stranger's, then a colleague's": {
-			evs: []*events.Event{said(slack.Backend, "U0STRANGER", "no, use mine"),
-				said(slack.Backend, "U0ANA", "Use Postgres")},
+			evs: []*events.Event{said("u-stranger", "no, use mine"),
+				said("u-ana", "Use Postgres")},
 			want: provenance.Label{Source: provenance.SourceChatThread,
 				Trust: provenance.TrustExternal, Authors: []provenance.Author{{}, ana}},
 		},
@@ -133,7 +129,7 @@ func TestAReplyIsLabelledAsItsTriggerLabelsTheMessage(t *testing.T) {
 // classifies does.
 func TestOnlyWordsAddressedToTheConversationAnswerAParkedQuestion(t *testing.T) {
 	t.Parallel()
-	prompts := notify.NewPrompts(slack.Prompt(), worklet.Prompt{}, doclet.Prompt{}, alarmwake.Prompt{})
+	prompts := notify.NewPrompts(loungePrompt(), worklet.Prompt{}, doclet.Prompt{}, alarmwake.Prompt{})
 	notice := func(source, kind string) *events.Event {
 		return events.New(types.ExternalNotification{NotificationSource: source, SourceEventType: kind,
 			Body: "words", Metadata: map[string]string{}}, events.TraceContext{})
@@ -143,7 +139,7 @@ func TestOnlyWordsAddressedToTheConversationAnswerAParkedQuestion(t *testing.T) 
 		ev   *events.Event
 		says bool
 	}{
-		{"a chat message", notice("slack", "message"), true},
+		{"a chat message", loungeEvent(loungeMessage("1.1", "u-ana", "words")), true},
 		{"a work item comment", notice(worklet.Source, string(worklet.ChangeComment)), true},
 		{"a page comment", notice(doclet.Source, string(doclet.ChangeComment)), true},
 		{"a work item status change", notice(worklet.Source, string(worklet.ChangeStatus)), false},

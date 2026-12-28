@@ -242,7 +242,6 @@ export const INTEGRATION_TOOLS = {
   google_cloud: ["google_cloud"],
   ssh: ["ssh"],
   meta_ads: ["meta_ads"],
-  apple_ads: ["apple_ads"],
   google_analytics: ["google_analytics"],
   admob: ["admob"],
   adsense: ["adsense"],
@@ -262,7 +261,6 @@ export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, stri
   google_cloud: "Google Cloud",
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
-  apple_ads: "Apple Ads",
   google_analytics: "Google Analytics",
   admob: "AdMob",
   adsense: "AdSense",
@@ -334,7 +332,8 @@ export type LinkHostKind = "jira" | "confluence" | "module";
  * names: `{owner}` and `{name}` are one part of the path each, `{repository}`
  * two or more, or both of those where the address has them; `{number}` is an
  * issue's or a change's, and `{commit}` a commit's whole id. An item of an app
- * that keeps work is `{key}` in both, one part of the path.
+ * that keeps work is `{key}` in both, one part of the path, and a page of one
+ * that keeps pages is `{id}`, with `{space}` where its address has the space.
  */
 export interface LinkForm {
   address: string;

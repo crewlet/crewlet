@@ -363,6 +363,8 @@ is for, and what turning email on asks for.
 | `contact` | none | Where somebody turns when an email went wrong, on the public internet: an https address, or an email address at neither `domain` nor `server_name`. At most 254 characters. |
 | `footer` | none | The company's details, below every email an agent sends. At most 1000 characters, never a credential, and no `${VAR}`: nothing looks one up here. |
 | `postmaster` | none | The agent, by handle, who reads what is written to `postmaster` and `abuse`. |
+| `systems` | none | The programs whose emails start a job, such as whoever sends the bills: at most 100, each with the four fields [below](#a-system-that-sends-email). |
+| `signups` | none | The sites that agents may sign up at by themselves, each by the domain its emails come from, such as `tool.example.com` ([Systems and sign-ups](../concepts/email.md#systems-and-sign-ups)). At most 100, each held to the rules of a system's `from`. |
 | `checks.model` | none | The model that reads every email, in and out: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
 | `checks.second_model` | none | The model that has to agree before an email is refused, held to the same rule. It shares no entry with `checks.model`, and one model on both, or two from one provider, bring a warning. |
 | `checks.token_budget` | none | What the two checks together may spend, in the shape of [a token budget](#token-budgets), on top of the company's. Writers no agent has answered yet may have [half of it](../concepts/email.md#who-goes-first). |
@@ -374,6 +376,17 @@ An email budget is `received` and `sent`, each with the windows of a token
 budget (`day`, `week`, `month`), under the same rules and the same warnings. A
 direction with no figure keeps its default, and one with a figure replaces it
 whole ([Email budgets](../concepts/email.md#email-budgets)).
+
+#### A system that sends email
+
+Each entry of `systems` has all four:
+
+| Field | Meaning |
+|---|---|
+| `name` | What the system is called, such as `Bills`: one line of at most 64 characters, and no other system's name. Its [address](../concepts/email.md#a-private-address) is made of the name, so another name is another address. |
+| `from` | The domain it writes from, such as `billing.example.net`: what stands behind the @ of its `From` line. An email counts only where SPF or DKIM proves that domain or a name below it. Refused are a mail service such as `gmail.com`, an ending that many owners share, a domain below which a service gives each customer a name, such as `zendesk.com` (name the one customer's, `acme.zendesk.com`), and a name at your agents' own `domain`. |
+| `agent` | The agent, by handle, that each of its emails wakes. |
+| `task` | The job that each of its emails starts, in your own words. At most 4000 characters, never a credential, and no `${VAR}`: nothing looks one up here. |
 
 ---
 ## Providers
@@ -2079,7 +2092,9 @@ integrations:
 
 ```yaml
 knowledge:
-  backend: confluence                    # doclet (default) | confluence | none
+  backend: confluence                    # doclet (default) | confluence | none, or
+                                         #   the name of a connection to an app
+                                         #   that keeps pages
   scope: ["ENG", "HANDBOOK"]             # org-wide containers every agent can search (optional)
   skills_container: TS                   # tool-skill pages; excluded from routing and search
   root_space: HOME                       # the organisation's own pages
@@ -2090,6 +2105,16 @@ knowledge:
 `knowledge.scope` is the org-wide read scope, materialised onto `org.Organization.KnowledgeScope` and read by whichever searcher is wired. **Empty means unscoped, which differs by backend:** on Doclet it is the whole company (every reader is a seat of one company). On Confluence it is whatever the asking seat's own account can read, so a credential-less seat searching unscoped there gets nothing (an unscoped query on the shared org token would let one seat read a page its own account never could). Set it only to **narrow** to a curated floor.
 
 `knowledge.skills_container` (default `TS`) holds [tool-skill](../concepts/tool-skills.md) pages; `knowledge.root_space` (default `HOME`) holds the organisation's own pages. Both are **reserved**: refused as a unit's own `space` and held back from agents' writes, but differently ([who may write where](../concepts/knowledge-system.md#who-may-write-where)). The skills container is machinery: excluded from knowledge search and routing, closed to every agent write, written by a person only with `admin`. The root is the company's canon: searched and routed like any container, closed only to an agent adding a new page. `skills_container` is three-valued: absent takes the default, a name takes that container, and an explicit `""` turns tool skills **off**.
+
+**A knowledge base from a module.** An installed [module](#modules) can hold the company's pages; the question before its install says so. Write the name of the connection (`knowledge: {backend: acme_wiki}`), or choose it under **Knowledge base** on the app's page in **Company › Integrations**. It is never derived: a wiki may be connected for its tools alone, beside Doclet. What changes once it is the knowledge base:
+
+- `search_knowledge` asks the app, through the module's program, as the agent that searches where it has an account there. One without an account searches as the company, and only within `scope`.
+- [Tool skills](../concepts/tool-skills.md#a-modules-wiki) come from the app's space of the `skills_container` key.
+- A `space` anywhere in the settings names one there. A key it lacks is a problem on the connection's page.
+- Doclet is off, and pages are written with the app's own tools.
+- The connection can't be disconnected until another knowledge base is chosen.
+
+A name that is no connection, or one to an app that keeps no pages, is refused at `knowledge.backend`, and so is a connection beside `integrations.confluence`. Links to its pages are drawn with the app's logo, the space and the page's id, whether or not it is the knowledge base.
 
 ---
 

@@ -19,10 +19,11 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { indexOrg } from "~/lib/seats.ts";
 import { useManagedConfig } from "~/lib/useWriteAccess.ts";
-import { useViewer } from "~/lib/viewer.ts";
+import { useViewer, type ViewerState } from "~/lib/viewer.ts";
 import {
   SERVICE_NAMES,
   chatVendorName,
+  knowledgeVendorName,
   trackerVendorName,
   useBackends,
   type OrgServices,
@@ -33,12 +34,7 @@ import type { AgentAvatar } from "~/lib/avatar.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { IntegrationRow, IntegrationTool, ReconcileFinding } from "~/contract/integrations.ts";
 import type { VendorTextPart } from "~/contract/vendortext.ts";
-import type {
-  ServiceVendor,
-  SetupRequirement,
-  SetupSeatState,
-  SetupToolState,
-} from "~/protocol/types.ts";
+import type { SetupRequirement, SetupSeatState, SetupToolState } from "~/protocol/types.ts";
 import {
   IN_FLIGHT,
   ROTATE_FINDINGS,
@@ -103,24 +99,6 @@ export const STORIES: Record<string, ToolStory> = {
       { text: "In your business portfolio, create a Business app and an " },
       { ui: ["Employee"] },
       { text: " system user, assign it the ad accounts, generate its tokens and paste them here." },
-    ],
-  },
-  apple_ads: {
-    does: [
-      "Read campaigns, keywords, search terms and performance in the ad accounts you choose",
-      "Pause, lower bids and budgets, and add negative keywords where you allow it",
-      "Ask you before any change that can raise spending, every time",
-    ],
-    identity:
-      "Agents never hold Apple Ads access. Crewlet keeps the company's API users and makes every call for them.",
-    byHand: [
-      {
-        text: "Invite an API user in Apple Ads, make its key pair with OpenSSL, upload the public key under that user's ",
-      },
-      { ui: ["Account Settings", "API"] },
-      {
-        text: ", and paste the private key and the IDs Apple shows here. Apple has no API that creates users or keys.",
-      },
     ],
   },
   slack: {
@@ -708,15 +686,15 @@ function seatRowsOf(
 
 /**
  * The built-in services, from the engine's projection (everybody's), with the
- * vendor's chat named by the `viewer` answer, which tells it to a reader
- * holding Chatlet.
+ * vendor's app in one's place named by the `viewer` answer, which tells it to a
+ * reader holding that service.
  */
 export function useBuiltIns(): BuiltInService[] {
   const backends = useBackends();
-  const { chatVendor, trackerVendor } = useViewer();
+  const { chatVendor, trackerVendor, knowledgeVendor } = useViewer();
   return useMemo(
-    () => builtIns(backends, chatVendor, trackerVendor),
-    [backends, chatVendor, trackerVendor],
+    () => builtIns(backends, { chatVendor, trackerVendor, knowledgeVendor }),
+    [backends, chatVendor, trackerVendor, knowledgeVendor],
   );
 }
 
@@ -730,8 +708,11 @@ const NO_COMPANY = "This node runs no company yet.";
  */
 export function builtIns(
   backends: OrgServices | null,
-  chatVendor: ServiceVendor | null,
-  trackerVendor: ServiceVendor | null,
+  {
+    chatVendor,
+    trackerVendor,
+    knowledgeVendor,
+  }: Pick<ViewerState, "chatVendor" | "trackerVendor" | "knowledgeVendor">,
 ): BuiltInService[] {
   const tracker = backends?.tracker;
   const knowledge = backends?.knowledge;
@@ -767,6 +748,17 @@ export function builtIns(
       sentence: knowledge === undefined ? NO_COMPANY : "Spaces and pages and agent skills.",
       ...(knowledge === "confluence"
         ? { replacedBy: { name: "Confluence", line: "confluence", connection: "atlassian" } }
+        : {}),
+      ...(knowledge === "vendor"
+        ? {
+            replacedBy: {
+              name: knowledgeVendorName(knowledgeVendor),
+              ...(knowledgeVendor && {
+                line: knowledgeVendor.name,
+                connection: knowledgeVendor.name,
+              }),
+            },
+          }
         : {}),
       ...(knowledge === "doclet" ? { open: openService("doclet", "Open Doclet") } : {}),
     },

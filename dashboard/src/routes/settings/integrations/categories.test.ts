@@ -28,14 +28,14 @@ test("with every growth product served, each sits in the group of what it does",
   const shown = keysOf(shownDirectory(serving(...GROWTH_PRODUCTS)));
   expect(shown.slice(-4)).toEqual([
     ["Mobile apps", ["google_play"]],
-    ["Advertising", ["google_ads", "meta_ads", "apple_ads"]],
+    ["Advertising", ["google_ads", "meta_ads"]],
     ["Analytics", ["google_analytics", "search_console"]],
     ["Ad revenue", ["adsense", "admob"]],
   ]);
 });
 
 test("a line whose app is not served is drawn nowhere, and a group left empty is not drawn", () => {
-  const unserved = ["google_ads", "apple_ads", "google_play"];
+  const unserved = ["google_ads", "google_play"];
   const shown = keysOf(shownDirectory(CATALOG.filter((e) => !unserved.includes(e.key))));
   expect(shown.map(([label]) => label)).not.toContain("Mobile apps");
   expect(shown.slice(-3)).toEqual([

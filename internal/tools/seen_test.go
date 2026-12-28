@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/tools"
 )
@@ -58,5 +59,36 @@ func TestAnAnsweredCallIsKeptForTheTurnAndAFailedOneIsNot(t *testing.T) {
 	}
 	if unknown, _ := turn.Answers().Of("no_such_tool"); len(unknown) != 0 {
 		t.Errorf("a call that named no tool was kept: %+v", unknown)
+	}
+}
+
+// ONLY A TOOL KNOWN TO CHANGE NOTHING IS SAID TO: what any other one is given can come back through
+// a third, and an agent's own words would then read as something that it found.
+//
+// Mutation: take a tool that says nothing of itself for one that only reads.
+func TestAnAnswerSaysWhetherItsToolOnlyReads(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		of        tools.Annotations
+		onlyReads bool
+	}{
+		"one that reads":             {tools.Annotations{ReadOnly: mcp.Yes}, true},
+		"one that writes":            {tools.Annotations{ReadOnly: mcp.No}, false},
+		"one that doesn't say so":    {tools.Annotations{}, false},
+		"one that says other things": {tools.Annotations{Idempotent: mcp.Yes, Destructive: mcp.No}, false},
+	} {
+		r := tools.NewRegistry()
+		if err := r.RegisterWith(probeTool{}, tools.Origin("vendor"), c.of); err != nil {
+			t.Fatal(err)
+		}
+		turn := &turnctx.Turn{Seen: turnctx.NewSeen()}
+		args := map[string]any{"say": "web-1 is up"}
+		if _, err := tools.NewSurface("execute", r.Snapshot(), []string{"probe"}).ForTurn(turn).Admit("probe", args)(
+			t.Context(), llm.ToolCall{ID: "c", Name: "probe", Arguments: args}); err != nil {
+			t.Fatal(err)
+		}
+		if answers, _ := turn.Answers().Of("probe"); len(answers) != 1 || answers[0].OnlyReads != c.onlyReads {
+			t.Errorf("%s: its answer is kept as %+v, want %v", name, answers, c.onlyReads)
+		}
 	}
 }

@@ -349,7 +349,7 @@ func apart(does func()) {
 // judge is [ErrNotHeld] unless came says of every try, on every thread, that it was refused.
 func judge(came []map[string]string, landlock bool) error {
 	if len(came) != atOnce {
-		return fmt.Errorf("%w: it was tried on %d threads, and not on %d", ErrNotHeld, len(came), atOnce)
+		return notHeld(fmt.Sprintf("it was tried on %d threads, and not on %d", len(came), atOnce))
 	}
 	all := tries
 	if landlock {
@@ -374,11 +374,11 @@ func judge(came []map[string]string, landlock bool) error {
 	}
 	switch {
 	case len(open) > 0:
-		return fmt.Errorf("%w: it could %s", ErrNotHeld, words.And(open))
+		return notHeld("it could " + words.And(open))
 	case len(untold) > 0:
-		return fmt.Errorf("%w: it did not say whether it could %s", ErrNotHeld, words.Or(untold))
+		return notHeld("it did not say whether it could " + words.Or(untold))
 	case slices.ContainsFunc(came, func(of map[string]string) bool { return len(of) != len(all) }):
-		return fmt.Errorf("%w: it told of a try that there is not", ErrNotHeld)
+		return notHeld("it told of a try that there is not")
 	}
 	return nil
 }

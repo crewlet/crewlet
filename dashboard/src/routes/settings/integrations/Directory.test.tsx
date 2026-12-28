@@ -324,7 +324,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     ["Code", ["Gitlet (Crewlet)"]],
     ["Cloud and Infrastructure", ["Google", "Google Cloud", "SSH"]],
     ["Mobile apps", ["Google Play"]],
-    ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
+    ["Advertising", ["Google Ads", "Meta Ads Manager"]],
     ["Analytics", ["Google Analytics", "Search Console"]],
     ["Ad revenue", ["AdSense", "AdMob"]],
   ]);
@@ -1375,6 +1375,19 @@ test("a company that keeps its work in a connected app is told which, with the w
     "#/company/integrations/acme_tracker",
   );
   expect(screen.queryByRole("link", { name: "Open Worklet" })).toBeNull();
+});
+
+// AND FOR ONE THAT KEEPS THE PAGES, named to a holder of Doclet.
+test("a company that keeps its pages in a connected app is told which, with the way to it", async () => {
+  mount({ ...ADMIN, knowledge_vendor: { name: "acme_shelf", title: "Acme Shelf" } }, "doclet", {
+    ...BUILT_IN,
+    knowledge: "vendor",
+  });
+  expect(await screen.findByText("Acme Shelf does this for your company")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open Acme Shelf" }).getAttribute("href")).toBe(
+    "#/company/integrations/acme_shelf",
+  );
+  expect(screen.queryByRole("link", { name: "Open Doclet" })).toBeNull();
 });
 
 // A VENDOR NOBODY NAMED is still a vendor's chat, never a blank and never

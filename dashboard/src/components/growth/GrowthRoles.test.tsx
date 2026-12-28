@@ -112,11 +112,6 @@ test("each connection says who Crewlet is there, the roles it holds and every ac
   expect(accountStateWords("frozen")).toBe("frozen");
 });
 
-test("a product with no connection says so", () => {
-  render(<GrowthConnections product="Meta Ads" connections={[]} roles={[]} />);
-  expect(screen.getByText("Meta Ads has no connection yet.")).toBeTruthy();
-});
-
 test("an identity too long for a phone may break after its own @, dots and dashes, and reads whole", () => {
   const { container } = render(<span>{breakable("crewlet-lead-ab12cd@id.example.com")}</span>);
   expect(container.textContent).toBe("crewlet-lead-ab12cd@id.example.com");

@@ -172,7 +172,7 @@ func TestWhatTheLogSaysOfAnEnd(t *testing.T) {
 		outcome(WhyLied): "level=ERROR msg=email_worker_lied", outcome(WhyCrashed): "level=ERROR msg=email_worker_lost", outcomeKilled: "level=ERROR msg=email_worker_lost",
 		outcome(WhyOutOfRoom): "level=WARN msg=email_worker_ended", outcome(WhyOutOfTime): "level=WARN msg=email_worker_ended",
 		outcomeNotStarted: "level=ERROR msg=email_worker_not_started", outcomeNotHeld: "level=ERROR msg=email_lock_open",
-		outcomeStopped: "", outcomeFailed: "", outcomeUnfit: "", outcomeNoRoom: "level=WARN msg=email_no_room",
+		outcomeDone: "", outcomeStopped: "", outcomeFailed: "", outcomeUnfit: "", outcomeNoRoom: "level=WARN msg=email_no_room",
 		outcomeNotServed: "level=ERROR msg=email_not_served",
 	} {
 		said := logged(t)
@@ -189,6 +189,27 @@ func TestWhatTheLogSaysOfAnEnd(t *testing.T) {
 			t.Errorf("of %q the log says %q, want %s", how, got, want)
 		}
 	}
+}
+
+// A WALL THAT DOES NOT HOLD IS TOLD AT ONCE, whichever process it was found in, so that no email is
+// opened on that machine any more. No other end is told: an email that breaks its process says
+// nothing of the walls, and a stranger could else shut the server to everybody.
+//
+// Mutations, each red: tell nobody; tell of an end that an email can bring about.
+func TestAWallThatDoesNotHoldIsToldAtOnce(t *testing.T) {
+	var told []error
+	s := opened(t, Options{NotHeld: func(err error) { told = append(told, err) }})
+	open := fmt.Errorf("%w: %w: it could read a file", errNotStarted, walled.ErrNotHeld)
+	for _, err := range []error{nil, lie("the rule"), errNotStarted, fmt.Errorf("it: %w", walled.ErrNoLock),
+		&walled.EndError{Reason: walled.Crashed}, &walled.EndError{Reason: walled.OutOfRoom}, open} {
+		if s.over(t.Context(), JobReading, err); errors.Is(err, walled.ErrNotHeld) != (len(told) > 0) {
+			t.Errorf("%v: told of %v", err, told)
+		}
+	}
+	if len(told) != 1 || !errors.Is(told[0], open) {
+		t.Errorf("told of %v", told)
+	}
+	opened(t, Options{}).over(t.Context(), JobTalk, open) // nobody is there to be told
 }
 
 // A stranger can bring a line about with each email he sends, so each stands for all that are

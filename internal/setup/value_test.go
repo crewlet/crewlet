@@ -98,10 +98,6 @@ func TestAnIdentifierShapeHoldsAPasteAndRefusesAMint(t *testing.T) {
 		{setup.ShapeMetaToken, "EAAGm0PX4Z", false},
 		{setup.ShapeMetaToken, "eaaGm0PX4ZCpsBA" + strings.Repeat("Zx9", 12), false},
 		{setup.ShapeMetaToken, "EAAGm0PX4ZCpsBA" + strings.Repeat("Zx-", 12), false},
-		{setup.ShapeAppleAdsKey, sec1Key(t), true},
-		{setup.ShapeAppleAdsKey, "-----BEGIN EC PRIVATE KEY-----\nnot a key\n-----END EC PRIVATE KEY-----", false},
-		{setup.ShapeAppleAdsID, "SEARCHADS.aeb3ef5f-0c5a-4f2a-99c8-fca83f25a9e1", true},
-		{setup.ShapeAppleAdsID, "aeb3ef5f-0c5a-4f2a-99c8-fca83f25a9e1", false},
 	} {
 		problem := tc.shape.Problem("access key", tc.value)
 		if (problem == "") != tc.ok {
@@ -109,11 +105,6 @@ func TestAnIdentifierShapeHoldsAPasteAndRefusesAMint(t *testing.T) {
 		}
 		if problem != "" && strings.Contains(problem, tc.value) {
 			t.Errorf("%s: the refusal quotes the value", tc.shape)
-		}
-	}
-	for _, shape := range []setup.Shape{setup.ShapeAppleAdsKey, setup.ShapeAppleAdsID} {
-		if value, err := shape.Mint(func() string { return "minted" }); err == nil || value != "" {
-			t.Errorf("%s minted %q", shape, value)
 		}
 	}
 	if value, err := setup.ShapeMetaToken.Mint(func() string { return "minted" }); err == nil || value != "" {
@@ -136,7 +127,7 @@ func TestLinesAreHeldAsAList(t *testing.T) {
 	if !setup.ShapeLines.Multiline() || setup.ShapeLines.Problem("list", "a\nb") != "" {
 		t.Error("several lines are refused where one value a line goes")
 	}
-	if one := setup.ShapeAppleAdsID.Value("a\nb"); one != "a\nb" {
+	if one := setup.ShapeMetaToken.Value("a\nb"); one != "a\nb" {
 		t.Errorf("another shape is held as %#v", one)
 	}
 }
@@ -212,22 +203,22 @@ func sec1Key(t *testing.T) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: der}))
 }
 
-// appleKey is Apple Ads' private key field, which takes a PKCS #8 key too.
-var appleKey = setup.Requirement{
-	Field: "main_private_key", Label: "Private key", Kind: setup.KindSecret,
-	ConfigPath: "integrations.apple_ads.connections.main.private_key",
-	SecretName: "APPLE_ADS_MAIN_KEY", Shape: setup.ShapeAppleAdsKey,
+// keyFile is a field that takes a key file a vendor hands out.
+var keyFile = setup.Requirement{
+	Field: "signing_key", Label: "Signing key", Kind: setup.KindSecret,
+	ConfigPath: "integrations.connections.desk.settings.signing_key",
+	SecretName: "DESK_SIGNING_KEY", Shape: setup.ShapePEM,
 }
 
 // A KEY PASTED INTO A ONE-LINE BOX IS STILL THE KEY. The browser drops every
 // line break from a paste into a password input, so the key reached the
 // engine as one line, was refused as not a key, and nothing the operator
 // could do in that box would ever pass. It is taken and sealed as it was
-// written; anything that is not one P-256 key is still refused.
+// written; what is no key file is still refused.
 //
 // Mutation: drop Shape.Canonical from normalise, and the flattened key is
 // refused or sealed on one line.
-func TestAnAppleKeyPastedOnOneLineIsSealedWithItsLineBreaks(t *testing.T) {
+func TestAKeyPastedOnOneLineIsSealedWithItsLineBreaks(t *testing.T) {
 	t.Parallel()
 	priv, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	der, _ := x509.MarshalPKCS8PrivateKey(priv)
@@ -237,21 +228,20 @@ func TestAnAppleKeyPastedOnOneLineIsSealedWithItsLineBreaks(t *testing.T) {
 		"spaces":   strings.Join(strings.Fields(whole), " "),
 	} {
 		rec := &recorder{}
-		_, err := writer(rec).Write(t.Context(), []setup.Requirement{appleKey}, setup.Submission{
-			Kind: integration.KindAppleAds, Values: map[string]string{appleKey.Field: pasted},
-			Summary: "connect apple ads", By: founder,
+		_, err := writer(rec).Write(t.Context(), []setup.Requirement{keyFile}, setup.Submission{
+			Kind: desk, Values: map[string]string{keyFile.Field: pasted},
+			Summary: "connect", By: founder,
 		})
 		if err != nil {
 			t.Fatalf("%s: Write = %v", name, err)
 		}
-		if got := rec.secrets[appleKey.SecretName]; strings.TrimSpace(got) != strings.TrimSpace(whole) {
-			t.Errorf("%s: sealed %q, want the key as Apple wrote it", name, got)
+		if got := rec.secrets[keyFile.SecretName]; strings.TrimSpace(got) != strings.TrimSpace(whole) {
+			t.Errorf("%s: sealed %q, want the key as its vendor wrote it", name, got)
 		}
 	}
-	rsaLike := strings.ReplaceAll(whole, "PRIVATE KEY", "RSA PRIVATE KEY")
-	for _, bad := range []string{strings.ReplaceAll(rsaLike, "\n", ""), "MIGTAgEAMBMG", "BEGIN PRIVATE KEY"} {
-		if appleKey.ValueProblem(bad) == "" {
-			t.Errorf("%.30q was taken for a P-256 key", bad)
+	for _, bad := range []string{"MIGTAgEAMBMG", "BEGIN PRIVATE KEY"} {
+		if keyFile.ValueProblem(bad) == "" {
+			t.Errorf("%.30q was taken for a key file", bad)
 		}
 	}
 }

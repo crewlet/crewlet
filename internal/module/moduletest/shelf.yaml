@@ -1,0 +1,63 @@
+# A made-up wiki that a company keeps its pages in, each agent with a token of its own, whose
+# program searches it and hands over the pages of a space.
+format: 1
+name: shelf
+version: 1.0.0
+title: Acme Shelf
+summary: Pages in spaces, in a wiki nobody runs.
+category: docs
+hosts: ["{company.site}.shelf.example.com"]
+
+program:
+  protocol: 1
+
+company:
+  settings:
+    site:
+      kind: text
+      label: Site
+      shape: {pattern: "[a-z0-9-]{2,40}", says: "small letters, digits and dashes"}
+    key: {kind: secret, label: API key}
+  keeps:
+    hook_token: {secret: true, make: token}
+  check: {by: program}
+
+agent:
+  settings:
+    token: {kind: secret, label: Token}
+  check: {by: program}
+
+auth:
+  company:
+    headers: {Authorization: "Bearer {company.key}"}
+  agent:
+    headers: {Authorization: "Bearer {agent.token}"}
+
+webhook:
+  steps:
+    - Add the address, with the token.
+  proof: {kind: token, header: X-Shelf-Token, secret: "{company.hook_token}"}
+  id: id
+  events:
+    - when: {type: page_changed}
+      did: A page was changed
+      do: See whether it is still right.
+      for: {space: page.space, because: You have its space}
+      tells: {page: {id: page.id, space: page.space}}
+      by: by
+      about: page.id
+      title: page.title
+    - when: {type: page_moved}
+      did: A page was moved
+      tells: {page: {id: page.id}}
+    - when: {type: comment}
+      did: Somebody commented on a page
+      do: Answer there.
+      for: {space: page.space, because: You have its space}
+      by: by
+      about: page.id
+
+jobs:
+  knowledge:
+    by: program
+    pages: "https://{company.site}.shelf.example.com/{space}/{id}"
