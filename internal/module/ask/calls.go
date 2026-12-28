@@ -70,6 +70,9 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 	if err := c.one(); err != nil {
 		return protocol.Response{}, err
 	}
+	if c.may.silent {
+		return protocol.Response{}, protocol.Refusal(fmt.Sprintf("%q is answered without a request: it is asked while somebody types", c.do))
+	}
 	passed, err := c.passed(ctx, r)
 	if err != nil {
 		return protocol.Response{}, err

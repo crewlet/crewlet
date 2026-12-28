@@ -1,7 +1,6 @@
 package module_test
 
 import (
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -9,15 +8,12 @@ import (
 	"github.com/crewlet/crewlet/internal/clientca"
 	"github.com/crewlet/crewlet/internal/es256"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 func cloud(t *testing.T, replace ...string) (*module.Definition, error) {
 	t.Helper()
-	raw, err := os.ReadFile("testdata/cloud.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	file := string(raw)
+	file := moduletest.Cloud
 	for i := 0; i < len(replace); i += 2 {
 		if !strings.Contains(file, replace[i]) {
 			t.Fatalf("the definition has no %q", replace[i])

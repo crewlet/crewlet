@@ -157,6 +157,12 @@ func Silent() string {
 	return strings.Join(kept, "") + "\ntools:\n" + tools
 }
 
+// Cloud is a module of a cloud that stores no key of a company's: agents sign in there with
+// keys the engine makes, which a text that a person runs has the cloud trust.
+//
+//go:embed cloud.yaml
+var Cloud string
+
 // Digest is what a document pins the desk's package by.
 const Digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 

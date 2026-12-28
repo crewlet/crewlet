@@ -1,5 +1,5 @@
 # A made-up work tracker, written as a file alone. It uses every part of the
-# format but the keys that the engine makes to sign with (cloud.yaml), so a part
+# format but the keys that the engine makes to sign with (moduletest/cloud.yaml), so a part
 # that stops being read turns this file red.
 format: 1
 name: tracker

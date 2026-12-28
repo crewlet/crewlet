@@ -54,6 +54,9 @@ type Setting struct {
 
 	// Options are a choice's, in the order the form lists them.
 	Options []Option
+
+	// Run is the text a person runs at the vendor to have the answer, nil for most.
+	Run *Run
 }
 
 // Further are the names of what else an answer says, each a place of its own: a choice's
@@ -396,6 +399,7 @@ func (a at) setting(name string, half half) Setting {
 		"only":     func(v at) { s.Only = v.only() },
 		"shape":    func(v at) { s.Shape = v.shape() },
 		"options":  func(v at) { v.list(maxOptions, func(v at) { s.Options = append(s.Options, v.option()) }) },
+		"run":      func(v at) { s.Run = v.run() },
 	}, "kind", "label")
 
 	switch {

@@ -24,10 +24,12 @@ export function mintsFirst(reqs: SetupRequirement[]): string[] {
 /**
  * Makes each `mint_first` value the form's sections lack, once per form, then
  * refreshes the form so its block is drawn. Answers what went wrong, if anything.
+ * `ofModule` is the form's own: the module a connection not made yet is to.
  */
 export function useMintFirst(
   sections: { kind: string; seat?: string; requirements: SetupRequirement[] }[],
   refresh: () => Promise<void>,
+  ofModule?: string,
 ): string | undefined {
   const asked = useRef(new Set<string>());
   const [failed, setFailed] = useState<string>();
@@ -38,10 +40,13 @@ export function useMintFirst(
       if (fields.length === 0 || asked.current.has(key)) continue;
       asked.current.add(key);
       rest
-        .post(`/setup/integrations/${pathSegment(kind)}/inputs`, {
-          generate: fields,
-          summary: "Made the key for the setup block",
-          ...(seat ? { seat } : {}),
+        .request("POST", `/setup/integrations/${pathSegment(kind)}/inputs`, {
+          query: { module: ofModule },
+          body: {
+            generate: fields,
+            summary: "Made the key for the setup block",
+            ...(seat ? { seat } : {}),
+          },
         })
         .then(refresh)
         // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
@@ -53,7 +58,7 @@ export function useMintFirst(
           ),
         );
     }
-  }, [sections, refresh]);
+  }, [sections, refresh, ofModule]);
   return failed;
 }
 
@@ -61,7 +66,8 @@ export function useMintFirst(
 type Drawn = { view: SetupPublicView } | { note: string; atField: boolean };
 
 /**
- * A live block, drawn first as the engine listed it and then from what is
+ * A live block, drawn first as the engine listed it (nothing for an installed
+ * module's, which its program writes once asked) and then from what is
  * typed in `typed` (the fields it is drawn from), the latest answer winning.
  */
 export function LiveBlock({
@@ -69,6 +75,7 @@ export function LiveBlock({
   field,
   view,
   typed,
+  ofModule,
   onRefused,
 }: {
   kind: string;
@@ -76,6 +83,8 @@ export function LiveBlock({
   view: SetupPublicView;
   /** The form's values for the fields the block is drawn from. */
   typed: Record<string, string>;
+  /** The module a connection not made yet is to, as the form has it. */
+  ofModule?: string;
   /** A typed value the engine refused, said at its own field. */
   onRefused?: (field: string, said: string) => void;
 }) {
@@ -83,7 +92,8 @@ export function LiveBlock({
   useEffect(() => {
     refused.current = onRefused;
   });
-  const [drawn, setDrawn] = useState<Drawn>({ view });
+  // A MODULE'S TEXT IS LISTED EMPTY: its program writes it only once the form asks.
+  const [drawn, setDrawn] = useState<Drawn | undefined>(view.text ? { view } : undefined);
   const latest = useRef(0);
   const asked = JSON.stringify(typed);
   useEffect(() => {
@@ -91,8 +101,11 @@ export function LiveBlock({
     const timer = setTimeout(() => {
       const values = JSON.parse(asked) as Record<string, string>;
       rest
-        .post(`/setup/integrations/${pathSegment(kind)}/draw`, { field, values })
-        .then((answer) => {
+        .request("POST", `/setup/integrations/${pathSegment(kind)}/draw`, {
+          query: { module: ofModule },
+          body: { field, values },
+        })
+        .then(({ body: answer }) => {
           if (seq !== latest.current) return;
           const { public: next, needs } = answer as { public?: SetupPublicView; needs?: string };
           setDrawn(
@@ -115,7 +128,8 @@ export function LiveBlock({
         });
     }, REDRAW_MS);
     return () => clearTimeout(timer);
-  }, [kind, field, asked]);
+  }, [kind, field, asked, ofModule]);
+  if (!drawn) return <Callout variant="neutral" title="Writing this block…" live="polite" />;
   if ("note" in drawn) {
     return drawn.atField ? (
       <Callout variant="neutral" title="Fix the answer above to see the block" live="polite" />

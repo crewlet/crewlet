@@ -73,7 +73,7 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},
 		Checks: []asks.Check{{Name: "issue_state", About: "The state of an issue.", Said: "Issue {args.issue} is {state}."}},
 		Atlas:  []asks.AtlasPart{}, Owns: []string{}, Permissions: []asks.Permission{},
-		Servers: []string{"tracker", "regional"}, Trips: []asks.Trip{}, Jobs: []asks.Job{},
+		Servers: []string{"tracker", "regional"}, Runs: []asks.Run{}, Trips: []asks.Trip{}, Jobs: []asks.Job{},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("asks for\n %+v\nwant\n %+v", got, want)
@@ -320,6 +320,28 @@ func TestAModuleIsAgreedToForItsTrips(t *testing.T) {
 	}
 	if got := now.Beyond(read("Approve the robot at Acme", "Approve it")); !got.None() {
 		t.Errorf("another word for a trip asks for %+v", got)
+	}
+}
+
+// WHAT A PERSON IS GIVEN TO RUN IS AGREED TO, since it runs with all the rights they have at
+// the vendor.
+func TestAModuleIsAgreedToForWhatAPersonRuns(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(moduletest.Cloud))
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := asks.Of(d)
+	if want := []asks.Run{{Name: "anchor", Label: "Setup script"}}; !slices.Equal(now.Runs, want) {
+		t.Errorf("asks for %+v, want %+v", now.Runs, want)
+	}
+	before := now
+	before.Runs = nil
+	if got := now.Beyond(before); !slices.Equal(got.Runs, now.Runs) || got.None() {
+		t.Errorf("an update that begins to asks for %+v", got)
+	}
+	if got := now.Beyond(now); !got.None() {
+		t.Errorf("an update without one more asks for %+v", got)
 	}
 }
 

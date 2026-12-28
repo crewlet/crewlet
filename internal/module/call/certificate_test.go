@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -19,23 +18,22 @@ import (
 	"github.com/crewlet/crewlet/internal/clientca"
 	"github.com/crewlet/crewlet/internal/es256"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/sigv4"
 )
 
 // signingIn is a bench of the made-up cloud, with keys as the engine makes them.
 func signingIn(t *testing.T) (*bench, map[string]any) {
 	t.Helper()
-	file, err := os.ReadFile("../testdata/cloud.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
 	values := map[string]any{"company.slug": "acme", "company.region": "eu-1", "company.anchor": "acme:42:anchor/ab1"}
 	for place, m := range map[string]module.Make{"company.authority": module.MakeAuthority, "company.key": module.MakeES256} {
-		if values[place], err = m.New(time.Now()); err != nil {
+		secret, err := m.New(time.Now())
+		if err != nil {
 			t.Fatal(err)
 		}
+		values[place] = secret
 	}
-	b := benchOf(t, string(file), values)
+	b := benchOf(t, moduletest.Cloud, values)
 	b.vendor.answer = func(w http.ResponseWriter, s seen, n int) {
 		switch {
 		case strings.HasSuffix(s.url, "/sessions"):
