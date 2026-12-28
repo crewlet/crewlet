@@ -31,6 +31,12 @@ const ADMIN = { login: "ana", owner: "ana", handle: "ana", grants: ["admin"], ac
 const SESSION = { person: "p-ana", login: "ana", kind: "person", grants: ["admin"] };
 const CONNECTED = {
   key: "storefront",
+  module: {
+    name: "storefront",
+    version: "1.0.0",
+    title: "Acme Storefront",
+    category: "other",
+  },
   configured: true,
   enabled: true,
   satisfied: true,
@@ -39,7 +45,14 @@ const CONNECTED = {
 };
 const INTEGRATIONS = {
   integrations: [
-    { key: "storefront", configured: true, inbound: 0, reconcile: { phase: "ready" } },
+    {
+      key: "storefront",
+      module: "storefront",
+      title: "Acme Storefront",
+      configured: true,
+      inbound: 0,
+      reconcile: { phase: "ready" },
+    },
   ],
   tools: [
     {
@@ -64,6 +77,7 @@ beforeEach(() => {
     vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), "http://engine.test").pathname;
       if (path === "/auth/session") return Response.json(SESSION);
+      if (path === "/modules") return Response.json({ modules: [] });
       if (path === "/setup/integrations") return Response.json({ tools: [CONNECTED] });
       if (path === "/setup/integrations/storefront/access")
         return Response.json(storefrontAnswer());
@@ -113,6 +127,14 @@ async function mount(hash: string, screen: ReactNode) {
   await laidOut();
 }
 
+/** The integration page's agents grid, once it is drawn: without it a case looks at an empty page. */
+const agentsGrid = () =>
+  eventually(() => {
+    const found = document.querySelector<HTMLElement>(".agent-access .crewlet-data-grid");
+    expect(found).not.toBeNull();
+    return found!;
+  });
+
 function RoutedIntegrations() {
   const { path } = useRoute();
   return <Integrations kind={path[2]} />;
@@ -144,11 +166,7 @@ test("the integration page's detail keeps its scrollbar gutter beside Ask Crewle
   writeTab({ open: true });
   installDesktop(["browser.begin", "layout.changed", "browser.changed"]);
   await mount("#/company/integrations/storefront", <RoutedIntegrations />);
-  const detail = await eventually(() => {
-    const found = document.querySelector(".crewlet-list-detail__detail");
-    expect(found).not.toBeNull();
-    return found!;
-  });
+  const detail = (await agentsGrid()).closest(".crewlet-list-detail__detail")!;
   expect(
     detail
       .closest(".crewlet-list-detail")!
@@ -173,11 +191,7 @@ function contentWidth(box: HTMLElement): number {
 test("the integration page's agents grid fills its detail as the page narrows and widens", async () => {
   await page.viewport(1440, 900);
   await mount("#/company/integrations/storefront", <RoutedIntegrations />);
-  const grid = await eventually(() => {
-    const found = document.querySelector<HTMLElement>(".agent-access .crewlet-data-grid");
-    expect(found).not.toBeNull();
-    return found!;
-  });
+  const grid = await agentsGrid();
   for (const width of [1440, 900, 1440]) {
     await page.viewport(width, 900);
     await laidOut();
@@ -227,9 +241,7 @@ test.each(
       writeTab({ open: true });
       const desktop = installDesktop(["browser.begin", "layout.changed", "browser.changed"]);
       await mount("#/company/integrations/storefront", <RoutedIntegrations />);
-      await eventually(() =>
-        expect(document.querySelector(".crewlet-list-detail__detail")).not.toBeNull(),
-      );
+      await agentsGrid();
       desktop.emit("layout.changed", { browserOpen, dashboardWidth: 1600, browserWidth: 0 });
       for (let width = from; width <= to; width += 16) {
         await page.viewport(width, height);
