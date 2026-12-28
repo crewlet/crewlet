@@ -21,7 +21,7 @@ import type { IntegrationsAnswer, ReconcileFinding } from "~/contract/integratio
 import type { OrgServices } from "~/contract/services.ts";
 import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
 import { withDerived } from "~/test/org.ts";
-import { awsAnswer } from "./access/fixtures.ts";
+import { googleCloudAnswer } from "./access/fixtures.ts";
 import { SYNC_POLL_MS } from "~/lib/seatAccess/api.ts";
 import { Integrations } from "./Directory.tsx";
 import { installWindow } from "~/testing.tsx";
@@ -41,7 +41,7 @@ class InertWebSocket {
 const expiring = "The Meta Ads Manager key expires in 3 days.";
 
 /**
- * Meta Ads Manager connected with its admin token about to lapse, AWS connected and
+ * Meta Ads Manager connected with its admin token about to lapse, Google Cloud connected and
  * working, Confluence connected without Jira, and everything else not in use.
  */
 const answer: IntegrationsAnswer = {
@@ -63,7 +63,7 @@ const answer: IntegrationsAnswer = {
         ],
       },
     },
-    { key: "aws", configured: true, inbound: 0, reconcile: { phase: "ready" } },
+    { key: "google_cloud", configured: true, inbound: 0, reconcile: { phase: "ready" } },
     { key: "confluence", configured: true, inbound: 2, reconcile: { phase: "ready" } },
   ],
   tools: [
@@ -75,7 +75,13 @@ const answer: IntegrationsAnswer = {
       reason: expiring,
       surface: "meta_ads",
     },
-    { key: "aws", surfaces: ["aws"], state: "connected", label: "Connected", reason: "" },
+    {
+      key: "google_cloud",
+      surfaces: ["google_cloud"],
+      state: "connected",
+      label: "Connected",
+      reason: "",
+    },
     {
       key: "atlassian",
       surfaces: ["confluence"],
@@ -120,7 +126,7 @@ function tool(key: string, configured = false): SetupToolState {
 const listing = {
   tools: [
     { ...tool("meta_ads", true), can_provision: true },
-    tool("aws", true),
+    tool("google_cloud", true),
     tool("confluence", true),
     ...["slack", "atlassian", "jira", "github", "google_cloud", "ssh"].map((k) => tool(k)),
   ],
@@ -252,12 +258,12 @@ function mount(
   return { asked, fetched };
 }
 
-/** The integrations answer with these findings on AWS. */
-function awsFinding(...findings: ReconcileFinding[]): IntegrationsAnswer {
+/** The integrations answer with these findings on Google Cloud. */
+function googleCloudFinding(...findings: ReconcileFinding[]): IntegrationsAnswer {
   return {
     ...answer,
     integrations: answer.integrations.map((row) =>
-      row.key === "aws" ? { ...row, reconcile: { phase: "ready", findings } } : row,
+      row.key === "google_cloud" ? { ...row, reconcile: { phase: "ready", findings } } : row,
     ),
   };
 }
@@ -316,7 +322,7 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     ["Work tracking", ["Worklet (Crewlet)", "Jira (Atlassian)"]],
     ["Docs and knowledge", ["Doclet (Crewlet)", "Confluence (Atlassian)"]],
     ["Code", ["Gitlet (Crewlet)", "GitHub"]],
-    ["Cloud and Infrastructure", ["AWS", "Google", "Google Cloud", "SSH"]],
+    ["Cloud and Infrastructure", ["Google", "Google Cloud", "SSH"]],
     ["Mobile apps", ["Google Play"]],
     ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
     ["Analytics", ["Google Analytics", "Search Console"]],
@@ -448,11 +454,11 @@ test("an integration whose every product a Crewlet service holds says so and off
 // attributes are written again on each re-read.
 test("a re-read of an unchanged reading draws no row of the agents again", async () => {
   // THE SAME READING EACH TIME, as a new object: the fixture's times are relative.
-  const reading = awsAnswer();
-  const { fetched } = mount(ADMIN, "aws", BUILT_IN, undefined, undefined, {
+  const reading = googleCloudAnswer();
+  const { fetched } = mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
     access: () => structuredClone(reading),
   });
-  await screen.findByRole("switch", { name: "SRE on AWS" });
+  await screen.findByRole("switch", { name: "SRE on Google Cloud" });
   await settled(() => fetched.length);
   const writes: MutationRecord[] = [];
   const observer = new MutationObserver((records) => writes.push(...records));
@@ -479,7 +485,7 @@ test("the home shows only what is in use, each a compact card with one action", 
     "Doclet",
     "Confluence",
     "Gitlet",
-    "AWS",
+    "Google Cloud",
     "Meta Ads Manager",
   ]);
   for (const card of inUse.querySelectorAll(".crewlet-catalog-tile")) {
@@ -502,14 +508,14 @@ test("the home shows only what is in use, each a compact card with one action", 
 test("a service's state and an app's are drawn the same way, tile and row", async () => {
   mount(ADMIN);
   const inUse = await screen.findByRole("region", { name: /^In use/ });
-  for (const name of ["Worklet", "AWS"]) {
+  for (const name of ["Worklet", "Google Cloud"]) {
     const card = within(inUse).getByRole("link", { name }).closest(".crewlet-catalog-tile")!;
     const state = card.querySelector(".crewlet-catalog-tile__status")!;
     expect(state.querySelector(".crewlet-status-dot"), name).toBeTruthy();
     expect(card.querySelector(".crewlet-tag"), name).toBeNull();
   }
   expect(inUse.querySelector(".crewlet-catalog-tile__status")?.textContent?.trim()).toBe("In use");
-  for (const name of [/Worklet/, /AWS/]) {
+  for (const name of [/Worklet/, /Google Cloud/]) {
     const row = await line(name);
     expect(row.querySelector(".crewlet-status-dot"), String(name)).toBeTruthy();
     expect(row.querySelector(".crewlet-tag"), String(name)).toBeNull();
@@ -573,8 +579,8 @@ test("coming back to an app through the list does not reopen its form", async ()
   expect(
     await screen.findByRole("form", { name: "Replace the Meta Ads Manager key" }),
   ).toBeTruthy();
-  location.hash = (await line(/AWS/)).getAttribute("href")!;
-  expect(await screen.findByRole("heading", { level: 2, name: "AWS" })).toBeTruthy();
+  location.hash = (await line(/Google Cloud/)).getAttribute("href")!;
+  expect(await screen.findByRole("heading", { level: 2, name: "Google Cloud" })).toBeTruthy();
   location.hash = (await line(/Meta Ads Manager/)).getAttribute("href")!;
   expect(await screen.findByRole("heading", { level: 2, name: "Meta Ads Manager" })).toBeTruthy();
   expect(screen.getByRole("tab", { name: /Agents/, selected: true })).toBeTruthy();
@@ -693,7 +699,7 @@ const waitingAgent = {
 test("a working connection with an agent waiting lists its agents and counts the one waiting", async () => {
   location.hash = "#/company/integrations/meta_ads";
   mount(ADMIN, ROUTED, BUILT_IN, { status: 200, body: waitingAgent }, undefined, {
-    access: () => awsAnswer(),
+    access: () => googleCloudAnswer(),
   });
   expect(await screen.findByText("1 agent can't act on Meta Ads Manager yet")).toBeTruthy();
   expect(screen.getByText(/SRE Lead has a step left, on its row below/)).toBeTruthy();
@@ -771,9 +777,11 @@ test.each([
 });
 
 // THE AGENTS TAB COUNTS THE AGENTS THAT ARE ON, once the access answer has
-// said: one of AWS's agents. Mutation: count every agent and it reads more.
+// said: one of Google Cloud's agents. Mutation: count every agent and it reads more.
 test("the Agents tab counts the agents that are on", async () => {
-  mount(ADMIN, "aws", BUILT_IN, undefined, undefined, { access: () => awsAnswer() });
+  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
+    access: () => googleCloudAnswer(),
+  });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   // THE TAB BAR AND ITS PANEL share one `.tab-detail` column, one shared
   // step apart, rather than standing the pane's own gap from each other.
@@ -786,7 +794,7 @@ test("the Agents tab counts the agents that are on", async () => {
 // tab carries the dot, and still counts the one agent that is on, before it.
 // Mutation: let the marker stand in for the count and the "1" goes.
 test("an Agents tab that needs attention still counts the agents that are on", async () => {
-  mount(ADMIN, "meta_ads", BUILT_IN, undefined, undefined, { access: () => awsAnswer() });
+  mount(ADMIN, "meta_ads", BUILT_IN, undefined, undefined, { access: () => googleCloudAnswer() });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   const count = await within(tab).findByText("1");
   const dot = tab.querySelector(".crewlet-tabs__marker--warning");
@@ -802,7 +810,7 @@ test("an agent's own wait is left to its row, not listed above the agents", asyn
   const waiting: IntegrationsAnswer = {
     ...answer,
     integrations: answer.integrations.map((row) =>
-      row.key === "aws"
+      row.key === "google_cloud"
         ? {
             ...row,
             reconcile: {
@@ -822,13 +830,13 @@ test("an agent's own wait is left to its row, not listed above the agents", asyn
         : row,
     ),
   };
-  mount(ADMIN, "aws", BUILT_IN, undefined, undefined, {
-    access: () => awsAnswer(),
+  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
+    access: () => googleCloudAnswer(),
     integrations: waiting,
   });
   const tab = await screen.findByRole("tab", { name: /Agents/ });
   await waitFor(() => expect(tab.querySelector(".crewlet-tabs__marker--warning")).not.toBeNull());
-  await screen.findByRole("table", { name: "Agents on AWS" });
+  await screen.findByRole("table", { name: "Agents on Google Cloud" });
   expect(document.querySelector(".int-issue")).toBeNull();
   expect(screen.queryByText(/approve SRE's role/)).toBeNull();
 });
@@ -837,23 +845,23 @@ test("an agent's own wait is left to its row, not listed above the agents", asyn
 // with its key and address set as code, and what would change it beneath.
 // Mutation: draw the notes above the table, or drop the lead, and it fails.
 test("a working integration's notes sit under its agents, each led by its title", async () => {
-  mount(ADMIN, "aws", BUILT_IN, undefined, undefined, {
-    access: () => awsAnswer(),
-    integrations: awsFinding({
+  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
+    access: () => googleCloudAnswer(),
+    integrations: googleCloudFinding({
       kind: "coverage_partial",
       subject: "api.external_url",
-      title: "AWS can't reach this engine",
+      title: "Google Cloud can't reach this engine",
       detail: "`api.external_url` is `http://localhost:8200`, so no events arrive",
       remedy: "Set `api.external_url` to a public address to receive events",
       phase: "ready",
     }),
   });
   const notes = await screen.findByRole("region", { name: "Notes" });
-  const lead = within(notes).getByText("AWS can't reach this engine.");
+  const lead = within(notes).getByText("Google Cloud can't reach this engine.");
   expect(lead.tagName).toBe("STRONG");
   expect(within(notes).getByText("http://localhost:8200").tagName).toBe("CODE");
   expect(within(notes).getByText(/to a public address to receive events\./)).toBeTruthy();
-  const table = await screen.findByRole("table", { name: "Agents on AWS" });
+  const table = await screen.findByRole("table", { name: "Agents on Google Cloud" });
   expect(table.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 
@@ -861,13 +869,13 @@ test("a working integration's notes sit under its agents, each led by its title"
 // that had been off read as the same words twice. One about a setting has
 // nobody to name. Mutation: draw a note without its subjects and it fails.
 test("a note about an agent names it, and links to it", async () => {
-  mount(ADMIN, "aws", BUILT_IN, undefined, undefined, {
-    access: () => awsAnswer(),
+  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
+    access: () => googleCloudAnswer(),
     roles: [
       { name: "Ada", handle: "ada", llm: "zulu" },
       { name: "Bob", handle: "bob", llm: "zulu" },
     ],
-    integrations: awsFinding(
+    integrations: googleCloudFinding(
       finding("deliveries_missed", "ada", "It was off since noon"),
       finding("deliveries_missed", "bob", "It was off since noon"),
       finding("coverage_partial", "api.external_url", "No events"),
@@ -893,13 +901,13 @@ test("a note about an agent names it, and links to it", async () => {
 // were one key twice, which React reports and then draws as it likes.
 // Mutation: key a row by what it is about alone and the case fails on that.
 test("two findings of one kind about one thing are each drawn", async () => {
-  mount(ADMIN, "aws", BUILT_IN, undefined, undefined, {
-    access: () => awsAnswer(),
-    integrations: awsFinding(
-      finding("registration_orphaned", "integrations.aws", "One is old"),
-      finding("registration_orphaned", "integrations.aws", "Two is old"),
-      finding("grant_short", "integrations.aws", "It can't read", "degraded"),
-      finding("grant_short", "integrations.aws", "It can't write", "degraded"),
+  mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
+    access: () => googleCloudAnswer(),
+    integrations: googleCloudFinding(
+      finding("registration_orphaned", "integrations.google_cloud", "One is old"),
+      finding("registration_orphaned", "integrations.google_cloud", "Two is old"),
+      finding("grant_short", "integrations.google_cloud", "It can't read", "degraded"),
+      finding("grant_short", "integrations.google_cloud", "It can't write", "degraded"),
     ),
   });
   const notes = await screen.findByRole("region", { name: "Notes" });
@@ -917,12 +925,12 @@ test("two findings of one kind about one thing are each drawn", async () => {
 test("the integration is read again the moment a sync ends", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
   let syncing = true;
-  const { asked, fetched } = mount(ADMIN, "aws", BUILT_IN, undefined, undefined, {
-    access: () => ({ ...awsAnswer(), syncing }),
+  const { asked, fetched } = mount(ADMIN, "google_cloud", BUILT_IN, undefined, undefined, {
+    access: () => ({ ...googleCloudAnswer(), syncing }),
   });
   const reads = () => asked.length + fetched.length;
   await settled(reads);
-  expect(screen.getByRole("table", { name: "Agents on AWS" })).toBeTruthy();
+  expect(screen.getByRole("table", { name: "Agents on Google Cloud" })).toBeTruthy();
   const before = asked.filter((q) => q === "integrations").length;
   syncing = false;
   await act(() => vi.advanceTimersByTimeAsync(SYNC_POLL_MS));

@@ -57,6 +57,17 @@ func (q *questions) author(ctx context.Context, domain string) author {
 	return author{domain: domain, record: r, found: found && !r.void}
 }
 
+// Published is the DMARC record that speaks for a domain, which is in lower case, as [Check]
+// finds it for a writer's: the domain's own, or one above it. The zero value is that there is
+// none, and an error that nobody could say.
+func Published(ctx context.Context, dns Resolver, domain string) (DMARC, error) {
+	a := newQuestions(dns).author(ctx, domain)
+	if a.silent {
+		return DMARC{}, errSilent
+	}
+	return a.report(), nil
+}
+
 // report is the record as the result shows it.
 func (a author) report() DMARC {
 	if !a.found {

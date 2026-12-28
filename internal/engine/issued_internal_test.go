@@ -139,7 +139,6 @@ var issuerCases = []struct {
 		return issuerRig{e: appEngine(t, c), c: c, kind: integration.KindGitHub,
 			ready: "builder", waiting: "planner", says: "403"}
 	}},
-	{"aws", awsRig},
 	{"google cloud", googleCloudRig},
 	{"a module", deskRig},
 	{"a second issuer", func(t *testing.T, refused bool) issuerRig {

@@ -62,22 +62,22 @@ const LINEAR: McpCatalogueEntry = {
   updated_at: null,
 };
 
-/** AWS, which its integration signs in for each agent it has turned on. */
-const AWS: McpCatalogueEntry = {
+/** Google Cloud, which its integration signs in for each agent it has turned on. */
+const CLOUD: McpCatalogueEntry = {
   ...LINEAR,
-  id: "aws",
-  name: "aws",
-  title: "AWS",
-  vendor: "aws",
-  description: "The AWS API.",
-  url: "https://aws-mcp.example.com/mcp",
+  id: "google_cloud",
+  name: "google_cloud",
+  title: "Google Cloud",
+  vendor: "google_cloud",
+  description: "The Google Cloud API.",
+  url: "https://cloud-mcp.example.com/mcp",
   headers: [{ ...LINEAR.headers[0]!, from_integration: true, format: "Bearer <token>" }],
   auth: ["integration", "oauth", "headers"],
-  integration: "aws",
+  integration: "google_cloud",
 };
 
-/** AWS's Agents tab with the given seats on, the rest off. */
-function awsAccess(on: readonly string[]): AccessAnswer {
+/** Google Cloud's Agents tab with the given seats on, the rest off. */
+function cloudAccess(on: readonly string[]): AccessAnswer {
   const lane = (enabled: boolean) => ({
     desired: { enabled, level: "read" },
     observed: { exists: enabled, enabled },
@@ -87,15 +87,15 @@ function awsAccess(on: readonly string[]): AccessAnswer {
     tool: enabled ? ("live" as const) : ("off" as const),
   });
   return {
-    kind: "aws",
-    name: "AWS",
+    kind: "google_cloud",
+    name: "Google Cloud",
     revision: "rev-1",
     syncing: false,
-    options: [{ lane: "aws", live: false, levels: [{ id: "read", name: "Read" }] }],
+    options: [{ lane: "google_cloud", live: false, levels: [{ id: "read", name: "Read" }] }],
     seats: ["backend-engineer", "pm"].map((handle) => ({
       handle,
       name: handle,
-      lanes: { aws: lane(on.includes(handle)) },
+      lanes: { google_cloud: lane(on.includes(handle)) },
     })),
   };
 }
@@ -830,11 +830,11 @@ test("a service identity is tested with its secret, written without it, then its
   expect(onSaved).toHaveBeenCalledWith("sentry", false);
 });
 
-/** AWS from the catalogue, on its own sign-in, walked to the Test step. */
-async function walkAWS() {
+/** Google Cloud from the catalogue, on its own sign-in, walked to the Test step. */
+async function walkCloud() {
   vi.mocked(readCatalogue).mockResolvedValue({
     reading: "admin",
-    curated: [LINEAR, SENTRY, AWS],
+    curated: [LINEAR, SENTRY, CLOUD],
     community: [],
     registry: "",
     reason: "",
@@ -842,7 +842,7 @@ async function walkAWS() {
   });
   mount();
   await settle();
-  fireEvent.click(screen.getByRole("radio", { name: /AWS/ }));
+  fireEvent.click(screen.getByRole("radio", { name: /Google Cloud/ }));
   await press("Continue"); // Name
   await press("Continue"); // Connection
   await press("Continue"); // Sign-in, the integration's own
@@ -856,7 +856,7 @@ async function walkAWS() {
 function serveAccess(answer: AccessAnswer) {
   const fetched = vi.fn(async (input: RequestInfo | URL) => {
     const path = new URL(String(input), "http://engine.test").pathname;
-    return path.endsWith("/setup/integrations/aws/access")
+    return path.endsWith("/setup/integrations/google_cloud/access")
       ? new Response(JSON.stringify(answer), { status: 200 })
       : new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
   });
@@ -865,14 +865,14 @@ function serveAccess(answer: AccessAnswer) {
 }
 
 // A SERVER AN INTEGRATION SIGNS IN IS TESTED AS AN AGENT IT HAS ON. The test
-// defaulted to the chart's first agent, which had AWS off, and failed
+// defaulted to the chart's first agent, which had Google Cloud off, and failed
 // with a refusal that named nothing. Mutation: default to the chart's first
 // agent again and the test runs as backend-engineer.
 test("a server an integration signs in is tested as an agent the integration has on", async () => {
-  const fetched = serveAccess(awsAccess(["pm"]));
-  await walkAWS();
+  const fetched = serveAccess(cloudAccess(["pm"]));
+  await walkCloud();
   expect(fetched.mock.calls.map(([input]) => String(input))).toContainEqual(
-    expect.stringContaining("/setup/integrations/aws/access"),
+    expect.stringContaining("/setup/integrations/google_cloud/access"),
   );
   expect(testDraft).toHaveBeenCalled();
   for (const [, , seat] of vi.mocked(testDraft).mock.calls) expect(seat).toBe("pm");
@@ -881,14 +881,14 @@ test("a server an integration signs in is tested as an agent the integration has
 
 // AND NOT AT ALL WHILE IT HAS NONE ON: the test could only fail, so the step
 // says where the fix is instead of running it. Mutation: drop the gate and a
-// test runs as an agent with AWS off.
+// test runs as an agent with Google Cloud off.
 test("with no agent on at the integration, the test says to turn one on and runs nothing", async () => {
-  serveAccess(awsAccess([]));
-  await walkAWS();
+  serveAccess(cloudAccess([]));
+  await walkCloud();
   expect(testDraft).not.toHaveBeenCalled();
-  expect(screen.getByText("No agent has AWS on")).toBeDefined();
+  expect(screen.getByText("No agent has Google Cloud on")).toBeDefined();
   expect(screen.getByRole("link", { name: "Open its Agents tab" }).getAttribute("href")).toBe(
-    "#/company/integrations/aws?tab=agents",
+    "#/company/integrations/google_cloud?tab=agents",
   );
   expect(screen.queryByRole("combobox", { name: "Test as" })).toBeNull();
 });

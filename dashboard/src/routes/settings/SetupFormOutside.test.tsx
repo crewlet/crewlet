@@ -1,6 +1,6 @@
 /**
  * A setup whose last field a block prints, run at the app: Google Cloud's
- * provider and AWS's stack output. The earlier answers save on their own, the
+ * provider. The earlier answers save on their own, the
  * block follows what is saved, and the printed field is needed to finish only.
  */
 

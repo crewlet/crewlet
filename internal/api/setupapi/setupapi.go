@@ -145,7 +145,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/trips"
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/authz"
-	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -1015,16 +1014,8 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		reqs = appleads.Requirements(block, s.resolve)
 		configured = block != nil
 		enabled = block.GrowthEnabled()
-	case integration.KindAWS:
-		// No roster: no seat names its session in the document, which is issued
-		// at use.
-		block := company.Integrations.AWS
-		guide = awsint.Guide()
-		reqs = awsint.Requirements(block, company.Name, s.resolve)
-		configured = block != nil
-		enabled = block != nil && block.Enabled
 	case integration.KindGoogleCloud:
-		// No roster, as for AWS; the token is issued at use, never named
+		// No roster: the token is issued at use, never named
 		// in the document.
 		block := company.Integrations.GoogleCloud
 		guide = googlecloud.Guide()

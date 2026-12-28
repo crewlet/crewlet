@@ -109,7 +109,7 @@ func TestAFingerprintTellsOneSecretFromAnother(t *testing.T) {
 		t.Errorf("before there is a secret it is %q", none)
 	}
 	b.stored["company.hook_secret"] = "the-secret-of-today"
-	if _, err := b.RemoveWebhook(t.Context(), address); err != nil || told != "" {
+	if _, err := b.RemoveWebhook(t.Context(), Agent{}, address); err != nil || told != "" {
 		t.Errorf("a webhook that goes is told %q, %v", told, err)
 	}
 	b = newBench(t, "hook_secret: {secret: true, make: token}", "hook_secret: {secret: true, by: program}")
@@ -185,7 +185,7 @@ func TestOnlyTheSecretMadeForTheVendorIsTold(t *testing.T) {
 		}, `the question "webhook" ` + none},
 		"as it goes": {nil, hook, "the-secret-of-today", func(b *bench, t *testing.T, tell func(context.Context, asktest.Question) (any, error)) error {
 			b.program["webhook"] = tell
-			return second(b.RemoveWebhook(t.Context(), address))
+			return second(b.RemoveWebhook(t.Context(), Agent{}, address))
 		}, `the question "webhook" ` + none},
 		"a key somebody typed": {nil, "company.admin_key", "the-secret-of-today", pass,
 			`"company.admin_key" is written into no body: only company.hook_secret is`},
@@ -355,6 +355,42 @@ func TestAnAgentsWebhookIsAskedForAsTheAgents(t *testing.T) {
 	})
 	if !asked.Test || asked.Agent == nil || asked.Fingerprint != fingerprint {
 		t.Errorf("a look is asked %s", asked.raw)
+	}
+}
+
+// TestAnAgentsWebhookGoesAsTheAgent holds that a program takes the webhook of one agent's address
+// away with that agent's credentials, also of an agent that has left the company: its name is the
+// one that it had, and of what it was given only the secrets are known. No fingerprint is told of
+// a secret that nobody is to have any more.
+func TestAnAgentsWebhookGoesAsTheAgent(t *testing.T) {
+	b := newApps(t)
+	b.stored["agent.number of bob"] = "7"
+	for _, c := range []struct {
+		agent    Agent
+		address  string
+		settings map[string]any
+	}{
+		{Agent{Handle: "ada", Name: "Ada"}, address, map[string]any{"token": true, "hook": true}},
+		{Agent{Handle: "bob", Name: "Bob"}, "", map[string]any{"token": true, "hook": true, "number": "7"}}, // the document has no Bob
+	} {
+		var asked WebhookQuestion
+		b.program["webhook"] = func(ctx context.Context, q asktest.Question) (any, error) {
+			_, err := q.Send(ctx, protocol.Request{Method: "DELETE", URL: robotsHooks, As: "agent"})
+			return WebhookAnswer{}, errors.Join(q.Into(&asked), err)
+		}
+		if _, err := b.RemoveWebhook(t.Context(), c.agent, c.address); err != nil {
+			t.Fatal(err)
+		}
+		who := asked.Agent
+		if asked.Want != WantGone || asked.Address != c.address || asked.Test || asked.Fingerprint != "" || who == nil {
+			t.Fatalf("of %s the program is asked %+v", c.agent.Name, asked)
+		}
+		if who.Handle != c.agent.Handle || who.Name != c.agent.Name || who.Short == "" || !maps.Equal(who.Settings, c.settings) {
+			t.Errorf("it is told that %s is %+v", c.agent.Name, *who)
+		}
+	}
+	if got, want := b.requests(), "DELETE "+robotsHooks+" Bearer the-token-of-ada\nDELETE "+robotsHooks+" Bearer the-token-of-bob"; got != want {
+		t.Errorf("the vendor got\n%s\nwant\n%s", got, want)
 	}
 }
 

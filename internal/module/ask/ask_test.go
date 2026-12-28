@@ -260,7 +260,7 @@ func TestAQuestionSaysEveryAnswerAndNoSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 	same(t, "a look at the webhook", asked, `{"do":"webhook",`+minute+base+`,"want":"kept",`+place+`,"test":true}`)
-	if _, err := b.RemoveWebhook(t.Context(), address); err != nil {
+	if _, err := b.RemoveWebhook(t.Context(), Agent{}, address); err != nil {
 		t.Fatal(err)
 	}
 	same(t, "a webhook that is to go", asked, `{"do":"webhook",`+minute+base+`,"want":"gone",`+place+`,"test":false}`)

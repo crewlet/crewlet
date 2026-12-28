@@ -391,9 +391,13 @@ func (e *Engine) tearDownSeatAccess(
 		sink: sink, by: by, asks: asks, disconnect: true, webhookBase: e.webhookBase,
 	})
 	switch {
-	case err == nil && (remove || connected):
-		return accountsLeft(ctx, ledger, kind, remove, report.Findings)
 	case err == nil:
+		if remove || connected {
+			if err = accountsLeft(ctx, ledger, kind, remove, report.Findings); err != nil {
+				return err
+			}
+		}
+		tellLeft(ctx, kind, report)
 		return nil
 	case connected || !errors.Is(err, integration.ErrNotConfigured):
 		return fmt.Errorf("engine: %s teardown: %w", kind, err)
@@ -415,6 +419,18 @@ func (e *Engine) tearDownSeatAccess(
 					"the ledger keeps them for a reconnect")
 		}
 		return nil
+	}
+}
+
+// tellLeft logs what stays at the vendor of the agents that a disconnect turned
+// off. The integration has no row to say it on from now on, and the records that
+// hold it go with the block.
+func tellLeft(ctx context.Context, kind integration.Kind, report seataccess.SyncReport) {
+	for _, f := range report.Findings {
+		if f.Kind == integration.FindingRegistrationOrphaned {
+			log.WarnContext(ctx, "seat_access_left_at_vendor", "integration", kind.String(),
+				"agent", f.Subject, "detail", f.Detail, "remedy", f.Remedy, "url", f.ActionURL)
+		}
 	}
 }
 
