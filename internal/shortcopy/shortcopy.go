@@ -1187,25 +1187,34 @@ func (r *record) mends(p pair, mailbox bool, now time.Time) bool {
 }
 
 // forget drops what was found of a stream this member no longer holds, or
-// against a server its group no longer counts.
+// against a server its group no longer counts. A STREAM MADE ANEW UNDER ITS NAME, which its group
+// tells, KEEPS NOTHING of the old one, nor what the last run noted of that: its whole copy would be
+// called short by the old one's difference, and the next passing one could have it let go.
 func (r *record) forget(own map[string]streamCopy) {
-	r.drop(func(stream string) bool { _, held := own[stream]; return !held })
-	maps.DeleteFunc(r.full, func(stream string, _ map[peerID]fullness) bool {
+	anew := func(stream string) bool {
 		is, held := own[stream]
 		was, before := r.own[stream]
+		k := r.known[stream]
+		return held && (before && is.group != was.group || k.Group != "" && is.group != k.Group)
+	}
+	gone := func(stream string) bool { _, held := own[stream]; return !held || anew(stream) }
+	r.drop(gone)
+	maps.DeleteFunc(r.full, func(stream string, _ map[peerID]fullness) bool {
+		_, held := own[stream]
 		_, short := r.fullest(stream)
-		return !held && !short || held && before && is.group != was.group // Gone, or made anew.
+		return !held && !short || anew(stream)
 	})
 	maps.DeleteFunc(r.lacked, func(p pair, _ lack) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.cut, func(p pair, _ cut) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.glimpsed, func(p pair, _ bool) bool { return r.full[p.stream] == nil })
 	maps.DeleteFunc(r.proofs, func(of versus, _ proof) bool { return r.full[of.stream] == nil })
-	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { _, held := own[of.stream]; return !held })
-	maps.DeleteFunc(r.rest, func(of versus, _ time.Time) bool { _, held := own[of.stream]; return !held })
+	maps.DeleteFunc(r.closer, func(of versus, _ closeLook) bool { return gone(of.stream) })
+	maps.DeleteFunc(r.rest, func(of versus, _ time.Time) bool { return gone(of.stream) })
 	maps.DeleteFunc(r.differs, func(p pair, _ difference) bool {
 		members := own[p.stream].members
 		return len(members) > 0 && !slices.Contains(members, p.member)
 	})
+	maps.DeleteFunc(r.known, func(stream string, _ known) bool { return anew(stream) }) // Last: anew goes by it.
 }
 
 // drop forgets what was found of the copies gone names.

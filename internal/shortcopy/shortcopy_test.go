@@ -556,3 +556,48 @@ func TestCopiesInReadsTheEnginesReplicatedStreams(t *testing.T) {
 		t.Error("no report read as copies")
 	}
 }
+
+// A STREAM MADE ANEW UNDER ITS NAME HAS NOTHING OF THE OLD ONE'S, whether a look came between the two or the last run noted it: its
+// copy here is whole, and is called short neither by what was found of the old one nor at the first look that differs.
+//
+// Mutation: go by the name alone; or by the last look's group alone, or by the last run's.
+func TestAStreamMadeAnewHasNothingOfTheOldOnes(t *testing.T) {
+	t.Parallel()
+	b := idOf("b")
+	mailbox := func(member, group string, msgs uint64) map[string]streamCopy {
+		return copies(with(mail(member, msgs), func(c *streamCopy) { c.group = group }), member == "b")
+	}
+	for name, was := range map[string]func(r *record) (now time.Time){
+		"found by this run": func(r *record) (now time.Time) {
+			for now = noon; !now.After(noon.Add(lookEvery)); now = now.Add(relookEvery) { //fixedwait:stated the case gives both instants
+				r.before = mailbox("a", "S-1", 980)
+				r.look(mailbox("a", "S-1", 980), mailbox("b", "S-1", 990), now)
+			}
+			r.closer[versus{pair{"S", idOf("c")}, b}], r.rest[versus{pair{"S", idOf("c")}, b}] = closeLook{began: now}, now.Add(lookEvery)
+			return now
+		},
+		"noted by the last run": func(r *record) time.Time {
+			r.recall(map[string]known{"S": {Stream: "S", Group: "S-1", Member: b, Missing: 10, Since: noon.Add(-time.Hour)}}, nil)
+			return noon
+		},
+	} {
+		r := recordOf("a")
+		now := was(r)
+		if _, short := r.fullest("S"); !short {
+			t.Fatalf("%s: the old stream's copy isn't short", name)
+		}
+		r.before = mailbox("a", "S-2", 990)
+		r.look(mailbox("a", "S-2", 990), mailbox("b", "S-2", 990), now)
+		if member, short := r.fullest("S"); short || r.shortHere("S") || len(r.standing()) > 0 {
+			t.Errorf("%s: the new one's whole copy is short of %s's: %+v", name, r.names[member], r.standing())
+		}
+		if len(r.closer)+len(r.rest) > 0 {
+			t.Errorf("%s: looks at the old one's copies are kept: %v, %v", name, r.closer, r.rest)
+		}
+		r.before = mailbox("a", "S-2", 989)
+		r.look(mailbox("a", "S-2", 989), mailbox("b", "S-2", 990), now.Add(relookEvery))
+		if r.shortHere("S") || len(r.standing()) > 0 {
+			t.Errorf("%s: the new one's copy is said to be short at the first look that differs: %+v", name, r.standing())
+		}
+	}
+}
