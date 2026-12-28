@@ -534,7 +534,7 @@ func TestTheAdvisorsNoticesReadEachLiveNodesRefusedClock(t *testing.T) {
 		}
 	}
 	got, read := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet,
-		Company: func() (*config.Company, *org.Organization) { return cfg, nil }}.clockNotices(t.Context(), since)
+		Company: func() (*config.Company, *org.Organization) { return cfg, nil }}.clockNotices(t.Context())
 	if !read || len(got) != 1 {
 		t.Fatalf("the notices are %+v (read %t), want one", got, read)
 	}

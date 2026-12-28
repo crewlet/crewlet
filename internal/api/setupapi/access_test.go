@@ -730,4 +730,3 @@ func TestAnExternalCredentialIsNotRotated(t *testing.T) {
 		t.Error("a refused rotation reached the sync")
 	}
 }
-

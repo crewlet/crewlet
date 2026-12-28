@@ -28,28 +28,28 @@ import (
 // the node holding a seat measures after an apply, what it asks for, and what
 // the dispatcher does with a review that has nothing left to tell.
 
-// sreAccess is a company with Meta Ads Manager connected and its SRE agent on it at
+// sreAccess is a company with Google Cloud connected and its SRE agent on it at
 // level, the shape of an administrator lowering an agent's level.
 func sreAccess(level string) *config.Company {
 	on := true
 	return &config.Company{
 		Name: "Example", Mission: "Ship it.",
-		Integrations: config.Integrations{MetaAds: &config.MetaAds{}},
+		Integrations: config.Integrations{GoogleCloud: &config.GoogleCloud{}},
 		Roles: []config.Role{{
 			Name: "Site Reliability Engineer", Handle: "sre", Kind: org.KindAgent,
 			Integrations: config.RoleIntegrations{
-				MetaAds: &config.RoleMetaAds{Enabled: &on, Level: level},
+				GoogleCloud: &config.RoleGoogleCloud{Enabled: &on, Level: level},
 			},
 		}},
 	}
 }
 
-// sreObserved is the SRE's Meta Ads account, made and on.
+// sreObserved is the SRE's Google Cloud account, made and on.
 var sreObserved = map[seataccess.Lane]seataccess.Observed{
-	seataccess.LaneMetaAds: {Exists: true, Enabled: true},
+	seataccess.LaneGoogleCloud: {Exists: true, Enabled: true},
 }
 
-// sreSnapshot is the SRE's access with Meta Ads Manager at level.
+// sreSnapshot is the SRE's access with Google Cloud at level.
 func sreSnapshot(c *config.Company) capability.Snapshot {
 	return capability.Take(capability.Input{Company: c, Handle: "sre", Observed: sreObserved})
 }
@@ -135,10 +135,10 @@ func seamsOf(e *Engine, work func(context.Context, *Company, string) (accessrevi
 // Mutation: drop the asked memo and the second check publishes again.
 func TestALevelChangeAsksForExactlyOneReview(t *testing.T) {
 	t.Parallel()
-	m, owed := measured(sreSnapshot(sreAccess("read")), toldAs("t-told", sreSnapshot(sreAccess("operate"))))
+	m, owed := measured(sreSnapshot(sreAccess("viewer")), toldAs("t-told", sreSnapshot(sreAccess("operator"))))
 	if !owed || m.base.Turn != "t-told" || len(m.seatLines) != 1 ||
-		!strings.Contains(m.seatLines[0], "Meta Ads Manager: your Crewlet grant now sets your level to") ||
-		!strings.Contains(m.personLines[0], "Meta Ads Manager: its Crewlet grant now sets its level to") {
+		!strings.Contains(m.seatLines[0], "Google Cloud: your Crewlet grant now sets your level to") ||
+		!strings.Contains(m.personLines[0], "Google Cloud: its Crewlet grant now sets its level to") {
 		t.Fatalf("a lowered level measures %+v (%v), want one line in each voice", m, owed)
 	}
 
@@ -252,7 +252,7 @@ func TestALedgerWriteMeasuresTheSeatItNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SeatAccessLedger: %v", err)
 	}
-	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindMetaAds,
+	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindGoogleCloud,
 		Handle: "sre"}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -418,27 +418,27 @@ func TestTheSaveDryRunCountsOpenItems(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SeatAccessLedger: %v", err)
 	}
-	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindMetaAds, Handle: "sre",
+	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindGoogleCloud, Handle: "sre",
 		Lanes: map[seataccess.Lane]seataccess.LaneRecord{
-			seataccess.LaneMetaAds: {Observed: sreObserved[seataccess.LaneMetaAds]},
+			seataccess.LaneGoogleCloud: {Observed: sreObserved[seataccess.LaneGoogleCloud]},
 		}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	cfg := sreAccess("operate")
+	cfg := sreAccess("operator")
 	roster, err := cfg.Organization()
 	if err != nil {
 		t.Fatalf("Organization: %v", err)
 	}
 	current := seataccess.Answer{Seats: []seataccess.SeatAnswer{{Handle: "sre",
 		Lanes: map[seataccess.Lane]seataccess.LaneAnswer{
-			seataccess.LaneMetaAds: {Desired: seataccess.Desired{Enabled: true, Level: "operate"}},
+			seataccess.LaneGoogleCloud: {Desired: seataccess.Desired{Enabled: true, Level: "operator"}},
 		}}}}
 	draftOf := func(level string) seataccess.Draft {
 		return seataccess.Draft{Seats: map[string]map[seataccess.Lane]seataccess.Desired{
-			"sre": {seataccess.LaneMetaAds: {Enabled: true, Level: level}},
+			"sre": {seataccess.LaneGoogleCloud: {Enabled: true, Level: level}},
 		}}
 	}
-	reviews, err := e.draftReviews(t.Context(), cfg, roster, current, draftOf("read"), someWork)
+	reviews, err := e.draftReviews(t.Context(), cfg, roster, current, draftOf("viewer"), someWork)
 	if err != nil {
 		t.Fatalf("draftReviews: %v", err)
 	}
@@ -446,10 +446,10 @@ func TestTheSaveDryRunCountsOpenItems(t *testing.T) {
 		len(reviews[0].Changes) != 1 || !strings.Contains(reviews[0].Changes[0], "its Crewlet grant now sets its level to") {
 		t.Fatalf("the dry run of a lowered level names %+v, want the SRE with 2 open items", reviews)
 	}
-	if reviews, err := e.draftReviews(t.Context(), cfg, roster, current, draftOf("read"), noWork); err != nil || len(reviews) != 0 {
+	if reviews, err := e.draftReviews(t.Context(), cfg, roster, current, draftOf("viewer"), noWork); err != nil || len(reviews) != 0 {
 		t.Errorf("a seat with nothing open is named %+v (%v)", reviews, err)
 	}
-	if reviews, err := e.draftReviews(t.Context(), cfg, roster, current, draftOf("operate"), someWork); err != nil || len(reviews) != 0 {
+	if reviews, err := e.draftReviews(t.Context(), cfg, roster, current, draftOf("operator"), someWork); err != nil || len(reviews) != 0 {
 		t.Errorf("a draft that changes nothing names %+v (%v)", reviews, err)
 	}
 }
@@ -460,8 +460,8 @@ func TestTheSaveDryRunCountsOpenItems(t *testing.T) {
 // Mutation: compare whole documents rather than snapshots.
 func TestAChangeOutsideTheClosedListAsksForNoReview(t *testing.T) {
 	t.Parallel()
-	before := sreAccess("operate")
-	after := sreAccess("operate")
+	before := sreAccess("operator")
+	after := sreAccess("operator")
 	after.Mission = "Ship it faster."
 	after.Vision = "Every release is boring."
 	after.Roles[0].Availability = "Weekdays."
@@ -615,15 +615,15 @@ func TestATurnHasEndedOnlyWhereNothingOfItRuns(t *testing.T) {
 // Mutation: digest the snapshot's words again and the two measures differ.
 func TestWordsBesideTheAccessLeaveAPendingReviewAsMeasured(t *testing.T) {
 	t.Parallel()
-	before, after := sreAccess("secure"), sreAccess("operate")
+	before, after := sreAccess("administer"), sreAccess("operator")
 	told := toldAs("t-told", sreSnapshot(before))
 	first, owed := measured(sreSnapshot(after), told)
 	if !owed {
 		t.Fatal("a lowered level owes no review")
 	}
 	renamed := capability.Take(capability.Input{Company: after, Handle: "sre", Observed: sreObserved,
-		Words: map[seataccess.Lane]capability.Words{seataccess.LaneMetaAds: {Levels: []seataccess.Level{
-			{ID: "operate", Name: "Operator", Note: "Renamed at the vendor."}}}}})
+		Words: map[seataccess.Lane]capability.Words{seataccess.LaneGoogleCloud: {Levels: []seataccess.Level{
+			{ID: "operator", Name: "Operator", Note: "Renamed at the vendor."}}}}})
 	second, owed := measured(renamed, told)
 	if !owed || second.digest != first.digest {
 		t.Fatalf("a renamed level measures to %s (owed %v), want the change's own %s",

@@ -147,7 +147,7 @@ func DecideWithinApps(ctx context.Context, p iam.Principal, c Ceiling, a Action,
 		// turn nobody woke: the zero must be the closed end.
 		return Decision{Reason: ReasonCeiling}
 	}
-	r, _ := ruleOf(a)
+	r := rules[a]
 	if r.app == "" {
 		// A ROW NAMING NO APP is not this half's to bound: whatever bounds
 		// it for the requester is the relation [DecideWithin] decides.
@@ -191,7 +191,7 @@ func DecideWithinApps(ctx context.Context, p iam.Principal, c Ceiling, a Action,
 // composes a turn's requester only when it is needed asks first: a verb no
 // app gates asks nothing of the requester's apps, so it costs no read of them.
 func NamesApp(a Action) bool {
-	r, _ := ruleOf(a)
+	r := rules[a]
 	return r.app != ""
 }
 

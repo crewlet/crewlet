@@ -133,7 +133,7 @@
   - `internal/coord.TestANodeWithARowAtALaterEpochIsNotCountedInPart`
   - `internal/engine.TestARowWhoseWriteLostItsAnswerIsRemovedOnceDropped`
   - `internal/api/queries.TestACutListOfUnlistedKeysIsCountedPastWhatItNames`
-  - `internal/api/queries.TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow`
+  - `internal/api/queries.TestTheAdvisorsNoticesReadEachLiveNodesRefusedClock`
   - `internal/coord/kv.TestEveryFleetRecordsWidestFitsItsClass`
   - `internal/coord/kv.TestEveryKeyClassThePackageWritesWithIsDeclaredForItsBucket`
   - `internal/coord/kv.TestContract`
