@@ -32,6 +32,8 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -95,6 +97,7 @@ var handsOverWords = map[string]string{
 	builtin.QueryArtifactDataTool:    "TestEveryDataToolResultIsFenced",
 	builtin.ReadArtifactDataTool:     "TestEveryDataToolResultIsFenced",
 	builtin.ReadChannelTool:          "TestEveryUntrustedReadIsFenced/read_channel",
+	builtin.ReadEmailTool:            "TestEachEmailOfAConversationSaysWhoseItIs",
 	builtin.ReadMeetTool:             "TestAMeetsWordsReachAModelFencedAsTheirWritersWords/read_meet",
 	builtin.ReadSessionTool:          "TestEveryUntrustedReadIsFenced/read_session",
 	worklet.ReadProjectFileTool:      "TestEveryUntrustedReadIsFenced/read_project_file",
@@ -327,6 +330,7 @@ func sweepCalls(t *testing.T) []sweepCall {
 // whose every declared field holds the sweep's words.
 type sweepRig struct {
 	turn     *turnctx.Turn
+	mailed   *turnctx.Turn // the one that an email started
 	seat     *tools.Registry
 	operator *tools.Registry
 	args     map[string]map[string]any
@@ -462,9 +466,19 @@ func newSweepRig(t *testing.T) *sweepRig {
 	poison(t, reflect.ValueOf(&pending).Elem(), words)
 	followUps := &followUpLedger{pending: map[string][]executordomain.FollowUp{"agent-cto": {pending}}}
 
+	// AN EMAIL, its text and every field that its row declares the sweep's
+	// words, and the turn that it started: in the others no email is answered,
+	// and in this one no person is asked.
+	came, emails := email.Message{Kind: email.KindMail, State: email.StateHanded, Party: partyOf(t, email.WhoOutsider)}, &shelf{}
+	poison(t, reflect.ValueOf(&came).Elem(), words)
+	came = emails.puts(came, words)
+	mailed := *turn
+	mailed.ConversationKey, mailed.WakeIDs = types.EmailConversation(came.Thread), []string{came.ID.String()}
+
 	deps := builtin.Deps{
 		Sessions:   kept.deps(),
 		FollowUps:  followUps.deps(),
+		Email:      emailDepsOver(emails),
 		ToolSkills: sweepToolSkills{}, Knowledge: sweepSearcher{words: words},
 		Work: builtin.WorkDeps{
 			Fleet:  fleettime.New(nil, nil),
@@ -580,7 +594,7 @@ func newSweepRig(t *testing.T) *sweepRig {
 	// NO RENAME, which is the container's lead's: the sweep's chart leads
 	// projects and nothing else, and a save is what is being swept.
 	args[builtin.SavePageTool] = map[string]any{"page": "p1", "base_version": 4, "body": "plain"}
-	return &sweepRig{turn: turn, seat: seat, operator: operator, args: args, artifact: h.ID.String()}
+	return &sweepRig{turn: turn, mailed: &mailed, seat: seat, operator: operator, args: args, artifact: h.ID.String()}
 }
 
 func (r *sweepRig) registry(surface string) *tools.Registry {
@@ -590,7 +604,7 @@ func (r *sweepRig) registry(surface string) *tools.Registry {
 	return r.seat
 }
 
-// call makes one sweep call: on a seat's surface in agent-cto's turn, and on
+// call makes one sweep call: on a seat's surface in a turn of agent-cto's, and on
 // the operator catalogue as the founder outside any turn, freshly
 // re-authenticated so a step-up gesture (a purge) reaches its answer.
 func (r *sweepRig) call(t *testing.T, c sweepCall) (tools.Result, error) {
@@ -605,12 +619,16 @@ func (r *sweepRig) call(t *testing.T, c sweepCall) (tools.Result, error) {
 		return entry.Tool.Call(withRequestKey(iam.WithPrincipal(context.Background(), founder), request(5)),
 			c.args)
 	}
-	ctx := turnctx.WithPrincipal(t.Context(), r.turn)
+	turn := r.turn
+	if slices.Contains([]string{builtin.SendEmailTool, builtin.ReadEmailTool, builtin.CloseEmailTool}, c.tool) {
+		turn = r.mailed
+	}
+	ctx := turnctx.WithPrincipal(t.Context(), turn)
 	if c.job != "" {
 		ctx = turnctx.WithJob(ctx, c.job)
 	}
 	if tool, ok := entry.Tool.(tools.SeatCallable); ok {
-		return tool.CallForTurn(ctx, r.turn, c.args)
+		return tool.CallForTurn(ctx, turn, c.args)
 	}
 	return entry.Tool.Call(ctx, c.args)
 }
@@ -638,6 +656,7 @@ func sweepArgs(artifact string) map[string]map[string]any {
 		builtin.AtlasTraceTool:           {"name": "crewlet.acme.example", "direction": "down"},
 		builtin.CreateArtifactTool:       {"kind": "html", "title": "Plain title", "content": "<p>plain</p>"},
 		builtin.CreateArtifactFolderTool: {"parent": "Marketing", "name": "Plain folder"},
+		builtin.CloseEmailTool:           {"reason": "needs_no_answer"},
 		worklet.DescribeProjectTool:      {"project": "ENG"},
 		builtin.GetArtifactTool:          {"artifact": artifact},
 		builtin.GetPageTool:              {"page": "p1"},
@@ -665,6 +684,7 @@ func sweepArgs(artifact string) map[string]map[string]any {
 		builtin.CancelFollowUpTool:      {"handle": "agent-ceo", "followup_id": "0192f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c70"},
 		builtin.ScheduleFollowUpTool:    {"task": "plain", "after": "2h"},
 		builtin.SearchKnowledgeTool:     {"query": "deploy"},
+		builtin.SendEmailTool:           {"text": "plain"},
 		builtin.SearchMessagesTool:      {"text": "backoff"},
 		builtin.SearchWorkItemsTool:     {"text": "checkout"},
 		builtin.SetArtifactSchemaTool:   {"artifact": artifact, "collections": []any{map[string]any{"name": "notes"}}},

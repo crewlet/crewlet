@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -35,8 +36,8 @@ func (s *shelf) Body(_ context.Context, id uuid.UUID) (email.Body, error) {
 	return email.Body{Text: s.texts[id]}, nil
 }
 
-func (*shelf) Write(context.Context, email.Draft) (email.Standing, error) {
-	return email.Standing{}, nil
+func (*shelf) Write(_ context.Context, d email.Draft) (email.Standing, error) {
+	return email.Standing{ID: d.ID, State: email.StateWaiting}, nil
 }
 func (*shelf) Await(context.Context, uuid.UUID) (email.Standing, error) { return email.Standing{}, nil }
 func (*shelf) Close(context.Context, uuid.UUID, bool) error             { return nil }
@@ -158,8 +159,9 @@ func describe(s *shelf, word string) string {
 }
 
 // EACH EMAIL SAYS WHOSE WORDS IT IS, and how it stands. An outsider's stand in the fence of
-// somebody outside and a colleague's in theirs, a system's are nobody's of the company, and only
-// of somebody who still waits it is said that they do. Of the fixed sentence there is no text.
+// somebody outside and a colleague's in theirs, a system's are nobody's of the company, and the
+// whole answer says so once more. Only of somebody who still waits it is said that they do. Of
+// the fixed sentence there is no text.
 //
 // Mutation: fence every email as an outsider's, or a system's by the rule of a colleague's words.
 func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
@@ -171,16 +173,16 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 		from, stands, fenced string
 	}{
 		"an outsider who waits": {email.Message{State: email.StateHanded, AnswerBy: by, Party: outsiders},
-			"they", "they wait for your answer", "source=email trust=external"},
+			"they", "they wait for your answer", "source=email trust=external authors=unknown"},
 		"a colleague who waits": {email.Message{State: email.StateHanded, AnswerBy: by, Party: colleagues},
 			"they", "they wait for your answer", "source=email trust=colleague authors=human:founder"},
 		"an outsider who doesn't": {email.Message{State: email.StateClosed, Reason: book.ReasonNoAnswer, Party: outsiders},
-			"they", "it needs no answer", "source=email trust=external"},
-		"a system": {email.Message{State: email.StateHanded, Party: systems}, "they", "it needs no answer", "source=email trust=external"},
+			"they", "it needs no answer", "source=email trust=external authors=unknown"},
+		"a system": {email.Message{State: email.StateHanded, Party: systems}, "they", "it needs no answer", "source=email trust=external authors=unknown"},
 		"a copy": {email.Message{State: email.StateClosed, Reason: book.ReasonCopy, Party: outsiders},
-			"they", "another agent got it too and answers it", "source=email trust=external"},
+			"they", "another agent got it too and answers it", "source=email trust=external authors=unknown"},
 		"one that got the sentence": {email.Message{State: email.StateClosed, Reason: book.ReasonSentence, Party: outsiders},
-			"they", "no answer came in time, and they got a fixed sentence of the company's", "source=email trust=external"},
+			"they", "no answer came in time, and they got a fixed sentence of the company's", "source=email trust=external authors=unknown"},
 		"its own": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindAnswer, Party: outsiders},
 			"you", "delivered", "source=email trust=own authors=agent:agent-cto"},
 		"the sentence": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindSentence, Party: outsiders},
@@ -207,12 +209,26 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 				(e.Address != "") == c.m.Out || (e.Colleague == "founder") != (c.m.Party.Who == email.WhoPerson) || (a.HowToRead == "") != c.m.Out {
 				t.Errorf("the email is shown as %+v, read as %q", e, a.HowToRead)
 			}
-			if opens, _, _ := strings.Cut(e.Text, "]\n"); !strings.Contains(opens, c.fenced) || text != "" && unfenced(t, e.Text) != text {
+			if text == "" {
+				if e.Text != "" {
+					t.Errorf("an email that has no text here shows %q", e.Text)
+				}
+				return
+			}
+			if opens, _, _ := strings.Cut(e.Text, "]\n"); !strings.HasSuffix(opens, " "+c.fenced) || unfenced(t, e.Text) != text {
 				t.Errorf("its words stand as\n%s\nwant them under %q", e.Text, c.fenced)
 			}
-			if text == "" && e.Text != "" {
-				t.Errorf("an email that has no text here shows %q", e.Text)
+			var answer map[string]any
+			if err := json.Unmarshal([]byte(res.Output), &answer); err != nil {
+				t.Fatal(err)
 			}
+			_, label, _ := strings.Cut(c.fenced, "trust=")
+			trust, author, _ := strings.Cut(label, " authors=")
+			writers := 1
+			if author == "unknown" {
+				writers = 0
+			}
+			assertEnvelope(t, answer, provenance.Trust(trust), writers)
 		})
 	}
 }
