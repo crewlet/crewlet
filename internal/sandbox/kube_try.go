@@ -61,9 +61,11 @@ func (b *kubeBox) tries(ctx context.Context, to []netip.AddrPort, within time.Du
 	return out, errors.Join(errs...)
 }
 
-// kubeTry is the script that tries one address, with nothing of the box's in its way ([tryEnv]).
+// kubeTry is the script that tries one address, with nothing of the box's in its way ([tryEnv]). IT ENDS THE
+// EXEC WITH ITS OWN STATUS, which is all that tells silence from a try that failed: the frame has a
+// command of its own behind each script ([frameEnd]), which always ends well.
 func kubeTry(at netip.AddrPort, within time.Duration) string {
-	return "cd /tmp && " + strings.Join(tryEnv, " ") + " sh -c " + shellword.Quote(kubeTryScript) + " try " +
+	return "cd /tmp && exec env " + strings.Join(tryEnv, " ") + " sh -c " + shellword.Quote(kubeTryScript) + " try " +
 		shellword.Quote("git://"+at.String()+"/x") + " " + strconv.Itoa(max(1, int(within/time.Second))) + " < /dev/null"
 }
 

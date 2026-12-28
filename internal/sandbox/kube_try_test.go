@@ -99,6 +99,45 @@ func TestAPodIsLookedAtBeforeAnAgentIsInIt(t *testing.T) {
 	}
 }
 
+// AN ADDRESS THAT NOBODY ANSWERS AT IS ONE THAT THE POD DOESN'T REACH: most rules drop what they keep in, so
+// this is how nearly every pod looks. Git waits for an answer without end, and the script ends it. A pod
+// that can try nothing is something else, and an error.
+//
+// Mutation, red: let the exec end with another status than the script's.
+func TestAPodThatHearsNothingIsKeptIn(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		git  string
+		want sandbox.Reach
+	}{
+		"a git that waits":     {"#!/bin/sh\nexec sleep 600\n", sandbox.Unanswered},
+		"a git that is broken": {"#!/bin/sh\nexit 1\n", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newKube(t)
+			f.cluster.Bin = t.TempDir()
+			if err := os.WriteFile(filepath.Join(f.cluster.Bin, "git"), []byte(tc.git), 0o700); err != nil { //nolint:gosec // a program, which has to be one that runs
+				t.Fatal(err)
+			}
+			boxes, err := sandbox.NewKubeBoxes(f.options("f1eet/node-1", f.uses))
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = boxes.TryFromPod(t.Context(), "", func(ctx context.Context, in sandbox.Inside) error {
+				got, err := in.Try(ctx, []netip.AddrPort{netip.MustParseAddrPort("192.0.2.1:25")}, time.Second)
+				if err == nil && got[0] != tc.want {
+					t.Errorf("from the pod the address is %q, want %q", got[0], tc.want)
+				}
+				return err
+			})
+			if (err != nil) != (tc.want == "") {
+				t.Errorf("the look came to %v", err)
+			}
+		})
+	}
+}
+
 // A LOOK WITHOUT AN AGENT HAS A POD OF ITS OWN, under every rule that holds an agent's: by its labels, in its
 // place, with its image. It is no run and no check, asks for little, ends by itself, and is gone afterwards,
 // whatever came of the look.
