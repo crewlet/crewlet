@@ -17,6 +17,10 @@ type Access struct {
 	// a person, who fills in what it signs in with.
 	By By
 
+	// Company is whether an agent may work as the company in place of an account of its
+	// own, and what one does that nobody chose for. Empty is that none may.
+	Company CompanyUse
+
 	// Levels are least first, each holding what the ones before it hold: an
 	// agent whose level is unsaid has the first, and a later one is more.
 	Levels []Level
@@ -56,6 +60,24 @@ type Access struct {
 	// Trips are what a person is sent to the vendor for, in the file's order.
 	Trips []Trip
 }
+
+// CompanyUse is whether agents may work as the company, of a module whose program makes each
+// an account.
+type CompanyUse string
+
+const (
+	// CompanyDefault has an agent work as the company until somebody chooses its own account.
+	CompanyDefault CompanyUse = "default"
+
+	// CompanyAllowed has an agent work with its own account until somebody chooses the company's.
+	CompanyAllowed CompanyUse = "allowed"
+)
+
+// CompanyUses is every one.
+var CompanyUses = []CompanyUse{CompanyDefault, CompanyAllowed}
+
+// Valid reports whether u is one this build knows.
+func (u CompanyUse) Valid() bool { return slices.Contains(CompanyUses, u) }
 
 // Scope is what an agent may be narrowed to: zones, projects, repositories.
 type Scope struct {
@@ -182,6 +204,28 @@ func (d *Definition) AsCompany() bool {
 		!slices.ContainsFunc(a.Settings, func(s Setting) bool { return s.Kind == SettingSecret })
 }
 
+// CompanyOr is whether each agent there works as the company or with an account of its own, as
+// somebody chooses for it, and which it is where nobody did. Empty is that nobody can choose.
+func (d *Definition) CompanyOr() CompanyUse {
+	if !d.Makes() {
+		return ""
+	}
+	return d.Agent.Access.Company
+}
+
+// SignsAsAgent reports a tool whose request signs with what an agent alone has. What the
+// program signs as, it says with each request.
+func (d *Definition) SignsAsAgent(t *Tool) bool {
+	return t.By != ByProgram && d.AuthOfAgent(t.Request.As)
+}
+
+// AuthOfAgent reports whether the auth called name signs with what an agent alone has.
+func (d *Definition) AuthOfAgent(name string) bool {
+	return slices.ContainsFunc(d.Auths, func(a Auth) bool {
+		return a.Name == name && slices.ContainsFunc(a.Places(), func(place string) bool { return strings.HasPrefix(place, "agent.") })
+	})
+}
+
 // Looks reports whether the program says what an agent's account is and holds.
 func (d *Definition) Looks() bool {
 	return d.Makes() || d.Agent != nil && d.Agent.Check != nil && d.Agent.Check.By == ByProgram
@@ -203,7 +247,8 @@ func (d *Definition) Reach() *Scope {
 
 // Offers reports whether what an agent can be given is the program's to say.
 func (d *Definition) Offers() bool {
-	return d.ListsLevels() || d.Reach() != nil || d.Grantable() != nil || d.Makes() && len(d.Levels())+len(d.Permissions()) > 0
+	return d.ListsLevels() || d.Reach() != nil || d.Grantable() != nil || d.CompanyOr() != "" ||
+		d.Makes() && len(d.Levels())+len(d.Permissions()) > 0
 }
 
 // ListsLevels reports whether the levels are the program's to list.
@@ -405,6 +450,7 @@ func (a at) access() *Access {
 				v.asks(companyHalf, agentHalf)
 			}
 		},
+		"company": func(v at) { acc.Company = oneOf(v, CompanyUses) },
 		"levels": func(v at) {
 			if v.node.Kind != yaml.SequenceNode {
 				if acc.Listed = oneOf(v, Bys) == ByProgram; acc.Listed {
@@ -608,11 +654,14 @@ func (r *reader) settleAccess(d *Definition) {
 			v.fail("is what the vendor calls the level, and the program answers with the level's own value: leave it out")
 		}
 	case d.AsCompany():
-		r.settleShared(d)
+		r.settleShared(d, "and the agents have no account there of their own")
 	case acc.Listed || acc.Scope != nil || acc.Grants != nil:
 		r.access.fail("has what only the program can read back: write by: %s here, or under the agent's check", ByProgram)
 	case len(acc.Levels) > 0 && !reads:
 		r.access.fail("has levels, and nothing says which one an account holds: write level under the agent's check")
+	}
+	if acc.Company != "" {
+		r.settleCompany(d)
 	}
 	if !acc.makes() {
 		if acc.Rotates {
@@ -646,16 +695,14 @@ func (r *reader) settleAccess(d *Definition) {
 // settleShared holds what the engine alone gives agents that work there as the company
 // ([Definition.AsCompany]) to what holds them to it: a level to the tools it has, and a
 // scope to the program, which is told it at each call. An account's own is refused.
-func (r *reader) settleShared(d *Definition) {
-	const none = "and the agents have no account there of their own"
+func (r *reader) settleShared(d *Definition, none string) {
 	acc := d.Agent.Access
+	r.settleHeld(d, none)
 	for _, part := range []struct {
 		what  string
 		there bool
 	}{
-		{"levels that the program lists", acc.Listed},
 		{"permissions", acc.Never != nil || slices.ContainsFunc(acc.Levels, func(l Level) bool { return l.Permissions != nil })},
-		{"grants", acc.Grants != nil},
 		{"changes", len(acc.Changes) > 0},
 	} {
 		if part.there {
@@ -670,11 +717,39 @@ func (r *reader) settleShared(d *Definition) {
 			r.access.fail("has the level %q, which gives an agent nothing: say of a tool that it is from there on", l.Value)
 		}
 	}
-	if acc.Scope == nil {
+	if acc.Scope != nil && d.Program == nil {
+		r.access.fail("has a scope, and nobody to hold an agent to it: a program is told it with each call")
+	}
+}
+
+// settleCompany holds a module whose agents may work as the company to what holds one that
+// does: the engine and the program, and no account of its own at the vendor.
+func (r *reader) settleCompany(d *Definition) {
+	if !d.Makes() {
+		r.access.fail("says that agents may work as the company, which is a choice only where the program makes each "+
+			"an account: write by: %s, or leave company out", ByProgram)
 		return
 	}
-	if d.Program == nil {
-		r.access.fail("has a scope, and nobody to hold an agent to it: a program is told it with each call")
+	const none = "and an agent that works as the company has no account there of its own"
+	r.settleHeld(d, none)
+	if d.Agent.Access.Permissions != nil {
+		r.access.fail("has permissions, which are an account's, %s: leave them out", none)
+	}
+}
+
+// settleHeld refuses what nobody can hold an agent to that has no account of its own.
+func (r *reader) settleHeld(d *Definition, none string) {
+	acc := d.Agent.Access
+	for _, part := range []struct {
+		what  string
+		there bool
+	}{{"levels that the program lists", acc.Listed}, {"grants", acc.Grants != nil}} {
+		if part.there {
+			r.access.fail("has %s, which are an account's, %s: leave them out", part.what, none)
+		}
+	}
+	if acc.Scope == nil {
+		return
 	}
 	for i, t := range d.Tools {
 		if t.By != ByProgram {

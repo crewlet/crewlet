@@ -55,6 +55,6 @@ func (c *Connection) GaveUp(ctx context.Context, read Lookup, edge Edge) ([]inte
 // in with.
 func (c *Connection) reached(read Lookup) []string {
 	return slices.DeleteFunc(c.Proven(read), func(agent string) bool {
-		return agent != "" && (!c.On(agent) || !(vendor{c}).signsIn(agent, read))
+		return agent != "" && (!c.HasOwn(agent) || !(vendor{c}).signsIn(agent, read))
 	})
 }

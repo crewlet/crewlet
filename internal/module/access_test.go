@@ -314,6 +314,49 @@ func TestWhenAgentsMayShareAnAccount(t *testing.T) {
 	}
 }
 
+// WHO AN AGENT WORKS AS IS CHOSEN WHERE THERE IS A CHOICE, of a module whose program makes
+// each an account, and only where whoever works as the company can be held to what it is given.
+func TestAnAgentMayWorkAsTheCompanyWhereTheModuleSaysSo(t *testing.T) {
+	t.Parallel()
+	for use, want := range map[string]module.CompanyUse{"default": module.CompanyDefault, "allowed": module.CompanyAllowed} {
+		if d, err := module.Parse([]byte(moduletest.Shared(use))); err != nil || d.CompanyOr() != want || d.AsCompany() {
+			t.Errorf("%s: it is read as %v, %v", use, d, err)
+		}
+	}
+	if d, err := module.Parse([]byte(moduletest.Robots)); err != nil || d.CompanyOr() != "" {
+		t.Errorf("unsaid, there is a choice: %v", err)
+	}
+	const by = "    by: program\n    company: allowed\n"
+	before, rest, _ := strings.Cut(moduletest.Robots, "    levels:\n")
+	_, after, _ := strings.Cut(rest, "    scope:")
+	listed := before + "    levels: program\n    scope:" + after
+	for said, definition := range map[string]string{
+		"default":                 moduletest.Shared("sometimes"),
+		"only where the program":  levelled(t, "  access:\n", "  access:\n    company: allowed\n"),
+		"has grants":              strings.Replace(moduletest.Robots, "    by: program\n", by, 1),
+		"levels that the program": strings.Replace(listed, "    by: program\n", by, 1),
+		"has permissions":         strings.Replace(moduletest.Hub, "    by: program\n", by, 1),
+	} {
+		if _, err := module.Parse([]byte(definition)); err == nil || !strings.Contains(err.Error(), said) {
+			t.Errorf("a module that %q is about is read with %v", said, err)
+		}
+	}
+}
+
+// A TOOL SIGNS AS THE AGENT where its auth names what the agent alone has.
+func TestAToolSaysWhetherItSignsAsTheAgent(t *testing.T) {
+	t.Parallel()
+	for as, want := range map[string]bool{"agent": true, "company": false} {
+		d, err := module.Parse([]byte(strings.Replace(moduletest.Desk, "    as: company\n    post:", "    as: "+as+"\n    post:", 1)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if report, _ := d.Tool("report"); d.SignsAsAgent(report) != want {
+			t.Errorf("a tool that signs as the %s signs as the agent: %t", as, !want)
+		}
+	}
+}
+
 // WHAT A PERSON TICKS AT THE VENDOR IS ONE STORY: each level says what it adds to the one
 // before it, and nothing of it is what no agent may have.
 func TestThePermissionsOfEachLevelAgree(t *testing.T) {

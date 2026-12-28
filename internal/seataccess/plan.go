@@ -5,6 +5,7 @@ package seataccess
 // real answers back lane by lane, [walk]; the preview simulates each lane's
 // effect). Decided once for every vendor:
 //   - A remove is refused while any lane of the kind is on (D1).
+//   - A seat that works as the company has no account of its own to be on: as for off.
 //   - Off disables an account and keeps it (D1); all lanes off revokes its credential.
 //   - On with no account creates it; a later lane of the kind sees it.
 //   - An account disabled at the vendor stays off until a person asks (D3).
@@ -91,6 +92,11 @@ func walk(
 ) error {
 	cat := v.Catalog()
 	lanes := LanesOf(cat.Kind)
+	wants := in.Want
+	in.Want = make(map[Lane]Desired, len(wants))
+	for lane, d := range wants {
+		in.Want[lane] = cat.accountFor(lane, d)
+	}
 	if in.Ask.Remove {
 		for _, lane := range lanes {
 			if in.Want[lane].Enabled {

@@ -436,6 +436,9 @@ func (c Catalog) fixed(o Options) Options {
 	if spec, ok := c.Lane(o.Lane); ok {
 		o.Scoped, o.ScopeRequired, o.ScopeWords = spec.Scoped, spec.ScopeRequired, spec.ScopeWords
 		o.Levelled, o.SignedIn = spec.Levels, c.SignedIn
+		if spec.Identity.Account {
+			o.Identity = spec.Identity.ModeOf(Desired{})
+		}
 	}
 	return o
 }
@@ -762,6 +765,12 @@ type Options struct {
 
 	// Permissions is [LaneSpec.Permissions].
 	Permissions []PermissionSpec `json:"permissions,omitempty"`
+
+	// Identity is who a seat works as that nobody chose for, on a lane where a company
+	// chooses in the seat's setting ([IdentitySpec.Account]); empty on any other.
+	// OwnUnavailable is why no seat can get an account of its own now.
+	Identity       IdentityMode `json:"identity,omitempty"`
+	OwnUnavailable string       `json:"own_unavailable,omitempty"`
 
 	// Scope is every entry the company's connection reaches, which a seat's
 	// scope must be within. ScopeOpen is a connection that does not list its

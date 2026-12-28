@@ -44,8 +44,14 @@ func (v vendor) Kind() integration.Kind { return integration.Kind(v.Name) }
 func (v vendor) Catalog() seataccess.Catalog {
 	fields, makes, by := v.allSealed(), v.Module.Makes(), seataccess.ByYou
 	var identity seataccess.IdentitySpec
-	if v.Module.AsCompany() {
+	switch use := v.Module.CompanyOr(); {
+	case v.Module.AsCompany():
 		identity = seataccess.CompanyOnly
+	case use != "":
+		identity = seataccess.IdentitySpec{Account: true, Company: true, Default: seataccess.IdentityOwn}
+		if use == module.CompanyDefault {
+			identity.Default = seataccess.IdentityCompany
+		}
 	}
 	if makes || identity.Company {
 		by = seataccess.ByCrewlet
@@ -209,7 +215,7 @@ const finish = "Finish its setup"
 // ToFillIn says what the agent with this handle still has to be given, and is
 // empty for one that has it all or is off.
 func (c *Connection) ToFillIn(handle string, read Lookup) string {
-	if left := (vendor{c}).forAgents().Unanswered(c.answered(read, handle)); c.On(handle) && len(left) > 0 {
+	if left := (vendor{c}).forAgents().Unanswered(c.answered(read, handle)); c.HasOwn(handle) && len(left) > 0 {
 		return fillIn(left)
 	}
 	return ""
@@ -232,7 +238,7 @@ func (c *Connection) Able(agents func() ([]deliver.Agent, bool), read Lookup) (w
 	every = true
 	for _, a := range known {
 		switch {
-		case !c.On(a.Handle):
+		case !c.HasOwn(a.Handle):
 		case len(a.IDs) == 0:
 			every = every && c.ToFillIn(a.Handle, read) != ""
 		default:
@@ -358,10 +364,10 @@ type session struct {
 	fruitless time.Duration
 }
 
-// On reports whether the agent is on there. As the connection goes nobody is, whatever the
+// On reports whether the agent is to have an account there ([Connection.HasOwn]). As the connection goes nobody is, whatever the
 // company's document still says: the last its vendor hears of each agent is that it is off,
 // also of one whose account can't be read now.
-func (s *session) On(handle string) bool { return !s.disconnects && s.vendor.On(handle) }
+func (s *session) On(handle string) bool { return !s.disconnects && s.HasOwn(handle) }
 
 // Options is the module's levels, or on and off alone, which no vendor has to be
 // asked for, and what its program says beside that.
@@ -523,6 +529,18 @@ func noAccount(handle string) string { return "crewlet/" + handle }
 // vendor, so it got in there once. It may have been taken out since.
 func Known(rec seataccess.Record) bool {
 	return rec.Account != nil && rec.Account.ID != noAccount(rec.Handle)
+}
+
+// NotReady reports a record of no account at the connection called name that the agent could
+// use, and what it waits for, as the last sync left it: a person's step, or the vendor's no.
+func NotReady(rec seataccess.Record, name string) (missing bool, waits string) {
+	if rec.Held() && Known(rec) && rec.Account.State == seataccess.AccountActive {
+		return false, ""
+	}
+	if last := rec.Lanes[seataccess.Lane(name)].Sync; last != nil && last.Error != nil {
+		return true, strings.TrimSpace(strings.TrimRight(last.Error.Said, ". ") + ". " + last.Error.Remedy)
+	}
+	return true, "Crewlet makes it with its next sync"
 }
 
 // Account is who the agent of a ledger record is at the vendor: every id its

@@ -377,3 +377,30 @@ roles:
 		t.Errorf("told %v", told)
 	}
 }
+
+// ONE THAT WORKS AS THE COMPANY HAS NOTHING OF AN ACCOUNT IN ITS BOX, whatever is still sealed for
+// it: what names no secret of its own stays, as the program's answers may be read with it.
+func TestABoxOfWhoWorksAsTheCompanyHoldsNoSecretOfItsOwn(t *testing.T) {
+	t.Parallel()
+	definition := strings.Replace(moduletest.Shared("allowed"), "\nauth:\n", `
+  box:
+    env: {ROBOT_TOKEN: "{agent.token}", ROBOT_NAME: "{agent.name}", ROBOT_FILES: "{box.folder}"}
+    files:
+      token: "{agent.token}"
+      name: "{agent.name}"
+
+auth:
+`, 1)
+	for identity, want := range map[string][]string{
+		"own":     {".crewlet/apps/desk/name", ".crewlet/apps/desk/token", "ROBOT_FILES", "ROBOT_NAME", "ROBOT_TOKEN"},
+		"company": {".crewlet/apps/desk/name", "ROBOT_FILES", "ROBOT_NAME"},
+	} {
+		c := company(t, definition, `integrations: {desk: {settings: {key: "${KEY}"}}}
+roles: [{name: Ada, handle: ada, integrations: {desk: {enabled: true, identity: `+identity+`}}}]
+`)
+		set, _, missing := inBox(c, "ada", variables{robotToken: "tok"}.read)
+		if got := slices.Sorted(maps.Keys(set)); !slices.Equal(got, want) || len(missing) > 0 {
+			t.Errorf("as %s its box holds %q, missing %q, want %q", identity, got, missing, want)
+		}
+	}
+}
