@@ -49,7 +49,10 @@ type Connection struct {
 	// is what connects an installed module nobody connected yet.
 	Made bool
 
-	answers map[string]any
+	// saved is what the document has for the company, and answers that with what its units
+	// name in each list that is left to them ([module.Setting.Units]).
+	saved, answers map[string]any
+	unitsName      func(module.Units) []string
 
 	// agents is worked out where it is first asked for: a connection is read
 	// per agent in places that want nothing of the others.
@@ -109,7 +112,8 @@ func build(c *config.Company, name string, conn config.Connection, made bool) (*
 		}
 	}
 	return &Connection{
-		Name: name, Module: d, Ref: of, Package: pinned, Base: base, Made: made, answers: conn.Settings,
+		Name: name, Module: d, Ref: of, Package: pinned, Base: base, Made: made,
+		saved: conn.Settings, answers: d.Company.WithUnits(conn.Settings, c.UnitsName), unitsName: c.UnitsName,
 		agents: sync.OnceValue(func() map[string]part {
 			out := map[string]part{}
 			for role := range c.EachRole() {
