@@ -884,6 +884,47 @@ func TestATestOfAModelSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// homedModel notes the home that each question is asked in.
+type homedModel struct {
+	promptModel
+	homes []string
+}
+
+func (m *homedModel) Complete(ctx context.Context, req llm.Request) (*llm.Completion, error) {
+	m.homes = append(m.homes, llm.SeatOf(ctx))
+	return m.promptModel.Complete(ctx, req)
+}
+
+// NO CHECK WAITS FOR ANOTHER PROCESS TO LEAVE ITS HOME, which is one process's for as long as a
+// call is in it: each node has one of its own, for what it asks to test a model too, and whoever
+// tries the two models beside a running node has another.
+//
+// Mutation: ask every question in one home, or in the one of calls that say nothing of theirs.
+func TestEveryProcessAsksInAHomeOfItsOwn(t *testing.T) {
+	t.Parallel()
+	model := &homedModel{promptModel: promptModel{word: "fine"}}
+	models := map[string]llm.Provider{"big": model, "other": plays()}
+	a, b := newCheckRig(t, emailDoc, models), newCheckRig(t, emailDoc, models)
+	b.e.testNode = "node-b"
+	m := letter(email.WhoPerson, false)
+	_, _, first := a.In(t.Context(), m)
+	_, _, second := b.In(t.Context(), m)
+	tested := a.e.testCheckModel(t.Context(), false)
+	run := EmailCheckRun{Entry: "big", Provider: model}
+	_, _, tried := mailcheck.In(t.Context(), EmailCheckAsk(a.e.sessions, run, run), m)
+	if err := errors.Join(first, second, tried); err != nil || tested.Answer != coord.MailYes || len(model.homes) != 4 {
+		t.Fatalf("premise: the model was asked %d times (%v), and its test says %+v", len(model.homes), err, tested)
+	}
+	homes := map[string]bool{llm.SeatOf(t.Context()): true} // of whoever says nothing of one
+	for _, home := range model.homes {
+		homes[home] = true
+	}
+	if len(homes) != 4 || model.homes[0] != model.homes[2] {
+		t.Errorf("node-a, node-b, node-a's test and a try beside them ask in the homes %q, want one for node-a and three in all",
+			model.homes)
+	}
+}
+
 // THE CHECKS RUN APART FROM THE OTHER HELPERS, on the same entry too: whatever a stranger
 // sends takes no slot of a person's question to Ask Crewlet. Each runs with no tool of its own.
 // And every helper's entries have a run of one kind or the other.

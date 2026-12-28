@@ -43,9 +43,14 @@ const (
 	// hangs leaves time for two more: six times the longest look.
 	emailCheckMember = emailCheckTime / 3
 
-	// emailCheckHome is where the checks' programs keep their files ([llm.WithSeat]), apart
-	// from every agent's and helper's: no handle has a colon.
-	emailCheckHome = "email:checks"
+	// emailCheckHome, with the node's id behind it, is where the checks' programs keep their
+	// files ([llm.WithSeat]), and emailTryHome where those of [EmailCheckAsk] do: apart from
+	// every agent's and helper's, since no handle has a colon. A HOME IS ONE PROCESS'S AT A
+	// TIME, for as long as a call is in it, so with one for all whoever tries two models
+	// beside a running node would have its checks wait, and so would two nodes that keep one
+	// state directory.
+	emailCheckHome = "email:checks:"
+	emailTryHome   = "email:eval"
 )
 
 // emailChecker checks email with the company's two models, on the settings that this node runs
@@ -182,8 +187,8 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 	if err != nil {
 		return none, &emailNoWord{Why: noWordFailed, Of: m.ref}
 	}
-	got, err := askCheck(ctx, decisionDeps{provider: provider, key: place.entry, host: a.e.sessions, budget: meter,
-		now: a.e.now}, q)
+	got, err := askCheck(llm.WithSeat(ctx, emailCheckHome+a.e.nodeID()), decisionDeps{provider: provider,
+		key: place.entry, host: a.e.sessions, budget: meter, now: a.e.now}, q)
 	if err != nil {
 		got.Look.Entry = cmp.Or(got.Look.Entry, place.entry)
 		no := noWordOf(ctx, cmp.Or(got.Look.Entry, m.ref), err)
@@ -203,9 +208,9 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 var checkForm = decisionForm{tool: mailcheck.Tool, says: "Say what the email is.",
 	answer: "word", words: "quote", hint: "the sentence you object to, or nothing", most: 600}
 
-// askCheck puts q to the model that d runs on.
+// askCheck puts q to the model that d runs on, in the home that ctx names.
 func askCheck(ctx context.Context, d decisionDeps, q mailcheck.Question) (mailcheck.Answer, error) {
-	got, err := decide(llm.WithSeat(ctx, emailCheckHome), d, closedDecision[email.Word]{
+	got, err := decide(ctx, d, closedDecision[email.Word]{
 		title: "a check of email", phase: "email_check", decisionForm: checkForm,
 		answers: q.Words, system: q.System, user: q.User})
 	return mailcheck.Answer{Look: email.Look{Entry: got.entry, Model: got.model, Word: got.answer}, Quote: got.words}, err
@@ -228,7 +233,8 @@ func EmailCheckAsk(host *toolsession.Host, first, second EmailCheckRun) mailchec
 		if q.Second {
 			run = second
 		}
-		got, err := askCheck(ctx, decisionDeps{provider: run.Provider, key: run.Entry, host: host, now: time.Now}, q)
+		got, err := askCheck(llm.WithSeat(ctx, emailTryHome), decisionDeps{provider: run.Provider, key: run.Entry,
+			host: host, now: time.Now}, q)
 		if errors.Is(err, errUndecided) {
 			err = mailcheck.ErrNoWord
 		}
