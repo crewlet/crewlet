@@ -2650,7 +2650,7 @@ mail:
 ```
 
 - **Name the load balancer's own addresses and nothing wider.** Whoever connects from one of them says whom he brings, and is believed. The line of anybody else is no mail, and ends the connection.
-- **Turn on both or neither.** A load balancer that is named and sends no line within five seconds brings no email, and neither does one that sends it unnamed. The alarm [`email_not_taken`](../reference/alarms.md) says which of the two is missing, once that has kept emails out for five minutes.
+- **Turn on both or neither.** A load balancer that is named and sends no line within five seconds brings no email, and neither does one that sends it unnamed. The alarm [`email_not_taken`](../reference/alarms.md) says which of the two is missing, once three connections or more were turned away for it over five minutes and none came through.
 - **Its own checks of the port need nothing**: a connection that says nothing, or whose line names nobody, counts for nothing.
 
 With HAProxy it is `send-proxy-v2` on the `server` line. On Kubernetes most clouds take an annotation of the `Service` ([On Kubernetes](../concepts/email.md#on-kubernetes)).
