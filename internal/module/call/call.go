@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -242,7 +241,7 @@ func (c *Caller) account(as, agent string) string {
 // SignsForAgent reports whether an auth signs with an agent's own.
 func (c *Caller) SignsForAgent(as string) bool {
 	a := c.auths[as]
-	return a != nil && slices.ContainsFunc(a.Places(), func(place string) bool { return strings.HasPrefix(place, "agent.") })
+	return a != nil && a.ForAgent()
 }
 
 // hold keeps account from asking until wait is over.

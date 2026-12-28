@@ -3,7 +3,6 @@ package config
 import (
 	"fmt"
 	"maps"
-	"path"
 	"reflect"
 	"slices"
 	"strings"
@@ -11,7 +10,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/growth"
-	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/spendguard"
@@ -384,9 +382,8 @@ func (s *GrowthSpend) validate(p *problems, here Path) {
 func atField(parent Path, name string) Path { return at(parent, name) }
 
 // validateGrowth holds every growth block to the framework's rules: its
-// approvers are people, as a module's connection's are, its caps are amounts, its
-// credential variables are named at its own fields alone, and no vendor's own MCP
-// server runs beside it.
+// approvers are people, as a module's connection's are, its caps are amounts, and its
+// credential variables are named at its own fields alone.
 func (c *Company) validateGrowth() error {
 	var p problems
 	humans := map[string]bool{}
@@ -419,7 +416,6 @@ func (c *Company) validateGrowth() error {
 		connection.Spend.validate(&p, at(path, "spend"))
 	}
 	c.checkGrowthCredentials(&p)
-	c.checkRefusedServers(&p)
 	return p.err()
 }
 
@@ -511,90 +507,6 @@ func checkGrowthSecrets(p *problems, blocks []growthAt, root any) {
 				"name: agents reach the vendor through the engine's tools alone", name, at[0].path)
 		}
 	})
-}
-
-// refusedServer is a vendor's own MCP server for a growth product, refused in
-// mcp_servers while the product's block is on (ADR-0170): a second path to the
-// same accounts around the caps, the decisions and the seat's scope.
-type refusedServer struct {
-	kind string
-	// commands match a word of a local server's command or arguments.
-	commands []string
-	// addresses match a remote server's host and the start of its path.
-	addresses []string
-	name      string
-}
-
-// refusedServers is every vendor server refused beside its product.
-var refusedServers = []refusedServer{
-	{kind: "google_ads", commands: []string{"google-ads-mcp"}, name: "Google's Google Ads MCP server"},
-	{kind: "google_analytics", commands: []string{"analytics-mcp", "google-analytics-mcp"},
-		name: "Google's Analytics MCP server"},
-	{kind: "meta_ads", addresses: []string{"mcp.facebook.com/ads"}, name: "Meta's Ads MCP server"},
-}
-
-// refused is the row l matches, false for none.
-func refusedFor(l catalogue.Launch) (refusedServer, bool) {
-	for _, r := range refusedServers {
-		if l.Transport == catalogue.TransportStdio {
-			for _, word := range append([]string{l.Command}, l.Args...) {
-				if slices.Contains(r.commands, packageName(word)) {
-					return r, true
-				}
-			}
-		}
-		if l.Transport == catalogue.TransportHTTP {
-			for _, a := range r.addresses {
-				host, prefix, _ := strings.Cut(a, "/")
-				if catalogue.HostOf(l.URL) == host && strings.HasPrefix(urlPath(l.URL), "/"+prefix) {
-					return r, true
-				}
-			}
-		}
-	}
-	return refusedServer{}, false
-}
-
-// packageName is the package a launch word names, as its runner reads it:
-// the path's last element, without a scope, a version pin, extras or a .git
-// suffix, so `@vendor/analytics-mcp@1.2`, `analytics-mcp==0.3` and a git
-// address of it all name analytics-mcp, and `my-analytics-mcp` does not.
-func packageName(word string) string {
-	name := strings.TrimSuffix(path.Base(strings.TrimSpace(word)), ".git")
-	if i := strings.IndexAny(name, "@=<>~![ "); i > 0 {
-		name = name[:i]
-	}
-	return name
-}
-
-func urlPath(raw string) string {
-	_, rest, ok := strings.Cut(strings.TrimSpace(raw), "://")
-	if !ok {
-		return ""
-	}
-	if i := strings.IndexByte(rest, '/'); i >= 0 {
-		return rest[i:]
-	}
-	return "/"
-}
-
-// checkRefusedServers refuses a vendor's own MCP server while its growth
-// product is on.
-func (c *Company) checkRefusedServers(p *problems) {
-	checkRefused(p, c.MCPServers, c.Integrations.GrowthEnabled)
-}
-
-// checkRefused refuses each server of servers whose product is enabled.
-func checkRefused(p *problems, servers []MCPServer, enabled func(kind string) bool) {
-	for i, m := range servers {
-		r, ok := refusedFor(m.Launch())
-		if !ok || !enabled(r.kind) {
-			continue
-		}
-		p.add(idx(field("mcp_servers"), i), ErrConflict, "%s reaches the same accounts as integrations.%s "+
-			"around its spending caps, decisions and seat scopes; agents use the integration's tools instead",
-			r.name, r.kind)
-	}
 }
 
 // growthLevelProblem is the refusal of a seat level no growth lane offers, ""

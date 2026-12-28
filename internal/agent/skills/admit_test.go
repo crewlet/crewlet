@@ -67,14 +67,14 @@ func TestABrokenSkillCostsOnlyItself(t *testing.T) {
 func TestTheSourcePageIsCarriedOntoTheSkill(t *testing.T) {
 	t.Parallel()
 	loaded, _ := skills.Admit([]skills.Page{
-		{ID: "page-7", Title: "Reviewing", Version: 3, Text: admissibleSkill},
+		{ID: "page-7", Title: "Reviewing", Version: "3", Text: admissibleSkill},
 	}, skills.Origin{Backend: "native", Container: "SKILLS"})
 	if len(loaded) != 1 {
 		t.Fatalf("loaded %+v", loaded)
 	}
 	got := loaded[0]
-	if got.SourcePageID != "page-7" || got.SourcePageVersion != 3 {
-		t.Errorf("provenance = %q/%d", got.SourcePageID, got.SourcePageVersion)
+	if got.SourcePageID != "page-7" || got.SourcePageVersion != "3" {
+		t.Errorf("provenance = %q/%q", got.SourcePageID, got.SourcePageVersion)
 	}
 	if got.SourceBackend != "native" || got.SourceContainer != "SKILLS" ||
 		got.SourceTitle != "Reviewing" {

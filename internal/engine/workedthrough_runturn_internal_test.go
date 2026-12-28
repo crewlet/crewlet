@@ -3,9 +3,7 @@ package engine
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,39 +11,32 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
-	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue/memory"
-	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
 // A TURN REPORTS THE WAITING MESSAGES ITS THREAD BLOCK SHOWED IT, through the
 // real [Engine.runTurn]. Only runTurn fills [turn.Result.WorkedThrough], which
 // the dispatcher records (see workedthrough.go), so a dispatcher test setting
-// it by hand passes with that line gone. In a Slack thread the seat replied,
+// it by hand passes with that line gone. In a chat thread the seat replied,
 // then Ana asked M1, then M2 (the trigger): M2's turn is shown M1 waiting and
 // reports only it, not the trigger, the root or anything up to the seat's
 // reply.
 func TestRunTurnReportsTheWaitingMessagesItsThreadShowedIt(t *testing.T) {
 	t.Parallel()
-	e := threadedEngine(t, []map[string]string{
-		{"user": "U0ANA", "ts": "1.0", "text": "the api test is flaking"},
-		{"user": "U0BOT", "ts": "1.05", "text": "looking at it now"},
-		{"user": "U0ANA", "ts": "1.1", "text": "it loops on /login"},
-		{"user": "U0ANA", "ts": "1.2", "text": "and on /logout"},
-	})
-	trigger := events.New(types.ExternalNotification{
-		NotificationSource: slack.Backend, SourceEventType: "message",
-		Sender: "ana", Subject: "a message", Body: "and on /logout",
-		Metadata: map[string]string{
-			notify.TransportField: slack.Backend, "channel": "C0ENG",
-			"thread_ts": "1.0", "ts": "1.2", "channel_type": "channel",
-		},
-	}, events.TraceContext{})
-	trigger.Source = "notify." + slack.Backend
+	e := threadedEngine(t,
+		ask.ChatMessage{ID: "1.0", By: "u-ana", Text: "the api test is flaking"},
+		ask.ChatMessage{ID: "1.05", By: "u-swe", Text: "looking at it now"},
+		ask.ChatMessage{ID: "1.1", By: "u-ana", Text: "it loops on /login"},
+		ask.ChatMessage{ID: "1.2", By: "u-ana", Text: "and on /logout"},
+	)
+	delivery := loungeMessage("1.2", "u-ana", "and on /logout")
+	delivery["thread"] = "1.0"
+	trigger := loungeEvent(delivery)
 
 	// PAST THE DEPTH GUARD, so the turn ends before any model call — after
 	// the prefetch that read the thread, which is the half under test.
@@ -56,7 +47,7 @@ func TestRunTurnReportsTheWaitingMessagesItsThreadShowedIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runTurn: %v", err)
 	}
-	want := []string{chatMessageKey(slack.Backend, "C0ENG", "1.1")}
+	want := []string{chatMessageKey(lounge, "C0ENG", "1.1")}
 	if !slices.Equal(res.WorkedThrough, want) {
 		t.Fatalf("the turn reported %v as worked through, want only M1 (%v): the dispatch "+
 			"records exactly this, and a retried M1 is dropped on it", res.WorkedThrough, want)
@@ -64,52 +55,19 @@ func TestRunTurnReportsTheWaitingMessagesItsThreadShowedIt(t *testing.T) {
 	// AND EVERY OTHER MESSAGE OF ANOTHER'S THE BLOCK HELD: M1's own key drops it.
 	var shown []string
 	for _, id := range []string{"1.0", "1.2"} {
-		shown = append(shown, chatShownKey(slack.Backend, "C0ENG", id, ""))
+		shown = append(shown, chatShownKey(lounge, "C0ENG", id, ""))
 	}
 	if !slices.Equal(res.ShownThrough, shown) {
 		t.Errorf("the turn reported %v as shown, want every message but the seat's own and the answered one (%v)", res.ShownThrough, shown)
 	}
 }
 
-// threadedEngine is an engine whose one seat is on a Slack workspace that
+// threadedEngine is an engine whose one seat is on the made-up chat, which
 // answers every thread read with the given messages, oldest first — and whose
 // company refuses every turn at its depth guard, so runTurn runs its prefetch
 // and its bookkeeping without a model call (see [indicating]).
-func threadedEngine(t *testing.T, thread []map[string]string) *Engine {
+func threadedEngine(t *testing.T, thread ...ask.ChatMessage) *Engine {
 	t.Helper()
-	ws := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if strings.TrimPrefix(r.URL.Path, "/api/") != "conversations.replies" {
-			_, _ = w.Write([]byte(`{"ok":true,"user_id":"U0BOT","team_id":"T0ACME"}`))
-			return
-		}
-		var b strings.Builder
-		b.WriteString(`{"ok":true,"messages":[`)
-		for i, m := range thread {
-			if i > 0 {
-				b.WriteString(",")
-			}
-			b.WriteString(`{"user":"` + m["user"] + `","ts":"` + m["ts"] + `","text":"` + m["text"] + `"}`)
-		}
-		b.WriteString(`]}`)
-		_, _ = w.Write([]byte(b.String()))
-	}))
-	t.Cleanup(ws.Close)
-	transport, err := slack.NewTransport(slack.TransportOptions{
-		Config: slack.Config{
-			Status: notify.StatusAddressed,
-			Seats:  []slack.SeatConfig{{Handle: "swe", Token: "xoxb-swe"}},
-		},
-		HTTP: &http.Client{Transport: httpxtest.Rewrite(t, ws)},
-	})
-	if err != nil {
-		t.Fatalf("slack.NewTransport: %v", err)
-	}
-	if err := transport.Start(t.Context()); err != nil {
-		t.Fatalf("the transport did not come up: %v", err)
-	}
-	t.Cleanup(func() { transport.Stop(context.Background()) })
-
 	seat := &org.Role{Name: "SWE", DeclaredHandle: "swe", LLM: org.ProviderKeys{"only"}}
 	organization := &org.Organization{Name: "Acme", Roles: []*org.Role{seat}}
 	models, err := phase.NewRegistry([]phase.Entry{{Key: "only", Provider: refusingProvider{}}})
@@ -132,6 +90,6 @@ func threadedEngine(t *testing.T, thread []map[string]string) *Engine {
 		}},
 	})
 	e.notify.registry = notify.NewRegistry(organization, nil)
-	e.notify.slack = transport
+	e.notify.connectedChat = loungeChat(t, httpxtest.InProcess(t, http.NotFoundHandler()), saidInThread(thread...))
 	return e
 }

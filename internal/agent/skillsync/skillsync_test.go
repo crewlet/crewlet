@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -81,7 +82,7 @@ func (w *wiki) walk(_ context.Context, container string) ([]skills.Page, error) 
 	var out []skills.Page
 	for id, page := range w.pages {
 		if strings.EqualFold(page.container, container) {
-			out = append(out, skills.Page{ID: id, Title: id, Version: page.version, Text: page.text})
+			out = append(out, skills.Page{ID: id, Title: id, Version: strconv.Itoa(page.version), Text: page.text})
 		}
 	}
 	hold := w.hold
@@ -104,7 +105,7 @@ func (w *wiki) read(_ context.Context, id string) (PageRead, error) {
 		return PageRead{}, nil
 	}
 	return PageRead{
-		Page:      skills.Page{ID: id, Title: id, Version: page.version, Text: page.text},
+		Page:      skills.Page{ID: id, Title: id, Version: strconv.Itoa(page.version), Text: page.text},
 		Container: page.container, Exists: true,
 	}, nil
 }

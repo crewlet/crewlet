@@ -379,8 +379,9 @@ write a `${VAR}` for that token anywhere in the document: a seat's variable
 that a company block or another seat also names is refused.
 
 **The knowledge base and the tracker are each single-homed, and each is
-named.** `knowledge.backend` is `doclet` (the default), `confluence` or
-`none`; `tracker.backend` is `worklet` (the default), `jira`, `none` or the name of a
+named.** `knowledge.backend` is `doclet` (the default), `confluence`,
+`none` or the name of a connection to an installed module that keeps pages;
+`tracker.backend` is `worklet` (the default), `jira`, `none` or the name of a
 connection to an installed module that keeps work. Two knowledge
 bases would make an agent's answer to "what do we already know about
 this" depend on which was asked, so naming `doclet` beside an

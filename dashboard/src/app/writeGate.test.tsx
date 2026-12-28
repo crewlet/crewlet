@@ -732,6 +732,7 @@ const NOBODY: ViewerState = {
   assistantCanAssign: false,
   chatVendor: null,
   trackerVendor: null,
+  knowledgeVendor: null,
 };
 
 const READERS: readonly {

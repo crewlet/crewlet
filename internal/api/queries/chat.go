@@ -730,6 +730,17 @@ func (s Sources) trackerVendor() (ServiceVendor, bool) {
 	return ServiceVendor{Name: vendor.Name, Title: vendor.Title}, on
 }
 
+// knowledgeVendor is the connection the company's pages are in, as [Sources.trackerVendor]
+// is of its work.
+func (s Sources) knowledgeVendor() (ServiceVendor, bool) {
+	c := s.company()
+	if c == nil {
+		return ServiceVendor{}, false
+	}
+	vendor, on := c.VendorKnowledge()
+	return ServiceVendor{Name: vendor.Name, Title: vendor.Title}, on
+}
+
 // company is the running company's document, or nil before one is running.
 func (s Sources) company() *config.Company {
 	if s.Company == nil {

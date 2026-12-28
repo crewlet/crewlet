@@ -57,6 +57,7 @@ const ADA: ViewerState = {
   configManagedBy: [],
   chatVendor: null,
   trackerVendor: null,
+  knowledgeVendor: null,
   assistant: "no_model",
   assistantModel: null,
   assistantReadsImages: false,

@@ -273,6 +273,45 @@ describe("what an address is", () => {
     }
   });
 
+  // THE LABEL IS WHAT THE ADDRESS IS REBUILT FROM, never the title a writer put behind it.
+  test("a page of a module's wiki reads as its space and id, and one without a space as its id", () => {
+    const shelf = (address: string, shown: string): LinkHost => ({
+      kind: "module",
+      url: "https://acme.shelf.example.com",
+      app: { title: "Acme Shelf", logo: "<svg/>", forms: [{ address, shown }] },
+    });
+    const spaced = shelf(
+      "https://acme.shelf.example.com/s/{space}/pages/{id}",
+      "{space} page {id}",
+    );
+    for (const [space, id] of [
+      ["ENG", "7"],
+      ["~5b10ac8d", "7f0c"],
+    ]) {
+      const page = `https://acme.shelf.example.com/s/${space}/pages/${id}`;
+      expect(describeLink(`${page}/Sign+in+here?next=evil`, [spaced])).toEqual({
+        app: { name: "Acme Shelf", vendor: null, logo: "<svg/>" },
+        label: `${space} page ${id}`,
+        code: false,
+        canonical: page,
+        place: null,
+      });
+    }
+    for (const url of [
+      "https://acme.shelf.example.com/s/ENG",
+      "https://acme.shelf.example.com/s/Sign%20in/pages/7",
+      "https://acme.shelf.example.com/s/ENG/pages/Sign%20in",
+      "https://other.shelf.example.com/s/ENG/pages/7",
+    ]) {
+      expect(describeLink(url, [spaced]), url).toMatchObject({ canonical: null });
+    }
+    const flat = shelf("https://acme.shelf.example.com/p/{id}", "page {id}");
+    expect(describeLink("https://acme.shelf.example.com/p/7", [flat])).toMatchObject({
+      label: "page 7",
+      canonical: "https://acme.shelf.example.com/p/7",
+    });
+  });
+
   test("a self-hosted app is the company's only where its own hosts say so, path prefix and all", () => {
     expect(describeLink("https://github.example.com/a/b/pull/2", [])?.app).toBeNull();
     expect(describeLink("https://github.example.com/a/b/pull/2", [GHE])?.label).toBe("a/b#2");

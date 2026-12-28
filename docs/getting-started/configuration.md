@@ -2056,6 +2056,7 @@ roles:
 - **A person's account at the app stands on their seat**, for a module that asks people for one: `contact: {accounts: {stripe: jane-f}}`, by the connection's name. The seat's editor asks for it in the module's words. An event then says which colleague acted or wrote, and agents are told how to mention them there ([Human seat fields](../concepts/humans-in-the-org.md#human-seat-fields)).
 - **Its events arrive at `/webhooks/<connection>`**, at `/webhooks/<connection>/<agent>` for a module whose agents have addresses of their own, or at both, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404` until you remove it at the app.
 - **Its tools are the agents' that are on**, each named `<connection>_<tool>`: see [A connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools). So are those of [the app's own MCP servers](../guides/tools-and-mcp.md#an-apps-own-mcp-servers), where the module names some.
+- **The vendor's own MCP server may have to go.** Where the module's file names one under `replaces`, it reaches the same accounts around what an administrator allows and what each agent may reach. A change that leaves both the connection and that server in [`mcp_servers`](#mcp-servers) is refused, and says which server to take out.
 - **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`, which are pages of the dashboard already, nor `access_review`, `alarms`, `artifact`, `atlas_drift`, `chat`, `code`, `email`, `native`, `page` or `work`, which the engine calls things of its own.
 
 ### Connecting a module's products
@@ -2092,7 +2093,9 @@ integrations:
 
 ```yaml
 knowledge:
-  backend: confluence                    # doclet (default) | confluence | none
+  backend: confluence                    # doclet (default) | confluence | none, or
+                                         #   the name of a connection to an app
+                                         #   that keeps pages
   scope: ["ENG", "HANDBOOK"]             # org-wide containers every agent can search (optional)
   skills_container: TS                   # tool-skill pages; excluded from routing and search
   root_space: HOME                       # the organisation's own pages
@@ -2103,6 +2106,16 @@ knowledge:
 `knowledge.scope` is the org-wide read scope, materialised onto `org.Organization.KnowledgeScope` and read by whichever searcher is wired. **Empty means unscoped, which differs by backend:** on Doclet it is the whole company (every reader is a seat of one company). On Confluence it is whatever the asking seat's own account can read, so a credential-less seat searching unscoped there gets nothing (an unscoped query on the shared org token would let one seat read a page its own account never could). Set it only to **narrow** to a curated floor.
 
 `knowledge.skills_container` (default `TS`) holds [tool-skill](../concepts/tool-skills.md) pages; `knowledge.root_space` (default `HOME`) holds the organisation's own pages. Both are **reserved**: refused as a unit's own `space` and held back from agents' writes, but differently ([who may write where](../concepts/knowledge-system.md#who-may-write-where)). The skills container is machinery: excluded from knowledge search and routing, closed to every agent write, written by a person only with `admin`. The root is the company's canon: searched and routed like any container, closed only to an agent adding a new page. `skills_container` is three-valued: absent takes the default, a name takes that container, and an explicit `""` turns tool skills **off**.
+
+**A knowledge base from a module.** An installed [module](#modules) can hold the company's pages; the question before its install says so. Write the name of the connection (`knowledge: {backend: acme_wiki}`), or choose it under **Knowledge base** on the app's page in **Company › Integrations**. It is never derived: a wiki may be connected for its tools alone, beside Doclet. What changes once it is the knowledge base:
+
+- `search_knowledge` asks the app, through the module's program, as the agent that searches where it has an account there. One without an account searches as the company, and only within `scope`.
+- [Tool skills](../concepts/tool-skills.md#a-modules-wiki) come from the app's space of the `skills_container` key.
+- A `space` anywhere in the settings names one there. A key it lacks is a problem on the connection's page.
+- Doclet is off, and pages are written with the app's own tools.
+- The connection can't be disconnected until another knowledge base is chosen.
+
+A name that is no connection, or one to an app that keeps no pages, is refused at `knowledge.backend`, and so is a connection beside `integrations.confluence`. Links to its pages are drawn with the app's logo, the space and the page's id, whether or not it is the knowledge base.
 
 ---
 
