@@ -151,8 +151,22 @@ lint) # PKGS…: the linter of the newest release, as ci.yml runs it
 	GOBIN=/tmp/lintbin go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@latest > /tmp/m.log 2>&1 || { tail -5 /tmp/m.log; exit 4; }
 	/tmp/lintbin/golangci-lint run --timeout 20m "$@" > /tmp/m.log 2>&1; rc=$?
 	echo "== LINT rc $rc"; tail -n 60 /tmp/m.log | cut -c1-300; exit $rc ;;
-logs) # PKG REGEX PATTERN: the engine's own log lines that match, of the cases named
-	go test -vet=off -count=1 -v -timeout 15m -run "$2" "$1" > /tmp/m.log 2>&1; died; grep -aE "$3|^--- |_test\.go:[0-9]+:" /tmp/m.log | cut -c1-900 | awk '{k=$0; sub(/^[^ ]+ [^ ]+ /,"",k); if (c[k]++<2) print}' | head -90 ;;
+logs) # PKG REGEX PATTERN: the engine's own log lines whose event matches, the first and last two of each event, node and domain
+	go test -vet=off -count=1 -v -timeout 15m -run "$2" "$1" > /tmp/m.log 2>&1; died
+	python3 - "$3" <<'PY'
+import re,sys
+pat=re.compile(sys.argv[1]); seen={}; keep=[]
+for i,l in enumerate(open('/tmp/m.log',errors='replace')):
+    l=l.rstrip('\n')
+    if re.match(r'--- |\s+\S+_test\.go:\d+:',l): keep.append((i,l[:1500])); continue
+    w=l.split()
+    if len(w)<5 or not l.startswith('20') or not pat.search(w[4]): continue
+    at=lambda k:(re.search(r'\b'+k+r'=(\S+)',l) or [0,''])[1]
+    seen.setdefault((w[4],at('node'),at('domain')),[]).append((i,re.sub(r'detail=".*?"( |$)','',l)[:700]))
+for k,v in seen.items(): keep+=[(i,l+(f'  [x{len(v)}]' if len(v)>1 else '')) for i,l in (v if len(v)<4 else v[:2]+v[-1:])]
+print('\n'.join(l for _,l in sorted(keep)[:60]))
+PY
+	;;
 look)
 	go test -vet=off -count=1 -v -timeout 15m -run "$2" "$1" > /tmp/m.log 2>&1; died; grep -aE "^(LOOK|HIST|ok|FAIL|panic|#)|\.go:[0-9]+:" /tmp/m.log | cut -c1-2400 | head -${3:-70} ;;
 one)

@@ -14,11 +14,9 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine MovedAside|NeverStopped|EvictedComes|StoppedIsStarted|IsEvidenceOnly|BeforeTheRestore|StopsEmail 1'
-          - 'logs ./internal/engine TestOneNodeChosen statelog_(join|rejoin|adopt|snapshot|donor|offer|read|generation)|donor|WARN|ERROR'
-          - 'lint ./internal/engine ./internal/statelog'
+          - 'logs ./internal/engine TestOneNodeChosen statelog_(join|rejoin|adopt|snapshot|no_snapshot|donor|offer|generation|read|lost|transfer|stream|checkpoint)|donor'
+          - 'lint ./internal/statelog'
           - 'suite ./internal/statelog'
-          - 'say ./internal/chatlet Halfway|OwnRows|Fleet 1'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,7 +25,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 44fc1cd06d238fb95489d380973f5cd41d559941
+          ref: cba4bdf2ee9734439c8e3211027421582743c2df
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
