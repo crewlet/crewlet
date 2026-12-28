@@ -350,8 +350,9 @@ func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 			continue
 		}
 		head, text, _ := strings.Cut(<-talks, "DATA\r\n")
-		signature, message, _ := strings.Cut(text, "From: ")
-		if message = "From: " + strings.TrimSuffix(message, ".\r\n"); message != string(d.Body.Bytes) {
+		text, _, _ = strings.Cut(text, "\r\n.\r\n")
+		signature, message, _ := strings.Cut(text, "\r\nFrom: ") // The signature names that line too.
+		if message = "From: " + message + "\r\n"; message != string(d.Body.Bytes) {
 			t.Errorf("what arrived is not what was checked:\n%q\n%q", message, d.Body.Bytes)
 		}
 		if !strings.HasPrefix(signature, "DKIM-Signature: ") || !strings.Contains(signature, "d=agents.example.com;") {

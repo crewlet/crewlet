@@ -406,7 +406,10 @@ func (m *mortal) write(verb book.Verb, id uuid.UUID, by string, write func() err
 		}
 	}
 	due := !was.Due.IsZero() && !was.Due.After(c.now()) //fixedwait:stated against the book's own clock, which a test sets
-	if there && (due || by != "" && verb != book.VerbClaim) && c.dies(at, m.life) {
+	// A STEP is what was due, or what a claim goes on with. Two servers that wake one agent at
+	// once both say so, and the word of the later one moves nothing.
+	step := there && (due || by != "" && verb != book.VerbClaim)
+	if step && c.dies(at, m.life) {
 		return errKilled
 	}
 	err := write()
@@ -436,9 +439,12 @@ func (m *mortal) write(verb book.Verb, id uuid.UUID, by string, write func() err
 	if !moved {
 		return err
 	}
-	c.made = append(c.made, at)
 	c.moves++
 	c.moved()
+	if !step {
+		return err
+	}
+	c.made = append(c.made, at)
 	if at.stands = true; c.dies(at, m.life) {
 		return errKilled
 	}
@@ -599,17 +605,19 @@ func (w *wayOut) toDana(domain string) (uuid.UUID, string) {
 }
 
 // turns plays the agents until now: each answers what it was woken with, once, and finds other
-// words where the check wants them.
+// words where the check wants them. No turn starts for a wake that stands no longer, as
+// [Engine.standingEmails] has it.
 func (w *wayOut) turns() {
 	w.Helper()
 	for _, s := range w.servers {
 		woken, _ := s.since()
 		for _, r := range woken {
-			if id := emailwake.WakeID(r); w.agents[id] {
+			id := emailwake.WakeID(r)
+			m, there := w.changes.rows()[r.Email]
+			if w.agents[id] || !there || !(emailwake.About{State: r.State, Rewrites: r.Rewrites}).Stands(m) {
 				continue
-			} else {
-				w.agents[id] = true
 			}
+			w.agents[id] = true
 			switch r.State {
 			case email.StateAccepted:
 				w.theirs[r.Thread] = r.Email
@@ -653,7 +661,7 @@ func (w *wayOut) comesToRest(each func()) {
 func (w *wayOut) minutePasses() {
 	synctest.Wait()
 	due, moves, atWork := w.changes.next()
-	if ahead := due.Sub(w.shared.now()) - 2*time.Minute; moves == w.moves && !atWork && ahead > 0 {
+	if ahead := due.Add(-2 * time.Minute).Sub(w.shared.now()); !due.IsZero() && moves == w.moves && !atWork && ahead > 0 {
 		w.shared.passes(ahead)
 	}
 	w.moves = moves
@@ -661,9 +669,11 @@ func (w *wayOut) minutePasses() {
 }
 
 // bookPasses is the book d later, with two minutes of it for the servers to look at it again.
+// What there is to do by now is done before, or it would be dated d later.
 //
 //fixedwait:bubble
 func (w *wayOut) bookPasses(d time.Duration) {
+	synctest.Wait()
 	w.shared.passes(d - 2*emailEvery)
 	w.sleeps(2 * emailEvery)
 }
@@ -1108,19 +1118,25 @@ func TestASlowReceiverHoldsUpNobodyElse(t *testing.T) {
 			w := wayOutOf(t, "node-a")
 			knows(w, "known", 1)
 			hangs(w, "new", 1, 6)
-			if busy := atWork(w); len(busy) != 4 {
-				t.Errorf("%q are at work, want four new domains", busy)
+			first := atWork(w)
+			if len(first) != 4 {
+				t.Errorf("%q are at work, want four new domains", first)
 			}
 			if _, words := w.toDana("known-1.example"); w.outside.has(words) != 1 {
 				t.Error("beside four new domains that hang nothing gets to one that took an email before")
 			}
-			w.answers(w.servers[0].takes(email.WhoOutsider, "ben"))
+			_, answer := w.answers(w.servers[0].takes(email.WhoOutsider, "ben"))
 			if n := len(w.judge.since()); n != 9 {
 				t.Errorf("%d emails were checked, want all nine: a slow delivery holds up no check", n)
 			}
+			if w.outside.has(answer) != 0 {
+				t.Error("beside four new domains that hang a fifth one got its email")
+			}
 			w.sleeps(emailTryTime + time.Second)
-			if busy := atWork(w); len(busy) != 3 || slices.Contains(busy, "new-1.example") {
-				t.Errorf("a quarter of an hour later %q are at work, want the two new ones that waited and the answer", busy)
+			again := func(domain string) bool { return slices.Contains(first, domain) }
+			if busy := atWork(w); len(busy) != 2 || slices.ContainsFunc(busy, again) || w.outside.has(answer) != 1 {
+				t.Errorf("a quarter of an hour later %q are at work and the answer arrived %d times, want the two new ones that waited, and once",
+					busy, w.outside.has(answer))
 			}
 			w.holds()
 		})
@@ -1208,6 +1224,7 @@ func TestNobodyWaitsLongerThanADay(t *testing.T) {
 		// before is what is so as the email comes, and after what happens then. mends is what
 		// happens two days after it came. Nil is nothing.
 		before, after, mends func(w *wayOut)
+		held                 bool // whether the address of the server has changed before
 		plays                bool // whether its agent answers
 	}{
 		"its agent writes nothing": {},
@@ -1216,9 +1233,8 @@ func TestNobodyWaitsLongerThanADay(t *testing.T) {
 			before: func(w *wayOut) { w.judge.answers(func(string, int) string { return string(email.WordRewriteSecret) }) },
 			after:  (*wayOut).turns,
 		},
-		"the address of the server changed": {plays: true,
-			before: func(w *wayOut) { w.address.says(coord.MailNo); w.sleeps(emailAgain) },
-			mends:  func(w *wayOut) { w.address.says(coord.MailYes) },
+		"the address of the server changed": {held: true, plays: true,
+			mends: func(w *wayOut) { w.address.says(coord.MailYes) },
 		},
 		"email goes off": {plays: true,
 			after: func(w *wayOut) { w.stop = stopEmailOf(w.T, w.fleet) },
@@ -1229,6 +1245,10 @@ func TestNobodyWaitsLongerThanADay(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				w := wayOutOf(t, "node-a")
+				if c.held {
+					w.address.says(coord.MailNo)
+					w.sleeps(emailAgain)
+				}
 				if c.before != nil {
 					c.before(w)
 				}
