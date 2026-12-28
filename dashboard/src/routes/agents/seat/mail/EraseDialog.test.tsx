@@ -3,13 +3,13 @@
  * an erase doesn't reach after it.
  */
 
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { buildPageView } from "~/app/assistant/view.ts";
 import { fmtDate, fromWall } from "~/lib/format.ts";
 import { settled } from "~/test/settle.ts";
 import { engineAnswer, stubEngine, type EngineCall } from "~/test/settingsScreen.tsx";
-import { CHECK, ERASED, id, LIST, NOON } from "./fixtures.ts";
+import { CHECK, email, ERASED, id, LIST, NOON, page } from "./fixtures.ts";
 import { goesWords } from "./EraseDialog.tsx";
 import { atNoon, mailAnswers, mountMaya } from "./rig.tsx";
 
@@ -41,6 +41,13 @@ async function opened() {
 }
 const press = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
 const dialog = () => screen.findByRole("alertdialog");
+
+/** The dialog of Tom's conversation, once it says what goes. */
+async function counted() {
+  fireEvent.click(screen.getByRole("button", { name: /Re: Invoice 2231/ }));
+  fireEvent.click(await screen.findByRole("button", { name: "Erase" }));
+  await screen.findByRole("button", { name: "Erase 3 emails" });
+}
 
 test("one conversation: what goes, the number that was confirmed, and what stays", async () => {
   const calls = engine();
@@ -137,12 +144,12 @@ test("where an email came in between nothing goes, and the reader looks again", 
     ),
   );
   await opened();
-  fireEvent.click(screen.getByRole("button", { name: /Re: Invoice 2231/ }));
-  fireEvent.click(await screen.findByRole("button", { name: "Erase" }));
-  await screen.findByRole("button", { name: "Erase 3 emails" });
+  await counted();
   press("Erase 3 emails");
   const alert = await screen.findByText(/An email came or went since you were asked/);
   expect(alert.textContent).not.toContain("confirm");
+  // And what was open stays open: a refusal of the engine's took nothing.
+  expect(location.hash).toContain(`email=${id(1)}`);
   expect(screen.queryByRole("button", { name: "Erase 3 emails" })).toBeNull();
   press("Look again");
   expect(await screen.findByRole("button", { name: "Erase 3 emails" })).toBeTruthy();
@@ -151,6 +158,79 @@ test("where an email came in between nothing goes, and the reader looks again", 
     "confirm=3",
     "dry_run=true",
   ]);
+});
+
+// SOME MAY HAVE GONE where the erase broke off half-way or no answer came, and whose they were nobody
+// can say. So nothing that was read before stays: the open conversation is shut, and the pages that
+// were loaded are asked for anew. Mutation: tell the tab only of an erase that went through.
+test.each([
+  [
+    "it broke off half-way",
+    () =>
+      engineAnswer(
+        { error: "unavailable", detail: "2 of them are erased: ask again", erased: 2 },
+        503,
+      ),
+    /2 of them are erased/,
+  ],
+  [
+    "no answer came",
+    () => {
+      throw new TypeError("the connection is gone");
+    },
+    /./,
+  ],
+] as const)("after an erase of which %s nothing stays that may be gone", async (_, erase, says) => {
+  engine(CHECK, erase);
+  let gone = false;
+  const old = email({ id: id(90), thread: id(90), subject: "An old one" });
+  const mail = mailAnswers([], {
+    email_messages: (asked: { before?: string }) =>
+      gone ? page([]) : asked.before ? page([old]) : page(LIST, { more: true, next: "older" }),
+  });
+  mountMaya(mail.answers);
+  await settled(() => mail.asked.length);
+  press("Load older emails");
+  expect(await screen.findByRole("button", { name: /An old one/ })).toBeTruthy();
+  await counted();
+  gone = true;
+  press("Erase 3 emails");
+  expect((await within(await dialog()).findByRole("alert")).textContent).toMatch(says);
+  await settled(() => mail.asked.length);
+  expect(location.hash).not.toContain("email=");
+  expect(document.querySelectorAll(".thread-entry")).toHaveLength(0);
+  expect(document.body.textContent).not.toMatch(/Invoice 2231|An old one/);
+});
+
+// THE ENGINE ERASES FOR HALF A MINUTE where there is much, which is as long as the page waits for
+// any other write. And the dialog stays until it is over, or nobody reads what is left.
+// Mutation: send it with the usual deadline, or let the dialog be closed meanwhile.
+test("an erase of half a minute is waited for, and the dialog can't be left", async () => {
+  vi.useFakeTimers({ now: NOON, toFake: ["Date", "setTimeout", "clearTimeout"] });
+  vi.stubGlobal("fetch", (url: string, { signal }: RequestInit) =>
+    url.includes("dry_run")
+      ? Promise.resolve(engineAnswer(CHECK, 200))
+      : new Promise((_, reject) => {
+          signal!.addEventListener("abort", () => reject(signal!.reason as Error));
+        }),
+  );
+  const mail = await opened();
+  press("Erase emails");
+  fireEvent.change(screen.getByRole("textbox", { name: "Address" }), {
+    target: { value: "tom@customer.example" },
+  });
+  press("See what goes");
+  await settled(() => mail.asked.length);
+  press("Erase 3 emails");
+  await act(async () => void vi.advanceTimersByTime(59_999));
+  const asks = screen.getByRole("alertdialog");
+  expect(within(asks).queryByRole("alert")).toBeNull();
+  fireEvent.keyDown(asks, { key: "Escape" });
+  expect(screen.queryByRole("alertdialog")).toBe(asks);
+  await act(async () => void vi.advanceTimersByTime(1));
+  expect(within(asks).getByRole("alert").textContent).toContain("did not answer");
+  fireEvent.keyDown(asks, { key: "Escape" });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
 });
 
 test("what one erase had no time for is offered again", async () => {

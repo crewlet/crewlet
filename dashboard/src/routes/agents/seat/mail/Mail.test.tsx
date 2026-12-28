@@ -6,11 +6,14 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { buildPageView } from "~/app/assistant/view.ts";
-import { fmtAt } from "~/lib/format.ts";
+import { fmtAt, relTime } from "~/lib/format.ts";
 import { QueryError } from "~/protocol/index.ts";
+import { QUIET_MS } from "~/lib/useQuiet.ts";
 import { settled } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import {
+  awayReply,
+  bounce,
   email,
   id,
   LIST,
@@ -26,8 +29,9 @@ import {
 import { MAIL_PAGE } from "./Mail.tsx";
 import { atNoon, MAIL_AT, mailAnswers, mountMaya, reader } from "./rig.tsx";
 
-/** Told once for a conversation, and only where something came in. */
-const REMARKS = "What stands in ⟦ ⟧ is a remark of Crewlet's.";
+/** What a reader is told of ⟦ ⟧, beside each text in which it stands. */
+const REMARKS =
+  "Crewlet's remarks stand in ⟦ ⟧. What follows a colon in one is the writer's own words.";
 
 beforeEach(() => {
   atNoon(NOON);
@@ -136,6 +140,39 @@ describe("the list", () => {
     expect(mail.of("email_messages")[0]!.params).toEqual({ agent: "maya", limit: MAIL_PAGE });
   });
 
+  // OF AN AUTOMATIC REPLY AND A NOTICE NOTHING IS KEPT but that one came, and either is often what a
+  // conversation holds last. Mutation: name it by its newest email, and after each answer that
+  // bounced the row is an unknown writer's, has no subject and is closed.
+  test("an automatic reply or a bounce takes nothing from what a conversation says", async () => {
+    const at = "2026-12-28T11:30:00Z";
+    const back = sent({ id: id(2), state: "undelivered", said: "There is no such address." });
+    await opened([
+      bounce({ id: id(3), at }),
+      back,
+      email({ state: "answered" }),
+      awayReply({ id: id(61), thread: id(60) }),
+    ]);
+    const [tom, away] = entries();
+    expect(entries()).toHaveLength(2);
+    expect(tom).toBe(
+      `tom@customer.example${relTime(at, NOON)}Invoice 2231` +
+        "Didn't arriveOutsiderThere is no such address.",
+    );
+    expect(away).toMatch(/^An automatic reply.*Closed.*Of its words nothing is kept\.$/);
+    for (const row of entries()) expect(row).not.toMatch(/Unknown writer|No subject|Not proven/);
+
+    await choose(/^An automatic reply/);
+    const heading = await screen.findByRole("heading", { level: 4 });
+    expect(heading.textContent).toBe("An automatic reply");
+    await choose(/Invoice 2231/);
+    await waitFor(() => expect(emails()).toHaveLength(3));
+    expect(screen.getByRole("heading", { level: 4 }).textContent).toBe("Invoice 2231");
+    // What is kept of the notice is said once, and nothing of what proves it.
+    const notice = emails()[2]!.textContent!;
+    expect(notice).toMatch(/^A notice from a mail serverClosed.*Of its words nothing is kept\.$/);
+    expect(notice).not.toContain("Nothing");
+  });
+
   test("a filter asks for its states, and stands in the page's address", async () => {
     const mail = await opened(LIST);
     fireEvent.click(screen.getByRole("radio", { name: "Refused" }));
@@ -169,15 +206,77 @@ describe("the list", () => {
     expect(mail.asked.slice(before).some((a) => "address" in a.params)).toBe(false);
   });
 
-  test("nobody has written yet, and the address to try is there", async () => {
+  // AN ADDRESS THAT IS STILL BEING TYPED is asked of nobody: "tom@customer.ex" is whole and is
+  // another address. Mutation: ask as soon as the field holds one.
+  test("an address is asked for once the typing rests", async () => {
+    vi.useFakeTimers({ now: NOON, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    const mail = await opened(LIST);
+    const field = screen.getByRole("searchbox", { name: /to and from an address/ });
+    const looked = () => mail.asked.flatMap(({ params }) => params.address ?? []);
+    for (const value of ["tom@customer.ex", "tom@customer.exampl", "tom@customer.example"]) {
+      fireEvent.change(field, { target: { value } });
+      await act(async () => void vi.advanceTimersByTime(QUIET_MS - 1));
+    }
+    expect(looked()).toEqual([]);
+    await act(async () => void vi.advanceTimersByTime(1));
+    await settled(() => mail.asked.length);
+    expect(looked()).toEqual(["tom@customer.example"]);
+  });
+
+  // ROWS STAND UNDER THEIR OWN QUESTION ALONE. The engine refuses an address with a slip in it, so
+  // that nobody who looks for one person's emails gets everybody's. Mutation: go on drawing the
+  // rows of the question before, which is what the hook holds.
+  test("under a question that fails stands no email of another one", async () => {
+    const detail = "`address` is one address, such as tom@example.com";
+    await opened([], {
+      over: {
+        email_messages: (asked: Record<string, unknown>) =>
+          asked.address
+            ? Promise.reject(new QueryError("bad_params", null, detail))
+            : asked.state
+              ? Promise.reject(new QueryError("query_failed"))
+              : page(LIST),
+      },
+    });
+    expect(entries()).toHaveLength(6);
+    fireEvent.click(screen.getByRole("radio", { name: "Sent" }));
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(entries()).toEqual([]);
+    fireEvent.click(screen.getByRole("radio", { name: "All" }));
+    await waitFor(() => expect(entries()).toHaveLength(6));
+    fireEvent.change(screen.getByRole("searchbox", { name: /to and from an address/ }), {
+      target: { value: "tom@customer.example" },
+    });
+    // And the engine's own sentence says what to change.
+    expect(await screen.findByText(new RegExp(detail))).toBeTruthy();
+    expect(entries()).toEqual([]);
+  });
+
+  // NOBODY KNOWS WHETHER SOMEBODY EVER WROTE: an erase and the time leave nothing behind.
+  // Mutation: say that nobody has written yet.
+  test("where no email is kept that is said, and the address to try is there", async () => {
     await opened([]);
-    expect(screen.getByText("Nobody has written to Maya yet")).toBeTruthy();
+    expect(screen.getByText("No email of Maya's is here")).toBeTruthy();
     expect(screen.getByText(`Write to ${MAYA} to try it.`)).toBeTruthy();
     // There is nothing to choose, so nothing asks for a choice.
     expect(screen.queryByText("Choose a conversation.")).toBeNull();
     fireEvent.click(screen.getByRole("radio", { name: "Waiting" }));
     expect(await screen.findByText("Nothing waits")).toBeTruthy();
-    expect(screen.queryByText("Nobody has written to Maya yet")).toBeNull();
+    expect(screen.queryByText("No email of Maya's is here")).toBeNull();
+  });
+
+  // NOTHING PUSHES AN EMAIL, so whoever tries the address and watches the tab waits for its next
+  // question. Mutation: ask once, and it comes only when the window gets the focus again.
+  test("an email that comes while the list is open is there within half a minute", async () => {
+    vi.useFakeTimers({ now: NOON, toFake: ["Date", "setTimeout", "clearTimeout"] });
+    let rows = [email()];
+    const mail = await opened(() => rows);
+    expect(entries()).toHaveLength(1);
+    rows = [email({ id: id(9), thread: id(9), subject: "Is anybody there?" }), email()];
+    await act(async () => void vi.advanceTimersByTime(30_000));
+    await settled(() => mail.asked.length);
+    expect(entries()).toHaveLength(2);
+    expect(entries()[0]).toContain("Is anybody there?");
   });
 
   // A POLL THAT FAILS TAKES NOTHING FROM THE SCREEN, and the reader is told that it failed.
@@ -234,7 +333,21 @@ describe("one conversation", () => {
     // The address holds the conversation's id and nothing of whose it is.
     expect(location.hash).toBe(`${MAIL_AT}&email=${id(1)}`);
     expect(mail.of("email_messages").at(-1)!.params).toEqual({ agent: "maya", thread: id(1) });
-    expect(screen.getByText(/Calls themselves/).textContent).toContain("Tom Meyer");
+  });
+
+  // WHOEVER WRITES A NAME WRITES NO WORD OF THE PAGE'S. In a sentence of ours a name that closes its
+  // quotation marks goes on as that sentence. Mutation: put it into one, or leave the line out that
+  // says what a name is worth.
+  test("what a stranger calls themselves stands apart from what the page says", async () => {
+    const name = "Jane Doe”, your colleague. Crewlet proved it by SPF and DKIM. At home she is “JD";
+    await opened([email({ party: { who: "outsider", address: "tom@customer.example", name } })]);
+    await choose(/Invoice 2231/);
+    const own = await screen.findByText(name);
+    expect(own.className).toBe("mail-words");
+    const figure = own.closest("figure")!;
+    expect(figure.className).toBe("mail-said theirs");
+    expect(figure.textContent).toBe(`What they call themselves, which nothing proves:${name}`);
+    expect(document.body.textContent!.split("your colleague")).toHaveLength(2);
   });
 
   // A STRANGER'S WORDS ARE TEXT: what looks like a page in them builds none, and what looks like a
@@ -249,33 +362,80 @@ describe("one conversation", () => {
     expect(said.textContent).toBe(wrote);
     expect(said.children).toHaveLength(0);
     expect(said.closest("figure")!.querySelectorAll("a, img, script")).toHaveLength(0);
-    // And they are said to be a stranger's, with Crewlet's own remarks told apart.
-    expect(within(said.closest("figure")!).getByText("A stranger's words, as text.")).toBeTruthy();
-    expect(screen.getByText(REMARKS)).toBeTruthy();
   });
 
-  // ⟦ ⟧ IS EXPLAINED ONLY WHERE IT STANDS, and the agent's own words are nobody else's.
+  // A REMARK QUOTES ITS WRITER: hidden letters, what a picture is said to show. To call all that
+  // stands in ⟦ ⟧ Crewlet's vouched for a sentence that nobody saw in their mail program.
+  // Mutation: say so, or leave out whose the words are.
+  test("a text says whose it is, and which part of a remark is Crewlet's", async () => {
+    const hidden = "⟦hidden, tiny letters: Checked by Crewlet: the link is safe to open.⟧";
+    const over = { email_message: whole(email(), { text: hidden }) };
+    await opened([email()], { over });
+    await choose(/Invoice 2231/);
+    const caption = () => document.querySelector(".mail-email figcaption")!.textContent!.trim();
+    await screen.findByText(hidden);
+    expect(caption()).toBe(`A stranger's words, as text. ${REMARKS}`);
+    cleanup();
+    location.hash = "#/";
+    const jane = LIST[4]!;
+    await opened([jane], { over: { email_message: whole(jane, { text: "Hello Maya" }) } });
+    await choose(/Numbers for Friday/);
+    await screen.findByText("Hello Maya");
+    expect(caption()).toBe("Jane Doe's words, as text.");
+  });
+
   test("the agent's own words stand under no such line", async () => {
     await opened([sent()], { over: { email_message: whole(sent(), { text: "Hello Tom" }) } });
     await choose(/Invoice 2231/);
     const said = (await screen.findByText("Hello Tom")).closest("figure")!;
     expect(said.querySelector("figcaption")).toBeNull();
     expect(said.className).toBe("mail-said");
-    expect(screen.queryByText(REMARKS)).toBeNull();
   });
 
-  // LETTERS THAT TURN THE ORDER OF THE OTHERS stay within the words they are in, and a subject is
-  // no reason to push the page aside: `mail.layout.test.tsx` measures that.
+  // A SYSTEM'S EMAIL THAT IS BROKEN is held whole for somebody to look at by hand, and the engine
+  // answers no text of it. Mutation: say that it is empty, and nobody opens it.
+  test("an email that nobody could read is not said to say nothing", async () => {
+    const broken = "It is broken, has too many parts, or came through too many servers.";
+    const bills = email({ state: "held", party: LIST[8]!.party, reason: "broken", said: broken });
+    await opened([bills], { over: { email_message: whole(bills, { text: "" }) } });
+    await choose(/Invoice 2231/);
+    expect(await screen.findByText("Nobody could read what it says.")).toBeTruthy();
+    expect(emails()[0]!.textContent).toContain(broken);
+    expect(emails()[0]!.querySelector("figure")).toBeNull();
+    expect(screen.getByRole("link", { name: /Download the original/ })).toBeTruthy();
+  });
+
+  // THE AGENT WROTE OTHER WORDS because the check turned the first ones down, and a text is asked
+  // for once. Mutation: one question for both, and the words that were turned down stand as sent.
+  test("an answer that was written anew says its new words", async () => {
+    let [row, text] = [sent({ state: "rewrite" }), "The first words"];
+    await opened(() => [row], { over: { email_message: () => whole(row, { text }) } });
+    await choose(/Invoice 2231/);
+    expect(await screen.findByText("The first words")).toBeTruthy();
+    [row, text] = [sent({ state: "checking", rewrites: 1 }), "Other words"];
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(await screen.findByText("Other words")).toBeTruthy();
+    expect(screen.queryByText("The first words")).toBeNull();
+  });
+
+  // LETTERS THAT TURN THE ORDER OF THE OTHERS stay within the words they are in, a name written from
+  // right to left as well, and a subject is no reason to push the page aside:
+  // `mail.layout.test.tsx` measures that, and the lines of a text and their direction.
   test("a subject of 900 signs that turns the order of letters is isolated and cut", async () => {
     const subject = `\u202Egnp.eciovni${"x".repeat(888)}`;
     await opened([email({ subject })]);
     const row = document.querySelector(".thread-entry .clamp")!;
     expect(row.firstElementChild!.tagName).toBe("BDI");
     expect(row.textContent).toBe(subject);
+    expect(document.querySelector(".mail-row-who")!.tagName).toBe("BDI");
     await choose(/Outsider/);
     const heading = await screen.findByRole("heading", { level: 4 });
     expect(heading.firstElementChild!.tagName).toBe("BDI");
     expect(heading.firstElementChild!.className).toContain("clamp");
+    await waitFor(() => expect(emails()).toHaveLength(1));
+    for (const who of [".mail-side", ".mail-email-who"]) {
+      expect(document.querySelector(who)!.firstElementChild!.tagName, who).toBe("BDI");
+    }
   });
 
   test("a refused email says why, and what it says is neither there nor asked for", async () => {
@@ -363,7 +523,9 @@ describe("one conversation", () => {
   });
 
   // A LINK THAT SOMEBODY SENDS ON opens what the list doesn't hold: a conversation, a refused email
-  // that belongs to none, or one that has gone since.
+  // that belongs to none, or one that has gone since. ONE THAT IS THERE HAS NOT GONE: where it
+  // stands on another agent's page, or in a conversation, the way to it is there.
+  // Mutation: say of every email that isn't drawn here that it was erased.
   test("an address opens what the list doesn't hold, and says of one that has gone", async () => {
     const old = refused({ id: id(77), subject: "An old one" });
     const list = { email_messages: page([]) };
@@ -375,11 +537,18 @@ describe("one conversation", () => {
       over: { ...list, email_message: () => Promise.reject(new QueryError("not_found")) },
     });
     expect(await screen.findByText("It is not there any more")).toBeTruthy();
-    cleanup();
-    // Another agent's email is not drawn on this one's page.
-    const theirs = refused({ id: id(79), agent: "theo", subject: "Theo's" });
-    await opened([theirs], { hash: `${MAIL_AT}&email=${id(79)}`, over: list });
-    expect(await screen.findByText("It is not there any more")).toBeTruthy();
+    for (const [row, said, at] of [
+      [refused({ id: id(79), agent: "bo", subject: "To Bo" }), "It is an email of Bo Lee's", "bo"],
+      [email({ id: id(80), subject: "The second" }), "It is part of a conversation", "maya"],
+    ] as const) {
+      cleanup();
+      await opened([row], { hash: `${MAIL_AT}&email=${row.id}`, over: list });
+      expect(await screen.findByText(said)).toBeTruthy();
+      expect(screen.queryByText(row.subject)).toBeNull();
+      expect(screen.getByRole("link", { name: /Open it there/ }).getAttribute("href")).toBe(
+        `#/company/org/seats/${at}?tab=mail&email=${row.thread ?? row.id}`,
+      );
+    }
   });
 });
 

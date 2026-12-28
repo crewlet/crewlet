@@ -57,6 +57,25 @@ export const email = (over: Partial<EmailRow> = {}): EmailRow => ({
 export const sent = (over: Partial<EmailRow> = {}): EmailRow =>
   email({ out: true, kind: "answer", state: "delivered", tries: 1, ...over });
 
+/**
+ * A line that is no letter: the engine keeps its kind, its time and its conversation, whom it takes
+ * its writer for, and nothing else.
+ */
+const note = (kind: "automatic" | "returned", said: string, over: Partial<EmailRow>): EmailRow =>
+  email({ kind, state: "closed", said, party: { who: "outsider" }, subject: "", size: 0, ...over });
+
+/** Somebody's program answered that he is away. */
+export const awayReply = (over: Partial<EmailRow> = {}): EmailRow =>
+  note("automatic", "An automatic reply. Of its words nothing is kept.", over);
+
+/** A mail server gave word that an email of Maya's didn't arrive. */
+export const bounce = (over: Partial<EmailRow> = {}): EmailRow =>
+  note(
+    "returned",
+    "Another mail server's notice that an email didn't arrive. Of its words nothing is kept.",
+    over,
+  );
+
 /** What was refused belongs to no conversation, and nothing is kept of what it says. */
 export const refused = (over: Partial<EmailRow> = {}): EmailRow => {
   const row = email({ state: "refused", size: 0, ...over });
@@ -114,7 +133,7 @@ export const LIST: EmailRow[] = [
     id: id(22),
     reason: "unproven",
     said: "Neither SPF nor DKIM proves that it comes from the domain in its From line.",
-    party: { address: "ceo@example.org", name: "Jane Doe" },
+    party: { who: "outsider", address: "ceo@example.org", name: "Jane Doe" },
     subject: "Urgent payment",
     at: "2026-12-27T17:02:00Z",
   }),

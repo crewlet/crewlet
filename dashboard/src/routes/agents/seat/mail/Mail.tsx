@@ -2,9 +2,9 @@
  * An agent's Mail tab: what it got and sent by email, and what was refused, for whoever leads it
  * and for administrators.
  *
- * THE LIST IS OF CONVERSATIONS, each by its newest email, made here of the engine's pages of
- * emails. A filter asks for emails in some states, so a conversation stands there by the newest
- * of those.
+ * THE LIST IS OF CONVERSATIONS, each where its newest email puts it, made here of the engine's
+ * pages of emails. A filter asks for emails in some states, so a conversation stands there by those
+ * of its emails alone.
  *
  * AN ADDRESS THAT SOMEBODY LOOKS FOR STANDS IN NO URL: it is kept on this screen and goes to the
  * engine in the question. The open conversation is in the page's address by its id, which says
@@ -29,7 +29,6 @@ import { AtSignGlyph, SearchGlyph, TrashGlyph } from "@crewlethq/icons/glyphs";
 import { PRIVATE_ATTRIBUTE } from "~/app/assistant/fields.ts";
 import { useParam } from "~/app/router.tsx";
 import { PageFailed, QueryState } from "~/components/common.tsx";
-import type { EmailRow } from "~/contract/email.ts";
 import { fmtDateTime, relTime } from "~/lib/format.ts";
 import { holdScroll, placeOf, reveal, scrollerOf } from "~/lib/scroller.ts";
 import type { Seat } from "~/lib/seats.ts";
@@ -40,13 +39,15 @@ import { EraseDialog, type Erasure } from "./EraseDialog.tsx";
 import { useEmails } from "./useEmails.ts";
 import {
   conversationCameTo,
-  conversationOf,
   conversationsOf,
   filterOf,
   isAddress,
   MAIL_FILTERS,
+  noteOf,
   sideOf,
   whyOf,
+  type MailFilter,
+  type Talk,
 } from "./words.ts";
 import "~/styles/mail.css";
 
@@ -68,51 +69,17 @@ export function Mail({
   nameOf: (handle: string) => string;
   now: number;
 }) {
-  const [open, setOpen] = useParam("email", "", "filter");
+  const [, setOpen] = useParam("email", "", "filter");
   const [show, setShow] = useParam("emails", "all", "filter");
   const [looked, setLooked] = useState("");
   const [erasing, setErasing] = useState<Erasure | null>(null);
-  // SET BY A PRESS, read once the chosen conversation has rendered, as a session's is.
-  const chose = useRef(false);
-  const list = useRef<HTMLDivElement>(null);
+  const [erases, setErases] = useState(0);
   const note = useId();
   const filter = filterOf(show);
   const typed = looked.trim();
   const settled = useQuiet(typed);
   // A FIELD THAT WAS EMPTIED looks for nobody at once, and asks no more for whom it held.
   const from = typed && isAddress(settled) ? settled : "";
-  const mails = useEmails({
-    agent: seat.handle,
-    limit: MAIL_PAGE,
-    ...(filter.states.length > 0 ? { state: filter.states.join(",") } : {}),
-    ...(from ? { address: from } : {}),
-  });
-  const rows = conversationsOf(mails.items);
-  const first = mails.answers[0];
-  const chosen = open ? mails.items.find((row) => conversationOf(row) === open) : undefined;
-  const drawn = chosen !== undefined;
-  // NOTHING TO CHOOSE FROM: what is said of that has the whole width.
-  const bare = !open && rows.length === 0 && !(mails.loading && !first);
-  // THE CHOSEN ROW STAYS IN ITS LIST'S VIEW, once for each choice (`Sessions`).
-  const keptFor = useRef("");
-  useLayoutEffect(() => {
-    if (!open) keptFor.current = "";
-    if (!open || !drawn || keptFor.current === open) return;
-    keptFor.current = open;
-    const row = list.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
-    if (list.current && row) keepInView(list.current, row);
-  }, [open, drawn]);
-  useLayoutEffect(() => {
-    if (!open || !chose.current) return;
-    chose.current = false;
-    const heading = document.getElementById(CONVERSATION_ID);
-    reveal(heading, { focus: true });
-    // UNDER THE LIST, on a phone, it is short until its emails are there: scrolled to once, it
-    // landed half-way down the screen. So the page is held at it while it fills.
-    const scroller = scrollerOf(heading);
-    if (!heading || !scroller || document.activeElement !== heading) return;
-    return holdScroll(scroller, () => placeOf(heading, scroller));
-  }, [open]);
 
   return (
     <section
@@ -174,82 +141,18 @@ export function Mail({
         </div>
       </div>
 
-      <div className={bare ? undefined : "split thread-split"}>
-        <Card padding="none">
-          {mails.loading && !first && (
-            <Skeleton variant="text" rows={4} label={`Loading ${seat.name}'s email`} />
-          )}
-          <QueryState
-            error={mails.error}
-            refusal={mails.refusal}
-            loading={mails.loading && !first}
-            held={rows.length > 0}
-          >
-            {rows.length > 0 ? (
-              <div className="list thread-list" ref={list}>
-                {rows.map((row) => {
-                  const key = conversationOf(row);
-                  return (
-                    <button
-                      key={key}
-                      type="button"
-                      className={`thread-entry as-row${key === open ? " selected" : ""}`}
-                      aria-pressed={key === open}
-                      onClick={() => {
-                        chose.current = key !== open;
-                        setOpen(key === open ? "" : key);
-                      }}
-                    >
-                      <ConversationRow row={row} nameOf={nameOf} now={now} />
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <Nothing seat={seat} address={address} filtered={filter.value !== "all" || !!from}>
-                {from ? "No email to or from this address" : filter.none}
-              </Nothing>
-            )}
-            {(mails.more || mails.paging || mails.pageError) && (
-              <footer className="panel-foot">
-                <Button
-                  size="small"
-                  variant="secondary"
-                  onClick={mails.next}
-                  disabled={mails.paging}
-                >
-                  {mails.paging ? "Loading…" : "Load older emails"}
-                </Button>
-                {mails.pageError && <PageFailed error={mails.pageError} />}
-              </footer>
-            )}
-          </QueryState>
-        </Card>
-
-        {!bare && (
-          <Card padding="none" className="thread-detail-card">
-            {open ? (
-              <Conversation
-                // ONE FOR EACH CHOICE: never the last one's emails under this one's subject.
-                key={open}
-                id={open}
-                agent={seat}
-                row={chosen}
-                nameOf={nameOf}
-                now={now}
-                onErase={admin ? setErasing : undefined}
-              />
-            ) : (
-              <EmptyState
-                size="compact"
-                icon={<AtSignGlyph size={32} />}
-                title="Nothing selected"
-                description="Choose a conversation."
-              />
-            )}
-          </Card>
-        )}
-      </div>
+      <Talks
+        // NOTHING STAYS THAT WAS ON THE SCREEN BEFORE AN ERASE, older pages included: any of it may
+        // be of an email that is gone, and is asked for anew.
+        key={erases}
+        seat={seat}
+        address={address}
+        filter={filter}
+        from={from}
+        nameOf={nameOf}
+        now={now}
+        onErase={admin ? setErasing : undefined}
+      />
 
       {erasing && (
         <EraseDialog
@@ -257,8 +160,7 @@ export function Mail({
           nameOf={nameOf}
           onClose={() => setErasing(null)}
           onErased={() => {
-            mails.refresh();
-            // WHAT IS OPEN MAY BE OF WHAT WENT, also where an address or a day was named.
+            setErases((n) => n + 1);
             setOpen("");
           }}
         />
@@ -267,35 +169,171 @@ export function Mail({
   );
 }
 
-/** One conversation as its row draws it: who, about what, and what its newest email came to. */
+/** The conversations of a filter and of an address, and the one that is open. */
+function Talks({
+  seat,
+  address,
+  filter,
+  from,
+  nameOf,
+  now,
+  onErase,
+}: {
+  seat: Seat;
+  address: string;
+  filter: MailFilter;
+  /** The address that is looked for, "" for everybody's. */
+  from: string;
+  nameOf: (handle: string) => string;
+  now: number;
+  onErase: ((what: Erasure) => void) | undefined;
+}) {
+  const [open, setOpen] = useParam("email", "", "filter");
+  // SET BY A PRESS, read once the chosen conversation has rendered, as a session's is.
+  const chose = useRef(false);
+  const list = useRef<HTMLDivElement>(null);
+  const mails = useEmails({
+    agent: seat.handle,
+    limit: MAIL_PAGE,
+    ...(filter.states.length > 0 ? { state: filter.states.join(",") } : {}),
+    ...(from ? { address: from } : {}),
+  });
+  const talks = conversationsOf(mails.items);
+  const first = mails.answers[0];
+  const chosen = open ? talks.find((talk) => talk.id === open) : undefined;
+  const drawn = chosen !== undefined;
+  // NOTHING TO CHOOSE FROM: what is said of that has the whole width.
+  const bare = !open && talks.length === 0 && !(mails.loading && !first);
+  // THE CHOSEN ROW STAYS IN ITS LIST'S VIEW, once for each choice (`Sessions`).
+  const keptFor = useRef("");
+  useLayoutEffect(() => {
+    if (!open) keptFor.current = "";
+    if (!open || !drawn || keptFor.current === open) return;
+    keptFor.current = open;
+    const row = list.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (list.current && row) keepInView(list.current, row);
+  }, [open, drawn]);
+  useLayoutEffect(() => {
+    if (!open || !chose.current) return;
+    chose.current = false;
+    const heading = document.getElementById(CONVERSATION_ID);
+    reveal(heading, { focus: true });
+    // UNDER THE LIST, on a phone, it is short until its emails are there: scrolled to once, it
+    // landed half-way down the screen. So the page is held at it while it fills.
+    const scroller = scrollerOf(heading);
+    if (!heading || !scroller || document.activeElement !== heading) return;
+    return holdScroll(scroller, () => placeOf(heading, scroller));
+  }, [open]);
+
+  return (
+    <div className={bare ? undefined : "split thread-split"}>
+      <Card padding="none">
+        {mails.loading && !first && (
+          <Skeleton variant="text" rows={4} label={`Loading ${seat.name}'s email`} />
+        )}
+        <QueryState
+          error={mails.error}
+          refusal={mails.refusal}
+          detail={mails.detail}
+          loading={mails.loading && !first}
+          held={talks.length > 0}
+        >
+          {talks.length > 0 ? (
+            <div className="list thread-list" ref={list}>
+              {talks.map((talk) => (
+                <button
+                  key={talk.id}
+                  type="button"
+                  className={`thread-entry as-row${talk.id === open ? " selected" : ""}`}
+                  aria-pressed={talk.id === open}
+                  onClick={() => {
+                    chose.current = talk.id !== open;
+                    setOpen(talk.id === open ? "" : talk.id);
+                  }}
+                >
+                  <ConversationRow talk={talk} nameOf={nameOf} now={now} />
+                </button>
+              ))}
+            </div>
+          ) : (
+            <Nothing seat={seat} address={address} filtered={filter.value !== "all" || !!from}>
+              {from ? "No email to or from this address" : filter.none}
+            </Nothing>
+          )}
+          {(mails.more || mails.paging || mails.pageError) && (
+            <footer className="panel-foot">
+              <Button size="small" variant="secondary" onClick={mails.next} disabled={mails.paging}>
+                {mails.paging ? "Loading…" : "Load older emails"}
+              </Button>
+              {mails.pageError && <PageFailed error={mails.pageError} />}
+            </footer>
+          )}
+        </QueryState>
+      </Card>
+
+      {!bare && (
+        <Card padding="none" className="thread-detail-card">
+          {open ? (
+            <Conversation
+              // ONE FOR EACH CHOICE: never the last one's emails under this one's subject.
+              key={open}
+              id={open}
+              agent={seat}
+              talk={chosen}
+              nameOf={nameOf}
+              now={now}
+              onErase={onErase}
+            />
+          ) : (
+            <EmptyState
+              size="compact"
+              icon={<AtSignGlyph size={32} />}
+              title="Nothing selected"
+              description="Choose a conversation."
+            />
+          )}
+        </Card>
+      )}
+    </div>
+  );
+}
+
+/**
+ * One conversation as its row draws it: whom it is with and about what, when something happened
+ * last, and how it stands.
+ */
 export function ConversationRow({
-  row,
+  talk,
   nameOf,
   now,
 }: {
-  row: EmailRow;
+  talk: Talk;
   nameOf: (handle: string) => string;
   now: number;
 }) {
-  const side = sideOf(row.party, nameOf);
-  const came = conversationCameTo(row, now);
-  const why = whyOf(row);
+  const { newest, letter, stands } = talk;
+  const note = noteOf(letter);
+  const side = sideOf(letter, nameOf);
+  const came = conversationCameTo(talk, now);
+  const why = whyOf(stands);
   return (
     <>
       <span className="mail-row-top">
-        <bdi className="mail-row-who">{side.name}</bdi>
-        <span className="t-caption" title={fmtDateTime(row.at)}>
-          {relTime(row.at, now)}
+        <bdi className="mail-row-who">{note || side.name}</bdi>
+        <span className="t-caption" title={fmtDateTime(newest.at)}>
+          {relTime(newest.at, now)}
         </span>
       </span>
-      <span className="t-body clamp">
-        <bdi>{row.subject || "No subject"}</bdi>
-      </span>
+      {!note && (
+        <span className="t-body clamp">
+          <bdi>{letter.subject || "No subject"}</bdi>
+        </span>
+      )}
       <span className="row gap-1 wrap t-caption">
         <Tag size="xs" variant={came.tone}>
           {came.word}
         </Tag>
-        <span>{side.taken}</span>
+        {!note && <span>{side.taken}</span>}
         {side.address !== side.name && <bdi className="truncate">{side.address}</bdi>}
       </span>
       {why && <span className="t-caption clamp">{why}</span>}
@@ -303,7 +341,10 @@ export function ConversationRow({
   );
 }
 
-/** The list with nothing in it: under a filter, or before anybody has written at all. */
+/**
+ * The list with nothing in it: under a filter, or because no email of the agent's is kept. Whether
+ * nobody ever wrote is known to nobody, since an erase and the time leave nothing behind.
+ */
 function Nothing({
   seat,
   address,
@@ -340,7 +381,7 @@ function Nothing({
     <EmptyState
       size="compact"
       icon={icon}
-      title={`Nobody has written to ${seat.name} yet`}
+      title={`No email of ${seat.name}'s is here`}
       description={`Write to ${address} to try it.`}
     />
   );

@@ -35,6 +35,13 @@ const ERASE_TIMEOUT_MS = 60_000;
 const post = async (body: EraseBody, query: Record<string, string>): Promise<unknown> =>
   (await rest.request("POST", "/email/erase", { body, query, timeoutMs: ERASE_TIMEOUT_MS })).body;
 
+/**
+ * Whether an erase that failed can have taken emails all the same: only a refusal of the engine's own
+ * says that nothing went. It answers a 503 where it broke off half-way.
+ */
+const mayHaveErased = (err: unknown): boolean =>
+  !(err instanceof RestError) || err.unanswered || err.status >= 500;
+
 /** Why a step was refused. The number that a press confirmed is this dialog's own to speak of. */
 const refusedWords = (err: unknown): string =>
   err instanceof RestError && err.status === 422
@@ -50,7 +57,7 @@ export function EraseDialog({
   erasure: Erasure;
   nameOf: (handle: string) => string;
   onClose: () => void;
-  /** Emails went, so what is on screen may be of one that is gone. */
+  /** Emails went, or may have, so what is on screen may be of one that is gone. */
   onErased: () => void;
 }) {
   const [by, setBy] = useState<"address" | "day">("address");
@@ -87,6 +94,7 @@ export function EraseDialog({
       onErased();
     } catch (err) {
       setRefused(refusedWords(err));
+      if (mayHaveErased(err)) onErased();
     } finally {
       // COUNTED AGAIN BEFORE THE NEXT PRESS, whatever became of this one: some may have gone.
       setFound(null);

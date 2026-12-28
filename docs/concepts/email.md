@@ -442,7 +442,7 @@ An agent's email is read by the people who read [what it did](identity-and-acces
 
 Whoever was refused by the checks has a few signs from their own mail program, such as `Ref 7K2F-9XQ1`. By those you find the email (`-ref`), who wrote it and what the checks said. To look for an address you don't put it in a URL, which every proxy on the way writes down: the dashboard asks over its socket, and the command and the API send it in a body.
 
-One email is shown as plain text, in the very words that the agent got or wrote. The email as it came is a download, for people only: it is a stranger's file, so Crewlet never shows it as a page, and you open it only with a program that such a file can't harm.
+One email is shown as plain text, in the very words that the agent got or wrote. In one that came in, what Crewlet found stands in ⟦ ⟧, such as a hidden text, a file or where a link leads, and what follows a colon there is the writer's own words. The email as it came is a download, for people only: it is a stranger's file, so Crewlet never shows it as a page, and you open it only with a program that such a file can't harm.
 
 **No agent reads email this way, and [Ask Crewlet](assistant.md) reads none at all.** An email can carry a link that signs somebody in, and what the checks refused or held must reach no AI. An agent gets only the emails that the checks let through.
 

@@ -4,7 +4,9 @@
  *
  * A STRANGER'S WORDS ARE TEXT AND NOTHING ELSE. They are the plain text that the checks read, put
  * into the page as text: a `<script>` in them is eight letters, and an address in them is no link.
- * They stand behind a bar, under a line of Crewlet's that says whose they are.
+ * They stand behind a bar, under a line of Crewlet's that says whose they are, and so does what a
+ * writer calls themselves: in a sentence of the page's own, whoever writes the name writes the rest
+ * of the sentence too.
  *
  * WHAT CAME IS NEVER OPENED HERE. The original is a download, which the engine answers as a file.
  *
@@ -15,6 +17,7 @@ import { Button, Card, EmptyState, Skeleton, Tag } from "@crewlethq/ui";
 import { AtSignGlyph, TrashGlyph } from "@crewlethq/icons/glyphs";
 import { useState } from "react";
 import { peekHref } from "~/app/frame/peekAddress.ts";
+import { href } from "~/app/router.tsx";
 import { PageFailed, QueryState } from "~/components/common.tsx";
 import type { EmailRow } from "~/contract/email.ts";
 import { clipUtf8 } from "~/lib/clip.ts";
@@ -26,14 +29,19 @@ import type { Erasure } from "./EraseDialog.tsx";
 import { useEmails } from "./useEmails.ts";
 import {
   cameTo,
+  conversationOf,
+  conversationsOf,
   hasWords,
   headlineOf,
   mayHaveTurn,
+  noteOf,
   proofOf,
   sideOf,
   turnOrigin,
   whyOf,
+  wordless,
   type Side,
+  type Talk,
 } from "./words.ts";
 
 /** The heading a chosen conversation is scrolled to and read from. */
@@ -48,10 +56,18 @@ export const SHOWN_AT_ONCE = 3;
 /** How much of one text is drawn before "Show all": some sixty lines, more than an email mostly has. */
 const DRAWN_BYTES = 4 << 10;
 
+/**
+ * What ⟦ ⟧ in a text means, as a model is told it too (`mailread.Marks`). A REMARK QUOTES ITS WRITER:
+ * hidden letters, what a picture is said to show, where a link leads. So the whole of one is not
+ * Crewlet's word.
+ */
+const REMARKS =
+  "Crewlet's remarks stand in ⟦ ⟧. What follows a colon in one is the writer's own words.";
+
 export function Conversation({
   id,
   agent,
-  row,
+  talk,
   nameOf,
   now,
   onErase,
@@ -59,32 +75,27 @@ export function Conversation({
   /** The conversation, or an email that belongs to none. */
   id: string;
   agent: Pick<Seat, "handle" | "name">;
-  /** Its newest email, where the list holds one. */
-  row: EmailRow | undefined;
+  /** What the list holds of it, where it holds any. */
+  talk: Talk | undefined;
   nameOf: (handle: string) => string;
   now: number;
   /** Absent for a reader who erases nothing. */
   onErase: ((what: Erasure) => void) | undefined;
 }) {
   // ONE THAT WAS REFUSED IS WHOLE IN ITS ROW: there is no thread of it to ask for.
-  const lone = row !== undefined && !row.thread;
+  const lone = talk !== undefined && !talk.newest.thread;
   const mails = useEmails({ agent: agent.handle, thread: id }, !lone);
   // AN ADDRESS THAT SOMEBODY PASTED may name a refused email, which no conversation answers to.
   const none = mails.answers.length > 0 && mails.items.length === 0;
   const single = useQuery("email_message", { id }, { enabled: !lone && none });
-  const found = single.data?.email;
-  const rows: EmailRow[] = lone
-    ? [row]
-    : none
-      ? found && !found.thread && found.agent === agent.handle
-        ? [found]
-        : []
-      : mails.items;
-  const newest = rows[0] ?? row;
+  const found = none ? single.data?.email : undefined;
+  const elsewhere = found && (found.thread || found.agent !== agent.handle);
+  const rows: EmailRow[] = lone ? [talk.newest] : found ? [found] : mails.items;
+  const letter = (conversationsOf(rows)[0] ?? talk)?.letter;
   const loading = none ? single.loading : mails.loading && !lone;
-  const gone = none && !loading && rows.length === 0 && (!single.error || isGone(single.error));
 
-  if (gone) {
+  if (elsewhere) return <Elsewhere email={found} agent={agent} nameOf={nameOf} />;
+  if (none && single.error === "not_found") {
     return (
       <EmptyState
         size="compact"
@@ -94,14 +105,13 @@ export function Conversation({
       />
     );
   }
-  const side = newest && sideOf(newest.party, nameOf);
   return (
     <>
       <Card.Header
         icon={<AtSignGlyph size="sm" />}
         actions={
           onErase &&
-          newest && (
+          letter && (
             <Button
               size="small"
               variant="ghost"
@@ -109,7 +119,7 @@ export function Conversation({
               onClick={() =>
                 onErase({
                   what: "conversation",
-                  body: newest.thread ? { thread: newest.thread } : { id: newest.id },
+                  body: letter.thread ? { thread: letter.thread } : { id: letter.id },
                 })
               }
             >
@@ -120,21 +130,19 @@ export function Conversation({
       >
         <Card.Title as="h4" id={CONVERSATION_ID} tabIndex={-1}>
           <bdi className="clamp mail-subject">
-            {newest ? newest.subject || "No subject" : "Conversation"}
+            {letter ? noteOf(letter) || letter.subject || "No subject" : "Conversation"}
           </bdi>
         </Card.Title>
       </Card.Header>
       <div className="mail-conversation">
-        {side && <OtherSide side={side} />}
-        {rows.some((email) => !email.out && hasWords(email)) && (
-          <p className="t-caption mail-side">What stands in ⟦ ⟧ is a remark of Crewlet's.</p>
-        )}
+        {letter && !noteOf(letter) && <OtherSide side={sideOf(letter, nameOf)} />}
         {loading && rows.length === 0 && (
           <Skeleton variant="text" rows={5} label="Loading the conversation" />
         )}
         <QueryState
           error={none ? single.error : mails.error}
           refusal={none ? single.refusal : mails.refusal}
+          detail={none ? single.detail : mails.detail}
           loading={loading && rows.length === 0}
           held={rows.length > 0}
         >
@@ -153,7 +161,7 @@ export function Conversation({
                   key={email.id}
                   row={email}
                   agent={agent}
-                  side={sideOf(email.party, nameOf)}
+                  side={sideOf(email, nameOf)}
                   now={now}
                   shown={at < SHOWN_AT_ONCE}
                 />
@@ -166,25 +174,60 @@ export function Conversation({
   );
 }
 
-const isGone = (error: string) => error === "not_found";
+/** An email that a link names by its id and that stands on another page, or in a conversation. */
+function Elsewhere({
+  email,
+  agent,
+  nameOf,
+}: {
+  email: EmailRow;
+  agent: Pick<Seat, "handle">;
+  nameOf: (handle: string) => string;
+}) {
+  const own = email.agent === agent.handle;
+  return (
+    <EmptyState
+      size="compact"
+      icon={<AtSignGlyph size={32} />}
+      title={own ? "It is part of a conversation" : `It is an email of ${nameOf(email.agent)}'s`}
+      description={own ? "The link names one email of it." : "It stands on that agent's own page."}
+      action={
+        <a
+          className="t-link"
+          href={href(["company", "org", "seats", email.agent], {
+            tab: "mail",
+            email: conversationOf(email),
+          })}
+        >
+          Open it there →
+        </a>
+      }
+    />
+  );
+}
 
 /** Who is on the other side, whom Crewlet takes them for, and what they call themselves. */
 function OtherSide({ side }: { side: Side }) {
   return (
-    <p className="mail-side">
-      <bdi>{side.name}</bdi>
-      {side.address && side.address !== side.name && (
-        <bdi className="t-caption">{side.address}</bdi>
-      )}
-      <Tag size="xs" appearance="outline">
-        {side.taken}
-      </Tag>
+    <>
+      <p className="mail-side">
+        <bdi>{side.name}</bdi>
+        {side.address && side.address !== side.name && (
+          <bdi className="t-caption">{side.address}</bdi>
+        )}
+        <Tag size="xs" appearance="outline">
+          {side.taken}
+        </Tag>
+      </p>
       {side.ownName && (
-        <span className="t-caption">
-          Calls themselves “<bdi>{side.ownName}</bdi>”, which nothing proves.
-        </span>
+        <figure className="mail-said theirs">
+          <figcaption className="t-caption">
+            What they call themselves, which nothing proves:
+          </figcaption>
+          <div className="mail-words">{side.ownName}</div>
+        </figure>
       )}
-    </p>
+    </>
   );
 }
 
@@ -208,6 +251,7 @@ function Email({
   const came = cameTo(row, now);
   const why = whyOf(row);
   const proof = proofOf(row);
+  const instead = wordless(row);
   return (
     <li className="mail-email">
       <div className="mail-email-head">
@@ -228,7 +272,7 @@ function Email({
         </p>
       )}
       {!hasWords(row) ? (
-        <p className="t-caption">Nothing is kept of what it says.</p>
+        instead && <p className="t-caption">{instead}</p>
       ) : opened ? (
         // ASKED AGAIN WHERE THE AGENT WROTE OTHER WORDS: the text of an email is asked for once.
         <Said key={`${row.rewrites} ${row.size}`} row={row} agent={agent} side={side} />
@@ -269,21 +313,27 @@ function Said({
                 <p className="mail-words">{one.data.order}</p>
               </div>
             )}
-            <figure className={`mail-said${row.out ? "" : " theirs"}`}>
-              {!row.out && (
-                <figcaption className="t-caption">
-                  {side.stranger
-                    ? "A stranger's words, as text."
-                    : `${side.name}'s words, as text.`}
-                </figcaption>
-              )}
-              <div className="mail-words">{drawn || "It says nothing."}</div>
-              {drawn !== text && (
-                <Button size="small" variant="ghost" onClick={() => setWhole(true)}>
-                  Show all
-                </Button>
-              )}
-            </figure>
+            {text === "" ? (
+              // A SYSTEM'S EMAIL THAT IS BROKEN is held whole, for somebody to look at by hand.
+              <p className="t-caption">Nobody could read what it says.</p>
+            ) : (
+              <figure className={`mail-said${row.out ? "" : " theirs"}`}>
+                {!row.out && (
+                  <figcaption className="t-caption">
+                    {side.stranger
+                      ? "A stranger's words, as text."
+                      : `${side.name}'s words, as text.`}{" "}
+                    {text.includes("⟦") && REMARKS}
+                  </figcaption>
+                )}
+                <div className="mail-words">{drawn}</div>
+                {drawn !== text && (
+                  <Button size="small" variant="ghost" onClick={() => setWhole(true)}>
+                    Show all
+                  </Button>
+                )}
+              </figure>
+            )}
           </>
         )}
       </QueryState>

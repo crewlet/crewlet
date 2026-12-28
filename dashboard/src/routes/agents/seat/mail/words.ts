@@ -74,7 +74,7 @@ export function cameTo(row: EmailRow, now: number): CameTo {
         };
       }
       return row.late
-        ? { word: `Should be answered since ${fmtAt(row.answer_by, now)}`, tone: "warning" }
+        ? { word: `Answer overdue since ${fmtAt(row.answer_by, now)}`, tone: "warning" }
         : { word: `Waits for an answer until ${fmtAt(row.answer_by, now)}`, tone: "neutral" };
     case "answered":
       return { word: "Answered", tone: "success" };
@@ -87,7 +87,7 @@ export function cameTo(row: EmailRow, now: number): CameTo {
     case "stopped":
       return { word: "Not sent", tone: "warning" };
     case "waiting":
-      return { word: "On its way", tone: "neutral" };
+      return leaving(row, now);
     case "delivered":
       return { word: "Sent", tone: "success" };
     case "undelivered":
@@ -105,38 +105,97 @@ export function cameTo(row: EmailRow, now: number): CameTo {
 const unknownState = (state: never): string => String(state);
 
 /**
- * What a conversation came to, by the newest email of it that the list holds: an answer that
- * left is what its writer waited for.
+ * How an email stands that its check let go. IT IS SENT ONLY ONCE SOMEBODY HAS TRIED: where a budget
+ * or a limit is used up nobody does before its time, and why says so.
  */
-export function conversationCameTo(newest: EmailRow, now: number): CameTo {
-  if (newest.state === "delivered" && newest.kind === "answer") {
+function leaving(row: EmailRow, now: number): CameTo {
+  const later = row.due && Date.parse(row.due) > now ? fmtAt(row.due, now) : "";
+  if (row.tries === 0) {
+    return later
+      ? { word: `Not sent before ${later}`, tone: "warning" }
+      : { word: "Waits to leave", tone: "neutral" };
+  }
+  // THE FIRST TRY HAS THE TIME OF THE NEXT ONE while it still runs, and no reason yet.
+  return later && (row.tries > 1 || row.reason)
+    ? { word: `Next try ${later}`, tone: "warning" }
+    : { word: "On its way", tone: "neutral" };
+}
+
+/** What a conversation came to: an answer that left is what its writer waited for. */
+export function conversationCameTo(talk: Talk, now: number): CameTo {
+  const { stands } = talk;
+  if (stands.state === "delivered" && stands.kind === "answer") {
     return { word: "Answered", tone: "success" };
   }
-  if (newest.state === "delivered" && newest.kind === "sentence") {
+  if (stands.state === "delivered" && stands.kind === "sentence") {
     return { word: "No answer came", tone: "warning" };
   }
-  return cameTo(newest, now);
+  return cameTo(stands, now);
 }
 
 /** Why an email is where it is: the engine's sentence, else its own few words, else nothing. */
 export const whyOf = (row: EmailRow): string => row.said ?? row.reason ?? "";
 
-/** What proves who wrote an email that came in: the agent's own needs no proof. */
+/**
+ * What proves who wrote an email that came in. The agent's own needs no proof, and of an automatic
+ * reply and a notice the engine keeps nothing about that.
+ */
 export function proofOf(row: EmailRow): string {
-  if (row.out) return "";
+  if (row.kind !== "mail") return "";
   return row.party.proof ? `Proven by ${row.party.proof}.` : "Nothing proves who wrote it.";
+}
+
+/**
+ * What a line is that is no letter, and "" for a letter. The engine keeps its kind, its time and its
+ * conversation: nobody's address, no subject and no words.
+ */
+export function noteOf(row: EmailRow): string {
+  if (row.kind === "automatic") return "An automatic reply";
+  return row.kind === "returned" ? "A notice from a mail server" : "";
 }
 
 /** The conversation an email belongs to: its own for one that was refused, which has none. */
 export const conversationOf = (row: EmailRow): string => row.thread ?? row.id;
 
-/** The newest email of each conversation, in the order of rows that come newest first. */
-export function conversationsOf(rows: readonly EmailRow[]): EmailRow[] {
-  const seen = new Set<string>();
-  return rows.filter((row) => {
-    const key = conversationOf(row);
-    return !seen.has(key) && !!seen.add(key);
+/** One conversation, by those of its emails that a list holds. */
+export interface Talk {
+  id: string;
+  /** Its newest email, which says when something happened last. */
+  newest: EmailRow;
+  /** Its newest letter, which says with whom it is and about what. */
+  letter: EmailRow;
+  /** The email that says how it stands. */
+  stands: EmailRow;
+}
+
+/** The conversations of some emails, both the newest first. */
+export function conversationsOf(rows: readonly EmailRow[]): Talk[] {
+  const talks = new Map<string, EmailRow[]>();
+  for (const row of rows) {
+    const id = conversationOf(row);
+    const known = talks.get(id);
+    if (known) known.push(row);
+    else talks.set(id, [row]);
+  }
+  return [...talks].map(([id, all]) => {
+    const newest = all[0]!;
+    const letter = all.find((row) => !noteOf(row)) ?? newest;
+    return { id, newest, letter, stands: longestWaiting(all) ?? letter };
   });
+}
+
+/**
+ * The email whose writer is the next to be owed an answer. ONE THAT CAME WHILE THE AGENT ANSWERED
+ * ANOTHER still waits, although the answer is newer: no answer covers what its agent didn't have.
+ */
+function longestWaiting(rows: readonly EmailRow[]): EmailRow | undefined {
+  const by = (row: EmailRow) => Date.parse(row.answer_by ?? "");
+  return rows
+    .filter((row) => row.answer_by)
+    .reduce<EmailRow | undefined>(
+      (first, row) => (first && by(first) <= by(row) ? first : row),
+      undefined,
+    );
 }
 
 /** Somebody on the other side of an email. */
@@ -152,8 +211,9 @@ export interface Side {
   stranger: boolean;
 }
 
-/** Who is on the other side, and whom Crewlet takes them for. */
-export function sideOf(party: EmailParty, nameOf: (handle: string) => string): Side {
+/** Who is on the other side of an email, and whom Crewlet takes them for. */
+export function sideOf(row: EmailRow, nameOf: (handle: string) => string): Side {
+  const party: EmailParty = row.party;
   const address = party.address ?? "";
   const seat = party.seat ?? "";
   const known = { address, ownName: "", stranger: false };
@@ -168,8 +228,8 @@ export function sideOf(party: EmailParty, nameOf: (handle: string) => string): S
       return {
         name: address || "Unknown writer",
         address,
-        // A RULE REFUSED IT BEFORE ANYBODY COULD TELL, so the address is only what the email says.
-        taken: party.who === "outsider" ? "Outsider" : "Not proven",
+        // ANYBODY WRITES ANY ADDRESS: where nothing proves it, who wrote may be nobody of that name.
+        taken: row.out || party.proof ? "Outsider" : "Not proven",
         ownName: party.name ?? "",
         stranger: true,
       };
@@ -180,9 +240,8 @@ export function sideOf(party: EmailParty, nameOf: (handle: string) => string): S
 export function headlineOf(row: EmailRow, agent: string, side: Side): string {
   switch (row.kind) {
     case "automatic":
-      return `An automatic reply from ${side.name}`;
     case "returned":
-      return "A notice from a mail server";
+      return noteOf(row);
     case "answer":
       return `${agent} answered`;
     case "sentence":
@@ -196,10 +255,18 @@ export function headlineOf(row: EmailRow, agent: string, side: Side): string {
 }
 
 /**
- * Whether what an email says can be read: nothing is kept of the words of one that was refused,
- * of an automatic reply and of a notice.
+ * Whether what an email says is kept: nothing is of one that was refused, of an automatic reply and
+ * of a notice.
  */
 export const hasWords = (row: EmailRow): boolean => row.size > 0;
+
+/** What stands in the place of words that aren't kept, "" where the email's reason says it already. */
+export function wordless(row: EmailRow): string {
+  if (noteOf(row)) return "";
+  return row.kind === "sentence"
+    ? "It is Crewlet's own sentence, which says that no answer came."
+    : "Nothing is kept of what it says.";
+}
 
 /** Whether an agent's turn can be about this email: it was handed to the agent, or told to it. */
 export function mayHaveTurn(row: EmailRow): boolean {
@@ -222,5 +289,13 @@ const THREAD_KEY = "email:";
 export const threadOfKey = (key: string): string =>
   key.startsWith(THREAD_KEY) ? key.slice(THREAD_KEY.length) : "";
 
-/** Whether a text is a whole address, so that it is worth asking for. */
-export const isAddress = (text: string): boolean => /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(text);
+/**
+ * Whether a text is a whole address, as the engine reads one (`mailtext.ParseAddress`), so that a
+ * slip is said beside the field and asked of nobody: letters, digits and the signs that need no
+ * quotes, with single dots, before a domain of two names or more.
+ */
+export const isAddress = (text: string): boolean => text.length <= 254 && ADDRESS.test(text);
+
+const ATOM = "[\\w!#$%&'*+/=?^`{|}~-]+";
+const LABEL = "[a-z\\d](?:[a-z\\d-]{0,61}[a-z\\d])?";
+const ADDRESS = new RegExp(`^${ATOM}(?:\\.${ATOM})*@(?:${LABEL}\\.)+(?!\\d+$)${LABEL}$`, "i");
