@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/skills"
 	"github.com/crewlet/crewlet/internal/agent/skillsync"
 	"github.com/crewlet/crewlet/internal/api/auth"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/knowledgeapi"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -154,7 +155,7 @@ func TestAStepThatTheAppDidNotDoSaysWhy(t *testing.T) {
 		"two of one title": {app{titles: []publish.Listed{{ID: "1", Title: "Deploying"}, {ID: "2", Title: "Deploying"}}},
 			"PUT /knowledge/pages", 409, publish.ErrTwice.Error()},
 		"an app that refuses": {app{err: fmt.Errorf("ask: %w", &ask.Refused{Said: "The key has ended.", Remedy: "Make another.", URL: "https://atlas.example.com/keys"})},
-			"PUT /knowledge/pages", 502, "The key has ended. Make another. https://atlas.example.com/keys"},
+			"PUT /knowledge/pages", 502, "The key has ended. Make another. (https://atlas.example.com/keys)."},
 		"an app that fails":         {app{err: errors.New("it is down")}, "GET /knowledge/spaces?key=ENG", 502, "it is down"},
 		"skills that were not read": {app{err: errors.New("it is down")}, "GET /knowledge/skills", 502, "it is down"},
 		"those of an import":        {app{err: errors.New("it is down")}, "GET /knowledge/skills/imported", 502, "it is down"},
@@ -163,7 +164,7 @@ func TestAStepThatTheAppDidNotDoSaysWhy(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var no refusal
-			if w := send(t, node(&c.app), admin, c.route, onePage, &no); w.Code != c.status || no.Error != "knowledge_failed" || no.Detail != c.want {
+			if w := send(t, node(&c.app), admin, c.route, onePage, &no); w.Code != c.status || no.Error != "knowledge_failed" || no.Detail != httpjson.Sentence(c.want) {
 				t.Errorf("answers %d %+v, want %d %q", w.Code, no, c.status, c.want)
 			}
 		})

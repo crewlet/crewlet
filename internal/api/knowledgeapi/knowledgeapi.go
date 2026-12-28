@@ -265,7 +265,10 @@ func (s *Service) fail(w http.ResponseWriter, r *http.Request, what string, err 
 	}
 	detail := err.Error()
 	if no, refused := errors.AsType[*ask.Refused](err); refused {
-		detail = strings.Join(strings.Fields(no.Said+" "+no.Remedy+" "+no.URL), " ")
+		detail = strings.TrimSpace(no.Said + " " + no.Remedy)
+		if no.URL != "" { // In brackets, or the full stop of the sentence would be read as its end.
+			detail += " (" + no.URL + ")"
+		}
 	}
 	httpjson.FailWith(w, status, httpjson.CodeKnowledgeFailed, map[string]string{"detail": detail})
 }
