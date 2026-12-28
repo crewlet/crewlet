@@ -207,6 +207,14 @@ export function asking({ hold, jobs, stepsLeft, note, warn }) {
       client.changed()
       return woken
     },
+    // noted is that a note of a person's opens the next turn, nothing asked: what
+    // runs now is of a turn before it.
+    noted() {
+      const seen = jobs()
+      if (seen === null) return
+      saw(seen)
+      opened = Date.now()
+    },
     // person is that a person's note came in.
     person() {
       wake?.("person")

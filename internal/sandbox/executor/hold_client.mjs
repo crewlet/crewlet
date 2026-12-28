@@ -73,8 +73,10 @@ export function commandName(line, env = process.env) {
 export function turnOpenings() {
   const openings = []
   return {
+    // A whole millisecond, whatever the harness wrote: the helper takes no other.
     opened(at = Date.now()) {
-      if (Number.isFinite(at) && at > (openings.at(-1) ?? 0)) openings.push(at)
+      const ms = Math.floor(at)
+      if (Number.isFinite(ms) && ms > (openings.at(-1) ?? 0)) openings.push(ms)
     },
     of: (started) => openings.findLast((at) => at <= started),
   }

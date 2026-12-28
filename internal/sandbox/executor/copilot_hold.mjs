@@ -304,9 +304,11 @@ export function holding({ hold, session, stepsLeft, warn, ending }) {
     },
     // idle comes as the main agent rests, and turn with each of its requests, at.
     // THE FIRST AFTER A STOP OPENS A TURN: Copilot opens one of its own with no
-    // idle before it (measured on 1.0.129).
+    // idle before it (measured on 1.0.129). A turn that failed ends in idle alone,
+    // with no stop.
     idle() {
       resting = true
+      stopped = true
       restedAt = Date.now()
       if (put?.given) {
         heard = put.said
