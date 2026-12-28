@@ -7,10 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -44,28 +46,41 @@ func promptFor(t *testing.T, session *mcp.ClientSession, tool, call string) stri
 	return answer.Message
 }
 
-// A JOB'S HARNESS IS WIRED TO HAND ITS PROMPTS OVER ONLY WHERE IT CAN: named the bridge's
-// tool, which lists it, and asked nothing of a harness that hands none, whose bridge lists
-// no such tool. What it hands over goes on ITS OWN run's record, and what the engine
-// decides itself does not. Through the real launcher and bridge, because each is a line of
-// wiring in openBridge and Launch.
+// A JOB'S HARNESS IS WIRED TO HAND ITS PROMPTS OVER ONLY WHERE IT CAN, and where its turn
+// may ask somebody: named the bridge's tool, which lists it, and asked nothing of a harness
+// that hands none, or in a turn that asks nobody, whose bridge lists no such tool. What it
+// hands over goes on ITS OWN run's record, and what the engine decides itself does not.
+// Through the real launcher and bridge, because each is a line of wiring in openBridge and
+// Launch.
 //
-// Mutation: leave the prompts off the opening, the job's terms or the request, or answer
-// for another job than the one launched, and this is red.
+// Mutation: leave the prompts off the opening, the job's terms or the request, answer for
+// another job than the one launched, or hand them over whoever the turn is for, and this is
+// red.
 func TestOnlyAHarnessThatHandsItsPromptsOverIsWiredTo(t *testing.T) {
 	t.Parallel()
-	for name, hands := range map[string]sandbox.Prompts{
-		"hands them over": executor.ClaudeCode{}.Prompts(), "hands none": nil,
+	hands, thread := executor.ClaudeCode{}.Prompts(), uuid.New()
+	for name, c := range map[string]struct {
+		hands        sandbox.Prompts
+		conversation string
+		workingFor   *types.WorkingFor
+		wired        bool
+	}{
+		"hands them over":    {hands: hands, conversation: "chat:room-1", wired: true},
+		"hands none":         {conversation: "chat:room-1"},
+		"in an email's turn": {hands: hands, conversation: types.EmailConversation(thread)},
+		"in work for an outsider": {hands: hands, conversation: "worklet:ENG-1",
+			workingFor: types.OutsiderOf(thread)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			run := bridgedRig(t, "t-prompts", newHeldTool("read_page"))
-			run.jobs.HandsPrompts, run.jobs.Names = hands, executor.ClaudeCode{}.NamesTool
+			run.launcher.turn.ConversationKey, run.launcher.turn.WorkingFor = c.conversation, c.workingFor
+			run.jobs.HandsPrompts, run.jobs.Names = c.hands, executor.ClaudeCode{}.NamesTool
 			run = run.launch(t, nil)
 
 			started := run.jobs.Started()
 			var want sandbox.PromptWiring
-			if hands != nil {
+			if c.wired {
 				want = sandbox.PromptWiring{Server: config.ToolServerName, Tool: mcpbridge.PromptTool}
 			}
 			if got := started[len(started)-1].Prompts; got != want {
@@ -81,10 +96,10 @@ func TestOnlyAHarnessThatHandsItsPromptsOverIsWiredTo(t *testing.T) {
 			for _, tool := range listed.Tools {
 				lists = lists || tool.Name == mcpbridge.PromptTool
 			}
-			if lists != (hands != nil) {
-				t.Errorf("the bridge lists the prompts' tool: %v, want %v", lists, hands != nil)
+			if lists != c.wired {
+				t.Errorf("the bridge lists the prompts' tool: %v, want %v", lists, c.wired)
 			}
-			if hands == nil {
+			if !c.wired {
 				return
 			}
 			if said := promptFor(t, run.session, "mcp__"+config.ToolServerName+"__read_page", "toolu_1"); said != "allow" {

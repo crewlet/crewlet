@@ -297,6 +297,7 @@ In a turn that an [email](email.md) started, whoever wrote it, and in all work f
 
 - a tool at Needs approval, a vendor's or the engine's own (`ask_to_merge`, `ask_to_deploy`, `ssh_operate`, a growth act);
 - `ask_and_wait`, `request_access` and `ask_to_operate`;
+- a step [its harness itself asks about](code-sandbox.md#what-the-harness-itself-asks), which the harness refuses in its own words, offering no plan mode either;
 - an `ask` to a person on a work item, and a date an item waits until for a person;
 - a comment or a chat message that `asks` and names a person, or is put to one: in a direct conversation, in a room it addresses whole, in answer to their words, or on an artifact they own. One that asks and neither names nor answers an agent is put to whoever reads it, so it is refused too;
 - in a meet, a message that asks an answer of a person who spoke there;
