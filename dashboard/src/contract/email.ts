@@ -187,11 +187,10 @@ export const EMAIL_SENT_A_DAY = 1000;
 export const EMAIL_AGENT_SENT_A_DAY = 100;
 
 /** Whom Crewlet takes the other side of an email for (`email.Whos`). */
-export type EmailWho = "person" | "system" | "site" | "outsider";
+type EmailWho = "person" | "system" | "site" | "outsider";
 
 /** What an email is (`email.Kinds`): the first three come in, the others go out. */
-export type EmailKind =
-  "mail" | "automatic" | "returned" | "answer" | "sentence" | "first" | "colleague";
+type EmailKind = "mail" | "automatic" | "returned" | "answer" | "sentence" | "first" | "colleague";
 
 /** How far an email got (`email.States`): the first seven of one that came in. */
 export type EmailRowState =

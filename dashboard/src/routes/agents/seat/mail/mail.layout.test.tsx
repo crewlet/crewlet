@@ -114,7 +114,7 @@ test("on a phone a chosen conversation stands at the top, also once its emails h
   });
   mountMaya(mail.answers, { children: framed });
   fireEvent.click(await screen.findByRole("button", { name: /WWW/ }));
-  await vi.waitFor(() => expect(answer).toBeDefined());
+  await eventually(() => expect(answer).toBeDefined());
   await laidOut();
   answer!();
   await screen.findAllByText(/Hello Maya/);
