@@ -63,9 +63,32 @@ func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	if d.Program.AsAgents || !mustParse(t, meter(t, "  protocol: 1\n", "  protocol: 1\n  looks_as: agents\n")).Program.AsAgents {
 		t.Error("a program looks as the agents where the file does not say so, or not where it does")
 	}
-	if d := mustParse(t, tracker(t)); d.Program != nil || d.Webhook.Register != "" || d.Webhook.Missed != nil {
+	if d := mustParse(t, tracker(t)); d.Program != nil || d.Webhook.Register != "" || d.Webhook.Missed != nil || d.Webhook.GivesUp != nil {
 		t.Errorf("a file without a program has %+v, and %q registers its webhook, whose vendor keeps %+v",
 			d.Program, d.Webhook.Register, d.Webhook.Missed)
+	}
+}
+
+// AN APP THAT STOPS SENDING IS ONE THE FILE TELLS OF, with how long it bears failures and
+// what a person does then, and it takes no program: nothing is asked of the app.
+func TestAWebhookSaysWhenItsAppGivesUp(t *testing.T) {
+	const steps = "    - Under **Webhooks**, add the address with this secret.\n"
+	with := func(says string) []byte { return tracker(t, steps, steps+"  gives_up: "+says+"\n") }
+	d := mustParse(t, with("{after: 36h, remedy: Open the webhook and press Enable.}"))
+	if g := d.Webhook.GivesUp; g == nil || *g != (GivesUp{After: 36 * time.Hour, Remedy: "Open the webhook and press Enable."}) {
+		t.Errorf("the app gives up %+v", g)
+	}
+	for says, want := range map[string]string{
+		"{remedy: Switch it on.}":                         `webhook.gives_up needs "after"`,
+		"{after: 1h}":                                     `webhook.gives_up needs "remedy"`,
+		"{after: 59m, remedy: Switch it on.}":             "webhook.gives_up.after must be between 1h0m0s and 168h0m0s",
+		"{after: 169h, remedy: Switch it on.}":            "webhook.gives_up.after must be between 1h0m0s and 168h0m0s",
+		"{after: 1h, remedy: \"Switch it on\\nagain.\"}":  "webhook.gives_up.remedy must be one line",
+		"{after: 1h, remedy: Switch it on., by: program}": "webhook.gives_up.by is not a key of the format here",
+	} {
+		if _, err := Parse(with(says)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("gives_up: %s is refused with %v, want %q", says, err, want)
+		}
 	}
 }
 
