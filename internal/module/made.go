@@ -67,8 +67,8 @@ func (m Make) Public(secret, name string) (string, error) {
 		return "", err
 	}
 	if name == "jwks" {
-		set, err := es256.KeySet(&key.PublicKey)
-		return string(set), err
+		set, bad := es256.KeySet(&key.PublicKey)
+		return string(set), bad
 	}
 	jwk, err := es256.PublicJWK(&key.PublicKey)
 	if err != nil {

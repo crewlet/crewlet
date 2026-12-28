@@ -179,7 +179,7 @@ func (a at) proof() Proof {
 			v.object(keys{
 				"header": func(v at) { t.Header = v.phrase(maxLabel) },
 				"part":   func(v at) { t.Part = v.phrase(MaxName) },
-				"within": func(v at) { t.Within = v.span(time.Minute, time.Hour) },
+				"within": func(v at) { t.Within = v.span(time.Hour) },
 			}, "within")
 			if t.Header == "" && t.Part == "" {
 				v.fail("needs a header, or a part of the signature's own")

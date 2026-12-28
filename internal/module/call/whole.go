@@ -70,8 +70,8 @@ func (c *Caller) signWhole(s *module.SigV4, p *prepared, values module.Values) e
 	var leaf *x509.Certificate
 	var key crypto.Signer
 	if of := s.Certificate; of != nil {
-		signs, err := clientca.Parse(authority)
-		if err == nil {
+		var signs *clientca.Authority
+		if signs, err = clientca.Parse(authority); err == nil {
 			leaf, key, err = signs.Leaf(name, at, of.Lasts)
 		}
 		if err != nil {
@@ -90,7 +90,7 @@ func (c *Caller) signWhole(s *module.SigV4, p *prepared, values module.Values) e
 		Method: p.method, Host: p.to.Host, RawPath: p.to.EscapedPath(), Query: p.to.Query(), Header: signed,
 		PayloadHash: body, S3: s.S3(),
 	}
-	written := ""
+	var written string
 	if leaf == nil {
 		written = sigv4.Sign(whole, by, region, s.Service, at)
 	} else if written, err = sigv4.SignX509(whole, leaf, key, region, s.Service, at); err != nil {

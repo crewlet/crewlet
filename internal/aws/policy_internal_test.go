@@ -341,7 +341,7 @@ func TestASignInsCertificateHasANameThatSTSTakes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := sigv4.X509Algorithm(key.Public()); got != sigv4.AlgX509ECDSA || leaf.NotAfter.Sub(leaf.NotBefore) > LeafLifetime+clientca.Skew {
+	if got, _ := sigv4.X509Algorithm(key.Public()); got != sigv4.AlgX509ECDSA || !leaf.NotAfter.Equal(leaf.NotBefore.Add(LeafLifetime+clientca.Skew)) {
 		t.Fatalf("it signs with %s, from %s to %s", got, leaf.NotBefore, leaf.NotAfter)
 	}
 	for _, bad := range []string{"", "Crewlet", "crewlet-" + strings.Repeat("a", 54), "crewlet-a b", "other-name"} {

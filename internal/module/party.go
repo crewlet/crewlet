@@ -531,7 +531,7 @@ func (a at) issued(half half) *Issued {
 		v.named(maxParts, func(name string, v at) { i.Parts = append(i.Parts, Kept{Name: name, From: v.pathInto()}) })
 	}
 	known["expires"] = func(v at) { i.Expires = v.pathInto() }
-	known["lasts"] = func(v at) { i.Lasts = v.span(time.Minute, 24*time.Hour) }
+	known["lasts"] = func(v at) { i.Lasts = v.span(24 * time.Hour) }
 	a.object(known)
 	a.request(&i.Request, half)
 	if i.Value.IsZero() == (len(i.Parts) == 0) {
