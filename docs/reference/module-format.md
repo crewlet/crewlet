@@ -103,6 +103,7 @@ Where a table says *words*, the text may name what is on the vendor's screen as 
 | `pages` | | Pages of the vendor's a person can be shown: [Pages](#pages) |
 | `atlas` | | What the connection is on the [atlas](../concepts/atlas.md): [Atlas](#atlas) |
 | `jobs` | | The parts of the engine the app takes: [Jobs](#jobs) |
+| `retires` | | What this version calls that the vendor takes away on a day: [Retirements](#retirements) |
 | `program` | | The program in the package: [Program](#program) |
 
 ### Hosts
@@ -139,6 +140,15 @@ A module may hold several products that share one connection to the vendor. Each
 
 - `{base.<name>}` reads the company's half of the module's own file. A product has its own `hosts` and `auth`, and keeps nothing in its base.
 - `program` holds only `reads` and `looks_as` in a product's file.
+
+### Retirements
+
+`retires` is one entry, or a list of at most 4. From 90 days before the first of the days, a company's administrators have [a notice](../guides/advisor.md#platform-notices) that says to update the module. The version that calls something else leaves the entry out.
+
+| Key | | What it holds |
+|---|---|---|
+| `what` | *needed* | What goes, in the vendor's words: `Google Ads API v26`. At most 60 |
+| `day` | *needed* | The day, `2027-11-01` |
 
 ## The two halves
 

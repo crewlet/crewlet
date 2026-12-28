@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
@@ -532,7 +534,7 @@ func TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow(t *testing.T) {
 	}
 	sources := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet,
 		Company: companyOn(config.Integrations{MetaAds: &config.MetaAds{Enabled: true}})}
-	got, read := sources.growthNotices(t.Context(), since.Add(time.Hour))
+	got, read := sources.vendorNotices(t.Context(), since.Add(time.Hour))
 	if !read {
 		t.Fatal("the status records read as unread")
 	}
@@ -541,6 +543,46 @@ func TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow(t *testing.T) {
 			slices.Equal(n.Nodes, []string{"node-a"})
 	}) {
 		t.Errorf("the notices are %+v, want the deprecation node-a heard at meta_ads", got)
+	}
+}
+
+// A LIVE NODE'S CLOCK THAT AN APP REFUSES REACHES THE ADVISOR'S NOTICES under what people read
+// for the connection, and one refused by an app the company let go since does not.
+//
+// Mutation: word it by the connection's name, or keep what the company has no connection to.
+func TestTheAdvisorsNoticesReadEachLiveNodesRefusedClock(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.InstalledSuite +
+		"integrations: {suite: {}, suite_eu: {module: suite}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Suite()}); err != nil {
+		t.Fatal(err)
+	}
+	leases, fleet := StillLeases(), coordmemory.NewFleet()
+	since := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	for node, connection := range map[string]string{"node-a": "suite_eu", "node-b": "suite_us", "node-c": "suite_eu"} {
+		presence, _, err := leases.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{
+			Owner: node + ":1", TTL: time.Minute,
+		})
+		if err != nil || presence == nil {
+			t.Fatalf("claim %s's presence: %v, %v", node, presence, err)
+		}
+		if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: node, Epoch: presence.Epoch,
+			Clock: &coord.RefusedClock{Connection: connection, Ahead: 5 * time.Minute, Since: since}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, read := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet,
+		Company: func() (*config.Company, *org.Organization) { return cfg, nil }}.vendorNotices(t.Context(), since)
+	if !read || len(got) != 1 {
+		t.Fatalf("the notices are %+v (read %t), want one", got, read)
+	}
+	suite, _ := cfg.Connected("suite_eu")
+	if n := got[0]; n.Class != notice.ClassClockSkew || n.Subject.Name != "suite_eu" ||
+		!slices.Equal(n.Nodes, []string{"node-a", "node-c"}) || !strings.HasPrefix(n.Title, suite.Title+" (suite_eu) ") {
+		t.Errorf("the notice is %+v", n)
 	}
 }
 
@@ -582,7 +624,7 @@ func TestAGrowthNoticeIsOfAProductTheCompanyHasOn(t *testing.T) {
 		{"Meta Ads on", config.Integrations{MetaAds: &config.MetaAds{Enabled: true}}, []string{retiring}},
 	} {
 		notices, read := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet,
-			Company: companyOn(c.on)}.growthNotices(t.Context(), now)
+			Company: companyOn(c.on)}.vendorNotices(t.Context(), now)
 		if !read {
 			t.Fatalf("%s: the status records read as unread", c.name)
 		}
@@ -593,6 +635,39 @@ func TestAGrowthNoticeIsOfAProductTheCompanyHasOn(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: told of %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// A MODULE THAT CALLS WHAT ITS VENDOR TAKES AWAY IS ONE NOTICE FOR EACH THING IT IS
+// CONNECTED TO, however many connections there are to it, and none before its time: one
+// update of the module is the answer for all of them.
+//
+// Mutation: say it for every connection, and a company with two ad accounts has two
+// notices of one update.
+func TestAModulesRetirementIsOneNoticeHoweverOftenItIsConnected(t *testing.T) {
+	t.Parallel()
+	const at = "category: advertising\n"
+	pack := strings.Replace(moduletest.Suite(), at, at+"retires: {what: Acme Ads API v26, day: 2027-11-01}\n", 1)
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.InstalledSuite +
+		"integrations: {suite: {}, ads_eu: {base: suite, product: suite_ads}, suite_ads: {base: suite}, suite_mail: {base: suite}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: pack}); err != nil {
+		t.Fatal(err)
+	}
+	s := Sources{Company: func() (*config.Company, *org.Organization) { return cfg, nil }}
+	day := time.Date(2027, 11, 1, 0, 0, 0, 0, time.UTC)
+	if got := s.moduleNotices(day.Add(-notice.RetiringWithin - time.Hour)); len(got) != 0 {
+		t.Errorf("before its time the company is told of %+v", got)
+	}
+	got := s.moduleNotices(day.Add(-time.Hour))
+	if len(got) != 1 || got[0].Subject.Name != "ads_eu" || got[0].Title != "Acme Ads API v26 is retiring" ||
+		!strings.Contains(got[0].Person, "The module Acme Suite") {
+		t.Errorf("the notices are %+v, want one, of the first connection to the ads", got)
+	}
+	if got := (Sources{}).moduleNotices(day); len(got) != 0 {
+		t.Errorf("a node that holds no company tells of %+v", got)
 	}
 }
 
