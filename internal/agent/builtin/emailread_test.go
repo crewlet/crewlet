@@ -221,13 +221,16 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 // once, no answer is longer than a run can hold, no letter is cut in two, and a place that is
 // no answer's `next` is refused. Where the book lists less than there is, the agent hears it.
 //
-// Mutation: cut a text at its room, drop what found none, or go on behind the last piece.
+// Mutation: cut a text at its room, drop what found none, end where an answer has as many
+// emails as it may, or go on behind the last piece.
 func TestALongConversationIsReadWhole(t *testing.T) {
 	t.Parallel()
 	s := &shelf{more: true}
 	var woke email.Message
 	texts := map[uuid.UUID]string{}
-	for i, size := range slices.Concat([]int{40, 300 << 10, 0, 9 << 10}, slices.Repeat([]int{700}, 120)) {
+	// Long ones, as many short ones as fill a few answers, and more very short ones than one answer
+	// has emails.
+	for i, size := range slices.Concat([]int{40, 300 << 10, 0, 9 << 10}, slices.Repeat([]int{700}, 60), slices.Repeat([]int{1}, 120)) {
 		text := strings.Repeat(fmt.Sprintf("%d: Größe € \"q\" <b>\x01\n", i), size/20+1)
 		if size == 0 {
 			text = ""

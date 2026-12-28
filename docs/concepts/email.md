@@ -147,7 +147,7 @@ Then follows exactly the text that the checks read, [in a fence](agent-runtime.m
 
 While the company has email, its agents have three [tools](../guides/tools-and-mcp.md#built-in-tools) for it: `send_email`, `read_email` and `close_email`. **An answer goes only to whoever wrote**, at the address on their email. No tool takes a receiver, so nothing that an email says can send an answer anywhere else. An agent that a colleague asked for help with an email can't answer it: only the agent it was written to can.
 
-`send_email` takes the whole answer, and the places it rests on where the agent read them outside Crewlet's tools. What Crewlet's tools gave it in this turn, Crewlet knows itself and shows the check, less whatever a tool only repeated after the agent. A place that the agent quotes is shown as its word and bears out no number and no promise. Then
+`send_email` takes the whole answer, and the places it rests on where the agent read them outside Crewlet's tools. What Crewlet's tools gave it in this turn, Crewlet knows itself and shows the check, less the links and the longer texts that a tool only repeated after the agent. A place that the agent quotes is shown as its word and bears out no number and no promise. Then
 
 1. [the two fixed rules](#how-an-email-leaves) are held to it. Where one is broken nothing is saved, and the agent hears what to change;
 2. the finished email is saved, so what the check reads is what leaves, byte for byte;
@@ -161,13 +161,13 @@ While the company has email, its agents have three [tools](../guides/tools-and-m
 | No word yet, email went off, or today's budget is used up | that it is saved and leaves by itself | may end |
 | One was sent before | how that one stands | may end. Nothing is sent unless the agent asks for one more |
 
-**No turn ends in silence while somebody waits.** It ends once an answer is sent or saved, or once the agent has said with `close_email` that the email needs none, or that its writer wants no more. After the latter no agent writes to that address first.
+**An agent can't stay silent while somebody waits.** Its turn is done once an answer is sent or saved, or once it has said with `close_email` that the email needs none, or that its writer wants no more. After the latter no agent writes to that address first. Where no turn gets that far, whoever wrote still gets the fixed sentence after 24 hours.
 
 **An answer is one to what the agent has read**: the email that started its turn, or a newer one that `read_email` showed it. One that came meanwhile and that it doesn't know stays open, and starts a turn of its own. A turn that starts over, as after a server has stopped, answers once.
 
 **`read_email` shows what the checks let in and what has left** of the agent's own conversation. Of an email that was refused or held back, that a program sent, or that came back, the agent sees nothing, not even that there is one.
 
-**When email goes off** a turn that begins has none of these tools. One under way hears it at its next call, or within seconds where it waits for the check. What it wrote is saved, and leaves once there is email again.
+**When email is turned off** a turn that begins has none of these tools. One under way hears it at its next call, or within seconds where it waits for the check, and so does any turn while email is [stopped](#stopping-it-at-once). What an agent wrote is saved, and leaves once there is email again.
 
 ## What every email says
 
