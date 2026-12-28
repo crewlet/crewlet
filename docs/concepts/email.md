@@ -568,7 +568,7 @@ WantedBy=multi-user.target
 - **A name for the way out.** A pod's connections leave from the address of its node or of a gateway, which isn't the load balancer's. Give that address a name of its own, an `A` entry that leads to it and that reverse name, and write the name as `email.outgoing_name`. Best is an address that stays: once it changes, your agents still get email, and theirs waits until the entries fit again.
 - **Port 25 outwards.** Google Cloud and DigitalOcean keep it shut, Azure does but for some contracts, and Amazon and Hetzner until you ask ([Port 25](#port-25)). There your agents' email leaves [through a relay](#through-a-relay). What comes in needs none.
 - **Nodes whose Linux can lock a process in** ([Landlock](#what-opens-an-email)). Google's own system for nodes has it on only since December 2026, so upgrade yours first. The test `lock` says what is missing, and on which node where [`CREWLET_KUBERNETES_NODE`](../reference/environment-variables.md#core) is set.
-- **[The memory](../reference/memory.md#every-line)** of a mail server whose agents work in pods.
+- **Memory** for a mail server whose agents work in pods: [Memory lines](../reference/memory.md#every-line) has the figure.
 
 #### Agents' pods
 
