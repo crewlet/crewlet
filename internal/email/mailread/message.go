@@ -222,6 +222,8 @@ const (
 	SignTagLetters SignKind = "tag_letters"
 	// SignMixedLetters is a host with letters of several alphabets in one word.
 	SignMixedLetters SignKind = "mixed_letters"
+	// SignOtherLetters is text in a file that shows other letters than the file says they are.
+	SignOtherLetters SignKind = "other_letters"
 	// SignUnknownSet is text in a character set that nobody knows.
 	SignUnknownSet SignKind = "unknown_character_set"
 	// SignContradiction is a plain text that says other things than the page beside it.
@@ -238,8 +240,8 @@ const (
 // signKinds are the signs in the order that a message has them in.
 var signKinds = []SignKind{
 	SignNotShown, SignTransparent, SignTiny, SignNoRoom, SignOffPage, SignSameColor, SignCovered, SignDeleted,
-	SignLinkElsewhere, SignNoWidth, SignDirection, SignTagLetters, SignMixedLetters, SignUnknownSet, SignContradiction,
-	SignSecondSubject, SignBrokenPart, SignBrokenLine,
+	SignLinkElsewhere, SignNoWidth, SignDirection, SignTagLetters, SignMixedLetters, SignOtherLetters, SignUnknownSet,
+	SignContradiction, SignSecondSubject, SignBrokenPart, SignBrokenLine,
 }
 
 // Valid is whether this is one of the signs.

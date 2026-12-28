@@ -45,8 +45,11 @@ func (r *reader) document(f *File, data []byte) (s *sheet, end string) {
 	end, err := show(data)
 	if err != nil {
 		why, ok := errors.AsType[unread](err)
-		if !ok { // what the standard library has to say of a zip or of XML
+		switch {
+		case !ok: // what the standard library has to say of a zip or of XML
 			why = unreadBroken
+		case why == unreadLocked: // which the file may say in a way that its bytes do not show
+			f.Kind = KindLockedDocument
 		}
 		return nil, why.because()
 	}
@@ -86,13 +89,14 @@ const (
 	unreadLocked   unread = "it opens only with a password"
 	unreadLong     unread = "there is more in the message than is read"
 	unreadPictures unread = "it has no text, only pictures"
+	unreadEmpty    unread = "it has no text"
 	unreadLetters  unread = "it does not say what its letters are"
 	unreadForm     unread = "nothing here reads its format"
 	unreadTwice    unread = "programs show different things of it"
 )
 
 // unreads are all the reasons.
-var unreads = []unread{unreadBroken, unreadLocked, unreadLong, unreadPictures, unreadLetters, unreadForm, unreadTwice}
+var unreads = []unread{unreadBroken, unreadLocked, unreadLong, unreadPictures, unreadEmpty, unreadLetters, unreadForm, unreadTwice}
 
 // allUnreads are they as the copy may have them, for a regular expression.
 func allUnreads() string {

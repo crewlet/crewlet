@@ -1,11 +1,15 @@
 package mailread
 
-import "strings"
+import (
+	"math"
+	"strings"
+)
 
 // pdfPaint is how the numbers of a color are read (ISO 32000-1, section 8.6).
 type pdfPaint struct {
-	parts int       // 1 for a gray, 3 for red, green and blue, 4 for the inks of a printer, else 0
-	spot  bool      // whether they count an ink that only a printer knows. None of it is white
+	parts int       // how many there are: 1 for a gray, 3 for red, green and blue, 4 for the inks of a printer
+	spot  bool      // whether they count inks that only a printer knows. None of them is white
+	lab   bool      // whether they say how light it is, and how far from a gray in two directions
 	base  *pdfPaint // of a color that is a place in a table, how that is read
 	table string
 }
@@ -13,6 +17,10 @@ type pdfPaint struct {
 // pattern is the color of what is none that this package works out: a pattern, or an ink
 // that only a printer knows.
 var pattern = color{a: 1, any: true}
+
+// noInk is how much of an ink nobody sees, whatever its color: black in so little of it has a
+// contrast of 1.04 to paper.
+const noInk = 0.02
 
 // paintBy is how one of the operators reads its numbers that name a color with its space.
 func paintBy(word pdfWord) pdfPaint {
@@ -25,8 +33,9 @@ func paintBy(word pdfWord) pdfPaint {
 	return pdfPaint{parts: 3}
 }
 
-// paintOf reads a color space, which a page has a name for or which stands in the file.
-func (f *pdfFile) paintOf(v any, named pdfDict, depth int) pdfPaint {
+// paintOf reads a color space, which has a name or stands in the file. Of one that is not known it
+// says nothing.
+func (f *pdfFile) paintOf(v any, depth int) pdfPaint {
 	if depth > 4 { // a table of colors of a profile stands two deep
 		return pdfPaint{}
 	}
@@ -40,9 +49,6 @@ func (f *pdfFile) paintOf(v any, named pdfDict, depth int) pdfPaint {
 		case "DeviceCMYK", "CMYK":
 			return pdfPaint{parts: 4}
 		}
-		if own := f.dict(named["ColorSpace"])[name]; own != nil {
-			return f.paintOf(own, nil, depth+1)
-		}
 		return pdfPaint{}
 	}
 	list := f.list(v)
@@ -54,15 +60,20 @@ func (f *pdfFile) paintOf(v any, named pdfDict, depth int) pdfPaint {
 		n, _ := integer(f.get(f.dict(list[1])["N"]))
 		return pdfPaint{parts: min(n, 5)} // there are none with more than 4
 	case pdfName("CalGray"), pdfName("CalRGB"):
-		return f.paintOf(list[0], nil, depth+1)
-	case pdfName("Separation"), pdfName("DeviceN"):
-		return pdfPaint{spot: true}
+		return f.paintOf(list[0], depth+1)
+	case pdfName("Lab"):
+		return pdfPaint{parts: 3, lab: true}
+	case pdfName("Separation"):
+		return pdfPaint{parts: 1, spot: true}
+	case pdfName("DeviceN"):
+		names, _ := list[1].([]any)
+		return pdfPaint{parts: len(names), spot: true}
 	case pdfName("Indexed"), pdfName("I"):
 		if len(list) < 4 {
 			return pdfPaint{}
 		}
-		base := f.paintOf(list[1], named, depth+1)
-		p := pdfPaint{base: &base}
+		base := f.paintOf(list[1], depth+1)
+		p := pdfPaint{parts: 1, base: &base}
 		switch table := list[3].(type) {
 		case pdfString:
 			p.table = string(table)
@@ -77,35 +88,34 @@ func (f *pdfFile) paintOf(v any, named pdfDict, depth int) pdfPaint {
 
 // color is the one that operands set.
 func (p *pdfPaint) color(operands []any) color {
-	var n []float64
-	for _, v := range operands {
-		part, ok := v.(float64)
-		if !ok { // the name of a pattern
-			return pattern
-		}
-		n = append(n, min(max(part, 0), 255))
+	n := numbers(operands, p.parts)
+	if n == nil || len(n) != len(operands) { // such as the name of a pattern
+		return pattern
 	}
 	switch {
+	case p.lab && math.Hypot(n[1], n[2]) < 5: // a gray to the eye, and as light as one of a screen
+		light := min(max(n[0]/100, 0), 1)
+		return color{r: light, g: light, b: light, a: 1}
+	case p.lab:
+		return pattern
 	case p.spot:
 		for _, part := range n {
-			if part > 1-0.98 {
+			if part > noInk {
 				return pattern
 			}
 		}
 		return white
-	case p.base != nil && len(n) == 1:
+	case p.base != nil:
 		var parts []any
 		for i := range p.base.parts {
-			if at := int(n[0])*p.base.parts + i; at < len(p.table) {
+			if at := int(min(max(n[0], 0), 255))*p.base.parts + i; at < len(p.table) {
 				parts = append(parts, float64(p.table[at])/255)
 			}
 		}
 		return p.base.color(parts)
-	case p.parts != len(n):
-		return pattern
 	}
 	for i := range n {
-		n[i] = min(n[i], 1)
+		n[i] = min(max(n[i], 0), 1)
 	}
 	switch p.parts {
 	case 1:
@@ -123,14 +133,14 @@ func (p *pdfPaint) first() color {
 	switch {
 	case p.base != nil:
 		return p.color([]any{0.0})
-	case p.parts == 1 || p.parts == 3 || p.parts == 4:
+	case !p.spot && (p.parts == 1 || p.parts == 3 || p.parts == 4):
 		return black
 	}
 	return pattern
 }
 
-// layers are the parts of a PDF that can be switched on and off, by whether they are off
-// where nobody touched them (section 8.11).
+// readLayers finds out which parts of a PDF are off, of those that can be switched on and off, where
+// nobody touched them (section 8.11).
 func (f *pdfFile) readLayers() {
 	all := f.dict(f.dict(f.trailer["Root"])["OCProperties"])
 	usual := f.dict(all["D"])

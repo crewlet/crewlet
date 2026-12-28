@@ -27,7 +27,7 @@ func asPainted(text string) string {
 // for (ISO 32000-1, annex D).
 type letterset [256]string
 
-// letterset of a name, or that of a font that names none.
+// lettersetOf is the one with a name, or that of a font that names none.
 func lettersetOf(name pdfName) *letterset {
 	switch name {
 	case "WinAnsiEncoding":

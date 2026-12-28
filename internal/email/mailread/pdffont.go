@@ -6,7 +6,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/text/unicode/norm"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
@@ -16,6 +19,7 @@ import (
 type pdfFont struct {
 	base    string // its name, without what marks it as a part of one
 	names   [256]string
+	drawn   bool      // whether a program draws the letters that have these names, since the file holds none
 	sense   *pdfCodes // what its codes say (ToUnicode)
 	cut     *pdfCodes // how long its codes are, for one whose codes take more than a byte
 	set     string    // the character set that its codes are of, where that is one
@@ -30,6 +34,7 @@ type pdfFont struct {
 // pdfLetter is one code of a font.
 type pdfLetter struct {
 	text  string // what it says, or nothing where the file does not say it
+	other bool   // whether the file says beside its encoding that it is another letter
 	width float64
 }
 
@@ -48,28 +53,21 @@ type pdfRange struct {
 	each      []any     // or what each of them says, or how wide it is
 }
 
-const (
-	// maxPDFFonts is how many fonts of a file are read. A long report has some thirty.
-	maxPDFFonts = 1_000
-	// maxPDFSpaces is how many ranges there are of a font by the length of its codes. The
-	// tables that PDF has names for have at most six.
-	maxPDFSpaces = 100
-	// maxPDFLetters is how many letters of all fonts are remembered. Unicode has as many in
-	// its first plane.
-	maxPDFLetters = 1 << 16
-	// maxPDFSaid is how long the text may be that one code stands for, in bytes of UTF-16
-	// (section 9.10.3).
-	maxPDFSaid = 512
-)
+// lostFont is what Chrome writes in where a page names a font that it doesn't have.
+var lostFont = pdfDict{"Subtype": pdfName("Type1"), "BaseFont": pdfName("Helvetica"), "Encoding": pdfName("WinAnsiEncoding")}
 
-// fontNamed is the font that v stands for, or nil. Each is read once.
+// fontNamed is the font that v stands for, or nil where no more work may be done. Each is read
+// once, but for one that stands in the page itself.
 func (f *pdfFile) fontNamed(v any) *pdfFont {
+	d := f.dict(v)
+	if d == nil {
+		d, v = lostFont, pdfRef(0) // which no object has
+	}
 	ref, ok := v.(pdfRef)
 	if t := f.fonts[ref]; ok && t != nil {
 		return t
 	}
-	d := f.dict(v)
-	if d == nil || len(f.fonts) == maxPDFFonts || !f.r.spend(1_000) { // one that stands in the page is read each time
+	if !f.r.spend(50 * workKept) { // its table of names alone takes four kilobytes
 		return nil
 	}
 	t := f.font(d)
@@ -109,6 +107,8 @@ func (f *pdfFile) font(d pdfDict) *pdfFont {
 	if encoding != nil {
 		name = f.name(encoding["BaseEncoding"])
 	}
+	t.drawn = (name != "" || encoding["Differences"] != nil) && f.name(d["Subtype"]) != "Type3" &&
+		about["FontFile"] == nil && about["FontFile2"] == nil && about["FontFile3"] == nil
 	switch {
 	case name != "":
 	case strings.HasPrefix(base, "Symbol"):
@@ -130,7 +130,9 @@ func (f *pdfFile) font(d pdfDict) *pdfFont {
 			code, _ = integer(v)
 		case pdfName:
 			if code < len(t.names) {
-				t.names[code] = cmp.Or(letterNamed(string(v)), letterCounted(string(v), code))
+				if t.names[code] = letterNamed(string(v)); t.names[code] == "" {
+					t.names[code], t.drawn = letterCounted(string(v), code), false
+				}
 			}
 			code++
 		}
@@ -286,7 +288,6 @@ func (f *pdfFile) codes(v any) *pdfCodes {
 		switch word {
 		case "endcodespacerange":
 			c.spaces = append(c.spaces, rangesOf(list, 2)...)
-			c.spaces = c.spaces[:min(len(c.spaces), maxPDFSpaces)]
 		case "endbfchar":
 			c.ranges = append(c.ranges, rangesOf(list, 1)...)
 		case "endbfrange":
@@ -382,7 +383,7 @@ func (s pdfString) letters(up uint32) string {
 	if len(s) == 1 {
 		return string(rune(uint32(s[0]) + up))
 	}
-	signs := []rune(fromUTF16(string(s[:min(len(s), maxPDFSaid)])))
+	signs := []rune(fromUTF16(string(s)))
 	if len(signs) == 0 {
 		return ""
 	}
@@ -396,18 +397,17 @@ func (t *pdfFont) next(text pdfString) (letter pdfLetter, code uint32, size int)
 	size = 1
 	if t.cut != nil {
 		size = t.cut.sizeOf(text)
+		t.file.r.spend(len(t.cut.spaces) / 4)
 	}
 	code = codeOf(text[:size])
 	letter, ok := t.letters[code]
 	if ok {
 		return letter, code, size
 	}
-	letter = pdfLetter{text: t.says(code, text[:size]), width: t.widthOf(code)}
-	t.file.r.spend(50 + len(letter.text))
-	if t.file.letters < maxPDFLetters {
-		t.file.letters++
-		t.letters[code] = letter
-	}
+	letter = pdfLetter{width: t.widthOf(code)}
+	letter.text, letter.other = t.says(code, text[:size])
+	t.file.r.spend(workKept + 2*len(letter.text))
+	t.letters[code] = letter
 	return letter, code, size
 }
 
@@ -427,22 +427,38 @@ func (c *pdfCodes) sizeOf(text pdfString) int {
 	return c.spaces[0].size
 }
 
-// says is what a code stands for, or nothing where the file does not say it.
-func (t *pdfFont) says(code uint32, bytes pdfString) (text string) {
-	text, ok := t.sense.says(code)
+// says is what a code stands for, or nothing where the file does not say it. A font may be asked
+// for by its name and its encoding alone. Then every program draws the letters of that encoding,
+// and if the file says besides that they are others, nobody sees that.
+func (t *pdfFont) says(code uint32, bytes pdfString) (text string, other bool) {
+	said, ok := t.sense.says(code)
 	switch {
 	case ok:
 	case t.set != "":
-		text = mailtext.Decode(t.set, []byte(bytes))
+		said = mailtext.Decode(t.set, []byte(bytes))
 	case t.cut == nil:
-		text = t.names[code]
+		said = t.names[code]
 	}
-	return asPainted(plainLetters(strings.Map(func(c rune) rune {
+	said = asLetters(said)
+	if ok && t.cut == nil && t.drawn && t.names[code] != "" {
+		// Of a sign it can say more, such as that a colon marks a long vowel.
+		isWord := func(c rune) bool { return unicode.IsLetter(c) && !unicode.Is(unicode.Lm, c) || unicode.IsDigit(c) }
+		drawn := asLetters(t.names[code])
+		if !strings.EqualFold(norm.NFKC.String(said), norm.NFKC.String(drawn)) && strings.ContainsFunc(said+drawn, isWord) {
+			said, other = drawn, said != ""
+		}
+	}
+	return asPainted(said), other
+}
+
+// asLetters is what a file says of a letter in the signs that a person would write it with.
+func asLetters(text string) string {
+	return plainLetters(strings.Map(func(c rune) rune {
 		if c = symbolOf(c); c == 0 || c == utf8.RuneError {
 			return -1
 		}
 		return c
-	}, text)))
+	}, text))
 }
 
 // widthOf is how wide a code is, in letters of size 1.

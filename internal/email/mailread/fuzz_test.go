@@ -103,8 +103,8 @@ func FuzzPDF(f *testing.F) {
 		"<</Subtype/Widget/FT/Tx/V(value)/DA(/F 9 Tf 1 g)/Rect[50 100 90 120]>>", streamOf("", "1 beginbfrange <01> <02> [<0041> <D83DDE00>] endbfrange 1 beginbfchar <03> <0042> endbfchar")))
 	f.Add(pageOf("q 9 0 0 9 9 9 cm /X Do Q", "", streamOf("/Subtype/Form/Matrix[1 0 0 1 9 9]/BBox[0 0 9 9]/Resources 5 0 R", "BT /F 2 Tf (x) ' ET")))
 	f.Add(packedPDF(f, pageObjects(streamOf("", words(50, 700, "packed")), "")))
-	f.Add(lockedPDF(f, true, ""))
-	f.Add(lockedPDF(f, false, ""))
+	f.Add(lockedPDF(f, 3, ""))
+	f.Add(lockedPDF(f, 6, ""))
 	f.Fuzz(func(t *testing.T, data string) { fileHolds(t, "a.pdf", data, "") })
 }
 

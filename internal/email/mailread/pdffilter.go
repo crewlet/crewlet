@@ -5,94 +5,115 @@ import (
 	"compress/flate"
 	"encoding/ascii85"
 	"io"
+	"math"
 )
 
-const (
-	// maxPDFStream is how much one stream may come to. The page with the most in it that a
-	// person reads, a plan or a map, has some 5 MB of lines.
-	maxPDFStream = 16 << 20
-	// maxPDFFilters is how many filters one may stand behind. Writers use one or two.
-	maxPDFFilters = 8
-)
-
-// unpack is what stands in a stream, read through its filters. It fails for one that holds
-// a picture, and for one with more in it than may still be unpacked of the message.
-func (f *pdfFile) unpack(s *pdfStream) ([]byte, error) {
-	if !f.r.spend(1_000 + len(s.raw)) { // a filter is set up in ten microseconds
+// unpack is what stands in a stream, read through its filters. Where one of them is only for
+// pictures, or isn't known here, it fails with [unreadForm] and returns what that one was given,
+// since programs take a text for what it is there.
+func (f *pdfFile) unpack(s *pdfStream) (data []byte, err error) {
+	if !f.r.spend(len(s.raw)) {
 		return nil, unreadLong
 	}
-	data := f.key.stream(s)
+	data = f.key.stream(s)
 	filters, settings := f.list(s.dict["Filter"]), f.list(s.dict["DecodeParms"])
 	if name := f.name(s.dict["Filter"]); name != "" {
 		filters, settings = []any{name}, []any{f.get(s.dict["DecodeParms"])}
-	}
-	if len(filters) > maxPDFFilters {
-		return nil, unreadBroken
 	}
 	for i, filter := range filters {
 		var set pdfDict
 		if i < len(settings) {
 			set, _ = settings[i].(pdfDict)
 		}
-		var in io.Reader
-		switch filter {
-		case pdfName("FlateDecode"), pdfName("Fl"):
-			if len(data) >= 2 && data[0]&0x0f == 8 { // the head of zlib, whose sum at the end nobody checks
-				data = data[2:]
-			}
-			in = flate.NewReader(bytes.NewReader(data))
-		case pdfName("LZWDecode"), pdfName("LZW"):
-			early := 1
-			if v, ok := integer(f.get(set["EarlyChange"])); ok {
-				early = v
-			}
-			in = &lzwReader{data: data, early: early}
-		case pdfName("ASCII85Decode"), pdfName("A85"):
-			data = bytes.TrimPrefix(bytes.TrimSpace(data), []byte("<~"))
-			data, _, _ = bytes.Cut(data, []byte("~"))
-			in = ascii85.NewDecoder(bytes.NewReader(data))
-		case pdfName("ASCIIHexDecode"), pdfName("AHx"):
-			l := pdfLexer{data: data}
-			in = bytes.NewReader([]byte(l.hex()))
-		case pdfName("RunLengthDecode"), pdfName("RL"):
-			in = &runReader{data: data}
-		case pdfName("Crypt"):
+		if filter == pdfName("Crypt") {
 			continue
-		default:
-			return nil, unreadPictures
 		}
-		// One that is broken off is read as far as it goes, as viewers do.
-		limit := min(maxPDFStream, maxUnpacked-f.r.unpacked)
-		data, _ = io.ReadAll(io.LimitReader(in, int64(max(limit, 0))+1))
-		f.r.unpacked += len(data)
-		if !f.r.spend(len(data)) || len(data) > limit {
-			return nil, unreadLong
+		in := f.through(filter, set, bytes.NewReader(data))
+		if in == nil {
+			return data, unreadForm
 		}
-		data = f.predicted(data, set)
+		if data, err = f.readAll(in); err != nil {
+			return nil, err
+		}
+		if data, err = f.predicted(data, set); err != nil {
+			return nil, err
+		}
+	}
+	return data, nil
+}
+
+// through reads data through a filter. It is nil for one that isn't here: beside those for
+// pictures that is RunLengthDecode, behind which nobody writes text.
+func (f *pdfFile) through(filter any, set pdfDict, data *bytes.Reader) io.Reader {
+	switch filter {
+	case pdfName("FlateDecode"), pdfName("Fl"):
+		if head, err := data.ReadByte(); err == nil && head&0x0f == 8 { // of zlib, whose sum at the end nobody checks
+			_, _ = data.ReadByte()
+		} else if err == nil {
+			_ = data.UnreadByte()
+		}
+		return flate.NewReader(data)
+	case pdfName("LZWDecode"), pdfName("LZW"):
+		early := 1
+		if v, ok := integer(f.get(set["EarlyChange"])); ok {
+			early = v
+		}
+		return &lzwReader{data: data, early: early}
+	case pdfName("ASCII85Decode"), pdfName("A85"):
+		text, _ := io.ReadAll(data)
+		text = bytes.TrimPrefix(bytes.TrimSpace(text), []byte("<~"))
+		text, _, _ = bytes.Cut(text, []byte("~"))
+		return ascii85.NewDecoder(bytes.NewReader(text))
+	case pdfName("ASCIIHexDecode"), pdfName("AHx"):
+		text, _ := io.ReadAll(data)
+		l := pdfLexer{data: text}
+		return bytes.NewReader([]byte(l.hex()))
+	}
+	return nil
+}
+
+// readAll is all that a filter gives. One that is broken off is read as far as it goes, as
+// viewers do.
+func (f *pdfFile) readAll(in io.Reader) ([]byte, error) {
+	limit := max(0, maxUnpacked-f.r.unpacked)
+	data, _ := io.ReadAll(io.LimitReader(in, int64(limit)+1))
+	f.r.unpacked += len(data)
+	if !f.r.spend(1_000+len(data)) || len(data) > limit { // a filter is set up in ten microseconds
+		return nil, unreadLong
 	}
 	return data, nil
 }
 
 // predicted is data whose rows were written as what differs between them, as rows of a
 // picture are and tables of places too (section 7.4.4.4).
-func (f *pdfFile) predicted(data []byte, set pdfDict) []byte {
+func (f *pdfFile) predicted(data []byte, set pdfDict) ([]byte, error) {
 	setting := func(name pdfName, usual int) int {
 		if n, ok := integer(f.get(set[name])); ok && 0 < n && n <= 1<<16 {
 			return n
 		}
 		return usual
 	}
-	way := setting("Predictor", 1)
-	bits := setting("Colors", 1) * setting("BitsPerComponent", 8)
+	way, size := setting("Predictor", 1), setting("BitsPerComponent", 8)
+	bits := setting("Colors", 1) * size
 	pixel, row := (bits+7)/8, (bits*setting("Columns", 1)+7)/8
-	if way < 10 || row > len(data) { // way 2 is for pictures alone
-		return data
+	switch {
+	case way == 1:
+		return data, nil
+	case way == 2 && size == 8: // each byte is what differs from the one to the left
+		for i := range data {
+			if i%row >= pixel {
+				data[i] += data[i-pixel]
+			}
+		}
+		return data, nil
+	case way < 10:
+		return nil, unreadForm
 	}
 	out := make([]byte, 0, len(data))
-	above := make([]byte, row)
+	above := make([]byte, min(row, len(data)))
 	for len(data) > 0 {
 		kind := data[0]
-		now := make([]byte, row)
+		now := make([]byte, len(above))
 		data = data[1+copy(now, data[1:]):]
 		for i := range now {
 			var left, corner byte
@@ -112,7 +133,7 @@ func (f *pdfFile) predicted(data []byte, set pdfDict) []byte {
 		}
 		out, above = append(out, now...), now
 	}
-	return out
+	return out, nil
 }
 
 // paeth is the one of three neighbours that is nearest to left + above - corner (PNG,
@@ -133,7 +154,7 @@ func paeth(left, above, corner byte) byte {
 // lzwReader reads LZW as PDF has it, which the standard library's does not: a code is one
 // bit longer from the one on that is early before the last one of its length.
 type lzwReader struct {
-	data        []byte
+	data        *bytes.Reader
 	early       int
 	bits, have  int // read of data and not used yet
 	left        []byte
@@ -150,10 +171,11 @@ func (z *lzwReader) Read(out []byte) (n int, err error) {
 			z.next, z.width, z.before = end+1, 9, -1
 		}
 		for z.have < z.width {
-			if len(z.data) == 0 {
-				return 0, io.EOF
+			c, err := z.data.ReadByte()
+			if err != nil {
+				return 0, err
 			}
-			z.bits, z.have, z.data = z.bits<<8&0xffffff|int(z.data[0]), z.have+8, z.data[1:]
+			z.bits, z.have = z.bits<<8&0xffffff|int(c), z.have+8
 		}
 		code := z.bits >> (z.have - z.width) & (1<<z.width - 1)
 		z.have -= z.width
@@ -199,27 +221,68 @@ func (z *lzwReader) firstOf(code int) byte {
 	return z.first[code]
 }
 
-// runReader reads runs: a length and as many bytes, or a length and one byte for all of
-// them (section 7.4.5).
-type runReader struct {
-	data []byte
-	left []byte
-}
-
-func (z *runReader) Read(out []byte) (int, error) {
-	for len(z.left) == 0 {
-		if len(z.data) < 2 || z.data[0] == 128 {
-			return 0, io.EOF
+// inlineLength is how many bytes a picture takes that stands in a page, or false where nobody
+// knows. One that isn't packed is as long as its size says, and another ends where its filter
+// does.
+func (x *pdfPainter) inlineLength(about func(short, long pdfName) any, data []byte) (int, bool) {
+	filter := about("F", "Filter")
+	if list, ok := filter.([]any); ok && len(list) > 0 {
+		filter = list[0]
+	}
+	f, end := x.p.f, -1
+	switch filter {
+	case nil:
+		wide, _ := integer(about("W", "Width"))
+		high, _ := integer(about("H", "Height"))
+		bits := 1
+		if space := about("CS", "ColorSpace"); space != nil {
+			bits, _ = integer(about("BPC", "BitsPerComponent"))
+			name, _ := space.(pdfName)
+			by := x.space(name)
+			if name == "" {
+				by = f.paintOf(space, 0)
+			}
+			if by.parts == 0 {
+				by.parts = 3 // which Chrome takes an unknown one for
+			}
+			bits *= by.parts
 		}
-		length := int(z.data[0])
-		if z.data = z.data[1:]; length < 128 {
-			n := min(length+1, len(z.data))
-			z.left, z.data = z.data[:n], z.data[n:]
-		} else {
-			z.left, z.data = bytes.Repeat(z.data[:1], 257-length), z.data[1:]
+		return int(min(math.Ceil(float64(wide)*float64(bits)/8)*float64(high), float64(len(data)))), true
+	case pdfName("ASCII85Decode"), pdfName("A85"):
+		end = bytes.Index(data, []byte("~>"))
+	case pdfName("ASCIIHexDecode"), pdfName("AHx"):
+		end = bytes.IndexByte(data, '>')
+	default:
+		in := bytes.NewReader(data)
+		if out := f.through(filter, nil, in); out != nil {
+			n, err := io.Copy(io.Discard, io.LimitReader(out, int64(max(0, maxUnpacked-f.r.unpacked))))
+			f.r.unpacked += int(n)
+			if f.r.spend(1_000+int(n)) && err == nil && f.r.unpacked < maxUnpacked {
+				end = len(data) - in.Len()
+			}
 		}
 	}
-	n := copy(out, z.left)
-	z.left = z.left[n:]
-	return n, nil
+	return end, end >= 0
+}
+
+// inlineEnd looks for the word EI that ends a picture in a page: it stands between blanks, and
+// behind it goes on what the page says, in plain words and numbers. It returns where it is, or
+// where data ends, and whether it is the first one there that can be a word at all.
+func inlineEnd(data []byte) (end int, only bool) {
+	only = true
+	for at := 0; ; at += len("EI") {
+		n := bytes.Index(data[at:], []byte("EI"))
+		if n < 0 {
+			return len(data), false
+		}
+		at += n
+		next := data[at+len("EI") : min(len(data), at+len("EI")+16)]
+		switch {
+		case len(next) > 0 && !isPDFBlank(next[0]) && !isPDFSign(next[0]):
+		case (at == 0 || isPDFBlank(data[at-1])) && (len(next) == 0 || isPDFBlank(next[0])) && isText(next):
+			return at, only
+		default:
+			only = false
+		}
+	}
 }

@@ -148,17 +148,24 @@ func remark(text string) string { return markOpen + text + markShut }
 // size is how the copy and [Validate] have a number of bytes.
 const size = `(\d+ bytes|\d+ KiB|\d+\.\d MiB)`
 
+// What the copy says of a file: of what kind it is, but for a document, and what was seen in it.
+const (
+	kinds = `(a text|a picture|an archive|a program|a script|an office file with macros|an archive with a password|` +
+		`an encrypted document|a message|a file of an unknown kind)`
+	shown = `(, by its content [a-z0-9.+/-]+)?(, which could not be looked through)?`
+)
+
 // remarks are all that this package says in the copy: how each begins, and what follows.
 // A writer's words stand behind a colon alone.
 var remarks = []struct{ begins, follows string }{
 	{"subject", `(, which is empty)?`},
 	{"another subject", `, which some programs show(, which is empty)?`},
 	{"file", ` \d+, ` + size + `, (a message, which stands below|a text, which stands below|` +
-		`((an archive with|a file with) )?(a text|a picture|a document|an archive|a program|a script|an office file with macros|` +
-		`an archive with a password|an encrypted document|a message|a file of an unknown kind)( in it)?` +
-		`(, by its content [a-z0-9.+/-]+)?(, which could not be looked through)?, (not read( because (` + allUnreads() + `))?|` +
-		`which is shown as text|whose (text|1 [a-z]+) stands below|whose \d+ [a-z]+s stand below|` +
-		`the first \d+ of whose \d+ pages stand below|the beginning of which stands below))(, in the message in file \d+)?`},
+		`a document` + shown + `, (whose (text|1 (page|sheet|slide)) stands below|whose \d+ (page|sheet|slide)s stand below|` +
+		`the first \d+ of whose \d+ pages stand below|the beginning of which stands below)(, as far as (it|they) could be read)?|` +
+		`(a|an encrypted) document` + shown + `, not read because (` + allUnreads() + `)|` +
+		`((an archive with|a file with) (a document|` + kinds + `) in it|` + kinds + `)` + shown +
+		`, (not read|which is shown as text))(, in the message in file \d+)?`},
 	{"text", `( of file \d+)?(, which is empty)?`},
 	{"message in file", ` \d+, whose header lines are only its own claim(, which is empty)?`},
 	{"quoted", `(, which the writer says are earlier messages| in the message in file \d+| between the lines above)`},
@@ -167,7 +174,8 @@ var remarks = []struct{ begins, follows string }{
 	{"picture", `(: .+)?`},
 	{"hidden", `, (not shown|transparent|tiny letters|in a box without room|off the page|in the color behind it|covered|deleted|` +
 		`invisible tag letters): .+`},
-	{"page", ` \d+(, which (is a picture with a text behind it that nobody sees|does not say what its letters are|shows no text|shows only a picture))?`},
+	{"page", ` \d+(, which (is a picture with a text behind it that nobody sees|does not say what its letters are|shows no text|` +
+		`shows only a picture|could not be read)|, of which not all could be read)?`},
 	{"sheet", ` \d+: .+`},
 	{"slide", ` \d+`},
 	{"comment", `: .+`},

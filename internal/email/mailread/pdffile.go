@@ -27,10 +27,10 @@ type pdfFile struct {
 	objects map[int]any      // those that were read. One that is being read is nil
 	packs   map[int]*pdfPack
 	fonts   map[pdfRef]*pdfFont
-	off     map[pdfRef]bool // for each of its layers whether it is not shown
-	key     *pdfKey         // of an encrypted one
-	letters int             // how many its fonts remember
-	deep    int             // how many objects are being read, each for the one before it
+	tiles   map[*pdfStream]bool // for each pattern of tiles whether it has text in it
+	off     map[pdfRef]bool     // for each of its layers whether it is not shown
+	key     *pdfKey             // of an encrypted one
+	deep    int                 // how many objects are being read, each for the one before it
 }
 
 // pdfPlace is where an object stands: at a place in the file, which begins with something
@@ -49,7 +49,7 @@ type pdfPack struct {
 
 // openPDF finds out where the objects of a PDF stand, and which is the first of them.
 func (r *reader) openPDF(data []byte) (*pdfFile, error) {
-	f := &pdfFile{r: r, places: map[int]pdfPlace{}, fonts: map[pdfRef]*pdfFont{}}
+	f := &pdfFile{r: r, places: map[int]pdfPlace{}, fonts: map[pdfRef]*pdfFont{}, tiles: map[*pdfStream]bool{}}
 	// Places are counted from its head, before which other bytes may stand.
 	f.data = data[max(0, bytes.Index(data[:min(len(data), 1024)], []byte(pdfHead))):]
 	packs := f.lookThrough()

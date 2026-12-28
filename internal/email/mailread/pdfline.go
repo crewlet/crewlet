@@ -1,6 +1,7 @@
 package mailread
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"strings"
@@ -11,6 +12,38 @@ import (
 // painted them in. That is most often the order to read them in, so it is kept. What
 // stands beside another on one height is put on one line with it, since programs that fill
 // a form paint its labels first and what belongs behind them later.
+
+// How text stands on a page, in parts of the size of its letters where nothing else is said. No
+// file says any of it. These were tried on the 1,135 files that pdf.js is tested with.
+const (
+	// smallGap is how far apart two pieces of text stand that have a blank between them, and
+	// wideGap from where on they are two cells of a row. A blank is 0.25 to 0.33 wide, and 0.2
+	// where a line is pressed together.
+	smallGap, wideGap = 0.17, 2.5
+	// maxPDFSpaced is the room between two letters from which on each stands by itself, as in a
+	// word that is spread over the boxes of a form: a blank is no wider.
+	maxPDFSpaced = 0.3
+	// sameWay is the cosine of how far two pieces of one line may be turned against each other: 8
+	// degrees, which is less than from one letter to the next around a stamp.
+	sameWay = 0.99
+	// sameRow is how much higher one text may stand than another in the same row, whose letters
+	// are smaller or whose cell is a little lower.
+	sameRow = 0.3
+	// nextLine is how far below a line the next one of its block stands: the usual one is 1.2, and
+	// double spacing 2.
+	nextLine = 2.2
+	// sameSize is how much larger the letters of a block may be than others in it.
+	sameSize = 1.3
+	// proseLetters and proseWidth tell text that goes on from line to line from a column of a
+	// table: how many letters a line has, and how much of the widest one's width.
+	proseLetters, proseWidth = 20, 0.7
+	// ofRow is how many of a block's lines have to stand beside another one before it is taken for
+	// a column of that: the last row of a table may be of one cell.
+	ofRow = 0.8
+	// scanned is how much of a page a picture takes that a scanner made of all of it. The text
+	// that a program read off it is then nearly all that the page has: nine letters in ten.
+	scanned = 0.5
+)
 
 // pdfLine is a line of a page: the runs that stand beside one another.
 type pdfLine struct {
@@ -38,16 +71,15 @@ func (r *pdfRun) span(way point) (start, end float64) {
 func (p *pdfPage) lines() []*pdfLine {
 	var lines []*pdfLine
 	var line *pdfLine
-	seen := map[string][]int{}
+	painted := map[pdfPaintedAt]int{}
 	for i := range p.runs {
 		if !p.f.r.spend(20) {
 			return nil
 		}
 		run := &p.runs[i]
-		if p.isCopy(run, seen[run.text]) {
+		if p.isCopy(run, i, painted) {
 			continue
 		}
-		seen[run.text] = append(seen[run.text], i)
 		if line == nil || !p.add(line, i) {
 			line = &pdfLine{along: run.along, level: run.from.across(run.along), size: run.size, letters: run.letters, runs: []int{i}}
 			line.start, line.end = run.span(run.along)
@@ -57,23 +89,37 @@ func (p *pdfPage) lines() []*pdfLine {
 	return p.joinRows(lines)
 }
 
-// maxCopies is how many of the last runs with the same text are looked at.
-const maxCopies = 16
+// pdfPaintedAt is a text of one size at a place, whose pitch is an eighth of that size.
+type pdfPaintedAt struct {
+	text     string
+	size     float64
+	row, col int64
+}
 
 // isCopy is whether a run was painted already, and is again a little beside it, which is how
-// some programs write bold letters. Of two of which one is hidden the other counts.
-func (p *pdfPage) isCopy(run *pdfRun, same []int) bool {
+// some programs write bold letters. Of two of which one is hidden the other counts. painted holds
+// the runs so far, to which this one, which is number i, is added.
+func (p *pdfPage) isCopy(run *pdfRun, i int, painted map[pdfPaintedAt]int) bool {
 	start, end := run.span(run.along)
-	near := min(run.size/8, (end-start)/2) // the next l of hello is as far away as one is wide
-	for _, i := range slices.Backward(same[max(0, len(same)-maxCopies):]) {
-		was := &p.runs[i]
-		if was.size == run.size && math.Hypot(was.from.x-run.from.x, was.from.y-run.from.y) <= near {
+	pitch := run.size / 8
+	near := min(pitch, (end-start)/2) // the next l of hello is as far away as one is wide
+	at := pdfPaintedAt{run.text, run.size, int64(run.from.y / pitch), int64(run.from.x / pitch)}
+	p.f.r.spend(workKept)
+	for next := range 9 {
+		beside := at
+		beside.row, beside.col = at.row+int64(next/3-1), at.col+int64(next%3-1)
+		n, ok := painted[beside]
+		if !ok {
+			continue
+		}
+		if was := &p.runs[n]; math.Hypot(was.from.x-run.from.x, was.from.y-run.from.y) <= near {
 			if was.way != "" {
 				was.way = run.way
 			}
 			return true
 		}
 	}
+	painted[at] = i
 	return false
 }
 
@@ -82,7 +128,7 @@ func (p *pdfPage) add(l *pdfLine, i int) bool {
 	run := &p.runs[i]
 	start, end := run.span(l.along)
 	size := max(l.size, run.size)
-	if run.along.along(l.along) < 0.99 || math.Abs(run.from.across(l.along)-l.level) > size/2 {
+	if run.along.along(l.along) < sameWay || math.Abs(run.from.across(l.along)-l.level) > size/2 {
 		return false
 	}
 	at := l.last
@@ -125,15 +171,7 @@ func (p *pdfPage) endOf(l *pdfLine, at int) float64 {
 func (p *pdfPage) joinRows(lines []*pdfLine) []*pdfLine {
 	blocks := blocksOf(lines)
 	byLevel := slices.Clone(lines)
-	slices.SortStableFunc(byLevel, func(a, b *pdfLine) int {
-		if a.level > b.level {
-			return -1
-		}
-		if a.level < b.level {
-			return 1
-		}
-		return 0
-	})
+	slices.SortStableFunc(byLevel, func(a, b *pdfLine) int { return cmp.Compare(b.level, a.level) })
 	place := make(map[*pdfLine]int, len(lines))
 	for i, l := range byLevel {
 		place[l] = i
@@ -153,7 +191,7 @@ func (p *pdfPage) joinRows(lines []*pdfLine) []*pdfLine {
 				partners[i] = nil
 			}
 		}
-		if 5*found < 4*len(block) {
+		if float64(found) < ofRow*float64(len(block)) {
 			continue
 		}
 		for i, l := range block {
@@ -185,7 +223,7 @@ func blocksOf(lines []*pdfLine) (blocks [][]*pdfLine) {
 			widest = max(widest, l.end-l.start)
 		}
 		n := len(block)
-		prose := n >= 3 && letters >= 20*n && width >= 0.7*widest*float64(n)
+		prose := n >= 3 && letters >= proseLetters*n && width >= proseWidth*widest*float64(n)
 		for _, l := range block {
 			l.prose = prose
 		}
@@ -196,8 +234,8 @@ func blocksOf(lines []*pdfLine) (blocks [][]*pdfLine) {
 // isBelow is whether a line is the next one below another, in letters of the same size.
 func (l *pdfLine) isBelow(other *pdfLine) bool {
 	down := other.level - l.level
-	return l.along.along(other.along) > 0.99 && 0 < down && down < 2.2*l.size && l.size < 1.3*other.size && other.size < 1.3*l.size &&
-		l.start < other.end && other.start < l.end
+	return l.along.along(other.along) > sameWay && 0 < down && down < nextLine*l.size &&
+		l.size < sameSize*other.size && other.size < sameSize*l.size && l.start < other.end && other.start < l.end
 }
 
 // partner is the line painted first of those that stand beside a line on the same height.
@@ -207,10 +245,10 @@ func (p *pdfPage) partner(l *pdfLine, byLevel []*pdfLine, at int, gone map[*pdfL
 		if !p.f.r.spend(2) {
 			return false
 		}
-		if math.Abs(o.level-l.level) > 0.3*min(l.size, o.size) {
+		if math.Abs(o.level-l.level) > sameRow*min(l.size, o.size) {
 			return math.Abs(o.level-l.level) <= l.size
 		}
-		if o != l && !gone[o] && o.along.along(l.along) > 0.99 && (o.end <= l.start || l.end <= o.start) &&
+		if o != l && !gone[o] && o.along.along(l.along) > sameWay && (o.end <= l.start || l.end <= o.start) &&
 			(first == nil || o.block < first.block) {
 			first = o
 		}
@@ -232,21 +270,10 @@ func (p *pdfPage) join(to, l *pdfLine) {
 	slices.SortStableFunc(to.runs, func(a, b int) int {
 		from, _ := p.runs[a].span(to.along)
 		other, _ := p.runs[b].span(to.along)
-		switch {
-		case from < other:
-			return -1
-		case from > other:
-			return 1
-		}
-		return 0
+		return cmp.Compare(from, other)
 	})
 	to.start, to.end, to.size = min(to.start, l.start), max(to.end, l.end), max(to.size, l.size)
 	to.letters += l.letters
-}
-
-// isLeftward is whether a letter is of a writing that goes from right to left.
-func isLeftwardLetter(c rune) bool {
-	return c >= firstLeftward && unicode.In(c, unicode.Hebrew, unicode.Arabic, unicode.Syriac, unicode.Thaana, unicode.Nko)
 }
 
 // asRead is a line that was gathered from left to right, as its letters stand on the page,

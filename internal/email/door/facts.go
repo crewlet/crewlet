@@ -32,6 +32,7 @@ var oddities = map[mailread.SignKind]string{
 	mailread.SignDirection:     "characters or styles that turn the direction of a text",
 	mailread.SignTagLetters:    "letters in a form that is never shown",
 	mailread.SignMixedLetters:  "a site whose name has letters of several alphabets",
+	mailread.SignOtherLetters:  "text in a file that shows other letters than the file says they are",
 	mailread.SignUnknownSet:    "text in a character set that nobody knows",
 	mailread.SignContradiction: "a plain text that says other things than the page beside it",
 	mailread.SignSecondSubject: "a second subject",

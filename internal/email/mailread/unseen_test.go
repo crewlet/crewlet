@@ -27,6 +27,20 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	at := "BT /F 12 Tf 50 700 Td "
 	page := func(content string, more ...string) string { return pageOf("0 g "+content, "8 0 R", more...) }
 	box := " 40 690 200 40 re f "
+	const twice, frame = " 40 690 200 40 re 40 690 200 40 re ", " 40 690 200 40 re 45 695 190 30 re "
+	const fade = "<</FunctionType 2/Domain[0 1]/C0[1]/C1[0]/N 1>>"
+	shade := func(line, beyond string) string {
+		return "<</ShadingType 2/ColorSpace/DeviceGray/Function" + fade + "/Coords[" + line + "]/Extend[" + beyond + "]>>"
+	}
+	layers := func(how string) string { // of which the one that is the object 8 is off
+		if !strings.Contains(how, "OCGs") {
+			how += "/OCGs[8 0 R 9 0 R]"
+		}
+		return strings.Replace(pageOf("/OC /L BDC "+at+text+"EMC", "", "<</Type/OCMD"+how+">>", "<</Type/OCG>>", "<</Type/OCG>>"), "/OFF[7 0 R]", "/OFF[8 0 R]", 1)
+	}
+	stamp := func(flags string) string {
+		return pageOf(words(50, 100, "x"), "8 0 R", streamOf("/Subtype/Form/BBox[0 0 600 800]/Resources 5 0 R", at+text), "<</Subtype/Stamp/F "+flags+"/Rect[0 0 600 800]/AP<</N 7 0 R>>>>")
+	}
 
 	run := func(look string) string {
 		return `<w:p><w:r><w:rPr>` + look + `</w:rPr><w:t>SECRET</w:t></w:r></w:p>`
@@ -80,7 +94,34 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"letters cut away":                           {"a.pdf", page("0 0 10 10 re W n " + at + text), page("40 690 200 40 re W n " + at + text), noRoom},
 		"letters below a box":                        {"a.pdf", page(at + text + "0.5 g" + box), page("0.5 g" + box + "0 g " + at + text), over},
 		"letters below a picture":                    {"a.pdf", pageOf(at+text+"q 200 0 0 40 40 690 cm /X Do Q "+words(50, 100, "a longer text that is seen"), "", picture), pageOf("q 200 0 0 40 40 690 cm /X Do Q "+at+text, "", picture), over},
+		"letters below two boxes side by side":       {"a.pdf", page(at + text + "1 g 40 690 35 40 re f 75 690 200 40 re f"), page(at + text + "1 g 40 690 10 40 re f 99 690 200 40 re f"), over},
+		"letters below the same box twice":           {"a.pdf", page(at + text + "1 g" + twice + "f"), page(at + text + "1 g" + twice + "f*"), over},
+		"letters below one of many boxes":            {"a.pdf", page(at + text + "1 g" + strings.Repeat(" 0 0 9 9 re", 60) + box), page(at + text + "1 g" + strings.Repeat(" 0 0 9 9 re", 60) + " f"), over},
+		"letters below the last of many":             {"a.pdf", page(at + text + "1 g" + strings.Repeat(" 0 0 9 9 re f", 20_001) + box), page(at + text + "1 g" + strings.Repeat(" 0 0 9 9 re f", 20_001)), over},
+		"letters below a shape with five corners":    {"a.pdf", page(at + text + "1 g 40 690 m 240 690 l 240 710 l 240 730 l 40 730 l f"), page(at + text + "1 g 40 690 m 45 690 l 45 710 l 45 730 l 40 730 l f"), over},
+		"letters below a triangle":                   {"a.pdf", page(at + text + "1 g 0 600 m 600 600 l 50 2000 l f"), page(at + text + "1 g 40 690 m 240 690 l 240 730 l f"), over},
+		"letters in a frame":                         {"a.pdf", page(at + text + "1 g" + frame + "f"), page(at + text + "1 g" + frame + "f*"), over},
+		"letters below a thick line":                 {"a.pdf", page(at + text + "1 G 20 w 45 704 m 110 704 l S"), page(at + text + "1 G 1 w 45 704 m 110 704 l S"), over},
+		"letters below a thick edge":                 {"a.pdf", page(at + text + "1 G 40 w 60 695 30 10 re S"), page(at + text + "1 G 1 w 40 690 200 40 re S"), over},
+		"letters below a dashed line":                {"a.pdf", page(at + text + "1 G 20 w [] 0 d 45 704 m 110 704 l S"), page(at + text + "1 G 20 w [9] 0 d 45 704 m 110 704 l S"), over},
+		"letters below a dot":                        {"a.pdf", page(at + text + "1 G 200 w 1 J 75 704 m 75 704 l S"), page(at + text + "1 G 200 w 75 704 m 75 704 l S"), over},
+		"letters below colors along a line":          {"a.pdf", page(at+text+"/H sh", shade("40 0 200 0", "")), page(at+text+"/H sh", shade("240 0 400 0", "")), over},
+		"letters below such that go on":              {"a.pdf", page(at+text+"/H sh", shade("240 0 400 0", "true false")), page(at+text+"/H sh", shade("240 0 400 0", "false true")), over},
+		"letters below a pattern":                    {"a.pdf", page(at+text+"/Pattern cs /P scn"+box, "<</PatternType 2/Shading"+shade("0 0 1 0", "true true")+">>"), page(at+text+"/Pattern cs /P scn"+box, streamOf("/PatternType 1/BBox[0 0 9 9]/XStep 9/YStep 9", "0 0 1 1 re f")), over},
+		"letters below a marker":                     {"a.pdf", page(at+text+"/S gs 1 1 0 rg"+box, "<</BM/Normal>>"), page(at+text+"/S gs 1 1 0 rg"+box, "<</BM/Multiply>>"), over},
+		"letters below a box that lets them through": {"a.pdf", page(at+text+"/S gs 1 g"+box, "<</SMask/None>>"), page(at+text+"/S gs 1 g"+box, "<</SMask<</S/Alpha/G 9 0 R>>>>", "null", streamOf("/Subtype/Form/BBox[0 0 600 800]/Group<</S/Transparency/CS/DeviceGray>>", "")), over},
+		"letters below a picture with a mask":        {"a.pdf", pageOf(at+text+"q 200 0 0 40 40 690 cm /X Do Q", "", picture), pageOf(at+text+"q 200 0 0 40 40 690 cm /X Do Q", "", strings.Replace(picture, "/Width", "/SMask 8 0 R/Width", 1), picture), over},
+		"a word below a box, in a line":              {"a.pdf", page("BT /F 12 Tf 50 700 Td (Thanks, pay SECRET to me) Tj ET 1 g 116 690 54 40 re f"), page("BT /F 12 Tf 50 700 Td (Thanks, pay SECRET to me) Tj ET 1 g 240 690 54 40 re f"), over},
+		"white lines around letters":                 {"a.pdf", page("1 Tr 1 G " + at + text), page("1 Tr 0 G " + at + text), same},
+		"a white that was put aside":                 {"a.pdf", page(strings.Repeat("q ", 1_001) + "1 g q 0 g Q " + at + text), page(strings.Repeat("q ", 1_001) + "0 g q 1 g Q " + at + text), same},
+		"white by how light it is":                   {"a.pdf", page("/C cs 100 0 0 scn "+at+text, "[/Lab<</WhitePoint[0.95 1 1.09]>>]"), page("/C cs 40 0 0 scn "+at+text, "[/Lab<</WhitePoint[0.95 1 1.09]>>]"), same},
+		"white by a table":                           {"a.pdf", page("/C cs 0 scn "+at+text, "[/Indexed/DeviceRGB 1<ffffff000000>]"), page("/C cs 1 scn "+at+text, "[/Indexed/DeviceRGB 1<ffffff000000>]"), same},
+		"white by a profile":                         {"a.pdf", page("/C cs 1 1 1 scn "+at+text, "[/ICCBased 9 0 R]", "null", "<</N 3>>"), page("/C cs 0 0 1 scn "+at+text, "[/ICCBased 9 0 R]", "null", "<</N 3>>"), same},
+		"none of an ink":                             {"a.pdf", page("/C cs 0 scn "+at+text, "[/Separation/Gold/DeviceGray"+fade+"]"), page("/C cs 1 scn "+at+text, "[/Separation/Gold/DeviceGray"+fade+"]"), same},
 		"a layer that is off":                        {"a.pdf", page("/OC /L BDC "+at+text+"EMC", "<</Type/OCG>>"), page("/OC /M BDC "+at+text+"EMC", "<</Type/OCG>>"), none},
+		"one of several layers that have to be on":   {"a.pdf", layers("/P/AllOn"), layers("/P/AnyOn"), none},
+		"layers of which none is on":                 {"a.pdf", layers("/P/AnyOn/OCGs[8 0 R]"), layers("/P/AllOff/OCGs[8 0 R]"), none},
+		"a note that is not to be viewed":            {"a.pdf", stamp("32"), stamp("4"), none},
 		"a field that is not seen":                   {"a.pdf", page(words(50, 100, "x"), "null", "<</Subtype/Widget/FT/Tx/V(SECRET)/F 2/Rect[50 700 90 720]>>"), page(words(50, 100, "x"), "null", "<</Subtype/Widget/FT/Tx/V(SECRET)/F 4/Rect[50 700 90 720]>>"), none},
 
 		"a word that is not shown":               {"a.docx", word(run("<w:vanish/>"), ""), word(run(`<w:vanish w:val="0"/>`), ""), none},

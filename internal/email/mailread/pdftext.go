@@ -1,14 +1,16 @@
 package mailread
 
 import (
-	"math"
+	"cmp"
+	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 )
 
-// maxPDFPages is how many pages are read of one PDF. A book has as many.
-const maxPDFPages = 1_000
+// maxPDFTree is how deep the tree of pages is read, which is as deep as Chrome goes.
+const maxPDFTree = 1_024
 
 // showPDF writes what the pages of a PDF show, and says how many of them that are. It fails
 // where none of them says anything that can be read.
@@ -18,27 +20,35 @@ func (s *sheet) showPDF(data []byte) (end string, err error) {
 		return "", err
 	}
 	f.readLayers()
-	pages, read, said, unnamed := 0, 0, 0, 0
+	// Programs show as many pages as the tree says that it has, whatever stands in it.
+	all, counted := integer(f.get(f.pages()["Count"]))
+	counted = counted && all > 0
+	pages, read, said := 0, 0, 0
+	var missed error
+	unnamed, pictures := false, false
 	f.eachPage(f.pages(), nil, 0, func(page pdfDict) {
-		if pages++; read < pages-1 || read == maxPDFPages || s.isFull() {
+		if pages++; read < pages-1 || s.isFull() {
 			return
 		}
-		p := f.readPage(page)
+		p := f.readPage(page, counted && pages > all)
 		p.judge()
 		lines := p.lines()
-		if f.r.work < 0 || p.long {
+		if f.r.work < 0 || errors.Is(p.missed, unreadLong) {
 			return // nobody can tell what of it is hidden, so none of it is shown
 		}
 		read++
-		switch shown := s.showPDFPage(p, lines, read); {
-		case shown > 0:
+		if missed == nil {
+			missed = p.missed
+		}
+		pictures = pictures || p.picture > 0
+		if s.showPDFPage(p, lines, read) > 0 {
 			said++
-		case len(p.runs) > 0:
-			unnamed++
+		} else {
+			unnamed = unnamed || slices.ContainsFunc(p.runs, func(r pdfRun) bool { return r.unknown > 0 })
 		}
 	})
-	if all, ok := integer(f.get(f.pages()["Count"])); ok && f.r.work < 0 {
-		pages = max(pages, all) // the rest of them was not even counted
+	if counted {
+		pages = max(pages, all)
 	}
 	switch {
 	case f.unclear:
@@ -47,20 +57,36 @@ func (s *sheet) showPDF(data []byte) (end string, err error) {
 		return "", unreadBroken
 	case read == 0:
 		return "", unreadLong
-	case said == 0 && unnamed > 0:
+	case said == 0 && missed != nil:
+		return "", missed
+	case said == 0 && unnamed:
 		return "", unreadLetters
-	case said == 0:
+	case said == 0 && pictures:
 		return "", unreadPictures
+	case said == 0:
+		return "", unreadEmpty
 	case read < pages:
-		return "the first " + strconv.Itoa(read) + " of whose " + strconv.Itoa(pages) + " pages stand below", nil
+		end = "the first " + strconv.Itoa(read) + " of whose " + strconv.Itoa(pages) + " pages stand below"
+	default:
+		end = whose(pages, "page")
 	}
-	return whose(pages, "page"), nil
+	switch {
+	case missed != nil && pages == 1:
+		end += ", as far as it could be read"
+	case missed != nil:
+		end += ", as far as they could be read"
+	}
+	return end, nil
 }
 
 // eachPage goes through the tree of pages, in which a page has from the nodes above it what
-// it does not say itself.
+// it does not say itself. One that can't be found is nil.
 func (f *pdfFile) eachPage(node, above pdfDict, depth int, do func(page pdfDict)) {
-	if !f.r.spend(100) || node == nil || depth > maxPDFDepth {
+	if !f.r.spend(100) {
+		return
+	}
+	if node == nil || depth == maxPDFTree {
+		do(nil)
 		return
 	}
 	page := pdfDict{}
@@ -83,9 +109,16 @@ func (f *pdfFile) eachPage(node, above pdfDict, depth int, do func(page pdfDict)
 	}
 }
 
-// readPage reads what a page shows.
-func (f *pdfFile) readPage(page pdfDict) *pdfPage {
-	p := &pdfPage{f: f, box: rect{0, 0, 612, 792}} // a letter, where it does not say
+// readPage reads what a page shows. beyond is whether it stands behind the last one that a
+// program shows.
+func (f *pdfFile) readPage(page pdfDict, beyond bool) *pdfPage {
+	p := &pdfPage{f: f, named: f.dict(page["Resources"]), box: rect{0, 0, 612, 792}} // a letter, where it does not say
+	if page == nil {
+		p.miss(unreadBroken)
+	}
+	if beyond {
+		p.hidden++
+	}
 	if n := numbers(f.list(page["MediaBox"]), 4); n != nil && !rectOf(n).isEmpty() {
 		p.box = rectOf(n)
 	}
@@ -98,14 +131,17 @@ func (f *pdfFile) readPage(page pdfDict) *pdfPage {
 		parts = []any{s}
 	}
 	for _, v := range parts {
-		if s, ok := v.(*pdfStream); ok && len(data) < maxPDFStream && f.r.work >= 0 {
-			more, _ := f.unpack(s)
+		if s, ok := v.(*pdfStream); ok {
+			more, err := f.unpack(s)
+			if err != nil {
+				p.miss(err)
+			}
 			data = append(append(data, more...), '\n')
 		}
 	}
 	notes := f.list(page["Annots"])
 	p.readLinks(notes)
-	p.run(data, f.dict(page["Resources"]), firstPDFLook(unmoved, p.box))
+	p.run(data, p.named, firstPDFLook(unmoved, p.box))
 	p.readNotes(notes)
 	return p
 }
@@ -173,7 +209,9 @@ func (p *pdfPage) readNotes(notes []any) {
 			p.hidden++
 		}
 		switch kind := f.name(note["Subtype"]); kind {
-		case "Link", "Popup":
+		case "Popup":
+		case "Link":
+			p.paintNote(note, rectOf(box))
 		case "FreeText", "Widget":
 			text := f.fieldText(note)
 			if kind == "FreeText" {
@@ -253,25 +291,36 @@ func (f *pdfFile) fieldText(note pdfDict) string {
 }
 
 // paintNote paints a note as it says that it looks, and returns whether it says so. Its own
-// page is stretched to the place that it has on this one (algorithm 8).
+// page is stretched to the place that it has on this one (algorithm 8). One without a size is
+// only moved there, and one that doesn't say which of its looks it has now is off: that is what
+// Chrome does.
 func (p *pdfPage) paintNote(note pdfDict, box rect) bool {
 	f := p.f
 	look := f.get(f.dict(note["AP"])["N"])
 	if states, ok := look.(pdfDict); ok {
-		look = f.get(states[f.name(note["AS"])])
+		state := cmp.Or(f.name(note["AS"]), f.name(note["V"]))
+		if look = f.get(states[state]); look == nil {
+			look = f.get(states["Off"])
+		}
 	}
 	s, ok := look.(*pdfStream)
 	if !ok {
 		return false
 	}
-	own := rectOf(numbers(f.list(s.dict["BBox"]), 4))
+	own := rect{}
+	if n := numbers(f.list(s.dict["BBox"]), 4); n != nil {
+		own = rectOf(n)
+	}
 	if m := numbers(f.list(s.dict["Matrix"]), 6); m != nil {
 		own = own.moved(matrixOf(m))
 	}
-	if own.isEmpty() || box.isEmpty() || math.IsInf(own.size(), 0) {
-		return true
+	stretch := func(length, own float64) float64 {
+		if own < 0.001 {
+			return 1
+		}
+		return length / own
 	}
-	wide, high := (box.right-box.left)/(own.right-own.left), (box.high-box.low)/(own.high-own.low)
+	wide, high := stretch(box.right-box.left, own.right-own.left), stretch(box.high-box.low, own.high-own.low)
 	place := matrix{wide, 0, 0, high, box.left - own.left*wide, box.low - own.low*high}
 	p.paintForm(s, nil, firstPDFLook(place, p.box))
 	return true
@@ -317,7 +366,7 @@ func (s *sheet) showPDFPage(p *pdfPage, lines []*pdfLine, number int) (text int)
 		}
 	}
 	switch {
-	case p.picture > 0.5 && 10*seen < unseen:
+	case p.picture > scanned && 10*seen < unseen:
 		// A page that was scanned, whose text a program read from the picture.
 		s.r.sign(SignCovered, 1, "a page that is a picture with a text behind it")
 		name += ", which is a picture with a text behind it that nobody sees"
@@ -329,6 +378,10 @@ func (s *sheet) showPDFPage(p *pdfPage, lines []*pdfLine, number int) (text int)
 	case 2*unnamed > seen:
 		name += ", which does not say what its letters are"
 		lines = nil
+	case seen == 0 && p.missed != nil:
+		name += ", which could not be read"
+	case p.missed != nil:
+		name += ", of which not all could be read"
 	case seen == 0 && p.picture > 0:
 		name += ", which shows only a picture"
 	case seen == 0:
@@ -390,7 +443,7 @@ func (s *sheet) showPDFLine(p *pdfPage, l *pdfLine, number int) {
 		text := asRead(b.String())
 		b.Reset()
 		s.say(text, was.way)
-		if was.way != "" || was.link == 0 {
+		if s.blank = s.blank || was.way != ""; was.way != "" || was.link == 0 { // what is hidden leaves a gap
 			return
 		}
 		link := &p.links[was.link-1]
@@ -408,9 +461,9 @@ func (s *sheet) showPDFLine(p *pdfPage, l *pdfLine, number int) {
 		}
 		if at > 0 {
 			switch gap := p.startOf(l, at) - p.endOf(l, at-1); {
-			case gap > l.size*2.5:
+			case gap > l.size*wideGap:
 				b.WriteString(" | ")
-			case gap > l.size*0.17:
+			case gap > l.size*smallGap:
 				b.WriteString(" ")
 			}
 		}

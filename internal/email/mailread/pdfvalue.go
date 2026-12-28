@@ -39,16 +39,12 @@ const (
 
 // pdfLexer reads the values that stand one behind another in data, and pays for each.
 type pdfLexer struct {
-	data  []byte
-	at    int
-	r     *reader
-	price int // what a byte costs,
-	each  int // and what a value does
-
-	// Of what stands before an operator nothing is kept, so it costs no more than its bytes.
-	most int  // how many values its lists may have, or 0 where that isn't bounded
-	had  int  // how many they had since the last operator
-	cut  bool // whether they had more than that
+	data   []byte
+	at     int
+	r      *reader
+	price  int // what a byte costs,
+	each   int // what a value does,
+	listed int // and what one in a list or a dictionary does besides
 }
 
 // lexer reads what stands in data.
@@ -104,7 +100,11 @@ func (l *pdfLexer) value(depth int) (v any, ok bool) {
 	default:
 		end, l.at = ">", l.at+2
 	}
-	if !l.r.spend(l.each + l.price*(l.at-from)) {
+	work := l.each + l.price*(l.at-from)
+	if depth > 0 {
+		work += l.listed
+	}
+	if !l.r.spend(work) {
 		l.at = len(l.data)
 		return nil, false
 	}
@@ -327,10 +327,6 @@ func (l *pdfLexer) list(end string, depth int) []any {
 		word, isWord := v.(pdfWord)
 		switch {
 		case !isWord:
-			if l.had++; l.most > 0 && l.had > l.most {
-				l.cut = true
-				continue
-			}
 			list = append(list, v)
 		case string(word) == end:
 			if end == ">" && l.at < len(l.data) && l.data[l.at] == '>' {

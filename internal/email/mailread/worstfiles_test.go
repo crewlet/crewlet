@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"runtime"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -285,6 +286,7 @@ func TestEveryFileEndsInItsTimeAndRoom(t *testing.T) { // alone, since it looks 
 		still = 16 << 20 // what one stream unpacks to, which is counted when it's done
 		room  = 256      // MiB, half of what the process has
 	)
+	defer debug.SetGCPercent(debug.SetGCPercent(10)) // else half of the heap is what nobody holds any more
 	all := worstFiles(t, mailread.MaxMessage/25)
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
