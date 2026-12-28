@@ -261,7 +261,7 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 	none := nothingMoves()
 	done, err := e.orders.taking.take(ctx)
 	if err != nil {
-		return none, err
+		return none, e.unchanged(ctx, err)
 	}
 	defer done()
 	t, err := e.takes(NodeOrder{Op: NodeRestart, Mode: e.askedMode, Now: c.Now, Force: c.Force, By: c.By})
@@ -282,9 +282,12 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 		return none, e.unchanged(ctx, err)
 	}
 	starts := func(ctx context.Context) error { return e.settingsFile.startsWith(ctx, e.id, judged.text) }
-	if t.again || c.Force {
-		err = undecided(starts(ctx))
-	} else {
+	switch {
+	case t.again || c.Force:
+		if err = undecided(starts(ctx)); err == nil && !c.Force {
+			err = e.staysForLast(ctx, e.orders.goesPast()) // Where it stays, nothing is to be changed.
+		}
+	default:
 		err = e.mayGo(ctx, &t, starts)
 	}
 	if err != nil && (!c.Force || isRefused(err)) {
@@ -295,7 +298,9 @@ func (e *Engine) changeSettings(ctx context.Context, c SettingsChange, from stri
 	if c.Check {
 		return out, nil
 	}
-	t.settings = judged.paths()
+	if t.settings = judged.paths(); c.Force {
+		e.forcesLast(ctx, &t)
+	}
 	entry, err := e.carryOut(ctx, t, from, func() error { return e.settingsFile.make(e.id, judged, c.By, e.now()) })
 	if err != nil {
 		return none, err
@@ -317,7 +322,7 @@ func (e *Engine) unchanged(ctx context.Context, err error) error {
 	if isRefused(err) {
 		return err
 	}
-	return e.besideItsCopies(ctx, err)
+	return e.besideItsCopies(ctx, coord.AwayRestart, err)
 }
 
 // sparesSettings is nil where the changed settings leave the company and the broker what they need of this node: a role

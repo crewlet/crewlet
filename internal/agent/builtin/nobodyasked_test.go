@@ -127,6 +127,7 @@ func newAskRig(t *testing.T) *askRig {
 	deps.Requesters, deps.Authorize = who, builtin.Decide(grantingChart{chartLeads}, fleettime.New(nil, nil))
 	deps.Work.Reader, deps.Work.Writer, deps.Work.Dependencies = r.trk, r.trk.as, r.trk.depends
 	deps.Work.Seats, deps.Work.Mentions = roster, atMentions{}
+	deps.Work.Grants = &fakeGrantDesk{company: hubCompany(t, "")}
 	deps.Pages = builtin.PageDeps{Reader: r.kb, Writer: r.kb, Seats: roster, Mentions: atMentions{}}
 	deps.Artifacts = artifactDeps(r.arts, artifactChart{}, who)
 	deps.Artifacts.Routing.Mentions = atMentions{}

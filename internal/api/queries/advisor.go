@@ -436,31 +436,24 @@ type AccessFixAnswer struct {
 // in its own words.
 func (s Sources) advisorAccess(ctx context.Context, p Params) (any, error) {
 	seat, key := strings.TrimSpace(p.String("seat")), advisor.AccessKey(strings.TrimSpace(p.String("access")))
-	if !key.Valid() {
-		return nil, badParams("access", string(key), accessKeyNames())
-	}
 	company, revision, err := s.Config.FleetCompany(ctx)
 	if err != nil {
 		return nil, revisionRefusal("advisor_access", err)
 	}
 	fix, err := advisor.AccessFix(company.Redact(), seat, key)
 	switch {
+	case errors.Is(err, advisor.ErrAccessUnknown):
+		return nil, fmt.Errorf("%w: access %q is no grant an agent of this company may ask for: %s, or "+
+			"%s<integration>-<permission>-<read|write> for a permission of an integration that gives its "+
+			"agents permissions one by one", ErrBadParams, key, advisor.AccessHealth, advisor.AccessPrefix)
 	case errors.Is(err, advisor.ErrAccessHeld):
-		return nil, fmt.Errorf("%w: %s can already %s", ErrBadParams, seat, key.Does())
+		return nil, fmt.Errorf("%w: %s can already %s", ErrBadParams, seat, key.Does(company))
 	case errors.Is(err, advisor.ErrAccessNotTakable):
 		return nil, fmt.Errorf("%w: %s has nothing this access could be added to", ErrBadParams, seat)
 	case err != nil:
 		return nil, fmt.Errorf("%w: %s is not an agent seat of this company", ErrBadParams, seat)
 	}
 	return AccessFixAnswer{Seat: seat, Access: key, Revision: revision, Fix: fix}, nil
-}
-
-func accessKeyNames() []string {
-	out := []string{}
-	for _, k := range advisor.AccessKeys() {
-		out = append(out, string(k))
-	}
-	return out
 }
 
 // advisorLedger is the turn ledger over [advisor.LedgerDays], each seat named

@@ -3,7 +3,11 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"time"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/api/browserapi"
@@ -14,6 +18,8 @@ import (
 	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -291,6 +297,57 @@ func (r engineRuntime) IssueReports() queries.IssueReportReader {
 
 // Email is the engine's own part in agents' email.
 func (r engineRuntime) Email() queries.EmailReader { return r.engine }
+
+// EmailIsOff is the engine's own answer ([engine.Engine.EmailIsOff]).
+func (r engineRuntime) EmailIsOff(ctx context.Context) (bool, error) { return r.engine.EmailIsOff(ctx) }
+
+// EmailBook is the engine's book of emails, asked for at each call: an API is built before
+// its engine has one.
+func (r engineRuntime) EmailBook() emailapi.Book { return engineEmails{r.engine} }
+
+// engineEmails is [engine.Engine.EmailBook] as people read and erase its emails. A node that
+// has no book yet can't answer at the moment, and never says that there is no email.
+type engineEmails struct{ engine *engine.Engine }
+
+func (e engineEmails) book() (*emaildomain.Book, error) {
+	b, err := e.engine.EmailBook()
+	if err != nil {
+		return nil, fmt.Errorf("%w: this node has no book of emails yet: %w", queries.ErrUnavailable, err)
+	}
+	return b, nil
+}
+
+func (e engineEmails) List(ctx context.Context, f email.Filter) ([]email.Message, bool, error) {
+	b, err := e.book()
+	if err != nil {
+		return nil, false, err
+	}
+	return b.List(ctx, f)
+}
+
+func (e engineEmails) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
+	b, err := e.book()
+	if err != nil {
+		return email.Body{}, err
+	}
+	return b.Body(ctx, id)
+}
+
+func (e engineEmails) Original(ctx context.Context, id uuid.UUID) (io.ReadCloser, error) {
+	b, err := e.book()
+	if err != nil {
+		return nil, err
+	}
+	return b.Original(ctx, id)
+}
+
+func (e engineEmails) Delete(ctx context.Context, f email.Filter) (int, error) {
+	b, err := e.book()
+	if err != nil {
+		return 0, err
+	}
+	return b.Delete(ctx, f)
+}
 
 // EmailStops is the fleet's record of the stop of agents' email; untyped nil without a
 // fleet store, which answers its routes unavailable.

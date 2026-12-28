@@ -320,15 +320,7 @@ func TestAMemberOnAnotherKeyringIsRefusedByKey(t *testing.T) {
 func TestAnOperatorResizesAStreamThroughTheClientListener(t *testing.T) {
 	t.Parallel()
 	c := StartCluster(t, 3, js.Config{})
-	own, err := c.Servers[0].Conn()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer own.Close()
-	member0, err := jetstream.New(own)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, member0 := memberAPI(t, c, 0)
 	const name = "CREWLET_OPERATOR_PROBE"
 	if _, err := member0.CreateStream(t.Context(), jetstream.StreamConfig{Name: name,
 		Subjects: []string{"crewlet.operatorprobe.>"}, Replicas: 1, MaxBytes: 1 << 20}); err != nil {

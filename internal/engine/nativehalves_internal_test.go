@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/queue/memory"
@@ -111,9 +112,9 @@ func TestEveryReaderOfTheNativeHalvesAgrees(t *testing.T) {
 			}
 			// THE ALARMS' WAKES ROUTE ON EVERY NODE, whatever halves it runs
 			// (routed by the chart alone), AND THE ACCESS REVIEWS (which name
-			// their seat and read no row) and artifact comments (whose record
-			// carries its routing).
-			want := []string{alarmwake.Source, accessreview.Source, atlaswake.Source, artifactsdomain.Source}
+			// their seat and read no row), artifact comments (whose record
+			// carries its routing) and emails (whose wake names its agent).
+			want := []string{alarmwake.Source, accessreview.Source, atlaswake.Source, artifactsdomain.Source, emailwake.Source}
 			if tc.tracker {
 				want = append(want, worklet.Source)
 			}

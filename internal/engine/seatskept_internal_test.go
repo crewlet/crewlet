@@ -91,7 +91,7 @@ roles:
 func TestWhoKeepsTheSeatsOfItsAgents(t *testing.T) {
 	t.Parallel()
 	replacedBy := func(reason coord.AwayReason) func(*Engine, context.CancelFunc) {
-		return func(e *Engine, _ context.CancelFunc) { e.orders.carriesOut(NodeOrder{}, reason, false) }
+		return func(e *Engine, _ context.CancelFunc) { e.orders.carriesOut(goesFor{reason: reason}, false) }
 	}
 	for name, tc := range map[string]struct {
 		// told is what the node does by an order, empty where none was given.
@@ -117,7 +117,7 @@ func TestWhoKeepsTheSeatsOfItsAgents(t *testing.T) {
 				e, _ := f.working(t, "node-a") // It holds "ceo".
 				e.epoch.current.Store(companyFor(t, "name: Acme\nroles:\n  - {name: CEO, handle: ceo}\n"))
 				if tc.told != "" {
-					e.orders.carriesOut(NodeOrder{}, tc.told, false)
+					e.orders.carriesOut(goesFor{reason: tc.told}, false)
 				}
 				ctx, hurry := context.WithCancel(t.Context())
 				defer hurry()
