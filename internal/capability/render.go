@@ -156,7 +156,7 @@ func integrationLine(in Integration, name string, how asking) string {
 
 // grantSentence is where a lane's level, permissions and scope are decided (the
 // seat's Crewlet grant, and the screen an administrator changes it on) and, on
-// a lane that takes grants, how the seat asks for the one permission it was
+// a lane that gives permissions one by one or takes grants, how the seat asks for the one permission it was
 // refused, or, in a turn that asks nobody, where it names that one. What the
 // vendor calls a permission and a scope is said here and not by request_access,
 // whose text every seat reads whatever it is connected to.
@@ -172,6 +172,11 @@ func grantSentence(in Integration, name string, how asking) string {
 		terms = *in.GrantTerms
 	}
 	if terms == (seataccess.GrantTerms{}) {
+		if how == asksWithTool && len(in.PermissionNames) > 0 {
+			out += " Ask for one with " + toolname.RequestAccess + ": `integration` is `" + in.Lane +
+				"`, `permission` its name here, and `level` `" + string(config.PermissionRead) + "` or `" +
+				string(config.PermissionWrite) + "`."
+		}
 		return out
 	}
 	out += " When " + name + " refuses a call for a permission you lack (" + terms.Refusal + "), "

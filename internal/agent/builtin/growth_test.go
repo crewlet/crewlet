@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
@@ -306,6 +307,42 @@ func TestAHeldGrowthCallsAskIsRecordedOnceItIsHeld(t *testing.T) {
 	audit.err = errors.New("the access log is unreachable")
 	if _, held := ask(&askDesk{outcome: sandbox.AskRecorded}); !held {
 		t.Error("an ask whose record failed was not held")
+	}
+}
+
+// ceiledAds is the product where a call reads something as it is prepared, as an upload
+// does with its file: it keeps whom each was prepared for.
+type ceiledAds struct {
+	*fakeAds
+	ceilings []authz.Ceiling
+}
+
+func (a *ceiledAds) Prepare(ctx context.Context, call growth.Call) (growth.Hold, error) {
+	c, bound, err := builtin.CallCeiling(ctx)
+	if err != nil || !bound {
+		return growth.Hold{}, errors.Join(err, errors.New("nobody is named whom the call is for"))
+	}
+	a.ceilings = append(a.ceilings, c)
+	return a.fakeAds.Prepare(ctx, call)
+}
+
+// AN ASK IS PREPARED FOR WHOEVER THE TURN WORKS FOR, as the call itself is made for them.
+// No gate stands before the ask, so it binds them itself.
+//
+// Mutation: prepare it with the context it came with, and an ask shows an administrator the
+// file of somebody whom the agent's requester may not read.
+func TestAGrowthAskIsPreparedForWhoeverTheTurnWorksFor(t *testing.T) {
+	t.Parallel()
+	ads := &ceiledAds{fakeAds: &fakeAds{levels: map[string]growth.Level{"sre": growth.LevelOperate}, budget: "50"}}
+	_, reg := growthTools(t, ads)
+	entry, _ := reg.Lookup(growthSpendTool)
+	turn := growthTurn(t, "sre")
+	turn.Requester = "founder"
+	got, held := builtin.NewCallHold(&askDesk{outcome: sandbox.AskRecorded}, callSeal(t), nil, nil, sandboxtest.Fleet(nil)).Hold(
+		turnctx.WithJob(asSeat("sre"), "launch-1"), turn, tools.HeldCall{Name: growthSpendTool, Entry: entry,
+			Args: map[string]any{"campaign": "c1", "daily_budget": "60.00"}})
+	if !held || len(ads.ceilings) != 1 || ads.ceilings[0].Kind != authz.CeilingRequester || ads.ceilings[0].Principal.Seat != "founder" {
+		t.Errorf("held %t, prepared for %+v: %s", held, ads.ceilings, got.Output)
 	}
 }
 

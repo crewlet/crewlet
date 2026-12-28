@@ -43,6 +43,14 @@ func (f *FleetStore) CreateEmailStop(ctx context.Context, s coord.EmailStop) (co
 	return emailStopClass.create(ctx, f, emailStopEntry(), s)
 }
 
+// ReplaceEmailStop puts s in the place of the stop read at version.
+func (f *FleetStore) ReplaceEmailStop(ctx context.Context, s coord.EmailStop, version uint64) (coord.EmailStop, bool, error) {
+	if err := s.Validate(); err != nil {
+		return coord.EmailStop{}, false, err
+	}
+	return emailStopClass.update(ctx, f, emailStopEntry(), s, version)
+}
+
 // DeleteEmailStop lifts the stop read at version.
 func (f *FleetStore) DeleteEmailStop(ctx context.Context, version uint64) (bool, error) {
 	return emailStopClass.remove(ctx, f, emailStopEntry(), version)

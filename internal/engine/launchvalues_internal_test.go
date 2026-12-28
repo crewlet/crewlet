@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
-	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/github"
@@ -192,7 +191,7 @@ func TestALaunchsCredentialsShareOneDeadline(t *testing.T) {
 func TestALaunchsReadOutlastsEveryIssuersRequest(t *testing.T) {
 	t.Parallel()
 	for vendor, bound := range map[string]time.Duration{
-		"AWS": awsint.ClientTimeout, "Google": googleauth.ClientTimeout, "GitHub": github.ClientTimeout,
+		"Google": googleauth.ClientTimeout, "GitHub": github.ClientTimeout,
 		"a module's vendor": call.Timeout,
 	} {
 		if launchReadBound < bound {

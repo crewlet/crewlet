@@ -18,10 +18,10 @@ import (
 
 func on() *bool { v := true; return &v }
 
-// awsWords are a fixed-level vendor's words, as its catalog hands them.
-var awsWords = capability.Words{Levels: []seataccess.Level{
+// analyticsWords are a fixed-level vendor's words, as its catalog hands them.
+var analyticsWords = capability.Words{Levels: []seataccess.Level{
 	{ID: "read", Name: "Read", Note: "Reads servers."},
-	{ID: "operate", Name: "Operate", Note: "Everything Read does, plus restarting servers."},
+	{ID: "operate", Name: "Operate", Note: "Everything Read does, plus creating key events."},
 	{ID: "administer", Name: "Administer", Note: "Everything Operate does, plus creating servers."},
 }}
 
@@ -31,7 +31,7 @@ var githubWords = capability.Words{Permissions: []seataccess.PermissionSpec{
 	{Key: "statuses", Name: "Commit statuses"}, {Key: "workflows", Name: "Workflows", WriteOnly: true},
 }}
 
-// company is one with GitHub, AWS and Google Cloud connected and an SRE seat
+// company is one with GitHub, Google Analytics and Google Cloud connected and an SRE seat
 // on at the first two.
 func company() *config.Company {
 	return &config.Company{
@@ -39,7 +39,7 @@ func company() *config.Company {
 		Mission:  "Ship it.",
 		Policies: []string{"Only the SRE operates production.", "Every change is reviewed."},
 		Integrations: config.Integrations{
-			GitHub: &config.GitHub{}, AWS: &config.AWS{}, GoogleCloud: &config.GoogleCloud{},
+			GitHub: &config.GitHub{}, GoogleAnalytics: &config.GoogleAnalytics{}, GoogleCloud: &config.GoogleCloud{},
 		},
 		Roles: []config.Role{{
 			Name: "Site Reliability Engineer", Handle: "sre", Kind: org.KindAgent,
@@ -48,7 +48,7 @@ func company() *config.Company {
 					Permissions: map[string]config.PermissionLevel{
 						"contents": config.PermissionWrite, "checks": config.PermissionRead, "statuses": config.PermissionRead,
 					}},
-				AWS: &config.RoleAWS{Enabled: on(), Level: "operate"},
+				GoogleAnalytics: &config.RoleGoogleAnalytics{Enabled: on(), Level: "operate"},
 			},
 		}},
 	}
@@ -62,11 +62,11 @@ func input(c *config.Company) capability.Input {
 		Observed: map[seataccess.Lane]seataccess.Observed{
 			seataccess.LaneGitHub: {Exists: true, Enabled: true,
 				Ceiling: seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead}},
-			seataccess.LaneAWS: {Exists: true, Enabled: true,
-				Credential: &seataccess.Credential{Variable: "AWS_SEAT_SRE", MintedAt: time.Unix(1, 0)}},
+			seataccess.LaneGoogleAnalytics: {Exists: true, Enabled: true,
+				Credential: &seataccess.Credential{Variable: "ANALYTICS_SEAT_SRE", MintedAt: time.Unix(1, 0)}},
 		},
 		Words: map[seataccess.Lane]capability.Words{
-			seataccess.LaneGitHub: githubWords, seataccess.LaneAWS: awsWords,
+			seataccess.LaneGitHub: githubWords, seataccess.LaneGoogleAnalytics: analyticsWords,
 		},
 		Tools: []capability.ToolServer{{Server: "sentry", Allow: []string{"list_issues"},
 			Approve: []string{"resolve_issue"}}},
@@ -76,12 +76,12 @@ func input(c *config.Company) capability.Input {
 func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 	t.Parallel()
 	s := capability.Take(input(company()))
-	if len(s.Integrations) != 2 || s.Integrations[0].Lane != "aws" || s.Integrations[1].Lane != "github" {
-		t.Fatalf("integrations = %+v, want aws then github", s.Integrations)
+	if len(s.Integrations) != 2 || s.Integrations[0].Lane != "github" || s.Integrations[1].Lane != "google_analytics" {
+		t.Fatalf("integrations = %+v, want github then analytics", s.Integrations)
 	}
-	aws, gh := s.Integrations[0], s.Integrations[1]
-	if !aws.On || aws.Level != "operate" || aws.LevelName != "Operate" || aws.LevelNote == "" {
-		t.Errorf("aws = %+v", aws)
+	gh, analytics := s.Integrations[0], s.Integrations[1]
+	if !analytics.On || analytics.Level != "operate" || analytics.LevelName != "Operate" || analytics.LevelNote == "" {
+		t.Errorf("google analytics = %+v", analytics)
 	}
 	if gh.Pending != "statuses:read" || gh.Permissions["statuses"] != "" || gh.Permissions["contents"] != "write" {
 		t.Errorf("github = %+v, want statuses pending and not in effect", gh)
@@ -96,8 +96,8 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 	for _, want := range []string{
 		"## Your access",
 		"Crewlet holds each to the grant an administrator sets for you, whatever a vendor's own settings say",
-		"- AWS: Operate. Everything Read does, plus restarting servers. Your Crewlet grant " +
-			"sets this; an administrator changes it under Settings, Integrations, AWS, Agents.",
+		"- Google Analytics: Operate. Everything Read does, plus creating key events. Your Crewlet grant " +
+			"sets this; an administrator changes it under Settings, Integrations, Google Analytics, Agents.",
 		"- GitHub (acme/api, acme/web): Checks Read-only, Contents Read and write.",
 		"Requested in your Crewlet grant and not in effect yet, until an owner " +
 			"accepts the app's new permissions at GitHub: Commit statuses Read-only.",
@@ -127,7 +127,7 @@ func TestAPermissionOnlyTheAppHoldsIsTheGrantsToAdd(t *testing.T) {
 		"statuses": config.PermissionRead, "workflows": config.PermissionWrite}
 	in.Observed[seataccess.LaneGitHub] = gh
 	held := capability.Take(in)
-	if got := held.Integrations[1].AppHolds; !maps.Equal(got, map[string]string{"checks": "read", "workflows": "write"}) {
+	if got := held.Integrations[0].AppHolds; !maps.Equal(got, map[string]string{"checks": "read", "workflows": "write"}) {
 		t.Fatalf("app holds = %v, want checks read-only and workflows", got)
 	}
 	if text := capability.YourAccess(held, nil); !strings.Contains(text,
@@ -242,11 +242,11 @@ func TestYourAccessIsByteStableWhileAccessIs(t *testing.T) {
 			c.Roles[0].Integrations.GitHub.Repos = []string{"acme/api", "acme/web", "acme/api"}
 		},
 		func(_ *config.Company, in *capability.Input) {
-			aws := in.Observed[seataccess.LaneAWS]
-			aws.Credential = &seataccess.Credential{Variable: "AWS_SEAT_SRE", MintedAt: time.Unix(9_999, 0)}
-			aws.CreatedAt, aws.ChangedByHandAt = time.Unix(5, 0), time.Unix(6, 0)
-			aws.Retired = []seataccess.Retired{{Label: "old-token", Since: time.Unix(2, 0)}}
-			in.Observed[seataccess.LaneAWS] = aws
+			analytics := in.Observed[seataccess.LaneGoogleAnalytics]
+			analytics.Credential = &seataccess.Credential{Variable: "ANALYTICS_SEAT_SRE", MintedAt: time.Unix(9_999, 0)}
+			analytics.CreatedAt, analytics.ChangedByHandAt = time.Unix(5, 0), time.Unix(6, 0)
+			analytics.Retired = []seataccess.Retired{{Label: "old-token", Since: time.Unix(2, 0)}}
+			in.Observed[seataccess.LaneGoogleAnalytics] = analytics
 		},
 	}
 	for i, change := range same {
@@ -259,7 +259,7 @@ func TestYourAccessIsByteStableWhileAccessIs(t *testing.T) {
 		}
 	}
 	c := company()
-	c.Roles[0].Integrations.AWS.Level = "administer"
+	c.Roles[0].Integrations.GoogleAnalytics.Level = "administer"
 	moved := capability.Take(input(c))
 	if moved.Digest() == base.Digest() || capability.YourAccess(moved, nil) == capability.YourAccess(base, nil) {
 		t.Errorf("a level change left the digest and the section as they were")
@@ -297,7 +297,7 @@ func TestASnapshotHoldsNoCredential(t *testing.T) {
 			return "${" + s + "}"
 		}
 		c := company()
-		c.Integrations.AWS.Provisioning = &config.AWSProvisioning{CertificateAuthority: plant()}
+		c.Integrations.GoogleCloud.Provisioning = &config.GoogleCloudProvisioning{FederationKey: plant()}
 		c.Integrations.GitHub.WebhookSecret = ref()
 		c.SkillVariables = map[string]string{"TOKEN": plant()}
 		c.MCPServers = []config.MCPServer{{Name: "sentry", Env: map[string]string{"KEY": plant()},
@@ -311,10 +311,10 @@ func TestASnapshotHoldsNoCredential(t *testing.T) {
 		c.Roles[0].Sandbox = &config.RoleSandbox{Env: map[string]string{"X": plant()},
 			Setup: []config.SandboxSetupStep{{Name: "sre-tools", Files: map[string]string{"/a": plant()}}}}
 		in := input(c)
-		aws := in.Observed[seataccess.LaneAWS]
-		aws.Credential = &seataccess.Credential{Variable: plant(), Others: []string{plant()}, By: plant()}
-		aws.Retired = []seataccess.Retired{{Label: plant()}}
-		in.Observed[seataccess.LaneAWS] = aws
+		analytics := in.Observed[seataccess.LaneGoogleAnalytics]
+		analytics.Credential = &seataccess.Credential{Variable: plant(), Others: []string{plant()}, By: plant()}
+		analytics.Retired = []seataccess.Retired{{Label: plant()}}
+		in.Observed[seataccess.LaneGoogleAnalytics] = analytics
 
 		s := capability.Take(in)
 		rendered := string(s.JSON()) + capability.YourAccess(s, nil) +
@@ -331,10 +331,10 @@ func TestASnapshotHoldsNoCredential(t *testing.T) {
 	}
 }
 
-// told is the snapshot the SRE was last told, with aws at level.
+// told is the snapshot the SRE was last told, with analytics at level.
 func told(level string) capability.Snapshot {
 	c := company()
-	c.Roles[0].Integrations.AWS.Level = level
+	c.Roles[0].Integrations.GoogleAnalytics.Level = level
 	return capability.Take(input(c))
 }
 
@@ -344,8 +344,8 @@ func TestARevertIsToldAsAChangeBack(t *testing.T) {
 	t.Parallel()
 	changes := capability.Diff(told("administer"), told("operate"))
 	if len(changes) != 1 || changes[0].Kind != capability.ChangeLevel ||
-		changes[0].Line != "AWS: your Crewlet grant now sets your level to Operate (was "+
-			"Administer). Everything Read does, plus restarting servers." {
+		changes[0].Line != "Google Analytics: your Crewlet grant now sets your level to Operate (was "+
+			"Administer). Everything Read does, plus creating key events." {
 		t.Fatalf("changes = %+v, want the level back to Operate", changes)
 	}
 	if changes := capability.Diff(told("operate"), told("operate")); len(changes) != 0 {
@@ -358,9 +358,9 @@ func TestARotationIsNoChange(t *testing.T) {
 	t.Parallel()
 	before := capability.Take(input(company()))
 	in := input(company())
-	aws := in.Observed[seataccess.LaneAWS]
-	aws.Credential = &seataccess.Credential{Variable: "AWS_SEAT_SRE", MintedAt: time.Unix(86_400, 0)}
-	in.Observed[seataccess.LaneAWS] = aws
+	analytics := in.Observed[seataccess.LaneGoogleAnalytics]
+	analytics.Credential = &seataccess.Credential{Variable: "ANALYTICS_SEAT_SRE", MintedAt: time.Unix(86_400, 0)}
+	in.Observed[seataccess.LaneGoogleAnalytics] = analytics
 	after := capability.Take(in)
 	if changes := capability.Diff(before, after); len(changes) != 0 || before.Digest() != after.Digest() {
 		t.Errorf("a rotation was a change: %+v", changes)
@@ -379,7 +379,6 @@ func TestEveryKindOfChangeIsTold(t *testing.T) {
 		lines = append(lines, ch.Line)
 	}
 	want := []string{
-		"AWS: no longer in your Crewlet grant.",
 		"GitHub: your Crewlet grant no longer gives Checks (was Read-only).",
 		"GitHub: your Crewlet grant now gives Contents Read-only (was Read and write).",
 		"GitHub: your Crewlet grant now lets you work in acme/docs.",
@@ -387,6 +386,7 @@ func TestEveryKindOfChangeIsTold(t *testing.T) {
 		"GitHub: Workflows Read and write is in your Crewlet grant and not in effect yet: an " +
 			"owner has to accept the app's new permissions at GitHub.",
 		"GitHub: Commit statuses Read-only is now in effect.",
+		"Google Analytics: no longer in your Crewlet grant.",
 		"Google Cloud: you now have your own account at Viewer.",
 		"New tool server: linear.",
 		"sentry: 1 tool now needs a person's approval before each call (list_issues).",
@@ -404,7 +404,7 @@ func TestEveryKindOfChangeIsTold(t *testing.T) {
 func everyKind() (before, after capability.Snapshot) {
 	before = capability.Take(input(company()))
 	c := company()
-	c.Roles[0].Integrations.AWS.Enabled = nil
+	c.Roles[0].Integrations.GoogleAnalytics.Enabled = nil
 	c.Roles[0].Integrations.GoogleCloud = &config.RoleGoogleCloud{Enabled: on(), Level: "viewer"}
 	c.Roles[0].Integrations.GitHub.Repos = []string{"acme/api", "acme/docs"}
 	c.Roles[0].Integrations.GitHub.Permissions["contents"] = config.PermissionRead
@@ -451,9 +451,9 @@ func TestTheChangesBlockIsBounded(t *testing.T) {
 
 func TestATermOfAChangeIsWhatANoteNamesItBy(t *testing.T) {
 	t.Parallel()
-	level := capability.Change{Kind: capability.ChangeLevel, Vendor: "AWS", Lane: "aws",
+	level := capability.Change{Kind: capability.ChangeLevel, Vendor: "Google Analytics", Lane: "google_analytics",
 		From: "Operate", To: "Administer"}
-	if got := level.Terms(); !slices.Equal(got, []string{"AWS", "Operate", "Administer"}) {
+	if got := level.Terms(); !slices.Equal(got, []string{"Google Analytics", "google_analytics", "Operate", "Administer"}) {
 		t.Errorf("level terms = %v", got)
 	}
 	scope := capability.Change{Kind: capability.ChangeScopeRemoved, Vendor: "Google Cloud",

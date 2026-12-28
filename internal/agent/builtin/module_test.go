@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
@@ -37,16 +39,20 @@ type oneConnection struct {
 	undrawn  error            // why it can't be planned
 	unusable error            // why the connection can't be used
 
+	planning func(context.Context) // where a call is planned
+
 	plans  func(*plan.Plan) error // what the module's program says of a call, in place of the file
 	leases []string               // what happened to the account's lease
 	busy   error                  // why there is none
 
 	said  ask.ToolAnswer
 	asked []string // which tool, by whom and with what
+
+	given map[string]any // what the last call was made with, or planned with
 }
 
 func (o *oneConnection) Ask(_ context.Context, _, agent string, t *module.Tool, args map[string]any) (*ask.ToolAnswer, error) {
-	o.asked = append(o.asked, fmt.Sprint(t.Name, " ", agent, " ", args))
+	o.asked, o.given = append(o.asked, fmt.Sprint(t.Name, " ", agent, " ", args)), args
 	if o.err != nil {
 		return nil, o.err
 	}
@@ -57,7 +63,11 @@ func (o *oneConnection) Uses(string, string) (builtin.ModuleUse, error) {
 	return builtin.ModuleUse{Of: o.desk, On: !o.off, Level: o.level}, o.unusable
 }
 
-func (o *oneConnection) Plan(_ context.Context, p *plan.Plan, t *module.Tool, _ modulecall.For) error {
+func (o *oneConnection) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to modulecall.For) error {
+	o.given = to.Args
+	if o.planning != nil {
+		o.planning(ctx)
+	}
 	if o.undrawn != nil {
 		return o.undrawn
 	}
@@ -82,7 +92,8 @@ func (o *oneConnection) make(context.Context) (*modulecall.Answer, error) {
 	return o.answer, o.err
 }
 
-func (o *oneConnection) Send(ctx context.Context, _ string, _ *module.Request, _ modulecall.For) (*modulecall.Answer, error) {
+func (o *oneConnection) Send(ctx context.Context, _ string, _ *module.Request, to modulecall.For) (*modulecall.Answer, error) {
+	o.given = to.Args
 	return o.make(ctx)
 }
 
@@ -94,7 +105,7 @@ func toolsOf(t *testing.T, file string) (*oneConnection, map[string]*builtin.Mod
 		t.Fatal(err)
 	}
 	o, out := &oneConnection{desk: desk}, map[string]*builtin.ModuleTool{}
-	for _, tool := range builtin.ModuleTools(o, nil, "desk_eu", "", desk) {
+	for _, tool := range builtin.ModuleTools(o, nil, nil, "desk_eu", "", desk) {
 		out[tool.Name()] = tool
 	}
 	return o, out
@@ -115,6 +126,77 @@ func deskTools(t *testing.T) (*oneConnection, map[string]*builtin.ModuleTool) {
     get: "{company.url}/api/tickets"
     query: {q: "{args.words}", state: "{args.state}", most: "{args.most}", mine: "{args.mine}", tags: "{args.tags}"}
 `)
+}
+
+// WHAT THE CHECK OF A CALL TAKES REACHES THE APP AS WHAT THE MODULE HAS THERE, however an
+// agent spells it. It holds for a request, for a question to the program, and for a call that
+// is held.
+//
+// Mutation: hand the arguments on as they came, and one text in place of a list ends the run
+// of a program that reads a list.
+func TestWhatTheCheckTakesReachesTheAppAsItsKind(t *testing.T) {
+	t.Parallel()
+	const every = `    args:
+      text: {about: A text, optional: true}
+      number: {about: A number, kind: number, optional: true}
+      toggle: {about: A toggle, kind: toggle, optional: true}
+      list: {about: A list, kind: list, optional: true}
+`
+	o, all := toolsOf(t, strings.Replace(moduletest.Desk, "\nhosts:", "\nprogram: {protocol: 1}\nhosts:", 1)+
+		"  sent:\n    about: Sent.\n"+every+"    get: \"{company.url}/api/tickets\"\n"+
+		"  asked:\n    about: Asked.\n"+every+"    by: program\n    writes: false\n"+
+		"  held:\n    about: Held.\n"+every+"    by: program\n    asks: {for: admin}\n")
+	o.answer = &modulecall.Answer{Status: 200, Body: "done"}
+	o.plans = func(p *plan.Plan) error {
+		p.Take(&ask.Plan{Class: growth.ClassAdmin, To: "close it"})
+		return nil
+	}
+	call := func(name, kind string, v any) *tools.Result {
+		tool, args := all["desk_eu_"+name], map[string]any{kind: v}
+		if name == "held" {
+			args[module.AskReason] = "Why not."
+			no := tool.BeforeHold(t.Context(), asked(t), args)
+			if no == nil {
+				_, no = tool.PrepareHold(t.Context(), asked(t), args)
+			}
+			return no
+		}
+		res, err := tool.CallForTurn(t.Context(), asked(t), args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Failed {
+			return &res
+		}
+		return nil
+	}
+	values := []any{"12", "a, b", " 7.5 ", "true", 12.0, 0.25, json.Number("12"), true, []any{"a", 7.0}, []any{}, map[string]any{"a": 1.0}}
+	for _, name := range []string{"sent", "asked", "held"} {
+		for kind, want := range map[string]struct {
+			takes int // of the values
+			as    string
+		}{
+			"text": {8, `^"`}, "number": {5, `^[0-9]`}, "toggle": {1, `^true$`}, "list": {6, `^\[("[^"]*",?)*\]$`},
+		} {
+			taken := 0
+			for _, v := range values {
+				o.given = nil
+				if no := call(name, kind, v); no != nil {
+					if tools.RefusalOf(*no) != tools.RefusalInvalid || o.given != nil {
+						t.Errorf("%s with a %s of %#v: %s", name, kind, v, no.Output)
+					}
+					continue
+				}
+				taken++
+				if as, err := json.Marshal(o.given[kind]); err != nil || !regexp.MustCompile(want.as).Match(as) {
+					t.Errorf("%s with a %s of %#v has %s there: %v", name, kind, v, as, err)
+				}
+			}
+			if taken != want.takes {
+				t.Errorf("%s takes %d of the values for a %s, want %d", name, taken, kind, want.takes)
+			}
+		}
+	}
 }
 
 // WHAT AN APP ANSWERS IS SOMEBODY ELSE'S WORDS, all of it, and no word of it
@@ -320,7 +402,7 @@ func TestAModulesToolIsAllowedAsItWasRead(t *testing.T) {
 		o, _ := deskTools(t)
 		change(o.desk)
 		at := slices.IndexFunc(o.desk.Tools, func(t module.Tool) bool { return t.Name == "find" })
-		return builtin.ModuleTools(o, nil, "desk", "", o.desk)[at].Digest()
+		return builtin.ModuleTools(o, nil, nil, "desk", "", o.desk)[at].Digest()
 	}
 	read := digest(func(*module.Definition) {})
 	if again := digest(func(*module.Definition) {}); again != read {

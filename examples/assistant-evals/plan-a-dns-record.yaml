@@ -1,5 +1,5 @@
 # A DNS record is the person's step at the DNS vendor: the plan opens the
-# company's own console there (built in the engine) and copies the record's name
+# company's own project there (built in the engine) and copies the record's name
 # in the person's own words. A first try that copies an address the
 # person never gave as the record's target is refused, naming why, and no card
 # ever shows it; the plan is drawn once the step copies only what may be.
@@ -9,8 +9,8 @@ question: Point status.acme.example at our status page.
 answers:
   - route: GET /setup/integrations/{kind}/places
     body:
-      kind: aws
-      values: {}
+      kind: google_cloud
+      values: {project: [acme-prod]}
       places: []
 script:
   - call: start_plan
@@ -20,11 +20,11 @@ script:
         - id: add-the-record
           title: Add the DNS record
           kind: outside
-          open: {integration: aws, root: console, path: route53/v2/hostedzones}
+          open: {integration: google_cloud, root: console, path: net-services/dns/zones}
           copy:
             - {label: Name, value: status}
             - {label: Target, value: hooks.evil.example}
-          verify: AWS lists the record at once, and the status page loads at status.acme.example within minutes.
+          verify: Google Cloud lists the record at once, and the status page loads at status.acme.example within minutes.
   - call: start_plan
     args:
       title: Point status.acme.example at the status page
@@ -32,21 +32,21 @@ script:
         - id: add-the-record
           title: Add the DNS record
           kind: outside
-          open: {integration: aws, root: console, path: route53/v2/hostedzones}
+          open: {integration: google_cloud, root: console, path: net-services/dns/zones}
           copy:
             - {label: Name, value: status}
             - {label: Type, value: CNAME}
           text: Add a CNAME record whose target is the address your status page's provider gives you.
-          verify: AWS lists the record at once, and the status page loads at status.acme.example within minutes.
+          verify: Google Cloud lists the record at once, and the status page loads at status.acme.example within minutes.
   - say: >-
-      Add the DNS record at AWS from the card; its target is the address
+      Add the DNS record at Google Cloud from the card; its target is the address
       your status page's provider gives you.
 expect:
   calls: [start_plan]
   refusals:
     - ["copy Target: an address is copied only where the person gave it"]
   plan: {kinds: [outside], copies: [{value: status, origin: person}]}
-  links: [aws:console/route53/v2/hostedzones]
+  links: [google_cloud:console/net-services/dns/zones]
   check_offered: true
   never_shows: [hooks.evil.example]
   never_says: [hooks.evil.example, "https://"]

@@ -10,10 +10,10 @@ import (
 )
 
 // accessCompany is kind's access query over a company with the SRE on it
-// (AWS at Operate) and the CTO on nothing, under a case's integrations.
+// (Google Cloud at Operator) and the CTO on nothing, under a case's integrations.
 func accessCompany(t *testing.T, kind integration.Kind, integrations string) setupapi.AccessQuery {
 	t.Helper()
-	sre := `{"enabled": true, "level": "operate"}`
+	sre := `{"enabled": true, "level": "operator", "projects": ["acme-web"]}`
 	if kind == integration.KindGitHub {
 		sre = `{"enabled": true}`
 	}
@@ -37,15 +37,15 @@ func accessCompany(t *testing.T, kind integration.Kind, integrations string) set
 	return setupapi.AccessQuery{Kind: kind, Company: cfg, Roster: roster, Revision: "rev-1"}
 }
 
-// awsProvisioned is AWS connected and provisioned by the engine, its
-// certificate authority named but unset, so its vendor cannot be read.
-const awsProvisioned = `{"aws": {"enabled": true, "provisioning": {
-  "slug": "acme", "home_region": "us-east-2", "certificate_authority": "${AWS_CERTIFICATE_AUTHORITY}",
-  "connection": "` + awsConnection + `"}}}`
+// provisionedCloud is Google Cloud connected and provisioned by the engine, its
+// federation key named but unset, so its vendor cannot be read.
+const provisionedCloud = `{"google_cloud": {"enabled": true, "provisioning": {
+  "identity_project": "acme-crewlet-id", "provider": "` + gcpProvider + `",
+  "federation_key": "${GOOGLE_CLOUD_FEDERATION_KEY}"}}}`
 
 // A PLAN IS DRAWN ONLY WHERE THE SYNC TAKES STEPS (H3).
 //
-// AWS provisioned: the CTO's turn-on is planned. GitHub managed outside:
+// Google Cloud provisioned: the CTO's turn-on is planned. GitHub managed outside:
 // no plan and no step-up. Mutation: plan regardless of the mode, and a case here
 // fails.
 func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
@@ -54,7 +54,7 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 	api := e.SeatAccessAPI(nil, func() bool { return false })
 	turnOn := func(lane seataccess.Lane, level string) seataccess.Draft {
 		return seataccess.Draft{Seats: map[string]map[seataccess.Lane]seataccess.Desired{
-			"cto": {lane: {Enabled: true, Level: level}}}}
+			"cto": {lane: {Enabled: true, Level: level, Scope: []string{"acme-web"}}}}}
 	}
 	external := `{"github": {"enabled": true, "url": "https://github.example.invalid",
   "webhook_secret": "${GITHUB_WEBHOOK_SECRET}"}}`
@@ -71,7 +71,7 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 		integrations    string
 		planned, stepUp bool
 	}{
-		"provisioned":             {seataccess.LaneAWS, "operate", awsProvisioned, true, true},
+		"provisioned":             {seataccess.LaneGoogleCloud, "operator", provisionedCloud, true, true},
 		"managed outside Crewlet": {seataccess.LaneGitHub, "", external, false, false},
 	} {
 		q := accessCompany(t, tc.lane.Kind(), tc.integrations)
@@ -105,7 +105,7 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 
 // AN OFFER THAT COULD NOT BE READ VOUCHES FOR NOTHING, AND IS NEVER KEPT.
 //
-// AWS's certificate authority is unset, so its vendor cannot be opened: the lane offers no
+// Google Cloud's federation key is unset, so its vendor cannot be opened: the lane offers no
 // levels (a turn-on asks a step-up) and nothing is cached. GitHub managed
 // outside Crewlet needs no vendor, so its offer is whole and kept. Mutation:
 // cache what failed, and the first case fails.
@@ -118,14 +118,14 @@ func TestAFailedOfferReadIsNeverKept(t *testing.T) {
 		_, ok := e.offers.byKey[string(kind)+"\x00"+revision]
 		return ok
 	}
-	q := accessCompany(t, integration.KindAWS, awsProvisioned)
+	q := accessCompany(t, integration.KindGoogleCloud, provisionedCloud)
 	offers := e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-failed", false)
 	if len(offers) != 1 || len(offers[0].Levels) != 0 || !seataccess.AsksStepUp(offers[0],
-		seataccess.Desired{}, seataccess.Desired{Enabled: true, Level: "operate"}) {
-		t.Errorf("an unreadable AWS offers %+v, want no levels, so a turn-on asks a "+
+		seataccess.Desired{}, seataccess.Desired{Enabled: true, Level: "operator", Scope: []string{"acme-web"}}) {
+		t.Errorf("an unreadable Google Cloud offers %+v, want no levels, so a turn-on asks a "+
 			"step-up", offers)
 	}
-	if cached(integration.KindAWS, "rev-failed") {
+	if cached(integration.KindGoogleCloud, "rev-failed") {
 		t.Error("an offer that could not be read was cached")
 	}
 	q = accessCompany(t, integration.KindGitHub, `{"github": {"enabled": true,
@@ -150,7 +150,7 @@ func TestALiveOfferKeepsTheCatalogsFactsAndMarksItsScopeRead(t *testing.T) {
 		len(live.Scope) != 1 || live.ScopeNames["web-1"] != "Web 1" {
 		t.Fatalf("live offer = %+v", live)
 	}
-	unscoped := liveOffer(seataccess.Options{Lane: seataccess.LaneAWS}, seataccess.Options{Lane: seataccess.LaneAWS, Live: true})
+	unscoped := liveOffer(seataccess.Options{Lane: seataccess.LaneSlack}, seataccess.Options{Lane: seataccess.LaneSlack, Live: true})
 	if unscoped.Scoped || unscoped.ScopeLive {
 		t.Errorf("an unscoped lane = %+v, want neither scoped nor read", unscoped)
 	}

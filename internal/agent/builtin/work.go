@@ -16,7 +16,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/words"
@@ -215,14 +214,8 @@ type WorkDeps struct {
 	// a captured roster would go stale.
 	Seats func() []colleague.Seat
 
-	// FleetSeat is an agent seat as the fleet's active revision holds it, which
-	// an answer choosing a grant is checked against (ADR-0118). Nil refuses every
-	// grant choice.
-	FleetSeat func(ctx context.Context, handle string) (*org.Role, error)
-
-	// Grants is the engine's half of an agent's request for one integration
-	// permission and its answer. Nil omits request_access's integration form and
-	// refuses every answer choosing such a grant.
+	// Grants is the engine's half of an agent's request for access and of its answer.
+	// Nil refuses every request for one, and every answer choosing a grant.
 	Grants GrantDesk
 
 	// Holders says whose record somebody else's LOGIN names ([iam.OwnerOf]'s

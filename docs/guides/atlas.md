@@ -16,7 +16,7 @@ The atlas draws what the engine already knows plus what people holding Atlas add
 
 | Lane | What fills it in this version |
 |---|---|
-| Entry | the host names the engine answers at (`api.external_url`, `api.public.external_url`), the names in the DNS of AWS and what each points at, and the domains, names and certificates a connected module reads ([what integrations read](../concepts/atlas.md#what-integrations-read)) |
+| Entry | the host names the engine answers at (`api.external_url`, `api.public.external_url`), and the domains, names and certificates a connected module reads, with what each name points at ([what integrations read](../concepts/atlas.md#what-integrations-read)) |
 | Services | Crewlet itself on its nodes, the containers on each server you [let the atlas read](#reading-inside-a-server), the services a Gitlet repository's deploy files declare (shown as likely; [what a repository's files declare](../concepts/atlas.md#what-a-repositorys-files-declare)), and what people add |
 | Runtime | each node of the engine's fleet (address for administrators only, marked internal), and the servers the SSH integration declares with the open ports of each one you let the atlas read |
 | Data | the engine's own event stream and object store as its nodes say them, the databases, queues and buckets a Gitlet repository's compose files, manifests and charts name (likely), and what people add |

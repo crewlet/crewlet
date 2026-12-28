@@ -824,8 +824,7 @@ func NativeToolDeps(e *engine.Engine) (builtin.WorkDeps, builtin.PageDeps) {
 			// one — the same check every seat's tools make.
 			// AND THE FLEET'S SEATS, which an answer choosing a grant is
 			// checked against (ADR-0118).
-			FleetSeat: e.FleetSeat,
-			Grants:    e.GrantDesk(),
+			Grants: e.GrantDesk(),
 			Seats: func() []colleague.Seat {
 				c := e.Company()
 				if c == nil {

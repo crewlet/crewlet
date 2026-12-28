@@ -108,6 +108,11 @@ type EmailStops interface {
 	// reports false, writing nothing, where one stands.
 	CreateEmailStop(ctx context.Context, s EmailStop) (EmailStop, bool, error)
 
+	// ReplaceEmailStop puts s where the stop read at version stands, in one step: a stop that is
+	// lifted and set anew lets an email through in between. It answers the stop as stored, and
+	// reports false, writing nothing, where that one stands no more. A version of zero never holds.
+	ReplaceEmailStop(ctx context.Context, s EmailStop, version uint64) (EmailStop, bool, error)
+
 	// DeleteEmailStop lifts the stop read at version, and reports false, lifting
 	// nothing, where that one stands no more. A version of zero never holds.
 	DeleteEmailStop(ctx context.Context, version uint64) (bool, error)

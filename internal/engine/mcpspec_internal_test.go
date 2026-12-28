@@ -203,8 +203,6 @@ func TestEveryPassThatMintsASeatsCredentialDeclaresItsPlan(t *testing.T) {
 		// Both read the agent's Atlassian account.
 		integration.KindJira:       "reads the account the atlassian pass mints",
 		integration.KindConfluence: "reads the account the atlassian pass mints",
-		// Issued at use through the broker.
-		integration.KindAWS: "no pass mints a seat's AWS credential",
 		// Signed at use.
 		integration.KindSSH: "no pass mints a seat's SSH credential",
 		// The system user's tokens stay in the engine, which makes every call (ADR-0170).
