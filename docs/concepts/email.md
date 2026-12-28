@@ -456,11 +456,13 @@ The processes that open emails and the programs of the two models that check the
 
 Some providers put the domain behind each name by themselves, and then you enter only what stands before it. Some put a proxy for web pages before each address as well, such as Cloudflare's, which takes no email: turn it off for the `A` entry. The DKIM value comes in two pieces as well, for a form that takes no more than 255 characters. Where several of your servers can take email, the entries list all of them until `server_name` points to some, and then those alone.
 
+**With [`outgoing_name`](#on-kubernetes)** there is an `A` entry for that name too, with the address that your server sends from, and the SPF entry lists that one as neutral, with `?ip4:` in front of it: other programs may send from there, so your emails prove themselves by their signature alone. The address behind `server_name` is one that only you know, so its entry is printed without.
+
 What somebody has entered already is named and never called missing, since it may be there on purpose: an `MX` entry that leads the domain's email elsewhere, or one that says that it takes none. An SPF entry that lets everybody send, such as one with `+all`, counts as wrong.
 
 **A new entry can take an hour or longer to be seen.** DNS servers keep what they have heard, that there is no such entry too. Asked are the ones your server is set up with, and never its own `/etc/hosts`. If your network has a DNS server of its own that gives the mail server's name an address inside, it has to say what the world is told.
 
-**The reverse name** of the server's address has to be `mx.agents.example.com` too. You set that where you rent the server, which calls it reverse DNS, rDNS or PTR. Large mail servers take nothing from an address without one.
+**The reverse name** of the address that your server sends from has to be `mx.agents.example.com` too, or `outgoing_name` where you have one. You set that where you rent the server, which calls it reverse DNS, rDNS or PTR. Large mail servers take nothing from an address without one.
 
 **With [a relay](#through-a-relay)** the SPF entry lists its servers instead of yours, so its own pages say what to enter, and the reverse name doesn't matter.
 
@@ -481,6 +483,8 @@ Mail servers hand each other email at port 25. Your firewall has to let others i
 | DigitalOcean | [shut](https://docs.digitalocean.com/support/why-is-smtp-blocked/), as are 465 and 587 |
 
 Where it stays shut outwards, your agents' email leaves through a relay.
+
+**Whatever stands in front of it has to say who connects.** SPF, the limits of a network and who goes first at the checks all go by that address. A router or a load balancer that passes connections on with it needs nothing. One that connects under an address of its own has to put a PROXY line in front of each connection, [and you name it](../guides/deployment.md#a-load-balancer-in-front-of-it). Whoever comes with an address from inside a network is told to try again later, since nobody can tell who that is, and the alarm `email_not_taken` says so once that goes on. A load balancer that only looks whether the port is open says nothing, and counts for nothing.
 
 ### Through a relay
 
@@ -510,8 +514,6 @@ The test [`out_25`](#a-servers-tests) then asks the relay instead of port 25 whe
 - **A relay of your own** can stand in your own network. Where its certificate is from an authority of your own, put that one's certificate, as a PEM file, into `/etc/ssl/certs` on each server, and start the engine again.
 - **Some relays put a return address of their own in place of ours**, and keep the notices of [what comes back](#an-email-that-comes-back). Their web page shows them then, and no agent hears of them.
 - **Some take no email without a return address.** The [fixed sentence](#until-it-may-leave) is one, so nobody goes around in circles with an automatic reply. It never arrives through such a relay.
-
-**Nothing in front of it may hide who connects**, such as a load balancer with an address of its own. SPF, the limits of a network and who goes first at the checks all go by that address. Whoever comes with one from inside a network is told to try again later, since nobody can tell who that is.
 
 ### No agent's container at port 25
 
@@ -556,7 +558,47 @@ WantedBy=multi-user.target
 
 - **Docker or Podman without root** sends what a container sends as if the server itself did, so no such line tells the two apart. A mail server's containers need the one that root runs.
 - **An engine that runs in a container itself** is held by the same line. Give the agents' containers a network of their own, `docker network create -o com.docker.network.bridge.name=agents0 agents` with `providers.sandbox.local.network: agents`, and have the line name it: `-i agents0` for `iptables`, `iifname agents0` before `tcp` for `nft`.
-- **In a pod on Kubernetes** this version of Crewlet can't try it. Where agents' commands may run in one, no door opens.
+- **A pod on Kubernetes** is held by a rule of the cluster, and [each is tried](#agents-pods) before its agent starts.
+
+### On Kubernetes
+
+[crewlet-operator](https://github.com/crewlet/crewlet-operator) sets a cluster up for email, and says [what your cloud needs](https://github.com/crewlet/crewlet-operator/blob/main/docs/guides/offering-email.md). Whoever does it by hand needs the same:
+
+- **A load balancer for each company**, a `Service` of type `LoadBalancer` that leads port 25 to `mail.port: 2525` of the engine's pod. With `externalTrafficPolicy: Local` the writer's address comes along, unless the load balancer is a proxy: then it has to [send its PROXY line](../guides/deployment.md#a-load-balancer-in-front-of-it). It costs money with email off too: `server_name` leads to its address, so it stays.
+- **A name for the way out.** A pod's connections leave from the address of its node or of a gateway, which isn't the load balancer's. Give that address a name of its own, an `A` entry that leads to it and that reverse name, and write the name as `email.outgoing_name`. Best is an address that stays: once it changes, your agents still get email, and theirs waits until the entries fit again.
+- **Port 25 outwards.** Google Cloud and DigitalOcean keep it shut, Azure does but for some contracts, and Amazon and Hetzner until you ask ([Port 25](#port-25)). There your agents' email leaves [through a relay](#through-a-relay). What comes in needs none.
+- **Nodes whose Linux can lock a process in** ([Landlock](#what-opens-an-email)). Google's own system for nodes has it on only since December 2026, so upgrade yours first. The test `lock` says what is missing, and on which node where [`CREWLET_KUBERNETES_NODE`](../reference/environment-variables.md#core) is set.
+- **[The memory](../reference/memory.md#every-line)** of a mail server whose agents work in pods.
+
+#### Agents' pods
+
+What keeps an agent's pod from port 25 is a `NetworkPolicy` that names every other port. A policy can only allow, so one beside it that lets the same pods out everywhere undoes it:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: no-mail-from-boxes, namespace: crewlet-boxes}
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/managed-by: crewlet, app.kubernetes.io/component: box}
+    # Ask Crewlet's box, which may reach nothing at all
+    matchExpressions: [{key: crewlet.ai/box-for, operator: NotIn, values: [question]}]
+  policyTypes: [Egress]
+  egress:
+    - ports:
+        - {protocol: TCP, port: 1, endPort: 24}
+        - {protocol: TCP, port: 26, endPort: 65535}
+        - {protocol: UDP, port: 1, endPort: 65535}
+```
+
+The cluster's network plugin has to carry it out, and not all do. Amazon's does only once you switch that on, and lets a new pod do everything for a moment unless it is in its [strict mode](https://docs.aws.amazon.com/eks/latest/userguide/cni-network-policy-configure.html). Agents' email isn't offered on Amazon's IPv6 clusters.
+
+So **Crewlet tries each pod itself**, from inside and before the agent's run is in it: whether it reaches port 25 of a mail server that the engine has just reached, over IPv4 and IPv6.
+
+- **A pod that gets there runs no agent.** It is asked again for four seconds, since some plugins are late with a new pod's rule, and then taken away. The run fails with the reason, `boxes_25` says no, and the door shuts. A minute after you mend the rule it opens again.
+- **A pod that doesn't starts its agent**, two seconds later than it would, or at once where the plugin refuses what others drop. That is once for each pod, and not for each run in it.
+- **Where the engine itself reaches no mail server** a pod that doesn't either shows nothing, so the agent starts and the door stays as it is. With a relay, the SPF entry decides then: it doesn't list you.
+- **Port 443 is tried beside it.** A plugin that doesn't know `endPort` lets such a pod out at port 1 alone, so your agents have no web. `boxes_25` and the log (`email_pod_without_web`) say so.
 
 ## Turning it on
 
@@ -577,7 +619,9 @@ The switch says what the company wants. Its agents have email only while all of 
 
 ### A server's tests
 
-Each server with [the role](#the-role) can be a mail server. It opens its door, and its port with it, only once each of its tests has said yes to the settings it runs. "Can't tell", as where a DNS server or the coordination store doesn't answer, neither opens a door nor shuts one. A no says what to do about it.
+Each server with [the role](#the-role) can be a mail server. It opens its door, and its port with it, only once each of its tests has said yes to the settings it runs, but for the three about the way out: `dns`, `reverse_name` and `out_25` decide about sending alone. "Can't tell", as where a DNS server or the coordination store doesn't answer, neither opens a door nor shuts one. A no says what to do about it.
+
+**Nothing leaves before the way out is in order once**: `address` and those three have to have said yes. After that a no of theirs has your agents' emails wait, and "can't tell" doesn't. So a server that comes back with another address, as a pod on another node does, goes on taking email while you mend the entries.
 
 | Test | Yes when | Asked | A later no |
 |---|---|---|---|
@@ -586,9 +630,9 @@ Each server with [the role](#the-role) can be a mail server. It opens its door, 
 | `check_second_model` | the same of the second | the same | the same |
 | `address` | `server_name` points to this server | every minute, and every hour once the door is open | holds back sending |
 | `dns` | the `MX`, `A`, SPF, DKIM and DMARC [entries](#the-dns-entries) stand, so that an email from this server, signed with the company's key, is proven. With a relay the SPF entry has to list others than your servers | the same | holds back sending |
-| `reverse_name` | this server's address leads back to its name, or you have a relay | the same | holds back sending |
+| `reverse_name` | the address that this server sends from leads back to its name, or to `outgoing_name`, or you have a relay | the same | holds back sending |
 | `out_25` | the mail server of Gmail or of Outlook.com says hello to this one at [port 25](#port-25), or [your relay](#through-a-relay) takes the login and email from your domain | the same | holds back sending |
-| `boxes_25` | [no agent's container](#no-agents-container-at-port-25) on this server reaches port 25, or nobody takes what it sends from there for your agents' email | the same | shuts the door |
+| `boxes_25` | [no agent's container](#no-agents-container-at-port-25) on this server reaches port 25, or nobody takes what it sends from there for your agents' email; and [no agent's pod](#agents-pods) that it makes does | the same | shuts the door |
 | `other_boxes_25` | every other server says the same of its own | every minute | shuts the door |
 | `port` | Crewlet can listen at [port 25](#port-25), or at the one that `mail.port` names | every minute | shuts the door |
 | `lock` | an email of Crewlet's own was taken, proven and read here, in [processes that reach nothing](#what-opens-an-email) | every minute, and every hour once the door is open | shuts the door |

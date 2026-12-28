@@ -2650,9 +2650,23 @@ It lasts until the machine starts again. Write it into the file that your system
 
 A right given to the file itself, `setcap` on the binary, is gone with the next upgrade, and a unit with `NoNewPrivileges=yes` never gets it.
 
-**Nothing in front of the port may hide who connects**, such as a load balancer with an address of its own: [an email is judged by it](../concepts/email.md#port-25).
-
 If the port is taken, that is often a mail program that came with the system and listens at `127.0.0.1:25` for the machine's own notices. Name the machine's public address as [`mail.host`](../concepts/configuration.md#mail), and both have their place.
+
+### A load balancer in front of it
+
+[An email is judged by the address](../concepts/email.md#port-25) of the mail server that brings it. A load balancer that passes that address on needs no setting. One that is a proxy connects with an address of its own, so it has to put a [PROXY line](https://www.haproxy.org/download/3.1/doc/proxy-protocol.txt) in front of each connection, of version 1 or 2, and the node's file has to name the addresses it connects from:
+
+```yaml
+mail:
+  port: 2525
+  trusted_proxies: [10.0.9.0/24]
+```
+
+- **Name the load balancer's own addresses and nothing wider.** Whoever connects from one of them says whom he brings, and is believed. The line of anybody else is no mail, and ends the connection.
+- **Turn on both or neither.** A load balancer that is named and sends no line within five seconds brings no email, and neither does one that sends it unnamed. The alarm [`email_not_taken`](../reference/alarms.md) says which of the two is missing, once that has kept emails out for five minutes.
+- **Its own checks of the port need nothing**: a connection that says nothing, or whose line names nobody, counts for nothing.
+
+With HAProxy it is `send-proxy-v2` on the `server` line. On Kubernetes most clouds take an annotation of the `Service` ([On Kubernetes](../concepts/email.md#on-kubernetes)).
 
 ## Observability
 
