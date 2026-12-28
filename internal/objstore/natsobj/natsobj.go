@@ -889,33 +889,11 @@ func (b *Backend) Seal(ctx context.Context) error {
 	return nil
 }
 
-// info is the bucket's stream info as the stream's LEADER answered it, asked
-// as a metadata read is ([jsprovision.ReadBounded]).
-//
-// ASKED AGAIN WHILE NOBODY ANSWERS, because only the leader does: a member
-// that still believes in a leader its group has lost returns without a word
-// (jsStreamInfoRequest), so one request would wait out the deadline, or the
-// client's five seconds with none, for a reply nobody sends.
-// THROUGH A HANDLE OF EACH REQUEST'S OWN, never [Backend]'s stream: the
-// client caches an info reply on the handle with no lock, the hedge can have
-// two requests out, and the bucket's handle serves every get and listing. A
-// leaderless answer is waited out ([leaderReads]), a member's own copy among
-// them ([jsapi.LeaderlessInfo]): its bytes and its clock are not the leader's.
+// info is the bucket's stream info as the stream's LEADER states it, never as a
+// member answers from its own copy, whose bytes and clock are not the leader's
+// ([jsapi.Leader.Info]). An election is waited out ([leaderReads]).
 func (b *Backend) info(ctx context.Context) (*jetstream.StreamInfo, error) {
-	return jsprovision.ThroughElection(ctx, Stream, func(ctx context.Context) (*jetstream.StreamInfo, error) {
-		info, err := jsprovision.ReadBounded(ctx, b.js.Options().DefaultTimeout,
-			func(ctx context.Context) (*jetstream.StreamInfo, error) {
-				stream, err := b.js.Stream(ctx, Stream)
-				if err != nil {
-					return nil, err
-				}
-				return stream.CachedInfo(), nil
-			}, nil)
-		if err == nil && info != nil && info.Cluster != nil && info.Cluster.Leader == "" {
-			return nil, fmt.Errorf("natsobj: read the %s stream's info: %w", Stream, jsapi.LeaderlessInfo())
-		}
-		return info, err
-	})
+	return jsprovision.ThroughElection(ctx, Stream, b.leader.Info)
 }
 
 // metaSubject is the subject the bucket keeps name's metadata on, and
@@ -1873,19 +1851,18 @@ func (b *Backend) Delete(ctx context.Context, name string) error {
 }
 
 // purgeThrough removes subject's messages up to and including the stream
-// sequence seq, asked as a metadata write is ([jsprovision.Timing.Write]),
-// which asks again after a request nobody answered or one a member answered
-// while it had not seen its leader, so the leader may apply both.
+// sequence seq, asked again after a request nobody answered or one a member
+// refused while it had not seen its leader ([jsapi.Leader.Purge]), so the leader
+// may apply both.
 //
 // THE BOUND IS WHAT MAKES THAT SAFE: a second purge removes nothing written
 // after the message the delete read, where one by subject alone would remove
 // an object put under the name in between. That a name is never reused
 // ([objstore.Key]) is why it rarely matters, not what the delete rests on.
 func (b *Backend) purgeThrough(ctx context.Context, subject string, seq uint64) error {
-	return b.timing.Write(ctx, func(ctx context.Context) error {
-		// The server keeps from the sequence named: seq+1 keeps what follows.
-		return b.stream.Purge(ctx, jetstream.WithPurgeSubject(subject), jetstream.WithPurgeSequence(seq+1))
-	}, nil)
+	// The server keeps from the sequence named: seq+1 keeps what follows.
+	_, err := b.leader.Purge(ctx, b.timing, subject, seq+1)
+	return err
 }
 
 // purge removes every message on subject, asked again as [Backend.purgeThrough]
@@ -1893,9 +1870,8 @@ func (b *Backend) purgeThrough(ctx context.Context, subject string, seq uint64) 
 // before to bound them, and nothing writes them again, since a NUID is one
 // put's.
 func (b *Backend) purge(ctx context.Context, subject string) error {
-	return b.timing.Write(ctx, func(ctx context.Context) error {
-		return b.stream.Purge(ctx, jetstream.WithPurgeSubject(subject))
-	}, nil)
+	_, err := b.leader.Purge(ctx, b.timing, subject, 0)
+	return err
 }
 
 // metaSubjects is every subject the bucket keeps an object's metadata on:

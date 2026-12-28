@@ -2,43 +2,46 @@ package natsobj_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/objstore"
 )
 
-// stampedClient is a client whose every stream info carries the timestamp
-// stamp holds, where it holds one, in place of the server's: a leader whose
-// clock is not this machine's.
-type stampedClient struct {
+// statedClient is a client that is asked for the stream's info by asked, and has
+// states change what its leader stated, each where it is set. A page of the
+// stream's subjects goes by untouched.
+type statedClient struct {
 	jetstream.JetStream
-	stamp *atomic.Pointer[time.Time]
+	asked  func(context.Context) error
+	states func(*jetstream.StreamInfo)
 }
 
-func (c stampedClient) Stream(ctx context.Context, name string) (jetstream.Stream, error) {
-	stream, err := c.JetStream.Stream(ctx, name)
-	if err != nil {
+func (c *statedClient) RequestWithContext(ctx context.Context, subject string, req []byte) (*nats.Msg, error) {
+	info := len(req) == 0 && strings.Contains(subject, ".STREAM.INFO.")
+	if info && c.asked != nil {
+		if err := c.asked(ctx); err != nil {
+			return nil, err
+		}
+	}
+	reply, err := c.Conn().RequestWithContext(ctx, subject, req)
+	if err != nil || !info || c.states == nil {
+		return reply, err
+	}
+	var said jetstream.StreamInfo
+	if err := json.Unmarshal(reply.Data, &said); err != nil {
 		return nil, err
 	}
-	return stampedStream{Stream: stream, stamp: c.stamp}, nil
-}
-
-type stampedStream struct {
-	jetstream.Stream
-	stamp *atomic.Pointer[time.Time]
-}
-
-func (s stampedStream) CachedInfo() *jetstream.StreamInfo {
-	info := *s.Stream.CachedInfo()
-	if at := s.stamp.Load(); at != nil {
-		info.TimeStamp = *at
-	}
-	return &info
+	c.states(&said)
+	reply.Data, err = json.Marshal(said)
+	return reply, err
 }
 
 // THE BUCKET'S CLOCK IS ITS STREAM'S: the timestamp the leader puts on the
@@ -48,7 +51,11 @@ func (s stampedStream) CachedInfo() *jetstream.StreamInfo {
 func TestTheBucketsClockIsItsStreamsTime(t *testing.T) {
 	t.Parallel()
 	stamp := &atomic.Pointer[time.Time]{}
-	b := open(t, stampedClient{JetStream: memberClient(t), stamp: stamp})
+	b := open(t, &statedClient{JetStream: memberClient(t), states: func(info *jetstream.StreamInfo) {
+		if at := stamp.Load(); at != nil {
+			info.TimeStamp = *at
+		}
+	}})
 
 	leader := time.Date(2031, 3, 4, 5, 6, 7, 891011, time.FixedZone("leader", 2*3600))
 	stamp.Store(&leader)

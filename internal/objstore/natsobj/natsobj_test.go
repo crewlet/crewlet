@@ -334,10 +334,10 @@ func TestADeleteRemovesNothingWrittenAfterTheMetadataItRead(t *testing.T) {
 	if err := b.Put(t.Context(), name, strings.NewReader("first"), objstore.PutMeta{}); err != nil {
 		t.Fatal(err)
 	}
-	between := &puttingStream{put: func(ctx context.Context) error {
+	between := &puttingClient{put: func(ctx context.Context) error {
 		return b.Put(ctx, name, strings.NewReader("second"), objstore.PutMeta{})
 	}}
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { between.Stream = s; return between })
+	natsobj.SwapLeader(t, b, func(inner jetstream.JetStream) jetstream.JetStream { between.JetStream = inner; return between })
 	if err := b.Delete(t.Context(), name); err != nil {
 		t.Fatal(err)
 	}
@@ -354,20 +354,20 @@ func TestADeleteRemovesNothingWrittenAfterTheMetadataItRead(t *testing.T) {
 	}
 }
 
-// puttingStream runs put once, before the first purge it forwards: a flag,
+// puttingClient runs put once, before the first purge it forwards: a flag,
 // not a sync.Once, since a failed put purges its leftovers through here.
-type puttingStream struct {
-	jetstream.Stream
+type puttingClient struct {
+	jetstream.JetStream
 	put  func(context.Context) error
 	done atomic.Bool
 	err  error
 }
 
-func (s *puttingStream) Purge(ctx context.Context, opts ...jetstream.StreamPurgeOpt) error {
-	if s.done.CompareAndSwap(false, true) {
-		s.err = s.put(ctx)
+func (c *puttingClient) RequestWithContext(ctx context.Context, subject string, req []byte) (*nats.Msg, error) {
+	if strings.Contains(subject, ".STREAM.PURGE.") && c.done.CompareAndSwap(false, true) {
+		c.err = c.put(ctx)
 	}
-	return s.Stream.Purge(ctx, opts...)
+	return c.Conn().RequestWithContext(ctx, subject, req)
 }
 
 // A DELETE INTERRUPTED BETWEEN ITS TWO PURGES LEAVES PIECES NOTHING NAMES, and
