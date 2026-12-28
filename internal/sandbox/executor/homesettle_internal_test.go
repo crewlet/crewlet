@@ -260,9 +260,56 @@ func isSetAside(h *placedHome, text, said string) bool {
 	return slices.ContainsFunc(aside, func(at string) bool { return strings.Contains(said, at) && readAt(at) == text })
 }
 
+// saveApart is how many programs [savesAt] goes on by, away from the settings file. 1 has it save at every one,
+// nearly three times the work, and found no end that 7 doesn't.
+const saveApart = 7
+
+// savedEnd is how a save at one program ended: what the home's path reads, whether that was the link
+// again as the script had ended, and whether what was saved is set aside, named.
+type savedEnd struct {
+	reads         string
+	linked, aside bool
+}
+
+// savesAt is how a save ends at each of the programs started. It saves at each that names one of files or
+// writes what the shell opened for it (a bare cat), at the one behind it, and at every [saveApart]th from
+// offset on. Where two of those next to each other end differently, it saves at all between them; what it passes
+// over is between two that end alike, and counts as they do.
+func savesAt(started, files []string, offset int, save func(n int) savedEnd) []savedEnd {
+	ends, saved := make([]savedEnd, len(started)), make([]bool, len(started))
+	at := func(i int) {
+		if !saved[i] {
+			ends[i], saved[i] = save(i+1), true
+		}
+	}
+	near := func(i int) bool {
+		args := strings.Fields(started[i])
+		return len(args) == 1 && args[0] == "cat" || slices.ContainsFunc(args, func(a string) bool { return slices.Contains(files, a) })
+	}
+	last := 0
+	for i := range started {
+		if i != 0 && i != len(started)-1 && !near(i) && !near(i-1) && i%saveApart != offset%saveApart {
+			continue
+		}
+		at(i)
+		if ends[i] != ends[last] {
+			for between := last + 1; between < i; between++ {
+				at(between)
+			}
+		}
+		for between := last + 1; between < i; between++ {
+			if !saved[between] {
+				ends[between] = ends[last]
+			}
+		}
+		last = i
+	}
+	return ends
+}
+
 // A SAVE WITHIN A LAUNCH OR A PUT-BACK STAYS, at whatever program it comes, beside what was changed
 // before it or in place of it, an earlier look having taken that up. Between the last look at the file
-// and the write behind it, it is past help.
+// and the write behind it, it is past help. Which programs it saves at is [savesAt]'s.
 //
 // Mutations, each red: write without looking whether the file still reads as it did; have a look start
 // at the copy an earlier one changed; take a file left empty for one all of whose lines were removed;
@@ -320,38 +367,38 @@ func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 				}
 			}
 			anew := h.startsAnew()
-			lost, met, linked, aside := []int{}, 0, 0, 0
-			for n, steps := 1, 1; n <= steps; n++ {
+			started := h.programs(cmd)
+			offset, saves := len(within), 0 // each case its own
+			ends := savesAt(started, []string{h.live, h.target}, offset, func(n int) savedEnd {
 				anew()
+				saves++
 				h.argv = shells[n%len(shells)]
-				var codes [2]int
-				var said [2]string
-				at := shellword.Quote(h.live)
-				codes, said, steps = whileAt(t, h.argv, n, cmd, strings.ReplaceAll(c.save, "AT", at), false)
-				if n > steps {
-					break
-				}
-				met++
-				if to, _ := os.Readlink(h.live); to != "" {
-					linked++
-				}
+				codes, said, steps := whileAt(t, h.argv, n, cmd, strings.ReplaceAll(c.save, "AT", shellword.Quote(h.live)), false)
+				to, _ := os.Readlink(h.live) // before the put-back past it, which may make the link
 				code, heard := h.runs(back)
 				// Saved as the link was being made, that is left to the next look.
 				notYet := strings.Contains(within, "saved there") && strings.Contains(said[0], "was not made the link")
-				if codes[0] != 0 && !notYet || code != 0 {
+				if n > steps || codes[0] != 0 && !notYet || code != 0 {
 					t.Fatalf("saved as program %d of %d started, it exited %d saying %q, and the put-back past it %d saying %q", n, steps, codes[0], said[0], code, heard)
 				}
 				// Saved over the link once the file was given back, it is the person's own file there.
-				got := readAt(h.live)
-				if got != c.want && isSetAside(h, c.want, said[0]+heard) {
-					aside++
-					continue
+				got := savedEnd{reads: readAt(h.live), linked: to != ""}
+				got.aside = got.reads != c.want && isSetAside(h, c.want, said[0]+heard)
+				return got
+			})
+			lost, met, linked, aside := []int{}, len(ends), 0, 0
+			for i, end := range ends {
+				if end.linked {
+					linked++
 				}
-				if got != c.want {
-					lost = append(lost, n)
-					t.Logf("saved as program %d of %d started, the file ends as %q", n, steps, strings.TrimSpace(got))
+				if end.aside {
+					aside++
+				} else if end.reads != c.want {
+					lost = append(lost, i+1)
+					t.Logf("saved as program %d of %d started, the file ends as %q", i+1, met, strings.TrimSpace(end.reads))
 				}
 			}
+			t.Logf("saved at %d of %d programs, every %dth from %d on among them", saves, met, saveApart, offset%saveApart)
 			if met == 0 || len(lost) > pastHelp {
 				t.Errorf("of %d saves those at programs %v are not there as made, want that of %d of them at most", met, lost, pastHelp)
 			}
