@@ -3,6 +3,7 @@ package mailserver
 import (
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -73,10 +74,10 @@ func TestWhatTheDNSSays(t *testing.T) {
 func TestALostQuestionIsAskedAgain(t *testing.T) {
 	for kind, ask := range ways {
 		synctest.Test(t, func(t *testing.T) {
-			times := 0
-			n := server(func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { times++; return 0, full, times > 1 }).asked()
+			var times atomic.Int32
+			n := server(func(dnsmessage.Question) (dnsmessage.RCode, records, bool) { return 0, full, times.Add(1) > 1 }).asked()
 			if many, err := ask(t.Context(), n); many != 1 || err != nil {
-				t.Errorf("%v: %d records and %v, asked %d times", kind, many, err, times)
+				t.Errorf("%v: %d records and %v, asked %d times", kind, many, err, times.Load())
 			}
 		})
 	}
