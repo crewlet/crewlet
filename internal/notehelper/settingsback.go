@@ -33,7 +33,7 @@ const (
 // in it settingsFirst, the copy as that launch left it, or settingsNoFirst, that there was none,
 // once a look has changed it, settingsLast, the file as that look read it where it told something, and by settingsOver a
 // directory for each file saved over a link to it: its text, its path, and what the last launch
-// through that link wrote, or, marked by settingsSeen, what an earlier look had taken up there, and settingsAfter, that it was saved after those before it; and settingsRuns, the homes of the runs that held it, a line each.
+// through that link wrote, or, marked by settingsSeen, what an earlier look had taken up there, and settingsAfter, that it was saved after those before it; settingsRuns, the homes of the runs that held it, a line each; and settingsGave, there while a put-back writes the file.
 //
 // settingsWrites is every launch's since the hold began, a directory for each by its number: what it
 // wrote and the copy it wrote that over, by the names settingsRan has, or a mark that there was none.
@@ -48,6 +48,7 @@ const (
 	settingsSeen    = "seen"
 	settingsAfter   = "after"
 	settingsRuns    = ".runs"
+	settingsGave    = ".gave"
 )
 
 // settingsRemark is what a look says of a file, named before it, somebody wrote a comment into.
@@ -282,6 +283,11 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		}
 		if changeErr != nil {
 			return exitError, nil, changeErr
+		}
+		if _, gaveErr := os.Stat(f.base + settingsGave); why == "" && gaveErr == nil && now.Exists && !slices.ContainsFunc([]homesettings.Text{copied, ran.launched, ran.last},
+			func(t homesettings.Text) bool { return t.Exists && bytes.Equal(t.Bytes, now.Bytes) }) {
+			// A PUT-BACK WAS KILLED AS IT WROTE THE FILE, so what this one lacks may only not have been written yet.
+			why = keptBeside(f.file, run, texts, f.say+" was changed after a put-back of it had been cut short, and is given back as it was before that")
 		}
 		if why != "" {
 			// WHAT AN EARLIER LOOK TOOK UP STAYS, where this one finds nothing to go by.

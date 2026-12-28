@@ -69,7 +69,7 @@ const (
 	// heldOut is what the copy is to be.
 	heldOut = ".out"
 	// heldGave marks a put-back writing the copy into the file, and holds that file's number: what stands in it may be
-	// the copy's beginning, as with [heldBegun].
+	// the copy's beginning, as with [heldBegun], or what somebody made of that: the note helper keeps it beside the file.
 	heldGave = ".gave"
 	// heldRuns lists the homes of the runs that held the file, a line each.
 	heldRuns = ".runs"

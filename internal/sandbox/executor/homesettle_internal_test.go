@@ -58,7 +58,12 @@ cut() { # PATH TEXT LAUNCHED OWN: TEXT, which is not OWN, is a beginning of LAUN
   j=$1.crewlet-kept-$(cksum < "$2" | command cut -d " " -f 1); grep -v "^run" "$2" > "$j"
   echo "crewlet: $1 holds only the beginning of what stood there. What stood there now is $j" >&2; w=13
 }
-if [ -n "$n" ] && [ "$w" = 10 ] && cut "$f" "$n" "$l" "$b"; then n=$r/last; [ -e "$n" ] || n=; fi
+given() { # the file is neither the copy nor what an earlier look or the launch left, and a killed put-back's mark stands
+  [ -e "$c.gave" ] && ! cmp -s "$n" "$k" && ! cmp -s "$n" "$l" && ! cmp -s "$n" "$r/last" || return 1
+  j=$f.crewlet-kept-$(cksum < "$n" | command cut -d " " -f 1); grep -v "^run" "$n" > "$j"
+  echo "crewlet: $f was changed after a put-back of it had been cut short. What stood there now is $j" >&2; w=13
+}
+if [ -n "$n" ] && [ "$w" = 10 ] && { cut "$f" "$n" "$l" "$b" || given; }; then n=$r/last; [ -e "$n" ] || n=; fi
 tells() { # TEXT LAUNCHED: the copy's lines that TEXT has or LAUNCHED did not know, then those of TEXT that are neither's
   [ -z "$b" ] || while IFS= read -r line; do
     if grep -qxF -- "$line" "$1" || ! grep -qsxF -- "$line" "$2"; then printf '%s\n' "$line"; fi
@@ -1163,8 +1168,12 @@ func heldCodex(t *testing.T, argv []string, helper []byte, linked bool, own, wro
 // the file itself, whose number is the noted one then, as another file's may be by chance. Where nobody saved, the file is
 // whole again, and one the kill left empty is not spoken of. The note helper is the real one.
 //
+// WITH THE RUN'S IN FRONT, what they leave of the file given back is no beginning of the launch's text. So what they took
+// out stays out where they saved in its place, which makes another file, or in it, for as long as the launch's record
+// is there to say so and the write's mark is not.
+//
 // Mutations, each red: write the rest over a piece without keeping it; take what is a beginning of the launch's text for
-// what the killed one wrote.
+// what the killed one wrote; go by the text alone, whichever file it is in; keep the write's mark once it is whole.
 func TestWhatIsTakenOutAfterAKillIsNeverBackUnsaid(t *testing.T) {
 	t.Parallel()
 	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
@@ -1175,9 +1184,13 @@ func TestWhatIsTakenOutAfterAKillIsNeverBackUnsaid(t *testing.T) {
 	const wrote = rest + line + "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.0123456789abcdef.c2VhdA\"\n"
 	shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
 	for n, name := range []string{"a file, saved in its place", "a file, saved in it", "a link, saved in its end's place", "a link, saved in its end"} {
-		for m, killed := range []string{"a launch", "a launch, and all behind it out", "an end", "an end, and all behind it out"} {
+		for m, killed := range []string{"a launch", "a launch, and all behind it out", "an end", "an end, and all behind it out", "an end, the run's in front"} {
 			t.Run(name+", "+killed, func(t *testing.T) {
 				t.Parallel()
+				wrote, front := wrote, strings.HasSuffix(killed, "front")
+				if front {
+					wrote = "approval_policy = \"never\"\n" + wrote
+				}
 				h, s, script := heldCodex(t, shells[(n+m)%len(shells)], helper, strings.HasPrefix(name, "a link"), rest+line, wrote)
 				if strings.HasPrefix(killed, "an end") {
 					if code, said := h.runs(script); code != 0 {
@@ -1185,7 +1198,7 @@ func TestWhatIsTakenOutAfterAKillIsNeverBackUnsaid(t *testing.T) {
 					}
 					script = s.putBack()
 				}
-				finished, back, empty := map[string]bool{}, 0, 0
+				finished, back, empty, whole, marked := map[string]bool{}, 0, 0, 0, 0
 				for _, step := range h.steps(script) {
 					h.do(os.RemoveAll(h.root))
 					h.do(os.Rename(step.tree, h.root))
@@ -1205,10 +1218,18 @@ func TestWhatIsTakenOutAfterAKillIsNeverBackUnsaid(t *testing.T) {
 					} else if has {
 						putAt(t, h.target, before+behind)
 					}
+					out := front && stood == h.own && strings.Contains(left, heldShared+heldRan) && !strings.Contains(left, heldGave)
+					if out {
+						whole++
+					}
+					if stood == h.own && strings.Contains(left, heldGave) {
+						marked++
+					}
 					code, said := h.runs("che=1 chl=1; " + s.putBack())
 					got, kept := readAt(h.target), h.kept()
 					if at := kept[rest]; code != 0 || !strings.HasPrefix(got, rest) || strings.Contains(got, "crewlet_rt1") ||
 						has && strings.Contains(got, line) && (at == "" || !strings.Contains(said, at)) ||
+						out && strings.Contains(got, line) ||
 						!has && (got != h.own || stood == "" && len(kept)+len(said) != 0) {
 						t.Errorf("killed as program %d started, %s, with %q there, the clear exited %d saying %q, the file reading %q and %q kept", step.n, step.program, stood, code, said, got, kept)
 					}
@@ -1219,11 +1240,88 @@ func TestWhatIsTakenOutAfterAKillIsNeverBackUnsaid(t *testing.T) {
 						empty++
 					}
 				}
-				if t.Logf("of %d states a kill leaves, the line is back in %d, and the file stood empty in %d", len(finished), back, empty); empty == 0 || back == len(finished) {
-					t.Error("no kill left the file empty, or the line never went")
+				if t.Logf("of %d states a kill leaves, the line is back in %d, the file stood empty in %d, and the line had to stay out in %d", len(finished), back, empty, whole); empty == 0 || back == len(finished) || front && whole == 0 {
+					t.Error("no kill left the file empty, or the line never went, or never had to stay out")
+				}
+				if marked > 1 { // killed as the mark goes
+					t.Errorf("the write's mark stood beside the whole file after %d kills, want it to go at once", marked)
 				}
 			})
 		}
+	}
+}
+
+// WHAT SOMEBODY ADDS TO A FILE A KILLED END LEFT HALF WRITTEN COSTS NOTHING OF THEIR OWN: whatever stands there as they add
+// it, the next clear leaves all they had before the run, and what they added too, or the file as they saved it beside, named.
+// An empty file they put in its place is said to be given back. The note helper is the real one.
+//
+// Mutations, each red: hold what stands there to the launch, though the end was killed as it wrote; or take any file with a
+// beginning of the copy for what it wrote.
+func TestASaveIntoAHalfWrittenFileCostsNothing(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own, added = "model = \"own\"\nmodel_verbosity = \"low\"\n", "sandbox_mode = \"mine\"\n"
+	const table = "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.0123456789abcdef.c2VhdA\"\n"
+	shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
+	for n, name := range []string{"a file, saved in its place", "a file, saved in it", "a link, saved in its end's place", "a link, saved in its end"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h, s, launch := heldCodex(t, shells[n], helper, strings.HasPrefix(name, "a link"), own, own+table)
+			if code, said := h.runs(launch); code != 0 {
+				t.Fatalf("the launch exited %d saying %q", code, said)
+			}
+			finished, half, emptied := map[string]bool{}, 0, 0
+			for _, step := range h.steps(s.putBack()) {
+				h.do(os.RemoveAll(h.root))
+				h.do(os.Rename(step.tree, h.root))
+				left := h.asLeft()
+				if finished[left] {
+					continue
+				}
+				finished[left] = true
+				h.do(os.RemoveAll(h.target + heldShared + ".lock"))
+				stood := readAt(h.target)
+				texts := []string{stood}
+				if stood == "" {
+					half++
+					texts = append(texts, "model = \"own\"\n") // a longer write's, cut short
+				}
+				anew := h.startsAnew()
+				for i, text := range texts {
+					if i > 0 {
+						anew()
+						putAt(t, h.target, text)
+					}
+					if strings.HasSuffix(name, "place") {
+						h.savedOver(h.target, added+text)
+					} else {
+						putAt(t, h.target, added+text)
+					}
+					code, said := h.runs("che=1 chl=1; " + s.putBack())
+					got, beside := readAt(h.target), false
+					for kept, at := range h.kept() {
+						beside = beside || strings.Contains(kept, added) && strings.Contains(said, at)
+					}
+					if code != 0 || strings.Contains(got, "crewlet_rt1") || !strings.Contains(got, own) || !strings.Contains(got, added) && !beside {
+						t.Errorf("killed as program %d started, %s, with %q there, the clear exited %d saying %q, the file reading %q", step.n, step.program, text, code, said, got)
+					}
+				}
+				if strings.HasSuffix(name, "place") && strings.Contains(left, heldGave) {
+					emptied++
+					anew()
+					h.savedOver(h.target, "")
+					if code, said := h.runs("che=1 chl=1; " + s.putBack()); code != 0 || said == "" || readAt(h.target) != own {
+						t.Errorf("killed as program %d started, %s, and emptied by somebody since, the clear exited %d saying %q, the file reading %q", step.n, step.program, code, said, readAt(h.target))
+					}
+				}
+			}
+			if half == 0 || strings.HasSuffix(name, "place") && emptied == 0 {
+				t.Error("no kill left the file empty, or as it was written, so this shows nothing")
+			}
+		})
 	}
 }
 
