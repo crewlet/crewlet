@@ -153,14 +153,13 @@ describe("integrations", () => {
     expect(isConnected({ integrations: { jira: { enabled: false } } }, "jira")).toBe(true);
   });
 
-  // GITLET ALONE READS A SEAT'S CODE ACCESS. GitHub registers a seat's app
-  // with the seat's own permissions (`integrations.github.permissions`), so a
-  // company connected to GitHub that runs no Gitlet has nothing a tier sets.
+  // GITLET ALONE READS A SEAT'S CODE ACCESS: a company with other apps
+  // connected and no Gitlet has nothing a tier sets.
   test("a seat's code access is read only where the company runs Gitlet", () => {
-    const github: CompanyDocument = { integrations: { github: { enabled: true } } };
-    expect(isConnected(github, "github")).toBe(true);
-    expect(readsCodeAccess(github)).toBe(false);
-    expect(readsCodeAccess({ ...github, code: { backend: "gitlet" } })).toBe(true);
+    const apps: CompanyDocument = { integrations: { jira: { enabled: true } } };
+    expect(isConnected(apps, "jira")).toBe(true);
+    expect(readsCodeAccess(apps)).toBe(false);
+    expect(readsCodeAccess({ ...apps, code: { backend: "gitlet" } })).toBe(true);
     expect(readsCodeAccess({ code: { backend: "gitlet" } })).toBe(true);
     expect(readsCodeAccess({ code: { backend: "none" } })).toBe(false);
   });

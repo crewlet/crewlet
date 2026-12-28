@@ -615,7 +615,7 @@ func TestUnsetReportsWhetherARowWent(t *testing.T) {
 func TestAnUnsetThroughANodeSaysWhatItsReactivationDid(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"removed":true,"read_by":["integrations.github.token"],` +
+	node.body = `{"removed":true,"read_by":["integrations.jira.token"],` +
 		`"reload":{"revision_id":"r-9","epoch":12}}`
 	cfg := bootstrapWithKeyring(t, "k1")
 
@@ -650,11 +650,11 @@ func TestAnUnsetThroughANodeSaysWhatItsReactivationDid(t *testing.T) {
 func TestTheCommandWritesThroughTheNamedNode(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"read_by":["integrations.github.token"],"reload":{"revision_id":"r-9","epoch":12}}`
+	node.body = `{"read_by":["integrations.jira.token"],"reload":{"revision_id":"r-9","epoch":12}}`
 	cfg := bootstrapWithKeyring(t, "k1")
 
 	var out, errs bytes.Buffer
-	err := runIn(invocation{environ: tokenEnviron("ops-token")}, []string{"secrets", "set", "GH_TOKEN", "-value", "ghp-x",
+	err := runIn(invocation{environ: tokenEnviron("ops-token")}, []string{"secrets", "set", "GH_TOKEN", "-value", "tok-x",
 		"-config", cfg, "-api", node.server.URL}, &out, &errs)
 	if err != nil {
 		t.Fatalf("set: %v\n%s", err, errs.String())
@@ -662,7 +662,7 @@ func TestTheCommandWritesThroughTheNamedNode(t *testing.T) {
 	if node.last.method != http.MethodPut || node.last.path != "/secrets/GH_TOKEN" {
 		t.Fatalf("the node saw %s %s", node.last.method, node.last.path)
 	}
-	if node.last.body != "ghp-x" {
+	if node.last.body != "tok-x" {
 		t.Errorf("the node received %q", node.last.body)
 	}
 	if !strings.Contains(out.String(), node.server.URL) {
@@ -727,11 +727,11 @@ func TestTheSecretsCommandReachesANamedNodeWithNoTierAHere(t *testing.T) {
 	}{
 		{[]string{"list"}, `{"secrets":[{"name":"GH_TOKEN","key_id":"k1"}]}`,
 			http.MethodGet, "/secrets", "", "GH_TOKEN"},
-		{[]string{"set", "GH_TOKEN", "-value", "ghp-new"},
+		{[]string{"set", "GH_TOKEN", "-value", "tok-new"},
 			`{"updated_by":"token:ops","updated_by_kind":"operator"}`,
 			http.MethodPut, "/secrets/GH_TOKEN", "", "stored GH_TOKEN"},
-		{[]string{"get", "GH_TOKEN", "-reveal"}, `{"name":"GH_TOKEN","value":"ghp-new"}`,
-			http.MethodGet, "/secrets/GH_TOKEN", "reveal=true", "ghp-new"},
+		{[]string{"get", "GH_TOKEN", "-reveal"}, `{"name":"GH_TOKEN","value":"tok-new"}`,
+			http.MethodGet, "/secrets/GH_TOKEN", "reveal=true", "tok-new"},
 		{[]string{"unset", "GH_TOKEN"}, `{"removed":true}`,
 			http.MethodDelete, "/secrets/GH_TOKEN", "", "removed GH_TOKEN"},
 	} {
@@ -926,7 +926,7 @@ func TestASetOfValuesIsReadInRequestsOfTheNodesSize(t *testing.T) {
 	}
 	node := newRevealNode(t, held)
 	client, err := newSecretsClient(tokenEnviron("ops-token"), bootWithAPI(t, "127.0.0.1", 1, ""),
-		node.server.URL, storeRun{command: "crewlet github provision", reveals: true})
+		node.server.URL, storeRun{command: "crewlet jira provision", reveals: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -968,7 +968,7 @@ func TestARefusedBatchFailsTheWholeRead(t *testing.T) {
 	node := newRevealNode(t, map[string]string{"A": "a"})
 	node.refuse = http.StatusForbidden
 	client, err := newSecretsClient(tokenEnviron("ops-token"), bootWithAPI(t, "127.0.0.1", 1, ""),
-		node.server.URL, storeRun{command: "crewlet github provision", reveals: true})
+		node.server.URL, storeRun{command: "crewlet jira provision", reveals: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1263,14 +1263,14 @@ func TestSettingSeveralSecretsIsOneActivation(t *testing.T) {
 // so a value rotated while the run went on is not written back over.
 func TestAProvisioningRunThroughANodeReactivatesOnce(t *testing.T) {
 	t.Parallel()
-	names := []string{"GITHUB_TOKEN_CEO", "GITHUB_TOKEN_QA", "GITHUB_TOKEN_SWE"}
+	names := []string{"JIRA_TOKEN_CEO", "JIRA_TOKEN_QA", "JIRA_TOKEN_SWE"}
 	company := &nodeCompany{reads: map[string][]string{}}
 	for _, name := range names {
-		company.reads[name] = []string{"roles.integrations.github.token"}
+		company.reads[name] = []string{"roles.integrations.jira.token"}
 	}
 	client, sink := nodeSinkOver(t, company)
 	for _, name := range names {
-		if err := sink.Record(t.Context(), name, "ghp-"+name); err != nil {
+		if err := sink.Record(t.Context(), name, "tok-"+name); err != nil {
 			t.Fatalf("record %s: %v", name, err)
 		}
 	}
@@ -1282,7 +1282,7 @@ func TestAProvisioningRunThroughANodeReactivatesOnce(t *testing.T) {
 		t.Fatalf("the minted values are not durable before the flush: (%v, %v)", held, err)
 	}
 	// SOMEBODY ROTATES ONE meanwhile, and the flush must not undo it.
-	if _, err := client.Set(t.Context(), "GITHUB_TOKEN_QA", "ghp-rotated", secrets.Author{},
+	if _, err := client.Set(t.Context(), "JIRA_TOKEN_QA", "tok-rotated", secrets.Author{},
 		secrets.SourceCLI, time.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -1293,8 +1293,8 @@ func TestAProvisioningRunThroughANodeReactivatesOnce(t *testing.T) {
 	if got := len(company.reloads) - reloadsBefore; got != 1 {
 		t.Errorf("the flush made %d re-activations, want ONE for the whole run", got)
 	}
-	if held, _ := client.Values(t.Context(), []string{"GITHUB_TOKEN_QA"}); held["GITHUB_TOKEN_QA"] != "ghp-rotated" {
-		t.Errorf("the flush wrote back over a rotation: %q", held["GITHUB_TOKEN_QA"])
+	if held, _ := client.Values(t.Context(), []string{"JIRA_TOKEN_QA"}); held["JIRA_TOKEN_QA"] != "tok-rotated" {
+		t.Errorf("the flush wrote back over a rotation: %q", held["JIRA_TOKEN_QA"])
 	}
 	if step := sink.NextStep(); !strings.Contains(step, "re-activated the company once") {
 		t.Errorf("next step = %q", step)
@@ -1329,17 +1329,17 @@ func nodeSinkOver(t *testing.T, company *nodeCompany) (*secretsClient, *nodeSecr
 func TestARunThatDiesBeforeItsFlushLeavesItsValuesSealedAndInactive(t *testing.T) {
 	t.Parallel()
 	company := &nodeCompany{reads: map[string][]string{
-		"GITHUB_TOKEN_A": {"roles[0].integrations.github.token"},
-		"GITHUB_TOKEN_B": {"roles[1].integrations.github.token"},
+		"JIRA_TOKEN_A": {"roles[0].integrations.jira.token"},
+		"JIRA_TOKEN_B": {"roles[1].integrations.jira.token"},
 	}}
 	client, died := nodeSinkOver(t, company)
-	for _, name := range []string{"GITHUB_TOKEN_A", "GITHUB_TOKEN_B"} {
-		if err := died.Record(t.Context(), name, "ghp-"+name); err != nil {
+	for _, name := range []string{"JIRA_TOKEN_A", "JIRA_TOKEN_B"} {
+		if err := died.Record(t.Context(), name, "tok-"+name); err != nil {
 			t.Fatal(err)
 		}
 	}
 	// THE PROCESS DIES HERE: no flush.
-	held, err := client.Values(t.Context(), []string{"GITHUB_TOKEN_A", "GITHUB_TOKEN_B"})
+	held, err := client.Values(t.Context(), []string{"JIRA_TOKEN_A", "JIRA_TOKEN_B"})
 	if err != nil || len(held) != 2 {
 		t.Fatalf("the values of a run that died = (%v, %v), want both sealed", held, err)
 	}

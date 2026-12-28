@@ -27,7 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/store"
 )
 
-// resolveWith is the resolver a `crewlet github provision` run builds over
+// resolveWith is the resolver a `crewlet jira provision` run builds over
 // reads, from the Tier A at bootstrapPath and through apiURL where one is
 // given, saying on notes what it says.
 func resolveWith(t *testing.T, environ config.Source, bootstrapPath, apiURL string,
@@ -36,7 +36,7 @@ func resolveWith(t *testing.T, environ config.Source, bootstrapPath, apiURL stri
 	t.Helper()
 	companySecrets, err := openCompanyStore(environ,
 		storeFlags{bootstrap: &bootstrapPath, api: &apiURL},
-		"crewlet github provision")
+		"crewlet jira provision")
 	if err != nil {
 		return nil, nil, err
 	}
@@ -57,19 +57,19 @@ func resolveWith(t *testing.T, environ config.Source, bootstrapPath, apiURL stri
 func TestAProvisioningRunResolvesThroughTheSecretStore(t *testing.T) {
 	t.Parallel()
 	cfg := bootstrapWithKeyring(t, "k1")
-	if _, errs, err := secretsCmd(t, cfg, "set", "GITHUB_WEBHOOK_SECRET",
+	if _, errs, err := secretsCmd(t, cfg, "set", "JIRA_WEBHOOK_SECRET",
 		"-value", "the-stored-webhook-secret"); err != nil {
 		t.Fatalf("seed the store: %v (%s)", err, errs)
 	}
 
 	var notes bytes.Buffer
 	env, _, err := resolveWith(t, noEnviron, cfg, "",
-		[]string{"GITHUB_WEBHOOK_SECRET"}, &notes)
+		[]string{"JIRA_WEBHOOK_SECRET"}, &notes)
 	if err != nil {
 		t.Fatalf("resolve: %v", err)
 	}
 
-	got := env.Value("${GITHUB_WEBHOOK_SECRET}")
+	got := env.Value("${JIRA_WEBHOOK_SECRET}")
 	if got != "the-stored-webhook-secret" {
 		t.Fatalf("the stored secret did not reach the run: %q", got)
 	}
@@ -391,7 +391,7 @@ func (n *revealNode) holds(name string) (string, bool) {
 	return value, ok
 }
 
-// storedThroughNode is what a `crewlet github provision` run, named -api, reads
+// storedThroughNode is what a `crewlet jira provision` run, named -api, reads
 // of the node for reads: its stored values, and what it said.
 func storedThroughNode(t *testing.T, node *revealNode, environ config.Source,
 	reads []string) (*storedValues, string, error) {
@@ -401,7 +401,7 @@ func storedThroughNode(t *testing.T, node *revealNode, environ config.Source,
 	missing := filepath.Join(t.TempDir(), "crewlet.yaml")
 	api := node.server.URL
 	companySecrets, err := openCompanyStore(environ, storeFlags{bootstrap: &missing, api: &api},
-		"crewlet github provision")
+		"crewlet jira provision")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -461,13 +461,13 @@ providers:
         mode: api-key
         api_key: "${METERED_KEY}"
 mcp_servers:
-  - name: github.internal
-    command: github-mcp-server
+  - name: jira.internal
+    command: jira-mcp-server
 integrations:
-  github:
-    enabled: true
-    token: "${GITHUB_ORG_TOKEN}"
-    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
+  jira:
+    url: https://jira.example.com
+    token: "${JIRA_ORG_TOKEN}"
+    webhook_secret: "${JIRA_WEBHOOK_SECRET}"
   confluence:
     url: "${CONFLUENCE_URL}"
     email: "${CONFLUENCE_EMAIL}"
@@ -480,16 +480,16 @@ units:
   - name: Engineering
     lead: ceo
     mcp_env:
-      github:
-        GITHUB_TOKEN: "${GITHUB_TOKEN_ENG}"
-        GITHUB_HOST: "${GITHUB_HOST}"
+      jira:
+        JIRA_API_TOKEN: "${JIRA_TOKEN_ENG}"
+        JIRA_PROJECTS_FILTER: "${JIRA_FILTER}"
     roles:
       - name: Architect
         handle: architect
         llm: default
         mcp_env:
-          github.internal:
-            GITHUB_TOKEN: "${GHE_TOKEN}"
+          jira.internal:
+            JIRA_API_TOKEN: "${JIRA_INTERNAL_TOKEN}"
     children:
       - name: Platform
         roles:
@@ -504,8 +504,8 @@ units:
   - name: Research
     lead: ceo
     mcp_env:
-      github:
-        GITHUB_TOKEN: "${GITHUB_TOKEN_RESEARCH}"
+      jira:
+        JIRA_API_TOKEN: "${JIRA_TOKEN_RESEARCH}"
     children:
       - name: Lab
         roles:
@@ -523,8 +523,8 @@ func scopeNode(t *testing.T) *revealNode {
 	for _, name := range []string{
 		"PROXY_URL", "CLAUDE_CODE_OAUTH_TOKEN", "FAST_KEY",
 		"CREWLET_LLM_CLI_DEFAULT_FAST_CREDENTIALS", "METERED_KEY",
-		"CREWLET_LLM_CLI_METERED_CREDENTIALS", "GITHUB_ORG_TOKEN", "GITHUB_WEBHOOK_SECRET",
-		"GITHUB_TOKEN_ENG", "GITHUB_HOST", "GITHUB_TOKEN_RESEARCH", "GHE_TOKEN",
+		"CREWLET_LLM_CLI_METERED_CREDENTIALS", "JIRA_ORG_TOKEN", "JIRA_WEBHOOK_SECRET",
+		"JIRA_TOKEN_ENG", "JIRA_FILTER", "JIRA_TOKEN_RESEARCH", "JIRA_INTERNAL_TOKEN",
 		"JIRA_TOKEN_SWE", "CONFLUENCE_PAT_SWE", "CONFLUENCE_URL",
 		"CONFLUENCE_EMAIL", "CONFLUENCE_TOKEN", "READ_BY_NOTHING",
 	} {
@@ -580,14 +580,10 @@ func TestARunningEngineRevealsOnlyWhatTheCommandReads(t *testing.T) {
 				"CREWLET_LLM_CLI_METERED_CREDENTIALS", "FAST_KEY", "METERED_KEY", "PROXY_URL"},
 		},
 		{
-			// The org's, and the seat credential the Architect inherits
-			// from Engineering.
-			"crewlet github provision", githubProvisionReads(integrations.GitHub, organization),
-			[]string{"GITHUB_ORG_TOKEN", "GITHUB_TOKEN_ENG", "GITHUB_WEBHOOK_SECRET"},
-		},
-		{
-			"crewlet jira provision", jiraProvisionReads(&config.Jira{}, organization),
-			[]string{"JIRA_TOKEN_SWE"},
+			// The org's, the seat credential the Architect inherits from
+			// Engineering, and the Engineer's own.
+			"crewlet jira provision", jiraProvisionReads(integrations.Jira, organization),
+			[]string{"JIRA_ORG_TOKEN", "JIRA_TOKEN_ENG", "JIRA_TOKEN_SWE", "JIRA_WEBHOOK_SECRET"},
 		},
 		{
 			"crewlet confluence import", confluenceReads(integrations.Confluence),
@@ -699,23 +695,23 @@ func TestAReadBeyondTheScopeIsStillTheFleetsValue(t *testing.T) {
 	var notes bytes.Buffer
 	values.notes = &notes
 	resolver := config.WithStore(values)
-	if got := resolver.Value("${GITHUB_ORG_TOKEN}"); got != "v-GITHUB_ORG_TOKEN" {
+	if got := resolver.Value("${JIRA_ORG_TOKEN}"); got != "v-JIRA_ORG_TOKEN" {
 		t.Errorf("a read beyond the scope resolved to %q, not the fleet's value", got)
 	}
-	if !strings.Contains(notes.String(), "${GITHUB_ORG_TOKEN}") ||
+	if !strings.Contains(notes.String(), "${JIRA_ORG_TOKEN}") ||
 		!strings.Contains(notes.String(), "as it was read") {
 		t.Errorf("the reveal beyond the scope was not said: %q", notes.String())
 	}
 	// AS A REVEAL, logged where it was made: the same words the command's
 	// first line used for its way in.
-	if !strings.Contains(notes.String(), "revealed ${GITHUB_ORG_TOKEN}") ||
+	if !strings.Contains(notes.String(), "revealed ${JIRA_ORG_TOKEN}") ||
 		!strings.Contains(notes.String(), "logged there by name") {
 		t.Errorf("a reveal through the node was said as a direct read: %q", notes.String())
 	}
-	resolver.Value("${GITHUB_ORG_TOKEN}")
+	resolver.Value("${JIRA_ORG_TOKEN}")
 	resolver.Value("${NOT_HELD_BY_THE_FLEET}")
 	asked, gets := node.batches()
-	want := [][]string{{"CONFLUENCE_EMAIL", "CONFLUENCE_TOKEN", "CONFLUENCE_URL"}, {"GITHUB_ORG_TOKEN"}}
+	want := [][]string{{"CONFLUENCE_EMAIL", "CONFLUENCE_TOKEN", "CONFLUENCE_URL"}, {"JIRA_ORG_TOKEN"}}
 	if len(asked) != len(want) || !slices.Equal(asked[0], want[0]) || !slices.Equal(asked[1], want[1]) {
 		t.Errorf("asked %v, want %v: once each, and nothing the fleet does not hold", asked, want)
 	}
@@ -759,11 +755,11 @@ func TestARefusedReadBeyondTheScopeStopsTheRun(t *testing.T) {
 						stopped = failed
 					}
 				}()
-				got, _ := values.Lookup("GITHUB_ORG_TOKEN")
+				got, _ := values.Lookup("JIRA_ORG_TOKEN")
 				t.Fatalf("a failed reveal resolved as %q, which a provisioner reads as unset", got)
 				return nil
 			}()
-			if stopped == nil || !strings.Contains(stopped.Error(), "${GITHUB_ORG_TOKEN}") ||
+			if stopped == nil || !strings.Contains(stopped.Error(), "${JIRA_ORG_TOKEN}") ||
 				!strings.Contains(stopped.Error(), strconv.Itoa(tc.status)) {
 				t.Fatalf("the run stopped with %v, want an error naming the variable and "+
 					"the node's answer", stopped)
@@ -776,11 +772,11 @@ func TestARefusedReadBeyondTheScopeStopsTheRun(t *testing.T) {
 	}
 }
 
-// A GITHUB PROVISION THROUGH A NODE READS THE FIELDS IT DECLARES in one batch
+// A JIRA PROVISION THROUGH A NODE READS THE FIELDS IT DECLARES in one batch
 // and nothing else, none of them as a read beyond its list — whether or not a
 // Tier A is here, and creating no database where one is: -api names the node,
 // possibly from a machine that is not one.
-func TestAGitHubProvisionThroughANodeRevealsOnlyItsOwnFields(t *testing.T) {
+func TestAJiraProvisionThroughANodeRevealsOnlyItsOwnFields(t *testing.T) {
 	t.Parallel()
 	cfg := bootstrapWithKeyring(t, "k1")
 	for name, config := range map[string]string{
@@ -790,21 +786,21 @@ func TestAGitHubProvisionThroughANodeRevealsOnlyItsOwnFields(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			node := scopeNode(t)
-			vendor := newGitHubStub(t)
+			vendor := newJiraStub(t)
 			var out, errs bytes.Buffer
-			err := runGitHubProvision(invocation{environ: tokenEnviron("ops-token")},
-				[]string{githubCompanyFile(t, vendor.URL), "-dry-run",
+			err := runJiraProvision(invocation{environ: tokenEnviron("ops-token")},
+				[]string{jiraCompanyFile(t, vendor.URL), "-dry-run",
 					"-config", config, "-api", node.server.URL,
 					"-public-url", "https://crewlet.example.com"}, &out, &errs)
 			if err != nil {
-				t.Fatalf("github provision -dry-run through a node: %v\n%s", err, errs.String())
+				t.Fatalf("jira provision -dry-run through a node: %v\n%s", err, errs.String())
 			}
-			if got := vendor.bearers(); !slices.Equal(got, []string{"v-GITHUB_ORG_TOKEN"}) {
-				t.Errorf("GitHub was asked with %q, want the node's stored token:\n%s",
+			if got := vendor.bearers(); !slices.Equal(got, []string{"v-JIRA_ORG_TOKEN"}) {
+				t.Errorf("Jira was asked with %q, want the node's stored token:\n%s",
 					got, out.String())
 			}
 			asked, gets := node.batches()
-			if want := []string{"GITHUB_ORG_TOKEN", "GITHUB_WEBHOOK_SECRET"}; len(asked) != 1 ||
+			if want := []string{"JIRA_ORG_TOKEN", "JIRA_WEBHOOK_SECRET"}; len(asked) != 1 ||
 				!slices.Equal(asked[0], want) || len(gets) != 0 {
 				t.Errorf("asked %v and %v, want one batch of the two fields the command reads, %v",
 					asked, gets, want)
@@ -833,11 +829,11 @@ func TestANamedNodeIsReadWithNoTierAHere(t *testing.T) {
 	missing := filepath.Join(t.TempDir(), "crewlet.yaml")
 	var notes bytes.Buffer
 	env, companySecrets, err := resolveWith(t, tokenEnviron("ops-token"), missing,
-		node.server.URL, []string{"GITHUB_WEBHOOK_SECRET"}, &notes)
+		node.server.URL, []string{"JIRA_WEBHOOK_SECRET"}, &notes)
 	if err != nil {
 		t.Fatalf("a named node with no Tier A here: %v", err)
 	}
-	if got := env.Lookup("GITHUB_WEBHOOK_SECRET"); got != "v-GITHUB_WEBHOOK_SECRET" {
+	if got := env.Lookup("JIRA_WEBHOOK_SECRET"); got != "v-JIRA_WEBHOOK_SECRET" {
 		t.Errorf("the signing key resolved to %q, not the named node's", got)
 	}
 	if companySecrets.boot != nil || strings.Contains(notes.String(), "environment only") {
@@ -874,7 +870,7 @@ func TestAStoppedNodeReadsWhatTheFleetHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := fleetsecrets.New(onTheFleet.Fleet, cipher).Set(t.Context(),
-		"GITHUB_WEBHOOK_SECRET", key, secrets.Author{Name: "token:ops", Kind: "operator"},
+		"JIRA_WEBHOOK_SECRET", key, secrets.Author{Name: "token:ops", Kind: "operator"},
 		secrets.SourceAPI, time.Now()); err != nil {
 		t.Fatalf("store the key on the fleet: %v", err)
 	}
@@ -885,17 +881,17 @@ func TestAStoppedNodeReadsWhatTheFleetHolds(t *testing.T) {
 	if err := flags.Parse([]string{"-secret-store", "-config", cfg}); err != nil {
 		t.Fatal(err)
 	}
-	companySecrets, err := openCompanyStore(noEnviron, sinks.store, "crewlet github provision")
+	companySecrets, err := openCompanyStore(noEnviron, sinks.store, "crewlet jira provision")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer companySecrets.Close()
-	env, err := companySecrets.resolver(t.Context(), []string{"GITHUB_WEBHOOK_SECRET"},
+	env, err := companySecrets.resolver(t.Context(), []string{"JIRA_WEBHOOK_SECRET"},
 		&bytes.Buffer{})
 	if err != nil {
 		t.Fatalf("resolve on a stopped node: %v", err)
 	}
-	if got := env.Value("${GITHUB_WEBHOOK_SECRET}"); got != key {
+	if got := env.Value("${JIRA_WEBHOOK_SECRET}"); got != key {
 		t.Errorf("the resolver read the fleet's signing key as %q", got)
 	}
 
@@ -903,7 +899,7 @@ func TestAStoppedNodeReadsWhatTheFleetHolds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open the -secret-store sink beside the resolver: %v", err)
 	}
-	held, ok, err := sink.Value(t.Context(), "GITHUB_WEBHOOK_SECRET")
+	held, ok, err := sink.Value(t.Context(), "JIRA_WEBHOOK_SECRET")
 	if err != nil || !ok || held != key {
 		t.Errorf("the sink read the fleet's key as %q (held %v, err %v): a "+
 			"provisioner asking it would mint over a working one", held, ok, err)
@@ -1094,7 +1090,7 @@ func TestEveryCommandThatReadsTheCompanyTakesAPI(t *testing.T) {
 	t.Parallel()
 	for _, command := range [][]string{
 		{"confluence", "import"}, {"confluence", "resync"}, {"confluence", "provision"},
-		{"github", "provision"}, {"jira", "provision"},
+		{"jira", "provision"},
 		{"llm", "list"},
 	} {
 		var out, errs bytes.Buffer

@@ -22,7 +22,7 @@ import (
 // Change is one difference between two documents.
 type Change struct {
 	// Path is dotted, with list positions as [n]: mcp_servers[2].url,
-	// integrations.github.webhook_secret.
+	// integrations.jira.webhook_secret.
 	Path string `json:"path"`
 
 	// Kind is added, removed or changed.

@@ -368,7 +368,7 @@ func TestAKeyChangeIsListedApart(t *testing.T) {
 		{"a project cleared", "    project: DSN\n", "", []string{"project"}},
 		{"a seat's address", sre, sre + "            email: sre@example.com\n",
 			[]string{"email"}},
-		{"a seat's contact id", sre, sre + "            contact: {github_login: octocat}\n",
+		{"a seat's contact id", sre, sre + "            contact: {atlassian_account_id: 5b10}\n",
 			[]string{"contact"}},
 		{"a seat added with an address", "          - name: SRE\n",
 			"          - name: Intern\n            handle: intern\n            llm: zulu\n" +
@@ -590,10 +590,10 @@ func TestACredentialChangeIsListedApart(t *testing.T) {
 		t.Errorf("a seat added with a credential listed %v", change.Credentials)
 	}
 	// A BLOCK WHOSE CREDENTIAL FIELDS ARE UNSET HOLDS NONE: a seat's own
-	// GitHub App declared before it has a key is no credential change.
+	// Slack app declared before it has a token is no credential change.
 	unset := config.DiffOrg(base, edit(t, "          - name: SRE\n",
 		"          - name: Intern\n            handle: intern\n            llm: zulu\n"+
-			"            integrations:\n              github:\n                enabled: false\n"+
+			"            integrations:\n              slack:\n                enabled: false\n"+
 			"          - name: SRE\n"))
 	if change := only(t, unset); len(change.Credentials) != 0 {
 		t.Errorf("a seat added with no credential listed %v", change.Credentials)

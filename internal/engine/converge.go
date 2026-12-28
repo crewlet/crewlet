@@ -35,10 +35,9 @@ func (e *Engine) followCompany(ctx context.Context, c *Company) []string {
 	// The vendor account a seat holds is read from its credential, so an
 	// added or rotated token needs a lookup or the previous account's
 	// deliveries keep routing to the seat. Lookups are cached by TOKEN, so
-	// an unchanged company spends no requests; each refuses itself when its
+	// an unchanged company spends no requests; it refuses itself when the
 	// surface is not configured.
 	e.rewireJira(ctx, c)
-	e.rewireGitHub(ctx, c)
 	steps = append(steps, "seat_identities")
 
 	// Each held seat's tool registry is a clone of the company's surface,

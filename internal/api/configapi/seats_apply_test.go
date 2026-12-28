@@ -1,9 +1,7 @@
 package configapi_test
 
 import (
-	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/configapi"
@@ -136,8 +134,8 @@ func TestCheckSeatsStoresNothing(t *testing.T) {
 	}
 }
 
-// githubSeatDoc is a company whose CTO holds a GitHub App the engine recorded.
-const githubSeatDoc = `
+// cloudSeatDoc is a company whose CTO is on at Google Cloud.
+const cloudSeatDoc = `
 name: Acme
 providers:
   sandbox: {fake: true}
@@ -145,64 +143,16 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  github:
+  google_cloud:
     enabled: true
-    webhook_secret: ${GITHUB_WEBHOOK_SECRET}
-    provisioning: {org: acme}
+    provisioning: {identity_project: acme-crewlet-id, federation_key: "${CREWLET_GOOGLE_CLOUD_KEY}"}
 roles:
   - name: CTO
     handle: cto
     llm: zulu
     integrations:
-      github:
-        enabled: true
-        permissions: {contents: read}
-        app_id: 101
-        app_slug: acme-cto
-        installation_id: 202
-        private_key: ${GITHUB_APP_KEY_CTO}
+      google_cloud: {enabled: true, level: viewer, projects: [acme-web]}
 `
-
-// A FIELD ONLY THE ENGINE WRITES IS REFUSED FROM ANY OTHER WRITER.
-//
-// A GitHub App's id names which app an agent acts as, and only the engine
-// writes it, once GitHub has answered: a person or a model changing it would
-// point the agent at an app that is not its own. The engine's own write of it
-// lands, and an edit that leaves it as it was is not refused. Mutation: drop
-// the check, or refuse the engine too, and a case here fails.
-func TestAFieldOnlyTheEngineWritesIsRefusedFromAnyoneElse(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.seed(t, githubSeatDoc)
-	repoint := func(r *config.Role) error {
-		r.Integrations.GitHub.AppID = 999
-		return nil
-	}
-	person := iam.Actor{Name: "jane", Kind: iam.ActorHuman}
-	_, err := s.service().ApplySeats(t.Context(), configapi.ApplySeatsRequest{
-		Seats: []configapi.SeatEdit{{Handle: "cto", Edit: repoint}}, Summary: "repoint", By: person,
-	})
-	var invalid *configapi.ValidationError
-	if !errors.As(err, &invalid) || !strings.Contains(err.Error(), "app_id") {
-		t.Errorf("a person changing the CTO's app id = %v, want refused naming app_id", err)
-	}
-	if _, err := s.service().ApplySeats(t.Context(), configapi.ApplySeatsRequest{
-		Seats: []configapi.SeatEdit{goalEdit("cto", "ship")}, Summary: "a goal", By: person,
-	}); err != nil {
-		t.Errorf("an edit that leaves the app id alone = %v, want it admitted", err)
-	}
-	body, err := json.Marshal(entityOf(t, s, configapi.EntityRoles, "cto"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	recorded := strings.Replace(string(body), `"app_id":101`, `"app_id":303`, 1)
-	if _, err := s.service().ApplyEntity(t.Context(), configapi.ApplyEntityRequest{
-		Kind: configapi.EntityRoles, ID: "cto", Body: []byte(recorded), Summary: "record the app",
-		By: byEngine, Engine: true,
-	}); err != nil {
-		t.Errorf("the engine recording an app id = %v, want it admitted", err)
-	}
-}
 
 // A DISCONNECT GIVES UP THE INTEGRATION'S CONSENT GRANT once its block is
 // gone, handing the engine the document from before, whose client secret the
@@ -213,14 +163,14 @@ func TestAFieldOnlyTheEngineWritesIsRefusedFromAnyoneElse(t *testing.T) {
 func TestADisconnectGivesUpTheIntegrationsConsentGrant(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
-	s.seed(t, githubSeatDoc)
+	s.seed(t, cloudSeatDoc)
 	out, err := s.service().Disconnect(t.Context(), configapi.DisconnectRequest{
-		Kind: "github", Summary: "disconnect github", By: iam.Actor{Name: "jane", Kind: iam.ActorHuman}})
+		Kind: "google_cloud", Summary: "disconnect google cloud", By: iam.Actor{Name: "jane", Kind: iam.ActorHuman}})
 	if err != nil {
 		t.Fatalf("Disconnect: %v", err)
 	}
-	before := s.oauth.givenUp["github"]
-	if before == nil || before.Integrations.GitHub == nil {
+	before := s.oauth.givenUp["google_cloud"]
+	if before == nil || before.Integrations.GoogleCloud == nil {
 		t.Fatalf("the engine was handed %+v, want the document before the disconnect", before)
 	}
 	if out.Consent == nil || out.Consent.Revocation != "shared" || out.Consent.Said == "" {

@@ -193,7 +193,7 @@ func (r *Relay) rests(a Account, came time.Time) *smtptalk.NoLogin {
 		return nil
 	}
 	refused := no.Why == smtptalk.WhyLogin || no.Why == smtptalk.WhyLoginLater
-	if r.last.at.Before(came) && !(refused && time.Since(r.last.at) < loginRest) {
+	if r.last.at.Before(came) && (!refused || time.Since(r.last.at) >= loginRest) {
 		return nil
 	}
 	return no

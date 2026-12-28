@@ -18,16 +18,6 @@ name: Acme
 roles:
   - {name: SRE, handle: sre, integrations: {jira: {enabled: true, project_role: "10101"}}}
 `, "roles[0].integrations.jira.enabled", ErrConflict},
-		{"a GitHub permission an agent's app does not hold", `
-name: Acme
-roles:
-  - {name: SRE, handle: sre, integrations: {github: {enabled: false, permissions: {administration: write}}}}
-`, "roles[0].integrations.github.permissions.administration", ErrUnknownValue},
-		{"Workflows read-only, which GitHub does not grant", `
-name: Acme
-roles:
-  - {name: SRE, handle: sre, integrations: {github: {enabled: false, permissions: {workflows: read}}}}
-`, "roles[0].integrations.github.permissions.workflows", ErrUnknownValue},
 		{"a Confluence permission not written operation:target", `
 name: Acme
 roles:
@@ -74,56 +64,13 @@ roles:
 	}
 }
 
-// THE ENGINE BINDS A SEAT'S OWN CREDENTIAL TO ITS PER-SEAT SERVER (D15), under
-// the key the server reads, and only for a seat that is on. The engine provisions GitHub,
-// so the credential is the one it seals (D4b).
-func TestTheOrgModelBindsASeatsCredentialToItsTool(t *testing.T) {
-	t.Parallel()
-	c := parsedDoc(t, `
-name: Acme
-integrations:
-  github: {enabled: true, webhook_secret: "${GITHUB_HOOK}", provisioning: {org: acme}}
-mcp_servers:
-  - name: code
-    transport: http
-    url: "https://code.example.com/mcp"
-    shared: false
-    seat_credentials: [{kind: github, key: Authorization, prefix: "Bearer "}]
-  - {name: github, command: github-mcp-server, shared: false}
-roles:
-  - name: SRE
-    handle: sre
-    mcp_env: {code: {authorization: "stale"}}
-    integrations:
-      github: {enabled: true, permissions: {contents: read}}
-  - name: CTO
-    handle: cto
-    integrations:
-      github: {enabled: false, permissions: {contents: read}}
-`)
-	o, err := c.Organization()
-	if err != nil {
-		t.Fatalf("Organization: %v", err)
-	}
-	sre := o.AgentSeatByHandle("sre")
-	if got := sre.MCPEnv["code"]; len(got) != 1 || got["Authorization"] != "Bearer ${GITHUB_APP_TOKEN_SRE}" {
-		t.Errorf("sre's code block = %v, want only Authorization bound to its own token", got)
-	}
-	if got := sre.MCPEnv["github"]["GITHUB_PERSONAL_ACCESS_TOKEN"]; got != "${GITHUB_APP_TOKEN_SRE}" {
-		t.Errorf("sre's github variable = %q", got)
-	}
-	if _, bound := o.AgentSeatByHandle("cto").MCPEnv["code"]; bound {
-		t.Error("a seat that is off was bound a tool")
-	}
-}
-
 // THE REFERENCES ARE COUNTED BY WHO NAMES THEM.
 func TestReferencesAreCountedByWhoNamesThem(t *testing.T) {
 	t.Parallel()
 	c := parsedDoc(t, `
 name: Acme
 integrations:
-  github: {enabled: false, webhook_secret: "${HOOK}"}
+  jira: {webhook_secret: "${HOOK}"}
 mcp_servers:
   - {name: weather, command: weather-mcp, env: {KEY: "${ORG_KEY}"}}
 roles:
@@ -139,44 +86,6 @@ roles:
 	if refs.OutsideSeat("SRE_TOKEN", "sre") != 0 || refs.OutsideSeat("ORG_KEY", "sre") != 1 {
 		t.Fatalf("outside: SRE_TOKEN %d, ORG_KEY %d", refs.OutsideSeat("SRE_TOKEN", "sre"),
 			refs.OutsideSeat("ORG_KEY", "sre"))
-	}
-}
-
-// THE ENGINE-WRITTEN FIELDS are reported when a write changes them: a GitHub
-// App's record on a seat, matched by its derived handle wherever it moved, and
-// one on a seat new to the document. An unchanged record is not a change.
-func TestEngineWrittenChanges(t *testing.T) {
-	t.Parallel()
-	prior := parsedDoc(t, `
-name: Acme
-roles:
-  - {name: SRE, handle: sre, integrations: {github: {enabled: true, app_id: 7, app_slug: acme-sre, installation_id: 9}}}
-  - {name: Planner, integrations: {github: {enabled: true, app_id: 5, app_slug: acme-planner}}}
-`)
-	same := parsedDoc(t, `
-name: Acme
-units:
-  - name: Ops
-    roles:
-      - {name: SRE, handle: sre, integrations: {github: {enabled: false, app_id: 7, app_slug: acme-sre, installation_id: 9}}}
-roles:
-  - {name: Planner, integrations: {github: {enabled: true, app_id: 5, app_slug: acme-planner}}}
-`)
-	if got := EngineWrittenChanges(prior, same); len(got) != 0 {
-		t.Fatalf("a write that moved and switched seats but kept their records changed %v", got)
-	}
-	next := parsedDoc(t, `
-name: Acme
-roles:
-  - {name: SRE, handle: sre, integrations: {github: {enabled: true, app_id: 8, app_slug: acme-sre, installation_id: 9}}}
-  - {name: Planner, integrations: {github: {enabled: true, app_id: 5, app_slug: acme-planner}}}
-  - {name: CTO, handle: cto, integrations: {github: {enabled: true, app_id: 3}}}
-`)
-	got := EngineWrittenChanges(prior, next)
-	want := []string{"roles[0].integrations.github.app_id",
-		"roles[2].integrations.github.app_id"}
-	if !slices.Equal(got, want) {
-		t.Fatalf("changes = %v, want %v", got, want)
 	}
 }
 
@@ -262,7 +171,7 @@ func TestAnExternalSeatIsOnWithNoLevel(t *testing.T) {
 	if _, err := ParseCompany([]byte(`
 name: Acme
 roles:
-  - {name: SRE, handle: sre, integrations: {github: {enabled: true}, slack: {enabled: true}}}
+  - {name: SRE, handle: sre, integrations: {slack: {enabled: true}}}
 `)); err != nil {
 		t.Fatalf("an external seat that is on with no level was refused: %v", err)
 	}

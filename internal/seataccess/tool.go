@@ -96,10 +96,7 @@ func toolState(c *config.Company, lane Lane, spec LaneSpec, want Desired, have O
 			return ToolNoServer
 		}
 	}
-	if have.Credential == nil && lane != LaneGitHub {
-		// GITHUB'S TOKEN IS ISSUED AT USE from the app's sealed key, so an
-		// installed app is a live tool; every other credential is the
-		// sealed value itself.
+	if have.Credential == nil {
 		return ToolWaiting
 	}
 	return ToolLive

@@ -96,7 +96,6 @@ const SURFACE_NAMES: Record<string, string> = {
   confluence: "Confluence",
   jira: "Jira",
   forge: "Forge relay",
-  github: "GitHub",
   google_cloud: "Google Cloud",
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
@@ -140,14 +139,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.atlassian,
     surfaces: surfacesOf("atlassian"),
     doc: "jira",
-  },
-  {
-    key: "github",
-    name: "GitHub",
-    description: "Issues, pull requests and failed checks.",
-    vendor: INTEGRATION_VENDORS.github,
-    surfaces: surfacesOf("github"),
-    doc: "github",
   },
   {
     key: "meta_ads",

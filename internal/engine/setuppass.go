@@ -3,14 +3,12 @@ package engine
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
@@ -38,7 +36,6 @@ import (
 func (e *Engine) setupPasses() []setup.Pass {
 	return []setup.Pass{
 		&slackPass{engine: e},
-		&githubPass{engine: e},
 		&jiraPass{engine: e},
 		&confluencePass{engine: e},
 		&googleCloudPass{engine: e},
@@ -282,69 +279,6 @@ func (e *Engine) setupDuty(kind integration.Kind) setup.Duty {
 		return nil
 	}
 	return setup.Duty(hold)
-}
-
-// Teardown removes the webhooks this pass registered, at organization and
-// repository level, and with RemoveSeats uninstalls each seat's App.
-//
-// It reports no removed account: GitHub has no API to delete an App, so the
-// registration and its `private_key` stay valid, and naming that key in a
-// [provision.Removed] would delete a company's only copy of a working key
-// (as [Engine.ForgetGitHubApp] says). The disconnect route reports the sealed
-// values off the seat roster instead. It does clear `installation_id`: a
-// record naming a removed installation reads as a finished agent and keeps
-// the integrations row alive on an app that reaches nothing.
-func (p *githubPass) Teardown(ctx context.Context, in setup.TeardownInput) (provision.Removed, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.GitHub
-	if cfg == nil {
-		return provision.Removed{}, nil
-	}
-	env := p.engine.resolver()
-	client, err := githubReconcileClient(cfg, env)
-	if err != nil {
-		return provision.Removed{}, fmt.Errorf("engine: github teardown: %w", err)
-	}
-	if err := github.Teardown(ctx, github.Options{
-		Client: client, Config: cfg, Org: company.Org, Value: env.Value,
-		WebhookBase: p.engine.webhookBase,
-	}); err != nil {
-		return provision.Removed{}, err
-	}
-	if !in.RemoveSeats {
-		return provision.Removed{}, nil
-	}
-
-	// Uninstalling revokes access, the half the engine can do; deleting the
-	// registration is the operator's, in GitHub's settings page. Every seat is
-	// attempted and the failures joined, so one seat with a lost key does not
-	// leave the rest installed.
-	apiBase, _ := cfg.Bases(env.LookupOK)
-	var failures []error
-	for _, seat := range p.seatApps(env) {
-		if err := github.UninstallSeat(ctx, github.SeatAppOptions{
-			APIBase: apiBase,
-		}, seat); err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", seat.Handle, err))
-			continue
-		}
-		// The record follows: zero is what [Engine.RecordGitHubInstallation]
-		// holds for a removed installation. A failure fails the teardown, so
-		// the surface holds in PhaseDisconnecting and the retry rewrites it;
-		// swallowed, the block goes with seats claiming a gone installation
-		// that nothing ever re-checks.
-		if err := p.engine.RecordGitHubInstallation(ctx, seat.Handle, 0); err != nil {
-			failures = append(failures, fmt.Errorf("%s: %w", seat.Handle, err))
-		}
-	}
-	if len(failures) > 0 {
-		return provision.Removed{}, fmt.Errorf(
-			"engine: github teardown: some agents' apps are still installed, or "+
-				"still recorded as installed, so the block stays until they are "+
-				"not: %w",
-			errors.Join(failures...))
-	}
-	return provision.Removed{}, nil
 }
 
 // SetupSink is the recorder a pass writes minted credentials through: the
@@ -665,111 +599,6 @@ func (p *confluencePass) Teardown(ctx context.Context, in setup.TeardownInput) (
 	return provision.Removed{}, confluence.Teardown(ctx, confluence.Options{Client: client, Config: cfg})
 }
 
-// githubPass adapts github.Reconcile to the pass contract.
-type githubPass struct{ engine *Engine }
-
-func (*githubPass) Kind() integration.Kind { return integration.KindGitHub }
-
-// Needs is nil: the pass writes at GitHub with the organization token the
-// config already holds.
-func (*githubPass) Needs() *setup.Requirement { return nil }
-
-// Run is the company-level pass, then the agents' own access ([Engine.withSeatAccess]).
-func (p *githubPass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	return p.engine.withSeatAccess(ctx, p.Kind(), in, p.run)
-}
-
-func (p *githubPass) run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	company := p.engine.Company()
-	cfg := company.Config.Integrations.GitHub
-	if cfg == nil || !cfg.Enabled {
-		return nil, integration.ErrNotConfigured
-	}
-	env := p.engine.resolver()
-	client, err := githubReconcileClient(cfg, env)
-	if err != nil {
-		return nil, fmt.Errorf("engine: github pass: %w", err)
-	}
-	// Each agent's own app, read first: every app carries its own webhook,
-	// so the organization pass judges coverage by whether any exist
-	// ([github.Options.SeatApps]).
-	seats := p.seatApps(env)
-	res, err := github.Reconcile(ctx, github.Options{
-		Client: client, Config: cfg, Org: company.Org, Value: env.Value,
-		SeatApps: len(seats),
-		// THE TWO THE LOOP WITHHOLDS. A base is permission to register,
-		// a sink is permission to mint, and a person asked for both.
-		Sink:             in.Sink,
-		WebhookBase:      in.WebhookBase,
-		WebhookBaseKey:   in.WebhookBaseKey,
-		RecreateWebhooks: in.Recreate,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("engine: github pass: %w", err)
-	}
-	// Keep each agent's app in step with GitHub on the loop, since installing
-	// an app is a browser click that tells the engine nothing: record a new
-	// installation, clear a removed one, forget a deleted app (the token
-	// issuer reads these). Off seats too, so a disconnect finds their
-	// suspended installations. What an agent may do, and every finding about
-	// it, is the access sync's ([Engine.withSeatAccess]); no app is off (D9).
-	if len(seats) > 0 {
-		apiBase, webBase := cfg.Bases(env.LookupOK)
-		if err := github.AdoptSeatApps(ctx, github.SeatAppOptions{
-			APIBase: apiBase,
-			WebBase: webBase,
-			Org:     githubOrg(cfg),
-			Seats:   seats,
-			// A dry run (no sink) records nothing.
-			Record: p.recordInstallation(in),
-			Forget: p.forgetApp(in),
-		}); err != nil {
-			return nil, fmt.Errorf("engine: github pass: %w", err)
-		}
-	}
-	return res.Findings(), nil
-}
-
-// seatApps reads every agent's own app from the current company document,
-// through the reader the parser wiring uses too, so the two cannot disagree
-// about which apps exist.
-func (p *githubPass) seatApps(env *config.Resolver) []github.SeatApp {
-	// The live epoch: a pass converges the company as it is now, where the
-	// apply wires the revision it is about to publish ([Engine.githubSeatApps]).
-	return p.engine.githubSeatApps(p.engine.Company(), env)
-}
-
-// recordInstallation writes what the pass discovered back onto the seat, or
-// is nil on a dry run: the sink is the permission to write, and a check must
-// not change the company.
-func (p *githubPass) recordInstallation(in setup.PassInput) func(context.Context, string, int64) error {
-	if in.Sink == nil {
-		return nil
-	}
-	return func(ctx context.Context, handle string, installationID int64) error {
-		return p.engine.RecordGitHubInstallation(ctx, handle, installationID)
-	}
-}
-
-// forgetApp clears a seat's stale app record, nil on a dry run as
-// [githubPass.recordInstallation] is.
-func (p *githubPass) forgetApp(in setup.PassInput) func(context.Context, string) error {
-	if in.Sink == nil {
-		return nil
-	}
-	return func(ctx context.Context, handle string) error {
-		return p.engine.ForgetGitHubApp(ctx, handle)
-	}
-}
-
-// githubOrg is the organization these apps are installed on.
-func githubOrg(cfg *config.GitHub) string {
-	if cfg == nil || cfg.Provisioning == nil {
-		return ""
-	}
-	return strings.TrimSpace(cfg.Provisioning.Org)
-}
-
 // The passes that register something stay [setup.Teardowner]s, asserted at
 // compile time: the interface is optional, so a renamed or re-signed method
 // would silently drop the teardown and a disconnect would leave a live
@@ -777,7 +606,6 @@ func githubOrg(cfg *config.GitHub) string {
 var (
 	_ setup.Teardowner = (*jiraPass)(nil)
 	_ setup.Teardowner = (*confluencePass)(nil)
-	_ setup.Teardowner = (*githubPass)(nil)
 )
 
 // atlassianCredentialSealed answers when a seat's Atlassian credential was

@@ -98,7 +98,7 @@ export interface HeldCallSubject {
 }
 
 /**
- * A GitHub pull request's address or a change's reference (`web!42`), as a
+ * A pull request's address or a change's reference (`web!42`), as a
  * person names it; anything else is said as written.
  */
 function changeWords(change: string): string {

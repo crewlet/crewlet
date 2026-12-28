@@ -2062,7 +2062,7 @@ func TestThePagesNameEveryCodeTool(t *testing.T) {
 	t.Parallel()
 	guide := readPage(t, "docs/guides/tools-and-mcp.md")
 	start := strings.Index(guide, "### The company's code")
-	end := strings.Index(guide, "### Per-Role MCP Servers")
+	end := strings.Index(guide, "### The deployment's health")
 	if start < 0 || end < start {
 		t.Fatal("the tools guide has no code tools section to read")
 	}

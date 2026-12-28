@@ -162,8 +162,7 @@ func (e *Engine) syncSeatAccess(
 	// writes no ledger record; each seat's tool reads the credential it names
 	// ([config.Company.SeatCredentialMode]). A disconnect still runs: it acts
 	// only on accounts the ledger records this engine made.
-	if !in.disconnect && company.Config.SeatCredentialMode(string(kind), e.companyManaged) !=
-		config.SeatCredentialEngine {
+	if !in.disconnect && company.Config.SeatCredentialMode(string(kind)) != config.SeatCredentialEngine {
 		return e.externalSeatAccess(company.Config, kind)
 	}
 	ledger, err := e.SeatAccessLedger()
@@ -501,7 +500,7 @@ func (e *Engine) seatAccessPlan(c *Company, kind integration.Kind) (*provision.P
 	// in from outside (D4b), or every lane's credential issued at use
 	// ([seatIssuer.variable]). A seat's child naming a sealed name there waits
 	// on no pass and is reported as the missing secret it is.
-	if c.Config.SeatCredentialMode(string(kind), e.companyManaged) != config.SeatCredentialEngine ||
+	if c.Config.SeatCredentialMode(string(kind)) != config.SeatCredentialEngine ||
 		len(cat.Credentials) == 0 {
 		return plan, nil
 	}
@@ -513,7 +512,7 @@ func (e *Engine) seatAccessPlan(c *Company, kind integration.Kind) (*provision.P
 		s := provision.Seat{Handle: seat.Handle, Role: seat.Name, TokenVar: sinks[cat.Credentials[0]]}
 		// EVERY OTHER VALUE THE SEAT'S TOOL READS that this sync seals beside
 		// the credential ([provision.Seat.AlsoVars]), such as Atlassian's
-		// address; one issued at use (GitHub's installation token) is sealed
+		// address; one issued at use (a Google access token) is sealed
 		// by nobody.
 		for _, field := range config.SeatToolFields(string(kind)) {
 			if name := sinks[field]; name != "" && field != cat.Credentials[0] {

@@ -636,7 +636,6 @@ var allowed = []Entry{
 	{File: "internal/executordomain/sessions_test.go", Func: "TestAPutEndsWithItsContextWhileTheArchiveIsBlocked", ExemptWait: 1, Piece: 14},
 	{File: "internal/executordomain/writer_test.go", Func: "nodeWaiter.WaitReached", ExemptWait: 1, Piece: 14},
 	{File: "internal/flock/flock_test.go", Func: "tryWithin", ExemptWait: 1, Piece: 14},
-	{File: "internal/github/app_test.go", Func: "TestTheAppAssertionIsBackdatedAndShortLived", ExemptElapsed: 2, Piece: 14},
 	{File: "internal/googlecloud/client_test.go", Func: "TestEveryReadBackWaitsOutAStaleAnswer", ExemptElapsed: 2, Piece: 14},
 	{File: "internal/googlecloud/fake_test.go", Func: "fakeGoogle.caller", ExemptElapsed: 1, Piece: 14},
 	{File: "internal/googlecloud/settling_test.go", Func: "TestANewAccountIsGoogleStillCreatingIt", ExemptElapsed: 2, Piece: 14},

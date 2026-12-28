@@ -69,7 +69,7 @@ export function TestResult({ answer }: { answer: McpCheckAnswer }) {
   const empty = answered.some((n) => n.failure?.class === "empty_tools");
   const multi = answer.nodes.length > 1;
   const first = failed[0]?.failure ?? null;
-  const words = first ? failureWords(first.class, first.said) : null;
+  const words = first ? failureWords(first.class) : null;
   return (
     <div className="mcp-stack">
       {answered.length === 0 ? (

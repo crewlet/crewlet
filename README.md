@@ -174,9 +174,9 @@ Crewlet is the engine; you choose the surfaces your agents work on: [Choosing yo
 | | Options |
 |---|---|
 | **LLM** | Every model through the vendor's own [harness](docs/concepts/llm-backends.md): Claude Code for Anthropic's (Claude plan or API key), Codex for OpenAI's, **OpenCode for open models** on OpenRouter, a hosted provider or your own server. Claude Code, Codex, Qwen Code, OpenCode, Copilot, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI runs each seat's executor |
-| **Tracker** | [Jira](docs/integrations/jira.md) (Cloud or Data Center) or [GitHub](docs/integrations/github.md) / [GitLab](https://github.com/crewlet/integrations/tree/main/modules/gitlab) issues |
+| **Tracker** | [Jira](docs/integrations/jira.md) (Cloud or Data Center) or [GitHub](https://github.com/crewlet/integrations/tree/main/modules/github) / [GitLab](https://github.com/crewlet/integrations/tree/main/modules/gitlab) issues |
 | **Knowledge base** | [Confluence](docs/integrations/confluence.md) (searched on demand, as the asking seat) |
-| **Code host** | [Gitlet, the engine's own](docs/concepts/gitlet.md) (clone and push over HTTPS, changes reviewed in the dashboard, can run beside a vendor), [GitHub](docs/integrations/github.md) (github.com or Enterprise Server), or [GitLab](https://github.com/crewlet/integrations/tree/main/modules/gitlab) from the integration store |
+| **Code host** | [Gitlet, the engine's own](docs/concepts/gitlet.md) (clone and push over HTTPS, changes reviewed in the dashboard, can run beside a vendor), or from the integration store, [GitHub](https://github.com/crewlet/integrations/tree/main/modules/github) (github.com or Enterprise Server) or [GitLab](https://github.com/crewlet/integrations/tree/main/modules/gitlab) |
 | **Chat** | [Chatlet, the engine's own](docs/concepts/chatlet.md) (dashboard rooms; the default where no vendor is declared) or a vendor's: [Slack](docs/integrations/slack.md) (one app per agent), or [an installed module that is a chat](docs/getting-started/configuration.md#a-chat-from-a-module) |
 | **Code sandbox** | [The engine host](docs/concepts/code-sandbox.md), as a process tree or a container, with Claude Code, Codex, Qwen Code, OpenCode, GitHub Copilot CLI, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI as the harness |
 
@@ -186,12 +186,11 @@ Each agent's account at an integration (bot, service account or app), its access
 
 ```bash
 crewlet jira       provision company.yaml -public-url <url> -env-file .env
-crewlet github     provision company.yaml -public-url <url> -env-file .env
 ```
 
-Each run records what it mints where you send it: an env file (`-env-file`), the fleet's encrypted secret store (`-secret-store`) or your terminal (`-print`); a run that would mint takes exactly one. It reads the company's values as the engine does, the secret store before the environment: through the running engine with `CREWLET_API_TOKEN` set to a Tier A token carrying `admin`, or through the running node `-api URL` names; with the engine stopped, from the fleet's store itself, reached through the node's own broker or the external one. A member of a cluster whose engine is stopped cannot reach the store alone, so a run that reads it is refused before changing anything, naming `-api`: every `github` and `jira` run, `-dry-run` included ([where a command reads the company's values](docs/reference/cli.md#where-a-command-reads-the-companys-values)). Beside a running engine, `-secret-store` is the sink the engine reads with no restart, at its next configuration apply; an env file reaches it only when it restarts from a shell that sourced the file.
+The run records what it mints where you send it: an env file (`-env-file`), the fleet's encrypted secret store (`-secret-store`) or your terminal (`-print`); a run that would mint takes exactly one. It reads the company's values as the engine does, the secret store before the environment: through the running engine with `CREWLET_API_TOKEN` set to a Tier A token carrying `admin`, or through the running node `-api URL` names; with the engine stopped, from the fleet's store itself, reached through the node's own broker or the external one. A member of a cluster whose engine is stopped cannot reach the store alone, so a run that reads it is refused before changing anything, naming `-api`: every `jira` run, `-dry-run` included ([where a command reads the company's values](docs/reference/cli.md#where-a-command-reads-the-companys-values)). Beside a running engine, `-secret-store` is the sink the engine reads with no restart, at its next configuration apply; an env file reaches it only when it restarts from a shell that sourced the file.
 
-Jira and GitHub issue no credential for a provisioner, so these runs report which account each seat's own credential authenticates as and register the webhooks.
+Jira issues no credential for a provisioner, so this run reports which account each seat's own credential authenticates as and registers the webhook.
 
 With `-secret-store`, minted credentials go straight into the encrypted [secret store](docs/concepts/secret-store.md) the engine reads `${VAR}` from: no env file to source.
 
@@ -235,8 +234,8 @@ crewlet secrets keygen                        # a keyring key — REQUIRED on ev
 crewlet secrets set ANTHROPIC_API_KEY         # a secret the engine reads ${VAR} from
 
 crewlet confluence import company.yaml docs/  # publish knowledge docs + tool skills
-crewlet github provision company.yaml -env-file .env
-                                              # register GitHub's webhooks, their secret
+crewlet jira provision company.yaml -env-file .env
+                                              # register Jira's webhook, its secret
                                               #   minted into .env
 ```
 

@@ -2,11 +2,9 @@ package engine
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -200,20 +198,6 @@ func (e *Engine) stopIntegrations() {
 	}
 }
 
-// githubReconcileClient builds the org client the read-only pass uses. The
-// org token is OPTIONAL here, so no token is a nil client and no error: the
-// pass then reports credential_missing and reads nothing.
-func githubReconcileClient(cfg *config.GitHub, env *config.Resolver) (*github.Client, error) {
-	token := strings.TrimSpace(env.Value(cfg.Token))
-	if token == "" {
-		return nil, nil
-	}
-	apiBase, webBase := cfg.Bases(env.LookupOK)
-	return github.NewClient(github.ClientOptions{
-		APIBase: apiBase, WebBase: webBase, Token: token,
-	})
-}
-
 // confluenceBaseURL is the REST base this node reads the wiki on, resolved
 // ([config.Confluence.ResolvedBaseURL]).
 func confluenceBaseURL(cfg *config.Confluence, env *config.Resolver) string {
@@ -292,7 +276,7 @@ func (c *passConverger) Reconcile(ctx context.Context) ([]integration.Finding, e
 		return nil, err
 	}
 	// AND WHAT THIS NODE'S WIRING COULD NOT RESOLVE, which no vendor pass
-	// sees: a seat's tracker or code-host account, read with the seat's own
+	// sees: a seat's tracker account, read with the seat's own
 	// credential by the engine. This visit is the retry
 	// ([Engine.resolveRouting]), and the finding keeps the visits coming and
 	// the card from reading ready over a seat that receives nothing.
@@ -305,8 +289,7 @@ func (c *passConverger) Reconcile(ctx context.Context) ([]integration.Finding, e
 // same seats with the same credential, so one failed lookup would be two
 // findings disagreeing about who acts (an admin, or the engine). The pass's
 // wins, carrying the vendor's words; the wiring adds only the seats it said
-// nothing about (every seat on both code hosts, whose passes report no
-// per-seat identity).
+// nothing about.
 func reported(findings []integration.Finding) map[string]bool {
 	seen := make(map[string]bool, len(findings))
 	for _, f := range findings {

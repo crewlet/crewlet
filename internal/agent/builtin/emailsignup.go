@@ -201,15 +201,16 @@ func (t *signUpEmail) came(ctx context.Context, turn *turnctx.Turn, agent string
 			answer.Email, answer.Marks, answer.Status = nil, "", "starts_a_turn"
 			answer.Said = "An email of this site came that is too long for an answer here. It starts a turn of its own, so go on " +
 				"there, and wait for none here."
-			res, err := jsonResult(answer)
-			return res, true, err
+			res, unsaid := jsonResult(answer)
+			return res, true, unsaid
 		}
-		switch err := t.deps.Book.End(ctx, m.ID, "", email.Outcome{State: email.StateClosed, Reason: book.ReasonTaken}); {
-		case errors.Is(err, email.ErrLost):
+		untaken := t.deps.Book.End(ctx, m.ID, "", email.Outcome{State: email.StateClosed, Reason: book.ReasonTaken})
+		switch {
+		case errors.Is(untaken, email.ErrLost):
 			answer.Email, answer.Marks = nil, ""
 			continue // it starts a turn, or another call has it
-		case err != nil:
-			log.WarnContext(ctx, "sign_up_email_not_taken", "agent", agent, "email", m.ID.String(), "error", err.Error(),
+		case untaken != nil:
+			log.WarnContext(ctx, "sign_up_email_not_taken", "agent", agent, "email", m.ID.String(), "error", untaken.Error(),
 				"detail", "the run was shown it all the same, so it may start a turn as well")
 		}
 		res, err := read.sent(rendered, "")
