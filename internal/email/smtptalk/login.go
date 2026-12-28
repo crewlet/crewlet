@@ -89,7 +89,7 @@ func (w Why) Valid() bool { return slices.Contains(Whys, w) }
 // of the relay's words.
 type NoLogin struct {
 	Why Why
-	// Code and Enhanced are the relay's answer in numbers, as [Result]'s, where one decided it.
+	// Code and Enhanced are the relay's no in numbers, as [Result]'s, where it said one.
 	Code     int
 	Enhanced string
 }
@@ -139,7 +139,7 @@ func LogIn(ctx context.Context, conn net.Conn, called string, account Account) (
 			c.say("QUIT", lastTime)
 		}
 		wire.close()
-		return nil, &NoLogin{Why: why, Code: c.result.Code, Enhanced: c.result.Enhanced}
+		return nil, c.noLogin(why)
 	}
 	_ = conn.SetDeadline(time.Time{}) // whoever has it from now on sets their own
 	return wire.conn, nil
@@ -186,6 +186,14 @@ func (c *client) no(why, later Why) Why {
 		return later
 	}
 	return WhyAway
+}
+
+// noLogin is why, with the last answer in numbers if that was a no.
+func (c *client) noLogin(why Why) *NoLogin {
+	if c.result.Code < 400 {
+		return &NoLogin{Why: why}
+	}
+	return &NoLogin{Why: why, Code: c.result.Code, Enhanced: c.result.Enhanced}
 }
 
 // trust goes on over TLS, with the relay that the account is at and nobody else.
@@ -272,7 +280,8 @@ func Offer(ctx context.Context, conn net.Conn, called string, from, to mailtext.
 	case said.Outcome == Greeted:
 		return nil
 	}
-	return &NoLogin{Why: (&client{result: said}).no(WhySender, WhyLater), Code: said.Code, Enhanced: said.Enhanced}
+	relay := &client{result: said}
+	return relay.noLogin(relay.no(WhySender, WhyLater))
 }
 
 // offered is what the other server's last answer says that it can do, as far as it is used here.

@@ -129,7 +129,7 @@ func (e *Engine) testEmailRelay(ctx context.Context, c *Company, a mailout.Accou
 }
 
 // relayFaults is what is wrong with a relay and what to do about it, for whoever has the company's
-// settings. {said} is the relay's answer in numbers, where one decided it.
+// settings. {said} is the relay's no in numbers, where it said one.
 var relayFaults = map[smtptalk.Why]string{
 	smtptalk.WhyAccount: "The user name or the password of `email.relay` is empty, or has a sign in it that no login can carry, " +
 		"so nothing can be sent.",
