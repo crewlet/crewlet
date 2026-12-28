@@ -699,8 +699,9 @@ func (s Sources) chatDefaultPrivate() bool {
 	return c.Chat.Chatlet.DefaultPrivate()
 }
 
-// ChatVendor is the vendor's chat a company is on, as a client is told it.
-type ChatVendor struct {
+// ServiceVendor is the vendor's app that a company has in the place of a service of the
+// engine's own, as a client is told it.
+type ServiceVendor struct {
 	// Name is its key on the integrations answer, and Title what a person
 	// calls it, which a client prints as it stands.
 	Name  string `json:"name"`
@@ -709,13 +710,35 @@ type ChatVendor struct {
 
 // chatVendor is the vendor's chat the company is on, and false where it talks on
 // the engine's own chat or on none, and with no company.
-func (s Sources) chatVendor() (ChatVendor, bool) {
+func (s Sources) chatVendor() (ServiceVendor, bool) {
 	c := s.company()
 	if c == nil {
-		return ChatVendor{}, false
+		return ServiceVendor{}, false
 	}
 	vendor, on := c.VendorChat()
-	return ChatVendor{Name: vendor.Name, Title: vendor.Title}, on
+	return ServiceVendor{Name: vendor.Name, Title: vendor.Title}, on
+}
+
+// trackerVendor is the connection the company keeps its work in, and false where it keeps
+// it in Worklet, in the engine's own Jira integration or nowhere, and with no company.
+func (s Sources) trackerVendor() (ServiceVendor, bool) {
+	c := s.company()
+	if c == nil {
+		return ServiceVendor{}, false
+	}
+	vendor, on := c.VendorTracker()
+	return ServiceVendor{Name: vendor.Name, Title: vendor.Title}, on
+}
+
+// knowledgeVendor is the connection the company's pages are in, as [Sources.trackerVendor]
+// is of its work.
+func (s Sources) knowledgeVendor() (ServiceVendor, bool) {
+	c := s.company()
+	if c == nil {
+		return ServiceVendor{}, false
+	}
+	vendor, on := c.VendorKnowledge()
+	return ServiceVendor{Name: vendor.Name, Title: vendor.Title}, on
 }
 
 // company is the running company's document, or nil before one is running.

@@ -133,6 +133,14 @@ type retention struct {
 	// ([Engine.issuerReading]); nil (a test's retention) reads none.
 	issuer func(out *statelog.Reading)
 
+	// emailDoor reads what keeps the company's email from coming in
+	// ([Engine.emailDoorReading]); nil (a test's retention) reads none.
+	emailDoor func(ctx context.Context, out *statelog.Reading)
+
+	// email reads which emails wait for this mail server, and why
+	// ([Engine.emailReading]); nil (a test's retention) reads none.
+	email func(out *statelog.Reading)
+
 	// volumes identifies the volume a directory is on and measures what it
 	// has free ([measureVolume], nil); a parameter for the tests.
 	volumes func(dir string) (volume string, free int64, err error)
@@ -165,6 +173,10 @@ type retention struct {
 	// shortCopies fills the streams this node's embedded broker holds a short
 	// copy of ([Engine.shortCopiesReading]). Nil reads as nothing to report.
 	shortCopies func(now time.Time, out *statelog.Reading)
+
+	// brokerCopies is what the report says of that broker's copies beside the alarm
+	// ([Engine.brokerCopiesReport]). Nil has nothing to say.
+	brokerCopies func() ([]statelog.SetAsideReport, []statelog.UncomparedReport)
 
 	// stoppedWrites fills what this node's embedded broker no longer writes
 	// ([Engine.stoppedWritesReading]). Nil reads as nothing to report.
@@ -335,6 +347,8 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		boxes:         e.boxReading,
 		settings:      e.fleetSettingsReading,
 		issuer:        e.issuerReading,
+		emailDoor:     e.emailDoorReading,
+		email:         e.emailReading,
 		claim:         e.workerDuty(retentionDutyName, retentionDutyTTL),
 		giveBack:      e.workerGiveBack(retentionDutyName),
 		holder:        e.dutyHolder(retentionDutyName),
@@ -345,6 +359,7 @@ func (e *Engine) startRetention(ctx context.Context, boot *config.Bootstrap, s *
 		objects:       e.objectsReading,
 		waiting:       e.harnessPendingReading,
 		shortCopies:   e.shortCopiesReading,
+		brokerCopies:  e.brokerCopiesReport,
 		stoppedWrites: e.stoppedWritesReading,
 		code:          e.codeReading,
 		refs:          e.refsNearLimit,

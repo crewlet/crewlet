@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // askSettings is `settings` as a caller holding grants reads it.
@@ -62,7 +63,10 @@ func TestEverySettingIsReadFromTheKeyItNames(t *testing.T) {
 timezone: Europe/Berlin
 advisor:
   acts_alone: false
+tracker:
+  backend: none
 knowledge:
+  backend: doclet
   root_space: ORG
   skills_container: SKL
   scope: [ENG, PROD]
@@ -73,6 +77,8 @@ code:
 	want := map[string]any{
 		"timezone":                   "Europe/Berlin",
 		"advisor.acts_alone":         false,
+		"tracker.backend":            "none",
+		"knowledge.backend":          "doclet",
 		"code.identity_domain":       "commits.example.com",
 		"knowledge.root_space":       "ORG",
 		"knowledge.skills_container": "SKL",
@@ -113,6 +119,8 @@ func TestADocumentThatSaysNothingIsHeldToTheSettingsDefaults(t *testing.T) {
 	want := map[string]any{
 		"timezone":                   "UTC",
 		"advisor.acts_alone":         true,
+		"tracker.backend":            "worklet",
+		"knowledge.backend":          "doclet",
 		"code.identity_domain":       config.DefaultCodeIdentityDomain,
 		"knowledge.root_space":       config.DefaultRootSpace,
 		"knowledge.skills_container": config.DefaultSkillsContainer,
@@ -159,7 +167,8 @@ func TestASettingIsAnsweredOnlyWhereItConfiguresSomething(t *testing.T) {
 	t.Parallel()
 	rows := settingsOf(t, "name: Acme\nknowledge:\n  backend: none\n")
 	for key := range rows {
-		if strings.HasPrefix(key, "code.") || strings.HasPrefix(key, "knowledge.") {
+		// WHICH KNOWLEDGE BASE is a choice of every company's, and none is one of its values.
+		if strings.HasPrefix(key, "code.") || strings.HasPrefix(key, "knowledge.") && key != "knowledge.backend" {
 			t.Errorf("%s is answered on a company with no Gitlet and no knowledge base", key)
 		}
 	}
@@ -205,6 +214,8 @@ func TestEverySettingsRefusalIsSaidInAPersonsWords(t *testing.T) {
 		"knowledge.root_space":       "knowledge:\n  root_space: \"1ORG\"\n",
 		"knowledge.skills_container": "knowledge:\n  skills_container: \"S-K\"\n",
 		"knowledge.scope":            "knowledge:\n  scope: [\"9X\"]\n",
+		"tracker.backend":            "tracker:\n  backend: linear\n",
+		"knowledge.backend":          "knowledge:\n  backend: wiki\n",
 	}
 	rows := settingsOf(t, hosted)
 	for key := range rows {
@@ -252,5 +263,132 @@ func TestEverySettingRowNamesAKnownGroupAndKind(t *testing.T) {
 		if fmt.Sprintf("%T", row.Value) != fmt.Sprintf("%T", row.Default) {
 			t.Errorf("%s answers a %T beside a default of %T", key, row.Value, row.Default)
 		}
+		if (row.Kind == queries.SettingChoice) != (len(row.Choices) > 0) {
+			t.Errorf("%s is a %s with the choices %v", key, row.Kind, row.Choices)
+		}
 	}
+}
+
+// A TRACKER IS CHOSEN AMONG THOSE THE COMPANY HAS: Worklet, each connection to an app that
+// keeps work by the name a person knows it by, Jira once it is connected, and none.
+//
+// Mutation: offer every connection, or Jira to a company that is not connected to it.
+func TestTheTrackersToChooseFromAreTheCompanysOwn(t *testing.T) {
+	t.Parallel()
+	worklet, none := queries.ChoiceOption{Value: "worklet", Title: "Worklet"}, queries.ChoiceOption{Value: "none", Title: "None"}
+	for name, tc := range map[string]struct {
+		file, rest string
+		want       []queries.ChoiceOption
+	}{
+		"nothing connected": {moduletest.Backlog(), "", []queries.ChoiceOption{worklet, none}},
+		"two that keep work": {moduletest.Backlog(), "integrations: {desk: {}, desk_eu: {module: desk}}\n", []queries.ChoiceOption{worklet,
+			{Value: "desk", Title: "Acme Desk"}, {Value: "desk_eu", Title: "Acme Desk (desk_eu)"}, none}},
+		"one that does not": {moduletest.Desk, "integrations: {desk: {}}\n", []queries.ChoiceOption{worklet, none}},
+		"Jira": {moduletest.Desk, "integrations: {jira: {url: \"https://jira.example.com\", token: \"${T}\", webhook_secret: \"${S}\"}}\n",
+			[]queries.ChoiceOption{worklet, {Value: "jira", Title: "Jira"}, none}},
+	} {
+		got, err := askSettings(t, moduleCompany(t, tc.file, tc.rest), iam.GrantAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.IndexFunc(got.Settings, func(row queries.SettingRow) bool { return row.Key == "tracker.backend" })
+		if at < 0 || !slices.Equal(got.Settings[at].Choices, tc.want) {
+			t.Errorf("%s: the choices are %+v, want %+v", name, got.Settings, tc.want)
+		}
+	}
+}
+
+// THE KNOWLEDGE BASES TO CHOOSE FROM are the company's own wikis, beside Doclet and none.
+func TestTheKnowledgeBasesToChooseFromAreTheCompanysOwn(t *testing.T) {
+	t.Parallel()
+	doclet, none := queries.ChoiceOption{Value: "doclet", Title: "Doclet"}, queries.ChoiceOption{Value: "none", Title: "None"}
+	const site = "settings: {site: acme, key: k}"
+	for name, tc := range map[string]struct {
+		file, rest string
+		want       []queries.ChoiceOption
+	}{
+		"nothing connected": {moduletest.Shelf, "", []queries.ChoiceOption{doclet, none}},
+		"two that keep pages": {moduletest.Shelf, "integrations: {desk: {" + site + "}, desk_eu: {module: desk, " + site + "}}\n", []queries.ChoiceOption{doclet,
+			{Value: "desk", Title: "Acme Shelf"}, {Value: "desk_eu", Title: "Acme Shelf (desk_eu)"}, none}},
+		"one that keeps work": {moduletest.Backlog(), "integrations: {desk: {}}\n", []queries.ChoiceOption{doclet, none}},
+	} {
+		got, err := askSettings(t, moduleCompany(t, tc.file, tc.rest), iam.GrantAdmin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := slices.IndexFunc(got.Settings, func(row queries.SettingRow) bool { return row.Key == "knowledge.backend" })
+		if at < 0 || !slices.Equal(got.Settings[at].Choices, tc.want) {
+			t.Errorf("%s: the choices are %+v, want %+v", name, got.Settings, tc.want)
+		}
+	}
+}
+
+// THE APP THE COMPANY KEEPS ITS WORK IN IS NAMED TO WHOEVER HOLDS WORKLET, whose place it
+// has, and to nobody else.
+//
+// Mutation: name it to every reader, or name a connection that is not the tracker.
+func TestTheViewerIsToldWhichAppKeepsTheWork(t *testing.T) {
+	t.Parallel()
+	const connected = "integrations: {desk: {}}\n"
+	for name, tc := range map[string]struct {
+		rest  string
+		grant iam.Grant
+		want  any
+	}{
+		"the tracker":                   {connected + "tracker: {backend: desk}\n", iam.GrantWorklet, map[string]any{"name": "desk", "title": "Acme Desk"}},
+		"the tracker, to somebody else": {connected + "tracker: {backend: desk}\n", iam.GrantChatlet, nil},
+		"an app connected beside it":    {connected, iam.GrantWorklet, nil},
+		"nothing at all is the tracker": {connected + "tracker: {backend: none}\n", iam.GrantWorklet, nil},
+	} {
+		s := viewerSources(t, &stubWork{})
+		s.Company = companySource(t, moduleCompany(t, moduletest.Backlog(), "roles: [{name: Ana, handle: ana, kind: human}]\n"+tc.rest))
+		r := queries.NewRegistry()
+		queries.Register(r, s)
+		answered, err := r.Answer(asSeat(t, "ana", tc.grant), "viewer", nil)
+		got := chatJSON(t, answered, err)
+		if vendor, present := got["tracker_vendor"]; !present || !reflect.DeepEqual(vendor, tc.want) {
+			t.Errorf("%s: tracker_vendor = %v (present: %v), want %v", name, vendor, present, tc.want)
+		}
+	}
+}
+
+// THE APP THE COMPANY KEEPS ITS PAGES IN IS NAMED TO WHOEVER HOLDS DOCLET, as the tracker is
+// to a holder of Worklet.
+//
+// Mutation: name it to every reader, or name a connection that is not the knowledge base.
+func TestTheViewerIsToldWhichAppKeepsThePages(t *testing.T) {
+	t.Parallel()
+	const connected = "integrations: {desk: {settings: {site: acme, key: k}}}\n"
+	for name, tc := range map[string]struct {
+		rest  string
+		grant iam.Grant
+		want  any
+	}{
+		"the wiki":                   {connected + "knowledge: {backend: desk}\n", iam.GrantDoclet, map[string]any{"name": "desk", "title": "Acme Shelf"}},
+		"the wiki, to somebody else": {connected + "knowledge: {backend: desk}\n", iam.GrantWorklet, nil},
+		"an app connected beside it": {connected, iam.GrantDoclet, nil},
+	} {
+		s := viewerSources(t, &stubWork{})
+		s.Company = companySource(t, moduleCompany(t, moduletest.Shelf, "roles: [{name: Ana, handle: ana, kind: human}]\n"+tc.rest))
+		r := queries.NewRegistry()
+		queries.Register(r, s)
+		answered, err := r.Answer(asSeat(t, "ana", tc.grant), "viewer", nil)
+		got := chatJSON(t, answered, err)
+		if vendor, present := got["knowledge_vendor"]; !present || !reflect.DeepEqual(vendor, tc.want) {
+			t.Errorf("%s: knowledge_vendor = %v (present: %v), want %v", name, vendor, present, tc.want)
+		}
+	}
+}
+
+// moduleCompany is a company that has the module desk installed, which file defines.
+func moduleCompany(t *testing.T, file, rest string) *config.Company {
+	t.Helper()
+	c, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed + rest))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: file}); err != nil {
+		t.Fatal(err)
+	}
+	return c
 }

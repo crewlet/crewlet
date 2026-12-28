@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/secrets"
@@ -41,6 +42,10 @@ type connections struct {
 	// code is each connection whose module is one of the company's code hosts here
 	// ([Engine.wireModuleCode]).
 	code map[string]bool
+
+	// wiki is the one that is the company's knowledge base ([Engine.wireModuleWiki]), and
+	// nil where none is.
+	wiki *connection.Wiki
 
 	// http is how their vendors are reached, nil in production ([call.Options.HTTP]).
 	http *http.Client
@@ -231,6 +236,14 @@ func (p *modulePass) run(
 	pass := connection.Pass{
 		Read: reads.Read, Sender: reads.Sender, Asker: reads.Asker,
 		PublicURL: in.WebhookBase, PublicURLKey: in.WebhookBaseKey, Now: time.Now().UTC(),
+	}
+	if company := p.engine.Company(); company != nil {
+		if tracker, named := company.Config.TrackerConnection(); named && tracker == p.name {
+			pass.Projects = company.Org.Declares(org.ProjectScope)
+		}
+		if wiki, named := company.Config.KnowledgeConnection(); named && wiki == p.name {
+			pass.Spaces = namedSpaces(company)
+		}
 	}
 	if in.Sink != nil {
 		seal, ok := in.Sink.(connection.Sealer)

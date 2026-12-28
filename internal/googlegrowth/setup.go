@@ -89,54 +89,15 @@ func AgentsOn(name, scope string) setup.Step {
 	}
 }
 
-// LateAccount is the trouble of adding an agent's account at the product
-// right after Crewlet made it, which Google does not know yet.
-func LateAccount(said string) setup.Trouble {
-	return setup.Trouble{
-		Sign: vendortext.Plain("It says `" + said + "`."),
-		Fix:  vendortext.Plain("Google is still making the account. Wait a minute or two and add it again."),
-	}
-}
-
-// ClientStep is the step turning on api where a consent product's sign-in
-// client lives; the client itself is made once, on the Google page.
-func ClientStep(api string) setup.Step {
-	return setup.Step{ID: "turn-on-the-api", Text: vendortext.Of(vendortext.W("Turn on the "+api+" in the Google Cloud project of your "+
-		"Google sign-in client, which is set once on the Google page's Settings tab ("),
-		vendortext.UI("Google Cloud", "Credentials").At(credentialsURL), vendortext.W(" shows its project)."))}
-}
-
 // AdminSignIn is the optional admin sign-in a product with an API for adding
-// identities offers (Play, Analytics): the sign-in of who, an admin there, so
-// Crewlet adds each agent's identity itself. Nothing blocks without it: a
-// person adds each identity by hand.
-func AdminSignIn(kind, who string) []setup.Requirement {
-	return SignIn(SignInAsk{Kind: kind,
-		SignIn: vendortext.Plain("As " + who + "; Crewlet then adds each agent's identity for you.")})
-}
-
-// SignInAsk is one consent product's words around its Google sign-in.
-type SignInAsk struct {
-	// Kind is the integration's kind, whose grant the sign-in makes.
-	Kind string
-	// Required is a product reached only through the sign-in (AdMob,
-	// AdSense); otherwise the sign-in is optional.
-	Required bool
-	// SignIn is the hint under the sign-in: who signs in.
-	SignIn vendortext.Text
-}
-
-// SignIn is a consent product's Google sign-in, made as the company's sign-in
-// client ([SignInClient]). THE SIGN-IN IS THE ENGINE'S TO HOLD, never a value:
-// whether it is held is the pass's finding, so it blocks nothing here
-// ([setup.Kind.AtVendor]).
-func SignIn(ask SignInAsk) []setup.Requirement {
-	label := "Admin sign-in"
-	if ask.Required {
-		label = "Sign in with Google"
-	}
-	return []setup.Requirement{{Field: "google_sign_in", Label: label, Kind: setup.KindConsent,
-		Required: ask.Required, Connect: ask.Required, Hint: ask.SignIn}}
+// identities offers (Play): the sign-in of who, an admin there, so
+// Crewlet adds each agent's identity itself, made as the company's sign-in
+// client ([SignInClient]). Nothing blocks without it: a person adds each
+// identity by hand, and whether the sign-in is held is the pass's finding, never
+// a value ([setup.Kind.AtVendor]).
+func AdminSignIn(who string) []setup.Requirement {
+	return []setup.Requirement{{Field: "google_sign_in", Label: "Admin sign-in", Kind: setup.KindConsent,
+		Hint: vendortext.Plain("As " + who + "; Crewlet then adds each agent's identity for you.")}}
 }
 
 // SignInClient is the company's one OAuth client every Google sign-in is made
@@ -166,8 +127,7 @@ func SignInClient(gc *config.GoogleCloud, resolve func(string) (string, bool)) [
 		Format: "<project number>-<id>.apps.googleusercontent.com",
 		Hint: vendortext.Of(vendortext.W("The client every Google sign-in is made as, from "),
 			vendortext.UI("Google Cloud", "Credentials").At(credentialsURL), vendortext.W(".")),
-		More: vendortext.Plain("AdMob and AdSense sign in as it, and Google Analytics and Google Play use it " +
-			"to add agents for you. A product's own oauth block overrides it for that product.")}
+		More: vendortext.Plain("Google Play uses it to add agents for you. Its own oauth block overrides it.")}
 	id.Present, id.Resolved, id.Stored = setup.Held(held.ClientID, resolve)
 	secret := setup.Requirement{Field: "sign_in_client_secret", Label: "OAuth client secret", Kind: setup.KindSecret,
 		ConfigPath: base + ".client_secret", Group: setup.GroupSignIn,

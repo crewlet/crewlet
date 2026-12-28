@@ -42,8 +42,9 @@ export interface SetupStep {
   optional?: boolean;
   /** Taken once for each agent, on its own row or block; a setup plan reads it from the agents. */
   per_agent?: boolean;
-  /** The integration this step connects first. */
+  /** The integration this step connects first, and what people call it. */
   needs?: string;
+  needs_name?: string;
   /** Whether `needs` is connected: on, with nothing it requires outstanding. */
   connected?: boolean;
   /** Whether the company is past this step; the first step not done is the one it is on. */
@@ -294,8 +295,12 @@ export interface SetupToolState {
   seats_required?: boolean;
   /** What a person clicks at the app to delete one agent's app. */
   manage_path?: string;
-  /** The Crewlet service the document declares in this surface's place, so its block cannot be written beside it. */
+  /** What the document declares in this surface's place, a Crewlet service or a connection, so its block cannot be written beside it. */
   held_by?: "doclet" | "worklet" | (string & {});
+  /** What a person calls it. */
+  held_by_title?: string;
+  /** What this surface would be to the company, whose place that is. */
+  held_as?: "tracker" | "knowledge";
   needs_operator?: SetupRequirement | null;
   /** The installed module this is a connection to; absent for what this build has itself. */
   module?: SetupModule;

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -59,6 +60,69 @@ func TestAProductIsConnectedWhereItsModuleIs(t *testing.T) {
 	}
 }
 
+// THE VENDOR'S OWN SERVER HAS TO GO FIRST, and whoever connects the product is told which
+// one that is.
+func TestAProductIsNotConnectedBesideTheServerItReplaces(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"suite": {"source": "ghcr.io/acme/crewlet-suite", "version": "1.0.0", "digest": "`+suiteDigest+`"}},
+	"mcp_servers": [{"name": "campaigns", "command": "uvx", "args": ["acme-ads-mcp==0.3"]}],
+	"integrations": {"suite": {"settings": {"account": "acme"}}},`, 1))
+	res := s.do(t, http.MethodPost, "/setup/integrations/suite_ads/inputs?base=suite",
+		`{"values": {"connection.base": "suite", "connection.product": "suite_ads"}}`, nil)
+	body := decode(t, res)
+	problems, _ := body["problems"].([]any)
+	if res.Code != http.StatusBadRequest || len(problems) != 1 || problems[0].(map[string]any)["path"] != "mcp_servers[0]" ||
+		!strings.Contains(fmt.Sprint(body["detail"]), "the server campaigns is Acme's own Ads MCP server") || s.block(t, "suite_ads") != nil {
+		t.Errorf("it answered %d: %s", res.Code, res.Body)
+	}
+}
+
+// A PRODUCT NOBODY CONNECTED IS LISTED WITH WHAT IT RESTS ON, and asked for by its name alone.
+// Its guide says by name what has to be set up first, and whether it is. Where its name can't
+// say enough, the answer says what to do.
+func TestAProductNobodyConnectedIsAskedForByItsName(t *testing.T) {
+	t.Parallel()
+	s := withSuite(t)
+	listed, _ := decode(t, s.do(t, http.MethodGet, "/setup/integrations", "", nil))["tools"].([]any)
+	var names []string
+	for _, tool := range listed {
+		row := tool.(map[string]any)
+		if of, _ := row["module"].(map[string]any); of != nil && of["base"] == "suite" && row["configured"] == false {
+			names = append(names, fmt.Sprint(row["key"]))
+		}
+	}
+	if !slices.Equal(names, []string{"suite_ads", "suite_mail"}) {
+		t.Errorf("the list has %q to connect at suite", names)
+	}
+	step := func() map[string]any { return s.state(t, "suite_ads")["prepare"].([]any)[0].(map[string]any) }
+	if got := step(); got["needs"] != "suite" || got["needs_name"] != "Acme Suite" || got["connected"] != false {
+		t.Errorf("before suite has its key it says %v", got)
+	}
+	s.connect(t, "suite", `{"values": {"key": "sk-1"}}`)
+	if got := step(); got["connected"] != true || got["done"] != true {
+		t.Errorf("once suite is set up it says %v", got)
+	}
+
+	for name, tc := range map[string]struct{ integrations, asked, says string }{
+		"no connection to its module": {`{}`, "suite_ads", "Acme Ads works with a connection to Acme Suite, and there is none yet: set up suite first."},
+		"two": {`{"suite": {}, "suite_eu": {"module": "suite"}}`, "suite_ads",
+			`Acme Ads can be connected at each of "suite" and "suite_eu": connect it on the Products tab of the one it is for.`},
+		"under another name": {`{"suite": {}, "ads": {"base": "suite", "product": "suite_ads"}}`, "suite_ads", "Acme Ads is connected already, under another name."},
+		"no product of it":   {`{"suite": {}}`, "suite_sms", "There is no integration called suite_sms to set up."},
+	} {
+		s := newSurface(t)
+		s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"suite": {"source": "ghcr.io/acme/crewlet-suite", "version": "1.0.0", "digest": "`+suiteDigest+`"}},
+	"integrations": `+tc.integrations+`,`, 1))
+		res := s.do(t, http.MethodGet, "/setup/integrations/"+tc.asked, "", nil)
+		if said := decode(t, res); res.Code != http.StatusNotFound || said["detail"] != tc.says {
+			t.Errorf("%s: it answers %d: %v", name, res.Code, said["detail"])
+		}
+	}
+}
+
 // WHAT PRODUCTS REST ON IS NOT DISCONNECTED UNDER THEM, forced or not, and nothing of it is
 // taken away to find that out.
 func TestWhatProductsRestOnStays(t *testing.T) {
@@ -80,5 +144,50 @@ func TestWhatProductsRestOnStays(t *testing.T) {
 		if res := s.do(t, http.MethodDelete, "/setup/integrations/"+name, `{"force": true}`, nil); res.Code != http.StatusOK {
 			t.Errorf("%s goes with %d: %s", name, res.Code, res.Body)
 		}
+	}
+}
+
+// THE COMPANY'S TRACKER IS NOT DISCONNECTED UNDER IT, forced or not: its work would have
+// nowhere to go. One that is connected beside the tracker goes like any other.
+func TestTheCompanysTrackerStays(t *testing.T) {
+	t.Parallel()
+	for backend, stays := range map[string]bool{"backlog": true, "worklet": false} {
+		s := newSurface(t)
+		s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme", "tracker": {"backend": "`+backend+`"},
+	"modules": {"backlog": {"source": "ghcr.io/acme/crewlet-backlog", "version": "1.0.0", "digest": "`+backlogDigest+`"}},
+	"integrations": {"backlog": {"settings": {"url": "https://desk.example.com"}}},`, 1))
+		res := s.do(t, http.MethodDelete, "/setup/integrations/backlog", `{"force": true}`, nil)
+		if !stays {
+			if res.Code != http.StatusOK {
+				t.Errorf("beside %s it goes with %d: %s", backend, res.Code, res.Body)
+			}
+			continue
+		}
+		said := decode(t, res)
+		if res.Code != http.StatusConflict || !strings.Contains(fmt.Sprint(said["detail"]), "is the company's work tracker") ||
+			!strings.Contains(fmt.Sprint(said["hint"]), "tracker.backend") {
+			t.Errorf("a disconnect answered %d: %s", res.Code, res.Body)
+		}
+		if row := s.status.states["backlog"]; row.TearingDown() || s.block(t, "backlog") == nil {
+			t.Errorf("after it the row says %+v, and the document holds %v", row, s.block(t, "backlog"))
+		}
+	}
+}
+
+// THE COMPANY'S WIKI STAYS ON THE SAME TERMS: what it knows is written there.
+func TestTheCompanysWikiStays(t *testing.T) {
+	t.Parallel()
+	s := newSurface(t)
+	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme", "knowledge": {"backend": "shelf"},
+	"modules": {"shelf": {"source": "ghcr.io/acme/crewlet-shelf", "version": "1.0.0", "digest": "`+shelfDigest+`"}},
+	"integrations": {"shelf": {"settings": {"site": "acme", "key": "${SHELF_KEY}"}}},`, 1))
+	res := s.do(t, http.MethodDelete, "/setup/integrations/shelf", `{"force": true}`, nil)
+	said := decode(t, res)
+	if res.Code != http.StatusConflict || !strings.Contains(fmt.Sprint(said["detail"]), "is the company's knowledge base") ||
+		!strings.Contains(fmt.Sprint(said["hint"]), "knowledge.backend") {
+		t.Errorf("a disconnect answered %d: %s", res.Code, res.Body)
+	}
+	if s.block(t, "shelf") == nil {
+		t.Error("the document has lost its connection")
 	}
 }

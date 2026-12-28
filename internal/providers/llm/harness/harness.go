@@ -131,6 +131,9 @@ type Config struct {
 	// Workflows is the entry's `workflows`: its executor runs may start the
 	// harness's own multi-agent workflows ([Provider.Workflows]).
 	Workflows bool
+	// AutoMode is whether the entry has auto mode on (config.LLMProvider.AutoModeOn): its
+	// executor runs work in the harness's own ([Provider.AutoMode]).
+	AutoMode bool
 	// Harness names the built-in profile.
 	Harness string
 	// StateDir is the resolved state directory. The harness keeps its login and
@@ -178,8 +181,9 @@ type Provider struct {
 	key    string
 	model  string
 	effort string
-	// workflows is [Config.Workflows].
+	// workflows and autoMode are [Config.Workflows] and [Config.AutoMode].
 	workflows bool
+	autoMode  bool
 	harness   string
 	profile   harnessprofile.Profile
 	ws        *Workspace
@@ -308,6 +312,7 @@ func New(cfg Config) (*Provider, error) {
 		model:            cfg.Model,
 		effort:           cfg.Effort,
 		workflows:        cfg.Workflows,
+		autoMode:         cfg.AutoMode,
 		harness:          cfg.Harness,
 		profile:          profile,
 		ws:               ws,
@@ -357,6 +362,11 @@ func (p *Provider) Effort() string { return p.effort }
 // workflows, for the executor runs launched on it alone; a call on this host
 // never starts one.
 func (p *Provider) Workflows() bool { return p.workflows }
+
+// AutoMode is whether the entry has its harness hold back a step nobody asked for or
+// allowed, for the executor runs launched on it alone: a call on this host is handed
+// none of the harness's own tools, so it takes no step to hold back.
+func (p *Provider) AutoMode() bool { return p.autoMode }
 
 // Profile is the resolved profile, for `crewlet llm doctor`.
 func (p *Provider) Profile() harnessprofile.Profile { return p.profile }

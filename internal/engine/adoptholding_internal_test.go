@@ -308,7 +308,7 @@ func TestAnOrdinaryRestoreNeedsNobody(t *testing.T) {
 	becomes(t, &d.b, &d.a)
 
 	_, offered := reanchorsAndOffers(t, &d.a, d.cfg)
-	eb, _ := bootNodeWith(t, &d.b, d.cfg, offered)
+	eb, _ := adoptsAtBoot(t, &d.b, d.cfg, offered)
 	if at := trackerStands(eb); at.Generation != 1 {
 		need, err := eb.core.Load().log.replayable(t.Context(), eb.core.Load().log.openLogs())
 		t.Fatalf("B stands at %s after %s, want A's generation 1: it asks for %+v and keeps %v (%v)", at, was,

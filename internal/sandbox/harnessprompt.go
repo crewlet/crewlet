@@ -45,6 +45,10 @@ type Prompts interface {
 	Allow(asked PromptAsked) string
 	// Deny is the answer that does not, why being what its agent is told.
 	Deny(why string) string
+	// Before is the answer to a harness that asks of a step before its own review of it,
+	// read as a prompt is: may takes the step unreviewed, and otherwise the review
+	// decides.
+	Before(may bool) string
 }
 
 // PromptAsked is a prompt as its harness handed it over ([Prompts.Read]).
@@ -83,9 +87,10 @@ type OptionPreview struct {
 }
 
 // PromptWiring is where a run's harness hands its prompts ([RunRequest.Prompts]):
-// a tool of the MCP server the run's tool bridge is, listed for the harness and never
-// offered its model.
-type PromptWiring struct{ Server, Tool string }
+// Tool, a tool of the MCP server the run's tool bridge is, listed for the harness and
+// never offered its model; and Before, one listed to nobody, which a harness that reviews
+// each step itself asks of a step first ([RunRequest.AutoMode]).
+type PromptWiring struct{ Server, Tool, Before string }
 
 // Set reports whether the wiring names a tool.
 func (w PromptWiring) Set() bool { return w.Server != "" && w.Tool != "" }

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -59,17 +60,28 @@ type ModuleLinks struct {
 }
 
 // ModuleLinks are the company's, for each connection whose module says how its addresses
-// are written, by name. One whose settings have no answers yet has none.
+// are written, by name. One whose settings have no answers yet has none. AN APP THAT KEEPS
+// WORK OR PAGES IS ONE whether or not it is the company's tracker or its knowledge base:
+// people write its links either way.
 func (e *Engine) ModuleLinks(ctx context.Context) []ModuleLinks {
 	c := e.Company()
 	if c == nil {
 		return nil
 	}
 	var out []ModuleLinks
-	for _, conn := range connectionsTo(c.Config, hostsCode) {
-		h := connection.NewCodeHost(conn, connection.CodeHostOptions{Read: e.LookupSecret})
-		links := ModuleLinks{Title: conn.Module.Title, Owners: h.Owners()}
-		if links.Base, links.Forms = h.Forms(); len(links.Forms) == 0 {
+	for _, conn := range connectionsTo(c.Config, func(*module.Definition) bool { return true }) {
+		links := ModuleLinks{Title: conn.Module.Title}
+		if hostsCode(conn.Module) {
+			h := connection.NewCodeHost(conn, connection.CodeHostOptions{Read: e.LookupSecret})
+			links.Owners = h.Owners()
+			links.Base, links.Forms = h.Forms()
+		}
+		for _, of := range []func(connection.Lookup) (string, []module.Form){conn.Items, conn.Pages} {
+			if base, forms := of(e.LookupSecret); len(forms) > 0 {
+				links.Base, links.Forms = cmp.Or(links.Base, base), append(links.Forms, forms...)
+			}
+		}
+		if len(links.Forms) == 0 {
 			continue
 		}
 		page, err := e.modules.Page(ctx, conn.Package)

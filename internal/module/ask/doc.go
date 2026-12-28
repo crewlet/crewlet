@@ -5,10 +5,10 @@
 //
 // What an integration of the engine's answers in Go, a program answers in JSON, in
 // the same terms: the agents' accounts, one step of a change to one, a check, a part
-// of the atlas, a thread of the company's chat, a tool's call. So the engine keeps all
-// it decides for either kind, and code that is written for the one kind moves to the
-// other nearly as it stands. Why the program decides and the engine acts, and what
-// else was tried, is ADR-3846.
+// of the atlas, a thread of the company's chat, its tracker's projects, its wiki's
+// pages, a tool's call. So the engine keeps all it decides for either kind, and code
+// that is written for the one kind moves to the other nearly as it stands. Why the
+// program decides and the engine acts, and what else was tried, is ADR-3846.
 //
 // Each question is a struct here with [Question] in it, and so is its answer. What
 // the definition must say before the engine asks is internal/module's: `by: program`
@@ -24,7 +24,8 @@
 //
 //   - A REQUEST TO THE DEFINITION'S HOSTS, signed as one of its auths
 //     ([call.Caller.Pass]). One signed with an agent's own is for an agent the
-//     question is about.
+//     question is about, and a search that an agent makes as itself signs with
+//     nothing else: it answers what that agent's account may see.
 //   - A CHANGE at the vendor, in a question that may bring one. Every request is
 //     taken for one that is no GET and that the definition doesn't say only reads.
 //     What only looks is refused it, so a program's mistake in a preview or a check
@@ -50,6 +51,12 @@
 // ([PlanMoney]), in whole numbers, or it is no plan: a figure that is missing is never
 // read as nothing. The program is not told the company's caps, which the engine holds
 // both figures to.
+//
+// A STAGED PLAN TAKES EFFECT WITH ITS LAST REQUEST, or not at all: the others fill a draft at
+// the vendor ([Plan.Staged]). Where it stops before that, the engine sends the one that throws
+// the draft away ([Plan.Undo]), since the program no longer runs by then. It may say none: some
+// vendors drop a draft that nobody uses, as Google Play does with an edit (expiryTimeSeconds in
+// https://developers.google.com/android-publisher/api-ref/rest/v3/edits).
 //
 // A FILE IS NAMED AND NEVER HANDED OVER. Of each that an agent names, the program hears what
 // it is ([call.File]), and its plan says which request has it, by its place in the call

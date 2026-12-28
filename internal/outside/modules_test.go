@@ -75,6 +75,30 @@ func TestAConnectionToAModuleIsAVendor(t *testing.T) {
 	}
 }
 
+// A PRODUCT'S PAGES ARE ITS OWN, under the name of its connection or, before anybody made
+// one, its own. Mutation: read its module's file for them.
+func TestAProductIsAVendorOfItsOwn(t *testing.T) {
+	t.Parallel()
+	const category = "category: advertising\n"
+	definition := strings.Replace(moduletest.Suite(), category, category+"pages:\n  home: {label: Overview, url: \"https://ads.suite.example.com/\"}\n", 1)
+	for connected, want := range map[string][]string{
+		"{}":          nil,
+		"{suite: {}}": {"suite_ads"},
+		"{suite: {}, ads_eu: {base: suite, product: suite_ads}}": {"ads_eu"},
+	} {
+		c, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.InstalledSuite + "integrations: " + connected + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: definition}); err != nil {
+			t.Fatal(err)
+		}
+		if got := outside.Of(c).Kinds(); !slices.Equal(got, slices.Concat(outside.BuiltIn().Kinds(), want)) {
+			t.Errorf("with %s the vendors are %q, want this build's and %q", connected, got, want)
+		}
+	}
+}
+
 // A MODULE'S PAGE IS WHAT ITS FILE WROTE, FILLED FROM THE COMPANY'S VALUES: escaped,
 // held to each setting's shape and to https on the page's own host. Mutation: drop the
 // escape, the shape or the dots' refusal.

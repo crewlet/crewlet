@@ -71,6 +71,7 @@ import {
 import { useAccess, useOperatorManaged } from "~/lib/seatAccess/api.ts";
 import { AgentsAccess } from "./access/AgentsAccess.tsx";
 import { SshServers } from "./SshServers.tsx";
+import { UsedFor } from "./UsedFor.tsx";
 import { accessHold, lanesOf, needsAttention, statusOf } from "./access/logic.ts";
 
 /** The tool's one primary action, worded for what it opens. */
@@ -113,23 +114,22 @@ function PrimaryAction({
 }
 
 /**
- * What holds each product of a tool whose every product a Crewlet service
- * holds, and where that is changed, in place of a form that could connect
- * nothing.
+ * What holds each product of a tool whose every product something else holds,
+ * and where that is changed, in place of a form that could connect nothing.
  */
 function HeldNotice({ tool }: { tool: Tool }) {
   return (
     <Callout
       variant="neutral"
-      title={`Crewlet runs in ${tool.entry.name}'s place here`}
+      title={`${listed(tool.held.map((h) => h.by))} ${tool.held.length > 1 ? "have" : "has"} ${tool.entry.name}'s place here`}
       action={
         <a className="t-link" href={href(["settings", "config"])}>
           Open Configuration
         </a>
       }
     >
-      {tool.held.map((h) => heldReason(h.name, h.heldBy)).join(" ")} To use{" "}
-      {listed(tool.held.map((h) => h.name))} instead, change it in Configuration.
+      {tool.held.map(heldReason).join(" ")} To use {listed(tool.held.map((h) => h.name))} instead,
+      change it in Configuration.
     </Callout>
   );
 }
@@ -481,9 +481,7 @@ export function AppPane({
   // AN AGENT'S OWN WAIT IS SAID ON ITS ROW, with the step's own control, so the
   // list above the agents holds what is wrong with the integration itself.
   // AND A GOOGLE STEP IS SAID ONCE, by the callout that links to Google.
-  const issues = tool.issues.filter(
-    (i) => !i.seat && !(googleRow && sharedGoogleIssue(i, googleRow)),
-  );
+  const issues = tool.issues.filter((i) => !i.seat && !(googleRow && sharedGoogleIssue(i)));
   const wrong = issues.length > 0 && (
     <div className="int-issues">
       {issues.map((issue, at) => (
@@ -676,6 +674,7 @@ export function AppPane({
                       </Button>
                     </>
                   )}
+                  {module && <UsedFor connection={tool.entry.key} name={tool.entry.name} />}
                   {/* THE SERVERS, and each one's Atlas inventory: SSH's own answer. */}
                   {tool.entry.key === "ssh" && <SshServers managed={model.managed} />}
                   {/* A GROWTH PRODUCT'S connections, the vendor's roles, and a spending product's caps. */}

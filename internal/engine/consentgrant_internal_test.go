@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -76,9 +75,7 @@ type fakeGoogle struct {
 	// The vendor's moods: no refresh token on the exchange, another scope
 	// granted, every renewal refused, a new refresh token on each renewal.
 	noRefresh, otherScope, refuse, rotate bool
-	// api is every bearer the API was sent; current is the access token it
-	// takes, "" to refuse every one.
-	api     []string
+	// current is the access token Google last gave out.
 	current string
 }
 
@@ -98,7 +95,6 @@ func newFakeGoogle(t *testing.T) *fakeGoogle {
 		g.mu.Lock()
 		defer g.mu.Unlock()
 		bearer := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		g.api = append(g.api, bearer)
 		if g.current == "" || bearer != g.current {
 			w.WriteHeader(http.StatusUnauthorized)
 		}
@@ -281,18 +277,16 @@ func sealedRefresh(t *testing.T, e *Engine, kind integration.Kind) string {
 // callAPI sends one request to g's API with kind's grant through e.
 func callAPI(t *testing.T, e *Engine, g *fakeGoogle, kind integration.Kind) (int, error) {
 	t.Helper()
-	cred, err := e.IntegrationCredential(t.Context(), kind)
+	token, err := e.integrationToken(t.Context(), kind)
 	if err != nil {
 		return 0, err
 	}
-	resp, err := cred.Do(t.Context(), func(ctx context.Context, token string) (*http.Response, error) {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.srv.URL+"/api", nil)
-		if err != nil {
-			return nil, err
-		}
-		req.Header.Set("Authorization", "Bearer "+token)
-		return httpxtest.Pool(t).Do(req)
-	})
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, g.srv.URL+"/api", nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	resp, err := httpxtest.Pool(t).Do(req)
 	if err != nil {
 		return 0, err
 	}
@@ -334,17 +328,11 @@ func TestAConsentSignInAsksForItsScopesOfflineAndSealsTheGrant(t *testing.T) {
 	if mcpGrants, err := a.MCPGrants(t.Context()); err != nil || len(mcpGrants) != 0 {
 		t.Fatalf("the MCP family holds %+v (%v)", mcpGrants, err)
 	}
-	if finding, err := b.IntegrationGrantFinding(t.Context(), kind); err != nil || finding != nil {
-		t.Fatalf("a renewing grant reports %+v (%v)", finding, err)
+	if in, err := b.IntegrationSignedIn(t.Context(), kind); err != nil || !in {
+		t.Fatalf("a renewing grant reads as signed in %t (%v)", in, err)
 	}
 	if status, err := callAPI(t, b, g, kind); err != nil || status != http.StatusOK {
 		t.Fatalf("the API answered %d (%v)", status, err)
-	}
-	if err := a.RecordIntegrationAccounts(t.Context(), kind, []string{"pub-2", "pub-1"}); err != nil {
-		t.Fatal(err)
-	}
-	if record, _, _ := b.IntegrationGrant(t.Context(), kind); !slices.Equal(record.Accounts, []string{"pub-1", "pub-2"}) {
-		t.Fatalf("the accounts reached read %q", record.Accounts)
 	}
 }
 
@@ -426,13 +414,13 @@ func TestAConsentWithoutARefreshTokenOrWithAnotherScopeIsRefused(t *testing.T) {
 	}
 }
 
-// A 401 IS ONE RENEWAL AND ONE RETRY, and a refresh token Google hands back
-// replaces the sealed one at the version read: a token the API refuses is
-// renewed once and the request sent once more, never looped, on any node.
+// A TOKEN ABOUT TO RUN OUT IS RENEWED BEFORE IT IS HANDED ON, and a refresh
+// token Google hands back replaces the sealed one at the version read, so the
+// next renewal, on any node, is with the one Google still takes.
 //
-// Mutation: retry Do without asking Rejected, or drop the swap of a returned
-// refresh token, and the case goes red.
-func TestAConsentRenewsOnceOnA401AndKeepsAReturnedRefreshToken(t *testing.T) {
+// Mutation: hand on the token held whatever its age, or drop the swap of a
+// returned refresh token, and the case goes red.
+func TestAConsentRenewsAheadAndKeepsAReturnedRefreshToken(t *testing.T) {
 	t.Parallel()
 	g := newFakeGoogle(t)
 	g.rotate = true
@@ -444,52 +432,24 @@ func TestAConsentRenewsOnceOnA401AndKeepsAReturnedRefreshToken(t *testing.T) {
 		t.Fatalf("the first call answered %d (%v)", status, err)
 	}
 	_, before, _ := g.count()
-	// THE TOKEN GOES BAD AT GOOGLE past the fresh window: one renewal, one retry.
-	clock.advance(time.Minute)
-	g.mu.Lock()
-	g.current = "ya29.not-the-one-sent"
-	g.mu.Unlock()
+	clock.advance(time.Hour)
 	status, err := callAPI(t, a, g, kind)
 	_, after, _ := g.count()
 	if err != nil || status != http.StatusOK || after != before+1 {
-		t.Fatalf("a refused token answered %d (%v) after %d renewals, want 200 after one", status, err, after-before)
+		t.Fatalf("a token that ran out answered %d (%v) after %d renewals, want 200 after one", status, err, after-before)
 	}
 	if rotated := sealedRefresh(t, b, kind); rotated == first || !strings.HasPrefix(rotated, "1//0rotated-") {
 		t.Fatalf("the sealed row holds %q after Google returned a new refresh token", rotated)
 	}
-	// AN API THAT REFUSES EVERY TOKEN is sent twice and renewed once.
-	clock.advance(time.Minute)
-	g.mu.Lock()
-	sentBefore := len(g.api)
-	g.mu.Unlock()
-	cred, err := a.IntegrationCredential(t.Context(), kind)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := cred.Do(t.Context(), func(ctx context.Context, token string) (*http.Response, error) {
-		g.mu.Lock()
-		g.current = ""
-		g.mu.Unlock()
-		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, g.srv.URL+"/api", nil)
-		req.Header.Set("Authorization", "Bearer "+token)
-		return httpxtest.Pool(t).Do(req)
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	g.mu.Lock()
-	sent := len(g.api) - sentBefore
-	g.mu.Unlock()
-	if _, renewals, _ := g.count(); resp.StatusCode != http.StatusUnauthorized || sent != 2 || renewals != after+1 {
-		t.Fatalf("an API refusing every token answered %d after %d sends and %d renewals, want 401, 2 and 1",
-			resp.StatusCode, sent, renewals-after)
+	clock.advance(time.Hour)
+	if status, err := callAPI(t, b, g, kind); err != nil || status != http.StatusOK {
+		t.Fatalf("the other node's next renewal answered %d (%v)", status, err)
 	}
 }
 
 // AN INVALID_GRANT ASKS GOOGLE NO MORE UNTIL A SIGN-IN: the refusal is recorded
 // on the grant in Google's words, redacted, with the Testing reading about a
-// week after the sign-in; it reports credential_rejected; no node renews
+// week after the sign-in; nobody is signed in any more; no node renews
 // again; and a new sign-in clears it.
 //
 // Mutation: skip the Failed check before a renewal, or drop the Testing
@@ -500,12 +460,12 @@ func TestAnInvalidGrantAsksGoogleNoMoreUntilASignIn(t *testing.T) {
 	a, b, clock := consentNodes(t, g)
 	kind := consentProduct(t, "consent_invalid_grant", clientOne, nil)
 	consentSignIn(t, g, a, b, kind, clientOne)
-	// B HOLDS ITS CREDENTIAL ACROSS THE REFUSAL, as a product's client does.
-	held, err := b.IntegrationCredential(t.Context(), kind)
-	if err != nil {
-		t.Fatal(err)
+	// B HOLDS ITS TOKEN SOURCE ACROSS THE REFUSAL, as a call under way does.
+	held, needed := b.grantSource(t.Context(), consentGrants{}, string(kind))
+	if needed != nil {
+		t.Fatal(needed)
 	}
-	if _, err := held.source.Token(t.Context()); err != nil {
+	if _, err := held.Token(t.Context()); err != nil {
 		t.Fatalf("b's first token: %v", err)
 	}
 	clock.advance(7 * 24 * time.Hour)
@@ -520,9 +480,8 @@ func TestAnInvalidGrantAsksGoogleNoMoreUntilASignIn(t *testing.T) {
 		!strings.Contains(record.Failure, googleauth.TestingModeHint) || strings.Contains(record.Failure, "1//0g") {
 		t.Fatalf("the grant's failure reads %q", record.Failure)
 	}
-	finding, err := b.IntegrationGrantFinding(t.Context(), kind)
-	if err != nil || finding == nil || finding.Kind != integration.FindingCredentialRejected {
-		t.Fatalf("the finding is %+v (%v), want credential_rejected", finding, err)
+	if in, err := b.IntegrationSignedIn(t.Context(), kind); err != nil || in {
+		t.Fatalf("a refused grant reads as signed in %t (%v)", in, err)
 	}
 	_, renewals, _ := g.count()
 	for _, e := range []*Engine{a, b} {
@@ -532,7 +491,7 @@ func TestAnInvalidGrantAsksGoogleNoMoreUntilASignIn(t *testing.T) {
 	}
 	// b's held token ran out long since: its renewal reads the refusal and
 	// asks Google nothing.
-	if _, err := held.source.Token(t.Context()); !errors.Is(err, ErrIntegrationSignInNeeded) {
+	if _, err := held.Token(t.Context()); !errors.Is(err, ErrIntegrationSignInNeeded) {
 		t.Fatalf("a held credential renewed past the refusal: %v", err)
 	}
 	if _, again, _ := g.count(); again != renewals {
@@ -651,7 +610,7 @@ func TestAConsentNeedsAPublicAddressAndItsIntegrationOn(t *testing.T) {
 	if _, err := a.StartIntegrationSignIn(t.Context(), kind, signingJane); !errors.As(err, &refused) {
 		t.Fatalf("a start of an integration turned off answered %v", err)
 	}
-	if _, err := a.IntegrationCredential(t.Context(), kind); !errors.Is(err, ErrIntegrationSignInNeeded) {
+	if _, err := a.integrationToken(t.Context(), kind); !errors.Is(err, ErrIntegrationSignInNeeded) {
 		t.Fatalf("an integration turned off handed out its grant (%v)", err)
 	}
 	if _, err := a.StartIntegrationSignIn(t.Context(), "consent_never_registered", signingJane); !errors.Is(err, ErrNoIntegrationSignIn) {
@@ -682,68 +641,13 @@ func TestAConsentGrantGoesOnlyWithTheClientItWasMadeAs(t *testing.T) {
 			return googleauth.ConsentClient{ID: *id.Load(), Secret: "${" + consentSecretVar + "}"}, true
 		}})
 	consentSignIn(t, g, a, b, kind, clientOne)
-	if _, err := a.IntegrationCredential(t.Context(), kind); err != nil {
+	if _, err := a.integrationToken(t.Context(), kind); err != nil {
 		t.Fatalf("the grant under its own client: %v", err)
 	}
 	moved := "555555555555-another.apps.googleusercontent.com"
 	id.Store(&moved)
-	if _, err := b.IntegrationCredential(t.Context(), kind); !errors.Is(err, ErrIntegrationSignInNeeded) ||
+	if _, err := b.integrationToken(t.Context(), kind); !errors.Is(err, ErrIntegrationSignInNeeded) ||
 		!strings.Contains(err.Error(), "client changed") {
 		t.Fatalf("the grant under another client answered %v", err)
-	}
-}
-
-// A CONSENT PRODUCT WITH NO SIGN-IN CLIENT SAYS SO, not that nobody signed in:
-// the finding names the shared client, whose subject the Google page answers
-// with its client form; with a client and no grant, it waits for a sign-in.
-//
-// Mutation: drop the client check from IntegrationGrantFinding, and the first
-// case reads as a sign-in nobody made.
-func TestAConsentProductWithNoClientAsksForTheClientFirst(t *testing.T) {
-	t.Parallel()
-	g := newFakeGoogle(t)
-	a, _, _ := consentNodes(t, g)
-	for _, c := range []struct {
-		kind, client, subject string
-	}{
-		{"consent_no_client", "", SignInClientSubject},
-		{"consent_with_client", clientOne, ""},
-	} {
-		kind := consentProduct(t, c.kind, c.client, nil)
-		f, err := a.IntegrationGrantFinding(t.Context(), kind)
-		if err != nil || f == nil || f.Kind != integration.FindingCredentialMissing || f.Subject != c.subject {
-			t.Errorf("%s: finding = %+v, %v; want credential_missing on %q", c.kind, f, err, c.subject)
-		}
-	}
-}
-
-// grantFleet is the fleet store unreadGrants wraps.
-type grantFleet interface{ coord.Fleet }
-
-// unreadGrants is a fleet whose integration grants cannot be read.
-type unreadGrants struct{ grantFleet }
-
-func (unreadGrants) OAuthGrant(context.Context, coord.GrantFamily, string) (coord.OAuthGrant, bool, error) {
-	return coord.OAuthGrant{}, false, errors.New("the store did not answer")
-}
-
-// A GRANT THE STORE COULD NOT READ IS NOT A GRANT NOBODY HOLDS: recording the
-// accounts a grant reached raises the store's failure, and says nobody
-// signed in only when the store answered so.
-//
-// Mutation: join the read failure with ErrIntegrationNotSignedIn, and the
-// first case reads as nobody signed in.
-func TestAnUnreadGrantIsNotOneNobodyHolds(t *testing.T) {
-	t.Parallel()
-	g := newFakeGoogle(t)
-	a, _, _ := consentNodes(t, g)
-	kind := consentProduct(t, "consent_unread", clientOne, nil)
-	unread := &Engine{backends: &Backends{Fleet: unreadGrants{a.backends.Fleet}, Coord: a.backends.Coord}}
-	if err := unread.RecordIntegrationAccounts(t.Context(), kind, []string{"pub-1"}); err == nil ||
-		errors.Is(err, ErrIntegrationNotSignedIn) {
-		t.Fatalf("an unread grant answered %v, want the store's failure alone", err)
-	}
-	if err := a.RecordIntegrationAccounts(t.Context(), kind, []string{"pub-1"}); !errors.Is(err, ErrIntegrationNotSignedIn) {
-		t.Fatalf("a grant nobody holds answered %v", err)
 	}
 }

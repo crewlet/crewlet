@@ -17,9 +17,9 @@
 //
 // In asks a second model wherever the first one objects, and what the two come to is what
 // both of them say at least. One model that errs, or that somebody has tricked into it,
-// turns nobody away. One of the company's own people and a system it listed are stopped
-// only where both say attack: what they send may well read like spam, and of a system
-// nobody would ever hear that its email was refused.
+// turns nobody away. One of the company's own people, and a system or a site it listed, are
+// stopped only where both say attack: what they send may well read like spam, and no program
+// ever tells anybody that its email was refused.
 //
 // The second model is shown the sentence that the first one objected to, and only where
 // the email has it word for word. Whatever else a model writes is one more text that
@@ -55,6 +55,10 @@
 // does that the agent opened for them. But a page of the company's that they quote does, and
 // the engine can't tell the two apart. So that has a remark of its own, and the check sees
 // which tool it was.
+//
+// NOBODY'S OWN WORDS BEAR OUT WHAT THEY SAY, and a tool gives back what an agent wrote there, or
+// another one shows it later. So the agent's own texts and links are taken out of what it read
+// ([Own]) before anything is looked for in that.
 //
 // A MARK TOO MANY COSTS A SECOND LOOK, AND A MISSING ONE CAN COST THE COMPANY. So the rule is
 // simple, compares signs and guesses at no meaning. In the email 1.200 is 1200, and only a

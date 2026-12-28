@@ -248,7 +248,7 @@ func Here(ctx context.Context, w Want, dns mailproof.Resolver) coord.MailTest {
 		return cantTell(TestA, "%s points to %s. Whether that is this server can't be said: none of its network cards has a "+
 			"public address, and no mail server outside has told it which one it is seen at.", j.Server, said(at))
 	case len(ours) == 0:
-		return no(TestA, "%s points to %s, and this server is %s, so it takes no email and is asked for nothing else. If it "+
+		return no(TestA, "%s points to %s, and this server is %s, so your agents' email goes there and not here. If this server "+
 			"is to be the mail server, put this in its place: %s. %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy)
 	default:
 		return yes(TestA, "%s points to this server, %s.", j.Server, said(ours))

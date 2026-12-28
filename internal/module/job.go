@@ -19,6 +19,11 @@ type Jobs struct {
 
 	// CodeHost is there for an app that hosts code (internal/codehost).
 	CodeHost *CodeHost
+
+	// Tracker is there for an app that keeps work, and Knowledge for one that keeps pages,
+	// each where the company names it for that.
+	Tracker   *Tracker
+	Knowledge *Knowledge
 }
 
 // CodeHost is how the company's code is found at an app that hosts it. The program says
@@ -72,13 +77,15 @@ func (a at) jobs() Jobs {
 	known := keys{
 		"chat":      func(v at) { j.Chat = v.chat() },
 		"code_host": func(v at) { j.CodeHost = v.codeHost() },
+		"tracker":   func(v at) { j.Tracker = v.tracker() },
+		"knowledge": func(v at) { j.Knowledge = v.knowledge() },
 	}
 	for name, read := range known {
 		known[name] = func(v at) { v.r.jobs = append(v.r.jobs, v); read(v) }
 	}
 	a.object(known)
 	if j == (Jobs{}) {
-		a.fail("names no job: write chat or code_host, or leave it out")
+		a.fail("names no job: write chat, code_host, tracker or knowledge, or leave it out")
 	}
 	return j
 }
@@ -160,6 +167,12 @@ func (r *reader) settleJobs(d *Definition) {
 		r.codeHost.fail("has the atlas read files, and no part of atlas holds repository, which is what the files say something of")
 	}
 	r.settleChat(d)
+	r.settleTracker(d)
+	for _, a := range r.written {
+		if d.Jobs.Knowledge == nil {
+			a.fail("tells of a page, and the module keeps no pages for the company: add jobs.knowledge")
+		}
+	}
 	for _, a := range r.told {
 		if d.Jobs.CodeHost == nil {
 			a.fail("tells of a change, and the module hosts no code: add jobs.code_host")
@@ -287,11 +300,12 @@ func (t Template) open(values Values) (string, error) {
 	return t.placed(func(place string) string { return "{" + place + "}" }).Address(values)
 }
 
-// placed is t with a code host's own places filled, each as it goes into a path.
+// placed is t with the places filled that a page is one for each of, each as it goes into
+// a path.
 func (t Template) placed(as func(place string) string) Template {
 	out := Template{text: t.text, parts: slices.Clone(t.parts)}
 	for i, p := range out.parts {
-		if slices.Contains([]string{placeOwner, placeName, placeRepository, placeNumber, placeCommit}, p.place) {
+		if slices.Contains([]string{placeOwner, placeName, placeRepository, placeNumber, placeCommit, placeKey, placeSpace, placeID}, p.place) {
 			out.parts[i] = part{words: as(p.place)}
 		}
 	}

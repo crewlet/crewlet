@@ -5,10 +5,11 @@ import (
 	"testing"
 )
 
-// A CLAUDE CODE EXECUTOR THAT RUNS AS ROOT NEVER LAUNCHES, so a root engine
+// A CLAUDE CODE EXECUTOR THAT RUNS AS ROOT MAY NEVER LAUNCH, so a root engine
 // refuses the document in every cell, each running the harness as the
-// engine's own user: Claude Code rejects bypassPermissions for uid 0, so every
-// launch on the entry fails at its seat's first work. An entry whose cell is
+// engine's own user: Claude Code rejects bypassPermissions for uid 0, which a
+// run outside auto mode is started with, by its entry's choice or since nothing
+// can review it. An entry whose cell is
 // unset or names no cell (a typo in run_in or default_run_in) is refused by
 // its own rule, not here a second time with a sentence about a cell that
 // does not exist.

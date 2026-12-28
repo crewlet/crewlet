@@ -29,8 +29,8 @@ func TestTheDashboardKnowsExactlyTheServicesTheEngineSends(t *testing.T) {
 		union  string
 		engine []string
 	}{
-		{"TrackerBackend", backendNames(config.TrackerBackends)},
-		{"KnowledgeBackend", backendNames(config.KnowledgeBackends)},
+		{"TrackerBackend", append(backendNames(config.TrackerBackends), api.VendorService)},
+		{"KnowledgeBackend", append(backendNames(config.KnowledgeBackends), api.VendorService)},
 		{"ChatBackend", backendNames(config.ChatBackends)},
 		{"CodeBackend", backendNames(config.CodeBackends)},
 	} {

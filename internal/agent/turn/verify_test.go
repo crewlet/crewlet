@@ -574,6 +574,19 @@ func TestNoActionIsNotASkipOnceAnEarlierRoundActed(t *testing.T) {
 	}
 }
 
+// A NO_ACTION ON SOMEBODY'S EMAIL IS TOLD HOW ONE ENDS: with an answer, or with the word that it
+// needs none. Told only to reply, a turn would write to somebody who said thank you.
+//
+// Mutation: say that somebody waits, and not what ends that.
+func TestANoActionOnAnEmailIsToldWhatEndsIt(t *testing.T) {
+	t.Parallel()
+	s := turn.Surface{Deliveries: map[string]string{"send_email": "email", "close_email": "email", "slack_post": "slack"}}
+	quiet := turn.Work{Outcome: turn.OutcomeNoAction, Summary: "they said thank you"}
+	if v := turn.Check(quiet, nil, turn.ToolReply("email"), s); !strings.HasSuffix(v.Correction, "Deliver on `email` with \"close_email\" or \"send_email\".") {
+		t.Errorf("the turn is told %q, want the tools that end an email", v.Correction)
+	}
+}
+
 // A NO_ACTION AFTER AN ACT IS CORRECTED, NOT SKIPPED, though nothing was
 // delivered. A turn nobody asked for that asked a colleague or reacted to a
 // message did something somebody else sees; ended as "nobody was asking" it

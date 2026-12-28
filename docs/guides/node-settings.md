@@ -158,7 +158,8 @@ there, and out of git.
 ## Settings of the whole fleet
 
 Some settings have one value for all nodes, since they are about the streams the nodes keep together.
-Changing one restarts nothing:
+Changing one restarts nothing. In the dashboard they are under **Settings › Nodes**, on **Settings for
+all nodes**. Or by command:
 
 ```sh
 crewlet fleet set stream.replicas=3 -wait

@@ -891,9 +891,6 @@ func widestGrant() coord.OAuthGrant {
 	for range coord.MaxGrantScopes {
 		g.Scopes = append(g.Scopes, escaped(coord.MaxGrantScopeBytes))
 	}
-	for range coord.MaxGrantAccounts {
-		g.Accounts = append(g.Accounts, escaped(coord.MaxGrantAccount))
-	}
 	return g
 }
 

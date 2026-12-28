@@ -424,6 +424,8 @@ func widestResult(t *testing.T) Result {
 		SubagentGap: types.SubagentUnknown, ShellsStopped: names, ShellsStoppedMore: math.MaxInt,
 		Scheduled: names, ScheduledMore: math.MaxInt, TimedOut: names, TimedOutMore: math.MaxInt,
 		Folded: names, FoldedMore: math.MaxInt, Dropped: names, DroppedMore: math.MaxInt, DroppedUnnamed: true,
+		Review: Review{Refused: names, RefusedMore: math.MaxInt, Unjudged: names, UnjudgedMore: math.MaxInt,
+			Unreviewed: markup(MaxShellNameRunes)},
 		NotesKept: names, NotesKeptMore: math.MaxInt, SessionID: strings.Repeat("s", executorkeep.SessionIDMaxBytes),
 		Continued: true, FellBack: text, FellBackRefusal: executorkeep.LossRestoreFailed,
 		SearchSkipped: slices.Repeat([]executorkeep.SearchedLeftOut{{Turn: strings.Repeat("t", 64),

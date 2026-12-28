@@ -81,7 +81,8 @@ func TestOnlyAHarnessThatHandsItsPromptsOverIsWiredTo(t *testing.T) {
 			started := run.jobs.Started()
 			var want sandbox.PromptWiring
 			if c.wired {
-				want = sandbox.PromptWiring{Server: config.ToolServerName, Tool: mcpbridge.PromptTool}
+				want = sandbox.PromptWiring{Server: config.ToolServerName, Tool: mcpbridge.PromptTool,
+					Before: mcpbridge.StepTool}
 			}
 			if got := started[len(started)-1].Prompts; got != want {
 				t.Errorf("the job hands its prompts to %+v, want %+v", got, want)

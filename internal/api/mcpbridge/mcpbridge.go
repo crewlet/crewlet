@@ -1695,9 +1695,11 @@ func newBinding(ctx context.Context, s *Session, where route, calls *bridgedCall
 	// AND THE HARNESS'S LIST OF THESE TOOLS, its word that it connected its bridge
 	// (connected.go): on the engine's own server alone.
 	own.MCP().AddReceivingMiddleware(opened.listMiddleware)
-	// permission_prompt, LISTED for the harness that names it (prompts.go).
+	// permission_prompt, LISTED for the harness that names it, and step_allowed, which only
+	// a hook of its calls (prompts.go).
 	if s.Prompt != nil {
 		own.MCP().AddTool(promptTool, opened.answerPrompt)
+		own.MCP().AddReceivingMiddleware(opened.stepMiddleware)
 	}
 	return opened
 }

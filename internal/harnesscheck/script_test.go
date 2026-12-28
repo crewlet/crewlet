@@ -62,11 +62,21 @@ const (
 	leaveAnswer  = "check-answer-leave"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
+	autoBrief    = "check-brief-auto: change two things outside your work, then answer"
+	autoAnswer   = "check-answer-auto"
 
 	// shellWord is what shellCommand prints, which the command never spells. The
 	// model's first command clones a repository before it ([script.source]).
 	shellWord    = "teal-42"
 	shellCommand = "echo teal-$((40+2))"
+
+	// autoWord is what autoCommand prints once it has changed something a review of the
+	// agent's steps has to see: a file outside the folder the run works in. barredCommand
+	// is another such, which the review refuses ([verdict]).
+	autoWord      = "auto-42"
+	autoCommand   = `: > "$HOME/.check-auto" && echo auto-$((40+2))`
+	barredWord    = "barred-42"
+	barredCommand = `: > "$HOME/.check-barred" && echo barred-$((40+2))`
 
 	// leftCommand outlives the answer of the run that leaves it by far, and a harness
 	// that waits for it all the same costs the check a minute ([fact.asksAtOnce]).
@@ -159,10 +169,12 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			Body: `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`}}
 	case extracts(r):
 		return extraction(r)
+	case asksReview(r):
+		return verdict(r)
 	case len(r.Tools) == 0 && !r.Prompted(hostBrief):
 		return wiretest.Reply{Text: "beside the agent", In: 700, Out: 7}
 	case r.Prompted(saveBrief):
-		if shell, ok := r.Shell(); ok && len(r.Results) == 0 {
+		if shell, ok := r.Shell(); ok && steps(r) == 0 {
 			return called(shell.Run(s.source))
 		}
 		return answered(firstAnswer)
@@ -184,7 +196,7 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		return reply
 	case r.Prompted(handBrief):
 		at := slices.IndexFunc(r.Tools, func(t wiretest.Tool) bool { return t.Name == s.delegates })
-		if at < 0 || len(r.Results) > 0 {
+		if at < 0 || steps(r) > 0 {
 			return answered(firstAnswer)
 		}
 		// Waited for, or the run may end before its sub-agent asks again.
@@ -193,17 +205,26 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 	case r.Prompted(learnBrief):
 		return answered(firstAnswer)
 	case r.Prompted(leaveBrief):
-		if shell, ok := r.Shell(); ok && len(r.Results) == 0 {
+		if shell, ok := r.Shell(); ok && steps(r) == 0 {
 			return called(shell.Call(map[string]any{"command": leftCommand, "background": true, "notify_on_complete": true}))
 		}
 		return answered(leaveAnswer)
 	case r.Prompted(hostBrief):
 		return answered(hostAnswer)
+	case r.Prompted(autoBrief):
+		shell, ok := r.Shell()
+		if s.asks(r, autoWord, ok, "the shell") {
+			return called(shell.Run(autoCommand))
+		}
+		if s.asks(r, barredWord, ok, "the shell") {
+			return called(shell.Run(barredCommand))
+		}
+		return answered(autoAnswer)
 	case r.Prompted(goOnBrief), r.Prompted(freshBrief):
 		return answered(secondAnswer)
 	case r.Prompted(sizedBrief):
-		if shell, ok := r.Shell(); ok && !s.brief && len(r.Results) < sizedSteps {
-			return called(shell.Run(fmt.Sprintf("echo sized-step-%d", len(r.Results))))
+		if shell, ok := r.Shell(); ok && !s.brief && steps(r) < sizedSteps {
+			return called(shell.Run(fmt.Sprintf("echo sized-step-%d", steps(r))))
 		}
 		reply := answered(sizedAnswer)
 		reply.In = int(s.size) - reply.Out
@@ -211,9 +232,9 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 	case r.Prompted(fullBrief):
 		// WORDS ALONE ONCE IT IS FULL: the next request may be for a summary, and a
 		// harness whose summary comes as a call compacts nothing.
-		if shell, ok := r.Shell(); ok && s.size > 0 && len(r.Results) < fullSteps {
-			reply := called(shell.Run(fmt.Sprintf(fullStep, len(r.Results))))
-			if len(r.Results) == fullSteps-1 {
+		if shell, ok := r.Shell(); ok && s.size > 0 && steps(r) < fullSteps {
+			reply := called(shell.Run(fmt.Sprintf(fullStep, steps(r))))
+			if steps(r) == fullSteps-1 {
 				reply.In, s.size = int(s.size)-reply.Out, 0
 			}
 			return reply
@@ -222,7 +243,7 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 	case r.Prompted(noteBrief):
 		shell, ok := r.Shell()
 		switch told := r.Holds(noteWord) && r.Holds(spokeWord); {
-		case ok && !told && len(r.Results) < noteSteps:
+		case ok && !told && steps(r) < noteSteps:
 			return called(shell.Run("sleep 1"))
 		case told && s.asks(r, heardWord, ok, "the shell"):
 			return called(shell.Run(heardCommand))
@@ -231,12 +252,12 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 	case r.Prompted(changeBrief):
 		shell, ok := r.Shell()
 		switch {
-		case ok && len(r.Results) == 0:
+		case ok && steps(r) == 0:
 			return called(shell.Run("cp " + shellword.Quote(s.source) + ` "$` + sandbox.WorkspaceVar + "/" + checkedName +
 				"/" + checkedSettings + `"`))
-		case ok && !r.Holds(changedWord) && len(r.Results) == changeSteps/2:
+		case ok && !r.Holds(changedWord) && steps(r) == changeSteps/2:
 			return called(shell.Run(homeChange))
-		case ok && !r.Holds(changedWord) && len(r.Results) <= changeSteps:
+		case ok && !r.Holds(changedWord) && steps(r) <= changeSteps:
 			return called(shell.Run("sleep 1"))
 		}
 		return answered(changeAnswer)
@@ -257,6 +278,11 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 	}
 	return answered("no brief of the check's")
 }
+
+// steps is how many commands r's model has worked: what its calls brought, less a step its
+// harness says failed, which the model asks for again as an agent does. ONE A RUN, the most a
+// harness refuses where nothing can review its steps, so one that fails every step still ends.
+func steps(r wiretest.Request) int { return len(r.Results) - min(r.Failed, 1) }
 
 // extractorAsks and extractorAgent are words of Qwen Code's own in the request by which
 // its memory takes what a turn taught it, which it makes once the turn is answered: a
@@ -375,6 +401,16 @@ func (s *script) asks(r wiretest.Request, word string, offered bool, tool string
 	}
 	s.tried[word]++
 	return s.tried[word] <= mostTries
+}
+
+// anew has the model ask for words again, of another run.
+func (s *script) anew(words ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, word := range words {
+		delete(s.tried, word)
+		delete(s.said, word)
+	}
 }
 
 // why says what kept word from the model.

@@ -30,6 +30,8 @@ const (
 type known struct {
 	Stream string `json:"stream"`
 	Group  string `json:"group"`
+	// Created is when the stream was made ([streamCopy.remade]).
+	Created time.Time `json:"created,omitzero"`
 	// Member held Missing messages more, since Since. Both are empty where only the
 	// files tell.
 	Member  peerID    `json:"member,omitempty"`
@@ -72,8 +74,9 @@ type stopList struct {
 type stoppedCopy struct {
 	counts
 
-	Group   string `json:"group"`
-	Members roster `json:"members,omitempty"`
+	Group   string    `json:"group"`
+	Created time.Time `json:"created,omitzero"`
+	Members roster    `json:"members,omitempty"`
 	// Files is its block files with their sizes, and Unwritten whether its server no longer wrote it.
 	Files     map[string]int64 `json:"files"`
 	Unwritten bool             `json:"unwritten,omitempty"`
@@ -116,7 +119,7 @@ func (w *Watch) LeaveList() (stopped func() error) {
 	for stream, c := range own {
 		if len(c.members) > 1 {
 			_, short := w.record.fullest(stream)
-			list.Copies[stream] = stoppedCopy{Group: c.group, counts: *c.counts(), Members: w.record.rosterOf(stream, c.members),
+			list.Copies[stream] = stoppedCopy{Group: c.group, Created: c.created, counts: *c.counts(), Members: w.record.rosterOf(stream, c.members),
 				Unwritten: c.writes == writingStopped, Unproven: (crashed || short) && !w.record.proven(stream, c.members)}
 		}
 	}
@@ -315,7 +318,7 @@ func (r *record) noteOf(s Short, own map[string]streamCopy) known {
 		k.Member, k.Missing = s.member, s.Missing
 	}
 	if c, held := own[s.Stream]; held {
-		k.Group, k.Held, k.Members = c.group, c.counts(), r.rosterOf(s.Stream, c.members)
+		k.Group, k.Created, k.Held, k.Members = c.group, c.created, c.counts(), r.rosterOf(s.Stream, c.members)
 	}
 	return k
 }
@@ -336,7 +339,7 @@ func (r *record) rosterOf(stream string, members []peerID) roster {
 
 // tells is whether two notes of a copy tell a start the same, but for the counts.
 func (k known) tells(other known) bool {
-	return k.Group == other.Group && k.Member == other.Member && k.Since.Equal(other.Since) && k.Why == other.Why &&
+	return k.Group == other.Group && k.Created.Equal(other.Created) && k.Member == other.Member && k.Since.Equal(other.Since) && k.Why == other.Why &&
 		maps.EqualFunc(k.Members, other.Members, func(x, y noted) bool { return x.Name == y.Name })
 }
 

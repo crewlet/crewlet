@@ -312,7 +312,8 @@ func newConfigSurface(t *testing.T, writers ...string) configFixture {
 		Modules: moduletest.Packages{moduletest.Digest: moduletest.Desk, postedDigest: posted, companysOnlyDigest: companysOnly,
 			robotsDigest: moduletest.Robots, cloudDigest: moduletest.Cloud, visitsDigest: moduletest.Visits(), levelledDigest: levelled, pagedDigest: paged, endingDigest: ending,
 			programmedDigest: programmed, registeredDigest: registered, appsDigest: moduletest.Apps(),
-			suiteDigest: moduletest.Suite(), loungeDigest: moduletest.Lounge, silentDigest: silent},
+			suiteDigest: moduletest.Suite(), loungeDigest: moduletest.Lounge, silentDigest: silent,
+			backlogDigest: moduletest.Backlog(), shelfDigest: moduletest.Shelf},
 		Now: func() time.Time { return pinned },
 	})
 	if err != nil {
@@ -797,12 +798,15 @@ func TestAnUnconfiguredVendorSaysWhatItNeeds(t *testing.T) {
 func TestASurfaceHeldByACrewletServiceSaysWhichOne(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, backends, kind, want string
+		name, backends, kind, want, title, as string
 	}{
-		{"doclet holds confluence", `"knowledge": {"backend": "doclet"},`, "confluence", "doclet"},
-		{"worklet holds jira", `"tracker": {"backend": "worklet"},`, "jira", "worklet"},
-		{"an unset knowledge backend holds nothing", "", "confluence", ""},
-		{"an unset tracker holds nothing", "", "jira", ""},
+		{"doclet holds confluence", `"knowledge": {"backend": "doclet"},`, "confluence", "doclet", "Doclet", "knowledge"},
+		{"worklet holds jira", `"tracker": {"backend": "worklet"},`, "jira", "worklet", "Worklet", "tracker"},
+		{"a connection holds jira", `"tracker": {"backend": "desk"}, "integrations": {"desk": {}},
+			"modules": {"desk": {"source": "ghcr.io/acme/crewlet-desk", "version": "1.0.0", "digest": "` + backlogDigest + `"}},`,
+			"jira", "desk", "Acme Desk", "tracker"},
+		{"an unset knowledge backend holds nothing", "", "confluence", "", "", ""},
+		{"an unset tracker holds nothing", "", "jira", "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -812,9 +816,12 @@ func TestASurfaceHeldByACrewletServiceSaysWhichOne(t *testing.T) {
 			if res.Code != http.StatusOK {
 				t.Fatalf("status = %d: %s", res.Code, res.Body)
 			}
-			got, _ := decode(t, res)["held_by"].(string)
-			if got != tc.want {
-				t.Errorf("held_by = %q, want %q", got, tc.want)
+			said := decode(t, res)
+			got, _ := said["held_by"].(string)
+			title, _ := said["held_by_title"].(string)
+			as, _ := said["held_as"].(string)
+			if got != tc.want || title != tc.title || as != tc.as {
+				t.Errorf("held_by = %q, called %q, as the %q; want %q, %q, %q", got, title, as, tc.want, tc.title, tc.as)
 			}
 		})
 	}

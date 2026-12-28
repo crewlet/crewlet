@@ -91,14 +91,17 @@ func TestAWrongProductIsRefusedWhereItStands(t *testing.T) {
 		products  = "products: [suite_mail, suite_ads]"
 		theirs    = "    headers: {X-Account: \"{base.account}\", Authorization: \"Bearer {agent.token}\"}\n"
 		program   = "program:\n  protocol: 1\n"
+		reads     = "program:\n  reads:\n    - {post: \"https://mail-{base.region.host}.suite.example.com/v1/search\"}\n"
 	)
 	for name, c := range map[string]struct {
 		changes [][3]string
 		want    []string
 	}{
-		"no file":               {[][3]string{{mail, "", ""}}, []string{"line 9: products[0] is a product, and the package holds no products/suite_mail.yaml"}},
-		"a file of nobody's":    {[][3]string{{"", products, "products: [suite_mail]"}}, []string{`lists no product "suite_ads", and the package holds products/suite_ads.yaml`}},
-		"its module's name":     {[][3]string{{"", products, "products: [suite, suite_mail, suite_ads]"}}, []string{"line 9: products[0] is the module's own name"}},
+		"no file":            {[][3]string{{mail, "", ""}}, []string{"line 9: products[0] is a product, and the package holds no products/suite_mail.yaml"}},
+		"a file of nobody's": {[][3]string{{"", products, "products: [suite_mail]"}}, []string{`lists no product "suite_ads", and the package holds products/suite_ads.yaml`}},
+		"its module's name":  {[][3]string{{"", products, "products: [suite, suite_mail, suite_ads]"}}, []string{"line 9: products[0] is the module's own name"}},
+		"a file by that name too": {[][3]string{{"", products, "products: [suite, suite_mail, suite_ads]"}, {"suite", "", "title: Acme\n"}}, []string{
+			"line 9: products[0] is the module's own name"}},
 		"a product twice":       {[][3]string{{"", products, "products: [suite_mail, suite_ads, suite_mail]"}}, []string{"line 9: products[2] is a product already"}},
 		"no name":               {[][3]string{{"", products, "products: [suite-mail, suite_mail, suite_ads]"}}, []string{"line 9: products[0] must be small letters"}},
 		"no products":           {[][3]string{{"", products, "products: []"}}, []string{"line 9: products is an empty list", `lists no product "suite_ads"`, `lists no product "suite_mail"`}},
@@ -108,6 +111,10 @@ func TestAWrongProductIsRefusedWhereItStands(t *testing.T) {
 		"no title":              {[][3]string{{ads, "title: Acme Ads\n", ""}}, []string{`products/suite_ads.yaml: line 3: needs "title"`}},
 		"a program nobody has": {[][3]string{{"", program, ""}}, []string{
 			"products/suite_mail.yaml: line 9: program is of the module's program, and it has none: add program to module.yaml"}},
+		"what a program does that nobody has": {[][3]string{{"", program, ""}, {mail, reads, ""}}, []string{"company.check", "agent.keeps.token",
+			"is done by the module's program, and it has none: add program to module.yaml, with its protocol"}},
+		"an answer nobody uses": {[][3]string{{ads, "\nagent:\n", "\ncompany:\n  settings: {customer: {kind: text, label: Customer}}\n\nagent:\n"}}, []string{
+			"products/suite_ads.yaml: line 9: company.settings.customer is asked for, and nothing uses it"}},
 		"a base in the module's own file": {[][3]string{{"", "accounts/{company.account}", "accounts/{base.account}"}}, []string{"names {base.account}"}},
 		"nothing the module has":          {[][3]string{{ads, theirs, "    headers: {X-Account: \"{base.acount}\", Authorization: \"Bearer {agent.token}\"}\n"}}, []string{"products/suite_ads.yaml: line 17: auth.agent.headers.X-Account names {base.acount}, which nothing here fills"}},
 		"an agent of the module's":        {[][3]string{{ads, "costs/{args.month}", "costs/{args.month}/{base.agent}"}}, []string{"products/suite_ads.yaml: line 23: tools.spent.get names {base.agent}, which nothing here fills"}},

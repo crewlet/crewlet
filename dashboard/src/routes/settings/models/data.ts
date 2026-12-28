@@ -23,6 +23,7 @@ import { useAgents, useOrg } from "~/lib/store-hooks.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useViewer } from "~/lib/viewer.ts";
 import { usesOf, type Uses } from "~/lib/modelUses.ts";
+import { autoModeOf } from "./autoMode.ts";
 import { nameKey, useModelNames } from "./modelNames.ts";
 import { MODELS_POLL_MS } from "./poll.ts";
 import type { AgentRow, CompanyDocument, LogRefusal, QueryRefusal } from "~/protocol/types.ts";
@@ -65,6 +66,8 @@ export interface ModelView {
   /** The reasoning effort the entry sets, or null for the harness's default. */
   effort: string | null;
   webDenied: boolean;
+  /** Whether its coding runs work in the harness's own auto mode. */
+  autoMode: boolean;
   /** The document entry as written, for an edit. Null for a member, who reads no document. */
   raw: Record<string, unknown> | null;
 }
@@ -178,6 +181,7 @@ export function modelViews(
       maxConcurrent: typeof raw?.max_concurrent === "number" ? raw.max_concurrent : null,
       effort: typeof raw?.effort === "string" ? raw.effort : null,
       webDenied: overrides.web_tools === "denied",
+      autoMode: autoModeOf(entry.harness, raw?.auto_mode),
       raw,
     };
   });

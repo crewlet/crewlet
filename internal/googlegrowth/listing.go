@@ -7,13 +7,11 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/googleauth"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// Listed is one entry a product's listing found (an Analytics property, a
-// Search Console site, a Play app): its ID as the company document writes
-// it, its name, and what holds it.
+// Listed is one entry a product's listing found (a Play app): its ID as the
+// company document writes it, its name, and what holds it.
 type Listed struct {
 	ID string
 	// Name is the product's name for it, "" where it shows none; Parent is
@@ -102,39 +100,6 @@ func (v SeatAccess) options(ctx context.Context, lane seataccess.Lane, c *config
 	out := seataccess.Options{Lane: lane, Levels: v.Levels(), ScopeTyped: v.Typed}
 	listed, why := v.readerListing(ctx, c, tokens, send)
 	return listedOptions(out, v.List != nil && tokens != nil, listed, why)
-}
-
-// GrantOptions is a consent product's lane offer (AdMob, AdSense): its levels
-// and what the company's own sign-in lists, which every seat's calls go as.
-func GrantOptions(ctx context.Context, g Granted, tokens seataccess.IssuedTokens) seataccess.Options {
-	out := seataccess.Options{Lane: g.Lane, Levels: g.Levels, ScopeTyped: g.Typed}
-	if tokens == nil {
-		return out
-	}
-	token, err := tokens.AdminToken(ctx, g.Product)
-	switch {
-	case errors.Is(err, seataccess.ErrNotIssued):
-		return listedOptions(out, true, nil, unlisted{why: "Sign in with Google on " + g.Name + "'s Settings " +
-			"tab so Crewlet can list your " + g.Entries + "."})
-	case err != nil:
-		return listedOptions(out, true, nil, unlisted{why: "Google did not answer the company's sign-in for " +
-			g.Name + ", so your " + g.Entries + " are not listed now; Crewlet asks again shortly.", unanswered: true})
-	}
-	listed, err := g.List(ctx, Lister{Token: token, Send: googleauth.NewTransport(g.HTTP)})
-	return listedOptions(out, true, listed, listingRefused(err, g.Name, g.Entries, "the company's sign-in"))
-}
-
-// Granted is a consent product's lane, as [GrantOptions] lists it.
-type Granted struct {
-	Product integration.Kind
-	Lane    seataccess.Lane
-	Levels  []seataccess.Level
-	// Name is the product's, Entries what a seat's scope holds ("publisher
-	// accounts") and Typed the shape of one typed.
-	Name, Entries, Typed string
-	List                 func(ctx context.Context, in Lister) ([]Listed, error)
-	// HTTP is the transport Google is reached through; nil in production.
-	HTTP *http.Client
 }
 
 // listedOptions is out with listed as a picker offers it: each entry by its

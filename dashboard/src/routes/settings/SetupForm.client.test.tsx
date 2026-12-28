@@ -36,8 +36,8 @@ function req(over: Partial<SetupRequirement>): SetupRequirement {
   };
 }
 
-/** Google Analytics as the engine answers it, the client optional. */
-function analytics(
+/** Google Play as the engine answers it, the client optional. */
+function googlePlay(
   over: { url?: string; connected?: boolean; required?: boolean } = {},
 ): SetupToolState {
   const required = over.required ?? false;
@@ -46,17 +46,18 @@ function analytics(
       id: "step-1",
       text: [{ text: "Connect Google Cloud first; no project needs preparing." }],
       needs: "google_cloud",
+      needs_name: "Google Cloud",
       connected: over.connected ?? false,
       done: false,
     },
     {
       id: "step-2",
-      text: [{ text: "Add the company reader below to each property." }],
+      text: [{ text: "Invite the company reader below in Play Console." }],
       done: false,
     },
   ];
   return {
-    key: "google_analytics",
+    key: "google_play",
     configured: false,
     enabled: false,
     satisfied: true,
@@ -82,14 +83,14 @@ function analytics(
         label: "OAuth client ID",
         kind: "id",
         required,
-        config_path: "integrations.google_analytics.oauth.client_id",
+        config_path: "integrations.google_play.oauth.client_id",
       }),
       req({
         field: "client_secret",
         label: "OAuth client secret",
         kind: "secret",
         required,
-        config_path: "integrations.google_analytics.oauth.client_secret",
+        config_path: "integrations.google_play.oauth.client_secret",
       }),
       req({
         field: "google_sign_in",
@@ -130,8 +131,8 @@ function render(ui: ReactElement): ReturnType<typeof rtlRender> {
 function form(tool: SetupToolState) {
   return render(
     <SetupForm
-      sections={[{ name: "Google Analytics", tool }]}
-      title="Google Analytics"
+      sections={[{ name: "Google Play", tool }]}
+      title="Google Play"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -177,7 +178,7 @@ test.each([
   );
   render(
     <ConsentSignIn
-      kind="google_analytics"
+      kind="google_play"
       label="Admin sign-in"
       optional={false}
       signedIn={false}
@@ -209,7 +210,7 @@ test("a sign-in waits for the connection to be saved, and says so", () => {
 });
 
 test("the redirect URI is the engine's, copied whole, and says what it is built on", () => {
-  form(analytics());
+  form(googlePlay());
   expect(screen.getByText(CALLBACK)).toBeTruthy();
   expect(screen.getByRole("button", { name: "Copy Authorized redirect URI" })).toBeTruthy();
   expect(screen.getByText("api.public.external_url")).toBeTruthy();
@@ -219,14 +220,14 @@ test("the redirect URI is the engine's, copied whole, and says what it is built 
 });
 
 test("an engine with no public address says so instead of an address", () => {
-  form(analytics({ url: "" }));
+  form(googlePlay({ url: "" }));
   expect(screen.queryByRole("button", { name: "Copy Authorized redirect URI" })).toBeNull();
   expect(screen.getByText(/This engine has no public address/)).toBeTruthy();
   expect(screen.getByText("api.public.external_url")).toBeTruthy();
 });
 
 test("an optional field is marked optional once, a required one not at all", () => {
-  const { unmount } = form(analytics());
+  const { unmount } = form(googlePlay());
   for (const label of ["OAuth client ID", "OAuth client secret", "Admin sign-in"]) {
     const marks = document.body.textContent?.split(`${label} (optional)`).length ?? 0;
     expect(marks, label).toBe(2);
@@ -234,12 +235,12 @@ test("an optional field is marked optional once, a required one not at all", () 
   expect(document.body.textContent).not.toContain("(optional) (optional)");
   expect(document.body.textContent).not.toContain("Authorized redirect URI (optional)");
   unmount();
-  form(analytics({ required: true }));
+  form(googlePlay({ required: true }));
   expect(document.body.textContent).not.toContain("(optional)");
 });
 
 test("a step's Google Cloud not connected is said above the fields and beside the step", () => {
-  form(analytics({ connected: false }));
+  form(googlePlay({ connected: false }));
   expect(screen.getByText("Connect Google Cloud first")).toBeTruthy();
   openSteps();
   expect(screen.getByText("Google Cloud not connected")).toBeTruthy();
@@ -250,7 +251,7 @@ test("a step's Google Cloud not connected is said above the fields and beside th
 });
 
 test("a connected Google Cloud is said beside the step and nowhere above the fields", () => {
-  form(analytics({ connected: true }));
+  form(googlePlay({ connected: true }));
   expect(screen.queryByText("Connect Google Cloud first")).toBeNull();
   openSteps();
   expect(screen.getByText("Google Cloud connected")).toBeTruthy();

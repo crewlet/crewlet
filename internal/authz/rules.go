@@ -50,6 +50,14 @@ const (
 	// [rule.seatOnly].
 	ActionFollowUpSchedule Action = "schedule_followup"
 	ActionFollowUpsList    Action = "list_followups"
+	// AN AGENT SEAT'S OWN EMAIL: its answer to whoever wrote to it, the conversation that
+	// is in, its word that no answer is needed, and its address for a site that the company
+	// lets it sign up at. An agent's alone (see [rule.seatOnly]): a person has a mail program
+	// of their own.
+	ActionEmailSend   Action = toolname.SendEmail
+	ActionEmailThread Action = toolname.ReadEmail
+	ActionEmailClose  Action = toolname.CloseEmail
+	ActionEmailSignUp Action = toolname.SignUpEmail
 	// A PERSON'S OWN FOLLOW-UPS: those agent seats keep working for them, every
 	// seat's in one read (the query registry's `followups_for_me`). DOTTED, as
 	// a read no tool takes is.
@@ -416,6 +424,11 @@ const (
 	ActionSecretWrite  Action = "secrets.write"
 	ActionSetupRead    Action = "setup.read"
 	ActionSetupConnect Action = "setup.connect"
+	// ActionKnowledgePublish is writing a page into the app that the company's knowledge base
+	// is, with the company's own account, or taking one of the import's tool skills away
+	// (`PUT /knowledge/pages`, `DELETE /knowledge/skills/{id}`). ITS OWN VERB, not
+	// [ActionConfigWrite]: it changes no setting, and what it writes every agent reads.
+	ActionKnowledgePublish Action = "knowledge.publish"
 	// ActionSetupAccessWrite is saving what each agent seat may do on one
 	// integration (`PUT /setup/integrations/{kind}/access`). ITS OWN VERB, NOT
 	// [ActionSetupConnect]: a connect carries vendor credentials and a pass
@@ -1578,6 +1591,12 @@ var rules = map[Action]rule{
 	ActionFollowUpSchedule: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny,
 		assist: AssistApprove},
 	ActionFollowUpsList: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
+	// A SEAT'S OWN EMAIL: the seat is whose address was written to, and whom an answer goes to
+	// is no question here, since the call names nobody (internal/email/book decides it).
+	ActionEmailSend:   {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
+	ActionEmailThread: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistRead},
+	ActionEmailClose:  {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
+	ActionEmailSignUp: {class: ClassSelf, seatOnly: true, recency: iam.RecencyAny, assist: AssistApprove},
 	// THE FOLLOW-UPS WORKING FOR A PERSON, answered for their own seat alone: a
 	// person's, as the agents' work they started is theirs to see and cancel.
 	ActionFollowUpsForMe: {class: ClassSelf, humanOnly: true, seated: true, recency: iam.RecencyAny,
@@ -1733,6 +1752,9 @@ var rules = map[Action]rule{
 	ActionSecretWrite:  {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
 	ActionSetupRead:    {class: ClassAdmin, recency: iam.RecencyAny, assist: AssistRead},
 	ActionSetupConnect: {class: ClassAdmin, recency: iam.RecencyStepUp, assist: AssistApprove},
+	// THE COMPANY'S OWN WORDS IN ITS WIKI are admin's at the step-up, a tool skill among them,
+	// which is told to every agent, so no agent writes one this way.
+	ActionKnowledgePublish: {class: ClassAdmin, humanOnly: true, recency: iam.RecencyStepUp, assist: AssistApprove},
 	// AN AGENT'S ACCESS AT A VENDOR is admin's at the step-up, as every write of
 	// the company document is, and the assistant prepares it for approval: it
 	// names no credential or variable, only what the seat may do. A RAISE TO AN
@@ -2345,6 +2367,14 @@ var assistantNever = sync.OnceValue(func() map[Action]neverEntry {
 			"later turn, and a person schedules work as a schedule or a work item", tellSeat},
 		ActionFollowUpsList: {"an agent seat's own verb: a person reads a seat's follow-ups as its " +
 			"trail", tellSeat},
+		ActionEmailSend: {"an agent seat's own verb: only an agent has an address at the company's mail " +
+			"domain, and a person writes with a mail program of their own", tellSeat},
+		ActionEmailThread: {"an agent seat's own verb: it reads the conversation that the agent's turn is " +
+			"about, which no conversation with the assistant is", tellSeat},
+		ActionEmailClose: {"an agent seat's own verb: whether an email to an agent needs an answer is said by " +
+			"the agent that got it", tellSeat},
+		ActionEmailSignUp: {"an agent seat's own verb: the address is that agent's for one site, and what comes " +
+			"there can be a code that signs in", tellSeat},
 		ActionCodeReportCheck: {"a check's result is reported by the CI that ran it, and an assistant runs " +
 			"no CI, so its report would be a result nobody ran", tellCheck},
 		ActionToolsApprove: {"a tool at Needs approval holds each call for a person's decision, " +

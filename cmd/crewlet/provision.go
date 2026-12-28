@@ -498,8 +498,6 @@ var vendorCommands = map[string][]vendorCommand{
 	"slack": {},
 	"confluence": {
 		{"provision", "<company.yaml>", runConfluenceProvision},
-		{"import", "<company.yaml> <directory>", runConfluenceImport},
-		{"resync", "<company.yaml>", runConfluenceResync},
 	},
 }
 
@@ -577,27 +575,6 @@ func soleVarOf(value string) string {
 		return ""
 	}
 	return name
-}
-
-// skillsContainer resolves the tool-skills container one CLI run writes to
-// or reads from: the -space flag, then the environment variable, then the
-// company config, which is three-valued ("unset, take the reserved default"
-// versus an explicit empty string meaning tool skills are OFF).
-//
-// # The variable is a FLAG DEFAULT, and nothing more
-//
-// The engine never reads it. A running node's watched container comes from
-// the versioned company document alone, because nodes each reading a variable
-// from whoever's shell started them would disagree about which space holds the
-// skills. Here it only saves an operator retyping a flag.
-func skillsContainer(flagValue, envVar, fromConfig string) string {
-	if v := strings.TrimSpace(flagValue); v != "" {
-		return strings.ToUpper(v)
-	}
-	if v := strings.TrimSpace(config.EnvOnly().Lookup(envVar)); v != "" {
-		return strings.ToUpper(v)
-	}
-	return fromConfig
 }
 
 // publicURLDefault is how every `-public-url` flag's help names what it

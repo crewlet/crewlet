@@ -371,6 +371,9 @@ func (t *ModuleTool) failure(ctx context.Context, turn *turnctx.Turn, err error)
 	if no, ok := errors.AsType[*call.Unread](err); ok {
 		return nodeFailure(ctx, t.Name(), err, t.Name()+" didn't run, since "+no.Said(), "Nothing was sent.")
 	}
+	if _, ok := errors.AsType[*plan.Idless](err); ok {
+		return refusedBy(tools.RefusalUnavailable, err, fmt.Sprintf("%s didn't run: %v.", t.Name(), err))
+	}
 	no, ok := errors.AsType[*call.Error](err)
 	if !ok {
 		if _, passing := Condition(err); passing {

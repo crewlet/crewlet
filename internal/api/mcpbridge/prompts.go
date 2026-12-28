@@ -15,8 +15,12 @@ import (
 // OF THE SEAT'S: it is off the surface, so no count, name list ([Listed]) or record of
 // the run's calls holds it.
 
-// PromptTool is the tool a harness hands its prompts to.
-const PromptTool = "permission_prompt"
+// PromptTool is the tool a harness hands its prompts to, and StepTool the one a harness that
+// reviews each step itself asks of a step first, by a hook, so it is never listed.
+const (
+	PromptTool = "permission_prompt"
+	StepTool   = "step_allowed"
+)
 
 // promptTool is [PromptTool] as the bridge lists it. Its arguments are the harness's own
 // shape, read by the runner that starts it (sandbox.Prompts), so its schema names none.
@@ -29,8 +33,10 @@ var promptTool = &mcp.Tool{
 
 // Prompted is one prompt of a run's harness, as its opening hands it to the session.
 type Prompted struct {
-	// Args is what the harness called [PromptTool] with, as it wrote it.
-	Args json.RawMessage
+	// Args is what the harness called [PromptTool] with, or [StepTool] where Before, as it
+	// wrote it.
+	Args   json.RawMessage
+	Before bool
 
 	// Closed is why the opening runs nothing more of the run's, as a refused call is
 	// told it, "" while it serves.
@@ -44,10 +50,27 @@ type Prompted struct {
 // answerPrompt answers one prompt. NEVER AN ERROR of the protocol's: it would cost the
 // harness its bridge, and the session's answer is a refusal its agent reads.
 func (o *binding) answerPrompt(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	// HELD FOR THE OPENING'S END until its answer is out ([binding.holdHook]).
+	return o.prompted(ctx, Prompted{Args: req.Params.Arguments}), nil
+}
+
+// stepMiddleware answers [StepTool] on the engine's own server, before the SDK looks for a
+// tool it never lists, for a run whose harness hands its prompts over.
+func (o *binding) stepMiddleware(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		call, ok := req.(*mcp.CallToolRequest)
+		if method != "tools/call" || !ok || call.Params == nil || call.Params.Name != StepTool {
+			return next(ctx, method, req)
+		}
+		return o.prompted(ctx, Prompted{Args: call.Params.Arguments, Before: true}), nil
+	}
+}
+
+// prompted has the session answer asked, HELD FOR THE OPENING'S END until its answer is out
+// ([binding.holdHook]).
+func (o *binding) prompted(ctx context.Context, asked Prompted) *mcp.CallToolResult {
 	o.holdHook(ctx.Done())
-	text := o.session.Prompt(ctx, Prompted{Args: req.Params.Arguments, Closed: o.closed(), Decides: o.decides})
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: text}}}, nil
+	asked.Closed, asked.Decides = o.closed(), o.decides
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: o.session.Prompt(ctx, asked)}}}
 }
 
 // closed is why the opening runs nothing more of the run's, in the words a call it

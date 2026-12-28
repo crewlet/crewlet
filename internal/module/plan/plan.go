@@ -9,6 +9,10 @@
 // send, nothing is sent ([Plan.Holds]). A FILE IS ALLOWED BY ITS BYTES: the name an agent
 // gave means whatever the artifact holds by then.
 //
+// WHAT NOBODY KNOWS YET IS ALLOWED BY ITS NAME: the id that a request brings for a later one
+// ([call.Blank]). The request that would undo the others is allowed with them, since it goes
+// out without another question ([Plan.Make]).
+//
 // WHAT IT SPENDS IS HELD TO THE COMPANY'S CAPS ([Plan.Within]) each time it is made: before
 // anybody is asked, for whoever opens the call, and under its account's lease before it is
 // sent. The rules are internal/spendguard's, and the figures the program's.
@@ -65,8 +69,10 @@ type Plan struct {
 	// note is what the file says of how the vendor spends.
 	note string
 
-	// Sends are its requests, once it is drawn.
-	Sends []Send
+	// Sends are its requests, once it is drawn, and Undoes the one that throws away what
+	// they began ([ask.Plan].Undo).
+	Sends  []Send
+	Undoes *Send
 }
 
 // Send is one request of a plan.
@@ -76,13 +82,18 @@ type Send struct {
 	// Does is what it does, empty where it is the only one.
 	Does string
 
+	// Name is what the later ones call it by, and Wants what it needs of the earlier ones:
+	// edit.id, which the one called edit reads as id.
+	Name  string
+	Wants []string
+
 	// Reads is what the agent reads of the vendor's answer, and Whole that it reads all
 	// of it.
 	Reads []module.Kept
 	Whole bool
 
-	// Now sends it.
-	Now func(context.Context) (*call.Answer, error)
+	// Now sends it, with the id for each of Wants.
+	Now func(ctx context.Context, ids map[string]string) (*call.Answer, error)
 }
 
 const (
@@ -169,10 +180,14 @@ func (p *Plan) operation() string {
 	return digest(p.drawn())
 }
 
+// drawn are the requests as they go out, the one that would undo them last.
 func (p *Plan) drawn() []call.Drawn {
 	out := make([]call.Drawn, len(p.Sends))
 	for i, s := range p.Sends {
 		out[i] = s.Drawn
+	}
+	if p.Undoes != nil {
+		out = append(out, p.Undoes.Drawn)
 	}
 	return out
 }
@@ -289,7 +304,7 @@ func (p *Plan) signed() string {
 }
 
 func (p *Plan) signer() growth.Signer {
-	for _, s := range p.Sends {
+	for _, s := range p.drawn() {
 		if !s.Own {
 			return growth.SignerCompany
 		}
@@ -315,9 +330,12 @@ func (p *Plan) Card(moved bool) growth.Card {
 		}
 		card.Acts = append(card.Acts, act)
 	}
-	for _, s := range p.Sends {
+	for _, s := range p.drawn() {
 		card.Sends = append(card.Sends, growth.CardRequest{
 			Method: s.Method, Address: s.Address, As: s.As, Own: s.Own, Where: s.Where, Header: s.Header, Body: s.Body})
+	}
+	if p.Undoes != nil {
+		card.Sends[len(card.Sends)-1].Undo = true
 	}
 	for _, f := range p.Files {
 		card.Files = append(card.Files, growth.CardFile{Label: fileLabel(f), Type: f.Type, Size: f.Size, SHA256: f.SHA256,
@@ -353,7 +371,7 @@ func (p *Plan) Record(done ...Done) growth.Record {
 		if !p.Each || made == 0 {
 			r.Failure = FailureOf(why(done))
 		}
-		if len(done) > 1 {
+		if len(done) > 1 && !p.Staged { // Staged, it is one thing: none of it is in effect.
 			r.Changes = append(r.Changes, growth.RecordChange{Field: "requests_made", Label: "Requests made",
 				After: fmt.Sprintf("%d/%d", made, len(done))})
 		}

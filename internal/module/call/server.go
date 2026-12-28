@@ -105,6 +105,7 @@ func (s Server) RoundTrip(req *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, err
 		}
+		s.caller.compare(p, resp.Header, s.caller.now(), s.caller.def.Answers.Read(resp.StatusCode, module.Doc{}))
 		if resp.StatusCode == http.StatusUnauthorized && !renewed && p.forget(req.Context()) {
 			_ = resp.Body.Close()
 			continue

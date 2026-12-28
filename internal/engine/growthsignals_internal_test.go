@@ -10,12 +10,11 @@ import (
 )
 
 // A NODE'S STATUS RECORD CARRIES WHAT ITS GROWTH PRODUCTS MET, so every node's
-// notices read it: a clock skew a product reports is on the record, to the
-// second and signed node minus vendor, and gone from it once a later signed
-// request is accepted; a node whose products met nothing carries none.
+// notices read it: a deprecation a product reports is on the record with the
+// date its vendor gave, and a node whose products met nothing carries none.
 //
-// Mutation: leave Growth out of statusRecordRows' rows, or round the offset's
-// sign away, and the notice never opens or says the wrong way.
+// Mutation: leave Growth out of statusRecordRows' rows, and the notice never
+// opens.
 func TestANodesStatusRecordCarriesWhatItsGrowthProductsMet(t *testing.T) {
 	t.Parallel()
 	e := &Engine{}
@@ -25,15 +24,11 @@ func TestANodesStatusRecordCarriesWhatItsGrowthProductsMet(t *testing.T) {
 	if rows := rowsOf(); rows != nil {
 		t.Fatalf("a node whose products met nothing carries %+v", rows)
 	}
-	e.GrowthSignals().ClockRefused("appleads", "Apple", -(90*time.Second + 400*time.Millisecond))
-	e.GrowthSignals().Deprecated("metaads", "v23.0", time.Time{})
+	retires := time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
+	e.GrowthSignals().Deprecated("metaads", "v23.0", retires)
 	rows := rowsOf()
-	if rows == nil || len(rows.ClockSkews) != 1 || rows.ClockSkews[0].OffsetSeconds != -90 ||
-		rows.ClockSkews[0].Vendor != "Apple" || len(rows.Deprecations) != 1 || rows.Deprecations[0].Version != "v23.0" {
+	if rows == nil || len(rows.Deprecations) != 1 || rows.Deprecations[0].Product != "metaads" ||
+		rows.Deprecations[0].Version != "v23.0" || !rows.Deprecations[0].Retires.Equal(retires) {
 		t.Fatalf("the record carries %+v", rows)
-	}
-	e.GrowthSignals().ClockAgreed("appleads")
-	if rows := rowsOf(); rows == nil || len(rows.ClockSkews) != 0 {
-		t.Errorf("an accepted request left %+v on the record", rows)
 	}
 }

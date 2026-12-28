@@ -38,6 +38,10 @@ func TestWhatAProcessSaysThatIsRefusedMemory(t *testing.T) {
 		"SIGSEGV: segmentation violation\nPC=0x437adc m=5 sigcode=1 addr=0x0\n\n" +
 			"goroutine 0 gp=0x3b54e15860 m=5 mp=0x3b54ea1808 [idle]:\nruntime.(*spanQueue).tryDrain(0x740a00000400?, 0x740a1a7bdb20?, 0x1855b000?)\n": true,
 
+		// A race build's, which no other says.
+		"==1==ERROR: ThreadSanitizer failed to allocate 0x40000 (262144) bytes (errno: 12)\n": raceBuild,
+		"fatal error: too many address space collisions for -race mode\n":                     raceBuild,
+
 		"SIGSEGV: segmentation violation\nPC=0x7f1 m=0 sigcode=1 addr=0x0\nsignal arrived during cgo execution\n": false,
 		"panic: runtime error: invalid memory address or nil pointer dereference\n" +
 			"[signal SIGSEGV: segmentation violation code=0x1 addr=0x0 pc=0x4a]\n\ngoroutine 7 [running]:\n": false,

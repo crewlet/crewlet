@@ -233,7 +233,7 @@ crewlet secrets keygen                        # a keyring key — REQUIRED on ev
                                               #   state-log record and session cookie, and seals the config
 crewlet secrets set ANTHROPIC_API_KEY         # a secret the engine reads ${VAR} from
 
-crewlet confluence import company.yaml docs/  # publish knowledge docs + tool skills
+crewlet knowledge import docs/                # publish knowledge docs + tool skills
 crewlet jira provision company.yaml -env-file .env
                                               # register Jira's webhook, its secret
                                               #   minted into .env

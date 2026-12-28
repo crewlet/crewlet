@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -29,7 +28,6 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/seat/placement"
-	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -38,7 +36,8 @@ import (
 // poster nothing in production calls. Only an assertion from [Engine.runTurn]
 // to what a chat backend was asked to do can.
 
-// workspace is a Slack that records the statuses it was asked to show.
+// workspace is the made-up chat ([moduletest.Lounge]), which records the statuses
+// it was asked to show.
 type workspace struct {
 	*httptest.Server
 
@@ -54,28 +53,23 @@ func newWorkspace(t *testing.T) *workspace {
 	t.Helper()
 	ws := &workspace{posted: make(chan struct{})}
 	ws.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		method := strings.TrimPrefix(r.URL.Path, "/api/")
-		if method == "assistant.threads.setStatus" {
-			var body map[string]any
+		if r.URL.Path == "/working" || r.URL.Path == "/idle" {
+			var body struct{ Says string }
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			status, _ := body["status"].(string)
 			ws.mu.Lock()
-			ws.statuses = append(ws.statuses, status)
+			ws.statuses = append(ws.statuses, body.Says)
 			close(ws.posted)
 			ws.posted = make(chan struct{})
 			ws.mu.Unlock()
 		}
-		w.Header().Set("Content-Type", "application/json")
-		// One identity for auth.test, ok for everything else: a turn's
-		// thread read on this token gets an empty thread.
-		_, _ = w.Write([]byte(`{"ok":true,"user_id":"U0BOT","team_id":"T0ACME"}`))
+		_, _ = w.Write([]byte(`{}`))
 	}))
 	t.Cleanup(ws.Close)
 	return ws
 }
 
 // shown is what the workspace was asked to display, raises and clears alike:
-// Slack clears by setting an empty status, so "" is the indicator coming down.
+// a clear says nothing, so "" is the indicator coming down.
 func (w *workspace) shown() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -172,7 +166,7 @@ func firstOf(shown, want []string) int {
 // log alone could be a post still in flight.
 func (e *Engine) raisedNothing(t *testing.T, ws *workspace) {
 	t.Helper()
-	if live := e.notify.slack.Status().Live(); len(live) != 0 {
+	if live := e.notify.chatStatus.Live(); len(live) != 0 {
 		t.Fatalf("an indicator was raised in %v", live)
 	}
 	if got := ws.shown(); len(got) != 0 {
@@ -220,7 +214,7 @@ func (s scripted) run(offered []string) llmtest.Run {
 	return calling(name, args, llmtest.DefaultUsage)
 }
 
-// indicating builds an engine whose one seat is on a Slack workspace, with a
+// indicating builds an engine whose one seat is on the made-up chat, with a
 // company that refuses a turn at its depth guard: [turn.Run] checks the
 // delegation depth before opening a phase, so a case drives the real runTurn
 // (prefetch, runner build, completion event) with no model call or network.
@@ -244,20 +238,9 @@ func indicatingOn(t *testing.T, mode notify.StatusMode, prov llm.Provider,
 
 	t.Helper()
 	ws := newWorkspace(t)
-	transport, err := slack.NewTransport(slack.TransportOptions{
-		Config: slack.Config{
-			Status: mode,
-			Seats:  []slack.SeatConfig{{Handle: "swe", Token: "xoxb-swe"}},
-		},
-		HTTP: &http.Client{Transport: httpxtest.Rewrite(t, ws.Server)},
-	})
-	if err != nil {
-		t.Fatalf("slack.NewTransport: %v", err)
-	}
-	if err := transport.Start(t.Context()); err != nil {
-		t.Fatalf("the transport did not come up: %v", err)
-	}
-	t.Cleanup(func() { transport.Stop(context.Background()) })
+	chat := loungeChat(t, &http.Client{Transport: httpxtest.Rewrite(t, ws.Server)}, saidInThread())
+	status := notify.NewStatusDriver(notify.StatusOptions{Poster: chat, Mode: mode, Phrases: notify.NewPhrases(nil)})
+	t.Cleanup(func() { status.Stop(context.Background()) })
 
 	seat := &org.Role{Name: "SWE", DeclaredHandle: "swe", LLM: org.ProviderKeys{"only"}}
 	organization := &org.Organization{Name: "Acme", Roles: []*org.Role{seat}}
@@ -281,26 +264,16 @@ func indicatingOn(t *testing.T, mode notify.StatusMode, prov llm.Provider,
 		}},
 	})
 	e.notify.registry = notify.NewRegistry(organization, nil)
-	e.notify.slack = transport
+	e.notify.connectedChat, e.notify.chatStatus = chat, status
 	return e, ws
 }
 
-// chatTrigger is one inbound Slack message in channel, stamped as the Slack
-// parser stamps it. The channel is an argument because a session is keyed on
-// (handle, channel, thread): two triggers in one channel share one indicator.
+// chatTrigger is one direct message to swe on the made-up chat, in channel. The
+// channel is an argument because a session is keyed on (handle, channel,
+// thread): two triggers in one channel share one indicator.
 func chatTrigger(channel string) *events.Event {
-	ev := events.New(types.ExternalNotification{
-		NotificationSource: slack.Backend, SourceEventType: "message",
-		Sender: "ana", Subject: "a message", Body: "can you look at this",
-		Metadata: map[string]string{
-			notify.TransportField: slack.Backend,
-			"channel":             channel,
-			"ts":                  "1700000001.000100",
-			"channel_type":        "im",
-		},
-	}, events.TraceContext{})
-	ev.Source = "notify." + slack.Backend
-	return ev
+	return loungeEvent(map[string]any{"direct": true, "to": "u-swe", "from": "u-ana", "id": "e-1",
+		"text": "can you look at this", "channel": channel, "message": "1700000001.000100"})
 }
 
 // A CHAT-TRIGGERED TURN RAISES AN INDICATOR AND CLEARS IT. The raise is
@@ -347,7 +320,7 @@ func TestAChatTriggeredTurnRaisesTheIndicatorAndClearsIt(t *testing.T) {
 		t.Errorf("the workspace last heard %q, want the clear that takes the "+
 			"indicator down — a turn that ended leaves nobody working", last)
 	}
-	if got := e.notify.slack.Status().Live(); len(got) != 0 {
+	if got := e.notify.chatStatus.Live(); len(got) != 0 {
 		t.Errorf("the finished turn left a live indicator: %v", got)
 	}
 }
@@ -463,7 +436,8 @@ func TestAnUnaddressedChatTriggerRaisesNoIndicator(t *testing.T) {
 
 	passive := chatTrigger("D0ANA")
 	n, _ := events.DataAs[*types.ExternalNotification](passive)
-	n.Metadata["channel"], n.Metadata["channel_type"] = "C0ENG", "channel"
+	// Said in a room, where the module's file says that nobody waits.
+	n.Metadata["channel"], n.Metadata["module_waits"] = "C0ENG", "false"
 
 	if _, err := e.runTurn(t.Context(), Request{
 		Handle: "swe", WorkKey: "wk-3", Depth: 3, WorkSince: time.Now().UTC(),
@@ -499,7 +473,7 @@ func TestAnIndicatorSurvivesOnlyWhatIsStillWorking(t *testing.T) {
 	if got := ws.shown(); slices.Contains(got, "") {
 		t.Fatalf("a turn whose detached run is still working cleared its indicator: %v", got)
 	}
-	if len(e.notify.slack.Status().Live()) != 1 {
+	if len(e.notify.chatStatus.Live()) != 1 {
 		t.Fatal("the kept-alive indicator is not live")
 	}
 
@@ -512,7 +486,7 @@ func TestAnIndicatorSurvivesOnlyWhatIsStillWorking(t *testing.T) {
 	if shown := ws.shown(); shown[len(shown)-1] != "" {
 		t.Fatalf("a turn that ended did not clear: %v", shown[before:])
 	}
-	if live := e.notify.slack.Status().Live(); len(live) != 1 {
+	if live := e.notify.chatStatus.Live(); len(live) != 1 {
 		t.Errorf("the ending took down %d indicators, want only its own: %v", 2-len(live), live)
 	}
 }
@@ -609,7 +583,7 @@ func TestASuspendedTurnKeepsItsIndicatorOnlyIfItsRunWasRecorded(t *testing.T) {
 			if !res.Suspended {
 				t.Fatalf("the turn did not suspend, so this case asserts nothing: %+v", res)
 			}
-			if live := e.notify.slack.Status().Live(); len(live) != tc.live {
+			if live := e.notify.chatStatus.Live(); len(live) != tc.live {
 				t.Fatalf("%d indicators live, want %d: %v (the workspace heard %v)",
 					len(live), tc.live, live, ws.shown())
 			}
@@ -654,12 +628,12 @@ func TestASuspendedTurnsIndicatorIsHeldUnderItsRun(t *testing.T) {
 			if err != nil {
 				t.Fatalf("runTurn: %v", err)
 			}
-			if !res.Suspended || len(e.notify.slack.Status().Live()) != 1 {
+			if !res.Suspended || len(e.notify.chatStatus.Live()) != 1 {
 				t.Fatalf("the turn suspended %v with %v live, so this case asserts nothing",
-					res.Suspended, e.notify.slack.Status().Live())
+					res.Suspended, e.notify.chatStatus.Live())
 			}
 			settle(t, e)
-			if live := e.notify.slack.Status().Live(); len(live) != 0 {
+			if live := e.notify.chatStatus.Live(); len(live) != 0 {
 				t.Errorf("%v still live (the workspace heard %v), want the suspended "+
 					"turn's hold gone", live, ws.shown())
 			}
@@ -727,7 +701,7 @@ func TestAParkedRunTakesItsIndicatorDown(t *testing.T) {
 	if got := ws.shown(); slices.Contains(got, "") {
 		t.Fatalf("the park cleared an indicator a second turn is still holding: %v", got)
 	}
-	if live := e.notify.slack.Status().Live(); len(live) != 1 {
+	if live := e.notify.chatStatus.Live(); len(live) != 1 {
 		t.Fatalf("the second turn's indicator went down with the park: %v", live)
 	}
 
@@ -736,7 +710,7 @@ func TestAParkedRunTakesItsIndicatorDown(t *testing.T) {
 	if shown := ws.shown(); shown[len(shown)-1] != "" {
 		t.Errorf("the last hold ended without clearing: %v", shown)
 	}
-	if live := e.notify.slack.Status().Live(); len(live) != 0 {
+	if live := e.notify.chatStatus.Live(); len(live) != 0 {
 		t.Errorf("an indicator outlived every turn holding it: %v", live)
 	}
 }
@@ -797,7 +771,7 @@ func TestASettledRunTakesItsIndicatorDown(t *testing.T) {
 	if got := ws.shown(); slices.Contains(got, "") {
 		t.Fatalf("the settle cleared an indicator a second turn is still holding: %v", got)
 	}
-	if live := e.notify.slack.Status().Live(); len(live) != 1 {
+	if live := e.notify.chatStatus.Live(); len(live) != 1 {
 		t.Fatalf("the second turn's indicator went down with the settle: %v", live)
 	}
 	// The settled turn's hold is gone: still counted, the clear below would
@@ -806,7 +780,7 @@ func TestASettledRunTakesItsIndicatorDown(t *testing.T) {
 	if shown := ws.shown(); shown[len(shown)-1] != "" {
 		t.Errorf("the settled turn's hold outlived the run it was held for: %v", shown)
 	}
-	if live := e.notify.slack.Status().Live(); len(live) != 0 {
+	if live := e.notify.chatStatus.Live(); len(live) != 0 {
 		t.Errorf("an indicator outlived every turn holding it: %v", live)
 	}
 }
@@ -910,7 +884,7 @@ func TestAResumedTurnRejoinsTheIndicatorItKeptAlive(t *testing.T) {
 	if shown := ws.shown(); shown[len(shown)-1] != "" {
 		t.Errorf("the resumed turn ended without clearing: %v", shown)
 	}
-	if live := e.notify.slack.Status().Live(); len(live) != 0 {
+	if live := e.notify.chatStatus.Live(); len(live) != 0 {
 		t.Errorf("the resumed turn left an indicator up: %v", live)
 	}
 }
@@ -954,7 +928,7 @@ func TestAResumeThatCouldNotStartKeepsItsIndicator(t *testing.T) {
 			if got := ws.shown(); slices.Contains(got, "") {
 				t.Errorf("a resume that will be retried cleared its indicator: %v", got)
 			}
-			if live := e.notify.slack.Status().Live(); len(live) != 1 {
+			if live := e.notify.chatStatus.Live(); len(live) != 1 {
 				t.Errorf("live = %v, want the indicator the retry will take back", live)
 			}
 		})
@@ -1019,7 +993,7 @@ func TestAResumeThatHandsWorkBackToAPersonClearsItsIndicator(t *testing.T) {
 				t.Errorf("the workspace last heard %v, want the clear: the run is "+
 					"awaiting the same person again", shown)
 			}
-			if live := e.notify.slack.Status().Live(); len(live) != 0 {
+			if live := e.notify.chatStatus.Live(); len(live) != 0 {
 				t.Errorf("live = %v, want nothing: nothing is working behind an "+
 					"indicator over a question a person has yet to answer", live)
 			}
@@ -1070,7 +1044,7 @@ func TestReleasingASeatTakesItsIndicatorDown(t *testing.T) {
 		[]*events.Event{chatTrigger("D0ANA")})
 	ws.awaitShown(t, 1)
 	endWorkingStatus(t.Context(), s, true)
-	if len(e.notify.slack.Status().Live()) != 1 {
+	if len(e.notify.chatStatus.Live()) != 1 {
 		t.Fatal("the suspended turn's indicator is not live")
 	}
 
@@ -1079,7 +1053,7 @@ func TestReleasingASeatTakesItsIndicatorDown(t *testing.T) {
 	if shown := ws.shown(); shown[len(shown)-1] != "" {
 		t.Errorf("the released seat's indicator was not cleared: %v", shown)
 	}
-	if live := e.notify.slack.Status().Live(); len(live) != 0 {
+	if live := e.notify.chatStatus.Live(); len(live) != 0 {
 		t.Errorf("a seat this node no longer runs still shows an indicator: %v", live)
 	}
 }
@@ -1100,7 +1074,7 @@ func TestTheClearSurvivesTheCancellationThatEndedTheTurn(t *testing.T) {
 	if shown := ws.shown(); shown[len(shown)-1] != "" {
 		t.Errorf("a turn ended by a cancellation left its indicator up: %v", shown)
 	}
-	if live := e.notify.slack.Status().Live(); len(live) != 0 {
+	if live := e.notify.chatStatus.Live(); len(live) != 0 {
 		t.Errorf("the session survived its own teardown: %v", live)
 	}
 }

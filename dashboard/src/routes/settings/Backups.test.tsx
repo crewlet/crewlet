@@ -21,6 +21,7 @@ import { LayerHost, ToastProvider } from "@crewlethq/ui";
 import { Backups } from "./Backups.tsx";
 import { FrameReadings } from "~/app/Shell.tsx";
 import { Router } from "~/app/router.tsx";
+import { SessionReading } from "~/lib/frameSession.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import type {
@@ -208,13 +209,26 @@ function mount(
     return new Promise(() => {});
   });
   (socket as unknown as { query: typeof query }).query = query;
+  if (retention) {
+    // THE ROW UNDER THE LOGS asks who reads, which the viewer says: the frame's own session is refused.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => engineJson({ error: "not_found" }, 404)),
+    );
+  }
   const tree = (
     <ClientContext.Provider value={{ store, socket }}>
       <ToastProvider>
         <LayerHost>
           <FrameReadings>
             <Router>
-              <Backups />
+              {retention ? (
+                <SessionReading>
+                  <Backups />
+                </SessionReading>
+              ) : (
+                <Backups />
+              )}
             </Router>
           </FrameReadings>
         </LayerHost>
@@ -966,6 +980,22 @@ test("the policy names an owner only where there is one", async () => {
   await settle();
   expect(screen.getByText("Backups that count")).toBeTruthy();
   expect(screen.queryByText("Backup owner")).toBeNull();
+});
+
+// HOW MUCH A LOG MAY HOLD is set for all nodes, in another place: offered with the logs, to whoever
+// reads them.
+// Mutation: offer it where the logs aren't drawn, or not at all.
+test("how large the logs may get is one press away from them", async () => {
+  mount({}, { retention: report });
+  await settle();
+  const sizes = { name: /^Log sizes/ };
+  expect(screen.getByRole("link", sizes).getAttribute("href")).toBe(
+    "#/settings/nodes?view=settings",
+  );
+  cleanup();
+  mount();
+  await settle();
+  expect(screen.queryByRole("link", sizes)).toBeNull();
 });
 
 // "OPEN ALARMS" LANDS ON THE ALARMS. The engine panel's way to them is

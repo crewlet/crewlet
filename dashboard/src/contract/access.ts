@@ -10,8 +10,8 @@
  *
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
  * (a Jira project role id; a Confluence space role id, or
- * sorted "<op>:<target>" permissions; Google Analytics' `read`, `operate` or `administer`, Crewlet's own
- * customer managed policies; Google Cloud's `viewer`, `operator` or
+ * sorted "<op>:<target>" permissions; Google Play's `read`, `operate` or
+ * `administer`, Crewlet's own; Google Cloud's `viewer`, `operator` or
  * `administer`, Crewlet's own sets of Google's predefined roles) and is drawn
  * under the vendor's exact name, which `options` carries. Jira's and
  * Confluence's lists are read live from the vendor, so no list of them lives
@@ -177,7 +177,7 @@ export interface AccessOptions {
    */
   scope_details?: Record<string, string>;
   /**
-   * What holds each `scope` entry (an Analytics property's account), keyed by
+   * What holds each `scope` entry (an app's account), keyed by
    * the identifier stored, for a picker's headings. Absent where entries stand alone.
    */
   scope_groups?: Record<string, string>;
@@ -542,10 +542,8 @@ export interface AccessIdentityGuide {
   role: string;
   never?: string;
   steps: AccessGuideStep[];
-  /** The seat's entries to add it to, each with the vendor's page for it and, once checked, where it stands. */
+  /** The seat's entries to add it to, each with where it stands once checked. */
   entries?: AccessIdentityEntry[];
-  /** Adding it once to what holds the entries (an Analytics account) instead. */
-  wider?: AccessGuideWider;
   /** When the vendor can find a new identity, while it is getting ready. */
   ready_at?: string;
   /** The vendor's page as a button, only where no step links it. */
@@ -559,7 +557,7 @@ export interface AccessIdentityGuide {
 /** Where a seat's identity stands on one scope entry. */
 type AccessEntryState = "missing" | "applying" | "added" | "wrong_role" | "unchecked" | "";
 
-/** One of a seat's scope entries as a check found its identity there, and where a person adds it. */
+/** One of a seat's scope entries as a check found its identity there. */
 export interface AccessIdentityEntry {
   id: string;
   name?: string;
@@ -567,15 +565,6 @@ export interface AccessIdentityEntry {
   /** Empty before any check read it. */
   state: AccessEntryState;
   role?: string;
-  add_url?: string;
-  group_url?: string;
-}
-
-/** The one add on what holds a seat's entries, which reaches every entry there. */
-interface AccessGuideWider {
-  label: string;
-  does: VendorTextPart[];
-  links?: AccessGuideLink[];
 }
 
 interface AccessGuideStep {

@@ -775,7 +775,7 @@ So every member of an embedded cluster compares its number of messages with the 
 - **A short leader hands the lead to the member that holds more**, usually within milliseconds, or within about two seconds of that member's start, and logs `stream_lead_handed_over`. One member gives a stream's lead to the same other member once a minute at most, or again once that one has restarted, so a short one elected again sooner leads until then. If the hand-over fails, it logs `stream_lead_kept_by_short_copy` and tries again within seconds. On an agent's mailbox, and on a stream whose messages are about to expire, copies differ for a moment without any loss, so there the difference has to stand for a minute first. On a stream with many deletes, such as a coordination bucket, whole copies can differ for a moment too: there the lead may move now and then without a loss, and a write at that moment can fail.
 - **A short member gives up the consumers it leads on that stream** within seconds of its start, and at once whenever it wins one after that, and logs `consumer_leads_handed_over`.
 - **A copy found short for a minute raises [`stream_copy_short`](../reference/alarms.md)** on its node, naming the stream, how many messages it lacks and the members that hold it whole. The alarm stands until the copy holds as much again, also while it is refilled. After a crash of the node that has to last for half a minute, since its broker may still drop messages for some seconds.
-- **Of a mailbox no look is sure.** Its members drop what was read at different moments, so one look in five finds a whole copy short where mail is read all the time, up to one in three where an answer takes 20 to 60 ms, and one in three finds a short copy whole. After a crash, or once a copy was found short, the others therefore look at it for ten seconds at a time, four times a second, and call it short where fewer than one in four of the looks that could tell found it whole. Where only a handful could tell they call no copy whole, and look again. A copy that stays short is looked at like that once a minute. Both can still be wrong: a copy that lacks very few messages may pass, so a node that is refused for a mailbox alone is offered `-force`.
+- **Of a mailbox no look is sure.** Its members drop what was read at different moments, so one look in five finds a whole copy short where mail is read all the time, up to one in three where an answer takes 20 to 60 ms, and one in three finds a short copy whole. After a crash, or once a copy was found short, the others therefore look at it for ten seconds at a time, four times a second, and call it short where fewer than one in four of the looks that could tell found it whole. Where only a handful could tell they call no copy whole, and look again. A copy that stays short is looked at like that once a minute. Where no look can tell for ten minutes after a crash, because mail is read too fast, a disk or the network is slow, or the other member is away, [`crewlet retention status`](../reference/cli.md#crewlet-retention-status) on the crashed node lists the stream under `NOT COMPARED` with the reason. That is no alarm, for the copy may be whole. Both can still be wrong: a copy that lacks very few messages may pass, so a node that is refused for a mailbox alone is offered `-force`.
 - **Then the node refills the copy, with nothing restarted.** It sets the old blocks aside, has the stream's group let it go, and joins it again with an empty copy, which the leader fills. It logs `stream_copy_set_aside` at the start and `stream_copy_refilled` at the end, and refills one stream at a time. If the cluster has more members than the stream has copies, a member that holds none gets the new copy instead.
 - **A node that starts with a short copy starts it empty**, where the other members hold everything it lacks and it holds nothing the leader lacks, and the leader fills it. The node knows its short copies from its last run, and at a clean stop it leaves itself a list of its stream files, so it notices one that goes missing while it is stopped. With such a copy it asks the other members before its broker starts, for five seconds at most. If the member that leads the stream started after a crash less than two minutes ago, the copy stays as it is, and is refilled while the node runs. The node logs `stream_copy_set_aside`, or `stream_copy_left_short` with the reason and starts with what it has. The alarm stands from the first moment either way. A node with no short copy asks nobody.
 
@@ -806,7 +806,7 @@ If the restarted node still raises the alarm with `not refilled at this node's s
 
 ##### The old blocks
 
-They stay in `<store_dir>/set-aside/<stream>/<time>/msgs`, those of a copy emptied at a start with their raft log in `log` beside them, until every copy of the stream has been whole for three days in a row, then the node removes them and logs `stream_blocks_removed`. What turns out to be missing on a Friday evening is still there on Monday. A member that restarts doesn't start the three days again unless it is away for more than an hour; a copy found short does. Until then the disk holds up to a second copy of the stream. With less than 1 GiB free the node logs `stream_blocks_hold_space` once an hour, and whether to delete them sooner is up to you. If all copies lack the same messages and nobody notices for three days, the old blocks are gone too.
+They stay in `<store_dir>/set-aside/<stream>/<time>/msgs`, those of a copy emptied at a start with their raft log in `log` beside them, until every copy of the stream has been whole for three days in a row, then the node removes them and logs `stream_blocks_removed`. While they are there [`crewlet retention status`](../reference/cli.md#crewlet-retention-status) on that node lists the directory and the earliest time they go, and during the refill the alarm names the directory too. What turns out to be missing on a Friday evening is still there on Monday. A member that restarts doesn't start the three days again unless it is away for more than an hour; a copy found short does. Until then the disk holds up to a second copy of the stream. With less than 1 GiB free the node logs `stream_blocks_hold_space` once an hour, and whether to delete them sooner is up to you. If all copies lack the same messages and nobody notices for three days, the old blocks are gone too.
 
 You need them only if the old copy held something that the others don't. The same goes for a `store_dir` that you copied after a clean stop of its node, or [once its broker no longer wrote the stream](#where-the-stopped-copies-may-be-the-last-whole-ones). Don't put either back into place:
 
@@ -1282,9 +1282,10 @@ Both take the **Tier A** bootstrap file (`crewlet.yaml`); the founder-owned comp
 - Against a **stopped** node it cannot move the fleet's activation pointer (in the coordination store). It writes an **offer** to this node's store, built on the company the node knows; the node boots on it and publishes it at next start, but only while the fleet still runs the revision the offer was built on. If the fleet moved on, the offer is withheld rather than published over the newer company, and the node logs `offline_revision_not_published` at warn on every start until it applies the fleet's revision (see [Offline commands make an offer](../concepts/configuration.md#offline-commands-make-an-offer)).
 
 A solo node's fleet cannot move while it is stopped, so there the two differ only in timing. The one exception is a node stopped between an API write landing and its own reconciler recording it: its offline change is built on the revision before that write and withheld, with the warning naming both.
-- **`data`** holds the company's durable state — a copy of the replicated estate, the identity directory's included, and the node's own event log; `ingress` and `workers` need it, and a node without it is [stateless](fleet.md#nodes-that-hold-no-data)
+- **`data`** holds the company's durable state — a copy of the replicated estate, the identity directory's included, and the node's own event log; `ingress`, `mail` and `workers` need it, and a node without it is [stateless](fleet.md#nodes-that-hold-no-data)
 - **`seats`** runs the agents — claims seat leases, boots the instances, processes their turns
 - **`ingress`** serves the REST API — receives webhooks (Slack, Jira, Confluence, installed modules) and publishes them to the event queue
+- **`mail`** makes the node a [mail server](#a-mail-server): it takes the agents' email from others and sends what they write, where the company has email on
 - **`workers`** runs the company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the state logs' trim, the object store's collector, the storage count, the fleet settings duty, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep
 
 They are one command and build the **same** application: every node learns the company from the active config revision and the live picture from the broadcast event stream. Point `CREWLET_SANDBOX_OTEL_RECEIVER_URL` at an externally reachable `ingress` node, which serves the `/otlp/{token}/v1/{signal}` receiver. A `direct` box needs neither: a node that runs seats, binds `api.port` and forwards to `OTEL_EXPORTER_OTLP_ENDPOINT` gives its own boxes its loopback listener for both. Tokens are per-run and signed with the Tier A keyring, so every node must hold the SAME keyring, or one node's tokens are forged to the other. Rotating it costs nothing in flight: a token names its signing key, so a run keeps working until the key is dropped (runbook: [Secret store](../concepts/secret-store.md)). `CREWLET_MCP_BRIDGE_URL`, which every seat's [executor box](../concepts/llm-backends.md#the-tool-bridge) dials, is likewise the fleet's address, the same on every node: an `ingress` node or a load balancer over several. A bridge session lives in the process holding the run's seat, and the node a call lands on relays it there over the broker, so a `seats` node without `ingress` serves the network no bridge. A `direct` box dials its own node's listener on loopback instead (on a node without `ingress`, `api.port`, served to that host alone). `CREWLET_BOX_GIT_URL`, if the company hosts code, is set on each `seats` node to the Gitlet nodes' public `/box/git` (any of them, or the balancer over them): a run's git token is signed with the same keyring and admitted by the run's row, which every Gitlet node reads.
@@ -1298,11 +1299,13 @@ logging.
 ### The engine's user and Claude Code
 
 **Do not run the engine as root when it hosts Claude Code executors in a `direct` or
-`container` box.** Those boxes run the harness as the engine's own user, and a seat's
-Claude Code executor starts with `--permission-mode bypassPermissions`, which Claude
+`container` box.** Those boxes run the harness as the engine's own user, and a Claude Code
+executor outside [auto mode](../concepts/llm-backends.md#auto-mode), one whose steps nothing
+can review among them, starts with `--permission-mode bypassPermissions`, which Claude
 Code refuses for uid 0 (`--dangerously-skip-permissions cannot be used with root/sudo
-privileges`). Every launch would fail at its seat's first work, so the engine refuses
-to apply a company that puts one there: `crewlet validate`, a boot, an apply and a
+privileges`). Such a launch would fail at its seat's work, so the engine refuses
+to apply a company that puts Claude Code there, whatever the entry's `auto_mode`:
+`crewlet validate`, a boot, an apply and a
 config write answer with the entry's `run_in` path, and `crewlet llm doctor` reports
 it under `executor` as a problem. Run the engine as a non-root user (the container
 image already does). An OpenCode entry is not
@@ -1794,7 +1797,8 @@ The drain waits, with no engine bound, for running turns and, on a Gitlet pod, f
 longest of them is the part of the grace it needs. A pod running `direct` executors also saves
 their sessions for up to 30 s
 ([saved as it works](../concepts/code-sandbox.md#a-running-jobs-session-saved-as-it-works)),
-however short its turns. What follows the
+however short its turns, and a [mail server](#a-mail-server) gives email up to 60 s
+beside them. What follows the
 drain takes about a second on a healthy fleet: letting its consumers' last fetches run out, giving leases back, closing the HTTP listeners (five seconds each,
 which an open sandbox bridge session spends whole), flushing the auxiliary
 spend, the reads of unit repositories and the day's usage, on a seats pod the sandbox coordinator's own end (a retry still running, whose teardowns are held to one grace from the stop, a session keep still
@@ -1807,6 +1811,7 @@ It does not cover a snapshot or backup still copying a large database, which the
 So even a deployment whose turns finish in seconds
 needs 150 s, not Kubernetes' 30 s default; 180 s where a pod runs
 `direct` executors; 60 s for a pod that runs no seats; and 60 s plus the sleep for an `ingress` pod with the `preStop` sleep described above.
+A mail server needs 210 s where its turns finish in seconds, and 120 s where it runs no seats.
 
 #### Sizing the startup probe
 
@@ -2604,6 +2609,39 @@ gitlet:
   `max_checks` where the cores allow it, or add a Gitlet node.
 
 ---
+
+## A mail server
+
+A node with the `mail` [role](fleet.md#node-roles), as every node has that lists no roles, takes the [agents' email](../concepts/email.md) from other mail servers and sends what agents write, while the company has email on. The DNS entries, the memory and what your host has to let through are in [What a mail server needs](../concepts/email.md#what-a-mail-server-needs). [`crewlet email status`](../reference/cli.md#crewlet-email) says of each server whether it takes email, and what keeps it from it.
+
+A mail server takes [longer to stop](../concepts/agent-runtime.md#graceful-shutdown), up to a minute for what it has in hand: a systemd unit's `TimeoutStopSec` of 210 s covers it where turns finish in seconds, and 120 s where it runs no seats.
+
+### Opening port 25
+
+Linux lets only root open a port below 1024, and other mail servers come to 25 and no other. Don't run the engine as root for it. Give it that one right, or have the firewall lead the port to another one.
+
+**In the engine's systemd unit**, the better of the two: the right goes on to the engine that `crewlet run` starts, stays when the binary is upgraded, and works beside `NoNewPrivileges=yes`.
+
+```ini
+[Service]
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+```
+
+**In the firewall**, with the port it leads to in the node's file, `mail.port: 2525`:
+
+```bash
+nft 'add table inet crewlet_mail; add chain inet crewlet_mail prerouting { type nat hook prerouting priority dstnat; }; add rule inet crewlet_mail prerouting fib daddr type local tcp dport 25 redirect to :2525'
+```
+
+`fib daddr type local` leads on only what comes to this server. Without it the line also catches what [agents' containers](../concepts/email.md#no-agents-container-at-port-25) send to other mail servers: Crewlet itself answers there, which looks as if they got out, and the door shuts.
+
+It lasts until the machine starts again. Write it into the file that your system loads its firewall from, such as `/etc/nftables.conf`, to keep it.
+
+A right given to the file itself, `setcap` on the binary, is gone with the next upgrade, and a unit with `NoNewPrivileges=yes` never gets it.
+
+**Nothing in front of the port may hide who connects**, such as a load balancer with an address of its own: [an email is judged by it](../concepts/email.md#port-25).
+
+If the port is taken, that is often a mail program that came with the system and listens at `127.0.0.1:25` for the machine's own notices. Name the machine's public address as [`mail.host`](../concepts/configuration.md#mail), and both have their place.
 
 ## Observability
 

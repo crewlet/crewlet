@@ -194,6 +194,31 @@ func TestARunsReportNamesItsPendingJobsAndWhatItsHarnessesLimitCut(t *testing.T)
 	}
 }
 
+// A RUN'S REPORT SAYS WHAT ITS HARNESS'S REVIEW REFUSED ITS AGENT, APART FROM WHAT IT NEVER
+// JUDGED, AND THAT THE RUN TOOK STEPS WITH NONE: its entry has each step reviewed, so a run
+// that went without says why, or its people would take what it did for reviewed. Nothing is
+// said of a run that had each step reviewed and none refused.
+//
+// Mutation: drop a line, or say one for a run with none, and this is red.
+func TestARunsReportSaysWhatItsHarnesssReviewRefusedAndMissed(t *testing.T) {
+	t.Parallel()
+	text := runReport(PendingRun{}, Result{Success: true, Text: "done", Review: Review{
+		Refused: []string{"npm publish"}, RefusedMore: 2, Unjudged: []string{"git push"}, UnjudgedMore: 1,
+		Unreviewed: "Claude Code left auto mode"}})
+	for _, want := range []string{
+		`Its harness's review refused it steps that nobody had asked for or allowed: "npm publish" (and 2 more).`,
+		`Its harness refused it steps that its review gave no verdict on: "git push" (and 1 more).`,
+		"Its entry has auto mode on, but not every step it took was reviewed first: Claude Code left auto mode.",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the report lacks %q:\n%s", want, text)
+		}
+	}
+	if text := runReport(PendingRun{}, Result{Success: true, Text: "done"}); strings.Contains(text, "review") {
+		t.Errorf("a run whose every step was reviewed and taken says:\n%s", text)
+	}
+}
+
 // A RUN'S REPORT SAYS A PERSON'S NOTE ITS HARNESS'S OWN HOOK KEPT FROM ITS AGENT:
 // the note was not delivered, which nothing else in the report says, and the
 // hook that kept it, with its word, is how its sender finds why. Nothing is

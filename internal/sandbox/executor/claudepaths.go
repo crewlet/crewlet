@@ -156,3 +156,25 @@ func (p Paths) ClaudeBridgeGuard() string { return p.WorkDir() + "/claude-bridge
 // of a call it refused, which the run's script reads once the harness exits
 // ([claudeGuardLines]).
 func (p Paths) ClaudeUnbridged() string { return p.WorkDir() + "/claude-unbridged" }
+
+// ClaudeAutoSettings is the settings file of a run in auto mode ([claudeAutoSettings]), which
+// its script names in place of every other on a release and a model that have it
+// ([claudeAutoGate]). Beside them, for their reason.
+func (p Paths) ClaudeAutoSettings() string { return p.WorkDir() + "/claude-settings-auto.json" }
+
+// ClaudeModeSaid is what the harness answers when it is asked whether it works in auto mode,
+// read and removed before the run's own starts ([claudeAutoAsk]).
+func (p Paths) ClaudeModeSaid() string { return p.WorkDir() + "/claude-mode-said" }
+
+// ClaudeReviewHook is the script that has a run in auto mode go on where nothing reviews it
+// ([claudeReviewScript]). Under WorkDir, never in the checkout.
+func (p Paths) ClaudeReviewHook() string { return p.WorkDir() + "/claude-review-hook.sh" }
+
+// ClaudeRefused is the DIRECTORY that hook keeps the steps in that the run's review refused, a
+// file each, since two hooks may write at once.
+func (p Paths) ClaudeRefused() string { return p.WorkDir() + "/claude-refused" }
+
+// ClaudeUnreviewed is where that hook writes why nothing reviews the run, there once it is so;
+// beside it, `.refused`, there once a step was refused with no answer, and empty until a later
+// step has looked for why.
+func (p Paths) ClaudeUnreviewed() string { return p.WorkDir() + "/claude-unreviewed" }

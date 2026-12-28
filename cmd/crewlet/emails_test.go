@@ -145,9 +145,10 @@ func terminal(out string) (rows []string) {
 
 // ONE EMAIL IS PLAIN TEXT, and no line of it passes for one of the command's: each stands behind a bar,
 // folded where the terminal would, and without what moves a cursor or turns the order of signs
-// around. Of a refused one there is nothing but why.
+// around. Of a refused one there is nothing but why, and of one that is held though nobody could
+// read it the original.
 //
-// Mutation: print the text as it came, or each line in one piece.
+// Mutation: print the text as it came, or each line in one piece; or say of what is kept that it isn't.
 func TestEmailShowPrintsAnEmailThatCantPassForItsOwnLines(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -175,6 +176,13 @@ func TestEmailShowPrintsAnEmailThatCantPassForItsOwnLines(t *testing.T) {
 	if out, err := n.run(t, "", "show", refused.ID.String()); err != nil || !strings.Contains(out, "why      It carries an Office file with macros.") ||
 		!strings.Contains(out, "Nothing is kept of what it says.") || strings.Contains(out, "-original") {
 		t.Errorf("a refused email is shown as\n%s(%v)", out, err)
+	}
+	bills := booktest.Outsider("noreply@billing.example.net", "Bills")
+	bills.Who, bills.Seat = email.WhoSystem, "Bills"
+	held := n.shelf.Bring(booktest.Letter{From: bills, To: []string{"maya"}, Rule: "broken"})
+	if out, err := n.run(t, "", "show", held.ID.String()); err != nil || held.State != email.StateHeld || strings.Contains(out, "Nothing is kept") ||
+		!strings.Contains(out, "Nobody could read what it says.") || !strings.Contains(out, held.ID.String()+" -original FILE") {
+		t.Errorf("an email of a system that is %s and nobody could read is shown as\n%s(%v)", held.State, out, err)
 	}
 	// WHOEVER KNOWS WHERE A LINE ENDS can't have what is behind it begin like one of the command's
 	// own, not with blanks, nor with signs that take two columns, in the text, the subject or a name.

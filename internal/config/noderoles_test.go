@@ -66,6 +66,11 @@ func TestRolesThatContradictTheNodeAreRefused(t *testing.T) {
 				"stream:\n  leaf:\n    urls: [\"nats-leaf://a.example.com:7422\"]\n" +
 				"coordination:\n  type: embedded-kv\n",
 			"node.roles", ErrConflict},
+		{"a stateless node taking email",
+			"node:\n  roles: [mail, seats]\nstore:\n  scratch: true\n" +
+				"stream:\n  leaf:\n    urls: [\"nats-leaf://a.example.com:7422\"]\n" +
+				"coordination:\n  type: embedded-kv\n",
+			"node.roles", ErrConflict},
 		{"a stateless node keeping a replicated estate",
 			"node:\n  roles: [seats]\nstore:\n  scratch: true\n  replicated_path: /var/r.db\n" +
 				"stream:\n  leaf:\n    urls: [\"nats-leaf://a.example.com:7422\"]\n" +

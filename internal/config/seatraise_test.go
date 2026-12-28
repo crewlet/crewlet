@@ -88,8 +88,8 @@ func TestEveryListOfASeatBlockSaysWhatItsAbsenceReaches(t *testing.T) {
 			t.Errorf("seatListAbsence names %s, which no seat block holds", list)
 		}
 	}
-	if len(seen) < 10 {
-		t.Fatalf("found %d lists, so this sweep holds nothing", len(seen))
+	if len(seen) == 0 {
+		t.Fatal("found no list, so this sweep holds nothing")
 	}
 }
 
@@ -133,7 +133,6 @@ func TestSayingAnyFieldOfASeatBlockIsARaise(t *testing.T) {
 	t.Parallel()
 	narrows := []string{
 		"jira.projects", "confluence.spaces", // everything until listed
-		"google_analytics.role", // operate, narrowed
 	}
 	judged := 0
 	blockFields(func(lane string, field reflect.StructField) {
@@ -151,9 +150,6 @@ func TestSayingAnyFieldOfASeatBlockIsARaise(t *testing.T) {
 				in.Field(i).Set(reflect.New(in.Type().Field(i).Type.Elem()))
 				b := in.Field(i).Elem()
 				b.FieldByName("Enabled").Set(reflect.ValueOf(yes()))
-				if lane == "google_analytics" {
-					b.FieldByName("Level").SetString("operate")
-				}
 				if say {
 					fillField(t, lane, b.FieldByIndex(field.Index), field)
 				}
@@ -172,8 +168,8 @@ func TestSayingAnyFieldOfASeatBlockIsARaise(t *testing.T) {
 			t.Errorf("%s.%s: raised %v, want it named once", lane, name, got)
 		}
 	})
-	if judged < 20 {
-		t.Fatalf("judged %d fields, so this sweep holds nothing", judged)
+	if lanes := len(SeatAccessLanes()); judged < lanes {
+		t.Fatalf("judged %d fields of %d blocks, so this sweep holds nothing", judged, lanes)
 	}
 }
 
@@ -186,9 +182,6 @@ func fillField(t *testing.T, lane string, v reflect.Value, field reflect.StructF
 		*v = "x"
 		if order := seatLevels(lane); jsonName(field) == "level" && order != nil {
 			*v = order[len(order)-1]
-		}
-		if lane == "google_analytics" && jsonName(field) == "role" {
-			*v = GoogleAnalyticsMarketer
 		}
 	case *bool:
 		*v = true
@@ -220,15 +213,12 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		return RoleIntegrations{SSH: &RoleSSH{Enabled: on, Level: level, Hosts: hosts}}
 	}
 	ssh := func(level string, hosts ...string) RoleIntegrations { return sshAt(yes(), level, hosts...) }
-	analytics := func(level, role string) RoleIntegrations {
-		return RoleIntegrations{GoogleAnalytics: &RoleGoogleAnalytics{Enabled: yes(), Level: level, Role: role,
-			Properties: []string{"1"}}}
+	playIn := func(level string, apps ...string) RoleIntegrations {
+		return RoleIntegrations{GooglePlay: &RoleGooglePlay{Enabled: yes(), Level: level, Apps: apps}}
 	}
+	play := func(level string) RoleIntegrations { return playIn(level, "com.acme.app") }
 	meta := func(whole bool, accounts ...string) RoleIntegrations {
 		return RoleIntegrations{MetaAds: &RoleMetaAds{Enabled: yes(), BusinessResources: whole, AdAccounts: accounts}}
-	}
-	admob := func(accounts ...string) RoleIntegrations {
-		return RoleIntegrations{AdMob: &RoleAdMob{Enabled: yes(), Accounts: accounts}}
 	}
 	dns := SeatGrant{ID: "g1", Permission: "DNS Write", Scope: []string{"a.example.com"}}
 	wider := SeatGrant{ID: "g1", Permission: "DNS Write"}
@@ -276,17 +266,14 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		{"ssh a server added", ssh("read", "a"), ssh("read", "a", "b"), "ssh.hosts scope"},
 		{"ssh a server taken out", ssh("operate", "a", "b"), ssh("read", "a"), ""},
 
-		{"analytics operate as marketer", analytics("operate", ""), analytics("operate", "marketer"), ""},
-		{"analytics marketer to operate", analytics("operate", "marketer"), analytics("operate", ""),
-			"google_analytics.role level"},
-		{"analytics marketer to read", analytics("operate", "marketer"), analytics("read", ""), ""},
-		{"analytics read to marketer", analytics("read", ""), analytics("operate", "marketer"),
-			"google_analytics.level level"},
+		{"play raised", play("read"), play("operate"), "google_play.level level"},
+		{"play lowered", play("administer"), play("operate"), ""},
+		{"play its default written out", play(""), play("read"), ""},
+		{"play an app added", play("read"), playIn("read", "com.acme.app", "com.acme.shop"), "google_play.apps scope"},
 
 		{"meta what no ad account owns", meta(false, "act_1"), meta(true, "act_1"), "meta_ads.business_resources scope"},
 		{"meta its ad accounts alone", meta(true, "act_1"), meta(false, "act_1"), ""},
 		{"meta an ad account respelled", meta(false, "1"), meta(false, "act_1"), ""},
-		{"admob an account added", admob("pub-1"), admob("pub-1", "pub-2"), "admob.accounts scope"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

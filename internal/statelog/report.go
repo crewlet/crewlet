@@ -74,6 +74,29 @@ type Report struct {
 	// Unjudged is the per-entry instances this evaluation could not judge
 	// ([Unjudged]), which the node's tracker keeps standing.
 	Unjudged []AlarmRef `json:"-"`
+
+	// SetAside is the old blocks of stream copies that this node's embedded broker took
+	// anew, and Uncompared its own copies, once it started after a crash, that nobody could
+	// compare for ten minutes; each absent when there is none.
+	SetAside   []SetAsideReport   `json:"set_aside,omitempty"`
+	Uncompared []UncomparedReport `json:"uncompared,omitempty"`
+}
+
+// SetAsideReport is the old blocks of one copy: where they are, and the earliest they are
+// removed, which is later where a copy of the stream is found short until then.
+type SetAsideReport struct {
+	Stream    string    `json:"stream"`
+	Dir       string    `json:"dir"`
+	KeptUntil time.Time `json:"kept_until"`
+}
+
+// UncomparedReport is a stream of which nobody could hold this node's copy against Beside's since
+// Since, and why.
+type UncomparedReport struct {
+	Stream string    `json:"stream"`
+	Beside string    `json:"beside"`
+	Since  time.Time `json:"since"`
+	Why    string    `json:"why"`
 }
 
 // DomainReport is one registered domain's row.
@@ -729,6 +752,10 @@ type ReportInputs struct {
 	Tombstones []Tombstone
 
 	Replica ReplicaReport
+
+	// SetAside and Uncompared are [Report.SetAside] and [Report.Uncompared].
+	SetAside   []SetAsideReport
+	Uncompared []UncomparedReport
 }
 
 // NewReport assembles the answer.
@@ -739,6 +766,8 @@ func NewReport(in ReportInputs) Report {
 		At:               in.At.UTC(),
 		BackupOwner:      in.BackupOwner,
 		Replica:          in.Replica,
+		SetAside:         in.SetAside,
+		Uncompared:       in.Uncompared,
 		RegisterReadable: in.RegisterReadable,
 		PresenceReadable: in.PresenceReadable,
 	}

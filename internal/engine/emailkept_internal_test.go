@@ -337,9 +337,11 @@ func TestAnAnswerOutlivesItsAgent(t *testing.T) {
 	}
 	for _, step := range []struct {
 		by      string
+		of      email.State
 		outcome email.Outcome
-	}{{"check", email.Outcome{Word: email.WordSend}}, {"delivery", email.Outcome{State: email.StateDelivered}}} {
-		if _, err := b.Claim(t.Context(), out.ID, step.by); err != nil {
+	}{{"check", email.StateChecking, email.Outcome{Word: email.WordSend}},
+		{"delivery", email.StateWaiting, email.Outcome{State: email.StateDelivered}}} {
+		if _, err := b.Claim(t.Context(), email.Message{ID: out.ID, State: step.of}, step.by); err != nil {
 			t.Fatalf("claim it for its %s: %v", step.by, err)
 		}
 		if step.by == "delivery" {

@@ -46,6 +46,8 @@ const JANE: ViewerState = {
   assistantReadsImages: false,
   assistantCanAssign: false,
   chatVendor: null,
+  trackerVendor: null,
+  knowledgeVendor: null,
 };
 
 let sent: { tool: string; body: { args: Record<string, unknown> } }[];

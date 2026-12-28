@@ -202,7 +202,7 @@ test("a refused check marks the read it stopped at, says why, and runs nothing a
       summary: reason,
       failed_at: "token",
       steps: [{ id: "token", said: reason }],
-      warnings: [{ action: "Sign in to Google Analytics as an Administrator, then check again." }],
+      warnings: [{ action: "Sign in to Google Play as an admin, then check again." }],
     }),
   );
   render(
@@ -276,24 +276,17 @@ test("the verdict is the headline, the identity's facts and the next step", () =
   expect(screen.getByText("Check the key's Access in Team Keys.")).toBeTruthy();
 });
 
-// A SHEET OPEN WHILE GOOGLE CANNOT FIND THE IDENTITY YET HOLDS ITS ADD LINKS,
-// saying when they work, and opens them the moment ready_at passes.
+// A SHEET OPEN WHILE GOOGLE CANNOT FIND THE IDENTITY YET SAYS SO, and stops the
+// moment ready_at passes.
 //
-// Mutation: drop notReady, and a person opens a page whose add Google refuses.
-test("each entry's add link waits until Google can find the identity", () => {
+// Mutation: drop notReady, and a person adds an identity Google still refuses.
+test("the sheet says to wait until Google can find the identity", () => {
   vi.useFakeTimers({ now: Date.parse("2026-11-25T08:00:00Z") });
   try {
     const guide: AccessIdentityGuide = {
       ...PLAY_GUIDE,
       ready_at: "2026-11-25T08:01:00Z",
-      entries: [
-        {
-          id: "com.acme.app",
-          name: "Acme",
-          state: "missing",
-          add_url: "https://play.example/acme",
-        },
-      ],
+      entries: [{ id: "com.acme.app", name: "Acme", state: "missing" }],
     };
     render(
       <LayerHost>
@@ -308,14 +301,10 @@ test("each entry's add link waits until Google can find the identity", () => {
     );
     const sheet = screen.getByRole("dialog");
     expect(sheet.textContent).toContain("Ready to add in about a minute");
-    expect(within(sheet).queryByRole("link", { name: /Acme/ })).toBeNull();
     act(() => {
       vi.advanceTimersByTime(61_000);
     });
     expect(sheet.textContent).not.toContain("Ready to add in about a minute");
-    expect(within(sheet).getByRole("link", { name: /Acme/ }).getAttribute("href")).toBe(
-      "https://play.example/acme",
-    );
   } finally {
     vi.useRealTimers();
   }

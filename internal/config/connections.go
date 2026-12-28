@@ -43,9 +43,66 @@ type RoleConnection struct {
 	Settings    map[string]any             `yaml:"settings,omitempty" json:"settings,omitempty" desc:"The answers to what the module asks about each agent, each under its setting's name. Never a secret: an agent's own is kept sealed, apart from the settings."`
 }
 
-// ConnectionOf is what the company's connection of that name is to.
+// ConnectionOf is what the company's connection of that name is to, or would be
+// ([Company.Connection]).
 func (c *Company) ConnectionOf(name string) module.Ref {
-	return c.Connects(name, c.Integrations.Connections[name])
+	conn, _ := c.Connection(name)
+	return c.Connects(name, conn)
+}
+
+// Connection is the company's connection of that name and that there is one, or the one that
+// would be made under it: to the installed module of that name, or to the product of that name.
+//
+// A PRODUCT IS FOUND BY ITS NAME WHERE ONE CONNECTION ALONE CAN BE WHAT IT RESTS ON. With two
+// to its module a person says which, and with none there is nothing to connect it to yet.
+func (c *Company) Connection(name string) (conn Connection, made bool) {
+	if conn, made = c.Integrations.Connections[name]; made {
+		return conn, true
+	}
+	if _, installed := c.Modules[name]; !installed && IsConnectionName(name) {
+		if of := c.Offering(name); len(of) == 1 {
+			return Connection{Base: of[0]}, false
+		}
+	}
+	return Connection{}, false
+}
+
+// Offering is the connections that a connection to the product of that name can rest on,
+// sorted: each to its module that has none to it yet.
+func (c *Company) Offering(product string) []string {
+	var out []string
+	for _, base := range c.Connections() {
+		if slices.ContainsFunc(c.unconnected(base), func(p *module.Definition) bool { return p.Name == product }) {
+			out = append(out, base)
+		}
+	}
+	return out
+}
+
+// Offered is each product that would be connected under its own name ([Company.Connection]).
+func (c *Company) Offered() []string {
+	var out []string
+	for _, base := range c.Connections() {
+		for _, p := range c.unconnected(base) {
+			if conn, made := c.Connection(p.Name); !made && conn.Base == base {
+				out = append(out, p.Name)
+			}
+		}
+	}
+	return out
+}
+
+// unconnected is the products of the module that the connection called base is to, which no
+// connection resting on it is to. One to a product itself has none.
+func (c *Company) unconnected(base string) []*module.Definition {
+	d, there := c.Connected(base)
+	if !there || len(d.Products) == 0 {
+		return nil
+	}
+	taken := c.RestOn(base)
+	return slices.DeleteFunc(slices.Clone(d.Products), func(p *module.Definition) bool {
+		return slices.ContainsFunc(taken, func(name string) bool { return c.ConnectionOf(name).Product == p.Name })
+	})
 }
 
 // Connects is what conn would be to under that name.
@@ -378,6 +435,10 @@ var takenNames = func() map[string]string {
 	for _, own := range []string{"access_review", "alarms", "artifact", "atlas_drift", "chat", "code", "email",
 		"native", "page", "work"} {
 		names[own] = own + " is what the engine calls something of its own"
+	}
+	// A setting names a connection beside these words ([Company.TrackerConnection]).
+	for _, word := range []string{string(TrackerWorklet), string(KnowledgeDoclet), string(TrackerNone)} {
+		names[word] = word + " is what a company writes for a tracker or a knowledge base that is no connection"
 	}
 	return names
 }()

@@ -51,6 +51,9 @@ func (e *Engine) moduleParsers(ctx context.Context, c *Company) ([]notify.Parser
 			Setting: func(ctx context.Context, place string) (string, bool, error) {
 				return e.ConnectionValue(ctx, conn.Name, "", place)
 			}}
+		if wiki, on := c.Config.KnowledgeConnection(); on && wiki == conn.Name {
+			o.Skills = e.SkillsContainer(c)
+		}
 		// Assigned only where there is one: a nil store inside an interface is
 		// not nil, and would be refused by nobody.
 		if fleet := e.backends.Fleet; fleet != nil {
@@ -110,6 +113,7 @@ func (e *Engine) reconcileModules(ctx context.Context, c *Company) {
 		return
 	}
 	e.wireModuleCode(ctx, c)
+	e.wireModuleWiki(ctx, c)
 	parsers, prompts := e.moduleParsers(ctx, c)
 	for i, parser := range parsers {
 		if err := svc.Replace(parser, prompts[i]); err != nil {

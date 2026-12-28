@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -109,6 +108,7 @@ type Caller struct {
 	mu     sync.Mutex
 	held   map[string]time.Time // an account, and until when its vendor asked it to wait
 	unkept map[string]*unkept   // by the name it is to be kept under
+	clock  Clock
 }
 
 // New makes a caller.
@@ -241,7 +241,7 @@ func (c *Caller) account(as, agent string) string {
 // SignsForAgent reports whether an auth signs with an agent's own.
 func (c *Caller) SignsForAgent(as string) bool {
 	a := c.auths[as]
-	return a != nil && slices.ContainsFunc(a.Places(), func(place string) bool { return strings.HasPrefix(place, "agent.") })
+	return a != nil && a.ForAgent()
 }
 
 // hold keeps account from asking until wait is over.
@@ -292,6 +292,7 @@ func (c *Caller) once(ctx context.Context, p *prepared) (*Answer, *Error) {
 func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 	failed := &Error{Method: p.method, Address: p.shown, Outcome: module.Down, Spent: p.spends, SignIn: len(p.tokens) > 0}
 	resp, sent, err := c.deliver(ctx, p)
+	came := c.now()
 	switch {
 	case errors.Is(err, errAstray), errors.Is(err, httpx.ErrNotPublic):
 		// It leads there the next time too, and nothing was done.
@@ -329,6 +330,7 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 	}
 	answer := &Answer{Status: resp.StatusCode, Doc: doc, Body: text, Header: p.withholdHeader(resp.Header),
 		Outcome: c.def.Answers.Read(resp.StatusCode, doc)}
+	c.compare(p, resp.Header, came, answer.Outcome)
 	if answer.Outcome == module.Yes {
 		return answer, nil
 	}
