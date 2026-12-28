@@ -290,14 +290,14 @@ describe("a lead's draft of one unit", () => {
       /Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab\./;
     const company = fixtureCompany();
     company.units![0]!.roles![1]!.integrations = {
-      aws: { enabled: true, level: "operate" },
+      google_cloud: { enabled: true, level: "operator" },
       jira: { enabled: true },
-      google_cloud: { enabled: false },
+      google_ads: { enabled: false },
     };
     edit(scopedState(company, "engineering"), "seat:dev");
     tab("Integrations");
     const on = screen.getByRole("list", { name: "Integrations this agent is on at" });
-    expect([...on.children].map((li) => li.textContent)).toEqual(["Atlassian", "AWS"]);
+    expect([...on.children].map((li) => li.textContent)).toEqual(["Atlassian", "Google Cloud"]);
     expect(screen.getByText(reason)).toBeDefined();
     expect(screen.queryByText(/not in use/)).toBeNull();
     cleanup();
@@ -318,7 +318,9 @@ describe("a lead's draft of one unit", () => {
   // engine refuses a lead the replacement and the editor offers none.
   test("an agent with access at an integration is not replaced by its lead", () => {
     const company = fixtureCompany();
-    company.units![0]!.roles![1]!.integrations = { aws: { enabled: true, level: "read" } };
+    company.units![0]!.roles![1]!.integrations = {
+      google_cloud: { enabled: true, level: "viewer" },
+    };
     const button = () => screen.getByRole("button", { name: "Replace this seat…" });
     edit(scopedState(company, "engineering"), "seat:dev");
     expect(disabled(button())).toBe(true);

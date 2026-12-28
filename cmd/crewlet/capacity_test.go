@@ -1289,7 +1289,7 @@ func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
 		says    []string
 		not     string
 	}{
-		"in the open one": {says: []string{"in the generation that was open already"}, not: "comes back"},
+		"in the open one": {says: []string{"in the generation that was open already"}, not: "email"},
 		"in the next one": {over: 2, holders: []string{"node-b", "node-c"},
 			says: []string{"through every record of generation 2",
 				"If node-b or node-c comes back from generation 2 now, it takes this node's rows"}, not: "open already"},
@@ -1305,6 +1305,10 @@ func TestAReanchorOfAReplacedDatabaseSaysWhoLosesByComingBack(t *testing.T) {
 		"in the open one, without what its last database had read": {more: map[string]any{"read_before": statelog.HeldRecord{
 			StreamCreatedAt: time.Unix(1_700_000_000, 0).UTC(), Seq: 40}},
 			says: []string{"had read up to record 40 of generation 0 before its database was replaced"}, not: "comes back"},
+		"in the open one, with email stopped": {more: map[string]any{"email_stopped": true},
+			says: []string{"take and send no email until an administrator lifts the stop"}, not: "was stopped already"},
+		"in the open one, with email stopped before": {more: map[string]any{"email_stopped": true, "email_stopped_already": true},
+			says: []string{"was stopped already", "has to look anew before it is lifted"}, not: "comes back"},
 		"in the open one, which keeps a node out": {
 			more: map[string]any{"evicted": []statelog.EvictedThere{{Node: "node-b", By: "node-a", Seq: 7}},
 				"discarded": statelog.TailRecord{Seq: 9, Kind: "task", Writer: "node-b"}},

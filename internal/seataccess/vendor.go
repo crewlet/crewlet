@@ -162,6 +162,10 @@ type ObserveInput struct {
 	// Fleet is the fleet's time a record's [Settling] is judged on; a
 	// session that judges one refuses it unset.
 	Fleet fleettime.Clock
+
+	// Disconnect is a read for the integration's disconnect, which turns every
+	// seat off whatever the document says ([SyncInput.Disconnect]).
+	Disconnect bool
 }
 
 // Handles is every handle a pass reads back, sorted and each once: the
@@ -274,6 +278,11 @@ type StepResult struct {
 	// record is closed and the next pass creates a fresh one if the seat is
 	// on.
 	Gone bool
+
+	// Leftover is what the step was to take away and is still there. Nil says
+	// nothing of any; one that has its title alone, that there is none of those,
+	// whatever an earlier try at the step left. The sync dates it.
+	Leftover *Leftover
 
 	// Did is the vendor's sentence for what the step actually did, where
 	// the drawn step covered more than one case ("Removed its memberships,

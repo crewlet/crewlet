@@ -241,7 +241,7 @@ func TestAnADCLoginsPublishedConstantsStayInItsSessions(t *testing.T) {
 }
 
 // awsSessionDocument is an AWS session as a seat's box holds it: the document
-// its credential_process prints (internal/aws's CredentialProcess), whose
+// its credential_process prints, whose
 // strings are its key's id, its secret, its token and its expiry.
 func awsSessionDocument(key, secret, token, expiry string) string {
 	return `{"Version":1,"AccessKeyId":"` + key + `","SecretAccessKey":"` + secret +

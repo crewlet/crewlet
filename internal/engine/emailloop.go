@@ -113,7 +113,8 @@ func awaitEmail(ctx context.Context, left <-chan struct{}) {
 	}
 }
 
-// stopEmail ends the workers with what they still have in hand, and waits for them.
+// stopEmail ends the workers with what they still have in hand, and waits for them. The
+// processes that they had emails opened in end last.
 func (e *Engine) stopEmail() {
 	left := e.leaveEmail()
 	e.email.loop.mu.Lock()
@@ -123,6 +124,7 @@ func (e *Engine) stopEmail() {
 		cut()
 	}
 	<-left
+	e.closeEmailProcesses()
 }
 
 // runEmail is one worker's goroutine, which looks at r's need at each kick and each minute

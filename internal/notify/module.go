@@ -555,6 +555,8 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 	}
 	line("Title", meta[moduleTitleField])
 	line("Link", meta[moduleLinkField])
+	// What the app's tools name a chat's message by, for one that reacts to it.
+	line("Message ID", oneLine(meta[MessageIDField], types.MaxFactRunes))
 	if n.Happened != nil {
 		for _, f := range n.Happened.Facts {
 			line(f.Label, f.Value)

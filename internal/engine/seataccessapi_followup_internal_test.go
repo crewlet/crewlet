@@ -19,8 +19,8 @@ func syncingNow(a *SeatAccessAPI, kind integration.Kind) bool {
 	return a.running[kind].n > 0
 }
 
-// awsCompany connects AWS, with one agent on it.
-func awsCompany(t *testing.T) *Company {
+// connectedCompany connects Google Cloud, with one agent on it.
+func connectedCompany(t *testing.T) *Company {
 	t.Helper()
 	return specCompany(t, `
 name: Acme
@@ -30,15 +30,16 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  aws:
+  google_cloud:
     enabled: true
-    provisioning: {slug: acme, home_region: us-east-2, certificate_authority: "${AWS_CERTIFICATE_AUTHORITY}"}
+    provisioning: {identity_project: acme-crewlet-id, provider: "`+gcpProvider+`",
+      federation_key: "${GOOGLE_CLOUD_FEDERATION_KEY}"}
 roles:
   - name: SRE
     handle: sre
     llm: zulu
     integrations:
-      aws: {enabled: true, level: operate}
+      google_cloud: {enabled: true, level: operator, projects: [acme-web]}
 `)
 }
 
@@ -54,7 +55,7 @@ roles:
 // runs, and a case here fails.
 func TestAnAccessSyncEndsInItsFollowUpWhileItStillReadsAsSyncing(t *testing.T) {
 	t.Parallel()
-	company := awsCompany(t)
+	company := connectedCompany(t)
 	for name, afterSave := range map[string]bool{"an action": false, "a save": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -64,7 +65,7 @@ func TestAnAccessSyncEndsInItsFollowUpWhileItStillReadsAsSyncing(t *testing.T) {
 				return company.Config, "rev-1", nil
 			}
 			api := e.SeatAccessAPI(fleet, func() bool { return false })
-			kind := integration.KindAWS
+			kind := integration.KindGoogleCloud
 			started := make(chan bool, 1)
 			release, done := make(chan struct{}), make(chan struct{})
 			err := api.Sync(t.Context(), setupapi.AccessSync{
@@ -112,12 +113,12 @@ func TestAnAccessSyncEndsInItsFollowUpWhileItStillReadsAsSyncing(t *testing.T) {
 // second one.
 func TestASavesSyncRunsAsSoonAsTheIntegrationIsFree(t *testing.T) {
 	t.Parallel()
-	company := awsCompany(t)
+	company := connectedCompany(t)
 	synctest.Test(t, func(t *testing.T) {
 		runner := setup.NewRunner(nil, nil, nil)
 		e := &Engine{setupRunner: func() *setup.Runner { return runner }}
 		e.epoch.current.Store(company)
-		kind := integration.KindAWS
+		kind := integration.KindGoogleCloud
 		_, release, held, err := runner.Hold(t.Context(), kind)
 		if err != nil || !held {
 			t.Fatalf("the loop's hold = %v, %v", held, err)

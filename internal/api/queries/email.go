@@ -27,6 +27,10 @@ type EmailStatus struct {
 	// Stop is the stop that stands, null for none. OFF THE STORE, where the rest is what the
 	// answering node goes by: a node that hasn't heard of a stop yet still answers it.
 	Stop *EmailStop `json:"stop"`
+	// Entries is what the company's email needs in the DNS, each ready to paste, and whether it
+	// stands, with email off too. Always a list: empty while the settings name no mail domain,
+	// or the answering node hasn't read the key.
+	Entries []engine.EmailEntry `json:"entries"`
 	// Nodes is every live node, by its id. Always a list.
 	Nodes []EmailNode `json:"nodes"`
 }
@@ -70,10 +74,13 @@ func (s Sources) emailStatus(ctx context.Context, _ Params) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	out := EmailStatus{Enabled: state.Enabled, On: len(state.Off) == 0, Off: state.Off,
+	out := EmailStatus{Enabled: state.Enabled, On: len(state.Off) == 0, Off: state.Off, Entries: state.Entries,
 		Nodes: make([]EmailNode, 0, len(leases))}
 	if out.Off == nil {
 		out.Off = []engine.EmailOff{}
+	}
+	if out.Entries == nil {
+		out.Entries = []engine.EmailEntry{}
 	}
 	if state.Stop != nil {
 		stop := NewEmailStop(*state.Stop)

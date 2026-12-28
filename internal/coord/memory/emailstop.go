@@ -18,6 +18,18 @@ func (f *Fleet) EmailStop(context.Context) (coord.EmailStop, bool, error) {
 
 // CreateEmailStop stops email where nobody has.
 func (f *Fleet) CreateEmailStop(_ context.Context, s coord.EmailStop) (coord.EmailStop, bool, error) {
+	return f.putEmailStop(s, func(stood *coord.EmailStop) bool { return stood == nil })
+}
+
+// ReplaceEmailStop puts s in the place of the stop read at version.
+func (f *Fleet) ReplaceEmailStop(_ context.Context, s coord.EmailStop, version uint64) (coord.EmailStop, bool, error) {
+	return f.putEmailStop(s, func(stood *coord.EmailStop) bool {
+		return stood != nil && version != 0 && stood.Version == version
+	})
+}
+
+// putEmailStop stores s where over takes what stands, nil for no stop.
+func (f *Fleet) putEmailStop(s coord.EmailStop, over func(stood *coord.EmailStop) bool) (coord.EmailStop, bool, error) {
 	if err := s.Validate(); err != nil {
 		return coord.EmailStop{}, false, err
 	}
@@ -26,7 +38,7 @@ func (f *Fleet) CreateEmailStop(_ context.Context, s coord.EmailStop) (coord.Ema
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.emailStop != nil {
+	if !over(f.emailStop) {
 		return coord.EmailStop{}, false, nil
 	}
 	f.version++
