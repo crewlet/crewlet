@@ -789,3 +789,13 @@ BREAKS+=[
 ('y04-unread-goes-on-in-it',RO,'in.Followed.Differs() || in.ReadUnread != "" ||','in.Followed.Differs() ||','./internal/statelog',SO),
 ('y05-says-nothing-is-lost',A,'plan.HoldsMore, plan.GivenUp = !in.Followed.Asks() && !in.lostRead(),','plan.HoldsMore, plan.GivenUp = !in.Followed.Asks(),','./internal/chatlet',GO),
 ]
+ON='TestOneAnswerEndsWhatReplacedDatabasesHadRead'; AQ='TestAnAnswerEndsTheQuestionOfANodeThatTakesItsRows'; EE='./internal/engine'
+_Z=[
+('z01-past-peers-that-stand',A,'if in.lostRead() && len(in.ReanchoredPeers) == 0 {','if in.lostRead() {','./internal/chatlet',ON),
+('z02-word-never-gives-way',ST+'stoodin.go','if now.Generation > was.Generation || ','if ','./internal/chatlet',ON),
+('z03-same-reading-asked-apart',ST+'peerread.go','return own != nil && SameRecord','return own != nil && own.Seq == 0 && SameRecord','./internal/chatlet',ON),
+('z04-later-rows-hold-nothing',ST+'lostread.go','return at.Generation > stood.Generation, nil','return false, nil','./internal/chatlet',ON),
+('z05-goes-on-in-the-open-one',RO,'read != nil && SameRecord(read','read != nil && read.Seq == 0 && SameRecord(read','./internal/chatlet',ON),
+('z06-asks-so-takes-none','internal/engine/statelog.go','if genErr(name) == nil && passedByAReanchor(running.domain, at, true, generations[name]) {','if genErr(name) == nil && running.runner.LostRead() == nil && passedByAReanchor(running.domain, at, true, generations[name]) {',EE,AQ),
+]
+BREAKS+=_Z+[(b[0].replace('z0','z1',1),b[1],b[2],b[3],EE,AQ) for b in _Z[1:4]]
