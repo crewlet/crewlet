@@ -37,15 +37,11 @@ type Raises func(ctx context.Context, prior *config.Company, priorRevision strin
 // level is unread, so a turn-on or a change of level on a lane the engine
 // provisions is a raise. What a surface built without the engine's offers
 // judges by.
-func failClosedRaises(managed func() bool) Raises {
-	return func(_ context.Context, prior *config.Company, _ string,
-		next *config.Company) []seataccess.Raise {
-
-		return seataccess.RaisesBetween(prior, next, managed(), func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
-			return seataccess.UnreadOffers(next, kind,
-				next.SeatCredentialMode(string(kind), managed()) != config.SeatCredentialEngine)
-		})
-	}
+func failClosedRaises(_ context.Context, prior *config.Company, _ string, next *config.Company) []seataccess.Raise {
+	return seataccess.RaisesBetween(prior, next, func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
+		return seataccess.UnreadOffers(next, kind,
+			next.SeatCredentialMode(string(kind)) != config.SeatCredentialEngine)
+	})
 }
 
 // RaiseError reports an authored write that raises an agent seat to an

@@ -88,7 +88,7 @@ describe("a seat", () => {
 
   test("a human seat gains and loses no tool credentials", () => {
     const doc = fixtureCompany();
-    doc.units![0]!.roles![1] = { name: "Dev", kind: "human", contact: { github_login: "dev" } };
+    doc.units![0]!.roles![1] = { name: "Dev", kind: "human", contact: { slack_user_id: "U0DEV" } };
     const preview = movePreview(keyedState(doc), "seat:dev", COMPANY_KEY);
     expect(preview.credentials).toEqual({ gained: [], lost: [] });
   });

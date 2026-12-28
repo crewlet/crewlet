@@ -71,14 +71,40 @@ func TestEveryRootAndShortcutIsAClosedAddress(t *testing.T) {
 	}
 }
 
-// company is a company connecting GitHub and Google Play.
+// company is a company connecting Google Play.
 func company() *config.Company {
 	return &config.Company{Integrations: config.Integrations{
-		GitHub: &config.GitHub{Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/web"}}},
 		GooglePlay: &config.GooglePlay{Enabled: true, DeveloperAccounts: []string{"5678901234567890123", "1111"},
 			Apps:        []string{"com.acme.mobile"},
 			ConsoleApps: map[string]string{"com.acme.mobile": "5678901234567890123/4975123456789012345"}},
 	}}
+}
+
+// hub is a made-up code host a company may run itself: a repository of the company's
+// owner, and pages under it.
+var hub = outside.Vendor{
+	Kind: "hub", Hosts: []string{"hub.example.com"},
+	Params: map[string]outside.Param{
+		"host": {Pattern: regexp.MustCompile(`^[a-z0-9.-]+$`), Host: true},
+		"org":  {Pattern: regexp.MustCompile(`^[a-z-]+$`)},
+		"repo": {Pattern: regexp.MustCompile(`^[a-z-]+/[a-z-]+$`)},
+	},
+	Roots: []outside.Root{
+		{ID: "home", Label: []string{"Acme Hub"}, URL: "https://{host}"},
+		{ID: "repo", Label: []string{"Acme Hub", "{repo}"}, URL: "https://{host}/{repo}", Which: "repo", Tail: true},
+	},
+	Places: []outside.Place{
+		{ID: "repo_settings", Root: "repo", Tail: "settings", Label: []string{"Acme Hub", "{repo}", "Settings"}},
+		{ID: "repo_new_variable", Root: "repo", Tail: "settings/variables/actions/new",
+			Label: []string{"Acme Hub", "{repo}", "Settings", "Secrets and variables", "Actions", "New variable"}},
+	},
+	Deny:   []string{"login", "releases/download"},
+	Values: func(*config.Company, func(string) string) outside.Values { return nil },
+}
+
+// atHub is what the company has at the hub that answers at host.
+func atHub(host string) outside.Values {
+	return outside.Values{"host": {host}, "org": {"acme"}, "repo": {"acme/web"}}
 }
 
 func vendor(t *testing.T, kind string) outside.Vendor {
@@ -117,9 +143,8 @@ func TestAPagesValuesAreOnlyTheCompanys(t *testing.T) {
 	if _, err := play.Resolve(outside.Target{Place: "app_list"}, outside.Values{}); !errors.Is(err, outside.ErrNoValue) {
 		t.Errorf("no developer account built a page (%v)", err)
 	}
-	gh := vendor(t, "github")
-	repo, err := gh.Resolve(outside.Target{Root: "repo", Which: "ACME/web"}, gh.Values(c, nil))
-	if err != nil || repo.URL != "https://github.com/acme/web" || !slices.Contains(repo.Label, "acme/web") {
+	repo, err := hub.Resolve(outside.Target{Root: "repo", Which: "ACME/web"}, atHub("hub.example.com"))
+	if err != nil || repo.URL != "https://hub.example.com/acme/web" || !slices.Contains(repo.Label, "acme/web") {
 		t.Errorf("repo = %+v, %v; want the config's spelling in the address and the label", repo, err)
 	}
 }
@@ -129,17 +154,16 @@ func TestAPagesValuesAreOnlyTheCompanys(t *testing.T) {
 // page with words a caller gave, or never match a shortcut.
 func TestAComposedPageIsLabelledFromItsRootAndPath(t *testing.T) {
 	t.Parallel()
-	gh := vendor(t, "github")
-	values := gh.Values(company(), nil)
-	got, err := gh.Resolve(outside.Target{Root: "repo", Which: "acme/web", Path: "settings/variables/actions/new"}, values)
-	if err != nil || got.URL != "https://github.com/acme/web/settings/variables/actions/new" || !got.Declared ||
+	values := atHub("hub.example.com")
+	got, err := hub.Resolve(outside.Target{Root: "repo", Which: "acme/web", Path: "settings/variables/actions/new"}, values)
+	if err != nil || got.URL != "https://hub.example.com/acme/web/settings/variables/actions/new" || !got.Declared ||
 		got.Place != "repo_new_variable" ||
-		strings.Join(got.Label, " › ") != "GitHub › acme/web › Settings › Secrets and variables › Actions › New variable" {
+		strings.Join(got.Label, " › ") != "Acme Hub › acme/web › Settings › Secrets and variables › Actions › New variable" {
 		t.Fatalf("new variable = %+v, %v; want the shortcut's words", got, err)
 	}
-	got, err = gh.Resolve(outside.Target{Root: "repo", Which: "acme/web", Path: "settings/hooks"}, values)
-	if err != nil || got.URL != "https://github.com/acme/web/settings/hooks" || got.Declared || got.Place != "" ||
-		got.Path != "settings/hooks" || strings.Join(got.Label, " › ") != "GitHub › acme/web › settings › hooks" {
+	got, err = hub.Resolve(outside.Target{Root: "repo", Which: "acme/web", Path: "settings/hooks"}, values)
+	if err != nil || got.URL != "https://hub.example.com/acme/web/settings/hooks" || got.Declared || got.Place != "" ||
+		got.Path != "settings/hooks" || strings.Join(got.Label, " › ") != "Acme Hub › acme/web › settings › hooks" {
 		t.Fatalf("composed = %+v, %v; want the root's words then the path", got, err)
 	}
 	gc := vendor(t, "google_cloud")
@@ -157,25 +181,24 @@ func TestAComposedPageIsLabelledFromItsRootAndPath(t *testing.T) {
 // [outside.CheckPath].
 func TestAPathCannotLeaveTheCompanysRoot(t *testing.T) {
 	t.Parallel()
-	gh := vendor(t, "github")
-	values := gh.Values(company(), nil)
+	values := atHub("hub.example.com")
 	for _, path := range []string{
 		"..", "settings/../../evil", "./x", "%2e%2e/evil", "settings%2Fx", "@evil.example", "evil.example:443",
 		"settings?next=https://evil.example", "settings#x", `settings\x`, "a;b", "a b", "/",
 		"a/b/c/d/e/f/g/h/i", strings.Repeat("a", 161),
 		"settings/ghp_0123456789abcdefghijklmnopqrstuvwxyzAB",
 	} {
-		if l, err := gh.Resolve(outside.Target{Root: "repo", Which: "acme/web", Path: path}, values); err == nil &&
+		if l, err := hub.Resolve(outside.Target{Root: "repo", Which: "acme/web", Path: path}, values); err == nil &&
 			path != "/" {
 			t.Errorf("path %q built %s", path, l.URL)
-		} else if err == nil && l.URL != "https://github.com/acme/web" {
+		} else if err == nil && l.URL != "https://hub.example.com/acme/web" {
 			t.Errorf("path %q built %s, want the root itself", path, l.URL)
 		}
 	}
-	if l, err := gh.Resolve(outside.Target{Root: "repo", Which: "evil/x", Path: "settings"}, values); !errors.Is(err, outside.ErrNotOne) {
+	if l, err := hub.Resolve(outside.Target{Root: "repo", Which: "evil/x", Path: "settings"}, values); !errors.Is(err, outside.ErrNotOne) {
 		t.Errorf("an owner the company does not hold built %+v (%v)", l, err)
 	}
-	if l, err := gh.Resolve(outside.Target{Root: "home", Path: "evil/x"}, values); !errors.Is(err, outside.ErrPath) {
+	if l, err := hub.Resolve(outside.Target{Root: "home", Path: "evil/x"}, values); !errors.Is(err, outside.ErrPath) {
 		t.Errorf("a path under the bare host built %+v (%v); home takes none", l, err)
 	}
 	play := vendor(t, "google_play")
@@ -222,17 +245,12 @@ func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 	for _, v := range outside.BuiltIn() {
 		values[v.Kind] = v.Values(company(), nil)
 	}
-	values["github"]["app"] = []string{"acme-release"}
-	values["github"]["installation"] = []string{"12345"}
 	values["google_cloud"] = outside.Values{"project": {"acme-prod"}}
 	values["jira"] = outside.Values{"site": {"acme.atlassian.net"}}
 	values["confluence"] = outside.Values{"site": {"acme.atlassian.net"}}
 	values["meta_ads"] = outside.Values{"app_id": {"1234"}}
 	values["atlassian"] = outside.Values{"org_id": {"abc-123"}}
 	want := map[string][]string{
-		"github": {"login", "logout", "session", "sessions", "signup", "join", "oauth", "authorize",
-			"apps/*/installations", "settings/apps/new", "raw", "archive", "zipball", "tarball",
-			"releases/download", "suites/*/logs", "attachments"},
 		"google_play":  {"signup", "api-access/consent"},
 		"google_cloud": {"apis/credentials/oauthclient", "iam-admin/serviceaccounts/*/keys"},
 	}
@@ -287,27 +305,20 @@ func TestAnAddressOffTheVendorsHostsIsRefused(t *testing.T) {
 			t.Errorf("Allowed(google_play, %s) = %v, want %v", address, got, want)
 		}
 	}
-	own := outside.Values{"host": {"github.acme.example"}}
-	if !vendor(t, "github").Allows("https://github.acme.example/", own) ||
-		vendor(t, "github").Allows("https://github.acme.example/", nil) {
+	if !hub.Allows("https://hub.acme.example/", atHub("hub.acme.example")) || hub.Allows("https://hub.acme.example/", nil) {
 		t.Error("a configured host is not allowed for its company alone")
 	}
 }
 
-// A GITHUB ENTERPRISE SERVER'S PAGES OPEN AT ITS OWN HOST, and github.com's
-// at github.com. Mutation: hard-code github.com in a root.
+// A CODE HOST THE COMPANY RUNS OPENS AT ITS OWN HOST. Mutation: hard-code the
+// vendor's host in a root.
 func TestASelfHostedCodeHostOpensAtItsOwnHost(t *testing.T) {
 	t.Parallel()
-	gh := vendor(t, "github")
-	c := company()
-	c.Integrations.GitHub.URL = "https://github.example.com"
-	got, err := gh.Resolve(outside.Target{Place: "repo_settings", Which: "acme/web"}, gh.Values(c, nil))
-	if err != nil || got.URL != "https://github.example.com/acme/web/settings" {
-		t.Errorf("self-hosted = %+v, %v", got, err)
-	}
-	c.Integrations.GitHub.URL = "http://github.example.com"
-	if l, err := gh.Resolve(outside.Target{Place: "repo_settings", Which: "acme/web"}, gh.Values(c, nil)); err == nil {
-		t.Errorf("a plain http base built %+v", l)
+	for _, host := range []string{"hub.example.com", "hub.acme.example"} {
+		got, err := hub.Resolve(outside.Target{Place: "repo_settings", Which: "acme/web"}, atHub(host))
+		if want := "https://" + host + "/acme/web/settings"; err != nil || got.URL != want {
+			t.Errorf("at %s = %+v, %v, want %s", host, got, err, want)
+		}
 	}
 }
 
@@ -328,39 +339,6 @@ func TestAPlayConsoleAppIsItsPackageBesideItsNumbers(t *testing.T) {
 	}
 	if l, err := play.Resolve(outside.Target{Root: "app", Which: "com.acme.other"}, values); err == nil {
 		t.Errorf("an app under an account the company does not name built %+v", l)
-	}
-}
-
-// AN ATLAS-HELD VALUE IS READ FROM AN ENTRY UNDER THE COMPANY'S OWN ACCOUNT, as
-// the entry spells it. Mutation: read it under any other prefix.
-func TestAnAtlasValueIsReadUnderTheCompanysAccount(t *testing.T) {
-	t.Parallel()
-	name := regexp.MustCompile(`^[a-z]+$`)
-	builds := outside.Vendor{Kind: "builds", Params: map[string]outside.Param{"account": {Pattern: name},
-		"project": {Pattern: name, Atlas: "builds.example/{account}/", AtlasKind: "service"}}}
-	gh := vendor(t, "github")
-	acme := outside.Values{"account": {"acme"}}
-	for _, c := range []struct {
-		vendor           outside.Vendor
-		param, key, want string
-		values           outside.Values
-	}{
-		{builds, "project", "builds.example/acme/mobile", "mobile", acme},
-		{builds, "project", "builds.example/ACME/mobile", "mobile", acme},
-		{builds, "project", "builds.example/other/mobile", "", acme},
-		{builds, "project", "builds.example/acme/../x", "", acme},
-		{builds, "project", "builds.example/acme/mobile#ios", "", acme},
-		{builds, "project", "builds.example/acme/", "", acme},
-		{builds, "project", "builds.example/acme/mobile", "", outside.Values{}},
-		{builds, "account", "builds.example/acme/mobile", "", acme},
-		{gh, "repo", "github.com/acme/api", "acme/api", gh.Values(company(), nil)},
-		{gh, "repo", "github.com/other/api", "", gh.Values(company(), nil)},
-		{gh, "repo", "github.com/acme/..", "", gh.Values(company(), nil)},
-	} {
-		got, ok := c.vendor.AtlasValue(c.param, c.values, c.key)
-		if ok != (c.want != "") || ok && got != c.want {
-			t.Errorf("%s of %v is %q of %s (%v); want %q", c.param, c.values, got, c.key, ok, c.want)
-		}
 	}
 }
 

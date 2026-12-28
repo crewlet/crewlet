@@ -257,23 +257,19 @@ func TestARepositoryIsKnownByOneKeyWhereverItIsNamed(t *testing.T) {
 			t.Errorf("%s: %q, %v", raw, key, err)
 		}
 	}
-	// A forge names a repository by its own address and the repository's
-	// path, under the path the forge is served at where it has one.
-	for web, want := range map[string]string{
-		"https://GitLab.com/":             "gitlab.com/acme/platform/api",
-		"https://git.acme.example/gitlab": "git.acme.example/gitlab/acme/platform/api",
-		"http://gitlab.internal:8929":     "gitlab.internal/acme/platform/api",
+	// A forge served under a path of its host keeps that path in the key, and a
+	// port is no part of one.
+	for raw, want := range map[string]string{
+		"https://GitLab.com/Acme/Platform/API.git":              "gitlab.com/acme/platform/api",
+		"https://git.acme.example/gitlab/acme/platform/api.git": "git.acme.example/gitlab/acme/platform/api",
+		"http://gitlab.internal:8929/acme/platform/api":         "gitlab.internal/acme/platform/api",
 	} {
-		key, err := atlas.ForgeRepositoryKey(web, "/Acme/Platform/API/")
-		if err != nil || key != want {
-			t.Errorf("%s: %q, %v, want %q", web, key, err, want)
-		}
-		if of, err := atlas.RepositoryKeyOf(strings.TrimRight(web, "/") + "/acme/platform/api.git"); err != nil || of != key {
-			t.Errorf("%s: a mirror's address reduces to %q, %v, and the forge's own to %q", web, of, err, key)
+		if key, err := atlas.RepositoryKeyOf(raw); err != nil || key != want {
+			t.Errorf("%s: %q, %v, want %q", raw, key, err, want)
 		}
 	}
-	if _, err := atlas.ForgeRepositoryKey("gitlab.com", "acme/api"); err == nil {
-		t.Error("a forge address with no scheme was accepted")
+	if _, err := atlas.RepositoryKeyOf("gitlab.com/acme/api"); err == nil {
+		t.Error("an address with no scheme was accepted")
 	}
 	if _, err := atlas.NewRef(atlas.KindRepository, "gitlet/api"); err != nil {
 		t.Error(err)

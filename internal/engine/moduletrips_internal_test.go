@@ -101,8 +101,7 @@ roles: [{name: Ada, handle: ada, integrations: {desk: {enabled: true}}}]
 	}}).on(e)
 	runs(t, e, settings, visitsWithEvents(t))
 	company := e.Company()
-	api := e.SeatAccessAPI(func(context.Context) (*config.Company, string, error) { return company.Config, "rev-1", nil },
-		func() bool { return false })
+	api := e.SeatAccessAPI(func(context.Context) (*config.Company, string, error) { return company.Config, "rev-1", nil })
 	q := setupapi.AccessQuery{Kind: "desk", Company: company.Config, Roster: company.Org}
 	// synced is the agent's row after a sync that by starts with asks.
 	synced := func(by iam.Actor, asks ...setupapi.SeatAsk) seataccess.LaneAnswer {

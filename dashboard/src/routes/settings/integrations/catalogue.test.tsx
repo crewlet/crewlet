@@ -144,10 +144,10 @@ test("absent, paused and connecting are told apart", () => {
 // CONNECTED IS ONLY EVER GREEN, and green is only ever connected: a word and a
 // colour saying opposite things leave a reader to guess which to believe.
 test("only a connected tool is drawn green", () => {
-  const rows = rowsOf({ key: "github", configured: true });
-  const github = CATALOG.find((e) => e.key === "github")!;
+  const rows = rowsOf({ key: "slack", configured: true });
+  const app = CATALOG.find((e) => e.key === "slack")!;
   for (const state of ["attention", "not_connected", "connected", "not_in_use"] as const) {
-    const drawn = entryState(github, rows, rolled("github", state, "x"));
+    const drawn = entryState(app, rows, rolled("slack", state, "x"));
     expect([state, drawn.tone === "success"]).toEqual([state, state === "connected"]);
   }
 });
@@ -257,7 +257,7 @@ import type { ReconcileFinding } from "~/contract/integrations.ts";
 
 function toolState(over: Partial<SetupToolState>): SetupToolState {
   return {
-    key: "github",
+    key: "slack",
     configured: true,
     enabled: true,
     satisfied: true,
@@ -343,17 +343,17 @@ test("an expiring or refused credential is rotated", () => {
 // with offers Manage, never a Connect or a Continue beside a tag reading
 // Connected.
 test("a tile the rows say is gone offers to connect it again", () => {
-  const github = CATALOG.find((e) => e.key === "github")!;
-  const gone = entryState(github, rowsOf(), rolled("github", "not_in_use", "Not in use"));
-  expect(kindOf(gone, [toolState({ key: "github", configured: true })], false, [], false)).toBe(
+  const app = CATALOG.find((e) => e.key === "slack")!;
+  const gone = entryState(app, rowsOf(), rolled("slack", "not_in_use", "Not in use"));
+  expect(kindOf(gone, [toolState({ key: "slack", configured: true })], false, [], false)).toBe(
     "connect",
   );
   const fresh = entryState(
-    github,
-    rowsOf({ key: "github", configured: true }),
-    rolled("github", "connected", "Connected"),
+    app,
+    rowsOf({ key: "slack", configured: true }),
+    rolled("slack", "connected", "Connected"),
   );
-  expect(kindOf(fresh, [toolState({ key: "github", configured: false })], true, [], false)).toBe(
+  expect(kindOf(fresh, [toolState({ key: "slack", configured: false })], true, [], false)).toBe(
     "manage",
   );
 });
@@ -538,15 +538,14 @@ test("a per-seat app leaves the work to the agent's own row", () => {
     rowsOf({ key: "slack", configured: true, reconcile: { phase: "ready" } }),
     rolled("slack", "connected", "Connected"),
   );
-  // GITHUB'S SHAPE: unfinished, and with nothing left to type. Both acts that
-  // produce an agent's app happen at GitHub, from that agent's own row, so a
-  // GitHub seat carries no requirements and the dialog has no box a Continue
-  // button could take anybody to.
+  // UNFINISHED, WITH NOTHING LEFT TO TYPE: what is left is a person's act at the
+  // vendor, on that agent's own row, so the seat carries no requirements and
+  // the dialog has no box a Continue button could take anybody to.
   const action = actionFor(
     state,
     [
       toolState({
-        key: "github",
+        key: "slack",
         configured: true,
         satisfied: false,
         form_complete: true,
@@ -559,10 +558,10 @@ test("a per-seat app leaves the work to the agent's own row", () => {
     [],
     false,
   );
-  // MANAGE: the page, where the agent's own row carries its Create button.
+  // MANAGE: the page, where the agent's own row is.
   expect(action.kind).toBe("manage");
 
-  // AND SLACK'S: unfinished because a seat's own credential is unanswered,
+  // AND A BOX LEFT: unfinished because a seat's own credential is unanswered,
   // which is a box in this very dialog. Suppressing the button there would
   // leave the agent's app with no way to be filled in at all.
   const typeable = actionFor(
@@ -763,213 +762,18 @@ test("disconnect skips a surface this company never configured", () => {
   expect(disconnectOrder(atlassian, new Map(), sections)).toEqual(["jira"]);
 });
 
-// --- an agent's own app, in the two acts a person performs ---------------- //
+// --- the listing, and when it is worth reading again ---------------------- //
 
-import { waitFor } from "@testing-library/react";
 import { vi } from "vitest";
-import type { SetupSeatState } from "~/protocol/types.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
-import { SeatStep } from "./catalogue.tsx";
-
-const github = CATALOG.find((e) => e.key === "github")!;
-
-/** The gesture each seat's step asks of a person, as the Agents tab draws it beside the seat. */
-function roster(...seats: SetupSeatState[]): { container: HTMLElement } {
-  return render(
-    <>
-      {seats.map((seat) => (
-        <SeatStep key={seat.handle} app={github.name} toolKey="github" seat={seat} />
-      ))}
-    </>,
-  );
-}
-
-function seatOf(over: Partial<SetupSeatState>): SetupSeatState {
-  return { handle: "cto", name: "CTO", requirements: [], satisfied: false, ...over };
-}
-
-type Sent = { method: string; path: string; body: unknown };
-
-function stubFetch(sent: Sent[], answer: unknown, status = 200) {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      sent.push({
-        method: init?.method ?? "GET",
-        path: new URL(String(input), "http://engine.test").pathname,
-        body: init?.body ? JSON.parse(String(init.body)) : null,
-      });
-      return new Response(JSON.stringify(answer), { status });
-    }),
-  );
-}
-
-/**
- * The form the page submits, kept after it is taken out of the document.
- *
- * jsdom implements no submission, so the spy IS the assertion point: what
- * reaches the code host is exactly this element's action, target and fields.
- */
-function capturedForm(): { form: HTMLFormElement | null } {
-  const seen: { form: HTMLFormElement | null } = { form: null };
-  vi.spyOn(HTMLFormElement.prototype, "submit").mockImplementation(function (
-    this: HTMLFormElement,
-  ) {
-    seen.form = this;
-  });
-  return seen;
-}
-
-function fieldsOf(form: HTMLFormElement): Record<string, string> {
-  return Object.fromEntries([...form.querySelectorAll("input")].map((i) => [i.name, i.value]));
-}
+import { act, waitFor } from "@testing-library/react";
+import { useSetup } from "./catalogue.tsx";
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   localStorage.clear();
 });
-
-// AN AGENT WITH NO APP OF ITS OWN CANNOT ACT AS ITSELF, and the roster is
-// where that is answered: one app is one bot identity, so a card that says
-// Connected over a seat with nothing is reporting the half that cannot be
-// acted on. The button is what the engine's own step asks for.
-test("a seat that needs an app of its own gets the button that creates one", () => {
-  roster(
-    seatOf({
-      step: "create_app",
-      detail: "no app of its own yet",
-    }),
-  );
-
-  expect(screen.getByRole("button", { name: "Create app on GitHub" })).toBeTruthy();
-  // AND NOT THE OTHER STEP. They are two acts, and an operator shown both at
-  // once has no way to know which one they are on.
-  expect(screen.queryByRole("link", { name: "Install on GitHub" })).toBeNull();
-});
-
-// THE MANIFEST GOES AS A FORM POST, NEVER AS A FETCH.
-//
-// The request carries the operator's OWN session at the code host, which is
-// what decides whether they may create an app on that organization, and the
-// answer is a page the host renders for them to confirm. A fetch has neither:
-// it would arrive as the dashboard rather than as the person, and the
-// confirmation page would come back as a string with nowhere to display it.
-test("the manifest reaches the code host as a form the operator's browser sends", async () => {
-  const sent: Sent[] = [];
-  const manifest = { name: "Crewlet CTO", url: "https://crewlet.ai", public: false };
-  stubFetch(sent, {
-    seat: "cto",
-    action_url: "https://github.com/organizations/acme/settings/apps/new",
-    manifest,
-    state: "st-1",
-  });
-  const seen = capturedForm();
-  roster(seatOf({ step: "create_app" }));
-
-  fireEvent.click(screen.getByRole("button", { name: "Create app on GitHub" }));
-  await waitFor(() => expect(seen.form).not.toBeNull());
-
-  // ONE REQUEST, and it is the engine's. Nothing this dashboard sends reaches
-  // the code host: a second entry here would be the fetch this must not be.
-  expect(sent).toEqual([
-    { method: "POST", path: "/setup/integrations/github/app", body: { seat: "cto" } },
-  ]);
-
-  const form = seen.form!;
-  expect(form.method).toBe("post");
-  expect(form.getAttribute("action")).toBe(
-    "https://github.com/organizations/acme/settings/apps/new",
-  );
-  // A NEW TAB, so the flow's landing page does not take the dashboard away.
-  expect(form.target).toBe("_blank");
-
-  const fields = fieldsOf(form);
-  // STRINGIFIED. A manifest handed to a form field as an object is the text
-  // "[object Object]", which the host refuses with no clue why.
-  expect(JSON.parse(fields.manifest!)).toEqual(manifest);
-  expect(fields.state).toBe("st-1");
-});
-
-// THE SECOND ACT IS A LINK, because there is an address for it: the install
-// page is built from the slug the host returned, which is a thing this engine
-// can name and send somebody to.
-test("an app nobody has installed is a link to the page that installs it", () => {
-  roster(
-    seatOf({
-      step: "install_app",
-      action_url: "https://github.com/apps/crewlet-cto/installations/new",
-    }),
-  );
-
-  const link = screen.getByRole("link", { name: "Install on GitHub" });
-  expect(link.getAttribute("href")).toBe("https://github.com/apps/crewlet-cto/installations/new");
-  // A NEW TAB, so the card an operator started from is still behind it.
-  expect(link.getAttribute("target")).toBe("_blank");
-  expect(screen.queryByRole("button", { name: /Create app/ })).toBeNull();
-});
-
-// A CONTROL IS NEVER INVENTED. A step a newer node wrote is one this build
-// has no act for, and a seat with nothing outstanding needs no control at
-// all: guessing at either is worse than drawing nothing.
-test("a step this build cannot perform draws no control", () => {
-  roster(
-    seatOf({ handle: "cto", step: "authorize_app" }),
-    seatOf({ handle: "swe", name: "SWE", satisfied: true }),
-    // INSTALL WITH NO ADDRESS. The install page is built from the slug the
-    // host returned, so a seat whose app the engine cannot name has nowhere
-    // to send anybody, and an anchor to nothing is a control that lies.
-    seatOf({ handle: "sre", name: "SRE", step: "install_app" }),
-  );
-
-  expect(screen.queryByRole("button", { name: /Create app/ })).toBeNull();
-  expect(screen.queryByRole("link", { name: /Install on/ })).toBeNull();
-});
-
-// A REFUSAL LANDS ON THE ROW THAT ASKED. The engine refuses this one for
-// reasons an operator can fix (no public address is set, so an app created
-// now would carry a delivery address that cannot be changed afterwards), and
-// a button that quietly did nothing would leave them pressing it again.
-const NO_ADDRESS = {
-  error: "no_external_url",
-  message:
-    "No external address is set. Set `api.external_url` in this node's config file and restart.",
-  hint: "set api.external_url first",
-};
-
-test("the engine's refusal is reported beside the agent it was refused for", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => engineJson(NO_ADDRESS, 409)),
-  );
-  roster(seatOf({ step: "create_app" }));
-
-  fireEvent.click(screen.getByRole("button", { name: "Create app on GitHub" }));
-  expect(
-    await screen.findByText(
-      "No external address is set. Set `api.external_url` in this node's config file and restart. Set api.external_url first.",
-    ),
-  ).toBeTruthy();
-});
-
-// AND ONLY THE ENGINE'S IS ITS REFUSAL ([RestError.unanswered]): the same
-// body from something in front of it says who answered, never the engine's
-// words. Mutation: word it from the body alone, as the row did, and the
-// gateway's hint is drawn as the engine's.
-test("a refusal something in front of the engine wrote says who answered", async () => {
-  const sent: Sent[] = [];
-  stubFetch(sent, NO_ADDRESS, 409);
-  roster(seatOf({ step: "create_app" }));
-
-  fireEvent.click(screen.getByRole("button", { name: "Create app on GitHub" }));
-  expect(await screen.findByText("Something in front of the engine answered 409.")).toBeTruthy();
-  expect(screen.queryByText(/external_url/)).toBeNull();
-});
-
-// --- the listing, and when it is worth reading again ---------------------- //
-
-import { act } from "@testing-library/react";
-import { useSetup } from "./catalogue.tsx";
 
 /** The hook alone: it reaches for `rest` and for no context at all. */
 function Probe() {
@@ -981,11 +785,11 @@ function Probe() {
   );
 }
 
-// AN AGENT'S APP IS SET UP AT THE CODE HOST, IN ANOTHER TAB.
+// AN AGENT'S APP IS SET UP AT THE VENDOR, IN ANOTHER TAB.
 //
 // This listing carries the roster and nothing pushes it, so a seat that had a
-// Create button kept offering it after the app existed, and an operator who
-// had done exactly what the card asked was told to do it again. The tab
+// step left kept saying so after it was taken, and an operator who had done
+// exactly what the row asked was told to do it again. The tab
 // coming back is the one moment this screen can know something may have
 // happened while it was not being read.
 test("the roster is read again when the tab comes back", async () => {
@@ -994,7 +798,7 @@ test("the roster is read again when the tab comes back", async () => {
     "fetch",
     vi.fn(async (input: RequestInfo | URL) => {
       calls.push(new URL(String(input), "http://engine.test").pathname);
-      return new Response(JSON.stringify({ tools: [toolState({ key: "github" })] }), {
+      return new Response(JSON.stringify({ tools: [toolState({ key: "slack" })] }), {
         status: 200,
       });
     }),
@@ -1011,7 +815,7 @@ test("the roster is read again when the tab comes back", async () => {
   act(() => void document.dispatchEvent(new Event("visibilitychange")));
   // QUIETLY: there is already an answer on screen, and re-reading with the
   // skeleton would blank every card each time somebody switched tabs.
-  expect(screen.getByTestId("probe").textContent).toBe("ready:github");
+  expect(screen.getByTestId("probe").textContent).toBe("ready:slack");
   await waitFor(() => expect(calls.length).toBe(2));
 });
 
@@ -1023,22 +827,22 @@ test("the roster is read again when the tab comes back", async () => {
 // with ten would have seen a hundred rows.
 test("the disconnect roster lists each agent once", () => {
   const tool: SetupToolState = {
-    key: "github",
+    key: "slack",
     configured: true,
     enabled: true,
     satisfied: true,
     form_complete: true,
     agents_waiting: [],
     seats_required: true,
-    manage_path: "Delete GitHub App",
-    // A COMPANY BLOCK AS WELL AS SEATS, which is GitHub's real shape and
+    manage_path: "Delete App",
+    // A COMPANY BLOCK AS WELL AS SEATS, which is
     // what makes the sections outnumber the agents.
     requirements: [
       {
         field: "org",
         label: "Organization",
         kind: "id",
-        config_path: "integrations.github.provisioning.org",
+        config_path: "integrations.slack.team",
         required: true,
         present: true,
       },
@@ -1049,19 +853,19 @@ test("the disconnect roster lists each agent once", () => {
         name: "SRE Lead",
         satisfied: true,
         requirements: [],
-        manage_url: "https://github.com/settings/apps/acme-sre/advanced",
+        manage_url: "https://api.slack.com/apps/A0SRE",
       },
     ],
   };
   const entry: Entry = {
-    key: "github",
-    name: "GitHub",
-    description: "Code and pull requests",
-    vendor: "github",
-    surfaces: [{ key: "github", name: "GitHub" }],
-    doc: "github",
+    key: "slack",
+    name: "Slack",
+    description: "Mentions and threads",
+    vendor: "slack",
+    surfaces: [{ key: "slack", name: "Slack" }],
+    doc: "slack",
   };
-  const sections = sectionsFor(entry, new Map([["github", tool]]));
+  const sections = sectionsFor(entry, new Map([["slack", tool]]));
   // The sections themselves are one per agent plus the company block, which
   // is the shape the dialog used to walk.
   expect(sections.length).toBeGreaterThan(1);
@@ -1114,12 +918,12 @@ test("the sync fact says when the next sync is, and never puts it in the past", 
 test("the integration's clock reads Last check", async () => {
   const { integrationFacts } = await import("./catalogue.tsx");
   const entry: Entry = {
-    key: "github",
-    name: "GitHub",
-    description: "Code and pull requests",
-    vendor: "github",
-    surfaces: [{ key: "github", name: "GitHub" }],
-    doc: "github",
+    key: "slack",
+    name: "Slack",
+    description: "Mentions and threads",
+    vendor: "slack",
+    surfaces: [{ key: "slack", name: "Slack" }],
+    doc: "slack",
   };
   const labels = integrationFacts(entry, new Map(), { known: true }).map((f) => f.label);
   expect(labels).toContain("Last check");
@@ -1251,12 +1055,12 @@ test("an empty list of findings this node could not read never reads as nothing 
 // longer kept.
 test("a pass's read a gateway answered 404 is no pass aged out", async () => {
   const entry: Entry = {
-    key: "github",
-    name: "GitHub",
-    description: "Code and pull requests",
-    vendor: "github",
-    surfaces: [{ key: "github", name: "GitHub" }],
-    doc: "github",
+    key: "slack",
+    name: "Slack",
+    description: "Mentions and threads",
+    vendor: "slack",
+    surfaces: [{ key: "slack", name: "Slack" }],
+    doc: "slack",
   };
   for (const [one, kept] of [
     [() => new Response(JSON.stringify({ error: "not_found" }), { status: 404 }), false],
@@ -1268,14 +1072,14 @@ test("a pass's read a gateway answered 404 is no pass aged out", async () => {
       vi.fn(async (input: RequestInfo | URL) => {
         const path = new URL(String(input), "http://engine.test").pathname;
         asked.push(path);
-        if (path === "/setup/integrations/github/runs") {
+        if (path === "/setup/integrations/slack/runs") {
           return engineJson(
             {
               scope: "node-1",
               runs: [
                 {
                   run_id: "run-1",
-                  key: "github",
+                  key: "slack",
                   state: "succeeded",
                   started_at: "2026-11-30T10:00:00Z",
                   ended_at: "2026-11-30T10:00:05Z",
@@ -1291,14 +1095,14 @@ test("a pass's read a gateway answered 404 is no pass aged out", async () => {
     );
     render(
       <Router>
-        <SetupPasses entry={entry} kinds={["github"]} />
+        <SetupPasses entry={entry} kinds={["slack"]} />
       </Router>,
     );
     await settled(() => asked.length);
     fireEvent.keyDown(window, { key: "j" });
     fireEvent.keyDown(window, { key: "Enter" });
     await settled(() => asked.length);
-    expect(asked).toContain("/setup/integrations/github/runs/run-1");
+    expect(asked).toContain("/setup/integrations/slack/runs/run-1");
     expect(screen.queryByText("This pass is no longer kept.") !== null).toBe(kept);
     cleanup();
     vi.unstubAllGlobals();

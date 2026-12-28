@@ -5,12 +5,12 @@ import "sync"
 // IdentityLookups bounds how many identity lookups run at once against one
 // third-party app.
 //
-// Five call sites fan out one HTTPS call per seat (config apply's resolvers,
-// github's and jira's reconcile). Unbounded, thirty seats opened thirty
+// Each call site fans out one HTTPS call per seat (config apply's resolver,
+// jira's reconcile). Unbounded, thirty seats opened thirty
 // simultaneous connections to one app, the shape its abuse detection notices.
 //
-// EIGHT: GitHub's rate-limit guidance is to avoid concurrent requests against
-// one account, but sequential is the other failure: thirty seats against a
+// EIGHT: a vendor's rate-limit guidance is usually to avoid concurrent requests
+// against one account, but sequential is the other failure: thirty seats against a
 // hung API is thirty full timeouts on the path deciding whether a revision
 // applies. At eight that is four waves, about 40 s against a dead API where
 // sequential would be 300 s. A CONSTANT: no operator can know a better value.

@@ -221,11 +221,30 @@ over the rooms they may read only:
   with who shared it and when.
 - **Link previews**: a link to one of this dashboard's own tasks, pages or
   artifacts is drawn as that record, read as the reader (one they may not open is
-  a plain link); a link to a pull request in the company's own code on GitHub is
-  drawn with its title and state
-  ([what that discloses](../integrations/github.md#pull-request-previews-in-chat)).
+  a plain link); a link to a change in the company's own code is drawn with its
+  title and state ([what that discloses](#previews-of-changes-at-a-code-host)).
 - **One message in place**: a message by id, with its thread's root and the
   replies just before it; how Activity and Saved open one where it was said.
+
+## Previews of changes at a code host
+
+A link in a message to a change (a pull request, a merge request) at the company's
+[code host](../guides/delegated-decisions.md#a-code-host-from-a-module) is drawn with
+the repository and number, the title, the state (open, draft, merged or closed) and
+its size in lines added and removed. No description, comment or author is read.
+
+- **Only the company's own code.** A preview is read only for a change under an owner
+  the connection's settings name. A link to anything else is a plain link, and nothing
+  is fetched. The address in the message is never fetched itself: the change is asked
+  of the host's API by owner, repository and number.
+- **Read as an agent.** The first of the company's agents there that may read the
+  repository answers. With none, the link is plain.
+- **Who sees it.** Everyone who can read the message sees the title and state, whether
+  or not they have access to the repository at the host. Leave a repository out of the
+  connection, or out of every agent's reach, to keep its changes' titles out of chat.
+- **Briefly cached, gently read.** A node keeps each preview for a minute (failures
+  too), at most 512 at once, and reads at most four at a time. A read that fails or
+  times out is a plain link.
 
 ## What waits on a reader
 

@@ -164,8 +164,8 @@ test("choosing another kind moves an untouched default name along, and a human s
   const view = open(keyedState(fixtureCompany()), "unit:engineering");
   fireEvent.click(screen.getByRole("radio", { name: "Human seat" }));
   expect(nameBox().value).toBe("New human seat");
-  pick(screen.getByLabelText("Contact"), "GitHub login");
-  fireEvent.change(screen.getByLabelText("GitHub login"), { target: { value: "pat" } });
+  pick(screen.getByLabelText("Contact"), "Slack member ID");
+  fireEvent.change(screen.getByLabelText("Slack member ID"), { target: { value: "U0PAT" } });
   fireEvent.click(screen.getByRole("button", { name: "Add human seat" }));
   expect(view.state().log.ops[0]).toMatchObject({
     type: "addSeat",
@@ -173,7 +173,7 @@ test("choosing another kind moves an untouched default name along, and a human s
       name: "New human seat",
       handle: "new-human-seat",
       kind: "human",
-      contact: { github_login: "pat" },
+      contact: { slack_user_id: "U0PAT" },
     },
   });
 });

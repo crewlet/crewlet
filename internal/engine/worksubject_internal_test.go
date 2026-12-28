@@ -18,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -245,8 +244,7 @@ func TestAPersonWakeHasNoItem(t *testing.T) {
 // A VENDOR WAKE IS ON ITS ISSUE, BY THE IDENTITY THAT SURVIVES A RENAME.
 //
 // Each source's own prompt says what its metadata names. The identity is the
-// part that does not move — a Jira issue id rather than its key, a code host's
-// repository or project id rather than its path — and a delivery missing that
+// part that does not move — a Jira issue id rather than its key — and a delivery missing that
 // part names no item rather than one keyed on a label.
 func TestAVendorWakeNamesItsIssue(t *testing.T) {
 	t.Parallel()
@@ -260,15 +258,6 @@ func TestAVendorWakeNamesItsIssue(t *testing.T) {
 		}, &types.WorkItem{Backend: types.WorkJira, ID: "10042", Key: "ENG-12", Project: "ENG"}},
 		"a jira delivery with no issue id": {jira.Backend, map[string]string{
 			"issue_key": "ENG-12", "project": "ENG",
-		}, nil},
-		"a github pull request": {github.Backend, map[string]string{
-			"repo": "acme/api", github.RepoIDField: "777", "pr_number": "88",
-		}, &types.WorkItem{Backend: types.WorkGitHub, ID: "777#88", Key: "acme/api#88", Project: "acme/api"}},
-		"a github issue": {github.Backend, map[string]string{
-			"repo": "acme/api", github.RepoIDField: "777", "issue_number": "12",
-		}, &types.WorkItem{Backend: types.WorkGitHub, ID: "777#12", Key: "acme/api#12", Project: "acme/api"}},
-		"a github build on a branch": {github.Backend, map[string]string{
-			"repo": "acme/api", github.RepoIDField: "777",
 		}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {

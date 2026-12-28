@@ -103,7 +103,7 @@ describe("an untouched form", () => {
     const padded: ConfigRole = {
       name: "Dev",
       email: "dev@example.com ",
-      contact: { github_login: " dev" },
+      contact: { slack_user_id: " U0DEV" },
       project: "OPS ",
       space: " ENG",
     };
@@ -360,12 +360,11 @@ describe("a seat", () => {
   // THE PROJECT IS THE DOCUMENT'S OWN FIELD. No seat and no unit carries a
   // vendor's block for it: the engine refuses `integrations.jira` as an
   // unknown key, so a form that wrote one was refused on every check.
-  test("the integration fields write inside the seat's own blocks, and what it owns beside them", () => {
+  test("the code access writes inside its own block, and what the seat owns beside it", () => {
     const initial = seatForm(dev(), undefined);
     const form = {
       ...initial,
       codeAccess: "review",
-      githubRepos: ["acme/api"],
       project: " OPS ",
       space: "ENG",
     };
@@ -375,7 +374,6 @@ describe("a seat", () => {
         target: "seat:dev",
         set: [
           { path: ["code", "access"], value: "review" },
-          { path: ["integrations", "github", "repos"], value: ["acme/api"] },
           { path: ["project"], value: "OPS" },
           { path: ["space"], value: "ENG" },
         ],
@@ -445,7 +443,7 @@ describe("a seat", () => {
       },
     ]);
 
-    const person: ConfigRole = { name: "Dev", kind: "human", contact: { github_login: "dev" } };
+    const person: ConfigRole = { name: "Dev", kind: "human", contact: { slack_user_id: "U0DEV" } };
     expect(seatForm(person, undefined).avatar).toBeNull();
   });
 

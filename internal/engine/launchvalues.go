@@ -22,7 +22,7 @@ import (
 // launchReadBound is how long one launch waits for the credentials its box is
 // given ([sandbox.LaunchRequest.Given]), whatever number it issues: the launch
 // holds its box's share of the node's memory meanwhile. The longest bound an
-// issuer gives ONE request of its own (a module's, over Google's and GitHub's),
+// issuer gives ONE request of its own (a module's, over Google's),
 // so a vendor asked once is cut off no sooner than its own client would leave it; an
 // issue of several requests, or one asked again, shares it. They are issued
 // side by side, so a slow one takes no other's time. One not issued by then is

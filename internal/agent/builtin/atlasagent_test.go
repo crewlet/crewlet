@@ -123,25 +123,27 @@ func TestAnAtlasAnswerSaysWhoWroteWhatItCarries(t *testing.T) {
 }
 
 // ONE ENTRY IS NAMED BY ITS ID OR ITS EXACT NAME, and a trace walks from it:
-// what depends on the account is the repository in it. A name nothing answers to,
+// the repository depends on the account it is in, and its check on it. A name nothing answers to,
 // and an id that is no entry's, are refused.
 func TestAnAtlasToolNamesOneEntryAndTracesFromIt(t *testing.T) {
 	t.Parallel()
 	settings, _ := reachCompany(t)
-	settings.Company.Integrations.GitHub = &config.GitHub{Enabled: true,
-		Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/web"}}}
+	settings.Company.Code.Backend = config.CodeGitlet
 	settings.Deployment.APIAddress = "https://crewlet.acme.example"
 	tools := atlasTools(t, settings)
-	person := atlasAs(iam.GrantAtlas)
-	account := atlas.MustRef(atlas.KindAccount, "github/github.com/acme").ID().String()
+	person := atlasAs(iam.GrantAtlas, iam.GrantGitlet)
+	account := atlas.MustRef(atlas.KindAccount, "gitlet").ID().String()
 	byID := callAtlas(person, t, tools[builtin.AtlasGetTool], nil, map[string]any{"id": account})
 	if e, _ := byID["entry"].(map[string]any); e == nil || e["id"] != account {
 		t.Fatalf("atlas_get by id: %v", byID)
 	}
-	trace := callAtlas(person, t, tools[builtin.AtlasTraceTool], nil, map[string]any{"name": "GitHub", "all": true})
-	hops, _ := trace["hops"].([]any)
-	if len(hops) != 1 || !strings.Contains(mustJSON(t, hops), "acme/web") {
-		t.Errorf("what depends on the account: %s", mustJSON(t, trace))
+	for dependent, on := range map[string]map[string]any{
+		"gitlet/site": {"id": account, "all": true}, "gitlet/site#unit": {"name": "site", "all": true},
+	} {
+		trace := callAtlas(person, t, tools[builtin.AtlasTraceTool], nil, on)
+		if hops, _ := trace["hops"].([]any); !strings.Contains(mustJSON(t, hops), `"`+dependent+`"`) {
+			t.Errorf("what depends on %v holds no %s: %s", on, dependent, mustJSON(t, trace))
+		}
 	}
 	for _, args := range []map[string]any{{"name": "nothing-by-this-name"}, {"id": uuid.NewString()}, {"id": "zone"}, {}} {
 		if got, _ := tools[builtin.AtlasGetTool].CallForTurn(person, nil, args); !got.Failed {

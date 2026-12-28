@@ -158,8 +158,6 @@ export interface AgentsAccessProps {
   avatarOf: (handle: string) => AgentAvatar | null;
   /** Draw this agent alone, as its own page does. */
   only?: string | undefined;
-  /** The gesture a person takes at the vendor for one seat (GitHub's create and install), where there is one. */
-  stepFor?: ((handle: string) => ReactNode) | undefined;
   /** An agent's own setup at the integration, where it has a form of its own (an installed module's). */
   setupFor?: ((handle: string) => AgentSetup | null) | undefined;
   /** The agent the address names (`seat=`), and the sheet of its row it asks for (`do=`). */
@@ -264,7 +262,6 @@ export const AgentsAccess = memo(function AgentsAccess({
   readOnly,
   avatarOf,
   only,
-  stepFor,
   setupFor,
   arrive,
   settle,
@@ -1011,7 +1008,6 @@ export const AgentsAccess = memo(function AgentsAccess({
                 syncing: data.syncing,
                 held,
                 readOnly: readOnly !== undefined,
-                step: stepFor?.(row.seat.handle),
                 setup: setupFor?.(row.seat.handle)?.open ?? null,
                 pending: pending[row.key],
                 kept: links[row.key],
@@ -1198,7 +1194,6 @@ function laneMessage({
   syncing,
   held,
   readOnly,
-  step,
   setup,
   pending,
   kept,
@@ -1214,7 +1209,6 @@ function laneMessage({
   held: string | undefined;
   /** The operator writes the document: Keep, which would write it, is not offered. */
   readOnly: boolean;
-  step: ReactNode;
   /** Opens the agent's own form ([AgentSetup.open]). */
   setup: ReactNode;
   pending: Pending;
@@ -1419,7 +1413,7 @@ function laneMessage({
     const link = kept?.trip === trip?.name ? kept : undefined;
     const page = trip ? "page" : "install page";
     // A WAIT FOR A TRIP has the one button that begins it.
-    const control = trip ? null : (setup ?? step);
+    const control = trip ? null : setup;
     const where = at(error?.action_url ?? waiting?.action_url);
     body = (
       <Callout

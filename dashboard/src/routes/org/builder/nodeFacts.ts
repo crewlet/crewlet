@@ -205,7 +205,6 @@ export function unitsLedBy(draft: Draft, handle: string): DraftUnit[] {
 
 /** The tools a seat or unit field depends on, as the company document names their blocks. */
 export type Tool =
-  | "github"
   | "slack"
   | "jira"
   | "confluence"
@@ -221,7 +220,6 @@ export type Tool =
 
 /** How each tool is named on screen. */
 export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
-  github: "GitHub",
   slack: "Slack",
   jira: "Jira",
   confluence: "Confluence",
@@ -273,10 +271,9 @@ export function backendFor(company: CompanyDocument, axis: "tracker" | "knowledg
 /**
  * Whether a seat's code access means anything here: the company runs Gitlet
  * (`code.backend: gitlet`), which caps what the chart grants a seat by it. Nothing else
- * reads the tier. GitHub registers a seat's app with the seat's own
- * `integrations.github.permissions`, which GitHub's Agents tab on the
- * Integrations screen sets, so on a company without Gitlet a tier would read
- * as the app's permissions and do nothing (the engine warns as much, and
+ * reads the tier: an agent's access at a code host an integration connects is
+ * set on that integration's Agents tab, so on a company without Gitlet a tier
+ * would read as that access and do nothing (the engine warns as much, and
  * refuses nothing).
  */
 export function readsCodeAccess(company: CompanyDocument): boolean {
@@ -408,8 +405,8 @@ const VENDOR_LANES = {
 
 /**
  * What exists at the vendors for a seat, by name, never by value: its own
- * GitHub App and Slack app, and the Atlassian and Google Cloud accounts it is
- * enrolled for. Each stays when the seat is deleted or stops being an agent,
+ * Slack app, and the Atlassian and Google Cloud accounts it is enrolled for.
+ * Each stays when the seat is deleted or stops being an agent,
  * until somebody decommissions it.
  *
  * NOTHING FOR A SEAT THIS DRAFT CREATED: it was never saved, so no engine
@@ -433,10 +430,6 @@ export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[]
       (lane) => getPath(seat.data, ["integrations", lane, "enabled"]) === true,
     );
   const out: string[] = [];
-  const github = getPath(seat.data, ["integrations", "github"]);
-  if (isRecord(github) && typeof github.app_slug === "string" && github.app_slug !== "") {
-    out.push(`the GitHub App ${github.app_slug}`);
-  }
   if (isRecord(getPath(seat.data, ["integrations", "slack"]))) out.push("its Slack app");
   if (isConnected(company, "atlassian") && enrolled("atlassian")) out.push("its Atlassian account");
   if (isConnected(company, "google_cloud") && enrolled("google_cloud")) {

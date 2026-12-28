@@ -131,7 +131,7 @@ function InstanceDetail({ instance: i }: { instance: ServerDetail["instances"][n
       </Text>
     );
   if (!i.failure) return "wait" in i && i.wait ? <TableTextCell>{i.wait}</TableTextCell> : null;
-  const failure = failureWords(i.failure.class, "said" in i.failure ? i.failure.said : "");
+  const failure = failureWords(i.failure.class);
   return (
     <Tooltip content={failure.title} placement="top">
       <Text as="span" variant="cell" tone="secondary" truncate titleWhenCut={false}>
@@ -313,13 +313,8 @@ export function OverviewTab({
                     "Last failure",
                     detail.last_failure ? (
                       <span>
-                        {
-                          failureWords(
-                            detail.last_failure.class,
-                            "said" in detail.last_failure ? detail.last_failure.said : "",
-                          ).short
-                        }
-                        , <RelativeTime value={detail.last_failure.at} />
+                        {failureWords(detail.last_failure.class).short},{" "}
+                        <RelativeTime value={detail.last_failure.at} />
                       </span>
                     ) : (
                       "None"

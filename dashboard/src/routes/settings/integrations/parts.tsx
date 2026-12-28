@@ -53,7 +53,7 @@ import { seatBadge } from "~/ui/SeatAvatar.tsx";
 
 /**
  * What an app's action is called to a screen reader: its visible words, then
- * whose it is ("Open Worklet", "Replace key GitHub").
+ * whose it is ("Open Worklet", "Replace key Slack").
  *
  * A COLUMN OF CARDS EACH SAYING "Open" is a list of identical link names, and
  * a reader listing the page's links could not tell one card's from the next.
@@ -191,12 +191,12 @@ function Subjects({ about }: { about: About }) {
  *
  * THE APP IS NAMED ONCE, by its mark and on the line under the sentence,
  * never in the sentence: the engine's sentence is the finding alone, and a
- * row that led it with the app's name read "GitHub: GitHub: ..." where the
+ * row that led it with the app's name read "Slack: Slack: ..." where the
  * finding named its lane as well.
  *
  * THE BUTTON SAYS THE FIX. A control here that answers it is the fix (Replace
  * key), and in a list across apps it opens on the app's page with that
- * control; a fix only the vendor takes goes there ("Fix on GitHub"); anything
+ * control; a fix only the vendor takes goes there ("Fix on Slack"); anything
  * else in a list across apps sends the reader to the app's page.
  */
 export function IssueRow({
@@ -431,8 +431,8 @@ export function EngineAddress({ value, loopback }: { value: string; loopback: bo
       />
       {loopback && (
         <Callout variant="warning" title="Only this machine can reach this address">
-          Apps outside it, such as Slack or GitHub, cannot deliver to it. Give the engine the
-          address the internet reaches it on before you connect an app that sends it events.
+          Apps outside it cannot deliver to it. Give the engine the address the internet reaches it
+          on before you connect an app that sends it events.
         </Callout>
       )}
     </div>

@@ -50,12 +50,12 @@ func TestAnAgentOnTheAgentsTabIsAddressable(t *testing.T) {
 		}
 	}
 	for name, params := range map[string]map[string]string{
-		"a handle with capitals": {"kind": "github", "handle": "SRE", "action": "identity"},
-		"no seat's handle":       {"kind": "github", "handle": "site_reliability", "action": "identity"},
-		"a path as a handle":     {"kind": "github", "handle": "../org", "action": "identity"},
-		"no handle":              {"kind": "github", "handle": "", "action": "identity"},
-		"an unknown action":      {"kind": "github", "handle": "sre", "action": "delete"},
-		"a removal":              {"kind": "github", "handle": "sre", "action": "remove"},
+		"a handle with capitals": {"kind": "meta_ads", "handle": "SRE", "action": "identity"},
+		"no seat's handle":       {"kind": "meta_ads", "handle": "site_reliability", "action": "identity"},
+		"a path as a handle":     {"kind": "meta_ads", "handle": "../org", "action": "identity"},
+		"no handle":              {"kind": "meta_ads", "handle": "", "action": "identity"},
+		"an unknown action":      {"kind": "meta_ads", "handle": "sre", "action": "delete"},
+		"a removal":              {"kind": "meta_ads", "handle": "sre", "action": "remove"},
 		"no integration's name":  {"kind": "Git Hub", "handle": "sre", "action": "identity"},
 		"another page's name":    {"kind": "store", "handle": "sre", "action": "identity"},
 	} {
@@ -64,8 +64,8 @@ func TestAnAgentOnTheAgentsTabIsAddressable(t *testing.T) {
 		}
 	}
 	for _, address := range []string{
-		"#/company/integrations/github?do=remove&seat=sre&tab=agents",
-		"#/company/integrations/github?do=identity&seat=SRE&tab=agents",
+		"#/company/integrations/meta_ads?do=remove&seat=sre&tab=agents",
+		"#/company/integrations/meta_ads?do=identity&seat=SRE&tab=agents",
 	} {
 		if screen, _, ok := cards.ScreenOf(address); ok && strings.HasPrefix(screen, "integration-agent") {
 			t.Errorf("%s reads back as %s, an address the table never writes", address, screen)
@@ -117,7 +117,7 @@ func TestAConnectionToAModuleHasTheIntegrationsPages(t *testing.T) {
 			t.Errorf("%s read back as %s %v (%v), want itself", link.Href, screen, params, ok)
 		}
 	}
-	for _, kind := range []string{"github", "google", "store", ""} {
+	for _, kind := range []string{"google_cloud", "google", "store", ""} {
 		params := map[string]string{"kind": kind, "handle": "ada"}
 		if link, err := cards.Link("integration-agent-form", params, ""); !errors.Is(err, cards.ErrNoLink) {
 			t.Errorf("%q, which is no module's connection, has an agent's form at %q (%v)", kind, link.Href, err)

@@ -2,8 +2,6 @@
 // each connected integration's vendor whole, under the access the company's
 // own credential already holds, and records on the atlas's log what the read
 // found that the log does not hold yet (ADR-0129). By integration:
-//   - GitHub (ADR-0131): every repository the agents' installations cover, its
-//     workflows and its deployment environments.
 //   - the company's servers (ADR-0134): on each that opts in, the ports it
 //     listens on and the containers it runs. The engine hands this one to the
 //     worker, since it runs commands through the node's SSH runner.

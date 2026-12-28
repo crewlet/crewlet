@@ -1039,18 +1039,18 @@ func TestAnInteriorSpaceIsRefusedNamingTheValue(t *testing.T) {
 	t.Parallel()
 	reqs := []setup.Requirement{{
 		Field: "url", Kind: setup.KindURL, Required: true,
-		ConfigPath: "integrations.github.url",
+		ConfigPath: "integrations.jira.url",
 	}}
 	rec := &recorder{}
 	_, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
-		Kind:    integration.KindGitHub,
-		Values:  map[string]string{"url": "https://github example.com"},
-		Summary: "connect github", By: founder,
+		Kind:    integration.KindJira,
+		Values:  map[string]string{"url": "https://jira example.com"},
+		Summary: "connect jira", By: founder,
 	})
 	if err == nil {
 		t.Fatal("a url with a space in the middle was accepted")
 	}
-	if !strings.Contains(err.Error(), "https://github example.com") {
+	if !strings.Contains(err.Error(), "https://jira example.com") {
 		t.Errorf("the refusal is %q; it does not show the value that has the "+
 			"space in it, which is the only thing an operator can act on",
 			err.Error())
@@ -1062,10 +1062,10 @@ func TestAnInteriorSpaceIsRefusedNamingTheValue(t *testing.T) {
 
 // A GATED REQUIREMENT IS NEEDED EXACTLY WHEN ITS ANSWER IS GIVEN.
 //
-// Neither `Required` alone can say this. GitHub's organization token is the
-// pair it exists for: it is the one thing standing between "every repository
-// in the organization" and that being true, and a credential the other answer
-// never uses. Required, it blocked a connect that needed nothing; optional, it
+// Neither `Required` alone can say this. An organization's token is the pair it
+// exists for, where the form asks which repositories to hear of: it is the one
+// thing standing between "every one" and that being true, and a credential the
+// other answer never uses. Required, it blocked a connect that needed nothing; optional, it
 // let the API store a choice the engine cannot carry out.
 func TestAGatedRequirementFollowsTheAnswerItIsGatedOn(t *testing.T) {
 	t.Parallel()

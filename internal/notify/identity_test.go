@@ -395,7 +395,7 @@ func TestHumanContactsRegisterFromTheOrg(t *testing.T) {
 	if !ok || p.Handle != "dana-founder" || !p.Human {
 		t.Fatalf("the Slack id resolved to %+v", p)
 	}
-	// GitHub logins are case-normalised by the org model, so the payload's
+	// Its module says a login has no case, so the org model folds it: so the payload's
 	// own casing is what has to match.
 	if _, ok := r.ByExternalID("github", "danaf"); !ok {
 		t.Fatalf("the GitHub login did not resolve: %v", r.Identities("github"))
@@ -432,7 +432,7 @@ func TestAnIDMovingBetweenHumanSeatsLands(t *testing.T) {
 	o := company()
 	o.Roles = append(o.Roles, &org.Role{
 		Name: "Sam Ops", Kind: org.KindHuman,
-		Contact: &org.HumanContact{GitHubLogin: "shared"},
+		Contact: &org.HumanContact{Accounts: map[string]string{"github": "shared"}},
 	})
 	o.Normalize()
 	r := notify.NewRegistry(o, nil)
@@ -442,10 +442,10 @@ func TestAnIDMovingBetweenHumanSeatsLands(t *testing.T) {
 	}
 
 	next := company()
-	next.Roles[2].Contact.GitHubLogin = "shared"
+	next.Roles[2].Contact.Accounts["github"] = "shared"
 	next.Roles = append(next.Roles, &org.Role{
 		Name: "Sam Ops", Kind: org.KindHuman,
-		Contact: &org.HumanContact{GitHubLogin: "sam-only"},
+		Contact: &org.HumanContact{Accounts: map[string]string{"github": "sam-only"}},
 	})
 	next.Normalize()
 
@@ -461,7 +461,7 @@ func TestAnIDMovingBetweenHumanSeatsLands(t *testing.T) {
 // A human must never silently take over an AGENT's mapping, or the reverse.
 func TestAReconcileNeverTakesAnAgentsIdentity(t *testing.T) {
 	o := company()
-	o.Roles[2].Contact.GitHubLogin = "contested"
+	o.Roles[2].Contact.Accounts["github"] = "contested"
 	o.Normalize()
 	r := notify.NewRegistry(o, nil)
 	if err := r.Register("github", "contested", "backend-engineer"); err != nil {

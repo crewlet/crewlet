@@ -2280,7 +2280,7 @@ Required, and drawn from this set:
 
 The scope names the **component** changed. For code that is the package
 directory under `internal/` (`agent`, `api`, `authz`, `coord`, `engine`,
-`github`, `iam`, `knowledge`, `mcp`, `notify`, `queue`, `sandbox`,
+`iam`, `knowledge`, `mcp`, `notify`, `queue`, `sandbox`,
 `schedule`, `seat`, `secrets`, `store`, `tools`, and so on). Two scopes use the
 name people use: `dashboard` (its source in `dashboard/` and the build outputs
 under `static/`) and `cli` (`cmd/crewlet/`). Outside `internal/`, scope by

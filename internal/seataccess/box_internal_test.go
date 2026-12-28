@@ -12,12 +12,12 @@ import (
 )
 
 // boxCLI is a vendor's catalogue whose tool is a CLI in the box.
-var boxCLI = Catalog{Kind: integration.KindGitHub, Credentials: []string{"TOKEN"}, Lanes: []LaneSpec{{Lane: LaneGitHub}}}
+var boxCLI = Catalog{Kind: robotsKind, Credentials: []string{"TOKEN"}, Lanes: []LaneSpec{{Lane: robots}}}
 
-// boxCompany is a company whose QA is on or off at GitHub, as enabled says.
+// boxCompany is a company whose QA is on or off at the robots, as enabled says.
 func boxCompany(enabled *bool) *config.Company {
-	return &config.Company{Integrations: config.Integrations{GitHub: &config.GitHub{Enabled: true}},
-		Roles: []config.Role{{Name: "QA", Handle: "qa", Integrations: config.RoleIntegrations{GitHub: &config.RoleGitHub{Enabled: enabled}}}}}
+	return &config.Company{Roles: []config.Role{{Name: "QA", Handle: "qa",
+		Integrations: atRobots(&config.RoleConnection{Enabled: enabled, Level: "a"})}}}
 }
 
 // defaulter is a vendor whose box CLI reads settings, credentials and files the
@@ -45,16 +45,16 @@ func TestBoxDefaultsReachOnlyASeatWithItsLaneOn(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
 	cli := defaulter{cat: boxCLI, vars: map[string]BoxValue{"CLI_ZONE": BoxRef("fr-par-1"), "CLI_ORG": BoxRef("${ORG_ID}")},
-		creds: map[string]BoxValue{"GIT_TOKEN": BoxRef("${GITHUB_APP_TOKEN_QA}")}}
-	server := defaulter{cat: Catalog{Kind: robotsKind, Credentials: []string{"APP_KEY"},
-		Lanes: []LaneSpec{{Lane: robots}}}, vars: map[string]BoxValue{"NEVER": BoxRef("x")}}
+		creds: map[string]BoxValue{"GIT_TOKEN": BoxRef("${ROBOTS_TOKEN_QA}")}}
+	server := defaulter{cat: Catalog{Kind: integration.KindSlack, Credentials: []string{"APP_KEY"},
+		Lanes: []LaneSpec{{Lane: LaneSlack}}}, vars: map[string]BoxValue{"NEVER": BoxRef("x")}}
 	vendors := []Vendor{cli, server}
 
 	got := boxDefaults(boxCompany(&on), "qa", vendors)
 	want := []BoxDefault{
-		{Kind: integration.KindGitHub, Env: "GIT_TOKEN", Value: BoxRef("${GITHUB_APP_TOKEN_QA}"), Credential: true},
-		{Kind: integration.KindGitHub, Env: "CLI_ORG", Value: BoxRef("${ORG_ID}")},
-		{Kind: integration.KindGitHub, Env: "CLI_ZONE", Value: BoxRef("fr-par-1")},
+		{Kind: robotsKind, Env: "GIT_TOKEN", Value: BoxRef("${ROBOTS_TOKEN_QA}"), Credential: true},
+		{Kind: robotsKind, Env: "CLI_ORG", Value: BoxRef("${ORG_ID}")},
+		{Kind: robotsKind, Env: "CLI_ZONE", Value: BoxRef("fr-par-1")},
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("defaults = %v, want %v", got, want)
@@ -78,13 +78,13 @@ func TestABoxListsWhatTheEngineSetsWhileOn(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
 	cli := defaulter{cat: boxCLI, vars: map[string]BoxValue{"CLI_ZONE": BoxRef("fr-par-1"), "CLI_ORG": BoxRef("${ORG_ID}")},
-		creds: map[string]BoxValue{"GIT_TOKEN": BoxRef("${GITHUB_APP_TOKEN_QA}")}}
+		creds: map[string]BoxValue{"GIT_TOKEN": BoxRef("${ROBOTS_TOKEN_QA}")}}
 	c := boxCompany(&on)
 	got := boxOf(vendorDefaults(c, &c.Roles[0], cli))
 	want := []BoxLine{
 		{Name: "CLI_ORG", Value: "${ORG_ID}"},
 		{Name: "CLI_ZONE", Value: "fr-par-1"},
-		{Name: "GIT_TOKEN", Value: "${GITHUB_APP_TOKEN_QA}"},
+		{Name: "GIT_TOKEN", Value: "${ROBOTS_TOKEN_QA}"},
 	}
 	if got == nil || !slices.Equal(got.Env, want) {
 		t.Fatalf("box = %+v, want %v", got, want)

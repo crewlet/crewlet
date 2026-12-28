@@ -13,7 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/pickup"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/workkey"
@@ -56,7 +55,7 @@ func waitingTask(t *testing.T, e *Engine, status worklet.Status) string {
 	return id
 }
 
-// deadWaitNode is a running node on GitHub whose ceo seat holds one task in
+// deadWaitNode is a running node of a company with a code host whose ceo seat holds one task in
 // status waiting on settledPull, the host and the held merge asks stubbed.
 func deadWaitNode(t *testing.T, status worklet.Status) (*Engine, string) {
 	t.Helper()
@@ -337,9 +336,8 @@ func TestAWaitTheEngineCannotReadWakesNobody(t *testing.T) {
 		read  pullRead
 		asked error
 	}{
-		{"the host refuses the pull request", pullRead{err: &github.APIError{Status: 404}}, nil},
-		{"the host refuses its reviews", pullRead{err: fmt.Errorf("github: read the reviews: %w",
-			&github.APIError{Status: 403})}, nil},
+		{"the host refuses the pull request", pullRead{err: errNotShown}, nil},
+		{"the host refuses its reviews", pullRead{err: fmt.Errorf("code: read the reviews: %w", errNotShown)}, nil},
 		{"the held merge asks are unread", pullRead{f: openPull(headA)}, errors.New("the store did not answer")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -371,7 +369,7 @@ func TestAWaitTheEngineCannotReadWakesNobody(t *testing.T) {
 		t.Fatalf("a dead wait was not handed back: %+v", out)
 	}
 	f.turnOn(at)
-	stubPulls(e, map[string]pullRead{settledPull: {err: &github.APIError{Status: 502}}})
+	stubPulls(e, map[string]pullRead{settledPull: {err: errors.New("code: 502: bad gateway")}})
 	poll(t, e, at.Add(time.Hour))
 	if d, dead := deadWaitOf(t, e, id); !dead || d.Head != headA {
 		t.Errorf("an unread pass changed the record to %+v (dead %v), want it left at %s", d, dead, headA)

@@ -382,7 +382,7 @@ func TestALinkAsksOnlyWhatItsToolLists(t *testing.T) {
 	}
 	asked := map[string]bool{}
 	for _, screen := range cards.Screens() {
-		for _, kind := range []string{"github", "stripe"} {
+		for _, kind := range []string{"google_cloud", "stripe"} {
 			_, probe, err := catalog.Open(catalog.Args{"screen": screen, "kind": kind, "handle": "ada", "key": "ENG",
 				"id": uuid.NewString(), "action": "identity", "direction": "up"})
 			if err != nil || probe == nil {
