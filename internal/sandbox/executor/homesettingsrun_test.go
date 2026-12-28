@@ -307,6 +307,12 @@ var settingsCases = map[string]settingsCase{
 			table, name := tableAt(m, h.appends)
 			table[name] = strings.Replace(fmt.Sprint(table[name]), "SEAT", "SEAT, edited", 1)
 		}},
+	// Known by the run's words then, no longer by the two lines around them.
+	"text edited inside the run's, its last line gone": {in: func(h settingsHarness) bool { return h.appends != nil }, each: true, said: true,
+		edit: func(h settingsHarness, m map[string]any, _ string) {
+			table, name := tableAt(m, h.appends)
+			table[name] = strings.NewReplacer("SEAT", "SEAT, edited", "\n</crewlet-seat-instructions>", "").Replace(fmt.Sprint(table[name]))
+		}},
 	"a list the run added to": onEach(both(func(h settingsHarness) bool { return h.lists != nil },
 		func(h settingsHarness, m map[string]any, _ string) {
 			table, name := tableAt(m, h.lists)
@@ -763,6 +769,9 @@ func TestAChangeBetweenTwoLaunchesOutlastsBothRuns(t *testing.T) {
 					if name != "kimi-code" && (since == "nothing" || order[0] != 0) {
 						continue
 					}
+					if name == "copilot" && since == "the first's text saved" {
+						continue // its launch leaves nothing in the file to tell a text by, so that one counts as saved
+					}
 					t.Run(fmt.Sprintf("%s/%s/%s since/ending %v", name, title, since, order), func(t *testing.T) {
 						t.Parallel()
 						target := filepath.Join(t.TempDir(), "dotfiles", "settings")
@@ -801,6 +810,11 @@ func TestAChangeBetweenTwoLaunchesOutlastsBothRuns(t *testing.T) {
 							plantFile(t, boxes[i].Home()+"/go", "x")
 							awaitOver(t, runners[i], boxes[i], handles[i], time.Minute, "it ends at once")
 						}
+						if at == files[1] && c.over {
+							// TWO FILES, each as the person left it: nobody can tell that a change made in one belongs in the other.
+							h.isAfter(t, settingsCases["nothing"], h.own, "", at)
+							at = files[0]
+						}
 						h.isAfter(t, c, h.own, "", at)
 						for _, file := range append(files[:], target) {
 							if text, err := os.ReadFile(file); err == nil && strings.Contains(string(text), settingsServer) {
@@ -812,6 +826,54 @@ func TestAChangeBetweenTwoLaunchesOutlastsBothRuns(t *testing.T) {
 						}
 					})
 				}
+			}
+		}
+	}
+}
+
+// A VALUE CHANGED BETWEEN TWO LAUNCHES AND CHANGED BACK WHILE BOTH WORK IS BACK once they are over, whichever ends
+// first: changed back in the file the two homes' links lead to, or in one saved over the second's.
+//
+// Mutation, red: hold the file to the first launch, which wrote that value too.
+func TestAValueChangedBackPastASecondLaunchStaysSo(t *testing.T) {
+	t.Parallel()
+	for name, h := range settingsHarnesses {
+		for _, over := range []bool{false, true} {
+			for _, order := range [][]int{{0, 1}, {1, 0}} {
+				if name != "kimi-code" && name != "codex" && order[0] != 0 {
+					continue
+				}
+				t.Run(fmt.Sprintf("%s/over the link %t/ending %v", name, over, order), func(t *testing.T) {
+					t.Parallel()
+					target := filepath.Join(t.TempDir(), "dotfiles", "settings")
+					plantFile(t, target, h.own)
+					var runners [2]*executor.Runner
+					var boxes [2]sandbox.Sandbox
+					var handles [2]sandbox.RunHandle
+					var files [2]string
+					for i := range boxes {
+						runners[i], boxes[i] = h.box(t)
+						files[i] = h.file(executor.PathsFor(boxes[i]))
+						if err := errors.Join(os.MkdirAll(filepath.Dir(files[i]), 0o700), os.Symlink(target, files[i])); err != nil {
+							t.Fatal(err)
+						}
+						if i == 1 {
+							h.apply(t, settingsCases["a value changed"], target, "")
+						}
+						var err error
+						if handles[i], err = runners[i].Start(t.Context(), boxes[i], settingsRequest(settingsServer+strconv.Itoa(i))); err != nil {
+							t.Fatalf("run %d's launch: %v", i+1, err)
+						}
+						boxFileAppears(t, boxes[i], boxes[i].Home()+"/pid", "the stand-in to be at work")
+					}
+					at := map[bool]string{false: target, true: files[1]}[over]
+					h.apply(t, settingsCase{over: over, edit: func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "own-value" }}, at, "")
+					for _, i := range order {
+						plantFile(t, boxes[i].Home()+"/go", "x")
+						awaitOver(t, runners[i], boxes[i], handles[i], time.Minute, "it ends at once")
+					}
+					h.isAfter(t, both(nil, func(settingsHarness, map[string]any, string) {}), h.own, "", target)
+				})
 			}
 		}
 	}

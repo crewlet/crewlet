@@ -3,6 +3,7 @@ package executor
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -107,7 +108,7 @@ func TestALinkAFileTookThePlaceOfIsSaid(t *testing.T) {
 func TestASaveOverAFileJustPutBackKeepsItsModeAndTime(t *testing.T) {
 	t.Parallel()
 	const saved, pastHelp = "saved just now\n", 2
-	for name, gone := range map[string]bool{"written": false, "made": true} {
+	for name, gone := range map[string]bool{"written": false, "written, closed to others": false, "made": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			underEveryShell(t, func(t *testing.T, argv []string) {
@@ -119,6 +120,13 @@ func TestASaveOverAFileJustPutBackKeepsItsModeAndTime(t *testing.T) {
 						h.do(os.Remove(h.live))
 						back = noHardLinks + back
 					}
+					// Closed to others, it has the mode the put-back gives a file while it writes it, and is not that file.
+					mode := os.FileMode(0o640)
+					if strings.HasSuffix(name, "to others") {
+						mode = 0o600
+						h.do(os.Chmod(h.live, 0o640))
+						h.do(os.Chmod(h.holds+heldShared, 0o644))
+					}
 					putAt(t, h.root+"/own", h.own)
 					h.aged()
 					copied, err := os.Stat(h.holds + heldShared)
@@ -126,7 +134,7 @@ func TestASaveOverAFileJustPutBackKeepsItsModeAndTime(t *testing.T) {
 					var codes [2]int
 					var said [2]string
 					codes, said, steps = whileAt(t, h.argv, n, back, "if [ -s "+h.live+" ] && cmp -s "+h.live+" "+h.root+"/own; then echo '"+
-						strings.TrimSpace(saved)+"' > "+h.live+".new && chmod 640 "+h.live+".new && mv -f "+h.live+".new "+h.live+"; fi", false)
+						strings.TrimSpace(saved)+"' > "+h.live+".new && chmod "+strconv.FormatInt(int64(mode), 8)+" "+h.live+".new && mv -f "+h.live+".new "+h.live+"; fi", false)
 					if n > steps {
 						break
 					}
@@ -139,12 +147,12 @@ func TestASaveOverAFileJustPutBackKeepsItsModeAndTime(t *testing.T) {
 					met++
 					is, err := os.Stat(h.live)
 					h.do(err)
-					if is.Mode().Perm() != 0o640 || is.ModTime().Equal(copied.ModTime()) {
+					if is.Mode().Perm() != mode || is.ModTime().Equal(copied.ModTime()) {
 						lost = append(lost, n)
 					}
 				}
-				if met == 0 || len(lost) > pastHelp {
-					t.Errorf("%d saves stood, and those at programs %v have the old mode or time, want that at %d at most", met, lost, pastHelp)
+				if t.Logf("%d saves stood, %d of them with the old mode or time", met, len(lost)); met == 0 || len(lost) > pastHelp {
+					t.Errorf("those at programs %v have the old mode or time, want that at %d at most", lost, pastHelp)
 				}
 			})
 		})

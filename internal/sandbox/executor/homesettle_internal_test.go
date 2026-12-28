@@ -20,11 +20,20 @@ const runsLine = "run\n"
 // the copy as the launch left it is what each look starts at. A line of its own is kept where every text
 // has it, the file's and one saved over a link to it, and one somebody added where any has. With no
 // record of a launch, the copy is what the file held. A launch's record that lacks what it wrote is no answer,
-// nor is a file set aside asked about without the launches' records.
+// nor is a file set aside asked about without the launches' records. One left behind is its lines but a run's,
+// told by that word or by the records; "strange" is one nobody can tell, given the copy.
 const linesHelper = `#!/bin/sh
 umask 077
-while [ $# -gt 0 ]; do case $1 in -adapter) a=$2;; -base) c=$2;; esac; case $1 in -now) n=$2;; -out) o=$2;; -kept) k=$2;; -none) x=$2;; -base) r=$2.ran;; -wrote) q=$2;; esac; shift; done
-if [ "$a" = settings-kept ]; then [ -n "$q" ] || exit 1; grep -q "^run" "$n" || exit 0; grep -v "^run" "$n" > "$o"; exit 10; fi
+while [ $# -gt 0 ]; do case $1 in -adapter) a=$2;; -base) c=$2;; esac; case $1 in -now) n=$2;; -out) o=$2;; -kept) k=$2;; -none) x=$2;; -base) r=$2.ran;; -wrote) q=$2;; -say) y=$2;; -mine) p=$2;; esac; shift; done
+if [ "$a" = settings-kept ]; then [ -n "$q" ] || exit 1; if grep -q "^strange" "$n"; then grep -v "^run" "$n" > "$o"; exit 13; fi; grep -q "^run" "$n" || exit 0; grep -v "^run" "$n" > "$o"; exit 10; fi
+if [ "$a" = settings-left ]; then
+  while IFS= read -r line; do
+    case $line in run*) continue;; esac; u=
+    for v in "$p"/* "$q"/*; do [ ! -f "$v/launched" ] || ! grep -qxF -- "$line" "$v/launched" || grep -qsxF -- "$line" "$v/from" || u=1; done
+    [ -n "$u" ] || printf '%s\n' "$line"
+  done < "$n" > "$o"; ! grep -q "^strange" "$n" || [ ! -f "$k" ] || exit 13
+  ! cmp -s "$n" "$o" || exit 0
+  [ -z "$y" ] || echo "crewlet: $y held what a run that is over had written there" >&2; exit 10; fi
 for v in "$c".wrote/[0-9]*; do [ ! -d "$v" ] || [ -f "$v/launched" ] || [ -f "$v/launched.none" ] || exit 14; done
 l=$r/launched b=$k; [ ! -e "$x" ] || b=
 if [ -e "$r/first" ]; then b=$r/first; elif [ -e "$r/nofirst" ]; then b=; fi
@@ -257,7 +266,8 @@ func isSetAside(h *placedHome, text, said string) bool {
 //
 // Mutations, each red: write without looking whether the file still reads as it did; have a look start
 // at the copy an earlier one changed; take a file left empty for one all of whose lines were removed;
-// have the launch write a file saved over the link, in its place.
+// have the launch write a file saved over the link, in its place; set aside what was saved there since the
+// end's look; leave that at the path.
 func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 	t.Parallel()
 	const pastHelp = 1
@@ -346,12 +356,12 @@ func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 				t.Errorf("of %d saves those at programs %v are not there as made, want that of %d of them at most", met, lost, pastHelp)
 			}
 			// Past the file's return a save over the link is set aside, for only what takes a change back.
-			if t.Logf("of %d saves %d are set aside", met, aside); aside > met*2/5 || aside != 0 && !strings.Contains(within, "saved there") {
+			if t.Logf("of %d saves %d are set aside, %d found the link again", met, aside, linked); aside > met*2/5 || aside != 0 && !strings.Contains(within, "saved there") {
 				t.Errorf("of %d saves %d are set aside, want two in five at most, and none that adds something", met, aside)
 			}
 			// The next run at that path is to find the link.
-			if strings.Contains(within, "over the link") && !strings.Contains(within, "gone") && linked < met/2 {
-				t.Errorf("of %d saves over the link %d found it made again, want half of them", met, linked)
+			if strings.Contains(within, "over the link") && !strings.Contains(within, "gone") && linked < met*3/5 {
+				t.Errorf("of %d saves over the link %d found it made again, want three in five", met, linked)
 			}
 		})
 	}

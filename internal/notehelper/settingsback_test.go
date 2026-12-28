@@ -235,6 +235,7 @@ func readSettings(at string) string {
 func TestASettingsFileSetAsideKeepsNothingOfTheRuns(t *testing.T) {
 	const other = "[mcp_servers.tracker]\nurl = \"https://tracker.example.com/mcp\"\n"
 	const none, home, server = "-", "a = \"the person's own words\"\n", "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/b/run-token\"\n"
+	const unrecorded = "no record of a launch, another's there"
 	for name, tc := range map[string]struct {
 		launched, now, out string
 		code               int
@@ -245,9 +246,14 @@ func TestASettingsFileSetAsideKeepsNothingOfTheRuns(t *testing.T) {
 			"b = 1\n" + home + strings.Replace(server, "http://127.0.0.1/b/run-token", strings.Repeat("*", 28), 1) + other, exitSettingsOver},
 		"with another run's alone": {home + server, "b = 1\n" + home + other, none, exitSettingsStood},
 		"no record of a launch":    {none, "b = 1\n" + home + server, none, exitSettingsStood},
+		unrecorded:                 {none, "b = 1\n" + home + server, none, exitSettingsStood},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
+			if name == unrecorded {
+				writeSettings(t, dir+"/wrote/1/from", home)
+				writeSettings(t, dir+"/wrote/1/launched", home+other)
+			}
 			for at, text := range map[string]string{"launched": tc.launched, "own": home, "now": tc.now} {
 				if text != none {
 					writeSettings(t, dir+"/"+at, text)
@@ -255,7 +261,7 @@ func TestASettingsFileSetAsideKeepsNothingOfTheRuns(t *testing.T) {
 			}
 			var stderr bytes.Buffer
 			code, once := runOnce(t.Context(), []string{"-adapter", "settings-kept", "-harness", "codex", "-home", dir, "-base", dir + "/launched",
-				"-kept", dir + "/own", "-now", dir + "/now", "-out", dir + "/out"}, nil, nil, nil, &stderr)
+				"-kept", dir + "/own", "-now", dir + "/now", "-out", dir + "/out", "-wrote", dir + "/wrote"}, nil, nil, nil, &stderr)
 			if out := readSettings(dir + "/out"); !once || code != tc.code || out != tc.out {
 				t.Errorf("settings-kept = %d (%v), want %d, -out holding %q, want %q: %s", code, once, tc.code, out, tc.out, stderr.String())
 			}
