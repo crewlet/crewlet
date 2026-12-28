@@ -11,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
@@ -22,18 +21,17 @@ import (
 )
 
 // THE TWO STEPS OF AN EMAIL THAT AN AGENT WROTE: a model checks it, and then it is delivered.
-// Each has a lane of the loop (emailwake.go) and begins with a claim in the book, which says
-// whose step it is and from when on it is anybody's again. So a server that ends in the middle
-// leaves nothing to repair. What may leave is the book's to say, which gives a delivery to an
-// email that a model let through, to the engine's own fixed sentence, and to nothing else.
+// Each has a lane of the loop (emailwake.go) and begins with a claim in the book: whose step it
+// is, and from when on it is anybody's again. So a server that ends in the middle leaves
+// nothing to repair. The book gives a delivery to an email that a model let through, to the
+// engine's own fixed sentence, and to nothing else.
 //
 // WHAT CAN BE KNOWN WITHOUT A CLAIM IS ASKED BEFORE IT. The first claim of an answer's
 // delivery counts it as sent and ends the promise to whoever wrote, so a server that could know
 // that it gets no further takes none.
 //
-// HOW A STEP ENDED IS WRITTEN UNTIL IT STANDS, and by no defer: one that breaks off with a
-// panic writes nothing. The book counts a claim without an end against the email, and that is
-// how a draft that ends every server comes to rest.
+// HOW A STEP ENDED IS WRITTEN UNTIL IT STANDS, and by no defer: a claim without an end counts
+// against the email, which is how a draft that breaks every step comes to rest.
 
 const (
 	// emailDeliveries is how many emails this server delivers at once. Each has a process of
@@ -95,7 +93,7 @@ func (e *Engine) takeEmail(ctx, work context.Context, book allEmails, road email
 		// LEFT TO ITS CLAIM, WHICH ENDS BY ITSELF. Another server may be able to read it, as one
 		// that runs a newer version, and the book lets no email be claimed without end.
 		return err
-	case ctx.Err() != nil && o.State == "" && o.Word == "" && !o.Unsure:
+	case err != nil && ctx.Err() != nil && o.State == "" && !o.Unsure:
 		// Email went off, and that is why. Whoever goes on with it need not wait.
 		o, err = email.Outcome{Due: emailAtOnce}, nil
 	}
@@ -133,11 +131,9 @@ func (e *Engine) emailChecksAtOnce() int {
 		return 0
 	}
 	slots := 0
-	if ref, err := c.Config.HelperModel(config.JobEmailCheck); err == nil {
-		for _, key := range c.Config.FleetMembers(ref) {
-			entry := c.Config.Providers.LLM[key]
-			slots += entry.Concurrency()
-		}
+	for _, key := range c.Config.FleetMembers(c.Config.Email.Checks.Model) {
+		entry := c.Config.Providers.LLM[key]
+		slots += entry.Concurrency()
 	}
 	return max(slots, 1) // Without a model the lane says so ([Engine.emailChecksShut]).
 }

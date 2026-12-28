@@ -97,8 +97,7 @@ func TestAnOperatorHearsWhatHoldsEmailUp(t *testing.T) {
 		w.sleeps(2 * emailEvery)
 		nothing("once the model can be asked again")
 
-		hangs := make(chan struct{})
-		w.outside.before["client-1.example"] = hangs
+		goesOn := w.outside.hangs(w.outside.before, "client-1.example")
 		w.toDana("client-1.example")
 		w.toDana("client-1.example")
 		seat, err := s.e.seatID("maya")
@@ -114,7 +113,7 @@ func TestAnOperatorHearsWhatHoldsEmailUp(t *testing.T) {
 		s.takes(email.WhoPerson, "maya")
 		w.sleeps(emailTryTime - time.Minute)
 		nothing("behind a slow receiver, and for a paused agent")
-		close(hangs)
+		goesOn()
 
 		stop := stopEmailOf(t, w.fleet)
 		w.toDana("client-3.example")
@@ -123,16 +122,18 @@ func TestAnOperatorHearsWhatHoldsEmailUp(t *testing.T) {
 		if got := s.waiting(); len(got) != 0 {
 			t.Errorf("while email is off the gauge says %v, want nothing", got)
 		}
-		w.address.says(coord.MailNo)
-		if r, _ := s.reads(); r.EmailHeldBack != "" {
-			t.Errorf("a server without email holds back its emails: %q", r.EmailHeldBack)
-		}
 		liftEmailStop(t, w.fleet, stop)
 		pauses(nil)
 		w.sleeps(emailEvery)
-		if r, detail := s.reads(); r.EmailLateFor > emailEvery || !strings.HasPrefix(detail, "this mail server sends none of the agents' emails. as told") {
-			t.Errorf("with a changed address, after five hours without email: late by %s, and %q", r.EmailLateFor, detail)
+		nothing("in the first minute after five hours without email")
+
+		w.address.says(coord.MailNo)
+		w.sleeps(emailAgain)
+		if _, detail := s.reads(); detail != "this mail server sends none of the agents' emails. as told" {
+			t.Errorf("with a changed address: %q", detail)
 		}
+		stopEmailOf(t, w.fleet)
+		nothing("on a server whose address changed, while email is off")
 	})
 }
 
@@ -144,14 +145,13 @@ func TestEachTryIsCountedByWhatCameOfIt(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		w := wayOutOf(t, "node-a")
-		for i, said := range []smtptalk.Result{saidYes, saidNoSuch, saidLater, saidNothing} {
+		for i, said := range []smtptalk.Result{saidYes, saidNoSuch, saidLater, saidNothing, cantLeave} {
 			w.outside.answers(always(said))
 			w.toDana(fmt.Sprintf("client-%d.example", i+1))
 			synctest.Wait()
 		}
-		w.outside.unfit = "client-5.example"
-		w.toDana("client-5.example")
-		w.outside.before["client-6.example"] = make(chan struct{})
+		w.outside.answers(nil)
+		w.outside.hangs(w.outside.before, "client-6.example")
 		w.toDana("client-6.example")
 		synctest.Wait()
 		stopEmailOf(t, w.fleet)
@@ -169,6 +169,14 @@ func TestEachTryIsCountedByWhatCameOfIt(t *testing.T) {
 	})
 }
 
+// threeAtATime is a book that shows three emails at a time.
+type threeAtATime struct{ *sharedBook }
+
+func (b threeAtATime) List(ctx context.Context, f email.Filter) ([]email.Message, bool, error) {
+	shown, _, err := b.sharedBook.List(ctx, f)
+	return shown[:min(len(shown), 3)], len(shown) > 3, err
+}
+
 // THE CHECK IS TOLD WHAT AN EMAIL ANSWERS: every word that the other side wrote in the thread,
 // the newest first, and none of the agent's own, or a number that the agent made up would be
 // borne out by its earlier email. The subject of an answer is theirs, and not said to be the
@@ -178,30 +186,19 @@ func TestEachTryIsCountedByWhatCameOfIt(t *testing.T) {
 // subject of an answer.
 func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 	t.Parallel()
-	b := newSharedBook()
-	from, err := mailtext.ParseAddress("tom@client.example")
+	b := threeAtATime{newSharedBook()}
+	from, err := mailtext.ParseAddress("dana@client.example")
 	if err != nil {
 		t.Fatal(err)
 	}
-	const emails = 70 // more than the book shows at once
-	var ids []string
-	var last email.Message
-	want := ""
-	for i := range emails {
-		text := fmt.Sprintf("Question %d.", i+1)
-		got, err := b.Take(t.Context(), email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoPerson, Seat: "dana", Address: from}, Copy: text},
-			With: "prompt 1", SPF: true, Kind: email.KindMail, MessageID: fmt.Sprintf("%d@client.example", i), Refers: slices.Clone(ids),
-			To: []email.Target{{Agent: "maya"}}, Original: strings.NewReader(text), Size: int64(len(text)),
-			Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}})
-		if err != nil || got.State != email.StateAccepted {
-			t.Fatalf("email %d is %q for %q: %v", i, got.State, got.Reason, err)
-		}
-		ids, want = append(ids, fmt.Sprintf("%d@client.example", i)), text+"\n\n"+want
-		found, _, err := b.List(t.Context(), email.Filter{ID: got.ID})
+	dana := email.Party{Who: email.WhoPerson, Seat: "dana", Address: from}
+	message := func(id uuid.UUID) email.Message {
+		t.Helper()
+		found, _, err := b.List(t.Context(), email.Filter{ID: id})
 		if err != nil || len(found) != 1 {
-			t.Fatal(err)
+			t.Fatalf("%d emails with one id: %v", len(found), err)
 		}
-		last = found[0]
+		return found[0]
 	}
 	write := func(d email.Draft) email.Message {
 		t.Helper()
@@ -210,23 +207,33 @@ func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 		if err != nil || got.State != email.StateChecking {
 			t.Fatalf("an email is %q for %q: %v", got.State, got.Reason, err)
 		}
-		found, _, err := b.List(t.Context(), email.Filter{ID: got.ID})
-		if err != nil || len(found) != 1 {
-			t.Fatal(err)
-		}
-		return found[0]
+		return message(got.ID)
 	}
-	answer := write(email.Draft{Thread: last.Thread, Answers: last.ID, Body: finishedEmail("Answer 1.")})
+	var ids []string
+	var answer email.Message
+	want := ""
+	for i := range 8 {
+		id, text := fmt.Sprintf("%d@client.example", i), fmt.Sprintf("Question %d.", i)
+		got, err := b.Take(t.Context(), email.Arrival{Case: email.Case{Writer: dana, Copy: text},
+			With: "prompt 1", SPF: true, Kind: email.KindMail, MessageID: id, Refers: slices.Clone(ids),
+			To: []email.Target{{Agent: "maya"}}, Original: strings.NewReader(text), Size: int64(len(text)),
+			Word: email.WordFine, Looks: []email.Look{{Entry: "a", Word: email.WordFine}}})
+		if err != nil || got.State != email.StateAccepted {
+			t.Fatalf("email %d is %q for %q: %v", i, got.State, got.Reason, err)
+		}
+		in := message(got.ID)
+		ids, want = append(ids, id), text+"\n\n"+want
+		answer = write(email.Draft{Thread: in.Thread, Answers: in.ID, Another: true, Body: finishedEmail(answerNo(i + 1))})
+	}
 	l, err := new(Engine).letterOf(t.Context(), b, answer)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.Theirs != want || l.Subject != "" || l.Body.Text != "Answer 1." || l.Body.Order != "Answer them." || l.To.Address != from {
-		t.Errorf("the check of an answer to %d emails is told of %q, with the subject %q, to %s: %d bytes of theirs, want %d",
-			emails, l.Body.Text, l.Subject, l.To.Address, len(l.Theirs), len(want))
+	if l.Theirs != want || l.Subject != "" || l.Body.Text != answerNo(8) || l.Body.Order != "Answer them." || l.To.Address != from {
+		t.Errorf("the check of an answer is told of %q, with the subject %q, to %s, and of theirs %q, want %q",
+			l.Body.Text, l.Subject, l.To.Address, l.Theirs, want)
 	}
-	l, err = new(Engine).letterOf(t.Context(), b, write(email.Draft{Subject: "Plan B", To: email.Party{Who: email.WhoPerson, Seat: "dana", Address: from},
-		Body: finishedEmail("Answer 2.")}))
+	l, err = new(Engine).letterOf(t.Context(), b, write(email.Draft{Subject: "Plan B", To: dana, Body: finishedEmail(answerNo(9))}))
 	if err != nil || l.Subject != "Plan B" || l.Theirs != "" {
 		t.Errorf("the check of an email that answers nobody has the subject %q and %q of theirs: %v", l.Subject, l.Theirs, err)
 	}
@@ -252,8 +259,8 @@ func (speaks) Deliver(ctx context.Context, c *net.TCPConn, d smtptalk.Delivery) 
 }
 
 // receiver is a mail server on the loopback that takes every email, and what it was told and
-// given in each talk.
-func receiver(t *testing.T) (dial func(context.Context, string) (net.Conn, error), talks func() []string) {
+// given in each talk, once that is over.
+func receiver(t *testing.T) (dial func(context.Context, string) (net.Conn, error), talks <-chan string) {
 	t.Helper()
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
@@ -273,13 +280,8 @@ func receiver(t *testing.T) (dial func(context.Context, string) (net.Conn, error
 	}()
 	t.Cleanup(func() { _ = listener.Close(); <-over })
 	return func(ctx context.Context, _ string) (net.Conn, error) {
-			return new(net.Dialer).DialContext(ctx, "tcp4", listener.Addr().String())
-		}, func() (got []string) {
-			for len(all) > 0 {
-				got = append(got, <-all)
-			}
-			return got
-		}
+		return new(net.Dialer).DialContext(ctx, "tcp4", listener.Addr().String())
+	}, all
 }
 
 // takesOneEmail is one talk in which an email is taken, as the other side wrote it.
@@ -329,7 +331,7 @@ func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := email.Draft{ID: uuid.Must(uuid.NewV7()), Agent: "maya", Subject: "Plan B", To: email.Party{Who: email.WhoPerson, Seat: "dana", Address: to},
-		Body: finishedEmail("Answer 1.")}
+		Body: finishedEmail(answerNo(1))}
 	if _, err := b.Write(t.Context(), d); err != nil {
 		t.Fatal(err)
 	}
@@ -347,11 +349,7 @@ func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 		if want == email.StateWaiting {
 			continue
 		}
-		got := talks()
-		if len(got) != 1 {
-			t.Fatalf("the other side was spoken to %d times", len(got))
-		}
-		head, text, _ := strings.Cut(got[0], "DATA\r\n")
+		head, text, _ := strings.Cut(<-talks, "DATA\r\n")
 		signature, message, _ := strings.Cut(text, "From: ")
 		if message = "From: " + strings.TrimSuffix(message, ".\r\n"); message != string(d.Body.Bytes) {
 			t.Errorf("what arrived is not what was checked:\n%q\n%q", message, d.Body.Bytes)
