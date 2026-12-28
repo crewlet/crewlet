@@ -389,7 +389,7 @@ func whatIsAskedInVainIsAskedLessAndLess(w *world) {
 		// It is brought at the first moment at which it is asked about again, all day long.
 		w.at(monday.Add(time.Duration(w.next()) * 7 * 24 * time.Hour))
 		a, asked := w.mail(from, "maya"), 0
-		for end := w.current().Windows[0].End; w.time().Before(end); {
+		for end := w.current().Windows[0].End; w.current().Windows[0].End.Equal(end); {
 			s := w.look(again(a))
 			if s.Rest.IsZero() {
 				if s, asked = vain(a), asked+1; s.State != email.StateChecked || s.Room.May != email.MayLater {
@@ -398,7 +398,7 @@ func whatIsAskedInVainIsAskedLessAndLess(w *world) {
 				w.pass(time.Second) // which the quickest question takes
 				continue
 			}
-			w.pass(s.Rest.Sub(w.time()))
+			w.at(s.Rest)
 		}
 		if asked < 10 || asked > 30 {
 			w.Errorf("%s: one email is asked about %d times on one day", name, asked)
@@ -407,15 +407,16 @@ func whatIsAskedInVainIsAskedLessAndLess(w *world) {
 			w.Errorf("%s: one email counts %d times", name, u.Used)
 		}
 
-		b, began := w.mail(from, "maya"), w.time()
+		b, lasted := w.mail(from, "maya"), time.Duration(0)
 		vain(b)
 		for waited := 5 * time.Minute; waited < 6*time.Hour; waited *= 2 {
 			w.pass(waited)
+			lasted += waited
 			if s := w.look(again(b)); !s.Rest.IsZero() {
 				w.Errorf("%s: a server that comes back after %s more hears that nobody asks until %s", name, waited, s.Rest)
 			}
-			if s := vain(b); s.Rest.Sub(w.time()) > w.time().Sub(began)/2 {
-				w.Errorf("%s: an outage of %s costs an email %s more", name, w.time().Sub(began), s.Rest.Sub(w.time()))
+			if s := vain(b); !s.Rest.Equal(w.time().Add(lasted / 2)) {
+				w.Errorf("%s: an outage of %s has an email rest until %s, and it is %s", name, lasted, s.Rest, w.time())
 			}
 		}
 		for range 4 {
