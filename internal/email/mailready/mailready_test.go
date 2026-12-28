@@ -417,3 +417,41 @@ func TestTheEntriesMeanTheServersThatWereChosen(t *testing.T) {
 		}
 	}
 }
+
+// A SERVER KNOWS WHETHER THE NAME LEADS TO IT, before the company has a key, and one it doesn't
+// lead to hears that it takes no email, which is no fault: another one may be the mail server.
+// Where its own address isn't known, nor what the world is told, nobody can tell.
+//
+// Mutation: ask for the key, or take an address that isn't known for another one.
+func TestAServerKnowsWhetherTheNameLeadsToIt(t *testing.T) {
+	t.Parallel()
+	const no, cantTell, yes = coord.MailNo, coord.MailCantTell, coord.MailYes
+	at := func(addresses ...string) zone { return zone{has: map[string][]string{"A " + theMX: addresses}} }
+	enter := "`A " + theMX + " " + one.String() + "`"
+	for name, c := range map[string]struct {
+		dns    zone
+		own    []netip.Addr
+		answer coord.MailAnswer
+		says   []string
+	}{
+		"to it":                    {at(one.String()), []netip.Addr{one}, yes, []string{theMX, one.String()}},
+		"to its second address":    {at(two.String()), []netip.Addr{one, two}, yes, []string{two.String()}},
+		"to it and another":        {at(elses.String(), one.String()), []netip.Addr{one}, yes, nil},
+		"to another":               {at(elses.String()), []netip.Addr{one}, no, []string{elses.String(), "takes no email", enter}},
+		"to nobody":                {at(), []netip.Addr{one}, no, []string{"no A entry", "If this server is to be it", enter}},
+		"to nobody, and who is it": {at(), nil, no, []string{"`A " + theMX + " ADDRESS`"}},
+		"and who is it":            {at(one.String()), nil, cantTell, []string{one.String()}},
+		"inside a network":         {at("192.168.0.4"), []netip.Addr{one}, cantTell, []string{"192.168.0.4", "/etc/hosts"}},
+		"as nobody says":           {zone{silent: func(string) bool { return true }}, []netip.Addr{one}, cantTell, []string{"No DNS server"}},
+	} {
+		got := Here(t.Context(), Want{Domain: "agents.example.com", Server: theMX, Addresses: c.own}, c.dns)
+		if got.Answer != c.answer || len(got.Said) > coord.MaxMailSaidBytes {
+			t.Errorf("%s: it is %q: %s", name, got.Answer, got.Said)
+		}
+		for _, words := range c.says {
+			if !strings.Contains(got.Said, words) {
+				t.Errorf("%s: it doesn't say %q: %s", name, words, got.Said)
+			}
+		}
+	}
+}

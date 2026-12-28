@@ -1,8 +1,8 @@
 // Package mailready says what has to stand in the DNS, and at the host of a mail server,
 // before a company's agents have email, and whether it stands there. [Entries] is what an
-// administrator enters, ready to paste, and [Judge] asks the DNS about each of them.
-// [Named] and [Lists] say which servers the entries mean. The package changes nothing and
-// keeps nothing.
+// administrator enters, ready to paste, and [Judge] asks the DNS about each of them. [Here]
+// is whether the mail server's name leads to the server that asks, and [Named] and [Lists]
+// say which servers the entries mean. The package changes nothing and keeps nothing.
 //
 // # What each entry is for
 //

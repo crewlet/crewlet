@@ -90,7 +90,7 @@ func silent(test, about string) coord.MailTest {
 // isNone is whether err says that there is no such record, and not that nobody said.
 func isNone(err error) bool {
 	dns, is := errors.AsType[*net.DNSError](err)
-	return is && dns.IsNotFound
+	return is && dns.IsNotFound && !dns.Temporary()
 }
 
 // mx is whether email to the domain comes here, and nowhere else.
@@ -179,30 +179,69 @@ func (j judge) points(ctx context.Context) ([]netip.Addr, error) {
 	return at, nil
 }
 
-// a is whether the mail server's name leads here.
-func (j judge) a(ctx context.Context) coord.MailTest {
+// lead is where Server points to. Where that says nothing of who is there, it is settled by the
+// answer to test.
+func (j judge) lead(ctx context.Context, test string) (at []netip.Addr, settled *coord.MailTest) {
 	at, err := j.points(ctx)
 	inside := slices.IndexFunc(at, func(a netip.Addr) bool { return !httpx.Public(a) })
-	switch ours := both(j.Addresses, at); {
+	var said coord.MailTest
+	switch {
 	case err != nil:
-		return silent(TestA, "the address of "+j.Server)
+		said = silent(test, "the address of "+j.Server)
+	case inside >= 0:
+		said = cantTell(test, "This server reads %s as %s, an address inside a network: from its own /etc/hosts, or a "+
+			"DNS server of that network. So Crewlet can't see what the world is told. Take the name out there.",
+			j.Server, at[inside])
+	default:
+		return at, nil
+	}
+	return nil, &said
+}
+
+// a is whether the mail server's name leads to where the company's email is sent from.
+func (j judge) a(ctx context.Context) coord.MailTest {
+	at, settled := j.lead(ctx, TestA)
+	switch ours := both(j.Addresses, at); {
+	case settled != nil:
+		return *settled
 	case len(at) == 0 && len(j.Addresses) == 0:
 		return no(TestA, "%s has no A entry, so nobody finds your mail server. Enter one with this server's public IPv4 "+
 			"address, which its host shows you: `A %s ADDRESS`", j.Server, j.Server)
 	case len(at) == 0:
 		return no(TestA, "%s has no A entry, so nobody finds your mail server. Enter: %s", j.Server, j.enter(TestA))
-	case inside >= 0:
-		return cantTell(TestA, "This server reads %s as %s, an address inside a network: from its own /etc/hosts, or a "+
-			"DNS server of that network. So Crewlet can't see what the world is told. Take the name out there.",
-			j.Server, at[inside])
 	case len(j.Addresses) == 0:
 		return cantTell(TestA, "%s points to %s. Whether that is your mail server can be said once Crewlet knows the "+
 			"address it sends from.", j.Server, said(at))
 	case len(ours) == 0:
-		return no(TestA, "%s points to %s, which is no mail server of yours that Crewlet knows. If it should be this one, "+
-			"put this in its place: %s", j.Server, said(at), j.enter(TestA))
+		return no(TestA, "%s points to %s, and your agents' email is sent from %s. Large mail servers want the two to be "+
+			"one. Put this in its place: %s", j.Server, said(at), said(j.Addresses), j.enter(TestA))
 	default:
 		return yes(TestA, "%s points to %s.", j.Server, said(ours))
+	}
+}
+
+// Here is whether Server points to the server that asks, which is at the Addresses of w. Of
+// several servers each asks it for itself, and most of them may be no mail server. It takes no Key.
+func Here(ctx context.Context, w Want, dns mailproof.Resolver) coord.MailTest {
+	j := judge{Want: w.whole(), dns: dns, entries: leads(w.whole())}
+	at, settled := j.lead(ctx, TestA)
+	switch ours := both(j.Addresses, at); {
+	case settled != nil:
+		return *settled
+	case len(at) == 0 && len(j.Addresses) == 0:
+		return no(TestA, "%s has no A entry, so nobody finds a mail server. If this server is to be it, enter one with its "+
+			"public IPv4 address, which its host shows you: `A %s ADDRESS`", j.Server, j.Server)
+	case len(at) == 0:
+		return no(TestA, "%s has no A entry, so nobody finds a mail server. If this server is to be it, enter: %s",
+			j.Server, j.enter(TestA))
+	case len(j.Addresses) == 0:
+		return cantTell(TestA, "%s points to %s. Whether that is this server can't be said: none of its network cards has a "+
+			"public address, and no mail server outside has told it which one it is seen at.", j.Server, said(at))
+	case len(ours) == 0:
+		return no(TestA, "%s points to %s, and this server is %s, so it takes no email and is asked for nothing else. If it "+
+			"is to be the mail server, put this in its place: %s", j.Server, said(at), said(j.Addresses), j.enter(TestA))
+	default:
+		return yes(TestA, "%s points to this server, %s.", j.Server, said(ours))
 	}
 }
 

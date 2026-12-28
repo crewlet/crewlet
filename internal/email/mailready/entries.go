@@ -88,13 +88,7 @@ func Entries(w Want) []Entry {
 	if err != nil {
 		return nil
 	}
-	out := []Entry{{Test: TestMX, Type: "MX", Name: w.Domain, Value: "10 " + w.Server + "."}}
-	for _, address := range w.Addresses {
-		out = append(out, Entry{Test: TestA, Type: "A", Name: w.Server, Value: address.String()})
-	}
-	if len(w.Addresses) == 0 {
-		out = append(out, Entry{Test: TestA, Type: "A", Name: w.Server})
-	}
+	out := append([]Entry{{Test: TestMX, Type: "MX", Name: w.Domain, Value: "10 " + w.Server + "."}}, leads(w)...)
 	out = append(out,
 		Entry{Test: TestSPF, Type: "TXT", Name: w.Domain, Value: spf(w)},
 		Entry{Test: TestDKIM, Type: "TXT", Name: selector + "._domainkey." + w.Domain, Value: key, Split: split(key)},
@@ -102,6 +96,18 @@ func Entries(w Want) []Entry {
 		Entry{Test: TestCAA, Type: "CAA", Name: w.Domain, Value: `0 issue ";"`})
 	for _, address := range w.Addresses {
 		out = append(out, Entry{Test: TestReverse, Type: "PTR", Name: address.String(), Value: w.Outgoing + "."})
+	}
+	return out
+}
+
+// leads is the A entries, one for each address, or one without where none is known.
+func leads(w Want) []Entry {
+	if len(w.Addresses) == 0 {
+		return []Entry{{Test: TestA, Type: "A", Name: w.Server}}
+	}
+	out := make([]Entry, 0, len(w.Addresses))
+	for _, address := range w.Addresses {
+		out = append(out, Entry{Test: TestA, Type: "A", Name: w.Server, Value: address.String()})
 	}
 	return out
 }
