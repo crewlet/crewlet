@@ -64,7 +64,7 @@ the browser first, leave it out.
 It goes back by a [restart](fleet.md#restarting-or-draining-a-node), and what holds one up holds
 this one up for 10 more minutes at most. Three things hold it for as long as they last: a start that
 would fail, another node's [copy that lacks messages](deployment.md#a-member-whose-copy-is-short)
-which this node's own copy holds, and copies of its own that it no longer writes and that are [known
+which this node's own copy holds and no third one's does, and copies of its own that it no longer writes and that are [known
 to be the last whole ones](deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones). A node
 that has just come back from a crash holds it until it can be told whether its copies lack any, for
 two minutes at most. Another crash holds it anew, but no longer than 4 minutes past those 10. Where

@@ -51,8 +51,9 @@ then goes all the same, since nobody may get in to end what holds it, a node tha
 a week say. A start that would fail holds it for good. A node that nobody gets in to still does
 the work of its agents, and one that is down does nothing.
 
-**So does another node's copy that is known to lack messages** which this node's own copy holds:
-going could lose them, and nobody was asked. For a node that has just come back from a crash it
+**So does another node's copy that is known to lack messages** which this node's own copy holds,
+where no third member still writes and holds that stream whole: going could lose them, and nobody
+was asked. For a node that has just come back from a crash it
 waits too, since its copies may still turn out to lack some: two minutes after each crash, and four
 minutes past its own ten at most, or two nodes that crash in turn would hold it for hours. Where no
 look can tell any more, the node goes ten minutes after the last one that could, and logs that
