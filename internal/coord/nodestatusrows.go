@@ -202,14 +202,12 @@ func (r NodeStatusRead) Classes() []NodeStatusClass {
 	return out
 }
 
-// Rows is the record as its rows, in the order a writer writes them: every
-// MCP, model, machine, box-pods, error, alarm, mail and clock row, then the node's own
-// LAST. A row naming no server or entry is left out, as a reader would drop it, and so
-// are the machine row of a node that has read
-// none, the box-pods row of one that does not count them, the error row of one that
-// logged none, the alarm row of one that has judged none and the clock row of one whose
-// clock no app refuses. Each row is within
-// [MaxNodeStatusRowBytes].
+// Rows is the record as its rows, in the order a writer writes them: every MCP, model,
+// machine, box-pods, error, alarm, mail and clock row, then the node's own LAST. A row
+// naming no server or entry is left out, as a reader would drop it, and so are the machine
+// row of a node that has read none, the box-pods row of one that does not count them, the
+// error row of one that logged none, the alarm row of one that has judged none and the
+// clock row of one whose clock no app refuses. Each row is within [MaxNodeStatusRowBytes].
 func (r NodeStatusRecord) Rows() ([]NodeStatusRow, error) {
 	if err := r.Check(); err != nil {
 		return nil, err

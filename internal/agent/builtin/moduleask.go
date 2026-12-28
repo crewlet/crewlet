@@ -23,10 +23,11 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// A MODULE'S TOOL THAT ASKS (`asks:` in its file) is held for an administrator (ADR-0171), and the engine makes the call once they allowed it. What they read
-// and what is sent are one thing, the plan of the call ([plan.Plan]): the file's request
-// filled in, or what the module's program answers that it comes to. It is made as the
-// call is held, and again when it is allowed, and sent where both are the same.
+// A MODULE'S TOOL THAT ASKS (`asks:` in its file) is held for an administrator (ADR-0171),
+// and the engine makes the call once they allowed it. What they read and what is sent are
+// one thing, the plan of the call ([plan.Plan]): the file's request filled in, or what the
+// module's program answers that it comes to. It is made as the call is held, and again when
+// it is allowed, and sent where both are the same.
 
 // ModuleLedger is the access log's record of such a call, a step at a time
 // (internal/engine's GrowthAudit, ADR-0171). first is false where the log holds
