@@ -111,12 +111,12 @@ func (e *Engine) emailLockSays(err error) coord.MailTest {
 	return refuses("This server can't take and open an email, as a trial with one of Crewlet's own showed: %v.", err)
 }
 
-// behind is what err says behind the words of what it is, and all of it where nothing stands behind them.
+// behind is what err says behind the words of what it is.
 func behind(err, is error) string {
 	if _, why, found := strings.Cut(err.Error(), is.Error()+": "); found {
 		return why
 	}
-	return err.Error()
+	return err.Error() // those words, and nothing behind them
 }
 
 // testEmailRoom is the test `room`: whether an email has a place, on this server's disk while it comes

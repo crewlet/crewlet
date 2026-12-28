@@ -36,7 +36,7 @@ import (
 // THE TWO LARGEST THERE ARE. One of them is always up, neither notices one more hello, and what
 // agents send goes there more than anywhere else. And both say in their answer to a hello which
 // address they see, which a server behind a router learns nowhere else.
-var emailWitnesses = [mailserver.Greetings]string{"gmail.com", "outlook.com"}
+var emailWitnesses = [...]string{"gmail.com", "outlook.com"}
 
 const (
 	// emailGreetAgain is how long what came of a visit to one of them holds, so none is asked
@@ -137,6 +137,9 @@ func (p *emailPort) sees() netip.Addr {
 	}
 	return netip.Addr{}
 }
+
+// EACH WITNESS IS GREETED FROM A PROCESS OF ITS OWN, and the line for email's memory counts so many.
+var _ [mailserver.Greetings - len(emailWitnesses)]struct{}
 
 // greetWitnesses says hello to each witness that is due, both at once, and is what is known of
 // them then.

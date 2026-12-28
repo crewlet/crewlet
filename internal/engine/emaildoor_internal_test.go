@@ -162,8 +162,8 @@ func (r *portRig) hears() string {
 	if err != nil {
 		r.Fatalf("connect to the port: %v", err)
 	}
-	defer func() { _ = conn.Close() }()
 	_ = conn.SetReadDeadline(time.Now().Add(time.Minute)) // so that silence fails the case and doesn't hang it
+	defer func() { _ = conn.Close() }()
 	line, err := bufio.NewReader(conn).ReadString('\n')
 	if err != nil {
 		r.Fatalf("whoever connects hears %q and then %v", line, err)
@@ -238,8 +238,8 @@ func TestThePortIsOpenOnlyWhileAllHolds(t *testing.T) {
 // next trial: the no names what it got past and the kernel, for whoever has to mend it, and an
 // operator is told. Once a trial shows that the lock holds, the door opens again by itself.
 //
-// Mutations, each red: leave NotHeld out of the processes' options, or `shuts` from the test; wait for
-// the next trial, keep the door shut for good, or tell nobody.
+// Mutations, each red: leave NotHeld out of the processes' options, wait for the next trial, keep the
+// door shut for good, or tell nobody.
 func TestAnOpenTryShutsTheDoor(t *testing.T) {
 	t.Parallel()
 	r := newPortRig(t, "builds", emailLockTest)
