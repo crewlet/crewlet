@@ -201,7 +201,7 @@ func (j judge) lead(ctx context.Context, test string) (at []netip.Addr, settled 
 
 // behindAProxy is for whoever has made the very entry that is asked for. Some providers of DNS
 // put a proxy for web pages before each address by themselves, which takes no email.
-const behindAProxy = "If it is there already, a proxy hides it, such as Cloudflare's: turn that off for this name."
+const behindAProxy = "If it is there already, a proxy hides it, which your DNS provider puts before addresses: turn that off for this name."
 
 // a is whether the mail server's name leads to it.
 func (j judge) a(ctx context.Context) coord.MailTest {
