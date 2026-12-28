@@ -1474,7 +1474,7 @@ var table = []rule{
 			holds := time.Duration(float64(r.LogMaxBytes) / rate * float64(24*time.Hour))
 			return fmt.Sprintf("at the %s a day this log took in over the last "+
 				"day, its %s ceiling holds %s of records, and the trim keeps %s",
-				bytesHuman(int64(*r.LogBytesPerDay)), bytesHuman(int64(r.LogMaxBytes)),
+				BytesSaid(int64(*r.LogBytesPerDay)), BytesSaid(int64(r.LogMaxBytes)),
 				spoken(holds), spoken(r.ReplayWindow)), true
 		},
 		remedy: "Raise the log's ceiling with `crewlet retention set-capacity` " +
@@ -1910,10 +1910,10 @@ var table = []rule{
 			"and could fill the disk. " +
 			"Make room on the disk.",
 		fires: func(r Reading) (string, bool) {
-			detail := fmt.Sprintf("the write-ahead log is %s", bytesHuman(r.WALBytes))
+			detail := fmt.Sprintf("the write-ahead log is %s", BytesSaid(r.WALBytes))
 			if r.WALFile != "" {
 				detail = fmt.Sprintf("the write-ahead log beside %s is %s", r.WALFile,
-					bytesHuman(r.WALBytes))
+					BytesSaid(r.WALBytes))
 			}
 			if r.WALCopy != "" {
 				detail += fmt.Sprintf(", held there for %s by a copy to %s, which "+
@@ -2005,7 +2005,7 @@ var table = []rule{
 			"Raise its size, or move the files to a larger store.",
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("the nats object bucket holds %s of its %s reservation",
-					bytesHuman(r.ObjectsBucketBytes), bytesHuman(r.ObjectsBucketMaxBytes)),
+					BytesSaid(r.ObjectsBucketBytes), BytesSaid(r.ObjectsBucketMaxBytes)),
 				r.ObjectsBucketMaxBytes > 0 && float64(r.ObjectsBucketMaxBytes-r.ObjectsBucketBytes) <
 					ObjectsHeadroomAlarmFraction*float64(r.ObjectsBucketMaxBytes)
 		},
@@ -2027,8 +2027,8 @@ var table = []rule{
 		fires: func(r Reading) (string, bool) {
 			used := EmailSpaceAlarmFraction * float64(r.EmailSpaceMaxBytes)
 			detail := fmt.Sprintf("the files of agents' emails take %s of the %s they may, and those of new "+
-				"writers %s of their half; the largest takes %s", bytesHuman(r.EmailSpaceBytes),
-				bytesHuman(r.EmailSpaceMaxBytes), bytesHuman(r.EmailSpaceNewBytes), bytesHuman(r.EmailSpaceLargestBytes))
+				"writers %s of their half; the largest takes %s", BytesSaid(r.EmailSpaceBytes),
+				BytesSaid(r.EmailSpaceMaxBytes), BytesSaid(r.EmailSpaceNewBytes), BytesSaid(r.EmailSpaceLargestBytes))
 			if r.EmailSpaceLargestOf != "" {
 				detail += " and is an email of " + r.EmailSpaceLargestOf
 			}
@@ -2065,8 +2065,8 @@ var table = []rule{
 			}
 			return fmt.Sprintf("%d job(s)' harness memory waits to be applied, the oldest for %s: %s of the "+
 					"company's %s, and seat %s uses %.0f%% of its own bound%s",
-					r.HarnessMemoryWaits, spoken(r.HarnessMemoryOldest), bytesHuman(r.HarnessMemoryBytes),
-					bytesHuman(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed, missing),
+					r.HarnessMemoryWaits, spoken(r.HarnessMemoryOldest), BytesSaid(r.HarnessMemoryBytes),
+					BytesSaid(r.HarnessMemoryMaxBytes), r.HarnessMemorySeat, 100*r.HarnessMemorySeatUsed, missing),
 				r.HarnessMemoryOldest >= HarnessMemoryAlarmAge ||
 					r.HarnessMemorySeatUsed >= HarnessMemoryAlarmFraction || r.HarnessMemoryMaxBytes > 0 &&
 					float64(r.HarnessMemoryBytes) >= HarnessMemoryAlarmFraction*float64(r.HarnessMemoryMaxBytes)
@@ -2095,12 +2095,12 @@ var table = []rule{
 				return fmt.Sprintf("store.objects.nats_max_bytes asks for %s, and for %s this node has "+
 						"not been able to ask the broker for it, so the nats object bucket keeps the "+
 						"reservation it has: %s. The node goes on asking by itself",
-						bytesHuman(r.ObjectsBucketWanted), spoken(r.ObjectsBucketUnaskedFor), r.ObjectsBucketWhy),
+						BytesSaid(r.ObjectsBucketWanted), spoken(r.ObjectsBucketUnaskedFor), r.ObjectsBucketWhy),
 					r.ObjectsBucketUnaskedFor >= ObjectsRaiseGrace
 			}
 			return fmt.Sprintf("store.objects.nats_max_bytes asks for %s and the nats object "+
-					"bucket keeps its %s reservation: %s", bytesHuman(r.ObjectsBucketWanted),
-					bytesHuman(r.ObjectsBucketKept), r.ObjectsBucketWhy),
+					"bucket keeps its %s reservation: %s", BytesSaid(r.ObjectsBucketWanted),
+					BytesSaid(r.ObjectsBucketKept), r.ObjectsBucketWhy),
 				r.ObjectsBucketWanted > 0
 		},
 		remedy: "Where the detail says the node has not been able to ask, it goes on asking by " +
@@ -2305,8 +2305,8 @@ var table = []rule{
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("%s resumes a session at up to %s of memory, past the %s this node has for "+
 					"its boxes' runs: a session of more than %s of text starts fresh, and %s more resumes "+
-					"every one", r.BoxLineHarness, bytesHuman(r.BoxLineMost), bytesHuman(r.BoxLine),
-					bytesHuman(r.BoxLineResumes), bytesHuman(r.BoxLineMost-r.BoxLine)),
+					"every one", r.BoxLineHarness, BytesSaid(r.BoxLineMost), BytesSaid(r.BoxLine),
+					BytesSaid(r.BoxLineResumes), BytesSaid(r.BoxLineMost-r.BoxLine)),
 				r.BoxLineHarness != "" && r.BoxLineMost > r.BoxLine
 		},
 		remedy: "A run starts only where the node has the memory it may need, and one whose session would " +
@@ -2499,8 +2499,8 @@ var table = []rule{
 			"server set aside. Give it more, or lower the caps.",
 		fires: func(r Reading) (string, bool) {
 			return fmt.Sprintf("the counts of %d capped run(s) hold %s, past the %s budget of this node's "+
-					"readings of its runs", r.ReadingCounts, bytesHuman(r.ReadingCountsHeld),
-					bytesHuman(r.ReadingBudget)),
+					"readings of its runs", r.ReadingCounts, BytesSaid(r.ReadingCountsHeld),
+					BytesSaid(r.ReadingBudget)),
 				r.ReadingBudget > 0 && r.ReadingCountsHeld > r.ReadingBudget
 		},
 		remedy: "A capped run's count is never let go while it runs: past the budget, the node " +
@@ -2526,7 +2526,7 @@ var table = []rule{
 			return fmt.Sprintf("%d repository(ies) on this node are served without a bitmap: "+
 					"the largest's needs about %s, and the node can give its background "+
 					"work %s", r.CodeMaintenanceRefused,
-					bytesHuman(r.CodeMaintenanceLargest), bytesHuman(r.CodeMaintenanceBudget)),
+					BytesSaid(r.CodeMaintenanceLargest), BytesSaid(r.CodeMaintenanceBudget)),
 				r.CodeMaintenanceLargest > r.CodeMaintenanceBudget
 		},
 		remedy: "Each repository is still served and still indexed: the cache " +
@@ -3295,7 +3295,7 @@ func spokenSpan(d time.Duration) string {
 func roomLacked(memory, cpu int64) string {
 	var lacks []words.Said
 	if memory > 0 {
-		lacks = append(lacks, words.Said(bytesHuman(memory)+" of memory"))
+		lacks = append(lacks, words.Said(BytesSaid(memory)+" of memory"))
 	}
 	if cpu > 0 {
 		unit := " cores"
@@ -3455,14 +3455,14 @@ func volumeLow(factor float64) func(Reading) (string, bool) {
 		}
 		detail := fmt.Sprintf("%s free on the volume holding %s against %s of store "+
 			"there, and the next restore, vacuum or snapshot needs room for a "+
-			"second copy", bytesHuman(r.FreeBytes), r.StoreVolume,
-			bytesHuman(r.StoreBytes))
+			"second copy", BytesSaid(r.FreeBytes), r.StoreVolume,
+			BytesSaid(r.StoreBytes))
 		if r.CopyHeldBytes > 0 {
 			detail += fmt.Sprintf(" and for the %s of write-ahead log a copy holds "+
-				"back there while it runs", bytesHuman(r.CopyHeldBytes))
+				"back there while it runs", BytesSaid(r.CopyHeldBytes))
 		}
 		clears := VolumeClearFactor*float64(r.StoreBytes) + float64(r.CopyHeldBytes)
-		detail += fmt.Sprintf("; the alarm clears once %s is free", bytesHuman(int64(math.Ceil(clears))))
+		detail += fmt.Sprintf("; the alarm clears once %s is free", BytesSaid(int64(math.Ceil(clears))))
 		return detail, r.StoreBytes > 0 && float64(r.FreeBytes) <
 			factor*float64(r.StoreBytes)+float64(r.CopyHeldBytes)
 	}
@@ -3846,8 +3846,8 @@ func fleetClock(nodes int, apart bool) string {
 	return fmt.Sprintf("the fleet's clock (the median of %d data nodes')", nodes)
 }
 
-// bytesHuman is a size in the units an operator's disk is sold in.
-func bytesHuman(n int64) string {
+// BytesSaid is a size in the units an operator's disk is sold in.
+func BytesSaid(n int64) string {
 	const unit = 1024
 	if n < unit {
 		return fmt.Sprintf("%d B", n)
