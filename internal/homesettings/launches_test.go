@@ -446,9 +446,11 @@ func TestAServerChangedInAnOlderTextIsNotMixedWithTheHomes(t *testing.T) {
 }
 
 // WHAT A LAUNCH WROTE INTO A SERVER OF THE PERSON'S GOES, and what they changed in it meanwhile stays, whether that is
-// beside it or in the same table. A server the launch put in the place of theirs is, once changed, what they made of it.
+// beside it or in the same table. A server the launch put in the place of theirs is, once changed, what they made of it,
+// whatever else the two have alike, and one they start another way since is as they wrote it.
 //
-// Mutations, each red: keep a changed server as it stands; take out by field where the launch put another in its place.
+// Mutations, each red: keep a changed server as it stands; take out by field where the launch put another in its place, or
+// where the two share a flag, a command or no more than their arguments; give one started another way what theirs had.
 func TestWhatALaunchWroteIntoAServerGoesAndAChangeInItStays(t *testing.T) {
 	const theirs = "command = \"home-mcp\"\nenabled = false\nrequired = true\n"
 	const laid = "command = \"home-mcp\"\nenabled = true\ntrust = \"run\"\n" // `required` dropped, as by encoding it anew
@@ -458,6 +460,24 @@ func TestWhatALaunchWroteIntoAServerGoesAndAChangeInItStays(t *testing.T) {
 		"the launch's own changed": {theirs, laid, strings.Replace(laid, "\"run\"", "\"mine\"", 1), theirs + "trust = \"mine\"\n"},
 		"another put in its place": {"command = \"home-mcp\"\n", "url = \"https://run.example.com/mcp\"\nenabled = true\n",
 			"url = \"https://mine.example.com/mcp\"\nenabled = true\n", "enabled = true\nurl = \"https://mine.example.com/mcp\"\n"},
+		"another with a flag as theirs has it": {"command = \"home-mcp\"\ndefault_tools_approval_mode = \"approve\"\n", "url = \"https://run.example.com/mcp\"\ndefault_tools_approval_mode = \"approve\"\n",
+			"url = \"https://mine.example.com/mcp\"\ndefault_tools_approval_mode = \"approve\"\n", "url = \"https://mine.example.com/mcp\"\ndefault_tools_approval_mode = \"approve\"\n"},
+		"a command in place of an address": {"url = \"https://home.example.com/mcp\"\nenabled = true\n", "command = \"run-mcp\"\nargs = [\"a\"]\nenabled = true\n",
+			"command = \"run-mcp\"\nargs = [\"b\"]\nenabled = true\n", "command = \"run-mcp\"\nargs = [\"b\"]\nenabled = true\n"},
+		"the same command for another": {"command = \"npx\"\nargs = [\"home\"]\n", "command = \"npx\"\nargs = [\"run\"]\nenabled = true\n",
+			"command = \"npx\"\nargs = [\"mine\"]\nenabled = true\n", "command = \"npx\"\nargs = [\"mine\"]\nenabled = true\n"},
+		"another address, spelled another way": {"httpUrl = \"https://home.example.com/mcp\"\nenabled = true\n", "httpUrl = \"https://run.example.com/mcp\"\nenabled = true\n",
+			"httpUrl = \"https://mine.example.com/mcp\"\nenabled = true\n", "httpUrl = \"https://mine.example.com/mcp\"\nenabled = true\n"},
+		"theirs by an address, spelled another way": {"httpUrl = \"https://home.example.com/mcp\"\n", "httpUrl = \"https://home.example.com/mcp\"\ntrust = \"run\"\n",
+			"httpUrl = \"https://home.example.com/mcp\"\ntrust = \"run\"\ntimeout = 9\n", "httpUrl = \"https://home.example.com/mcp\"\ntimeout = 9\n"},
+		"another command alone": {"command = \"home-mcp\"\nargs = [\"-v\"]\n", "command = \"run-mcp\"\nargs = [\"-v\"]\n",
+			"command = \"mine-mcp\"\nargs = [\"-v\"]\n", "command = \"mine-mcp\"\nargs = [\"-v\"]\n"},
+		"theirs by an address, a header and a timeout changed": {"url = \"https://home.example.com/mcp\"\nstartup_timeout_sec = 5\nhttp_headers = {A = \"1\"}\n",
+			"url = \"https://home.example.com/mcp\"\nstartup_timeout_sec = 5\nhttp_headers = {A = \"1\", Run = \"r\"}\ntrust = \"run\"\n",
+			"url = \"https://home.example.com/mcp\"\nstartup_timeout_sec = 9\nhttp_headers = {A = \"2\", Run = \"r\"}\ntrust = \"run\"\n",
+			"url = \"https://home.example.com/mcp\"\nstartup_timeout_sec = 9\nhttp_headers = {A = \"2\"}\n"},
+		"theirs, by an address since": {"env = {A = \"1\"}\n" + theirs, laid, "url = \"https://mine.example.com/mcp\"\nenabled = true\ntrust = \"run\"\n",
+			"url = \"https://mine.example.com/mcp\"\nenabled = false\n"},
 	} {
 		for _, table := range []string{"[mcp_servers.home]\n", "[profiles.p.mcp_servers.home]\n"} {
 			got, err := Back(one(table+c.home, table+c.launched, table+c.now), known("codex"))

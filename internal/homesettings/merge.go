@@ -189,7 +189,7 @@ func (r *merging) leads(n, h any) bool {
 				if !r.within(text) {
 					continue
 				}
-			case field == "omit_tools_from", field == "type", field != "url" && len(text) < blanked:
+			case field == "omit_tools_from", field == "type", !address(key, text) && len(text) < blanked:
 				continue
 			}
 			for _, now := range texts(n) {
@@ -205,15 +205,29 @@ func (r *merging) leads(n, h any) bool {
 // runs reports whether n is started as a launch's own server name is, by the same command with
 // the same arguments, where the home's was not.
 func (r *merging) runs(name string, n any) bool {
-	line := func(v any) []any {
-		t, _ := v.(map[string]any)
-		args, _ := list(at(t, "args"))
-		return append([]any{t["command"]}, args...)
-	}
-	of := line(n)
-	return of[0] != nil && slices.ContainsFunc(r.servers, func(s server) bool {
-		return s.name == name && same(line(s.launched), of) && !same(line(s.had), of)
+	of := starts(n)
+	return of["command"] != nil && slices.ContainsFunc(r.servers, func(s server) bool {
+		return s.name == name && same(starts(s.launched), of) && !same(starts(s.had), of)
 	})
+}
+
+// starts is what the server v is started by: its command, the arguments of it, and its address, by their fields.
+func starts(v any) map[string]any {
+	by := map[string]any{}
+	t, _ := v.(map[string]any)
+	for field, value := range t {
+		text, _ := value.(string)
+		none, listed := list(entry{value, true})
+		if field == "command" || field == "args" && (!listed || len(none) > 0) || address(field, text) {
+			by[field] = value
+		}
+	}
+	return by
+}
+
+// address reports whether text, in a server's own field, is where it is reached, whatever a harness calls that field.
+func address(field, text string) bool {
+	return field == "url" || !strings.Contains(field, "\x00") && strings.Contains(text, "://")
 }
 
 // server reports whether path is a server's, a profile's among them.
@@ -221,17 +235,22 @@ func (r Run) server(path []string) bool {
 	return r.Servers != "" && len(path) > 1 && path[len(path)-2] == r.Servers
 }
 
-// unlaid is n, a server somebody changed, without what the launch wrote into the one the home had, f, which still reads so
-// in n. ONE THE LAUNCH PUT IN ITS PLACE, l with nothing of f's, was no server of theirs: n is what they made of it, whole.
+// unlaid is n, a server somebody changed, without what the launch wrote into the one the home had, f. ONE THE LAUNCH PUT IN
+// ITS PLACE, l started by anything else than f, was no server of theirs, whatever else reads alike in both: n is what they
+// made of it, whole. Nor does one they start another way take back what the launch had left out of theirs.
 func unlaid(f, l, n entry) entry {
-	ft, _ := f.table()
-	lt, _ := l.table()
-	for key := range ft {
-		if at(lt, key).equal(at(ft, key)) {
-			return unwritten(f, l, n)
-		}
+	theirs, now := starts(f.value), starts(n.value)
+	if len(theirs) == 0 || !same(theirs, starts(l.value)) {
+		return n
 	}
-	return n
+	un := unwritten(f, l, n)
+	delete(theirs, "args")
+	delete(now, "args")
+	if out, ok := un.table(); ok && !maps.EqualFunc(theirs, now, func(_, _ any) bool { return true }) {
+		nt, _ := n.table()
+		maps.DeleteFunc(out, func(field string, _ any) bool { return !at(nt, field).set })
+	}
+	return un
 }
 
 // unwritten is n with f's own wherever n has what l has, field by field.
