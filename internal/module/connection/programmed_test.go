@@ -56,6 +56,9 @@ type works struct {
 	deleted []string // each token that was, and the one it was asked with
 	cut     bool     // the line breaks once a request is on it
 
+	hooks  map[string]hook // each robot's own webhook, by the agent it is for
+	seenTo []string        // whose webhook the program was asked about, and where it is to lead
+
 	options ask.OptionsAnswer
 }
 
@@ -196,6 +199,10 @@ func (w *works) change(ctx context.Context, q asktest.Question) (any, error) {
 func (w *works) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if r.URL.Path == "/v1/robots/me/hook" {
+		w.serveHook(rw, r)
+		return
+	}
 	if r.Method == http.MethodDelete {
 		id, token, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/v1/robots/"), "/tokens/")
 		by := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer secret-of-")
@@ -1104,13 +1111,15 @@ func TestEveryChangeOfAProgramsHasItsStep(t *testing.T) {
 	}
 }
 
-// AN ACCOUNT MADE WITHOUT A WEBHOOK IS SAID ONCE THERE IS AN ADDRESS TO GIVE THE VENDOR, for
-// no later pass adds one. The connection works without: this is no fault of the account.
+// AN ACCOUNT MADE WITHOUT A WEBHOOK IS SAID ONCE THERE IS AN ADDRESS TO GIVE THE VENDOR, where
+// one comes with the account alone: no later pass adds it. The connection works without: this
+// is no fault of the account.
 func TestAnAccountWithoutAWebhookIsSaid(t *testing.T) {
 	t.Parallel()
-	const public, hooks = "https://crewlet.example.com", "MODULE_DESK__HOOK__"
+	const hooks = "MODULE_DESK__HOOK__"
 	w := newWorks(t)
-	w.definition = moduletest.Apps()
+	withAccount := strings.Replace(moduletest.Apps(), register, "  steps: {company: [Add its address.]}\n", 1)
+	w.definition = withAccount
 	said := func(base string, roles ...string) []string {
 		t.Helper()
 		in := w.input(w.company(roles...))
@@ -1142,9 +1151,16 @@ func TestAnAccountWithoutAWebhookIsSaid(t *testing.T) {
 		t.Errorf("of an agent that is off it tells %q", got)
 	}
 
-	// WHERE A PERSON PASTES IT, their form says what is left to do.
-	w.definition = strings.Replace(w.definition, "  register: {by: program}\n", "  register: {by: program}\n  steps: {agent: [Add its address.]}\n", 1)
-	if got := said(public, robotAda, robotBob); got != nil {
-		t.Errorf("where a person pastes the address it tells of %q", got)
+	// WHERE A PERSON PASTES IT, their form says what is left to do, and where the program gives
+	// it to the vendor, the program does.
+	w.program["webhook"] = func(context.Context, asktest.Question) (any, error) { return ask.WebhookAnswer{}, nil }
+	for name, definition := range map[string]string{
+		"a person pastes": strings.Replace(withAccount, "{company: [Add its address.]}", "{company: [Add its address.], agent: [Add its own.]}", 1),
+		"the program has": moduletest.Apps(),
+	} {
+		w.definition = definition
+		if got := said(public, robotAda, robotBob); got != nil {
+			t.Errorf("where %s the address it tells of %q", name, got)
+		}
 	}
 }

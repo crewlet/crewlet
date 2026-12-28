@@ -284,18 +284,16 @@ func (c *calls) body(ctx context.Context, pieces []protocol.Piece) ([]byte, erro
 // ONLY THE ONE THE ENGINE MADE FOR THAT. Where a request puts what it holds, others may
 // read it again, and a key somebody typed is nobody's to see.
 func (c *calls) tell(ctx context.Context, s protocol.Secret) (string, error) {
-	switch {
-	case c.may.tells == "":
+	switch only := c.may.tells.place; {
+	case only == "":
 		return "", protocol.Refusal(fmt.Sprintf("the question %q has no secret to write into a body", c.do))
-	case s.Place != c.may.tells:
-		return "", protocol.Refusal(fmt.Sprintf("%q is written into no body: only %s is, which the engine made for the vendor",
-			s.Place, c.may.tells))
+	case s.Place != only:
+		return "", protocol.Refusal(fmt.Sprintf("%q is written into no body: only %s is, which the engine made for the vendor", s.Place, only))
 	}
-	v, _, err := c.asker.Stored(ctx, "", s.Place)
+	secret, err := c.asker.secret(ctx, c.may.tells)
 	if err != nil {
-		return "", fmt.Errorf("%s: %s: %w", c.asker.Connection, s.Place, err)
+		return "", err
 	}
-	secret, _ := v.(string)
 	switch {
 	case secret == "":
 		return "", protocol.Refusal(s.Place + " has no value yet")

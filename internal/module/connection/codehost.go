@@ -18,10 +18,10 @@ import (
 	"github.com/crewlet/crewlet/internal/module/deliver"
 )
 
-// listsAtOnce is how many agents are asked at one time for the repositories their
-// accounts cover: as many runs of one module as a node has at once (internal/module/host),
-// since one that waits for a place waits in its own minute.
-const listsAtOnce = 4
+// agentsAtOnce is how many agents a program is asked about at one time, each in a run of
+// its own: as many of one module as a node has at once (internal/module/host), since one
+// that waits for a place waits in its own minute.
+const agentsAtOnce = 4
 
 // CodeHost is a connection to an app that hosts the company's code, as the engine reads
 // one ([codehost.Service]). The file says how its addresses are written, and the module's
@@ -234,7 +234,7 @@ func (h *CodeHost) Covered(ctx context.Context) (all []Covered, whole bool, err 
 func (h *CodeHost) covered(ctx context.Context, able []string) (all []Covered, whole bool, err error) {
 	lists, errs := make([][]ask.CodeRepository, len(able)), make([]error, len(able))
 	var group errgroup.Group
-	group.SetLimit(listsAtOnce)
+	group.SetLimit(agentsAtOnce)
 	for i, agent := range able {
 		group.Go(func() error {
 			lists[i], errs[i] = h.with.Asker.CodeRepositories(ctx, agent)

@@ -33,7 +33,8 @@
 //     is lost with a run that ends there. One that cannot be sealed is told as
 //     `unkept`: the program undoes it.
 //   - A SECRET WRITTEN into the body of a request, the one the engine made for the
-//     vendor to prove its webhook with. A key somebody typed is written nowhere.
+//     vendor to prove what it sends to the address the question is about. A key
+//     somebody typed is written nowhere.
 //   - A SMALL MEMORY, on this node, for as long as the connection is to the same
 //     package and what the company gave stays as it is. It saves a program from asking
 //     twice, and may be empty at any time.

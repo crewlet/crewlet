@@ -216,8 +216,8 @@ func TestAPlaceAsOneText(t *testing.T) {
 }
 
 // EVENTS COME TO THE COMPANY'S ADDRESS, TO EACH AGENT'S, OR TO BOTH, and each has its steps
-// on its own form, where a person gives it to the vendor. Only one that a program registers
-// is kept current there by the engine: once the deployment's address moves, an agent's stays
+// on its own form, where a person gives it to the vendor. Only one that the program registers
+// is kept current there by the engine: once the deployment's address moves, any other stays
 // behind, whoever set it up.
 func TestWhereAConnectionsEventsArrive(t *testing.T) {
 	t.Parallel()
@@ -228,21 +228,26 @@ func TestWhereAConnectionsEventsArrive(t *testing.T) {
 		"    triage: {kind: agent, label: Who gets a ticket nobody owns, optional: true}\n", "").Replace(none)
 	const byProgram, atAgents = "  register: {by: program}\n", "    - Under **Webhooks**, add the address of {agent.name}.\n"
 	one := func(old, new string) string { return strings.Replace(moduletest.Apps(), old, new, 1) }
+	withAccount := strings.NewReplacer("  address: [agent, company]\n"+byProgram, "  address: agent\n", `{agent: "{agent.hook}", company: "{company.hook}"}`, `"{agent.hook}"`,
+		"  keeps:\n    hook: {secret: true, make: token}\n", "").Replace(moduletest.Apps())
 	for name, tc := range map[string]struct {
 		definition     string
 		company, agent string
 		pasted         []string // whose of the two a person gives the vendor
 		keeps          integration.Ingress
 	}{
-		"the company's":  {moduletest.Desk, "/webhooks/desk", "", []string{""}, integration.IngressOperator},
-		"each agent's":   {perAgent, "", "/webhooks/desk/ada", []string{"ada"}, integration.IngressOperator},
-		"by the program": {registers(t, false), "/webhooks/desk", "", nil, integration.IngressEngine},
-		"none":           {none, "", "", nil, integration.IngressNone},
-		"both, by the program and with the account": {moduletest.Apps(), "/webhooks/desk", "/webhooks/desk/ada", nil, integration.IngressOperator},
+		"the company's":        {moduletest.Desk, "/webhooks/desk", "", []string{""}, integration.IngressOperator},
+		"each agent's":         {perAgent, "", "/webhooks/desk/ada", []string{"ada"}, integration.IngressOperator},
+		"with each account":    {withAccount, "", "/webhooks/desk/ada", nil, integration.IngressOperator},
+		"by the program":       {registers(t, false), "/webhooks/desk", "", nil, integration.IngressEngine},
+		"none":                 {none, "", "", nil, integration.IngressNone},
+		"both, by the program": {moduletest.Apps(), "/webhooks/desk", "/webhooks/desk/ada", nil, integration.IngressEngine},
 		"both, the agents' by a person": {one(byProgram, byProgram+"  steps:\n    agent:\n  "+atAgents), "/webhooks/desk", "/webhooks/desk/ada",
 			[]string{"ada"}, integration.IngressOperator},
-		"both, the company's by a person": {one(byProgram, "  steps:\n    company: [Add the address.]\n"), "/webhooks/desk", "/webhooks/desk/ada",
+		"both, the company's by a person": {one(byProgram, byProgram+"  steps:\n    company: [Add the address.]\n"), "/webhooks/desk", "/webhooks/desk/ada",
 			[]string{""}, integration.IngressOperator},
+		"both, the company's by a person and the agents' with the account": {one(byProgram, "  steps:\n    company: [Add the address.]\n"),
+			"/webhooks/desk", "/webhooks/desk/ada", []string{""}, integration.IngressOperator},
 	} {
 		c := connected(t, tc.definition, "")
 		if got := c.Ingress(); got != tc.keeps {

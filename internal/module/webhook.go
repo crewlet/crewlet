@@ -20,8 +20,8 @@ type Webhook struct {
 	// ([Definition.Pasted]).
 	Steps map[Address][]vendortext.Text
 
-	// Register is [ByProgram] where the program gives the vendor the company's address, so
-	// that nobody has Steps to follow for that one.
+	// Register is [ByProgram] where the program gives the vendor every address that has no
+	// Steps ([Webhook.Registers]).
 	Register By
 
 	Proof      Proof
@@ -45,6 +45,12 @@ type Webhook struct {
 
 // Has reports whether w has such an address. A module without a webhook has none.
 func (w *Webhook) Has(a Address) bool { return w != nil && slices.Contains(w.Addresses, a) }
+
+// Registers reports whether the program is asked at every pass to see to it that the vendor
+// has that address of w's. One with steps is a person's to give.
+func (w *Webhook) Registers(a Address) bool {
+	return w.Has(a) && w.Register == ByProgram && len(w.Steps[a]) == 0
+}
 
 // Address is whose the address is that a vendor sends its events to.
 //
@@ -85,14 +91,14 @@ func (a Address) half() half {
 }
 
 // Pasted reports whether a person gives the vendor that address of d's webhook, and the
-// secret with it where the engine makes one. Nobody has to where the program registers the
-// company's, or makes the agent's account and the file has no steps for its address.
+// secret with it where the engine makes one. Nobody has to where the program registers it,
+// or makes the agent's account and the file has no steps for its address.
 func (d *Definition) Pasted(a Address) bool {
 	switch {
-	case !d.Webhook.Has(a):
+	case !d.Webhook.Has(a), d.Webhook.Registers(a):
 		return false
 	case a == AddressCompany:
-		return d.Webhook.Register != ByProgram
+		return true
 	}
 	return !d.Makes() || len(d.Webhook.Steps[a]) > 0
 }
@@ -215,7 +221,6 @@ func (a at) webhook() *Webhook {
 		"register": func(v at) {
 			register = &v
 			v.object(keys{"by": func(v at) { w.Register = oneOf(v, Bys) }}, "by")
-			v.asks(companyHalf)
 		},
 		"proof":      func(v at) { proof = &v },
 		"missed":     func(v at) { missed = &v },
@@ -237,14 +242,25 @@ func (a at) webhook() *Webhook {
 	if steps != nil {
 		steps.byAddress(w.Addresses, false, func(whose Address, v at) { w.Steps[whose] = v.steps(whose.half()) })
 	}
-	switch {
-	case register == nil:
-	case !w.Has(AddressCompany):
-		register.fail("is for one address of the company's: an agent's own goes to the vendor with its account, or by steps")
-	case len(w.Steps[AddressCompany]) > 0:
-		register.fail("is the program's to do, so nobody has steps to follow: write one of the two")
+	if register != nil {
+		register.registers(w)
 	}
 	return w
+}
+
+// registers holds that w has an address without steps, which is the program's to register,
+// and that it may bring what is kept with each of those.
+func (a at) registers(w *Webhook) {
+	var brings []half
+	for _, whose := range w.Addresses {
+		if len(w.Steps[whose]) == 0 {
+			brings = append(brings, whose.half())
+		}
+	}
+	if len(brings) == 0 {
+		a.fail("is the program's to do, so nobody has steps to follow: write one of the two for each address")
+	}
+	a.asks(brings...)
 }
 
 // missed reads how the events that nobody took at these addresses come again. The program

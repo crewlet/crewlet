@@ -53,7 +53,7 @@ program:
 var Forge string
 
 // Apps is the robots' service where each robot is an app, with a webhook of its own whose
-// secret comes with the robot. Beside those the company has one, which the program registers.
+// secret comes with the robot. Beside those the company has one. The program registers them all.
 func Apps() string {
 	return strings.NewReplacer("  check: {by: program}\n", `  keeps:
     hook: {secret: true, make: token}
