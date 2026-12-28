@@ -288,6 +288,7 @@
 | `email/mailready` | Says which DNS entries a company's email needs, ready to paste, and whether each stands: yes, no, or nobody can tell. It asks the DNS through whoever calls it. |
 | `email/mailserver` | Takes emails in, opens them, and carries them to other mail servers, in walled-off processes of the engine's own binary: starts these, answers what they ask, and believes nothing they say. |
 | `email/mailtext` | Reads a message's header lines, addresses, character sets and links one way for all of the engine's email. |
+| `email/proxyline` | Reads the PROXY line by which a load balancer names the mail server that it brings, and not one byte behind it. |
 | `email/smtptalk` | Speaks SMTP over a connection somebody else opened: takes messages and asks a door about each, or delivers one and says what became of it. |
 | `platformmail` | Opt-in mail through an operator's hook: template-only mail, signed, queued sealed in the coordination store and retried until the hook takes or refuses it. |
 | `webpush` | Sends one encrypted message to one browser through its own push service (Web Push), and says what the service answered. |

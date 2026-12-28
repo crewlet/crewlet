@@ -59,7 +59,7 @@ var goPackages = sync.OnceValue(func() map[string]bool {
 		"period": true, "personpush": true, "phase": true, "pickup": true, "placement": true,
 		"plainjson": true, "platformmail": true, "prefetch": true, "procgroup": true,
 		"procgrouptest": true, "procfs": true, "prompts": true, "protocol": true,
-		"prefixgate": true, "prereqtest": true, "presence": true, "programtest": true, "provenance": true, "publishgate": true,
+		"prefixgate": true, "prereqtest": true, "presence": true, "programtest": true, "provenance": true, "proxyline": true, "publishgate": true,
 		"provision": true, "pushdevice": true, "pushduty": true, "queries": true, "queue": true, "queuetest": true, "raftpeer": true, "readaudit": true, "reads": true, "recordseal": true, "redeliver": true, "redelivertest": true,
 		"redact": true, "registry": true, "repoconfigapi": true, "research": true, "redacttest": true, "references": true, "reference": true, "regexlit": true, "regexlittest": true, "repoconfig": true, "rendezvous": true, "replicated": true, "routing": true, "runner": true, "runanswer": true, "runstep": true, "runtoken": true,
 		"s3fake": true, "s3obj": true, "sandbox": true, "sandboxtest": true, "boxscripttest": true, "scenario": true, "searchconsole": true,
