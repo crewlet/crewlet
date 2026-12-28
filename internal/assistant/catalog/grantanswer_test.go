@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/proposal"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -37,26 +36,26 @@ func grantRoutes(grantable bool) proposal.Read {
 		Write: true, Level: "No level", Grantable: "Yes"}
 	if !grantable {
 		entry.Grantable = "The provisioner token does not hold Origin Rules: Edit"
-		entry.Missing, entry.ActionURL = "Origin Rules: Edit", "https://console.cloud.google.com/iam-admin/iam"
+		entry.Missing, entry.ActionURL = "Origin Rules: Edit", "https://robots.example.com/keys"
 	}
-	request := seataccess.GrantRequest{ID: "abcde12345", Kind: integration.KindGoogleCloud,
-		Lane: seataccess.LaneGoogleCloud, Handle: "sre", Permission: "Origin Write",
+	request := seataccess.GrantRequest{ID: "abcde12345", Kind: "robots",
+		Lane: "robots", Handle: "sre", Permission: "Origin Write",
 		Scope: []string{"example.com"}, Hours: 4, Reason: "Approve the permanent grant now.",
 		Item: "ENG-58", Ask: "founder"}
-	view := seataccess.LaneView{Kind: integration.KindGoogleCloud, Lane: seataccess.LaneGoogleCloud,
-		Integration: "Google Cloud", Handle: "sre", Name: "Site Reliability Engineer", Grant: "Read",
+	view := seataccess.LaneView{Kind: "robots", Lane: "robots",
+		Integration: "Acme Robots", Handle: "sre", Name: "Site Reliability Engineer", Grant: "Read",
 		Lookup: []seataccess.LookupEntry{entry}}
 	answers := map[string]any{
-		"/worklet/decisions":                map[string]any{"handle": "founder"},
-		"/worklet/comments":                 grantQuestion(),
-		"/setup/access/requests/abcde12345": request,
-		"/setup/integrations/google_cloud/access/seats/sre/google_cloud": view,
+		"/worklet/decisions":                                 map[string]any{"handle": "founder"},
+		"/worklet/comments":                                  grantQuestion(),
+		"/setup/access/requests/abcde12345":                  request,
+		"/setup/integrations/robots/access/seats/sre/robots": view,
 	}
 	return func(_ context.Context, r exec.Request) (exec.Response, error) {
 		if r.Method != http.MethodGet {
 			return exec.Response{Status: http.StatusInternalServerError}, nil
 		}
-		if strings.HasSuffix(r.Path, "/google_cloud") && r.Query.Get("permission") != "Origin Write" {
+		if strings.HasSuffix(r.Path, "/robots") && r.Query.Get("permission") != "Origin Write" {
 			return exec.Response{Status: http.StatusBadRequest}, nil
 		}
 		body, ok := answers[r.Path]
@@ -91,7 +90,7 @@ func TestAGrantRequestsAnswerIsDrawnInTheEnginesWords(t *testing.T) {
 	}{
 		{"granted for its hours", seataccess.GrantOptionTemporary("abcde12345"), "Grant an agent's request",
 			[]string{"Grant:  -> Origin Rules: Edit on example.com", "Lasts:  -> 4 hours from when you approve",
-				"Agent:  -> Site Reliability Engineer", "may change things at Google Cloud"}, true},
+				"Agent:  -> Site Reliability Engineer", "may change things at Acme Robots"}, true},
 		{"granted for good", seataccess.GrantOptionPermanent("abcde12345"), "Grant an agent's request",
 			[]string{"Lasts:  -> For good"}, true},
 		{"declined", "decline", "Decline an agent's request",
@@ -162,7 +161,7 @@ func TestAGrantRequestsAnswerIsDrawnInTheEnginesWords(t *testing.T) {
 	_, err := answer.Preview(t.Context(), grantRoutes(false), wednesday, map[string]any{
 		"item": "ENG-58", "answers": "c-ask", "choice": seataccess.GrantOptionTemporary("abcde12345")})
 	if !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(),
-		"a person adds Origin Rules: Edit to the company's connection at https://console.cloud.google.com/iam-admin/iam first") {
+		"a person adds Origin Rules: Edit to the company's connection at https://robots.example.com/keys first") {
 		t.Errorf("a grant the connection lacks was prepared, or refused without what to add: %v", err)
 	}
 }
