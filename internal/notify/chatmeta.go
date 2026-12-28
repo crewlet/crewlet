@@ -76,9 +76,9 @@ const (
 //
 // Shared is the operative word. A backend may carry private keys beside
 // these, as Chatlet does, and they are read by that backend's own prompt and by
-// nothing else, which is why they are not here. What IS here is read across the tree, so a key in this list that
-// nothing reads is work that looks done, and a spine reader that spells one
-// itself is a contract with no other end.
+// nothing else, which is why they are not here. What IS here is read across the
+// tree, so a key in this list that nothing reads is work that looks done, and a
+// spine reader that spells one itself is a contract with no other end.
 func ChatKeys() []string {
 	return []string{
 		TransportField,

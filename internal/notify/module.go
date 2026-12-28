@@ -37,14 +37,13 @@ import (
 // Durable and the fleet's, because no app says which conversations a seat is in:
 // this IS that state, and in memory every restart would make every seat deaf to
 // its own. The seat is named by its immutable handle (ADR-0013).
-//
-// Follow writes the reason choose answers, run against the record the write lands
-// on, so no choice is made over a reason another node wrote a moment before: the
-// STRONGER of two parsed at once stays ([keep]), and the store ranks nothing.
-// Every call writes, an unchanged reason included: the write is the follow's
-// activity stamp. A follow ends at until, or where that is zero when the
-// conversation has been quiet for the store's own while.
 type ModuleFollows interface {
+	// Follow writes the reason choose answers, run against the record the write
+	// lands on, so no choice is made over a reason another node wrote a moment
+	// before: the STRONGER of two parsed at once stays ([keep]), and the store
+	// ranks nothing. Every call writes, an unchanged reason included: the write is
+	// the follow's activity stamp. A follow ends at until, or where that is zero
+	// when the conversation has been quiet for the store's own while.
 	Follow(ctx context.Context, backend, seat, channel, thread string, at, until time.Time,
 		choose func(held string, following bool) string) (string, error)
 
