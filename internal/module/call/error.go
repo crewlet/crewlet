@@ -48,7 +48,7 @@ type Error struct {
 	Wait time.Duration
 
 	// OfBase is a no to the credential of the connection that this one rests on, which a
-	// product's request was to be signed with and which is put right there.
+	// product's request was signed with, or was to be, and which is put right there.
 	OfBase bool
 
 	// Spent is the company's setting that the request uses up ([module.Issued.Next]), empty

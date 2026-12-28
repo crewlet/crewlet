@@ -333,6 +333,8 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 		return answer, nil
 	}
 	failed.Outcome, failed.Says = answer.Outcome, c.says(resp, doc, text)
+	// What it may do is the product's to ask for, and whether it is taken the base's.
+	failed.OfBase = p.ofBase && failed.Outcome == module.Refused
 	failed.page = httpx.IsPage(resp.Header.Get("Content-Type"), text)
 	if len(text) <= maxNo {
 		failed.answer = answer

@@ -55,6 +55,10 @@ type prepared struct {
 	account string
 	spends  string // [For.spends]
 
+	// ofBase says that all of what proves who asks is the credential of the connection
+	// that this one rests on, so a no to that is one to theirs ([Error.OfBase]).
+	ofBase bool
+
 	// passed says that a program reads the answer itself, and room is asked for that
 	// as it comes in ([Passed.Room]).
 	passed bool
@@ -350,6 +354,22 @@ func ofBase(err error) error {
 	return err
 }
 
+// signsAsBase reports whether every secret in a is the base's. A name or an address of this
+// connection's own beside them proves nothing.
+func (c *Caller) signsAsBase(a *module.Auth) bool {
+	of := false
+	for _, place := range a.Places() {
+		switch {
+		case !c.def.Secret(place):
+		case !strings.HasPrefix(place, "base."):
+			return false
+		default:
+			of = true
+		}
+	}
+	return of
+}
+
 // credential is all of what i brings for a place of p's request, AND THE SAME FOR
 // EVERY PLACE THAT NAMES ITS PARTS: another fetch may be done between two of them.
 func (c *Caller) credential(ctx context.Context, p *prepared, to For, place string, i *module.Issued) (string, error) {
@@ -371,6 +391,7 @@ func (c *Caller) credential(ctx context.Context, p *prepared, to For, place stri
 // sign adds what a says to the request, and query to its address, and answers its JSON
 // body. A signature over the whole comes after everything else ([Caller.finish]).
 func (c *Caller) sign(a *module.Auth, p *prepared, values module.Values, query, form url.Values, body any) (any, error) {
+	p.ofBase = c.signsAsBase(a)
 	made := map[string]string{}
 	signed := module.Values(func(place string) (any, bool, error) {
 		if made[place] == "" {
