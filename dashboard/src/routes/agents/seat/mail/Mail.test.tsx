@@ -406,13 +406,19 @@ describe("one conversation", () => {
   });
 
   // THE AGENT WROTE OTHER WORDS because the check turned the first ones down, and a text is asked
-  // for once. Mutation: one question for both, and the words that were turned down stand as sent.
+  // for once. That it is to write them is counted when the check asks, so only the time tells that it
+  // has. Mutation: go by the count, or by the size, which may be the same: the words that were turned
+  // down stand as the ones that leave.
   test("an answer that was written anew says its new words", async () => {
-    let [row, text] = [sent({ state: "rewrite" }), "The first words"];
+    const asked = { rewrites: 1, at: "2026-12-28T10:15:00Z" };
+    let [row, text] = [sent({ ...asked, state: "rewrite" }), "The first words"];
     await opened(() => [row], { over: { email_message: () => whole(row, { text }) } });
     await choose(/Invoice 2231/);
     expect(await screen.findByText("The first words")).toBeTruthy();
-    [row, text] = [sent({ state: "checking", rewrites: 1 }), "Other words"];
+    [row, text] = [
+      sent({ ...asked, state: "checking", at: "2026-12-28T10:20:00Z" }),
+      "Other words",
+    ];
     act(() => void document.dispatchEvent(new Event("visibilitychange")));
     expect(await screen.findByText("Other words")).toBeTruthy();
     expect(screen.queryByText("The first words")).toBeNull();

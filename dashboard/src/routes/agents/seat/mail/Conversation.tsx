@@ -274,8 +274,9 @@ function Email({
       {!hasWords(row) ? (
         instead && <p className="t-caption">{instead}</p>
       ) : opened ? (
-        // ASKED AGAIN WHERE THE AGENT WROTE OTHER WORDS: the text of an email is asked for once.
-        <Said key={`${row.rewrites} ${row.size}`} row={row} agent={agent} side={side} />
+        // ASKED AGAIN WHERE THE AGENT WROTE OTHER WORDS, which gives an email another time. Its text is
+        // asked for once.
+        <Said key={row.at} row={row} agent={agent} side={side} />
       ) : (
         <div>
           <Button size="small" variant="ghost" onClick={() => setOpened(true)}>
