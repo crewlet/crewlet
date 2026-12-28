@@ -349,7 +349,6 @@ type AccessVerb =
   | "rotate"
   | "restore"
   | "ungrant"
-  | "approve"
   | "observe";
 
 /** One thing a sync does at the vendor, or one thing a person must do there. */

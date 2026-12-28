@@ -15,7 +15,7 @@ package notify
 const (
 	// ChannelField is the backend's own id for the surface a message
 	// arrived on. Opaque: only the producing backend may read structure
-	// out of it, which is what [AddressRule.DMPrefix] is guarded by.
+	// out of it.
 	ChannelField = "channel"
 
 	// ChannelTypeField is the BACKEND'S OWN word for that surface — "im",
@@ -29,8 +29,8 @@ const (
 	// reason about.
 	ChannelNameField = "channel_name"
 
-	// MessageIDField is this message's own id — a Slack timestamp — which
-	// is the reference for acting on the message rather than replying to it.
+	// MessageIDField is this message's own id, the reference for acting on
+	// the message rather than replying to it.
 	MessageIDField = "ts"
 
 	// ThreadField is the thread a message is a reply IN, and EMPTY for a
@@ -48,9 +48,9 @@ const (
 	// colleague by it.
 	UserField = "user"
 
-	// FollowReasonField is why THIS MESSAGE reached the seat — one of the
-	// [FollowReason] values, and empty for a top-level message that
-	// triggered nothing.
+	// FollowReasonField is why THIS MESSAGE reached the seat, in the
+	// backend's own reasons ([AddressRule.Follows]), and empty for a
+	// top-level message that triggered nothing.
 	FollowReasonField = "thread_follow_reason"
 
 	// FollowingField is why the seat is in this THREAD at all, present
@@ -75,11 +75,10 @@ const (
 // conversation, who, and why it reached this seat.
 //
 // Shared is the operative word. A backend may carry private keys beside
-// these — Slack's `app_id` — and they are read
-// by that backend's own prompt and by nothing else, which is why they are
-// not here. What IS here is read across the tree, so a key in this list that
-// nothing reads is work that looks done, and a spine reader that spells one
-// itself is a contract with no other end.
+// these, as Chatlet does, and they are read by that backend's own prompt and by
+// nothing else, which is why they are not here. What IS here is read across the
+// tree, so a key in this list that nothing reads is work that looks done, and a
+// spine reader that spells one itself is a contract with no other end.
 func ChatKeys() []string {
 	return []string{
 		TransportField,

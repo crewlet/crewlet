@@ -48,10 +48,6 @@ func (m *moduleRig) Follow(ctx context.Context, backend, seat, channel, thread s
 	return m.coord.Follow(ctx, backend, seat, channel, thread, at, until, choose)
 }
 
-func (m *moduleRig) Following(ctx context.Context, backend, seat, channel, thread string, at time.Time) (string, bool, error) {
-	return m.coord.Following(ctx, backend, seat, channel, thread, at)
-}
-
 func (m *moduleRig) Followers(ctx context.Context, backend, channel, thread string, at time.Time) (map[string]string, error) {
 	if m.follows != nil {
 		return nil, m.follows

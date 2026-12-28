@@ -1312,6 +1312,9 @@ type qwenMemoryStep struct {
 	Agent string `json:"agent"`
 	Phase string `json:"phase"`
 
+	// Prompt is the request's promptId, "prompt_hook" for a hook's.
+	Prompt string `json:"prompt,omitempty"`
+
 	// Outcome is an end's, `success` for "".
 	Outcome string `json:"outcome,omitempty"`
 
@@ -1321,10 +1324,15 @@ type qwenMemoryStep struct {
 	Content string `json:"content,omitempty"`
 
 	// Ended and Failed count that many more requests of the session's as ended, well
-	// or not, unannounced, as an extraction's are from 0.32.0; Record leaves the
+	// or not, unannounced, as an extraction's are from 0.32.0, on Model ("" for the
+	// run's own), a failed one with Status ("" for 500) and, of an agent's, its kind,
+	// Source; Record leaves the
 	// record of one that ended well (extracted, in the stand-in).
 	Ended  int    `json:"ended,omitempty"`
 	Failed int    `json:"failed,omitempty"`
+	Status string `json:"status,omitempty"`
+	Model  string `json:"model,omitempty"`
+	Source string `json:"source,omitempty"`
 	Record string `json:"record,omitempty"`
 
 	// When is "agent" for a step between two of the main agent's requests, "late" for
@@ -1572,9 +1580,9 @@ func TestAQwenRunWaitsForTheNotesItsRecallRewrites(t *testing.T) {
 // A QWEN RUN WAITS FOR ITS MEMORY'S EXTRACTION, which 0.32.0 announces nothing of: until
 // its record says that this session's, begun no earlier than the turn's last request,
 // ended well, or it goes over to an agent, waited for as any is. A FAILURE IS TAKEN FOR
-// ONE ONLY WHERE IT CAN BE NOTHING ELSE (extracted, in the helper); all else is waited
-// for until Qwen Code's own limit, the run then marked short of a request. One over as
-// the answer comes leaves no pass and no marker.
+// ONE WHERE A KEY WAS REFUSED, or where it can be nothing else (extracted, in the
+// helper), never a Stop hook's, which Qwen Code announces; all else is waited for until Qwen Code's own limit, the run then marked short
+// of a request. One over as the answer comes leaves no pass and no marker.
 //
 // Mutations, each red: wait for an agent's start alone; loosen or tighten what the
 // record must say, or read it in one form or place alone; take one request answered for
@@ -1604,6 +1612,14 @@ func TestAQwenRunWaitsForItsMemorysExtraction(t *testing.T) {
 	}
 	noted := map[string]any{"file_path": "<dir>/memory/projects/-a-box/memory/project/1.md"}
 	limited := map[string]any{"memoryExtractMs": 6000}
+	const second = `{"fastModel":"other"}`
+	// hook is a Stop hook's request of a model, which failed before the prompt's answer:
+	// announced under named, counted under model.
+	hook := func(named, model, status string) []qwenMemoryStep {
+		return []qwenMemoryStep{{When: "turn", ID: "h1", Prompt: "prompt_hook", Model: named, Phase: "started"},
+			{When: "turn", ID: "h1", Prompt: "prompt_hook", Model: named, Phase: "ended", Outcome: "error"}, {When: "turn", Failed: 1, Status: status, Model: model}}
+	}
+	refusedToo := qwenMemoryStep{Ms: 300, Failed: 1, Status: "401"}
 	for name, tc := range map[string]struct {
 		steps  []qwenMemoryStep
 		config map[string]any
@@ -1615,6 +1631,7 @@ func TestAQwenRunWaitsForItsMemorysExtraction(t *testing.T) {
 		env    string
 		sent   int
 		ended  string // the memory pass's end, "" for a run that waits for none
+		said   string // what the run's log says of a request refused, "" for nothing
 	}{
 		"slower than an agent's start":           {steps: []qwenMemoryStep{slow}, sent: 1, ended: "done"},
 		"begun in the request's own millisecond": {steps: []qwenMemoryStep{{Ms: 4000, Record: "equal"}}, sent: 1, ended: "done"},
@@ -1625,8 +1642,67 @@ func TestAQwenRunWaitsForItsMemorysExtraction(t *testing.T) {
 		"an earlier turn's, ending late":         {steps: []qwenMemoryStep{{Ms: 300, Record: "earlier"}, slow}, sent: 2, ended: "done"},
 		"another session's meanwhile":            {steps: []qwenMemoryStep{{Ms: 300, Record: "other"}, slow}, sent: 2, ended: "done"},
 		"refused":                                {steps: []qwenMemoryStep{{Ms: 300, Failed: 1}, never}, sent: 1, ended: "done"},
-		"asked again for an exact quote":         {steps: []qwenMemoryStep{{Ms: 300, Ended: 1}, slow}, sent: 2, ended: "done"},
-		"asked twice for nothing usable":         {steps: []qwenMemoryStep{{Ms: 300, Ended: 1}, {Ms: 300, Ended: 1}, never}, sent: 2, ended: "done"},
+		"refused before the prompt's answer":     {steps: []qwenMemoryStep{{When: "turn", Failed: 1, Status: "401"}, never}, sent: 1, ended: "done", said: "was refused (401)"},
+		"its key refused, a second model's": {home: second, steps: []qwenMemoryStep{{Ms: 300, Failed: 1, Status: "401", Model: "other"}, never},
+			sent: 1, ended: "done", said: `extraction failed: the model "other" was refused (401)`},
+		"its key refused before the prompt's answer": {home: second, steps: []qwenMemoryStep{{When: "turn", Failed: 1, Status: "401", Model: "other"}, never},
+			sent: 1, ended: "done", said: `extraction failed: the model "other" was refused (401)`},
+		"refused with a 403": {steps: []qwenMemoryStep{{Ms: 300, Failed: 1, Status: "403"}, never},
+			sent: 1, ended: "done", said: `extraction failed: the model "stub-model" was refused (403)`},
+		"slow, a second model's title refused with a 403": {home: second, steps: []qwenMemoryStep{{Ms: 300, Failed: 1, Status: "403", Model: "other"}, slow},
+			sent: 2, ended: "done"},
+		"its key refused with another's request begun": {home: second, steps: []qwenMemoryStep{about("started", 100), about("ended", 100),
+			{Ms: 100, Failed: 1, Status: "401", Model: "other"}, never}, sent: 3, ended: "done", said: "was refused (401)"},
+		"slow, a second model's title failed": {home: second, steps: []qwenMemoryStep{{Ms: 300, Failed: 1, Status: "429", Model: "other"}, slow},
+			sent: 2, ended: "done"},
+		"slow, a second model's title answered": {home: second, steps: []qwenMemoryStep{{Ms: 300, Ended: 2, Model: "other"}, slow}, sent: 2, ended: "done"},
+		"slow, a key refused within the turn": {home: second, steps: []qwenMemoryStep{{When: "agent", Failed: 1, Status: "401", Model: "other"}, slow},
+			sent: 2, ended: "done"},
+		"slow, the run's own model refused since": {home: second, steps: []qwenMemoryStep{{Ms: 100, ID: "m1", Phase: "started"},
+			{Ms: 100, Failed: 1, Status: "401"}, {ID: "m1", Phase: "ended", Outcome: "error"}, slow}, sent: 4, ended: "done"},
+		"slow, a hook's request failed":                     {steps: append(hook("", "", "500"), slow), sent: 4, ended: "done"},
+		"slow, a hook's request refused":                    {steps: append(hook("", "", "401"), slow), sent: 4, ended: "done"},
+		"slow, a hook's own model refused":                  {steps: append(hook("hook", "hook", "401"), slow), sent: 4, ended: "done"},
+		"slow, a hook's refused, told of no model":          {home: second, steps: append(hook("unnamed", "other", "401"), slow), sent: 4, ended: "done"},
+		"slow, a hook's refused, its model respelt":         {home: second, steps: append(hook("openai:other", "other", "401"), slow), sent: 4, ended: "done"},
+		"slow, a hook's second model refused":               {home: second, steps: append(hook("other", "other", "401"), slow), sent: 4, ended: "done"},
+		"slow, its recall failed before the answer":         {steps: []qwenMemoryStep{{When: "turn", Failed: 1}, slow}, sent: 2, ended: "done"},
+		"slow, the run's own model refused beside a second": {home: second, steps: []qwenMemoryStep{{Ms: 300, Ended: 1, Model: "other"}, refusedToo, slow}, sent: 3, ended: "done"},
+		"its key refused, no row for the second":            {home: second, steps: []qwenMemoryStep{refusedToo, never}, sent: 1, ended: "done", said: `the model "stub-model" was refused (401)`},
+		"its key refused, the second as Qwen Code's menu writes it": {home: `{"fastModel":"openai:other\u0000https://example.com/v1"}`,
+			steps: []qwenMemoryStep{{Ms: 300, Failed: 1, Status: "401", Model: "other"}, never}, sent: 1, ended: "done", said: `the model "other" was refused (401)`},
+		"refused before the answer, a hook's own model answered": {steps: []qwenMemoryStep{{When: "turn", ID: "h1", Prompt: "prompt_hook", Model: "hook", Phase: "started"},
+			{When: "turn", ID: "h1", Prompt: "prompt_hook", Model: "hook", Phase: "ended"}, {When: "turn", Failed: 1, Status: "401"}, never},
+			sent: 3, ended: "done", said: "was refused (401)"},
+		"refused as a hook's was": {steps: append(hook("", "", "401"), refusedToo, never), sent: 4, ended: "done", said: "was refused (401)"},
+		"refused as a hook's was, with a second model": {home: second, steps: append(hook("", "", "401"), refusedToo, never),
+			config: limited, sent: 4, ended: "cut"},
+		"slow, a title refused, the settings gone since": {home: second, steps: []qwenMemoryStep{{When: "turn", File: "../home/.qwen/settings.json"},
+			{Ms: 300, Failed: 1, Status: "403", Model: "other"}, slow}, sent: 3, ended: "done"},
+		"slow, a title refused, the settings there since": {home: "{}", steps: []qwenMemoryStep{{When: "turn", File: "../home/.qwen/settings.json", Content: second},
+			{Ms: 300, Failed: 1, Status: "403", Model: "other"}, slow}, sent: 3, ended: "done"},
+		"its key refused, the settings gone since": {home: second, steps: []qwenMemoryStep{{When: "turn", File: "../home/.qwen/settings.json"},
+			{Ms: 300, Failed: 1, Status: "401", Model: "other"}, never}, sent: 2, ended: "done", said: `the model "other" was refused (401)`},
+		"slow, an agent of another kind refused": {steps: []qwenMemoryStep{{Ms: 300, Failed: 1, Status: "401", Source: "general-purpose"}, slow},
+			sent: 2, ended: "done"},
+		"an agent refused its key": {steps: []qwenMemoryStep{{Ms: 300, ID: "e1", Agent: agent, Phase: "started"},
+			{Failed: 1, Status: "429", Source: "managed-auto-memory-extractor"}, {Failed: 1, Status: "401", Source: "managed-auto-memory-extractor"}, {ID: "e1", Agent: agent, Phase: "ended", Outcome: "error"}, never},
+			config: map[string]any{"passRetryMs": 60_000}, sent: 4, ended: "done", said: `managed-auto-memory-extractor ended: the model "stub-model" was refused (401)`},
+		"an agent refused with a 403": {steps: []qwenMemoryStep{{Ms: 300, ID: "e1", Agent: agent, Phase: "started"},
+			{Failed: 1, Status: "403", Source: "managed-auto-memory-extractor"}, {ID: "e1", Agent: agent, Phase: "ended", Outcome: "error"}, never},
+			config: map[string]any{"passRetryMs": 60_000}, sent: 3, ended: "done", said: `managed-auto-memory-extractor ended: the model "stub-model" was refused (403)`},
+		"an agent refused for now, its last model's key before": {steps: []qwenMemoryStep{
+			{Ms: 300, Failed: 1, Status: "429", Source: "managed-auto-memory-extractor"}, {Ms: 100, Failed: 1, Status: "401", Model: "other", Source: "managed-auto-memory-extractor"},
+			{ID: "e1", Agent: agent, Phase: "started"}, {Ms: 100, Failed: 1, Status: "429", Source: "managed-auto-memory-extractor"},
+			{ID: "e1", Agent: agent, Phase: "ended", Outcome: "error"},
+			{Ms: 4000, ID: "e2", Agent: agent, Phase: "started"}, {ID: "e2", Agent: agent, Phase: "ended"}, never},
+			config: map[string]any{"passRetryMs": 15_000}, sent: 7, ended: "done"},
+		"an agent refused for now": {steps: []qwenMemoryStep{{Ms: 300, ID: "e1", Agent: agent, Phase: "started"},
+			{Failed: 1, Status: "429", Source: "managed-auto-memory-extractor"}, {ID: "e1", Agent: agent, Phase: "ended", Outcome: "error"},
+			{Ms: 4000, ID: "e2", Agent: agent, Phase: "started"}, {ID: "e2", Agent: agent, Phase: "ended"}, never},
+			config: map[string]any{"passRetryMs": 15_000}, sent: 5, ended: "done"},
+		"asked again for an exact quote": {steps: []qwenMemoryStep{{Ms: 300, Ended: 1}, slow}, sent: 2, ended: "done"},
+		"asked twice for nothing usable": {steps: []qwenMemoryStep{{Ms: 300, Ended: 1}, {Ms: 300, Ended: 1}, never}, sent: 2, ended: "done"},
 		"asked twice, its record a moment later": {steps: []qwenMemoryStep{{Ms: 3000, Ended: 2}, {Ms: 300, Record: "this"}, never},
 			config: map[string]any{"passIdleMs": 3000}, sent: 2, ended: "done"},
 		"gone over to an agent that leaves no record": {steps: []qwenMemoryStep{{Ms: 300, ID: "e1", Agent: agent, Phase: "started"},
@@ -1680,6 +1756,10 @@ func TestAQwenRunWaitsForItsMemorysExtraction(t *testing.T) {
 			run, sent := qwenMemoryRun(t, tc.steps, files, config, env...)
 			if sent != tc.sent {
 				t.Errorf("Qwen Code's stdin closed once it had taken %d of the steps, want %d", sent, tc.sent)
+			}
+			said := run.stderr.String()
+			if tc.said != "" && !strings.Contains(said, tc.said) || strings.Contains(said, "was refused") != strings.Contains(tc.said, "was refused") {
+				t.Errorf("the run's log says %q, want %q of a request refused", said, tc.said)
 			}
 			finishing, ended := run.passes(t)
 			if tc.ended == "" {

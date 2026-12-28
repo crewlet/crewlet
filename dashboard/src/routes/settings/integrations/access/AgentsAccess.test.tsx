@@ -931,9 +931,9 @@ test("a wait says the one thing to do, and links where the engine says", () => {
       sync: {
         at: new Date().toISOString(),
         outcome: "waiting",
-        steps: [{ op: "create", verb: "approve", by: "you", text: "Approve it", done: false }],
+        steps: [{ op: "create", verb: "create", by: "you", text: "Approve it", done: false }],
         error: {
-          step: "approve",
+          step: "create",
           said: "The app is waiting for an owner to approve its install.",
           remedy: "An organization owner approves it under Installed apps.",
           actor: "you",

@@ -7,9 +7,9 @@ import (
 )
 
 // Sequenced is the instant the app that sent a delivery gives what it
-// announces, read off its payload (Slack's message ts, Jira's timestamp), and
-// Late, the longest that app documents delivering one late: its retry window,
-// cited at each backend's constant.
+// announces, read off its payload (Jira's timestamp, the time a module's file
+// names), and Late, the longest that app documents delivering one late: its retry
+// window, cited at each backend's constant.
 //
 // THE APP'S CLOCK, because it is ONE clock for a whole conversation: replies
 // to one thread that reach two of this fleet's nodes are stamped at receipt by

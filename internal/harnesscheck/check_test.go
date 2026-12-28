@@ -361,6 +361,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 					"once is over, and a run need not wait for another")
 			}
 		})
+		c.fact(t, "memory-refused", func(f *fact) { c.saysWhoRefusedItsMemory(t, f) })
 	}
 
 	// LAST, since a call that meets a limit sits the entry out.
