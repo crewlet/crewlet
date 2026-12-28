@@ -79,7 +79,7 @@ answers:
                 offered: true
                 holds: own
                 status: none
-                guide: {back: {kind: file, accept: .p8}}
+                guide: {back: {kind: token}}
 question: Is it still like that?
 script:
   - call: read_api

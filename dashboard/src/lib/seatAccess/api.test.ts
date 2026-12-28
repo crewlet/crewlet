@@ -157,10 +157,7 @@ test("an identity is handed in to its own route, and given up with a DELETE ther
   });
   await accessApi.identity("storefront", "growth", "storefront", {
     way: "handed_in",
-    value: "-----BEGIN PRIVATE KEY-----",
-    file_name: "AuthKey_TESTKEY001.p8",
-    id: "TESTKEY001",
-    detail: "85012345",
+    value: "a-token",
   });
   const keep = calls.at(-1)!;
   expect(keep.url).toContain(
@@ -169,10 +166,7 @@ test("an identity is handed in to its own route, and given up with a DELETE ther
   expect(keep.init.method).toBe("POST");
   expect(JSON.parse(String(keep.init.body))).toEqual({
     way: "handed_in",
-    value: "-----BEGIN PRIVATE KEY-----",
-    file_name: "AuthKey_TESTKEY001.p8",
-    id: "TESTKEY001",
-    detail: "85012345",
+    value: "a-token",
   });
   // GIVEN UP WHERE THE VENDOR KEEPS A COMPANY IDENTITY.
   await accessApi.useCompany("meta_ads", "growth", "meta_ads");

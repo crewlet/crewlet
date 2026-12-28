@@ -155,7 +155,7 @@ func TestARevisionHoldsWhatItChangedOnAPlanChosenMeanwhile(t *testing.T) {
 				map[string]any{"id": "tell", "title": "Tell the team", "kind": "outside",
 					"open":   map[string]any{"integration": "meta_ads", "place": "system_users"},
 					"verify": "The team says so."})}
-			f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(false, &status, nil),
+			f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(&status),
 				Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
 					assistanttest.Tool(t, catalog.RevisePlanTool)},
 				Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
@@ -268,7 +268,7 @@ func TestEachRevisionOfAPlanIsRecordedUnderItsOwnOperation(t *testing.T) {
 		"open":   map[string]any{"integration": "meta_ads", "place": "system_users"},
 		"verify": "The team answers."}
 	steps := keyPlan["steps"].([]any)
-	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(false, &status, nil),
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(&status),
 		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
 			assistanttest.Tool(t, catalog.RevisePlanTool)},
 		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
@@ -326,7 +326,7 @@ func TestARevisionWhoseCardWasNotRecordedLeavesThePlanAsAReloadReadsIt(t *testin
 		map[string]any{"id": "tell", "title": "Tell the team", "kind": "outside",
 			"open":   map[string]any{"integration": "meta_ads", "place": "system_users"},
 			"verify": "The team says so."})}
-	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(false, &status, nil),
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(&status),
 		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
 			assistanttest.Tool(t, catalog.RevisePlanTool)},
 		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
@@ -404,7 +404,7 @@ func TestAMoveReadOnAnOlderRevisionKeepsANewerRevisionsHold(t *testing.T) {
 			status := "none"
 			admin := evals.Person("ada", "ada", iam.GrantAdmin)
 			f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin,
-				Handler: identityRig(false, &status, nil),
+				Handler: identityRig(&status),
 				Tools:   []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
 				Rounds:  []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned.")}})
 			f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")

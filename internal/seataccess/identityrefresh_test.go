@@ -59,7 +59,7 @@ func TestAKeptIdentityIsRefreshedBeforeItsCheck(t *testing.T) {
 	v := &refreshingVendor{identityVendor: &identityVendor{roles: map[string]string{"good": "Marketing"}}, sink: sink}
 	c := growthCompany("own", true)
 	const sealed = "META_ADS_KEY_GROWTH"
-	keep := &seataccess.IdentityAsk{Keep: true, Way: seataccess.WayHandedIn, Value: "good", FileName: "id-good"}
+	keep := &seataccess.IdentityAsk{Keep: true, Way: seataccess.WayHandedIn, Value: "good"}
 	if got := identitySync(t, v.identityVendor, ledger, sink, c, keep); !got.Kept() {
 		t.Fatalf("not kept: %+v", got)
 	}
@@ -147,7 +147,7 @@ func TestAReplacementTheLaneRevokesItselfOnceTheNewOneIsSealed(t *testing.T) {
 	c := growthCompany("own", true)
 	keep := func(value string) *seataccess.IdentityRecord {
 		return syncWith(t, v, ledger, sink, c, &seataccess.IdentityAsk{Keep: true, Way: seataccess.WayHandedIn,
-			Value: value, FileName: "id-" + value})
+			Value: value})
 	}
 	if keep("good"); len(v.sealedAtRetire) != 0 {
 		t.Fatal("a first keep revoked something; it replaced nothing")
