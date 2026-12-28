@@ -24,6 +24,10 @@
   - `internal/engine.TestLiftingAStopTurnsNothingOn`
   - `internal/email/mailserver.TestNobodyElseOpensAnEmail`
   - `internal/email/mailserver.TestNothingBehindTheWallsHoldsAKey`
+  - `internal/email/mailready.TestThePrintedEntriesProveOurOwnEmail`
+  - `internal/engine.TestCantTellNeitherOpensNorShuts`
+  - `internal/engine.TestABoxThatReachesPort25IsFound`
+  - `internal/config.TestEmailIsRefusedWhereAnAgentSharesTheServersNetwork`
 - **Tag-status:** unreleased
 
 ## The decision
