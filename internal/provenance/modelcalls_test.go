@@ -71,6 +71,10 @@ var modelCalls = map[string]modelCall{
 		"internal/assistant.TestEveryAssistantToolResultIsFenced",
 		"internal/assistant/catalog.TestEveryAssistantToolResultIsFenced",
 		"internal/assistant.TestThePageContextIsFencedAndARemovedPageIsAbsent",
+		// And the checks' of agents' email: an email, or an agent's own and
+		// what it read, fenced under a token of its question alone.
+		"internal/email/mailcheck.TestAnEmailsWordsStayInTheirFence",
+		"internal/email/mailcheck.TestNobodyElseWritesARemark",
 	}},
 	// THE SEAT'S EXECUTOR, its harness's run (ADR-0066): launched with the
 	// seat's system prompt and the turn's brief. Every foreign word in either

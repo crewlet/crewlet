@@ -237,6 +237,10 @@ func budgetsShow(environ config.Source, args []string, stdout, stderr io.Writer)
 			Handle  string         `json:"handle"`
 			Windows []budgetWindow `json:"windows"`
 		} `json:"seats"`
+		EmailChecks struct {
+			Windows    []budgetWindow `json:"windows"`
+			NewWriters []budgetWindow `json:"new_writers"`
+		} `json:"email_checks"`
 	}
 	if err := client.get(context.Background(), "/query/budgets", &answer); err != nil {
 		return err
@@ -276,6 +280,12 @@ func budgetsShow(environ config.Source, args []string, stdout, stderr io.Writer)
 		}
 		rows(seat.Handle, seat.Windows)
 	}
+	if checks := answer.EmailChecks; worthPrinting(checks.Windows) {
+		// The checks of agents' email, and what writers nobody has answered yet
+		// have had of it, who may have half.
+		rows("email_checks", checks.Windows)
+		rows("email_checks_new", checks.NewWriters)
+	}
 	return w.Flush()
 }
 
@@ -297,7 +307,7 @@ func lastRefused(win budgetWindow) string {
 	return dashIfEmpty(win.RefusedAt)
 }
 
-// worthPrinting reports whether a seat has spent anything or is capped in any
+// worthPrinting reports whether a scope has spent anything or is capped in any
 // window.
 func worthPrinting(windows []budgetWindow) bool {
 	for _, win := range windows {

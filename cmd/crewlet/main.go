@@ -373,7 +373,8 @@ Usage:
                               long a room keeps them
   crewlet email <cmd>         Your agents' email: status says whether there is any
                               and why not, stop stops it on every server at once,
-                              resume lifts that stop
+                              resume lifts that stop, eval tries the two models
+                              that check it on invented emails
   crewlet secrets <cmd>       Read and rotate the encrypted secret store
   crewlet config <cmd>        Import, inspect and activate company revisions
   crewlet module <cmd>        Install integrations from outside the engine, and

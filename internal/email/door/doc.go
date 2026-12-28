@@ -55,7 +55,7 @@
 //  20. bulk: is it a newsletter, mass mail or an automatic notice, and no answer to an email
 //     of the company's own?
 //  21. limits: is there room for one more of this writer's?
-//  22. in vain: were the models asked about it so often without a word that they rest?
+//  22. in vain: were the models asked about it without a word, and so lately that it rests?
 //  23. last place: a writer whom no agent has answered yet never has the last free one.
 //  24. check: what do the models say?
 //  25. open at the end: as before. Who turns email off hears no more yes.
