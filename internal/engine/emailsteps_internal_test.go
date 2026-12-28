@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
+	"mime/quotedprintable"
 	"regexp"
 	"slices"
 	"strings"
@@ -26,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailout"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -323,7 +326,8 @@ type change struct {
 type bookChanges struct {
 	*sharedBook
 	mu     sync.Mutex
-	away   bool // whether nothing can be written down now
+	away   bool   // whether nothing can be written down now
+	gone   string // the words of an email that nobody can read any more, "" for none
 	made   []change
 	moves  int                 // that there were
 	arrows map[book.Arrow]bool // that were taken, without their Why
@@ -361,7 +365,13 @@ func (m *mortal) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
 	if !m.life.lives() {
 		return email.Body{}, errKilled
 	}
-	return m.sharedBook.Body(ctx, id)
+	body, err := m.sharedBook.Body(ctx, id)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.gone != "" && body.Text == m.gone {
+		return email.Body{}, emaildomain.ErrUnreadable
+	}
+	return body, err
 }
 
 func (m *mortal) Claim(ctx context.Context, id uuid.UUID, by string) (got email.Message, err error) {
@@ -458,6 +468,13 @@ func (c *bookChanges) goes(away bool) {
 	c.away = away
 }
 
+// loses has nobody read the email with these words any more.
+func (c *bookChanges) loses(words string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.gone = words
+}
+
 // since is the changes that were made since the last call, once all there is to do now is done.
 func (c *bookChanges) since() (made []change) {
 	synctest.Wait()
@@ -527,8 +544,8 @@ func wayOutOf(t *testing.T, nodes ...string) *wayOut {
 	return w
 }
 
-// starts starts one more server.
-func (w *wayOut) starts(node string) *mailLoop {
+// starts starts one more server, once ready has had it.
+func (w *wayOut) starts(node string, ready ...func(e *Engine)) *mailLoop {
 	w.Helper()
 	var e *Engine
 	s := loopOf(w.T, w.fleet, w.shared, node, func(b allEmails) []emailLane { return e.emailLanes(b) }, func(of *Engine) {
@@ -541,6 +558,9 @@ func (w *wayOut) starts(node string) *mailLoop {
 		e.email.tests = append(e.email.tests, address)
 		e.email.workers = append(e.email.workers, e.emailAsker(address))
 		asksModels(w.T, e, map[string]llm.Provider{"big": asking{judge: w.judge, life: l}, "other": plays()})
+		for _, of := range ready {
+			of(e)
+		}
 	})
 	w.servers = append(w.servers, s)
 	return s
@@ -955,25 +975,31 @@ func TestEveryStepSurvivesADeath(t *testing.T) {
 }
 
 // A DRAFT THAT ENDS EVERY SERVER WHICH CHECKS IT COMES TO REST: the fifth claim in a row that
-// nobody ended stops it, whether the servers died of it or a step of theirs broke. Whoever
-// waited for it gets the fixed sentence. The other emails go their way meanwhile.
+// nobody ended stops it, whether the servers died of it, a step of theirs broke, or none of them
+// can read what it says. Whoever waited for it gets the fixed sentence. The other emails go their
+// way meanwhile.
 //
-// Mutation: write down how a step ended that broke off, or claim without a count.
+// Mutation: write down how a step ended that broke off or could read nothing, or claim without a
+// count.
 func TestADraftThatEndsTheEngineIsStopped(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		breaks  func(ctx context.Context, asks *life) error
-		leaves  bool // its agent is gone by then
+		gone    string // the words of an email whose file is gone
+		leaves  bool   // its agent is gone by then
 		servers int
+		asked   int // how often the model is shown the draft
 	}{
-		"each server dies":             {servers: 5, breaks: func(_ context.Context, asks *life) error { asks.kill(); return errKilled }},
-		"each step breaks":             {servers: 1, breaks: func(context.Context, *life) error { panic("a model's program answers nonsense") }},
-		"its agent has gone meanwhile": {servers: 1, leaves: true, breaks: func(context.Context, *life) error { panic("nonsense") }},
+		"each server dies":             {servers: 5, asked: 4, breaks: func(_ context.Context, asks *life) error { asks.kill(); return errKilled }},
+		"each step breaks":             {servers: 1, asked: 4, breaks: func(context.Context, *life) error { panic("a model's program answers nonsense") }},
+		"nobody can read it":           {servers: 1, gone: "Answer A."},
+		"its agent has gone meanwhile": {servers: 1, asked: 4, leaves: true, breaks: func(context.Context, *life) error { panic("nonsense") }},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				w := wayOutOf(t, "node-a")
+				w.changes.loses(c.gone)
 				w.judge.looksAs(func(ctx context.Context, words string, asks *life) error {
 					if words == "Answer A." {
 						return c.breaks(ctx, asks)
@@ -997,8 +1023,8 @@ func TestADraftThatEndsTheEngineIsStopped(t *testing.T) {
 				}
 				w.comesToRest(nil)
 				w.holds()
-				if asked := w.judge.asked["Answer A."]; asked != 4 {
-					t.Errorf("the model was shown the draft %d times, want 4", asked)
+				if asked := w.judge.asked["Answer A."]; asked != c.asked {
+					t.Errorf("the model was shown the draft %d times, want %d", asked, c.asked)
 				}
 				if ours, sentences := w.outside.has("Answer A."), w.outside.has(theSentence); ours != 0 || sentences != 1 {
 					t.Errorf("the draft arrived %d times and the sentence %d times", ours, sentences)
@@ -1166,6 +1192,157 @@ func TestASlowReceiverHoldsUpNobodyElse(t *testing.T) {
 			}
 			w.holds()
 		})
+	})
+}
+
+// AS MANY EMAILS ARE CHECKED AT ONCE AS THE MODEL HAS SLOTS. One more would wait in its line on
+// a claim that runs out, and five such claims stop an email that no model has looked at.
+//
+// Mutation: claim whatever is due, or one after another.
+func TestAsManyAreCheckedAtOnceAsTheModelHasSlots(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t)
+		w.starts("node-a", func(e *Engine) {
+			entries := e.Company().Config.Providers.LLM
+			big := entries["big"]
+			big.MaxConcurrent = 2
+			entries["big"] = big
+		})
+		read := make(chan struct{})
+		w.judge.looksAs(func(ctx context.Context, _ string, _ *life) error {
+			waits(ctx, read)
+			return ctx.Err()
+		})
+		for i := range 5 {
+			w.toDana(fmt.Sprintf("client-%d.example", i+1))
+		}
+		if claims, asked := len(w.changes.since()), len(w.judge.since()); claims != 2 || asked != 2 {
+			t.Errorf("of five emails %d are claimed and the model has %d in hand, want two and two", claims, asked)
+		}
+		close(read)
+		synctest.Wait()
+		if n := len(w.outside.arrived); n != 5 {
+			t.Errorf("once the model goes on %d emails arrive, want five", n)
+		}
+		w.holds()
+	})
+}
+
+// NO STEP OUTLASTS ITS CLAIM, or a second server takes it meanwhile: the model is asked twice, or
+// two copies arrive. A minute is left at least for what two servers' clocks differ by.
+//
+// Mutation: let a try go on for as long as its claim holds.
+func TestNoStepOutlastsItsClaim(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newSharedBook()
+		to, err := mailtext.ParseAddress("dana@client.example")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := email.Draft{ID: uuid.Must(uuid.NewV7()), Agent: "maya", Subject: "Plan B",
+			To: email.Party{Who: email.WhoPerson, Seat: "dana", Address: to}, Body: finishedEmail(answerNo(1))}
+		if _, err := b.Write(t.Context(), d); err != nil {
+			t.Fatal(err)
+		}
+		for _, step := range []struct {
+			of    email.State
+			lasts time.Duration
+		}{{email.StateChecking, emailCheckStep}, {email.StateWaiting, emailTryTime}} {
+			m, err := b.Claim(t.Context(), d.ID, "a claim")
+			if err != nil || m.State != step.of {
+				t.Fatalf("the claim is of an email that is %q, want %q: %v", m.State, step.of, err)
+			}
+			if holds := m.Due.Sub(b.now()); holds < step.lasts+time.Minute {
+				t.Errorf("a step of an email that is %q lasts up to %s, and its claim holds for %s", step.of, step.lasts, holds)
+			}
+			if err := b.End(t.Context(), d.ID, "a claim", email.Outcome{Word: email.WordSend}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	})
+}
+
+// WHOEVER GETS NO ANSWER HEARS ONE SENTENCE OF THE ENGINE'S OWN, in the words that are for them,
+// from the agent they wrote to and in the company's name, signed. It has no return address, or
+// two programs would answer each other without end. Nobody wrote it, so it is made as it leaves:
+// after a change of the domain it is from the new one.
+//
+// Mutation: sign it for the domain that was written to, give it a return address, or leave a
+// part of the company out.
+func TestTheFixedSentenceIsMadeAsItLeaves(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t, "node-a")
+		s := w.servers[0]
+		w.judge.goes(errors.New("signed out"))
+		s.takes(email.WhoOutsider, "maya")
+		s.takes(email.WhoPerson, "ben")
+		synctest.Wait()
+		w.shared.moves("agents.example.net")
+		settings := &s.e.Company().Config.Email
+		settings.Domain, settings.Footer = "agents.example.net", "Acme Inc., 1 Example Street"
+		w.bookPasses(25 * time.Hour)
+		if len(w.outside.messages) != 2 {
+			t.Fatalf("%d emails arrived, want a sentence for each of the two who wrote", len(w.outside.messages))
+		}
+		for i, message := range w.outside.messages {
+			from, words := "maya@agents.example.net", theSentence+" Please contact https://example.com/contact"
+			if w.outside.envelopes[i].To.Domain() == "client-2.example" {
+				from, words = "ben@agents.example.net", theSentence+" Please ask me in chat."
+			}
+			head, body, _ := strings.Cut(message, "\r\n\r\n")
+			text, err := io.ReadAll(quotedprintable.NewReader(strings.NewReader(body)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, line := range []string{"DKIM-Signature: ", "d=agents.example.net;", "<" + from + ">", "Auto-Submitted: auto-replied"} {
+				if !strings.Contains(head, line) {
+					t.Errorf("the sentence of %s has no %q: %s", from, line, head)
+				}
+			}
+			for _, line := range []string{"I am an AI agent of Acme.", words, settings.Footer} {
+				if !strings.Contains(string(text), line) {
+					t.Errorf("the sentence of %s doesn't say %q: %s", from, line, text)
+				}
+			}
+			if back := w.outside.envelopes[i].From; !back.IsZero() {
+				t.Errorf("the sentence of %s can be answered at %s", from, back)
+			}
+		}
+		w.holds()
+	})
+}
+
+// A SERVER THAT HASN'T READ THE KEY SENDS NOTHING, since what is not signed is taken for spam,
+// and claims nothing, since the first claim counts an email as sent. An operator hears why, and
+// once the key is read all of it leaves.
+//
+// Mutation: ask for the key after the claim, or send without one.
+func TestAServerWithoutTheKeySendsNothing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t)
+		s := w.starts("node-a", func(e *Engine) { e.email.signing.key = nil })
+		_, words := w.toDana("client-1.example")
+		w.sleeps(32 * time.Minute)
+		if got := endsOf(w.changes.since()); got != "checking" || w.outside.has(words) != 0 {
+			t.Errorf("without the key steps ended on emails that were %q and it arrived %d times, want the check alone", got, w.outside.has(words))
+		}
+		if _, detail := s.reads(); !strings.Contains(detail, "1 email(s)") || !strings.Contains(detail, errEmailKeyUnread.Error()) {
+			t.Errorf("an operator hears %q", detail)
+		}
+		func() {
+			s.e.email.signing.mu.Lock()
+			defer s.e.email.signing.mu.Unlock()
+			s.e.email.signing.key = signingKey()
+		}()
+		w.sleeps(2 * emailEvery)
+		if n := w.outside.has(words); n != 1 {
+			t.Errorf("minutes after the key was read it arrived %d times", n)
+		}
+		w.holds()
 	})
 }
 
