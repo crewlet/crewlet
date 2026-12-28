@@ -5,6 +5,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
@@ -86,6 +87,9 @@ func (k *KubeBoxes) RunClosed(ctx context.Context, spec ClosedSpec, argv []strin
 	}
 	return err
 }
+
+// MaxRun is how long any of its boxes may last, from when its pod starts.
+func (k *KubeBoxes) MaxRun() time.Duration { return time.Duration(k.opts.MaxRunSeconds) * time.Second }
 
 // endClosed deletes a closed box's pod, counted to its end as any box's is. ONE THAT STAYS is
 // said and left: it has ended by itself, and the box meter removes it ([KubeEndedGrace]).

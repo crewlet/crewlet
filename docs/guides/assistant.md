@@ -155,24 +155,51 @@ Before switching, run the evaluation suites against the candidate (`crewlet assi
 
 ## Its box
 
-Where the model's entry has agents' runs made in containers, each of Ask Crewlet's answers is made in one too, with the harness's own shell and files ([what people see](../concepts/assistant.md#its-box), [ADR-3944](https://github.com/crewlet/crewlet/blob/main/adr/3944-ask-crewlet-works-in-a-box-of-its-own-closed-to-everything-but-its-model.md)). No setting turns it on. It takes:
+Where the model's entry has agents' runs made in containers or in a cluster's pods, each of Ask Crewlet's answers is made in one too, with the harness's own shell and files ([what people see](../concepts/assistant.md#its-box), [ADR-3944](https://github.com/crewlet/crewlet/blob/main/adr/3944-ask-crewlet-works-in-a-box-of-its-own-closed-to-everything-but-its-model.md)). No setting turns it on. It takes:
 
-- **An entry whose runs are in containers**, by its own `run_in: container` or the company's `default_run_in`. On `direct` a question, which anybody may ask, would have a shell on the engine's own machine, so there is no box. To keep your agents on `direct`, give Ask Crewlet an entry of its own with `run_in: container`; every node then needs Docker or Podman. An entry whose runs go to pods has no box either.
-- **An image that holds the harness itself**, the agents' own (`providers.sandbox.local.image`): what a setup step installs isn't in this box. The nodes that answer questions fetch the image as the company's settings take effect, and no question waits for that.
-- **512 MiB of a node's memory**, which it keeps for one such box ([Memory lines](../reference/memory.md)), so that a question doesn't wait behind the agents' runs. A second at the same time takes what the agents' boxes leave.
+- **An entry whose runs are in boxes**, by its own `run_in: container` or `run_in: kubernetes`, or by the company's `default_run_in`. On `direct` a question, which anybody may ask, would have a shell on the engine's own machine, so there is no box. To keep your agents on `direct`, give Ask Crewlet an entry of its own with `run_in: container`; every node then needs Docker or Podman.
+- **An image that holds the harness itself**, the agents' own (`providers.sandbox.local.image`, or `providers.sandbox.kubernetes.image`): what a setup step installs isn't in this box. For containers, the nodes that answer questions fetch it as the company's settings take effect, and no question waits for that.
+- **For a container, 512 MiB of a node's memory**, which it keeps for one such box ([Memory lines](../reference/memory.md)), so that a question doesn't wait behind the agents' runs. A second at the same time takes what the agents' boxes leave.
+- **For a pod, a key and a network policy** ([Its box in a cluster](#its-box-in-a-cluster)).
 
 Where one of these is missing, Ask Crewlet answers without a shell and is told why. A node's log says it as well:
 
 | Event | What happened |
 |---|---|
-| `assistant_box_not_made` | A box could not be made, and why. Answers on that entry do without one for a minute |
+| `assistant_box_not_made` | A box could not be made, and why. Answers on that entry, or every answer in a cluster, do without one for a minute |
 | `assistant_box_image_not_fetched` | The image could not be fetched. The next question tries again, once a minute has passed |
 | `node_assistant_memory_unreserved` | The node keeps no memory for a box, because it is too small, or because it started before Ask Crewlet had one and has yet to restart. A box then takes what the agents' boxes leave |
 | `assistant_answer_not_in_box` | A long answer did not reach the box as a file, so the model read its beginning alone, or none of one over 64 KB |
 
-**The box is closed.** It has no network, a read-only image, no capabilities and nothing of the machine's mounted, and it runs as a user without rights there. The engine carries what the harness says to its model's address and to the engine's tools, and nothing else. Of `run_args` it takes only how the machine runs a container (`--runtime`, `--platform`, `--user`, `--cgroup-parent`, `--cpus`, `--cpuset-cpus`), never a mount, a network or a variable.
+**The box is closed.** It has a read-only image, no capabilities and nothing of the machine's mounted, and it runs as a user without rights there. A container has no network, and a pod gets no work before it has [shown that nothing answers it](#its-box-in-a-cluster). The engine carries what the harness says to its model's address and to the engine's tools, and nothing else. Of `run_args` a container takes only how the machine runs a container (`--runtime`, `--platform`, `--user`, `--cgroup-parent`, `--cpus`, `--cpuset-cpus`), never a mount, a network or a variable.
 
 **What that leaves open.** The model's own vendor stays reachable, or there would be no answer: a model that was misled could send what it read to that vendor under another account. The box also holds what signs the harness in. The engine takes that out of everything the box says, as it is written, though not where the model encoded it.
+
+### Its box in a cluster
+
+With `run_in: kubernetes` the box is a pod in the boxes' namespace ([Kubernetes boxes](../concepts/code-sandbox.md#kubernetes-boxes), [ADR-3957](https://github.com/crewlet/crewlet/blob/main/adr/3957-ask-crewlets-pod-shows-that-it-is-closed-and-one-stands-ready.md)). It takes two things more:
+
+- **A key to sign in with** (`auth.mode: api-key` or `env`), as agents' runs there do: a login that a server keeps goes into no pod.
+- **A network policy that lets it reach nothing**, and a network plugin that enforces policies. The pods to select are labelled `crewlet.ai/box-for: question`. Policies add up, so the one that lets your agents' boxes out must not select these:
+
+```yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ask-crewlet
+  namespace: acme-box                 # providers.sandbox.kubernetes.namespace
+spec:
+  podSelector:
+    matchLabels:
+      crewlet.ai/box-for: question
+  policyTypes: [Ingress, Egress]      # and no rule that allows either
+```
+
+**The pod shows that the policy holds.** Some plugins close a new pod only a moment after its start, and without one that enforces policies nothing ever does. So a pod gets no work until it has tried, from inside, the cluster's API and name servers, the machine's metadata service, the engine and the model's address, and none has answered. It goes on trying every ten seconds, and once something answers the box is ended, with whatever runs in it.
+
+**One pod stands ready.** A pod takes two to three seconds to come up and show that it is closed, a container a fraction of one. So a node has one made as somebody opens Ask Crewlet or types in it, and keeps one ready after each question, until ten minutes have passed with neither. A question that comes before its pod is up waits for it, for five seconds at most: then the answer does without, and the next question finds it there. Each node keeps its own, so in a fleet the first question may reach a node that has none yet.
+
+**It takes its room from the boxes' quota.** Each asks for 250 millicores and 512 MiB there and counts in the [box seconds](../concepts/code-sandbox.md#counting-what-the-boxes-use). One that stands ready is given up within half a minute where the quota has no room left for an agent's box. An answer lasts no longer than `max_run_seconds` lets a pod.
 
 ## Instructions
 
