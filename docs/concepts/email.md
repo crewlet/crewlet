@@ -191,7 +191,7 @@ email:
 | Who is told the address | an administrator, by [`crewlet email status`](../reference/cli.md#crewlet-email), with email off too | the agent, by its tool `sign_up_email` |
 | Its email | starts a turn of `agent`, with your `task` above it | goes to the turn that waits for it, or starts one |
 
-Only what SPF or DKIM proves to come from that very domain, or from a name below it, counts there. It may be an automatic notice. A mail service such as `gmail.com` can't be listed, since anybody can write from there.
+Only what SPF or DKIM proves to come from that very domain, or from a name below it, counts there. It may be an automatic notice. A mail service such as `gmail.com` can't be listed, since anybody can write from there. Where a service gives each customer a name below its own domain, list that one's, such as `acme.zendesk.com`: no other customer's proof counts for it.
 
 **A system's email starts its job.** The agent gets `task` in your words, and below it the email [in its fence](agent-runtime.md#text-somebody-else-wrote), as a stranger's words are. It works for itself in that turn, not for the system, and a change of `task` holds from the next email on.
 

@@ -17,7 +17,7 @@ import (
 // to come from the system's domain.
 type EmailSystem struct {
 	Name  string `yaml:"name" json:"name" js:"required;maxlen=64" desc:"What the system is called, such as Bills: the agent and an alarm read it. One line of at most 64 characters, and no other system's name. Its address is made of the name, so another name is another address."`
-	From  string `yaml:"from" json:"from" js:"required;maxlen=253" desc:"The domain the system writes from, such as billing.example.net: what stands behind the @ of its emails' From line. An email counts only where SPF or DKIM proves that domain, or a name below it. A mail service such as gmail.com is refused, since anybody can write from there."`
+	From  string `yaml:"from" json:"from" js:"required;maxlen=253" desc:"The domain the system writes from, such as billing.example.net: what stands behind the @ of its emails' From line. An email counts only where SPF or DKIM proves that domain, or a name below it. A mail service such as gmail.com is refused, since anybody can write from there, and so is a domain that a service shares out, such as zendesk.com: name the one customer's part of it, such as acme.zendesk.com."`
 	Agent string `yaml:"agent" json:"agent" js:"required" desc:"The agent, by handle, that each of its emails wakes."`
 	Task  string `yaml:"task" json:"task" js:"required;maxlen=4000" desc:"The job that each of its emails starts, in your own words, such as: File this bill and tell Jane. The agent reads it above the email. At most 4000 characters. A credential is refused, and so is a ${VAR}, since nothing looks one up here."`
 }
@@ -137,6 +137,10 @@ func (e Email) validateListed(path Path, name string) error {
 	case book.MailService(mailtext.Owner(domain)):
 		p.add(path, ErrUnknownValue, "anybody can have an address at %q, so an email from there "+
 			"doesn't prove who sent it: name a domain that only its owner writes from", name)
+	case mailtext.IsShared(domain):
+		p.add(path, ErrUnknownValue, "each customer of a service writes from a name of their own below "+
+			"%q, so an email from there doesn't say whose it is: name the one customer's, such as acme.%s",
+			name, domain)
 	case mailtext.IsWithin(domain, agents):
 		p.add(path, ErrConflict, "%q is at the agents' own mail domain, and nothing outside writes "+
 			"from there: name the domain that the emails come from", name)

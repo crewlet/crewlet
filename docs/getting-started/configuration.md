@@ -384,7 +384,7 @@ Each entry of `systems` has all four:
 | Field | Meaning |
 |---|---|
 | `name` | What the system is called, such as `Bills`: one line of at most 64 characters, and no other system's name. Its [address](../concepts/email.md#a-private-address) is made of the name, so another name is another address. |
-| `from` | The domain it writes from, such as `billing.example.net`: what stands behind the @ of its `From` line. An email counts only where SPF or DKIM proves that domain or a name below it. Refused are a mail service such as `gmail.com`, an ending that many owners share, and a name at your agents' own `domain`. |
+| `from` | The domain it writes from, such as `billing.example.net`: what stands behind the @ of its `From` line. An email counts only where SPF or DKIM proves that domain or a name below it. Refused are a mail service such as `gmail.com`, an ending that many owners share, a domain below which a service gives each customer a name, such as `zendesk.com` (name the one customer's, `acme.zendesk.com`), and a name at your agents' own `domain`. |
 | `agent` | The agent, by handle, that each of its emails wakes. |
 | `task` | The job that each of its emails starts, in your own words. At most 4000 characters, never a credential, and no `${VAR}`: nothing looks one up here. |
 
