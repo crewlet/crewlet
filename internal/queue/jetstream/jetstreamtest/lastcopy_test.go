@@ -164,9 +164,14 @@ func TestAWholeCopyCutDownByItsStartLeavesAnotherTheLast(t *testing.T) {
 				for range n {
 					letter := make([]byte, 500<<10)
 					_, _ = rand.Read(letter) // Nothing that a log could keep in less.
-					if _, err := through.Publish(t.Context(), stream, letter, jetstream.WithRetryAttempts(50)); err != nil {
-						t.Fatal(err)
-					}
+					// Its answer is lost where the short copy gives up the lead meanwhile. Sent again under its id, it is kept once.
+					id := jetstream.WithMsgID(rand.Text())
+					eventually(t, time.Minute, "a letter kept", func() bool {
+						ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+						defer cancel()
+						_, err := through.Publish(ctx, stream, letter, id, jetstream.WithRetryAttempts(50))
+						return err == nil
+					})
 				}
 			}
 			letters(api, 20)
