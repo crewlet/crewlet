@@ -1,8 +1,6 @@
 package seataccess
 
 import (
-	"cmp"
-
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
@@ -28,8 +26,7 @@ func KindNameIn(c *config.Company, kind integration.Kind) string {
 	if !ok || kind.Valid() {
 		return KindName(kind)
 	}
-	installed := cmp.Or(c.Integrations.Connections[string(kind)].Module, string(kind))
-	return module.ConnectionName(d.Title, installed, string(kind))
+	return module.ConnectionName(d.Title, c.ConnectionOf(string(kind)), string(kind))
 }
 
 // LaneNameIn is [LaneName] for c, as [KindNameIn] is.

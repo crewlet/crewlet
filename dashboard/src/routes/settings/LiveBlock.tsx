@@ -12,6 +12,7 @@ import { Callout, CodeBlock } from "@crewlethq/ui";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupPublicView, SetupRequirement } from "~/contract/setup.ts";
 import { refusalText } from "~/lib/refusal.ts";
+import type { ConnectionTo } from "./integrations/address.ts";
 
 /** How long typing rests before the block is redrawn. */
 const REDRAW_MS = 250;
@@ -24,10 +25,12 @@ export function mintsFirst(reqs: SetupRequirement[]): string[] {
 /**
  * Makes each `mint_first` value the form's sections lack, once per form, then
  * refreshes the form so its block is drawn. Answers what went wrong, if anything.
+ * `to` is the form's own: what a connection not made yet is to.
  */
 export function useMintFirst(
   sections: { kind: string; seat?: string; requirements: SetupRequirement[] }[],
   refresh: () => Promise<void>,
+  to?: ConnectionTo,
 ): string | undefined {
   const asked = useRef(new Set<string>());
   const [failed, setFailed] = useState<string>();
@@ -38,10 +41,13 @@ export function useMintFirst(
       if (fields.length === 0 || asked.current.has(key)) continue;
       asked.current.add(key);
       rest
-        .post(`/setup/integrations/${pathSegment(kind)}/inputs`, {
-          generate: fields,
-          summary: "Made the key for the setup block",
-          ...(seat ? { seat } : {}),
+        .request("POST", `/setup/integrations/${pathSegment(kind)}/inputs`, {
+          ...(to ? { query: to } : {}),
+          body: {
+            generate: fields,
+            summary: "Made the key for the setup block",
+            ...(seat ? { seat } : {}),
+          },
         })
         .then(refresh)
         // WHO ANSWERED, where the engine did not ([RestError.unanswered]).
@@ -53,7 +59,7 @@ export function useMintFirst(
           ),
         );
     }
-  }, [sections, refresh]);
+  }, [sections, refresh, to]);
   return failed;
 }
 
@@ -61,7 +67,8 @@ export function useMintFirst(
 type Drawn = { view: SetupPublicView } | { note: string; atField: boolean };
 
 /**
- * A live block, drawn first as the engine listed it and then from what is
+ * A live block, drawn first as the engine listed it (nothing for an installed
+ * module's, which its program writes once asked) and then from what is
  * typed in `typed` (the fields it is drawn from), the latest answer winning.
  */
 export function LiveBlock({
@@ -69,6 +76,7 @@ export function LiveBlock({
   field,
   view,
   typed,
+  to,
   onRefused,
 }: {
   kind: string;
@@ -76,6 +84,8 @@ export function LiveBlock({
   view: SetupPublicView;
   /** The form's values for the fields the block is drawn from. */
   typed: Record<string, string>;
+  /** What a connection not made yet is to, as the form has it. */
+  to?: ConnectionTo;
   /** A typed value the engine refused, said at its own field. */
   onRefused?: (field: string, said: string) => void;
 }) {
@@ -83,16 +93,23 @@ export function LiveBlock({
   useEffect(() => {
     refused.current = onRefused;
   });
-  const [drawn, setDrawn] = useState<Drawn>({ view });
+  // A MODULE'S TEXT IS LISTED EMPTY: its program writes it only once the form asks.
+  const [drawn, setDrawn] = useState<Drawn | undefined>(view.text ? { view } : undefined);
   const latest = useRef(0);
-  const asked = JSON.stringify(typed);
+  const asked = JSON.stringify({ values: typed, query: to });
   useEffect(() => {
     const seq = ++latest.current;
     const timer = setTimeout(() => {
-      const values = JSON.parse(asked) as Record<string, string>;
+      const { values, ...whose } = JSON.parse(asked) as {
+        values: Record<string, string>;
+        query?: ConnectionTo;
+      };
       rest
-        .post(`/setup/integrations/${pathSegment(kind)}/draw`, { field, values })
-        .then((answer) => {
+        .request("POST", `/setup/integrations/${pathSegment(kind)}/draw`, {
+          ...whose,
+          body: { field, values },
+        })
+        .then(({ body: answer }) => {
           if (seq !== latest.current) return;
           const { public: next, needs } = answer as { public?: SetupPublicView; needs?: string };
           setDrawn(
@@ -116,6 +133,7 @@ export function LiveBlock({
     }, REDRAW_MS);
     return () => clearTimeout(timer);
   }, [kind, field, asked]);
+  if (!drawn) return <Callout variant="neutral" title="Writing this block…" live="polite" />;
   if ("note" in drawn) {
     return drawn.atField ? (
       <Callout variant="neutral" title="Fix the answer above to see the block" live="polite" />

@@ -338,6 +338,7 @@
 | `browser/holderask` | The one loop asking a seat's holder on the browser's signed channels, generic over the channel: the seat's lease read, the incarnation it names asked, only its bound reply believed, a move followed within one budget. Decisions are in the package doc. |
 | `browser/hostreach` | The launch's check that a browser seat's box is off its host's network: the box on the engine's own kernel (`EngineKernel`), and no route of it reaching a listener on the engine's loopback (`Check`), with the box's half (`reach.js`). |
 | `browser/screen` | A seat's browser screen across the fleet: the hub on the seat's holder bounding what a box's relay posts, and the follower streaming it to whoever watches. Decisions are in the package doc. |
+| `clientca` | A company's own certificate authority, whose short-lived certificates sign one in at a vendor, on the standard library alone. |
 | `sigv4` | AWS request signing on the standard library alone: Signature Version 4 with an access key, and the IAM Roles Anywhere form that signs the same canonical request with an X.509 key. |
 | `modelcatalog` | What a model step suggests: each coding harness vendor's models, read from models.dev's public keyless catalogue and cached in memory on this node, never through a model vendor's API. |
 | `api/httpjson` | How every JSON surface answers: the refusal envelope, 503/429 with `Retry-After`, immutable answers, strict body reading, the engine header. |

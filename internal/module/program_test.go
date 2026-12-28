@@ -415,6 +415,9 @@ func TestAModuleTellsOfItsOwnAlone(t *testing.T) {
 	}{
 		{atlas.KindMonitor, "meter/alert/17", true, "17"},
 		{atlas.KindBucket, "meter/logs", true, "logs"},
+		{atlas.KindBucket, "s3/logs", true, "s3/logs"},
+		{atlas.KindBucket, "crewlet/objects", false, ""},
+		{atlas.KindQueue, "s3/logs", false, ""},
 		{atlas.KindAccount, "meter/acme", true, "acme"},
 		{atlas.KindDatastore, "meter/db/eu/main", true, "eu/main"},
 		{atlas.KindMonitor, "datadog/monitor/17", false, ""},

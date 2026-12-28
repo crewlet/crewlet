@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/clientca"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/es256"
 	"github.com/crewlet/crewlet/internal/words"
@@ -39,7 +40,7 @@ const (
 	ShapeES256Key Shape = "es256_key"
 	// ShapeCertificateAuthority is a certificate authority the engine signs
 	// short-lived client certificates with: a P-256 key, then its
-	// self-signed certificate, both PEM ([GenerateCertificateAuthority]).
+	// self-signed certificate, both PEM ([clientca.New]).
 	// Only ever minted, never pasted.
 	ShapeCertificateAuthority Shape = "certificate_authority"
 
@@ -184,7 +185,7 @@ func playConsoleApp(value string) (pkg, ids string, ok bool) {
 // the value, only where the characters it refuses are.
 func (s Shape) Problem(noun, value string) string {
 	if s == ShapeCertificateAuthority {
-		if _, _, err := ParseCertificateAuthority(value); err != nil {
+		if _, err := clientca.Parse(value); err != nil {
 			return fmt.Sprintf("This %s is not a certificate authority the engine minted: it is a P-256 "+
 				"private key's PEM block, then its certificate's. Leave the field to the engine, which "+
 				"mints one on Save.", noun)
@@ -290,11 +291,11 @@ func opaqueTokenRune(r rune) bool {
 func (s Shape) Mint(token func() string) (string, error) {
 	switch s {
 	case ShapeCertificateAuthority:
-		return GenerateCertificateAuthority(CertificateAuthorityName(), time.Now())
+		return clientca.New(time.Now())
 	case ShapeSSHCertificateAuthority:
 		return GenerateSSHCertificateAuthority()
 	case ShapeES256Key:
-		return mintES256()
+		return es256.NewKey()
 	case ShapeMetaToken:
 		// MINTED BY META ALONE: one Crewlet made up would sign nothing in.
 		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)

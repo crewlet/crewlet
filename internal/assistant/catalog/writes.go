@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -206,6 +207,13 @@ func writeTools() []Tool {
 				"launch_id": text("Read with the question.", nameBytes),
 				"choice": text("The chosen option's id; left out only where the person's own "+
 					"words pick none.", nameBytes),
+				"answers": {kind: "array", maxItems: decision.MaxQuestions,
+					description: "Where it asks several `questions`: one for each the person answered.",
+					items: object([]string{"question"}, map[string]*schema{
+						"question": text("The question's id.", nameBytes),
+						"options":  names("The ids of the options they chose.", decision.MaxOptions),
+						"words":    text("In words, verbatim.", 16<<10),
+					})},
 				// The bound answer_executor itself refuses past, on the
 				// trimmed answer as given (sandbox.MaxAnswerTextBytes).
 				"answer": text("In words, verbatim: the whole answer, or what to add to a choice.", 16<<10),

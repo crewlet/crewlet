@@ -16,6 +16,9 @@ type Module struct {
 	Name  string `json:"name"`
 	Title string `json:"title"`
 
+	// Product is the one of the module's products it is to, empty for the module itself.
+	Product string `json:"product"`
+
 	// Announce is what a person does at the vendor for its events to arrive,
 	// once the connection is made.
 	Announce []setup.Step `json:"announce"`
@@ -33,7 +36,7 @@ type SeatModule struct {
 // a connection to a module the module's.
 func (s Setup) Name() string {
 	if s.Module != nil {
-		return module.ConnectionName(s.Module.Title, s.Module.Name, s.Kind)
+		return module.ConnectionName(s.Module.Title, module.Ref{Installed: s.Module.Name, Product: s.Module.Product}, s.Kind)
 	}
 	return Name(s.Kind)
 }

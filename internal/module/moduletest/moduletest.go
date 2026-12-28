@@ -5,6 +5,8 @@ import (
 	"context"
 	_ "embed"
 	"errors"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -91,6 +93,45 @@ auth:
 `).Replace(Robots)
 }
 
+// Suite is a module with two products, and a session of the company's that both would sign
+// in with: one whose program makes each agent an account, and one without a part in it.
+func Suite() string {
+	return Bundle(suite, map[string]string{"suite_mail": Mail, "suite_ads": Ads})
+}
+
+// Mail and Ads are the files of the suite's products.
+var (
+	//go:embed suite.yaml
+	suite string
+	//go:embed suite_mail.yaml
+	Mail string
+	//go:embed suite_ads.yaml
+	Ads string
+)
+
+// bundled begins the file of a product in a [Bundle], and its name follows. It is a line of
+// YAML that says nothing.
+const bundled = "\n#### "
+
+// Bundle is a module's file with its products', by name, as [Packages] has them.
+func Bundle(file string, products map[string]string) string {
+	for _, name := range slices.Sorted(maps.Keys(products)) {
+		file += bundled + name + "\n" + products[name]
+	}
+	return file
+}
+
+// Unbundled is what [Bundle] was made of.
+func Unbundled(bundle string) (file []byte, products map[string][]byte) {
+	parts := strings.Split(bundle, bundled)
+	products = map[string][]byte{}
+	for _, part := range parts[1:] {
+		name, body, _ := strings.Cut(part, "\n")
+		products[name] = []byte(body)
+	}
+	return []byte(parts[0]), products
+}
+
 // Refunds is the desk whose agents have the levels read and operate, with a tool from
 // the second on, refund, whose every call an administrator allows.
 func Refunds() string {
@@ -157,6 +198,12 @@ func Silent() string {
 	return strings.Join(kept, "") + "\ntools:\n" + tools
 }
 
+// Cloud is a module of a cloud that stores no key of a company's: agents sign in there with
+// keys the engine makes, which a text that a person runs has the cloud trust.
+//
+//go:embed cloud.yaml
+var Cloud string
+
 // Digest is what a document pins the desk's package by.
 const Digest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 
@@ -165,7 +212,13 @@ const Installed = `modules:
   desk: {source: ghcr.io/acme/crewlet-desk, version: 1.0.0, digest: "` + Digest + `"}
 `
 
-// Packages are the definitions a node has the packages of, each by its digest.
+// InstalledSuite is [Installed] for the suite in the desk's place.
+const InstalledSuite = `modules:
+  suite: {source: ghcr.io/acme/crewlet-suite, version: 1.0.0, digest: "` + Digest + `"}
+`
+
+// Packages are the definitions a node has the packages of, each by its digest: a module's
+// file, or a [Bundle].
 type Packages map[string]string
 
 // read holds each file's definition, which so stays the same one from revision
@@ -181,7 +234,7 @@ func (p Packages) Definition(_ context.Context, _ string, m config.Module) (*mod
 	if held, ok := read.Load(file); ok {
 		return held.(*module.Definition), nil
 	}
-	d, err := module.Parse([]byte(file))
+	d, err := module.ParseAll(Unbundled(file))
 	if err != nil {
 		return nil, err
 	}

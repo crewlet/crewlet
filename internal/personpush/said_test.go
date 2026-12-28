@@ -87,6 +87,10 @@ func TestHowAParkedRunIsSaid(t *testing.T) {
 			r.Question, r.HarnessPrompt = "May dev run `npm publish`?", &sandbox.HarnessPrompt{Kind: sandbox.PromptStep}
 			r.Decision = sandbox.PromptDecision(sandbox.PromptStep, r.Question, nil)
 		}), "turn-1/l-1", "Developer asks for your approval on ENG-42", "May Developer run npm publish?"},
+		"what its agent asks with its harness's tool": {run(func(r *Run) {
+			r.Question = "2 questions: Database, Checks"
+			r.HarnessPrompt = &sandbox.HarnessPrompt{Kind: sandbox.PromptQuestions}
+		}), "turn-1/l-1", "Developer needs your answer on ENG-42", "2 questions: Database, Checks"},
 		"its question not theirs to read": {run(func(r *Run) { r.Asks = false }), "turn-1/l-1",
 			"Developer needs your answer on ENG-42", ""},
 		"its work not theirs to read": {run(func(r *Run) { r.Names = false }), "turn-1/l-1",

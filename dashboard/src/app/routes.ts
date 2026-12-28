@@ -336,7 +336,7 @@ export const MODELS_PATH: readonly string[] = ["settings", "models"];
  * An integration's page's tabs, its `tab=` (an object tab): every one a read
  * view, so a written link may carry one ([SHAREABLE_TABS], `lib/appRoute.ts`).
  */
-export const INTEGRATION_TABS = ["agents", "activity", "settings"] as const;
+export const INTEGRATION_TABS = ["agents", "products", "activity", "settings"] as const;
 export type IntegrationTab = (typeof INTEGRATION_TABS)[number];
 
 /** The Google page's tabs, and the products its `product=` may name. */

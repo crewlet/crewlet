@@ -70,6 +70,9 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 	if err := c.one(); err != nil {
 		return protocol.Response{}, err
 	}
+	if c.may.silent {
+		return protocol.Response{}, protocol.Refusal(fmt.Sprintf("%q is answered without a request: it is asked while somebody types", c.do))
+	}
 	passed, err := c.passed(ctx, r)
 	if err != nil {
 		return protocol.Response{}, err
@@ -348,7 +351,7 @@ func (c *calls) keeps(of map[string]string, agent string) ([]bringing, error) {
 	for _, place := range slices.Sorted(maps.Keys(of)) {
 		half, name, _ := strings.Cut(place, ".")
 		_, value := c.asker.Definition.Find(place)
-		if value == nil || value.Name != name || value.By != module.ByProgram {
+		if value == nil || value.Name != name || value.By != module.ByProgram || half == "base" {
 			return nil, protocol.Refusal(fmt.Sprintf("%q is no value the program brings: write by: %s where the definition keeps it",
 				place, module.ByProgram))
 		}
@@ -378,7 +381,7 @@ func (c *calls) keep(ctx context.Context, keeps []bringing, answer *call.Answer)
 	defer c.keeping.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sealing)
 	defer cancel()
-	doc := module.Doc{Header: answer.Doc.Header, Body: module.Decode(answer.Body)}
+	doc := module.Doc{Header: answer.Doc.Header, Body: module.DecodeAnswer(answer.Body)}
 	fail := func(format string, args ...any) {
 		if unkept == "" {
 			unkept = fmt.Sprintf(format, args...)

@@ -510,8 +510,7 @@ func ObserveTeardown(state State, kind Kind, err error, now time.Time) (next Sta
 	detail := "the last teardown pass could not finish"
 	if errors.Is(err, ErrBlockNotRemoved) {
 		state.TeardownHeldBy = TeardownHeldBySettings
-		detail = "what this integration holds was removed, and the company's settings " +
-			"refused the change that removes the integration itself"
+		detail = "the company's settings refuse the change that removes this integration"
 	}
 	state.Report = Report{Phase: PhaseDisconnecting, Actor: ActorEngine, Detail: detail}
 	state.Outcome = state.Report.Outcome()

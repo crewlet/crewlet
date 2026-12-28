@@ -217,8 +217,12 @@ export interface IntegrationRow {
    * as its reason.
    */
   held?: string | null;
-  /** The installed module this is a connection to, and its title where this node has read it. */
+  /**
+   * The installed module this is a connection to, the one of its products where it is to one,
+   * and the title of either where this node has read it.
+   */
   module?: string;
+  product?: string;
   title?: string;
   [key: string]: unknown;
 }

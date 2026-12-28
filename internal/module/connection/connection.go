@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
@@ -27,17 +28,22 @@ var ErrNone = errors.New("connection: the company has none of that name")
 // that is not set.
 type Lookup func(name string) (string, bool)
 
-// Connection is one connection to a module: what the module is, and what the
-// company and its agents answered to its form.
+// Connection is one connection to a module or to one of its products: what that is,
+// and what the company and its agents answered to its form.
 type Connection struct {
 	Name string
 
-	// Module is what it is to, and Installed that module's name under
-	// `modules`: a second connection to a module has a name of its own.
-	// Package is how the settings pin the version of it.
-	Module    *module.Definition
-	Installed string
-	Package   config.Module
+	// Ref is what it is to, by its names, and Module the definition of that: a second
+	// connection to a module has a name of its own. Package is how the settings pin the
+	// module's version.
+	module.Ref
+
+	Module  *module.Definition
+	Package config.Module
+
+	// Base is the connection to the module that one to a product rests on, and nil for
+	// one to the module.
+	Base *Connection
 
 	// Made says the company's document holds the connection. Without it, this
 	// is what connects an installed module nobody connected yet.
@@ -48,6 +54,9 @@ type Connection struct {
 	// agents is worked out where it is first asked for: a connection is read
 	// per agent in places that want nothing of the others.
 	agents func() map[string]part
+
+	// family is each other connection that rests on the same one as this, and that one.
+	family func() ([]*Connection, error)
 }
 
 // part is one agent's.
@@ -66,30 +75,41 @@ func Of(c *config.Company, name string) (*Connection, error) {
 		return nil, ErrNone
 	}
 	held, made := c.Integrations.Connections[name]
-	installed := cmp.Or(held.Module, name)
-	if _, ok := c.Modules[installed]; !ok {
-		return nil, fmt.Errorf("%w: %q", ErrNone, name)
-	}
-	return build(c, name, installed, held.Settings, made)
+	return build(c, name, held, made)
 }
 
-// New is what connects the module installed as installed under a name of the
-// caller's choice, which a second account at the same app needs. It fails with
-// what is wrong with the name ([config.Company.CanConnect]), and as [Of] does.
-func New(c *config.Company, name, installed string) (*Connection, error) {
-	if err := c.CanConnect(name, installed); err != nil {
+// New is what makes conn under a name of the caller's choice, which a second account at
+// one app and a module's product need. It fails with what is wrong with the two
+// ([config.Company.CanConnect]), and as [Of] does.
+func New(c *config.Company, name string, conn config.Connection) (*Connection, error) {
+	if err := c.CanConnect(name, conn); err != nil {
 		return nil, err
 	}
-	return build(c, name, installed, nil, false)
+	return build(c, name, conn, false)
 }
 
-func build(c *config.Company, name, installed string, answers map[string]any, made bool) (*Connection, error) {
-	d, read := c.Module(installed)
-	if !read {
-		return nil, config.ModuleUnavailable(installed, errors.New("this node has not read its package"))
+func build(c *config.Company, name string, conn config.Connection, made bool) (*Connection, error) {
+	of := c.Connects(name, conn)
+	pinned, installed := c.Modules[of.Installed]
+	if !installed {
+		return nil, fmt.Errorf("%w: %q", ErrNone, name)
+	}
+	if _, read := c.Module(of.Installed); !read {
+		return nil, config.ModuleUnavailable(of.Installed, errors.New("this node has not read its package"))
+	}
+	d, there := c.Definition(of)
+	if !there {
+		return nil, fmt.Errorf("%w: %q, and %s has no product %s", ErrNone, name, of.Installed, of.Product)
+	}
+	var base *Connection
+	if conn.Base != "" {
+		var err error
+		if base, err = Of(c, conn.Base); err != nil {
+			return nil, fmt.Errorf("what %s rests on: %w", name, err)
+		}
 	}
 	return &Connection{
-		Name: name, Module: d, Installed: installed, Package: c.Modules[installed], Made: made, answers: answers,
+		Name: name, Module: d, Ref: of, Package: pinned, Base: base, Made: made, answers: conn.Settings,
 		agents: sync.OnceValue(func() map[string]part {
 			out := map[string]part{}
 			for role := range c.EachRole() {
@@ -103,6 +123,7 @@ func build(c *config.Company, name, installed string, answers map[string]any, ma
 			}
 			return out
 		}),
+		family: sync.OnceValues(func() ([]*Connection, error) { return familyOf(c, name, cmp.Or(conn.Base, name)) }),
 	}, nil
 }
 
@@ -110,8 +131,8 @@ func build(c *config.Company, name, installed string, answers map[string]any, ma
 // would get one of its own name.
 func Names(c *config.Company) []string {
 	names := slices.Collect(maps.Keys(c.Modules))
-	for name, made := range c.Integrations.Connections {
-		if _, installed := c.Modules[cmp.Or(made.Module, name)]; installed {
+	for name := range c.Integrations.Connections {
+		if _, installed := c.Modules[c.ConnectionOf(name).Installed]; installed {
 			names = append(names, name)
 		}
 	}
@@ -119,13 +140,19 @@ func Names(c *config.Company) []string {
 	return slices.Compact(names)
 }
 
+// RestsOn is the name of the connection that c rests on, empty for one to a module itself.
+func (c *Connection) RestsOn() string {
+	if c.Base == nil {
+		return ""
+	}
+	return c.Base.Name
+}
+
 // SecretName is the name one of the connection's values is sealed under: agent's,
 // or the company's where none is named.
 func (c *Connection) SecretName(value, agent string) string {
-	return c.space().SecretName(value, agent)
+	return c.Space(c.Name).SecretName(value, agent)
 }
-
-func (c *Connection) space() module.Space { return module.SpaceOf(c.Name, c.Installed) }
 
 // Stored gives a place of the definition as it was stored: agent's own, or the
 // company's. A value that names a variable nobody set is no value, so that no
@@ -144,7 +171,10 @@ func (c *Connection) Stored(read Lookup) func(ctx context.Context, agent, place 
 func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 	half, name, _ := strings.Cut(place, ".")
 	answers := c.answers
-	if half == "agent" {
+	switch half {
+	case "base":
+		return c.Base.stored(read, "", "company."+name)
+	case "agent":
 		own, ok := c.agents()[agent]
 		switch {
 		case !ok && !c.Module.Makes() && !c.Module.Revokes():
@@ -157,7 +187,7 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 			return own.name, true
 		}
 		answers = own.answers
-	} else {
+	default:
 		agent = ""
 	}
 	if c.Module.IsGiven(place) {
@@ -173,6 +203,20 @@ func (c *Connection) stored(read Lookup, agent, place string) (any, bool) {
 		return v, ok && v != ""
 	}
 	return resolved(answers[name], read)
+}
+
+// caller sends c's requests by stored and shares nothing it fetches, for a look at what is
+// typed or not saved yet. Whoever has the engine's own asks by that ([Reads.Sender]).
+func (c *Connection) caller(read Lookup, stored Stored) (*call.Caller, error) {
+	o := call.Options{Definition: c.Module, Connection: c.Name, Stored: stored}
+	if c.Base != nil {
+		base, err := c.Base.caller(read, c.Base.Stored(read))
+		if err != nil {
+			return nil, err
+		}
+		o.Base = base
+	}
+	return call.New(o)
 }
 
 // values are what stands in each place, worked out as a request would have it.
@@ -245,9 +289,13 @@ func (c *Connection) party(agent string) (of *module.Party, half string) {
 }
 
 // Same reports whether o is the same connection as c: to one version of a module, with
-// one set of answers from the company. What its agents are given may differ.
+// one set of answers from the company, and resting on the same one. What its agents are
+// given may differ.
 func (c *Connection) Same(o *Connection) bool {
-	return c.Name == o.Name && c.Installed == o.Installed && c.Package == o.Package && reflect.DeepEqual(c.answers, o.answers)
+	if c == nil || o == nil {
+		return c == o
+	}
+	return c.Name == o.Name && c.Ref == o.Ref && c.Package == o.Package && reflect.DeepEqual(c.answers, o.answers) && c.Base.Same(o.Base)
 }
 
 // EachAgent reports whether the module has something of its own for each agent:

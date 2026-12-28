@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -75,11 +76,14 @@ func offeredTracker() modulesapi.Offer {
 	a := moduleasks.Asks{Hosts: []string{"api.example.com"}, Links: []string{"app.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true}},
 		Box: []string{"TRACKER_TOKEN"}, Git: []string{"git.example.com"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment."}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
 		Program: true, Accounts: true, Ends: true, Spend: &moduleasks.Spend{Label: "Ad account"}, Jobs: moduleasks.AllJobs, People: &moduleasks.People{Label: "Tracker user ID", Mention: "@[{id}]"},
-		Trips: []moduleasks.Trip{{Name: "install", Label: "Install at Acme"}},
+		Trips: []moduleasks.Trip{{Name: "install", Label: "Install at Acme"}}, Runs: []moduleasks.Run{{Name: "anchor", Label: "Setup script"}},
+		Permissions: []moduleasks.Permission{{Name: "issues", Label: "Issues"}},
 		Tools: []moduleasks.Tool{{Name: "comment", About: "Comment on an issue.", Writes: true}, {Name: "find", About: "Search."},
 			{Name: "drop", About: "Delete a space.", Writes: true, Asks: moduleasks.AsksEach, From: "Admin"}},
 		Checks: []moduleasks.Check{{Name: "issue_state", About: "The state of an issue."}},
-		Atlas:  []moduleasks.AtlasPart{{Name: "sites", Label: "Sites", As: "acme"}}, Owns: []string{"domain"}}
+		Atlas:  []moduleasks.AtlasPart{{Name: "sites", Label: "Sites", As: "acme"}}, Owns: []string{"domain"},
+		Products: []moduleasks.Product{{Name: "tracker_forms", Title: "Acme Forms", Asks: moduleasks.Asks{Hosts: []string{"forms.example.com"},
+			Tools: []moduleasks.Tool{{Name: "find", About: "Search the forms."}}}}}}
 	return modulesapi.Offer{New: a, Module: modulesapi.Module{Name: "tracker", Title: "Acme Tracker", Summary: "Tracks.",
 		Version: "1.4.0", Source: "ghcr.io/acme/tracker", Digest: trackerDigest, Asks: a}}
 }
@@ -101,7 +105,8 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 			"issue_state: The state of an issue.", "Sites, as acme", "the deploy and dependency files of your repositories",
 			"the company's own", "domain", "Answer the comment.",
 			"Runs a program of its own on your nodes", "Makes an account for each agent", "Ends what an agent signs in with",
-			"Sends you there to approve", "Install at Acme", "Answers for the company's code", trackerDigest, "Lets agents ask to spend money\n  An administrator allows each call that does, within the two caps you set",
+			"Sends you there to approve", "Install at Acme", "Gives you something to run there\n  Setup script\n  It runs with your own rights there.", "Answers for the company's code", trackerDigest, "Lets agents ask to spend money\n  An administrator allows each call that does, within the two caps you set",
+			"\nOnce you connect Acme Forms (tracker_forms)\n\nSends requests to\n  forms.example.com\n\nLets agents read with\n  find: Search the forms.\n",
 			"Asks each of your people for\n  Tracker user ID\n  Agents name them there as @[{id}]\n", "Install Acme Tracker as tracker?"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("it never shows %q:\n%s", want, out)
@@ -114,6 +119,32 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 		if err != nil || n.looked != `{"address":"ghcr.io/acme/tracker","as":""}` || n.summary != "Install Acme Tracker 1.4.0" ||
 			n.patched != `{"modules":{"tracker":{"digest":"`+trackerDigest+`","source":"ghcr.io/acme/tracker","version":"1.4.0"}}}` {
 			t.Errorf("%q: %v, looked at %s, sent %s as %q\n%s", args, err, n.looked, n.patched, n.summary, out)
+		}
+	}
+}
+
+// EVERYTHING A MODULE ASKS FOR IS PRINTED, each part by itself: one that is not would be
+// agreed to unseen.
+func TestEveryPartOfWhatAModuleAsksForIsPrinted(t *testing.T) {
+	t.Parallel()
+	whole := reflect.ValueOf(offeredTracker().New)
+	var none bytes.Buffer
+	describe(&none, modulesapi.Offer{}, "tracker")
+	for i := range whole.NumField() {
+		field := whole.Type().Field(i)
+		if !field.IsExported() {
+			continue
+		}
+		if whole.Field(i).IsZero() {
+			t.Errorf("the offer that these tests print has no %s", field.Name)
+			continue
+		}
+		var one moduleasks.Asks
+		reflect.ValueOf(&one).Elem().Field(i).Set(whole.Field(i))
+		var out bytes.Buffer
+		describe(&out, modulesapi.Offer{New: one}, "tracker")
+		if out.String() == none.String() {
+			t.Errorf("what a module asks for as %s is never printed", field.Name)
 		}
 	}
 }

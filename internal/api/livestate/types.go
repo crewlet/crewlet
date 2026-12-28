@@ -542,15 +542,17 @@ type ExecutorEntry struct {
 	StartedAt string `json:"started_at"`
 
 	// Question and Audience appear once a run pauses on a clarification,
-	// with the choice it offers where it has one (ADR-0068). Its Markdown
+	// with the choice it offers where it has one (ADR-0068), or the several
+	// questions it asks at once, which Question then names. Its Markdown
 	// context is ALWAYS on the wire, empty where it gave none, as every
 	// reader of a run's ask sends it, so a client never reads its absence
-	// as a different kind of question. The question and both of those are
+	// as a different kind of question. The question and all of those are
 	// the run's body, withheld together ([ExecutorEntry.For]).
-	Question        string             `json:"question,omitempty"`
-	QuestionContext string             `json:"question_context"`
-	Decision        *decision.Decision `json:"decision,omitempty"`
-	Audience        string             `json:"audience,omitempty"`
+	Question        string              `json:"question,omitempty"`
+	QuestionContext string              `json:"question_context"`
+	Decision        *decision.Decision  `json:"decision,omitempty"`
+	Questions       []decision.Question `json:"questions,omitempty"`
+	Audience        string              `json:"audience,omitempty"`
 
 	// QuestionWaits is whether the run's question waits on a person
 	// ([sandbox.PendingRun.QuestionWaits]): parked on it, or held with it put

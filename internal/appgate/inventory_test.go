@@ -249,7 +249,7 @@ var named = map[string]string{
 	"internal/errorcount/outside.go":                                "confluence github jira slack",
 	"internal/events/types/webhook.go":                              "atlassian",
 	"internal/events/types/workitem.go":                             "github jira",
-	"internal/fixedwait/allowed.go":                                 "aws github googlecloud jira",
+	"internal/fixedwait/allowed.go":                                 "github googlecloud jira",
 	"internal/integration/integration.go":                           "admob adsense appleads atlassian aws confluence github googleads googleanalytics googlecloud googleplay jira metaads searchconsole slack",
 	"internal/integration/rollup.go":                                "admob adsense appleads atlassian aws confluence github googleads googleanalytics googlecloud googleplay jira metaads searchconsole slack",
 	"internal/mcp/catalogue/curated.go":                             "atlassian aws cloudflare confluence datadog digitalocean expo github googlecloud jira scaleway slack",

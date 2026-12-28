@@ -3,6 +3,7 @@ package module
 import (
 	"encoding/json/jsontext"
 	"errors"
+	"maps"
 	"net/url"
 	"slices"
 	"strconv"
@@ -95,7 +96,18 @@ func (a at) asks(brings ...half) { a.r.asked = append(a.r.asked, asked{at: a, br
 func (a at) program() *Program {
 	p := &Program{}
 	a.r.program = a
-	a.object(keys{
+	known := keys{
+		"reads": func(v at) { v.list(maxReads, func(v at) { p.Reads = append(p.Reads, v.reading()) }) },
+		"looks_as": func(v at) {
+			p.AsAgents = oneOf(v, []string{asAgents}) != ""
+			a.r.looksAs = v
+		},
+	}
+	if a.r.base != nil {
+		a.object(known) // the package has one program, whose protocol the module's own file says
+		return p
+	}
+	maps.Copy(known, keys{
 		"protocol": func(v at) {
 			s, ok := v.scalar()
 			if !ok {
@@ -110,12 +122,8 @@ func (a at) program() *Program {
 				p.Protocol = n
 			}
 		},
-		"reads": func(v at) { v.list(maxReads, func(v at) { p.Reads = append(p.Reads, v.reading()) }) },
-		"looks_as": func(v at) {
-			p.AsAgents = oneOf(v, []string{asAgents}) != ""
-			a.r.looksAs = v
-		},
-	}, "protocol")
+	})
+	a.object(known, "protocol")
 	return p
 }
 
@@ -175,16 +183,19 @@ func (a at) requestTelling() Condition {
 // settleProgram holds the program, and each thing it is asked, to one another.
 func (r *reader) settleProgram(d *Definition) {
 	if d.Program == nil {
-		const none = "is done by the module's program, and the file has none: add program, with its protocol"
+		none := "is done by the module's program, and the file has none: add program, with its protocol"
+		if r.base != nil {
+			none = "is done by the module's program, and it has none: add program to module.yaml, with its protocol"
+		}
 		for _, a := range r.asked {
-			a.at.fail(none)
+			a.at.fail("%s", none)
 		}
 		for _, k := range r.brought {
-			k.at.fail(none)
+			k.at.fail("%s", none)
 		}
 		return
 	}
-	if len(r.asked) == 0 {
+	if len(r.asked) == 0 && !r.askedToo {
 		r.program.fail("is asked nothing: write by: %s where it does something", ByProgram)
 		return
 	}
@@ -274,23 +285,34 @@ func originOf(u *url.URL) origin {
 // [Definition.Hosts], with the company's answers in it. given says that a person of
 // the company gave that address, where the definition names every other one.
 func (d *Definition) Reaches(u *url.URL, values Values) (reaches, given bool, err error) {
-	return among(d.Hosts, u, values)
+	_, reaches, given, err = among(d.Hosts, u, values)
+	return reaches, given, err
 }
 
-// among reports whether u is at one of hosts, and whether that one is an address a
-// person of the company gave.
-func among(hosts []Template, u *url.URL, values Values) (is, given bool, err error) {
+// AtHost is values for a request to u, and what stands at each label of its host that a
+// program chose ([Host]).
+func (d *Definition) AtHost(u *url.URL, values Values) (Values, error) {
+	labels, _, _, err := among(d.Hosts, u, values)
+	return func(place string) (any, bool, error) {
+		if name, ok := strings.CutPrefix(place, hostLabel+"."); ok {
+			v, there := labels[name]
+			return v, there, nil
+		}
+		return values(place)
+	}, err
+}
+
+// among reports whether u is at one of hosts, with what stands at that one's labels, and
+// whether it is an address a person of the company gave.
+func among(hosts []Host, u *url.URL, values Values) (labels map[string]string, is, given bool, err error) {
 	for _, h := range hosts {
-		address, whole, err := h.Base(values)
+		labels, is, given, err = h.at(u, values)
 		if _, unanswered := errors.AsType[*Missing](err); unanswered {
 			continue // nothing goes there yet
 		}
-		if err != nil {
-			return false, false, err
-		}
-		if at, bad := url.Parse(address); bad == nil && originOf(at) == originOf(u) {
-			return true, whole, nil
+		if err != nil || is {
+			return labels, is, given, err
 		}
 	}
-	return false, false, nil
+	return nil, false, false, nil
 }
