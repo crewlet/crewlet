@@ -18,6 +18,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/machine"
 )
 
 // keeping is a server that keeps texts, however little of this machine's disk is free.
@@ -224,7 +225,7 @@ func TestWhoGivesWay(t *testing.T) {
 		"on a disk that is full before":     {texts: []one{{a, 20}, {b, 10}}, from: c, more: 5, disk: 0, give: []int{0}},
 		"on one where it would not be much": {texts: []one{{a, 20}, {b, 10}}, from: c, more: 5, disk: -26, no: true},
 	} {
-		all := &texts{folder: t.TempDir(), most: 100, each: 60}
+		all := &texts{folder: t.TempDir(), volume: machine.StatVolume, most: 100, each: 60}
 		for n, one := range is.texts {
 			text, err := all.begin(email.NetworkOf(netip.MustParseAddr(one.client)))
 			if err != nil {
@@ -370,16 +371,21 @@ func TestWithoutADiskNoTextIsRead(t *testing.T) {
 }
 
 // A FULL DISK SHOWS WITHOUT AN EMAIL, so that whoever runs the machine hears of it before the first
-// one is put off. What emails on their way in take says nothing: it comes back by itself.
+// one is put off: one that has a byte less than the longest email beside what has to stay free. What
+// emails on their way in take says nothing: it comes back by itself.
 //
-// Mutations, each red: ask for the room of the texts; leave out what has to stay free.
+// Mutations, each red: ask for the room of the texts; leave out what has to stay free; ask for any
+// room at all, or for more than an email's.
 func TestAFullDiskShowsWithoutAnEmail(t *testing.T) {
-	full, none, busy := keeping(t), opened(t, Options{}), keeping(t)
-	full.texts.free = math.MaxInt64 / 2
-	busy.texts.most = 0
-	if err := full.Room(); !errors.Is(err, ErrNoRoom) {
-		t.Errorf("a full disk is %v", err)
+	none, busy := opened(t, Options{}), keeping(t)
+	for left, want := range map[int64]error{staysFree + mailread.MaxMessage - 1: ErrNoRoom, staysFree + mailread.MaxMessage: nil} {
+		disk := opened(t, Options{Folder: t.TempDir()})
+		disk.texts.volume = func(string) (machine.VolumeStat, error) { return machine.VolumeStat{Available: left}, nil }
+		if err := disk.Room(); !errors.Is(err, want) {
+			t.Errorf("a disk with %d bytes left is %v, want %v", left, err, want)
+		}
 	}
+	busy.texts.most = 0
 	if err := none.Room(); err == nil || errors.Is(err, ErrNoRoom) {
 		t.Errorf("no folder is %v", err)
 	}
