@@ -1977,8 +1977,8 @@ func TestTheBucketAlarmsLeadWithTheSetting(t *testing.T) {
 }
 
 // WHICH COPIES A START MAY COST IS FOR THE REFUSAL OF THE RESTART TO SAY, which knows how the others stand. A remedy is the
-// same text whatever they do, so none has a person start another node, whose copies that may cost, or force this one, before
-// they read that.
+// same text whatever they do, so none has a person start another node before its store is copied, as the alarm of a short copy
+// says of that node too, or force this one before they read that.
 //
 // Mutation: have the remedy start another node or name force by itself, or leave out the order that says what to do.
 func TestTheRemedyOfAStoppedCopyLeavesTheOrderToItsRefusal(t *testing.T) {
@@ -1992,7 +1992,7 @@ func TestTheRemedyOfAStoppedCopyLeavesTheOrderToItsRefusal(t *testing.T) {
 			t.Errorf("the remedy of %q names force by itself: %q", alarm.Kind, alarm.Remedy)
 		}
 	}
-	for _, want := range []string{"start no other node yet", "Run `crewlet fleet restart` for this node"} {
+	for _, want := range []string{"start no other node before its stream.store_dir is copied", "Run `crewlet fleet restart` for this node"} {
 		if !strings.Contains(stopped.Remedy, want) {
 			t.Errorf("the remedy of a stopped copy doesn't say %q: %q", want, stopped.Remedy)
 		}

@@ -2244,7 +2244,8 @@ var table = []rule{
 			"which may be waiting for just that; but where that alarm says to restart the node that raises it, " +
 			"do that first, and where it says to copy this node's stream.store_dir first, copy it while the " +
 			"node runs. Where the alarm says that its own copies are the last whole ones, or may be, start no other " +
-			"node yet: its start can cost what the copies there hold. Run `crewlet fleet restart` for this node, " +
+			"node before its stream.store_dir is copied: its start can cost what the copies there hold. " +
+			"Run `crewlet fleet restart` for this node, " +
 			"which is refused and knows how the others stand: it says whether to start another node first, to wait, " +
 			"or to copy this node's stream.store_dir and force it. One that goes back to its old " +
 			"settings by itself copies nothing: have it keep the new ones before then. " +
