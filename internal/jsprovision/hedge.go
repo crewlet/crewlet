@@ -38,11 +38,6 @@ func ReadWith[T any](ctx context.Context, t Timing, one func(context.Context) (T
 	return ReadBoundedWith(ctx, t, t.Lookup, one, again)
 }
 
-// Read is [ReadWith] at the production cadences, which no topology changes.
-func Read[T any](ctx context.Context, one func(context.Context) (T, error), again func(asks int)) (T, error) {
-	return ReadWith(ctx, Clustered(false).Timing(), one, again)
-}
-
 // ReadBoundedWith is [ReadWith] for a read that was ONE request until hedged: a
 // caller with no deadline of its own is held to bound, that request's client
 // DefaultTimeout (jetstream.JetStreamOptions), before the read begins and never

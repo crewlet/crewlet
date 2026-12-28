@@ -30,19 +30,17 @@ import (
 // EMBEDS THE INTERFACE: one method of dozens is under test, and a hand-written
 // stub would be panics to keep in step with the vendored client.
 type notYetVisibleJS struct {
-	jetstream.JetStream
+	ledFake
 	notFound atomic.Int32
 	calls    atomic.Int32
 }
 
-func (f *notYetVisibleJS) Stream(context.Context, string) (jetstream.Stream, error) {
+func (f *notYetVisibleJS) RequestWithContext(context.Context, string, []byte) (*nats.Msg, error) {
 	f.calls.Add(1)
 	if f.notFound.Add(-1) >= 0 {
-		return nil, jetstream.ErrStreamNotFound
+		return noStream()
 	}
-	// A NIL STREAM WITH A NIL ERROR is enough: openProvisioned never
-	// touches the handle.
-	return nil, nil
+	return holdsFrom(1)
 }
 
 // shortReadBack is the production timing with a read-back window short enough

@@ -902,10 +902,7 @@ func (q *Queue) createOrObserveStream(
 	// is re-issued inside the ceiling above, a second after it was sent (a
 	// read is answered when processed or never, [jsprovision.ReadTerm]),
 	// and is still listened for, since one behind a backlog answers late.
-	info, err := jsprovision.ReadWith(lookupCtx, q.provisioning(),
-		func(ctx context.Context) (jetstream.Stream, error) {
-			return q.js.Stream(ctx, spec.name)
-		}, nil)
+	info, err := jsapi.LookupStreamWith(lookupCtx, q.provisioning(), q.js, spec.name)
 	stopLookup()
 	cancelLookup()
 	switch {
@@ -969,10 +966,7 @@ func (q *Queue) createOrObserveStream(
 	// lookup would report not-found and fail the boot. ON ctx, NOT
 	// createCtx, which just expired; [jsprovision.SettleWith] owns this
 	// read's own short window.
-	info, err = jsprovision.SettleWith(ctx, q.provisioning(),
-		func(ctx context.Context) (jetstream.Stream, error) {
-			return q.js.Stream(ctx, spec.name)
-		})
+	info, err = jsapi.SettledStream(ctx, q.provisioning(), q.js, spec.name)
 	if err != nil {
 		// THE CREATE'S ERROR IS WHAT IS REPORTED, with the read-back's
 		// beside it: "no suitable peers" or "deadline exceeded" on the
@@ -1020,10 +1014,10 @@ func (q *Queue) windowCause(spec streamSpec, err error) string {
 // both while its nodes run (coord.FleetSettings), and one that starts meanwhile,
 // or while the last copy waits for this very node, has nothing to refuse.
 func (q *Queue) observeStream(
-	spec streamSpec, want jetstream.StreamConfig, live jetstream.Stream,
+	spec streamSpec, want jetstream.StreamConfig, live *jetstream.StreamInfo,
 ) error {
-	q.nameHolder(spec.name, live.CachedInfo())
-	got := live.CachedInfo().Config
+	q.nameHolder(spec.name, live)
+	got := live.Config
 	if agesWithEvents(spec.name) {
 		want.MaxAge = got.MaxAge
 	}

@@ -31,10 +31,15 @@ const (
 	FirstPullRemakes = jsapi.FirstPullRemakes
 )
 
-// SwapStream puts what wrap makes of b's stream between b and the broker, so
-// a case can stand where the broker's consumers are made.
-func SwapStream(b *Backend, wrap func(jetstream.Stream) jetstream.Stream) {
-	b.stream = wrap(b.stream)
+// SwapStream has b make its consumers through what wrap makes of the bucket's
+// stream, so a case can stand where the broker makes them.
+func SwapStream(t testing.TB, b *Backend, wrap func(jetstream.Stream) jetstream.Stream) {
+	t.Helper()
+	stream, err := b.js.Stream(t.Context(), Stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.readers = wrap(stream)
 }
 
 // SwapClient puts what wrap makes of b's client between b and the broker, so a

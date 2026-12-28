@@ -39,6 +39,9 @@ func (c *statedClient) RequestWithContext(ctx context.Context, subject string, r
 	if err := json.Unmarshal(reply.Data, &said); err != nil {
 		return nil, err
 	}
+	if said.Created.IsZero() {
+		return reply, nil // An error, as "no such stream" is before the bucket is made.
+	}
 	c.states(&said)
 	reply.Data, err = json.Marshal(said)
 	return reply, err

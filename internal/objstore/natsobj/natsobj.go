@@ -432,9 +432,9 @@ type Backend struct {
 	// publishes on — see [Backend.Put] — and which a seal updates the
 	// stream through.
 	js jetstream.JetStream
-	// stream is the stream behind the bucket, which a get and a listing
-	// consume and a delete and a failed put purge.
-	stream jetstream.Stream
+	// readers makes the consumers that a get and a listing read the bucket's
+	// stream through.
+	readers readers
 	// leader reads the bucket's metadata from the stream's leader, and
 	// pieces its pieces: the same reads, given — on a node that reaches the
 	// bucket across a link — the time a whole piece takes to cross it at
@@ -571,13 +571,13 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 	})
 	defer stop()
 
-	_, err := lookupBucket(ctx, js, timing)
+	_, err := jsapi.LookupStreamWith(ctx, timing, js, Stream)
 	switch {
 	case err == nil:
-	case errors.Is(err, jetstream.ErrBucketNotFound), jsprovision.Unanswered(ctx, err):
+	case errors.Is(err, jetstream.ErrStreamNotFound), jsprovision.Unanswered(ctx, err):
 		// TOLD it is absent, or told nothing — and the create decides
 		// both: absent and it is made, present and it is read back.
-		if !errors.Is(err, jetstream.ErrBucketNotFound) {
+		if !errors.Is(err, jetstream.ErrStreamNotFound) {
 			// NAMED, as every other provisioning lookup nobody answered
 			// is: the boot carries on, and this is the one line that
 			// says the bucket's existence was decided by the create
@@ -588,30 +588,27 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 					"so the create below decides it: absent and it is made, "+
 					"present and it comes back as a peer's win and is read back")
 		}
-		if _, err = createBucket(ctx, js, timing, replicas, cfg.MaxBytes); err != nil {
+		if err = createBucket(ctx, js, timing, replicas, cfg.MaxBytes); err != nil {
 			return nil, err
 		}
 	default:
 		return nil, fmt.Errorf("natsobj: look up the %s bucket: %w", Bucket, err)
 	}
 
-	// THE STREAM BEHIND IT, which a get and a listing consume — read back
-	// rather than read once, because a bucket a peer has just made can still
-	// be not there on the member that answers.
-	stream, err := jsprovision.SettleWith(ctx, timing,
-		func(ctx context.Context) (jetstream.Stream, error) { return js.Stream(ctx, Stream) })
+	// WHAT IS IN FORCE ON THE STREAM BEHIND IT — read back rather than read
+	// once, because a bucket a peer has just made can still be not there on
+	// the member that answers.
+	info, err := jsapi.SettledStream(ctx, timing, js, Stream)
 	if err != nil {
-		return nil, fmt.Errorf("natsobj: bind the %s stream: %w", Stream, err)
+		return nil, fmt.Errorf("natsobj: read what the %s stream holds to: %w", Stream, err)
 	}
-	held := stream.CachedInfo().Config
-	if held.MaxBytes <= 0 && cfg.Explicit {
-		bounded, boundErr := boundBucket(ctx, js, timing, held, cfg.MaxBytes)
-		if boundErr != nil {
-			return nil, boundErr
+	ceiling := info.Config.MaxBytes
+	if ceiling <= 0 && cfg.Explicit {
+		if ceiling, err = boundBucket(ctx, js, timing, info.Config, cfg.MaxBytes); err != nil {
+			return nil, err
 		}
-		stream, held = bounded, bounded.CachedInfo().Config
 	}
-	if err := checkCeiling(ctx, held.MaxBytes, cfg); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
+	if err := checkCeiling(ctx, ceiling, cfg); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
 		return nil, err
 	}
 	leader, err := jsapi.NewLeader(js, Stream)
@@ -627,7 +624,7 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 	// carries a piece in milliseconds, and a term sized for a leaf link at
 	// the floor would hold a member's dropped piece read seven seconds
 	// before it is asked again, where the read term asks it at two.
-	b := &Backend{js: js, stream: stream, leader: leader, pieces: leader, stall: objstore.Stall,
+	b := &Backend{js: js, readers: ofStream{js}, leader: leader, pieces: leader, stall: objstore.Stall,
 		beginPace: listBeginPace, window: newMemberWindow(), buffers: objstore.NewBuffers(putBuffersBytes),
 		api: api, timing: timing}
 	if cfg.AcrossLink {
@@ -671,22 +668,35 @@ func checkCeiling(_ context.Context, held int64, cfg Config) error {
 		"--max-bytes=%d` against the broker", Bucket, cfg.MaxBytes, Stream, cfg.MaxBytes)
 }
 
-// lookupBucket asks whether the bucket exists, as a read: at the read term, and
-// under the lookup ceiling every read is held to ([jsprovision.ReadWith]).
-func lookupBucket(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing) (jetstream.ObjectStore, error) {
-	return jsprovision.ReadWith(ctx, timing,
-		func(ctx context.Context) (jetstream.ObjectStore, error) { return js.ObjectStore(ctx, Bucket) }, nil)
+// readers makes consumers of the bucket's stream.
+type readers interface {
+	OrderedConsumer(ctx context.Context, cfg jetstream.OrderedConsumerConfig) (jetstream.Consumer, error)
+	CreateConsumer(ctx context.Context, cfg jetstream.ConsumerConfig) (jetstream.Consumer, error)
+}
+
+// ofStream makes them by the stream's name. NO HANDLE OF THE STREAM: the client
+// opens one by asking for the stream's info, and takes any member's answer.
+type ofStream struct{ js jetstream.JetStream }
+
+func (s ofStream) OrderedConsumer(ctx context.Context, cfg jetstream.OrderedConsumerConfig) (jetstream.Consumer, error) {
+	//metaterm:bound asked by createOnce, through jsprovision.MakeOwn or once in a listing's begin
+	return s.js.OrderedConsumer(ctx, Stream, cfg)
+}
+
+func (s ofStream) CreateConsumer(ctx context.Context, cfg jetstream.ConsumerConfig) (jetstream.Consumer, error) {
+	//metaterm:bound asked by createOnce, through jsprovision.MakeOwn or once in a listing's begin
+	return s.js.CreateConsumer(ctx, Stream, cfg)
 }
 
 // boundBucket gives a bucket that holds no ceiling the one an operator wrote
 // in store.objects.nats_max_bytes: a node doesn't start beside one that has
-// none, so nobody could carry out what the whole fleet is set to. Only the
-// ceiling changes: everything else the bucket's
+// none, so nobody could carry out what the whole fleet is set to. It answers the
+// ceiling in force then. Only that changes: everything else the bucket's
 // stream holds is written back as it was read. The broker grants the
 // reservation in full or refuses it, and a refusal stops the boot with the
 // broker's reason, as a create the broker cannot grant does.
 func boundBucket(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing,
-	held jetstream.StreamConfig, maxBytes int64) (jetstream.Stream, error) {
+	held jetstream.StreamConfig, maxBytes int64) (int64, error) {
 
 	held.MaxBytes = maxBytes
 	var stream jetstream.Stream
@@ -696,13 +706,13 @@ func boundBucket(ctx context.Context, js jetstream.JetStream, timing jsprovision
 		return err
 	}, nil)
 	if err != nil {
-		return nil, fmt.Errorf("natsobj: bound the %s bucket at %d bytes "+
+		return 0, fmt.Errorf("natsobj: bound the %s bucket at %d bytes "+
 			"(store.objects.nats_max_bytes): %w", Bucket, maxBytes, err)
 	}
 	log.InfoContext(ctx, "natsobj_bucket_bounded", "bucket", Bucket, "max_bytes", maxBytes,
 		"detail", "the bucket held no byte ceiling and store.objects.nats_max_bytes "+
 			"names one, so this node gave it that reservation")
-	return stream, nil
+	return stream.CachedInfo().Config.MaxBytes, nil
 }
 
 // createBucket creates the bucket at replicas copies, or reads back the one a
@@ -712,13 +722,11 @@ func boundBucket(ctx context.Context, js jetstream.JetStream, timing jsprovision
 // read-back runs precisely when that deadline may have expired — see
 // [jsprovision.SettleWith].
 func createBucket(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing,
-	replicas int, maxBytes int64) (jetstream.ObjectStore, error) {
+	replicas int, maxBytes int64) error {
 
 	createCtx, cancel := context.WithTimeout(ctx, timing.Budget)
 	defer cancel()
-	var store jetstream.ObjectStore
 	err := timing.Place(createCtx, func(ctx context.Context) error {
-		var e error
 		// CREATE, NOT CreateOrUpdate — see [Open].
 		//
 		// WITH A BYTE CEILING (MaxBytes), which the broker grants in full
@@ -726,7 +734,7 @@ func createBucket(ctx context.Context, js jetstream.JetStream, timing jsprovisio
 		// grow into the remainder the coordination records share. The
 		// library creates the stream to refuse a put past it rather than
 		// discard an old object.
-		store, e = js.CreateObjectStore(ctx, jetstream.ObjectStoreConfig{
+		_, e := js.CreateObjectStore(ctx, jetstream.ObjectStoreConfig{
 			Bucket: Bucket,
 			// WRITTEN ONCE, by whichever node creates the bucket: nothing
 			// here updates a bucket that exists, so a later build's text
@@ -739,7 +747,7 @@ func createBucket(ctx context.Context, js jetstream.JetStream, timing jsprovisio
 		return e
 	}, nil)
 	if err == nil {
-		return store, nil
+		return nil
 	}
 	if jsprovision.NoApplicableLimit(err) {
 		// NO LIMIT APPLIES TO THIS BUCKET AT ALL, which is not the bucket
@@ -750,14 +758,14 @@ func createBucket(ctx context.Context, js jetstream.JetStream, timing jsprovisio
 		// BEFORE the general refusal below, which it is one of, because it
 		// is the one worded differently: bare, it is the broker's own text
 		// and names neither the class nor the field that picks it.
-		return nil, fmt.Errorf("natsobj: create the %s bucket at %d copies: %w%s",
+		return fmt.Errorf("natsobj: create the %s bucket at %d copies: %w%s",
 			Bucket, replicas, err, jsprovision.NoApplicableLimitDetail(replicas))
 	}
 	if jsprovision.OutOfCapacity(err) {
 		// THE RESERVATION DOES NOT FIT, which the broker says without
 		// naming a number: the figure and the two fields that move it are
 		// what an operator needs, and the broker's own text is neither.
-		return nil, fmt.Errorf("natsobj: create the %s bucket at %d copies with a "+
+		return fmt.Errorf("natsobj: create the %s bucket at %d copies with a "+
 			"%d-byte reservation: %w. The broker cannot reserve it beside what it "+
 			"has already granted. Lower store.objects.nats_max_bytes, raise "+
 			"stream.store_max_bytes, or give the broker's volume more room",
@@ -766,20 +774,18 @@ func createBucket(ctx context.Context, js jetstream.JetStream, timing jsprovisio
 	if jsprovision.Refused(err) {
 		// REFUSED OUTRIGHT, so nothing was made and there is nothing to
 		// read back — the refusal is the answer.
-		return nil, fmt.Errorf("natsobj: create the %s bucket at %d copies: %w", Bucket, replicas, err)
+		return fmt.Errorf("natsobj: create the %s bucket at %d copies: %w", Bucket, replicas, err)
 	}
 	// THE NAME WAS TAKEN — a peer won the race — or nobody said whether the
 	// create landed: read back what is there, ON ctx, NOT createCtx.
-	store, readErr := jsprovision.SettleWith(ctx, timing,
-		func(ctx context.Context) (jetstream.ObjectStore, error) { return js.ObjectStore(ctx, Bucket) })
-	if readErr != nil {
+	if _, readErr := jsapi.SettledStream(ctx, timing, js, Stream); readErr != nil {
 		// BOTH WRAPPED, as at every other create site: the create's error
 		// says what went wrong and the read-back's whether the bucket is
 		// really absent, and a caller asks either with [errors.Is].
-		return nil, fmt.Errorf("natsobj: create the %s bucket at %d copies: %w "+
+		return fmt.Errorf("natsobj: create the %s bucket at %d copies: %w "+
 			"(and reading it back: %w)", Bucket, replicas, err, readErr)
 	}
-	return store, nil
+	return nil
 }
 
 // FullRemedy is the room the bucket needs once it holds its whole reservation
@@ -1321,14 +1327,12 @@ func (r *reading) made(ctx context.Context, id string) (jetstream.Consumer, erro
 	if !r.b.across {
 		cfg := r.cfg
 		cfg.NamePrefix = name
-		//metaterm:bound asked by createOnce, through jsprovision.MakeOwn or once in a listing's begin
-		return r.b.stream.OrderedConsumer(ctx, cfg)
+		return r.b.readers.OrderedConsumer(ctx, cfg)
 	}
 	cfg := jetstream.ConsumerConfig{Name: name, DeliverPolicy: r.cfg.DeliverPolicy, OptStartSeq: r.cfg.OptStartSeq,
 		FilterSubjects: r.cfg.FilterSubjects, HeadersOnly: r.cfg.HeadersOnly,
 		AckPolicy: jetstream.AckNonePolicy, InactiveThreshold: consumerReap, Replicas: 1, MemoryStorage: true}
-	//metaterm:bound asked by createOnce, through jsprovision.MakeOwn or once in a listing's begin
-	return r.b.stream.CreateConsumer(ctx, cfg)
+	return r.b.readers.CreateConsumer(ctx, cfg)
 }
 
 // consumerReap is how long the broker keeps a read's consumer across a link

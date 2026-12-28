@@ -57,7 +57,7 @@
 // # Every duration in one value, so the mechanism can be run at any scale
 //
 // [Timing] carries every duration this package decides, and [Clustered.Timing]
-// is the one place a topology is turned into them. [Settle], [Ask], [Read],
+// is the one place a topology is turned into them. [Settle], [Ask], [Lookup],
 // [ReadBounded] and [Place] are [SettleWith], [Timing.Ask], [ReadWith],
 // [ReadBoundedWith] and [Timing.Place] at the production numbers; a caller
 // that holds a [Timing] of its own — a test, through the one seam its package
@@ -206,7 +206,7 @@ func SequenceBudget(clustered bool) time.Duration {
 }
 
 // LookupBudget is the CEILING over one existence probe (the read that decides
-// create-versus-observe, re-issued by [Read]) and over every other read this
+// create-versus-observe, re-issued by [Lookup]) and over every other read this
 // package hedges ([ReadWith], [ReadBoundedWith]): the longest silence the
 // server keeps, unlike a create's [Budget] (slow only while the group cannot
 // answer). An unanswered read never will be, so it bounds how long the REASON
@@ -218,7 +218,7 @@ func SequenceBudget(clustered bool) time.Duration {
 const LookupBudget = 30 * time.Second
 
 // Lookup asks one, a metadata read of an object that should exist (a bucket's,
-// a stream's, a consumer's), the way every lookup is asked: through [Read],
+// a stream's, a consumer's), the way every lookup is asked: through [ReadWith],
 // re-asked while nobody answers, for at most [LookupBudget] of ctx, and it
 // returns the value of the request that answered.
 //

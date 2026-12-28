@@ -1008,9 +1008,8 @@ func (c *DomainConsumer) lookup(ctx context.Context) (jetstream.Consumer, error)
 	})
 }
 
-// askRead runs one metadata READ on a state log's bring-up (its stream's
-// ceiling when the logs are sized, and every read a domain consumer's open
-// makes): at [Queue.provisioning]'s cadences, re-issued by
+// askRead runs one metadata READ of a domain consumer's open: at
+// [Queue.provisioning]'s cadences, re-issued by
 // [jsprovision.ReadWith] while nobody answers, every request kept outstanding,
 // never past the lookup ceiling. Not sized like the writes beside it, for
 // [jsprovision.LookupBudget]'s reason: a slow read's request was dropped, not

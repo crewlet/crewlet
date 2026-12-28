@@ -345,6 +345,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
 )
@@ -751,22 +752,13 @@ type bucketFacts struct {
 	metadata map[string]string
 }
 
-// readBucket reads them, re-asked through [jsprovision.Settle]: a bucket
-// handle can come back before its metadata update is visible here, and one
-// failed lookup in that window fails a clustered boot.
-//
-// Through a stream handle of each request's own, never the bucket's Status,
-// which writes stream info into the shared handle unlocked: a read-back keeps
-// a presumed-lost request outstanding while it asks again
-// ([jsprovision.SettleWith]), so two answers can race.
+// readBucket reads them of the stream's leader, re-asked while it isn't there
+// ([jsapi.SettledStream]): a bucket handle can come back before its metadata
+// update is visible here, and one failed lookup in that window fails a
+// clustered boot. NEVER THE BUCKET'S STATUS, which takes a member's word for
+// the leader's, and writes what it reads into the shared handle unlocked.
 func readBucket(ctx context.Context, js jetstream.JetStream, bucket jetstream.KeyValue) (bucketFacts, error) {
-	info, err := jsprovision.Settle(ctx, func(ctx context.Context) (*jetstream.StreamInfo, error) {
-		stream, err := js.Stream(ctx, bucketStream(bucket))
-		if err != nil {
-			return nil, err
-		}
-		return stream.CachedInfo(), nil
-	})
+	info, err := jsapi.SettledStream(ctx, jsprovision.Clustered(false).Timing(), js, bucketStream(bucket))
 	if err != nil {
 		return bucketFacts{}, fmt.Errorf("coord/kv: read %s status: %w", bucket.Bucket(), err)
 	}

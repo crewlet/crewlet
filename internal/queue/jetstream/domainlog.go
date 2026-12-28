@@ -84,7 +84,7 @@ type DomainLog struct {
 // It resolves the stream once, at open: a lookup on every rejection would add
 // a round trip to the write authority's slowest path.
 func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error) {
-	s, err := q.openProvisioned(ctx, stream)
+	info, err := q.openProvisioned(ctx, stream)
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: open the log %q: %w", stream, err)
 	}
@@ -92,13 +92,9 @@ func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: open the log %q: %w", stream, err)
 	}
-	info := s.CachedInfo()
 	largest := q.largestMessage(info)
-	l := &DomainLog{js: q.js, name: stream, q: q, largest: largest,
+	l := &DomainLog{js: q.js, name: stream, q: q, largest: largest, subjects: info.Config.Subjects,
 		leader: leader.Carrying(largest, q.link.pace), places: leader.Easing(largest)}
-	if info != nil {
-		l.subjects = info.Config.Subjects
-	}
 	if !q.leaderCarries(largest) {
 		l.copies = q.copiesOf(stream, leader)
 	}
@@ -155,9 +151,9 @@ func (l *DomainLog) stateInfo(ctx context.Context) (*jetstream.StreamInfo, error
 	return info, err
 }
 
-// openProvisioned resolves a stream THIS NODE HAS JUST PROVISIONED, waiting
-// out the window in which its own create has committed but is not yet visible
-// to it.
+// openProvisioned is the info of a stream THIS NODE HAS JUST PROVISIONED, as its
+// leader states it, waiting out the window in which its own create has committed
+// but is not yet visible to it.
 //
 // Every caller reaches it right after [Queue.EnsureDomainStream] returned nil.
 // On a cluster the metadata leader commits the create and the asking member
@@ -166,12 +162,11 @@ func (l *DomainLog) stateInfo(ctx context.Context) (*jetstream.StreamInfo, error
 // [jsprovision.ReadBack], not the provisioning budget: what is waited out is
 // propagation, a round trip, so a longer not-found is a stream really gone;
 // and a placement failure is not waited out, since nothing is being placed.
-func (q *Queue) openProvisioned(ctx context.Context, stream string) (jetstream.Stream, error) {
+func (q *Queue) openProvisioned(ctx context.Context, stream string) (*jetstream.StreamInfo, error) {
 	// [jsprovision.SettleWith] hands each attempt a context carrying the
 	// window, so a blocked lookup cannot outlive it; ctx goes in
 	// undiminished, so a cancelled boot is answered at once.
-	return jsprovision.SettleWith(ctx, q.provisioning(),
-		func(ctx context.Context) (jetstream.Stream, error) { return q.js.Stream(ctx, stream) })
+	return jsapi.SettledStream(ctx, q.provisioning(), q.js, stream)
 }
 
 // Append publishes one record.

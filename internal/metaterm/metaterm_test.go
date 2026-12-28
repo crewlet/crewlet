@@ -35,7 +35,7 @@ func TestEveryMetadataRequestGoesThroughATermsHelperOrNamesItsBound(t *testing.T
 	}
 	for _, site := range r.Sites {
 		t.Errorf("%s reaches the member with the client's five-second request term. Hand it, "+
-			"in a function literal, to a jsprovision helper (Read, ReadWith or ReadBounded for "+
+			"in a function literal, to a jsprovision helper (Lookup, ReadWith or ReadBounded for "+
 			"a read; Timing.Write, Place or Ask at AskTerm for a write), or mark its line %s "+
 			"<why its bound is its real one>", site, Marker)
 	}

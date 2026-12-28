@@ -3,7 +3,9 @@ package jetstream
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
+	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
@@ -18,6 +20,28 @@ func (ledFake) API() (jsapi.API, error) { return jsapi.Embedded(), nil }
 
 func (ledFake) Options() jetstream.JetStreamOptions {
 	return jetstream.JetStreamOptions{DefaultTimeout: jsapi.RequestTerm}
+}
+
+// forwards is js for a fake that stands before it: what it doesn't answer itself goes to the fake
+// under it, or to the broker.
+func forwards(ctx context.Context, js jetstream.JetStream, subject string, req []byte) (*nats.Msg, error) {
+	if own, ok := js.(interface {
+		RequestWithContext(context.Context, string, []byte) (*nats.Msg, error)
+	}); ok {
+		return own.RequestWithContext(ctx, subject, req)
+	}
+	return js.Conn().RequestWithContext(ctx, subject, req)
+}
+
+// infoAsked is the stream whose info is asked for on subject, empty where something else is.
+func infoAsked(subject string) string {
+	_, stream, _ := strings.Cut(subject, ".STREAM.INFO.")
+	return stream
+}
+
+// noStream is a leader's answer that there is no such stream.
+func noStream() (*nats.Msg, error) {
+	return reply(server.ApiResponse{Error: server.NewJSStreamNotFoundError()})
 }
 
 // reply is v as a broker answers it.

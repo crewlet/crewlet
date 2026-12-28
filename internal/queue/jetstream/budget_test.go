@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -254,7 +255,7 @@ func TestADomainStreamsCeilingIsReadBack(t *testing.T) {
 // answered — each ends when its own deadline does — and every later one is
 // answered with the ceiling the stream holds. A negative drops answers none.
 type droppedCeilingJS struct {
-	jetstream.JetStream
+	ledFake
 	ceiling int64
 	drops   int
 
@@ -269,14 +270,14 @@ type droppedCeilingJS struct {
 	sent      []time.Time
 }
 
-func (f *droppedCeilingJS) Stream(ctx context.Context, _ string) (jetstream.Stream, error) {
+func (f *droppedCeilingJS) RequestWithContext(ctx context.Context, _ string, _ []byte) (*nats.Msg, error) {
 	deadline, bounded := ctx.Deadline()
 	f.mu.Lock()
 	f.deadlines, f.sent = append(f.deadlines, deadline), append(f.sent, time.Now())
 	answer := f.drops >= 0 && len(f.sent) > f.drops
 	f.mu.Unlock()
 	if answer {
-		return ceilingStream{maxBytes: f.ceiling}, nil
+		return reply(jetstream.StreamInfo{Config: jetstream.StreamConfig{MaxBytes: f.ceiling}})
 	}
 	if !bounded {
 		// NATS.GO'S OWN DEFAULT ends a request handed no deadline, five
@@ -286,16 +287,6 @@ func (f *droppedCeilingJS) Stream(ctx context.Context, _ string) (jetstream.Stre
 	}
 	<-ctx.Done()
 	return nil, ctx.Err()
-}
-
-// ceilingStream reports the byte ceiling a stream was created with.
-type ceilingStream struct {
-	jetstream.Stream
-	maxBytes int64
-}
-
-func (s ceilingStream) CachedInfo() *jetstream.StreamInfo {
-	return &jetstream.StreamInfo{Config: jetstream.StreamConfig{MaxBytes: s.maxBytes}}
 }
 
 // A DOMAIN STREAM'S CEILING IS A READ: a request nobody answered is asked

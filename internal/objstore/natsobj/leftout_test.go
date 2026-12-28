@@ -272,7 +272,7 @@ func TestANameTheBrokerDroppedIsReadFromTheLeader(t *testing.T) {
 				}
 			}
 			writer := open(t, client)
-			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+			natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 				return &omittingStream{Stream: s, subjects: []string{natsobj.MetaSubject("asked")},
 					counted: c.counted, meanwhile: func(ctx context.Context) error { return c.meanwhile(ctx, writer) }}
 			})
@@ -316,7 +316,7 @@ func TestANamePutAfterTheCountNeverMakesUpForOneLeftOut(t *testing.T) {
 	if err := put("second"); err != nil {
 		t.Fatal(err)
 	}
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+	natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 		return &omittingStream{Stream: s, subjects: []string{natsobj.MetaSubject(first)}}
 	})
 	held := jsapitest.Hold(t, srv, jsapitest.MsgGet(natsobj.Stream))
@@ -384,7 +384,7 @@ func watch(t *testing.T, b *natsobj.Backend) *watched {
 			return nil
 		}}
 	})
-	natsobj.SwapStream(b, func(inner jetstream.Stream) jetstream.Stream {
+	natsobj.SwapStream(t, b, func(inner jetstream.Stream) jetstream.Stream {
 		return &slowMakingStream{Stream: inner, making: func() { w.walking.Store(true) }}
 	})
 	return w
@@ -423,7 +423,7 @@ func TestAListingShortOfMoreThanAPullsWorthFails(t *testing.T) {
 			b := open(t, client)
 			before := lastSeq(t, client)
 			want := publishMetadata(t, client, c.left+2)
-			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+			natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 				switch c.how {
 				case "behind":
 					lag := &laggingStream{Stream: s, holds: before + 2}
@@ -491,7 +491,7 @@ func TestAListingWhoseLeaderChangedMeanwhileFails(t *testing.T) {
 			led := &leading{}
 			led.by(t, b)
 			var walks atomic.Int64
-			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+			natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 				return &omittingStream{Stream: s, subjects: []string{natsobj.MetaSubject("asked")},
 					meanwhile: func(context.Context) error {
 						if n := walks.Add(1); n <= c.moves {
@@ -581,7 +581,7 @@ func TestAPassStartedOverTakesNothingFromItsFirstRun(t *testing.T) {
 		return err
 	}
 	led.by(t, b)
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+	natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 		return &omittingStream{Stream: s, meanwhile: func(context.Context) error { walked.Store(true); return nil }}
 	})
 
@@ -643,7 +643,7 @@ func TestADeletedNameNeverMakesUpForOneLeftOut(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+	natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 		return &omittingStream{Stream: s, subjects: []string{natsobj.MetaSubject("asked")},
 			deleted: natsobj.MetaSubject("deleted")}
 	})
@@ -687,7 +687,7 @@ func TestAnObjectPutAgainIsNotJudgedByItsOlderMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	put("newer")
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream { return olderStream{Stream: s, older: older} })
+	natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream { return olderStream{Stream: s, older: older} })
 	if names := listed(t, b); !slices.Equal(names, []string{"asked"}) {
 		t.Errorf("a listing named %q, want the one object once", names)
 	}
@@ -972,7 +972,7 @@ func TestAListingWaitsForANameNoLongerThanItsStall(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+	natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 		return &skippingStream{Stream: s, after: 1, forever: true}
 	})
 	natsobj.SetStall(b, 2*natsobj.QuietWait)
@@ -1041,7 +1041,7 @@ func TestAListingsStallCountsOnlyItsWaitForAName(t *testing.T) {
 				}
 				natsobj.SetWindow(b, one)
 			}
-			natsobj.SwapStream(b, func(s jetstream.Stream) jetstream.Stream {
+			natsobj.SwapStream(t, b, func(s jetstream.Stream) jetstream.Stream {
 				return &slowMakingStream{Stream: s, making: c.making}
 			})
 			var names []string

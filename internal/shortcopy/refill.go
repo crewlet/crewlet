@@ -16,6 +16,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/machine"
@@ -916,11 +917,11 @@ func (w *Watch) raise(ctx context.Context, stream string) error {
 }
 
 func (w *Watch) config(ctx context.Context, stream string) (jetstream.StreamConfig, error) {
-	s, err := jsprovision.Read(ctx, func(ctx context.Context) (jetstream.Stream, error) { return w.streams.Stream(ctx, stream) }, nil)
+	info, err := jsapi.LookupStream(ctx, w.streams, stream)
 	if err != nil {
 		return jetstream.StreamConfig{}, err
 	}
-	return s.CachedInfo().Config, nil
+	return info.Config, nil
 }
 
 func (w *Watch) update(ctx context.Context, cfg jetstream.StreamConfig) error {

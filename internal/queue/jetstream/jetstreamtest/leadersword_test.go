@@ -44,24 +44,8 @@ func TestALeaderIsHeardPastAMemberWhoseCopyStoppedAsItLed(t *testing.T) {
 		Replicas: 3, MaxBytes: 256 << 20}); err != nil {
 		t.Fatalf("make the stream: %v", err)
 	}
-	name := c.Configs[stopped].ServerName
 	for stream, subject := range map[string]string{log: "crewlet.heard.log.filler", letters: "heard.filler"} {
-		var asked time.Time
-		eventually(t, time.Minute, name+" leading "+stream, func() bool {
-			if !c.Servers[stopped].LeadsStream(stream) && time.Since(asked) > time.Second { //fixedwait:measure how often it is asked again
-				asked = time.Now()
-				askToLead(t, conn, stream, name)
-			}
-			return c.Servers[stopped].LeadsStream(stream)
-		})
-		mend := brokertest.Unopenable(t, c.Configs[stopped].StoreDir, stream)
-		eventually(t, time.Minute, name+" writing "+stream+" no more", func() bool {
-			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-			defer cancel()
-			_, _ = api.Publish(ctx, subject, make([]byte, 256<<10)) // A new file is due every few MiB.
-			return slices.ContainsFunc(broker.StoppedWrites(), func(s stoppedwrites.Stop) bool { return s.Stream == stream })
-		})
-		mend()
+		stopAsItLeads(t, c, broker, stopped, conn, api, stream, subject)
 	}
 
 	leaf, err := js.StartServer(t.Context(), js.Config{ServerName: "leaf", LeafURLs: c.LeafURLs()[stopped : stopped+1],
@@ -113,6 +97,35 @@ func TestALeaderIsHeardPastAMemberWhoseCopyStoppedAsItLed(t *testing.T) {
 			t.Errorf("the log ends at %d, %v; want %d at least, which was just written", end, err, seq)
 		}
 	}
+}
+
+// stopAsItLeads has member lead stream and then stop writing its copy of it, on a disk that is well
+// again: writes to subject, through api at another member, whose connection conn is. broker is a
+// client of member, which says so. Another member leads by the time it returns.
+func stopAsItLeads(t *testing.T, c *Cluster, broker *js.Queue, member int, conn *nats.Conn,
+	api jetstream.JetStream, stream, subject string) {
+
+	t.Helper()
+	name := c.Configs[member].ServerName
+	var asked time.Time
+	eventually(t, time.Minute, name+" leading "+stream, func() bool {
+		if !c.Servers[member].LeadsStream(stream) && time.Since(asked) > time.Second { //fixedwait:measure how often it is asked again
+			asked = time.Now()
+			askToLead(t, conn, stream, name)
+		}
+		return c.Servers[member].LeadsStream(stream)
+	})
+	mend := brokertest.Unopenable(t, c.Configs[member].StoreDir, stream)
+	defer mend()
+	eventually(t, time.Minute, name+" writing "+stream+" no more", func() bool {
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		defer cancel()
+		_, _ = api.Publish(ctx, subject, make([]byte, 256<<10)) // A new file is due every few MiB.
+		return slices.ContainsFunc(broker.StoppedWrites(), func(s stoppedwrites.Stop) bool { return s.Stream == stream })
+	})
+	eventually(t, time.Minute, "another member leading "+stream, func() bool {
+		return slices.ContainsFunc(c.Servers, func(s *js.Server) bool { return s != c.Servers[member] && s.LeadsStream(stream) })
+	})
 }
 
 // asksPastARefusal writes, reads and removes messages of its own on nc, fifteen times over, each
