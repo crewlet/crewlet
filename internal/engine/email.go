@@ -24,8 +24,12 @@ type emailPart struct {
 	signing emailSigning // its copy of the key emails are signed with (emailkeys.go)
 	judged  emailJudged  // what the DNS said of the company's entries (emailready.go)
 	port    emailPort    // its way out at port 25, and its containers' (emailport.go)
-	slow    emailSlow    // whose mail servers keep its deliveries waiting (emailsteps.go)
-	backlog emailBacklog // what waits for its loop, as it was measured last (emailwaits.go)
+	// entrance is its own port, where other mail servers come in (emaildoor.go), and told what an
+	// operator hears of the email that doesn't come (emailtold.go).
+	entrance emailEntrance
+	told     emailTold
+	slow     emailSlow    // whose mail servers keep its deliveries waiting (emailsteps.go)
+	backlog  emailBacklog // what waits for its loop, as it was measured last (emailwaits.go)
 
 	// workers, tests, book, people, road and world stand in for the lists below, for the company's
 	// book ([Engine.EmailBook]) and its accounts ([Engine.emailPeople]), for the way out
@@ -110,6 +114,7 @@ func (e *Engine) emailWorkers() []emailWorker {
 	}
 	workers := []emailWorker{
 		e.emailKeeper(),
+		e.emailDoorWorker(),
 		e.emailLoopWorker(e.emailLanes),
 		e.emailWaiter(),
 	}
@@ -126,6 +131,7 @@ func (e *Engine) emailTests() []emailTest {
 	}
 	return []emailTest{
 		{name: "builds", always: true, shuts: true, run: e.testEmailBuilds},
+		{name: "settings", always: true, shuts: true, run: e.testEmailSettings},
 		{name: "check_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
 		{name: "check_second_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
 		{name: emailAddressTest, where: emailWhereServer, sends: true, run: e.testEmailAddress},
@@ -136,6 +142,10 @@ func (e *Engine) emailTests() []emailTest {
 		{name: "out_25", always: true, sends: true, run: e.testEmailOut},
 		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, run: e.testEmailBoxes},
 		{name: emailOthersTest, always: true, shuts: true, run: e.testEmailOthers},
+		{name: emailPortTest, always: true, shuts: true, run: e.testEmailPort},
+		{name: emailLockTest, shuts: true, run: e.testEmailLock},
+		{name: "memory", run: e.testEmailMemory},
+		{name: "room", always: true, run: e.testEmailRoom},
 	}
 }
 
@@ -293,9 +303,10 @@ func (e *Engine) EmailIsOff(ctx context.Context) (bool, error) {
 	return !company.Config.Email.Enabled, nil
 }
 
-// mailServer reports whether this node can be one of the company's mail servers, which
-// takes an email into the company's records itself and so has to hold them.
-func (e *Engine) mailServer() bool { return e.profile.HoldsData() }
+// mailServer reports whether this node can be one of the company's mail servers. It takes an
+// email into the company's records itself, so it holds them: its settings refuse the role
+// without `data`.
+func (e *Engine) mailServer() bool { return e.profile.RunsMail() }
 
 // emailCarries is what this build can do with the work an email starts
 // ([coord.MailStatus.Carries]): nothing in a version that can't run email.

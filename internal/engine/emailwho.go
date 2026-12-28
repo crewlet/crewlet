@@ -67,6 +67,27 @@ const (
 	emailDomainsFor = time.Minute
 )
 
+// Now is whether an email may come to this server at this moment, and the error why not. All of it is
+// in memory, since every connection asks, and each email once more before it is taken.
+//
+// WHAT IT TAKES HAS TO GET SOMEWHERE, so a server that takes on no work, or doesn't reach the
+// company's streams, takes no email either.
+func (w *emailWho) Now(context.Context) error {
+	e := w.engine
+	switch {
+	case e.ShuttingDown():
+		return errors.New("engine: this server is going down")
+	case !e.emailDoorOpen():
+		return errors.New("engine: a test of this mail server says no")
+	case !e.admits():
+		return errors.New("engine: this server takes on no work now")
+	}
+	if err := e.emailOn(); err != nil {
+		return err
+	}
+	return e.BrokerLink()
+}
+
 // Target is whom an address of the company's stands for: an agent, by its handle, or the
 // email that a return address was made for. PEOPLE HAVE NONE HERE.
 //

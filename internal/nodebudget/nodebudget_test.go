@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
@@ -212,6 +213,121 @@ func TestANodeKeepsTheMemoryOfAQuestionsBox(t *testing.T) {
 	if with.Boxes != without.Boxes-with.Assistant || with.Outside() != without.Outside() || with.Kept() != without.Kept() {
 		t.Errorf("beside it the agents' boxes keep %d of %d, with %d and then %d held outside the runtime; want its "+
 			"%d to come out of theirs", with.Boxes, without.Boxes, without.Outside(), with.Outside(), with.Assistant)
+	}
+}
+
+// A MAIL SERVER KEEPS THE MEMORY THAT EMAIL MAY TAKE, outside the engine's own, and every other
+// node none: its agents' boxes give it up, so that an email that somebody made heavy ends no run.
+//
+// Mutations, each red: keep no line for it; leave it out of Outside, or of Kept.
+func TestAMailServerKeepsTheMemoryOfEmail(t *testing.T) {
+	t.Parallel()
+	const memory, line = int64(12) << 30, int64(3) << 30
+	n := seatsNode(4, "claude-code")
+	without := n.Of(memory, 0)
+	n.Email = line
+	with := n.Of(memory, 0)
+	if without.Email != 0 || with.Email != line {
+		t.Errorf("email's line is %d on a node that takes none and %d on a mail server, want 0 and %d", without.Email, with.Email, line)
+	}
+	if with.Boxes != without.Boxes-line || with.Outside() != without.Outside() || with.Kept() != without.Kept() {
+		t.Errorf("beside it the agents' boxes keep %d of %d, with %d and then %d held outside the runtime; want its "+
+			"%d to come out of theirs", with.Boxes, without.Boxes, without.Outside(), with.Outside(), line)
+	}
+}
+
+// EMAIL MAY TAKE WHAT ITS PROCESSES MAY, AND A PROGRAM FOR EACH CHECK THAT CAN RUN AT ONCE: every
+// member of the fleet that either model is, with all its slots, since nothing else bounds them. A
+// model that checks nothing counts for nothing, and one on a harness of the administrator's own as
+// much as the heaviest that was measured.
+//
+// Mutations, each red: count one check; the first model alone; a fleet's first member; a slot too
+// few; nothing for a harness that nobody measured.
+func TestEmailMayTakeAProgramForEachCheckAtOnce(t *testing.T) {
+	t.Parallel()
+	base := func(name string) int64 {
+		peak, ok := executor.ResidentPeakOf(name)
+		if !ok {
+			t.Fatalf("the premise: %s was measured", name)
+		}
+		return peak.Base()
+	}
+	var heaviest int64
+	for _, h := range executor.Registered() {
+		heaviest = max(heaviest, base(h.Name()))
+	}
+	company := func(first, second string) *config.Company {
+		c := &config.Company{}
+		c.Providers.LLM = map[string]config.LLMProvider{
+			"a": {}, "b": {Harness: config.HarnessCodex, MaxConcurrent: 1}, "own": {Harness: config.HarnessCustom, MaxConcurrent: 2}}
+		c.Providers.LLMFleets = map[string]config.LLMFleet{"both": {Members: []string{"a", "own"}}}
+		c.Email.Checks.Model, c.Email.Checks.SecondModel = first, second
+		return c
+	}
+	for _, tc := range []struct {
+		first, second string
+		atOnce        int
+		programs      int64
+	}{
+		{"a", "b", 5, 4*base("claude-code") + base("codex")},
+		{"b", "b", 2, 2 * base("codex")}, // which config refuses, and here counts for each
+		{"fleet:both", "b", 7, 4*base("claude-code") + 2*heaviest + base("codex")},
+		{"b", "", 1, base("codex")},
+		{"gone", "b", 1, base("codex")},
+	} {
+		c := company(tc.first, tc.second)
+		if atOnce, bytes := nodebudget.EmailChecks(c); atOnce != tc.atOnce || bytes != tc.programs {
+			t.Errorf("checked by %q and %q there are %d at once that take %d, want %d and %d", tc.first, tc.second, atOnce, bytes,
+				tc.atOnce, tc.programs)
+		}
+		if got, want := nodebudget.EmailLine(c), mailserver.Memory()+tc.programs; got != want {
+			t.Errorf("checked by %q and %q email may take %d, want %d", tc.first, tc.second, got, want)
+		}
+	}
+}
+
+// A NODE HOLDS ITS LINES WHERE ITS MEMORY HAS ROOM FOR THE ENGINE BESIDE THEM: the engine's own
+// share is among the lines of a node with boxes, and one without keeps none and needs it too.
+//
+// Mutations, each red: ask for the lines alone; ask for the share twice of a node with boxes.
+func TestANodeHoldsItsLinesBesideTheEngine(t *testing.T) {
+	t.Parallel()
+	for name, of := range map[string]struct {
+		node   nodebudget.Node
+		beside int64
+	}{
+		"without boxes": {nodebudget.Node{Email: 1 << 30}, cache.ServingMemoryPerCore},
+		"with boxes":    {seatsNode(1, "claude-code"), 0},
+	} {
+		said := map[bool]int{}
+		for memory := int64(1) << 30; memory < 16<<30; memory += 1 << 20 {
+			holds := of.node.Holds(memory)
+			if want := of.node.Of(memory, 0).Kept()+of.beside <= memory; holds != want {
+				t.Fatalf("%s: of %d it holds its lines %v, want %v", name, memory, holds, want)
+			}
+			said[holds]++
+		}
+		if len(said) != 2 {
+			t.Errorf("%s: the premise, that some of these are too small and some are not: %v", name, said)
+		}
+	}
+}
+
+// THE LEAST MEMORY IS ENOUGH, AND A MEBIBYTE LESS IS NOT, for whoever is told how much to give a
+// server. Where nothing is enough the search ends all the same.
+//
+// Mutations, each red: give the last that was too small, or the first that was enough; search on.
+func TestTheLeastMemoryIsEnoughAndAMebibyteLessIsNot(t *testing.T) {
+	t.Parallel()
+	const mebi = int64(1) << 20
+	for _, needs := range []int64{1, mebi, mebi + 1, 3 * mebi, 5<<30 - 1, 5 << 30, 1<<42 - 1} {
+		least := nodebudget.LeastMemory(func(memory int64) bool { return memory >= needs })
+		if least%mebi != 0 || least < needs || least-mebi >= needs {
+			t.Errorf("where %d bytes are enough, the least to the mebibyte is %d", needs, least)
+		}
+	}
+	if got := nodebudget.LeastMemory(func(int64) bool { return false }); got != 1<<42 {
+		t.Errorf("where nothing is enough the search ends at %d", got)
 	}
 }
 
@@ -867,15 +983,18 @@ func TestTheReferenceStatesTheLinesANodeKeeps(t *testing.T) {
 	// left of ingress's once what people add beside seats is taken out.
 	reads := seatless.Of(memory, 0).Runtime - poolless.Of(memory, 0).Runtime
 	seatReads := reads - (with.Runtime - unread.Of(memory, 0).Runtime)
+	claude, _ := executor.ResidentPeakOf("claude-code")
 	programs := fmt.Sprintf("one part in %d of the memory, from %s to %s", 6<<30/modulehost.MemoryOf(6<<30),
 		mib(modulehost.MemoryOf(0)), mib(modulehost.MemoryOf(memory)))
 	for term, want := range map[string]string{
-		"Executor's pools":     mib(with.Runtime) + " with seats and " + mib(seatless.Of(memory, 0).Runtime) + " without",
-		"Answers in flight":    mib(with.Answers),
-		"Stores' rebuilds":     mib(with.Rebuild),
-		"Engine's share":       mib(with.Serving),
-		"Parent process":       mib(engineparent.Memory),
-		"Modules' programs":    programs,
+		"Executor's pools":  mib(with.Runtime) + " with seats and " + mib(seatless.Of(memory, 0).Runtime) + " without",
+		"Answers in flight": mib(with.Answers),
+		"Stores' rebuilds":  mib(with.Rebuild),
+		"Engine's share":    mib(with.Serving),
+		"Parent process":    mib(engineparent.Memory),
+		"Modules' programs": programs,
+		"Agents' email": mib(mailserver.Memory()) + ", and one program at one turn for each check that the two models have a slot " +
+			"for, " + mib(claude.Base()) + " in Claude Code",
 		"Transcript reads":     mib(reads) + " of the line serving ingress, " + mib(seatReads) + " without",
 		"Turn's reads":         tenth(busier.Of(memory, 0).Runtime-with.Runtime) + " of the line",
 		"Further reading":      mib(readingStep()) + " of the line",

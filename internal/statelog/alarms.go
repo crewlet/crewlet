@@ -120,6 +120,12 @@ const (
 	// since what makes room is the same.
 	EmailSpaceAlarmFraction = 1 - ObjectsHeadroomAlarmFraction
 
+	// EmailNotTakenAlarm is for how long nobody may reach the agents by email
+	// before an operator is told. FIVE MINUTES: the tests of a mail server are
+	// asked every minute and are over soon after a restart, and other mail servers
+	// that came meanwhile come again within half an hour.
+	EmailNotTakenAlarm = 5 * time.Minute
+
 	// EmailLateAlarm is for how long an email may wait for a step that a mail
 	// server could take before an operator is told: [DeferralGrace], which a
 	// restart or a model's short limit is over within. Whoever wrote is promised
@@ -342,6 +348,8 @@ const (
 
 	KindObjectsBucketNearCeiling Kind = "objects_bucket_near_ceiling"
 	KindEmailSpaceNearLimit      Kind = "email_space_near_limit"
+	KindEmailNotTaken            Kind = "email_not_taken"
+	KindEmailLockOpen            Kind = "email_lock_open"
 	KindEmailNotSent             Kind = "email_not_sent"
 	KindHarnessMemoryHeldUp      Kind = "harness_memory_held_up"
 	KindObjectiveBurn            Kind = "objective_burn"
@@ -639,6 +647,22 @@ type Reading struct {
 	EmailSpaceBytes, EmailSpaceNewBytes, EmailSpaceMaxBytes int64
 	EmailSpaceLargestBytes                                  int64
 	EmailSpaceLargestOf                                     string
+
+	// EmailLockOpen is what a process got past that opens emails on this mail
+	// server, and on which Linux, empty where every one is locked in.
+	EmailLockOpen string
+
+	// EmailShutFor is for how long none of the company's servers has taken email,
+	// though it is on, and EmailShutWhy what this one's tests say of that, or that no
+	// live node is a mail server, in whole sentences. EmailHiddenFor is for how long
+	// everybody who connected to this server's port for email came from an address
+	// inside a network, whom it turns away, and EmailHidden how many did. EmailShutFor
+	// is zero on a node that is no mail server while a live one is, and on a mail
+	// server that nobody meant to be one while a live one was meant.
+	EmailShutFor   time.Duration
+	EmailShutWhy   string
+	EmailHiddenFor time.Duration
+	EmailHidden    int
 
 	// EmailHeldBack is why this mail server sends none of the agents' emails
 	// though it takes what comes in, in whole sentences, and empty where it
@@ -2008,6 +2032,48 @@ var table = []rule{
 			"Nothing is deleted to make room: an email goes a year after it came, and one that reached " +
 			"nobody after thirty days. `crewlet email list -largest` shows which emails take the most, and " +
 			"`crewlet email erase` gives room back at once.",
+	},
+	{
+		// NOT WHERE THE LOCK IS OPEN: that shuts the door too, and says more.
+		kind:  KindEmailNotTaken,
+		title: "Your agents get no email",
+		person: "People who write to your agents get no answer, because no server takes their emails. " +
+			"Do what the details say.",
+		fires: func(r Reading) (string, bool) {
+			if r.EmailShutFor > EmailNotTakenAlarm {
+				return fmt.Sprintf("no server has taken an email for the agents for %s, though email is on. %s",
+					spoken(r.EmailShutFor), r.EmailShutWhy), r.EmailLockOpen == ""
+			}
+			return fmt.Sprintf("everybody who connected to this mail server for %s, %d in all, came from an address "+
+				"inside a network and was turned away: something in front of it hides who they are",
+				spoken(r.EmailHiddenFor), r.EmailHidden), r.EmailHiddenFor > EmailNotTakenAlarm
+		},
+		remedy: "Nobody has lost an email yet: other mail servers keep it and come again, for a day or more, " +
+			"before they tell its writer that it didn't arrive. `crewlet email status` says what each test of " +
+			"each server found and what to do about it. Where it is hidden who connects, have the load " +
+			"balancer or the router hand connections on with the address they came from: without that " +
+			"nobody can tell who sent an email, so none is taken. A program of your own that only looks " +
+			"whether the port is open counts too, until the first mail server comes, and needs nothing done " +
+			"(see docs/concepts/email.md).",
+	},
+	{
+		// What got past is the kernel's fault or somebody's who changed this machine, and
+		// the trial goes on asking whether it still does.
+		kind:  KindEmailLockOpen,
+		halts: true,
+		title: "Emails can't be opened safely on a server",
+		person: "A server can't lock in the program that opens emails, so it takes none. " +
+			"Upgrade its Linux, or let another server take them.",
+		fires: func(r Reading) (string, bool) {
+			return "this server takes and opens no email, since a process that does so got past its lock: " + r.EmailLockOpen,
+				r.EmailLockOpen != ""
+		},
+		remedy: "Each email is opened in a process that can reach no file, no other program and nobody on the " +
+			"network, and each such process tries first whether that is so. Here one got through, before it " +
+			"had an email. Upgrade this server's Linux, or take the role `mail` from it and give it to " +
+			"another one. It tries again every minute, and takes email again once the lock holds. The walls " +
+			"are Linux's own (Landlock and seccomp), so something that this machine's kernel or its provider " +
+			"changed is the first place to look (see docs/concepts/email.md).",
 	},
 	{
 		kind:  KindEmailNotSent,

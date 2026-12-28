@@ -11,6 +11,8 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/door"
+	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
@@ -54,9 +56,10 @@ type emailLane struct {
 	step func(ctx, work context.Context, m email.Message) error
 }
 
-// allEmails is what this node asks of the book of all emails to take one of them a step
-// further.
+// allEmails is what this node asks of the book of all emails, to take one in and to take one of
+// them a step further.
 type allEmails interface {
+	door.Book
 	Due(ctx context.Context, r email.Ripe) ([]email.Message, error)
 	Claim(ctx context.Context, seen email.Message, by string) (email.Message, error)
 	Ahead(ctx context.Context, id uuid.UUID, by string) error
@@ -89,7 +92,7 @@ func (e *Engine) emailLanes(book allEmails) []emailLane {
 		{name: "checks", states: []email.State{email.StateChecking}, most: e.emailChecksAtOnce, ripe: e.emailChecksShut,
 			step: func(ctx, work context.Context, m email.Message) error { return e.checkEmail(ctx, work, book, since, m) }},
 		{name: "deliveries", states: []email.State{email.StateWaiting},
-			most: func() int { return emailDeliveries }, ripe: e.emailDeliverable,
+			most: func() int { return mailserver.Deliveries }, ripe: e.emailDeliverable,
 			knows: func(ctx context.Context, r email.Ripe, m email.Message) (bool, error) {
 				return emailTakenBefore(ctx, book, r, m)
 			},

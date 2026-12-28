@@ -249,6 +249,14 @@ export const SETTING_GROUPS: readonly NodeSettingGroup[] = [
     },
   },
   {
+    key: "email",
+    title: "Agents’ email",
+    labels: {
+      "mail.host": "Address email is taken at",
+      "mail.port": "Email port",
+    },
+  },
+  {
     key: "dictation",
     title: "Dictation",
     labels: {

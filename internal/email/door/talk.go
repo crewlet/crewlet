@@ -80,6 +80,15 @@ func soon(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeoutCause(ctx, answerTime, errClock)
 }
 
+// stillOpen is [Door.open] for an email, which is counted apart from the connection it came by.
+func (d *Door) stillOpen(ctx context.Context) verdict {
+	v := d.open(ctx)
+	if v.Outcome == Closed {
+		v.Outcome = LaterClosed
+	}
+	return v
+}
+
 // open is whether an email may come at this moment.
 func (d *Door) open(ctx context.Context) verdict {
 	if d.checks.areOver() {
@@ -129,7 +138,7 @@ func (t *Talk) Mail(ctx context.Context, envelope smtptalk.Envelope) (said smtpt
 	defer stop()
 	t.begin()
 	t.helo, t.from, t.to = envelope.Helo, envelope.From, nil
-	if v := t.door.open(ctx); v.stands() {
+	if v := t.door.stillOpen(ctx); v.stands() {
 		return t.say(v)
 	}
 	return goodSender

@@ -230,6 +230,16 @@ var alarmMeaning = map[Kind]string{
 	KindEmailSpaceNearLimit: "The files of agents' emails take four fifths of the room they " +
 		"have, or those of new writers four fifths of their half. Raised by the node that holds " +
 		"the object collector's duty, while the company's agents have email.",
+	KindEmailNotTaken: "The company's agents have email, and for " + spoken(EmailNotTakenAlarm) +
+		" none of its servers could take one, or everybody who connected to this mail server came " +
+		"from an address inside a network, as it is behind a load balancer that hides who comes. " +
+		"The detail says which tests say no. Raised by the mail servers that are meant to take email, " +
+		"by every one where none is, and by every data node where no live node has the role `mail`. A " +
+		"server whose lock is open raises `email_lock_open` instead.",
+	KindEmailLockOpen: "A process that opens emails on this mail server got past its lock, as it " +
+		"tried before it was given one: it could read a file, start a program or reach the network. " +
+		"The detail says which, and the Linux it runs on. The server takes no email while it stands. " +
+		"Raised by the mail server that it is about.",
 	KindEmailNotSent: "A mail server of the company sends none of its agents' emails, because a " +
 		"test of its address, its DNS entries or its way out says no, or an email has waited " +
 		spoken(EmailLateAlarm) + " for a step that the server could take: to be handed to its " +

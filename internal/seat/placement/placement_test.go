@@ -218,12 +218,12 @@ func TestParseRoles(t *testing.T) {
 		{
 			name:   "nil is every role",
 			values: nil,
-			want:   []string{"data", "gitlet", "ingress", "seats", "workers"},
+			want:   []string{"data", "gitlet", "ingress", "mail", "seats", "workers"},
 		},
 		{
 			name:   "empty is every role",
 			values: []string{},
-			want:   []string{"data", "gitlet", "ingress", "seats", "workers"},
+			want:   []string{"data", "gitlet", "ingress", "mail", "seats", "workers"},
 		},
 		{
 			name:   "one role is one role",

@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailout"
+	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/emaildomain"
@@ -1230,7 +1231,7 @@ func TestASlowReceiverHoldsUpNobodyElse(t *testing.T) {
 			w := wayOutOf(t, "node-a")
 			knows(w, "known", 9)
 			hangs(w, "known", 1, 8)
-			if busy := w.outside.atWork(); len(busy) != emailDeliveries || w.outside.most != emailDeliveries {
+			if busy := w.outside.atWork(); len(busy) != mailserver.Deliveries || w.outside.most != mailserver.Deliveries {
 				t.Errorf("%q are at work, and there were %d at once, want eight", busy, w.outside.most)
 			}
 			_, words := w.toDana("known-9.example")
