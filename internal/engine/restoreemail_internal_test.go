@@ -82,7 +82,7 @@ func TestARestoredCompanySendsNothingUnasked(t *testing.T) {
 				return
 			}
 			if stop.ByKind != iam.ActorSystem || !strings.Contains(stop.Reason, m.TakenAt.UTC().Format("2 January 2006")) ||
-				!strings.Contains(stop.Reason, "`crewlet email resume`") {
+				!strings.Contains(stop.Reason, "told that there is none") || !strings.Contains(stop.Reason, "`crewlet email resume`") {
 				t.Errorf("whoever asks is told: %+v", stop)
 			}
 		})
