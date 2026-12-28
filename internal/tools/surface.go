@@ -400,6 +400,19 @@ func (s *Surface) AsksFirst(name string) bool {
 	return e.NeedsApproval || e.ApprovalFixed || e.Unreviewed != nil
 }
 
+// HoldsNow reports whether a call to name made now waits for a person's answer
+// before it runs: at Needs approval, or its definition changed and nobody
+// accepted the change ([Entry.asksFirst]). THIS MOMENT'S ANSWER, unlike
+// [Surface.AsksFirst]'s, for a caller that keeps nothing by it.
+func (s *Surface) HoldsNow(name string) bool {
+	e, ok := s.universe.Lookup(name)
+	if !ok {
+		return false
+	}
+	asks, _ := e.asksFirst()
+	return asks
+}
+
 // Admit records a call in its run's call log NOW, in arrival order, for a
 // caller that runs calls side by side (see [turnctx.CallLog.Admit] for why a
 // count in return order is not reproducible), and returns the call bound to

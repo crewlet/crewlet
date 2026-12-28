@@ -72,7 +72,7 @@ func TestEverythingAModuleAsksForIsNamed(t *testing.T) {
 			{Name: "find_issues", About: "Search issues by their words."},
 			{Name: "attach", About: "Attach a text file to an issue.", Writes: true}},
 		Checks: []asks.Check{{Name: "issue_state", About: "The state of an issue.", Said: "Issue {args.issue} is {state}."}},
-		Atlas:  []asks.AtlasPart{}, Owns: []string{},
+		Atlas:  []asks.AtlasPart{}, Owns: []string{}, Permissions: []asks.Permission{},
 		Servers: []string{"tracker", "regional"}, Trips: []asks.Trip{}, Jobs: []asks.Job{}, Products: []asks.Product{},
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -476,5 +476,30 @@ func TestAProductIsAgreedToByItself(t *testing.T) {
 	want := []asks.Rewording{{Of: "Acme Ads: spent", Was: []string{tool}, Now: []string{"The month's bill."}}}
 	if got := reworded.Reworded(got); !reflect.DeepEqual(got, want) {
 		t.Errorf("reworded are %+v, want %+v", got, want)
+	}
+}
+
+// WHAT AN AGENT CAN BE GIVEN THERE IS AGREED TO, and one more of it with an update is
+// asked about, by its name and not by its words.
+func TestThePermissionsAnAgentCanBeGivenAreAgreedTo(t *testing.T) {
+	t.Parallel()
+	version := func(changed ...string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(strings.NewReplacer(changed...).Replace(moduletest.Hub)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	now := version()
+	if want := []asks.Permission{{Name: "contents", Label: "Contents"}, {Name: "issues", Label: "Issues"}, {Name: "workflows", Label: "Workflows"}}; !slices.Equal(now.Permissions, want) {
+		t.Errorf("it asks for %+v, want %+v", now.Permissions, want)
+	}
+	const issues = "      issues: {label: Issues}\n"
+	if got := now.Beyond(version(issues, "")); len(got.Permissions) != 1 || got.Permissions[0].Name != "issues" || got.None() {
+		t.Errorf("an update with one more asks for %+v", got)
+	}
+	if got := version(issues, "      issues: {label: Tickets}\n").Beyond(now); !got.None() {
+		t.Errorf("an update with another word for one asks for %+v", got)
 	}
 }

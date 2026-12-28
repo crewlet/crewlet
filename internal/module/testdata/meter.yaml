@@ -51,6 +51,7 @@ auth:
 webhook:
   register: {by: program}
   proof: {kind: token, header: X-Meter-Token, secret: "{company.hook_secret}"}
+  missed: {by: program, horizon: 72h, pace: 13s}
   id: id
   events:
     - when: {type: limit.reached}

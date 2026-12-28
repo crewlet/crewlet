@@ -147,6 +147,7 @@
 | `sandbox/boxscripttest` | TEST-ONLY: reads a box script's numbers as a shell of 32-bit integers meets them, for each package's test that holds its scripts to it. |
 | `sandbox/kubetest` | TEST-ONLY: a stand-in cluster behind client-go's fakes whose pods run each exec's real shell, so a suite drives the `kubernetes` cell end to end. |
 | `sandbox/kubetest/kubemsg` | TEST-ONLY: the refusals Kubernetes' scheduler and API server word, adapted from its source under the Apache License 2.0 (its LICENSE beside it), for `sandbox/kubetest`. |
+| `harnessprompt` | Answers what a run's harness would ask the person at its terminal: puts a step or a plan to a person as the run's own question, and lets through the steps they allowed. |
 | `notehelper` | A `main` package built per box arch with the engine and written into a box: beside a harness with no hook or plugin, hands it the bridge's notes, caps a turn's model responses and reports skill loads, through an adapter (Codex app-server). |
 | `notehelper/helperbuild` | The one recipe that builds the note helper per box arch, for the release, the image, `make notehelper` and the tests (`WithHelpers`). |
 | `notehelper/helpersource` | The stamped digest of the note helper's source, which the helper carries and the engine checks, so a helper from other source is refused. |
@@ -191,7 +192,8 @@
 |---|---|
 | `api` | REST, the sockets and the dashboard, served inside the engine's process over its own store, broker and coordination plane; every request is guarded, and each surface states its authority where it mounts. |
 | `api/webhooks` | Inbound vendor webhooks (GitHub, GitLab, Jira, Confluence, Slack, Forge) and the OAuth landings, each verified before the delivery is recorded |
-| `redeliver` | Webhook catch-up: asks GitHub and GitLab to redeliver what failed while the edge was away, and the edge serving record behind the Slack advisory (ADR-0193) |
+| `redeliver` | Webhook catch-up: has each vendor that can redeliver what failed while the edge was away, and the edge serving record behind the Slack advisory (ADR-0193) |
+| `redeliver/redelivertest` | TEST-ONLY: what every vendor that keeps missed deliveries is held to, a hook of GitHub's or GitLab's and a module's address alike, at a made-up vendor each stands up its own way. |
 | `runtoken` | The signed, self-describing per-run credential (OTLP receiver, tool bridge, Gitlet box git, artifact view ticket) that any node of a fleet can mint and verify; its key derivation also feeds the broker credentials. |
 | `recordseal` | A record's seal under the fleet's keyring (ADR-0031): the frame, `Signer`, `Verifier` and three verdicts (`Verified`, `KeyUnknown`, `Tampered`). A leaf that imports nothing of the engine, so every sealing channel can use it. |
 | `signedask` | The one rule for a request one node asks another to carry out over the queue's ephemeral verbs, and its reply: sealed with the fleet's record seal, bound to an id and deadline, never replayable (ADR-0031) |
@@ -275,10 +277,12 @@
 | `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
 | `emaildomain` | The state log's record of every email an agent gets or sends: `email/book`'s decisions made on one node's rows and arbitrated on one subject, with what names a stranger sealed and found by keyed hashes. |
 | `email/mailcheck` | Asks a model one closed question about each email: may it reach an agent, may it leave? It writes the prompts, holds the answers to them and gives the verdict; who asks is its caller's. |
+| `email/mailout` | Makes a finished email of what an agent wrote, holds it to the rules that need no model, signs it, and takes it to the receiver's own mail server. |
 | `email/mailproof` | Says who wrote a message and whether SPF, DKIM and DMARC prove it: yes, no, or nobody can tell. It asks the DNS through whoever calls it. |
 | `email` | Agents' email (ADR-3915): an agent's address, the names no agent may have, and the rules that bind whatever in the engine carries a message. |
 | `email/book` | Decides what becomes of every email: which step may follow which, who may take it, how many there may be, and who still waits for a word. Pure: a store asks it. |
 | `email/book/booktest` | TEST-ONLY: the book of all emails in memory, and the suite that it and every other store of the book pass. |
+| `email/door` | Says what becomes of an email that comes in: which questions it has to pass and in which order, what its sender hears, and how many there may be at once. |
 | `email/mailread` | Says what is in an email: one plain text with what a person would see and marks around what one would not, its files by what they are, and what is odd about it. It opens nothing and decides nothing. |
 | `email/mailserver` | Opens emails, and carries them to other mail servers, in walled-off processes of the engine's own binary: starts one for each, answers its DNS questions, and believes nothing it says. |
 | `email/mailtext` | Reads a message's header lines, addresses and character sets, one way for every part of the engine's email. |

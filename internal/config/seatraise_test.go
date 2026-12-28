@@ -200,8 +200,8 @@ func fillField(t *testing.T, lane string, v reflect.Value, field reflect.StructF
 		*v = []string{"x"}
 	case *[]SeatGrant:
 		*v = []SeatGrant{{ID: "g1", Permission: "x"}}
-	case *map[string]GitHubAccess:
-		*v = map[string]GitHubAccess{GitHubPermIssues: GitHubRead}
+	case *map[string]PermissionLevel:
+		*v = map[string]PermissionLevel{GitHubPermIssues: PermissionRead}
 	default:
 		t.Fatalf("%s.%s is a %s this sweep cannot fill: teach it, and raisedField what the field gives",
 			lane, jsonName(field), field.Type)
@@ -215,7 +215,7 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	gitlab := func(on *bool, level int, projects ...string) RoleIntegrations {
 		return RoleIntegrations{GitLab: &RoleGitLab{Enabled: on, AccessLevel: level, Projects: projects}}
 	}
-	github := func(permissions map[string]GitHubAccess, repos ...string) RoleIntegrations {
+	github := func(permissions map[string]PermissionLevel, repos ...string) RoleIntegrations {
 		return RoleIntegrations{GitHub: &RoleGitHub{Enabled: yes(), Permissions: permissions, Repos: repos}}
 	}
 	jira := func(role string, projects ...string) RoleIntegrations {
@@ -242,7 +242,7 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	}
 	dns := SeatGrant{ID: "g1", Permission: "DNS Write", Scope: []string{"a.example.com"}}
 	wider := SeatGrant{ID: "g1", Permission: "DNS Write"}
-	read, write := map[string]GitHubAccess{"contents": GitHubRead}, map[string]GitHubAccess{"contents": GitHubWrite}
+	read, write := map[string]PermissionLevel{"contents": PermissionRead}, map[string]PermissionLevel{"contents": PermissionWrite}
 
 	for _, tc := range []struct {
 		name          string

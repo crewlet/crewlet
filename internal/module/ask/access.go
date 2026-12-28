@@ -15,6 +15,10 @@ import (
 type Access struct {
 	Level string `json:"level,omitempty"`
 
+	// Permissions are those it is given one by one, by the definition's key. One that
+	// is not there is one it has no access to.
+	Permissions map[string]module.PermissionLevel `json:"permissions,omitempty"`
+
 	// Scope is what it is narrowed to. None is what the definition's scope calls
 	// empty.
 	Scope []string `json:"scope,omitempty"`
@@ -96,6 +100,8 @@ func (a *Access) judge(d *module.Definition) error {
 	switch {
 	case a.Level != "" && !levelOf(d, a.Level):
 		return fmt.Errorf("has the level %q, which is none of the definition's", said(a.Level, maxTitle))
+	case !permitted(d, a.Permissions):
+		return errors.New("has a permission that is none of the definition's, or holds one at a level it does not have")
 	case len(a.Scope) > 0 && d.Reach() == nil:
 		return errors.New("has a scope, and the definition has none")
 	case len(a.Grants) > 0 && d.Grantable() == nil:
@@ -120,6 +126,16 @@ func levelOf(d *module.Definition, level string) bool {
 		return isWord(level)
 	}
 	return slices.ContainsFunc(d.Levels(), func(l module.Level) bool { return l.Value == level })
+}
+
+// permitted reports permissions the definition has, each at a level it has.
+func permitted(d *module.Definition, held map[string]module.PermissionLevel) bool {
+	for key, level := range held {
+		if p, there := d.Permission(key); !there || !p.Offers(level) {
+			return false
+		}
+	}
+	return true
 }
 
 // isWord reports an id or a name of the vendor's as the engine keeps it: one line, and

@@ -591,6 +591,9 @@ func (m *Manager) JobTerms(harness string) JobTerms {
 	if saver, ok := runner.(MemorySaver); ok {
 		terms.SavedMemoryDir, _ = saver.SavedMemoryDir()
 	}
+	if prompter, ok := runner.(Prompter); ok {
+		terms.Prompts = prompter.Prompts()
+	}
 	return terms
 }
 

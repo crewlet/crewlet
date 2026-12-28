@@ -295,11 +295,13 @@ func TestAStoreThatIsAwayAsksNothing(t *testing.T) {
 // can say.
 func TestAToolIsToldWhatItsAgentMay(t *testing.T) {
 	b := newBudget(t, "spend")
-	given := Access{Level: "build", Scope: []string{"p1"}, Grants: []Grant{{Permission: "dns.write"}}}
+	given := Access{Level: "build", Permissions: map[string]module.PermissionLevel{"contents": module.PermissionRead}, Scope: []string{"p1"},
+		Grants: []Grant{{Permission: "dns.write"}}}
 	var asked struct {
 		Agent struct {
 			Handle, Level string
 			Settings      map[string]any
+			Permissions   map[string]module.PermissionLevel
 			Scope         []string
 			Grants        []Grant
 		}
@@ -322,7 +324,7 @@ func TestAToolIsToldWhatItsAgentMay(t *testing.T) {
 			_, _ = b.Plan(t.Context(), "ada", budget, map[string]any{"most": 50.0}) // what it answers is no plan
 		}
 		a := asked.Agent
-		if a.Handle != "ada" || a.Settings["token"] != true || !reflect.DeepEqual(Access{Level: a.Level, Scope: a.Scope, Grants: a.Grants}, given) {
+		if a.Handle != "ada" || a.Settings["token"] != true || !reflect.DeepEqual(Access{a.Level, a.Permissions, a.Scope, a.Grants}, given) {
 			t.Errorf("%s: the program hears of %+v", do, a)
 		}
 	}
@@ -661,6 +663,40 @@ func TestASecretIsSealedBeforeTheProgramReadsOn(t *testing.T) {
 				t.Errorf("the engine kept %v", sealed.what)
 			}
 		})
+	}
+}
+
+// cutOff runs a program for somebody who is gone by the time that it has answered.
+type cutOff struct {
+	Runner
+	gone context.CancelFunc
+}
+
+func (c cutOff) Run(ctx context.Context, p host.Program, question json.RawMessage, calls protocol.Calls) (json.RawMessage, error) {
+	defer c.gone()
+	return c.Runner.Run(ctx, p, question, calls)
+}
+
+// TestWhatAnAnswerSaysIsKeptForSomebodyWhoIsGone holds that the ids of what the program made
+// at the vendor are sealed once it has said them, whatever became of whoever asked: nobody
+// would find it there again without them.
+func TestWhatAnAnswerSaysIsKeptForSomebodyWhoIsGone(t *testing.T) {
+	for do, ask := range map[Do]func(ctx context.Context, b *bench, keep Keeper) error{
+		DoCompany: func(ctx context.Context, b *bench, keep Keeper) error { return second(b.Company(ctx, keep)) },
+		DoWebhook: func(ctx context.Context, b *bench, keep Keeper) error {
+			return second(b.KeepWebhook(ctx, address, keep))
+		},
+	} {
+		b, sealed := newBench(t), &vault{}
+		ctx, cancel := context.WithCancel(t.Context())
+		b.Runner = cutOff{b.Runner, cancel}
+		b.answering(do, `{"keep":{"org":"acme inc"}}`, nil)
+		err := ask(ctx, b, func(ctx context.Context, agent, name, value string) error {
+			return errors.Join(ctx.Err(), sealed.keep(ctx, agent, name, value))
+		})
+		if err != nil || ctx.Err() == nil || sealed.what["/org"] != "acme inc" {
+			t.Errorf("%s: the engine kept %v, and it came to %v", do, sealed.what, err)
+		}
 	}
 }
 

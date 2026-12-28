@@ -25,17 +25,17 @@ import (
 // Level is how much of one permission an app holds, as GitHub's API spells
 // it. The zero value is No access. It is the company document's own type, so
 // the document, the wire and this package cannot spell a grant two ways.
-type Level = config.GitHubAccess
+type Level = config.PermissionLevel
 
 const (
 	// LevelNone is No access: the key is absent from what GitHub is sent.
 	LevelNone Level = ""
 
 	// LevelRead is Read-only.
-	LevelRead = config.GitHubRead
+	LevelRead = config.PermissionRead
 
 	// LevelWrite is Read and write.
-	LevelWrite = config.GitHubWrite
+	LevelWrite = config.PermissionWrite
 )
 
 // LevelLabel is a level as GitHub's settings page names it.

@@ -120,7 +120,8 @@ func (s *Service) agentsTab(ctx context.Context, read exec.Grant, setup plan.Set
 	out := seataccess.Answer{Kind: integration.Kind(setup.Kind), Name: setup.Name()}
 	c, o := s.company()
 	if d, installed := c.Module(setup.Module.Name); installed {
-		out.Options = []seataccess.Options{{Lane: seataccess.Lane(setup.Kind), Levels: seataccess.ModuleLevels(d)}}
+		out.Options = []seataccess.Options{{Lane: seataccess.Lane(setup.Kind), Levels: seataccess.ModuleLevels(d),
+			Permissions: seataccess.ModulePermissions(d)}}
 	}
 	if o != nil {
 		for role := range o.AllRoles() {

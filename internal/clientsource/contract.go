@@ -1348,7 +1348,7 @@ var contract = []Entry{
 	{"AccessGrant", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
 	{"AccessGrantRequest", ReadInterface, "internal/seataccess.TestTheDashboardReadsAccessAsTheEngineWritesIt"},
 	{"GRANT_REQUEST_OPTION_PREFIX", ReadScalar, "internal/seataccess.TestTheDashboardKnowsARequestOptionByTheEnginesPrefix"},
-	{"GitHubAccess", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
+	{"PermissionLevel", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
 	{"AccessSeatAction", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
 	{"SEAT_LINK_ACTIONS", ReadLiteral, "internal/assistant/cards.TestTheAgentsTabOpensTheActionsTheLinkTableNames"},
 	{"AccessToolState", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},

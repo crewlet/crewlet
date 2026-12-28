@@ -132,6 +132,9 @@ function Rows({
             One for each agent you turn on. It changes what an account may do as you choose here,
             and turns it off or deletes it with the agent.
           </p>
+          {asks.permissions.length > 0 && (
+            <p>You choose for each: {asks.permissions.map((p) => p.label).join(", ")}.</p>
+          )}
         </Row>
       )}
       {asks.ends && (

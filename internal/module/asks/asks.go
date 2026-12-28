@@ -72,6 +72,10 @@ type Asks struct {
 	// the vendor, changes what the account may do and takes it away again.
 	Accounts bool `json:"accounts"`
 
+	// Permissions are the ones each agent is given there, one by one, as somebody
+	// chooses for it.
+	Permissions []Permission `json:"permissions"`
+
 	// Ends is whether what an agent signs in with is ended at the vendor once the agent is
 	// turned off or gets another: it then works nowhere, also where a person uses it too.
 	Ends bool `json:"ends"`
@@ -247,6 +251,12 @@ type Check struct {
 	Said string `json:"said"`
 }
 
+// Permission is one an agent can be given.
+type Permission struct {
+	Name  string `json:"name"`
+	Label string `json:"label"`
+}
+
 // AtlasPart is one listing that goes on the atlas.
 type AtlasPart struct {
 	Name  string `json:"name"`
@@ -281,6 +291,9 @@ func Of(d *module.Definition) Asks {
 		}
 		a.Accounts = d.Agent.Access != nil && d.Agent.Access.By == module.ByProgram
 		a.Ends = d.Revokes()
+	}
+	for _, p := range d.Permissions() {
+		a.Permissions = append(a.Permissions, Permission{Name: p.Key, Label: p.Label})
 	}
 	for _, t := range d.Trips() {
 		a.Trips = append(a.Trips, Trip{Name: t.Name, Label: t.Label})
@@ -384,16 +397,18 @@ func (a Asks) Beyond(before Asks) Asks {
 		Program:  a.Program && !before.Program,
 		Accounts: a.Accounts && !before.Accounts,
 		Ends:     a.Ends && !before.Ends,
-		Trips:    without(a.Trips, before.Trips, func(t Trip) string { return t.Name }),
-		Jobs:     without(a.Jobs, before.Jobs, func(j Job) string { return string(j) }),
-		Products: newProducts(a.Products, before.Products),
+
+		Permissions: without(a.Permissions, before.Permissions, func(p Permission) string { return p.Name }),
+		Trips:       without(a.Trips, before.Trips, func(t Trip) string { return t.Name }),
+		Jobs:        without(a.Jobs, before.Jobs, func(j Job) string { return string(j) }),
+		Products:    newProducts(a.Products, before.Products),
 	}
 }
 
 // None reports that nothing is asked for.
 func (a Asks) None() bool {
 	return !a.Program && !a.Accounts && !a.Ends && a.People == nil && a.Spend == nil && len(a.Hosts)+len(a.Links)+len(a.Secrets)+len(a.Box)+len(a.Git)+len(a.Events)+len(a.Tools)+len(a.Checks)+len(a.Atlas)+len(a.Owns)+
-		len(a.Servers)+len(a.Trips)+len(a.Jobs)+len(a.Products) == 0
+		len(a.Servers)+len(a.Permissions)+len(a.Trips)+len(a.Jobs)+len(a.Products) == 0
 }
 
 func itself(s string) string { return s }

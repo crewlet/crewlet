@@ -82,9 +82,13 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 	passed.Writing, passed.Room = func() error { return c.writing(r.As) }, room.hold
 	passed.Brought = func(place string) (string, bool) { return c.brought.of(passed.Agent, place) }
 	answer, err := c.asker.Sender.Pass(ctx, passed)
-	if no, ok := errors.AsType[*call.Error](err); c.may.busy != nil &&
-		(ok && no.Outcome == module.Busy || err == nil && answer.Outcome == module.Busy) {
-		c.may.busy.Store(true)
+	if no, ok := errors.AsType[*call.Error](err); c.may.busy != nil {
+		switch {
+		case ok && no.Outcome == module.Busy:
+			c.may.busy.asked(no.Wait)
+		case err == nil && answer.Outcome == module.Busy:
+			c.may.busy.asked(answer.Wait)
+		}
 	}
 	if err != nil {
 		room.leave()

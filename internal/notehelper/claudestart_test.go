@@ -278,7 +278,7 @@ func TestATrustedCheckoutThatTakesFromTheRunIsNotStartedIn(t *testing.T) {
 		"the server by an address": {file: settings, body: `{"allowedMcpServers":[{"serverName":"crewlet"},{"serverUrl":"https://example.com/*"}]}`,
 			says: "allowedMcpServers"},
 		"one tool of every server": {file: settings, body: `{"permissions":{"deny":["mcp__*__submit_work"]}}`, says: "mcp__*__submit_work"},
-		"a question for its tools": {file: settings, body: `{"permissions":{"ask":["mcp__crewlet__submit_work"]}}`, says: "asks a person before"},
+		"a question for its tools": {file: settings, body: `{"permissions":{"ask":["mcp__crewlet__submit_work"]}}`},
 		"a question for others":    {file: settings, body: `{"permissions":{"ask":["Bash(rm:*)"]}}`},
 		"no bypass":                {file: settings, body: `{"permissions":{"disableBypassPermissionsMode":"disable"}}`, says: "disableBypassPermissionsMode"},
 		"the seat's memory off":    {file: settings, body: `{"autoMemoryEnabled":false}`, says: "autoMemoryEnabled"},

@@ -46,6 +46,49 @@ type connections struct {
 	http *http.Client
 }
 
+// seenFor is how long what the ledger says of an agent serves the requests that are
+// signed as it: a read for the atlas sends thousands, each filled with it, and a pass that
+// finds a change there comes minutes apart.
+const seenFor = 5 * time.Second
+
+// lastSeen is the ledger's record of each agent at one connection ([connection.Seen]).
+type lastSeen struct {
+	read connection.Seen
+
+	mu   sync.Mutex
+	held map[string]seenRecord
+}
+
+type seenRecord struct {
+	rec seataccess.Record
+	at  time.Time
+}
+
+func (e *Engine) lastSeenAt(name string) *lastSeen {
+	return &lastSeen{held: map[string]seenRecord{}, read: func(ctx context.Context, agent string) (seataccess.Record, error) {
+		return e.moduleRecord(ctx, name, agent)
+	}}
+}
+
+// of is agent's. The ledger is read outside the lock, so an agent whose record is slow to
+// come holds up no other's request.
+func (l *lastSeen) of(ctx context.Context, agent string) (seataccess.Record, error) {
+	l.mu.Lock()
+	held, ok := l.held[agent]
+	l.mu.Unlock()
+	if ok && time.Since(held.at) < seenFor {
+		return held.rec, nil
+	}
+	rec, err := l.read(ctx, agent)
+	if err != nil {
+		return seataccess.Record{}, err
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.held[agent] = seenRecord{rec: rec, at: time.Now()}
+	return rec, nil
+}
+
 type sender struct {
 	of     *module.Definition
 	base   *call.Caller // of the connection a product's rests on, nil for a module's own
@@ -105,12 +148,13 @@ func (e *Engine) senderOf(c *connection.Connection) (sender, error) {
 	if held, ok := e.connections.senders[c.Name]; ok && held.of == made.of && held.base == made.base {
 		return held, nil
 	}
+	seen := e.lastSeenAt(c.Name)
 	stored := func(ctx context.Context, agent, place string) (any, bool, error) {
 		now, err := e.connection(c.Name)
 		if err != nil {
 			return nil, false, err
 		}
-		return now.Stored(e.LookupSecret)(ctx, agent, place)
+		return now.StoredWithin(e.LookupSecret, seen.of)(ctx, agent, place)
 	}
 	var err error
 	made.caller, err = call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored, Base: made.base,
@@ -232,7 +276,7 @@ func (e *Engine) readsOf(name string, company *config.Company) (connection.Reads
 	if runs, ferr := e.connection(name); ferr == nil && runs.Same(c) {
 		return e.moduleReads(runs)
 	}
-	stored := c.Stored(e.LookupSecret)
+	stored := c.StoredWithin(e.LookupSecret, e.lastSeenAt(name).of)
 	out := connection.Reads{Connection: c.Name, Read: e.LookupSecret, Records: e.recordsAt}
 	var base connection.Reads
 	if c.Base != nil {

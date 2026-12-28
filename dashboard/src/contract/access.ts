@@ -23,8 +23,8 @@ import type { GrowthBilledAccount } from "./growth.ts";
 import type { SetupVerdict } from "./setup.ts";
 import type { VendorTextPart } from "./vendortext.ts";
 
-/** GitHub's access to one permission. Absent from a map means No access. */
-export type GitHubAccess = "read" | "write";
+/** How much of one permission is held. Absent from a map means No access. */
+export type PermissionLevel = "read" | "write";
 
 /** "external" on a lane the engine does not provision for the company. */
 type AccessManaged = "external";
@@ -140,14 +140,16 @@ export interface AccessGrantRequest {
   asked_at: string;
 }
 
-/** One GitHub App permission a seat can hold, in GitHub's own name. */
+/** One of an app's permissions a seat can hold, by the vendor's own name for it. */
 interface AccessPermission {
   key: string;
   name: string;
-  /** Workflows is Read and write or nothing. */
+  /** The vendor gives it as Read and write or not at all (GitHub's Workflows). */
   write_only?: boolean;
-  /** Read and write on it is an administration grant (Contents, Workflows). */
+  /** Read and write on it is an administration grant (GitHub's Contents, Workflows). */
   administers_on_write?: boolean;
+  /** Why no agent can be given it yet, and what opens it; absent where one can. */
+  unavailable?: string;
 }
 
 /** What one lane offers a seat, in the vendor's own terms. */
@@ -157,7 +159,7 @@ export interface AccessOptions {
   levels?: AccessLevel[];
   /** Whether the levels were read live from the vendor, rather than its fixed set. */
   live: boolean;
-  /** GitHub only: the permissions a seat's app can hold. */
+  /** The permissions a seat holds one by one, on a lane without levels. */
   permissions?: AccessPermission[];
   /** Whether the lane narrows a seat by scope at all, whatever `scope` lists now. */
   scoped?: boolean;
@@ -257,7 +259,7 @@ export interface AccessOptions {
 export interface AccessDesired {
   enabled: boolean;
   level?: string;
-  permissions?: Record<string, GitHubAccess>;
+  permissions?: Record<string, PermissionLevel>;
   scope?: string[];
   /** The seat's grants beside its level, as stored; only the live ones are applied. */
   grants?: AccessGrant[];
@@ -291,12 +293,12 @@ export interface AccessObserved {
   /** The vendor's identifier for the account. Never drawn. */
   account_id?: string;
   level?: string;
-  permissions?: Record<string, GitHubAccess>;
+  permissions?: Record<string, PermissionLevel>;
   scope?: string[];
   /** The grants the credential holds beside its level, as the last sync read it back. */
   grants?: AccessGrant[];
-  /** GitHub only: the permissions the app is registered with, which tokens are narrowed from. */
-  ceiling?: Record<string, GitHubAccess>;
+  /** The permissions the vendor has the app registered with, which its credentials are narrowed from. */
+  ceiling?: Record<string, PermissionLevel>;
   credential?: AccessCredential;
   /** The vendor shows the account holds no credential Crewlet minted, so the next sync mints one. */
   credential_gone?: boolean;

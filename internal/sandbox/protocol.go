@@ -1843,6 +1843,12 @@ type RunRequest struct {
 	// names the job's own endpoint.
 	SkillLoads SkillWiring
 
+	// Prompts is where the run's harness hands the prompts it would put to the person
+	// at its terminal — see [PromptWiring]. The zero value hands none, and the harness
+	// is then told that nobody is there to ask. It names a tool of MCPServers and no
+	// address, so it is one under either of the job's tokens (FreshWiring).
+	Prompts PromptWiring
+
 	// Browser is where the run's browser relay posts its screen — see
 	// [BrowserWiring]. Set only for a browser ready at or above the floor;
 	// the zero value starts no relay. NEVER PERSISTED, for the reason Steer
