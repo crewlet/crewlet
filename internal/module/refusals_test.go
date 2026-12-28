@@ -62,6 +62,17 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 		"a name in capitals":      {[]string{nickname, "    NickName: {kind: text, label: Name}\n"}, "must be named in small letters"},
 		"too many names":          {[]string{"    team: {label: Team}\n", "    team: {label: Team}\n" + keeps(maxKeeps)}, fmt.Sprintf("and %d is the most", maxKeeps)},
 		"a format in words":       {[]string{"format: 1", "format: one"}, "must be the format's number"},
+		"a server in no words":    {server("{package: tracker-mcp}"), `needs "title"`},
+		"a server by nothing":     {server("{title: Its own}"), "replaces[0] needs one of package"},
+		"a server by both":        {server("{title: Its own, package: tracker-mcp, url: mcp.example.com}"), "replaces[0] needs one of package"},
+		"a server with its scope": {server(`{title: Its own, package: "@acme/tracker-mcp"}`), "must be the package's name alone"},
+		"a server with a pin":     {server("{title: Its own, package: tracker-mcp@1.2}"), "must be the package's name alone"},
+		"a server with a scheme":  {server(`{title: Its own, url: "https://mcp.example.com/x"}`), "must be a host and the start of a path"},
+		"a server with a query":   {server(`{title: Its own, url: "mcp.example.com/x?y=z"}`), "must be a host and the start of a path"},
+		"a server at a port":      {server(`{title: Its own, url: "mcp.example.com:8443/x"}`), "must be a host and the start of a path"},
+		"a server twice":          {server("{title: Its own, package: tracker-mcp}", "{title: Another, package: tracker-mcp}"), "replaces[1] is here twice"},
+		"too many servers":        {server(slices.Repeat([]string{"{title: Its own, package: tracker-mcp}"}, maxReplaced+1)...), "and 8 is the most"},
+		"no server":               {[]string{"title: Acme Tracker\n", "title: Acme Tracker\nreplaces: []\n"}, "replaces is an empty list"},
 		"a host with a scheme":    {[]string{"  - mcp.tracker.example.com\n", "  - https://mcp.tracker.example.com\n"}, "must be a host alone"},
 		"a host with a bad port":  {[]string{"  - mcp.tracker.example.com\n", "  - mcp.tracker.example.com:0\n"}, "must be a host alone"},
 		"a host of one word":      {[]string{"  - mcp.tracker.example.com\n", "  - localhost\n"}, "must be a host alone"},
@@ -252,6 +263,11 @@ func TestAValueOutOfItsFormIsRefused(t *testing.T) {
 			}
 		})
 	}
+}
+
+// server gives the file the vendor's own servers it stands in the place of.
+func server(entries ...string) []string {
+	return []string{"title: Acme Tracker\n", "title: Acme Tracker\nreplaces:\n  - " + strings.Join(entries, "\n  - ") + "\n"}
 }
 
 // keeps is n more kept values.
