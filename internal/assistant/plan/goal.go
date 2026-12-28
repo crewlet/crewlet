@@ -162,11 +162,9 @@ type Binder interface {
 }
 
 // FileTarget is where a page takes a file: Field of the setup form, or of the form
-// Seat, an agent's handle, has at an installed module; or an agent's Identity on its
-// own sheet, which takes one file.
+// Seat, an agent's handle, has at an installed module.
 type FileTarget struct {
 	Field, Seat string
-	Identity    *wire.PlanBrowserIdentity
 }
 
 // Goal is what a goal plan's card is composed from.
@@ -357,7 +355,7 @@ func fingerprint(s wire.PlanStep) string {
 		Open                       string
 		Integration                string
 		Check                      map[string]any
-		Upload, Field, Seat, Lane  string
+		Upload, Field, Seat        string
 	}
 	p := print{Kind: s.Kind, Title: s.Title, Text: s.Text, Verify: s.Verify, Where: s.Where, Copy: s.Copy,
 		Integration: s.Integration, Check: s.CheckSpec}
@@ -366,9 +364,6 @@ func fingerprint(s wire.PlanStep) string {
 	}
 	if b := s.Browser; b != nil {
 		p.Upload, p.Field, p.Seat = b.Upload, b.Field, b.Seat
-		if b.Identity != nil {
-			p.Seat, p.Lane = b.Identity.Seat, b.Identity.Lane
-		}
 	}
 	if s.Outside != nil {
 		p.Outside = s.Outside.URL
@@ -454,15 +449,14 @@ func uploads(ctx context.Context, b Binder, steps []wire.PlanStep, kept map[stri
 		}
 		// ITS OWN BINDING, never one a carried step shares with its card.
 		fresh := *s.Browser
-		fresh.Upload, fresh.Field, fresh.Seat, fresh.Identity = "", "", "", nil
+		fresh.Upload, fresh.Field, fresh.Seat = "", "", ""
 		s.Browser = &fresh
 		for _, later := range steps[i+1:] {
 			if claimed[later.ID] {
 				continue
 			}
 			if to, ok := b.Upload(ctx, s.Outside.Integration, later); ok {
-				s.Browser.Upload, s.Browser.Field = later.ID, to.Field
-				s.Browser.Seat, s.Browser.Identity = to.Seat, to.Identity
+				s.Browser.Upload, s.Browser.Field, s.Browser.Seat = later.ID, to.Field, to.Seat
 				claimed[later.ID] = true
 				break
 			}

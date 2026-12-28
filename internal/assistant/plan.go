@@ -365,19 +365,12 @@ func chatRefusal(move PlanMove, built wire.PlanCard, t assistantdomain.Transcrip
 	browsable := slices.ContainsFunc(built.Steps, func(s wire.PlanStep) bool { return s.Browser != nil })
 	switch move {
 	case PlanChooseMode:
-		cur, current := plan.Current(built)
 		switch {
 		case mode == wire.PlanAuto && built.Mode == wire.PlanAuto:
 			return fmt.Errorf("%w: the person already chose “%s”; to work the current step again, "+
 				"make the resume move on it", ErrPlanStep, wire.PlanLabelAuto)
 		case mode == wire.PlanAuto && browsable && !c.desktop:
 			return fmt.Errorf("%w: %s", ErrPlanStep, fromWeb)
-		case mode == wire.PlanAuto && current && plan.KeyIdentity(built, cur.ID) != nil:
-			// THE CHOICE PRESSES THE STEP UNDER WAY ([plan.Choose]), and a key's
-			// save is the person's own press in the view, as a resume's is.
-			return fmt.Errorf("%w: %q saves a key, a credential that only the person's own press on "+
-				"the card saves, so “%s” is theirs to press there; name that press and why in one "+
-				"sentence", ErrPlanStep, cur.Title, wire.PlanLabelAuto)
 		}
 	case PlanResumeStep:
 		cur, ok := plan.Current(built)
@@ -397,9 +390,6 @@ func chatRefusal(move PlanMove, built wire.PlanCard, t assistantdomain.Transcrip
 		case live:
 			return fmt.Errorf("%w: %q is being worked in the browser now; say so, and that the plan "+
 				"records how it ends", ErrPlanStep, st.Title)
-		case plan.KeyIdentity(built, step) != nil:
-			return fmt.Errorf("%w: %q saves a key, a credential that only the person's own press on "+
-				"the card saves; name that press and why in one sentence", ErrPlanStep, st.Title)
 		case !st.AwaitsPress && (st.Kind != wire.PlanOutside || st.Browser == nil):
 			return fmt.Errorf("%w: %q is not a step the plan runs by itself, so there is nothing to "+
 				"start; say what it waits on, as the plan beside the question says", ErrPlanStep, st.Title)

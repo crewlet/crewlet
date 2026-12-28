@@ -945,8 +945,7 @@ export interface AssistantPlanStep {
 }
 
 /** A one-shot act of the plan runner on a step. */
-export type AssistantPlanAct =
-  "browser" | "save_key" | "prepare" | "fill" | "ask" | "missing" | "unconfirmed";
+export type AssistantPlanAct = "browser" | "prepare" | "fill" | "ask" | "missing" | "unconfirmed";
 
 /**
  * One runner act a tab takes on a step of a running plan: the body of the
@@ -970,16 +969,6 @@ interface AssistantPlanBrowser {
   field?: string;
   /** The agent whose own form at an installed integration holds `field`, by handle. */
   seat?: string;
-  /** The agent and the lane whose identity takes that file, where the page is an identity sheet. */
-  identity?: AssistantPlanBrowserIdentity;
-}
-
-/** The agent identity a browser step's file is for: the agent and the lane, by key and by name. */
-export interface AssistantPlanBrowserIdentity {
-  seat: string;
-  agent: string;
-  lane: string;
-  lane_name: string;
 }
 
 /** How a step's browser run ended it: the turn, its outcome and its one line. */
@@ -1316,7 +1305,7 @@ export interface AssistantBrowserRequest {
 }
 
 /** The acts that ask Ask Crewlet about a plan step. */
-type AssistantPlanAsk = Exclude<AssistantPlanAct, "browser" | "save_key">;
+type AssistantPlanAsk = Exclude<AssistantPlanAct, "browser">;
 
 /** A plan card, one step on it, and what the plan asks about that step. */
 export interface AssistantPlanStepRequest {

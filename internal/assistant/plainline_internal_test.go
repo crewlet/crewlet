@@ -19,7 +19,7 @@ func TestARunsLineIsRecordedAsOnePlainLine(t *testing.T) {
 	t.Parallel()
 	// A MODEL'S END AS IT WAS SEEN LIVE, in generic words.
 	live := "I made the new key and downloaded it.\n\n**What's left:** “Hand in the key” is " +
-		"the next step, where the dashboard saves the key to the agent's identity.\n\n" +
+		"the next step, where you choose the file on the agent's own setup form.\n\n" +
 		"- The old keys stay active until the plan's last step revokes them at the vendor.\n" +
 		"- Nothing else changed."
 	got := plainLine(live, wire.PlanRunSaidMaxRunes)

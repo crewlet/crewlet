@@ -150,7 +150,7 @@ func TestAPlanStepsRunIsLabelledByItsPlan(t *testing.T) {
 	status := "none"
 	task := assistanttest.Tool(t, "create_task")
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	identity := identityRig(true, &status, nil)
+	identity := identityRig(&status)
 	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin,
 		Handler: func(r exec.Request) exec.Response {
 			if r.Path == "/executors" {
