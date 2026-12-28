@@ -38,8 +38,7 @@ const (
 //
 // same tells it from every other email: its kind, the writer, the Message-ID, the date and
 // the text, or all of its bytes where nobody can read those. Whom it was written to is not in
-// it, so the copies of one email have one print. But at each private address it is an email of
-// its own, since each of them has work of its own to do with it.
+// it, so its copies have one print, but for a private address, which has work of its own for it.
 //
 // word tells what the check was asked: who wrote and how that is proven, what a model is
 // shown, and which models with which prompt. A word is about exactly that. Neither the agent
