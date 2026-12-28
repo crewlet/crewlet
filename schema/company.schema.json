@@ -2609,13 +2609,12 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which knowledge base: doclet, confluence, or none. Empty derives from integrations.confluence.",
-          "enum": [
-            "doclet",
-            "confluence",
-            "none",
-            "",
-            null
+          "description": "Which knowledge base: doclet, confluence, none, or the name of a connection to an app that keeps pages. Empty derives from integrations.confluence.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
           ]
         },
         "root_space": {
