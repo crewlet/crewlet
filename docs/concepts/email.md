@@ -294,7 +294,7 @@ Mail servers hand each other email at port 25. Your firewall has to let others i
 
 ### No agent's container at port 25
 
-An agent has a shell in its container. If that gets out at port 25, it can send email in your company's name, from the very address that the SPF entry lists and past every check. So no door opens before a line in the firewall keeps containers from it, on each server that runs them. It needs root. Either of these does, the first where Docker keeps its chains for lines of yours, one for IPv4 and one for IPv6, the second with Docker and with Podman:
+An agent has a shell in its container. If that gets out at port 25, it can send email in your company's name, from the very address that the SPF entry lists and past every check. So no door opens before a line in the firewall keeps containers from it, on each server that runs them. It needs root. Either of these does, the first where Docker keeps its chains for lines of yours, one for IPv4 and one for IPv6, the second with Docker and with Podman, for both protocols at once:
 
 ```bash
 iptables -I DOCKER-USER -p tcp --dport 25 -j REJECT
@@ -322,7 +322,17 @@ ExecStart=/usr/sbin/nft 'add table inet crewlet; add chain inet crewlet forward 
 WantedBy=multi-user.target
 ```
 
-- **A firewall of yours in `/etc/nftables.conf`** empties everything else each time it is loaded. Write the line into that file instead: `table inet crewlet { chain forward { type filter hook forward priority -1; tcp dport 25 reject; } }`.
+- **A firewall of yours in `/etc/nftables.conf`** empties everything else each time it is loaded. Write this into that file instead:
+
+  ```text
+  table inet crewlet {
+    chain forward {
+      type filter hook forward priority -1;
+      tcp dport 25 reject
+    }
+  }
+  ```
+
 - **Docker or Podman without root** sends what a container sends as if the server itself did, so no such line tells the two apart. A mail server's containers need the one that root runs.
 - **An engine that runs in a container itself** is held by the same line. Give the agents' containers a network of their own, `docker network create -o com.docker.network.bridge.name=agents0 agents` with `providers.sandbox.local.network: agents`, and have the line name it: `-i agents0` for `iptables`, `iifname agents0` before `tcp` for `nft`.
 - **In a pod on Kubernetes** this version of Crewlet can't try it. Where agents' commands may run in one, no door opens.
