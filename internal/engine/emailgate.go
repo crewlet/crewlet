@@ -67,13 +67,16 @@ func (e *Engine) standingEmails(ctx context.Context, handle string, evs []*event
 		// AN INBOX THAT KEEPS NO MORE ASIDE WOULD BE HELD, and email being off is not to keep an
 		// agent from all its other work. So these are let go, and the book sends each of them again.
 		kept, untold := e.letGo(ctx, left)
-		log.WarnContext(ctx, "email_wake_let_go", "agent", handle, "wakes", len(wakes)-len(emailWakesIn(kept)), "error", later.Error(),
-			"detail", "the inbox holds as many messages aside as it keeps, so these emails don't wait there: the agent "+
-				"is told of each once more later")
+		if gone := len(wakes) - len(emailWakesIn(kept)); gone > 0 {
+			log.WarnContext(ctx, "email_wake_let_go", "agent", handle, "wakes", gone, "error", later.Error(),
+				"detail", "the inbox holds as many messages aside as it keeps, so these emails don't wait there: the "+
+					"agent is told of each once more later")
+		}
 		if untold == nil {
 			return kept, besideAnswer{}
 		}
-		// WHAT THE BOOK CAN'T HEAR OF NOW would be lost, so it holds the inbox until it can.
+		// WHAT THE BOOK CAN'T HEAR OF NOW would be lost. It is deferred, and so asked about again as
+		// the seat's lease is renewed ([Engine.holdAside]).
 		left, later, wakes = kept, errors.Join(later, untold), emailWakesIn(kept)
 	}
 	again := true

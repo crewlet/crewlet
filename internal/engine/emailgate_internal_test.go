@@ -274,10 +274,9 @@ func (deaf) End(context.Context, uuid.UUID, string, email.Outcome) error {
 // one more email would have the inbox held, and everything behind it wait. So each is let go, and
 // not as worked, for the book hands it over again: what somebody waits for an answer to by itself,
 // and a system's email and what became of the agent's own once it hears of it. NO TURN OF AN EMAIL
-// STARTS meanwhile. Where the book can't hear of it the wake holds the inbox, and is not lost.
+// STARTS meanwhile.
 //
-// Mutation: put the email aside as well, start the turn of any, tell the book of none, or let go of
-// one that it hasn't heard of.
+// Mutation: put the email aside as well, start the turn of any, or tell the book of none.
 func TestAStopOfEmailHoldsNoFullInbox(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -304,15 +303,7 @@ func TestAStopOfEmailHoldsNoFullInbox(t *testing.T) {
 		if want = append(want, emails[0].ID.String()); !slices.Equal(ran(), want) {
 			t.Errorf("once email is on again turns started on %v, want on the one that waited too, %v", ran(), want)
 		}
-		time.Sleep(book.SentAgainAfter)
-		due, err := s.book.Due(t.Context(), email.Ripe{States: []email.State{email.StateAccepted, email.StateUndelivered}, Most: 9})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var again []uuid.UUID
-		for _, m := range due {
-			again = append(again, m.ID)
-		}
+		again := s.sentAgain()
 		for _, id := range []uuid.UUID{failed, bill} {
 			if !slices.Contains(again, id) {
 				t.Errorf("due again are %v, and not %s, which was let go and is sent once", again, id)
@@ -324,24 +315,63 @@ func TestAStopOfEmailHoldsNoFullInbox(t *testing.T) {
 				t.Errorf("handed over again it starts %v, want %v", ran(), want)
 			}
 		}
+	})
+}
 
-		// WHERE THE BOOK IS AWAY nothing is let go that it would have to hear of. The first of the two
-		// takes the last place aside.
-		last, later := s.wakeOf(s.takes(email.WhoPerson, "swe")), s.wakeOf(s.takes(email.WhoSystem, "swe"))
-		r.e.email.book = deaf{s.book}
+// sentAgain is what the book has for the agents, once it sends again what an inbox let go.
+func (s *mailLoop) sentAgain() (ids []uuid.UUID) {
+	s.Helper()
+	time.Sleep(book.SentAgainAfter)
+	due, err := s.book.Due(s.Context(), email.Ripe{States: []email.State{email.StateAccepted, email.StateUndelivered}, Most: 9})
+	if err != nil {
+		s.Fatal(err)
+	}
+	for _, m := range due {
+		ids = append(ids, m.ID)
+	}
+	return ids
+}
+
+// A FULL INBOX WAITS FOR THE BOOK ALONE. An email that the book can't hear of is not let go, or it
+// would be lost, so it stays in front of the agent's other mail. Each renewal of the seat's lease
+// asks again, and once the book is back the rest goes on, though email is stopped still and a run of
+// the seat works on.
+//
+// Mutation: let go of one that the book hasn't heard of, or hold the inbox for it until a run leaves.
+func TestAFullInboxWaitsForTheBookAlone(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r, s, ran := emailInbox(t)
+		for n := range uint64(queue.MaxAside) {
+			r.post(t, "ceo", "chat:C1", "and this", 10+n) // behind the run that works there
+		}
+		bill := s.takes(email.WhoSystem, "swe")
+		wake := s.wakeOf(bill)
+		if err := s.book.End(t.Context(), bill, "", email.Outcome{State: email.StateHanded}); err != nil {
+			t.Fatal(err)
+		}
+		// renewed is what a seat's host does as it renews its lease: a deferral stopped the inbox.
+		renewed := func() []string {
+			if _, err := r.q.Unquiesce(t.Context(), r.subject, r.group); err != nil {
+				t.Fatal(err)
+			}
+			return ran()
+		}
 		s.stops(true)
-		r.arrive(t, last, later)
-		if got := ran(); !slices.Equal(got, want) {
-			t.Errorf("while email is stopped turns started on %v, want %v", got, want)
+		r.e.email.book = deaf{s.book}
+		r.arrive(t, wake)
+		other := r.post(t, "ceo", "chat:C2", "what is the build status", 100)
+		for range 3 {
+			if got := renewed(); len(got) > 0 {
+				t.Errorf("while the book is away turns started on %v, want on none", got)
+			}
 		}
 		r.e.email.book = s.book
-		s.stops(false)
-		time.Sleep(emailEvery)
-		got := ran()
-		for _, wake := range []*events.Event{last, later} {
-			if !slices.Contains(got, wake.ID.String()) {
-				t.Errorf("once the book can be told again turns started on %v, and not on %s", got, wake.ID)
-			}
+		if got, want := renewed(), []string{other.ID.String()}; !slices.Equal(got, want) {
+			t.Errorf("once the book is back turns started on %v, want on the chat message alone, %v", got, want)
+		}
+		if again := s.sentAgain(); !slices.Equal(again, []uuid.UUID{bill}) {
+			t.Errorf("due again are %v, want the bill alone, %s, which was let go", again, bill)
 		}
 	})
 }
