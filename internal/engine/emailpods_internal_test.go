@@ -49,8 +49,10 @@ func (o *mailWorld) on(name string) sandbox.Inside {
 		if c.blind != nil {
 			return nil, c.blind
 		}
-		// comes is how far a packet comes that leaves when the pod is so old.
-		comes := func(at netip.AddrPort, old time.Duration) sandbox.Reach {
+		age := time.Since(starts) //fixedwait:measure how old the simulated pod is on the case's bubble clock: what it reaches rests on it, and no claim
+		// comes is how far a packet comes that leaves so much later.
+		comes := func(at netip.AddrPort, sent time.Duration) sandbox.Reach {
+			old := age + sent
 			switch {
 			case at.Addr().Is6() && old < c.wakes, at.Port() == 443 && c.noWeb:
 				return sandbox.Unanswered
@@ -64,9 +66,9 @@ func (o *mailWorld) on(name string) sandbox.Inside {
 		got, ends := make([]sandbox.Reach, len(to)), time.Duration(0)
 		for i, at := range to {
 			sent := time.Duration(i) * time.Millisecond
-			for got[i] = comes(at, time.Since(starts)+sent); got[i] == sandbox.Unanswered && sent+time.Second < within; {
+			for got[i] = comes(at, sent); got[i] == sandbox.Unanswered && sent+time.Second < within; {
 				sent += time.Second
-				got[i] = comes(at, time.Since(starts)+sent)
+				got[i] = comes(at, sent)
 			}
 			if got[i] == sandbox.Unanswered {
 				sent = within
