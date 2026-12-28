@@ -96,10 +96,10 @@ const (
 	PushLogEnv = "FAKE_AGENT_PUSH_LOG"
 )
 
-// codingVersion is the release the stand-in reports by default: 2.1.310, the
-// Claude Code the runner's fixtures were measured on, at or past the oldest a
-// run wired to its notes starts on (executor's claudeNotesFloor).
-const codingVersion = "2.1.310 (Claude Code)"
+// codingVersion is the release the stand-in reports by default: 2.1.345, the
+// oldest Claude Code a run works in auto mode on (executor's claudeAutoFloor),
+// which every run does whose entry says nothing of it.
+const codingVersion = "2.1.345 (Claude Code)"
 
 // The modes a run can be in.
 const (
@@ -235,6 +235,9 @@ type codingArgs struct {
 	// prompter is the tool `--permission-prompt-tool` names, which Claude Code
 	// hands what it would ask at its terminal ([codingPrompted]).
 	prompter string
+	// mode is the permission mode `--permission-mode` names, which each hook's
+	// input says ([codingToolCallInput]).
+	mode string
 }
 
 // Invocation is what a run records of how it was started
@@ -312,6 +315,8 @@ func parseCodingArgs(args []string) (codingArgs, error) {
 			out.model, err = value(i)
 		case "--permission-prompt-tool":
 			out.prompter, err = value(i)
+		case "--permission-mode":
+			out.mode, err = value(i)
 		case "--max-turns":
 			var raw string
 			if raw, err = value(i); err == nil {
@@ -433,7 +438,7 @@ func Run(endpoint string) int {
 		return fail("reading the argv: %v", err)
 	}
 	parsed.brief = string(brief)
-	hooks, err := readCodingHooks(parsed.settings)
+	hooks, err := readCodingHooks(parsed)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -471,7 +476,7 @@ func Run(endpoint string) int {
 			return 0
 		}
 		if os.Getenv(ModeEnv) == ModePrompt {
-			if err := codingTakeStep(context.Background(), parsed, stream); err != nil {
+			if err := codingTakeStep(context.Background(), parsed, hooks, thread, stream); err != nil {
 				return fail("%v", err)
 			}
 		}
@@ -826,19 +831,26 @@ func pushThrough(ctx context.Context, answer string, stderr io.Writer) error {
 	return nil
 }
 
-// The hook events the stand-in plays, as Claude Code names them.
+// The hook events the stand-in knows, as Claude Code names them. It plays all
+// but the last, of a step auto mode refused: the review is its server's, which
+// no stand-in is, so none is refused here.
 const (
 	codingEventToolCall  = "PreToolUse"
 	codingEventToolBatch = "PostToolBatch"
 	codingEventFinish    = "Stop"
+	codingEventDenied    = "PermissionDenied"
 )
 
 // codingHooks is a run's own hooks, by event, read off the settings file its
-// `--settings` names, none for a file that holds none.
-type codingHooks map[string][]codingHook
+// `--settings` names, none for a file that holds none, and args, how it was
+// started, for one that is played beside a call.
+type codingHooks struct {
+	at   map[string][]codingHook
+	args codingArgs
+}
 
-// codingHook is one hook of the settings file: a call of a bridge tool, or,
-// before a call ([codingEventToolCall]), a command (the bridge's guard).
+// codingHook is one hook of the settings file: a call of a bridge tool, or, at a
+// call or its refusal, a command (the bridge's guard, auto mode's).
 type codingHook struct {
 	Type    string            `json:"type"`
 	Server  string            `json:"server"`
@@ -846,11 +858,22 @@ type codingHook struct {
 	Input   map[string]string `json:"input"`
 	Command string            `json:"command"`
 	Timeout int               `json:"timeout"`
-	// matcher is its entry's, which picks the calls a command hook runs on.
+	// matcher is its entry's, which picks the calls a hook at one runs on.
 	matcher string
 }
 
-// readCodingHooks reads the hooks of the settings file at path, refusing a run
+// matches reports whether a hook's matcher takes a call of the tool name, as Claude
+// Code reads it, a JavaScript expression: `^(?!X)`, which Go's cannot say, takes all but X.
+func matches(matcher, name string) (bool, error) {
+	if but, ok := strings.CutPrefix(matcher, "^(?!"); ok && strings.HasSuffix(but, ")") {
+		taken, err := matches("^"+strings.TrimSuffix(but, ")"), name)
+		return !taken, err
+	}
+	expression, err := regexp.Compile(matcher)
+	return err == nil && expression.MatchString(name), err
+}
+
+// readCodingHooks reads the hooks of the settings file args name, refusing a run
 // started with none or with one that leaves its box's retention sweep on,
 // every Claude Code run is handed the settings that hold it off, since the
 // sweep would delete what the engine carries, and a file holding hooks that
@@ -858,14 +881,15 @@ type codingHook struct {
 // handed one fails saying so rather than playing nothing. A file with no hooks
 // plays none: the settings every run has, which a run wired to no notes, or on
 // a release that cannot read them, is started with.
-func readCodingHooks(path string) (codingHooks, error) {
-	if path == "" {
-		return nil, errors.New("the run was started without --settings, so its box's harness " +
+func readCodingHooks(args codingArgs) (codingHooks, error) {
+	out := codingHooks{at: map[string][]codingHook{}, args: args}
+	if args.settings == "" {
+		return out, errors.New("the run was started without --settings, so its box's harness " +
 			"would sweep the session it carries")
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := os.ReadFile(args.settings)
 	if err != nil {
-		return nil, fmt.Errorf("reading the settings file: %w", err)
+		return out, fmt.Errorf("reading the settings file: %w", err)
 	}
 	var doc struct {
 		CleanupPeriodDays *int  `json:"cleanupPeriodDays"`
@@ -876,37 +900,36 @@ func readCodingHooks(path string) (codingHooks, error) {
 		} `json:"hooks"`
 	}
 	if err := json.Unmarshal(raw, &doc); err != nil {
-		return nil, fmt.Errorf("reading the settings file: %w", err)
+		return out, fmt.Errorf("reading the settings file: %w", err)
 	}
 	if doc.CleanupPeriodDays == nil {
-		return nil, fmt.Errorf("the settings file sets no cleanupPeriodDays, so the box's harness "+
+		return out, fmt.Errorf("the settings file sets no cleanupPeriodDays, so the box's harness "+
 			"would sweep the session it carries at its default of thirty days: %s", raw)
 	}
 	if len(doc.Hooks) == 0 {
-		return nil, nil
+		return out, nil
 	}
 	if doc.DisableAllHooks != nil {
-		return nil, fmt.Errorf("the settings file sets disableAllHooks, which overrules the home's and the "+
+		return out, fmt.Errorf("the settings file sets disableAllHooks, which overrules the home's and the "+
 			"repository's own: %s", raw)
 	}
-	out := codingHooks{}
 	for event, matchers := range doc.Hooks {
 		for _, matcher := range matchers {
 			for _, hook := range matcher.Hooks {
-				if event == codingEventToolCall {
-					if hook.Type != "command" || hook.Command == "" || hook.Timeout <= 0 {
-						return nil, fmt.Errorf("a %s hook of type %s, and the stand-in plays only "+
-							"a command with a timeout there: %s", event, hook.Type, raw)
-					}
-					if _, err := regexp.Compile(matcher.Matcher); err != nil {
-						return nil, fmt.Errorf("a %s matcher that is no expression: %w", event, err)
-					}
-					hook.matcher = matcher.Matcher
-				} else if hook.Type != "mcp_tool" || hook.Server != toolServerName {
-					return nil, fmt.Errorf("a %s hook calls %s on server %q, and the run's only "+
-						"server is the bridge, %q", event, hook.Type, hook.Server, toolServerName)
+				hook.matcher = matcher.Matcher
+				if _, err := matches(hook.matcher, ""); err != nil {
+					return out, fmt.Errorf("a %s matcher that is no expression: %w", event, err)
 				}
-				out[event] = append(out[event], hook)
+				command := event == codingEventToolCall || event == codingEventDenied
+				switch {
+				case command && hook.Type == "command" && hook.Command != "" && hook.Timeout > 0:
+				case event != codingEventDenied && hook.Type == "mcp_tool" && hook.Server == toolServerName:
+				default:
+					return out, fmt.Errorf("a %s hook of type %s on server %q, and the stand-in plays only a call of "+
+						"the bridge's (%q) and, at a call, a command with a timeout: %s", event, hook.Type, hook.Server,
+						toolServerName, raw)
+				}
+				out.at[event] = append(out.at[event], hook)
 			}
 		}
 	}
@@ -918,15 +941,16 @@ func readCodingHooks(path string) (codingHooks, error) {
 // keys in this order, `mcp_server` last, on the main thread. The newest
 // release's alone: the stand-in plays no older one's.
 type codingToolCallInput struct {
-	SessionID      string          `json:"session_id"`
-	TranscriptPath string          `json:"transcript_path"`
-	Cwd            string          `json:"cwd"`
-	PermissionMode string          `json:"permission_mode"`
-	HookEventName  string          `json:"hook_event_name"`
-	ToolName       string          `json:"tool_name"`
-	ToolInput      map[string]any  `json:"tool_input"`
-	ToolUseID      string          `json:"tool_use_id"`
-	MCPServer      codingMCPServer `json:"mcp_server"`
+	SessionID      string         `json:"session_id"`
+	TranscriptPath string         `json:"transcript_path"`
+	Cwd            string         `json:"cwd"`
+	PermissionMode string         `json:"permission_mode"`
+	HookEventName  string         `json:"hook_event_name"`
+	ToolName       string         `json:"tool_name"`
+	ToolInput      map[string]any `json:"tool_input"`
+	ToolUseID      string         `json:"tool_use_id"`
+	// MCPServer is absent for a tool of the harness's own.
+	MCPServer *codingMCPServer `json:"mcp_server,omitempty"`
 }
 
 // codingMCPServer is the server that serves a call, as a hook is told it: the
@@ -936,39 +960,36 @@ type codingMCPServer struct {
 	Source string `json:"source"`
 }
 
-// allow plays the run's [codingEventToolCall] hooks before a call of tool on
-// server, as Claude Code does: each whose matcher takes `mcp__<server>__<tool>`
-// runs under sh, its input on stdin, within its timeout. A hook that denies
-// the call or stops the loop, or fails, is the run's failure in its words,
-// the call never made, so a guard that refused the bridge's own server fails
-// the case rather than passing unplayed.
+// allow plays the run's hooks before a call of tool on server ([codingHooks.before]):
+// one that lets it through and one that says nothing are alike to it.
 func (h codingHooks) allow(ctx context.Context, thread *codingSessionThread, server, id, tool string,
 	args map[string]any) error {
-	name := "mcp__" + server + "__" + tool
-	for _, hook := range h[codingEventToolCall] {
-		if !regexp.MustCompile(hook.matcher).MatchString(name) {
+	_, err := h.before(ctx, thread, codingToolCallInput{ToolName: "mcp__" + server + "__" + tool, ToolInput: args,
+		ToolUseID: id, MCPServer: &codingMCPServer{Name: server, Source: "dynamic"}})
+	return err
+}
+
+// before plays the run's [codingEventToolCall] hooks before call, as Claude Code does:
+// each whose matcher takes its tool runs, a command under sh, its input on stdin, within
+// its timeout, and a call of the bridge's over a session of its own. through is whether one
+// said to take the step, which then asks nobody. A hook that denies the call or stops the
+// loop, or fails, is the run's failure in its words, the call never made, so a guard that
+// refused the bridge's own server fails the case rather than passing unplayed.
+func (h codingHooks) before(ctx context.Context, thread *codingSessionThread, call codingToolCallInput) (through bool,
+	err error) {
+	name := call.ToolName
+	call.SessionID, call.TranscriptPath, call.HookEventName = thread.session, thread.path, codingEventToolCall
+	call.PermissionMode = h.args.mode
+	if call.Cwd, err = os.Getwd(); err != nil {
+		return false, err
+	}
+	for _, hook := range h.at[codingEventToolCall] {
+		if takes, _ := matches(hook.matcher, name); !takes {
 			continue
 		}
-		cwd, err := os.Getwd()
+		out, err := h.run(ctx, hook, call)
 		if err != nil {
-			return err
-		}
-		in, err := json.Marshal(codingToolCallInput{SessionID: thread.session, TranscriptPath: thread.path,
-			Cwd: cwd, PermissionMode: "bypassPermissions", HookEventName: codingEventToolCall,
-			ToolName: name, ToolInput: args, ToolUseID: id,
-			MCPServer: codingMCPServer{Name: server, Source: "dynamic"}})
-		if err != nil {
-			return err
-		}
-		hookCtx, cancel := context.WithTimeout(ctx, time.Duration(hook.Timeout)*time.Second)
-		cmd := exec.CommandContext(hookCtx, "sh", "-c", hook.Command)
-		cmd.Stdin = bytes.NewReader(in)
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		cancel()
-		if err != nil {
-			return fmt.Errorf("the %s hook on %s failed: %w: %s", codingEventToolCall, name, err, stderr.String())
+			return false, fmt.Errorf("the %s hook on %s failed: %w", codingEventToolCall, name, err)
 		}
 		if len(bytes.TrimSpace(out)) == 0 {
 			continue
@@ -982,15 +1003,58 @@ func (h codingHooks) allow(ctx context.Context, thread *codingSessionThread, ser
 			} `json:"hookSpecificOutput"`
 		}
 		if err := json.Unmarshal(out, &decision); err != nil {
-			return fmt.Errorf("the %s hook on %s answered no hook's JSON: %w: %s", codingEventToolCall, name, err, out)
+			return false, fmt.Errorf("the %s hook on %s answered no hook's JSON: %w: %s", codingEventToolCall, name, err, out)
 		}
 		if decision.HookSpecificOutput.PermissionDecision == "deny" ||
 			(decision.Continue != nil && !*decision.Continue) {
-			return fmt.Errorf("the %s hook refused %s: %s", codingEventToolCall, name,
+			return false, fmt.Errorf("the %s hook refused %s: %s", codingEventToolCall, name,
 				cmp.Or(decision.HookSpecificOutput.PermissionDecisionReason, decision.StopReason))
 		}
+		through = through || decision.HookSpecificOutput.PermissionDecision == "allow"
 	}
-	return nil
+	return through, nil
+}
+
+// run is what hook answers before call: a command's output, or the text of a call of the
+// bridge's, its input's ${tool_name}, ${tool_input} (the JSON's text) and ${tool_use_id}
+// filled in.
+func (h codingHooks) run(ctx context.Context, hook codingHook, call codingToolCallInput) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(ctx, time.Duration(hook.Timeout)*time.Second)
+	defer cancel()
+	if hook.Type == "command" {
+		in, err := json.Marshal(call)
+		if err != nil {
+			return nil, err
+		}
+		cmd := exec.CommandContext(ctx, "sh", "-c", hook.Command)
+		cmd.Stdin = bytes.NewReader(in)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("%w: %s", err, stderr.String())
+		}
+		return out, nil
+	}
+	input, err := json.Marshal(call.ToolInput)
+	if err != nil {
+		return nil, err
+	}
+	fill, args := strings.NewReplacer("${tool_name}", call.ToolName, "${tool_input}", string(input),
+		"${tool_use_id}", call.ToolUseID), map[string]any{}
+	for name, value := range hook.Input {
+		args[name] = fill.Replace(value)
+	}
+	session, err := promptSession(ctx, h.args)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = session.Close() }()
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: hook.Tool, Arguments: args})
+	if err != nil {
+		return nil, fmt.Errorf("its call of %s: %w", hook.Tool, err)
+	}
+	return []byte(CallText(res)), nil
 }
 
 // play plays every hook at event as Claude Code does on the main agent's own
@@ -1003,7 +1067,7 @@ func (h codingHooks) allow(ctx context.Context, thread *codingSessionThread, ser
 func (h codingHooks) play(ctx context.Context, session *mcp.ClientSession, event string,
 	thread *codingSessionThread, stream codingStream) (string, error) {
 	var notes []string
-	for _, hook := range h[event] {
+	for _, hook := range h.at[event] {
 		args := map[string]any{}
 		for k, v := range hook.Input {
 			v = strings.ReplaceAll(v, "${hook_event_name}", event)

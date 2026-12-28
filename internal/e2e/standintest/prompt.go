@@ -3,6 +3,7 @@ package standintest
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -90,23 +91,34 @@ func codingAskPerson(ctx context.Context, args codingArgs, call promptedCall, ho
 	return err
 }
 
-// codingTakeStep is the step a [ModePrompt] run carrying on takes, its harness asking
-// about it again: one not let through now is the run's failure.
-func codingTakeStep(ctx context.Context, args codingArgs, stream codingStream) error {
+// codingTakeStep is the step a [ModePrompt] run carrying on takes: its hooks played first,
+// one of which lets it through in auto mode, as it was allowed, or its harness asking about it
+// again. One not let through now is the run's failure.
+func codingTakeStep(ctx context.Context, args codingArgs, hooks codingHooks, thread *codingSessionThread,
+	stream codingStream) error {
 	session, err := promptSession(ctx, args)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = session.Close() }()
 	call := promptedBy(ModePrompt)
-	let, said, err := codingPrompted(ctx, args, call, session, stream)
-	switch {
-	case err != nil:
+	through, err := hooks.before(ctx, thread, codingToolCallInput{ToolName: call.tool, ToolInput: call.input, ToolUseID: call.id})
+	if err != nil {
 		return err
-	case let == nil:
-		return fmt.Errorf("the step a person answered was not let through: %q", said)
-	case let["command"] != PromptedStep:
-		return fmt.Errorf("the step was let through as %v, which is not the one asked about", let)
+	}
+	if args.mode == "auto" && !through {
+		return errors.New("in auto mode the step a person allowed was let through by no hook, so it is reviewed again")
+	}
+	if !through {
+		let, said, err := codingPrompted(ctx, args, call, session, stream)
+		switch {
+		case err != nil:
+			return err
+		case let == nil:
+			return fmt.Errorf("the step a person answered was not let through: %q", said)
+		case let["command"] != PromptedStep:
+			return fmt.Errorf("the step was let through as %v, which is not the one asked about", let)
+		}
 	}
 	steps, err := os.OpenFile(StepsTaken(os.Getenv(ArgvEnv)), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err != nil {
