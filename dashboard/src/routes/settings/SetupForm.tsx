@@ -1840,6 +1840,7 @@ export function SetupForm({
             label={r.label}
             optional={!r.required}
             signedIn={r.present}
+            first={section.tool.configured ? undefined : `Connect ${section.name} first`}
             help={help}
           />
         ) : r.kind === "redirect" ? (
@@ -2147,6 +2148,7 @@ export function ConsentSignIn({
   label,
   optional,
   signedIn,
+  first,
   help,
 }: {
   kind: string;
@@ -2154,6 +2156,8 @@ export function ConsentSignIn({
   /** Marked as the kit marks an optional field, never in the label's words. */
   optional: boolean;
   signedIn: boolean;
+  /** What a person does before they can: the vendor is told what is saved, not what is typed. */
+  first?: string;
   help: ReactNode;
 }) {
   const [busy, setBusy] = useState(false);
@@ -2177,7 +2181,7 @@ export function ConsentSignIn({
   return (
     <FormField as="fieldset" label={label} optional={optional} helper={help}>
       <div className="row gap-2">
-        <Button onClick={() => void start()} disabled={busy}>
+        <Button onClick={() => !first && void start()} disabled={busy} disabledReason={first}>
           {signedIn ? "Sign in again" : "Sign in"}
         </Button>
         {signedIn && <Tag>Signed in</Tag>}
