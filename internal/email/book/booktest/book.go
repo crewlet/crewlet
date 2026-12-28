@@ -6,6 +6,7 @@ package booktest
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -33,6 +34,8 @@ type Book interface {
 	// names all. more says that there are others behind the last one it shows.
 	List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error)
 	Used(ctx context.Context) ([]email.Used, error)
+	// WayIn is when the last email came that SPF proves, and zero where the book has none.
+	WayIn(ctx context.Context) (last time.Time, err error)
 	// Delete deletes the emails that f names, and says how many went. It refuses the empty
 	// filter.
 	Delete(ctx context.Context, f email.Filter) (int, error)

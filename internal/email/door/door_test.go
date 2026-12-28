@@ -79,6 +79,23 @@ func TestAnEmailThatIsFineIsTaken(t *testing.T) {
 	}
 }
 
+// THE BOOK TAKES AN EMAIL THAT SPF PROVES FOR ONE FROM OUTSIDE, and says by it that other mail
+// servers reach this one. One from the agents' own domain can come from this very server, which that
+// domain lists. Any other shows it, also where a rule refuses it.
+//
+// Mutation: tell the book of SPF as it is proven.
+func TestAnEmailFromTheAgentsDomainShowsNobodyOutside(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.message.Files = []mailread.File{{Kind: mailread.KindProgram}}
+	w.hears(brings(w.door(), letterTo("maya")), Program)
+	w.proof.Writer = address("maya@" + domain)
+	w.hears(brings(w.door(), letterTo("maya")), FromHere)
+	if took := w.taken(); len(took) != 2 || !took[0].SPF || took[1].SPF {
+		t.Errorf("the book was told %+v", took)
+	}
+}
+
 // refusals are the emails that a fixed rule turns away, each with what is wrong with it.
 var refusals = []struct {
 	what  string
