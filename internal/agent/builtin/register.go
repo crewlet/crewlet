@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
@@ -119,6 +120,10 @@ type Deps struct {
 	// FollowUps is the seat's own follow-ups (ADR-0212): scheduled, listed
 	// and cancelled by the seat itself. The zero value omits the three.
 	FollowUps FollowUpDeps
+
+	// Email is the seat's own email: answered, read and closed by the seat it was written to.
+	// The zero value omits the three.
+	Email EmailDeps
 
 	// Withdraw is withdraw_ask's resolver and run desk (ADR-0111); its tracker
 	// reads and writes are [Deps.Work]'s, set by [Register].
@@ -283,7 +288,8 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 		atlasCandidates(atlasReader{deps: deps.Atlas, code: deps.Code, authorize: deps.Authorize}),
 		atlasAgentCandidates(deps.AtlasRecord,
 			atlasReader{deps: deps.Atlas, code: deps.Code, authorize: deps.Authorize}),
-		releaseCandidates(release), delegatedCandidates(delegatedDeps), growthCandidates(deps.Growth))
+		releaseCandidates(release), delegatedCandidates(delegatedDeps), growthCandidates(deps.Growth),
+		emailCandidates(deps.Email))
 
 	var names []string
 	for _, c := range candidates {
@@ -324,6 +330,10 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 			// AND A COMMENT OR A RESOLVE ANSWERS ON THE ARTIFACT, where the
 			// person whose comment woke the turn reads it.
 			opts = append(opts, tools.DeliversTo(artifactsdomain.Source))
+		case c.tool.Name() == SendEmailTool, c.tool.Name() == CloseEmailTool:
+			// WHOEVER WROTE IS ANSWERED BY EMAIL ALONE, and by a word that no answer is
+			// needed as well: it ends the promise that the engine gave them.
+			opts = append(opts, tools.DeliversTo(types.EmailSource))
 		}
 		// THE GATE WRAPS EVERY ONE, here rather than in each tool
 		// ([Deps.Authorize]), so a new tool cannot ship ungated.
@@ -389,7 +399,7 @@ func annotationsFor(name string) tools.Annotations {
 	}
 	switch name {
 	case LookupColleagueTool, LoadToolSkillTool, SearchKnowledgeTool, ListSessionsTool, ReadSessionTool, AtlasSearchTool, AtlasGetTool,
-		AtlasTraceTool, ListFollowUpsTool:
+		AtlasTraceTool, ListFollowUpsTool, ReadEmailTool:
 		// Reads, and idempotent, so a phase may retry one. The session tools
 		// read the seat's own record and take no hold.
 		return tools.Annotations{ReadOnly: mcp.Yes, Idempotent: mcp.Yes}
@@ -611,6 +621,19 @@ func annotationsFor(name string) tools.Annotations {
 		// next launch, and nothing restores them. Idempotent: a second reset
 		// drops nothing more. Closed-world: only the seat's next launch reads it.
 		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.Yes,
+			Idempotent: mcp.Yes, OpenWorld: mcp.No}
+	case SendEmailTool:
+		// Somebody outside the company reads it. Not idempotent, since a call with other
+		// words is another answer.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.Yes}
+	case SignUpEmailTool:
+		// Nothing leaves, and a second call waits for one more email: it takes what came, so it
+		// is no read, and not idempotent. Closed-world: only the agent sees it.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No, OpenWorld: mcp.No}
+	case CloseEmailTool:
+		// Nothing leaves, and a second call finds nothing to close. Closed-world: whoever
+		// wrote hears nothing of it.
+		return tools.Annotations{ReadOnly: mcp.No, Destructive: mcp.No,
 			Idempotent: mcp.Yes, OpenWorld: mcp.No}
 	case ScheduleFollowUpTool:
 		// It writes the seat's own later turn: not destructive, and

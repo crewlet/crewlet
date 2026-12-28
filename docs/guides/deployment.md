@@ -1282,9 +1282,10 @@ Both take the **Tier A** bootstrap file (`crewlet.yaml`); the founder-owned comp
 - Against a **stopped** node it cannot move the fleet's activation pointer (in the coordination store). It writes an **offer** to this node's store, built on the company the node knows; the node boots on it and publishes it at next start, but only while the fleet still runs the revision the offer was built on. If the fleet moved on, the offer is withheld rather than published over the newer company, and the node logs `offline_revision_not_published` at warn on every start until it applies the fleet's revision (see [Offline commands make an offer](../concepts/configuration.md#offline-commands-make-an-offer)).
 
 A solo node's fleet cannot move while it is stopped, so there the two differ only in timing. The one exception is a node stopped between an API write landing and its own reconciler recording it: its offline change is built on the revision before that write and withheld, with the warning naming both.
-- **`data`** holds the company's durable state — a copy of the replicated estate, the identity directory's included, and the node's own event log; `ingress` and `workers` need it, and a node without it is [stateless](fleet.md#nodes-that-hold-no-data)
+- **`data`** holds the company's durable state — a copy of the replicated estate, the identity directory's included, and the node's own event log; `ingress`, `mail` and `workers` need it, and a node without it is [stateless](fleet.md#nodes-that-hold-no-data)
 - **`seats`** runs the agents — claims seat leases, boots the instances, processes their turns
 - **`ingress`** serves the REST API — receives webhooks (Slack, Jira, Confluence, installed modules) and publishes them to the event queue
+- **`mail`** makes the node a [mail server](#a-mail-server): it takes the agents' email from others and sends what they write, where the company has email on
 - **`workers`** runs the company-wide [singleton duties](../concepts/seat-ownership.md#singleton-duties): the scheduler tick, the maintenance sweep, the launch-node watch, the integration reconcile, the atlas collect duty, the atlas wake duty, the state logs' trim, the object store's collector, the storage count, the fleet settings duty, the identity sweep, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep
 
 They are one command and build the **same** application: every node learns the company from the active config revision and the live picture from the broadcast event stream. Point `CREWLET_SANDBOX_OTEL_RECEIVER_URL` at an externally reachable `ingress` node, which serves the `/otlp/{token}/v1/{signal}` receiver. A `direct` box needs neither: a node that runs seats, binds `api.port` and forwards to `OTEL_EXPORTER_OTLP_ENDPOINT` gives its own boxes its loopback listener for both. Tokens are per-run and signed with the Tier A keyring, so every node must hold the SAME keyring, or one node's tokens are forged to the other. Rotating it costs nothing in flight: a token names its signing key, so a run keeps working until the key is dropped (runbook: [Secret store](../concepts/secret-store.md)). `CREWLET_MCP_BRIDGE_URL`, which every seat's [executor box](../concepts/llm-backends.md#the-tool-bridge) dials, is likewise the fleet's address, the same on every node: an `ingress` node or a load balancer over several. A bridge session lives in the process holding the run's seat, and the node a call lands on relays it there over the broker, so a `seats` node without `ingress` serves the network no bridge. A `direct` box dials its own node's listener on loopback instead (on a node without `ingress`, `api.port`, served to that host alone). `CREWLET_BOX_GIT_URL`, if the company hosts code, is set on each `seats` node to the Gitlet nodes' public `/box/git` (any of them, or the balancer over them): a run's git token is signed with the same keyring and admitted by the run's row, which every Gitlet node reads.
@@ -1794,7 +1795,8 @@ The drain waits, with no engine bound, for running turns and, on a Gitlet pod, f
 longest of them is the part of the grace it needs. A pod running `direct` executors also saves
 their sessions for up to 30 s
 ([saved as it works](../concepts/code-sandbox.md#a-running-jobs-session-saved-as-it-works)),
-however short its turns. What follows the
+however short its turns, and a [mail server](#a-mail-server) gives email up to 60 s
+beside them. What follows the
 drain takes about a second on a healthy fleet: letting its consumers' last fetches run out, giving leases back, closing the HTTP listeners (five seconds each,
 which an open sandbox bridge session spends whole), flushing the auxiliary
 spend, the reads of unit repositories and the day's usage, on a seats pod the sandbox coordinator's own end (a retry still running, whose teardowns are held to one grace from the stop, a session keep still
@@ -1807,6 +1809,7 @@ It does not cover a snapshot or backup still copying a large database, which the
 So even a deployment whose turns finish in seconds
 needs 150 s, not Kubernetes' 30 s default; 180 s where a pod runs
 `direct` executors; 60 s for a pod that runs no seats; and 60 s plus the sleep for an `ingress` pod with the `preStop` sleep described above.
+A mail server needs 210 s where its turns finish in seconds, and 120 s where it runs no seats.
 
 #### Sizing the startup probe
 
@@ -2604,6 +2607,39 @@ gitlet:
   `max_checks` where the cores allow it, or add a Gitlet node.
 
 ---
+
+## A mail server
+
+A node with the `mail` [role](fleet.md#node-roles), as every node has that lists no roles, takes the [agents' email](../concepts/email.md) from other mail servers and sends what agents write, while the company has email on. The DNS entries, the memory and what your host has to let through are in [What a mail server needs](../concepts/email.md#what-a-mail-server-needs). [`crewlet email status`](../reference/cli.md#crewlet-email) says of each server whether it takes email, and what keeps it from it.
+
+A mail server takes [longer to stop](../concepts/agent-runtime.md#graceful-shutdown), up to a minute for what it has in hand: a systemd unit's `TimeoutStopSec` of 210 s covers it where turns finish in seconds, and 120 s where it runs no seats.
+
+### Opening port 25
+
+Linux lets only root open a port below 1024, and other mail servers come to 25 and no other. Don't run the engine as root for it. Give it that one right, or have the firewall lead the port to another one.
+
+**In the engine's systemd unit**, the better of the two: the right goes on to the engine that `crewlet run` starts, stays when the binary is upgraded, and works beside `NoNewPrivileges=yes`.
+
+```ini
+[Service]
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+```
+
+**In the firewall**, with the port it leads to in the node's file, `mail.port: 2525`:
+
+```bash
+nft 'add table inet crewlet_mail; add chain inet crewlet_mail prerouting { type nat hook prerouting priority dstnat; }; add rule inet crewlet_mail prerouting fib daddr type local tcp dport 25 redirect to :2525'
+```
+
+`fib daddr type local` leads on only what comes to this server. Without it the line also catches what [agents' containers](../concepts/email.md#no-agents-container-at-port-25) send to other mail servers: Crewlet itself answers there, which looks as if they got out, and the door shuts.
+
+It lasts until the machine starts again. Write it into the file that your system loads its firewall from, such as `/etc/nftables.conf`, to keep it.
+
+A right given to the file itself, `setcap` on the binary, is gone with the next upgrade, and a unit with `NoNewPrivileges=yes` never gets it.
+
+**Nothing in front of the port may hide who connects**, such as a load balancer with an address of its own: [an email is judged by it](../concepts/email.md#port-25).
+
+If the port is taken, that is often a mail program that came with the system and listens at `127.0.0.1:25` for the machine's own notices. Name the machine's public address as [`mail.host`](../concepts/configuration.md#mail), and both have their place.
 
 ## Observability
 

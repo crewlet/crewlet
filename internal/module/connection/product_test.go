@@ -212,6 +212,42 @@ func theProduct(t *testing.T, name, definition, document string, sealed variable
 	return c, pass
 }
 
+// A PRODUCT'S CHECKS REST ON ITS MODULE'S SETUP TOO: with half of that its program is not
+// asked, and none is offered.
+func TestAProductsChecksWaitForItsModule(t *testing.T) {
+	t.Parallel()
+	checked := strings.Replace(moduletest.Suite(), "\ntools:\n  send:\n", `
+checks:
+  domain:
+    about: Whether a domain takes mail.
+    needs: Read domains
+    args: {name: {from: {setting: domain}}}
+    by: program
+    fields: [ready]
+
+tools:
+  send:
+`, 1)
+	for name, c := range map[string]struct {
+		sealed variables
+		asked  int
+	}{
+		"all of it":                {suitesKey, 1},
+		"without the module's key": {variables{"ACCOUNT": "acme"}, 0},
+	} {
+		asked := 0
+		mail, pass := oneProduct(t, checked, bothProducts, c.sealed, answers(http.StatusOK, `{}`),
+			asktest.Program{"company": func(context.Context, asktest.Question) (any, error) {
+				asked++
+				return map[string]any{}, nil
+			}})
+		ok, err := mail.Checks(pass.Sender, pass.Asker, pass.Read, nil).Prober.Holds(t.Context(), "domain")
+		if err != nil || ok != (c.asked > 0) || asked != c.asked {
+			t.Errorf("%s: it is offered: %v (%v), and the program was asked %d times", name, ok, err, asked)
+		}
+	}
+}
+
 // WHAT IS LEFT OR WRONG AT THE MODULE IS SAID ONCE, WITH ITS PLACE: nothing on the
 // product's page puts it right, and nothing is asked of the vendor meanwhile.
 func TestAProductPointsAtItsModule(t *testing.T) {

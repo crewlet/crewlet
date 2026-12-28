@@ -48,8 +48,9 @@ func Returned(v View, to mailtext.Address) (uuid.UUID, error) {
 //   - State checking and no Reason: it is saved, under the Standing's ID, which is the
 //     draft's own or that of the one it was to replace. Its Room says whether it has to
 //     wait for a window of the budgets.
-//   - The state of this very draft: the call was made before.
-//   - [ReasonStands]: another answer stands there, and nothing was saved.
+//   - The state of this very draft: the call was made before. Its Room says whether it still
+//     has to wait. One that is to be asked about again ([email.Draft.Again]) is saved instead.
+//   - [ReasonStands]: another answer stands there, with its Room, and nothing was saved.
 //   - No State: nothing was saved, for the Reason or the Limit that it names.
 func Write(v View, l Limits, d email.Draft) (Change, email.Standing, error) {
 	dec, err := decide(v, l, VerbWrite)
@@ -74,8 +75,12 @@ type writing struct {
 }
 
 func (w *writing) write() (email.Standing, error) {
-	if r, found, err := w.made(); err != nil || found {
-		return stands(r), err
+	r, found, err := w.made()
+	if err != nil {
+		return email.Standing{}, err
+	}
+	if found && (!w.d.Again || r.State != email.StateRewrite) {
+		return w.standing(r)
 	}
 	if w.d.Answers == uuid.Nil {
 		return w.unasked()
@@ -105,6 +110,16 @@ func (w *writing) made() (Row, bool, error) {
 // stands is how a row that goes out stands.
 func stands(r Row) email.Standing {
 	return email.Standing{ID: r.ID, State: r.State, Reason: r.Reason, Word: r.Word, Room: roomy}
+}
+
+// standing is how a row that was there before stands, and until when one has to wait that
+// nobody has sent yet.
+func (w *writing) standing(r Row) (s email.Standing, err error) {
+	s = stands(r)
+	if r.Sent.IsZero() && (r.State == email.StateChecking || r.State == email.StateWaiting) {
+		_, s.Room, err = w.mayGo(r)
+	}
+	return s, err
 }
 
 // Said is how an email that goes out stands, and whether its check has said its word. It is
@@ -137,12 +152,12 @@ func (w *writing) answer() (email.Standing, error) {
 		return w.saveAnswer(in, rows[i])
 	}
 	if i := slices.IndexFunc(rows, standsThere); i >= 0 && !w.d.Another {
-		s := stands(rows[i])
+		s, err := w.standing(rows[i])
 		s.Reason = ReasonStands
-		return s, nil
+		return s, err
 	}
 	return w.saveAnswer(in, Row{Message: email.Message{ID: w.d.ID, Thread: in.Thread, Answers: in.ID, Kind: email.KindAnswer,
-		Party: in.Party, Subject: in.Subject, Refers: answering(in)},
+		Party: in.Party, Subject: in.Subject, Refers: in.Answering()},
 		Keys: Keys{Address: in.Keys.Address, Writer: in.Keys.Writer, Domain: in.Keys.Domain}})
 }
 
@@ -178,7 +193,7 @@ func (w *writing) saveAnswer(in, r Row) (email.Standing, error) {
 // answerable is whether an agent may answer in: it has it, it is not another's to answer,
 // and somebody reads the answer.
 func answerable(in Row) bool {
-	return !in.Out && in.Kind == email.KindMail && in.Party.Who != email.WhoSystem && in.Reason != ReasonCopy &&
+	return !in.Out && in.Kind == email.KindMail && !in.Party.Who.Program() && in.Reason != ReasonCopy &&
 		slices.Contains([]email.State{email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed}, in.State)
 }
 
@@ -198,8 +213,8 @@ func (w *writing) unasked() (email.Standing, error) {
 	case w.d.Thread != uuid.Nil:
 		return email.Standing{}, errors.New("book: a draft that answers nobody begins a thread, and is in none yet")
 	}
-	if to.Who == email.WhoSystem {
-		return refused(ReasonNotYours) // nobody reads what a system is sent
+	if to.Who.Program() {
+		return refused(ReasonNotYours) // nobody reads what a system or a site is sent
 	}
 	for _, address := range []string{to.Address.Key(), untagged(to.Address)} {
 		if why, err := w.v.Blocked(w.key(ColumnAddress, address)); err != nil || why != "" {

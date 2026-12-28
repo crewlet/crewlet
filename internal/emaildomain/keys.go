@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strings"
 
 	"github.com/crewlet/crewlet/internal/secrets"
 )
@@ -21,7 +22,7 @@ const (
 	ContentKeyName = "email/content-key/" + contentKeyID
 
 	// LookupKeyName is the key of the hashes that stand in the clear, by which an address
-	// or a message's own id is found without being stored.
+	// or a message's own id is found without being stored. Private addresses are made with it.
 	LookupKeyName = "email/blind-index-key"
 
 	contentKeyID = "1"
@@ -92,4 +93,14 @@ func (k *Keys) Hash(text string) string {
 	mac := hmac.New(sha256.New, k.lookup)
 	_, _ = mac.Write([]byte("crewlet/email/lookup/v1\x00" + text))
 	return hex.EncodeToString(mac.Sum(nil)[:sha256.Size/2])
+}
+
+// Private is what a private address is made of ([email.Private]): the HMAC of whom it is for,
+// so every server gives the same one, nobody else can tell it, and no table has to hold it. It
+// has a label of its own, so none of the hashes that stand in the book says anything of an
+// address.
+func (k *Keys) Private(whom ...string) [sha256.Size]byte {
+	mac := hmac.New(sha256.New, k.lookup)
+	_, _ = mac.Write([]byte("crewlet/email/private/v1\x00" + strings.Join(whom, "\x00")))
+	return [sha256.Size]byte(mac.Sum(nil))
 }

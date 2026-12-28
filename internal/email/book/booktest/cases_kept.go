@@ -295,9 +295,9 @@ func whatAGoneAgentLeaves(w *world) {
 		w.claim(ending)
 		w.pass(5 * time.Minute)
 	}
-	w.lost(errOf(w.book.Claim(w.Context(), ending, "fifth")), "the fifth claim")
+	w.lost(errOf(w.book.Claim(w.Context(), w.message(ending), "fifth")), "the fifth claim")
 	w.set(func(l *book.Limits) { l.Domain = "new.example.com" })
-	w.lost(errOf(w.book.Claim(w.Context(), old, "late")), "a claim of an email from the old domain")
+	w.lost(errOf(w.book.Claim(w.Context(), w.message(old), "late")), "a claim of an email from the old domain")
 	w.pass(24 * time.Hour)
 	for _, m := range w.due(email.Ripe{States: []email.State{email.StateHanded}}) {
 		w.end(m.ID, "", email.Outcome{State: email.StateClosed})

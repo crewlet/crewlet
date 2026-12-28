@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -426,43 +427,49 @@ func TestEveryRoleSaysWhatAFleetWithoutItLoses(t *testing.T) {
 }
 
 // A ROLE THE COMPANY DOES NOT NEED IS NEVER REPORTED UNMANNED. gitlet serves
-// nothing for a company that hosts no code, so a fleet whose every node
-// declared its roles without gitlet is missing nothing — until the company turns
-// code on, which is said once; and when it turns code off again the role is
-// said to be UNNEEDED, never manned, since no Gitlet node came back.
+// nothing for a company that hosts no code, and mail nothing for one without
+// email, so a fleet whose every node declared its roles without one of them is
+// missing nothing — until the company turns it on, which is said once; and when it
+// turns it off again the role is said to be UNNEEDED, never manned, since no such
+// node came back.
 //
 // Mutation: drop the check's `continue` for an unneeded role, and the first
-// sweep reports gitlet unmanned.
+// sweep reports the role unmanned.
 func TestAnUnneededRoleIsNeverReportedUnmanned(t *testing.T) {
 	t.Parallel()
-	f := newFleet(t)
-	var hostsCode atomic.Bool
-	h := f.newHost("node-a", Config{RoleNeeded: func(role placement.NodeRole) bool {
-		return role != placement.RoleGitlet || hostsCode.Load()
-	}})
-	roles := placement.Roles(placement.RoleData, placement.RoleIngress, placement.RoleSeats,
-		placement.RoleWorkers)
-	live := []placement.NodeProfile{{ID: "node-a", Roles: roles}, {ID: "node-b", Roles: roles}}
-	gitlet := []placement.NodeRole{placement.RoleGitlet}
+	for _, optional := range []placement.NodeRole{placement.RoleGitlet, placement.RoleMail} {
+		t.Run(string(optional), func(t *testing.T) {
+			t.Parallel()
+			f := newFleet(t)
+			var needed atomic.Bool
+			h := f.newHost("node-a", Config{RoleNeeded: func(role placement.NodeRole) bool {
+				return role != optional || needed.Load()
+			}})
+			roles := placement.Roles(slices.DeleteFunc(placement.Vocabulary(),
+				func(role placement.NodeRole) bool { return role == optional })...)
+			live := []placement.NodeProfile{{ID: "node-a", Roles: roles}, {ID: "node-b", Roles: roles}}
+			missing := []placement.NodeRole{optional}
 
-	for sweep := range 2 {
-		if got := h.fleetRoleEdges(live); !reflect.DeepEqual(got, roleEdges{}) {
-			t.Fatalf("sweep %d, no code hosted: %+v, want nothing said", sweep, got)
-		}
-	}
-	hostsCode.Store(true)
-	if got := h.fleetRoleEdges(live); !reflect.DeepEqual(got, roleEdges{unmanned: gitlet}) {
-		t.Fatalf("the sweep after code is hosted: %+v, want gitlet unmanned once", got)
-	}
-	if got := h.fleetRoleEdges(live); !reflect.DeepEqual(got, roleEdges{}) {
-		t.Fatalf("the sweep after that: %+v, want nothing said again", got)
-	}
-	hostsCode.Store(false)
-	if got := h.fleetRoleEdges(live); !reflect.DeepEqual(got, roleEdges{unneeded: gitlet}) {
-		t.Fatalf("the sweep after code is turned off: %+v, want gitlet unneeded and never manned", got)
-	}
-	if got := h.fleetRoleEdges(live); !reflect.DeepEqual(got, roleEdges{}) {
-		t.Fatalf("the sweep after that: %+v, want nothing said again", got)
+			for sweep := range 2 {
+				if got := h.fleetRoleEdges(live); !reflect.DeepEqual(got, roleEdges{}) {
+					t.Fatalf("sweep %d, the role not needed: %+v, want nothing said", sweep, got)
+				}
+			}
+			needed.Store(true)
+			if got := h.fleetRoleEdges(live); !reflect.DeepEqual(got, roleEdges{unmanned: missing}) {
+				t.Fatalf("the sweep after the role is needed: %+v, want it unmanned once", got)
+			}
+			if got := h.fleetRoleEdges(live); !reflect.DeepEqual(got, roleEdges{}) {
+				t.Fatalf("the sweep after that: %+v, want nothing said again", got)
+			}
+			needed.Store(false)
+			if got := h.fleetRoleEdges(live); !reflect.DeepEqual(got, roleEdges{unneeded: missing}) {
+				t.Fatalf("the sweep after it is no longer needed: %+v, want it unneeded and never manned", got)
+			}
+			if got := h.fleetRoleEdges(live); !reflect.DeepEqual(got, roleEdges{}) {
+				t.Fatalf("the sweep after that: %+v, want nothing said again", got)
+			}
+		})
 	}
 }
 

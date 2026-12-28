@@ -15,6 +15,15 @@ const (
 	// AnswerWithin is when whoever wrote has to have heard something. Their own mail server
 	// told them that the email was taken, so nobody else will tell them that it was not.
 	AnswerWithin = 24 * time.Hour
+	// TakenWithin is how long an email of a site waits for the run that signed up there to take
+	// it, before it wakes its agent. One question for it waits for four minutes
+	// (internal/agent/builtin), so what comes between two questions is still there for the next.
+	// Nobody has measured it.
+	TakenWithin = 5 * time.Minute
+	// SentAgainAfter is how long a wake that was let go waits before it is sent once more. What
+	// fills its agent's inbox waits for email too, which a stop keeps away for longer and a start of
+	// the engine for less. Nobody has measured it.
+	SentAgainAfter = 5 * time.Minute
 	// longestWait is the longest that any step waits, so that nothing which goes wrong is
 	// looked at later than a day after. It is also the longest for which another mail server
 	// is told to come again: that of Microsoft 365 gives up after a day.
@@ -27,6 +36,10 @@ const (
 	// checkClaim is how long a check is its claimer's: the check runs for at most 90
 	// seconds, and before that it waits for a free slot. Nobody has measured it.
 	checkClaim = 5 * time.Minute
+	// vainRest is the longest that an email waits for its next check after one that gave no
+	// word. Somebody may wait for it, so it leaves within the hour once a model that failed
+	// works again. Nobody has measured it.
+	vainRest = time.Hour
 	// tryClaim is the least that a delivery is its claimer's. A try ends after 15 minutes,
 	// since the answer to a whole email alone may take ten (RFC 5321 section 4.5.3.2.6),
 	// and five are left for what two servers' clocks differ by.

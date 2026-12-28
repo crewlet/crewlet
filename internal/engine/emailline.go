@@ -19,7 +19,8 @@ const (
 	// checkFirst: an email that wants to leave, which somebody waits for, and one from the
 	// company's own people.
 	checkFirst checkRank = iota
-	// checkKnown: a writer whom an agent has answered before, and a system the company listed.
+	// checkKnown: a writer whom an agent has answered before, and a system or a site that the
+	// company listed.
 	checkKnown
 	// checkNew: a writer whom nobody has answered yet. THEIRS IS NEVER THE LAST FREE SLOT
 	// where there are two, so what they send leaves room for one of the others at any time.

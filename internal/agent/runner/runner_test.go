@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/agent/structured"
 	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -383,12 +384,40 @@ func TestANothingDeliveredRefusalSaysWhatTheTurnCalled(t *testing.T) {
 	}
 }
 
+// WHAT A RUN WAS TOLD BEFORE IT WENT ON IS COUNTED, though this segment holds none of it: a tool
+// that is asked for such an answer says that it is gone, and never that the call was not made. A
+// call that failed, or whose outcome nobody knows, told the run nothing.
+//
+// Mutation: seed the log of its calls alone, or count each of them.
+func TestWhatARunWasToldBeforeItWentOnIsCounted(t *testing.T) {
+	t.Parallel()
+	goesOn := &turnctx.Turn{Calls: turnctx.NewCallLog(), Seen: turnctx.NewSeen()}
+	call := func(name string, failed bool) ledger.Call {
+		return ledger.Call{Name: name, Digest: "d", Failed: failed}
+	}
+	seedCalls(goesOn, tools.NewSurface("execute", tools.NewRegistry().Snapshot(), nil),
+		[]ledger.Iteration{{Calls: []ledger.Call{call("read_page", false)},
+			Elided: []ledger.Elided{{Name: "get_order", Digest: "d", Calls: 4, Failed: 2, Unfinished: 1}}}},
+		roundCalls{of: 2, bridged: []BridgedCall{{Call: call("read_page", false)}, {Call: call("read_page", true)}},
+			unfinished: []BridgedCall{{Call: ledger.Call{Name: "get_order", Digest: "d", Failed: true, Unfinished: true}}},
+			elided:     []ledger.Elided{{Calls: 1}}})
+	for _, tool := range []string{"read_page", "get_order"} {
+		if held, lost := goesOn.Answers().Of(tool); len(held) != 0 || lost != 2 {
+			t.Errorf("of %s the segment holds %d answers and lost %d, want the 2 it was told", tool, len(held), lost)
+		}
+	}
+	if _, lost := goesOn.Answers().All(); lost != 5 {
+		t.Errorf("the segment lost %d answers, want the 5 it was told, one by a tool no record names", lost)
+	}
+}
+
 // A NO_ACTION IS REFUSED AT SUBMISSION ONCE THE TURN ACTED (any round's act),
 // naming the calls, as one bounced call rather than a round the engine's check
 // relaunches; a read, a failed call or no call leave it open. Only no_action is
 // refused: delivered and blocked both stay open after an act. LIVE ONLY: the
 // collection's readWork accepts it (turn.Check corrects a made one), and on a
-// turn somebody waits on, the decline rule speaks first.
+// turn somebody waits on, the decline rule speaks first and names the tools
+// that answer there.
 //
 // Mutation: drop the check, and every refusal is accepted; move it into
 // readWork, and the collection refuses what the run had made; refuse any outcome
@@ -443,8 +472,12 @@ func TestANoActionIsRefusedAtSubmissionOnceTheTurnActed(t *testing.T) {
 	if _, err := readWork(args(t, quiet)); err != nil {
 		t.Errorf("the collection refused a no_action the run had made: %v", err)
 	}
-	if err := mustErr(t, making(turn.ToolReply(""), asked), quiet); !strings.Contains(err.Error(), "even to decline") {
-		t.Errorf("on an awaited turn: refusal = %v, want the decline rule's", err)
+	for on, answers := range map[string]string{"": "Reply with the tool for where the request came from.",
+		"test": "Deliver on `test` with \"slack_post\"."} {
+		err := mustErr(t, making(turn.ToolReply(on), asked), quiet)
+		if !strings.Contains(err.Error(), "even to decline") || !strings.Contains(err.Error(), answers) {
+			t.Errorf("on a turn awaited on %q: refusal = %v, want the decline rule's, with %q", on, err, answers)
+		}
 	}
 }
 

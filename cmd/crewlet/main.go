@@ -301,7 +301,8 @@ func usage(w io.Writer) {
 
 Usage:
   crewlet run [flags]         Run the engine (API, agents and workers by default)
-                              -roles data|ingress|seats|workers narrows what this node does
+                              -roles narrows what this node does, to one or more of
+                              %s
   crewlet engine [flags]      The engine that "crewlet run" starts and stays beside. Run
                               it alone, with run's flags, only where something else
                               starts it again whenever it ends, as Kubernetes does
@@ -437,7 +438,7 @@ Environment:
             iam token" (whose -login form signs in instead and reads none).
             It's never a flag (flags end up in shell history) and never
             read from the config file.
-`, version.String(), defaultBootstrapPath, defaultCompanyPath, apiTokenEnv)
+`, version.String(), roleNames(", "), defaultBootstrapPath, defaultCompanyPath, apiTokenEnv)
 }
 
 // The tiers are separate files because they answer to separate people: the
