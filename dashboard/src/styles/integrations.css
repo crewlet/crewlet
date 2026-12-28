@@ -80,7 +80,7 @@
 }
 
 /* THE NOTES, under the agents: a heading, then one row a note, its sentence
-   over the quieter line saying what would change it. */
+   over the quieter line saying what would change it, over whom it is about. */
 .int-notes {
   display: flex;
   flex-direction: column;
@@ -148,7 +148,7 @@
   margin-inline: 0.35em;
   color: var(--color-text-tertiary);
 }
-.int-issue-agents {
+.int-about {
   display: flex;
   flex-wrap: wrap;
   gap: var(--spacing-1);

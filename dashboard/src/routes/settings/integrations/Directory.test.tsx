@@ -17,7 +17,7 @@ import { Router, useRoute } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store, sessionRestored } from "~/protocol/index.ts";
-import type { IntegrationsAnswer } from "~/contract/integrations.ts";
+import type { IntegrationsAnswer, ReconcileFinding } from "~/contract/integrations.ts";
 import type { OrgServices } from "~/contract/services.ts";
 import type { SetupListing, SetupToolState } from "~/protocol/types.ts";
 import { withDerived } from "~/test/org.ts";
@@ -250,6 +250,21 @@ function mount(
     { wrapper: LayerHost },
   );
   return { asked, fetched };
+}
+
+/** The integrations answer with these findings on AWS. */
+function awsFinding(...findings: ReconcileFinding[]): IntegrationsAnswer {
+  return {
+    ...answer,
+    integrations: answer.integrations.map((row) =>
+      row.key === "aws" ? { ...row, reconcile: { phase: "ready", findings } } : row,
+    ),
+  };
+}
+
+/** One finding, a note unless `phase` says otherwise. */
+function finding(kind: string, subject: string, detail: string, phase = "ready"): ReconcileFinding {
+  return { kind, subject, detail, phase };
 }
 
 /** The directory's line for `name`. */
@@ -802,32 +817,16 @@ test("an agent's own wait is left to its row, not listed above the agents", asyn
 // with its key and address set as code, and what would change it beneath.
 // Mutation: draw the notes above the table, or drop the lead, and it fails.
 test("a working integration's notes sit under its agents, each led by its title", async () => {
-  const noted: IntegrationsAnswer = {
-    ...answer,
-    integrations: answer.integrations.map((row) =>
-      row.key === "aws"
-        ? {
-            ...row,
-            reconcile: {
-              phase: "ready",
-              findings: [
-                {
-                  kind: "coverage_partial",
-                  subject: "api.external_url",
-                  title: "AWS can't reach this engine",
-                  detail: "`api.external_url` is `http://localhost:8200`, so no events arrive",
-                  remedy: "Set `api.external_url` to a public address to receive events",
-                  phase: "ready",
-                },
-              ],
-            },
-          }
-        : row,
-    ),
-  };
   mount(ADMIN, "aws", BUILT_IN, undefined, undefined, {
     access: () => awsAnswer(),
-    integrations: noted,
+    integrations: awsFinding({
+      kind: "coverage_partial",
+      subject: "api.external_url",
+      title: "AWS can't reach this engine",
+      detail: "`api.external_url` is `http://localhost:8200`, so no events arrive",
+      remedy: "Set `api.external_url` to a public address to receive events",
+      phase: "ready",
+    }),
   });
   const notes = await screen.findByRole("region", { name: "Notes" });
   const lead = within(notes).getByText("AWS can't reach this engine.");
@@ -836,6 +835,37 @@ test("a working integration's notes sit under its agents, each led by its title"
   expect(within(notes).getByText(/to a public address to receive events\./)).toBeTruthy();
   const table = await screen.findByRole("table", { name: "Agents on AWS" });
   expect(table.compareDocumentPosition(notes) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+// A NOTE ABOUT AN AGENT SAYS WHOSE IT IS, as an issue does: two agents' webhooks
+// that had been off read as the same words twice. One about a setting has
+// nobody to name. Mutation: draw a note without its subjects and it fails.
+test("a note about an agent names it, and links to it", async () => {
+  mount(ADMIN, "aws", BUILT_IN, undefined, undefined, {
+    access: () => awsAnswer(),
+    roles: [
+      { name: "Ada", handle: "ada", llm: "zulu" },
+      { name: "Bob", handle: "bob", llm: "zulu" },
+    ],
+    integrations: awsFinding(
+      finding("deliveries_missed", "ada", "It was off since noon"),
+      finding("deliveries_missed", "bob", "It was off since noon"),
+      finding("coverage_partial", "api.external_url", "No events"),
+    ),
+  });
+  const notes = await screen.findByRole("region", { name: "Notes" });
+  const about = within(notes)
+    .getAllByRole("listitem")
+    .map((row) =>
+      within(row)
+        .queryAllByRole("link")
+        .map((a) => `${a.textContent} ${a.getAttribute("href")}`),
+    );
+  expect(about).toEqual([
+    [expect.stringMatching(/Ada #\/company\/org\/seats\/ada$/)],
+    [expect.stringMatching(/Bob #\/company\/org\/seats\/bob$/)],
+    [],
+  ]);
 });
 
 // A SYNC THAT ENDS HAS BEEN CHECKED: the engine looked again before it let the
