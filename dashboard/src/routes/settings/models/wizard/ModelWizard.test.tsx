@@ -883,8 +883,11 @@ test("a Codex model on a ChatGPT sign-in is created, then handed to the device s
   fireEvent.click(screen.getByRole("radio", { name: /GPT-6/ }));
   press("Continue");
   expect(heading()).toBe("Limits");
+  // ITS HARNESS HAS NO AUTO MODE the engine turns on, so neither step names one.
+  expect(screen.queryByText("Auto mode")).toBeNull();
   press("Continue");
   expect(heading()).toBe("Review");
+  expect(screen.queryByText("Auto mode")).toBeNull();
   await screen.findByText("The configuration is valid");
   // NOTHING TO TEST BEFORE THE SAVE: the row says when it is.
   expect(screen.getByText("After it is saved")).toBeTruthy();
@@ -1155,6 +1158,25 @@ test("Finish and save tests the model, checks the change and saves it in one cli
     expect.anything(),
   );
   expect(calls).toEqual(["check", "read", "dry-run", "dry-run", "write:Edit model sonnet"]);
+});
+
+// AUTO MODE IS THE MODEL'S OWN: switched on Limits, said on Review, written on it alone.
+test("auto mode is switched on Limits, said on Review and written on the model", async () => {
+  checkModel.mockImplementation(async () =>
+    checked([{ check: "smoke", ok: true, detail: "It answers." }]),
+  );
+  show({ editing: "sonnet", target: { step: "limits" } });
+  const toggle = screen.getByRole("switch", { name: "Auto mode" }) as HTMLInputElement;
+  expect(toggle.checked).toBe(false);
+  fireEvent.click(toggle);
+  toReview();
+  const said = screen.getByText("Auto mode", { selector: "dt" });
+  expect(said.nextElementSibling?.textContent).toBe("On");
+  press("Finish and save");
+  await waitFor(() => expect(calls.at(-1)).toBe("write:Edit model sonnet"));
+  const written = vi.mocked(api.writeDocument).mock.calls.at(-1)![0] as Record<string, any>;
+  expect(written.providers.llm.sonnet.auto_mode).toBe(true);
+  expect(written.providers.llm.default).not.toHaveProperty("auto_mode");
 });
 
 test("Finish and save with a pasted key tests the key, stores it and writes the change", async () => {
