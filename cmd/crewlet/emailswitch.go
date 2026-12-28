@@ -49,27 +49,18 @@ func emailSwitch(environ config.Source, args []string, on bool, stdout, stderr i
 	case err != nil:
 		return err
 	}
-	if settings.Email.Enabled == on {
-		fmt.Fprintf(stdout, "Email is %s already in the company's settings. `crewlet email status` says how it stands.\n", word)
-		return nil
-	}
-	if on {
+	if on { // also where it is on already: whoever turns it on again wonders why no email comes
 		var standing emailStanding
 		if standing, _, err = readEmail(ctx, client); err != nil {
 			return err
 		}
-		wrong, unsure := standing.missing()
-		for _, part := range []struct {
-			head string
-			said []string
-		}{
-			{"No server takes email before this is mended:", wrong},
-			{"Nobody can say yet whether these entries are right, and the servers look again by themselves:", unsure},
-		} {
-			if len(part.said) > 0 {
-				fmt.Fprintf(stdout, "%s\n  %s\n\n", part.head, strings.Join(part.said, "\n  "))
-			}
+		if standing.taking() == 0 {
+			standing.renderMissing(stdout)
 		}
+	}
+	if settings.Email.Enabled == on {
+		fmt.Fprintf(stdout, "Email is %s already in the company's settings. `crewlet email status` says how it stands.\n", word)
+		return nil
 	}
 	header := http.Header{"X-Summary": {"turn agents' email " + word}, "If-Match": {read.Get("ETag")}}
 	patch, err := json.Marshal(map[string]any{"email": map[string]any{"enabled": on}})
@@ -92,9 +83,25 @@ func emailSwitch(environ config.Source, args []string, on bool, stdout, stderr i
 	return nil
 }
 
-// missing is what is known to keep every door shut while the switch is still off, each with what to
+// renderMissing prints what is missing, where anything is.
+func (s emailStanding) renderMissing(w io.Writer) {
+	wrong, unsure := s.missing()
+	for _, part := range []struct {
+		head string
+		said []string
+	}{
+		{"No server takes email before this is mended:", wrong},
+		{"Nobody can say yet whether these entries are right, and the servers look again by themselves:", unsure},
+	} {
+		if len(part.said) > 0 {
+			fmt.Fprintf(w, "%s\n  %s\n\n", part.head, strings.Join(part.said, "\n  "))
+		}
+	}
+}
+
+// missing is what is known to keep every door shut whether the switch is on or off, each with what to
 // do about it, and apart from it each entry of the DNS that nobody can judge yet. Everything else that
-// a server tests is known only once the switch is on.
+// a server tests is known only once the switch is on, and stands in the status.
 func (s emailStanding) missing() (wrong, unsure []string) {
 	for _, off := range s.Off {
 		if off.Why != "switch" {

@@ -245,12 +245,7 @@ func emailStatus(environ config.Source, args []string, stdout, stderr io.Writer)
 // address of each listed system, each server with what its tests found, whether other mail servers get
 // in, and what is left of the budgets.
 func renderEmail(w io.Writer, s emailStanding) {
-	taking := 0
-	for _, n := range s.Nodes {
-		if n.Takes {
-			taking++
-		}
-	}
+	taking := s.taking()
 	switch {
 	case !s.On:
 		fmt.Fprintln(w, "Your agents have no email.")
@@ -265,6 +260,10 @@ func renderEmail(w io.Writer, s emailStanding) {
 	if s.Stop != nil {
 		fmt.Fprintf(w, "\n%s\n", s.Stop.says())
 	}
+	if s.Domain != "" && len(s.Entries) == 0 {
+		fmt.Fprintln(w, "\nWhat to enter in the DNS comes within a minute: the server that answered has no key yet that your agents' "+
+			"emails are signed with. Ask again then, and look into its log if it stays so.")
+	}
 	renderEntries(w, s.Entries)
 	renderSystems(w, s)
 	renderServers(w, s)
@@ -272,7 +271,18 @@ func renderEmail(w io.Writer, s emailStanding) {
 	renderBudgets(w, s)
 }
 
-// renderServers prints how each server's door stands, and what its tests found.
+// taking is how many servers take email at this moment.
+func (s emailStanding) taking() (servers int) {
+	for _, n := range s.Nodes {
+		if n.Takes {
+			servers++
+		}
+	}
+	return servers
+}
+
+// renderServers prints how each server's door stands, and what its tests found. A SERVER THAT
+// `address` SAYS NO TO is asked hardly any other, so the few that stand there aren't all there are.
 func renderServers(w io.Writer, s emailStanding) {
 	if len(s.Nodes) == 0 {
 		return
@@ -296,12 +306,17 @@ func renderServers(w io.Writer, s emailStanding) {
 			continue
 		}
 		fmt.Fprintf(w, "\n%s\n", n.Node)
+		waits := n.Server
 		for _, t := range n.Tests {
+			waits = waits && (t.Name == "boxes_25" || t.Name == "address" && t.Answer == "no")
 			fmt.Fprintf(w, "  %-10s  %s", cmp.Or(emailAnswers[t.Answer], t.Answer), t.Name)
 			if t.Said != "" {
 				fmt.Fprintf(w, ": %s", printed(t.Said))
 			}
 			fmt.Fprintln(w)
+		}
+		if waits {
+			fmt.Fprintln(w, "  The other tests follow once `address` says yes.")
 		}
 	}
 }

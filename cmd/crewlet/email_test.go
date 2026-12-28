@@ -142,10 +142,11 @@ func (n *emailNode) run(t *testing.T, said string, args ...string) (string, erro
 }
 
 // THE STATUS SAYS WHETHER THERE IS EMAIL, EVERY REASON WHY NOT, WHO STOPPED IT, AND WHAT EACH
-// SERVER'S TESTS FOUND, with a server that says nothing told apart from one that is off. What
-// somebody wrote as the reason moves no terminal's cursor.
+// SERVER'S TESTS FOUND, with a server that says nothing told apart from one that is off. Where most
+// tests wait for `address` it says so. What somebody wrote as the reason moves no terminal's cursor.
 //
-// Mutation: print the first reason only, or the reason as it came, or count every open door.
+// Mutation: print the first reason only, or the reason as it came, or count every open door; say of
+// a node that is no mail server, or of one that is asked everything, that more tests follow.
 func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -157,7 +158,9 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 				Address: "203.0.113.7", Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry."},
 					{Name: "lock", Answer: coord.MailCantTell}}},
 			{Node: "node-b", Server: true, State: coord.MailOff, Tests: []coord.MailTest{}},
-			{Node: "node-c", Said: true, State: coord.MailOff}}}
+			{Node: "node-c", Said: true, State: coord.MailOff, Tests: []coord.MailTest{{Name: "boxes_25", Answer: coord.MailYes}}},
+			{Node: "node-d", Server: true, Said: true, State: coord.MailShut, Tests: []coord.MailTest{
+				{Name: "address", Answer: coord.MailNo, Said: "Add the A entry."}, {Name: "boxes_25", Answer: coord.MailYes}}}}}
 	if _, _, err := n.store.CreateEmailStop(t.Context(), coord.EmailStop{By: "omar.ali", ByKind: iam.ActorOperator,
 		Reason: "wrong\ncustomer \x1b[2Jtold", At: time.Date(2026, 12, 27, 7, 0, 0, 0, time.UTC)}); err != nil {
 		t.Fatal(err)
@@ -169,7 +172,8 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	for _, want := range []string{"Your agents have no email.", "Email is stopped. Lift the stop.",
 		"The company is on hold (billing).", "omar.ali stopped email on 2026-12-27T07:00:00Z: wrong customer [2Jtold",
 		"node-a", "shut", "2026-12-27T08:00:00Z", "203.0.113.7", "(says nothing of email)", "(no mail server)",
-		"no          dns: Add the MX entry.", "can't tell  lock"} {
+		"no          dns: Add the MX entry.", "can't tell  lock\n\nnode-c\n  yes         boxes_25\n\nnode-d\n",
+		"no          address: Add the A entry.\n  yes         boxes_25\n  The other tests follow once `address` says yes.\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the status does not say %q:\n%s", want, out)
 		}
@@ -179,7 +183,7 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	}
 	out, err = n.run(t, "", "status", "-json")
 	var answer queries.EmailStatus
-	if err != nil || json.Unmarshal([]byte(out), &answer) != nil || len(answer.Off) != 2 || len(answer.Nodes) != 3 {
+	if err != nil || json.Unmarshal([]byte(out), &answer) != nil || len(answer.Off) != 2 || len(answer.Nodes) != 4 {
 		t.Errorf("-json printed %q (%v), want the node's whole answer", out, err)
 	}
 
@@ -283,10 +287,11 @@ AT EACH SYSTEM THAT YOU LISTED, as the address its emails go to. Nobody else is 
 // value apart, each value alone on its line, the key in pieces as well, and behind the entries of
 // a kind whether they stand and what to do. The reverse name stands apart, as a name and with the
 // address it belongs to. A value that nobody knows here is said to be the address of the server, or
-// what the relay's own pages name.
+// what the relay's own pages name. While there is no key yet to sign with nothing can be printed, and
+// it says that the entries come.
 //
 // Mutation: print a value beside its name, the answer behind each entry of a kind, or the reverse
-// name among the domain's own.
+// name among the domain's own; print nothing before there is a key.
 func TestEmailStatusPrintsWhatBelongsIntoTheDNS(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -338,8 +343,15 @@ WHERE YOU RENT THE SERVER, as the reverse name of its address (reverse DNS, rDNS
         mx.agents.example.com
         no: What is said of reverse_name.
 `
-	if !strings.HasSuffix(out, want) {
+	if !strings.HasSuffix(out, want) || strings.Contains(out, "within a minute") {
 		t.Errorf("the entries are printed as\n%s\nwant\n%s", out, want)
+	}
+	n.status.Entries = nil
+	for domain, comes := range map[string]bool{"agents.example.com": true, "": false} {
+		n.status.Domain = domain
+		if out, err := n.run(t, "", "status"); err != nil || strings.Contains(out, "What to enter in the DNS comes within a minute") != comes {
+			t.Errorf("without an entry, and with the mail domain %q, the status is\n%s\n(%v)", domain, out, err)
+		}
 	}
 }
 

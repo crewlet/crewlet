@@ -63,11 +63,13 @@ func (c *companySettings) serve(w http.ResponseWriter, r *http.Request) {
 // them, however large they are. Before it is on, whoever turns it on reads what is known to keep every
 // door shut, each with what to do: what the entries in the DNS lack, once for each kind, a stop that
 // stands, and that no node can be a mail server. An entry that nobody can judge yet is no fault, and
-// stands apart. None of it stops the change, since a door opens by itself later. Either way they read
-// that a file of theirs has to say the same.
+// stands apart. None of it stops the change, since a door opens by itself later. Whoever turns it on
+// twice reads it again, but not beside a server that takes email. Either way they read that a file of
+// theirs has to say the same.
 //
 // Mutation: change the settings without the version that was read, or read no more of them than of any
-// answer; say nothing of what is missing, or name among it an advice or what nobody can judge.
+// answer; say nothing of what is missing, or name among it an advice or what nobody can judge; keep it
+// from whoever turns on what is on, or say it beside an open door.
 func TestEmailIsTurnedOnAndOffInTheSettings(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -98,8 +100,13 @@ func TestEmailIsTurnedOnAndOffInTheSettings(t *testing.T) {
 		t.Errorf("the settings were changed by %q, want %q", n.settings.changes, want)
 	}
 	// Twice is no second change.
-	if out, err := n.run(t, "", "on"); err != nil || !strings.Contains(out, "Email is on already") || len(n.settings.changes) != 1 {
-		t.Errorf("turning on what is on printed %q (%v) after %d changes", out, err, len(n.settings.changes))
+	again := strings.Replace(missing, "is on in", "is on already in", 1)
+	if out, err := n.run(t, "", "on"); err != nil || !strings.HasPrefix(out, again) || len(n.settings.changes) != 1 {
+		t.Errorf("turning on what is on printed %q (%v) after %d changes, want first %q", out, err, len(n.settings.changes), again)
+	}
+	n.status.Nodes[0].Takes = true
+	if out, err := n.run(t, "", "on"); err != nil || !strings.HasPrefix(out, "Email is on already") {
+		t.Errorf("beside a server that takes email turning it on printed %q (%v)", out, err)
 	}
 	// With nothing missing nothing is said to be, and off asks for nothing but itself.
 	n.settings.enabled = false
