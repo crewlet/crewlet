@@ -391,17 +391,15 @@ func (s Sources) redirectNotices(ctx context.Context) ([]notice.Notice, bool) {
 	return notice.FromRedirects(s.OAuthClients.CallbackURL(), clients), true
 }
 
-// vendorNotices is the notices of what the company's vendors meet it with: this
-// build's catalogs' retirements, every live node's growth signals off its status
-// record, and its clock where a connected app refuses it; false where those records
-// cannot be read.
+// vendorNotices is the notices of what the company's vendors meet it with: every
+// live node's growth signals off its status record, and its clock where a connected
+// app refuses it; false where those records cannot be read.
 //
-// NONE OF A PRODUCT THAT IS OFF: every build carries every product's catalog,
-// and a node keeps what a vendor called deprecated for a day after it last heard
-// it.
+// NONE OF A PRODUCT THAT IS OFF: a node keeps what a vendor called deprecated for
+// a day after it last heard it.
 func (s Sources) vendorNotices(ctx context.Context, now time.Time) ([]notice.Notice, bool) {
 	met := func(nodes []notice.NodeGrowth) []notice.Notice {
-		return slices.DeleteFunc(notice.FromCatalogs(growth.Catalogs(), nodes, now), func(n notice.Notice) bool {
+		return slices.DeleteFunc(notice.FromDeprecations(growth.Catalogs(), nodes, now), func(n notice.Notice) bool {
 			// NAMED BY THE PRODUCT'S KIND, the version after it.
 			kind, _, _ := strings.Cut(n.Subject.Name, "/")
 			return !s.growthOn(kind)

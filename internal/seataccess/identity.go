@@ -41,7 +41,7 @@ const (
 	// (a Meta system user's token).
 	WayHandedIn IdentityWay = "handed_in"
 	// WayInvited is an identity Crewlet already made that a person adds at
-	// the product (a Google growth identity added at Search Console).
+	// the product (a Google growth identity added at Google Play).
 	WayInvited IdentityWay = "invited"
 	// WayMade is an identity Crewlet makes itself with the company's admin
 	// access (a Meta system user).
@@ -335,20 +335,16 @@ type IdentityCheck struct {
 }
 
 // IdentityEntry is one of a seat's scope entries as a check found its
-// identity there, and where a person adds it.
+// identity there.
 type IdentityEntry struct {
 	ID string `json:"id"`
-	// Name is the vendor's name for it and Group what holds it (an
-	// Analytics property's account); "" where neither was read.
+	// Name is the vendor's name for it and Group what holds it; "" where
+	// neither was read.
 	Name  string     `json:"name,omitempty"`
 	Group string     `json:"group,omitempty"`
 	State EntryState `json:"state"`
 	// Role is the role read there, in the vendor's words.
 	Role string `json:"role,omitempty"`
-	// AddURL is the vendor's page that adds a user on the entry, and
-	// GroupURL the one on what holds it; "" where it has none.
-	AddURL   string `json:"add_url,omitempty"`
-	GroupURL string `json:"group_url,omitempty"`
 }
 
 // EntryState is where a seat's identity stands on one scope entry.
