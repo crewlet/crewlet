@@ -335,7 +335,8 @@ export type LinkHostKind = "github" | "jira" | "confluence" | "module";
  * slashes, and `shown` is how the app's people write such a page, of the same
  * names: `{owner}` and `{name}` are one part of the path each, `{repository}`
  * two or more, or both of those where the address has them; `{number}` is an
- * issue's or a change's, and `{commit}` a commit's whole id.
+ * issue's or a change's, and `{commit}` a commit's whole id. An item of an app
+ * that keeps work is `{key}` in both, one part of the path.
  */
 export interface LinkForm {
   address: string;

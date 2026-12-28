@@ -67,6 +67,7 @@ export const ADA = {
   config_writer: false,
   config_managed_by: [],
   chat_vendor: null,
+  tracker_vendor: null,
 };
 
 /** What a company running Crewlet's own four services publishes as `services`. */

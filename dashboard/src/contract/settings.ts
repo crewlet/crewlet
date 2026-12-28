@@ -2,18 +2,19 @@
  * Which screen changes a setting in place. COPIES of `queries.SettingGroups`,
  * held by `internal/api`'s `TestTheDashboardReadsExactlyTheSettingsTheEngineSends`:
  * `company` is the company's clock, `code` Gitlet's commit identity,
- * `knowledge` the knowledge base's own settings, `sign_in` the company's
- * sign-in policy, and `advisor` what the Advisor may do with nobody asked.
+ * `knowledge` the knowledge base's own settings, `tracker` where the company
+ * keeps its work, `sign_in` the company's sign-in policy, and `advisor` what
+ * the Advisor may do with nobody asked.
  */
-type SettingGroup = "company" | "code" | "knowledge" | "sign_in" | "advisor";
+type SettingGroup = "company" | "code" | "knowledge" | "tracker" | "sign_in" | "advisor";
 
 /**
  * What a setting's value is, and so how it is typed. COPIES of
  * `queries.SettingKinds`: `text` a line of text (a domain), `zone` an IANA
- * time zone, `container` one space key, `containers` a list of them, and
- * `switch` on or off.
+ * time zone, `container` one space key, `containers` a list of them, `switch`
+ * on or off, and `choice` one of the row's `choices`.
  */
-type SettingKind = "text" | "zone" | "container" | "containers" | "switch";
+type SettingKind = "text" | "zone" | "container" | "containers" | "switch" | "choice";
 
 /** A setting's value: a string, a list of strings, or a switch's state, by `kind`. */
 type SettingValue = string | string[] | boolean;
@@ -42,6 +43,14 @@ export interface SettingRow {
   off: boolean;
   /** The setting has an Off of its own, an empty value distinct from its default. */
   has_off: boolean;
+  /** Each value a `choice` can have in this company; absent for every other kind. */
+  choices?: ChoiceOption[];
+}
+
+/** One value of a `choice`, and what a person calls it. */
+export interface ChoiceOption {
+  value: string;
+  title: string;
 }
 
 /**

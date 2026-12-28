@@ -19,6 +19,7 @@ import {
   PlugGlyph,
   ScrollTextGlyph,
   ServerGlyph,
+  SquareKanbanGlyph,
   SquareTerminalGlyph,
   UsersGlyph,
   WrenchGlyph,
@@ -209,6 +210,18 @@ function Rows({
             Crewlet reads your repositories, changes and checks through it, as your agents. What it
             says decides whether a merge or a deployment they ask for can go ahead, and the merge is
             made through it.
+          </p>
+        </Row>
+      )}
+      {asks.jobs.includes("tracker") && (
+        <Row
+          within={within}
+          glyph={<SquareKanbanGlyph size="sm" aria-hidden />}
+          title={title("Can keep your company's work")}
+        >
+          <p>
+            You choose it as your work tracker, in place of Worklet. Until you do, your agents have
+            its tools and nothing else changes.
           </p>
         </Row>
       )}

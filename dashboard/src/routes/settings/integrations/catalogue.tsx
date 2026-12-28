@@ -80,6 +80,7 @@ import { Clocked } from "./Clocked.tsx";
 import { EntryMark } from "./EntryMark.tsx";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import type { Model, Tool } from "./model.ts";
+import { heldSurface, type HeldSurface } from "../SetupForm.tsx";
 import { SUBJECT_NOUN } from "~/lib/listNouns.ts";
 
 // THE TONE VOCABULARY IS uilet's NOW. This screen used to declare its own
@@ -921,7 +922,7 @@ export function rosterOf(tools: SetupToolState[]): SetupToolState | undefined {
  * Admin's.
  */
 /**
- * The products of a tool a Crewlet service holds, when that is EVERY product
+ * The products of a tool that something else holds, when that is EVERY product
  * it reaches, or none. Atlassian's organization exists to give Jira and
  * Confluence their accounts, so with both held it would connect nothing: a
  * tool's own-named surface is its account where it has others, and a tool
@@ -930,12 +931,12 @@ export function rosterOf(tools: SetupToolState[]): SetupToolState | undefined {
 export function heldProducts(
   entry: Entry,
   sections: { name: string; tool: SetupToolState; seat?: string }[],
-): { name: string; heldBy: string }[] {
+): HeldSurface[] {
   const company = sections.filter((s) => s.seat === undefined);
   const others = company.filter((s) => s.tool.key !== entry.key);
   const products = others.length > 0 ? others : company;
   if (products.length === 0 || !products.every((s) => s.tool.held_by)) return [];
-  return products.map((s) => ({ name: s.name, heldBy: s.tool.held_by ?? "" }));
+  return products.map(heldSurface);
 }
 
 export function formBlocked(sections: unknown[], guarded: boolean): string | undefined {
