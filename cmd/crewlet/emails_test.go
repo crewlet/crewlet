@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode"
@@ -367,10 +368,20 @@ func TestEmailEraseSaysWhatGoesAsksAndSaysWhatStays(t *testing.T) {
 // Mutation: stop after the first answer, or leave out what went before a look that failed.
 func TestEmailEraseGoesOnUntilNothingIsLeft(t *testing.T) {
 	t.Parallel()
+	// UNDER A LOCK, since a request that is broken off ends with no word that would order it before
+	// what this test does next.
+	var mu sync.Mutex
 	var left int
 	var hurried bool
 	var away string // the request that isn't answered once some emails have gone
+	begin := func(late bool, breaks string) {
+		mu.Lock()
+		defer mu.Unlock()
+		left, hurried, away = 5, late, breaks
+	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue)
 		asks := r.URL.Query().Get("dry_run") == "true"
@@ -387,15 +398,18 @@ func TestEmailEraseGoesOnUntilNothingIsLeft(t *testing.T) {
 	}))
 	defer server.Close()
 	n := &emailNode{url: server.URL}
-	for _, hurried = range []bool{false, true} {
-		left = 5
+	for _, late := range []bool{false, true} {
+		begin(late, "")
 		out, err := n.run(t, "y\n", "erase", "-address", "tom@customer.example")
-		if err != nil || strings.Count(out, "[y/N]") != 1 || !strings.Contains(out, "5 emails are erased. What an erase doesn't reach:\n  - ") || left != 0 {
-			t.Errorf("an erase in three rounds printed %q (%v), and %d are left", out, err, left)
+		mu.Lock()
+		rest := left
+		mu.Unlock()
+		if err != nil || strings.Count(out, "[y/N]") != 1 || !strings.Contains(out, "5 emails are erased. What an erase doesn't reach:\n  - ") || rest != 0 {
+			t.Errorf("an erase in three rounds printed %q (%v), and %d are left", out, err, rest)
 		}
 	}
 	for request, unsure := range map[string]bool{"look": false, "erase": true} {
-		left, away = 5, request
+		begin(true, request)
 		_, err := n.run(t, "", "erase", "-address", "tom@customer.example", "-yes")
 		if err == nil || !strings.Contains(err.Error(), "2 emails are erased before that") || strings.Contains(err.Error(), "says what is left") != unsure {
 			t.Errorf("an erase that broke off at the next %s ended with %v", request, err)
