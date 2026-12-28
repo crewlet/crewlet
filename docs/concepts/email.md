@@ -174,7 +174,7 @@ It takes Linux 5.13 or newer with Landlock switched on, and no right that a cont
 | Processor time for either | 10 seconds |
 | Memory to take emails in, for all at once | 256 MiB |
 
-A process takes some 20 MiB more to start. The heaviest known email takes 320 MiB in all, and a delivery 40. The process that takes emails in needs 40 MiB while nobody is connected, and 110 with 200 connections. An email whose proof waits for a DNS server isn't worked on meanwhile, so somebody whose DNS servers say nothing holds up nobody else's.
+A process takes some 20 MiB more to start. The heaviest known email takes 320 MiB in all, and a delivery 40. The process that takes emails in needs 40 MiB while nobody is connected, 85 with 200 connections, and 180 where strangers make each of them as heavy as they can. An email whose proof waits for a DNS server isn't worked on meanwhile, so somebody whose DNS servers say nothing holds up nobody else's.
 
 An email that brings its process down, or needs more than that, is refused, since it would do the same each time. A process that the machine can't start, or kills, is no fault of the email's, so its sender is asked to come again later. When the process that takes emails in ends, every connection to it is cut, whoever was connected comes again, and the next connection starts another process. If it ends again and again, each new start waits longer, up to a minute.
 

@@ -63,7 +63,7 @@ type limit struct {
 // own, and the stacks of its threads, at 8 MiB each. Its time is the others': what it computes
 // over is our own email, so only somebody who got in needs more.
 //
-// Two hundred talks took 129 MiB, which is two of those pieces, and may have two more. Their time
+// Two hundred talks took 130 MiB, which is two of those pieces, and may have two more. Their time
 // has no limit, since their process lives as long as its engine.
 var limits = map[Job]limit{
 	JobProof:   {memory: 512 << 20, cpu: 10 * time.Second},
@@ -109,9 +109,9 @@ func New(o Options) *Server {
 
 // Close ends every process with what goes on in it, and refuses every later call. Each talk says
 // goodbye first, for which its process has six seconds ([smtptalk.MaxGoodbye]) beside what its
-// door still takes for an answer. It returns once nothing of the server's is left, and so not before the
-// reader of each email that was on its way has come back: whoever closes a server ends the
-// contexts of its calls first. Its error is always nil.
+// door still takes for an answer. It returns once nothing of the server's is left, and so not
+// before the reader of each email that was on its way has come back: whoever closes a server ends
+// the contexts of its calls first. Its error is always nil.
 func (s *Server) Close() error {
 	s.mu.Lock()
 	s.closed = true
