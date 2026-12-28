@@ -2,6 +2,8 @@ package engine
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -77,6 +79,13 @@ func (h *recordingHub) awaitRaise(t *testing.T) []string {
 	}
 }
 
+// forget drops what was shown, so the next wait is for what comes after.
+func (h *recordingHub) forget() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.raised = nil
+}
+
 func (h *recordingHub) clears() int {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -86,11 +95,8 @@ func (h *recordingHub) clears() int {
 // chatletCompany is a company on the engine's own chat with this
 // `typing_status`, empty taking the default.
 func chatletCompany(typing config.WorkingStatus) *Company {
-	c := &config.Company{Name: "Acme", Chat: config.Chat{Backend: config.ChatChatlet}}
-	if typing != "" {
-		c.Chat.Chatlet = &config.ChatletConfig{TypingStatus: typing}
-	}
-	return &Company{Config: c}
+	return &Company{Config: &config.Company{Name: "Acme",
+		Chat: config.Chat{Backend: config.ChatChatlet, TypingStatus: typing}}}
 }
 
 // chatletTrigger is one message in a Chatlet room, stamped the way the chat
@@ -141,7 +147,7 @@ func TestAChatletTurnShowsItsSeatWorkingOnTheHub(t *testing.T) {
 	}
 }
 
-// THE MODE IS `chat.chatlet.typing_status`, read rather than assumed: under
+// THE MODE IS `chat.typing_status`, read rather than assumed: under
 // `addressed` a message nobody asked this seat raises nothing, and one that
 // asked it does.
 func TestTheChatletIndicatorFollowsTheCompanysTypingStatus(t *testing.T) {
@@ -162,6 +168,52 @@ func TestTheChatletIndicatorFollowsTheCompanysTypingStatus(t *testing.T) {
 		t.Fatal("under `addressed`, a message that asked this seat raised nothing")
 	}
 	endWorkingStatus(t.Context(), s, false)
+}
+
+// THE COMPANY'S OWN WORDS ARE SHOWN ON ITS OWN CHAT, as they are on a vendor's,
+// and an apply that changes them reaches the next turn.
+//
+// Mutations: build the driver without the phrases, and the hub shows a built-in
+// line; compare the mode alone when an apply decides whether to rebuild it, and
+// the second company still says the first one's.
+func TestTheChatletIndicatorSaysTheCompanysPhrases(t *testing.T) {
+	t.Parallel()
+	hub := newRecordingHub()
+	e := &Engine{}
+	e.SetChatLive(t.Context(), hub)
+	t.Cleanup(func() { e.stopNotifications(context.Background()) })
+	for i, words := range []string{"is on it...", "is at the drawing board..."} {
+		c := chatletCompany("")
+		c.Config.Chat.StatusPhrases.Execute = []string{words}
+		e.applyChatStatus(t.Context(), c)
+		s := e.beginWorkingStatus(t.Context(), "swe", fmt.Sprint("turn-", i),
+			[]*events.Event{chatletTrigger(false)})
+		if s == nil {
+			t.Fatal("a Chatlet turn raised no indicator")
+		}
+		raised := hub.awaitRaise(t)
+		if got := raised[len(raised)-1]; !strings.HasSuffix(got, words) {
+			t.Errorf("the hub shows %q, want the company's own %q", got, words)
+		}
+		endWorkingStatus(t.Context(), s, false)
+		hub.forget()
+	}
+}
+
+// SLACK SHOWS IT WHEN AND IN THE WORDS THE COMPANY SAYS, as Chatlet does: one
+// setting for whichever chat it is on.
+//
+// Mutations: run Slack in the default mode; leave the company's words out.
+func TestSlacksIndicatorIsTheCompanysToo(t *testing.T) {
+	t.Parallel()
+	got := slackConfig(config.Chat{TypingStatus: config.StatusAddressed,
+		StatusPhrases: config.StatusPhrases{Execute: []string{"is on it..."}}}, nil)
+	if got.Status != notify.StatusAddressed {
+		t.Errorf("Slack shows an agent working %q, want the company's `addressed`", got.Status)
+	}
+	if words := got.Phrases.Pick("execute", "turn-1", 0); words != "is on it..." {
+		t.Errorf("Slack says %q, want the company's own words", words)
+	}
 }
 
 // AN APPLY THAT CHANGES THE MODE TAKES EFFECT, one that changes nothing keeps

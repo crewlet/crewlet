@@ -58,14 +58,13 @@ Leave it unticked and every app and OAuth client is kept, so turning an agent ba
 
 ## Configure in YAML
 
-`integrations.slack: {}` (org-level) is a marker that enables the Slack **transport**; its one setting is [`typing_status`](#working-status-is-thinking). The Slack **MCP tool** server is a separate `mcp_servers` entry (`shared: false`). Per agent, the identity has two consumers: the **transport** (bot token and signing secret) and the **Slack MCP subprocess**, which reads the same bot token as `SLACK_MCP_XOXB_TOKEN`. The engine binds the one sealed token to both, so neither is named in the document.
+`integrations.slack: {}` (org-level) is a marker that enables the Slack **transport**; its one setting is `app_config_token`, a whole `${VAR}` naming the sealed app-configuration token. The Slack **MCP tool** server is a separate `mcp_servers` entry (`shared: false`). Per agent, the identity has two consumers: the **transport** (bot token and signing secret) and the **Slack MCP subprocess**, which reads the same bot token as `SLACK_MCP_XOXB_TOKEN`. The engine binds the one sealed token to both, so neither is named in the document.
 
 The transport writes and reads on that token: it raises the working indicator and, at the start of a turn woken in a thread, calls `conversations.replies` so the agent is handed the conversation (see [the thread block](../concepts/agent-runtime.md#the-thread-a-turn-was-woken-in)). That needs no new scope (the `*:history` scopes the manifest requests cover it) and reads as that app, so a channel the bot is not in answers `not_in_channel` and the turn runs without the block. `conversations.replies` pages from the *oldest* end, so a thread past ~1000 messages cannot be read to its newest end: the agent gets the newest of what was reached plus a note that the block stops short and the rest must be read with its chat tools, never a truncated thread presented as whole. A seat that is on needs only its `enabled`:
 
 ```yaml
 integrations:
-  slack:                                 # enable the Slack transport
-    typing_status: always                # always (default) | addressed
+  slack: {}                              # enable the Slack transport
 
 mcp_servers:
   - name: slack
@@ -311,9 +310,7 @@ Each phase draws one line from its own pool:
 | Execute | *is crewleting…* · *is thinking it through…* · *is cracking on…* · … |
 | Review | *is re-crewleting…* · *is double-checking…* · *is marking its own homework…* · … |
 
-These are a turn's phases: the executor decides *and* acts in one pass, so there is no planning line. The full pools are `PhasePhrases` in `internal/notify/phrases.go`; replace any with your own wording via [`status_phrases`](#custom-status-phrases).
-
-Every line describes the **phase**, never a specific action. The pick is arbitrary, so a line naming work the agent merely *could* be doing ("is consulting the org chart…") would be wrong most of the time and teach readers to distrust the indicator. Generic ("is thinking…") or plainly figurative ("is finding the coffee machine…") is safe.
+These are a turn's phases: the executor decides *and* acts in one pass, so there is no planning line. The full pools are `PhasePhrases` in `internal/notify/phrases.go`; [`chat.status_phrases`](../getting-started/configuration.md#the-working-indicator) replaces them.
 
 **When it goes up, is held and comes down is the turn's, not this page's.** The lifecycle, including what an executor in its [box](../concepts/code-sandbox.md) does to it, is the table in [Turn Engine § The working status](../concepts/turn-engine.md#the-working-status), the only copy.
 
@@ -323,45 +320,11 @@ Every line describes the **phase**, never a specific action. The pick is arbitra
 - **A refused or rate-limited `setStatus` is logged and the status simply expires.** The indicator never fails or delays a turn.
 - **Two minutes is what stands when this process cannot clear it.** A process killed outright leaves its last indicator to that expiry. A `PUT /config` that rebuilds the Slack transport clears the ones it held; turns in flight then run without an indicator, and their replies land as usual.
 
-### `typing_status` modes
+### When it shows, and in what words
 
-```yaml
-integrations:
-  slack:
-    typing_status: always    # default
-```
+`chat.typing_status` and `chat.status_phrases` are the company's, one setting for whichever chat it is on: [The working indicator](../getting-started/configuration.md#the-working-indicator). On Slack, `always` covers every message that starts a turn, passive top-level channel messages and `@here` / `@channel` broadcasts included. Every bot in a channel is woken by a top-level message and the [triage prompt](../concepts/turn-engine.md) tells most to stay silent, so with five agents in a channel it lights up five indicators for a message none may answer. `addressed` keeps to a DM or group DM, a direct `@mention` (including `app_mention`), and a thread the agent was named in.
 
-| Mode | Shows the status when… |
-|---|---|
-| `always` *(default)* | every Slack-triggered turn, including passive top-level channel messages and `@here` / `@channel` broadcasts |
-| `addressed` | a human is plausibly waiting on **this** agent: a DM or group DM, a direct `@mention` (including `app_mention`), or a thread the agent is in because it was named there (not one it merely spoke in, or one a broadcast started) |
-
-> **There is no `off`.** It would leave agents thinking in silence for minutes, the state this feature removes. A workspace where several agents light up for one message wants `addressed`.
-
-`addressed` excludes passive channel traffic, collective addresses, and replies in a thread the agent only spoke in or a broadcast started. Every bot in a channel is woken by a top-level message and the [triage prompt](../concepts/turn-engine.md) tells most to stay silent, so `always` in a channel with five agents lights up five indicators for a message none will answer. Use `always` in a single-agent workspace, or where agents are expected to weigh in on everything.
-
-The setting is org-wide and live-editable: a `PUT /config` that changes it rebuilds the Slack transport in place, no restart.
-
-### Custom status phrases
-
-Override any phase under `status_phrases`; phases you leave out keep their built-in pool.
-
-```yaml
-integrations:
-  slack:
-    typing_status: addressed
-    status_phrases:
-      execute:    ["is nimbusing...", "is on the case...", "is cracking on..."]
-      review:     ["is re-nimbusing...", "is double-checking..."]
-```
-
-- Slack renders the line **after the agent's name**, so each phrase must finish that sentence: `"is nimbusing..."` shows as *Agent SWE is nimbusing…*.
-- **Describe the phase, not the work.** A phrase is picked arbitrarily; one specific enough to sound like a report ("is checking Jira…") is usually false and costs the reader's trust in every later line.
-- One phrase makes a fixed label; more add variety across turns. The engine holds one line for the whole phase either way.
-- An **empty list** (or an omitted phase) keeps the built-in pool, and so does a list with nothing usable left: a blank string is dropped, because an empty status *clears* the indicator.
-- `default` covers any future phase with no pool of its own. You rarely need it.
-
-Like `typing_status`, this is live-editable: a `PUT /config` swaps the wording without a restart. The apply rebuilds the Slack transport, clearing held indicators: a turn in flight finishes without one, and the next turn in that thread uses the new wording.
+A revision that changes either rebuilds the Slack transport in place, which clears the indicators it held.
 
 ---
 

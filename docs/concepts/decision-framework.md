@@ -66,11 +66,11 @@ Each agent's system prompt includes its team channel, with guidance to use it fo
 
 ## When the outcome is promised to a channel
 
-An ask (see [Asking for a decision](../guides/worklet.md#asking-for-a-decision)) can name the channel the asker will report the outcome in, `inform: {surface, channel}`. That is the **Informed** role made concrete, and one of the two things enforced about a decision (the other: a choice names an option of the ask it answers):
+An ask (see [Asking for a decision](../guides/worklet.md#asking-for-a-decision)) can name the channel the asker will report the outcome in, `inform: {channel}`. That is the **Informed** role made concrete, and one of the two things enforced about a decision (the other: a choice names an option of the ask it answers):
 
 - **Only an agent seat may promise it.** The engine keeps the promise by holding the asker's turn; a person asking from the dashboard or an assistant has no turn to hold.
-- **The channel is the chart's.** The surface must be one the company runs and the asking seat can post on (a bot it holds on Slack, or the seat itself on the engine's own chat, `chat`), and the channel one a unit declares with `channel`.
-- **The answer owes the post.** The asker is woken by the answer owing that chat surface, and its turn is not finished until a tool there has posted; a comment on the work item does not discharge it.
+- **The channel is the chart's.** It is one a unit declares with `channel`, on the company's chat, and the asking seat must be able to post there (with the bot it holds on a vendor's chat, as itself on the engine's own).
+- **The answer owes the post.** The asker is woken by the answer owing that chat, and its turn is not finished until a tool there has posted; a comment on the work item does not discharge it.
 
 The person answering sees the consequence on the card: *"&lt;asker&gt; is woken with your answer and posts it to #&lt;channel&gt;"*, or, with no inform, *"&lt;asker&gt; continues from your answer"*.
 
@@ -131,7 +131,7 @@ The decision, put to the approver on the work item, is the engineer's `comment_o
     "recommended": "jwt-revocable",
     "rationale": "Keeps the API stateless and meets the compliance requirement the PM raised.",
     "role": "approver",
-    "inform": {"surface": "slack", "channel": "core-engineering"}
+    "inform": {"channel": "core-engineering"}
   }
 }
 ```
