@@ -120,9 +120,31 @@ func trimsTo(t *testing.T, fleet fleetRegister, running *runningLog, to uint64) 
 	}
 }
 
-// ROWS THAT END BELOW WHAT THE NODE HAD READ DON'T HOLD IT, also where the log was trimmed to its newest record, so that
-// nothing is left to compare them by, and those rows were stored later. The node asks as it starts on them, and after each
-// start until somebody answers, though its beats write down where it stands.
+// rowsEnd is where the stopped node's rows end on the tracker's log, and how far its own database says that it had read it.
+func (n *lostRead) rowsEnd(t *testing.T) (ends, had uint64) {
+	t.Helper()
+	back, err := OpenBackends(t.Context(), &n.node, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer back.Close(context.Background())
+	if _, err = back.Store.OpenReplicated(t.Context(), estateLogs()); err != nil {
+		t.Fatal(err)
+	}
+	at, _, held, err := statelog.CursorFor(t.Context(), back.Store.Replicated(), worklet.Domain{}.Stream().Name)
+	if err != nil || !held {
+		t.Fatalf("the rows' place on the log: %v (%v)", held, err)
+	}
+	known, err := statelog.ReadTo(t.Context(), back.Store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return at.Seq, known[worklet.Domain{}.Stream().Name].Stood.Seq
+}
+
+// ROWS THAT END BELOW WHAT THE NODE HAD READ DON'T HOLD IT, also where they end right below the first record that a trim
+// left, so that the log can't tell them from its own, and were stored later. The node asks as it starts on them, and after
+// each start until somebody answers, though its beats write down where it stands.
 //
 // Mutation: judge the rows by when they were stored alone.
 func TestRowsThatEndBelowWhatWasReadAskAfterEachStart(t *testing.T) {
@@ -133,12 +155,7 @@ func TestRowsThatEndBelowWhatWasReadAskAfterEachStart(t *testing.T) {
 	a, back := bootNode(t, &n.aged, n.cfg)
 	waitUntil(t, 20*time.Second, "the other node to admit seats", hydrated(t, a))
 	retitle(t, a, "op-since", "t-1", "written since the restore")
-	s := a.core.Load().log
-	stats, err := s.Domain(tracker).log.Stats(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	trimsTo(t, s.fleet, s.Domain(tracker), stats.LastSeq)
+	waitApplied(t, a.core.Load().log.Domain(tracker))
 	stopNode(a, back)
 
 	// ITS ROWS ARE THE OTHER ONE'S, as after it took a snapshot, and its own database is as it was.
@@ -154,6 +171,18 @@ func TestRowsThatEndBelowWhatWasReadAskAfterEachStart(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// THE OTHER ONE WRITES ON, and what its rows end at here is trimmed.
+	ends, had := n.rowsEnd(t)
+	a, back = bootNode(t, &n.aged, n.cfg)
+	s := a.core.Load().log
+	waitUntil(t, 20*time.Second, "the other node to admit seats again", hydrated(t, a))
+	retitle(t, a, "op-on", "t-1", "written on")
+	trimsTo(t, s.fleet, s.Domain(tracker), ends+1)
+	if stats, err := s.Domain(tracker).log.Stats(t.Context()); err != nil || stats.FirstSeq != ends+1 || stats.LastSeq >= had {
+		t.Fatalf("the log holds %+v (%v), want it to begin at %d and end below %d", stats, err, ends+1, had)
+	}
+	stopNode(a, back)
+
 	for _, when := range []string{"started on them", "started again", "started once more"} {
 		e, back := bootNode(t, &n.node, n.cfg)
 		running := e.core.Load().log.Domain(tracker)
