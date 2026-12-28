@@ -144,21 +144,21 @@ func TestANodeHoldsSoMuchOfFilesAtOnce(t *testing.T) {
 		return there
 	}
 	b.vendor.answer = func(http.ResponseWriter, seen, int) {
-		if free(MaxFiles-5) || !free(MaxFiles-6) {
+		if free(MaxFileBytes-5) || !free(MaxFileBytes-6) {
 			t.Error("two files of 3 bytes are on their way, and the room they take is not 6 bytes")
 		}
 	}
-	if _, err := b.Make(t.Context(), send); err != nil || !free(MaxFiles) {
-		t.Errorf("they are sent (%v), and all the room is free again: %t", err, free(MaxFiles))
+	if _, err := b.Make(t.Context(), send); err != nil || !free(MaxFileBytes) {
+		t.Errorf("they are sent (%v), and all the room is free again: %t", err, free(MaxFileBytes))
 	}
 	k.bytes["shot.png"] = []byte("gnp")
-	if _, err := b.Make(t.Context(), send); err == nil || !free(MaxFiles) {
-		t.Errorf("they can't be read (%v), and all the room is free again: %t", err, free(MaxFiles))
+	if _, err := b.Make(t.Context(), send); err == nil || !free(MaxFileBytes) {
+		t.Errorf("they can't be read (%v), and all the room is free again: %t", err, free(MaxFileBytes))
 	}
-	if k.opened = nil; !filesRoom.TryAcquire(MaxFiles) {
+	if k.opened = nil; !filesRoom.TryAcquire(MaxFileBytes) {
 		t.Fatal("there is no room before anything is sent")
 	}
-	defer filesRoom.Release(MaxFiles)
+	defer filesRoom.Release(MaxFileBytes)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	_, err := b.Make(ctx, send)
@@ -178,7 +178,7 @@ func TestANodeHoldsSoMuchOfFilesAtOnce(t *testing.T) {
 func TestWhatNoRequestTakesOfFiles(t *testing.T) {
 	k := &kept{}
 	half := k.file("half.bin", "application/octet-stream", []byte("a"))
-	half.Size = MaxFiles / 2
+	half.Size = MaxFileBytes / 2
 	one := k.file("one.bin", "application/octet-stream", []byte("a"))
 	for name, c := range map[string]struct {
 		send Passed
@@ -271,7 +271,7 @@ func TestALargeBodyHasMoreTime(t *testing.T) {
 			until, _ := r.Context().Deadline()
 			given = time.Until(until)
 		})}
-		for size, want := range map[int]time.Duration{0: Timeout, 1<<20 - 1: Timeout, 10 << 20: Timeout + 10*time.Second, MaxFiles: Timeout + 64*time.Second} {
+		for size, want := range map[int]time.Duration{0: Timeout, 1<<20 - 1: Timeout, 10 << 20: Timeout + 10*time.Second, MaxFileBytes: Timeout + 64*time.Second} {
 			r, err := http.NewRequestWithContext(t.Context(), http.MethodPost, tickets, http.NoBody)
 			if err != nil {
 				t.Fatal(err)

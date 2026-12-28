@@ -149,7 +149,8 @@ func TestAnArgumentIsReadAsItsKind(t *testing.T) {
 		module.ArgToggle: {{true, true}, {false, false}, {"true", "true"}},
 		module.ArgList: {{"eu", []any{"eu"}}, {"eu, urgent", []any{"eu", "urgent"}}, {[]any{"b, c", 7.0, "b, c", ""}, []any{"b, c", "7", "b, c", ""}},
 			{"", []any{}}, {none, none}},
-		module.ArgFile: {{"artifact:7f3a/shots/phone.png", "artifact:7f3a/shots/phone.png"}},
+		module.ArgFile:  {{"artifact:7f3a/shots/phone.png", "artifact:7f3a/shots/phone.png"}},
+		module.ArgFiles: {{"artifact:7f3a/a.png, artifact:7f3a/b.png", []any{"artifact:7f3a/a.png", "artifact:7f3a/b.png"}}},
 	} {
 		tool := module.Tool{Args: []module.Arg{{Name: "a", Kind: kind}, {Name: "left_out", Kind: kind}}}
 		for _, v := range c {
@@ -171,24 +172,27 @@ func TestAnArgumentIsReadAsItsKind(t *testing.T) {
 // nothing sends.
 func TestOnlyAPlannedCallTakesAFile(t *testing.T) {
 	t.Parallel()
-	file := moduletest.Pictures()
-	d, err := module.Parse([]byte(file))
-	if err != nil {
-		t.Fatal(err)
-	}
-	attach, _ := d.Tool("attach")
-	report, _ := d.Tool("report")
-	if a := attach.Args[1]; a.Kind != module.ArgFile || !attach.TakesFile() || report.TakesFile() {
-		t.Errorf("it is read as %+v, which takes a file: %t; the report does: %t", a, attach.TakesFile(), report.TakesFile())
-	}
-	const says = "tools.attach takes a file, which only the plan of a program can send: it needs by: program and asks"
-	for name, change := range map[string][2]string{
-		"it asks nobody":      {"    asks: {for: public}\n", "    writes: true\n"},
-		"no program plans it": {"    by: program\n    asks: {for: public}\n", "    asks: {for: public, to: attach it}\n    post: \"{company.url}/api/files\"\n"},
-		"it only calls":       {"    by: program\n    asks: {for: public}\n", "    post: \"{company.url}/api/files\"\n"},
-	} {
-		if _, err := module.Parse([]byte(strings.Replace(file, change[0], change[1], 1))); err == nil || !strings.Contains(err.Error(), says) {
-			t.Errorf("where %s, it says %v", name, err)
+	const one, more = "picture: {about: What it shows, kind: file}", "more: {about: More of them, kind: files, optional: true}"
+	for kind, left := range map[module.ArgKind]string{module.ArgFile: more, module.ArgFiles: one} {
+		file := strings.NewReplacer(", "+left, "").Replace(moduletest.Pictures())
+		d, err := module.Parse([]byte(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		attach, _ := d.Tool("attach")
+		report, _ := d.Tool("report")
+		if a := attach.Args[1]; len(attach.Args) != 2 || a.Kind != kind || !attach.TakesFile() || report.TakesFile() {
+			t.Errorf("a %s is read as %+v, which takes a file: %t; the report does: %t", kind, a, attach.TakesFile(), report.TakesFile())
+		}
+		const says = "tools.attach takes a file, which only the plan of a program can send: it needs by: program and asks"
+		for name, change := range map[string][2]string{
+			"it asks nobody":      {"    asks: {for: public}\n", "    writes: true\n"},
+			"no program plans it": {"    by: program\n    asks: {for: public}\n", "    asks: {for: public, to: attach it}\n    post: \"{company.url}/api/files\"\n"},
+			"it only calls":       {"    by: program\n    asks: {for: public}\n", "    post: \"{company.url}/api/files\"\n"},
+		} {
+			if _, err := module.Parse([]byte(strings.Replace(file, change[0], change[1], 1))); err == nil || !strings.Contains(err.Error(), says) {
+				t.Errorf("for %s where %s, it says %v", kind, name, err)
+			}
 		}
 	}
 }

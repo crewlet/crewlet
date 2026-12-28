@@ -51,10 +51,10 @@
 // read as nothing. The program is not told the company's caps, which the engine holds
 // both figures to.
 //
-// A FILE IS NAMED AND NEVER HANDED OVER. Of one that an agent names, the program hears what
-// it is ([call.File]), and its plan says which request has it ([PlanFile]). The engine finds
-// it each time a call is planned, as the agent and whoever it works for may open it, and
-// reads it as the request leaves.
+// A FILE IS NAMED AND NEVER HANDED OVER. Of each that an agent names, the program hears what
+// it is ([call.File]), and its plan says which request has it, by its place in the call
+// ([PlanFile.Place]). The engine finds it each time a call is planned, as the agent and
+// whoever it works for may open it, and reads it as the request leaves.
 //
 // NO ANSWER SHOWS IT A SECRET of the company's, or of an agent the question is about,
 // not even where the vendor sends one back: [call.Withheld] stands in its place. So a

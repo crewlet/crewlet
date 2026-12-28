@@ -256,7 +256,7 @@ func (p *Plan) what() []string {
 		out = append(out, "\n\n**Files it sends**\n")
 	}
 	for _, f := range p.Files {
-		out = append(out, "\n- "+words.Inert(fmt.Sprintf("%s: %s, %d bytes of %s", labelled(f.Argument), short(f.Path, maxInContext), f.Size, f.Type)))
+		out = append(out, "\n- "+words.Inert(fmt.Sprintf("%s: %s, %d bytes of %s", fileLabel(f), short(f.Path, maxInContext), f.Size, f.Type)))
 	}
 	if len(p.Notes) > 0 {
 		out = append(out, "\n\n**Worth knowing**\n")
@@ -320,7 +320,7 @@ func (p *Plan) Card(moved bool) growth.Card {
 			Method: s.Method, Address: s.Address, As: s.As, Own: s.Own, Where: s.Where, Header: s.Header, Body: s.Body})
 	}
 	for _, f := range p.Files {
-		card.Files = append(card.Files, growth.CardFile{Label: labelled(f.Argument), Type: f.Type, Size: f.Size, SHA256: f.SHA256,
+		card.Files = append(card.Files, growth.CardFile{Label: fileLabel(f), Type: f.Type, Size: f.Size, SHA256: f.SHA256,
 			Artifact: f.Artifact, Path: f.Path, Version: f.Version})
 	}
 	return card
@@ -359,7 +359,7 @@ func (p *Plan) Record(done ...Done) growth.Record {
 		}
 	}
 	for _, f := range p.Files { // By its digest: that is what went out, and its name may be anything.
-		r.Changes = append(r.Changes, growth.RecordChange{Field: f.Argument, Label: labelled(f.Argument), After: "sha256:" + f.SHA256})
+		r.Changes = append(r.Changes, growth.RecordChange{Field: f.Place(), Label: fileLabel(f), After: "sha256:" + f.SHA256})
 	}
 	for _, c := range p.Changes {
 		for _, f := range c.Fields {
@@ -389,6 +389,15 @@ func labelOf(f ask.PlanField) string { return cmp.Or(f.Label, labelled(f.Name)) 
 
 // labelled is a name as a person reads it: `line_items` is "Line items".
 func labelled(name string) string { return capital(strings.ReplaceAll(name, "_", " ")) }
+
+// fileLabel is what a person reads a file as: "Cover image", or "Shots 2" for the second of a
+// list.
+func fileLabel(f ask.PlanFile) string {
+	if f.Nth == 0 {
+		return labelled(f.Argument)
+	}
+	return fmt.Sprintf("%s %d", labelled(f.Argument), f.Nth)
+}
 
 func capital(s string) string {
 	first, size := utf8.DecodeRuneInString(s)

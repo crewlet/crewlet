@@ -196,7 +196,7 @@ hosts:`, 1) + `  set_budget:
 func Pictures() string {
 	return strings.Replace(Desk, "\nhosts:", "\nprogram: {protocol: 1}\nhosts:", 1) + `  attach:
     about: Attach a picture to a ticket.
-    args: {ticket: {about: Which}, picture: {about: What it shows, kind: file}}
+    args: {ticket: {about: Which}, picture: {about: What it shows, kind: file}, more: {about: More of them, kind: files, optional: true}}
     by: program
     asks: {for: public}
 `

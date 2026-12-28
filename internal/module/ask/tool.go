@@ -3,6 +3,7 @@ package ask
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/module"
@@ -24,7 +25,7 @@ type ToolQuestion struct {
 	Args  map[string]any `json:"args"`
 	Agent Caller         `json:"agent"`
 
-	files map[string]*File
+	files []PlanFile
 }
 
 // Caller is the agent that calls, and what the company gives it. THE VENDOR MAY HOLD IT TO
@@ -74,12 +75,10 @@ func (a *Asker) called(
 		return nil, err
 	}
 	given := map[string]any{}
-	for name, v := range args {
-		if f := files[name]; f != nil {
-			given[name] = f.File
-		} else if t.Asks == nil || name != module.AskReason {
-			given[name] = v
-		}
+	maps.Copy(given, args)
+	maps.Copy(given, heard(files))
+	if t.Asks != nil {
+		delete(given, module.AskReason)
 	}
 	return &ToolQuestion{Question: asked, Tool: t.Name, Args: given, Agent: who, files: files}, nil
 }

@@ -106,6 +106,9 @@ func ModuleTools(
 	return out
 }
 
+// fileGiven is how an agent names a file, whatever the definition says of what it is for.
+const fileGiven = " as " + manifest.FileRef + ": an asset of the artifact's, or a file of its live version."
+
 // moduleParameters is the schema of a tool's arguments.
 func moduleParameters(t *module.Tool) map[string]any {
 	props := map[string]any{}
@@ -120,8 +123,10 @@ func moduleParameters(t *module.Tool) map[string]any {
 		case module.ArgList:
 			p["type"], p["items"] = "array", map[string]any{"type": "string"}
 		case module.ArgFile:
-			p["description"] = strings.TrimSuffix(a.About, ".") + ". Give it as " + manifest.FileRef +
-				": an asset of the artifact's, or a file of its live version."
+			p["description"] = strings.TrimSuffix(a.About, ".") + ". Give it" + fileGiven
+		case module.ArgFiles:
+			p["type"], p["items"], p["minItems"], p["maxItems"] = "array", map[string]any{"type": "string"}, 1, module.MaxFiles
+			p["description"] = strings.TrimSuffix(a.About, ".") + ". Give each" + fileGiven
 		}
 		if len(a.Options) > 0 {
 			p["enum"] = a.Options

@@ -27,7 +27,7 @@
 // Whoever is shown a request reads what each file in it is, and what is sent has the bytes
 // of that digest or is not sent ([Unread]). They are read once and held with the rest of the
 // body: a signature is computed over all of it, and a vendor that was busy gets the same
-// again. A node holds no more than [MaxFiles] of them at once.
+// again. A node holds no more than [MaxFileBytes] of them at once.
 //
 // # What was sent is never handed back
 //

@@ -27,11 +27,13 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// pictureForm is what the program writes before the picture, by what it hears of it.
-const pictureForm = "--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"phone-1.png\"\r\nContent-Type: image/png\r\n\r\n"
+// pictureForm is what the program writes before a picture, by what it hears of it.
+func pictureForm(name, media string) string {
+	return fmt.Sprintf("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=%q\r\nContent-Type: %s\r\n\r\n", name, media)
+}
 
-// pictureDesk is a company whose Ada has an artifact with a picture in it, connected to a
-// desk whose program sends the picture that an agent names as a form. Bob is another agent.
+// pictureDesk is a company whose Ada has an artifact with pictures in it, connected to a
+// desk whose program sends those that an agent names as one form. Bob is another agent.
 type pictureDesk struct {
 	*Engine
 	vendor *deskVendor
@@ -56,18 +58,21 @@ func newPictureDesk(t *testing.T) *pictureDesk {
 			Args struct {
 				Ticket  string
 				Picture struct{ Name, Type string }
+				More    []struct{ Name, Type string }
 			}
 		}
 		if err := q.Into(&asked); err != nil {
 			return nil, err
 		}
-		form := fmt.Sprintf("--b\r\nContent-Disposition: form-data; name=\"file\"; filename=%q\r\nContent-Type: %s\r\n\r\n",
-			asked.Args.Picture.Name, asked.Args.Picture.Type)
+		form := []any{pictureForm(asked.Args.Picture.Name, asked.Args.Picture.Type), map[string]any{"file": "args.picture"}}
+		for i, more := range asked.Args.More {
+			form = append(form, "\r\n"+pictureForm(more.Name, more.Type), map[string]any{"file": fmt.Sprintf("args.more[%d]", i)})
+		}
 		return map[string]any{"class": "public", "to": "attach a picture to ticket " + asked.Args.Ticket, "target": "ticket_12",
 			"changes": []any{map[string]any{"about": "Ticket " + asked.Args.Ticket}},
 			"writes": []any{map[string]any{"method": "POST", "url": srv.URL + "/api/tickets/" + asked.Args.Ticket + "/files", "as": "company",
 				"headers": map[string]any{"Content-Type": "multipart/form-data; boundary=b"},
-				"body":    []any{form, map[string]any{"file": "args.picture"}, "\r\n--b--\r\n"}}}}, nil
+				"body":    append(form, "\r\n--b--\r\n")}}}, nil
 	}}}).on(d.Engine)
 	runs(t, d.Engine, settings, moduletest.Pictures())
 
@@ -95,15 +100,20 @@ func newPictureDesk(t *testing.T) *pictureDesk {
 	return d
 }
 
-// publishes puts the artifact on its next version, with a picture of those bytes.
-func (d *pictureDesk) publishes(t *testing.T, picture string) {
+// publishes puts the artifact on its next version, with pictures of those bytes: phone-1.png,
+// phone-2.png and on.
+func (d *pictureDesk) publishes(t *testing.T, pictures ...string) {
 	t.Helper()
-	o, err := d.store.Put(t.Context(), strings.NewReader(picture), 1<<20, objstore.PutMeta{})
-	if err != nil {
-		t.Fatal(err)
+	var files []artifacts.Entry
+	for i, picture := range pictures {
+		o, err := d.store.Put(t.Context(), strings.NewReader(picture), 1<<20, objstore.PutMeta{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		files = append(files, artifacts.Entry{Path: fmt.Sprintf("shots/phone-%d.png", i+1), ContentType: "image/png", Object: o})
 	}
 	d.files.head.HeadNumber++
-	d.files.version = artifactsdomain.Version{Manifest: artifacts.Manifest{Files: []artifacts.Entry{{Path: "shots/phone-1.png", ContentType: "image/png", Object: o}}}}
+	d.files.version = artifactsdomain.Version{Manifest: artifacts.Manifest{Files: files}}
 }
 
 // turn is one of Ada's, for whoever it works for.
@@ -181,7 +191,8 @@ func TestAModulesFileIsSentAsItWasAllowed(t *testing.T) {
 	if res := d.allow(t, run); res.Failed {
 		t.Fatalf("the agent reads %s", res.Output)
 	}
-	if got := d.vendor.last(t); d.vendor.count() != 1 || got.Request != "POST /api/tickets/12/files" || got.Body != pictureForm+one+"\r\n--b--\r\n" || got.Company != "sk-1" {
+	if got := d.vendor.last(t); d.vendor.count() != 1 || got.Request != "POST /api/tickets/12/files" || got.Company != "sk-1" ||
+		got.Body != pictureForm("phone-1.png", "image/png")+one+"\r\n--b--\r\n" {
 		t.Errorf("the desk got %+v", d.vendor.sent)
 	}
 	if steps := d.steps(); !slices.Equal(steps, []growth.Step{growth.StepAsked, growth.StepAllowed, growth.StepApplied}) {
@@ -194,6 +205,42 @@ func TestAModulesFileIsSentAsItWasAllowed(t *testing.T) {
 		if err := r.Validate(); err != nil || r.HeldCall != run.HeldCall.ID || !slices.ContainsFunc(r.Changes, sent) {
 			t.Errorf("the log would keep %+v: %v", r, err)
 		}
+	}
+}
+
+// SEVERAL FILES GO OUT IN THE ORDER THE AGENT NAMED THEM, each read about by itself, and all
+// of them are what was allowed: once one has other bytes, none is sent.
+//
+// Mutation: send a file by the argument alone, and the vendor gets the first of a list for
+// each of them.
+func TestAModulesFilesAreSentInTheirOrder(t *testing.T) {
+	t.Parallel()
+	d := newPictureDesk(t)
+	d.publishes(t, "PNG one", "PNG two", "PNG three")
+	shot := func(n int) string {
+		return strings.Replace(d.files.phoneShot(), "phone-1", fmt.Sprintf("phone-%d", n), 1)
+	}
+	d.args["more"] = shot(3) + ", " + shot(2) // One text for the list, as an agent may write it.
+	run := d.asks(t)
+	card := d.card(t, run)
+	var read []string
+	for _, f := range card.Files {
+		read = append(read, f.Label+": "+f.Path)
+	}
+	if want := []string{"Picture: shots/phone-1.png", "More 1: shots/phone-3.png", "More 2: shots/phone-2.png"}; card.Moved || !slices.Equal(read, want) {
+		t.Errorf("an administrator reads of the files %q, want %q (%+v)", read, want, card)
+	}
+	again := d.asks(t)
+	if res := d.allow(t, run); res.Failed {
+		t.Fatalf("the agent reads %s", res.Output)
+	}
+	form := func(name string) string { return pictureForm(name, "image/png") }
+	if got := d.vendor.last(t); got.Body != form("phone-1.png")+"PNG one\r\n"+form("phone-3.png")+"PNG three\r\n"+form("phone-2.png")+"PNG two\r\n--b--\r\n" {
+		t.Errorf("the desk got %q", got.Body)
+	}
+	d.publishes(t, "PNG one", "PNG two", "PNG four")
+	if res := d.allow(t, again); !res.Failed || d.vendor.count() != 1 || !d.card(t, again).Moved {
+		t.Errorf("with another third picture the desk got %+v, and the agent reads %s", d.vendor.sent, res.Output)
 	}
 }
 

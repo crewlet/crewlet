@@ -106,8 +106,8 @@ type Piece struct {
 	Text  string
 	Bytes []byte
 
-	// File names the argument of an agent's call whose file stands here, whole. The
-	// program names it and never has it.
+	// File is the place in an agent's call of a file that stands here, whole: args.image,
+	// or args.shots[0] for the first of a list. The program names it and never has it.
 	File string
 
 	Secret *Secret

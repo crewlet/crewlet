@@ -75,6 +75,7 @@
 //	"text"
 //	{"bytes":"3q2+7w=="}
 //	{"file":"args.image"}
+//	{"file":"args.shots[0]"}
 //	{"secret":"company.signing_secret","in":"json"}
 //
 // An answer's body comes as text in `body`, or as `bytes` in base64 where it is

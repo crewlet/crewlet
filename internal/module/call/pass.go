@@ -161,8 +161,8 @@ func (c *Caller) judge(ctx context.Context, r Passed) (u *url.URL, given bool, e
 	}
 	var files int64
 	for _, f := range r.Files {
-		if files += f.Size; files > MaxFiles {
-			return nil, false, unsent("the request has files of more than %d MiB together", MaxFiles>>20)
+		if files += f.Size; files > MaxFileBytes {
+			return nil, false, unsent("the request has files of more than %d MiB together", MaxFileBytes>>20)
 		}
 	}
 	for name, all := range r.Header {

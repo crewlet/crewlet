@@ -15,14 +15,14 @@ import (
 	"golang.org/x/sync/semaphore"
 )
 
-// MaxFiles bounds the files of one request together. The engine holds them whole as it
+// MaxFileBytes bounds the files of one request together. The engine holds them whole as it
 // sends them: a signature over the body needs that, and so does another try. IT IS ALSO
 // ALL THAT A NODE HOLDS OF FILES AT ONCE, whoever's requests they are in: agents that send
 // many take no more of its memory than one does, and a large one goes alone.
-const MaxFiles = 64 << 20
+const MaxFileBytes = 64 << 20
 
 // filesRoom is what of it is free on this node. Whoever waits for some gets it in turn.
-var filesRoom = semaphore.NewWeighted(MaxFiles)
+var filesRoom = semaphore.NewWeighted(MaxFileBytes)
 
 // File is one that a request's body has. WHAT IT IS IS KNOWN BEFORE ANYBODY IS ASKED, by its
 // digest, and its bytes are read only as the request leaves.

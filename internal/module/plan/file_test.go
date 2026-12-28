@@ -1,15 +1,19 @@
 package plan_test
 
 import (
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/accessdomain"
 	"github.com/crewlet/crewlet/internal/growth"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/plan"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 var (
@@ -83,6 +87,46 @@ func TestAnAdministratorReadsWhichFilesAreSent(t *testing.T) {
 	}
 	if card.Sends[0].Body != "a(the file phone.png)b" {
 		t.Errorf("the card shows %+v", card.Sends[0])
+	}
+}
+
+// EACH FILE OF A LIST IS READ AND RECORDED BY ITSELF, by which one it is, and the log has the
+// digest of every one that a call can have.
+//
+// Mutation: let a call have more files than the log keeps changes, and it says of some only
+// that they are left out.
+func TestEachFileOfAListIsReadAndRecorded(t *testing.T) {
+	t.Parallel()
+	p := pictured(t, func(p *ask.Plan) {
+		p.Files = nil
+		for i := range module.MaxFiles {
+			f := picture
+			f.SHA256 = fmt.Sprintf("%064x", i)
+			p.Files = append(p.Files, ask.PlanFile{Argument: "store_shots", Nth: i + 1,
+				File: ask.File{File: f, Artifact: "7f3a", Path: fmt.Sprintf("shots/%d.png", i), Version: 3}})
+		}
+		p.Changes[0].Fields = slices.Repeat(p.Changes[0].Fields, accessdomain.MaxGrowthChanges)
+	})
+	card := p.Card(false)
+	r := p.Record(plan.Done{Outcome: plan.Made}, plan.Done{Outcome: plan.NotSent, Err: errors.New("it is closed")})
+	r.HeldCall, r.Turn = "h1", "run-1"
+	kept := accessdomain.GrowthOf(growth.StepFailed, r)
+	if err := kept.Validate(); err != nil {
+		t.Fatalf("the log refuses %+v: %v", r, err)
+	}
+	for i, f := range p.Files {
+		label, digest := fmt.Sprintf("Store shots %d", i+1), fmt.Sprintf("%064x", i)
+		if line := "- " + words.Inert(label+": "+f.Path); !strings.Contains(p.Context(), line) {
+			t.Errorf("beside the question there is no %q", line)
+		}
+		if card.Files[i].Label != label || card.Files[i].Path != f.Path {
+			t.Errorf("the card has %+v, want %s", card.Files[i], label)
+		}
+		if !slices.ContainsFunc(kept.Changes, func(c accessdomain.GrowthChange) bool {
+			return c.Field == fmt.Sprintf("store_shots[%d]", i) && c.Label == label && c.After == "sha256:"+digest
+		}) {
+			t.Errorf("the log has nothing of %s: %+v", label, kept.Changes)
+		}
 	}
 }
 

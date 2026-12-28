@@ -2,8 +2,10 @@ package ask
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
+	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
@@ -22,41 +24,88 @@ type File struct {
 	Version        int
 }
 
-// PlanFile is a file that a plan sends, by the argument that names it.
+// PlanFile is a file of a call's, by the argument that names it.
 type PlanFile struct {
 	Argument string
+
+	// Nth is which one it is of a list, from 1, and zero for an argument that is one file.
+	Nth int
+
 	File
 }
 
-// argsPlace is what stands before an argument's name in a body.
+// Place is where the call has it: image, or shots[0] for the first of a list.
+func (f *PlanFile) Place() string {
+	if f.Nth == 0 {
+		return f.Argument
+	}
+	return fmt.Sprintf("%s[%d]", f.Argument, f.Nth-1)
+}
+
+// argsPlace is what stands before a file's place in a body.
 const argsPlace = "args."
 
-// filesOf finds the files that agent's call of t names, each by its argument.
-func (a *Asker) filesOf(ctx context.Context, agent string, t *module.Tool, args map[string]any) (map[string]*File, error) {
-	out := map[string]*File{}
+// filesOf finds the files that agent's call of t names, in the order of its arguments, and of
+// each list. It is never nil: a call that names none is one that may send none.
+func (a *Asker) filesOf(ctx context.Context, agent string, t *module.Tool, args map[string]any) ([]PlanFile, error) {
+	out := []PlanFile{}
 	for _, g := range t.Args {
-		named, ok := args[g.Name].(string)
-		if g.Kind != module.ArgFile || !ok {
-			continue
+		var named []any
+		switch v := args[g.Name]; {
+		case v == nil:
+		case g.Kind == module.ArgFile:
+			named = []any{v}
+		case g.Kind == module.ArgFiles:
+			named, _ = v.([]any)
 		}
-		f, err := a.Files(ctx, agent, named)
-		if err != nil {
-			return nil, err
+		if len(out)+len(named) > module.MaxFiles {
+			return nil, growth.Refuse(growth.RefusedInvalid, fmt.Sprintf("a call takes %d files at most, in all its arguments together.",
+				module.MaxFiles))
 		}
-		out[g.Name] = f
+		first := len(out)
+		for i, one := range named {
+			ref, _ := one.(string)
+			f, err := a.Files(ctx, agent, ref)
+			if err != nil {
+				return nil, err
+			}
+			if slices.ContainsFunc(out[first:], func(o PlanFile) bool { return o.Artifact == f.Artifact && o.Path == f.Path }) {
+				return nil, growth.Refuse(growth.RefusedInvalid, fmt.Sprintf("%s has %s twice, and takes each file once.", g.Name, ref))
+			}
+			is := PlanFile{Argument: g.Name, File: *f}
+			if g.Kind == module.ArgFiles {
+				is.Nth = i + 1
+			}
+			out = append(out, is)
+		}
 	}
 	return out, nil
 }
 
-// sent is those of files that a request of p has, in the order of the tool's arguments.
-func (p *Plan) sent(t *module.Tool, files map[string]*File) []PlanFile {
-	var out []PlanFile
-	for _, g := range t.Args {
-		has := func(w PlanWrite) bool {
-			return slices.ContainsFunc(w.Body, func(b protocol.Piece) bool { return b.File == argsPlace+g.Name })
+// heard is what the program learns of files, by their arguments: what each is ([call.File]),
+// and never where it is kept.
+func heard(files []PlanFile) map[string]any {
+	out := map[string]any{}
+	for _, f := range files {
+		if f.Nth == 0 {
+			out[f.Argument] = f.File.File
+			continue
 		}
-		if f := files[g.Name]; f != nil && slices.ContainsFunc(p.Writes, has) {
-			out = append(out, PlanFile{Argument: g.Name, File: *f})
+		before, _ := out[f.Argument].([]call.File)
+		out[f.Argument] = append(before, f.File.File)
+	}
+	return out
+}
+
+// sent is those of files that a request of p has.
+func (p *Plan) sent(files []PlanFile) []PlanFile {
+	var out []PlanFile
+	for _, f := range files {
+		has := func(w PlanWrite) bool {
+			return slices.ContainsFunc(w.Body, func(b protocol.Piece) bool { return b.File == argsPlace+f.Place() })
+		}
+		if slices.ContainsFunc(p.Writes, has) {
+			out = append(out, f)
 		}
 	}
 	return out

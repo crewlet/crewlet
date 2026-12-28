@@ -182,7 +182,7 @@ func (a *Asker) Plan(ctx context.Context, agent string, t *module.Tool, args map
 	if err = p.judgeMoney(a.Definition); err != nil {
 		return nil, a.fault(host.Broke, "its answer to %q %v", DoPlan, err)
 	}
-	p.Files, may.files = p.sent(t, asked.files), asked.files
+	p.Files, may.files = p.sent(asked.files), asked.files
 	c, sent := &calls{asker: a, do: DoPlan, may: may}, 0
 	for i := range p.Writes {
 		w := &p.Writes[i]

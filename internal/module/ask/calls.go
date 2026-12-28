@@ -270,7 +270,7 @@ func (c *calls) body(ctx context.Context, pieces []protocol.Piece) (body []byte,
 			if err != nil {
 				return nil, nil, err
 			}
-			files = append(files, call.Placed{At: len(body), File: f.File})
+			files = append(files, call.Placed{At: len(body), File: f})
 		case p.Secret != nil:
 			told, err := c.tell(ctx, *p.Secret)
 			if err != nil {
@@ -286,16 +286,18 @@ func (c *calls) body(ctx context.Context, pieces []protocol.Piece) (body []byte,
 	return body, files, nil
 }
 
-// file is the one that an argument of the call names, for a body to hold.
-func (c *calls) file(place string) (*File, error) {
+// file is the one of the call at place, for a body to hold.
+func (c *calls) file(place string) (call.File, error) {
 	if c.may.files == nil {
-		return nil, protocol.Refusal("a file is sent by what a plan writes alone, and never by the program")
+		return call.File{}, protocol.Refusal("a file is sent by what a plan writes alone, and never by the program")
 	}
-	name, ofCall := strings.CutPrefix(place, argsPlace)
-	if f := c.may.files[name]; ofCall && f != nil {
-		return f, nil
+	for _, f := range c.may.files {
+		if argsPlace+f.Place() == place {
+			return f.File.File, nil
+		}
 	}
-	return nil, protocol.Refusal(fmt.Sprintf("%q is no file of this call: a body names one by its argument, such as args.image", place))
+	return call.File{}, protocol.Refusal(fmt.Sprintf("%q is no file of this call: a body names one by its argument, such as args.image, "+
+		"and one of a list by its place there, such as args.shots[0]", place))
 }
 
 // tell is a secret as a body holds it, for a vendor that has to know it.

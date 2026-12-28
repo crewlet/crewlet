@@ -89,7 +89,7 @@ func (e *Engine) moduleFile(ctx context.Context, handle, named string) (*ask.Fil
 	if err != nil {
 		return nil, err
 	}
-	f, err := files.find(ctx, handle, named, call.MaxFiles)
+	f, err := files.find(ctx, handle, named, call.MaxFileBytes)
 	if err != nil {
 		return nil, err
 	}

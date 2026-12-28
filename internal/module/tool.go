@@ -76,13 +76,19 @@ const (
 	ArgToggle ArgKind = "toggle"
 	ArgList   ArgKind = "list"
 
-	// ArgFile names one of the agent's shared files. Only what a program plans sends one
-	// ([Tool.TakesFile]).
-	ArgFile ArgKind = "file"
+	// ArgFile names one of the agent's shared files, and ArgFiles a list of them, of at least
+	// one and no file twice. Only what a program plans sends one ([Tool.TakesFile]).
+	ArgFile  ArgKind = "file"
+	ArgFiles ArgKind = "files"
 )
 
+// MaxFiles is the most files that a call names, in all its arguments together. Somebody
+// looks at each before they allow it, and the access log has the digest of each among the 32
+// changes that it keeps of a call.
+const MaxFiles = 20
+
 // ArgKinds is every kind.
-var ArgKinds = []ArgKind{ArgText, ArgNumber, ArgToggle, ArgList, ArgFile}
+var ArgKinds = []ArgKind{ArgText, ArgNumber, ArgToggle, ArgList, ArgFile, ArgFiles}
 
 // Valid reports whether k is a kind this build knows.
 func (k ArgKind) Valid() bool { return slices.Contains(ArgKinds, k) }
@@ -106,11 +112,11 @@ func MaxConnectionName(tool string) int {
 // ToolName is what an agent calls a connection's tool.
 func ToolName(connection, tool string) string { return connection + "_" + tool }
 
-// TakesFile reports whether an agent names a file for t to send. ONLY A PLAN SENDS ONE: it
-// says which request has the file, and it is what an administrator allows where the call
-// is one to ask about.
+// TakesFile reports whether an agent names a file, or several, for t to send. ONLY A PLAN
+// SENDS ONE: it says which request has the file, and it is what an administrator allows where
+// the call is one to ask about.
 func (t *Tool) TakesFile() bool {
-	return slices.ContainsFunc(t.Args, func(g Arg) bool { return g.Kind == ArgFile })
+	return slices.ContainsFunc(t.Args, func(g Arg) bool { return g.Kind == ArgFile || g.Kind == ArgFiles })
 }
 
 // Given is what an agent gave t, each argument as its kind has it: a number that was written
@@ -144,7 +150,7 @@ func (k ArgKind) read(v any) any {
 		if n, ok := argval.Number(text); written && ok {
 			return n
 		}
-	case ArgList:
+	case ArgList, ArgFiles:
 		if items, ok := argval.StringItems(v); ok {
 			out := make([]any, len(items))
 			for i, one := range items {

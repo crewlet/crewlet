@@ -207,9 +207,9 @@ type allowed struct {
 	// where there is none to tell.
 	tells proving
 
-	// files are those a request's body may hold, by the argument that names each. NO RUN
-	// HAS ANY: only the requests a plan ends in do, which the engine makes itself.
-	files map[string]*File
+	// files are those a request's body may hold, and nil where it may hold none. NO RUN HAS
+	// ANY: only the requests a plan ends in do, which the engine makes itself.
+	files []PlanFile
 
 	// within bounds the run, the time it waits for the vendor included.
 	within time.Duration

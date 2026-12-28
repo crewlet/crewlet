@@ -11,8 +11,11 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	modulecall "github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
+	"github.com/crewlet/crewlet/internal/module/plan"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -23,12 +26,52 @@ import (
 // refused.
 func TestAnAgentIsToldHowToNameAFile(t *testing.T) {
 	t.Parallel()
-	const want = "What it shows. Give it as artifact:<artifact id>/<path in it>: an asset of the artifact's, or a file of its live version."
-	for _, file := range []string{moduletest.Pictures(), strings.Replace(moduletest.Pictures(), "What it shows", "What it shows.", 1)} {
+	const form = " as artifact:<artifact id>/<path in it>: an asset of the artifact's, or a file of its live version."
+	for _, file := range []string{moduletest.Pictures(), strings.NewReplacer("What it shows", "What it shows.", "More of them", "More of them.").Replace(moduletest.Pictures())} {
 		_, all := toolsOf(t, file)
-		picture, _ := all["desk_eu_attach"].Parameters()["properties"].(map[string]any)["picture"].(map[string]any)
-		if picture["type"] != "string" || picture["description"] != want {
+		offered := all["desk_eu_attach"].Parameters()["properties"].(map[string]any)
+		if picture, _ := offered["picture"].(map[string]any); picture["type"] != "string" || picture["description"] != "What it shows. Give it"+form {
 			t.Errorf("a file is offered as %+v", picture)
+		}
+		if more, _ := offered["more"].(map[string]any); more["type"] != "array" || more["description"] != "More of them. Give each"+form {
+			t.Errorf("several files are offered as %+v", more)
+		}
+	}
+}
+
+// A LIST OF FILES HAS AT LEAST ONE AND AT MOST AS MANY AS A CALL, and one that has another
+// number is refused before anything is looked for.
+//
+// Mutation: leave the bounds out of the schema, and a program plans a call with an empty list.
+func TestAListOfFilesHasSome(t *testing.T) {
+	t.Parallel()
+	o, all := toolsOf(t, moduletest.Pictures())
+	attach := all["desk_eu_attach"]
+	planned := false
+	o.plans = func(p *plan.Plan) error {
+		planned = true
+		p.Take(&ask.Plan{Class: growth.ClassPublic, To: "attach it"})
+		return nil
+	}
+	for name, c := range map[string]struct {
+		more  any
+		taken bool
+	}{
+		"none":               {[]any{}, false},
+		"no text":            {"", false},
+		"one":                {[]any{"a"}, true},
+		"two in one text":    {"a, b", true},
+		"as many as it has":  {slices.Repeat([]any{"a"}, module.MaxFiles), true},
+		"one more than that": {slices.Repeat([]any{"a"}, module.MaxFiles+1), false},
+	} {
+		planned = false
+		args := map[string]any{"ticket": "12", "picture": "a", "more": c.more, "reason": "They ask for it."}
+		no := attach.BeforeHold(t.Context(), asked(t), args)
+		if no == nil {
+			_, no = attach.PrepareHold(t.Context(), asked(t), args)
+		}
+		if planned != c.taken || (no == nil) != c.taken || no != nil && tools.RefusalOf(*no) != tools.RefusalInvalid {
+			t.Errorf("%s: planned %t: %+v", name, planned, no)
 		}
 	}
 }
