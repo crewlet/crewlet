@@ -22,12 +22,11 @@ import (
 type Chat struct {
 	// Backend is which chat surface this company runs.
 	//
-	// Empty DERIVES: a company that declares a vendor chat block gets
-	// `vendor`, and one that declares none gets `chatlet` — so a company
-	// that configures nothing has somewhere for its seats to talk, and a
-	// company already on Slack keeps the surface it had without reading
-	// this note.
-	Backend ChatBackend `yaml:"backend,omitempty" json:"backend,omitempty" js:"enum=chatlet|vendor|none" desc:"Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack and the seats' Slack apps."`
+	// Empty DERIVES: a company that declares a vendor's chat gets `vendor`,
+	// and one that declares none gets `chatlet` — so a company that
+	// configures nothing has somewhere for its seats to talk, and a company
+	// already on Slack keeps the surface it had without reading this note.
+	Backend ChatBackend `yaml:"backend,omitempty" json:"backend,omitempty" js:"enum=chatlet|vendor|none" desc:"Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack, the seats' Slack apps and any connection to a module that is a chat."`
 
 	// TypingStatus is when an agent shows that it is working on a message, and
 	// StatusPhrases what it says meanwhile.
@@ -62,10 +61,10 @@ const (
 	// vendor transports.
 	//
 	// A POSTURE RATHER THAN A PRODUCT, which is where this axis differs
-	// from `tracker.backend: jira` and `knowledge.backend: confluence`.
-	// Today the one vendor surface is Slack, but what the engine decides
-	// on is "people are reached on a vendor's chat", which [chatVendors]
-	// answers and [Company.VendorChat] names.
+	// from `tracker.backend: jira` and `knowledge.backend: confluence`: it
+	// is Slack, or a connection to a module that does the job. What the
+	// engine decides on is "people are reached on a vendor's chat", which
+	// [Company.vendorChats] answers and [Company.VendorChat] names.
 	ChatVendor ChatBackend = "vendor"
 
 	// ChatNone is a company whose seats do not talk to people in chat at
@@ -152,82 +151,93 @@ func (s StatusPhrases) IsZero() bool {
 	return len(s.Execute) == 0 && len(s.Review) == 0 && len(s.Default) == 0
 }
 
-// chatVendor is one integration surface a [ChatVendor] company can talk to
-// people on.
+// chatVendor is one chat among the engine's own integrations that a [ChatVendor]
+// company can talk to people on.
 type chatVendor struct {
 	// name is the surface's own name, as [Company.DeclaresIntegration] takes
 	// it and as a client is told it ([Company.VendorChat]).
 	name string
-	// declaredAt is the path a company declares this surface at, or "" for a
-	// company that does not.
-	declaredAt func(c *Company) string
-	// howToDeclare is how an author declares it, for the refusal of a vendor
-	// backend with no vendor to talk to.
-	howToDeclare string
-	chatSurface
-}
-
-// chatSurface is a chat of somebody else's that people are reached on, for the
-// advisory that names a person nobody can mention there
-// ([Company.unreachableWarnings]).
-type chatSurface struct {
 	// title is how a sentence names it to a person.
 	title string
+	// declaredAt is the path a company declares this surface at, or nil for a
+	// company that does not.
+	declaredAt func(c *Company) Path
+	// howToDeclare is each way in which an author does, for the refusal of a
+	// vendor backend with no vendor to talk to.
+	howToDeclare []words.Said
 	// contactKey is where a seat's `contact` has the person's account there
 	// ([org.Identity.Key]).
 	contactKey string
 }
 
-// chatVendors is EVERY vendor chat surface, in the order a screen names them
-// — the ones [ChatVendor] is a posture over.
+// chatVendors is every such chat, in the order a screen names them.
 //
-// STATED ONCE, and read by everything that asks the question: which backend a
-// company derives ([Company.ChatBackendFor]), the refusals that name what to
-// delete ([Company.validateChat]), whether a company declares the surface at
-// all ([Company.DeclaresIntegration]), the name a client is told
-// ([Company.VendorChat]) and the advisory naming a person nobody can
-// mention there ([Company.unreachableWarnings]). A list of names beside a
+// STATED ONCE: whether a company declares the surface at all
+// ([Company.DeclaresIntegration]) and everything that is asked of the chat it
+// is on ([Company.vendorChats]) read it here. A list of names beside a
 // function testing the blocks by hand would tie nothing: a vendor added to
 // one would have the viewer answer `vendor` naming none, or name one the
 // backend decision never counted.
 var chatVendors = []chatVendor{
 	{
-		name: "slack",
+		name:  "slack",
+		title: "Slack",
 		// THE BLOCK, OR THE FIRST SEAT CARRYING AN APP. A company with seven
 		// Slack apps on its seats may never have written the org-level block,
 		// and a refusal naming it would send its author to a line that is not
 		// there. Only the first seat: the refusal asks an author to choose a
 		// chat surface, not to read a list of every seat that has an app.
-		declaredAt: func(c *Company) string {
+		declaredAt: func(c *Company) Path {
 			if c.Integrations.Slack != nil {
-				return "integrations.slack"
+				return field("integrations.slack")
 			}
 			for role, path := range c.EachRole() {
 				if role.Integrations.Slack != nil {
-					return at(path, "integrations.slack").String()
+					return at(path, "integrations.slack")
 				}
 			}
-			return ""
+			return nil
 		},
-		howToDeclare: "integrations.slack, or a seat carrying its own Slack app",
-		chatSurface:  chatSurface{title: "Slack", contactKey: "slack_user_id"},
+		howToDeclare: []words.Said{"integrations.slack", "a seat carrying its own Slack app"},
+		contactKey:   "slack_user_id",
 	},
 }
 
-// chatSurfaces are the vendor chats this company is on: those of [chatVendors] it
-// declares, then each connected chat app whose module says how to name a person.
-func (c *Company) chatSurfaces() []chatSurface {
-	var out []chatSurface
+// vendorChat is a vendor's chat that a company declares.
+type vendorChat struct {
+	VendorChat
+	// declaredAt is where, which is what a refusal tells an author to take out.
+	declaredAt Path
+	// contactKey is where a seat's `contact` has the person's account there
+	// ([org.Identity.Key]), and empty for a chat that agents are told of no
+	// way to name a person in.
+	contactKey string
+}
+
+// vendorChats are the chats of [chatVendors] the company declares, then its
+// connections to a module that does the job, whether or not it talks on a
+// vendor's. A company on one has one ([Company.validateChat]).
+//
+// A module that nobody read is none of them, since what it does is not known.
+func (c *Company) vendorChats() []vendorChat {
+	var out []vendorChat
 	for _, vendor := range chatVendors {
-		if vendor.declaredAt(c) != "" {
-			out = append(out, vendor.chatSurface)
+		if path := vendor.declaredAt(c); path != nil {
+			out = append(out, vendorChat{VendorChat{Name: vendor.name, Title: vendor.title}, path, vendor.contactKey})
 		}
 	}
 	apps := c.peopleApps()
 	for _, name := range c.Connections() {
-		if d, read := c.Connected(name); read && d.Category == module.CategoryChat && apps[name].Mention != nil {
-			out = append(out, chatSurface{title: apps[name].Title, contactKey: org.AccountKey(name)})
+		d, read := c.Connected(name)
+		if !read || d.Jobs.Chat == nil {
+			continue
 		}
+		chat := vendorChat{declaredAt: entry(field("integrations"), name), VendorChat: VendorChat{Name: name,
+			Title: module.ConnectionName(d.Title, c.Integrations.Connections[name].moduleOf(name), name)}}
+		if apps[name].Mention != nil {
+			chat.contactKey = org.AccountKey(name)
+		}
+		out = append(out, chat)
 	}
 	return out
 }
@@ -245,22 +255,23 @@ func chatVendorNamed(name string) (chatVendor, bool) {
 // VendorChat is somebody else's chat that a company is on.
 type VendorChat struct {
 	// Name is the chat's own, which its wakes and what its tools deliver are
-	// filed under, and Title how a sentence names it to a person.
+	// filed under: a connection's where it is one. Title is how a sentence
+	// names it to a person.
 	Name, Title string
 }
 
 // VendorChat is the vendor's chat this company is on, and false where it talks
 // on the engine's own or on none.
 func (c *Company) VendorChat() (VendorChat, bool) {
-	if c.ChatBackendFor() != ChatVendor {
-		return VendorChat{}, false
+	chat, on := c.onVendorChat()
+	return chat.VendorChat, on
+}
+
+func (c *Company) onVendorChat() (vendorChat, bool) {
+	if chats := c.vendorChats(); c.ChatBackendFor() == ChatVendor && len(chats) > 0 {
+		return chats[0], true
 	}
-	for _, vendor := range chatVendors {
-		if vendor.declaredAt(c) != "" {
-			return VendorChat{Name: vendor.name, Title: vendor.title}, true
-		}
-	}
-	return VendorChat{}, false
+	return vendorChat{}, false
 }
 
 // Valid reports whether b is a chat surface this build serves.
@@ -383,26 +394,10 @@ func (c *Company) ChatBackendFor() ChatBackend {
 	if c.Chat.Backend != "" {
 		return c.Chat.Backend
 	}
-	if len(c.chatVendorPaths()) > 0 {
+	if len(c.vendorChats()) > 0 {
 		return ChatVendor
 	}
 	return ChatChatlet
-}
-
-// chatVendorPaths is every vendor chat surface this company declares, named
-// by the path it was declared at, in [chatVendors] order.
-//
-// THE PATHS RATHER THAN THE NAMES, because the refusals built on this tell an
-// author what to delete, and a Slack company may have declared Slack only on
-// a seat ([chatVendors]).
-func (c *Company) chatVendorPaths() []string {
-	var out []string
-	for _, vendor := range chatVendors {
-		if path := vendor.declaredAt(c); path != "" {
-			out = append(out, path)
-		}
-	}
-	return out
 }
 
 // validateUnitRooms refuses two units that DECLARE one channel on a company
@@ -470,10 +465,11 @@ func (c *Company) validateUnitRooms() error {
 	return p.err()
 }
 
-// validateChat holds the rules that keep the chat axis single-homed, and it
-// is [Company.validateKnowledgeBackend]'s four rules over a third surface:
-// an unknown value, Chatlet beside the vendor it would duplicate, a
-// vendor backend with no vendor to talk to, and a Chatlet policy block on a company that does not run Chatlet.
+// validateChat holds the rules that keep the chat axis single-homed:
+// [Company.validateKnowledgeBackend]'s four over a third surface (an unknown
+// value, Chatlet beside the vendor it would duplicate, a vendor backend with
+// no vendor to talk to, and a Chatlet policy block on a company that does not
+// run Chatlet), and that of two vendors' chats a company is on neither.
 //
 // Selection keys on integration-block PRESENCE, for the reason the other two
 // axes give: every setting inside a chat block has a default, so no value in
@@ -487,7 +483,13 @@ func (c *Company) validateChat() error {
 	}
 	p.wrap(c.Chat.TypingStatus.validate(field("chat.typing_status")))
 
-	vendors := c.chatVendorPaths()
+	// THE PATHS RATHER THAN THE NAMES, because the refusals tell an author what
+	// to delete, and a Slack company may have declared Slack only on a seat.
+	vendors := c.vendorChats()
+	paths := make([]words.Said, len(vendors))
+	for i, vendor := range vendors {
+		paths[i] = words.Said(vendor.declaredAt.String())
+	}
 
 	// A BACKEND AND ITS VENDOR TOGETHER IS THE MIRROR THE DOCTRINE FORBIDS,
 	// and a conversation is the artefact it cannot be undone for: both
@@ -496,10 +498,6 @@ func (c *Company) validateChat() error {
 	// half of. Refused at the authored path so the message names what to
 	// delete.
 	if c.Chat.Backend == ChatChatlet && len(vendors) > 0 {
-		paths := make([]words.Said, len(vendors))
-		for i, path := range vendors {
-			paths[i] = words.Said(path)
-		}
 		// THE VENDOR SIDE IS ONE, however many blocks declare it: what can't
 		// both run is Chatlet and the vendor chat, so "one" is Chatlet or
 		// every block, never a single block of two.
@@ -511,13 +509,23 @@ func (c *Company) validateChat() error {
 			"Chatlet and %s can't both run, because conversations would "+
 				"be split between them. Remove one", vendor)
 	}
-	if c.Chat.Backend == ChatVendor && len(vendors) == 0 {
-		ways := make([]words.Said, len(chatVendors))
-		for i, vendor := range chatVendors {
-			ways[i] = words.Said(vendor.howToDeclare)
+	// BESIDE EACH OF TWO, since taking out either repairs it and only the
+	// author knows which. A company on none talks on neither, so there both may
+	// stand.
+	if c.ChatBackendFor() == ChatVendor && len(vendors) > 1 {
+		for i, vendor := range vendors {
+			p.add(vendor.declaredAt, ErrConflict, "a company talks with people on one chat, and %s is one too. "+
+				"Remove one of them", words.And(slices.Delete(slices.Clone(paths), i, i+1)))
 		}
-		p.add(field("chat.backend"), ErrConflict,
-			"chat.backend: vendor needs %s", words.Or(ways))
+	}
+	// ONCE EVERY MODULE IS READ, since the chat may be the one that was not.
+	if c.Chat.Backend == ChatVendor && len(vendors) == 0 && len(c.UnreadModules()) == 0 {
+		var ways []words.Said
+		for _, vendor := range chatVendors {
+			ways = append(ways, vendor.howToDeclare...)
+		}
+		p.add(field("chat.backend"), ErrConflict, "chat.backend: vendor needs %s",
+			words.Or(append(ways, "a connection to a module that is a chat")))
 	}
 
 	// A CHATLET BLOCK ON A COMPANY THAT DOES NOT RUN CHATLET describes nothing, and
