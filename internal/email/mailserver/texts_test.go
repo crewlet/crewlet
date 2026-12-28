@@ -368,3 +368,22 @@ func TestWithoutADiskNoTextIsRead(t *testing.T) {
 		}
 	}
 }
+
+// A FULL DISK SHOWS WITHOUT AN EMAIL, so that whoever runs the machine hears of it before the first
+// one is put off. What emails on their way in take says nothing: it comes back by itself.
+//
+// Mutations, each red: ask for the room of the texts; leave out what has to stay free.
+func TestAFullDiskShowsWithoutAnEmail(t *testing.T) {
+	full, none, busy := keeping(t), opened(t, Options{}), keeping(t)
+	full.texts.free = math.MaxInt64 / 2
+	busy.texts.most = 0
+	if err := full.Room(); !errors.Is(err, ErrNoRoom) {
+		t.Errorf("a full disk is %v", err)
+	}
+	if err := none.Room(); err == nil || errors.Is(err, ErrNoRoom) {
+		t.Errorf("no folder is %v", err)
+	}
+	if err := busy.Room(); err != nil {
+		t.Errorf("a disk with room, whose texts have none, is %v", err)
+	}
+}
