@@ -20,17 +20,8 @@ import (
 // real third-party app refuses to verify, with its settings page showing a
 // healthy hook. That is what the mapping is held to here.
 
-// gitLabFixtureSecret is whsec_ over standard base64 of a 32-byte key — the
-// only shape GitLab's API accepts, and so the only shape config validation
-// lets past.
-const gitLabFixtureSecret = "whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="
-
-// rotatedGitLabSecret is a second, equally real one: a rotation gives the hook
-// a new key, never a new shape.
-const rotatedGitLabSecret = "whsec_YS1yb3RhdGVkLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="
-
 // servedYAML is a whole company on the third-party apps this build serves.
-var servedYAML = `
+const servedYAML = `
 name: Acme
 providers:
   sandbox: {fake: true}
@@ -38,10 +29,6 @@ providers:
     primary:
       model: claude-sonnet-5
 integrations:
-  gitlab:
-    enabled: true
-    url: https://gitlab.example.com
-    signing_secret: ` + gitLabFixtureSecret + `
   jira:
     url: https://jira.example.com
     token: t
@@ -68,9 +55,9 @@ roles:
     llm: primary
 `
 
-// gitLabOnlyYAML names one integration and leaves the others out, which is
+// gitHubOnlyYAML names one integration and leaves the others out, which is
 // what a company on a code host and no tracker yet actually looks like.
-var gitLabOnlyYAML = `
+const gitHubOnlyYAML = `
 name: Acme
 providers:
   sandbox: {fake: true}
@@ -78,10 +65,9 @@ providers:
     primary:
       model: claude-sonnet-5
 integrations:
-  gitlab:
+  github:
     enabled: true
-    url: https://gitlab.example.com
-    signing_secret: ` + gitLabFixtureSecret + `
+    webhook_secret: gh
 roles:
   - name: CEO
     handle: ceo
@@ -98,10 +84,6 @@ providers:
     primary:
       model: claude-sonnet-5
 integrations:
-  gitlab:
-    enabled: true
-    url: https://gitlab.example.com
-    signing_secret: ${GL}
   jira:
     url: https://jira.example.com
     token: t
@@ -138,7 +120,6 @@ func TestSecretsComeFromTheEpoch(t *testing.T) {
 	served := secretsFor(t, servedYAML)
 
 	for _, tc := range []struct{ name, got, want string }{
-		{"gitlab", served.GitLab, gitLabFixtureSecret},
 		{"jira", served.Jira, "jr"},
 		{"confluence", served.Confluence, "cf"},
 		{"forge app id", served.ForgeAppID, "forge-app"},
@@ -165,13 +146,13 @@ func TestAnIntegrationLeftOutIsNotHalfConfigured(t *testing.T) {
 	// An absent block is what turns an integration OFF, and the secret it
 	// would have carried must come back empty — that is what routes the
 	// endpoint to a 503 rather than to a check against "".
-	got := secretsFor(t, gitLabOnlyYAML)
-	if got.GitLab != gitLabFixtureSecret {
-		t.Fatalf("the one integration this config names lost its secret: %q", got.GitLab)
+	got := secretsFor(t, gitHubOnlyYAML)
+	if got.GitHub != "gh" {
+		t.Fatalf("the one integration this config names lost its secret: %q", got.GitHub)
 	}
-	if got.GitHub != "" || got.Jira != "" ||
+	if got.Jira != "" ||
 		got.Confluence != "" || got.ForgeAppID != "" {
-		t.Errorf("a config naming only GitLab produced other integrations' "+
+		t.Errorf("a config naming only GitHub produced other integrations' "+
 			"secrets: %+v", got)
 	}
 	if got.Slack != nil {
@@ -221,20 +202,16 @@ func TestARotatedSecretTakesEffectWithoutARestart(t *testing.T) {
 	// startup would keep rejecting deliveries signed with a rotated secret
 	// — a failure that looks exactly like an attack and clears only on
 	// restart.
-	//
-	// Measured on GitLab because GitLab is a route a running company can
-	// have a secret on at all: a third-party app this build does not serve has no
-	// config able to give it one, so nothing there is ever rotated.
 	e := newEdge(t)
-	body := []byte(`{"object_kind":"issue"}`)
+	body := []byte(`{"action":"opened"}`)
 
-	e.secrets.GitLab = rotatedGitLabSecret
-	if got := e.post(t, "/webhooks/gitlab", body,
-		gitlabDelivery(body, gitlabSecret, "msg_before_rotation", pinned)).Code; got != http.StatusUnauthorized {
+	e.secrets.GitHub = "gh-rotated"
+	if got := e.post(t, "/webhooks/github", body,
+		githubDelivery(body, "gh-secret")).Code; got != http.StatusUnauthorized {
 		t.Errorf("the old secret still verifies: got %d", got)
 	}
-	if got := e.post(t, "/webhooks/gitlab", body,
-		gitlabDelivery(body, rotatedGitLabSecret, "msg_after_rotation", pinned)).Code; got != http.StatusOK {
+	if got := e.post(t, "/webhooks/github", body,
+		githubDelivery(body, "gh-rotated")).Code; got != http.StatusOK {
 		t.Errorf("the rotated secret does not verify: got %d", got)
 	}
 }
@@ -254,26 +231,6 @@ func TestVerifiableNamesWhatCouldActuallyAcceptADelivery(t *testing.T) {
 		want []string
 	}{
 		{"nothing configured", webhooks.Secrets{}, nil},
-		{
-			"a resolved gitlab key",
-			webhooks.Secrets{GitLab: "whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="},
-			[]string{"gitlab"},
-		},
-		{
-			// THE CASE THIS EXISTS FOR. Non-empty and useless: the
-			// reference reached the verifier verbatim, so a route with a
-			// "configured" secret refuses every delivery.
-			"gitlab holding an unresolved reference",
-			webhooks.Secrets{GitLab: "${GITLAB_SIGNING_SECRET}"},
-			nil,
-		},
-		{
-			// GitLab signs with the DECODED 32 bytes. A value that is not
-			// one cannot be the key for any delivery, however non-empty.
-			"gitlab holding a key the third-party app could not have produced",
-			webhooks.Secrets{GitLab: "whsec_c2hvcnQ="},
-			nil,
-		},
 		{
 			"the surfaces whose secret is any non-empty string",
 			webhooks.Secrets{GitHub: "gh", Jira: "jr", Confluence: "cf", ForgeAppID: "forge",
@@ -305,7 +262,7 @@ func TestVerifiableNamesWhatCouldActuallyAcceptADelivery(t *testing.T) {
 		},
 		{
 			// And a map of seats that all hold an unresolved reference
-			// verifies nothing, exactly as an unresolved GitLab key does.
+			// verifies nothing, exactly as an unresolved one does.
 			"slack seats whose secrets did not resolve",
 			webhooks.Secrets{Slack: map[string]string{"ceo": "", "cto": ""}},
 			nil,
@@ -352,13 +309,13 @@ func literal(value string) string { return value }
 //
 // Secrets are references in the config, resolved at construction. A consumer
 // that did not resolve would verify against the literal string
-// "${GITLAB_SIGNING_SECRET}", refusing every delivery, and a config field the
+// "${GITHUB_WEBHOOK_SECRET}", refusing every delivery, and a config field the
 // dashboard renders is no secret: a forged delivery would verify against a
 // string an attacker could read.
 func TestEveryVerifierGetsAResolvedSecret(t *testing.T) {
 	t.Parallel()
 	values := map[string]string{
-		"${GL}": "gl-value", "${GH}": "gh-value",
+		"${GH}": "gh-value",
 		"${JR}": "jr-value", "${CF}": "cf-value", "${FORGE}": "forge-value",
 		"${SLACK_CEO}": "slack-value",
 	}
@@ -379,9 +336,8 @@ func TestEveryVerifierGetsAResolvedSecret(t *testing.T) {
 
 	got := webhooks.SecretsOf(company, organization, resolve)
 	for label, value := range map[string]string{
-		"gitlab": got.GitLab, "confluence": got.Confluence,
-		"jira": got.Jira, "forge app id": got.ForgeAppID,
-		"github": got.GitHub,
+		"confluence": got.Confluence, "jira": got.Jira,
+		"forge app id": got.ForgeAppID, "github": got.GitHub,
 	} {
 		if strings.Contains(value, "${") {
 			t.Errorf("%s verifies against the reference %q, not its value", label, value)
@@ -402,7 +358,7 @@ func TestWithoutAResolverNothingVerifies(t *testing.T) {
 		t.Fatalf("parse: %v", err)
 	}
 	got := webhooks.SecretsOf(company, nil, nil)
-	if got.GitLab != "" || got.Jira != "" || got.ForgeAppID != "" ||
+	if got.Jira != "" || got.ForgeAppID != "" ||
 		got.Confluence != "" || got.GitHub != "" {
 		t.Errorf("secrets appeared with nothing to resolve them: %+v", got)
 	}

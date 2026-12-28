@@ -9,8 +9,7 @@
  * the unions by `TestTheDashboardKnowsExactlyTheAccessValues`.
  *
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
- * (a GitLab `access_level` such as "30", or
- * "member_role:<id>"; a Jira project role id; a Confluence space role id, or
+ * (a Jira project role id; a Confluence space role id, or
  * sorted "<op>:<target>" permissions; AWS's `read`, `operate` or `administer`, Crewlet's own
  * customer managed policies; Google Cloud's `viewer`, `operator` or
  * `administer`, Crewlet's own sets of Google's predefined roles) and is drawn
@@ -418,7 +417,7 @@ export type AccessLaneStatus =
 
 /**
  * One variable Crewlet sets in a seat's executor box: one of the seat's own
- * credentials, by its sealed or issued name (`${GITLAB_TOKEN_QA}`), or a
+ * credentials, by its sealed or issued name (`${GITHUB_APP_TOKEN_QA}`), or a
  * non-secret setting.
  */
 interface AccessBoxLine {

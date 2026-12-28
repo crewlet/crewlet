@@ -165,8 +165,8 @@ func edgeStore(t *testing.T) *store.DB {
 func newEdgeOn(t *testing.T, db *store.DB, opts ...func(*webhooks.Options)) *edge {
 	t.Helper()
 	secrets := &webhooks.Secrets{
-		GitHub: "gh-secret", GitLab: gitlabSecret,
-		Jira: "jira-secret", Confluence: "conf-secret", ConfluenceToken: "EXAMPLECONFLUENCETOKEN0000", ForgeAppID: "app-123",
+		GitHub: "gh-secret", Jira: "jira-secret",
+		Confluence: "conf-secret", ConfluenceToken: "EXAMPLECONFLUENCETOKEN0000", ForgeAppID: "app-123",
 		Slack:      map[string]string{"ceo": "slack-secret"},
 		ForgeSites: map[string]string{"jira": ownSite, "confluence": ownSite},
 	}
@@ -311,7 +311,6 @@ func TestAnUnverifiedDeliveryIsNeverParsed(t *testing.T) {
 
 	for _, route := range []struct{ name, path string }{
 		{"github", "/webhooks/github"},
-		{"gitlab", "/webhooks/gitlab"},
 		{"jira", "/webhooks/jira"},
 		{"confluence", "/webhooks/confluence"},
 	} {
@@ -322,9 +321,6 @@ func TestAnUnverifiedDeliveryIsNeverParsed(t *testing.T) {
 			got := e.post(t, route.path, garbage, map[string]string{
 				"X-Hub-Signature-256": "sha256=" + hexMAC("wrong", garbage),
 				"X-Hub-Signature":     "sha256=" + hexMAC("wrong", garbage),
-				"webhook-signature":   "v1,bm90LWEtc2lnbmF0dXJl",
-				"webhook-id":          "msg_1",
-				"webhook-timestamp":   strconv.FormatInt(pinned.Unix(), 10),
 				"X-GitHub-Event":      "issues",
 			}).Code
 			if got == http.StatusBadRequest {
@@ -347,7 +343,6 @@ func TestAnUnsignedDeliveryReachesNothing(t *testing.T) {
 	// made this hole invisible when it was open.
 	for _, route := range []struct{ path, header string }{
 		{"/webhooks/github", "X-Hub-Signature-256"},
-		{"/webhooks/gitlab", "webhook-signature"},
 		{"/webhooks/jira", "X-Hub-Signature"},
 		{"/webhooks/confluence", "X-Hub-Signature"},
 		{"/webhooks/slack/ceo", "X-Slack-Signature"},
@@ -391,7 +386,7 @@ func TestARouteWithNoSecretHoldsTheDelivery(t *testing.T) {
 	// missing is on this side. The delivery waits at the provider and flows
 	// the moment somebody sets the secret.
 	for _, route := range []string{
-		"/webhooks/github", "/webhooks/gitlab",
+		"/webhooks/github",
 		"/webhooks/jira", "/webhooks/confluence", "/webhooks/slack/ceo",
 		"/webhooks/forge",
 	} {
@@ -947,28 +942,21 @@ func TestAClientThatHangsUpStillLeavesARecord(t *testing.T) {
 // secret among them is a secret at rest in the audit log — readable by
 // everyone who can read an event, and impossible to un-write.
 //
-// `x-gitlab-token` is one of them: GitLab sends a hook's plaintext secret
-// token verbatim in it on every delivery whenever one is set — by hand, by
-// another tool, or by a provisioner that put a signing key in `token` rather
-// than `signing_token` — and a stored delivery would keep it at rest.
+// Any app's header that ends in -token or -secret is one of them: an app that
+// echoes a hook's plaintext secret on every delivery names it after itself, so
+// a list of names would miss the next app's.
 func TestCredentialHeadersAreRedactedBeforeADeliveryIsStored(t *testing.T) {
 	t.Parallel()
 	e := newEdge(t)
-	e.secrets.GitLab = gitlabSecret
 
-	body := []byte(`{"object_kind":"issue"}`)
-	id, ts := "msg_redact", strconv.FormatInt(pinned.Unix(), 10)
-	headers := map[string]string{
-		"webhook-id":        id,
-		"webhook-timestamp": ts,
-		"webhook-signature": gitlabSignature(t, gitlabSecret, id, ts, body),
-		"X-Gitlab-Event":    "Issue Hook",
-		// The three shapes a credential arrives in.
-		"X-Gitlab-Token": "whsec_the-key-a-plaintext-hook-echoes",
-		"Authorization":  "Bearer a-real-looking-token",
-		"Cookie":         "session=abc123",
-	}
-	if got := e.post(t, "/webhooks/gitlab", body, headers).Code; got != http.StatusOK {
+	body := []byte(`{"action":"opened"}`)
+	headers := githubDelivery(body, "gh-secret")
+	// The shapes a credential arrives in.
+	headers["X-Example-Token"] = "the-key-a-plaintext-hook-echoes"
+	headers["X-Example-Secret"] = "the-secret-another-one-echoes"
+	headers["Authorization"] = "Bearer a-real-looking-token"
+	headers["Cookie"] = "session=abc123"
+	if got := e.post(t, "/webhooks/github", body, headers).Code; got != http.StatusOK {
 		t.Fatalf("the delivery was refused with %d", got)
 	}
 
@@ -981,7 +969,8 @@ func TestCredentialHeadersAreRedactedBeforeADeliveryIsStored(t *testing.T) {
 		t.Fatalf("marshal: %v", err)
 	}
 	for _, secret := range []string{
-		"whsec_the-key-a-plaintext-hook-echoes",
+		"the-key-a-plaintext-hook-echoes",
+		"the-secret-another-one-echoes",
 		"a-real-looking-token",
 		"session=abc123",
 	} {
@@ -993,7 +982,7 @@ func TestCredentialHeadersAreRedactedBeforeADeliveryIsStored(t *testing.T) {
 	// AND THE SIGNATURE SURVIVES. It is an HMAC output rather than a key, and
 	// it is the evidence that tells "the provider did not sign this" from
 	// "the provider signed it with the wrong key".
-	if !strings.Contains(string(blob), "webhook-signature") {
+	if !strings.Contains(strings.ToLower(string(blob)), "x-hub-signature-256") {
 		t.Error("the signature header was stripped, so an operator cannot " +
 			"tell an unsigned delivery from a wrongly-signed one")
 	}

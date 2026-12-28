@@ -1014,8 +1014,7 @@ func webhookSecret(
 	}
 	// rand.Text is 26 base32 characters over a 128-bit draw. GitHub
 	// accepts any string as a webhook secret and signs with it verbatim,
-	// so the only property that matters is that it is unguessable — there
-	// is no shape to satisfy, unlike the self-hosted host's whsec_ form.
+	// so the only property that matters is that it is unguessable.
 	secret, err := provision.MintSecret(ctx, opts.Sink, secretVar,
 		opts.RecreateWebhooks.Asked(), func() (string, error) { return rand.Text(), nil })
 	if err != nil {

@@ -53,6 +53,23 @@ func (s Space) SecretName(value, agent string) string {
 	return envref.SealedName(string(s)+"_", value, agent)
 }
 
+// RenewedOwner is whose keys in the engine's own part of the store, which no ${NAME}
+// reaches, the values are that modules' connections renew.
+const RenewedOwner = "module"
+
+// Renewed is the name there of a value of the company's that is fetched with one that works
+// once ([Issued.Next]).
+func (s Space) Renewed(value string) string { return RenewedOwner + "/" + string(s) + "/" + value }
+
+// RenewedAt reports the name of such a value of the connection's, whatever module the
+// connection was to when it was kept.
+func RenewedAt(connection, name string) bool {
+	space, ours := strings.CutPrefix(name, RenewedOwner+"/")
+	space, _, _ = strings.Cut(space, "/")
+	return ours && (space == "module_"+connection ||
+		strings.HasPrefix(space, "connection_"+connection+"__") || strings.HasPrefix(space, "product_"+connection+"__"))
+}
+
 // AgentSecret reports a name that one of an agent's values is sealed under at
 // the connection, whichever agent and value that is, and whatever module the
 // connection was to when it was sealed.

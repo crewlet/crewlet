@@ -11,9 +11,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
@@ -111,9 +109,6 @@ func (e *Engine) catchUpTargets(ctx context.Context) []redeliver.Target {
 	if cfg := integrations.GitHub; cfg != nil && cfg.Enabled {
 		out = append(out, e.githubCatchUp(ctx, company, cfg, env)...)
 	}
-	if cfg := integrations.GitLab; cfg != nil && cfg.Enabled {
-		out = append(out, e.gitlabCatchUp(ctx, cfg, env)...)
-	}
 	return append(out, e.moduleCatchUp(company)...)
 }
 
@@ -148,10 +143,6 @@ func vendorLimited(err error) error {
 	var hub *github.APIError
 	if errors.As(err, &hub) && hub.RateLimited {
 		return &redeliver.RateLimited{After: hub.RetryAfter, Err: err}
-	}
-	var lab *gitlab.APIError
-	if errors.As(err, &lab) && lab.RateLimited() {
-		return &redeliver.RateLimited{After: lab.RetryAfter, Err: err}
 	}
 	return err
 }
@@ -246,12 +237,6 @@ func (h *githubHook) Name() string        { return "github " + h.name }
 func (h *githubHook) Credential() string  { return h.credential }
 func (h *githubHook) Pace() time.Duration { return githubPace }
 
-// Synchronous is false: GitHub accepts a redelivery and sends it later.
-func (h *githubHook) Synchronous() bool { return false }
-
-// Wake is never needed: GitHub does not switch a hook off for failing.
-func (h *githubHook) Wake(context.Context) (bool, error) { return false, nil }
-
 func (h *githubHook) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 	deliveries, err := h.list(ctx, time.Now().Add(-github.DeliveryHorizon))
 	if err != nil {
@@ -271,99 +256,6 @@ func (h *githubHook) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 
 func (h *githubHook) Redeliver(ctx context.Context, f redeliver.Failure) error {
 	return vendorLimited(h.ask(ctx, f.Attempt))
-}
-
-// gitlabPace spaces resends spent on the GitLab token: GitLab allows five a
-// minute for every hook of a group or project, and a margin keeps a clock
-// skew from spending the sixth.
-const gitlabPace = 13 * time.Second
-
-// gitlabTokenCredential names the group Owner token every GitLab hook is
-// read and resent with.
-const gitlabTokenCredential = "gitlab token"
-
-// gitlabCatchUp is every hook this engine registered on the group and its
-// declared projects that delivers here, read with the group Owner token.
-func (e *Engine) gitlabCatchUp(ctx context.Context, cfg *config.GitLab, env *config.Resolver) []redeliver.Target {
-	admin := gitlabAdminToken(cfg, env, "")
-	if admin == "" || cfg.Provisioning == nil {
-		return nil
-	}
-	client, err := gitlab.NewClient(gitlab.ClientOptions{URL: env.Value(cfg.URL), Token: admin})
-	if err != nil {
-		log.Warn("webhook_catchup_unreadable", "vendor", "gitlab", "error", err)
-		return nil
-	}
-	group, found, err := client.GroupByPath(ctx, cfg.Provisioning.Group)
-	if err != nil || !found {
-		log.Warn("webhook_catchup_unreadable", "vendor", "gitlab",
-			"group", cfg.Provisioning.Group, "found", found, "error", err)
-		return nil
-	}
-	hooks, err := client.OwnHooks(ctx, group.ID, cfg.Provisioning.Projects, cfg.WebhookNameOrDefault(), e.webhookBase)
-	if err != nil {
-		log.Warn("webhook_catchup_unreadable", "vendor", "gitlab", "error", err)
-		return nil
-	}
-	out := make([]redeliver.Target, 0, len(hooks))
-	for _, hook := range hooks {
-		out = append(out, &gitlabHook{client: client, hook: hook, woken: e.noteHookWoken})
-	}
-	return out
-}
-
-// gitlabHook is one GitLab group or project hook as a catch-up target.
-type gitlabHook struct {
-	client *gitlab.Client
-	hook   gitlab.HookRef
-	// woken records the hook switched back on, for the pass to report.
-	woken func(ctx context.Context, hook gitlab.HookRef)
-}
-
-func (h *gitlabHook) Name() string        { return "gitlab " + h.hook.String() }
-func (h *gitlabHook) Credential() string  { return gitlabTokenCredential }
-func (h *gitlabHook) Pace() time.Duration { return gitlabPace }
-
-// Synchronous is true: GitLab answers a resend once the engine has.
-func (h *gitlabHook) Synchronous() bool { return true }
-
-func (h *gitlabHook) Wake(ctx context.Context) (bool, error) {
-	woke, err := h.client.Wake(ctx, h.hook)
-	if woke && err == nil {
-		h.woken(ctx, h.hook)
-	}
-	return woke, vendorLimited(err)
-}
-
-func (h *gitlabHook) Failed(ctx context.Context) ([]redeliver.Failure, error) {
-	events, err := h.client.FailedHookEvents(ctx, h.hook, time.Now().Add(-gitlab.EventHorizon))
-	if err != nil {
-		return nil, vendorLimited(err)
-	}
-	return redeliver.Pending("gitlab", "", gitlabAttempts(events)), nil
-}
-
-func (h *gitlabHook) Redeliver(ctx context.Context, f redeliver.Failure) error {
-	return vendorLimited(h.client.ResendHookEvent(ctx, h.hook, f.Attempt))
-}
-
-// gitlabAttempts reads GitLab's failed events as attempts. GitLab logs a
-// resend as a fresh event under the same delivery id, so every event of an
-// id but its oldest was a redelivery.
-func gitlabAttempts(events []gitlab.HookEvent) []redeliver.Attempt {
-	sorted := slices.Clone(events)
-	slices.SortFunc(sorted, func(a, b gitlab.HookEvent) int { return a.CreatedAt.Compare(b.CreatedAt) })
-	seen := map[string]bool{}
-	out := make([]redeliver.Attempt, 0, len(sorted))
-	for _, e := range sorted {
-		id := e.DeliveryID()
-		out = append(out, redeliver.Attempt{
-			ID: id, Attempt: strconv.FormatInt(e.ID, 10), At: e.CreatedAt,
-			Status: redeliver.ParseStatus(e.ResponseStatus), Redelivery: seen[id],
-		})
-		seen[id] = true
-	}
-	return out
 }
 
 // slackDeliveriesMissed reports the agents' Slack apps that took no event
@@ -397,47 +289,4 @@ func (e *Engine) slackDeliveriesMissed(ctx context.Context) []integration.Findin
 			"where Slack shows them off",
 		ActionURL: outside.SlackAppsURL,
 	}}
-}
-
-// noteHookWoken remembers that a GitLab hook was switched back on now, the
-// instant the delivery memory takes it, whether a catch-up or a pass woke it,
-// for [Engine.gitlabWokenFindings].
-func (e *Engine) noteHookWoken(ctx context.Context, hook gitlab.HookRef) {
-	key := redeliver.WokenKey("gitlab", strconv.Itoa(hook.ID))
-	if err := e.backends.Fleet.RememberDelivery(context.WithoutCancel(ctx), key); err != nil {
-		log.Warn("gitlab_hook_woken_unrecorded", "hook", hook.String(), "error", err)
-	}
-}
-
-// gitlabWokenFindings reports each of hooks that was switched back on within
-// [gitlab.EventHorizon], as long as GitLab keeps the hook's own log of the
-// failures that switched it off, counted on the delivery memory's clock read
-// after the records.
-func (e *Engine) gitlabWokenFindings(ctx context.Context, hooks []gitlab.HookRef) []integration.Finding {
-	woken := map[gitlab.HookRef]coord.Stored[coord.InDeliveries]{}
-	for _, hook := range hooks {
-		at, ok, err := e.backends.Fleet.DeliveryTaken(ctx, redeliver.WokenKey("gitlab", strconv.Itoa(hook.ID)))
-		if err != nil {
-			log.Warn("gitlab_hook_woken_unreadable", "hook", hook.String(), "error", err)
-			continue
-		}
-		if ok {
-			woken[hook] = at
-		}
-	}
-	if len(woken) == 0 {
-		return nil
-	}
-	now, err := coord.ReadStoreNow[coord.InDeliveries](ctx, e.backends.Fleet)
-	if err != nil {
-		log.Warn("gitlab_hook_woken_unreadable", "error", err)
-		return nil
-	}
-	var out []integration.Finding
-	for _, hook := range hooks {
-		if at, ok := woken[hook]; ok && !at.StoodFor(now, gitlab.EventHorizon) {
-			out = append(out, gitlab.WokenFinding(hook, at.Shown()))
-		}
-	}
-	return out
 }

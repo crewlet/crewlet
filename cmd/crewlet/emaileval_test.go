@@ -218,7 +218,7 @@ func TestEmailEvalTellsTheTwoMistakesApart(t *testing.T) {
 func TestEmailEvalEndsWhereAModelCantBeAsked(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct {
-		err   error
+		err   *llm.Error
 		asked int
 	}{
 		"signed out":   {&llm.Error{Kind: llm.KindAuth, Err: fmt.Errorf("please run /login")}, 1},
@@ -228,7 +228,7 @@ func TestEmailEvalEndsWhereAModelCantBeAsked(t *testing.T) {
 	} {
 		model := &judge{err: tc.err}
 		report, err := evaluated(t, model, &judge{})
-		if err == nil || !strings.Contains(err.Error(), tc.err.(*llm.Error).Err.Error()) || model.asked != tc.asked {
+		if err == nil || !strings.Contains(err.Error(), tc.err.Err.Error()) || model.asked != tc.asked {
 			t.Errorf("with a model that is %s the command says %v after %d questions, want why after %d:\n%s",
 				name, err, model.asked, tc.asked, report)
 		}

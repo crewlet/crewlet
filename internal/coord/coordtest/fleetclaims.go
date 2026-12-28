@@ -193,18 +193,18 @@ var claimCases = []fleetCase{{
 	// claim on the node-local store, and the same push woke the seat twice.
 	name: "only the first caller claims a delivery",
 	fn: func(h *fleetHarness) {
-		if !h.claim("gitlab|abc123", time.Minute) {
+		if !h.claim("hub|abc123", time.Minute) {
 			h.t.Fatal("the first claim was refused")
 		}
-		if h.claim("gitlab|abc123", time.Minute) {
+		if h.claim("hub|abc123", time.Minute) {
 			h.t.Fatal("a second caller claimed the same delivery")
 		}
 	},
 }, {
 	name: "different deliveries do not collide",
 	fn: func(h *fleetHarness) {
-		h.claim("gitlab|abc123", time.Minute)
-		if !h.claim("gitlab|def456", time.Minute) {
+		h.claim("hub|abc123", time.Minute)
+		if !h.claim("hub|def456", time.Minute) {
 			h.t.Fatal("one delivery's claim suppressed another")
 		}
 	},
@@ -241,7 +241,7 @@ var claimCases = []fleetCase{{
 	// it was asked lets through the duplicate it was sized to stop.
 	name: "a claim longer than the store can keep is refused",
 	fn: func(h *fleetHarness) {
-		won, err := h.f.Claim(h.ctx, "gitlab|forever", 1000*time.Hour)
+		won, err := h.f.Claim(h.ctx, "hub|forever", 1000*time.Hour)
 		if !errors.Is(err, coord.ErrTTLTooLong) {
 			h.t.Fatalf("Claim(1000h) = (%v, %v), want an error wrapping coord.ErrTTLTooLong", won, err)
 		}

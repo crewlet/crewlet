@@ -150,9 +150,9 @@ func names(all []string) bool {
 	return !slices.ContainsFunc(all, func(s string) bool { return !isWord(s) })
 }
 
-// shareOf is most, or half of what is left until ctx ends where that is less. What a
+// ShareOf is most, or half of what is left until ctx ends where that is less. What a
 // pass asks first must not cost it the time to change anything.
-func shareOf(ctx context.Context, most time.Duration) time.Duration {
+func ShareOf(ctx context.Context, most time.Duration) time.Duration {
 	if end, ok := ctx.Deadline(); ok {
 		return min(most, max(time.Until(end)/2, time.Second))
 	}

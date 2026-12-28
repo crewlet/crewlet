@@ -18,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleads"
 	"github.com/crewlet/crewlet/internal/googleanalytics"
 	"github.com/crewlet/crewlet/internal/googlecloud"
@@ -178,7 +177,6 @@ func guides() []plan.Input {
 		in("search_console", searchconsole.Guide(), searchconsole.Requirements(nil)),
 		in("admob", admob.Guide(), admob.Requirements(nil)),
 		in("adsense", adsense.Guide(), adsense.Requirements(nil)),
-		in("gitlab", gitlab.Guide(), gitlab.Requirements(nil, nothing)),
 		in("aws", aws.Guide(), aws.Requirements(nil, "Acme", nothing)),
 		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
 		in("github", github.Guide(), github.Requirements(nil, nothing)),

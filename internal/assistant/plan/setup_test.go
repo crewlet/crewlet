@@ -14,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -126,22 +125,23 @@ func TestAStepMovesOnlyWithTheSetupOrThePerson(t *testing.T) {
 // this fails.
 func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 	t.Parallel()
-	const secret = "gitlab-token-not-real"
-	reqs := gitlab.Requirements(nil, nil)
+	const secret = "api-key-not-real"
+	reqs := atlassian.Requirements(nil, nil)
 	for i := range reqs {
-		if reqs[i].Field == "admin_token" {
+		if reqs[i].Field == "api_key" {
 			reqs[i].Present, reqs[i].Stored = true, secret
 		}
 	}
-	card := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "gitlab", Requirements: reqs,
-		Prepare: gitlab.Guide().Prepare}})
-	s, ok := plan.Step(card, "admin_token")
+	card := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "atlassian", Requirements: reqs,
+		Prepare: atlassian.Guide(nil).Prepare}})
+	s, ok := plan.Step(card, "api_key")
 	if !ok || s.Kind != wire.PlanHandOff || s.Value != "" || len(s.Copy) != 0 || s.State != wire.PlanDone {
-		t.Errorf("a saved token = %+v, want a hand-off that is done, with no value", s)
+		t.Errorf("a saved key = %+v, want a hand-off that is done, with no value", s)
 	}
-	missing := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "gitlab", Requirements: gitlab.Requirements(nil, nil),
-		Prepare: gitlab.Guide().Prepare}})
-	if url, _ := plan.Step(missing, "url"); url.Kind != wire.PlanChangeStep || url.Value != "https://gitlab.com" {
+	missing := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "github",
+		Requirements: []setup.Requirement{{Field: "url", Label: "Address", Kind: setup.KindURL, Required: true,
+			Connect: true, Default: "https://github.com"}}}})
+	if url, _ := plan.Step(missing, "url"); url.Kind != wire.PlanChangeStep || url.Value != "https://github.com" {
 		t.Errorf("the address = %+v, want a form step proposing the default", url)
 	}
 	if strings.Contains(plan.Said(card, provenance.NewBoundary()), secret) {
@@ -172,11 +172,11 @@ func TestTheLiveSetupOutranksAStoredCheck(t *testing.T) {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
 
-	removed := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "gitlab", Requirements: gitlab.Requirements(nil, nil),
-		Prepare: gitlab.Guide().Prepare}, State: assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
-		"admin_token": {Outcome: wire.PlanCheckDone}}}})
-	if s, _ := plan.Step(removed, "admin_token"); s.State == wire.PlanDone {
-		t.Error("a token checked done and since removed reads done")
+	removed := plan.Build(plan.Input{Vendors: outside.BuiltIn(), Setup: plan.Setup{Kind: "atlassian", Requirements: atlassian.Requirements(nil, nil),
+		Prepare: atlassian.Guide(nil).Prepare}, State: assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
+		"api_key": {Outcome: wire.PlanCheckDone}}}})
+	if s, _ := plan.Step(removed, "api_key"); s.State == wire.PlanDone {
+		t.Error("a key checked done and since removed reads done")
 	}
 }
 
@@ -300,7 +300,7 @@ func TestAPlanAsksForWhatAnAnswerNeedsWhileItStands(t *testing.T) {
 	}
 
 	gated := func(site string) string {
-		return states(plan.Build(plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Setup: answered(t, plan.Setup{Kind: "gitlab", Requirements: []setup.Requirement{
+		return states(plan.Build(plan.Input{Vendors: outside.BuiltIn(), ID: uuid.New(), Setup: answered(t, plan.Setup{Kind: "github", Requirements: []setup.Requirement{
 			{Field: "site", Label: "Site", Kind: setup.KindChoice, Required: true, Present: true, Stored: site},
 			{Field: "address", Label: "Address", Kind: setup.KindURL, Required: true, Connect: true,
 				AskedWhen: &setup.Gate{Field: "site", In: []string{"own"}}},
@@ -353,7 +353,6 @@ func TestEveryVendorStepOfAPlanOpensTheCompanysOwnPage(t *testing.T) {
 		values outside.Values
 		want   string
 	}{
-		{"gitlab", gitlab.Guide().Prepare, outside.Values{}, outside.GitLabLegacyToken},
 		{"atlassian", atlassian.Guide(nil).Prepare, outside.Values{"org_id": {"abc-123"}},
 			"https://admin.atlassian.com/o/abc-123/api-keys"},
 	}

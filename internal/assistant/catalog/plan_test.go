@@ -11,28 +11,29 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/setup"
+	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
-// A STEP IS PROPOSED IN THE PLAN ITS CARD DRAWS: with GitLab's group and token said
+// A STEP IS PROPOSED IN THE PLAN ITS CARD DRAWS: with the guide's steps said
 // done, the address is next and is proposed; a stopped plan proposes nothing.
 // Mutation: build the preview's plan with no stored state, or ignore its
 // stop, and this fails.
 func TestAStepIsProposedInThePlanItsCardDraws(t *testing.T) {
 	t.Parallel()
-	read := resource("/setup/integrations/gitlab", `"rev-9"`, plan.Setup{Kind: "gitlab",
-		Requirements: gitlab.Requirements(nil, nil), Prepare: gitlab.Guide().Prepare})
+	read := resource("/setup/integrations/github", `"rev-9"`, plan.Setup{Kind: "github",
+		Requirements: []setup.Requirement{{Field: "url", Label: "Address", Kind: setup.KindURL, Required: true,
+			Connect: true, Default: "https://github.com", ConfigPath: "integrations.github.url"}},
+		Prepare: []setup.Step{{ID: "find-it", Text: vendortext.Plain("Find your organization.")},
+			{ID: "sign-in", Text: vendortext.Plain("Sign in there as its owner.")}}})
 	tool, _ := catalog.Lookup(catalog.DoSetupStepTool)
-	args := map[string]any{"integration": "gitlab", "step": "url"}
+	args := map[string]any{"integration": "github", "step": "url"}
 	preview := func(state assistantdomain.PlanState) error {
 		_, err := tool.Preview(plan.WithState(context.Background(), state), read, wednesday, args)
 		return err
 	}
 	prepared := assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
-		"guide-find-your-top-level-group": {Outcome: wire.PlanCheckAttested},
-		"guide-as-a-group-owner-create":   {Outcome: wire.PlanCheckAttested},
-		"guide-paste-it-here-and-test":    {Outcome: wire.PlanCheckAttested}}}
+		"guide-find-it": {Outcome: wire.PlanCheckAttested}, "guide-sign-in": {Outcome: wire.PlanCheckAttested}}}
 	if err := preview(prepared); err != nil {
 		t.Fatalf("the address after the guide was said done: %v, want it proposed", err)
 	}

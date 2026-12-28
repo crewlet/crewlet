@@ -377,7 +377,6 @@ statelog.ReanchoredRows.stored_at
 statelog.RowEnd.by
 statelog.RowEnd.from
 types.WorkBackend github
-types.WorkBackend gitlab
 types.WorkBackend jira
 types.WorkBackend native
 types.WorkItem.backend

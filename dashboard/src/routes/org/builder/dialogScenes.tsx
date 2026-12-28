@@ -55,7 +55,6 @@ function ledState(): BuilderState {
   doc.units![0]!.roles![1]!.integrations = {
     github: on,
     slack: on,
-    gitlab: on,
     jira: on,
     google_cloud: on,
     search_console: on,

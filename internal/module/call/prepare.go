@@ -53,6 +53,7 @@ type prepared struct {
 
 	writes  bool
 	account string
+	spends  string // [For.spends]
 
 	// passed says that a program reads the answer itself, and room is asked for that
 	// as it comes in ([Passed.Room]).
@@ -149,7 +150,7 @@ func (c *Caller) prepare(ctx context.Context, r *module.Request, to For) (*prepa
 // fill fills r, and signs it with as where that is there.
 func (c *Caller) fill(ctx context.Context, r *module.Request, to For, as *module.Auth) (*prepared, error) {
 	p := &prepared{
-		method: r.Method, writes: r.Writes, account: c.account(r.As, to.Agent), header: http.Header{},
+		method: r.Method, writes: r.Writes, account: c.account(r.As, to.Agent), spends: to.spends, header: http.Header{},
 		given: !strings.HasPrefix(r.URL.String(), "https://"),
 	}
 	values := c.values(ctx, p, to)

@@ -334,7 +334,7 @@ type MCPServerReference struct {
 	Segments Path
 	// EngineRead is an `mcp_env` block the engine reads by its name whether
 	// or not a server of that name is declared ([org.EngineReadMCPEnv]): a
-	// GitHub App's per-seat token, a GitLab or Atlassian account. Such a
+	// GitHub App's per-seat token, an Atlassian account. Such a
 	// block names something with no server at all, so it is never a
 	// server's alone, and removing the server leaves it in place.
 	EngineRead bool
@@ -499,14 +499,14 @@ func (c *Company) mcpServerReferences() []MCPServerReference {
 // (internal/engine/mcp.go), so a key naming no server is never read and has no
 // run-time symptom: credentials look configured while the tool server starts
 // without them. A box is given declared servers only (internal/engine/sandbox.go).
-// THE VENDOR BLOCKS ARE NAMED EVEN WITH NO SERVER: the engine reads six `mcp_env`
+// THE VENDOR BLOCKS ARE NAMED EVEN WITH NO SERVER: the engine reads four `mcp_env`
 // blocks directly by name, so an empty `mcp_servers:` is ordinary. The set comes
 // from [org.EngineReadMCPEnv] through [MCPServerReference.EngineRead], never a
 // private copy. [ToolServerName] needs no case: no server may bear it.
 func (c *Company) validateMCPServerReferences() error {
 	// KEPT TO THE COMPANY'S OWN SERVERS, which is what the message lists:
 	// telling an operator who misspelled one of their two servers that the
-	// allowed set also holds `gitlab` and `confluence` describes the engine
+	// allowed set also holds `github` and `confluence` describes the engine
 	// rather than their file.
 	declared := make(map[string]struct{}, len(c.MCPServers))
 	signedIn := map[string]bool{}
