@@ -149,28 +149,37 @@ func TestANodesConnectionsFollowItsRolesAndCores(t *testing.T) {
 }
 
 // A MAIL SERVER WITH THE MEMORY THAT THE REFERENCE GIVES IT HAS ROOM FOR ITS EMAIL, AND ONE WITH A
-// MEBIBYTE LESS HAS NOT, by the line that such a node keeps for two models with so many checks at once.
+// MEBIBYTE LESS HAS NOT, by the line that such a node keeps for two models with so many checks at once. A
+// pod keeps other lines than a machine, and crewlet-operator sizes its own by these.
 //
-// Mutations, each red: count one of the two models; leave out the processes that open the emails.
+// Mutations, each red: count one of the two models; leave out the processes that open the emails; reckon
+// a pod as a machine.
 func TestTheReferencesMailServersHaveRoomForTheirEmail(t *testing.T) {
 	t.Parallel()
-	_, row, _ := strings.Cut(MemoryReference(), "| `data` and `mail` | ")
-	row, _, _ = strings.Cut(row, " |\n")
-	figures := strings.Split(row, " | ")
-	if len(figures) != 3 {
-		t.Fatalf("the reference says of a mail server alone %q, want what it needs at one, two and four checks at once", row)
-	}
-	for i, atOnce := range []int{1, 2, 4} {
-		least, err := strconv.ParseInt(strings.NewReplacer(" ", "", "MiB", "").Replace(figures[i]), 10, 64)
-		if err != nil {
-			t.Fatalf("%q is no figure: %v", figures[i], err)
+	inPod := shape{roles: []string{"data", "ingress", "mail", "seats", "workers"}, pod: true}
+	for says, s := range map[string]shape{
+		"`data` and `mail`": {roles: []string{"data", "mail"}},
+		"The same roles in a pod, with every run in a `kubernetes` box": inPod,
+		"That one with its files on `s3`":                               inPod.on(config.ObjectBackendS3),
+	} {
+		_, row, _ := strings.Cut(MemoryReference(), "| "+says+" | ")
+		row, _, _ = strings.Cut(row, " |\n")
+		figures := strings.Split(row, " | ")
+		if len(figures) != 3 {
+			t.Fatalf("the reference says of %s %q, want what it needs at one, two and four checks at once", says, row)
 		}
-		c := &config.Company{Email: config.Email{Checks: config.EmailChecks{Model: "one", SecondModel: "two"}}}
-		c.Providers.LLM = map[string]config.LLMProvider{"one": {MaxConcurrent: atOnce}, "two": {MaxConcurrent: atOnce}}
-		n := shape{roles: []string{"data", "mail"}}.budget()
-		n.Email = nodebudget.EmailLine(c)
-		if got := fmt.Sprint(n.Holds(least*mebi), n.Holds((least-1)*mebi)); got != "true false" {
-			t.Errorf("%d checks at once, %d MiB and one less: it has room %s, want true false", atOnce, least, got)
+		for i, atOnce := range []int{1, 2, 4} {
+			least, err := strconv.ParseInt(strings.NewReplacer(" ", "", "MiB", "").Replace(figures[i]), 10, 64)
+			if err != nil {
+				t.Fatalf("%q is no figure: %v", figures[i], err)
+			}
+			c := &config.Company{Email: config.Email{Checks: config.EmailChecks{Model: "one", SecondModel: "two"}}}
+			c.Providers.LLM = map[string]config.LLMProvider{"one": {MaxConcurrent: atOnce}, "two": {MaxConcurrent: atOnce}}
+			n := s.budget()
+			n.Email = nodebudget.EmailLine(c)
+			if got := fmt.Sprint(n.Holds(least*mebi), n.Holds((least-1)*mebi)); got != "true false" {
+				t.Errorf("%s, %d checks at once, %d MiB and one less: it has room %s, want true false", says, atOnce, least, got)
+			}
 		}
 	}
 }

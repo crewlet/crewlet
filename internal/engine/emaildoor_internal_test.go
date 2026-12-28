@@ -385,12 +385,12 @@ func TestEachTestDoesWhatThePageSaysOfIt(t *testing.T) {
 }
 
 // EACH END OF A TRIAL SAYS WHAT IT IS ABOUT. A machine that has no such lock says so in one sentence, with
-// the two places that have one. A trial that came to no end, or for which the disk had no room, is no
+// the two places that have one, and in a cluster with whose Linux it is. A trial that came to no end, or for which the disk had no room, is no
 // word about the lock, so what an operator was told of one that is open stands until a trial has
 // shown that it holds.
 //
 // Mutations, each red: take any error for a lock that is open, or for no answer; end the alarm with a
-// trial that shows nothing, or with an open lock that nobody says more of.
+// trial that shows nothing, or with an open lock that nobody says more of; leave out the machine.
 func TestWhatATrialOfTheLockSays(t *testing.T) {
 	t.Parallel()
 	e := emailNode(coordmem.NewFleet(), "node-a", nil)
@@ -408,11 +408,16 @@ func TestWhatATrialOfTheLockSays(t *testing.T) {
 		"there is none, and that is all": {walled.ErrNoLock, coord.MailNo, []string{walled.ErrNoLock.Error() + "."}, before},
 		"there is none": {fmt.Errorf("mailserver: %w: it needs Linux, and this is darwin", walled.ErrNoLock), coord.MailNo,
 			[]string{"it needs Linux, and this is darwin.", "a Linux server", "Kubernetes"}, before},
+		"there is none on a cluster's machine": {fmt.Errorf("mailserver: %w: it needs Landlock (Linux 6.6.0)", walled.ErrNoLock), coord.MailNo,
+			[]string{"it needs Landlock (Linux 6.6.0), on the Kubernetes node worker-1.", "a Linux server"}, before},
 		"no room for it": {fmt.Errorf("a trial: %w: 512.0 MiB are free", mailserver.ErrNoRoom), coord.MailCantTell, []string{"`room`"}, before},
 		"no end":         {fmt.Errorf("a trial: %w", context.DeadlineExceeded), coord.MailCantTell, []string{"within a minute"}, before},
 		"something else": {errors.New("the proof says nothing"), coord.MailNo, []string{"the proof says nothing."}, before},
 	} {
-		e.email.told.past = before
+		e.email.told.past, e.email.world = before, &emailWorld{}
+		if strings.Contains(name, "cluster") {
+			e.email.world.machine = "worker-1"
+		}
 		got := e.emailLockSays(tc.err)
 		if got.Answer != tc.answer || len(got.Said) > coord.MaxMailSaidBytes || !strings.HasSuffix(got.Said, ".") {
 			t.Errorf("%s: %+v, want %s in a sentence", name, got, tc.answer)

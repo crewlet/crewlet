@@ -18,6 +18,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email/mailout"
@@ -485,16 +486,20 @@ func TestAMovedServerGoesOnReceiving(t *testing.T) {
 }
 
 // UNTIL THE WAY OUT HAS BEEN FOUND IN ORDER ONCE NOTHING LEAVES, and from then on nobody waits for a test
-// that can't tell. The door asks none of these, and an operator hears at once only of a no.
+// that can't tell. The door asks none of these, and an operator hears at once only of a no. IT IS PROVEN ANEW
+// once email was off, or the name led to another server, and for each other way out, for which an answer
+// from before says nothing.
 //
-// Mutations, each red: let what hasn't answered hold nothing back; hold back for "can't tell" for good.
+// Mutations, each red: let what hasn't answered hold nothing back; hold back for "can't tell" for good; keep
+// the proof when email goes off, when the name leads elsewhere, or over another domain, name or relay.
 func TestNothingLeavesBeforeTheWayOutIsProven(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
-		builds, dns := &scriptedTest{answer: coord.MailYes}, &scriptedTest{answer: coord.MailCantTell}
-		e.email.tests = []emailTest{builds.test("builds", true, true), dns.test("dns", false, false)}
-		e.email.tests[1].sends, e.email.tests[1].out = true, true
+		fleet := coordmem.NewFleet()
+		e := readyEmailNode(t, fleet, "node-a", emailCompany(t, emailDoc))
+		builds, dns, address := &scriptedTest{answer: coord.MailYes}, &scriptedTest{answer: coord.MailCantTell}, &scriptedTest{answer: coord.MailYes}
+		e.email.tests = []emailTest{builds.test("builds", true, true), dns.test("dns", false, false), address.test(emailAddressTest, true, false)}
+		e.email.tests[1].sends, e.email.tests[1].out, e.email.tests[2].where = true, true, emailWhereServer
 		if held := e.emailSendingHeld(); held == nil || held.Name != "dns" || !strings.Contains(held.Said, "hasn't answered yet") {
 			t.Errorf("before any test has answered sending is held back by %+v", held)
 		}
@@ -517,8 +522,91 @@ func TestNothingLeavesBeforeTheWayOutIsProven(t *testing.T) {
 		dns.says(coord.MailCantTell)
 		time.Sleep(time.Hour + time.Minute)
 		synctest.Wait()
-		if held := e.emailSendingHeld(); held != nil {
-			t.Errorf("once it was proven a test that can't tell holds back sending: %+v", held)
+		// anew holds e to waiting for its proof once more after change, and then has it proven.
+		anew := func(what string, waits bool, change func()) {
+			t.Helper()
+			dns.says(coord.MailCantTell)
+			time.Sleep(time.Hour + time.Minute)
+			if held := e.emailSendingHeld(); held != nil {
+				t.Errorf("once it was proven a test that can't tell holds back sending: %+v", held)
+			}
+			change()
+			for range 2 {
+				if held := e.emailSendingHeld(); (held != nil) != waits {
+					t.Errorf("%s sending is held back by %+v", what, held)
+				}
+				time.Sleep(5 * time.Minute)
+				synctest.Wait()
+			}
+			dns.says(coord.MailYes)
+			time.Sleep(emailEvery + time.Second)
+			synctest.Wait()
+			if held := e.emailSendingHeld(); held != nil || !e.emailDoorOpen() {
+				t.Errorf("%s, and proven anew, the door is %s, and sending is held back by %+v", what, e.mailStatus().State, held)
+			}
+		}
+		anew("with email on again", true, func() {
+			stop := stopEmailOf(t, fleet)
+			time.Sleep(emailEvery)
+			liftEmailStop(t, fleet, stop)
+		})
+		anew("with the name back", true, func() {
+			builds.says(coord.MailNo) // which shuts the door, and so nobody asks here for a name that leads elsewhere
+			address.says(coord.MailNo)
+			time.Sleep(2*emailEvery + time.Second)
+			builds.says(coord.MailYes)
+			address.says(coord.MailYes)
+			time.Sleep(2*emailEvery + time.Second)
+		})
+		for what, change := range map[string]func(*config.Email){
+			"for another domain":        func(m *config.Email) { m.Domain = "agents.example.org" },
+			"for another name":          func(m *config.Email) { m.ServerName = "mx2.agents.example.com" },
+			"for another outgoing name": func(m *config.Email) { m.OutgoingName = "out.agents.example.com" },
+			"through a relay":           func(m *config.Email) { m.Relay = theRelay },
+		} {
+			anew(what, true, func() { hasEmail(e, change) })
+		}
+		anew("with another contact", false, func() { hasEmail(e, func(m *config.Email) { m.Contact = "https://example.com/other" }) })
+	})
+}
+
+// EVERYBODY WHO LOOKS UP WHERE A CONNECTION COMES FROM HEARS THE OUTGOING NAME: a mail server that is greeted,
+// the relay, and the receiver of an email. And the entries to make are its own at once, though those of the
+// other name were worked out a moment ago.
+//
+// Mutations, each red: say `server_name` to any of the three; keep the entries for the other name.
+func TestEverybodyHearsTheOutgoingName(t *testing.T) {
+	t.Parallel()
+	const out = "out.agents.example.com"
+	named := func(m *config.Email) { m.OutgoingName = out }
+	synctest.Test(t, func(t *testing.T) {
+		e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
+		reverse := func() bool {
+			return slices.ContainsFunc(entriesOf(t, e), func(e EmailEntry) bool { return e.Type == "PTR" && e.Value == out+"." })
+		}
+		if reverse() {
+			t.Fatal("premise: the entries name it already")
+		}
+		hasEmail(e, named)
+		if !reverse() {
+			t.Error("no reverse entry is asked for under the outgoing name")
+		}
+		e.testEmailOut(t.Context())
+		if want := []string{out, out}; !slices.Equal(o.heard, want) {
+			t.Errorf("the mail servers that are greeted hear %q, want %q", o.heard, want)
+		}
+		r := throughARelay(e)
+		if e.testEmailOut(t.Context()); len(r.checks) != 1 || r.checks[0].name != out {
+			t.Errorf("the relay hears %+v, want %s", r.checks, out)
+		}
+	})
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t)
+		w.starts("node-a", func(e *Engine) { hasEmail(e, named) })
+		w.toDana("client.example")
+		w.sleeps(time.Second)
+		if got := w.outside.envelopes; len(got) != 1 || got[0].Name != out {
+			t.Errorf("the receiver hears %+v, want %s", got, out)
 		}
 	})
 }
