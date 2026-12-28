@@ -168,8 +168,8 @@ func TestSayingAnyFieldOfASeatBlockIsARaise(t *testing.T) {
 			t.Errorf("%s.%s: raised %v, want it named once", lane, name, got)
 		}
 	})
-	if judged < 20 {
-		t.Fatalf("judged %d fields, so this sweep holds nothing", judged)
+	if lanes := len(SeatAccessLanes()); judged < lanes {
+		t.Fatalf("judged %d fields of %d blocks, so this sweep holds nothing", judged, lanes)
 	}
 }
 
