@@ -266,7 +266,7 @@ The agent is told once, and may write another email. A notice that is wrong or f
 
 ### What holds email up
 
-**A server sends only while its address, its DNS entries and its way out are in order** ([its tests](#a-servers-tests)), since others take an email from any other address for a forgery. If its address changes it sends nothing, but still takes email, wakes agents and has emails checked. The company's other mail servers send meanwhile, and so does this one a few minutes after it is mended. With a relay it is the same once that takes no login, or no email from your domain: no email is given up for it, and all of them leave once it is mended.
+**A server sends only while its address, its DNS entries and its way out are in order** ([its tests](#a-servers-tests)), since others take an email from any other address for a forgery. If its address changes it sends nothing, but still takes email, wakes agents and has emails checked. The company's other mail servers send meanwhile, and so does this one a few minutes after it is mended. With a relay it is the same once that takes no login, no email from your domain, or none for now. No email is given up for it, and all of them leave once it is mended, unless the relay says no only [when it has the whole email](#through-a-relay).
 
 **When email goes off** ([why it can](#whether-there-is-email)), a check or a delivery under way breaks off at once, and is made anew as soon as email is on. Only a delivery whose last bytes are out has a minute left for the answer. Agents can still save emails. Once email is on again, everything goes on, and whoever has waited for more than a day gets the fixed sentence.
 
@@ -323,7 +323,7 @@ An email that its server brings again counts once. If the writer's name, the sub
 
 The engine opens no email itself. It starts its own binary again for that ([`crewlet email-worker`](../reference/cli.md)): one process finds out who wrote an email and what proves it, another what it says, and one more hands an agent's email to the other mail server. Every email gets new ones, so no two strangers meet in one. A fourth takes emails in. It talks with every mail server that connects, and lives as long as the engine does.
 
-Such a process holds no key, no password and nothing of the engine's environment. Before it reads a word it gives up all files, new connections and starting programs, and it doesn't run where one of them still works. The engine asks the DNS for it, takes and opens its connections, logs in at [your relay](#through-a-relay) before it hands that one over, says which address gets an email, and believes nothing it says that could not be so. A fault in the code that reads emails is then one in a process that reaches nothing.
+Such a process holds no key, no password and nothing of the engine's environment. Before it reads a word it gives up all files, new connections and starting programs, and it doesn't run where one of them still works. The engine asks the DNS for it, takes and opens its connections, logs in at [your relay](#through-a-relay) and passes on what the two say to each other, says which address gets an email, and believes nothing it says that could not be so. A fault in the code that reads emails is then one in a process that reaches nothing.
 
 **Whoever broke into the process that takes emails in** could read them all while it lives, change them, and write one of their own in the name of anybody whose mail server is connected at that moment and whose emails no signature proves. An email in the name of your own domains needs [both proofs](#what-is-turned-away) for that reason. The key for its encryption is one that this process makes for itself, so no other key is there to be found.
 
@@ -480,6 +480,8 @@ Mail servers hand each other email at port 25. Your firewall has to let others i
 | Azure | shut, [but for an enterprise agreement](https://learn.microsoft.com/en-us/troubleshoot/azure/virtual-network/troubleshoot-outbound-smtp-connectivity) |
 | DigitalOcean | [shut](https://docs.digitalocean.com/support/why-is-smtp-blocked/), as are 465 and 587 |
 
+**Nothing in front of it may hide who connects**, such as a load balancer with an address of its own. SPF, the limits of a network and who goes first at the checks all go by that address. Whoever comes with one from inside a network is told to try again later, since nobody can tell who that is.
+
 Where it stays shut outwards, your agents' email leaves through a relay.
 
 ### Through a relay
@@ -503,15 +505,13 @@ The value of the password goes into the [secret store](secret-store.md): `crewle
 2. **Have the SPF entry list the relay's servers.** Its own pages name them, mostly as `v=spf1 include:NAME -all`. Take your own server's address out: nothing leaves from there, and [an agent's container](#no-agents-container-at-port-25) could pass for your company.
 3. **Choose the port.** At 465 the connection is encrypted from its first byte, at every other by STARTTLS, and 587 is the usual one. Where your host shuts those as well, many relays answer at 2525.
 
-**The engine logs in itself**, since [no process that opens an email](#what-opens-an-email) may hold a password. It hands over the connection once it is encrypted, the certificate is good and is for `host`, and the login is done. Without a good certificate, or without encryption, the relay gets neither the password nor an email.
+**The engine logs in itself**, since [no process that opens an email](#what-opens-an-email) may hold a password. It does so once the connection is encrypted and the certificate is good and is for `host`. Without a good certificate, or without encryption, the relay gets neither the password nor an email. The process that delivers an email speaks with the relay through the engine, which keeps the connection and its encryption to itself.
 
-The test [`out_25`](#a-servers-tests) then asks the relay instead of port 25 whether it takes an email from your domain to your domain's own `postmaster`, and says what is wrong and what to do. It sends none. Crewlet tries a password that the relay refused again after ten minutes at the earliest, and a new one at once, since many relays lock an account behind a few wrong ones.
+The test [`out_25`](#a-servers-tests) then asks the relay instead of port 25 whether it takes an email from your domain to your domain's own `postmaster`, and says what is wrong and what to do. It sends none, so only an agent's email finds out that your account has sent all that it may. Nothing more is sent then, the test says why, and the next email after ten minutes tries again. Crewlet tries a password that the relay refused again after ten minutes at the earliest, and a new one at once, since many relays lock an account behind a few wrong ones.
 
-- **A relay of your own** can stand in your own network. Where its certificate is from an authority of your own, put that one's certificate, as a PEM file, into `/etc/ssl/certs` on each server, and start the engine again.
+- **A relay of your own** can stand in your own network. The SPF entry lists the address that it sends from then, which may be your mail server's. Where its certificate is from an authority of your own, put that one's certificate, as a PEM file, into `/etc/ssl/certs` on each server, and start the engine again.
 - **Some relays put a return address of their own in place of ours**, and keep the notices of [what comes back](#an-email-that-comes-back). Their web page shows them then, and no agent hears of them.
 - **Some take no email without a return address.** The [fixed sentence](#until-it-may-leave) is one, so nobody goes around in circles with an automatic reply. It never arrives through such a relay.
-
-**Nothing in front of it may hide who connects**, such as a load balancer with an address of its own. SPF, the limits of a network and who goes first at the checks all go by that address. Whoever comes with one from inside a network is told to try again later, since nobody can tell who that is.
 
 ### No agent's container at port 25
 
@@ -585,7 +585,7 @@ Each server with [the role](#the-role) can be a mail server. It opens its door, 
 | `check_model` | the first checking model has answered a question as it stands now, and can be asked: it is signed in on this server, below its limits, and its budgets have room | every minute, and every hour once the door is open | has emails wait, one by one, as they find no word |
 | `check_second_model` | the same of the second | the same | the same |
 | `address` | `server_name` points to this server | every minute, and every hour once the door is open | holds back sending |
-| `dns` | the `MX`, `A`, SPF, DKIM and DMARC [entries](#the-dns-entries) stand, so that an email from this server, signed with the company's key, is proven. With a relay the SPF entry has to list others than your servers | the same | holds back sending |
+| `dns` | the `MX`, `A`, SPF, DKIM and DMARC [entries](#the-dns-entries) stand, so that an email from this server, signed with the company's key, is proven. With a relay the SPF entry has to list others than your servers, unless the relay may send from an address of theirs | the same | holds back sending |
 | `reverse_name` | this server's address leads back to its name, or you have a relay | the same | holds back sending |
 | `out_25` | the mail server of Gmail or of Outlook.com says hello to this one at [port 25](#port-25), or [your relay](#through-a-relay) takes the login and email from your domain | the same | holds back sending |
 | `boxes_25` | [no agent's container](#no-agents-container-at-port-25) on this server reaches port 25, or nobody takes what it sends from there for your agents' email | the same | shuts the door |
