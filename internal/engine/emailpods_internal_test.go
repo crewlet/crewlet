@@ -672,7 +672,7 @@ func TestTheEnginesOwnPodsAreAsked(t *testing.T) {
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
 	SeedStore(t, &b)
-	// EMAIL GOES ON ONCE ITS WORKERS HAVE ENDED, or they would try the lock with this program.
+	// EMAIL GOES ON ONCE ITS WORKERS HAVE ENDED, or they would ask the DNS and the mail servers outside.
 	company, err := config.ParseCompanyDocument([]byte(strings.Replace(podDoc, "enabled: true", "enabled: false", 1)))
 	if err != nil {
 		t.Fatal(err)
