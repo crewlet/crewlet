@@ -173,11 +173,11 @@ func describe(s *shelf, word string) string {
 // EACH EMAIL SAYS WHOSE WORDS IT IS, and how it stands. An outsider's stand in the fence of
 // somebody outside and a colleague's in theirs, a system's and a site's are nobody's of the
 // company, and the whole answer says so once more. Only of somebody who still waits it is said
-// that they do. Of the fixed sentence there is no text. Of one of the agent's own that answers nobody it
-// says to whom it went, and about what.
+// that they do, and of one that a budget holds back, not that it is on its way. Of the fixed sentence
+// there is no text. Of one of the agent's own that answers nobody it says to whom it went, and about what.
 //
 // Mutation: fence every email as an outsider's, or a system's by the rule of a colleague's words; or
-// leave out whom the agent wrote to.
+// leave out whom the agent wrote to, or that an email has no room.
 func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 	t.Parallel()
 	by := time.Date(2026, time.December, 8, 9, 0, 0, 0, time.UTC)
@@ -206,6 +206,10 @@ func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
 			"you", "delivered", "source=email trust=own authors=agent:agent-cto"},
 		"its own to a colleague": {email.Message{State: email.StateWaiting, Out: true, Kind: email.KindColleague, Party: colleagues},
 			"you", "on its way", "source=email trust=own authors=agent:agent-cto"},
+		"its own that has no room": {email.Message{State: email.StateWaiting, Reason: book.ReasonNoRoom, Due: by, Out: true,
+			Kind: email.KindAnswer, Party: outsiders}, "you",
+			"it has not left: the limit for emails is used up. It leaves by itself, not before 8 December, 09:00 UTC",
+			"source=email trust=own authors=agent:agent-cto"},
 		"the sentence": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindSentence, Party: outsiders},
 			"the company", "delivered", ""},
 	} {

@@ -247,7 +247,9 @@ func asRead(m email.Message) emailRead {
 	e := emailRead{ID: m.ID, From: "they", At: m.At, Stands: "answered"}
 	switch m.State {
 	case email.StateWaiting:
-		e.Stands = "on its way"
+		if e.Stands = "on its way"; m.Reason == book.ReasonNoRoom {
+			e.Stands = "it has not left: the limit for emails is used up. It leaves by itself, not before " + spokenTime(m.Due)
+		}
 	case email.StateDelivered:
 		e.Stands = "delivered"
 	case email.StateUndelivered:
