@@ -1282,7 +1282,7 @@ func TestAReanchorDoneAgainSaysWhereItGoesOn(t *testing.T) {
 // WHERE ANOTHER NODE SERVES THE LOG, the command says that nothing is opened and that nobody else has to do anything, or
 // whoever runs it goes looking for the nodes that would have to take this one's snapshot.
 //
-// Mutations: answer with the words of the lost case; leave out who serves it, or what was given up.
+// Mutations: answer with the words of the lost case; leave out who serves it, what was given up, or that email is stopped.
 func TestAReanchorBesideAServedLogSaysThatNothingIsOpened(t *testing.T) {
 	t.Parallel()
 	node := newFakeCapacityNode(t)
@@ -1301,8 +1301,13 @@ func TestAReanchorBesideAServedLogSaysThatNothingIsOpened(t *testing.T) {
 		!strings.Contains(stdout, "record 41") || strings.Contains(stdout, "adopts") {
 		t.Errorf("confirmed it answers %v and says:\n%s", err, stdout)
 	}
+	if strings.Contains(stdout, "email") {
+		t.Errorf("it speaks of email, which wasn't stopped:\n%s", stdout)
+	}
 	delete(node.reanchorMore, "read_before")
-	if stdout, _, err = cli(t, confirmed...); err != nil || !strings.Contains(stdout, "which nobody could say") {
+	node.reanchorMore["email_stopped"] = true
+	if stdout, _, err = cli(t, confirmed...); err != nil || !strings.Contains(stdout, "which nobody could say") ||
+		!strings.Contains(stdout, "take and send no email until") {
 		t.Errorf("where nobody could say how far, it answers %v and says:\n%s", err, stdout)
 	}
 }

@@ -976,6 +976,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		}
 		fmt.Fprintf(stdout, "This node goes on with %s as %s it now, in generation %d. No generation was opened, and no other "+
 			"node has to do anything. %s\n", answer.Stream, servesLog(answer.ServedBy), answer.Generation, gone)
+		sayEmailStopped(stdout, answer.EmailStopped, answer.EmailStoppedAlready)
 		return nil
 	}
 	from := fmt.Sprintf("from its first surviving record, after sequence %d",
@@ -1100,15 +1101,20 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		fmt.Fprintf(stdout, "It went past %s, with the force flag: what only their rows hold is given up.\n",
 			words.And(past))
 	}
+	sayEmailStopped(stdout, answer.EmailStopped, answer.EmailStoppedAlready)
+	return nil
+}
+
+// sayEmailStopped says that a reanchor stopped the agents' email, or gave up more beside a stop that stood already.
+func sayEmailStopped(stdout io.Writer, stopped, already bool) {
 	switch {
-	case answer.EmailStoppedAlready:
+	case already:
 		fmt.Fprintln(stdout, "The agents' email was stopped already, and this gave up more. Whoever has looked for that stop "+
 			"has to look anew before it is lifted: `crewlet email status` says why, and what to look at first.")
-	case answer.EmailStopped:
+	case stopped:
 		fmt.Fprintln(stdout, "The agents take and send no email until an administrator lifts the stop: "+
 			"`crewlet email status` says why, and what to look at first.")
 	}
-	return nil
 }
 
 // reanchorStandings prints, before the first reanchor, every log that lost records
@@ -1134,7 +1140,11 @@ func servesLog(nodes []string) string {
 	if len(nodes) == 1 {
 		return nodes[0] + " serves"
 	}
-	return words.And(nodes) + " serve"
+	said := make([]words.Said, len(nodes))
+	for i, node := range nodes {
+		said[i] = words.Said(node)
+	}
+	return words.And(said) + " serve"
 }
 
 // reanchorCaseText is what a reanchor of this case would do, in the words an
