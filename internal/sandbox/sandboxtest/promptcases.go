@@ -301,11 +301,11 @@ func testSeveralQuestionsLeaveTheRowAsOneDoes(t *testing.T, s sandbox.PendingSto
 	ctx := t.Context()
 	asked := func(ask sandbox.Ask) string {
 		t.Helper()
-		launch := JobOf(t, s, "t1")
+		launch := mustGetIn(ctx, t, s, "t1").LaunchID
 		if got, err := s.RecordAsk(ctx, "t1", launch, ask); err != nil || got != sandbox.AskRecorded {
 			t.Fatalf("RecordAsk = %q, %v; want it recorded", got, err)
 		}
-		row := mustGet(t, s, "t1")
+		row := mustGetIn(ctx, t, s, "t1")
 		if !reflect.DeepEqual(row.Questions, ask.Questions) || !reflect.DeepEqual(row.Decision, ask.Decision) {
 			t.Fatalf("the row asks %+v (decision %+v), want the ask's %+v (%+v)", row.Questions, row.Decision,
 				ask.Questions, ask.Decision)
@@ -334,7 +334,7 @@ func testSeveralQuestionsLeaveTheRowAsOneDoes(t *testing.T, s sandbox.PendingSto
 		if _, ok, err := s.RecordAnswer(ctx, "t1", launch, answerOf(id, "Postgres"), sandbox.Fence{}); err != nil || !ok {
 			t.Fatalf("RecordAnswer = %v, %v", ok, err)
 		}
-		if row := mustGet(t, s, "t1"); len(row.Questions) != 2 {
+		if row := mustGetIn(ctx, t, s, "t1"); len(row.Questions) != 2 {
 			t.Fatalf("the questions left the row before their answer was given: %+v", row.Questions)
 		}
 		if _, ok, err := s.StepHold(ctx, "t1", launch,
