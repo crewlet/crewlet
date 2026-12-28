@@ -258,8 +258,10 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 		return refused(tools.RefusalForbidden, tool+": nothing was sent. A system that the company listed sent this email, and "+
 			"nobody reads an answer to it."), nil
 	}
-	text := argString(args, "text")
-	if strings.TrimSpace(text) == "" {
+	// A run that was asked for other words read its own first ones in a fence, and may send that
+	// along.
+	text := strings.TrimSpace(unfence(turn, argString(args, "text")))
+	if text == "" {
 		return failedArg("text", tool+": `text` is empty. Write the whole answer there."), nil
 	}
 	quoted, err := quotedSources(args)

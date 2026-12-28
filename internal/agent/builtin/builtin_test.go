@@ -414,6 +414,11 @@ func TestEveryBuiltinDeclaresWhetherItWritesWhereAHumanCanRead(t *testing.T) {
 		builtin.ScheduleFollowUpTool: false,
 		builtin.ListFollowUpsTool:    false,
 		builtin.CancelFollowUpTool:   false,
+		// AND ITS OWN EMAIL: an answer is read by whoever wrote, and that none comes
+		// by nobody.
+		builtin.SendEmailTool:  true,
+		builtin.ReadEmailTool:  false,
+		builtin.CloseEmailTool: false,
 		// A GROWTH PRODUCT'S: its reads are reads; every other class changes
 		// or asks to change the company's vendor account.
 		growthReadTool:    false,
@@ -677,6 +682,8 @@ func fullDeps(t *testing.T) builtin.Deps {
 		Sessions: newKeptSessions(t).deps(),
 		// AND ITS OWN FOLLOW-UPS, the three tools over one book.
 		FollowUps: (&followUpLedger{}).deps(),
+		// AND ITS OWN EMAIL, over a book that holds none.
+		Email: emailDepsOver(&shelf{}),
 	}
 }
 
