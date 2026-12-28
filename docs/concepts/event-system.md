@@ -296,6 +296,17 @@ The agent seat that owns an [atlas](atlas.md) entry is woken when the entry drif
 - **One conversation per entry, and nobody sent it.** Two entries are two turns. The wake names no sender and no actor, its writer the engine, and carries no body: the entry's id, its kind and the change classes are all it says.
 - **Not held, skipped.** Unlike other mail, a wake for a seat that is paused, unplaced or parked on its budget or its models is not published at all, so it is not waiting, out of date, when the seat resumes.
 
+### Email wakes
+
+An [email](email.md#an-email-wakes-its-agent) that the checks let in is a row of the company's book of emails, and so is one that an agent wrote. Every mail server whose door is open reads the rows that are due and publishes the wake on `crewlet.notifications.inbound` as a delivery of source `email`, the alarms' route ([ADR-0012](../../adr/0012-a-wake-is-derived-not-published.md)).
+
+- **The row is the record, and says when it is due**: at once, and again after 1, 4 and 12 hours for an email that no turn has worked. So a publish that the broker refused is made again a minute later, and one that got lost by the hour.
+- **One wake an email.** Its id is the email's own, so a copy from another server or of a later hour collapses into the wake it already made. What an agent is told of an email of its own has an id made of that email, where it stands and how often other words were asked for, since one email can have several things to tell.
+- **One conversation per thread** (`email:<thread>`). An outsider's wake names the engine as its writer, which states it [for them](#inbox-batching--coalescing), and waits with the background. A colleague's is theirs, and rides [the priority lane](#a-person-waiting-goes-first-the-priority-lane) as a chat message of theirs does.
+- **It waits in the book, not in the inbox.** While its agent is paused no wake is published, and an agent gets the emails of outsiders whom nobody has answered yet three at a time, so a burst of strangers fills no inbox.
+- **Never read by a run under way.** It says nothing that a run could take as a message about its work, so it waits for the run of its thread and is a turn of its own.
+- **Asked for once more before its turn starts.** The dispatcher asks the book, and an email that got the fixed sentence, was erased or needs nothing more is acked without a turn (`email_wake_over`). Where the book can't be read the turn runs, since what it writes goes through the book again.
+
 ### A module's event wakes agents
 
 A [module](https://github.com/crewlet/crewlet/issues/3722) is an integration that is not part of the engine. Its `module.yaml` says which deliveries are events, whom each one wakes and what those agents are told, and one parser reads the deliveries of every module by it.
@@ -470,6 +481,7 @@ The one exception is the seen-through mark above, which keys on the thread, neve
 - Slack: the **whole channel for top-level DM and group-DM messages** (`channel_type` `im`/`mpim`, or a `D`-prefixed channel id when the variant omits the field), so rapid top-level DM messages are one batch; a DM *thread reply* keeps its thread key so the merged trigger never carries the wrong reply target. Elsewhere channel + thread root (`slack:C9:1718.001`): a top-level channel message keys on its own `ts` so replies join it, while unrelated asks in a shared channel never merge.
 - A schedule's fire: its **schedule's conversation**, `schedule/<scope>/<scope id>/<name>` with each part escaped as a URL path segment (`notify.ScheduleConversation`), the scheduler's own stamp. Fires that waited in a seat's inbox together reach it together and run once, as the latest (see [Scheduling](scheduling.md#fires-that-wait-in-a-seats-inbox)).
 - A work pickup: the item's conversation (`work:task:<id>`), one conversation with the item's other wakes.
+- An email: its thread (`email:<thread>`). What an agent is told of an email of its own is a partition by itself.
 - Everything else (a `task_assigned` no schedule names, notifications without a derivable conversation) keys uniquely on the event id and is **never coalesced**; single-event partitions follow the unbatched dispatch path.
 
 **Conversation identities** (`notify.Prompt.ConversationIdentity`, namespaced the same way) are the SECOND key, the one that outlives the drain. [Conversation sessions](conversation-sessions.md) carry what the seat did into that conversation's **next** turn, which continues the session its last turn left, and the turn telemetry is stamped with the identity so history can be asked for by thread. The `event:{uuid}` fallback serves both keys, so those consumers store nothing for a trigger without a real conversation (no later message could reproduce the key).
@@ -537,7 +549,7 @@ A `NotificationsCoalesced` telemetry event records each merge for the dashboard 
 
 With the window at `0`, an idle-agent burst worst-cases at **two** turns (the first message wakes the agent; everything arriving during that turn coalesces into one follow-up per conversation), never N.
 
-**Relation to the rate limiter.** `notification_rate_limit` (the notification service's valve, default off) *drops* notifications above N per seat per second: purely a safety valve against webhook storms and loops. Burst handling is coalescing's job (a coalesced comment is context preserved, a dropped one lost).
+**Relation to the rate limiter.** `notification_rate_limit` (the notification service's valve, default off) *drops* notifications above N per seat per second: purely a safety valve against webhook storms and loops. Burst handling is coalescing's job (a coalesced comment is context preserved, a dropped one lost). It neither counts nor drops an [email](#email-wakes), which is held to limits of its own: strangers who write many would else use up what lets a colleague's message through.
 
 The one burst it paces rather than drops is a REPLAY's ([Dead letters](#dead-letters)): the inbound group's unhandled deliveries and a wake feed's dead letters, whose wakes it marks. A wake the valve refuses waits for its one-second window to reopen and is asked once more; one still refused is kept for a later replay, or, relayed by a feed's replay, failed as the node's own for its group to redeliver; never skipped. Replayed wakes count in a bucket of their own at the same limit, so a replay never spends a slot the live path would drop a wake for: during one, a seat can be woken up to twice its limit a second.
 
