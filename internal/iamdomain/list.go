@@ -336,9 +336,10 @@ func (r *Reader) Person(ctx context.Context, id string) (PersonRow, error) {
 // PersonAtAddress is the directory row of whoever holds the address that blinds to blind
 // ([Blinder.Email]), and the zero row for nobody.
 //
-// BOTH ANSWERS ARE PROVED against end, the identity log's last sequence read BEFORE this
-// call ([provedAbsent]): an email is worked for whom this names, and one that was suspended
-// a moment ago is named nowhere.
+// WHATEVER STAGE THEY ARE AT: somebody suspended is named as suspended, so whoever asks looks at
+// [PersonRow.Stage]. Both answers are proved against end, the identity log's last sequence read
+// BEFORE this call ([provedAbsent]): an email is worked for whom this names, and somebody who
+// was suspended a moment ago must not be named as active.
 //
 // ONE BLIND IS MANY ADDRESSES, since it leaves a plus tag out ([iam.NormalizeEmail]). Who has
 // to know that this very address is theirs opens [PersonRow.EmailSealed].
