@@ -76,6 +76,10 @@ type NodeAway struct {
 	// until one that didn't.
 	Failed *NodeFailure `json:"failed,omitempty"`
 
+	// LastCopies is what a start of the node can take away for good, for whoever starts it: of one that
+	// somebody stopped, and until it is started again, or that somebody forced to restart.
+	LastCopies LastCopies `json:"last_copies,omitzero"`
+
 	// Trying is how long its engine has been starting: each start since it last ran, for
 	// as long as that one said so, added up by the clocks of the processes themselves.
 	Trying time.Duration `json:"trying,omitempty"`
@@ -85,6 +89,14 @@ type NodeAway struct {
 
 	// Extra is what a later build says of its node that this one can't read.
 	Extra map[string]json.RawMessage `json:"-"`
+}
+
+// LastCopies is the streams whose last whole copy a node may hold, which its broker stopped writing: the
+// next start can cut each down to what the others hold. The zero value is none.
+type LastCopies struct {
+	// Streams is how many, and Known whether the others' copies are known to lack messages.
+	Streams int  `json:"streams"`
+	Known   bool `json:"known,omitempty"`
 }
 
 // NodeFailure is a node's engine that can't start, or couldn't go on: what the last start of
@@ -313,6 +325,9 @@ func (n NodeAway) Validate() error {
 	case TextBytes(n.Waits) > MaxAwayWaitsBytes:
 		return fmt.Errorf("%w: what it waits for takes %d bytes stored, and at most %d",
 			ErrInvalidNodesAway, TextBytes(n.Waits), MaxAwayWaitsBytes)
+	case n.LastCopies.Streams < 0 || n.LastCopies.Known && n.LastCopies.Streams == 0:
+		return fmt.Errorf("%w: it says that %s may hold the last copies of %d streams", ErrInvalidNodesAway, n.Node,
+			n.LastCopies.Streams)
 	case n.Since.IsZero() || n.Until.IsZero():
 		return fmt.Errorf("%w: it needs when %s was told and when it lapses", ErrInvalidNodesAway, n.Node)
 	case n.State == AwayFailed && n.Failed == nil:

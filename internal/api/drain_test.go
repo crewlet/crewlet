@@ -216,6 +216,21 @@ func TestADrainingNodeStillStopsEmail(t *testing.T) {
 	}
 }
 
+// A QUESTION THAT IS ASKED IN A BODY IS A READ, and a draining node answers it: whoever stops the
+// email of a company of one node looks there for what waits to go out. An erase isn't one.
+//
+// Mutation: take every POST for a write.
+func TestADrainingNodeStillAnswersAQuestionInABody(t *testing.T) {
+	t.Parallel()
+	a := drainingApp(t, true)
+	if list := send(t, a, http.MethodPost, "/email/messages/search"); list.Code != http.StatusOK {
+		t.Errorf("a draining node answered the list of emails %d %s, want it served", list.Code, list.Body)
+	}
+	if erase := send(t, a, http.MethodPost, "/email/erase"); !refusedForDraining(t, erase) {
+		t.Errorf("a draining node answered an erase %d %s, want it refused", erase.Code, erase.Body)
+	}
+}
+
 func TestNothingIsRefusedForDrainingBeforeADrain(t *testing.T) {
 	t.Parallel()
 	// The counterfactual. Nothing above is refused for draining on a node

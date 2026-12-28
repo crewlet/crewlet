@@ -68,6 +68,14 @@ func (e *Engine) stoppedWritesReading(out *statelog.Reading) {
 		aside := b.SteppedAside()
 		out.StoppedWritesAside, out.StoppedWritesKept = aside.Off, aside.Kept
 	}
+	if out.StoppedWrites == 0 {
+		return
+	}
+	last := e.heardLastCopies().noted()
+	out.StoppedWritesLast, out.StoppedWritesLastKnown = last.Streams, last.Known
+	if back := e.goingBack.Load(); back != nil && last.Streams > 0 {
+		out.StoppedWritesStays, out.StoppedWritesBackBy = back.stays, back.by
+	}
 }
 
 // stoppedWrites fills out with stops, the widest first, naming the one that costs the

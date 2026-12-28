@@ -292,7 +292,10 @@ func TestWhoCrashedIsWaitedForUntilItsCopyStaysWhole(t *testing.T) {
 						t.Fatal(err)
 					}
 					for j := range got.Settling {
-						got.Settling[j].Up = got.Settling[j].Up.Truncate(time.Second)
+						if until := got.Settling[j].Until; !until.Equal(began.Add(settledFor)) {
+							t.Errorf("it is waited for until %v at the latest, want %v after it was heard first", until.Sub(began), settledFor)
+						}
+						got.Settling[j].Up, got.Settling[j].Until = got.Settling[j].Up.Truncate(time.Second), time.Time{}
 					}
 					if !slices.Equal(got.Settling, tc.settling[i]) || slices.Equal(got.Uncompared["S"], []string{"c"}) != tc.uncompared[i] ||
 						slices.Equal(got.Lacking["S"], []string{"c"}) != tc.lacks {

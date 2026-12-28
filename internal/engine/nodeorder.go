@@ -69,13 +69,15 @@ type NodeOrder struct {
 
 	// Now is not to wait: a turn still running is ended where it is, for the next
 	// holder of its seat to run again, a stop ends what agents run in boxes there, and
-	// neither it nor a restart waits for the rest of the fleet. Given to a node that carries
-	// out the order already, it ends the waiting.
+	// neither it nor a restart waits for the rest of the fleet, but a restart does for copies of
+	// the node's own that may be the last whole ones ([LastCopies]). Given to a node that
+	// carries out the order already, it ends the waiting.
 	Now bool
 
 	// Force is to go although another node is away, although the fleet's broker or its
 	// company can't do without this one, or although it wouldn't start again; or though any
-	// of it couldn't be told. What the node runs is waited for all the same.
+	// of it couldn't be told. What the node runs is waited for all the same. Of its own copies
+	// that may be the last whole ones it is a word on those that the answer to it warns of.
 	Force bool
 
 	// By is who asked.
@@ -220,6 +222,8 @@ type goesFor struct {
 	reason coord.AwayReason
 	// forced is to wait for nothing it is judged by, and hurried for no work either.
 	forced, hurried bool
+	// past is what it goes past, by whoever forced it.
+	past pastLast
 	// replaced is closed once another took its place.
 	replaced chan struct{}
 }
@@ -230,15 +234,16 @@ func newNodeOrders() *nodeOrders {
 		pause: func() time.Duration { return brokerleave.Pause(rand.N[time.Duration]) }}
 }
 
-// carriesOut has the node do what order says from here on, for reason: beside what it was told
-// before where it is told that again.
-func (o *nodeOrders) carriesOut(order NodeOrder, reason coord.AwayReason, again bool) {
-	next := &goesFor{reason: reason, forced: order.Force, hurried: order.Now, replaced: make(chan struct{})}
+// carriesOut has the node do what next says from here on: beside what it was told before where it is
+// told that again.
+func (o *nodeOrders) carriesOut(next goesFor, again bool) {
+	next.replaced = make(chan struct{})
 	last := o.goes.Load()
 	if again && last != nil {
 		next.forced, next.hurried = next.forced || last.forced, next.hurried || last.hurried
+		next.past = next.past.and(last.past)
 	}
-	o.goes.Store(next)
+	o.goes.Store(&next)
 	if last != nil {
 		close(last.replaced)
 	}
@@ -288,6 +293,9 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 	}
 	done, err := e.orders.taking.take(ctx)
 	if err != nil {
+		if order.Op.goesDown() { // No copy was compared for it either, and forcing it is offered.
+			err = e.besideItsCopies(ctx, e.awayFor(order).Reason, err)
+		}
 		return coord.NodeAway{}, err
 	}
 	defer done()
@@ -302,10 +310,16 @@ func (e *Engine) orderSelf(ctx context.Context, order NodeOrder, from string) (c
 		}
 		if err = e.mayGo(ctx, &t, starts); err != nil {
 			if order.Op.goesDown() {
-				err = e.besideItsCopies(ctx, err)
+				err = e.besideItsCopies(ctx, t.entry.Reason, err)
 			}
 			return coord.NodeAway{}, err
 		}
+	}
+	switch {
+	case order.Op == NodeStop:
+		t.entry.LastCopies = e.stopLeaves(ctx, t.entry.LastCopies)
+	case order.Op == NodeRestart && order.Force:
+		e.forcesLast(ctx, &t)
 	}
 	return e.carryOut(ctx, t, from, func() error { return nil })
 }
@@ -337,6 +351,8 @@ type taken struct {
 	// until it is back ([Engine.mayGo]). An order that is again, or forced, has neither.
 	holds awayHolds
 	lone  []string
+	// past is what an order that is forced goes past ([Engine.forcesLast]).
+	past pastLast
 	// settings are those that a change moves which is what the node goes down for, by path.
 	settings []string
 }
@@ -392,7 +408,7 @@ func (e *Engine) carryOut(ctx context.Context, t taken, from string, last func()
 		e.away.put(entry)
 	} else if err := undecided(e.away.claim(ctx, entry, t.holds)); err != nil {
 		if order.Op.goesDown() {
-			err = e.besideItsCopies(ctx, err)
+			err = e.besideItsCopies(ctx, entry.Reason, err)
 		}
 		return coord.NodeAway{}, err
 	}
@@ -427,7 +443,7 @@ func (e *Engine) carryOut(ctx context.Context, t taken, from string, last func()
 	if order.Now {
 		o.hurry.say()
 	}
-	o.carriesOut(order, entry.Reason, t.again)
+	o.carriesOut(goesFor{reason: entry.Reason, forced: order.Force, hurried: order.Now, past: t.past}, t.again)
 	if order.Op.goesDown() {
 		e.goDown(entry)
 	} else {
@@ -602,7 +618,7 @@ func (e *Engine) spared(ctx context.Context, reason coord.AwayReason, holds away
 	stays := reason == coord.AwayStop
 	// BEFORE ANYTHING IS READ THAT ITS OWN BROKER REFUSES: who else is away, and who does what it does.
 	if stays && e.unwritten().metadata {
-		return spare{}, &ListUnwritten{Node: e.id}
+		return spare{}, &ListUnwritten{Node: e.id, Last: e.askLastCopies(ctx)}
 	}
 	others, err := e.away.others(ctx, holds)
 	if err != nil {
@@ -627,12 +643,19 @@ func (e *Engine) spared(ctx context.Context, reason coord.AwayReason, holds away
 
 // ListUnwritten is a stop refused because the node's own broker no longer writes its list of streams, so
 // that it refuses whatever a stop is judged by, for the whole fleet. Its next start alone mends that.
-type ListUnwritten struct{ Node string }
+type ListUnwritten struct {
+	Node string
+	// Last is what keeps it from being restarted first, nil for nothing.
+	Last *LastCopies
+}
 
 func (l *ListUnwritten) Error() string { return "engine: " + l.Why() }
 
 // Why is what keeps the node, in a sentence's words.
 func (l *ListUnwritten) Why() string {
+	if l.Last != nil {
+		return l.Node + " no longer writes its list of streams, so whether the others can do without it can't be told"
+	}
 	return l.Node + " no longer writes its list of streams and has to be restarted before it is stopped"
 }
 
@@ -646,7 +669,10 @@ func whyHeld(err error) (string, bool) {
 	var boxes *boxesHold
 	var kept *brokerleave.NotSpared
 	var unwritten *ListUnwritten
+	var last *LastCopies
 	switch {
+	case errors.As(err, &last):
+		return last.Why(), true
 	case errors.As(err, &unwritten):
 		return unwritten.Why(), true
 	case errors.As(err, &away):
@@ -736,6 +762,10 @@ func (e *Engine) held(ctx context.Context, goes *goesFor, boxes *boxWait) (judge
 	}
 	by := judgement{terms: brokerleave.Unasked}
 	if goes.forced || goes.hurried {
+		// NEITHER FORCE NOR NOT TO WAIT IS A WORD ON A COPY that stopped since, or that nobody was told of.
+		if goes.reason == coord.AwayRestart {
+			return by, e.staysForLast(ctx, goes.past)
+		}
 		return by, nil
 	}
 	ctx, done := until(ctx, errNotToWait, goes.replaced)
@@ -775,20 +805,25 @@ var errToldOtherwise = errors.New("engine: the node was told otherwise meanwhile
 // THEY ARE ASKED BEFORE taking IS HELD, for which an order waits: they have seconds to answer. One
 // not to wait ends the question.
 func (e *Engine) goesNow(ctx context.Context, goes *goesFor, by judgement) error {
+	var leaves coord.LastCopies
+	if says, _ := e.away.current(); goes.reason == coord.AwayStop {
+		leaves = e.stopLeaves(ctx, says.LastCopies)
+	}
 	asking, asked := until(ctx, errNotToWait, goes.replaced)
 	back, err := e.leavesBroker(asking, by.terms)
 	asked()
 	if err != nil {
 		return err
 	}
-	if err = e.takesTurn(ctx, goes, by.holds); err != nil {
+	if err = e.takesTurn(ctx, goes, by.holds, leaves); err != nil {
 		back()
 	}
 	return err
 }
 
-// takesTurn is [Engine.goesNow] once the broker's other members count this node as gone.
-func (e *Engine) takesTurn(ctx context.Context, goes *goesFor, holds awayHolds) error {
+// takesTurn is [Engine.goesNow] once the broker's other members count this node as gone. leaves is what
+// whoever starts it after a stop has to know, which may have come to be so since it was told to stop.
+func (e *Engine) takesTurn(ctx context.Context, goes *goesFor, holds awayHolds, leaves coord.LastCopies) error {
 	o := e.orders
 	done, err := o.taking.take(ctx)
 	if err != nil {
@@ -798,6 +833,7 @@ func (e *Engine) takesTurn(ctx context.Context, goes *goesFor, holds awayHolds) 
 	if o.goes.Load() != goes {
 		return errToldOtherwise
 	}
+	changed := goes.reason == coord.AwayStop && e.away.leaves(leaves)
 	entry, on := e.away.current()
 	if on && holds != nil && entry.State == coord.AwayWaiting {
 		entry.State, entry.Waits = coord.AwayDrained, ""
@@ -805,7 +841,9 @@ func (e *Engine) takesTurn(ctx context.Context, goes *goesFor, holds awayHolds) 
 			return err
 		}
 	}
-	o.going = true
+	if o.going = true; on && changed {
+		e.goDown(entry)
+	}
 	return nil
 }
 
@@ -816,7 +854,11 @@ func (e *Engine) saysItWaits(ctx context.Context, held error) {
 		return
 	}
 	e.away.at(coord.AwayWaiting, why)
-	log.WarnContext(ctx, "node_waits_to_go", "node", e.id, "detail", why, "hint", waitsHint(e.besideItsCopies(ctx, held)))
+	reason := coord.AwayRestart
+	if says, on := e.away.current(); on {
+		reason = says.Reason
+	}
+	log.WarnContext(ctx, "node_waits_to_go", "node", e.id, "detail", why, "hint", waitsHint(e.besideItsCopies(ctx, reason, held)))
 }
 
 // waitsHint is what a node that waits says of not waiting, held as [Engine.besideItsCopies] has it.
@@ -824,7 +866,12 @@ func (e *Engine) saysItWaits(ctx context.Context, held error) {
 // minute ([HoldsMore.Early]), though it is taken as a person's word.
 func waitsHint(held error) string {
 	more, is := errors.AsType[*HoldsMore](held)
+	last, isLast := errors.AsType[*LastCopies](held)
 	switch {
+	case isLast:
+		return more.Way(last.Hint())
+	case is && more.Last != nil && !more.Early():
+		return "it goes once that is over. If that takes too long, " + more.Way(more.Last.Hint()) + ": " + more.Last.Risk()
 	case more.Sure():
 		return "it goes once that is over. Until no copy lacks what its own hold, it is not to be told to go without " +
 			"waiting: messages that only its copies hold may be lost then"

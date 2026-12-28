@@ -1096,9 +1096,9 @@ func TestANameNobodyResolvedIsDecidedBeforeTheDirectoryIsAsked(t *testing.T) {
 
 // NO LOGIN OR SEAT IS THE OWNER OF AN UNRESOLVED OBJECT.
 //
-// Steering a turn or a meet, reading a run's trail, and watching and taking its
-// browser are decided first under [authz.UnresolvedOwner], before the record naming
-// the run's seat is read. No grammar a principal is named in admits it, so
+// Steering a turn or a meet, reading a run's trail or an email, and watching and taking a
+// run's browser are decided first under [authz.UnresolvedOwner], before the record naming
+// the seat is read. No grammar a principal is named in admits it, so
 // the self arm never admits on it; and it is not empty, so the owner-or-lead
 // class reaches its lead arm rather than refusing every caller as unnamed.
 // Mutation: without its parentheses the sentinel is a seat handle; emptied,
@@ -1117,7 +1117,7 @@ func TestNoLoginOrSeatIsTheOwnerOfAnUnresolvedObject(t *testing.T) {
 	unresolved := authz.Object{Kind: authz.KindPerson, ID: uuid.NewString(),
 		Owner: owner, Unresolved: true}
 	for _, action := range []authz.Action{authz.ActionTurnSteer, authz.ActionMeetSteer,
-		authz.ActionSeatTrailRead, authz.ActionBrowserWatch, authz.ActionBrowserControl} {
+		authz.ActionSeatTrailRead, authz.ActionBrowserWatch, authz.ActionBrowserControl, authz.ActionEmailRead} {
 		t.Run(string(action), func(t *testing.T) {
 			t.Parallel()
 			for _, c := range []struct {

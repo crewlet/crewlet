@@ -214,12 +214,13 @@ func joined(r Row, p private) (book.Row, error) {
 			Party:  email.Party{Who: r.Who, Address: p.Address, Name: p.Name, Seat: p.Seat, Proof: p.Proof},
 			SPF:    r.SPF,
 			Return: p.Return, Subject: p.Subject, MessageID: p.MessageID, Refers: p.Refers,
-			Tries: r.Tries, Rewrites: r.Rewrites, At: instant(r.At), Due: instant(r.DueAt), AnswerBy: instant(r.AnswerBy),
+			Tries: r.Tries, Rewrites: r.Rewrites, Size: r.Size,
+			At: instant(r.At), Due: instant(r.DueAt), AnswerBy: instant(r.AnswerBy),
 		},
 		Keys: book.Keys{Agent: r.AgentKey, Same: r.SameKey, Word: r.WordKey, Message: r.MessageKey,
 			Return: r.ReturnKey, Address: r.AddressKey, Writer: r.WriterKey, Domain: r.DomainKey, Ref: r.Ref},
 		Word: r.Word, Asked: instant(r.AskedAt), Silent: r.Silent, Counted: instant(r.CountedAt), Sent: instant(r.SentAt),
-		Size: r.Size, New: r.New, Shuts: r.Shuts, Handed: instant(r.HandedAt), Told: r.Told,
+		New: r.New, Shuts: r.Shuts, Handed: instant(r.HandedAt), Told: r.Told,
 		By: r.ClaimedBy, Claims: r.Claims, Copies: r.Copies, Leaving: r.Leaving,
 	}
 	for _, id := range []struct {

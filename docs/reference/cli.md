@@ -37,9 +37,9 @@ subcommand below is served by it.
 | `crewlet gitlet import <source-url> <name> -local [config] [-git PATH] [-dry-run]` | Push another host's repository (GitHub, GitLab, any URL your git clones) into an existing one, as you, in steps each within `code.limits.max_push_bytes`; your git clones and pushes, the engine dials nothing. Refuses up front what it sees in the source (a blob past the blob limit, a history already past the repository limit as one pack), stops before a step that would pass that limit, skips a forge's pull refs, and **resumes** a failed run when rerun |
 | `crewlet gitlet purge-unreachable <name> [config] [-op-id ID]` | Ask a repository's maintainer to drop every object no branch or tag reaches (a force-pushed secret, a deleted branch's leftovers), with no grace. **A person's alone**, through your token; answered once the request is recorded, with the serving node and what still holds the objects |
 | `crewlet gitlet credential [-token-env NAME] get` | git's credential helper for Gitlet: answers with the API token in `$CREWLET_API_TOKEN` as password, over HTTPS (or plain http to this machine) only, storing nothing |
-| `crewlet fleet restart <node> [config] [-mode MODE] [-now] [-force] [-wait]` | Have a node finish its work, go down and be started again, through any running node. Refused while another node is away, the broker needs this one or it wouldn't start again, unless `-force`. Token takes `admin` |
+| `crewlet fleet restart <node> [config] [-mode MODE] [-now] [-force] [-wait]` | Have a node finish its work, go down and be started again, through any running node. Refused while another node is away, the broker needs this one, its copies of some streams may be the last whole ones, or it wouldn't start again, unless `-force`. Token takes `admin` |
 | `crewlet fleet drain <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, take no more and go on serving, until it is restarted. Token takes `admin` |
-| `crewlet fleet stop <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, go down and stay down until it is started. Refused while another node is away, or the company or the broker needs this one, unless `-force`. Token takes `admin` |
+| `crewlet fleet stop <node> [config] [-now] [-force] [-wait]` | Have a node finish its work, go down and stay down until it is started. Refused while another node is away, or the company or the broker needs this one, unless `-force`. Warns where only that node may hold some messages. Token takes `admin` |
 | `crewlet fleet start <node> [config] [-mode MODE] [-wait]` | Start a node that was stopped, or that can't run its engine now, rather than at its next try, through any running node or at its own address. An engine that runs is left as it is. Token takes `admin` |
 | `crewlet fleet settings <node> [config] [-all] [-json]` | What a node runs with, what gives each value (its file, its command line, its environment or a default), and what would keep Crewlet from changing its file, through any running node or at its own address while its engine is down. Token takes `admin` |
 | `crewlet fleet set <node> <setting>=<value> … [config] [-check] [-now] [-force] [-wait]` | Change settings in a node's file and have the node restart with it, through any running node, or at its own address while its engine is down. It goes back to the file it had where it isn't at work with the new one within 10 minutes. Token takes `admin` |
@@ -55,6 +55,9 @@ subcommand below is served by it.
 | `crewlet email status [config] [-json]` | Whether your agents have [email](../concepts/email.md), every reason why not, and how each server stands. See [`crewlet email`](#crewlet-email) |
 | `crewlet email stop [config] [-reason TEXT]` | Stop agents' email on every server at once, whatever the settings say, until somebody lifts the stop. Asks why where `-reason` is left out |
 | `crewlet email resume [config] [-yes]` | Show that stop, ask, and lift it, which turns nothing on |
+| `crewlet email list [config] [-agent HANDLE] [-address A] [-ref REF] [-largest]` | What your agents got and sent by email, whom Crewlet took each writer for, and why an email is where it is |
+| `crewlet email show ID [config] [-original FILE]` | One email as plain text, or the email as it came in a new file |
+| `crewlet email erase [config] (-address A \| -older-than DAY \| -waiting \| -all) [-yes]` | Say which emails go, ask, and erase them for good |
 | `crewlet email eval -paid` | Ask the company's two checking models about invented emails, with email on or off: which good ones would be held up, which bad ones would get through, and what that cost |
 | `crewlet doctor [config] [-json] [-words]` | The [Advisor](../guides/advisor.md)'s open findings from a running node: per class its severity, who acts, class, every subject as a kind and ordinal (`seat#1`), and evidence as counts. Subjects' handles and each finding's title and reason (the company's own names) only with `-words`. **Exits 2** while a finding blocks the company, 1 when it could not ask, the latest run could not read a source, or the Advisor has not run. Token takes `admin` |
 | `crewlet seats pause <handle> [-stop] [-reason TEXT] [-op-id ID]` | Pause an agent seat: no new turn, mail waits in order, scheduled runs skipped. `-stop` also ends running work (the turn at its next round, its executor in its box at once). Taken by the seat's holder, whoever leads it, or an administrator; recorded under the caller's name, kind and credential |
@@ -1980,7 +1983,7 @@ crewlet fleet drain <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 |---|---|
 | `-mode MODE` | What the node's next start runs as, for that start alone: `normal`, `maintenance` or `seal` ([the three modes](../guides/retention.md#the-three-modes)). Without it, what its command line says, or what it was last asked for where [its engine can't run](../guides/fleet.md#a-node-whose-engine-cant-run) |
 | `-now` | Don't wait for the work it runs: each turn is ended, and run again by the next holder of its seat |
-| `-force` | Go although another node is away, the broker needs this one, or it wouldn't start again |
+| `-force` | Go although another node is away, the broker needs this one, its copies of some streams [may be the last whole ones](../guides/deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones), or it wouldn't start again. A forced restart starts such copies again at once, and what only they hold can be lost, so copy the node's `stream.store_dir` first. It counts for the copies that had stopped by then, and prints a warning |
 | `-wait` | Go on until the node is back (`restart`) or drained (`drain`), printing what it does whenever that changes |
 
 With `-wait` the command fails where the node's engine can't run, saying why, where the node isn't back ten minutes after it went down, where its own machine stopped it, and where no word of the node has come for ten minutes because the node asked doesn't answer or can't reach the rest of the fleet. A shorter silence is said and waited out, since the node asked may be the one that restarts.
@@ -1991,7 +1994,7 @@ With `-wait` the command fails where the node's engine can't run, saying why, wh
 crewlet fleet stop <node> [-now] [-force] [-wait] [<config.yaml>] [-api URL]
 ```
 
-[Stop a node](../guides/fleet.md#stopping-a-node-and-starting-it-again): it goes down as one that restarts does, and stays down until somebody starts it. The flags are [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s, with this beside:
+[Stop a node](../guides/fleet.md#stopping-a-node-and-starting-it-again): it goes down as one that restarts does, and stays down until somebody starts it. **Where it may hold the last whole copy of a stream it goes all the same**, and prints a warning: what only it holds can be lost as soon as it starts, so [copy its `stream.store_dir`](../guides/deployment.md#where-the-stopped-copies-may-be-the-last-whole-ones) first. The flags are [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain)'s, with this beside:
 
 | Flag | |
 |---|---|
@@ -2039,7 +2042,7 @@ It prints what each setting was and is, then whatever the change makes worth kno
 |---|---|
 | `-check` | Prints that, or why the change is refused, and changes nothing |
 | `-now` | Doesn't wait for the work the node runs, as for [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain) |
-| `-force` | Goes although another node is away, or the company or the broker needs this one. It doesn't get past a file the node wouldn't start with |
+| `-force` | Goes although another node is away, the company or the broker needs this one, or its copies of some streams may be the last whole ones, as for [`crewlet fleet restart`](#crewlet-fleet-restart-and-crewlet-fleet-drain). It doesn't get past a file the node wouldn't start with |
 | `-wait` | Goes on until the node has kept the change or gone back to the file it had, and fails where it went back, saying why. It has the node keep [a change that takes somebody who gets in](../guides/node-settings.md#changing-a-setting), and follows the node to a new `api.port`. It fails at once for a node that was stopped, which tries nothing until it is started |
 | `-keep` | Has the node keep such a change, made without `-wait`. It stands alone, with no setting and none of the other flags |
 
@@ -2157,10 +2160,14 @@ The node takes the claim on the entry's going that its replay and the alarm's ex
 crewlet email status [-json] [<config.yaml>] [-api URL]
 crewlet email stop [-reason TEXT] [<config.yaml>] [-api URL]
 crewlet email resume [-yes] [<config.yaml>] [-api URL]
+crewlet email list   [-agent HANDLE] [-address ADDRESS] [-state STATE,...] [-ref REF] [-thread ID] [-older-than DAY]
+                     [-largest] [-limit N] [-before PLACE] [-json] [<config.yaml>] [-api URL]
+crewlet email show   ID [-original FILE] [-json] [<config.yaml>] [-api URL]
+crewlet email erase  (-address ADDRESS | -older-than DAY | -waiting | -all) [-yes] [<config.yaml>] [-api URL]
 crewlet email eval -paid [-company PATH] [-config PATH] [-api URL]
 ```
 
-Your agents' [email](../concepts/email.md): how it stands, the stop beside the switch, which is `email.enabled` in the company's settings, and what its two checking models make of emails. The first three talk to a running node and take an administrator's token in `CREWLET_API_TOKEN`. They are clients of [`/email/*`](api-endpoints.md#agents-email).
+Your agents' [email](../concepts/email.md): how it stands, the stop beside the switch, which is `email.enabled` in the company's settings, what your agents got and sent, and what its two checking models make of emails. All of them but `eval` talk to a running node and take an administrator's token in `CREWLET_API_TOKEN`; for `list` and `show` that of a person who leads the agent will do. They are clients of [`/email/*`](api-endpoints.md#agents-email).
 
 **`status`** prints whether there is email and, where there is none, every reason with what to do about it; the stop, with who set it, when and why; and a row for each server: how its **door** stands (`off`, `shut` until every test says yes, or `open`), since when, and the address it sends from. Under that comes each server's tests, a `no` or `can't tell` with what was found and what to do. A server whose Crewlet says nothing of email is listed as such.
 
@@ -2169,6 +2176,12 @@ Your agents' [email](../concepts/email.md): how it stands, the stop beside the s
 **`resume`** prints the stop, asks, and lifts that very one: a stop somebody set meanwhile is left standing, and the command says so. `-yes` leaves out the question. Lifting turns nothing on; whether there is email then is what the settings say.
 
 A `stop` or `resume` the node gave no answer to may have been done: `status` says.
+
+**`list`** prints emails, the newest first or with `-largest` the ones that take the most space. For each it says who is on the other side, whom Crewlet took them for and what proves it, how far the email got, and why. Whoever leads an agent names it with `-agent`; an administrator can leave that out and lists every agent's. `-ref` finds the refused email whose refusal ended in those signs, typed in capitals or not. `-older-than` takes a day, which begins at midnight UTC, or a time. A list ends after 50 emails, or as many as `-limit` says, up to 500, and prints what `-before` takes to go on.
+
+**`show`** takes an id that `list` printed, and prints that email as plain text, each line of it behind a bar, so that none can pass for a line of the command's own. Of a refused email there is only what `list` says. **`-original FILE`** writes the email as it came, or as it was to leave, to a new file instead, which only you can read, and prints nothing of it. One that breaks off leaves no file. Open it only with a program that a stranger's file can't harm.
+
+**`erase`** takes one thing: `-address` every email to and from an address, `-older-than` every email from before a day, but for those that somebody still waits for, and while email is off `-waiting` what is written and waits to go out, or `-all`. It prints how many emails that is, whose, and from when to when, asks, and erases them for good. After that it prints [what an erase doesn't reach](../concepts/email.md#erasing). `-yes` leaves out the question. Where an email came in between, nothing is erased and you run it again. After an erase the node gave no answer to, run it again too: it says what is left.
 
 **`eval`** shows the two models of `email.checks` in the company file at `-company` (default `./company.yaml`) some 90 invented emails, each with the word it should get, and prints the mistakes, those that hold a good email up apart from those that let a bad one through. It asks them as a check does, with the engine's own questions and no tool, [in the time a check has](../concepts/email.md#without-a-word), and as many at once as their entries let run. Email may be off, and the file need not be the settings the company runs, so another pair can be tried before it is chosen. Each member of a [fleet](../concepts/llm-fleets.md) has its turn at all of them.
 

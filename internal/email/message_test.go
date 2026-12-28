@@ -2,6 +2,7 @@ package email_test
 
 import (
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -75,6 +76,29 @@ func TestARefusalsSignsCanBeReadOut(t *testing.T) {
 			t.Fatalf("%s and %s have the same signs", id, other)
 		}
 		refs[ref] = id
+	}
+}
+
+// WHOEVER HEARD A NO READS ITS SIGNS TO SOMEBODY ON THE PHONE, who types them as he hears them. So
+// they are found in small letters, in one word or in pieces, and with the letters that look
+// like a digit. What is no refusal's is told so, or it would find nothing and look like one
+// that was never there.
+func TestARefusalIsFoundByItsSignsHoweverTheyAreTyped(t *testing.T) {
+	t.Parallel()
+	for said, want := range map[string]string{
+		"7K2F-9XQ1": "7K2F-9XQ1", "7k2f-9xq1": "7K2F-9XQ1", " 7K2F9XQ1\n": "7K2F-9XQ1", "7k 2f 9x q1": "7K2F-9XQ1",
+		"7K2F-9XQI": "7K2F-9XQ1", "7k2f-9xql": "7K2F-9XQ1", "OOOO-oooo": "0000-0000",
+		"": "", "7K2F": "", "7K2F-9XQ": "", "7K2F-9XQ1-7": "", "7K2F-9XQ1-7K2F-9XQ1": "", "7K2F-9XQU": "", "7K2F-9XQ!": "",
+	} {
+		if got, ok := email.ParseRef(said); got != want || ok != (want != "") {
+			t.Errorf("%q is read as %q, %v, want %q", said, got, ok, want)
+		}
+	}
+	for range 100 {
+		ref := email.Ref(uuid.Must(uuid.NewV7()))
+		if got, ok := email.ParseRef(strings.ToLower(ref)); !ok || got != ref {
+			t.Errorf("the signs %s are read as %q, %v", ref, got, ok)
+		}
 	}
 }
 

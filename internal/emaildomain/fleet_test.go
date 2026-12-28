@@ -246,7 +246,7 @@ func TestAWaitHearsTheWordOfAnotherServer(t *testing.T) {
 // of it there, and goes out a second time.
 //
 // Mutation: answer from the first read alone in Log.certain, or from the first decision
-// alone in Log.settle; or leave catchUp out of Log.Delete.
+// alone in Log.settle; or leave catchUp out of Log.Delete or Log.List.
 func TestNoSuchEmailIsSaidOnlyByRowsThatHoldTheWholeLog(t *testing.T) {
 	t.Parallel()
 	a, b := pair(t)
@@ -323,6 +323,15 @@ func TestNoSuchEmailIsSaidOnlyByRowsThatHoldTheWholeLog(t *testing.T) {
 			a.caughtUp(t)
 			if _, lost := a.Body(t.Context(), gone); err == nil && (n != 1 || !errors.Is(lost, email.ErrLost)) {
 				t.Errorf("%d went, and of the email itself the other server says: %v", n, lost)
+			}
+			return err
+		},
+		"List, of all there is by now": func(t *testing.T, _ uuid.UUID, behind func()) error {
+			behind()
+			id := a.accepted(t, 105)
+			shown, _, err := b.List(t.Context(), email.Filter{ID: id, UpToDate: true})
+			if err == nil && len(shown) != 1 {
+				err = fmt.Errorf("it shows %d emails", len(shown))
 			}
 			return err
 		},

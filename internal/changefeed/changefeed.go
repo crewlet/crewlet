@@ -398,9 +398,11 @@ type Translator interface {
 	// import, a draft, a subject nobody watches. Every one of those is a
 	// DECISION, and a decision is handling.
 	//
-	// A RECORD A NEWER BUILD WROTE IS NOT ONE: this build has no rule for
-	// it, so it has decided nothing, and it answers [Defer] — the feed hands
-	// the record back for a peer that has the rules (#838).
+	// A RECORD A NEWER BUILD WROTE IS NOT ONE: it has no rule here, and is
+	// answered [Defer], handed back for a peer that has one (#838).
+	//
+	// ASKED BY TWO GOROUTINES AT ONCE where a replay lists again beside the
+	// live feed ([Feed.replayAgain]).
 	Translate(ctx context.Context, rec Record) (Delivery, bool, error)
 }
 
@@ -447,8 +449,8 @@ type Feed struct {
 	deadLetters DeadLetters
 
 	// replayed is whether this process has replayed the feed's dead
-	// letters: at its first open that could list them ([Feed.replay]).
-	// Read and written only by Run's goroutine.
+	// letters, once it could list them ([Feed.replay]). Read and written
+	// only by Run's goroutine.
 	replayed bool
 
 	// reopenBase is the reopen schedule's first wait, [reopenBase] in every
@@ -637,10 +639,13 @@ func (f *Feed) consume(ctx context.Context, src Source) (time.Time, error) {
 			"group", src.Group, "down_for", opened.Sub(was.Since).String(),
 			"failures", was.Failures, "was", was.Cause)
 	}
-	// ONCE A PROCESS, before the first delivery: see [Feed.replay]. A
-	// listing that failed is asked again at the next open.
+	// ONCE A PROCESS, before the first delivery: see [Feed.replay]. Where
+	// the listing failed, beside the deliveries, until one answers.
 	if !f.replayed {
 		f.replayed = f.replay(ctx, src, records)
+	}
+	if !f.replayed {
+		defer f.replayAgain(ctx, src, records)()
 	}
 	for {
 		msg, err := records.Next(ctx)
@@ -655,6 +660,30 @@ func (f *Feed) consume(ctx context.Context, src Source) (time.Time, error) {
 				"while the feed was running", src.Name)
 		}
 		f.handle(ctx, msg)
+	}
+}
+
+// replayAgain tries a replay whose listing failed again on the reopen schedule, until
+// one got through or the feed's consumer ends. The stop it returns ends it, and marks
+// the feed replayed where one did.
+//
+// WHILE THE FEED RUNS, never only at its next open: a feed whose broker is well
+// again stays open for days, and its dead letters would wait for as long.
+func (f *Feed) replayAgain(ctx context.Context, src Source, records Records) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan bool, 1)
+	go func() {
+		for n := 1; sleep(ctx, f.wait(n)); n++ {
+			if f.replay(ctx, src, records) {
+				done <- true
+				return
+			}
+		}
+		done <- false
+	}()
+	return func() {
+		cancel()
+		f.replayed = <-done
 	}
 }
 
@@ -1077,12 +1106,12 @@ func keepID(src Source, rec Record) string {
 	return fmt.Sprintf("%q %q %d %d", src.Name, rec.Stream, rec.Position, rec.StoredAt.UnixNano())
 }
 
-// replay re-derives every dead letter this feed's group holds, once a process,
-// at the first open whose listing answered, before the first delivery.
+// replay re-derives every dead letter this feed's group holds, and reports whether it
+// got through them: before the feed's first delivery, and again where it did not
+// ([Feed.replayAgain]). ONCE A PROCESS, since what makes an entry readable is a newer
+// build or key, which needs a restart ([recordseal.Verifier] is built at boot).
 //
-// ONLY AT THE START: what makes an entry readable is a change of THIS NODE (a
-// newer build or key), which needs a restart ([recordseal.Verifier] is built
-// at boot). A FRAME is read ([DeadLetters]) only when acted on, then reopened
+// A FRAME is read ([DeadLetters]) only when acted on, then reopened
 // as a delivery is ([Records.Reopen]). A waking record publishes through the
 // delivery's claim ([Feed.derive]), and its entry is DROPPED once published or
 // decided to wake nobody, as is every other of that record. One whose claim a
@@ -1095,17 +1124,23 @@ func (f *Feed) replay(ctx context.Context, src Source, records Records) bool {
 	}
 	subject := DeadLetterSubject(src)
 	kept, err := f.deadLetters.DeadLettersOn(ctx, subject)
-	if err != nil {
+	switch {
+	case err != nil && ctx.Err() != nil:
+		return false // no failure to say: the feed stops, or its consumer ended
+	case err != nil:
 		log.WarnContext(ctx, "changefeed_dead_letters_unread", "source", src.Name,
 			"subject", subject, "error", err.Error(),
 			"detail", "the feed's dead letters could not be listed, so none was replayed "+
-				"now; they are listed again at the feed's next open, and stay kept until "+
+				"now; they are listed again until a listing answers, and stay kept until "+
 				"a node replays them or their retention lets them go")
 		return false
 	}
 	fates := map[entryFate]int{}
 	settled := map[recordPlace]bool{}
 	for _, entry := range kept {
+		if ctx.Err() != nil {
+			return false // cut short, by the feed's stop or its consumer's end
+		}
 		fates[f.replayOne(ctx, src, subject, records, entry, settled)]++
 	}
 	if len(kept) > 0 {
@@ -1113,7 +1148,7 @@ func (f *Feed) replay(ctx context.Context, src Source, records Records) bool {
 			"subject", subject, "kept", len(kept), "dropped", fates[entryDropped],
 			"left", fates[entryLeft], "gone", fates[entryGone])
 	}
-	return true
+	return ctx.Err() == nil
 }
 
 // entryFate is what one replay made of one listed entry.

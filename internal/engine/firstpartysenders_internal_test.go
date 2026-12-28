@@ -22,6 +22,8 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -71,9 +73,11 @@ func TestEveryNativeSourceNamesItsSendersByHandle(t *testing.T) {
 	// alarm transition is routed by the health grant alone, with no actor
 	// (internal/alarmwake), so nobody on it is a person to resolve.
 	parsers := slices.DeleteFunc(slices.Clone(registered), func(p notify.Parser) bool {
-		// NOR THE ACCESS REVIEWS', which name their seat and no sender.
+		// NOR THE ACCESS REVIEWS', which name their seat and no sender. NOR THE EMAILS',
+		// whose senders are addresses out in the world: the wake of a colleague's names
+		// their seat as its writer.
 		return p.Source() == alarmwake.Source || p.Source() == accessreview.Source ||
-			p.Source() == atlaswake.Source
+			p.Source() == atlaswake.Source || p.Source() == emailwake.Source
 	})
 	if len(parsers) != 5 {
 		t.Fatalf("a company running every half natively registered %d parsers beside "+
@@ -111,6 +115,10 @@ func TestATurnAPersonWokeOnAFirstPartySurfaceActsForThem(t *testing.T) {
 		"a comment on a native task":    trackerCommentWake,
 		"a remark on a Doclet page":     pageCommentWake,
 		"a message in a room of chat's": chatMessageWake,
+		"an email": func(t *testing.T, author string) *events.Event {
+			return emailDelivery(t, email.Party{Who: email.WhoPerson, Seat: author, Proof: "SPF and DKIM"},
+				author+"@example.com", "Can you check the numbers?")
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -297,7 +305,9 @@ func deliveredTo(t *testing.T, o *org.Organization, reg *notify.Registry, handle
 		doclet.NewParser(doclet.ParserOptions{}),
 		chatlet.NewParser(),
 		gitlet.NewParser(gitlet.ParserOptions{}),
-	}, notify.NewPrompts(worklet.Prompt{}, doclet.Prompt{}, chatlet.NewPrompt(), gitlet.Prompt{}), delivery)
+		emailwake.Parser{},
+	}, notify.NewPrompts(worklet.Prompt{}, doclet.Prompt{}, chatlet.NewPrompt(), gitlet.Prompt{},
+		emailwake.Prompt{}), delivery)
 }
 
 // deliveredWith is [deliveredTo] through one parser and its prompt.

@@ -95,6 +95,9 @@ func (Prompt) Provenance(n notify.Inbound, parties notify.Parties) notify.Proven
 // and a record that says nothing of its own collapses to its lead.
 func (Prompt) DigestBody(_, body string) string { return body }
 
+// DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
+func (Prompt) DigestNote(map[string]string) string { return "" }
+
 // Build implements [notify.Prompt].
 func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	meta := n.Metadata
