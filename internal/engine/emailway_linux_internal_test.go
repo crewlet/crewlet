@@ -49,7 +49,9 @@ func aRealMailServer(t *testing.T, model llm.Provider) *realMailServer {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.Engine = newSandboxNodeWith(t, parseCompany(t, emailDoc), func(opts *Options) {
+	company := parseCompany(t, emailDoc)
+	company.Providers.Sandbox = &config.SandboxProvider{Fake: true} // A machine without docker can run this, too.
+	s.Engine = newSandboxNodeWith(t, company, func(opts *Options) {
 		opts.Bootstrap.Node.Roles = []string{string(placement.RoleData), string(placement.RoleMail)}
 		opts.Metrics = seen
 		opts.email = func(e *Engine) {
