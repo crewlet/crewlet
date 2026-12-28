@@ -169,7 +169,7 @@ func TestAModulesTextToRunFollowsWhatIsTypedAndNeverHoldsTheKey(t *testing.T) {
 	if code != http.StatusOK || got.Public == nil || got.Public.Text != "trust acme\n"+authority.CertificatePEM() || got.Public.Language != "sh" || !got.Public.Live {
 		t.Fatalf("it answers %d, %+v", code, got)
 	}
-	want := map[string]any{"slug": "acme", "region": "us-1", "authority": true, "authority.certificate": authority.CertificatePEM()}
+	want := map[string]any{"slug": "acme", "region": "us-1", "region.tools": "eu-1", "region.end": "cloud.example.us", "authority": true, "authority.certificate": authority.CertificatePEM()}
 	if !reflect.DeepEqual(told, want) {
 		t.Errorf("the program is told %v, want what its text is written from alone: %v", told, want)
 	}

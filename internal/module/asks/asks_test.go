@@ -464,3 +464,19 @@ func TestThePermissionsAnAgentCanBeGivenAreAgreedTo(t *testing.T) {
 		t.Errorf("an update with another word for one asks for %+v", got)
 	}
 }
+
+// A HOST WHOSE NAME A PROGRAM CHOOSES A PART OF is shown with each word it may choose, and
+// with the part's name where a pattern says what may stand there.
+func TestAHostAProgramCompletesIsShownInFull(t *testing.T) {
+	t.Parallel()
+	d, err := module.Parse([]byte(moduletest.Cloud))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"signin.eu-1.cloud.example", "signin.us-1.cloud.example", "api.eu-1.cloud.example", "api.us-1.cloud.example",
+		"tokens.cloud.example", "tools.eu-1.cloud.example",
+		"compute.<region>.cloud.example", "compute.<region>.cloud.example.us", "queues.<region>.cloud.example", "queues.<region>.cloud.example.us"}
+	if got := asks.Of(d).Hosts; !slices.Equal(got, want) {
+		t.Errorf("the hosts are\n%q, want\n%q", got, want)
+	}
+}

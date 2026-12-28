@@ -6,14 +6,20 @@ version: 1.0.0
 title: Acme Cloud
 summary: Each agent signs in as itself, and no key is stored there.
 category: cloud
-hosts: ["signin.{company.region}.cloud.example", "api.{company.region}.cloud.example", tokens.cloud.example]
+hosts:
+  - "signin.{company.region}.cloud.example"
+  - "api.{company.region}.cloud.example"
+  - tokens.cloud.example
+  - "tools.{company.region.tools}.cloud.example"
+  - {host: "{service}.{region}.{company.region.end}", where: {service: [compute, queues], region: "[a-z]{2}-[0-9]"}}
 
 program: {protocol: 1}
 
 company:
   settings:
     slug: {kind: text, label: Short name, shape: {pattern: "[a-z0-9-]{1,20}", says: "small letters, digits and dashes, 20 at most"}}
-    region: {kind: choice, label: Region, options: [{value: eu-1, label: Europe}, {value: us-1, label: United States}]}
+    region: {kind: choice, label: Region, options: [
+      {value: eu-1, label: Europe, with: {tools: eu-1, end: cloud.example}}, {value: us-1, label: United States, with: {tools: eu-1, end: cloud.example.us}}]}
     anchor:
       kind: text
       label: Trust anchor
@@ -30,6 +36,8 @@ company:
     key: {secret: true, make: es256}
 
 agent:
+  servers:
+    console: {url: "https://tools.{company.region.tools}.cloud.example/mcp", meta: {ACME_REGION: "{company.region}"}}
   keeps:
     broker:
       secret: true
@@ -53,6 +61,9 @@ auth:
   agent:
     headers: {X-Pass: "{agent.pass}"}
     sigv4: {service: api, region: "{company.region}", key_id: "{agent.broker.id}", secret: "{agent.broker.key}", token: "{agent.broker.token}"}
+
+  anywhere:
+    sigv4: {service: "{host.service}", region: "{host.region}", key_id: "{agent.broker.id}", secret: "{agent.broker.key}", token: "{agent.broker.token}"}
 
 tools:
   list_servers:

@@ -274,23 +274,34 @@ func originOf(u *url.URL) origin {
 // [Definition.Hosts], with the company's answers in it. given says that a person of
 // the company gave that address, where the definition names every other one.
 func (d *Definition) Reaches(u *url.URL, values Values) (reaches, given bool, err error) {
-	return among(d.Hosts, u, values)
+	_, reaches, given, err = among(d.Hosts, u, values)
+	return reaches, given, err
 }
 
-// among reports whether u is at one of hosts, and whether that one is an address a
-// person of the company gave.
-func among(hosts []Template, u *url.URL, values Values) (is, given bool, err error) {
+// AtHost is values for a request to u, and what stands at each label of its host that a
+// program chose ([Host]).
+func (d *Definition) AtHost(u *url.URL, values Values) (Values, error) {
+	labels, _, _, err := among(d.Hosts, u, values)
+	return func(place string) (any, bool, error) {
+		if name, ok := strings.CutPrefix(place, hostLabel+"."); ok {
+			v, there := labels[name]
+			return v, there, nil
+		}
+		return values(place)
+	}, err
+}
+
+// among reports whether u is at one of hosts, with what stands at that one's labels, and
+// whether it is an address a person of the company gave.
+func among(hosts []Host, u *url.URL, values Values) (labels map[string]string, is, given bool, err error) {
 	for _, h := range hosts {
-		address, whole, err := h.Base(values)
+		labels, is, given, err = h.at(u, values)
 		if _, unanswered := errors.AsType[*Missing](err); unanswered {
 			continue // nothing goes there yet
 		}
-		if err != nil {
-			return false, false, err
-		}
-		if at, bad := url.Parse(address); bad == nil && originOf(at) == originOf(u) {
-			return true, whole, nil
+		if err != nil || is {
+			return labels, is, given, err
 		}
 	}
-	return false, false, nil
+	return nil, false, false, nil
 }

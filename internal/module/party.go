@@ -82,6 +82,11 @@ func (s *Setting) parts() []string {
 	return s.Shape.parts()
 }
 
+// MayLack reports a part of a text that not every such text has, by the part's name.
+func (s *Setting) MayLack(part string) bool {
+	return slices.Contains(s.parts(), part) && s.Shape.mayLack(part)
+}
+
 // NoAgent is the answer to an agent setting that says nobody ([Setting.None]). The
 // company's own check keeps every agent from having it for a handle.
 const NoAgent = "none"

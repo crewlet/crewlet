@@ -163,6 +163,18 @@ func TestAnAccountHasNothingTheDefinitionHasNot(t *testing.T) {
 // an agent may do is judged by it.
 func TestWhatCanBeGivenIsWhatTheDefinitionHas(t *testing.T) {
 	many := strings.TrimSuffix(strings.Repeat(`"a",`, maxOf+1), ",")
+	grants := func(n int) string {
+		all := make([]string, n)
+		for i := range all {
+			all[i] = fmt.Sprintf(`{"value":"g%d"}`, i)
+		}
+		return strings.Join(all, ",")
+	}
+	full := benchOf(t, []byte(moduletest.Robots))
+	full.program[string(DoOptions)] = says(`{"grants":[`+grants(maxOffered)+`]}`, nil)
+	if got, err := full.Offer(t.Context()); err != nil || len(got.Grants) != maxOffered {
+		t.Errorf("as many grants as are read: %d, %v", len(got.Grants), err)
+	}
 	for name, said := range map[string]string{
 		"a level of nobody's":         `{"levels":[{"value":"owner"}]}`,
 		"a level twice":               `{"levels":[{"value":"view"},{"value":"view"}]}`,
@@ -174,6 +186,7 @@ func TestWhatCanBeGivenIsWhatTheDefinitionHas(t *testing.T) {
 		"a grant for less than none":  `{"grants":[{"value":"logs","at_most_hours":-1}]}`,
 		"a grant closed and no why":   `{"grants":[{"value":"logs","closed":{"why":" "}}]}`,
 		"more than can be chosen":     `{"grant_scope":[` + many + `]}`,
+		"more grants than are read":   `{"grants":[` + grants(maxOffered+1) + `]}`,
 		"a word the engine knows not": `{"grants":[{"value":"logs","writes":true}]}`,
 	} {
 		b := benchOf(t, []byte(moduletest.Robots))

@@ -298,7 +298,7 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 		return strings.Join(all, ", "), len(all) > 0
 	}}
 	if !p.passed || c.def.Answers.ReadsBody() {
-		doc.Body = module.Decode(text)
+		doc.Body = module.DecodeAnswer(text)
 	}
 	answer := &Answer{Status: resp.StatusCode, Doc: doc, Body: text, Header: p.withholdHeader(resp.Header),
 		Outcome: c.def.Answers.Read(resp.StatusCode, doc)}

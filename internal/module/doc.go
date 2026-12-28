@@ -55,7 +55,9 @@
 //     lists, compared as the file wrote it. A setting may be part of a host as
 //     a closed choice, as one label of a name the definition finishes itself,
 //     or as a whole address a person gave ([reader.settleHost]), and what fills
-//     a place in an address never adds to it ([Template.Address]). The engine sends
+//     a place in an address never adds to it ([Template.Address]). A program may
+//     choose a label of a host among the words, or by the pattern, that the file
+//     has for it, and never the name's end ([Host]). The engine sends
 //     a [Page] nothing, so its host need not be listed, and is held to the same. A
 //     person on a [Trip] is led to a host of either.
 //   - ASK FOR WHAT IT DOES NOT USE. A setting, a host, an auth or a person's

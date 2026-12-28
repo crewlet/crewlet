@@ -54,7 +54,11 @@ func (c *Caller) Server(ctx context.Context, s *module.Server, agent string) (Se
 		return Server{}, fmt.Errorf("%s: the address of %s: %w", c.connection, s.Name, err)
 	}
 	out.address = address
-	out.from, err = c.digest(c.filledWith(s.URL.Places(), s.As), values, func(place string) error { return c.absentAt(place, values) })
+	places := s.URL.Places()
+	for _, f := range s.Meta {
+		places = append(places, f.Value.Places()...)
+	}
+	out.from, err = c.digest(c.filledWith(places, s.As), values, func(place string) error { return c.absentAt(place, values) })
 	if err != nil {
 		return Server{}, fmt.Errorf("%s: signing in to %s: %w", c.connection, s.Name, err)
 	}
@@ -112,6 +116,10 @@ func (s Server) RoundTrip(req *http.Request) (*http.Response, error) {
 // signed is req with what the server's auth adds.
 func (s Server) signed(ctx context.Context, req *http.Request, body []byte) (*http.Request, *prepared, error) {
 	c, out := s.caller, req.Clone(ctx)
+	body, err := s.about(ctx, body)
+	if err != nil {
+		return nil, nil, err
+	}
 	p := &prepared{method: out.Method, to: out.URL, header: out.Header, body: body, given: !strings.HasPrefix(s.of.URL.String(), "https://")}
 	if a := c.auths[s.of.As]; a != nil {
 		values, query := c.values(ctx, p, For{Agent: s.agent}), url.Values{}
@@ -134,6 +142,63 @@ func (s Server) signed(ctx context.Context, req *http.Request, body []byte) (*ht
 		out.Body, out.GetBody = http.NoBody, nil
 	}
 	return out, p, nil
+}
+
+// about is body with the server's meta in each message that asks or tells something: one,
+// or a list of them. Anything else goes out as it came.
+func (s Server) about(ctx context.Context, body []byte) ([]byte, error) {
+	if len(s.of.Meta) == 0 {
+		return body, nil
+	}
+	meta := map[string]any{}
+	values := s.caller.values(ctx, nil, For{Agent: s.agent})
+	for _, f := range s.of.Meta {
+		text, there, err := f.Value.Text(values)
+		if err != nil {
+			return nil, fmt.Errorf("the meta %s: %w", f.Name, err)
+		}
+		if there {
+			meta[f.Name] = text
+		}
+	}
+	decoded, changed := module.Decode(string(body)), false
+	messages, many := decoded.([]any)
+	if !many {
+		messages = []any{decoded}
+	}
+	for _, m := range messages {
+		if message, ok := m.(map[string]any); ok && message["method"] != nil {
+			changed = addMeta(message, meta) || changed
+		}
+	}
+	if !changed {
+		return body, nil
+	}
+	return encoded(decoded)
+}
+
+// addMeta puts meta in message, but for what its client says itself.
+func addMeta(message, meta map[string]any) (changed bool) {
+	params, ok := message["params"].(map[string]any)
+	if !ok {
+		if message["params"] != nil {
+			return false // a list, which has no place for it
+		}
+		params = map[string]any{}
+	}
+	own, ok := params["_meta"].(map[string]any)
+	if !ok {
+		own = map[string]any{}
+	}
+	for name, v := range meta {
+		if _, said := own[name]; !said {
+			own[name], changed = v, true
+		}
+	}
+	if changed {
+		params["_meta"], message["params"] = own, params
+	}
+	return changed
 }
 
 // withheld is resp without the secrets its request carried.

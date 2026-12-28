@@ -249,3 +249,54 @@ func TestAServerWaitsForWhatItSignsInWith(t *testing.T) {
 		}
 	}
 }
+
+// WHAT EVERY CALL IS ABOUT GOES IN EACH MESSAGE THAT ASKS SOMETHING, and what a client says
+// there itself stays. It is there before the whole is signed.
+func TestAServersMetaIsInEachMessage(t *testing.T) {
+	b, server := serving(t, "    signed: {url: https://api.desk.example/mcp, as: signed}", `    signed: {url: https://api.desk.example/mcp, as: signed, meta: {REGION: "eu for {agent.handle}", TEAM: "{company.org}"}}`,
+		`mcp?v=1", as: asked}`, `mcp?v=1", as: asked, meta: {TEAM: "{company.org}"}}`)
+	s, err := server("signed", "ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for sent, want := range map[string]string{
+		`{"id":12345678901234567890,"method":"tools/list"}`:               `{"id":12345678901234567890,"method":"tools/list","params":{"_meta":{"REGION":"eu for ada"}}}`,
+		`{"method":"a","params":{"b":"<c>","_meta":{"progressToken":1}}}`: `{"method":"a","params":{"_meta":{"REGION":"eu for ada","progressToken":1},"b":"<c>"}}`,
+		`{"method":"a","params":{"_meta":{"REGION":"us","TEAM":1}}}`:      `{"method":"a","params":{"_meta":{"REGION":"us","TEAM":1}}}`,
+		`[{"method":"a"}, {"id":1,"result":{}}]`:                          `[{"method":"a","params":{"_meta":{"REGION":"eu for ada"}}},{"id":1,"result":{}}]`,
+		`{"id":1, "result":{}}`:                                           `{"id":1, "result":{}}`, `{"method":"a","params":[1]}`: `{"method":"a","params":[1]}`,
+		`not JSON`: `not JSON`, ``: ``,
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, s.Address(), strings.NewReader(sent))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := s.RoundTrip(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if got := b.last(t).body; got != want {
+			t.Errorf("%s went out as %s, want %s", sent, got, want)
+		}
+	}
+	before, err := server("query", "ada") // whose request says nothing else of the company
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.stored.set("company.org", "acme")
+	if after, err := server("query", "ada"); err != nil || after == before {
+		t.Errorf("another meta is the same way there: %v", err)
+	}
+	again, err := server("signed", "ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := http.NewRequestWithContext(t.Context(), http.MethodPost, again.Address(), strings.NewReader(`{"method":"a"}`))
+	if resp, err := again.RoundTrip(req); err == nil {
+		_ = resp.Body.Close()
+	}
+	if got, want := b.last(t).body, `{"method":"a","params":{"_meta":{"REGION":"eu for ada","TEAM":"acme"}}}`; got != want {
+		t.Errorf("once the company has one it goes out as %s, want %s", got, want)
+	}
+}
