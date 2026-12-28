@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"runtime"
@@ -129,7 +130,11 @@ func TestEachJobIsHeldToItsMemory(t *testing.T) {
 	if got, err := s.Deliver(t.Context(), its, d); err == nil {
 		t.Errorf("a delivery that takes 300 MiB is %+v", got)
 	}
-	if got := counted(r, metrics.EmailWorkerRuns); !slices.Equal(got, []string{"deliver out_of_room 1", "proof out_of_room 1", "reading out_of_room 1"}) {
+	if _, over := speaks(t.Context(), t, s, "hold 300\n"+puts(aMail), &porter{}); <-over == nil {
+		t.Error("a talk whose process takes 300 MiB is one")
+	}
+	s.talker.lives.Wait()
+	if got := counted(r, metrics.EmailWorkerRuns); !slices.Equal(got, []string{"deliver out_of_room 1", "proof out_of_room 1", "reading out_of_room 1", "talk out_of_room 1"}) {
 		t.Errorf("counted are %q", got)
 	}
 }
@@ -220,9 +225,25 @@ var long = strings.Repeat("Hello\r\n", 600_000)
 // A CALL CLOSES WHAT IT OPENED. What only the garbage collector closes is there for minutes in
 // an engine that has little to do, and a stranger brings about two such with each email.
 func TestACallLeavesNothingOpen(t *testing.T) {
-	s := opened(t, Options{Names: dns(nil)})
+	s := opened(t, Options{Names: dns(nil), Folder: t.TempDir()})
+	s.texts.free = 0
 	email := fileOf(t, aLetter)
 	defer debug.SetGCPercent(debug.SetGCPercent(-1))
+	talks := func() {
+		door := &porter{reads: func(ctx context.Context, e smtptalk.Envelope, message io.Reader) error {
+			f, err := s.Keep(ctx, e.Client, message)
+			if err != nil {
+				return err
+			}
+			return f.Close()
+		}}
+		d, over := speaks(t.Context(), t, s, here, door)
+		d.script(t, "EHLO out.example.com", "STARTTLS", "(encrypt)", "EHLO out.example.com", "MAIL FROM:<>", "RCPT TO:<ann@example.org>", "DATA", aLetter+".")
+		if err := <-over; err != nil || len(door.emails) != 1 || !door.emails[0].Whole {
+			t.Errorf("a talk is %v, with %+v", err, door.emails)
+		}
+	}
+	talks() // whose process stays
 	descriptors := func() int {
 		all, err := os.ReadDir("/proc/self/fd")
 		if err != nil {
@@ -244,13 +265,12 @@ func TestACallLeavesNothingOpen(t *testing.T) {
 			t.Error(err)
 		}
 		there.hears()
+		talks()
 	}
 	if after := descriptors(); after > before {
-		t.Errorf("twelve calls leave %d descriptors open", after-before)
+		t.Errorf("sixteen calls leave %d descriptors open", after-before)
 	}
 }
-
-var errHasGone = errors.New("the sender has gone")
 
 // A process has nothing more to do for somebody who has gone, and goes with him.
 func TestACallThatIsOverTakesItsProcessWithIt(t *testing.T) {

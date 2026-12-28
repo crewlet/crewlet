@@ -11,38 +11,8 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 )
 
-// TestANetworkIsWhatOneOwnerHas: whoever has one address of a block has the others too, so
-// they count as one. Of IPv6 that is the 2^64 addresses that each customer of a hoster gets, and
-// beside that the /48 that a customer with a line of his own has.
-func TestANetworkIsWhatOneOwnerHas(t *testing.T) {
-	t.Parallel()
-	of := func(address string) network { return networkOf(netip.MustParseAddr(address)) }
-	for _, same := range [][2]string{
-		{"93.184.215.14", "93.184.215.255"},
-		{"93.184.215.14", "::ffff:93.184.215.14"}, // as a listener for both kinds names it
-		{"2606:4700::1", "2606:4700::ffff:ffff:ffff:ffff"},
-	} {
-		if of(same[0]) != of(same[1]) {
-			t.Errorf("%s and %s are two networks", same[0], same[1])
-		}
-	}
-	for _, other := range [][2]string{{"93.184.215.14", "93.184.214.14"}, {"2606:4700::1", "2606:4700:0:1::1"}} {
-		if of(other[0]).near == of(other[1]).near {
-			t.Errorf("%s and %s are one network", other[0], other[1])
-		}
-	}
-	if of("2606:4700::1").wide != of("2606:4700:0:ffff::1").wide || of("2606:4700::1").wide == of("2606:4700:1::1").wide {
-		t.Error("what one customer may have of IPv6 is not a /48")
-	}
-	for _, n := range []network{of("93.184.215.14"), of("2606:4700::1")} {
-		if !n.near.IsValid() || !n.wide.IsValid() {
-			t.Error("an address has no network, so nothing is counted for it")
-		}
-	}
-}
-
 // ip is the network of an address.
-func ip(address string) network { return networkOf(netip.MustParseAddr(address)) }
+func ip(address string) email.Network { return email.NetworkOf(netip.MustParseAddr(address)) }
 
 // TestACrowdHoldsNobodyTwice: a place is one until it is given back, and then it is free
 // again, for the network too.
@@ -50,7 +20,7 @@ func TestACrowdHoldsNobodyTwice(t *testing.T) {
 	t.Parallel()
 	c := newCrowd(3, 2, 0)
 	a, b, d := ip("93.184.215.1"), ip("2606:4700::1"), ip("93.184.217.1")
-	enter := func(n network, want, wantFull bool) *place {
+	enter := func(n email.Network, want, wantFull bool) *place {
 		t.Helper()
 		if c.room(n) != want {
 			t.Errorf("there is room: %v, want %v", !want, want)
@@ -221,7 +191,7 @@ func TestTheLastPlaceIsTheLast(t *testing.T) {
 // network has as many as two others.
 func TestAPaceComesBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		pace := newPace(newOfNetwork, wideShare)
+		pace := newPace(newOfNetwork, email.WideShare)
 		for i := range newOfNetwork {
 			if pace.Take("a", "a", 1) != nil {
 				t.Fatalf("connection %d of %d was refused", i+1, newOfNetwork)

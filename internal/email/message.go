@@ -205,11 +205,14 @@ type Fact struct {
 	Value string `untrusted:"name"`
 }
 
-// Look is what one model answered when it was shown an email.
+// Look is what one model did that was shown an email.
 type Look struct {
-	// Entry and Model are who answered, and Prompt the version of what was asked.
+	// Entry and Model are who was asked, and Prompt the version of the question.
 	Entry, Model, Prompt string
-	Word                 Word
+	// Word is its answer. One without is a model that works and gave none, or one that Broke:
+	// its program broke off, or its time ran out, which says nothing of the email.
+	Word  Word
+	Broke bool
 }
 
 // Case is what the check of an email that came in is told.
@@ -250,7 +253,7 @@ type Arrival struct {
 	// Rule is the fixed rule that refused it, if one did.
 	Rule string
 	// Word is what the check says, and Looks what each model did that was asked about this
-	// very arrival: none where the book had the word already.
+	// very arrival: none where the book had the word already, or nobody could be asked.
 	Word  Word
 	Looks []Look
 	// Gone is a sender that left before it was answered. Nothing is taken then, and only

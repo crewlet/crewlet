@@ -19,6 +19,7 @@ var wordCases = []suiteCase{
 	{"WhatIsAskedAnewCountsAnew", whatIsAskedAnewCountsAnew},
 	{"AnAutomaticReplyOrARuleForgetsNothing", anotherWayInForgetsNothing},
 	{"AModelThatWorksAgainIsAskedAgain", aModelThatWorksAgainIsAskedAgain},
+	{"WhatIsAskedInVainIsAskedLessAndLess", whatIsAskedInVainIsAskedLessAndLess},
 	{"NothingIsWokenOrSentWithoutItsWord", nothingGoesWithoutItsWord},
 	{"TheCheckNeverRefusesPostmaster", theCheckNeverRefusesPostmaster},
 	{"AStoppedSystemIsHeld", aStoppedSystemIsHeld},
@@ -331,7 +332,7 @@ func aModelThatWorksAgainIsAskedAgain(w *world) {
 			w.Fatalf("before check %d nobody may ask: until %s", ask, s.Rest)
 		}
 		s := w.take(silent(again(a)))
-		if s.State != email.StateChecked || s.Room.May != email.MayLater || s.Rest.IsZero() != (ask < 3) {
+		if s.State != email.StateChecked || s.Room.May != email.MayLater || s.Rest.Equal(w.time().Add(6*time.Hour)) != (ask == 3) {
 			w.Fatalf("after check %d without a word: %s, rest until %s", ask, words(s), s.Rest)
 		}
 		w.pass(time.Minute)
@@ -356,22 +357,76 @@ func aModelThatWorksAgainIsAskedAgain(w *world) {
 		w.Errorf("one email counts %d times", u.Used)
 	}
 
-	// A model that can't be reached is no model that has nothing to say, and nobody has to
-	// remember that nobody was asked.
-	b := w.mail(eve, "maya")
-	for range 5 {
-		half := again(b)
-		half.Looks = []email.Look{{Entry: "a", Word: email.WordSpam}}
-		if s := w.take(half); !s.Rest.IsZero() || s.State != email.StateChecked {
-			w.Errorf("the second model can't be reached: %s, rest until %s", words(s), s.Rest)
-		}
-	}
-	c := w.mail(eve, "maya")
-	if s := w.take(c); s.State != "" || s.Room.May != email.MayLater {
+	// Nobody has to remember that nobody was asked.
+	if s := w.take(w.mail(eve, "maya")); s.State != "" || s.Room.May != email.MayLater {
 		w.Errorf("nobody was asked: %s", words(s))
 	}
-	if n := len(w.list(email.Filter{})); n != 2 {
+	if n := len(w.list(email.Filter{})); n != 1 {
 		w.Errorf("%d rows, want one for each email a model was asked about", n)
+	}
+}
+
+// A STRANGER'S EMAIL COSTS A FEW QUESTIONS A DAY, HOWEVER OFTEN HE BRINGS IT, also where it breaks
+// a model off each time or the second one can't be reached. It is one of his day, as any other
+// that a model was asked about. An outage says nothing of the email all the same: it costs
+// one no more than half the time it lasted, and a server that waits twice as long each time, as
+// Postfix does, has it asked again each time.
+//
+// Mutation: rest after silence alone, count a model that broke off as a silent one, or rest
+// for as long as it was asked in vain and not for half of it.
+func whatIsAskedInVainIsAskedLessAndLess(w *world) {
+	for name, looks := range map[string][]email.Look{
+		"the first model breaks off":        {{Entry: "a", Broke: true}},
+		"the second breaks off":             {{Entry: "a", Word: email.WordSpam}, {Entry: "b", Broke: true}},
+		"the second model can't be reached": {{Entry: "a", Word: email.WordSpam}},
+	} {
+		from := outsider(fmt.Sprintf("eve@example-%d.test", w.next()))
+		vain := func(a email.Arrival) email.Standing {
+			a = again(a)
+			a.Looks = looks
+			return w.take(a)
+		}
+		// It is brought at the first moment at which it is asked about again, all day long.
+		w.at(monday.Add(time.Duration(w.next()) * 7 * 24 * time.Hour))
+		a, asked := w.mail(from, "maya"), 0
+		for end := w.current().Windows[0].End; w.current().Windows[0].End.Equal(end); {
+			s := w.look(again(a))
+			if s.Rest.IsZero() {
+				if s, asked = vain(a), asked+1; s.State != email.StateChecked || s.Room.May != email.MayLater {
+					w.Fatalf("%s: %s", name, words(s))
+				}
+				w.pass(time.Second) // which the quickest question takes
+				continue
+			}
+			w.at(s.Rest)
+		}
+		if asked < 10 || asked > 30 {
+			w.Errorf("%s: one email is asked about %d times on one day", name, asked)
+		}
+		if u := w.used("", book.CounterReceived, "day"); u.Used > 1 {
+			w.Errorf("%s: one email counts %d times", name, u.Used)
+		}
+
+		b, lasted := w.mail(from, "maya"), time.Duration(0)
+		vain(b)
+		for waited := 5 * time.Minute; waited < 6*time.Hour; waited *= 2 {
+			w.pass(waited)
+			lasted += waited
+			if s := w.look(again(b)); !s.Rest.IsZero() {
+				w.Errorf("%s: a server that comes back after %s more hears that nobody asks until %s", name, waited, s.Rest)
+			}
+			if s := vain(b); !s.Rest.Equal(w.time().Add(lasted / 2)) {
+				w.Errorf("%s: an outage of %s has an email rest until %s, and it is %s", name, lasted, s.Rest, w.time())
+			}
+		}
+		for range 4 {
+			vain(w.mail(from, "maya"))
+		}
+		if s := w.look(w.mail(from, "maya")); s.Room.Limit != book.LimitWriter {
+			w.Errorf("%s: behind five emails that were asked about in vain the sixth stands %s", name, words(s))
+		}
+		w.pass(24 * time.Hour)
+		w.accepted(w.take(fine(again(b))))
 	}
 }
 

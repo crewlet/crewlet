@@ -12,8 +12,13 @@ import (
 	"time"
 )
 
-// errBareLF is a command that ends in an LF without a CR.
-var errBareLF = errors.New("smtptalk: a command ended in a bare LF")
+// Why nothing more is read, besides the end of a connection or of a wait.
+var (
+	// errBareLF is a command that ends in an LF without a CR.
+	errBareLF = errors.New("smtptalk: a command ended in a bare LF")
+	// errWordless is a client that has maxWordless behind it.
+	errWordless = errors.New("smtptalk: too much of TLS came without a word of the talk")
+)
 
 // past is a deadline that has gone by: a read that has it returns at once.
 var past = time.Unix(1, 0)
@@ -41,9 +46,41 @@ type timed struct{ net.Conn }
 // SetWriteDeadline does nothing.
 func (timed) SetWriteDeadline(time.Time) error { return nil }
 
+// scant is the connection as a server's TLS has it, which it hands maxWordless bytes and then
+// none before a byte of the talk came out of them. TLS keeps a message of its own until that
+// is whole. Go lets one have 64 KiB, and 256 where it says that it is a certificate, which
+// nobody asks for here: in the handshake, and behind it too.
+type scant struct {
+	timed
+	left int
+}
+
+func (s *scant) Read(into []byte) (int, error) {
+	if s.left == 0 {
+		return 0, errWordless
+	}
+	count, err := s.timed.Read(into[:min(len(into), s.left)])
+	s.left -= count
+	return count, err
+}
+
+// worded is the talk over TLS on a scant connection.
+type worded struct {
+	*tls.Conn
+	under *scant
+}
+
+func (w worded) Read(into []byte) (int, error) {
+	count, err := w.Conn.Read(into)
+	if count > 0 {
+		w.under.left = maxWordless
+	}
+	return count, err
+}
+
 // encrypt goes on over TLS. What was read ahead in the clear is thrown away, since it is
 // no part of the encrypted talk.
-func (w *wire) encrypt(conn *tls.Conn) {
+func (w *wire) encrypt(conn net.Conn) {
 	w.conn = conn
 	w.in.Reset(conn)
 }
@@ -139,7 +176,7 @@ func (w *wire) leave() {
 	w.leaving = true
 	_ = w.raw.SetDeadline(time.Now().Add(lastTime))
 	w.mu.Unlock()
-	if encrypted, is := w.conn.(*tls.Conn); is {
+	if encrypted, is := w.conn.(worded); is {
 		_ = encrypted.CloseWrite()
 	}
 	if half, can := w.raw.(interface{ CloseWrite() error }); can {

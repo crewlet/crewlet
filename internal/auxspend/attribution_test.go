@@ -49,13 +49,13 @@ func TestEveryAuxiliaryAttributionStatesItsPurpose(t *testing.T) {
 				site, why)
 		}
 	}
-	if stated < 8 {
+	if stated < 10 {
 		// THE GATE COUNTS WHAT IT READ: a walk that found no attributions
-		// would pass having checked nothing. Eight is what the tree states
+		// would pass having checked nothing. Ten is what the tree states
 		// (the Dashboard Assistant's four, the Advisor's pass, the provider
-		// park's two probes and a busy seat's intake); a change that removes one
-		// lowers this with it.
-		t.Fatalf("found %d attributions stating a purpose, want the eight the tree makes", stated)
+		// park's two probes, a busy seat's intake and an email's two checks); a
+		// change that removes one lowers this with it.
+		t.Fatalf("found %d attributions stating a purpose, want the ten the tree makes", stated)
 	}
 }
 

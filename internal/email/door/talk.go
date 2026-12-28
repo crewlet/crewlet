@@ -21,7 +21,7 @@ import (
 type Talk struct {
 	door    *Door
 	client  netip.Addr
-	network network
+	network email.Network
 	place   *place // among the connections, and nil outside of the talk
 	wrong   int    // how many addresses that aren't there it named
 
@@ -108,8 +108,8 @@ func (t *Talk) connect(ctx context.Context, client netip.Addr) verdict {
 	if !httpx.Public(client) {
 		return verdict{Outcome: PrivateClient}
 	}
-	t.client, t.network = client.Unmap(), networkOf(client)
-	if d.pace.Take(t.network.wide.String(), t.network.near.String(), 1) != nil {
+	t.client, t.network = client.Unmap(), email.NetworkOf(client)
+	if d.pace.Take(t.network.Wide.String(), t.network.Near.String(), 1) != nil {
 		return verdict{Outcome: NetworkBusy}
 	}
 	var full bool
