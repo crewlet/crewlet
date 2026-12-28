@@ -155,7 +155,6 @@ var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
 	integration.KindSlack:           slack,
 	integration.KindJira:            jira,
 	integration.KindConfluence:      confluence,
-	integration.KindGitHub:          github,
 	integration.KindGoogleCloud:     googleCloud,
 	integration.KindSSH:             sshHosts,
 	integration.KindMetaAds:         metaAds,
@@ -277,53 +276,6 @@ func atlassian(b *builder, c *config.Company) {
 		b.account("integrations.atlassian.org_id", atlas.VendorAtlassian, a.OrgID, a.OrgID, "Atlassian", true,
 			atlas.CapabilityIdentity)
 	}
-}
-
-// forge claims a code host's account and the repositories the settings name
-// on it: host is the forge's, group the organisation or group, paths each
-// repository's path on the host.
-func forge(b *builder, where string, vendor atlas.Vendor, web, group, label string, on bool, paths []string) {
-	host := hostOf(web)
-	name := host
-	if group = strings.ToLower(strings.TrimSpace(group)); group != "" {
-		name += "/" + group
-	}
-	account, ok := b.account(where, vendor, name, group, label, on, atlas.CapabilityCodeHosting, atlas.CapabilityCI)
-	if !ok {
-		return
-	}
-	b.says(where, account, atlas.FactSite, web)
-	for i, p := range paths {
-		at := where + ".repos[" + strconv.Itoa(i) + "]"
-		if !strings.Contains(p, "/") && group != "" {
-			p = group + "/" + p
-		}
-		// THE KEY THE FORGE'S OWN READ AND A MIRROR'S ADDRESS REDUCE TO, so a
-		// forge served under a path of its host still names one entry.
-		key, err := atlas.ForgeRepositoryKey(web, p)
-		if err != nil {
-			if !b.reference(at, p) {
-				b.withhold(at, err)
-			}
-			continue
-		}
-		if r, ok := b.ref(at, atlas.KindRepository, key); ok {
-			b.relates(at, r, atlas.RelationBelongsTo, account)
-		}
-	}
-}
-
-func github(b *builder, c *config.Company) {
-	g := c.Integrations.GitHub
-	if g == nil {
-		return
-	}
-	var org string
-	var repos []string
-	if p := g.Provisioning; p != nil {
-		org, repos = p.Org, p.Repos
-	}
-	forge(b, "integrations.github", atlas.VendorGitHub, g.WebURL(), org, "GitHub", g.Enabled, repos)
 }
 
 // metaAds records the connected Meta business portfolio, keyed by its ID

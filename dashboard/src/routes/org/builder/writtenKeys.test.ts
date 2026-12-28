@@ -36,7 +36,7 @@ import { keyedState, run } from "./testState.ts";
 const base = (): CompanyDocument => ({
   name: "Acme",
   integrations: {
-    github: {},
+    slack: {},
     google_cloud: { provisioning: {} },
     desk: { settings: { triage: "seat" } },
   },
@@ -101,7 +101,6 @@ const CHANGED_SEAT: SeatForm = {
   contact: {
     slack_user_id: "U0FOUNDER",
     atlassian_account_id: "account",
-    github_login: "dev",
   },
   accounts: { desk: "d-1" },
   availability: "Weekdays",
@@ -110,7 +109,6 @@ const CHANGED_SEAT: SeatForm = {
   tokenBudget: { day: "1M", week: "2M", month: "3M" },
   schedules: { digest: false },
   codeAccess: "review",
-  githubRepos: ["acme/backend"],
   project: "DEV",
   space: "DEV",
   phaseModels: { llm_review: ["smart"], llm_intake: ["fast"] },
@@ -167,7 +165,7 @@ describe("every key the builder writes is in the company schema", () => {
     expect(refusedOf(state)).toEqual([]);
   });
 
-  const founder = { name: "Ada", identity: "github_login", value: "ada" } as const;
+  const founder = { name: "Ada", identity: "slack_user_id", value: "ada" } as const;
   const templates: TemplateOptions[] = [
     { template: "empty", name: "Acme", founder },
     { template: "new_company", name: "Acme", founder },

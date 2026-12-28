@@ -178,7 +178,10 @@ describe("outside the chart", () => {
     const doc: CompanyDocument = {
       name: "X",
       integrations: { desk: { settings: { triage: "only" } } },
-      roles: [{ name: "Only" }, { name: "Pat", kind: "human", contact: { github_login: "pat" } }],
+      roles: [
+        { name: "Only" },
+        { name: "Pat", kind: "human", contact: { slack_user_id: "U0PAT" } },
+      ],
     };
     open(keyedState(doc), "seat:only");
     expect(screen.queryByLabelText(ASKED)).toBeNull();
@@ -205,8 +208,7 @@ describe("outside the chart", () => {
     doc.units![0]!.roles![1] = {
       name: "Dev",
       integrations: {
-        github: { app_slug: "acme-dev", private_key: "${DEV_GITHUB_KEY}" },
-        slack: { bot_token: "${DEV_SLACK_TOKEN}" },
+        slack: { bot_token: "${DEV_SLACK_TOKEN}", signing_secret: "${DEV_SLACK_KEY}" },
         google_cloud: { enabled: true, level: "operator" },
         jira: { enabled: true },
       },
@@ -214,15 +216,14 @@ describe("outside the chart", () => {
     };
     const view = open(keyedState(doc), "seat:dev");
     expect(screen.getByText(/These stay until you decommission them./)).toBeDefined();
-    const entry = screen.getByText(/the GitHub App acme-dev/);
-    expect(entry.textContent).toContain("its Slack app");
+    const entry = screen.getByText(/its Slack app/);
     expect(entry.textContent).toContain("its Google Cloud service account");
     expect(entry.textContent).toContain("its Atlassian account");
-    expect(entry.textContent).toContain("DEV_GITHUB_KEY");
+    expect(entry.textContent).toContain("DEV_SLACK_KEY");
     expect(entry.textContent).toContain("DEV_SLACK_TOKEN");
     // Named as the kit's code chips, which cut with the whole name on hover.
     expect([...entry.querySelectorAll(".crewlet-resource-name")].map((c) => c.textContent)).toEqual(
-      ["DEV_GITHUB_KEY", "DEV_SLACK_TOKEN"],
+      ["DEV_SLACK_KEY", "DEV_SLACK_TOKEN"],
     );
     const html = view.container.ownerDocument.body.innerHTML;
     expect(html).not.toContain("__redacted__");
@@ -387,7 +388,7 @@ describe("before the seats go", () => {
           schedules: [{ name: "sweep", cron: "0 * * * *", task: "Sweep" }],
           roles: [
             { name: "Runner" },
-            { name: "Pat", kind: "human", contact: { github_login: "pat" } },
+            { name: "Pat", kind: "human", contact: { slack_user_id: "U0PAT" } },
           ],
         },
       ],

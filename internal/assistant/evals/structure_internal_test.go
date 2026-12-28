@@ -19,14 +19,14 @@ func judged(e Expect, answer string, links []*wire.OpenOutsideCard, plans []*wir
 // segment. Mutation: compare paths as strings, or ignore the root.
 func TestALinkIsJudgedByRootAndPathSegments(t *testing.T) {
 	t.Parallel()
-	pages := &wire.OpenOutsideCard{Integration: "github", Root: "repo", Path: "settings/pages"}
+	pages := &wire.OpenOutsideCard{Integration: "google_cloud", Root: "console", Path: "iam-admin/quotas"}
 	for want, ok := range map[string]bool{
-		"github:repo":                true,
-		"github:repo/settings":       true,
-		"github:repo/settings/pages": true,
-		"github:repo/settings/page":  false,
-		"github:org/settings/pages":  false,
-		"gitlab:repo/settings/pages": false,
+		"google_cloud:console":                  true,
+		"google_cloud:console/iam-admin":        true,
+		"google_cloud:console/iam-admin/quotas": true,
+		"google_cloud:console/iam-admin/quota":  false,
+		"google_cloud:home/iam-admin/quotas":    false,
+		"google_play:console/iam-admin/quotas":  false,
 	} {
 		if got := len(judged(Expect{Links: []string{want}}, "", []*wire.OpenOutsideCard{pages}, nil)) == 0; got != ok {
 			t.Errorf("links %s passed %v, want %v", want, got, ok)

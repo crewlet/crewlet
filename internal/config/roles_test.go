@@ -112,6 +112,8 @@ name: Acme
 providers:
   sandbox:
     fake: true
+integrations:
+  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_WEBHOOK_SECRET}"}
 mcp_servers:
   - {name: tracker, command: tracker-mcp, args: [serve], shared: false, tools: {default: allow}}
 roles:
@@ -130,7 +132,7 @@ roles:
     project: ENGP
     integrations:
       slack: {enabled: false, bot_token: "${SLACK_SWE}", signing_secret: "${SLACK_SWE_SIGNING}"}
-      github: {enabled: true}
+      jira: {enabled: true}
     sandbox:
       max_turns: 40
       hold_check_seconds: 900
@@ -592,7 +594,7 @@ func TestPlacementAndTheNodeBlockAgreeOnEveryShape(t *testing.T) {
 func TestReadingTheOrgLeavesTheAuthoredContactAlone(t *testing.T) {
 	t.Parallel()
 	c, err := ParseCompany([]byte("name: Acme\nroles:\n  - name: Sarah\n    kind: human\n" +
-		"    contact: {github_login: \" SarahDev \"}\n"))
+		"    contact: {slack_user_id: \" U0SARAH \"}\n"))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -602,12 +604,12 @@ func TestReadingTheOrgLeavesTheAuthoredContactAlone(t *testing.T) {
 	}
 	var got string
 	for role := range o.AllRoles() {
-		got = role.Contact.GitHubLogin
+		got = role.Contact.SlackUserID
 	}
-	if got != "sarahdev" {
-		t.Errorf("the seat's login = %q, want it normalised", got)
+	if got != "U0SARAH" {
+		t.Errorf("the seat's account = %q, want it normalised", got)
 	}
-	if authored := c.Roles[0].Contact.GitHubLogin; authored != " SarahDev " {
-		t.Errorf("the authored login = %q: reading the org rewrote the document", authored)
+	if authored := c.Roles[0].Contact.SlackUserID; authored != " U0SARAH " {
+		t.Errorf("the authored account = %q: reading the org rewrote the document", authored)
 	}
 }

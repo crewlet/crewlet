@@ -19,7 +19,7 @@
  * NOTHING IS CHECKED AGAINST THE SENDER WHEN IT IS SENT, and nothing needs to
  * be: a preview is read AS ITS READER (`chat_unfurls` asks each record's own
  * question as the person looking at the message, and reads a pull request
- * only under an owner the company's GitHub wiring names), so a link to
+ * only under an owner the company's code hosts name), so a link to
  * something a reader may not open previews nothing for them, whoever sent
  * it. A check of the sender would vouch for nobody who reads it.
  *

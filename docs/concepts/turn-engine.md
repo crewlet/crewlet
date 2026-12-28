@@ -921,7 +921,7 @@ Where that shows on the screens:
 A turn is charged to **one work item or to none**, never split, and every
 turn-level record says which, as `work_item{backend, id, key,
 project}` beside `work_item_basis`, the rule that named it. `backend` is
-`native` (Worklet), `jira`, `github` or the name of a connection to an
+`native` (Worklet), `jira` or the name of a connection to an
 installed module; `id` is the identity (`key` is
 the label a person reads, an installed module's after the connection's name, as
 in `desk/ENG-12`; a rename or move changes it); `<backend>:<id>` is
@@ -930,7 +930,7 @@ an item wins:
 
 | Basis | When | Where the item comes from |
 |---|---|---|
-| `trigger` | the wake is about one item | a Worklet wake and a [work pickup](scheduling.md#the-work-pickup) name their task; a [follow-up](scheduling.md#a-seats-follow-ups) the item of the turn that scheduled it; a Jira webhook its issue by **issue id**; a GitHub event `<repository id>#<number>`. A code host's numeric repository or project id survives a rename or transfer; GitHub's global id is not used because a pull request has two (a comment carries its issue face's, a review its pull request face's); an [installed module's](event-system.md#a-modules-event-wakes-agents) event the item its file names by id |
+| `trigger` | the wake is about one item | a Worklet wake and a [work pickup](scheduling.md#the-work-pickup) name their task; a [follow-up](scheduling.md#a-seats-follow-ups) the item of the turn that scheduled it; a Jira webhook its issue by **issue id**; an [installed module's](event-system.md#a-modules-event-wakes-agents) event the item its file names by id |
 | `called_by` | the turn hears a meet's message | the item the meet is about, the **calling** turn's, carried on the `meet_message` wake: work in a meet on a task is work on it |
 | `resume` | the turn resumes after its executor parked it | the item the executor's row recorded at launch (the resuming event, a box's completion or a person's chat answer, names none) |
 | `sole_write` | nothing above named an item, and the turn's own writes committed to **exactly one** task | resolved at completion only, because only then is "exactly one" a fact |
@@ -1095,7 +1095,7 @@ Every one of these is **additive and optional**: a figure nothing measured is ab
 
 ### Turn source (the triggering event)
 
-Every per-phase telemetry event (`AgentPhaseStarted`, `AgentPhaseCompleted`, `AgentTurnProgress`) and the `AgentTurnCompleted` aggregate carries a compact `trigger` descriptor, built by `types.DescribeTrigger` from the turn's trigger event. It records the `{id, type, summary, actor, timestamp}` of the event that *caused* the turn (a task assignment, notification, meet's start, schedule tick, or [work pickup](scheduling.md#the-work-pickup), whose `work_pickup` names the work item under the origin reason `pickup`, so the turn is filed on the item). An external notification additionally carries the originating `integration` (slack, jira, github and so on), the human `sender`, and the `source_event_type`, so the dashboard shows a branded badge with the sender instead of a generic "external notification". **Turns** renders this as the turn's header line and the seat's transcript carries the same, linking to the full event when the trigger was persisted (`#/live/events/{id}`). The descriptor is empty for engine-internal turns with no trigger.
+Every per-phase telemetry event (`AgentPhaseStarted`, `AgentPhaseCompleted`, `AgentTurnProgress`) and the `AgentTurnCompleted` aggregate carries a compact `trigger` descriptor, built by `types.DescribeTrigger` from the turn's trigger event. It records the `{id, type, summary, actor, timestamp}` of the event that *caused* the turn (a task assignment, notification, meet's start, schedule tick, or [work pickup](scheduling.md#the-work-pickup), whose `work_pickup` names the work item under the origin reason `pickup`, so the turn is filed on the item). An external notification additionally carries the originating `integration` (slack, jira, a connection's name and so on), the human `sender`, and the `source_event_type`, so the dashboard shows a branded badge with the sender instead of a generic "external notification". **Turns** renders this as the turn's header line and the seat's transcript carries the same, linking to the full event when the trigger was persisted (`#/live/events/{id}`). The descriptor is empty for engine-internal turns with no trigger.
 
 Each phase row leads with its **phase word** on the neutral pill (execute / review / auxiliary): the dashboard spends colour only on state, so a FAILED row alone carries a hue (the danger rail). The standalone per-phase detail card is drawn the same way. Inside a chart a phase takes the series of the band the engine counts it in (see the [dashboard design](../reference/dashboard-design.md#the-one-rule)).
 

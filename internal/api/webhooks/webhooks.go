@@ -25,7 +25,7 @@
 // Atlassian-signed token must name the app AND the company's own Cloud site for
 // the event's product (forge_site.go): one app id is shared by every site that
 // installs the app, and a product with no Cloud site is a missing secret. The
-// OAuth landings (Slack, the GitHub App return, the MCP sign-in callback) and
+// OAuth landings (Slack, the MCP sign-in callback) and
 // the engine's client metadata document live here too; mcp_oauth.go says what
 // the callback trusts.
 package webhooks
@@ -101,7 +101,7 @@ type verified struct {
 
 // Options wire the receiver.
 //
-// Secrets, Publisher, Claims, Configured, SettingsAt and AppFlow are
+// Secrets, Publisher, Claims, Configured and SettingsAt are
 // REQUIRED, and [New] refuses a missing one by name. The API mounts this beside
 // an engine that supplies every one, so a nil is a wiring mistake, and a
 // receiver that quietly did less around it (refusing every delivery, recording
@@ -119,11 +119,6 @@ type Options struct {
 	// does not fail the delivery.
 	Publisher queue.Publisher
 
-	// AppFlow finishes a GitHub App creation begun on the setup surface.
-	// The redirect URL is baked into every app this engine creates, so the
-	// callback has to be served wherever the setup surface is.
-	AppFlow AppCompleter
-
 	// SlackInstalls finishes an install a seat's install link began. Nil
 	// answers such an arrival 503: the link was minted by an engine that
 	// can finish it, and this one cannot say otherwise.
@@ -134,15 +129,6 @@ type Options struct {
 	// metadata document (mcp_oauth.go). Nil answers the callback 501 and the
 	// document 404.
 	OAuthSignIns OAuthSignIns
-
-	// Recheck asks the reconcile loop to look at GitHub immediately, for
-	// the moment a person finishes installing an agent's app there.
-	//
-	// Nil waits out the cadence, which is what happened before this
-	// existed: an admin-owed surface backs off from fifteen seconds to ten
-	// minutes ([integration.Schedule]), so the instant somebody DOES the
-	// thing the card is asking for is the instant the wait is longest.
-	Recheck GitHubRechecker
 
 	// Claims is the FLEET-WIDE dedupe.
 	//
@@ -198,7 +184,6 @@ type Receiver struct {
 	forge      *forgeVerifier
 	cloudIDs   CloudIDSource
 	modules    Modules
-	appFlow    AppCompleter
 
 	slackInstalls SlackInstaller
 	oauthSignIns  OAuthSignIns
@@ -208,14 +193,6 @@ type Receiver struct {
 	memory     DeliveryMemory
 	appNotedMu sync.Mutex
 	appNoted   map[string]time.Time
-
-	// recheck asks the reconcile loop to look at GitHub now, and
-	// recheckedAt is when this route last did. See [recheckEvery]: the
-	// route is unauthenticated, so the ask is rate limited here rather
-	// than at the loop, which cannot tell who asked.
-	recheck     GitHubRechecker
-	recheckMu   sync.Mutex
-	recheckedAt time.Time
 }
 
 // New assembles the receiver, or refuses a missing required dependency by
@@ -231,7 +208,6 @@ func New(opts Options) (*Receiver, error) {
 		{"Claims", opts.Claims == nil},
 		{"Configured", opts.Configured == nil},
 		{"SettingsAt", opts.SettingsAt == nil},
-		{"AppFlow", opts.AppFlow == nil},
 		{"CloudIDs", opts.CloudIDs == nil},
 		{"Modules.Place", opts.Modules.Definition != nil && opts.Modules.Place == nil},
 		{"Modules.Keep", opts.Modules.Definition != nil && opts.Modules.Keep == nil},
@@ -249,8 +225,6 @@ func New(opts Options) (*Receiver, error) {
 	r := &Receiver{
 		secrets:   opts.Secrets,
 		publisher: opts.Publisher,
-		appFlow:   opts.AppFlow,
-		recheck:   opts.Recheck,
 
 		slackInstalls: opts.SlackInstalls,
 		oauthSignIns:  opts.OAuthSignIns,
@@ -285,10 +259,6 @@ func (r *Receiver) Routes(mux httpjson.Router) {
 		builtIn.HandleFunc(pattern, h)
 		names[strings.Split(pattern, "/")[2]] = true
 	}
-	handle("POST /webhooks/github", r.github)
-	// The seat form, for an app belonging to one agent. Same handler:
-	// what differs is only whether the path names a seat.
-	handle("POST /webhooks/github/{handle}", r.github)
 	handle("POST /webhooks/jira", r.jira)
 	handle("POST /webhooks/confluence", r.confluence)
 	// The Cloud form, one path per event. Registered after the bare one
@@ -298,7 +268,6 @@ func (r *Receiver) Routes(mux httpjson.Router) {
 	handle("POST /webhooks/slack/{handle}", r.slack)
 	handle("POST /webhooks/forge", r.forgeWebhook)
 	handle("GET /webhooks/slack-oauth", r.slackOAuthLanding)
-	handle("GET /webhooks/github-app", r.githubAppLanding)
 	handle("GET /webhooks/mcp-oauth", r.mcpOAuthLanding)
 	handle("GET /webhooks/mcp-oauth/client-metadata.json", r.mcpClientMetadata)
 	// THE COMPANY'S MODULES, at every name nothing above has. The mux takes the
@@ -422,18 +391,13 @@ type delivery struct {
 	// routed is what the transports receive, when that differs from what
 	// arrived. Only Forge sets it: it relays Jira and Confluence events in
 	// its own shape, and the transports read the native one. Nil means the
-	// two are the same, which is the case for the other six.
+	// two are the same, which is the case for the others.
 	routed map[string]any
 
 	raw []byte
 
 	// handle names the seat a per-seat delivery was addressed to.
 	handle string
-
-	// shared is a vendor whose copies of one event, one at each address, are ONE
-	// delivery: its parser wakes everybody the event names from whichever comes
-	// first. Any other's copy is for the seat it was addressed to alone.
-	shared bool
 
 	// forgeID is the Atlassian account behind a relayed Cloud event.
 	forgeID string
@@ -605,12 +569,8 @@ func (r *Receiver) release(ctx context.Context, d delivery) {
 // The SOURCE is in it, so two third-party apps that happen to mint the same delivery
 // id do not suppress each other — a UUID from one and a sequence number from
 // another collide far more easily than either third-party app's own ids do. And so
-// is the agent whose own address it came to ([redeliver.DeliveryKey]), unless the
-// copies are one delivery.
+// is the agent whose own address it came to ([redeliver.DeliveryKey]).
 func claimKey(d delivery) string {
-	if d.shared {
-		return redeliver.DeliveryKey(d.source, "", d.key)
-	}
 	return redeliver.DeliveryKey(d.source, d.handle, d.key)
 }
 
@@ -761,15 +721,7 @@ func parseBody(w http.ResponseWriter, raw []byte) (map[string]any, bool) {
 	return body, true
 }
 
-// headerOr reads a header, falling back when it is absent.
-func headerOr(req *http.Request, name, fallback string) string {
-	if v := req.Header.Get(name); v != "" {
-		return v
-	}
-	return fallback
-}
-
-// statusOK is the answer five of the six routes give.
+// statusOK is the answer every route but Slack's gives.
 var statusOK = map[string]string{"status": "ok"}
 
 // accepted answers 200 with body: a delivery taken, deduplicated or knowingly

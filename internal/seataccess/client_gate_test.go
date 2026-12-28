@@ -113,8 +113,8 @@ func wireMembers(typ reflect.Type) map[string]bool {
 	return out
 }
 
-// THE DASHBOARD KNOWS EXACTLY THE VALUES THE ENGINE SENDS AND TAKES: GitHub's
-// access words, the seat actions, the tool states, a step's op, verb and actor,
+// THE DASHBOARD KNOWS EXACTLY THE VALUES THE ENGINE SENDS AND TAKES: a
+// permission's access words, the seat actions, the tool states, a step's op, verb and actor,
 // a sync's outcome, who disabled an account, a credential's source, and who
 // manages a lane or the document. A value the dashboard names that the engine
 // refuses is a control that is always refused; one the engine sends that the
