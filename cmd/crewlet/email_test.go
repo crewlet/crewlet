@@ -190,6 +190,34 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	}
 }
 
+// EACH SYSTEM'S ADDRESS IS PRINTED TO BE ENTERED THERE, alone on its line and with email off too,
+// under what tells one system from another. One that the node can't say is no empty line.
+//
+// Mutation: print the address beside the name, or nothing where there is none.
+func TestEmailStatusPrintsTheAddressOfEachSystem(t *testing.T) {
+	t.Parallel()
+	n := newEmailNode(t)
+	n.status = queries.EmailStatus{Off: []engine.EmailOff{{Why: engine.EmailOffSwitch, Said: "Email is off."}}, Systems: []engine.EmailSystem{
+		{Name: "Bills\x1b[2J", From: "billing.example.net", Agent: "maya", Address: "system.k7f3q9m2ab@agents.example.com"},
+		{Name: "Orders", From: "example.net", Agent: "ben"}}}
+	out, err := n.run(t, "", "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `
+AT EACH SYSTEM THAT YOU LISTED, as the address its emails go to. Nobody else is to know it: the address starts the system's job.
+
+  Bills[2J, which writes from billing.example.net, for maya
+        system.k7f3q9m2ab@agents.example.com
+
+  Orders, which writes from example.net, for ben
+        (the server that answered can't say it now: ask again in a minute)
+`
+	if !strings.Contains(out, want) {
+		t.Errorf("the status prints\n%s\nwant in it\n%s", out, want)
+	}
+}
+
 // WHAT BELONGS INTO THE DNS IS PRINTED TO BE PASTED, with email off too: its type, its name and its
 // value apart, each value alone on its line, the key in pieces as well, and behind the entries of
 // a kind whether they stand and what to do. The reverse name stands apart, as a name and with the

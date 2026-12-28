@@ -91,7 +91,7 @@ type EmailRow struct {
 
 // EmailParty is the other side of an email: whom Crewlet takes it for, and why.
 type EmailParty struct {
-	// Who is `person`, `system` or `outsider`, and empty where a rule refused an email before
+	// Who is `person`, `system`, `site` or `outsider`, and empty where a rule refused an email before
 	// anybody could tell.
 	Who     email.Who `json:"who,omitempty"`
 	Address string    `json:"address,omitempty" untrusted:"name"`
