@@ -4944,7 +4944,7 @@ The fields outside `derived` stay as WRITTEN, so a reader can tell a declared le
 - `tracker`: `worklet`, `jira` or `none`.
 - `knowledge`: `doclet`, `confluence` or `none`.
 - `chat`: `chatlet` (Crewlet's own chat), `vendor` or `none`. It names a posture, not a product; which vendor's a `vendor` company talks on is told to a holder of `chatlet` as the [`viewer`](#queries) answer's `chat_vendor`.
-- `code`: `native` where the document sets [`code.backend: gitlet`](../getting-started/configuration.md#code), else `none`, whatever vendor the company connects beside it (a GitHub or GitLab repository is an integration its seats call, not a host the dashboard draws).
+- `code`: `gitlet` where the document sets [`code.backend: gitlet`](../getting-started/configuration.md#code), else `none`, whatever vendor the company connects beside it (a GitHub or GitLab repository is an integration its seats call, not a host the dashboard draws).
 
 A `backend` the document leaves empty resolves as the engine resolves it: the vendor whose `integrations` block is connected, else `worklet`, `doclet` and `chatlet` respectively. `services` decides which dashboard surfaces exist: a company not running Worklet has no Worklet section and no My work, one not running Chatlet has no Chatlet, and every question about such a service is refused there; one hosting no code has no Gitlet workspace. It names the backend and nothing else of the `tracker:`, `knowledge:`, `chat:` and `code:` blocks, which stay guarded: no project or space key, site, URL, room policy, credential, repository or limit. Absent only from `{}`, so "no company yet" is never mistaken for `none`.
 
