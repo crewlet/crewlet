@@ -160,6 +160,9 @@ func digestLine(prompt Prompt, c constituent, duplicate bool, fence provenance.B
 	if kind := eventTypeOf(c.event); kind != "" {
 		label += ", " + kind
 	}
+	if note := prompt.DigestNote(c.event.Metadata); note != "" {
+		label += "; " + note
+	}
 	label += ")"
 
 	if duplicate {

@@ -89,6 +89,9 @@ func (Prompt) DigestBody(eventType, body string) string {
 	return ""
 }
 
+// DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
+func (Prompt) DigestNote(map[string]string) string { return "" }
+
 // Build implements [notify.Prompt].
 func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	meta := n.Metadata

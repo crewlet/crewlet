@@ -83,6 +83,9 @@ func (ChatPrompt) WakesActor(Inbound) bool { return false }
 // things.
 func (ChatPrompt) DigestBody(_, body string) string { return body }
 
+// DigestNote implements [Prompt]: nothing, its lead says all there is.
+func (ChatPrompt) DigestNote(map[string]string) string { return "" }
+
 // SubjectIsLabel implements [Prompt]: always. A chat message has no subject
 // of its own — the parser names the surface ("Slack message"), which is the
 // same on every message and says nothing of what was said, so the turn's ask
