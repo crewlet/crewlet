@@ -25,22 +25,14 @@ export type EmailTestName =
   | "memory"
   | "room";
 
-/** The tests whose no has what agents write wait, while emails still come in. */
-export const EMAIL_SENDING_TESTS = [
-  "address",
-  "dns",
-  "reverse_name",
-  "out_25",
-] as const satisfies readonly EmailTestName[];
-
-/** The test whose yes every other test of a server waits for, but `boxes_25`. */
+/** The test that the others but `boxes_25` wait for, until it has answered and not with a no. */
 export const EMAIL_ADDRESS_TEST = "address";
 
 /** What a test answers (`coord.MailAnswer`). */
 export type EmailAnswer = "yes" | "no" | "cant_tell";
 
 /** How a mail server's door stands (`coord.MailState`). */
-type EmailDoor = "off" | "shut" | "open";
+export type EmailDoor = "off" | "shut" | "open";
 
 /**
  * The two reasons for having no email that the page has a control for. It draws every other
@@ -60,6 +52,8 @@ export interface EmailStatusAnswer {
   /** The switch in the settings, and whether there is email at this moment. */
   enabled: boolean;
   on: boolean;
+  /** Whether what agents write leaves at this moment: read by one server and sent by one. */
+  leaves: boolean;
   off: EmailOff[];
   stop: EmailStop | null;
   /** Absent while the settings name none. */

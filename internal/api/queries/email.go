@@ -25,6 +25,8 @@ type EmailStatus struct {
 	// be on while none takes any.
 	Enabled bool `json:"enabled"`
 	On      bool `json:"on"`
+	// Leaves is whether what agents write leaves at this moment ([engine.EmailLeaves]).
+	Leaves bool `json:"leaves"`
 	// Off is every reason why there is none. Always a list.
 	Off []engine.EmailOff `json:"off"`
 	// Stop is the stop that stands, null for none. OFF THE STORE, where the rest is what the
@@ -130,6 +132,7 @@ func (s Sources) emailStatus(ctx context.Context, _ Params) (any, error) {
 		stop := NewEmailStop(*state.Stop)
 		out.Stop = &stop
 	}
+	var mails []*coord.MailStatus
 	for _, lease := range leases {
 		id, ok := coord.NodeID(lease.Resource)
 		if !ok {
@@ -140,8 +143,10 @@ func (s Sources) emailStatus(ctx context.Context, _ Params) (any, error) {
 			node.Said, node.Carries, node.State, node.Since, node.Address = true, m.Carries, m.State, m.Since, m.Address
 			node.Takes, node.Sends = engine.TakesEmail(m), m.Sends
 			node.Tests = append(node.Tests, m.Tests...)
+			mails = append(mails, m)
 		}
 		out.Nodes = append(out.Nodes, node)
 	}
+	out.Leaves = out.On && engine.EmailLeaves(mails)
 	return out, nil
 }

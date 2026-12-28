@@ -132,7 +132,12 @@ describe("what a form asks for before it asks the engine", () => {
 });
 
 describe("a refusal", () => {
-  const problem = (path: string, kind: string, message: string) => ({ path, kind, message });
+  const problem = (path: string, kind: string, message: string) => ({
+    path,
+    segments: path ? path.split(".") : null,
+    kind,
+    message,
+  });
 
   test("stands at its field, without the path and the kind of the mistake", () => {
     const { fields, rest } = placeProblems(
@@ -154,11 +159,11 @@ describe("a refusal", () => {
     expect(fields).toEqual({ "checks.model": '"big" is no model of this company' });
     expect(rest).toEqual([
       {
-        path: "providers.sandbox.default_run_in",
+        at: ["providers", "sandbox", "default_run_in"],
         words:
           "Email can't be on while agents run `direct` by default: an agent reads what strangers write",
       },
-      { path: "", words: "The document doesn't parse: line 3" },
+      { at: [], words: "The document doesn't parse: line 3" },
     ]);
   });
 
@@ -168,7 +173,9 @@ describe("a refusal", () => {
       "missing",
       "email.relay.host: required value missing: x",
     );
-    expect(placeProblems([at], "address").rest).toEqual([{ path: "email.relay.host", words: "X" }]);
+    expect(placeProblems([at], "address").rest).toEqual([
+      { at: ["email", "relay", "host"], words: "X" },
+    ]);
     expect(placeProblems([at], "relay").fields).toEqual({ "relay.host": "X" });
   });
 });

@@ -45,11 +45,12 @@ func (unreadStop) EmailBudgets(context.Context) ([]engine.EmailBudget, error) {
 // SERVER STANDS: a live node that says nothing is there and says so, one that is gone is
 // not, and a test's answer comes as its server wrote it. One without the role `mail` is told
 // from a server that is off, and behind an open door one that takes email from one that doesn't, and one
-// that sends any from one that doesn't. The stop carries the version that lifts it, and an entry for the DNS its type, its
-// name and its value apart.
+// that sends any from one that doesn't. While there is no email nothing leaves, whatever a server that
+// hasn't heard of it yet says. The stop carries the version that lifts it, and an entry for the DNS its
+// type, its name and its value apart.
 //
 // Mutation: leave a node without a record out, say that whoever has its door open takes email, or sends
-// any, or leave the version off the stop.
+// any, leave the version off the stop, or say that emails leave while there are none.
 func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
@@ -98,8 +99,9 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 		"answer": "no", "said": "There is none."}}; !reflect.DeepEqual(wire["entries"], want) {
 		t.Errorf("the entries for the DNS are answered as %v, want %v", wire["entries"], want)
 	}
-	if !got.Enabled || got.On || !slices.Equal(got.Off, off) || wire["domain"] != "agents.example.com" {
-		t.Errorf("a stopped company's status says enabled %t, on %t, %v and the domain %v", got.Enabled, got.On, got.Off, wire["domain"])
+	if !got.Enabled || got.On || got.Leaves || !slices.Equal(got.Off, off) || wire["domain"] != "agents.example.com" {
+		t.Errorf("a stopped company's status says enabled %t, on %t, that emails leave %t, %v and the domain %v",
+			got.Enabled, got.On, got.Leaves, got.Off, wire["domain"])
 	}
 	if want := map[string]any{"by": "jane.doe", "by_kind": "operator", "reason": "a customer complained",
 		"at": "2026-12-27T09:00:00Z", "version": 7.0}; !reflect.DeepEqual(wire["stop"], want) {
@@ -124,10 +126,10 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 	}
 
 	got, wire = ask(emailOf{Enabled: true})
-	if !got.On || wire["stop"] != nil || !reflect.DeepEqual(wire["off"], []any{}) || !reflect.DeepEqual(wire["entries"], []any{}) ||
+	if !got.On || wire["leaves"] != true || wire["stop"] != nil || !reflect.DeepEqual(wire["off"], []any{}) || !reflect.DeepEqual(wire["entries"], []any{}) ||
 		!reflect.DeepEqual(wire["systems"], []any{}) {
-		t.Errorf("a company with email is answered on %t, stop %v, off %v, entries %v and systems %v", got.On, wire["stop"], wire["off"],
-			wire["entries"], wire["systems"])
+		t.Errorf("a company with email is answered on %t, that emails leave %v, stop %v, off %v, entries %v and systems %v", got.On,
+			wire["leaves"], wire["stop"], wire["off"], wire["entries"], wire["systems"])
 	}
 
 	// NOTHING IS KNOWN OF A BUDGET is null, and there is none to look at an empty list.

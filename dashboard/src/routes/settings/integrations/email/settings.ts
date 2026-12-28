@@ -234,15 +234,20 @@ export function switchPlan(on: boolean): SettingPlan {
         };
 }
 
+/** Where a problem is, key by key: a path can't be taken apart, since a key may hold a dot. */
+type Segments = NonNullable<ConfigProblem["segments"]>;
+
 /** A problem that belongs to no field of the form: its words, and the setting it is about. */
 export interface OtherProblem {
-  path: string;
+  at: Segments;
   words: string;
 }
 
+type Problem = Pick<ConfigProblem, "path" | "segments" | "kind" | "message" | "said">;
+
 /** The engine's problems with a write, each at the field of `form` that it is about. */
 export function placeProblems(
-  problems: readonly Pick<ConfigProblem, "path" | "kind" | "message" | "said">[],
+  problems: readonly Problem[],
   form?: EmailForm,
 ): { fields: Partial<Record<EmailField, string>>; rest: OtherProblem[] } {
   const fields: Partial<Record<EmailField, string>> = {};
@@ -250,8 +255,9 @@ export function placeProblems(
   const mine = new Set<string>(form ? EMAIL_FORMS[form] : []);
   for (const problem of problems) {
     const words = sentenceOf(problem);
-    const key = problem.path.replace(/^email\./, "");
-    if (!mine.has(key)) rest.push({ path: problem.path, words });
+    const at = problem.segments ?? [];
+    const key = at[0] === "email" ? at.slice(1).join(".") : "";
+    if (!mine.has(key)) rest.push({ at, words });
     else {
       const field = key as EmailField;
       fields[field] = fields[field] ? `${fields[field]} ${words}` : words;
@@ -264,7 +270,7 @@ export function placeProblems(
  * A problem's own sentence. The engine's line names the setting and the kind of the mistake
  * before it, and where it is drawn says both.
  */
-function sentenceOf(problem: Pick<ConfigProblem, "path" | "kind" | "message" | "said">): string {
+function sentenceOf(problem: Problem): string {
   const line = problemWords(problem);
   const known = !problem.said && problem.path !== "" && problem.kind !== "invalid";
   const words = known ? line.slice(line.indexOf(": ") + 2) : line;

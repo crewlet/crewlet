@@ -200,7 +200,7 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	}
 	n.status.Nodes[0].Takes = false
 	n.status.Nodes[0].Server = false
-	if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, "no server takes any now: no node of yours has the role `mail`.") {
+	if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, "no server takes any now: no server that runs now has the role `mail`. Start one") {
 		t.Errorf("with no node that can be a mail server the status says %q (%v)", out, err)
 	}
 }

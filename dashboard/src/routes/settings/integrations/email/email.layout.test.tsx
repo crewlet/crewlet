@@ -27,7 +27,7 @@ function open(status: EmailStatusAnswer) {
     call.path.includes("dry_run")
       ? engineAnswer(
           refusal([
-            "providers.llm.big.run_in",
+            ["providers", "llm", "big", "run_in"],
             "conflict",
             "providers.llm.big.run_in: conflicting settings: email can't be on while the commands of an agent run on the engine's own machine, and `big` says `direct`",
           ]),

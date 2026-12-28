@@ -10,7 +10,8 @@ import type { EmailAnswer, EmailStop } from "~/contract/email.ts";
 import { docsHref } from "~/lib/docsSite.ts";
 import { marked } from "~/ui/Problems.tsx";
 import type { OtherProblem } from "./settings.ts";
-import { STATE_WORDS, stoppedBy, type Standing } from "./state.ts";
+import { STATE_WORDS, stoppedBy } from "./state.ts";
+import type { EmailReading } from "./use.ts";
 
 /** The segment of email's page under Company › Integrations. */
 export const EMAIL = "email";
@@ -29,19 +30,35 @@ export function EmailMark({ size }: { size: number | "sm" | "md" }) {
   return <AtSignGlyph size={size} aria-hidden />;
 }
 
-/** Email's state as its line in the list, its card and its header draw it. */
-export function EmailDot({ standing }: { standing: Standing | null }) {
-  if (!standing) return null;
-  const { tone, label } = STATE_WORDS[standing.state];
-  return <StatusDot tone={tone}>{label}</StatusDot>;
+/**
+ * How email stands in a word and a tone, for its line in the list, its card and its header: null
+ * until the engine has answered, and said where it can't.
+ */
+export function standingWords({ standing, unread }: EmailReading) {
+  if (standing) return STATE_WORDS[standing.state];
+  return unread ? UNREAD_WORDS : null;
 }
 
-/** Each answer in a word and a tone, so that a no is never only a colour. */
-export const ANSWER_WORDS = {
+const UNREAD_WORDS = { label: "Can’t be read", tone: "warning" } as const;
+
+export function EmailDot({ reading }: { reading: EmailReading }) {
+  const words = standingWords(reading);
+  return words && <StatusDot tone={words.tone}>{words.label}</StatusDot>;
+}
+
+const ANSWER_WORDS = {
   yes: { label: "Yes", tone: "success" },
   no: { label: "No", tone: "danger" },
   cant_tell: { label: "Can’t tell", tone: "warning" },
 } as const satisfies Record<EmailAnswer, { label: string; tone: string }>;
+
+/**
+ * An answer in a word and a tone, so that a no is never only a colour. One that a later engine
+ * gives is no yes and no no here: its own sentence stands beside it.
+ */
+export function answerWords(answer: EmailAnswer) {
+  return Object.hasOwn(ANSWER_WORDS, answer) ? ANSWER_WORDS[answer] : ANSWER_WORDS.cant_tell;
+}
 
 /** What a switch turned here needs besides, in a company that keeps its settings in a file. */
 export function fileNote(on: boolean): ReactNode {
@@ -50,6 +67,11 @@ export function fileNote(on: boolean): ReactNode {
       "the next `crewlet config import` takes what the file says.",
   );
 }
+
+/** What becomes of the emails while email is stopped, which has no end of its own. */
+export const STOP_KEEPS =
+  "What your agents wrote is kept. Emails to them wait at the other mail servers, which give up " +
+  "after some days.";
 
 /** Who stopped email, when and why, as a sentence. */
 export function StopWords({ stop }: { stop: EmailStop }): ReactNode {
@@ -64,11 +86,12 @@ export function StopWords({ stop }: { stop: EmailStop }): ReactNode {
 }
 
 /** The page that sets what a refusal is about, null for what this page sets itself. */
-function whereSet(path: string): { open: string; to: readonly string[] } | null {
-  const model = /^providers\.llm\.([^.]+)/.exec(path)?.[1];
-  if (model) return { open: `Open the model ${model}`, to: [...MODELS_PATH, model] };
-  if (/^(roles|units)\b/.test(path)) return { open: "Open the org chart", to: STRUCTURE_PATH };
-  if (path === "" || /^email\.(?!systems|signups)/.test(path)) return null;
+function whereSet([first, second, third]: OtherProblem["at"]) {
+  if (first === "providers" && second === "llm" && third)
+    return { open: `Open the model ${third}`, to: [...MODELS_PATH, String(third)] };
+  if (first === "roles" || first === "units")
+    return { open: "Open the org chart", to: STRUCTURE_PATH };
+  if (!first || (first === "email" && second !== "systems" && second !== "signups")) return null;
   return { open: "Open the configuration", to: ["settings", "config"] };
 }
 
@@ -83,10 +106,10 @@ export function Problems({
   return (
     <Callout variant="danger" title={title} live="assertive">
       <NoticeList
-        notices={problems.map(({ path, words }) => {
-          const where = whereSet(path);
+        notices={problems.map(({ at, words }) => {
+          const where = whereSet(at);
           return {
-            key: `${path}:${words}`,
+            key: JSON.stringify([at, words]),
             title: marked(words),
             ...(where
               ? {

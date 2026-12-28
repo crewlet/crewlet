@@ -218,6 +218,7 @@ export const budget = (
 export const OPEN: EmailStatusAnswer = {
   enabled: true,
   on: true,
+  leaves: true,
   off: [],
   stop: null,
   domain: DOMAIN,
@@ -238,6 +239,7 @@ const SWITCHED_OFF = { why: "switch", said: "Email is off in the company's setti
 export const UNSET: EmailStatusAnswer = {
   enabled: false,
   on: false,
+  leaves: false,
   off: [SWITCHED_OFF],
   stop: null,
   entries: [],
@@ -264,6 +266,7 @@ export const OFF: EmailStatusAnswer = {
 /** On, and waiting for the DNS and for the port outwards. */
 export const WAITING: EmailStatusAnswer = {
   ...OPEN,
+  leaves: false,
   entries: entriesWithout("dkim"),
   way_in: {
     answer: "cant_tell",
@@ -297,6 +300,7 @@ export const STOP: EmailStop = {
 export const STOPPED: EmailStatusAnswer = {
   ...OPEN,
   on: false,
+  leaves: false,
   off: [{ why: "stopped", said: "Ana Ito stopped email." }],
   stop: STOP,
   nodes: [
@@ -315,9 +319,14 @@ export const SPENT: EmailStatusAnswer = {
   ],
 };
 
-/** The body of a dry run that refuses a change, one problem each. */
-export const refusal = (...problems: [path: string, kind: string, words: string][]) => ({
+/** The body of a dry run that refuses a change, one problem each, by the keys of its setting. */
+export const refusal = (...problems: [at: string[], kind: string, words: string][]) => ({
   error: "validation_error",
   detail: "the settings are refused",
-  problems: problems.map(([path, kind, words]) => ({ path, segments: null, kind, message: words })),
+  problems: problems.map(([segments, kind, words]) => ({
+    path: segments.join("."),
+    segments,
+    kind,
+    message: words,
+  })),
 });

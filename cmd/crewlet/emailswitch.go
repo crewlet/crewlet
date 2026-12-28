@@ -72,7 +72,8 @@ func emailSwitch(environ config.Source, args []string, on bool, stdout, stderr i
 	}
 	if on {
 		fmt.Fprintln(stdout, "Email is on in the company's settings. Each mail server tests itself now, which takes a minute or "+
-			"two, and opens its door once every test says yes. Watch it with `crewlet email status`.")
+			"two, and opens its door once its tests say yes. Only `dns`, `reverse_name` and `out_25` have no say in that, and hold back "+
+			"what your agents send. Watch it with `crewlet email status`.")
 	} else {
 		fmt.Fprintln(stdout, "Email is off in the company's settings. Each server stops taking and sending it as soon as it has "+
 			"them. If email has to end everywhere at once, run `crewlet email stop`. What your agents wrote is kept, and leaves "+
@@ -85,12 +86,13 @@ func emailSwitch(environ config.Source, args []string, on bool, stdout, stderr i
 
 // renderMissing prints what is missing, where anything is.
 func (s emailStanding) renderMissing(w io.Writer) {
-	wrong, unsure := s.missing()
+	shut, held, unsure := s.missing()
 	for _, part := range []struct {
 		head string
 		said []string
 	}{
-		{"No server takes email before this is mended:", wrong},
+		{"No server takes email before this is mended:", shut},
+		{"Nothing that your agents write leaves before these entries are right:", held},
 		{"Nobody can say yet whether these entries are right, and the servers look again by themselves:", unsure},
 	} {
 		if len(part.said) > 0 {
@@ -99,29 +101,32 @@ func (s emailStanding) renderMissing(w io.Writer) {
 	}
 }
 
-// missing is what is known to keep every door shut whether the switch is on or off, each with what to
-// do about it, and apart from it each entry of the DNS that nobody can judge yet. Everything else that
-// a server tests is known only once the switch is on, and stands in the status.
-func (s emailStanding) missing() (wrong, unsure []string) {
+// missing is what is known to stand in the way whether the switch is on or off, each with what to do
+// about it: what keeps every door shut, of the DNS that is the server's own name alone, the entries
+// that hold back only what agents send, and those that nobody can judge yet. Everything else that a
+// server tests is known only once the switch is on, and stands in the status.
+func (s emailStanding) missing() (shut, held, unsure []string) {
 	for _, off := range s.Off {
 		if off.Why != "switch" {
-			wrong = append(wrong, printed(off.Said+" "+off.Do))
+			shut = append(shut, printed(off.Said+" "+off.Do))
 		}
 	}
 	if none := s.noServer(); none != "" {
-		wrong = append(wrong, none)
+		shut = append(shut, none)
 	}
 	for i, e := range s.Entries {
 		switch {
 		// The entries of one test have one answer, and a certificate authority's is advice.
 		case e.Test == mailready.TestCAA || i > 0 && s.Entries[i-1].Test == e.Test:
+		case e.Answer == "no" && e.Test == mailready.TestA:
+			shut = append(shut, printed(e.Said))
 		case e.Answer == "no":
-			wrong = append(wrong, printed(e.Said))
+			held = append(held, printed(e.Said))
 		case e.Answer != "yes":
 			unsure = append(unsure, printed(e.Said))
 		}
 	}
-	return wrong, unsure
+	return shut, held, unsure
 }
 
 // emailNotSwitched says why a change of the switch was refused, each rule of the settings that

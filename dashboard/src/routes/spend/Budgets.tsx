@@ -314,7 +314,7 @@ function emailChecksLine(answer: BudgetsAnswer): string {
   const half = spent
     ? `have used up their half ${PERIOD_WORDS[spent.period]}, so their emails wait.`
     : "have half of each ceiling.";
-  return `What the checking models spend on every email. Writers no agent has answered yet ${half}`;
+  return `What the models spend that check emails. Writers no agent has answered yet ${half}`;
 }
 
 /** "the company's" as a sentence starts it. */

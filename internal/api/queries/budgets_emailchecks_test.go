@@ -7,6 +7,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/livestate"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
@@ -17,11 +18,14 @@ import (
 // THE BUDGETS ANSWER STATES WHAT THE CHECKS OF EMAIL SPENT AGAINST THEIR OWN CEILING, and beside
 // it what writers nobody has answered yet had of it, against the half they may: that half is
 // what has a stranger's email wait while the whole has room. What no ceiling caps has no
-// `limit`, and a counter nobody can read has no window at all.
+// `limit`, and a counter nobody can read has no window at all. Neither has a company with email
+// off, whatever it spent before.
 //
-// Mutation: read the company's counter for either, or state the whole ceiling for the half.
+// Mutation: read the company's counter for either, state the whole ceiling for the half, or leave
+// the switch unasked.
 func TestBudgetsStateWhatTheChecksOfEmailSpent(t *testing.T) {
 	t.Parallel()
+	config.RunEmailInTests()
 	doc := func(budget string) string {
 		return "name: Acme\nproviders:\n  llm:\n    p: {model: m}\n  sandbox: {fake: true}\n" +
 			"roles:\n  - {name: CEO, handle: ceo, llm: p}\nemail:\n  checks: {token_budget: " + budget + "}\n"
@@ -34,9 +38,12 @@ func TestBudgetsStateWhatTheChecksOfEmailSpent(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	on := true
 	asked := func(budget string, budgets queries.Sources) (all, newWriters []types.BudgetWindow) {
 		t.Helper()
-		budgets.FleetTime, budgets.State, budgets.Company = clock, livestate.New(), companySource(t, parsed(t, doc(budget)))
+		company := parsed(t, doc(budget))
+		company.Email.Enabled = on
+		budgets.FleetTime, budgets.State, budgets.Company = clock, livestate.New(), companySource(t, company)
 		budgets.Now = func() time.Time { return budgetsAt }
 		_, raw := askBudgets(t, registryOver(t, budgets))
 		var answer struct {
@@ -65,5 +72,9 @@ func TestBudgetsStateWhatTheChecksOfEmailSpent(t *testing.T) {
 	}
 	if all, newWriters := asked("{day: 1001}", queries.Sources{}); len(all) > 0 || len(newWriters) > 0 {
 		t.Errorf("off counters nobody can read the checks are said to have spent %+v and %+v", all, newWriters)
+	}
+	on = false
+	if all, newWriters := asked("{day: 1001}", queries.Sources{Budget: counter}); len(all) > 0 || len(newWriters) > 0 {
+		t.Errorf("with email off the checks are said to have spent %+v and %+v, want nothing of them", all, newWriters)
 	}
 }

@@ -170,7 +170,7 @@ export const ADVISOR_USE = {
 /** The checks of agents' email: the company's, chosen on Email's own page. */
 export const EMAIL_USE = {
   label: "Email",
-  tip: "Set in Company › Integrations › Email, where the two models that check every email are chosen.",
+  tip: "Set in Company › Integrations › Email, where the two models that check emails are chosen.",
 } as const;
 
 /** Every seat job at once. */

@@ -3991,9 +3991,10 @@ refusing it, since when.
   spend); elsewhere ceilings and no figure, since a zero nobody measured is not
   "0 tokens".
 - **Checking emails**, on the same tracks: what the models that
-  [check every email](../concepts/email.md#the-checks) spend against
-  `email.checks.token_budget`, once there is such a ceiling or any spend. It says
-  when writers no agent has answered yet have used up their half.
+  [check email](../concepts/email.md#the-checks) spend against
+  `email.checks.token_budget`, once there is such a ceiling or any spend, and
+  only while email is on. It says when writers no agent has answered yet have
+  used up their half.
 
 A window's bar is a kit `Meter` handed the engine's `state`; the page divides
 nothing. A window with no ceiling draws no bar (nothing to be a fraction of). A
@@ -4833,13 +4834,14 @@ A credential the engine can check carries **Test key** under its field, and a va
 - Chatlet counts nothing (the rooms are the reader's own seat's). In use, its page says what it gives and opens it to a reader holding Chatlet (others are told it needs Chatlet access). On a vendor's chat it says which (*Slack does this for your company*, named from the `viewer` answer, which tells it to a holder of Chatlet), with the way to that app's line.
 - Gitlet counts nothing (which repositories a reader sees is their own grant's answer). In use, its page says what it gives, opens it to a reader holding Gitlet (others are told it needs Gitlet access), and offers an Admin **Gitlet settings**. Nothing runs in its place (repositories on GitHub or GitLab are integrations agents call), so with Gitlet off its page says *Crewlet hosts none of your company's code* and what running it here would give.
 
-**Email's page** (`email`) sets up the agents' [own addresses](../concepts/email.md), turns them on and stops them. It has no tabs. Every yes, no and reason on it is the engine's, in its words (`email_status`).
+**Email's page** (`email`) sets up the agents' [own addresses](../concepts/email.md), turns them on and stops them. It has no tabs. Every yes, no and reason on it is the engine's, in its words (`email_status`), but for two rows that the page makes itself: no running node has the role `mail`, and a server says nothing of email.
 
-- **One sentence and one button lead it**: *Give every agent an email address of its own* (**Set up email**); *Email is set up, and off* (**Turn on email**); *Email is on, and waits for 2 things*, or *Email is on* with what came and went today (**Stop email**); *Email is stopped*, by whom, when and why (**Let email go on**). It is one control in every state, so the focus is still on it when a dialog has changed the state.
-- **Then only what is left to do**: each test that says no, then each that can't tell, once for all the servers that agree, and the DNS entries still to make, each name and value copied whole by a press. The tests that say yes and the entries that stand are folded. An answer is a word beside its dot, never the dot alone.
+- **One sentence and one button lead it**: *Give every agent an email address of its own* (**Set up email**); *Email is set up, and off* (**Turn on email**); *Email is on, and waits for 2 things*, with whether emails come in and leave meanwhile, or *Email is on* with what came and went today (**Stop email**); *Email is stopped*, by whom, when and why (**Let email go on**). It is one control in every state, so the focus is still on it when a dialog has changed the state.
+- **Then only what is left to do**: each test that says no, then each that can't tell, once for all the servers that agree, and the DNS entries still to make, each name and value copied whole by a press. The tests that say yes and the entries that stand are folded. An answer is a word beside its dot, never the dot alone. Several mail servers have a line each: the door, since when, and what comes in and leaves there.
 - **Then what came and went** against each budget of the company, and an agent's only once it runs short, and the settings, a side sheet for each part. The checks name the command that tries their two models. A refusal stands at its field. One about something set elsewhere links there.
-- **Stop email is no setting**, so it is offered to whoever may change the settings on a [managed document](../concepts/configuration.md#managed-configuration) too, and while the settings, the apps or how email stands can't be read. It asks once. Turning email on asks nothing, since a server opens its door only once its tests say yes.
-- Until the settings name a domain, email is a tile in the store and nothing else. Then it has its line in the list and its card on the home, and stands under what needs a look while it waits for something or is stopped.
+- **Stop email is no setting**, so it is offered to whoever may change the settings on a [managed document](../concepts/configuration.md#managed-configuration) too, and unless something was read that says email is off. It asks once. Turning email on asks nothing, since a server opens its door only once its tests say yes.
+- **What can't be read is said**, and an older answer stays under it with its age. Nothing on the home is called good while email can't be read.
+- Until the settings name a domain, email is a tile in the store and nothing else. Then it has its line in the list, and only while it is on its card on the home and its row under what needs a look. With email off no model says that a check runs on it, and the budgets don't show what the checks spend.
 
 **A reader without Admin** sees the whole directory: services with their states and pages in full (each count read only where the reader holds that service's app), and apps with no state, each page saying an admin connects and manages apps (and offering sign-in to a reader who is nobody). Nothing asks a question the engine keeps for Admins: the `integrations` question, `/setup` and the `config` answer are read only for an Admin, and the address at the foot is the setup listing's, so it is not shown.
 

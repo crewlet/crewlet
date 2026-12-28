@@ -12,9 +12,9 @@ import {
   EMAIL_OFF_STOPPED,
   EMAIL_OFF_SWITCH,
   EMAIL_REVERSE_ENTRY,
-  EMAIL_SENDING_TESTS,
   type EmailAnswer,
   type EmailBudget,
+  type EmailDoor,
   type EmailEntry,
   type EmailNode,
   type EmailStatusAnswer,
@@ -24,6 +24,7 @@ import {
 import { PERIOD_WORDS } from "~/lib/budget.ts";
 import { humanize, plural } from "~/lib/format.ts";
 import { loginWords } from "~/lib/login.ts";
+import { andList } from "~/lib/words.ts";
 
 /** What each test is about, over the sentence that its server gives. */
 const TEST_TITLES: Record<EmailTestName, string> = {
@@ -50,6 +51,11 @@ export function testTitle(name: string): string {
   return Object.hasOwn(TEST_TITLES, name) ? TEST_TITLES[name as EmailTestName] : humanize(name);
 }
 
+/** What a door doesn't wait for, once it is said that a server's tests open it. */
+export const DOOR_OPENS =
+  "The DNS only has to lead to the server for that. The other entries, the reverse name and the " +
+  "way out keep no door shut, but nothing your agents write leaves without them.";
+
 /** One thing that email needs, and what there is to say of it. */
 export interface Thing {
   key: string;
@@ -69,34 +75,37 @@ export interface Standing {
   state: EmailState;
   /** What stands in the way, what says no before what nobody can tell. */
   open: Thing[];
-  /** Every other test: the ones that say yes, and a server's own whose name leads to another. */
-  rest: Thing[];
-  /** Whether a server takes email now. */
+  /** The tests that say yes. */
+  passed: Thing[];
+  /** Whether a server's door is open, and whether one takes email now, which takes more. */
+  opened: boolean;
   receives: boolean;
-  /** Whether what agents write waits: every mail server lacks something of its way out. */
-  sendingHeld: boolean;
+  /** Whether what agents write leaves now. */
+  sends: boolean;
   /** Whether a server is asked for hardly anything before its name leads to it. */
   othersFollow: boolean;
 }
 
 export function standingOf(status: EmailStatusAnswer): Standing {
-  // A SERVER WHOSE NAME LEADS TO ANOTHER ONE takes no email, and lacks nothing.
-  const led = status.nodes.some((n) => answerOf(n, EMAIL_ADDRESS_TEST) === "yes");
-  const { open, rest } = testsOf(status.nodes, led);
-  const reasons = reasonsOf(status);
-  const missing = status.enabled ? open : [...entriesMissing(status.entries), ...open];
-  const all = [...reasons, ...serversMissing(status.nodes), ...missing];
-  const receives = status.on && status.nodes.some((n) => n.takes);
-  const servers = status.nodes.filter((n) => n.server);
+  const { nodes } = status;
+  const { open, passed } = testsOf(nodes);
+  const missing = status.enabled
+    ? [...reasonsOf(status), ...serversMissing(nodes), ...open]
+    : [...serversMissing(nodes), ...entriesMissing(status.entries), ...open];
+  const receives = status.on && nodes.some((n) => n.takes);
+  const sends = status.on && status.leaves;
   return {
-    state: stateOf(status, all.length > 0 || !receives),
-    open: [...all.filter((t) => t.answer === "no"), ...all.filter((t) => t.answer !== "no")],
-    rest,
+    state: stateOf(status, missing.length > 0 || !receives || !sends),
+    open: [
+      ...missing.filter((t) => t.answer === "no"),
+      ...missing.filter((t) => t.answer !== "no"),
+    ],
+    passed,
+    opened: status.on && nodes.some((n) => n.state === "open"),
     receives,
-    sendingHeld:
-      servers.length > 0 &&
-      servers.every((n) => EMAIL_SENDING_TESTS.some((name) => answerOf(n, name) === "no")),
-    othersFollow: !led && status.nodes.some((n) => answerOf(n, EMAIL_ADDRESS_TEST) === "no"),
+    sends,
+    othersFollow:
+      ledTo(nodes).length === 0 && nodes.some((n) => answerOf(n, EMAIL_ADDRESS_TEST) === "no"),
   };
 }
 
@@ -110,11 +119,21 @@ function answerOf(node: EmailNode, test: string): EmailAnswer | undefined {
   return node.tests.find((t) => t.name === test)?.answer;
 }
 
+/** The servers that the mail server's name leads to. */
+function ledTo(nodes: readonly EmailNode[]): string[] {
+  return nodes.filter((n) => answerOf(n, EMAIL_ADDRESS_TEST) === "yes").map((n) => n.node);
+}
+
+/** Whether email can be turned on: the engine names the switch as what keeps it off. */
+export function canTurnOn(status: EmailStatusAnswer): boolean {
+  return status.off.some((o) => o.why === EMAIL_OFF_SWITCH);
+}
+
 /**
  * Why there is no email, but for the switch and the stop, which the page has a control for. A
  * server that hasn't heard yet that the stop is lifted says so for a moment longer.
  */
-function reasonsOf(status: EmailStatusAnswer): Thing[] {
+export function reasonsOf(status: EmailStatusAnswer): Thing[] {
   return status.off
     .filter((o) => o.why !== EMAIL_OFF_SWITCH && o.why !== EMAIL_OFF_STOPPED)
     .map((o, i) => ({
@@ -134,9 +153,10 @@ function serversMissing(nodes: readonly EmailNode[]): Thing[] {
         key: "role",
         title: "A mail server",
         answer: "no",
+        // ONLY WHAT RUNS IS IN THE ANSWER, so the one that is missing may be there and down.
         said:
-          "No node of yours has the role `mail`. Add it beside `data` to the `node.roles` of one " +
-          "that is to take email, and restart it.",
+          "No server that runs now has the role `mail`. Start one that has it, or add `mail` to " +
+          "`node.roles` in the own settings of one that has `data`, and restart it.",
         servers: [],
       },
     ];
@@ -175,12 +195,15 @@ function entriesMissing(entries: readonly EmailEntry[]): Thing[] {
 }
 
 /** Every test, once for all the servers that found the same. */
-function testsOf(nodes: readonly EmailNode[], led: boolean): Pick<Standing, "open" | "rest"> {
+function testsOf(nodes: readonly EmailNode[]): Pick<Standing, "open" | "passed"> {
+  const led = ledTo(nodes).length > 0;
   const open = new Map<string, Thing>();
-  const rest = new Map<string, Thing>();
+  const passed = new Map<string, Thing>();
   for (const node of nodes)
     for (const t of node.tests) {
-      const into = t.answer === "yes" || (led && t.name === EMAIL_ADDRESS_TEST) ? rest : open;
+      // A SERVER THAT THE NAME LEADS PAST lacks nothing: [serverLines] says that it stands aside.
+      if (led && t.name === EMAIL_ADDRESS_TEST && t.answer === "no") continue;
+      const into = t.answer === "yes" ? passed : open;
       const key = JSON.stringify([t.name, t.answer, t.said]);
       const same = into.get(key);
       if (!same) {
@@ -198,7 +221,7 @@ function testsOf(nodes: readonly EmailNode[], led: boolean): Pick<Standing, "ope
       if (t.asked && (!same.asked || Date.parse(t.asked) < Date.parse(same.asked)))
         same.asked = t.asked;
     }
-  return { open: inOrder(open), rest: inOrder(rest) };
+  return { open: inOrder(open), passed: inOrder(passed) };
 }
 
 /** In the engine's order of the tests, whichever server was read first. */
@@ -210,6 +233,55 @@ function inOrder(things: ReadonlyMap<string, Thing>): Thing[] {
   return [...things].sort((a, b) => place(a) - place(b)).map(([, thing]) => thing);
 }
 
+/** A door in a word and a tone. */
+const DOOR_WORDS = {
+  off: { label: "Door off", tone: "neutral" },
+  shut: { label: "Door shut", tone: "warning" },
+  open: { label: "Door open", tone: "success" },
+} as const satisfies Record<EmailDoor, Look>;
+
+/** One mail server in a line: its door since when, and what comes in and leaves there. */
+export interface ServerLine {
+  node: string;
+  door: Look;
+  since?: string;
+  does: string;
+}
+
+interface Look {
+  label: string;
+  tone: "neutral" | "success" | "warning" | "danger";
+}
+
+/** Every mail server that has said how it stands. One that hasn't is what email waits for. */
+export function serverLines(nodes: readonly EmailNode[]): ServerLine[] {
+  const led = ledTo(nodes);
+  return nodes
+    .filter((n) => n.server && n.said)
+    .map((n) => {
+      const past = led.length > 0 && answerOf(n, EMAIL_ADDRESS_TEST) === "no";
+      const aside = past && !n.takes && !n.sends;
+      const door = Object.hasOwn(DOOR_WORDS, n.state)
+        ? DOOR_WORDS[n.state]
+        : ({ label: humanize(n.state), tone: "neutral" } as const);
+      return {
+        node: n.node,
+        // NOBODY MEANT IT TO TAKE EMAIL, so its shut door is no warning.
+        door: aside ? { ...door, tone: "neutral" } : door,
+        ...(n.since ? { since: n.since } : {}),
+        does: aside
+          ? `It stands aside: the mail server’s name leads to ${andList(led)}.`
+          : n.takes
+            ? n.sends
+              ? "It takes email, and sends it."
+              : "It takes email, and sends none now."
+            : n.sends
+              ? "It takes no email now, and sends it."
+              : "It takes no email now, and sends none.",
+      };
+    });
+}
+
 /** A state's word and tone, in the list and in the page's header. */
 export const STATE_WORDS = {
   unset: { label: "Not set up", tone: "neutral" },
@@ -217,10 +289,12 @@ export const STATE_WORDS = {
   waiting: { label: "Waiting", tone: "warning" },
   on: { label: "On", tone: "success" },
   stopped: { label: "Stopped", tone: "danger" },
-} as const satisfies Record<EmailState, { label: string; tone: string }>;
+} as const satisfies Record<EmailState, Look>;
+
+export const STOPPED = "Email is stopped: nothing comes in and nothing leaves";
 
 /** The one sentence that says how email stands, on its page and wherever it needs a look. */
-export function sentenceOf({ state, open }: Pick<Standing, "state" | "open">): string {
+export function sentenceOf({ state, open, receives }: Standing): string {
   switch (state) {
     case "unset":
       return "Give every agent an email address of its own";
@@ -229,10 +303,11 @@ export function sentenceOf({ state, open }: Pick<Standing, "state" | "open">): s
     case "on":
       return "Email is on";
     case "stopped":
-      return "Email is stopped: nothing comes in and nothing leaves";
+      return STOPPED;
     case "waiting":
-      return open.length > 0
-        ? `Email is on, and waits for ${plural(open.length, "thing")}`
+      if (open.length > 0) return `Email is on, and waits for ${plural(open.length, "thing")}`;
+      return receives
+        ? "Email is on, and nothing leaves yet"
         : "Email is on, and no server takes any yet";
   }
 }

@@ -209,6 +209,35 @@ const (
 	turnTo = " Contact: https://example.com/contact"
 )
 
+// WHAT AGENTS WRITE LEAVES WHILE ONE SERVER CAN HAVE IT READ AND ONE SENDS, which may be two: the steps
+// of an email run on any server with an open door. A model that only can't tell is asked all the same.
+//
+// Mutation: take a server that sends for enough, ask one server for both, or read a model behind a shut
+// door.
+func TestWhatAgentsWriteLeavesOnceItIsReadAndSent(t *testing.T) {
+	t.Parallel()
+	server := func(state coord.MailState, sends bool, model coord.MailAnswer) *coord.MailStatus {
+		return &coord.MailStatus{State: state, Sends: sends, Tests: []coord.MailTest{{Name: emailModelTest, Answer: model}}}
+	}
+	reads, sends := server(coord.MailOpen, false, coord.MailYes), server(coord.MailOpen, true, coord.MailNo)
+	for name, c := range map[string]struct {
+		servers []*coord.MailStatus
+		want    bool
+	}{
+		"one does both":                    {[]*coord.MailStatus{server(coord.MailOpen, true, coord.MailYes)}, true},
+		"nobody can tell of its model":     {[]*coord.MailStatus{server(coord.MailOpen, true, coord.MailCantTell)}, true},
+		"its model is away":                {[]*coord.MailStatus{sends}, false},
+		"its way out is shut":              {[]*coord.MailStatus{reads}, false},
+		"one reads and another sends":      {[]*coord.MailStatus{sends, reads}, true},
+		"the one that reads has shut":      {[]*coord.MailStatus{sends, server(coord.MailShut, false, coord.MailYes)}, false},
+		"there is no mail server that ran": {nil, false},
+	} {
+		if got := EmailLeaves(c.servers); got != c.want {
+			t.Errorf("where %s what agents write leaves is %t, want %t", name, got, c.want)
+		}
+	}
+}
+
 // THE PORT IS OPEN ONLY WHILE ALL OF IT HOLDS: email is on, nobody stopped it, the company isn't on
 // hold, and no test that shuts the door says no. It shuts as soon as one of them ends, and opens
 // again once all hold. A no of any other test shuts nothing.

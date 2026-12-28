@@ -2208,7 +2208,7 @@ drawn as "no node knows".
   in its list), `{"assistant": "chat", "position": 0}` for Ask Crewlet,
   `{"advisor": "findings", "position": 0}` for the Advisor, and
   `{"email": "check", "position": 0}` and `{"email": "second_check", "position": 0}`
-  for the checks of email, whether or not email is on.
+  for the checks of email, while email is on.
 - `limits` is the sign-in's vendor limit windows, the newest report of each
   across live nodes: `window` (`session`, `weekly`, `model`, `unknown`),
   `hours` (0 where unsaid), `model` (the models a `model` window is of, as the
@@ -10188,6 +10188,7 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 {
   "enabled": false,
   "on": false,
+  "leaves": false,
   "off": [
     {"why": "version", "said": "This version of Crewlet can't run email yet."},
     {"why": "stopped", "said": "Email is stopped.", "do": "An administrator lifts the stop with `crewlet email resume`."}
@@ -10205,7 +10206,7 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 }
 ```
 
-- `enabled` is the switch in the settings the answering node runs, and `on` whether there is email at this moment. `off` holds every reason why not, each with what to do where something is to be done, `why` being `no_company`, `version`, `switch`, `settings` (one for each rule of the settings a stored revision breaks), `stopped`, `stop_unread`, `held` or `hold_unread`. What the node hasn't read yet is a reason, never a yes.
+- `enabled` is the switch in the settings the answering node runs, and `on` whether there is email at this moment. `leaves` is whether what agents write leaves at this moment: one server with an open door can have the first model read it, and one, which may be another, `sends`. `off` holds every reason why not, each with what to do where something is to be done, `why` being `no_company`, `version`, `switch`, `settings` (one for each rule of the settings a stored revision breaks), `stopped`, `stop_unread`, `held` or `hold_unread`. What the node hasn't read yet is a reason, never a yes.
 - `stop` is the stop that stands, `null` for none, with the `version` that lifts it. It is read off the coordination store at each call, where `off` is what the answering node goes by, which can be a moment behind. A stop that a later Crewlet wrote in a shape this one can't read holds all the same: its `by` and `reason` are empty then.
 - `domain` is the mail domain in the settings that the answering node runs, absent while they name none.
 - `entries` is what email needs [in the DNS](../concepts/email.md#the-dns-entries), with email off too, the same from every node: `[]` while there is no `domain`, or the answering node hasn't read the key yet. `type`, `name` and `value` are as somebody enters them; a `value` left out is one that no node knows: of an `A` the server's own public IPv4 address, and of `spf` what the pages of [your relay](../concepts/email.md#through-a-relay) ask for. `split` is a long value in pieces, for a form that takes no more than 255 characters. A `PTR` is the reverse name, set at the server's host. `answer` and `said` are as a test's, and one for all entries of the same `test`: `mx`, `a`, `spf`, `dkim`, `dmarc`, `caa`, whose `no` is advice, and `reverse_name`. The answer waits five seconds for the DNS at most and is kept for a minute.
@@ -11017,7 +11018,7 @@ Where the counter is already on a **later** window than the moment of the answer
 
 **`assistant`** is the ceiling every person's Ask Crewlet questions are held to (`assistant.token_budget`): its three windows, each with the `limit` every person is held to where one is set. `used`, `refused_at` and `state` in it are the CALLER's own spend against that ceiling, and **`counted`** says whether they are real: a person's Ask Crewlet spend is counted on a scope of their own only while the company caps it, and a caller who is not a person spends nothing through Ask Crewlet. Where `counted` is `false` every `used` is a zero nobody measured and a client draws no figure. It is here because it is what refuses a person's question, and the Budgets screen is where that refusal's remedy sends whoever may raise it.
 
-**`email_checks`** is what the two [checks of agents' email](../concepts/email.md#the-checks) spend against `email.checks.token_budget`, in the same three windows. `new_writers` is the part of it spent on writers no agent has answered yet, and its `limit` is the half of that ceiling they may have. Where it is `refusing` and `windows` is not, the emails of new writers wait and nobody else's. What the checks spend is in `org` as well.
+**`email_checks`** is what the two [checks of agents' email](../concepts/email.md#the-checks) spend against `email.checks.token_budget`, in the same three windows. `new_writers` is the part of it spent on writers no agent has answered yet, and its `limit` is the half of that ceiling they may have. Where it is `refusing` and `windows` is not, the emails of new writers wait and nobody else's. What the checks spend is in `org` as well. Both lists are empty while email is off.
 
 What a seat *spent over a window you choose* is not here: that is the per-agent row of the [spend breakdown](#get-tokensbreakdown), a different span that must not be divided into a ceiling. The ceiling and the durable counter are the pair that can be.
 

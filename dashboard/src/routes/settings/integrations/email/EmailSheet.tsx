@@ -52,7 +52,11 @@ import { EmailMark, Problems, REREAD } from "./words.tsx";
 const TITLES: Record<EmailForm, { title: string; subtitle: string }> = {
   setup: { title: "Set up email", subtitle: "What email can’t be on without, and the footer." },
   address: { title: "Addresses", subtitle: "The names that emails come to and leave by." },
-  checks: { title: "Checks", subtitle: "The two models that read every email, in and out." },
+  checks: {
+    title: "Checks",
+    subtitle:
+      "One model reads every email, in and out. A second one has to agree before one that comes in is refused.",
+  },
   relay: {
     title: "Relay",
     subtitle:
@@ -223,7 +227,7 @@ export function EmailSheet({
                   fields={fields}
                   field="checks.never_send"
                   label="What must never leave"
-                  helper="In your own words, such as prices you have not published. Both models read it."
+                  helper="In your own words, such as prices you have not published. The model that reads every email is shown it with each one that goes to somebody outside."
                   max={EMAIL_NEVER_SEND_MAX_RUNES}
                 />
               </>

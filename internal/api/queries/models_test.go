@@ -324,11 +324,14 @@ func TestAModelsUsersAreTheEnginesResolution(t *testing.T) {
 }
 
 // EVERY HELPER IS NAMED AMONG A MODEL'S USERS, by the name a caller knows it by: a model is
-// removed or kept by who runs on it, and a use that names nobody, or another, misleads.
+// removed or kept by who runs on it, and a use that names nobody, or another, misleads. SO DOES
+// ONE OF A PART THAT IS OFF: nothing of email is checked before the company has it on.
 //
-// Mutation: leave a helper out of the switch in usedBy, or swap two of its names.
+// Mutation: leave a helper out of the switch in usedBy, swap two of its names, or name a check of
+// email while email is off.
 func TestEveryHelperIsNamedAmongAModelsUsers(t *testing.T) {
 	t.Parallel()
+	config.RunEmailInTests()
 	backend := queries.StillLeases()
 	presentNode(t, backend, "node-a", &coord.NodeStatusRecord{})
 	known := map[config.ProviderJob]queries.ModelUse{
@@ -348,14 +351,22 @@ func TestEveryHelperIsNamedAmongAModelsUsers(t *testing.T) {
 		company.SetHelperModel(h.Job, "default")
 		sources := modelSources(t, backend)
 		sources.Company = companySource(t, company)
-		var uses []queries.ModelUse
-		for _, u := range entryOf(t, answer(t, sources, "llm_entries", nil).(queries.ModelEntriesAnswer), "default").UsedBy {
-			if u.Seat == "" {
-				uses = append(uses, u)
+		uses := func() (helpers []queries.ModelUse) {
+			for _, u := range entryOf(t, answer(t, sources, "llm_entries", nil).(queries.ModelEntriesAnswer), "default").UsedBy {
+				if u.Seat == "" {
+					helpers = append(helpers, u)
+				}
 			}
+			return helpers
 		}
-		if want, listed := known[h.Job]; !listed || len(uses) != 1 || uses[0] != want {
-			t.Errorf("with %s on the model, its helpers are %+v, want that one named as %+v", h.Path, uses, want)
+		if h.Off {
+			if off := uses(); len(off) > 0 {
+				t.Errorf("with %s on the model and its part of Crewlet off, its helpers are %+v, want none", h.Path, off)
+			}
+			company.Email.Enabled = true
+		}
+		if want, listed := known[h.Job]; !listed || !slices.Equal(uses(), []queries.ModelUse{want}) {
+			t.Errorf("with %s on the model, its helpers are %+v, want that one named as %+v", h.Path, uses(), want)
 		}
 	}
 }

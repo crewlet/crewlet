@@ -1495,7 +1495,6 @@ var contract = []Entry{
 
 	// email.ts
 	{"EmailTestName", ReadUnion, "internal/engine.TestTheEmailPageDrawsEveryTestAndState"},
-	{"EMAIL_SENDING_TESTS", ReadLiteral, "internal/engine.TestTheEmailPageDrawsEveryTestAndState"},
 	{"EMAIL_ADDRESS_TEST", ReadScalar, "internal/engine.TestTheEmailPageDrawsEveryTestAndState"},
 	{"EmailAnswer", ReadUnion, "internal/engine.TestTheEmailPageDrawsEveryTestAndState"},
 	{"EmailDoor", ReadUnion, "internal/engine.TestTheEmailPageDrawsEveryTestAndState"},

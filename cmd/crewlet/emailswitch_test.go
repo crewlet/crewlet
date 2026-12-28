@@ -61,9 +61,9 @@ func (c *companySettings) serve(w http.ResponseWriter, r *http.Request) {
 
 // THE SWITCH IS ONE CHANGE OF THE SETTINGS, over the settings that were read and of nothing else in
 // them, however large they are. Before it is on, whoever turns it on reads what is known to keep every
-// door shut, each with what to do: what the entries in the DNS lack, once for each kind, a stop that
-// stands, and that no node can be a mail server. An entry that nobody can judge yet is no fault, and
-// stands apart. None of it stops the change, since a door opens by itself later. Whoever turns it on
+// door shut, each with what to do: a stop that stands, that no node can be a mail server, and that the
+// server's name leads to none. What the other entries in the DNS lack, once for each kind, holds back
+// only what agents send. An entry that nobody can judge yet is no fault, and stands apart as well. None of it stops the change, since a door opens by itself later. Whoever turns it on
 // twice reads it again, but not beside a server that takes email. Either way they read that a file of
 // theirs has to say the same.
 //
@@ -79,7 +79,7 @@ func TestEmailIsTurnedOnAndOffInTheSettings(t *testing.T) {
 	}
 	n.status = queries.EmailStatus{Off: []engine.EmailOff{{Why: engine.EmailOffSwitch, Said: "Email is off.", Do: "Turn it on."},
 		{Why: engine.EmailOffStopped, Said: "Email is stopped.", Do: "Lift the stop."}},
-		Entries: []engine.EmailEntry{entry("mx", coord.MailNo), entry("a", coord.MailYes), entry("spf", coord.MailCantTell),
+		Entries: []engine.EmailEntry{entry("mx", coord.MailNo), entry("a", coord.MailNo), entry("spf", coord.MailCantTell),
 			entry("dkim", coord.MailNo), entry("dkim", coord.MailNo), entry(mailready.TestCAA, coord.MailNo)}, Nodes: []queries.EmailNode{{Node: "node-a"}}}
 	out, err := n.run(t, "", "on")
 	if err != nil {
@@ -87,7 +87,9 @@ func TestEmailIsTurnedOnAndOffInTheSettings(t *testing.T) {
 	}
 	const missing = "No server takes email before this is mended:\n" +
 		"  Email is stopped. Lift the stop.\n" +
-		"  no node of yours has the role `mail`. Add it beside `data` to the `node.roles` of one that is to take email, and restart it.\n" +
+		"  no server that runs now has the role `mail`. Start one that has it, or add `mail` to `node.roles` in the own settings of one that has `data`, and restart it.\n" +
+		"  Add the a entry.\n\n" +
+		"Nothing that your agents write leaves before these entries are right:\n" +
 		"  Add the mx entry.\n" +
 		"  Add the dkim entry.\n\n" +
 		"Nobody can say yet whether these entries are right, and the servers look again by themselves:\n" +
