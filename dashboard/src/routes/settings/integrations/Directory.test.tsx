@@ -868,6 +868,26 @@ test("a note about an agent names it, and links to it", async () => {
   ]);
 });
 
+// TWO FINDINGS OF ONE KIND ABOUT ONE THING ARE TWO ROWS: a module's program
+// that finds two old webhooks says each. Keyed by kind and subject alone they
+// were one key twice, which React reports and then draws as it likes.
+// Mutation: key a row by what it is about alone and the case fails on that.
+test("two findings of one kind about one thing are each drawn", async () => {
+  mount(ADMIN, "aws", BUILT_IN, undefined, undefined, {
+    access: () => awsAnswer(),
+    integrations: awsFinding(
+      finding("registration_orphaned", "integrations.aws", "One is old"),
+      finding("registration_orphaned", "integrations.aws", "Two is old"),
+      finding("grant_short", "integrations.aws", "It can't read", "degraded"),
+      finding("grant_short", "integrations.aws", "It can't write", "degraded"),
+    ),
+  });
+  const notes = await screen.findByRole("region", { name: "Notes" });
+  expect(within(notes).getAllByRole("listitem")).toHaveLength(2);
+  expect(screen.getByText("It can't read.")).toBeTruthy();
+  expect(screen.getByText("It can't write.")).toBeTruthy();
+});
+
 // A SYNC THAT ENDS HAS BEEN CHECKED: the engine looked again before it let the
 // sync end, so the page reads the integration's rows again the moment it does,
 // with nobody pressing Check now: as the access read that finds the sync over

@@ -135,9 +135,9 @@ export function Notes({ notes }: { notes: Note[] }) {
         Notes
       </h3>
       <List variant="divided" density="compact">
-        {notes.map((n) => (
+        {notes.map((n, at) => (
           <List.Item
-            key={`${n.kind}:${n.subject ?? ""}`}
+            key={`${n.kind}:${n.subject ?? ""}:${at}`}
             leading={<InfoGlyph size="sm" aria-hidden />}
           >
             <span className="int-note">

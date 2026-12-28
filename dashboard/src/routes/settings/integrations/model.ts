@@ -332,6 +332,7 @@ export type Note = Omit<ReconcileFinding, keyof About> & About;
 
 /** One thing wrong with a tool, and the one control that answers it. */
 export interface Issue extends About {
+  /** Its surface, kind and subject, which an app's module may find two things under. */
   key: string;
   /** The engine's finding kind, where the issue is one of the loop's findings. */
   kind?: string;
