@@ -461,7 +461,7 @@ type nodeRefusal struct {
 	Change *config.HandChange
 
 	// Problems is each rule of the company's settings that a change of them would break.
-	Problems []brokenRule
+	Problems []config.Problem
 
 	// RetryAfter is the node's Retry-After, zero where it sent none: the
 	// node's word that waiting clears this refusal, and for how long — what a
@@ -474,11 +474,6 @@ type nodeRefusal struct {
 	words refusalWords
 
 	msg string
-}
-
-// brokenRule is a [config.Problem] as a command prints it: its message, which names the setting.
-type brokenRule struct {
-	Message string `json:"message"`
 }
 
 func (e *nodeRefusal) Error() string { return e.msg }
@@ -518,7 +513,7 @@ func nodeError(status int, body []byte, sentToken bool) error {
 		Reason    string             `json:"reason"`
 		Node      string             `json:"node"`
 		Change    *config.HandChange `json:"change"`
-		Problems  []brokenRule       `json:"problems"`
+		Problems  []config.Problem   `json:"problems"`
 		Actions   []string           `json:"actions"`
 		OpID      string             `json:"op_id"`
 		Outcome   string             `json:"outcome"`
