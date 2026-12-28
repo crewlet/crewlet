@@ -527,8 +527,8 @@ func holdsABeat(t *testing.T) heldBeat {
 	go func() { defer close(beat); s.publishPositions(context.WithoutCancel(t.Context())) }()
 	select {
 	case <-fleet.blocked:
-	case <-time.After(20 * time.Second):
-		t.Fatal("no beat reached its write")
+	case <-beat:
+		t.Fatal("the beat ended and never reached its write")
 	}
 	return heldBeat{e: e, fleet: fleet, running: running, view: view, gen: gen, beat: beat}
 }
