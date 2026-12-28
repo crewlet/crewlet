@@ -125,6 +125,28 @@ func (v vendor) provedBy() []*module.Setting {
 	return out
 }
 
+// signsIn reports whether read has what agent signs in with: all that a person fills in for
+// it, and one of the secrets that the program brings. The one that proves its webhook doesn't
+// count: the engine may make that before there is an account, and an account made without a
+// webhook has none.
+func (v vendor) signsIn(agent string, read Lookup) bool {
+	if len(v.forAgents().Unanswered(v.answered(read, agent))) > 0 {
+		return false
+	}
+	needs := false
+	for _, keep := range v.forAgents().Keeps {
+		place := "agent." + keep.Name
+		if !keep.Brought() || v.proves(place) {
+			continue
+		}
+		if _, there := v.stored(read, agent, place); there {
+			return true
+		}
+		needs = true
+	}
+	return !needs
+}
+
 // Steps is [vendor.StepsFor] without what the vendor offers.
 func (v vendor) Steps(
 	seat seataccess.SeatRef, lane seataccess.Lane, op seataccess.Op, want seataccess.Desired, have seataccess.Observed,
