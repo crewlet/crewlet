@@ -38,11 +38,6 @@ type agyHookInput struct {
 // none, and leaves neither (measured on 1.5.30 and 1.6.4).
 const agySaidAll = "NO_TOOL_CALL"
 
-// agyTurnSteps is the agent steps a turn agy opens is let have, as many as the engine
-// asks a capped run with (internal/sandbox's holdAskSteps): with fewer, reading on from
-// the message would end an answered run at its cap.
-const agyTurnSteps = 2
-
 // agyCapWords is the error the cap's stop writes, which 1.5.30 hands on as its
 // result's error: internal/sandbox/executor's agyCapWords, which reads it.
 const agyCapWords = "crewlet: the run reached its turn cap"
@@ -145,7 +140,7 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 	// end that waits is reported untold, for the engine to say.
 	watch := newAgyWatch(in.Transcript, in.FullyIdle, f.pointer)
 	look := watch.look
-	if in.Ended == agySaidAll && !fewerSteps(ctx, left, agyTurnSteps) {
+	if in.Ended == agySaidAll && !fewerSteps(ctx, left, toldSteps) {
 		look = watch.asked
 	}
 	g := f

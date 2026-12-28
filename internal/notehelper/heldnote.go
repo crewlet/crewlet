@@ -68,6 +68,11 @@ func stepsSpent(ctx context.Context, left func(context.Context) (*int, error)) b
 	return fewerSteps(ctx, left, 1)
 }
 
+// toldSteps is the agent steps a turn a harness opens itself, on what it has to tell its
+// agent, is let have: as many as the engine asks a capped run with (internal/sandbox's
+// holdAskSteps). With fewer, reading on from it would end an answered run at its cap.
+const toldSteps = 2
+
 // fewerSteps reports whether a run left counts has fewer than n steps left, never one
 // with no cap (nil) or whose count cannot be read.
 func fewerSteps(ctx context.Context, left func(context.Context) (*int, error), n int) bool {
