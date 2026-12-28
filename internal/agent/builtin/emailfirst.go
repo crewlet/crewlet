@@ -152,8 +152,8 @@ func (t *sendEmail) whom(ctx context.Context, turn *turnctx.Turn, args map[strin
 		res, _ := jsonResult(emailDeleted)
 		return no(res)
 	case answers && in.Party.Who.Program() && is(in.Party):
-		return no(refused(tools.RefusalForbidden, tool+": nothing was sent. A system that the company listed sent this email, and "+
-			"nobody reads an answer to it."))
+		return no(refused(tools.RefusalForbidden, tool+": nothing was sent. A system or a site that the company listed sent this "+
+			"email, and nobody reads an answer to it."))
 	case answers && is(in.Party):
 		if givenSubject(args) != "" {
 			return no(failedArg("subject", tool+": nothing was sent. An answer has the subject of the email it answers, so leave "+

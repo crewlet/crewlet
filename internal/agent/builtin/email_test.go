@@ -442,8 +442,8 @@ func (m *mails) rests(id uuid.UUID) string {
 
 // AN ANSWER GOES ONLY TO WHO WROTE. An address in the text changes nothing, one that the call names
 // is refused, and the email that is made is to the address on the email that came. In a turn that
-// is about no email of the agent's own, about a system's, or about one that another agent
-// answers, nothing is sent at all.
+// is about no email of the agent's own, about a system's or a site's, or about one that another
+// agent answers, nothing is sent at all.
 //
 // Mutation: answer in any turn, or in the thread that the turn's conversation names while it
 // works for somebody of another one.
@@ -516,7 +516,10 @@ func TestAnAnswerGoesOnlyToWhoWrote(t *testing.T) {
 		}, tools.RefusalForbidden, "to another agent, who alone can answer them"},
 		"a system's email": {func(m *mails) *turnctx.Turn {
 			return m.turnOf(m.comes(email.WhoSystem, "x"))
-		}, tools.RefusalForbidden, "nobody reads an answer to it"},
+		}, tools.RefusalForbidden, "A system or a site that the company listed sent this email, and nobody reads an answer to it"},
+		"a site's email": {func(m *mails) *turnctx.Turn {
+			return m.turnOf(m.comes(email.WhoSite, "x"))
+		}, tools.RefusalForbidden, "A system or a site that the company listed sent this email, and nobody reads an answer to it"},
 		"a copy": {func(m *mails) *turnctx.Turn {
 			first := m.takes(m.written(email.WhoOutsider, "x", "agent-ceo", "agent-cto"))
 			all, _, err := m.List(m.Context(), email.Filter{Agent: "agent-cto"})
