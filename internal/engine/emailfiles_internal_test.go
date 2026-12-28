@@ -165,7 +165,7 @@ func TestAProcessHasOneBook(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := &Engine{router: &estate.Router{}, objects: &objectStore{store: store}}
-	if emailBook(t, e) != emailBook(t, e) {
+	if first, again := emailBook(t, e), emailBook(t, e); first != again {
 		t.Error("whoever asks twice is given two books")
 	}
 }

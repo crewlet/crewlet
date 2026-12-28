@@ -277,8 +277,11 @@ func (a Arrival) Printed() Print {
 	if a.Print != (Print{}) {
 		return a.Print
 	}
-	// IN HEXADECIMAL, where no name and no value holds a sign that stands between two of them.
-	facts := fmt.Appendf(nil, "%x", a.Facts)
+	// QUOTED, so nothing in a name or a value looks like the end of it.
+	var facts []byte
+	for _, f := range a.Facts {
+		facts = fmt.Appendf(facts, "%q%q", f.Name, f.Value)
+	}
 	return Print{Sum: sha256.Sum256([]byte(a.Copy)), Size: int64(len(a.Copy)), Facts: sha256.Sum256(facts)}
 }
 
