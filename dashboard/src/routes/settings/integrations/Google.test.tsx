@@ -167,12 +167,6 @@ function listingOf(c: Case): SetupListing {
   return {
     tools: [
       cloud(c.connection, c.client ?? false),
-      product("google_analytics", on("google_analytics"), {
-        reader: c.reader ?? "unknown",
-        signIn: "optional",
-      }),
-      product("search_console", on("search_console"), { reader: c.reader ?? "unknown" }),
-      product("google_ads", on("google_ads"), { reader: c.reader ?? "unknown" }),
       product("admob", on("admob"), { signIn: "required" }),
       product("adsense", on("adsense"), { signIn: "required" }),
       product("google_play", on("google_play"), {
@@ -308,13 +302,11 @@ test("the directory lists Google once, above Google Cloud, with its connection's
 });
 
 test("with nothing set, Google lands on what it gives and Connect opens the connection's form in place", async () => {
-  mount("#/company/integrations/google?product=google_analytics", { connection: "none" });
-  expect(await screen.findByText("Google Analytics runs on your Google connection")).toBeTruthy();
+  mount("#/company/integrations/google?product=google_play", { connection: "none" });
+  expect(await screen.findByText("Google Play runs on your Google connection")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Connect Google" }));
   await waitFor(() =>
-    expect(location.hash).toBe(
-      "#/company/integrations/google?edit=settings&product=google_analytics",
-    ),
+    expect(location.hash).toBe("#/company/integrations/google?edit=settings&product=google_play"),
   );
   expect(await screen.findByLabelText(/Provisioner service account/)).toBeTruthy();
   // THE SIGN-IN CLIENT IS ITS OWN FORM, never asked with the connection.
@@ -331,25 +323,26 @@ test("a half-set connection opens on its form, and Products leads with finishing
 test("a product turns on with its switch and off only after asking", async () => {
   const { writes } = mount("#/company/integrations/google", {
     connection: "connected",
-    on: { google_analytics: [] },
+    client: true,
+    on: { google_play: [] },
     reader: "present",
   });
-  const search = await row("Search Console");
-  fireEvent.click(within(search).getByRole("switch", { name: "Search Console" }));
+  const admob = await row("AdMob");
+  fireEvent.click(within(admob).getByRole("switch", { name: "AdMob" }));
   await waitFor(() =>
     expect(writes).toContainEqual({
-      path: "POST /setup/integrations/search_console/inputs",
+      path: "POST /setup/integrations/admob/inputs",
       body: { values: { enabled: "true" } },
     }),
   );
-  const analytics = await row("Google Analytics");
-  fireEvent.click(within(analytics).getByRole("switch", { name: "Google Analytics" }));
-  const dialog = await screen.findByRole("alertdialog", { name: "Turn off Google Analytics?" });
-  expect(writes.some((w) => w.path.includes("google_analytics"))).toBe(false);
+  const play = await row("Google Play");
+  fireEvent.click(within(play).getByRole("switch", { name: "Google Play" }));
+  const dialog = await screen.findByRole("alertdialog", { name: "Turn off Google Play?" });
+  expect(writes.some((w) => w.path.includes("google_play"))).toBe(false);
   fireEvent.click(within(dialog).getByRole("button", { name: "Turn off" }));
   await waitFor(() =>
     expect(writes).toContainEqual({
-      path: "POST /setup/integrations/google_analytics/inputs",
+      path: "POST /setup/integrations/google_play/inputs",
       body: { values: { enabled: "false" } },
     }),
   );
@@ -368,38 +361,35 @@ test("each product says its one next step: the client, the sign-in, the reader",
     connection: "connected",
     client: false,
     reader: "missing",
-    on: { admob: [NO_CLIENT], adsense: [NOT_SIGNED_IN], google_analytics: [] },
+    on: { admob: [NO_CLIENT], adsense: [NOT_SIGNED_IN], google_play: [] },
   });
   expect(
     within(await row("AdMob")).getByRole("button", { name: "Add the sign-in client" }),
   ).toBeTruthy();
   expect(within(await row("AdSense")).getByRole("button", { name: "Sign in" })).toBeTruthy();
-  expect(within(await row("Google Analytics")).getByText(READER)).toBeTruthy();
+  expect(within(await row("Google Play")).getByText(READER)).toBeTruthy();
 });
 
 test("a product turning on says so, and the address's product is marked", async () => {
-  mount("#/company/integrations/google?product=google_ads", {
+  mount("#/company/integrations/google?product=google_play", {
     connection: "connected",
-    on: { google_ads: "busy" },
+    on: { google_play: "busy" },
   });
-  const ads = await row("Google Ads");
-  expect(within(ads).getByText("Turning on")).toBeTruthy();
-  expect(ads.hasAttribute("data-focused")).toBe(true);
-  // GOOGLE ADS' API ACCESS IS THE IDENTITY PROJECT'S: the Explorer step links its page.
-  const link = within(ads).getByRole("link", { name: "its Google Ads API page" });
-  expect(link.getAttribute("href")).toContain("project=acme-crewlet");
+  const play = await row("Google Play");
+  expect(within(play).getByText("Turning on")).toBeTruthy();
+  expect(play.hasAttribute("data-focused")).toBe(true);
 });
 
-test("Settings says the reader once per product and opens the sign-in client's own form", async () => {
+test("Settings says the reader once and opens the sign-in client's own form", async () => {
   mount("#/company/integrations/google?tab=settings", {
     connection: "connected",
     reader: "missing",
-    on: { google_analytics: [], google_ads: [] },
+    on: { google_play: [] },
   });
   expect(await screen.findByRole("heading", { name: "Company reader" })).toBeTruthy();
-  // THE EMAIL ONCE, and each product's role under it.
+  // THE EMAIL ONCE, and the product's role under it.
   expect(screen.getAllByText(READER)).toHaveLength(1);
-  expect(screen.getAllByText("At Viewer")).toHaveLength(2);
+  expect(screen.getAllByText("At Viewer")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button", { name: "Add client" }));
   await waitFor(() => expect(location.hash).toBe("#/company/integrations/google?edit=client"));
   expect(await screen.findByLabelText(/OAuth client ID/)).toBeTruthy();
@@ -407,42 +397,42 @@ test("Settings says the reader once per product and opens the sign-in client's o
 });
 
 test("an off product turns on in place once Google is connected", async () => {
-  const { writes } = mount("#/company/integrations/search_console", { connection: "connected" });
+  const { writes } = mount("#/company/integrations/google_play", { connection: "connected" });
   fireEvent.click(await screen.findByRole("button", { name: /Turn on/ }));
   await waitFor(() =>
     expect(writes).toContainEqual({
-      path: "POST /setup/integrations/search_console/inputs",
+      path: "POST /setup/integrations/google_play/inputs",
       body: { values: { enabled: "true" } },
     }),
   );
-  expect(location.hash).toBe("#/company/integrations/search_console");
+  expect(location.hash).toBe("#/company/integrations/google_play");
 });
 
 test("before Google is connected, an off product's Turn on goes to its row on Google", async () => {
-  mount("#/company/integrations/search_console", { connection: "unfinished" });
+  mount("#/company/integrations/google_play", { connection: "unfinished" });
   const link = await screen.findByRole("link", { name: "Turn on in Google" });
-  expect(link.getAttribute("href")).toBe(googleAddress({ product: "search_console" }));
+  expect(link.getAttribute("href")).toBe(googleAddress({ product: "google_play" }));
 });
 
 test("an on product names its connection and keeps only its own settings", async () => {
-  mount("#/company/integrations/google_ads?tab=settings", {
+  mount("#/company/integrations/google_play?tab=settings", {
     connection: "connected",
-    on: { google_ads: [] },
+    on: { google_play: [] },
     reader: "present",
   });
   const fact = await screen.findByRole("link", { name: "Google" });
-  expect(fact.getAttribute("href")).toBe(googleAddress({ product: "google_ads" }));
+  expect(fact.getAttribute("href")).toBe(googleAddress({ product: "google_play" }));
   expect(screen.queryByRole("button", { name: "Edit settings" })).toBeNull();
   expect(screen.getByRole("link", { name: /The connection, the company reader/ })).toBeTruthy();
 });
 
 test("a product's own settings form address goes to Google", async () => {
-  mount("#/company/integrations/google_analytics?edit=settings", {
+  mount("#/company/integrations/google_play?edit=settings", {
     connection: "connected",
-    on: { google_analytics: [] },
+    on: { google_play: [] },
   });
   await waitFor(() =>
-    expect(location.hash).toBe("#/company/integrations/google?product=google_analytics"),
+    expect(location.hash).toBe("#/company/integrations/google?product=google_play"),
   );
 });
 
@@ -470,8 +460,8 @@ test.each([
   ],
   [
     "the engine's",
-    () => engineJson({ error: "invalid_input", detail: "Google Ads is not on" }, 400),
-    "Google Ads is not on",
+    () => engineJson({ error: "invalid_input", detail: "Google Play is not on" }, 400),
+    "Google Play is not on",
   ],
   // NEVER THE BARE CODE `message` falls back to: the dashboard's words for it.
   [
@@ -485,6 +475,6 @@ test.each([
     vi.fn(async () => answer()),
   );
   const watch = vi.fn();
-  expect(await switchProduct({ watch } as unknown as Model, "google_ads", true)).toBe(said);
+  expect(await switchProduct({ watch } as unknown as Model, "google_play", true)).toBe(said);
   expect(watch).not.toHaveBeenCalled();
 });

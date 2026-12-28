@@ -157,8 +157,8 @@ func TestADocumentStoredBeforeGooglePlayValidatesUnchanged(t *testing.T) {
 }
 
 // THE ADMIN SIGN-IN IS OPTIONAL AND ITS CLIENT SHARED: a Play block with no
-// oauth validates, and one naming the client Google Analytics names, by the
-// same secret, validates too.
+// oauth validates, and one naming the client AdMob names, by the same secret,
+// validates too.
 //
 // Mutation: make oauth required when enabled, as a consent product's, and the
 // first document is refused.
@@ -169,8 +169,8 @@ func TestGooglePlaysAdminSignInIsOptionalAndItsClientShared(t *testing.T) {
 	}
 	client := "    oauth: {client_id: \"123456789012-abc123.apps.googleusercontent.com\", " +
 		"client_secret: \"${GOOGLE_OAUTH_CLIENT_SECRET}\"}"
-	doc := googlePlayDoc("    enabled: true\n"+client+"\n  google_analytics:\n    enabled: true\n"+client, "")
+	doc := googlePlayDoc("    enabled: true\n"+client+"\n  admob:\n    enabled: true\n"+client, "")
 	if _, err := config.ParseCompany([]byte(doc)); err != nil {
-		t.Errorf("Play and Analytics sharing one client were refused: %v", err)
+		t.Errorf("Play and AdMob sharing one client were refused: %v", err)
 	}
 }

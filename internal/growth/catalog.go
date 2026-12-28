@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/crewlet/crewlet/internal/tools/toolschema"
 )
@@ -331,10 +330,8 @@ type Permission struct {
 type Catalog struct {
 	// Kind is the product's integration kind.
 	Kind string
-	// API and Version name the vendor API the build calls; Retires is the
-	// date the vendor retires that version, zero where none is announced.
+	// API and Version name the vendor API the build calls.
 	API, Version string
-	Retires      time.Time
 	Roles        []Role
 	Permissions  []Permission
 	Operations   []Operation

@@ -1,8 +1,6 @@
 package derive
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"net/url"
 	"path"
@@ -152,19 +150,16 @@ func (s Settings) derive(at time.Time) *builder {
 // integration kind has a row: an integration the engine connects is an
 // account the company holds, or for SSH the servers it declares.
 var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
-	integration.KindSlack:           slack,
-	integration.KindJira:            jira,
-	integration.KindConfluence:      confluence,
-	integration.KindGoogleCloud:     googleCloud,
-	integration.KindSSH:             sshHosts,
-	integration.KindMetaAds:         metaAds,
-	integration.KindGoogleAnalytics: googleAnalytics,
-	integration.KindAdMob:           adMob,
-	integration.KindAdSense:         adSense,
-	integration.KindGoogleAds:       googleAds,
-	integration.KindSearchConsole:   searchConsole,
-	integration.KindGooglePlay:      googlePlay,
-	integration.KindAtlassian:       atlassian,
+	integration.KindSlack:       slack,
+	integration.KindJira:        jira,
+	integration.KindConfluence:  confluence,
+	integration.KindGoogleCloud: googleCloud,
+	integration.KindSSH:         sshHosts,
+	integration.KindMetaAds:     metaAds,
+	integration.KindAdMob:       adMob,
+	integration.KindAdSense:     adSense,
+	integration.KindGooglePlay:  googlePlay,
+	integration.KindAtlassian:   atlassian,
 }
 
 var errNoHost = errors.New("not an address with a host")
@@ -291,24 +286,6 @@ func metaAds(b *builder, c *config.Company) {
 	b.account(where, atlas.VendorMeta, key, key, "Meta Ads Manager", m.Enabled)
 }
 
-// googleAnalytics records each Google Analytics property the company narrows
-// agents to, keyed by its ID, or the vendor alone where it names none.
-func googleAnalytics(b *builder, c *config.Company) {
-	g := c.Integrations.GoogleAnalytics
-	if g == nil {
-		return
-	}
-	if len(g.Properties) == 0 {
-		b.account("integrations.google_analytics", atlas.VendorGoogle, "analytics", "", "Google Analytics",
-			g.Enabled, atlas.CapabilityAnalytics)
-		return
-	}
-	for i, id := range g.Properties {
-		b.account("integrations.google_analytics.properties["+strconv.Itoa(i)+"]", atlas.VendorGoogle,
-			"analytics/"+id, id, "Google Analytics", g.Enabled, atlas.CapabilityAnalytics)
-	}
-}
-
 // adMob records each AdMob publisher account the company narrows agents to,
 // keyed by its ID, or the vendor alone where it names none.
 func adMob(b *builder, c *config.Company) {
@@ -344,61 +321,6 @@ func adSense(b *builder, c *config.Company) {
 			"AdSense", a.Enabled, atlas.CapabilityMonetization)
 	}
 }
-
-// googleAds records each Google Ads account the company names, keyed by its
-// customer ID, or the vendor alone where it names none.
-func googleAds(b *builder, c *config.Company) {
-	g := c.Integrations.GoogleAds
-	if g == nil {
-		return
-	}
-	if len(g.Customers) == 0 {
-		b.account("integrations.google_ads", atlas.VendorGoogle, "ads", "", "Google Ads", g.Enabled,
-			atlas.CapabilityAdvertising)
-		return
-	}
-	for i, cu := range g.Customers {
-		b.account("integrations.google_ads.customers["+strconv.Itoa(i)+"].id", atlas.VendorGoogle, "ads/"+cu.ID,
-			cu.ID, "Google Ads", g.Enabled, atlas.CapabilityAdvertising)
-	}
-}
-
-// searchConsole records each Search Console site the company names as an
-// account, or the vendor alone where it names none: a domain property keyed
-// as Search Console writes it (sc-domain:example.com), and a URL prefix by its
-// host and a short digest of the site, with the site as its site fact. A key
-// holds no scheme's `//`, and one host holds several properties (a path, http
-// beside https), each its own account; the digest also keeps its account
-// reference from joining another Google account named by the host.
-func searchConsole(b *builder, c *config.Company) {
-	g := c.Integrations.SearchConsole
-	if g == nil {
-		return
-	}
-	if len(g.Sites) == 0 {
-		b.account("integrations.search_console", atlas.VendorGoogle, "search-console", "", "Search Console",
-			g.Enabled, atlas.CapabilityAnalytics)
-		return
-	}
-	for i, site := range g.Sites {
-		where := "integrations.search_console.sites[" + strconv.Itoa(i) + "]"
-		if strings.HasPrefix(site, "sc-domain:") {
-			b.account(where, atlas.VendorGoogle, "search-console/"+site, site, "Search Console", g.Enabled,
-				atlas.CapabilityAnalytics)
-			continue
-		}
-		sum := sha256.Sum256([]byte(site))
-		id := hostOf(site) + "/" + hex.EncodeToString(sum[:siteDigestBytes])
-		if r, ok := b.account(where, atlas.VendorGoogle, "search-console/"+id, id, "Search Console", g.Enabled,
-			atlas.CapabilityAnalytics); ok {
-			b.says(where, r, atlas.FactSite, site)
-		}
-	}
-}
-
-// siteDigestBytes is how much of a site's SHA-256 its account's key holds:
-// 48 bits tell apart the at most 1000 properties a company names.
-const siteDigestBytes = 6
 
 // googlePlay records each Google Play app the company narrows agents to,
 // keyed by its package name, or the vendor alone where it names none.

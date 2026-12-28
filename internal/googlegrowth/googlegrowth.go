@@ -3,8 +3,8 @@
 // built from a catalog operation, sent as a seat's own Google growth identity
 // (internal/googleauth, ADR-0172), held to its target's live state, and
 // recorded on the access log. Each product keeps its catalog, its scope (the
-// properties, sites or customers a seat names), its tool words and how it
-// shapes an answer.
+// apps or publisher accounts a seat names), its tool words and how it shapes
+// an answer.
 //
 // # A consent product sends as the company's grant
 //
@@ -16,17 +16,16 @@
 //
 // # A seat's own identity at the product
 //
-// A seat's identity at Analytics, Ads, Search Console and Play is its Google
-// growth identity, its own by construction (ADR-0172), so the lane never
-// takes the company's. What a person still does is add it at the product, at
-// the role the seat's level needs ([Identity.Needs]); Play and Analytics can
-// add it themselves with an admin's sign-in, a consent grant that signs no
-// seat's call ([Admin]). The identity is standing ([seataccess.IdentitySpec.Standing]): every pass
-// checks it, as the identity, reaching each entry the seat names and reading
-// its role where the product shows it (to the identity at Search Console and
-// Ads, to the admin at Play and Analytics), and keeps it exactly while it
-// passes, so the seat Needs you until it does. A role the product shows to
-// nobody Crewlet signs in as is read from the first call it refuses.
+// A seat's identity at Play is its Google growth identity, its own by
+// construction (ADR-0172), so the lane never takes the company's. What a person
+// still does is add it at the product, at the role the seat's level needs
+// ([Identity.Needs]), or the engine adds it with an admin's sign-in, a consent
+// grant that signs no seat's call ([Admin]). The identity is standing
+// ([seataccess.IdentitySpec.Standing]): every pass checks it, as the identity,
+// reaching each entry the seat names and reading its role where the product
+// shows it, and keeps it exactly while it passes, so the seat Needs you until
+// it does. A role the product shows to nobody Crewlet signs in as is read from
+// the first call it refuses.
 //
 // # A request addresses its operation's resource and nothing else
 //
@@ -117,10 +116,9 @@ type Request struct {
 	Query   url.Values
 	// Params are the path parameters the call gave, by name.
 	Params map[string]string
-	// Header is what the API asks beyond the engine's own headers: Google
-	// Ads' login-customer-id, naming the manager an account is reached through.
+	// Header is what the API asks beyond the engine's own headers.
 	Header http.Header
-	// Account is set by the product: "properties/123", a site, a customer;
+	// Account is set by the product: an app's package, a publisher;
 	// "" where the call acts in none, and the log then names its target.
 	Account string
 	// Fill makes the query sent from Query, adding a credential only as the

@@ -2246,7 +2246,7 @@ approving option of an `ask_to_operate` decision is decided on the same row.
 
 **And a growth product's tools.** No row is written per tool: each tool a
 growth product's catalog lists is admin's with that product's seat grant at the
-least level its tool's class needs (`google_analytics_read`, `_operate` or
+least level its tool's class needs (`google_play_read`, `_operate` or
 `_administer`), which an agent's role carries where its lane is on at that
 level or above. Its held acts are answered on `growth.spend.approve`,
 `growth.public.approve` and `growth.admin.approve`, **human-only**. See

@@ -63,15 +63,6 @@ const ROW_WORDS = {
   on: { label: "On", tone: "success" },
 } as const;
 
-/** Google Ads' API page in the identity project, where its access level is applied for. */
-function adsApiPage(project: string): string {
-  const url = new URL(
-    "https://console.cloud.google.com/apis/api/googleads.googleapis.com/overview",
-  );
-  url.searchParams.set("project", project);
-  return url.href;
-}
-
 /** The connection's word in the header and the directory. */
 export function googleWords(place: GooglePlace | null) {
   switch (place?.state) {
@@ -523,16 +514,6 @@ function NextStep({
   onClient: () => void;
 }) {
   const name = row.tool.entry.name;
-  // GOOGLE ADS' API ACCESS IS THE IDENTITY PROJECT'S, applied for once.
-  const adsAccess = row.kind === "google_ads" && row.enabled && place.project && (
-    <p className="t-caption">
-      Google grants Google Ads API access to the identity project: apply once for Explorer access on{" "}
-      <a className="prose-link" href={adsApiPage(place.project)} target="_blank" rel="noreferrer">
-        its Google Ads API page
-      </a>
-      . Until Google grants it, agents reach only test accounts.
-    </p>
-  );
   const next = row.next;
   let step: ReactNode = null;
   if (row.state === "needs_you" && next) {
@@ -604,13 +585,7 @@ function NextStep({
       </p>
     );
   }
-  if (!step && !adsAccess) return null;
-  return (
-    <>
-      {step && <div className="int-google-next">{step}</div>}
-      {adsAccess}
-    </>
-  );
+  return step && <div className="int-google-next">{step}</div>;
 }
 
 /** The page before anything is set: what one connection gives, and the products it holds. */
@@ -672,8 +647,7 @@ function ReaderSection({ place }: { place: GooglePlace }) {
     >
       {readers.length === 0 ? (
         <p className="t-caption">
-          Crewlet makes it once Google is connected and Google Analytics, Search Console, Google Ads
-          or Google Play is on.
+          Crewlet makes it once Google is connected and Google Play is on.
         </p>
       ) : (
         <>
@@ -763,8 +737,7 @@ function SignInSection({
       }
     >
       <p className="t-caption int-google-lead">
-        AdMob and AdSense are reached through a sign-in. Google Analytics and Google Play use one to
-        add agents for you.
+        AdMob and AdSense are reached through a sign-in. Google Play uses one to add agents for you.
       </p>
       {editing && section ? (
         <SetupForm

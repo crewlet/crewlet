@@ -8,10 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/seataccess"
 
-	_ "github.com/crewlet/crewlet/internal/googleads"
-	_ "github.com/crewlet/crewlet/internal/googleanalytics"
 	_ "github.com/crewlet/crewlet/internal/googleplay"
-	_ "github.com/crewlet/crewlet/internal/searchconsole"
 )
 
 // productsOf is every registered Google growth product's seat access.
@@ -26,8 +23,8 @@ func productsOf(t *testing.T) []googlegrowth.SeatAccess {
 			out = append(out, *a)
 		}
 	}
-	if len(out) != 4 {
-		t.Fatalf("%d Google growth products registered, want Analytics, Ads, Search Console and Play", len(out))
+	if len(out) != 1 {
+		t.Fatalf("%d Google growth products with an identity of the seat's are registered, want Play", len(out))
 	}
 	return out
 }
@@ -37,8 +34,7 @@ func productsOf(t *testing.T) []googlegrowth.SeatAccess {
 // lane whose catalog offered it with no admin calls behind it would refuse
 // every press, and one with the calls and no offer would hide them.
 //
-// Mutation: set Adds on Search Console, and its lane offers a way it cannot
-// take.
+// Mutation: unset Play's admin calls, and its lane offers a way it cannot take.
 func TestCrewletAddsAnIdentityExactlyWhereTheProductLetsIt(t *testing.T) {
 	t.Parallel()
 	for _, v := range productsOf(t) {
@@ -56,8 +52,8 @@ func TestCrewletAddsAnIdentityExactlyWhereTheProductLetsIt(t *testing.T) {
 // EVERY LEVEL NEEDS A ROLE THE PRODUCT HAS, each level at least the one
 // below it, so the check never asks for a role a person cannot give.
 //
-// Mutation: name operate's Analytics role "marketer_plus", and the check asks
-// for a role Analytics does not have.
+// Mutation: name one of operate's Play permissions otherwise, and the check asks
+// for one Play does not have.
 func TestEveryLevelNeedsARoleTheProductHas(t *testing.T) {
 	t.Parallel()
 	for _, v := range productsOf(t) {

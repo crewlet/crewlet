@@ -2806,12 +2806,12 @@ describe("the pane", () => {
         question: "Raise the daily budget of Spring sale?",
         card: {
           act: "spend",
-          product: "google_ads",
-          app: "Google Ads",
-          tool: "google_ads_raise_budget",
+          product: "meta_ads",
+          app: "Meta Ads",
+          tool: "meta_ads_raise_budget",
           does: "",
           account: {
-            product: "google_ads",
+            product: "meta_ads",
             account: "123-456-7890",
             account_name: "Nimbus Ads",
             currency: "EUR",
@@ -2847,7 +2847,7 @@ describe("the pane", () => {
       location.hash = "#/inbox/run/turn-9";
       const run = heldRun({
         server: "crewlet",
-        tool: "google_ads_raise_budget",
+        tool: "meta_ads_raise_budget",
         fixed: true,
         approvers: "admin",
         act: "spend",
