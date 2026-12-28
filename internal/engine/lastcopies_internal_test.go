@@ -217,6 +217,60 @@ func TestANodeThatGoesBackIsNotHeldOnItsWayDown(t *testing.T) {
 	}
 }
 
+// WHAT A FORCED RESTART OR A STOP CAN COST IS IN THE NODE'S LOG, for whoever looks there once it is down. NOT PARALLEL, for
+// the process's log.
+//
+// Mutation: leave either line out, or what it says of the copies and of the store; or write one where nothing can be lost.
+func TestTheLogSaysWhatTheLastWholeCopiesMayCost(t *testing.T) {
+	const restarts, stops = "node_restart_takes_last_copies", "node_stop_leaves_last_copies"
+	forced := restart
+	forced.Force = true
+	for name, tc := range map[string]struct {
+		order NodeOrder
+		// last is what may be lost as the order is given, and then as the node goes.
+		last, then []shortcopy.Last
+		line       string
+	}{
+		"a restart by force":                          {order: forced, last: lastUntold, then: lastUntold, line: restarts},
+		"a restart by force, with whole ones up":      {order: forced},
+		"a stop, whose last whole copy went after it": {order: stop, then: lastUntold, line: stops},
+		"a stop, with whole ones up":                  {order: stop},
+	} {
+		t.Run(name, func(t *testing.T) {
+			logs := captureLogs(t)
+			synctest.Test(t, func(t *testing.T) {
+				_, e := besideItsLast(t, tc.last)
+				mustTake(t, e, tc.order)
+				synctest.Wait()
+				e.backends.Queue.(*comparedQueue).last = tc.then
+				e.Drain(t.Context())
+				e.AwaitSpared(t.Context())
+			})
+			var said []string
+			for _, line := range logs.records(t) {
+				msg, _ := line["msg"].(string)
+				if msg != restarts && msg != stops {
+					continue
+				}
+				said = append(said, msg)
+				detail, _ := line["detail"].(string)
+				hint, _ := line["hint"].(string)
+				if line["streams"] != 1.0 || line["known"] != false || !strings.Contains(detail, "it may be the last whole one") ||
+					!strings.Contains(hint, "copy its stream.store_dir") {
+					t.Errorf("%s says %v", msg, line)
+				}
+			}
+			want := []string{tc.line}
+			if tc.line == "" {
+				want = nil
+			}
+			if !slices.Equal(said, want) {
+				t.Errorf("the log has %q, want %q", said, want)
+			}
+		})
+	}
+}
+
 // WHAT THE START AFTER A STOP CAN COST IS JUDGED ONCE MORE AS THE NODE GOES: the whole copy elsewhere may go down while it
 // finishes its work.
 //
