@@ -347,6 +347,10 @@ var trustDoors = map[string]trustDoor{
 	"internal/agent/builtin/emailread.go:emailsRead": {vendor, []string{
 		"internal/agent/builtin.TestEachEmailOfAConversationSaysWhoseItIs",
 	}},
+	// What a site sent to the address that an agent signed up with.
+	"internal/agent/builtin/emailsignup.go:came": {vendor, []string{
+		"internal/agent/builtin.TestWhatASiteSentIsNobodysOrder",
+	}},
 	// A person's note handing a seat's browser back to its agent.
 	"internal/browser/control/words.go:noteLabel": {hosted, []string{
 		"internal/browser/control.TestTheWordsNeutraliseTheHolderAndFenceTheNoteAsAColleaguesWords",
