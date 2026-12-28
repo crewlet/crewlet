@@ -30,7 +30,6 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
-	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // restoreTarget is a fresh node to restore onto: boot with its store and
