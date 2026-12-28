@@ -1467,8 +1467,9 @@ Once it has reached the object store and the broker it writes a marker beside
 the store (`crewlet run` refuses to start the node while it exists), then
 restores the objects into an `s3` bucket, the
 streams, the object store's record (pointed at the configured store when the
-backup came from another) and the store files, printing a line per step, and
-removes the marker. A failure or an interrupt after the marker leaves the node
+backup came from another) and the store files, and stops the agents'
+[email](../concepts/email.md#stopping-it-at-once) where the backup holds any,
+printing a line per step, and removes the marker. A failure or an interrupt after the marker leaves the node
 partly restored: run it again with `-force`. Refused on a node without the
 `data` role and on a member of a clustered broker, which is restored by hand.
 Finish with `crewlet iam invalidate-all` once the node runs. See

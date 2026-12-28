@@ -557,6 +557,14 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 			b.Advisor.Writer = c.advisorWriter
 		}
 	}
+	// AND THE EMAIL LOG, with email on or off: what came before email was turned
+	// off is still read and erased, from any node.
+	if rows, err := e.emailRows(); err == nil {
+		b.Email = estate.EmailHalf{Reader: rows}
+		if publishes {
+			b.Email.Writer = rows
+		}
+	}
 	if n == nil {
 		return b
 	}

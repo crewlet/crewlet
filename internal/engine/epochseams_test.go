@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -89,6 +90,7 @@ var servingSeams = []reflect.Type{
 	reflect.TypeFor[artifactdata.WriterDeps](),
 	reflect.TypeFor[chatlet.Options](),
 	reflect.TypeFor[chatlet.ReaderOptions](),
+	reflect.TypeFor[emaildomain.Options](),
 	reflect.TypeFor[search.ChatIndexer](),
 	reflect.TypeFor[search.ChangeIndexer](),
 	reflect.TypeFor[engine.ItemRanker](),
@@ -162,6 +164,8 @@ var classified = map[string]struct {
 	"estate.Backend.Access": {seamNone, "the access log's reader and writer, built over " +
 		"accessdomain.WriterDeps, over the copy's rows and its log; every record carries its whole " +
 		"values from the asking node, which has already judged the fleet's revision"},
+	"estate.Backend.Email": {seamNone, "the email log's reader and writer, built over " +
+		"emaildomain.Options, whose reads are classified there"},
 	"estate.Backend.Atlas": {seamNone, "the atlas log's reader, over the copy's rows and its " +
 		"log, which reads no revision"},
 	"estate.Backend.Advisor": {seamNone, "the advisor log's reader and writer, over the copy's rows " +
@@ -376,6 +380,14 @@ var classified = map[string]struct {
 
 	"chatlet.ReaderOptions.Log":       {seamNone, "the chat log's read authority"},
 	"chatlet.ReaderOptions.Committed": {seamNone, "the applier's position"},
+
+	"emaildomain.Options.Publisher": {seamNone, "the email log's write authority"},
+	"emaildomain.Options.Reader":    {seamNone, "the email log's read authority"},
+	"emaildomain.Options.Keys": {seamNone, "the two keys of the company's emails, from its secrets, " +
+		"which never change while it runs"},
+	"emaildomain.Options.Limits": {seamValue, "the budgets, the domain, the time zone and the agents' " +
+		"handles of the epoch: an email that a stale one lets in or out is one that, decided a " +
+		"moment before the revision, would have been too"},
 
 	"search.ChatIndexer.db":          {seamNone, "the node's own file the index is kept in"},
 	"search.ChatIndexer.estate":      {seamNone, "the replicated rows the index walks"},

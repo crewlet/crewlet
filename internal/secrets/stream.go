@@ -242,10 +242,17 @@ func streamAAD(aad []byte, index uint64, final bool) []byte {
 // before its header or a chunk does is a truncated one, which is ErrDecrypt;
 // any other failure is the source's own, returned for the caller to retry.
 func ioOrDecrypt(err error) error {
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+	if ended(err) {
 		return ErrDecrypt
 	}
 	return err
+}
+
+// ended reports a read that met the source's end: io.ReadFull's two answers for
+// it, BARE. A source that broke off may wrap either (s3obj wraps
+// io.ErrUnexpectedEOF where the provider ends a range short), and has failed.
+func ended(err error) bool {
+	return err == io.EOF || err == io.ErrUnexpectedEOF //nolint:errorlint // bare, as the comment says
 }
 
 // streamWriter is [StreamSealer.Seal]'s writer.
@@ -352,7 +359,7 @@ func (r *streamReader) next() error {
 	n, err := io.ReadFull(r.in, r.sealed)
 	final := false
 	switch {
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF):
+	case ended(err):
 		if n < streamTagBytes {
 			return ErrDecrypt
 		}
@@ -361,7 +368,7 @@ func (r *streamReader) next() error {
 		return err
 	default:
 		if _, peekErr := r.in.Peek(1); peekErr != nil {
-			if !errors.Is(peekErr, io.EOF) {
+			if peekErr != io.EOF { //nolint:errorlint // bare, as [ended] says
 				return peekErr
 			}
 			final = true
