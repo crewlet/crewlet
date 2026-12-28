@@ -58,8 +58,17 @@ func emailSwitch(environ config.Source, args []string, on bool, stdout, stderr i
 		if err != nil {
 			return err
 		}
-		if missing := standing.missing(); len(missing) > 0 {
-			fmt.Fprintf(stdout, "No server takes email before this is mended:\n  %s\n\n", strings.Join(missing, "\n  "))
+		wrong, unsure := standing.missing()
+		for _, part := range []struct {
+			head string
+			said []string
+		}{
+			{"No server takes email before this is mended:", wrong},
+			{"Nobody can say yet whether these entries are right, and the servers look again by themselves:", unsure},
+		} {
+			if len(part.said) > 0 {
+				fmt.Fprintf(stdout, "%s\n  %s\n\n", part.head, strings.Join(part.said, "\n  "))
+			}
 		}
 	}
 	header := http.Header{"X-Summary": {"turn agents' email " + word}, "If-Match": {read.Get("ETag")}}
@@ -70,35 +79,42 @@ func emailSwitch(environ config.Source, args []string, on bool, stdout, stderr i
 	if err := reading.send(ctx, http.MethodPatch, "/config", header, patch, nil); err != nil {
 		return emailNotSwitched(err)
 	}
-	if !on {
-		fmt.Fprintln(stdout, "Email is off in the company's settings. No server takes or sends any from now on. What your "+
-			"agents wrote is kept, and leaves once email is on again.")
-		return nil
+	if on {
+		fmt.Fprintln(stdout, "Email is on in the company's settings. Each mail server tests itself now, which takes a minute or "+
+			"two, and opens its door once every test says yes. Watch it with `crewlet email status`.")
+	} else {
+		fmt.Fprintln(stdout, "Email is off in the company's settings. Each server stops taking and sending it as soon as it has "+
+			"them. If email has to end everywhere at once, run `crewlet email stop`. What your agents wrote is kept, and leaves "+
+			"once email is on again.")
 	}
-	fmt.Fprintln(stdout, "Email is on in the company's settings. Each mail server tests itself now, which takes a minute or "+
-		"two, and opens its door once every test says yes. Watch it with `crewlet email status`.")
+	fmt.Fprintf(stdout, "If you keep the settings in a file, write `enabled: %t` below `email` there too: the next "+
+		"`crewlet config import` takes what the file says.\n", on)
 	return nil
 }
 
 // missing is what is known to keep every door shut while the switch is still off, each with what to
-// do about it. What the DNS says of the entries is known by then, and everything else that a server
-// tests is not.
-func (s emailStanding) missing() (reasons []string) {
+// do about it, and apart from it each entry of the DNS that nobody can judge yet. Everything else that
+// a server tests is known only once the switch is on.
+func (s emailStanding) missing() (wrong, unsure []string) {
 	for _, off := range s.Off {
 		if off.Why != "switch" {
-			reasons = append(reasons, printed(off.Said+" "+off.Do))
+			wrong = append(wrong, printed(off.Said+" "+off.Do))
 		}
 	}
 	if none := s.noServer(); none != "" {
-		reasons = append(reasons, none)
+		wrong = append(wrong, none)
 	}
 	for i, e := range s.Entries {
+		switch {
 		// The entries of one test have one answer, and a certificate authority's is advice.
-		if e.Answer != "yes" && e.Test != mailready.TestCAA && (i == 0 || s.Entries[i-1].Test != e.Test) {
-			reasons = append(reasons, printed(e.Said))
+		case e.Test == mailready.TestCAA || i > 0 && s.Entries[i-1].Test == e.Test:
+		case e.Answer == "no":
+			wrong = append(wrong, printed(e.Said))
+		case e.Answer != "yes":
+			unsure = append(unsure, printed(e.Said))
 		}
 	}
-	return reasons
+	return wrong, unsure
 }
 
 // emailNotSwitched says why a change of the switch was refused, each rule of the settings that

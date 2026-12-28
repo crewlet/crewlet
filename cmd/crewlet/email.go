@@ -349,8 +349,8 @@ func renderBudgets(w io.Writer, s emailStanding) {
 	_ = table.Flush()
 	fmt.Fprintln(w, "KEPT is for answers still to come. Writers whom no agent has answered yet have half of each budget.")
 	if slow {
-		fmt.Fprintln(w, "What the company sends a day is held to what a mail domain may that has only begun to send: more "+
-			"every three days on which it sends, and no setting raises it.")
+		fmt.Fprintln(w, "The company's limit for a day is low because its mail domain is new. It rises by itself after every "+
+			"three days on which it sends, and no setting raises it.")
 	}
 }
 

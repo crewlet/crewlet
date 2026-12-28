@@ -227,7 +227,7 @@ BUDGET                   USED  KEPT  LIMIT  LEFT  FOR NEW WRITERS  STARTS ANEW
 the company, sent a day  40    4     50     6     3                2026-12-29T00:00:00Z
 maya, received a month   9     0     1000   991   491              2026-12-29T00:00:00Z
 KEPT is for answers still to come. Writers whom no agent has answered yet have half of each budget.
-What the company sends a day is held to what a mail domain may that has only begun to send: more every three days on which it sends, and no setting raises it.
+The company's limit for a day is low because its mail domain is new. It rises by itself after every three days on which it sends, and no setting raises it.
 `
 	if err != nil || !strings.HasSuffix(out, want) {
 		t.Errorf("the status ends with\n%s\n(%v), want\n%s", out, err, want)

@@ -19,6 +19,8 @@ import (
 // conditions of a change that the command has to meet.
 type companySettings struct {
 	enabled bool
+	// weight is how many bytes the rest of the settings take.
+	weight int
 	// revision is the one that stands, "" for a node without a company.
 	revision string
 	// refuse answers a change in the node's place.
@@ -35,7 +37,8 @@ func (c *companySettings) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodGet {
 		w.Header().Set("ETag", `"`+c.revision+`"`)
-		httpjson.Write(w, http.StatusOK, map[string]any{"name": "Acme", "email": map[string]any{"enabled": c.enabled}})
+		httpjson.Write(w, http.StatusOK, map[string]any{"name": "Acme", "charter": strings.Repeat("x", c.weight),
+			"email": map[string]any{"enabled": c.enabled}})
 		return
 	}
 	var patch json.RawMessage
@@ -57,23 +60,25 @@ func (c *companySettings) serve(w http.ResponseWriter, r *http.Request) {
 }
 
 // THE SWITCH IS ONE CHANGE OF THE SETTINGS, over the settings that were read and of nothing else in
-// them. Before it is on, whoever turns it on reads what is known to keep every door shut, each with
-// what to do: what the entries in the DNS lack, once for each kind, a stop that stands, and that no
-// node can be a mail server. None of it stops the change, since a door opens by itself later.
+// them, however large they are. Before it is on, whoever turns it on reads what is known to keep every
+// door shut, each with what to do: what the entries in the DNS lack, once for each kind, a stop that
+// stands, and that no node can be a mail server. An entry that nobody can judge yet is no fault, and
+// stands apart. None of it stops the change, since a door opens by itself later. Either way they read
+// that a file of theirs has to say the same.
 //
-// Mutation: change the settings without the version that was read, say nothing of what is missing, or
-// name an advice among it.
+// Mutation: change the settings without the version that was read, or read no more of them than of any
+// answer; say nothing of what is missing, or name among it an advice or what nobody can judge.
 func TestEmailIsTurnedOnAndOffInTheSettings(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
-	n.settings = &companySettings{revision: "rev-1"}
+	n.settings = &companySettings{revision: "rev-1", weight: maxNodeResponseBytes}
 	entry := func(test string, answer coord.MailAnswer) engine.EmailEntry {
 		return engine.EmailEntry{Entry: mailready.Entry{Test: test}, Answer: answer, Said: "Add the " + test + " entry."}
 	}
 	n.status = queries.EmailStatus{Off: []engine.EmailOff{{Why: engine.EmailOffSwitch, Said: "Email is off.", Do: "Turn it on."},
 		{Why: engine.EmailOffStopped, Said: "Email is stopped.", Do: "Lift the stop."}},
-		Entries: []engine.EmailEntry{entry("mx", coord.MailNo), entry("a", coord.MailYes), entry("dkim", coord.MailNo), entry("dkim", coord.MailNo),
-			entry(mailready.TestCAA, coord.MailNo)}, Nodes: []queries.EmailNode{{Node: "node-a"}}}
+		Entries: []engine.EmailEntry{entry("mx", coord.MailNo), entry("a", coord.MailYes), entry("spf", coord.MailCantTell),
+			entry("dkim", coord.MailNo), entry("dkim", coord.MailNo), entry(mailready.TestCAA, coord.MailNo)}, Nodes: []queries.EmailNode{{Node: "node-a"}}}
 	out, err := n.run(t, "", "on")
 	if err != nil {
 		t.Fatal(err)
@@ -82,8 +87,10 @@ func TestEmailIsTurnedOnAndOffInTheSettings(t *testing.T) {
 		"  Email is stopped. Lift the stop.\n" +
 		"  no node of yours has the role `mail`. Add it beside `data` to the `node.roles` of one that is to take email, and restart it.\n" +
 		"  Add the mx entry.\n" +
-		"  Add the dkim entry.\n\nEmail is on in the company's settings."
-	if !strings.HasPrefix(out, missing) || !strings.Contains(out, "`crewlet email status`") {
+		"  Add the dkim entry.\n\n" +
+		"Nobody can say yet whether these entries are right, and the servers look again by themselves:\n" +
+		"  Add the spf entry.\n\nEmail is on in the company's settings."
+	if !strings.HasPrefix(out, missing) || !strings.Contains(out, "`crewlet email status`") || !strings.Contains(out, "`enabled: true`") {
 		t.Errorf("turning email on printed\n%s\nwant first\n%s", out, missing)
 	}
 	want := []string{`PATCH turn agents' email on over "rev-1": {"email":{"enabled":true}}`}
@@ -101,7 +108,9 @@ func TestEmailIsTurnedOnAndOffInTheSettings(t *testing.T) {
 	if out, err := n.run(t, "", "on"); err != nil || !strings.HasPrefix(out, "Email is on in the company's settings.") {
 		t.Errorf("turning email on with nothing missing printed %q (%v)", out, err)
 	}
-	if out, err := n.run(t, "", "off"); err != nil || !strings.HasPrefix(out, "Email is off in the company's settings.") || n.settings.enabled {
+	// OFF IS NOT YET STOPPED EVERYWHERE, which somebody has to know for whom something goes wrong.
+	if out, err := n.run(t, "", "off"); err != nil || !strings.HasPrefix(out, "Email is off in the company's settings. Each server stops") ||
+		!strings.Contains(out, "`crewlet email stop`") || !strings.Contains(out, "`enabled: false`") || n.settings.enabled {
 		t.Errorf("turning email off printed %q (%v)", out, err)
 	}
 	if got, want := n.settings.changes[len(n.settings.changes)-1], `PATCH turn agents' email off over "rev-1": {"email":{"enabled":false}}`; got != want {
