@@ -19,9 +19,8 @@ import (
 // AN APPROVAL IS ITS AUDIENCE'S ALONE, people every one, while the requester may
 // be an agent; what the run's agent asks with its harness's own tool is any question.
 //
-// Mutations, each red: drop putTo from Reply.Best, and Sam's reply in Ada's thread
-// answers Ada's question; admit the requester whatever is asked, and an agent allows
-// the step.
+// Mutations, each red: drop putTo from Reply.Best (Sam's reply in Ada's thread answers
+// Ada's question); admit the requester whatever is asked (an agent allows the step).
 func TestOnlyWhoAQuestionWasPutToAnswersItInTheConversation(t *testing.T) {
 	t.Parallel()
 	asked := time.Unix(1_700_000_000, 0).UTC()
