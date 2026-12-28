@@ -35,6 +35,10 @@ type Delivery struct {
 	// Plain asks for no encryption even where it is offered, for the next try after
 	// [Result.EncryptionFailed].
 	Plain bool
+	// Ready is a talk that somebody else has begun: the other server waits for MAIL FROM, as a
+	// relay does behind [LogIn]. Neither a greeting nor a hello comes before that then, and
+	// the Result does not say that it is encrypted.
+	Ready bool
 }
 
 // Outcome is what became of a delivery.
@@ -225,13 +229,13 @@ func visit(ctx context.Context, conn net.Conn, called string, what func(*client)
 type client struct {
 	wire   *wire
 	name   string
-	offers bool   // the last answer had a line that offers STARTTLS
-	result Result // as it stands if the talk ends now
+	offers offered // in the last answer
+	result Result  // as it stands if the talk ends now
 }
 
 // deliver goes through the talk, and leaves the outcome in result.
 func (c *client) deliver(ctx context.Context, d Delivery) error {
-	if !c.greet() || c.offers && !d.Plain && !c.encrypt(ctx) {
+	if !d.Ready && (!c.greet() || c.offers.encryption && !d.Plain && !c.encrypt(ctx)) {
 		return nil
 	}
 	if !c.ask(StepMail, "MAIL FROM:<"+d.From.String()+">", 2, commandTime) ||
@@ -405,7 +409,7 @@ func (c *client) say(line string, most time.Duration) bool {
 // in a bare LF: whoever waits for a CR that does not come has the message sent twice.
 func (c *client) hear(most time.Duration) bool {
 	c.wire.readUntil(time.Now().Add(most))
-	c.offers = false
+	c.offers = offered{}
 	code, enhanced := 0, ""
 	var text strings.Builder
 	for left, more := maxAnswer, true; more; {
@@ -426,7 +430,9 @@ func (c *client) hear(most time.Duration) bool {
 			return false
 		}
 		words = strings.Trim(words, " ")
-		c.offers = c.offers || code != 0 && strings.EqualFold(words, "STARTTLS")
+		if code != 0 { // the first line has the server's name
+			c.offers.note(words)
+		}
 		code = number
 		found, words := cutEnhanced(code, words)
 		enhanced = cmp.Or(enhanced, found)
