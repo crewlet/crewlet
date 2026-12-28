@@ -321,20 +321,20 @@ var atlasValueCases = []fleetCase{
 			read  func() ([]byte, bool, error)
 		}{
 			{"a source's standing", coord.MaxAtlasSourceStandingBytes, func(value []byte) error {
-				return h.f.PutAtlasSourceStatus(h.ctx, "aws", value)
+				return h.f.PutAtlasSourceStatus(h.ctx, "acme", value)
 			}, func() ([]byte, bool, error) {
 				all, err := h.f.AtlasSourceStatuses(h.ctx)
-				value, found := all["aws"]
+				value, found := all["acme"]
 				return value, found, err
 			}},
 			{"a source's misses", coord.MaxAtlasSourceMissesBytes, func(value []byte) error {
-				return h.f.PutAtlasSourceMisses(h.ctx, "aws", value)
-			}, func() ([]byte, bool, error) { return h.f.AtlasSourceMisses(h.ctx, "aws") }},
+				return h.f.PutAtlasSourceMisses(h.ctx, "acme", value)
+			}, func() ([]byte, bool, error) { return h.f.AtlasSourceMisses(h.ctx, "acme") }},
 			{"an ask that a source be read now", coord.SmallValueBytes, func(value []byte) error {
-				return h.f.PutAtlasSourceRefresh(h.ctx, "aws", value)
+				return h.f.PutAtlasSourceRefresh(h.ctx, "acme", value)
 			}, func() ([]byte, bool, error) {
 				all, err := h.f.AtlasSourceRefreshes(h.ctx)
-				value, found := all["aws"]
+				value, found := all["acme"]
 				return value, found, err
 			}},
 			{"a repository's code scan standing", coord.SmallValueBytes, func(value []byte) error {

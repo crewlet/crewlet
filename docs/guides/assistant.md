@@ -12,7 +12,7 @@ Ask Crewlet answers questions and prepares changes for the person to approve, **
   ([ADR-0051](https://github.com/crewlet/crewlet/blob/main/adr/0051-an-assistant-write-executes-only-from-its-owners-approval-of-a-server-rendered-preview.md)).
 - It may do whatever its person may, as a read or an approved change, except a short human-only list it never takes, whoever approves:
   - signing in and the session and token ceremonies (minting or revoking a token, changing a second factor, issuing a password or invitation link, ending sessions);
-  - anything carrying a credential or secret in clear (revealing or writing a secret, entering an integration's credentials, a frame's view ticket, the SSH audit, whose commands' text can carry a credential typed into one, watching an agent's browser, whose page can show one);
+  - anything carrying a credential or secret in clear (revealing or writing a secret, entering an integration's credentials, a frame's view ticket, the SSH audit, whose commands' text can carry a credential typed into one, watching an agent's browser, whose page can show one, reading an agent's [email](../concepts/email.md#who-can-read-it), which can carry a link that signs somebody in);
   - approving its own proposals, or an agent's call (a tool call held for approval, an agent's command on a production server, a merge or a deploy an agent asked for, a growth integration's spend, public or admin act), which would be a model approving a model's request;
   - asking the knowledge base's own model (it searches the pages itself);
   - reporting a check's result onto a commit: your CI does that with its own token ([External CI](gitlet.md#external-ci)), a report is recorded as your CI's, and Ask Crewlet runs no CI;
@@ -63,7 +63,7 @@ The dedicated tools are shortcuts with their own cards and previews, each offere
 
 **An agent's access to an integration** is one administrator read away (`GET /setup/integrations/{kind}/access/seats/{handle}/{lane}`, through `read_api`): the agent's grant in Crewlet, what its credential holds at the vendor now, for GitHub what the agent's app is registered with and which of that the grant leaves unused, its scope, its status, what the next sync will take, and two clocks. Ask Crewlet reads it when an agent says it lacks a permission or somebody asks whether an integration is set up right for an agent, and proposes the change with `set_seat_access`. Crewlet narrows every agent's credential to its grant in Crewlet, so a permission the GitHub App holds and the grant leaves out is changed in Crewlet, never at GitHub; "In sync" compares only the grant's own permissions, so such a gap is not drift.
 
-On an integration that grants single permissions beside a level (AWS, Google Cloud), the same read also gives:
+On an integration that grants single permissions beside a level (Google Cloud, or a module that offers them), the same read also gives:
 
 - each such grant the agent holds (where it applies, until when, who granted it and for which request, whether its credential holds it yet);
 - each open request for one, with the two options of its question that grant it;
@@ -167,7 +167,7 @@ Where one of these is missing, Ask Crewlet answers without a shell and is told w
 | Event | What happened |
 |---|---|
 | `assistant_box_not_made` | A box could not be made, and why. Answers on that entry, or every answer in a cluster, do without one for a minute |
-| `assistant_box_image_not_fetched` | The image could not be fetched. The next question tries again, once a minute has passed |
+| `assistant_box_image_not_fetched` | The image could not be fetched. The next question tries again, once a minute has passed, and so does a [mail server](../concepts/email.md#a-servers-tests), which tries from a box what your agents' containers reach |
 | `node_assistant_memory_unreserved` | The node keeps no memory for a box, because it is too small, or because it started before Ask Crewlet had one and has yet to restart. A box then takes what the agents' boxes leave |
 | `assistant_answer_not_in_box` | A long answer did not reach the box as a file, so the model read its beginning alone, or none of one over 64 KB |
 

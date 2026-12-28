@@ -44,6 +44,7 @@ type awayNodeView struct {
 	InFlight int              `json:"in_flight"`
 	Waits    string           `json:"waits"`
 	Overdue  bool             `json:"overdue"`
+	Warning  string           `json:"warning"`
 	Failed   *struct {
 		Error   string    `json:"error"`
 		Tries   int       `json:"tries"`
@@ -116,14 +117,22 @@ func (a awayNodeView) doing() string {
 	return reason
 }
 
+// warns prints what the node's next start can cost, where that isn't what was said before.
+func (a awayNodeView) warns(stdout io.Writer, before string) {
+	if a.Warning != "" && a.Warning != before {
+		fmt.Fprintf(stdout, "Warning: %s.\n", a.Warning)
+	}
+}
+
 // orderFlags is what is said of the flags of each order, empty for one that the order doesn't
 // have: a mode is what a node starts in, and nothing holds a start up.
 var orderFlags = map[engine.NodeOp]struct{ noMode, now, force, wait string }{
 	engine.NodeRestart: {
 		noMode: "what its own command line says",
 		now:    "each turn is ended where it is and run again by the seat's next holder",
-		force:  "another node is away, the fleet's broker needs this one, or it wouldn't start again",
-		wait:   "it is back",
+		force: "another node is away, the fleet's broker needs this one, its copies of some streams may be the last " +
+			"whole ones, or it wouldn't start again",
+		wait: "it is back",
 	},
 	engine.NodeDrain: {
 		now:   "each turn is ended where it is and run again by the seat's next holder",
@@ -192,6 +201,7 @@ func fleetOrder(environ config.Source, op engine.NodeOp, args []string, stdout, 
 		return err
 	}
 	fmt.Fprintf(stdout, "%s %s.\n", node, says.doing())
+	says.warns(stdout, "")
 	if !wait {
 		return nil
 	}
@@ -269,6 +279,7 @@ func followOrder(ctx context.Context, client *nodeClient, op engine.NodeOp, said
 			if says.doing() != said.doing() {
 				fmt.Fprintf(stdout, "%s %s.\n", node, says.doing())
 			}
+			says.warns(stdout, said.Warning)
 			said = says
 		case !runs:
 			return fmt.Errorf("%s isn't running: what runs it stopped it", node)

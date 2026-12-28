@@ -534,6 +534,9 @@ func (p modulePrompt) DigestBody(eventType, body string) string {
 	return body
 }
 
+// DigestNote implements [Prompt]: nothing, its lead says all there is.
+func (modulePrompt) DigestNote(map[string]string) string { return "" }
+
 func (p modulePrompt) Provenance(n Inbound, parties Parties) Provenance {
 	return Stated(n, parties, provenance.SourceNotification)
 }
@@ -556,6 +559,8 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 	}
 	line("Title", meta[moduleTitleField])
 	line("Link", meta[moduleLinkField])
+	// What the app's tools name a chat's message by, for one that reacts to it.
+	line("Message ID", oneLine(meta[MessageIDField], types.MaxFactRunes))
 	if n.Happened != nil {
 		for _, f := range n.Happened.Facts {
 			line(f.Label, f.Value)

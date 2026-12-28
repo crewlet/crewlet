@@ -418,6 +418,11 @@ const sealedPrefix = "sealed/"
 // set it aside hands it back ([Coordinator.HandBack]).
 func SealedKey(conversation string) string { return sealedPrefix + conversation }
 
+// EmailKey is the key the wake of an email waits aside under while its turn can't start, email
+// being off or its writer not known now (internal/engine's emailgate.go). It is no run's and no
+// conversation's, as [RoomKey] is, and whoever set it aside hands it back.
+const EmailKey = "node/email"
+
 // meetWordPrefix begins [MeetWordKey], a slash as in [runKeyPrefix].
 const meetWordPrefix = "meet-word/"
 

@@ -57,10 +57,15 @@ func (vendor) Catalog() seataccess.Catalog {
 func PermissionSpecs() []seataccess.PermissionSpec {
 	out := make([]seataccess.PermissionSpec, 0, len(SeatPermissions))
 	for _, perm := range SeatPermissions {
+		var needs []seataccess.PermissionNeed
+		for _, need := range Needs(perm.Key, LevelWrite) {
+			needs = append(needs, seataccess.PermissionNeed{Key: need.Key, Level: need.Level})
+		}
 		out = append(out, seataccess.PermissionSpec{
 			Key: perm.Key, Name: perm.Name,
 			WriteOnly:          !perm.Offers(LevelRead),
 			AdministersOnWrite: slices.Contains(AdministrationClass, perm.Key),
+			Needs:              needs,
 		})
 	}
 	return out

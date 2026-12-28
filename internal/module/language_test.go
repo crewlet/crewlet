@@ -180,6 +180,22 @@ func TestAConditionHoldsWhenEveryTestDoes(t *testing.T) {
 		"{closed_at: x}":                            false,
 		`{"labels[].name": {has: UG}}`:              true,
 		`{"labels[].name": {has: [docs, "b g"]}}`:   false,
+
+		// An empty text among the values is a message with nothing there.
+		`{closed_at: ""}`:                   true,
+		`{closed_at: ["", x]}`:              true,
+		`{parent: ""}`:                      true,
+		`{errors: ""}`:                      true,
+		`{body.body: ""}`:                   true,
+		`{header.X-Other: ["", push]}`:      true,
+		`{type: ["", comment]}`:             false,
+		`{type: ["", issue]}`:               true,
+		`{labels: ""}`:                      false, // a list of objects has no text, and is there
+		`{header.X-Event: ["", push]}`:      false,
+		`{closed_at: {not: ["", x]}}`:       false,
+		`{type: {not: ""}}`:                 true,
+		`{type: {not: ["", issue]}}`:        false,
+		`{closed_at: "", type: [x, issue]}`: true,
 	} {
 		if got := read(file).Holds(d); got != want {
 			t.Errorf("%s is %v, want %v", file, got, want)
@@ -258,9 +274,10 @@ func TestAVendorsSentenceIsReadWhereverItWroteIt(t *testing.T) {
 }
 
 // TestABodyKeepsItsValuesTypes holds that a place standing alone sends what it
-// holds, a number as a number, and nothing where there is nothing.
+// holds, a number as a number, and nothing where there is nothing, and that an empty
+// text the file wrote goes out as one.
 func TestABodyKeepsItsValuesTypes(t *testing.T) {
-	d := mustParse(t, tracker(t, "source: crewlet", `source: crewlet, n: 3, big: 12345678901234567890, half: 0.5, off: false, none: null, both: "{args.issue}-{args.body}", list: ["{args.issue}", "{args.notify}", x]`))
+	d := mustParse(t, tracker(t, "source: crewlet", `source: crewlet, n: 3, big: 12345678901234567890, half: 0.5, off: false, none: null, empty: "", both: "{args.issue}-{args.body}", list: ["{args.issue}", "{args.notify}", x]`))
 	args := map[string]any{"args.issue": json.Number("42"), "args.body": "Look at {agent.token}"}
 	fill := func(place string) (any, bool, error) { v, ok := args[place]; return v, ok, nil }
 	got, err := d.Tools[0].Request.JSON.Fill(fill)
@@ -271,7 +288,7 @@ func TestABodyKeepsItsValuesTypes(t *testing.T) {
 		"body": "Look at {agent.token}",
 		"options": map[string]any{
 			"source": "crewlet", "n": json.Number("3"), "big": json.Number("12345678901234567890"), "half": json.Number("0.5"),
-			"off": false, "none": nil, "both": "42-Look at {agent.token}", "list": []any{json.Number("42"), "x"},
+			"off": false, "none": nil, "empty": "", "both": "42-Look at {agent.token}", "list": []any{json.Number("42"), "x"},
 		},
 	}
 	if !reflect.DeepEqual(got, want) {

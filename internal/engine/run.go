@@ -32,7 +32,6 @@ import (
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/browser/control"
@@ -127,10 +126,6 @@ type Engine struct {
 	// mint an hour however many ask, and a refusal one request per wait of
 	// [Engine.seatRetryDelay]. See githubtoken.go.
 	githubIssuer github.Issuer
-
-	// awsIssuer holds the AWS sessions this process has issued its agents,
-	// each until it runs short ([awsSeatIssuer]).
-	awsIssuer awsint.Issuer
 
 	// googleIssuer holds the access tokens issued to agents' Google
 	// accounts, the cloud identity's and the growth identity's, one per
@@ -926,6 +921,7 @@ type Engine struct {
 	// envelopes such orders cross the fleet in, and stopNodeOrders withdraws the
 	// subject it takes them on.
 	orders         *nodeOrders
+	goingBack      atomic.Pointer[goesBackLater] // nil while nothing holds it ([Engine.GoBack])
 	nodeWire       *nodeOrderWire
 	stopNodeOrders queue.Unsubscribe
 
@@ -2973,6 +2969,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	}
 	if d.DelegatedRequests == nil {
 		d.DelegatedRequests = e.readDelegatedRequests
+	}
+	if d.StandingEmails == nil {
+		d.StandingEmails = e.standingEmails
 	}
 	if d.StaleWakes == nil {
 		d.StaleWakes = e.dropStaleWakes

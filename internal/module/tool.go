@@ -1,10 +1,14 @@
 package module
 
 import (
+	"encoding/json"
+	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/growth"
+	"github.com/crewlet/crewlet/internal/tools/argval"
 )
 
 // Tool is one thing an agent can do at the app itself: a request the engine sends
@@ -71,10 +75,20 @@ const (
 	ArgNumber ArgKind = "number"
 	ArgToggle ArgKind = "toggle"
 	ArgList   ArgKind = "list"
+
+	// ArgFile names one of the agent's shared files, and ArgFiles a list of them, of at least
+	// one and no file twice. Only what a program plans sends one ([Tool.TakesFile]).
+	ArgFile  ArgKind = "file"
+	ArgFiles ArgKind = "files"
 )
 
+// MaxFiles is the most files that a call names, in all its arguments together. Somebody
+// looks at each before they allow it, and the access log has the digest of each among the 32
+// changes that it keeps of a call.
+const MaxFiles = 20
+
 // ArgKinds is every kind.
-var ArgKinds = []ArgKind{ArgText, ArgNumber, ArgToggle, ArgList}
+var ArgKinds = []ArgKind{ArgText, ArgNumber, ArgToggle, ArgList, ArgFile, ArgFiles}
 
 // Valid reports whether k is a kind this build knows.
 func (k ArgKind) Valid() bool { return slices.Contains(ArgKinds, k) }
@@ -97,6 +111,56 @@ func MaxConnectionName(tool string) int {
 
 // ToolName is what an agent calls a connection's tool.
 func ToolName(connection, tool string) string { return connection + "_" + tool }
+
+// TakesFile reports whether an agent names a file, or several, for t to send. ONLY A PLAN
+// SENDS ONE: it says which request has the file, and it is what an administrator allows where
+// the call is one to ask about.
+func (t *Tool) TakesFile() bool {
+	return slices.ContainsFunc(t.Args, func(g Arg) bool { return g.Kind == ArgFile || g.Kind == ArgFiles })
+}
+
+// Given is what an agent gave t, each argument as its kind has it: a number that was written
+// as a text is a number, and one text in place of a list is a list. THE CHECK OF A CALL TAKES
+// THOSE (internal/tools.CheckArgs, ADR-0059), so its own readers read them here, and neither a
+// request nor a program gets anything but what the definition says. What no reader takes
+// stays as it is, for that check to refuse.
+func (t *Tool) Given(args map[string]any) map[string]any {
+	out := maps.Clone(args)
+	for _, g := range t.Args {
+		if v := args[g.Name]; v != nil {
+			out[g.Name] = g.Kind.read(v)
+		}
+	}
+	return out
+}
+
+// read is v as an argument of k. A toggle is true or false, and nothing else is read as
+// either.
+func (k ArgKind) read(v any) any {
+	switch k {
+	case ArgText, ArgFile:
+		if text, ok := argval.String(v); ok {
+			return text
+		}
+	case ArgNumber:
+		text, written := v.(string) // Any other stays as it is, to its last digit.
+		if n, whole := argval.Whole(text); written && whole {
+			return json.Number(strconv.Itoa(n))
+		}
+		if n, ok := argval.Number(text); written && ok {
+			return n
+		}
+	case ArgList, ArgFiles:
+		if items, ok := argval.StringItems(v); ok {
+			out := make([]any, len(items))
+			for i, one := range items {
+				out[i] = ArgText.read(one)
+			}
+			return out
+		}
+	}
+	return v
+}
 
 // Tool is the definition's tool of that name.
 func (d *Definition) Tool(name string) (*Tool, bool) {
@@ -141,6 +205,9 @@ func (a at) tool(name string) Tool {
 		a.programTool(t)
 	} else {
 		a.request(&t.Request, agentHalf)
+	}
+	if t.TakesFile() && (t.Asks == nil || t.By != ByProgram) {
+		a.fail("takes a file, which only the plan of a program can send: it needs by: program and asks")
 	}
 	return *t
 }

@@ -1,6 +1,7 @@
 package booktest
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -503,6 +504,10 @@ func aRewriteNobodyTakesUpEnds(w *world) {
 	if w.isDue(id) {
 		w.Error("its agent is told again at once")
 	}
+	if err := w.book.End(w.Context(), id, "", email.Outcome{State: email.StateRewrite}); !errors.Is(err, email.ErrLost) {
+		w.Errorf("a second server that told it as well ended it with %v, want that it was too late", err)
+	}
+	w.is(id, email.StateRewrite)
 	w.pass(24 * time.Hour)
 	if !w.isDue(id) {
 		w.Fatal("the draft waits for ever")

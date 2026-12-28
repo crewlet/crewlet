@@ -19,8 +19,6 @@
   - `internal/capability.TestASeatIsToldTheGrantsItsCredentialHolds`
   - `internal/seataccess.TestEveryGrantLaneSaysHowAnAgentReadsItsGrants`
   - `internal/capability.TestYourAccessSpeaksEachGrantLanesOwnWords`
-  - `internal/aws.TestAGrantAttachesBesideTheLevelAndLapsesAlone`
-  - `internal/aws.TestARefusedPolicyIsNeverAttached`
   - `internal/googlecloud.TestAGrantBindsBesideTheLevel`
   - `internal/googlecloud.TestAGrantOutsideTheGrantsListIsRefusedNamingIt`
   - `internal/agent/builtin.TestRequestAccessNamesEveryGrantLane`
@@ -89,9 +87,8 @@ leave the agent told yes with nothing changed (ADR-0118's reasoning).
 
 ## What this does not decide
 
-Which integrations take grants beyond these: AWS (an AWS managed policy under the
-seat boundary) and Google Cloud (a role a project's grants list names) do,
-each by setting `LaneSpec.Grants` and its `GrantTerms`, implementing
+Which integrations take grants beyond this one: Google Cloud (a role a project's
+grants list names) does, by setting `LaneSpec.Grants` and its `GrantTerms`, implementing
 `Granter`, reading its grants back in `Observe` and taking `OpGrants`; another
 adds them the same way. An installed module takes them where its definition has
 `grants`, and its program answers for the catalogue, the reading back and the change.

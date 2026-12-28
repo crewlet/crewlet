@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/raftpeer"
@@ -218,7 +219,7 @@ func byStarts(settling []shortcopy.Settling) (keep, first []string) {
 }
 
 // copied is how the sentence about the stopped members goes on where the store of one has to be
-// copied before it starts.
+// copied before it starts. FORCE IS LEFT TO THAT NODE'S OWN REFUSAL, which knows whether to wait first ([HoldsMore.Early]).
 func (b *BrokerNeedsNode) copied() string {
 	first := slices.DeleteFunc(slices.Clone(b.Stopped), func(member string) bool { return !slices.Contains(b.CopyFirst, member) })
 	if len(first) == 0 {
@@ -226,9 +227,11 @@ func (b *BrokerNeedsNode) copied() string {
 	}
 	return " (" + words.AndMore(first, namesSaid) + oneOr(first,
 		" may hold the only whole copy of a stream, and what only it holds can be lost as soon as it starts: "+
-			"copy its stream.store_dir while it is stopped, to be able to read that afterwards)",
+			"copy its stream.store_dir while it runs, to be able to read that afterwards, and then restart it with crewlet fleet restart, "+
+			"which says when to force it)",
 		" may each hold the only whole copy of a stream, and what only one holds can be lost as soon as it starts: "+
-			"copy the stream.store_dir of each while it is stopped, to be able to read that afterwards)")
+			"copy the stream.store_dir of each while it runs, to be able to read that afterwards, and then restart it with crewlet fleet restart, "+
+			"which says when to force it)")
 }
 
 // others is how the copies of one thing the broker keeps stand on the members
@@ -397,11 +400,17 @@ type spare struct {
 // would wait for each other for ever: that leaves some lone. Nor does one whose copies only its own
 // start fills wait for those that hold more ([shortcopy.Others.Fuller]), as they wait for it. And neither
 // waits for one that lacks what a third holds whole ([shortcopy.Others.Elsewhere]), which may wait for it.
-// ITS RESTART LOSES NOTHING: what it alone holds keeps it here. ONE THAT STAYS DOWN mends nothing by
-// going, and waits for all of them.
+// ITS RESTART LOSES NOTHING: what it alone holds keeps it here, also in a copy that it no longer writes
+// ([LastCopies]). ONE THAT STAYS DOWN mends nothing by going, and waits for all of them.
 func (e *Engine) brokerSpares(ctx context.Context, stays bool) (spare, error) {
 	idle := e.unwritten()
-	if e.backends.broker == nil || idle.all {
+	if e.backends.broker == nil || idle.all && stays {
+		return spare{}, nil
+	}
+	if idle.all { // It is none of a majority, so its own copies are all that can keep it.
+		if last := e.askLastCopies(ctx); last != nil {
+			return spare{}, last
+		}
 		return spare{}, nil
 	}
 	// BEFORE THE MAJORITY IS READ, whose word on who is running is then the later one: a
@@ -412,6 +421,10 @@ func (e *Engine) brokerSpares(ctx context.Context, stays bool) (spare, error) {
 		if copies, err = b.OthersLack(ctx); err != nil {
 			return spare{}, fmt.Errorf("engine: compare the copies on the fleet's broker: %w", err)
 		}
+	}
+	if last := e.lastCopies(copies.Last); last != nil && !stays {
+		last.compared = &copies
+		return spare{}, last
 	}
 	needs, silent, err := e.majorityNeeds(ctx, stays, idle, copies)
 	if err != nil || needs == nil {
@@ -474,8 +487,8 @@ func untoldOf(copies shortcopy.Others, streams []string) []string {
 }
 
 // HoldsMore is a refusal of a node whose copies hold messages that those of Lacking, other members,
-// don't, or may hold some, where Lacking is empty: not every copy could be compared. Forcing the node
-// gets past the refusal, and may take away the only copy that has them.
+// don't, or may hold some, where Lacking is empty: not every copy could be compared, or a third one holds
+// them too. Forcing the node gets past the refusal, and may take away the only copy that has them.
 //
 // Likely is whether all of those streams drop what is acknowledged, so that they lack some is never sure ([likely]).
 //
@@ -488,7 +501,9 @@ type HoldsMore struct {
 	Likely     bool
 	FirstStart []string
 	// settling is FirstStart and those that started like that before, by this node's own word: it crosses to none.
-	settling []string
+	settling []shortcopy.Settling
+	// Last is the copies that a restart, which is what was refused, would start again, nil for none.
+	Last *LastCopies
 }
 
 func (h *HoldsMore) Error() string { return h.Refusal.Error() }
@@ -502,33 +517,64 @@ func (h *HoldsMore) Sure() bool { return h != nil && len(h.Lacking) > 0 && !h.Li
 // Early is whether that may turn out within a minute or two ([HoldsMore.FirstStart]). Then forcing isn't offered yet.
 func (h *HoldsMore) Early() bool { return h != nil && len(h.FirstStart) > 0 }
 
+// Way is hint, how a node gets past its [LastCopies], behind what comes before that: once it is forced, what the copies that it
+// still writes hold alone can go with it too.
+func (h *HoldsMore) Way(hint string) string {
+	switch {
+	case h.Early():
+		return "ask again in a minute or two: until then it can't be told whether the copies on " + words.And(h.FirstStart) +
+			" lack messages that its own hold"
+	case h.Sure():
+		return "wait until the copies on " + words.And(h.Lacking) + " lack no more messages that its own hold. If that doesn't end, " + hint
+	}
+	return hint
+}
+
 // MayLose is what is said to whoever has a node go in spite of what holds it, where its copies weren't
 // all compared.
 const MayLose = "which may lose messages that only its copies hold"
 
-// besideItsCopies is refusal, for which this node doesn't go down, as a [*HoldsMore] where it is one,
-// whatever it is for: also one that nothing could be told for.
-func (e *Engine) besideItsCopies(ctx context.Context, refusal error) error {
-	idle := e.unwritten()
+// besideItsCopies is refusal, for which this node doesn't go down for reason, as a [*HoldsMore] where it
+// is one, whatever it is for: also one that nothing could be told for.
+//
+// A COPY THAT LACKS WHAT A THIRD HOLDS WHOLE isn't known to cost anything ([shortcopy.Others.Elsewhere]),
+// but that third may go as well.
+func (e *Engine) besideItsCopies(ctx context.Context, reason coord.AwayReason, refusal error) error {
 	b, compares := e.backends.Queue.(copyComparer)
-	if !compares || e.backends.broker == nil || idle.all {
+	if !compares || e.backends.broker == nil {
 		return refusal
 	}
 	var copies shortcopy.Others
-	if needs, is := errors.AsType[*BrokerNeedsNode](refusal); is && needs.copies != nil {
-		copies = *needs.copies // Compared a moment ago.
-	} else {
+	more := &HoldsMore{Refusal: refusal}
+	needs, isNeeds := errors.AsType[*BrokerNeedsNode](refusal)
+	last, isLast := errors.AsType[*LastCopies](refusal)
+	switch { // The first two compared a moment ago.
+	case isNeeds && needs.copies != nil:
+		copies = *needs.copies
+	case isLast && last.compared != nil:
+		copies = *last.compared
+	default:
 		var err error
 		if copies, err = b.OthersLack(ctx); err != nil {
-			return &HoldsMore{Refusal: refusal}
+			if reason == coord.AwayRestart {
+				more.Last = e.heardLastCopies()
+			}
+			return more
 		}
 	}
-	if members, streams := lackingBeside(idle, copies, nil); len(members) > 0 || len(copies.Uncompared) > 0 {
-		again, first := byStarts(copies.Settling)
-		return &HoldsMore{Refusal: refusal, Lacking: members, Likely: likely(copies, streams), FirstStart: first,
-			settling: slices.Concat(first, again)}
+	more.settling = copies.Settling
+	_, more.FirstStart = byStarts(copies.Settling)
+	var streams []string
+	if more.Lacking, streams = lackingBeside(e.unwritten(), copies, copies.Elsewhere); len(more.Lacking) > 0 {
+		more.Likely = likely(copies, streams)
 	}
-	return refusal
+	if reason == coord.AwayRestart {
+		more.Last = e.lastCopies(copies.Last)
+	}
+	if len(more.Lacking)+len(copies.Uncompared)+len(copies.Elsewhere) == 0 && more.Last == nil {
+		return refusal
+	}
+	return more
 }
 
 // sameMember is whether a and b name one member, each by its name or its raft peer id.

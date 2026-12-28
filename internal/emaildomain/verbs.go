@@ -274,8 +274,10 @@ func Holds(ctx context.Context, log *statelog.Reader) (held bool, err error) {
 const theTable = `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?)`
 
 // HeldIn is [Holds] of a copy of the estate that no node runs on. One that an earlier Crewlet
-// took has no table for it.
-func HeldIn(ctx context.Context, db *sql.DB) (held bool, err error) {
+// took has no table for it. Also of a node's own rows while it recovers their log, which refuses every other read.
+func HeldIn(ctx context.Context, db interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}) (held bool, err error) {
 	if err = db.QueryRowContext(ctx, theTable, ObjectReferences.Table).Scan(&held); err == nil && held {
 		err = db.QueryRowContext(ctx, anything).Scan(&held)
 	}

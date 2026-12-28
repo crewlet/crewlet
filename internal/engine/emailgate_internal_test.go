@@ -1,0 +1,321 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/agent/inbox"
+	"github.com/crewlet/crewlet/internal/agent/ledger/ledgerstore"
+	"github.com/crewlet/crewlet/internal/agent/turn"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/emailwake"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/statelog/metrics"
+)
+
+// gateOf has e ask a book and accounts of its test before the turn of an email, email being on.
+func gateOf(t *testing.T, e *Engine) *mailLoop {
+	t.Helper()
+	s := &mailLoop{T: t, e: e, book: newSharedBook(), people: danaSits()}
+	e.email.book, e.email.people = s.book, s.people
+	e.adoptEmailStop(t.Context(), nil)
+	e.adoptCompanyHold(t.Context(), nil)
+	if err := e.emailOn(); err != nil {
+		t.Fatalf("premise: the company has no email: %v", err)
+	}
+	return s
+}
+
+// stops has email be stopped, or go on.
+func (s *mailLoop) stops(stopped bool) {
+	s.Helper()
+	if !stopped {
+		s.e.adoptEmailStop(s.Context(), nil)
+		return
+	}
+	s.e.adoptEmailStop(s.Context(), &coord.EmailStop{By: "jane-doe", Reason: "a customer complained", At: time.Now()})
+}
+
+// wakeOf is the wake of an email as it reaches the inbox of its agent.
+func (s *mailLoop) wakeOf(id uuid.UUID) *events.Event {
+	s.Helper()
+	found, _, err := s.book.List(s.Context(), email.Filter{ID: id})
+	if err != nil || len(found) != 1 {
+		s.Fatalf("the email is in the book %d times: %v", len(found), err)
+	}
+	r := emailwake.Of(found[0], "Text.", "")
+	r.Account = "account of dana"
+	w, err := emailwake.Encode(r)
+	if err != nil {
+		s.Fatal(err)
+	}
+	ev := events.New(w, events.NewTrace())
+	ev.Source = emailwake.Source
+	chart := s.e.Company().Org
+	return deliveredWith(s.T, chart, partyRegistry(chart, nil), found[0].Agent, emailwake.Parser{}, emailwake.Prompt{}, ev)
+}
+
+// takesAll is the wake of each of n emails that a colleague wrote to agent.
+func (s *mailLoop) takesAll(n int, agent string) (wakes []*events.Event) {
+	s.Helper()
+	for range n {
+		wakes = append(wakes, s.wakeOf(s.takes(email.WhoPerson, agent)))
+	}
+	return wakes
+}
+
+// AN EMAIL THAT GOT ITS SENTENCE STARTS NO TURN, though its wake waited in the agent's inbox
+// all the while: nothing is sent after the sentence, and the work would be for nobody. Nor
+// does one that somebody erased. What still waits for a turn gets it, also out of the same
+// batch, and so does one that the book can't be asked about or whose row has yet to come. So a
+// node's own dispatcher asks.
+//
+// Mutation: leave the question out of [Engine.buildDispatcher] or out of the gates, or read a
+// book that doesn't answer, or one that is behind, as a no.
+func TestAnEmailThatGotItsSentenceStartsNoTurn(t *testing.T) {
+	t.Parallel()
+	s := gateOf(t, emailNode(coordmem.NewFleet(), "node-a", seatedEmailCompany(t, twoAgentsDoc)))
+	asks := s.e.buildDispatcher(Options{Dispatch: &Dispatcher{}}, s.e.backends).StandingEmails
+	late, erased := s.takes(email.WhoOutsider, "maya"), s.takes(email.WhoPerson, "maya")
+	hasSentence, isErased := s.wakeOf(late), s.wakeOf(erased)
+	s.book.ahead = 25 * time.Hour
+	if err := s.book.End(t.Context(), late, "", email.Outcome{State: email.StateClosed}); err != nil {
+		t.Fatalf("close the email that waited a day: %v", err)
+	}
+	if _, err := s.book.Delete(t.Context(), email.Filter{ID: erased}); err != nil {
+		t.Fatal(err)
+	}
+	stands := s.takes(email.WhoPerson, "maya")
+	waits := s.wakeOf(stands)
+	got := turnsOn(t, asks, []*events.Event{hasSentence}, []*events.Event{isErased}, []*events.Event{hasSentence, isErased, waits})
+	if !slices.Equal(got, []uuid.UUID{stands}) {
+		t.Errorf("turns started on %v, want on %s alone: one got its sentence and one was erased", got, stands)
+	}
+	s.book.behind = true
+	if got := turnsOn(t, asks, []*events.Event{waits, isErased}); !slices.Equal(got, []uuid.UUID{stands}) {
+		t.Errorf("where the rows are behind turns started on %v, want on %s alone", got, stands)
+	}
+	s.book.unread = true
+	if got := turnsOn(t, asks, []*events.Event{hasSentence}); !slices.Equal(got, []uuid.UUID{late}) {
+		t.Errorf("where the book can't be asked turns started on %v, want on %s", got, late)
+	}
+}
+
+// emailInbox is swe's inbox on a node whose company has email, with its dispatcher and the
+// worker that hands back what waits there for email. ran is what her turns started on.
+func emailInbox(t *testing.T) (r *routerRig, s *mailLoop, ran func() []string) {
+	t.Helper()
+	r, _ = besideRigCapped(t, 2)
+	c := emailCompany(t, emailDoc)
+	c.Org = r.e.Company().Org
+	r.e.epoch.current.Store(c)
+	rec, err := metrics.New()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.e.metrics = rec
+	s = gateOf(t, r.e)
+	r.e.email.workers = []emailWorker{r.e.emailWaiter()}
+	r.e.startEmail(t.Context())
+	t.Cleanup(r.e.stopEmail)
+	started := subscribeBeside(t, r, func(r *routerRig, d *Dispatcher) { d.StandingEmails = r.e.standingEmails })
+	return r, s, func() []string {
+		synctest.Wait()
+		return slices.Concat(started()...)
+	}
+}
+
+// arrive has wakes reach swe's inbox.
+func (r *routerRig) arrive(t *testing.T, wakes ...*events.Event) {
+	t.Helper()
+	for _, wake := range wakes {
+		if err := r.q.Publish(t.Context(), r.subject, wake); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// THE TURN OF AN EMAIL WAITS WHILE EMAIL IS OFF, since it would have nothing to answer with,
+// and it is the only one that waits: the agent's other mail goes on. Once email is on again
+// its one turn starts, on the same wake, for a copy would start none. It is counted waiting
+// once, however often it is looked at.
+//
+// Mutation: start it all the same, let the wake go as if it was worked, hand nothing back, or
+// hold the whole inbox.
+func TestTheTurnOfAnEmailWaitsWhileEmailIsOff(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r, s, ran := emailInbox(t)
+		wake := s.takesAll(1, "swe")[0]
+		s.stops(true)
+		r.arrive(t, wake)
+		other := r.post(t, "ceo", "chat:C2", "what is the build status", 10)
+		if got := ran(); !slices.Equal(got, []string{other.ID.String()}) {
+			t.Fatalf("while email is stopped turns started on %v, want on the chat message alone", got)
+		}
+		time.Sleep(24*time.Hour - emailEvery)
+		s.stops(false)
+		if got := ran(); !slices.Equal(got, []string{other.ID.String(), wake.ID.String()}) {
+			t.Errorf("once email is on again turns started on %v, want on the email too", got)
+		}
+		var waited uint64
+		for _, m := range r.e.metrics.Read() {
+			if m.Name == metrics.SeatWakesRouted && m.Attrs["outcome"] == string(routeWaited) && m.Attrs["rule"] == string(ruleEmail) {
+				waited += m.Total
+			}
+		}
+		if waited != 1 {
+			t.Errorf("the email was counted waiting %d times, want once", waited)
+		}
+	})
+}
+
+// AN EMAIL WHOSE DAY WAS OVER WHILE EMAIL WAS OFF STARTS NO TURN, for its writer gets the fixed
+// sentence next.
+//
+// Mutation: ask nothing of a wake that waited.
+func TestAnEmailThatWaitedTooLongForEmailStartsNoTurn(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r, s, ran := emailInbox(t)
+		wake := s.takesAll(1, "swe")[0]
+		s.stops(true)
+		r.arrive(t, wake)
+		time.Sleep(25 * time.Hour)
+		s.stops(false)
+		if got := ran(); len(got) > 0 {
+			t.Errorf("a day after the email came turns started on %v", got)
+		}
+	})
+}
+
+// WHO HAS LEFT IS WORKED FOR NO MORE, though the wake of their email waits in the inbox: no
+// turn starts for one who may not act now, or whose seat has gone to somebody else. While
+// nobody can tell, it waits, and it runs within a minute once somebody can. An outsider's asks
+// no accounts.
+//
+// Mutation: go by who wrote as the wake was made, by the seat alone, or read accounts that
+// don't answer as a yes or as a no.
+func TestWhoHasLeftIsWorkedForNoMore(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r, s, ran := emailInbox(t)
+		wakes := s.takesAll(3, "swe")
+		outside := s.wakeOf(s.takes(email.WhoOutsider, "swe"))
+		s.people.says("", "dana", nil)
+		r.arrive(t, wakes[0])
+		s.people.says("account of lee", "dana", nil)
+		r.arrive(t, wakes[1])
+		if got := ran(); len(got) > 0 {
+			t.Fatalf("for somebody who has left turns started on %v", got)
+		}
+		s.people.says("", "", errors.New("the accounts are away"))
+		r.arrive(t, wakes[2], outside)
+		if got := ran(); !slices.Equal(got, []string{outside.ID.String()}) {
+			t.Fatalf("while the accounts don't answer turns started on %v, want on the outsider's alone", got)
+		}
+		s.people.says("account of dana", "dana", nil)
+		time.Sleep(emailEvery)
+		if got := ran(); !slices.Equal(got, []string{outside.ID.String(), wakes[2].ID.String()}) {
+			t.Errorf("once they answer turns started on %v, want on the colleague's too", got)
+		}
+	})
+}
+
+// A STOP OF EMAIL STOPS NO AGENT, also where its inbox keeps as many messages aside as it can:
+// one more email would have the inbox held, and everything behind it wait. So it is let go, and
+// not as worked, for the book hands it over again. What became of the agent's own email it is
+// told at once, since nobody tells it again.
+//
+// Mutation: put the email aside as well, start its turn, or let go of the agent's own.
+func TestAStopOfEmailHoldsNoFullInbox(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		r, s, ran := emailInbox(t)
+		for n := range uint64(queue.MaxAside - 1) {
+			r.post(t, "ceo", "chat:C1", "and this", 10+n) // behind the run that works there
+		}
+		emails := s.takesAll(2, "swe")
+		own := s.wakeOf(s.sends(s.takes(email.WhoPerson, "swe"), email.StateUndelivered))
+		s.stops(true)
+		r.arrive(t, append(emails, own)...)
+		other := r.post(t, "ceo", "chat:C2", "what is the build status", 100)
+		want := []string{own.ID.String(), other.ID.String()}
+		if got := ran(); !slices.Equal(got, want) {
+			t.Fatalf("beside a full inbox turns started on %v, want on her own email and the chat message, %v", got, want)
+		}
+		s.stops(false)
+		if got := ran(); !slices.Equal(got, append(want, emails[0].ID.String())) {
+			t.Errorf("once email is on again turns started on %v, want on the one that waited too, %s", got, emails[0].ID)
+		}
+		r.arrive(t, s.wakeOf(emails[1].ID))
+		if got := ran(); !slices.Contains(got, emails[1].ID.String()) {
+			t.Error("the email that was let go starts no turn as it is handed over again")
+		}
+	})
+}
+
+// silent is a book that answers no question.
+type silent struct{ allEmails }
+
+func (silent) List(ctx context.Context, _ email.Filter) ([]email.Message, bool, error) {
+	<-ctx.Done()
+	return nil, false, ctx.Err()
+}
+
+// A BOOK THAT DOESN'T ANSWER HOLDS NO AGENT UP for longer than two nodes have to answer in, all
+// emails of a delivery together: the turn then runs.
+//
+// Mutation: ask for as long as the delivery lasts, or for each email anew.
+func TestABookThatDoesntAnswerHoldsNoAgentUp(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := gateOf(t, emailNode(coordmem.NewFleet(), "node-a", seatedEmailCompany(t, twoAgentsDoc)))
+		wakes := s.takesAll(3, "maya")
+		s.e.email.book = silent{}
+		began := time.Now()
+		if got := turnsOn(t, s.e.standingEmails, wakes); len(got) != len(wakes) {
+			t.Errorf("turns started on %v, want on all %d", got, len(wakes))
+		}
+		if waited := time.Since(began); waited != emailAskedFor {
+			t.Errorf("the delivery waited %s, want %s", waited, emailAskedFor)
+		}
+	})
+}
+
+// WHAT IS DROPPED FROM A DELIVERY IS SETTLED AS IT IS DROPPED, though the rest waits on for
+// hours: an email that nothing will run is noted nowhere as one that waits.
+//
+// Mutation: narrow the delivery only once all of it is settled.
+func TestAnEmailThatIsDroppedWaitsNowhere(t *testing.T) {
+	t.Parallel()
+	s := gateOf(t, emailNode(coordmem.NewFleet(), "node-a", seatedEmailCompany(t, twoAgentsDoc)))
+	wakes := s.takesAll(2, "maya")
+	if _, err := s.book.Delete(t.Context(), email.Filter{ID: wakes[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	s.stops(true)
+	var settled []string
+	d := &Dispatcher{Completions: ledgerstore.NewMemoryCompletions(), Ledgered: inbox.Ledgered, StandingEmails: s.e.standingEmails,
+		Settled: func(_ context.Context, _ string, wakes []string) { settled = append(settled, wakes...) },
+		Turn: func(context.Context, Request) (turn.Result, error) {
+			t.Error("a turn started while email is stopped")
+			return turn.Result{}, nil
+		}}
+	if res := d.Dispatch(t.Context(), "maya", wakes); res.Outcome != queue.OutcomeAside || res.Key != sandbox.EmailKey {
+		t.Errorf("the delivery is answered %+v, want that it waits aside for email", res)
+	}
+	if want := []string{wakes[0].ID.String()}; !slices.Equal(settled, want) {
+		t.Errorf("settled were %v, want the one that was erased, %v", settled, want)
+	}
+}

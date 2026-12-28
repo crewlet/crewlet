@@ -6,7 +6,8 @@
 // signs them, and all that somebody read of them. The one they were asked about is
 // known by its [Plan.Binding], and it is made again once they allowed it: where a
 // setting, the module or something at the vendor has changed what it says or would
-// send, nothing is sent ([Plan.Holds]).
+// send, nothing is sent ([Plan.Holds]). A FILE IS ALLOWED BY ITS BYTES: the name an agent
+// gave means whatever the artifact holds by then.
 //
 // WHAT IT SPENDS IS HELD TO THE COMPANY'S CAPS ([Plan.Within]) each time it is made: before
 // anybody is asked, for whoever opens the call, and under its account's lease before it is
@@ -251,6 +252,12 @@ func (p *Plan) what() []string {
 			add("\n- It says: ", c.Text)
 		}
 	}
+	if len(p.Files) > 0 {
+		out = append(out, "\n\n**Files it sends**\n")
+	}
+	for _, f := range p.Files {
+		out = append(out, "\n- "+words.Inert(fmt.Sprintf("%s: %s, %d bytes of %s", fileLabel(f), short(f.Path, maxInContext), f.Size, f.Type)))
+	}
 	if len(p.Notes) > 0 {
 		out = append(out, "\n\n**Worth knowing**\n")
 	}
@@ -309,7 +316,12 @@ func (p *Plan) Card(moved bool) growth.Card {
 		card.Acts = append(card.Acts, act)
 	}
 	for _, s := range p.Sends {
-		card.Sends = append(card.Sends, growth.CardRequest(s.Drawn))
+		card.Sends = append(card.Sends, growth.CardRequest{
+			Method: s.Method, Address: s.Address, As: s.As, Own: s.Own, Where: s.Where, Header: s.Header, Body: s.Body})
+	}
+	for _, f := range p.Files {
+		card.Files = append(card.Files, growth.CardFile{Label: fileLabel(f), Type: f.Type, Size: f.Size, SHA256: f.SHA256,
+			Artifact: f.Artifact, Path: f.Path, Version: f.Version})
 	}
 	return card
 }
@@ -346,6 +358,9 @@ func (p *Plan) Record(done ...Done) growth.Record {
 				After: fmt.Sprintf("%d/%d", made, len(done))})
 		}
 	}
+	for _, f := range p.Files { // By its digest: that is what went out, and its name may be anything.
+		r.Changes = append(r.Changes, growth.RecordChange{Field: f.Place(), Label: fileLabel(f), After: "sha256:" + f.SHA256})
+	}
 	for _, c := range p.Changes {
 		for _, f := range c.Fields {
 			if f.Before+f.After == "" {
@@ -370,9 +385,18 @@ func (p *Plan) Record(done ...Done) growth.Record {
 // or a number.
 func inClear(s string) bool { return s == "" || accessdomain.GrowthIDRecordable(s) }
 
-// labelOf is a field's name as a person reads it: `line_items` is "Line items".
-func labelOf(f ask.PlanField) string {
-	return cmp.Or(f.Label, capital(strings.ReplaceAll(f.Name, "_", " ")))
+func labelOf(f ask.PlanField) string { return cmp.Or(f.Label, labelled(f.Name)) }
+
+// labelled is a name as a person reads it: `line_items` is "Line items".
+func labelled(name string) string { return capital(strings.ReplaceAll(name, "_", " ")) }
+
+// fileLabel is what a person reads a file as: "Cover image", or "Shots 2" for the second of a
+// list.
+func fileLabel(f ask.PlanFile) string {
+	if f.Nth == 0 {
+		return labelled(f.Argument)
+	}
+	return fmt.Sprintf("%s %d", labelled(f.Argument), f.Nth)
 }
 
 func capital(s string) string {

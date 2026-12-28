@@ -80,11 +80,11 @@ func letter(t testing.TB, key func(string) string) book.Row {
 				Name: "Jane Doe", Seat: "jane", Proof: "SPF for customer.example"},
 			Return:  address(t, "maya+k7f3@agents.example.com"),
 			Subject: "Invoice 4711", MessageID: "msg-1@customer.example", Refers: []string{"msg-0@customer.example"},
-			SPF: true, Tries: 1, Rewrites: 2, At: monday, Due: monday.Add(time.Minute), AnswerBy: monday.Add(24 * time.Hour)},
+			SPF: true, Tries: 1, Rewrites: 2, Size: 4096, At: monday, Due: monday.Add(time.Minute), AnswerBy: monday.Add(24 * time.Hour)},
 		Keys: book.Keys{Agent: "maya", Same: key("same/" + id.String()), Word: key("word"), Message: key("msg-1"),
 			Return: key("return/" + id.String()), Address: key("address:" + theirAddress), Writer: key("writer/" + theirAddress),
 			Domain: key("domain/customer.example"), Ref: email.Ref(id)},
-		Word: email.WordFine, Asked: monday, Silent: 1, Counted: monday, Sent: monday.Add(time.Second), Size: 4096,
+		Word: email.WordFine, Asked: monday, Silent: 1, Counted: monday, Sent: monday.Add(time.Second),
 		New: true, Shuts: book.ShutsWriter, Handed: monday.Add(2 * time.Second), Told: true, Also: []uuid.UUID{uuid.New(), uuid.New()},
 		By: "claim-1", Claims: 4, Copies: 5, Leaving: true,
 	}
@@ -236,7 +236,7 @@ func TestEveryFieldOfARowComesBack(t *testing.T) {
 	}
 	// A STEP moves what a step moves and leaves the rest.
 	if err := n.move(t.Context(), want.ID, func(r *book.Row) {
-		*r = book.Row{Message: r.Message, Keys: r.Keys, New: r.New, Size: r.Size, Also: r.Also}
+		*r = book.Row{Message: r.Message, Keys: r.Keys, New: r.New, Also: r.Also}
 		r.State, r.Reason, r.Due, r.AnswerBy, r.Tries, r.Rewrites = email.StateClosed, "", time.Time{}, time.Time{}, 0, 0
 		r.Keys.Agent = ""
 		want = *r

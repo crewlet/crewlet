@@ -113,6 +113,9 @@ func (Prompt) DigestBody(eventType, body string) string {
 	return ""
 }
 
+// DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
+func (Prompt) DigestNote(map[string]string) string { return "" }
+
 // Provenance implements [notify.Prompt]: what the parser stated — a comment by
 // its author while nobody else has edited it, or the issue's description by
 // nobody it can name — and, for a notification built without the parser, the

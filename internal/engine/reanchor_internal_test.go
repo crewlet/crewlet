@@ -784,7 +784,7 @@ func TestAFleetsMostCaughtUpNodeCanReanchorALogEveryNodeLost(t *testing.T) {
 			t.Fatalf("move %s on: %v", node, err)
 		}
 	}
-	reanchor := func() (statelog.ReanchorPlan, error) {
+	reanchor := func() (Reanchored, error) {
 		return e.Reanchor(t.Context(), ReanchorRequest{
 			Stream: stream, Confirm: statelog.ConfirmationOf(live), By: reanchorOperator,
 		})

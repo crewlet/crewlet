@@ -71,6 +71,31 @@ func TestADMARCRecordIsReadAsTheStandardSays(t *testing.T) {
 	}
 }
 
+// WHOEVER ASKS FOR THE RECORD ALONE HEARS WHAT A PROOF GOES BY, and that nobody said is never that
+// there is none: neither where the domain's own is meant nor where one above it would speak.
+func TestTheRecordOfADomainAlone(t *testing.T) {
+	own, above := []string{"v=DMARC1; p=reject; aspf=s"}, []string{"v=DMARC1; p=none; sp=quarantine"}
+	for name, c := range map[string]struct {
+		own, above []string
+		silent     string
+		want       mailproof.DMARC
+	}{
+		"its own":                            {own, above, "", mailproof.DMARC{Domain: "mail.example.com", Policy: mailproof.PolicyReject, StrictSPF: true}},
+		"the one above it":                   {nil, above, "", mailproof.DMARC{Domain: "example.com", Policy: mailproof.PolicyQuarantine}},
+		"none":                               {nil, nil, "", mailproof.DMARC{}},
+		"its own, and nobody says of above":  {own, above, "TXT _dmarc.example.com", mailproof.DMARC{Domain: "mail.example.com", Policy: mailproof.PolicyReject, StrictSPF: true}},
+		"nobody says of its own":             {own, above, "TXT _dmarc.mail.example.com", mailproof.DMARC{}},
+		"nobody says whether there is above": {nil, above, "TXT _dmarc.example.com", mailproof.DMARC{}},
+	} {
+		z := dns(map[string][]string{"TXT _dmarc.mail.example.com": c.own, "TXT _dmarc.example.com": c.above})
+		z.answer = func(_ int, question string) ([]string, error, bool) { return nil, errTimeout, question == c.silent }
+		got, err := mailproof.Published(t.Context(), z, "mail.example.com")
+		if got != c.want || (err != nil) != (c.silent != "" && c.want == mailproof.DMARC{}) {
+			t.Errorf("%s: %+v, %v; want %+v", name, got, err, c.want)
+		}
+	}
+}
+
 // The policy is the one for the writer's domain, and whose it is depends on where it stands.
 func TestThePolicyThatIsReportedIsTheOneForTheWritersDomain(t *testing.T) {
 	const writer = "a.mail.example.com"

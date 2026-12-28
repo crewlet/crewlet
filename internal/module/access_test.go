@@ -113,6 +113,68 @@ func TestLevelsThatCannotBeToldAreRefused(t *testing.T) {
 	}
 }
 
+// AGENTS THAT WORK THERE AS THE COMPANY have no account a level could be read from. The
+// engine holds each to its level by the tools it gives, and a program to its scope.
+func TestAgentsWithoutAnAccountMayHaveLevels(t *testing.T) {
+	t.Parallel()
+	const (
+		levels  = "    levels:\n      - {value: read, label: Read}\n      - {value: file, label: File}\n"
+		scope   = levels + "    scope: {label: Queues, one: queue, empty: every queue}\n"
+		reports = "    as: company\n    post: \"{company.url}/api/reports\"\n" +
+			"    json: {country: \"{company.country}\", owner: \"{company.owner}\", tags: \"{company.tags}\", quiet: \"{company.quiet}\"}\n"
+		asked   = "    by: program\n    writes: true\n"
+		program = "program: {protocol: 1}\nauth:\n"
+		from    = "    from: file\n"
+	)
+	begins, ends := strings.Index(moduletest.Desk, "\nagent:\n"), strings.Index(moduletest.Desk, "\nauth:\n")
+	file := moduletest.Desk[:begins] + "\nagent:\n  access:\n" + levels + moduletest.Desk[ends+1:]
+	file = strings.Replace(file, "  agent: {headers: {Authorization: \"Bearer {agent.token}\"}}\n", "", 1)
+	file = strings.Replace(file, "    about: File a report.\n", "    about: File a report.\n"+from, 1)
+	shared := func(edits ...string) (*module.Definition, error) {
+		is := file
+		for edit := range slices.Chunk(edits, 2) {
+			if strings.Count(is, edit[0]) != 1 {
+				t.Fatalf("the desk does not have this once:\n%s", edit[0])
+			}
+			is = strings.Replace(is, edit[0], edit[1], 1)
+		}
+		return module.Parse([]byte(is))
+	}
+	d, err := shared()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.AsCompany() || !d.AtLeast("file", "file") || d.AtLeast("", "file") {
+		t.Error("the desk's agents have accounts there, or levels that are none")
+	}
+	if d, err = shared(levels, scope, "auth:\n", program, reports, asked); err != nil || !d.AsCompany() || !d.Offers() {
+		t.Errorf("queues that a program holds its agents to: %v", err)
+	}
+	for name, file := range map[string]string{
+		"a pasted token": moduletest.Desk, "one the program looks up": moduletest.Forge, "one it makes": moduletest.Robots,
+	} {
+		if own, err := module.Parse([]byte(file)); err != nil || own.AsCompany() {
+			t.Errorf("with %s an agent has no account of its own: %v", name, err)
+		}
+	}
+	for name, c := range map[string]struct {
+		edits []string
+		want  string
+	}{
+		"a level that gives nothing":     {[]string{from, ""}, `has the level "file", which gives an agent nothing`},
+		"the vendor's word for a level":  {[]string{"label: File}", "label: File, is: OWNER}"}, "is what the vendor calls the level, and the agents have no account"},
+		"levels from the program":        {[]string{levels, "    levels: program\n", from, "", "auth:\n", program}, "has levels that the program lists, which are an account's"},
+		"what to tick for one":           {[]string{"label: Read}", "label: Read, permissions: [see]}", "label: File}", "label: File, permissions: [write]}"}, "has permissions, which are an account's"},
+		"how to change one":              {[]string{levels, levels + "    changes: {level: [\"Give {agent} {level}\"]}\n"}, "has changes, which are an account's"},
+		"a scope with nobody to hold it": {[]string{levels, scope}, "has a scope, and nobody to hold an agent to it"},
+		"a tool that knows of no scope":  {[]string{levels, scope, "auth:\n", program}, "is made whatever the scope of the agent that calls it"},
+	} {
+		if _, err := shared(c.edits...); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: refused with %v, want %q", name, err, c.want)
+		}
+	}
+}
+
 // WHAT ONLY THE PROGRAM CAN READ BACK OR CHANGE needs the program to do so, and what it
 // does is not written down twice.
 func TestWhatAProgramDoesForAgentsHoldsTogether(t *testing.T) {

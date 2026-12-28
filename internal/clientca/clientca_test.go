@@ -83,7 +83,7 @@ func TestWhatIsReadBackIsAnAuthorityAndItsOwnKey(t *testing.T) {
 		"no certificate":      key,
 		"no key":              a.CertificatePEM(),
 		"another's":           key + b.CertificatePEM(),
-		"a broken block":      strings.Replace(sealed, "MI", "AA", 1),
+		"a broken block":      strings.Replace(sealed, "CERTIFICATE-----\nMI", "CERTIFICATE-----\nAA", 1),
 		"no authority's cert": key + leafPEM(t, a),
 	} {
 		if _, err := Parse(text); err == nil {

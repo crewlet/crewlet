@@ -41,7 +41,6 @@ func (e *Engine) setupPasses() []setup.Pass {
 		&githubPass{engine: e},
 		&jiraPass{engine: e},
 		&confluencePass{engine: e},
-		&awsPass{engine: e},
 		&googleCloudPass{engine: e},
 		&sshPass{engine: e},
 		&metaAdsPass{engine: e},

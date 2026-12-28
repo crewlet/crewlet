@@ -163,7 +163,7 @@ func ModuleLevels(d *module.Definition) []Level {
 func ModulePermissions(d *module.Definition) []PermissionSpec {
 	var out []PermissionSpec
 	for _, p := range d.Permissions() {
-		out = append(out, PermissionSpec{Key: p.Key, Name: p.Label, WriteOnly: p.WriteOnly, AdministersOnWrite: p.Administers})
+		out = append(out, PermissionSpec{Key: p.Key, Name: p.Label, WriteOnly: p.WriteOnly, AdministersOnWrite: p.Administers, Needs: p.Needs})
 	}
 	return out
 }

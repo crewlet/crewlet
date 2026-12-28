@@ -18,8 +18,6 @@ func TestABrowserStepsSitesAreTheVendorsOwnHosts(t *testing.T) {
 		{"meta_ads", "business.facebook.com", 5,
 			[]string{"business.facebook.com", "adsmanager.facebook.com", "developers.facebook.com"}},
 		{"meta_ads", "business.facebook.com", 2, []string{"business.facebook.com", "adsmanager.facebook.com"}},
-		{"aws", "us-east-1.console.aws.amazon.com", 5,
-			[]string{"us-east-1.console.aws.amazon.com", "console.aws.amazon.com"}},
 		{"meta_ads", "", 5, nil},
 	}
 	for _, c := range cases {

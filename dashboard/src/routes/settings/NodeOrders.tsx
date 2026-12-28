@@ -35,6 +35,7 @@ import { authorLabel, calledAuthor } from "~/lib/attribution.ts";
 import { relTime } from "~/lib/format.ts";
 import {
   awaySentence,
+  awayWarning,
   awayWord,
   drainEnded,
   engineFailure,
@@ -334,7 +335,7 @@ export function NodeOrderDialog({
       toast.show({
         variant: "success",
         title: `${node.id} is ${op === "start" ? "starting" : awayWord(says)}`,
-        message: awaySentence(says),
+        message: [awaySentence(says), awayWarning(says)].filter(Boolean).join(" "),
       });
       onTold(says);
       onClose();
@@ -366,6 +367,14 @@ export function NodeOrderDialog({
           : othersHave("ingress", node.id, answer)
             ? "It serves this page. Start it again from another node."
             : "It serves this page, and no other node can. To start it again, open this address with one of the node’s own admin tokens, or start its service.",
+    });
+  }
+  if (op === "start" && own?.warning) {
+    items.push({
+      kind: "fact",
+      key: "warning",
+      tone: "warning",
+      text: awayWarning(own),
     });
   }
   if (op === "stop" && !down && node.roles.includes("seats")) {
@@ -475,6 +484,7 @@ function HowFar({ away }: { away: AwayNode }) {
     <span className="col" style={{ gap: 4 }}>
       <span>{awaySentence(away)}</span>
       {failed && <span className="t-caption">{failed.error}</span>}
+      {away.warning && <span className="t-caption">{awayWarning(away)}</span>}
     </span>
   );
 }

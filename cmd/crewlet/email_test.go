@@ -14,9 +14,13 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/api/emailapi"
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/queries"
+	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/email/book/booktest"
+	"github.com/crewlet/crewlet/internal/email/mailready"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -31,6 +35,8 @@ type emailNode struct {
 	store  *coordmemory.Fleet
 	status queries.EmailStatus
 	calls  []string
+	// shelf is the emails that the node's own questions and routes answer from.
+	shelf *booktest.Shelf
 	// unread has the node answer the stop as one it can't read: its version alone.
 	unread bool
 	// before runs as a write comes in, for what happens in between.
@@ -43,8 +49,12 @@ func (noAudit) Publish(context.Context, string, *events.Event) error { return ni
 
 func newEmailNode(t *testing.T) *emailNode {
 	t.Helper()
-	n := &emailNode{store: coordmemory.NewFleet()}
+	n := &emailNode{store: coordmemory.NewFleet(), shelf: booktest.NewShelf(t)}
+	sources := queries.Sources{EmailBook: n.shelf, Chart: authz.NoChart{}, FleetTime: fleettime.New(nil, nil)}
+	questions := queries.NewRegistry()
+	queries.Register(questions, sources)
 	routes, err := emailapi.New(emailapi.Options{Store: n.store, Audit: noAudit{}, Clock: fleettime.New(nil, nil),
+		Book: n.shelf, Off: n.isOff, Readable: sources.ReadableEmail, Failed: noQuestion,
 		Now: func() time.Time { return time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC) }})
 	if err != nil {
 		t.Fatal(err)
@@ -53,6 +63,24 @@ func newEmailNode(t *testing.T) *emailNode {
 	if err := routes.Routes(mux); err != nil {
 		t.Fatal(err)
 	}
+	ask := func(w http.ResponseWriter, r *http.Request, what string, params map[string]any) {
+		answer, err := questions.Answer(r.Context(), what, params)
+		if err != nil {
+			noQuestion(w, r, what, err)
+			return
+		}
+		httpjson.Write(w, http.StatusOK, answer)
+	}
+	mux.HandleFunc("POST /email/messages/search", func(w http.ResponseWriter, r *http.Request) {
+		var params map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&params); err != nil {
+			t.Error(err)
+		}
+		ask(w, r, "email_messages", params)
+	})
+	mux.HandleFunc("GET /email/messages/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ask(w, r, "email_message", map[string]any{"id": r.PathValue("id")})
+	})
 	mux.HandleFunc("GET /email/status", func(w http.ResponseWriter, r *http.Request) {
 		answer := n.status
 		stop, found, err := n.store.EmailStop(r.Context())
@@ -70,6 +98,7 @@ func newEmailNode(t *testing.T) *emailNode {
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		n.calls = append(n.calls, r.Method+" "+r.URL.Path)
+		w.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue) // as every node's answers have
 		if n.before != nil && r.Method != http.MethodGet {
 			n.before()
 		}
@@ -80,6 +109,24 @@ func newEmailNode(t *testing.T) *emailNode {
 	t.Cleanup(server.Close)
 	n.url = server.URL
 	return n
+}
+
+// isOff has email off once somebody stopped it.
+func (n *emailNode) isOff(ctx context.Context) (bool, error) {
+	_, stands, err := n.store.EmailStop(ctx)
+	return stands, err
+}
+
+// noQuestion answers a question's error as the API does.
+func noQuestion(w http.ResponseWriter, _ *http.Request, _ string, err error) {
+	switch {
+	case errors.Is(err, queries.ErrBadParams):
+		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeBadParams, map[string]string{"detail": queries.RefusalDetail(err)})
+	case errors.Is(err, queries.ErrNotFound):
+		httpjson.Fail(w, http.StatusNotFound, httpjson.CodeNotFound)
+	default:
+		httpjson.Unavailable(w, httpjson.CodeUnavailable, 1)
+	}
 }
 
 // run is one `crewlet email` with said on its input.
@@ -140,6 +187,64 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 		if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, want) {
 			t.Errorf("with a server that is %s the status says %q (%v), want %q", state, out, err, want)
 		}
+	}
+}
+
+// WHAT BELONGS INTO THE DNS IS PRINTED TO BE PASTED, with email off too: its type, its name and its
+// value apart, each value alone on its line, the key in pieces as well, and behind the entries of
+// a kind whether they stand and what to do. The reverse name stands apart, as a name and with the
+// address it belongs to. An address that nobody knows here is said to be the one of the server.
+//
+// Mutation: print a value beside its name, the answer behind each entry of a kind, or the reverse
+// name among the domain's own.
+func TestEmailStatusPrintsWhatBelongsIntoTheDNS(t *testing.T) {
+	t.Parallel()
+	n := newEmailNode(t)
+	entry := func(test, kind, name, value string, answer coord.MailAnswer, split ...string) engine.EmailEntry {
+		return engine.EmailEntry{Entry: mailready.Entry{Test: test, Type: kind, Name: name, Value: value, Split: split},
+			Answer: answer, Said: "What is said of " + test + "."}
+	}
+	n.status = queries.EmailStatus{Off: []engine.EmailOff{{Why: engine.EmailOffSwitch, Said: "Email is off."}}, Entries: []engine.EmailEntry{
+		entry("mx", "MX", "agents.example.com", "10 mx.agents.example.com.", coord.MailNo),
+		entry("a", "A", "mx.agents.example.com", "203.0.113.7", coord.MailYes),
+		entry("a", "A", "mx.agents.example.com", "", coord.MailYes),
+		entry("dkim", "TXT", "k1._domainkey.agents.example.com", "v=DKIM1; p=AAAABBBB", coord.MailCantTell, "v=DKIM1; p=AAAA", "BBBB"),
+		entry("reverse_name", "PTR", "203.0.113.7", "mx.agents.example.com.", coord.MailNo),
+	}}
+	out, err := n.run(t, "", "status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = `
+IN THE DNS OF YOUR DOMAIN. Some providers put the domain behind each name by themselves.
+A new entry can take an hour or longer to be seen.
+
+  MX    agents.example.com
+        10 mx.agents.example.com.
+        no: What is said of mx.
+
+  A     mx.agents.example.com
+        203.0.113.7
+
+  A     mx.agents.example.com
+        (this server's public IPv4 address: its host shows it)
+        yes: What is said of a.
+
+  TXT   k1._domainkey.agents.example.com
+        v=DKIM1; p=AAAABBBB
+        or in 2 pieces, where the form takes no more than 255 characters:
+        v=DKIM1; p=AAAA
+        BBBB
+        can't tell: What is said of dkim.
+
+WHERE YOU RENT THE SERVER, as the reverse name of its address (reverse DNS, rDNS or PTR)
+
+  PTR   203.0.113.7
+        mx.agents.example.com
+        no: What is said of reverse_name.
+`
+	if !strings.HasSuffix(out, want) {
+		t.Errorf("the entries are printed as\n%s\nwant\n%s", out, want)
 	}
 }
 
@@ -286,6 +391,17 @@ func TestEmailIsStoppedAndResumedOnARealNode(t *testing.T) {
 	once("heard of the stop", func(s queries.EmailStatus, off []engine.EmailOffWhy) bool {
 		return slices.Equal(off, append(version, engine.EmailOffStopped)) && s.Stop != nil && s.Stop.Reason == "a customer complained"
 	})
+	// ITS BOOK OF EMAILS ANSWERS, although this version takes none: an empty one, which an
+	// administrator lists and erases from like any other.
+	if out := email("list"); !strings.Contains(out, "There is no such email.") {
+		t.Errorf("a list on a node without an email printed %q", out)
+	}
+	if out := email("erase", "-all", "-yes"); !strings.Contains(out, "nothing was erased") {
+		t.Errorf("an erase of nothing printed %q", out)
+	}
+	if _, errs, err := cli(t, "email", "show", uuid.NewString(), "-api", boot.API.ExternalURL); err == nil {
+		t.Errorf("an email that isn't there is shown: %s", errs)
+	}
 	email("resume", "-yes")
 	once("heard of the lift", func(s queries.EmailStatus, off []engine.EmailOffWhy) bool {
 		return slices.Equal(off, version) && s.Stop == nil
