@@ -38,10 +38,14 @@ type Pass struct {
 	HeadersOnly bool
 	// Term is how long the leader is given to make the consumer.
 	Term time.Duration
-	// UpTo is a sequence the copy read must reach, for a caller whose stream's leader has not
-	// heard from every member ([Index.Settled]): one that led before may still answer as the
-	// leader, from a copy that ends sooner. Zero asks for no such word.
+	// UpTo is the stream's last sequence as its leader stated it before the pass ([Index]):
+	// a consumer that has less behind it has something to deliver yet, whatever it says
+	// ([deliveries]).
 	UpTo uint64
+	// Prove has the copy read show that it reaches UpTo, for a caller whose stream's leader
+	// has not heard from every member ([Index.Settled]): one that led before may still answer
+	// as the leader, from a copy that ends sooner.
+	Prove bool
 	// Quiet is how long nothing may arrive, not even a heartbeat ([passBeat]), before the
 	// consumer is taken for lost: across a link, the crossing of the largest message too.
 	Quiet time.Duration
@@ -56,12 +60,11 @@ type Delivery struct {
 	Time     time.Time
 }
 
-// passBeat is how often a pass's consumer with nothing to deliver says so, and how far its
-// copy reaches: what ends a pass whose last messages were removed before their turn, and one
-// that must reach a sequence (Pass.UpTo). A narrow one waits for it for as long as a member
-// is away, so it is THE SHORTEST THE SERVER TAKES (nats-server consumer.go,
-// NewJSConsumerSmallHeartbeatError). One that is delivering is never cut by it, since the
-// server beats only once it has nothing left.
+// passBeat is how often a pass's consumer that stands still says so, and how far it is: what
+// ends a pass whose last messages were removed before their turn, and one that must show its
+// copy's end (Pass.Prove). A narrow one waits for it for as long as a member is away, so it is
+// THE SHORTEST THE SERVER TAKES (nats-server consumer.go, NewJSConsumerSmallHeartbeatError).
+// One that is delivering beats too, now and then, and is not cut by it ([deliveries]).
 const passBeat = 100 * time.Millisecond
 
 // Newest hands visit the newest message of every subject under p's filters as the leader
@@ -132,10 +135,17 @@ func (l *Leader) listen() (inbox string, next func(context.Context) (*nats.Msg, 
 
 // deliveries hands visit the pending messages of p as next gives them, and answers
 // what cut it short. resume tells the server to go on ([beat]).
+//
+// A BEAT SHORT OF p.UpTo IS NO END, until a second one from the same place: a consumer held
+// back waits for our word to go on and for its next beat at once, and where both are there
+// the beat can win (nats-server consumer.go, loopAndGatherMsgs, in v2.15.4). It says then
+// what one with nothing left says, and delivers next. One that has looked past its last
+// message stands at the end of its copy, whatever its filters.
 func deliveries(ctx context.Context, pending uint64, p Pass, next func(context.Context) (*nats.Msg, error),
 	resume func(subject string) error, visit func(Delivery)) error {
 
-	reached := p.UpTo == 0
+	reached := !p.Prove
+	var short *uint64 // where the last beat short of p.UpTo stood, which every delivery moves
 	for read := uint64(0); read < pending || !reached; {
 		msg, err := waited(ctx, p.Quiet, next)
 		if err != nil {
@@ -146,11 +156,14 @@ func deliveries(ctx context.Context, pending uint64, p Pass, next func(context.C
 			switch {
 			case beatErr != nil:
 				return beatErr
-			case ended && end < p.UpTo:
-				return fmt.Errorf("its copy ends at %d, before %d", end, p.UpTo)
-			case ended:
+			case !ended:
+				continue
+			case end >= p.UpTo:
 				return nil
+			case short != nil && *short == end:
+				return fmt.Errorf("its copy ends at %d, before %d", end, p.UpTo)
 			}
+			short = &end
 			continue
 		}
 		meta, err := msg.Metadata()
@@ -234,8 +247,7 @@ func (l *Leader) pass(ctx context.Context, inbox string, p Pass) (pending uint64
 }
 
 // beat reads a status the server sent in place of a message, after read of them, and answers
-// what it waits for. ended is a consumer that has nothing further to deliver, in a copy
-// that ends at end.
+// what it waits for. ended is a consumer held back by nothing, which has looked as far as end.
 func beat(msg *nats.Msg, read uint64, resume func(subject string) error) (end uint64, ended bool, err error) {
 	if code := msg.Header.Get(statusHeader); code != StatusHeartbeat {
 		return 0, false, fmt.Errorf("its consumer ended: %s %s", code, msg.Header.Get(descriptionHeader))

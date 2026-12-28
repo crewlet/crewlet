@@ -377,7 +377,7 @@ type replayKV struct {
 	pass []jetstream.KeyValueEntry
 }
 
-func (k replayKV) passUnder(context.Context, []string, bool, uint64) (map[string]jetstream.KeyValueEntry, error) {
+func (k replayKV) passUnder(context.Context, []string, bool, jsapi.Index) (map[string]jetstream.KeyValueEntry, error) {
 	latest := map[string]jetstream.KeyValueEntry{}
 	for _, kve := range k.pass {
 		latest[kve.Key()] = kve

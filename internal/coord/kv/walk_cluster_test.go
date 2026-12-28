@@ -99,7 +99,7 @@ func TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind(t *testing.T) {
 	if kve := latest["before"]; kve == nil || string(kve.Value()) != "1" {
 		t.Fatalf("a certifying read through a connected member recorded %v, want the key", latest)
 	}
-	if passed, err := onCut.(settledBucket).passUnder(ctx, []string{jetstream.AllKeys}, false, 0); err != nil || passed["before"] == nil {
+	if passed, err := onCut.(settledBucket).passUnder(ctx, []string{jetstream.AllKeys}, false, jsapi.Index{Settled: true}); err != nil || passed["before"] == nil {
 		t.Fatalf("a pass through a connected member = %v, %v, want the key", passed, err)
 	}
 
@@ -142,7 +142,7 @@ func TestACertifyingReadIsNeverAnsweredByAReplicaThatIsBehind(t *testing.T) {
 			t.Errorf("%s: err = %v, want it to carry coord.ErrUnavailable", when, err)
 		}
 		// NOR IS A PASS READ FROM ITS COPY.
-		if passed, err := onCut.(settledBucket).passUnder(ctx, []string{jetstream.AllKeys}, false, 0); !errors.Is(err, jsapi.ErrPassLost) || len(passed) != 0 {
+		if passed, err := onCut.(settledBucket).passUnder(ctx, []string{jetstream.AllKeys}, false, jsapi.Index{Settled: true}); !errors.Is(err, jsapi.ErrPassLost) || len(passed) != 0 {
 			t.Errorf("%s: a pass through the cut member = %v, %v, want it lost", when, passed, err)
 		}
 	}
@@ -565,13 +565,13 @@ type olderPasses struct {
 	answers, passes int
 }
 
-func (k *olderPasses) passUnder(ctx context.Context, keys []string, headers bool, upTo uint64) (
+func (k *olderPasses) passUnder(ctx context.Context, keys []string, headers bool, index jsapi.Index) (
 	map[string]jetstream.KeyValueEntry, error) {
 
 	if k.passes++; k.passes <= k.answers {
-		return k.older.passUnder(ctx, keys, headers, upTo)
+		return k.older.passUnder(ctx, keys, headers, index)
 	}
-	return k.settledBucket.passUnder(ctx, keys, headers, upTo)
+	return k.settledBucket.passUnder(ctx, keys, headers, index)
 }
 
 // removeEveryMessage takes every message of scope's key away, its marker too: what the

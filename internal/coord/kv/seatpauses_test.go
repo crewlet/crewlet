@@ -168,7 +168,7 @@ type scriptedKV struct {
 	script chan jetstream.KeyValueEntry
 }
 
-func (k scriptedKV) passUnder(context.Context, []string, bool, uint64) (map[string]jetstream.KeyValueEntry, error) {
+func (k scriptedKV) passUnder(context.Context, []string, bool, jsapi.Index) (map[string]jetstream.KeyValueEntry, error) {
 	return map[string]jetstream.KeyValueEntry{}, nil
 }
 

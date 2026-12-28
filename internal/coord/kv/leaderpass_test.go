@@ -30,8 +30,8 @@ type passKV struct {
 	passes *atomic.Int32
 }
 
-func (k passKV) passUnder(ctx context.Context, keys []string, headers bool, upTo uint64) (map[string]jetstream.KeyValueEntry, error) {
-	latest, err := k.settledBucket.passUnder(ctx, keys, headers, upTo)
+func (k passKV) passUnder(ctx context.Context, keys []string, headers bool, index jsapi.Index) (map[string]jetstream.KeyValueEntry, error) {
+	latest, err := k.settledBucket.passUnder(ctx, keys, headers, index)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +88,7 @@ func scopesOf(t *testing.T, latest map[string]jetstream.KeyValueEntry) map[strin
 // A BUCKET'S PASS HANDS ON THE REVISION IT MUST REACH: over a copy that ends before it, as that of
 // a leader that was replaced does, the pass is lost.
 //
-// Mutation: leave the pass's UpTo unset in passUnder, and it is red.
+// Mutation: leave the pass's UpTo or its Prove unset in passUnder, and it is red.
 func TestAPassOfABucketIsLostBeforeTheRevisionItMustReach(t *testing.T) {
 	t.Parallel()
 	f := openFleetForTest(t, embeddedNATS(t), fmt.Sprintf("f%d", bucketSeq.Add(1)))
@@ -98,10 +98,10 @@ func TestAPassOfABucketIsLostBeforeTheRevisionItMustReach(t *testing.T) {
 		t.Fatal(err)
 	}
 	bucket := f.budgets.(settledBucket)
-	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, index.Last); err != nil {
+	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, jsapi.Index{Last: index.Last}); err != nil {
 		t.Errorf("a pass over a copy that ends where it must = %v", err)
 	}
-	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, index.Last+1); !errors.Is(err, jsapi.ErrPassLost) {
+	if _, err := bucket.passUnder(t.Context(), []string{jetstream.AllKeys}, false, jsapi.Index{Last: index.Last + 1}); !errors.Is(err, jsapi.ErrPassLost) {
 		t.Errorf("a pass over a copy that ends one before = %v, want it lost", err)
 	}
 }

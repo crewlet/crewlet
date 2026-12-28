@@ -14,6 +14,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
 // ONE RECORD THAT DOES NOT DECODE FAILS THE WHOLE LISTING OF WHAT THE REGISTER
@@ -378,11 +379,11 @@ type passSpy struct {
 	passed []string
 }
 
-func (s *passSpy) passUnder(ctx context.Context, keys []string, headers bool, upTo uint64) (map[string]jetstream.KeyValueEntry, error) {
+func (s *passSpy) passUnder(ctx context.Context, keys []string, headers bool, index jsapi.Index) (map[string]jetstream.KeyValueEntry, error) {
 	s.mu.Lock()
 	s.passed = append(s.passed, keys...)
 	s.mu.Unlock()
-	return s.settledBucket.passUnder(ctx, keys, headers, upTo)
+	return s.settledBucket.passUnder(ctx, keys, headers, index)
 }
 
 // handedBack is how many records the broker hands back for the one filter the
