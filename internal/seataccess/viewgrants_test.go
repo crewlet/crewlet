@@ -202,6 +202,45 @@ func TestALapsedGrantAndAnUnreadCatalogueAreSaidAsSuch(t *testing.T) {
 	}
 }
 
+// A REQUEST IS KEPT FOR ANY INTEGRATION AN AGENT HAS ACCESS AT, a module's connection
+// as one of the engine's own, and read back as it was asked. One at a name that no
+// connection may have, or at one integration's lane and another's kind, is neither.
+//
+// Mutation: hold the lane to the engine's own again, and no agent can ask for a
+// permission at a module's.
+func TestARequestIsKeptForAModulesConnectionToo(t *testing.T) {
+	t.Parallel()
+	requests, err := seataccess.NewCoordRequests(memory.NewFleet())
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 11, 15, 16, 0, 0, 0, time.UTC)
+	at := func(kind integration.Kind, lane seataccess.Lane) seataccess.GrantRequest {
+		r := askedRequest("aaaaa11111", now)
+		r.Kind, r.Lane = kind, lane
+		return r
+	}
+	for lane, kind := range map[seataccess.Lane]integration.Kind{
+		robots: robotsKind, "robots_eu": "robots_eu", seataccess.LaneSSH: integration.KindSSH,
+		seataccess.LaneJira: integration.KindAtlassian,
+	} {
+		if err := requests.Put(t.Context(), at(kind, lane)); err != nil {
+			t.Errorf("a request at %s was not kept: %v", lane, err)
+			continue
+		}
+		if got, err := requests.Request(t.Context(), "aaaaa11111"); err != nil || got.Lane != lane || got.Kind != kind {
+			t.Errorf("a request at %s was read back as %+v (%v)", lane, got, err)
+		}
+	}
+	for lane, kind := range map[seataccess.Lane]integration.Kind{
+		"": "", "Not a name": "Not a name", "robots": integration.KindSSH, seataccess.LaneSSH: robotsKind,
+	} {
+		if err := requests.Put(t.Context(), at(kind, lane)); err == nil {
+			t.Errorf("a request at %q of %q was kept", lane, kind)
+		}
+	}
+}
+
 // THE OPEN REQUESTS ARE EVERY READABLE ONE STILL OPEN, OLDEST FIRST BY THE
 // REGISTER'S STAMP: each asker's AskedAt here runs the other way, and orders
 // nothing.
@@ -318,7 +357,7 @@ func (unreadClock) StoreClock(context.Context, coord.BucketClock) (time.Time, er
 
 // askedRequest is a valid request asked at asked on its asker's clock.
 func askedRequest(id string, asked time.Time) seataccess.GrantRequest {
-	return seataccess.GrantRequest{ID: id, Kind: integration.KindGoogleCloud, Lane: seataccess.LaneGoogleCloud,
+	return seataccess.GrantRequest{ID: id, Kind: robotsKind, Lane: robots,
 		Handle: "sre", Permission: "Origin Write", Hours: 4, Reason: "add the rule", Item: "ENG-58",
 		Ask: "ada", AskedAt: asked}
 }
