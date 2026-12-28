@@ -102,10 +102,37 @@ func TestOnlyLeadsAndAdminsReadAnAgentsEmail(t *testing.T) {
 				t.Errorf("%s reads nothing of one of %s's", name, one.m.Agent)
 			}
 		}
-		// One that isn't there is told only to whoever could read it.
-		_, err := r.Answer(who.ctx, "email_message", map[string]any{"id": uuid.NewString()})
-		if who.mayas != errors.Is(err, queries.ErrNotFound) {
-			t.Errorf("%s asks for an email that isn't there and hears %v", name, err)
+		// One that isn't there is told only to whoever could read it. An id of nothing but zeros
+		// names none either, and isn't the newest one.
+		for _, id := range []uuid.UUID{uuid.New(), uuid.Nil} {
+			_, err := r.Answer(who.ctx, "email_message", map[string]any{"id": id.String()})
+			if who.mayas != errors.Is(err, queries.ErrNotFound) {
+				t.Errorf("%s asks for the email %s, which isn't there, and hears %v", name, id, err)
+			}
+		}
+	}
+}
+
+// WHOEVER GETS AN AGENT'S SEAT DOES NOT GET ITS EMAIL. No agent reads its own this way, so somebody
+// who sits there is a person, and what the agent got and sent before is an administrator's to read,
+// whomever that person leads.
+//
+// Mutation: decide by whose record it is, as everything else about a seat is decided.
+func TestAPersonInTheSeatOfAnAgentReadsNoneOfItsEmail(t *testing.T) {
+	t.Parallel()
+	shelf := booktest.NewShelf(t)
+	mayas := shelf.Bring(booktest.Letter{From: tom, To: []string{"maya"}, Subject: "An order", Text: "Where is it?"})
+	sources := emailSources(shelf)
+	sources.Chart = leadsChart{lead: "maya", report: "ben"}
+	r := registryOver(t, sources)
+	for name, who := range map[string]iam.Principal{
+		"sits in its seat":      {ID: uuid.New(), Login: "max.moved", Kind: iam.KindPerson, Seat: "maya", Stage: iam.StageActive},
+		"has its name to login": {ID: uuid.New(), Login: "maya", Kind: iam.KindPerson, Stage: iam.StageActive},
+	} {
+		ctx := iam.WithPrincipal(t.Context(), who)
+		for question, params := range map[string]map[string]any{"email_messages": {"agent": "maya"}, "email_message": {"id": mayas.ID.String()}} {
+			_, err := r.Answer(ctx, question, params)
+			mayAsk(t, "a person who "+name+", "+question, err, false, authz.ReasonNotSelf)
 		}
 	}
 }
@@ -220,6 +247,37 @@ func TestAnAddressIsTakenFromABodyAlone(t *testing.T) {
 	}
 }
 
+// WHOEVER SLIPS IS TOLD, and never answered everybody's emails as if they were one person's: a name
+// that a list doesn't know, a list where a text belongs, a time that leaves nothing out. No refusal
+// repeats what stood there, where somebody may have put an address.
+//
+// Mutation: pass over a name or a value, or say what was read in its place.
+func TestAListIsAskedForInWordsItKnows(t *testing.T) {
+	t.Parallel()
+	shelf := booktest.NewShelf(t)
+	came := shelf.Bring(booktest.Letter{From: tom, To: []string{"maya"}, Subject: "An order", Text: "Where is it?"})
+	r := registryOver(t, emailSources(shelf))
+	const toms = "tom@customer.example"
+	for _, params := range []map[string]any{{"adress": toms}, {toms: true}, {"address": []any{toms}}, {"address": map[string]any{"is": toms}},
+		{"address": 5.0}, {"agent": []any{"maya"}}, {"agent": true}, {"ref": []any{"7K2F-9XQ1"}}, {"ref": toms}, {"thread": []any{came.Thread.String()}},
+		{"thread": toms}, {"older_than": []any{"2026-12-08T00:00:00Z"}}, {"older_than": "0001-01-01T00:00:00Z"}, {"state": 5.0},
+		{"state": []any{"refused", 5.0}}, {"before": []any{"x"}}, {"address": toms + ", " + toms}, {"state": toms}, {"older_than": toms},
+		{"before": toms}, {"largest": toms}} {
+		_, err := r.Answer(everyGrant(t), "email_messages", params)
+		if !errors.Is(err, queries.ErrBadParams) || strings.Contains(err.Error(), "customer") {
+			t.Errorf("a list by %v is answered with %v, want it refused and nothing repeated", params, err)
+		}
+	}
+	if _, err := r.Answer(everyGrant(t), "email_message", map[string]any{"id": toms}); !errors.Is(err, queries.ErrBadParams) || strings.Contains(err.Error(), "customer") {
+		t.Errorf("an email named by an address is answered with %v", err)
+	}
+	for _, params := range []map[string]any{{"address": nil, "agent": "maya"}, {"state": []any{"accepted", "held"}}, {"state": nil, "limit": 5.0, "largest": true}} {
+		if got := listEmails(t, r, queries.FromMap(params)).Emails; !slices.Equal(emailIDs(got), []uuid.UUID{came.ID}) {
+			t.Errorf("a list by %v shows %d emails, want the one", params, len(got))
+		}
+	}
+}
+
 // A LIST GOES ON WHERE ITS LAST PAGE ENDED, also among the emails of one moment: one to several
 // agents is several. A list of the largest has no next page and says so.
 //
@@ -260,6 +318,16 @@ func TestEveryEmailIsOnOnePageOfAList(t *testing.T) {
 	older := listEmails(t, r, queries.FromMap(map[string]any{"older_than": all.Emails[2].At.Format(time.RFC3339)})).Emails
 	if !slices.Equal(emailIDs(older), want[3:]) {
 		t.Errorf("older than the last three are %d emails, want %d", len(older), len(want)-3)
+	}
+	// A DATE HOLDS ON EVERY PAGE: a place behind it goes on there, and one before it goes no way back.
+	than := all.Emails[2].At.Format(time.RFC3339)
+	place := listEmails(t, r, queries.FromMap(map[string]any{"older_than": than, "limit": 4})).Next
+	if got := listEmails(t, r, queries.FromMap(map[string]any{"older_than": than, "before": place})).Emails; !slices.Equal(emailIDs(got), want[7:]) {
+		t.Errorf("the second page of what is older has %d emails, want %d", len(got), len(want)-7)
+	}
+	place = listEmails(t, r, queries.FromMap(map[string]any{"limit": 1})).Next
+	if got := listEmails(t, r, queries.FromMap(map[string]any{"older_than": than, "before": place})).Emails; !slices.Equal(emailIDs(got), want[3:]) {
+		t.Errorf("from a place among the younger ones there are %d emails, want %d", len(got), len(want)-3)
 	}
 	for name, p := range map[string]map[string]any{
 		"a cursor nobody gave":  {"before": "yesterday"},
@@ -320,10 +388,11 @@ func TestAnEmailIsShownWithWhoWroteItAndWhy(t *testing.T) {
 
 // EVERY REASON AN EMAIL CAN HAVE IS SAID IN A SENTENCE, since a person reads it: each rule of the
 // door that says no for good, each word of the checks, and what the book and the mail servers did.
-// What another mail server said is marked as its own words, and a reason of a newer version stays
-// what it is.
+// What another mail server said is marked as its own words, and nothing else is. A reason of a newer
+// version stays what it is.
 //
-// Mutation: drop a rule's sentence, or show another server's line as Crewlet's.
+// Mutation: drop a rule's sentence, show another server's line as Crewlet's, or Crewlet's words as a
+// server's.
 func TestEveryReasonIsSaidInASentence(t *testing.T) {
 	t.Parallel()
 	outcomes := door.Outcomes()
@@ -353,20 +422,48 @@ func TestEveryReasonIsSaidInASentence(t *testing.T) {
 			t.Errorf("an email of ours with the reason %q is told as %q", reason, s)
 		}
 	}
-	for _, state := range []email.State{email.StateWaiting, email.StateUndelivered, email.StateUnsure} {
-		if s := said(email.Message{Out: true, State: state, Reason: "550 no such user"}); s != "The other mail server said: 550 no such user" {
-			t.Errorf("their words about an email that is %s are told as %q", state, s)
+	for _, line := range []string{"550 no such user", "451 4.7.1 come again later", "421", "550-no such user"} {
+		if s := said(email.Message{Out: true, State: email.StateWaiting, Reason: line}); s != "The other mail server said: "+line {
+			t.Errorf("their line %q is told as %q", line, s)
 		}
+	}
+	// WHERE NO SERVER SPOKE THE WORDS ARE CREWLET'S, and nobody else's. A word of a server's that is
+	// one of Crewlet's reasons can't be taken for it, since a code stands before it.
+	for _, own := range []string{"there was no connection", "the domain has no mail server", "of_a_newer_build", "5500 bytes too many", "250ms were too long", "900 tries"} {
+		for _, state := range []email.State{email.StateWaiting, email.StateUndelivered, email.StateUnsure, email.StateStopped} {
+			if row := queries.NewEmailRow(email.Message{Out: true, State: state, Reason: own}); row.Said != "" || row.Reason != own {
+				t.Errorf("Crewlet's words about an email that is %s are told as %+v", state, row)
+			}
+		}
+	}
+	if s := said(email.Message{State: email.StateRefused, Reason: "shut_out"}); !strings.Contains(s, "others at the same domain") {
+		t.Errorf("whoever is shut out for what others at his domain wrote is told as %q", s)
 	}
 	for _, kind := range []email.Kind{email.KindAutomatic, email.KindReturned} {
 		if s := said(email.Message{State: email.StateClosed, Kind: kind}); s == "" {
 			t.Errorf("nothing is said of one that is %s", kind)
 		}
 	}
-	for _, m := range []email.Message{{State: email.StateRefused, Reason: "of_a_newer_build"}, {Out: true, State: email.StateStopped, Reason: "of_a_newer_build"}} {
-		if row := queries.NewEmailRow(m); row.Said != "" || row.Reason != "of_a_newer_build" {
-			t.Errorf("a reason nobody here knows is told as %+v", row)
-		}
+	if row := queries.NewEmailRow(email.Message{State: email.StateRefused, Reason: "of_a_newer_build"}); row.Said != "" || row.Reason != "of_a_newer_build" {
+		t.Errorf("a reason nobody here knows is told as %+v", row)
+	}
+}
+
+// A ROW SAYS EVERY NUMBER AND NAME AS IT IS. Each stands beside another that it could be taken for.
+//
+// Mutation: leave a field out, or put one in the place of its neighbour.
+func TestARowOfAListIsTheEmailItself(t *testing.T) {
+	t.Parallel()
+	at := func(hours int) time.Time { return time.Date(2026, 12, 7, hours, 0, 0, 0, time.UTC) }
+	m := email.Message{ID: uuid.UUID{1}, Thread: uuid.UUID{2}, Answers: uuid.UUID{3}, Agent: "maya", Out: true, Kind: email.KindColleague,
+		State: email.StateRewrite, Reason: "rewrite_secret", Subject: "The bill", At: at(1), Due: at(2), AnswerBy: at(3), Late: true, Tries: 4,
+		Rewrites: 5, Size: 6, Party: email.Party{Who: email.WhoPerson, Address: tom.Address, Name: "Tom", Seat: "sales", Proof: "SPF"}}
+	want := queries.EmailRow{ID: uuid.UUID{1}, Thread: uuid.UUID{2}, Answers: uuid.UUID{3}, Agent: "maya", Out: true, Kind: email.KindColleague,
+		State: email.StateRewrite, Reason: "rewrite_secret", Said: "The check wants something taken out that opens a door, such as a password or a key.",
+		Subject: "The bill", At: at(1), Due: at(2), AnswerBy: at(3), Late: true, Tries: 4, Rewrites: 5, Size: 6,
+		Party: queries.EmailParty{Who: email.WhoPerson, Address: "tom@customer.example", Name: "Tom", Seat: "sales", Proof: "SPF"}}
+	if got := queries.NewEmailRow(m); got != want {
+		t.Errorf("an email is shown as\n%+v\nwant\n%+v", got, want)
 	}
 }
 

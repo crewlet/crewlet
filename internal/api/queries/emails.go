@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -17,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE COMPANY'S EMAIL, READ BY PEOPLE: `email_messages` lists what its agents got and sent, and
@@ -37,12 +40,9 @@ type EmailBook interface {
 	Body(ctx context.Context, id uuid.UUID) (email.Body, error)
 }
 
-// MaxEmails is the most emails one page shows, which is as many as the book lists at once,
-// and defaultEmails what it shows where nobody says: two screens of them.
-const (
-	MaxEmails     = emaildomain.ListMost
-	defaultEmails = 50
-)
+// defaultEmails is how many emails one page shows where nobody says: two screens of them. At most
+// it is as many as the book lists at once.
+const defaultEmails = 50
 
 // EmailsAnswer is one page of `email_messages`, the newest first or the largest.
 type EmailsAnswer struct {
@@ -66,9 +66,9 @@ type EmailRow struct {
 	Out   bool        `json:"out"`
 	Kind  email.Kind  `json:"kind"`
 	State email.State `json:"state"`
-	// Reason is why it is in that state: the name of a rule, a word of the checks, or a line
-	// of another mail server's. Said is that in a sentence, absent where there is nothing to
-	// say beside the state.
+	// Reason is why it is in that state: the name of a rule, a word of the checks, a line of
+	// another mail server's, which begins with its code, or a few words of Crewlet's own. Said
+	// is that in a sentence, absent where there is nothing to say beside the state or the words.
 	Reason string `json:"reason,omitempty" untrusted:"name"`
 	Said   string `json:"said,omitempty" untrusted:"name"`
 	// Ref is what the refusal of an email by the checks ended in.
@@ -147,10 +147,9 @@ func (s Sources) emailMessages(ctx context.Context, p Params) (any, error) {
 
 // emailMessage answers `email_message`.
 func (s Sources) emailMessage(ctx context.Context, p Params) (any, error) {
-	raw := strings.TrimSpace(p.String("id"))
-	id, err := uuid.Parse(raw)
-	if err != nil || id == uuid.Nil {
-		return nil, badParams("id", raw, nil)
+	id, err := uuid.Parse(strings.TrimSpace(p.String("id")))
+	if err != nil { // and what stood there isn't repeated: it can be an address
+		return nil, fmt.Errorf("%w: an email is named by its id, which a list of emails shows", ErrBadParams)
 	}
 	m, err := s.ReadableEmail(ctx, id)
 	if err != nil {
@@ -218,13 +217,14 @@ func (s Sources) ReadableEmail(ctx context.Context, id uuid.UUID) (email.Message
 	return m, nil
 }
 
-// oneEmail is the email that f names, or [ErrNotFound].
+// oneEmail is the email whose id f names, or [ErrNotFound]. IT IS HELD TO THAT ID: one of nothing
+// but zeros leaves no email out of a list, and would answer the newest.
 func (s Sources) oneEmail(ctx context.Context, f email.Filter) (email.Message, error) {
 	shown, _, err := s.EmailBook.List(ctx, f)
 	if err != nil {
 		return email.Message{}, err
 	}
-	if len(shown) == 0 {
+	if len(shown) == 0 || shown[0].ID != f.ID {
 		return email.Message{}, ErrNotFound
 	}
 	return shown[0], nil
@@ -232,12 +232,15 @@ func (s Sources) oneEmail(ctx context.Context, f email.Filter) (email.Message, e
 
 // mayReadEmailOf decides whether the caller may read the email of one agent, or of all of them
 // where agent is empty, which is nobody's to lead.
+//
+// NOBODY READS IT AS THEIR OWN. No agent does, so whoever sits in the agent's seat is a person who
+// got it after the agent, and what the agent got and sent before is an administrator's to read.
 func (s Sources) mayReadEmailOf(ctx context.Context, what, agent string) error {
 	principal, how := iam.From(ctx)
 	if how == iam.Unknown {
 		return unresolved(ctx, what)
 	}
-	if agent != "" {
+	if agent != "" && agent != principal.Seat && agent != principal.Login {
 		return s.mayRead(ctx, principal, authz.ActionEmailRead, agent)
 	}
 	d := authz.Decide(ctx, principal, authz.ActionEmailRead, authz.Object{Kind: authz.KindCompany,
@@ -253,81 +256,89 @@ func (s Sources) mayReadEmailOf(ctx context.Context, what, agent string) error {
 
 // ---- what a list is asked for ------------------------------------------- //
 
+// emailAsks are the parameters of a list of emails, and what each has to be.
+var emailAsks = map[string]string{
+	"address":    "one email address, such as jane@example.com",
+	"agent":      "the handle of an agent",
+	"before":     "the `next` that a page of emails answered",
+	"largest":    "true or false",
+	"limit":      "a number",
+	"older_than": "a time such as 2026-01-31T00:00:00Z",
+	"ref":        "the eight signs that a refusal ends in, such as 7K2F-9XQ1",
+	"state":      "one or several of " + words.And(stateNames()),
+	"thread":     "the id of a conversation, which a list of emails shows",
+}
+
 // emailFilter reads which emails a list shows, and how many at most.
+//
+// NOTHING IS PASSED OVER, neither a name nobody knows nor a list where one text belongs: whoever
+// asks for one person's emails and slips would get everybody's. No refusal repeats what stood
+// there, which can be an address.
 func emailFilter(p Params) (f email.Filter, limit int, err error) {
-	f.Agent = strings.TrimPrefix(strings.TrimSpace(p.String("agent")), "@")
-	if f.Address, err = emailAddress(p); err != nil {
-		return f, 0, err
+	refused := func(name string) (email.Filter, int, error) {
+		return email.Filter{}, 0, fmt.Errorf("%w: %s has to be %s", ErrBadParams, name, emailAsks[name])
 	}
-	if raw := strings.TrimSpace(p.String("ref")); raw != "" {
-		ref, ok := email.ParseRef(raw)
-		if !ok {
-			return f, 0, fmt.Errorf("%w: ref is the eight signs that a refusal ends in, such as 7K2F-9XQ1, and %q isn't",
-				ErrBadParams, raw)
+	for _, name := range p.Keys() {
+		_, text := p.values[name].(string)
+		switch {
+		case emailAsks[name] == "":
+			return f, 0, fmt.Errorf("%w: a list of emails is asked for with %s, and nothing else", ErrBadParams,
+				words.And(slices.Sorted(maps.Keys(emailAsks))))
+		case !text && p.values[name] != nil && !slices.Contains([]string{"largest", "limit", "state"}, name):
+			return refused(name)
 		}
-		f.Ref = ref
 	}
-	if raw := strings.TrimSpace(p.String("thread")); raw != "" {
+	text := func(name string) string { return strings.TrimSpace(p.String(name)) }
+	f.Agent = strings.TrimPrefix(text("agent"), "@")
+	if raw := text("address"); raw != "" {
+		if p.InURL() {
+			return f, 0, fmt.Errorf("%w: an address stands in no URL, since others write those down: "+
+				"send it in the body of POST /email/messages/search", ErrBadParams)
+		}
+		if f.Address, err = mailtext.ParseAddress(raw); err != nil {
+			return refused("address")
+		}
+	}
+	if raw := text("ref"); raw != "" {
+		ok := false
+		if f.Ref, ok = email.ParseRef(raw); !ok {
+			return refused("ref")
+		}
+	}
+	if raw := text("thread"); raw != "" {
 		if f.Thread, err = uuid.Parse(raw); err != nil || f.Thread == uuid.Nil {
-			return f, 0, badParams("thread", raw, nil)
+			return refused("thread")
 		}
 	}
-	if f.States, err = emailStates(p); err != nil {
-		return f, 0, err
+	listed, ok := p.List("state")
+	for _, one := range strings.Split(strings.Join(listed, ","), ",") {
+		state := email.State(strings.TrimSpace(one))
+		switch {
+		case !ok || state != "" && !state.Valid():
+			return refused("state")
+		case state != "" && !slices.Contains(f.States, state):
+			f.States = append(f.States, state)
+		}
 	}
 	if f.Largest, err = boolParam(p, "largest", false); err != nil {
-		return f, 0, err
+		return refused("largest")
 	}
-	if f.Before, err = instantParam(p, "older_than"); err != nil {
-		return f, 0, err
+	// The zero time leaves no email out, as if no date had been named.
+	if f.Before, err = instantParam(p, "older_than"); err != nil || f.Before.IsZero() && text("older_than") != "" {
+		return refused("older_than")
 	}
-	if raw := strings.TrimSpace(p.String("before")); raw != "" {
+	if raw := text("before"); raw != "" {
 		at, id, ok := decodeEmailCursor(raw)
 		switch {
 		case !ok:
-			return f, 0, badParams("before", raw, []string{"the `next` a page of emails answered"})
+			return refused("before")
 		case f.Largest:
 			return f, 0, fmt.Errorf("%w: a list of the largest emails has no next page: leave out before or largest", ErrBadParams)
-		case f.Before.IsZero() || !at.After(f.Before): // a page never goes back over a date
+		case f.Before.IsZero() || at.Before(f.Before): // a page never goes back over a date
 			f.Before, f.BeforeID = at, id
 		}
 	}
-	return f, Clamp(p.Int("limit", 0), defaultEmails, MaxEmails), nil
-}
-
-// emailAddress reads the address of `address`, refusing one that came in a URL. Neither refusal
-// repeats it.
-func emailAddress(p Params) (mailtext.Address, error) {
-	raw := strings.TrimSpace(p.String("address"))
-	switch {
-	case raw == "":
-		return mailtext.Address{}, nil
-	case p.InURL():
-		return mailtext.Address{}, fmt.Errorf("%w: an address stands in no URL, since others write those down: "+
-			"send it in the body of POST /email/messages/search", ErrBadParams)
-	}
-	address, err := mailtext.ParseAddress(raw)
-	if err != nil {
-		return mailtext.Address{}, fmt.Errorf("%w: address has to be one email address, such as jane@example.com", ErrBadParams)
-	}
-	return address, nil
-}
-
-// emailStates reads `state`: one or several, as a list or with commas between them.
-func emailStates(p Params) ([]email.State, error) {
-	listed, _ := p.List("state")
-	var states []email.State
-	for _, text := range strings.Split(strings.Join(listed, ","), ",") {
-		state := email.State(strings.TrimSpace(text))
-		switch {
-		case state == "":
-		case !state.Valid():
-			return nil, badParams("state", string(state), stateNames())
-		case !slices.Contains(states, state):
-			states = append(states, state)
-		}
-	}
-	return states, nil
+	return f, Clamp(p.Int("limit", 0), defaultEmails, emaildomain.ListMost), nil
 }
 
 func stateNames() []string {
@@ -354,7 +365,7 @@ func decodeEmailCursor(raw string) (at time.Time, id uuid.UUID, ok bool) {
 		return time.Time{}, uuid.Nil, false
 	}
 	id, err = uuid.Parse(name)
-	return at.UTC(), id, err == nil && id != uuid.Nil
+	return at.UTC(), id, err == nil && id != uuid.Nil && !at.IsZero()
 }
 
 // ---- what a person is shown --------------------------------------------- //
@@ -373,11 +384,11 @@ func NewEmailRow(m email.Message) EmailRow {
 }
 
 // emailSaid is why an email is where it is, in a sentence. What another mail server said is
-// marked as that. A reason that this build doesn't know, which a newer one wrote, stands for
-// itself.
+// marked as that. Crewlet's own words about a delivery that reached no server, and a reason that
+// this build doesn't know, stand for themselves.
 func emailSaid(m email.Message) string {
 	switch {
-	case m.Out && theirWords(m):
+	case m.Out && theirWords.MatchString(m.Reason):
 		return "The other mail server said: " + m.Reason
 	case m.Out:
 		return saidOut[m.Reason]
@@ -387,12 +398,9 @@ func emailSaid(m email.Message) string {
 	return saidIn[m.Reason]
 }
 
-// theirWords is whether the reason of an email of ours is a line of the mail server that was
-// to take it. The engine's own reasons are a closed set.
-func theirWords(m email.Message) bool {
-	_, own := saidOut[m.Reason]
-	return m.Reason != "" && !own && slices.Contains([]email.State{email.StateWaiting, email.StateUndelivered, email.StateUnsure}, m.State)
-}
+// theirWords is a line of the mail server that was to take an email of ours: each begins with a
+// code (RFC 5321, 4.2), and no words of Crewlet's own do.
+var theirWords = regexp.MustCompile(`^[2-5][0-5][0-9]([ -]|$)`)
 
 // saidKind is of what no reason is kept, since the kind says it all.
 var saidKind = map[email.Kind]string{
@@ -416,7 +424,7 @@ var saidIn = map[string]string{
 	"locked_archive": "It carries an archive with a password.",
 	"sealed_archive": "It carries an archive that Crewlet can't look into.",
 	"bulk":           "It is a newsletter, mass mail or an automatic notice.",
-	"shut_out":       "The checks stopped several emails of its writer, so for a week none is taken.",
+	"shut_out":       "The checks stopped several emails of its writer, or of others at the same domain, so for a week none is taken.",
 	"no_room":        "A budget or a limit was used up for more than a day.",
 
 	string(email.WordSpam):   "The checks took it for spam.",
