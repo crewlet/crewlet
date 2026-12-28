@@ -96,7 +96,7 @@ from no majority within three seconds is asked for again, as if there were no le
 such a cut does for a moment, and one replaced while its disk hangs for as long as that
 lasts. So while a member is away, a pass is taken only once its copy reaches the revision the
 index ended at, which an older leader's doesn't, and no key is read by itself unless its
-answer is newer than that. Such a pass takes up to a quarter of a second longer.
+answer is newer than that. Such a pass takes up to a tenth of a second longer.
 
 **About two seconds are left.** Where only the link between the leader and the member elected
 in its place is cut, the old leader still hears from a majority, and leads on until a member
