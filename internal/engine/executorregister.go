@@ -740,36 +740,34 @@ func removeSeatSessions(ctx context.Context, lister seatLister, remover seatRemo
 	return nil
 }
 
-// seatHandles is the handles whose rows a retired seat's removal takes: the
-// record's own where it has one, and otherwise every handle holding sessions
-// whose agent id under the running organisation is the seat's — leaving out a
-// handle the running company still gives a seat.
+// seatHandles is the handles whose rows a retired seat's removal takes
+// ([retiredHandles]): of the record's own where it has one, and otherwise of
+// every handle holding sessions.
 func seatHandles(ctx context.Context, lister seatLister, orgName string,
 	seats []placement.Seat, seat uuid.UUID, handle string) ([]string, error) {
 
-	present := make(map[string]bool, len(seats))
-	for _, s := range seats {
-		present[s.Handle] = true
-	}
-	candidates := []string{handle}
+	of := []string{handle}
 	if handle == "" {
-		held, err := lister.Handles(ctx, statelog.Freshness{Level: statelog.ReadLinearizable})
-		if err != nil {
+		var err error
+		if of, err = lister.Handles(ctx, statelog.Freshness{Level: statelog.ReadLinearizable}); err != nil {
 			return nil, fmt.Errorf("engine: list the seats holding executor sessions, "+
 				"to find retired seat %s's: %w", seat, err)
 		}
-		candidates = candidates[:0]
-		for _, h := range held {
-			if id, ok := org.DeriveAgentID(orgName, h); ok && id == seat {
-				candidates = append(candidates, h)
-			}
-		}
 	}
-	out := make([]string, 0, len(candidates))
-	for _, h := range candidates {
-		if !present[h] {
-			out = append(out, h)
+	return retiredHandles(of, orgName, seats, seat, handle), nil
+}
+
+// retiredHandles is which of the handles given a retired seat had: the one its
+// record names, and where it names none every one whose agent id under the
+// running organisation is the seat's. A handle the company still gives an agent
+// is left out: the ids change with the company's name, and its agents have not.
+func retiredHandles(of []string, orgName string, seats []placement.Seat, seat uuid.UUID, handle string) []string {
+	return slices.DeleteFunc(slices.Clone(of), func(h string) bool {
+		its := h == handle
+		if handle == "" {
+			id, ok := org.DeriveAgentID(orgName, h)
+			its = ok && id == seat
 		}
-	}
-	return out, nil
+		return !its || slices.ContainsFunc(seats, func(s placement.Seat) bool { return s.Handle == h })
+	})
 }
