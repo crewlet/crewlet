@@ -243,6 +243,10 @@ func (t *sendEmail) Call(ctx context.Context, args map[string]any) (tools.Result
 
 func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
 	const tool = SendEmailTool
+	// FROM THE START OF THE CALL, or one whose answer was slow to save would outlast what its
+	// harness gives it.
+	waiting, stop := context.WithTimeout(ctx, waitCallBound)
+	defer stop()
 	talk, no := t.deps.talk(ctx, turn, tool)
 	if no != nil {
 		return *no, nil
@@ -297,7 +301,7 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	case stands.State == "":
 		return notSaved(stands)
 	}
-	return t.await(ctx, stands)
+	return t.await(waiting, stands)
 }
 
 // emailNamespace is what the ids of agents' emails are made in. It never changes: the ids stand
@@ -414,21 +418,20 @@ var plainJSON = strings.NewReplacer(`\u003c`, "<", `\u003e`, ">", `\u0026`, "&",
 // it off should not wait for it, and the question costs nothing: the answer is in memory.
 const isOnEvery = 5 * time.Second
 
-// await waits for the word about an answer that is saved, and says how it stands. It is saved
-// whatever comes now, so nothing here is a failure but the wish for other words.
+// await waits, as long as ctx goes, for the word about an answer that is saved, and says how it
+// stands. It is saved whatever comes now, so nothing here is a failure but the wish for other
+// words.
 func (t *sendEmail) await(ctx context.Context, stands email.Standing) (tools.Result, error) {
 	room := stands.Room
-	waiting, stop := context.WithTimeout(ctx, waitCallBound)
-	defer stop()
 	for {
 		if off := t.deps.On(); off != nil && (stands.State == email.StateChecking || stands.State == email.StateWaiting) {
 			return jsonResult(emailStanding{"saved", "Your answer is saved and has not left: " + off.Error() + " It leaves by itself " +
 				"once the company has email again. Write no other one."})
 		}
-		if stands.State != email.StateChecking || waiting.Err() != nil {
+		if stands.State != email.StateChecking || ctx.Err() != nil {
 			break
 		}
-		slice, done := context.WithTimeout(waiting, isOnEvery)
+		slice, done := context.WithTimeout(ctx, isOnEvery)
 		now, err := t.deps.Book.Await(slice, stands.ID)
 		isOver := slice.Err() != nil
 		done()
@@ -481,14 +484,17 @@ func standing(s email.Standing) emailStanding {
 	}
 	later := ""
 	if s.Room.May == email.MayLater {
-		later = " The company's limit for emails is used up, so it leaves after " + spokenTime(s.Room.Until) + "."
+		later = " The limit for emails is used up, so it waits until " + spokenTime(s.Room.Until) + "."
 	}
 	switch s.State {
 	case email.StateChecking:
 		return emailStanding{"saved", is + " is saved and waits for its check. It leaves by itself after that, and you hear of it " +
 			"only if something is wrong." + later + more}
 	case email.StateWaiting:
-		return emailStanding{"on_its_way", is + " passed its check and is on its way to them." + later + more}
+		if later != "" {
+			return emailStanding{"saved", is + " passed its check and is saved. It leaves by itself." + later + more}
+		}
+		return emailStanding{"on_its_way", is + " passed its check and is on its way to them." + more}
 	case email.StateDelivered:
 		return emailStanding{"delivered", is + " has reached their mail server." + more}
 	case email.StateUndelivered:

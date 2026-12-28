@@ -46,8 +46,9 @@ type mails struct {
 
 	mu     sync.Mutex
 	limits book.Limits
-	off    error            // why the company has no email now
-	fails  map[string]error // what a part of all this answers instead, by its name
+	off    error // why the company has no email now
+	// before is what happens before a part of all this, by its name. An error is its answer.
+	before func(part string) error
 	came   int
 	ahead  time.Duration // of the book's clock, so that of two emails one is always the newer
 }
@@ -67,9 +68,10 @@ func emailDepsOver(b builtin.EmailBook) builtin.EmailDeps {
 
 func newMails(t *testing.T) *mails {
 	t.Helper()
-	m := &mails{T: t, tools: map[string]tools.Callable{}, fails: map[string]error{}, limits: book.Limits{Domain: "agents.example.com", Space: 1 << 30,
+	m := &mails{T: t, tools: map[string]tools.Callable{}, before: func(string) error { return nil }}
+	m.limits = book.Limits{Domain: "agents.example.com", Space: 1 << 30,
 		Agent:  func(string) (received, sent coord.Caps) { return nil, nil },
-		Agents: func() []string { return []string{"agent-cto", "agent-ceo"} }}}
+		Agents: func() []string { return []string{"agent-cto", "agent-ceo"} }}
 	m.Book = booktest.New(func() book.Limits {
 		m.mu.Lock()
 		defer m.mu.Unlock()
@@ -89,7 +91,7 @@ func newMails(t *testing.T) *mails {
 	}
 	finish := deps.Email.Finish
 	deps.Email.Finish = func(ctx context.Context, e email.Message, text string, given []email.Source) ([]byte, []string, error) {
-		if err := m.failing("Finish"); err != nil {
+		if err := m.begin("Finish"); err != nil {
 			return nil, nil, err
 		}
 		return finish(ctx, e, text, given)
@@ -114,42 +116,56 @@ func (m *mails) set(change func(m *mails)) {
 	change(m)
 }
 
-func (m *mails) failing(part string) error {
+// begin is what comes before a part of all this.
+func (m *mails) begin(part string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.fails[part]
+	before := m.before
+	m.mu.Unlock()
+	return before(part)
+}
+
+// failing has a part of all this answer err.
+func (m *mails) failing(part string, err error) {
+	m.set(func(m *mails) {
+		m.before = func(now string) error {
+			if now == part {
+				return err
+			}
+			return nil
+		}
+	})
 }
 
 func (m *mails) List(ctx context.Context, f email.Filter) ([]email.Message, bool, error) {
-	if err := m.failing("List"); err != nil {
+	if err := m.begin("List"); err != nil {
 		return nil, false, err
 	}
 	return m.Book.List(ctx, f)
 }
 
 func (m *mails) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
-	if err := m.failing("Body"); err != nil {
+	if err := m.begin("Body"); err != nil {
 		return email.Body{}, err
 	}
 	return m.Book.Body(ctx, id)
 }
 
 func (m *mails) Write(ctx context.Context, d email.Draft) (email.Standing, error) {
-	if err := m.failing("Write"); err != nil {
+	if err := m.begin("Write"); err != nil {
 		return email.Standing{}, err
 	}
 	return m.Book.Write(ctx, d)
 }
 
 func (m *mails) Await(ctx context.Context, id uuid.UUID) (email.Standing, error) {
-	if err := m.failing("Await"); err != nil {
+	if err := m.begin("Await"); err != nil {
 		return email.Standing{}, err
 	}
 	return m.Book.Await(ctx, id)
 }
 
 func (m *mails) Close(ctx context.Context, id uuid.UUID, noMail bool) error {
-	if err := m.failing("Close"); err != nil {
+	if err := m.begin("Close"); err != nil {
 		return err
 	}
 	return m.Book.Close(ctx, id, noMail)
@@ -558,18 +574,21 @@ func (m *mails) answerArrives(in email.Message) {
 // THE CALL WAITS FOUR MINUTES FOR THE CHECK, THEN SAYS THAT THE ANSWER IS SAVED, and it is:
 // what comes of it later happens without the agent. A word that comes in time ends the wait at
 // that moment, and so does a book that can't be asked, which changes nothing about the answer.
+// They are the minutes of the whole call, since its harness gives up one that takes longer.
 //
-// Mutation: wait without an end, answer the end of the wait as a failure, or save after it.
+// Mutation: wait without an end or only from when it is saved, or answer the end as a failure.
 func TestTheToolWaitsFourMinutesThenSaysSaved(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		word    email.Word
-		deleted bool // the conversation, instead of a word
+		deleted bool          // the conversation, instead of a word
+		slow    time.Duration // until it is saved
 		after   time.Duration
 		took    time.Duration
 		want    string
 	}{
 		"no word":               {took: 4 * time.Minute, want: "saved"},
+		"slow to save":          {slow: time.Minute, took: 4 * time.Minute, want: "saved"},
 		"a word at the last":    {word: email.WordSend, after: 4*time.Minute - time.Second, took: 4*time.Minute - time.Second, want: "on_its_way"},
 		"a word after a moment": {word: email.WordStop, after: 40 * time.Second, took: 40 * time.Second, want: "stopped"},
 		"somebody deletes it":   {deleted: true, after: 40 * time.Second, took: 40 * time.Second, want: "deleted"},
@@ -580,6 +599,14 @@ func TestTheToolWaitsFourMinutesThenSaysSaved(t *testing.T) {
 				m := newMails(t)
 				in := m.comes(email.WhoOutsider, "Where is my order?")
 				turn := m.turnOf(in)
+				m.set(func(m *mails) {
+					m.before = func(part string) error {
+						if part == "Write" {
+							time.Sleep(c.slow)
+						}
+						return nil
+					}
+				})
 				switch {
 				case c.word != "":
 					m.checkSays(c.word, c.after)
@@ -606,7 +633,7 @@ func TestTheToolWaitsFourMinutesThenSaysSaved(t *testing.T) {
 		t.Parallel()
 		m := newMails(t)
 		turn := m.turnOf(m.comes(email.WhoOutsider, "Where is my order?"))
-		m.fails["Await"] = errors.New("the log does not answer")
+		m.failing("Await", errors.New("the log does not answer"))
 		if res := m.send(turn, "It is on its way."); statusOf(t, res) != "saved" || len(m.ours()) != 1 {
 			t.Errorf("the call answers %+v over %d answers, want the one that is there called saved", res, len(m.ours()))
 		}
@@ -918,25 +945,32 @@ func TestTheCheckGetsWhatAnAnswerRestsOn(t *testing.T) {
 
 // ---- limits and failures ---- //
 
-// A LIMIT IS SAID AS WHAT IT IS. One that ends with the day leaves the answer saved where it has
-// a place, and the agent hears when it goes. One that nothing can wait for refuses it by name.
-// A book that can't be written says that nobody knows, and to call again.
+// A LIMIT IS SAID AS WHAT IT IS. One that ends with the day leaves the answer saved, and the
+// agent hears when it goes, also of one that has passed its check. One that nothing can wait
+// for refuses it by name.
+//
+// Mutation: call an answer that waits for the next day one that is on its way.
 func TestAnAgentHearsWhichLimitHoldsItsAnswer(t *testing.T) {
 	t.Parallel()
-	t.Run("the day", func(t *testing.T) {
-		t.Parallel()
-		synctest.Test(t, func(t *testing.T) {
-			m := newMails(t)
-			in := m.comes(email.WhoPerson, "Where is it?")
-			m.answerArrives(in)
-			m.set(func(m *mails) { m.limits.Sent = coord.Caps{period.Day: 1} })
-			res := m.call(m.turnOf(in), builtin.SendEmailTool, map[string]any{"text": "One thing more.", "another": true})
-			tomorrow := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1).Format("2 January, 15:04 UTC")
-			if statusOf(t, res) != "saved" || !strings.Contains(res.Output, "leaves after "+tomorrow) {
-				t.Errorf("the call answers %+v, want the answer saved until %s", res, tomorrow)
-			}
+	for name, word := range map[string]email.Word{"the day": "", "the day, after its check": email.WordSend} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				in := m.comes(email.WhoPerson, "Where is it?")
+				m.answerArrives(in)
+				m.set(func(m *mails) { m.limits.Sent = coord.Caps{period.Day: 1} })
+				if word != "" {
+					m.checkSays(word, time.Second)
+				}
+				res := m.call(m.turnOf(in), builtin.SendEmailTool, map[string]any{"text": "One thing more.", "another": true})
+				tomorrow := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1).Format("2 January, 15:04 UTC")
+				if statusOf(t, res) != "saved" || !strings.Contains(res.Output, "until "+tomorrow) {
+					t.Errorf("the call answers %+v, want the answer saved until %s", res, tomorrow)
+				}
+			})
 		})
-	})
+	}
 	t.Run("the conversation", func(t *testing.T) {
 		t.Parallel()
 		synctest.Test(t, func(t *testing.T) {
@@ -999,12 +1033,12 @@ func TestAFaultOfTheBookIsToldAsWhatItLeaves(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				m := newMails(t)
 				turn := m.turnOf(m.comes(email.WhoOutsider, "Where is it?"))
-				m.set(func(m *mails) { m.fails[c.part] = c.err })
+				m.failing(c.part, c.err)
 				res := m.call(turn, c.tool, args[c.tool])
 				if res.Failed != (c.says != "") || !strings.Contains(res.Output, c.says) || strings.Contains(res.Output, "client.example: disk") {
 					t.Errorf("the call answers %+v, want %q, and nothing of the fault", res, c.says)
 				}
-				m.set(func(m *mails) { clear(m.fails) })
+				m.failing("", nil)
 				if len(m.ours()) != c.texts {
 					t.Errorf("%d answers are in the book, want %d", len(m.ours()), c.texts)
 				}

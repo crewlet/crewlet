@@ -263,7 +263,7 @@ func TestALongConversationIsReadWhole(t *testing.T) {
 		}
 	}
 	if len(order) != len(s.emails) {
-		t.Errorf("%d emails are shown, want %d, each once", len(order), len(s.emails))
+		t.Fatalf("%d emails are shown, want %d, each once", len(order), len(s.emails))
 	}
 	for i, m := range s.emails {
 		want := texts[m.ID]
