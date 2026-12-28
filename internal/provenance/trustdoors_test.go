@@ -347,6 +347,16 @@ var trustDoors = map[string]trustDoor{
 	"internal/agent/builtin/emailread.go:emailsRead": {vendor, []string{
 		"internal/agent/builtin.TestEachEmailOfAConversationSaysWhoseItIs",
 	}},
+	// And as it lists its conversations: with whom, and about what.
+	"internal/agent/builtin/emaillist.go:CallForTurn": {vendor, []string{
+		"internal/agent/builtin.TestTheListOfConversationsSaysWhoseWordsItHolds",
+	}},
+	// What an agent wrote first and by whose order, in the wake of what came of it. Either can hold a
+	// stranger's words.
+	"internal/emailwake/prompt.go:fenced": {vendor, []string{
+		"internal/emailwake.TestAnAnswerToAFirstEmailBringsWhatTheAgentWrote",
+		"internal/emailwake.TestWhatBecameOfAFirstEmailGoesToWhoeverAskedForIt",
+	}},
 	// What a site sent to the address that an agent signed up with.
 	"internal/agent/builtin/emailsignup.go:came": {vendor, []string{
 		"internal/agent/builtin.TestWhatASiteSentIsNobodysOrder",
