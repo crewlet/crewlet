@@ -37,24 +37,36 @@
   - `internal/engine.TestNothingLeavesUnchecked`
   - `internal/engine.TestEveryStepSurvivesADeath`
   - `internal/engine.TestTheirWordsReachNoAgent`
+  - `internal/email/mailserver.TestNoSecretEntersALockedProcess`
+  - `internal/email/mailout.TestARelayWithoutItsCertificateGetsNothing`
+  - `internal/email/mailread.TestAReturnedEmailSaysWhy`
 - **Tag-status:** unreleased
 
 ## The decision
 
 **Agents' email is a part of the engine, and nothing else takes part in it but
-the other side's mail server.** Every agent has one address, its handle at a
-domain of the company's. The mail server is processes of the engine's own binary
-that can reach nothing and hold no secret, and only they open what a stranger
-sent. Whatever an agent reads or writes in an email passes fixed rules and then a
-model of the company's choice, in both directions, before it reaches the agent or
-leaves. No person stands in between. The agent that reads is the company's normal
-one, with every tool it always has, so while email is on no agent's commands run
-on the engine's own machine.
+the other side's mail server, and a relay where the company names one.** Every
+agent has one address, its handle at a domain of the company's. The mail server
+is processes of the engine's own binary that can reach nothing and hold no
+secret, and only they open what a stranger sent. Whatever an agent reads or
+writes in an email passes fixed rules and then a model of the company's choice,
+in both directions, before it reaches the agent or leaves. No person stands in
+between. The agent that reads is the company's normal one, with every tool it
+always has, so while email is on no agent's commands run on the engine's own
+machine.
+
+A relay is a mail server of somebody else's that takes the agents' emails, once
+they are checked and signed, and hands them on. It is for a host that lets no
+server out to others' mail servers, and off unless it is named. The engine's own
+process logs in there behind a good certificate and hands the connection to the
+process that carries the email, since nothing that speaks with strangers may hold
+a password. It opens no email for that.
 
 What no agent reads or wrote needs no model: a fixed sentence of the engine's
 own, such as the one for whoever waited in vain, and an automatic reply or a
-notice of failed delivery, of which an agent learns that it came and never what
-it says.
+notice of failed delivery. Of a notice an agent learns why its email came back, as
+one of a few reasons that the engine has words for. Nobody reads what either of
+the two says.
 
 One switch in the company document, `email.enabled`, covers all of it. The right
 that every change of the settings needs turns it, and no right of its own does.

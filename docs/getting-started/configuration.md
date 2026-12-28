@@ -369,6 +369,10 @@ is for, and what turning email on asks for.
 | `checks.never_send` | none | What must never leave in an email, in the company's words: at most 4000 characters, and never a credential. |
 | `budget` | 200 received and 1000 sent a day | How many emails the whole company may receive and send. |
 | `seat_budget` | 100 sent a day | The same for each agent, unless its role's `email_budget` says otherwise. |
+| `relay` | none | Another company's mail server that takes what agents write and hands it on, for a host that keeps port 25 shut ([Through a relay](../concepts/email.md#through-a-relay)). Written with `host`, `username` and `password`, or not at all. |
+| `relay.host` | none | The relay's name, such as `smtp.example.net`, which its certificate has to be for. A name on your own network may be one. |
+| `relay.port` | `587` | Where the relay takes email from its customers. At 465 the connection is encrypted from its first byte, at every other port by STARTTLS. |
+| `relay.username`, `relay.password` | none | Your account at the relay. Write the password as a reference, such as `${RELAY_PASSWORD}`, and keep its value in the [secret store](../concepts/secret-store.md). |
 
 An email budget is `received` and `sent`, each with the windows of a token
 budget (`day`, `week`, `month`), under the same rules and the same warnings. A
