@@ -235,9 +235,10 @@ func TestWhoHasLeftIsWorkedForNoMore(t *testing.T) {
 // A STOP OF EMAIL STOPS NO AGENT, also where its inbox keeps as many messages aside as it can:
 // one more email would have the inbox held, and everything behind it wait. So it is let go, and
 // not as worked, for the book hands it over again. What became of the agent's own email it is
-// told at once, since nobody tells it again.
+// told at once, and so it is of a listed system's, since nobody tells it again of either.
 //
-// Mutation: put the email aside as well, start its turn, or let go of the agent's own.
+// Mutation: put the email aside as well, start its turn, or let go of the agent's own or of the
+// system's.
 func TestAStopOfEmailHoldsNoFullInbox(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -247,12 +248,13 @@ func TestAStopOfEmailHoldsNoFullInbox(t *testing.T) {
 		}
 		emails := s.takesAll(2, "swe")
 		own := s.wakeOf(s.sends(s.takes(email.WhoPerson, "swe"), email.StateUndelivered))
+		bill := s.wakeOf(s.takes(email.WhoSystem, "swe"))
 		s.stops(true)
-		r.arrive(t, append(emails, own)...)
+		r.arrive(t, append(emails, own, bill)...)
 		other := r.post(t, "ceo", "chat:C2", "what is the build status", 100)
-		want := []string{own.ID.String(), other.ID.String()}
+		want := []string{own.ID.String(), bill.ID.String(), other.ID.String()}
 		if got := ran(); !slices.Equal(got, want) {
-			t.Fatalf("beside a full inbox turns started on %v, want on her own email and the chat message, %v", got, want)
+			t.Fatalf("beside a full inbox turns started on %v, want on her own email, the system's and the chat message, %v", got, want)
 		}
 		s.stops(false)
 		if got := ran(); !slices.Equal(got, append(want, emails[0].ID.String())) {

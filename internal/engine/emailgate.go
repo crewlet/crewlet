@@ -63,13 +63,14 @@ func (e *Engine) standingEmails(ctx context.Context, handle string, evs []*event
 	case known && room < len(left):
 		// AN INBOX THAT KEEPS NO MORE ASIDE WOULD BE HELD, and email being off is not to keep an
 		// agent from all its other work. The book hands an email that came over once more, so its
-		// wake is let go. What became of one of the agent's own it hears now, or never.
+		// wake is let go. But a listed system's or site's it hands over once, and so it does with
+		// what became of one of the agent's own: those the agent hears now, or never.
 		log.WarnContext(ctx, "email_wake_let_go", "agent", handle, "wakes", len(wakes), "error", later.Error(),
 			"detail", "the inbox holds as many messages aside as it keeps, so these emails don't wait there: one "+
-				"that came is handed over again later, and the agent is told of its own ones now")
+				"that somebody wrote is handed over again later, and the agent is told of the others now")
 		return slices.DeleteFunc(left, func(ev *events.Event) bool {
 			about, ok := emailOf(ev)
-			return ok && about.State == email.StateAccepted
+			return ok && about.State == email.StateAccepted && !about.Who.Program()
 		}), besideAnswer{}
 	}
 	again := true
