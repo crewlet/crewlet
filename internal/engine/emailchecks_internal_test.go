@@ -1419,9 +1419,9 @@ func TestEveryProcessAsksInAHomeOfItsOwn(t *testing.T) {
 	a, b := newCheckRig(t, emailDoc, models), newCheckRig(t, emailDoc, models)
 	b.e.testNode = "node-b"
 	m := letter(email.WhoPerson, false)
+	tested := a.e.testCheckModel(t.Context(), false) // before an email answers for the model
 	_, _, first := a.In(t.Context(), m)
 	_, _, second := b.In(t.Context(), m)
-	tested := a.e.testCheckModel(t.Context(), false)
 	run := EmailCheckRun{Entry: "big", Provider: model}
 	_, _, tried := mailcheck.In(t.Context(), EmailCheckAsk(a.e.sessions, run, run), m)
 	if err := errors.Join(first, second, tried); err != nil || tested.Answer != coord.MailYes || len(model.homes) != 4 {
@@ -1431,8 +1431,8 @@ func TestEveryProcessAsksInAHomeOfItsOwn(t *testing.T) {
 	for _, home := range model.homes {
 		homes[home] = true
 	}
-	if len(homes) != 4 || model.homes[0] != model.homes[2] {
-		t.Errorf("node-a, node-b, node-a's test and a try beside them ask in the homes %q, want one for node-a and three in all",
+	if len(homes) != 4 || model.homes[0] != model.homes[1] {
+		t.Errorf("node-a's test, node-a, node-b and a try beside them ask in the homes %q, want one for node-a and three in all",
 			model.homes)
 	}
 }
