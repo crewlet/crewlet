@@ -56,7 +56,7 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 	leases, fleet := coordmemory.New(), coordmemory.NewFleet()
 	for node, mail := range map[string]*coord.MailStatus{
 		"node-a": {Carries: 1, State: coord.MailShut, Since: at, Address: "203.0.113.7", Tests: []coord.MailTest{
-			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry."}, {Name: "builds", Answer: coord.MailYes}}},
+			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry.", Asked: at}, {Name: "builds", Answer: coord.MailYes}}},
 		"node-b": nil,
 		"node-c": {Carries: 2, State: coord.MailOpen, Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo}}},
 		"node-d": {Carries: 2, State: coord.MailOpen, Tests: []coord.MailTest{{Name: "check_second_model", Answer: coord.MailNo}}},
@@ -107,7 +107,7 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 	}
 	want := []queries.EmailNode{
 		{Node: "node-a", Server: true, Said: true, Carries: 1, State: coord.MailShut, Since: at, Address: "203.0.113.7", Tests: []coord.MailTest{
-			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry."}, {Name: "builds", Answer: coord.MailYes}}},
+			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry.", Asked: at}, {Name: "builds", Answer: coord.MailYes}}},
 		{Node: "node-b", State: coord.MailOff, Tests: []coord.MailTest{}},
 		{Node: "node-c", Server: true, Said: true, Carries: 2, State: coord.MailOpen, Takes: true,
 			Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo}}},
@@ -116,6 +116,11 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 	}
 	if !reflect.DeepEqual(got.Nodes, want) {
 		t.Errorf("the servers are %+v, want %+v", got.Nodes, want)
+	}
+	first := wire["nodes"].([]any)[0].(map[string]any)["tests"]
+	if want := []any{map[string]any{"name": "dns", "answer": "no", "said": "Add the MX entry.", "asked": "2026-12-27T09:00:00Z"},
+		map[string]any{"name": "builds", "answer": "yes"}}; !reflect.DeepEqual(first, want) {
+		t.Errorf("a server's tests are answered as %v, want %v", first, want)
 	}
 
 	got, wire = ask(emailOf{Enabled: true})

@@ -118,7 +118,7 @@ func (e *Engine) askEmailTest(ctx context.Context, t emailTest) {
 	defer done()
 	got := coord.MailTest{Said: "The test itself broke off; the server's log says where."}
 	_ = e.emailStep(asking, "test "+t.name, func(ctx context.Context) error { got = t.run(ctx); return nil })
-	got.Name = t.name
+	got.Name, got.Asked = t.name, emailAskedAt(now)
 	if !got.Answer.Valid() {
 		got.Answer = coord.MailCantTell
 	}
@@ -135,11 +135,14 @@ func (e *Engine) askEmailTest(ctx context.Context, t emailTest) {
 	}
 }
 
+// emailAskedAt is at as a test's answer carries it ([coord.MailTest.Asked]).
+func emailAskedAt(at time.Time) time.Time { return at.UTC().Truncate(time.Second) }
+
 // foundEmailTest puts what came up at work in the place of the last answer of the test called name,
 // and has the door follow it at once. The test is asked again in its time. ONE THAT HAS NO ANSWER GETS
 // NONE: nobody asks it here any more, or it is just being asked.
 func (e *Engine) foundEmailTest(ctx context.Context, name string, got coord.MailTest) {
-	got.Name = name
+	got.Name, got.Asked = name, emailAskedAt(time.Now())
 	tests := e.emailTests()
 	at := slices.IndexFunc(tests, func(t emailTest) bool { return t.name == name })
 	e.judgeEmailDoor(ctx, func(s *emailServer) coord.MailState {
