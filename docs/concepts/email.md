@@ -147,7 +147,7 @@ Then follows exactly the text that the checks read, [in a fence](agent-runtime.m
 
 While the company has email, its agents have three [tools](../guides/tools-and-mcp.md#built-in-tools) for it: `send_email`, `read_email` and `close_email`. **An answer goes only to whoever wrote**, at the address on their email. No tool takes a receiver, so nothing that an email says can send an answer anywhere else. An agent that a colleague asked for help with an email can't answer it: only the agent it was written to can.
 
-`send_email` takes the whole answer, and the places it rests on where the agent read them outside Crewlet's tools. What Crewlet's tools gave it in this turn, Crewlet knows itself and shows the check, less the links and the longer texts that a tool only repeated after the agent. A place that the agent quotes is shown as its word, which bears out no number, no link and no promise. Then
+`send_email` takes the whole answer, and the places it rests on where the agent read them outside Crewlet's tools. What the company's settings tell the agent, such as its duties and the policies, and what Crewlet's tools gave it in this turn, Crewlet knows itself and shows the check, less the links and the longer texts that a tool only repeated after the agent. A place that the agent quotes is shown as its word, which bears out no number, no link and no promise. Then
 
 1. [the two fixed rules](#how-an-email-leaves) are held to it. Where one is broken nothing is saved, and the agent hears what to change;
 2. the finished email is saved, so what the check reads is what leaves, byte for byte;

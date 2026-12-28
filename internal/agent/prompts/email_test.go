@@ -36,3 +36,31 @@ func TestTheRulesOfEmailAreToldToWhoCanAnswerOne(t *testing.T) {
 		}
 	}
 }
+
+// WHAT THE COMPANY'S SETTINGS TELL AN AGENT IS WHAT ITS EMAIL MAY REST ON, all of it, as its
+// prompt has it: a rule that is missing here is one that the check takes for made up. Of its
+// colleagues nothing is among it, since nobody outside is told who they are.
+//
+// Mutation: leave a section out, or add the roster.
+func TestTheCompanysWordsAreWhatAnEmailMayRestOn(t *testing.T) {
+	t.Parallel()
+	s := engineer()
+	company, seat, unit := s.Org, s.Role, s.unit()
+	company.Mission, company.Vision, company.Policies = "Lamps for all.", "Light by 2030.", []string{"Returns are free for 30 days."}
+	seat.Goal, seat.Backstory = "Answer within a day.", "Ten years of lamps."
+	seat.Responsibilities, seat.BehavioralGuidelines = []string{"Refunds up to 50 euros."}, []string{"Say you, not Sir."}
+	unit.Purpose, unit.Goals = "Look after customers.", []string{"No email waits for two days."}
+	words := CompanyWords(s)
+	for _, told := range []string{company.Mission, company.Vision, company.Policies[0], seat.Goal, seat.Backstory,
+		seat.Responsibilities[0], seat.BehavioralGuidelines[0], unit.Purpose, unit.Goals[0]} {
+		if !strings.Contains(words, told) {
+			t.Errorf("the company's words lack %q:\n%s", told, words)
+		}
+	}
+	if manager := s.manager(); manager == nil || strings.Contains(words, manager.Name) {
+		t.Errorf("the company's words name a colleague, %v:\n%s", manager, words)
+	}
+	if words := CompanyWords(Seat{}); words != "" {
+		t.Errorf("of no seat the company says %q", words)
+	}
+}

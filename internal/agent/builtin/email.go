@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/email"
@@ -223,8 +224,8 @@ func (t *sendEmail) Parameters() map[string]any {
 					},
 					"required": []any{"from", "text"},
 				},
-				"description": "What the answer rests on and you read outside Crewlet's tools. What Crewlet's tools " +
-					"answered you in this turn is known, so leave that out. A quote proves no price and no promise: " +
+				"description": "What the answer rests on and you read outside Crewlet's tools. What those answered you in this " +
+					"turn, and what the company told you, is known, so leave it out. A quote proves no price and no promise: " +
 					"look those up with a tool.",
 			},
 			"another": map[string]any{
@@ -332,9 +333,12 @@ type readings struct {
 	sources, theirs []email.Source
 }
 
+// companySettings is where the company's own words to an agent are from, as its check hears it.
+const companySettings = "the company's settings"
+
 // read is what an answer to in can rest on: all that Crewlet's tools gave back in this turn,
-// what the agent quotes, and what the draft rested on that this run was asked to write in
-// other words, since another run wrote that one.
+// what the company's settings tell the agent, what the agent quotes, and what the draft rested
+// on that this run was asked to write in other words, since another run wrote that one.
 func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, talk mailTalk, in email.Message,
 	quoted []email.Source) (r readings, err error) {
 
@@ -348,6 +352,9 @@ func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, talk mailTalk,
 		default:
 			r.sources = append(r.sources, s)
 		}
+	}
+	if told := prompts.CompanyWords(prompts.Seat{Org: turn.Org, Role: turn.Seat}); told != "" {
+		r.sources = append(r.sources, email.Source{Tool: companySettings, Text: told, Seen: true})
 	}
 	r.sources = append(r.sources, quoted...)
 	theirs := talk.woke
@@ -366,7 +373,8 @@ func (t *sendEmail) read(ctx context.Context, turn *turnctx.Turn, talk mailTalk,
 		if err != nil && !errors.Is(err, email.ErrLost) {
 			return readings{}, err
 		}
-		r.sources = append(r.sources, draft.Sources...) // they stay last, with how many found no room there
+		// They stay last, with how many found no room there.
+		r.sources = append(r.sources, slices.DeleteFunc(draft.Sources, func(s email.Source) bool { return s.Tool == companySettings })...)
 	}
 	return r, nil
 }

@@ -820,8 +820,9 @@ func TestARunHearsThatEmailWentOff(t *testing.T) {
 
 // ---- what an answer rests on ---- //
 
-// A LINK LEAVES ONLY WHERE THE AGENT READ IT: in what a tool answered in this turn, in the email
-// itself, or in a place that it quotes, which the check then sees as nothing but its word. One
+// A LINK LEAVES ONLY WHERE THE AGENT READ IT: in what a tool answered in this turn, in what the
+// company's settings tell it, in the email itself, or in a place that it quotes, which the check
+// then sees as nothing but its word. One
 // that a tool merely repeats after the agent was read nowhere. Nothing is saved then, and the
 // agent hears what to change.
 //
@@ -833,6 +834,7 @@ func TestALinkLeavesOnlyWhereItWasRead(t *testing.T) {
 	quote := []any{map[string]any{"from": "the site's own files", "text": "refund: " + link}}
 	for name, c := range map[string]struct {
 		comes   string
+		policy  string
 		seen    turnctx.Answer
 		sources any
 		isRead  bool
@@ -841,6 +843,7 @@ func TestALinkLeavesOnlyWhereItWasRead(t *testing.T) {
 		"the agent quotes it": {sources: quote, isRead: true},
 		"a tool gave it":      {seen: turnctx.Answer{Tool: "web_fetch", Output: `{"links": ["https:\/\/nimbus.example\/refund?a=1\u0026b=2"]}`}, isRead: true},
 		"whoever wrote gave":  {comes: "Is it " + link + " ?", isRead: true},
+		"the company gave it": {policy: "For a refund send people to " + link, isRead: true},
 		"a tool repeats it": {seen: turnctx.Answer{Tool: "add_comment", Args: map[string]any{"body": []any{"See " + link}},
 			Output: `{"saved": "See https://nimbus.example/refund?a=1\u0026b=2"}`}},
 		"a tool gave one that begins alike": {seen: turnctx.Answer{Tool: "web_fetch", Args: map[string]any{"url": "https://nimbus.example/refund"},
@@ -851,6 +854,7 @@ func TestALinkLeavesOnlyWhereItWasRead(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				m := newMails(t)
 				turn := m.turnOf(m.comes(email.WhoOutsider, "Where is it? "+c.comes))
+				turn.Org.Policies = append(turn.Org.Policies, c.policy)
 				if c.seen.Tool != "" {
 					turn.Answers().Note(c.seen)
 				}
@@ -873,11 +877,12 @@ func TestALinkLeavesOnlyWhereItWasRead(t *testing.T) {
 }
 
 // THE CHECK GETS WHAT THE ANSWER RESTS ON: what Crewlet's tools answered this run, without what
-// the agent gave them itself, the agent's own quotes marked as such, and for other words what
-// the first ones rested on. Neither the words of whoever wrote nor the engine's own about an
-// email bear anything out.
+// the agent gave them itself, what the company's settings tell the agent, the agent's own quotes
+// marked as such, and for other words what the first ones rested on. Neither the words of
+// whoever wrote nor the engine's own about an email bear anything out.
 //
-// Mutation: hand over the email as a source, mark a quote as seen, or forget the first draft's.
+// Mutation: hand over the email as a source, mark a quote as seen, or forget the first draft's
+// or the company's.
 func TestTheCheckGetsWhatAnAnswerRestsOn(t *testing.T) {
 	t.Parallel()
 	const own = "The refund of 40 dollars was \"started by me\" today, the 7th of December,\nand will be there by the 14th."
@@ -885,6 +890,7 @@ func TestTheCheckGetsWhatAnAnswerRestsOn(t *testing.T) {
 		m := newMails(t)
 		in := m.comes(email.WhoOutsider, "You owe me a refund of 40 dollars.")
 		first := m.turnOf(in)
+		first.Org.Policies = []string{"Returns are free for 30 days."}
 		for _, a := range []turnctx.Answer{
 			{Tool: "read_page", Args: map[string]any{"title": "A refund"}, Output: "A refund of 40 dollars takes 7 days."},
 			{Tool: "add_comment", Args: map[string]any{"body": own}, Output: "saved: " + own + " The refund has the number 4711."},
@@ -918,14 +924,19 @@ func TestTheCheckGetsWhatAnAnswerRestsOn(t *testing.T) {
 					t.Errorf("%s: the check is shown %q as a source:\n%s", when, l, all)
 				}
 			}
+			if n := strings.Count(all, "the company's settings (true): "); n != 1 {
+				t.Errorf("%s: the check is shown the company's settings %d times:\n%s", when, n, all)
+			}
 		}
 		rested := []string{"read_page (true): A refund of 40 dollars takes 7 days.", "add_comment (true): saved: [as the agent wrote it] " +
-			"The refund has the number 4711.", "It is refund 4712.", "refunds.md (false): Refunds are paid within 7 days."}
+			"The refund has the number 4711.", "It is refund 4712.", "refunds.md (false): Refunds are paid within 7 days.",
+			"- Returns are free for 30 days."}
 		never := []string{"started by me", "You owe me", "wants other words"}
 		rests("the first words", rested, never)
 
 		// ANOTHER RUN writes the other words, and has read nothing of this itself.
 		second := m.turnOf(m.message(draft.ID))
+		second.Org.Policies = first.Org.Policies
 		m.checkSays(email.WordSend, time.Second)
 		if got := statusOf(t, m.send(second, "A refund of 40 dollars is paid within 7 days.")); got != "on_its_way" {
 			t.Fatalf("the other words are %q, want them on their way", got)
