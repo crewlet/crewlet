@@ -54,9 +54,10 @@ type mails struct {
 	// before is what happens before a part of all this, by its name. An error is its answer.
 	before func(part string) error
 	came   int
-	ahead  time.Duration // of the book's clock, so that of two emails one is always the newer
-	behind bool          // whether this node has yet to hear of every email
-	lost   error         // what comes in the place of the word that an email was saved
+	ahead  time.Duration       // of the book's clock, so that of two emails one is always the newer
+	behind bool                // whether this node has yet to hear of every email
+	lost   error               // what comes in the place of the word that an email was saved
+	broken map[uuid.UUID]error // why what an email says can't be read
 }
 
 // emailDepsOver are the tools' dependencies over a book, in a company that has email.
@@ -173,6 +174,12 @@ func (m *mails) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
 	if err := m.begin("Body"); err != nil {
 		return email.Body{}, err
 	}
+	m.mu.Lock()
+	err := m.broken[id]
+	m.mu.Unlock()
+	if err != nil {
+		return email.Body{}, err
+	}
 	return m.Book.Body(ctx, id)
 }
 
@@ -261,6 +268,16 @@ func (m *mails) takes(a email.Arrival) email.Message {
 	s, err := m.Take(m.Context(), a)
 	m.must(err)
 	return m.message(s.ID)
+}
+
+// breaks has nobody read what in says, because of err.
+func (m *mails) breaks(in email.Message, err error) {
+	m.set(func(m *mails) {
+		if m.broken == nil {
+			m.broken = map[uuid.UUID]error{}
+		}
+		m.broken[in.ID] = err
+	})
 }
 
 // comes is an email to agent-cto that the check let through, in the conversation of on where
@@ -408,8 +425,8 @@ func (m *mails) rests(id uuid.UUID) string {
 
 // AN ANSWER GOES ONLY TO WHO WROTE. No tool takes a receiver, an address in the text changes
 // nothing, and the email that is made is to the address on the email that came. In a turn that
-// is about no email of the agent's own, about a system's, or about one that another agent
-// answers, nothing is sent at all.
+// is about no email of the agent's own, about a system's or a site's, or about one that another
+// agent answers, nothing is sent at all.
 //
 // Mutation: answer in any turn, or in the thread that the turn's conversation names while it
 // works for somebody of another one.
@@ -477,7 +494,10 @@ func TestAnAnswerGoesOnlyToWhoWrote(t *testing.T) {
 		}, tools.RefusalForbidden, "to another agent, who alone can answer them"},
 		"a system's email": {func(m *mails) *turnctx.Turn {
 			return m.turnOf(m.comes(email.WhoSystem, "x"))
-		}, tools.RefusalForbidden, "nobody reads an answer to it"},
+		}, tools.RefusalForbidden, "A system or a site that the company listed sent this email, and nobody reads an answer to it"},
+		"a site's email": {func(m *mails) *turnctx.Turn {
+			return m.turnOf(m.comes(email.WhoSite, "x"))
+		}, tools.RefusalForbidden, "A system or a site that the company listed sent this email, and nobody reads an answer to it"},
 		"a copy": {func(m *mails) *turnctx.Turn {
 			first := m.takes(m.written(email.WhoOutsider, "x", "agent-ceo", "agent-cto"))
 			all, _, err := m.List(m.Context(), email.Filter{Agent: "agent-cto"})
