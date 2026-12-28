@@ -33,7 +33,7 @@ func nodesAwayEntry() string {
 	return entry
 }
 
-// NodesAway reads the nodes away, ALSO WHILE A MEMBER REFUSES IT ([getThoughRefused]): one whose
+// NodesAway reads the nodes away, ALSO WHILE THEIR LEADER REFUSES IT ([getThoughRefused]): one whose
 // list of streams stopped does until it restarts, and no node is told to restart without this
 // record. An old answer lets nobody go, since a claim is written at the version it was read at.
 func (f *FleetStore) NodesAway(ctx context.Context) (coord.NodesAway, error) {

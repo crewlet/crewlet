@@ -7,7 +7,6 @@ import (
 	"maps"
 	"slices"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -273,10 +272,11 @@ func TestATombstoneAReplicaServedIsReadFromTheLeaderOnACluster(t *testing.T) {
 // which delivers what held when it stopped. A third of the listings gave a node that was
 // gone, or a run that was deleted, for as long as the copy stood.
 //
-// WHERE THE STOPPED COPY LED, its member refuses for a stream without a leader for good,
-// so a listing may fail there, and may not answer with what is old.
+// NOR DOES IT FAIL WHERE THE STOPPED COPY LED, though its member then refuses, for a stream
+// without a leader, every question that the leader is asked through it (#4008).
 //
-// Mutation: skip [leaderReader.past], and both cases are red.
+// Mutation: skip [leaderReader.past], and both cases are red; take the first answer to a
+// question of the leader ([jsapi.ServeEveryAnswer]), and the one that led is.
 func TestAListingIsNeverAnsweredFromACopyThatStopped(t *testing.T) {
 	for _, led := range []bool{false, true} {
 		t.Run(fmt.Sprintf("the stopped copy led %t", led), func(t *testing.T) {
@@ -318,13 +318,9 @@ func TestAListingIsNeverAnsweredFromACopyThatStopped(t *testing.T) {
 			}
 
 			// ENOUGH THAT ONE LANDS ON THE STOPPED COPY: none of them does once in
-			// twenty-five million runs. Fewer where it led, each waiting out refusals.
-			each := 14
-			if led {
-				each = 4
-			}
+			// twenty-five million runs.
+			const each = 14
 			var listings sync.WaitGroup
-			var answered atomic.Int32
 			for i, store := range stores {
 				listings.Go(func() {
 					for range each {
@@ -335,23 +331,18 @@ func TestAListingIsNeverAnsweredFromACopyThatStopped(t *testing.T) {
 						cancel()
 						got := scopesOf(t, latest)
 						switch {
-						case err == nil && maps.Equal(got, want):
-							answered.Add(1)
-						case err == nil:
+						case err != nil:
+							t.Errorf("list through member %d: %v", i, err)
+							return
+						case !maps.Equal(got, want):
 							t.Errorf("listed through member %d: %v, want %v: member %d's copy stopped before",
 								i, got, want, stopped)
-							return
-						case !led || !errors.Is(err, coord.ErrUnavailable):
-							t.Errorf("list through member %d: %v", i, err)
 							return
 						}
 					}
 				})
 			}
 			listings.Wait()
-			if answered.Load() == 0 {
-				t.Error("no listing was answered, so none was held against the leader")
-			}
 		})
 	}
 }
