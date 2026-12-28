@@ -232,11 +232,11 @@ func homePut() string {
 	// ([homeTaken]). ONE LOCK AT A TIME: the file's is let go before the link's is asked for, so no
 	// two runs wait for each other, and none is broken as its holder waits. One not had fails the
 	// put-back, its records standing, so the next look finishes it.
-	// `hpriv` gives a copy of the run's own back under the file's, for a hold that came
-	// once its directory took one.
+	// `hpriv` gives a copy of the run's own back under the file's, for a hold that came once its directory took one.
 	//
-	// `hcut FILE`: FILE is what a put-back cut short had written of the person's own
-	// ([heldBegun]), FILE read last, so that nothing runs between that and what goes by it: with no number, an empty one alone.
+	// `hcut FILE`: FILE is what a put-back cut short had written of the person's own ([heldBegun]), read last, so
+	// that nothing runs between that and what goes by it: with no number, an empty one alone. Asked again, it is
+	// the same file as it read then (hpf): the mark names by then what stands there as the write begins.
 	// `haside WHY` moves what stands at the file's place to a name of its own.
 	place, own := `"$crh`+heldPlace+`"`, `{ [ -f "$crh" ] && [ ! -L "$crh" ]; }`
 	return strings.NewReplacer("PLACE", place, "OWN", own, "SHARED", heldShared, "KEEPS", heldKeeps, "BEGUN", heldBegun,
@@ -252,7 +252,7 @@ func homePut() string {
 			`[ -n "$hwt" ] || hwt=$hwa; [ -n "$hqu" ] || { hstill "$hwa" || hqa=$?; hstill "$hwt" || hqt=$?; }; ` +
 			`hlived() { [ -n "${che-}" ] || return 0; hql=PLACE; [ -z "${o-}" ] || [ ! -f "$k.d/$o" ] || hql=$k.d/$o; [ -f "$hql" ] && [ "$hql" -nt "$1" ]; }; ` +
 			`hcut() { [ -f "$hbk" ] && [ ! -L "$hbk" ] && [ -f "$1" ] && hsc=$(cat "$hbk") && hino "$1" && hsa=$(od -An -v -tx1 "$crh" 2> /dev/null) && hsb=$(od -An -v -tx1 "$1" 2> /dev/null) || return 1; ` +
-			`[ "$hin" = "${hsc#*:}" ] || [ -z "${hsc#*:}$hsb" ] || return 1; case $hsa in "$hsb"*) hed=${hsc%%:*} hpc=1; return 0;; esac; return 1; }; hsince() { ! hlived "$1"; }; hpc=; ` +
+			`[ "$hin" = "${hsc#*:}" ] || [ -z "${hsc#*:}$hsb" ] || return 1; [ -z "$hpc" ] || [ "$hpf" = "$hin:$hsb" ] || return 1; case $hsa in "$hsb"*) hed=${hsc%%:*} hpc=1 hpf=$hin:$hsb; return 0;; esac; return 1; }; hsince() { ! hlived "$1"; }; hpc=; ` +
 			`hlost() { if ! OWN; then if hwas "$crn"; then hkept "$crh"; echo "crewlet: $crl was not put back: no record says where it lay, so what stands there may still be the run's. ` +
 			`As it was before the run, a link to $hwv, it is $hqk, until this box is removed" >&2; rm -f "$hqk"; ln -s -- "$hwv" "$hqk"; return "$?"; fi; [ ! -f "$crn" ] || [ ! -e "$crl" ] || echo "crewlet: $crl was not put back: no record says where it lay. There was none before the run, and what stands there may still be the run's" >&2; return 0; fi; ` +
 			`hkept "$crh"; echo "crewlet: $crl was not put back: no record says where it lay, so what stands there may still be the run's. ` +
@@ -623,7 +623,7 @@ func heldBack() string {
 		// there but that one. FILE's number is asked for BEFORE that question: a file saved between has another, and is a person's.
 		`[ -w "$1" ] && hmode "$2" && hbm=$hmo && hmode "$1" && { { [ -z "${hbk-}" ] || hbeg "$hbk" "$1"; } && ` +
 		`{ [ "$hbm" = "$hmo" ] || { hours && [ -f "$1" ] && [ ! -L "$1" ] && hino "$1" && hzshut "$1" "$2" && [ ! -L "$1" ] && chmod 600 "$1" && hbc=$hin hbq=600; } || :; } && { hours || { ! hshut "$1" || chmod "$hbm" "$1"; false; }; } && ` +
-		`{ hbo=${hed-}; hnew "$1"; [ "$hbo" = "${hed-}" ] || [ -z "${hbk-}" ] || hbeg "$hbk" "$1"; } && { hino "$1"; hbj=$hin; hzstill "$1" || { ! hshut "$1" || chmod "$hmo" "$1"; hzn=1; false; }; } && [ ! -L "$1" ] && hzmark "$hbj" && cat > "$1"; } < "$2"; fi 2> /dev/null && hmode "$2" && hbm=$hmo && hmode "$hbt" && ` +
+		`{ hino "$1"; hbj=$hin hbo=${hed-}; hnew "$1"; [ "$hbo" = "${hed-}" ] || [ -z "${hbk-}" ] || hbeg "$hbk" "$1"; } && { hzstill "$1" || { ! hshut "$1" || chmod "$hmo" "$1"; hzn=1; false; }; } && [ ! -L "$1" ] && hzmark "$hbj" && cat > "$1"; } < "$2"; fi 2> /dev/null && hmode "$2" && hbm=$hmo && hmode "$hbt" && ` +
 		`{ [ -z "$hbm" ] || [ "$hbm" = "$hmo" ] || { [ "$hbt" = "$1" ] && [ "$hmo" != "$hbq" ]; } || [ -L "$hbt" ] || { ! hshut "$hbt" && ! hsame "$2" "$hbt"; } || [ -L "$hbt" ] || chmod "$hbm" "$hbt" 2> /dev/null || echo "crewlet: $4 was put back, but not its mode $hbm" >&2; } && ` +
 		`{ { [ ! "$hbt" -nt "$2" ] && [ ! "$2" -nt "$hbt" ]; } || [ -L "$hbt" ] || ! hsame "$2" "$hbt" || [ -L "$hbt" ] || touch -c -r "$2" "$hbt" 2> /dev/null || :; } && ` +
 		`{ [ "$hbt" = "$1" ] || { hours && hlink "$hbt" "$1" "${hbk-}" && rm -f "$hbt"; }; } && ` +

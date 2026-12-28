@@ -2560,6 +2560,47 @@ func TestAnEditAPutBackCutShortWroteOverIsSaid(t *testing.T) {
 	}
 }
 
+// A FILE SAVED IN THE PLACE OF A PIECE, as the put-back that was cut short in it is finished, is never written over
+// unsaid, though it reads as a beginning of the person's own too: it is another file than the mark names. It stands, or is
+// set aside and named, or its edit is said to be gone. With nobody saving, an empty piece is made whole and nothing said.
+//
+// Mutations, each red: go by the text alone, whichever file it is in; or by the mark alone, as it stands by then.
+func TestAFileSavedAsAPieceIsFinishedIsNotTakenForIt(t *testing.T) {
+	t.Parallel()
+	shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
+	for _, layout := range []string{"a file", "a link"} {
+		t.Run(layout, func(t *testing.T) {
+			t.Parallel()
+			for _, argv := range shells {
+				h := newPlacedHome(t, argv, layout)
+				h.aged()
+				putAt(t, h.target, "")
+				putAt(t, h.held+heldBegun, ":"+inodeOf(t, h.target))
+				if said := h.over(true); said != "" || readAt(h.target) != h.own || len(h.kept()) != 0 {
+					t.Errorf("under %s, with nobody saving, the file holds %q, %q is kept; said %q", argv[0], readAt(h.target), h.kept(), said)
+				}
+			}
+			for n, steps := 1, 1; n <= steps; n++ {
+				h := newPlacedHome(t, shells[n%len(shells)], layout)
+				h.aged()
+				theirs := h.own[:len(h.own)-1]
+				putAt(t, h.target, h.own[:len(h.own)/2])
+				putAt(t, h.held+heldBegun, ":"+inodeOf(t, h.target))
+				other := "printf %s " + shellword.Quote(theirs) + " > " + h.target + ".new; mv -f " + h.target + ".new " + h.target
+				_, said, started := whileAt(t, h.argv, n, h.putBack(true), other, false)
+				if steps = started; n > steps {
+					break // it came to nothing
+				}
+				last := said[0] + h.over(true)
+				at, kept := h.kept()[theirs]
+				if readAt(h.target) != theirs && (!kept || !strings.Contains(last, at)) && !strings.Contains(last, "changed after the run") {
+					t.Errorf("saved as program %d of %d started: the file holds %q, and no word is said of the save: %q", n, steps, readAt(h.target), last)
+				}
+			}
+		})
+	}
+}
+
 // WHAT SOMEBODY MAKES WHERE NOTHING STANDS, as a put-back is about to fill that place, is never
 // written over or deleted, a directory with all in it neither: it is still there, or set aside and
 // named, or the put-back that follows says the edit is gone.
