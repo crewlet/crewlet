@@ -150,3 +150,20 @@ test("a redraw a gateway refused says who answered and names no field", async ()
   expect(screen.queryByText(/blocked by policy/)).toBeNull();
   expect(onRefused).not.toHaveBeenCalled();
 });
+
+test("a module's text is listed empty and shown once its program wrote it", async () => {
+  stubFetch(() =>
+    engineJson({ public: { text: "trust acme", language: "sh", drawn_from: ["slug"], live: true } }),
+  );
+  render(
+    <LiveBlock
+      kind="cloud"
+      field="authority"
+      view={{ text: "", language: "sh", drawn_from: ["slug"], live: true }}
+      typed={{ slug: "acme" }}
+    />,
+  );
+  expect(screen.getByText("Writing this block…")).toBeTruthy();
+  await eventually(() => expect(document.body.textContent).toContain("trust acme"));
+  expect(screen.queryByText("Writing this block…")).toBeNull();
+});

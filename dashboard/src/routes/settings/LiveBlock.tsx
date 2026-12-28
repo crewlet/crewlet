@@ -61,7 +61,8 @@ export function useMintFirst(
 type Drawn = { view: SetupPublicView } | { note: string; atField: boolean };
 
 /**
- * A live block, drawn first as the engine listed it and then from what is
+ * A live block, drawn first as the engine listed it (nothing for an installed
+ * module's, which its program writes once asked) and then from what is
  * typed in `typed` (the fields it is drawn from), the latest answer winning.
  */
 export function LiveBlock({
@@ -83,7 +84,8 @@ export function LiveBlock({
   useEffect(() => {
     refused.current = onRefused;
   });
-  const [drawn, setDrawn] = useState<Drawn>({ view });
+  // A MODULE'S TEXT IS LISTED EMPTY: its program writes it only once the form asks.
+  const [drawn, setDrawn] = useState<Drawn | undefined>(view.text ? { view } : undefined);
   const latest = useRef(0);
   const asked = JSON.stringify(typed);
   useEffect(() => {
@@ -116,6 +118,7 @@ export function LiveBlock({
     }, REDRAW_MS);
     return () => clearTimeout(timer);
   }, [kind, field, asked]);
+  if (!drawn) return <Callout variant="neutral" title="Writing this block…" live="polite" />;
   if ("note" in drawn) {
     return drawn.atField ? (
       <Callout variant="neutral" title="Fix the answer above to see the block" live="polite" />

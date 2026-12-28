@@ -18,6 +18,13 @@ company:
       kind: text
       label: Trust anchor
       shape: {pattern: "acme:(?P<account>[0-9]+):anchor/(?P<id>[a-z0-9]+)(?:/(?P<profile>[a-z]+))?", says: "acme:, the account, :anchor/ and its id"}
+      run:
+        by: program
+        label: Setup script
+        hint: Run it in the shell of Acme Cloud's console.
+        more: It makes the role that agents sign in to, and is safe to run again.
+        language: sh
+        from: [company.slug, company.region, company.authority]
   keeps:
     authority: {secret: true, make: authority}
     key: {secret: true, make: es256}

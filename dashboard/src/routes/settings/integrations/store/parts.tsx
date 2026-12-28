@@ -16,6 +16,7 @@ import {
   MessageSquareGlyph,
   PlugGlyph,
   ServerGlyph,
+  SquareTerminalGlyph,
   UsersGlyph,
   WrenchGlyph,
 } from "@crewlethq/icons/glyphs";
@@ -104,6 +105,17 @@ export function Asks({ asks, also = false }: { asks: ModuleAsks; also?: boolean 
             When you turn the agent off or paste another, it stops working everywhere. Give each
             agent one of its own.
           </p>
+        </Row>
+      )}
+      {asks.runs.length > 0 && (
+        <Row
+          glyph={<SquareTerminalGlyph size="sm" aria-hidden />}
+          title={title("Gives you something to run there")}
+        >
+          {asks.runs.map((r) => (
+            <p key={r.name}>{r.label}</p>
+          ))}
+          <p>It runs with your own rights there. You see all of it first.</p>
         </Row>
       )}
       {asks.trips.length > 0 && (

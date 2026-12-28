@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/host/protocol"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 const api = "https://api.meter.example.com"
@@ -256,16 +257,14 @@ func TestAQuestionSaysEveryAnswerAndNoSecret(t *testing.T) {
 // TestAProgramIsToldWhatAVendorIsToTrust holds that a key the engine made is told by what
 // it shows of itself, and the key only by that there is one.
 func TestAProgramIsToldWhatAVendorIsToTrust(t *testing.T) {
-	file, err := os.ReadFile("../testdata/cloud.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := benchOf(t, file)
+	b := benchOf(t, []byte(moduletest.Cloud))
 	b.stored = map[string]any{"agent.name of ada": "Ada", "company.slug": "acme", "company.region": "eu-1", "company.anchor": "acme:42:anchor/ab1"}
 	for place, m := range map[string]module.Make{"company.authority": module.MakeAuthority, "company.key": module.MakeES256} {
-		if b.stored[place], err = m.New(time.Now()); err != nil {
+		secret, err := m.New(time.Now())
+		if err != nil {
 			t.Fatal(err)
 		}
+		b.stored[place] = secret
 	}
 	var raw json.RawMessage
 	if _, err := b.tool(t, "explain", func(_ context.Context, q asktest.Question) (any, error) { raw = q.Raw; return ToolAnswer{}, nil }); err != nil {

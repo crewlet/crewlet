@@ -93,6 +93,12 @@ interface ModulePermission {
   label: string;
 }
 
+/** A text the module writes for a person to run at the app, by the setting it answers. */
+interface ModuleRun {
+  name: string;
+  label: string;
+}
+
 /** One way a person is sent to the app and back, by what its button says. */
 interface ModuleTrip {
   name: string;
@@ -125,6 +131,8 @@ export interface ModuleAsks {
   permissions: ModulePermission[];
   /** What an agent signs in with is ended there once it is turned off or gets another. */
   ends: boolean;
+  /** What a person runs there with their own rights, to set the app up. */
+  runs: ModuleRun[];
   /** What a person is sent there for, to approve what an agent then works with. */
   trips: ModuleTrip[];
   /** What the engine takes its word on. */

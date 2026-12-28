@@ -34,7 +34,9 @@
 // makes that key and keeps it ([Make]): [MakeES256] signs a token, and [MakeAuthority]
 // vouches for the [Certificate] a request is signed with. The private half stands nowhere
 // but there. The public half, which the vendor is given once, is read as any other value
-// is ([Make.Publics]), so a page can show it and a program can be told it.
+// is ([Make.Publics]), so a page can show it and a program can be told it. Where a person
+// gives it to the vendor by running something there, the program writes that text
+// ([Run]), and what it prints answers a setting.
 //
 // # What a definition cannot do
 //

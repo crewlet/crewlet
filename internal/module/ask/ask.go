@@ -36,6 +36,10 @@ const (
 	// ([Asker.KeepWebhook], [Asker.RemoveWebhook]).
 	DoWebhook Do = "webhook"
 
+	// DoDraw is the text a person runs at the vendor, from what the form holds
+	// ([Asker.Draw]).
+	DoDraw Do = "draw"
+
 	// DoTool is an agent's call of a tool ([Asker.Tool]), and DoPlan what a call would
 	// change of one that asks an administrator ([Asker.Plan]).
 	DoTool Do = "tool"
@@ -83,7 +87,7 @@ const (
 )
 
 // Dos is every question.
-var Dos = []Do{DoCompany, DoWebhook, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange, DoTrip, DoTripBack,
+var Dos = []Do{DoCompany, DoWebhook, DoDraw, DoTool, DoPlan, DoCheck, DoHolds, DoAtlas, DoOptions, DoAccounts, DoChange, DoTrip, DoTripBack,
 	DoCodeChange, DoCodeChecks, DoCodeContains, DoCodeMerge, DoCodeRepositories, DoCodeBranches,
 	DoCodeCommit, DoCodeFiles, DoCodeFile}
 
@@ -175,6 +179,9 @@ type allowed struct {
 	// ([call.Early]) is no answer then, or an account that is still being set up would be
 	// taken for one that is gone.
 	records bool
+
+	// silent says that it may send nothing.
+	silent bool
 
 	// keep seals what a request brings, nil where the question keeps nothing.
 	keep Keeper

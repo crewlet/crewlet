@@ -48,6 +48,7 @@ const ASKS: ModuleAsks = {
     { name: "pull_requests", label: "Pull requests" },
   ],
   ends: true,
+  runs: [{ name: "anchor", label: "Setup script for the account agents work in" }],
   trips: [{ name: "install", label: "Approve the app for a whole workspace at Payments" }],
   jobs: ["code_host"],
 };

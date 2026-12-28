@@ -50,6 +50,7 @@ const NOTHING: ModuleAsks = {
   accounts: false,
   permissions: [],
   ends: false,
+  runs: [],
   trips: [],
   jobs: [],
 };
@@ -80,6 +81,7 @@ const ASKS: ModuleAsks = {
   accounts: true,
   permissions: [],
   ends: true,
+  runs: [{ name: "anchor", label: "Setup script" }],
   trips: [{ name: "install", label: "Install at Stripe" }],
   jobs: ["code_host", "code_files"],
 };
@@ -284,6 +286,8 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "Runs a program of its own",
     "Makes accounts for your agents",
     "Ends what an agent signs in with",
+    "Gives you something to run there",
+    "Setup script",
     "Sends you there to approve",
     "Install at Stripe",
     "Answers for your company's code",

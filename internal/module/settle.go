@@ -229,6 +229,7 @@ func (r *reader) settle(d *Definition) {
 			perAgent[u.spot.auth] = true
 		}
 	}
+	r.settleRuns(d, values[companyHalf])
 	r.settleProgram(d)
 	r.settleOutgoing(d, perAgent)
 	r.settleServed(values)
