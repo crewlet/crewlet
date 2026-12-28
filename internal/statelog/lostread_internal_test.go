@@ -63,6 +63,7 @@ func TestWhatANodeHadReadIsLostOnlyWhereNothingHoldsIt(t *testing.T) {
 		"of a log that was deleted":              {known: []KnownRead{says(WitnessRegister, other)}, by: WitnessRegister},
 		"the rows hold it":                       {rows: &rows{live, 0, 9, 9}, known: []KnownRead{says(WitnessNode, stood(0, 9, 9))}},
 		"the rows are before it":                 {rows: &rows{live, 0, 6, 6}, known: []KnownRead{says(WitnessNode, stood(0, 9, 9))}, by: WitnessNode},
+		"they are, by a record stored since":     {rows: &rows{live, 0, 2, 10}, known: []KnownRead{says(WitnessNode, stood(0, 9, 9))}, by: WitnessNode},
 		"the rows went on past where it was":     {rows: &rows{live, 0, 6, 6}, known: []KnownRead{says(WitnessNode, stood(0, 5, 4))}, by: WitnessNode},
 		"the rows were re-anchored past it":      {rows: &rows{live, 1, 3, 3}, known: []KnownRead{says(WitnessNode, stood(0, 9, 9))}},
 		"the snapshot reaches furthest":          {known: []KnownRead{says(WitnessNode, stood(0, 6, 6)), says(WitnessSnapshot, stood(0, 9, 9))}, by: WitnessSnapshot},

@@ -283,7 +283,7 @@ func rowsRead(ctx context.Context, db ReadEstate, log LogReader, cp Checkpoint, 
 //
 // ROWS STORED LATER DON'T HOLD IT WHERE THE LOG THEY ARE ON DOESN'T: started over on a log from an older copy, they
 // read on past that place by what others wrote there since. Where that can't be compared any more they do, unless the
-// question is open.
+// question is open. ROWS THAT END BELOW IT NEVER DO, whenever they were stored.
 func readAlready(ctx context.Context, log LogReader, cp Checkpoint, held bool, stood coord.StoodIn, live time.Time,
 	first uint64, open bool) (bool, error) {
 
@@ -295,6 +295,8 @@ func readAlready(ctx context.Context, log LogReader, cp Checkpoint, held bool, s
 		return at.Generation > 0 && (SameRecord(cp.KeyedTo, live) || cp.KeyedTo.After(stood.StreamCreatedAt)), nil
 	case at.Generation != stood.Generation:
 		return at.Generation > stood.Generation, nil
+	case at.Seq < stood.Seq:
+		return false, nil
 	case SameRecord(cp.StoredAt, stood.StoredAt):
 		return true, nil
 	case !cp.StoredAt.After(stood.StoredAt):
