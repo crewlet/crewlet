@@ -45,7 +45,7 @@ func Due(v View, l Limits, r email.Ripe) ([]email.Message, error) {
 	}
 	domains := map[string]bool{}
 	for _, domain := range r.Domains {
-		domains[d.key(ColumnDomain, owner(domain))] = true
+		domains[d.key(ColumnDomain, Owner(domain))] = true
 	}
 	ripe := &ripe{decision: d, Ripe: r, domains: domains, inHand: map[string]int{}, taken: map[string]bool{}}
 	var out []email.Message
