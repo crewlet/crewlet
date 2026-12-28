@@ -1,13 +1,18 @@
 package emaildomain_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
@@ -135,6 +140,92 @@ func TestAnEmailToSeveralAgentsHasOneFile(t *testing.T) {
 	}
 }
 
+// alone is the rows of a company that gets one email after another: a decision that keeps one and
+// has no file asks for it, and each that comes later finds the email there.
+type alone struct {
+	emaildomain.Rows
+	mu    sync.Mutex
+	taken map[string]bool
+}
+
+func (a *alone) Take(_ context.Context, in email.Arrival, file *objstore.Object) (emaildomain.Decided, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.taken[in.MessageID] && file == nil {
+		return emaildomain.Decided{NeedsFile: true}, nil
+	}
+	a.taken[in.MessageID] = true
+	return emaildomain.Decided{Standing: email.Standing{State: email.StateAccepted}}, nil
+}
+
+// slowFiles store nothing before a case lets them, and count what they were given.
+type slowFiles struct {
+	emaildomain.Files
+	given atomic.Int64
+	next  chan error // what the next one comes to
+}
+
+func (f *slowFiles) Keep(context.Context, emaildomain.File) (objstore.Object, error) {
+	f.given.Add(1)
+	return objstore.Object{}, <-f.next
+}
+
+// AN EMAIL IS STORED ONCE, HOWEVER MANY CONNECTIONS BRING IT AT THE SAME TIME. All of them wait for
+// one check, whose end lets them go together, and one stranger's servers may hold eight. Each more
+// file of 25 MB is one that no row names and no limit counts. Another email waits for none of that,
+// one whose sender has left waits no longer, and where the first could not be stored the next one is.
+//
+// Mutation: ask for no turn in Book.Take, or for the same one for every email, or keep the turn of
+// one that could not be stored.
+func TestAnEmailBroughtByManyAtOnceIsStoredOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		files := &slowFiles{next: make(chan error)}
+		defer close(files.next)
+		b, err := emaildomain.NewBook(&alone{taken: map[string]bool{}}, files, &emaildomain.Moves{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var taken, failed atomic.Int64
+		var talks sync.WaitGroup
+		bring := func(ctx context.Context, i int) {
+			talks.Go(func() {
+				switch s, err := b.Take(ctx, arrival(t, i)); {
+				case err != nil:
+					failed.Add(1)
+				case s.State == email.StateAccepted:
+					taken.Add(1)
+				}
+			})
+		}
+		stands := func(when string, given, went, broke int64) {
+			t.Helper()
+			synctest.Wait()
+			if files.given.Load() != given || taken.Load() != went || failed.Load() != broke {
+				t.Fatalf("%s %d files were given to the store, %d emails were taken and %d not; want %d, %d and %d", when,
+					files.given.Load(), taken.Load(), failed.Load(), given, went, broke)
+			}
+		}
+		left, leave := context.WithCancel(t.Context())
+		for range 11 {
+			bring(t.Context(), 1)
+		}
+		stands("while the first is stored", 1, 0, 0)
+		bring(left, 1)
+		synctest.Wait()
+		leave()
+		stands("once a sender has left", 1, 0, 1)
+		files.next <- errors.New("the store is away")
+		stands("after the first could not be stored", 2, 0, 2)
+		bring(t.Context(), 2)
+		stands("with another email beside it", 3, 0, 2)
+		files.next <- nil
+		files.next <- nil
+		stands("in the end", 3, 11, 2)
+		talks.Wait()
+	})
+}
+
 // AN ORIGINAL IS KEPT WHOLE OR ITS EMAIL IS NOT TAKEN: what an admin gets back has to be
 // what the sender's server handed over, and a server that broke off sends it again.
 //
@@ -228,5 +319,41 @@ func TestTheLargestRecordFitsWhatTheLogAdmits(t *testing.T) {
 	}
 	if largest < emaildomain.MaxRecordBytes/2 {
 		t.Errorf("the largest record is %d bytes, and the log is declared for %d", largest, emaildomain.MaxRecordBytes)
+	}
+}
+
+// NO RECORD NAMES A FILE THAT THE COLLECTOR MAY HAVE DELETED. It takes a file no row names a day
+// after its key was made, and asks nobody: it counts on every row being written within half a day of
+// that. A machine that slept between the two would tell the other side that its email was taken, and
+// nobody could ever read it. The email is brought again, or its agent asked once more, with a new
+// file.
+//
+// Mutation: leave the age of the key out of Log.decide, or take the clock of the log for it.
+func TestNoRecordNamesAFileThatMayBeGone(t *testing.T) {
+	t.Parallel()
+	n, _ := open(t)
+	in := n.accepted(t, 1)
+	stored := func(ago time.Duration) *objstore.Object {
+		return &objstore.Object{Key: objstore.KeyAt(time.Now().Add(-ago)), Hash: objstore.HashOf(nil), Size: 1}
+	}
+	fresh, stale := objstore.RecordWithin-time.Minute, objstore.RecordWithin+time.Minute
+	if d, err := n.rows.Take(t.Context(), arrival(t, 2), stored(stale)); !errors.Is(err, emaildomain.ErrUploadStale) || d.Standing.State != "" {
+		t.Errorf("an email whose file is older than that: %+v, %v", d, err)
+	}
+	if d, err := n.rows.Write(t.Context(), answer(in), stored(stale)); !errors.Is(err, emaildomain.ErrUploadStale) || d.Standing.State != "" {
+		t.Errorf("an answer whose file is older than that: %+v, %v", d, err)
+	}
+	if left := n.named(t); len(left) != 1 {
+		t.Errorf("the rows name %v, want the first email's file alone", left)
+	}
+	if d, err := n.rows.Take(t.Context(), arrival(t, 2), stored(fresh)); err != nil || d.Standing.State != email.StateAccepted {
+		t.Errorf("an email whose file is younger: %+v, %v", d, err)
+	}
+	if d, err := n.rows.Write(t.Context(), answer(in), stored(fresh)); err != nil || d.Standing.State != email.StateChecking {
+		t.Errorf("an answer whose file is younger: %+v, %v", d, err)
+	}
+	// ONE THAT KEEPS NOTHING NAMES NO FILE, however old the one is that came with it.
+	if d, err := n.rows.Take(t.Context(), arrival(t, 2), stored(stale)); err != nil || d.Standing.State != email.StateAccepted {
+		t.Errorf("an email that was taken before: %+v, %v", d, err)
 	}
 }

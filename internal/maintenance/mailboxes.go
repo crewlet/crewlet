@@ -25,9 +25,9 @@ import (
 // registry's clock (ADR-0210), and the CAS; the broker backstops mailboxes with
 // no record, found by seat ID (the handle is only a label). Absence is
 // observed, never inferred; unknown is never absent. A retirement marks first
-// (a dead sweep resumes), holds the seat's lease, re-homes its work, ends runs
-// then sessions before deleting any subscription, and is undone and retried
-// if it cannot. Memory is not retired.
+// (a dead sweep resumes), holds the seat's lease, re-homes its work, ends runs,
+// then sessions, then deletes its emails before any subscription, and is undone
+// and retried if it cannot. Memory is not retired.
 
 // MailboxRetirementGrace is how long a seat must have been absent from the
 // active revision before its mailbox is deleted.
@@ -202,6 +202,17 @@ type SeatSessionRetirer func(ctx context.Context, seat uuid.UUID, handle string,
 // retried, since a seat whose mailbox is gone is one no later sweep retires.
 type SeatWorkRehomer func(ctx context.Context, seat uuid.UUID, handle string, retiring time.Time) error
 
+// SeatEmailEraser deletes the emails of a seat whose mailbox is being retired,
+// with what the company counted of them, while the retirement holds the seat's
+// lease. THE SEAT'S ID selects the seat, for [SeatRunRetirer]'s reason; handle is
+// a label, empty for a mailbox only the broker's listing found.
+//
+// AFTER ITS RUNS ARE ENDED, so none writes another one. An error means some may be
+// left, and the retirement is undone and retried: an address that is given to
+// another agent finds the mailbox and the emails of the one before it or neither,
+// and no later sweep would delete them once the record is gone.
+type SeatEmailEraser func(ctx context.Context, seat uuid.UUID, handle string) error
+
 // SeatRoster reads the agent seats of the company the fleet is running: the
 // revision the activation pointer names.
 //
@@ -266,6 +277,10 @@ type MailboxOptions struct {
 	// estate, not about this node.
 	Sessions SeatSessionRetirer
 
+	// Emails deletes a retired seat's emails after its runs and before its
+	// subscriptions. Required, for Sessions' reason.
+	Emails SeatEmailEraser
+
 	// RetireBudget overrides [mailboxRetireBudget], and RegisterPoll
 	// overrides [mailboxRegisterPoll]. Zero takes the shipped value, which
 	// is what production passes; a test shrinks them so an abandoned
@@ -290,6 +305,7 @@ type Mailboxes struct {
 	work     SeatWorkRehomer
 	runs     SeatRunRetirer
 	sessions SeatSessionRetirer
+	emails   SeatEmailEraser
 	budget   time.Duration
 	poll     time.Duration
 }
@@ -327,13 +343,16 @@ func NewMailboxes(opts MailboxOptions) (*Mailboxes, error) {
 	if opts.Sessions == nil {
 		missing = append(missing, errors.New("maintenance: MailboxOptions.Sessions is required"))
 	}
+	if opts.Emails == nil {
+		missing = append(missing, errors.New("maintenance: MailboxOptions.Emails is required"))
+	}
 	if err := errors.Join(missing...); err != nil {
 		return nil, err
 	}
 	m := &Mailboxes{
 		records: opts.Records, queue: opts.Queue, leases: opts.Leases,
 		owner: opts.Owner, leaseTTL: opts.LeaseTTL, roster: opts.Roster,
-		work: opts.Work, runs: opts.Runs, sessions: opts.Sessions,
+		work: opts.Work, runs: opts.Runs, sessions: opts.Sessions, emails: opts.Emails,
 		budget: opts.RetireBudget, poll: opts.RegisterPoll,
 	}
 	if m.budget <= 0 {
@@ -748,6 +767,10 @@ func (m *Mailboxes) retire(ctx context.Context, rec coord.MailboxRecord) (bool, 
 		return false, fmt.Errorf("remove the executor sessions of retired seat %q: %w",
 			handle, sessionsErr)
 	}
+	if emailsErr := m.emails(work, rec.Seat, rec.Handle); emailsErr != nil {
+		m.unmark(ctx, marked)
+		return false, fmt.Errorf("delete the emails of retired seat %q: %w", handle, emailsErr)
+	}
 	if deleteErr := m.deleteSubscriptions(work, rec.Seat, handle); deleteErr != nil {
 		m.unmark(ctx, marked)
 		return false, deleteErr
@@ -763,8 +786,8 @@ func (m *Mailboxes) retire(ctx context.Context, rec coord.MailboxRecord) (bool, 
 	}
 	log.InfoContext(ctx, "seat_mailbox_retired", "handle", handle, "absent_since", rec.AbsentSince,
 		"detail", "the seat has been absent from the active revision for longer than the grace "+
-			"period; its open work is re-homed, its mailbox, the mail it held and its executor "+
-			"sessions are deleted, and its memory is kept")
+			"period; its open work is re-homed, its mailbox, the mail it held, its executor "+
+			"sessions and its emails are deleted, and its memory is kept")
 
 	// A SEAT ADDED AGAIN WHILE THIS RAN. The roster this sweep started from
 	// may be older than the revision now active, and a node that applied it

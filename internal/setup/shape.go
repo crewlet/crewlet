@@ -10,30 +10,24 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/clientca"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/es256"
-	"github.com/crewlet/crewlet/internal/whsec"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Shape is what a value has to look like, minted or pasted.
 //
-// ONE FIELD NEEDS ONE, and that is why this exists rather than every mint
-// being the same random token: GitLab's signing secret is `whsec_` and base64
-// over exactly 32 bytes, and a value of any other shape cannot be the HMAC
-// key for a delivery it will then refuse. Every other mintable field here is a
-// shared token the third-party app compares verbatim, and takes any string.
+// A FIELD THE APP TAKES IN EXACTLY ONE FORM NEEDS ONE, and that is why this
+// exists rather than every mint being the same random token. Most mintable
+// fields are a shared token that the third-party app compares verbatim, and
+// take any string.
 type Shape string
 
 const (
 	// ShapeToken is a shared secret compared verbatim, which is the
-	// default and every mintable field but one.
+	// default.
 	ShapeToken Shape = ""
-
-	// ShapeSigningKey is the Standard Webhooks signing secret: `whsec_`
-	// followed by standard base64 over a 32-byte key, with the DECODED
-	// bytes as the HMAC key. See [whsec].
-	ShapeSigningKey Shape = "signing_key"
 
 	// ShapeOpaqueToken is a vendor-issued token of letters, digits, hyphens
 	// and underscores alone, such as a Meta app secret: a pasted value
@@ -46,7 +40,7 @@ const (
 	ShapeES256Key Shape = "es256_key"
 	// ShapeCertificateAuthority is a certificate authority the engine signs
 	// short-lived client certificates with: a P-256 key, then its
-	// self-signed certificate, both PEM ([GenerateCertificateAuthority]).
+	// self-signed certificate, both PEM ([clientca.New]).
 	// Only ever minted, never pasted.
 	ShapeCertificateAuthority Shape = "certificate_authority"
 
@@ -191,7 +185,7 @@ func playConsoleApp(value string) (pkg, ids string, ok bool) {
 // the value, only where the characters it refuses are.
 func (s Shape) Problem(noun, value string) string {
 	if s == ShapeCertificateAuthority {
-		if _, _, err := ParseCertificateAuthority(value); err != nil {
+		if _, err := clientca.Parse(value); err != nil {
 			return fmt.Sprintf("This %s is not a certificate authority the engine minted: it is a P-256 "+
 				"private key's PEM block, then its certificate's. Leave the field to the engine, which "+
 				"mints one on Save.", noun)
@@ -296,14 +290,12 @@ func opaqueTokenRune(r rune) bool {
 // [ShapeAppleAdsID] names something the vendor or the person made, and one Crewlet made up would name nothing.
 func (s Shape) Mint(token func() string) (string, error) {
 	switch s {
-	case ShapeSigningKey:
-		return whsec.Mint()
 	case ShapeCertificateAuthority:
-		return GenerateCertificateAuthority(CertificateAuthorityName(), time.Now())
+		return clientca.New(time.Now())
 	case ShapeSSHCertificateAuthority:
 		return GenerateSSHCertificateAuthority()
 	case ShapeES256Key:
-		return mintES256()
+		return es256.NewKey()
 	case ShapeMetaToken:
 		// MINTED BY META ALONE: one Crewlet made up would sign nothing in.
 		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)

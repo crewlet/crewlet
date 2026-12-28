@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/setup"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // ConfigWriter removes a block from the company document: the consumer's own
@@ -178,6 +179,11 @@ func (e *Engine) dropBlock(
 		// there on a fleet-singleton loop.
 		return fmt.Errorf("%w: no config surface is wired on this node",
 			integration.ErrDisconnectUnavailable)
+	}
+	// THE SETTINGS WILL REFUSE IT, and a teardown would have taken away what the
+	// products that rest on this connection sign in with.
+	if resting := e.Company().Config.RestOn(string(kind)); len(resting) > 0 {
+		return fmt.Errorf("%w: disconnect what rests on it first: %s", integration.ErrBlockNotRemoved, words.And(resting))
 	}
 	// NO GUARD IS TAKEN HERE: the loop's worker holds it around the whole
 	// teardown and its status write (the Guard wired in `startIntegrations`),

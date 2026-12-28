@@ -163,9 +163,6 @@ type turn struct {
 	typed bool
 	// runs is the one plan this turn started at once ([turn.claimStart]).
 	runs uuid.UUID
-	// held are where the files the conversation's plan steps downloaded are
-	// now ([wire.TurnRequest.HeldFiles]).
-	held []wire.HeldFile
 	// desktopOpen offers browser_open, and origin is the engine's own host,
 	// which it never opens ([wire.TurnRequest.DesktopOpen]).
 	desktopOpen bool
@@ -198,7 +195,7 @@ type turn struct {
 // asked is what this turn's question says about where the person works card
 // from, and the move tool while it may move card ([plan.Asked]).
 func (t *turn) asked(card wire.PlanCard) plan.Asked {
-	at := askedOf(t.desktop, t.held, card)
+	at := plan.Asked{Desktop: t.desktop}
 	if t.moves {
 		at = withMoves(at, t.reach(&card))
 	}
@@ -209,18 +206,6 @@ func (t *turn) asked(card wire.PlanCard) plan.Asked {
 // ([reachOf]), as the turn stands now.
 func (t *turn) reach(card *wire.PlanCard) moveReach {
 	return reachOf(t.typed, t.readOutside(), t.taint(), card)
-}
-
-// askedOf is [plan.Asked] for card, from the app and the held files a
-// question reported: only card's own files count.
-func askedOf(desktop bool, held []wire.HeldFile, card wire.PlanCard) plan.Asked {
-	at := plan.Asked{Desktop: desktop, Held: map[string]wire.HeldFileWhere{}}
-	for _, f := range held {
-		if f.PlanID == card.PlanID {
-			at.Held[f.Step] = f.Where
-		}
-	}
-	return at
 }
 
 // write is the record caller for this segment, with no step yet.

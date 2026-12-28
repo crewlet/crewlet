@@ -9,7 +9,7 @@ import "strings"
 // else `deploy@example.com` mentions "example". RE2 has no lookbehind, so a
 // one-pass scanner is the only correct implementation, not a workaround.
 //
-// A LOGIN IS ALPHANUMERIC AND HYPHENS only: GitLab's grammar (dots,
+// A LOGIN IS ALPHANUMERIC AND HYPHENS only: a wider grammar (dots,
 // underscores) would swallow `@ana.  We should` as "ana." and read `@ana_bot`
 // as one person. `@org/team` IS A TEAM, NOT A PERSON, so the scanner also checks
 // what FOLLOWS a login: `@crewlet/reviewers` must not wake a seat named

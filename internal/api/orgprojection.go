@@ -89,14 +89,14 @@ type OrgProjection struct {
 // runs, as [config.Company.TrackerBackendFor],
 // [config.Company.KnowledgeBackendFor], [config.Company.ChatBackendFor] and
 // [config.Company.CodeBackendFor] resolve it: the named backend, else the connected vendor, else the engine's own. The
-// git host is `none` unless the document names `gitlet` (a GitHub or GitLab
+// git host is `none` unless the document names `gitlet` (a GitHub
 // repository is an integration, never a host drawn in Gitlet's place).
 //
 // AN OVERVIEW FIELD, the one narrow exception to the guarded `tracker:`,
 // `knowledge:`, `chat:` and `code:` blocks: which surfaces exist depends on it.
 // NOTHING ELSE of any block reaches this audience (see the classification
 // test). CHAT NAMES A POSTURE, NOT A PRODUCT: `vendor` is a vendor's chat, which
-// a Chat holder is told on the `viewer` answer (`chat_vendors`).
+// a Chat holder is told on the `viewer` answer (`chat_vendor`).
 type OrgServices struct {
 	// Tracker is `worklet`, `jira` or `none`.
 	Tracker string `json:"tracker"`

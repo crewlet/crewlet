@@ -39,7 +39,7 @@ type Pass interface {
 	Run(ctx context.Context, in PassInput) ([]integration.Finding, error)
 
 	// Needs reports the transient third-party app credential this pass requires,
-	// or nil. A GitLab group Owner token is asked for on every run and never
+	// or nil. A credential that can create accounts is asked for on every run and never
 	// stored: it can create accounts, and a permanently held one turns a
 	// one-time grant into a standing power.
 	Needs() *Requirement
@@ -472,27 +472,56 @@ const holdID = "hold"
 func (r *Runner) hold(
 	ctx context.Context, kind integration.Kind, id string,
 ) (context.Context, func(), bool, error) {
+	release, held, err := r.guard(ctx, kind, id)
+	if err != nil || !held {
+		return nil, nil, false, err
+	}
+	if base := r.restsOn(kind); base != "" { // that one's too, on top of its own
+		own := release
+		var above func()
+		if above, held, err = r.guard(ctx, base, id); err != nil || !held {
+			own()
+			return nil, nil, false, err
+		}
+		release = func() { above(); own() }
+	}
+	bounded, cancel := context.WithTimeout(ctx, PassDeadline)
+	return bounded, func() { cancel(); release() }, true, nil
+}
+
+// guard takes the claim and the lease of one surface.
+func (r *Runner) guard(ctx context.Context, kind integration.Kind, id string) (func(), bool, error) {
 	if !r.claim(kind, id) {
 		// A pass is already running HERE. Definitively not held rather
 		// than an error: this is knowledge, not a failure to look.
-		return nil, nil, false, nil
+		return nil, false, nil
 	}
-	release := func() { r.release(kind) }
 	if r.duty != nil {
 		// A nil Duty for this kind is no coordination store: a single node
 		// with nobody to be a singleton among, still guarded against itself
 		// by the claim above.
 		if duty := r.duty(kind); duty != nil {
-			leaseRelease, held, err := duty(ctx)
+			lease, held, err := duty(ctx)
 			if err != nil || !held {
 				r.release(kind)
-				return nil, nil, false, err
+				return nil, false, err
 			}
-			release = func() { leaseRelease(); r.release(kind) }
+			return func() { lease(); r.release(kind) }, true, nil
 		}
 	}
-	bounded, cancel := context.WithTimeout(ctx, PassDeadline)
-	return bounded, func() { cancel(); release() }, true, nil
+	return func() { r.release(kind) }, true, nil
+}
+
+// restsOn is the connection that kind's rests on, "" for none. A module's products may
+// share an account of an agent's at the vendor, and two passes at once would each leave
+// it to the other, or one would delete what the other has just found.
+func (r *Runner) restsOn(kind integration.Kind) integration.Kind {
+	if pass, served := r.pass(kind); served {
+		if of, ok := pass.(interface{ RestsOn() integration.Kind }); ok {
+			return of.RestsOn()
+		}
+	}
+	return ""
 }
 
 // Get is one run by id.

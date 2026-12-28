@@ -48,7 +48,6 @@ export const CONTACT_IDENTITIES: readonly {
   { key: "slack_user_id", label: "Slack member ID" },
   { key: "atlassian_account_id", label: "Atlassian account ID" },
   { key: "github_login", label: "GitHub login" },
-  { key: "gitlab_username", label: "GitLab username" },
 ];
 
 /** Who leads the units of the Established company template. */

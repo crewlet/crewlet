@@ -191,9 +191,9 @@ func TestCompanyValidatorRejections(t *testing.T) {
 
 		// integrations
 		{
-			"gitlab enabled with no signing secret",
-			"name: Acme\nintegrations:\n  gitlab:\n    enabled: true\n    url: https://gitlab.com\n",
-			"integrations.gitlab.signing_secret", ErrMissing,
+			"github enabled with no webhook secret",
+			"name: Acme\nintegrations:\n  github:\n    enabled: true\n",
+			"integrations.github.webhook_secret", ErrMissing,
 		},
 
 		// seats
@@ -650,7 +650,6 @@ func TestEntriesOnOneStateDirMayDriveDifferentHarnesses(t *testing.T) {
 func TestADisabledIntegrationSkipsItsOwnRules(t *testing.T) {
 	t.Parallel()
 	mustCompany(t, "name: Acme\nintegrations:\n  github: {enabled: false}\n")
-	mustCompany(t, "name: Acme\nintegrations:\n  gitlab: {enabled: false}\n")
 }
 
 // FORGE IS A JIRA CLOUD CONFIG, NOT A REFUSAL. forge_app_id is the Atlassian

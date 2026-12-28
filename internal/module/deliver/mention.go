@@ -2,6 +2,7 @@ package deliver
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -19,28 +20,40 @@ import (
 // The edges matter only where the mention begins or ends in a name. One that
 // brings its own, such as `<@U123>`, is found wherever it stands.
 
-// mentionOf is how g is mentioned where as is written, and false for an agent
-// that cannot be: without that refusal an agent with no name there would be
-// mentioned by every `@`.
-func mentionOf(as module.Template, g Agent, value func(place string) (string, bool)) (string, bool) {
-	s, err := as.Fill(func(place string) (string, error) {
-		var v string
-		switch place {
-		case "account":
-			v = g.Name
-		case "handle":
-			v = g.Handle
-		default:
-			if value != nil {
-				v, _ = value(place)
+// mentionsOf is each way g is mentioned where as is written: one, or one for each
+// id of its account where as holds the id. None for an agent that cannot be:
+// without that refusal an agent with no name there would be mentioned by every `@`.
+func mentionsOf(as module.Template, g Agent, value func(place string) (string, bool)) []string {
+	ids := g.IDs
+	if !slices.Contains(as.Places(), "id") {
+		ids = []string{""}
+	}
+	var ways []string
+	for _, id := range ids {
+		s, err := as.Fill(func(place string) (string, error) {
+			var v string
+			switch place {
+			case "account":
+				v = g.Name
+			case "id":
+				v = id
+			case "handle":
+				v = g.Handle
+			default:
+				if value != nil {
+					v, _ = value(place)
+				}
 			}
+			if v == "" {
+				return "", errors.New("there is no value")
+			}
+			return v, nil
+		})
+		if err == nil && s != "" {
+			ways = append(ways, fold(s))
 		}
-		if v == "" {
-			return "", errors.New("there is no value")
-		}
-		return v, nil
-	})
-	return fold(s), err == nil && s != ""
+	}
+	return ways
 }
 
 // fold is s as mentions are compared.

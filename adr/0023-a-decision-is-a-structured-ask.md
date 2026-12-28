@@ -40,12 +40,12 @@ The engine enforces **exactly three things**, and forbids itself a fourth:
 2. **The answer** — a `choice` names an option of the ask it answers, checked
    against that ask's own row inside the writer's decide, and an ask is
    answered once.
-3. **The promise** — an `inform` is accepted only from an agent seat, only for
-   a chat surface the company runs and the seat can post on — a bot it holds on
-   Slack, or the engine's own chat, where every agent seat posts
-   as itself — and only for a channel a unit declares; the asker's `answered`
-   wake then **owes** that surface, and the turn it wakes is not finished until
-   a tool there has posted.
+3. **The promise** — an `inform` names a channel, and is accepted only from an
+   agent seat that can post on the company's chat (with the bot it holds on a
+   vendor's, as itself on the engine's own) and only for a channel a unit
+   declares. The engine records which chat it is, under the name its posting
+   tools deliver to; the asker's `answered` wake then **owes** that chat, and
+   the turn it wakes is not finished until a tool there has posted.
 4. **Nothing else.** No approval chain, no quorum, no state machine, no
    escalation timer and no routing of a decision to an approver the asker did
    not name. The DACI roles stay behavioural guidance; `role` is a label that

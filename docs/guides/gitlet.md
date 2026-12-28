@@ -2,7 +2,7 @@
 
 How to host your company's git repositories in the engine, give people a credential, and clone, fetch and push. What a repository *is* (rows on the code log, each push's pack one object in the object store, a disposable cache on every node that serves git) is the [Gitlet](../concepts/gitlet.md) page; this one is the steps.
 
-Not exclusive: the [GitHub](../integrations/github.md) and [GitLab](../integrations/gitlab.md) integrations keep working beside it; a company may host some repositories here and others on a vendor.
+Not exclusive: a [GitHub](../integrations/github.md) or GitLab connection keeps working beside it; a company may host some repositories here and others on a vendor.
 
 ---
 

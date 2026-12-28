@@ -117,16 +117,16 @@ func TestTheValveIsOffWithoutAStore(t *testing.T) {
 func TestEveryIntegrationResolvesItsAddress(t *testing.T) {
 	t.Parallel()
 	env := config.MapSource{
-		"TEST_GL_URL": "http://127.0.0.1:2",
-		"TEST_CF_URL": "http://127.0.0.1:3",
+		"TEST_JIRA_URL": "http://127.0.0.1:2",
+		"TEST_CF_URL":   "http://127.0.0.1:3",
 	}
 
 	doc := companyDoc + `
 integrations:
-  gitlab:
-    enabled: true
-    url: ${TEST_GL_URL}
-    signing_secret: whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM=
+  jira:
+    url: ${TEST_JIRA_URL}
+    token: jira-token
+    webhook_secret: jira-secret
   confluence:
     url: ${TEST_CF_URL}
     token: cf-token
@@ -153,21 +153,20 @@ func TestTheWebhookEdgeGetsResolvedSecrets(t *testing.T) {
 	t.Parallel()
 	doc := companyDoc + `
 integrations:
-  gitlab:
+  github:
     enabled: true
-    url: https://gitlab.example.com
-    signing_secret: ${TEST_GL_SIGNING}
+    webhook_secret: ${TEST_GH_SECRET}
 `
 	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc),
-		Environment: config.MapSource{"TEST_GL_SIGNING": "whsec_resolved-value"}})
+		Environment: config.MapSource{"TEST_GH_SECRET": "resolved-value"}})
 
-	got := e.WebhookSecrets().GitLab
+	got := e.WebhookSecrets().GitHub
 	if strings.Contains(got, "${") {
 		t.Fatalf("the edge verifies against %q, which is the reference and "+
 			"not a secret at all", got)
 	}
-	if got != "whsec_resolved-value" {
-		t.Errorf("gitlab secret = %q, want the resolved value", got)
+	if got != "resolved-value" {
+		t.Errorf("github secret = %q, want the resolved value", got)
 	}
 }
 
@@ -178,7 +177,7 @@ func TestAnUnconfiguredNodeHasNoWebhookSecrets(t *testing.T) {
 	e := newEngine(t, engine.Options{})
 	// The fixture company declares no integrations, so every field is
 	// empty — the same answer a node mid-boot gives.
-	if s := e.WebhookSecrets(); s.GitLab != "" || s.GitHub != "" || s.Jira != "" {
+	if s := e.WebhookSecrets(); s.GitHub != "" || s.Jira != "" {
 		t.Errorf("secrets appeared with no integration configured: %+v", s)
 	}
 }
@@ -226,8 +225,7 @@ func TestAConfiguredHostedChatSurfaceActuallyRoutes(t *testing.T) {
         bot_token: ${SLACK_CEO_TOKEN}
         signing_secret: ${SLACK_CEO_SIGNING}`, 1) + `
 integrations:
-  slack:
-    typing_status: addressed
+  slack: {}
 `
 	e := newEngine(t, engine.Options{Company: parsedCompany(t, doc),
 		Environment: config.MapSource{
@@ -471,14 +469,6 @@ integrations:
     url: https://wiki.example.com
     token: t
     webhook_secret: s
-`},
-	{source: "gitlab", block: `
-integrations:
-  gitlab:
-    enabled: true
-    url: https://gitlab.example.com
-    token: t
-    signing_secret: whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM=
 `},
 	{source: "github", block: `
 integrations:

@@ -26,12 +26,12 @@ const (
 // List is the emails that f names, the newest first or the largest, [ListMost] at most, and
 // whether there are more behind the last of them. The next ones begin there
 // ([email.Filter.BeforeID]).
-func (b *Book) List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error) {
-	err = b.judge(ctx, func(v *view, l book.Limits) error {
+func (l *Log) List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error) {
+	err = l.judge(ctx, func(v *view, limits book.Limits) error {
 		rows, unread := v.named(f, ListMost+1)
 		held := statelog.RowsOf(ctx)
 		for _, r := range rows {
-			m := book.Show(l, r)
+			m := book.Show(limits, r)
 			if more = len(shown) == ListMost || !held.TakeEncoded(m); more {
 				break
 			}
@@ -42,35 +42,32 @@ func (b *Book) List(ctx context.Context, f email.Filter) (shown []email.Message,
 	return shown, more, err
 }
 
-// Delete deletes the emails that f names and says how many went, a record for each
-// [deleteMost] of them. One that fails leaves those before it deleted, and what is left is
-// what the next call finds.
+// Delete deletes the first emails that f names, in one record, and says how many went and
+// whether there may be more ([Decided]).
 //
 // ON ROWS THAT HOLD THE WHOLE LOG: whoever is told that an address was erased is told of
-// the email too that another server took a moment ago.
-func (b *Book) Delete(ctx context.Context, f email.Filter) (int, error) {
-	if err := b.catchUp(ctx); err != nil {
-		return 0, err
+// the email too that another server took a moment ago. One that goes on behind a call before
+// is asked on rows that hold that one's record, and so all from before it.
+func (l *Log) Delete(ctx context.Context, f email.Filter, goesOn bool) (Decided, error) {
+	if !goesOn {
+		if err := l.catchUp(ctx); err != nil {
+			return Decided{}, err
+		}
 	}
-	gone := 0
-	for {
-		var named, dropped int
-		wrote, err := b.decide(ctx, book.VerbDelete, nil, func(v book.View, _ book.Limits) (book.Change, error) {
-			rows, err := v.(*view).named(f, deleteMost)
-			if err != nil {
-				return book.Change{}, err
-			}
-			change, err := book.Delete(v, f, rows)
-			named, dropped = len(rows), len(change.Gone)
-			return change, err
-		})
+	var named, dropped int
+	at, err := l.decide(ctx, book.VerbDelete, nil, func(v book.View, _ book.Limits) (book.Change, error) {
+		rows, err := v.(*view).named(f, deleteMost)
 		if err != nil {
-			return gone, err
+			return book.Change{}, err
 		}
-		if gone += dropped; !wrote || named < deleteMost {
-			return gone, nil
-		}
+		change, err := book.Delete(v, f, rows)
+		named, dropped = len(rows), len(change.Gone)
+		return change, err
+	})
+	if err != nil {
+		return Decided{}, err
 	}
+	return Decided{Gone: dropped, More: !at.IsZero() && named == deleteMost, At: at}, nil
 }
 
 // The statements that find what a filter names. Each begins with the one place that has the

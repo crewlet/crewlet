@@ -61,13 +61,13 @@ var integrationCases = []fleetCase{
 		// marshals a phase, an actor, a sentence and a findings list into
 		// it, and a backend that re-encoded on the way through would
 		// hand the reader a document its producer never wrote.
-		const status = `{"kind":"gitlab","report":{"phase":"degraded","actor":"admin"}}`
-		h.putIntegration("gitlab", status)
+		const status = `{"kind":"hub","report":{"phase":"degraded","actor":"admin"}}`
+		h.putIntegration("hub", status)
 
 		got := h.integrations()
-		if string(got["gitlab"]) != status {
+		if string(got["hub"]) != status {
 			t := h.t
-			t.Fatalf("read back %q, want %q", got["gitlab"], status)
+			t.Fatalf("read back %q, want %q", got["hub"], status)
 		}
 	}},
 
@@ -77,7 +77,7 @@ var integrationCases = []fleetCase{
 		// make that surface parse as a status whose phase is the empty
 		// string, which is not a phase.
 		h.putIntegration("slack", `{"kind":"slack"}`)
-		if _, present := h.integrations()["gitlab"]; present {
+		if _, present := h.integrations()["hub"]; present {
 			h.t.Fatal("a surface nothing recorded came back present")
 		}
 	}},
@@ -90,27 +90,27 @@ var integrationCases = []fleetCase{
 		// node served the request. What makes last-write-wins safe is the
 		// SURFACE's own provisioning lease, held by every writer across
 		// the read, the work and the write alike. See [coord.Integrations].
-		h.putIntegration("gitlab", `{"attempts":1}`)
-		h.putIntegration("gitlab", `{"attempts":2}`)
-		if got := string(h.integrations()["gitlab"]); got != `{"attempts":2}` {
+		h.putIntegration("hub", `{"attempts":1}`)
+		h.putIntegration("hub", `{"attempts":2}`)
+		if got := string(h.integrations()["hub"]); got != `{"attempts":2}` {
 			h.t.Fatalf("read back %q, want the second write", got)
 		}
 	}},
 
 	{name: "every recorded surface is listed", fn: func(h *fleetHarness) {
-		h.putIntegration("gitlab", `{}`)
+		h.putIntegration("hub", `{}`)
 		h.putIntegration("slack", `{}`)
 		h.putIntegration("desk", `{}`)
-		want := []string{"desk", "gitlab", "slack"}
+		want := []string{"desk", "hub", "slack"}
 		if got := h.integrationNames(); !slices.Equal(got, want) {
 			h.t.Fatalf("listed %v, want %v", got, want)
 		}
 	}},
 
 	{name: "a deleted status is gone and the rest survive", fn: func(h *fleetHarness) {
-		h.putIntegration("gitlab", `{}`)
+		h.putIntegration("hub", `{}`)
 		h.putIntegration("slack", `{}`)
-		if err := h.f.DeleteIntegrationStatus(h.ctx, "gitlab"); err != nil {
+		if err := h.f.DeleteIntegrationStatus(h.ctx, "hub"); err != nil {
 			h.t.Fatalf("DeleteIntegrationStatus: %v", err)
 		}
 		want := []string{"slack"}
@@ -135,8 +135,8 @@ var integrationCases = []fleetCase{
 		// directions. Nothing in integration.Kinds needs escaping today,
 		// which is exactly why a backend that got this wrong would go
 		// unnoticed until the first surface that did.
-		const kind = "self-hosted:gitlab.example"
-		h.putIntegration(kind, `{"kind":"gitlab"}`)
+		const kind = "self-hosted:hub.example"
+		h.putIntegration(kind, `{"kind":"hub"}`)
 		if _, present := h.integrations()[kind]; !present {
 			h.t.Fatalf("listed %v, want it to contain %q", h.integrationNames(), kind)
 		}
@@ -147,19 +147,19 @@ var integrationCases = []fleetCase{
 		// or reads statuses, and only a reader that needs them reads the
 		// findings, by key or in a pass of their own.
 		const status, findings = `{"report":{"phase":"degraded"}}`, `{"findings":[{"kind":"grant_short"}]}`
-		h.recordPass("gitlab", status, []byte(findings))
-		if got, found := h.integrationStatus("gitlab"); !found || got != status {
+		h.recordPass("hub", status, []byte(findings))
+		if got, found := h.integrationStatus("hub"); !found || got != status {
 			h.t.Errorf("the status by key reads %q (found %t), want %q", got, found, status)
 		}
-		if got, found := h.integrationFindingsOf("gitlab"); !found || got != findings {
+		if got, found := h.integrationFindingsOf("hub"); !found || got != findings {
 			h.t.Errorf("the findings by key read %q (found %t), want %q", got, found, findings)
 		}
 		all, err := h.f.IntegrationFindings(h.ctx)
-		if err != nil || string(all["gitlab"]) != findings || len(all) != 1 {
-			h.t.Errorf("the findings pass reads %q (%v), want gitlab's alone", all, err)
+		if err != nil || string(all["hub"]) != findings || len(all) != 1 {
+			h.t.Errorf("the findings pass reads %q (%v), want hub's alone", all, err)
 		}
-		if got := h.integrations(); len(got) != 1 || string(got["gitlab"]) != status {
-			h.t.Errorf("the status pass reads %q, want gitlab's status alone and never its findings", got)
+		if got := h.integrations(); len(got) != 1 || string(got["hub"]) != status {
+			h.t.Errorf("the status pass reads %q, want hub's status alone and never its findings", got)
 		}
 		if _, found := h.integrationStatus("slack"); found {
 			h.t.Error("a surface nothing recorded reads as found by key")
@@ -170,27 +170,27 @@ var integrationCases = []fleetCase{
 	}},
 
 	{name: "a pass that found nothing drops the findings and a status write keeps them", fn: func(h *fleetHarness) {
-		h.recordPass("gitlab", `{"attempts":1}`, []byte(`{"findings":[]}`))
-		h.putIntegration("gitlab", `{"attempts":2}`)
-		if got, found := h.integrationFindingsOf("gitlab"); !found || got != `{"findings":[]}` {
+		h.recordPass("hub", `{"attempts":1}`, []byte(`{"findings":[]}`))
+		h.putIntegration("hub", `{"attempts":2}`)
+		if got, found := h.integrationFindingsOf("hub"); !found || got != `{"findings":[]}` {
 			h.t.Errorf("a status write left the findings as %q (found %t), want them kept", got, found)
 		}
-		h.recordPass("gitlab", `{"attempts":3}`, nil)
-		if got, found := h.integrationFindingsOf("gitlab"); found {
+		h.recordPass("hub", `{"attempts":3}`, nil)
+		if got, found := h.integrationFindingsOf("hub"); found {
 			h.t.Errorf("a pass that found nothing left the findings %q", got)
 		}
-		if got, _ := h.integrationStatus("gitlab"); got != `{"attempts":3}` {
+		if got, _ := h.integrationStatus("hub"); got != `{"attempts":3}` {
 			h.t.Errorf("the status reads %q, want the pass's", got)
 		}
 	}},
 
 	{name: "a deleted status takes its findings with it", fn: func(h *fleetHarness) {
-		h.recordPass("gitlab", `{}`, []byte(`{"findings":[]}`))
+		h.recordPass("hub", `{}`, []byte(`{"findings":[]}`))
 		h.recordPass("slack", `{}`, []byte(`{"findings":[]}`))
-		if err := h.f.DeleteIntegrationStatus(h.ctx, "gitlab"); err != nil {
+		if err := h.f.DeleteIntegrationStatus(h.ctx, "hub"); err != nil {
 			h.t.Fatalf("DeleteIntegrationStatus: %v", err)
 		}
-		if _, found := h.integrationFindingsOf("gitlab"); found {
+		if _, found := h.integrationFindingsOf("hub"); found {
 			h.t.Error("a deleted surface's findings are still recorded")
 		}
 		all, err := h.f.IntegrationFindings(h.ctx)
@@ -204,11 +204,11 @@ var integrationCases = []fleetCase{
 		// backend that kept the caller's slice would have the next
 		// reader see whatever that buffer holds by then.
 		value := []byte(`{"attempts":1}`)
-		if err := h.f.PutIntegrationStatus(h.ctx, "gitlab", value); err != nil {
+		if err := h.f.PutIntegrationStatus(h.ctx, "hub", value); err != nil {
 			h.t.Fatalf("PutIntegrationStatus: %v", err)
 		}
 		copy(value, []byte(`{"attempts":9}`))
-		if got := string(h.integrations()["gitlab"]); got != `{"attempts":1}` {
+		if got := string(h.integrations()["hub"]); got != `{"attempts":1}` {
 			h.t.Fatalf("read back %q after the caller reused its buffer", got)
 		}
 	}},

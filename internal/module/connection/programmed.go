@@ -416,14 +416,15 @@ func (g granting) GrantCatalogue(ctx context.Context, _ seataccess.Lane) ([]seat
 	return out, scope, nil
 }
 
-// member is what the engine knows of an agent, for a question about its account.
+// member is what the engine knows of an agent, for a question about its account. One that a
+// person makes is nobody's yet until the program said whose it is ([noAccount]).
 func (c *Connection) member(seat seataccess.SeatRef, want seataccess.Desired, rec *seataccess.Record) ask.Member {
 	m := ask.Member{Agent: ask.Agent{Handle: seat.Handle, Name: seat.Name}, On: want.Enabled, Access: accessOf(want)}
 	if rec == nil {
 		return m
 	}
 	m.Tried = rec.Tried
-	if rec.Held() {
+	if rec.Held() && Known(*rec) {
 		m.Account = &ask.Account{ID: rec.Account.ID, Name: rec.Account.Name, Also: rec.Account.Also}
 	}
 	m.Credential = credentialOf(rec.Credential)
@@ -519,9 +520,16 @@ func (s *session) look(
 	if s.asker == nil {
 		return s.noProgram()
 	}
-	members := make([]ask.Member, 0, len(seats))
+	members, handles := make([]ask.Member, 0, len(seats)), make([]string, 0, len(seats))
 	for _, seat := range seats {
-		members = append(members, s.member(seat, s.wanted(seat.Handle, in.Fleet), in.Record(seat.Handle)))
+		members, handles = append(members, s.member(seat, s.wanted(seat.Handle, in.Fleet), in.Record(seat.Handle))), append(handles, seat.Handle)
+	}
+	var err error
+	if s.beside, err = s.besides(ctx, s.records, handles); err != nil {
+		return err
+	}
+	for i := range members {
+		members[i].Beside = s.beside[members[i].Handle]
 	}
 	all, err := s.asker.Accounts(ctx, members)
 	if refused, ok := errors.AsType[*ask.Refused](err); ok {
@@ -658,6 +666,7 @@ func (s *session) change(ctx context.Context, in seataccess.ApplyInput) (seatacc
 	q := ask.ChangeQuestion{
 		Change: string(op), Step: in.Step.Index, Steps: s.stepsOf(op), Agent: s.member(in.Seat, in.Want, in.Record), Have: s.looked[handle],
 	}
+	q.Agent.Beside = s.beside[handle]
 	// THE ONE IT HAD BEFORE THE CHANGE, to the change's end: the record has a new one from
 	// the step that made it, and a later step that deletes the old one would delete that.
 	q.Agent.Credential = credentialOf(in.Credential)
@@ -675,6 +684,9 @@ func (s *session) change(ctx context.Context, in seataccess.ApplyInput) (seatacc
 		}
 		if err := s.seal.Flush(ctx); err != nil {
 			return err
+		}
+		if agent == "" {
+			return nil // the company's, whose names say nothing of what the agent has
 		}
 		if !slices.Contains(res.Kept, name) {
 			res.Kept = append(res.Kept, name)

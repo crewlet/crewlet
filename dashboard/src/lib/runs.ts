@@ -1,5 +1,5 @@
 import { createContext, createElement, useContext, useMemo, type ReactNode } from "react";
-import { decisionTexts } from "./work.ts";
+import { decisionTexts, optionTexts } from "./work.ts";
 import { tsKey } from "./format.ts";
 import { useQuery, type QueryReading } from "./useQuery.ts";
 import { useExecutors, useSliceValue } from "./store-hooks.ts";
@@ -36,14 +36,18 @@ export const RUNS_POLL_MS = 20_000;
  *
  * AN EXECUTOR'S QUESTION IS ITS TITLE AND ITS CONTEXT, each its own, on every
  * reader of it: the durable row, the live entry and the record of its answer.
- * Nothing is split out of the question (`components/RunQuestion.tsx`).
+ * Nothing is split out of the question (`components/RunQuestion.tsx`). Several
+ * asked at once are each read with it.
  */
 export function runAskTexts(
-  run: Pick<ExecutorRow, "question" | "question_context" | "decision">,
+  run: Pick<ExecutorRow, "question" | "question_context" | "decision" | "questions">,
 ): string[] {
-  return [run.question ?? "", run.question_context, ...decisionTexts(run.decision)].filter(
-    (text) => text.trim() !== "",
-  );
+  return [
+    run.question ?? "",
+    run.question_context,
+    ...decisionTexts(run.decision),
+    ...(run.questions ?? []).flatMap((q) => [q.question, ...optionTexts(q.options)]),
+  ].filter((text) => text.trim() !== "");
 }
 
 /**
@@ -97,6 +101,7 @@ function fromLiveBox(box: ExecutorEntry): ExecutorRow {
     ...(box.question !== undefined ? { question: box.question } : {}),
     question_context: box.question_context,
     ...(box.decision ? { decision: box.decision } : {}),
+    ...(box.questions ? { questions: box.questions } : {}),
     ...(box.body_withheld ? { body_withheld: true } : {}),
     audience: box.audience ?? "",
     // THE PROJECTION HOLDS NO RESOLUTION: who the question is put to is on

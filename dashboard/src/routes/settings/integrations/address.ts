@@ -23,9 +23,25 @@ import type { Intent } from "./model.ts";
 export const INTEGRATION_FORMS = ["settings", "key"] as const;
 export type IntegrationForm = (typeof INTEGRATION_FORMS)[number];
 
-/** The tab a `tab=` value names, or null for none this page has. */
-export function tabOf(value: string | null): IntegrationTab | null {
-  return INTEGRATION_TABS.find((t) => t === value) ?? null;
+/**
+ * The tab a `tab=` value names, or null for none this page has. Products is a tab only of
+ * a module that has some.
+ */
+export function tabOf(value: string | null, products = false): IntegrationTab | null {
+  return INTEGRATION_TABS.find((t) => t === value && (products || t !== "products")) ?? null;
+}
+
+/**
+ * What a connection that nobody has made yet is to, as its address and the engine's routes
+ * say it: a module, or one of a module's products and the connection that it rests on.
+ */
+export type ConnectionTo = { module: string } | { base: string; product: string };
+
+/** What an address says the connection to make is to, or null. */
+export function connectionTo(query: URLSearchParams): ConnectionTo | null {
+  const [module, base, product] = ["module", "base", "product"].map((key) => query.get(key));
+  if (base && product) return { base, product };
+  return module ? { module } : null;
 }
 
 /** The form an `edit=` value names, or null for none. */

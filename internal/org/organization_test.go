@@ -1124,7 +1124,6 @@ roles:
     contact:
       slack_user_id: U0FOUNDER
       github_login: JaneDoe
-      gitlab_username: "${GL_FOUNDER_USERNAME}"
   - name: Dev C
     unit: backend
 units:
@@ -1199,9 +1198,6 @@ units:
 	}
 	if got := founder.Contact.GitHubLogin; got != "janedoe" {
 		t.Errorf("github_login = %q, want it lowercased", got)
-	}
-	if got := founder.Contact.GitLabUsername; got != "${GL_FOUNDER_USERNAME}" {
-		t.Errorf("gitlab_username = %q, want the reference verbatim", got)
 	}
 	if o.Unit("backend").Role("dev-c") == nil {
 		t.Error("the unit: reference did not move the seat")

@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -16,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
-	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
@@ -31,37 +28,10 @@ email:
 `, day)
 }
 
-// emailTexts keeps what emails say in memory.
-type emailTexts struct {
-	mu   sync.Mutex
-	kept map[objstore.Key]email.Body
-}
-
-func (x *emailTexts) Keep(_ context.Context, f emaildomain.File) (objstore.Object, error) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	if x.kept == nil {
-		x.kept = map[objstore.Key]email.Body{}
-	}
-	o := objstore.Object{Key: objstore.KeyAt(time.Now()), Hash: objstore.HashOf([]byte(f.Body.Text)), Size: int64(len(f.Body.Text))}
-	x.kept[o.Key] = f.Body
-	return o, nil
-}
-
-func (x *emailTexts) Body(_ context.Context, o objstore.Object) (email.Body, error) {
-	x.mu.Lock()
-	defer x.mu.Unlock()
-	return x.kept[o.Key], nil
-}
-
-func (x *emailTexts) Original(context.Context, objstore.Object) (io.ReadCloser, error) {
-	return nil, errors.New("no original is kept here")
-}
-
-// emailBook is the book of e's company, with a gibibyte for its files.
+// emailBook is the book of e's company.
 func emailBook(t *testing.T, e *Engine) *emaildomain.Book {
 	t.Helper()
-	b, err := e.EmailBook(&emailTexts{}, func(context.Context) (int64, error) { return 1 << 30, nil })
+	b, err := e.EmailBook()
 	if err != nil {
 		t.Fatalf("EmailBook: %v", err)
 	}
@@ -212,26 +182,26 @@ func TestTheBookCountsByTheCompanysDayAndTheLogsClock(t *testing.T) {
 	}
 	left, leave := context.WithCancel(t.Context())
 	leave()
-	if l, err := e.emailLimits(left, running, func(context.Context) (int64, error) { return 1, nil }); err == nil {
+	if l, err := e.emailLimits(left, running); err == nil {
 		t.Errorf("without the log's clock it is %s", l.Now)
 	}
-	if again, err := e.EmailBook(&emailTexts{}, nil); err != nil || again != b {
-		t.Errorf("a process has a second book, which would race the first: %v", err)
+	rows, err := e.emailRows()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := e.emailRows(); err != nil || again != rows || emailBook(t, e) != b {
+		t.Errorf("a process decides in two places, which would race each other: %v", err)
 	}
 }
 
 // A COMPANY THAT TOOK EMAIL OUT OF ITS SETTINGS STILL ERASES WHAT IT HAD, for somebody who
-// asks for it and for its age, and also while nobody can say how much room its files take.
+// asks for it and for its age.
 //
-// Mutation: ask for the limits before a deletion.
+// Mutation: need the settings of email for a deletion.
 func TestACompanyThatTookEmailOutStillErases(t *testing.T) {
 	t.Parallel()
 	e := newSandboxNodeWith(t, parseCompany(t, emailSettingsDoc(5)), func(*Options) {})
-	var away error // of the file store
-	b, err := e.EmailBook(&emailTexts{}, func(context.Context) (int64, error) { return 1 << 30, away })
-	if err != nil {
-		t.Fatalf("EmailBook: %v", err)
-	}
+	b := emailBook(t, e)
 	for n := range 2 {
 		if s, err := b.Take(t.Context(), emailToSWE(t, n)); err != nil || s.State != email.StateAccepted {
 			t.Fatalf("an email: %+v, %v", s, err)
@@ -243,7 +213,6 @@ func TestACompanyThatTookEmailOutStillErases(t *testing.T) {
 	if listed, _, err := b.List(t.Context(), email.Filter{}); err != nil || len(listed) != 2 {
 		t.Errorf("List: %d emails, %v", len(listed), err)
 	}
-	away = errors.New("the file store is away")
 	for _, f := range []email.Filter{{Address: emailToSWE(t, 0).Writer.Address}, {Before: time.Now().Add(time.Hour)}} {
 		if gone, err := b.Delete(t.Context(), f); err != nil || gone != 1 {
 			t.Errorf("%d emails went, %v; want one", gone, err)

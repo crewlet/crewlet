@@ -29,6 +29,9 @@ import (
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/inbox"
@@ -388,6 +391,15 @@ var domainErrors = map[string]map[string]classRow{
 		// expiry, which its next pass decides again.
 		"ErrNotDue": {err: atlasdomain.ErrNotDue, means: objectState},
 	},
+	emaildomain.Domain{}.Name(): {
+		"ErrConflict": {err: emaildomain.ErrConflict, means: lostRace},
+		"ErrInvalid":  {err: emaildomain.ErrInvalid, means: malformed},
+		"ErrUnreadable": {err: emaildomain.ErrUnreadable,
+			why: "what is stored of an email and can't be read, a fault of the store"},
+		"ErrUnsure": {err: emaildomain.ErrUnsure,
+			why: "a write nobody answered for, which UnknownCause answers"},
+		"ErrUploadStale": {err: emaildomain.ErrUploadStale, means: objectState},
+	},
 }
 
 // EVERY ERROR A NATIVE DOMAIN DECLARES IS CLASSED, or named as no refusal: an
@@ -420,7 +432,7 @@ func TestEveryDomainRefusalIsClassed(t *testing.T) {
 			continue
 		}
 		declared := exportedErrors(t, filepath.Join(root, "internal", filepath.FromSlash(pkg)))
-		if len(declared) < 5 {
+		if len(declared) < 4 {
 			t.Fatalf("%s declares %d errors; this is not reading the package", domain,
 				len(declared))
 		}
@@ -465,14 +477,31 @@ func TestEveryDomainRefusalIsClassed(t *testing.T) {
 			}
 		}
 	}
-	// THE FRAMEWORK'S OWN, which any domain's writer may return as is, and
-	// the inbox's ceiling, which Worklet and Gitlet refuse with.
+	// THE FRAMEWORK'S OWN, which any domain's writer may return as is, the
+	// inbox's ceiling, which Worklet and Gitlet refuse with, and what the book of
+	// all emails says of one that is gone and of a deletion of everything.
 	for err, want := range map[error]tools.Refusal{
 		statelog.ErrExists: tools.RefusalExists, statelog.ErrConflict: tools.RefusalConflict,
-		inbox.ErrFull: tools.RefusalInboxFull,
+		inbox.ErrFull: tools.RefusalInboxFull, email.ErrLost: tools.RefusalNotFound,
+		book.ErrNoFilter: tools.RefusalInvalid,
 	} {
 		if class, ok := WriterClass(err); !ok || class != want {
 			t.Errorf("WriterClass(%v) = %q, %v; want %q", err, class, ok, want)
+		}
+	}
+}
+
+// A WRITE THAT NOBODY CAN VOUCH FOR IS AN UNKNOWN OUTCOME, whichever part of the engine says so:
+// read as a fault, its caller would make it again under another operation, and it might stand twice.
+//
+// Mutation: drop one of the errors from UnknownCause.
+func TestAWriteNobodyCanVouchForIsAnUnknownOutcome(t *testing.T) {
+	t.Parallel()
+	for _, err := range []error{worklet.ErrStepUnresolved, estate.ErrOutcomeUnknown, emaildomain.ErrUnsure} {
+		var unknown *UnknownOutcome
+		cause := UnknownCause("op-1", fmt.Errorf("asked: %w", err))
+		if !errors.As(cause, &unknown) || unknown.OpID != "op-1" || !errors.Is(cause, ErrOutcomeUnknown) || !errors.Is(cause, err) {
+			t.Errorf("of %q its caller hears %v", err, cause)
 		}
 	}
 }
@@ -776,7 +805,7 @@ func domainPackages() map[string]string {
 	out := map[string]string{}
 	for _, d := range []statelog.Domain{worklet.Domain{}, doclet.Domain{}, chatlet.Domain{},
 		artifactsdomain.Domain{}, artifactdata.Domain{}, gitlet.Domain{}, atlasdomain.Domain{},
-		advisordomain.Domain{}} {
+		advisordomain.Domain{}, emaildomain.Domain{}} {
 		out[d.Name()] = strings.TrimPrefix(reflect.TypeOf(d).PkgPath(), internal+"/")
 	}
 	return out

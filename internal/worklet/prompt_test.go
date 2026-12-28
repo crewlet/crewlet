@@ -335,7 +335,7 @@ func TestAnAnsweredWakeRendersTheChoice(t *testing.T) {
 	t.Parallel()
 	answers := "c-ask"
 	asked := decisionFixture()
-	asked.Inform = &decision.Inform{Surface: decision.InformSlack, Channel: "releases"}
+	asked.Inform = &decision.Inform{Surface: "slack", Channel: "releases"}
 	answer := worklet.Comment{
 		ID: "c-ans", Task: "t-1", Author: "ana", AuthorKind: worklet.AuthorHuman,
 		Body: choseWords("hold", "the audit first"), Answers: &answers, Choice: "hold",
@@ -352,7 +352,7 @@ func TestAnAnsweredWakeRendersTheChoice(t *testing.T) {
 		"Chose “Hold for the audit”: the audit first",
 		"**You asked:** Ship on Friday or hold for the audit?",
 		"**They chose:** Hold for the audit (`hold`)",
-		"releases on slack",
+		"**You said you would report the outcome in** the chat channel releases: post it there",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("the answered wake does not say %q:\n%s", want, prompt)
@@ -389,7 +389,7 @@ func TestACommentThatDecidesIsNotDeclaredOne(t *testing.T) {
 	chosen.Answers, chosen.Choice = &asks, "hold"
 	prose.Answers = &asks
 	promised := decisionFixture()
-	promised.Inform = &decision.Inform{Surface: decision.InformSlack, Channel: "releases"}
+	promised.Inform = &decision.Inform{Surface: "slack", Channel: "releases"}
 	for _, tc := range []struct {
 		name    string
 		comment worklet.Comment

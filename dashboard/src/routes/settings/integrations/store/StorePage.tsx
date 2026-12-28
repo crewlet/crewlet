@@ -28,6 +28,8 @@ export interface Offer {
   summary: string;
   /** Who made it, for a module: the engine's own say nothing. */
   publisher?: string;
+  /** What comes with it, which people look for by its own name. */
+  products?: readonly { title: string; summary: string; category: string }[];
   status?: CatalogTileStatus | undefined;
 }
 
@@ -36,9 +38,10 @@ export function found(offers: readonly Offer[], words: string, category: string)
   const asked = words.toLowerCase().split(/\s+/).filter(Boolean);
   return offers
     .filter((o) => {
-      if (category && o.category !== category) return false;
-      const said = `${o.title} ${o.summary} ${o.publisher ?? ""} ${headingOf(o.category)}`;
-      return asked.every((word) => said.toLowerCase().includes(word));
+      const parts = [o, ...(o.products ?? [])];
+      if (category && !parts.some((p) => p.category === category)) return false;
+      const said = parts.map((p) => `${p.title} ${p.summary} ${headingOf(p.category)}`).join(" ");
+      return asked.every((word) => `${said} ${o.publisher ?? ""}`.toLowerCase().includes(word));
     })
     .sort((a, b) => orderOf(a.category) - orderOf(b.category));
 }

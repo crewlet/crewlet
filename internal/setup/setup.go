@@ -283,7 +283,7 @@ type Requirement struct {
 	// ordering, not VISIBILITY: the form is the same one in both directions.
 	//
 	// NOT the same as Required: a connect field can be optional to the
-	// integration (GitLab wakes agents with no token) and still be what you
+	// integration (Slack works with an app that a person made) and still be what you
 	// are asked for when you press Connect.
 	Connect bool `json:"connect,omitempty"`
 
@@ -384,10 +384,9 @@ type Requirement struct {
 	// A MINT THAT IGNORES THIS IS A CREDENTIAL THE ENGINE'S OWN VERIFIER
 	// REJECTS, and nothing catches it: the mint writes into the secret store,
 	// the document gets a `${VAR}`, and config validation sees only the
-	// reference, whose shape it cannot check (a GitLab signing secret that
-	// was no HMAC key made its route answer 503 to every delivery, silently).
+	// reference, whose shape it cannot check.
 	//
-	// Empty is [ShapeToken], which is every field but one.
+	// Empty is [ShapeToken].
 	Shape Shape `json:"shape,omitempty"`
 
 	// Hint is the one line under the field, under fifteen words (setupapi's
@@ -436,7 +435,7 @@ type Requirement struct {
 	// company-wide one.
 	//
 	// IT CHANGES WHAT ConfigPath MEANS, and it has to. A company-wide
-	// path is absolute (`integrations.slack.typing_status`); a per-seat
+	// path is absolute (`integrations.slack.app_config_token`); a per-seat
 	// one is RELATIVE TO THE SEAT (`integrations.slack.bot_token`),
 	// because a seat is addressed by its handle rather than by its
 	// position, and a merge patch cannot reach a list element without

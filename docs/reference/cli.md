@@ -101,7 +101,6 @@ subcommand below is served by it.
 | `crewlet confluence provision <company.yaml>` | Register the inbound [Confluence](../integrations/confluence.md) webhooks and mint each one's credential: Cloud one token-bearing hook per event, Data Center one signed hook for all. A rerun converges |
 | `crewlet confluence resync <company.yaml>` | Re-run the engine's tool-skill walk of the Confluence skills space against a throwaway registry and print what loads: read-only diagnostic, changes no running engine |
 | `crewlet jira provision <company.yaml>` | Report a [Jira](../integrations/jira.md) instance against the config: which account each seat's credential authenticates as, whether every org-chart project exists and agrees about its lead, and on Data Center register the inbound webhook with a minted secret. Jira issues no credentials for a provisioner, so it reports far more than it changes |
-| `crewlet gitlab provision <company.yaml>` | Reconcile GitLab's company-level half: group check, the provisioning token's expiry warning, the webhook with its signing secret. Each agent's account, role and token are per-agent access, applied by the engine. `-dry-run` reports without touching anything. |
 | `crewlet github provision <company.yaml>` | Report a [GitHub](../integrations/github.md) deployment against the config (which account each seat's credential authenticates as) and register the inbound webhooks with a minted secret: one on the organization where the credential may, else one per named repository. GitHub issues no credentials for a provisioner, so it reports more than it changes |
 | `crewlet mcp-relay <socket>` | Not for people: the MCP server a seat's harness starts, relaying the harness's stdio to the engine's tool socket and back; see [`crewlet mcp-relay`](#crewlet-mcp-relay) |
 | `crewlet caretaker` | Not for people: what `crewlet run` starts to answer for a node whose engine can't run or was stopped; see [When the engine fails](#when-the-engine-fails) |
@@ -142,7 +141,7 @@ subcommand below is served by it.
 `crewlet <vendor> provision`, `confluence import` and `confluence resync`) resolves `${VAR}` as the engine does:
 **the secret store first, the process environment behind it**. The environment
 alone would give an empty string for every value rotated into the store, and for
-`integrations.gitlab.signing_secret` empty means *mint*, so a rerun would replace a
+`integrations.github.webhook_secret` empty means *mint*, so a rerun would replace a
 working webhook secret at the third-party app. Each takes `-config PATH` (default
 `./crewlet.yaml`), the Tier A file naming this node's store and keyring, and
 `-api URL`, a node to read through instead, as [`crewlet secrets`](#crewlet-secrets) does.
@@ -183,10 +182,6 @@ command reads held there` (`the external broker at <host:port>` on
 - **`crewlet llm`** the entries it works on: `login`, `status`, `logout`,
   `export`, `import` and `doctor KEY` the one named only, whatever the
   other keys look like; `list` and a bare `doctor` every one.
-- **`gitlab provision`** `integrations.gitlab.url` and `.signing_secret`, and
-  with `-secret-store` each planned seat's token variable, which the sink reads
-  back to decide whether to keep the seat's token (`-rotate` and
-  `-dry-run` read none back).
 - **`github provision`** `integrations.github.url`, `.token` and
   `.webhook_secret`, and the token spellings its identity scan tries in each
   agent seat's `mcp_env.github` (its own, or its unit's).
@@ -214,10 +209,7 @@ A Tier A file that exists and does not load (one declaring no `secrets.keys`
 among them) is refused, not sent to the environment, so a configured store
 never silently resolves from a stale export. A node that holds no data (`store.scratch`) has no store of the
 company's, so a command there without `-api` is refused, naming the flag
-for a node that does. The one exception is the operator's own
-credential (`-admin-token` / `$GITLAB_ADMIN_TOKEN` and its siblings), read
-from the environment only; see [the secret
-store](../concepts/secret-store.md#what-still-has-to-be-in-the-environment).
+for a node that does.
 
 #### A sink the store outranks
 
@@ -225,11 +217,10 @@ store](../concepts/secret-store.md#what-still-has-to-be-in-the-environment).
 engine to read from its environment, but the engine resolves every `${VAR}`
 from the secret store **first**. Where the store holds a name the
 run mints into, the new value is never read: the third-party app holds it and
-the engine keeps the stored one. A seat's token locks the seat
-out (GitLab retires earlier tokens once a new one is recorded); a
-webhook secret re-keys a hook with a key the engine lacks, so
-every delivery is refused: `gitlab provision -rotate -env-file`, the remedy for
-a leaked key, would leave the engine verifying with the leaked one.
+the engine keeps the stored one. The hook is re-keyed with a key the engine
+lacks, so every delivery is refused: `github provision -recreate-webhooks
+-env-file`, the remedy for a leaked key, would leave the engine verifying with
+the leaked one.
 
 So a real run with `-env-file` or `-print` that has a store to ask (a
 running node, the node `-api` names, or the fleet's store reached directly
@@ -243,15 +234,10 @@ nothing.
 
 | Command | The names it can mint into |
 |---|---|
-| `gitlab provision` | Every planned seat's token variable, and `integrations.gitlab.signing_secret`'s `${VAR}` where the run mints the secret or, with `-rotate`, rotates it |
 | `github provision`, `jira provision` | `webhook_secret`'s `${VAR}`, where the run registers a hook (it has a webhook address to register at, and for GitHub an `integrations.github.provisioning` block naming where) and the secret resolves to nothing, or `-recreate-webhooks` (GitHub) or `-recreate-webhook` (Jira) asks for a fresh one |
 | `confluence provision` | `webhook_secret`'s and `webhook_token`'s `${VAR}`s, on the same terms with `-recreate-webhooks`; which of the two the instance's hooks use is the instance's answer, not yet asked |
 
-Every planned seat counts, not only those the sink holds nothing for: whether a
-seat is kept or re-minted is settled against the third-party app mid-run,
-and an env file's value for a name the store also holds
-is not what the engine runs on, so keeping it because it still authenticates
-would report a seat healthy on a token the engine does not use. A webhook secret
+A webhook secret
 that resolves is registered as is, so it counts only where the run would mint
 one. A run with no store (no Tier A file, no `-api`) has nothing to be
 outranked by, and a `-dry-run` mints nothing, so neither asks. The question is a
@@ -983,7 +969,7 @@ Stores one encrypted secret under `NAME`, which must be a valid environment-vari
 
 **Several names are one write.** Given more than one name, the command reads one `NAME=value` line per name from stdin (blank lines skipped, a value keeps every `=` after the first) and refuses the whole set, storing nothing, when a given name is missing, repeated, or joined by one it was not: a rotation file meant for another model is refused rather than half applied, and a list read by position could swap two credentials silently. `-value` takes one name only. Through a running node the set is one `PUT /secrets`, which re-activates the revision that reads any of them **once**; a value holding a newline (a PEM key) is stored on its own.
 
-The value comes from **stdin** by default (`echo "$TOKEN" | crewlet secrets set GITLAB_TOKEN_SWE`), or an interactive prompt on a terminal. `-value` is for scripted use, but an argv value is visible in `ps` and lands in shell history, so prefer stdin. A value is at most **64 KiB** on either route ([the size every store keeps](../concepts/secret-store.md#the-design)); a longer one is refused before it is sent or stored, and a pipe is read no further, so pointing one at the wrong file is refused rather than read whole. The row's **source** is the write path's own word and no flag sets it: through a running node it is `api`, whichever command wrote; written directly with the engine stopped it is the command's own: `cli` here, `provision` for a provisioning command's `-secret-store`, and `llm-login` for `crewlet llm login` and `export` (see [Secret Store](../concepts/secret-store.md#the-design)). Through a running node the **author** is the node's to decide: whoever the credential in `CREWLET_API_TOKEN` resolves to, `token:<id>` for a Tier A token or the owner with the token beside them for a machine token; the line printed after the write is what the node recorded, never the shell's user. Written directly it is the shell's user, `$CREWLET_OPERATOR`/`$USER`, with no credential.
+The value comes from **stdin** by default (`echo "$TOKEN" | crewlet secrets set GITHUB_TOKEN_SWE`), or an interactive prompt on a terminal. `-value` is for scripted use, but an argv value is visible in `ps` and lands in shell history, so prefer stdin. A value is at most **64 KiB** on either route ([the size every store keeps](../concepts/secret-store.md#the-design)); a longer one is refused before it is sent or stored, and a pipe is read no further, so pointing one at the wrong file is refused rather than read whole. The row's **source** is the write path's own word and no flag sets it: through a running node it is `api`, whichever command wrote; written directly with the engine stopped it is the command's own: `cli` here, `provision` for a provisioning command's `-secret-store`, and `llm-login` for `crewlet llm login` and `export` (see [Secret Store](../concepts/secret-store.md#the-design)). Through a running node the **author** is the node's to decide: whoever the credential in `CREWLET_API_TOKEN` resolves to, `token:<id>` for a Tier A token or the owner with the token beside them for a machine token; the line printed after the write is what the node recorded, never the shell's user. Written directly it is the shell's user, `$CREWLET_OPERATOR`/`$USER`, with no credential.
 
 After each write the command says which way it went and when an engine reads the value. Through a running node: `written to the fleet's secret store, through <url> (every node reads it)`, and what the node's [re-activation](../concepts/secret-store.md#a-write-through-a-node-re-activates-what-reads-it) did: `The running fleet reads it now: the node re-activated the company as revision <id>, epoch <n>.`; or, for a name nothing the running company reads, that nothing was re-activated; or that it was stored and **not** re-activated, with the node's reason, and that `POST /config/reload` does it once that is fixed. With the engine stopped: `written to the fleet's store, reached through this node's broker on <stream.store_dir> (this node's engine is stopped)` (or `the external broker at <host:port>`), and that this node's engine reads it at start, while a node already running on the same store reads it at its next configuration apply, which `POST /config/reload` to it brings forward.
 
@@ -1052,7 +1038,7 @@ crewlet module add ghcr.io/acme/crewlet-stripe:2.1.0
 crewlet module add ./stripe-2.1.0.tar.gz
 ```
 
-One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
+One word names a module of the [store](../getting-started/configuration.md#modules). The node fetches the package from its public registry, or takes the file, and the command prints **what the module asks for**: the hosts it sends requests to, the hosts of the pages it links people to, the secrets it holds, the account it asks each of your people for, what it puts in each agent's box, the host it signs each agent's git in to, what it gives you to run at the app, whether it answers for the company's code, whether its agents may ask to spend money, its tools and which of them ask an administrator first, for every call or for some, what wakes agents, and what they are told. For a module with [products](../getting-started/configuration.md#connecting-a-modules-products) it prints the same of each, for once you connect it. Then it asks, and on a yes changes [`modules`](../getting-started/configuration.md#modules) in the company's settings, which takes `config.write`. An address without a version takes the highest one that is three plain numbers.
 
 - Over an installed version it prints what is new and which words changed, and asks only where the update can do or reach something new, comes from another address, removes an answer the new version no longer takes, or needs one nobody gave. The answers it removes leave the settings in the same change.
 - `-name` installs it under a name of your own, so one module can be installed twice.
@@ -1073,7 +1059,7 @@ Asks, then removes it from the company's settings. One that is still connected i
 crewlet module pack DIR [-o FILE]
 ```
 
-Checks the module in `DIR` as the engine will and writes it as one file, `NAME-VERSION.tar.gz` unless `-o` names another, printing its digest. It packs `module.yaml`, `logo.svg`, `README.md`, `LICENSE` and, for a module that has one, `module.wasm`; anything else in the folder is left out. The same files always make the same package.
+Checks the module in `DIR` as the engine will and writes it as one file, `NAME-VERSION.tar.gz` unless `-o` names another, printing its digest. It packs `module.yaml`, `logo.svg`, `README.md`, `LICENSE` and, for a module that has them, `module.wasm` and its products' files, `products/NAME.yaml`; anything else in the folder is left out. The same files always make the same package.
 
 ### `crewlet module push`
 
@@ -1481,8 +1467,9 @@ Once it has reached the object store and the broker it writes a marker beside
 the store (`crewlet run` refuses to start the node while it exists), then
 restores the objects into an `s3` bucket, the
 streams, the object store's record (pointed at the configured store when the
-backup came from another) and the store files, printing a line per step, and
-removes the marker. A failure or an interrupt after the marker leaves the node
+backup came from another) and the store files, and stops the agents'
+[email](../concepts/email.md#stopping-it-at-once) where the backup holds any,
+printing a line per step, and removes the marker. A failure or an interrupt after the marker leaves the node
 partly restored: run it again with `-force`. Refused on a node without the
 `data` role and on a member of a clustered broker, which is restored by hand.
 Finish with `crewlet iam invalidate-all` once the node runs. See
@@ -3743,33 +3730,6 @@ with nothing said. See
   not the one there, it exits saying so.
 - It does not report the command's exit status: a job writes its result to its
   box's files.
-
-## `crewlet gitlab provision`
-
-```
-crewlet gitlab provision <company.yaml> [-admin-token TOKEN]
-                                        [-secret-store | -env-file PATH | -print]
-                                        [-public-url URL] [-rotate] [-dry-run]
-                                        [-config PATH] [-api URL]
-```
-
-Idempotent reconcile of the company-level half of GitLab: it checks `provisioning.group`, warns when the provisioning token is about to expire, and registers the [webhook](../integrations/gitlab.md#webhooks) with its signing secret. It mints nothing but a signing secret. Each agent's service account, role and token are [per-agent access](../integrations/gitlab.md#per-agent-access), set on the integration's Agents tab and applied by the engine.
-
-**A dry run says what it would do to the signing secret.** Replacing the key a working hook signs with fails every delivery in flight until the new value reaches the engine, so the plan states which of *untouched* / *reused* / *minted* / *rotated* will happen, and into which `${VAR}`. That decision is made by the same function the real run uses, on the stored value, so the two cannot disagree.
-
-**A run that recorded something says what is left to do**, on a `Next:` line: `-env-file` needs sourcing and a restart, `-print` needs the value moved before the terminal closes, and `-secret-store` needs the current revision re-activated on a running node (`POST /config/reload`). A run that changed nothing prints no follow-up.
-
-| Flag | Description |
-|------|-------------|
-| `-admin-token` | The provisioning credential: a top-level group **Owner** PAT with `api` scope on GitLab.com, or an administrator's PAT on a self-managed instance. Falls back to `$GITLAB_ADMIN_TOKEN` |
-| `-secret-store` / `-env-file PATH` / `-print` | Where a minted signing secret goes: exactly one, and there is no default |
-| `-public-url` | This deployment's public base URL; the webhook is registered at `<url>/webhooks/gitlab`. Overrides the Tier A webhook address. Omitted with no Tier A address, no hook is registered and the run says so |
-| `-rotate` | Mint a fresh webhook signing secret into the variable `signing_secret` names, wherever the hook is registered. A seat's token is rotated from the Agents tab |
-| `-dry-run` | Print the plan and touch nothing. It is the **same** plan the run uses |
-| `-config PATH` | Tier A config naming this node's store and keyring (default `./crewlet.yaml`) |
-| `-api URL` | The node to read the company's values through and record into |
-
-See [GitLab Integration: Provisioning](../integrations/gitlab.md#provisioning) for the permission matrix and the full walkthrough.
 
 ## `crewlet jira provision`
 

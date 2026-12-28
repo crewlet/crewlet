@@ -26,11 +26,6 @@ import (
 // one resource for the bucket's stream.
 const objectsRaiseClass coord.Class = "objects_raise"
 
-// objectsRaisePoll is how often a node waiting on another's raise asks for the
-// lease again: a raise is two reads and one update, milliseconds on a settled
-// broker, so a quarter second keeps the wait short for a coordination read.
-const objectsRaisePoll = 250 * time.Millisecond
-
 // objectsRaiseAgain is how long a node that could not ask for its raise waits
 // before it asks again: half a minute. Each ask waits out an election itself
 // ([jsprovision.Election]), so what is left is a broker or a store that is
@@ -174,37 +169,18 @@ func refuseRaise(ctx context.Context, want, kept int64, why string) *objectsRais
 func holdObjectsRaise(ctx context.Context, backend coord.Backend, owner string,
 	ttl time.Duration) (func(), error) {
 
-	resource := objectsRaiseClass.Resource(natsobj.Stream)
-	deadline := time.Now().Add(ttl)
-	for {
-		// UNGATED: raising a bucket is not a seat's work, and a rolling
-		// upgrade is when an operator raises a figure.
-		lease, _, err := backend.TryAcquire(ctx, resource, coord.AcquireOptions{
-			Owner: owner, TTL: ttl, Ungated: true})
-		if err != nil {
-			return nil, fmt.Errorf("the coordination store did not grant the raise's "+
-				"lease: %w", err)
-		}
-		if lease != nil {
-			return func() {
-				releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx),
-					jsprovision.LookupBudget)
-				defer cancel()
-				if _, err := backend.Release(releaseCtx, resource, owner, lease.Epoch); err != nil {
-					log.WarnContext(ctx, "objects_raise_lease_kept", "error", err,
-						"detail", "it lapses on its own")
-				}
-			}, nil
-		}
-		if !time.Now().Before(deadline) {
-			return nil, errors.New("another data node held the raise's lease for " +
-				"longer than a raise takes")
-		}
-		select {
-		case <-ctx.Done():
-			return nil, fmt.Errorf("this node stopped while another data node raised "+
-				"the bucket: %w", ctx.Err())
-		case <-time.After(objectsRaisePoll):
-		}
+	release, err := takeShortLease(ctx, backend, owner, shortLease{
+		resource: objectsRaiseClass.Resource(natsobj.Stream), on: natsobj.Bucket, ttl: ttl, wait: ttl})
+	switch {
+	case errors.Is(err, errLeaseHeld):
+		return nil, errors.New("another data node held the raise's lease for " +
+			"longer than a raise takes")
+	case ctx.Err() != nil:
+		return nil, fmt.Errorf("this node stopped while another data node raised "+
+			"the bucket: %w", ctx.Err())
+	case err != nil:
+		return nil, fmt.Errorf("the coordination store did not grant the raise's "+
+			"lease: %w", err)
 	}
+	return release, nil
 }

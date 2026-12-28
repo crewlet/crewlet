@@ -24,6 +24,7 @@ import {
   type IntegrationRow,
   type IntegrationTool,
 } from "~/contract/integrations.ts";
+import { connectedPart } from "~/lib/connectedApps.ts";
 import { INTEGRATION_VENDORS } from "~/lib/integrationVendors.ts";
 import { TOOL_TONE } from "~/lib/toolState.ts";
 
@@ -56,11 +57,14 @@ export interface Entry {
   /** The app's mark, for an app this build has itself; a module brings its own logo. */
   vendor?: Vendor;
   /**
-   * The installed module this is a connection to. `asks`: it has a tool whose calls an
-   * administrator allows; `spend`: what agents may ask to spend there.
+   * The installed module this is a connection to, and which of its products, with the
+   * connection that one rests on: both empty for the module itself. `asks`: it has a tool
+   * whose calls an administrator allows; `spend`: what agents may ask to spend there.
    */
   module?: {
     name: string;
+    product: string;
+    base: string;
     category: ModuleCategory;
     logo: string;
     asks: boolean;
@@ -93,7 +97,6 @@ const SURFACE_NAMES: Record<string, string> = {
   jira: "Jira",
   forge: "Forge relay",
   github: "GitHub",
-  gitlab: "GitLab",
   aws: "AWS",
   google_cloud: "Google Cloud",
   ssh: "SSH",
@@ -146,14 +149,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.github,
     surfaces: surfacesOf("github"),
     doc: "github",
-  },
-  {
-    key: "gitlab",
-    name: "GitLab",
-    description: "Merge requests, pipelines and code.",
-    vendor: INTEGRATION_VENDORS.gitlab,
-    surfaces: surfacesOf("gitlab"),
-    doc: "gitlab",
   },
   {
     key: "meta_ads",
@@ -305,19 +300,23 @@ export function moduleEntries(
     const row = rows.get(key);
     const state = setup.get(key)?.module;
     const of = state?.name ?? row?.module ?? key;
+    const product = state?.product ?? row?.product ?? "";
     const module = installed.find((m) => m.name === of);
-    const title = state?.title ?? row?.title ?? module?.title ?? of;
-    const name = key === of ? title : `${title} (${key})`;
+    const app = connectedPart(module, product);
+    const title = state?.title ?? row?.title ?? app?.title ?? (product || of);
+    const name = key === (product || of) ? title : `${title} (${key})`;
     return {
       key,
       name,
-      description: module?.summary ?? "",
+      description: app?.summary ?? "",
       module: {
         name: of,
-        category: state?.category ?? module?.category ?? "other",
+        product,
+        base: state?.base ?? "",
+        category: state?.category ?? app?.category ?? "other",
         logo: module?.logo ?? "",
-        asks: module?.asks.tools.some((t) => t.asks !== "") ?? false,
-        spend: module?.asks.spend ?? null,
+        asks: app?.asks.tools.some((t) => t.asks !== "") ?? false,
+        spend: app?.asks.spend ?? null,
       },
       surfaces: [{ key, name }],
     };

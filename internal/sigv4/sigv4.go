@@ -234,11 +234,12 @@ func X509Algorithm(pub crypto.PublicKey) (string, error) {
 	return "", fmt.Errorf("sigv4: Roles Anywhere signs with an RSA or ECDSA key, not %T", pub)
 }
 
-// SignX509 returns the Authorization header for a Roles Anywhere request,
-// signed with the certificate's key over SHA-256 (PKCS #1 v1.5 for RSA, ASN.1
-// for ECDSA). The credential is the certificate's serial number in decimal.
+// SignX509 returns the Authorization header for a request to a service that takes a
+// certificate's signature, as Roles Anywhere (`rolesanywhere`) does, signed with the
+// certificate's key over SHA-256 (PKCS #1 v1.5 for RSA, ASN.1 for ECDSA). The credential
+// is the certificate's serial number in decimal.
 // The caller has already put X-Amz-Date and X-Amz-X509 in r.Header.
-func SignX509(r Request, cert *x509.Certificate, key crypto.Signer, region string, t time.Time) (string, error) {
+func SignX509(r Request, cert *x509.Certificate, key crypto.Signer, region, service string, t time.Time) (string, error) {
 	if cert == nil || key == nil {
 		return "", errors.New("sigv4: no certificate or key")
 	}
@@ -252,7 +253,7 @@ func SignX509(r Request, cert *x509.Certificate, key crypto.Signer, region strin
 	if certAlg, _ := X509Algorithm(cert.PublicKey); certAlg != alg {
 		return "", errors.New("sigv4: the key is not the certificate's")
 	}
-	scope := Scope(t, region, "rolesanywhere")
+	scope := Scope(t, region, service)
 	canonical, signed := CanonicalRequest(r)
 	digest := sha256.Sum256([]byte(StringToSign(alg, t, scope, canonical)))
 	sig, err := key.Sign(rand.Reader, digest[:], crypto.SHA256)
