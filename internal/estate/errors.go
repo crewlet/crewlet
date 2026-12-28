@@ -193,6 +193,7 @@ var sentinels = []sentinel{
 	{"statelog.ErrReanchorRefused", statelog.ErrReanchorRefused},
 	{"statelog.ErrRecordTampered", statelog.ErrRecordTampered},
 	{"statelog.ErrRecordUnverified", statelog.ErrRecordUnverified},
+	{"statelog.ErrRowsMoved", statelog.ErrRowsMoved},
 	{"statelog.ErrStartUnproven", statelog.ErrStartUnproven},
 	{"statelog.ErrStopped", statelog.ErrStopped},
 	{"statelog.ErrStoreUnreadable", statelog.ErrStoreUnreadable},
