@@ -94,8 +94,8 @@ func (on terms) start(ctx context.Context, c Command) (*Process, error) {
 	if c.Name == "" || c.Memory <= 0 || c.CPU < 0 {
 		return nil, fmt.Errorf("walled: a process needs a name and memory, and cannot have less than no time: %+v", c)
 	}
-	if _, err := landlockVersion(); on.must && err != nil {
-		return nil, noLandlock(err)
+	if err := CanLock(); on.must && err != nil {
+		return nil, err
 	}
 	at, clear, err := lay(ctx)
 	if err != nil {
@@ -457,6 +457,16 @@ func (p *Process) Err() error {
 	default:
 		return nil
 	}
+}
+
+// CanLock is nil where this machine can hold a process that talks, and otherwise the
+// [ErrNoLock] that [Start] comes to here.
+func CanLock() error {
+	_, err := landlockVersion()
+	if err != nil {
+		return noLandlock(err)
+	}
+	return nil
 }
 
 // noLandlock is [ErrNoLock] for a kernel that answered err when it was asked for its
