@@ -250,6 +250,10 @@ func (k Keep) Brought() bool { return k.Secret && k.By == ByProgram }
 // person sign in for it.
 func (k Keep) comes() bool { return k.Make != "" || k.Issued != nil || k.SignIn != nil }
 
+// Stored reports whether k is sealed under the connection's own name for it. What is issued
+// is held in memory alone, and a person's sign-in is kept among the company's others.
+func (k Keep) Stored() bool { return k.Issued == nil && k.SignIn == nil }
+
 // Revocable reports whether a revoke deletes k: a secret that the program can bring again
 // once the agent is back on.
 func (k Keep) Revocable() bool { return k.Brought() && !k.Once }

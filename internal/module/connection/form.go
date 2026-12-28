@@ -526,11 +526,12 @@ type Kept struct {
 // where none is named: what it made, and what its checks brought. They go with the
 // connection, unlike what the company pasted. What the vendor issues is none of them: it
 // is held in memory, or in the engine's own part of the store ([module.Space.Renewed]).
+// Nor is a person's sign-in, which is given up as the connection goes.
 func (c *Connection) Sealed(agent string) []string {
 	party, _ := c.party(agent)
 	var names []string
 	for _, keep := range party.Keeps {
-		if keep.Issued == nil {
+		if keep.Stored() {
 			names = append(names, c.SecretName(keep.Name, agent))
 		}
 	}
@@ -543,7 +544,7 @@ func (c *Connection) Kept(agent string, read Lookup) []Kept {
 	party, half := c.party(agent)
 	var out []Kept
 	for _, keep := range party.Keeps {
-		if keep.Issued != nil || c.proves(half+keep.Name) && c.Pasted(agent) == "" {
+		if !keep.Stored() || c.proves(half+keep.Name) && c.Pasted(agent) == "" {
 			continue
 		}
 		k := Kept{Label: keep.Label, Made: keep.Make != "", SecretName: c.SecretName(keep.Name, agent)}
