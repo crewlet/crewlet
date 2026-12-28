@@ -251,10 +251,9 @@ func (t *sendEmail) first(ctx context.Context, turn *turnctx.Turn, talk mailTalk
 	return m, nil
 }
 
-// givenSubject is the subject that a call gives, on one line.
-func givenSubject(args map[string]any) string {
-	return strings.Join(strings.Fields(argString(args, "subject")), " ")
-}
+// givenSubject is the subject that a call gives, as the line that leaves. EVERYTHING BELOW HAS THIS
+// FORM OF IT, so its check, the book and the finished email say the same.
+func givenSubject(args map[string]any) string { return mailtext.OneLine(argString(args, "subject")) }
 
 // mayBegin is nil where the work of a turn may write to somebody who has not written, and why not
 // otherwise. It may for one of the company's people, an agent, a schedule, and of its own accord.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailout"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/redact"
 	"github.com/crewlet/crewlet/internal/redact/redacttest"
 )
@@ -86,7 +87,7 @@ func TestASecretIsFoundInWhatLeaves(t *testing.T) {
 		// It leaves indeed.
 		m, text := letter(email.KindFirst), c.wrote
 		if c.subject {
-			m.Subject, text = c.wrote, "Hello"
+			m.Subject, text = mailtext.OneLine(c.wrote), "Hello"
 		}
 		header, got := read(t, compose(t, house, m, text))
 		if got = strings.ReplaceAll(got, "\n", "\r\n"); c.subject {

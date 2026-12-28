@@ -159,9 +159,8 @@ const (
 
 // How much of what somebody else wrote a row keeps.
 const (
-	// maxSubject and maxName are bytes: more than a mail program shows of either.
-	maxSubject = 255
-	maxName    = 255
+	// maxName is bytes, as [mailtext.MaxSubject] is: more than a mail program shows of it.
+	maxName = 255
 	// maxReason is for why an email did not arrive: a whole line of another mail server's
 	// answer, which may have 512 bytes (RFC 5321 section 4.5.3.1.5).
 	maxReason = 512

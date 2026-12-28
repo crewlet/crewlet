@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 )
 
 // answerCases are about the promise of an answer: what ends it, and what an agent may
@@ -541,6 +542,10 @@ func anEmailGoesToWhomItWasWritten(w *world) {
 	w.is(old, email.StateRewrite)
 	if got := w.written(to(ada, "The plan")); got != old {
 		w.Error("the other words that its check asked for are another email")
+	}
+	// And under the subject that it leaves with: a cut one would hide the end of it from its check.
+	if s, err := w.book.Write(w.Context(), to(ada, strings.Repeat("s", mailtext.MaxSubject+1))); err == nil {
+		w.Errorf("an email whose subject is too long to be kept: %s", words(s))
 	}
 }
 

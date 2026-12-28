@@ -48,7 +48,7 @@ func Faults(text string, given []email.Source, held *redact.Known) []string {
 	for _, faults := range [][]string{
 		secretFaults(text, func(as string) int { return min(shapeAt(as), ours(as)) }),
 		secretFaults(strings.ReplaceAll(text, "\n", "\r\n"), ours), // as its lines end on the way
-		secretFaults(oneLine(allSeen(written)), ours),              // as a subject has them, and as a person reads them
+		secretFaults(mailtext.OneLine(allSeen(written)), ours),     // as a subject has them, and as a person reads them
 	} {
 		if len(faults) > 0 {
 			return faults

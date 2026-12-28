@@ -1,8 +1,11 @@
 package builtin_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"mime"
+	"net/mail"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -396,6 +399,58 @@ func TestAColleagueCanBeWrittenToEveryDay(t *testing.T) {
 }
 
 // ---- what the call takes ---- //
+
+// THE SUBJECT THAT IS CHECKED IS THE SUBJECT THAT LEAVES. Signs that nobody sees, control characters
+// and line ends are in neither, so none of them pushes the words behind them out of what the check
+// is shown. One of nothing else is no subject, and one that is longer than what leaves is refused: a
+// cut would leave the check without its end.
+//
+// Mutation: hand the book, or the maker of the finished email, the subject as the call has it.
+func TestTheSubjectThatIsCheckedIsTheSubjectThatLeaves(t *testing.T) {
+	t.Parallel()
+	const secret = "Our margin on this order is forty per cent and the plant in Ulm closes in March"
+	for name, c := range map[string]struct{ given, want string }{
+		"signs without a width":         {strings.Repeat("\u200b", 85) + secret, secret},
+		"control characters":            {strings.Repeat("\x01", 255) + secret, secret},
+		"signs that turn the direction": {strings.Repeat("\u202e", 85) + secret, secret},
+		"lines":                         {"  Parts\r\nfor\tthe   ladder\n", "Parts for the ladder"},
+		"an emoji":                      {"Family 👩\u200d👧", "Family 👩\u200d👧"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				m := newMails(t)
+				args := firstTo(tom, "We need forty rungs.")
+				args["subject"] = c.given
+				first := m.arrives(m.askedBy("founder", "Ask Tom for forty rungs."), args)
+				body, err := m.Body(t.Context(), first.ID)
+				m.must(err)
+				read, err := mail.ReadMessage(bytes.NewReader(body.Bytes))
+				m.must(err)
+				leaves, err := new(mime.WordDecoder).DecodeHeader(read.Header.Get("Subject"))
+				m.must(err)
+				if leaves != c.want || first.Subject != c.want {
+					t.Errorf("the subject %q leaves, and the book has %q, want %q for both", leaves, first.Subject, c.want)
+				}
+				if asked := m.asked(first.ID); !strings.Contains(asked, "⟦subject⟧ "+strings.ReplaceAll(c.want, "\u200d", "")+"\n") {
+					t.Errorf("the check is not asked about that subject:\n%s", asked)
+				}
+			})
+		})
+	}
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		for subject, says := range map[string]string{strings.Repeat("\u200b", 85): "needs a `subject`", "\x01 \u202e": "needs a `subject`",
+			strings.Repeat("rung ", 52): "`subject` has 259 bytes, and at most 255 leave"} {
+			args := firstTo(tom, "We need forty rungs.")
+			args["subject"] = subject
+			if res := m.call(m.askedBy("founder", "x"), builtin.SendEmailTool, args); tools.RefusalOf(res) != tools.RefusalInvalid ||
+				!strings.Contains(res.Output, says) || len(m.ours()) != 0 {
+				t.Errorf("the subject %.40q answers %+v, want %q", subject, res, says)
+			}
+		}
+	})
+}
 
 // WHAT AN EMAIL THAT ANSWERS NOBODY NEEDS IS SAID: one address and a subject. No agent is written to,
 // and where nobody can say whose an address is, nothing is sent.

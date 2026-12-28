@@ -307,6 +307,10 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	if no != nil {
 		return *no, nil
 	}
+	if len(m.subject) > mailtext.MaxSubject { // and not cut, or it would leave without its end
+		return failedArg("subject", fmt.Sprintf("%s: nothing was sent. `subject` has %d bytes, and at most %d leave. Say in one "+
+			"short line what the email is about.", tool, len(m.subject), mailtext.MaxSubject)), nil
+	}
 	// A run that was asked for other words read its own first ones in a fence, and may send that
 	// along.
 	text := strings.TrimSpace(unfence(turn, argString(args, "text")))

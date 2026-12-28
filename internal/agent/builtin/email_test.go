@@ -455,6 +455,34 @@ func (m *mails) rests(id uuid.UUID) string {
 	return all
 }
 
+// asked is the question that the check of an email is asked, put together as the engine does it
+// (internal/engine/emailsteps.go).
+func (m *mails) asked(id uuid.UUID) string {
+	m.Helper()
+	sent := m.message(id)
+	body, err := m.Body(m.Context(), id)
+	m.must(err)
+	l := email.Letter{To: sent.Party, Body: body}
+	if sent.Kind != email.KindAnswer {
+		l.Subject = sent.Subject
+	}
+	thread, _, err := m.List(m.Context(), email.Filter{Thread: sent.Thread, States: []email.State{email.StateAccepted, email.StateHanded,
+		email.StateAnswered, email.StateClosed}})
+	m.must(err)
+	for _, in := range thread {
+		theirs, err := m.Body(m.Context(), in.ID)
+		m.must(err)
+		l.Theirs += theirs.Text + "\n\n"
+	}
+	var said string
+	_, err = mailcheck.Out(m.Context(), func(_ context.Context, q mailcheck.Question) (mailcheck.Answer, error) {
+		said = q.User
+		return mailcheck.Answer{Look: email.Look{Word: email.WordSend}}, nil
+	}, l, "")
+	m.must(err)
+	return said
+}
+
 // ---- whom an answer reaches ---- //
 
 // AN ANSWER GOES ONLY TO WHO WROTE. An address in the text changes nothing, one that the call names
