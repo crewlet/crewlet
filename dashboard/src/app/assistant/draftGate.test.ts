@@ -323,6 +323,8 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
     "modal: a header or variable's new value, write-only, in its dialog",
   "routes/agents/ScheduleControls.tsx":
     "modal: a new schedule, or a schedule's owner, cron, task and who runs it, in its dialog",
+  "routes/agents/seat/mail/EraseDialog.tsx":
+    "modal: whose emails to erase, or from before which day, in a dialog Ask Crewlet is sent no part of",
   "routes/settings/DelegatedRuleDialog.tsx":
     "modal: a delegated-decision rule's kinds and delegates, in its sheet",
   "routes/chatlet/RoomAdmin.tsx":

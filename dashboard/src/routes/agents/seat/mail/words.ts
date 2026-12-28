@@ -147,7 +147,7 @@ export interface Side {
   /** Whom Crewlet takes them for, in a word. */
   taken: string;
   /** What they call themselves, where nothing proves it. */
-  calls: string;
+  ownName: string;
   /** Whether they are nobody that the company knows. */
   stranger: boolean;
 }
@@ -156,7 +156,7 @@ export interface Side {
 export function sideOf(party: EmailParty, nameOf: (handle: string) => string): Side {
   const address = party.address ?? "";
   const seat = party.seat ?? "";
-  const known = { address, calls: "", stranger: false };
+  const known = { address, ownName: "", stranger: false };
   switch (party.who) {
     case "person":
       return { ...known, name: seat ? nameOf(seat) : address, taken: "Colleague" };
@@ -170,7 +170,7 @@ export function sideOf(party: EmailParty, nameOf: (handle: string) => string): S
         address,
         // A RULE REFUSED IT BEFORE ANYBODY COULD TELL, so the address is only what the email says.
         taken: party.who === "outsider" ? "Outsider" : "Not proven",
-        calls: party.name ?? "",
+        ownName: party.name ?? "",
         stranger: true,
       };
   }

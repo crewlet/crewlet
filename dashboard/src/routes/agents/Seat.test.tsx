@@ -333,6 +333,8 @@ const DEFAULTS: Record<string, unknown> = {
     complete: true,
   }),
   turns: { turns: [], next: null },
+  // WHILE AGENTS HAVE NO EMAIL an admin's page asks whether any of this one is kept: none.
+  email_messages: { emails: [], more: false },
   agent: { llm_history: [], next: "" },
   inbox: { handle: "", notices: [], primary_reasons: [], unread: 0, primary: 0 },
   work_my_work: emptyDay("swe"),

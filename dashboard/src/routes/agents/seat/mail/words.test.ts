@@ -139,7 +139,7 @@ describe("who is on the other side", () => {
       name: "ceo@example.org",
       address: "ceo@example.org",
       taken: "Not proven",
-      calls: "Jane Doe",
+      ownName: "Jane Doe",
       stranger: true,
     });
     expect(sideOf({}, nameOf).name).toBe("Unknown writer");

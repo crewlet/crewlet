@@ -1085,6 +1085,10 @@ const LAZY_SHEETS: Readonly<Record<string, { importer: string; owns: RegExp }>> 
     importer: "routes/gitlet/syntax.tsx",
     owns: /\.code-syn-[a-z]+(?![\w-])/,
   },
+  "mail.css": {
+    importer: "routes/agents/seat/mail/Mail.tsx",
+    owns: /\.mail-[a-z-]+\b/,
+  },
   "browser.css": {
     importer: "routes/live/browser/BrowserPanel.tsx",
     owns: /\.browser-[a-z-]+\b/,

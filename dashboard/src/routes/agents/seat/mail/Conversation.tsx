@@ -20,6 +20,7 @@ import type { EmailRow } from "~/contract/email.ts";
 import { clipUtf8 } from "~/lib/clip.ts";
 import { fmtAt, fmtDateTime } from "~/lib/format.ts";
 import type { Seat } from "~/lib/seats.ts";
+import { pathSegment } from "~/lib/segment.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import type { Erasure } from "./EraseDialog.tsx";
 import { useEmails } from "./useEmails.ts";
@@ -178,9 +179,9 @@ function OtherSide({ side }: { side: Side }) {
       <Tag size="xs" appearance="outline">
         {side.taken}
       </Tag>
-      {side.calls && (
+      {side.ownName && (
         <span className="t-caption">
-          Calls themselves “<bdi>{side.calls}</bdi>”, which nothing proves.
+          Calls themselves “<bdi>{side.ownName}</bdi>”, which nothing proves.
         </span>
       )}
     </p>
@@ -290,7 +291,7 @@ function Said({
         {mayHaveTurn(row) && <ItsTurn row={row} agent={agent.handle} />}
         {one.data?.original && (
           <span className="row gap-1 wrap">
-            <a className="t-link" href={`/email/messages/${row.id}/original`} download>
+            <a className="t-link" href={`/email/messages/${pathSegment(row.id)}/original`} download>
               Download the original
             </a>
             {!row.out && <span className="t-caption">A file that came by email can do harm.</span>}
