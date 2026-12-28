@@ -173,6 +173,9 @@ type collectorDuty struct {
 	// zero until the holder has read one and on a backend with no
 	// reservation (an S3 bucket).
 	usage objstore.Usage
+	// email is the holder's last reading of the room the files of emails have
+	// ([Engine.sampleEmailSpace]).
+	email emailSpaceTaken
 
 	// decidesFrom is every domain whose rows name the objects it collects
 	// and audits ([copiesNamedBy]); declines is whether this node is
@@ -394,8 +397,9 @@ func (e *Engine) collectorTurn(ctx context.Context, claim func(context.Context) 
 	}
 	// THE BUCKET'S USAGE ON EVERY TURN OF THE HOLDER, before whichever pass
 	// is due, so a pass that runs for hours does not hold the gauges and the
-	// near-ceiling alarm at the reading before it.
+	// near-ceiling alarm at the reading before it. The room of emails' files too.
 	e.sampleObjectsUsage(ctx, duty)
+	e.sampleEmailSpace(ctx, duty)
 	// FROM HERE THE TURN KEEPS THE DUTY AS IT GOES — the resume's read and
 	// the pass alike — so a pass may outlive any number of leases
 	// ([dutyRenewal.keep]), and is stopped once the duty is not this node's.
@@ -450,7 +454,7 @@ func (d *collectorDuty) settle(held bool, err error) (mine, resume bool) {
 	d.holding = held
 	if !held {
 		d.resumed = false
-		d.usage = objstore.Usage{}
+		d.usage, d.email = objstore.Usage{}, emailSpaceTaken{}
 		return false, false
 	}
 	return true, !d.resumed
@@ -657,12 +661,13 @@ func (e *Engine) objectsReading(now time.Time, out *statelog.Reading) {
 		return
 	}
 	duty.mu.Lock()
-	holding, usage := duty.holding, duty.usage
+	holding, usage, email := duty.holding, duty.usage, duty.email
 	duty.mu.Unlock()
 	if !holding {
 		return
 	}
 	out.ObjectsBucketBytes, out.ObjectsBucketMaxBytes = usage.Bytes, usage.MaxBytes
+	email.into(out)
 	if found := duty.collector.Status().Audit.Found; found != nil {
 		out.ObjectsMissing = found.Lost()
 	}

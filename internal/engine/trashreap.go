@@ -144,7 +144,8 @@ func (e *Engine) trashSources() []trashreap.Source {
 	if src, ok := e.atlasSource(); ok {
 		out = append(out, src)
 	}
-	return out
+	// The emails that are over, with email on or off.
+	return append(out, e.emailTrash()...)
 }
 
 // artifactsTrash is the artifacts' trash, as the reaper reaches it.

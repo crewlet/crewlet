@@ -88,7 +88,7 @@ func TestEveryWordAboutAnEmailThatGoesOutIsOffered(t *testing.T) {
 		if err != nil || look.Word != w || len(m.asked) != 1 {
 			t.Errorf("%q came back as %q, %v, after %d questions", w, look.Word, err, len(m.asked))
 		}
-		if q := m.asked[0]; q.Second || q.New || strings.Count(q.System, "- "+string(w)+": ") != 1 {
+		if q := m.asked[0]; q.Second || strings.Count(q.System, "- "+string(w)+": ") != 1 {
 			t.Errorf("%q is not explained once, or the question goes to the wrong model", w)
 		}
 	}

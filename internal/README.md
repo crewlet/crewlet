@@ -352,7 +352,7 @@
 | `artifactrender/internal/cdp` | The artifact render's Chrome DevTools Protocol client: one websocket to a browser, every session flat on it, declaring only the commands and events the render sends and reads. |
 | `presence` | The node's presence hub: who is in each room (an artifact's or a chat's) and what they are looking at, told between nodes and never stored, each frame sealed one way under the keyring. |
 | `provenance` | The one fence around text a model reads that somebody else wrote: a per-turn boundary, an author label and a trust level, one trust rule per surface, and a walk that holds every model call and every declared field to it. A leaf. |
-| `trashreap` | The trash reaper duty: purges what has been trashed past its term, as the system, for every domain that keeps a trash (the tracker's removed work items first, then pages, then artifacts), under derived operation ids so a moved duty never purges twice |
+| `trashreap` | The trash reaper duty: purges what is past its term, as the system, for every domain the engine hands it (pages first, then artifacts, agents' emails last), under derived operation ids so a moved duty never purges twice |
 | `objectives` | Service objectives as named constants with their reasons, plus the `Meter` every recording site calls and the `Beacon` that admits the dashboard's ready reports; alarms borrow thresholds from them (ADR-0015). |
 | `api/artifactsapi`, `api/artifactdataapi` | The HTTP surfaces for artifacts and for their datastores on the API listener, behind one admission that decides each verb on the artifact before anything is read. |
 | `api/datasetsapi` | A dashboard artifact's datasets, answered as their viewer, plus the engine source catalogue |

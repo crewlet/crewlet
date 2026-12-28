@@ -93,6 +93,8 @@ const (
 	CodePushDuration                 = "crewlet.code.push.duration"
 	CodeSeatworkHeld                 = "crewlet.code.seatwork.held"
 	CodeSeatworkWaits                = "crewlet.code.seatwork.waits"
+	EmailCheckDuration               = "crewlet.email.check.duration"
+	EmailChecks                      = "crewlet.email.checks"
 	EmailDNSQuestions                = "crewlet.email.dns.questions"
 	EmailWorkerDuration              = "crewlet.email.worker.duration"
 	EmailWorkerRuns                  = "crewlet.email.worker.runs"

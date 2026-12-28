@@ -273,12 +273,12 @@ type Engine struct {
 	personBlinds personBlinds
 
 	// emailKeysHeld are the company's keys for email once they were read, emailMoves what the
-	// email applier tells of every commit, and emailBook the one book of this process. See
-	// emailregister.go.
+	// email applier tells of every commit, emailBooks the one book of this process and
+	// emailSpace the room its files have. See emailregister.go and emailfiles.go.
 	emailKeysHeld atomic.Pointer[emaildomain.Keys]
 	emailMoves    emaildomain.Moves
-	emailBookMu   sync.Mutex
-	emailBook     *emaildomain.Book
+	emailBooks    emailBooks
+	emailSpace    emailSpace
 
 	// startedAt is when THIS engine was built, i.e. the node started; the API
 	// reports the same instant. Carried on the presence heartbeat so a peer

@@ -7,11 +7,12 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// THE STOP OF EMAIL, KEPT BY EVERY NODE. An administrator writes it in the coordination
-// store ([coord.EmailStops]), and each node watches that one record, as it does the
-// company's hold, so that a stop is in force everywhere a moment later, with no apply.
+// THE STOP OF EMAIL, KEPT BY EVERY NODE. An administrator or a restore writes it in the
+// coordination store ([coord.EmailStops]), and each node watches that one record, as it does
+// the company's hold, so that a stop is in force everywhere a moment later, with no apply.
 // Before the first answer a node says that it hasn't read it, which is no email
 // ([Engine.emailOn]). A watch that ends keeps what it read: a store that is away for a
 // moment lifts no stop, and sets none.
@@ -93,9 +94,14 @@ func (e *Engine) adoptEmailStop(ctx context.Context, stop *coord.EmailStop) {
 	s.mu.Unlock()
 	switch {
 	case stop != nil && (was == nil || was.Version != stop.Version):
+		// A PERSON'S REASON IS THEIR WORDS and stays out of the log; the engine's own,
+		// after a restore, says there too what to look at before it is lifted.
+		detail := "this node takes, checks and sends no email until somebody lifts the stop"
+		if stop.ByKind == iam.ActorSystem {
+			detail += ". " + stop.Reason
+		}
 		log.WarnContext(ctx, "email_stopped", "by", stop.By, "by_kind", string(stop.ByKind),
-			"operator_id", stop.OperatorID, "at", rfc3339(stop.At),
-			"detail", "this node takes, checks and sends no email until somebody lifts the stop")
+			"operator_id", stop.OperatorID, "at", rfc3339(stop.At), "detail", detail)
 	case stop == nil && was != nil:
 		log.InfoContext(ctx, "email_stop_lifted",
 			"detail", "whether the company has email is what its settings say again")

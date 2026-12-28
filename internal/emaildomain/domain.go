@@ -36,7 +36,7 @@ const EmailLogDuplicates = 2 * time.Minute
 
 // LinearizableReadsPerSeatDay is this log's read model, which `census_drift` holds the log
 // to. A barrier is written where this node's rows lack an email, and where a call of the
-// engine's comes to nothing ([Book.settle]): a second mail server ends the wake that the
+// engine's comes to nothing ([Log.settle]): a second mail server ends the wake that the
 // first one ended, or an agent closes an email that is closed. That is one for an email as a
 // rule. 100 is half of the 200 emails that a company receives in a day where it sets no
 // budget: the alarm speaks at twice what is declared, so a company whose one agent gets all
@@ -86,7 +86,7 @@ func (Domain) Envelope(payload []byte) (statelog.Envelope, error) {
 
 // InstallsGate reports a record that must stop the applier where this build cannot read
 // it: a node's eviction. A deletion is none. One this build can't read is retained like
-// any other record, and from then on this node answers nothing from its copy ([Book]).
+// any other record, and from then on this node answers nothing from its copy ([Log]).
 func (Domain) InstallsGate(env statelog.Envelope) bool {
 	return ObjectKind(env.Kind).InstallsGate()
 }

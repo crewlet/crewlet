@@ -39,7 +39,7 @@ func (m advisorModels) Deps(ctx context.Context, _ *config.Company) (modelpass.D
 	if err != nil {
 		return modelpass.Deps{}, err
 	}
-	picked, err := helperPick(c, "advisor.model", ref, "advisor", true)
+	picked, err := helperPick(c, c.Helpers, "advisor.model", ref, "advisor", true)
 	if err != nil {
 		return modelpass.Deps{}, err
 	}

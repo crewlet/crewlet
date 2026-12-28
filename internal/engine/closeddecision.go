@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/phase"
-	"github.com/crewlet/crewlet/internal/agent/structured"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/auxspend"
 	"github.com/crewlet/crewlet/internal/mcp"
@@ -21,10 +20,10 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// A busy seat's small questions go to its role's `intake` chain as one closed
-// decision each (intake.go): the model is handed one message,
-// holds one tool and reads nothing else, and the tool's enum is all it can
-// answer. Its reason reaches a log line alone.
+// A CLOSED DECISION is one small question to a model: it is handed one message, holds
+// one tool and reads nothing else, and the tool's enum is all it can answer. A busy seat's
+// go to its role's `intake` chain (intake.go), and a check of an email to one of the
+// company's two checking models (emailchecks.go).
 
 // decisionRounds bounds one decision's model requests: the decision, and one
 // more after the engine refused an invalid one. A model that twice ignores a
@@ -36,69 +35,89 @@ const decisionRounds = 2
 // ends inside the router's two-minute backstop ([routeBackstop]).
 const decisionTimeout = 90 * time.Second
 
-// maxDecisionReasonRunes bounds the reason given with a decision, which only a
-// log line carries: a sentence.
-const maxDecisionReasonRunes = 300
-
 // errUndecided is a decision whose model submitted none.
 var errUndecided = errors.New("engine: the model submitted no decision")
 
-// decisionDeps is what one decision runs on.
+// decisionDeps is what one decision runs on. budget is what its requests are charged
+// through, nil where the provider charges them itself.
 type decisionDeps struct {
 	provider llm.Provider
 	key      string
 	host     *toolsession.Host
+	budget   toolloop.BudgetMeter
 	fence    func() error
 	now      func() time.Time
 }
 
-// closedDecision is one question: the seat it is asked for, the tool its answer
-// is submitted by, what that tool's description says, the answers it takes in
-// the order it offers them, the two messages the model is handed, and the token
-// their fences carry.
-type closedDecision[D ~string] struct {
-	seat, tool, says string
-	answers          []D
-	system, user     string
-	boundary         provenance.Boundary
+// decisionForm is the tool a decision is submitted by: its name, what its description says,
+// and its two arguments. The first takes the answer, and the second words of the model's
+// own beside it, said to be hint and cut to most characters.
+type decisionForm struct {
+	tool, says, answer, words, hint string
+	most                            int
 }
 
-// decide asks q on d and answers what was submitted, with its reason, within
-// [decisionRounds] and [decisionTimeout]. A model that submits nothing is an
-// error, never a default.
-func decide[D ~string](ctx context.Context, d decisionDeps, q closedDecision[D]) (D, string, error) {
+// closedDecision is one question: whom it is asked for and in which phase, as traces and
+// the harness's own log name them, the form its answer comes in, the answers it takes in
+// the order it offers them, the two messages the model is handed, and the token their
+// fences carry.
+type closedDecision[D ~string] struct {
+	title, phase string
+	decisionForm
+	answers      []D
+	system, user string
+	boundary     provenance.Boundary
+}
+
+// decided is what a model submitted, the words beside it, and which model of which entry
+// that was, known also where it submitted nothing.
+type decided[D ~string] struct {
+	answer       D
+	words        string
+	entry, model string
+}
+
+// decide asks q on d and answers what was submitted, within [decisionRounds] and
+// [decisionTimeout]. A model that submits nothing is an error, never a default.
+func decide[D ~string](ctx context.Context, d decisionDeps, q closedDecision[D]) (decided[D], error) {
 	ctx, cancel := context.WithTimeout(ctx, decisionTimeout)
 	defer cancel()
 	surf := &decisionSurface[D]{closedDecision: q}
-	_, err := toolloop.Run(ctx, toolloop.Config{
+	run, err := toolloop.Run(ctx, toolloop.Config{
 		Provider: d.provider, ProviderKey: d.key, Surface: surf, Host: d.host,
-		ServerTitle: q.seat, MaxRounds: decisionRounds, OwnPrompt: true,
-		Boundary: q.boundary,
+		ServerTitle: q.title, MaxRounds: decisionRounds, OwnPrompt: true,
+		Boundary: q.boundary, Budget: d.budget,
 		Messages: []llm.Message{{Role: llm.RoleSystem, Content: q.system},
 			{Role: llm.RoleUser, Content: q.user}},
 		TerminateAfter: []string{q.tool}, Fence: d.fence, Now: d.now,
 	})
 	if err != nil {
-		return "", "", err
+		return decided[D]{}, err
 	}
-	return surf.result()
+	surf.mu.Lock()
+	defer surf.mu.Unlock()
+	got := surf.got
+	got.entry, got.model = run.ProviderKey, run.Model
+	if got.answer == "" {
+		return got, errUndecided
+	}
+	return got, nil
 }
 
 // decisionSurface takes the decision and offers nothing to read.
 type decisionSurface[D ~string] struct {
 	closedDecision[D]
-	mu       sync.Mutex
-	decision D
-	reason   string
+	mu  sync.Mutex
+	got decided[D]
 }
 
 func (s *decisionSurface[D]) ToolDefs() []llm.ToolDef {
 	return []llm.ToolDef{{Name: s.tool, Description: s.says,
 		Parameters: map[string]any{"type": "object", "additionalProperties": false,
-			"required": []string{"decision", "reason"},
+			"required": []string{s.answer, s.words},
 			"properties": map[string]any{
-				"decision": map[string]any{"type": "string", "enum": s.names()},
-				"reason":   map[string]any{"type": "string", "maxLength": maxDecisionReasonRunes},
+				s.answer: map[string]any{"type": "string", "enum": s.names()},
+				s.words:  map[string]any{"type": "string", "maxLength": s.most},
 			}}}}
 }
 
@@ -112,38 +131,26 @@ func (s *decisionSurface[D]) names() []string {
 }
 
 func (*decisionSurface[D]) AnnotationsOf(string) mcp.Annotations { return mcp.Annotations{} }
-func (*decisionSurface[D]) Phase() string                        { return string(phase.Intake) }
+func (s *decisionSurface[D]) Phase() string                      { return s.phase }
 
 func (s *decisionSurface[D]) Admit(name string, _ map[string]any) toolloop.Admitted {
 	return func(_ context.Context, call llm.ToolCall) (toolloop.ToolResult, error) {
-		var got struct {
-			Decision D      `json:"decision"`
-			Reason   string `json:"reason"`
-		}
-		err := structured.Remarshal(call.Arguments, &got)
-		if name != s.tool || err != nil || !slices.Contains(s.answers, got.Decision) {
+		answer, _ := call.Arguments[s.answer].(string)
+		beside, isText := call.Arguments[s.words].(string)
+		if name != s.tool || !slices.Contains(s.answers, D(answer)) || !isText && call.Arguments[s.words] != nil {
 			return toolloop.ToolResult{Failed: true, Cause: mcp.RefusalInvalid,
-				Output: "call " + s.tool + " with {\"decision\": one of " + words.Or(s.answers) +
-					", \"reason\": \"one sentence\"}"}, nil
+				Output: fmt.Sprintf("call %s with {%q: one of %s, %q: %q}", s.tool, s.answer, words.Or(s.answers),
+					s.words, s.hint)}, nil
 		}
-		reason := strings.TrimSpace(got.Reason)
-		if runes := []rune(reason); len(runes) > maxDecisionReasonRunes {
-			reason = string(runes[:maxDecisionReasonRunes])
+		beside = strings.TrimSpace(beside)
+		if runes := []rune(beside); len(runes) > s.most {
+			beside = string(runes[:s.most])
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.decision, s.reason = got.Decision, reason
+		s.got = decided[D]{answer: D(answer), words: beside}
 		return toolloop.ToolResult{Output: "received"}, nil
 	}
-}
-
-func (s *decisionSurface[D]) result() (D, string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.decision == "" {
-		return "", "", errUndecided
-	}
-	return s.decision, s.reason, nil
 }
 
 // decisionDepsFor is what a decision of handle's runs on: its role's `intake`
