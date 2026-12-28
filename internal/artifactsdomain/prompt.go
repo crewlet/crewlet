@@ -71,6 +71,9 @@ func (Prompt) Provenance(n notify.Inbound, parties notify.Parties) notify.Proven
 // DigestBody implements [notify.Prompt]: every remark keeps its text.
 func (Prompt) DigestBody(_, body string) string { return body }
 
+// DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
+func (Prompt) DigestNote(map[string]string) string { return "" }
+
 // Build implements [notify.Prompt].
 func (Prompt) Build(n notify.Inbound, parties notify.Parties) string {
 	meta := n.Metadata

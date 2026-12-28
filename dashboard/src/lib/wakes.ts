@@ -20,6 +20,12 @@ function said(reason: string): string {
   return reason.replaceAll("_", " ");
 }
 
+/**
+ * What an agent is told of an email of its own: it needs other words, will not
+ * leave, did not arrive or may not have (`emailwake.Told` in the engine).
+ */
+const OWN_EMAILS = new Set(["rewrite", "stopped", "undelivered", "unsure", "dropped"]);
+
 /** Each kind's words, from the reason and the seat; every kind has some. */
 const KINDS: Record<WakeKind, (reason: string, seat: string) => WakeWords> = {
   schedule: (reason, seat) => ({
@@ -76,6 +82,19 @@ const KINDS: Record<WakeKind, (reason: string, seat: string) => WakeWords> = {
     who: "The agents that call it to a meet",
     path: ["company", "org", "seats", seat],
   }),
+  // AN EMAIL that came for it, or what became of one it wrote.
+  email: (reason) =>
+    OWN_EMAILS.has(reason)
+      ? {
+          label: `Emails it wrote${why(reason)}`,
+          who: "The agent itself, by what it writes and to whom",
+          path: [],
+        }
+      : {
+          label: `Emails${why(reason)}`,
+          who: "Whoever writes to its address",
+          path: [],
+        },
 };
 
 function why(reason: string): string {

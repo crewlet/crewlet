@@ -24,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/gitlet/cache"
@@ -976,12 +977,12 @@ func (n *native) feedsReading(now time.Time, out *statelog.Reading) {
 // acknowledges a declared one this company does not run.
 func declaredInboundSources() []string {
 	return []string{alarmwake.Source, accessreview.Source, atlaswake.Source, worklet.Source,
-		doclet.Source, chatlet.Source, gitlet.Source, artifactsdomain.Source}
+		doclet.Source, chatlet.Source, gitlet.Source, artifactsdomain.Source, emailwake.Source}
 }
 
 // nativeParsers is what the engine's own sources contribute to the inbound
-// edge: the native backends' parsers, the alarms', the access reviews' and the
-// atlas's drift wakes'.
+// edge: the native backends' parsers, the alarms', the access reviews', the
+// atlas's drift wakes' and the emails'.
 //
 // PER EPOCH, unlike the rest of this file: a parser's one company-derived input
 // is the org chart, which an apply changes ([Engine.reconcileNative]).
@@ -1006,6 +1007,10 @@ func (e *Engine) nativeParsers(c *Company) ([]notify.Parser, []notify.Prompt) {
 	// routing.
 	parsers = append(parsers, artifactsdomain.NewParser(artifactsdomain.ParserOptions{}))
 	prompts = append(prompts, artifactsdomain.Prompt{})
+	// AN EMAIL, on every node and with email off too: a wake says whose it is, and one
+	// handed over right before a stop is still read.
+	parsers = append(parsers, emailwake.Parser{})
+	prompts = append(prompts, emailwake.Prompt{})
 	// THE HALVES THIS COMPANY RUNS NATIVELY, wherever held: a parser reads a
 	// record's routing snapshot and the chart, never a row.
 	run := e.nativeHalves()

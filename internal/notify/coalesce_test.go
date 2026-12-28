@@ -69,6 +69,9 @@ func (tracker) DigestBody(eventType, body string) string {
 	return body
 }
 
+// DigestNote: an issue that is due by a day says which.
+func (tracker) DigestNote(m map[string]string) string { return m["due"] }
+
 func note(sender, body, eventType string, opts ...func(*types.ExternalNotification)) types.ExternalNotification {
 	salient := body
 	n := types.ExternalNotification{
@@ -265,6 +268,32 @@ func TestARepeatedBodyFromOneSenderRendersOnce(t *testing.T) {
 	}
 	if !strings.Contains(digest, "(the same as a later update)") {
 		t.Fatalf("the collapsed line does not say why:\n%s", digest)
+	}
+}
+
+// What the engine says of one message alone stands beside it, since the latest one's lines
+// are about the latest: also where the words are the same as a later one's.
+func TestAnEarlierMessageKeepsWhatIsSaidOfItAlone(t *testing.T) {
+	due := func(day string) func(*types.ExternalNotification) {
+		return func(n *types.ExternalNotification) { n.Metadata["due"] = "due by " + day }
+	}
+	merged, _ := notify.Coalesce(prompts(), []types.ExternalNotification{
+		note("ana", "please look at this", "comment", due("Monday")),
+		note("bo", "me too", "comment"),
+		note("ana", "please look at this", "comment", due("Tuesday")),
+	}, at(0, 1, 2))
+
+	digest, _, _ := strings.Cut(merged.Body, "\n---\n")
+	for _, line := range []string{
+		"- **ana** (2026-08-23T12:00:00Z, comment; due by Monday): (the same as a later update)",
+		"- **bo** (2026-08-23T12:01:00Z, comment): me too",
+	} {
+		if !strings.Contains(digest, line+"\n") {
+			t.Errorf("the digest has no line %q:\n%s", line, digest)
+		}
+	}
+	if strings.Contains(merged.Body, "due by Tuesday") {
+		t.Errorf("the latest is noted as if it were an earlier one:\n%s", merged.Body)
 	}
 }
 

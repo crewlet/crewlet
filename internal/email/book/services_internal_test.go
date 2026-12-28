@@ -14,7 +14,7 @@ func TestEveryMailServiceIsFoundByItsDomain(t *testing.T) {
 	t.Parallel()
 	seen := map[string]bool{}
 	for _, name := range strings.Fields(serviceNames) {
-		if own := owner("somewhere.below." + name); own != name {
+		if own := Owner("somewhere.below." + name); own != name {
 			t.Errorf("%s is not a domain that somebody registered, which is %s", name, own)
 		}
 		if name != strings.ToLower(name) || !MailService(name) {
@@ -40,7 +40,7 @@ func TestATenantOwnsTheNameBelowItsService(t *testing.T) {
 		if name != strings.ToLower(name) || !shared()[mailtext.Registered(name)] && mailtext.Registered(name) == name {
 			t.Errorf("%s is not found", name)
 		}
-		if got := owner("mail.bakery." + name); got != "bakery."+name {
+		if got := Owner("mail.bakery." + name); got != "bakery."+name {
 			t.Errorf("mail.bakery.%s is %s's", name, got)
 		}
 	}
@@ -51,7 +51,7 @@ func TestATenantOwnsTheNameBelowItsService(t *testing.T) {
 		"a.b.example.co.uk":           "example.co.uk",
 		"example.com":                 "example.com",
 	} {
-		if got := owner(domain); got != want {
+		if got := Owner(domain); got != want {
 			t.Errorf("%s is %s's, want %s's", domain, got, want)
 		}
 	}

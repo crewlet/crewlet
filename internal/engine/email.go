@@ -23,9 +23,13 @@ type emailPart struct {
 	checks  emailChecks  // who waits for a checking model, and how each was tried (emailmodels.go)
 	signing emailSigning // its copy of the key emails are signed with (emailkeys.go)
 
-	// workers and tests replace the lists below, for a test of the engine.
+	// workers, tests, book and people stand in for the lists below, for the company's book
+	// ([Engine.EmailBook]) and for its accounts ([Engine.emailPeople]), for a test of the
+	// engine.
 	workers []emailWorker
 	tests   []emailTest
+	book    allEmails
+	people  emailPeople
 }
 
 // emailNeed is what has to hold for a worker to run.
@@ -80,6 +84,8 @@ func (e *Engine) emailWorkers() []emailWorker {
 	}
 	workers := []emailWorker{
 		e.emailKeeper(),
+		e.emailLoopWorker(e.emailLanes),
+		e.emailWaiter(),
 	}
 	for _, t := range e.emailTests() {
 		workers = append(workers, e.emailAsker(t))

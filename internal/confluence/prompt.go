@@ -72,6 +72,9 @@ func (Prompt) DigestBody(eventType, body string) string {
 	return ""
 }
 
+// DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
+func (Prompt) DigestNote(map[string]string) string { return "" }
+
 // Provenance implements [notify.Prompt]: what the parser stated — a remark, or
 // the page's own text, by its writer only on the event that wrote every word —
 // and, for a notification built without the parser, a remark for a comment's
