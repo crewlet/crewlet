@@ -131,14 +131,16 @@ func TestAnOutsidersWorkWritesFirstToNobodyOutside(t *testing.T) {
 		for _, to := range []string{tom, "lena@example.com"} {
 			t.Run(name+", to "+to, func(t *testing.T) {
 				t.Parallel()
-				m := newMails(t)
-				res := m.call(c.turn(m), builtin.SendEmailTool, firstTo(to, "We need forty rungs."))
-				if tools.RefusalOf(res) != c.want || !strings.Contains(res.Output, c.says) {
-					t.Errorf("answers %+v, want the refusal %q for %q", res, c.want, c.says)
-				}
-				if got := m.ours(); len(got) != 0 {
-					t.Errorf("%d emails are in the book, want none", len(got))
-				}
+				synctest.Test(t, func(t *testing.T) { // where one that is written waits for no check
+					m := newMails(t)
+					res := m.call(c.turn(m), builtin.SendEmailTool, firstTo(to, "We need forty rungs."))
+					if tools.RefusalOf(res) != c.want || !strings.Contains(res.Output, c.says) {
+						t.Errorf("answers %+v, want the refusal %q for %q", res, c.want, c.says)
+					}
+					if got := m.ours(); len(got) != 0 {
+						t.Errorf("%d emails are in the book, want none", len(got))
+					}
+				})
 			})
 		}
 	}
@@ -399,31 +401,33 @@ func TestAColleagueCanBeWrittenToEveryDay(t *testing.T) {
 // and where nobody can say whose an address is, nothing is sent.
 func TestAFirstEmailNeedsOneAddressAndASubject(t *testing.T) {
 	t.Parallel()
-	m := newMails(t)
-	for name, c := range map[string]struct {
-		args map[string]any
-		says string
-	}{
-		"no receiver":    {map[string]any{"text": "x"}, "Say in `to` who gets this one."},
-		"a name":         {map[string]any{"text": "x", "subject": "x", "to": "Tom <tom@parts.example>"}, "one plain address"},
-		"two addresses":  {map[string]any{"text": "x", "subject": "x", "to": tom + ", lena@example.com"}, "one plain address"},
-		"no subject":     {map[string]any{"text": "x", "to": tom}, "needs a `subject`"},
-		"a blank one":    {map[string]any{"text": "x", "to": tom, "subject": " \n "}, "needs a `subject`"},
-		"an agent":       {firstTo("agent-ceo@agents.example.com", "x"), "an address of the company's own agents"},
-		"nothing to say": {firstTo(tom, " \n"), "Write the whole email there."},
-	} {
-		if res := m.call(m.askedBy("founder", "x"), builtin.SendEmailTool, c.args); tools.RefusalOf(res) != tools.RefusalInvalid ||
-			!strings.Contains(res.Output, c.says) || !strings.HasPrefix(res.Output, "send_email: ") {
-			t.Errorf("%s answers %+v, want %q", name, res, c.says)
+	synctest.Test(t, func(t *testing.T) {
+		m := newMails(t)
+		for name, c := range map[string]struct {
+			args map[string]any
+			says string
+		}{
+			"no receiver":    {map[string]any{"text": "x"}, "Say in `to` who gets this one."},
+			"a name":         {map[string]any{"text": "x", "subject": "x", "to": "Tom <tom@parts.example>"}, "one plain address"},
+			"two addresses":  {map[string]any{"text": "x", "subject": "x", "to": tom + ", lena@example.com"}, "one plain address"},
+			"no subject":     {map[string]any{"text": "x", "to": tom}, "needs a `subject`"},
+			"a blank one":    {map[string]any{"text": "x", "to": tom, "subject": " \n "}, "needs a `subject`"},
+			"an agent":       {firstTo("agent-ceo@agents.example.com", "x"), "an address of the company's own agents"},
+			"nothing to say": {firstTo(tom, " \n"), "Write the whole email there."},
+		} {
+			if res := m.call(m.askedBy("founder", "x"), builtin.SendEmailTool, c.args); tools.RefusalOf(res) != tools.RefusalInvalid ||
+				!strings.Contains(res.Output, c.says) || !strings.HasPrefix(res.Output, "send_email: ") {
+				t.Errorf("%s answers %+v, want %q", name, res, c.says)
+			}
 		}
-	}
-	m.failing("Receiver", errors.New("no accounts here"))
-	if res := m.call(m.askedBy("founder", "x"), builtin.SendEmailTool, firstTo(tom, "Hello.")); !res.Failed || strings.Contains(res.Output, "no accounts") {
-		t.Errorf("where nobody can say whose the address is, the call answers %+v", res)
-	}
-	if got := m.ours(); len(got) != 0 {
-		t.Errorf("%d emails are in the book, want none", len(got))
-	}
+		m.failing("Receiver", errors.New("no accounts here"))
+		if res := m.call(m.askedBy("founder", "x"), builtin.SendEmailTool, firstTo(tom, "Hello.")); !res.Failed || strings.Contains(res.Output, "no accounts") {
+			t.Errorf("where nobody can say whose the address is, the call answers %+v", res)
+		}
+		if got := m.ours(); len(got) != 0 {
+			t.Errorf("%d emails are in the book, want none", len(got))
+		}
+	})
 }
 
 // AN EMAIL TO SOMEBODY WHO HAS WRITTEN IN THIS TURN'S CONVERSATION IS AN ANSWER, also where the call
