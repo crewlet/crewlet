@@ -1,6 +1,7 @@
 package seataccess
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"strings"
@@ -101,7 +102,8 @@ func DesiredOf(c *config.Company, role *config.Role, lane Lane) (Desired, bool) 
 		d = Desired{Enabled: config.SeatAccessOn(b.Enabled), Level: b.LevelOrDefault()}
 	default:
 		if part, ok := in.Connections[string(lane)]; ok {
-			d = Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level), Scope: part.Scope, Grants: part.Grants}
+			d = Desired{Enabled: config.SeatAccessOn(part.Enabled), Level: strings.TrimSpace(part.Level), Scope: part.Scope, Grants: part.Grants,
+				Identity: IdentityMode(part.Identity)}
 			if len(part.Permissions) > 0 {
 				d.Permissions = Permissions(part.Permissions)
 			}
@@ -172,6 +174,9 @@ func SetDesired(role *config.Role, lane Lane, d Desired) error {
 			}
 			part := parts[string(lane)]
 			part.Enabled, part.Level, part.Scope, part.Grants = &on, d.Level, d.Scope, d.Grants
+			// A DRAFT THAT NAMES NO IDENTITY KEEPS THE ONE WRITTEN, and none stays none: what
+			// the module says of an agent nobody chose for is its next version's to change.
+			part.Identity = cmp.Or(string(d.Identity), part.Identity)
 			part.Permissions = nil
 			if len(d.Permissions) > 0 {
 				part.Permissions = map[string]config.PermissionLevel(d.Permissions)

@@ -460,6 +460,52 @@ test("several agents are several cards, and the one turned off is drawn as dange
   expect(states(sre)).toEqual(["default", "default"]);
 });
 
+// WHOSE ACCOUNT AN AGENT WORKS WITH is chosen in its box where the company chooses, says what it
+// does before it is saved, and goes through the same review as its level.
+test("an agent is moved to the company's account in its box, and the review says what that does", async () => {
+  const answer = pagerAnswer();
+  answer.options = [{ ...answer.options[0]!, identity: "own" }];
+  answer.seats[2]!.lanes[PAGER]!.identity = {
+    offered: true,
+    choice: true,
+    mode: "own",
+    holds: "own",
+    status: "ready",
+    status_label: "Its own identity",
+    said: "Pager sees SRE's own account.",
+    set_up: false,
+    replace: false,
+    use_company: false,
+  };
+  draw(answer);
+  fireEvent.click(screen.getByRole("button", { name: "Show SRE's Pager details" }));
+  const choice = screen.getByRole("radiogroup", { name: "Whose account SRE works with" });
+  expect(screen.getByText("Pager sees SRE's own account.")).toBeTruthy();
+  expect(screen.queryByRole("button", { name: /Set up identity|Replace identity/ })).toBeNull();
+  fireEvent.click(within(choice).getByRole("radio", { name: "The company's account" }));
+  expect(screen.getByText(/An account of its own is turned off and kept/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  const dialog = await screen.findByRole("dialog", { name: "Review changes to Pager" });
+  expect(within(dialog).getByText("Account changed")).toBeTruthy();
+  expect(within(dialog).getByText(/An account of its own is turned off and kept/)).toBeTruthy();
+});
+
+// WHY AN ACCOUNT OF ITS OWN CAN'T BE MADE NOW is said where it would be chosen.
+test("an account that can't be made now is not offered, and says why", () => {
+  const answer = pagerAnswer();
+  answer.options = [
+    { ...answer.options[0]!, identity: "company", own_unavailable: "Pager has no seat left." },
+  ];
+  draw(answer);
+  fireEvent.click(screen.getByRole("button", { name: "Show SRE's Pager details" }));
+  const own = screen.getByRole("radio", { name: "Its own account" });
+  expect(own.getAttribute("aria-disabled")).toBe("true");
+  expect(screen.getByText("Pager has no seat left.")).toBeTruthy();
+  fireEvent.click(own);
+  expect(screen.queryByRole("button", { name: "Review changes" })).toBeNull();
+  expect(screen.getAllByText("The company's account").length).toBeGreaterThan(1);
+});
+
 // A VARIABLE A STEP NAMES IS CODE, the name a reader looks up on the Secrets
 // screen. Mutation: render the step's text as plain text and the name is
 // prose again.

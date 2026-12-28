@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"slices"
 	"strings"
@@ -464,6 +465,60 @@ func TestADraftNamesOnlyWhatTheTabOffers(t *testing.T) {
 	}
 	if now := s.active(t).ID; now != base {
 		t.Errorf("a refused draft moved the fleet to %s", now)
+	}
+}
+
+// WHO AN AGENT WORKS AS IS SAVED WITH THE REST where the lane's own changes make its account, by
+// an administrator, and written only where somebody said it. Elsewhere it has a route of its own.
+func TestWhoAnAgentWorksAsIsSavedWhereNothingIsHandedIn(t *testing.T) {
+	t.Parallel()
+	s := newAccessSurface(t)
+	put := func(who iam.Principal, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		return s.doAs(t, who, http.MethodPut, "/setup/integrations/robots/access", body, nil)
+	}
+	fresh := fleettime.New(nil, nil).LapseIn(time.Hour)
+	jane := iam.Principal{ID: uuid.New(), Login: "jane.doe", Kind: iam.KindPerson, Stage: iam.StageActive,
+		Grants: iam.AllGrants, ReauthAt: fresh, Via: iam.AssistName(uuid.Must(uuid.NewV7())), AssistScope: iam.AssistScopeExec}
+	token := iam.Principal{ID: uuid.New(), Login: iam.TokenLogin("ci"), Kind: iam.KindPerson, Stage: iam.StageActive,
+		Grants: iam.AllGrants, ReauthAt: fresh, Via: iam.MachineTokenPrefix + "ci"}
+	as := func(identity string) string {
+		return `{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "view", "identity": "` + identity + `"}}}}`
+	}
+	if res := put(jane, as("company")); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "is not set by a save") {
+		t.Errorf("where a person hands an identity in, a save of one = %d %s", res.Code, res.Body)
+	}
+	s.seedDocument(t, strings.Replace(robotsCompany, robotsDigest, sharedDigest, 1))
+	s.access.options = slices.Clone(robotsOptions)
+	s.access.options[0].Identity, s.access.options[0].OwnUnavailable = seataccess.IdentityOwn, "Acme has no seat left"
+	for identity, said := range map[string]string{"mine": "Identity is own or company", "own": "Acme has no seat left"} {
+		if res := put(jane, as(identity)); res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), said) {
+			t.Errorf("a save of %q = %d %s, want %q", identity, res.Code, res.Body, said)
+		}
+	}
+	if res := put(token, as("company")); res.Code != http.StatusForbidden {
+		t.Errorf("a token that moves an agent to the company's = %d %s, want 403", res.Code, res.Body)
+	}
+	written := func() string {
+		t.Helper()
+		for r := range s.activeCompany(t).EachRole() {
+			if r.Seat().Handle() == "sre-lead" {
+				return r.Integrations.Connections["robots"].Identity
+			}
+		}
+		return "no such agent"
+	}
+	if res := put(jane, `{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "view"}}}}`); res.Code != http.StatusOK || written() != "" {
+		t.Errorf("a save that names none = %d %s, and writes %q", res.Code, res.Body, written())
+	}
+	if res := put(jane, as("company")); res.Code != http.StatusOK || written() != "company" {
+		t.Errorf("a save of the company's = %d %s, and writes %q", res.Code, res.Body, written())
+	}
+	if said := s.active(t).Summary; !strings.Contains(said, "work on robots as the company") {
+		t.Errorf("history says %q", said)
+	}
+	if res := put(jane, `{"seats": {"sre-lead": {"robots": {"enabled": true, "level": "build"}}}}`); res.Code != http.StatusOK || written() != "company" {
+		t.Errorf("another save that names none = %d %s, and leaves %q", res.Code, res.Body, written())
 	}
 }
 

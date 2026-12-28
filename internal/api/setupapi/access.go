@@ -909,9 +909,19 @@ func checkDraft(w http.ResponseWriter, kind integration.Kind, company *config.Co
 			return false
 		}
 		for _, lane := range sortedLanes(draft.Seats[handle]) {
-			// WHO SIGNS IS SET ON ITS OWN ROUTE (accessidentity.go), which asks for a
-			// credential write and a fresh step-up; a draft only carries it unchanged.
-			if want := draft.Seats[handle][lane].Identity; want != "" && want != seat.Lanes[lane].Desired.Identity {
+			// WHO SIGNS IS SET ON ITS OWN ROUTE (accessidentity.go) where a person hands an
+			// identity in, which is a credential write; a draft only carries it unchanged.
+			// Where the lane's own changes make the account, it is a setting like the level.
+			want := draft.Seats[handle][lane].Identity
+			moves := want != "" && want != seat.Lanes[lane].Desired.Identity
+			if offers[lane].Identity != "" && moves {
+				if problem := identityProblem(want, offers[lane]); problem != "" {
+					httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
+						"detail": problem, "field": "identity",
+					})
+					return false
+				}
+			} else if moves {
 				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
 					"detail": "an agent's identity is not set by a save",
 					"hint": "POST or DELETE /setup/integrations/" + string(kind) + "/access/seats/" + handle + "/" +
@@ -1088,6 +1098,18 @@ func managedOutside(current seataccess.Answer, lane seataccess.Lane) bool {
 	return false
 }
 
+// identityProblem is why an agent can't be set to work as want on a lane that offers a choice,
+// empty where it can.
+func identityProblem(want seataccess.IdentityMode, offer seataccess.Options) string {
+	switch {
+	case !want.Valid():
+		return "identity is own or company"
+	case want == seataccess.IdentityOwn && offer.OwnUnavailable != "":
+		return offer.OwnUnavailable
+	}
+	return ""
+}
+
 // external reports a lane whose credential was handed in from outside Crewlet:
 // one the engine does not provision for the company, or a credential the
 // ledger records as provided rather than minted.
@@ -1175,6 +1197,9 @@ func accessSummary(kind integration.Kind, changed []accessChange, supplied strin
 			parts = append(parts, "turn on "+who+" on "+string(c.lane))
 		case !c.after.Enabled && c.before.Enabled:
 			parts = append(parts, "turn off "+who+" on "+string(c.lane))
+		case c.after.Identity != "" && c.after.Identity != c.before.Identity:
+			parts = append(parts, "have "+who+" work on "+string(c.lane)+" "+map[seataccess.IdentityMode]string{
+				seataccess.IdentityOwn: "as itself", seataccess.IdentityCompany: "as the company"}[c.after.Identity])
 		default:
 			parts = append(parts, "change "+who+"'s "+string(c.lane)+" access")
 		}

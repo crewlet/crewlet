@@ -604,6 +604,66 @@ roles: [{name: Ada, integrations: {stripe: {enabled: true, level: read}}}]
 	}
 }
 
+// sharing is Stripe whose program makes each agent an account, or lets it work as the company
+// as use says, and Ada there with this identity.
+func sharing(t *testing.T, use module.CompanyUse, read bool, identity string) *config.Company {
+	t.Helper()
+	c := withModules(t, stripe+fmt.Sprintf(`integrations: {stripe: {settings: {account: a, secret_key: "${K}", live: true}}}
+roles: [{name: Ada, integrations: {stripe: {enabled: true, identity: %q}}}]
+`, identity))
+	if read {
+		d := stripeDefinition()
+		d.Agent.Access = &module.Access{By: module.ByProgram, Company: use}
+		if err := c.AttachModules(t.Context(), packages{stripeDigest: d}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c
+}
+
+// WHO AN AGENT WORKS AS IS SAID ONLY WHERE A COMPANY CHOOSES IT, and in one of two words.
+func TestAnAgentsIdentityIsItsModulesToOffer(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		use      module.CompanyUse
+		identity string
+		want     string
+	}{
+		"unsaid":          {module.CompanyAllowed, "", ""},
+		"its own":         {module.CompanyDefault, "own", ""},
+		"the company's":   {module.CompanyAllowed, "company", ""},
+		"neither":         {module.CompanyAllowed, "mine", `"mine" is not an identity`},
+		"no choice there": {"", "company", "has an account of its own at Stripe"},
+	} {
+		err := sharing(t, c.use, true, c.identity).ValidateAdmission()
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: it is refused with %v, want %q", name, err, c.want)
+		}
+	}
+}
+
+// ANOTHER IDENTITY IS ANOTHER'S REACH, whichever way it goes: the same one in words is none.
+func TestAnotherIdentityIsARaise(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		use     module.CompanyUse
+		read    bool
+		was, is string
+		raises  bool
+	}{
+		"to the company's":              {module.CompanyAllowed, true, "own", "company", true},
+		"to its own":                    {module.CompanyAllowed, true, "company", "own", true},
+		"unsaid, and what that is":      {module.CompanyDefault, true, "", "company", false},
+		"unsaid, and what that is not":  {module.CompanyDefault, true, "", "own", true},
+		"of a module nobody could read": {module.CompanyDefault, false, "", "company", true},
+	} {
+		was, is := sharing(t, c.use, c.read, c.was), sharing(t, c.use, c.read, c.is)
+		if got := config.RaisesSeatAccess(is, &was.Roles[0], &is.Roles[0], "stripe"); got != c.raises {
+			t.Errorf("%s: it is a raise: %v, want %v", name, got, c.raises)
+		}
+	}
+}
+
 // reaching is Stripe with a scope and permissions beside a level, and Ada there as
 // part says.
 func reaching(t *testing.T, scope *module.Scope, read bool, part string) *config.Company {

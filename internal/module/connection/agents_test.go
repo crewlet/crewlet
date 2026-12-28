@@ -744,7 +744,7 @@ agent:
 	if !lane.EngineHeld || !lane.Levels || !lane.Identity.Company || lane.Identity.Offered() {
 		t.Errorf("the page is told %+v of its agents", lane)
 	}
-	seen := seataccess.IdentityOf(in.Vendor, in.Open.Config, seataccess.SeatRef{Handle: "ada"}, "desk", seataccess.Desired{Enabled: true}, nil, time.Now())
+	seen := seataccess.IdentityOf(in.Vendor, in.Open.Config, seataccess.SeatRef{Handle: "ada"}, "desk", seataccess.Desired{Enabled: true}, seataccess.Observed{}, nil, time.Now())
 	if seen == nil || seen.Said != "Acme Desk sees the company's identity for every agent." {
 		t.Errorf("and says %+v", seen)
 	}
