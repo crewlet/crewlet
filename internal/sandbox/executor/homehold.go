@@ -74,8 +74,8 @@ const heldAside = ".crewlet-kept"
 const heldShared = ".crewlet-shared"
 
 // heldDetailLimit bounds what a hold's or a put-back's shell said as its launch
-// fails, in bytes: its line names a file or two, each path at most 4,096 bytes
-// on Linux, and ends in what to do, which a readable line's bound
+// fails, in bytes: a line names a file or two, each path at most 4,096 bytes
+// on Linux, and the last ends in what to do, which a readable line's bound
 // ([transcriptDetailLimit]) cut off.
 const heldDetailLimit = 9 << 10
 
@@ -876,7 +876,7 @@ func ownAsHeld(ctx context.Context, box sandbox.Sandbox, live, held string) ([]b
 func holdJudged(ctx context.Context, box sandbox.Sandbox, s homeSettings) (bool, error) {
 	res, err := sourced(ctx, box, PathsFor(box), holdHomeShell(s.live, s.held, box.ID(), s.settle()))
 	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, heldDetailLimit))
+		err = heldFailure(res)
 	}
 	if err != nil {
 		return false, fmt.Errorf("executor: holding the box home's own %s: %w", s.live, err)
@@ -915,6 +915,30 @@ func holdSaid(stderr string) []string {
 		}
 	}
 	return said
+}
+
+// heldFailure is a hold or a put-back that failed, with all it said: a program's own line may come
+// first, and what to do comes last ([putBackHomeWord]).
+func heldFailure(res sandbox.ExecResult) error {
+	var said []string
+	for l := range strings.Lines(res.Stderr) {
+		if l = strings.TrimPrefix(strings.TrimSpace(l), "crewlet: "); l != "" {
+			said = append(said, l)
+		}
+	}
+	return fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(strings.Join(said, "; "), heldDetailLimit))
+}
+
+// putBackOK is [execOK] of a put-back, one that fails passed on with all it said ([heldFailure]).
+func putBackOK(ctx context.Context, box sandbox.Sandbox, cmd, doing string) error {
+	res, err := box.Exec(ctx, cmd, sandbox.ExecOptions{})
+	if err == nil && res.ExitCode != 0 {
+		err = heldFailure(res)
+	}
+	if err != nil {
+		return fmt.Errorf("executor: %s: %w", doing, err)
+	}
+	return nil
 }
 
 // logHoldSaid logs what a hold or a put-back the engine ran said where it did
@@ -967,7 +991,9 @@ func putBackHomeWord(live, held, box, reap, look, settle string, kind sandbox.Ho
 		`elif [ ! -e "$crn" ] && HELDLOST; then crhl=1; elif [ -e "$crn" ] || [ -e "$crh" ]; then ` +
 		`hpriv && hrelink && rm -f "$hbk" "$crn" "$crh" || { [ "$?" = ` + heldKeeps + ` ] && crkp=1; }; elif [ -n "$hzlate" ]; then hrelink; fi && ` +
 		`{ [ -z "$crhl" ] || { CLEARRELEASE && SAYLOST; }; } && ` +
-		`{ [ -n "$crkp" ] || { hzstray; if [ -z "$hqt" ] && [ -f "$crm" ] && [ ! -L "$crm" ]; then hunmake "$(cat "$crm")"; fi; MADEGONE; PLACEGONE; hzb=$crh; hzrm; SEENGONE; }; }; }`)
+		`{ [ -n "$crkp" ] || { hzstray; if [ -z "$hqt" ] && [ -f "$crm" ] && [ ! -L "$crm" ]; then hunmake "$(cat "$crm")"; fi; MADEGONE; PLACEGONE; hzb=$crh; hzrm; SEENGONE; }; } || ` +
+		// THE LAST LINE OF ONE THAT FAILS NAMES THE FILE AND THE WAY OUT, whichever step it was and whatever that said.
+		`{ echo "crewlet: $crl was not put back whole. Make room on its disk, and let ${hwt:-$crl}, its directory and what is beside it be read and written, for the next launch to put your own back" >&2; false; }; }`)
 }
 
 // sharedRelease is the shell releasing the shared hold of "$crl" held at

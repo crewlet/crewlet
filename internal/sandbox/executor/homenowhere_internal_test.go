@@ -296,6 +296,7 @@ func TestALinkThatCannotBeMadeAgainIsSaid(t *testing.T) {
 			h := newPlacedHome(t, argv, "a link leading nowhere")
 			bin := newLockRig(t, "").stand(map[string]string{"ln": "case $1 in -s) " + does + ";; esac\nexec " + shellword.Quote(ln) + ` "$@"`})
 			code, _, said := saidUnder(t, argv, bin, h.putBack(false))
+			said, _, _ = strings.Cut(said, "crewlet: "+h.live+" was not put back whole. ") // the last line of any that fails
 			if want := "crewlet: " + h.live + " was not made the link to " + h.link + " again that it was\n"; code == 0 || !strings.HasSuffix(said, want) || name == "refused" && said != want {
 				t.Errorf("%s: the put-back exited %d saying %q, want %q", name, code, said, want)
 			}

@@ -116,7 +116,7 @@ func writeRunSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, skill
 	}
 	defer func() {
 		if err != nil {
-			err = errors.Join(err, execOK(context.WithoutCancel(ctx), box, releaseRunSkills(dir, held, paths),
+			err = errors.Join(err, putBackOK(context.WithoutCancel(ctx), box, releaseRunSkills(dir, held, paths),
 				"giving up the skills of a run that did not start"))
 		}
 	}()
@@ -125,8 +125,7 @@ func writeRunSkills(ctx context.Context, box sandbox.Sandbox, paths Paths, skill
 		return fmt.Errorf("executor: holding the run's skills in %s: %w", dir, err)
 	}
 	if res.ExitCode != 0 {
-		return fmt.Errorf("executor: holding the run's skills in %s: exit %d: %s", dir, res.ExitCode,
-			strings.TrimPrefix(firstLine(res.Stderr, heldDetailLimit), "crewlet: "))
+		return fmt.Errorf("executor: holding the run's skills in %s: %w", dir, heldFailure(res))
 	}
 	logHoldSaid(ctx, "skills", dir, res.Stderr)
 	return nil

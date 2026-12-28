@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
@@ -1071,6 +1072,79 @@ func TestAHoldKeepsItsLastLaunches(t *testing.T) {
 			t.Errorf("the put-back exited %d, leaving %q, saying %q", code, h.writes(), said)
 		}
 	})
+}
+
+// A CLEAR THAT FAILS SAYS WHICH FILE AND WHAT TO DO, on its last line, whatever failed: a disk that is full
+// from any of its programs on, or something of the file's or the hold's that can't be read or written.
+//
+// Mutation, red: leave it at what the step that failed said.
+func TestAClearThatFailsSaysWhatToDo(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		layout string
+		does   func(h *placedHome)
+	}{
+		"a file":              {"a file", func(*placedHome) {}},
+		"a link":              {"a link", func(*placedHome) {}},
+		"moved over its link": {"a link", func(h *placedHome) { h.do(os.Rename(h.target, h.live)) }},
+		"saved over its link": {"a link", func(h *placedHome) { h.savedOver(h.live, "mine\n"+readAt(h.target)) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h, launch, back := launchedHome(t, argv, c.layout)
+				h.launches(launch)
+				c.does(h)
+				k, anew, failed := h.target+heldShared, h.startsAnew(), 0
+				told := func(when string, code int, said string) {
+					t.Helper()
+					if code == 0 {
+						return
+					}
+					failed++
+					lines := strings.Split(strings.TrimSpace(said), "\n")
+					if last := lines[len(lines)-1]; !strings.HasPrefix(last, "crewlet: "+h.live+" was not put back whole. Make room") ||
+						!strings.HasSuffix(last, "for the next launch to put your own back") {
+						t.Errorf("%s: the clear exited %d saying %q", when, code, said)
+					}
+				}
+				clear := "che=1 chl=1; " + back
+				for n, steps := 1, 1; n <= steps; n++ {
+					anew()
+					var code int
+					var said string
+					code, said, steps = h.onceFull(clear, n)
+					told(fmt.Sprintf("full from program %d of %d on", n, steps), code, said)
+				}
+				if failed == 0 {
+					t.Error("no clear failed on a full disk")
+				}
+				for _, at := range []string{h.live, k, k + heldRan, k + heldWrites, h.held, filepath.Dir(h.target)} {
+					anew()
+					info, err := os.Stat(at)
+					h.do(err)
+					h.do(os.Chmod(at, 0))
+					code, said := h.runs(clear)
+					if _, err = os.Lstat(at); err == nil {
+						h.do(os.Chmod(at, info.Mode().Perm()))
+					}
+					told("closed: "+strings.TrimPrefix(at, h.root), code, said)
+				}
+			})
+		})
+	}
+}
+
+// WHAT A HOLD OR A PUT-BACK THAT FAILED SAID IS PASSED ON WHOLE: the line of a program it ran comes first,
+// and what to do last.
+//
+// Mutation, red: pass on its first line.
+func TestAFailedPutBackPassesOnAllItSaid(t *testing.T) {
+	t.Parallel()
+	err := heldFailure(sandbox.ExecResult{ExitCode: 1, Stderr: "cp: no room\n\ncrewlet: a file stays\ncrewlet: make room\n"})
+	if want := "exit 1: cp: no room; a file stays; make room"; err.Error() != want {
+		t.Errorf("a failed put-back is told as %q, want %q", err, want)
+	}
 }
 
 // EVERY NAME A PUT-BACK STAGES A TEXT UNDER IS THE HOLD'S OWN, wherever a file is saved over the link, and

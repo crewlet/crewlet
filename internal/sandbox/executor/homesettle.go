@@ -332,7 +332,7 @@ func installLaunched(ctx context.Context, box sandbox.Sandbox, s homeSettings, p
 	}
 	res, err := sourced(ctx, box, paths, launchedStands(s, paths)+"ownhome")
 	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("exit %d: %s", res.ExitCode, firstLine(res.Stderr, heldDetailLimit))
+		err = heldFailure(res)
 	}
 	if err != nil {
 		return fmt.Errorf("executor: writing the box home's %s for the run: %w", s.live, err)
