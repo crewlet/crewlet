@@ -1655,6 +1655,48 @@ func bootNodeWith(t *testing.T, b *config.Bootstrap, cfg *config.Company,
 	return e, back
 }
 
+// adoptsAtBoot is [bootNodeWith] for a node that has to take the snapshot offered, and
+// returns once it has. A boot waits one [statelog.OfferWindow] for an offer, which a busy
+// machine can outlast, and without one the node comes up on the rows it has and asks again
+// as it runs: a case that looks as the boot returns meets those rows.
+func adoptsAtBoot(t *testing.T, b *config.Bootstrap, cfg *config.Company, offered func(*Backends)) (*Engine, *Backends) {
+	t.Helper()
+	adopted := func(back *Backends) (n int) {
+		t.Helper()
+		if err := back.Store.Read(t.Context(), func(tx *sql.Tx) error {
+			return tx.QueryRowContext(t.Context(),
+				`SELECT COUNT(*) FROM statelog_adoption WHERE completed_at IS NOT NULL`).Scan(&n)
+		}); err != nil {
+			t.Fatalf("read what %s adopted: %v", b.Node.ID, err)
+		}
+		return n
+	}
+	var before int
+	e, back := bootNodeWith(t, b, cfg, func(back *Backends) {
+		before = adopted(back)
+		offered(back)
+	})
+	defer func() {
+		if t.Failed() {
+			t.Logf("%s: %s", b.Node.ID, howItJoined(t, e))
+		}
+	}()
+	s := e.core.Load().log
+	installed := func() bool {
+		s.rejoinMu.Lock()
+		defer s.rejoinMu.Unlock()
+		return !s.rejoining && adopted(back) > before
+	}
+	waitUntil(t, 60*time.Second, b.Node.ID+" to adopt the snapshot on offer", func() bool {
+		if installed() {
+			return true
+		}
+		s.publishPositions(t.Context())
+		return false
+	})
+	return e, back
+}
+
 // jetStreamOn is a JetStream handle on a node's own embedded broker.
 func jetStreamOn(t *testing.T, back *Backends) natsjs.JetStream {
 	t.Helper()
