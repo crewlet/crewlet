@@ -70,7 +70,7 @@ func (s shape) divide() Division {
 
 func (s shape) seats() bool { return s.budget().Work.Boxes }
 
-// on is s with its objects on backend.
+// onS3 is s with its objects on S3.
 func (s shape) onS3() shape { s.objects = config.ObjectBackendS3; return s }
 
 // row is s as a table's first two cells: its memory, its cores, and seats.
