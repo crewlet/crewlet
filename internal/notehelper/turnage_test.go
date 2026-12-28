@@ -214,7 +214,7 @@ func TestAStopHookItsRunOutlivedKeepsNoTurn(t *testing.T) {
 func TestAReportSaysAnAgeAndNeverTheBoxsClock(t *testing.T) {
 	t.Parallel()
 	opened := time.UnixMilli(10_000)
-	work := []heldWork{{ID: "a", Kind: "shell", Name: "make", TurnOpened: new(opened.UnixMilli())}, {ID: "b", Kind: "shell"}}
+	work := []heldWork{{ID: "a", Kind: "shell", Name: "make", TurnOpened: openedMS(opened.UnixMilli())}, {ID: "b", Kind: "shell"}}
 	for after, want := range map[time.Duration]string{
 		0:                       `[{"id":"a","kind":"shell","name":"make","turn_age_ms":0},{"id":"b","kind":"shell","name":""}]`,
 		1500 * time.Millisecond: `[{"id":"a","kind":"shell","name":"make","turn_age_ms":1500},{"id":"b","kind":"shell","name":""}]`,
@@ -223,5 +223,28 @@ func TestAReportSaysAnAgeAndNeverTheBoxsClock(t *testing.T) {
 		if got, err := json.Marshal(sentWork(work, opened.Add(after))); err != nil || string(got) != want {
 			t.Errorf("%v on, the work goes out as %s (%v), want %s", after, got, err, want)
 		}
+	}
+}
+
+// AN OPENING THAT CANNOT BE READ LEAVES ITS OWN WORK UNDATED, and nothing else: the rest
+// of the report is what the agent's question hangs on.
+//
+// Mutation: read the opening as a whole number.
+func TestAnUnreadableOpeningLeavesItsWorkUndated(t *testing.T) {
+	t.Parallel()
+	var got holdReport
+	if err := json.Unmarshal([]byte(`{"said":3,"work":[{"id":"a","kind":"shell","name":"make","turn_opened_ms":1700.75},
+		{"id":"b","turn_opened_ms":"soon"},{"id":"c","turn_opened_ms":1e300},{"id":"d","turn_opened_ms":-5},{"id":"e","turn_opened_ms":null},
+		{"id":"f","turn_opened_ms":{}},{"id":"g"},{"id":"h","turn_opened_ms":1800}]}`), &got); err != nil {
+		t.Fatalf("the report is not read: %v", err)
+	}
+	ages := map[string]int64{}
+	for _, w := range sentWork(got.Work, time.UnixMilli(2000)) {
+		if w.TurnAge != nil {
+			ages[w.ID] = *w.TurnAge
+		}
+	}
+	if want := map[string]int64{"a": 300, "h": 200}; got.Said != 3 || len(got.Work) != 8 || !maps.Equal(ages, want) {
+		t.Errorf("the report has %d pieces of work, dated %v, want 8 and %v", len(got.Work), ages, want)
 	}
 }

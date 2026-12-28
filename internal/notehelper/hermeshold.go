@@ -31,9 +31,9 @@ type hermesState struct {
 
 // hermesWork is one shell as Hermes's registry names it.
 type hermesWork struct {
-	ID         string `json:"id"`
-	Command    string `json:"command"`
-	TurnOpened *int64 `json:"turn_opened_ms"`
+	ID         string   `json:"id"`
+	Command    string   `json:"command"`
+	TurnOpened openedMS `json:"turn_opened_ms"`
 }
 
 // hermesStateLock names the file the plugin locks beside its state.

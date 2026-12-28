@@ -12,14 +12,29 @@ import (
 // is the instant that turn opened ([heldWork.TurnOpened]), the same in every look; the age
 // the engine takes is reckoned as each report is sent ([sentWork]).
 
+// openedMS is when a turn opened, in the box's milliseconds since 1970, zero for one
+// nothing says. ONE THAT CANNOT BE READ IS ONE NOTHING SAYS: a harness writes it, and
+// the report it stands in is what the agent's question hangs on.
+type openedMS int64
+
+// UnmarshalJSON reads an opening, a fraction of a millisecond cut off.
+func (o *openedMS) UnmarshalJSON(raw []byte) error { //nolint:unparam // json.Unmarshaler's signature
+	var at float64
+	if json.Unmarshal(raw, &at) != nil || at < 1 || at > 1<<53 {
+		at = 0
+	}
+	*o = openedMS(at)
+	return nil
+}
+
 // sentWork is work as the hold route takes it, each piece's turn by its age at now. An
 // opening past now, the box's clock set back since, is one just opened.
 func sentWork(work []heldWork, now time.Time) []postedWork {
 	sent := make([]postedWork, len(work))
 	for i, w := range work {
 		sent[i] = postedWork{ID: w.ID, Kind: w.Kind, Name: w.Name}
-		if w.TurnOpened != nil {
-			sent[i].TurnAge = new(max(now.UnixMilli()-*w.TurnOpened, 0))
+		if w.TurnOpened != 0 {
+			sent[i].TurnAge = new(max(now.UnixMilli()-int64(w.TurnOpened), 0))
 		}
 	}
 	return sent
@@ -69,9 +84,7 @@ func (t hookTurns) dated(look hookLook) hookLook {
 	return func(ctx context.Context) ([]heldWork, error) {
 		work, err := look(ctx)
 		for i := range work {
-			if opened := t.of(work[i].ID); opened != 0 {
-				work[i].TurnOpened = &opened
-			}
+			work[i].TurnOpened = openedMS(t.of(work[i].ID))
 		}
 		return work, err
 	}

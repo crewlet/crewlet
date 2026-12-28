@@ -64,12 +64,12 @@ const holdAnswerBytes = 256 << 10
 // heldWork is one piece of work still running, as a run's script or an adapter
 // says it: its id the same in every report of the run, and TurnOpened when the
 // main agent's turn that started it opened, in the box's own milliseconds since
-// 1970, absent where nothing says (turnage.go).
+// 1970, zero where nothing says (turnage.go).
 type heldWork struct {
-	ID         string `json:"id"`
-	Kind       string `json:"kind"`
-	Name       string `json:"name"`
-	TurnOpened *int64 `json:"turn_opened_ms,omitempty"`
+	ID         string   `json:"id"`
+	Kind       string   `json:"kind"`
+	Name       string   `json:"name"`
+	TurnOpened openedMS `json:"turn_opened_ms,omitzero"`
 }
 
 // holdReport is a report as it is posted, its work as [sentWork] has it, and holdWord its answer. Tells and
