@@ -129,6 +129,7 @@ say)
 	go test -vet=off -count="$3" -v -timeout 15m -run "$2" "$1" > /tmp/m.log 2>&1; rc=$?
 	died; echo "pass $(grep -cE "^--- PASS" /tmp/m.log) fail $(grep -cE "^--- FAIL" /tmp/m.log)"; grep -E "^\s*--- FAIL|^\s+[a-z_]+\.go:[0-9]+:|^(ok|FAIL|#)" /tmp/m.log | grep -v "a forced reanchor while" | cut -c1-7000 | head -40; [ $rc = 0 ] || tails /tmp/m.log; exit $rc ;;
 part) # PKG I N: the Ith of N parts of a package's tests, under race, with the git the suite pins
+	{ sudo apt-get update && sudo apt-get install -y --no-install-recommends libcurl4-openssl-dev zlib1g-dev; } > /tmp/apt.log 2>&1 || { tail -5 /tmp/apt.log; exit 4; }
 	bin=$(scripts/git.sh node) || exit 4; export PATH="$bin:$PATH"
 	go test -race -vet=off -c -o /tmp/part.test "$1" || exit 3
 	cd "$1" || exit 4

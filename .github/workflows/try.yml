@@ -18,9 +18,6 @@ jobs:
           - 'part ./internal/engine 1 4'
           - 'part ./internal/engine 2 4'
           - 'part ./internal/engine 3 4'
-          - 'race ./internal/engine TestANodeOnABrokerEmptied|TestATrimPast|TestARefusal|TestTheRefusal 2'
-          - 'suite ./internal/statelog'
-          - 'lint ./internal/engine ./internal/statelog'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: 504fccd841debd8b3b194796a6924df1275988d8
+          ref: 8a5dbabff5d8ae30be280845e2c5854d4f091c3c
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
