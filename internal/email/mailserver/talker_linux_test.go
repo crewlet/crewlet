@@ -34,8 +34,8 @@ func kills(t *testing.T) (pid int) {
 }
 
 // A DEAD TALK IS REPLACED, by the next mail server that connects. The ones that were in it have
-// their connections closed, so they come again. Whoever knows how to end one has it end for
-// longer each time, and is not what this machine is busy with.
+// their connections closed, so they come again. Where it ends again and again each new start waits
+// longer, so nobody can keep this machine busy with starts.
 func TestADeadTalkIsReplaced(t *testing.T) {
 	r := recorder(t)
 	s := opened(t, Options{Metrics: r, Folder: t.TempDir()})

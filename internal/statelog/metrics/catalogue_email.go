@@ -10,9 +10,10 @@ func emailInstruments() []Instrument {
 				"by how each ended. There is one for each `proof`, `reading` and `deliver`, and one " +
 				"`talk` at a time, which has every connection from another mail server: where it ends " +
 				"these are cut, and it ends `stopped` with the engine. `done` is an answer. `crashed`, " +
-				"`out_of_room`, `out_of_time` and `lied` are an email that was refused, or a delivery " +
-				"that broke off, because its process fell over it, needed too much, or said what it " +
-				"could not have: any `lied` is worth a look, since somebody may have got into one. " +
+				"`out_of_room`, `out_of_time` and `lied` are an email that was refused, a delivery that " +
+				"broke off, or every connection of a `talk`, because its process fell over it, needed " +
+				"too much, or said what it could not have: any `lied` is worth a look, since somebody " +
+				"may have got into one. " +
 				"`unfit` is an email of Crewlet's own that no server takes as it is written, which " +
 				"is a fault in Crewlet. `stopped`, `killed`, `not_started`, `not_held` and `failed` " +
 				"say nothing about the email, which is tried again: a run of `not_started` or " +
