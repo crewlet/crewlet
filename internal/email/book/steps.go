@@ -592,19 +592,14 @@ func Ahead(v View, l Limits, id uuid.UUID, by string) (Change, error) {
 // End says how a step of an email ended. What it may say depends on where the email is:
 //   - accepted or handed: State handed, once its agent was woken. State closed, once whoever
 //     wrote it has waited too long ([email.Message.Late]), which writes the fixed sentence.
-//   - accepted, and from a system or a site: State closed with [ReasonTaken], State held with
-//     [ReasonUnlisted], or State accepted with the Agent that a system has now.
+//   - accepted, and from a system or a site: also State closed with [ReasonTaken], State held
+//     with [ReasonUnlisted], or State accepted with the Agent that a system has now.
 //   - checking: the Word of the check, or none. Silent says that a model that works gave none.
 //   - waiting: State delivered or undelivered. None says that it is to be tried again.
 //   - rewrite, stopped, undelivered, unsure, dropped: the same State, once its agent was told.
 //
-// A WAKE THAT WAS LET GO comes with Again and the State it was about. Those that the book sends
-// once are sent once more then: a system's or a site's email, and what became of one of ours.
-//
-// A check and a delivery are ended by whoever claimed them, or the error is [email.ErrLost].
-// Only a delivery that the other mail server took is believed of a claim that is over, since
-// a copy more would be the price of not listening. One of the last line, or of a system, that
-// isn't due is [email.ErrLost] too: another server was faster, or its wake was let go.
+// Again, with the State that a wake was about, says that it was let go. The package doc has whose
+// word counts, and the error is [email.ErrLost] for any other.
 func End(v View, l Limits, id uuid.UUID, by string, o email.Outcome) (Change, error) {
 	d, err := decide(v, l, VerbEnd)
 	if err != nil {

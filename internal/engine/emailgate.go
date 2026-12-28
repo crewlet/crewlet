@@ -18,7 +18,6 @@ import (
 
 // BEFORE THE TURN OF AN EMAIL STARTS it is asked once more whether it still may, for its wake
 // can have waited in the inbox for hours, behind other work or a pause. By then
-//
 //   - THE EMAIL CAN BE OVER: whoever wrote has got the fixed sentence or gets it next, or
 //     somebody erased it. No turn starts, since its answer would go nowhere.
 //   - WHO WROTE CAN HAVE LEFT THE COMPANY, though the agent would work for them as for a
