@@ -768,6 +768,7 @@ func TestTheStepsOfAnAgentTurnedOn(t *testing.T) {
 		"refused":             {ada, seataccess.OpMint, seataccess.Observed{CredentialGone: true}, `mint you: Paste a new "Personal token"`},
 		"nothing to renew":    {ada, seataccess.OpMint, seataccess.Observed{}, ""},
 		"turned off":          {ada, seataccess.OpDisable, seataccess.Observed{Exists: true}, "revoke crewlet: Forget what it signs in to Acme Desk with"},
+		"removed":             {ada, seataccess.OpRemove, seataccess.Observed{Exists: true}, "revoke crewlet: Forget what it signs in to Acme Desk with"},
 		"nothing at the desk": {ada, seataccess.OpRevoke, seataccess.Observed{Exists: true}, ""},
 		"a level":             {ada, seataccess.OpLevel, seataccess.Observed{Exists: true}, ""},
 	} {
@@ -789,7 +790,9 @@ func TestTurningAnAgentOffSaysWhatItLeaves(t *testing.T) {
 	const leaves = "Its account stays at Acme Desk until you delete it there."
 	s := newStaff(t)
 	s.definition = desk(t, "\nagent:\n", "\nagent:\n  leaves: "+leaves+"\n")
-	for op, want := range map[seataccess.Op]string{seataccess.OpDisable: leaves, seataccess.OpCreate: "", seataccess.OpEnable: ""} {
+	for op, want := range map[seataccess.Op]string{
+		seataccess.OpDisable: leaves, seataccess.OpRemove: leaves, seataccess.OpCreate: "", seataccess.OpEnable: "",
+	} {
 		steps := s.input(s.company(ada)).Vendor.Steps(
 			seataccess.SeatRef{Handle: "ada", Name: "Ada"}, "desk", op, seataccess.Desired{Enabled: true}, seataccess.Observed{Exists: true})
 		if len(steps) != 1 || steps[0].Note != want {

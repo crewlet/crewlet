@@ -163,6 +163,8 @@ func (v vendor) StepsFor(in seataccess.StepsInput) []seataccess.Step {
 	seat, op, have := in.Seat, in.Op, in.Have
 	step := seataccess.Step{Op: op, By: seataccess.ByYou}
 	switch op {
+	case seataccess.OpDisable, seataccess.OpRemove:
+		return v.offSteps(op)
 	case seataccess.OpCreate:
 		step.Verb, step.Text = seataccess.VerbCreate, v.toFillIn(seat.Handle)
 	case seataccess.OpEnable:
@@ -179,12 +181,6 @@ func (v vendor) StepsFor(in seataccess.StepsInput) []seataccess.Step {
 			return nil
 		}
 		step = v.worded(in, seataccess.ByYou)[0]
-	case seataccess.OpDisable:
-		step.Verb, step.By = seataccess.VerbRevoke, seataccess.ByCrewlet
-		step.Text = "Forget what it signs in to " + v.Module.Title + " with"
-		if v.Module.Agent != nil {
-			step.Note = v.Module.Agent.Leaves
-		}
 	}
 	ends := seataccess.Step{Op: op, Verb: seataccess.VerbRevoke, By: seataccess.ByCrewlet,
 		Text: "End what it signed in with before at " + v.Module.Title}
@@ -193,9 +189,6 @@ func (v vendor) StepsFor(in seataccess.StepsInput) []seataccess.Step {
 		return []seataccess.Step{ends}
 	case step.Text == "":
 		return nil // nothing to do, as for the mint of an agent that has no secret
-	case op == seataccess.OpDisable && v.Module.Revokes():
-		ends.Text, ends.Note, step.Note = "End that at "+v.Module.Title, step.Note, ""
-		return []seataccess.Step{step, ends}
 	case len(have.Retired) > 0:
 		// NOT AFTER THE PERSON'S, who may take a week, while the vendor takes the old one.
 		return []seataccess.Step{ends, step}
@@ -327,6 +320,9 @@ type session struct {
 	// base is where vendors can reach this deployment, and empty where they can't.
 	base string
 
+	// disconnects says that the connection goes, and with it every agent's part of it.
+	disconnects bool
+
 	// offered is what the program said can be given, nil until it was asked, and
 	// unoffered why it won't say. nobody is that it looks as the agents, and none is on.
 	offered   *ask.OptionsAnswer
@@ -351,6 +347,11 @@ type session struct {
 	// unhooked is what stands in the way of the agents' own webhooks.
 	unhooked []integration.Finding
 }
+
+// On reports whether the agent is on there. As the connection goes nobody is, whatever the
+// company's document still says: the last its vendor hears of each agent is that it is off,
+// also of one whose account can't be read now.
+func (s *session) On(handle string) bool { return !s.disconnects && s.vendor.On(handle) }
 
 // Options is the module's levels, or on and off alone, which no vendor has to be
 // asked for, and what its program says beside that.
@@ -413,6 +414,7 @@ func (s *session) unheard() []integration.Finding {
 
 // Observe asks the vendor who each agent signs in as.
 func (s *session) Observe(ctx context.Context, in seataccess.ObserveInput) (seataccess.Observation, error) {
+	s.disconnects = in.Disconnect
 	out, faults := seataccess.Observation{}, seataccess.SeatFaults{}
 	// EACH AGENT IS A REQUEST OF ITS OWN, so a sync of one asks for that one,
 	// where the records are every agent's.
@@ -751,16 +753,12 @@ func (s *session) Apply(ctx context.Context, in seataccess.ApplyInput) (seatacce
 		return seataccess.StepResult{Waiting: &seataccess.Waiting{Detail: what + "."}}, nil
 	}
 	switch op := in.Step.Op; {
-	case op == seataccess.OpDisable && s.Module.Revokes() && in.Step.Index == 0:
-		return s.forget(handle)
+	case turnsOff(op):
+		return s.off(ctx, in)
 	case s.Module.Revokes() && in.Step.By == seataccess.ByCrewlet:
 		return s.end(ctx, in)
 	}
 	switch in.Step.Op {
-	case seataccess.OpDisable:
-		// GONE, and not only off: nothing is left of it that could be turned
-		// on again, so turning the agent on asks for it anew.
-		return seataccess.StepResult{Gone: true, Did: "Forgot what it signed in to " + s.Module.Title + " with"}, nil
 	case seataccess.OpCreate, seataccess.OpEnable:
 		if left := s.left[handle]; len(left) > 0 {
 			return waits(fillIn(left))

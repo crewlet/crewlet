@@ -2,6 +2,7 @@ package seataccess
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/integration"
@@ -161,6 +162,19 @@ type Record struct {
 // Held reports a record whose account exists and has not been closed.
 func (r Record) Held() bool {
 	return r.Account != nil && r.Account.State != AccountClosed
+}
+
+// Off reports that the seat signs in nowhere: it has no account, or the last sync
+// turned that off in every lane and went through. A create whose end nobody knows
+// may have made one.
+func (r Record) Off() bool {
+	if !r.Held() {
+		return r.Tried.IsZero()
+	}
+	return !slices.ContainsFunc(LanesOf(r.Kind), func(lane Lane) bool {
+		lr := r.Lanes[lane]
+		return lr.Applied == nil || lr.Applied.Enabled || lr.Sync == nil || lr.Sync.Outcome != OutcomeOK
+	})
 }
 
 // Ledger is the fleet's record of the accounts the engine created and each
