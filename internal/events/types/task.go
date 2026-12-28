@@ -379,11 +379,26 @@ func (e TaskAssigned) followUpLead() string {
 	return b.String()
 }
 
+// scheduledWork is how the brief of a schedule's fire begins, before the schedule's name.
+const scheduledWork = "Scheduled work: "
+
+// ScheduleOf is the schedule whose fire a turn was asked by, and what that asked, ask being the
+// turn's own as [TaskAssigned.Brief] writes it. It is false for every other ask. WHOEVER GOES BY IT
+// KNOWS THAT NOBODY'S MESSAGE IS THE ASK: anybody can write a line that begins so.
+func ScheduleOf(ask string) (schedule, task string, ok bool) {
+	rest, ok := strings.CutPrefix(ask, scheduledWork)
+	if !ok {
+		return "", "", false
+	}
+	schedule, task, _ = strings.Cut(rest, "\n\n")
+	return schedule, task, true
+}
+
 // brief is a schedule's fire as the engine says it.
 func (e TaskAssigned) brief() string {
 	var b strings.Builder
 	if e.Schedule != "" {
-		b.WriteString("Scheduled work: " + e.Schedule + "\n\n")
+		b.WriteString(scheduledWork + e.Schedule + "\n\n")
 	}
 	b.WriteString(e.Description)
 	if e.RequestedBy != "" {
