@@ -3,15 +3,12 @@ package engine
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/emaildomain"
-	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/trashreap"
 )
@@ -100,7 +97,7 @@ func (e *Engine) retireSeatEmails(ctx context.Context, seat uuid.UUID, handle st
 	if err != nil {
 		return err
 	}
-	for _, agent := range emailsOf(known, company.Org.Name, company.Seats(), seat, handle) {
+	for _, agent := range retiredHandles(known, company.Org.Name, company.Seats(), seat, handle) {
 		book, err := e.EmailBook()
 		if err != nil {
 			return err
@@ -116,21 +113,6 @@ func (e *Engine) retireSeatEmails(ctx context.Context, seat uuid.UUID, handle st
 		}
 	}
 	return nil
-}
-
-// emailsOf is which of the handles that the book knows are the retired seat's: the one its
-// record names, or for a record without one that whose agent id is the seat's. A handle that
-// the company still gives an agent is left out: the seat's id changes with the company's name,
-// and the agent has not.
-func emailsOf(known []string, orgName string, seats []placement.Seat, seat uuid.UUID, handle string) []string {
-	return slices.DeleteFunc(slices.Clone(known), func(agent string) bool {
-		its := agent == handle
-		if handle == "" {
-			id, _ := org.DeriveAgentID(orgName, agent)
-			its = id == seat
-		}
-		return !its || slices.ContainsFunc(seats, func(s placement.Seat) bool { return s.Handle == agent })
-	})
 }
 
 // sampleEmailSpace reads how much of their room the files of emails take, on every turn of the

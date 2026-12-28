@@ -381,7 +381,7 @@ func TestARetiredSeatsEmailsAreFoundByItsHandleOrItsID(t *testing.T) {
 		"one that never had an email":        {of("Nimbus", "zoe"), "zoe", ""},
 		"one nobody can name":                {of("Acme", "ann"), "", ""},
 	} {
-		if got := strings.Join(emailsOf(known, "Nimbus", seats, c.seat, c.handle), " "); got != c.want {
+		if got := strings.Join(retiredHandles(known, "Nimbus", seats, c.seat, c.handle), " "); got != c.want {
 			t.Errorf("%s: the emails of %q, want %q", name, got, cmp.Or(c.want, "nobody"))
 		}
 	}
