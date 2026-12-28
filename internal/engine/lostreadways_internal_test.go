@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -309,6 +310,40 @@ func TestEveryRegisteredLogIsHeldToWhatWasRead(t *testing.T) {
 	if slices.Sort(asks); !slices.Equal(slices.Sorted(slices.Values(got.Decide)), asks) {
 		t.Errorf("%v were named to decide, want %v", got.Decide, asks)
 	}
+}
+
+// WHOEVER EMPTIED THE BROKER ON PURPOSE goes on once each log that asks is answered, though it holds no record at all: the
+// refusal names that way, both logs take writes again, and the node asks no more once it is started again.
+func TestANodeOnABrokerEmptiedOnPurposeGoesOnOnceAnswered(t *testing.T) {
+	t.Parallel()
+	n := readsPastACopy(t, "read-of-the-old-broker")
+	n.node.Stream.StoreDir = filepath.Join(brokertest.TempDir(t), "emptied")
+	n.drops(t, false)
+	n.forgetsSnapshots(t)
+	e, back := bootNode(t, &n.node, n.cfg)
+	refusesTheTracker(t, e)
+	tracker, identity := worklet.Domain{}.Name(), iamdomain.Domain{}.Name()
+	said := e.core.Load().log.Domain(tracker).runner.StreamIdentity()
+	if said == nil || !strings.Contains(said.Error(), "emptied the broker on purpose") ||
+		!strings.Contains(said.Error(), "retention reanchor -stream "+worklet.Domain{}.Stream().Name) {
+		t.Fatalf("the refusal says %v, want the way for whoever emptied the broker", said)
+	}
+	answered := reanchorWhatItIsAheadOn(t, e)
+	if !slices.Contains(answered, tracker) || !slices.Contains(answered, identity) {
+		t.Fatalf("%v asked, want the tracker's log and the identity log among them", answered)
+	}
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	writesIdentity(t, e, "on-the-emptied-broker")
+	at := time.Now().UTC()
+	mustApply(t, e, "a project", func() (worklet.WriteResult, error) {
+		return e.native.Load().writer.WriteDocument(t.Context(), "op-anew", worklet.ProjectSubject("NEW"), "",
+			worklet.Project{V: worklet.DocumentVersion, Key: "NEW", Name: "Begun anew", CreatedAt: at, UpdatedAt: at},
+			worklet.ChangeProjectCreated, nil)
+	})
+	stopNode(e, back)
+	e, _ = bootNode(t, &n.node, n.cfg)
+	asksNothing(t, e)
+	waitUntil(t, 20*time.Second, "the node to admit seats again", hydrated(t, e))
 }
 
 // rowFirst is a register that looks, as a node's row is written, how far the node's own database says it read stream.

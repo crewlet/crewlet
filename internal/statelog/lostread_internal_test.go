@@ -143,6 +143,9 @@ func TestTheRefusalNamesWhatMayHoldMoreBeforeTheReanchor(t *testing.T) {
 		if way := strings.Index(said, "retention reanchor"); backup < 0 || node < 0 || way < max(backup, node) {
 			t.Errorf("%s says %q, want a backup and another data node before the reanchor", name, said)
 		}
+		if name != "no witness can be read" && !strings.Contains(said, "emptied the broker on purpose") {
+			t.Errorf("%s says %q, want the way for whoever emptied the broker on purpose", name, said)
+		}
 	}
 }
 

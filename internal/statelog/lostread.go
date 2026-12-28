@@ -130,7 +130,7 @@ func (l LostRead) err(stream string) error {
 			"another data node may hold more. Otherwise %s", ErrReadBefore, l.said(stream), way)
 	}
 	return fmt.Errorf("%w: %s. Its database was replaced, and the log came back from an older copy or was built anew. %s. "+
-		"Otherwise %s", ErrReadBefore, l.said(stream), waysOn, way)
+		"Otherwise, or if you emptied the broker on purpose, %s", ErrReadBefore, l.said(stream), waysOn, way)
 }
 
 // JudgeRead is what this node had read by known that db's rows and the log lack, nil for nothing. db's rows hold stream
