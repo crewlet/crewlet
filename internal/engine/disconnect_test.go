@@ -144,12 +144,11 @@ func TestARemovalStillWaitingHoldsTheDisconnect(t *testing.T) {
 	if err := accountsLeft(t.Context(), ledger, integration.KindAtlassian, true, nil); err != nil {
 		t.Errorf("an empty ledger held the disconnect: %v", err)
 	}
+	off := seataccess.LaneRecord{Applied: &seataccess.Desired{}, Sync: &seataccess.SyncResult{Outcome: seataccess.OutcomeOK}}
 	if err := ledger.Put(t.Context(), seataccess.Record{
 		Kind: integration.KindAtlassian, Handle: "swe",
 		Account: &seataccess.Account{ID: "712020:swe", State: seataccess.AccountDisabled},
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneJira: {
-			Applied: &seataccess.Desired{}, Sync: &seataccess.SyncResult{Outcome: seataccess.OutcomeOK},
-		}},
+		Lanes:   map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneJira: off, seataccess.LaneConfluence: off},
 	}); err != nil {
 		t.Fatal(err)
 	}

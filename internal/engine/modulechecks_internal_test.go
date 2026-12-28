@@ -34,6 +34,9 @@ checks:
 
 // A CONNECTION'S CHECKS ARE OFFERED to a plan and to a watch, sent with the company's
 // key as it is now, and go the moment the connection does. Two connections to one module have the checks each its own.
+//
+// A RUN ASKS NO VENDOR WHAT ITS KEY HOLDS: it has each connection's checks, a dead key's
+// too, whose own read says so. Mutation: build a run's reads as a binding's.
 func TestAModulesChecksAreTheConnections(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Api-Key") != "sk-1" {
@@ -47,28 +50,35 @@ func TestAModulesChecksAreTheConnections(t *testing.T) {
 	e := connectedEngine(t, "integrations:\n"+one)
 	for _, c := range []struct {
 		name, integrations string
-		offered            []string
+		offered, run       []string
 		reads              bool
 	}{
 		// THE SECOND ONE'S KEY IS DEAD, so its check is offered to nobody.
-		{"two connections", "integrations:\n" + one + two, []string{"desk.queue"}, true},
-		{"none", "", nil, false},
+		{"two connections", "integrations:\n" + one + two, []string{"desk.queue"}, []string{"desk.queue", "desk_eu.queue"}, true},
+		{"none", "", nil, nil, false},
 	} {
 		runs(t, e, c.integrations, moduletest.Desk+queueCheck)
 		held, err := e.checkReads()(t.Context(), true)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var offered []string
-		for _, p := range held.Bounds.Probes {
-			offered = append(offered, p.Integration+"."+p.Name)
+		names := func(probes check.Probes) []string {
+			var out []string
+			for _, p := range probes {
+				out = append(out, p.Integration+"."+p.Name)
+			}
+			slices.Sort(out)
+			return out
 		}
-		if !slices.Equal(offered, c.offered) {
+		if offered := names(held.Bounds.Probes); !slices.Equal(offered, c.offered) {
 			t.Errorf("%s: offers %q, want %q", c.name, offered, c.offered)
 		}
 		run, err := e.checkReads()(t.Context(), false)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if has := names(run.Bounds.Probes); !slices.Equal(has, c.run) {
+			t.Errorf("%s: a run has %q, want %q", c.name, has, c.run)
 		}
 		spec := check.Spec{Kind: check.KindVendorProbe, Integration: "desk", Probe: "queue",
 			Target: map[string]string{"queue": "vip"}, Cond: check.Condition{Op: check.OpEquals, Value: "open"}}

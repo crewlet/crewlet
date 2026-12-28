@@ -20,7 +20,11 @@ import (
 const raiseDoc = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"ssh": {"enabled": true, "hosts": [{"id": "web-1", "address": "web-1.example.com", "host_keys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDtqJ7zOtqQtYqOo0CpvDXNlMhV3HeJDpjrASKGLWdop"], "users": {"read": "crewlet-read", "operate": "crewlet-ops"}}]}},
+  "integrations": {"ssh": {"enabled": true,
+    "provisioning": {"certificate_authority": "${SSH_CERTIFICATE_AUTHORITY}"},
+    "hosts": [{"id": "web-1", "address": "web-1.example.com",
+      "host_keys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDtqJ7zOtqQtYqOo0CpvDXNlMhV3HeJDpjrASKGLWdop"],
+      "users": {"read": "crewlet-read", "operate": "crewlet-ops"}}]}},
   "roles": [
     {"name": "SRE", "handle": "sre", "llm": "zulu",
      "integrations": {"ssh": {"enabled": true, "level": "read", "hosts": ["web-1"]}}},
