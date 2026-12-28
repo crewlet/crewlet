@@ -27,9 +27,12 @@ const runsLine = "run\n"
 // record of a launch, the copy is what the file held. A launch's record that lacks what it wrote is no answer,
 // nor is a file set aside asked about without the launches' records. One left behind is its lines but a run's,
 // told by that word or by the records; "strange" is one nobody can tell, given the copy.
+//
+// As the real one does, it gives the copy's lines first and what was added behind them, and takes a beginning of what
+// the launch wrote for a save cut short, kept beside the file.
 const linesHelper = `#!/bin/sh
 umask 077
-while [ $# -gt 0 ]; do case $1 in -adapter) a=$2;; -base) c=$2;; esac; case $1 in -now) n=$2;; -out) o=$2;; -kept) k=$2;; -none) x=$2;; -base) r=$2.ran;; -wrote) q=$2;; -say) y=$2;; -mine) p=$2;; esac; shift; done
+while [ $# -gt 0 ]; do case $1 in -adapter) a=$2;; -base) c=$2;; esac; case $1 in -now) n=$2;; -out) o=$2;; -kept) k=$2;; -none) x=$2;; -base) r=$2.ran;; -wrote) q=$2;; -say) y=$2;; -mine) p=$2;; -file) f=$2;; esac; shift; done
 if [ "$a" = settings-kept ]; then [ -n "$q" ] || exit 1; if grep -q "^strange" "$n"; then grep -v "^run" "$n" > "$o"; exit 13; fi; grep -q "^run" "$n" || exit 0; grep -v "^run" "$n" > "$o"; exit 10; fi
 if [ "$a" = settings-left ]; then
   while IFS= read -r line; do
@@ -48,17 +51,25 @@ if [ -n "$n" ] && [ ! -s "$n" ] && [ -n "$b" ]; then
   echo "crewlet: it was left empty" >&2; w=13 n=$r/last; [ -e "$n" ] || n=
   s=12; for v in "$r"/over.*; do [ ! -d "$v" ] || s=; done; [ -z "$s" ] || exit 12
 fi
-tells() { # TEXT LAUNCHED: the lines of TEXT that are no launch's, and the copy's that LAUNCHED did not know
-  while IFS= read -r line; do
-    if { [ -n "$b" ] && grep -qxF -- "$line" "$b"; } || ! grep -qxF -- "$line" "$2"; then printf '%s\n' "$line"; fi 2> /dev/null
-  done < "$1"
+cut() { # PATH TEXT LAUNCHED OWN: TEXT, which is not OWN, is a beginning of LAUNCHED, and is kept beside PATH
+  [ -s "$2" ] && [ -s "$3" ] && ! cmp -s "$2" "$4" 2> /dev/null && [ "$(cat "$2")" != "$(cat "$3")" ] || return 1
+  case $(cat "$3") in "$(cat "$2")"*) ;; *) return 1;; esac
+  j=$1.crewlet-kept-$(cksum < "$2" | command cut -d " " -f 1); grep -v "^run" "$2" > "$j"
+  echo "crewlet: $1 holds only the beginning of what stood there. What stood there now is $j" >&2; w=13
+}
+if [ -n "$n" ] && [ "$w" = 10 ] && cut "$f" "$n" "$l" "$b"; then n=$r/last; [ -e "$n" ] || n=; fi
+tells() { # TEXT LAUNCHED: the copy's lines that TEXT has or LAUNCHED did not know, then those of TEXT that are neither's
   [ -z "$b" ] || while IFS= read -r line; do
-    grep -qxF -- "$line" "$1" || grep -qsxF -- "$line" "$2" || printf '%s\n' "$line"
+    if grep -qxF -- "$line" "$1" || ! grep -qsxF -- "$line" "$2"; then printf '%s\n' "$line"; fi
   done < "$b"
+  while IFS= read -r line; do
+    { [ -n "$b" ] && grep -qxF -- "$line" "$b"; } || grep -qxF -- "$line" "$2" || printf '%s\n' "$line"
+  done < "$1"
 }
 if [ -n "$n" ]; then tells "$n" "$l"; elif [ -n "$b" ]; then cat "$b"; fi > "$o"
 for v in "$r"/over.*; do
   [ -d "$v" ] || continue
+  ! cut "$(cat "$v/path")" "$v/text" "$v/launched" "$b" || continue
   tells "$v/text" "$v/launched" > "$o.2"
   { while IFS= read -r line; do
       if [ -z "$b" ] || ! grep -qxF -- "$line" "$b" || grep -qxF -- "$line" "$o.2"; then printf '%s\n' "$line"; fi
@@ -69,7 +80,7 @@ for v in "$r"/over.*; do
   } > "$o.3" 2> /dev/null; mv -f "$o.3" "$o"; rm -f "$o.2"
 done
 [ ! -s "$o" ] || [ ! -e "$x" ] && [ "$(cat "$o")" = "$(cat "$k" 2> /dev/null)" ] || exit "$w"
-rm -f "$o"
+rm -f "$o"; [ "$w" = 10 ] || exit 12
 `
 
 // launchedHome is a home whose settings file a run holds, the person's own standing there yet, and
@@ -345,8 +356,8 @@ func TestASaveWithinALaunchOrItsEndStays(t *testing.T) {
 		"the end, making a deleted file anew":  {"gone", saves("own", "mine"), "own\nmine\n"},
 		"the end, making it as it was before":  {"gone", saves("own"), "own\n"},
 		// The change it takes back was itself saved over the link.
-		"the end, over the link, taking back what was saved there":               {"mine\nown\nrun\n", saves("own"), "own\n"},
-		"the end, over the link, taking back what was saved there, its end gone": {"mine\nown\nrun\n", saves("own"), "own\n"},
+		"the end, over the link, taking back what was saved there":               {"own\nmine\nrun\n", saves("own"), "own\n"},
+		"the end, over the link, taking back what was saved there, its end gone": {"own\nmine\nrun\n", saves("own"), "own\n"},
 	} {
 		t.Run(within, func(t *testing.T) {
 			t.Parallel()
@@ -437,7 +448,7 @@ func TestASaveAfterAKilledPutBackCounts(t *testing.T) {
 			layout := map[bool]string{false: "a file", true: "a link"}[over]
 			h, launch, back := launchedHome(t, []string{"dash"}, layout)
 			h.launches(launch)
-			h.savedOver(h.live, "mine\nown\nrun\n")
+			h.savedOver(h.live, "own\nmine\nrun\n")
 			want := "own\n"
 			if strings.HasSuffix(name, "gone") {
 				h.do(os.Remove(h.target))
@@ -464,11 +475,11 @@ func TestASaveAfterAKilledPutBackCounts(t *testing.T) {
 					next := h.settingsOf("next", h.root+"/next-held")
 					p := Paths{Home: h.root + "/next", Box: "next"}
 					code, said := h.runs(holdHomeShell(next.live, next.held, next.box, next.settle()))
-					putAt(t, p.LaunchedSettings(), "mine\nown\n"+runsLine)
+					putAt(t, p.LaunchedSettings(), "own\nmine\n"+runsLine)
 					if code == 0 {
 						code, said = h.runs(launchedStands(next, p) + "ownhome")
 					}
-					if got := readAt(h.target); code != 0 || got != "mine\nown\n"+runsLine {
+					if got := readAt(h.target); code != 0 || got != "own\nmine\n"+runsLine {
 						t.Fatalf("killed as it started %s, the next launch ended %d saying %q, the file reading %q", step.program, code, said, got)
 					}
 					ends = next.putBack()
@@ -481,7 +492,7 @@ func TestASaveAfterAKilledPutBackCounts(t *testing.T) {
 				}
 				h.savedOver(h.live, save)
 				code, said := h.runs(ends)
-				if over && code == 0 && readAt(h.live) != want && isSetAside(h, strings.TrimSuffix(save, runsLine), said) {
+				if code == 0 && readAt(h.live) != want && isSetAside(h, strings.TrimSuffix(save, runsLine), said) {
 					named++
 					continue
 				}
@@ -1064,22 +1075,9 @@ func TestMovingAwayWhatAClearNamesEndsItsFailures(t *testing.T) {
 			t.Run(name+", "+damaged, func(t *testing.T) {
 				t.Parallel()
 				underEveryShell(t, func(t *testing.T, argv []string) {
-					root, err := filepath.EvalSymlinks(t.TempDir())
-					if err != nil {
-						t.Fatal(err)
-					}
-					h := &placedHome{t: t, argv: argv, root: root, live: root + "/.tool/config.toml", target: root + "/dotfiles/config.toml", held: root + "/holds/config.toml"}
-					putAt(t, h.target, own)
-					linkTo(t, "../dotfiles/config.toml", h.live)
-					s := h.settingsOf("box", h.held)
-					s.harness = "codex"
-					writeHostProgram(t, s.helper, helper, 0o700)
-					p := Paths{Home: h.root + "/box", Box: "box"}
-					putAt(t, p.LaunchedSettings(), wrote)
-					for _, cmd := range []string{holdHomeShell(s.live, s.held, s.box, s.settle()), launchedStands(s, p) + "ownhome"} {
-						if code, said := h.runs(cmd); code != 0 {
-							t.Fatalf("the launch exited %d saying %q", code, said)
-						}
+					h, s, launch := heldCodex(t, argv, helper, true, own, wrote)
+					if code, said := h.runs(launch); code != 0 {
+						t.Fatalf("the launch exited %d saying %q", code, said)
 					}
 					text := map[string]string{"the file's": h.target + heldShared + heldWrites + "/1", "the last launch's": h.target + heldShared + heldRan, "the box's": h.held + heldMine + "/1"}[damaged] + "/launched"
 					if readAt(text) != wrote {
@@ -1114,6 +1112,101 @@ func TestMovingAwayWhatAClearNamesEndsItsFailures(t *testing.T) {
 						t.Errorf("after %q were moved away the path reads %q, and what a message named %q", moved, got, held)
 					}
 				})
+			})
+		}
+	}
+}
+
+// heldCodex is a home whose Codex settings, own, a run holds, kept as a link or not, and the shell of its launch, which
+// has them read as wrote. helper is the box's note helper.
+func heldCodex(t *testing.T, argv []string, helper []byte, linked bool, own, wrote string) (h *placedHome, s homeSettings, launch string) {
+	t.Helper()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h = &placedHome{t: t, argv: argv, root: root, own: own, live: root + "/.tool/config.toml", target: root + "/.tool/config.toml", held: root + "/holds/config.toml"}
+	if linked {
+		h.target = root + "/dotfiles/config.toml"
+		linkTo(t, "../dotfiles/config.toml", h.live)
+	}
+	putAt(t, h.target, own)
+	s = h.settingsOf("box", h.held)
+	s.harness, s.helper = "codex", t.TempDir()+"/helper" // not among what [placedHome.asLeft] reads: it is megabytes
+	writeHostProgram(t, s.helper, helper, 0o700)
+	p := Paths{Home: h.root + "/box", Box: "box"}
+	putAt(t, p.LaunchedSettings(), wrote)
+	if code, said := h.runs(holdHomeShell(s.live, s.held, s.box, s.settle())); code != 0 {
+		t.Fatalf("the hold exited %d saying %q", code, said)
+	}
+	return h, s, launchedStands(s, p) + "ownhome"
+}
+
+// WHAT SOMEBODY TAKES OUT OF THE FILE'S END AFTER A LAUNCH OR A PUT-BACK THAT WAS KILLED IS GONE, or it is back and the file as they
+// saved it stands beside, named: what is left is a beginning of what the put-back was writing, or of what the launch wrote,
+// and nobody can tell it from a write cut short. Wherever that one was killed, whether they saved in the file's place or in
+// the file itself, whose number is the noted one then, as another file's may be by chance. Where nobody saved, the file is
+// whole again, and one the kill left empty is not spoken of. The note helper is the real one.
+//
+// Mutations, each red: write the rest over a piece without keeping it; take what is a beginning of the launch's text for
+// what the killed one wrote.
+func TestWhatIsTakenOutAfterAKillIsNeverBackUnsaid(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const rest, line = "model = \"own\"\n", "sandbox_mode = \"mine\"\n"
+	const wrote = rest + line + "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.0123456789abcdef.c2VhdA\"\n"
+	shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
+	for n, name := range []string{"a file, saved in its place", "a file, saved in it", "a link, saved in its end's place", "a link, saved in its end"} {
+		for m, killed := range []string{"a launch", "a launch, and all behind it out", "an end", "an end, and all behind it out"} {
+			t.Run(name+", "+killed, func(t *testing.T) {
+				t.Parallel()
+				h, s, script := heldCodex(t, shells[(n+m)%len(shells)], helper, strings.HasPrefix(name, "a link"), rest+line, wrote)
+				if strings.HasPrefix(killed, "an end") {
+					if code, said := h.runs(script); code != 0 {
+						t.Fatalf("the launch exited %d saying %q", code, said)
+					}
+					script = s.putBack()
+				}
+				finished, back, empty := map[string]bool{}, 0, 0
+				for _, step := range h.steps(script) {
+					h.do(os.RemoveAll(h.root))
+					h.do(os.Rename(step.tree, h.root))
+					left := h.asLeft()
+					if finished[left] {
+						continue
+					}
+					finished[left] = true
+					h.do(os.RemoveAll(h.target + heldShared + ".lock"))
+					stood := readAt(h.target)
+					before, behind, has := strings.Cut(stood, line)
+					if strings.HasSuffix(killed, "out") {
+						behind = ""
+					}
+					if has && strings.HasSuffix(name, "place") {
+						h.savedOver(h.target, before+behind)
+					} else if has {
+						putAt(t, h.target, before+behind)
+					}
+					code, said := h.runs("che=1 chl=1; " + s.putBack())
+					got, kept := readAt(h.target), h.kept()
+					if at := kept[rest]; code != 0 || !strings.HasPrefix(got, rest) || strings.Contains(got, "crewlet_rt1") ||
+						has && strings.Contains(got, line) && (at == "" || !strings.Contains(said, at)) ||
+						!has && (got != h.own || stood == "" && len(kept)+len(said) != 0) {
+						t.Errorf("killed as program %d started, %s, with %q there, the clear exited %d saying %q, the file reading %q and %q kept", step.n, step.program, stood, code, said, got, kept)
+					}
+					if has && strings.Contains(got, line) {
+						back++
+					}
+					if stood == "" {
+						empty++
+					}
+				}
+				if t.Logf("of %d states a kill leaves, the line is back in %d, and the file stood empty in %d", len(finished), back, empty); empty == 0 || back == len(finished) {
+					t.Error("no kill left the file empty, or the line never went")
+				}
 			})
 		}
 	}

@@ -386,11 +386,13 @@ func settingsChange(run homesettings.Run, t homesettings.Texts, path, say string
 		return none, say + " was left empty, as a save cut short leaves it, and is given back as it was before that", nil
 	case err == nil && (whole || !t.Now.Exists):
 		return change, "", nil
+	case !whole && t.Home.Exists && bytes.Equal(t.Now.Bytes, t.Home.Bytes):
+		return none, "", nil // the launch had not written it yet, nor had anybody else
 	case err == nil, errors.Is(err, homesettings.ErrUnread) && !whole:
 		// SAVED BY SOMEBODY AS A RUN WAS WRITING IT, before or over which text can't be told.
-		return none, keptBeside(path, run, t, say+" was changed as a run that was cut short wrote it, and is given back as it was before that"), nil
+		return none, keptBeside(path, run, t, say+" was changed while a run was writing it, and is given back as it was before that"), nil
 	case errors.Is(err, homesettings.ErrCut):
-		return none, keptBeside(path, run, t, say+" was cut short as it was saved, and is given back as it was before that"), nil
+		return none, keptBeside(path, run, t, say+" holds only the beginning of what stood there, as a save cut short leaves it, and is given back as it was before that"), nil
 	case errors.Is(err, homesettings.ErrUnread):
 		return none, keptBeside(path, run, t, say+" no longer reads as settings after the run, and is given back as it was before it"), nil
 	}

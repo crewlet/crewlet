@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -598,9 +599,9 @@ func (h *placedHome) onceFull(cmd string, n int) (int, string, int) {
 }
 
 // A PUT-BACK ON A DISK THAT FILLS UP HALFWAY IS FINISHED ONCE THERE IS ROOM, its beginning of the
-// file never taken for the person's edit, nor called one, nor what it holds of the file moved
-// where the box's end removes it, nor the link left a file: wherever the file has to be made, or
-// written where it stands.
+// file never taken for the person's edit, nor called one, but kept beside it and named, being perhaps
+// their own save ([heldBegun]), nor what it holds of the file moved where the box's end removes it, nor
+// the link left a file: wherever the file has to be made, or written where it stands.
 //
 // Mutations, each red: write a missing file in its place; go by the time of a beginning; set no
 // mark; let a copy that found no room go with the box; end with the link not made.
@@ -658,7 +659,7 @@ func TestAPutBackOnAFullDiskIsFinishedOnceThereIsRoom(t *testing.T) {
 					t.Errorf("the person's file holds %q, want %q", got, want)
 				}
 				for text, at := range kept {
-					if !strings.Contains(said, at) || text == h.own && filepath.Dir(at) != filepath.Dir(h.target) || text != h.own && strings.HasPrefix(h.own, text) {
+					if !strings.Contains(said, at) || text == h.own && filepath.Dir(at) != filepath.Dir(h.target) || text == "" {
 						t.Errorf("%q is kept at %s", text, at)
 					}
 				}
@@ -1149,7 +1150,7 @@ func (h *placedHome) stepsPast(cmd string, n int, other string) []homeStep {
 	over := trees + "/over"
 	numbered := numberedPrograms(h.t, homePrograms, h.t.TempDir(), "[ $_sn -ge "+from+" ]", "if [ $n -ge "+from+" ]; then "+
 		"if [ $n = "+from+" ]; then "+other+"; : > "+over+"; else until [ -e "+over+" ]; do sleep 0.01; done; fi; "+
-		"cp "+heard+" "+trees+"/$n.said && cp -a "+h.root+" "+trees+"/$n.$name || echo $n >> "+trees+"/uncopied; fi")
+		"cp "+heard+" "+trees+"/$n.said && cp -a "+h.root+" "+trees+"/$n.$name || echo $n >> "+trees+"/uncopied; "+marksCopied(h.root, trees+"/$n.$name")+"fi")
 	said, err := os.Create(heard) //nolint:gosec // the test's own directory
 	h.do(err)
 	c := exec.CommandContext(h.t.Context(), h.argv[0], append(h.argv[1:len(h.argv):len(h.argv)], "-c", numbered+cmd)...) //nolint:gosec // the case's own shell
@@ -1172,6 +1173,13 @@ func (h *placedHome) stepsPast(cmd string, n int, other string) []homeStep {
 	return steps
 }
 
+// marksCopied is the shell having each mark of a write in copied, a copy of root, name the copy of the file it
+// names in root ([heldBegun], [heldGave]): a file copied has another number.
+func marksCopied(root, copied string) string {
+	return `for m in $(find ` + copied + ` -name '*` + heldBegun + `' -o -name '*` + heldGave + `'); do was=$(cat "$m"); i=${was#*:}; f=; [ -z "$i" ] || f=$(find ` + root + ` -inum "$i" 2> /dev/null); ` +
+		`[ -z "$f" ] || { i=$(ls -di "` + copied + `${f#` + root + `}"); case $was in *:*) was=${was%%:*}:;; *) was=;; esac; printf '%s' "$was${i%% *}" > "$m"; }; done; `
+}
+
 // programs is each program cmd starts, its name and arguments, by their numbers.
 func (h *placedHome) programs(cmd string) []string {
 	h.t.Helper()
@@ -1187,7 +1195,7 @@ func (h *placedHome) programs(cmd string) []string {
 }
 
 // asLeft is every path below the home's root with its mode and what it holds or leads to, a
-// token's name and the root's own the same in each.
+// token's name, a file's number and the root's own the same in each.
 func (h *placedHome) asLeft() string {
 	h.t.Helper()
 	var left strings.Builder
@@ -1200,7 +1208,8 @@ func (h *placedHome) asLeft() string {
 		fmt.Fprintf(&left, "%s %v %q %q\n", at, info.Mode(), to, map[bool]string{true: readAt(at)}[info.Mode().IsRegular()])
 		return err
 	}))
-	return regexp.MustCompile(`[0-9a-f]{16,}`).ReplaceAllString(strings.ReplaceAll(left.String(), h.root, ""), "TOKEN")
+	numbered := regexp.MustCompile(`((?:`+regexp.QuoteMeta(heldBegun)+`|`+regexp.QuoteMeta(heldGave)+`) \S+ "" "(?:1?:)?)[0-9]+"`).ReplaceAllString(left.String(), `${1}NUMBER"`)
+	return regexp.MustCompile(`[0-9a-f]{16,}`).ReplaceAllString(strings.ReplaceAll(numbered, h.root, ""), "TOKEN")
 }
 
 // WHAT A CLEAR FINDS WHERE THE LINK LAY IS NEVER DELETED, whatever its time, nor a directory in the
@@ -2536,7 +2545,7 @@ func TestAnEditAPutBackCutShortWroteOverIsSaid(t *testing.T) {
 					met++
 				}
 				said := step.said
-				if readAt(h.held+heldBegun) == "1" {
+				if strings.HasPrefix(readAt(h.held+heldBegun), "1") {
 					said = "" // whoever heard the killed one is gone with it: the next says it again
 				}
 				said += h.over(true)
@@ -2575,7 +2584,7 @@ func TestWhatIsMadeWhereAPutBackIsAboutToWriteStays(t *testing.T) {
 						placedChanges[change].does(h)
 						h.aged()
 						if bare {
-							putAt(t, h.held+heldBegun, "") // a killed one's, read between the look and the create
+							putAt(t, h.held+heldBegun, ":") // a killed one's, read between the look and the create
 						}
 						other := "[ -e " + h.live + " ] || [ -L " + h.live + " ] || { mkdir -p " + filepath.Dir(h.live+by) + "; printf '" + strings.TrimSpace(theirs) + "\\n' > " + h.live + by + "; " +
 							"for at in " + h.live + heldShared + ".lockn.*; do [ \"$(cat $at 2> /dev/null)\" != " +
@@ -3134,7 +3143,9 @@ func TestASaveWithinAPutBackIsNeverLostUnsaid(t *testing.T) {
 					h.points(h.live, h.theirs+"/gone.json")
 				case "a piece":
 					putAt(t, h.live, h.own[:4])
-					putAt(t, h.held+heldBegun, "")
+					info, err := os.Stat(h.live)
+					h.do(err)
+					putAt(t, h.held+heldBegun, fmt.Sprintf(":%d", info.Sys().(*syscall.Stat_t).Ino))
 				}
 				h.aged()
 				cmd := h.putBack(true)

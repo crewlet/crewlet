@@ -201,7 +201,7 @@ func TestAFileSavedOverALinkIsHeldToTheLastLaunchReadThere(t *testing.T) {
 var movedOver = map[string]func(own, stood string) (now, after string){
 	"as it stood":           func(own, stood string) (string, string) { return stood, own },
 	"without the run's":     func(own, _ string) (string, string) { return own, own },
-	"with a line of theirs": func(own, stood string) (string, string) { return "mine\n" + stood, "mine\n" + own },
+	"with a line of theirs": func(own, stood string) (string, string) { return stood + "mine\n", own + "mine\n" },
 }
 
 // A FILE MOVED OVER THE LINK THAT LED TO IT IS THERE AFTER THE RUN, a plain file at the path with the

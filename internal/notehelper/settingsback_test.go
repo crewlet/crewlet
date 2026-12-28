@@ -61,7 +61,7 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 		"left empty": {home: "a = 2\n", first: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "",
 			code: exitSettingsStood, out: none, said: "was left empty", kept: none},
 		"cut within a line": {home: "a = 100\n", from: "a = 100\n", launched: "a = 100\n", now: "a = 1",
-			code: exitSettingsStood, out: none, said: "was cut short", kept: "a = 1"},
+			code: exitSettingsStood, out: none, said: "holds only the beginning of what stood there", kept: "a = 1"},
 		"saved over a link": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 1\nb = 1\n", over: "a = 2\nb = 1\n",
 			code: exitSettingsOut, out: "a = 2\n", kept: none},
 		"saved over a link and at its end": {home: "a = 1\nc = 1\n", from: "a = 1\nc = 1\n", launched: "a = 1\nc = 1\nb = 1\n", now: "a = 2\nc = 1\nb = 1\n", over: "a = 1\nc = 2\nb = 1\n",
@@ -103,7 +103,9 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 		"it does not read": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = \"twelve-bytes-and-more\"\n", now: "a = 5\nb = \"twelve-bytes-and-more\"\nc = \n",
 			code: exitSettingsStood, out: none, said: "no longer reads", kept: "a = 5\nb = \"*********************\"\nc = \n"},
 		"changed as the launch was cut short": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 7\n", cut: true,
-			code: exitSettingsStood, out: none, said: "cut short", kept: "a = 7\n"},
+			code: exitSettingsStood, out: none, said: "was changed while a run was writing it", kept: "a = 7\n"},
+		"as it was, the launch cut short before it wrote": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 1\n", cut: true,
+			code: exitDone, out: none, kept: none},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
