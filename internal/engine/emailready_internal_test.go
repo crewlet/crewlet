@@ -152,8 +152,9 @@ type mailWorld struct {
 	// tried when a container was made to try one.
 	met, boxed map[netip.Addr][]time.Time
 	tried      []time.Time
-	// cluster is where agents' pods are, where they have any.
+	// cluster is where agents' pods are, where they have any. noSix is that this server has no IPv6.
 	cluster aCluster
+	noSix   bool
 }
 
 // The addresses of two mail servers of the company, of somebody else's, of the witnesses', and of
@@ -199,10 +200,14 @@ func (o *mailWorld) enter(entries ...EmailEntry) {
 
 // asks has e ask this world.
 func (o *mailWorld) asks(e *Engine) *Engine {
-	e.email.world = &emailWorld{names: o, greet: o.greet, box: o.box, pod: o.pod, listen: noPort, client: clientOf, locks: canLock,
-		web:   func(context.Context, netip.AddrPort) bool { return true },
+	e.email.world = &emailWorld{names: o, greet: o.greet, box: o.box, pod: o.pod, web: o.web, listen: noPort, client: clientOf, locks: canLock,
 		cards: func() []netip.Addr { o.mu.Lock(); defer o.mu.Unlock(); return slices.Clone(o.cards) }}
 	return e
+}
+
+func (o *mailWorld) web(_ context.Context, to netip.AddrPort) (there bool) {
+	o.is(func(o *mailWorld) { there = to.Addr().Is4() || !o.noSix })
+	return there
 }
 
 func (o *mailWorld) greet(ctx context.Context, to netip.AddrPort, _ string) (met bool, said smtptalk.Result, err error) {

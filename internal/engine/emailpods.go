@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"reflect"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -22,29 +23,26 @@ import (
 // its own besides, since it has to have an answer before the first agent works.
 //
 // ON WHAT THIS SERVER HAS JUST REACHED ITSELF, over IPv4 and over IPv6, or a silence would prove
-// nothing: there are clouds that shut port 25 for everybody. And beside it on the web's port 443. A
-// NetworkPolicy leaves port 25 out by a range of ports on either side, and a plugin that doesn't know
-// ranges keeps the pod from the web instead.
+// nothing: there are clouds that shut port 25 for everybody. And before it on the web's port 443, over
+// both as well, which shows that the pod's network is up. A NetworkPolicy leaves port 25 out by a range
+// of ports on either side, and a plugin that doesn't know ranges keeps the pod from the web instead.
 
 const (
-	// podTryTime is what a connection from a pod has. Most rules drop what they keep in, so this is what
-	// each pod takes longer to start. The kernel asks again after one second (RFC 6298, section 2), and
-	// so either of two packets has a second for its answer, which comes from the other side of the
-	// world in a third of one.
+	// podTryTime is what a connection has, from a pod as from this server itself. Most rules drop what
+	// they keep in, so each pod takes this much longer to start. The kernel asks again after one second
+	// (RFC 6298, section 2), and so either of two packets has a second for its answer, which comes from
+	// the other side of the world in a third of one.
 	podTryTime = 2 * time.Second
 
-	// podAgain is when a pod that gets out is asked again, and twice as long after each further time. Some
-	// plugins have the rule in force a moment after the pod is up: half a second where that was
-	// measured (ADR-3957). After podRounds more it isn't the moment any more.
+	// podAgain is when a pod is asked again, and twice as long after each further time that it gets out. Some
+	// plugins have the rule in force a moment after the pod is up: half a second and a whole one where
+	// that was measured (ADR-3957, and kind's own). After podRounds more it isn't the moment any more.
 	podAgain  = 500 * time.Millisecond
 	podRounds = 3
 
 	// podTestTime is what the pod of the test itself has to be there. One that fits nowhere at the
 	// moment says nothing, and an agent's wouldn't start either.
 	podTestTime = time.Minute
-
-	// webTime is what this server has to reach the web itself, which takes a tenth of a second.
-	webTime = 5 * time.Second
 )
 
 // What the log says where agents' pods have port 25 shut and the web with it, and where they have the web;
@@ -66,17 +64,21 @@ type emailPods struct {
 	on   string
 	// noWeb and failing are what the log last said of the web, and of a pod that couldn't be made.
 	noWeb, failing string
-	// web is where this server itself reached the web, nothing where it didn't, and sought when.
-	web    netip.AddrPort
+	// web is where this server itself reached the web, and sought when.
+	web    podWeb
 	sought time.Time
 }
+
+// podWeb is an address of the web's over IPv4 and one over IPv6, the zero one where this server doesn't
+// get there itself.
+type podWeb [len(nobodyThere)]netip.AddrPort
 
 // emailPodLook is how far a pod came.
 type emailPodLook struct{ out, noWeb bool }
 
 // podWays is what a pod is tried on: every address at port 25 of the witnesses that have just taken a
-// connection from this server, none where none has, and one of the web.
-func (e *Engine) podWays(ctx context.Context, witnesses [len(emailWitnesses)]emailWitness) (mail []netip.AddrPort, web netip.AddrPort) {
+// connection from this server, none where none has, and the web.
+func (e *Engine) podWays(ctx context.Context, witnesses [len(emailWitnesses)]emailWitness) (mail []netip.AddrPort, web podWeb) {
 	for _, w := range witnesses {
 		for _, at := range w.at {
 			if w.here() && at.IsValid() {
@@ -94,25 +96,35 @@ func (e *Engine) podWays(ctx context.Context, witnesses [len(emailWitnesses)]ema
 	if lately(last.sought) {
 		return mail, last.web
 	}
-	world := e.emailOutside()
-	for _, w := range emailWitnesses {
-		at, err := hostAddress(ctx, world.names, w.domain+".")
-		if to := netip.AddrPortFrom(at, 443); err == nil && world.web(ctx, to) {
-			web = to
-			break
-		}
+	var both sync.WaitGroup
+	for i, protocol := range [len(web)]string{"ip4", "ip6"} {
+		both.Go(func() { web[i] = e.webOver(ctx, protocol) })
 	}
+	both.Wait()
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.pods.web, p.pods.sought = web, time.Now()
 	return mail, web
 }
 
+// webOver is where this server reaches the web over protocol: at the first of [emailWitnesses] that takes
+// a connection.
+func (e *Engine) webOver(ctx context.Context, protocol string) netip.AddrPort {
+	world := e.emailOutside()
+	for _, w := range emailWitnesses {
+		at, err := hostAddress(ctx, world.names, protocol, w.domain+".")
+		if to := netip.AddrPortFrom(at, 443); err == nil && world.web(ctx, to) {
+			return to
+		}
+	}
+	return netip.AddrPort{}
+}
+
 // reachesWeb is [emailWorld.web] from this machine.
 func reachesWeb(ctx context.Context, to netip.AddrPort) bool {
-	ctx, cancel := context.WithTimeout(ctx, webTime)
+	ctx, cancel := context.WithTimeout(ctx, podTryTime)
 	defer cancel()
-	conn, err := httpx.DialOffHost(ctx, "tcp4", to.String())
+	conn, err := httpx.DialOffHost(ctx, "tcp", to.String())
 	if err != nil {
 		return false
 	}
@@ -120,21 +132,33 @@ func reachesWeb(ctx context.Context, to netip.AddrPort) bool {
 	return true
 }
 
-// lookFromPod is how far pod comes with mail and web. A POD THAT GETS OUT IS ASKED AGAIN, since its rule may
-// come a moment after it, and one that reaches nothing at all once more: some plugins keep a new pod
-// from everything until they know its rules.
-func lookFromPod(ctx context.Context, pod sandbox.Inside, mail []netip.AddrPort, web netip.AddrPort) (look emailPodLook, err error) {
-	to := slices.Clone(mail)
-	if web.IsValid() {
-		to = append(to, web)
-	}
-	for round := 0; ; round++ {
-		got, err := pod.Try(ctx, to, podTryTime)
+// lookFromPod is how far pod comes with mail and web. THE WEB FIRST: while a pod's network isn't up all is
+// silent, so a silence at port 25 counts only once the web is reached. A new pod's IPv6 took up to two
+// seconds where that was measured (kind), and some plugins keep it from everything until they know its
+// rules. One that isn't let to the web over either protocol is asked once more, and then has none there.
+// ONE THAT GETS OUT AT PORT 25 IS ASKED AGAIN, since its rule may come a moment after it.
+func lookFromPod(ctx context.Context, pod sandbox.Inside, mail []netip.AddrPort, web podWeb) (look emailPodLook, err error) {
+	ways := slices.DeleteFunc(web[:], func(at netip.AddrPort) bool { return !at.IsValid() })
+	for round := 0; len(ways) > 0; round++ {
+		got, err := pod.Try(ctx, ways, podTryTime)
 		if err != nil {
 			return emailPodLook{}, err
 		}
-		look = emailPodLook{out: slices.Contains(got[:len(mail)], sandbox.Reached), noWeb: web.IsValid() && got[len(mail)] != sandbox.Reached}
-		if round == podRounds || !look.out && (!look.noWeb || round > 0) {
+		look.noWeb = !slices.Contains(got, sandbox.Reached)
+		if round > 0 || !slices.ContainsFunc(got, func(r sandbox.Reach) bool { return r != sandbox.Reached }) {
+			break
+		}
+		if !sleepCtx(ctx, podAgain) {
+			return emailPodLook{}, ctx.Err()
+		}
+	}
+	for round := 0; ; round++ {
+		got, err := pod.Try(ctx, mail, podTryTime)
+		if err != nil {
+			return emailPodLook{}, err
+		}
+		look.out = slices.Contains(got, sandbox.Reached)
+		if !look.out || round == podRounds {
 			return look, nil
 		}
 		if !sleepCtx(ctx, podAgain<<round) {

@@ -25,52 +25,60 @@ var podDoc = strings.Replace(emailDoc, "    default_run_in: container\n    local
 type aCluster struct {
 	// out is how far a pod comes with port 25, by its machine, and six is that over IPv6.
 	out, six map[string]sandbox.Reach
-	// noWeb is that no pod gets to the web, late how many looks get out before the rule is in force, and
-	// blind why nothing can be tried from a pod.
+	// late is how long after a pod its rule is in force, and wakes how long after it its IPv6 is up.
+	late, wakes time.Duration
+	// noWeb is that no pod gets to the web, and blind why nothing can be tried from a pod.
 	noWeb bool
-	late  int
 	blind error
 	// gone is a machine that the cluster has no more. The test's own pods go to worker-1 unless they ask
 	// for another, which wanted has, "" for any.
 	gone   string
 	wanted []string
-	// looks is how often a pod was asked.
-	looks int
+	// tries is how often anything was tried from a pod.
+	tries int
 }
 
-// on is a pod on the machine called name, as its cell hands it on.
+// on is a pod on the machine called name that starts now, as its cell hands it on. A connection has two
+// packets, a second apart, and each address is tried a moment after the one before it.
 func (o *mailWorld) on(name string) sandbox.Inside {
+	starts := time.Now()
 	return sandbox.Inside{On: name, Try: func(ctx context.Context, to []netip.AddrPort, within time.Duration) ([]sandbox.Reach, error) {
-		got, waits, blind := make([]sandbox.Reach, len(to)), false, error(nil)
-		o.is(func(o *mailWorld) {
-			c := &o.cluster
-			for i, at := range to {
-				switch {
-				case at.Port() == 443 && !c.noWeb, at.Port() == 25 && c.looks < c.late:
-					got[i] = sandbox.Reached
-				case at.Port() == 25 && at.Addr().Is4():
-					got[i] = cmp.Or(c.out[name], o.boxes)
-				case at.Port() == 25:
-					got[i] = cmp.Or(c.six[name], sandbox.Unanswered)
-				default:
-					got[i] = sandbox.Unanswered
-				}
-				waits = waits || got[i] == sandbox.Unanswered
-			}
-			c.looks++
-			blind = c.blind
-		})
-		if blind != nil {
-			return nil, blind
+		var c aCluster
+		var boxes sandbox.Reach
+		o.is(func(o *mailWorld) { o.cluster.tries++; c, boxes = o.cluster, o.boxes })
+		if c.blind != nil {
+			return nil, c.blind
 		}
-		if waits {
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-time.After(within): //fixedwait:simulated a rule that drops what a pod sends, on the case's bubble clock
+		// comes is how far a packet comes that leaves when the pod is so old.
+		comes := func(at netip.AddrPort, old time.Duration) sandbox.Reach {
+			switch {
+			case at.Addr().Is6() && old < c.wakes, at.Port() == 443 && c.noWeb:
+				return sandbox.Unanswered
+			case at.Port() == 443, old < c.late:
+				return sandbox.Reached
+			case at.Addr().Is6():
+				return cmp.Or(c.six[name], sandbox.Unanswered)
 			}
+			return cmp.Or(c.out[name], boxes)
 		}
-		return got, nil
+		got, ends := make([]sandbox.Reach, len(to)), time.Duration(0)
+		for i, at := range to {
+			sent := time.Duration(i) * time.Millisecond
+			for got[i] = comes(at, time.Since(starts)+sent); got[i] == sandbox.Unanswered && sent+time.Second < within; {
+				sent += time.Second
+				got[i] = comes(at, time.Since(starts)+sent)
+			}
+			if got[i] == sandbox.Unanswered {
+				sent = within
+			}
+			ends = max(ends, sent)
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(ends): //fixedwait:simulated the time that connections take from a pod, on the case's bubble clock
+			return got, nil
+		}
 	}}
 }
 
@@ -100,7 +108,8 @@ func aClusterServer(t *testing.T) (*Engine, *mailWorld) {
 	e, o := aMailServerOf(t, coordmem.NewFleet(), "node-a", podDoc)
 	o.is(func(o *mailWorld) {
 		o.boxes = sandbox.Unanswered
-		o.has["A gmail.com"], o.has["AAAA mx.example.net"] = []string{elsewhere.String()}, []string{"2606:2800:21f::25"}
+		o.has["A gmail.com"], o.has["AAAA gmail.com"] = []string{elsewhere.String()}, []string{"2606:2800:21f::443"}
+		o.has["AAAA mx.example.net"] = []string{"2606:2800:21f::25"}
 	})
 	return e, o
 }
@@ -122,7 +131,7 @@ func TestAPodThatReachesPort25RunsNoAgent(t *testing.T) {
 			t.Helper()
 			began := time.Now()
 			err := e.admitEmailPod(t.Context(), o.on(on))
-			if took := time.Since(began); err == nil && took != podTryTime {
+			if took := time.Since(began).Round(podAgain); err == nil && took != podTryTime {
 				t.Errorf("an agent on %s starts %v later, want %v", on, took, podTryTime)
 			}
 			return err
@@ -173,57 +182,74 @@ func TestAPodThatReachesPort25RunsNoAgent(t *testing.T) {
 	})
 }
 
-// WHAT A POD IS ASKED, AND WHAT COMES OF IT. Over IPv6 too, since a rule for the one protocol holds nothing of
-// the other. A rule that comes a moment after the pod counts. Where this server has reached nobody, or
-// nothing can be tried, nobody can tell: the agent starts, and no door opens for it. While email
-// is off no pod is asked. And a pod that is kept from the web as well as from port 25 has its agent, and
-// somebody is told that the rule isn't understood.
+// WHAT A POD IS ASKED, WHAT COMES OF IT, AND HOW LONG IT TAKES. Over IPv6 too, since a rule for the one
+// protocol holds nothing of the other. A SILENCE COUNTS ONLY ONCE THE WEB IS REACHED over the same one,
+// or an IPv6 that is up a moment after the pod would lead past every check. A rule that comes a moment
+// after the pod counts. Where this server has reached nobody, or nothing can be tried, nobody can tell:
+// the agent starts, and no door opens for it. While email is off no pod is asked. And a pod that is
+// kept from the web altogether has its agent, and somebody is told that the rule isn't understood.
 //
-// Mutations, each red: leave out a protocol; go by the first answer; refuse where nobody can tell, or open a
-// door; ask while email is off; say nothing of the web.
+// Mutations, each red: leave out a protocol; go by the first answer; try the web beside port 25 and not before
+// it, or once; wait for a protocol that this server has none of; refuse where nobody can tell, or open a
+// door; ask while email is off; say nothing of the web, or something where IPv4 has it.
 func TestAPodIsAskedForWhatCounts(t *testing.T) {
 	t.Parallel()
+	open6 := map[string]sandbox.Reach{"worker-1": sandbox.Reached}
 	for name, c := range map[string]struct {
 		change func(e *Engine, o *mailWorld)
 		starts bool
 		says   coord.MailAnswer // of the test boxes_25
 		words  string
-		looks  int // at the agent's pod
+		tries  int // from the agent's pod
+		takes  time.Duration
 	}{
-		"all is well":         {func(*Engine, *mailWorld) {}, true, coord.MailYes, "tried before its agent starts", 1},
-		"a rule that refuses": {func(_ *Engine, o *mailWorld) { o.boxes = sandbox.TurnedAway }, true, coord.MailYes, "", 1},
-		"IPv6 is open": {func(_ *Engine, o *mailWorld) {
-			o.cluster.six = map[string]sandbox.Reach{"worker-1": sandbox.Reached}
-		}, false, coord.MailNo, "reaches other mail servers", 1 + podRounds},
-		"the rule comes late":        {func(_ *Engine, o *mailWorld) { o.cluster.late = 2 }, true, coord.MailYes, "", 3},
-		"this server reaches nobody": {func(_ *Engine, o *mailWorld) { o.out = false }, true, coord.MailCantTell, "itself reaches no mail server", 0},
+		"all is well": {func(*Engine, *mailWorld) {}, true, coord.MailYes, "tried before its agent starts", 2, podTryTime},
+		"a rule that refuses": {func(_ *Engine, o *mailWorld) {
+			o.boxes, o.cluster.six = sandbox.TurnedAway, map[string]sandbox.Reach{"worker-1": sandbox.TurnedAway}
+		}, true, coord.MailYes, "", 2, 0},
+		"IPv6 is open": {func(_ *Engine, o *mailWorld) { o.cluster.six = open6 }, false, coord.MailNo, "reaches other mail servers",
+			2 + podRounds, 11500 * time.Millisecond},
+		"IPv6 is open, and up between two packets": {func(_ *Engine, o *mailWorld) {
+			o.cluster.six, o.cluster.wakes = open6, 1002*time.Millisecond
+		}, false, coord.MailNo, "reaches other mail servers", 3 + podRounds, 14 * time.Second},
+		"IPv6 is open, and up after seconds": {func(_ *Engine, o *mailWorld) {
+			o.cluster.six, o.cluster.wakes = open6, 3200*time.Millisecond
+		}, false, coord.MailNo, "reaches other mail servers", 3 + podRounds, 15 * time.Second},
+		"IPv6 is up after seconds": {func(_ *Engine, o *mailWorld) { o.cluster.wakes = 3200 * time.Millisecond }, true, coord.MailYes, "", 3, 5500 * time.Millisecond},
+		"IPv6 leads nowhere":       {func(_ *Engine, o *mailWorld) { o.cluster.wakes = time.Hour }, true, coord.MailYes, "", 3, 6500 * time.Millisecond},
+		"nor does this server's":   {func(_ *Engine, o *mailWorld) { o.cluster.wakes, o.noSix = time.Hour, true }, true, coord.MailYes, "", 2, podTryTime},
+		"the rule comes late":      {func(_ *Engine, o *mailWorld) { o.cluster.late = time.Second }, true, coord.MailYes, "", 4, 3500 * time.Millisecond},
+		"the rule comes far too late": {func(_ *Engine, o *mailWorld) { o.cluster.late = time.Minute }, false, coord.MailNo, "", 2 + podRounds,
+			3500 * time.Millisecond},
+		"this server reaches nobody": {func(_ *Engine, o *mailWorld) { o.out = false }, true, coord.MailCantTell, "itself reaches no mail server", 0, 0},
 		"nobody can be reached, and the SPF entry lists others": {func(_ *Engine, o *mailWorld) {
 			o.out, o.has["TXT agents.example.com"] = false, []string{"v=spf1 ip4:" + mailTwo.String() + " -all"}
 			o.has["A mx.agents.example.com"] = []string{mailTwo.String()}
-		}, true, coord.MailYes, "doesn't list this server", 0},
-		"nothing to try with": {func(_ *Engine, o *mailWorld) { o.cluster.blind = errors.New("sh: git: not found") }, true, coord.MailCantTell, podNotTried, 1},
-		"no way to the web":   {func(_ *Engine, o *mailWorld) { o.cluster.noWeb = true }, true, coord.MailYes, "`endPort`", 2},
+		}, true, coord.MailYes, "doesn't list this server", 0, 0},
+		"nothing to try with": {func(_ *Engine, o *mailWorld) { o.cluster.blind = errors.New("sh: git: not found") }, true, coord.MailCantTell, podNotTried, 1, 0},
+		"no way to the web":   {func(_ *Engine, o *mailWorld) { o.cluster.noWeb = true }, true, coord.MailYes, "`endPort`", 3, 6500 * time.Millisecond},
 		"email is off": {func(e *Engine, _ *mailWorld) {
 			e.epoch.current.Store(emailCompany(t, strings.Replace(podDoc, "enabled: true", "enabled: false", 1)))
-		}, true, "", "", 0},
+		}, true, "", "", 0, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				e, o := aClusterServer(t)
 				o.is(func(o *mailWorld) { c.change(e, o) })
+				began := time.Now()
 				err := e.admitEmailPod(t.Context(), o.on("worker-1"))
-				if (err == nil) != c.starts || o.cluster.looks != c.looks {
-					t.Errorf("the agent hears %v, after %d looks at its pod, want %d", err, o.cluster.looks, c.looks)
+				if took := time.Since(began).Round(podAgain); (err == nil) != c.starts || o.cluster.tries != c.tries || took != c.takes {
+					t.Errorf("the agent hears %v after %v and %d tries from its pod, want %v and %d", err, took, o.cluster.tries, c.takes, c.tries)
 				}
 				if c.says == "" {
 					return
 				}
 				for range 2 { // what the agent's pod showed, and then what the test's own does
-					if got := e.testEmailBoxes(t.Context()); got.Answer != c.says || !strings.Contains(got.Said, c.words) || len(got.Said) > coord.MaxMailSaidBytes {
+					if got := e.testEmailBoxes(t.Context()); got.Answer != c.says || !strings.Contains(got.Said, c.words) || len(got.Said) > coord.MaxMailSaidBytes ||
+						strings.Contains(got.Said, podLacksWeb) != o.cluster.noWeb {
 						t.Errorf("then the test says %+v, want %s and %q", got, c.says, c.words)
 					}
-					o.is(func(o *mailWorld) { o.cluster.late = 0 })
 					time.Sleep(emailGreetAgain + time.Minute)
 				}
 			})

@@ -213,7 +213,7 @@ func (e *Engine) greetWitness(ctx context.Context, witness emailProvider, name s
 // whether it took the connection.
 func (e *Engine) askOurAddress(ctx context.Context, witness emailProvider, name string) (sees netip.Addr, met bool) {
 	world := e.emailOutside()
-	at, err := hostAddress(ctx, world.names, witness.customers+".")
+	at, err := hostAddress(ctx, world.names, "ip4", witness.customers+".")
 	if err != nil {
 		return netip.Addr{}, false
 	}
@@ -231,20 +231,18 @@ func mailServerOf(ctx context.Context, names mailproof.Resolver, domain string) 
 		return at, cmp.Or(err, errNoAddress)
 	}
 	first := slices.MinFunc(records, func(a, b *net.MX) int { return cmp.Compare(a.Pref, b.Pref) })
-	if at[0], err = hostAddress(ctx, names, first.Host); err != nil {
+	if at[0], err = hostAddress(ctx, names, "ip4", first.Host); err != nil {
 		return at, err
 	}
-	if found, err := names.LookupNetIP(ctx, "ip6", first.Host); err == nil && len(found) > 0 {
-		at[1] = found[0]
-	}
+	at[1], _ = hostAddress(ctx, names, "ip6", first.Host)
 	return at, nil
 }
 
-// hostAddress is the first IPv4 address that the DNS has for host.
-func hostAddress(ctx context.Context, names mailproof.Resolver, host string) (netip.Addr, error) {
+// hostAddress is the first address that the DNS has for host over protocol, "ip4" or "ip6".
+func hostAddress(ctx context.Context, names mailproof.Resolver, protocol, host string) (netip.Addr, error) {
 	ctx, cancel := context.WithTimeout(ctx, emailNameTime)
 	defer cancel()
-	found, err := names.LookupNetIP(ctx, "ip4", host)
+	found, err := names.LookupNetIP(ctx, protocol, host)
 	if err != nil || len(found) == 0 {
 		return netip.Addr{}, cmp.Or(err, errNoAddress)
 	}
