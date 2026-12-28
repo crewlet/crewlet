@@ -91,6 +91,15 @@ func (d *Door) open(ctx context.Context) verdict {
 	return verdict{}
 }
 
+// stillOpen is [Door.open] for an email, which is counted apart from the connection it came by.
+func (d *Door) stillOpen(ctx context.Context) verdict {
+	v := d.open(ctx)
+	if v.Outcome == Closed {
+		v.Outcome = LaterClosed
+	}
+	return v
+}
+
 // Connect is asked before the greeting.
 func (t *Talk) Connect(ctx context.Context, client netip.Addr) (said smtptalk.Answer) {
 	defer t.contain(&said)
@@ -129,7 +138,7 @@ func (t *Talk) Mail(ctx context.Context, envelope smtptalk.Envelope) (said smtpt
 	defer stop()
 	t.begin()
 	t.helo, t.from, t.to = envelope.Helo, envelope.From, nil
-	if v := t.door.open(ctx); v.stands() {
+	if v := t.door.stillOpen(ctx); v.stands() {
 		return t.say(v)
 	}
 	return goodSender
