@@ -522,7 +522,9 @@ func (s *session) look(
 	}
 	members, handles := make([]ask.Member, 0, len(seats)), make([]string, 0, len(seats))
 	for _, seat := range seats {
-		members, handles = append(members, s.member(seat, s.wanted(seat.Handle, in.Fleet), in.Record(seat.Handle))), append(handles, seat.Handle)
+		want := s.wanted(seat.Handle, in.Fleet)
+		want.Enabled = s.On(seat.Handle)
+		members, handles = append(members, s.member(seat, want, in.Record(seat.Handle))), append(handles, seat.Handle)
 	}
 	var err error
 	if s.beside, err = s.besides(ctx, s.records, handles); err != nil {

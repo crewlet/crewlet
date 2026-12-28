@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -348,11 +349,21 @@ func (s *guardedSink) refuse(name string) error {
 func (e *Engine) tearDownSeatAccess(
 	ctx context.Context, kind integration.Kind, by iam.Actor, remove bool,
 ) error {
-	if _, ok := seataccess.Lookup(kind); !ok {
+	connected := !kind.Valid()
+	if _, ok := seataccess.Lookup(kind); !connected && !ok {
 		// NO PER-SEAT ACCESS AT THIS SURFACE: Jira and Confluence are
 		// products of the Atlassian account, which Atlassian's disconnect
 		// turns off.
 		return nil
+	}
+	if connected {
+		_, err := e.connection(string(kind))
+		if errors.Is(err, connection.ErrNone) {
+			return nil // the settings no longer have it
+		}
+		if err != nil {
+			return fmt.Errorf("engine: %s teardown: %w", kind, err)
+		}
 	}
 	ledger, err := e.SeatAccessLedger()
 	if err != nil {
@@ -376,15 +387,15 @@ func (e *Engine) tearDownSeatAccess(
 	if err != nil {
 		return fmt.Errorf("engine: %s teardown: %w", kind, err)
 	}
-	_, err = e.syncSeatAccess(ctx, kind, seatSync{
+	report, err := e.syncSeatAccess(ctx, kind, seatSync{
 		sink: sink, by: by, asks: asks, disconnect: true, webhookBase: e.webhookBase,
 	})
 	switch {
-	case err == nil && remove:
-		return accountsLeft(ctx, ledger, kind)
+	case err == nil && (remove || connected):
+		return accountsLeft(ctx, ledger, kind, remove, report.Findings)
 	case err == nil:
 		return nil
-	case !errors.Is(err, integration.ErrNotConfigured):
+	case connected || !errors.Is(err, integration.ErrNotConfigured):
 		return fmt.Errorf("engine: %s teardown: %w", kind, err)
 	case remove && held > 0:
 		// REMOVAL WAS ASKED FOR AND CANNOT BE DONE: nil here would drop the
@@ -407,30 +418,52 @@ func (e *Engine) tearDownSeatAccess(
 	}
 }
 
-// accountsLeft refuses a disconnect that asked for the agents' accounts removed
-// while the ledger still holds one (a removal waiting on a person, or one the
-// vendor refused). Dropping the block then would drop the only connection to
-// those accounts and the sealed credentials that confirm their removal, with
-// the operator told it finished. The loop keeps the surface disconnecting and
-// retries; the Agents tab names what each removal waits on.
-func accountsLeft(ctx context.Context, ledger seataccess.Ledger, kind integration.Kind) error {
+// accountsLeft refuses a disconnect while the ledger still holds an account it
+// was to remove (a removal waiting on a person, or one the vendor refused), or
+// one that is still on. Dropping the block then would drop the only connection
+// to those accounts and the sealed credentials that reach them, with the
+// operator told it finished. The loop keeps the surface disconnecting and
+// retries. found is what the sync says each account waits on.
+//
+// ONE THAT IS STILL ON HOLDS A MODULE'S CONNECTION ALONE: its records go with
+// it, where the ledger keeps those of an integration of the engine's own for a
+// reconnect.
+func accountsLeft(
+	ctx context.Context, ledger seataccess.Ledger, kind integration.Kind, remove bool, found []integration.Finding,
+) error {
 	records, err := ledger.Records(ctx, kind)
 	if err != nil {
 		return fmt.Errorf("engine: %s teardown: read what is left to remove: %w", kind, err)
 	}
+	why := map[string]string{} // by the agent's handle, and under none what the vendor says of the company
+	for _, f := range found {
+		if f.Seat || f.Subject == "" {
+			why[f.Subject] = cmp.Or(why[f.Subject], f.Detail)
+		}
+	}
 	var left []string
 	for handle, rec := range records {
-		if rec.Held() {
-			left = append(left, handle)
+		if rec.Off() && (!remove || !rec.Held()) {
+			continue
 		}
+		if waits := why[handle]; waits != "" {
+			handle += ": " + waits
+		}
+		left = append(left, handle)
 	}
 	if len(left) == 0 {
 		return nil
 	}
 	slices.Sort(left)
-	return fmt.Errorf("engine: %s teardown: %d agent account(s) are not removed yet (%s), "+
-		"so the integration stays connected until each removal finishes; the Agents tab "+
-		"names what each one waits on", kind, len(left), strings.Join(left, ", "))
+	done, company := "turned off", ""
+	if remove {
+		done = "removed"
+	}
+	if why[""] != "" {
+		company = ". " + why[""]
+	}
+	return fmt.Errorf("engine: %s teardown: %d agent account(s) are not %s yet, so the integration "+
+		"stays connected until each one is (%s)%s", kind, len(left), done, strings.Join(left, "; "), company)
 }
 
 // seatAccessPlan is the provisioning plan a seat's tool waits on for kind:

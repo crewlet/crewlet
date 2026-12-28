@@ -3077,7 +3077,9 @@ list rather than closing.
 
 > **A connection to a module takes what was kept for it along**: the secrets the
 > engine made and every agent's own are deleted, so only the company's own are
-> named. A forced disconnect deletes nothing and names them all.
+> named. It waits until every agent is off at the app, or its account removed
+> with `remove_seats`; `last_error` names those that aren't, and why. A forced
+> disconnect waits for none, deletes nothing and names them all.
 
 > **A credential a sibling surface still reads is not on the list.** Jira and
 > Confluence normally share one seat credential (one Atlassian API token per

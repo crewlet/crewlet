@@ -162,6 +162,10 @@ type ObserveInput struct {
 	// Fleet is the fleet's time a record's [Settling] is judged on; a
 	// session that judges one refuses it unset.
 	Fleet fleettime.Clock
+
+	// Disconnect is a read for the integration's disconnect, which turns every
+	// seat off whatever the document says ([SyncInput.Disconnect]).
+	Disconnect bool
 }
 
 // Handles is every handle a pass reads back, sorted and each once: the

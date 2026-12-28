@@ -138,9 +138,14 @@ func (v vendor) leftOver(all []past) []seataccess.Retired {
 	return out
 }
 
-// forget takes away what an agent signs in with, for the step after to end it.
-func (s *session) forget(agent string) (seataccess.StepResult, error) {
-	all, err := s.withNow(agent, s.read)
+// forget takes away what an agent signs in with, and sets aside what the step after is to end.
+func (s *session) forget(_ context.Context, in seataccess.ApplyInput) (seataccess.StepResult, error) {
+	if !s.Module.Revokes() {
+		// GONE, and not only off: nothing is left of it that could be turned
+		// on again, so turning the agent on asks for it anew.
+		return seataccess.StepResult{Gone: true, Did: "Forgot what it signed in to " + s.Module.Title + " with"}, nil
+	}
+	all, err := s.withNow(in.Seat.Handle, s.read)
 	if err != nil {
 		return seataccess.StepResult{}, err
 	}
@@ -162,8 +167,7 @@ func (s *session) forget(agent string) (seataccess.StepResult, error) {
 // somebody else signs in with leaves it to them.
 func (s *session) end(ctx context.Context, in seataccess.ApplyInput) (seataccess.StepResult, error) {
 	handle := in.Seat.Handle
-	off := in.Step.Op == seataccess.OpDisable
-	done := seataccess.StepResult{Gone: off}
+	done := seataccess.StepResult{Gone: turnsOff(in.Step.Op)}
 	all, err := s.toEnd(handle)
 	for _, before := range in.Prior {
 		for _, m := range before.Minted {

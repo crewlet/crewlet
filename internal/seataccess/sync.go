@@ -133,7 +133,7 @@ func Sync(ctx context.Context, in SyncInput) (SyncReport, error) {
 			observeSeats = append(observeSeats, SeatRef{Handle: h, Name: records[h].Name})
 		}
 	}
-	obs, err := sess.Observe(ctx, ObserveInput{Seats: observeSeats, Records: records, Fleet: in.Fleet})
+	obs, err := sess.Observe(ctx, ObserveInput{Seats: observeSeats, Records: records, Fleet: in.Fleet, Disconnect: in.Disconnect})
 	unread, partial := errors.AsType[SeatFaults](err)
 	if r, ok := RefusalOf(err); ok && !partial {
 		return refusedWhole(r), nil
