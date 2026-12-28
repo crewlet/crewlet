@@ -24,12 +24,17 @@ type shelf struct {
 	emails []email.Message
 	texts  map[uuid.UUID]string
 	more   bool
+	most   int // of emails in one list, where that is not all
 }
 
 func (s *shelf) List(_ context.Context, f email.Filter) ([]email.Message, bool, error) {
-	return slices.DeleteFunc(slices.Clone(s.emails), func(m email.Message) bool {
-		return f.Thread != uuid.Nil && m.Thread != f.Thread || m.Agent != f.Agent
-	}), s.more, nil
+	all := slices.DeleteFunc(slices.Clone(s.emails), func(m email.Message) bool {
+		return f.Thread != uuid.Nil && m.Thread != f.Thread || m.Agent != f.Agent || !f.Before.IsZero() && !m.At.Before(f.Before)
+	})
+	if s.most > 0 && len(all) > s.most {
+		return all[:s.most], true, nil
+	}
+	return all, s.more, nil
 }
 
 func (s *shelf) Body(_ context.Context, id uuid.UUID) (email.Body, error) {

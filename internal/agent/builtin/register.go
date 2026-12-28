@@ -121,8 +121,8 @@ type Deps struct {
 	// and cancelled by the seat itself. The zero value omits the three.
 	FollowUps FollowUpDeps
 
-	// Email is the seat's own email: answered, read and closed by the seat it was written to.
-	// The zero value omits the three.
+	// Email is the seat's own email: what it writes, answers, reads and closes. The zero value
+	// omits its tools.
 	Email EmailDeps
 
 	// Withdraw is withdraw_ask's resolver and run desk (ADR-0111); its tracker
@@ -176,7 +176,7 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 	// else than the gate did.
 	if deps.Requesters != nil {
 		deps.Artifacts.Requesters, deps.Code.Requesters = deps.Requesters, deps.Requesters
-		deps.Health.Requesters = deps.Requesters
+		deps.Health.Requesters, deps.Email.Requesters = deps.Requesters, deps.Requesters
 	}
 
 	deps.Work.entries = atlasReader{deps: deps.Atlas, code: deps.Code, authorize: deps.Authorize}
@@ -399,7 +399,7 @@ func annotationsFor(name string) tools.Annotations {
 	}
 	switch name {
 	case LookupColleagueTool, LoadToolSkillTool, SearchKnowledgeTool, ListSessionsTool, ReadSessionTool, AtlasSearchTool, AtlasGetTool,
-		AtlasTraceTool, ListFollowUpsTool, ReadEmailTool:
+		AtlasTraceTool, ListFollowUpsTool, ReadEmailTool, ListEmailsTool:
 		// Reads, and idempotent, so a phase may retry one. The session tools
 		// read the seat's own record and take no hold.
 		return tools.Annotations{ReadOnly: mcp.Yes, Idempotent: mcp.Yes}

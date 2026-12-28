@@ -50,7 +50,7 @@ func TestAnAgentHasItsEmailToolsWhileItsCompanyHasEmail(t *testing.T) {
 		}
 		c := e.Company()
 		shown, told := shownExecutor(t, c, "swe", c.Tools)
-		for _, name := range []string{builtin.SendEmailTool, builtin.ReadEmailTool, builtin.CloseEmailTool} {
+		for _, name := range []string{builtin.SendEmailTool, builtin.ReadEmailTool, builtin.ListEmailsTool, builtin.CloseEmailTool} {
 			if slices.Contains(shown, name) != on {
 				t.Errorf("with email on %t an agent is shown %s: %t", on, name, !on)
 			}
