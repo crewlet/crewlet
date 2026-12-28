@@ -114,6 +114,8 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a webhook of nobody's":    {[]string{hook, "  register: {}\n"}, `webhook.register needs "by"`},
 		"a webhook with steps":     {[]string{hook, hook + "  steps: [Add the address.]\n"}, "webhook.register is the program's to do, so nobody has steps to follow"},
 		"a webhook for each agent": {[]string{hook, hook + "  address: agent\n"}, "webhook.register is for one address of the company's"},
+		"a mention's lost name":    {[]string{`as: "agent:{handle}"`, `as: "@{account}"`}, "webhook.events[0].for names an account, and nothing says which one is an agent's"},
+		"a mention's lost id":      {[]string{`as: "agent:{handle}"`, `as: "<@{id}>"`}, "webhook.events[0].for names an account, and nothing says which one is an agent's"},
 		"a program without a task": {[]string{usage, "    get: https://api.meter.example.com/v1/usage\n", limit, request, check, "", reading, "", hook, ""}, "program is asked nothing"},
 		"a value nobody may keep":  {[]string{check, "", hook, ""}, "company.keeps.org.by is brought by the program, and nothing it is asked keeps a value of the company's"},
 		"an agent's in a check":    {[]string{"\nagent:\n", "\nagent:\n  keeps:\n    id: {by: program}\n"}, "agent.keeps.id.by is brought by the program, and nothing it is asked keeps a value of an agent's"},

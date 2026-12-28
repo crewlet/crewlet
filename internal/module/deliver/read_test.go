@@ -417,7 +417,7 @@ func TestAnAgentsOwnActIsItsOwn(t *testing.T) {
 // simpler ones.
 func TestAMentionHasEdges(t *testing.T) {
 	t.Parallel()
-	at, tag, word := `as: "@{account}"`, `as: "<@{account}>"`, `as: "agent:{handle}"`
+	at, tag, id, word := `as: "@{account}"`, `as: "<@{account}>"`, `as: "<@{id}>"`, `as: "agent:{handle}"`
 	labels := `mention: "issue.labels[]", as: "agent:{handle}"`
 	cases := []struct {
 		as, text string
@@ -445,6 +445,11 @@ func TestAMentionHasEdges(t *testing.T) {
 		{at, "", false},
 		{tag, "hey<@ana>there", true},
 		{tag, "<@anabel>", false},
+		{id, "hey<@101>there", true},
+		{id, "<@Legacy-1>, please", true},
+		{id, "<@1011>", false},
+		{id, "<@ana>", false},
+		{id, "<@>", false},
 		{word, "agent:ana", true},
 		{word, "Agent:Ana now", true},
 		{word, "subagent:ana", false},

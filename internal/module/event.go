@@ -73,9 +73,9 @@ type Audience struct {
 	Account Value
 
 	// Mention is a text to look for mentions in, and As how one is written
-	// there. It names the agent by its account at the vendor (`@{account}`)
-	// or, where people write its name in the company instead, by its handle
-	// (`agent:{handle}`).
+	// there. It names the agent by its account at the vendor, which is its
+	// name there (`@{account}`) or its id (`<@{id}>`), or, where people write
+	// its name in the company instead, by its handle (`agent:{handle}`).
 	Mention Value
 	As      Template
 
@@ -279,9 +279,11 @@ func (a at) audience() Audience {
 		return u
 	}
 	a.object(keys{
-		"account":   func(v at) { u.Account = v.value(); a.r.accounts = append(a.r.accounts, v) },
-		"mention":   func(v at) { u.Mention = v.value() },
-		"as":        func(v at) { u.As = v.template(maxLabel, spot{half: companyHalf, own: []string{"account", "handle"}}) },
+		"account": func(v at) { u.Account = v.value(); a.r.accounts = append(a.r.accounts, v) },
+		"mention": func(v at) { u.Mention = v.value() },
+		"as": func(v at) {
+			u.As = v.template(maxLabel, spot{half: companyHalf, own: []string{"account", "id", "handle"}})
+		},
 		"except":    func(v at) { u.Except = v.pathInto() },
 		"project":   func(v at) { u.Project = v.value() },
 		"space":     func(v at) { u.Space = v.value() },
@@ -299,7 +301,7 @@ func (a at) audience() Audience {
 			ways++
 		}
 	}
-	byAccount := slices.Contains(u.As.Places(), "account")
+	byAccount := slices.ContainsFunc(u.As.Places(), func(place string) bool { return place == "account" || place == "id" })
 	if byAccount {
 		a.r.accounts = append(a.r.accounts, a)
 	}
@@ -309,7 +311,7 @@ func (a at) audience() Audience {
 	case u.Mention.IsZero() != u.As.IsZero():
 		a.fail("needs both mention, a text, and as, how a mention is written in it")
 	case !u.As.IsZero() && !byAccount && !slices.Contains(u.As.Places(), "handle"):
-		a.fail("has an as that names nobody: it needs {account} or {handle}")
+		a.fail("has an as that names nobody: it needs {account}, {id} or {handle}")
 	case !u.Except.IsZero() && u.Account.IsZero() && u.Mention.IsZero():
 		a.fail("has an except, which goes with account or mention")
 	}
