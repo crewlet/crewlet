@@ -56,8 +56,8 @@ type emailLane struct {
 	step func(ctx, work context.Context, m email.Message) error
 }
 
-// allEmails is what this node asks of the book of all emails, to take one in and to take one of
-// them a step further.
+// allEmails is what this node asks of the book of all emails: to take one in, to take one of them a
+// step further, and to say how email stands.
 type allEmails interface {
 	door.Book
 	Due(ctx context.Context, r email.Ripe) ([]email.Message, error)
@@ -67,6 +67,8 @@ type allEmails interface {
 	Body(ctx context.Context, id uuid.UUID) (email.Body, error)
 	List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error)
 	Returned(ctx context.Context, to mailtext.Address) (uuid.UUID, error)
+	Used(ctx context.Context) ([]email.Used, error)
+	WayIn(ctx context.Context) (last time.Time, err error)
 }
 
 // allEmails is the company's book ([Engine.EmailBook]).

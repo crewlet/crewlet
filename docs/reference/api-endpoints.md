@@ -10091,7 +10091,7 @@ POST   /email/erase?dry_run=true   {"address": "tom@customer.example"}
 POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 ```
 
-**`GET /email/status`** answers `{enabled, on, off, stop, entries, systems, nodes}`, `admin`'s (`fleet.read`'s class, with no recent proof):
+**`GET /email/status`** answers `{enabled, on, off, stop, entries, systems, way_in, budgets, nodes}`, `admin`'s (`fleet.read`'s class, with no recent proof):
 
 ```json
 {
@@ -10106,7 +10106,9 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
   "entries": [{"test": "mx", "type": "MX", "name": "agents.example.com", "value": "10 mx.agents.example.com.",
                "answer": "yes", "said": "The MX entry of agents.example.com names mx.agents.example.com."}],
   "systems": [{"name": "Bills", "from": "billing.example.net", "agent": "maya", "address": "system.k7f3q9m2ab@agents.example.com"}],
-  "nodes": [{"node": "node-a", "said": true, "carries": 0, "state": "off", "address": "203.0.113.7", "tests": []}]
+  "way_in": null,
+  "budgets": [],
+  "nodes": [{"node": "node-a", "server": true, "said": true, "carries": 0, "state": "off", "address": "203.0.113.7", "tests": []}]
 }
 ```
 
@@ -10114,7 +10116,19 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 - `stop` is the stop that stands, `null` for none, with the `version` that lifts it. It is read off the coordination store at each call, where `off` is what the answering node goes by, which can be a moment behind. A stop that a later Crewlet wrote in a shape this one can't read holds all the same: its `by` and `reason` are empty then.
 - `entries` is what email needs [in the DNS](../concepts/email.md#the-dns-entries), with email off too, the same from every node: `[]` while the settings name no mail `domain`, or the answering node hasn't read the key yet. `type`, `name` and `value` are as somebody enters them; a `value` left out is one that no node knows: of an `A` the server's own public IPv4 address, and of `spf` what the pages of [your relay](../concepts/email.md#through-a-relay) ask for. `split` is a long value in pieces, for a form that takes no more than 255 characters. A `PTR` is the reverse name, set at the server's host. `answer` and `said` are as a test's, and one for all entries of the same `test`: `mx`, `a`, `spf`, `dkim`, `dmarc`, `caa`, whose `no` is advice, and `reverse_name`. The answer waits five seconds for the DNS at most and is kept for a minute.
 - `systems` is every [system](../concepts/email.md#systems-and-sign-ups) that the settings list, with email off too, and `address` where it is to write. **That is a credential**: only a person or a machine token is answered it, never [Ask Crewlet](../concepts/assistant.md). It is left out as well where the settings name no mail `domain`, or the answering node can't read the key it is made with.
-- `nodes` is every live node. `said` is `false` for one that has said nothing of email: it has just started, or its Crewlet knows nothing of it. `carries` is what the Crewlet there can do with the work an email starts, 0 being nothing, and `state` how its door stands: `off`, `shut` until every test says yes, or `open`; `since` and `address`, its public IPv4 address, are left out where there is nothing to say. Each of `tests` is `{name, answer, said}`, `answer` one of `yes`, `no` and `cant_tell`, which neither opens a door nor shuts one.
+- `way_in` is whether [other mail servers get in](../concepts/email.md#whether-anybody-gets-in) at port 25, `null` while the settings have email off: `{"answer": "yes", "last": "2026-12-27T09:12:00Z", "said": "..."}` once one has brought an email that SPF proves, with when the last such email came. Before that `answer` is `cant_tell`, `last` is left out, and `do` says how to try it. It opens no door and shuts none.
+- `budgets` is what is left of the [email budgets](../concepts/email.md#email-budgets) in the windows that are open now: the company's, of an agent the one that its role has for itself, and any other agent's that is nearly used up. It is `[]` while the settings have email off, and `null` where the company's emails can't be read at the moment. The fields stand below.
+- `nodes` is every live node. `server` is whether it can be a mail server, by [its role](../concepts/email.md#the-role). `said` is `false` for one that has said nothing of email: it has just started, or its Crewlet knows nothing of it. `carries` is what the Crewlet there can do with the work an email starts, 0 being nothing, and `state` how its door stands: `off`, `shut` until every test says yes, or `open`; `since` and `address`, its public IPv4 address, are left out where there is nothing to say. Each of `tests` is `{name, answer, said}`, `answer` one of `yes`, `no` and `cant_tell`, which neither opens a door nor shuts one.
+
+| Field of a budget | |
+|---|---|
+| `agent` | the agent's handle, left out of the company's own |
+| `counts` | `received` or `sent` |
+| `period`, `resets_at` | `day`, `week` or `month`, and when that window ends |
+| `used`, `held`, `limit`, `left` | the emails counted so far, the places kept for answers still to come, how many there may be, and what is left for every other email |
+| `state` | `ok`, `near` once nine tenths are taken, and `refusing` with nothing left |
+| `new` | the same five for the half that writers no agent has answered yet have together |
+| `setting` | where the limit is raised, such as `email.budget.received.day`, or `email_budget.sent.week` of the agent's own role. Left out where a mail domain that has only begun to send [holds the company back](../concepts/email.md#limits-that-always-hold), which no setting raises |
 
 **`PUT /email/stop`** [stops email](../concepts/email.md#stopping-it-at-once) for the whole company and answers `{"stop": ..., "already": false}`, the version as its `ETag`. A `reason` of at most 500 characters is required (`400 invalid_body`). Where a stop stands already it changes nothing and answers that one with `already: true`, so asking again after a lost answer does no harm. `409 conflict` says that the stop which stood was lifted at this very moment and nothing was changed: ask again. A [draining](#during-a-drain) node takes it as well.
 

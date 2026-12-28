@@ -298,6 +298,8 @@ An email is taken only while the budgets for sending, the company's and the agen
 
 Told to come again for weeks, the other server would try for some days and then give up, so whoever wrote would learn it late.
 
+[`crewlet email status`](../reference/cli.md#crewlet-email) prints what is left.
+
 ### Limits that always hold
 
 These come on top of the budgets and are no settings.
@@ -606,6 +608,10 @@ A test whose no holds back sending is asked every minute again, so sending goes 
 Two alarms tell an operator when no email comes in. [`email_not_taken`](../reference/alarms.md) says that for five minutes no server could take one, or that everybody who connected had an address from inside a network. [`email_lock_open`](../reference/alarms.md) says that an email can't be opened safely on a server, and what a process got past there.
 
 Neither of the two mail servers outside is greeted more than once an hour, however often email goes off and on, nor reached from a container more often. So a line in the firewall is noticed within a minute if it refuses, as those above do, and within the hour if it drops or was missing for IPv6 alone. A server that gets no connection at port 25 asks the two at port 587, where they take the email of their own customers, which address they see it at.
+
+### Whether anybody gets in
+
+No test can see whether port 25 is open inwards: a server that tries its own address never leaves its network. So the status says when the last email came that a mail server outside brought, which SPF proves, one that a rule refused included. Until there is one it says that nobody was seen to get in, and how to try it: write to an agent from a mailbox elsewhere, such as your own. It opens no door and shuts none.
 
 ### When the door shuts
 

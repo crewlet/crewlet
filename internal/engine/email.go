@@ -256,6 +256,11 @@ type EmailState struct {
 	Entries []EmailEntry
 	// Systems are the systems that the settings list, with the address of each.
 	Systems []EmailSystem
+	// WayIn is whether other mail servers get in, and Budgets how much of each budget is used up,
+	// both off the book of all emails: nil while the settings have email off. Budgets alone is nil
+	// where the book can't be read at the moment.
+	WayIn   *EmailWayIn
+	Budgets []EmailBudget
 }
 
 // EmailState is how the company's email stands: what this node goes by, which is in its
@@ -271,6 +276,9 @@ func (e *Engine) EmailState(ctx context.Context) (EmailState, error) {
 		Systems: e.emailSystems(ctx, c)}
 	if stands {
 		state.Stop = &stop
+	}
+	if state.Enabled && c.Config.EmailOn() {
+		state.WayIn, state.Budgets = e.emailInBook(ctx)
 	}
 	if state.Entries, err = e.emailEntries(ctx, c); err != nil {
 		return EmailState{}, fmt.Errorf("engine: read which servers the company has: %w", err)

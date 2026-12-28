@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/period"
 )
 
 // emailNode is a node with the engine's own routes of the stop and the engine's own answer
@@ -149,10 +150,11 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 		{Why: engine.EmailOffStopped, Said: "Email is stopped.", Do: "Lift the stop."},
 		{Why: engine.EmailOffHeld, Said: "The company is on hold (billing)."}},
 		Nodes: []queries.EmailNode{
-			{Node: "node-a", Said: true, State: coord.MailShut, Since: time.Date(2026, 12, 27, 8, 0, 0, 0, time.UTC),
+			{Node: "node-a", Server: true, Said: true, State: coord.MailShut, Since: time.Date(2026, 12, 27, 8, 0, 0, 0, time.UTC),
 				Address: "203.0.113.7", Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry."},
 					{Name: "lock", Answer: coord.MailCantTell}}},
-			{Node: "node-b", State: coord.MailOff, Tests: []coord.MailTest{}}}}
+			{Node: "node-b", Server: true, State: coord.MailOff, Tests: []coord.MailTest{}},
+			{Node: "node-c", Said: true, State: coord.MailOff}}}
 	if _, _, err := n.store.CreateEmailStop(t.Context(), coord.EmailStop{By: "omar.ali", ByKind: iam.ActorOperator,
 		Reason: "wrong\ncustomer \x1b[2Jtold", At: time.Date(2026, 12, 27, 7, 0, 0, 0, time.UTC)}); err != nil {
 		t.Fatal(err)
@@ -163,7 +165,7 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	}
 	for _, want := range []string{"Your agents have no email.", "Email is stopped. Lift the stop.",
 		"The company is on hold (billing).", "omar.ali stopped email on 2026-12-27T07:00:00Z: wrong customer [2Jtold",
-		"node-a", "shut", "2026-12-27T08:00:00Z", "203.0.113.7", "(says nothing of email)",
+		"node-a", "shut", "2026-12-27T08:00:00Z", "203.0.113.7", "(says nothing of email)", "(no mail server)",
 		"no          dns: Add the MX entry.", "can't tell  lock"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the status does not say %q:\n%s", want, out)
@@ -174,12 +176,12 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	}
 	out, err = n.run(t, "", "status", "-json")
 	var answer queries.EmailStatus
-	if err != nil || json.Unmarshal([]byte(out), &answer) != nil || len(answer.Off) != 2 || len(answer.Nodes) != 2 {
+	if err != nil || json.Unmarshal([]byte(out), &answer) != nil || len(answer.Off) != 2 || len(answer.Nodes) != 3 {
 		t.Errorf("-json printed %q (%v), want the node's whole answer", out, err)
 	}
 
 	n.status = queries.EmailStatus{Enabled: true, On: true, Nodes: []queries.EmailNode{
-		{Node: "node-a", Said: true, State: coord.MailOpen}, {Node: "node-b", Said: true, State: coord.MailShut}}}
+		{Node: "node-a", Server: true, Said: true, State: coord.MailOpen}, {Node: "node-b", Said: true, State: coord.MailShut}}}
 	n.store = coordmemory.NewFleet()
 	for state, want := range map[coord.MailState]string{coord.MailOpen: "Email is on, and 1 server takes it.",
 		coord.MailShut: "Email is on, and no server takes any yet"} {
@@ -187,6 +189,52 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 		if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, want) {
 			t.Errorf("with a server that is %s the status says %q (%v), want %q", state, out, err, want)
 		}
+	}
+	n.status.Nodes[0].Server = false
+	if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, "no server takes any yet: no node of yours has the role `mail`.") {
+		t.Errorf("with no node that can be a mail server the status says %q (%v)", out, err)
+	}
+}
+
+// THE STATUS SAYS WHETHER ANYBODY GETS IN, AND WHAT IS LEFT: the way in with when it was seen last,
+// or how to try it, and each budget with its limit, what is kept for answers and when it starts
+// anew. That a mail domain is young is said where it is what holds the company back. A node that
+// can't read them says so, and one with email off nothing at all.
+//
+// Mutation: print the budgets that nobody could read as none, or the limit of a young domain as one
+// that somebody can raise.
+func TestEmailStatusSaysWhatIsLeftAndWhetherAnybodyGetsIn(t *testing.T) {
+	t.Parallel()
+	n := newEmailNode(t)
+	at := time.Date(2026, 12, 29, 0, 0, 0, 0, time.UTC)
+	seen := &engine.EmailWayIn{Answer: coord.MailYes, Last: at.Add(-time.Hour), Said: "Others get in."}
+	n.status = queries.EmailStatus{Enabled: true, On: true, WayIn: seen, Budgets: []engine.EmailBudget{
+		{Counts: "sent", Period: period.Day, ResetsAt: at, EmailRoom: engine.EmailRoom{Used: 40, Held: 4, Limit: 50, Left: 6}, New: engine.EmailRoom{Limit: 25, Left: 3}},
+		{Agent: "maya", Counts: "received", Period: period.Month, ResetsAt: at, EmailRoom: engine.EmailRoom{Used: 9, Limit: 1000, Left: 991},
+			New: engine.EmailRoom{Limit: 500, Left: 491}, Setting: "email_budget.received.month"}}}
+	out, err := n.run(t, "", "status")
+	const want = `
+FROM OUTSIDE
+  yes         Others get in.
+              The last one came on 2026-12-28T23:00:00Z.
+
+BUDGET                   USED  KEPT  LIMIT  LEFT  FOR NEW WRITERS  STARTS ANEW
+the company, sent a day  40    4     50     6     3                2026-12-29T00:00:00Z
+maya, received a month   9     0     1000   991   491              2026-12-29T00:00:00Z
+KEPT is for answers still to come. Writers whom no agent has answered yet have half of each budget.
+What the company sends a day is held to what a mail domain may that has only begun to send: more every three days on which it sends, and no setting raises it.
+`
+	if err != nil || !strings.HasSuffix(out, want) {
+		t.Errorf("the status ends with\n%s\n(%v), want\n%s", out, err, want)
+	}
+	n.status.WayIn, n.status.Budgets = &engine.EmailWayIn{Answer: coord.MailCantTell, Said: "Nobody was seen.", Do: "Write to an agent."}, nil
+	if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, "  can't tell  Nobody was seen. Write to an agent.\n") ||
+		!strings.HasSuffix(out, "\nThe email budgets can't be read at the moment.\n") {
+		t.Errorf("with nothing out of the book the status is\n%s\n(%v)", out, err)
+	}
+	n.status = queries.EmailStatus{Budgets: []engine.EmailBudget{}}
+	if out, err := n.run(t, "", "status"); err != nil || strings.Contains(out, "OUTSIDE") || strings.Contains(out, "udget") {
+		t.Errorf("with email off the status is\n%s\n(%v)", out, err)
 	}
 }
 

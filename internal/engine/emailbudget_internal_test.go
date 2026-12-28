@@ -1,0 +1,197 @@
+package engine
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/advisor"
+	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/book/booktest"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/period"
+)
+
+// budgetedDoc is a company in which one agent has a budget of its own.
+var budgetedDoc = strings.Replace(emailDoc, "  postmaster: maya\n", `  postmaster: maya
+  budget: {received: {day: 4, month: 100}, sent: {week: 40}}
+  seat_budget: {received: {day: 3}, sent: {day: 10}}
+`, 1) + "    email_budget: {sent: {day: 5}}\n  - {name: Ben, llm: big}\n  - {name: Kim, llm: big}\n"
+
+// askedBook is a company's book in memory, held to the budgets of its settings, that counts who
+// asks it how email stands.
+type askedBook struct {
+	booktest.Book
+	asked  int
+	broken error
+}
+
+func newAskedBook(c *Company) *askedBook {
+	return &askedBook{Book: booktest.New(func() book.Limits {
+		all := c.Config.EmailCeilings()
+		l := book.Limits{Now: time.Now().UTC(), Domain: c.Config.Email.Domain, Space: 1 << 30,
+			Received: all.Received, Sent: all.Sent,
+			Agent: func(handle string) (received, sent coord.Caps) {
+				its := c.Config.SeatEmailCeilings(handle)
+				return its.Received, its.Sent
+			},
+			Agents: func() []string { return advisor.AgentHandles(c.Config) }}
+		for i, p := range period.Periods {
+			l.Windows[i] = period.At(p, l.Now, c.Config.Location())
+		}
+		return l
+	})}
+}
+
+func (b *askedBook) Used(ctx context.Context) ([]email.Used, error) {
+	b.asked++
+	if b.broken != nil {
+		return nil, b.broken
+	}
+	return b.Book.Used(ctx)
+}
+
+// takes has the book take an email from this writer to these agents, brought by a server that the
+// writer's domain lists or by any other.
+func (b *askedBook) takes(t *testing.T, from string, bySPF bool, to ...string) email.Standing {
+	t.Helper()
+	writer, err := mailtext.ParseAddress(from)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.asked++
+	a := email.Arrival{Case: email.Case{Writer: email.Party{Who: email.WhoOutsider, Address: writer}, Copy: fmt.Sprint("Text ", b.asked)},
+		With: "prompt 1", SPF: bySPF, Kind: email.KindMail, MessageID: uuid.NewString() + "@client.example", Original: strings.NewReader("text"),
+		Size: 4, Word: email.WordFine, Looks: []email.Look{{Entry: "big", Word: email.WordFine}}}
+	for _, agent := range to {
+		a.To = append(a.To, email.Target{Agent: agent})
+	}
+	got, err := b.Take(t.Context(), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// WHOEVER RUNS THE COMPANY SEES WHAT IS LEFT OF EACH BUDGET, received and sent apart and window by
+// window: of the company's, of one that an agent has for itself, and of any other agent's that is
+// nearly used up, since that agent takes nothing more soon. What is kept for answers still to come
+// is not left. A budget names the setting it stands at, and the slow start of a young domain none.
+//
+// Mutation: show every agent, or none without a budget of its own; count what is kept as left; or
+// name a setting for the slow start.
+func TestTheStatusSaysWhatIsLeftOfEachEmailBudget(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := emailCompany(t, budgetedDoc)
+		e, b := readyEmailNode(t, coordmem.NewFleet(), "node-a", c), newAskedBook(c)
+		e.email.book = b
+		for i, to := range []string{"maya", "kim", "kim"} {
+			if got := b.takes(t, fmt.Sprintf("writer@client-%d.example", i), true, to); i < 2 && got.State != email.StateAccepted {
+				t.Fatalf("email %d is %q for %q", i, got.State, got.Room.Limit)
+			}
+		}
+		state, err := e.EmailState(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		// What each line says: used and kept of the limit, then of the new writers' half.
+		var got []string
+		for _, b := range state.Budgets {
+			got = append(got, fmt.Sprintf("%s %s a %s: %d+%d of %d, %d left, %s; new %d+%d of %d, %d left, %s; at %s",
+				cmp.Or(b.Agent, "all"), b.Counts, b.Period, b.Used, b.Held, b.Limit, b.Left, b.State,
+				b.New.Used, b.New.Held, b.New.Limit, b.New.Left, b.New.State, cmp.Or(b.Setting, "none")))
+			if want := period.At(b.Period, time.Now().UTC(), time.UTC).End; !b.ResetsAt.Equal(want) {
+				t.Errorf("%s starts anew at %s, want %s", got[len(got)-1], b.ResetsAt, want)
+			}
+		}
+		want := []string{
+			"all received a day: 2+0 of 4, 2 left, ok; new 2+0 of 2, 0 left, refusing; at email.budget.received.day",
+			"all received a month: 2+0 of 100, 98 left, ok; new 2+0 of 50, 48 left, ok; at email.budget.received.month",
+			"all sent a day: 0+2 of 50, 48 left, ok; new 0+2 of 25, 23 left, ok; at none",
+			"all sent a week: 0+2 of 40, 38 left, ok; new 0+2 of 20, 18 left, ok; at email.budget.sent.week",
+			"maya sent a day: 0+1 of 5, 4 left, ok; new 0+1 of 3, 2 left, ok; at email_budget.sent.day",
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("the budgets are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		}
+
+		// ONE THAT EVERY AGENT HAS IS SHOWN ONCE IT IS NEARLY USED UP.
+		e.epoch.current.Store(emailCompany(t, strings.Replace(budgetedDoc, "received: {day: 4, month: 100}", "received: {day: 100}", 1)))
+		*c = *e.Company()
+		b.takes(t, "writer@client-8.example", true, "ben")
+		b.takes(t, "writer@client-9.example", true, "ben")
+		budgets, err := e.EmailBudgets(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i := slices.IndexFunc(budgets, func(b EmailBudget) bool { return b.Agent == "ben" }); i < 0 ||
+			budgets[i].Setting != "email.seat_budget.received.day" || budgets[i].New.Left != 0 {
+			t.Errorf("ben's budget, whose half for new writers is used up, isn't shown: %+v", budgets)
+		}
+	})
+}
+
+// ONLY AN EMAIL WHOSE SPF FITS SHOWS THAT THE WAY IN IS OPEN. A signed one can be brought by
+// anybody, from this very server too, so with that alone nobody can tell, and is told how to try
+// it. A book that doesn't answer is not one without such an email. NONE OF IT OPENS OR SHUTS A
+// DOOR, and with email off the book is asked nothing, since its first question makes the
+// company's keys.
+//
+// Mutation: take any email for one from outside, answer a book that is away as an empty one, or
+// ask it with email off.
+func TestOnlyAFittingSPFProvesTheWayIn(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := emailCompany(t, emailDoc)
+		e, b := readyEmailNode(t, coordmem.NewFleet(), "node-a", c), newAskedBook(c)
+		e.email.book = b
+		state := func() EmailState {
+			t.Helper()
+			got, err := e.EmailState(t.Context())
+			if err != nil || got.WayIn == nil || len(got.Off) != 0 {
+				t.Fatalf("a company with email answers %+v (%v)", got, err)
+			}
+			return got
+		}
+		unseen := state().WayIn
+		if unseen.Answer != coord.MailCantTell || !unseen.Last.IsZero() || !strings.Contains(unseen.Said, "port 25") ||
+			!strings.Contains(unseen.Do, "from a mailbox elsewhere") {
+			t.Errorf("before anybody wrote, the way in is %+v", unseen)
+		}
+		b.takes(t, "tom@customer.example", false, "maya")
+		if got := state().WayIn; *got != *unseen {
+			t.Errorf("after an email that a signature alone proves, the way in is %+v", got)
+		}
+		time.Sleep(time.Minute)
+		came := time.Now()
+		b.takes(t, "tom@customer.example", true, "maya")
+		time.Sleep(time.Minute)
+		b.takes(t, "eve@other.example", false, "maya")
+		if got := state().WayIn; got.Answer != coord.MailYes || !got.Last.Equal(came) || got.Do != "" {
+			t.Errorf("after an email that SPF proves, the way in is %+v, want it seen at %s", got, came)
+		}
+
+		b.broken = errors.New("no data node answers")
+		if got := state(); got.WayIn.Answer != coord.MailCantTell || got.WayIn.Said == unseen.Said || got.Budgets != nil {
+			t.Errorf("with the book away, the way in is %+v and the budgets are %+v", got.WayIn, got.Budgets)
+		}
+
+		e.epoch.current.Store(emailCompany(t, strings.Replace(emailDoc, "enabled: true", "enabled: false", 1)))
+		before := b.asked
+		if got, err := e.EmailState(t.Context()); err != nil || got.WayIn != nil || got.Budgets != nil || b.asked != before {
+			t.Errorf("with email off the state is %+v (%v), and the book was asked %d times", got, err, b.asked-before)
+		}
+	})
+}
