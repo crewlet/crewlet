@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/advisor"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 func reconciled(kind integration.Kind, findings ...integration.Finding) integration.State {
@@ -19,7 +21,7 @@ func reconciled(kind integration.Kind, findings ...integration.Finding) integrat
 // costs; an account the engine is still creating is the engine's, never a to-do.
 func TestAnIntegrationFindingIsTheOwnersOnlyWhereItsVerdictSaysSo(t *testing.T) {
 	t.Parallel()
-	got := advisor.FromIntegrations([]integration.State{
+	got := advisor.FromIntegrations(nil, []integration.State{
 		reconciled(integration.KindJira, integration.Finding{Kind: integration.FindingCredentialRejected,
 			Detail: "The key pair was refused.", Remedy: "Replace the credential."}),
 		reconciled(integration.KindSlack,
@@ -56,11 +58,63 @@ func TestAnIntegrationFindingIsTheOwnersOnlyWhereItsVerdictSaysSo(t *testing.T) 
 	}
 }
 
+// A CONNECTION IS CALLED WHAT ITS APP IS, never by its key in the document: in
+// a finding's title and step, in its subject, in what a cut record says, and in
+// the engine's own note on answers without a link. A second account at the same
+// app says which it is.
+//
+// Mutation: name a surface from the engine's own catalogue alone, and each reads
+// "desk" or "desk_eu".
+func TestAConnectionIsCalledWhatItsAppIs(t *testing.T) {
+	t.Parallel()
+	c := liveShape(t)
+	c.Modules = map[string]config.Module{"desk": {Source: "ghcr.io/acme/crewlet-desk", Version: "1.0.0", Digest: moduletest.Digest}}
+	c.Integrations.Connections = map[string]config.Connection{"desk": {}, "desk_eu": {Module: "desk"}}
+	if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Desk}); err != nil {
+		t.Fatal(err)
+	}
+	refused := integration.Finding{Kind: integration.FindingCredentialRejected}
+	second := reconciled("desk_eu", refused)
+	second.FindingsRecord.Omitted = 2
+	unlinked := advisor.OutsideUnlinked{Integration: "desk"}
+	got := advisor.ReadWithEvidence(advisor.Inputs{Company: c,
+		Integrations: []integration.State{reconciled("desk", refused), second}},
+		advisor.Evidence{Unlinked: []advisor.OutsideUnlinked{unlinked, unlinked, unlinked}})
+	of := func(class advisor.Class, name string) advisor.Finding {
+		t.Helper()
+		i := slices.IndexFunc(got.Findings, func(f advisor.Finding) bool { return f.Class == class && f.Subject.Name == name })
+		if i < 0 {
+			t.Fatalf("no finding of %s is about %q: %+v", class, name, got.Findings)
+		}
+		return got.Findings[i]
+	}
+	for key, name := range map[string]string{"desk": "Acme Desk", "desk_eu": "Acme Desk (desk_eu)"} {
+		f := of("integration.credential_rejected", name)
+		if want := name + ": " + refused.Label() + "."; f.Title != want {
+			t.Errorf("title = %q, want %q", f.Title, want)
+		}
+		if want := "Open " + name + "'s settings and follow its steps."; f.Fix.Sentence != want {
+			t.Errorf("step = %q, want %q", f.Fix.Sentence, want)
+		}
+		if f.Path != "integrations."+key || f.Fix.Setting != key {
+			t.Errorf("path %q and setting %q, want the connection's key %q", f.Path, f.Fix.Setting, key)
+		}
+	}
+	if f := of(advisor.ClassOutsideUnlinked, "Acme Desk"); f.Item != "Acme Desk (3 answers)" {
+		t.Errorf("item = %q, want the app's name", f.Item)
+	}
+	if !slices.ContainsFunc(got.Silent, func(s advisor.Silence) bool {
+		return strings.HasPrefix(s.Reason, "Acme Desk (desk_eu)'s last pass found 2 more findings")
+	}) {
+		t.Errorf("silent = %+v, want the cut record's surface by its name", got.Silent)
+	}
+}
+
 func TestADisconnectingIntegrationIsNotAdvisedAbout(t *testing.T) {
 	t.Parallel()
 	state := reconciled(integration.KindGooglePlay, integration.Finding{Kind: integration.FindingCredentialRejected})
 	state.Disconnecting = true
-	if got := advisor.FromIntegrations([]integration.State{state}); len(got) != 0 {
+	if got := advisor.FromIntegrations(nil, []integration.State{state}); len(got) != 0 {
 		t.Errorf("findings = %+v, want none for a surface being removed", got)
 	}
 }
@@ -121,7 +175,7 @@ func TestIntegrationFindingsNotInHandLeaveTheIntegrationsUnread(t *testing.T) {
 				said = o.Reason
 			}
 		}
-		if !strings.Contains(said, advisor.SurfaceName(integration.KindGooglePlay)+"'s last pass found "+c.said) ||
+		if !strings.Contains(said, advisor.SurfaceName(nil, integration.KindGooglePlay)+"'s last pass found "+c.said) ||
 			!strings.HasSuffix(said, ", so its open findings the record may have left out stay open until a "+
 				"pass keeps them.") {
 			t.Errorf("%d cut: the run's outcomes say %q, want a silence saying %q of its record", c.omitted, said,
@@ -186,7 +240,7 @@ func cutReading(t *testing.T, stored []advisor.Stored, omitted, owed int) (resol
 func TestACutSurfaceHoldsOnlyItsOwnFindingsOpen(t *testing.T) {
 	t.Parallel()
 	only := func(state integration.State) advisor.Finding {
-		return advisor.FromIntegrations([]integration.State{state})[0]
+		return advisor.FromIntegrations(nil, []integration.State{state})[0]
 	}
 	path := advisor.IntegrationPath(integration.KindSlack)
 	owed := only(reconciled(integration.KindSlack,
@@ -285,7 +339,7 @@ func TestAFindingKeptWithoutItsWordsKeepsTheOnesItHad(t *testing.T) {
 func TestARecheckOfAFindingACutRecordMayHaveDroppedConcludesNothing(t *testing.T) {
 	t.Parallel()
 	only := func(state integration.State) advisor.Finding {
-		return advisor.FromIntegrations([]integration.State{state})[0]
+		return advisor.FromIntegrations(nil, []integration.State{state})[0]
 	}
 	dropped := storedAs(t, observed(only(reconciled(integration.KindSlack,
 		integration.Finding{Kind: integration.FindingGrantPending, Subject: "pm"}))), advisor.StateOpen)
@@ -324,7 +378,7 @@ func TestTwoFindingsOfOneKindOnASurfaceSayWhich(t *testing.T) {
 		{Kind: integration.FindingIdentityFailed, Subject: "pm", Detail: "Refused."},
 		{Kind: integration.FindingIdentityFailed, Subject: "sre", Detail: "Refused."},
 	}
-	got := advisor.FromIntegrations([]integration.State{reconciled(integration.KindJira, findings...)})
+	got := advisor.FromIntegrations(nil, []integration.State{reconciled(integration.KindJira, findings...)})
 	if len(got) != 2 || got[0].Title == got[1].Title {
 		t.Fatalf("findings = %+v, want two with titles that differ", got)
 	}
