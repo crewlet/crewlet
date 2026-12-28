@@ -179,7 +179,7 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a word for a protocol": {[]string{"protocol: 1", "protocol: one"}, "program.protocol must be the protocol's number, 1"},
 		"no protocol at all":    {[]string{"protocol: 1", "protocol: 0"}, "program.protocol must be the protocol's number, 1"},
 		"an unknown key":        {[]string{"protocol: 1", "protocol: 1\n  hosts: []"}, "hosts is not a key of the format here"},
-		"too many readings":     {[]string{first, strings.Repeat(first, maxReads)}, "and 32 is the most"},
+		"too many readings":     {[]string{first, strings.Repeat(first, maxReads)}, "and 64 is the most"},
 
 		"no address":                 {[]string{first, "    - {when: {json.operationName: Usage}}\n"}, "needs an address under its method"},
 		"two addresses":              {[]string{"{post: https://api.meter.example.com/graphql,", "{post: https://api.meter.example.com/graphql, put: https://api.meter.example.com/graphql,"}, "is a second address"},

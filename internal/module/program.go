@@ -86,7 +86,9 @@ type brought struct {
 	secret bool
 }
 
-const maxReads = 32
+// maxReads is how many kinds of reading a file lists. Google Ads has the most of the APIs looked at so
+// far: 42 of its 177 methods read and are no GET.
+const maxReads = 64
 
 // asAgents is whom a program can look as, in place of the company.
 const asAgents = "agents"
