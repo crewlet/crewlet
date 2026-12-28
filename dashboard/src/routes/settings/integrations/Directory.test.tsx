@@ -1050,7 +1050,7 @@ test("an app that replaces a service names the connection it is missing", async 
     integrations: {
       ...answer,
       integrations: answer.integrations.filter((row) => row.key !== "confluence"),
-      tools: answer.tools.map((tool) =>
+      tools: (answer.tools ?? []).map((tool) =>
         tool.key === "atlassian"
           ? { ...tool, state: "not_in_use" as const, label: "Not in use" }
           : tool,
