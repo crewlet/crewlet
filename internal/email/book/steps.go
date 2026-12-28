@@ -47,6 +47,9 @@ const (
 	ReasonUnsaid = "unsaid"
 	// ReasonNoMail is an address whose owner wants no email.
 	ReasonNoMail = "no_mail"
+	// ReasonNoRoom is one that may leave and that nobody has tried yet, since a budget or a limit
+	// of what is sent has no room for it until [email.Message.Due].
+	ReasonNoRoom = "no_room"
 )
 
 // Due is what can be worked now, the longest due first. It leaves out what r says can take
@@ -282,7 +285,7 @@ func (d *decision) claimTry(r *Row, by string) error {
 	case r.spent():
 		return lost(d.over(r, r.end()))
 	case written && r.Sent.IsZero() && (r.Word != email.WordSend || !d.l.fresh(r.Asked, wordSends)):
-		r.Word, r.Asked, r.Due = "", time.Time{}, d.l.Now
+		r.Word, r.Asked, r.Due, r.Reason = "", time.Time{}, d.l.Now, ""
 		return lost(d.step(r, email.StateChecking))
 	}
 	if r.Sent.IsZero() {
@@ -291,7 +294,7 @@ func (d *decision) claimTry(r *Row, by string) error {
 			return err
 		}
 		if room.May != email.MayYes {
-			r.Due = d.l.again(room)
+			r.Due, r.Reason = d.l.again(room), ReasonNoRoom
 			return lost(d.step(r, email.StateWaiting))
 		}
 		if err := d.first(r, promises); err != nil {
@@ -425,7 +428,7 @@ func (d *decision) threadRoom(thread uuid.UUID, who email.Who, isToGo func(r Row
 // first is the first claim of r: r counts as sent, and nobody waits any longer for what it
 // answers.
 func (d *decision) first(r *Row, promises []Row) error {
-	r.Sent = d.l.Now
+	r.Sent, r.Reason = d.l.Now, ""
 	if err := d.sent(r.Keys.Agent, slices.ContainsFunc(promises, func(in Row) bool { return in.New })); err != nil {
 		return err
 	}

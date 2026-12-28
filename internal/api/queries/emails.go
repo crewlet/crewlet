@@ -456,6 +456,7 @@ var saidOut = map[string]string{
 	book.ReasonNoAnswer:     "Its agent said then that no answer is needed.",
 	book.ReasonSentence:     "Its receiver had got Crewlet's own sentence by then, that there is no answer.",
 	book.ReasonNotRewritten: "The check wanted other words, and its agent wrote none within a day.",
+	book.ReasonNoRoom:       "A budget or another limit of what is sent is used up, so it hasn't left yet.",
 
 	string(email.WordRewriteSecret):      "The check wants something taken out that opens a door, such as a password or a key.",
 	string(email.WordRewritePrivate):     "The check wants something taken out about a person that isn't its receiver's to know.",

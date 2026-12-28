@@ -39,6 +39,7 @@ var limitCases = []suiteCase{
 	{"AThreadTakesFiveAnswersADay", aThreadTakesFiveAnswers},
 	{"AMonthThatIsUsedUpIsANoWithItsDate", aMonthThatIsUsedUp},
 	{"ABudgetSaysWhatTheNextEmailHears", aBudgetSaysWhatTheNextEmailHears},
+	{"AnEmailWithoutRoomSaysSo", anEmailWithoutRoomSaysSo},
 	{"ManyAtOnceNeverPassOneLimit", manyAtOnceNeverPassOneLimit},
 }
 
@@ -91,6 +92,38 @@ func whatHoldsAPlaceAlwaysGoes(w *world) {
 	id := w.written(w.draft(in))
 	w.check(id, email.WordStop)
 	w.deliver(w.sentences(in.ID)[0].ID)
+}
+
+// NOBODY HAS TRIED AN EMAIL THAT HAS NO ROOM, and whoever looks at it reads that, and until when
+// that is. It says so no longer once it leaves, nor once its check is asked anew, because its word
+// became too old while it stood there.
+func anEmailWithoutRoomSaysSo(w *world) {
+	w.set(func(l *book.Limits) { l.Sent = day(1) })
+	var ids []uuid.UUID
+	for _, to := range []string{"ada", "bob", "cid"} {
+		ids = append(ids, w.write(w.unasked("carl", person(to))).ID)
+		w.check(ids[len(ids)-1], email.WordSend)
+	}
+	w.deliver(ids[0])
+	stands := func(id uuid.UUID, state email.State, reason string, tries int) {
+		w.Helper()
+		if m := w.message(id); m.State != state || m.Reason != reason || m.Tries != tries {
+			w.Errorf("it is %s for %q after %d tries, want %s for %q after %d", m.State, m.Reason, m.Tries, state, reason, tries)
+		}
+	}
+	midnight := func() time.Time { return w.used("", book.CounterSent, "day").Until }
+	for _, id := range ids[1:] {
+		w.lost(errOf(w.book.Claim(w.Context(), w.message(id), "early")), "one more on a day that is used up")
+		stands(id, email.StateWaiting, book.ReasonNoRoom, 0)
+	}
+	w.pass(midnight().Sub(w.time()))
+	w.claim(ids[1])
+	stands(ids[1], email.StateWaiting, "", 1)
+	w.lost(errOf(w.book.Claim(w.Context(), w.message(ids[2]), "early")), "a second one on the next day")
+	stands(ids[2], email.StateWaiting, book.ReasonNoRoom, 0)
+	w.pass(midnight().Sub(w.time()))
+	w.lost(errOf(w.book.Claim(w.Context(), w.message(ids[2]), "late")), "one whose word is too old")
+	stands(ids[2], email.StateChecking, "", 0)
 }
 
 // STRANGERS NEVER GET THE LAST OF ANYTHING: whoever no agent has answered yet uses at most

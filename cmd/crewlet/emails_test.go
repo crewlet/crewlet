@@ -19,6 +19,8 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api/emailapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/queries"
@@ -97,6 +99,22 @@ func TestEmailListSaysWhoWroteAndWhyAnEmailIsWhereItIs(t *testing.T) {
 		!strings.Contains(carls, "eve@stranger.example, the system billing\n") || !strings.Contains(carls, "promised by 2026-12-08T09:01:00Z, which has passed\n") {
 		t.Errorf("a colleague's email and a system's, a day later, are listed as\n%s(%v)", carls, err)
 	}
+	// OF AN AUTOMATIC REPLY NOTHING IS KEPT but that it came, so nobody is told whose it was, nor
+	// that this couldn't be read. And an email that waits says until when.
+	away := n.shelf.Bring(booktest.Letter{Kind: email.KindAutomatic, From: tom, To: []string{"ben"}, Subject: "I am away", Text: "Until Monday."})
+	for _, args := range [][]string{{"list", "-agent", "ben"}, {"show", away.ID.String()}} {
+		if out, err := n.run(t, "", args...); err != nil || strings.Contains(out, "from ") || strings.Count(out, "othing is kept") != 1 {
+			t.Errorf("an automatic reply is told by %v as\n%s(%v)", args, out, err)
+		}
+	}
+	slow := n.shelf.Checked(n.shelf.Reply(n.shelf.Bring(booktest.Letter{From: tom, To: []string{"ben"}, Subject: "Hi", Text: "Hi."}), "Hello."), email.WordSend)
+	if strings.Contains(show(t, n, slow.ID), "next ") {
+		t.Error("an email that nobody has tried yet, and that may leave at once, says when that is")
+	}
+	slow = n.shelf.Tried(slow, email.Outcome{State: email.StateWaiting, Reason: "451 4.7.1 come again later"})
+	if out := show(t, n, slow.ID); !slow.Due.After(n.shelf.Now()) || !strings.Contains(out, "next     a try, not before "+slow.Due.Format(time.RFC3339)) {
+		t.Errorf("an email that is tried again at %s is shown as\n%s", slow.Due, out)
+	}
 	if _, err := n.run(t, "", "list", "-older-than", "last week"); err == nil || !strings.Contains(err.Error(), "isn't a day") {
 		t.Errorf("a day that is none ends with %v", err)
 	}
@@ -109,6 +127,16 @@ func TestEmailListSaysWhoWroteAndWhyAnEmailIsWhereItIs(t *testing.T) {
 			t.Errorf("%v that is refused ends with %v", tc.args, err)
 		}
 	}
+}
+
+// show is what the command says of one email.
+func show(t *testing.T, n *emailNode, id uuid.UUID) string {
+	t.Helper()
+	out, err := n.run(t, "", "show", id.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
 }
 
 // answersWith is a node, or what stands before it, that gives everybody this answer.

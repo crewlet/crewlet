@@ -56,10 +56,16 @@ type listedEmail struct {
 	} `json:"party"`
 	Subject  string    `json:"subject"`
 	At       time.Time `json:"at"`
+	Due      time.Time `json:"due"`
+	Tries    int       `json:"tries"`
 	AnswerBy time.Time `json:"answer_by"`
 	Late     bool      `json:"late"`
 	Size     int64     `json:"size"`
 }
+
+// isNote reports a line that is no letter, an automatic reply or a notice that an email didn't
+// arrive: why says what it is, and nothing is kept of who wrote it, what about, and what it says.
+func (m listedEmail) isNote() bool { return m.Kind == "automatic" || m.Kind == "returned" }
 
 // emailPage is one page of a list.
 type emailPage struct {
@@ -104,13 +110,17 @@ func (m listedEmail) render(w io.Writer) {
 			name = "" // of what is left of it
 		}
 	}
-	if m.Out {
+	switch {
+	case m.Out:
 		line("to", m.with())
-	} else {
+	case !m.isNote():
 		line("from", m.with())
 	}
 	line("subject", printed(m.Subject))
 	line("why", printed(cmp.Or(m.Said, m.Reason)))
+	if m.State == "waiting" && (m.Tries > 0 || m.Reason != "") { // or it may leave at any moment
+		line("next", "a try, not before "+stampOrDash(m.Due))
+	}
 	line("ref", printed(m.Ref))
 	if !m.AnswerBy.IsZero() {
 		by := stampOrDash(m.AnswerBy)
@@ -264,7 +274,7 @@ func emailShow(environ config.Source, args []string, stdout, stderr io.Writer) e
 		fmt.Fprintln(stdout, "\nIt is Crewlet's own sentence, which says that no answer came.")
 	case one.Original:
 		fmt.Fprintln(stdout, "\nNobody could read what it says.")
-	default:
+	case !one.Email.isNote():
 		fmt.Fprintln(stdout, "\nNothing is kept of what it says.")
 	}
 	if one.Original {

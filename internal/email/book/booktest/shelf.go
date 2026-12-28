@@ -1,6 +1,7 @@
 package booktest
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"io"
@@ -36,6 +37,8 @@ type Shelf struct {
 
 // Letter is an email as somebody sends it.
 type Letter struct {
+	// Kind is what it is, [email.KindMail] where it isn't set.
+	Kind          email.Kind
 	From          email.Party
 	To            []string
 	Subject, Text string
@@ -90,8 +93,8 @@ func (s *Shelf) Bring(l Letter) email.Message {
 	s.count++
 	n := s.count
 	s.mu.Unlock()
-	a := email.Arrival{Case: email.Case{Writer: l.From, Copy: l.Text}, With: "a prompt and two models", SPF: true, Kind: email.KindMail,
-		Subject: l.Subject, MessageID: fmt.Sprintf("%d@mail.example", n), Date: s.Now().Add(time.Duration(n) * time.Second),
+	a := email.Arrival{Case: email.Case{Writer: l.From, Copy: l.Text}, With: "a prompt and two models", SPF: true,
+		Kind: cmp.Or(l.Kind, email.KindMail), Subject: l.Subject, MessageID: fmt.Sprintf("%d@mail.example", n), Date: s.Now().Add(time.Duration(n) * time.Second),
 		Original: strings.NewReader(l.Raw()), Size: int64(len(l.Raw())), Rule: l.Rule}
 	for _, agent := range l.To {
 		a.To = append(a.To, email.Target{Agent: agent})
