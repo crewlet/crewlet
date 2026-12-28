@@ -33,6 +33,7 @@ func TestASkillIsReadFromAWikisPageWhereItsHeadIsACodeBlock(t *testing.T) {
 		"words":                          "Welcome to the skills.",
 		"a script first":                 "```sh\nmake deploy\n```\nThat is all.",
 		"a block that ends nowhere":      "```yaml\n" + head,
+		"two marks, which are no fence":  "``\n" + head + "\n``\nTag the release.\n",
 		"a head that is not first":       "Read this.\n```yaml\n" + head + "\n```\n",
 		"closed by a shorter fence only": "````yaml\n" + head + "\n```\nTag the release.\n",
 	} {

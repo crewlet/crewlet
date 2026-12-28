@@ -232,6 +232,14 @@ func TestAnEventSaysWhichPageItIsAbout(t *testing.T) {
 			t.Errorf("%s: in the space it is %v, want %v, and in none %v", name, r.In("TS"), c.in, r.In(""))
 		}
 	}
+	// An event that wakes nobody for a space says which it is all the same.
+	quiet, err := module.Parse([]byte(strings.Replace(moduletest.Shelf, "tells: {page: {id: page.id}}", "tells: {page: {id: page.id, space: page.space}}", 1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r := read(t, quiet.Webhook, `{"type": "page_moved", "page": {"id": "7", "space": "ts"}}`); !r.In("TS") || r.In("ENG") {
+		t.Errorf("a page that moved into the space is in it %v, and in another %v", r.In("TS"), r.In("ENG"))
+	}
 }
 
 // TestADeliveryThatIsNoEventIsOrdinary holds that what a module has no use
