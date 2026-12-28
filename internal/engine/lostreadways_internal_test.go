@@ -440,3 +440,34 @@ func TestAStoppedNodeRemembersWhatCameAfterItsLastBeat(t *testing.T) {
 		t.Fatalf("the node asks %+v, want by its own database about record %d", lost, stood.Seq)
 	}
 }
+
+// A LOG GIVEN ANOTHER SIZE IS THE SAME LOG AND LACKS NOTHING: neither the node that runs meanwhile asks what it had read, nor
+// one that starts on it with no rows left and is held to what its own database and its row say.
+//
+// Mutation: leave the log's own instant out as its size is changed.
+func TestALogGivenAnotherSizeIsAskedNothing(t *testing.T) {
+	t.Parallel()
+	n := readsPastACopy(t)
+	e, back := bootNode(t, &n.node, n.cfg)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range []uint64{stats.MaxBytes / 2, stats.MaxBytes / 4 * 3} {
+		resize(t, e, running, size)
+		s.publishPositions(t.Context())
+		asksNothing(t, e)
+	}
+	stopNode(e, back)
+	n.drops(t, false)
+	n.forgetsSnapshots(t)
+	e, _ = bootNode(t, &n.node, n.cfg)
+	asksNothing(t, e)
+	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
+	if got := taskState(t, e, "t-1").title; got != n.last {
+		t.Fatalf("the task reads %q, want %q", got, n.last)
+	}
+}
