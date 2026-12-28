@@ -379,7 +379,7 @@ func TestASystemsWaitingEmailGoesToItsNewAgent(t *testing.T) {
 		next := s.writes(bills, noreply, "Another bill.")
 		code := s.writes(signUpAt(t, s.e, "ben", "crm.example.net"), from(t, "noreply@crm.example.net"), "Your code is 481516.")
 		time.Sleep(5 * time.Hour)
-		alone := strings.Replace(strings.Replace(listedDoc, hers, "agent: maya, task: Ask Jane.", 1), "  - {name: Ben, llm: big}\n", "", 1)
+		alone := strings.NewReplacer(hers, "agent: maya, task: Ask Jane.", "agent: ben", "agent: maya", "  - {name: Ben, llm: big}\n", "").Replace(listedDoc)
 		s.runs(alone, activate(t, s.e.backends.Fleet, "rev-3").At)
 		s.pauses(true)
 		time.Sleep(48 * time.Hour)
@@ -593,14 +593,14 @@ func TestTheStatusShowsASystemsAddressBeforeEmailIsOn(t *testing.T) {
 	if keep(); e.emailKeysHeld.Load() != nil {
 		t.Error("a company that lists no system has keys")
 	}
-	listed := parseCompany(t, emailSettingsDoc(9)+"  systems: [{name: Bills, from: billing.example.net, agent: swe, task: File it.}]\n")
-	if _, _, err := e.Apply(t.Context(), listed, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	without := emailNode(coordmem.NewFleet(), "node-b", e.Company()) // a node without the emails
+	doc := emailSettingsDoc(9) + "  systems: [{name: Bills, from: billing.example.net, agent: swe, task: File it.}]\n"
+	without := emailNode(coordmem.NewFleet(), "node-b", seatedEmailCompany(t, doc)) // a node without the emails
 	without.backends, without.cipher = &Backends{Fleet: e.backends.Fleet}, e.cipher
-	if systems := without.emailSystems(t.Context(), e.Company()); len(systems) != 1 || systems[0].Address != "" {
+	if systems := without.emailSystems(t.Context(), without.Company()); len(systems) != 1 || systems[0].Address != "" {
 		t.Errorf("before there are keys a node without the emails shows %+v", systems)
+	}
+	if _, _, err := e.Apply(t.Context(), parseCompany(t, doc), time.Now()); err != nil {
+		t.Fatal(err)
 	}
 	keep()
 	state, err := without.EmailState(t.Context())

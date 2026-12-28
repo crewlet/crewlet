@@ -119,7 +119,7 @@ func emailInbox(t *testing.T) (r *routerRig, s *mailLoop, ran func() []string) {
 	t.Helper()
 	r, _ = besideRigCapped(t, 2)
 	c := emailCompany(t, strings.Replace(emailDoc, "  postmaster: maya\n",
-		"  postmaster: maya\n  systems: [{name: Bills, from: billing.example.net, agent: swe, task: File it.}]\n", 1))
+		"  postmaster: maya\n  systems: [{name: Bills, from: billing.example.net, agent: maya, task: File it.}]\n", 1))
 	c.Org = r.e.Company().Org
 	r.e.epoch.current.Store(c)
 	rec, err := metrics.New()
