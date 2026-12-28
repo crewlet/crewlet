@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/skills"
 	"github.com/crewlet/crewlet/internal/agent/skillsync"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/knowledge/publish"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/connection"
@@ -34,7 +35,7 @@ func (e *Engine) KnowledgeBase() publish.Base {
 		out.Title, out.Closed = "", "This company has no knowledge base: choose one with knowledge.backend."
 	case config.KnowledgeDoclet:
 		out.Closed = "This company's pages are in Doclet, where your own assistant publishes a folder: connect it to /operator/mcp, " +
-			"and have it write each file with write_page."
+			"and have it write each file with " + doclet.WritePageTool + "."
 	default:
 		if e.builtInWiki(backend, &out) {
 			break
