@@ -18,12 +18,13 @@ import (
 const (
 	// emailMetCounts is how long one who came from the internet shows that this server sees who
 	// comes. A port that is open to the internet is tried by somebody each day, also where
-	// nobody writes an email.
+	// nobody writes an email. It says nothing for a load balancer of the settings that has stopped
+	// saying whom it brings: each of those may be a mail server, and all of them are turned away.
 	emailMetCounts = 24 * time.Hour
 
-	// emailHiddenCounts is how long those who came from an address inside a network count after the
-	// last of them. A mail server that was turned away comes again within half an hour (RFC 5321,
-	// section 4.5.4.1), so an hour without one says that there is none any more.
+	// emailHiddenCounts is how long those whom nobody could tell apart count after the last of them.
+	// A mail server that was turned away comes again within half an hour (RFC 5321, section 4.5.4.1),
+	// so an hour without one says that there is none any more.
 	emailHiddenCounts = time.Hour
 )
 
@@ -33,24 +34,28 @@ type emailTold struct {
 	// shut is since when this node has found no server that takes the company's email, though it
 	// is on, zero while one does.
 	shut time.Time
-	// hidden is how many have connected from an address inside a network since the last one who
-	// came from the internet, and first and last when. met is when that one came.
+	// hidden is how many came of whom nobody could tell who they are since the last one who was seen
+	// to come from the internet, and first and last when. met is when that one came. unnamed is
+	// whether the first of them was brought by a load balancer of the settings that didn't say who
+	// it is. Such a one has the count begin anew.
 	hidden           int
 	first, last, met time.Time
+	unnamed          bool
 	// past is what got past the lock of a process that opens emails, "" once a trial has shown
 	// that it holds.
 	past string
 }
 
-// meets notes who has connected to this server's port, by what became of that.
+// meets notes who has connected to this server's port, by what became of that. ONE THAT SAID NOTHING
+// ([door.Silent]) IS NOBODY: load balancers look every few seconds, from wherever they are.
 func (t *emailTold) meets(o door.Outcome) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := time.Now()
 	switch o {
-	case door.PrivateClient:
-		if t.hidden == 0 {
-			t.first = now
+	case door.PrivateClient, door.NoProxyLine:
+		if unnamed := o == door.NoProxyLine; t.hidden == 0 || unnamed && !t.unnamed {
+			t.hidden, t.first, t.unnamed = 0, now, unnamed
 		}
 		t.hidden, t.last = t.hidden+1, now
 	case door.Open, door.Busy, door.NetworkBusy:
@@ -59,15 +64,16 @@ func (t *emailTold) meets(o door.Outcome) {
 	}
 }
 
-// hides is how many came whom nobody could tell apart, and for how long, nothing where this server
-// sees who comes.
-func (t *emailTold) hides() (clients int, since time.Duration) {
+// hides is how many came whom nobody could tell apart, for how long, and whether by a load balancer
+// that has to say it: nothing where this server sees who comes.
+func (t *emailTold) hides() (clients int, since time.Duration, unnamed bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	if t.hidden == 0 || time.Since(t.last) > emailHiddenCounts || !t.met.IsZero() && time.Since(t.met) < emailMetCounts {
-		return 0, 0
+	seen := !t.unnamed && !t.met.IsZero() && time.Since(t.met) < emailMetCounts
+	if t.hidden == 0 || time.Since(t.last) > emailHiddenCounts || seen {
+		return 0, 0, false
 	}
-	return t.hidden, time.Since(t.first)
+	return t.hidden, time.Since(t.first), t.unnamed
 }
 
 // gotPast keeps what got past the lock, "" for nothing.
@@ -101,7 +107,7 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 	own := e.mailStatus()
 	if own.State == coord.MailOpen {
 		told.notTaken(true)
-		out.EmailHidden, out.EmailHiddenFor = told.hides()
+		out.EmailHidden, out.EmailHiddenFor, out.EmailUnnamed = told.hides()
 		return
 	}
 	told.mu.Lock()

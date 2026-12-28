@@ -47,7 +47,11 @@ func (e *Engine) testEmailPort(ctx context.Context) coord.MailTest {
 	if port != config.DefaultMailPort {
 		said += fmt.Sprintf(" They come to port %d and no other, so its firewall has to lead them on from there.", config.DefaultMailPort)
 	}
-	if hidden, _ := e.email.told.hides(); hidden > 0 {
+	switch hidden, _, unnamed := e.email.told.hides(); {
+	case hidden > 0 && unnamed:
+		said += " So far everybody who connected was turned away: a load balancer of `mail.trusted_proxies` brings them and doesn't say " +
+			"whose connection it is. Turn the PROXY protocol on there."
+	case hidden > 0:
 		said += " So far everybody who connected came from an address inside a network, and was turned away: a load balancer " +
 			"or a router in front of this server that hides who comes keeps every email out."
 	}

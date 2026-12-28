@@ -401,7 +401,12 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 		"a mail server behind a load balancer": {
 			statelog.KindEmailNotTaken,
 			statelog.Reading{EmailHiddenFor: 40 * time.Minute, EmailHidden: 12},
-			"everybody who connected to this mail server for 40m, 12 in all, came from an address inside a network",
+			"everybody who wanted to bring this mail server an email for 40m, 12 in all, came from an address inside a network",
+		},
+		"a load balancer that doesn't say whom it brings": {
+			statelog.KindEmailNotTaken,
+			statelog.Reading{EmailHiddenFor: 40 * time.Minute, EmailHidden: 12, EmailUnnamed: true},
+			"12 in all, was turned away: a load balancer of `mail.trusted_proxies` brought them and didn't say whose connection it is",
 		},
 		"a wall that does not hold": {
 			statelog.KindEmailLockOpen,

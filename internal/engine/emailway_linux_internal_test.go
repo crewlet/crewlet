@@ -39,8 +39,9 @@ type realMailServer struct {
 	at atomic.Pointer[net.TCPListener] // its port, as it was opened last
 }
 
-// aRealMailServer is one whose emails model checks, in both looks, and whose door is open.
-func aRealMailServer(t *testing.T, model llm.Provider) *realMailServer {
+// aRealMailServer is one whose emails model checks, in both looks, and whose door is open. Whoever
+// connects is the server at mailTwo, unless one of change names a load balancer that has to say so.
+func aRealMailServer(t *testing.T, model llm.Provider, change ...func(*Options)) *realMailServer {
 	t.Helper()
 	config.RunEmailInTests()
 	s, o := &realMailServer{}, aWorld(mailOne)
@@ -54,11 +55,17 @@ func aRealMailServer(t *testing.T, model llm.Provider) *realMailServer {
 	s.Engine = newSandboxNodeWith(t, company, func(opts *Options) {
 		opts.Bootstrap.Node.Roles = []string{string(placement.RoleData), string(placement.RoleMail)}
 		opts.Metrics = seen
+		for _, of := range change {
+			of(opts)
+		}
 		opts.email = func(e *Engine) {
 			e.Company().Checkers = map[string]llm.Provider{"big": model, "other": model}
 			world := o.asks(e).email.world
 			world.locks = walled.CanLock
-			world.client = func(*net.TCPConn) netip.Addr { return mailTwo }
+			world.client = clientOf
+			if len(opts.Bootstrap.Mail.TrustedProxies) == 0 {
+				world.client = func(*net.TCPConn) netip.Addr { return mailTwo }
+			}
 			world.listen = func(ctx context.Context, _ string) (*net.TCPListener, error) {
 				socket, err := listenAt(ctx, "127.0.0.1:0")
 				if err == nil {
@@ -105,10 +112,14 @@ const theLetter = "From: Ada <ada@client.example>\r\nTo: maya@agents.example.com
 	"Message-ID: <1@client.example>\r\nDate: Mon, 28 Dec 2026 09:00:00 +0000\r\n\r\nIs the offer from last week still good?\r\n"
 
 // brings has Ada's mail server bring the letter, encrypted as the large ones do, and is what it hears of
-// it, nil for a yes: a [textproto.Error] of the letter alone, and none of what was said before it.
-func (s *realMailServer) brings(ctx context.Context) error {
+// it, nil for a yes: a [textproto.Error] of the letter alone, and none of what was said before it. first is
+// what a load balancer puts before the talk.
+func (s *realMailServer) brings(ctx context.Context, first string) error {
 	conn, err := new(net.Dialer).DialContext(ctx, "tcp", s.at.Load().Addr().String())
 	if err != nil {
+		return err
+	}
+	if _, err := io.WriteString(conn, first); err != nil {
 		return err
 	}
 	c, err := smtp.NewClient(conn, "mx.agents.example.com")
@@ -154,7 +165,7 @@ func TestAnEmailComesAllTheWayIn(t *testing.T) {
 		"other_boxes_25", "port", "lock", "memory", "room"}; !slices.Equal(asked, want) {
 		t.Fatalf("the door is open, and these said yes: %q, want %q", asked, want)
 	}
-	if err := s.brings(t.Context()); err != nil {
+	if err := s.brings(t.Context(), ""); err != nil {
 		t.Fatalf("Ada's server hears %v", err)
 	}
 	b := emailBook(t, s.Engine)
@@ -194,6 +205,23 @@ func TestAnEmailComesAllTheWayIn(t *testing.T) {
 	}
 }
 
+// THROUGH A LOAD BALANCER IT COMES IN AS WELL, and is judged by the address in the PROXY line: the SPF entry of
+// Ada's domain lists that one, and not the load balancer's. The talk starts right behind the line, in the
+// process that was handed the connection.
+//
+// Mutations, each red: go by the address that connected; read a byte more than the line.
+func TestAnEmailComesInThroughALoadBalancer(t *testing.T) {
+	t.Parallel()
+	s := aRealMailServer(t, &promptModel{word: "fine"}, func(opts *Options) { opts.Bootstrap.Mail.TrustedProxies = []string{"127.0.0.1"} })
+	if err := s.brings(t.Context(), "PROXY TCP4 "+mailTwo.String()+" "+mailOne.String()+" 40000 25\r\n"); err != nil {
+		t.Fatalf("Ada's server hears %v", err)
+	}
+	listed, _, err := emailBook(t, s.Engine).List(t.Context(), email.Filter{})
+	if err != nil || len(listed) != 1 || listed[0].State != email.StateAccepted || !listed[0].SPF {
+		t.Errorf("the book has %+v, %v; want the one email, proven by SPF", listed, err)
+	}
+}
+
 // tardyModel finds everything fine, and the letter only once it is let.
 type tardyModel struct {
 	promptModel
@@ -219,7 +247,7 @@ func TestSwitchingOffSaysNoYes(t *testing.T) {
 	model := &tardyModel{promptModel: promptModel{word: "fine"}, asked: make(chan struct{}, 2), let: make(chan struct{})}
 	s := aRealMailServer(t, model)
 	heard := make(chan error, 1)
-	go func() { heard <- s.brings(t.Context()) }()
+	go func() { heard <- s.brings(t.Context(), "") }()
 	select {
 	case <-model.asked:
 	case err := <-heard:

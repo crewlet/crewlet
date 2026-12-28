@@ -56,8 +56,8 @@ func TestACompanyWithoutEmailMissesNoRole(t *testing.T) {
 }
 
 // portRig is a mail server whose tests say what the case has them say and whose port is a real one
-// of this machine, in real time. Whoever connects comes from this machine, so from an address
-// inside a network, unless the case has them come from somewhere else.
+// of this machine, in real time. Whoever connects is brought by a load balancer on this machine that
+// has to say who it is, unless the case has them come from somewhere else.
 type portRig struct {
 	*testing.T
 	e     *Engine
@@ -82,6 +82,7 @@ func newPortRig(t *testing.T, names ...string) *portRig {
 	t.Helper()
 	r := &portRig{T: t, fleet: coordmem.NewFleet()}
 	r.e = emailNode(r.fleet, "node-a", emailCompany(t, emailDoc))
+	r.e.boot.Mail.TrustedProxies = []string{"127.0.0.1"}
 	r.e.adoptEmailStop(t.Context(), nil)
 	r.e.adoptCompanyHold(t.Context(), nil)
 	var err error
@@ -142,7 +143,8 @@ func (r *portRig) isShut() bool {
 	return err != nil || raw.Control(func(uintptr) {}) != nil
 }
 
-// hears is the first line that whoever connects to the port hears.
+// hears is the first line that whoever connects to the port hears. The load balancer that brings
+// them says something else than whose connection it is, which nobody is let in with.
 func (r *portRig) hears() string {
 	r.Helper()
 	socket, _ := r.last()
@@ -151,6 +153,16 @@ func (r *portRig) hears() string {
 		r.Fatalf("connect to the port: %v", err)
 	}
 	defer func() { _ = conn.Close() }()
+	r.mu.Lock()
+	brought := !r.from.IsValid()
+	r.mu.Unlock()
+	if brought {
+		// AS MUCH AS THE SHORTEST LINE HAS, so that nothing is left unread, which ends a connection
+		// with less than what was said over it.
+		if _, err := conn.Write([]byte("GET / HTTP/1.1\n")); err != nil {
+			r.Fatalf("speak at the port: %v", err)
+		}
+	}
 	line, err := bufio.NewReader(conn).ReadString('\n')
 	if err != nil {
 		r.Fatalf("whoever connects hears %q and then %v", line, err)
@@ -170,8 +182,8 @@ func (r *portRig) counted() map[door.Outcome]int {
 }
 
 const (
-	comesFromInside = "421 4.7.0 This connection comes from inside a network, so nobody can tell who wrote. Try again later." + turnTo
-	comesLater      = "421 4.3.2 The message can't be taken at the moment. Try again later." + turnTo
+	comesUnnamed = "421 4.7.0 This connection doesn't say which server it comes from, so nobody can tell who wrote. Try again later." + turnTo
+	comesLater   = "421 4.3.2 The message can't be taken at the moment. Try again later." + turnTo
 
 	// turnTo is where a person can turn, which each such line ends with.
 	turnTo = " Contact: https://example.com/contact"
@@ -200,11 +212,11 @@ func TestThePortIsOpenOnlyWhileAllHolds(t *testing.T) {
 		{"the company's hold", func() { r.e.adoptCompanyHold(t.Context(), billingHold()) }, func() { r.e.adoptCompanyHold(t.Context(), nil) }},
 		{"the switch", runs(off), runs(on)},
 	} {
-		if got := r.hears(); got != comesFromInside || r.isShut() {
+		if got := r.hears(); got != comesUnnamed || r.isShut() {
 			t.Fatalf("before %s whoever connects hears %q", ends.what, got)
 		}
 		says("dns", coord.MailNo)()
-		if got := r.hears(); got != comesFromInside {
+		if got := r.hears(); got != comesUnnamed {
 			t.Errorf("with a no that shuts nothing whoever connects hears %q", got)
 		}
 		says("dns", coord.MailYes)()
@@ -216,8 +228,8 @@ func TestThePortIsOpenOnlyWhileAllHolds(t *testing.T) {
 		ends.now()
 		r.opened(i + 2)
 	}
-	if got := r.counted(); got[door.PrivateClient] != 8 || len(got) != 1 {
-		t.Errorf("eight who came from inside a network are counted as %v", got)
+	if got := r.counted(); got[door.NoProxyLine] != 8 || len(got) != 1 {
+		t.Errorf("eight whom a load balancer didn't name are counted as %v", got)
 	}
 }
 
@@ -580,24 +592,28 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 
 // A SERVER THAT CAN'T TELL WHO COMES SAYS SO, on its test and to an operator: behind a load balancer
 // that hides them every client has an address inside a network, is turned away, and nothing else
-// looks wrong. One who comes from the internet ends it for a day, so somebody of the company's own
-// who looks whether the port is open raises nothing beside them, and it ends an hour after the last.
+// looks wrong. So it is where one of the settings doesn't say whom it brings, in words of its own. One
+// who comes from the internet ends it for a day, so somebody of the company's own who tries the port
+// raises nothing beside them, and it ends an hour after the last. A load balancer of the settings has
+// no such day: once it stops saying whom it brings, no email comes in.
 //
 // Mutations, each red: count from the last one, or whoever came from outside too; let it stand for
-// good; say it only to one of the two.
+// good; say it only to one of the two; take the one for the other; give both that day.
 func TestAServerThatCantTellWhoComesSaysSo(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
 		e.email.server.state = coord.MailOpen
 		e.email.entrance.at = &emailListener{} // open, so that its test tries no port
+		unnamed := false
 		says := func(what string, clients int, since time.Duration) {
 			t.Helper()
-			if got := doorReading(t, e); got.EmailHidden != clients || got.EmailHiddenFor != since || got.EmailShutFor != 0 {
-				t.Errorf("%s: an operator is told of %d for %v, want %d for %v", what, got.EmailHidden, got.EmailHiddenFor, clients, since)
+			if got := doorReading(t, e); got.EmailHidden != clients || got.EmailHiddenFor != since || got.EmailUnnamed != unnamed || got.EmailShutFor != 0 {
+				t.Errorf("%s: an operator is told of %d for %v (%v), want %d for %v", what, got.EmailHidden, got.EmailHiddenFor, got.EmailUnnamed, clients, since)
 			}
 			test := e.testEmailPort(t.Context())
-			if strings.Contains(test.Said, "inside a network") != (clients > 0) || test.Answer != coord.MailYes || len(test.Said) > coord.MaxMailSaidBytes {
+			if strings.Contains(test.Said, "inside a network") != (clients > 0 && !unnamed) || strings.Contains(test.Said, "PROXY protocol") != unnamed ||
+				test.Answer != coord.MailYes || len(test.Said) > coord.MaxMailSaidBytes {
 				t.Errorf("%s: the test says %+v", what, test)
 			}
 		}
@@ -613,9 +629,21 @@ func TestAServerThatCantTellWhoComesSaysSo(t *testing.T) {
 		comes(door.Closed)
 		comes(door.Accepted)
 		says("and one more", 3, 70*time.Minute+time.Second)
-		comes(door.NetworkBusy)
+		comes(door.NoProxyLine)
+		unnamed = true
+		says("and one whom a load balancer of the settings didn't name", 1, 0)
 		comes(door.PrivateClient)
+		says("and somebody from inside beside them", 2, 0)
+		unnamed = false
+		comes(door.NetworkBusy)
 		says("once somebody came from the internet", 0, 0)
+		comes(door.NoProxyLine)
+		unnamed = true
+		says("a load balancer that has stopped saying whom it brings", 1, 0)
+		unnamed = false
+		comes(door.Open)
+		comes(door.PrivateClient)
+		says("once it says it again", 0, 0)
 		time.Sleep(emailMetCounts)
 		comes(door.PrivateClient)
 		says("a day later", 2, emailMetCounts)

@@ -14,12 +14,15 @@ func emailInstruments() []Instrument {
 		{
 			Name: EmailConnections, Kind: KindCounter, Unit: UnitCount,
 			Attributes: []string{"outcome"},
-			Shows: "Connections of other mail servers to this one's port, by what became of each: `open`, " +
-				"or turned away with \"try again later\", as `closed` (it takes no email at the moment), " +
-				"`private_client` (it came from an address inside a network), `busy` (200 are open " +
-				"already) or `network_busy` (too many from one network). A run of `private_client` with " +
-				"no `open` is a load balancer or a router that hides who comes, and no email arrives: " +
-				"have it hand connections on with the address they came from.",
+			Shows: "Connections to this server's port for email, by what became of each: `open` (it began to " +
+				"bring an email), `silent` (it brought none, as a load balancer that looks whether the " +
+				"server is well), or turned away with \"try again later\", as `closed` (no email is taken " +
+				"at the moment), `private_client` (it brought one from an address inside a network), " +
+				"`no_proxy_line` (a load balancer of `mail.trusted_proxies` didn't say whose connection " +
+				"it is), `busy` (200 are open already) or `network_busy` (too many from one network). A " +
+				"run of `private_client` or `no_proxy_line` with no `open` is a load balancer or a router " +
+				"that hides who comes, and no email arrives: have it hand connections on with the " +
+				"address they came from, or say it in the PROXY protocol.",
 		},
 		{
 			Name: EmailMessages, Kind: KindCounter, Unit: UnitCount,
