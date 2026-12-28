@@ -9,10 +9,10 @@ import { overflowing } from "~/test/layout.tsx";
 import { STORIES, type Tool } from "./model.ts";
 import { BeforeYouStart } from "./parts.tsx";
 
-/** Google Cloud's own story and what its form asks for, as the page shows them before a connect. */
-const GOOGLE_CLOUD = {
-  story: STORIES.google_cloud!,
-  haveReady: ["Provisioner service account", "Workload identity provider"],
+/** Meta Ads Manager's own story and what its form asks for, as the page shows them before a connect. */
+const META_ADS = {
+  story: STORIES.meta_ads!,
+  haveReady: ["App ID", "App secret", "Read token"],
 } as unknown as Tool;
 
 let host: HTMLElement | null = null;
@@ -35,7 +35,7 @@ async function mount(width: 1440 | 390, theme: "light" | "dark") {
   host.style.cssText = `width: ${PANE[width]}px;`;
   document.body.append(host);
   root = createRoot(host);
-  flushSync(() => root!.render(<BeforeYouStart tool={GOOGLE_CLOUD} />));
+  flushSync(() => root!.render(<BeforeYouStart tool={META_ADS} />));
   await document.fonts.ready;
 }
 

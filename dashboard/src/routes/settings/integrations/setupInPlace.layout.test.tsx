@@ -14,9 +14,9 @@ import { SetupForm } from "../SetupForm.tsx";
 // THE PAGE'S OWN STYLES, which the page loads through its parts.
 import "~/styles/integrations.css";
 
-/** Google Cloud half set up: its provisioner saved, its provider still to paste. */
-const GOOGLE_CLOUD = {
-  key: "google_cloud",
+/** Acme Cloud half set up: its provisioner saved, its provider still to paste. */
+const CLOUD = {
+  key: "cloud",
   configured: true,
   enabled: true,
   satisfied: false,
@@ -27,7 +27,7 @@ const GOOGLE_CLOUD = {
       field: "provisioner",
       label: "Provisioner service account",
       kind: "id",
-      config_path: "integrations.google_cloud.provisioning.provisioner",
+      config_path: "integrations.cloud.settings.provisioner",
       required: true,
       connect: true,
       present: true,
@@ -38,7 +38,7 @@ const GOOGLE_CLOUD = {
       field: "provider",
       label: "Workload identity provider",
       kind: "id",
-      config_path: "integrations.google_cloud.provisioning.provider",
+      config_path: "integrations.cloud.settings.provider",
       required: true,
       connect: true,
       present: false,
@@ -79,8 +79,8 @@ async function mount(width: 1440 | 390, theme: "light" | "dark") {
       <ToastProvider>
         <Router>
           <SetupForm
-            sections={[{ name: "Google Cloud", tool: GOOGLE_CLOUD }]}
-            title="Google Cloud"
+            sections={[{ name: "Acme Cloud", tool: CLOUD }]}
+            title="Acme Cloud"
             onClose={() => {}}
             onDone={() => {}}
           />

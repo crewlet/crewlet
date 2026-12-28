@@ -285,14 +285,14 @@ describe("a lead's draft of one unit", () => {
       /Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab\./;
     const company = fixtureCompany();
     company.units![0]!.roles![1]!.integrations = {
-      google_cloud: { enabled: true, level: "operator" },
+      meta_ads: { enabled: true, level: "operate" },
       jira: { enabled: true },
-      meta_ads: { enabled: false },
+      ssh: { enabled: false },
     };
     edit(scopedState(company, "engineering"), "seat:dev");
     tab("Integrations");
     const on = screen.getByRole("list", { name: "Integrations this agent is on at" });
-    expect([...on.children].map((li) => li.textContent)).toEqual(["Atlassian", "Google Cloud"]);
+    expect([...on.children].map((li) => li.textContent)).toEqual(["Atlassian", "Meta Ads Manager"]);
     expect(screen.getByText(reason)).toBeDefined();
     expect(screen.queryByText(/not in use/)).toBeNull();
     cleanup();
@@ -314,7 +314,7 @@ describe("a lead's draft of one unit", () => {
   test("an agent with access at an integration is not replaced by its lead", () => {
     const company = fixtureCompany();
     company.units![0]!.roles![1]!.integrations = {
-      google_cloud: { enabled: true, level: "viewer" },
+      meta_ads: { enabled: true, level: "read" },
     };
     const button = () => screen.getByRole("button", { name: "Replace this seat…" });
     edit(scopedState(company, "engineering"), "seat:dev");

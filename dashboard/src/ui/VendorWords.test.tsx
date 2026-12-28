@@ -20,7 +20,7 @@ test("a linked vendor UI name is the link, its new-tab mark inside the chip", ()
           { ui: ["Web application"] },
           { text: " client from " },
           {
-            ui: ["Google Cloud", "Credentials"],
+            ui: ["Meta Ads Manager", "Credentials"],
             url: "https://console.cloud.google.com/apis/credentials",
           },
           { text: ", in a project you control." },
@@ -29,7 +29,7 @@ test("a linked vendor UI name is the link, its new-tab mark inside the chip", ()
     </p>,
   );
   const link = screen.getByRole("link", {
-    name: /^Google Cloud then Credentials\s\(opens in a new tab\)$/,
+    name: /^Meta Ads Manager then Credentials\s\(opens in a new tab\)$/,
   });
   expect(link.classList).toContain("crewlet-vendor-ui");
   expect(link.getAttribute("target")).toBe("_blank");

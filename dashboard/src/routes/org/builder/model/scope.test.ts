@@ -301,7 +301,7 @@ describe("what a lead's draft refuses", () => {
       "Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab.";
     const HANDLE =
       "Under another handle this is a new agent, and giving a new agent access at an integration takes Admin access.";
-    const cloud = { google_cloud: { enabled: true, level: "operator" } };
+    const access = { meta_ads: { enabled: true, level: "operate" } };
     const withAccess = builderReducer(INITIAL_BUILDER, {
       type: "load",
       mode: "edit",
@@ -309,9 +309,9 @@ describe("what a lead's draft refuses", () => {
         ...ENGINEERING,
         roles: [
           ...ENGINEERING.roles!,
-          { name: "Ops", handle: "ops", integrations: cloud },
-          { name: "Off", handle: "off", integrations: { google_cloud: { enabled: false } } },
-          { name: "Kept", handle: "kept", integrations: { google_cloud: { level: "operator" } } },
+          { name: "Ops", handle: "ops", integrations: access },
+          { name: "Off", handle: "off", integrations: { meta_ads: { enabled: false } } },
+          { name: "Kept", handle: "kept", integrations: { meta_ads: { level: "operate" } } },
         ],
       } as unknown as Record<string, unknown>),
       revision: "r1",
@@ -322,7 +322,7 @@ describe("what a lead's draft refuses", () => {
       const answer = recordIntent(withAccess, intent);
       return answer.ok ? null : [answer.refusal, answer.message];
     };
-    const enabled = ["integrations", "google_cloud", "enabled"];
+    const enabled = ["integrations", "meta_ads", "enabled"];
     for (const [intent, message] of [
       [
         { type: "updateSeat", target: seatKey("off"), set: [{ path: enabled, value: true }] },
@@ -332,7 +332,7 @@ describe("what a lead's draft refuses", () => {
         {
           type: "updateSeat",
           target: seatKey("qa"),
-          set: [{ path: ["integrations"], value: cloud }],
+          set: [{ path: ["integrations"], value: access }],
         },
         ACCESS,
       ],
@@ -341,7 +341,7 @@ describe("what a lead's draft refuses", () => {
           type: "addSeat",
           key: "new:p",
           placement,
-          data: { name: "Pat", handle: "pat", integrations: cloud },
+          data: { name: "Pat", handle: "pat", integrations: access },
         },
         ACCESS,
       ],
@@ -357,7 +357,7 @@ describe("what a lead's draft refuses", () => {
       {
         type: "updateSeat",
         target: seatKey("ops"),
-        set: [{ path: ["integrations", "google_cloud", "level"], value: "viewer" }],
+        set: [{ path: ["integrations", "meta_ads", "level"], value: "read" }],
       },
       { type: "replaceSeat", target: seatKey("off"), key: "new:f", handle: "idle" },
     ] as const) {
