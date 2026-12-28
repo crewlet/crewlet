@@ -252,17 +252,30 @@ var errEmailKeyUnread = errors.New("This server hasn't read the key yet that age
 // emailSendingShut is why this server may send no email now, for people to read, and nil where
 // it may.
 func (e *Engine) emailSendingShut() error {
-	if err := e.emailOn(); err != nil {
+	if err := e.emailForbidden(); err != nil {
 		return err
 	}
 	if held := e.emailSendingHeld(); held != nil {
 		return errors.New(held.Said)
 	}
+	// BEFORE ITS TEST SAYS SO, which is asked once a minute: the next email would hear the same.
+	return e.emailRelayShut()
+}
+
+// emailForbidden is why no email may leave this server now, whatever its way out. ONE THAT ANOTHER
+// SERVER HAS AGREED TO TAKE ASKS NO MORE THAN THAT: it is through already where the next one may be
+// turned away, as at a relay that takes so many logins at once and no more.
+func (e *Engine) emailForbidden() error {
+	if err := e.emailOn(); err != nil {
+		return err
+	}
+	if held := e.emailSendingHeld(); held != nil && held.Name != emailOutTest {
+		return errors.New(held.Said)
+	}
 	if e.emailKey() == nil {
 		return errEmailKeyUnread
 	}
-	// BEFORE ITS TEST SAYS SO, which is asked once a minute: the next email would hear the same.
-	return e.emailRelayShut()
+	return nil
 }
 
 // emailDeliverable leaves out what can't be delivered beside inHand. ONE EMAIL TO A DOMAIN AT A
@@ -327,7 +340,7 @@ func (e *Engine) tryEmail(ctx, work context.Context, book allEmails, road emailR
 		if !stays() {
 			return errEmailCut
 		}
-		return e.emailSendingShut()
+		return e.emailForbidden()
 	})
 	o, came := triedEmail(said, err)
 	if no, is := errors.AsType[*smtptalk.NoLogin](err); is {

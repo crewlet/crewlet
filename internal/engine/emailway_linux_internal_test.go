@@ -3,11 +3,14 @@
 package engine
 
 import (
+	"bufio"
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"io"
 	"net"
+	"net/http/httptest"
 	"net/netip"
 	"net/smtp"
 	"net/textproto"
@@ -21,9 +24,12 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/door"
 	"github.com/crewlet/crewlet/internal/email/mailready"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -250,5 +256,79 @@ func TestSwitchingOffSaysNoYes(t *testing.T) {
 		if state == email.StateAccepted || id == uuid.Nil {
 			t.Errorf("after the switch the book has an email %s that stands %s", id, state)
 		}
+	}
+}
+
+// hearsOneEmail is the relay's side of one email at l, whoever logs in and whatever it is, and what it
+// heard.
+func hearsOneEmail(l net.Listener) string {
+	conn, err := l.Accept()
+	if err != nil {
+		return err.Error()
+	}
+	defer func() { _ = conn.Close() }()
+	var heard strings.Builder
+	in, letter, answer := bufio.NewReader(conn), false, "220 hello\r\n"
+	for {
+		if _, err := io.WriteString(conn, answer); err != nil {
+			return heard.String()
+		}
+		line, err := in.ReadString('\n')
+		if heard.WriteString(line); err != nil {
+			return heard.String()
+		}
+		switch word := strings.TrimSpace(line); {
+		case letter && word != ".":
+			answer = ""
+		case word == "DATA":
+			letter, answer = true, "354 go on\r\n"
+		case strings.HasPrefix(word, "EHLO "):
+			answer = "250-example.com\r\n250 AUTH PLAIN\r\n"
+		case strings.HasPrefix(word, "AUTH "):
+			answer = "235 welcome\r\n"
+		default:
+			letter, answer = false, "250 fine\r\n"
+		}
+	}
+}
+
+// AN EMAIL GOES ALL THE WAY TO THE RELAY by what a server makes for itself: its own way there, and a
+// process behind its walls that speaks with the relay in this server's name.
+//
+// Mutations, each red: make the relay without this server's processes, or without its way outside.
+func TestAnEmailGoesAllTheWayToTheRelay(t *testing.T) {
+	t.Parallel()
+	certified := httptest.NewTLSServer(nil) // with a certificate that is good for example.com
+	defer certified.Close()
+	l, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: certified.TLS.Certificates})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	heard, asked := make(chan string, 1), ""
+	go func() { heard <- hearsOneEmail(l) }()
+
+	e := aWorld(mailOne).asks(emailNode(coordmem.NewFleet(), "node-a", emailCompany(t, relayedDoc)))
+	t.Cleanup(e.closeEmailProcesses)
+	e.email.world.relay = func(ctx context.Context, address string) (net.Conn, error) {
+		asked = address
+		return new(net.Dialer).DialContext(ctx, "tcp", l.Addr().String())
+	}
+	knowsPassword(e, "correct horse")
+	hasEmail(e, func(m *config.Email) { m.Relay.Host, m.Relay.Port = "example.com", 465 })
+	a, _ := e.relayAccount(e.Company())
+	a.Roots = x509.NewCertPool()
+	a.Roots.AddCert(certified.Certificate())
+	from, err := mailtext.ParseAddress("maya@agents.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := e.emailRelay().Try(t.Context(), a, smtptalk.Delivery{Name: "mx.agents.example.com", From: from, To: from}, []byte(theLetter),
+		func(context.Context) error { return nil })
+	if err != nil || got.Outcome != smtptalk.Delivered || asked != "example.com:465" {
+		t.Fatalf("at %q the email comes to %+v, %v", asked, got, err)
+	}
+	if said := <-heard; strings.Count(said, "EHLO mx.agents.example.com\r\n") != 1 || !strings.Contains(said, "\r\nDATA\r\n"+theLetter+".\r\n") {
+		t.Errorf("the relay heard %q", said)
 	}
 }
