@@ -51,7 +51,7 @@ subcommand below is served by it.
 | `crewlet fleet broker credential [config] -o FILE` | Write the operator key a clustered member's broker admits on its loopback client listener, derived from this host's `secrets.keys`, to a `0600` file (never the terminal), and print the `nats` invocation that reaches the broker with it, from this host only. Token takes `admin` |
 | `crewlet feeds dead-letters [config] [-json]` | The wake feeds' dead letters (records no node could read in the hour each was handed back), from a running node: per entry, by the id `discard` names, its feed, why no node read it, where its record was delivered from, how long ago kept and how long left. A feed the node could not list is named with its error and **exits non-zero**. Token takes `admin` |
 | `crewlet feeds discard <id> -confirm <id>` | Give up one dead letter's wake for good (an entry no build will read, such as a record sealed under a key retired from every node); no node will derive it. Token takes `admin` |
-| `crewlet email status [config] [-json]` | Whether your agents have [email](../concepts/email.md), every reason why not, what to enter in the DNS, and how each server stands. See [`crewlet email`](#crewlet-email) |
+| `crewlet email status [config] [-json]` | Whether your agents have [email](../concepts/email.md), every reason why not, what to enter in the DNS and at each listed system, and how each server stands. See [`crewlet email`](#crewlet-email) |
 | `crewlet email stop [config] [-reason TEXT]` | Stop agents' email on every server at once, whatever the settings say, until somebody lifts the stop. Asks why where `-reason` is left out |
 | `crewlet email resume [config] [-yes]` | Show that stop, ask, and lift it, which turns nothing on |
 | `crewlet email list [config] [-agent HANDLE] [-address A] [-ref REF] [-largest]` | What your agents got and sent by email, whom Crewlet took each writer for, and why an email is where it is |
@@ -2185,6 +2185,8 @@ Your agents' [email](../concepts/email.md): how it stands, the stop beside the s
 **`status`** prints whether there is email and, where there is none, every reason with what to do about it; the stop, with who set it, when and why; and a row for each server: how its **door** stands (`off`, `shut` until every test says yes, or `open`), since when, and the address it sends from. Under that comes each server's tests, a `no` or `can't tell` with what was found and what to do. A server whose Crewlet says nothing of email is listed as such.
 
 Between the two stand [the DNS entries](../concepts/email.md#the-dns-entries) that email needs, with email off too: type, name and value, the value alone on its line to copy, and whether the entry stands. A long value comes in pieces as well. The reverse name comes last, since you set it where you rent the server. There are none before the settings name a mail `domain`.
+
+Below them stands the address of each [system](../concepts/email.md#systems-and-sign-ups) that you listed, to enter there. Give it to nobody else: it is what lets an email start the system's job.
 
 **`stop`** stops email on every server a moment later: none takes, checks or sends any. It needs a reason of at most 500 characters, for whoever comes to lift it, and asks for one where `-reason` is left out. Where email is stopped already it changes nothing and prints that stop.
 

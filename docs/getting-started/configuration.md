@@ -363,6 +363,8 @@ is for, and what turning email on asks for.
 | `contact` | none | Where somebody turns when an email went wrong, on the public internet: an https address, or an email address at neither `domain` nor `server_name`. At most 254 characters. |
 | `footer` | none | The company's details, below every email an agent sends. At most 1000 characters, never a credential, and no `${VAR}`: nothing looks one up here. |
 | `postmaster` | none | The agent, by handle, who reads what is written to `postmaster` and `abuse`. |
+| `systems` | none | The programs whose emails start a job, such as whoever sends the bills: at most 100, each with the four fields [below](#a-system-that-sends-email). |
+| `signups` | none | The sites that agents may sign up at by themselves, each by the domain its emails come from, such as `tool.example.com` ([Systems and sign-ups](../concepts/email.md#systems-and-sign-ups)). At most 100, each held to the rules of a system's `from`. |
 | `checks.model` | none | The model that reads every email, in and out: a `providers.llm` key or `fleet:<key>`, held to the rule of [Ask Crewlet's model](#ask-crewlet). |
 | `checks.second_model` | none | The model that has to agree before an email is refused, held to the same rule. It shares no entry with `checks.model`, and one model on both, or two from one provider, bring a warning. |
 | `checks.token_budget` | none | What the two checks together may spend, in the shape of [a token budget](#token-budgets), on top of the company's. Writers no agent has answered yet may have [half of it](../concepts/email.md#who-goes-first). |
@@ -374,6 +376,17 @@ An email budget is `received` and `sent`, each with the windows of a token
 budget (`day`, `week`, `month`), under the same rules and the same warnings. A
 direction with no figure keeps its default, and one with a figure replaces it
 whole ([Email budgets](../concepts/email.md#email-budgets)).
+
+#### A system that sends email
+
+Each entry of `systems` has all four:
+
+| Field | Meaning |
+|---|---|
+| `name` | What the system is called, such as `Bills`: one line of at most 64 characters, and no other system's name. Its [address](../concepts/email.md#a-private-address) is made of the name, so another name is another address. |
+| `from` | The domain it writes from, such as `billing.example.net`: what stands behind the @ of its `From` line. An email counts only where SPF or DKIM proves that domain or a name below it. Refused are a mail service such as `gmail.com`, an ending that many owners share, and a name at your agents' own `domain`. |
+| `agent` | The agent, by handle, that each of its emails wakes. |
+| `task` | The job that each of its emails starts, in your own words. At most 4000 characters, never a credential, and no `${VAR}`: nothing looks one up here. |
 
 ---
 ## Providers

@@ -37,6 +37,9 @@
   - `internal/engine.TestNothingLeavesUnchecked`
   - `internal/engine.TestEveryStepSurvivesADeath`
   - `internal/engine.TestTheirWordsReachNoAgent`
+  - `internal/engine.TestAGuessedAddressDoesNotExist`
+  - `internal/engine.TestASignUpAddressTakesItsSiteAlone`
+  - `internal/api/queries.TestAnAdminReadsASystemsAddress`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -50,6 +53,12 @@ model of the company's choice, in both directions, before it reaches the agent o
 leaves. No person stands in between. The agent that reads is the company's normal
 one, with every tool it always has, so while email is on no agent's commands run
 on the engine's own machine.
+
+A program that the company listed, a system or a site that an agent signs up at,
+writes to an address of its own. The engine makes that address with a secret of
+the company's, takes there only what is proven to come from that one writer, and
+nobody answers. The address is a credential: an administrator or its agent sees
+it, and nobody else.
 
 What no agent reads or wrote needs no model: a fixed sentence of the engine's
 own, such as the one for whoever waited in vain, and an automatic reply or a
