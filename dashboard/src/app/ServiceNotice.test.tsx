@@ -12,7 +12,7 @@ import { SessionReading } from "~/lib/frameSession.ts";
 import { ViewerProvider } from "~/lib/viewer.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import type { OrgServices } from "~/contract/services.ts";
-import type { ChatVendor } from "~/protocol/types.ts";
+import type { ServiceVendor } from "~/protocol/types.ts";
 import { withDerived } from "~/test/org.ts";
 import {
   ServiceNotice,
@@ -51,7 +51,7 @@ function mount(
   path: string[],
   services: OrgServices,
   grants: string[],
-  vendor: ChatVendor | null = null,
+  vendor: ServiceVendor | null = null,
 ): void {
   const store = new Store();
   store.applyOrg(withDerived({ name: "Acme", roles: [], services }));
@@ -62,7 +62,8 @@ function mount(
     handle: "lee",
     grants,
     acts: [],
-    chat_vendor: vendor,
+    chat_vendor: service === "chat" ? vendor : null,
+    tracker_vendor: service === "tracker" ? vendor : null,
   };
   (socket as unknown as { query: (what: string) => Promise<unknown> }).query = (what) =>
     what === "viewer" ? Promise.resolve(viewer) : new Promise(() => {});
@@ -87,7 +88,7 @@ const JIRA: OrgServices = { tracker: "jira", knowledge: "doclet", chat: "chatlet
 // Admin again and the first case finds none.
 test("a reader without Admin is told in place and offered the service's own page", async () => {
   mount("tracker", ["worklet"], JIRA, ["worklet"]);
-  expect(await screen.findByText("Jira handles this company's work")).toBeTruthy();
+  expect(await screen.findByText("This company keeps its work in Jira")).toBeTruthy();
   expect(screen.getByText("Worklet is not in use here.")).toBeTruthy();
   const link = await screen.findByRole("link", { name: "See what is built into Crewlet" });
   expect(link.getAttribute("href")).toBe("#/company/integrations/worklet");
@@ -185,6 +186,25 @@ test("each hidden place says why it is not here", () => {
   expect(
     noticeTitle("code", { tracker: "jira", knowledge: "confluence", chat: "none", code: "none" }),
   ).toBe("Crewlet is not hosting git repositories for this company");
+});
+
+// AN APP THAT KEEPS THE WORK IS NAMED to a reader the viewer answer names it to, one
+// holding Worklet, and said to be another app to anybody else. Mutation: take the chat's
+// vendor for the tracker's, or say that nothing keeps the work.
+test("an address under Worklet names the app that keeps the company's work", async () => {
+  const moved: OrgServices = {
+    tracker: "vendor",
+    knowledge: "doclet",
+    chat: "chatlet",
+    code: "none",
+  };
+  mount("tracker", ["worklet"], moved, ["worklet"], {
+    name: "acme_tracker",
+    title: "Acme Tracker",
+  });
+  expect(await screen.findByText("This company keeps its work in Acme Tracker")).toBeTruthy();
+  expect(screen.getByText("Worklet is not in use here.")).toBeTruthy();
+  expect(noticeTitle("tracker", moved)).toBe("This company keeps its work in another app");
 });
 
 // CHATLET IS A CREWLET SERVICE LIKE THE OTHER TWO: an address under it, on a

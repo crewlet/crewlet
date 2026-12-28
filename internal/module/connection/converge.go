@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -47,6 +48,10 @@ type Pass struct {
 	// PublicURL is this deployment's own address, empty where it has none,
 	// and PublicURLKey the setting it comes from.
 	PublicURL, PublicURLKey string
+
+	// Projects are those of the company's chart, where this connection is its tracker,
+	// and nil at every other.
+	Projects []org.Declared
 
 	Now time.Time
 }
@@ -121,12 +126,19 @@ func (c *Connection) Converge(ctx context.Context, p Pass) ([]integration.Findin
 		checked = slices.DeleteFunc(checked, func(f integration.Finding) bool { return f.Title == signInMayNot })
 	}
 	findings = append(findings, checked...)
-	if err != nil || len(left) > 0 || !c.Module.Webhook.Registers(module.AddressCompany) || p.PublicURL == "" || no {
-		// The vendor would say no to the webhook for the same reason.
+	if err != nil || len(left) > 0 || no {
+		// The vendor would say no to all that follows for the same reason.
 		return findings, err
 	}
-	hooked, err := c.registered(ctx, p)
-	return append(findings, hooked...), err
+	if c.Module.Webhook.Registers(module.AddressCompany) && p.PublicURL != "" {
+		hooked, unhooked := c.registered(ctx, p)
+		findings = append(findings, hooked...)
+		if unhooked != nil {
+			return findings, unhooked
+		}
+	}
+	lacking, err := c.lacking(ctx, p)
+	return append(findings, lacking...), err
 }
 
 // baseFinding is what is wrong with the connection that c rests on, which is where it is

@@ -718,6 +718,7 @@ var contract = []Entry{
 	{"SettingRow", ReadInterface, "internal/api.TestTheDashboardReadsExactlyTheSettingsTheEngineSends"},
 	{"SettingGroup", ReadUnion, "internal/api.TestTheDashboardReadsExactlyTheSettingsTheEngineSends"},
 	{"SettingKind", ReadUnion, "internal/api.TestTheDashboardReadsExactlyTheSettingsTheEngineSends"},
+	{"ChoiceOption", ReadInterface, "internal/api.TestTheDashboardReadsExactlyTheSettingsTheEngineSends"},
 
 	// signin.ts
 	{"SignInPolicyAnswer", ReadInterface, "internal/api.TestTheDashboardReadsExactlyTheSignInPolicyTheEngineSends"},

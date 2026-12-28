@@ -85,6 +85,8 @@ A unit's `project` and `space` name its project and container on whichever backe
 
 > **No migration between them.** Switching `tracker.backend` moves nothing, either way, and the engine does not offer to: a half-migrated tracker is worse than either and undetectable from outside. Choose once, per company.
 
+**A tracker from a module.** An installed module can keep the company's work in another app; the question before its install says so. See [Configuration § Tracker](configuration.md#tracker).
+
 ### Atlassian (Jira + Confluence Cloud or Data Center)
 
 Atlassian runs the tracker and wiki; agents work them through per-agent Atlassian identities. Setup is manual: Atlassian has no service-account-provisioning API a CLI can drive.

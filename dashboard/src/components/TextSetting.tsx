@@ -5,7 +5,7 @@
  *
  * The number's twin (`LimitSetting`), on the same editor (`SettingEditor`):
  * the field is the kind's (a line of text, a zone, a space key with its Off, a
- * list of keys, or a switch), and the rest is the one write path. No rule of
+ * list of keys, a switch, or a choice), and the rest is the one write path. No rule of
  * the value is checked here: every save is the engine's to check first, and a
  * refusal is said in the words its rule wrote for a person (`lib/settings.ts`).
  */
@@ -46,7 +46,7 @@ export function TextSetting({
   area,
   reread,
   onApplied,
-  words = settingWords,
+  words = (value) => row.choices?.find((c) => c.value === value)?.title ?? settingWords(value),
   offWords = "Off",
   valueWords = "Another space",
   hint,
@@ -155,6 +155,24 @@ export function TextSetting({
                       value: z,
                       label: z,
                     })),
+                  ]}
+                  onChange={(next) =>
+                    set(next === "" ? { mode: "default" } : { mode: "value", value: String(next) })
+                  }
+                />
+              );
+            case "choice":
+              return (
+                <Select
+                  id={id}
+                  ariaLabel={label}
+                  aria-describedby={describedBy}
+                  disabled={busy}
+                  error={error}
+                  value={state.mode === "value" ? String(state.value) : ""}
+                  options={[
+                    { value: "", label: `Default (${defaultWords})` },
+                    ...(row.choices ?? []).map((c) => ({ value: c.value, label: c.title })),
                   ]}
                   onChange={(next) =>
                     set(next === "" ? { mode: "default" } : { mode: "value", value: String(next) })

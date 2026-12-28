@@ -307,3 +307,34 @@ test("a connection whose agents may ask to spend has its caps per account", asyn
   await screen.findByRole("heading", { name: "At Acme Desk" });
   expect(screen.queryByRole("heading", { name: "Spending caps" })).toBeNull();
 });
+
+// WHERE THE COMPANY KEEPS ITS WORK IS CHOSEN ON THE APP'S PAGE, where the engine says that
+// this app can keep it: one connected for its tools alone has the row too, and an app that
+// keeps no work has none. Mutation: show the row on every connection.
+test("an app that keeps work has the company's work tracker on its page", async () => {
+  const row = (choices: string[]) => ({
+    settings: [
+      {
+        key: "tracker.backend",
+        group: "tracker",
+        kind: "choice",
+        value: "worklet",
+        default: "worklet",
+        set: false,
+        off: false,
+        has_off: false,
+        choices: ["worklet", ...choices, "none"].map((value) => ({ value, title: value })),
+      },
+    ],
+  });
+  await open(SETTINGS, ["desk"], undefined, { answers: { settings: row(["desk"]) } });
+  expect((await screen.findByRole("row", { name: /Work tracker/ })).textContent).toContain(
+    "worklet",
+  );
+  expect(screen.getByRole("button", { name: "Change Work tracker" })).toBeTruthy();
+  cleanup();
+
+  await open(SETTINGS, ["desk"], undefined, { answers: { settings: row(["desk_eu"]) } });
+  expect(await screen.findByRole("heading", { name: "At Acme Desk" })).toBeTruthy();
+  expect(screen.queryByRole("row", { name: /Work tracker/ })).toBeNull();
+});

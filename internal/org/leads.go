@@ -40,6 +40,39 @@ var (
 	}
 )
 
+// Declared is a scope, in the spelling it is compared under, and who wrote it down.
+type Declared struct {
+	Scope string
+
+	// By is each unit and seat that did, by name, in the chart's order.
+	By []string
+}
+
+// Declares is each scope that a unit or a seat of the chart declares, sorted. A seat inside
+// a unit counts too: it writes where its own says ([Organization.LeadsBy] asks who owns one).
+func (o *Organization) Declares(s Scope) []Declared {
+	if o == nil {
+		return nil
+	}
+	by := map[string][]string{}
+	add := func(scope, name string) {
+		if scope = NormalizeScope(scope); scope != "" {
+			by[scope] = append(by[scope], name)
+		}
+	}
+	for u := range o.AllUnits() {
+		add(s.OfUnit(u), u.Name)
+	}
+	for r := range o.AllRoles() {
+		add(s.OfRole(r), r.Name)
+	}
+	out := make([]Declared, 0, len(by))
+	for _, scope := range slices.Sorted(maps.Keys(by)) {
+		out = append(out, Declared{Scope: scope, By: by[scope]})
+	}
+	return out
+}
+
 // LeadReport is what a walk found besides the mapping.
 //
 // RETURNED rather than logged, so the org model owes nothing to a logger and

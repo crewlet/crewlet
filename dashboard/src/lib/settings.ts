@@ -12,7 +12,7 @@
  * shape and whether a zone exists are each the validator's, and every save is
  * checked by the engine first (the dry run), whose refusal says it in a
  * person's words. What a field reads is only what it holds: text, a zone, a
- * key, a list, or a switch.
+ * key, a list, a switch, or one of the choices the engine names.
  *
  * # The default is the key's absence
  *

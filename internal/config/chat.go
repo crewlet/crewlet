@@ -205,7 +205,7 @@ var chatVendors = []chatVendor{
 
 // vendorChat is a vendor's chat that a company declares.
 type vendorChat struct {
-	VendorChat
+	VendorApp
 	// declaredAt is where, which is what a refusal tells an author to take out.
 	declaredAt Path
 	// contactKey is where a seat's `contact` has the person's account there
@@ -223,7 +223,7 @@ func (c *Company) vendorChats() []vendorChat {
 	var out []vendorChat
 	for _, vendor := range chatVendors {
 		if path := vendor.declaredAt(c); path != nil {
-			out = append(out, vendorChat{VendorChat{Name: vendor.name, Title: vendor.title}, path, vendor.contactKey})
+			out = append(out, vendorChat{VendorApp{Name: vendor.name, Title: vendor.title}, path, vendor.contactKey})
 		}
 	}
 	apps := c.peopleApps()
@@ -232,7 +232,7 @@ func (c *Company) vendorChats() []vendorChat {
 		if !read || d.Jobs.Chat == nil {
 			continue
 		}
-		chat := vendorChat{declaredAt: entry(field("integrations"), name), VendorChat: VendorChat{Name: name,
+		chat := vendorChat{declaredAt: entry(field("integrations"), name), VendorApp: VendorApp{Name: name,
 			Title: module.ConnectionName(d.Title, c.ConnectionOf(name), name)}}
 		if apps[name].Mention != nil {
 			chat.contactKey = org.AccountKey(name)
@@ -252,9 +252,10 @@ func chatVendorNamed(name string) (chatVendor, bool) {
 	return chatVendor{}, false
 }
 
-// VendorChat is somebody else's chat that a company is on.
-type VendorChat struct {
-	// Name is the chat's own, which its wakes and what its tools deliver are
+// VendorApp is somebody else's app that does a job of the company's: its chat, or its
+// tracker.
+type VendorApp struct {
+	// Name is the app's own, which its wakes and what its tools deliver are
 	// filed under: a connection's where it is one. Title is how a sentence
 	// names it to a person.
 	Name, Title string
@@ -262,9 +263,9 @@ type VendorChat struct {
 
 // VendorChat is the vendor's chat this company is on, and false where it talks
 // on the engine's own or on none.
-func (c *Company) VendorChat() (VendorChat, bool) {
+func (c *Company) VendorChat() (VendorApp, bool) {
 	chat, on := c.onVendorChat()
-	return chat.VendorChat, on
+	return chat.VendorApp, on
 }
 
 func (c *Company) onVendorChat() (vendorChat, bool) {
