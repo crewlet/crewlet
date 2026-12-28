@@ -12,12 +12,12 @@ import (
 // model says about it (ADR-0132); an email is checked against all of them. It
 // holds every call answered (failed ones left out) as the text the model was
 // handed. In memory for the turn's life, shared by derived Turns as [Lookups]
-// is; a resumed segment starts empty, so a call from before the park cannot be
-// cited.
+// is; a resumed segment has none from before the park ([Seen.Lost]).
 //
-// Bounded at [MaxSeenBytes], oldest dropped first, each drop counted against its
-// tool so a citation of a dropped call is told apart from one never made. A
-// single answer past the bound is not kept. Nil is safe: no call seen.
+// Bounded at [MaxSeenBytes], oldest dropped first, each answer that is gone
+// counted against its tool, so a citation of it is told apart from one of a call
+// never made. A single answer past the bound is not kept. Nil is safe: no call
+// seen.
 type Seen struct {
 	mu      sync.Mutex
 	answers []Answer
@@ -38,6 +38,9 @@ type Answer struct {
 	Origin string
 	Args   map[string]any
 	Output string
+	// OnlyReads is whether the tool is known to change nothing, so that no other one can give
+	// back what the call was given.
+	OnlyReads bool
 }
 
 // Given is every text among the arguments of the call, however deep it stands: what whoever
@@ -75,7 +78,7 @@ func (s *Seen) Note(a Answer) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(a.Output) > MaxSeenBytes {
-		s.drop(a.Tool)
+		s.drop(a.Tool, 1)
 		return
 	}
 	s.answers = append(s.answers, a)
@@ -84,19 +87,29 @@ func (s *Seen) Note(a Answer) {
 		oldest := s.answers[0]
 		s.answers = s.answers[1:]
 		s.bytes -= len(oldest.Output)
-		s.drop(oldest.Tool)
+		s.drop(oldest.Tool, 1)
 	}
 }
 
-func (s *Seen) drop(tool string) {
+// Lost counts n answers of tool that the turn was handed before this segment of it began.
+func (s *Seen) Lost(tool string, n int) {
+	if s == nil || n <= 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.drop(tool, n)
+}
+
+func (s *Seen) drop(tool string, n int) {
 	if s.dropped == nil {
 		s.dropped = map[string]int{}
 	}
-	s.dropped[tool]++
+	s.dropped[tool] += n
 }
 
 // Of is every answer the turn still holds of tool, the newest first, and how
-// many of its answers the bound dropped.
+// many of its answers it had and holds no more.
 func (s *Seen) Of(tool string) (answers []Answer, dropped int) {
 	if s == nil {
 		return nil, 0
@@ -111,8 +124,8 @@ func (s *Seen) Of(tool string) (answers []Answer, dropped int) {
 	return answers, s.dropped[tool]
 }
 
-// All is every answer the turn still holds, the newest first, and how many the bound
-// dropped.
+// All is every answer the turn still holds, the newest first, and how many it had and holds no
+// more.
 func (s *Seen) All() (answers []Answer, dropped int) {
 	if s == nil {
 		return nil, 0
