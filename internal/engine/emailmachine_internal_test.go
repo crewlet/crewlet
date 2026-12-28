@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -31,10 +32,8 @@ func sizedNode(mib int, c *Company, roles ...string) *Engine {
 
 // EMAIL NEVER KEEPS A NODE FROM STARTING, nor from taking a revision on: where its memory holds
 // no line for email beside what it can't do without, it keeps none and is no larger than it was.
-// And a line for email is kept before one for a module's programs, which run without theirs.
 //
-// Mutations, each red: hold a node to email's line; keep the programs' first; judge a revision's
-// runs beside the line.
+// Mutations, each red: hold a node to email's line; judge a revision's runs beside the line.
 func TestEmailNeverKeepsANodeFromStarting(t *testing.T) {
 	t.Parallel()
 	c := emailCompany(t, emailDoc)
@@ -83,6 +82,67 @@ func TestEmailNeverKeepsANodeFromStarting(t *testing.T) {
 	e.boxMemory.Store(&boxMemory{memory: int64(least) << 20, engine: lines.Kept() - lines.Boxes})
 	if err := e.boxesWanted(t.Context(), c.Config); err != nil {
 		t.Errorf("the first revision with email is refused: %v", err)
+	}
+}
+
+// EMAIL'S LINE IS KEPT FIRST among those that a node may do without: a server too small for it takes no
+// email, while a module's programs and Ask Crewlet's box run without theirs. So on a node with room for
+// one line it is email's.
+//
+// Mutation: keep one of the other two first.
+func TestEmailsLineIsKeptFirst(t *testing.T) {
+	t.Parallel()
+	c := emailCompany(t, strings.Replace(emailDoc, "  sandbox:\n", "    asks: {model: haiku}\n  sandbox:\n", 1)+
+		"assistant: {model: asks}\n"+moduletest.Installed).Config
+	if err := c.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: programmedDesk}); err != nil {
+		t.Fatal(err)
+	}
+	without := *c
+	without.Email.Enabled = false
+	keeps := func(mib int, c *config.Company) nodebudget.Node {
+		e := sizedNode(mib, nil)
+		e.holdCompanyWork(e.boot, c)
+		return e.budgetNode(e.boot)
+	}
+	enough := sort.Search(64<<10, func(mib int) bool { return keeps(mib, c).Email > 0 })
+	if n := keeps(enough, c); n.Programs || n.Assistant {
+		t.Errorf("from %d MiB on it keeps a line for email, and then also for programs %v and for questions %v", enough, n.Programs, n.Assistant)
+	}
+	if n := keeps(enough, &without); !n.Programs || !n.Assistant {
+		t.Errorf("the premise: with %d MiB and no email it keeps a line for programs %v and for questions %v", enough, n.Programs, n.Assistant)
+	}
+}
+
+// A NODE SAYS ONCE THAT IT KEEPS NO MEMORY FOR EMAIL: as it starts without room for it, or with the first
+// revision that gives the agents email, after its lines were sized without, and not with every one since.
+//
+// Mutations, each red: say it in only one of the two; with each revision; or of a node that keeps it.
+func TestANodeSaysOnceThatItKeepsNoMemoryForEmail(t *testing.T) {
+	logs, c := captureLogs(t), emailCompany(t, emailDoc)
+	small, large, late := sizedNode(2<<10, nil), sizedNode(64<<10, nil), sizedNode(64<<10, nil)
+	for _, step := range []struct {
+		what string
+		does func()
+		said int
+	}{
+		{"one starts without room for it", func() { small.holdCompanyWork(small.boot, c.Config) }, 1},
+		{"one starts with it", func() { large.holdCompanyWork(large.boot, c.Config) }, 0},
+		{"one starts without email", func() { late.holdCompanyWork(late.boot, &config.Company{}) }, 0},
+		{"that one gets email", func() { late.linesUnreserved(t.Context(), c.Config, 64<<30) }, 1},
+		{"it gets another revision", func() { late.epoch.current.Store(c); late.linesUnreserved(t.Context(), c.Config, 64<<30) }, 0},
+		{"the one with a line gets a revision", func() { large.linesUnreserved(t.Context(), c.Config, 64<<30) }, 0},
+	} {
+		before := len(logs.records(t))
+		step.does()
+		said := 0
+		for _, line := range logs.records(t)[before:] {
+			if line["msg"] == "node_email_memory_unreserved" {
+				said++
+			}
+		}
+		if said != step.said {
+			t.Errorf("as %s it was said %d times, want %d", step.what, said, step.said)
+		}
 	}
 }
 
