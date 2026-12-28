@@ -265,17 +265,20 @@ func (e *Engine) emailDoorOpen() bool {
 	return e.email.server.state == coord.MailOpen
 }
 
-// emailSendingHeld is the first test that holds back what agents send from this node, as it was last
-// asked, nil while none does: one that says no, and until all of them have once said yes also one
-// that can't tell or hasn't answered. After that "can't tell" holds nothing back. WHAT WAS SAID OF
-// ANOTHER WAY OUT counts for nothing.
+// emailSendingHeld is the first test that holds back what agents send from this node, nil while none does.
 func (e *Engine) emailSendingHeld() *coord.MailTest {
-	way := leavesBy(e.Company())
 	s := &e.email.server
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.holding(e.emailTests(), leavesBy(e.Company()))
+}
+
+// holding is the first of tests that holds back what leaves by way, as it was last asked: one that says
+// no, and until all of them have once said yes also one that can't tell or hasn't answered. After that
+// "can't tell" holds nothing back. WHAT WAS SAID OF ANOTHER WAY OUT counts for nothing.
+func (s *emailServer) holding(tests []emailTest, way emailLeavesBy) *coord.MailTest {
 	var unsaid *coord.MailTest
-	for _, t := range e.emailTests() {
+	for _, t := range tests {
 		last, asked := s.found[t.name]
 		if asked && leavesBy(last.of) != way {
 			last, asked = emailFound{}, false
@@ -304,6 +307,8 @@ func (e *Engine) mailStatus() *coord.MailStatus {
 	if s.state != "" {
 		out.State, out.Since = s.state, s.since
 	}
+	// AN OPEN DOOR COMES FIRST: only behind one does a step of an email run here ([emailNeedsOpen]).
+	out.Sends = s.state == coord.MailOpen && s.holding(e.emailTests(), leavesBy(e.Company())) == nil
 	for _, t := range e.emailTests() {
 		if f, asked := s.found[t.name]; asked {
 			out.Tests = append(out.Tests, f.MailTest)

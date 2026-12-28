@@ -475,7 +475,7 @@ is rows now, each a key of its own and each held to
 | what the boxes on Kubernetes use, on the node that counts them | `box_pods_status.<node>` | 697 bytes |
 | what the node logged at error in the last hour, at most 16 names | `error_status.<node>` | 12,904 bytes |
 | the alarms about the company's models, tool servers and nodes, as the node judges them, at most 64 | `alarm_status.<node>` | 14,220 bytes |
-| the node's part in agents' email: what its build carries of it, its door and what its tests found, at most 16 | `mail_status.<node>` | 12,064 bytes |
+| the node's part in agents' email: what its build carries of it, its door and what its tests found, at most 16 | `mail_status.<node>` | 12,077 bytes |
 
 Growth is a row of its own: 32 signals take nearly half of the bound alone,
 which the node's own row has no room for. So are the machine's, which moves with

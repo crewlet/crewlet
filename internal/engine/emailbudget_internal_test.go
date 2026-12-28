@@ -26,7 +26,7 @@ import (
 
 // budgetedDoc is a company in which one agent has a budget of its own.
 var budgetedDoc = strings.NewReplacer("  postmaster: maya\n", `  postmaster: maya
-  budget: {received: {day: 4, month: 100}, sent: {week: 40}}
+  budget: {received: {day: 4, month: 100}, sent: {week: 4}}
   seat_budget: {received: {day: 3}, sent: {day: 10}}
 `, "  - {name: Maya, llm: big}\n", `  - {name: Maya, llm: big, email_budget: {sent: {day: 5}}}
   - {name: Ben, llm: big}
@@ -114,10 +114,13 @@ func (b *askedBook) takes(t *testing.T, from string, bySPF bool, to ...string) e
 // WHOEVER RUNS THE COMPANY SEES WHAT IS LEFT OF EACH BUDGET, received and sent apart and window by
 // window: of the company's, of one that an agent has for itself, and of any other agent's that is
 // nearly used up, since that agent takes nothing more soon. What is kept for answers still to come
-// is not left. A budget names the setting it stands at, and the slow start of a young domain none.
+// is not left. What one more email hears is said of the whole and of the new writers' half, with a
+// date only where one is known. A budget names the setting it stands at, and the slow start of a young
+// domain none.
 //
-// Mutation: show every agent, or none without a budget of its own; count what is kept as left; or
-// name a setting for the slow start.
+// Mutation: show every agent, or none without a budget of its own; count what is kept as left; have
+// the half hear what the whole does, or a date where only answers still to come fill a budget; or name
+// a setting for the slow start.
 func TestTheStatusSaysWhatIsLeftOfEachEmailBudget(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -134,28 +137,34 @@ func TestTheStatusSaysWhatIsLeftOfEachEmailBudget(t *testing.T) {
 			t.Fatal(err)
 		}
 		// What each line says: used and kept of the limit, then of the new writers' half.
+		room := func(r EmailRoom) string {
+			said := fmt.Sprintf("%d+%d of %d, %d left, %s, %s", r.Used, r.Held, r.Limit, r.Left, r.State, r.May)
+			if !r.Until.IsZero() {
+				said += " until " + r.Until.Format(time.DateOnly)
+			}
+			return said
+		}
 		var got []string
 		for _, b := range state.Budgets {
-			got = append(got, fmt.Sprintf("%s %s a %s: %d+%d of %d, %d left, %s; new %d+%d of %d, %d left, %s; at %s",
-				cmp.Or(b.Agent, "all"), b.Counts, b.Period, b.Used, b.Held, b.Limit, b.Left, b.State,
-				b.New.Used, b.New.Held, b.New.Limit, b.New.Left, b.New.State, cmp.Or(b.Setting, "none")))
+			got = append(got, fmt.Sprintf("%s %s a %s: %s; new %s; at %s", cmp.Or(b.Agent, "all"), b.Counts, b.Period, room(b.EmailRoom),
+				room(b.New), cmp.Or(b.Setting, "none")))
 			if want := period.At(b.Period, time.Now().UTC(), time.UTC).End; !b.ResetsAt.Equal(want) {
 				t.Errorf("%s starts anew at %s, want %s", got[len(got)-1], b.ResetsAt, want)
 			}
 		}
 		want := []string{
-			"all received a day: 2+0 of 4, 2 left, ok; new 2+0 of 2, 0 left, refusing; at email.budget.received.day",
-			"all received a month: 2+0 of 100, 98 left, ok; new 2+0 of 50, 48 left, ok; at email.budget.received.month",
-			"all sent a day: 0+2 of 50, 48 left, ok; new 0+2 of 25, 23 left, ok; at none",
-			"all sent a week: 0+2 of 40, 38 left, ok; new 0+2 of 20, 18 left, ok; at email.budget.sent.week",
-			"maya sent a day: 0+1 of 5, 4 left, ok; new 0+1 of 3, 2 left, ok; at email_budget.sent.day",
+			"all received a day: 2+0 of 4, 2 left, ok, yes; new 2+0 of 2, 0 left, refusing, later until 2000-01-02; at email.budget.received.day",
+			"all received a month: 2+0 of 100, 98 left, ok, yes; new 2+0 of 50, 48 left, ok, yes; at email.budget.received.month",
+			"all sent a day: 0+2 of 50, 48 left, ok, yes; new 0+2 of 25, 23 left, ok, yes; at none",
+			"all sent a week: 0+2 of 4, 2 left, ok, yes; new 0+2 of 2, 0 left, refusing, later; at email.budget.sent.week",
+			"maya sent a day: 0+1 of 5, 4 left, ok, yes; new 0+1 of 3, 2 left, ok, yes; at email_budget.sent.day",
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("the budgets are\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
 
 		// ONE THAT EVERY AGENT HAS IS SHOWN ONCE IT IS NEARLY USED UP.
-		e.epoch.current.Store(emailCompany(t, strings.Replace(budgetedDoc, "received: {day: 4, month: 100}", "received: {day: 100}", 1)))
+		e.epoch.current.Store(emailCompany(t, strings.Replace(budgetedDoc, "{received: {day: 4, month: 100}, sent: {week: 4}}", "{received: {day: 100}}", 1)))
 		*c = *e.Company()
 		b.takes(t, "writer@client-8.example", true, "ben")
 		b.takes(t, "writer@client-9.example", true, "ben")

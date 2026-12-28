@@ -10174,7 +10174,8 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
   "systems": [{"name": "Bills", "from": "billing.example.net", "agent": "maya", "address": "system.k7f3q9m2ab@agents.example.com"}],
   "way_in": null,
   "budgets": [],
-  "nodes": [{"node": "node-a", "server": true, "said": true, "carries": 0, "state": "off", "takes": false, "address": "203.0.113.7", "tests": []}]
+  "nodes": [{"node": "node-a", "server": true, "said": true, "carries": 0, "state": "off", "takes": false, "sends": false,
+             "address": "203.0.113.7", "tests": []}]
 }
 ```
 
@@ -10185,7 +10186,7 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 - `systems` is every [system](../concepts/email.md#systems-and-sign-ups) that the settings list, with email off too, and `address` where it is to write. **That is a credential**: only a person or a machine token is answered it, never [Ask Crewlet](../concepts/assistant.md). It is left out as well while there is no `domain`, or the answering node can't read the key it is made with.
 - `way_in` is whether [other mail servers get in](../concepts/email.md#whether-anybody-gets-in) at port 25, `null` while the settings have email off: `{"answer": "yes", "last": "2026-12-27T09:12:00Z", "said": "..."}` once one has brought an email that SPF proves, with when the last such email came. Before that `answer` is `cant_tell`, `last` is left out, and `do` says how to try it. It opens no door and shuts none.
 - `budgets` is what is left of the [email budgets](../concepts/email.md#email-budgets) in the windows that are open now: the company's, of an agent the one that its role has for itself, and any other agent's that is nearly used up. It is `[]` while the settings have email off, and `null` where the company's emails can't be read at the moment. The fields stand below.
-- `nodes` is every live node. `server` is whether it can be a mail server, by [its role](../concepts/email.md#the-role). `said` is `false` for one that has said nothing of email: it has just started, or its Crewlet knows nothing of it. `carries` is what the Crewlet there can do with the work an email starts, 0 being nothing, and `state` how its door stands: `off`, `shut` until every test says yes, or `open`. `takes` is whether it takes email at this moment: its door is open, and neither `check_model`, `check_second_model` nor `room` says no. `since` and `address`, its public IPv4 address, are left out where there is nothing to say. Each of `tests` is `{name, answer, said, asked}`: `answer` is one of `yes`, `no` and `cant_tell`, which neither opens a door nor shuts one, and `asked` when the server last asked it, at most 15 seconds behind.
+- `nodes` is every live node. `server` is whether it can be a mail server, by [its role](../concepts/email.md#the-role). `said` is `false` for one that has said nothing of email: it has just started, or its Crewlet knows nothing of it. `carries` is what the Crewlet there can do with the work an email starts, 0 being nothing, and `state` how its door stands: `off`, `shut` until every test but those of the way out says yes, or `open`. `takes` is whether it takes email at this moment: its door is open, and neither `check_model`, `check_second_model` nor `room` says no. `sends` is whether what agents write leaves from it at this moment: its door is open, and [its way out is in order](../concepts/email.md#a-servers-tests). `since` and `address`, its public IPv4 address, are left out where there is nothing to say. Each of `tests` is `{name, answer, said, asked}`: `answer` is one of `yes`, `no` and `cant_tell`, which neither opens a door nor shuts one, and `asked` when the server last asked it, at most 15 seconds behind.
 
 | Field of a budget | |
 |---|---|
@@ -10194,7 +10195,8 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 | `period`, `resets_at` | `day`, `week` or `month`, and when that window ends |
 | `used`, `held`, `limit`, `left` | the emails counted so far, the places kept for answers still to come, how many there may be, and what is left for every other email |
 | `state` | `ok`, `near` once nine tenths are taken, and `refusing` with nothing left |
-| `new` | the same five for the half that writers no agent has answered yet have together |
+| `may`, `until` | what one more email hears: `yes`, `later` for one that [waits](../concepts/email.md#when-a-budget-is-used-up) or `no` for one that is refused, and when there is room again. `until` is left out while there is, and where only the places kept for answers fill the budget |
+| `new` | the same, from `used` to `until`, for the half that writers no agent has answered yet have together |
 | `setting` | where the limit is raised, such as `email.budget.received.day`, or `email_budget.sent.week` of the agent's own role. Left out where a mail domain that has only begun to send [holds the company back](../concepts/email.md#limits-that-always-hold), which no setting raises |
 
 **`PUT /email/stop`** [stops email](../concepts/email.md#stopping-it-at-once) for the whole company and answers `{"stop": ..., "already": false}`, the version as its `ETag`. A `reason` of at most 500 characters is required (`400 invalid_body`). Where a stop stands already it changes nothing and answers that one with `already: true`, so asking again after a lost answer does no harm. `409 conflict` says that the stop which stood was lifted at this very moment and nothing was changed: ask again. A [draining](#during-a-drain) node takes it as well.
