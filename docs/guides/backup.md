@@ -440,10 +440,11 @@ It restores, a line of progress for each step:
 6. **The usage totals' epoch**: the restored [usage totals](operate.md#usage-totals)
    are the backup's, older than any reported since, so the restore mints them
    a new epoch in the coordination store and says so. Their source stays.
-7. **The store files**: the node's own snapshots go first, since they are of the
-   database that is replaced. Then each file is copied beside its destination,
-   checked, opened, and renamed into place with no stale `-wal` beside it. Then
-   the marker is removed.
+7. **The store files**: each is copied beside its destination, checked, opened,
+   and renamed into place with no stale `-wal` beside it. Then the node's own
+   snapshots are removed, since they are of the database that was replaced, and
+   then the marker. Without `-force` the refusal says where the newest of them
+   reads a log further than the backup does.
 
 A backup taken on a node of an external NATS cluster holds no streams: restore
 those at the cluster from the same moment (`nats account restore`) first, then

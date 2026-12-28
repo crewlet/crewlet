@@ -191,7 +191,7 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	if err = locks.holdExisting(opts.DryRun, paths...); err != nil {
 		return report, err
 	}
-	report.Held = storesHeld(b)
+	report.Held = storesHeld(b, m)
 
 	var broker *jetstream.Coordination
 	defer func() { broker.Close() }()
@@ -266,12 +266,13 @@ func Restore(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) (Res
 	if err = broker.Seal(); err != nil {
 		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 	}
-	// WITH THE DATABASES THEY WERE TAKEN OF: left there, one that reads further than the backup has the node ask what
-	// became of that ([statelog.LostRead]), which whoever restored it has answered.
-	if err = removeSnapshots(b); err != nil {
+	if err = v.PlaceStores(ctx, paths[0], paths[1], opts.Progress); err != nil {
 		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 	}
-	if err = v.PlaceStores(ctx, paths[0], paths[1], opts.Progress); err != nil {
+	// WITH THE DATABASES THEY WERE TAKEN OF: left there, one that reads further than the backup has the node ask what
+	// became of that ([statelog.LostRead]), which whoever restored it has answered. ONCE THE BACKUP'S ARE IN PLACE: a
+	// restore that ends before that may leave nothing else that reads as far.
+	if err = removeSnapshots(b); err != nil {
 		return report, fmt.Errorf("%w: %w", ErrPartlyRestored, err)
 	}
 	if err = os.Remove(RestoreMarker(b)); err != nil {

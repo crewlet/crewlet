@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/worklet"
 )
 
 // restoreTarget is a fresh node to restore onto: boot with its store and
@@ -222,8 +223,14 @@ func TestARestoreOverACompanyIsRefusedUnlessForced(t *testing.T) {
 	if err = os.MkdirAll(snapshots, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for _, file := range []string{snapshot, strange} {
-		if err = os.WriteFile(file, []byte("{"), 0o600); err != nil {
+	tracker, further := worklet.Domain{}, statelog.Manifest{V: statelog.ManifestVersion, TakenAt: time.Now().UTC()}
+	further.Domains = map[string]statelog.DomainPosition{tracker.Name(): {Stream: tracker.Stream().Name, Seq: 1 << 20}}
+	taken, err := json.Marshal(further)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, body := range map[string][]byte{snapshot: taken, strange: []byte("{")} {
+		if err = os.WriteFile(file, body, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -238,15 +245,31 @@ func TestARestoreOverACompanyIsRefusedUnlessForced(t *testing.T) {
 	}
 	_, err = Restore(ctx, target, RestoreOptions{From: dir})
 	if !errors.Is(err, ErrNotEmpty) || !strings.Contains(err.Error(), target.Store.Path) ||
-		!strings.Contains(err.Error(), manifest.Streams[0].Name) {
+		!strings.Contains(err.Error(), manifest.Streams[0].Name) ||
+		!strings.Contains(err.Error(), tracker.Stream().Name+" up to 1048576") {
 		t.Fatalf("a restore onto a node holding a company = %v, want ErrNotEmpty naming "+
-			"its store file and its streams", err)
+			"its store file, its streams and how far its snapshot reads", err)
 	}
 	if after, err := os.Stat(target.Store.Path); err != nil || !os.SameFile(before, after) {
 		t.Fatalf("a refused restore replaced the node's store file (%v)", err)
 	}
 	if _, err = os.Stat(snapshot); err != nil {
 		t.Fatalf("a refused restore removed the node's snapshot (%v)", err)
+	}
+
+	// ONE THAT CAN'T PLACE THE DATABASES leaves the snapshots, which may be all that is left of what they held.
+	inTheWay := target.Store.Path + ".restoring"
+	if err = os.MkdirAll(filepath.Join(inTheWay, "kept"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Restore(ctx, target, RestoreOptions{From: dir, Force: true}); !errors.Is(err, ErrPartlyRestored) {
+		t.Fatalf("a restore that can't place a database = %v, want ErrPartlyRestored", err)
+	}
+	if _, err = os.Stat(snapshot); err != nil {
+		t.Fatalf("it removed the node's snapshot (%v)", err)
+	}
+	if err = os.RemoveAll(inTheWay); err != nil {
+		t.Fatal(err)
 	}
 
 	report, err = Restore(ctx, target, RestoreOptions{From: dir, Force: true})
