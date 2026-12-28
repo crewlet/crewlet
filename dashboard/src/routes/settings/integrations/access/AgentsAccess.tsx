@@ -87,14 +87,7 @@ import {
   RotateDialog,
   ScopeDialog,
 } from "./Dialogs.tsx";
-import { saveIdentity, settleHanded } from "~/lib/seatAccess/identitySave.ts";
-import {
-  fileFilled,
-  heldFile,
-  identitySlot,
-  readFile,
-  type HandedFile,
-} from "~/lib/desktop/handoff.ts";
+import { saveIdentity } from "~/lib/seatAccess/identitySave.ts";
 import { IdentityBox, IdentitySheet, identityActs, verdictOf } from "./Identity.tsx";
 import type { AgentArrival, SeatLinkAction } from "../address.ts";
 import {
@@ -291,29 +284,9 @@ export const AgentsAccess = memo(function AgentsAccess({
     seat: AccessSeat;
     lane: Lane;
     identity: AccessIdentity;
-    /** A file a plan step downloaded for this agent's sheet, held until it is saved. */
-    handed: { held: HandedFile; file: File } | null;
   } | null>(null);
-  /**
-   * Open the agent's identity sheet; one its plan step's button opened takes
-   * the file that step holds for it.
-   */
-  const identify = (seat: AccessSeat, lane: Lane, identity: AccessIdentity, takes = false) => {
-    const held = takes ? heldFile(kind, identitySlot(seat.handle, lane.key)) : null;
-    setIdentifying({ seat, lane, identity, handed: null });
-    if (!held) return;
-    // THE FILE'S TEXT IS THE APP'S (`file.get` after a reload): the sheet takes
-    // it once it answers, as if the person had chosen it.
-    void readFile(held).then((text) => {
-      if (text === null) return;
-      fileFilled(held);
-      setIdentifying((was) =>
-        was?.seat.handle === seat.handle && was.lane.key === lane.key
-          ? { ...was, handed: { held, file: new File([text], held.name) } }
-          : was,
-      );
-    });
-  };
+  const identify = (seat: AccessSeat, lane: Lane, identity: AccessIdentity) =>
+    setIdentifying({ seat, lane, identity });
   // EVERY ROW'S RUNNING CHECKS, so one finishing never clears another's.
   const [checking, setChecking] = useState<ReadonlySet<string>>(new Set());
   const [said, setSaid] = useState("");
@@ -466,8 +439,8 @@ export const AgentsAccess = memo(function AgentsAccess({
     }
   };
 
-  // AN AGENT'S OWN IDENTITY, saved the one way (`lib/seatAccess/identitySave.ts`), which a
-  // plan's own save of a downloaded key shares: the verdict and the tab as it now stands.
+  // AN AGENT'S OWN IDENTITY, saved (`lib/seatAccess/identitySave.ts`): the
+  // verdict and the tab as it now stands.
   const checkIdentity = async (
     seat: AccessSeat,
     lane: Lane,
@@ -598,7 +571,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     const { seat, lane } = row;
     if (linked) linkedSheet.current = true;
     const identity = identityOf(row);
-    if (action === "identity" && identity) identify(seat, lane, identity, linked);
+    if (action === "identity" && identity) identify(seat, lane, identity);
     else if (action === "grant") setGranting({ seat, lane });
     else if (action === "permissions") setEditing({ seat, lane });
     else if (action === "scope") setScoping({ seat, lane });
@@ -1184,18 +1157,8 @@ export const AgentsAccess = memo(function AgentsAccess({
           seat={identifying.seat}
           identity={identifying.identity}
           guide={identifying.identity.guide}
-          handed={
-            identifying.handed ? { file: identifying.handed.file, from: "your browser" } : undefined
-          }
           onClose={() => setIdentifying(null)}
-          onCheck={async (brought) => {
-            const verdict = await checkIdentity(identifying.seat, identifying.lane, brought);
-            // SAVED AND CHECKED AS HANDED: the app drops its own copy, and keeps
-            // it where the person chose another file.
-            const handed = identifying.handed;
-            if (handed) settleHanded(handed.held, brought.file, handed.file, verdict.ok);
-            return verdict;
-          }}
+          onCheck={(brought) => checkIdentity(identifying.seat, identifying.lane, brought)}
         />
       )}
       {rotating && (

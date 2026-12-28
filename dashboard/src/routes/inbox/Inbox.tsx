@@ -115,7 +115,7 @@ import {
   type Settled as Given,
 } from "./InboxColumn.tsx";
 import { NotifyLine } from "./NotifyLine.tsx";
-import type { AskAnswer } from "~/components/answers.tsx";
+import type { RunAnswer } from "~/components/answers.tsx";
 import { InboxPane } from "./InboxPane.tsx";
 import { usePagedInbox } from "./pages.ts";
 import {
@@ -513,7 +513,7 @@ export function Inbox() {
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const settle = useCallback(
-    (row: InboxRow, label: string | null, answer?: AskAnswer, hold?: boolean) => {
+    (row: InboxRow, label: string | null, answer?: RunAnswer, hold?: boolean) => {
       if (hold) {
         // KEPT OPEN: marked with the label where it stands, or the label
         // taken back, and no move to the next row. See [PaneProps.onSettled].

@@ -62,6 +62,10 @@ type Options struct {
 	// empty. It is asked for every request, so a key replaced counts at once.
 	Stored func(ctx context.Context, agent, place string) (any, bool, error)
 
+	// Base sends the requests of the connection this one rests on, where the definition is
+	// a product's. What that keeps is so fetched and held once for all that rest on it.
+	Base *Caller
+
 	// NotYet reports whether a vendor's no to a credential for agent says nothing yet:
 	// a change of what it may do is still being applied there, or it never got in. Nil
 	// where nobody can tell, and a no is then a no.
@@ -77,6 +81,7 @@ type Caller struct {
 	def        *module.Definition
 	connection string
 	stored     func(ctx context.Context, agent, place string) (any, bool, error)
+	base       *Caller // nil for a module's own
 	notYet     func(ctx context.Context, agent string) (bool, error)
 	auths      map[string]*module.Auth
 
@@ -99,8 +104,11 @@ func New(o Options) (*Caller, error) {
 	if o.Definition == nil || o.Connection == "" || o.Stored == nil {
 		return nil, errors.New("call: a caller needs a definition, the connection's name and what is stored for it")
 	}
+	if (o.Definition.Base != nil) != (o.Base != nil) {
+		return nil, errors.New("call: a product's caller needs that of the connection it rests on, and no other has one")
+	}
 	c := &Caller{
-		def: o.Definition, connection: o.Connection, stored: o.Stored, notYet: o.NotYet, auths: map[string]*module.Auth{},
+		def: o.Definition, connection: o.Connection, stored: o.Stored, base: o.Base, notYet: o.NotYet, auths: map[string]*module.Auth{},
 		public: unfollowed(httpx.Guarded(Timeout)), given: unfollowed(httpx.Client(Timeout)),
 		limit: httpx.VendorRateLimit(), now: time.Now, pause: httpx.Sleep,
 		held: map[string]time.Time{},
@@ -183,7 +191,7 @@ func (c *Caller) send(ctx context.Context, o outgoing, prepare func() (*prepared
 		}
 		switch {
 		case failed.Outcome == module.Refused && len(p.fetched) > 0 && !renewed:
-			c.fetches.drop(p.fetched)
+			p.forget()
 			renewed = true
 			continue
 		case failed.Outcome == module.Busy:
@@ -298,7 +306,7 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 		return strings.Join(all, ", "), len(all) > 0
 	}}
 	if !p.passed || c.def.Answers.ReadsBody() {
-		doc.Body = module.Decode(text)
+		doc.Body = module.DecodeAnswer(text)
 	}
 	answer := &Answer{Status: resp.StatusCode, Doc: doc, Body: text, Header: p.withholdHeader(resp.Header),
 		Outcome: c.def.Answers.Read(resp.StatusCode, doc)}
@@ -318,7 +326,7 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 		if !said {
 			wait = httpx.DefaultRetryAfter
 		}
-		failed.Wait = wait
+		failed.Wait, answer.Wait = wait, wait
 	}
 	return answer, failed
 }

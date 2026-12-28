@@ -65,6 +65,7 @@ import {
 } from "~/lib/work.ts";
 import { PERIOD_ADJECTIVE } from "~/lib/budget.ts";
 import { runAskTexts } from "~/lib/runs.ts";
+import { answersLine, chosenOf } from "~/lib/runQuestions.ts";
 import { conditionKey, type Attention } from "~/lib/attention.ts";
 import {
   INBOX_ITEM_KINDS,
@@ -97,6 +98,8 @@ import type {
   InboxAnswer,
   InboxNotice,
   InboxPosition,
+  RunAskedQuestion,
+  RunQuestionAnswer,
   WorkAskRow,
   WorkHoldingAgents,
   WorkInboxNotice,
@@ -1391,6 +1394,9 @@ export function answerWords(
     if (a.withdrawn?.replaced_by) words.replaced = a.withdrawn.replaced_by;
     return words;
   }
+  if ("run" in answered && answered.run.questions && answered.answers) {
+    return questionsWords(who, answered.run.questions, answered.answers);
+  }
   const decision = "run" in answered ? answered.run.decision : answered.ask.decision;
   const option = a.choice ? decision?.options.find((o) => o.id === a.choice) : undefined;
   if (option) {
@@ -1404,6 +1410,36 @@ export function answerWords(
     };
   }
   return { who, verb: "replied", said: a.body, note: "", kind: "reply", recommended: false };
+}
+
+/**
+ * What an executor's questions were answered with: of several, what was chosen of
+ * each or said, in a line; of one alone, every option chosen and the words beside
+ * them, as a decision's one choice is said.
+ */
+export function questionsWords(
+  who: string,
+  questions: readonly RunAskedQuestion[],
+  answers: readonly RunQuestionAnswer[],
+): AnswerWords {
+  const [first] = questions;
+  if (!first || questions.length > 1) {
+    const said = answersLine(questions, answers);
+    return { who, verb: "answered", said, note: "", kind: "choice", recommended: false };
+  }
+  const chosen = chosenOf(first, answers[0]);
+  const words = answers[0]?.words ?? "";
+  if (chosen.length === 0) {
+    return { who, verb: "replied", said: words, note: "", kind: "reply", recommended: false };
+  }
+  return {
+    who,
+    verb: "chose",
+    said: chosen.map((o) => o.label).join(", "),
+    note: words,
+    kind: "choice",
+    recommended: chosen.every((o) => o.recommended),
+  };
 }
 
 /**

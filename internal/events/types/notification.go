@@ -197,13 +197,13 @@ type ExternalNotification struct {
 	// to post.
 	Addressed bool `json:"addressed,omitempty"`
 
-	// Owes is the CHAT SURFACE this turn must post on before it is done,
-	// when that is not the notification's own source — `slack` or `chat`,
-	// from the answer to a decision whose asker said it would report the
-	// outcome there. The turn engine raises the delivery
-	// obligation on it rather than on NotificationSource, so a turn woken
-	// by the tracker is held open until a chat tool has run rather than
-	// being closed out by a comment on the item.
+	// Owes is the CHAT this turn must post on before it is done, when that is
+	// not the notification's own source: the company's, by the name its
+	// posting tools deliver to, from the answer to a decision whose asker said
+	// it would report the outcome there. The turn engine raises the delivery
+	// obligation on it rather than on NotificationSource, so a turn woken by
+	// the tracker is held open until a chat tool has run rather than being
+	// closed out by a comment on the item.
 	//
 	// Empty, and omitted, on every notification that owes no other
 	// surface: absent decodes as nothing owed, like Addressed.

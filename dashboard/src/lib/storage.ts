@@ -84,13 +84,6 @@ export const STORAGE_KEYS = {
    */
   desktopFiles: "crewlet_desktop_files",
   /**
-   * The plan steps whose downloaded key this TAB's plan runner saved, until
-   * the plan reads each done (`app/assistant/chunk/planRunner.ts`), so a
-   * reload still says the key is saved rather than missing. Plan and step ids
-   * only. Session storage, so a reload keeps it and another tab never reads it.
-   */
-  planKeysSaved: "crewlet_plan_keys_saved",
-  /**
    * The plan steps whose agent's own identity this TAB's plan runner read
    * again at the vendor after the browser run that did each
    * (`app/assistant/chunk/planRunner.ts`), so a card drawn again or a reload

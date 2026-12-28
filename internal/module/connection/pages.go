@@ -23,7 +23,7 @@ func (c *Connection) PageValues(read Lookup, on OnAtlas) map[string][]string {
 			}
 		}
 		for _, place := range p.Places() {
-			if !strings.HasPrefix(place, "company.") || out[place] != nil {
+			if half, _, _ := strings.Cut(place, "."); half == "args" || out[place] != nil {
 				continue
 			}
 			v, ok, err := c.Text(read, "", place)

@@ -27,12 +27,9 @@ import (
 
 // Config is what the engine hands this transport.
 type Config struct {
-	// Status is when to show the working indicator. Slack's carries TEXT,
-	// which is why it defaults on here where a fixed-vocabulary indicator
-	// defaults off: a phase change is something a reader can actually see.
-	Status notify.StatusMode
-
-	// Phrases are the per-phase status lines, from config.
+	// Status is when to show the working indicator, and Phrases its lines per
+	// phase: the company's settings for its chat.
+	Status  notify.StatusMode
 	Phrases notify.Phrases
 
 	// Seats are the apps, one per agent handle.

@@ -427,6 +427,7 @@ function refund(extra: Partial<GrowthCard> = {}): GrowthCard {
         address: "https://desk.example.com/api/tickets/T-12/refunds",
         as: "agent",
         own: true,
+        where: {},
         header: { "X-Region": "eu" },
         body: '{"note":"Sorry"}',
       },
@@ -541,10 +542,11 @@ test("a module's call says in whose name each of its requests goes", () => {
       sends: [
         { ...one!, as: "company", own: false, header: {}, body: "" },
         { ...one!, method: "DELETE", as: "nobody", own: false },
+        { ...one!, method: "PUT", where: { project: "abc-0001", mode: "plain" } },
       ],
     }),
   );
-  fireEvent.click(screen.getByText("All 2 requests"));
+  fireEvent.click(screen.getByText("All 3 requests"));
   expect(screen.getByText(/^POST https:/).textContent).toBe(
     "POST https://desk.example.com/api/tickets/T-12/refunds",
   );
@@ -553,4 +555,9 @@ test("a module's call says in whose name each of its requests goes", () => {
     screen.getByText("Sent in the company's name, with a credential that isn't shown."),
   ).toBeTruthy();
   expect(screen.getByText("Sent without a credential.")).toBeTruthy();
+  expect(
+    screen.getByText(
+      "Sent in the agent's own name, with a credential that isn't shown. Signed for project abc-0001, mode plain.",
+    ),
+  ).toBeTruthy();
 });

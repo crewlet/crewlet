@@ -10,9 +10,9 @@ import (
 type Agent struct {
 	Handle string
 
-	// IDs are every id its account acts and is named under, and Name is what
-	// a mention of it holds. Both are empty for an agent with no account
-	// there, which can still be named by its handle.
+	// IDs are every id its account acts and is named under, and Name its name
+	// there. A mention holds one or the other. Both are empty for an agent
+	// with no account there, which can still be named by its handle.
 	IDs  []string
 	Name string
 }
@@ -160,9 +160,11 @@ func (r Reading) named(a module.Audience, c Company) []Wake {
 	case !a.Mention.IsZero():
 		texts, before := folded(a.Mention.All(r.doc)), folded(a.Except.Values(r.doc))
 		for _, g := range c.Agents {
-			as, ok := mentionOf(a.As, g, c.Setting)
-			in := func(text string) bool { return mentions(text, as) }
-			if ok && slices.ContainsFunc(texts, in) && !slices.ContainsFunc(before, in) {
+			ways := mentionsOf(a.As, g, c.Setting)
+			in := func(text string) bool {
+				return slices.ContainsFunc(ways, func(as string) bool { return mentions(text, as) })
+			}
+			if slices.ContainsFunc(texts, in) && !slices.ContainsFunc(before, in) {
 				add(g.Handle, a.Waits, true)
 			}
 		}

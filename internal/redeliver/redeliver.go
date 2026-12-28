@@ -7,14 +7,18 @@
 // Webhooks reach the engine directly and nothing in front of it stores them.
 // A delivery that arrives while a node drains or boots is answered 503 and
 // waits at its vendor. Slack and Jira send such a delivery again on their own;
-// GitHub and GitLab do not. Both keep a log of what they tried and both offer
-// an API that sends a logged delivery again, so a node that begins to serve
-// asks them to, through [CatchUp]:
+// others do not, but keep a log of what they tried and offer an API that sends
+// a logged delivery again, so a node that begins to serve asks them to, through
+// [CatchUp]:
 //
 //   - GitHub keeps an app's, an organization's and a repository's hook
 //     deliveries for three days, and redelivers one through the REST API.
 //   - GitLab keeps a group's and a project's hook events for seven days, and
 //     resends one through the REST API (GitLab 17.4 and later).
+//   - An installed module says it of its app, with for how long (`webhook.missed`),
+//     and its program reads the log and has one sent again
+//     (internal/module/connection). Each address of the connection is a [Target],
+//     whose webhooks at the app only the program tells apart ([Failure.Hook]).
 //
 // Nothing a vendor's API returns is ever published as a delivery. A
 // redelivery re-enters through the signed edge like the original, verified
@@ -58,10 +62,10 @@
 // restarts cannot wake another node's pass. GitLab's resend allows five asks
 // a minute for every hook of a group, so a drain takes minutes.
 //
-// A round stops a hook at its first failed ask. GitLab counts every failed
-// delivery toward switching the hook off (four in a row for a minute at
-// first, forty for good), so a catch-up that kept asking a hook that still
-// fails would switch it off itself. A synchronous vendor (GitLab answers a
+// A round stops a hook at its first failed ask, and no other. GitLab counts
+// every failed delivery toward switching the hook off (four in a row for a
+// minute at first, forty for good), so a catch-up that kept asking a hook that
+// still fails would switch it off itself. A synchronous vendor (GitLab answers a
 // resend once the engine has) is held to the memory: a resend the fleet did
 // not take is a failed ask.
 //
@@ -77,8 +81,8 @@
 //
 // # The memory
 //
-// A redelivery keeps its delivery id, so the edge remembers every GitHub and
-// GitLab delivery it took, by that id, for [coord.DeliveryRetention], past
+// A redelivery keeps its delivery id, so the edge remembers every delivery it
+// took of a vendor that is asked, by that id, for [coord.DeliveryRetention], past
 // the longest window a vendor redelivers in. A delivery the fleet remembers
 // is answered `duplicate`, and the record restarts its age, since a resend
 // is a fresh log entry with its own window. A claim another node holds and
@@ -105,9 +109,13 @@
 package redeliver
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"strconv"
 	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
 )
 
 // MaxAsks is how many redeliveries of one delivery a catch-up asks for
@@ -120,12 +128,17 @@ const MaxAsks = 3
 //
 // THE AGENT IS IN IT, since a vendor may give each app's copy of one event the same
 // id: the agent whose copy came second would never hear of it. None is named where the
-// first copy wakes everybody the event names, as GitHub's does.
+// first copy wakes everybody the event names, as GitHub's does. An id too long for the
+// memory stands by its digest.
 func DeliveryKey(source, agent, id string) string {
 	if agent != "" {
 		source += "/" + agent
 	}
-	return source + "|" + id
+	if key := source + "|" + id; len(key) <= coord.MaxDeliveryKeyBytes {
+		return key
+	}
+	sum := sha256.Sum256([]byte(id))
+	return source + "|sha256:" + hex.EncodeToString(sum[:])
 }
 
 // AppKey is the memory key of the last delivery a per-seat app took.
@@ -140,7 +153,9 @@ type Attempt struct {
 	// ID is the vendor's delivery id, the same on every attempt.
 	ID string
 	// Attempt is the vendor's id of this try, which a redelivery names.
-	Attempt int64
+	Attempt string
+	// Hook is which of a target's hooks made it, empty for a target that is one.
+	Hook string
 	// At is when the vendor made this try.
 	At time.Time
 	// Status is the HTTP status the engine answered, zero for no answer.
@@ -154,18 +169,19 @@ type Attempt struct {
 type Failure struct {
 	// Key is the delivery's memory key ([DeliveryKey]).
 	Key string
-	// Attempt is the vendor's id of the newest try, the one asked again.
-	Attempt int64
+	// Attempt is the vendor's id of the newest try, the one asked again, and Hook
+	// what made it.
+	Attempt, Hook string
 	// At is when the newest try was made.
 	At time.Time
 	// Asked is how many redeliveries of it were already made.
 	Asked int
 }
 
-// Pending folds attempts from source into the deliveries still owed: by
-// delivery id, a delivery no try of which succeeded and whose newest try
-// failed retryably, newest first.
-func Pending(source string, attempts []Attempt) []Failure {
+// Pending folds attempts from source at one address ([DeliveryKey]) into the
+// deliveries still owed: by delivery id, a delivery no try of which succeeded and
+// whose newest try failed retryably, newest first.
+func Pending(source, agent string, attempts []Attempt) []Failure {
 	type folded struct {
 		newest    Attempt
 		succeeded bool
@@ -187,7 +203,7 @@ func Pending(source string, attempts []Attempt) []Failure {
 		if a.Redelivery {
 			f.asked++
 		}
-		f.succeeded = f.succeeded || (a.Status >= 200 && a.Status < 400)
+		f.succeeded = f.succeeded || Taken(a.Status)
 	}
 	var out []Failure
 	for id, f := range byID {
@@ -195,13 +211,16 @@ func Pending(source string, attempts []Attempt) []Failure {
 			continue
 		}
 		out = append(out, Failure{
-			Key: DeliveryKey(source, "", id), Attempt: f.newest.Attempt,
+			Key: DeliveryKey(source, agent, id), Attempt: f.newest.Attempt, Hook: f.newest.Hook,
 			At: f.newest.At, Asked: f.asked,
 		})
 	}
 	slices.SortFunc(out, func(a, b Failure) int { return b.At.Compare(a.At) })
 	return out
 }
+
+// Taken reports whether status is the answer of an engine that took a delivery.
+func Taken(status int) bool { return status >= 200 && status < 400 }
 
 // Retryable reports whether a delivery answered status may succeed when sent
 // again: no answer at all, or a 5xx.

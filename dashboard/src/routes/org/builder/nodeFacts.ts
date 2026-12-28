@@ -67,7 +67,7 @@ import {
   type DraftUnit,
 } from "./model/draft.ts";
 import { handleProblem, unitKeyProblem } from "./model/identity.ts";
-import { connectionTitle, moduleConnections } from "~/lib/connectedApps.ts";
+import { connectedPart, connectionTitle, moduleConnections } from "~/lib/connectedApps.ts";
 import { getPath, isRecord } from "./model/json.ts";
 import { checkedDocument, type BuilderState } from "./model/reducer.ts";
 
@@ -507,13 +507,16 @@ export function moduleAccounts(
   installed: readonly Pick<ModuleRow, "name" | "title" | "asks">[] | undefined,
 ): ModuleAccounts {
   const out: ModuleAccounts = { left: [], turnedOff: [] };
-  for (const { name, module } of moduleConnections(state.draft.company)) {
-    if (getPath(seat.data, ["integrations", name, "enabled"]) !== true) continue;
-    const row = installed?.find((m) => m.name === module);
-    const where = row ? connectionTitle({ name, module }, row.title) : name;
-    if (!row) out.left.push(`its account at ${where}, if it has one`);
-    else if (row.asks.accounts) out.turnedOff.push(where);
-    else if (row.asks.secrets.some((s) => s.agents)) out.left.push(`its account at ${where}`);
+  for (const c of moduleConnections(state.draft.company)) {
+    if (getPath(seat.data, ["integrations", c.name, "enabled"]) !== true) continue;
+    const app = connectedPart(
+      installed?.find((m) => m.name === c.module),
+      c.product,
+    );
+    const where = app ? connectionTitle(c, app.title) : c.name;
+    if (!app) out.left.push(`its account at ${where}, if it has one`);
+    else if (app.asks.accounts) out.turnedOff.push(where);
+    else if (app.asks.secrets.some((s) => s.agents)) out.left.push(`its account at ${where}`);
   }
   return out;
 }

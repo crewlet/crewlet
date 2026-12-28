@@ -60,7 +60,7 @@ answers:
                 offered: true
                 holds: own
                 status: none
-                guide: {back: {kind: file, accept: .p8}}
+                guide: {back: {kind: token}}
 question: what should I do now?
 script:
   - say: >-
