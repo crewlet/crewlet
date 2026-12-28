@@ -26,6 +26,10 @@ func ownMeasuresAlarming() statelog.Reading {
 		SealedBoxWaits: 1, SealedBoxSeat: "swe", SealedBoxFor: time.Hour, SealedBoxWhy: "no answer",
 		ReadingCounts: 3, ReadingCountsHeld: 180 << 20, ReadingBudget: 100 << 20,
 		SpendUnread: 1, SpendUnreadUnknown: 1, SpendUnreadSeat: "swe", SpendUnreadAgo: time.Hour,
+		FleetSettingsWaiting: []statelog.FleetSettingWaits{{Path: "stream.replicas", Want: "3 copies", Streams: 48, Done: 12,
+			For: time.Hour, Waits: "node-c is away"}},
+		FleetSettingsNotSet: []statelog.FleetSettingNotSet{{Path: "stream.replicas", File: "3 copies", Has: "1 copy", With: 48,
+			Streams: 48, Set: "stream.replicas=3"}},
 		ClockSkew: 2 * time.Hour, ClockSkewNodes: 3, ClockSkewApart: true, ClockSkewBound: time.Hour,
 		ObjectiveBurns: []objectives.Burn{{Objective: objectives.SessionCarry, Window: fast,
 			LongRate: 100, ShortRate: 100, LongBad: 10, LongEvents: 10}},
@@ -34,7 +38,7 @@ func ownMeasuresAlarming() statelog.Reading {
 
 // EVERY LOCAL RULE FIRES FROM THE NODE'S OWN MEASURES ALONE, both ways: what a
 // node running no state log raises from its own measures is exactly the local
-// kinds, the twelve a seat-only node can meet, and the whole table raises no
+// kinds, the fourteen a seat-only node can meet, and the whole table raises no
 // other kind from them. A rule marked local that read a log's or the fleet's
 // inputs would never fire on such a node; a rule left unmarked would never be
 // judged there.
@@ -46,7 +50,8 @@ func TestEveryLocalRuleFiresFromTheNodesOwnMeasuresAlone(t *testing.T) {
 	want := []statelog.Kind{statelog.KindVolumeLow, statelog.KindWALLarge, statelog.KindPoolStarved,
 		statelog.KindObjectiveBurn, statelog.KindBoxLineShort, statelog.KindBoxRoomHeld,
 		statelog.KindBoxQuotaHeld, statelog.KindRunHoldTurnedAway, statelog.KindSealedBoxWaits,
-		statelog.KindSpendUnread, statelog.KindReadingCountsOver, statelog.KindClockSkew}
+		statelog.KindSpendUnread, statelog.KindReadingCountsOver, statelog.KindClockSkew,
+		statelog.KindFleetSettingWaits, statelog.KindFleetSettingNotSet}
 	slices.Sort(want)
 	local := slices.Sorted(slices.Values(statelog.LocalKinds()))
 	if !slices.Equal(local, want) {

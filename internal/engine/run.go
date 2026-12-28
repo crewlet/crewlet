@@ -1205,6 +1205,12 @@ type Engine struct {
 	// duty ([Engine.startMachineHistory]): nil on a node that may not.
 	machineHistory *machineHistory
 
+	// fleetSettings has the streams come to what the whole fleet is to have, where this node
+	// holds that duty ([Engine.startFleetSettings]), and fleetSettingsRaised is what the
+	// alarms go by of it, there from the start.
+	fleetSettings       *fleetSettingsDuty
+	fleetSettingsRaised fleetSettingsRaises
+
 	// boxMeter is the box meter's loop ([Engine.startBoxMeter]), nil until
 	// a node that runs the sandbox arms it.
 	boxMeter atomic.Pointer[boxMeter]
@@ -2807,6 +2813,9 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	e.startNativeCollector(ctx)
 	// And the refill of a broker copy that lost messages, behind it too.
 	e.startCopyRefills(ctx)
+	// And what the whole fleet has one value of, which is written in the same
+	// streams' configuration as a capacity window writes.
+	e.startFleetSettings(ctx)
 	// A fleet singleton too: two nodes reconciling one third-party app at once
 	// can each create an identity for one seat, and no later pass can detect or
 	// repair that.
@@ -3559,6 +3568,7 @@ func (e *Engine) teardown(ctx context.Context) {
 	e.stopWatchDuty()
 	// Before the trim below, as the native half's duties are: it writes the Advisor's log.
 	e.stopMachineHistory()
+	e.stopFleetSettings()
 	// Gitlet's git surface with them, not with the publishers further down (the
 	// committer and the estate subject, which it still stops before): its git
 	// reads are answered for peers on this node's git lane until its cache

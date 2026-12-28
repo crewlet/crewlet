@@ -159,7 +159,9 @@ func (e *Engine) senderOf(c *connection.Connection) (sender, error) {
 	}
 	var err error
 	made.caller, err = call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored, Base: made.base,
-		NotYet: e.notYetAt(c.Name, c.Module), Keeper: moduleRenewals{engine: e, space: c.Space(c.Name)}, HTTP: e.connections.http})
+		NotYet: e.notYetAt(c.Name, c.Module), Keeper: moduleRenewals{engine: e, space: c.Space(c.Name)},
+		SignIn: func(ctx context.Context) (*call.SignIn, error) { return e.ModuleSignIn(ctx, c.Name) },
+		HTTP:   e.connections.http})
 	if err != nil {
 		return sender{}, fmt.Errorf("engine: %s: %w", c.Name, err)
 	}
@@ -247,6 +249,12 @@ func (p *modulePass) run(
 	if err != nil {
 		return findings, reads, err
 	}
+	gaveUp, err := c.GaveUp(ctx, reads.Read, p.engine.backends.Fleet)
+	if err != nil {
+		// Advisory, so a memory that cannot be read reports nothing this pass.
+		log.WarnContext(ctx, "module_quiet_addresses_unreadable", "connection", c.Name, "error", err)
+	}
+	findings = append(findings, gaveUp...)
 	findings = append(findings, p.engine.unfiledTools(p.name, c.Module)...)
 	return append(findings, p.engine.moduleServerFindings(ctx, c)...), reads, nil
 }
@@ -292,7 +300,8 @@ func (e *Engine) readsOf(name string, company *config.Company) (connection.Reads
 		}
 	}
 	if out.Sender, err = call.New(call.Options{Definition: c.Module, Connection: c.Name, Stored: stored, Base: base.Sender,
-		HTTP: e.connections.http}); err != nil {
+		SignIn: func(ctx context.Context) (*call.SignIn, error) { return e.signInAt(ctx, c) },
+		HTTP:   e.connections.http}); err != nil {
 		return connection.Reads{}, err
 	}
 	if c.Module.Program != nil {

@@ -625,7 +625,7 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 // measures is this node's own measures as [nodeMeasures] reads them.
 func (r *retention) measures() nodeMeasures {
 	return nodeMeasures{db: r.db, metrics: r.metrics, objectives: r.objectives, boxes: r.boxes,
-		volumes: r.volumes}
+		settings: r.settings, volumes: r.volumes}
 }
 
 // oldestWindow is the oldest capacity window the alarm judges open.

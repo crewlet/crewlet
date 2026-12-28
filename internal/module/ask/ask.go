@@ -487,7 +487,20 @@ func (a *Asker) values(ctx context.Context, half string, party *module.Party, ag
 		}
 	}
 	for _, k := range party.Keeps {
-		if k.Issued != nil {
+		switch {
+		case k.SignIn != nil:
+			in, err := a.Sender.SignedIn(ctx, half+k.Name)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %s: %w", a.Connection, half+k.Name, err)
+			}
+			if in != nil && in.Over == nil {
+				// WHICH SIGN-IN IT IS counts, as a secret's text does: what a program learnt
+				// with the last one is not this one's.
+				fmt.Fprintf(whole, "%s%s=%s\n", half, k.Name, in.ID)
+				out[k.Name] = true
+			}
+			continue
+		case k.Issued != nil:
 			continue // fetched when a request needs it, and kept nowhere
 		}
 		if err := put(k.Name, k.Secret); err != nil {
@@ -507,7 +520,8 @@ func (a *Asker) values(ctx context.Context, half string, party *module.Party, ag
 const shortest = 8
 
 // known finds the company's secrets and these agents' in a text. One that is issued is
-// in none but the answer that brings it, which no program reads.
+// in none but the answer that brings it, which no program reads, and a sign-in's token in
+// none but one to the request it signed, which is held to that ([call.Withheld]).
 func (a *Asker) known(ctx context.Context, agents []string) (*redact.Known, error) {
 	var values []string
 	add := func(agent, half string, party *module.Party) error {
@@ -518,7 +532,7 @@ func (a *Asker) known(ctx context.Context, agents []string) (*redact.Known, erro
 			}
 		}
 		for _, k := range party.Keeps {
-			if k.Secret && k.Issued == nil {
+			if k.Secret && k.Stored() {
 				places = append(places, half+k.Name)
 			}
 		}

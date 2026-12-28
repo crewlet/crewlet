@@ -420,6 +420,20 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				"object bucket keeps the reservation it has: the broker's room could not be read. The node goes " +
 				"on asking by itself",
 		},
+		"a setting of the whole fleet that some streams don't come to have": {
+			statelog.KindFleetSettingWaits,
+			statelog.Reading{FleetSettingsWaiting: []statelog.FleetSettingWaits{
+				{Path: "stream.event_retention_hours", Want: "48 hours of events", Streams: 4, Done: 3, For: time.Minute},
+				{Path: "stream.replicas", Want: "3 copies", Streams: 48, Done: 12, For: 40 * time.Minute, Waits: "node-c is away"}}},
+			"12 of 48 streams have the 3 copies that stream.replicas asks for, and no more of them for 40m: node-c is away",
+		},
+		"a file that asks for what nobody has set for the fleet": {
+			statelog.KindFleetSettingNotSet,
+			statelog.Reading{FleetSettingsNotSet: []statelog.FleetSettingNotSet{{Path: "stream.replicas", File: "3 copies",
+				Has: "1 copy", With: 47, Streams: 48, Set: "stream.replicas=3"}}},
+			"asks for 3 copies with stream.replicas, and 47 of the fleet's 48 streams have 1 copy: `crewlet fleet set " +
+				"stream.replicas=3` sets it for all of them",
+		},
 		"streams whose copy here holds fewer messages than another member's": {
 			statelog.KindStreamCopyShort,
 			statelog.Reading{ShortCopies: 2, ShortCopyStream: "KV_crewlet_leases", ShortCopyMissing: 69,
@@ -955,6 +969,27 @@ func TestCodeCommitBusyFiresAtTheCommittersBounds(t *testing.T) {
 			t.Errorf("%s: the detail %q does not say how many waited out their asker's attempt (%q)",
 				name, alarm.Detail, waited)
 		}
+	}
+}
+
+// A SETTING OF THE WHOLE FLEET HAS HALF AN HOUR TO COME NEARER before a person is told of it, and then only of the ones that
+// didn't: another that is on its way is nobody's work.
+//
+// Mutations: raise it at once; name every one that isn't there yet.
+func TestASettingOfTheFleetIsRaisedOnceNothingComesNearer(t *testing.T) {
+	t.Parallel()
+	waits := func(after time.Duration) []statelog.Alarm {
+		return statelog.Evaluate(statelog.Reading{FleetSettingsWaiting: []statelog.FleetSettingWaits{
+			{Path: "stream.event_retention_hours", Want: "48 hours of events", Streams: 4, Done: 3, For: time.Minute},
+			{Path: "stream.replicas", Want: "3 copies", Streams: 48, Done: 12, For: after}}})
+	}
+	if raised := waits(statelog.FleetSettingAlarmAfter - time.Second); len(raised) > 0 {
+		t.Errorf("a second before its time it raises %v", raised)
+	}
+	raised := waits(statelog.FleetSettingAlarmAfter)
+	if len(raised) != 1 || raised[0].Kind != statelog.KindFleetSettingWaits ||
+		raised[0].Detail != "12 of 48 streams have the 3 copies that stream.replicas asks for, and no more of them for 30m" {
+		t.Errorf("at its time it raises %+v, want the one that comes no nearer", raised)
 	}
 }
 

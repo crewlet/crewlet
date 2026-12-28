@@ -123,7 +123,9 @@ func TestAChangeThatIsNoneReachesNoNode(t *testing.T) {
 	defer server.Close()
 	conf := bootstrapForURL(t, server.URL)
 	for says, args := range map[string][]string{
-		"name the node":                    {"node.max_concurrent=4", conf},
+		"name a node and at least one":     {"-config", conf},
+		"takes no restart":                 {"stream.replicas=3", conf, "-now"},
+		"are for a node that restarts":     {"stream.replicas=3", conf, "-force"},
 		"give at least one setting":        {"node-b", conf},
 		"before the flags":                 {"node-b", "logging.level=debug", "-now", "node.max_concurrent=4", conf},
 		"logging.level is given twice":     {"node-b", "logging.level=debug", "logging.level=warn", conf},

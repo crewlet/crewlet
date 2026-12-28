@@ -330,6 +330,38 @@ func TestAModuleIsAgreedToForItsTrips(t *testing.T) {
 	}
 }
 
+// WHAT SOMEBODY SIGNS IN FOR IS AGREED TO, with all that an agent's level may need later:
+// what goes out with it is done as them. An update asks for the scopes it adds alone, and not
+// for another word.
+func TestAModuleIsAgreedToForItsSignIn(t *testing.T) {
+	t.Parallel()
+	read := func(edits ...string) asks.Asks {
+		t.Helper()
+		d, err := module.Parse([]byte(strings.NewReplacer(edits...).Replace(moduletest.Club)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return asks.Of(d)
+	}
+	now := read()
+	if s := now.SignIn; s == nil || s.Label != "Sign in to the club" || s.Hint.String() != "As somebody who may invite members." ||
+		!slices.Equal(s.Scopes, []string{"members.read", "invitations.write"}) {
+		t.Fatalf("asks for %+v", s)
+	}
+	before := read(", scopes: [invitations.write]", "")
+	if got := now.Beyond(before); got.SignIn == nil || !slices.Equal(got.SignIn.Scopes, []string{"invitations.write"}) || got.None() {
+		t.Errorf("a level that needs more asks for %+v", got.SignIn)
+	}
+	for name, was := range map[string]asks.Asks{"the same": now, "another word": read("Sign in to the club", "Sign in there")} {
+		if got := now.Beyond(was); got.SignIn != nil || !got.None() {
+			t.Errorf("after %s it asks for %+v", name, got)
+		}
+	}
+	if got := before.Beyond(now); !got.None() {
+		t.Errorf("one scope less asks for %+v", got)
+	}
+}
+
 // WHAT A PERSON IS GIVEN TO RUN IS AGREED TO, since it runs with all the rights they have at
 // the vendor.
 func TestAModuleIsAgreedToForWhatAPersonRuns(t *testing.T) {

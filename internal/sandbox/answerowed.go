@@ -293,20 +293,20 @@ func (r Reply) Best(runs []PendingRun) (PendingRun, bool) {
 }
 
 // putTo reports whether run's question was put to this delivery's writer: a
-// seat of its audience ([PendingRun.AudienceHandles]) or its requester
-// ([PendingRun.Requester]).
+// seat of its audience ([PendingRun.AudienceHandles]) or its requester, but for AN
+// APPROVAL ([PendingRun.AsksApproval]), put to people alone: a requester may be an agent.
 //
 // ONE TURN WORKS FOR ONE WRITER (ADR-0109): a reply from anyone else runs as
 // the ordinary message it is and the run stays parked. A row naming neither
 // admits nobody from the conversation; the dashboard's route still answers it.
 // Whether the holder may act NOW is asked once a run would take the reply
-// ([AudienceResolver.MayAnswer]). AND ONE TURN WORKS FOR ONE WHOM: the reply
-// must be written for whom the run works for ([Reply.writtenForTheRun]). A wait
-// the engine answers ([PendingRun.EngineAnswers]) is put to nobody: mail in its
-// conversation waits aside behind it (ADR-0176).
+// ([AudienceResolver.MayAnswer]). AND ONE TURN WORKS FOR ONE WHOM: the reply must be
+// written for whom the run works for ([Reply.writtenForTheRun]). A wait the engine
+// answers ([PendingRun.EngineAnswers]) is put to nobody: mail in its conversation
+// waits aside behind it (ADR-0176).
 func (r Reply) putTo(run PendingRun) bool {
-	return r.Writer != "" && !run.EngineAnswers() &&
-		(run.Requester == r.Writer || slices.Contains(run.AudienceHandles, r.Writer)) && r.writtenForTheRun(run)
+	asked := slices.Contains(run.AudienceHandles, r.Writer) || (run.Requester == r.Writer && !run.AsksApproval())
+	return r.Writer != "" && !run.EngineAnswers() && asked && r.writtenForTheRun(run)
 }
 
 // writtenForTheRun reports whether the reply was written for whom run works

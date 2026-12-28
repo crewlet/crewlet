@@ -272,6 +272,16 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 		}
 	}
 	section(w, "Holds these secrets", secrets)
+	if s := now.SignIn; s != nil {
+		lines := []string{s.Label + ", which allows"}
+		for _, scope := range s.Scopes {
+			lines = append(lines, "  "+scope)
+		}
+		if len(s.Scopes) == 0 {
+			lines = []string{s.Label}
+		}
+		section(w, "Has one of you sign in for the company", append(lines, "What is done there with it is done as that person."))
+	}
 	if p := now.People; p != nil {
 		people := []string{p.Label}
 		if p.Mention != "" {

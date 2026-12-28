@@ -55,6 +55,10 @@ type prepared struct {
 	account string
 	spends  string // [For.spends]
 
+	// ofBase says that all of what proves who asks is the credential of the connection
+	// that this one rests on, so a no to that is one to theirs ([Error.OfBase]).
+	ofBase bool
+
 	// passed says that a program reads the answer itself, and room is asked for that
 	// as it comes in ([Passed.Room]).
 	passed bool
@@ -65,6 +69,9 @@ type prepared struct {
 	// caller whose place that is: a product's request may carry its base's.
 	secrets []string
 	fetched map[fetchedAt]fetch
+
+	// tokens are those of a person's sign-in in it, by whose that is.
+	tokens map[*Caller]signed
 }
 
 type fetchedAt struct {
@@ -72,11 +79,20 @@ type fetchedAt struct {
 	place string
 }
 
-// forget drops what was fetched for p, which its vendor refused, where that is still held.
-func (p *prepared) forget() {
+// forget drops what p went out with and its vendor refused, where that is still held, and
+// reports whether there may be another for the next try.
+func (p *prepared) forget(ctx context.Context) bool {
+	another := len(p.fetched) > 0
 	for at, f := range p.fetched {
 		at.by.fetches.drop(f)
 	}
+	for _, t := range p.tokens {
+		if t.refused != nil {
+			t.refused(ctx, t.text)
+			another = true
+		}
+	}
+	return another
 }
 
 // secret marks v, and the form a query gives it, as not to come back.
@@ -290,6 +306,10 @@ func (c *Caller) value(ctx context.Context, p *prepared, to For, place string) (
 	if p == nil {
 		p = &prepared{}
 	}
+	if c.signsIn(place) {
+		token, ok, err := c.signedIn(ctx, p, place)
+		return token, ok, err
+	}
 	if i, all, part := c.def.Issued(place); i != nil {
 		text, err := c.credential(ctx, p, For{Agent: agent, brought: to.brought}, all, i)
 		if err != nil {
@@ -334,6 +354,22 @@ func ofBase(err error) error {
 	return err
 }
 
+// signsAsBase reports whether every secret in a is the base's. A name or an address of this
+// connection's own beside them proves nothing.
+func (c *Caller) signsAsBase(a *module.Auth) bool {
+	of := false
+	for _, place := range a.Places() {
+		switch {
+		case !c.def.Secret(place):
+		case !strings.HasPrefix(place, "base."):
+			return false
+		default:
+			of = true
+		}
+	}
+	return of
+}
+
 // credential is all of what i brings for a place of p's request, AND THE SAME FOR
 // EVERY PLACE THAT NAMES ITS PARTS: another fetch may be done between two of them.
 func (c *Caller) credential(ctx context.Context, p *prepared, to For, place string, i *module.Issued) (string, error) {
@@ -355,6 +391,7 @@ func (c *Caller) credential(ctx context.Context, p *prepared, to For, place stri
 // sign adds what a says to the request, and query to its address, and answers its JSON
 // body. A signature over the whole comes after everything else ([Caller.finish]).
 func (c *Caller) sign(a *module.Auth, p *prepared, values module.Values, query, form url.Values, body any) (any, error) {
+	p.ofBase = c.signsAsBase(a)
 	made := map[string]string{}
 	signed := module.Values(func(place string) (any, bool, error) {
 		if made[place] == "" {

@@ -15,10 +15,10 @@ type DeliveryMemory interface {
 	DeliveryTaken(ctx context.Context, key string) (coord.Stored[coord.InDeliveries], bool, error)
 }
 
-// appNoteEvery is how often one process remembers a per-seat app's
-// delivery: far inside [coord.EdgeAwayThreshold], so the first delivery
-// after an absence is remembered at once.
-const appNoteEvery = 10 * time.Minute
+// addressNoteEvery is how often one process remembers that an address took a
+// delivery: far inside [coord.EdgeAwayThreshold], so the first after an absence
+// is remembered at once.
+const addressNoteEvery = 10 * time.Minute
 
 // remembers reports a delivery the memory holds.
 func (r *Receiver) remembers(d delivery) bool {
@@ -52,30 +52,31 @@ func (r *Receiver) remember(ctx context.Context, d delivery) {
 	}
 }
 
-// noteApp remembers a per-seat app's delivery at most every [appNoteEvery]
-// per process, on this process's clock, which nothing but its own throttle
-// reads: what tells an app's events from an app gone quiet.
-func (r *Receiver) noteApp(ctx context.Context, d delivery) {
-	if r.memory == nil || d.handle == "" || d.source != "slack" {
+// noteAddress remembers that the address of a delivery whose app may give up took one,
+// and never which, at most every [addressNoteEvery] per process, on this process's clock,
+// which nothing but its own throttle reads: what tells an app that sends events from one
+// gone quiet.
+func (r *Receiver) noteAddress(ctx context.Context, d delivery) {
+	if r.memory == nil || !d.givesUp {
 		return
 	}
+	address := redeliver.AppKey(d.source, d.handle)
 	now := r.now()
-	r.appNotedMu.Lock()
-	last, seen := r.appNoted[d.handle]
-	due := !seen || now.Sub(last) >= appNoteEvery
+	r.notedMu.Lock()
+	last, seen := r.noted[address]
+	due := !seen || now.Sub(last) >= addressNoteEvery
 	if due {
-		r.appNoted[d.handle] = now
+		r.noted[address] = now
 	}
-	r.appNotedMu.Unlock()
+	r.notedMu.Unlock()
 	if !due {
 		return
 	}
-	if err := r.memory.RememberDelivery(context.WithoutCancel(ctx),
-		redeliver.AppKey(d.source, d.handle)); err != nil {
-		r.appNotedMu.Lock()
-		delete(r.appNoted, d.handle)
-		r.appNotedMu.Unlock()
-		log.WarnContext(ctx, "webhook_app_unnoted", "source", d.source, "handle", d.handle, "error", err)
+	if err := r.memory.RememberDelivery(context.WithoutCancel(ctx), address); err != nil {
+		r.notedMu.Lock()
+		delete(r.noted, address)
+		r.notedMu.Unlock()
+		log.WarnContext(ctx, "webhook_address_unnoted", "source", d.source, "handle", d.handle, "error", err)
 	}
 }
 

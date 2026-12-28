@@ -51,7 +51,7 @@ func TestOneNoticeNamesEveryClientSignedInElsewhere(t *testing.T) {
 		t.Errorf("the title is %q", n.Title)
 	}
 	for _, said := range []string{callbackNow, "Authorized redirect URIs", "Google Cloud, Credentials",
-		"the vendor's app settings", "Sign-ins already made keep working",
+		"in the app's settings at its vendor for any other", "Sign-ins already made keep working",
 		"the next sign-in through each client fails at the vendor until it lists the new URI",
 		"clears for each client once it signs in through the new address"} {
 		if !strings.Contains(n.Person, said) {

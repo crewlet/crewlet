@@ -159,6 +159,7 @@ func (r *Receiver) module(w http.ResponseWriter, req *http.Request) {
 		query:   firstOfEach(public.Query),
 		// Its vendor is asked to send it again for days ([module.Missed]).
 		remember: hook.Missed != nil,
+		givesUp:  hook.GivesUp != nil,
 	}, statusOK)
 }
 

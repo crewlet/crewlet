@@ -237,9 +237,9 @@ type Options struct {
 	// fails on that form.
 	Probes map[integration.Kind]setup.Probe
 
-	// Asks makes what asks the program of a module, for the form of one whose check
-	// its program makes.
-	Asks connection.Asks
+	// Means are what a look at the values typed into a module's form is made with: what
+	// asks its program, for one whose check that makes, and who signed in at its vendor.
+	Means connection.Means
 
 	// OnAtlas is what a connection to a module has on the atlas, for the pages its
 	// module names one of for each. Nil where the atlas is not there to read.
@@ -342,7 +342,7 @@ type Service struct {
 	// access is the engine's per-seat access. See [Options.Access].
 	access  Access
 	probes  map[integration.Kind]setup.Probe
-	asks    connection.Asks
+	means   connection.Means
 	onAtlas func(context.Context, *connection.Connection) (connection.OnAtlas, error)
 	drawers map[integration.Kind]setup.Drawer
 	sink    sinkFactory
@@ -375,7 +375,8 @@ func New(opts Options) (*Service, error) {
 		{"CloudIDs", opts.CloudIDs == nil},
 		{"Passes", opts.Passes == nil},
 		{"Probes", opts.Probes == nil},
-		{"Asks", opts.Asks == nil},
+		{"Means.Asker", opts.Means.Asker == nil},
+		{"Means.SignedIn", opts.Means.SignedIn == nil},
 		{"Sink", opts.Sink == nil},
 		{"Status", opts.Status == nil},
 		{"SlackApps", opts.SlackApps == nil},
@@ -419,7 +420,7 @@ func New(opts Options) (*Service, error) {
 		sshTests:       opts.SSHTests,
 		ssh:            opts.SSH,
 		probes:         maps.Clone(opts.Probes),
-		asks:           opts.Asks,
+		means:          opts.Means,
 		onAtlas:        opts.OnAtlas,
 		drawers:        maps.Clone(opts.Drawers),
 		sink:           opts.Sink,

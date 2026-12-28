@@ -383,9 +383,7 @@ func readRecords(ctx context.Context, reads *storeReads, src Sources, s derive.S
 		}
 		for _, g := range grants {
 			p := derive.ToolServerSignIn{Server: g.Name, Issuer: g.Issuer}
-			if g.Expiry != nil {
-				p.Expiry = *g.Expiry
-			}
+			p.Expiry, _ = g.Ends(req.Now)
 			if g.FailedAt != nil {
 				p.FailedAt = *g.FailedAt
 			}

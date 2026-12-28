@@ -48,33 +48,38 @@ func (r audienceResolver) ResolveAudience(run sandbox.PendingRun, label string) 
 		// A HELD CALL IS PUT TO WHO MAY ANSWER IT, whatever the run named.
 		return heldAudience(company, run, r.engine.adminSeats())
 	}
-	return resolveAudience(company.Org, r.engine.LookupSecret, r.engine.WithheldContacts(),
+	named := resolveAudience(company.Org, r.engine.LookupSecret, r.engine.WithheldContacts(),
 		run, label)
+	if run.AsksApproval() {
+		return approvalAudience(company.Org, run, named, r.engine.adminSeats)
+	}
+	return named
 }
 
-// MayAnswer reports whether whoever holds seat may answer a parked question in
-// the conversation now ([sandbox.AudienceResolver.MayAnswer]), as the
-// authority table composes the seat's holder ([turnRequesters.Requester]).
-func (r audienceResolver) MayAnswer(ctx context.Context, seat string) (bool, error) {
+// MayAnswer reports whether whoever holds seat may answer run's question in the
+// conversation now ([sandbox.AudienceResolver.MayAnswer]), as the authority
+// table composes the seat's holder ([turnRequesters.Requester]).
+func (r audienceResolver) MayAnswer(ctx context.Context, run sandbox.PendingRun, seat string) (bool, error) {
 	p, err := turnRequesters(r).Requester(ctx, seat)
-	return holderMayAnswer(p, err)
+	return holderMayAnswer(p, err, run.AsksApproval())
 }
 
 // holderMayAnswer is [audienceResolver.MayAnswer]'s decision over the seat's
 // holder as the authority table composed it: an agent seat the chart holds
-// answers; a human seat answers only where a person holds it and may act now.
+// answers, but for an approval, which no agent gives; a human seat answers only
+// where a person holds it and may act now.
 //
 // Not a seat nobody holds, though the authority table lets its contacts keep
 // its shares: a question is put to the person holding the seat. Not a seat the
 // chart lost (errNoSuchSeat). Any other error is UNKNOWN.
-func holderMayAnswer(p iam.Principal, err error) (bool, error) {
+func holderMayAnswer(p iam.Principal, err error, approval bool) (bool, error) {
 	switch {
 	case errors.Is(err, errNoSuchSeat):
 		return false, nil
 	case err != nil:
 		return false, err
 	case p.Kind == iam.KindSeat:
-		return true, nil
+		return !approval, nil
 	}
 	return p.Kind == iam.KindPerson && p.ID != uuid.Nil && p.Stage.MayAct(), nil
 }
@@ -110,6 +115,25 @@ func resolveAudience(o *org.Organization, lookup org.EnvLookup, withheld func(ha
 		return sandbox.Audience{Handles: named}
 	}
 	return sandbox.Audience{Handles: leadChain(o, seat), Fallback: true}
+}
+
+// approvalAudience is who a step or a plan run's harness asks about is put to: the
+// people among named, else the people who lead its seat, nearest first, else the
+// administrators, admins. PEOPLE ALONE, as a held call's is ([heldAudience]): no agent
+// may let a run go on, so one put to an agent reaches nobody who may.
+func approvalAudience(o *org.Organization, run sandbox.PendingRun, named sandbox.Audience,
+	admins func() []string) sandbox.Audience {
+	people := slices.DeleteFunc(slices.Clone(named.Handles), func(handle string) bool {
+		seat := o.Role(handle)
+		return seat == nil || !seat.IsHuman()
+	})
+	if len(people) > 0 {
+		return sandbox.Audience{Handles: people, Fallback: named.Fallback}
+	}
+	if people = orgchart.PeopleLeading(o, run.AgentHandle); len(people) == 0 {
+		people = admins()
+	}
+	return sandbox.Audience{Handles: people, Fallback: true}
 }
 
 // namedAudience is the seats a label names, or nothing when it names nobody

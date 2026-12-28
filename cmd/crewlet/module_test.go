@@ -74,7 +74,8 @@ const trackerDigest = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 
 func offeredTracker() modulesapi.Offer {
 	a := moduleasks.Asks{Hosts: []string{"api.example.com"}, Links: []string{"app.example.com"}, Secrets: []moduleasks.Secret{{Name: "key", Label: "API key"}, {Name: "token", Label: "Token", Agents: true}},
-		Box: []string{"TRACKER_TOKEN"}, Git: []string{"git.example.com"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment."}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
+		SignIn: &moduleasks.SignIn{Label: "Sign in to Acme", Scopes: []string{"issues.read"}},
+		Box:    []string{"TRACKER_TOKEN"}, Git: []string{"git.example.com"}, Events: []moduleasks.Event{{Did: "Somebody commented", Told: []string{"Answer the comment."}, Wakes: []string{"a"}}}, Servers: []string{"tracker"},
 		Program: true, Accounts: true, Ends: true, Spend: &moduleasks.Spend{Label: "Ad account"}, Jobs: moduleasks.AllJobs, People: &moduleasks.People{Label: "Tracker user ID", Mention: "@[{id}]"},
 		Trips: []moduleasks.Trip{{Name: "install", Label: "Install at Acme"}}, Runs: []moduleasks.Run{{Name: "anchor", Label: "Setup script"}},
 		Permissions: []moduleasks.Permission{{Name: "issues", Label: "Issues"}},
@@ -99,6 +100,7 @@ func TestAModuleIsInstalledOnlyOnAYes(t *testing.T) {
 		}
 		for _, want := range []string{"api.example.com", "Links people to pages at\n  app.example.com\n  Ask Crewlet may work on these sites in a person's browser",
 			"API key, the company's", "Token, each agent's own", "TRACKER_TOKEN",
+			"Has one of you sign in for the company\n  Sign in to Acme, which allows\n    issues.read\n  What is done there with it is done as that person.\n",
 			"Signs git in, in each agent's box and as that agent, to", "git.example.com",
 			"comment: Comment on an issue.\n", "find: Search.\n",
 			"drop: Delete a space. An administrator allows each call. Only from the access Admin up.\n",

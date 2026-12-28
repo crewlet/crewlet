@@ -1966,33 +1966,21 @@ func TestEveryReadOpenMakesIsAskedAgainAtTheReadTerm(t *testing.T) {
 // guard sits under.
 const readOpenPatience = 20 * time.Second
 
-// A BUCKET REPLICATED BELOW THIS NODE IS REFUSED, BY THE SETTING, as the queue
-// refuses such a stream: an upload acknowledged there would prove fewer copies
-// than stream.replicas promises, and nothing here rewrites a bucket that
-// exists to make it match.
-func TestABucketReplicatedBelowThisNodeIsRefused(t *testing.T) {
+// A BUCKET THAT IS THERE KEEPS ITS COPIES WHATEVER A NODE'S FILE SAYS, and the node opens it: how many there are is the whole
+// fleet's to say, which changes it while its nodes run.
+//
+// Mutations: refuse a bucket kept in fewer copies than this node would make it with; write this node's own number.
+func TestABucketKeepsItsCopiesWhateverANodesFileSays(t *testing.T) {
 	t.Parallel()
 	c := memberClient(t)
 	open(t, c)
-
-	_, err := natsobj.Open(t.Context(), c, natsobj.Config{MaxBytes: testCeiling, Replicas: 3})
-	if err == nil || !strings.Contains(err.Error(), "stream.replicas") {
-		t.Fatalf("a node configured for three copies opened a bucket kept at "+
-			"one: %v — want a refusal naming stream.replicas", err)
-	}
-
-	// One lowered for as long as a short copy is refilled goes back to three.
+	openWith(t, c, natsobj.Config{MaxBytes: testCeiling, Replicas: 3})
 	s, err := c.Stream(t.Context(), natsobj.Stream)
 	if err != nil {
 		t.Fatalf("read the bucket's stream: %v", err)
 	}
-	lowered := s.CachedInfo().Config
-	lowered.Metadata = map[string]string{jsprovision.RefillCopies: "3"}
-	if _, err := c.UpdateStream(t.Context(), lowered); err != nil {
-		t.Fatalf("mark the stream: %v", err)
-	}
-	if _, err := natsobj.Open(t.Context(), c, natsobj.Config{MaxBytes: testCeiling, Replicas: 3}); err != nil {
-		t.Errorf("a bucket that goes back to three copies was refused: %v", err)
+	if got := s.CachedInfo().Config.Replicas; got != 1 {
+		t.Errorf("the bucket came to be kept in %d copies", got)
 	}
 }
 

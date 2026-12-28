@@ -58,7 +58,7 @@ func (c *Caller) Server(ctx context.Context, s *module.Server, agent string) (Se
 	for _, f := range s.Meta {
 		places = append(places, f.Value.Places()...)
 	}
-	out.from, err = c.digest(c.filledWith(places, s.As), values, func(place string) error { return c.absentAt(place, values) })
+	out.from, err = c.digest(ctx, c.filledWith(places, s.As), values, func(place string) error { return c.absentAt(place, values) })
 	if err != nil {
 		return Server{}, fmt.Errorf("%s: signing in to %s: %w", c.connection, s.Name, err)
 	}
@@ -69,7 +69,8 @@ func (c *Caller) Server(ctx context.Context, s *module.Server, agent string) (Se
 func (s Server) Address() string { return s.address }
 
 // RoundTrip sends req signed. A credential the engine had fetched, and the
-// vendor no longer takes, is fetched anew and the request sent once more: a
+// vendor no longer takes, is fetched anew and the request sent once more, and so is
+// the token of a person's sign-in: a
 // server that refuses who asks has done nothing of what was asked.
 //
 // A redirect is handed back as it came, for the client to judge, and A REQUEST
@@ -104,9 +105,8 @@ func (s Server) RoundTrip(req *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, err
 		}
-		if resp.StatusCode == http.StatusUnauthorized && len(p.fetched) > 0 && !renewed {
+		if resp.StatusCode == http.StatusUnauthorized && !renewed && p.forget(req.Context()) {
 			_ = resp.Body.Close()
-			p.forget()
 			continue
 		}
 		return p.withheld(resp), nil
