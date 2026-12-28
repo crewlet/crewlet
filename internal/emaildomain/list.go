@@ -27,6 +27,11 @@ const (
 // whether there are more behind the last of them. The next ones begin there
 // ([email.Filter.BeforeID]).
 func (l *Log) List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error) {
+	if f.UpToDate {
+		if err := l.catchUp(ctx); err != nil {
+			return nil, false, err
+		}
+	}
 	err = l.judge(ctx, func(v *view, limits book.Limits) error {
 		rows, unread := v.named(f, ListMost+1)
 		held := statelog.RowsOf(ctx)
