@@ -109,6 +109,9 @@ func TestAConversationReadsTheSameOverEveryAPI(t *testing.T) {
 			if !r.Answered("the answer") || r.Answered("the output") || !r.Brought("the output") || len(r.Results) != 1 {
 				t.Errorf("the model answered %q and its calls brought %q", r.Answers, r.Results)
 			}
+			if r.Failed != 0 {
+				t.Errorf("%d results read as errors, and none is marked one", r.Failed)
+			}
 			shell, ok := r.Shell()
 			if want := map[string]any{"command": "ls", "wait": 1}; !ok || !reflect.DeepEqual(shell.Run("ls").Args, want) {
 				t.Errorf("the shell's call takes %v (%t), want %v", shell.Run("ls").Args, ok, want)
@@ -117,6 +120,22 @@ func TestAConversationReadsTheSameOverEveryAPI(t *testing.T) {
 				t.Errorf("the server's tool is not among %+v", r.Tools)
 			}
 		})
+	}
+}
+
+// A RESULT MARKED AN ERROR IS A RESULT STILL, counted apart: a step its harness refused is
+// one its model asks for again.
+//
+// Mutation: count every result, or leave a marked one out of them.
+func TestAResultMarkedAnErrorIsCounted(t *testing.T) {
+	t.Parallel()
+	server := wiretest.Serve(t, "m", func(wiretest.Request) wiretest.Reply { return wiretest.Reply{Text: "ok"} })
+	post(t, server.URL+"/v1/messages", `{"model":"m","messages":[{"role":"user","content":[
+		{"type":"tool_result","tool_use_id":"t1","content":"refused","is_error":true},
+		{"type":"tool_result","tool_use_id":"t2","content":"the output","is_error":false}]}]}`)
+	r := server.Asked()[0].Request
+	if want := []string{"refused", "the output"}; !slices.Equal(r.Results, want) || r.Failed != 1 {
+		t.Errorf("its calls brought %q, %d of them marked an error, want %q and 1", r.Results, r.Failed, want)
 	}
 }
 
