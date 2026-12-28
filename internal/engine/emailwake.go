@@ -37,8 +37,8 @@ type emailLane struct {
 	// this lane is under way on. It is left out of what is read, or an email at the head of
 	// the lane that can't go would hide what is behind it. Nil where there is no such thing.
 	// Its error is why nothing can be taken at all, for people to read, and no step is begun.
-	// What it leaves out beside that error does not count as waiting for this server, but for
-	// what only [email.Ripe.Known] does.
+	// The agents and domains that it leaves out, with an error or without, do not count as
+	// waiting for this server.
 	//
 	// ASKED BEFORE EACH STEP, so what may not go side by side is said here and nowhere else.
 	ripe func(ctx context.Context, inHand []emailBegun) (email.Ripe, error)

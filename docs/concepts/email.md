@@ -186,7 +186,7 @@ Each mail server takes on whatever is due. What one had in hand as it broke down
 
 **A second copy arrives only where nobody hears the answer to the last bytes**: in the last case, where a server of yours breaks down at that moment, and where it is stopped or email goes off then and no answer comes within a minute. Every delivery is written down before its last bytes leave, so no two servers send the same email at once.
 
-One server has eight deliveries under way at once, at most four of them to domains that never took an email of your agents'. A try has two minutes until the email itself leaves. Where the other mail server takes longer, the next one has 15 minutes, but from then on such receivers have only two of the eight places between them. So all that a slow mail server takes from everybody else is one place for two minutes.
+One server has eight deliveries under way at once, at most four of them to domains that never took an email of your agents'. A try has two minutes until the email itself leaves. Where the other mail server takes longer, the next one has 15 minutes, but from then on such receivers have only two of the eight places between them. So a slow mail server takes a place from everybody else for two minutes, and after that only from other slow ones.
 
 ### What holds email up
 
