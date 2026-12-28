@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A NODE SAYS WHERE IT HAD READ FURTHER THAN ITS ROWS AND THE LOG REACH, before it answers anything from them: its
@@ -64,6 +67,9 @@ type KnownRead struct {
 	By     ReadWitness
 	Stood  coord.StoodIn
 	Unread error
+
+	// Asked is that this node asks about Stood already, and nobody has decided ([WitnessNode] alone says it).
+	Asked bool
 }
 
 // Furthest is the word that reaches furthest on the log created at live ([StoodSince]), and false where none names a
@@ -125,6 +131,7 @@ func (l LostRead) err(stream string) error {
 // as far as they read it, and log is that stream, created at created and beginning at first and ending at last.
 //
 // WHAT THE LOG HOLDS IS READ AGAIN, and what a trim took from it is a snapshot's to bring back: neither is lost here.
+// NOT ONCE IT ASKED: a trim that passes the record later brings nothing back, and nobody would have decided.
 func JudgeRead(ctx context.Context, db ReadEstate, log LogReader, stream string, created time.Time, first, last uint64,
 	known ...KnownRead) (*LostRead, error) {
 
@@ -134,13 +141,14 @@ func JudgeRead(ctx context.Context, db ReadEstate, log LogReader, stream string,
 	}
 	empty := !held || cp.At.Seq == 0
 	at, found := Furthest(created, known...)
+	open := slices.ContainsFunc(known, func(k KnownRead) bool { return k.Asked })
 	if found {
-		reads, err := readAlready(ctx, log, cp, held, at.Stood, created, first)
+		reads, err := rowsRead(ctx, db, log, cp, held, at.Stood, created, first, open)
 		if err != nil {
 			return nil, err
 		}
 		if s := at.Stood; !reads && SameRecord(s.StreamCreatedAt, created) {
-			if reads = s.Seq < first; !reads {
+			if reads = !open && s.Seq < first; !reads {
 				if reads, err = HoldsRecord(ctx, log, s.Seq, s.StoredAt); err != nil {
 					return nil, err
 				}
@@ -151,7 +159,7 @@ func JudgeRead(ctx context.Context, db ReadEstate, log LogReader, stream string,
 		}
 	}
 	// A WITNESS THAT CAN'T BE READ opens the question over empty rows alone, and not where the node's own database has a
-	// word, which is as far as any other of this node goes. OPENED, IT STAYS ([WriteUnread]), though the rows fill up by
+	// word, which is as far as any other of this node goes. OPENED, IT STAYS ([WriteReadTo]), though the rows fill up by
 	// the log meanwhile, until the witness is read or somebody decides.
 	var asked, unread error
 	read := false
@@ -171,8 +179,8 @@ func JudgeRead(ctx context.Context, db ReadEstate, log LogReader, stream string,
 	if unread == nil && !read {
 		unread = asked // its file went away, which says nothing of what it held
 	}
-	if unread == nil || !empty && asked == nil {
-		return nil, nil
+	if unread == nil || asked == nil && (!empty || last == 0) {
+		return nil, nil // or of a log that nobody has written to
 	}
 	return &LostRead{By: by, LogEnds: last, Unread: unread.Error()}, nil
 }
@@ -182,14 +190,33 @@ func heldRecord(s coord.StoodIn) HeldRecord {
 	return HeldRecord{StreamCreatedAt: s.StreamCreatedAt, Generation: s.Generation, Seq: s.Seq, StoredAt: s.StoredAt}
 }
 
+// rowsRead is [readAlready] of db's own rows, whose checkpoint is cp. WHERE THIS NODE ASKS ALREADY (open), what they
+// went on past in the meantime says nothing, so they have to name that very record.
+func rowsRead(ctx context.Context, db ReadEstate, log LogReader, cp Checkpoint, held bool, stood coord.StoodIn, live time.Time,
+	first uint64, open bool) (bool, error) {
+
+	reads, err := readAlready(ctx, log, cp, held, stood, live, first, open)
+	if err != nil || reads || !open || !held {
+		return reads, err
+	}
+	err = db.Read(ctx, func(tx *sql.Tx) error {
+		stored, readErr := tables{stream: cp.At.Stream}.consumedAt(ctx, tx, Position{Stream: cp.At.Stream,
+			Generation: stood.Generation, Seq: stood.Seq})
+		reads = SameRecord(cp.KeyedTo, stood.StreamCreatedAt) && SameRecord(stored, stood.StoredAt)
+		return readErr
+	})
+	return reads, err
+}
+
 // readAlready is whether rows at checkpoint cp hold what stood names, or went on without it by a reanchor, which asked.
 // BY THE CHECKPOINT, whether or not it is past the record that opened its generation. log was created at live and
 // begins at first.
 //
 // ROWS STORED LATER DON'T HOLD IT WHERE THE LOG THEY ARE ON DOESN'T: started over on a log from an older copy, they
-// read on past that place by what others wrote there since.
+// read on past that place by what others wrote there since. Where that can't be compared any more they do, unless the
+// question is open.
 func readAlready(ctx context.Context, log LogReader, cp Checkpoint, held bool, stood coord.StoodIn, live time.Time,
-	first uint64) (bool, error) {
+	first uint64, open bool) (bool, error) {
 
 	at := cp.At
 	switch {
@@ -204,49 +231,53 @@ func readAlready(ctx context.Context, log LogReader, cp Checkpoint, held bool, s
 	case !cp.StoredAt.After(stood.StoredAt):
 		return false, nil
 	case !SameRecord(stood.StreamCreatedAt, live) || stood.Seq < first:
-		return true, nil // nothing left to compare with
+		return !open, nil // nothing left to compare with
 	}
 	onLog, err := HoldsRecord(ctx, log, at.Seq, cp.StoredAt)
 	if err != nil || !onLog {
-		return true, err // the rows are of another history than the log, which is its own finding
+		return !open, err // the rows are of another history than the log, which is its own finding
 	}
 	return HoldsRecord(ctx, log, stood.Seq, stood.StoredAt)
 }
 
-// WriteReadTo records in this node's own database that it read stream up to at, over what it recorded before: the caller
-// moves that forward ([StoodSince]).
-func WriteReadTo(ctx context.Context, db NodeEstate, stream string, at coord.StoodIn) error {
-	return writeReadTo(ctx, db, stream, at, "")
-}
-
-// WriteUnread records there that how far it read stream isn't known, and why, so that the question outlives the rows
-// being empty ([JudgeRead]).
-func WriteUnread(ctx context.Context, db NodeEstate, stream, why string) error {
-	return writeReadTo(ctx, db, stream, coord.StoodIn{}, why)
-}
-
-func writeReadTo(ctx context.Context, db NodeEstate, stream string, at coord.StoodIn, unread string) error {
+// WriteReadTo records in this node's own database how far it read each stream of known, over what it recorded before: the
+// caller moves that forward ([StoodSince]). A word with an Unread says that how far isn't known, and why, so that the
+// question outlives the rows being empty ([JudgeRead]).
+func WriteReadTo(ctx context.Context, db NodeEstate, known map[string]KnownRead) error {
+	streams := slices.Sorted(maps.Keys(known))
 	err := db.Tx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `
-			INSERT INTO statelog_read_to (stream, stream_created_at, generation, seq, stored_at, unread)
-			VALUES (?, ?, ?, ?, ?, ?)
-			ON CONFLICT (stream) DO UPDATE SET
-				stream_created_at = excluded.stream_created_at,
-				generation        = excluded.generation,
-				seq               = excluded.seq,
-				stored_at         = excluded.stored_at,
-				unread            = excluded.unread`,
-			stream, encodeInstant(at.StreamCreatedAt), int64(at.Generation), int64(at.Seq), encodeInstant(at.StoredAt),
-			unread)
-		return err
+		for _, stream := range streams {
+			at, asked, unread := known[stream].Stood, 0, ""
+			if why := known[stream].Unread; why != nil {
+				at, unread = coord.StoodIn{}, why.Error()
+			}
+			if known[stream].Asked {
+				asked = 1
+			}
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO statelog_read_to (stream, stream_created_at, generation, seq, stored_at, unread, asked)
+				VALUES (?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT (stream) DO UPDATE SET
+					stream_created_at = excluded.stream_created_at,
+					generation        = excluded.generation,
+					seq               = excluded.seq,
+					stored_at         = excluded.stored_at,
+					unread            = excluded.unread,
+					asked             = excluded.asked`,
+				stream, encodeInstant(at.StreamCreatedAt), int64(at.Generation), int64(at.Seq), encodeInstant(at.StoredAt),
+				unread, asked); err != nil {
+				return fmt.Errorf("%s: %w", stream, err)
+			}
+		}
+		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("statelog: record how far this node read %s: %w", stream, err)
+		return fmt.Errorf("statelog: record how far this node read %s: %w", words.And(streams), err)
 	}
 	return nil
 }
 
-// ForgetUnread takes [WriteUnread]'s word back once somebody decided. One that names a record stays.
+// ForgetUnread takes back that how far wasn't known, once somebody decided. A word that names a record stays.
 func ForgetUnread(ctx context.Context, db NodeEstate, stream string) error {
 	err := db.Tx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `DELETE FROM statelog_read_to WHERE stream = ? AND seq = 0`, stream)
@@ -263,18 +294,18 @@ func ReadTo(ctx context.Context, db NodeEstate) (map[string]KnownRead, error) {
 	out := map[string]KnownRead{}
 	err := db.Read(ctx, func(tx *sql.Tx) error {
 		rows, err := tx.QueryContext(ctx,
-			`SELECT stream, stream_created_at, generation, seq, stored_at, unread FROM statelog_read_to`)
+			`SELECT stream, stream_created_at, generation, seq, stored_at, unread, asked FROM statelog_read_to`)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = rows.Close() }()
 		for rows.Next() {
 			var stream, unread string
-			var created, generation, seq, stored int64
-			if err := rows.Scan(&stream, &created, &generation, &seq, &stored, &unread); err != nil {
+			var created, generation, seq, stored, asked int64
+			if err := rows.Scan(&stream, &created, &generation, &seq, &stored, &unread, &asked); err != nil {
 				return err
 			}
-			known := KnownRead{By: WitnessNode}
+			known := KnownRead{By: WitnessNode, Asked: asked != 0}
 			if seq == 0 {
 				known.Unread = errors.New(unread)
 			} else {

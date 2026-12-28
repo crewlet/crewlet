@@ -37,6 +37,7 @@ func TestWhatANodeHadReadIsLostOnlyWhereNothingHoldsIt(t *testing.T) {
 		return coord.StoodIn{StreamCreatedAt: live, Generation: gen, Seq: seq, StoredAt: atHour(stored)}
 	}
 	says := func(by ReadWitness, s coord.StoodIn) KnownRead { return KnownRead{By: by, Stood: s} }
+	asks := func(s coord.StoodIn) []KnownRead { return []KnownRead{{By: WitnessNode, Stood: s, Asked: true}} }
 	other := stood(0, 9, 9)
 	other.StreamCreatedAt = gone
 	type rows struct {
@@ -51,6 +52,7 @@ func TestWhatANodeHadReadIsLostOnlyWhereNothingHoldsIt(t *testing.T) {
 		known  []KnownRead
 		by     ReadWitness // "" for nothing lost
 		unread bool
+		names  int // the record its rows name beside the one they end with, 0 for none
 	}{
 		"nobody knows anything":                  {},
 		"the log holds it":                       {known: []KnownRead{says(WitnessNode, stood(0, 6, 6))}},
@@ -77,9 +79,27 @@ func TestWhatANodeHadReadIsLostOnlyWhereNothingHoldsIt(t *testing.T) {
 		"asked, and it is read, on the log":      {rows: &rows{live, 0, 6, 6}, known: []KnownRead{{By: WitnessNode, Unread: bad}, says(WitnessSnapshot, stood(0, 5, 5))}},
 		"asked, and it is read, past the log":    {rows: &rows{live, 0, 6, 6}, known: []KnownRead{{By: WitnessNode, Unread: bad}, says(WitnessSnapshot, stood(0, 9, 9))}, by: WitnessSnapshot},
 		"one snapshot is read and another can't": {known: []KnownRead{says(WitnessSnapshot, stood(0, 5, 5)), {By: WitnessSnapshot, Unread: bad}}, by: WitnessSnapshot, unread: true},
+		"asked, and a trim passed it":            {rows: &rows{live, 0, 6, 6}, known: asks(stood(0, 2, 2)), by: WitnessNode},
+		"it did, and no rows are left":           {known: asks(stood(0, 2, 2)), by: WitnessNode},
+		"it did, and the rows end before it":     {rows: &rows{live, 0, 1, 1}, known: asks(stood(0, 2, 2)), by: WitnessNode},
+		"it did, and the rows name it":           {rows: &rows{live, 0, 6, 6}, known: asks(stood(0, 2, 2)), names: 2},
+		"it did, and they name another there":    {rows: &rows{live, 0, 6, 6}, known: asks(stood(0, 2, 1)), names: 2, by: WitnessNode},
+		"it did, and they were re-anchored":      {rows: &rows{live, 1, 6, 6}, known: asks(stood(0, 2, 2))},
+		"asked, and the log holds it again":      {rows: &rows{live, 0, 4, 4}, known: asks(stood(0, 5, 5))},
+		"asked, over rows past the log's end":    {rows: &rows{live, 0, 9, 9}, known: asks(stood(0, 7, 7)), by: WitnessNode},
+		"asked about a log that was deleted":     {rows: &rows{gone, 0, 9, 10}, known: asks(other), by: WitnessNode},
 	} {
 		if c.rows != nil {
 			rowsAt(t, estate, name, c.rows.created, c.rows.gen, c.rows.seq, atHour(c.rows.stored))
+		}
+		if c.names > 0 {
+			if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
+				_, err := tx.ExecContext(t.Context(), `INSERT INTO statelog_consumed (stream, position, stored_at) VALUES (?, ?, ?)`,
+					name, Position{Stream: name, Seq: uint64(c.names)}.Packed(), encodeInstant(atHour(c.names)))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
 		}
 		lost, err := JudgeRead(t.Context(), estate, log, name, live, 3, 6, c.known...)
 		if err != nil {
@@ -95,18 +115,36 @@ func TestWhatANodeHadReadIsLostOnlyWhereNothingHoldsIt(t *testing.T) {
 	}
 }
 
+// A LOG THAT NOBODY WROTE TO HAS NOTHING TO ASK ABOUT, whatever a manifest that can't be read may say of others: each
+// question takes an operator's own word to answer.
+func TestAnEmptyLogIsNeverAskedAbout(t *testing.T) {
+	t.Parallel()
+	_, estate := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
+	bad := KnownRead{By: WitnessSnapshot, Unread: errors.New("cut short")}
+	if lost, err := JudgeRead(t.Context(), estate, stoodLog{}, "PROBE", atHour(0), 1, 0, bad); err != nil || lost != nil {
+		t.Fatalf("of a log with no record it asks %+v (%v)", lost, err)
+	}
+	// ONE THAT THIS NODE READ and that is empty now lost all of it.
+	stood := KnownRead{By: WitnessNode, Stood: coord.StoodIn{StreamCreatedAt: atHour(-1), Seq: 3, StoredAt: atHour(3)}}
+	if lost, err := JudgeRead(t.Context(), estate, stoodLog{}, "PROBE", atHour(0), 1, 0, stood, bad); err != nil || lost == nil {
+		t.Fatalf("of a log that it had read, and that was built anew, it asks %+v (%v)", lost, err)
+	}
+}
+
 // THE NODE'S OWN WORD COMES BACK AS IT WAS WRITTEN, and what a decision takes back is that nobody can say, never a
 // record that it read.
 func TestANodesOwnWordIsReadBack(t *testing.T) {
 	t.Parallel()
 	node, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
 	ctx, stood := t.Context(), coord.StoodIn{StreamCreatedAt: atHour(0), Generation: 2, Seq: 7, StoredAt: atHour(7)}
-	if err := errors.Join(WriteUnread(ctx, node, "FIRST", "cut short"), WriteReadTo(ctx, node, "FIRST", stood),
-		WriteReadTo(ctx, node, "SECOND", stood), WriteUnread(ctx, node, "THIRD", "cut short")); err != nil {
+	unread := KnownRead{Unread: errors.New("cut short")}
+	if err := errors.Join(WriteReadTo(ctx, node, map[string]KnownRead{"FIRST": unread, "THIRD": unread}),
+		WriteReadTo(ctx, node, map[string]KnownRead{"FIRST": {Stood: stood}, "SECOND": {Stood: stood, Asked: true}})); err != nil {
 		t.Fatal(err)
 	}
 	known, err := ReadTo(ctx, node)
 	if err != nil || len(known) != 3 || known["FIRST"].Unread != nil || !SameStood(known["FIRST"].Stood, stood) ||
+		known["FIRST"].Asked || !known["SECOND"].Asked || !SameStood(known["SECOND"].Stood, stood) ||
 		known["THIRD"].Unread == nil || known["THIRD"].Unread.Error() != "cut short" {
 		t.Fatalf("it reads back %+v (%v)", known, err)
 	}

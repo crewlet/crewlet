@@ -90,8 +90,8 @@ func NumberUsed(created time.Time, gen uint32, stood coord.StoodIn, live time.Ti
 
 // ReadBefore is how far this node had read by stood, its row in the register, where db's rows don't hold that and
 // don't come to it by the log: ITS DATABASE WAS REPLACED SINCE, and what it had read went with it. Nil where
-// nothing says so.
-func ReadBefore(ctx context.Context, db ReadEstate, log LogReader, in ReanchorInputs, stood coord.StoodIn) (*HeldRecord, error) {
+// nothing says so. open is that this node asks about it already ([JudgeRead]).
+func ReadBefore(ctx context.Context, db ReadEstate, log LogReader, in ReanchorInputs, stood coord.StoodIn, open bool) (*HeldRecord, error) {
 	if !in.ClaimsIdentity || stood.Seq == 0 {
 		return nil, nil
 	}
@@ -99,14 +99,14 @@ func ReadBefore(ctx context.Context, db ReadEstate, log LogReader, in ReanchorIn
 	if err != nil {
 		return nil, err
 	}
-	if reads, err := readAlready(ctx, log, cp, held, stood, in.StreamCreatedAt, in.FirstSeq); err != nil || reads {
+	if reads, err := rowsRead(ctx, db, log, cp, held, stood, in.StreamCreatedAt, in.FirstSeq, open); err != nil || reads {
 		return nil, err
 	}
 	if SameRecord(stood.StreamCreatedAt, in.StreamCreatedAt) {
 		// ON THE LOG, it is read again, or what a trim took before it is asked about as the log's beginning. SO IS THE
 		// RECORD ITSELF where the trim took it too, of the very generation that is gone on in. NOT IN A GENERATION THIS
 		// REANCHOR GOES PAST: evicting who wrote there gave up what only that node had.
-		if stood.Seq < in.FirstSeq && stood.Generation == max(in.Generation, in.over()) {
+		if !open && stood.Seq < in.FirstSeq && stood.Generation == max(in.Generation, in.over()) {
 			return nil, nil
 		}
 		if onLog, err := HoldsRecord(ctx, log, stood.Seq, stood.StoredAt); err != nil || onLog && !in.goesPast(stood.StreamCreatedAt, stood.Generation) {

@@ -543,7 +543,8 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 				return out[node], goneErr
 			}})
 	if err == nil {
-		in.ReadBefore, err = statelog.ReadBefore(ctx, c.log.estate().Reader(), running.log, in, stood)
+		in.ReadBefore, err = statelog.ReadBefore(ctx, c.log.estate().Reader(), running.log, in, stood,
+			c.log.ownRead(running.spec.Name).Asked)
 		in.ReadBy = furthest.By
 	}
 	if lost := running.runner.LostRead(); err == nil && in.ReadBefore == nil && lost != nil && lost.Unread != "" {

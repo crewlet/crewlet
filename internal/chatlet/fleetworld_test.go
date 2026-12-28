@@ -1140,7 +1140,7 @@ func (n *fleetNode) inputs(ctx context.Context) (statelog.ReanchorInputs, error)
 		}}); err != nil {
 		return in, err
 	}
-	if in.ReadBefore, err = statelog.ReadBefore(ctx, db, w.log, in, register[n.id].stood); err != nil {
+	if in.ReadBefore, err = statelog.ReadBefore(ctx, db, w.log, in, register[n.id].stood, false); err != nil {
 		return in, err
 	}
 	if in.Followed != nil {

@@ -14,6 +14,9 @@
 -- Or, with a sequence of zero, that nobody can say: the rows held nothing, and what could have said more couldn't be
 -- read (unread holds why). The rows fill up again by the log while that is open, so it can't be told from them later.
 --
+-- asked is that the node asks about that record and nobody has decided. A trim can remove its place on the log in the
+-- meantime, which would read as a record that is only a snapshot's to bring back.
+--
 -- WHO HAS TO AGREE ON IT: this node alone. It is what the node knows of itself, derived from no log, and is written
 -- with the heartbeat where it moved.
 CREATE TABLE statelog_read_to (
@@ -23,5 +26,6 @@ CREATE TABLE statelog_read_to (
     seq               INTEGER NOT NULL,
     stored_at         INTEGER NOT NULL,
     unread            TEXT    NOT NULL DEFAULT '',
+    asked             INTEGER NOT NULL DEFAULT 0,
     CHECK ((seq > 0) = (unread = ''))
 );

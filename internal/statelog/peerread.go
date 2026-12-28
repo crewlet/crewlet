@@ -37,7 +37,7 @@ func PeerReadBefore(ctx context.Context, d Domain, spec StreamSpec, db ReadEstat
 	// AS THAT PEER JUDGES IT OF ITSELF ([JudgeRead]), by its row: it reads on while it asks, so its rows can stand later.
 	rows := Checkpoint{At: Position{Stream: spec.Name, Generation: at.Generation, Seq: at.Seq}, KeyedTo: at.StreamCreatedAt,
 		StoredAt: at.CheckpointStoredAt}
-	if reads, err := readAlready(ctx, log, rows, true, stood, live, in.FirstSeq); err != nil || reads {
+	if reads, err := readAlready(ctx, log, rows, true, stood, live, in.FirstSeq, false); err != nil || reads {
 		return nil, err
 	}
 	// WHAT AN EARLIER REANCHOR DECIDED isn't asked again: these rows stand past it, or go on in a generation that does.

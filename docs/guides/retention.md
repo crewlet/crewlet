@@ -1367,9 +1367,9 @@ A node's replicated database can be lost while the broker comes back from an old
 - its row in the positions register, which lies in the broker;
 - the manifest of its newest own [snapshot](#snapshots).
 
-Where neither the rows nor the log hold that record, the node logs `statelog_read_before` and answers nothing from that log: every read and write is refused as `wrong_stream`, `crewlet retention status` leads with `NOT READY <domain>: wrong_stream (read_before)`, and the `log_stopped` [alarm](../reference/alarms.md) names the ways on. It still reads what the log has. The question stays over a restart. It goes away by itself only once the log or the rows hold that record again.
+Where neither the rows nor the log hold that record, the node logs `statelog_read_before` and answers nothing from that log: every read and write is refused as `wrong_stream`, `crewlet retention status` leads with `NOT READY <domain>: wrong_stream (read_before)`, and the `log_stopped` [alarm](../reference/alarms.md) names the ways on. It still reads what the log has. The question stays over a restart, and where a trim passes the record in the meantime. It goes away by itself only once the log or the rows hold that record again.
 
-If all that's left is a manifest that can't be read, and both databases are empty, the node asks too: nobody can say whether that snapshot holds more than the log.
+If all that's left is a manifest that can't be read, and both databases are empty, the node asks too, about each log that holds a record: nobody can say whether that snapshot holds more.
 
 The ways on, the one that keeps most first:
 
@@ -1381,7 +1381,7 @@ The ways on, the one that keeps most first:
 
 **A reanchor on another node asks about this one first.** Where this node had read a record that neither the log nor the other node's rows are shown to hold, the verb there names this node, the record and how far this node's newest snapshot reads, and refuses. Look on this node, and put back what it can. To give it up, evict this node on a node the log takes an eviction from, or pass `-force`. Where the other node had lost the same record itself, its question names this node too, and `-discard` answers for both. A node that only just started, or that still reads the log from a snapshot, stops no reanchor.
 
-**Where nothing that is left knows more, nobody is told**: a node with no peer that lost both its databases and has no snapshot, whose broker came back from an older copy too, or one that was put back as a whole to one point in time. `crewlet restore` does the latter on purpose, so it asks nothing.
+**Where nothing that is left knows more, nobody is told**: a node with no peer that lost both its databases and has no snapshot, whose broker came back from an older copy too, or one that was put back as a whole to one point in time. `crewlet restore` does the latter on purpose, so it asks nothing. Nor is a node asked that was away for so long that a trim passed the record before it started again.
 
 #### Putting a node's own snapshot back
 

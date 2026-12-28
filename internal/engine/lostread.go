@@ -181,32 +181,37 @@ func (s *stateLog) remembersAsking(ctx context.Context, domain, stream string, l
 	own := statelog.KnownRead{By: statelog.WitnessNode}
 	if lost.Unread != "" {
 		own.Unread = errors.New(lost.Unread)
-		if err := statelog.WriteUnread(ctx, s.db, stream, lost.Unread); err != nil {
-			return err
-		}
 	} else {
-		own.Stood = coord.StoodIn{StreamCreatedAt: lost.Read.StreamCreatedAt, Generation: lost.Read.Generation,
+		own.Asked, own.Stood = true, coord.StoodIn{StreamCreatedAt: lost.Read.StreamCreatedAt, Generation: lost.Read.Generation,
 			Seq: lost.Read.Seq, StoredAt: lost.Read.StoredAt}
-		if err := statelog.WriteReadTo(ctx, s.db, stream, own.Stood); err != nil {
-			return err
-		}
+	}
+	if err := statelog.WriteReadTo(ctx, s.db, map[string]statelog.KnownRead{stream: own}); err != nil {
+		return err
+	}
+	if own.Asked {
 		s.stood[domain] = own.Stood
 	}
 	s.setOwnRead(stream, own)
 	return nil
 }
 
-// decidedRead forgets that how far this node had read stream wasn't known, once a reanchor asked about it.
+// decidedRead takes back that this node asks what it had read of stream, once a reanchor asked about it.
 func (s *stateLog) decidedRead(ctx context.Context, stream string) error {
 	s.publishing.Lock()
 	defer s.publishing.Unlock()
-	if s.ownRead(stream).Unread == nil {
-		return nil
+	switch own := s.ownRead(stream); {
+	case own.Unread != nil:
+		if err := statelog.ForgetUnread(ctx, s.db, stream); err != nil {
+			return err
+		}
+		s.setOwnRead(stream, statelog.KnownRead{})
+	case own.Asked:
+		own.Asked = false
+		if err := statelog.WriteReadTo(ctx, s.db, map[string]statelog.KnownRead{stream: own}); err != nil {
+			return err
+		}
+		s.setOwnRead(stream, own)
 	}
-	if err := statelog.ForgetUnread(ctx, s.db, stream); err != nil {
-		return err
-	}
-	s.setOwnRead(stream, statelog.KnownRead{})
 	return nil
 }
 
@@ -223,13 +228,14 @@ func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog) {
 	}
 }
 
-// remembersRead writes in this node's own database that it read stream up to at, where that moved. A failed write is
-// tried again by the next beat.
+// remembersRead writes in this node's own database that it read stream up to at, where that moved or the node asked
+// about it until now. A failed write is tried again by the next beat.
 func (s *stateLog) remembersRead(ctx context.Context, stream string, at coord.StoodIn) {
-	if at.Seq == 0 || statelog.SameStood(at, s.ownRead(stream).Stood) {
+	if own := s.ownRead(stream); at.Seq == 0 || !own.Asked && statelog.SameStood(at, own.Stood) {
 		return
 	}
-	if err := statelog.WriteReadTo(ctx, s.db, stream, at); err != nil {
+	known := statelog.KnownRead{By: statelog.WitnessNode, Stood: at}
+	if err := statelog.WriteReadTo(ctx, s.db, map[string]statelog.KnownRead{stream: known}); err != nil {
 		if ctx.Err() == nil {
 			log.WarnContext(ctx, "statelog_read_to_unwritten", "node", s.nodeID, "stream", stream, "error", err.Error(),
 				"detail", "how far this node has read this log isn't in its own database, so a start on an older broker "+
@@ -237,5 +243,5 @@ func (s *stateLog) remembersRead(ctx context.Context, stream string, at coord.St
 		}
 		return
 	}
-	s.setOwnRead(stream, statelog.KnownRead{By: statelog.WitnessNode, Stood: at})
+	s.setOwnRead(stream, known)
 }
