@@ -34,8 +34,8 @@ type Options struct {
 	// Metrics counts the processes and the questions. Nil counts nothing.
 	Metrics *metrics.Recorder
 	// NotHeld is told each time that a process got past a wall as it tried, whose error is
-	// [walled.ErrNotHeld]: this machine may open no more emails until somebody has looked. It is
-	// not told of a trial, whose caller has the error himself ([Server.Try]), and must not wait.
+	// [walled.ErrNotHeld]: this machine may open no more emails until a trial ([Server.Try]) shows
+	// that its walls hold. It isn't told of a trial, whose caller has the error, and must not wait.
 	NotHeld func(error)
 }
 
