@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -20,20 +22,23 @@ import (
 )
 
 // A COPY THAT IS WRITTEN NO MORE IS KNOWN TO BE THE LAST WHOLE ONE where the others were found short before that, and is
-// none any longer once its member has started again. What it alone holds is read from a copy of its member's store by the
-// guide's own steps (docs/guides/deployment.md, The old blocks), whatever that start cost the member.
+// none any longer once its member has started again. What it alone holds is read from a copy of its member's store, TAKEN WHILE
+// THAT RAN and the others wrote on, by the guide's own steps (docs/guides/deployment.md, The old blocks), whatever the start
+// cost the member.
 //
 // NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
 //
 // Mutation: say it of a copy that is still written; forget what the others lacked once it isn't; or say it on after the start.
 func TestTheLastWholeCopyIsKnownAndReadFromItsStore(t *testing.T) {
-	const stream, whole = "LAST", 0
+	const stream, beside, whole = "LAST", "BESIDE", 0
 	letter := func(i int) []byte { return bytes.Repeat([]byte{byte('a' + i)}, 500<<10) }
 	c := StartCluster(t, 3, js.Config{SyncAlways: true})
 	conn, api := memberAPI(t, c, whole)
 	// Blocks of 4 MiB, by what it may hold: eight letters each.
-	if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: stream, Subjects: []string{stream}, Replicas: 3, MaxBytes: 16 << 20}); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{stream, beside} {
+		if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: name, Subjects: []string{name}, Replicas: 3, MaxBytes: 16 << 20}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	for i := range 12 {
 		if _, err := api.Publish(t.Context(), stream, letter(i), jetstream.WithRetryAttempts(50)); err != nil {
@@ -78,11 +83,21 @@ func TestTheLastWholeCopyIsKnownAndReadFromItsStore(t *testing.T) {
 		t.Errorf("once the others were asked it says %+v (%v), want its copy of %s known to be the last whole one", got.Last, err, stream)
 	}
 
-	c.StopMember(whole)
+	writing, stop := context.WithCancel(t.Context())
+	wrote := make(chan int)
+	go func() {
+		n := 0
+		for ; writing.Err() == nil; n++ {
+			_, _ = left.Publish(writing, beside, letter(n%26)) // Whose files come and go, for it holds 16 MiB.
+		}
+		wrote <- n
+	}()
 	kept := filepath.Join(brokertest.TempDir(t), "copy")
-	if err := os.CopyFS(kept, os.DirFS(c.Configs[whole].StoreDir)); err != nil {
-		t.Fatal(err)
+	copied(t, c.Configs[whole].StoreDir, kept)
+	if stop(); <-wrote < 2 {
+		t.Error("nothing was written beside it as its store was copied")
 	}
+	c.StopMember(whole)
 	again := c.RestartMember(t, whole)
 	settle(t, c, left, whole, stream)
 	if last, stopped := again.LastCopies(), again.StoppedWrites(); len(last)+len(stopped) > 0 {
@@ -199,6 +214,27 @@ func TestAWholeCopyCutDownByItsStartLeavesAnotherTheLast(t *testing.T) {
 				return slices.Equal(last.Untold, names) && len(last.New) == 0
 			})
 		})
+	}
+}
+
+// copied copies the directory from to one named to, and passes by what goes while it does so, as cp does.
+func copied(t *testing.T, from, to string) {
+	t.Helper()
+	if err := filepath.WalkDir(from, func(name string, d fs.DirEntry, err error) error {
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		within, _ := filepath.Rel(from, name)
+		if at := filepath.Join(to, within); err == nil && d.IsDir() {
+			return os.MkdirAll(at, 0o700)
+		} else if raw, unread := os.ReadFile(name); unread == nil {
+			return os.WriteFile(at, raw, 0o600)
+		} else if !errors.Is(unread, fs.ErrNotExist) {
+			return unread
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }
 
