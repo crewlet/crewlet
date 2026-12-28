@@ -11,6 +11,8 @@
   - `internal/config.TestNoAgentIsCalledWhatAMailDomainMeansOtherwise`
   - `internal/config.TestACheckOfEmailRunsOnWhatAHelperCanRunOn`
   - `internal/config.TestTheSecondCheckSharesNoEntryWithTheFirst`
+  - `internal/email/door.TestEveryRuleRefuses`
+  - `internal/email/door.TestNoErrorLeadsToAccepted`
   - `internal/email/mailcheck.TestNoErrorIsAYes`
   - `internal/email/mailcheck.TestNoErrorLetsAnEmailLeave`
   - `internal/config.TestOnlyATestRunsEmail`
