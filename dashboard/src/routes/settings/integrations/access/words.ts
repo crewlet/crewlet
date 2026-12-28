@@ -1,4 +1,4 @@
-import type { AccessOptions } from "~/contract/access.ts";
+import type { AccessIdentityMode, AccessOptions } from "~/contract/access.ts";
 import type { DocSection } from "../docs.ts";
 
 /**
@@ -391,6 +391,12 @@ export function laneWords(
 }
 
 /** What each level of a permission is called. */
+/** Whose account an agent works with, as the choice names each. */
+export const IDENTITY_NAMES: Record<AccessIdentityMode, string> = {
+  own: "Its own account",
+  company: "The company's account",
+};
+
 export const PERMISSION_LEVEL_NAMES = {
   none: "No access",
   read: "Read-only",

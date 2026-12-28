@@ -203,6 +203,14 @@ export interface AccessOptions {
   levelled?: boolean;
   /** Crewlet only signs in as an account a person made there, and makes, turns off and removes none. */
   signed_in?: boolean;
+  /**
+   * Who an agent works as that nobody chose for, on a lane where that is a
+   * setting beside the level: its own account, which the sync makes, or the
+   * company's. Absent on every other lane.
+   */
+  identity?: AccessIdentityMode;
+  /** Why no agent can get an account of its own there now. */
+  own_unavailable?: string;
   /** Whether a person can ask Crewlet to rotate a seat's credential on this lane. */
   rotatable?: boolean;
   /** Where a person takes this lane's steps at the vendor, for a step that names no page of its own. */
@@ -489,6 +497,8 @@ export type AccessIdentityHolds = "own" | "company" | "none";
 export interface AccessIdentity {
   /** The vendor offers the seat an identity of its own; where it does not, the company's is the normal state. */
   offered: boolean;
+  /** The company chooses in the agent's own setting ([AccessOptions.identity]): nothing is set up or handed in. */
+  choice?: boolean;
   mode: AccessIdentityMode;
   holds: AccessIdentityHolds;
   status: AccessIdentityStatus;
