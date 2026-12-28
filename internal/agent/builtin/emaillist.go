@@ -74,9 +74,9 @@ const (
 	// for one question, and the next ones are a call away.
 	talksShown = 50
 	// talkLooks is how many lists of the book one call goes through to find them, each of 500 emails
-	// (internal/emaildomain) and on many a node a question to another one. A company that sets no
-	// budget receives 200 emails a day (internal/config), so for one agent that is weeks as a rule.
-	// Nobody has measured it.
+	// (internal/emaildomain) and on many a node a question to another one. Only what the agent may see
+	// is among them. Of that a company that sets no budget receives 200 a day (internal/config), so
+	// 2,000 are five days of an agent that gets and answers all of it. Nobody has measured it.
 	talkLooks = 4
 )
 
@@ -133,7 +133,7 @@ func (t *listEmails) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 // whether it has more emails than were looked through.
 func (t *listEmails) newest(ctx context.Context, agent string) (newest []email.Message, more bool, err error) {
 	seen := map[uuid.UUID]bool{}
-	f := email.Filter{Agent: agent, States: slices.Concat(shownIn, shownOut), UpToDate: true}
+	f := email.Filter{Agent: agent, States: slices.Concat(shownIn, shownOut), Kinds: shownKinds, UpToDate: true}
 	for range talkLooks {
 		var page []email.Message
 		if page, more, err = t.deps.Book.List(ctx, f); err != nil {

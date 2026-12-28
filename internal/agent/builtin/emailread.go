@@ -154,7 +154,7 @@ func (t *readEmail) talk(ctx context.Context, turn *turnctx.Turn, named string) 
 	talk := mailTalk{agent: turn.Handle()}
 	var err error
 	if talk.thread, err = uuid.Parse(named); err == nil {
-		filter := email.Filter{Thread: talk.thread, Agent: talk.agent, UpToDate: true}
+		filter := email.Filter{Thread: talk.thread, Agent: talk.agent, Kinds: shownKinds, UpToDate: true}
 		if talk.emails, talk.more, err = t.deps.Book.List(ctx, filter); err != nil {
 			return no(nodeFailure(ctx, tool, err, "Could not look up the conversation", ""))
 		}

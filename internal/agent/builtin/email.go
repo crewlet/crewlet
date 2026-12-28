@@ -150,7 +150,7 @@ func (d EmailDeps) talk(ctx context.Context, turn *turnctx.Turn, tool string) (m
 	}
 	// WITH WHAT ANOTHER SERVER TOOK A MOMENT AGO: to a list without it the email that woke the
 	// agent is one that somebody deleted.
-	filter := email.Filter{Thread: t.thread, Agent: t.agent, UpToDate: true}
+	filter := email.Filter{Thread: t.thread, Agent: t.agent, Kinds: shownKinds, UpToDate: true}
 	if t.emails, t.more, err = d.Book.List(ctx, filter); err != nil {
 		return no(nodeFailure(ctx, tool, err, "Could not look up the conversation", "Nothing was sent or changed."))
 	}
@@ -222,10 +222,14 @@ func shownToAgent(m email.Message) bool {
 	return m.Kind == email.KindMail && slices.Contains(shownIn, m.State)
 }
 
-// shownIn and shownOut are the states of what came and of the agent's own that [shownToAgent] shows.
+// shownIn and shownOut are the states of what came and of the agent's own that [shownToAgent] shows,
+// and shownKinds the kinds of which it shows any. THE BOOK IS ASKED FOR THESE ALONE: a program's
+// automatic replies cost whoever sends them nothing, and in a list they would take the places of what
+// the agent may see.
 var (
-	shownIn  = []email.State{email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed}
-	shownOut = []email.State{email.StateWaiting, email.StateDelivered, email.StateUndelivered, email.StateUnsure}
+	shownIn    = []email.State{email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed}
+	shownOut   = []email.State{email.StateWaiting, email.StateDelivered, email.StateUndelivered, email.StateUnsure}
+	shownKinds = []email.Kind{email.KindMail, email.KindAnswer, email.KindSentence, email.KindFirst, email.KindColleague}
 )
 
 // ---- send_email ----------------------------------------------------------- //

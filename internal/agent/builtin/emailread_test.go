@@ -19,7 +19,8 @@ import (
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// shelf is a book that lists what it is given, the newest first, whatever a real one would.
+// shelf is a book that lists what it is given, the newest first, in whatever state it is. Of kinds it
+// lists those it is asked for, as every book does.
 type shelf struct {
 	emails []email.Message
 	texts  map[uuid.UUID]string
@@ -30,7 +31,8 @@ type shelf struct {
 func (s *shelf) List(_ context.Context, f email.Filter) ([]email.Message, bool, error) {
 	after := 1 + slices.IndexFunc(s.emails, func(m email.Message) bool { return m.ID == f.BeforeID }) // 0 for none
 	all := slices.DeleteFunc(slices.Clone(s.emails[after:]), func(m email.Message) bool {
-		return f.Thread != uuid.Nil && m.Thread != f.Thread || m.Agent != f.Agent
+		return f.Thread != uuid.Nil && m.Thread != f.Thread || m.Agent != f.Agent ||
+			len(f.Kinds) > 0 && !slices.Contains(f.Kinds, m.Kind)
 	})
 	if s.most > 0 && len(all) > s.most {
 		return all[:s.most], true, nil
@@ -124,7 +126,8 @@ func TestAnAgentReadsOnlyWhatTheCheckLetThrough(t *testing.T) {
 			for _, out := range []bool{false, true} {
 				for _, agent := range []string{"agent-cto", "agent-ceo"} {
 					n++
-					word, let := fmt.Sprintf("word%03d.", n), slices.Contains(ours, state)
+					word := fmt.Sprintf("word%03d.", n)
+					let := slices.Contains(ours, state) && kind != email.KindAutomatic && kind != email.KindReturned
 					if !out {
 						let = kind == email.KindMail && slices.Contains(theirs, state)
 					}

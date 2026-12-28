@@ -192,7 +192,8 @@ func TestAnAgentsListHasOnlyWhatTheCheckLetThrough(t *testing.T) {
 			for _, out := range []bool{false, true} {
 				for _, agent := range []string{"agent-cto", "agent-ceo"} {
 					n++
-					word, let := fmt.Sprintf("word%03d.", n), slices.Contains(ours, state)
+					word := fmt.Sprintf("word%03d.", n)
+					let := slices.Contains(ours, state) && kind != email.KindAutomatic && kind != email.KindReturned
 					if !out {
 						let = kind == email.KindMail && slices.Contains(theirs, state)
 					}
@@ -315,6 +316,28 @@ func TestManyConversationsAreListedAPageAtATime(t *testing.T) {
 	s.most = 10
 	if a := listAnswerOf(t, listsOver(t, s)("")); len(a.Conversations) != 40 || a.Older == "" || a.Next != "" {
 		t.Errorf("of 120 emails in lists of ten, %d conversations are listed, and at the end it says %q", len(a.Conversations), a.Older)
+	}
+}
+
+// WHAT COSTS A STRANGER NOTHING TAKES NOBODY'S PLACE. An automatic reply is asked of no model and held
+// to no limit, and the book keeps a thousand of them a day. However many there are, the agent finds its
+// conversations and all that is in them, and hears of nothing older.
+//
+// Mutation: ask the book for every kind, in the list or in a conversation.
+func TestAutomaticRepliesTakeNobodysPlace(t *testing.T) {
+	t.Parallel()
+	s, ben := &shelf{most: 500}, partyOf(t, email.WhoOutsider) // as internal/emaildomain lists them
+	waits := email.Message{Thread: uuid.New(), Kind: email.KindMail, State: email.StateHanded, Party: ben, Subject: "Our order"}
+	for range 2200 {
+		s.puts(email.Message{Thread: waits.Thread, Kind: email.KindAutomatic, State: email.StateClosed, Party: ben}, "")
+	}
+	waits = s.puts(waits, "Where is it?")
+	if a := listAnswerOf(t, listsOver(t, s)("")); len(a.Conversations) != 1 || a.Conversations[0].Conversation != waits.Thread || a.Older != "" {
+		t.Errorf("behind 2200 automatic replies the list is %+v, want the one conversation", a)
+	}
+	call, _ := readsOver(t, s, waits)
+	if a := readAnswerOf(t, call("")); len(a.Emails) != 1 || a.Emails[0].ID != waits.ID || a.Older != "" {
+		t.Errorf("behind 2200 automatic replies the conversation is %+v, want the one email", a)
 	}
 }
 
