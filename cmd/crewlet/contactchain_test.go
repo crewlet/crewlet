@@ -26,6 +26,8 @@ import (
 func TestAContactIDResolvesThroughTheNodesOwnChain(t *testing.T) {
 	t.Parallel()
 	const variable = "CREWLET_CLI_TEST_FOUNDER_ACCOUNT_ID"
+	// No part of the founder's handle or name: those find them with no id read.
+	const account = "u-5b10ac8d"
 	if _, set := os.LookupEnv(variable); set {
 		t.Fatalf("the premise: %s is set in no process", variable)
 	}
@@ -34,7 +36,7 @@ func TestAContactIDResolvesThroughTheNodesOwnChain(t *testing.T) {
         desk: ${`+variable+`}
 `)
 	e := testEngineWith(t, engine.Options{Company: company,
-		Environment: config.MapSource{variable: "acc-founder"}})
+		Environment: config.MapSource{variable: account}})
 
 	boot := bootstrapFor(t, reservePort(t))
 	surface, err := serveNode(t, boot, e)
@@ -44,7 +46,7 @@ func TestAContactIDResolvesThroughTheNodesOwnChain(t *testing.T) {
 	t.Cleanup(func() { surface.stop(context.Background(), logging.Get("test")) })
 
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		"/query/colleague?q=acc-founder", nil)
+		"/query/colleague?q="+account, nil)
 	req.Header.Set("Authorization", "Bearer "+cliFixtureToken)
 	rec := httptest.NewRecorder()
 	surface.app.ServeHTTP(rec, req)
