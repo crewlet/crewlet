@@ -43,11 +43,8 @@ func TestWhatSomebodyPassesOnIsNoneOfTheirOwnWords(t *testing.T) {
 	} {
 		copied := mailread.Read([]byte("Subject: Rungs\r\nMIME-Version: 1.0\r\n" + c.raw)).Text
 		want := c.own
-		if want != "" {
-			want = "\u27e6text\u27e7\n" + want
-		}
 		if c.subject {
-			want = "\u27e6subject\u27e7 Rungs\n\n" + want
+			want = "\u27e6subject\u27e7 Rungs\n\n\u27e6text\u27e7\n" + want
 		}
 		own, others := mailread.OwnWords(copied, false)
 		if own != want || strings.Contains(own, "ann") {
@@ -62,7 +59,7 @@ func TestWhatSomebodyPassesOnIsNoneOfTheirOwnWords(t *testing.T) {
 	if own, others := mailread.OwnWords(fresh, false); own != fresh || others != "" {
 		t.Errorf("of an email that passes nothing on their own is\n%s\nand not\n%s", own, others)
 	}
-	if own, others := mailread.OwnWords(fresh, true); own != "\u27e6text\u27e7\n"+mine || others != "\u27e6subject\u27e7 Rungs" {
+	if own, others := mailread.OwnWords(fresh, true); own != mine || others != "\u27e6subject\u27e7 Rungs" {
 		t.Errorf("of an answer their own is\n%s\nand not\n%s", own, others)
 	}
 }
