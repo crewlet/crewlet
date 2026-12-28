@@ -228,7 +228,7 @@ func (e *Engine) gaugeEmailDoor(state coord.MailState) {
 	}
 }
 
-// emailDoorOpen reports whether this node takes email.
+// emailDoorOpen reports whether this node's door is open. Whether it takes email there is [TakesEmail]'s.
 func (e *Engine) emailDoorOpen() bool {
 	e.email.server.mu.Lock()
 	defer e.email.server.mu.Unlock()

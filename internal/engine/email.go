@@ -133,8 +133,8 @@ func (e *Engine) emailTests() []emailTest {
 	return []emailTest{
 		{name: "builds", always: true, shuts: true, run: e.testEmailBuilds},
 		{name: "settings", always: true, shuts: true, run: e.testEmailSettings},
-		// EVERY MINUTE, since nobody's email comes in without both models, and an operator has to hear of it
-		// ([TakesEmail]). Hardly any of these tests asks the model itself.
+		// EVERY MINUTE, as `room` too, since nobody's email comes in while one of them says no, and an operator
+		// has to hear of it ([TakesEmail]). Hardly any test of a model asks the model itself.
 		{name: emailModelTest, always: true, run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
 		{name: emailSecondModelTest, always: true, run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
 		{name: emailAddressTest, where: emailWhereServer, sends: true, run: e.testEmailAddress},
@@ -148,7 +148,7 @@ func (e *Engine) emailTests() []emailTest {
 		{name: emailPortTest, always: true, shuts: true, run: e.testEmailPort},
 		{name: emailLockTest, shuts: true, run: e.testEmailLock},
 		{name: "memory", run: e.testEmailMemory},
-		{name: "room", always: true, run: e.testEmailRoom},
+		{name: emailRoomTest, always: true, run: e.testEmailRoom},
 	}
 }
 

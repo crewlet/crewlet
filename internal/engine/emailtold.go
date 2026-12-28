@@ -140,7 +140,8 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 }
 
 // mailPeers is how the company's email stands on the other live nodes: whether one of them can be a mail
-// server, whether one takes email, and whether one that the name leads to doesn't.
+// server, whether one takes email, and whether one is there that the name leads to, which says itself
+// what keeps it from it.
 type mailPeers struct{ there, take, meant bool }
 
 func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
@@ -157,7 +158,7 @@ func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
 			continue
 		}
 		is.take = is.take || TakesEmail(r.Mail)
-		is.meant = is.meant || r.Mail.State == coord.MailShut && emailAnswer(r.Mail.Tests, emailAddressTest).Answer == coord.MailYes
+		is.meant = is.meant || r.Mail.State != coord.MailOff && emailAnswer(r.Mail.Tests, emailAddressTest).Answer == coord.MailYes
 	}
 	return is, nil
 }
@@ -170,14 +171,14 @@ func TakesEmail(m *coord.MailStatus) bool {
 }
 
 // emailKeptOutBy is the tests of m whose no keeps email from coming in: every one while the door is shut.
-// BEHIND AN OPEN DOOR THOSE OF THE TWO MODELS: it stays open for what was checked already, and without
-// both of them no email that comes gets a yes ([emailChecker.Ready]).
+// BEHIND AN OPEN DOOR THOSE OF THE TWO MODELS AND OF THE ROOM: it stays open for what was checked already,
+// and without both models ([emailChecker.Ready]) or without a place no email that comes gets a yes.
 func emailKeptOutBy(m *coord.MailStatus) []coord.MailTest {
 	if m.State != coord.MailOpen {
 		return m.Tests
 	}
 	return slices.DeleteFunc(slices.Clone(m.Tests), func(t coord.MailTest) bool {
-		return t.Name != emailModelTest && t.Name != emailSecondModelTest
+		return t.Name != emailModelTest && t.Name != emailSecondModelTest && t.Name != emailRoomTest
 	})
 }
 

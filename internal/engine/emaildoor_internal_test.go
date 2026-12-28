@@ -735,13 +735,15 @@ func doorReading(t *testing.T, e *Engine) statelog.Reading {
 }
 
 // ANOTHER SERVER'S NAME IS NO ALARM: one that `email.server_name` doesn't point to says nothing while
-// the one that it points to takes email, or is there to say itself what keeps it from it. Nor does it of
+// the one that it points to takes email, or is there to say itself what keeps it from it, behind a shut
+// door or an open one: what this one would say is to change a DNS entry that is right. Nor does it of
 // its lock, which nobody asks after there, so that no trial would ever end it. Once the other one is
 // gone nobody takes email, and this one says it, with what its own tests say. A store that can't be read
 // for a moment ends no alarm, and begins none.
 //
 // Mutations, each red: tell of every shut door, or of a lock that nobody tries any more; stay silent
-// whatever the others do; forget since when where the others can't be read, or begin there.
+// whatever the others do; count the other one only while its door is shut; forget since when where the
+// others can't be read, or begin there.
 func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -751,24 +753,20 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 		e.email.server.state = coord.MailShut
 		e.email.server.found = map[string]emailFound{emailAddressTest: {MailTest: elsewhere}}
 		e.email.told.past = "it could read a file (Linux 6.1.0)" // before the name led elsewhere, or as it said hello
-		other := func(state coord.MailState, address coord.MailAnswer) {
-			fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": {Mail: &coord.MailStatus{Carries: 1, State: state,
-				Tests: []coord.MailTest{{Name: emailAddressTest, Answer: address}}}}})
-		}
-		silent := func(what string) {
+		silent := func(other coord.MailState, its ...coord.MailTest) {
 			t.Helper()
+			its = append(its, coord.MailTest{Name: emailAddressTest, Answer: coord.MailYes})
 			for range 20 {
+				fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": {Mail: &coord.MailStatus{Carries: 1, State: other, Tests: its}}})
 				if got := doorReading(t, e); got.EmailShutFor > statelog.EmailNotTakenAlarm || got.EmailLockOpen != "" {
-					t.Fatalf("%s this server tells an operator %+v", what, got)
+					t.Fatalf("beside a server whose door is %s, and whose tests are %+v, this one tells an operator %+v", other, its, got)
 				}
 				time.Sleep(time.Minute / 2) // within the presence of the other one
-				other(coord.MailState(what[:strings.Index(what, " ")]), coord.MailYes)
 			}
 		}
-		other(coord.MailOpen, coord.MailYes)
-		silent("open is the other one:")
-		other(coord.MailShut, coord.MailYes)
-		silent("shut is the other one, which says so itself:")
+		silent(coord.MailOpen)
+		silent(coord.MailShut)
+		silent(coord.MailOpen, coord.MailTest{Name: emailModelTest, Answer: coord.MailNo, Said: "Nothing signs it in."})
 
 		time.Sleep(2 * time.Minute) // The other one is gone.
 		got := doorReading(t, e)
@@ -800,16 +798,17 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 	})
 }
 
-// AN OPEN DOOR IS NOT ENOUGH TO TAKE EMAIL: while one of the two checking models can't be asked everybody
-// is told to come again, and an operator hears of it as of a shut door, with what that model's test
-// says. It is no alarm while another server takes email, nor is a no that holds back sending alone.
+// AN OPEN DOOR IS NOT ENOUGH TO TAKE EMAIL: while one of the two checking models can't be asked, or no
+// email has a place any more, everybody is told to come again, and an operator hears of it as of a shut
+// door, with what that test says. It is no alarm while another server takes email, nor is a no that
+// holds back sending alone.
 //
-// Mutation: go by the door alone, here or at the other server, count every test's no, or say what else
-// this server lacks.
-func TestAnOpenDoorWithoutItsModelsIsAnAlarm(t *testing.T) {
+// Mutation: go by the door alone, here or at the other server, leave out one of the three, count every
+// test's no, or say what else this server lacks.
+func TestAnOpenDoorThatTakesNoEmailIsAnAlarm(t *testing.T) {
 	t.Parallel()
-	for _, model := range []string{emailModelTest, emailSecondModelTest} {
-		t.Run(model, func(t *testing.T) {
+	for _, test := range []string{emailModelTest, emailSecondModelTest, emailRoomTest} {
+		t.Run(test, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
@@ -817,8 +816,9 @@ func TestAnOpenDoorWithoutItsModelsIsAnAlarm(t *testing.T) {
 				finds := func(name string, answer coord.MailAnswer, said string) {
 					e.email.server.found[name] = emailFound{MailTest: coord.MailTest{Name: name, Answer: answer, Said: said}}
 				}
-				finds(emailModelTest, coord.MailYes, "It answers.")
-				finds(emailSecondModelTest, coord.MailYes, "It answers.")
+				for _, name := range []string{emailModelTest, emailSecondModelTest, emailRoomTest} {
+					finds(name, coord.MailYes, "All is well.")
+				}
 				finds("dns", coord.MailNo, "An entry is missing.")
 				tells := func(when string, since time.Duration, why string) {
 					t.Helper()
@@ -828,18 +828,18 @@ func TestAnOpenDoorWithoutItsModelsIsAnAlarm(t *testing.T) {
 				}
 				other := func(answer coord.MailAnswer) {
 					fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": {Mail: &coord.MailStatus{Carries: 1, State: coord.MailOpen,
-						Tests: []coord.MailTest{{Name: model, Answer: answer}}}}})
+						Tests: []coord.MailTest{{Name: test, Answer: answer}}}}})
 				}
-				tells("while both models answer", 0, "")
-				finds(model, coord.MailNo, "It is at its limit.")
-				tells("as one can't be asked", 0, "It is at its limit.")
+				tells("while all is well", 0, "")
+				finds(test, coord.MailNo, "It is at its limit.")
+				tells("as it says no", 0, "It is at its limit.")
 				time.Sleep(10 * time.Minute)
 				other(coord.MailNo)
-				tells("ten minutes later, beside a server that has no model either,", 10*time.Minute, "It is at its limit.")
+				tells("ten minutes later, beside a server that is no better,", 10*time.Minute, "It is at its limit.")
 				other(coord.MailYes)
 				tells("beside a server that takes email", 0, "It is at its limit.")
-				finds(model, coord.MailYes, "It answers.")
-				tells("once the model answers", 0, "")
+				finds(test, coord.MailYes, "All is well.")
+				tells("once it says yes again", 0, "")
 			})
 		})
 	}

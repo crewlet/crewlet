@@ -27,6 +27,7 @@ import (
 const (
 	emailPortTest = "port"
 	emailLockTest = "lock"
+	emailRoomTest = "room"
 )
 
 // testEmailPort is the test `port`: whether this server listens for other mail servers, or could.

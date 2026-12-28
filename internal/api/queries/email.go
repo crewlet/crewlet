@@ -76,8 +76,8 @@ type EmailNode struct {
 	State   coord.MailState `json:"state"`
 	Since   time.Time       `json:"since,omitzero"`
 	Address string          `json:"address,omitempty"`
-	// Takes is whether it takes email at this moment: its door is open, and both checking models can
-	// be asked.
+	// Takes is whether it takes email at this moment: its door is open, and neither the test of a checking
+	// model nor `room` says no ([engine.TakesEmail]).
 	Takes bool `json:"takes"`
 	// Tests is what each of its tests found. Always a list.
 	Tests []coord.MailTest `json:"tests"`
