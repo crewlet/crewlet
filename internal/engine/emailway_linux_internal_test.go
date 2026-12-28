@@ -218,7 +218,11 @@ func TestSwitchingOffSaysNoYes(t *testing.T) {
 	s := aRealMailServer(t, model)
 	heard := make(chan error, 1)
 	go func() { heard <- s.brings(t.Context()) }()
-	<-model.asked
+	select {
+	case <-model.asked:
+	case err := <-heard:
+		t.Fatalf("no model was asked about the letter, and Ada's server hears %v", err)
+	}
 	if _, stopped, err := s.backends.Fleet.CreateEmailStop(t.Context(), coord.EmailStop{By: "jane-doe", ByKind: iam.ActorHuman,
 		Reason: "a customer complained", At: time.Now()}); err != nil || !stopped {
 		t.Fatalf("stop email: %t, %v", stopped, err)
