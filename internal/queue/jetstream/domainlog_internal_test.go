@@ -3,6 +3,7 @@ package jetstream
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -18,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
@@ -495,7 +497,7 @@ func TestAnExhaustedLookupLeavesTheCreateItsWholeBudget(t *testing.T) {
 // they match for a node whose rows are gone, because it asks for DeliverAll
 // from nothing exactly as it did on its first boot.
 type existingOnCreateJS struct {
-	jetstream.JetStream
+	ledFake
 
 	// streamErr is what reading the stream answers; nil answers one whose
 	// first survivor is 1.
@@ -527,11 +529,11 @@ func (f *existingOnCreateJS) DeleteConsumer(context.Context, string, string) err
 	return nil
 }
 
-func (f *existingOnCreateJS) Stream(context.Context, string) (jetstream.Stream, error) {
+func (f *existingOnCreateJS) RequestWithContext(context.Context, string, []byte) (*nats.Msg, error) {
 	if f.streamErr != nil {
 		return nil, f.streamErr
 	}
-	return firstSurvivorStream{first: 1}, nil
+	return holdsFrom(1)
 }
 
 // reportingConsumer is a consumer whose state is the one the broker returned
@@ -548,16 +550,6 @@ func (c reportingConsumer) CachedInfo() *jetstream.ConsumerInfo { return c.info 
 func madeFrom(cfg jetstream.ConsumerConfig) *jetstream.ConsumerInfo {
 	below := jetstream.SequenceInfo{Stream: max(cfg.OptStartSeq, 1) - 1}
 	return &jetstream.ConsumerInfo{Config: cfg, Delivered: below, AckFloor: below}
-}
-
-// firstSurvivorStream reports the first sequence a stream still holds.
-type firstSurvivorStream struct {
-	jetstream.Stream
-	first uint64
-}
-
-func (s firstSurvivorStream) CachedInfo() *jetstream.StreamInfo {
-	return &jetstream.StreamInfo{State: jetstream.StreamState{FirstSeq: s.first}}
 }
 
 // A CREATE ANSWERED WITH AN EXISTING CONSUMER IS JUDGED LIKE A LOOKUP THAT
@@ -647,7 +639,7 @@ func logLine(t *testing.T, logged *bytes.Buffer, event string) string {
 // metadata group refuses the rebuild in one of the ways a group that is not
 // settled does.
 type failedRebuildJS struct {
-	jetstream.JetStream
+	ledFake
 
 	// held is what the broker holds under this node's consumer name: nil
 	// for nothing.
@@ -716,8 +708,8 @@ func (f *failedRebuildJS) CreateConsumer(_ context.Context, _ string,
 	return reportingConsumer{info: fresh}, nil
 }
 
-func (f *failedRebuildJS) Stream(context.Context, string) (jetstream.Stream, error) {
-	return firstSurvivorStream{first: 1}, nil
+func (f *failedRebuildJS) RequestWithContext(context.Context, string, []byte) (*nats.Msg, error) {
+	return holdsFrom(1)
 }
 
 // failedRebuild is one case of [TestAFailedRebuildKeepsOnlyAConsumerThatCostsTime].
@@ -1008,7 +1000,7 @@ func TestAResetsDeleteIsReAskedOnADeadlineOfItsOwn(t *testing.T) {
 // stream holds was asked for; its first request is DROPPED, as an unsettled
 // metadata group drops it.
 type firstReadJS struct {
-	jetstream.JetStream
+	ledFake
 	held *jetstream.ConsumerInfo
 
 	reads   int
@@ -1022,7 +1014,7 @@ func (f *firstReadJS) Consumer(context.Context, string, string) (jetstream.Consu
 	return reportingConsumer{info: f.held}, nil
 }
 
-func (f *firstReadJS) Stream(ctx context.Context, _ string) (jetstream.Stream, error) {
+func (f *firstReadJS) RequestWithContext(ctx context.Context, _ string, _ []byte) (*nats.Msg, error) {
 	f.reads++
 	until, had := ctx.Deadline()
 	f.until, f.had, f.at = append(f.until, until), append(f.had, had), append(f.at, time.Now())
@@ -1030,7 +1022,7 @@ func (f *firstReadJS) Stream(ctx context.Context, _ string) (jetstream.Stream, e
 		return nil, nats.ErrTimeout
 	}
 	// Everything below 5 was trimmed.
-	return firstSurvivorStream{first: 5}, nil
+	return holdsFrom(5)
 }
 
 func (f *firstReadJS) DeleteConsumer(context.Context, string, string) error {
@@ -1129,72 +1121,41 @@ func TestTheFirstRecordHeldIsAReadAskedOnlyWhereItCounts(t *testing.T) {
 	})
 }
 
-// silentLeaderStream is a stream handle whose LEADER never answers the first
-// lost requests — each waits out its context, as one reaching a member that
-// still believes in a lost leader does — and answers every later one at once,
-// as the newly elected leader.
-//
-// EMBEDS THE INTERFACE, for [notYetVisibleJS]'s reason.
-type silentLeaderStream struct {
-	jetstream.Stream
+// silentLeader is a client whose stream's LEADER never answers the first lost
+// requests — each waits out its context, as one reaching a member that still
+// believes in a lost leader does — and answers every later one at once, as the
+// newly elected leader.
+type silentLeader struct {
+	ledFake
 	lost  atomic.Int32
 	calls atomic.Int32
 }
 
-// unanswered counts a request, and makes it one of the lost ones while any
-// are left: it waits out ctx, as a request nobody answers does.
-func (s *silentLeaderStream) unanswered(ctx context.Context) error {
+func (s *silentLeader) RequestWithContext(ctx context.Context, subject string, req []byte) (*nats.Msg, error) {
 	s.calls.Add(1)
 	if s.lost.Add(-1) < 0 {
-		return nil
+		return leadersAnswer(subject, req)
 	}
 	<-ctx.Done()
-	return ctx.Err()
+	return nil, ctx.Err()
 }
 
-func (s *silentLeaderStream) Info(ctx context.Context, _ ...jetstream.StreamInfoOpt) (*jetstream.StreamInfo, error) {
-	if err := s.unanswered(ctx); err != nil {
+// leadersAnswer is what the leader answers a read of the log with once it answers
+// at all: its state, its newest record, or the one asked for by sequence.
+func leadersAnswer(subject string, req []byte) (*nats.Msg, error) {
+	if strings.Contains(subject, ".STREAM.INFO.") {
+		return reply(&jetstream.StreamInfo{State: jetstream.StreamState{FirstSeq: 1, LastSeq: 7, Bytes: 640},
+			Config: jetstream.StreamConfig{Name: "CREWLET_CODE_LOG", MaxBytes: 1 << 20}})
+	}
+	var asked server.JSApiMsgGetRequest
+	if err := json.Unmarshal(req, &asked); err != nil {
 		return nil, err
 	}
-	return leadersInfo(), nil
-}
-
-func (s *silentLeaderStream) GetLastMsgForSubject(ctx context.Context, subject string) (*jetstream.RawStreamMsg, error) {
-	if err := s.unanswered(ctx); err != nil {
-		return nil, err
+	held := &server.StoredMsg{Subject: "crewlet.code.repo.r", Sequence: asked.Seq}
+	if asked.LastFor != "" {
+		held.Subject, held.Sequence = asked.LastFor, 7
 	}
-	return leadersLast(subject), nil
-}
-
-func (s *silentLeaderStream) GetMsg(ctx context.Context, seq uint64, _ ...jetstream.GetMsgOpt) (*jetstream.RawStreamMsg, error) {
-	if err := s.unanswered(ctx); err != nil {
-		return nil, err
-	}
-	return leadersRecord(seq), nil
-}
-
-// leadersInfo, leadersLast and leadersRecord are what the leader answers each
-// read with once it answers at all — answers only, so a stream that counts
-// its requests its own way counts each of them once.
-func leadersInfo() *jetstream.StreamInfo {
-	return &jetstream.StreamInfo{State: jetstream.StreamState{FirstSeq: 1, LastSeq: 7, Bytes: 640},
-		Config: jetstream.StreamConfig{Name: "CREWLET_CODE_LOG", MaxBytes: 1 << 20}}
-}
-
-func leadersLast(subject string) *jetstream.RawStreamMsg {
-	return &jetstream.RawStreamMsg{Subject: subject, Sequence: 7}
-}
-
-func leadersRecord(seq uint64) *jetstream.RawStreamMsg {
-	return &jetstream.RawStreamMsg{Subject: "crewlet.code.repo.r", Sequence: seq}
-}
-
-// shortReads is the production timing with a read's term and its re-ask short
-// enough for a case to wait out two lost requests in a fraction of a second.
-func shortReads() jsprovision.Timing {
-	t := jsprovision.Clustered(true).Timing()
-	t.ReadTerm, t.ReAsk = 50*time.Millisecond, 5*time.Millisecond
-	return t
+	return reply(server.JSApiMsgGetResponse{Message: held})
 }
 
 // A READ OF A DOMAIN LOG THAT ITS LEADER NEVER ANSWERED IS ASKED AGAIN, within
@@ -1237,13 +1198,12 @@ func TestADomainLogReadItsLeaderNeverAnsweredIsAskedAgain(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			inBubble(t, func(t *testing.T) {
-				s := &silentLeaderStream{}
+				s := &silentLeader{}
 				s.lost.Store(2)
-				l := logOver(s)
-				// A BUDGET FOUR TERMS LONG: room for two lost requests,
-				// their re-asks and the answer, and none for a wait on
-				// the first.
-				ctx, cancel := context.WithTimeout(t.Context(), 4*shortReads().ReadTerm)
+				l := logOver(t, s)
+				// A BUDGET WITH ROOM FOR TWO LOST REQUESTS, their re-asks
+				// and the answer, and none for a wait on the first.
+				ctx, cancel := context.WithTimeout(t.Context(), 2*(jsprovision.ReadTerm+jsprovision.ReAsk)+jsprovision.ReadTerm)
 				defer cancel()
 				if err := c.read(ctx, l); err != nil {
 					t.Fatalf("a read its leader lost twice: %v", err)
@@ -1269,13 +1229,12 @@ func TestADomainLogReadItsLeaderNeverAnsweredIsAskedAgain(t *testing.T) {
 func TestADomainLogReadNobodyAnswersEndsAtTheLookupCeiling(t *testing.T) {
 	t.Parallel()
 	inBubble(t, func(t *testing.T) {
-		s := &silentLeaderStream{}
+		s := &silentLeader{}
 		s.lost.Store(1 << 30)
-		l := logOver(s)
-		// A CEILING OF TWENTY REQUESTS rather than production's thirty
-		// seconds, which at this cadence is over five hundred of them, every
-		// one still outstanding when the ceiling ends the read.
-		ceiling := 20 * (l.q.timing.ReadTerm + l.q.timing.ReAsk)
+		l := logOver(t, s)
+		// A CEILING OF THREE REQUESTS, which is neither production's thirty
+		// seconds nor the five one request of the client's is held to.
+		ceiling := 3 * (jsprovision.ReadTerm + jsprovision.ReAsk)
 		l.q.timing.Lookup = ceiling
 		done := make(chan error, 1)
 		ctx, cancel := context.WithCancel(t.Context())
@@ -1304,55 +1263,38 @@ func TestADomainLogReadNobodyAnswersEndsAtTheLookupCeiling(t *testing.T) {
 	})
 }
 
-// logOver is a domain log over s, read at [shortReads].
-func logOver(s jetstream.Stream) *DomainLog {
-	return &DomainLog{stream: s, name: "CREWLET_CODE_LOG", q: &Queue{timing: shortReads()},
-		info: func(ctx context.Context) (*jetstream.StreamInfo, error) { return s.Info(ctx) }}
+// logOver is a domain log whose stream's leader js answers for.
+func logOver(t *testing.T, js jetstream.JetStream) *DomainLog {
+	t.Helper()
+	leader, err := jsapi.NewLeader(js, "CREWLET_CODE_LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &DomainLog{name: "CREWLET_CODE_LOG", q: &Queue{timing: jsprovision.Clustered(true).Timing()},
+		leader: leader, places: leader.Easing(0)}
 }
 
-// slowLeaderStream is a stream handle whose LEADER answers every request late
-// — alive and only slow, its API queue backed up — and counts each request
-// ONCE, never through the silent stream's reads, which would count it again
-// and let the late-answer case's premise hold for a read that asked once.
-type slowLeaderStream struct {
-	silentLeaderStream
-	late time.Duration
+// slowLeader is a client whose stream's LEADER answers every request late — alive
+// and only slow, its API queue backed up.
+type slowLeader struct {
+	ledFake
+	late  time.Duration
+	calls atomic.Int32
 }
 
-func (s *slowLeaderStream) slow(ctx context.Context) error {
+func (s *slowLeader) RequestWithContext(ctx context.Context, subject string, req []byte) (*nats.Msg, error) {
 	s.calls.Add(1)
 	select {
 	case <-time.After(s.late): //fixedwait:simulated a leader whose backed-up API queue answers each request late
-		return nil
+		return leadersAnswer(subject, req)
 	case <-ctx.Done():
-		return ctx.Err()
+		return nil, ctx.Err()
 	}
-}
-
-func (s *slowLeaderStream) Info(ctx context.Context, _ ...jetstream.StreamInfoOpt) (*jetstream.StreamInfo, error) {
-	if err := s.slow(ctx); err != nil {
-		return nil, err
-	}
-	return leadersInfo(), nil
-}
-
-func (s *slowLeaderStream) GetLastMsgForSubject(ctx context.Context, subject string) (*jetstream.RawStreamMsg, error) {
-	if err := s.slow(ctx); err != nil {
-		return nil, err
-	}
-	return leadersLast(subject), nil
-}
-
-func (s *slowLeaderStream) GetMsg(ctx context.Context, seq uint64, _ ...jetstream.GetMsgOpt) (*jetstream.RawStreamMsg, error) {
-	if err := s.slow(ctx); err != nil {
-		return nil, err
-	}
-	return leadersRecord(seq), nil
 }
 
 // A READ OF A DOMAIN LOG THAT ITS LEADER ANSWERS LATE IS STILL ANSWERED: each
-// request is answered half a read term after its term ends, as a backed-up
-// leader answers. A request is presumed lost at its term and another asked,
+// request is answered two re-asks after its term ends, as a backed-up leader
+// answers. A request is presumed lost at its term and another asked,
 // and the first one's late answer is taken; abandoned at its term, no answer
 // from a leader slower than the term would ever be taken, and the gate reserve
 // that admits every append and barrier through the usage reading would fail
@@ -1380,16 +1322,15 @@ func TestADomainLogReadItsLeaderAnswersLateIsAnswered(t *testing.T) {
 			t.Parallel()
 			// IN A BUBBLE, so the premise below rests on the cadence alone:
 			// the second request goes out a re-ask after the first's term,
-			// two fifths of a term before the first's answer.
+			// and another before the first's answer.
 			inBubble(t, func(t *testing.T) {
-				term := shortReads().ReadTerm
-				s := &slowLeaderStream{late: term + term/2}
+				s := &slowLeader{late: jsprovision.ReadTerm + 2*jsprovision.ReAsk}
 				// A BUDGET TEN TERMS LONG, which an abandoned request
 				// never reaches the end of with an answer: each is thrown
-				// away half a term before it would have been answered.
-				ctx, cancel := context.WithTimeout(t.Context(), 10*term)
+				// away two re-asks before it would have been answered.
+				ctx, cancel := context.WithTimeout(t.Context(), 10*jsprovision.ReadTerm)
 				defer cancel()
-				if err := c.read(ctx, logOver(s)); err != nil {
+				if err := c.read(ctx, logOver(t, s)); err != nil {
 					t.Fatalf("a read its leader answers %v late: %v", s.late, err)
 				}
 				// THE PREMISE: the answer taken came after a request's
@@ -1403,6 +1344,34 @@ func TestADomainLogReadItsLeaderAnswersLateIsAnswered(t *testing.T) {
 	}
 }
 
+// electing is a client whose stream has no leader as it is first asked: the member that answers
+// states its own copy, which ends before the leader's.
+type electing struct {
+	ledFake
+	asks int
+}
+
+func (e *electing) RequestWithContext(context.Context, string, []byte) (*nats.Msg, error) {
+	if e.asks++; e.asks == 1 {
+		return reply(&jetstream.StreamInfo{Cluster: &jetstream.ClusterInfo{}, State: jetstream.StreamState{FirstSeq: 1, LastSeq: 3}})
+	}
+	return reply(&jetstream.StreamInfo{Cluster: &jetstream.ClusterInfo{Leader: "b"}, State: jetstream.StreamState{FirstSeq: 1, LastSeq: 7}})
+}
+
+// A LOG ENDS WHERE ITS LEADER SAYS, never where a member's own copy does: one that knows no leader
+// states its own, and one whose copy stopped states an old one until it restarts.
+//
+// Mutation: take a reading that names no leader for the leader's.
+func TestALogEndsWhereItsLeaderSays(t *testing.T) {
+	t.Parallel()
+	inBubble(t, func(t *testing.T) {
+		js := &electing{}
+		if end, err := logOver(t, js).End(t.Context()); err != nil || end != 7 {
+			t.Errorf("the log ends at %d, %v after %d readings; want 7, as its leader says", end, err, js.asks)
+		}
+	})
+}
+
 // A LOG'S MEMBER COUNT IS THE STREAM'S OWN, AND EVERY STATE READ KEEPS IT.
 //
 // What a barrier that did not commit means turns on it (statelog's read
@@ -1413,11 +1382,8 @@ func TestADomainLogReadItsLeaderAnswersLateIsAnswered(t *testing.T) {
 // lowered while a short copy is refilled counts the member it goes back to.
 func TestALogsMemberCountIsTheStreamsOwnAndEveryStateReadKeepsIt(t *testing.T) {
 	t.Parallel()
-	var reported jetstream.StreamConfig
-	l := &DomainLog{name: "CREWLET_CODE_LOG", q: &Queue{timing: shortReads()},
-		info: func(context.Context) (*jetstream.StreamInfo, error) {
-			return &jetstream.StreamInfo{Config: reported}, nil
-		}}
+	js := &stating{}
+	l := logOver(t, js)
 	if got := l.Members(); got != 1 {
 		t.Fatalf("a log whose state nobody read is stored by %d members, want 1", got)
 	}
@@ -1432,7 +1398,7 @@ func TestALogsMemberCountIsTheStreamsOwnAndEveryStateReadKeepsIt(t *testing.T) {
 		{"lowered from five for a refill", 4, "5", 5},
 		{"back to one", 1, "", 1},
 	} {
-		reported.Replicas, reported.Metadata = step.replicas, map[string]string{jsprovision.RefillCopies: step.mark}
+		js.info.Config.Replicas, js.info.Config.Metadata = step.replicas, map[string]string{jsprovision.RefillCopies: step.mark}
 		if _, err := l.stateInfo(t.Context()); err != nil {
 			t.Fatalf("%s: read the log's state: %v", step.name, err)
 		}

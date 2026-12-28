@@ -14,7 +14,6 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
-	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // AN ACKNOWLEDGED WRITE PROVES THE LINK IT CROSSED, whatever the probe hears, WHERE NO MINORITY OF THE
@@ -273,7 +272,7 @@ func (q *Queue) learnCopies(ctx context.Context) {
 	defer done()
 	q.copies.counted(q.embedded.voters())
 	q.copies.learn(func(stream string) (copiesSaid, error) {
-		info, err := jsprovision.LookupStream(ctx, q.js, stream)
+		info, err := jsapi.LookupStream(ctx, q.js, stream)
 		if err != nil {
 			return copiesSaid{}, err
 		}

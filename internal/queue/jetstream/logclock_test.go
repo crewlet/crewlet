@@ -1,12 +1,13 @@
 package jetstream
 
 import (
-	"context"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/jsapi"
 )
 
 // THE LOG'S CLOCK IS THE ONE ITS RECORDS ARE STAMPED ON (ADR-0210): the
@@ -36,7 +37,10 @@ func TestTheLogsClockIsTheOneItsRecordsAreStampedOn(t *testing.T) {
 	stated.State.LastTime = stamp.Add(-3 * time.Hour)
 
 	answer := func(info jetstream.StreamInfo) {
-		log.info = func(context.Context) (*jetstream.StreamInfo, error) { return &info, nil }
+		t.Helper()
+		if log.leader, err = jsapi.NewLeader(&stating{info: info}, spec.Name); err != nil {
+			t.Fatal(err)
+		}
 	}
 	answer(stated)
 	read, err := log.Clock(ctx)

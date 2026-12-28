@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -163,18 +166,20 @@ func TestARecordAtTheTransportsCeilingIsReadThroughALeafItsLinkUp(t *testing.T) 
 	}
 }
 
-// trimmedBetween is a log's stream whose records below upTo are trimmed as one is
-// read by its position: between a probe of it and the read the probe led to.
+// trimmedBetween is a client that has a log's records trimmed as one is read by its
+// position: between a probe of it and the read the probe led to.
 type trimmedBetween struct {
-	jetstream.Stream
-	upTo uint64
+	jetstream.JetStream
+	trim func(context.Context) error
 }
 
-func (s trimmedBetween) GetMsg(ctx context.Context, seq uint64, opts ...jetstream.GetMsgOpt) (*jetstream.RawStreamMsg, error) {
-	if err := s.Purge(ctx, jetstream.WithPurgeSequence(s.upTo)); err != nil {
-		return nil, err
+func (c trimmedBetween) RequestWithContext(ctx context.Context, subject string, req []byte) (*nats.Msg, error) {
+	if strings.Contains(subject, ".STREAM.MSG.GET.") {
+		if err := c.trim(ctx); err != nil {
+			return nil, err
+		}
 	}
-	return s.Stream.GetMsg(ctx, seq, opts...)
+	return c.Conn().RequestWithContext(ctx, subject, req)
 }
 
 // A RECORD GONE SINCE ITS PROBE IS PROBED AGAIN, NEVER LOOKED PAST: what follows it
@@ -208,7 +213,11 @@ func TestARecordGoneSinceItsProbeBringsNoLargerOneAcrossALeafsLink(t *testing.T)
 	if err != nil {
 		t.Fatalf("append the large one: %v", err)
 	}
-	log.stream = trimmedBetween{Stream: log.stream, upTo: large}
+	log.copies.leader, err = jsapi.NewLeader(trimmedBetween{JetStream: q.js,
+		trim: func(ctx context.Context) error { return log.Purge(ctx, large) }}, spec.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
 	before := leafLink(t, member)
 	if _, payload, _, held, err := log.At(ctx, small); err != nil || held {
 		t.Errorf("At of a record trimmed since its probe = %d bytes, held %v, %v; want it gone", len(payload), held, err)

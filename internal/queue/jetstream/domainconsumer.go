@@ -949,7 +949,7 @@ func nextDelivery(through, first uint64) uint64 {
 // firstHeld is the first record the stream holds past `past`, or the place right after `past`
 // where it holds none there.
 //
-// THE STREAM'S INFO ANSWERS IT, a read sized and re-asked as one ([askRead]), except between
+// THE LEADER'S INFO ANSWERS IT ([jsapi.Leader.Info]), except between
 // two ends with records gone: a log that keeps one record a subject has such gaps, and any log
 // after a purge by subject. Only there is its leader asked for the record itself, which comes
 // with its payload, or for its headers alone where that reply could not cross a leaf's link
@@ -961,25 +961,23 @@ func (q *Queue) firstHeld(ctx context.Context, stream string, past uint64) (uint
 	timing := q.provisioning()
 	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
 	defer cancel()
-	s, err := askRead(ctx, q, func(ctx context.Context) (jetstream.Stream, error) {
-		return q.js.Stream(ctx, stream)
-	})
+	leader, err := jsapi.NewLeader(q.js, stream)
 	if err != nil {
 		return 0, fmt.Errorf("read what %s still holds: %w", stream, err)
 	}
-	state := s.CachedInfo().State
+	info, err := leader.Info(ctx)
+	if err != nil {
+		return 0, fmt.Errorf("read what %s still holds: %w", stream, err)
+	}
+	state := info.State
 	switch {
 	case state.FirstSeq > past:
 		return state.FirstSeq, nil
 	case state.LastSeq <= past, state.Msgs == state.LastSeq-state.FirstSeq+1:
 		return past + 1, nil
 	}
-	leader, err := jsapi.NewLeader(q.js, stream)
-	if err != nil {
-		return 0, fmt.Errorf("read what %s holds past %d: %w", stream, past, err)
-	}
 	var next uint64
-	if largest := q.largestMessage(s); q.leaderCarries(largest) {
+	if largest := q.largestMessage(info); q.leaderCarries(largest) {
 		var record jsapi.Message
 		record, err = leader.Carrying(largest, q.link.pace).Next(ctx, ">", past+1)
 		next = record.Sequence

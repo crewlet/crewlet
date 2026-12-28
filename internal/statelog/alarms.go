@@ -2274,7 +2274,8 @@ var table = []rule{
 		remedy: "Look at the volume under stream.store_dir: whether it is full, read-only or failing. The node's log " +
 			"has the broker's own error, on the broker_writes_stopped line and the lines before it. Once the " +
 			"volume is well, restart the node. The broker refuses the writes until then, even with the disk " +
-			"repaired, and goes on answering reads. One that no longer writes its list of streams switches all of " +
+			"repaired. What is written already can still be read, from the stream's leader on another node, or from " +
+			"this broker where it keeps the only copy. One that no longer writes its list of streams switches all of " +
 			"them off by itself where the others can spare it, and restarting its node is no less urgent: of three " +
 			"members the next one that fails stops the fleet. Where it can't, do first what the alarm says keeps it; " +
 			"with two such nodes, restart either one first. A refused write gets no answer, so what depends on it ends " +
