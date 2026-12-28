@@ -97,7 +97,8 @@ func (t *readEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 		return *no, nil
 	}
 	if off := t.deps.On(); off != nil {
-		return refused(tools.RefusalForbidden, tool+" shows nothing now: "+off.Error()+" What you have saved is kept."), nil
+		return refused(tools.RefusalForbidden, tool+" shows nothing: the company's email is off at the moment. What you have "+
+			"written is kept."), nil
 	}
 	shown := slices.DeleteFunc(slices.Clone(talk.emails), func(m email.Message) bool { return !shownToAgent(m) })
 	begin := 0

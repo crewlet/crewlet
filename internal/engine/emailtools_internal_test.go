@@ -57,9 +57,9 @@ func TestAnAgentHasItsEmailToolsWhileItsCompanyHasEmail(t *testing.T) {
 }
 
 // WHAT AN AGENT ANSWERS STANDS IN THE COMPANY'S BOOK AS IT WILL LEAVE: from the agent under its
-// name, to whoever wrote, in their conversation, with the company's name above it. A node that
-// can't tell whether the company has email saves it all the same, and a second call sends no
-// other one.
+// name, to whoever wrote, in their conversation, with the company's name above it. Where a
+// setting is missing, so that no email goes yet, it is saved all the same, and a second call
+// makes no other one.
 //
 // Mutation: hand the tools another book, or let the text stand there alone.
 func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
@@ -92,7 +92,7 @@ func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
 			t.Fatalf("send_email says %q (failed %t), %v; want %q", res.Output, res.Failed, err, want)
 		}
 	}
-	send("Your answer is saved and has not left: This node hasn't read yet whether somebody stopped email.")
+	send("The company's email is off at the moment, so your answer is saved and waits.")
 	all := of(email.Filter{Thread: in.Thread})
 	if len(all) != 2 || !all[0].Out || all[0].State != email.StateChecking || all[0].Answers != in.ID || all[0].Party != in.Party {
 		t.Fatalf("the conversation is %+v, want the email and one answer that waits for its check", all)
@@ -115,7 +115,7 @@ func TestAnAnswerStandsInTheBookAsItWillLeave(t *testing.T) {
 		!bytes.Contains(kept.Bytes, []byte(kept.Text)) {
 		t.Errorf("%q is saved as %q", kept.Text, kept.Bytes)
 	}
-	send("Your answer is saved and has not left")
+	send("your answer is saved and waits")
 	if again := of(email.Filter{Thread: in.Thread}); len(again) != 2 {
 		t.Errorf("the same call twice made %d emails, want one", len(again)-1)
 	}

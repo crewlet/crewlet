@@ -50,9 +50,10 @@ type EmailBook interface {
 type EmailDeps struct {
 	Book EmailBook
 
-	// On is nil while the company has email, and otherwise the reason why not, for a person.
-	// It is asked at every call, and again while one waits: a run keeps the tools it began
-	// with, and somebody may turn email off while it goes.
+	// On is nil while the company has email. It is asked at every call, and again while one
+	// waits: a run keeps the tools it began with, and somebody may turn email off while it
+	// goes. AN AGENT HEARS THAT EMAIL IS OFF AND NEVER WHY: the error speaks of the company's
+	// settings to whoever runs it, and an agent that writes to strangers has no use for that.
 	On func() error
 
 	// Finish makes the email that leaves of an answer. Where something in the text keeps it
@@ -433,8 +434,8 @@ func (t *sendEmail) await(ctx context.Context, stands email.Standing) (tools.Res
 	room := stands.Room
 	for {
 		if off := t.deps.On(); off != nil && (stands.State == email.StateChecking || stands.State == email.StateWaiting) {
-			return jsonResult(emailStanding{"saved", "Your answer is saved and has not left: " + off.Error() + " It leaves by itself " +
-				"once the company has email again. Write no other one."})
+			return jsonResult(emailStanding{"saved", "The company's email is off at the moment, so your answer is saved and waits. " +
+				"It leaves by itself once email is on again. Write no other one."})
 		}
 		if stands.State != email.StateChecking || ctx.Err() != nil {
 			break

@@ -781,13 +781,17 @@ func TestAnAnswerUnderWayOutlivesTheEndOfItsEmail(t *testing.T) {
 // ---- email that goes off ---- //
 
 // A RUN HEARS THAT EMAIL WENT OFF, at its next call and, where it waits for the check, within
-// seconds. What it wrote is saved and leaves once there is email again, so the turn ends.
+// seconds. What it wrote is saved and leaves once there is email again, so the turn ends. Why
+// email is off it does not hear: that is for whoever runs the company.
 //
-// Mutation: ask only before a call, or answer that an answer that was saved failed.
+// Mutation: ask only before a call, answer that an answer that was saved failed, or say why.
 func TestARunHearsThatEmailWentOff(t *testing.T) {
 	t.Parallel()
-	const why = "Email was turned off for the company."
+	const isOff, why = "email is off at the moment", "the bill was not paid"
 	goOff := func(m *mails) { m.off = errors.New(why) }
+	hears := func(res tools.Result) bool {
+		return strings.Contains(res.Output, isOff) && !strings.Contains(res.Output, why)
+	}
 	synctest.Test(t, func(t *testing.T) {
 		m := newMails(t)
 		turn := m.turnOf(m.comes(email.WhoOutsider, "Where is my order?"))
@@ -800,18 +804,18 @@ func TestARunHearsThatEmailWentOff(t *testing.T) {
 		if took := time.Since(began); took < time.Minute || took > time.Minute+5*time.Second {
 			t.Errorf("a run that waits hears after %s that email went off after a minute", took)
 		}
-		if statusOf(t, res) != "saved" || !strings.Contains(res.Output, why) {
-			t.Errorf("the call answers %+v, want the answer saved, and why it waits", res)
+		if statusOf(t, res) != "saved" || !hears(res) {
+			t.Errorf("the call answers %+v, want the answer saved, and that email is off", res)
 		}
 	})
 	m := newMails(t)
 	turn := m.turnOf(m.comes(email.WhoOutsider, "Where is my order?"))
 	m.set(goOff)
-	if res := m.call(turn, builtin.ReadEmailTool, nil); tools.RefusalOf(res) != tools.RefusalForbidden || !strings.Contains(res.Output, why) {
-		t.Errorf("read_email answers %+v while email is off, want it refused with why", res)
+	if res := m.call(turn, builtin.ReadEmailTool, nil); tools.RefusalOf(res) != tools.RefusalForbidden || !hears(res) {
+		t.Errorf("read_email answers %+v, want it refused, since email is off", res)
 	}
-	if res := m.send(turn, "It is on its way."); statusOf(t, res) != "saved" || !strings.Contains(res.Output, why) {
-		t.Errorf("send_email answers %+v while email is off, want the answer saved, and why it waits", res)
+	if res := m.send(turn, "It is on its way."); statusOf(t, res) != "saved" || !hears(res) {
+		t.Errorf("send_email answers %+v, want the answer saved, and that email is off", res)
 	}
 	if sent := m.ours(); len(sent) != 1 || sent[0].State != email.StateChecking {
 		t.Errorf("the book holds %+v, want the answer, waiting", sent)
