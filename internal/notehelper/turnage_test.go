@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -246,5 +247,23 @@ func TestAnUnreadableOpeningLeavesItsWorkUndated(t *testing.T) {
 	}
 	if want := map[string]int64{"a": 300, "h": 200}; got.Said != 3 || len(got.Work) != 8 || !maps.Equal(ages, want) {
 		t.Errorf("the report has %d pieces of work, dated %v, want 8 and %v", len(got.Work), ages, want)
+	}
+}
+
+// DATING A LOOK'S WORK LEAVES THE LOOK'S OWN LIST AS IT WAS, so one that answers the same
+// list twice, or while another reads it, says the same each time.
+//
+// Mutation: date the work in the list the look answered.
+func TestDatingALooksWorkLeavesItsOwnListAlone(t *testing.T) {
+	t.Parallel()
+	own := []heldWork{{ID: "a", Kind: "shell"}, {ID: "b", Kind: "shell"}}
+	look := func(context.Context) ([]heldWork, error) { return own, nil }
+	got, err := hookTurns{Opened: 2000, Work: map[string]int64{"a": 1000}}.dated(look)(t.Context())
+	if want := []heldWork{{ID: "a", Kind: "shell", TurnOpened: 1000}, {ID: "b", Kind: "shell", TurnOpened: 2000}}; err != nil ||
+		!slices.Equal(got, want) {
+		t.Errorf("the work is %+v (%v), want %+v", got, err, want)
+	}
+	if want := []heldWork{{ID: "a", Kind: "shell"}, {ID: "b", Kind: "shell"}}; !slices.Equal(own, want) {
+		t.Errorf("the look's own list is %+v, want %+v as it was", own, want)
 	}
 }

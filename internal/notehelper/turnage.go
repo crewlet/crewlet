@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"slices"
 	"time"
 )
 
@@ -79,10 +80,12 @@ func (t hookTurns) of(id string) int64 {
 	return t.Opened
 }
 
-// dated is look with each piece's turn.
+// dated is look with each piece's turn, in a list of its own: what a look answered is
+// the look's.
 func (t hookTurns) dated(look hookLook) hookLook {
 	return func(ctx context.Context) ([]heldWork, error) {
 		work, err := look(ctx)
+		work = slices.Clone(work)
 		for i := range work {
 			work[i].TurnOpened = openedMS(t.of(work[i].ID))
 		}
