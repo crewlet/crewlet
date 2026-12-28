@@ -439,12 +439,6 @@ func SaidBy(app, reason string, secrets ...string) Fact {
 	return Fact{Label: app + " said", Value: strings.TrimRight(Sayable(reason, secrets...), ".")}
 }
 
-// ErrorOf is an error's text as a verdict's fact, for a failure no vendor
-// sentence describes.
-func ErrorOf(err error) Fact {
-	return Fact{Label: "Error", Value: strings.TrimRight(strings.TrimSpace(err.Error()), ".")}
-}
-
 func statusText(status int) string {
 	if text := http.StatusText(status); text != "" {
 		return fmt.Sprintf("%d %s", status, text)
