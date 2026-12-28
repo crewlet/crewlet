@@ -30,7 +30,7 @@ import (
 //     same by raft peer id, for a voter with no node id.
 
 // FleetBrokerControl is the broker-membership seam — see [engine.FleetBroker].
-// Every engine has one, so it is required like the capacity seam.
+// Every engine has one, so it is required.
 type FleetBrokerControl interface {
 	List(ctx context.Context) (engine.BrokerView, error)
 	Remove(ctx context.Context, req engine.BrokerRemoval) (engine.BrokerRemoved, error)

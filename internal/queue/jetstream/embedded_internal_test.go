@@ -373,8 +373,8 @@ func TestAMemberWithNoMetadataCantSayWhoLeads(t *testing.T) {
 // A CLUSTERED MEMBER WHOSE JETSTREAM IS OFF CAN'T REPORT THE GROUP, and never
 // says it has none: nats-server shuts JetStream down on a full or unwritable
 // store without ending the process, and read as a solo member's answer that
-// made every peer's broker look stopped to a capacity window's judgement. The
-// member has a route port, so it runs a metadata group, and reports it first.
+// made every peer's broker look stopped to whoever retires a node. The member
+// has a route port, so it runs a metadata group, and reports it first.
 //
 // Mutation: answer ErrNoMetaGroup for a disabled member, or skip the
 // DisableJetStream call, and this fails.
@@ -396,7 +396,7 @@ func TestAClusteredMemberWithJetStreamOffCantReportTheGroup(t *testing.T) {
 // A MEMBER WHOSE CLUSTER IS ONLY NAMED HAS NO METADATA GROUP: with no route
 // port nats-server runs it standalone, so with JetStream on it answers as a
 // solo member does, never as a group that is down, which would refuse every
-// capacity window's judgement on it for good.
+// retirement asked of it for good.
 //
 // Mutation: decide the group from the cluster's name, and this fails.
 func TestAMemberWhoseClusterIsOnlyNamedHasNoMetadataGroup(t *testing.T) {

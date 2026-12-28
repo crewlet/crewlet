@@ -676,8 +676,8 @@ func TestAFailedNodeIsStartedByWhoeverAsks(t *testing.T) {
 		}{
 			"as usual":                    {op: NodeStart},
 			"by a restart":                {op: NodeRestart},
-			"in the mode asked for":       {op: NodeStart, asked: statelog.ModeSeal, want: statelog.ModeSeal},
-			"in the one the order names":  {op: NodeStart, asked: statelog.ModeSeal, named: statelog.ModeNormal, want: statelog.ModeNormal},
+			"in the mode asked for":       {op: NodeStart, asked: statelog.ModeMaintenance, want: statelog.ModeMaintenance},
+			"in the one the order names":  {op: NodeStart, asked: statelog.ModeMaintenance, named: statelog.ModeNormal, want: statelog.ModeNormal},
 			"in the only one anybody did": {op: NodeStart, named: statelog.ModeMaintenance, want: statelog.ModeMaintenance},
 		} {
 			t.Run(door+" "+name, func(t *testing.T) {
@@ -757,7 +757,7 @@ func TestAFailedNodeIsStartedOnceAndNeverDrained(t *testing.T) {
 			}
 		}
 		n.starts = startsNowhere(t)
-		if _, err := n.Order(t.Context(), NodeOrder{Op: NodeStart, Mode: statelog.ModeSeal, By: ada}); err == nil {
+		if _, err := n.Order(t.Context(), NodeOrder{Op: NodeStart, Mode: statelog.ModeMaintenance, By: ada}); err == nil {
 			t.Error("a start whose mode couldn't be kept was taken")
 		}
 		if n.asked.is() {
@@ -775,7 +775,7 @@ func TestAFailedNodeIsStartedOnceAndNeverDrained(t *testing.T) {
 		if again, err := n.Order(t.Context(), bo); err != nil || again != first {
 			t.Errorf("a second one is answered %+v (%v), want what the first was: %+v", again, err, first)
 		}
-		if _, err := n.Order(t.Context(), NodeOrder{Op: NodeStart, Mode: statelog.ModeSeal, By: ada}); !errors.Is(err, ErrNodeStarting) {
+		if _, err := n.Order(t.Context(), NodeOrder{Op: NodeStart, Mode: statelog.ModeMaintenance, By: ada}); !errors.Is(err, ErrNodeStarting) {
 			t.Errorf("one in another mode is answered %v, want that the node is starting", err)
 		}
 	})
@@ -1006,7 +1006,7 @@ func TestAFailedNodeThatSomebodyStopsStaysDown(t *testing.T) {
 		w := into(f)
 		w.leaves(t, goneFor(returnWithin))
 		n, b := w.failing(t, "stand-in"), f.started(t, "node-b", nil)
-		if err := n.starts.AskMode(statelog.ModeSeal); err != nil {
+		if err := n.starts.AskMode(statelog.ModeMaintenance); err != nil {
 			t.Fatal(err)
 		}
 		n.Start(t.Context())

@@ -383,8 +383,8 @@ func (e *Engine) brokerHolds(ctx context.Context, limit int64) error {
 	}
 	return &SettingsInvalid{Problems: config.Problems(&config.Fault{Path: config.Path{"stream", "store_max_bytes"},
 		Kind: config.ErrOutOfRange, Detail: fmt.Sprintf("the broker's streams have reserved %d bytes on this node, and "+
-			"it takes no less for them to be there again. Give it at least that, or lower a log's ceiling first "+
-			"(docs/guides/retention.md)", budget.Committed)})}
+			"it takes no less for them to be there again. Give it at least that, or set a log to a smaller size first "+
+			"(`crewlet fleet set`, docs/guides/retention.md)", budget.Committed)})}
 }
 
 // warnings is every advisory about the changed file of the node called id, with those it brings told apart from those the

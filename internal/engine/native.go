@@ -574,7 +574,7 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 	// it without a lock.
 	e.native.Store(n)
 	// THE HALF IS THE ENGINE'S FROM HERE: [Engine.stopNative] ends it. Its object
-	// collector is NOT started here: it appends, which a capacity window forbids
+	// collector is NOT started here: it appends, which maintenance mode forbids
 	// ([Engine.startNativeCollector]).
 	started = true
 	log.InfoContext(ctx, "native_backends_started",
