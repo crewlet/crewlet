@@ -34,8 +34,8 @@ func connections(on map[string]connection.OnAtlas) map[string]connection.Checks 
 	return map[string]connection.Checks{"hub": {Values: map[string][]string{"repo": on["hub"]["repository"]}}}
 }
 
-// EVERY BOUND VALUE IS THE COMPANY'S: what the atlas
-// holds of it, and no seat an agent check could ask.
+// EVERY BOUND VALUE IS THE COMPANY'S: what the atlas holds of it, and no seat an
+// agent check could ask.
 func TestEveryBoundValueIsTheCompanys(t *testing.T) {
 	t.Parallel()
 	r, err := reads.For(t.Context(), company(), reads.Deps{Atlas: atlas, Connections: connections})
