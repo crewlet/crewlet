@@ -49,7 +49,7 @@ func TestASignInClientIsHeldToItsShapes(t *testing.T) {
 	for _, tc := range []struct{ name, client, field string }{
 		{"a client ID of another shape", `{client_id: abc, client_secret: "${S}"}`, "client_id"},
 		{"no client ID", `{client_secret: "${S}"}`, "client_id"},
-		{"a client ID longer than a grant names", `{client_id: "` + strings.Repeat("1", 2100) + `", client_secret: "${S}"}`, "client_id"},
+		{"a client ID longer than a grant names", `{client_id: "1-` + strings.Repeat("a", 2100) + `.apps.googleusercontent.com", client_secret: "${S}"}`, "client_id"},
 		{"no client secret", "{" + id + "}", "client_secret"},
 		{"a project that is no ID", "{" + id + `, client_secret: "${S}", project: "Acme Sign-in"}`, "project"},
 	} {
