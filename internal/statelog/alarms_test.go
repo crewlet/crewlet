@@ -1976,6 +1976,29 @@ func TestTheBucketAlarmsLeadWithTheSetting(t *testing.T) {
 	}
 }
 
+// WHICH COPIES A START MAY COST IS FOR THE REFUSAL OF THE RESTART TO SAY, which knows how the others stand. A remedy is the
+// same text whatever they do, so none has a person start another node, whose copies that may cost, or force this one, before
+// they read that.
+//
+// Mutation: have the remedy start another node or name force by itself, or leave out the order that says what to do.
+func TestTheRemedyOfAStoppedCopyLeavesTheOrderToItsRefusal(t *testing.T) {
+	t.Parallel()
+	stopped, _ := find(statelog.Evaluate(statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "S", StoppedWritesCopies: 3,
+		StoppedWritesLast: 1}), statelog.KindStreamWritesStopped)
+	short, _ := find(statelog.Evaluate(statelog.Reading{ShortCopies: 1, ShortCopyStream: "S", ShortCopyMissing: 1, ShortCopyMember: "node-b",
+		ShortCopyFor: time.Minute}), statelog.KindStreamCopyShort)
+	for _, alarm := range []statelog.Alarm{stopped, short} {
+		if alarm.Remedy == "" || strings.Contains(alarm.Remedy, "-force") {
+			t.Errorf("the remedy of %q names force by itself: %q", alarm.Kind, alarm.Remedy)
+		}
+	}
+	for _, want := range []string{"start no other node yet", "Run `crewlet fleet restart` for this node"} {
+		if !strings.Contains(stopped.Remedy, want) {
+			t.Errorf("the remedy of a stopped copy doesn't say %q: %q", want, stopped.Remedy)
+		}
+	}
+}
+
 // burning is what a meter judges after good and bad events of objective n
 // in the current minute: the burns the engine hands the alarm table.
 func burning(n objectives.Name, good, bad int) []objectives.Burn {

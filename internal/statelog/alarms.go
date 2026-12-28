@@ -2243,10 +2243,10 @@ var table = []rule{
 			"Restart it even while another node raises stream_copy_short, a refill under way included, " +
 			"which may be waiting for just that; but where that alarm says to restart the node that raises it, " +
 			"do that first, and where it says to copy this node's stream.store_dir first, copy it while the " +
-			"node runs, and restart it with -force after that. Where the alarm says that its own copies are the " +
-			"last whole ones, or may be, start any other node that is down first: a whole copy there ends that. " +
-			"Where none is, or it won't come back, copy this node's stream.store_dir while it runs, to be able to " +
-			"read afterwards what only it holds, and then restart it with -force. One that goes back to its old " +
+			"node runs. Where the alarm says that its own copies are the last whole ones, or may be, start no other " +
+			"node yet: its start can cost what the copies there hold. Run `crewlet fleet restart` for this node, " +
+			"which is refused and knows how the others stand: it says whether to start another node first, to wait, " +
+			"or to copy this node's stream.store_dir and force it. One that goes back to its old " +
 			"settings by itself copies nothing: have it keep the new ones before then. " +
 			"See docs/guides/deployment.md, A stream that is no longer written.",
 	},
