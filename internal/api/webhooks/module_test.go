@@ -429,7 +429,7 @@ func TestAModulesAddressAnswersATrial(t *testing.T) {
 func TestAModuleNeverTakesABuiltInAddress(t *testing.T) {
 	t.Parallel()
 	company := oneTracker(t)
-	for _, name := range []string{"github", "gitlab", "jira", "confluence", "forge"} {
+	for _, name := range []string{"github", "jira", "confluence", "forge"} {
 		company.made[name] = company.made["tracker"]
 	}
 	e := newEdge(t, company.option)
@@ -445,13 +445,12 @@ func TestAModuleNeverTakesABuiltInAddress(t *testing.T) {
 	}
 
 	trial := oneTracker(t, trackerPing, "  handshakes: {when: {query.mode: subscribe}, echo: query.challenge, unsigned: true}\n")
-	for _, name := range []string{"github", "gitlab", "slack-oauth", "github-app"} {
+	for _, name := range []string{"github", "slack-oauth", "github-app"} {
 		trial.made[name] = trial.made["tracker"]
 	}
 	e = newEdge(t, trial.option)
 	for _, c := range []struct{ method, path, allow string }{
 		{http.MethodGet, "/webhooks/github", http.MethodPost},
-		{http.MethodGet, "/webhooks/gitlab", http.MethodPost},
 		{http.MethodPost, "/webhooks/slack-oauth", "GET, HEAD"},
 		{http.MethodPost, "/webhooks/github-app", "GET, HEAD"},
 	} {

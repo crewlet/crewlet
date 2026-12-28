@@ -23,7 +23,6 @@ import {
 } from "@crewlethq/ui";
 import { ProductMark } from "@crewlethq/icons/product-mark";
 import { CheckGlyph, InfoGlyph } from "@crewlethq/icons/glyphs";
-import type { ReconcileFinding } from "~/contract/integrations.ts";
 import type { SetupRequirement } from "~/contract/setup.ts";
 import { asSentence, relTime } from "~/lib/format.ts";
 import { marked } from "~/ui/Problems.tsx";
@@ -41,18 +40,20 @@ import { storeHref } from "./store/modules.ts";
 import {
   BUCKET_WORDS,
   OWNER_WORDS,
+  type About,
   type BuiltInService,
   type DropPlan,
   type Intent,
   type Issue,
   type Model,
+  type Note,
   type Tool,
 } from "./model.ts";
 import { seatBadge } from "~/ui/SeatAvatar.tsx";
 
 /**
  * What an app's action is called to a screen reader: its visible words, then
- * whose it is ("Open Worklet", "Replace key GitLab").
+ * whose it is ("Open Worklet", "Replace key GitHub").
  *
  * A COLUMN OF CARDS EACH SAYING "Open" is a list of identical link names, and
  * a reader listing the page's links could not tell one card's from the next.
@@ -118,14 +119,14 @@ export function ServiceDot({ service }: { service: BuiltInService }) {
  * The notes on a working integration: what the loop noticed that is worth
  * reading once (an address the vendor cannot reach, what its events cover),
  * each its own row, led by its title in bold, then what it means, then what
- * would change it at a quieter step.
+ * would change it at a quieter step, then whom it is about.
  *
  * THE ENGINE LAYS THEM OUT, not this screen: a note's lead, sentence and
  * remedy arrive as three fields, so nothing here reads one sentence apart. A
  * config key, a `${VAR}` or a backticked address in one is set as the literal
  * it is ([marked]).
  */
-export function Notes({ notes }: { notes: ReconcileFinding[] }) {
+export function Notes({ notes }: { notes: Note[] }) {
   const heading = useId();
   if (notes.length === 0) return null;
   return (
@@ -134,9 +135,9 @@ export function Notes({ notes }: { notes: ReconcileFinding[] }) {
         Notes
       </h3>
       <List variant="divided" density="compact">
-        {notes.map((n) => (
+        {notes.map((n, at) => (
           <List.Item
-            key={`${n.kind}:${n.subject ?? ""}`}
+            key={`${n.kind}:${n.subject ?? ""}:${at}`}
             leading={<InfoGlyph size="sm" aria-hidden />}
           >
             <span className="int-note">
@@ -149,6 +150,7 @@ export function Notes({ notes }: { notes: ReconcileFinding[] }) {
                   {marked(asSentence(n.remedy))}
                 </Text>
               )}
+              <Subjects about={n} />
             </span>
           </List.Item>
         ))}
@@ -158,21 +160,17 @@ export function Notes({ notes }: { notes: ReconcileFinding[] }) {
 }
 
 /**
- * The things an issue is about: each agent the chart has as its own chip, its
- * name linking to its page, and anything else the engine names (an address,
- * a project) as the plain subject it is.
+ * The things an issue or a note is about: each agent the chart has as its own
+ * chip, its name linking to its page, and anything else the engine names (an
+ * address, a project) as the plain subject it is.
  */
-function IssueSubjects({ issue }: { issue: Issue }) {
-  const agents = new Set(issue.agents.map((a) => a.handle));
+function Subjects({ about }: { about: About }) {
+  const agents = new Set(about.agents.map((a) => a.handle));
   return (
     <>
-      {issue.agents.length > 0 && (
-        <span
-          className="int-issue-agents"
-          role="group"
-          aria-label={`agents, ${issue.agents.length}`}
-        >
-          {issue.agents.map((agent) => (
+      {about.agents.length > 0 && (
+        <span className="int-about" role="group" aria-label={`agents, ${about.agents.length}`}>
+          {about.agents.map((agent) => (
             <EntityChip
               key={agent.handle}
               {...seatBadge(agent.name, agent.kind, agent.avatar)}
@@ -182,7 +180,7 @@ function IssueSubjects({ issue }: { issue: Issue }) {
           ))}
         </span>
       )}
-      <FindingSubjects subjects={issue.subjects.filter((s) => !agents.has(s))} />
+      <FindingSubjects subjects={about.subjects.filter((s) => !agents.has(s))} />
     </>
   );
 }
@@ -273,7 +271,7 @@ export function IssueRow({
             </>
           )}
         </span>
-        <IssueSubjects issue={issue} />
+        <Subjects about={issue} />
       </div>
       {action && <span className="int-issue-act">{action}</span>}
     </div>

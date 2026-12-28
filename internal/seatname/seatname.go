@@ -74,9 +74,6 @@ var (
 	// MetaAds is a system user's name: Meta publishes no rule.
 	MetaAds = with(Crewlet, "System user name")
 
-	// GitLab is a personal access token's name: GitLab publishes no rule.
-	GitLab = with(Crewlet, "Token name")
-
 	// Google is a service account's ID: 6 to 30 lowercase letters, digits and
 	// hyphens, a letter first and no hyphen last, unique in an identity
 	// project that companies may share, so hashed

@@ -68,8 +68,8 @@ func TestTwoSeatsMayNotClaimOneExternalAccount(t *testing.T) {
 		t.Errorf("two distinct Slack ids were refused as a duplicate: %v", err)
 	}
 
-	// CASE COUNTS EXACTLY WHERE THE PLATFORM COUNTS IT. A GitHub login and
-	// a GitLab username name one account however they are capitalised, so two spellings are one collision;
+	// CASE COUNTS EXACTLY WHERE THE PLATFORM COUNTS IT. A GitHub login
+	// names one account however it is capitalised, so two spellings are one collision;
 	// a Slack member id and an Atlassian account id are opaque, and two
 	// that differ in case are two accounts as far as anything here knows.
 	for _, tc := range []struct {
@@ -79,8 +79,6 @@ func TestTwoSeatsMayNotClaimOneExternalAccount(t *testing.T) {
 	}{
 		{"github_login", &org.HumanContact{GitHubLogin: "Ada"},
 			&org.HumanContact{GitHubLogin: "ada"}, true},
-		{"gitlab_username", &org.HumanContact{GitLabUsername: "Ada"},
-			&org.HumanContact{GitLabUsername: "ada"}, true},
 		{"slack_user_id", &org.HumanContact{SlackUserID: "U0ABC"},
 			&org.HumanContact{SlackUserID: "u0abc"}, false},
 		{"atlassian_account_id", &org.HumanContact{AtlassianAccountID: "5b10ac8d82e05b22cc7d4ef5"},
@@ -94,10 +92,10 @@ func TestTwoSeatsMayNotClaimOneExternalAccount(t *testing.T) {
 	}
 
 	// NOR IS ONE VALUE IN TWO DIFFERENT FIELDS. A GitHub login and a
-	// GitLab username are different namespaces and routinely the same word.
+	// Slack member id are different namespaces, whatever each holds.
 	if err := two(
 		&org.HumanContact{GitHubLogin: "ada"},
-		&org.HumanContact{GitLabUsername: "ada"},
+		&org.HumanContact{SlackUserID: "ada"},
 	); errors.Is(err, org.ErrDuplicateIdentity) {
 		t.Errorf("one name in two namespaces was refused as a duplicate: %v", err)
 	}

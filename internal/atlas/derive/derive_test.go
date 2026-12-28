@@ -116,8 +116,8 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 			t.Errorf("%s is %s, %s: what the settings declare is confirmed", e.Ref, e.State, e.Word)
 		}
 	}
-	if accounts != 8 {
-		t.Errorf("%d accounts, want one for each of the 7 integrations that name one (Jira and Confluence "+
+	if accounts != 7 {
+		t.Errorf("%d accounts, want one for each of the 6 integrations that name one (Jira and Confluence "+
 			"share a site) and Gitlet's, and none for the sandbox", accounts)
 	}
 	host := find(t, v, atlas.KindHostname, "crewlet.acme.example")
@@ -153,16 +153,16 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 // forge's own read and a mirror's address name one entry.
 //
 // Mutation: key it by the forge's host and the path alone, and an instance
-// under /gitlab shows each named project twice once GitLab is read.
+// under a path shows each named repository twice once GitHub is read.
 func TestANamedRepositoryIsKeyedByItsForgesAddress(t *testing.T) {
 	t.Parallel()
 	c := derive.AcmeCompany()
-	c.Integrations.GitLab.URL = "https://git.acme.example/gitlab/"
-	c.Integrations.GitLab.Provisioning.Group = "Acme"
-	c.Integrations.GitLab.Provisioning.Projects = []string{"API", "partners/Shared"}
+	c.Integrations.GitHub.URL = "https://git.acme.example/github/"
+	c.Integrations.GitHub.Provisioning.Org = "Acme"
+	c.Integrations.GitHub.Provisioning.Repos = []string{"API", "partners/Shared"}
 	v := read(c)
-	account := find(t, v, atlas.KindAccount, "gitlab/git.acme.example/acme")
-	for _, key := range []string{"git.acme.example/gitlab/acme/api", "git.acme.example/gitlab/partners/shared"} {
+	account := find(t, v, atlas.KindAccount, "github/git.acme.example/acme")
+	for _, key := range []string{"git.acme.example/github/acme/api", "git.acme.example/github/partners/shared"} {
 		if got := related(v, find(t, v, atlas.KindRepository, key), atlas.RelationBelongsTo); !slices.Equal(got, []string{account.Ref.Key}) {
 			t.Errorf("%s belongs to %v", key, got)
 		}
@@ -332,14 +332,14 @@ func TestAValueShapedLikeACredentialIsWithheld(t *testing.T) {
 func TestAReferenceIsNeverResolved(t *testing.T) {
 	t.Parallel()
 	c := derive.AcmeCompany()
-	c.Integrations.GitLab.URL = "${GITLAB_URL}"
+	c.Integrations.GitHub.URL = "${GITHUB_URL}"
 	d := derive.FromSettings(c, "r1", derive.AcmeDeployment).Claims(now)
 	if !slices.ContainsFunc(d.Withheld, func(w derive.Withheld) bool {
-		return w.Where == "integrations.gitlab" && strings.Contains(w.Reason, "reference")
+		return w.Where == "integrations.github" && strings.Contains(w.Reason, "reference")
 	}) {
 		t.Errorf("a reference was not named as one: %+v", d.Withheld)
 	}
-	if out, _ := json.Marshal(d.Claims); strings.Contains(string(out), "GITLAB_URL") {
+	if out, _ := json.Marshal(d.Claims); strings.Contains(string(out), "GITHUB_URL") {
 		t.Error("a reference reached a claim")
 	}
 }

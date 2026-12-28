@@ -6,7 +6,7 @@ description: >
   schedules, integrations) and the Tier A crewlet.yaml bootstrap. Use
   when someone wants to set up, design, extend, or restructure a Crewlet
   AI agent company, add or remove a seat or team, wire in an integration
-  (Jira, Confluence, Slack, GitLab, GitHub,
+  (Jira, Confluence, Slack, GitHub,
   AWS, Google Cloud, the code sandbox), or
   when they hand you a company.yaml to review, fix, or explain.
 ---
@@ -363,15 +363,14 @@ they go: every position that holds a credential carries
 `additionalProperties` for the members), and a credential in one of
 them is a `${VAR}`. Some of them are maps that carry settings beside the
 credentials — a tool server's `env`, a seat's `mcp_env` — and a setting
-there that is no secret is written as itself: `GITLAB_HOST: gitlab.com`,
-`GLAB_CHECK_UPDATE: "false"`. A read of the stored company masks it, as it
+there that is no secret is written as itself: `GH_HOST: github.example.com`,
+`GH_PROMPT_DISABLED: "1"`. A read of the stored company masks it, as it
 masks everything in such a position that is not exactly one reference,
 and writing the masked value back keeps the stored one.
 
 **An agent's own account at a managed integration is the engine's.** Turn a
 seat on with `roles[].integrations.<kind>.enabled: true` and its access in
-the vendor's own terms (GitLab's `access_level`,
-AWS's `read`, `operate` or `administer`
+the vendor's own terms (AWS's `read`, `operate` or `administer`
 level, Google Cloud's `viewer`, `operator` or `administer` level with the
 `projects` it applies on, and so on), or on the integration's
 Agents tab. The engine creates the account and seals its token under a name

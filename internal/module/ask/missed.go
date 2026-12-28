@@ -98,8 +98,8 @@ type ResendAnswer struct {
 	// Keep are the ids and names that this changed, as [CompanyAnswer.Keep], and the
 	// agent's own at an agent's address. A webhook that the vendor had stopped calling is
 	// switched on first, and no log has what was not sent meanwhile: only a program that
-	// keeps when it did can say so at the next pass, which asks about the company's address
-	// ([WebhookAnswer.Found]).
+	// keeps when it did can say so at the next pass, which asks about each address that the
+	// program registers ([WebhookAnswer.Found]).
 	Keep map[string]string `json:"keep,omitempty"`
 
 	// of is whose address it was.

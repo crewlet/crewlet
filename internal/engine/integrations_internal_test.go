@@ -39,7 +39,7 @@ func (p *countingPass) Run(context.Context, setup.PassInput) ([]integration.Find
 // pass never runs, having no document to converge.
 func TestTheLoopConvergesNothingWithoutACompany(t *testing.T) {
 	t.Parallel()
-	pass := &countingPass{kind: integration.KindGitLab}
+	pass := &countingPass{kind: integration.KindGitHub}
 	c := &passConverger{pass: pass, engine: &Engine{}}
 
 	findings, err := c.Reconcile(t.Context())
@@ -61,7 +61,7 @@ func TestTheLoopConvergesNothingWithoutACompany(t *testing.T) {
 // in with nothing sealed.
 func TestAPassWithNoSinkToSealIntoIsAFault(t *testing.T) {
 	t.Parallel()
-	pass := &countingPass{kind: integration.KindGitLab}
+	pass := &countingPass{kind: integration.KindGitHub}
 	e := &Engine{}
 	e.epoch.current.Store(&Company{})
 	c := &passConverger{pass: pass, engine: e}
@@ -97,7 +97,7 @@ func (p *capturingPass) Run(_ context.Context, in setup.PassInput) ([]integratio
 // which only the engine knows.
 func TestTheLoopHandsAPassTheVendorsAddressAndItsKey(t *testing.T) {
 	t.Parallel()
-	pass := &capturingPass{kind: integration.KindGitLab}
+	pass := &capturingPass{kind: integration.KindGitHub}
 	e := sealingNode(t)
 	e.epoch.current.Store(&Company{Config: &config.Company{}})
 	e.webhookBase, e.webhookBaseKey = "https://hooks.example.com", "api.public.external_url"
@@ -118,9 +118,9 @@ func TestTheLoopHandsAPassTheVendorsAddressAndItsKey(t *testing.T) {
 // row the loop writes.
 func TestTheConvergerReportsThePassesKind(t *testing.T) {
 	t.Parallel()
-	c := &passConverger{pass: &countingPass{kind: integration.KindGitLab}, engine: &Engine{}}
-	if got := c.Kind(); got != integration.KindGitLab {
-		t.Errorf("Kind() = %q, want %q", got, integration.KindGitLab)
+	c := &passConverger{pass: &countingPass{kind: integration.KindGitHub}, engine: &Engine{}}
+	if got := c.Kind(); got != integration.KindGitHub {
+		t.Errorf("Kind() = %q, want %q", got, integration.KindGitHub)
 	}
 }
 
