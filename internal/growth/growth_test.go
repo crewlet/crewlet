@@ -316,7 +316,7 @@ func TestACatalogIsHeldToItsRules(t *testing.T) {
 // lists is refused at registration, though each name starts with its own
 // kind's, since one kind may begin another's.
 //
-// Mutation: drop RegisterFunc's walk over the other catalogs, and the second
+// Mutation: drop Register's walk over the other catalogs, and the second
 // registers.
 func TestACatalogListingAnothersToolIsRefused(t *testing.T) {
 	t.Parallel()
@@ -327,7 +327,7 @@ func TestACatalogListingAnothersToolIsRefused(t *testing.T) {
 			Tools: []growth.Tool{{Name: "shared_ads_list", Class: growth.ClassRead, Operations: []string{"list"},
 				Description: "List.", Parameters: object}}}
 	}
-	growth.Register(catalog("shared"))
+	growth.Register("shared", func() growth.Catalog { return catalog("shared") })
 	defer func() {
 		if recover() == nil {
 			t.Error("a second catalog listing shared_ads_list registered")
@@ -336,20 +336,7 @@ func TestACatalogListingAnothersToolIsRefused(t *testing.T) {
 			t.Error("the refused catalog is registered")
 		}
 	}()
-	growth.Register(catalog("shared_ads"))
-}
-
-// An operation naming roles is permitted to an identity holding one of them,
-// and one naming none to every identity.
-func TestARoleIsPermittedWhatItsOperationNames(t *testing.T) {
-	t.Parallel()
-	c := validCatalog()
-	users, _ := c.Operation("users.create")
-	list, _ := c.Operation("campaigns.list")
-	if growth.Permits(users, []string{"READ"}) || !growth.Permits(users, []string{"READ", "ADMIN"}) ||
-		!growth.Permits(list, nil) {
-		t.Error("a role is permitted what its operation does not name, or refused what it does")
-	}
+	growth.Register("shared_ads", func() growth.Catalog { return catalog("shared_ads") })
 }
 
 // Money round-trips exactly through micros for currencies with 0, 2, 3 and 6
@@ -429,64 +416,13 @@ func TestARangeIsCutOnTheAccountsOwnCalendar(t *testing.T) {
 	}
 }
 
-// Every metric declares a scale and an aggregation, a weighted one weighs by
-// a metric that sums, and no publisher figure shares an advertiser's name.
-//
-// Mutation: weigh search_position by itself, or rename ad_earnings to
-// ad_spend, and a board sums the wrong thing.
-func TestEveryMetricSaysHowItIsCountedAndCombined(t *testing.T) {
-	t.Parallel()
-	seen := map[growth.Metric]bool{}
-	for _, s := range growth.Metrics() {
-		if seen[s.Metric] || s.Scale == "" || s.Aggregate == "" {
-			t.Errorf("%s: listed twice, or no scale or aggregation", s.Metric)
-		}
-		seen[s.Metric] = true
-		if s.Aggregate == growth.AggregateWeighted {
-			w, ok := s.WeightedBy.Spec()
-			if !ok || w.Aggregate != growth.AggregateSum {
-				t.Errorf("%s weighs by %q, which is no summed metric", s.Metric, s.WeightedBy)
-			}
-		}
-	}
-	for _, publisher := range []growth.Metric{growth.AdEarnings, growth.AppAdEarnings, growth.AdImpressionsServed} {
-		if strings.HasPrefix(string(publisher), "ad_spend") || publisher == growth.AdImpressions {
-			t.Errorf("%s shares an advertiser's name", publisher)
-		}
-	}
-	if !growth.AdSpend.Money() || growth.AdClicks.Money() || growth.Metric("ctr").Valid() {
-		t.Error("money is misread, or a ratio is a metric")
-	}
-}
-
-// A role offers the classes of the operations it may call, an operation that
-// names no role counting for every role, and the levels those classes need.
-//
-// Mutation: count only operations that name the role, and a read-only role
-// reads as offering nothing.
-func TestARoleOffersTheClassesOfWhatItMayCall(t *testing.T) {
-	t.Parallel()
-	offers := validCatalog().RoleOffers()
-	if len(offers) != 2 {
-		t.Fatalf("got %d offers", len(offers))
-	}
-	admin, read := offers[0], offers[1]
-	if !slices.Contains(admin.Classes, growth.ClassAdmin) || !slices.Contains(admin.Levels, growth.LevelAdminister) {
-		t.Errorf("Admin offers %v at %v", admin.Classes, admin.Levels)
-	}
-	if slices.Contains(read.Classes, growth.ClassAdmin) || !slices.Contains(read.Classes, growth.ClassRead) ||
-		!slices.Contains(read.Classes, growth.ClassSpend) {
-		t.Errorf("Read offers %v", read.Classes)
-	}
-}
-
-// A CATALOG REGISTERED AS A FUNCTION IS BUILT AT FIRST USE, once: a large
-// catalog costs nothing at init, beside a catalog whose kind neither begins
-// its own nor is begun by it, which can share none of its tool names.
+// A CATALOG IS BUILT AT FIRST USE, once: a large one costs nothing at init,
+// beside a catalog whose kind neither begins its own nor is begun by it,
+// which can share none of its tool names.
 //
 // Mutation: build at registration, or rebuild on each read, and the counter
 // reads one before any read, or two after the second.
-func TestALazyCatalogIsBuiltOnceAtFirstUseAndValidated(t *testing.T) {
+func TestACatalogIsBuiltOnceAtFirstUseAndValidated(t *testing.T) {
 	renamed := func(kind string) growth.Catalog {
 		c := validCatalog()
 		c.Kind = kind
@@ -495,9 +431,9 @@ func TestALazyCatalogIsBuiltOnceAtFirstUseAndValidated(t *testing.T) {
 		}
 		return c
 	}
-	growth.Register(renamed("lazy_beside"))
+	growth.Register("lazy_beside", func() growth.Catalog { return renamed("lazy_beside") })
 	builds := 0
-	growth.RegisterFunc("lazy_ads", func() growth.Catalog {
+	growth.Register("lazy_ads", func() growth.Catalog {
 		builds++
 		return renamed("lazy_ads")
 	})

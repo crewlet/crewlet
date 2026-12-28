@@ -757,7 +757,7 @@ func TestAnOAuthGrantIsUnreachableFromTheOperatorsView(t *testing.T) {
 		source secrets.Source
 	}{
 		{"mcp/linear/refresh", secrets.SourceMCPSignIn},
-		{"integration/google_play/refresh", secrets.SourceIntegrationSignIn},
+		{"integration/club/refresh", secrets.SourceIntegrationSignIn},
 		{"module/connection_depot_eu__depot/access", secrets.SourceProvision},
 	} {
 		t.Run(row.name, func(t *testing.T) {

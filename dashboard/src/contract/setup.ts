@@ -16,7 +16,6 @@ export type SetupRequirementKind =
   | "handle"
   | "email"
   | "toggle"
-  | "add_identity"
   | "consent"
   | "redirect";
 
@@ -63,17 +62,6 @@ export interface SetupCaution {
   body: string;
 }
 
-/** An identity a person adds at the vendor; `seat` names the agent when `level` is "seat". */
-interface SetupIdentityStep {
-  email: string;
-  role: { id: string; name: string };
-  where: VendorTextPart[];
-  level: "company" | "seat";
-  seat?: string;
-  /** Whether the engine saw the identity hold the role. */
-  state: "present" | "missing" | "unknown";
-}
-
 /** A `redirect` step's address: the engine's sign-in callback, "" with no public address, and the setting it is built on. */
 interface SetupRedirectStep {
   url: string;
@@ -105,8 +93,6 @@ export interface SetupRequirement {
   connect?: boolean;
   /** One value across every surface of the tool, asked once (Atlassian's account). */
   shared?: boolean;
-  /** The form it is asked in where a tool has more than one: "sign_in" is the Google sign-in client. */
-  group?: string;
   /** A suggestion the form offers where the company has no value, never stored by itself. */
   default?: string;
   /** What a non-credential `${VAR}` here reads as, for the links built from it. */
@@ -128,8 +114,6 @@ export interface SetupRequirement {
   public?: SetupPublicView;
   /** The field whose block, run at the app, prints this value: needed to finish, never to save. */
   printed_by?: string;
-  /** An `add_identity` step: the email to add at the vendor, at which role and where. */
-  identity?: SetupIdentityStep;
   /** A `redirect` step: the address to register at the vendor. */
   redirect?: SetupRedirectStep;
   /** Written from its default without being asked. */

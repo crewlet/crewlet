@@ -19,12 +19,12 @@ A re-check after a while is not a sixth kind: it is a wait step in a plan, or a 
 A check is a typed spec. A model fills it in; the engine validates every field against what the company holds before anything runs, and answers every fault at once.
 
 ```json
-{"kind": "vendor_probe", "integration": "google_play", "probe": "track",
- "target": {"app": "com.acme.mobile", "track": "production"},
- "cond": {"op": "equals", "value": "completed"}}
+{"kind": "vendor_probe", "integration": "google_cloud", "probe": "api_enabled",
+ "target": {"project": "acme-prod", "service": "pubsub.googleapis.com"},
+ "cond": {"op": "equals", "value": "ENABLED"}}
 ```
 
-- **Bound targets.** A repository, app, zone, project, monitor, seat or host must be one of the company's: from its config, or a record the engine wrote from the vendor's own API. Other parameters (a workflow file, a branch, a track) are held to a strict pattern under a bound one. A value a model read somewhere, such as another organisation's repository or a lookalike host, is refused. A plan and a watch bind the same values and hosts; in a plan, an integration's probes and values are offered only where the person may read its setup.
+- **Bound targets.** A repository, app, zone, project, monitor, seat or host must be one of the company's: from its config, or a record the engine wrote from the vendor's own API. Other parameters (a workflow file, a branch, a service) are held to a strict pattern under a bound one. A value a model read somewhere, such as another organisation's repository or a lookalike host, is refused. A plan and a watch bind the same values and hosts; in a plan, an integration's probes and values are offered only where the person may read its setup.
 - **Conditions.** `equals`, `not_equals`, `exists`, `absent`, `contains`, `at_least`, `at_most` (numbers) and `changed` (against the first reading). A value is at most 200 bytes and never shaped like a credential. A `requirement` or `agent` check is decided by its own outcome and takes no condition.
 - **Results.** `passed`, `failed`, `unknown` (a first reading kept to compare with, or a requirement the engine cannot see), `pending` (a vendor probe read something still in progress that does not meet the condition yet) or `error` (the read was refused or failed, a requirement whose route answers `unread` among them, which a plan records as `unread` in the route's words), with the engine's own sentence. A plan's card says it in a person's words, built from the check's own fields and never from a step's text: an agent's row at an integration by the agent, the vendor and the Agents tab's word for its status ("Site Reliability Engineer's Meta Ads Manager row is not Refused"), any other read by what its route reaches and its field, a value the model wrote quoted and kept to letters, marks, digits, spaces and a key's punctuation, and a name it wrote put in words only where the engine knows it (a lane, an integration, a field the answer or probe declares) and quoted otherwise; a watch names the route's path, which the agent acting on it reads. Only a settled reading fails: a run queued or running, check runs not all finished with none failed, a deployment queued, in progress or not reported on yet, and a Play release still rolling out (`inProgress`) are each `pending`, and so is what [a module's own check](#an-installed-modules-checks) says is. A reading that already meets the condition passes, and a `changed` check compares only a settled reading.
 
@@ -38,8 +38,6 @@ Each built-in probe is declared in its integration's package and runs on that in
 
 | Integration | Probe | Target | Reads | Credential and permission |
 |---|---|---|---|---|
-| Google Play | `track` | app, track | the newest release on a track: its status and version codes, in an edit that is discarded | the watching agent's own Google identity in a watch; the company reader in a plan; View app information |
-| Google Play | `app_reachable` | app | whether the Android Publisher API answers for the app, and why not (`not_found`, `permission_denied`) | the same |
 | Google Cloud | `api_enabled` | project, service | whether a service is `ENABLED` or `DISABLED` | the company's Google identity, only on projects where it holds `serviceusage.services.get` |
 
 ### An installed module's checks
@@ -92,7 +90,6 @@ An engine fetch of any address a model names would carry what the model read to 
 
 - the public addresses of atlas entries;
 - the domains or host names a connected module's program reported, where its definition [says they are the company's](atlas.md#what-a-modules-program-reads);
-- a Google Play app's store listing (`play.google.com/store/apps/details?id=<app>`);
 - the hosts listed in [`public_hosts`](../getting-started/configuration.md#top-level-fields-tier-b), for sites on no integrated DNS.
 
 The address is https on port 443, with a path held to the one grammar a [vendor page's](assistant.md#what-it-can-do) path is, and no query. The fetch goes through the engine's public-address guard (ADR-0072), which judges each connection's actual address, so a name that resolves to a private address is refused at connect time. It sends no cookie, follows at most 3 redirects, each held again to https and the company's hosts, gives up after 10 s, reads at most 1 MiB, and says who asks (`User-Agent: Crewlet-Check/1.0`).

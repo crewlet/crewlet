@@ -17,7 +17,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/eventfan"
 	"github.com/crewlet/crewlet/internal/events"
-	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
@@ -340,14 +339,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		}
 		add("meta_ads", m.Enabled, nil, map[string]any{"app_id": m.AppID, "business_id": m.BusinessID,
 			"tokens": tokens, "ad_accounts": len(m.AdAccounts), "permissions": metaads.Catalog().Permissions})
-	}
-	if in.GooglePlay != nil {
-		// NO SECRET: the apps, developer accounts and reports buckets the
-		// company names, and its catalog's permissions with what each allows.
-		add("google_play", in.GooglePlay.Enabled, nil, map[string]any{
-			"apps": nonNil(in.GooglePlay.Apps), "developer_accounts": nonNil(in.GooglePlay.DeveloperAccounts),
-			"reports_buckets": nonNil(in.GooglePlay.ReportsBuckets), "console_apps": consoleApps(in.GooglePlay),
-			"roles": growthRoles("google_play")})
 	}
 	if in.Atlassian != nil {
 		// THE ORGANIZATION, not a third product: where the account itself is
@@ -975,22 +966,4 @@ func instantOrNil(at time.Time) any {
 		return nil
 	}
 	return at.UTC().Format(time.RFC3339)
-}
-
-// growthRoles is kind's catalog's roles, each with what it allows, for the
-// setup card ([growth.Catalog.RoleOffers]); nil for a kind with no catalog.
-func growthRoles(kind string) []growth.RoleOffer {
-	c, ok := growth.CatalogOf(kind)
-	if !ok {
-		return nil
-	}
-	return c.RoleOffers()
-}
-
-// consoleApps are the block's console apps, an empty map for none.
-func consoleApps(b *config.GooglePlay) map[string]string {
-	if b.ConsoleApps == nil {
-		return map[string]string{}
-	}
-	return b.ConsoleApps
 }

@@ -272,7 +272,7 @@ func ownSteps(in Input) (before, after []step) {
 		if !toFill(r, own.Requirements) {
 			continue
 		}
-		s := fieldStep(in, r, in.Setup.Name())
+		s := fieldStep(in, r)
 		s.ID, s.Title, s.Open = ownStepID(*in.Seat, r.Field), r.Label+" for "+who, &form
 		before = append(before, s)
 	}

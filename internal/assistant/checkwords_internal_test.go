@@ -122,14 +122,14 @@ func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 	}
 	// A PROBE'S CHECK names only the fields its probe declares, by an
 	// integration the engine knows.
-	probed := planWords{seat: words.seat, probes: check.Probes{{Integration: "google_play",
-		Name: "track", Fields: []string{"status", "version_codes"}}}}
+	probed := planWords{seat: words.seat, probes: check.Probes{{Integration: "google_cloud",
+		Name: "api_enabled", Fields: []string{"state", "service_names"}}}}
 	for field, want := range map[[2]string]string{
-		{"google_play", "version_codes"}:       "Google Play's version codes",
-		{"google_play", "status_is_completed"}: "Google Play's “status_is_completed”",
-		{"not_a_vendor", "version_codes"}:      "“not_a_vendor”'s “version_codes”",
+		{"google_cloud", "service_names"}:    "Google Cloud's service names",
+		{"google_cloud", "state_is_enabled"}: "Google Cloud's “state_is_enabled”",
+		{"not_a_vendor", "service_names"}:    "“not_a_vendor”'s “service_names”",
 	} {
-		spec := check.Spec{Kind: check.KindVendorProbe, Integration: field[0], Probe: "track",
+		spec := check.Spec{Kind: check.KindVendorProbe, Integration: field[0], Probe: "api_enabled",
 			Field: field[1]}
 		if got := probed.Reading(spec); got != want {
 			t.Errorf("%v reads %q, want %q", field, got, want)

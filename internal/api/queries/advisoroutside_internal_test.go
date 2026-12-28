@@ -26,12 +26,12 @@ func TestTheAdvisorCountsUnlinkedAnswersOffTheirTag(t *testing.T) {
 	var asked store.ListQuery
 	var reads int
 	s.Events = runsEvents{asked: &asked, reads: &reads, complete: true,
-		pages: [][]store.EventRecord{{turn("a", ",github,google_play,"), turn("b", ""), turn("c", ",github,")}}}
+		pages: [][]store.EventRecord{{turn("a", ",github,meta_ads,"), turn("b", ""), turn("c", ",github,")}}}
 	got, err := s.outsideUnlinked(t.Context(), now)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []advisor.OutsideUnlinked{{Integration: "github"}, {Integration: "google_play"}, {Integration: "github"}}
+	want := []advisor.OutsideUnlinked{{Integration: "github"}, {Integration: "meta_ads"}, {Integration: "github"}}
 	if !reflect.DeepEqual(got, want) || asked.Type != "assistant_turn_completed" {
 		t.Errorf("unlinked = %+v from %+v, want each kind each answer named", got, asked)
 	}

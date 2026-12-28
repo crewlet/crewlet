@@ -1758,7 +1758,6 @@ type Fleet interface {
 	CompanyExports
 	OAuthGrants
 	OAuthSignIns
-	GoogleIdentities
 	OperatorLimitsRecords
 	OperatorLimitsWatch
 	EmailStops

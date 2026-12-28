@@ -109,11 +109,6 @@ const (
 	// through the engine's own tools and ingests nothing.
 	KindMetaAds Kind = "meta_ads"
 
-	// KindGooglePlay is Google Play: agents read and manage apps as their
-	// Google growth identity, through engine tools, publishing held for an
-	// administrator. It ingests nothing.
-	KindGooglePlay Kind = "google_play"
-
 	// KindAtlassian is the ORGANIZATION, not a third product. Jira and
 	// Confluence are sites this engine reads and writes as an account; this
 	// is where the account itself is created, which no site API can do. It
@@ -129,7 +124,6 @@ const (
 var Kinds = []Kind{
 	KindJira, KindConfluence,
 	KindGoogleCloud, KindSSH, KindMetaAds, KindAtlassian,
-	KindGooglePlay,
 }
 
 // ConvergeOrder is the order the reconcile loop VISITS surfaces in, which is
@@ -148,9 +142,6 @@ var ConvergeOrder = []Kind{
 	// THE ACCOUNTS FIRST, then the products that authenticate as them.
 	KindAtlassian, KindJira, KindConfluence,
 	KindGoogleCloud, KindSSH, KindMetaAds,
-	// GOOGLE PLAY AFTER GOOGLE CLOUD, whose company pass makes the growth
-	// identities it signs in as (internal/googleauth).
-	KindGooglePlay,
 }
 
 // Valid reports whether k is a surface this build knows.
@@ -223,5 +214,5 @@ func (k Kind) Ingress() Ingress {
 // pasted or issued, and nothing they send is routed to a seat.
 func (k Kind) Ingests() bool {
 	return k != KindAtlassian &&
-		k != KindGoogleCloud && k != KindSSH && k != KindMetaAds && k != KindGooglePlay
+		k != KindGoogleCloud && k != KindSSH && k != KindMetaAds
 }

@@ -203,8 +203,7 @@ func TestEveryPassThatMintsASeatsCredentialDeclaresItsPlan(t *testing.T) {
 		// Signed at use.
 		integration.KindSSH: "no pass mints a seat's SSH credential",
 		// The system user's tokens stay in the engine, which makes every call (ADR-0170).
-		integration.KindMetaAds:    "no seat holds a Meta Ads token",
-		integration.KindGooglePlay: "no pass mints a seat's Google Play credential: its tokens are minted at use",
+		integration.KindMetaAds: "no seat holds a Meta Ads token",
 	}
 	e := &Engine{}
 	for _, pass := range e.setupPasses() {

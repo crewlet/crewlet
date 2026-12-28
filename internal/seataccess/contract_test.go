@@ -314,7 +314,7 @@ func TestEveryGrowthSeatRoundTripsThroughItsOnePath(t *testing.T) {
 			t.Errorf("%s: read back %+v (present %v), config reads %+v, want %+v", lane, got, present, generic, want)
 		}
 	}
-	if growthLanes < 2 {
-		t.Errorf("the sweep found %d growth seats, want Meta Ads' and Google Play's at least", growthLanes)
+	if growthLanes == 0 {
+		t.Error("the sweep found no growth seat, want Meta Ads' at least")
 	}
 }

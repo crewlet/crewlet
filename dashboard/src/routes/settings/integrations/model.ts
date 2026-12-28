@@ -118,7 +118,7 @@ export const STORIES: Record<string, ToolStory> = {
       "Crewlet makes a Google Cloud service account for each agent, in a project that holds only Crewlet's accounts.",
     byHand: [
       {
-        text: "Connect Google once, on the Google page: one block in Cloud Shell, run once. Then, on each project agents may use, run the project block from the docs, which creates Crewlet's Operator role and its limited grants.",
+        text: "Connect Crewlet once, with one block in Cloud Shell. Then, on each project agents may use, run the project block from the docs, which creates Crewlet's Operator role and its limited grants.",
       },
     ],
   },
@@ -134,22 +134,6 @@ export const STORIES: Record<string, ToolStory> = {
       {
         text: "Save to create Crewlet's certificate authority, then add each server, compare its host key with the server's console, and run the server setup Crewlet gives you as root.",
       },
-    ],
-  },
-  google_play: {
-    does: [
-      "Read reviews, listings, releases, products, vitals and the monthly reports for the apps you choose",
-      "Draft releases, halt rollouts and manage testers and draft products where you allow operate",
-      "Ask you before any reply, listing, image, release, price or refund: building and uploading stay with your own pipeline",
-    ],
-    identity:
-      "Each agent has its own Google identity in your Google identity project; you invite it in Play Console with the app permissions it may act with. Its tokens never leave Crewlet.",
-    byHand: [
-      {
-        text: "Turn it on in Google, where Crewlet turns on its APIs and makes the company reader, then invite the reader and each agent's email in Play Console, ",
-      },
-      { ui: ["Users and permissions"] },
-      { text: "." },
     ],
   },
 };

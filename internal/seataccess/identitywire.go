@@ -3,7 +3,6 @@ package seataccess
 import (
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -15,8 +14,8 @@ import (
 // in the vendor's words: the same three steps for every vendor (at the
 // vendor, back here, the check), so every integration's box draws one sheet.
 type IdentityGuide struct {
-	// Vendor is the vendor as its own name ("Apple", "Meta", "Google Play"),
-	// and Noun what the seat's identity is there ("key", "system user").
+	// Vendor is the vendor as its own name ("Meta"), and Noun what the seat's
+	// identity is there ("key", "system user").
 	Vendor string `json:"vendor"`
 	Noun   string `json:"noun"`
 
@@ -44,14 +43,6 @@ type IdentityGuide struct {
 	// Steps are the person's steps at the vendor, with its exact labels
 	// marked and each page linked on the first step that names it.
 	Steps []GuideStep `json:"steps"`
-
-	// Entries are the seat's scope entries to add the identity to, each with
-	// where it stands once checked; nil where the vendor has no entries.
-	Entries []IdentityEntry `json:"entries,omitempty"`
-
-	// ReadyAt is when the vendor can find the identity, while it is
-	// [IdentityPreparing]; zero once it can.
-	ReadyAt time.Time `json:"ready_at,omitzero"`
 
 	// Link is the vendor's page as a button under the steps, only where no
 	// step names it; nil where one does.
@@ -91,26 +82,12 @@ type GuideLink struct {
 	URL   string `json:"url"`
 }
 
-// GuideBack is what the person brings back: a token, or nothing.
+// GuideBack is the token the person brings back: Label names the field it is
+// pasted in, and Hint says what Crewlet does with it.
 type GuideBack struct {
-	Kind GuideBackKind `json:"kind"`
-
-	// Label names the field a token is pasted in, and Hint what it is called.
+	Label string          `json:"label"`
 	Hint  vendortext.Text `json:"hint,omitempty"`
-	Label string          `json:"label,omitempty"`
-
-	// Text is the sentence where nothing comes back.
-	Text vendortext.Text `json:"text,omitempty"`
 }
-
-// GuideBackKind is what a person brings back from the vendor.
-type GuideBackKind string
-
-// What a person brings back: a token they paste, or nothing, where Crewlet reads the identity as it is.
-const (
-	BackToken   GuideBackKind = "token"
-	BackNothing GuideBackKind = "nothing"
-)
 
 // GuideMake is Crewlet making the identity: what it does, or why it cannot now.
 type GuideMake struct {
@@ -202,7 +179,7 @@ type IdentityProblem struct {
 // IdentityOf is the seat's identity at lane for the access answer, or nil
 // where the lane says nothing of one.
 func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desired, have Observed,
-	rec *IdentityRecord, now time.Time) *IdentityAnswer {
+	rec *IdentityRecord) *IdentityAnswer {
 
 	spec, ok := v.Catalog().Lane(lane)
 	if !ok || !spec.Identity.Declared() {
@@ -216,9 +193,6 @@ func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desir
 	var g IdentityGuide
 	if guider, ok := v.(IdentityGuider); ok && is.Offered() && c != nil {
 		g = guider.IdentityGuide(c, seat, lane, want)
-		if is.Standing {
-			standingGuide(&g, rec)
-		}
 		out.Guide = &g
 	}
 	out.Needs = g.Role
@@ -240,7 +214,7 @@ func IdentityOf(v Vendor, c *config.Company, seat SeatRef, lane Lane, want Desir
 		out.Said = "Needs you: set up " + agent + "'s own " + noun + " so " + vendor + " records " +
 			firstNonEmpty(g.Records, "its actions") + ". Until then " + vendor + " sees " + company + "."
 	default:
-		identityOwn(out, is, rec, agent, vendor, noun, company, now)
+		identityOwn(out, rec, agent, vendor, noun, company)
 	}
 	if out.Blocked != "" {
 		out.SetUp = false
@@ -274,18 +248,8 @@ func accountIdentity(mode IdentityMode, app, agent string, have Observed) *Ident
 }
 
 // identityOwn words a seat set to its own identity.
-func identityOwn(out *IdentityAnswer, is IdentitySpec, rec *IdentityRecord, agent, vendor, noun,
-	company string, now time.Time) {
-
+func identityOwn(out *IdentityAnswer, rec *IdentityRecord, agent, vendor, noun, company string) {
 	status := rec.Status()
-	if last := lastCheck(rec); status == IdentityPreparing && last != nil && !last.ReadyAt.IsZero() &&
-		!now.Before(last.ReadyAt) {
-		// SETTLED SINCE THE CHECK: the vendor can find it now, so it is the person's to add.
-		status = IdentityNone
-		if out.Guide != nil {
-			out.Guide.ReadyAt = time.Time{}
-		}
-	}
 	out.Status = status
 	if rec != nil {
 		out.Retiring = rec.Retiring
@@ -304,8 +268,7 @@ func identityOwn(out *IdentityAnswer, is IdentitySpec, rec *IdentityRecord, agen
 	}
 	switch {
 	case status.Works():
-		// A STANDING IDENTITY IS THE SEAT'S FOR GOOD: nothing replaces it.
-		out.Holds, out.Replace = HoldsOwn, !is.Standing
+		out.Holds, out.Replace = HoldsOwn, true
 		out.Said = vendor + " sees " + agent + "'s own " + noun
 		if out.Name != "" {
 			out.Said += ", " + out.Name
@@ -314,37 +277,17 @@ func identityOwn(out *IdentityAnswer, is IdentitySpec, rec *IdentityRecord, agen
 		if status == IdentityReplacing && len(out.Retiring) > 0 {
 			out.Problem = retiringProblem(out.Retiring, vendor, noun)
 		}
-		if check := lastCheck(rec); status == IdentityUnchecked && check != nil {
-			out.Said = strings.TrimSpace(check.Said + " " + check.Remedy)
-		}
 	case rec.Kept():
 		// THE KEPT IDENTITY STOPPED WORKING: calls stop, never the company's.
-		out.Holds, out.SetUp = HoldsNone, true
-		out.UseCompany = is.Company
+		out.Holds, out.SetUp, out.UseCompany = HoldsNone, true, true
 		out.Said = "Refused: " + vendor + " no longer accepts " + agent + "'s own " + noun +
 			", so its calls stop until it has a working one."
 		out.Problem = problemOf(rec.Check, vendor)
 	default:
 		out.Holds, out.SetUp = HoldsCompany, true
-		switch {
-		case !is.Company && is.Credential != "":
-			// SEALED APART FROM THE LANE: held only once kept.
-			out.Holds = HoldsNone
-		case !is.Company:
-			out.Holds = HoldsOwn
-		}
-		out.Said = "Needs you: set up " + agent + "'s own " + noun + " so " + vendor + " records its actions."
-		if is.Company {
-			out.Said += " Until then " + vendor + " sees " + company + "."
-		}
-		if is.Standing {
-			out.Said = standingSaid(status, agent, vendor, noun)
-		}
-		switch {
-		case status == IdentityPreparing && rec.Attempt != nil && rec.Attempt.Said != "":
-			// THE VENDOR'S WAIT, NOT A PROBLEM: the check says how long.
-			out.Said = "Getting ready: " + rec.Attempt.Said
-		case rec != nil && rec.Attempt != nil && (status != IdentityNone || rec.Attempt.Said != ""):
+		out.Said = "Needs you: set up " + agent + "'s own " + noun + " so " + vendor + " records its actions. " +
+			"Until then " + vendor + " sees " + company + "."
+		if rec != nil && rec.Attempt != nil && (status != IdentityNone || rec.Attempt.Said != "") {
 			out.Problem = problemOf(rec.Attempt, vendor)
 		}
 		if out.Blocked != "" {
@@ -368,84 +311,6 @@ func retiringProblem(rs []RetiringIdentity, vendor, noun string) *IdentityProble
 	return &IdentityProblem{Title: "Revoke the old " + noun + "s at " + vendor,
 		Body: words.And(names) + " are no longer used. Revoke them at " + vendor + "; Crewlet clears each once " +
 			vendor + " refuses it."}
-}
-
-// standingSaid is the box's line for a standing identity that does not pass:
-// it exists already, so what a person does depends on what the check found.
-func standingSaid(status IdentityStatus, agent, vendor, noun string) string {
-	switch status {
-	case IdentityPreparing:
-		return "Getting ready: Crewlet is making " + agent + "'s own " + noun + ". " + vendor +
-			" can find it in about a minute, then add it there."
-	case IdentityWrongRole:
-		return "Needs you: " + agent + "'s own " + noun + " holds the wrong role in " + vendor +
-			", which refuses the calls it needs more for."
-	case IdentityRefused:
-		return "Refused: Google does not let Crewlet sign in as " + agent + "'s own " + noun + ", so " +
-			vendor + " refuses its calls."
-	}
-	return "Needs you: add " + agent + "'s own " + noun + " in " + vendor + ". Until then " + vendor +
-		" refuses its calls."
-}
-
-// standingGuide is g as a standing identity's record tells it: the identity
-// the last check named (a rename keeps the made one), and that check's
-// reading of each entry and when a preparing one can be added.
-func standingGuide(g *IdentityGuide, rec *IdentityRecord) {
-	var name string
-	switch {
-	case rec.Kept():
-		name = firstNonEmpty(rec.Name, rec.ID)
-	case rec != nil && rec.Attempt != nil:
-		name = firstNonEmpty(rec.Attempt.Name, rec.Attempt.ID)
-	}
-	if name != "" && name != g.Name {
-		for i := range g.Steps {
-			if c := g.Steps[i].Copy; c != nil && c.Value == g.Name {
-				copied := *c
-				copied.Value = name
-				g.Steps[i].Copy = &copied
-			}
-		}
-		g.Name = name
-	}
-	last := lastCheck(rec)
-	if last == nil {
-		return
-	}
-	g.Entries = overlaid(g.Entries, last.Entries)
-	if last.Status == IdentityPreparing {
-		g.ReadyAt = last.ReadyAt
-	}
-}
-
-// lastCheck is the check the record's status reads ([IdentityRecord.Status]).
-func lastCheck(rec *IdentityRecord) *IdentityCheck {
-	switch {
-	case rec.Kept() && rec.Check != nil:
-		return rec.Check
-	case rec != nil:
-		return rec.Attempt
-	}
-	return nil
-}
-
-// overlaid is the guide's entries with what a check read of each laid over
-// them, in the guide's order: an entry the check did not read keeps the
-// guide's own words.
-func overlaid(entries, checked []IdentityEntry) []IdentityEntry {
-	read := map[string]IdentityEntry{}
-	for _, e := range checked {
-		read[e.ID] = e
-	}
-	out := make([]IdentityEntry, len(entries))
-	for i, e := range entries {
-		if c, ok := read[e.ID]; ok {
-			e = c
-		}
-		out[i] = e
-	}
-	return out
 }
 
 // problemOf is a failed check as the box's callout.
@@ -472,10 +337,6 @@ func identityRowStatus(la LaneAnswer) LaneStatus {
 	switch {
 	case id.Status == IdentityRefused || id.Holds == HoldsNone:
 		return StatusRefused
-	case id.Status == IdentityPreparing:
-		return StatusPreparing
-	case id.Status == IdentityUnchecked:
-		return StatusRoleUnchecked
 	case !id.Status.Works():
 		return StatusNeedsYou
 	}
@@ -494,7 +355,7 @@ func (g IdentityGuide) Check() error {
 		}
 		linked = linked || len(s.Text.URLs()) > 0
 	}
-	for what, text := range map[string]vendortext.Text{"note": g.Note, "back hint": g.Back.Hint, "back text": g.Back.Text} {
+	for what, text := range map[string]vendortext.Text{"note": g.Note, "back hint": g.Back.Hint} {
 		if err := text.Check(); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", what, err))
 		}

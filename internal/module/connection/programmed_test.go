@@ -1112,7 +1112,7 @@ func TestTheFirstAgentIsGivenWhatAPersonNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	const none = "Once an agent is on here, this lists what Acme Robots shows it. Name the first project yourself."
-	if !got.ScopeOpen || len(got.Scope) != 0 || got.ScopeUnlisted != none || got.ScopeUnanswered || len(got.Levels) != 3 {
+	if !got.ScopeOpen || len(got.Scope) != 0 || got.ScopeUnlisted != none || len(got.Levels) != 3 {
 		t.Errorf("it offers %+v", got)
 	}
 }

@@ -19,7 +19,6 @@ const everySeatSetting = `integrations:
     settings: {account: acme, secret_key: "${STRIPE_KEY}", live: true, owner: ada}
     approvers: [grace]
   meta_ads: {enabled: false, approvers: [grace]}
-  google_play: {enabled: false, approvers: [grace]}
   ssh: {approvers: [grace]}
 delegated_decisions:
   rules:

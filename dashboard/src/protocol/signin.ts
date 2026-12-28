@@ -126,15 +126,13 @@ export function onSessionNeed(listener: () => void): () => void {
 
 /**
  * Asks the person to confirm who they are, resolving true once the engine has
- * accepted the proof and false when they declined or could not. `requestedBy`
- * names who asked where it was not the person's own press (a plan Ask Crewlet
- * works saving a key), which the dialog says in one line.
+ * accepted the proof and false when they declined or could not.
  *
  * ONE WINDOW: the engine's step-up refusal names `step_up`, the one
  * `sign_in.step_up_seconds` window every guarded gesture is held to, so there
  * is nothing for the confirmer to choose between.
  */
-export type StepUpConfirmer = (requestedBy?: string) => Promise<boolean>;
+export type StepUpConfirmer = () => Promise<boolean>;
 
 let confirmer: StepUpConfirmer | null = null;
 let confirming: Promise<boolean> | null = null;
@@ -176,17 +174,16 @@ export function setStepUpConfirmer(fn: StepUpConfirmer): () => void {
 }
 
 /**
- * Ask for a step-up, or join the one already being asked, whose line about
- * who asked stands.
+ * Ask for a step-up, or join the one already being asked.
  *
  * FALSE WITH NOBODY TO ASK, so a refused request is reported as the refusal it
  * was rather than waiting for a dialog that will never open; and false for a
  * confirmer that failed, which is not a proof.
  */
-export function confirmStepUp(requestedBy?: string): Promise<boolean> {
+export function confirmStepUp(): Promise<boolean> {
   if (!confirmer) return Promise.resolve(false);
   if (!confirming) {
-    confirming = confirmer(requestedBy)
+    confirming = confirmer()
       .catch(() => false)
       .finally(() => {
         confirming = null;

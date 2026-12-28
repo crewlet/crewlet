@@ -3,6 +3,7 @@ package assistant_test
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -18,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/googlecloud"
-	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -132,7 +132,7 @@ func TestAPlansCheckReadsAsThePersonAndDecidesItsStep(t *testing.T) {
 		return map[string]any{"kind": "engine_read", "route": "GET /agents/{id}", "path": map[string]any{"id": "qa"},
 			"field": "/live/activity", "cond": map[string]any{"op": "equals", "value": value}}
 	}
-	probe := map[string]any{"kind": "vendor_probe", "integration": "google_play", "probe": "track",
+	probe := map[string]any{"kind": "vendor_probe", "integration": "shop", "probe": "track",
 		"target": map[string]any{"app": "com.acme.mobile", "track": "production"}}
 	f := assistanttest.NewRig(t, evals.RigOptions{
 		Catalogue: api, Handler: rig.handle, Person: &admin,
@@ -190,6 +190,18 @@ func TestAPlansCheckReadsAsThePersonAndDecidesItsStep(t *testing.T) {
 	}
 }
 
+// releaseProbes are a shop's reads: a track's newest release, and whether an
+// app of the company's answers.
+func releaseProbes() check.Probes {
+	app := check.ProbeParam{Name: "app", Bound: true}
+	return check.Probes{
+		{Integration: "shop", Name: "track", Fields: []string{"status"}, Calls: 1, Said: "A track's newest release.",
+			Params: []check.ProbeParam{app, {Name: "track", Pattern: regexp.MustCompile("^[a-z]+$")}}},
+		{Integration: "shop", Name: "app_reachable", Fields: []string{"reachable"}, Calls: 1,
+			Said: "Whether an app answers.", Params: []check.ProbeParam{app}},
+	}
+}
+
 // runProber reads every track's newest release as completed, counting its runs.
 type runProber struct {
 	mu   sync.Mutex
@@ -222,13 +234,13 @@ func (runningProber) Run(context.Context, string, map[string]string) (check.Obse
 func TestAPlansCheckStillInProgressIsNeitherDoneNorFailed(t *testing.T) {
 	t.Parallel()
 	reads := func(context.Context, bool) (check.Bounds, map[string]check.Prober, error) {
-		return check.Bounds{Probes: googleplay.Probes(),
-			Values: map[string]map[string][]string{"google_play": {"app": {"com.acme.mobile"}}},
-		}, map[string]check.Prober{"google_play": runningProber{}}, nil
+		return check.Bounds{Probes: releaseProbes(),
+			Values: map[string]map[string][]string{"shop": {"app": {"com.acme.mobile"}}},
+		}, map[string]check.Prober{"shop": runningProber{}}, nil
 	}
 	handler := func(r exec.Request) exec.Response {
-		if r.Method+" "+r.Path == "GET /setup/integrations/google_play" {
-			return evals.JSON(map[string]any{"key": "google_play", "requirements": []any{}})
+		if r.Method+" "+r.Path == "GET /setup/integrations/shop" {
+			return evals.JSON(map[string]any{"key": "shop", "requirements": []any{}})
 		}
 		return assistanttest.Routes(nil)(r)
 	}
@@ -238,11 +250,11 @@ func TestAPlansCheckStillInProgressIsNeitherDoneNorFailed(t *testing.T) {
 		Rounds: []evals.Round{
 			evals.Call("c1", catalog.StartPlanTool, map[string]any{"title": "Ship the release", "steps": []any{
 				map[string]any{"id": "release", "title": "The release is out", "kind": "check",
-					"check": map[string]any{"kind": "vendor_probe", "integration": "google_play", "probe": "track",
+					"check": map[string]any{"kind": "vendor_probe", "integration": "shop", "probe": "track",
 						"target": map[string]any{"app": "com.acme.mobile", "track": "production"},
 						"cond":   map[string]any{"op": "equals", "value": "completed"}}},
 				map[string]any{"id": "answers", "title": "The app answers there", "kind": "check",
-					"check": map[string]any{"kind": "vendor_probe", "integration": "google_play",
+					"check": map[string]any{"kind": "vendor_probe", "integration": "shop",
 						"probe": "app_reachable", "target": map[string]any{"app": "com.acme.mobile"},
 						"cond": map[string]any{"op": "equals", "value": "true"}}}}}),
 			evals.Say("The plan checks the release.")}})
@@ -286,15 +298,15 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 	t.Parallel()
 	prober := &runProber{}
 	reads := func(context.Context, bool) (check.Bounds, map[string]check.Prober, error) {
-		return check.Bounds{Probes: slices.Concat(googleplay.Probes(), googlecloud.Probes()),
+		return check.Bounds{Probes: slices.Concat(releaseProbes(), googlecloud.Probes()),
 			Values: map[string]map[string][]string{
-				"google_cloud": {"project": {"acme-prod"}}, "google_play": {"app": {"com.acme.mobile"}}},
+				"google_cloud": {"project": {"acme-prod"}}, "shop": {"app": {"com.acme.mobile"}}},
 			Hosts: check.PublicHosts{Exact: []string{"status.acme-hosted.example"}},
-		}, map[string]check.Prober{"google_play": prober}, nil
+		}, map[string]check.Prober{"shop": prober}, nil
 	}
 	handler := func(r exec.Request) exec.Response {
 		switch r.Method + " " + r.Path {
-		case "GET /setup/integrations/google_play":
+		case "GET /setup/integrations/shop":
 			return evals.JSON(map[string]any{"key": strings.TrimPrefix(r.Path, "/setup/integrations/"),
 				"requirements": []any{}})
 		case "GET /setup/integrations/google_cloud":
@@ -313,15 +325,12 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 						"cond":   map[string]any{"op": "equals", "value": "ENABLED"}}}}}),
 			evals.Call("c2", catalog.StartPlanTool, map[string]any{"title": "Ship the release", "steps": []any{
 				map[string]any{"id": "release", "title": "The release is out", "kind": "check",
-					"check": map[string]any{"kind": "vendor_probe", "integration": "google_play", "probe": "track",
+					"check": map[string]any{"kind": "vendor_probe", "integration": "shop", "probe": "track",
 						"target": map[string]any{"app": "com.acme.mobile", "track": "production"},
 						"cond":   map[string]any{"op": "equals", "value": "completed"}}},
 				map[string]any{"id": "status", "title": "The status page is up", "kind": "check",
 					"check": map[string]any{"kind": "public_url", "url": map[string]any{
-						"host": "status.acme-hosted.example"}, "cond": map[string]any{"op": "exists"}}},
-				map[string]any{"id": "listing", "title": "The listing is up", "kind": "check",
-					"check": map[string]any{"kind": "public_url", "url": map[string]any{
-						"listing": "com.acme.mobile"}, "cond": map[string]any{"op": "exists"}}}}}),
+						"host": "status.acme-hosted.example"}, "cond": map[string]any{"op": "exists"}}}}}),
 			evals.Say("The plan checks the release.")}})
 	accepted, err := f.Ask("plan", "Check the release", nil)
 	if err != nil {
@@ -339,7 +348,7 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 	}
 	if plans != 1 || refused != 1 {
 		t.Errorf("%d plans drawn and %d refused, want the probe of a setup the person may not read "+
-			"refused and the one of the probe, the atlas host and the listing the reads hold drawn", plans, refused)
+			"refused and the one of the probe and the atlas host the reads hold drawn", plans, refused)
 	}
 	if planCard == uuid.Nil {
 		answer, _ := lastToolAnswer(f, "c1")

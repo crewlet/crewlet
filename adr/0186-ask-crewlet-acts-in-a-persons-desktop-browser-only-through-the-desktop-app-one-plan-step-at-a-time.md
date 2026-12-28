@@ -141,22 +141,18 @@
   - `internal/assistant/plan.TestABrowserRunNeverFinishesAStepItsCheckDecides`
   - `internal/assistant.TestAnAgentsGoalIsBoundByTheEngine`
   - `internal/assistant.TestAnAgentsGoalRevisesTheIntegrationsRunningPlan`
-  - `internal/assistant.TestASeatStepsRunEntersTheEnginesValuesWhateverThePageSays`
-  - `internal/api/setupapi.TestTheCompanyReaderIsCheckedByItsOwnListing`
   - `internal/seataccess.TestALaneViewSaysWhyItIsNotInSync`
   - `internal/assistant/plan.TestASeatGoalsStepsInheritNothingFromAnotherGoal`
   - `internal/assistant.TestASeatGoalsRevisionWithdrawsTheProposalOfEveryStepItReplaced`
   - `internal/assistant.TestASeatGoalsRevisionReadsAnAppliedProposalFromTheSeat`
-  - `internal/assistant.TestASeatsInviteRunStandsUntilCrewletsReadAfterItRefutesIt`
   - `internal/assistant.TestASeatStepsRunIsToldTheVendorsRefusalOnlyAsTheVendors`
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a run a check since refuted runs once more by itself, then is asked about`)
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a step no check confirms within the window is asked about, and still watched`)
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a watch is timed from its first look, per run`)
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a run again and a question are claimed once for the run they follow`)
-  - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`an agent's identity is read at the vendor once per run in this tab, across a reload`)
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`a seat goal's revised steps are new steps to the runner`)
-  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a refuted invite runs once more by itself, then the person is asked, and Try again runs it`)
-  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a card drawn again never reads the agent's identity at the vendor again by itself`)
+  - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a refuted step runs once more by itself, then the person is asked, and Try again runs it`)
+  - `internal/assistant/plan.TestAConnectionListingTheSameAccountsInAnotherOrderKeepsTheSeatsProposal`
   - `internal/assistant.TestAStepItsCheckReadsDoneBindsNoBrowserRun`
   - `internal/assistant.TestARunIsToldWhatCrewletsCheckReadBeforeIt`
   - `internal/assistant.TestAStepItsCheckReadsOnItsWayBindsNoBrowserRun`
@@ -170,7 +166,6 @@
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`a vendor step its check reads %s is checked before its browser run begins`)
   - `dashboard/src/app/assistant/chunk/planCard.test.tsx` (`the runner starts its browser run and its question only once the answer under way has ended`)
   - `dashboard/src/app/assistant/chunk/planRunner.test.ts` (`every act that starts an answer waits on one under way, and a check does not`)
-  - `internal/assistant/plan.TestAConnectionListingTheSameAppsInAnotherOrderKeepsTheSeatsProposal`
   - `internal/assistant.TestASummaryNeverCarriesARunsConclusion`
   - `internal/assistant.TestARetryReadsTheLedgerAndNeverTheEarlierRunsWords`
   - `internal/assistant.TestAPlanStepsRunsLeaveThePersonsExchangesInTheWindow`
@@ -383,8 +378,8 @@ the person's say over every risky step there.
   saying "Ask Crewlet added (or changed) this step after <reason>",
   whatever the run read (a run that read a page always has, so its revision
   is labelled with that page and every step it adds or changes is held). A
-  held step is never done by a read in place (an identity that already
-  works) until the person's press lifts the hold. The card lists every step
+  held step is never done by a read in place (an agent already on
+  as asked) until the person's press lifts the hold. The card lists every step
   dropped since the person's choice, each with the revision and the reason
   that took it out, and the reason is one plain line of at most 160
   characters with no credential. The runner goes on by itself after a drop
@@ -419,8 +414,8 @@ the person's say over every risky step there.
   text), as it tells the person's own no.
 - **A file the step downloads goes to the plan's next page that takes it,
   never the model.** The engine names that step from the page's own setup as
-  the person reads it (a setup form's file field, the one such field of an
-  agent's own form at an installed module, an agent's identity sheet), never
+  the person reads it (a setup form's file field, or the one such field of an
+  agent's own form at an installed module), never
   from a step's words. The desktop app saves a copy to the person's Downloads
   as the file arrives and says so itself, and holds the file for the dashboard
   (thirty minutes for one it is asked to keep), answering for it across a
@@ -500,9 +495,7 @@ the person's say over every risky step there.
   finishes or no longer names. A claim grants nothing: a held step takes
   none until the person's press. The check before a step's run takes no
   claim: it reads the step as the person and starts nothing, so two views
-  checking it change nothing, and the run it lets start is claimed. An agent's identity is re-read at the
-  vendor once per run in the tab's session, so a card drawn again repeats
-  neither. A browser
+  checking it change nothing, and the run it lets start is claimed. A browser
   run or a question is an answer of Ask Crewlet's, which the engine takes
   only while no other runs, so the runner starts one only once the answer
   under way ends and no message of the person's waits to go after it (the
@@ -552,10 +545,7 @@ the person's say over every risky step there.
   integration's Agents tab, and the steps for every agent give way to that
   agent's own, all required, every value the engine's: turned on at its
   level on the entries the company's connection lists (a change prepared
-  with do_plan_step), its own account invited at the vendor in the browser
-  with the email, permissions and entries the engine holds (no run while the
-  vendor cannot find the identity yet), and its row read until it works (In
-  sync, or Role not checked where the vendor shows roles only to an admin).
+  with do_plan_step), and its row read until it is In sync.
   Named on the integration's running plan, the goal revises it, and what it
   adds waits for the person's press. An agent goal's step ids are keyed by
   the agent, the lane and the level, so a revised goal's steps are new steps
@@ -563,27 +553,21 @@ the person's say over every risky step there.
   act, a change prepared for a step it replaced that still waits on approval,
   and one already applied is judged from the agent's row as it reads now.
   Approving applies only a change prepared for the step's own change, and the
-  agent's apps are a set, so the connection listing them in another order is
-  the same change. A bound
+  agent's scope is a set, so the same entries in another order are the same
+  change. A bound
   run is never offered start_setup_plan, and the values a setup step's run
   enters are the engine's, so no page's words re-point them. A vendor's
   refusal of the agent's last sync reaches the run only in the vendor's own
   words fenced as an API answer at external trust, which taints the run; the
   goal and the row's reason say it in the engine's words alone.
 - **A step Crewlet sees is confirmed by Crewlet, in either mode.** A run's
-  `done` or `already` on a step whose requirement Crewlet checks leaves it
-  checking, "done in your browser, not confirmed yet", until a check made
-  after the run reads it done; a company reader is checked by its own
-  listing, never the company document's list. A check whose read did not
-  happen (it failed, or the vendor did not answer the listing) reads
-  `unread`, which keeps the step checking; only a check Crewlet cannot make
-  at all (`unchecked`) leaves the run's word. A step Crewlet reads in place
-  (an agent's own account) is read again at the vendor, as its identity
-  sheet's own re-read does, then watched. A finished run stands until a read
-  made after it finds the account missing: while Crewlet has not read it
-  since, or reads it present or still being prepared, no run invites it
-  again. Such a step offers at most a quiet
-  Check now, and the model is never told to press "I've done it" for it. The
+  `done` or `already` on a step with a check of Crewlet's leaves it checking,
+  "done in your browser, not confirmed yet", until a check made after the run
+  reads it done. A check whose read did not happen (it failed, or the vendor
+  did not answer) reads `unread`, which keeps the step checking; only a check
+  Crewlet cannot make at all (`unchecked`) leaves the run's word. Such a step
+  offers at most a quiet Check now, and the model is never told to press "I've
+  done it" for it. The
   card ends on "Every step is done" only once the plan's goal holds as the
   engine reads it, and until then says what still blocks it, from the
   agent's row and its reason. A stopped run or turn says why, and what picks
@@ -762,10 +746,10 @@ the person let Ask Crewlet do stalled at "Turn agents on", a step only their
 word could finish, though Ask Crewlet could ask the one question it needed;
 a step that truly waits must say why.
 
-**A goal plan of the model's steps for an agent's access.** Its values to
-copy are the model's words, while the agent's email, permissions and apps
-are the engine's; built on the setup plan, as ADR-0183 builds a setup, no
-page or model can point the invite at somebody else.
+**A goal plan of the model's steps for an agent's access.** Its steps are the
+model's words, while the agent, its level and what it is granted are the
+engine's; built on the setup plan, as ADR-0183 builds a setup, no page or
+model can point the change at somebody else.
 
 **Arming only the view the press was made in.** A reload, or the plan
 opened in another tab, stalled a plan the person let Ask Crewlet do at its

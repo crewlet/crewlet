@@ -16,7 +16,7 @@ import (
 )
 
 var ownSpec = seataccess.IdentitySpec{Ways: []seataccess.IdentityWay{seataccess.WayHandedIn},
-	Default: seataccess.IdentityCompany, Company: true, Name: seatname.MetaAds, Credential: "KEY",
+	Default: seataccess.IdentityCompany, Company: true, Credential: "KEY",
 	Retiring: "RETIRING_KEY"}
 
 // THE RESOLVER NEVER MIXES THE TWO SILENTLY: own where the seat keeps one that
@@ -45,8 +45,6 @@ func TestTheResolverNeverFallsBackSilently(t *testing.T) {
 		{"own, an attempt not kept", ownSpec, own, tried, false, false},
 		{"own and ready", ownSpec, own, ready, true, false},
 		{"own and refused by the vendor", ownSpec, own, refused, false, true},
-		{"own by construction", seataccess.IdentitySpec{Ways: []seataccess.IdentityWay{seataccess.WayInvited}},
-			seataccess.Desired{Enabled: true}, nil, true, false},
 	} {
 		got, err := seataccess.ResolveIdentity(integration.KindMetaAds, c.spec, "growth", c.want, c.rec)
 		if _, isRefusal := errors.AsType[*seataccess.IdentityRefusal](err); isRefusal != c.refused {
@@ -164,7 +162,7 @@ func (v *identityVendor) KeepIdentity(_ context.Context, in seataccess.IdentityI
 		return seataccess.IdentityKept{}, fmt.Errorf("check the key: %w", vendorAnswer{})
 	}
 	return seataccess.IdentityKept{Check: v.verdict(in.Value), Way: in.Way, ID: "id-" + in.Value,
-		Name:   seatname.For(seatname.MetaAds, "Acme", in.Seat.Handle),
+		Name:   seatname.For(seatname.MetaAds, in.Seat.Handle),
 		Minted: []seataccess.Minted{{Field: "KEY", Value: in.Value}}}, nil
 }
 
@@ -311,19 +309,19 @@ func TestTheBoxSaysWhoTheVendorSees(t *testing.T) {
 	v := &identityVendor{}
 	seat := seataccess.SeatRef{Handle: "growth", Name: "Growth Marketer"}
 	on := seataccess.Desired{Enabled: true}
-	company := seataccess.IdentityOf(v, nil, seat, identityLane, on, seataccess.Observed{}, nil, time.Now())
+	company := seataccess.IdentityOf(v, nil, seat, identityLane, on, seataccess.Observed{}, nil)
 	if !company.Offered || company.Status != seataccess.IdentityCompanys || !company.SetUp || company.Replace {
 		t.Fatalf("on the company's: %+v", company)
 	}
 	own := on
 	own.Identity = seataccess.IdentityOwn
 	ready := seataccess.IdentityOf(v, nil, seat, identityLane, own, seataccess.Observed{}, &seataccess.IdentityRecord{ID: "K",
-		Name: "crewlet-growth", Check: &seataccess.IdentityCheck{Status: seataccess.IdentityReady}}, time.Now())
+		Name: "crewlet-growth", Check: &seataccess.IdentityCheck{Status: seataccess.IdentityReady}})
 	if ready.Holds != seataccess.HoldsOwn || !ready.Replace || ready.SetUp || ready.StatusLabel != "Ready" {
 		t.Fatalf("ready: %+v", ready)
 	}
 	refused := seataccess.IdentityOf(v, nil, seat, identityLane, own, seataccess.Observed{}, &seataccess.IdentityRecord{ID: "K",
-		Check: &seataccess.IdentityCheck{Status: seataccess.IdentityRefused, Said: "Apple answers 401."}}, time.Now())
+		Check: &seataccess.IdentityCheck{Status: seataccess.IdentityRefused, Said: "Apple answers 401."}})
 	if refused.Holds != seataccess.HoldsNone || !refused.SetUp || !refused.UseCompany || refused.Problem == nil {
 		t.Fatalf("refused: %+v", refused)
 	}
@@ -348,8 +346,8 @@ func TestACompanyOnlyLaneIsInSyncOnTheCompanys(t *testing.T) {
 	t.Parallel()
 	seat := seataccess.SeatRef{Handle: "growth"}
 	on := seataccess.Desired{Enabled: true, Identity: seataccess.IdentityOwn}
-	v := companyOnlyVendor{seataccesstest.NewVendor(integration.KindGooglePlay)}
-	id := seataccess.IdentityOf(v, nil, seat, seataccess.LaneGooglePlay, on, seataccess.Observed{}, nil, time.Now())
+	v := companyOnlyVendor{seataccesstest.NewVendor(integration.KindMetaAds)}
+	id := seataccess.IdentityOf(v, nil, seat, seataccess.LaneMetaAds, on, seataccess.Observed{}, nil)
 	if id == nil || id.Offered || id.Status != seataccess.IdentityCompanys || id.SetUp || id.Replace || id.UseCompany {
 		t.Fatalf("company-only: %+v", id)
 	}
@@ -357,8 +355,8 @@ func TestACompanyOnlyLaneIsInSyncOnTheCompanys(t *testing.T) {
 	if got := seataccess.StatusOf(la, false, false); got != seataccess.StatusInSync {
 		t.Fatalf("company-only row reads %s, want in_sync", got)
 	}
-	plain := seataccesstest.NewVendor(integration.KindGooglePlay)
-	if got := seataccess.IdentityOf(plain, nil, seat, seataccess.LaneGooglePlay, on, seataccess.Observed{}, nil, time.Now()); got != nil {
+	plain := seataccesstest.NewVendor(integration.KindMetaAds)
+	if got := seataccess.IdentityOf(plain, nil, seat, seataccess.LaneMetaAds, on, seataccess.Observed{}, nil); got != nil {
 		t.Fatalf("a lane that declares nothing answers %+v", got)
 	}
 }

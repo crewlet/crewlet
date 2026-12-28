@@ -213,10 +213,9 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		return RoleIntegrations{SSH: &RoleSSH{Enabled: on, Level: level, Hosts: hosts}}
 	}
 	ssh := func(level string, hosts ...string) RoleIntegrations { return sshAt(yes(), level, hosts...) }
-	playIn := func(level string, apps ...string) RoleIntegrations {
-		return RoleIntegrations{GooglePlay: &RoleGooglePlay{Enabled: yes(), Level: level, Apps: apps}}
+	metaAt := func(level string, accounts ...string) RoleIntegrations {
+		return RoleIntegrations{MetaAds: &RoleMetaAds{Enabled: yes(), Level: level, AdAccounts: accounts}}
 	}
-	play := func(level string) RoleIntegrations { return playIn(level, "com.acme.app") }
 	meta := func(whole bool, accounts ...string) RoleIntegrations {
 		return RoleIntegrations{MetaAds: &RoleMetaAds{Enabled: yes(), BusinessResources: whole, AdAccounts: accounts}}
 	}
@@ -266,10 +265,10 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		{"ssh a server added", ssh("read", "a"), ssh("read", "a", "b"), "ssh.hosts scope"},
 		{"ssh a server taken out", ssh("operate", "a", "b"), ssh("read", "a"), ""},
 
-		{"play raised", play("read"), play("operate"), "google_play.level level"},
-		{"play lowered", play("administer"), play("operate"), ""},
-		{"play its default written out", play(""), play("read"), ""},
-		{"play an app added", play("read"), playIn("read", "com.acme.app", "com.acme.shop"), "google_play.apps scope"},
+		{"meta raised", metaAt("read", "act_1"), metaAt("operate", "act_1"), "meta_ads.level level"},
+		{"meta lowered", metaAt("administer", "act_1"), metaAt("operate", "act_1"), ""},
+		{"meta its default written out", metaAt("", "act_1"), metaAt("read", "act_1"), ""},
+		{"meta an ad account added", metaAt("read", "act_1"), metaAt("read", "act_1", "act_2"), "meta_ads.ad_accounts scope"},
 
 		{"meta what no ad account owns", meta(false, "act_1"), meta(true, "act_1"), "meta_ads.business_resources scope"},
 		{"meta its ad accounts alone", meta(true, "act_1"), meta(false, "act_1"), ""},
