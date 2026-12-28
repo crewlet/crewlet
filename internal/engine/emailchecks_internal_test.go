@@ -159,11 +159,13 @@ func noWord(t *testing.T, what string, err error, why noWordWhy) *emailNoWord {
 
 // A MODEL WITHOUT A WORD IS NEVER A YES, whatever keeps it from one and whichever of the
 // questions it was: of the first model, of the second that had to agree, and of the one that
-// reads what an agent wrote. The error says which it was. Only a model that works and gave
-// none of its words has a look without one, since three of those count and a limit does not.
+// reads what an agent wrote. The error says which it was. A model that was asked has a look, or
+// a stranger's email that breaks it off each time would cost him nothing; one that broke off is
+// told from one that works and gave none of its words, since three of those count against the
+// email. A model at its limit, or that can't be started, has none.
 //
-// Mutation: answer the first model's word where the second gives none, count a limit as a
-// try, or hand the failure of a model's program on as it is.
+// Mutation: answer the first model's word where the second gives none, give a limit a look or a
+// model that broke off none, or hand the failure of a model's program on as it is.
 func TestASilentModelIsNeverAYes(t *testing.T) {
 	t.Parallel()
 	resets := budgetNow.Add(3 * time.Hour)
@@ -211,25 +213,34 @@ func TestASilentModelIsNeverAYes(t *testing.T) {
 					t.Errorf("%s: the model was asked %d times, want %d", what, got, tc.asked)
 				}
 			}
-			counted := 0
-			if tc.why == noWordSilent {
-				counted = 1
+			// looked holds the looks to those with a word, and one of the model that was asked in vain.
+			broke := tc.why == noWordLate || tc.why == noWordFailed
+			looked := func(what, entry string, looks []email.Look, words int) {
+				counted := broke || tc.why == noWordSilent
+				if counted {
+					words++
+				}
+				if len(looks) != words || counted && (looks[words-1].Entry != entry || looks[words-1].Word != "" || looks[words-1].Broke != broke) {
+					t.Errorf("without %s's word the looks are %+v, want %d of them and the last one as of %s, broken off: %t",
+						what, looks, words, entry, broke)
+				}
 			}
 
 			first, other := again(tc.model), plays(submits("attack"))
 			r := newCheckRig(t, emailDoc, map[string]llm.Provider{"big": first, "other": other})
 			word, looks, err := r.In(t.Context(), letter(email.WhoOutsider, false))
 			hold("the first model", first, err)
-			if word != "" || len(looks) != counted || len(other.Seen()) != 0 {
-				t.Errorf("without the first model's word the check says %q with %+v and asked the second %d times",
-					word, looks, len(other.Seen()))
+			looked("the first model", "big", looks, 0)
+			if word != "" || len(other.Seen()) != 0 {
+				t.Errorf("without the first model's word the check says %q and asked the second %d times", word, len(other.Seen()))
 			}
 
 			second := again(tc.model)
 			r = newCheckRig(t, emailDoc, map[string]llm.Provider{"big": plays(submits("attack")), "other": second})
 			word, looks, err = r.In(t.Context(), letter(email.WhoOutsider, false))
 			hold("the second model", second, err)
-			if word != "" || len(looks) != 1+counted || looks[0].Word != email.WordAttack || looks[len(looks)-1].Word != "" && counted > 0 {
+			looked("the second model", "other", looks, 1)
+			if word != "" || len(looks) == 0 || looks[0].Word != email.WordAttack {
 				t.Errorf("without the second model's word the check says %q with %+v", word, looks)
 			}
 

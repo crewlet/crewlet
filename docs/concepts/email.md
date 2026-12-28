@@ -109,9 +109,9 @@ One check has 90 seconds, with both its looks and its time in line. A member of 
 - breaks off;
 - has nothing left to spend, or nobody can read what is left.
 
-The other server brings it again, and the models are asked again, but less and less often: not before half as much time has passed as since the first question of that day, and after three answers without a word only every six hours. So nobody can keep a model busy by bringing one email over and over. Such an email is one of its writer's day like any other.
-
 The metric [`crewlet.email.checks`](../reference/metrics.md) counts them, each by its reason.
+
+The other server brings the email again, and the models are asked again. Where one of them was asked in vain, that happens less and less often: not before half as much time has passed as since the first question of that day, and after three answers without a word only every six hours. So nobody can keep a model busy by bringing one email over and over, and it is one of its writer's day like any other.
 
 ### Trying the two models
 

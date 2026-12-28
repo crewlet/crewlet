@@ -88,9 +88,9 @@ func (c emailChecker) off() error {
 	return nil
 }
 
-// In checks an email that came in ([mailcheck.In]). The looks are those of the models that
-// answered, also beside an error: one that works and gave no word is among them, and one that
-// nobody could ask is not.
+// In checks an email that came in ([mailcheck.In]). The looks are those of the models that were
+// asked, also beside an error: one that gave no word is among them, and one that broke off, whose
+// tokens are spent as well. One that nobody could ask is not.
 func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email.Look, error) {
 	rank := checkKnown
 	switch {
@@ -104,8 +104,8 @@ func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email
 		word, looks, err = mailcheck.In(ctx, a.ask, m)
 		return word, err
 	})
-	if err != nil && !errors.Is(err, mailcheck.ErrNoWord) && len(looks) > 0 {
-		looks = looks[:len(looks)-1]
+	if last := len(looks) - 1; err != nil && last >= 0 && !looks[last].Broke && !errors.Is(err, mailcheck.ErrNoWord) {
+		looks = looks[:last]
 	}
 	return word, looks, err
 }
@@ -190,10 +190,11 @@ func (a checkAsker) ask(ctx context.Context, q mailcheck.Question) (mailcheck.An
 	got, err := askCheck(llm.WithSeat(ctx, emailCheckHome+a.e.nodeID()), decisionDeps{provider: provider,
 		key: place.entry, host: a.e.sessions, budget: meter, now: a.e.now}, q)
 	if err != nil {
-		got.Look.Entry = cmp.Or(got.Look.Entry, place.entry)
 		no := noWordOf(ctx, cmp.Or(got.Look.Entry, m.ref), err)
-		switch {
-		case a.trial:
+		if no.Why == noWordLate || no.Why == noWordFailed {
+			got.Look.Entry, got.Look.Broke = no.Of, true
+		}
+		if a.trial {
 			no.said = err
 		}
 		return got, no
