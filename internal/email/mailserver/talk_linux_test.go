@@ -328,6 +328,10 @@ func TestATalkThatLiesEndsThemAll(t *testing.T) {
 			<-there
 
 			door := &porter{}
+			if name == "a question before its answer" {
+				// Else the first may have its answer by the time the second is read, and that is no lie.
+				door.waits = func(ctx context.Context) { <-ctx.Done() }
+			}
 			d, over := speaks(t.Context(), t, s, script, door)
 			err := <-over
 			var bad lie

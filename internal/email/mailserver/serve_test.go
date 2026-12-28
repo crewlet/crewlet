@@ -30,6 +30,7 @@ type caught struct {
 type porter struct {
 	answers map[string]smtptalk.Answer
 	unread  bool                                                      // it answers without a look at the email
+	waits   func(context.Context)                                     // before it answers who may write
 	ponders func(context.Context, *smtptalk.Answer)                   // before it answers to an email that it has read
 	reads   func(context.Context, smtptalk.Envelope, io.Reader) error // in place of the porter
 
@@ -54,8 +55,12 @@ func (p *porter) Connect(_ context.Context, client netip.Addr) smtptalk.Answer {
 	return p.ask("connect", client.String())
 }
 
-func (p *porter) Mail(_ context.Context, e smtptalk.Envelope) smtptalk.Answer {
-	return p.ask("mail", e.From.String())
+func (p *porter) Mail(ctx context.Context, e smtptalk.Envelope) smtptalk.Answer {
+	a := p.ask("mail", e.From.String())
+	if p.waits != nil {
+		p.waits(ctx)
+	}
+	return a
 }
 
 func (p *porter) Rcpt(_ context.Context, to mailtext.Address) smtptalk.Answer {
