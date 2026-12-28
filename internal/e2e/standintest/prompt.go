@@ -110,10 +110,10 @@ func codingTakeStep(ctx context.Context, args codingArgs, hooks codingHooks, thr
 		return errors.New("in auto mode the step a person allowed was let through by no hook, so it is reviewed again")
 	}
 	if !through {
-		let, said, err := codingPrompted(ctx, args, call, session, stream)
+		let, said, askErr := codingPrompted(ctx, args, call, session, stream)
 		switch {
-		case err != nil:
-			return err
+		case askErr != nil:
+			return askErr
 		case let == nil:
 			return fmt.Errorf("the step a person answered was not let through: %q", said)
 		case let["command"] != PromptedStep:
