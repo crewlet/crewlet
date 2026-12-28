@@ -310,8 +310,8 @@ func erased(s subject) string {
 	return strconv.Itoa(len(ids)) + " messages"
 }
 
-// emailEraseTitle titles an erase of email by what it takes: "Erase every email from before
-// 1 January 2031".
+// emailEraseTitle titles an erase of email by what it takes: "Erase every email to and from one
+// address".
 func emailEraseTitle(s subject) (string, string) { return "Erase " + erasedEmail(s), "erase" }
 
 // emailEraseGoes is what an erase of email takes, and how many that was when its route was asked.
