@@ -901,4 +901,5 @@ BREAKS+=[
 ('z31-stop-unsaid-beside-an-error','internal/engine/reanchor.go','			done.ReanchorPlan = statelog.ReanchorPlan{}\n			return done, err','			return Reanchored{}, err',EG,'TestAnAnswerBesideTheOthersStopsEmail'),
 ('z32-finished-stops-nothing',RL,'if d.BeforeLoss == nil ||','if d.BeforeLoss == nil || in.OwnHere && in.OwnOpened > in.Generation ||',CH,HW),
 ('z33-cli-served-unsaid','cmd/crewlet/capacity.go','		sayEmailStopped(stdout, answer.EmailStopped, answer.EmailStoppedAlready)\n		return nil\n','		return nil\n','./cmd/crewlet','TestAReanchorBesideAServedLogSaysThatNothingIsOpened'),
+('z34-no-checkpoint-is-recreated','internal/statelog/reanchor.go','if in.KeyedTo.IsZero() && in.lostRead() && ','if false && in.KeyedTo.IsZero() && ',EG,'TestAnAnswerBeforeTheFirstRecordOpensNothing'),
 ]

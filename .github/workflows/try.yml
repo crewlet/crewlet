@@ -14,9 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'logs ./internal/engine TestOneNodeChosen statelog_(join|rejoin|adopt|snapshot|no_snapshot|donor|offer|generation|read|lost|transfer|stream|checkpoint)|donor'
-          - 'lint ./internal/statelog'
-          - 'suite ./internal/statelog'
+          - 'race ./internal/engine MovedAside|NeverStopped|EvictedComes|StoppedIsStarted|IsEvidenceOnly|BeforeTheRestore|StopsEmail|FirstRecordOpens 1'
+          - 'say ./internal/engine MovedAside|NeverStopped|EvictedComes|StoppedIsStarted|IsEvidenceOnly|BeforeTheRestore|StopsEmail|FirstRecordOpens 2'
+          - 'brksay z34-no-checkpoint-is-recreated'
+          - 'lint ./internal/engine'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: cba4bdf2ee9734439c8e3211027421582743c2df
+          ref: 9da6f00e48408a10ac9b96de18d822cd0d096452
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
