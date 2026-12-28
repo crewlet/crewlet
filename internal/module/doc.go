@@ -42,7 +42,7 @@
 //
 // Other vendors want a person of the company to agree. A file then says where they sign in,
 // what is asked for and which registered app asks ([SignIn]), and everything between is the
-// engine's (ADR-0178): it sends them there, keeps what comes back, renews it, and ends it.
+// engine's (ADR-4038): it sends them there, keeps what comes back, renews it, and ends it.
 // A module's program has no part in that, so one that is only a file has it too, and nobody
 // else's code sees a code or a refresh token. What an agent's level needs beside
 // ([Level].Scopes) is asked for once an agent has it.

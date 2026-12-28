@@ -21,7 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// A PERSON'S SIGN-IN AT A MODULE'S APP (ADR-0178): one grant of the integration
+// A PERSON'S SIGN-IN AT A MODULE'S APP (ADR-4038): one grant of the integration
 // family for each connection whose module has somebody sign in
 // ([module.SignIn]), by the connection's name. Its file says where that is, as
 // which app and for what, and the engine keeps, renews and ends it as it does
