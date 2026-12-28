@@ -22,7 +22,6 @@ func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 		integration.KindGoogleCloud:     integration.IngressNone,
 		integration.KindSSH:             integration.IngressNone,
 		integration.KindMetaAds:         integration.IngressNone,
-		integration.KindAppleAds:        integration.IngressNone,
 		integration.KindGoogleAnalytics: integration.IngressNone,
 		integration.KindAdMob:           integration.IngressNone,
 		integration.KindAdSense:         integration.IngressNone,

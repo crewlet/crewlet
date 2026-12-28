@@ -252,8 +252,8 @@ func everyPart(node string, epoch int64, at time.Time) coord.NodeStatusRecord {
 				Since: at.Add(-26 * time.Hour), Owed: "no_room", Needs: 3 << 30, Free: 2 << 30, Unproven: true},
 			Copies: &coord.BackupCopies{Where: "s3://acme-backups/engine/n1/", Kept: 7, Newest: at.Add(-31 * time.Hour),
 				Copying: at.Add(-time.Hour), Since: at.Add(-25 * time.Hour), Failure: "access denied", Overdue: true}},
-		Growth: &coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{{Product: "apple", Vendor: "Apple",
-			OffsetSeconds: 300, Since: at}}},
+		Growth: &coord.GrowthSignals{Deprecations: []coord.GrowthDeprecation{{Product: "metaads", Version: "v23.0",
+			Retires: at.Add(30 * 24 * time.Hour), Since: at}}},
 		HarnessReads: &coord.HarnessReads{Version: coord.HarnessPendingVersion, Keys: []string{"k1", "k2"}},
 		Machine: &machine.Reading{At: at, CPU: &machine.CPU{Cores: 1.5, Limited: true, Used: &everyUsed},
 			Memory:  &machine.Memory{Total: 1<<53 + 1, Used: 1<<53 - 1, Available: 2},
@@ -559,15 +559,13 @@ var nodeStatusRecordCases = []recordCase{
 			Started: big, Restarts: big + 2, RefusedCount: big + 4}},
 			Models: []coord.ModelStatus{{Key: "default", SignIn: "token", ParkedCount: big,
 				Parked: []coord.ParkedSeat{{Seat: uuid.MustParse("6f1c2a3b-4d5e-5f60-8172-839405a6b7c8")}},
-				Limits: []coord.ModelLimit{{Window: "session", State: "ok", Hours: big, Used: &used}}}},
-			Growth: &coord.GrowthSignals{ClockSkews: []coord.GrowthClockSkew{{Product: "apple",
-				OffsetSeconds: -big}}}}
+				Limits: []coord.ModelLimit{{Window: "session", State: "ok", Hours: big, Used: &used}}}}}
 		h.put(want)
 		got := h.all()
 		if len(got) != 1 || got[0].Epoch != epoch || got[0].MCP[0].Started != big ||
 			got[0].MCP[0].Restarts != big+2 || got[0].MCP[0].RefusedCount != big+4 ||
 			got[0].Models[0].ParkedCount != big || got[0].Models[0].Limits[0].Hours != big ||
-			*got[0].Models[0].Limits[0].Used != used || got[0].Growth.ClockSkews[0].OffsetSeconds != -big {
+			*got[0].Models[0].Limits[0].Used != used {
 			h.t.Fatalf("numbers past 2^53 read back as %+v, want them exact", got)
 		}
 		h.putRow(coord.NodeStatusRow{Key: coord.NodeStatusRowKey{Class: coord.NodeStatusMCP, Node: "n1",

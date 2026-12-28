@@ -36,8 +36,6 @@ type Integrations struct {
 
 	MetaAds *MetaAds `yaml:"meta_ads,omitempty" json:"meta_ads,omitempty" desc:"The company's Meta app and one system user's tokens, through which the engine makes every Marketing API call for the agents. Absent = disabled."`
 
-	AppleAds *AppleAds `yaml:"apple_ads,omitempty" json:"apple_ads,omitempty" desc:"Apple Ads API users, each one organization's client credentials and private key, through which the engine makes every Apple Ads Platform API call for the agents. Absent = disabled."`
-
 	// ForgeAppID verifies the Forge app's invocation tokens: the JWT's
 	// audience claim must match it. Required when the Forge app is used —
 	// the endpoint rejects every request without it.
@@ -155,9 +153,6 @@ func (i *Integrations) validate(path Path) error {
 	}
 	if i.AdSense != nil {
 		p.wrap(i.AdSense.validate(i, at(path, "adsense")))
-	}
-	if i.AppleAds != nil {
-		p.wrap(i.AppleAds.validate(at(path, "apple_ads")))
 	}
 	if i.Confluence != nil {
 		p.wrap(i.Confluence.validate(at(path, "confluence"), i.DiscoversAtlassianSite(), i.Atlassian.Declared()))

@@ -83,7 +83,6 @@ export const DIRECTORY: Group[] = [
     lines: [
       { kind: "app", key: "google_ads" },
       { kind: "app", key: "meta_ads" },
-      { kind: "app", key: "apple_ads" },
     ],
   },
   {
