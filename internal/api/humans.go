@@ -706,8 +706,8 @@ func NativeToolDeps(e *engine.Engine) (builtin.WorkDeps, builtin.PageDeps) {
 	// THE READS WHEREVER THIS NODE SERVES THEM, THE WRITES ONLY WHERE IT HANDS
 	// OUT A WRITER: two facts, two gates. A node in a maintenance mode serves
 	// reads but hands no writer, so it gets the read tools and no write tool;
-	// gated on both at once its operator would have no read for a whole capacity
-	// window. Every tool is gated on its own seam ([builtin.OperatorTools]), so a
+	// gated on both at once its operator would have no read for as long as that
+	// lasts. Every tool is gated on its own seam ([builtin.OperatorTools]), so a
 	// reader without a writer serves exactly the reads ([readsOnly]).
 	if readable {
 		work = builtin.WorkDeps{

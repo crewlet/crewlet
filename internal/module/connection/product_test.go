@@ -188,12 +188,12 @@ func TestAProductPointsAtItsModule(t *testing.T) {
 func TestAnAgentSignsInToAProductAsItself(t *testing.T) {
 	t.Parallel()
 	c := theSuites(t, moduletest.Suite(), bothProducts, "ads_eu")
-	verdict, err := c.Probe("ada", suitesKey.read, nil)(t.Context(), setup.Check{
+	verdict, err := c.Probe("ada", suitesKey.read, connection.Means{})(t.Context(), setup.Check{
 		Field: "token", Value: func(field string) string { return map[string]string{"token": "sk-1"}[field] }})
 	if err != nil || !strings.Contains(shown(verdict), "the company's own setup") {
 		t.Errorf("the module's key pasted for an agent says %s (%v)", shown(verdict), err)
 	}
-	_, err = c.Probe("ada", variables{"ACCOUNT": ""}.read, nil)(t.Context(), setup.Check{
+	_, err = c.Probe("ada", variables{"ACCOUNT": ""}.read, connection.Means{})(t.Context(), setup.Check{
 		Field: "token", Value: func(field string) string { return map[string]string{"token": "adas"}[field] }})
 	if !errors.Is(err, setup.ErrUnusableInput) || err.Error() != "Finish the company's own setup of Acme Suite first." {
 		t.Errorf("before the module has its account it says %v", err)

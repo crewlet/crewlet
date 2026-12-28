@@ -27,14 +27,15 @@ func (c *Connection) StoredWithin(read Lookup, seen Seen) func(ctx context.Conte
 			return nil, false, fmt.Errorf("what %s has at %s: %w", agent, c.Module.Title, err)
 		}
 		lane := seataccess.Lane(c.Name)
-		want := c.agents()[agent].want
+		own := c.agents()[agent]
+		want := own.want
 		held := within(lane, want, rec.Lanes[lane].Observed, c.Module.Reach())
 		if len(want.Scope) > 0 && len(held.Scope) == 0 {
 			// NONE OF WHAT IT IS NARROWED TO IS THERE YET. Left out, that would be a
 			// request for all there is.
 			return nil, false, &module.Missing{Place: place}
 		}
-		v, ok := c.Module.Given(place, held.Permissions, held.Scope)
+		v, ok := c.Module.Given(place, held.Permissions, held.Scope, own.named)
 		return v, ok, nil
 	}
 }

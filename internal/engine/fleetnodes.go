@@ -204,10 +204,11 @@ const (
 	nodeCodeFailed        nodeOrderCode = "failed"
 	nodeCodeNotRunning    nodeOrderCode = "not_running"
 
-	// The refusals of a change of its settings: [SettingsRefusal], [config.ProcedureError], [PersonOnly],
-	// [SettingsInvalid] and [ErrSettingsMoved].
+	// The refusals of a change of its settings: [SettingsRefusal], [config.ProcedureError], [config.FleetSettingError],
+	// [PersonOnly], [SettingsInvalid] and [ErrSettingsMoved].
 	nodeCodeSettingsKept      nodeOrderCode = "settings_kept"
 	nodeCodeSettingsProcedure nodeOrderCode = "settings_procedure"
+	nodeCodeSettingsFleet     nodeOrderCode = "settings_fleet"
 	nodeCodeSettingsPerson    nodeOrderCode = "settings_person"
 	nodeCodeSettingsInvalid   nodeOrderCode = "settings_invalid"
 	nodeCodeSettingsMoved     nodeOrderCode = "settings_moved"
@@ -277,6 +278,7 @@ func nodeReplyFor(err error) nodeReply {
 	var last *LastCopies
 	var kept *SettingsRefusal
 	var steps *config.ProcedureError
+	var fleet *config.FleetSettingError
 	var persons *PersonOnly
 	var invalid *SettingsInvalid
 	switch {
@@ -288,6 +290,8 @@ func nodeReplyFor(err error) nodeReply {
 		reply.Code, reply.Unchanged = nodeCodeSettingsKept, kept
 	case errors.As(err, &steps):
 		reply.Code, reply.Moves = nodeCodeSettingsProcedure, steps.Moves
+	case errors.As(err, &fleet):
+		reply.Code, reply.Moves = nodeCodeSettingsFleet, fleet.Moves
 	case errors.As(err, &persons):
 		reply.Code, reply.Moves = nodeCodeSettingsPerson, persons.Moves
 	case errors.As(err, &invalid):
@@ -352,6 +356,8 @@ func (r nodeReply) refused() error {
 		return r.Unchanged
 	case r.Code == nodeCodeSettingsProcedure && len(r.Moves) > 0:
 		return &config.ProcedureError{Moves: r.Moves}
+	case r.Code == nodeCodeSettingsFleet && len(r.Moves) > 0:
+		return &config.FleetSettingError{Moves: r.Moves}
 	case r.Code == nodeCodeSettingsPerson && len(r.Moves) > 0:
 		return &PersonOnly{Moves: r.Moves}
 	case r.Code == nodeCodeSettingsInvalid && len(r.Problems) > 0:
@@ -376,7 +382,7 @@ type nodeOrderDesk struct {
 	take func(ctx context.Context, order NodeOrder, from string) (coord.NodeAway, error)
 	// settings is what the node's settings file says, change changes it, as take does an order, and keep has the change
 	// that the node tries stay.
-	settings func() (NodeSettings, error)
+	settings func(ctx context.Context) (NodeSettings, error)
 	change   func(ctx context.Context, c SettingsChange, from string) (settingsOutcome, error)
 	keep     func(ctx context.Context, keep SettingsKeep, from string) (*settingsfile.Change, error)
 	// looks answer what goes on inside the node.
@@ -390,7 +396,7 @@ func (d nodeOrderDesk) does(ctx context.Context, req nodeRequest) (nodeReply, er
 	}
 	switch req.Op {
 	case nodeSaysSettings:
-		says, err := d.settings()
+		says, err := d.settings(ctx)
 		return nodeReply{Settings: &says}, err
 	case nodeChangesSettings:
 		out, err := d.change(ctx, req.change(), req.From)

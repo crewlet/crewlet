@@ -1,17 +1,19 @@
 package engine
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailcheck"
@@ -24,24 +26,26 @@ import (
 // THE TWO STEPS OF AN EMAIL THAT AN AGENT WROTE: a model checks it, and then it is delivered.
 // Each has a lane of the loop (emailwake.go) and begins with a claim in the book: whose step it
 // is, and from when on it is anybody's again. So a server that ends in the middle leaves
-// nothing to repair. The book gives a delivery to an email that a model let through, to the
-// engine's own fixed sentence, and to nothing else.
+// nothing to repair. HOW A STEP ENDED IS WRITTEN UNTIL IT STANDS, and by no defer: a claim
+// without an end counts against the email, which is how a draft that breaks every step comes to
+// rest.
 //
-// WHAT CAN BE KNOWN WITHOUT A CLAIM IS ASKED BEFORE IT. The first claim of an answer's
-// delivery counts it as sent and ends the promise to whoever wrote, so a server that could know
-// that it gets no further takes none.
-//
-// HOW A STEP ENDED IS WRITTEN UNTIL IT STANDS, and by no defer: a claim without an end counts
-// against the email, which is how a draft that breaks every step comes to rest.
+// WHAT CAN BE KNOWN WITHOUT A CLAIM IS KNOWN BEFORE IT: whether this server may take the step,
+// whether anybody is left to get the email, and what it says. The first claim of an answer's
+// delivery ends the promise to whoever wrote, and nobody claims an email without end. So a
+// server that would get no further leaves the email to the others.
 
 const (
 	// emailDeliveries is how many emails this server delivers at once. Each has a process of
 	// some 40 MiB, which mostly waits for the other side.
 	emailDeliveries = 8
 
-	// emailToAnybody is how many of those may be to domains that never took an email of ours.
-	// So a writer whose servers hang holds up half of the deliveries at most.
+	// emailToAnybody is how many of those may be to domains that never took an email of ours,
+	// and emailToSlow how many to receivers whose mail servers were slow the last time. Anybody
+	// can write from any number of domains with servers that hang, and this leaves places for
+	// everybody else. Nobody has measured the three.
 	emailToAnybody = emailDeliveries / 2
+	emailToSlow    = emailDeliveries / 4
 
 	// emailTryTime is how long one try may take, with every mail server of the domain that it
 	// comes to. RFC 5321, section 4.5.3.2.6, has a sender wait ten minutes for the answer to
@@ -49,18 +53,32 @@ const (
 	// least, or two servers would try at once.
 	emailTryTime = 15 * time.Minute
 
-	// emailCheckStep is how long the step of a check may take, with what is read for it. It is
-	// less than the five minutes that its claim holds, or two servers would ask the model.
-	emailCheckStep = 4 * time.Minute
+	// emailSlowTime is how long a try may take until its last bytes leave, and what makes a
+	// receiver slow. The section has a sender wait five minutes for most answers, so a slow
+	// one has the whole try the next time, on a place of its own kind. It is four times the
+	// half minute for which some servers keep everybody waiting. Nobody has measured it.
+	emailSlowTime = 2 * time.Minute
 
-	// emailEndTime is how long this server goes on writing down how a step ended: as long as
-	// the claim of a try holds at least, since after that the email is anybody's.
-	emailEndTime = 20 * time.Minute
-	// emailEndAsk is what one attempt at that may take: several times what a write takes that
-	// lands. It is all that is left of a delivery when its server goes down.
+	// emailSlowFor is how long this server knows that a receiver is slow: twice the longest
+	// wait between two tries of an email, so that each finds it.
+	emailSlowFor = 6 * time.Hour
+
+	// emailReadTime is how long this server reads for one step, before its claim. A long thread
+	// is some hundred files, and one takes a tenth of a second. Nobody has measured it.
+	emailReadTime = 2 * time.Minute
+
+	// emailUnreadFor is how long an email may wait that can't be read, until it goes no further:
+	// what a file that somebody restores from a backup may take. A server that can read it, as a
+	// newer one may, has taken it by then. Nobody has measured it.
+	emailUnreadFor = 24 * time.Hour
+
+	// emailEndAsk is what one attempt at writing down how a step ended may take: several times
+	// what a write takes that lands. It is all that is left of a delivery when its server goes
+	// down.
 	emailEndAsk = 10 * time.Second
-	// emailEndRest is the pause behind the first attempt, twice as long behind each further
-	// one, and emailEndRestMost the longest.
+	// emailEndRest is the pause behind the first attempt, twice as long behind each further one,
+	// and emailEndRestMost the longest: a log whose leader changes is back within seconds, and
+	// one that is away longer needs no more than this. Nobody has measured the two.
 	emailEndRest     = time.Second
 	emailEndRestMost = 30 * time.Second
 )
@@ -69,76 +87,109 @@ const (
 // a moment that has passed counts as that ([email.Outcome.Due]).
 var emailAtOnce = time.Unix(0, 0)
 
-// takeEmail claims m and takes the step that the claim is for. THAT CAN BE THE OTHER ONE OF THE
-// TWO: between this server's look and its claim another one may have ended the step it saw.
-func (e *Engine) takeEmail(ctx, work context.Context, book allEmails, road emailRoad, m email.Message) error {
-	if err := cmp.Or(ctx.Err(), e.emailOn()); err != nil {
+// checkEmail has a model check m. since is when this server began to look for emails.
+func (e *Engine) checkEmail(ctx, work context.Context, emails allEmails, since time.Time, m email.Message) error {
+	var letter email.Letter
+	return e.takeEmail(ctx, work, emails, since, m, func(ctx context.Context) (err error) {
+		letter, err = e.letterOf(ctx, emails, m)
 		return err
+	}, func(string) (email.Outcome, error) {
+		look, err := emailChecker{e}.Out(ctx, letter)
+		if err != nil && ctx.Err() != nil { // Email went off, and that is why.
+			return email.Outcome{Due: emailAtOnce}, nil
+		}
+		return email.Outcome{Word: look.Word, Silent: errors.Is(err, mailcheck.ErrNoWord)}, err
+	})
+}
+
+// deliverEmail tries once to deliver m. since is as in [Engine.checkEmail].
+func (e *Engine) deliverEmail(ctx, work context.Context, emails allEmails, road emailRoad, since time.Time, m email.Message) error {
+	var message []byte
+	return e.takeEmail(ctx, work, emails, since, m, func(ctx context.Context) (err error) {
+		if message, err = e.signedEmail(ctx, emails, m); err != nil {
+			return err
+		}
+		return e.emailSendingShut() // LAST, since it took a while to read.
+	}, func(by string) (email.Outcome, error) {
+		return e.tryEmail(ctx, work, emails, road, m, message, by)
+	})
+}
+
+// takeEmail takes the step that m waits for, as this server saw it: ready gets all that it needs,
+// and do is the step itself, claimed as by. Where another server was faster the error is
+// [email.ErrLost].
+func (e *Engine) takeEmail(ctx, work context.Context, emails allEmails, since time.Time, m email.Message,
+	ready func(ctx context.Context) error, do func(by string) (email.Outcome, error)) error {
+	reading, read := context.WithTimeout(ctx, emailReadTime)
+	defer read()
+	if m.Due.After(since) {
+		since = m.Due
 	}
-	left, err := e.hasLeft(ctx, m)
-	if err != nil {
+	// WHAT IS GIVEN UP IS SO WITHOUT A CLAIM: whoever waits for it gets the fixed sentence.
+	givesUp := func(reason string) error {
+		return emails.End(work, m.ID, "", email.Outcome{State: email.StateStopped, Reason: reason})
+	}
+	left, err := e.hasLeft(reading, m)
+	switch {
+	case left:
+		return givesUp(book.ReasonLeft)
+	case err == nil:
+		err = ready(reading)
+	}
+	switch {
+	case errors.Is(err, emaildomain.ErrUnreadable) && e.now().Sub(since) >= emailUnreadFor:
+		return givesUp(book.ReasonUnread)
+	case err != nil:
 		return err
+	case ctx.Err() != nil:
+		return ctx.Err()
 	}
 	by := uuid.NewString()
 	// UNDER WORK, or a claim that was broken off could stand with nobody at it.
-	if m, err = book.Claim(work, m.ID, by); err != nil {
+	if _, err = emails.Claim(work, m, by); err != nil {
 		return err
 	}
-	var o email.Outcome
-	switch {
-	case m.State == email.StateChecking:
-		o, err = e.wordAbout(ctx, book, m)
-	case left:
-		o = emailForNobody
-	default:
-		o, err = e.tryEmail(ctx, work, book, road, m, by)
-	}
-	switch {
-	case errors.Is(err, email.ErrLost):
+	o, err := do(by)
+	if errors.Is(err, email.ErrLost) {
 		return err
-	case errors.Is(err, emaildomain.ErrUnreadable):
-		// LEFT TO ITS CLAIM, WHICH ENDS BY ITSELF. Another server may be able to read it, as one
-		// that runs a newer version, and the book lets no email be claimed without end.
-		return err
-	case err != nil && ctx.Err() != nil && o.State == "" && !o.Unsure:
-		// Email went off, and that is why. Whoever goes on with it need not wait.
-		o, err = email.Outcome{Due: emailAtOnce}, nil
 	}
-	return errors.Join(err, e.endEmail(work, book, m.ID, by, o))
+	return errors.Join(err, e.endEmail(work, emails, m.ID, by, o))
 }
 
-// emailForNobody is what becomes of an email whose receiver has left the company.
-var emailForNobody = email.Outcome{State: email.StateUndelivered, Reason: book.ReasonLeft}
-
-// hasLeft is whether m was written for a colleague who has left the company since, or has
-// another address. The check let through what only a colleague may read, so it is for nobody
-// now. The fixed sentence tells nothing and goes to them all the same.
+// hasLeft is whether m was written for a colleague at an address that nobody active in the company
+// has any more. The check let through what only a colleague may read, so it is for nobody now. The
+// fixed sentence tells nothing and goes to them all the same.
 func (e *Engine) hasLeft(ctx context.Context, m email.Message) (bool, error) {
-	if m.Kind == email.KindSentence {
+	if m.Party.Who != email.WhoPerson || m.Kind == email.KindSentence {
 		return false, nil
 	}
-	_, still, err := e.stillAColleague(ctx, m)
-	return !still, err
+	account, _, err := e.emailPeople().At(ctx, m.Party.Address)
+	if err != nil {
+		return false, fmt.Errorf("whether a colleague is still one can't be read: %w", err)
+	}
+	return account == "", nil
 }
 
 // endEmail writes down how the step ended that was claimed as by, until it stands or is
-// somebody else's to say. Once work is over it is tried once more.
-func (e *Engine) endEmail(work context.Context, book allEmails, id uuid.UUID, by string, o email.Outcome) error {
-	try := func() error {
+// somebody else's to say. Once work is over it is tried once more. NO TIME ENDS IT, since nobody
+// but this server knows that an email arrived, and the next one would send it again.
+func (e *Engine) endEmail(work context.Context, emails allEmails, id uuid.UUID, by string, o email.Outcome) error {
+	for attempt := 1; ; attempt++ {
+		last := work.Err() != nil
 		ctx, done := context.WithTimeout(context.WithoutCancel(work), emailEndAsk)
-		defer done()
-		return book.End(ctx, id, by, o)
-	}
-	for began, rest := time.Now(), emailEndRest; ; rest = min(2*rest, emailEndRestMost) {
-		last := work.Err() != nil || time.Since(began) >= emailEndTime
-		switch err := try(); {
+		err := emails.End(ctx, id, by, o)
+		done()
+		switch {
 		case err == nil, errors.Is(err, email.ErrLost): // Also where the attempt before it landed after all.
 			return nil
 		case last:
 			return fmt.Errorf("how a step of an email ended can't be written down: %w", err)
+		case attempt == 1:
+			log.WarnContext(work, "email_step_unwritten", "email", id.String(), "error", err.Error(),
+				"detail", "how a step of this email ended can't be written down, and this server tries until it can")
 		}
 		select {
-		case <-time.After(rest):
+		case <-time.After(backoff.Doubling(attempt, emailEndRest, emailEndRestMost)):
 		case <-work.Done():
 		}
 	}
@@ -177,43 +228,32 @@ func (e *Engine) emailChecksShut(ctx context.Context, _ []emailBegun) (email.Rip
 	return email.Ripe{}, nil
 }
 
-// wordAbout is what the check says of m, which this server has claimed.
-func (e *Engine) wordAbout(ctx context.Context, book allEmails, m email.Message) (email.Outcome, error) {
-	ctx, done := context.WithTimeout(ctx, emailCheckStep)
-	defer done()
-	letter, err := e.letterOf(ctx, book, m)
-	if err != nil {
-		return email.Outcome{}, err
-	}
-	look, err := emailChecker{e}.Out(ctx, letter)
-	return email.Outcome{Word: look.Word, Silent: errors.Is(err, mailcheck.ErrNoWord)}, err
-}
-
 // letterOf is m as the check gets it.
-func (e *Engine) letterOf(ctx context.Context, book allEmails, m email.Message) (email.Letter, error) {
+func (e *Engine) letterOf(ctx context.Context, emails allEmails, m email.Message) (email.Letter, error) {
 	l := email.Letter{To: m.Party}
 	if m.Kind != email.KindAnswer { // The subject of an answer is the other side's.
 		l.Subject = m.Subject
 	}
 	var err error
-	if l.Body, err = book.Body(ctx, m.ID); err != nil {
+	if l.Body, err = emails.Body(ctx, m.ID); err != nil {
 		return email.Letter{}, fmt.Errorf("what an email of %s says can't be read: %w", m.Agent, err)
 	}
-	if l.Theirs, err = theirWords(ctx, book, m.Thread); err != nil {
+	if l.Theirs, err = theirWords(ctx, emails, m.Thread); err != nil {
 		return email.Letter{}, fmt.Errorf("what an email of %s answers can't be read: %w", m.Agent, err)
 	}
 	return l, nil
 }
 
 // theirWords is what the other side wrote in a thread and an agent has, the newest first, and
-// of a long one as much as the check compares.
-func theirWords(ctx context.Context, book allEmails, thread uuid.UUID) (string, error) {
+// of a long one as much as the check compares. ONE THAT IS LOST IS NOT PASSED OVER as one that was
+// erased is: nobody meant it to be forgotten, and without it their words could pass for a source.
+func theirWords(ctx context.Context, emails allEmails, thread uuid.UUID) (string, error) {
 	var words strings.Builder
 	f := email.Filter{Thread: thread, States: []email.State{email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed}}
 	for more := true; more && words.Len() < mailcheck.MaxTheirs; {
 		var page []email.Message
 		var err error
-		if page, more, err = book.List(ctx, f); err != nil {
+		if page, more, err = emails.List(ctx, f); err != nil {
 			return "", err
 		}
 		for _, in := range page {
@@ -221,11 +261,12 @@ func theirWords(ctx context.Context, book allEmails, thread uuid.UUID) (string, 
 			if in.Out || words.Len() >= mailcheck.MaxTheirs {
 				continue
 			}
-			body, err := book.Body(ctx, in.ID)
-			if err != nil && !errors.Is(err, email.ErrLost) { // Erased by now, so there is nothing to compare with.
+			switch body, err := emails.Body(ctx, in.ID); {
+			case err == nil:
+				words.WriteString(body.Text + "\n\n")
+			case !errors.Is(err, email.ErrLost):
 				return "", err
 			}
-			words.WriteString(body.Text + "\n\n")
 		}
 		more = more && len(page) > 0
 	}
@@ -270,75 +311,125 @@ func (e *Engine) emailDeliverable(_ context.Context, inHand []emailBegun) (r ema
 	if err := e.emailSendingShut(); err != nil {
 		return email.Ripe{}, err
 	}
-	anybody := 0
+	slow, toSlow, toAnybody := e.email.slow.receivers(), 0, 0
 	for _, m := range inHand {
-		r.Domains = append(r.Domains, m.Party.Address.Domain())
-		if !m.known {
-			anybody++
+		domain := m.Party.Address.Domain()
+		r.Domains = append(r.Domains, domain)
+		switch {
+		case slices.Contains(slow, book.Owner(domain)):
+			toSlow++
+		case !m.known:
+			toAnybody++
 		}
 	}
-	r.Known = anybody >= emailToAnybody
+	if toSlow >= emailToSlow {
+		r.Domains = append(r.Domains, slow...)
+	}
+	r.Known = toAnybody >= emailToAnybody
 	return r, nil
 }
 
 // emailTakenBefore is whether m goes to a domain that has taken an email of ours before. m is
 // among the first r.Most that were due for r, so it is among as many of known domains, if its own
 // is one.
-func emailTakenBefore(ctx context.Context, book allEmails, r email.Ripe, m email.Message) (bool, error) {
+func emailTakenBefore(ctx context.Context, emails allEmails, r email.Ripe, m email.Message) (bool, error) {
 	if r.Known {
 		return true, nil
 	}
 	r.Known = true
-	known, err := book.Due(ctx, r)
+	known, err := emails.Due(ctx, r)
 	if err != nil {
 		return false, fmt.Errorf("which domains have taken an email can't be read: %w", err)
 	}
 	return slices.ContainsFunc(known, func(o email.Message) bool { return o.ID == m.ID }), nil
 }
 
-// errEmailCut is a try that ended before its last bytes, because email went off.
-var errEmailCut = errors.New("email went off before the last bytes left")
+// emailSlow is which receivers' mail servers were slow at the last try from this server, each by
+// the domain of its owner ([book.Owner]), and since when.
+type emailSlow struct {
+	mu    sync.Mutex
+	since map[string]time.Time
+}
 
-// tryEmail tries once to deliver m, which this server has claimed as by, and is what came of
-// it.
+// receivers are those that are slow now.
+func (s *emailSlow) receivers() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	maps.DeleteFunc(s.since, func(_ string, since time.Time) bool { return time.Since(since) >= emailSlowFor })
+	return slices.Collect(maps.Keys(s.since))
+}
+
+// note keeps for how long the last try to receiver took.
+func (s *emailSlow) note(receiver string, took time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if took < emailSlowTime {
+		delete(s.since, receiver)
+		return
+	}
+	if s.since == nil {
+		s.since = map[string]time.Time{}
+	}
+	s.since[receiver] = time.Now()
+}
+
+// errEmailCut is a try that ended before its last bytes, because email went off or its time ran
+// out.
+var errEmailCut = errors.New("the try was over before the last bytes left")
+
+// tryEmail tries once to deliver message, which is m as it leaves and claimed as by, and is what
+// came of it.
 //
 // UNTIL ITS LAST BYTES MAY LEAVE A TRY ENDS WITH CTX, that is with email itself. From then on
 // the other server may have the email, and only its answer says so. So the try goes on until
 // work is over.
-func (e *Engine) tryEmail(ctx, work context.Context, book allEmails, road emailRoad, m email.Message, by string) (email.Outcome, error) {
+func (e *Engine) tryEmail(ctx, work context.Context, emails allEmails, road emailRoad, m email.Message, message []byte, by string) (email.Outcome, error) {
 	try, cut := context.WithTimeout(work, emailTryTime)
 	defer cut()
 	stays := context.AfterFunc(ctx, cut)
 	defer stays()
-	if err := e.emailSendingShut(); err != nil {
-		return email.Outcome{Due: emailAtOnce}, err
+	receiver, began, soon := book.Owner(m.Party.Address.Domain()), time.Now(), emailSlowTime
+	if slices.Contains(e.email.slow.receivers(), receiver) {
+		soon = emailTryTime
 	}
-	c := e.Company()
-	message, err := e.signedEmail(try, book, c, m)
-	if err != nil {
-		return email.Outcome{}, err
-	}
-	said, err := road.Try(try, mailout.Envelope(c.Config.Email.ServerName, m), message, func(ctx context.Context) error {
-		if lost := book.Ahead(ctx, m.ID, by); lost != nil {
+	early := time.AfterFunc(soon, cut)
+	defer early.Stop()
+	leaves := false // Whether the other server may have the whole email.
+	said, err := road.Try(try, mailout.Envelope(e.Company().Config.Email.ServerName, m), message, func(ctx context.Context) error {
+		if lost := emails.Ahead(ctx, m.ID, by); lost != nil {
 			return lost
 		}
 		// BEHIND THE BOOK'S YES, which took a moment, and so right before they leave.
-		if !stays() {
+		if !stays() || !early.Stop() {
 			return errEmailCut
 		}
-		return e.emailSendingShut()
+		shut := e.emailSendingShut()
+		leaves = shut == nil
+		return shut
 	})
 	o, came := triedEmail(said, err)
-	if try.Err() != nil && errors.Is(err, context.DeadlineExceeded) {
+	switch {
+	case leaves, o.State != "", errors.Is(err, email.ErrLost): // What was said is what counts.
+	case ctx.Err() != nil:
+		// WHATEVER THE ROAD MAKES OF IT, which can be that nobody answered.
+		o, came, err = email.Outcome{Due: emailAtOnce}, "broke_off", nil
+	case try.Err() != nil:
 		o, came, err = email.Outcome{Reason: "it took longer than a try may"}, string(smtptalk.Later), nil
+	}
+	if err == nil && ctx.Err() == nil { // Otherwise it was not the receiver who ended it.
+		e.email.slow.note(receiver, time.Since(began))
 	}
 	e.metrics.Add(metrics.EmailTries, 1, metrics.Attrs{"outcome": came})
 	return o, err
 }
 
 // signedEmail is m as it leaves.
-func (e *Engine) signedEmail(ctx context.Context, book allEmails, c *Company, m email.Message) ([]byte, error) {
-	house, domain := emailHouse(c), m.Return.Domain()
+func (e *Engine) signedEmail(ctx context.Context, emails allEmails, m email.Message) ([]byte, error) {
+	key := e.emailKey()
+	if key == nil {
+		return nil, errEmailKeyUnread
+	}
+	house, domain := emailHouse(e.Company()), m.Return.Domain()
 	var message []byte
 	if m.Kind == email.KindSentence {
 		// WRITTEN AT EACH TRY, on the settings of that moment: nobody wrote it, so the book has
@@ -349,13 +440,13 @@ func (e *Engine) signedEmail(ctx context.Context, book allEmails, c *Company, m 
 		}
 		domain = house.Domain
 	} else {
-		body, err := book.Body(ctx, m.ID)
+		body, err := emails.Body(ctx, m.ID)
 		if err != nil {
 			return nil, fmt.Errorf("the finished email of %s can't be read: %w", m.Agent, err)
 		}
 		message = body.Bytes
 	}
-	return mailout.Sign(message, domain, e.emailKey(), e.now())
+	return mailout.Sign(message, domain, key, e.now())
 }
 
 // emailHouse is the company as its agents' emails show it.

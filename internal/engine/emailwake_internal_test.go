@@ -122,11 +122,14 @@ func (b *sharedBook) End(ctx context.Context, id uuid.UUID, by string, o email.O
 func (b *sharedBook) Due(ctx context.Context, r email.Ripe) ([]email.Message, error) {
 	due, err := b.Book.Due(ctx, r)
 	b.mu.Lock()
-	after := b.atDue
+	after, unread := b.atDue, b.unread
 	b.atDue = nil
 	b.mu.Unlock()
 	if after != nil {
 		after()
+	}
+	if unread {
+		return nil, errors.New("nobody answers")
 	}
 	return due, err
 }
@@ -154,6 +157,13 @@ func (b *sharedBook) List(ctx context.Context, f email.Filter) ([]email.Message,
 		return nil, false, nil
 	}
 	return b.Book.List(ctx, f)
+}
+
+// answers has nothing be read out of it from now on, or everything again.
+func (b *sharedBook) answers(does bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.unread = !does
 }
 
 // before has run run before a text is read.
@@ -354,7 +364,7 @@ func (s *mailLoop) answers(in uuid.UUID, word email.Word, another bool) uuid.UUI
 		s.Fatalf("the answer is %q for %q: %v", got.State, got.Reason, err)
 	}
 	by := fmt.Sprintf("claim %d", s.taken)
-	if _, err := s.book.Claim(s.Context(), got.ID, by); err != nil {
+	if _, err := s.book.Claim(s.Context(), s.message(got.ID), by); err != nil {
 		s.Fatalf("claim the check of the answer: %v", err)
 	}
 	if err := s.book.End(s.Context(), got.ID, by, email.Outcome{Word: word}); err != nil {
@@ -367,7 +377,7 @@ func (s *mailLoop) answers(in uuid.UUID, word email.Word, another bool) uuid.UUI
 func (s *mailLoop) sends(in uuid.UUID, state email.State) uuid.UUID {
 	s.Helper()
 	id, by := s.answers(in, email.WordSend, false), "delivery"
-	if _, err := s.book.Claim(s.Context(), id, by); err != nil {
+	if _, err := s.book.Claim(s.Context(), s.message(id), by); err != nil {
 		s.Fatalf("claim the delivery of the answer: %v", err)
 	}
 	if err := s.book.Ahead(s.Context(), id, by); err != nil {

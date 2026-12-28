@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/recordseal"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/signedask"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/words"
@@ -115,6 +116,9 @@ func BrokerRemoveWait() time.Duration { return jsprovision.Budget(true) + broker
 // they name no client listener.
 type brokerMembership interface {
 	MetaGroup() (jetstream.MetaGroup, error)
+	// Stores is what each member of the group says of its own store now
+	// ([jetstream.Server.Stores]).
+	Stores(ctx context.Context) ([]shortcopy.Member, error)
 	RemovePeer(ctx context.Context, peer string) error
 	// ClientListener is the member's loopback client listener, where an
 	// operator's nats tool reaches its broker with the operator key
@@ -369,6 +373,7 @@ func (r brokerRequest) Binding() (string, time.Time) { return r.ID, r.Deadline }
 
 const (
 	brokerOpGroup  = "group"
+	brokerOpStores = "stores"
 	brokerOpRemove = "remove"
 )
 
@@ -380,8 +385,11 @@ type brokerReply struct {
 	// empty only where the request could not be read at all.
 	Request string               `json:"request,omitempty"`
 	Group   *jetstream.MetaGroup `json:"group,omitempty"`
-	Code    string               `json:"code,omitempty"`
-	Detail  string               `json:"detail,omitempty"`
+	// Stores is what each member that the answering one could ask says of its
+	// own store, beside the group they are counted in.
+	Stores []shortcopy.Member `json:"stores,omitempty"`
+	Code   string             `json:"code,omitempty"`
+	Detail string             `json:"detail,omitempty"`
 	// Boot is, on a [brokerCodeRestarted] reply and only there, the boot that
 	// answered (incarnation.New): the one its asker asks again
 	// ([FleetBroker.ask]).
@@ -615,6 +623,8 @@ func (e *Engine) runBroker(ctx context.Context, req brokerRequest) brokerReply {
 			return replyFor(e.id, err)
 		}
 		return brokerReply{Node: e.id, Group: &group}
+	case brokerOpStores:
+		return e.storesHere(ctx)
 	case brokerOpRemove:
 		return e.removeHere(ctx, req.Peer, req.Node,
 			iam.Actor{Name: req.By, Kind: req.ByKind, OperatorID: req.OperatorID}, req.From)
@@ -895,34 +905,55 @@ func (e *Engine) presentNodes(all fleetWhere) map[string]presentNode {
 	return live
 }
 
-// readGroup reads the metadata group from this member in process, or else
-// from whichever other member reports it first. EVERY OTHER MEMBER AT ONCE,
-// within one [brokerReadWait]: asked in turn, a member that died with its
-// presence lease still live would spend the whole wait. When none reports it,
-// the others' reasons or silence are what the listing says. The last value is
-// Solo: a lone member configured unclustered ([jetstream.ErrNoMetaGroup]),
-// which is a state; a clustered member whose group is down never is.
+// readGroup reads the metadata group from the first member to report it. When
+// none does, the others' reasons or silence are what the listing says. The last
+// value is Solo.
 func (f *FleetBroker) readGroup(ctx context.Context, live map[string]presentNode) (
 	*jetstream.MetaGroup, string, string, bool) {
 
+	var first *brokerReply
+	why, solo := f.reports(ctx, live, brokerOpGroup, func(reply brokerReply) bool {
+		first = &reply
+		return true
+	})
+	switch {
+	case solo:
+		return nil, "", "", true
+	case first != nil:
+		return first.Group, first.Node, "", false
+	case len(why) == 0:
+		return nil, "", "no live node advertises a member of the fleet's broker, so " +
+			"there is nobody to read the metadata group from", false
+	default:
+		return nil, "", "no member reported the metadata group: " + joinReasons(why), false
+	}
+}
+
+// reports hands told the answers to op, a read, until it reports that it has
+// enough: this member's in process, and else that of each other member of live
+// as it comes. EVERY OTHER MEMBER AT ONCE, within one [brokerReadWait]: asked in
+// turn, a member that died with its presence lease still live would spend the
+// whole wait. why is the reason or the silence of each that gave none, empty
+// where there was nobody to ask. solo is a lone member configured unclustered
+// ([jetstream.ErrNoMetaGroup]), which is a state; a clustered member whose group
+// is down never is.
+func (f *FleetBroker) reports(ctx context.Context, live map[string]presentNode, op string,
+	told func(brokerReply) (enough bool)) (why []string, solo bool) {
+
 	local, remote := f.askOrder(live, "")
-	var why []string
 	if local {
-		group, err := f.e.backends.broker.MetaGroup()
-		if err == nil {
-			return &group, f.e.id, "", false
+		here := f.e.runBroker(ctx, brokerRequest{Op: op})
+		switch {
+		case here.Group == nil && len(remote) == 0 && here.Code == brokerCodeNoGroup:
+			return nil, true
+		case here.Group == nil:
+			why = append(why, f.e.id+": "+here.Detail)
+		case told(here):
+			return why, false
 		}
-		if len(remote) == 0 && errors.Is(err, jetstream.ErrNoMetaGroup) {
-			return nil, "", "", true
-		}
-		why = append(why, fmt.Sprintf("%s: %v", f.e.id, err))
 	}
 	if len(remote) == 0 {
-		if len(why) == 0 {
-			return nil, "", "no live node advertises a member of the fleet's broker, so " +
-				"there is nobody to read the metadata group from", false
-		}
-		return nil, "", "no member reported the metadata group: " + joinReasons(why), false
+		return why, false
 	}
 	readCtx, cancel := context.WithTimeout(ctx, brokerReadWait)
 	defer cancel()
@@ -935,8 +966,7 @@ func (f *FleetBroker) readGroup(ctx context.Context, live map[string]presentNode
 	answers := make(chan answer, len(remote))
 	for _, member := range remote {
 		go func() {
-			reply, how, err := f.ask(readCtx, member,
-				brokerRequest{Op: brokerOpGroup, From: f.e.id})
+			reply, how, err := f.ask(readCtx, member, brokerRequest{Op: op, From: f.e.id})
 			answers <- answer{member: member, reply: reply, how: how, err: err}
 		}()
 	}
@@ -947,16 +977,16 @@ func (f *FleetBroker) readGroup(ctx context.Context, live map[string]presentNode
 			why = append(why, a.err.Error())
 		case a.how == askSilent:
 			why = append(why, a.member.node+" did not answer")
-		case a.reply.Group != nil:
+		case a.reply.Group == nil:
+			why = append(why, fmt.Sprintf("%s: %v", a.member.node, a.reply.errorOf()))
+		case told(a.reply):
 			// THE REST ARE ABANDONED: the deferred cancel ends their asks,
 			// and the buffered channel keeps any from blocking.
-			return a.reply.Group, a.reply.Node, "", false
-		default:
-			why = append(why, fmt.Sprintf("%s: %v", a.member.node, a.reply.errorOf()))
+			return why, false
 		}
 	}
 	slices.Sort(why)
-	return nil, "", "no member reported the metadata group: " + joinReasons(why), false
+	return why, false
 }
 
 // brokerFindings holds what the nodes advertise against what the metadata
@@ -1015,7 +1045,7 @@ func brokerFindings(live map[string]presentNode, away map[string]coord.NodeAway,
 			out = append(out, BrokerFinding{Kind: BrokerUnknownKind, Node: id,
 				Detail: "its presence advertises no broker kind this build knows — " +
 					"a kind a newer build added — so it is counted as a member wherever " +
-					"that is the safe reading, a capacity seal included"})
+					"that is the safe reading"})
 		case group != nil && profile.Broker == placement.BrokerMember &&
 			!group.Counts(raftpeer.IDOf(id)):
 			out = append(out, BrokerFinding{Kind: BrokerNotInGroup, Node: id,

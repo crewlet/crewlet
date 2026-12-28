@@ -4,7 +4,7 @@ import "strings"
 
 // THE KEY GRAMMAR: how a coordination key is built out of escaped segments.
 // Every key class the fleet holds is built here (a node's positions, a trim
-// floor, a hold, a backup point, a capacity operation), from ids, stream names
+// floor, a hold, a backup point, a node's admission), from ids, stream names
 // and node ids that can carry a byte a subject token cannot ([DocumentKey]).
 
 // KeySeparator is what joins a key's segments.

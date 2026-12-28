@@ -604,23 +604,20 @@ func TestTheUnitRoomReconcileWritesOnlyForAnActivatedChatletCompany(t *testing.T
 	}
 }
 
-// A NODE IN A CAPACITY WINDOW OPENS NO UNIT ROOM — at boot or on an apply.
+// A NODE IN MAINTENANCE MODE OPENS NO UNIT ROOM — at boot or on an apply.
 //
 // The reconcile writes through [Engine.ChatStore], [Engine.writeSide]'s, nil in
-// `maintenance` and `seal`: a window is measured against the logs holding
-// still, and a seal's acknowledgement is evidence only because nothing writes.
-// [TestANodeInACapacityWindowAppendsNothingToItsLogs] boots unactivated with no
+// that mode: nothing is added to the logs while the company's files are moved.
+// [TestANodeInMaintenanceModeAppendsNothingToItsLogs] boots unactivated with no
 // units and never reaches a writer, so this boots an activated company with a
 // unit and asks again through an apply.
 //
 // THE CONTROL is the same boot in `normal` opening the room, or a node that
 // never wrote anywhere would pass.
-func TestANodeInACapacityWindowOpensNoUnitRoom(t *testing.T) {
+func TestANodeInMaintenanceModeOpensNoUnitRoom(t *testing.T) {
 	t.Parallel()
 	doc := strings.Replace(unitRoomChart, "CHAT", "", 1)
-	for _, mode := range []statelog.MaintenanceMode{
-		statelog.ModeMaintenance, statelog.ModeSeal, statelog.ModeNormal,
-	} {
+	for _, mode := range []statelog.MaintenanceMode{statelog.ModeMaintenance, statelog.ModeNormal} {
 		t.Run(string(mode), func(t *testing.T) {
 			t.Parallel()
 			e, js := aNodeWithCompanyInMode(t, mode, doc, chartAt)

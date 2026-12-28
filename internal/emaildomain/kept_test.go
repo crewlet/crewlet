@@ -58,7 +58,7 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := n.Claim(t.Context(), draft.ID, "check"); err != nil {
+	if _, err := n.Claim(t.Context(), email.Message{ID: draft.ID, State: email.StateChecking}, "check"); err != nil {
 		t.Fatal(err)
 	}
 	now = now.Add(time.Second) // so that the sentence in its place is younger

@@ -96,6 +96,16 @@ type LaneRecord struct {
 	Identity *IdentityRecord `json:"identity,omitempty"`
 }
 
+// Applying is the setting the vendor is still applying on fleet, nil where none is: the last
+// sync ended well, and what it wrote settles. A vendor that is read before then may answer
+// with what was there before the write, which is nobody's change.
+func (lr LaneRecord) Applying(fleet fleettime.Clock) *Desired {
+	if lr.Sync == nil || lr.Sync.Outcome != OutcomeOK || !lr.Settling.active(fleet) {
+		return nil
+	}
+	return lr.Applied
+}
+
 // GrantWords is one seat's grant at a lane in its vendor's names: the levels
 // its level is (one, or each of a set), and the names of its scope entries the
 // vendor names apart from their ids.

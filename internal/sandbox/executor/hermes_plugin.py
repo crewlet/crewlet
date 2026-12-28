@@ -464,6 +464,7 @@ class _Held:
         self.running, self.held, self.own, self.steps = False, False, False, 0
         self.said, self.untold, self.waits = None, "", ""  # the last two, what the run's log says it goes without
         self.unheard, self.marked, self.rested = [], set(), 0.0
+        self.opened, self.started_in = 0, {}  # when the turn under way opened, and the turn each command was started in
         self.heard, self.asks = 0.0, 0  # when a turn of Hermes's own was last heard of, and the asks since
 
     def started(self, message):
@@ -478,7 +479,10 @@ class _Held:
                 self._end("")  # it ended unsaid (_unsaid), and the next turn is here
             if self.running and not given:
                 return
+            if self.running:
+                self._say()  # its end went unheard, and what it started is its own
             self.running, self.held, self.own = True, False, not given
+            self.opened = int(time.time() * 1000)
             self._hears()
             named = message if isinstance(message, str) else json.dumps(message, default=str)
             self._unmark()
@@ -592,6 +596,9 @@ class _Held:
             shells = registry.list_sessions()
             work = [{"id": p["session_id"], "command": p.get("command") or ""} for p in shells
                     if p.get("status") == "running"]
+            # EACH TURN'S END LOOKS, so a command new to a look was started in the turn under way.
+            self.started_in = {w["id"]: self.started_in.get(w["id"], self.opened) for w in work}
+            work = [{**w, "turn_opened_ms": self.started_in[w["id"]]} for w in work]
             if not self.running:
                 over = [p["session_id"] for p in shells if p.get("status") != "running" and p.get("notify_on_complete")]
                 self._mark(registry, [w["id"] for w in work], over)

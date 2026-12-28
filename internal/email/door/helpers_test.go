@@ -452,15 +452,15 @@ func (w *world) answers() email.Message {
 	ctx, in := w.t.Context(), w.has()[0]
 	s, err := w.book.Write(ctx, email.Draft{ID: uuid.New(), Thread: in.Thread, Answers: in.ID, Given: []uuid.UUID{in.ID}, Agent: in.Agent,
 		Body: email.Body{Text: "It costs 20.", Bytes: []byte("It costs 20.")}})
-	step := func(by string, o email.Outcome) {
-		_, no := w.book.Claim(ctx, s.ID, by)
+	step := func(by string, of email.State, o email.Outcome) {
+		_, no := w.book.Claim(ctx, email.Message{ID: s.ID, State: of}, by)
 		if err = errors.Join(err, no); o.State != "" {
 			err = errors.Join(err, w.book.Ahead(ctx, s.ID, by))
 		}
 		err = errors.Join(err, w.book.End(ctx, s.ID, by, o))
 	}
-	step("the check", email.Outcome{Word: email.WordSend})
-	step("the delivery", email.Outcome{State: email.StateDelivered})
+	step("the check", email.StateChecking, email.Outcome{Word: email.WordSend})
+	step("the delivery", email.StateWaiting, email.Outcome{State: email.StateDelivered})
 	list, _, no := w.book.List(ctx, email.Filter{ID: s.ID})
 	if err = errors.Join(err, no); err != nil || len(list) != 1 {
 		w.t.Fatalf("maya could not answer: %v", err)

@@ -232,7 +232,10 @@ func (t *ModuleTool) apply(ctx context.Context, c planned, p *plan.Plan) tools.R
 			return t.moved(ctx, c, p)
 		}
 	}
-	done := p.Make(within)
+	done, left := p.Make(within)
+	if left != nil {
+		log.WarnContext(ctx, "module_call_left_begun", "tool", t.Name(), "account", p.Account.ID, "error", left.Error())
+	}
 	r := c.record(p, done...)
 	switch {
 	case r.Failure != "":
@@ -241,6 +244,9 @@ func (t *ModuleTool) apply(ctx context.Context, c planned, p *plan.Plan) tools.R
 		t.outcome(ctx, t.ledger.Applied, r)
 	default:
 		t.outcome(ctx, t.ledger.Made, r)
+	}
+	if p.Staged && r.Failure != "" {
+		return t.undone(ctx, c.turn, done, left)
 	}
 	return t.became(ctx, c.turn, p, done)
 }
@@ -338,7 +344,7 @@ type moduleDone struct {
 
 type moduleRequest struct {
 	Does   string       `json:"does" untrusted:"name"`
-	State  plan.Outcome `json:"state"` // `outcome` is a write to the engine's own estate
+	State  plan.Outcome `json:"state,omitempty"` // `outcome` is a write to the engine's own estate
 	Answer string       `json:"answer,omitempty" untrusted:"fence"`
 
 	// Why is the engine's sentence, with the app's own quoted in it.
@@ -392,6 +398,27 @@ func (t *ModuleTool) became(ctx context.Context, turn *turnctx.Turn, p *plan.Pla
 	if cause != nil {
 		res.Failed, res.Cause = true, cause
 	}
+	return res
+}
+
+// undone is what the agent is told of a staged call that was not done: the request that
+// stopped it, and why. IT IS ONE THING, and so are the words of it: nothing was changed, or
+// nobody knows whether all of it was.
+func (t *ModuleTool) undone(ctx context.Context, turn *turnctx.Turn, done []plan.Done, left error) tools.Result {
+	d := done[slices.IndexFunc(done, func(d plan.Done) bool { return d.Outcome != plan.Made })]
+	why, cause := t.oneFailed(ctx, turn, d.Err)
+	all := moduleDone{Note: "Nothing was changed: one request on the way was not done.", Requests: []moduleRequest{{Does: d.Does, Why: why}}}
+	switch {
+	case errors.Is(cause, tools.ErrOutcomeUnknown):
+		all.Note = "It may have been done. Look before you call it again, since it could then be done twice."
+	case left != nil:
+		all.Note += " What was begun may still be there, and takes no effect."
+	}
+	res, err := vendorAnswer(ctx, turn, turn.Handle(), t.Name(), all, "")
+	if err != nil {
+		return faulted(ctx, t.Name(), err, t.Name()+": what came of it can't be shown. "+all.Note)
+	}
+	res.Failed, res.Cause = true, cause
 	return res
 }
 

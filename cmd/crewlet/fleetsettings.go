@@ -7,20 +7,27 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
 // `crewlet fleet settings`: what one node runs with, and what gives each value, as the node itself says it. Any
-// node answers for any other, so it is a client of GET /fleet/settings/{node} (internal/engine/nodesettings.go).
+// node answers for any other, so it is a client of GET /fleet/settings/{node} (internal/engine/nodesettings.go). Where it
+// names no node it says what the whole fleet has one value of (fleetwide.go).
 
-const fleetSettingsUsage = "usage: crewlet fleet settings <node-id> [<config.yaml>] [-all] [-json] [-api URL]"
+const fleetSettingsUsage = "usage: crewlet fleet settings <node-id> [<config.yaml>] [-all] [-json] [-api URL]\n" +
+	"       crewlet fleet settings [-config <config.yaml>] [-json] [-api URL]"
 
 // nodeSettingsView is its answer: a shape of this command's own, for [brokerView]'s reason.
 type nodeSettingsView struct {
@@ -60,9 +67,12 @@ func fleetSettings(environ config.Source, args []string, stdout, stderr io.Write
 	if err != nil {
 		return err
 	}
-	if node == "" {
+	switch {
+	case node == "" && all:
 		fmt.Fprintln(stderr, fleetSettingsUsage)
 		return errUnnamedNode
+	case node == "":
+		return fleetWideSettings(client, asJSON, stdout)
 	}
 	path := "/fleet/settings/" + url.PathEscape(node)
 	if !all {
@@ -93,11 +103,11 @@ func renderNodeSettings(w io.Writer, v nodeSettingsView, all bool) error {
 		fmt.Fprintln(tw, "SETTING\tVALUE\tFROM")
 		for _, s := range v.Effective {
 			from := map[string]string{string(config.FromFile): "the file", string(config.FromFlag): s.By,
-				string(config.FromEnvironment): s.By}[s.From]
+				string(config.FromEnvironment): s.By, string(config.FromFleet): "the whole fleet"}[s.From]
 			if from == "" {
 				from = s.From
 			}
-			fmt.Fprintf(tw, "%s\t%s\t%s\n", s.Path, settingText(s.Value), from)
+			fmt.Fprintf(tw, "%s\t%s\t%s\n", s.Path, sizeSaid(s.Path, settingText(s.Value)), from)
 		}
 		if err := tw.Flush(); err != nil {
 			return err
@@ -164,6 +174,30 @@ func settingText(value json.RawMessage) string {
 		return text
 	}
 	return string(value)
+}
+
+// sizeGiven is a number of bytes in the words that [sizeSaid] says one in, the space left out where the shell would split them.
+var sizeGiven = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)?) ?([KMGT])iB$`)
+
+// sizeSaid is text, what the setting at path has, as a person reads it: 16 GiB for a number of bytes, and any other as it is.
+func sizeSaid(path, text string) string {
+	if n, err := strconv.ParseInt(text, 10, 64); err == nil && n > 0 && config.CountsBytes(path) {
+		return objstore.SizeAbout(n)
+	}
+	return text
+}
+
+// sizeOf is what text, given to the setting at path, comes to in bytes, and false where it is no size in words.
+func sizeOf(path, text string) (int64, bool) {
+	said := sizeGiven.FindStringSubmatch(text)
+	if said == nil || !config.CountsBytes(path) {
+		return 0, false
+	}
+	n, err := strconv.ParseFloat(said[1], 64)
+	for range strings.Index("KMGT", said[2]) + 1 {
+		n *= 1024
+	}
+	return int64(math.Round(n)), err == nil && n < math.MaxInt64
 }
 
 // errUnnamedNode is a command that takes a node's id and was given none.

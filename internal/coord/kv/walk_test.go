@@ -260,7 +260,7 @@ func TestAnAbandonedWalkLeavesNoConsumer(t *testing.T) {
 
 // A FAILED LISTING NAMES THE LISTING, not the bucket it lives in: eight key
 // classes share the positions register, and "read crewlet_positions" names
-// none of the trim floors, trim holds or maintenance acknowledgements, three
+// none of the trim floors, trim holds or admissions, three
 // very different outages.
 func TestAFailedListingNamesTheListingRatherThanTheBucket(t *testing.T) {
 	t.Parallel()

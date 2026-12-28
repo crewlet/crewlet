@@ -35,7 +35,7 @@ func (m NodeMemory) said() string {
 	var kept []words.Said
 	keep := func(bytes int64, what string) {
 		if bytes > 0 {
-			kept = append(kept, words.Said(bytesHuman(bytes)+" for "+what))
+			kept = append(kept, words.Said(BytesSaid(bytes)+" for "+what))
 		}
 	}
 	keep(m.Runtime, "the Go runtime's pools and buffers")
@@ -52,6 +52,6 @@ func (m NodeMemory) said() string {
 	}
 	keep(m.Floor, "its background work's floor")
 	return fmt.Sprintf("When it started, this node had %s of memory and set aside %s; what was left serves git "+
-		"and adds to the background work. It needs at least %s to keep that floor.", bytesHuman(m.Memory),
-		words.And(kept), bytesHuman(m.Needed))
+		"and adds to the background work. It needs at least %s to keep that floor.", BytesSaid(m.Memory),
+		words.And(kept), BytesSaid(m.Needed))
 }

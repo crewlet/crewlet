@@ -61,7 +61,7 @@ func (e *Engine) programOf(name string, m config.Module, d *module.Definition) h
 
 // ModuleAsker makes what asks the program of c's module. sender sends its requests, and
 // stored is what it is told of the settings: what is typed, for the form's Test
-// ([connection.Asks]).
+// ([connection.Means]).
 func (e *Engine) ModuleAsker(c *connection.Connection, sender *call.Caller, stored connection.Stored) (*ask.Asker, error) {
 	return ask.New(ask.Options{Definition: c.Module, Connection: c.Name, Program: e.programOf(c.Installed, c.Package, c.Module),
 		Runner: e.programs(), Sender: sender, Stored: stored, Addresses: e.agentAddresses(c),

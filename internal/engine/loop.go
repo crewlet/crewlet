@@ -69,3 +69,13 @@ func sayFailing(ctx context.Context, said string, err error, failing, passing, d
 	}
 	return err.Error()
 }
+
+// sleep waits, or returns early when the context ends.
+func sleep(ctx context.Context, d time.Duration) {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+	case <-t.C:
+	}
+}

@@ -25,7 +25,7 @@ export const GATE_ACTIONS = [
   "force",
   "other_node",
   "reanchor",
-  "set_capacity",
+  "more_room",
   "restore",
   "wait",
 ] as const;
@@ -46,7 +46,7 @@ export const GATE_ACTIONS_KEEPING_OPERATION = [
   "retry_same_op",
   "other_node",
   "reanchor",
-  "set_capacity",
+  "more_room",
 ] as const;
 
 /**
