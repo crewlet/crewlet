@@ -43,6 +43,8 @@ var fates = map[email.State]fate{
 				return "the address does not exist."
 			case WhyTried:
 				return "it was tried for days, and their mail server never took it."
+			case WhyUnfit:
+				return "Crewlet could not send it as it was written. That is no fault of theirs or yours."
 			}
 			return "their mail server did not take it."
 		},

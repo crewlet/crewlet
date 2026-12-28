@@ -27,6 +27,8 @@ const (
 	ReasonNotRewritten = "not_rewritten"
 	// ReasonTries is one that was tried until nobody would try any longer.
 	ReasonTries = "tries"
+	// ReasonUnfit is one that no server can take as it is written.
+	ReasonUnfit = "unfit"
 	// ReasonDomain is one from an address that the company has no longer.
 	ReasonDomain = "domain"
 	// ReasonGone is an address that does not exist.
