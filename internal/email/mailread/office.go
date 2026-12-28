@@ -261,6 +261,9 @@ type officeXML struct {
 	depth int // how many elements are open
 	err   error
 
+	at           int64 // how many bytes of the part were taken
+	last, before byte  // the last two of them
+
 	pass   string // the open element of which nothing more is looked at, by its name without a prefix
 	passed bool   // whether that left out an element
 
@@ -281,11 +284,22 @@ func (x *officeXML) ReadByte() (byte, error) {
 		return x.passOver()
 	}
 	x.token++
+	x.at++
 	x.r.unpacked++
 	if x.token > maxOfficeToken || x.r.unpacked > maxUnpacked {
 		return 0, unreadLong
 	}
-	return x.in.ReadByte()
+	c, err := x.in.ReadByte()
+	x.before, x.last = x.last, c
+	return c, err
+}
+
+// leave passes over all that stands in the element e, which was begun last. No element of its
+// name may stand in it.
+func (x *officeXML) leave(e *officeTag) {
+	if x.before != '/' { // else it has ended in its tag
+		x.pass = e.name[strings.IndexByte(e.name, ':')+1:]
+	}
 }
 
 // passOver goes on to the end tag of the element that is passed over, and returns the sign that
@@ -298,6 +312,7 @@ func (x *officeXML) passOver() (byte, error) {
 			if part, err = x.in.ReadSlice(end[len(end)-1]); errors.Is(err, bufio.ErrBufferFull) {
 				err = nil
 			}
+			x.at += int64(len(part))
 			if x.r.unpacked += len(part); x.r.unpacked > maxUnpacked || !x.r.spend(10+len(part)) {
 				err = unreadLong
 			}

@@ -29,7 +29,7 @@ type officeText struct {
 	notes    map[string]int // the footnotes that the text named so far, by what they are counted as
 	comments map[string]string
 
-	wide, high float64 // of a slide
+	unseen map[int64]SignKind // the things of a slide that nobody sees where they lie, by how far in its part their tags end
 }
 
 // wordField is a part of a text that Word works out, such as the number of a page: how that
@@ -188,26 +188,20 @@ func (w *officeText) element(e *officeTag, l *officeLook) {
 	case "w:altChunk":
 		w.mark("a part in another format, which was not read")
 
-	case "w:r", "a:r", "a:fld", "sp":
+	case "w:r", "a:r", "a:fld":
 		w.linked(&next, false)
+	case "sp", "pic", "graphicFrame":
+		next.way = cmp.Or(next.way, w.unseen[w.x.at])
+		// What a picture in a letter shows is said around it.
+		w.linked(&next, e.name == "graphicFrame" || e.name == "pic" && w.styles == nil)
 	case "w:hyperlink":
 		next.link = w.r.linkOf(w.uses, e.used())
 		w.linked(&next, false)
 	case "w:fldSimple":
 		next.link = w.linkIn(e.attr("instr"))
 		w.linked(&next, false)
-	case "inline", "anchor", "graphicFrame", "w:pict", "w:object":
+	case "inline", "anchor", "w:pict", "w:object":
 		w.linked(&next, true)
-	case "pic": // in a letter what is around it says what it shows
-		w.linked(&next, w.styles == nil)
-	case "grpSp":
-		wide := w.wide
-		w.x.each(func(e *officeTag) {
-			if w.element(e, &next); e.name == "grpSpPr" {
-				w.wide = 0 // the places in a group are not those of the slide
-			}
-		})
-		w.wide = wide
 	case "w:instrText":
 		if n := len(w.fields) - 1; n >= 0 {
 			w.fields[n].code = textcut.Bytes(w.fields[n].code+w.x.text(), maxLink)
@@ -545,30 +539,19 @@ func (w *officeText) named(e *officeTag, l *officeLook) {
 	})
 }
 
-// shape reads what a shape fills itself with, and where on a slide it stands. One that does not
-// say what it is filled with has that from elsewhere.
+// shape reads what is behind the text of a shape. One that does not say what fills it has that
+// from elsewhere.
 func (w *officeText) shape(l *officeLook) {
 	was := l.behind
 	l.behind = &pattern
 	w.x.each(func(e *officeTag) {
-		switch e.name {
-		case "a:solidFill":
-			l.behind = w.filled()
-		case "a:noFill":
+		switch fill := w.fillOf(e); {
+		case e.name == "a:noFill":
 			l.behind = was
-		case "a:xfrm":
-			var x, y, wide, high float64
-			w.x.each(func(e *officeTag) {
-				switch e.name {
-				case "a:off":
-					x, y = e.number("x", 0), e.number("y", 0)
-				case "a:ext":
-					wide, high = e.number("cx", 0), e.number("cy", 0)
-				}
-			})
-			if w.wide > 0 && (x >= w.wide || y >= w.high || wide > 0 && x+wide <= 0 || high > 0 && y+high <= 0) {
-				l.way = SignOffPage
-			}
+		case fill != nil:
+			l.behind = fill
+		case e.name == "a:custGeom":
+			w.x.leave(e)
 		}
 	})
 }

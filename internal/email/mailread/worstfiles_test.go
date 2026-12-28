@@ -285,6 +285,22 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 				"ppt/presentation.xml":  `<p:presentation` + officeNames + `><p:sldIdLst>` + strings.Repeat(`<p:sldId r:id="rId2"/>`, 500_000) + `</p:sldIdLst></p:presentation>`,
 			})))
 		},
+		"boxes behind one another": func() []byte {
+			const own = `<a:xfrm><a:off x="9" y="9"/><a:ext cx="9" cy="9"/></a:xfrm><a:prstGeom prst="rect"/><a:pattFill/>`
+			return withFile("a.pptx", []byte(slidesOf(t, slide(`<p:sp><p:spPr>`+strings.ReplaceAll(own, "9", "99")+`</p:spPr></p:sp>`+strings.Repeat(`<p:sp><p:spPr>`+own+`</p:spPr></p:sp>`, 60_000)), nil)))
+		},
+		"boxes that say nothing": func() []byte {
+			return withFile("a.pptx", []byte(slidesOf(t, slide(strings.Repeat(`<p:sp/>`, 2_000_000)), nil)))
+		},
+		"points of a shape": func() []byte {
+			return withFile("a.pptx", []byte(slidesOf(t, slide(shape(`<a:custGeom>`+strings.Repeat(`<a:pt x="1" y="1"/>`, 500_000)+`</a:custGeom>`, "", "a")), nil)))
+		},
+		"boxes over the cells of a table": func() []byte {
+			anchor := `<xdr:twoCellAnchor><xdr:to><xdr:col>99</xdr:col><xdr:row>999999</xdr:row></xdr:to>` + strings.ReplaceAll(shape(`<a:xfrm><a:off x="0" y="0"/><a:ext cx="9" cy="9"/></a:xfrm><a:prstGeom prst="rect"/><a:pattFill/>`, "", ""), "p:", "xdr:") + `</xdr:twoCellAnchor>`
+			return book("<sheetData>"+strings.Repeat("<row><c><v>1</v></c></row>", 10_000)+"</sheetData>", map[string]string{
+				"xl/drawings/drawing1.xml": `<xdr:wsDr` + officeNames + `>` + strings.Repeat(anchor, 30_000) + `</xdr:wsDr>`,
+			})
+		},
 		"slides that are one": func() []byte {
 			return withFile("a.pptx", []byte(slidesOf(t, slide(strings.Repeat(shape("", "", " "), 20_000)), map[string]string{
 				"ppt/presentation.xml": `<p:presentation` + officeNames + `><p:sldIdLst>` + strings.Repeat(`<p:sldId r:id="rId2"/>`, 500_000) + `</p:sldIdLst></p:presentation>`,

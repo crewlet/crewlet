@@ -82,11 +82,14 @@ func excelOf(t testing.TB, table string, more map[string]string) string {
 			`<numFmt numFmtId="165" formatCode="_-* #,##0.00\ &quot;&#8364;&quot;_-;\-* #,##0.00\ &quot;&#8364;&quot;_-"/>` +
 			`<numFmt numFmtId="166" formatCode="[White]0"/><numFmt numFmtId="167" formatCode="[h]:mm"/><numFmt numFmtId="168" formatCode="&quot; &quot;"/>` +
 			`<numFmt numFmtId="169" formatCode="[$$-409]#,##0.0;[Red]\([$$-409]#,##0.0\);&quot;none&quot;"/><numFmt numFmtId="170" formatCode="€0;;;&quot;fine&quot;"/></numFmts>` +
-			`<fonts><font><sz val="11"/></font><font><color rgb="FFFFFFFF"/></font><font><color theme="0"/></font><font><sz val="1"/></font></fonts>` +
-			`<fills><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF000080"/></patternFill></fill></fills>` +
+			`<fonts><font><sz val="11"/></font><font><color rgb="FFFFFFFF"/></font><font><color theme="0"/></font><font><sz val="1"/></font>` +
+			`<font><color indexed="9"/></font><font><color indexed="8"/></font><font><color theme="0" tint="-0.5"/></font></fonts>` +
+			`<fills><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FF000080"/></patternFill></fill>` +
+			`<fill><patternFill patternType="solid"><fgColor indexed="64"/></patternFill></fill><fill><patternFill patternType="gray125"><fgColor indexed="64"/></patternFill></fill></fills>` +
 			`<cellStyleXfs><xf numFmtId="164"/></cellStyleXfs><cellXfs><xf/>` + // the styles of the cells, counted from 0:
 			`<xf fontId="1"/><xf fontId="2"/><xf fontId="3"/><xf numFmtId="164"/><xf numFmtId="166"/><xf fontId="1" fillId="1"/>` + // 1 to 6: hidden, and seen
 			`<xf numFmtId="14"/><xf numFmtId="165"/><xf numFmtId="10"/><xf numFmtId="167"/><xf numFmtId="168"/><xf numFmtId="22"/><xf numFmtId="169"/><xf numFmtId="170"/>` + // 7 to 14
+			`<xf fontId="4"/><xf fontId="5"/><xf fontId="6"/><xf fontId="5" fillId="2"/><xf fontId="5" fillId="3"/>` + // 15 to 19
 			`</cellXfs></styleSheet>`,
 		"xl/sharedStrings.xml": officeWords + `<sst` + excelNames + `><si><t>Item</t></si><si><t xml:space="preserve">Lamp </t></si>` +
 			`<si><r><t>in </t></r><r><rPr><b/></rPr><t>stock</t></r><rPh sb="0" eb="1"><t>PHONETIC</t></rPh></si>` +
@@ -102,7 +105,7 @@ func slidesOf(t testing.TB, slide string, more map[string]string) string {
 		"ppt/_rels/presentation.xml.rels": usedBy("rId1", "slide", "slides/slide2.xml", "rId2", "slide", "slides/slide1.xml"),
 		"ppt/slides/slide1.xml":           officeWords + slide,
 		"ppt/slides/_rels/slide1.xml.rels": usedBy("rId1", "notesSlide", "../notesSlides/notesSlide1.xml", "rId2", "hyperlink", "!https://example.com/more",
-			"rId3", "chart", "../charts/chart1.xml", "rId4", "diagramData", "../diagrams/data1.xml"),
+			"rId3", "chart", "../charts/chart1.xml", "rId4", "diagramData", "../diagrams/data1.xml", "rId5", "image", "../media/image1.jpg"),
 	}, more)
 }
 

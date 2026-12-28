@@ -61,8 +61,8 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 				`<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>`,
 		})
 	}
-	table := func(look string) string {
-		return `<w:tbl><w:tblPr>` + look + `</w:tblPr><w:tr><w:tc>` + run("") + `</w:tc></w:tr></w:tbl>`
+	table := func(look, letters string) string {
+		return `<w:tbl><w:tblPr>` + look + `</w:tblPr><w:tr><w:tc>` + run(letters) + `</w:tc></w:tr></w:tbl>`
 	}
 	const other = `<zzz:x xmlns:zzz="http://schemas.microsoft.com/office/word/2099/wordml">`
 	drawing := func(own, about string) string {
@@ -146,6 +146,8 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"one by what all of the letter has":      {"a.docx", word(run(""), `<w:docDefaults><w:rPrDefault><w:rPr><w:color w:val="FEFEFE"/></w:rPr></w:rPrDefault></w:docDefaults>`), word(run(""), `<w:docDefaults><w:rPrDefault><w:rPr><w:color w:val="auto"/></w:rPr></w:rPrDefault></w:docDefaults>`), same},
 		"a white word":                           {"a.docx", word(run(`<w:color w:val="FFFFFF"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:fill="000080"/>`), ""), same},
 		"one in a color of the theme":            {"a.docx", themed("accent1"), themed("text1"), same},
+		"one on a pattern":                       {"a.docx", word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="clear" w:color="000000" w:fill="FFFFFF"/>`), ""), word(run(`<w:color w:val="FFFFFF"/><w:shd w:val="pct50" w:color="000000" w:fill="FFFFFF"/>`), ""), same},
+		"one in a table with a look":             {"a.docx", word(table(`<w:tblStyle w:val="X"/>`, `<w:color w:val="FFFFFF"/>`), `<w:style w:type="table" w:styleId="X"><w:tblPr/></w:style>`), word(table(`<w:tblStyle w:val="X"/>`, `<w:color w:val="FFFFFF"/>`), `<w:style w:type="table" w:styleId="X"><w:tblStylePr><w:tcPr><w:shd w:fill="000080"/></w:tcPr></w:tblStylePr></w:style>`), same},
 		"one in the color of its marker":         {"a.docx", word(run(`<w:color w:val="FFFF00"/><w:highlight w:val="yellow"/>`), ""), word(run(`<w:highlight w:val="yellow"/>`), ""), same},
 		"one in the color of its cell":           {"a.docx", word(row("", `<w:tcPr><w:shd w:val="clear" w:fill="112233"/></w:tcPr>`+run(`<w:color w:val="112233"/>`)), ""), word(row("", `<w:tcPr/>`+run(`<w:color w:val="112233"/>`)), ""), same},
 		"one without color":                      {"a.docx", word(run(`<w14:textFill><w14:noFill/></w14:textFill>`), ""), word(run(`<w14:textFill><w14:solidFill/></w14:textFill>`), ""), clear},
@@ -165,8 +167,8 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a paragraph whose lines have no height": {"a.docx", word(`<w:p><w:pPr><w:spacing w:line="14" w:lineRule="exact"/></w:pPr>`+run("")[5:], ""), word(`<w:p><w:pPr><w:spacing w:line="14" w:lineRule="auto"/></w:pPr>`+run("")[5:], ""), noRoom},
 		"a row without height in a letter":       {"a.docx", word(row(`<w:trHeight w:val="1" w:hRule="exact"/>`, run("")), ""), word(row(`<w:trHeight w:val="1" w:hRule="atLeast"/>`, run("")), ""), noRoom},
 		"a box without room":                     {"a.docx", word(strings.Replace(drawing("0", ""), "<wp:docPr", `<wp:extent cx="900000" cy="9"/><wp:docPr`, 1), ""), word(strings.Replace(drawing("0", ""), "<wp:docPr", `<wp:extent cx="900000" cy="900000"/><wp:docPr`, 1), ""), noRoom},
-		"a table off the page":                   {"a.docx", word(table(`<w:tblInd w:w="-20000"/>`), ""), word(table(`<w:tblInd w:w="-108"/>`), ""), off},
-		"a table that is moved below it":         {"a.docx", word(table(`<w:tblpPr w:tblpX="9" w:tblpY="20000"/>`), ""), word(table(`<w:tblpPr w:tblpX="9" w:tblpY="2000"/>`), ""), off},
+		"a table off the page":                   {"a.docx", word(table(`<w:tblInd w:w="-20000"/>`, ""), ""), word(table(`<w:tblInd w:w="-108"/>`, ""), ""), off},
+		"a table that is moved below it":         {"a.docx", word(table(`<w:tblpPr w:tblpX="9" w:tblpY="20000"/>`, ""), ""), word(table(`<w:tblpPr w:tblpX="9" w:tblpY="2000"/>`, ""), ""), off},
 		"a white label of an item":               {"a.docx", listed(`<w:rPr><w:color w:val="FFFFFF"/></w:rPr>`, "SECRET", "x"), listed(`<w:rPr><w:color w:val="000080"/></w:rPr>`, "SECRET", "x"), same},
 		"an item off the page":                   {"a.docx", listed(`<w:pPr><w:ind w:left="-20000"/></w:pPr>`, "", "SECRET"), listed(`<w:pPr><w:ind w:left="720"/></w:pPr>`, "", "SECRET"), off},
 		"an element that no program knows":       {"a.docx", word(`<w:p>`+other+run("")[5:len(run(""))-6]+`</zzz:x></w:p>`, ""), word(`<w:p><w:smartTag>`+run("")[5:len(run(""))-6]+`</w:smartTag></w:p>`, ""), none},
@@ -186,6 +188,9 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a merged cell of a long table": {"a.xlsx", merged("A1:C2"), merged("B1:C2"), none},
 		"a white cell":                  {"a.xlsx", book(secret("1")), book(secret("6")), same},
 		"a cell in the theme's white":   {"a.xlsx", book(secret("2")), book(secret("0")), same},
+		"a cell in the white of before": {"a.xlsx", book(secret("15")), book(secret("16")), same},
+		"a cell in black on black":      {"a.xlsx", book(secret("18")), book(secret("19")), same},
+		"a cell in a shade of white":    {"a.xlsx", book(secret("2")), book(secret("17")), same},
 		"a cell in small letters":       {"a.xlsx", book(secret("3")), book(secret("0")), tiny},
 		"a text that its format hides":  {"a.xlsx", book(secret("4")), book(secret("8")), none},
 		"one that it writes over":       {"a.xlsx", book(secret("14")), book(secret("13")), none},
@@ -198,29 +203,13 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 		"a shape that is not shown":      {"a.pptx", slides(strings.Replace(shape("", "", "SECRET"), `name="x"`, `name="x" hidden="1"`, 1)), slides(shape("", "", "SECRET")), none},
 		"small letters on a slide":       {"a.pptx", slides(shape("", `sz="100">`, "SECRET")), slides(shape("", `sz="1000">`, "SECRET")), tiny},
 		"letters in the shape's color":   {"a.pptx", slides(shape(white, ">"+white, "SECRET")), slides(shape(blue, ">"+white, "SECRET")), same},
+		"letters in a shade of white":    {"a.pptx", slides(shape(white, ">"+white, "SECRET")), slides(shape(white, ">"+strings.Replace(white, `"/>`, `"><a:lumMod val="50000"/></a:srgbClr>`, 1), "SECRET")), same},
 		"letters without ink on a slide": {"a.pptx", slides(shape("", `><a:noFill/>`, "SECRET")), slides(shape("", ">"+blue, "SECRET")), clear},
 		"letters that let all through":   {"a.pptx", slides(shape("", `><a:solidFill><a:srgbClr val="000000"><a:alpha val="0"/></a:srgbClr></a:solidFill>`, "SECRET")), slides(shape("", `><a:solidFill><a:srgbClr val="000000"><a:alpha val="90000"/></a:srgbClr></a:solidFill>`, "SECRET")), clear},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			marked := func(data string) (bool, string) {
-				got, m := textOfFile(t, c.file, data)
-				if !strings.Contains(got, "SECRET") {
-					t.Fatalf("the word is gone:\n%s", got)
-				}
-				_, behind, found := strings.Cut(got, "\u27e6hidden, "+ways[c.way]+": ")
-				counted := slices.ContainsFunc(m.Signs, func(s mailread.Sign) bool { return s.Kind == c.way && strings.Contains(s.Example, "SECRET") })
-				if hidden := found && strings.HasPrefix(behind, "SECRET\u27e7"); hidden != counted {
-					t.Errorf("it is marked: %t, and counted: %t\n%s", hidden, counted, got)
-				}
-				return counted, got
-			}
-			if hidden, got := marked(c.hides); !hidden {
-				t.Errorf("nobody sees it, and it reads as\n%s", got)
-			}
-			if hidden, got := marked(c.shows); hidden || strings.Contains(got, "\u27e6hidden, ") {
-				t.Errorf("everybody sees it, and it reads as\n%s", got)
-			}
+			checkMarked(t, c.file, c.hides, c.shows, c.way)
 		})
 	}
 	// A number that its format hides, or writes in white.
@@ -231,6 +220,29 @@ func TestWhatAPersonDoesNotSeeIsMarkedInFilesToo(t *testing.T) {
 	}
 	if got, _ := textOfFile(t, "a.xlsx", number("7")); strings.Contains(got, "hidden") {
 		t.Errorf("a date reads as\n%s", got)
+	}
+}
+
+// checkMarked holds that a word in one file is marked as hidden in a way, and in another not.
+func checkMarked(t *testing.T, file, hides, shows string, way mailread.SignKind) {
+	t.Helper()
+	marked := func(data string) (bool, string) {
+		got, m := textOfFile(t, file, data)
+		if !strings.Contains(got, "SECRET") {
+			t.Fatalf("the word is gone:\n%s", got)
+		}
+		_, behind, found := strings.Cut(got, "\u27e6hidden, "+ways[way]+": ")
+		counted := slices.ContainsFunc(m.Signs, func(s mailread.Sign) bool { return s.Kind == way && strings.Contains(s.Example, "SECRET") })
+		if hidden := found && strings.HasPrefix(behind, "SECRET\u27e7"); hidden != counted {
+			t.Errorf("it is marked: %t, and counted: %t\n%s", hidden, counted, got)
+		}
+		return counted, got
+	}
+	if hidden, got := marked(hides); !hidden {
+		t.Errorf("nobody sees it, and it reads as\n%s", got)
+	}
+	if hidden, got := marked(shows); hidden || strings.Contains(got, "\u27e6hidden, ") {
+		t.Errorf("everybody sees it, and it reads as\n%s", got)
 	}
 }
 

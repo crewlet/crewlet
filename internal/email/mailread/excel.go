@@ -184,8 +184,17 @@ func (b *excelBook) showTable(t excelTable) {
 	b.gap = true
 	b.mark(t.name)
 	b.newline()
-	b.showRows(g)
+	slices.SortStableFunc(g.rows, func(a, b excelRow) int { return cmp.Compare(a.number, b.number) })
+	for _, all := range g.merged {
+		b.hideCells(g, all, all.from, SignNotShown)
+	}
 	w := &officeText{sheet: b.sheet, o: b.o}
+	for _, u := range uses.all {
+		if u.kind == "drawing" && !u.outside {
+			b.coverCells(g, w, u.target)
+		}
+	}
+	b.showRows(g)
 	w.showUsed(t.part, g.look, "drawing")
 	b.end()
 	if g.long {
@@ -309,10 +318,6 @@ func (b *excelBook) readCell(x *officeXML, e *officeTag) (c excelCell) {
 // showRows writes the rows of a table that was read, and behind them what people wrote on its
 // empty cells.
 func (b *excelBook) showRows(g *excelGrid) {
-	slices.SortStableFunc(g.rows, func(a, b excelRow) int { return cmp.Compare(a.number, b.number) })
-	for _, all := range g.merged {
-		b.hideCells(g, all, SignNotShown)
-	}
 	for _, row := range g.rows {
 		if b.isFull() {
 			return
@@ -338,9 +343,44 @@ func (b *excelBook) showRows(g *excelGrid) {
 	}
 }
 
-// hideCells notes that nobody sees the cells of a range, but for the first one, which has the
-// room of all.
-func (b *excelBook) hideCells(g *excelGrid, all excelRange, way SignKind) {
+// coverCells notes that nobody sees the cells behind the pictures and the boxes that lie on a
+// table. Of a cell that has to be the middle half, and of its size only the usual one is known.
+func (b *excelBook) coverCells(g *excelGrid, w *officeText, drawing string) {
+	w.uses = b.o.usesOf(drawing)
+	corner := func(x *officeXML) point {
+		at := map[string]float64{}
+		x.each(func(e *officeTag) { at[e.name], _ = strconv.ParseFloat(strings.TrimSpace(x.text()), 64) })
+		const wide, high = 609_600, 190_500 // 64 and 20 pixels, of which one has 9,525 of these parts
+		return point{at["col"] + min(at["colOff"]/wide, 1), at["row"] + min(at["rowOff"]/high, 1)}
+	}
+	b.o.read(drawing, func(x *officeXML) {
+		w.x = x
+		x.each(func(*officeTag) {
+			x.each(func(e *officeTag) {
+				var from, to point // counted from 0, and to 0 where it doesn't say one
+				x.each(func(e *officeTag) {
+					switch e.name {
+					case "from":
+						from = corner(x)
+					case "to":
+						to = corner(x)
+					case "sp", "pic":
+						if w.thing(e, unmoved).covers {
+							b.hideCells(g, excelRange{
+								excelPlace{int(math.Ceil(from.y + 0.75)), int(math.Ceil(from.x + 0.75))},
+								excelPlace{int(to.y + 0.25), int(to.x + 0.25)},
+							}, excelPlace{}, SignCovered)
+						}
+					}
+				})
+			})
+		})
+	})
+}
+
+// hideCells notes that nobody sees the cells of a range, but for one: that into which others
+// were merged has the room of them all.
+func (b *excelBook) hideCells(g *excelGrid, all excelRange, but excelPlace, way SignKind) {
 	from, _ := slices.BinarySearchFunc(g.rows, all.from.row, func(r excelRow, n int) int { return cmp.Compare(r.number, n) })
 	for _, row := range g.rows[from:] {
 		if row.number > all.to.row || !b.r.spend(1+len(row.cells)) {
@@ -348,7 +388,7 @@ func (b *excelBook) hideCells(g *excelGrid, all excelRange, way SignKind) {
 		}
 		for i := range row.cells {
 			c := &row.cells[i]
-			if all.from.column <= c.column && c.column <= all.to.column && (excelPlace{row.number, c.column}) != all.from {
+			if all.from.column <= c.column && c.column <= all.to.column && (excelPlace{row.number, c.column}) != but {
 				c.look.way = cmp.Or(c.look.way, way)
 			}
 		}
