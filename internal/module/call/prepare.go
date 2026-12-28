@@ -98,6 +98,10 @@ type Drawn struct {
 	As  string
 	Own bool
 
+	// Where are the words that a program chose for what signs it, such as whose project
+	// it is for, by name.
+	Where map[string]string
+
 	// Header is what the definition or its program writes itself, by name.
 	Header map[string]string
 	Body   string

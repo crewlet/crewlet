@@ -115,6 +115,10 @@ type reader struct {
 	// labels are the parts of a host's name that a program chooses ([Host]).
 	labels map[string]bool
 
+	// words are what a program chooses for each request that goes out as an auth
+	// ([Auth.Where]).
+	words []requestPlace
+
 	// services are the labels that name the service a request is signed for.
 	services []service
 

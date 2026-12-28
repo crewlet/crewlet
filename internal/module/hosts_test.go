@@ -107,3 +107,38 @@ func TestASignatureRestsOnWhatItsRequestsHostDoes(t *testing.T) {
 		t.Errorf("a request that is always there says %v, want %q", err, want)
 	}
 }
+
+// WHAT A SIGNATURE IS FOR IS SAID BY A PROGRAM ONLY AS THE FILE ALLOWS: each word in its auth,
+// none that says who signs in or what with, and no request of the file's, which has nobody
+// to say one.
+func TestWordsOfAnAuthAreHeldToTheirRules(t *testing.T) {
+	t.Parallel()
+	const (
+		where  = `where: {project: "[a-z]{3}-[0-9]{4}", mode: [plain, "as team"]}`
+		tool   = `get: "https://api.{company.region}.cloud.example/servers"`
+		files  = `sigv4: {service: s3, region: "{company.region}", key_id: "{agent.broker.id}@{request.project}", secret: "{agent.broker.key}"`
+		server = `cloud.example/mcp", meta:`
+		issued = "as: certified"
+	)
+	for name, c := range map[string]struct {
+		replace []string
+		want    string
+	}{
+		"one that stands nowhere":     {[]string{`X-Mode: "{request.mode}"`, "X-Mode: plain"}, "name it in files as {request.mode}"},
+		"one nobody described":        {[]string{`X-Mode: "{request.mode}"`, `X-Mode: "{request.mode} {request.kind}"`}, `the auth has no "kind" under where`},
+		"another auth's":              {[]string{`X-Pass: "{agent.pass}"`, `X-Pass: "{request.mode}"`}, `the auth has no "mode" under where`},
+		"none at all":                 {[]string{where + "\n", "\n"}, `the auth has no "project" under where`},
+		"no pattern":                  {[]string{`"[a-z]{3}-[0-9]{4}"`, `"[a-z"`}, "is no pattern"},
+		"what it is signed under":     {[]string{files, strings.Replace(files, "{agent.broker.key}", "{request.project}", 1)}, "is {request.project}, which is no secret"},
+		"the service":                 {[]string{files, strings.Replace(files, "s3", `"{request.project}"`, 1)}, "names {request.project}, which nothing here fills"},
+		"the name in a certificate":   {[]string{`certified:` + "\n", "certified:\n    where: {who: [ada, bo]}\n", `name: "acme-{company.slug}-seat-{agent.short}"`, `name: "acme-{company.slug}-seat-{request.who}"`}, "names {request.who}, and who signs in is said by"},
+		"one in a request's own part": {[]string{`role: "{company.anchor.account}/{agent.short}"`, `role: "{request.project}"`}, "names {request.project}, which nothing here fills"},
+		"a request of the file's":     {[]string{tool, tool + "\n    as: files"}, "only a request of the program's says what that is"},
+		"a tool server":               {[]string{server, `cloud.example/mcp", as: files, meta:`}, "only a request of the program's says what that is"},
+		"a credential that is issued": {[]string{issued, "as: files"}, "only a request of the program's says what that is"},
+	} {
+		if _, err := cloud(t, c.replace...); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s says %v, want %q", name, err, c.want)
+		}
+	}
+}

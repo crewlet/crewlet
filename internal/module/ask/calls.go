@@ -227,7 +227,7 @@ func (c *calls) passed(ctx context.Context, r protocol.Request) (call.Passed, er
 		return call.Passed{}, err
 	}
 	body, err := c.body(ctx, r.Body)
-	return call.Passed{Method: r.Method, URL: r.URL, As: r.As, Agent: agent, Header: header, Body: body, Quiet: c.may.quiet}, err
+	return call.Passed{Method: r.Method, URL: r.URL, As: r.As, Where: r.Where, Agent: agent, Header: header, Body: body, Quiet: c.may.quiet}, err
 }
 
 // agent is whose own credential a request is signed with where its auth takes one:

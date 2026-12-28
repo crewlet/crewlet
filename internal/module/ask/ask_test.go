@@ -619,6 +619,18 @@ func TestARequestIsSignedForWhoTheQuestionIsAbout(t *testing.T) {
 	}
 }
 
+// What a program says a request is signed for reaches what signs it.
+func TestARequestIsSignedForWhatTheProgramSays(t *testing.T) {
+	b := newBench(t, "  session:\n    headers", "  team:\n    where: {team: \"[a-z]+\"}\n    headers: {Authorization: \"Bearer {agent.token} for {request.team}\"}\n  session:\n    headers")
+	_, err := b.tool(t, "usage", func(ctx context.Context, q asktest.Question) (any, error) {
+		_, err := q.Send(ctx, protocol.Request{Method: "GET", URL: api + "/v1/me", As: "team", Where: map[string]string{"team": "core"}})
+		return ToolAnswer{}, err
+	})
+	if got := b.requests(); err != nil || got != "GET "+api+"/v1/me Bearer the-token-of-ada for core" {
+		t.Errorf("the vendor got %q, %v", got, err)
+	}
+}
+
 // TestASecretIsSealedBeforeTheProgramReadsOn holds that a credential the vendor gives
 // once is kept whatever becomes of the run, that the program never holds it, and that
 // the run's next request is signed with it.

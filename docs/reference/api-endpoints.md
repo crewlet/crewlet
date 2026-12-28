@@ -9193,8 +9193,9 @@ The held call `{id}` whole, for whoever may answer it: `{"id", "server",
 `card` is what a spend, public or admin act comes to as it reads now, and null
 for any other call or where it could not be read. Of an installed module's
 call it holds, in `does`, the call in one line and, in `sends`, each request
-Allow once sends: `{method, address, as, own, header, body}`, `as` naming how
-it is signed and `own` whether it goes out in the agent's own name. Its `acts`
+Allow once sends: `{method, address, as, own, where, header, body}`, `as` naming
+how it is signed, `own` whether it goes out in the agent's own name, and `where`
+the words it is signed for, by name, such as whose project it is for. Its `acts`
 are what the agent said, or each change its program planned, and its `findings`
 what the program has to say beside them. `moved` is that the call is no longer
 the one that was asked about, so allowing it sends nothing.

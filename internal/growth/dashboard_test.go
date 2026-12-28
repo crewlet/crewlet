@@ -53,7 +53,7 @@ func TestTheDashboardReadsTheGrowthWire(t *testing.T) {
 	holdObject(t, "GrowthCardAct", act)
 	holdObject(t, "GrowthCardMoney", money)
 	sent := growth.CardRequest{Method: "POST", Address: "https://api.example.com/refunds", As: "agent", Own: true,
-		Header: map[string]string{"X-Region": "eu"}, Body: "{}"}
+		Where: map[string]string{"project": "abc-0001"}, Header: map[string]string{"X-Region": "eu"}, Body: "{}"}
 	holdObject(t, "GrowthCardRequest", sent)
 	holdObject(t, "GrowthCard", growth.Card{Act: growth.ClassSpend.Act(), Product: "google_ads", App: "Google Ads",
 		Tool: "google_ads_budget", Account: account, Acts: []growth.CardAct{act}, Money: &money,
