@@ -467,7 +467,7 @@ An administrator erases emails for good, with a recent proof, as with messages o
 
 Off means switched off, [stopped](#stopping-it-at-once) or on hold, for the whole company and at this moment. While nobody can tell, neither of the two goes.
 
-You are told first how many emails that is, whose, and from when to when, and nothing goes until you agree. You are told as well to how many of them somebody still waits for an answer: once those are erased, their writers get none, and no word that there is none. An email that is just being delivered ends there, although it may have arrived already.
+You are told first how many emails that is, whose, and from when to when, and nothing goes until you agree. You are told as well to how many of them somebody still waits for an answer, also one that another mail server has put off: once those are erased, their writers get none, and no word that there is none. An email that is just being delivered ends there, although it may have arrived already.
 
 **What an erase doesn't reach:**
 

@@ -53,8 +53,8 @@ type EraseCheck struct {
 	// they are counted up to 10,000.
 	Emails int  `json:"emails"`
 	More   bool `json:"more"`
-	// Unanswered is to how many of them somebody still waits for an answer. Their writers get none
-	// then, and no word that there is none.
+	// Unanswered is to how many of them somebody still waits for an answer, also one that has left
+	// and not arrived. Their writers get none then, and no word that there is none.
 	Unanswered int `json:"unanswered"`
 	// Agents are whose they are, by their handles. Always a list.
 	Agents []string `json:"agents"`
@@ -283,7 +283,7 @@ func (s *Service) count(ctx context.Context, f email.Filter) (EraseCheck, error)
 			if !slices.Contains(found.Agents, m.Agent) {
 				found.Agents = append(found.Agents, m.Agent)
 			}
-			if !m.AnswerBy.IsZero() {
+			if isWaitedFor(m) {
 				found.Unanswered++
 			}
 		}
@@ -299,6 +299,14 @@ func (s *Service) count(ctx context.Context, f email.Filter) (EraseCheck, error)
 	}
 	slices.Sort(found.Agents)
 	return found, nil
+}
+
+// isWaitedFor is whether somebody waits for an answer to m, or for m itself, where that is the
+// answer or the sentence that there is none. THE FIRST TRY ENDS THE BOOK'S PROMISE, and an email
+// that another server put off, as many do with a sender they don't know, has not arrived.
+func isWaitedFor(m email.Message) bool {
+	return !m.AnswerBy.IsZero() ||
+		m.State == email.StateWaiting && (m.Kind == email.KindSentence || m.Kind == email.KindAnswer && m.Tries > 0)
 }
 
 // failedErase answers an erase that the book did not make, or not whole, after gone emails went.
