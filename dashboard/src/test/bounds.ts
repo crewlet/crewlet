@@ -1,12 +1,12 @@
 /**
  * How long a suite waits before it calls something hung: one bound for a
  * wait (`findBy…`, `waitFor`, Vitest's own wait through `eventually`, and a
- * page laid out in a real browser through `laidOut`), set in `setup.ts`,
+ * page laid out in a real browser through `laidOut`), set in `waits.ts`,
  * `settle.ts` and `laidOut.ts`, one each for a whole case and a hook, set in
  * `vitest.config.ts` and again in `vitest.layout.config.ts`, and one for a
  * benchmark's case, set in `vitest.bench.config.ts`. `environment.test.tsx`
  * holds the first three to what they produce, `environment.layout.test.tsx`
- * the layout suites' case and hook, `environment.bench.ts` a benchmark's
+ * the layout suites' three, `environment.bench.ts` a benchmark's
  * case, and `budgets.test.ts` holds every suite to them: no case, hook or
  * wait names a budget of its own.
  *
