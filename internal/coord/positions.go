@@ -265,6 +265,19 @@ type PositionRegister interface {
 // which replaces it whole, ends it.
 var ErrPositionsUnreadable = errors.New("coord: the positions row does not decode")
 
+// UnreadableRow is [ErrPositionsUnreadable] naming whose row it is.
+type UnreadableRow struct {
+	Node string
+	Err  error // what decoding it says
+}
+
+func (u *UnreadableRow) Error() string {
+	return fmt.Sprintf("%v: %s: the trim takes a minimum across these rows, so a row skipped here raises that minimum "+
+		"and deletes records a node still needs: %v", ErrPositionsUnreadable, PositionKey(u.Node), u.Err)
+}
+
+func (u *UnreadableRow) Unwrap() []error { return []error{ErrPositionsUnreadable, u.Err} }
+
 // MaxEngineVersionBytes bounds the engine version a row names: a release's
 // tag or a pseudo-version (internal/version), a few dozen bytes.
 const MaxEngineVersionBytes = 128
