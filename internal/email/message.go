@@ -424,14 +424,17 @@ type Body struct {
 	// email with and never reads.
 	Order     string `untrusted:"fence"`
 	Forwarded string `untrusted:"fence"`
-	Sources   []Source
+	// Proposed is what the agent itself had said to whoever asked before they did, such as the email
+	// that a "Yes, send it" is about. It bears out nothing but what Order agrees to.
+	Proposed string `untrusted:"fence"`
+	Sources  []Source
 	// Bytes is the finished email that goes out, before it is signed.
 	Bytes []byte
 }
 
 // Size is how many bytes b has, as room is kept for them.
 func (b Body) Size() int64 {
-	n := len(b.Text) + len(b.Order) + len(b.Forwarded) + len(b.Bytes)
+	n := len(b.Text) + len(b.Order) + len(b.Forwarded) + len(b.Proposed) + len(b.Bytes)
 	for _, s := range b.Sources {
 		n += len(s.Tool) + len(s.Text)
 	}
