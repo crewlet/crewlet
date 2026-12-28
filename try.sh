@@ -2,6 +2,8 @@
 # One job of a try: named cases, a package's suite, or seeds of the fleet model.
 set -uo pipefail; export CREWLET_GO=$(command -v go)
 kind=$1; shift
+# A TREE THAT DOESN'T BUILD SAYS SO FIRST, with the compiler's own words, and runs nothing.
+case $kind in dash | vets | on) ;; *) go build ./... > /tmp/build.log 2>&1 || { echo "@@ THE TREE DOES NOT BUILD, nothing ran:"; grep -v '^go: ' /tmp/build.log | cut -c1-400 | head -40; exit 3; } ;; esac
 model() { go test -c -vet=off -o /tmp/ch.test ./internal/chatlet || exit 4; }
 run() { (cd internal/chatlet && /tmp/ch.test -test.count=1 -test.v -test.timeout "${2:-5m}" -test.run "$1") > /tmp/m.log 2>&1; local rc=$?; died; return $rc; }
 # Every job says it where the binary ended itself: it names no failed case then, and its counts are cut short.
@@ -10,6 +12,9 @@ died() { grep -aqE '^(panic: |fatal error: |SIG|unexpected fault)|test timed out
 tails() { grep -aE '^    ( {4})?[a-z_]+_test\.go:[0-9]+:|^      |^ *=== NAME' "$1" | awk '/_test\.go:[0-9]+:/{f();n=0;h=$0;next} /=== NAME/{next} {a[n++]=$0} function f(){if(h=="")return;print "@@ " h;for(i=(n>11?n-11:0);i<n;i++)print substr(a[i],1,700)} END{f()}' | head -"${2:-150}"; }
 clean() { grep -vE '^20|^=== |^--- |^\s+--- |^(PASS|FAIL|ok)' /tmp/m.log | sed 's/^ *//; s/CREWLET_CHAT_LOG@\?//g; s/afterReanchor=false//' | cut -c1-420; }
 case $kind in
+asay) # A-B...: the whole history of each such seed whose nodes ask, one file's worth
+	model
+	for s in "$@"; do CREWLET_FLEET_SEEDS=$s run '^TestAFleetAsksWhatItHadRead/seeds$' 5m; echo "@@@ $s"; clean | tail -n 75; done ;;
 aseeds) # A-B...: seeds whose nodes ask; each red one again as it is without the question
 	model; bad=0
 	for s in "$@"; do
