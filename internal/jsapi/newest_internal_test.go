@@ -108,22 +108,18 @@ func TestAPassThatDidNotComeToItsEndIsLost(t *testing.T) {
 
 // A LEADER THAT HEARS FROM NO MAJORITY OF ITS GROUP LEADS NOTHING, as far as it can say: cut
 // off, it goes on answering from its own copy for up to twenty seconds, and the others elect
-// another after four. And one that leads for less than half a minute may have a predecessor
-// that does so.
+// another after four. AND UNTIL IT HEARS FROM EVERY MEMBER one of the others may answer as the
+// leader it was, whatever has passed since the election: its disk hangs, and it does not know.
 //
-// Mutation: in leads count a peer that was never heard from, or none that was heard from as
-// the leader answered; in settledLeader take any age.
+// Mutation: in heard count a peer that was never heard from, or none that was heard from as
+// the leader answered; in settled ask for a majority, or for nobody.
 func TestALeaderIsBelievedOnlyWhileItHearsFromItsGroup(t *testing.T) {
 	t.Parallel()
-	now := time.Now().UTC()
-	ago := func(d time.Duration) *time.Time { at := now.Add(-d); return &at }
-	const lately, longAgo, asItAnswers, never = time.Second, 5 * time.Second, time.Duration(-1), time.Duration(0)
-	peers := func(heard ...time.Duration) []*server.PeerInfo {
-		var out []*server.PeerInfo
-		for _, d := range heard {
-			out = append(out, &server.PeerInfo{Active: max(d, 0), Current: d == asItAnswers})
-		}
-		return out
+	lately, silent := &server.PeerInfo{Active: time.Second, Current: true}, &server.PeerInfo{Active: 5 * time.Second, Current: true}
+	asItAnswers, never := &server.PeerInfo{Current: true}, &server.PeerInfo{}
+	behind, pending := &server.PeerInfo{Active: time.Second, Lag: 7}, &server.PeerInfo{Pending: true}
+	group := func(others ...*server.PeerInfo) *server.ClusterInfo {
+		return &server.ClusterInfo{Leader: "a", Replicas: others}
 	}
 	for _, tc := range []struct {
 		name           string
@@ -131,22 +127,26 @@ func TestALeaderIsBelievedOnlyWhileItHearsFromItsGroup(t *testing.T) {
 		leads, settled bool
 	}{
 		{"no cluster", nil, true, true},
-		{"one copy", &server.ClusterInfo{Leader: "a", LeaderSince: ago(lately)}, true, true},
-		{"three", &server.ClusterInfo{Leader: "a", LeaderSince: ago(time.Hour), Replicas: peers(lately, lately)}, true, true},
-		{"three, one away", &server.ClusterInfo{Leader: "a", LeaderSince: ago(time.Hour), Replicas: peers(longAgo, lately)}, true, true},
-		{"three, cut off", &server.ClusterInfo{Leader: "a", LeaderSince: ago(time.Hour), Replicas: peers(longAgo, longAgo)}, false, true},
-		{"three, one never heard from", &server.ClusterInfo{Leader: "a", LeaderSince: ago(time.Hour), Replicas: peers(never, longAgo)}, false, true},
-		{"three, none heard from yet", &server.ClusterInfo{Leader: "a", LeaderSince: ago(time.Hour), Replicas: peers(never, never)}, false, true},
-		{"three, one heard from as it answers", &server.ClusterInfo{Leader: "a", LeaderSince: ago(time.Hour), Replicas: peers(asItAnswers, longAgo)}, true, true},
-		{"five, two away", &server.ClusterInfo{Leader: "a", LeaderSince: ago(time.Hour), Replicas: peers(longAgo, lately, longAgo, lately)}, true, true},
-		{"five, three away", &server.ClusterInfo{Leader: "a", LeaderSince: ago(time.Hour), Replicas: peers(longAgo, lately, longAgo, longAgo)}, false, true},
-		{"a new leader", &server.ClusterInfo{Leader: "a", LeaderSince: ago(20 * time.Second), Replicas: peers(lately, lately)}, true, false},
-		{"a leader of unknown age", &server.ClusterInfo{Leader: "a", Replicas: peers(lately, lately)}, true, false},
+		{"one copy", group(), true, true},
+		{"three", group(lately, lately), true, true},
+		{"three, one heard from as it answers", group(asItAnswers, lately), true, true},
+		{"three, one behind", group(behind, lately), true, true},
+		{"three, one silent", group(silent, lately), true, false},
+		{"three, one never heard from", group(never, lately), true, false},
+		{"three, one heard from as it answers and one silent", group(asItAnswers, silent), true, false},
+		{"three, and one pending", group(lately, lately, pending), true, false},
+		{"three, cut off", group(silent, silent), false, false},
+		{"three, one silent and one never heard from", group(never, silent), false, false},
+		{"three, none heard from yet", group(never, never), false, false},
+		{"five", group(lately, lately, asItAnswers, lately), true, true},
+		{"five, one silent", group(lately, lately, silent, lately), true, false},
+		{"five, two silent", group(silent, lately, silent, lately), true, false},
+		{"five, three silent", group(silent, lately, silent, silent), false, false},
 	} {
 		if got := leads(tc.cluster); got != tc.leads {
 			t.Errorf("%s: believed %t, want %t", tc.name, got, tc.leads)
 		}
-		if got := settledLeader(&server.StreamInfo{Cluster: tc.cluster, TimeStamp: now}); got != tc.settled {
+		if got := settled(tc.cluster); got != tc.settled {
 			t.Errorf("%s: settled %t, want %t", tc.name, got, tc.settled)
 		}
 	}
@@ -159,17 +159,13 @@ var (
 	serverHeartbeat time.Duration
 	//go:linkname serverShortestElection github.com/nats-io/nats-server/v2/server.minElectionTimeout
 	serverShortestElection time.Duration
-	//go:linkname serverLostQuorum github.com/nats-io/nats-server/v2/server.lostQuorumInterval
-	serverLostQuorum time.Duration
-	//go:linkname serverLostQuorumCheck github.com/nats-io/nats-server/v2/server.lostQuorumCheck
-	serverLostQuorumCheck time.Duration
 )
 
 // WHAT A LEADER'S WORD IS WORTH IS THE SERVER'S CLOCK TO SAY: it is believed for less time
-// than another needs to be elected, and for more than one heartbeat lost; and the one before
-// it is reckoned with for longer than it needs to notice that it leads no more.
+// than another needs to be elected, and for more than the two heartbeats that can lie between
+// the answers of a group which is well.
 //
-// Mutation: set either bound past the server's.
+// Mutation: set it past either.
 func TestTheBoundsOnALeadersWordRestOnTheServersClock(t *testing.T) {
 	t.Parallel()
 	if heardWithin >= serverShortestElection {
@@ -177,12 +173,8 @@ func TestTheBoundsOnALeadersWordRestOnTheServersClock(t *testing.T) {
 			heardWithin, serverShortestElection)
 	}
 	if heardWithin <= 2*serverHeartbeat {
-		t.Errorf("a leader is believed for %v, so one heartbeat lost of one every %v and a well one is not",
-			heardWithin, serverHeartbeat)
-	}
-	if notices := serverLostQuorum + serverLostQuorumCheck; reignSettles <= notices {
-		t.Errorf("a leader is alone %v after its election, and the one before it notices after %v at most",
-			reignSettles, notices)
+		t.Errorf("a leader is believed %v after it last heard from its group, whose heartbeats lie %v apart, "+
+			"and twice that where one is left out after an entry", heardWithin, serverHeartbeat)
 	}
 }
 
@@ -202,11 +194,10 @@ func TestALeaderHeardByNobodyIsAskedForAsLongAsItsReaderHas(t *testing.T) {
 				leader := &Leader{stream: "LOG", info: "info", timeout: own, paged: new(atomic.Int64),
 					conn: requests(func(context.Context, string) (*nats.Msg, error) {
 						asked++
-						since := time.Now().Add(-time.Hour)
 						data, err := json.Marshal(server.JSApiStreamInfoResponse{ApiPaged: server.ApiPaged{Total: 1},
 							StreamInfo: &server.StreamInfo{Config: server.StreamConfig{Storage: server.FileStorage},
 								State: server.StreamState{LastSeq: 7, Subjects: map[string]uint64{"log.a": 1}},
-								Cluster: &server.ClusterInfo{Leader: "a", LeaderSince: &since,
+								Cluster: &server.ClusterInfo{Leader: "a",
 									Replicas: []*server.PeerInfo{{Name: "b", Active: time.Minute}, {Name: "c", Active: time.Minute}}}}})
 						return &nats.Msg{Data: data}, err
 					})}

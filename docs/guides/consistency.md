@@ -338,8 +338,9 @@ began: read-your-writes, whichever node made the write.
 
 It is not `linearizable` in this page's sense, for the reason [How
 `linearizable` actually works](#how-linearizable-actually-works) gives: a leader
-cut off from its quorum answers from its own copy until it notices (ten seconds
-without a quorum, checked every ten) while every write through it fails.
+cut off from its quorum answers a read of one key from its own copy until it notices
+(ten seconds without a quorum, checked every ten), and one whose disk hangs for as long as
+that lasts, while every write through it fails.
 [Coordination § What a leader read does not
 promise](../concepts/coordination.md#what-a-leader-read-does-not-promise) says
 why no coordination read pays a barrier to close that window.

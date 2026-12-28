@@ -38,9 +38,9 @@ type Pass struct {
 	HeadersOnly bool
 	// Term is how long the leader is given to make the consumer.
 	Term time.Duration
-	// UpTo is a sequence the copy read must reach, for a caller whose stream's leader is new
-	// ([Index.Settled]): the one before it may still answer as the leader, from a copy that
-	// ends sooner. Zero asks for no such word.
+	// UpTo is a sequence the copy read must reach, for a caller whose stream's leader has not
+	// heard from every member ([Index.Settled]): one that led before may still answer as the
+	// leader, from a copy that ends sooner. Zero asks for no such word.
 	UpTo uint64
 	// Quiet is how long nothing may arrive, not even a heartbeat ([passBeat]), before the
 	// consumer is taken for lost: across a link, the crossing of the largest message too.

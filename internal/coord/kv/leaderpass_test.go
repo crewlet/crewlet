@@ -28,12 +28,9 @@ type passKV struct {
 	// change answers for the nth pass, from 1, given what the broker answered.
 	change func(nth int32, latest map[string]jetstream.KeyValueEntry) (map[string]jetstream.KeyValueEntry, error)
 	passes *atomic.Int32
-	// reach is the revision the last pass had to reach ([jsapi.Pass]).
-	reach *atomic.Uint64
 }
 
 func (k passKV) passUnder(ctx context.Context, keys []string, headers bool, upTo uint64) (map[string]jetstream.KeyValueEntry, error) {
-	k.reach.Store(upTo)
 	latest, err := k.settledBucket.passUnder(ctx, keys, headers, upTo)
 	if err != nil {
 		return nil, err
@@ -44,7 +41,7 @@ func (k passKV) passUnder(ctx context.Context, keys []string, headers bool, upTo
 // passing is kv with its passes changed.
 func passing(kv jetstream.KeyValue,
 	change func(int32, map[string]jetstream.KeyValueEntry) (map[string]jetstream.KeyValueEntry, error)) passKV {
-	return passKV{settledBucket: kv.(settledBucket), change: change, passes: new(atomic.Int32), reach: new(atomic.Uint64)}
+	return passKV{settledBucket: kv.(settledBucket), change: change, passes: new(atomic.Int32)}
 }
 
 // losing is kv whose passes never deliver key: one written again before its turn.
