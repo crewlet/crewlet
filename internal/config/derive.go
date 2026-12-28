@@ -154,7 +154,7 @@ func (c *Company) seatSettings() []SeatSetting {
 		if !ok {
 			continue
 		}
-		title := module.ConnectionName(d.Title, d.Name, name)
+		title := module.ConnectionName(d.Title, c.ConnectionOf(name), name)
 		asks := func(p module.Party, perSeat bool) {
 			for _, s := range p.Settings {
 				if s.Kind == module.SettingAgent {

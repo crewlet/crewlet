@@ -96,7 +96,7 @@ type OrgProjection struct {
 // `knowledge:`, `chat:` and `code:` blocks: which surfaces exist depends on it.
 // NOTHING ELSE of any block reaches this audience (see the classification
 // test). CHAT NAMES A POSTURE, NOT A PRODUCT: `vendor` is a vendor's chat, which
-// a Chat holder is told on the `viewer` answer (`chat_vendors`).
+// a Chat holder is told on the `viewer` answer (`chat_vendor`).
 type OrgServices struct {
 	// Tracker is `worklet`, `jira` or `none`.
 	Tracker string `json:"tracker"`

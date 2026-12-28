@@ -39,7 +39,9 @@ const (
 
 // Due is what can be worked now, the longest due first. It leaves out what r says can take
 // nothing at the moment, and what a new writer sent to an agent that has enough of those;
-// never an email whose writer has waited too long, since its sentence needs neither.
+// never an email whose writer has waited too long, since its sentence needs neither. What r
+// has begun is left out before anything else, that one too: a step that failed would else be
+// due again at once, ahead of all the others.
 func Due(v View, l Limits, r email.Ripe) ([]email.Message, error) {
 	d, err := decide(v, l, "")
 	if err != nil {
@@ -49,7 +51,11 @@ func Due(v View, l Limits, r email.Ripe) ([]email.Message, error) {
 	for _, domain := range r.Domains {
 		domains[d.key(ColumnDomain, Owner(domain))] = true
 	}
-	ripe := &ripe{decision: d, Ripe: r, domains: domains, inHand: map[string]int{}, taken: map[string]bool{}}
+	begun := map[uuid.UUID]email.Begun{}
+	for _, b := range r.Begun {
+		begun[b.ID] = b
+	}
+	ripe := &ripe{decision: d, Ripe: r, domains: domains, begun: begun, inHand: map[string]int{}, taken: map[string]bool{}}
 	var out []email.Message
 	for _, s := range l.spans(r.States) {
 		s.Most = pageSize
@@ -102,6 +108,7 @@ type ripe struct {
 	*decision
 	email.Ripe
 	domains map[string]bool // that can take nothing now
+	begun   map[uuid.UUID]email.Begun
 	inHand  map[string]int  // of an agent, the emails of new writers that it was handed
 	taken   map[string]bool // of a domain, whether it has taken an email of ours
 }
@@ -109,6 +116,12 @@ type ripe struct {
 // work is row as whoever works it is shown it, and whether that can be done now.
 func (r *ripe) work(row Row) (m email.Message, can bool, err error) {
 	m = Show(r.l, row)
+	if b, begun := r.begun[row.ID]; begun && (b.UnderWay || b.State == row.State && b.Due.Equal(row.Due)) {
+		if !b.Failed {
+			_, err = r.wakes(row) // It is on its way to its agent, and takes its place there.
+		}
+		return m, false, err
+	}
 	if m.Late {
 		return m, true, nil
 	}

@@ -41,17 +41,23 @@ type Landed struct {
 }
 
 // traveller is what the program is told of the agent that t is for.
-func (c *Connection) traveller(reads Reads, t Trip) (ask.Member, error) {
+func (c *Connection) traveller(ctx context.Context, reads Reads, t Trip) (ask.Member, error) {
 	if reads.Asker == nil {
 		return ask.Member{}, c.noProgram()
 	}
-	return c.member(t.Agent, c.wanted(t.Agent.Handle, t.Fleet), t.Record), nil
+	beside, err := c.besides(ctx, reads.Records, []string{t.Agent.Handle})
+	if err != nil {
+		return ask.Member{}, err
+	}
+	m := c.member(t.Agent, c.wanted(t.Agent.Handle, t.Fleet), t.Record)
+	m.Beside = beside[t.Agent.Handle]
+	return m, nil
 }
 
 // SetOut has the module's program say where somebody who leaves on t goes, with state to
 // come back with. That nobody can go now is an [*seataccess.Refusal].
 func (c *Connection) SetOut(ctx context.Context, reads Reads, t Trip, state string) (*ask.TripAnswer, error) {
-	agent, err := c.traveller(reads, t)
+	agent, err := c.traveller(ctx, reads, t)
 	if err != nil {
 		return nil, err
 	}
@@ -75,7 +81,7 @@ func (c *Connection) SetOut(ctx context.Context, reads Reads, t Trip, state stri
 // ends without an answer leaves what it sealed, which may be all there is of an app that
 // was made.
 func (c *Connection) CameBack(ctx context.Context, reads Reads, seal Unsealer, t Trip, query url.Values) (Landed, error) {
-	agent, err := c.traveller(reads, t)
+	agent, err := c.traveller(ctx, reads, t)
 	if err != nil {
 		return Landed{}, err
 	}

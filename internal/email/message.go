@@ -278,8 +278,11 @@ func (a Arrival) Printed() Print {
 	if a.Print != (Print{}) {
 		return a.Print
 	}
-	// IN HEXADECIMAL, where no name and no value holds a sign that stands between two of them.
-	facts := fmt.Appendf(nil, "%x", a.Facts)
+	// QUOTED, so nothing in a name or a value looks like the end of it.
+	var facts []byte
+	for _, f := range a.Facts {
+		facts = fmt.Appendf(facts, "%q%q", f.Name, f.Value)
+	}
 	return Print{Sum: sha256.Sum256([]byte(a.Copy)), Size: int64(len(a.Copy)), Facts: sha256.Sum256(facts)}
 }
 
@@ -442,7 +445,21 @@ type Ripe struct {
 	Agents, Domains []string
 	// Known leaves out every domain that has not taken an email of ours before.
 	Known bool
+	// Begun are the emails that whoever asks took a step on already. They hide nothing: each
+	// is left out as long as it stands as it did then, also one that has waited too long.
+	Begun []Begun
 	Most  int
+}
+
+// Begun is an email that somebody took a step on, and where it stood then.
+type Begun struct {
+	ID    uuid.UUID
+	State State
+	Due   time.Time
+	// UnderWay is a step that is not over, which leaves the email out wherever it stands.
+	// Failed is one that came to nothing, so its email takes none of the places that an agent
+	// has for new writers. After any other the rows can be a moment behind it.
+	UnderWay, Failed bool
 }
 
 // Outcome is how a step of an email ended.

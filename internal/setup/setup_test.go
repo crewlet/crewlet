@@ -438,6 +438,40 @@ func TestTheSecretIsWrittenBeforeTheConfigPointsAtIt(t *testing.T) {
 	}
 }
 
+// AN APP IS CONNECTED BY ITS BLOCK, so a submission that changes the document
+// names it, even where everything it writes is another block's. The engine
+// starts no app whose block is missing, and a form that saved its other answers
+// would say the app is connected.
+//
+// Mutation: leave the block out where the patch has none, and the first case
+// writes the chat's setting alone.
+func TestASubmissionNamesTheAppsOwnBlock(t *testing.T) {
+	t.Parallel()
+	elsewhere := setup.Requirement{Field: "chat.typing_status", Kind: setup.KindChoice, ConfigPath: "chat.typing_status"}
+	reqs := append([]setup.Requirement{elsewhere}, deskReqs...)
+	for _, tc := range []struct {
+		name   string
+		values map[string]string
+		want   string
+	}{
+		{"an answer that is another block's", map[string]string{"chat.typing_status": "always"},
+			`{"chat":{"typing_status":"always"},"integrations":{"desk":{}}}`},
+		{"beside one of its own", map[string]string{"chat.typing_status": "always", "route_to": "sre-lead"},
+			`{"chat":{"typing_status":"always"},"integrations":{"desk":{"route_to":"sre-lead"}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rec := &recorder{}
+			if _, err := writer(rec).Write(t.Context(), reqs, setup.Submission{Kind: desk, Values: tc.values}); err != nil {
+				t.Fatal(err)
+			}
+			if len(rec.events) != 1 || !strings.Contains(rec.events[0], tc.want) {
+				t.Errorf("events = %v, want one patch of %s", rec.events, tc.want)
+			}
+		})
+	}
+}
+
 // A ROTATION PUBLISHES ANYWAY. The pointer is already correct, so the patch
 // is empty, and a value written into the store after the last apply is
 // invisible to every running seat until something activates.

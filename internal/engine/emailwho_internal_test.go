@@ -198,6 +198,27 @@ func (w *emailWho) is(t *testing.T, p mailproof.Result, want email.Party) {
 	}
 }
 
+// WHAT PROVES A WRITER SPEAKS FOR THEIR DOMAIN. SPF passes for whoever sent the email, which can
+// be a service of the writer's or anybody who sends it on, and that proves the service alone.
+//
+// Mutation: go by the verdict alone.
+func TestAnAgentIsToldOnlyWhatProvesTheWriter(t *testing.T) {
+	t.Parallel()
+	holds := mailproof.Proof{Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes}
+	another := mailproof.Proof{Verdict: mailproof.VerdictPass, Aligned: mailproof.No}
+	fails := mailproof.Proof{Verdict: mailproof.VerdictFail, Aligned: mailproof.Yes}
+	for want, p := range map[string]mailproof.Result{
+		"SPF and DKIM": {SPF: holds, Signatures: []mailproof.Proof{another, holds}},
+		"DKIM":         {SPF: another, Signatures: []mailproof.Proof{fails, holds}},
+		"SPF":          {SPF: holds, Signatures: []mailproof.Proof{another, fails}},
+		"":             {SPF: another, Signatures: []mailproof.Proof{another}},
+	} {
+		if got := provenBy(p); got != want {
+			t.Errorf("SPF %+v with the signatures %+v is told as %q, want %q", p.SPF, p.Signatures, got, want)
+		}
+	}
+}
+
 // A PERSON IS KNOWN ONLY BY THE VERY ADDRESS that is theirs. The one with a tag is not: a
 // list or a shared address can stand behind it, although a sign-in takes the two for one.
 // Nor are a name like theirs and their name at another domain.

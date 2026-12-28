@@ -69,8 +69,13 @@ import { accessNote, type SeatCondition } from "~/lib/decisions.ts";
 import { RaiseBudgetButton } from "~/components/budgetWrite.tsx";
 import { LimitRemedy } from "~/components/LimitRemedy.tsx";
 import { RedirectMovedClients } from "~/components/RedirectMoved.tsx";
-import { AnswerAsk, type AskAnswer } from "~/components/answers.tsx";
+import { AnswerAsk, type RunAnswer } from "~/components/answers.tsx";
 import { AnswerChoices, AnsweredChoices } from "~/components/AnswerChoices.tsx";
+import {
+  AnsweredQuestions,
+  AnswerQuestions,
+  useQuestionsDraft,
+} from "~/components/AnswerQuestions.tsx";
 import { HeldCallButtons } from "~/components/HeldCallButtons.tsx";
 import { runStanding } from "~/lib/runStanding.ts";
 import { PUT_OFF_CHOICES, putOffHolds, usePutOff } from "~/lib/putOff.ts";
@@ -87,6 +92,7 @@ import { useAct } from "~/lib/useAct.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { heldCallTitle, heldRunCall, type HeldCallSubject } from "~/lib/heldCall.ts";
 import { runAskTexts, unanswerable, useRunsBoard } from "~/lib/runs.ts";
+import { answeredCount } from "~/lib/runQuestions.ts";
 import { useFocusLanding } from "~/lib/focusLanding.ts";
 import { RunQuestion } from "~/components/RunQuestion.tsx";
 import { answerFate, closedAt, type GivenAnswer } from "./answerFate.ts";
@@ -116,6 +122,8 @@ import type {
   AnsweredDecision,
   AnsweredWorkAsk,
   ExecutorRow,
+  RunAskedQuestion,
+  RunQuestionAnswer,
   WorkAskRow,
   WorkDecisionEvidence,
   WorkItem,
@@ -123,6 +131,7 @@ import type {
 } from "~/protocol/index.ts";
 import {
   answerWords,
+  questionsWords,
   answeredQuestion,
   answeredTexts,
   artifactCard,
@@ -191,7 +200,7 @@ interface PaneProps {
    * where the controls that gave it were: drawn again, they would answer the
    * question a second time. Undefined for every other row.
    */
-  answered?: AskAnswer | undefined;
+  answered?: RunAnswer | undefined;
   /**
    * The row was dealt with here. `label` says how ("Answered") for a row that
    * stays in the list as done, with the answer that was given; null for a
@@ -203,7 +212,7 @@ interface PaneProps {
    * `hold` takes back a label given earlier, for an answer the engine could
    * not use.
    */
-  onSettled: (label: string | null, answer?: AskAnswer, hold?: boolean) => void;
+  onSettled: (label: string | null, answer?: RunAnswer, hold?: boolean) => void;
 }
 
 export function InboxPane(props: PaneProps) {
@@ -662,11 +671,52 @@ function writtenOutcome(text: string): Outcome {
     : { line: null, under: <ReadingPaneQuote>{quoted.blocks}</ReadingPaneQuote> };
 }
 
+/** What an answer says, after the words that open its line: what was chosen, then what was written. */
+function saidOutcome(words: AnswerWords): Outcome {
+  const choice = words.kind === "choice";
+  const written = choice ? words.note : words.said;
+  const outcome = written ? writtenOutcome(written) : null;
+  return {
+    line: (
+      <>
+        {choice && (
+          <>
+            {" "}
+            <strong>{words.said}</strong>
+            {words.recommended && " (Recommended)"}
+            {outcome && " and wrote"}
+          </>
+        )}
+        {words.kind === "withdrawn" && outcome && ":"}
+        {outcome?.line}
+      </>
+    ),
+    under: outcome?.under ?? null,
+  };
+}
+
+/**
+ * The same of an executor's questions: how many of several were answered, each read
+ * back above the line ([AnsweredQuestions]), or what one alone was given.
+ */
+function questionsOutcome(
+  questions: readonly RunAskedQuestion[],
+  answers: readonly RunQuestionAnswer[],
+): Outcome {
+  return questions.length > 1
+    ? { line: ` ${answeredCount(questions, answers)}`, under: null }
+    : saidOutcome(questionsWords("", questions, answers));
+}
+
 /**
  * "Answered Exact search (Recommended)", where the controls that answered it
  * were: an ask's, or an executor's once it took the answer.
  */
-function answeredWith(answer: AskAnswer): Outcome {
+function answeredWith(answer: RunAnswer): Outcome {
+  if (answer.kind === "answers") {
+    const outcome = questionsOutcome(answer.questions, answer.answers);
+    return { line: <>Answered{outcome.line}</>, under: outcome.under };
+  }
   if (answer.kind === "later") {
     return {
       line: (
@@ -708,16 +758,16 @@ function AskPane({
   index: OrgIndex;
   now: number;
   /** The answer given here before, drawn in place of the controls ([PaneProps.answered]). */
-  answered: AskAnswer | undefined;
-  onSettled: (label: string | null, answer?: AskAnswer) => void;
+  answered: RunAnswer | undefined;
+  onSettled: (label: string | null, answer?: RunAnswer) => void;
 }) {
   const decision = ask.decision;
   const options = decision?.options ?? [];
   const [open, setOpen] = useState(false);
   // THE ANSWER THE PANE OPENED ON, given before: the pane is drawn afresh
   // for each row, so this is the row's as it was opened.
-  const [before] = useState<AskAnswer | null>(answered ?? null);
-  const [answer, setAnswer] = useState<AskAnswer | null>(before);
+  const [before] = useState<RunAnswer | null>(answered ?? null);
+  const [answer, setAnswer] = useState<RunAnswer | null>(before);
   const mark = useAct("mark_inbox");
   // THE OUTCOME TAKES THE FOCUS from the option that sent it, which it
   // replaces: an answer given here, never the one the pane opened on.
@@ -750,7 +800,7 @@ function AskPane({
   const inWords = options.length === 0 || open;
   const outcome = answer ? answeredWith(answer) : null;
 
-  const onAnswered = (given: AskAnswer) => {
+  const onAnswered = (given: RunAnswer) => {
     setAnswer(given);
     const unread = notices.filter((n) => !n.read);
     if (unread.length > 0) {
@@ -863,8 +913,8 @@ const WAS_ASKED: Readonly<Record<string, string>> = {
  *
  * AN EXECUTOR'S has no thread and no record on a task to follow, so the
  * reading is its ask itself: its context, and the options it offered with the
- * chosen one marked, as `RunPane` draws them once it is answered there, then
- * the way to the executor.
+ * chosen one marked, or its several questions each with its answer, as `RunPane`
+ * draws them once it is answered there, then the way to the executor.
  */
 function AnsweredPane({
   answered,
@@ -883,8 +933,10 @@ function AnsweredPane({
   const ask = "run" in answered ? null : answered;
   const decision = run ? run.decision : ask?.ask.decision;
   const asked = (decision && WAS_ASKED[decision.role]) || "asked you";
-  const written = words.kind === "choice" ? words.note : words.said;
-  const outcome = written ? writtenOutcome(written) : null;
+  const questions = run?.questions ?? [];
+  const answers = "run" in answered ? answered.answers : undefined;
+  const outcome =
+    questions.length > 0 && answers ? questionsOutcome(questions, answers) : saidOutcome(words);
   // An answered message is read whole, since its heading does not quote it.
   const context = run
     ? run.question_context.trim()
@@ -923,20 +975,14 @@ function AnsweredPane({
             chosen={words.kind === "choice" ? (answered.answer.choice ?? null) : null}
           />
         )}
+        {questions.length > 1 && (
+          <AnsweredQuestions questions={questions} answers={answers ?? null} />
+        )}
         <ReadingPaneOutcome>
           {`${words.who} ${words.verb}`}
-          {words.kind === "choice" && (
-            <>
-              {" "}
-              <strong>{words.said}</strong>
-              {words.recommended && " (Recommended)"}
-              {outcome && " and wrote"}
-            </>
-          )}
-          {words.kind === "withdrawn" && outcome && ":"}
-          {outcome?.line}
+          {outcome.line}
         </ReadingPaneOutcome>
-        {outcome?.under}
+        {outcome.under}
         {words.replaced && <ReplacedBy replaced={words.replaced} />}
         {words.who !== "You" && words.kind !== "withdrawn" && (
           <Text as="p" variant="caption">
@@ -1264,7 +1310,9 @@ function Conversation({
  * choice}`), the recommended one first and filled, through the same buttons
  * an ask's options are (`AnswerChoices`); "Something else", and an open
  * question from the start, answers in words (`answer_executor{turn_id, launch_id,
- * answer}`). Every answer names the question this pane drew by its launch.
+ * answer}`). Several questions at once are one form (`AnswerQuestions`), sent
+ * together (`answer_executor{turn_id, launch_id, answers}`). Every answer names the
+ * question this pane drew by its launch.
  */
 function RunPane({
   run,
@@ -1282,8 +1330,8 @@ function RunPane({
    * The answer given here before, which the executor took ([PaneProps.answered]):
    * drawn as taken, with no controls and nothing left to follow.
    */
-  answered: AskAnswer | undefined;
-  onSettled: (label: string | null, answer?: AskAnswer, hold?: boolean) => void;
+  answered: RunAnswer | undefined;
+  onSettled: (label: string | null, answer?: RunAnswer, hold?: boolean) => void;
 }) {
   const write = useAct("answer_executor");
   const dictation = useDictation();
@@ -1333,6 +1381,8 @@ function RunPane({
   const decision = run.decision;
   const options = decision?.options ?? [];
   const recommended = options.find((o) => o.id === decision?.recommended);
+  const questions = run.questions ?? [];
+  const several = useQuestionsDraft(questions);
   // A QUESTION THIS READER CAN'T SEE IS NOT ASKED OF THEM: the answer form
   // asked for an answer to a question it never showed.
   const hidden = questionWithheld(run);
@@ -1410,9 +1460,12 @@ function RunPane({
       (r.status === "launching" || r.status === "running" || r.status === "resumed"),
   );
 
-  // ONE SEND for a choice and for words: the press differs only in what it
-  // carries, and the answer's fate is read the same way after it.
-  const send = async (args: { choice: string } | { answer: string }, said: AskAnswer) => {
+  // ONE SEND for a choice, for words and for several answers: the press differs
+  // only in what it carries, and the answer's fate is read the same way after it.
+  const send = async (
+    args: { choice: string } | { answer: string } | { answers: RunQuestionAnswer[] },
+    said: RunAnswer,
+  ) => {
     // THE QUESTION THIS PANE DREW rides the answer, so an executor that moved
     // on to another one refuses it rather than taking it as that one's answer.
     const result = await write.run(
@@ -1448,6 +1501,12 @@ function RunPane({
     if (!pressable(write, blocked)) return;
     const answer = text.trim();
     void send({ answer }, { kind: "reply", text: answer });
+  };
+  const unsent = notYet ?? several.held;
+  const sendAnswers = () => {
+    if (!pressable(write, unsent)) return;
+    const { answers } = several;
+    void send({ answers }, { kind: "answers", questions, answers });
   };
   const choose = (choice: string) => {
     const option = options.find((o) => o.id === choice);
@@ -1518,6 +1577,12 @@ function RunPane({
             chosen={said.kind === "choice" ? said.id : null}
           />
         )}
+        {said !== null && questions.length > 1 && (
+          <AnsweredQuestions
+            questions={questions}
+            answers={said.kind === "answers" ? said.answers : null}
+          />
+        )}
         {said !== null ? (
           // PENDING UNTIL THE EXECUTOR TOOK IT: sent, recorded or ended is
           // never the success check a used answer gets.
@@ -1558,7 +1623,27 @@ function RunPane({
         ) : (
           <Stack gap={2}>
             {unused && <RefusalStrip onDismiss={() => setUnused(null)}>{unused}</RefusalStrip>}
-            {inWords ? (
+            {questions.length > 0 ? (
+              <Stack gap={4}>
+                <AnswerQuestions
+                  questions={questions}
+                  draft={several}
+                  disabled={!write.access.can || write.busy}
+                />
+                <Inline>
+                  <WriteButton
+                    write={write}
+                    variant="primary"
+                    blocked={unsent}
+                    showRefusal={false}
+                    onPress={sendAnswers}
+                  >
+                    {questions.length > 1 ? "Send answers" : "Send answer"}
+                  </WriteButton>
+                </Inline>
+                <RefusalNote write={write} />
+              </Stack>
+            ) : inWords ? (
               <>
                 {/* THE FIELD TAKES THE FOCUS only when a press opened it:
                     stepping onto a question with j or k must not drop the
@@ -1667,7 +1752,7 @@ function HeldRunPane({
   frame: Frame;
   index: OrgIndex;
   now: number;
-  onSettled: (label: string | null, answer?: AskAnswer, hold?: boolean) => void;
+  onSettled: (label: string | null, answer?: RunAnswer, hold?: boolean) => void;
 }) {
   const [said, setSaid] = useState<{ words: string; settled: boolean } | null>(null);
   const landing = useFocusLanding(said !== null);

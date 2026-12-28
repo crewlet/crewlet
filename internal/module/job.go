@@ -14,6 +14,9 @@ import (
 // there. What is decided is decided as at every other app: the program says how things
 // are at its own.
 type Jobs struct {
+	// Chat is there for an app that people talk in, where it is the company's chat.
+	Chat *Chat
+
 	// CodeHost is there for an app that hosts code (internal/codehost).
 	CodeHost *CodeHost
 }
@@ -66,9 +69,16 @@ const (
 
 func (a at) jobs() Jobs {
 	var j Jobs
-	a.object(keys{"code_host": func(v at) { j.CodeHost = v.codeHost() }})
+	known := keys{
+		"chat":      func(v at) { j.Chat = v.chat() },
+		"code_host": func(v at) { j.CodeHost = v.codeHost() },
+	}
+	for name, read := range known {
+		known[name] = func(v at) { v.r.jobs = append(v.r.jobs, v); read(v) }
+	}
+	a.object(known)
 	if j == (Jobs{}) {
-		a.fail("names no job: write code_host, or leave it out")
+		a.fail("names no job: write chat or code_host, or leave it out")
 	}
 	return j
 }
@@ -106,7 +116,7 @@ func (a at) codeHost() *CodeHost {
 		}
 	}
 	a.asks()
-	a.r.jobs = append(a.r.jobs, a)
+	a.r.codeHost = a
 	// WHOSE EACH ACCOUNT IS decides what a report of a check is worth.
 	a.r.accounts = append(a.r.accounts, a)
 	return h
@@ -147,8 +157,9 @@ func (r *reader) settleJobs(d *Definition) {
 		}
 	}
 	if h := d.Jobs.CodeHost; h != nil && h.Files && !d.Atlas.claims(atlas.KindRepository) {
-		r.jobs[0].fail("has the atlas read files, and no part of atlas holds repository, which is what the files say something of")
+		r.codeHost.fail("has the atlas read files, and no part of atlas holds repository, which is what the files say something of")
 	}
+	r.settleChat(d)
 	for _, a := range r.told {
 		if d.Jobs.CodeHost == nil {
 			a.fail("tells of a change, and the module hosts no code: add jobs.code_host")

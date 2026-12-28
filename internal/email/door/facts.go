@@ -56,9 +56,7 @@ const longAgo = 14 * 24 * time.Hour
 
 // isFromOwn is whether SPF proves the writer: a server that his own domain lists brought the
 // email. Otherwise a signature alone does.
-func isFromOwn(p mailproof.Result) bool {
-	return p.SPF.Verdict == mailproof.VerdictPass && p.SPF.Aligned == mailproof.Yes
-}
+func isFromOwn(p mailproof.Result) bool { return p.SPF.Proves() == mailproof.Yes }
 
 // facts are what is odd about an email, in the engine's words and with an example of the
 // email's own. None decides anything here: they are for the check.

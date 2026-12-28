@@ -1,10 +1,14 @@
 package call
 
 import (
+	"crypto"
+	"crypto/x509"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/clientca"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/sigv4"
 )
@@ -30,12 +34,19 @@ func wire(a *module.Auth, u *url.URL) error {
 
 // signWhole signs all of p, whose address is as it goes out ([wire]).
 func (c *Caller) signWhole(s *module.SigV4, p *prepared, values module.Values) error {
-	var region string
-	var by sigv4.Credentials
-	for _, part := range []struct {
+	type filled struct {
 		from module.Template
 		into *string
-	}{{s.Region, &region}, {s.KeyID, &by.AccessKeyID}, {s.Secret, &by.SecretAccessKey}} {
+	}
+	var service, region, authority, name string
+	var by sigv4.Credentials
+	parts := []filled{{s.Service, &service}, {s.Region, &region}}
+	if of := s.Certificate; of != nil {
+		parts = append(parts, filled{of.By, &authority}, filled{of.Name, &name})
+	} else {
+		parts = append(parts, filled{s.KeyID, &by.AccessKeyID}, filled{s.Secret, &by.SecretAccessKey})
+	}
+	for _, part := range parts {
 		var err error
 		if *part.into, err = needed(part.from, values); err != nil {
 			return err
@@ -56,6 +67,18 @@ func (c *Caller) signWhole(s *module.SigV4, p *prepared, values module.Values) e
 	if s.S3() {
 		p.header.Set("X-Amz-Content-Sha256", body)
 	}
+	var leaf *x509.Certificate
+	var key crypto.Signer
+	if of := s.Certificate; of != nil {
+		var signs *clientca.Authority
+		if signs, err = clientca.Parse(authority); err == nil {
+			leaf, key, err = signs.Leaf(name, at, of.Lasts)
+		}
+		if err != nil {
+			return fmt.Errorf("the certificate it is signed with: %w", err)
+		}
+		p.header.Set(sigv4.HeaderX509, sigv4.X509Header(leaf))
+	}
 	signed := http.Header{}
 	for name, all := range p.header {
 		// Whatever carries a request may change the rest on its way.
@@ -63,10 +86,16 @@ func (c *Caller) signWhole(s *module.SigV4, p *prepared, values module.Values) e
 			signed[name] = all
 		}
 	}
-	written := sigv4.Sign(sigv4.Request{
+	whole := sigv4.Request{
 		Method: p.method, Host: p.to.Host, RawPath: p.to.EscapedPath(), Query: p.to.Query(), Header: signed,
 		PayloadHash: body, S3: s.S3(),
-	}, by, region, s.Service, at)
+	}
+	var written string
+	if leaf == nil {
+		written = sigv4.Sign(whole, by, region, service, at)
+	} else if written, err = sigv4.SignX509(whole, leaf, key, region, service, at); err != nil {
+		return err
+	}
 	_, signature, _ := strings.Cut(written, "Signature=")
 	p.secret(signature)
 	p.header.Set("Authorization", written)

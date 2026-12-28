@@ -63,7 +63,9 @@ type sharedBook struct {
 	mu     sync.Mutex
 	unread bool   // whether nothing can be read out of it
 	behind bool   // whether its rows lack every email, as those of a node can for a moment
+	lost   error  // why no text can be read, nil where each can
 	atBody func() // runs before a text is read, where it is set
+	atDue  func() // runs once, after what is due was read and before it is answered
 }
 
 func newSharedBook() *sharedBook {
@@ -71,7 +73,7 @@ func newSharedBook() *sharedBook {
 	b.Book = booktest.New(func() book.Limits {
 		l := book.Limits{Now: b.now(), Domain: b.agentsAt(), Space: 1 << 30,
 			Agent:  func(string) (received, sent coord.Caps) { return nil, nil },
-			Agents: func() []string { return []string{"maya", "ben"} }}
+			Agents: func() []string { return []string{"maya", "ben", "swe"} }}
 		for i, p := range period.Periods {
 			l.Windows[i] = period.At(p, l.Now, time.UTC)
 		}
@@ -117,12 +119,27 @@ func (b *sharedBook) End(ctx context.Context, id uuid.UUID, by string, o email.O
 	return b.Book.End(ctx, id, by, o)
 }
 
+func (b *sharedBook) Due(ctx context.Context, r email.Ripe) ([]email.Message, error) {
+	due, err := b.Book.Due(ctx, r)
+	b.mu.Lock()
+	after := b.atDue
+	b.atDue = nil
+	b.mu.Unlock()
+	if after != nil {
+		after()
+	}
+	return due, err
+}
+
 func (b *sharedBook) Body(ctx context.Context, id uuid.UUID) (email.Body, error) {
 	b.mu.Lock()
-	before := b.atBody
+	before, lost := b.atBody, b.lost
 	b.mu.Unlock()
 	if before != nil {
 		before()
+	}
+	if lost != nil {
+		return email.Body{}, lost
 	}
 	return b.Book.Body(ctx, id)
 }
@@ -145,6 +162,46 @@ func (b *sharedBook) before(run func()) {
 	defer b.mu.Unlock()
 	b.atBody = run
 }
+
+// loses has no text be read any more because of err, or each again for nil.
+func (b *sharedBook) loses(err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.lost = err
+}
+
+// scriptedAccounts are the company's accounts as a test says they are: whose every address is,
+// and the seat they are in.
+type scriptedAccounts struct {
+	mu            sync.Mutex
+	account, seat string
+	err           error
+}
+
+func (s *scriptedAccounts) At(context.Context, mailtext.Address) (account, seat string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.account, s.seat, s.err
+}
+
+func (s *scriptedAccounts) In(_ context.Context, seat string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if seat != s.seat {
+		return "", s.err
+	}
+	return s.account, s.err
+}
+
+// says has the accounts say so from now on.
+func (s *scriptedAccounts) says(account, seat string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.account, s.seat, s.err = account, seat, err
+}
+
+// danaSits are the accounts of a company where every address is Dana's.
+func danaSits() *scriptedAccounts { return &scriptedAccounts{account: "account of dana", seat: "dana"} }
 
 // handedOver is the queue of a server, which keeps what is published in it.
 type handedOver struct {
@@ -181,6 +238,7 @@ type mailLoop struct {
 	e      *Engine
 	fleet  *coordmem.Fleet
 	book   *sharedBook
+	people *scriptedAccounts
 	handed *handedOver
 	seen   *metrics.Recorder
 	taken  int
@@ -193,7 +251,20 @@ func loopOf(t *testing.T, fleet *coordmem.Fleet, b *sharedBook, node string, lan
 	ready ...func(e *Engine)) *mailLoop {
 
 	t.Helper()
-	s := &mailLoop{T: t, fleet: fleet, book: b, handed: &handedOver{},
+	return serverOf(t, fleet, b, node, &scriptedTest{answer: coord.MailYes}, func(e *Engine) []emailWorker {
+		if lanes == nil {
+			lanes = func(b allEmails) []emailLane { return e.emailLanes(b)[:1] }
+		}
+		return []emailWorker{e.emailAsker(e.email.tests[0]), e.emailLoopWorker(lanes)}
+	}, ready...)
+}
+
+// serverOf is [loopOf] of a server whose door stands as door says, and that runs workers.
+func serverOf(t *testing.T, fleet *coordmem.Fleet, b *sharedBook, node string, door *scriptedTest,
+	workers func(e *Engine) []emailWorker, ready ...func(e *Engine)) *mailLoop {
+
+	t.Helper()
+	s := &mailLoop{T: t, fleet: fleet, book: b, people: danaSits(), handed: &handedOver{},
 		e: readyEmailNode(t, fleet, node, seatedEmailCompany(t, twoAgentsDoc))}
 	rec, err := metrics.New()
 	if err != nil {
@@ -202,12 +273,10 @@ func loopOf(t *testing.T, fleet *coordmem.Fleet, b *sharedBook, node string, lan
 	b.servers = append(b.servers, s.e)
 	s.seen, s.e.metrics = rec, rec
 	s.e.backends.Queue, s.e.email.book, s.e.externalBase = s.handed, b, "https://crewlet.example.com"
+	s.e.email.people = s.people
 	s.e.pauses.known, s.e.pauses.pauses = true, map[uuid.UUID]coord.SeatPause{}
-	if lanes == nil {
-		lanes = func(b allEmails) []emailLane { return s.e.emailLanes(b)[:1] }
-	}
-	s.e.email.tests = []emailTest{(&scriptedTest{answer: coord.MailYes}).test("lock", true, true)}
-	s.e.email.workers = []emailWorker{s.e.emailAsker(s.e.email.tests[0]), s.e.emailLoopWorker(lanes)}
+	s.e.email.tests = []emailTest{door.test("lock", true, true)}
+	s.e.email.workers = workers(s.e)
 	for _, of := range ready {
 		of(s.e)
 	}
@@ -294,6 +363,22 @@ func (s *mailLoop) answers(in uuid.UUID, word email.Word, another bool) uuid.UUI
 	return got.ID
 }
 
+// sends has the agent of in answer it, and the delivery of the answer end as state.
+func (s *mailLoop) sends(in uuid.UUID, state email.State) uuid.UUID {
+	s.Helper()
+	id, by := s.answers(in, email.WordSend, false), "delivery"
+	if _, err := s.book.Claim(s.Context(), id, by); err != nil {
+		s.Fatalf("claim the delivery of the answer: %v", err)
+	}
+	if err := s.book.Ahead(s.Context(), id, by); err != nil {
+		s.Fatalf("tell the book that the answer goes out: %v", err)
+	}
+	if err := s.book.End(s.Context(), id, by, email.Outcome{State: state}); err != nil {
+		s.Fatalf("end the delivery of the answer: %v", err)
+	}
+	return id
+}
+
 // delivered are wakes as they reach the inbox of maya, through the notification service.
 func delivered(t *testing.T, c *Company, wakes ...*events.Event) (inbox []*events.Event) {
 	t.Helper()
@@ -306,7 +391,7 @@ func delivered(t *testing.T, c *Company, wakes ...*events.Event) (inbox []*event
 
 // turnsOn hands maya's dispatcher each batch of what reached her inbox, and says on which of
 // it her turns started.
-func turnsOn(t *testing.T, stands func(context.Context, string, []*events.Event) []*events.Event,
+func turnsOn(t *testing.T, stands func(context.Context, string, []*events.Event) ([]*events.Event, besideAnswer),
 	batches ...[]*events.Event) (started []uuid.UUID) {
 
 	t.Helper()
@@ -436,17 +521,7 @@ func TestTheSecondThingToTellIsTold(t *testing.T) {
 		var draft uuid.UUID
 		// Nobody waits any longer once an answer has gone, and so the agent hears of the
 		// next one and not whoever wrote.
-		went := s.answers(in, email.WordSend, false)
-		by := "delivery"
-		if _, err := s.book.Claim(t.Context(), went, by); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.book.Ahead(t.Context(), went, by); err != nil {
-			t.Fatal(err)
-		}
-		if err := s.book.End(t.Context(), went, by, email.Outcome{State: email.StateDelivered}); err != nil {
-			t.Fatal(err)
-		}
+		s.sends(in, email.StateDelivered)
 		for n, want := range []struct {
 			word     email.Word
 			state    email.State
@@ -570,6 +645,82 @@ func TestAnEmailInHandAsEmailStopsWakesNobody(t *testing.T) {
 		liftEmailStop(t, s.fleet, stop)
 		if woken, _ := s.since(); len(woken) != 1 || woken[0].Email != id {
 			t.Errorf("once email was on again %d wakes left, want the one that was in hand", len(woken))
+		}
+	})
+}
+
+// AN AGENT HEARS WHAT BECAME OF ITS OWN EMAIL THOUGH NOBODY CAN READ WHAT IT WROTE, since that
+// needs no text and nobody else will tell it: once, an hour after there was something to tell,
+// for a store that is away comes back. An email that came is never handed over without its
+// text, and of one that somebody erased nobody hears.
+//
+// Mutation: wait for the text for good, tell it at once, or hand over any email without one.
+func TestAnAgentHearsWhatBecameOfAnEmailThatCantBeRead(t *testing.T) {
+	logs := captureLogs(t)
+	synctest.Test(t, func(t *testing.T) {
+		s := loopOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", nil)
+		in, other := s.takes(email.WhoPerson, "maya"), s.takes(email.WhoPerson, "maya")
+		s.since()
+		s.book.loses(errors.New("the file is damaged"))
+		failed := s.sends(in, email.StateUndelivered)
+		s.takes(email.WhoPerson, "maya")
+		time.Sleep(emailTextAwaited - emailEvery)
+		if woken, _ := s.since(); len(woken) > 0 {
+			t.Errorf("while what they say may be read again soon %d emails were handed over", len(woken))
+		}
+		time.Sleep(2 * emailEvery)
+		woken, _ := s.since()
+		if len(woken) != 1 || woken[0].Email != failed || woken[0].State != email.StateUndelivered || woken[0].Text != "" {
+			t.Errorf("after an hour maya hears %+v, want that %s did not arrive, and nothing else", woken, failed)
+		}
+		s.book.loses(email.ErrLost)
+		s.sends(other, email.StateUndelivered)
+		time.Sleep(12 * time.Hour)
+		if woken, _ := s.since(); len(woken) > 0 {
+			t.Errorf("maya is told once more, or of an email that somebody erased: %+v", woken)
+		}
+	})
+	logs.mu.Lock()
+	defer logs.mu.Unlock()
+	if said := strings.Count(logs.buf.String(), "email_told_without_text"); said != 1 {
+		t.Errorf("the log says %d times that an email was told of without its text, want once", said)
+	}
+}
+
+// WHO HAS LEFT IS NO COLLEAGUE ANY MORE, though they were one as the email came: nobody is
+// woken with it, and they get the fixed sentence once their day is over. The same holds for one
+// whose address is in another seat now, since the turn would work for that. One whose writer
+// nobody can tell of waits.
+//
+// Mutation: go by who wrote as the email came, or read accounts that don't answer as a yes or
+// as a no.
+func TestWhoHasLeftWakesNobody(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := loopOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", nil)
+		s.people.says("", "", errors.New("the accounts are away"))
+		waits, outside := s.takes(email.WhoPerson, "maya"), s.takes(email.WhoOutsider, "maya")
+		time.Sleep(3 * emailEvery)
+		if woken, _ := s.since(); len(woken) != 1 || woken[0].Email != outside {
+			t.Errorf("while the accounts don't answer %d wakes left, want the outsider's alone", len(woken))
+		}
+		s.people.says("account of dana", "dana", nil)
+		time.Sleep(emailEvery)
+		if woken, _ := s.since(); len(woken) != 1 || woken[0].Email != waits || woken[0].Account != "account of dana" {
+			t.Errorf("once they answer %+v left, want the colleague's wake with her account", woken)
+		}
+		for _, seat := range []string{"", "lee"} {
+			s.people.says("account of dana", seat, nil)
+			left := s.takes(email.WhoPerson, "ben")
+			time.Sleep(23 * time.Hour)
+			woken, _ := s.since()
+			if slices.ContainsFunc(woken, func(r emailwake.Request) bool { return r.Email == left }) {
+				t.Errorf("ben was woken for a colleague who is now in the seat %q", seat)
+			}
+			time.Sleep(time.Hour + emailEvery)
+			if m := s.message(left); m.State != email.StateClosed || m.Reason != book.ReasonSentence {
+				t.Errorf("a day later the email is %q for %q, want closed with the fixed sentence", m.State, m.Reason)
+			}
 		}
 	})
 }
@@ -713,7 +864,7 @@ func TestALaneIsToldWhatIsInHand(t *testing.T) {
 		})
 		var ids []uuid.UUID
 		for _, agent := range []string{"maya", "maya", "ben"} {
-			ids = append(ids, s.takesQuietly(agent))
+			ids = append(ids, s.takesQuietly(email.WhoPerson, agent))
 			time.Sleep(time.Second) // or all three would be due at once, in no order
 		}
 		first, second, other := ids[0], ids[1], ids[2]
@@ -730,66 +881,187 @@ func TestALaneIsToldWhatIsInHand(t *testing.T) {
 
 // A STEP THAT FAILS IS "LATER", ALONE: also one that breaks off with a defect. What is due
 // behind it goes on at once, and the failed one is begun again after a minute, not at every
-// look. The log names the lane and what failed, once.
+// look. THAT HOLDS FOR NEW WRITERS TOO, of whom an agent is handed three at a time: three
+// whose email can't be read keep no place from the fourth. The log names the lane and what
+// failed, once, and says nothing of a step that another server was faster with.
 //
-// Mutation: begin a failed step again at the next look, or leave the failed ones out of how
-// many emails are asked for.
+// Mutation: begin a failed step again at the next look, don't tell the book which steps
+// failed, or count a lost step as a failed one.
 func TestAStepThatFailsHoldsUpNobody(t *testing.T) {
 	logs := captureLogs(t)
 	synctest.Test(t, func(t *testing.T) {
-		var lane script
-		var mu sync.Mutex
-		bad := map[uuid.UUID]bool{}
-		s := loopOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", func(b allEmails) []emailLane {
-			return []emailLane{lane.lane("agents", 1, email.StateAccepted, func(ctx context.Context, m email.Message) error {
-				mu.Lock()
-				broken, known := bad[m.ID]
-				mu.Unlock()
-				switch {
-				case broken:
-					panic("Dear Sir or Madam")
-				case known:
-					return errors.New("the store is away")
-				}
-				return b.End(ctx, m.ID, "", email.Outcome{State: email.StateHanded})
-			})}
-		})
-		mu.Lock()
-		fails, breaks := s.takesQuietly("maya"), s.takesQuietly("maya")
-		bad[fails], bad[breaks] = false, true
-		mu.Unlock()
-		s.book.moved()
-		if begun, _ := lane.since(); !slices.Equal(asText(begun), asText([]uuid.UUID{fails, breaks})) {
-			t.Fatalf("steps were begun on %v, want on both", begun)
-		}
-		good := s.takes(email.WhoPerson, "ben")
-		if begun, _ := lane.since(); !slices.Equal(begun, []uuid.UUID{good}) {
-			t.Errorf("behind two that fail steps were begun on %v, want on the good one alone", begun)
-		}
-		time.Sleep(emailEvery - time.Second)
-		if begun, _ := lane.since(); len(begun) > 0 {
-			t.Errorf("within a minute steps were begun again on %v", begun)
-		}
-		time.Sleep(2 * time.Second)
-		if begun, _ := lane.since(); !slices.Equal(asText(begun), asText([]uuid.UUID{fails, breaks})) {
-			t.Errorf("a minute later steps were begun on %v, want on both that failed", begun)
+		for who, fail := range map[email.Who]int{email.WhoPerson: 2, email.WhoOutsider: 3} {
+			var lane script
+			var mu sync.Mutex
+			bad := map[uuid.UUID]bool{}
+			s := loopOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", func(b allEmails) []emailLane {
+				return []emailLane{lane.lane("agents", 1, email.StateAccepted, func(ctx context.Context, m email.Message) error {
+					mu.Lock()
+					broken, known := bad[m.ID]
+					mu.Unlock()
+					switch {
+					case broken:
+						panic("Dear Sir or Madam")
+					case known:
+						return errors.New("the store is away")
+					}
+					return b.End(ctx, m.ID, "", email.Outcome{State: email.StateHanded})
+				})}
+			})
+			var failed []uuid.UUID
+			mu.Lock()
+			for i := range fail {
+				failed = append(failed, s.takesQuietly(who, "maya"))
+				bad[failed[i]] = i == 0
+			}
+			mu.Unlock()
+			s.book.moved()
+			if begun, _ := lane.since(); !slices.Equal(asText(begun), asText(failed)) {
+				t.Fatalf("%s: steps were begun on %v, want on all %d", who, begun, fail)
+			}
+			good := s.takes(who, "maya")
+			if begun, _ := lane.since(); !slices.Equal(begun, []uuid.UUID{good}) {
+				t.Errorf("%s: behind %d that fail steps were begun on %v, want on the good one alone", who, fail, begun)
+			}
+			time.Sleep(emailEvery - time.Second)
+			if begun, _ := lane.since(); len(begun) > 0 {
+				t.Errorf("%s: within a minute steps were begun again on %v", who, begun)
+			}
+			time.Sleep(2 * time.Second)
+			if begun, _ := lane.since(); !slices.Equal(asText(begun), asText(failed)) {
+				t.Errorf("%s: a minute later steps were begun on %v, want on all that failed", who, begun)
+			}
+			s.e.stopEmail()
 		}
 	})
-	logs.mu.Lock()
-	defer logs.mu.Unlock()
-	said := logs.buf.String()
-	if strings.Contains(said, "Dear Sir") || !strings.Contains(said, "email_worker_failing") || !strings.Contains(said, "loop: agents: ") {
+	said := func() string {
+		logs.mu.Lock()
+		defer logs.mu.Unlock()
+		defer logs.buf.Reset()
+		return logs.buf.String()
+	}
+	if said := said(); strings.Contains(said, "Dear Sir") || !strings.Contains(said, "email_worker_failing") ||
+		!strings.Contains(said, "loop: agents: ") {
 		t.Errorf("the log has to name the lane that fails and none of anybody's words:\n%s", said)
+	}
+	synctest.Test(t, func(t *testing.T) {
+		var lane script
+		s := loopOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", func(allEmails) []emailLane {
+			return []emailLane{lane.lane("agents", 1, email.StateAccepted, func(context.Context, email.Message) error {
+				return fmt.Errorf("not this server's: %w", email.ErrLost)
+			})}
+		})
+		s.takes(email.WhoPerson, "maya")
+		time.Sleep(3 * emailEvery)
+		if begun, _ := lane.since(); len(begun) == 0 {
+			t.Error("no step was begun")
+		}
+	})
+	if said := said(); strings.Contains(said, "email_worker_failing") {
+		t.Errorf("a step that another server was faster with is logged as a failure:\n%s", said)
 	}
 }
 
-// takesQuietly is [mailLoop.takes] of a colleague's email, without a word to the servers.
-func (s *mailLoop) takesQuietly(agent string) uuid.UUID {
+// takesQuietly is [mailLoop.takes] without a word to the servers.
+func (s *mailLoop) takesQuietly(who email.Who, agent string) uuid.UUID {
 	s.Helper()
 	servers := s.book.servers
 	s.book.servers = nil
 	defer func() { s.book.servers = servers }()
-	return s.takes(email.WhoPerson, agent)
+	return s.takes(who, agent)
+}
+
+// AN EMAIL THAT COMES WHILE A SERVER LOOKS IS NOT MISSED: the server listens for the next
+// change before it reads what is due, so one that comes in between has it look again at once.
+//
+// Mutation: listen once the rows are read, and the email waits for the next minute.
+func TestAnEmailThatComesDuringALookIsSeenAtOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		s := loopOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", nil)
+		var during uuid.UUID
+		s.book.mu.Lock()
+		s.book.atDue = func() { during = s.takes(email.WhoPerson, "maya") }
+		s.book.mu.Unlock()
+		began := time.Now()
+		s.book.moved()
+		if woken, _ := s.since(); len(woken) != 1 || woken[0].Email != during {
+			t.Errorf("%d wakes left, want one for the email that came during the look", len(woken))
+		}
+		if waited := time.Since(began); waited > 0 {
+			t.Errorf("it waited %s", waited)
+		}
+	})
+}
+
+// A NODE'S OWN WORKERS HAND AN EMAIL OVER, as they stand in its list: no test of the loop
+// alone says that a node runs it. They do so only where the node's door is open, since a
+// server that is not to take email has not shown that it can do the rest either (ADR-0012).
+// The email then waits for one whose door is.
+//
+// Mutation: leave the loop out of the list of workers, or have it need email alone.
+func TestANodesOwnWorkersHandAnEmailOverOnceItsDoorIsOpen(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		door := &scriptedTest{answer: coord.MailNo}
+		s := serverOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", door, (*Engine).emailWorkers)
+		if err := s.e.emailOn(); err != nil {
+			t.Fatalf("premise: the company has no email: %v", err)
+		}
+		id := s.takes(email.WhoPerson, "maya")
+		time.Sleep(3 * emailEvery)
+		if woken, _ := s.since(); len(woken) > 0 {
+			t.Errorf("a server whose door is shut handed over %d wakes", len(woken))
+		}
+		door.says(coord.MailYes)
+		time.Sleep(emailEvery)
+		if woken, _ := s.since(); len(woken) != 1 || woken[0].Email != id {
+			t.Errorf("once its door was open %d wakes left, want the one that waited", len(woken))
+		}
+	})
+}
+
+// A STEP UNDER WAY AS EMAIL STOPS HAS A MINUTE TO END, since a delivery whose last bytes are
+// out must hear what became of them. Nothing is begun meanwhile, and email that is on again
+// within that minute goes on only once the step is over: the same email would else be in hand
+// twice.
+//
+// Mutation: give a step the context that ends with email, or don't wait for what is under way.
+func TestAStepUnderWayAsEmailStopsEndsFirst(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var lane script
+		works, over := make(chan context.Context, 2), make(chan struct{})
+		s := loopOf(t, coordmem.NewFleet(), newSharedBook(), "node-a", func(allEmails) []emailLane {
+			return []emailLane{lane.lane("deliveries", 1, email.StateAccepted, func(ctx context.Context, _ email.Message) error {
+				works <- ctx
+				<-over
+				return nil
+			})}
+		})
+		id := s.takes(email.WhoPerson, "maya")
+		if begun, _ := lane.since(); !slices.Equal(begun, []uuid.UUID{id}) {
+			t.Fatalf("premise: a step was begun on %v", begun)
+		}
+		work := <-works
+		stop := stopEmailOf(t, s.fleet)
+		time.Sleep(emailStopTime - time.Second)
+		if err := work.Err(); err != nil {
+			t.Errorf("a second before its minute was over the step was cut off: %v", err)
+		}
+		liftEmailStop(t, s.fleet, stop)
+		time.Sleep(2 * time.Second)
+		if begun, most := lane.since(); len(begun) > 0 || most != 1 {
+			t.Errorf("with a step still under way %d more were begun, %d at once", len(begun), most)
+		}
+		if work.Err() == nil {
+			t.Error("a minute after email was stopped the step still has time")
+		}
+		close(over)
+		if begun, most := lane.since(); !slices.Equal(begun, []uuid.UUID{id}) || most != 1 {
+			t.Errorf("once it was over steps were begun on %v, %d at once, want on the same email once more", begun, most)
+		}
+	})
 }
 
 // A BURST OF EMAILS COSTS NO COLLEAGUE A MESSAGE. An agent is handed three of its new writers
@@ -865,55 +1137,3 @@ func (v *oneOfEach) Allow(_ context.Context, bucket string, limit int, _ time.Ti
 }
 
 func (*oneOfEach) Reopens(now time.Time) time.Time { return now.Add(time.Second) }
-
-// AN EMAIL THAT GOT ITS SENTENCE STARTS NO TURN, though its wake waited in the agent's inbox
-// all the while: nothing is sent after the sentence, and the work would be for nobody. Nor
-// does one that somebody erased. What still waits for a turn gets it, also out of the same
-// batch, and so does one that the book can't be asked about or whose row has yet to come.
-//
-// Mutation: leave the question out of the gates, or read a book that doesn't answer, or one
-// that is behind, as a no.
-func TestAnEmailThatGotItsSentenceStartsNoTurn(t *testing.T) {
-	t.Parallel()
-	shared := newSharedBook()
-	s := &mailLoop{T: t, book: shared, e: emailNode(coordmem.NewFleet(), "node-a", seatedEmailCompany(t, twoAgentsDoc))}
-	s.e.email.book = shared
-	reaches := func(id uuid.UUID) *events.Event {
-		t.Helper()
-		found, _, err := shared.List(t.Context(), email.Filter{ID: id})
-		if err != nil || len(found) != 1 {
-			t.Fatalf("the email is in the book %d times: %v", len(found), err)
-		}
-		w, err := emailwake.Encode(emailwake.Of(found[0], "Text.", ""))
-		if err != nil {
-			t.Fatal(err)
-		}
-		ev := events.New(w, events.NewTrace())
-		ev.Source = emailwake.Source
-		return delivered(t, s.e.Company(), ev)[0]
-	}
-	late, erased := s.takes(email.WhoOutsider, "maya"), s.takes(email.WhoPerson, "maya")
-	hasSentence, isErased := reaches(late), reaches(erased)
-	shared.passes(25 * time.Hour)
-	if err := shared.End(t.Context(), late, "", email.Outcome{State: email.StateClosed}); err != nil {
-		t.Fatalf("close the email that waited a day: %v", err)
-	}
-	if _, err := shared.Delete(t.Context(), email.Filter{ID: erased}); err != nil {
-		t.Fatal(err)
-	}
-	stands := s.takes(email.WhoPerson, "maya")
-	waits := reaches(stands)
-	got := turnsOn(t, s.e.standingEmails, []*events.Event{hasSentence}, []*events.Event{isErased},
-		[]*events.Event{hasSentence, isErased, waits})
-	if !slices.Equal(got, []uuid.UUID{stands}) {
-		t.Errorf("turns started on %v, want on %s alone: one got its sentence and one was erased", got, stands)
-	}
-	shared.behind = true
-	if got := turnsOn(t, s.e.standingEmails, []*events.Event{waits, isErased}); !slices.Equal(got, []uuid.UUID{stands}) {
-		t.Errorf("where the rows are behind turns started on %v, want on %s alone", got, stands)
-	}
-	shared.unread = true
-	if got := turnsOn(t, s.e.standingEmails, []*events.Event{hasSentence}); !slices.Equal(got, []uuid.UUID{late}) {
-		t.Errorf("where the book can't be asked turns started on %v, want on %s", got, late)
-	}
-}

@@ -9,10 +9,18 @@
 // answers it with one press and "Something else" stays the way to answer in
 // words. [Decision.ValidateRecommendedAt] is that contract. A person's own
 // decision may leave the recommendation out, and so may the engine's approval
-// of a held tool call or of what a run's harness asks, which has no view to
-// recommend: both are held to the shape alone ([Decision.ValidateAt]). Which
-// questions must carry a decision is the asking tools' to decide, since only
-// they know who is asked.
+// of a held tool call or of a step a run's harness asks about, which has no view
+// to recommend, and an agent's question put with its harness's own tool, which
+// may have no place for one: each is held to the shape alone
+// ([Decision.ValidateAt]). Which questions must carry a decision is the asking
+// tools' to decide, since only they know who is asked.
+//
+// # Several questions at once
+//
+// A harness's own tool may put several questions to a person in one call. They
+// are a list of their own ([Question]) where a decision would be, never inside
+// one (ADR-3986): a decision is one choice, taken with one press, and a work
+// item's ask is never several.
 //
 // # One shape, wherever an agent asks a person
 //
@@ -52,7 +60,6 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 
@@ -104,8 +111,12 @@ const (
 	// use still carries whole.
 	MaxEvidenceRef = 2048
 
-	// MaxInformChannel is Slack's own channel-name ceiling, the longer of the
-	// two chat surfaces' (Chatlet's is 64).
+	// MaxInformSurface is the longest name of a company's chat: a connection's,
+	// which the company chooses (internal/config's chat tests compare the two).
+	MaxInformSurface = 40
+
+	// MaxInformChannel is the longest channel name of a chat the engine
+	// speaks: Slack's own ceiling, where Chatlet's is 64.
 	MaxInformChannel = 80
 )
 
@@ -220,40 +231,21 @@ type Evidence struct {
 //
 // A PROMISE THE ENGINE KEEPS, and only where a turn can be held to it: the
 // tracker accepts one only on an agent seat's ask, and the asker's `answered`
-// wake then owes that surface (internal/worklet). Here it is only a value: a
-// surface is one of the chat surfaces (the two vendor integrations, or the
-// engine's own chat) and a channel is a name.
+// wake then owes that chat (internal/worklet).
 type Inform struct {
-	Surface InformSurface `json:"surface"`
-	Channel string        `json:"channel"`
-}
-
-// InformSurface is a chat surface an asker may report a decision in.
-type InformSurface string
-
-const (
-	// InformSlack is Slack.
-	InformSlack InformSurface = "slack"
-	// InformChat is the engine's own chat (`chat.backend: chatlet`).
+	// Surface is the company's chat, under the name its posting tools report
+	// a delivery to: any other is a promise no tool could discharge. The
+	// ENGINE writes it, since a company is on one chat, and the asker names
+	// the channel alone.
 	//
-	// ITS VALUE IS CHATLET'S FEED SOURCE, `chat`, and has to be: an inform
-	// is kept by OWING the surface ([worklet.Owes]), the asker's answered
-	// turn held until a tool that DELIVERS there has run, and Chatlet's
-	// posting tools declare their delivery as that source. Any other
-	// spelling is a promise no tool could ever discharge. This package
-	// cannot import the chat domain, so a test where both are visible holds
-	// the two equal.
-	InformChat InformSurface = "chat"
-)
+	// Held to a name's LENGTH and never to a list: the chat may be a
+	// connection, which the company names and the config judges, and a record
+	// outlives the revision that had it.
+	Surface string `json:"surface"`
 
-// InformSurfaces is every chat surface this build knows, in the order a
-// refusal lists them.
-func InformSurfaces() []InformSurface {
-	return []InformSurface{InformSlack, InformChat}
+	// Channel is the channel as the chart spells it.
+	Channel string `json:"channel"`
 }
-
-// Valid reports whether s is a chat surface this build knows.
-func (s InformSurface) Valid() bool { return slices.Contains(InformSurfaces(), s) }
 
 // Option is the option with this id, or false.
 func (d Decision) Option(id string) (Option, bool) {
@@ -348,39 +340,8 @@ func (d Decision) shapeFaults(prefix string) []error {
 		}
 	}
 	note(CheckText(prefix+"question", d.Question, MaxQuestion, true))
-	switch n := len(d.Options); {
-	case n == 0:
-		note(invalid("%soptions is empty, and a decision offers %d to %d: give "+
-			"the answers you expect so the person answers with one press; "+
-			"\"Something else\" is always theirs to answer in words",
-			prefix, MinOptions, MaxOptions))
-	case n < MinOptions:
-		note(invalid("a decision has %d option(s) and needs at "+
-			"least %d: a single option is an approval, which is the "+
-			"options yes and no", n, MinOptions))
-	case n > MaxOptions:
-		note(invalid("a decision has %d options and the maximum is "+
-			"%d: a person cannot weigh more side by side, and \"Something "+
-			"else\" is always offered beside them; narrow them, or ask about "+
-			"the shortlist first", n, MaxOptions))
-	}
-	seen := make(map[string]bool, len(d.Options))
-	for i, option := range d.Options {
-		field := fmt.Sprintf("%soptions[%d]", prefix, i)
-		switch {
-		case !optionIDPattern().MatchString(option.ID):
-			note(invalid("%s.id is %q and must be 1 to 32 of "+
-				"a-z, 0-9, `_` and `-`: it is typed back in `choice`",
-				field, option.ID))
-		case seen[option.ID]:
-			note(invalid("%s.id %q names two options: an answer "+
-				"naming it would choose both", field, option.ID))
-		}
-		seen[option.ID] = true
-		note(CheckText(field+".label", option.Label, MaxOptionLabel, true))
-		note(CheckText(field+".detail", option.Detail, MaxOptionDetail, false))
-	}
-	if d.Recommended != "" && !seen[d.Recommended] {
+	found = append(found, optionFaults(prefix, d.Options)...)
+	if _, ok := d.Option(d.Recommended); d.Recommended != "" && !ok {
 		note(invalid("%srecommended is %q, which is not one "+
 			"of its options (%s)", prefix, d.Recommended, words.Or(d.OptionIDs())))
 	}
@@ -399,12 +360,54 @@ func (d Decision) shapeFaults(prefix string) []error {
 			prefix, d.Role, RoleApprover, RoleContributor))
 	}
 	if d.Inform != nil {
-		if !d.Inform.Surface.Valid() {
-			note(invalid("%sinform.surface is %q and must be one of "+
-				"%s", prefix, d.Inform.Surface, words.Or(InformSurfaces())))
-		}
+		note(CheckText(prefix+"inform.surface", d.Inform.Surface,
+			MaxInformSurface, true))
 		note(CheckText(prefix+"inform.channel", d.Inform.Channel,
 			MaxInformChannel, true))
+	}
+	return found
+}
+
+// optionFaults is every structural fault of the options a question offers, each
+// named under prefix.
+func optionFaults(prefix string, options []Option) []error {
+	var found []error
+	note := func(err error) {
+		if err != nil {
+			found = append(found, err)
+		}
+	}
+	switch n := len(options); {
+	case n == 0:
+		note(invalid("%soptions is empty and needs %d to %d: give "+
+			"the answers you expect so the person answers with one press; "+
+			"\"Something else\" is always theirs to answer in words",
+			prefix, MinOptions, MaxOptions))
+	case n < MinOptions:
+		note(invalid("%soptions holds %d and needs at "+
+			"least %d: a single option is an approval, which is the "+
+			"options yes and no", prefix, n, MinOptions))
+	case n > MaxOptions:
+		note(invalid("%soptions holds %d and the maximum is "+
+			"%d: a person cannot weigh more side by side, and \"Something "+
+			"else\" is always offered beside them; narrow them, or ask about "+
+			"the shortlist first", prefix, n, MaxOptions))
+	}
+	seen := make(map[string]bool, len(options))
+	for i, option := range options {
+		field := fmt.Sprintf("%soptions[%d]", prefix, i)
+		switch {
+		case !optionIDPattern().MatchString(option.ID):
+			note(invalid("%s.id is %q and must be 1 to 32 of "+
+				"a-z, 0-9, `_` and `-`: it is typed back in `choice`",
+				field, option.ID))
+		case seen[option.ID]:
+			note(invalid("%s.id %q names two options: an answer "+
+				"naming it would choose both", field, option.ID))
+		}
+		seen[option.ID] = true
+		note(CheckText(field+".label", option.Label, MaxOptionLabel, true))
+		note(CheckText(field+".detail", option.Detail, MaxOptionDetail, false))
 	}
 	return found
 }

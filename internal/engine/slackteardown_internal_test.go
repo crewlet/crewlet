@@ -23,8 +23,7 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  slack:
-    typing_status: addressed
+  slack: {}
 roles:
   - name: CEO
     handle: ceo

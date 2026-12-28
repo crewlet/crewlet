@@ -1779,12 +1779,12 @@ const perSeatTool: SetupToolState = {
   can_provision: false,
   requirements: [
     req({
-      field: "typing_status",
+      field: "chat.typing_status",
       label: "Working indicator",
       kind: "choice",
       required: false,
-      config_path: "integrations.slack.typing_status",
-      choices: [{ value: "off", label: "Never" }],
+      config_path: "chat.typing_status",
+      choices: [{ value: "always", label: "On every message it takes up" }],
     }),
   ],
   seats: [

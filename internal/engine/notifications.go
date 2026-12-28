@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -16,6 +17,8 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -95,16 +98,14 @@ type notifications struct {
 	// slack is the vendor chat surface.
 	slack *slack.Transport
 
-	// chatletStatus is the engine's own chat's working-indicator driver over the
-	// attached live hub ([Engine.SetChatLive]); chatletStatusMode is the
-	// `chat.chatlet.typing_status` it was built for and chatletStatusOn the
-	// attachment. Nil where the company does not run Chatlet or no hub is
-	// attached. See [Engine.applyChatStatus]. Never named `chatlet`: beside a
-	// vendor transport that reads as a second transport, the wrong-backend
-	// mix-up [Engine.Status] and [Engine.ChatThreads] exist to prevent.
-	chatletStatus     *notify.StatusDriver
-	chatletStatusMode notify.StatusMode
-	chatletStatusOn   *ChatLive
+	// chatStatus is the working-indicator driver of a chat that no transport
+	// carries, and chatStatusOf what it was built of: the engine's own, over
+	// the attached live hub ([Engine.SetChatLive]), or connectedChat, the
+	// connection that the company talks with people on. Each is nil where the
+	// company is on another chat. See [Engine.applyChatStatus].
+	chatStatus    *notify.StatusDriver
+	chatStatusOf  chatStatusOf
+	connectedChat *connection.Chat
 
 	// confluence is the knowledge base's parser, searcher and skills-space
 	// reader. No lifecycle: it is inbound-only, so an unreachable instance
@@ -177,7 +178,7 @@ func (e *Engine) RoutedSources() []string {
 // Status is the working-indicator driver set for chat-triggered turns.
 //
 // A SET because a driver refuses a trigger whose transport is not its own:
-// the set hands each turn to the driver of the surface that triggered it, the
+// the set hands each turn to the driver of the surface that triggered it, a
 // vendor's or the engine's own chat's, whichever the company runs.
 //
 // NEVER NIL: with no chat backend it is an empty set whose Begin reports no
@@ -190,51 +191,114 @@ func (e *Engine) Status() *notify.Statuses {
 	if e.notify.slack != nil {
 		drivers = append(drivers, e.notify.slack.Status())
 	}
-	if e.notify.chatletStatus != nil {
-		drivers = append(drivers, e.notify.chatletStatus)
+	if e.notify.chatStatus != nil {
+		drivers = append(drivers, e.notify.chatStatus)
 	}
 	return notify.NewStatuses(drivers...)
 }
 
-// applyChatStatus brings the engine's own chat's working indicator in line
-// with c: a driver over the attached hub, in the `chat.chatlet.typing_status`
-// mode, wherever the company runs Chatlet — on every node, not only data
-// nodes, since a node holding no data runs Chatlet seats too (remote.go).
+// chatStatusOf is what a working-indicator driver is built of. The zero value
+// is none.
+type chatStatusOf struct {
+	// hub is the engine's own chat's, and app what a connected one shows: the
+	// connection, and the version of its module.
+	hub *ChatLive
+	app struct {
+		connection string
+		module     *module.Definition
+	}
+
+	mode    notify.StatusMode
+	phrases config.StatusPhrases
+}
+
+// same reports whether the driver built of one is the other's too. The words
+// alone by what they hold: a hub is itself, not its state.
+func (o chatStatusOf) same(as chatStatusOf) bool {
+	return o.hub == as.hub && o.app == as.app && o.mode == as.mode && reflect.DeepEqual(o.phrases, as.phrases)
+}
+
+// statusPhrases is what the company has its working indicator say, by the phase
+// the turn engine reports. Config names the phases as fields, so a misspelt one
+// is refused where a map would silently ignore it.
+func statusPhrases(p config.StatusPhrases) notify.Phrases {
+	return notify.NewPhrases(map[string][]string{
+		"execute":           p.Execute,
+		"review":            p.Review,
+		notify.DefaultPhase: p.Default,
+	})
+}
+
+// applyChatStatus brings the working indicator of a chat that no transport
+// carries in line with c, as `chat.typing_status` and `chat.status_phrases`
+// have it: a driver over the attached hub wherever the company runs Chatlet —
+// on every node, not only data nodes, since a node holding no data runs
+// Chatlet seats too (remote.go) — or over the connection it is on.
 //
 // Called at boot from [Engine.startNotifications], on every apply, and when a
 // hub is attached ([New] starts notifications before one can be). Replacing
 // a driver takes its running turns' indicators down, so it is rebuilt only
-// when the mode, the company's use of Chatlet or the hub changed.
+// when one of what it is built of changed ([chatStatusOf]).
 func (e *Engine) applyChatStatus(ctx context.Context, c *Company) {
+	var (
+		want   chatStatusOf
+		poster notify.StatusPoster
+	)
+	chat := e.chatConnection(ctx, c)
 	e.notify.mu.Lock()
 	// Read under the lock, so of an apply and an attachment racing, the last
 	// to take it decides and sees the latest hub.
-	on := e.chatLive.Load()
-	want := notify.StatusOff
-	if on != nil && *on != nil && c != nil && c.Config != nil &&
-		c.Config.ChatBackendFor() == config.ChatChatlet {
-		want = notify.StatusMode(c.Config.Chat.Chatlet.Status())
+	hub := e.chatLive.Load()
+	switch {
+	case chat != nil && chat.Shows():
+		poster, want.app.connection, want.app.module = chat, chat.Of().Name, chat.Of().Module
+	case hub != nil && *hub != nil && c != nil && c.Config != nil && c.Config.ChatBackendFor() == config.ChatChatlet:
+		poster, want.hub = *hub, hub
 	}
-	old := e.notify.chatletStatus
-	if (old == nil && want == notify.StatusOff) ||
-		(old != nil && e.notify.chatletStatusMode == want && e.notify.chatletStatusOn == on) {
+	if poster != nil {
+		want.mode, want.phrases = notify.StatusMode(c.Config.Chat.Status()), c.Config.Chat.StatusPhrases
+	}
+	e.notify.connectedChat = chat
+	old := e.notify.chatStatus
+	if want.same(e.notify.chatStatusOf) {
 		e.notify.mu.Unlock()
 		return
 	}
 	var next *notify.StatusDriver
-	if want != notify.StatusOff {
+	if poster != nil {
 		next = notify.NewStatusDriver(notify.StatusOptions{
-			Poster: *on, Mode: want,
+			Poster: poster, Mode: want.mode, Phrases: statusPhrases(want.phrases),
 		})
 	}
-	e.notify.chatletStatus, e.notify.chatletStatusMode = next, want
-	e.notify.chatletStatusOn = on
+	e.notify.chatStatus, e.notify.chatStatusOf = next, want
 	e.notify.mu.Unlock()
 	// Outside the lock: a stop is a request per live session, and
 	// [Engine.Status] takes this lock on every turn's raise.
 	if old != nil {
 		old.Stop(ctx)
 	}
+}
+
+// chatConnection is the connection that c talks with people on, and nil where c does so
+// elsewhere, or this node cannot reach the app.
+func (e *Engine) chatConnection(ctx context.Context, c *Company) *connection.Chat {
+	if c == nil || c.Config == nil {
+		return nil
+	}
+	on, _ := c.Config.VendorChat()
+	for _, conn := range connectionsTo(c.Config, func(d *module.Definition) bool { return d.Jobs.Chat != nil }) {
+		if conn.Name != on.Name {
+			continue
+		}
+		by, err := e.moduleSender(conn)
+		if err != nil {
+			log.ErrorContext(ctx, "module_chat_unwired", "connection", conn.Name, "error", err,
+				"detail", "the company is running, and nothing there shows that an agent works")
+			return nil
+		}
+		return connection.NewChat(conn, connection.ChatOptions{Sender: by.caller, Asker: by.asker, Agents: e.agentsOn(conn.Name)})
+	}
+	return nil
 }
 
 // ChatThreads is the read half of every chat surface this node runs, as one.
@@ -257,6 +321,9 @@ func (e *Engine) ChatThreads() *notify.ThreadReaders {
 	}
 	if chatletReader != nil {
 		readers = append(readers, chatletReader)
+	}
+	if chat := e.notify.connectedChat; chat != nil && chat.Reads() {
+		readers = append(readers, chat)
 	}
 	return notify.NewThreadReaders(readers...)
 }
@@ -421,8 +488,8 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 		parsers []notify.Parser
 		prompts []notify.Prompt
 	)
-	if sl := c.Config.Integrations.Slack; sl != nil {
-		transport, err := e.startSlack(ctx, c, sl)
+	if c.Config.Integrations.Slack != nil {
+		transport, err := e.startSlack(ctx, c)
 		if err != nil {
 			// The company runs WITHOUT that surface rather than not at all: a
 			// revoked token or an uninstalled app is an ordinary state, and
@@ -493,8 +560,8 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 	parsers, prompts = append(parsers, moduleParsers...), append(prompts, modulePrompts...)
 	e.routeModules(moduleParsers)
 
-	// And the engine's own chat's working indicator, which no transport
-	// carries ([Engine.applyChatStatus]).
+	// And the working indicator of a chat that no transport carries
+	// ([Engine.applyChatStatus]).
 	e.applyChatStatus(ctx, c)
 
 	// The native backends' edge last, so a vendor parser stays first. The order
@@ -771,8 +838,9 @@ func (e *Engine) stopNotifications(ctx context.Context) {
 	e.notify.mu.Lock()
 	service := e.notify.service
 	hosted := e.notify.slack
-	chatletStatus := e.notify.chatletStatus
-	e.notify.slack, e.notify.chatletStatus = nil, nil
+	chatStatus := e.notify.chatStatus
+	e.notify.slack, e.notify.connectedChat = nil, nil
+	e.notify.chatStatus, e.notify.chatStatusOf = nil, chatStatusOf{}
 	e.notify.mu.Unlock()
 	if service != nil {
 		// The service's replay goroutine reads the queue this teardown is about
@@ -784,10 +852,10 @@ func (e *Engine) stopNotifications(ctx context.Context) {
 					"still running when the stop's allowance ran out")
 		}
 	}
-	if chatletStatus != nil {
-		// Else the room's presence would show a seat working on a turn this
-		// process is about to stop running.
-		chatletStatus.Stop(ctx)
+	if chatStatus != nil {
+		// Else the chat would show a seat working on a turn this process is
+		// about to stop running.
+		chatStatus.Stop(ctx)
 	}
 	if hosted != nil {
 		// Nothing to disconnect, but a raised working indicator would outlive

@@ -87,6 +87,9 @@ func (Prompt) DigestBody(eventType, body string) string {
 	return ""
 }
 
+// DigestNote implements [notify.Prompt]: nothing, its lead says all there is.
+func (Prompt) DigestNote(map[string]string) string { return "" }
+
 // PartitionKey implements [notify.Prompt]: the item is the conversation.
 //
 // PROJECT-QUALIFIED, because an iid is unique only within its project — two

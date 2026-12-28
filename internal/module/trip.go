@@ -24,7 +24,7 @@ func (a at) trip(name string) Trip {
 	a.object(keys{
 		"by": func(v at) {
 			if oneOf(v, Bys) == ByProgram {
-				v.asks(agentHalf)
+				v.asks(companyHalf, agentHalf)
 			}
 		},
 		"label": func(v at) { t.Label = v.phrase(maxLabel) },
@@ -53,6 +53,6 @@ func (d *Definition) Trip(name string) (Trip, bool) {
 // or one of its pages', with the company's answers in it. Whoever installed the module
 // agreed to both ([Definition.PageHosts]).
 func (d *Definition) Leads(u *url.URL, values Values) (bool, error) {
-	leads, _, err := among(slices.Concat(d.Hosts, d.PageHosts()), u, values)
+	_, leads, _, err := among(slices.Concat(d.Hosts, d.PageHosts()), u, values)
 	return leads, err
 }
