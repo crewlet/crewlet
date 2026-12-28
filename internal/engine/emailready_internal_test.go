@@ -1,9 +1,11 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"crypto"
 	"errors"
+	"maps"
 	"net"
 	"net/netip"
 	"reflect"
@@ -19,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/email/mailout"
+	"github.com/crewlet/crewlet/internal/email/mailready"
 	"github.com/crewlet/crewlet/internal/email/mailserver"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -61,12 +64,13 @@ func TestOnlyTheServerThatTheNameLeadsToIsAsked(t *testing.T) {
 		address.says(coord.MailNo)
 		e.startEmail(t.Context())
 		defer e.stopEmail()
-		// after lets d pass and holds the node to its door, to how often builds, dns and boxes
-		// were asked meanwhile, and to what its record answers.
+		// after lets d pass and holds the node to its door, to what its record answers, and to how
+		// often builds, dns and boxes were asked meanwhile, unless asked is nil: in the moment the
+		// door moves, which test comes first is nobody's.
 		after := func(d time.Duration, what string, state coord.MailState, asked []int, on ...string) {
 			t.Helper()
 			time.Sleep(d)
-			if got := []int{builds.since(), dns.since(), boxes.since()}; !slices.Equal(got, asked) {
+			if got := []int{builds.since(), dns.since(), boxes.since()}; asked != nil && !slices.Equal(got, asked) {
 				t.Errorf("%s: builds, dns and boxes were asked %v times, want %v", what, got, asked)
 			}
 			if got := e.mailStatus().State; got != state || !slices.Equal(emailAnswers(e), on) {
@@ -78,7 +82,7 @@ func TestOnlyTheServerThatTheNameLeadsToIsAsked(t *testing.T) {
 		address.says(coord.MailCantTell)
 		after(time.Minute, "once nobody can tell where it leads", coord.MailShut, []int{1, 1, 1}, "builds", "address", "dns", "boxes_25")
 		address.says(coord.MailYes)
-		after(time.Minute, "once it leads here", coord.MailOpen, []int{1, 1, 1}, "builds", "address", "dns", "boxes_25")
+		after(time.Minute, "once it leads here", coord.MailOpen, nil, "builds", "address", "dns", "boxes_25")
 		if held := e.emailSendingHeld(); held != nil {
 			t.Errorf("with every yes sending is held back by %+v", held)
 		}
@@ -89,7 +93,11 @@ func TestOnlyTheServerThatTheNameLeadsToIsAsked(t *testing.T) {
 			t.Errorf("with a name that leads elsewhere sending is held back by %+v", held)
 		}
 		boxes.says(coord.MailNo)
-		after(2*time.Minute, "once the door is shut as well", coord.MailShut, []int{1, 0, 2}, "address", "boxes_25")
+		time.Sleep(time.Minute)
+		for _, asked := range []*scriptedTest{builds, dns, boxes} {
+			asked.since() // as the door shuts, whoever comes first
+		}
+		after(5*time.Minute, "once the door is shut as well", coord.MailShut, []int{0, 0, 5}, "address", "boxes_25")
 		boxes.says(coord.MailYes)
 		dns.says(coord.MailCantTell)
 		address.says(coord.MailYes)
@@ -523,34 +531,36 @@ func TestTheContainersOfEveryServerCount(t *testing.T) {
 }
 
 // EVERY FAILED TEST SAYS WHAT TO DO, with the entry or the command in it and within the room of a
-// node's record, and it holds back sending alone. One thing that is wrong makes no other test
-// fail, but for a name that leads elsewhere, which is one of the entries too.
+// node's record, and it holds back sending alone, until a minute after somebody has mended it. One
+// thing that is wrong makes no other test fail, but for a name that leads elsewhere, which is one
+// of the entries too.
 //
-// Mutation: leave the entry out of an answer, count the certificate authority's entry, or let a
-// no of these shut the door.
+// Mutation: leave the entry out of an answer, count the certificate authority's entry, let a no of
+// these shut the door, or ask it again after an hour.
 func TestEveryFailedTestSaysWhatToDo(t *testing.T) {
 	t.Parallel()
 	const mx, server = "MX agents.example.com", "mx.agents.example.com"
 	for name, c := range map[string]struct {
 		change func(*mailWorld)
-		tests  []string // the ones that fail
-		says   []string // of the first of them
+		tests  []string      // the ones that fail
+		says   []string      // of the first of them
+		within time.Duration // when it is noticed that all is well again, zero for a minute
 	}{
 		"a name that leads elsewhere": {func(o *mailWorld) { o.has["A "+server] = []string{elsewhere.String()} }, []string{emailAddressTest, "dns"},
-			[]string{elsewhere.String(), "`A " + server + " " + mailOne.String() + "`"}},
-		"no MX entry": {func(o *mailWorld) { delete(o.has, mx) }, []string{"dns"}, []string{"has no MX entry", "`MX agents.example.com 10 " + server + ".`", "crewlet email status"}},
+			[]string{elsewhere.String(), "`A " + server + " " + mailOne.String() + "`"}, 0},
+		"no MX entry": {func(o *mailWorld) { delete(o.has, mx) }, []string{"dns"}, []string{"has no MX entry", "`MX agents.example.com 10 " + server + ".`", "crewlet email status"}, 0},
 		"several that are wrong": {func(o *mailWorld) {
 			delete(o.has, mx)
 			delete(o.has, "TXT agents.example.com")
 			delete(o.has, "TXT _dmarc.agents.example.com")
-		}, []string{"dns"}, []string{"has no MX entry", "The SPF and DMARC entries need a look", "crewlet email status"}},
+		}, []string{"dns"}, []string{"has no MX entry", "The SPF and DMARC entries need a look", "crewlet email status"}, 0},
 		"a reverse name of the host's": {func(o *mailWorld) { o.has["PTR "+mailOne.String()] = []string{"static.14.example.net."} }, []string{"reverse_name"},
-			[]string{"static.14.example.net", "Set it to " + server}},
-		"port 25 shut": {func(o *mailWorld) { o.out = false }, []string{"out_25"}, []string{"gmail.com and outlook.com took no connection", "open port 25 outwards"}},
+			[]string{"static.14.example.net", "Set it to " + server}, 0},
+		"port 25 shut": {func(o *mailWorld) { o.out = false }, []string{"out_25"}, []string{"gmail.com and outlook.com took no connection", "open port 25 outwards"}, 0},
 		"an address with a bad name": {func(o *mailWorld) { o.greets.Outcome, o.greets.Code = smtptalk.Refused, 554 }, []string{"out_25"},
-			[]string{"gmail.com and outlook.com refused this server", "another address"}},
-		"one that says come again": {func(o *mailWorld) { o.greets.Outcome, o.greets.Code = smtptalk.Later, 421 }, nil, nil},
-		"no CAA entry":             {func(o *mailWorld) { delete(o.has, "CAA agents.example.com") }, nil, nil},
+			[]string{"gmail.com and outlook.com refused this server", "another address"}, time.Hour},
+		"one that says come again": {func(o *mailWorld) { o.greets.Outcome, o.greets.Code = smtptalk.Later, 421 }, nil, nil, 0},
+		"no CAA entry":             {func(o *mailWorld) { delete(o.has, "CAA agents.example.com") }, nil, nil, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -563,7 +573,11 @@ func TestEveryFailedTestSaysWhatToDo(t *testing.T) {
 				if !e.emailDoorOpen() {
 					t.Fatalf("premise: the door is %+v", e.mailStatus())
 				}
-				o.is(c.change)
+				var was mailWorld
+				o.is(func(o *mailWorld) {
+					was.has, was.out, was.greets = maps.Clone(o.has), o.out, o.greets
+					c.change(o)
+				})
 				time.Sleep(time.Hour + 2*time.Minute)
 				synctest.Wait()
 				for _, got := range e.mailStatus().Tests {
@@ -580,9 +594,43 @@ func TestEveryFailedTestSaysWhatToDo(t *testing.T) {
 						t.Errorf("%s doesn't say %q: %s", held.Name, words, held.Said)
 					}
 				}
+				o.is(func(o *mailWorld) { o.has, o.out, o.greets = was.has, was.out, was.greets })
+				time.Sleep(cmp.Or(c.within, time.Minute) + time.Second)
+				synctest.Wait()
+				if held = e.emailSendingHeld(); !e.emailDoorOpen() || held != nil {
+					t.Errorf("once all is well again the door is %s, and sending is held back by %+v", e.mailStatus().State, held)
+				}
 			})
 		})
 	}
+}
+
+// WHAT ANOTHER SERVER LACKS IS NO FAULT OF THIS ONE. As long as the SPF entry and the reverse names
+// leave the second of two mail servers out, the first has its door open and sends. Whoever enters
+// them is told of both.
+//
+// Mutation: judge every server's address in the tests of one, or one alone for the entries.
+func TestWhatAnotherServerLacksHoldsNothingBackHere(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
+		fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": {Mail: &coord.MailStatus{Carries: 1, State: coord.MailShut,
+			Address: mailTwo.String(), Tests: []coord.MailTest{{Name: emailBoxesTest, Answer: coord.MailYes, Said: "as told"}}}}})
+		o.enter(EmailEntry{Entry: mailready.Entry{Type: "A", Name: "mx.agents.example.com", Value: mailTwo.String()}})
+		e.startEmail(t.Context())
+		defer e.stopEmail()
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if held := e.emailSendingHeld(); !e.emailDoorOpen() || held != nil {
+			t.Errorf("the first of two servers says %+v, and sending is held back by %+v", e.mailStatus(), held)
+		}
+		for _, entry := range entriesOf(t, e) {
+			lacks := entry.Test == mailready.TestSPF || entry.Test == mailready.TestReverse
+			if (entry.Answer == coord.MailNo) != lacks || lacks && !strings.Contains(entry.Said, mailTwo.String()) {
+				t.Errorf("%s %s is %s: %s", entry.Type, entry.Name, entry.Answer, entry.Said)
+			}
+		}
+	})
 }
 
 // NO OTHER MAIL SERVER IS VISITED MORE THAN ONCE AN HOUR, however often email goes off and on, by

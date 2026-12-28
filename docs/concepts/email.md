@@ -349,8 +349,8 @@ Each server that holds the company's data can be a mail server, and opens its do
 | `check_model` | the first checking model has answered a question as it stands now, and can be asked: it is signed in on this server, below its limits, and its budgets have room | every minute, and every hour once the door is open | has emails wait, one by one, as they find no word |
 | `check_second_model` | the same of the second | the same | the same |
 | `address` | `server_name` points to this server | every minute, and every hour once the door is open | holds back sending |
-| `dns` | the `MX`, `A`, SPF, DKIM and DMARC [entries](#the-dns-entries) stand, so that an email signed with the company's key is proven | the same | holds back sending |
-| `reverse_name` | the server's address leads back to its name | the same | holds back sending |
+| `dns` | the `MX`, `A`, SPF, DKIM and DMARC [entries](#the-dns-entries) stand, so that an email from this server, signed with the company's key, is proven | the same | holds back sending |
+| `reverse_name` | this server's address leads back to its name | the same | holds back sending |
 | `out_25` | the mail server of Gmail or of Outlook.com says hello to this one at [port 25](#port-25) | the same | holds back sending |
 | `boxes_25` | [no agent's container](#no-agents-container-at-port-25) reaches port 25, on this server or any other whose address the SPF entry lists | the same | shuts the door |
 
@@ -358,7 +358,9 @@ So an older Crewlet that joins the fleet shuts email everywhere until it is upgr
 
 A checking model is asked **one real question**, about an invented email, after a start and after a change of the model or of what signs it in. One that gave no answer is asked again every hour, or as soon as what kept it from answering is over, and so is one that hung or broke off over a real email since. Any other time these two tests cost nothing, however long a door waits for something else.
 
-A server that `server_name` doesn't point to takes no email, and is asked for no more than `address` and `boxes_25`. Neither of the two mail servers outside is greeted more than once an hour, nor reached from a container, however often email goes off and on. A line in the firewall that refuses, as both above do, is noticed within a minute.
+A test whose no holds back sending is asked every minute again, so sending goes on as soon as somebody has mended it. What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email, and is asked for no more than `address` and `boxes_25`.
+
+Neither of the two mail servers outside is greeted more than once an hour, nor reached from a container, however often email goes off and on. A line in the firewall that refuses, as both above do, is noticed within a minute.
 
 ## Stopping it at once
 

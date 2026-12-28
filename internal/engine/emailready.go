@@ -170,18 +170,21 @@ type emailJudged struct {
 func (j *emailJudged) about(want mailready.Want, fresh time.Duration) ([]mailready.Entry, []coord.MailTest, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	same := j.of.Domain == want.Domain && j.of.Server == want.Server && j.of.Key == want.Key && slices.Equal(j.of.Addresses, want.Addresses)
+	same := j.of.Domain == want.Domain && j.of.Server == want.Server && j.of.Key == want.Key && j.of.Own == want.Own &&
+		slices.Equal(j.of.Addresses, want.Addresses)
 	return j.entries, j.answers, same && !j.at.IsZero() && time.Since(j.at) < fresh
 }
 
 // judgeEmail is every entry that c's email needs and what the DNS says of each kind, no older than
-// fresh. Both are empty without a mail domain or a key. An error is that nobody can say which
-// servers the company has.
-func (e *Engine) judgeEmail(ctx context.Context, c *Company, fresh time.Duration) ([]mailready.Entry, []coord.MailTest, error) {
+// fresh: for the server at own alone, or for all of them where that is the zero address. Both are
+// empty without a mail domain or a key. An error is that nobody can say which servers the company
+// has.
+func (e *Engine) judgeEmail(ctx context.Context, c *Company, own netip.Addr, fresh time.Duration) ([]mailready.Entry, []coord.MailTest, error) {
 	want, err := e.emailWant(ctx, c)
 	if err != nil || want.Domain == "" || want.Key == nil {
 		return nil, nil, err
 	}
+	want.Own = own
 	j, names := &e.email.judged, e.emailOutside().names
 	if done, ok := j.turn.take(ctx); ok {
 		defer done()
@@ -232,7 +235,7 @@ func (e *Engine) emailEntries(ctx context.Context, c *Company) ([]EmailEntry, er
 	}
 	ctx, cancel := context.WithTimeout(ctx, emailShownIn)
 	defer cancel()
-	entries, answers, err := e.judgeEmail(ctx, c, emailShownFor)
+	entries, answers, err := e.judgeEmail(ctx, c, netip.Addr{}, emailShownFor)
 	if err != nil {
 		return nil, err
 	}
@@ -275,15 +278,34 @@ var emailUnheard = coord.MailTest{Answer: coord.MailCantTell,
 var emailKeyless = coord.MailTest{Answer: coord.MailCantTell,
 	Said: "This server hasn't read the key yet that agents' emails are signed with. It asks again by itself, and its log says what fails."}
 
+// emailNowhere is the answer of a test that needs the address of this server.
+var emailNowhere = coord.MailTest{Answer: coord.MailCantTell,
+	Said: "This server doesn't know yet which address its email comes from, so nobody can say what others make of it. The test `address` says why."}
+
+// judgeOwnEmail is what the DNS says of each kind of entry for an email from this server. WHAT
+// ANOTHER SERVER LACKS IS NO FAULT OF ITS, and must not hold back what is sent from here. There are
+// no answers where nobody can say, and instead is what a test says then.
+func (e *Engine) judgeOwnEmail(ctx context.Context) (answers []coord.MailTest, instead coord.MailTest) {
+	own := e.emailAddresses()
+	if len(own) == 0 {
+		return nil, emailNowhere
+	}
+	entries, answers, err := e.judgeEmail(ctx, e.Company(), own[0], emailJudgedFor)
+	switch {
+	case err != nil:
+		return nil, emailUnheard
+	case len(entries) == 0:
+		return nil, emailKeyless
+	}
+	return answers, coord.MailTest{}
+}
+
 // testEmailEntries is the test `dns`: whether the entries stand that email comes in by and is
 // proven with. A certificate authority's is advice, and the reverse name has a test of its own.
 func (e *Engine) testEmailEntries(ctx context.Context) coord.MailTest {
-	entries, answers, err := e.judgeEmail(ctx, e.Company(), emailJudgedFor)
-	switch {
-	case err != nil:
-		return emailUnheard
-	case len(entries) == 0:
-		return emailKeyless
+	answers, instead := e.judgeOwnEmail(ctx)
+	if len(answers) == 0 {
+		return instead
 	}
 	var wrong, unsaid []coord.MailTest
 	for _, kind := range []string{mailready.TestMX, mailready.TestA, mailready.TestSPF, mailready.TestDKIM, mailready.TestDMARC} {
@@ -324,12 +346,9 @@ func saidOfEntries(tests []coord.MailTest) string {
 // testEmailReverse is the test `reverse_name`: whether the address that email leaves from has the
 // mail server's name, which is set where the server is rented.
 func (e *Engine) testEmailReverse(ctx context.Context) coord.MailTest {
-	entries, answers, err := e.judgeEmail(ctx, e.Company(), emailJudgedFor)
-	switch {
-	case err != nil:
-		return emailUnheard
-	case len(entries) == 0:
-		return emailKeyless
+	answers, instead := e.judgeOwnEmail(ctx)
+	if len(answers) == 0 {
+		return instead
 	}
 	return emailAnswer(answers, mailready.TestReverse)
 }
