@@ -10,6 +10,18 @@ died() { grep -aqE '^(panic: |fatal error: |SIG|unexpected fault)|test timed out
 tails() { grep -aE '^    ( {4})?[a-z_]+_test\.go:[0-9]+:|^      |^ *=== NAME' "$1" | awk '/_test\.go:[0-9]+:/{f();n=0;h=$0;next} /=== NAME/{next} {a[n++]=$0} function f(){if(h=="")return;print "@@ " h;for(i=(n>11?n-11:0);i<n;i++)print substr(a[i],1,700)} END{f()}' | head -"${2:-150}"; }
 clean() { grep -vE '^20|^=== |^--- |^\s+--- |^(PASS|FAIL|ok)' /tmp/m.log | sed 's/^ *//; s/CREWLET_CHAT_LOG@\?//g; s/afterReanchor=false//' | cut -c1-420; }
 case $kind in
+aseeds) # A-B...: seeds whose nodes ask; each red one again as it is without the question
+	model; bad=0
+	for s in "$@"; do
+		CREWLET_FLEET_SEEDS=$s run '^TestAFleetAsksWhatItHadRead$' 60m
+		echo "== $s passed $(grep -c '^        --- PASS' /tmp/m.log)"; grep -o '[0-9]* seeds: nodes asked.*' /tmp/m.log
+		cp /tmp/m.log /tmp/a.log; R=$(grep -oE '^        --- FAIL: [^ ]*' /tmp/a.log | sed 's#.*/##')
+		grep -oE '(!!|##) [A-Z]+.*' /tmp/a.log | sed 's/[0-9:]\{3,\}/N/g' | cut -c1-200 | sort | uniq -c | sort -rn | head -12
+		for f in $R; do bad=1; CREWLET_FLEET_SEEDS=$f-$((f + 1)) run '^TestAFleetAgreesWhoIsEvicted$' 5m; w=$?
+			CREWLET_FLEET_SEEDS=$f-$((f + 1)) run '^TestAFleetAsksWhatItHadRead/seeds$' 5m
+			echo "SEED $f without the question rc $w; with it: $(grep -oE '(!!|##) [A-Z]+.*' /tmp/m.log | cut -c1-260 | sort -u | head -2 | tr '\n' ' ')"; done
+	done
+	exit $bad ;;
 grp) # NAME...: the unbroken tree first, then each break
 	RIG=$PWD/../rig exec bash "$PWD/../rig/run.sh" "$@" ;;
 gates) # make test-gates, as CI's build + vet runs it

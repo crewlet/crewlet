@@ -14,7 +14,14 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/chatlet AFleetAsks 1'
+          - 'logs ./internal/chatlet AFleetAsks ZZ'
+          - 'lint ./internal/chatlet'
+          - 'aseeds 7000000-7000400 8000000-8000400'
+          - 'aseeds 9000000-9000400 10070000-10070400'
+          - 'aseeds 11000000-11000800'
+          - 'aseeds 12000000-12000800'
+          - 'aseeds 13000000-13000800'
+          - 'aseeds 14000000-14000800'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +30,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: fbadb5876303dea607adf7089bac8ece59c64a1f
+          ref: 883ae5b8901dd5f28e2ae0e97d75929072417085
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
