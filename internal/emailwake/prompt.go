@@ -170,8 +170,11 @@ func (t *telling) ofOneThatCame() {
 	if t.Metadata[threadField] != t.Metadata[emailField] {
 		// THE AGENT MAY NEVER HAVE HAD THE EARLIER ONES: an email that came while it was paused
 		// for a day got the fixed sentence, and woke nobody.
-		t.say(" It goes on with a conversation by email. There can be earlier emails in it that you have not read, and `",
-			toolname.ReadEmail, "` shows them.")
+		by := " It goes on with a conversation by email."
+		if t.begun() {
+			by = " It goes on with a conversation by email that you began. What you wrote stands below."
+		}
+		t.say(by, " There can be earlier emails in it that you have not read, and `", toolname.ReadEmail, "` shows them.")
 	}
 	t.say("\n\n")
 	if task := strings.TrimSpace(t.Metadata[taskField]); task != "" && t.who == email.WhoSystem {
@@ -193,6 +196,15 @@ func (t *telling) ofOneThatCame() {
 	if original := t.plain(originalField, maxLink); original != "" {
 		t.line("The email as it came,", "with its files, is for the company's people alone: <"+original+">. You can't open "+
 			"it. Put the link into a task or a page for whoever needs the original, and never into an answer.")
+	}
+
+	if t.begun() {
+		t.say("\nYou began this conversation on ", t.date(begunField), " with an email about ", t.quoted(begunSubjectField), ".\n")
+		t.ordered()
+		if wrote := t.fenced(begunTextField); wrote != "" {
+			t.say("\nWhat you wrote:\n\n", wrote, "\n")
+		}
+		t.say("\nIf somebody asked you for it, tell them what came of it, where they asked.\n")
 	}
 
 	t.say("\nThe email stands below, as a program took it apart. ", readAs(t.who), "\n\n", mailread.Marks, "\n\n")
@@ -227,8 +239,32 @@ func (t *telling) worksFor() {
 	case email.WhoSystem, email.WhoSite:
 		t.line("This turn works for", "the company. Nobody reads an answer to this address, so there is none to write.")
 	default:
-		t.line("This turn works for", "them, and nobody in the company asked for it. "+t.mayGet())
+		works := "them, and nobody in the company asked for it. "
+		if t.begun() {
+			works = "them, whoever asked you for your first email. "
+		}
+		t.line("This turn works for", works+t.mayGet())
 	}
+}
+
+// begun is whether the agent began the conversation itself, and has not answered in it yet.
+func (t *telling) begun() bool { return t.Metadata[begunField] != "" }
+
+// ordered says who asked for the email that such a conversation began with, and for what.
+func (t *telling) ordered() {
+	if order := t.fenced(begunOrderField); order != "" {
+		t.say("\nWho asked you for it, and for what:\n\n", order, "\n")
+	}
+}
+
+// fenced is what stands in a field at length, in a fence of its own, and nothing for nothing. It
+// is what the agent wrote or went by, so anybody's words can stand in it.
+func (t *telling) fenced(field string) string {
+	text := strings.TrimSpace(t.Metadata[field])
+	if text == "" {
+		return ""
+	}
+	return provenance.Label{Source: provenance.SourceEmailDraft, Trust: provenance.TrustExternal}.Fence(t.Fence, text)
 }
 
 // mayGet is what whoever is on the other side may get.
@@ -242,9 +278,12 @@ func (t *telling) mayGet() string {
 
 // ofItsOwn tells of an email the agent wrote, and what became of it.
 func (t *telling) ofItsOwn(state email.State) {
-	what, isAnswer := "An email", t.Metadata[answerField] != ""
-	if isAnswer {
-		what = "An answer"
+	what, kind := "An email", email.KindFirst
+	switch {
+	case t.Metadata[answerField] != "":
+		what, kind = "An answer", email.KindAnswer
+	case t.who == email.WhoPerson:
+		kind = email.KindColleague
 	}
 	says := fates[state]
 	t.say("**Email.** ", what, " of yours ", says.became, "\n\n")
@@ -254,13 +293,17 @@ func (t *telling) ofItsOwn(state email.State) {
 		to = t.quoted(addressField) + ", " + t.person() + "."
 	}
 	t.line("To:", to)
+	if subject := t.quoted(begunSubjectField); subject != "" {
+		t.line("Subject:", subject+".")
+	}
 	if at := t.date(atField); at != "" {
 		t.line("Written:", at+".")
 	}
 	why := Why(t.Metadata[whyField])
 	t.line("Why:", says.because(why))
-	t.line("What to do:", says.next(why, isAnswer))
+	t.line("What to do:", says.next(why, kind))
 	t.line("This turn works for", "whom you wrote to. "+t.mayGet())
+	t.ordered()
 
 	if strings.TrimSpace(t.Body) == "" {
 		t.say("\n(What you wrote can't be read any more, so it doesn't stand here.)")
