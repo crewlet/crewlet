@@ -303,6 +303,14 @@ var alarmMeaning = map[Kind]string{
 		"part (`cut`, counted as a lower bound). " + types.SpendUnreadWords +
 		" It names how many of each kind and the newest one's seat, harness release and reason, and clears " +
 		spoken(SpendUnreadWindow) + " after the newest.",
+	KindFleetSettingWaits: "Some streams don't come to have what a setting of the whole fleet asks for, and no more " +
+		"of them have for " + spoken(FleetSettingAlarmAfter) + ". The node that brings those settings about raises it. " +
+		"It names the setting, how many of the streams have it, and what the next one waits for, and clears as soon " +
+		"as another stream has it.",
+	KindFleetSettingNotSet: "This node's settings file asks for something that the whole fleet has one value of, " +
+		"nobody has set it for the fleet, and the streams have another: fewer copies than `stream.replicas` gives, or " +
+		"another age than `stream.event_retention_hours`. It names the command that sets it, and clears once it is " +
+		"set for the fleet, whatever to, or the node starts with a file that no longer asks for it.",
 	KindReadingCountsOver: "The step counts of this node's capped runs, each kept while its run " +
 		"works, hold more than the budget the node sizes for its readings of its runs. It names " +
 		"how many, what they hold and the budget, and clears once they fit.",
