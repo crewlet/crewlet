@@ -81,11 +81,14 @@ func (c *Connection) subject(agent string) string { return cmp.Or(agent, "integr
 // Unregister has the module's program take the webhook away that it registered at
 // address, where it did. A connection whose setup nobody finished has none.
 func (c *Connection) Unregister(ctx context.Context, asker *ask.Asker, read Lookup, address string) error {
-	if !c.Made || !c.Module.Webhook.Registers(module.AddressCompany) || c.unfinished(read) {
+	if !c.Made || !c.Module.Webhook.Registers(module.AddressCompany) {
 		return nil
 	}
 	if asker == nil {
 		return fmt.Errorf("%s: nothing here asks the module's program to take its webhook away", c.Name)
+	}
+	if none, err := c.unfinished(ctx, read, asker.Sender); err != nil || none {
+		return err
 	}
 	answer, err := asker.RemoveWebhook(ctx, ask.Agent{}, address)
 	if err != nil {

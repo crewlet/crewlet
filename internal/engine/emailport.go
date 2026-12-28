@@ -138,6 +138,9 @@ func (p *emailPort) sees() netip.Addr {
 	return netip.Addr{}
 }
 
+// EACH WITNESS IS GREETED FROM A PROCESS OF ITS OWN, and the line for email's memory counts so many.
+var _ [mailserver.Greetings - len(emailWitnesses)]struct{}
+
 // greetWitnesses says hello to each witness that is due, both at once, and is what is known of
 // them then.
 func (e *Engine) greetWitnesses(ctx context.Context, c *Company) [len(emailWitnesses)]emailWitness {
@@ -261,15 +264,19 @@ func (e *Engine) emailProcesses() *mailserver.Server {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.processes == nil {
-		// The emails lie on the disk of this node's own data, which has one: a mail server holds that.
-		p.processes = mailserver.New(mailserver.Options{Metrics: e.metrics, Names: e.emailOutside().names,
-			Folder: filepath.Dir(e.boot.Store.Path), Name: func() string { return e.emailSettings().ServerName },
-			NotHeld: e.emailNotHeld})
+		p.processes = mailserver.New(e.emailProcessOptions())
 		if p.closed {
 			_ = p.processes.Close()
 		}
 	}
 	return p.processes
+}
+
+// emailProcessOptions is what they are made of. The emails lie on the disk of this node's own data, which
+// has one: a mail server holds that.
+func (e *Engine) emailProcessOptions() mailserver.Options {
+	return mailserver.Options{Metrics: e.metrics, Names: e.emailOutside().names, Folder: filepath.Dir(e.boot.Store.Path),
+		Name: func() string { return e.emailSettings().ServerName }, NotHeld: e.emailNotHeld}
 }
 
 // closeEmailProcesses ends them, and has whoever asks later find none.

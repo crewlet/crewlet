@@ -448,6 +448,7 @@ var saidOut = map[string]string{
 	book.ReasonDomain:       "It was written from a mail domain that the agents have no longer.",
 	book.ReasonUnfit:        "Crewlet can't send it as it is written.",
 	book.ReasonLeft:         "It was for a colleague who has left the company since, or has another address.",
+	book.ReasonUnread:       "For a day no mail server of the company's could read what it says, or what it answers.",
 	book.ReasonGone:         "There is no such address.",
 	book.ReasonNoAnswer:     "Its agent said then that no answer is needed.",
 	book.ReasonSentence:     "Its receiver had got Crewlet's own sentence by then, that there is no answer.",

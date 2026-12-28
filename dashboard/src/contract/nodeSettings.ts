@@ -11,15 +11,16 @@ import type { AwayNode } from "./fleet.ts";
 
 /**
  * Who changes a setting of a node through Crewlet, `config.SettingClasses`: whoever may operate
- * the node, a person who is there, or nobody, since it takes a procedure of its own.
+ * the node, a person who is there, nobody, since it takes a procedure of its own, or whoever may
+ * operate the fleet, which has one value of it.
  */
-export const SETTING_CLASSES = ["open", "person", "procedure"] as const;
+export const SETTING_CLASSES = ["open", "person", "procedure", "fleet"] as const;
 
 /** What the value of a setting is, or that of each entry of one, `config.SettingTypes`. */
 export const SETTING_TYPES = ["string", "integer", "number", "boolean", "array", "object"] as const;
 
-/** What gives a node a setting, `config.SettingSources`. */
-export const SETTING_SOURCES = ["file", "flag", "environment", "default"] as const;
+/** What gives a node a setting, `config.SettingSources`: `fleet` is one set for the whole fleet. */
+export const SETTING_SOURCES = ["file", "flag", "environment", "fleet", "default"] as const;
 
 /** How far the last change of a node's settings has got, `settingsfile.ChangeStates`. */
 export const SETTINGS_CHANGE_STATES = [
@@ -44,7 +45,7 @@ export interface NodeSetting {
   path: string;
   /** One of [SETTING_CLASSES]. */
   class: string;
-  /** The page with the steps of one that takes a procedure, and its heading. */
+  /** The page that says how one is changed that no node's file is changed for, and its heading. */
   how?: string;
   /** One of [SETTING_TYPES], and `items` the same of each entry of a list or a map. */
   type: string;

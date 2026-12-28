@@ -531,6 +531,33 @@ func (s *Server) StoredThrough(stream string) (uint64, error) {
 	return 0, nil
 }
 
+// Stores is what each member of this one's cluster says of its own store now, this one among them
+// ([shortcopy.Watch.Members]). None of a server that has no cluster.
+func (s *Server) Stores(ctx context.Context) ([]shortcopy.Member, error) {
+	if s.embedded == nil {
+		return nil, errors.New("jetstream: server is shut down")
+	}
+	return s.embedded.copies.Members(ctx)
+}
+
+// HeldCopies is how many copies there surely are of each stream that this member has one of
+// ([embeddedServer.details], [jsprovision.Whole]): while more are being made those it had before, and in
+// the middle of a refill those it goes back to.
+func (s *Server) HeldCopies() (map[string]int, error) {
+	if s.embedded == nil {
+		return nil, errors.New("jetstream: server is shut down")
+	}
+	streams, err := s.embedded.details(true)
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]int, len(streams))
+	for _, stream := range streams {
+		held[stream.Name] = jsprovision.Whole(stream.Config.Replicas, stream.Config.Metadata)
+	}
+	return held, nil
+}
+
 // Held names the streams this member has a copy of, apart by whether that copy has
 // heard from a leader ([embeddedServer.held]).
 //
@@ -1300,7 +1327,7 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 	streams := 0
 	ready := func(last bool) bool {
 		routed := e.routePeers()
-		if !e.ns.JetStreamIsCurrent() || len(routed) < needs.standing {
+		if !e.ns.JetStreamIsCurrent() {
 			return false
 		}
 		askCtx, cancel := context.WithTimeout(ctx, r.ask)
@@ -1359,9 +1386,8 @@ func (e *embeddedServer) awaitClusterReady(ctx context.Context, js jetstream.Jet
 	}
 	return fmt.Errorf("embedded nats server %q is not ready to serve a "+
 		"%d-replica stream within %s: jetstream current=%t, routed to %s "+
-		"(want %d peers, or %d once the fleet holds its streams), metadata leader answered: %s", e.ns.Name(),
-		replicas, r.timeout, e.ns.JetStreamIsCurrent(), words.And(e.routePeers()), needs.placing,
-		needs.standing, said)
+		"(want %d peers until the fleet holds its streams), metadata leader answered: %s", e.ns.Name(),
+		replicas, r.timeout, e.ns.JetStreamIsCurrent(), words.And(e.routePeers()), needs.placing, said)
 }
 
 // wentOnWithout says what a start goes on without, one line for each: the members it
@@ -1386,23 +1412,34 @@ func (e *embeddedServer) wentOnWithout(ctx context.Context, routed []string, pee
 	}
 }
 
-// held names the streams this member has a copy of, apart by whether that copy has
-// heard from a leader. By the server's own monitoring, which answers at once: asked of
-// the streams, one with no leader answers when it has one.
+// details is each stream this member has a copy of, with its configuration or without.
+// By the server's own monitoring, which answers at once: asked of the streams, one with
+// no leader answers when it has one.
 //
 // REFUSED UNTIL ITS METADATA IS READ BACK, by nats-server's own check of it (monitor.go,
 // healthz): the streams' groups start with that, and one whose group hasn't reads as led
 // by this server (jetstream_cluster.go, clusterInfo).
-func (e *embeddedServer) held() (led, unled []string, err error) {
+func (e *embeddedServer) details(config bool) ([]server.StreamDetail, error) {
 	const doing = "jetstream: read which streams this member holds"
 	if health := e.ns.Healthz(&server.HealthzOptions{JSMetaOnly: true}); health.Error != "" {
-		return nil, nil, fmt.Errorf("%s: %s", doing, health.Error)
+		return nil, fmt.Errorf("%s: %s", doing, health.Error)
 	}
-	copies, err := e.ns.JszAccount(&server.JSzOptions{Account: server.DEFAULT_GLOBAL_ACCOUNT, Streams: true})
+	copies, err := e.ns.JszAccount(&server.JSzOptions{
+		Account: server.DEFAULT_GLOBAL_ACCOUNT, Streams: true, Config: config})
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", doing, err)
+		return nil, fmt.Errorf("%s: %w", doing, err)
 	}
-	for _, stream := range copies.Streams {
+	return copies.Streams, nil
+}
+
+// held names the streams this member has a copy of ([embeddedServer.details]), apart by
+// whether that copy has heard from a leader.
+func (e *embeddedServer) held() (led, unled []string, err error) {
+	streams, err := e.details(false)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, stream := range streams {
 		if stream.Cluster != nil && stream.Cluster.Leader == "" {
 			unled = append(unled, stream.Name)
 			continue
@@ -1415,17 +1452,16 @@ func (e *embeddedServer) held() (led, unled []string, err error) {
 }
 
 // startNeeds is what a member the metadata leader answers waits for, by how many copies
-// the fleet keeps (the replica factor, not the seed list): peers, and its streams' leaders.
+// this node's settings ask for (never the seed list): peers, and its streams' leaders.
 //
-// ALL PEERS TO PLACE A STREAM, A MAJORITY WHERE THE STREAMS STAND: those go on with
-// one, so a start that held out for every member kept a survivor that restarted down for
-// as long as the lost member was, and three members with one lost were one restart from
-// stopping for good.
+// ALL PEERS TO PLACE A STREAM, AND NOBODY WHERE THE STREAMS STAND: the leader's answer says that
+// a majority of the members there are is up, and the streams' leaders that enough of their copies
+// are. HOW MANY COPIES THIS NODE'S FILE ASKS FOR SAYS NOTHING OF EITHER: the fleet may keep another
+// number, and a start that held out for the file's kept a node down that the fleet needed.
 type startNeeds struct {
-	// placing is every other member a new stream's copies go to, and standing what
-	// makes a majority of them with this one.
-	placing, standing int
-	// grace is how long the others are waited for once a majority is there, from
+	// placing is every other member a new stream's copies go to.
+	placing int
+	// grace is how long the others are waited for once the leader has answered, from
 	// since on ([lostMemberGrace]).
 	grace time.Duration
 	since time.Time
@@ -1434,7 +1470,7 @@ type startNeeds struct {
 // needsOf is what a start needs for streams of this many copies.
 func needsOf(replicas int, grace time.Duration) *startNeeds {
 	// An R=1 stream needs no peer: the floor is zero, not a negative.
-	return &startNeeds{placing: max(replicas-1, 0), standing: max(replicas, 0) / 2, grace: grace}
+	return &startNeeds{placing: max(replicas-1, 0), grace: grace}
 }
 
 // met reports whether a member routed to this many peers starts at now, of a fleet whose
@@ -1443,7 +1479,7 @@ func needsOf(replicas int, grace time.Duration) *startNeeds {
 // for a stream too few of whose copies are up.
 func (n *startNeeds) met(routed, streams int, led bool, now time.Time, last bool) bool {
 	if routed < n.placing {
-		if routed < n.standing || streams == 0 {
+		if streams == 0 {
 			return false
 		}
 		if n.since.IsZero() {
@@ -1457,9 +1493,8 @@ func (n *startNeeds) met(routed, streams int, led bool, now time.Time, last bool
 }
 
 // errNotAsked is the metadata question a readiness wait never got as far as
-// putting, because this member was never current and routed at once.
-var errNotAsked = errors.New("not asked: the member was never current with " +
-	"enough routed peers")
+// putting, because this member was never current.
+var errNotAsked = errors.New("not asked: the member was never current")
 
 // awaitLeafReady waits until a leaf's DATA LINK is up and the fleet's
 // JetStream answers across it: the link in the global account, which the

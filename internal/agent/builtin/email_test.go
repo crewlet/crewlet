@@ -327,7 +327,7 @@ func (m *mails) checkSays(word email.Word, after time.Duration) {
 		}
 		due, err := m.Due(m.Context(), email.Ripe{States: []email.State{email.StateChecking}, Most: 1})
 		for _, e := range due {
-			if _, err = m.Claim(m.Context(), e.ID, "the check"); err == nil {
+			if _, err = m.Claim(m.Context(), e, "the check"); err == nil {
 				err = m.End(m.Context(), e.ID, "the check", email.Outcome{Word: word})
 			}
 		}
@@ -340,7 +340,7 @@ func (m *mails) checkSays(word email.Word, after time.Duration) {
 // leaves delivers an email that passed its check, or ends its delivery as o says.
 func (m *mails) leaves(id uuid.UUID, o email.Outcome) {
 	m.Helper()
-	_, err := m.Claim(m.Context(), id, "the delivery")
+	_, err := m.Claim(m.Context(), m.message(id), "the delivery")
 	m.must(err)
 	m.must(m.Ahead(m.Context(), id, "the delivery"))
 	m.must(m.End(m.Context(), id, "the delivery", o))

@@ -61,15 +61,18 @@ const holdNameBytes = 400
 // holdAnswerBytes bounds an answer read: a message and its few fields.
 const holdAnswerBytes = 256 << 10
 
-// heldWork is one piece of work still running, as the hold route takes it: its
-// id the same in every report of the run.
+// heldWork is one piece of work still running, as a run's script or an adapter
+// says it: its id the same in every report of the run, and TurnOpened when the
+// main agent's turn that started it opened, in the box's own milliseconds since
+// 1970, zero where nothing says (turnage.go).
 type heldWork struct {
-	ID   string `json:"id"`
-	Kind string `json:"kind"`
-	Name string `json:"name"`
+	ID         string   `json:"id"`
+	Kind       string   `json:"kind"`
+	Name       string   `json:"name"`
+	TurnOpened openedMS `json:"turn_opened_ms,omitzero"`
 }
 
-// holdReport is a report as it is posted, and holdWord its answer. Tells and
+// holdReport is a report as it is posted, its work as [sentWork] has it, and holdWord its answer. Tells and
 // Deaf are the runner's ([holdConfig]), set as each is sent. Untold is the ids
 // of what ended before the agent rested, where the runner keeps its harness from
 // telling it: the engine's next note names them.
@@ -307,7 +310,10 @@ func (h *holder) wait(word holdWord) time.Duration {
 // 404).
 func (h *holder) try(ctx context.Context, r holdReport) (word holdWord, after time.Duration, unknown bool) {
 	r.Tells, r.Deaf = h.c.tells, h.c.deaf
-	body, err := json.Marshal(r)
+	body, err := json.Marshal(struct {
+		holdReport
+		Work []postedWork `json:"work"`
+	}{r, sentWork(r.Work, time.Now())})
 	if err != nil {
 		return holdWord{}, 0, false // of strings and numbers: never
 	}

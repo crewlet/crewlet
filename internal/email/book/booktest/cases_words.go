@@ -469,7 +469,7 @@ func nothingGoesWithoutItsWord(w *world) {
 		_, by := w.claim(id)
 		w.end(id, by, o)
 		w.is(id, email.StateChecking)
-		w.pass(5 * time.Minute)
+		w.at(w.message(id).Due)
 	}
 	for _, word := range []email.Word{email.WordFine, "yes"} {
 		_, by := w.claim(id)

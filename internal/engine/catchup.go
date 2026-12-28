@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/connection"
@@ -136,7 +137,7 @@ func (e *Engine) slackDeliveriesMissed(ctx context.Context) []integration.Findin
 		return nil
 	}
 	fleet := e.backends.Fleet
-	rec, quiet, err := redeliver.QuietApps(ctx, fleet, fleet, "slack", handles)
+	away, quiet, err := redeliver.QuietApps(ctx, fleet, fleet, "slack", coord.EdgeAwayThreshold, handles)
 	if err != nil {
 		// Advisory, so a store that cannot be read reports nothing this pass.
 		log.Warn("slack_quiet_apps_unreadable", "error", err)
@@ -151,7 +152,7 @@ func (e *Engine) slackDeliveriesMissed(ctx context.Context) []integration.Findin
 		Title:    "Slack may have switched events off",
 		Detail: fmt.Sprintf("No node took webhooks from %s to %s, and %s took no event since. "+
 			"Slack switches off the events of an app whose deliveries fail for an hour",
-			rec.AwayFrom.Shown().Format(time.RFC3339), rec.AwayUntil.Shown().Format(time.RFC3339),
+			away.From.Shown().Format(time.RFC3339), away.Until.Shown().Format(time.RFC3339),
 			integration.Count(len(quiet), "agent app")),
 		Remedy: "Open each app's Event Subscriptions page in Slack and switch events back on " +
 			"where Slack shows them off",

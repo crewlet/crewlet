@@ -28,6 +28,7 @@ type emailPart struct {
 	// operator hears of the email that doesn't come (emailtold.go).
 	entrance emailEntrance
 	told     emailTold
+	slow     emailSlow    // whose mail servers keep its deliveries waiting (emailsteps.go)
 	backlog  emailBacklog // what waits for its loop, as it was measured last (emailwaits.go)
 	unread   emailUnread  // the emails whose text its loop fails to read (emailwake.go)
 
@@ -131,6 +132,7 @@ func (e *Engine) emailTests() []emailTest {
 	}
 	return []emailTest{
 		{name: "builds", always: true, shuts: true, run: e.testEmailBuilds},
+		{name: "settings", always: true, shuts: true, run: e.testEmailSettings},
 		{name: "check_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
 		{name: "check_second_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
 		{name: emailAddressTest, where: emailWhereServer, sends: true, run: e.testEmailAddress},

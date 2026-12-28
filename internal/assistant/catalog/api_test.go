@@ -470,7 +470,7 @@ func TestAPostIsNamedForWhatItsRouteDeclares(t *testing.T) {
 		{Pattern: "POST /worklet/items", Action: authz.ActionWorkCreate,
 			Effect: authz.EffectCreates},
 		{Pattern: "POST /doclet/pages", Action: authz.ActionPageCreate},
-		{Pattern: "POST /worklet/retention/maintenance/retire", Action: authz.ActionFleetOperate,
+		{Pattern: "POST /worklet/retention/retire", Action: authz.ActionFleetOperate,
 			Effect: authz.EffectRewrites},
 	})
 	if err != nil {
@@ -527,10 +527,9 @@ func TestAPostIsNamedForWhatItsRouteDeclares(t *testing.T) {
 		t.Errorf("a check reads %q: %q with %+v (%v)", p.Title, p.Note.Text(), p.Changes, err)
 	}
 
-	// A NODE'S RETIREMENT reads as what it asserts, never as ending a
-	// window's maintenance.
-	p, err = preview("POST /worklet/retention/maintenance/retire", nil, nil)
-	if err != nil || p.Title != "Retire a node id from every capacity window" ||
+	// A NODE'S RETIREMENT reads as what it asserts.
+	p, err = preview("POST /worklet/retention/retire", nil, nil)
+	if err != nil || p.Title != "Retire a node id for good" ||
 		p.ApproveLabel != "Approve and retire" {
 		t.Errorf("a retirement reads %q / %q (%v)", p.Title, p.ApproveLabel, err)
 	}
@@ -894,6 +893,8 @@ func TestDescribeAPIFollowsARowToItsSection(t *testing.T) {
 	table, err := catalog.NewRouteTable([]catalog.Route{
 		{Pattern: "GET /fleet/settings/{node}", Action: authz.ActionFleetRead},
 		{Pattern: "PATCH /fleet/settings/{node}", Action: authz.ActionFleetOperate, DryRun: true},
+		{Pattern: "GET /fleet/settings", Action: authz.ActionFleetRead},
+		{Pattern: "PATCH /fleet/settings", Action: authz.ActionFleetOperate, DryRun: true},
 		{Pattern: "GET /worklet"},
 	})
 	if err != nil {
@@ -903,6 +904,8 @@ func TestDescribeAPIFollowsARowToItsSection(t *testing.T) {
 	for _, tc := range []struct{ route, section, says string }{
 		{"PATCH /fleet/settings/{node}", "Changing a node's settings", `{"settings": {"node": {"max_concurrent": 4}`},
 		{"GET /fleet/settings/{node}", "A node's settings", "Every setting the node runs with"},
+		{"PATCH /fleet/settings", "Changing the whole fleet's settings", `{"settings": {"stream": {"replicas": 3}}}`},
+		{"GET /fleet/settings", "The settings there are", "what the fleet has of those"},
 		{"GET /worklet", "", "a filtered listing of work items"},
 	} {
 		got, err := docs.Docs(catalog.Args{"route": tc.route})

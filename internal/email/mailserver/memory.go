@@ -9,19 +9,23 @@ import "github.com/crewlet/crewlet/internal/email/mailread"
 // email at work.
 const Deliveries = 8
 
+// Greetings is how many hellos whoever calls [Server.Greet] may have under way at once, and so how many
+// [Memory] counts beside those: one for each of the two mail servers that the engine greets every hour.
+const Greetings = 2
+
 // What a process takes of the machine's memory besides its limit, or instead of it.
 const (
 	// atStart is what each has taken by the time its work begins, which no limit counts.
 	atStart = 28 << 20
 	// aSmallOne is a process whose work is small: a delivery, whose email is our own and never
-	// long, and each of the trial's.
+	// long, a greeting, and each of the trial's.
 	aSmallOne = 40 << 20
 	// whileItWaits is a proof that waits for the DNS, beside its email.
 	whileItWaits = 10 << 20
 )
 
 // Memory is how much of its machine's memory the processes of a server may take together, with
-// [Deliveries] on their way out.
+// [Deliveries] on their way out and [Greetings] beside them.
 //
 // THESE ARE THE LIMITS WHEREVER A STRANGER CHOOSES WHAT THE PROCESS IS AT, and not what was
 // measured: somebody may write a heavier email than the heaviest that is known, and a machine that
@@ -34,5 +38,5 @@ func Memory() int64 {
 	waiting := int64(mostResting + mostTexts/mailread.MaxMessage*whileItWaits)
 	// The trial has its talks and one other process at a time ([Server.Try]).
 	trial := int64(2 * aSmallOne)
-	return talks + atWork + waiting + Deliveries*aSmallOne + trial
+	return talks + atWork + waiting + (Deliveries+Greetings)*aSmallOne + trial
 }

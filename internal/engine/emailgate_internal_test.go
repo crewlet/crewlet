@@ -319,6 +319,8 @@ func TestAStopOfEmailHoldsNoFullInbox(t *testing.T) {
 }
 
 // sentAgain is what the book has for the agents, once it sends again what an inbox let go.
+//
+//fixedwait:bubble
 func (s *mailLoop) sentAgain() (ids []uuid.UUID) {
 	s.Helper()
 	time.Sleep(book.SentAgainAfter)

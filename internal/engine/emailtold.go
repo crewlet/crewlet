@@ -8,6 +8,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email/door"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -91,10 +92,11 @@ func (t *emailTold) notTaken(taken bool) time.Duration {
 	return time.Since(t.shut)
 }
 
-// emailDoorReading fills an alarm reading with what keeps the company's email from coming in.
+// emailDoorReading fills an alarm reading with what keeps the company's email from coming in, on every
+// data node: where there is no mail server at all, nobody else can say it.
 func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 	told := &e.email.told
-	if !e.mailServer() || e.emailOn() != nil || e.ShuttingDown() {
+	if e.emailOn() != nil || e.ShuttingDown() {
 		told.notTaken(true)
 		return
 	}
@@ -104,31 +106,57 @@ func (e *Engine) emailDoorReading(ctx context.Context, out *statelog.Reading) {
 		out.EmailHidden, out.EmailHiddenFor = told.hides()
 		return
 	}
+	// A SERVER THAT THE NAME DOESN'T LEAD TO opens no email and is asked nothing of its lock, so no trial
+	// would ever end what stood there.
+	elsewhere := emailAnswer(own.Tests, emailAddressTest).Answer == coord.MailNo
+	if elsewhere {
+		told.gotPast("")
+	}
 	told.mu.Lock()
 	out.EmailLockOpen = told.past
 	told.mu.Unlock()
-	// WHERE THE OTHERS CAN'T BE READ nothing is known that wasn't, so what stood goes on.
+	others, err := e.mailPeers(ctx)
+	taken := others.take
+	switch {
+	case err != nil: // Nothing is known that wasn't, so what stood goes on.
+		told.mu.Lock()
+		taken = told.shut.IsZero()
+		told.mu.Unlock()
+	case !e.mailServer(): // Whatever keeps the mail servers from it they say themselves.
+		taken = others.there
+	}
+	since := told.notTaken(taken)
+	switch {
+	case !e.mailServer():
+		out.EmailShutFor, out.EmailShutWhy = since, "No server that runs now has the role `mail`. Start one that has it, or add `mail` "+
+			"to `node.roles` in the own settings of one that has `data`, and restart it."
+	case elsewhere && others.meant: // It says it itself, and nobody meant this one to take email.
+	default:
+		out.EmailShutFor, out.EmailShutWhy = since, emailShutWhy(own.Tests)
+	}
+}
+
+// mailPeers is how the company's email stands on the other live nodes: whether one of them can be a mail
+// server, whether one takes email, and whether one that the name leads to doesn't.
+type mailPeers struct{ there, take, meant bool }
+
+func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
 	leases, records, err := e.statusListings(ctx, coord.NodeStatusRead{Mail: true})
-	taken, meant := false, false
+	if err != nil {
+		return mailPeers{}, err
+	}
+	for _, lease := range leases {
+		n, ok := placement.FromLease(lease)
+		is.there = is.there || ok && n.RunsMail()
+	}
 	for node, r := range coord.LiveNodeStatuses(records, leases) {
 		if r.Mail == nil || node == e.selfNode() {
 			continue
 		}
-		taken = taken || r.Mail.State == coord.MailOpen
-		meant = meant || r.Mail.State == coord.MailShut && emailAnswer(r.Mail.Tests, emailAddressTest).Answer == coord.MailYes
+		is.take = is.take || r.Mail.State == coord.MailOpen
+		is.meant = is.meant || r.Mail.State == coord.MailShut && emailAnswer(r.Mail.Tests, emailAddressTest).Answer == coord.MailYes
 	}
-	if err != nil {
-		told.mu.Lock()
-		taken = told.shut.IsZero()
-		told.mu.Unlock()
-	}
-	since := told.notTaken(taken)
-	// A SERVER THAT NOBODY MEANT TO TAKE EMAIL SAYS NOTHING while the one that is meant is there and says
-	// it itself.
-	if meant && emailAnswer(own.Tests, emailAddressTest).Answer == coord.MailNo {
-		return
-	}
-	out.EmailShutFor, out.EmailShutWhy = since, emailShutWhy(own.Tests)
+	return is, nil
 }
 
 // emailShutWhy is what keeps a server's door shut by its tests: what the first that says no found, or

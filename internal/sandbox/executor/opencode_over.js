@@ -20,7 +20,7 @@
 // the stream, which says of a command left running only that it was (2.3.2).
 
 import { appendFileSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs"
-import { boundedName, holdThrough, unheardClock } from "./hold_client.mjs"
+import { boundedName, dated, holdThrough, turnOpenings, unheardClock } from "./hold_client.mjs"
 
 // SEEN_IDS is opencode_count.js's window, for its reason: each instance's
 // subscription hears an event, and a copy heard late would undo a later one.
@@ -39,6 +39,11 @@ const stateFor = (file, main, hold, prompt) => {
   const working = new Set()
   const untold = new Set()
   const shells = new Map()
+  // turns is the main session's, and startedIn when the one that started each
+  // sub-agent's session opened.
+  const turns = turnOpenings()
+  const startedIn = new Map()
+  const turnOf = (session) => (session === main ? turns.of(Date.now()) : startedIn.get(session))
   const titles = new Map()
   let step = "-"
   let failed = ""
@@ -90,6 +95,9 @@ const stateFor = (file, main, hold, prompt) => {
       titles.set(d.sessionID, d.title)
     },
     "session.execution.started": (d) => {
+      // A SUB-AGENT'S WORK IS OF THE TURN THAT GAVE IT, each round of it anew.
+      if (d.sessionID !== main) startedIn.set(d.sessionID, turnOf(parent.get(d.sessionID) ?? main))
+      else if (!working.has(main)) turns.opened()
       if (d.sessionID === main) begun = true
       untold.delete(d.sessionID)
       working.add(d.sessionID)
@@ -108,7 +116,10 @@ const stateFor = (file, main, hold, prompt) => {
       note = { said: given.get(d.inboxID), delivered: true }
       deliver(note.said)
     },
-    "shell.created": (d) => shells.set(d.info?.id, { command: d.info?.command, owner: d.info?.metadata?.sessionID }),
+    "shell.created": (d) => {
+      const owner = d.info?.metadata?.sessionID
+      shells.set(d.info?.id, { command: d.info?.command, owner, opened: turnOf(owner) })
+    },
     "shell.exited": (d) => {
       shells.delete(d.id)
       try {
@@ -120,14 +131,14 @@ const stateFor = (file, main, hold, prompt) => {
     "shell.deleted": (d) => shells.delete(d.id),
   }
   if (hold) {
-    const named = (id, kind, name) => ({ id: String(id), kind, name: boundedName(String(name ?? "")) })
+    const named = (id, kind, name, opened) => dated({ id: String(id), kind, name: boundedName(String(name ?? "")) }, opened)
     // A SHELL OF A SUBAGENT STILL AT WORK IS THAT SUBAGENT'S: each command it runs
     // is one (2.3.2), and listed they would have the main agent asked about each.
     const work = () => [
-      ...[...working].filter((id) => id !== main).map((id) => named(id, "subagent", titles.get(id))),
+      ...[...working].filter((id) => id !== main).map((id) => named(id, "subagent", titles.get(id), startedIn.get(id))),
       ...[...shells]
         .filter(([, shell]) => shell.owner === main || !working.has(shell.owner))
-        .map(([id, shell]) => named(id, "shell", shell.command)),
+        .map(([id, shell]) => named(id, "shell", shell.command, shell.opened)),
     ]
     let asked = false
     const report = () => {

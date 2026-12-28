@@ -441,7 +441,7 @@ func TestCantTellIsLater(t *testing.T) {
 		{"a second proof that nobody can tell", func(w *world) {
 			w.proof.Writer, w.proof.Both = address("jane@example.com"), mailproof.Unknown
 		}, LaterDNS},
-		{"whether email is on, which nobody can say", func(w *world) { nowIs(w, nil, nil, errSilent) }, Closed},
+		{"whether email is on, which nobody can say", func(w *world) { nowIs(w, nil, nil, errSilent) }, LaterClosed},
 		{"a word that goes out", func(w *world) { w.word(email.WordSend) }, LaterWord},
 		{"a word that nobody knows", func(w *world) { w.word("ok") }, LaterWord},
 		{"no word", func(w *world) { w.word("") }, LaterWord},
@@ -1220,7 +1220,7 @@ func TestWhoTurnsEmailOffHearsNoMoreYes(t *testing.T) {
 	w := newWorld(t)
 	nowIs(w, nil, nil, errOff, nil)
 	d := w.door()
-	w.hears(brings(d, letterTo("maya")), Closed)
+	w.hears(brings(d, letterTo("maya")), LaterClosed)
 	if has := w.has(); len(has) != 1 || has[0].State != email.StateChecked {
 		t.Errorf("the book has %+v, want the word alone", has)
 	}

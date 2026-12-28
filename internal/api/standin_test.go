@@ -71,7 +71,7 @@ func (n *fakeDownNode) Order(_ context.Context, order engine.NodeOrder) (engine.
 }
 
 // Settings is of a file that ansible writes and that gives nothing.
-func (n *fakeDownNode) Settings() (engine.NodeSettings, error) {
+func (n *fakeDownNode) Settings(context.Context) (engine.NodeSettings, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.read++
@@ -389,12 +389,12 @@ func TestAnAdminHasAFailedNodeStartedAtItsOwnAddress(t *testing.T) {
 	}
 
 	by := iam.Actor{Name: "token:founder", Kind: iam.ActorOperator, OperatorID: "token:founder"}
-	rec, body = askBoot(t, boot.Handler(), http.MethodPost, "/fleet/start/core-1?confirm=core-1&mode=seal")
-	if want := []engine.NodeOrder{{Op: engine.NodeStart, Mode: statelog.ModeSeal, By: by}}; !slices.Equal(node.orders, want) {
+	rec, body = askBoot(t, boot.Handler(), http.MethodPost, "/fleet/start/core-1?confirm=core-1&mode=maintenance")
+	if want := []engine.NodeOrder{{Op: engine.NodeStart, Mode: statelog.ModeMaintenance, By: by}}; !slices.Equal(node.orders, want) {
 		t.Errorf("the node was told %+v, want %+v", node.orders, want)
 	}
 	if rec.Code != http.StatusAccepted || body["node"] != "core-1" || body["reason"] != "restart" ||
-		body["state"] != "gone" || body["mode"] != "seal" {
+		body["state"] != "gone" || body["mode"] != "maintenance" {
 		t.Errorf("the start is answered %d %v, want 202 and what the node says of itself", rec.Code, body)
 	}
 

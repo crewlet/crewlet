@@ -329,10 +329,11 @@ func (w *world) hand(id uuid.UUID) {
 	w.end(id, "", email.Outcome{State: email.StateHanded})
 }
 
+// claim takes the next step of an email as it stands now.
 func (w *world) claim(id uuid.UUID) (email.Message, string) {
 	w.Helper()
 	by := fmt.Sprintf("claim %d", w.next())
-	m, err := w.book.Claim(w.Context(), id, by)
+	m, err := w.book.Claim(w.Context(), w.message(id), by)
 	w.must(err, "claim")
 	return m, by
 }

@@ -146,7 +146,7 @@ func longest(s email.State) time.Duration {
 	case email.StateHanded: // from the last of its wakes to the sentence
 		return AnswerWithin - wakesAgain[len(wakesAgain)-1]
 	case email.StateChecking:
-		return checkClaim
+		return vainRest
 	case email.StateRewrite, email.StateWaiting:
 		return longestWait
 	}

@@ -80,7 +80,7 @@ func (s *Service) draw(w http.ResponseWriter, r *http.Request) {
 	}
 	var view *setup.PublicView
 	if value := s.formValues(req.Values, against); state.Module != nil {
-		view, err = state.Module.of.Draw(r.Context(), req.Field, value, s.resolve, s.asks)
+		view, err = state.Module.of.Draw(r.Context(), req.Field, value, s.resolve, s.means)
 	} else {
 		view, err = drawer(setup.Draw{Field: req.Field, Company: fc.company.Name, Value: value})
 	}

@@ -71,7 +71,9 @@ func (m moduleTools) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to 
 		}
 		p.Account.Name = c.AtlasAccount().Name
 		p.Sends = []plan.Send{{Drawn: *drawn, Reads: t.Answer, Whole: len(t.Answer) == 0,
-			Now: func(ctx context.Context) (*call.Answer, error) { return by.caller.Send(ctx, &t.Request, to) }}}
+			Now: func(ctx context.Context, _ map[string]string) (*call.Answer, error) {
+				return by.caller.Send(ctx, &t.Request, to)
+			}}}
 		return nil
 	}
 	if by.asker == nil {
@@ -86,19 +88,35 @@ func (m moduleTools) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to 
 		p.Account.Name = c.AtlasAccount().Name
 	}
 	sends := make([]plan.Send, len(said.Writes))
-	for i, w := range said.Writes {
-		drawn, err := by.caller.Show(ctx, w.Sends)
+	for i := range said.Writes {
+		if sends[i], err = by.sends(ctx, &said.Writes[i]); err != nil {
+			return err
+		}
+	}
+	p.Sends = sends
+	if said.Undo != nil {
+		undoes, err := by.sends(ctx, said.Undo)
 		if err != nil {
 			return err
 		}
-		sends[i] = plan.Send{Drawn: *drawn, Does: w.To, Reads: w.Reads,
-			Now: func(ctx context.Context) (*call.Answer, error) { return by.caller.Make(ctx, w.Sends) }}
+		p.Undoes = &undoes
 	}
-	p.Sends = sends
 	// WHAT IT SPENDS IS HELD TO THE CAPS OF THIS MOMENT, whoever has it planned and why: before
 	// the question, for its answer, and under the account's lease.
 	caps, _ := m.engine.Company().Config.Integrations.GrowthCaps(p.Connection, p.Account.ID)
 	return p.Within(ctx, caps)
+}
+
+// sends is a request that a program planned, as it is shown and once it is made.
+func (s sender) sends(ctx context.Context, w *ask.PlanWrite) (plan.Send, error) {
+	drawn, err := s.caller.Show(ctx, w.Sends)
+	if err != nil {
+		return plan.Send{}, err
+	}
+	return plan.Send{Drawn: *drawn, Does: w.To, Name: w.Name, Wants: w.Sends.Wants(), Reads: w.Reads,
+		Now: func(ctx context.Context, ids map[string]string) (*call.Answer, error) {
+			return s.caller.Make(ctx, w.Sends.Filled(func(of string) string { return ids[of] }))
+		}}, nil
 }
 
 // Hold takes the lease on p's account, by the vendor's id for it where the program named

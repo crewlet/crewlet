@@ -51,8 +51,11 @@ func (s *session) unhook(ctx context.Context, in seataccess.ApplyInput) (seatacc
 // unhooks asks the program for it, and is why the webhook may still be there, nil once it is
 // gone. An error is the pass's own end: nothing is forgotten then, and the next one asks again.
 func (s *session) unhooks(ctx context.Context, seat seataccess.SeatRef) (*ask.Refused, error) {
+	half, err := s.unfinished(ctx, s.read, s.sender)
 	switch {
-	case s.unfinished(s.read):
+	case err != nil:
+		return nil, err
+	case half:
 		return &ask.Refused{Said: "the company's own setup is not finished"}, nil
 	case !s.signsIn(seat.Handle, s.read):
 		return &ask.Refused{Said: "nothing is left that it signed in with"}, nil

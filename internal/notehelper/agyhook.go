@@ -84,6 +84,7 @@ func agyHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Wr
 	case in.Event == "Stop":
 		boundary = boundaryFinish
 		defer ask.rest(f)()
+		defer ask.leaves(ctx, f, func() hookLook { return newAgyWatch(in.Transcript, in.FullyIdle, f.pointer).look })
 	default:
 		return exitDone
 	}

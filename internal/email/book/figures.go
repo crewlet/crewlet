@@ -36,6 +36,10 @@ const (
 	// checkClaim is how long a check is its claimer's: the check runs for at most 90
 	// seconds, and before that it waits for a free slot. Nobody has measured it.
 	checkClaim = 5 * time.Minute
+	// vainRest is the longest that an email waits for its next check after one that gave no
+	// word. Somebody may wait for it, so it leaves within the hour once a model that failed
+	// works again. Nobody has measured it.
+	vainRest = time.Hour
 	// tryClaim is the least that a delivery is its claimer's. A try ends after 15 minutes,
 	// since the answer to a whole email alone may take ten (RFC 5321 section 4.5.3.2.6),
 	// and five are left for what two servers' clocks differ by.

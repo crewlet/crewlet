@@ -47,20 +47,21 @@
 //   - THE ISSUER IS CHECKED on the way back where the authorization server
 //     names itself in its responses (RFC 9207), so a code another
 //     authorization server issued is never exchanged at this one's endpoint.
-//   - A REFRESH TOKEN IS REQUIRED. The engine renews a server's access on
-//     every node that runs it, long after the person who signed in has gone,
-//     so a grant with nothing to renew it is refused at the exchange
-//     ([ErrNoRefreshToken]) rather than kept until its first hour runs out.
+//   - A GRANT WITH NOTHING TO RENEW IT IS TOLD APART ([ErrNoRefreshToken]).
+//     The engine renews a server's access on every node that runs it, long
+//     after the person who signed in has gone, so for a server one is refused
+//     rather than kept until its first hour runs out. A module's vendor may
+//     have no other kind (ADR-0178).
 //
 // # Every address is one a remote party named
 //
 // The authorization, token, registration and revocation endpoints come out
-// of a third party's metadata, so every request this package sends goes
-// through [mcp.ServerNamedClient]: on the server's own origin as the
-// server's address is dialled (the operator chose it), anywhere else over
-// https alone and through the public-address guard (ADR-0072). None follows
-// a redirect, each is bounded by [requestBudget], and each answer is read to
-// [maxAnswer] and no further.
+// of a third party's metadata, or of a module's file, so every request this
+// package sends goes through [mcp.ServerNamedClient]: on the server's own
+// origin as the server's address is dialled (the operator chose it), anywhere
+// else over https alone and through the public-address guard (ADR-0072). None
+// follows a redirect, each is bounded by [requestBudget], and each answer is
+// read to [maxAnswer] and no further.
 //
 // # What a vendor says is quoted, bounded and redacted
 //
@@ -111,7 +112,7 @@ const (
 	// description as anything holds them. REASONED: RFC 6749's codes are
 	// short words and a description is a sentence; 512 bytes is a long one.
 	maxVendorWords = 512
-	// maxScopes bounds the scopes a sign-in asks for and a grant records.
+	// maxScopes bounds the scopes a sign-in asks for, as a grant's record is.
 	// REASONED: the address check keeps a document's first fifty, and a
 	// vendor's whole list is a few dozen.
 	maxScopes = 50
@@ -146,8 +147,8 @@ type Tokens struct {
 	// RefreshExpiry is when Refresh runs out, zero where the server did not
 	// say (the `refresh_token_expires_in` several vendors send).
 	RefreshExpiry time.Time
-	// Scopes are the scopes granted, nil where the server did not say
-	// (which RFC 6749 reads as the ones asked for).
+	// Scopes are the scopes granted, empty where the server did not say
+	// (which RFC 6749 reads as the ones asked for), and all of them.
 	Scopes []string
 }
 
@@ -284,7 +285,7 @@ func AuthorizeURL(ep *mcp.OAuthEndpoints, client Client, redirect, state, challe
 	q.Set("code_challenge_method", MethodS256)
 	setResource(q, ep)
 	if len(scopes) > 0 {
-		q.Set("scope", strings.Join(scopes, " "))
+		q.Set("scope", strings.Join(scopes, cmp.Or(ep.ScopeSeparator, " ")))
 	}
 	u.RawQuery = q.Encode()
 	return u.String(), nil
@@ -307,7 +308,8 @@ func setResource(v url.Values, ep *mcp.OAuthEndpoints) {
 
 // Exchange trades an authorization code for the grant (RFC 6749, 4.1.3), with
 // the verifier the code's challenge was minted from and the resource it is
-// for. A grant that carries no refresh token is refused ([ErrNoRefreshToken]).
+// for. A grant that carries no refresh token comes with [ErrNoRefreshToken],
+// for a caller that would rather sign in again than do without.
 func Exchange(ctx context.Context, ep *mcp.OAuthEndpoints, client Client, code, verifier,
 	redirect string, now time.Time) (Tokens, error) {
 
@@ -323,7 +325,7 @@ func Exchange(ctx context.Context, ep *mcp.OAuthEndpoints, client Client, code, 
 		return Tokens{}, err
 	}
 	if tokens.Refresh == "" {
-		return Tokens{}, ErrNoRefreshToken
+		return tokens, ErrNoRefreshToken
 	}
 	return tokens, nil
 }
@@ -510,9 +512,9 @@ func tokenRequest(ctx context.Context, ep *mcp.OAuthEndpoints, client Client, fo
 	if err != nil {
 		return Tokens{}, fmt.Errorf("reading the token answer: %w", err)
 	}
+	sent := []string{form.Get("code"), form.Get("code_verifier"), form.Get("refresh_token"), client.Secret}
 	if resp.StatusCode != http.StatusOK {
-		return Tokens{}, refusal(resp.StatusCode, body, form.Get("code"), form.Get("code_verifier"),
-			form.Get("refresh_token"), client.Secret)
+		return Tokens{}, refusal(resp.StatusCode, body, sent...)
 	}
 	if len(body) > maxAnswer {
 		return Tokens{}, errors.New("the token answer is larger than any token answer")
@@ -524,16 +526,21 @@ func tokenRequest(ctx context.Context, ep *mcp.OAuthEndpoints, client Client, fo
 		RefreshToken          string `json:"refresh_token"`
 		RefreshTokenExpiresIn int64  `json:"refresh_token_expires_in"`
 		Scope                 string `json:"scope"`
+		Error                 string `json:"error"`
 	}
 	if err := json.Unmarshal(body, &answer); err != nil {
 		return Tokens{}, errors.New("the token answer is not a JSON document")
 	}
-	if answer.AccessToken == "" {
+	switch {
+	case answer.AccessToken == "" && answer.Error != "":
+		// A NO WITH THE STATUS OF A YES, as some servers send. Read as an answer
+		// that isn't one, it would be asked for again with each request.
+		return Tokens{}, refusal(resp.StatusCode, body, sent...)
+	case answer.AccessToken == "":
 		return Tokens{}, errors.New("the token answer carries no access token")
-	}
-	if !strings.EqualFold(answer.TokenType, "bearer") {
-		return Tokens{}, fmt.Errorf("the token answer's type is %q, and an MCP server is sent a "+
-			"Bearer token", textcut.Bytes(answer.TokenType, maxVendorWords))
+	case !strings.EqualFold(answer.TokenType, "bearer"):
+		return Tokens{}, fmt.Errorf("the token answer's type is %q, and the engine sends Bearer tokens alone",
+			textcut.Bytes(answer.TokenType, maxVendorWords))
 	}
 	out := Tokens{Access: answer.AccessToken, Refresh: answer.RefreshToken}
 	if answer.ExpiresIn > 0 {
@@ -542,9 +549,7 @@ func tokenRequest(ctx context.Context, ep *mcp.OAuthEndpoints, client Client, fo
 	if answer.RefreshTokenExpiresIn > 0 {
 		out.RefreshExpiry = now.Add(time.Duration(answer.RefreshTokenExpiresIn) * time.Second).UTC()
 	}
-	if fields := strings.Fields(answer.Scope); len(fields) > 0 {
-		out.Scopes = fields[:min(len(fields), maxScopes)]
-	}
+	out.Scopes = strings.Fields(strings.ReplaceAll(answer.Scope, cmp.Or(ep.ScopeSeparator, " "), " "))
 	return out, nil
 }
 

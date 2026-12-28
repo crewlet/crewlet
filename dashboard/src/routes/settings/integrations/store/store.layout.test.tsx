@@ -50,6 +50,11 @@ const ASKS: ModuleAsks = {
   ends: true,
   runs: [{ name: "anchor", label: "Setup script for the account agents work in" }],
   trips: [{ name: "install", label: "Approve the app for a whole workspace at Payments" }],
+  sign_in: {
+    label: "Sign in with Payments",
+    hint: [],
+    scopes: ["https://www.example.com/auth/payments.accounts.readonly", "payments.write"],
+  },
   spend: {
     label: "Billing account",
     hint: [],
@@ -82,6 +87,7 @@ const ASKS: ModuleAsks = {
         ends: false,
         runs: [],
         trips: [],
+        sign_in: null,
         spend: null,
         jobs: [],
         products: [],

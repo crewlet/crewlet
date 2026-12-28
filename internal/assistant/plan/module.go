@@ -112,17 +112,23 @@ func filled(text vendortext.Text, form []setup.Requirement) vendortext.Text {
 
 // moduleGuide is the guide a plan takes a connection to a module through. The
 // module's file says what is done at the vendor and what the form asks, never
-// in what order: first what its boxes are filled with, then the boxes, then what
-// the vendor needs of Crewlet, which there is once the connection is made, and
-// the agents last.
+// in what order: first what its boxes are filled with, then the boxes, then the
+// sign-in, which goes out as the app that was saved, then what the vendor needs of
+// Crewlet, which there is once the connection is made, and the agents last.
 func moduleGuide(s Setup) []setup.Step {
 	guide := s.Module.atVendor(vendorStep, "Prepare the connection", s.Prepare)
 	if len(guide) > 0 {
 		guide[0].Yields = TakesFile(s.Requirements)
 	}
-	form := setup.Step{ID: "form"}
+	form, signIn := setup.Step{ID: "form"}, []setup.Step(nil)
 	for _, r := range s.Requirements {
-		if toFill(r, s.Requirements) {
+		switch {
+		case r.Kind == setup.KindRedirect:
+			guide = append(guide, setup.Step{ID: "redirect", Asks: []string{r.Field}})
+		case !toFill(r, s.Requirements):
+		case r.Kind == setup.KindConsent:
+			signIn = append(signIn, setup.Step{ID: "sign-in", Asks: []string{r.Field}})
+		default:
 			form.Asks = append(form.Asks, r.Field)
 		}
 	}
@@ -136,7 +142,7 @@ func moduleGuide(s Setup) []setup.Step {
 			}
 		}
 	}
-	guide = append(guide, form)
+	guide = append(append(guide, form), signIn...)
 	guide = append(guide, s.Module.atVendor(eventsStep, "Let its events reach Crewlet", s.Module.Announce)...)
 	return append(guide, setup.Step{ID: AgentsOnStep, Title: "Turn agents on", Where: setup.Here, PerAgent: true,
 		Text: vendortext.Plain("Choose on the Agents tab who uses it."), Optional: len(s.Seats) == 0})

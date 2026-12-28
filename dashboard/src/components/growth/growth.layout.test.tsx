@@ -175,6 +175,7 @@ function asked(): GrowthCard {
         where: { project: LONG_ID },
         header: { "Content-Type": "application/json", "Idempotency-Key": "9".repeat(120) },
         body: JSON.stringify({ note, lines }),
+        undo: true,
       },
     ],
     files: [

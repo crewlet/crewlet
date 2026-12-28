@@ -334,7 +334,7 @@ func roomFor(s email.Standing, isProgram bool) verdict {
 // meanwhile, or the sender has left, the book keeps the word alone, for when the email is
 // brought again.
 func (d *Door) take(ctx context.Context, a email.Arrival, as Outcome) verdict {
-	closed := d.open(ctx)
+	closed := d.stillOpen(ctx)
 	a.Gone = closed.stands() || ctx.Err() != nil
 	end, _ := ctx.Deadline()
 	standing, failed := d.enter(ctx, a, max(0, time.Until(end))+saveTime)

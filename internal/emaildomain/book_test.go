@@ -354,10 +354,10 @@ func TestWhatGoesWellIsNoFailedWrite(t *testing.T) {
 	if err != nil || s.State != email.StateChecking {
 		t.Fatalf("write an answer: %+v, %v", s, err)
 	}
-	if _, err := n.Claim(t.Context(), s.ID, "a"); err != nil {
+	if _, err := n.Claim(t.Context(), email.Message{ID: s.ID, State: email.StateChecking}, "a"); err != nil {
 		t.Fatalf("claim it: %v", err)
 	}
-	if _, err := n.Claim(t.Context(), s.ID, "b"); !errors.Is(err, email.ErrLost) {
+	if _, err := n.Claim(t.Context(), email.Message{ID: s.ID, State: email.StateChecking}, "b"); !errors.Is(err, email.ErrLost) {
 		t.Fatalf("claim it once more: %v", err)
 	}
 	counted := map[string]uint64{}

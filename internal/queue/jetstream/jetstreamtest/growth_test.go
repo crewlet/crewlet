@@ -17,7 +17,7 @@ func TestAClusteredMemberStatesNoRoomForAnUpdate(t *testing.T) {
 	t.Parallel()
 	c := StartCluster(t, 3, js.Config{})
 	q := c.Client(t, 0)
-	room, err := q.GrowthBudget(t.Context())
+	room, err := q.GrowthBudget(t.Context(), 3)
 	if err != nil {
 		t.Fatalf("GrowthBudget: %v", err)
 	}

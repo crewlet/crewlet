@@ -41,7 +41,7 @@ const (
 func Reasons(out bool) []string {
 	if out {
 		return []string{ReasonStopped, ReasonSilent, ReasonBroken, ReasonNotRewritten, ReasonTries, ReasonUnfit, ReasonLeft,
-			ReasonDomain, ReasonGone, ReasonNoAnswer, ReasonSentence}
+			ReasonUnread, ReasonDomain, ReasonGone, ReasonNoAnswer, ReasonSentence}
 	}
 	return []string{ReasonCopy, ReasonSystem, ReasonTaken, ReasonUnlisted, ReasonNoAnswer, ReasonSentence}
 }

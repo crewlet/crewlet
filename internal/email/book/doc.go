@@ -68,7 +68,7 @@
 // one that no model can read would cost a check each time. A model that works and said nothing
 // three times has said something of the email, and rests for hours. One that broke off has not,
 // so an outage costs no email more than half the time it lasted. Where no model could be asked
-// nothing is noted.
+// nothing is noted. One of ours rests in the same way, and goes no further after a day of it.
 //
 // A CHECK IS NEVER FREE. It costs the company money and a stranger nothing, so an email counts
 // as received once for each question that is asked about it, and none is asked where the
