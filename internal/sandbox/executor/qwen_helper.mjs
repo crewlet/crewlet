@@ -340,14 +340,17 @@ class Host {
     // counts what it had counted as the newest prompt was answered (countRequests),
     // null from when another's request may be in a later count; and failedAt when
     // the extraction was first seen to have failed. mainEnd is when the main agent's
-    // newest request ended, learntEnd that as learnt's turn was answered, and mainFailed
-    // each model a request of the main agent's has failed on since.
+    // newest request ended, on mainModel, learntEnd that as learnt's turn was answered,
+    // failedOn each model an announced request has failed on, whoever's, and second what
+    // the person's settings named beside the run's model as it began (secondModel).
     this.requestsOut = new Set()
     this.counts = null
     this.failedAt = 0
     this.mainEnd = 0
     this.learntEnd = 0
-    this.mainFailed = new Set()
+    this.mainModel = ""
+    this.failedOn = new Set()
+    this.second = secondModel()
     // notes is the notes structured recall is to rewrite, the project's and the
     // user's, while they still wait (rewriting), and notesAt when the last was
     // done; remembering is set where the turn ended with any, and notesCut where
@@ -1103,27 +1106,44 @@ class Host {
   // gone over to an agent, which memorySettle waits for as for any, or failed.
   //
   // QWEN CODE NAMES NO FAILURE AS THE EXTRACTION'S, only its model, time and status, so
-  // one past the turn's last request, by Qwen Code's own clock, is taken for it in two
-  // cases, with config.passIdleMs for the record or the agent that may still come:
-  //   - A 401, which belongs to the key: the title Qwen Code asks a second model for beside
-  //     the extraction goes to the same model, so whichever got it, neither gets through. A
-  //     403 may be one request's own, so with a second model it is waited out like the rest.
-  //   - Any failure, or two requests ended, where it can be nothing else's (alone).
-  // Anything else that ends without a record is waited for until extractBound.
+  // it is taken for one in two cases, with config.passIdleMs for the record or the agent
+  // that may still come: a 401 that belongs to its key (unsigned), and any failure, or two
+  // requests ended, where nothing else can be in the count (alone). Anything else that
+  // ends without a record is waited for until extractBound.
   async extracted() {
     if (this.extractor() || this.recorded()) return true
     const was = await this.counts
     const now = await this.countRequests()
     if (now === null) return false
     const failures = now.failures.filter((one) => one.source === undefined && one.at >= this.learntEnd)
-    const unsigned = failures.find((one) => one.kind === "401" && !this.mainFailed.has(one.model))
-    if (!unsigned && !(this.alone(was) && (failures.length > 0 || now.ended >= was.ended + 2))) return false
+    const unsigned = failures.find((one) => this.unsigned(one, now.models))
+    const since = this.alone(was) ? failures.filter((one) => !was.failures.some((old) => old.at === one.at && old.model === one.model)) : []
+    if (!unsigned && since.length === 0 && !(this.alone(was) && now.ended >= was.ended + 2)) {
+      this.failedAt = 0
+      return false
+    }
     if (this.failedAt === 0) this.failedAt = Date.now()
     if (Date.now() - this.failedAt < this.config.passIdleMs) return this.extractor() || this.recorded()
-    const refused = unsigned ?? failures.find((one) => keyRefused.has(one.kind))
-    process.stderr.write("crewlet: Qwen Code's memory extraction failed" + (refused ? `: ${refusal(refused)}` : "") +
+    const last = unsigned ?? since.toSorted((a, b) => a.at - b.at).at(-1)
+    process.stderr.write("crewlet: Qwen Code's memory extraction failed" + (keyRefused.has(last?.kind) ? `: ${refusal(last)}` : "") +
       "; the turn's facts are read again on the session's next\n")
     return true
+  }
+
+  // unsigned reports whether failure, past the turn's last request by Qwen Code's own
+  // clock, is a refusal the extraction cannot get past: a 401 on the model it asks, the
+  // second where one is set, else the run's own (read: 0.33.1's resolveDefaultModel).
+  // WHAT ELSE QWEN CODE ASKS THERE UNANNOUNCED, a title or a recall, goes with the same
+  // key, so neither gets through; a 403 may be one request's own. NOT ON A
+  // MODEL AN ANNOUNCED REQUEST HAS FAILED ON, such as a person's Stop hook, which runs
+  // before the prompt's answer: the extraction's is never announced. One announced under
+  // a name that counted, each model Qwen Code has counted for, lacks may be any of them.
+  unsigned(failure, counted) {
+    const seconds = [this.second, secondModel()].filter(Boolean)
+    const asked = seconds.length === 0 ? failure.model === this.mainModel
+      : seconds.some((one) => one === failure.model || String(one).endsWith(`:${failure.model}`))
+    return failure.kind === "401" && asked &&
+      ![...this.failedOn].some((model) => model === failure.model || !counted.includes(model))
   }
 
   // alone reports whether a request Qwen Code did not announce, ended since it had counted
@@ -1132,7 +1152,7 @@ class Host {
   // and none begun since (requested). ONE ANSWERED IS NO FAILURE: Qwen Code asks once more
   // where a fact is no exact quote (read: 0.32.0's extractIncrementally).
   alone(was) {
-    return was !== null && this.counts !== null && !hasSecondModel()
+    return was !== null && this.counts !== null && !this.second && !secondModel()
   }
 
   // extractor reports whether an agent extracts from the turn learnt names.
@@ -1165,15 +1185,15 @@ class Host {
     if (learns) {
       this.learnt = this.asked
       this.learntEnd = this.mainEnd
-      this.mainFailed.clear()
     }
     this.counts = !learns || this.requestsOut.size > 0 || this.notes.length > 0 ? null : this.countRequests()
     return ended
   }
 
-  // countRequests is how many of the session's requests Qwen Code says ended, and its
-  // newest failures, a model's oldest first, each with its model, its time, its status or
-  // error (kind) and the agent it was of (source, unset for none), null where it does not say.
+  // countRequests is how many of the session's requests Qwen Code says ended, each model
+  // it counts for, and its newest failures, a model's oldest first, each with its model,
+  // its time, its status or error (kind) and the agent it was of (source, unset for
+  // none), null where it does not say.
   async countRequests() {
     const said = await this.call("qwen/status/session/stats", { sessionId: this.config.session }, true, stopWaitMs)
     const models = said?.result?.models
@@ -1181,7 +1201,7 @@ class Host {
     const ended = Object.values(models).reduce((n, model) => n + Number(model?.api?.totalRequests), 0)
     const failures = Object.entries(models).flatMap(([model, one]) =>
       (Array.isArray(one?.failures?.recent) ? one.failures.recent : []).map((failure) => ({ ...failure, model })))
-    return Number.isSafeInteger(ended) ? { ended, failures } : null
+    return Number.isSafeInteger(ended) ? { ended, failures, models: Object.keys(models) } : null
   }
 
   // requested follows every request Qwen Code announces, whoever's, for counts.
@@ -1193,9 +1213,10 @@ class Host {
       this.counts = null
     } else if (life.phase === "ended") {
       this.requestsOut.delete(id)
+      if (life.outcome === "error") this.failedOn.add(life.model)
       if (life.subagentId !== undefined) return
       this.mainEnd = Number(life.endedAt)
-      if (life.outcome === "error") this.mainFailed.add(life.model)
+      this.mainModel = life.model
     }
   }
 
@@ -2536,10 +2557,11 @@ function defaultsEnv(config) {
   return { ...process.env, QWEN_CODE_SYSTEM_DEFAULTS_PATH: config.defaults }
 }
 
-// hasSecondModel reports whether a person's settings name a model for Qwen Code to call
-// beside the run's own (`fastModel`), the highest file that sets it deciding.
-function hasSecondModel() {
-  return Boolean(settingsFiles().map((file) => readSettings(file)?.fastModel).findLast((one) => one !== undefined))
+// secondModel is the model a person's settings name for Qwen Code to call beside the
+// run's own (`fastModel`), alone or behind its protocol (`openai:name`), the highest file
+// that sets it deciding.
+function secondModel() {
+  return settingsFiles().map((file) => readSettings(file)?.fastModel).findLast((one) => one !== undefined)
 }
 
 // refusal is a refused request (countRequests) in the words of the run's log.
