@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -462,6 +463,27 @@ func TestTheMetricsSayWhetherTheDoorIsOpen(t *testing.T) {
 	}
 	r.e.adoptEmailStop(t.Context(), &coord.EmailStop{By: "jane-doe"})
 	waitFor(t, "the metrics to say nothing of a stopped server", func() bool { return gauge() == "none" })
+}
+
+// WHAT CHECKS AN EMAIL IS SIGNED IN ON THE MAIL SERVERS, and nobody is told that a sign-in is missing
+// on a server that never asks that model. The company's other helpers stay with whatever serves
+// the API.
+//
+// Mutation: ask for the checks' sign-in where the API is served, or for the others' at a mail server.
+func TestTheChecksSignInIsJudgedOnTheMailServersAlone(t *testing.T) {
+	t.Parallel()
+	doc := strings.Replace(emailDoc, "  sandbox:\n", "    asks: {model: haiku}\n  sandbox:\n", 1) + "assistant: {model: asks}\n"
+	c := emailCompany(t, doc)
+	for name, want := range map[string][]string{"mail": {"big", "other"}, "ingress": {"asks"}, "workers": nil} {
+		roles, err := placement.ParseRoles([]string{name, "data"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := slices.Sorted(maps.Keys(entriesOn(entryJobs(c), placement.NodeProfile{ID: "node-a", Roles: roles})))
+		if !slices.Equal(got, want) {
+			t.Errorf("a server of `%s` needs the sign-ins of %q, want %q", name, got, want)
+		}
+	}
 }
 
 // doorReading is what e tells an operator of the email that doesn't come.
