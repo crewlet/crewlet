@@ -34,7 +34,6 @@ const CONNECTED = {
   configured: true,
   enabled: true,
   satisfied: true,
-  form_complete: true,
   agents_waiting: [],
   requirements: [],
 };

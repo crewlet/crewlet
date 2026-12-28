@@ -1,10 +1,14 @@
 package config
 
 import (
+	"context"
 	"io"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
+
+	"github.com/crewlet/crewlet/internal/module"
 )
 
 // testLogger writes structured lines into a buffer so a test can assert
@@ -14,10 +18,47 @@ func testLogger(w io.Writer) *slog.Logger {
 	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: slog.LevelDebug}))
 }
 
+// onVendorChat is the part of a document that puts a company on a chat that is not the
+// engine's own: a connection to the made-up one, whose module [parsed] reads.
+const onVendorChat = "modules:\n  lounge: {source: ghcr.io/acme/crewlet-lounge, version: 1.0.0, digest: \"" +
+	loungeDigest + "\"}\nintegrations:\n  lounge: {}\n"
+
+const loungeDigest = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+
+// loungePackage is the made-up chat's package, as a node has one: read off its own file,
+// because [internal/module/moduletest] imports this package.
+type loungePackage struct{}
+
+func (loungePackage) Definition(context.Context, string, Module) (*module.Definition, error) {
+	file, err := os.ReadFile("../module/moduletest/lounge.yaml")
+	if err != nil {
+		return nil, err
+	}
+	return module.Parse(file)
+}
+
+// parsed is [ParseCompany], with the module of a document that is [onVendorChat] read.
+func parsed(t *testing.T, doc string) (*Company, error) {
+	t.Helper()
+	cfg, err := ParseCompanyDocument([]byte(doc))
+	if err != nil {
+		return nil, err
+	}
+	if strings.Contains(doc, loungeDigest) {
+		if err := cfg.AttachModules(t.Context(), loungePackage{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
 // mustCompany parses a Tier B document that the test expects to be valid.
 func mustCompany(t *testing.T, doc string) *Company {
 	t.Helper()
-	cfg, err := ParseCompany([]byte(doc))
+	cfg, err := parsed(t, doc)
 	if err != nil {
 		t.Fatalf("expected a valid company config, got:\n%v", err)
 	}
@@ -30,7 +71,7 @@ func mustCompany(t *testing.T, doc string) *Company {
 // error this package exists to avoid producing.
 func rejects(t *testing.T, doc, wantPath string) error {
 	t.Helper()
-	_, err := ParseCompany([]byte(doc))
+	_, err := parsed(t, doc)
 	if err == nil {
 		t.Fatalf("expected %s to be rejected", wantPath)
 	}

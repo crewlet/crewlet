@@ -405,26 +405,24 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  slack: {}
+  atlassian: {deployment: cloud, org_id: o-1, api_key: "${ATLASSIAN_ORG_KEY}"}
+  jira: {url: "https://acme.atlassian.net", token: "${JIRA_TOKEN}"}
 roles:
   - name: CEO
     handle: ceo
     llm: zulu
     integrations:
-      slack:
-        enabled: true
-        bot_token: "${SLACK_BOT_TOKEN_CEO}"
-        signing_secret: "${SLACK_SIGNING_SECRET_CEO}"
+      jira: {enabled: true, project_role: "10101"}
 `)
 	sealed := config.MapSource{
-		"SLACK_BOT_TOKEN_CEO": "xoxb-seat-token-not-real-0001",
+		"ATLASSIAN_TOKEN_CEO": "seat-token-not-real-0001",
 	}
 	e := &Engine{testNode: "node-a", mcp: mcp.NewBridge(nil, mcp.Supervision{}), cipher: valueRing(t, "k1"),
 		environ: sealed}
 	e.epoch.current.Store(company)
 	heldSeatChildren(t, e, "ceo", func() bool { return true })
 
-	for _, kind := range []string{"slack"} {
+	for _, kind := range []string{"atlassian"} {
 		draft := config.MCPServer{Name: kind + "-tools", Transport: config.TransportStdio, Command: os.Args[0],
 			Shared: org.Off(), Env: map[string]string{
 				ToolServerModeEnv:    "server",

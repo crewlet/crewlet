@@ -38,7 +38,6 @@ func listingCompany() *config.Company {
 				Provisioning: &config.SSHProvisioning{CertificateAuthority: "${SSH_CA}"}},
 			GoogleCloud: &config.GoogleCloud{Enabled: true, Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-identity"}},
 			MetaAds:     &config.MetaAds{Enabled: true, AdAccounts: []string{"act_1234"}},
-			GooglePlay:  &config.GooglePlay{Enabled: true, Apps: []string{"com.example.app"}},
 		},
 		Roles: []config.Role{{Name: "SRE", Handle: "sre", Project: "ENG", Space: "OPS"}},
 	}
@@ -48,8 +47,7 @@ func listingCompany() *config.Company {
 // reach the document writes reaches whatever its vendor accepts.
 func openCompany() *config.Company {
 	c := listingCompany()
-	i := &c.Integrations
-	i.MetaAds.AdAccounts, i.GooglePlay.Apps = nil, nil
+	c.Integrations.MetaAds.AdAccounts = nil
 	c.Roles = []config.Role{{Name: "SRE", Handle: "sre"}}
 	return c
 }

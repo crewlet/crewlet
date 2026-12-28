@@ -35,7 +35,6 @@ func TestSchemaMarksExactlyWhatRedactionMasks(t *testing.T) {
 			"mcp_servers[].env{}",
 			"mcp_servers[].headers{}",
 			"roles[].mcp_env{}{}",
-			"roles[].integrations.slack.signing_secret",
 			"units[].mcp_env{}{}",
 			"providers.sandbox.setup[].files{}",
 			"integrations.confluence.token",

@@ -1457,7 +1457,7 @@ func New(opts Options) (*App, error) {
 	// Each socket says whether it is HTTPS by its OWN address
 	// ([servedOverHTTPS]): the sides are published apart (private http beside
 	// public TLS), and the public side serves browser pages (a trip's
-	// return, Slack OAuth landing) that need Strict-Transport-Security.
+	// return, a sign-in's landing) that need Strict-Transport-Security.
 	if opts.Bootstrap == nil || !opts.Bootstrap.API.Public.Enabled() {
 		a.handler = servedOn(opts.Bootstrap, false, chain)
 	} else {
@@ -1736,11 +1736,6 @@ type Inbound struct {
 	// asked for one again, for as long as it can. See [webhooks.Options.Deliveries].
 	Deliveries webhooks.DeliveryMemory
 
-	// SlackInstalls finishes an install a seat's Slack install link began,
-	// on the landing every agent's Slack app redirects to. Nil answers
-	// such an arrival 503. See [webhooks.Options.SlackInstalls].
-	SlackInstalls webhooks.SlackInstaller
-
 	// Keys verifies Forge invocation tokens. Nil uses Atlassian's
 	// published JWKS.
 	Keys webhooks.KeySource
@@ -1768,9 +1763,8 @@ func (a *App) mountWebhooks(mux httpjson.Router, in Inbound, signIns webhooks.OA
 		SettingsAt: in.SettingsAt,
 		Now:        now,
 
-		SlackInstalls: in.SlackInstalls,
-		OAuthSignIns:  signIns,
-		Modules:       in.Modules,
+		OAuthSignIns: signIns,
+		Modules:      in.Modules,
 	})
 	if err != nil {
 		return fmt.Errorf("api: %w", err)

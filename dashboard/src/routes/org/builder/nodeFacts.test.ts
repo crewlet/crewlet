@@ -149,7 +149,7 @@ describe("integrations", () => {
   test("a tool is connected when its block is present, whatever it holds", () => {
     const company = fixtureCompany();
     expect(isConnected({ integrations: { google_cloud: {} } }, "google_cloud")).toBe(true);
-    expect(isConnected(company, "slack")).toBe(false);
+    expect(isConnected(company, "ssh")).toBe(false);
     expect(isConnected({ integrations: { jira: { enabled: false } } }, "jira")).toBe(true);
   });
 
@@ -190,12 +190,12 @@ describe("credentials", () => {
   test("only a whole reference is a name; a mask and a partial reference are not", () => {
     expect(
       referenceNames({
-        bot_token: "${SLACK_BOT}",
+        token: "${WIKI_TOKEN}",
         signing_secret: "__redacted__",
         header: "Bearer ${PARTIAL}",
-        nested: [{ key: " ${PADDED} " }, "${SLACK_BOT}"],
+        nested: [{ key: " ${PADDED} " }, "${WIKI_TOKEN}"],
       }),
-    ).toEqual(["PADDED", "SLACK_BOT"]);
+    ).toEqual(["PADDED", "WIKI_TOKEN"]);
   });
 
   // An account exists at a provisioning vendor only for a seat that is on
@@ -242,7 +242,7 @@ describe("credentials", () => {
         data: {
           name: "QA",
           handle: "qa",
-          integrations: { slack: { bot_token: "${QA_SLACK_BOT}" } },
+          integrations: { jira: { enabled: true } },
         },
       },
     });

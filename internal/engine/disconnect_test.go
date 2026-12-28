@@ -18,8 +18,7 @@ import (
 
 // EVERY SURFACE CAN BE DISCONNECTED, including the ones with no pass: each
 // still has a BLOCK to drop, and without a disconnector the intent sits on the
-// fleet row for ever, Disconnecting. Slack, the one kind with no pass, still
-// holds each seat's sealed credentials in the document ([slackTeardown]).
+// fleet row for ever, Disconnecting.
 func TestEverySurfaceHasADisconnector(t *testing.T) {
 	t.Parallel()
 	got := (&Engine{}).disconnectors()
@@ -142,23 +141,23 @@ func TestARemovalStillWaitingHoldsTheDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := accountsLeft(t.Context(), ledger, integration.KindSlack, true, nil); err != nil {
+	if err := accountsLeft(t.Context(), ledger, integration.KindGoogleCloud, true, nil); err != nil {
 		t.Errorf("an empty ledger held the disconnect: %v", err)
 	}
 	if err := ledger.Put(t.Context(), seataccess.Record{
-		Kind: integration.KindSlack, Handle: "swe",
-		Account: &seataccess.Account{ID: "A0SWE", State: seataccess.AccountDisabled},
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneSlack: {
+		Kind: integration.KindGoogleCloud, Handle: "swe",
+		Account: &seataccess.Account{ID: "swe@acme-crewlet-id.iam.gserviceaccount.com", State: seataccess.AccountDisabled},
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneGoogleCloud: {
 			Applied: &seataccess.Desired{}, Sync: &seataccess.SyncResult{Outcome: seataccess.OutcomeOK},
 		}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := accountsLeft(t.Context(), ledger, integration.KindSlack, true, nil); err == nil ||
+	if err := accountsLeft(t.Context(), ledger, integration.KindGoogleCloud, true, nil); err == nil ||
 		!strings.Contains(err.Error(), "swe") {
 		t.Errorf("an account still held answered %v, want a refusal naming it", err)
 	}
-	if err := accountsLeft(t.Context(), ledger, integration.KindSlack, false, nil); err != nil {
+	if err := accountsLeft(t.Context(), ledger, integration.KindGoogleCloud, false, nil); err != nil {
 		t.Errorf("one that is off held a disconnect that removes nothing: %v", err)
 	}
 }
@@ -322,27 +321,29 @@ func TestADisconnectDeletesWhatItsTeardownStranded(t *testing.T) {
 // FORCED disconnect inside the request does.
 // Mutation: drop the block as the loop and the case goes red.
 func TestADisconnectIsRecordedAsWhoeverAskedForIt(t *testing.T) {
-	for name, tc := range map[string]struct{ by, want iam.Actor }{
-		"a person asked": {testParty, testParty},
-	} {
-		t.Run(name, func(t *testing.T) {
-			e, company := sealingEngine(t, "https://jira.example.com")
-			e.epoch.current.Store(company)
-			writer := &seatWriter{seats: map[string]map[string]any{}}
-			e.UseConfigWriter(writer)
+	e, company := sealingEngine(t, "https://jira.example.com")
+	e.epoch.current.Store(company)
+	writer := &droppingWriter{}
+	e.UseConfigWriter(writer)
 
-			d := vendorDisconnect{engine: e, kind: integration.KindAtlassian,
-				pass: &removingPass{}}
-			if _, err := d.Disconnect(t.Context(),
-				integration.TeardownRequest{By: tc.by}); err != nil {
-				t.Fatalf("Disconnect: %v", err)
-			}
-			if _, documents := writer.recorded(); len(documents) != 1 ||
-				documents[0] != tc.want {
-				t.Errorf("the block was dropped as %+v, want %+v", documents, tc.want)
-			}
-		})
+	d := vendorDisconnect{engine: e, kind: integration.KindAtlassian, pass: &removingPass{}}
+	if _, err := d.Disconnect(t.Context(), integration.TeardownRequest{By: testParty}); err != nil {
+		t.Fatalf("Disconnect: %v", err)
 	}
+	if len(writer.by) != 1 || writer.by[0] != testParty {
+		t.Errorf("the block was dropped as %+v, want %+v", writer.by, testParty)
+	}
+}
+
+// droppingWriter is a config surface that records who each block was dropped as.
+type droppingWriter struct {
+	noopWriter
+	by []iam.Actor
+}
+
+func (w *droppingWriter) Disconnect(_ context.Context, _ integration.Kind, _ string, by iam.Actor) ([]string, error) {
+	w.by = append(w.by, by)
+	return nil, nil
 }
 
 // refusingWriter is a config surface whose disconnect the company's settings
@@ -407,7 +408,7 @@ func TestADisconnectOfWhatTheCompanyUsesTakesNothingAway(t *testing.T) {
 func TestADisconnectTheSettingsRefuseSaysTheSettingsHoldIt(t *testing.T) {
 	e, company := sealingEngine(t, "https://jira.example.com")
 	e.epoch.current.Store(company)
-	refused := errors.New("units[0].roles[0].integrations.slack.bot_token: conflicting settings")
+	refused := errors.New("units[0].roles[0].integrations.jira.project_role: conflicting settings")
 	e.UseConfigWriter(refusingWriter{err: refused})
 
 	pass := &removingPass{}

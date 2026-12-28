@@ -6,15 +6,26 @@ import (
 	"testing"
 )
 
-// slackServer is a per-seat Slack tool server, so a seat's mcp_env.slack names
-// a server the document declares.
-// slackEngine is a Slack block holding the app-configuration token the engine
-// creates agents' apps with, which is what makes Slack the engine's.
-const slackEngine = "integrations:\n  slack: {app_config_token: \"${SLACK_APP_CONFIG_TOKEN}\"}\n"
+// atlassianEngine is a company whose Atlassian organization is on Cloud, which is what
+// makes an agent's account there the engine's, and atlassianByHand one whose site is its
+// own, where somebody hands each agent's token in.
+const (
+	atlassianEngine = `
+integrations:
+  atlassian: {deployment: cloud, org_id: o-1, api_key: "${ATLASSIAN_ORG_KEY}"}
+  jira: {url: "https://acme.atlassian.net", token: "${JIRA_TOKEN}"}
+`
+	atlassianByHand = `
+integrations:
+  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_HOOK}"}
+`
+)
 
-const slackServer = `
+// jiraServer is a per-seat Jira tool server, so a seat's mcp_env.jira names a server the
+// document declares.
+const jiraServer = `
 mcp_servers:
-  - {name: slack, command: slack-mcp-server, shared: false}
+  - {name: jira, command: uvx, args: [mcp-atlassian], shared: false}
   - {name: weather, command: weather-mcp, shared: false}
 `
 
@@ -38,62 +49,31 @@ func TestAnMCPEnvCredentialFollowsTheIntegrationsMode(t *testing.T) {
 	t.Parallel()
 	seat := `
 roles:
-  - {name: SRE, handle: sre, integrations: {slack: {enabled: true}}, mcp_env: {slack: {SLACK_MCP_XOXB_TOKEN: "${SRE_SLACK}"}}}
+  - {name: SRE, handle: sre, integrations: {jira: {enabled: true, project_role: "10101", projects: [ENG]}}, mcp_env: {jira: {JIRA_API_TOKEN: "${SRE_JIRA}"}}}
 `
-	err := rejects(t, "name: Acme\n"+slackEngine+slackServer+seat,
-		"roles[0].mcp_env.slack.SLACK_MCP_XOXB_TOKEN")
-	if !strings.Contains(err.Error(), "provisions slack") {
-		t.Fatalf("the refusal must say the engine provisions slack: %v", err)
+	err := rejects(t, "name: Acme\n"+atlassianEngine+jiraServer+seat,
+		"roles[0].mcp_env.jira.JIRA_API_TOKEN")
+	if !strings.Contains(err.Error(), "provisions atlassian") {
+		t.Fatalf("the refusal must say the engine provisions atlassian: %v", err)
 	}
-	for _, external := range []string{"", "integrations:\n  slack: {}\n"} {
-		// NO BLOCK, OR A BLOCK WITHOUT THE AUTHORITY: an operator renders one
-		// for apps made by hand.
-		if _, err := ParseCompany([]byte("name: Acme\n" + external + slackServer + seat)); err != nil {
-			t.Fatalf("an external Slack credential in mcp_env was refused: %v", err)
-		}
+	// A SITE THE ENGINE CREATES NO ACCOUNT ON.
+	if _, err := ParseCompany([]byte("name: Acme\n" + atlassianByHand + jiraServer + seat)); err != nil {
+		t.Fatalf("a Jira credential handed in through mcp_env was refused: %v", err)
 	}
 	// A UNIT'S BLOCK IS EVERY MEMBER'S, so in engine mode it names none.
-	rejects(t, "name: Acme\n"+slackEngine+slackServer+`
+	rejects(t, "name: Acme\n"+atlassianEngine+jiraServer+`
 units:
   - name: Ops
     id: ops
-    mcp_env: {slack: {SLACK_MCP_XOXB_TOKEN: "${OPS_SLACK}"}}
+    mcp_env: {jira: {JIRA_API_TOKEN: "${OPS_JIRA}"}}
     roles: [{name: SRE, handle: sre}]
-`, "units[0].mcp_env.slack.SLACK_MCP_XOXB_TOKEN")
-}
-
-// D4a, BOTH MODES: a role credential position names only the seat's own sealed
-// name where the engine provisions, and never anybody's sealed name where it
-// does not.
-func TestARoleCredentialPositionFollowsTheIntegrationsMode(t *testing.T) {
-	t.Parallel()
-	engine := "name: Acme\n" + slackEngine + "roles:\n  - name: SRE\n    handle: sre\n" +
-		"    integrations: {slack: {enabled: true, bot_token: %q}}\n"
-	rejects(t, strings.Replace(engine, "%q", `"${SOME_TOKEN}"`, 1), "roles[0].integrations.slack.bot_token")
-	if _, err := ParseCompany([]byte(strings.Replace(engine, "%q", `"${SLACK_BOT_TOKEN_SRE}"`, 1))); err != nil {
-		t.Fatalf("the seat's own sealed name was refused in engine mode: %v", err)
-	}
-	external := `
-name: Acme
-roles:
-  - {name: CTO, handle: cto}
-  - name: SRE
-    handle: sre
-    integrations: {slack: {enabled: false, bot_token: "${SLACK_BOT_TOKEN_CTO}"}}
-`
-	err := rejects(t, external, "roles[1].integrations.slack.bot_token")
-	if !strings.Contains(err.Error(), "engine's own name") {
-		t.Fatalf("the refusal must say the name is the engine's: %v", err)
-	}
-	if _, err := ParseCompany([]byte(strings.Replace(external, "${SLACK_BOT_TOKEN_CTO}", "${SRE_OWN_SLACK}", 1))); err != nil {
-		t.Fatalf("an exclusive external variable was refused: %v", err)
-	}
+`, "units[0].mcp_env.jira.JIRA_API_TOKEN")
 }
 
 // A SEAT'S CREDENTIAL HAS ONE READER: shared with another seat, refused.
 func TestASeatCredentialSharedWithAnotherSeatIsRefused(t *testing.T) {
 	t.Parallel()
-	err := rejects(t, "name: Acme\n"+slackServer+`
+	err := rejects(t, "name: Acme\n"+jiraServer+`
 roles:
   - {name: SRE, handle: sre, mcp_env: {weather: {KEY: "${WEATHER_KEY}"}}}
   - {name: CTO, handle: cto, mcp_env: {weather: {KEY: "${WEATHER_KEY}"}}}
@@ -117,10 +97,10 @@ roles:
     handle: sre
     sandbox: {env: {CHAT_TOKEN: %q}}
 `
-	if _, err := ParseCompany([]byte(strings.Replace(doc, "%q", `"${SLACK_BOT_TOKEN_SRE}"`, 1))); err != nil {
+	if _, err := ParseCompany([]byte(strings.Replace(doc, "%q", `"${ATLASSIAN_TOKEN_SRE}"`, 1))); err != nil {
 		t.Fatalf("a seat's own sealed name was refused in its sandbox: %v", err)
 	}
-	err := rejects(t, strings.Replace(doc, "%q", `"${SLACK_BOT_TOKEN_CTO}"`, 1), "roles[1]")
+	err := rejects(t, strings.Replace(doc, "%q", `"${ATLASSIAN_TOKEN_CTO}"`, 1), "roles[1]")
 	if !strings.Contains(err.Error(), "seat cto's own credential") {
 		t.Fatalf("the refusal must name the seat whose credential it is: %v", err)
 	}
@@ -130,39 +110,11 @@ roles:
 	}
 }
 
-// THE ENGINE BINDS A SEAT'S IDENTITY TO ITS OWN SEALED NAME where it
-// provisions, and a seat that is off holds no identity.
-func TestTheOrgModelBindsASeatsIdentityByMode(t *testing.T) {
-	t.Parallel()
-	doc := `
-name: Acme
-integrations:
-  slack: {app_config_token: "${SLACK_APP_CONFIG_TOKEN}"}
-roles:
-  - {name: SRE, handle: sre, integrations: {slack: {enabled: true}}}
-  - {name: CTO, handle: cto, integrations: {slack: {enabled: false}}}
-`
-	c := parsedDoc(t, doc)
-	o, err := c.Organization()
-	if err != nil {
-		t.Fatalf("Organization: %v", err)
-	}
-	sre := o.AgentSeatByHandle("sre")
-	if sre.Slack.BotToken != "${SLACK_BOT_TOKEN_SRE}" || sre.Slack.SigningSecret != "${SLACK_SIGNING_SECRET_SRE}" {
-		t.Errorf("sre's Slack identity = %+v, want its own sealed names", sre.Slack)
-	}
-	if cto := o.AgentSeatByHandle("cto"); cto.Slack.BotToken != "" {
-		t.Errorf("an agent that is off holds a Slack identity: %+v", cto.Slack)
-	}
-}
-
 // seatSignInDoc is a company whose agent SRE runs its executor on chain, over
-// the entries in llm, with its Slack lane on and box.
+// the entries in llm, with its Jira lane on and box.
 func seatSignInDoc(llm, chain, box string) string {
 	return `
-name: Acme
-integrations:
-  slack: {app_config_token: "${SLACK_APP_CONFIG_TOKEN}"}
+name: Acme` + atlassianEngine + `
 providers:
   sandbox: {local: {}, default_run_in: direct}
   llm:
@@ -171,7 +123,7 @@ roles:
   - name: SRE
     handle: sre
     llm: ` + chain + `
-    integrations: {slack: {enabled: true}}
+    integrations: {jira: {enabled: true, project_role: "10101", projects: [ENG]}}
     sandbox:
 ` + box
 }
@@ -193,23 +145,23 @@ const copilotEntry = `    cp:
 // refusal here is accepted.
 func TestASeatsToolCredentialNeverSignsItsExecutorIn(t *testing.T) {
 	t.Parallel()
-	const line = `GITHUB_TOKEN: "${SLACK_BOT_TOKEN_SRE}"`
+	const line = `GITHUB_TOKEN: "${ATLASSIAN_TOKEN_SRE}"`
 	claude := `    cc:
       harness: claude-code
       model: sonnet
       auth: {mode: api-key, api_key: "${ANTHROPIC_KEY}"}
 `
-	const slackServerWords = "Give this agent the slack MCP server instead"
+	const jiraServerWords = "Give this agent the jira or confluence MCP server instead"
 	for _, tc := range []struct {
 		name, llm, chain, box, path, server string
 	}{
-		{name: "in its env", llm: copilotEntry, chain: "cp", server: slackServerWords,
+		{name: "in its env", llm: copilotEntry, chain: "cp", server: jiraServerWords,
 			box: "      env: {" + line + "}\n", path: "roles[0].sandbox.env.GITHUB_TOKEN"},
-		{name: "in a setup step's env", llm: copilotEntry, chain: "cp", server: slackServerWords,
+		{name: "in a setup step's env", llm: copilotEntry, chain: "cp", server: jiraServerWords,
 			box:  "      setup: [{name: gh, env: {" + line + "}}]\n",
 			path: "roles[0].sandbox.setup[0].env.GITHUB_TOKEN"},
 		{name: "beside a fallback member", llm: claude + copilotEntry, chain: "[cc, cp]",
-			server: slackServerWords, box: "      env: {" + line + "}\n",
+			server: jiraServerWords, box: "      env: {" + line + "}\n",
 			path: "roles[0].sandbox.env.GITHUB_TOKEN"},
 	} {
 		err := rejects(t, seatSignInDoc(tc.llm, tc.chain, tc.box), tc.path)

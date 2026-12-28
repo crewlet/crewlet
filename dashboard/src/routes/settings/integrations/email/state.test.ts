@@ -113,6 +113,11 @@ describe("what it waits for", () => {
     const alone = standingOf({ ...OPEN, nodes: [ASIDE] });
     expect(alone.open.map((t) => t.title)).toEqual(["The mail server’s name"]);
     expect(alone.othersFollow).toBe(true);
+    // BEHIND A DOOR THAT IS STILL OPEN they are asked all the same, so nothing follows.
+    const left = server("node-b", { sends: false, tests: tests({ address: { answer: "no" } }) });
+    const opened = standingOf({ ...OPEN, leaves: false, nodes: [left] });
+    expect(opened.open.map((t) => t.title)).toEqual(["The mail server’s name"]);
+    expect(opened.othersFollow).toBe(false);
   });
 
   it("waits for a server that can't tell whether the name leads to it", () => {

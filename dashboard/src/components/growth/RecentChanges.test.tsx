@@ -112,7 +112,7 @@ test("a lowered budget reads in the account's currency, and published text by it
       }),
       row({
         act: "h-2",
-        tool: "google_play_reply",
+        tool: "acme_shop_reply",
         target: "review-9",
         changes: [
           {
@@ -274,10 +274,10 @@ test("a change names its account, the ID beside the name, and an act on the acco
     "",
     page([
       row({
-        product: "google_play",
+        product: "acme_shop",
         account: "com.example.notes",
         target: "com.example.notes",
-        tool: "google_play_update_listing",
+        tool: "acme_shop_update_listing",
       }),
     ]),
   );

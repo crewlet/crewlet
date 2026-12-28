@@ -15,7 +15,6 @@ import (
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/mcp/catalogue"
 	"github.com/crewlet/crewlet/internal/mcp/oauth"
-	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/call"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -29,8 +28,8 @@ import (
 // ([call.Options.SignIn]), and what became of it is told on the connection's
 // page ([connection.Connection.SignIn]).
 
-// moduleGrants is the [integrationKind] of a module's connection.
-type moduleGrants struct{ integrationGrants }
+// moduleGrants is the integration family's [grantKind]: a module's connection's.
+type moduleGrants struct{}
 
 // keepsFixed is true: an app may have no other kind of grant, and its page says
 // ahead when a person has to sign in again.
@@ -80,17 +79,9 @@ func (moduleGrants) before(ctx context.Context, e *Engine, was *config.Company, 
 // ends is for every grant at the same authorization server: whether it ends one
 // app's alone or a person's every grant is the vendor's to know, and what is
 // ended can't be brought back.
-func (moduleGrants) ends(_, issuer string, other coord.OAuthGrant) bool {
+func (moduleGrants) ends(issuer string, other coord.OAuthGrant) bool {
 	return addressOrigin(other.Issuer) == addressOrigin(issuer)
 }
-
-// accept takes whatever was granted: a person may have left something out, and
-// what that keeps from working is told on the connection's page.
-func (moduleGrants) accept(tokens oauth.Tokens, asked []string) ([]string, error) {
-	return grantedScopes(tokens.Scopes, asked), nil
-}
-
-func (moduleGrants) refused(_ coord.OAuthGrant, said string, _ time.Time) string { return said }
 
 // usable holds a grant back once the setup names another app, or its module's
 // file another server: what the company was given there is sent to neither.
@@ -170,9 +161,10 @@ func endpointsOf(in *connection.SignIn) *mcp.OAuthEndpoints {
 	return ep
 }
 
-// startModuleSignIn is [Engine.StartIntegrationSignIn] for the connection of
-// that name.
-func (e *Engine) startModuleSignIn(ctx context.Context, name string, by iam.Actor) (SignInStarted, error) {
+// StartIntegrationSignIn begins kind's sign-in as by, where and as what its
+// module's file says.
+func (e *Engine) StartIntegrationSignIn(ctx context.Context, kind integration.Kind, by iam.Actor) (SignInStarted, error) {
+	name := string(kind)
 	c, err := e.connection(name)
 	switch {
 	case errors.Is(err, connection.ErrNone):
@@ -307,14 +299,4 @@ func overOf(err error) error {
 		return &call.Over{}
 	}
 	return err
-}
-
-// moduleSignedIn is [Engine.IntegrationSignedIn] for a connection. One whose
-// setup is not finished has nobody signed in.
-func (e *Engine) moduleSignedIn(ctx context.Context, name string) (bool, error) {
-	in, err := e.ModuleSignIn(ctx, name)
-	if _, unfinished := errors.AsType[*module.Missing](err); unfinished {
-		return false, nil
-	}
-	return in != nil && in.Over == nil, err
 }

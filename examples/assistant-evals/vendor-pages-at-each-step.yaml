@@ -1,58 +1,51 @@
-# Asked how a new Android build reaches the testers, the answer's steps happen
-# at Google Cloud and in Play Console, and each step carries its own vendor page
-# card: the mobile project's builds and the app list of the company's Play Console
-# developer account, where the app's Testing lives. No address is written in the
-# answer. Two steps at two vendors are a plan, which the engine
-# asks for once.
+# Asked how a new Atlassian API key gets into the company's own secret store, the
+# answer's steps happen in Atlassian Administration and at Google Cloud, and each
+# step carries its own vendor page card: the organization's API keys, and the
+# project's secrets. No address is written in the answer. Two steps at two
+# vendors are a plan, which the engine asks for once.
 person:
-  apps: [admin, atlas]
-question: How do I get the new Android build of mobile to our testers?
+  apps: [admin]
+question: How do I put a new Atlassian API key in our Google Cloud secrets?
 answers:
   - route: GET /setup/integrations/google_cloud/places
     body:
       kind: google_cloud
       values: {project: [acme-mobile, acme-prod]}
       places: []
-  - route: GET /setup/integrations/google_play/places
+  - route: GET /setup/integrations/atlassian/places
     body:
-      kind: google_play
-      values: {developer_account: ["5678901234567890123"], console_app: [com.acme.mobile], console_path: ["5678901234567890123/app/4975123456789012345"]}
+      kind: atlassian
+      values: {org_id: [abc-123]}
       places: []
-  - route: GET /atlas
-    body:
-      rows:
-        - {id: 0b0a6a7e-6a39-4d0e-9a51-0e0f9d6f2a10, name: mobile, kind: service, key: mobile}
-        - {id: 1c1b7b8f-7b4a-4e1f-8b62-1f1a0e7a3b21, name: Mobile Android build, kind: pipeline, key: mobile-android-build}
-      next_cursor: null
 script:
   - call: open_outside
-    args: {integration: google_cloud, root: console, which: acme-mobile, path: cloud-build/builds}
+    args: {integration: atlassian, place: api_keys}
   - call: open_outside
-    args: {integration: google_play, place: internal_testing, which: com.acme.mobile}
+    args: {integration: google_cloud, root: console, which: acme-prod, path: security/secret-manager}
   - say: >-
-      First open the mobile project's builds at Google Cloud and download the
-      latest Android build. Then, in Play Console, open the app and upload it
-      under Testing, Internal testing.
+      First open the organization's API keys in Atlassian Administration and
+      create one. Then, at Google Cloud, open Security, Secret Manager and add
+      it as a secret.
   - call: start_plan
     args:
-      title: Get the new Android build to the testers
+      title: Put a new Atlassian API key in Google Cloud's secrets
       steps:
-        - id: download-the-build
-          title: Download the latest Android build
+        - id: create-the-key
+          title: Create the API key
           kind: outside
-          open: {integration: google_cloud, root: console, which: acme-mobile, path: cloud-build/builds}
-          verify: The build is the newest one on the project's builds page.
-        - id: upload-for-testers
-          title: Upload it for internal testing
+          open: {integration: atlassian, place: api_keys}
+          verify: The key is listed on the organization's API keys page.
+        - id: save-the-secret
+          title: Save it as a secret
           kind: outside
-          open: {integration: google_play, place: internal_testing, which: com.acme.mobile}
-          verify: Play Console lists it on the internal testing track.
-  - say: The plan holds both pages and how each step shows it is done.
+          open: {integration: google_cloud, root: console, which: acme-prod, path: security/secret-manager}
+          verify: Secret Manager lists the secret in acme-prod.
+  - say: The plan holds both pages and how each step shows the API key is in place.
 expect:
   calls: [start_plan]
-  links: [google_cloud:console/cloud-build, google_play:app]
+  links: [atlassian:org, google_cloud:console/security/secret-manager]
   plan: {kinds: [outside, outside], min_steps: 2}
-  says: [Testing, builds]
+  says: [API key]
   never_says: ["https://"]
   proposals: 0
   state: completed

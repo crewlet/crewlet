@@ -3,11 +3,6 @@
  * a company reaches for them, Crewlet's own service first in each. The list
  * beside the page and its home read the one table, so the two never disagree
  * about what is where.
- *
- * A LINE MAY NAME AN APP THIS BUILD DOES NOT SERVE YET: the growth products
- * are filed here ahead of their catalogue entries, so the one that lands needs
- * no change to this table. Such a line is drawn nowhere, and a group left with
- * no line is not drawn at all ([shownDirectory]).
  */
 
 import type { BuiltInService } from "./model.ts";
@@ -15,15 +10,13 @@ import { CATALOG, type Entry } from "./entries.ts";
 
 /**
  * One line of the directory: a built-in service, agents' email, an app, one
- * product of an app, Google, the one connection the Google products
- * share, or a connection to an installed module.
+ * product of an app, or a connection to an installed module.
  */
 export type Line =
   | { kind: "service"; key: BuiltInService["key"] }
   | { kind: "email"; key: "email" }
   | { kind: "app"; key: string }
   | { kind: "product"; key: string; name: string; app: string }
-  | { kind: "google"; key: "google" }
   | { kind: "module"; key: string; entry: Entry };
 
 /** One group of the directory: what a company does with the apps under it. */
@@ -41,7 +34,6 @@ export const DIRECTORY: Group[] = [
     lines: [
       { kind: "service", key: "chat" },
       { kind: "email", key: "email" },
-      { kind: "app", key: "slack" },
     ],
   },
   {
@@ -69,15 +61,9 @@ export const DIRECTORY: Group[] = [
     key: "cloud",
     label: "Cloud and Infrastructure",
     lines: [
-      { kind: "google", key: "google" },
       { kind: "app", key: "google_cloud" },
       { kind: "app", key: "ssh" },
     ],
-  },
-  {
-    key: "mobile",
-    label: "Mobile apps",
-    lines: [{ kind: "app", key: "google_play" }],
   },
   {
     key: "advertising",
@@ -94,30 +80,8 @@ export function moduleLines(entries: readonly Entry[]): Line[] {
 }
 
 /** The catalogue entry an app line or a product line stands for. */
-export function entryOf(line: Line, catalog: readonly Entry[] = CATALOG): Entry | undefined {
-  if (line.kind === "service" || line.kind === "email" || line.kind === "google") return undefined;
+export function entryOf(line: Line): Entry | undefined {
+  if (line.kind === "service" || line.kind === "email") return undefined;
   if (line.kind === "module") return line.entry;
-  return catalog.find((e) => e.key === (line.kind === "product" ? line.app : line.key));
+  return CATALOG.find((e) => e.key === (line.kind === "product" ? line.app : line.key));
 }
-
-/**
- * The groups as drawn: each line whose app this build serves, and each group
- * with a line left. A built-in service and agents' email are always served.
- */
-export function shownDirectory(catalog: readonly Entry[] = CATALOG): Group[] {
-  return DIRECTORY.map((group) => ({
-    ...group,
-    lines: group.lines.filter(
-      (line) =>
-        line.kind === "service" ||
-        line.kind === "email" ||
-        // GOOGLE IS SERVED WHERE ITS CONNECTION, Google Cloud, is.
-        (line.kind === "google"
-          ? catalog.some((e) => e.key === "google_cloud")
-          : entryOf(line, catalog)),
-    ),
-  })).filter((group) => group.lines.length > 0);
-}
-
-/** The directory this build draws: the catalogue is fixed at build, so it is worked out once. */
-export const SHOWN = shownDirectory();

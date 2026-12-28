@@ -253,9 +253,9 @@ func lookFromPod(ctx context.Context, pod sandbox.Inside, to podTargets, was ema
 			return look, nil
 		}
 	}
-	through, err := look.gets(ctx, pod, to.mail...)
+	through, err := look.leaves(ctx, pod, to, to.mail)
 	if err != nil && ctx.Err() == nil && len(through) == 0 {
-		through, err = look.gets(ctx, pod, to.mail...) // once more: one try is lost for many reasons
+		through, err = look.leaves(ctx, pod, to, to.mail) // once more: one try is lost for many reasons
 	}
 	if len(through) == 0 {
 		return look, err
@@ -271,7 +271,7 @@ func lookFromPod(ctx context.Context, pod sandbox.Inside, to podTargets, was ema
 			continue
 		}
 		// THE OTHERS, once that one is silent: a rule may hold what goes over the one protocol alone.
-		switch others, err := look.gets(ctx, pod, through[1:]...); {
+		switch others, err := look.leaves(ctx, pod, to, through[1:]); {
 		case len(others) > 0:
 			through = others
 		case err == nil:
@@ -283,21 +283,55 @@ func lookFromPod(ctx context.Context, pod sandbox.Inside, to podTargets, was ema
 	return look, nil
 }
 
+// leaves is to which of mail the pod gets a connection. THE WEB IS TRIED BESIDE IT once more, over what it was
+// there by: a rule that came a moment after the pod may hold both.
+func (l *emailPodLook) leaves(ctx context.Context, pod sandbox.Inside, to podTargets, mail []netip.AddrPort) ([]netip.AddrPort, error) {
+	ask := slices.Clone(mail)
+	for i, at := range to.web {
+		if at.IsValid() && !l.dark[i] {
+			ask = append(ask, at)
+		}
+	}
+	got, err := l.tries(ctx, pod, ask)
+	if beside := got[len(mail):]; len(beside) > 0 && !slices.Contains(beside, "") {
+		l.noWeb = !slices.Contains(beside, sandbox.Reached)
+	}
+	if !slices.Contains(got[:len(mail)], "") {
+		err = nil // or it is only of the web
+	}
+	return reached(mail, got), err
+}
+
 // gets is to which of to the pod gets a connection, also where the try at others failed.
 func (l *emailPodLook) gets(ctx context.Context, pod sandbox.Inside, to ...netip.AddrPort) (through []netip.AddrPort, err error) {
+	got, err := l.tries(ctx, pod, to)
+	return reached(to, got), err
+}
+
+// tries is how far the pod comes with each of to, "" where its try failed.
+func (l *emailPodLook) tries(ctx context.Context, pod sandbox.Inside, to []netip.AddrPort) (got []sandbox.Reach, err error) {
 	if len(to) == 0 {
 		return nil, nil
 	}
-	got, err := pod.Try(ctx, to, podTryTime)
+	if got, err = pod.Try(ctx, to, podTryTime); len(got) < len(to) {
+		return make([]sandbox.Reach, len(to)), err
+	}
 	for i, reach := range got {
-		if reach == sandbox.Reached {
-			through = append(through, to[i])
-		}
 		if reach == sandbox.Reached || reach == sandbox.TurnedAway { // Nobody says so while a network is down.
 			l.dark[protocolOf(to[i])] = false
 		}
 	}
-	return through, err
+	return got, err
+}
+
+// reached is those of to that got says a connection of.
+func reached(to []netip.AddrPort, got []sandbox.Reach) (through []netip.AddrPort) {
+	for i, at := range to {
+		if got[i] == sandbox.Reached {
+			through = append(through, at)
+		}
+	}
+	return through
 }
 
 // seeksWeb has pod try the web until it is there over each protocol, or has had its time: podNetworkTime

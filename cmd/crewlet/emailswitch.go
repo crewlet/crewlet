@@ -33,7 +33,7 @@ func emailSwitch(environ config.Source, args []string, on bool, stdout, stderr i
 		return err
 	}
 	ctx := context.Background()
-	reading := *client
+	reading := *client.patiently(apiTimeout) // as long as an import of the settings has
 	reading.maxAnswer = maxConfigResponseBytes
 	var settings struct {
 		Email struct {
@@ -102,9 +102,12 @@ func (s emailStanding) renderMissing(w io.Writer) {
 }
 
 // missing is what is known to stand in the way whether the switch is on or off, each with what to do
-// about it: what keeps every door shut, of the DNS that is the server's own name alone, the entries
-// that hold back only what agents send, and those that nobody can judge yet. Everything else that a
-// server tests is known only once the switch is on, and stands in the status.
+// about it: what keeps every door shut, the entries that keep none shut and hold back what agents send,
+// and those that nobody can judge yet. Everything else that a server tests is known only once the
+// switch is on, and stands in the status.
+//
+// OF THE DNS A DOOR ASKS FOR THE NAME ALONE that email comes in at. With another name for the way out
+// the A entries of both have one answer, and it may be about that one, which keeps no door shut.
 func (s emailStanding) missing() (shut, held, unsure []string) {
 	for _, off := range s.Off {
 		if off.Why != "switch" {
@@ -114,11 +117,17 @@ func (s emailStanding) missing() (shut, held, unsure []string) {
 	if none := s.noServer(); none != "" {
 		shut = append(shut, none)
 	}
+	leads := map[string]bool{}
+	for _, e := range s.Entries {
+		if e.Test == mailready.TestA {
+			leads[e.Name] = true
+		}
+	}
 	for i, e := range s.Entries {
 		switch {
 		// The entries of one test have one answer, and a certificate authority's is advice.
 		case e.Test == mailready.TestCAA || i > 0 && s.Entries[i-1].Test == e.Test:
-		case e.Answer == "no" && e.Test == mailready.TestA:
+		case e.Answer == "no" && e.Test == mailready.TestA && len(leads) == 1:
 			shut = append(shut, printed(e.Said))
 		case e.Answer == "no":
 			held = append(held, printed(e.Said))

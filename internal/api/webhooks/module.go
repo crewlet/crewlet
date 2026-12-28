@@ -52,13 +52,13 @@ func (m Modules) webhook(connection, agent string) (*module.Webhook, bool) {
 }
 
 // moduleDecoy is a secret of the kind p needs, for a delivery to an agent that
-// has none, for the reason [slackDecoy] is there. One that could not do the
+// has none, for the reason [decoy] is there. One that could not do the
 // check would be refused sooner than a wrong signature, and so be told apart.
 func moduleDecoy(p module.Proof) string {
 	if p.Kind == module.ProofStandard {
 		return standardDecoy()
 	}
-	return slackDecoy()
+	return decoy()
 }
 
 //nolint:gochecknoglobals // a value computed once, not state
@@ -74,9 +74,9 @@ var standardDecoy = sync.OnceValue(func() string {
 // one agent's. It names no app: what its neighbours each write out, the
 // module's file says.
 //
-// A delivery is decoded before it is proven only where the file has a
-// handshake that is answered unsigned, as Slack's is, and nothing of it is
-// kept or shown unless it is proven.
+// A delivery is decoded before it is proven only where the file has a handshake
+// that is answered unsigned, and nothing of it is kept or shown unless it is
+// proven.
 func (r *Receiver) module(w http.ResponseWriter, req *http.Request) {
 	connection, agent := req.PathValue("connection"), req.PathValue("agent")
 	raw, ok := r.body(w, req)
@@ -160,7 +160,7 @@ func (r *Receiver) module(w http.ResponseWriter, req *http.Request) {
 		// Its vendor is asked to send it again for days ([module.Missed]).
 		remember: hook.Missed != nil,
 		givesUp:  hook.GivesUp != nil,
-	}, statusOK)
+	})
 }
 
 // prove is [Receiver.authenticate] by a module's file, with the same three
@@ -182,8 +182,8 @@ func (r *Receiver) prove(w http.ResponseWriter, req *http.Request, hook *module.
 			return verified{}, false
 		}
 		// AN AGENT WITH NO SECRET HERE IS ANSWERED AS A WRONG SIGNATURE, and
-		// after the same work, as on Slack's route: any other answer would be
-		// a roster of whom this company has connected.
+		// after the same work: any other answer would be a roster of whom this
+		// company has connected.
 		_ = deliver.Verify(hook.Proof, d, moduleDecoy(hook.Proof), r.now())
 		log.WarnContext(ctx, "module_webhook_unknown_agent", "source", connection, "handle", agent,
 			"detail", "no agent by this handle has a secret for this connection; refused as an invalid signature")

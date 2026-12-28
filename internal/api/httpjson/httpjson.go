@@ -1236,9 +1236,9 @@ const (
 	// one per keystroke is held to a few a second. 429 with a Retry-After; never a
 	// lockout.
 	CodeCheckBudget Code = "check_budget"
-	// CodeStepCheckBudget is a setup step's check (`POST
-	// /setup/integrations/{kind}/requirements/{field}/check`) refused by this
-	// node's budget, each one a call at the vendor. 429 with a Retry-After.
+	// CodeStepCheckBudget is a plan step's check asked again before its gap
+	// has passed (`POST /assistant/cards/{id}/plan/check`), each one a call at
+	// the vendor. 429 with a Retry-After.
 	CodeStepCheckBudget Code = "step_check_budget"
 	// CodeRateLimited is a comment on an artifact refused by this node's comment
 	// budget, the writer's own on the artifact or the artifact's. 429 with a

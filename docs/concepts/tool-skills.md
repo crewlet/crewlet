@@ -136,11 +136,11 @@ trigger:
     - tool: search_knowledge
     - tool: confluence_search
 
-# Composite: only when an agent has both atlassian AND slack
+# Composite: only when an agent has both atlassian AND github
 trigger:
   all_of:
     - mcp_server: atlassian
-    - mcp_server: slack
+    - mcp_server: github
 ```
 
 ### Body / summary caps
@@ -280,7 +280,7 @@ required: false
 
 Enforcement derives from the trigger, so an enforced skill's per-session cost has two knobs:
 
-- **Trigger width** decides *which calls wait*. Prefer **exact tool names**. The bundled `skill:platform_mentions` triggers on the write tools only (broken mention markup is visible to humans; *reads* never wait): its leaves name Chatlet's, Worklet's and Doclet's writes (`post_message`, `reply_in_thread`, `send_dm`, `comment_on_work_item`, `create_work_item`, `update_work_item`, `comment_on_page`, `write_page`, `save_page`, held to the domains' own lists by a test, so a new way to post fails the build until the skill names it), and the one posting tool of the pinned `slack-mcp-server@1.3.0` (`slack_conversations_add_message`, under the `slack_` prefix [Slack's entry](../integrations/slack.md#configure-in-yaml) gives it). That is why the Slack docs pin that server: an unpinned upgrade could rename a tool out from under the gate.
+- **Trigger width** decides *which calls wait*. Prefer **exact tool names**. The bundled `skill:platform_mentions` triggers on the write tools only (broken mention markup is visible to humans; *reads* never wait): its leaves name Chatlet's, Worklet's and Doclet's writes (`post_message`, `reply_in_thread`, `send_dm`, `comment_on_work_item`, `create_work_item`, `update_work_item`, `comment_on_page`, `write_page`, `save_page`, held to the domains' own lists by a test, so a new way to post fails the build until the skill names it), and the Slack module's `slack_send_message`, which a connection of the module's own name has.
 - **Body size** decides *what each wait costs*. An enforced `mcp_server` trigger gates every tool on that server, so its body must be a one-pager: the bundled `mcp:github` orientation is ~100 tokens, making the once-per-session load near-free. If a server-wide skill outgrows orientation size, keep the tiny server-wide overview and move detailed practices into a narrow tool-triggered skill.
 
 ### What a trigger covers
@@ -324,7 +324,7 @@ crewlet knowledge import ./skills
 
 Every file with a `trigger:` in its head becomes a page of the skills container, named by its `title:` or else its `key:`, and every other file is a knowledge doc. The agents have the skills once the app's webhook, or the next walk, has told each node.
 
-- Run it again after an edit: a page is found by its title and changed. Rename a skill in its file and `-prune` deletes the page of the old name.
+- Run it again after an edit of a file: its page is found by the title and changed to what the file says. That replaces what was [edited in the app](#edit-at-runtime) since. Rename a skill in its file and `-prune` deletes the page of the old name.
 - `-prune` deletes a skill that no file is any more, and only where the import wrote it, which its label `crewlet-skill` says. One written in the app stays.
 - `-dry-run` says what either would do.
 
@@ -332,7 +332,7 @@ The [CLI reference](../reference/cli.md#crewlet-knowledge-import) has the rest.
 
 ### Edit at runtime
 
-Edit and save the page. The app's webhook reaches one node, which reads the page into its registry and tells the fleet; each node reads it into its own. The next agent turn on any node sees the new body. No restart or deploy.
+Edit and save the page, and its file too if it has one, or the next import puts the old text back. The app's webhook reaches one node, which reads the page into its registry and tells the fleet; each node reads it into its own. The next agent turn on any node sees the new body. No restart or deploy.
 
 ### Who a skill reached
 

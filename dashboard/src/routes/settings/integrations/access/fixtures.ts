@@ -15,9 +15,7 @@ import type {
   AccessAnswer,
   AccessBox,
   AccessIdentity,
-  AccessIdentityEntry,
   AccessIdentityGuide,
-  AccessIdentityMode,
   AccessIdentityStatus,
   AccessOptions,
   AccessSeat,
@@ -403,8 +401,8 @@ export function depotAnswer(): AccessAnswer {
 
 /**
  * An installed module with Growth operating one app, whose program lists the
- * apps its connection reaches: each by name with its second identifier, and an
- * ID it does not list still typed.
+ * apps its connection reaches: each by name under its account with its second
+ * identifier, and an ID it does not list still typed.
  */
 export function storefrontAnswer(): AccessAnswer {
   return {
@@ -430,6 +428,7 @@ export function storefrontAnswer(): AccessAnswer {
         scope: ["6763222842", "1234567890"],
         scope_names: { "6763222842": "Field Notes", "1234567890": "Trail Maps" },
         scope_details: { "6763222842": "com.example.notes", "1234567890": "com.example.maps" },
+        scope_groups: { "6763222842": "Example Apps", "1234567890": "Trail Co" },
         scope_typed: "^[0-9]{1,20}$",
       },
     ],
@@ -454,9 +453,7 @@ export function storefrontAnswer(): AccessAnswer {
 const IDENTITY_LABEL: Record<AccessIdentityStatus, string> = {
   company: "Company's",
   none: "Not set up",
-  preparing: "Getting ready",
   ready: "Ready",
-  unchecked: "Role not checked",
   wrong_role: "Wrong role",
   wrong_team: "Wrong team",
   refused: "Refused",
@@ -465,9 +462,6 @@ const IDENTITY_LABEL: Record<AccessIdentityStatus, string> = {
 
 /** The box's actions, none offered: each identity below turns on its own. */
 const NO_ACTIONS = { set_up: false, replace: false, use_company: false };
-
-/** The setting a seat on its own identity holds, which the route writes before its check. */
-const OWN_MODE: AccessIdentityMode = "own";
 
 /** An app that offers no identity per agent: the company's is the finished state. */
 export function kioskAnswer(): AccessAnswer {
@@ -568,7 +562,6 @@ function metaGuide(canMake: boolean): AccessIdentityGuide {
       },
     ],
     back: {
-      kind: "token",
       label: "Token",
       hint: [{ text: "Crewlet checks it with Meta and seals it." }],
     },
@@ -1124,174 +1117,4 @@ export function googleCloudAnswer(
       }),
     ],
   };
-}
-
-/** Google Play's package name shape, as the engine sends it (config.GooglePlayPackagePattern). */
-export const PLAY_APP_SHAPE = "^[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+$";
-
-/** The apps Crewlet's company reader sees: two developer accounts' apps, by name. */
-export const PLAY_APPS: Record<string, { name: string; account: string }> = {
-  "com.example.notes": { name: "Field Notes", account: "Example Apps" },
-  "com.example.notes.lite": { name: "Field Notes Lite", account: "Example Apps" },
-  "com.example.trails": { name: "Trail Maps", account: "Trail Co" },
-};
-
-const PLAY_USERS = "https://play.google.com/console/developers/users-and-permissions";
-
-/** Google Play with the reader's listing, or none (`listed` empty), and Mobile Lead's seat. */
-export function googlePlayAnswer(
-  listed: string[] = Object.keys(PLAY_APPS),
-  unlisted?: string,
-): AccessAnswer {
-  const names: Record<string, string> = {};
-  const groups: Record<string, string> = {};
-  for (const id of listed) {
-    names[id] = PLAY_APPS[id]!.name;
-    groups[id] = PLAY_APPS[id]!.account;
-  }
-  return {
-    kind: "google_play",
-    name: "Google Play",
-    revision: "rev-3",
-    syncing: false,
-    options: [
-      {
-        lane: "google_play",
-        live: false,
-        levels: [
-          { id: "read", name: "Read" },
-          { id: "operate", name: "Operate", administers: true },
-          { id: "administer", name: "Administer", administers: true },
-        ],
-        scoped: true,
-        scope_required: true,
-        scope_live: unlisted === undefined,
-        scope_open: true,
-        scope_typed: PLAY_APP_SHAPE,
-        ...(listed.length > 0 ? { scope: listed, scope_names: names, scope_groups: groups } : {}),
-        ...(unlisted ? { scope_unlisted: unlisted } : {}),
-      },
-    ],
-    seats: [seat("mobile", "Mobile Lead", { google_play: offLane("read") })],
-  };
-}
-
-/** Google Play's sheet for Mobile Lead's identity, its entries as the last check found them. */
-export function playGuide(entries: AccessIdentityEntry[], readyAt?: string): AccessIdentityGuide {
-  return {
-    vendor: "Google Play",
-    noun: "Google identity",
-    records: "its changes under its own email in the activity log",
-    why: "Google Play lets Mobile Lead in as its own Google identity and records its changes under its own email in the activity log.",
-    name: PLAY_IDENTITY,
-    name_rule: "Crewlet made it; it cannot be renamed.",
-    name_what: "Google identity",
-    role: "Release to testing tracks",
-    steps: [
-      {
-        text: [
-          { text: "Open " },
-          { ui: ["Play Console", "Users and permissions"], url: PLAY_USERS },
-          { text: "." },
-        ],
-      },
-      { text: [{ text: "Press " }, { ui: ["Invite new users"] }, { text: "." }] },
-      {
-        text: [{ ui: ["Email address"] }, { text: ":" }],
-        copy: { label: "identity's email", value: PLAY_IDENTITY },
-      },
-      {
-        text: [
-          { text: "Under " },
-          { ui: ["App permissions"] },
-          { text: ", add each app below and tick " },
-          { ui: ["Release to testing tracks"] },
-          { text: "." },
-        ],
-      },
-    ],
-    entries,
-    ...(readyAt ? { ready_at: readyAt } : {}),
-    note: [{ text: "Only a Play Console " }, { ui: ["Admin"] }, { text: " can invite users." }],
-    back: {
-      kind: "nothing",
-      text: [{ text: "Nothing to bring back: Crewlet checks Google Play as the identity." }],
-    },
-    make: {
-      label: "Add it for me",
-      does: [{ text: "With a Play Console admin's sign-in, Crewlet adds it." }],
-      unavailable: "A Play Console admin signs in on the Settings tab first.",
-    },
-    checks: [
-      { id: "token", label: `Sign in as ${PLAY_IDENTITY}` },
-      { id: "reach", label: "Find each of the agent's apps" },
-      { id: "role", label: "Read its role on each app" },
-    ],
-  };
-}
-
-export const PLAY_IDENTITY = "crewlet-mobile-0a1b2c@example-crewlet-id.iam.gserviceaccount.com";
-
-/** One app's row as the engine lists it in the sheet. */
-export function playEntry(id: string, state: AccessIdentityEntry["state"]): AccessIdentityEntry {
-  const app = PLAY_APPS[id]!;
-  return { id, name: app.name, group: app.account, state };
-}
-
-/** Mobile Lead at operate on two apps, its identity in one state, its row folded in as the engine folds it. */
-export function googlePlayIdentityAnswer(
-  status: "preparing" | "none" | "unchecked" | "ready",
-  entries: AccessIdentityEntry[] = [
-    playEntry("com.example.notes", "missing"),
-    playEntry("com.example.notes.lite", "missing"),
-  ],
-): AccessAnswer {
-  const answer = googlePlayAnswer();
-  const readyAt = status === "preparing" ? new Date(Date.now() + 70_000).toISOString() : undefined;
-  const said: Record<typeof status, string> = {
-    preparing:
-      "Getting ready: Crewlet made Mobile Lead's Google identity a moment ago; Google Play can find it in about a minute, then add it there.",
-    none: "Needs you: add Mobile Lead's own Google identity in Google Play. Until then Google Play refuses its calls.",
-    unchecked:
-      "Mobile Lead reaches every one of its apps, but its role on Field Notes (com.example.notes) and Field Notes Lite (com.example.notes.lite) is not checked: Google Play shows it only to a Play Console admin. Make sure it holds Release to testing tracks there in Play Console. With a Play Console admin's sign-in on the Settings tab, Crewlet checks it on every pass.",
-    ready: `Google Play sees Mobile Lead's own Google identity, ${PLAY_IDENTITY}.`,
-  };
-  const row: Record<typeof status, [AccessSeatLane["status"], string]> = {
-    preparing: ["preparing", "Getting ready"],
-    none: ["needs_you", "Needs you"],
-    unchecked: ["role_unchecked", "Role not checked"],
-    ready: ["in_sync", "In sync"],
-  };
-  const works = status === "unchecked" || status === "ready";
-  answer.seats[0]!.lanes.google_play = {
-    ...onLane({ variable: "" }),
-    desired: {
-      enabled: true,
-      level: "operate",
-      scope: ["com.example.notes", "com.example.notes.lite"],
-    },
-    observed: {
-      exists: true,
-      enabled: true,
-      account: PLAY_IDENTITY,
-      level: "operate",
-      scope: ["com.example.notes", "com.example.notes.lite"],
-    },
-    status: row[status][0],
-    status_label: row[status][1],
-    identity: {
-      ...NO_ACTIONS,
-      offered: true,
-      mode: OWN_MODE,
-      holds: "own",
-      status,
-      status_label: IDENTITY_LABEL[status],
-      needs: "Release to testing tracks",
-      said: said[status],
-      set_up: !works,
-      ...(works ? { name: PLAY_IDENTITY, id: PLAY_IDENTITY } : {}),
-      guide: playGuide(entries, readyAt),
-    },
-  };
-  return answer;
 }

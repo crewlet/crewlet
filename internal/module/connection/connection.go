@@ -66,6 +66,7 @@ type Connection struct {
 type part struct {
 	name    string
 	on      bool
+	company bool // it works there as the company, with no account of its own
 	answers map[string]any
 	want    seataccess.Desired
 	named   []string // its scope as the company wrote it, in that order, which want's is not
@@ -123,7 +124,7 @@ func build(c *config.Company, name string, conn config.Connection, made bool) (*
 					own := role.Integrations.Connections[name]
 					want, _ := seataccess.DesiredOf(c, role, seataccess.Lane(name))
 					out[role.IdentityKey()] = part{
-						name: role.Name, on: config.SeatAccessOn(own.Enabled), answers: own.Settings, want: want, named: own.Scope,
+						name: role.Name, on: config.SeatAccessOn(own.Enabled), company: own.WorksAsCompany(d), answers: own.Settings, want: want, named: own.Scope,
 					}
 				}
 			}
@@ -328,12 +329,20 @@ func (c *Connection) HasAgent(handle string) bool {
 // On reports whether the agent with this handle is turned on at the connection.
 func (c *Connection) On(handle string) bool { return c.agents()[handle].on }
 
+// WorksAsCompany reports an agent that works there as the company, where the module lets a
+// company choose ([module.Definition.CompanyOr]).
+func (c *Connection) WorksAsCompany(handle string) bool { return c.agents()[handle].company }
+
+// HasOwn reports whether the agent with this handle is to have an account of its own there:
+// it is on, and does not work as the company.
+func (c *Connection) HasOwn(handle string) bool { return c.On(handle) && !c.WorksAsCompany(handle) }
+
 // Level is what the agent with this handle may do there, empty for the module's first
 // level.
 func (c *Connection) Level(handle string) string { return c.agents()[handle].want.Level }
 
-// Offers reports whether the level of the agent with this handle has the module's tool t.
-// Whether the agent has any there is for [Connection.On] to say.
+// Offers reports whether the level of the agent with this handle has the module's tool t, and
+// the agent what t needs of its own. Whether the agent has any there is for [Connection.On] to say.
 func (c *Connection) Offers(handle string, t *module.Tool) bool {
-	return c.Module.AtLeast(c.Level(handle), t.From)
+	return c.Module.AtLeast(c.Level(handle), t.From) && (!c.WorksAsCompany(handle) || !c.Module.NeedsOwn(t))
 }

@@ -25,7 +25,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
@@ -119,10 +118,9 @@ type Engine struct {
 	backends *Backends
 	node     *node.Node
 
-	// googleIssuer holds the access tokens issued to agents' Google
-	// accounts, the cloud identity's and the growth identity's, one per
-	// account and scope set, in memory only. See googlecloudtoken.go and
-	// googlegrowth.go.
+	// googleIssuer holds the access tokens issued to agents' Google Cloud
+	// accounts, one per account and scope set, in memory only. See
+	// googlecloudtoken.go.
 	googleIssuer googleauth.SeatIssuer
 	// issuers replaces the integrations that issue seat credentials, for a
 	// test of their shared contract; nil is the build's ([Engine.seatIssuers]).
@@ -1048,14 +1046,6 @@ type Engine struct {
 	seatTools map[string]*tools.Registry
 	mcpShared []mcpOutcome
 	mcpSeats  map[string][]mcpOutcome
-
-	// hooks caches the webhook verification material for the company it was
-	// assembled from; see [Engine.WebhookSecrets] for the keying and why lazy.
-	hooks struct {
-		mu       sync.Mutex
-		built    *Company
-		material webhooks.Secrets
-	}
 
 	// cloudIDs reads the cloud id of a Cloud site the company names by url,
 	// once per process, for the Forge route, the passes and setup. The

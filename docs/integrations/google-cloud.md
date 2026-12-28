@@ -38,7 +38,7 @@ One block, run once:
 2. **Copy the block with its Copy button, open [Cloud Shell](https://console.cloud.google.com/?cloudshell=true), paste it whole and run it.** About a minute. Before it changes anything it stops, with one `Crewlet setup stopped: ...` line saying what to do, if Cloud Shell has no active account (run `gcloud auth login`), if the project runs workloads (Firebase, App Engine, Compute Engine, Cloud Run, Cloud Functions or GKE) or if it holds a service account not named `crewlet-*`. Then it:
    - creates the identity project if it does not exist;
    - enables the IAM, IAM Service Account Credentials, Security Token Service, Cloud Resource Manager and Service Usage APIs;
-   - creates the provisioner if missing, and grants it Service Account Admin, Service Usage Viewer and `crewletApiEnabler`, a custom role holding `serviceusage.services.enable` alone, so Crewlet turns on a Google product's APIs itself;
+   - creates the provisioner if missing, and grants it Service Account Admin and Service Usage Viewer;
    - creates the workload identity pool `crewlet` and its provider `crewlet-engine` holding Crewlet's public key (inline, nothing uploaded), or updates the provider's key if it exists;
    - lets Crewlet's subject act as the provisioner (Workload Identity User);
    - prints the provider's full name as its last line: `projects/<project number>/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine`, with the project's **number**, not its ID.
@@ -48,7 +48,7 @@ The block follows what you type and needs no save to appear or change. A save ma
 
 **Connected gives no agent any access yet.** [Prepare each project](#prepare-a-project-for-crewlet) agents should work in, then [turn the agents on](#turning-agents-on).
 
-The block is safe to run again. It pins the provider to this company's subject (`crewlet:<company>`), so no other identity can use it. A provider holds at most 8 keys; when Crewlet's key changes, the block updates the provider with `update-oidc`. Turning on a Google growth product never changes the block.
+The block is safe to run again. It pins the provider to this company's subject (`crewlet:<company>`), so no other identity can use it. A provider holds at most 8 keys; when Crewlet's key changes, the block updates the provider with `update-oidc`.
 
 ### Prepare a project for Crewlet
 
@@ -143,7 +143,7 @@ fi
 - Google's Security Token Service accepts Crewlet's federation token;
 - Crewlet can act as the provisioner;
 - the identity project's APIs are on;
-- the provisioner holds Service Account Admin and may turn on APIs (`crewletApiEnabler`);
+- the provisioner holds Service Account Admin;
 - each prepared project carries the three conditions and an exact `crewletOperator`;
 - the identity project holds no account but the provisioner's and Crewlet's;
 - the identity project's service account count is under its quota.
@@ -160,12 +160,10 @@ The block stops, changing nothing, in a project that runs workloads or holds acc
 IDENTITY=the-wrong-project-id
 PROV=crewlet-provisioner@${IDENTITY}.iam.gserviceaccount.com
 
-for ROLE in roles/iam.serviceAccountAdmin roles/serviceusage.serviceUsageViewer \
-  "projects/$IDENTITY/roles/crewletApiEnabler"; do
+for ROLE in roles/iam.serviceAccountAdmin roles/serviceusage.serviceUsageViewer; do
   gcloud projects remove-iam-policy-binding "$IDENTITY" --member="serviceAccount:$PROV" \
     --role="$ROLE" --condition=None --format=none
 done
-gcloud iam roles delete crewletApiEnabler --project="$IDENTITY" --quiet
 gcloud iam service-accounts delete "$PROV" --project="$IDENTITY" --quiet
 gcloud iam workload-identity-pools delete crewlet --project="$IDENTITY" --location=global --quiet
 
@@ -177,12 +175,11 @@ gcloud iam service-accounts delete "$ATLAS" --project="$IDENTITY" --quiet
 ```
 
 **What this removes:**
-- the provisioner, `crewlet-provisioner`, and its `roles/iam.serviceAccountAdmin`, `roles/serviceusage.serviceUsageViewer` and `crewletApiEnabler` on the project, then that custom role; deleting the provisioner also ends Crewlet's `roles/iam.workloadIdentityUser` on it;
+- the provisioner, `crewlet-provisioner`, and its `roles/iam.serviceAccountAdmin` and `roles/serviceusage.serviceUsageViewer` on the project; deleting the provisioner also ends Crewlet's `roles/iam.workloadIdentityUser` on it;
 - the workload identity pool `crewlet` with its provider `crewlet-engine`; Google keeps a deleted pool for 30 days, during which its ID cannot be reused in that project;
-- where See more in Atlas was on, `crewlet-atlas` and its `roles/serviceusage.serviceUsageConsumer`. On each other project it was granted on, remove its binding to `projects/<that project>/roles/crewletAtlasReader` with `gcloud projects remove-iam-policy-binding`, then the role with `gcloud iam roles delete crewletAtlasReader --project=<that project>`;
-- where a Google growth product was turned on, Crewlet made the company's growth reader, `crewlet-gr-...`, there: delete it with `gcloud iam service-accounts delete`.
+- where See more in Atlas was on, `crewlet-atlas` and its `roles/serviceusage.serviceUsageConsumer`. On each other project it was granted on, remove its binding to `projects/<that project>/roles/crewletAtlasReader` with `gcloud projects remove-iam-policy-binding`, then the role with `gcloud iam roles delete crewletAtlasReader --project=<that project>`.
 
-**It leaves the APIs on**, as a project already running something may use them: `iam.googleapis.com`, `iamcredentials.googleapis.com`, `sts.googleapis.com`, `cloudresourcemanager.googleapis.com` and `serviceusage.googleapis.com`, plus `cloudasset.googleapis.com` with Atlas and the growth products' APIs. Disable one with `gcloud services disable <api> --project="$IDENTITY"` only if nothing else there uses it.
+**It leaves the APIs on**, as a project already running something may use them: `iam.googleapis.com`, `iamcredentials.googleapis.com`, `sts.googleapis.com`, `cloudresourcemanager.googleapis.com` and `serviceusage.googleapis.com`, plus `cloudasset.googleapis.com` with Atlas. Disable one with `gcloud services disable <api> --project="$IDENTITY"` only if nothing else there uses it.
 
 ## Giving each agent its own Google Cloud account
 
@@ -311,38 +308,6 @@ Each ends by itself, and holds even when the sync failed after its write, or nev
 
 **Disconnecting turns every agent off:** it disables each account this engine made and removes its roles, and deletes the accounts if you also choose to remove them. The identity project, provisioner, pool and provider are yours and stay; remove the provider's key if you will not reconnect.
 
-## Google's growth products sign in through this identity
-
-The **Google page** (Company › Integrations › Google) holds what every Google product shares, once: this connection, the company reader, the Google sign-in client, and a switch per product. Turning a product on there is all it takes on Crewlet's side; each product's own page keeps its agents, their access and its activity.
-
-Google Play signs in through the identity project this connection sets up. No Google Cloud project needs to be prepared for it, but it needs Google Cloud connected with its provisioning block. The design is [ADR-0172](../../adr/0172-a-google-growth-product-signs-in-as-each-seats-own-growth-identity-never-its-cloud-identity.md).
-
-**Each agent gets a second account, its growth identity,** used for those products alone:
-- Its ID is `crewlet-` plus the agent's handle (cut to 15 characters) plus 6 characters, the name Crewlet gives every agent's identity at any vendor, and its display name ends in `growth`.
-- It is never the agent's Google Cloud account, and its tokens never leave the engine: no agent's box holds one. You add its email in each product, at the role the agent may act with.
-- Crewlet makes it when the agent's first growth product turns on and turns it off when the last turns off or the agent is removed. It keeps the account, so the roles you gave it return with the agent; delete it in the identity project if the agent will not return. Turning Google Cloud off for an agent leaves it working.
-- It is recorded by Google's unique ID and never adopted by name. If somebody turns it off at Google, Crewlet reports it and leaves it off.
-
-**The company reads its figures as its own reader,** `crewlet-gr-` plus the company's name (cut to 14 characters) plus 4 characters. When a growth product is turned on, Crewlet turns on that product's APIs in the identity project, makes the reader if it is missing, and lets only this company's Crewlet act as it; no block is run. You add its email once in each product, at the product's read role.
-
-**A connection made with an earlier block** gets one finding, "Run the Cloud Shell block again, once": that block did not grant `crewletApiEnabler`. Copy the block from Google Cloud's settings and run it; turning on another Google product then needs no block.
-
-### An administrator's sign-in at a product
-
-Google Play can take a Play Console admin's sign-in, for [**Add it for me**](google-play.md) alone; no agent's call is made with it. Crewlet keeps it ([ADR-0178](../../adr/0178-an-integrations-consent-grant-is-a-named-grant-of-the-same-machinery.md)):
-- **It is made** from the Google page, at a fresh step-up, as [your own OAuth client](#the-companys-own-oauth-client). Crewlet asks for exactly the scopes the product needs, keeps the grant only if Google granted exactly those, seals the refresh token where no operator view reaches, and renews it on every node. Crewlet needs a public address for this: Google sends the browser back to it, and offers no device sign-in for these scopes.
-- **Signing in again** replaces the grant and revokes nothing at Google. If Google refuses to renew the sign-in, Crewlet stops asking Google until somebody signs in again.
-- **Signing out or disconnecting** deletes Crewlet's copy, and revokes the access at Google only when no other sign-in the company keeps uses a client in the same Cloud project, since Google's revocation would end that one too. When it does not revoke, the answer says how to remove Crewlet at myaccount.google.com.
-
-### The company's own OAuth client
-
-Google Play uses it, optionally, for **Add it for me**. It is set once, under **Google sign-in** on the Google page's Settings tab (Company › Integrations › Google), which shows the values below, and kept at `integrations.google_cloud.sign_in_client`. Google Play's own `oauth` block, where written, overrides it.
-
-1. In a Google Cloud project you control, open **Google Cloud › Credentials** and create an OAuth client ID of type **Web application**, after turning on the APIs the product's page names.
-2. Under **Authorized redirect URIs**, add `<api.public.external_url>/webhooks/mcp-oauth` (`<api.external_url>/webhooks/mcp-oauth` without a public listener), exactly as the form shows it: Google refuses any address not registered exactly. Leave **Authorized JavaScript origins** empty, since the engine exchanges the code itself. When the address changes, as a temporary tunnel's can on restart, add the new URI before the next sign-in: each sign-in records the redirect it came back through, so the [redirect notice](../guides/advisor.md#platform-notices) lists every client still signed in through an earlier address, with the new URI to copy, and the product's form says **Redirect URI out of date**. Sign-ins already made keep working. With no public address the form says so, and a sign-in is refused.
-3. In **Google Auth Platform › Audience**, choose **Internal** if whoever signs in is in the project's Google Cloud organization. Otherwise choose **External** and press **Publish app** (Google's unverified-app warning is fine for the few people who sign in), or keep it in **Testing** and add each person who signs in as a test user: Google ends a test user's sign-in seven days after consent, and a refusal about then says so ([Manage App Audience](https://support.google.com/cloud/answer/15549945)).
-4. Paste the client's ID and secret under **Google sign-in** on the Google page, or write them in `integrations.google_cloud.sign_in_client`, the secret as a `${VAR}`. Optionally, add the project's ID (`project`): the client ID carries only the project's number, and with the ID Ask Crewlet can link that project's Credentials, Audience and API pages.
-
 ## Configuration
 
 ```yaml
@@ -354,10 +319,6 @@ integrations:
       provider: projects/123456789012/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine
       federation_key: "${GOOGLE_CLOUD_FEDERATION_KEY}"
       atlas_read: false
-    sign_in_client:                 # optional: the OAuth client Google Play's admin sign-in is made as
-      client_id: "123456789012-abc.apps.googleusercontent.com"
-      client_secret: ${GOOGLE_SIGN_IN_CLIENT_SECRET}
-      project: example-signin         # optional: the client's project ID, for links to its pages
 roles:
   - handle: sre
     integrations:

@@ -324,23 +324,9 @@ var statusWords = map[int]string{1: "active", 2: "disabled", 3: "unsettled: pay 
 	8: "pending settlement", 9: "in its grace period", 100: "pending closure", 101: "closed", 201: "active (any)",
 	202: "closed (any)"}
 
-// state is the account's serving state as the growth sources show it.
-func (a adAccount) state() growth.AccountState {
-	switch a.Status {
-	case 1:
-		return growth.AccountServing
-	case 2, 3, 7, 8:
-		return growth.AccountSuspended
-	case 9:
-		return growth.AccountServing
-	case 100, 101, 202:
-		return growth.AccountClosed
-	}
-	return growth.AccountUnknown
-}
-
-// serving reports whether Meta serves the account's ads.
-func (a adAccount) serving() bool { return a.state().Serves() }
+// serving reports whether Meta serves the account's ads: it is active, or in
+// its grace period.
+func (a adAccount) serving() bool { return a.Status == 1 || a.Status == 9 }
 
 // statusText is the account's status in words.
 func (a adAccount) statusText() string {

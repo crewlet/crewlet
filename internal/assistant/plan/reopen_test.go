@@ -248,13 +248,13 @@ func TestAHeldChangeStepWaitsForThePersonsPrepare(t *testing.T) {
 func TestWhereTheChatMovesThePlanItsWordsNameTheMove(t *testing.T) {
 	t.Parallel()
 	const move = "plan_move"
-	step := wire.PlanStep{ID: "invite", Title: "Invite the company reader", Where: "Play Console",
+	step := wire.PlanStep{ID: "invite", Title: "Invite SRE's system user", Where: "Business settings",
 		Kind: wire.PlanOutside, State: wire.PlanNext,
-		Browser: &wire.PlanBrowser{Sites: []string{"play.google.com"}}}
+		Browser: &wire.PlanBrowser{Sites: []string{"business.facebook.com"}}}
 	with := func(mode wire.PlanMode, edit func(*wire.PlanStep)) wire.PlanCard {
 		s := step
 		edit(&s)
-		return wire.PlanCard{Title: "Connect Google Play", Mode: mode, Steps: []wire.PlanStep{s}}
+		return wire.PlanCard{Title: "Connect Meta Ads Manager", Mode: mode, Steps: []wire.PlanStep{s}}
 	}
 	refuted := func(s *wire.PlanStep) {
 		s.State = wire.PlanFailed

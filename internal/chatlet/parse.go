@@ -85,7 +85,7 @@ const (
 // rooms as DMs and oblige every seat in them to answer unaddressed traffic.
 //
 // A FUNCTION, not a package var: the value holds two slices a var would share.
-// It is spelled as the vendors' (`slack.AddressRule`) because the working
+// It is spelled as a module's ([notify.ModuleAddress]) because the working
 // indicator reaches it through a backend's StatusPoster.
 func AddressRule() notify.AddressRule {
 	// The direct kinds are [Kind.Direct]'s. The partition key

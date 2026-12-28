@@ -104,8 +104,10 @@ export function standingOf(status: EmailStatusAnswer): Standing {
     opened: status.on && nodes.some((n) => n.state === "open"),
     receives,
     sends,
+    // BEHIND A DOOR THAT IS OPEN the others are asked all the same.
     othersFollow:
-      ledTo(nodes).length === 0 && nodes.some((n) => answerOf(n, EMAIL_ADDRESS_TEST) === "no"),
+      ledTo(nodes).length === 0 &&
+      nodes.some((n) => n.state !== "open" && answerOf(n, EMAIL_ADDRESS_TEST) === "no"),
   };
 }
 

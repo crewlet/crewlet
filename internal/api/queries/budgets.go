@@ -118,8 +118,8 @@ func (s Sources) budgets(ctx context.Context, _ Params) (any, error) {
 
 	// WHAT THE CHECKS OF AGENTS' EMAIL SPENT, against their own ceiling, and the
 	// part of it spent on writers no agent has answered yet, against the half
-	// that has their emails wait ([engine.EmailCheckCaps]). WITH EMAIL OFF NOTHING IS CHECKED,
-	// and no window of it is there to look at.
+	// that has their emails wait ([engine.EmailCheckCaps]). WITH EMAIL OFF
+	// NOTHING IS CHECKED, and no window of it is there to look at.
 	if company.EmailOn() {
 		checks, newWriters := engine.EmailCheckCaps(company)
 		out["email_checks"] = map[string]any{

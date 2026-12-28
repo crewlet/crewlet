@@ -7,13 +7,12 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/setup"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
-// growthToolsCompany has Google Play on, one seat at read and one off.
+// growthToolsCompany has Meta Ads on, one seat at read and one off.
 const growthToolsCompany = `
 name: Acme
 providers:
@@ -22,20 +21,19 @@ providers:
     zulu:
       model: claude-sonnet-5
 integrations:
-  google_cloud:
+  meta_ads:
     enabled: true
-    provisioning:
-      identity_project: acme-crewlet-id
-      provider: ` + gcpProvider + `
-      federation_key: "${` + googlecloud.FederationKeySecret + `}"
-  google_play:
-    enabled: true
+    app_id: "987654321012345"
+    app_secret: ${META_ADS_APP_SECRET}
+    business_id: "1234567890"
+    ad_accounts: ["act_1112223333"]
+    read_token: ${META_ADS_READ_TOKEN}
 roles:
   - name: Growth
     handle: growth
     llm: zulu
     integrations:
-      google_play: {enabled: true, level: read, apps: ["com.acme.app"]}
+      meta_ads: {enabled: true, level: read, ad_accounts: ["act_1112223333"]}
   - name: Dev
     handle: dev
     llm: zulu
@@ -64,17 +62,17 @@ func TestAnEngineOffersAGrowthProductsToolsToTheSeatsItsLaneGrants(t *testing.T)
 	}); err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	if _, ok := reg.Lookup("google_play_read"); !ok {
-		t.Fatal("the engine's growth deps registered no google_play_read")
+	if _, ok := reg.Lookup("meta_ads_read"); !ok {
+		t.Fatal("the engine's growth deps registered no meta_ads_read")
 	}
 	growth, dev := shownTools(t, c, "growth", reg), shownTools(t, c, "dev", reg)
-	if !slices.Contains(growth, "google_play_read") || slices.Contains(growth, "google_play_operate") {
+	if !slices.Contains(growth, "meta_ads_read") || slices.Contains(growth, "meta_ads_operate") {
 		t.Errorf("the seat at read was shown %v", growth)
 	}
-	if slices.Contains(dev, "google_play_read") {
+	if slices.Contains(dev, "meta_ads_read") {
 		t.Errorf("the seat that is off was shown %v", dev)
 	}
-	if !slices.ContainsFunc(e.setupPasses(), func(p setup.Pass) bool { return p.Kind() == integration.KindGooglePlay }) {
-		t.Error("no setup pass runs for Google Play")
+	if !slices.ContainsFunc(e.setupPasses(), func(p setup.Pass) bool { return p.Kind() == integration.KindMetaAds }) {
+		t.Error("no setup pass runs for Meta Ads")
 	}
 }

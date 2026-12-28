@@ -628,7 +628,7 @@ of 6 with four agents at work, 23,055 of 25,105).
 | `copilot` | `dynamic_workflows_manage`, `run_dynamic_workflow` | **on where the entry turns them on and the run has a turn cap**; otherwise off: `--excluded-tools` |
 | `antigravity-cli` | `run_workflow`, `swarm` | off: refused in every run |
 | `grok` | `Execute` | off: refused in every run |
-| `kimi-code` | `AgentSwarm` | off: left out of the run's agent profile and posted as the session's `disabled_tools`, so a continued session with swarm mode on has none either |
+| `kimi-code` | `AgentSwarm` | off: refused by the run's agent profile and as the session's `disabled_tools`, so a continued session with swarm mode on has none either; its tower mode starts only on a person's command |
 | `muse-code` | `workflow` | **still offered**, whatever the field says: its agents' requests are charged and counted |
 | the others | none | |
 
@@ -1003,7 +1003,7 @@ settings, plus what the profile and the entry's `env` declare — never the
 process environment. Every child the engine starts gets this allowlist, a
 [stdio MCP server](../guides/tools-and-mcp.md#what-a-stdio-servers-environment-is)
 and a local sandbox's harness included. Inheriting would hand every seat the
-session-cookie keyring, the Tier A token values, `SLACK_BOT_TOKEN` and the
+session-cookie keyring, the Tier A token values, `JIRA_WEBHOOK_SECRET` and the
 collector credential in `OTEL_EXPORTER_OTLP_HEADERS`, and would bill an
 exported metered `ANTHROPIC_API_KEY` to an entry signed in on a plan.
 

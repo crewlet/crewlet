@@ -17,7 +17,7 @@ func human(mutate ...func(*Role)) *Role {
 		Name:    "Sarah Chen",
 		Kind:    KindHuman,
 		Email:   "sarah@example.com",
-		Contact: &HumanContact{SlackUserID: "U0HUMAN"},
+		Contact: &HumanContact{AtlassianAccountID: "acc-human"},
 	}
 	for _, m := range mutate {
 		m(r)
@@ -140,7 +140,6 @@ func TestHumanSeatRejectsEveryRuntimeField(t *testing.T) {
 			r.Schedules = []Schedule{{Name: "standup", Cron: "0 9 * * *", Task: "post"}}
 		}},
 		{"placement", func(r *Role) { r.Placement = placement.SeatPlacement{Node: "n1"} }},
-		{"integrations.slack", func(r *Role) { r.Slack = SlackIdentity{BotToken: "xoxb-1"} }},
 		{"project", func(r *Role) { r.Project = "ENG" }},
 		{"space", func(r *Role) { r.Space = "ENG" }},
 		{"mcp_env", func(r *Role) { r.MCPEnv = MCPEnv{"atlassian": {"JIRA_USERNAME": "s"}} }},
@@ -154,11 +153,9 @@ func TestHumanSeatRejectsEveryRuntimeField(t *testing.T) {
 			}
 			// The message names the field an operator wrote, not a Go one:
 			// its whole job is pointing at a line in their config. The WHOLE
-			// key, and nothing else: a message ending in "slack" contains
-			// "slack" and still names a key no seat has, because a seat's
-			// chat apps are written under integrations — and one ending in
-			// "integrations.jira" names a key no seat has either, because a
-			// seat's project is written at the top of the seat.
+			// key, and nothing else: one ending in "integrations.project"
+			// names a key no seat has, because a seat's project is written
+			// at the top of the seat.
 			if !strings.HasSuffix(err.Error(), ": "+tc.field) {
 				t.Errorf("error does not name exactly %q: %v", tc.field, err)
 			}
@@ -220,7 +217,7 @@ func TestAHumanSeatNeedsNoContactIdentity(t *testing.T) {
 	}{
 		{"absent", nil},
 		{"empty block", &HumanContact{}},
-		{"whitespace only", &HumanContact{SlackUserID: "   "}},
+		{"whitespace only", &HumanContact{AtlassianAccountID: "   "}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -257,7 +254,7 @@ func TestAgentSeatRejectsHumanOnlyFields(t *testing.T) {
 		field string
 		set   func(*Role)
 	}{
-		{"contact", func(r *Role) { r.Contact = &HumanContact{SlackUserID: "U1"} }},
+		{"contact", func(r *Role) { r.Contact = &HumanContact{AtlassianAccountID: "acc-1"} }},
 		{"availability", func(r *Role) { r.Availability = "9-5 CET" }},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
@@ -324,7 +321,7 @@ func TestRoleValidateReportsEveryProblemAtOnce(t *testing.T) {
 	r := human(func(r *Role) {
 		r.DeclaredHandle = "Sarah_Chen"
 		r.TokenBudget = TokenCeilings{period.Week: 10}
-		r.Contact = &HumanContact{SlackUserID: "U${SUFFIX}"}
+		r.Contact = &HumanContact{AtlassianAccountID: "acc-${SUFFIX}"}
 	})
 	err := r.Validate()
 	for _, want := range []error{ErrInvalidHandle, ErrHumanSeatField, ErrEmbeddedEnvRef} {
@@ -344,9 +341,9 @@ func TestNamelessSeatIsRejected(t *testing.T) {
 }
 
 // atHub is a contact with an account at a connected app whose module says that a
-// login has no case, beside slack.
-func atHub(slack, login string) HumanContact {
-	return HumanContact{SlackUserID: slack, Accounts: map[string]string{"hub": login},
+// login has no case, beside an Atlassian one.
+func atHub(atlassian, login string) HumanContact {
+	return HumanContact{AtlassianAccountID: atlassian, Accounts: map[string]string{"hub": login},
 		apps: map[string]PeopleApp{"hub": {Title: "Hub", IgnoreCase: true}}}
 }
 
@@ -366,8 +363,8 @@ func TestContactNormalization(t *testing.T) {
 		},
 		{
 			name: "opaque ids keep their case",
-			in:   HumanContact{SlackUserID: "U0HUMAN", AtlassianAccountID: "5b10AC8d"},
-			want: HumanContact{SlackUserID: "U0HUMAN", AtlassianAccountID: "5b10AC8d"},
+			in:   HumanContact{AtlassianAccountID: "5b10AC8d"},
+			want: HumanContact{AtlassianAccountID: "5b10AC8d"},
 		},
 		{
 			name: "whitespace is never part of an identity",
@@ -406,7 +403,7 @@ func TestContactRejectsEmbeddedEnvRefs(t *testing.T) {
 		in    HumanContact
 	}{
 		{"accounts.hub", atHub("", "acme-${HUB_SUFFIX}")},
-		{"slack_user_id", HumanContact{SlackUserID: "U${SLACK_SUFFIX}"}},
+		{"atlassian_account_id", HumanContact{AtlassianAccountID: "acc-${SUFFIX}"}},
 		// Two adjacent whole references still resolve to a concatenation,
 		// which is not an identity.
 		{"accounts.hub", atHub("", "${A}${B}")},
@@ -440,10 +437,9 @@ func reached(ids []Identity) []string {
 // registration and rendering walk.
 func TestResolvedIdentitiesEnumeration(t *testing.T) {
 	t.Parallel()
-	c := atHub("U1", "jane")
-	c.AtlassianAccountID = "abc"
+	c := atHub("abc", "jane")
 	got := reached(c.ResolvedIdentities(lookupFrom(nil)))
-	want := []string{"slack U1", "jira abc", "confluence abc", "hub jane"}
+	want := []string{"jira abc", "confluence abc", "hub jane"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ResolvedIdentities() = %v, want %v", got, want)
 	}
@@ -455,7 +451,7 @@ func TestResolvedIdentitiesEnumeration(t *testing.T) {
 func TestIdentitiesAreConfigVerbatim(t *testing.T) {
 	t.Parallel()
 	c := atHub("U1", "${HUB_FOUNDER_LOGIN}")
-	want := []string{"slack U1", "hub ${HUB_FOUNDER_LOGIN}"}
+	want := []string{"jira U1", "confluence U1", "hub ${HUB_FOUNDER_LOGIN}"}
 	if got := reached(c.Identities()); !slices.Equal(got, want) {
 		t.Errorf("Identities() = %v, want %v", got, want)
 	}
@@ -469,7 +465,7 @@ func TestResolvedIdentitiesResolveThenNormalize(t *testing.T) {
 	c := atHub("U1", "${HUB_FOUNDER_LOGIN}")
 	env := lookupFrom(map[string]string{"HUB_FOUNDER_LOGIN": " Jane.Doe-0000 "})
 	got := reached(c.ResolvedIdentities(env))
-	want := []string{"slack U1", "hub jane.doe-0000"}
+	want := []string{"jira U1", "confluence U1", "hub jane.doe-0000"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ResolvedIdentities() = %v, want %v", got, want)
 	}
@@ -492,8 +488,8 @@ func TestResolvedIdentitiesOmitUnresolved(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := reached(c.ResolvedIdentities(tc.env))
-			if !slices.Equal(got, []string{"slack U1"}) {
-				t.Errorf("ResolvedIdentities() = %v, want only the slack identity", got)
+			if !slices.Equal(got, []string{"jira U1", "confluence U1"}) {
+				t.Errorf("ResolvedIdentities() = %v, want only the Atlassian account's", got)
 			}
 		})
 	}
@@ -505,13 +501,11 @@ func TestResolvedIdentitiesOmitUnresolved(t *testing.T) {
 }
 
 // TestContactFieldTableIsConsistent guards the indices the transport table
-// is written against: a reordered field list would silently register Slack
-// ids as Atlassian accounts.
+// is written against: a reordered field list would silently register one
+// app's ids as another's.
 func TestContactFieldTableIsConsistent(t *testing.T) {
 	t.Parallel()
-	want := []string{
-		"slack_user_id", "atlassian_account_id",
-	}
+	want := []string{"atlassian_account_id"}
 	for i, key := range want {
 		if contactFields[i].key != key {
 			t.Fatalf("contactFields[%d] = %q, want %q", i, contactFields[i].key, key)

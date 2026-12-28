@@ -145,49 +145,42 @@ func TestADisconnectNamesNoCredentialNobodySet(t *testing.T) {
 	}
 }
 
-// A SEAT WHOSE ACCOUNT WAS REMOVED STOPS READING AS SATISFIED, AND STOPS
-// NAMING THE ACCOUNT.
+// A SEAT WHOSE ACCOUNT WAS REMOVED STOPS READING AS SATISFIED.
 //
-// The roster reads a seat's credential slot out of the company document and
-// resolves it. That is honest — provided something clears the store when the
-// account goes. Nothing did: a disconnect that deleted every agent's service
-// account left every agent's credential sealed and resolving, so the roster
-// went on reporting the seat satisfied, next to the address of an account that
-// no longer existed.
+// The roster asks whether the seat's credential resolves. That is honest —
+// provided something clears the store when the account goes. Nothing did: a
+// disconnect that deleted every agent's service account left every agent's
+// credential sealed and resolving, so the roster went on reporting the seat
+// satisfied over an account that no longer existed.
 //
 // This asserts the roster through the same resolution the screen uses, over a
 // store the teardown has emptied for that seat.
 func TestASeatWhoseCredentialWentWithItsAccountIsNotSatisfied(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, identityDoc)
-	// A provisioned seat: the pass sealed both slots.
-	for name, value := range map[string]string{
-		"ATLASSIAN_TOKEN_SRE_LEAD": "atlassian-token",
-		"ATLASSIAN_EMAIL_SRE_LEAD": "crewlet-sre-lead@acme.invalid",
-	} {
-		if err := s.vault.Set(t.Context(), name, value, testAuthor, secrets.SourceAPI, pinned); err != nil {
-			t.Fatalf("seal %s: %v", name, err)
-		}
-	}
-	if seat := seatRow(t, s, "jira", "sre-lead"); seat["satisfied"] != true {
+	s := workingAtDesk(t)
+	if seat := seatRow(t, s, "desk", "sre-lead"); seat["satisfied"] != true {
 		t.Fatalf("precondition: a provisioned seat reads as %v", seat["satisfied"])
 	}
 
 	// WHAT THE TEARDOWN NOW DOES: the accounts went, so their credentials
 	// went with them.
-	s.vault.forget("ATLASSIAN_TOKEN_SRE_LEAD", "ATLASSIAN_EMAIL_SRE_LEAD")
+	s.vault.forget(leadsToken)
 
-	seat := seatRow(t, s, "jira", "sre-lead")
+	seat := seatRow(t, s, "desk", "sre-lead")
 	if seat["satisfied"] == true {
 		t.Error("the seat still reads as satisfied over an account that was removed")
 	}
-	// AND THE ADDRESS GOES WITH IT. The identity column is the account
-	// Atlassian assigned, read back through the resolver — so a deleted
-	// account's address is exactly what it kept showing.
-	if detail, _ := seat["detail"].(string); strings.Contains(detail, "acme.invalid") {
-		t.Errorf("detail = %q, still naming the removed account's address", detail)
-	}
+}
+
+// leadsToken is what the SRE lead's token at the desk is sealed under.
+const leadsToken = "MODULE_DESK__TOKEN__SRE_LEAD"
+
+// workingAtDesk is [staffed] with the SRE lead on at the desk, whose token is there.
+func workingAtDesk(t *testing.T) *surface {
+	t.Helper()
+	s := staffed(t, "true")
+	s.vault.values[leadsToken] = "pat-1"
+	return s
 }
 
 // seatRow reads one agent's roster entry off a tool's setup answer.
@@ -261,25 +254,16 @@ func TestASeatIsNotSatisfiedOnASurfaceTheCompanyDoesNotDeclare(t *testing.T) {
 // asked the vendor, so its answer is folded in here.
 func TestASeatTheLoopFoundBrokenIsNotSatisfied(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	status, _ := s.withPass(t, &recordingPass{})
-	s.seedDocument(t, identityDoc)
-	for name, value := range map[string]string{
-		"ATLASSIAN_TOKEN_SRE_LEAD": "atlassian-token",
-		"ATLASSIAN_EMAIL_SRE_LEAD": "crewlet-sre-lead@acme.invalid",
-	} {
-		if err := s.vault.Set(t.Context(), name, value, testAuthor, secrets.SourceAPI, pinned); err != nil {
-			t.Fatalf("seal %s: %v", name, err)
-		}
-	}
-	if seat := seatRow(t, s, "jira", "sre-lead"); seat["satisfied"] != true {
+	s := workingAtDesk(t)
+	status, _ := s.withPass(t, &recordingPass{kind: "desk"})
+	if seat := seatRow(t, s, "desk", "sre-lead"); seat["satisfied"] != true {
 		t.Fatalf("precondition: a provisioned seat reads as %v", seat["satisfied"])
 	}
 
 	// WHAT A PASS FOUND AT THE VENDOR: the account is there and holds no
 	// usable credential. Nothing about the document or the store changed.
 	mustSaveStatus(t, status, integration.State{
-		Kind:   integration.KindJira,
+		Kind:   "desk",
 		Report: integration.Report{Phase: integration.PhaseProvisioning, Actor: integration.ActorEngine},
 		Findings: []integration.Finding{{
 			Kind: integration.FindingIdentityMissing, Subject: "sre-lead",
@@ -287,7 +271,7 @@ func TestASeatTheLoopFoundBrokenIsNotSatisfied(t *testing.T) {
 		}},
 	})
 
-	seat := seatRow(t, s, "jira", "sre-lead")
+	seat := seatRow(t, s, "desk", "sre-lead")
 	if seat["satisfied"] == true {
 		t.Error("the seat reads as satisfied over a credential the loop found broken")
 	}
@@ -302,19 +286,10 @@ func TestASeatTheLoopFoundBrokenIsNotSatisfied(t *testing.T) {
 // agent would contradict the card's own tag.
 func TestAnAdvisoryFindingLeavesASeatSatisfied(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	status, _ := s.withPass(t, &recordingPass{})
-	s.seedDocument(t, identityDoc)
-	for name, value := range map[string]string{
-		"ATLASSIAN_TOKEN_SRE_LEAD": "atlassian-token",
-		"ATLASSIAN_EMAIL_SRE_LEAD": "crewlet-sre-lead@acme.invalid",
-	} {
-		if err := s.vault.Set(t.Context(), name, value, testAuthor, secrets.SourceAPI, pinned); err != nil {
-			t.Fatalf("seal %s: %v", name, err)
-		}
-	}
+	s := workingAtDesk(t)
+	status, _ := s.withPass(t, &recordingPass{kind: "desk"})
 	mustSaveStatus(t, status, integration.State{
-		Kind:   integration.KindJira,
+		Kind:   "desk",
 		Report: integration.Report{Phase: integration.PhaseReady, Actor: integration.ActorAdmin},
 		Findings: []integration.Finding{{
 			Kind: integration.FindingGrantExcess, Subject: "sre-lead",
@@ -322,7 +297,7 @@ func TestAnAdvisoryFindingLeavesASeatSatisfied(t *testing.T) {
 		}},
 	})
 
-	if seat := seatRow(t, s, "jira", "sre-lead"); seat["satisfied"] != true {
+	if seat := seatRow(t, s, "desk", "sre-lead"); seat["satisfied"] != true {
 		t.Errorf("an advisory un-satisfied a working seat: %v", seat["satisfied"])
 	}
 }
@@ -358,30 +333,21 @@ func TestASeatIsNeverSatisfiedOnFindingsNotInHand(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			s := newSurface(t)
-			status, _ := s.withPass(t, &recordingPass{})
-			s.seedDocument(t, identityDoc)
-			for name, value := range map[string]string{
-				"ATLASSIAN_TOKEN_SRE_LEAD": "atlassian-token",
-				"ATLASSIAN_EMAIL_SRE_LEAD": "crewlet-sre-lead@acme.invalid",
-			} {
-				if err := s.vault.Set(t.Context(), name, value, testAuthor, secrets.SourceAPI, pinned); err != nil {
-					t.Fatalf("seal %s: %v", name, err)
-				}
-			}
+			s := workingAtDesk(t)
+			status, _ := s.withPass(t, &recordingPass{kind: "desk"})
 			findings := c.findings
 			if findings == nil {
 				findings = []integration.Finding{{Kind: integration.FindingGrantShort, Subject: "eng-lead",
 					Detail: "eng-lead needs more access"}}
 			}
-			mustSaveStatus(t, status, integration.State{Kind: integration.KindJira, FindingsRecord: c.record,
+			mustSaveStatus(t, status, integration.State{Kind: "desk", FindingsRecord: c.record,
 				Report:   integration.Report{Phase: integration.PhaseDegraded, Actor: integration.ActorAdmin},
 				Findings: findings})
 			status.mu.Lock()
 			status.findingsUnread = c.unread
 			status.mu.Unlock()
 
-			seat := seatRow(t, s, "jira", "sre-lead")
+			seat := seatRow(t, s, "desk", "sre-lead")
 			if got := seat["satisfied"] == true; got != c.satisfied {
 				t.Errorf("the seat reads satisfied %t, want %t (detail %q)", got, c.satisfied, seat["detail"])
 			}
@@ -411,18 +377,17 @@ func mustSaveStatus(t *testing.T, status *statusStore, state integration.State) 
 // the same gesture minutes later completed cleanly.
 func TestADisconnectRefusedByAConcurrentPassSaysItIsRetryable(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, identityDoc)
-	_, runner := s.withPass(t, &recordingPass{kind: integration.KindJira})
+	s := workingAtDesk(t)
+	_, runner := s.withPass(t, &recordingPass{kind: "desk"})
 
 	// SOMETHING ELSE IS WRITING AT IT, held for the whole request.
-	_, release, held, err := runner.Hold(t.Context(), integration.KindJira)
+	_, release, held, err := runner.Hold(t.Context(), "desk")
 	if err != nil || !held {
 		t.Fatalf("the premise is wrong: Hold = %v, %v", held, err)
 	}
 	defer release()
 
-	out := s.do(t, http.MethodDelete, "/setup/integrations/jira", `{}`, nil)
+	out := s.do(t, http.MethodDelete, "/setup/integrations/desk", `{}`, nil)
 	if out.Code != http.StatusServiceUnavailable {
 		t.Fatalf("disconnect = %d: %s", out.Code, out.Body)
 	}
@@ -433,7 +398,7 @@ func TestADisconnectRefusedByAConcurrentPassSaysItIsRetryable(t *testing.T) {
 			"treats both as terminal", body["error"])
 	}
 	if detail, _ := body["detail"].(string); !strings.Contains(detail, "Try again") ||
-		strings.Contains(detail, "setupapi") || strings.Contains(detail, "jira") {
+		strings.Contains(detail, "setupapi") || strings.Contains(detail, "desk") {
 		t.Errorf("detail = %q, which does not say the request is worth "+
 			"repeating, or says it in the error's own words", detail)
 	}
@@ -457,13 +422,12 @@ func TestADisconnectRefusedByAConcurrentPassSaysItIsRetryable(t *testing.T) {
 // them is a race worth retrying without being asked.
 func TestADisconnectRefusedForAnyOtherReasonIsNotABusySurface(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, identityDoc)
+	s := workingAtDesk(t)
 	s.status.mu.Lock()
 	s.status.loadErr = fmt.Errorf("read the status row: %w", coord.ErrUnavailable)
 	s.status.mu.Unlock()
 
-	out := s.do(t, http.MethodDelete, "/setup/integrations/jira", `{}`, nil)
+	out := s.do(t, http.MethodDelete, "/setup/integrations/desk", `{}`, nil)
 	if out.Code != http.StatusServiceUnavailable {
 		t.Fatalf("disconnect = %d: %s", out.Code, out.Body)
 	}
@@ -491,9 +455,8 @@ func TestADisconnectRefusedForAnyOtherReasonIsNotABusySurface(t *testing.T) {
 // nobody.
 func TestADisconnectRecordsWhoAskedOnTheRow(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, identityDoc)
-	s.withPass(t, &recordingPass{kind: integration.KindJira})
+	s := workingAtDesk(t)
+	s.withPass(t, &recordingPass{kind: "desk"})
 	const via = "pat:0192f00d-0000-7000-8000-00000000000a"
 	s.caller = &iam.Principal{
 		ID: uuid.New(), Login: "ana.admin", Kind: iam.KindPerson,
@@ -501,12 +464,12 @@ func TestADisconnectRecordsWhoAskedOnTheRow(t *testing.T) {
 		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour),
 	}
 
-	out := s.do(t, http.MethodDelete, "/setup/integrations/jira", `{}`, nil)
+	out := s.do(t, http.MethodDelete, "/setup/integrations/desk", `{}`, nil)
 	if out.Code != http.StatusAccepted {
 		t.Fatalf("disconnect = %d: %s", out.Code, out.Body)
 	}
 	s.status.mu.Lock()
-	row := s.status.states[integration.KindJira]
+	row := s.status.states["desk"]
 	s.status.mu.Unlock()
 	want := iam.Actor{Name: "ana.admin", Kind: iam.ActorOperator, OperatorID: via}
 	if by, named := row.RequestedBy.Actor(); !named || by != want {
@@ -516,20 +479,18 @@ func TestADisconnectRecordsWhoAskedOnTheRow(t *testing.T) {
 
 // A company whose agents are on at Jira: two turned on, each with the project
 // role it was given, one turned off, and one with no block at all.
-const jiraOnDoc = `{
+var levelledOnDoc = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {
-    "jira": {"url": "https://jira.example.com", "token": "${JIRA_TOKEN}",
-             "webhook_secret": "${JIRA_WEBHOOK_SECRET}"}
-  },
+  "modules": {"desk": {"source": "ghcr.io/acme/crewlet-desk", "version": "1.0.0", "digest": "` + levelledDigest + `"}},
+  "integrations": {"desk": {"settings": {"url": "https://desk.example.com", "key": "${MODULE_DESK__KEY}"}}},
   "roles": [
     {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu",
-     "integrations": {"jira": {"enabled": true, "project_role": "10101"}}},
+     "integrations": {"desk": {"enabled": true, "level": "answer"}}},
     {"name": "Builder", "handle": "builder", "llm": "zulu",
-     "integrations": {"jira": {"enabled": true, "project_role": "10102"}}},
+     "integrations": {"desk": {"enabled": true, "level": "read"}}},
     {"name": "Writer", "handle": "writer", "llm": "zulu",
-     "integrations": {"jira": {"enabled": false}}},
+     "integrations": {"desk": {"enabled": false}}},
     {"name": "Reviewer", "handle": "reviewer", "llm": "zulu"}
   ]
 }`
@@ -538,7 +499,7 @@ const jiraOnDoc = `{
 // refuses an agent turned on at an integration the company has not connected,
 // so the block alone cannot be removed. The disconnect's revision turns those
 // agents off with the block, as ONE revision: each keeps what it was given
-// (its project role), so connecting again and turning it on restores it, and
+// (its level), so connecting again and turning it on restores it, and
 // a seat already off, or with no block, is not touched.
 //
 // THE CONTROL is the bare patch, which the document still refuses: the rule
@@ -548,17 +509,17 @@ const jiraOnDoc = `{
 func TestADisconnectTurnsOffTheAgentsStillOnThere(t *testing.T) {
 	t.Parallel()
 	s := newSurface(t)
-	s.seedDocument(t, jiraOnDoc)
+	s.seedDocument(t, levelledOnDoc)
 	before := s.active(t).ID
 
-	bare := s.do(t, http.MethodPatch, "/config", `{"integrations":{"jira":null}}`,
+	bare := s.do(t, http.MethodPatch, "/config", `{"integrations":{"desk":null}}`,
 		map[string]string{"Content-Type": "application/merge-patch+json", "X-Summary": "the block alone"})
-	if bare.Code < 400 || !strings.Contains(bare.Body.String(), "turned on at jira") {
+	if bare.Code < 400 || !strings.Contains(bare.Body.String(), "roles[1].integrations.desk.enabled") {
 		t.Fatalf("the block alone = %d: %s; want the document's refusal of agents left on",
 			bare.Code, bare.Body)
 	}
 
-	res := s.do(t, http.MethodDelete, "/setup/integrations/jira", `{"force": true}`, nil)
+	res := s.do(t, http.MethodDelete, "/setup/integrations/desk", `{"force": true}`, nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("a forced disconnect with agents on = %d: %s", res.Code, res.Body)
 	}
@@ -579,24 +540,24 @@ func TestADisconnectTurnsOffTheAgentsStillOnThere(t *testing.T) {
 	if config == nil {
 		config = doc
 	}
-	if in, _ := config["integrations"].(map[string]any); in["jira"] != nil {
-		t.Errorf("integrations.jira is still %v", in["jira"])
+	if in, _ := config["integrations"].(map[string]any); in["desk"] != nil {
+		t.Errorf("integrations.desk is still %v", in["desk"])
 	}
 	seats := map[string]map[string]any{}
 	roles, _ := config["roles"].([]any)
 	for _, r := range roles {
 		role, _ := r.(map[string]any)
 		in, _ := role["integrations"].(map[string]any)
-		block, _ := in["jira"].(map[string]any)
+		block, _ := in["desk"].(map[string]any)
 		seats[role["handle"].(string)] = block
 	}
 	for _, handle := range []string{"sre-lead", "builder", "writer"} {
 		if seats[handle]["enabled"] != false {
-			t.Errorf("%s is %v at jira after the disconnect, want off", handle, seats[handle]["enabled"])
+			t.Errorf("%s is %v at the desk after the disconnect, want off", handle, seats[handle]["enabled"])
 		}
 	}
-	if role := seats["sre-lead"]["project_role"]; role != "10101" {
-		t.Errorf("sre-lead's project role is %v, want what it was given kept for a reconnect", role)
+	if level := seats["sre-lead"]["level"]; level != "answer" {
+		t.Errorf("sre-lead's level is %v, want what it was given kept for a reconnect", level)
 	}
 	if seats["reviewer"] != nil {
 		t.Errorf("the reviewer, who had no block, was given one: %v", seats["reviewer"])

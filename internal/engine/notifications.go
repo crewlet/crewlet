@@ -23,7 +23,6 @@ import (
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/topics"
-	"github.com/crewlet/crewlet/internal/slack"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -95,14 +94,11 @@ type notifications struct {
 	// ([Engine.reconcileModules]).
 	modules map[string]bool
 
-	// slack is the vendor chat surface.
-	slack *slack.Transport
-
-	// chatStatus is the working-indicator driver of a chat that no transport
-	// carries, and chatStatusOf what it was built of: the engine's own, over
-	// the attached live hub ([Engine.SetChatLive]), or connectedChat, the
-	// connection that the company talks with people on. Each is nil where the
-	// company is on another chat. See [Engine.applyChatStatus].
+	// chatStatus is the working-indicator driver of the company's chat, and
+	// chatStatusOf what it was built of: the engine's own, over the attached
+	// live hub ([Engine.SetChatLive]), or connectedChat, the connection that
+	// the company talks with people on. Each is nil where the company is on
+	// another chat. See [Engine.applyChatStatus].
 	chatStatus    *notify.StatusDriver
 	chatStatusOf  chatStatusOf
 	connectedChat *connection.Chat
@@ -180,9 +176,6 @@ func (e *Engine) Status() *notify.Statuses {
 	e.notify.mu.Lock()
 	defer e.notify.mu.Unlock()
 	var drivers []*notify.StatusDriver
-	if e.notify.slack != nil {
-		drivers = append(drivers, e.notify.slack.Status())
-	}
 	if e.notify.chatStatus != nil {
 		drivers = append(drivers, e.notify.chatStatus)
 	}
@@ -221,11 +214,11 @@ func statusPhrases(p config.StatusPhrases) notify.Phrases {
 	})
 }
 
-// applyChatStatus brings the working indicator of a chat that no transport
-// carries in line with c, as `chat.typing_status` and `chat.status_phrases`
-// have it: a driver over the attached hub wherever the company runs Chatlet —
-// on every node, not only data nodes, since a node holding no data runs
-// Chatlet seats too (remote.go) — or over the connection it is on.
+// applyChatStatus brings the working indicator of the company's chat in line
+// with c, as `chat.typing_status` and `chat.status_phrases` have it: a driver
+// over the attached hub wherever the company runs Chatlet — on every node, not
+// only data nodes, since a node holding no data runs Chatlet seats too
+// (remote.go) — or over the connection it is on.
 //
 // Called at boot from [Engine.startNotifications], on every apply, and when a
 // hub is attached ([New] starts notifications before one can be). Replacing
@@ -308,9 +301,6 @@ func (e *Engine) ChatThreads() *notify.ThreadReaders {
 	e.notify.mu.Lock()
 	defer e.notify.mu.Unlock()
 	var readers []notify.ThreadReader
-	if e.notify.slack != nil {
-		readers = append(readers, e.notify.slack)
-	}
 	if chatletReader != nil {
 		readers = append(readers, chatletReader)
 	}
@@ -406,20 +396,10 @@ func (e *Engine) rebuildPartiesLocked(c *Company, standing notify.Standing) {
 		e.notify.jira.register(reg, c, e.resolver())
 	}
 
-	e.notify.mu.Lock()
-	hosted := e.notify.slack
-	e.notify.mu.Unlock()
-
-	// The chat identities are CARRIED ACROSS, not rebuilt: they are facts about
-	// a live server the transport resolved at connect, and losing them would
-	// annotate every agent's own message as a stranger's. BEFORE THE SWAP, so the
-	// published registry never answers an agent's bot as a stranger; a seat
-	// connecting meanwhile registers into the registry about to be published.
-	if hosted != nil {
-		hosted.Reregister(reg)
-	}
-	// And who each agent is at the apps the company connected, for the same
-	// reason: a fact of the ledger, not of this revision.
+	// Who each agent is at the apps the company connected is CARRIED ACROSS, not
+	// rebuilt: it is a fact of the ledger, not of this revision, and losing it
+	// would annotate every agent's own message as a stranger's. BEFORE THE SWAP, so
+	// the published registry never answers an agent's account as a stranger.
 	if e.notify.accounts != nil {
 		reg.SetAccounts(e.notify.accounts)
 	}
@@ -473,20 +453,6 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 		parsers []notify.Parser
 		prompts []notify.Prompt
 	)
-	if c.Config.Integrations.Slack != nil {
-		transport, err := e.startSlack(ctx, c)
-		if err != nil {
-			// The company runs WITHOUT that surface rather than not at all: a
-			// revoked token or an uninstalled app is an ordinary state, and
-			// refusing would take every seat's scheduled and tracker work down too.
-			log.ErrorContext(ctx, "slack_unavailable", "error", err.Error(),
-				"detail", "the company is running without its hosted chat surface")
-		}
-		if transport != nil {
-			parsers = append(parsers, transport.Parser())
-			prompts = append(prompts, transport.Prompt())
-		}
-	}
 	if j := c.Config.Integrations.Jira; j != nil {
 		parser, err := e.startJira(ctx, c, j)
 		if err != nil {
@@ -522,8 +488,7 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 	parsers, prompts = append(parsers, moduleParsers...), append(prompts, modulePrompts...)
 	e.routeModules(moduleParsers)
 
-	// And the working indicator of a chat that no transport carries
-	// ([Engine.applyChatStatus]).
+	// And the working indicator of the company's chat ([Engine.applyChatStatus]).
 	e.applyChatStatus(ctx, c)
 
 	// The native backends' edge last, so a vendor parser stays first. The order
@@ -666,25 +631,12 @@ func (e *Engine) RouteInbound(_ context.Context, parsers []notify.Parser, prompt
 // here, not at the call site, keeps the security property in the engine:
 // passing the config through unresolved verifies against the literal
 // "${JIRA_WEBHOOK_SECRET}".
-//
-// Built once per published company, keyed on its identity as [Engine.indexes]
-// is: it walks every seat and resolves each `${VAR}`, on every webhook's path,
-// and depends only on the company and the resolver snapshot, which move only
-// on a publish (a rotation re-activates). Lazy, so a node serving no webhooks
-// never builds it; the returned map is shared, for readers only.
 func (e *Engine) WebhookSecrets() webhooks.Secrets {
 	company := e.Company()
 	if company == nil {
 		return webhooks.Secrets{}
 	}
-	e.hooks.mu.Lock()
-	defer e.hooks.mu.Unlock()
-	if e.hooks.built == company {
-		return e.hooks.material
-	}
-	e.hooks.material = webhooks.SecretsOf(company.Config, company.Org, e.Resolve)
-	e.hooks.built = company
-	return e.hooks.material
+	return webhooks.SecretsOf(company.Config, e.Resolve)
 }
 
 // VerifiableSources lists the integrations whose RESOLVED material can
@@ -717,20 +669,6 @@ func (e *Engine) IngressHolds() map[string]string {
 // AtlassianCloudIDs is the process's one reader of a url-named Cloud site's
 // cloud id, for the Forge route and setup to share with the engine.
 func (e *Engine) AtlassianCloudIDs() *atlassian.CloudIDs { return e.cloudIDs }
-
-// followStore is the durable thread-follow state, or nil with no
-// coordination store.
-//
-// THE FLEET'S, not this node's: the notification group is a competing
-// consumer, so the next reply in a thread may land on any node, which must
-// see the follow (ADR-0003). Nil turns thread routing OFF rather than holding
-// follows in memory, which a restart would silently lose.
-func (e *Engine) followStore() notify.FollowStore {
-	if e.backends.Fleet == nil {
-		return nil
-	}
-	return e.backends.Fleet
-}
 
 // notifyValve is the shared per-seat notification cap, or nil with no
 // coordination store.
@@ -799,9 +737,8 @@ func (e *Engine) resumeInbound(ctx context.Context) {
 func (e *Engine) stopNotifications(ctx context.Context) {
 	e.notify.mu.Lock()
 	service := e.notify.service
-	hosted := e.notify.slack
 	chatStatus := e.notify.chatStatus
-	e.notify.slack, e.notify.connectedChat = nil, nil
+	e.notify.connectedChat = nil
 	e.notify.chatStatus, e.notify.chatStatusOf = nil, chatStatusOf{}
 	e.notify.mu.Unlock()
 	if service != nil {
@@ -818,11 +755,6 @@ func (e *Engine) stopNotifications(ctx context.Context) {
 		// Else the chat would show a seat working on a turn this process is
 		// about to stop running.
 		chatStatus.Stop(ctx)
-	}
-	if hosted != nil {
-		// Nothing to disconnect, but a raised working indicator would outlive
-		// the process until Slack expired it.
-		hosted.Stop(ctx)
 	}
 }
 

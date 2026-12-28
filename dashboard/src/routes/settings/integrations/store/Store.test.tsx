@@ -238,11 +238,11 @@ test("the store lists the engine's own and other people's, who made them named",
   await open(STORE);
   const stripe = (await screen.findByRole("link", { name: "Stripe" })).closest("li")!;
   expect(stripe.textContent).toContain("by acme");
-  expect(screen.getByRole("link", { name: "Slack" }).getAttribute("href")).toBe(
-    "#/company/integrations/slack",
+  expect(screen.getByRole("link", { name: "Jira" }).getAttribute("href")).toBe(
+    "#/company/integrations/jira",
   );
   fireEvent.click(screen.getByRole("radio", { name: "Payments" }));
-  expect(screen.queryByRole("link", { name: "Slack" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "Jira" })).toBeNull();
   expect(screen.getByRole("link", { name: "Stripe" })).toBeTruthy();
 });
 
@@ -556,7 +556,7 @@ test("without the store, what is installed and what comes with Crewlet stand", a
   });
   expect(await screen.findByText("The store can't be reached")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Slack" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Jira" })).toBeTruthy();
   const list = screen.getByRole("navigation", { name: "Integrations" });
   expect(
     within(list)

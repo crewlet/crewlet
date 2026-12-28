@@ -91,7 +91,7 @@ func TestASignedTimestampBoundsTheReplay(t *testing.T) {
 	// Without the window a captured delivery replays forever, correctly
 	// signed. A FUTURE stamp is as suspect as an old one: it is what a
 	// replay looks like against a node whose clock ran slow.
-	body := []byte(`{"type":"event_callback","event_id":"E1","event":{"type":"message"}}`)
+	body := []byte(trackerComment)
 	cases := []struct {
 		name string
 		at   time.Time
@@ -104,10 +104,10 @@ func TestASignedTimestampBoundsTheReplay(t *testing.T) {
 		{"a day old", pinned.Add(-24 * time.Hour), http.StatusUnauthorized},
 	}
 	for _, tc := range cases {
-		t.Run("slack/"+tc.name, func(t *testing.T) {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			e := newEdge(t)
-			res := e.post(t, "/webhooks/slack/ceo", body, slackDelivery(body, "slack-secret", tc.at))
+			e := newEdge(t, oneTracker(t).option)
+			res := e.post(t, "/webhooks/tracker", body, trackerDelivery(body, tc.at, "d-1"))
 			if res.Code != tc.want {
 				t.Errorf("got %d, want %d", res.Code, tc.want)
 			}
@@ -115,17 +115,15 @@ func TestASignedTimestampBoundsTheReplay(t *testing.T) {
 	}
 }
 
-func TestASlackTimestampThatIsNotANumberIsRefused(t *testing.T) {
+func TestATimestampThatIsNotANumberIsRefused(t *testing.T) {
 	t.Parallel()
-	e := newEdge(t)
-	body := []byte(`{"type":"event_callback"}`)
-	headers := slackDelivery(body, "slack-secret", pinned)
+	e := newEdge(t, oneTracker(t).option)
+	body := []byte(trackerComment)
+	headers := trackerDelivery(body, pinned, "d-1")
 	// Re-signed with the bad stamp, so the only thing wrong is the stamp.
-	headers["X-Slack-Request-Timestamp"] = "not-a-number"
-	signed := append([]byte("v0:not-a-number:"), body...)
-	headers["X-Slack-Signature"] = "v0=" + hexMAC("slack-secret", signed)
+	headers["X-Tracker-Signature"] = "t=not-a-number,v1=" + hexMAC(trackerSecret, append([]byte("not-a-number."), body...))
 
-	if got := e.post(t, "/webhooks/slack/ceo", body, headers).Code; got != http.StatusUnauthorized {
+	if got := e.post(t, "/webhooks/tracker", body, headers).Code; got != http.StatusUnauthorized {
 		t.Errorf("got %d, want 401 — an unparseable stamp bounds nothing", got)
 	}
 }

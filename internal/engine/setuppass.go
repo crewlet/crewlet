@@ -31,43 +31,16 @@ import (
 
 // setupPasses are the third-party apps this build can provision over the API.
 //
-// The per-agent identities of Slack (app
-// manifest, D11; the install stays a person's click), Google Cloud and SSH are the access sync's alone.
+// The per-agent identities of Google Cloud and SSH are the access sync's alone.
 func (e *Engine) setupPasses() []setup.Pass {
 	return []setup.Pass{
-		&slackPass{engine: e},
 		&jiraPass{engine: e},
 		&confluencePass{engine: e},
 		&googleCloudPass{engine: e},
 		&sshPass{engine: e},
 		&metaAdsPass{engine: e},
-		&googleGrowthPass{engine: e, kind: integration.KindGooglePlay, name: "Google Play"},
 		&atlassianPass{engine: e},
 	}
-}
-
-// slackPass runs the access sync for every agent's own Slack app. The company
-// has nothing at Slack to converge (each app's Request URL is typed by a
-// person, [integration.IngressOperator]), so its company half answers only
-// whether the company runs Slack.
-type slackPass struct{ engine *Engine }
-
-func (*slackPass) Kind() integration.Kind { return integration.KindSlack }
-
-// Needs is nil: the app-configuration token is held in the company document.
-func (*slackPass) Needs() *setup.Requirement { return nil }
-
-// Run is the agents' own access ([Engine.withSeatAccess]).
-func (p *slackPass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
-	return p.engine.withSeatAccess(ctx, p.Kind(), in, p.run)
-}
-
-func (p *slackPass) run(ctx context.Context, _ setup.PassInput) ([]integration.Finding, error) {
-	company := p.engine.Company()
-	if company == nil || company.Config.Integrations.Slack == nil {
-		return nil, integration.ErrNotConfigured
-	}
-	return p.engine.slackDeliveriesMissed(ctx), nil
 }
 
 // atlassianPass creates one Atlassian service account per agent. It is its

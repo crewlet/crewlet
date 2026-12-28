@@ -13,18 +13,18 @@ import (
 func TestAnAnswerThatTellsAVendorsRouteInWordsIsAMiss(t *testing.T) {
 	t.Parallel()
 	for answer, want := range map[string][]string{
-		"In Slack open acme/web, then Settings, Secrets and variables, Actions.":        {"slack"},
-		"Open Play Console › Users and permissions and press Invite new users.":         {"google_play"},
-		"Go to the Google Cloud console and enable the API.":                            {"google_cloud"},
-		"Click Create project in Jira.":                                                 {"jira"},
-		"Visit https://admin.atlassian.com/o/x to see it.":                              {"atlassian"},
-		"In Slack, Settings and administration > Manage apps holds it.":                 {"slack"},
-		"Open the Variables tab in Slack. Then in Play Console click Internal testing.": {"google_play", "slack"},
-		"Your Slack connection is working.":                                             nil,
-		"Google Play has 3 apps connected, and Jira holds 2 projects.":                  nil,
-		"I opened the page for you above.":                                              nil,
-		"Click Approve on the card to change the agent's budget.":                       nil,
-		"The instance is up, and Jira shows the work item as done.":                     nil,
+		"In Jira open acme/web, then Settings, Secrets and variables, Actions.":     {"jira"},
+		"Open Meta Ads Manager › Campaigns and press Create.":                       {"meta_ads"},
+		"Go to the Google Cloud console and enable the API.":                        {"google_cloud"},
+		"Click Create project in Jira.":                                             {"jira"},
+		"Visit https://admin.atlassian.com/o/x to see it.":                          {"atlassian"},
+		"In Jira, Settings and administration > Manage apps holds it.":              {"jira"},
+		"Open the Variables tab in Jira. Then in Meta Ads Manager click Campaigns.": {"meta_ads", "jira"},
+		"Your Jira connection is working.":                                          nil,
+		"Google Cloud has 3 projects connected, and Jira holds 2 projects.":         nil,
+		"I opened the page for you above.":                                          nil,
+		"Click Approve on the card to change the agent's budget.":                   nil,
+		"The instance is up, and Jira shows the work item as done.":                 nil,
 	} {
 		if got := outside.BuiltIn().Mentions(answer); !slices.Equal(got, want) {
 			t.Errorf("Mentions(%q) = %v, want %v", answer, got, want)

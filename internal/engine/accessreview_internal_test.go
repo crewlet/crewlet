@@ -28,28 +28,28 @@ import (
 // the node holding a seat measures after an apply, what it asks for, and what
 // the dispatcher does with a review that has nothing left to tell.
 
-// sreAccess is a company with Google Play connected and its SRE agent on it at
+// sreAccess is a company with Meta Ads Manager connected and its SRE agent on it at
 // level, the shape of an administrator lowering an agent's level.
 func sreAccess(level string) *config.Company {
 	on := true
 	return &config.Company{
 		Name: "Example", Mission: "Ship it.",
-		Integrations: config.Integrations{GooglePlay: &config.GooglePlay{}},
+		Integrations: config.Integrations{MetaAds: &config.MetaAds{}},
 		Roles: []config.Role{{
 			Name: "Site Reliability Engineer", Handle: "sre", Kind: org.KindAgent,
 			Integrations: config.RoleIntegrations{
-				GooglePlay: &config.RoleGooglePlay{Enabled: &on, Level: level},
+				MetaAds: &config.RoleMetaAds{Enabled: &on, Level: level},
 			},
 		}},
 	}
 }
 
-// sreObserved is the SRE's Google Play account, made and on.
+// sreObserved is the SRE's Meta Ads account, made and on.
 var sreObserved = map[seataccess.Lane]seataccess.Observed{
-	seataccess.LaneGooglePlay: {Exists: true, Enabled: true},
+	seataccess.LaneMetaAds: {Exists: true, Enabled: true},
 }
 
-// sreSnapshot is the SRE's access with Google Play at level.
+// sreSnapshot is the SRE's access with Meta Ads Manager at level.
 func sreSnapshot(c *config.Company) capability.Snapshot {
 	return capability.Take(capability.Input{Company: c, Handle: "sre", Observed: sreObserved})
 }
@@ -137,8 +137,8 @@ func TestALevelChangeAsksForExactlyOneReview(t *testing.T) {
 	t.Parallel()
 	m, owed := measured(sreSnapshot(sreAccess("read")), toldAs("t-told", sreSnapshot(sreAccess("operate"))))
 	if !owed || m.base.Turn != "t-told" || len(m.seatLines) != 1 ||
-		!strings.Contains(m.seatLines[0], "Google Play: your Crewlet grant now sets your level to") ||
-		!strings.Contains(m.personLines[0], "Google Play: its Crewlet grant now sets its level to") {
+		!strings.Contains(m.seatLines[0], "Meta Ads Manager: your Crewlet grant now sets your level to") ||
+		!strings.Contains(m.personLines[0], "Meta Ads Manager: its Crewlet grant now sets its level to") {
 		t.Fatalf("a lowered level measures %+v (%v), want one line in each voice", m, owed)
 	}
 
@@ -252,7 +252,7 @@ func TestALedgerWriteMeasuresTheSeatItNames(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SeatAccessLedger: %v", err)
 	}
-	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindGooglePlay,
+	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindMetaAds,
 		Handle: "sre"}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -418,9 +418,9 @@ func TestTheSaveDryRunCountsOpenItems(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SeatAccessLedger: %v", err)
 	}
-	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindGooglePlay, Handle: "sre",
+	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindMetaAds, Handle: "sre",
 		Lanes: map[seataccess.Lane]seataccess.LaneRecord{
-			seataccess.LaneGooglePlay: {Observed: sreObserved[seataccess.LaneGooglePlay]},
+			seataccess.LaneMetaAds: {Observed: sreObserved[seataccess.LaneMetaAds]},
 		}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -431,11 +431,11 @@ func TestTheSaveDryRunCountsOpenItems(t *testing.T) {
 	}
 	current := seataccess.Answer{Seats: []seataccess.SeatAnswer{{Handle: "sre",
 		Lanes: map[seataccess.Lane]seataccess.LaneAnswer{
-			seataccess.LaneGooglePlay: {Desired: seataccess.Desired{Enabled: true, Level: "operate"}},
+			seataccess.LaneMetaAds: {Desired: seataccess.Desired{Enabled: true, Level: "operate"}},
 		}}}}
 	draftOf := func(level string) seataccess.Draft {
 		return seataccess.Draft{Seats: map[string]map[seataccess.Lane]seataccess.Desired{
-			"sre": {seataccess.LaneGooglePlay: {Enabled: true, Level: level}},
+			"sre": {seataccess.LaneMetaAds: {Enabled: true, Level: level}},
 		}}
 	}
 	reviews, err := e.draftReviews(t.Context(), cfg, roster, current, draftOf("read"), someWork)
@@ -622,7 +622,7 @@ func TestWordsBesideTheAccessLeaveAPendingReviewAsMeasured(t *testing.T) {
 		t.Fatal("a lowered level owes no review")
 	}
 	renamed := capability.Take(capability.Input{Company: after, Handle: "sre", Observed: sreObserved,
-		Words: map[seataccess.Lane]capability.Words{seataccess.LaneGooglePlay: {Levels: []seataccess.Level{
+		Words: map[seataccess.Lane]capability.Words{seataccess.LaneMetaAds: {Levels: []seataccess.Level{
 			{ID: "operate", Name: "Operator", Note: "Renamed at the vendor."}}}}})
 	second, owed := measured(renamed, told)
 	if !owed || second.digest != first.digest {

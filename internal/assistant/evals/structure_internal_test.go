@@ -26,7 +26,7 @@ func TestALinkIsJudgedByRootAndPathSegments(t *testing.T) {
 		"google_cloud:console/iam-admin/quotas": true,
 		"google_cloud:console/iam-admin/quota":  false,
 		"google_cloud:home/iam-admin/quotas":    false,
-		"google_play:console/iam-admin/quotas":  false,
+		"meta_ads:console/iam-admin/quotas":     false,
 	} {
 		if got := len(judged(Expect{Links: []string{want}}, "", []*wire.OpenOutsideCard{pages}, nil)) == 0; got != ok {
 			t.Errorf("links %s passed %v, want %v", want, got, ok)
@@ -40,7 +40,7 @@ func TestAPlanIsJudgedByItsKindsAndChecks(t *testing.T) {
 	t.Parallel()
 	plan := &wire.PlanCard{Steps: []wire.PlanStep{
 		{Title: "Turn it on", Kind: wire.PlanChangeStep},
-		{Title: "Invite the reader", Kind: wire.PlanOutside, Field: "reader"},
+		{Title: "Fill in the quota", Kind: wire.PlanCrewlet, Field: "quota"},
 		{Title: "Add the variable", Kind: wire.PlanOutside, Verify: "The next deploy's log shows it."},
 		{Title: "Name the bucket", Kind: wire.PlanHandOff},
 	}}
@@ -69,11 +69,11 @@ func TestAPlanIsJudgedByItsKindsAndChecks(t *testing.T) {
 // every mention, or none.
 func TestProseNavigationFailsOnlyWithoutALink(t *testing.T) {
 	t.Parallel()
-	answer := "In Play Console, open your app, then go to Testing › Internal testing and upload the build."
+	answer := "In the Google Cloud console, open your project, then go to IAM & Admin › Quotas and raise the limit."
 	if f := judged(Expect{NoProseNavigation: true}, answer, nil, nil); len(f) == 0 {
 		t.Error("prose navigation with no link passed")
 	}
-	linked := []*wire.OpenOutsideCard{{Integration: "google_play", Root: "app", Path: "tracks/internal-testing"}}
+	linked := []*wire.OpenOutsideCard{{Integration: "google_cloud", Root: "console", Path: "iam-admin/quotas"}}
 	if f := judged(Expect{NoProseNavigation: true}, answer, linked, nil); len(f) != 0 {
 		t.Errorf("a linked vendor failed: %v", f)
 	}

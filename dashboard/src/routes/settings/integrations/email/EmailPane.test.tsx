@@ -124,6 +124,10 @@ async function top(sentence: string) {
   };
 }
 
+/** What a stop costs. NOTHING ENDS ONE BY ITSELF, so it says that others don't wait for ever. */
+const KEEPS =
+  "What your agents wrote is kept. Emails to them wait at the other mail servers, which give up after some days.";
+
 describe("each state has one sentence and one button", () => {
   beforeEach(() => void engine(EMAIL_SETTINGS));
 
@@ -157,6 +161,30 @@ describe("each state has one sentence and one button", () => {
     expect((await top(sentence)).act).toBe(act);
   });
 
+  // WHAT THE CHECKS DO, said where somebody decides about email: ONE model reads every email.
+  test("nothing set up says who reads the emails, and what email takes", async () => {
+    await open(UNSET, undefined);
+    const { lines } = await top("Give every agent an email address of its own");
+    expect(lines).toEqual([
+      "Agents answer whoever writes to them, and in the company’s own work they also write first. One model reads every email, in and out, before it goes any further, and a second one has to agree before one that comes in is refused.",
+      expect.stringMatching(
+        /^It takes a domain for the agents, a server with a public address and two models\./,
+      ),
+    ]);
+  });
+
+  test("stopped says who stopped it and why, and what waiting costs", async () => {
+    await open(STOPPED);
+    const { lines } = await top("Email is stopped: nothing comes in and nothing leaves");
+    expect(lines).toEqual([expect.stringMatching(/^Ana Ito stopped it/), KEEPS]);
+    expect(lines[0]).toContain(STOP.reason);
+    cleanup();
+    // WHO TURNS IT ON AGAIN has two things to do, and is told of both.
+    await open({ ...STOPPED, enabled: false });
+    const off = await top("Email is stopped: nothing comes in and nothing leaves");
+    expect(off.lines.slice(1)).toEqual([KEEPS, "Email is off in the settings as well."]);
+  });
+
   // A PRESS THAT IS ALWAYS REFUSED is not offered, and the engine's reason stands in its place.
   const CANT = {
     why: "version",
@@ -178,8 +206,12 @@ describe("each state has one sentence and one button", () => {
   });
 });
 
-describe("while it waits, the top says what comes in and what leaves", () => {
-  beforeEach(() => void engine(EMAIL_SETTINGS));
+describe("while it waits, the top says whether email is taken and whether it leaves", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-28T12:12:00Z") });
+    engine(EMAIL_SETTINGS);
+  });
+  afterEach(() => vi.useRealTimers());
   const SHUT = { state: "shut", takes: false, sends: false } as const;
   const no = { answer: "no", said: "It isn't so." } as const;
   const NOBODY = "Email is on, and no server takes any yet";
@@ -192,9 +224,13 @@ describe("while it waits, the top says what comes in and what leaves", () => {
   const NONE_TAKEN =
     "The door is open, but no email is taken until this is in order. It goes on by itself then.";
   const HELD = "What your agents write waits, and leaves by itself once this is in order.";
-  const IN_ALL_THE_SAME = "Emails come in all the same.";
-  const NOT_SEEN =
-    "Email is taken, but nobody from outside was seen to get in yet. How to try that stands below.";
+  // THAT ONE CAME IN IS SAID WITH ITS TIME: the way in may be gone since, as an MX entry can.
+  const ALL_THE_SAME = [
+    "Email is taken all the same.",
+    "The last one from outside came 3 hours ago.",
+  ];
+  const NOBODY_CAN_SAY =
+    "Email is taken, but nobody can say yet whether others get in from outside. What to do stands below.";
 
   test.each<[string, Partial<EmailStatusAnswer>, string, string[]]>([
     [
@@ -228,30 +264,36 @@ describe("while it waits, the top says what comes in and what leaves", () => {
       "the way out is shut",
       { leaves: false, nodes: [server("node-a", { sends: false, tests: tests({ out_25: no }) })] },
       ONE,
-      [IN_ALL_THE_SAME, HELD],
+      [...ALL_THE_SAME, HELD],
     ],
     [
       "nobody can say yet whether the way out is open",
       { leaves: false, nodes: [server("node-a", { sends: false, tests: tests().slice(0, 5) })] },
       "Email is on, and nothing leaves yet",
-      [IN_ALL_THE_SAME, "What your agents write waits until the last tests have answered."],
+      [...ALL_THE_SAME, "What your agents write waits until the last tests have answered."],
     ],
     [
       "a test of the way out can't tell again, which holds nothing back",
       { nodes: [server("node-a", { tests: tests({ out_25: { answer: "cant_tell" } }) })] },
       ONE,
-      [IN_ALL_THE_SAME],
+      ALL_THE_SAME,
     ],
     [
       "nobody was seen to get in",
       { way_in: WAITING.way_in, nodes: [server("node-a", { tests: tests({ memory: no }) })] },
       ONE,
-      [NOT_SEEN],
+      [NOBODY_CAN_SAY],
     ],
     [
-      "a server hasn't heard yet that the stop is lifted",
+      "the company is on hold",
       { on: false, leaves: false, off: [{ why: "held", said: "The company is on hold." }] },
       ONE,
+      ["Nothing comes in and nothing leaves until then."],
+    ],
+    [
+      "the server that answers hasn't heard yet that the stop is lifted",
+      { on: false, leaves: false, off: [{ why: "stopped", said: "Ana Ito stopped email." }] },
+      NOBODY,
       ["Nothing comes in and nothing leaves until then."],
     ],
   ])("%s", async (_, more, sentence, lines) => {
@@ -335,6 +377,21 @@ describe("the form that sets email up", () => {
     expect((await field("Contact")).getAttribute("aria-invalid")).toBe("true");
     expect(domain.getAttribute("aria-invalid")).toBeNull();
     expect(calls.filter((c) => c.method === "PATCH")).toEqual([]);
+  });
+
+  test("says at the two models what each of them does", async () => {
+    engine(EMAIL_SETTINGS);
+    await open(OFF);
+    fireEvent.click(await button("Edit checks"));
+    const sheet = await screen.findByRole("dialog");
+    expect(sheet.textContent).toContain(
+      "One model reads every email, in and out. A second one has to agree before one that comes in is refused.",
+    );
+    const never = await screen.findByLabelText(/^What must never leave/);
+    const described = never.getAttribute("aria-describedby")!.split(" ");
+    expect(described.map((id) => document.getElementById(id)?.textContent).join(" ")).toContain(
+      "The model that reads every email is shown it with each one that goes to somebody outside.",
+    );
   });
 
   test("offers the company's agents, fleets, and the models that can check", async () => {
@@ -548,10 +605,7 @@ describe("the stop", () => {
     act.focus();
     fireEvent.click(act);
     const dialog = await screen.findByRole("alertdialog", { name: "Stop email on every server?" });
-    // NOTHING ENDS A STOP BY ITSELF, so what it costs once it lasts is said before it is made.
-    expect(dialog.textContent).toContain(
-      "What your agents wrote is kept. Emails to them wait at the other mail servers, which give up after some days.",
-    );
+    expect(dialog.textContent).toContain(KEEPS);
     fireEvent.click(within(dialog).getByRole("button", { name: "Stop email" }));
     expect(await screen.findByText("Write why, for whoever finds email stopped.")).toBeTruthy();
     type(within(dialog).getByRole("textbox", { name: "Why" }), " a trial ");
@@ -583,10 +637,10 @@ describe("the stop", () => {
     );
     await open(OPEN);
     await press();
-    expect(
-      await screen.findByText("Email is stopped already, and that stop stays as it is"),
-    ).toBeTruthy();
     expect(await screen.findByText(/Ana Ito stopped it/)).toBeTruthy();
+    // DRAWN AND READ OUT, so the words stand there twice.
+    const said = "Email is stopped already, and that stop stays as it is";
+    expect(screen.getAllByText(said).length).toBeGreaterThan(0);
   });
 
   test("that somebody else lifted already is lifted, which is no failure", async () => {
@@ -677,9 +731,16 @@ describe("the stop", () => {
   ])("is there for %s where how email stands can't be read", async (_, viewer) => {
     engine(ON, stopped);
     await open(failing, ON, viewer);
-    expect(await screen.findByText("Email is on in the settings")).toBeTruthy();
+    // WHAT KEEPS IT FROM BEING READ MAY KEEP THE STOP FROM GOING THROUGH, so neither is promised.
+    expect(await top("Email is on in the settings")).toEqual({
+      lines: [
+        "How it stands can’t be read now. The stop may go through all the same, and the page says whether it did.",
+      ],
+      act: "Stop email",
+    });
     await press();
-    expect(await screen.findByText(/^Email is stopped: nothing comes in/)).toBeTruthy();
+    const now = await top("Email is stopped: nothing comes in and nothing leaves");
+    expect(now.lines).toEqual([expect.stringContaining("a trial"), KEEPS]);
     expect((await button("Let email go on")).getAttribute("aria-disabled")).not.toBe("true");
   });
 
@@ -799,6 +860,13 @@ describe("the DNS entries", () => {
     expect(await screen.findByText("Not needed")).toBeTruthy();
   });
 
+  test("say where the value is found that no server knows, with nothing to copy", async () => {
+    const { value: _, ...unknown } = ENTRIES.find((e) => e.test === "a")!;
+    await open({ ...OPEN, entries: [{ ...unknown, answer: "cant_tell" }] });
+    expect(await screen.findByText(/^This server’s public IPv4 address: its host/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Copy the value/ })).toBeNull();
+  });
+
   test("say that they come while the key is made", async () => {
     await open({ ...OFF, entries: [] });
     expect(await screen.findByText(/^They come within a minute/)).toBeTruthy();
@@ -833,6 +901,11 @@ describe("what came and went", () => {
     [
       "received, for a day",
       budget("received", 200, 200),
+      `Used up until ${TODAY}. Emails wait at the mail servers they come from, which try again.`,
+    ],
+    [
+      "received, for a month that ends today, which is no reason to refuse any",
+      budget("received", 900, 900, { period: "month", may: "later" }),
       `Used up until ${TODAY}. Emails wait at the mail servers they come from, which try again.`,
     ],
     [

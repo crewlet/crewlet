@@ -156,10 +156,10 @@ type Options struct {
 	// false where one more is on whose account is not known. It fails where none is yet.
 	Agents func() (handles []string, all bool, err error)
 
-	// Access is what the company gives an agent now, for a call of a tool: a program whose
+	// Access is what the company gives an agent now, and who it works as, for a call of a tool: a program whose
 	// vendor doesn't narrow the agent has to. Nil is for a definition without such a tool or
 	// without an access.
-	Access func(handle string) (Access, error)
+	Access func(handle string) (As, Access, error)
 
 	// Files finds the file that agent named in a call, as far as they may read it, and
 	// reads nothing of it. Its error is a [*growth.Refusal] where they may not or there is

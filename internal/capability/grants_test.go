@@ -9,10 +9,29 @@ import (
 	"github.com/crewlet/crewlet/internal/capability"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	_ "github.com/crewlet/crewlet/internal/googlecloud" // registers a lane that takes grants
+	_ "github.com/crewlet/crewlet/internal/googlecloud" // names the levels TestEveryKindOfChangeIsTold reads
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
+
+// robots is the module these cases give an agent single permissions at, beside a level.
+const robots = seataccess.Lane("robots")
+
+// atRobots is [company] with the robots connected too, and its SRE there as part says.
+func atRobots(t *testing.T, part config.RoleConnection) *config.Company {
+	t.Helper()
+	const digest = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	c := company()
+	c.Modules["robots"] = config.Module{Source: "ghcr.io/acme/crewlet-robots", Version: "1.0.0", Digest: digest}
+	c.Integrations.Connections["robots"] = config.Connection{}
+	c.Roles[0].Integrations.Connections["robots"] = part
+	if err := c.AttachModules(t.Context(), moduletest.Packages{
+		moduletest.Digest: hubOffers, digest: moduletest.Robots}); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
 
 // A SEAT IS TOLD THE GRANTS ITS CREDENTIAL HOLDS, each with where it applies,
 // when it lapses and the one change it was asked for, and how to ask for one
@@ -24,32 +43,31 @@ import (
 func TestASeatIsToldTheGrantsItsCredentialHolds(t *testing.T) {
 	t.Parallel()
 	lapse := time.Date(2026, 11, 15, 18, 0, 0, 0, time.UTC)
-	// with is the SRE on Google Cloud, its document storing two grants and its
+	// with is the SRE on the robots, its document storing two grants and its
 	// credential holding held.
 	with := func(held ...seataccess.Grant) capability.Snapshot {
-		c := company()
-		c.Roles[0].Integrations.GoogleCloud = &config.RoleGoogleCloud{Enabled: on(), Level: "viewer", Grants: []config.SeatGrant{
-			{ID: "gaaaaaaaaaa", Permission: "roles/pubsub.editor", Scope: []string{"acme-prod"},
+		c := atRobots(t, config.RoleConnection{Enabled: on(), Level: "view", Grants: []config.SeatGrant{
+			{ID: "gaaaaaaaaaa", Permission: "logs.write", Scope: []string{"acme-prod"},
 				ExpiresAt: config.SeatGrantLapseIn(fleettime.New(func() time.Time { return lapse }, nil), 0), Target: "orders"},
-			{ID: "gbbbbbbbbbb", Permission: "roles/dns.admin"},
-		}}
+			{ID: "gbbbbbbbbbb", Permission: "members.write"},
+		}})
 		in := input(c)
-		in.Observed[seataccess.LaneGoogleCloud] = seataccess.Observed{Exists: true, Enabled: true, Grants: held,
-			Credential: &seataccess.Credential{Variable: "GOOGLE_SEAT_SRE", MintedAt: time.Unix(1, 0)}}
+		in.Observed[robots] = seataccess.Observed{Exists: true, Enabled: true, Grants: held,
+			Credential: &seataccess.Credential{Variable: "ROBOTS_SEAT_SRE", MintedAt: time.Unix(1, 0)}}
 		return capability.Take(in)
 	}
-	now := with(seataccess.Grant{Permission: "roles/pubsub.editor", Scope: []string{"acme-prod"}})
+	now := with(seataccess.Grant{Permission: "logs.write", Scope: []string{"acme-prod"}})
 	text := capability.YourAccess(now, []string{toolname.RequestAccess})
 	for _, want := range []string{
-		"Beside it: roles/pubsub.editor on acme-prod until 2026-11-15 18:00 UTC, for one change to orders.",
-		"When Google Cloud refuses a call for a permission you lack (403 `PERMISSION_DENIED`, naming the permission), ask for " +
+		"Beside it: logs.write on acme-prod until 2026-11-15 18:00 UTC, for one change to orders.",
+		"When Acme Robots refuses a call for a permission you lack (403 and the name of the permission), ask for " +
 			"that one permission with request_access",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("Your access lacks %q:\n%s", want, text)
 		}
 	}
-	if strings.Contains(text, "roles/dns.admin") {
+	if strings.Contains(text, "members.write") {
 		t.Errorf("a grant the token does not hold yet was told:\n%s", text)
 	}
 
@@ -87,12 +105,11 @@ func TestASeatIsToldTheGrantsItsCredentialHolds(t *testing.T) {
 // line, and this goes red.
 func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 	t.Parallel()
-	c := company()
-	c.Roles[0].Integrations.GoogleCloud = &config.RoleGoogleCloud{Enabled: on(), Level: "viewer"}
+	c := atRobots(t, config.RoleConnection{Enabled: on(), Level: "view"})
 	in := input(c)
-	in.Observed[seataccess.LaneGoogleCloud] = seataccess.Observed{Exists: true, Enabled: true}
+	in.Observed[robots] = seataccess.Observed{Exists: true, Enabled: true}
 	snap := capability.Take(in)
-	refused := "When Google Cloud refuses a call for a permission you lack (403 `PERMISSION_DENIED`, naming the permission), "
+	refused := "When Acme Robots refuses a call for a permission you lack (403 and the name of the permission), "
 	for name, tc := range map[string]struct {
 		offered []string
 		named   bool
@@ -101,8 +118,8 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 		"a seat offered it": {[]string{toolname.CommentOnWorkItem, toolname.RequestAccess}, true, []string{
 			"the grant an administrator sets for you, whatever a vendor's own settings say: ask one for more with " +
 				"`request_access`. This is current",
-			refused + "ask for that one permission with request_access: `integration` is `google_cloud`, `permission` is a role, " +
-				"such as `roles/pubsub.editor`",
+			refused + "ask for that one permission with request_access: `integration` is `robots`, `permission` is a permission " +
+				"of the robot's, such as logs.read",
 			"Acme Hub, Agents. Ask for one with request_access: `integration` is `hub`, `permission` its name here, " +
 				"and `level` `read` or `write`.",
 		}},
@@ -110,7 +127,7 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 			"the grant an administrator sets for you, whatever a vendor's own settings say: ask one for more in a " +
 				"message. This is current",
 			refused + "ask an administrator for that one permission in a message; never ask a person to " +
-				"change your credential at Google Cloud by hand.",
+				"change your credential at Acme Robots by hand.",
 		}},
 	} {
 		text := capability.YourAccess(snap, tc.offered)
@@ -133,14 +150,15 @@ func TestYourAccessNamesRequestAccessOnlyToASeatOfferedIt(t *testing.T) {
 // and the others go unnamed.
 func TestYourAccessSpeaksEachGrantLanesOwnWords(t *testing.T) {
 	t.Parallel()
-	lanes := seataccess.GrantLanes(nil)
-	if !slices.Contains(lanes, seataccess.LaneGoogleCloud) {
-		t.Fatalf("grant lanes %v, want Google Cloud among them", lanes)
+	c := atRobots(t, config.RoleConnection{Enabled: on()})
+	lanes := seataccess.GrantLanes(c)
+	if !slices.Contains(lanes, robots) {
+		t.Fatalf("grant lanes %v, want the robots among them", lanes)
 	}
 	for _, lane := range lanes {
-		terms := seataccess.GrantTermsOf(nil, lane)
+		terms := seataccess.GrantTermsOf(c, lane)
 		text := capability.YourAccess(capability.Snapshot{Integrations: []capability.Integration{
-			{Kind: string(lane.Kind()), Lane: string(lane), On: true}}}, []string{toolname.RequestAccess})
+			{Kind: string(lane.Kind()), Lane: string(lane), On: true, GrantTerms: &terms}}}, []string{toolname.RequestAccess})
 		for _, want := range []string{terms.Refusal, terms.Permission, terms.Scope} {
 			if !strings.Contains(text, want) {
 				t.Errorf("a seat with %s is not told %q:\n%s", lane, want, text)

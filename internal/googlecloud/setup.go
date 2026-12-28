@@ -69,8 +69,7 @@ func Requirements(company string, in *config.GoogleCloud, resolve func(string) (
 				"\" and says what to do: run gcloud auth login when Cloud Shell has no active account, or type the ID " +
 				"of a new, empty project when this one runs workloads, holds service accounts Crewlet did not make " +
 				"or cannot be created. It is safe to run again. Crewlet made this key when you started connecting " +
-				"and sealed it as " + FederationKeySecret + "; Google holds only its public half. The block stays " +
-				"the same when you turn on another Google product."),
+				"and sealed it as " + FederationKeySecret + "; Google holds only its public half."),
 			CheckNote: "It is tested with the provider.",
 			Blocks:    integration.FindingCredentialMissing,
 		},

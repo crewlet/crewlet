@@ -59,23 +59,22 @@ func (c *companySettings) serve(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// THE SWITCH IS ONE CHANGE OF THE SETTINGS, over the settings that were read and of nothing else in
-// them, however large they are. Before it is on, whoever turns it on reads what is known to keep every
-// door shut, each with what to do: a stop that stands, that no node can be a mail server, and that the
-// server's name leads to none. What the other entries in the DNS lack, once for each kind, holds back
-// only what agents send. An entry that nobody can judge yet is no fault, and stands apart as well. None of it stops the change, since a door opens by itself later. Whoever turns it on
-// twice reads it again, but not beside a server that takes email. Either way they read that a file of
-// theirs has to say the same.
+// THE SWITCH IS ONE CHANGE OF THE SETTINGS, over the settings that were read and of nothing else in them,
+// however large they are. Whoever turns it on, a second time too, reads first what stands in the way, each
+// with what to do: what keeps every door shut, which of the DNS is the server's own name alone, then the
+// entries that hold back what agents send, once for each kind, then those that nobody can judge yet. None
+// of it stops the change, and none is printed beside a server that takes email. Either way they read that
+// a file of theirs has to say the same.
 //
 // Mutation: change the settings without the version that was read, or read no more of them than of any
-// answer; say nothing of what is missing, or name among it an advice or what nobody can judge; keep it
-// from whoever turns on what is on, or say it beside an open door.
+// answer; say nothing of what is missing, name an advice among it, or say that a door waits for what
+// holds back sending alone; keep it from whoever turns on what is on, or say it beside an open door.
 func TestEmailIsTurnedOnAndOffInTheSettings(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
 	n.settings = &companySettings{revision: "rev-1", weight: maxNodeResponseBytes}
 	entry := func(test string, answer coord.MailAnswer) engine.EmailEntry {
-		return engine.EmailEntry{Entry: mailready.Entry{Test: test}, Answer: answer, Said: "Add the " + test + " entry."}
+		return engine.EmailEntry{Entry: mailready.Entry{Test: test, Name: "mx.example.com"}, Answer: answer, Said: "Add the " + test + " entry."}
 	}
 	n.status = queries.EmailStatus{Off: []engine.EmailOff{{Why: engine.EmailOffSwitch, Said: "Email is off.", Do: "Turn it on."},
 		{Why: engine.EmailOffStopped, Said: "Email is stopped.", Do: "Lift the stop."}},
@@ -101,6 +100,16 @@ func TestEmailIsTurnedOnAndOffInTheSettings(t *testing.T) {
 	if !slices.Equal(n.settings.changes, want) {
 		t.Errorf("the settings were changed by %q, want %q", n.settings.changes, want)
 	}
+	// With another name for the way out nobody can tell from the answer which of the two it is about.
+	other := entry("a", coord.MailNo)
+	other.Name = "out.example.com"
+	entries := n.status.Entries
+	n.status.Entries = slices.Insert(slices.Clone(entries), 2, other)
+	if out, err := n.run(t, "", "on"); err != nil || !strings.Contains(out, "are right:\n  Add the mx entry.\n  Add the a entry.\n") ||
+		strings.Count(out, "Add the a entry.") != 1 {
+		t.Errorf("with another name for the way out turning it on printed %q (%v), want the a entry beside the others", out, err)
+	}
+	n.status.Entries = entries
 	// Twice is no second change.
 	again := strings.Replace(missing, "is on in", "is on already in", 1)
 	if out, err := n.run(t, "", "on"); err != nil || !strings.HasPrefix(out, again) || len(n.settings.changes) != 1 {

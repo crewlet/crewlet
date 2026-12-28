@@ -199,6 +199,21 @@ func (r *Registry) AgentsOn(connection string) ([]deliver.Agent, bool) {
 	return out, true
 }
 
+// PeopleOn is the account of each person of the company's who wrote one down for that
+// connection, in order. Whoever may not be reached is a stranger there ([Standing]).
+func (r *Registry) PeopleOn(connection string) []string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	var out []string
+	for id, handle := range r.external[connection] {
+		if party, ok := r.ByHandle(handle); ok && party.Human {
+			out = append(out, id)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
 // account is the one spelling an id has in this registry: two that differ in case
 // are one account where the app's module says so ([org.PeopleApp]).
 func (r *Registry) account(namespace, externalID string) string {

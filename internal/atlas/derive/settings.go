@@ -150,13 +150,11 @@ func (s Settings) derive(at time.Time) *builder {
 // integration kind has a row: an integration the engine connects is an
 // account the company holds, or for SSH the servers it declares.
 var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
-	integration.KindSlack:       slack,
 	integration.KindJira:        jira,
 	integration.KindConfluence:  confluence,
 	integration.KindGoogleCloud: googleCloud,
 	integration.KindSSH:         sshHosts,
 	integration.KindMetaAds:     metaAds,
-	integration.KindGooglePlay:  googlePlay,
 	integration.KindAtlassian:   atlassian,
 }
 
@@ -225,13 +223,6 @@ func hostOf(raw string) string {
 	return strings.ToLower(u.Hostname())
 }
 
-func slack(b *builder, c *config.Company) {
-	if c.Integrations.Slack == nil {
-		return
-	}
-	b.account("integrations.slack", atlas.VendorSlack, "", "", "Slack", true, atlas.CapabilityChat)
-}
-
 // atlassianSite claims an Atlassian site the tracker or the knowledge base
 // works in: keyed by its host, and carrying its cloud id, which is what makes
 // Jira and Confluence on one site one account.
@@ -282,24 +273,6 @@ func metaAds(b *builder, c *config.Company) {
 		where, key = "integrations.meta_ads.app_id", strings.TrimSpace(m.AppID)
 	}
 	b.account(where, atlas.VendorMeta, key, key, "Meta Ads Manager", m.Enabled)
-}
-
-// googlePlay records each Google Play app the company narrows agents to,
-// keyed by its package name, or the vendor alone where it names none.
-func googlePlay(b *builder, c *config.Company) {
-	g := c.Integrations.GooglePlay
-	if g == nil {
-		return
-	}
-	if len(g.Apps) == 0 {
-		b.account("integrations.google_play", atlas.VendorGoogle, "play", "", "Google Play", g.Enabled,
-			atlas.CapabilityAppDelivery)
-		return
-	}
-	for i, app := range g.Apps {
-		b.account("integrations.google_play.apps["+strconv.Itoa(i)+"]", atlas.VendorGoogle, "play/"+app, app,
-			"Google Play", g.Enabled, atlas.CapabilityAppDelivery)
-	}
 }
 
 func googleCloud(b *builder, c *config.Company) {

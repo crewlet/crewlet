@@ -47,7 +47,7 @@ func TestTheRollupTable(t *testing.T) {
 	degraded := Report{Phase: PhaseDegraded, Actor: ActorAdmin, Detail: "swe has no Jira account"}
 	activating := Report{Phase: PhaseActivating, Actor: ActorEngine, Detail: "coming up"}
 	expiry := Finding{
-		Kind: FindingCredentialExpiring, Subject: "integrations.google_cloud.provisioning.federation_key",
+		Kind: FindingCredentialExpiring, Subject: "integrations.ssh.key",
 		Detail:    "the group Owner token expires on 2026-10-01",
 		ExpiresAt: time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC),
 	}
@@ -63,51 +63,51 @@ func TestTheRollupTable(t *testing.T) {
 	}{{
 		// A tool nobody set up has nothing to report: a fault list of every
 		// tool a company does not use is not a catalogue.
-		name: "nothing configured is not in use", tool: "slack",
+		name: "nothing configured is not in use", tool: "ssh",
 		state: ToolNotInUse, label: "Not in use",
 	}, {
-		name: "a block switched off is paused, not broken", tool: "google_cloud",
-		present: []SurfaceStatus{{Key: "google_cloud", Enabled: false, Known: true, Converges: yes()}},
-		state:   ToolNotInUse, label: "Paused", surface: "google_cloud",
+		name: "a block switched off is paused, not broken", tool: "ssh",
+		present: []SurfaceStatus{{Key: "ssh", Enabled: false, Known: true, Converges: yes()}},
+		state:   ToolNotInUse, label: "Paused", surface: "ssh",
 	}, {
 		// Configured with no report behind it is NOT connected: that is
 		// the window of one interval after connecting, and it says so.
-		name: "configured and unreported is connecting", tool: "google_cloud",
-		present: []SurfaceStatus{{Key: "google_cloud", Enabled: true, Known: true, Converges: yes()}},
-		state:   ToolNotConnected, label: "Connecting", surface: "google_cloud",
+		name: "configured and unreported is connecting", tool: "ssh",
+		present: []SurfaceStatus{{Key: "ssh", Enabled: true, Known: true, Converges: yes()}},
+		state:   ToolNotConnected, label: "Connecting", surface: "ssh",
 	}, {
 		// A coordination store that did not answer is not evidence about
 		// anybody's integration, so it is neither connecting nor broken.
-		name: "an unreadable status is unavailable, not connecting", tool: "google_cloud",
-		present: []SurfaceStatus{{Key: "google_cloud", Enabled: true, Known: false, Converges: yes()}},
-		state:   ToolNotConnected, label: "Status unavailable", surface: "google_cloud",
+		name: "an unreadable status is unavailable, not connecting", tool: "ssh",
+		present: []SurfaceStatus{{Key: "ssh", Enabled: true, Known: false, Converges: yes()}},
+		state:   ToolNotConnected, label: "Status unavailable", surface: "ssh",
 	}, {
-		name: "a ready surface is connected", tool: "google_cloud",
-		present: []SurfaceStatus{reported("google_cloud", ready)},
-		state:   ToolConnected, label: "Connected", surface: "google_cloud",
+		name: "a ready surface is connected", tool: "ssh",
+		present: []SurfaceStatus{reported("ssh", ready)},
+		state:   ToolConnected, label: "Connected", surface: "ssh",
 	}, {
 		// The loop says nothing about deliveries, so ready and "every
 		// delivery is refused" answer different questions.
-		name: "a ready surface with a refused secret needs action", tool: "google_cloud",
+		name: "a ready surface with a refused secret needs action", tool: "ssh",
 		present: []SurfaceStatus{func() SurfaceStatus {
-			s := reported("google_cloud", ready)
+			s := reported("ssh", ready)
 			s.SecretUsable = no()
 			return s
 		}()},
-		state: ToolAttention, label: "Action needed", surface: "google_cloud",
+		state: ToolAttention, label: "Action needed", surface: "ssh",
 		reasonHas: "delivery secret did not resolve",
 	}, {
-		name: "a ready surface nothing routes needs action", tool: "google_cloud",
+		name: "a ready surface nothing routes needs action", tool: "ssh",
 		present: []SurfaceStatus{func() SurfaceStatus {
-			s := reported("google_cloud", ready)
+			s := reported("ssh", ready)
 			s.Routes = no()
 			return s
 		}()},
 		state: ToolAttention, label: "Action needed", reasonHas: "no parser",
 	}, {
-		name: "a registration at a moved address needs action", tool: "google_cloud",
+		name: "a registration at a moved address needs action", tool: "ssh",
 		present: []SurfaceStatus{func() SurfaceStatus {
-			s := reported("google_cloud", ready)
+			s := reported("ssh", ready)
 			s.EndpointCurrent = no()
 			return s
 		}()},
@@ -116,9 +116,9 @@ func TestTheRollupTable(t *testing.T) {
 		// A phase that says more keeps its own word: telling a person to
 		// act on a surface the engine is bringing up asks them to
 		// interrupt it.
-		name: "an ingress fault does not overwrite a phase the engine owns", tool: "google_cloud",
+		name: "an ingress fault does not overwrite a phase the engine owns", tool: "ssh",
 		present: []SurfaceStatus{func() SurfaceStatus {
-			s := reported("google_cloud", activating)
+			s := reported("ssh", activating)
 			s.SecretUsable = no()
 			return s
 		}()},
@@ -166,49 +166,49 @@ func TestTheRollupTable(t *testing.T) {
 		},
 		state: ToolAttention, surface: "jira",
 	}, {
-		// Slack's apps are created by hand, so no pass ever reports on it:
-		// "connecting" would be permanent. Judged from what can be seen.
-		name: "a surface no pass converges is connected on working ingress", tool: "slack",
-		present: []SurfaceStatus{{Key: "slack", Enabled: true, Known: true, Converges: no()}},
+		// No pass ever reports on it, so "connecting" would be permanent.
+		// Judged from what can be seen.
+		name: "a surface no pass converges is connected on working ingress", tool: "atlassian",
+		present: []SurfaceStatus{{Key: "confluence", Enabled: true, Known: true, Converges: no()}},
 		state:   ToolConnected, label: "Connected",
 	}, {
-		name: "a surface no pass converges needs action on broken ingress", tool: "slack",
+		name: "a surface no pass converges needs action on broken ingress", tool: "atlassian",
 		present: []SurfaceStatus{{
-			Key: "slack", Enabled: true, Known: true, Converges: no(), EndpointCurrent: no(),
+			Key: "confluence", Enabled: true, Known: true, Converges: no(), EndpointCurrent: no(),
 		}},
-		state: ToolAttention, label: "Action needed", reasonHas: "Slack is registered",
+		state: ToolAttention, label: "Action needed", reasonHas: "Confluence is registered",
 	}, {
 		// A ROW IS NOT A REPORT: the setup write stamps an address on a
 		// surface no pass converges, and that row carries no phase. Read
 		// as a report it drew a card with no state at all, on the one
 		// surface whose moved address only a person can put right.
-		name: "a row carrying only an address is not a report", tool: "slack",
+		name: "a row carrying only an address is not a report", tool: "atlassian",
 		present: []SurfaceStatus{{
-			Key: "slack", Enabled: true, Known: true, Converges: no(),
+			Key: "confluence", Enabled: true, Known: true, Converges: no(),
 			State: &State{Endpoint: "https://old.example.com"}, EndpointCurrent: no(),
 		}},
 		state: ToolAttention, label: "Action needed",
 	}, {
 		// The one ready note with a date on it: it becomes an outage on
 		// its own, so it needs a person although the phase says ready.
-		name: "a credential about to expire needs attention", tool: "google_cloud",
-		present: []SurfaceStatus{reported("google_cloud", ready, expiry)},
+		name: "a credential about to expire needs attention", tool: "ssh",
+		present: []SurfaceStatus{reported("ssh", ready, expiry)},
 		state:   ToolAttention, label: "Credential expiring", reasonHas: "2026-10-01",
 	}, {
-		name: "an expiring credential is a deadline whatever the engine is doing", tool: "google_cloud",
-		present: []SurfaceStatus{reported("google_cloud", activating, expiry)},
+		name: "an expiring credential is a deadline whatever the engine is doing", tool: "ssh",
+		present: []SurfaceStatus{reported("ssh", activating, expiry)},
 		state:   ToolAttention, label: "Credential expiring",
 	}, {
 		// FINDINGS UNREAD OR CUT ARE NOT NONE: the status counts the
 		// deadline, and every read of the status holds it. Mutation: judge
 		// the deadline from the findings alone, and this reads connected.
-		name: "a deadline the status counts holds while its findings are unread", tool: "google_cloud",
-		present: []SurfaceStatus{unreadWithExpiry(reported("google_cloud", ready))},
+		name: "a deadline the status counts holds while its findings are unread", tool: "ssh",
+		present: []SurfaceStatus{unreadWithExpiry(reported("ssh", ready))},
 		state:   ToolAttention, label: "Credential expiring", reasonHas: "expires soon",
 	}, {
 		// The other advisories are notes on a working integration.
-		name: "an advisory that is not a deadline leaves the tool connected", tool: "google_cloud",
-		present: []SurfaceStatus{reported("google_cloud", ready, Finding{Kind: FindingGrantExcess})},
+		name: "an advisory that is not a deadline leaves the tool connected", tool: "ssh",
+		present: []SurfaceStatus{reported("ssh", ready, Finding{Kind: FindingGrantExcess})},
 		state:   ToolConnected, label: "Connected",
 	}, {
 		name: "one working surface beside a paused one is connected", tool: "atlassian",
@@ -256,9 +256,9 @@ func TestConnectedNeverSitsOverABrokenDeliveryPath(t *testing.T) {
 	for _, secret := range facts {
 		for _, routes := range facts {
 			for _, endpoint := range facts {
-				s := reported("google_cloud", Report{Phase: PhaseReady})
+				s := reported("ssh", Report{Phase: PhaseReady})
 				s.SecretUsable, s.Routes, s.EndpointCurrent = secret, routes, endpoint
-				got := Rollup(toolNamed(t, "google_cloud"), []SurfaceStatus{s})
+				got := Rollup(toolNamed(t, "ssh"), []SurfaceStatus{s})
 				broken := (secret != nil && !*secret) || (routes != nil && !*routes) ||
 					(endpoint != nil && !*endpoint)
 				if (got.State == ToolConnected) == broken {

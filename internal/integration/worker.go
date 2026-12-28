@@ -328,8 +328,8 @@ type Options struct {
 	// A surface with a reconciler answers better: its pass returns
 	// [ErrNotConfigured] (and knows `enabled: false` counts), and consulting
 	// both would give a paused integration two disagreeing authorities.
-	// A teardown-only kind (Slack) has no pass, and its setup-form row would
-	// outlive the `slack:` block, so a reconnect inherits a stale address.
+	// A teardown-only kind has no pass, and its setup-form row would
+	// outlive its block, so a reconnect inherits a stale address.
 	//
 	// Nil means this node cannot say, and nothing is forgotten on a guess.
 	Configured func(Kind) bool
@@ -486,10 +486,8 @@ func New(opts Options) (*Worker, error) {
 	for _, reg := range surfaces {
 		// A REGISTRATION MUST DO ONE OF THE TWO THINGS. Most do both:
 		// converge a surface and, when asked, remove it. A surface this
-		// build has no pass for can only be removed: Slack's apps are
-		// created from the command line, so there is nothing to converge,
-		// and it registers a Disconnector alone, which is what
-		// [Registration.Only] names.
+		// build has no pass for can only be removed: it registers a
+		// Disconnector alone, which is what [Registration.Only] names.
 		if reg.Reconciler == nil && reg.Disconnector == nil {
 			return nil, errors.New(
 				"integration: a registration neither converges a surface nor " +
@@ -1113,13 +1111,13 @@ func StampEndpoint(state *State, by Ingress, current string) {
 //
 // Narrow on purpose: a surface with a reconciler is forgotten by its own pass
 // ([ErrNotConfigured]; it knows `enabled: false` counts), and two authorities
-// would flap a paused integration. This answers only for Slack, which has no
-// pass and whose setup-form row would leak its address into a reconnect.
-// Never forgotten here: a surface with a reconciler; a surface being torn
-// down (a failed teardown holds [PhaseDisconnecting] while the block may be
-// gone, and forgetting would abandon it with webhooks live); a kind this
-// build does not know, so an older node in a rolling upgrade never erases a
-// newer peer's status.
+// would flap a paused integration. This answers only for one with no pass,
+// whose setup-form row would leak its address into a reconnect. Never forgotten
+// here: a surface with a reconciler; a surface being torn down (a failed
+// teardown holds [PhaseDisconnecting] while the block may be gone, and
+// forgetting would abandon it with webhooks live); a kind this build does not
+// know, so an older node in a rolling upgrade never erases a newer peer's
+// status.
 func (w *Worker) forgetDeparted(ctx context.Context, states map[Kind]State) {
 	if w.configured == nil {
 		// This node cannot say what the document declares, and a guess

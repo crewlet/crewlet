@@ -73,7 +73,7 @@ func RaisesBetween(prior, next *config.Company, offers Offers) []Raise {
 					continue
 				}
 				before, after = before.Normalized(), after.Normalized()
-				if before.Enabled == after.Enabled && before.SameAccess(after) {
+				if before.Enabled == after.Enabled && before.SameAccess(after) && before.Identity == after.Identity {
 					continue
 				}
 				if offer == nil {

@@ -33,7 +33,7 @@ const (
 
 // harnessScheduling is what schedule_followup tells a seat's model of its
 // harness's own scheduling. Some harnesses offer theirs in a run
-// (internal/sandbox/executor: Kimi Code's allowlist, Claude Code's refusals),
+// (internal/sandbox/executor: Kimi Code's cron tools, Claude Code's refusals),
 // and what it sets starts no turn: only the engine starts one.
 const harnessScheduling = "Your harness's own scheduling, cron and loop tools start no turn of yours."
 

@@ -94,14 +94,15 @@ func TestAFieldTurnedOffReadsAsRemoved(t *testing.T) {
 	// needs; pinning it here so the wording is a decision rather than an
 	// accident somebody later "fixes" by diffing structs and losing the
 	// property that every path is a field the operator wrote.
-	base := companyFrom(t, companyDoc)
-	off := companyFrom(t, strings.Replace(companyDoc, "    enabled: true", "    enabled: false", 1))
+	on := companyDoc + "  ssh:\n    enabled: true\n    provisioning: {certificate_authority: \"${SSH_CERTIFICATE_AUTHORITY}\"}\n"
+	base := companyFrom(t, on)
+	off := companyFrom(t, strings.Replace(on, "    enabled: true", "    enabled: false", 1))
 
 	changes, err := configapi.Changes(base, off)
 	if err != nil {
 		t.Fatal(err)
 	}
-	change, present := pathsOf(changes)["integrations.google_cloud.enabled"]
+	change, present := pathsOf(changes)["integrations.ssh.enabled"]
 	if !present {
 		t.Fatal("turning the integration off produced no change at all")
 	}

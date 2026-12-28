@@ -84,7 +84,7 @@ func TestNoSecretReachesTheAtlas(t *testing.T) {
 	repos, checks := acmeGitlet()
 	claims, gitlet := s.Claims(now), s.Gitlet(repos, checks, now)
 	all := append(slices.Clone(claims.Claims), gitlet.Claims...)
-	if len(claims.Claims) < 80 {
+	if len(claims.Claims) < 70 {
 		t.Fatalf("the planted settings made %d claims: the test reads too little to prove anything", len(claims.Claims))
 	}
 	for name, v := range map[string]any{"settings": claims, "gitlet": gitlet, "view": atlas.Fold(all, coord.LogAt(now))} {
@@ -114,8 +114,8 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 			t.Errorf("%s is %s, %s: what the settings declare is confirmed", e.Ref, e.State, e.Word)
 		}
 	}
-	if accounts != 5 {
-		t.Errorf("%d accounts, want one for each of the 4 integrations that name one (Jira and Confluence "+
+	if accounts != 4 {
+		t.Errorf("%d accounts, want one for each of the 3 integrations that name one (Jira and Confluence "+
 			"share a site) and Gitlet's, and none for the sandbox", accounts)
 	}
 	host := find(t, v, atlas.KindHostname, "crewlet.acme.example")
@@ -140,20 +140,6 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 		}
 	}
 	find(t, v, atlas.KindToolServer, "mcp/tickets")
-}
-
-// A GOOGLE PLAY APP IS AN ACCOUNT, keyed by its package name, with the
-// app_delivery capability; a company that names none holds the vendor alone.
-func TestAGooglePlayAppIsAnAccount(t *testing.T) {
-	t.Parallel()
-	c := derive.AcmeCompany()
-	c.Integrations.GooglePlay = &config.GooglePlay{Enabled: true, Apps: []string{"com.acme.app"}}
-	account := find(t, read(c), atlas.KindAccount, "google/play/com.acme.app")
-	if account.Name != "Google Play" || !slices.Contains(factOf(account, atlas.FactCapability), "app_delivery") {
-		t.Errorf("the app's account is %+v", account)
-	}
-	c.Integrations.GooglePlay.Apps = nil
-	find(t, read(c), atlas.KindAccount, "google/play")
 }
 
 // A TOOL SERVER IS KNOWN BY ITS COMMAND, NEVER ITS ARGUMENTS: an argument is

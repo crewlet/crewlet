@@ -3,6 +3,7 @@ package seataccess_test
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/config"
@@ -22,7 +23,6 @@ func TestDesiredRoundTripsThroughTheDocument(t *testing.T) {
 		robots:                     {Enabled: true, Level: "role-1"},
 		seataccess.LaneJira:        {Enabled: true, Level: "10101", Scope: []string{"OPS"}},
 		seataccess.LaneConfluence:  {Enabled: false, Level: "create:page read:space", Scope: []string{"ENG"}},
-		seataccess.LaneSlack:       {Enabled: true},
 		seataccess.LaneGoogleCloud: {Enabled: true, Level: "operator", Scope: []string{"acme-data", "acme-web"}},
 	}
 	for lane, want := range cases {
@@ -44,7 +44,7 @@ func TestAnAbsentBlockIsOff(t *testing.T) {
 	if d, present := seataccess.DesiredOf(nil, role, robots); !present || d.Enabled {
 		t.Fatalf("a block with no enabled = %+v, want present and off", d)
 	}
-	if d, present := seataccess.DesiredOf(nil, role, seataccess.LaneSlack); present || d.Enabled {
+	if d, present := seataccess.DesiredOf(nil, role, seataccess.LaneGoogleCloud); present || d.Enabled {
 		t.Fatalf("an absent block = %+v present %v, want off and absent", d, present)
 	}
 }
@@ -141,15 +141,15 @@ func TestTheStepUpFailsClosedOnALevelTheOfferCannotVouchFor(t *testing.T) {
 func TestToolStateOf(t *testing.T) {
 	t.Parallel()
 	perSeat := &config.Company{MCPServers: []config.MCPServer{
-		{Name: "slack", Transport: config.TransportHTTP, URL: "https://mcp.slack.example.com/", Shared: org.Off(),
-			SeatCredentials: []config.SeatCredential{{Kind: "slack", Key: "Authorization"}}},
+		{Name: "gcp", Transport: config.TransportHTTP, URL: "https://mcp.gcp.example.com/", Shared: org.Off(),
+			SeatCredentials: []config.SeatCredential{{Kind: "google_cloud", Key: "Authorization"}}},
 	}}
 	none := &config.Company{}
 	// TURNED OFF, the server reads nobody's credential: the lane is not
 	// live however well the credential is sealed, and says why.
 	turnedOff := &config.Company{MCPServers: []config.MCPServer{
-		{Name: "slack", Transport: config.TransportHTTP, URL: "https://mcp.slack.example.com/",
-			Shared: org.Off(), Enabled: org.Off(), SeatCredentials: []config.SeatCredential{{Kind: "slack", Key: "Authorization"}}},
+		{Name: "gcp", Transport: config.TransportHTTP, URL: "https://mcp.gcp.example.com/",
+			Shared: org.Off(), Enabled: org.Off(), SeatCredentials: []config.SeatCredential{{Kind: "google_cloud", Key: "Authorization"}}},
 	}}
 	live := held("a")
 	waiting := held("a")
@@ -162,7 +162,7 @@ func TestToolStateOf(t *testing.T) {
 		have seataccess.Observed
 		tool seataccess.ToolState
 	}{
-		{"off", perSeat, seataccess.LaneSlack, seataccess.Desired{}, live, seataccess.ToolOff},
+		{"off", perSeat, seataccess.LaneGoogleCloud, seataccess.Desired{}, live, seataccess.ToolOff},
 		{"builtin", perSeat, seataccess.LaneJira, on("a"), live, seataccess.ToolBuiltin},
 		{"a module's", none, robots, on("a"), waiting, seataccess.ToolBuiltin},
 		// SSH'S TOOLS ARE THE ENGINE'S OWN, its certificate issued at use and
@@ -170,11 +170,11 @@ func TestToolStateOf(t *testing.T) {
 		{"ssh, with no server", none, seataccess.LaneSSH, on("read"), waiting, seataccess.ToolBuiltin},
 		{"ssh, beside a server", perSeat, seataccess.LaneSSH, on("operate"), waiting, seataccess.ToolBuiltin},
 		{"ssh, off", none, seataccess.LaneSSH, seataccess.Desired{}, live, seataccess.ToolOff},
-		{"no server declared", none, seataccess.LaneSlack, on("a"), live, seataccess.ToolNoServer},
-		{"waiting for its key", perSeat, seataccess.LaneSlack, on("a"), waiting, seataccess.ToolWaiting},
-		{"live", perSeat, seataccess.LaneSlack, on("a"), live, seataccess.ToolLive},
-		{"its only server turned off", turnedOff, seataccess.LaneSlack, on("a"), live, seataccess.ToolServerOff},
-		{"its only server turned off, still off", turnedOff, seataccess.LaneSlack, seataccess.Desired{}, live, seataccess.ToolOff},
+		{"no server declared", none, seataccess.LaneGoogleCloud, on("a"), live, seataccess.ToolNoServer},
+		{"waiting for its key", perSeat, seataccess.LaneGoogleCloud, on("a"), waiting, seataccess.ToolWaiting},
+		{"live", perSeat, seataccess.LaneGoogleCloud, on("a"), live, seataccess.ToolLive},
+		{"its only server turned off", turnedOff, seataccess.LaneGoogleCloud, on("a"), live, seataccess.ToolServerOff},
+		{"its only server turned off, still off", turnedOff, seataccess.LaneGoogleCloud, seataccess.Desired{}, live, seataccess.ToolOff},
 	}
 	for _, tc := range cases {
 		if got := seataccess.ToolStateOf(tc.c, tc.lane, tc.want, tc.have); got != tc.tool {
@@ -207,8 +207,8 @@ func TestCoordLedgerRoundTrips(t *testing.T) {
 	if string(a) != string(b) {
 		t.Fatalf("read back %s, want %s", b, a)
 	}
-	if other, _ := ledger.Records(t.Context(), integration.KindSlack); len(other) != 0 {
-		t.Fatalf("slack listed %v", other)
+	if other, _ := ledger.Records(t.Context(), integration.KindAtlassian); len(other) != 0 {
+		t.Fatalf("atlassian listed %v", other)
 	}
 	if err := ledger.Drop(t.Context(), robotsKind, "sre"); err != nil {
 		t.Fatal(err)
@@ -224,17 +224,17 @@ func TestCoordLedgerRoundTrips(t *testing.T) {
 // THE REGISTRY REFUSES A VENDOR WHOSE CATALOG DOES NOT MATCH ITS KIND.
 func TestRegisterRefusesAMismatchedCatalog(t *testing.T) {
 	t.Parallel()
-	mustPanic := func(name string, v seataccess.Vendor) {
+	mustPanic := func(says string, v seataccess.Vendor) {
 		t.Helper()
 		defer func() {
-			if recover() == nil {
-				t.Errorf("%s: Register did not panic", name)
+			if said, _ := recover().(string); !strings.Contains(said, says) {
+				t.Errorf("Register said %q, want that it %q", said, says)
 			}
 		}()
 		seataccess.Register(v)
 	}
-	mustPanic("a kind with no per-seat access", seataccesstest.NewVendor(integration.KindJira))
-	mustPanic("no credential field", &seataccesstest.Vendor{KindValue: integration.KindSlack})
+	mustPanic("is not a kind that manages per-seat access", seataccesstest.NewVendor(integration.KindJira))
+	mustPanic("names no credential field", &seataccesstest.Vendor{KindValue: integration.KindGoogleCloud})
 }
 
 // KINDS AND LANES: Atlassian is the one kind with two lanes.
@@ -267,12 +267,12 @@ func TestTwoNodesShareTheLedger(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rec := seataccess.Record{Kind: integration.KindSlack, Handle: "sre",
+	rec := seataccess.Record{Kind: integration.KindGoogleCloud, Handle: "sre",
 		Account: &seataccess.Account{ID: "u-7", State: seataccess.AccountActive, CreatedAt: at}}
 	if err := syncing.Put(t.Context(), rec); err != nil {
 		t.Fatal(err)
 	}
-	got, err := serving.Records(t.Context(), integration.KindSlack)
+	got, err := serving.Records(t.Context(), integration.KindGoogleCloud)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +314,7 @@ func TestEveryGrowthSeatRoundTripsThroughItsOnePath(t *testing.T) {
 			t.Errorf("%s: read back %+v (present %v), config reads %+v, want %+v", lane, got, present, generic, want)
 		}
 	}
-	if growthLanes < 2 {
-		t.Errorf("the sweep found %d growth seats, want Meta Ads' and Google Play's at least", growthLanes)
+	if growthLanes == 0 {
+		t.Error("the sweep found no growth seat, want Meta Ads' at least")
 	}
 }

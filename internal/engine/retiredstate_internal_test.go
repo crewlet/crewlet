@@ -197,7 +197,7 @@ func TestAParkedRunIsSettledWhenItsItemEndsWhileItWaits(t *testing.T) {
 			Task: worklet.Task{Assignee: "ops", Status: worklet.StatusInProgress},
 			History: []worklet.HistoryEntry{{Kind: string(worklet.ChangeAssignee), At: after,
 				Fields: map[string]any{"assignee": map[string]any{"from": "app", "to": "ops"}}}}}}},
-		{name: "on another tracker", item: &types.WorkItem{Backend: types.WorkJira, ID: "10042"},
+		{name: "on another tracker", item: &types.WorkItem{Backend: "desk", ID: "10042"},
 			tasks: finished(worklet.StatusDone, after, "")},
 		{name: "on no item", tasks: finished(worklet.StatusDone, after, "")},
 		{name: "unreadable", item: worklet7, tasks: taskErr{errors.New("no copy serves")}, fails: true},

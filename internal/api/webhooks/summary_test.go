@@ -65,22 +65,6 @@ func TestSummariesNameWhoWhatAndWhere(t *testing.T) {
 	}
 }
 
-func TestASlackMessagePreviewsItsText(t *testing.T) {
-	t.Parallel()
-	e := newEdge(t)
-	body := []byte(`{"type":"event_callback","event_id":"E2",
-	  "event":{"type":"message","user":"U1","text":"the build is broken","channel":"C9"}}`)
-	if got := e.post(t, "/webhooks/slack/ceo", body, slackDelivery(body, "slack-secret", pinned)).Code; got != http.StatusOK {
-		t.Fatalf("got %d", got)
-	}
-	summary := summaryOf(t, e)
-	for _, want := range []string{"Slack → ceo", "U1", "the build is broken", "#C9"} {
-		if !strings.Contains(summary, want) {
-			t.Errorf("summary %q does not mention %q", summary, want)
-		}
-	}
-}
-
 func TestALongTitleIsQuotedWholeOnOneLine(t *testing.T) {
 	t.Parallel()
 	// WHOLE: the feed row elides a long line and shows all of it on hover,

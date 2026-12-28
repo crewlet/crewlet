@@ -186,11 +186,10 @@ var (
 	// notices', the delivery memory's, the operation-id rebases' and the event
 	// custody's buckets: a claim or a record of one to three instants, and
 	// custody's keeper, a node's id. A spend claim is a ttl under a key of at
-	// most 83 bytes escaped, two per Slack link and one per GitHub App state
-	// within coord.MaxSpendClaimTTL: about 256 bytes stored with its subject
-	// and headers, so a thousand setup links an hour hold under 1.2 MB, inside
-	// the 768 MiB the harness pending bucket leaves the others
-	// ([coord.HarnessPendingMaxBytes]).
+	// most 83 bytes escaped, one per trip within coord.MaxSpendClaimTTL: about
+	// 256 bytes stored with its subject and headers, so a thousand setup links
+	// an hour hold under 1.2 MB, inside the 768 MiB the harness pending bucket
+	// leaves the others ([coord.HarnessPendingMaxBytes]).
 	claimHolding = holding{rest: smallValue}
 	// issuerCheckHolding is the issuer checks' bucket's: a sealed token
 	// ([coord.MaxIssuerCheckSealed]) and an instant, and the last pass's instant.
@@ -301,7 +300,6 @@ var (
 		{keys: coord.DocumentFilter(coord.PushDeviceClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.PushToldClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.CompanyExportClass), class: smallValue},
-		{keys: coord.DocumentFilter(coord.GoogleIdentityClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.OperatorLimitsClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.EmailStopClass), class: smallValue},
 		{keys: coord.DocumentFilter(coord.NodesAwayClass), class: nodesAwayValue},

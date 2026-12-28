@@ -25,7 +25,7 @@ providers:
 mcp_servers:
   - {name: tracker, url: "https://tracker.example", tool_annotations: {search: {read_only: true}}}
 roles:
-  - {name: Owner, handle: owner, kind: human, contact: {slack_user_id: U0OWNER}}
+  - {name: Owner, handle: owner, kind: human, contact: {atlassian_account_id: acc-owner}}
 units:
   - name: Engineering
     id: eng

@@ -282,6 +282,39 @@ func TestThePortIsOpenOnlyWhileAllHolds(t *testing.T) {
 	}
 }
 
+// WHOEVER HEARS FIRST THAT EMAIL IS OFF DROPS WHAT EVERY TEST FOUND, the worker that has the port open
+// or that of any test. The others hear of it in their own time, and email that is on again by then opens
+// the port once every test was asked again, and not on what one found before.
+//
+// Mutations, each red: have the worker of a test drop its own answer alone, or the one of the port none.
+func TestWhoeverHearsFirstThatEmailIsOffDropsEveryAnswer(t *testing.T) {
+	t.Parallel()
+	for _, first := range []string{"door", "test builds", "test dns"} {
+		t.Run(first, func(t *testing.T) {
+			t.Parallel()
+			e := emailNode(coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+			e.adoptEmailStop(t.Context(), nil)
+			e.adoptCompanyHold(t.Context(), nil)
+			e.email.tests = theTests(t, e, "builds", "dns")
+			for _, test := range e.email.tests {
+				e.askEmailTest(t.Context(), test)
+			}
+			if was := e.mailStatus(); was.State != coord.MailOpen || len(was.Tests) != 2 {
+				t.Fatalf("with two tests that say yes the door is %+v", was)
+			}
+			workers := e.emailWorkers()
+			at := slices.IndexFunc(workers, func(w emailWorker) bool { return w.name == first })
+			if at < 0 {
+				t.Fatalf("no worker is called %q", first)
+			}
+			workers[at].stop(t.Context())
+			if now := e.mailStatus(); now.State != coord.MailOff || len(now.Tests) != 0 {
+				t.Errorf("after %s heard that email is off the door is %s, and these answers stand: %+v", first, now.State, now.Tests)
+			}
+		})
+	}
+}
+
 // A PROCESS THAT GETS PAST ITS LOCK SHUTS THE DOOR IN THAT MOMENT, wherever it did, and not at the
 // next trial: the no names what it got past, the kernel and in a cluster whose that is, for whoever has
 // to mend it, and when it was found, and an operator is told. Once a trial shows that the lock holds, the
@@ -799,7 +832,7 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 		elsewhere := coord.MailTest{Name: emailAddressTest, Answer: coord.MailNo, Said: "The name points to another server."}
 		e.email.tests = []emailTest{{name: emailAddressTest, where: emailWhereServer}}
 		e.email.server.state = coord.MailShut
-		e.email.server.found = map[string]emailFound{emailAddressTest: {MailTest: elsewhere}}
+		e.email.server.found = map[string]emailFound{emailAddressTest: {of: e.Company(), MailTest: elsewhere}}
 		e.email.told.past = "it could read a file (Linux 6.1.0)" // before the name led elsewhere, or as it said hello
 		silent := func(other coord.MailState, its ...coord.MailTest) {
 			t.Helper()
@@ -862,7 +895,7 @@ func TestAnOpenDoorThatTakesNoEmailIsAnAlarm(t *testing.T) {
 				e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
 				e.email.server.state, e.email.server.found = coord.MailOpen, map[string]emailFound{}
 				finds := func(name string, answer coord.MailAnswer, said string) {
-					e.email.server.found[name] = emailFound{MailTest: coord.MailTest{Name: name, Answer: answer, Said: said}}
+					e.email.server.found[name] = emailFound{of: e.Company(), MailTest: coord.MailTest{Name: name, Answer: answer, Said: said}}
 				}
 				for _, name := range []string{emailModelTest, emailSecondModelTest, emailRoomTest} {
 					finds(name, coord.MailYes, "All is well.")

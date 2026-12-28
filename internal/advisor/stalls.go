@@ -71,7 +71,7 @@ type UncheckedMerge struct {
 	GitHub bool
 }
 
-// documentedDetector raises a class whose fix reads the company document.
+// documentedDetector raises a class whose fix or words read the company document.
 type documentedDetector struct {
 	class  Class
 	source source
@@ -81,7 +81,7 @@ type documentedDetector struct {
 	silent func(c *config.Company, ev Evidence) string
 }
 
-// documented is every class whose fix the document decides.
+// documented is every class whose fix the document decides, or whose subject it names.
 var documented = []documentedDetector{
 	{ClassRoundCap, sourceRuns, roundCap, nil},
 	{ClassBudgetStopped, sourceStops, budgetStopped, nil},
@@ -97,6 +97,7 @@ var documented = []documentedDetector{
 	{ClassScheduleOverdue, sourceSkips, scheduleOverdue, nil},
 	{ClassTurnFailed, sourceFailures, turnFailed, nil},
 	{ClassStepRepeated, sourceMarks, stepRepeated, nil},
+	{ClassOutsideUnlinked, sourceUnlinked, outsideUnlinked, nil},
 	{ClassAddSeat, sourceStaffing, addSeat, func(c *config.Company, ev Evidence) string {
 		return ev.StaffingWeek.unjudged(c, 1)
 	}},

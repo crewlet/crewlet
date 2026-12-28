@@ -113,7 +113,7 @@ func TestAModulesPlanOpensItsConnectionsPages(t *testing.T) {
 // What none can be called never becomes an address, and is told what would do.
 func TestASetupIsAskedForByANameAnIntegrationCanHave(t *testing.T) {
 	t.Parallel()
-	for named, want := range map[string]string{"Google Cloud": "google_cloud", " github ": "github", "Stripe-EU": "stripe_eu"} {
+	for named, want := range map[string]string{"Acme Robots": "acme_robots", " github ": "github", "Stripe-EU": "stripe_eu"} {
 		if got, err := catalog.SetupKind(named); err != nil || got != want {
 			t.Errorf("%q is %q (%v), want %s", named, got, err, want)
 		}

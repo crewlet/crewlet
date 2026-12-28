@@ -19,15 +19,15 @@ import (
 // and which answers a screen read.
 func setupPage(label, revision string) *wire.PageContext {
 	empty := false
-	return &wire.PageContext{Screen: "integrations", Title: "Integrations › Google Cloud",
-		Params: map[string]string{"kind": "gcp"}, Query: map[string]string{},
+	return &wire.PageContext{Screen: "integrations", Title: "Integrations › Acme Cloud",
+		Params: map[string]string{"kind": "cloud"}, Query: map[string]string{},
 		Resources: []wire.Resource{}, SourceRevision: revision,
 		Accepts: []string{catalog.ReadScreen},
 		ActionArgs: map[string]*wire.ActionArgs{catalog.ReadScreen: {
 			Type: wire.ArgTypes{wire.ArgObject}, AdditionalProperties: new(false)}},
 		ActionRevisions: map[string]string{catalog.ReadScreen: "screen"},
 		View: &wire.PageView{Nodes: []wire.ViewNode{
-			{Role: wire.ViewHeading, Name: "Google Cloud", Level: 1},
+			{Role: wire.ViewHeading, Name: "Acme Cloud", Level: 1},
 			{Role: wire.ViewField, Name: "Project ID", Field: wire.ViewFieldText, Filled: &empty,
 				Required: true},
 			{Role: wire.ViewButton, Name: label},
