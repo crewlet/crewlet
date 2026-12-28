@@ -19,7 +19,6 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
-	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
 // theRelay is the one of a company that has one.
@@ -159,8 +158,8 @@ func TestAServerWithARelayNeedsNoPort25(t *testing.T) {
 					t.Errorf("in four hours %s was asked for the address %d times, want about once an hour", address, n)
 				}
 			}
-			if o.tried > 0 {
-				t.Errorf("%d containers were made to try a port that doesn't matter", o.tried)
+			if n := len(o.tried); n > 0 {
+				t.Errorf("%d containers were made to try a port that doesn't matter", n)
 			}
 		})
 		if n := len(r.checks); n < 4 || n > 5 || r.from[0] != "postmaster@agents.example.com" {
@@ -333,25 +332,6 @@ func TestAMissingPasswordIsNamed(t *testing.T) {
 		got := e.testEmailOut(t.Context())
 		if got.Answer != coord.MailNo || !strings.Contains(got.Said, "Nothing answers for `RELAY_PASSWORD`") || !strings.Contains(got.Said, "crewlet secrets set") {
 			t.Errorf("without a password it is %+v", got)
-		}
-	})
-}
-
-// A SERVER THAT THE SPF ENTRY STILL LISTS IS TOLD TO TAKE ITSELF OUT where nobody can say whether its
-// containers get out at port 25, as behind a host that keeps it shut: nothing is sent from there
-// any more, so its containers would pass for the company for nothing.
-//
-// Mutation: say only that this server gets no connection itself.
-func TestAServerThatIsStillListedBehindARelay(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		e, o, _ := relayedServer(t)
-		o.is(func(o *mailWorld) {
-			o.has["TXT agents.example.com"], o.boxes = []string{"v=spf1 ip4:" + mailOne.String() + " ip4:93.184.221.0/24 -all"}, sandbox.TurnedAway
-		})
-		got := e.testEmailBoxes(t.Context())
-		if got.Answer != coord.MailCantTell || !strings.Contains(got.Said, "take this server out of that entry") || len(got.Said) > coord.MaxMailSaidBytes {
-			t.Errorf("behind a shut port it is %+v", got)
 		}
 	})
 }

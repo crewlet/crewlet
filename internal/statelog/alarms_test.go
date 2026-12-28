@@ -464,6 +464,24 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			"its copy of stream KV_crewlet_leases, one of 3: the stream goes on while most copies are written; " +
 				"it writes again only once this node is restarted, with its volume well",
 		},
+		"what may be the last whole copy of a stream, which this node's broker no longer writes": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "S", StoppedWritesCopies: 3, StoppedWritesLast: 1},
+			"with its volume well. Its copy of 1 stream may be the last whole one, so crewlet fleet restart refuses this node: " +
+				"what only it holds can be lost as soon as it starts",
+		},
+		"the last whole copies, on a node that would go back to its settings": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 2, StoppedWritesStream: "S", StoppedWritesCopies: 3, StoppedWritesLast: 2, StoppedWritesLastKnown: true,
+				StoppedWritesStays: true, StoppedWritesBackBy: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)},
+			"Its copies of 2 streams are the last whole ones, so crewlet fleet restart refuses this node: what only it holds can be lost " +
+				"as soon as it starts. Nobody had it keep its changed settings, and it stays on them for that",
+		},
+		"what may be, on a node that goes back all the same": {
+			statelog.KindStreamWritesStopped,
+			statelog.Reading{StoppedWrites: 1, StoppedWritesAll: true, StoppedWritesLast: 2, StoppedWritesBackBy: time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)},
+			"Nobody had it keep its changed settings, so it restarts by itself at 12:00:00 UTC at the latest all the same",
+		},
 		"a consumer's position this node's broker no longer writes": {
 			statelog.KindStreamWritesStopped,
 			statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "S", StoppedWritesConsumer: "c", StoppedWritesCopies: 3},
@@ -1950,21 +1968,20 @@ func TestTheEmailSpaceAlarmFiresBeforeEitherRoomIsFull(t *testing.T) {
 // Mutation: fire at any wait, wait before a held server says so, or leave out a step's words.
 func TestAnEmailThatWaitsTellsAnOperator(t *testing.T) {
 	t.Parallel()
-	said := map[string]bool{}
-	for _, step := range []string{"agents", "checks", "deliveries"} {
+	for step, words := range map[string]string{
+		"agents":     " wait to be handed to their agents, ",
+		"checks":     " wait for the check that lets them leave, ",
+		"deliveries": " wait to be sent, ",
+	} {
 		r := statelog.Reading{EmailLateStep: step, EmailLateCount: 1, EmailLateFor: statelog.EmailLateAlarm}
 		if a, fired := find(statelog.Evaluate(r), statelog.KindEmailNotSent); fired {
 			t.Errorf("%s: half an hour is late already: %s", step, a.Detail)
 		}
 		r.EmailLateFor += time.Second
 		a, fired := find(statelog.Evaluate(r), statelog.KindEmailNotSent)
-		if !fired || !strings.Contains(a.Detail, "more to do than this server gets done") || strings.Contains(a.Detail, step) {
+		if !fired || !strings.Contains(a.Detail, words) || !strings.Contains(a.Detail, "more to do than this server gets done") {
 			t.Errorf("%s: past half an hour the alarm fires %t and says %q", step, fired, a.Detail)
 		}
-		said[a.Detail] = true
-	}
-	if len(said) != 3 {
-		t.Errorf("the three steps are told apart in %d ways", len(said))
 	}
 	if _, fired := find(statelog.Evaluate(statelog.Reading{EmailHeldBack: "It changed."}), statelog.KindEmailNotSent); !fired {
 		t.Error("a server that sends nothing tells nobody")
@@ -2024,6 +2041,29 @@ func TestTheBucketAlarmsLeadWithTheSetting(t *testing.T) {
 		"nats stream update OBJ_crewlet_files"} {
 		if !strings.Contains(refused.Remedy, want) {
 			t.Errorf("the raise-refused remedy does not name %s: %q", want, refused.Remedy)
+		}
+	}
+}
+
+// WHICH COPIES A START MAY COST IS FOR THE REFUSAL OF THE RESTART TO SAY, which knows how the others stand. A remedy is the
+// same text whatever they do, so none has a person start another node before its store is copied, as the alarm of a short copy
+// says of that node too, or force this one before they read that.
+//
+// Mutation: have the remedy start another node or name force by itself, or leave out the order that says what to do.
+func TestTheRemedyOfAStoppedCopyLeavesTheOrderToItsRefusal(t *testing.T) {
+	t.Parallel()
+	stopped, _ := find(statelog.Evaluate(statelog.Reading{StoppedWrites: 1, StoppedWritesStream: "S", StoppedWritesCopies: 3,
+		StoppedWritesLast: 1}), statelog.KindStreamWritesStopped)
+	short, _ := find(statelog.Evaluate(statelog.Reading{ShortCopies: 1, ShortCopyStream: "S", ShortCopyMissing: 1, ShortCopyMember: "node-b",
+		ShortCopyFor: time.Minute}), statelog.KindStreamCopyShort)
+	for _, alarm := range []statelog.Alarm{stopped, short} {
+		if alarm.Remedy == "" || strings.Contains(alarm.Remedy, "-force") {
+			t.Errorf("the remedy of %q names force by itself: %q", alarm.Kind, alarm.Remedy)
+		}
+	}
+	for _, want := range []string{"start no other node before its stream.store_dir is copied", "Run `crewlet fleet restart` for this node"} {
+		if !strings.Contains(stopped.Remedy, want) {
+			t.Errorf("the remedy of a stopped copy doesn't say %q: %q", want, stopped.Remedy)
 		}
 	}
 }

@@ -79,7 +79,7 @@ func (e *Engine) emailTestDue(t emailTest) bool {
 		return false
 	}
 	last, every := s.found[t.name], emailEvery
-	// SENDING GOES ON within the minute after somebody has mended what held it back.
+	// SENDING GOES ON within the minute after what held it back is seen to be mended.
 	if holds := t.sends && last.Answer == coord.MailNo; s.state == coord.MailOpen && !t.always && !holds {
 		every = emailAgain
 	}

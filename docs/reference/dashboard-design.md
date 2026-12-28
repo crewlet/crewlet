@@ -4984,7 +4984,9 @@ with the reason while the node can't follow it. Each opens a confirmation that s
 the company does without the node (whether another can take its seats), offers not to wait
 for its work (where it runs any, and for a stop always, since what its agents run in boxes
 there isn't counted) and, for a restart, the mode it comes back in. A node that was stopped
-has **Start** in their place, and one whose engine can't run **Start now** and **Stop**. **The
+has **Start** in their place, and one whose engine can't run **Start now** and **Stop**. What its
+next start can cost (`warning`) is in the toast once it was told to stop, beside how far it has got,
+and in the confirmation of its start. **The
 engine judges the order, never the dialog**: its refusal is drawn in the dialog, which
 offers **Restart it all the same** only where the refusal says that forcing gets past it
 (`actions`), and takes the same order again without it.
