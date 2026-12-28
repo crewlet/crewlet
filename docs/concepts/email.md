@@ -340,6 +340,7 @@ An email is taken only while the budgets for sending, the company's and the agen
 |---|---|---|
 | within a day | the other mail server is told to come again | is saved, and goes then |
 | later, such as a month used up on the 20th | is refused at once, with the date | is not saved, and the agent hears the date |
+| nobody knows when, since [places kept for answers](#room-for-the-answer) fill the rest of it | the other mail server is told to come again | is saved, and goes once there is room |
 
 Told to come again for weeks, the other server would try for some days and then give up, so whoever wrote would learn it late.
 

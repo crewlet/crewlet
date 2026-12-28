@@ -563,6 +563,11 @@ type Used struct {
 	// Held is the room kept for answers that are still to come.
 	Used, Held, Ceiling int
 	Until               time.Time
+	// May is what one more email hears of this window alone, and Opens when it has room again:
+	// zero while it has, and where only places kept for answers fill it, since nobody knows
+	// which of those answers never go.
+	May   May
+	Opens time.Time
 	// Slow is a ceiling that no setting raises: that of a mail domain that has only begun to
 	// send, which rises by itself.
 	Slow bool

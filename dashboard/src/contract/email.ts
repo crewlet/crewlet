@@ -121,6 +121,9 @@ export interface EmailWayIn {
   do?: string;
 }
 
+/** What one more email hears of a limit (`email.May`): it goes, it waits, or it is refused. */
+export type EmailMay = "yes" | "later" | "no";
+
 /** How much of one limit on emails is used up. */
 export interface EmailRoom {
   used: number;
@@ -129,6 +132,12 @@ export interface EmailRoom {
   limit: number;
   left: number;
   state: "ok" | "near" | "refusing";
+  may: EmailMay;
+  /**
+   * When there is room again. Absent while there is, and where only places kept for answers fill
+   * the limit: nobody knows when that ends.
+   */
+  until?: string;
 }
 
 /** One window of a budget: the company's, or an agent's. */
@@ -155,6 +164,8 @@ export interface EmailNode {
   since?: string;
   /** Whether it takes email at this moment: an open door alone doesn't say that. */
   takes: boolean;
+  /** Whether what agents write leaves from it at this moment, which no test alone says. */
+  sends: boolean;
   address?: string;
   tests: EmailTest[];
 }

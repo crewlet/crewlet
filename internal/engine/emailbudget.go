@@ -68,11 +68,17 @@ type EmailRoom struct {
 	Left  int `json:"left"`
 	// State is `refusing` where nothing is left, so that email is turned away.
 	State types.BudgetState `json:"state"`
+	// May is what one more email hears of this limit: `later` for one that waits, and `no` for one
+	// that is refused. Until is when there is room again, left out while there is, and where only
+	// places kept for answers fill the limit, since nobody knows when that ends.
+	May   email.May `json:"may"`
+	Until time.Time `json:"until,omitzero"`
 }
 
 // newEmailRoom is u as others are shown it.
 func newEmailRoom(u email.Used) EmailRoom {
-	r := EmailRoom{Used: u.Used, Held: u.Held, Limit: u.Ceiling, Left: max(0, u.Ceiling-u.Used-u.Held), State: types.BudgetOK}
+	r := EmailRoom{Used: u.Used, Held: u.Held, Limit: u.Ceiling, Left: max(0, u.Ceiling-u.Used-u.Held), State: types.BudgetOK,
+		May: u.May, Until: u.Opens}
 	switch {
 	case r.Left == 0:
 		r.State = types.BudgetRefusing

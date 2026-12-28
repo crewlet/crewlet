@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"errors"
 	"slices"
-	"time"
 
 	"github.com/google/uuid"
 
@@ -139,9 +138,10 @@ func Used(v View, l Limits) ([]email.Used, error) {
 			usage := t.Usage(scopeOf(agent), l.Windows)
 			for _, p := range period.Periods {
 				if ceiling, capped := k.caps[p]; capped {
-					in := usage.In(p)
+					in, room := usage.In(p), l.fits(k.name, t, k.held, coord.Caps{p: ceiling})
 					out = append(out, email.Used{Agent: agent, Counter: k.name, Period: string(p), Used: in.Used, Held: k.held,
-						Ceiling: ceiling, Until: in.Window.End, Slow: slow && agent == "" && k.sent && p == period.Day})
+						Ceiling: ceiling, Until: in.Window.End, May: room.May, Opens: room.Until,
+						Slow: slow && agent == "" && k.sent && p == period.Day})
 				}
 			}
 		}
@@ -158,7 +158,7 @@ func Used(v View, l Limits) ([]email.Used, error) {
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, email.Used{Counter: k.name, Used: int(total), Ceiling: int(k.ceiling), Until: time.Time{}})
+		out = append(out, email.Used{Counter: k.name, Used: int(total), Ceiling: int(k.ceiling), May: stores(k.name, total+1, k.ceiling).May})
 	}
 	for _, agent := range l.Agents() {
 		received, sent := l.Agent(agent)

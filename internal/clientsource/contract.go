@@ -1499,6 +1499,7 @@ var contract = []Entry{
 	{"EMAIL_ADDRESS_TEST", ReadScalar, "internal/engine.TestTheEmailPageDrawsEveryTestAndState"},
 	{"EmailAnswer", ReadUnion, "internal/engine.TestTheEmailPageDrawsEveryTestAndState"},
 	{"EmailDoor", ReadUnion, "internal/engine.TestTheEmailPageDrawsEveryTestAndState"},
+	{"EmailMay", ReadUnion, "internal/engine.TestTheEmailPageDrawsEveryTestAndState"},
 	{"EMAIL_OFF_SWITCH", ReadScalar, "internal/engine.TestTheEmailPageDrawsEveryTestAndState"},
 	{"EMAIL_OFF_STOPPED", ReadScalar, "internal/engine.TestTheEmailPageDrawsEveryTestAndState"},
 	{"EMAIL_ADVICE_ENTRY", ReadScalar, "internal/engine.TestTheEmailPageDrawsEveryTestAndState"},

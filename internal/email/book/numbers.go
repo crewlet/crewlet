@@ -398,17 +398,20 @@ func (n *numbers) toStore(bytes int64, isNew bool) (email.Room, error) {
 	if err != nil {
 		return email.Room{}, err
 	}
-	if total+bytes > n.l.Space {
-		return later(LimitSpace, time.Time{}), nil
-	}
-	if !isNew {
-		return roomy, nil
+	room := stores(LimitSpace, total+bytes, n.l.Space)
+	if !isNew || room.May != email.MayYes {
+		return room, nil
 	}
 	if total, err = n.total(counter{coord.OrgScope, CounterBytesNew}); err != nil {
 		return email.Room{}, err
 	}
-	if total+bytes > n.l.Space/2 {
-		return later(LimitSpaceNew, time.Time{}), nil
+	return stores(LimitSpaceNew, total+bytes, n.l.Space/2), nil
+}
+
+// stores is whether files of so many bytes together have room under ceiling.
+func stores(limit string, bytes, ceiling int64) email.Room {
+	if bytes > ceiling {
+		return later(limit, time.Time{})
 	}
-	return roomy, nil
+	return roomy
 }

@@ -44,12 +44,12 @@ func (unreadStop) EmailBudgets(context.Context) ([]engine.EmailBudget, error) {
 // EMAIL'S STATUS SAYS WHETHER THERE IS ANY, EVERY REASON WHY NOT, WHO STOPPED IT AND HOW EACH
 // SERVER STANDS: a live node that says nothing is there and says so, one that is gone is
 // not, and a test's answer comes as its server wrote it. One without the role `mail` is told
-// from a server that is off, and one that takes email from one that doesn't, also behind a door
-// that is open. The stop carries the version that lifts it, and an entry for the DNS its type, its
+// from a server that is off, and behind an open door one that takes email from one that doesn't, and one
+// that sends any from one that doesn't. The stop carries the version that lifts it, and an entry for the DNS its type, its
 // name and its value apart.
 //
-// Mutation: leave a node without a record out, say that whoever has its door open takes email, or leave
-// the version off the stop.
+// Mutation: leave a node without a record out, say that whoever has its door open takes email, or sends
+// any, or leave the version off the stop.
 func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) {
 	t.Parallel()
 	at := time.Date(2026, 12, 27, 9, 0, 0, 0, time.UTC)
@@ -59,7 +59,7 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry.", Asked: at}, {Name: "builds", Answer: coord.MailYes}}},
 		"node-b": nil,
 		"node-c": {Carries: 2, State: coord.MailOpen, Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo}}},
-		"node-d": {Carries: 2, State: coord.MailOpen, Tests: []coord.MailTest{{Name: "check_second_model", Answer: coord.MailNo}}},
+		"node-d": {Carries: 2, State: coord.MailOpen, Sends: true, Tests: []coord.MailTest{{Name: "check_second_model", Answer: coord.MailNo}}},
 	} {
 		roles := []string{"data", "mail"}
 		if mail == nil {
@@ -111,7 +111,7 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 		{Node: "node-b", State: coord.MailOff, Tests: []coord.MailTest{}},
 		{Node: "node-c", Server: true, Said: true, Carries: 2, State: coord.MailOpen, Takes: true,
 			Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo}}},
-		{Node: "node-d", Server: true, Said: true, Carries: 2, State: coord.MailOpen,
+		{Node: "node-d", Server: true, Said: true, Carries: 2, State: coord.MailOpen, Sends: true,
 			Tests: []coord.MailTest{{Name: "check_second_model", Answer: coord.MailNo}}},
 	}
 	if !reflect.DeepEqual(got.Nodes, want) {
@@ -140,11 +140,12 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 		t.Errorf("with budgets nobody can read the way in is %v and the budgets are %v", wire["way_in"], wire["budgets"])
 	}
 	_, wire = ask(emailOf{Enabled: true, WayIn: seen, Budgets: []engine.EmailBudget{{Agent: "maya", Counts: "sent", Period: "day", ResetsAt: at,
-		EmailRoom: engine.EmailRoom{Used: 3, Held: 1, Limit: 5, Left: 1, State: "ok"}, New: engine.EmailRoom{Used: 3, Limit: 3, State: "refusing"},
-		Setting: "email_budget.sent.day"}}})
+		EmailRoom: engine.EmailRoom{Used: 3, Held: 1, Limit: 5, Left: 1, State: "ok", May: "yes"},
+		New:       engine.EmailRoom{Used: 3, Limit: 3, State: "refusing", May: "later", Until: at}, Setting: "email_budget.sent.day"}}})
 	if want := []any{map[string]any{"agent": "maya", "counts": "sent", "period": "day", "resets_at": "2026-12-27T09:00:00Z",
-		"used": 3.0, "held": 1.0, "limit": 5.0, "left": 1.0, "state": "ok",
-		"new":     map[string]any{"used": 3.0, "held": 0.0, "limit": 3.0, "left": 0.0, "state": "refusing"},
+		"used": 3.0, "held": 1.0, "limit": 5.0, "left": 1.0, "state": "ok", "may": "yes",
+		"new": map[string]any{"used": 3.0, "held": 0.0, "limit": 3.0, "left": 0.0, "state": "refusing", "may": "later",
+			"until": "2026-12-27T09:00:00Z"},
 		"setting": "email_budget.sent.day"}}; !reflect.DeepEqual(wire["budgets"], want) {
 		t.Errorf("the budgets are answered as %v, want %v", wire["budgets"], want)
 	}

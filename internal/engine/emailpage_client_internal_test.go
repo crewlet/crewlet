@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailready"
 )
 
@@ -28,7 +29,7 @@ func TestTheEmailPageDrawsEveryTestAndState(t *testing.T) {
 		}
 	}
 	for name, want := range map[string][]string{"EmailTestName": tests, "EmailDoor": texts(coord.MailStates),
-		"EmailAnswer": texts(coord.MailAnswers)} {
+		"EmailAnswer": texts(coord.MailAnswers), "EmailMay": texts(email.Mays)} {
 		if got, err := clientsource.Union(tree, name); err != nil || !slices.Equal(got, want) {
 			t.Errorf("contract/email.ts has %s as %q (%v), want the engine's %q", name, got, err, want)
 		}

@@ -27,9 +27,9 @@ func TestTheDashboardReadsExactlyHowEmailStands(t *testing.T) {
 	heldBothWays(t, "EmailEntry", reflect.TypeFor[engine.EmailEntry](), 7)
 	heldBothWays(t, "EmailSystem", reflect.TypeFor[engine.EmailSystem](), 4)
 	heldBothWays(t, "EmailWayIn", reflect.TypeFor[engine.EmailWayIn](), 4)
-	heldBothWays(t, "EmailRoom", reflect.TypeFor[engine.EmailRoom](), 5)
-	heldBothWays(t, "EmailBudget", reflect.TypeFor[engine.EmailBudget](), 11)
-	heldBothWays(t, "EmailNode", reflect.TypeFor[queries.EmailNode](), 9)
+	heldBothWays(t, "EmailRoom", reflect.TypeFor[engine.EmailRoom](), 7)
+	heldBothWays(t, "EmailBudget", reflect.TypeFor[engine.EmailBudget](), 13)
+	heldBothWays(t, "EmailNode", reflect.TypeFor[queries.EmailNode](), 10)
 	heldBothWays(t, "EmailTest", reflect.TypeFor[coord.MailTest](), 4)
 
 	if got, err := clientsource.Scalar(clientsource.Tree(t), "EMAIL_STOP_REASON_MAX_RUNES"); err != nil ||

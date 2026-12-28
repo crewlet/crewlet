@@ -67,7 +67,7 @@ export const test = (name: EmailTestName, with_: Partial<EmailTest> = {}): Email
 export const tests = (but: Partial<Record<EmailTestName, Partial<EmailTest>>> = {}): EmailTest[] =>
   (Object.keys(SAID) as EmailTestName[]).map((name) => test(name, but[name]));
 
-/** A mail server that takes email. */
+/** A mail server that takes email, and sends it. */
 export const server = (node: string, with_: Partial<EmailNode> = {}): EmailNode => ({
   node,
   server: true,
@@ -76,6 +76,7 @@ export const server = (node: string, with_: Partial<EmailNode> = {}): EmailNode 
   state: "open",
   since: "2026-12-20T08:00:00Z",
   takes: true,
+  sends: true,
   address: ADDRESS,
   tests: tests(),
   ...with_,
@@ -89,6 +90,7 @@ export const worker = (node: string, with_: Partial<EmailNode> = {}): EmailNode 
   carries: 1,
   state: "off",
   takes: false,
+  sends: false,
   tests: [test("boxes_25")],
   ...with_,
 });
@@ -170,32 +172,44 @@ const LACKS: Record<string, string> = {
 export const entriesWithout = (...kinds: string[]): EmailEntry[] =>
   ENTRIES.map((e) => (kinds.includes(e.test) ? { ...e, answer: "no", said: LACKS[e.test]! } : e));
 
-const room = (used: number, held: number, limit: number): EmailRoom => {
+/** What the engine says of a limit until `ends`: once `used` alone fills it, a day has email wait. */
+const room = (
+  used: number,
+  held: number,
+  limit: number,
+  period: EmailBudget["period"],
+  ends: string,
+): EmailRoom => {
   const left = Math.max(0, limit - used - held);
+  const spent = used >= limit;
   return {
     used,
     held,
     limit,
     left,
-    state: left === 0 ? "refusing" : used + held >= 0.8 * limit ? "near" : "ok",
+    state: left === 0 ? "refusing" : used + held >= 0.9 * limit ? "near" : "ok",
+    may: left > 0 ? "yes" : spent && period !== "day" ? "no" : "later",
+    ...(spent ? { until: ends } : {}),
   };
 };
 
-/** One window of the company's budget for `counts`, with `used` of `limit`. */
+/** One window of the company's budget for `counts`, with `used` of `limit`, `byNew` by new writers. */
 export const budget = (
   counts: "received" | "sent",
   used: number,
   limit: number,
-  with_: Partial<EmailBudget> & { held?: number } = {},
+  with_: Partial<EmailBudget> & { held?: number; byNew?: number } = {},
 ): EmailBudget => {
-  const { held = 0, ...rest } = with_;
+  const { held = 0, byNew = 0, ...rest } = with_;
+  const period = rest.period ?? "day";
+  const resets_at = rest.resets_at ?? "2026-12-29T00:00:00Z";
   return {
     counts,
-    period: "day",
-    resets_at: "2026-12-29T00:00:00Z",
-    ...room(used, held, limit),
-    new: room(0, 0, Math.floor(limit / 2)),
-    setting: `budget.${counts}.day`,
+    period,
+    resets_at,
+    ...room(used, held, limit, period, resets_at),
+    new: room(byNew, 0, Math.ceil(limit / 2), period, resets_at),
+    setting: `email.budget.${counts}.${period}`,
     ...rest,
   };
 };
@@ -234,6 +248,7 @@ export const UNSET: EmailStatusAnswer = {
     server("node-a", {
       state: "off",
       takes: false,
+      sends: false,
       tests: [test("boxes_25")],
     }),
   ],
@@ -258,6 +273,7 @@ export const WAITING: EmailStatusAnswer = {
   budgets: [budget("received", 0, 200), budget("sent", 0, 1000)],
   nodes: [
     server("node-a", {
+      sends: false,
       tests: tests({
         dns: { answer: "no", said: LACKS.dkim! },
         out_25: {
@@ -283,16 +299,19 @@ export const STOPPED: EmailStatusAnswer = {
   on: false,
   off: [{ why: "stopped", said: "Ana Ito stopped email." }],
   stop: STOP,
-  nodes: [server("node-a", { state: "off", takes: false }), worker("node-b")],
+  nodes: [
+    server("node-a", { state: "off", takes: false, sends: false, tests: [test("boxes_25")] }),
+    worker("node-b"),
+  ],
 };
 
-/** On, with everything the company may send today used up. */
+/** On, with everything used up that the company, and one agent, may send today. */
 export const SPENT: EmailStatusAnswer = {
   ...OPEN,
   budgets: [
-    budget("received", 164, 200),
-    budget("sent", 996, 1000, { held: 4 }),
-    budget("sent", 100, 100, { agent: "maya", setting: "seat_budget.sent.day" }),
+    budget("received", 184, 200),
+    budget("sent", 1000, 1000),
+    budget("sent", 100, 100, { agent: "maya", setting: "email.seat_budget.sent.day" }),
   ],
 };
 
