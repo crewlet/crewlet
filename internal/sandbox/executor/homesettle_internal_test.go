@@ -1338,7 +1338,7 @@ func TestAClearThatFailsSaysWhatToDo(t *testing.T) {
 				lock := k + ".lock"
 				putAt(t, lock, "another-take")
 				bin, _ := countingSleep(t, lock, true)
-				code, said := h.runs("PATH=" + shellword.Quote(bin) + `:"$PATH"; ` + clear)
+				code, _, said := saidUnder(t, argv, bin, soonLock(t, clear))
 				if told("its lock taken", code, said); code == 0 || !strings.Contains(said, lock+" stayed taken") {
 					t.Errorf("with its lock taken the clear exited %d saying %q", code, said)
 				}
