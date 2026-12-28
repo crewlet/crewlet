@@ -179,7 +179,7 @@ func (l *Log) File(ctx context.Context, id uuid.UUID) (objstore.Object, error) {
 // lacks reads as one without a budget, so more than one answer between two nodes may hold is
 // refused.
 func (l *Log) Used(ctx context.Context) (used []email.Used, err error) {
-	err = l.judge(ctx, func(v *view, limits book.Limits) error {
+	err = l.judge(ctx, func(v *view, limits book.Limits) (err error) {
 		all, err := book.Used(v, limits)
 		held := statelog.RowsOf(ctx)
 		for _, u := range all {

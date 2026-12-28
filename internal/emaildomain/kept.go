@@ -50,8 +50,8 @@ const (
 // Over is the first emails that came or were written before then and are in one of states, or
 // in any where it names none, the oldest of each state first and most of them at most.
 func (l *Log) Over(ctx context.Context, before time.Time, most int, states ...email.State) (ids []uuid.UUID, err error) {
-	err = l.unsealed(ctx, asItStands, func(tx *sql.Tx) error {
-		found, err := []string(nil), error(nil)
+	err = l.unsealed(ctx, asItStands, func(tx *sql.Tx) (err error) {
+		var found []string
 		if len(states) == 0 {
 			found, err = texts(ctx, tx, overOfAll, micros(before), most)
 		}
@@ -104,9 +104,9 @@ type Space struct {
 
 // Space is how much room the files of emails take.
 func (l *Log) Space(ctx context.Context) (s Space, err error) {
-	err = l.unsealed(ctx, asItStands, func(tx *sql.Tx) error {
+	err = l.unsealed(ctx, asItStands, func(tx *sql.Tx) (err error) {
 		s = Space{}
-		err := tx.QueryRowContext(ctx, largestFile).Scan(&s.LargestOf, &s.Largest)
+		err = tx.QueryRowContext(ctx, largestFile).Scan(&s.LargestOf, &s.Largest)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
