@@ -3,15 +3,12 @@ package engine
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/emaildomain"
-	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/trashreap"
 )
@@ -26,9 +23,9 @@ import (
 type emailTrash struct {
 	name string
 	kept time.Duration
-	// states are those of the emails that are kept for so long, and all where it names none.
-	states []email.State
-	rows   *emaildomain.Log
+	// unreached is those alone that reached nobody ([emaildomain.Unreached]).
+	unreached bool
+	rows      *emaildomain.Log
 }
 
 var _ trashreap.Termed = emailTrash{}
@@ -40,7 +37,7 @@ func (t emailTrash) Term(context.Context) (time.Duration, error) { return t.kept
 
 // TrashedBefore nominates the emails that came or were written before cutoff.
 func (t emailTrash) TrashedBefore(ctx context.Context, cutoff time.Time, limit int) ([]string, error) {
-	ids, err := t.rows.Over(ctx, cutoff, limit, t.states...)
+	ids, err := t.rows.Over(ctx, cutoff, limit, t.unreached)
 	if err != nil {
 		return nil, err
 	}
@@ -51,18 +48,17 @@ func (t emailTrash) TrashedBefore(ctx context.Context, cutoff time.Time, limit i
 	return out, nil
 }
 
-// PurgeTrashed deletes one of them, if it is still over: one that nobody was to get may have
-// gone on since it was listed.
+// PurgeTrashed deletes one of them, if it is still over.
 //
 // NOT UNDER THE REAPER'S OPERATION, which the book has no need of: deleted twice, an email is
-// not there the second time. On the rows that it was listed from, so they hold it.
+// not there the second time.
 func (t emailTrash) PurgeTrashed(ctx context.Context, id string, cutoff time.Time, _ string) error {
 	parsed, err := uuid.Parse(id)
 	if err != nil {
 		return fmt.Errorf("%w: the reaper listed %q: %w", trashreap.ErrNotEligible, id, err)
 	}
-	done, err := t.rows.Delete(ctx, email.Filter{ID: parsed, Before: cutoff, States: t.states}, true)
-	if err == nil && done.Gone == 0 {
+	gone, err := t.rows.Purge(ctx, parsed, cutoff, t.unreached)
+	if err == nil && !gone {
 		err = fmt.Errorf("%w: email %s", trashreap.ErrNotEligible, id)
 	}
 	return err
@@ -75,10 +71,10 @@ func (e *Engine) emailTrash() []trashreap.Source {
 	if err != nil || !e.mode.Publishes() {
 		return nil
 	}
+	name := emaildomain.Domain{}.Name()
 	return []trashreap.Source{
-		emailTrash{name: emaildomain.Domain{}.Name(), kept: emaildomain.KeptFor, rows: rows},
-		emailTrash{name: emaildomain.Domain{}.Name() + "-stopped", kept: emaildomain.UnreachedKeptFor,
-			states: emaildomain.Unreached, rows: rows},
+		emailTrash{name: name, kept: emaildomain.KeptFor, rows: rows},
+		emailTrash{name: name + "-stopped", kept: emaildomain.UnreachedKeptFor, unreached: true, rows: rows},
 	}
 }
 
@@ -101,7 +97,7 @@ func (e *Engine) retireSeatEmails(ctx context.Context, seat uuid.UUID, handle st
 	if err != nil {
 		return err
 	}
-	for _, agent := range emailsOf(known, company.Org.Name, company.Seats(), seat, handle) {
+	for _, agent := range retiredHandles(known, company.Org.Name, company.Seats(), seat, handle) {
 		book, err := e.EmailBook()
 		if err != nil {
 			return err
@@ -117,21 +113,6 @@ func (e *Engine) retireSeatEmails(ctx context.Context, seat uuid.UUID, handle st
 		}
 	}
 	return nil
-}
-
-// emailsOf is which of the handles that the book knows are the retired seat's: the one its
-// record names, or for a record without one that whose agent id is the seat's. A handle that
-// the company still gives an agent is left out: the seat's id changes with the company's name,
-// and the agent has not.
-func emailsOf(known []string, orgName string, seats []placement.Seat, seat uuid.UUID, handle string) []string {
-	return slices.DeleteFunc(slices.Clone(known), func(agent string) bool {
-		its := agent == handle
-		if handle == "" {
-			id, _ := org.DeriveAgentID(orgName, agent)
-			its = id == seat
-		}
-		return !its || slices.ContainsFunc(seats, func(s placement.Seat) bool { return s.Handle == agent })
-	})
 }
 
 // sampleEmailSpace reads how much of their room the files of emails take, on every turn of the

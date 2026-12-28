@@ -135,9 +135,17 @@ func (l *Log) decide(ctx context.Context, by book.Verb, file *objstore.Object, m
 			if decided, besides = make(v, limits); besides != nil && !errors.Is(besides, email.ErrLost) {
 				return statelog.Decision{}, besides
 			}
-			if len(decided.Files) > 0 && file == nil {
-				besides = errNeedsFile
-				return statelog.Decision{}, nil
+			if len(decided.Files) > 0 {
+				if file == nil {
+					besides = errNeedsFile
+					return statelog.Decision{}, nil
+				}
+				// BY THIS NODE'S CLOCK, which is no further from the one that made the key than
+				// the collector allows for.
+				if age := time.Since(file.Key.Minted()); age > objstore.RecordWithin {
+					return statelog.Decision{}, fmt.Errorf("%w: %s ago, of at most %s", ErrUploadStale,
+						age.Truncate(time.Second), objstore.RecordWithin)
+				}
 			}
 			change, refused := v.change(decided, file)
 			if refused != nil || change.empty() {

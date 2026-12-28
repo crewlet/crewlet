@@ -27,51 +27,80 @@ const (
 
 	// UnreachedKeptFor is how long one is kept that reached nobody ([Unreached]): thirty days,
 	// in which its writer may ask why, and an administrator see what the checks stop. Kept for
-	// less, three of them would not shut their writer out.
+	// less, three of them would not shut their writer out. A stranger causes a thousand a day of
+	// some of them at no cost, so they don't stay a year.
 	UnreachedKeptFor = book.StoppedKept
 )
 
-// Unreached are the states of an email that reached nobody it was for: one that came and was
-// not taken, or that no agent was given, and one of ours that never left.
-var Unreached = []email.State{email.StateRefused, email.StateChecked, email.StateHeld, email.StateStopped, email.StateDropped}
+// What reached nobody it was for: by its state one that came and was not taken, or that no agent
+// was given, and one of ours that never left; and by its kind what a program or a mail server
+// wrote, which wakes no agent and of which a line is kept.
+var (
+	unreachedStates = []email.State{email.StateRefused, email.StateChecked, email.StateHeld, email.StateStopped, email.StateDropped}
+	unreachedKinds  = []email.Kind{email.KindAutomatic, email.KindReturned}
+)
+
+// Unreached is whether m reached nobody it was for, so that it is kept for [UnreachedKeptFor].
+func Unreached(m email.Message) bool {
+	return slices.Contains(unreachedStates, m.State) || slices.Contains(unreachedKinds, m.Kind)
+}
 
 // THE QUESTIONS BELOW NEED NO KEY, since what they ask for is not sealed. They are asked at
 // all times in a company that never had an email, and asked with keys they would make them.
 
 const (
-	overOfAll    = `SELECT id FROM email_messages INDEXED BY email_messages_at_idx WHERE at < ? ORDER BY at, id LIMIT ?`
-	overInState  = `SELECT id FROM email_messages INDEXED BY email_messages_state_idx WHERE state = ? AND at < ? ORDER BY at, id LIMIT ?`
+	overOfAll   = `SELECT id FROM email_messages INDEXED BY email_messages_at_idx WHERE at < ? ORDER BY at, id LIMIT ?`
+	overInState = `SELECT id FROM email_messages INDEXED BY email_messages_state_idx WHERE state = ? AND at < ? ORDER BY at, id LIMIT ?`
+	// overNotices is those of unreachedKinds. One that a rule refused is found by its state.
+	overNotices = `SELECT id FROM email_messages INDEXED BY email_messages_notice_idx
+		WHERE state = 'closed' AND kind IN ('automatic', 'returned') AND at < ? ORDER BY at, id LIMIT ?`
 	agentsOfRows = `SELECT DISTINCT agent_key FROM email_messages INDEXED BY email_messages_agent_idx WHERE agent_key != ''`
 	countedOf    = `SELECT DISTINCT scope FROM email_counts WHERE used != 0`
 	spaceTaken   = `SELECT counter, used FROM email_counts WHERE scope = ? AND counter IN (?, ?)`
 	largestFile  = `SELECT agent_key, size FROM email_messages INDEXED BY email_messages_size_idx WHERE size != 0 ORDER BY size DESC LIMIT 1`
 )
 
-// Over is the first emails that came or were written before then and are in one of states, or
-// in any where it names none, the oldest of each state first and most of them at most.
-func (l *Log) Over(ctx context.Context, before time.Time, most int, states ...email.State) (ids []uuid.UUID, err error) {
-	err = l.unsealed(ctx, asItStands, func(tx *sql.Tx) (err error) {
-		var found []string
-		if len(states) == 0 {
-			found, err = texts(ctx, tx, overOfAll, micros(before), most)
-		}
-		for _, state := range states {
-			if err != nil || len(found) == most {
-				break
+// Over is the first emails that came or were written before then, most of them at most: the
+// oldest of all, or of those alone that reached nobody ([Unreached]) the oldest of each state.
+func (l *Log) Over(ctx context.Context, before time.Time, most int, unreached bool) (ids []uuid.UUID, err error) {
+	err = l.unsealed(ctx, asItStands, func(tx *sql.Tx) error {
+		ids = nil
+		find := func(statement string, lead ...any) error {
+			if len(ids) == most {
+				return nil
 			}
-			var of []string
-			of, err = texts(ctx, tx, overInState, string(state), micros(before), most-len(found))
-			found = append(found, of...)
+			found, err := texts(ctx, tx, statement, append(lead, micros(before), most-len(ids))...)
+			for _, text := range found {
+				id, unread := uuid.Parse(text)
+				ids, err = append(ids, id), errors.Join(err, unread)
+			}
+			return err
 		}
-		ids = make([]uuid.UUID, len(found))
-		for i, id := range found {
-			if err == nil {
-				ids[i], err = uuid.Parse(id)
+		if !unreached {
+			return find(overOfAll)
+		}
+		for _, state := range unreachedStates {
+			if err := find(overInState, string(state)); err != nil {
+				return err
 			}
 		}
-		return err
+		return find(overNotices)
 	})
 	return ids, err
+}
+
+// Purge deletes the email called id if it is still over ([Log.Over]), and says whether it did. One
+// that its sender brought again since it was found came only now, and its agent may have it.
+func (l *Log) Purge(ctx context.Context, id uuid.UUID, before time.Time, unreached bool) (gone bool, err error) {
+	f := email.Filter{ID: id, Before: before}
+	at, err := l.decide(ctx, book.VerbDelete, nil, func(v book.View, _ book.Limits) (book.Change, error) {
+		rows, err := v.(*view).named(f, 1)
+		if err != nil || len(rows) == 0 || unreached && !Unreached(rows[0].Message) {
+			return book.Change{}, err
+		}
+		return book.Delete(v, f, rows)
+	})
+	return !at.IsZero(), err
 }
 
 // Agents are the handles that the book has emails or numbers of, those of agents that the

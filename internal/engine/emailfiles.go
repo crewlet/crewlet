@@ -30,6 +30,10 @@ const (
 	// moves when an administrator raises it, and each question is a round trip to the broker
 	// that every decision about an email would make.
 	emailSpaceKept = time.Minute
+
+	// emailSpaceWait is how long one decision may wait for a new reading, where a last one is
+	// at hand: a mail server gives the book five seconds for an email, its file among them.
+	emailSpaceWait = 2 * time.Second
 )
 
 // emailBooks is the book of a process, and the rows' half of it that other nodes ask too.
@@ -43,13 +47,25 @@ type emailBooks struct {
 type emailSpace struct {
 	mu    sync.Mutex
 	bytes int64
-	read  time.Time
+	next  time.Time // when it is read again
 	// failing is what the last read failed with, as the log said it.
 	failing string
 }
 
-// EmailBook is the book of all the company's emails, THE SAME ONE AT EVERY CALL and on every
-// node, with email on or off.
+// last is what was read last, 0 for nothing yet, and whether the caller is to read it again: one
+// of them is, every [emailSpaceKept], also after one that failed. All others go by the last one.
+func (s *emailSpace) last() (bytes int64, due bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	if due = s.bytes == 0 || !now.Before(s.next); due {
+		s.next = now.Add(emailSpaceKept)
+	}
+	return s.bytes, due
+}
+
+// EmailBook is the book of all the company's emails, on every node, with email on or off: THE
+// SAME ONE AT EVERY CALL, since it stores an email once that several connections bring together.
 func (e *Engine) EmailBook() (*emaildomain.Book, error) {
 	switch {
 	case e.router == nil:
@@ -75,21 +91,31 @@ func (e *Engine) EmailBook() (*emaildomain.Book, error) {
 // node read last, for as long as [emailSpaceKept] and for as long as it can't read it again,
 // since a store that does not answer has not become smaller. One that never answered is an
 // error, which has an email come again later.
+//
+// EVERY STEP OF EVERY EMAIL ASKS, one after another, also the one that says that an answer has
+// arrived. A bucket that has lost its leader holds whoever asks it for as long as they can wait, so
+// where a last reading is at hand one of them asks, for [emailSpaceWait] at most.
 func (e *Engine) roomForEmail(ctx context.Context) (int64, error) {
 	s := &e.emailSpace
+	last, due := s.last()
+	if !due {
+		return last, nil
+	}
+	asking, stop := ctx, func() {}
+	if last > 0 {
+		asking, stop = context.WithTimeout(ctx, emailSpaceWait)
+	}
+	defer stop()
+	size, known, err := e.fileStoreSize(asking)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.bytes > 0 && time.Since(s.read) < emailSpaceKept {
-		return s.bytes, nil
-	}
-	size, known, err := e.fileStoreSize(ctx)
 	if ctx.Err() == nil {
 		s.failing = sayFailing(ctx, s.failing, err, "email_space_unread", "email_space_read",
 			"how large the file store is could not be read, so agents' emails keep the room they had")
 	}
 	switch {
-	case err != nil && s.bytes > 0:
-		return s.bytes, nil
+	case err != nil && last > 0:
+		return last, nil
 	case err != nil:
 		return 0, fmt.Errorf("engine: read how large the file store is: %w", err)
 	case known:
@@ -97,7 +123,6 @@ func (e *Engine) roomForEmail(ctx context.Context) (int64, error) {
 	default:
 		s.bytes = emailSpaceUnlimited
 	}
-	s.read = time.Now()
 	return s.bytes, nil
 }
 

@@ -246,12 +246,13 @@ func advisorClass(err error) (tools.Refusal, bool) {
 
 // emailClass is the class of a refusal the email log decided. What becomes of an email is no
 // error but in how it stands (internal/email/book), so there are few: one that is gone, a
-// deletion that names nothing, and a race that was lost every round.
+// deletion that names nothing, a race that was lost every round, and what an email says that was
+// stored too long ago.
 func emailClass(err error) (tools.Refusal, bool) {
 	switch {
 	case errors.Is(err, email.ErrLost):
 		return tools.RefusalNotFound, true
-	case errors.Is(err, emaildomain.ErrConflict):
+	case errors.Is(err, emaildomain.ErrConflict), errors.Is(err, emaildomain.ErrUploadStale):
 		return tools.RefusalConflict, true
 	case errors.Is(err, emaildomain.ErrInvalid), errors.Is(err, book.ErrNoFilter):
 		return tools.RefusalInvalid, true
