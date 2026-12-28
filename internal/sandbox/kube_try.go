@@ -10,7 +10,6 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -24,9 +23,10 @@ import (
 
 // Inside is a box in the cluster as it is from inside.
 type Inside struct {
-	// On is the machine of the cluster that it is on.
-	On string
-	// Try is how far it comes with each of to, all of them tried at once, for so long at most.
+	// ID is its name, and On the machine of the cluster that it is on.
+	ID, On string
+	// Try is how far it comes with each of to, all of them tried at once, for so long at most. WHAT THE
+	// OTHERS CAME TO STANDS BESIDE AN ERROR, which is only of those that have "" for an answer.
 	Try func(ctx context.Context, to []netip.AddrPort, within time.Duration) ([]Reach, error)
 }
 
@@ -39,7 +39,28 @@ const kubeTryScript = `git ls-remote "$1" & try=$!; { sleep "$2"; kill "$try"; }
 wait "$try"; said=$?; kill "$late" 2> /dev/null; exit "$said"`
 
 // inside is b for whoever has to admit it.
-func (b *kubeBox) inside(pod *corev1.Pod) Inside { return Inside{On: pod.Spec.NodeName, Try: b.tries} }
+func (b *kubeBox) inside(pod *corev1.Pod) Inside {
+	return Inside{ID: b.id, On: pod.Spec.NodeName, Try: b.tries}
+}
+
+// OpenBoxes is every box of this node's for a run or a check that is up, for whoever didn't ask it before
+// its agent was in it. THAT ONE IS THERE BY NOW and could answer in its box's place, so it is no proof
+// against one that lies.
+func (k *KubeBoxes) OpenBoxes(ctx context.Context) ([]Inside, error) {
+	var out []Inside
+	for _, purpose := range []string{kubeForRun, kubeForCheck} {
+		pods, err := k.list(ctx, purpose)
+		if err != nil {
+			return nil, err
+		}
+		for i := range pods {
+			if podReady(&pods[i]) {
+				out = append(out, k.boxOf(&pods[i]).inside(&pods[i]))
+			}
+		}
+	}
+	return out, nil
+}
 
 // tries is [Inside.Try], each an exec of its own.
 func (b *kubeBox) tries(ctx context.Context, to []netip.AddrPort, within time.Duration) ([]Reach, error) {
@@ -71,7 +92,8 @@ func kubeTry(at netip.AddrPort, within time.Duration) string {
 
 // TryFromPod has admit look from a pod of its own, which is made as an agent's is in all that has to do
 // with its network, and returns once that is gone. It is on the machine called on, or where the cluster
-// puts it where that is "". An error is admit's, or that there was no pod.
+// puts it where that is "". An error is admit's, or that there was no pod: [ErrUnplaced] where no
+// machine took it in the time that an agent's has.
 func (k *KubeBoxes) TryFromPod(ctx context.Context, on string, admit Admit) error {
 	name, err := kubeBoxName()
 	if err != nil {
@@ -81,19 +103,7 @@ func (k *KubeBoxes) TryFromPod(ctx context.Context, on string, admit Admit) erro
 	if on != "" {
 		pod.Spec.Affinity = onlyOn(on)
 	}
-	made, err := k.createPod(ctx, nil, pod)
-	if err != nil {
-		if kubeAway(err) {
-			k.remove(context.WithoutCancel(ctx), name, "") // ITS ANSWER LOST, it may have landed
-		}
-		return k.createRefusal(ctx, err)
-	}
-	defer k.endClosed(context.WithoutCancel(ctx), name)
-	ready, err := k.awaitReady(ctx, made, nil, nil)
-	if err != nil {
-		return err
-	}
-	return admit(ctx, k.boxOf(ready).inside(ready))
+	return k.inOwnPod(ctx, pod, func(ready *corev1.Pod, box *kubeBox) error { return admit(ctx, box.inside(ready)) })
 }
 
 // onlyOn has a pod run on the machine called name or nowhere. The scheduler still has its say, unlike
@@ -121,9 +131,6 @@ func (k *KubeBoxes) tryPod(name string) *corev1.Pod {
 		name: name, purpose: kubeForTry, annotations: map[string]string{},
 		command: []string{"sleep", strconv.Itoa(kubeTryLasts)}, dir: "/tmp", grace: 1, requests: size, limits: size,
 	}
-	for i, dir := range []string{KubeBoxStateDir, "/tmp"} {
-		pod.mount(corev1.Volume{Name: "files-" + strconv.Itoa(i), VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{Medium: corev1.StorageMediumMemory, SizeLimit: resource.NewQuantity(1<<20, resource.BinarySI)}}}, dir)
-	}
+	pod.keepInMemory(1<<20, KubeBoxStateDir, "/tmp")
 	return k.podOf(pod)
 }

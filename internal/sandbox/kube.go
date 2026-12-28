@@ -63,9 +63,19 @@ const (
 	kubeForTry      = "try"
 )
 
-// kubeStartBudget bounds how long a box's pod may take to be ready: a node
+// KubeStartBudget bounds how long a box's pod may take to be ready: a node
 // the cluster adds for it, and its image's pull.
-const kubeStartBudget = 10 * time.Minute
+const KubeStartBudget = 10 * time.Minute
+
+// ErrUnplaced is that no machine of the cluster took a box's pod within
+// [KubeStartBudget]: each is full or shut to new pods, or the one it asked for is gone.
+var ErrUnplaced = errors.New("sandbox: no machine of the cluster took the box's pod")
+
+// unplaced is the sentence that says so, which is also [ErrUnplaced].
+type unplaced struct{ err error }
+
+func (u unplaced) Error() string   { return u.err.Error() }
+func (u unplaced) Unwrap() []error { return []error{u.err, ErrUnplaced} }
 
 // kubeBoxID is the shape of every box id this backend makes.
 var kubeBoxID = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^box-[0-9a-f]{12}$`) })
@@ -577,7 +587,7 @@ func (k *KubeBoxes) remove(ctx context.Context, name string, uid types.UID) {
 // ([kubeHomeWait]).
 func (k *KubeBoxes) awaitReady(ctx context.Context, pod *corev1.Pod, home *kubeHome,
 	claim *corev1.PersistentVolumeClaim) (*corev1.Pod, error) {
-	budget := kubeStartBudget
+	budget := KubeStartBudget
 	var wait *kubeHomeWait
 	if claim != nil {
 		wait = &kubeHomeWait{boxes: k, claim: claim.Name, taking: home.taking()}
@@ -612,7 +622,7 @@ func (k *KubeBoxes) awaitReady(ctx context.Context, pod *corev1.Pod, home *kubeH
 			late := Because(WhyProviderUnavailable, fmt.Errorf("sandbox: the box's pod was not ready within %s (%s)",
 				budget, podWaitSaid(last)))
 			if podUnscheduled(last) {
-				return nil, notGranted{late}
+				return nil, notGranted{unplaced{late}}
 			}
 			return nil, late
 		case apierrors.IsResourceExpired(err) || apierrors.IsGone(err) || kubeAway(err):

@@ -30,11 +30,11 @@ func (k *KubeBoxes) usedTogether(pods []corev1.Pod, samples map[string]*metricsv
 	var millicores, mib int64
 	for i := range pods {
 		p := &pods[i]
-		if !openBox(p) {
+		if !openBox(p) || p.Labels[kubeLabelFor] == kubeForTry { // the engine's own, and gone in seconds
 			continue
 		}
 		switch p.Labels[kubeLabelFor] {
-		case kubeForCheck, kubeForTry: // nobody's run
+		case kubeForCheck:
 			out.Checks++
 		case kubeForQuestion:
 			out.Questions++

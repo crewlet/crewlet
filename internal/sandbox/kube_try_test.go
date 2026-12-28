@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
+
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -135,6 +137,74 @@ func TestAPodThatHearsNothingIsKeptIn(t *testing.T) {
 				t.Errorf("the look came to %v", err)
 			}
 		})
+	}
+}
+
+// ONE TRY THAT FAILS TAKES NOTHING FROM THE OTHERS: what a pod reaches is known, whatever became of the rest.
+//
+// Mutation, red: answer nothing beside an error.
+func TestWhatIsReachedStandsBesideATryThatFails(t *testing.T) {
+	t.Parallel()
+	f := newKube(t)
+	f.cluster.Bin = t.TempDir()
+	const git = "#!/bin/sh\ncase \"$2\" in *192.0.2.1:*) exit 1 ;; esac\necho 'packet: ls-remote> git-upload-pack' >&2\n"
+	if err := os.WriteFile(filepath.Join(f.cluster.Bin, "git"), []byte(git), 0o700); err != nil { //nolint:gosec // a program, which has to be one that runs
+		t.Fatal(err)
+	}
+	boxes, err := sandbox.NewKubeBoxes(f.options("f1eet/node-1", f.uses))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := boxes.TryFromPod(t.Context(), "", func(ctx context.Context, in sandbox.Inside) error {
+		got, err := in.Try(ctx, []netip.AddrPort{netip.MustParseAddrPort("192.0.2.1:25"), netip.MustParseAddrPort("192.0.2.2:25")}, time.Hour)
+		if want := []sandbox.Reach{"", sandbox.Reached}; err == nil || errors.Is(err, sandbox.ErrNoGit) || !slices.Equal(got, want) {
+			t.Errorf("from the pod the addresses are %q, %v; want %q and why the first can't be told", got, err, want)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// THE OPEN BOXES ARE THIS NODE'S OWN, OF AGENTS, for a run and for a check, and each can be asked as a new one
+// is: another node asks its own, and nothing of an agent's is in a question's or a try's.
+//
+// Mutations, each red: leave out the checks; take every box there is, or one that isn't up.
+func TestTheOpenBoxesCanBeAskedToo(t *testing.T) {
+	t.Parallel()
+	f, taken, _ := tryKube(t)
+	cells := map[string]*sandbox.KubeBoxes{}
+	for _, node := range []string{"node-1", "node-2"} {
+		var err error
+		if cells[node], err = sandbox.NewKubeBoxes(f.options("f1eet/"+node, f.uses)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := map[string]bool{}
+	for turn, node := range map[string]string{"turn-1": "node-1", "turn-2": "node-2"} {
+		box, err := cells[node].Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, TurnID: turn})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want[box.ID()] = node == "node-1"
+	}
+	check, err := cells["node-1"].Create(t.Context(), sandbox.Spec{Placement: sandbox.Kubernetes, Check: "attempt-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want[check.ID()] = true
+	open, err := cells["node-1"].OpenBoxes(t.Context())
+	if err != nil || len(open) != 2 {
+		t.Fatalf("the open boxes are %+v, %v", open, err)
+	}
+	for _, box := range open {
+		if got, err := box.Try(t.Context(), []netip.AddrPort{taken}, time.Hour); !want[box.ID] || err != nil || !slices.Equal(got, []sandbox.Reach{sandbox.Reached}) {
+			t.Errorf("%s is one of them, and from it the address is %q, %v", box.ID, got, err)
+		}
+	}
+	f.cluster.SetPod(check.ID(), func(p *corev1.Pod) { p.Status.Conditions = nil })
+	if open, err := cells["node-1"].OpenBoxes(t.Context()); err != nil || len(open) != 1 || open[0].ID == check.ID() {
+		t.Errorf("once one is no longer up they are %+v, %v", open, err)
 	}
 }
 
