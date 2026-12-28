@@ -241,49 +241,6 @@ func LookupBucket(ctx context.Context, js jetstream.JetStream, bucket string) (j
 	})
 }
 
-// LookupStream is the info of the stream named name AS ITS LEADER ANSWERED
-// IT, looked up as [Lookup] asks.
-//
-// A replicated stream's info that names NO LEADER is a member's own copy,
-// which a member answers once its group has been leaderless for a while: its
-// last sequence and its state can be short of what the quorum committed. That
-// answer is asked again like no answer at all ([leaderAnswered]), so what
-// comes back is the leader's. A stream on one server always names it.
-func LookupStream(ctx context.Context, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error) {
-	info, err := Lookup(ctx, func(ctx context.Context) (*jetstream.StreamInfo, error) {
-		stream, err := js.Stream(ctx, name)
-		if err != nil {
-			return nil, err
-		}
-		info := stream.CachedInfo()
-		if err := leaderAnswered(name, info); err != nil {
-			return nil, err
-		}
-		return info, nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return info, nil
-}
-
-// errNoLeaderAnswer is a stream's info that a member answered from its own
-// copy, naming no leader. It wraps [nats.ErrTimeout], so [Unanswered] reads
-// it as no answer and [ReadWith] asks again.
-var errNoLeaderAnswer = fmt.Errorf("answered by a member while the stream has no leader: %w", nats.ErrTimeout)
-
-// leaderAnswered is nil for info its leader answered (or a stream with no
-// cluster to elect one), and [errNoLeaderAnswer] for a member's own copy.
-func leaderAnswered(name string, info *jetstream.StreamInfo) error {
-	if info == nil {
-		return fmt.Errorf("stream %s: the answer carried no info", name)
-	}
-	if info.Cluster != nil && info.Cluster.Leader == "" {
-		return fmt.Errorf("stream %s: %w", name, errNoLeaderAnswer)
-	}
-	return nil
-}
-
 // Timing is every duration a provisioning call waits on, for one topology.
 //
 // [Clustered.Timing] is the production value; a test builds its own at a
@@ -415,14 +372,6 @@ type Question interface {
 // Crossing is [Timing.Arriving] for a reply that handling builds and decodes and a
 // link then carries for crossing, a term of minutes at the slowest: a request
 // dropped across an election would be waited for that long, past most callers' ends.
-// Repeatable is t for a metadata write asked as a read is ([ReadBoundedWith]), every request
-// still out as the next goes: each given a write's term, and all of them a write's budget. Only
-// for one whose repeat is no second fact, as a purge's is.
-func (t Timing) Repeatable() Timing {
-	t.ReadTerm, t.Lookup = t.AskTerm, t.Budget
-	return t
-}
-
 // So behind asks the leader something small on the same connection once the reply
 // could have been built. A server sends its answers in the order they are ready, so
 // one still crossing is heard first; behind's answer alone presumes the request lost.
@@ -463,6 +412,14 @@ func (t Timing) Trailing(arrival time.Duration) Timing {
 // would never be asked on.
 func (t Timing) Easing(handling time.Duration) Timing {
 	t.Heavy = handling
+	return t
+}
+
+// Repeatable is t for a metadata write asked as a read is ([ReadBoundedWith]), every request
+// still out as the next goes: each given a write's term, and all of them a write's budget. Only
+// for one whose repeat is no second fact, as a purge's is.
+func (t Timing) Repeatable() Timing {
+	t.ReadTerm, t.Lookup = t.AskTerm, t.Budget
 	return t
 }
 

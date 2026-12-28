@@ -29,7 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
 	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/jetstreamtest"
@@ -1460,9 +1460,9 @@ func (c *cluster) logEnds(t *testing.T) []statelog.Position {
 	for _, domain := range engine.Domains() {
 		name := domain.Stream().Name
 		// THE LEADER'S END, looked up as the product looks a stream up
-		// ([jsprovision.LookupStream]): re-asked while nobody answers, and
+		// ([jsapi.LookupStream]): re-asked while nobody answers, and
 		// never a member's own copy, which can be short of the quorum's.
-		info, err := jsprovision.LookupStream(t.Context(), js, name)
+		info, err := jsapi.LookupStream(t.Context(), js, name)
 		if err != nil {
 			t.Fatalf("read %s's end: %v", name, err)
 		}
