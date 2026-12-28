@@ -75,12 +75,6 @@ type OpenInput struct {
 	// and restores nothing.
 	WebhookBase string
 
-	// Derive is a 32-byte key for one purpose, derived from the fleet's
-	// secrets keyring and alike on every node ([secrets.Keyring.Derive]),
-	// for a fingerprint the ledger may record in place of a value. Nil where
-	// the caller holds no keyring, as a migration's read does.
-	Derive func(info string) []byte
-
 	// Tokens issues what a session checks an identity with where nothing is
 	// sealed ([IssuedTokens]); nil on a preview or a migration's read, which
 	// check no identity.

@@ -182,15 +182,6 @@ func RetiringField(spec IdentitySpec, id string) string {
 	return spec.Retiring + "_" + id
 }
 
-// IdentitySink is where a seat's own identity's credential is sealed on a lane
-// with spec, "" where it seals none.
-func IdentitySink(kind integration.Kind, spec IdentitySpec, handle string) string {
-	if spec.Credential == "" {
-		return ""
-	}
-	return SinkName(kind, spec.Credential, handle)
-}
-
 // Offered reports whether the vendor offers a seat an identity of its own.
 func (s IdentitySpec) Offered() bool { return len(s.Ways) > 0 || s.Account }
 
