@@ -95,10 +95,11 @@ func (e *Engine) checkEmail(ctx, work context.Context, emails allEmails, since t
 		return err
 	}, func(string) (email.Outcome, error) {
 		look, err := emailChecker{e}.Out(ctx, letter)
+		o := email.Outcome{Word: look.Word, Silent: errors.Is(err, mailcheck.ErrNoWord)}
 		if err != nil && ctx.Err() != nil { // Email went off, and that is why.
-			return email.Outcome{Due: emailAtOnce}, nil
+			o, err = email.Outcome{Due: emailAtOnce}, nil
 		}
-		return email.Outcome{Word: look.Word, Silent: errors.Is(err, mailcheck.ErrNoWord)}, err
+		return o, err
 	})
 }
 
