@@ -36,6 +36,9 @@ type Email struct {
 	// how many each agent may, unless its role's `email_budget` says. See [EmailBudget].
 	Budget     EmailBudget `yaml:"budget,omitempty" json:"budget,omitzero" desc:"How many emails the whole company may receive and send, per calendar window on the company clock. A direction with no figure keeps its default: 200 received and 1000 sent a day. One with a figure replaces its default whole."`
 	SeatBudget EmailBudget `yaml:"seat_budget,omitempty" json:"seat_budget,omitzero" desc:"How many emails each agent may receive and send, per calendar window on the company clock, unless its role's email_budget says otherwise. The company's budget holds as well. A direction with no figure keeps its default: 100 sent a day, and no limit on what an agent receives. One with a figure replaces its default whole."`
+
+	// Relay carries what agents write where a host keeps port 25 shut. See [EmailRelay].
+	Relay EmailRelay `yaml:"relay,omitempty" json:"relay,omitzero" desc:"A mail server of somebody else's that takes what agents write and hands it on, for a host that keeps port 25 shut. Absent: a server of yours takes each email to the receiver's mail server itself."`
 }
 
 // maxContact is the longest `email.contact`, in bytes: what an email address may have
@@ -75,6 +78,7 @@ func (c *Company) validateEmail() error {
 	p.wrap(c.validatePostmaster(path))
 	p.wrap(c.validateEmailChecks(path))
 	p.wrap(c.validateEmailBudgets(path))
+	p.wrap(c.Email.validateRelay(at(path, "relay")))
 	if !c.Email.Enabled {
 		return p.err()
 	}

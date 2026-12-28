@@ -1839,6 +1839,10 @@
             "null"
           ]
         },
+        "relay": {
+          "$ref": "#/$defs/EmailRelay",
+          "description": "A mail server of somebody else's that takes what agents write and hands it on, for a host that keeps port 25 shut. Absent: a server of yours takes each email to the receiver's mail server itself."
+        },
         "seat_budget": {
           "$ref": "#/$defs/EmailBudget",
           "description": "How many emails each agent may receive and send, per calendar window on the company clock, unless its role's email_budget says otherwise. The company's budget holds as well. A direction with no figure keeps its default: 100 sent a day, and no limit on what an agent receives. One with a figure replaces its default whole."
@@ -1912,6 +1916,58 @@
           "description": "The most tokens the two checks together may spend per calendar window on the company clock: day, week and month, each optional. Absent = no ceiling of their own; the company's own budget still applies. A ceiling at or above the company's on a window that holds it is warned of, since the company's is reached first."
         }
       },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "EmailRelay": {
+      "additionalProperties": false,
+      "properties": {
+        "host": {
+          "description": "The relay's name, such as smtp.example.net, which its certificate has to be for. A server on your own network may be one.",
+          "maxLength": 253,
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
+        "password": {
+          "description": "The password of that account; ${VAR} supported. Some relays call it an SMTP password, an app password or an API key. The engine logs in with it, and none of the processes that open emails ever has it.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ],
+          "x-crewlet-secret": true
+        },
+        "port": {
+          "description": "The port where the relay takes email from its customers. Absent or 0 is 587. At 465 the connection is encrypted from its first byte, and at every other port once the relay has said hello (STARTTLS).",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "username": {
+          "description": "The user name of your account at the relay; ${VAR} supported.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "host",
+        "username",
+        "password"
+      ],
       "type": [
         "object",
         "null"

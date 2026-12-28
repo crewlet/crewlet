@@ -80,6 +80,8 @@ func oneProblem(t *testing.T, problems []config.Problem, path, kind, says string
 func TestAnEmailSettingIsRefusedAtItsOwnField(t *testing.T) {
 	t.Parallel()
 	const maya = "\nroles: [{name: Maya}, {name: Lee, kind: human}]"
+	const login = "username: crewlet, password: '${RELAY_PASSWORD}'"
+	relayed := func(parts ...string) string { return "{relay: {" + strings.Join(parts, ", ") + "}}" }
 	for name, tc := range map[string]struct{ doc, path, kind, says string }{
 		"a domain of one name": {"{domain: localhost}", "domain", "shape", "is not a name on the internet"},
 		"a domain with its scheme": {"{domain: 'https://agents.example.com'}", "domain", "shape",
@@ -116,6 +118,17 @@ func TestAnEmailSettingIsRefusedAtItsOwnField(t *testing.T) {
 			"conflict", "at the agents' own mail server"},
 		"a contact at the mail server": {"{server_name: mx.agents.example.com, contact: help@mx.agents.example.com}",
 			"contact", "conflict", "at the agents' own mail server"},
+		"a relay by its address":        {relayed("host: 192.0.2.9", login), "relay.host", "shape", "is not a server's name"},
+		"a relay with its port":         {relayed("host: 'smtp.example.net:587'", login), "relay.host", "shape", "its port as `port`"},
+		"a relay with a scheme":         {relayed("host: 'smtps://smtp.example.net'", login), "relay.host", "shape", "is not a server's name"},
+		"a relay that is this server":   {"{server_name: mx.example.com, relay: {host: MX.example.com, " + login + "}}", "relay.host", "conflict", "can't be its own relay"},
+		"a relay at the agents' domain": {"{domain: agents.example.com, relay: {host: agents.example.com, " + login + "}}", "relay.host", "conflict", "can't be its own relay"},
+		"a relay without a name":        {"{relay: {" + login + "}}", "relay.host", "missing", "a relay needs its name"},
+		"a relay without a user":        {"{relay: {host: smtp.example.net, password: '${RELAY_PASSWORD}'}}", "relay.username", "missing", "asks for no login"},
+		"a relay without a password":    {"{relay: {host: smtp.example.net, username: crewlet}}", "relay.password", "missing", "keep its value in the secret store"},
+		"a relay's user on two lines":   {`{relay: {host: smtp.example.net, username: "a\r\nb", password: x}}`, "relay.username", "shape", "write it on one line"},
+		"a relay below every port":      {relayed("host: smtp.example.net, port: -1", login), "relay.port", "out_of_range", "-1 is no port"},
+		"a relay past every port":       {relayed("host: smtp.example.net, port: 65536", login), "relay.port", "out_of_range", "65536 is no port"},
 		"a postmaster in a company of none": {"{postmaster: maya}", "postmaster", "unknown_value",
 			"This company has no agent yet"},
 		"a postmaster nobody is called":   {"{postmaster: may}" + maya, "postmaster", "unknown_value", `The agents are "maya"`},
@@ -155,6 +168,8 @@ func TestAnEmailSettingWrittenRightIsAdmitted(t *testing.T) {
 		"{domain: agents.example.com, contact: help@support.agents.example.com}",
 		"{domain: agents.example.com, contact: 'https://agents.example.com/contact'}",
 		"{postmaster: maya}" + maya, "{postmaster: watch-1}" + maya,
+		"{relay: {}}", "{relay: {host: smtp.example.net, username: '${RELAY_USER}', password: '${RELAY_PASSWORD}'}}",
+		"{relay: {host: Relay.Corp.internal, port: 465, username: 'corp\\crewlet', password: x}}",
 	} {
 		if problems := emailProblems(t, "name: Acme\nemail: "+doc); len(problems) > 0 {
 			t.Errorf("email: %s is refused: %+v", doc, problems)
@@ -445,6 +460,7 @@ email:
       What we pay: "gross" and net.
   budget: {received: {day: 200, month: 4000}, sent: {day: 1000}}
   seat_budget: {sent: {day: 100}}
+  relay: {host: smtp.example.net, port: 2525, username: crewlet, password: "${RELAY_PASSWORD}"}
 `)
 	if left := unset(reflect.ValueOf(original.Email)); len(left) > 0 {
 		t.Errorf("the document here writes nothing of %q, so nothing shows that they survive", left)
@@ -471,14 +487,14 @@ email:
 	}
 }
 
-// unset is every setting that says nothing in v, email's block or the checks' in it.
+// unset is every setting that says nothing in v, email's block or the checks' or the relay's in it.
 func unset(v reflect.Value) []string {
 	var out []string
 	for i := range v.NumField() {
 		switch of := v.Field(i); {
 		case of.IsZero():
 			out = append(out, v.Type().Field(i).Name)
-		case of.Type() == reflect.TypeFor[config.EmailChecks]():
+		case of.Type() == reflect.TypeFor[config.EmailChecks](), of.Type() == reflect.TypeFor[config.EmailRelay]():
 			out = append(out, unset(of)...)
 		}
 	}
