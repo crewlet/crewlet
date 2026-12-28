@@ -811,7 +811,7 @@ func TestAnEraseOfEmailSaysWhatGoes(t *testing.T) {
 		what string
 	}{
 		{map[string]any{"address": "tom@customer.example"}, "every email to and from one address"},
-		{map[string]any{"older_than": "2031-01-01T00:00:00Z"}, "every email from before 1 January 2031"},
+		{map[string]any{"older_than": "2031-01-01T00:00:00Z"}, "every email from before 1 January 2031 that nobody waits for any more"},
 		{map[string]any{"waiting": true}, "the emails that wait to go out"},
 		{map[string]any{"all": true}, "every email of the company's agents"},
 	} {
