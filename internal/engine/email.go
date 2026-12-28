@@ -74,18 +74,21 @@ type emailWorker struct {
 	stop func(work context.Context)
 }
 
-// emailTest is one thing that has to be so before a mail server takes email.
+// emailTest is one thing that has to be so before a mail server takes email, or sends any.
 type emailTest struct {
 	name string
 	// where is which nodes ask it.
 	where emailWhere
 	// always is one asked every minute while the door is open too, not every hour.
 	always bool
-	// shuts is one whose no shuts an open door. The no of any other keeps a shut one shut.
+	// shuts is one whose no shuts an open door. The no of any other keeps a shut one shut, but for
+	// one that is out.
 	shuts bool
 	// sends is one whose no holds back sending, also where it shuts nothing
-	// ([Engine.emailSendingHeld]).
-	sends bool
+	// ([Engine.emailSendingHeld]), and out one that is about the way out alone: it keeps no door
+	// shut. A server whose address outwards has changed goes on taking email, and sends again once
+	// the entries fit.
+	sends, out bool
 	// run asks. It answers no only where it knows, heeds ctx, and leaves the name out.
 	run func(ctx context.Context) coord.MailTest
 }
@@ -133,11 +136,11 @@ func (e *Engine) emailTests() []emailTest {
 		{name: "check_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
 		{name: "check_second_model", run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
 		{name: emailAddressTest, where: emailWhereServer, sends: true, run: e.testEmailAddress},
-		{name: "dns", sends: true, run: e.testEmailEntries},
-		{name: "reverse_name", sends: true, run: e.testEmailReverse},
+		{name: "dns", sends: true, out: true, run: e.testEmailEntries},
+		{name: "reverse_name", sends: true, out: true, run: e.testEmailReverse},
 		// ASKED EVERY MINUTE, and each keeps what it found for an hour by itself: so it is renewed
 		// in time, and whoever changes the containers hears of it at once.
-		{name: "out_25", always: true, sends: true, run: e.testEmailOut},
+		{name: "out_25", always: true, sends: true, out: true, run: e.testEmailOut},
 		{name: emailBoxesTest, where: emailWhereNode, always: true, shuts: true, run: e.testEmailBoxes},
 		{name: emailOthersTest, always: true, shuts: true, run: e.testEmailOthers},
 		{name: emailPortTest, always: true, shuts: true, run: e.testEmailPort},

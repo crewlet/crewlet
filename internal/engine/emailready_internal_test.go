@@ -28,6 +28,7 @@ import (
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat/placement"
+	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // emailAnswers is the names of the tests that a node's record has an answer of.
@@ -187,7 +188,9 @@ func (o *mailWorld) is(change func(*mailWorld)) {
 func (o *mailWorld) enter(entries ...EmailEntry) {
 	o.is(func(o *mailWorld) {
 		for _, e := range entries {
-			o.has[e.Type+" "+e.Name] = append(o.has[e.Type+" "+e.Name], e.Value)
+			if e.Value != "" { // else only somebody else knows it
+				o.has[e.Type+" "+e.Name] = append(o.has[e.Type+" "+e.Name], e.Value)
+			}
 		}
 	})
 }
@@ -404,6 +407,111 @@ func TestCantTellNeitherOpensNorShuts(t *testing.T) {
 		synctest.Wait()
 		if !e.emailDoorOpen() {
 			t.Errorf("with everybody back the door stays shut: %+v", e.mailStatus())
+		}
+	})
+}
+
+// A SERVER WHOSE ADDRESS OUTWARDS HAS CHANGED GOES ON TAKING EMAIL, as a pod that comes up on another
+// machine of the cluster: nobody who writes to an agent goes by that address. Its door opens after a
+// start too, though nothing fits the new address, and what agents send waits, with what to enter.
+// Once that stands it leaves within a minute.
+//
+// Mutations, each red: have the door wait for a test of the way out; send while one says no, or
+// before all have answered; ask for the reverse name of the name that email comes in at.
+func TestAMovedServerGoesOnReceiving(t *testing.T) {
+	t.Parallel()
+	const out = "out.agents.example.com"
+	doc := strings.Replace(emailDoc, "  server_name: mx.agents.example.com\n", "  server_name: mx.agents.example.com\n  outgoing_name: "+out+"\n", 1)
+	synctest.Test(t, func(t *testing.T) {
+		stands := func(e *Engine, what string, held string, says ...string) {
+			t.Helper()
+			synctest.Wait()
+			got := e.emailSendingHeld()
+			if !e.emailDoorOpen() || (got != nil) != (held != "") || got != nil && got.Name != held {
+				t.Fatalf("%s: the door is %+v, and sending is held back by %+v, want %q", what, e.mailStatus(), got, held)
+			}
+			for _, want := range says {
+				if !strings.Contains(got.Said, want) {
+					t.Errorf("%s: it doesn't say %q: %s", what, want, got.Said)
+				}
+			}
+			var tells statelog.Reading
+			if e.emailReading(&tells); (tells.EmailHeldBack != "") != (got != nil && got.Answer == coord.MailNo) {
+				t.Errorf("%s: an operator hears %q", what, tells.EmailHeldBack)
+			}
+		}
+		e, o := aMailServerOf(t, coordmem.NewFleet(), "node-a", doc)
+		o.enter(EmailEntry{Entry: mailready.Entry{Type: "A", Name: "mx.agents.example.com", Value: elsewhere.String()}}) // the load balancer's
+		e.startEmail(t.Context())
+		defer e.stopEmail()
+		time.Sleep(time.Second)
+		stands(e, "as everything was entered", "")
+		if got := entriesOf(t, e); !slices.ContainsFunc(got, func(e EmailEntry) bool {
+			return e.Test == mailready.TestReverse && e.Value == out+"." && e.Answer == coord.MailYes
+		}) {
+			t.Errorf("the reverse name is asked for as %+v", got)
+		}
+
+		// The pod is gone, and the next one is on a machine with another address.
+		e.stopEmail()
+		o.is(func(o *mailWorld) { o.cards, o.from, o.answers = nil, mailTwo, 100*time.Millisecond })
+		next := o.asks(readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, doc)))
+		next.email.signing.key = testKey()
+		next.email.tests = slices.DeleteFunc(next.emailTests(), func(t emailTest) bool {
+			return strings.HasPrefix(t.name, "check_") || slices.Contains(ofTheMachine, t.name)
+		})
+		next.startEmail(t.Context())
+		defer next.stopEmail()
+		time.Sleep(2*emailEvery + time.Second)
+		stands(next, "on another machine", "dns", mailTwo.String(), "`A "+out+" "+mailTwo.String()+"`")
+		fit := entriesOf(t, next)
+		o.is(func(o *mailWorld) {
+			for _, e := range fit {
+				if e.Value != "" {
+					o.has[e.Type+" "+e.Name] = []string{e.Value} // in the place of the old one
+				}
+			}
+		})
+		time.Sleep(emailEvery + time.Second)
+		stands(next, "once the entries fit", "")
+	})
+}
+
+// UNTIL THE WAY OUT HAS BEEN FOUND IN ORDER ONCE NOTHING LEAVES, and from then on nobody waits for a test
+// that can't tell. The door asks none of these, and an operator hears at once only of a no.
+//
+// Mutations, each red: let what hasn't answered hold nothing back; hold back for "can't tell" for good.
+func TestNothingLeavesBeforeTheWayOutIsProven(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+		builds, dns := &scriptedTest{answer: coord.MailYes}, &scriptedTest{answer: coord.MailCantTell}
+		e.email.tests = []emailTest{builds.test("builds", true, true), dns.test("dns", false, false)}
+		e.email.tests[1].sends, e.email.tests[1].out = true, true
+		if held := e.emailSendingHeld(); held == nil || held.Name != "dns" || !strings.Contains(held.Said, "hasn't answered yet") {
+			t.Errorf("before any test has answered sending is held back by %+v", held)
+		}
+		e.startEmail(t.Context())
+		defer e.stopEmail()
+		for _, is := range []struct {
+			answer coord.MailAnswer
+			holds  bool
+			tells  bool
+		}{{coord.MailCantTell, true, false}, {coord.MailYes, false, false}, {coord.MailNo, true, true}, {coord.MailYes, false, false}} {
+			dns.says(is.answer)
+			time.Sleep(time.Hour + time.Minute)
+			synctest.Wait()
+			var tells statelog.Reading
+			e.emailReading(&tells)
+			if held := e.emailSendingHeld(); !e.emailDoorOpen() || (held != nil) != is.holds || (tells.EmailHeldBack != "") != is.tells {
+				t.Errorf("with %q the door is %s, sending is held back by %+v, and an operator hears %q", is.answer, e.mailStatus().State, held, tells.EmailHeldBack)
+			}
+		}
+		dns.says(coord.MailCantTell)
+		time.Sleep(time.Hour + time.Minute)
+		synctest.Wait()
+		if held := e.emailSendingHeld(); held != nil {
+			t.Errorf("once it was proven a test that can't tell holds back sending: %+v", held)
 		}
 	})
 }

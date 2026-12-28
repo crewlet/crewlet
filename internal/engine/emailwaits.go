@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -86,7 +87,9 @@ func (e *Engine) noteEmailWaits(lanes []emailWaits) {
 // emailReading fills an alarm reading with what keeps this mail server's emails.
 func (e *Engine) emailReading(out *statelog.Reading) {
 	if e.emailDoorOpen() {
-		if held := e.emailSendingHeld(); held != nil {
+		// ONLY A NO IS TOLD AT ONCE. A test that can't tell yet is how each start begins, and
+		// where it lasts the emails that wait for it say so.
+		if held := e.emailSendingHeld(); held != nil && held.Answer == coord.MailNo {
 			out.EmailHeldBack = held.Said
 		}
 	}

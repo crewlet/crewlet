@@ -342,6 +342,7 @@ func TestWhatArrivesIsWhatWasChecked(t *testing.T) {
 	b := newSharedBook()
 	road := &mailout.Road{Names: oneServer{}, Carrier: speaks{}, Dial: dial}
 	r.e.email.signing.key, r.e.email.people = signingKey(), danaSits()
+	r.e.email.server.proven = true // or nothing leaves
 	to, err := mailtext.ParseAddress("dana@client.example")
 	if err != nil {
 		t.Fatal(err)

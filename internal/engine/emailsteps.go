@@ -318,7 +318,7 @@ func (e *Engine) tryEmail(ctx, work context.Context, book allEmails, road emailR
 	if err != nil {
 		return email.Outcome{}, err
 	}
-	said, err := road.Try(try, mailout.Envelope(c.Config.Email.ServerName, m), message, func(ctx context.Context) error {
+	said, err := road.Try(try, mailout.Envelope(c.Config.Email.SendsAs(), m), message, func(ctx context.Context) error {
 		if lost := book.Ahead(ctx, m.ID, by); lost != nil {
 			return lost
 		}

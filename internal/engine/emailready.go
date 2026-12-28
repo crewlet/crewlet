@@ -152,7 +152,8 @@ func (e *Engine) emailSendsFrom() string {
 // in it with its address, since any node may be asked for the entries, and all of them have to
 // say the same.
 func (e *Engine) emailWant(ctx context.Context, c *Company) (mailready.Want, error) {
-	want := mailready.Want{Domain: c.Config.Email.Domain, Server: c.Config.Email.ServerName, Relay: c.Config.Email.Relay.Host, Key: e.emailKey()}
+	want := mailready.Want{Domain: c.Config.Email.Domain, Server: c.Config.Email.ServerName, Outgoing: c.Config.Email.OutgoingName,
+		Relay: c.Config.Email.Relay.Host, Key: e.emailKey()}
 	if want.Domain == "" || want.Key == nil {
 		return want, nil
 	}
@@ -192,8 +193,8 @@ type emailJudged struct {
 func (j *emailJudged) about(want mailready.Want, fresh time.Duration) ([]mailready.Entry, []coord.MailTest, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	same := j.of.Domain == want.Domain && j.of.Server == want.Server && j.of.Relay == want.Relay && j.of.Key == want.Key &&
-		j.of.Own == want.Own && slices.Equal(j.of.Addresses, want.Addresses)
+	same := j.of.Domain == want.Domain && j.of.Server == want.Server && j.of.Outgoing == want.Outgoing && j.of.Relay == want.Relay &&
+		j.of.Key == want.Key && j.of.Own == want.Own && slices.Equal(j.of.Addresses, want.Addresses)
 	return j.entries, j.answers, same && !j.at.IsZero() && time.Since(j.at) < fresh
 }
 
@@ -291,8 +292,12 @@ func (e *Engine) testEmailAddress(ctx context.Context) coord.MailTest {
 		e.greetWitnesses(ctx, c)
 		own = e.emailAddresses()
 	}
-	return mailready.Here(ctx, mailready.Want{Domain: c.Config.Email.Domain, Server: c.Config.Email.ServerName, Addresses: own},
-		e.emailOutside().names)
+	return mailready.Here(ctx, emailHere(c, own), e.emailOutside().names)
+}
+
+// emailHere is what [mailready.Here] is asked with for a server of c's whose addresses are own.
+func emailHere(c *Company, own []netip.Addr) mailready.Want {
+	return mailready.Want{Domain: c.Config.Email.Domain, Server: c.Config.Email.ServerName, Outgoing: c.Config.Email.OutgoingName, Addresses: own}
 }
 
 // emailUnheard is the answer of a test that can't know which servers the company has.

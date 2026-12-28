@@ -159,7 +159,7 @@ func (e *Engine) greetWitnesses(ctx context.Context, c *Company) [len(emailWitne
 			}
 			all.Go(func() {
 				_ = e.emailStep(ctx, "greet", func(ctx context.Context) error {
-					if now, known := e.greetWitness(ctx, emailWitnesses[i], c.Config.Email.ServerName, was); known {
+					if now, known := e.greetWitness(ctx, emailWitnesses[i], c.Config.Email.SendsAs(), was); known {
 						p.mu.Lock()
 						defer p.mu.Unlock()
 						p.witnesses[i] = now
@@ -394,7 +394,7 @@ func (e *Engine) testEmailBoxes(ctx context.Context) coord.MailTest {
 	witnesses := e.greetWitnesses(ctx, c)
 	own := e.emailAddresses()
 	here := !c.Config.Email.Relay.On() &&
-		mailready.Here(ctx, mailready.Want{Domain: domain, Server: c.Config.Email.ServerName, Addresses: own}, names).Answer == coord.MailYes
+		mailready.Here(ctx, emailHere(c, own), names).Answer == coord.MailYes
 	// FROM AN ADDRESS THAT NOBODY TAKES FOR THE COMPANY'S a container may send what it likes. A mail
 	// server outside has to have said which one that is, since it needn't be a network card's.
 	// The mail server's own counts also before its entry is there: a door must not open in the
