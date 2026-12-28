@@ -903,8 +903,8 @@ func (s *Service) commit(ctx context.Context, p *prepared, summary string) (Appl
 // authoredRules is what a document a caller WROTE is held to: every rule
 // [config.Company.Validate] holds, and those on what the write changes, judged
 // against the revision it replaces ([config.Company.ValidateChange]), so a
-// charter or a person's account that was at fault before is a warning on the
-// answer rather than a refusal of the write.
+// charter, a person's account or a credential's place that was at fault before is a
+// warning on the answer rather than a refusal of the write.
 func authoredRules(next, prior *config.Company) error {
 	return errors.Join(next.Validate(), next.ValidateHost(processEUID()), next.ValidateChange(prior))
 }
