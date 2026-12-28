@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/homesettings"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/shellword"
 )
 
 // savedOver saves text at path as a program does that writes a new file and moves it there: a link
@@ -798,6 +800,122 @@ func TestAChangeTakenBackPastTwoEndsStaysSo(t *testing.T) {
 	if places == 0 {
 		t.Error("no place looked at")
 	}
+}
+
+// A SECOND SAVE OVER A LINK COUNTS, at whatever program of an end it comes, whether it adds a line to what the first one
+// saved, takes that out again or changes it, and whoever else is at the file. Taking it out, it reads as the launch wrote
+// the file, and as the link's end still does while another run is there. What isn't taken up is kept beside, and named. Where the path is the
+// link again by then, what is read there holds nothing of the first one yet, so the second takes none of it out; and one
+// saved once the end is done with the path stays there.
+//
+// Mutation, red: pass over a save that reads as the file the link leads to, whatever was taken up there before.
+func TestASecondSaveWithinAnEndCounts(t *testing.T) {
+	t.Parallel()
+	saves := map[string]struct{ made, want string }{
+		"adds":    {"{ grep -v '^run' AT; echo late; ! grep '^run' AT; }", "own\nmine\nlate\n"},
+		"takes":   {"grep -v '^mine$' AT", "own\n"},
+		"changes": {"sed 's/^mine$/other/' AT", "own\nother\n"},
+	}
+	i := 0
+	for _, second := range slices.Sorted(maps.Keys(saves)) {
+		for _, beside := range []string{"", "one", "two"} {
+			argvs := [][]string{{"dash"}}
+			if second == "takes" && beside == "two" {
+				argvs = append(argvs, []string{"bash"}, []string{"busybox", "sh"}, []string{"mksh"})
+			}
+			for _, argv := range argvs {
+				i++
+				t.Run(fmt.Sprintf("it %s, a run beside by %q, %s", second, beside, argv[0]), func(t *testing.T) {
+					t.Parallel()
+					h, c := newLinkedRuns(t, argv, [3]string{"one", beside}), saves[second]
+					at := h.run(0).live
+					if beside != "" {
+						h.starts(1)
+					}
+					h.starts(0)
+					h.savedOver(at, strings.Replace(readAt(at), "own\n", "own\nmine\n", 1))
+					back := h.run(0).putBack()
+					anew := h.startsAnew()
+					read, saved := t.TempDir()+"/read", t.TempDir()+"/saved" // nobody saves while there is no file to read
+					save := strings.NewReplacer("AT", shellword.Quote(at), "READ", shellword.Quote(read), "SAVED", shellword.Quote(saved)).Replace(
+						"[ ! -f AT ] || { cat AT > READ; " + c.made + " > SAVED; cp SAVED AT.new && mv -f AT.new AT; }")
+					ends := savesAt(h.programs(back), []string{at, h.end}, i, func(n int) savedEnd {
+						anew()
+						h.do(errors.Join(os.RemoveAll(read), os.RemoveAll(saved)))
+						entries, err := filepath.Glob(h.end + heldShared + ".d/*")
+						h.do(err)
+						for _, entry := range entries {
+							h.do(os.Chtimes(entry, time.Now(), time.Now()))
+						}
+						codes, heard, _ := whileAt(t, argv, n, back, save, false)
+						said := heard[0]
+						if beside != "" {
+							said += h.must(h.run(1).putBack())
+						}
+						said += h.must("che=1 chl=1; " + h.run(0).putBack())
+						files, _ := h.beside()
+						want, got, aside := c.want, readAt(at), false
+						if _, err := os.Stat(read); err != nil || second != "adds" && !strings.Contains(readAt(read), "mine\n") {
+							want = "own\nmine\n"
+						}
+						if to, _ := os.Readlink(at); to == "" && strings.Contains(files[h.end], "mine\n") {
+							want = readAt(saved)
+						}
+						for name := range files {
+							aside = aside || strings.Contains(name, heldAside) && strings.Contains(said, name)
+						}
+						if codes[1] != 0 || codes[0] != 0 && !strings.Contains(heard[0], "was not made the link") || got != want && !aside || !strings.Contains(got, "own\n") {
+							t.Errorf("saved as program %d started, exits %v: the path reads %q, want %q, the files are %q; said %q", n, codes, got, want, files, said)
+						}
+						return savedEnd{reads: got, aside: aside}
+					})
+					taken := 0
+					for _, end := range ends {
+						if end.reads == c.want {
+							taken++
+						}
+					}
+					if t.Logf("of %d saves %d are taken up", len(ends), taken); taken < len(ends)/2 {
+						t.Errorf("of %d saves only %d are taken up", len(ends), taken)
+					}
+				})
+			}
+		}
+	}
+}
+
+// ONE THAT AN END MOVED ASIDE AS IT WAS KILLED, saved since its last look, is named by the next clear, though it reads as
+// the launch wrote the file: what was taken up there before it says that it is somebody's.
+//
+// Mutation, red: remove what was moved aside where it reads as the launch wrote it, whatever was taken up.
+func TestASecondSaveMovedAsideByAKilledEndIsNamed(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		h := newLinkedRuns(t, argv, [3]string{"one", "two"})
+		s := h.run(0)
+		h.starts(1)
+		h.starts(0)
+		wrote, met := readAt(s.live), 0
+		h.savedOver(s.live, strings.Replace(wrote, "own\n", "own\nmine\n", 1))
+		for _, step := range h.steps(s.putBack()) {
+			h.do(os.RemoveAll(h.root))
+			h.do(os.Rename(step.tree, h.root))
+			h.unlocked()
+			_, aside, _ := strings.Cut(strings.TrimSpace(readAt(s.held+heldMoved)), "\n")
+			if aside == "" || readAt(aside) == "" || readAt(s.held+heldSeen) == "" {
+				continue
+			}
+			met++
+			putAt(t, aside, wrote)
+			said := h.must(h.run(1).putBack()) + h.must("che=1 chl=1; "+s.putBack())
+			if readAt(aside) != "own\n" || !strings.Contains(said, aside) {
+				t.Errorf("killed as program %d started, %s: moved aside is %q, the path reads %q; said %q", step.n, step.program, readAt(aside), readAt(s.live), said)
+			}
+		}
+		if met == 0 {
+			t.Error("no kill came as the file was moved aside")
+		}
+	})
 }
 
 // AN END KILLED ANYWHERE STILL KNOWS WHAT ANOTHER RUN, over by then, wrote into the file saved over its link: the next
