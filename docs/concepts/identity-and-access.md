@@ -506,14 +506,17 @@ performs, so connecting a vendor is the same permission as both.
 
 An agent seat acting in its own turn holds exactly the apps (`iam.Apps`,
 derived, so a seat never holds `admin`), and its **role** decides which tools
-it is offered. Nine verbs belong to agents alone, marked **seat-only** on
+it is offered. Some verbs belong to agents alone, marked **seat-only** on
 their rows: `meet.call`, which spends a colleague seat's turn;
 `list_sessions` and `read_session`, with which a seat's executor reads its own
 executor sessions; `schedule_followup` and `list_followups`, with which it
 schedules and lists its own later turns; `send_email`, `read_email` and
 `close_email`, with which it [handles its own
-email](email.md#how-an-agent-answers); and `sign_up_email`, with which it
-[signs up at a site](email.md#systems-and-sign-ups). No person and no token takes them,
+email](email.md#how-an-agent-answers); `sign_up_email`, with which it
+[signs up at a site](email.md#systems-and-sign-ups); `withdraw_ask` and
+`request_access`, with which it takes back a question and asks for more access;
+and `atlas_record` and `atlas_dispute`, with which it says what it found of a
+system. No person and no token takes them,
 whatever they hold: a person has no turn to call a meet from,
 and reads a seat's sessions and follow-ups as its trail, on a route of its own ([Code
 Sandbox](code-sandbox.md#a-seat-reads-its-own)). Which seats a seat may
@@ -2178,15 +2181,17 @@ another seat's are that seat's trail. The mark composes with the rule (archiving
 lead's, a purge still needs `admin`) and is checked **first**, so an agent
 is told it is a seat rather than that it lacks a permission.
 
-**And nine verbs are only an agent's.** `meet.call` (whom a seat
+**And some verbs are only an agent's.** `meet.call` (whom a seat
 may call to a [meet](meets.md)), `list_sessions`,
 `read_session`, `schedule_followup`, `list_followups`, `send_email`,
-`read_email`, `close_email` and `sign_up_email` carry the opposite
+`read_email`, `close_email`, `sign_up_email`, `withdraw_ask`, `request_access`,
+`atlas_record` and `atlas_dispute` carry the opposite
 mark, **seat-only**: no person and no token
 takes them (`403` with the reason `seat_only`, no permission named), and an
-agent seat takes them with no permission at all, offered or not by its role.
+agent seat takes them with no permission at all, offered or not by its role,
+but for the two of the atlas, which take its app.
 Calling a colleague spends that seat's turn and budget (whom a seat may call
-is the chart's decision), and a person has no turn to call from. All but the first are **Self**, so even admin is
+is the chart's decision), and a person has no turn to call from. All but that and the atlas's are **Self**, so even admin is
 refused; a person reads a seat's executor sessions and follow-ups as its trail
 (`audit.seat.read`), a lead's or admin's. Seat-only is checked where human-only
 is, before the rule; no row carries both.

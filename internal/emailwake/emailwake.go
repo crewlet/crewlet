@@ -198,7 +198,11 @@ func WakeID(r Request) uuid.UUID {
 	if !r.told() {
 		return r.Email
 	}
-	return uuid.NewSHA1(r.Email, []byte(string(r.State)+" "+strconv.Itoa(r.Rewrites)))
+	return toldID(r.Email, r.State, r.Rewrites)
+}
+
+func toldID(id uuid.UUID, state email.State, rewrites int) uuid.UUID {
+	return uuid.NewSHA1(id, []byte(string(state)+" "+strconv.Itoa(rewrites)))
 }
 
 // OriginalPath is where, below the company's own address, people open an email as it came.
