@@ -188,7 +188,10 @@ describe("while it waits, the top says what comes in and what leaves", () => {
     "No server takes email now, and what your agents write waits. " +
     "Each opens its door by itself when its tests say yes.";
   const NO_SAY =
-    "The DNS entries, the reverse name and the way out keep no door shut: they only hold back what your agents send.";
+    "The DNS only has to lead to the server for that. The other entries, the reverse name and the way out keep no door shut, but nothing your agents write leaves without them.";
+  const NONE_TAKEN =
+    "The door is open, but no email is taken until this is in order. It goes on by itself then.";
+  const HELD = "What your agents write waits, and leaves by itself once this is in order.";
   const IN_ALL_THE_SAME = "Emails come in all the same.";
   const NOT_SEEN =
     "Email is taken, but nobody from outside was seen to get in yet. How to try that stands below.";
@@ -196,36 +199,40 @@ describe("while it waits, the top says what comes in and what leaves", () => {
   test.each<[string, Partial<EmailStatusAnswer>, string, string[]]>([
     [
       "every server still asks its tests",
-      { nodes: [server("node-a", { ...SHUT, tests: [] })] },
+      { leaves: false, nodes: [server("node-a", { ...SHUT, tests: [] })] },
       NOBODY,
       ["Each mail server tests itself now, which takes a minute or two."],
     ],
     [
       "a test shuts the door",
-      { nodes: [server("node-a", { ...SHUT, tests: tests({ port: no }) })] },
+      { leaves: false, nodes: [server("node-a", { ...SHUT, tests: tests({ port: no }) })] },
       ONE,
       [BY_ITSELF, NO_SAY],
     ],
     [
-      "the door is open, and a model that is away has nothing taken",
+      "the second model is away, which only what comes in needs",
       { nodes: [server("node-a", { takes: false, tests: tests({ check_second_model: no }) })] },
       ONE,
-      [
-        "The door is open, but no email is taken until this is in order. It goes on by itself then.",
-      ],
+      [NONE_TAKEN],
+    ],
+    [
+      "the first model is away, which reads what leaves as well",
+      {
+        leaves: false,
+        nodes: [server("node-a", { takes: false, tests: tests({ check_model: no }) })],
+      },
+      ONE,
+      [NONE_TAKEN, HELD],
     ],
     [
       "the way out is shut",
-      { nodes: [server("node-a", { sends: false, tests: tests({ out_25: no }) })] },
+      { leaves: false, nodes: [server("node-a", { sends: false, tests: tests({ out_25: no }) })] },
       ONE,
-      [
-        IN_ALL_THE_SAME,
-        "What your agents write waits, and leaves by itself once this is in order.",
-      ],
+      [IN_ALL_THE_SAME, HELD],
     ],
     [
       "nobody can say yet whether the way out is open",
-      { nodes: [server("node-a", { sends: false, tests: tests().slice(0, 5) })] },
+      { leaves: false, nodes: [server("node-a", { sends: false, tests: tests().slice(0, 5) })] },
       "Email is on, and nothing leaves yet",
       [IN_ALL_THE_SAME, "What your agents write waits until the last tests have answered."],
     ],
@@ -243,7 +250,7 @@ describe("while it waits, the top says what comes in and what leaves", () => {
     ],
     [
       "a server hasn't heard yet that the stop is lifted",
-      { on: false, off: [{ why: "held", said: "The company is on hold." }] },
+      { on: false, leaves: false, off: [{ why: "held", said: "The company is on hold." }] },
       ONE,
       ["Nothing comes in and nothing leaves until then."],
     ],

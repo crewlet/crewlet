@@ -18,7 +18,7 @@ import (
 // Mutations, each red: rename a field on one side alone; declare one that can be missing as always there.
 func TestTheDashboardReadsExactlyHowEmailStands(t *testing.T) {
 	t.Parallel()
-	heldBothWays(t, "EmailStatusAnswer", reflect.TypeFor[queries.EmailStatus](), 10)
+	heldBothWays(t, "EmailStatusAnswer", reflect.TypeFor[queries.EmailStatus](), 11)
 	heldBothWays(t, "EmailOff", reflect.TypeFor[engine.EmailOff](), 3)
 	heldBothWays(t, "EmailStop", reflect.TypeFor[queries.EmailStop](), 6)
 	heldBothWays(t, "EmailEntry", reflect.TypeFor[engine.EmailEntry](), 7)

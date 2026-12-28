@@ -25,13 +25,6 @@ export type EmailTestName =
   | "memory"
   | "room";
 
-/** The tests that keep no door shut: their no holds back what agents write, and nothing else. */
-export const EMAIL_OUT_TESTS = [
-  "dns",
-  "reverse_name",
-  "out_25",
-] as const satisfies readonly EmailTestName[];
-
 /** The test that the others but `boxes_25` wait for, until it has answered and not with a no. */
 export const EMAIL_ADDRESS_TEST = "address";
 
@@ -59,6 +52,8 @@ export interface EmailStatusAnswer {
   /** The switch in the settings, and whether there is email at this moment. */
   enabled: boolean;
   on: boolean;
+  /** Whether what agents write leaves at this moment: read by one server and sent by one. */
+  leaves: boolean;
   off: EmailOff[];
   stop: EmailStop | null;
   /** Absent while the settings name none. */

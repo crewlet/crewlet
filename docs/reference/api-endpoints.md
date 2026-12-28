@@ -10162,6 +10162,7 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 {
   "enabled": false,
   "on": false,
+  "leaves": false,
   "off": [
     {"why": "version", "said": "This version of Crewlet can't run email yet."},
     {"why": "stopped", "said": "Email is stopped.", "do": "An administrator lifts the stop with `crewlet email resume`."}
@@ -10179,7 +10180,7 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 }
 ```
 
-- `enabled` is the switch in the settings the answering node runs, and `on` whether there is email at this moment. `off` holds every reason why not, each with what to do where something is to be done, `why` being `no_company`, `version`, `switch`, `settings` (one for each rule of the settings a stored revision breaks), `stopped`, `stop_unread`, `held` or `hold_unread`. What the node hasn't read yet is a reason, never a yes.
+- `enabled` is the switch in the settings the answering node runs, and `on` whether there is email at this moment. `leaves` is whether what agents write leaves at this moment: one server with an open door can have the first model read it, and one, which may be another, `sends`. `off` holds every reason why not, each with what to do where something is to be done, `why` being `no_company`, `version`, `switch`, `settings` (one for each rule of the settings a stored revision breaks), `stopped`, `stop_unread`, `held` or `hold_unread`. What the node hasn't read yet is a reason, never a yes.
 - `stop` is the stop that stands, `null` for none, with the `version` that lifts it. It is read off the coordination store at each call, where `off` is what the answering node goes by, which can be a moment behind. A stop that a later Crewlet wrote in a shape this one can't read holds all the same: its `by` and `reason` are empty then.
 - `domain` is the mail domain in the settings that the answering node runs, absent while they name none.
 - `entries` is what email needs [in the DNS](../concepts/email.md#the-dns-entries), with email off too, the same from every node: `[]` while there is no `domain`, or the answering node hasn't read the key yet. `type`, `name` and `value` are as somebody enters them; a `value` left out is one that no node knows: of an `A` the server's own public IPv4 address, and of `spf` what the pages of [your relay](../concepts/email.md#through-a-relay) ask for. `split` is a long value in pieces, for a form that takes no more than 255 characters. A `PTR` is the reverse name, set at the server's host. `answer` and `said` are as a test's, and one for all entries of the same `test`: `mx`, `a`, `spf`, `dkim`, `dmarc`, `caa`, whose `no` is advice, and `reverse_name`. The answer waits five seconds for the DNS at most and is kept for a minute.

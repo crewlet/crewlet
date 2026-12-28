@@ -53,7 +53,8 @@ describe("the one state", () => {
     // WHETHER A SERVER SENDS IS THE ENGINE'S TO SAY: its tests of the way out may not have answered.
     ["nothing leaves, though no test says why", {}],
   ])("waits while %s", (_, with_) => {
-    const standing = standingOf({ ...OPEN, nodes: [server("node-a", { sends: false, ...with_ })] });
+    const nodes = [server("node-a", { sends: false, ...with_ })];
+    const standing = standingOf({ ...OPEN, leaves: false, nodes });
     expect(standing.state).toBe("waiting");
     expect(standing.open).toEqual([]);
   });
@@ -160,10 +161,12 @@ describe("what it waits for", () => {
     expect(standingOf({ ...OFF, entries: ENTRIES }).open).toEqual([]);
   });
 
-  it("takes from the engine what comes in and what leaves, one server being enough", () => {
+  it("takes from the engine what comes in and what leaves", () => {
     expect(standingOf(WAITING)).toMatchObject({ opened: true, receives: true, sends: false });
-    const nodes = [...WAITING.nodes, server("node-b")];
-    expect(standingOf({ ...WAITING, nodes }).sends).toBe(true);
+    // ONE SERVER READS WHAT ANOTHER SENDS, so what leaves is the company's and no server's.
+    const nodes = [server("node-a", { sends: false }), server("node-b", { takes: false })];
+    expect(standingOf({ ...OPEN, nodes }).sends).toBe(true);
+    expect(standingOf({ ...OPEN, leaves: false }).sends).toBe(false);
     // A STOP THAT THE SERVERS HAVEN'T HEARD OF YET ends all three.
     expect(standingOf({ ...OPEN, on: false })).toMatchObject({
       opened: false,

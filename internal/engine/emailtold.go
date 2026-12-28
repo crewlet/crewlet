@@ -219,6 +219,16 @@ func TakesEmail(m *coord.MailStatus) bool {
 		!slices.ContainsFunc(emailKeptOutBy(m), func(t coord.MailTest) bool { return t.Answer == coord.MailNo })
 }
 
+// EmailLeaves reports whether what agents write leaves at this moment, by how the company's mail servers
+// stand. IT TAKES TWO STEPS, and any server with an open door does either for all of them: the first
+// model reads an email, and then it is sent.
+func EmailLeaves(servers []*coord.MailStatus) bool {
+	return slices.ContainsFunc(servers, func(m *coord.MailStatus) bool { return m.Sends }) &&
+		slices.ContainsFunc(servers, func(m *coord.MailStatus) bool {
+			return m.State == coord.MailOpen && emailAnswer(m.Tests, emailModelTest).Answer != coord.MailNo
+		})
+}
+
 // emailKeptOutBy is the tests of m whose no keeps email from coming in: every one while the door is shut.
 // BEHIND AN OPEN DOOR THOSE OF THE TWO MODELS AND OF THE ROOM: it stays open for what was checked already,
 // and without both models ([emailChecker.Ready]) or without a place no email that comes gets a yes.

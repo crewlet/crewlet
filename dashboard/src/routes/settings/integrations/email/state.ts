@@ -11,7 +11,6 @@ import {
   EMAIL_ADVICE_ENTRY,
   EMAIL_OFF_STOPPED,
   EMAIL_OFF_SWITCH,
-  EMAIL_OUT_TESTS,
   EMAIL_REVERSE_ENTRY,
   type EmailAnswer,
   type EmailBudget,
@@ -52,14 +51,10 @@ export function testTitle(name: string): string {
   return Object.hasOwn(TEST_TITLES, name) ? TEST_TITLES[name as EmailTestName] : humanize(name);
 }
 
-/** When a door opens: the engine's tests of the way out, by their names here, have no say in it. */
+/** What a door doesn't wait for, once it is said that a server's tests open it. */
 export const DOOR_OPENS =
-  andList(EMAIL_OUT_TESTS.map((t, i) => (i === 0 ? TEST_TITLES[t] : lowered(TEST_TITLES[t])))) +
-  " keep no door shut: they only hold back what your agents send.";
-
-function lowered(title: string): string {
-  return title.charAt(0).toLowerCase() + title.slice(1);
-}
+  "The DNS only has to lead to the server for that. The other entries, the reverse name and the " +
+  "way out keep no door shut, but nothing your agents write leaves without them.";
 
 /** One thing that email needs, and what there is to say of it. */
 export interface Thing {
@@ -85,7 +80,7 @@ export interface Standing {
   /** Whether a server's door is open, and whether one takes email now, which takes more. */
   opened: boolean;
   receives: boolean;
-  /** Whether what agents write leaves from a server now. */
+  /** Whether what agents write leaves now. */
   sends: boolean;
   /** Whether a server is asked for hardly anything before its name leads to it. */
   othersFollow: boolean;
@@ -98,7 +93,7 @@ export function standingOf(status: EmailStatusAnswer): Standing {
     ? [...reasonsOf(status), ...serversMissing(nodes), ...open]
     : [...serversMissing(nodes), ...entriesMissing(status.entries), ...open];
   const receives = status.on && nodes.some((n) => n.takes);
-  const sends = status.on && nodes.some((n) => n.sends);
+  const sends = status.on && status.leaves;
   return {
     state: stateOf(status, missing.length > 0 || !receives || !sends),
     open: [
