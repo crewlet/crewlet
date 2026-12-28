@@ -531,6 +531,33 @@ func (s *Server) StoredThrough(stream string) (uint64, error) {
 	return 0, nil
 }
 
+// Stores is what each member of this one's cluster says of its own store now, this one among them
+// ([shortcopy.Watch.Members]). None of a server that has no cluster.
+func (s *Server) Stores(ctx context.Context) ([]shortcopy.Member, error) {
+	if s.embedded == nil {
+		return nil, errors.New("jetstream: server is shut down")
+	}
+	return s.embedded.copies.Members(ctx)
+}
+
+// HeldCopies is how many copies there surely are of each stream that this member has one of
+// ([embeddedServer.details], [jsprovision.Whole]): while more are being made those it had before, and in
+// the middle of a refill those it goes back to.
+func (s *Server) HeldCopies() (map[string]int, error) {
+	if s.embedded == nil {
+		return nil, errors.New("jetstream: server is shut down")
+	}
+	streams, err := s.embedded.details(true)
+	if err != nil {
+		return nil, err
+	}
+	held := make(map[string]int, len(streams))
+	for _, stream := range streams {
+		held[stream.Name] = jsprovision.Whole(stream.Config.Replicas, stream.Config.Metadata)
+	}
+	return held, nil
+}
+
 // Held names the streams this member has a copy of, apart by whether that copy has
 // heard from a leader ([embeddedServer.held]).
 //
@@ -1386,23 +1413,34 @@ func (e *embeddedServer) wentOnWithout(ctx context.Context, routed []string, pee
 	}
 }
 
-// held names the streams this member has a copy of, apart by whether that copy has
-// heard from a leader. By the server's own monitoring, which answers at once: asked of
-// the streams, one with no leader answers when it has one.
+// details is each stream this member has a copy of, with its configuration or without.
+// By the server's own monitoring, which answers at once: asked of the streams, one with
+// no leader answers when it has one.
 //
 // REFUSED UNTIL ITS METADATA IS READ BACK, by nats-server's own check of it (monitor.go,
 // healthz): the streams' groups start with that, and one whose group hasn't reads as led
 // by this server (jetstream_cluster.go, clusterInfo).
-func (e *embeddedServer) held() (led, unled []string, err error) {
+func (e *embeddedServer) details(config bool) ([]server.StreamDetail, error) {
 	const doing = "jetstream: read which streams this member holds"
 	if health := e.ns.Healthz(&server.HealthzOptions{JSMetaOnly: true}); health.Error != "" {
-		return nil, nil, fmt.Errorf("%s: %s", doing, health.Error)
+		return nil, fmt.Errorf("%s: %s", doing, health.Error)
 	}
-	copies, err := e.ns.JszAccount(&server.JSzOptions{Account: server.DEFAULT_GLOBAL_ACCOUNT, Streams: true})
+	copies, err := e.ns.JszAccount(&server.JSzOptions{
+		Account: server.DEFAULT_GLOBAL_ACCOUNT, Streams: true, Config: config})
 	if err != nil {
-		return nil, nil, fmt.Errorf("%s: %w", doing, err)
+		return nil, fmt.Errorf("%s: %w", doing, err)
 	}
-	for _, stream := range copies.Streams {
+	return copies.Streams, nil
+}
+
+// held names the streams this member has a copy of ([embeddedServer.details]), apart by
+// whether that copy has heard from a leader.
+func (e *embeddedServer) held() (led, unled []string, err error) {
+	streams, err := e.details(false)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, stream := range streams {
 		if stream.Cluster != nil && stream.Cluster.Leader == "" {
 			unled = append(unled, stream.Name)
 			continue

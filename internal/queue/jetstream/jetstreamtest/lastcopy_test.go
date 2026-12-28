@@ -28,7 +28,8 @@ import (
 //
 // NOT PARALLEL, as TestAMemberWhoseCopyIsShortGivesUpTheLead.
 //
-// Mutation: say it of a copy that is still written; forget what the others lacked once it isn't; or say it on after the start.
+// Mutation: say it of a copy that is still written; forget what the others lacked once it isn't; say it on after the start; or
+// vouch for a copy that is short, or by a member whose own is.
 func TestTheLastWholeCopyIsKnownAndReadFromItsStore(t *testing.T) {
 	const stream, beside, whole = "LAST", "BESIDE", 0
 	letter := func(i int) []byte { return bytes.Repeat([]byte{byte('a' + i)}, 500<<10) }
@@ -64,6 +65,17 @@ func TestTheLastWholeCopyIsKnownAndReadFromItsStore(t *testing.T) {
 	})
 	if last := broker.LastCopies(); len(last) > 0 {
 		t.Fatalf("it still writes its copy, and says that it no longer writes the last ones: %+v", last)
+	}
+	for i, member := range c.Servers { // Whoever gives copies up goes by this.
+		stores, err := member.Stores(t.Context())
+		if err != nil || len(stores) != 3 {
+			t.Fatalf("member %d hears of %+v (%v), want every member", i, stores, err)
+		}
+		for _, s := range stores {
+			if got, want := s.Copies[stream].Whole, i == whole && s.Node == c.Configs[whole].ServerName; got != want {
+				t.Errorf("member %d takes the copy of %s for whole: %v, want %v", i, s.Node, got, want)
+			}
+		}
 	}
 
 	_, left := memberAPI(t, c, 1)
