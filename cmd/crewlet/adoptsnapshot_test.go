@@ -62,9 +62,7 @@ func TestAdoptSnapshotSaysWhatItDoesAndWhatIsStillToDo(t *testing.T) {
 // A NODE OF AN OLDER BUILD ANSWERS THAT IT HAS NO SUCH ROUTE, which says nothing to whoever ran the command.
 func TestAdoptSnapshotOnANodeThatDoesNotKnowItSaysSo(t *testing.T) {
 	t.Parallel()
-	node := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		httpjson.Fail(w, http.StatusNotFound, httpjson.CodeNoRoute)
-	}))
+	node := httptest.NewServer(asEngine(httpjson.Mux(http.NewServeMux())))
 	t.Cleanup(node.Close)
 	base := bootstrapForURL(t, node.URL)
 	for _, more := range [][]string{nil, {"-confirm", "2031-04-02T03:00:00Z"}} {
