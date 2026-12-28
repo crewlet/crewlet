@@ -78,8 +78,20 @@ func meets(e *Engine, change func(*emailWorld)) {
 	e.email.world = &world
 }
 
-// newPortRig starts a mail server with the tests called names, of which each said yes, and waits for
-// its port.
+// theTests are the tests of a mail server called names, as every server has them, but that each says yes.
+func theTests(t *testing.T, e *Engine, names ...string) []emailTest {
+	t.Helper()
+	tests := slices.DeleteFunc(e.emailTests(), func(test emailTest) bool { return !slices.Contains(names, test.name) })
+	if len(tests) != len(names) {
+		t.Fatalf("of the tests %q a mail server has %d", names, len(tests))
+	}
+	for i := range tests {
+		tests[i].run = (&scriptedTest{answer: coord.MailYes}).test("", false, false).run
+	}
+	return tests
+}
+
+// newPortRig starts a mail server with the tests called names ([theTests]), and waits for its port.
 func newPortRig(t *testing.T, names ...string) *portRig {
 	t.Helper()
 	r := &portRig{T: t, fleet: coordmem.NewFleet()}
@@ -92,9 +104,7 @@ func newPortRig(t *testing.T, names ...string) *portRig {
 	}
 	r.e.metrics, r.e.email.book = r.seen, newSharedBook()
 	meets(r.e, func(w *emailWorld) { w.listen, w.client = r.listen, r.client })
-	for _, name := range names {
-		r.e.email.tests = append(r.e.email.tests, (&scriptedTest{answer: coord.MailYes}).test(name, true, name != "dns"))
-	}
+	r.e.email.tests = theTests(t, r.e, names...)
 	r.e.startEmail(t.Context())
 	t.Cleanup(r.e.stopEmail)
 	r.opened(1)
@@ -153,6 +163,7 @@ func (r *portRig) hears() string {
 		r.Fatalf("connect to the port: %v", err)
 	}
 	defer func() { _ = conn.Close() }()
+	_ = conn.SetReadDeadline(time.Now().Add(time.Minute)) // so that silence fails the case and doesn't hang it
 	line, err := bufio.NewReader(conn).ReadString('\n')
 	if err != nil {
 		r.Fatalf("whoever connects hears %q and then %v", line, err)
@@ -227,8 +238,8 @@ func TestThePortIsOpenOnlyWhileAllHolds(t *testing.T) {
 // next trial: the no names what it got past and the kernel, for whoever has to mend it, and an
 // operator is told. Once a trial shows that the lock holds, the door opens again by itself.
 //
-// Mutations, each red: leave NotHeld out of the processes' options, wait for the next trial, keep the
-// door shut for good, or tell nobody.
+// Mutations, each red: leave NotHeld out of the processes' options, or `shuts` from the test; wait for
+// the next trial, keep the door shut for good, or tell nobody.
 func TestAnOpenTryShutsTheDoor(t *testing.T) {
 	t.Parallel()
 	r := newPortRig(t, "builds", emailLockTest)
@@ -241,7 +252,7 @@ func TestAnOpenTryShutsTheDoor(t *testing.T) {
 		t.Errorf("with a lock that holds an operator is told %q", got)
 	}
 	const past = "it could read a file (Linux 6.1.0)"
-	r.e.emailNotHeld(fmt.Errorf("mailserver: proof: %w: %s", walled.ErrNotHeld, past))
+	r.e.emailProcessOptions().NotHeld(fmt.Errorf("mailserver: proof: %w: %s", walled.ErrNotHeld, past))
 	if r.e.emailDoorOpen() {
 		t.Fatal("a process got past its lock, and the door is open")
 	}
@@ -259,6 +270,97 @@ func TestAnOpenTryShutsTheDoor(t *testing.T) {
 	r.e.foundEmailTest(t.Context(), "builds", coord.MailTest{Answer: coord.MailNo, Said: "as told"})
 	if got := told(); got != "" || r.e.emailDoorOpen() {
 		t.Errorf("once the lock holds again, and the door is shut for something else, an operator is told %q of the lock", got)
+	}
+}
+
+// WHAT COMES UP ONCE EMAIL IS OFF MOVES NO DOOR: a process that got past its lock may end after its test was
+// dropped, and an answer now would have a server without email say that its door is shut.
+//
+// Mutation: note what came up for a test that has no answer.
+func TestWhatComesUpOnceEmailIsOffMovesNoDoor(t *testing.T) {
+	t.Parallel()
+	r := newPortRig(t, "builds", emailLockTest)
+	off := func() bool { got := r.e.mailStatus(); return got.State == coord.MailOff && len(got.Tests) == 0 }
+	r.e.adoptEmailStop(t.Context(), &coord.EmailStop{By: "jane-doe"})
+	waitFor(t, "the door to be off", off)
+	r.e.emailProcessOptions().NotHeld(fmt.Errorf("mailserver: reading: %w: it could read a file (Linux 6.1.0)", walled.ErrNotHeld))
+	if !off() {
+		t.Errorf("email is off, and the server says %+v", r.e.mailStatus())
+	}
+}
+
+// AN EMAIL THAT BREAKS THE PROCESS IT IS OPENED IN IS REFUSED FOR GOOD, or its sender would bring it again
+// for days and break one each time. Whatever else goes wrong is this server's own trouble, and "later".
+//
+// Mutations, each red: take nothing for such an email, or everything.
+func TestAnEmailThatBreaksItsProcessIsRefusedForGood(t *testing.T) {
+	t.Parallel()
+	e := emailNode(coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+	defer e.closeEmailProcesses()
+	broken := e.emailDoorOptions(newSharedBook()).Broken
+	for _, tc := range []struct {
+		err error
+		is  bool
+	}{
+		{fmt.Errorf("mailserver: reading: %w", &mailserver.Broken{Job: mailserver.JobReading, Why: mailserver.WhyCrashed}), true},
+		{fmt.Errorf("mailserver: reading: %w", walled.ErrNotHeld), false},
+		{mailserver.ErrNoRoom, false},
+		{context.DeadlineExceeded, false},
+	} {
+		if got := broken(tc.err); got != tc.is {
+			t.Errorf("%v: that it is the email's own fault is %v, want %v", tc.err, got, tc.is)
+		}
+	}
+}
+
+// EACH TEST DOES WHAT THE PAGE SAYS OF IT, in the order it stands there: how often it is asked, and what
+// its no does to a door that is open. An administrator goes by the page, and nobody hears of a no that
+// shuts nothing any more. A server that the name doesn't lead to is asked for two of them alone.
+//
+// Mutations, each red: take `shuts`, `sends` or `always` from any of Engine.emailTests, or give it to
+// another one; ask one more of a server that nobody meant.
+func TestEachTestDoesWhatThePageSaysOfIt(t *testing.T) {
+	t.Parallel()
+	page, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "concepts", "email.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, table, _ := strings.Cut(string(page), "| Test | Yes when | Asked | A later no |\n|---|---|---|---|\n")
+	table, _, _ = strings.Cut(table, "\n\n")
+	rows := strings.Split(table, "\n")
+	e := emailNode(coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+	e.email.server.found = map[string]emailFound{emailAddressTest: {of: e.Company(), MailTest: coord.MailTest{Answer: coord.MailNo}}}
+	tests := e.emailTests()
+	if len(rows) != len(tests) {
+		t.Fatalf("the page has %d tests, and a mail server %d", len(rows), len(tests))
+	}
+	// These two are asked each minute as well, and keep for an hour by themselves what they found outside.
+	keep := []string{"out_25", emailBoxesTest}
+	asked, no := "", ""
+	var elsewhere []string
+	for i, test := range tests {
+		cells := strings.Split(strings.Trim(rows[i], "| "), " | ")
+		if len(cells) != 4 || cells[0] != "`"+test.name+"`" {
+			t.Fatalf("where the server has the test `%s` the page has %q", test.name, rows[i])
+		}
+		if cells[2] != "the same" {
+			asked = cells[2]
+		}
+		if cells[3] != "the same" {
+			no = cells[3]
+		}
+		if want := asked == "every minute" || slices.Contains(keep, test.name); test.always != want {
+			t.Errorf("`%s` is asked every minute while the door is open: %v, and the page says %q", test.name, test.always, asked)
+		}
+		if test.shuts != (no == "shuts the door") || test.sends != (no == "holds back sending") {
+			t.Errorf("a no of `%s` shuts the door %v and holds back sending %v, and the page says %q", test.name, test.shuts, test.sends, no)
+		}
+		if e.emailTestDue(test) {
+			elsewhere = append(elsewhere, test.name)
+		}
+	}
+	if !slices.Equal(elsewhere, []string{emailAddressTest, emailBoxesTest}) {
+		t.Errorf("a server that the name doesn't lead to is asked %q", elsewhere)
 	}
 }
 
@@ -390,7 +492,7 @@ func TestAPortThatIsTakenAfterItsTestShutsTheDoor(t *testing.T) {
 			return nil, &net.OpError{Op: "listen", Err: os.NewSyscallError("bind", syscall.EADDRINUSE)}
 		}
 	})
-	e.email.tests = []emailTest{(&scriptedTest{answer: coord.MailYes}).test(emailPortTest, true, true)}
+	e.email.tests = theTests(t, e, emailPortTest)
 	e.startEmail(t.Context())
 	defer e.stopEmail()
 	waitFor(t, "the opening to say no", func() bool { return emailSays(e, emailPortTest).Answer == coord.MailNo })
@@ -482,6 +584,93 @@ func TestADrainSaysLater(t *testing.T) {
 	if !r.isShut() || r.e.email.entrance.at != nil {
 		t.Error("the node is gone, and its port is open")
 	}
+}
+
+// A PORT THAT CAN'T TAKE A CONNECTION RESTS before it tries again, twice as long each time and a second at
+// most, so that a machine in trouble isn't kept busy by it as well. One that it takes ends that.
+//
+// Mutations, each red: try again at once; rest longer and longer; go on from the last rest after one was
+// taken; give up at an error.
+func TestAPortThatCantTakeAConnectionRests(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		l := &emailListener{shut: make(chan struct{})}
+		began, taken := time.Now(), 0
+		var tries []time.Duration
+		l.take(t.Context(), func() (*net.TCPConn, error) {
+			tries = append(tries, time.Since(began)/time.Millisecond)
+			switch len(tries) {
+			case 10:
+				return &net.TCPConn{}, nil
+			case 12:
+				return nil, net.ErrClosed
+			}
+			return nil, os.NewSyscallError("accept4", syscall.EMFILE)
+		}, func(*net.TCPConn) { taken++ })
+		l.talks.Wait()
+		if want := []time.Duration{0, 5, 15, 35, 75, 155, 315, 635, 1275, 2275, 2275, 2280}; !slices.Equal(tries, want) || taken != 1 {
+			t.Errorf("it took %d, and tried after so many milliseconds: %d, want %d", taken, tries, want)
+		}
+	})
+}
+
+// A PORT THAT NOBODY WAITS AT ANY MORE IS TAKEN UP AGAIN at the next round, after its loop broke off: whoever
+// connected meanwhile is still in the kernel's line, and is heard.
+//
+// Mutation: leave a port alone that is open.
+func TestAPortWhoseLoopBrokeOffIsTakenUp(t *testing.T) {
+	t.Parallel()
+	e := emailNode(coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+	e.adoptEmailStop(t.Context(), nil)
+	e.adoptCompanyHold(t.Context(), nil)
+	e.email.server.state = coord.MailOpen
+	socket, err := listenAt(t.Context(), "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	over := make(chan struct{})
+	close(over)
+	e.email.entrance.at = &emailListener{socket: socket, shut: make(chan struct{}), over: over, door: door.New(e.emailDoorOptions(newSharedBook()))}
+	defer e.closeEmailProcesses()
+	defer e.shutEmailPort()
+	if err := e.openEmailPort(t.Context(), t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := (&portRig{T: t, e: e, sockets: []*net.TCPListener{socket}}).hears(); got != comesFromInside {
+		t.Errorf("whoever connects hears %q", got)
+	}
+}
+
+// THE LAST WORD IS WAITED FOR: email has left only once each talk is over, and the port is shut only once
+// whoever came too late has been told, since the engine ends right behind that what both still need.
+//
+// Mutations, each red: leave out either of the two waits.
+func TestTheLastWordIsWaitedFor(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e := emailNode(coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+		over := make(chan struct{})
+		close(over)
+		l := &emailListener{shut: make(chan struct{}), over: over, door: door.New(e.emailDoorOptions(newSharedBook()))}
+		e.email.entrance.at = l
+		e.shuttingDown.Store(true) // so that the port stays open behind email
+		for _, end := range []struct {
+			what string
+			ends func()
+		}{{"email", e.leaveEmailPort}, {"the port", e.shutEmailPort}} {
+			told, ended := make(chan struct{}), make(chan struct{})
+			l.begin(func() { <-told })
+			go func() { defer close(ended); end.ends() }()
+			synctest.Wait()
+			select {
+			case <-ended:
+				t.Errorf("%s has ended before the last word", end.what)
+			default:
+			}
+			close(told)
+			<-ended
+		}
+	})
 }
 
 // THE METRICS SAY WHETHER THE DOOR IS OPEN, 1 or 0, and nothing of a server that has no email.
