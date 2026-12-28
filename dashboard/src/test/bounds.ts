@@ -63,15 +63,15 @@ export const WAIT_BOUND_MS = 10_000;
 export const CASE_BOUND_MS = 30_000;
 
 /**
- * A hook's bound. The worst hook measured took 2.51 s: App.session.test.tsx's
- * `beforeAll` importing every screen's chunk, which the other suites that load
- * them all do in 2.2 s and less. Twice it, rounded up to a whole five, is
- * 10 s. Set rather than left to Vitest's default of the same figure, which
- * nobody here measured and a release may move. The layout suites' worst, an
- * atlas case's `afterEach` unmounting its map, took 2.33 s under the same
- * load, and at most 6.3 s in whole layout runs under heavier ones.
+ * A hook's bound. The worst hook measured took 12.5 s: App.test.tsx's
+ * `beforeAll` importing every screen's chunk with nothing transformed yet, as
+ * in the first run after an install and in each one on a runner. With
+ * Vitest's cache filled, which is how it was measured before, it takes 2.5 s.
+ * Twice the worst is 25 s. The layout suites' worst, an atlas case's
+ * `afterEach` unmounting its map, took 2.33 s under the same load, and at most
+ * 6.3 s in whole layout runs under heavier ones.
  */
-export const HOOK_BOUND_MS = 10_000;
+export const HOOK_BOUND_MS = 25_000;
 
 /**
  * A benchmark's case bound. A bench takes its count of runs however long each
