@@ -398,7 +398,7 @@ function alarmRow(kind: string, n: AdvisorNoticesAnswer["notices"][number]): Att
 
 /**
  * A notice no finding or alarm stands behind, in the words the engine gave it: an API version
- * a connected product's vendor is retiring. NO CLASS IS NAMED HERE, so one a later engine words
+ * a connected product's vendor is retiring, a server's clock that an app refuses. NO CLASS IS NAMED HERE, so one a later engine words
  * is said rather than dropped.
  */
 function wordedRow(title: string, n: AdvisorNoticesAnswer["notices"][number]): Attention {

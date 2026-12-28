@@ -39,7 +39,7 @@ func recorded(t *testing.T, r coord.NodeStatusRecord) coord.NodeStatusRecord {
 // wireOf is r as a peer's decoder first meets it: its own row's JSON object,
 // with every other row's object beside it as a part of its own, "mcp" and
 // "models" each a list of their rows (their name under "server" and "key", as
-// their key files it), "growth", "machine", "box_pods", "errors", "alarms" and "mail".
+// their key files it), "growth", "machine", "box_pods", "errors", "alarms", "mail" and "clock".
 func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 	t.Helper()
 	rows, err := r.Rows()
@@ -66,7 +66,7 @@ func wireOf(t *testing.T, r coord.NodeStatusRecord) map[string]any {
 			delete(obj, "epoch")
 			out["growth"] = obj
 		case coord.NodeStatusMachine, coord.NodeStatusBoxPods, coord.NodeStatusErrors, coord.NodeStatusAlarms,
-			coord.NodeStatusMail:
+			coord.NodeStatusMail, coord.NodeStatusRefusedClock:
 			delete(obj, "epoch")
 			maps.Copy(out, obj)
 		}
@@ -127,6 +127,8 @@ func decoded(t *testing.T, wire map[string]any) coord.NodeStatusRecord {
 			row(coord.NodeStatusAlarms, "", map[string]any{key: value})
 		case "mail":
 			row(coord.NodeStatusMail, "", map[string]any{key: value})
+		case "clock":
+			row(coord.NodeStatusRefusedClock, "", map[string]any{key: value})
 		default:
 			own[key] = value
 		}

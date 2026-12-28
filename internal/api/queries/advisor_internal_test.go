@@ -533,7 +533,7 @@ func TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow(t *testing.T) {
 	}
 	sources := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet,
 		Company: companyOn(config.Integrations{MetaAds: &config.MetaAds{Enabled: true}})}
-	got, read := sources.growthNotices(t.Context(), since.Add(time.Hour))
+	got, read := sources.vendorNotices(t.Context(), since.Add(time.Hour))
 	if !read {
 		t.Fatal("the status records read as unread")
 	}
@@ -542,6 +542,46 @@ func TestTheAdvisorsNoticesReadEachLiveNodesGrowthRow(t *testing.T) {
 			slices.Equal(n.Nodes, []string{"node-a"})
 	}) {
 		t.Errorf("the notices are %+v, want the deprecation node-a heard at meta_ads", got)
+	}
+}
+
+// A LIVE NODE'S CLOCK THAT AN APP REFUSES REACHES THE ADVISOR'S NOTICES under what people read
+// for the connection, and one refused by an app the company let go since does not.
+//
+// Mutation: word it by the connection's name, or keep what the company has no connection to.
+func TestTheAdvisorsNoticesReadEachLiveNodesRefusedClock(t *testing.T) {
+	t.Parallel()
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.InstalledSuite +
+		"integrations: {suite: {}, suite_eu: {module: suite}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Suite()}); err != nil {
+		t.Fatal(err)
+	}
+	leases, fleet := StillLeases(), coordmemory.NewFleet()
+	since := time.Date(2026, 12, 28, 9, 0, 0, 0, time.UTC)
+	for node, connection := range map[string]string{"node-a": "suite_eu", "node-b": "suite_us", "node-c": "suite_eu"} {
+		presence, _, err := leases.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{
+			Owner: node + ":1", TTL: time.Minute,
+		})
+		if err != nil || presence == nil {
+			t.Fatalf("claim %s's presence: %v, %v", node, presence, err)
+		}
+		if err := coordtest.PutNodeStatus(t.Context(), fleet, coord.NodeStatusRecord{Node: node, Epoch: presence.Epoch,
+			Clock: &coord.RefusedClock{Connection: connection, Ahead: 5 * time.Minute, Since: since}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, read := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet,
+		Company: func() (*config.Company, *org.Organization) { return cfg, nil }}.vendorNotices(t.Context(), since)
+	if !read || len(got) != 1 {
+		t.Fatalf("the notices are %+v (read %t), want one", got, read)
+	}
+	suite, _ := cfg.Connected("suite_eu")
+	if n := got[0]; n.Class != notice.ClassClockSkew || n.Subject.Name != "suite_eu" ||
+		!slices.Equal(n.Nodes, []string{"node-a", "node-c"}) || !strings.HasPrefix(n.Title, suite.Title+" (suite_eu) ") {
+		t.Errorf("the notice is %+v", n)
 	}
 }
 
@@ -590,7 +630,7 @@ func TestAGrowthNoticeIsOfAProductTheCompanyHasOn(t *testing.T) {
 			[]string{notice.ClassAPIVersionRetiring + " meta_ads/v0.0"}},
 	} {
 		notices, read := Sources{FleetTime: fleettime.New(nil, nil), Coord: leases, NodeStatuses: fleet,
-			Company: companyOn(c.on)}.growthNotices(t.Context(), now)
+			Company: companyOn(c.on)}.vendorNotices(t.Context(), now)
 		if !read {
 			t.Fatalf("%s: the status records read as unread", c.name)
 		}

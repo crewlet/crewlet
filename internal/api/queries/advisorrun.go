@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -358,7 +359,7 @@ func nonNilMap[K comparable, V any](m map[K]V) map[K]V {
 const UnreadFindings = "findings"
 
 // UnreadGrowthSignals is the unread word of a node that could not read the
-// fleet's status records, so what the growth products met at their vendors
+// fleet's status records, so what the nodes met at the company's vendors
 // could not be said; the build's own API retirements still are.
 const UnreadGrowthSignals = "growth_signals"
 
@@ -390,14 +391,15 @@ func (s Sources) redirectNotices(ctx context.Context) ([]notice.Notice, bool) {
 	return notice.FromRedirects(s.OAuthClients.CallbackURL(), clients), true
 }
 
-// growthNotices is the notices of what the growth products the company has on
-// meet: this build's catalogs' retirements, and every live node's growth
-// signals off its status record; false where those records cannot be read.
+// vendorNotices is the notices of what the company's vendors meet it with: this
+// build's catalogs' retirements, every live node's growth signals off its status
+// record, and its clock where a connected app refuses it; false where those records
+// cannot be read.
 //
 // NONE OF A PRODUCT THAT IS OFF: every build carries every product's catalog,
 // and a node keeps what a vendor called deprecated for a day after it last heard
 // it.
-func (s Sources) growthNotices(ctx context.Context, now time.Time) ([]notice.Notice, bool) {
+func (s Sources) vendorNotices(ctx context.Context, now time.Time) ([]notice.Notice, bool) {
 	met := func(nodes []notice.NodeGrowth) []notice.Notice {
 		return slices.DeleteFunc(notice.FromCatalogs(growth.Catalogs(), nodes, now), func(n notice.Notice) bool {
 			// NAMED BY THE PRODUCT'S KIND, the version after it.
@@ -408,19 +410,41 @@ func (s Sources) growthNotices(ctx context.Context, now time.Time) ([]notice.Not
 	if s.Coord == nil || s.NodeStatuses == nil {
 		return met(nil), true
 	}
-	_, records, err := s.liveStatuses(ctx, coord.NodeStatusRead{Growth: true})
+	_, records, err := s.liveStatuses(ctx, coord.NodeStatusRead{Growth: true, Clock: true})
 	if err != nil {
 		log.WarnContext(ctx, "advisor_growth_signals_unread", "error", err.Error())
 		return met(nil), false
 	}
 	var nodes []notice.NodeGrowth
-	for node, r := range records {
+	var clocks []notice.RefusedClock
+	for _, node := range slices.Sorted(maps.Keys(records)) {
+		r := records[node]
 		if r.Growth != nil {
 			nodes = append(nodes, notice.NodeGrowth{Node: node, Signals: *r.Growth})
 		}
+		if r.Clock == nil {
+			continue
+		}
+		// A connection that is gone since refuses nothing.
+		if app, on := s.connectedApp(r.Clock.Connection); on {
+			clocks = append(clocks, notice.RefusedClock{Node: node, App: app, RefusedClock: *r.Clock})
+		}
 	}
-	slices.SortFunc(nodes, func(a, b notice.NodeGrowth) int { return strings.Compare(a.Node, b.Node) })
-	return met(nodes), true
+	return slices.Concat(met(nodes), notice.FromClocks(clocks)), true
+}
+
+// connectedApp is what people read for a connection to an installed module, false where the
+// running company has none of that name.
+func (s Sources) connectedApp(connection string) (string, bool) {
+	if s.Company == nil {
+		return "", false
+	}
+	company, _ := s.Company()
+	d, on := company.Connected(connection)
+	if !on {
+		return "", false
+	}
+	return module.ConnectionName(d.Title, company.ConnectionOf(connection), connection), true
 }
 
 // moduleNotices is the notices of what the company's installed modules call that their
@@ -508,7 +532,7 @@ func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole
 	for _, l := range listed {
 		findings = append(findings, l.Finding)
 	}
-	vendors, vendorsKnown := s.growthNotices(ctx, now)
+	vendors, vendorsKnown := s.vendorNotices(ctx, now)
 	vendors = append(vendors, s.moduleNotices(now)...)
 	if !vendorsKnown {
 		out.Unread = append(out.Unread, UnreadGrowthSignals)

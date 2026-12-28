@@ -120,6 +120,43 @@ func TestWhatAModuleCallsIsANoticeFromNinetyDaysBeforeItRetires(t *testing.T) {
 	}
 }
 
+// A CLOCK THAT AN APP REFUSES IS ONE NOTICE FOR THE CONNECTION, naming every node it stands on,
+// in the words of the one furthest off and with which way that is.
+//
+// Mutation: word it for the first node, or drop the sign, and an administrator sets the wrong
+// clock, or sets it the wrong way.
+func TestAClockThatAnAppRefusesIsOneNotice(t *testing.T) {
+	t.Parallel()
+	since := growthNow.Add(-10 * time.Minute)
+	on := func(node, connection string, ahead time.Duration, since time.Time) notice.RefusedClock {
+		return notice.RefusedClock{Node: node, App: "Acme Stores", RefusedClock: coord.RefusedClock{Connection: connection, Ahead: ahead, Since: since}}
+	}
+	got := notice.FromClocks([]notice.RefusedClock{
+		on("n1", "stores", 2*time.Minute, since.Add(time.Minute)),
+		on("n2", "stores", -7*time.Minute, since),
+		on("n3", "stores", 3*time.Minute, since.Add(time.Hour)),
+		on("n1", "stores_eu", 2*time.Minute, since.Add(time.Second)),
+	})
+	want := []notice.Notice{
+		{Class: notice.ClassClockSkew, Since: since, Nodes: []string{"n1", "n2", "n3"},
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "stores"},
+			Title:   "Acme Stores refuses what Crewlet signs",
+			Person: "The clocks of 3 servers are up to 7m behind Acme Stores's, so it refuses what Crewlet signs there. " +
+				"Have their clocks set by a time server (NTP)."},
+		{Class: notice.ClassClockSkew, Since: since.Add(time.Second), Nodes: []string{"n1"},
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "stores_eu"},
+			Title:   "Acme Stores refuses what Crewlet signs",
+			Person: "The clock of the server n1 is about 2m ahead of Acme Stores's, so it refuses what Crewlet signs there. " +
+				"Have it set by a time server (NTP)."},
+	}
+	if !slices.EqualFunc(got, want, equalNotice) {
+		t.Errorf("the notices are\n%+v\nwant\n%+v", got, want)
+	}
+	if none := notice.FromClocks(nil); len(none) != 0 {
+		t.Errorf("no node's clock is refused, and it says %+v", none)
+	}
+}
+
 // THE GROWTH NOTICES ARE READ WITH EVERY OTHER: notice.Read lists what the
 // growth products meet beside the findings, the alarms and the holds.
 //

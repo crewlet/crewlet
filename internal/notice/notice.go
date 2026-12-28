@@ -23,16 +23,16 @@
 // it are no part of what is wrong, and two servers down are two notices, each
 // with its own fix.
 //
-// # What the growth products meet
+// # What the nodes meet at the vendors
 //
-// Two notices are about the vendors the growth products call, each worded in
-// Title and Person: an API version this build calls that its vendor retires
-// within [RetiringWithin] (read off the build's own catalogs) or says is
-// deprecated, and a vendor refusing the tokens a node signs because the node's
-// clock is off. The vendor's word and the clock are met by one node's process,
-// so each node publishes them on its status record (internal/growth's
-// Signals) and every node reads the fleet's: a skew closes once a later signed
-// request is accepted, and a deprecation a day after the vendor last said it.
+// Two notices are about what the company is connected to, each worded in Title
+// and Person: an API version this build calls that its vendor retires within
+// [RetiringWithin] (read off the build's own catalogs) or says is deprecated,
+// and an app that refuses what a node signs with its time because the node's
+// clock is off. Each is met by one node's process, so each node publishes them
+// on its status record (internal/growth's Signals, internal/module/call's Clock)
+// and every node reads the fleet's: a deprecation closes a day after the vendor
+// last said it, a clock once the app takes what the node signs or the two agree.
 //
 // # What an installed module calls
 //
@@ -55,6 +55,7 @@ package notice
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -364,10 +365,59 @@ func FromModules(all []ModuleRetirement, now time.Time) []Notice {
 	return Merge(out)
 }
 
+// ClassClockSkew is an app refusing what a node signs with its time while the clocks of the
+// two stand more than a minute apart; its subject is the integration, Name the connection,
+// and Nodes the nodes whose clocks are off.
+const ClassClockSkew = "clock_skew"
+
+// RefusedClock is one live node's clock that an app refuses.
+type RefusedClock struct {
+	// Node is the node, and App what the app is called.
+	Node, App string
+	coord.RefusedClock
+}
+
+// FromClocks is one notice per connection whose app refuses what a node signs for that
+// node's clock, naming every such node, in the words of the one furthest off.
+func FromClocks(all []RefusedClock) []Notice {
+	by := map[string][]RefusedClock{}
+	for _, c := range all {
+		by[c.Connection] = append(by[c.Connection], c)
+	}
+	var out []Notice
+	for _, connection := range slices.Sorted(maps.Keys(by)) {
+		off := by[connection]
+		n := Notice{Class: ClassClockSkew, Title: off[0].App + " refuses what Crewlet signs",
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: connection}}
+		most := off[0].Ahead
+		for _, c := range off {
+			n.Nodes = append(n.Nodes, c.Node)
+			if c.Ahead.Abs() > most.Abs() {
+				most = c.Ahead
+			}
+			if n.Since.IsZero() || !c.Since.IsZero() && c.Since.Before(n.Since) {
+				n.Since = c.Since
+			}
+		}
+		way := "ahead of"
+		if most < 0 {
+			way = "behind"
+		}
+		who, set := "The clock of the server "+off[0].Node+" is about", "it"
+		if len(off) > 1 {
+			who, set = fmt.Sprintf("The clocks of %d servers are up to", len(off)), "their clocks"
+		}
+		n.Person = fmt.Sprintf("%s %s %s %s's, so it refuses what Crewlet signs there. Have %s set by a "+
+			"time server (NTP).", who, statelog.Spoken(most.Abs()), way, off[0].App, set)
+		out = append(out, n)
+	}
+	return Merge(out)
+}
+
 // Read is every notice the advisor's findings, the alarms that stand, the
-// engine's held conversations, what the growth products meet ([FromCatalogs])
-// and the OAuth clients a moved address left behind ([FromRedirects]) raise at
-// now.
+// engine's held conversations, what the growth products meet ([FromCatalogs]), the
+// clocks that apps refuse ([FromClocks]) and the OAuth clients a moved address left
+// behind ([FromRedirects]) raise at now.
 func Read(findings []advisor.Finding, alarms Alarms, held, vendors, redirects []Notice, now time.Time) []Notice {
 	return Merge(FromFindings(findings), FromAlarms(alarms, now), held, vendors, redirects)
 }

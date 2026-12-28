@@ -36,7 +36,7 @@ import (
 // [AssembleNodeStatusRecords], written by hand over the row encoders, so a key
 // this build does not know is ignored rather than refused, for the reason
 // [StatusFromMeta] gives. A listing fills only the parts its reader asked for
-// ([NodeStatusRead]): MCP, Models, Growth, Machine, BoxPods, Errors, Alarms and Mail are nil
+// ([NodeStatusRead]): MCP, Models, Growth, Machine, BoxPods, Errors, Alarms, Mail and Clock are nil
 // where not read.
 type NodeStatusRecord struct {
 	// Node is the node the record describes. A store files every row under
@@ -95,6 +95,12 @@ type NodeStatusRecord struct {
 	// backups to somebody else, or it holds no company data), or one that does
 	// not say.
 	Backups *BackupSchedule
+
+	// Clock is this node's clock where an app of the company's refuses what the node
+	// signs with its time ([RefusedClock]), read by every node's platform notices
+	// (internal/notice). Nil is a node none refuses. ON THE RECORD because each node
+	// signs by its own clock.
+	Clock *RefusedClock
 
 	// Growth is what this node's growth products met at their vendors that an
 	// administrator must act on (internal/growth's Signals), read by every
@@ -251,6 +257,33 @@ const (
 	MaxGrowthSignals     = 32
 	MaxGrowthSignalBytes = 64
 )
+
+// RefusedClock is a node's clock standing apart from an app's, which refuses for it what
+// the node signs with its time.
+type RefusedClock struct {
+	// Connection is the company's connection to the app, bounded to
+	// [MaxClockConnectionBytes].
+	Connection string
+	// Ahead is how far the node's clock is in front of the app's, below zero behind it,
+	// to the second.
+	Ahead time.Duration
+	// Since is when the app first refused, on the node's own clock.
+	Since time.Time
+}
+
+// MaxClockConnectionBytes bounds [RefusedClock.Connection] on the wire: 64, past the
+// longest name a connection may have (40, internal/config).
+const MaxClockConnectionBytes = 64
+
+func refusedClockFromMeta(v any) *RefusedClock {
+	row, ok := v.(map[string]any)
+	connection := textcut.Within(stringFromMeta(row["connection"]), MaxClockConnectionBytes)
+	if !ok || connection == "" {
+		return nil
+	}
+	return &RefusedClock{Connection: connection, Since: instant(row["since"]),
+		Ahead: time.Duration(intFromMeta(row["ahead_seconds"])) * time.Second}
+}
 
 // ResumesBlocked is what a node says of the runs of seats it holds whose
 // executor's job finished and whose last resume there failed on a condition
