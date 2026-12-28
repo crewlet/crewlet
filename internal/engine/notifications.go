@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"sync"
 	"time"
@@ -96,15 +97,13 @@ type notifications struct {
 	slack *slack.Transport
 
 	// chatletStatus is the engine's own chat's working-indicator driver over the
-	// attached live hub ([Engine.SetChatLive]); chatletStatusMode is the
-	// `chat.chatlet.typing_status` it was built for and chatletStatusOn the
-	// attachment. Nil where the company does not run Chatlet or no hub is
+	// attached live hub ([Engine.SetChatLive]) and chatletStatusOf what it was
+	// built of. Nil where the company does not run Chatlet or no hub is
 	// attached. See [Engine.applyChatStatus]. Never named `chatlet`: beside a
 	// vendor transport that reads as a second transport, the wrong-backend
 	// mix-up [Engine.Status] and [Engine.ChatThreads] exist to prevent.
-	chatletStatus     *notify.StatusDriver
-	chatletStatusMode notify.StatusMode
-	chatletStatusOn   *ChatLive
+	chatletStatus   *notify.StatusDriver
+	chatletStatusOf chatStatusOf
 
 	// confluence is the knowledge base's parser, searcher and skills-space
 	// reader. No lifecycle: it is inbound-only, so an unreachable instance
@@ -192,39 +191,57 @@ func (e *Engine) Status() *notify.Statuses {
 	return notify.NewStatuses(drivers...)
 }
 
+// chatStatusOf is what a working-indicator driver is built of. The zero value
+// is none.
+type chatStatusOf struct {
+	hub     *ChatLive
+	mode    notify.StatusMode
+	phrases config.StatusPhrases
+}
+
+// statusPhrases is what the company has its working indicator say, by the phase
+// the turn engine reports. Config names the phases as fields, so a misspelt one
+// is refused where a map would silently ignore it.
+func statusPhrases(p config.StatusPhrases) notify.Phrases {
+	return notify.NewPhrases(map[string][]string{
+		"execute":           p.Execute,
+		"review":            p.Review,
+		notify.DefaultPhase: p.Default,
+	})
+}
+
 // applyChatStatus brings the engine's own chat's working indicator in line
-// with c: a driver over the attached hub, in the `chat.chatlet.typing_status`
-// mode, wherever the company runs Chatlet — on every node, not only data
-// nodes, since a node holding no data runs Chatlet seats too (remote.go).
+// with c: a driver over the attached hub, as `chat.typing_status` and
+// `chat.status_phrases` have it, wherever the company runs Chatlet — on every
+// node, not only data nodes, since a node holding no data runs Chatlet seats
+// too (remote.go).
 //
 // Called at boot from [Engine.startNotifications], on every apply, and when a
 // hub is attached ([New] starts notifications before one can be). Replacing
 // a driver takes its running turns' indicators down, so it is rebuilt only
-// when the mode, the company's use of Chatlet or the hub changed.
+// when one of what it is built of changed ([chatStatusOf]).
 func (e *Engine) applyChatStatus(ctx context.Context, c *Company) {
 	e.notify.mu.Lock()
 	// Read under the lock, so of an apply and an attachment racing, the last
 	// to take it decides and sees the latest hub.
-	on := e.chatLive.Load()
-	want := notify.StatusOff
-	if on != nil && *on != nil && c != nil && c.Config != nil &&
+	hub := e.chatLive.Load()
+	var want chatStatusOf
+	if hub != nil && *hub != nil && c != nil && c.Config != nil &&
 		c.Config.ChatBackendFor() == config.ChatChatlet {
-		want = notify.StatusMode(c.Config.Chat.Chatlet.Status())
+		want = chatStatusOf{hub, notify.StatusMode(c.Config.Chat.Status()), c.Config.Chat.StatusPhrases}
 	}
-	old := e.notify.chatletStatus
-	if (old == nil && want == notify.StatusOff) ||
-		(old != nil && e.notify.chatletStatusMode == want && e.notify.chatletStatusOn == on) {
+	was, old := e.notify.chatletStatusOf, e.notify.chatletStatus
+	if was.hub == want.hub && was.mode == want.mode && reflect.DeepEqual(was.phrases, want.phrases) {
 		e.notify.mu.Unlock()
 		return
 	}
 	var next *notify.StatusDriver
-	if want != notify.StatusOff {
+	if want.hub != nil {
 		next = notify.NewStatusDriver(notify.StatusOptions{
-			Poster: *on, Mode: want,
+			Poster: *hub, Mode: want.mode, Phrases: statusPhrases(want.phrases),
 		})
 	}
-	e.notify.chatletStatus, e.notify.chatletStatusMode = next, want
-	e.notify.chatletStatusOn = on
+	e.notify.chatletStatus, e.notify.chatletStatusOf = next, want
 	e.notify.mu.Unlock()
 	// Outside the lock: a stop is a request per live session, and
 	// [Engine.Status] takes this lock on every turn's raise.
@@ -413,8 +430,8 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 		parsers []notify.Parser
 		prompts []notify.Prompt
 	)
-	if sl := c.Config.Integrations.Slack; sl != nil {
-		transport, err := e.startSlack(ctx, c, sl)
+	if c.Config.Integrations.Slack != nil {
+		transport, err := e.startSlack(ctx, c)
 		if err != nil {
 			// The company runs WITHOUT that surface rather than not at all: a
 			// revoked token or an uninstalled app is an ordinary state, and
@@ -752,7 +769,7 @@ func (e *Engine) stopNotifications(ctx context.Context) {
 	service := e.notify.service
 	hosted := e.notify.slack
 	chatletStatus := e.notify.chatletStatus
-	e.notify.slack, e.notify.chatletStatus = nil, nil
+	e.notify.slack, e.notify.chatletStatus, e.notify.chatletStatusOf = nil, nil, chatStatusOf{}
 	e.notify.mu.Unlock()
 	if service != nil {
 		// The service's replay goroutine reads the queue this teardown is about

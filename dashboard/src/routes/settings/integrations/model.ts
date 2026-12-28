@@ -27,7 +27,12 @@ import type { AgentAvatar } from "~/lib/avatar.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { IntegrationRow, IntegrationTool, ReconcileFinding } from "~/contract/integrations.ts";
 import type { VendorTextPart } from "~/contract/vendortext.ts";
-import type { SetupRequirement, SetupSeatState, SetupToolState } from "~/protocol/types.ts";
+import type {
+  ChatVendor,
+  SetupRequirement,
+  SetupSeatState,
+  SetupToolState,
+} from "~/protocol/types.ts";
 import {
   IN_FLIGHT,
   ROTATE_FINDINGS,
@@ -415,8 +420,15 @@ export interface Tool {
   held: { name: string; heldBy: string }[];
 }
 
-/** An app that can do a built-in service's work instead, by its directory line's key. */
-export type ReplacingApp = "jira" | "confluence" | "slack";
+/** What does a built-in service's work instead. */
+export interface ReplacedBy {
+  /** How a sentence names it: "Jira", or "a vendor's chat" where nobody named it. */
+  name: string;
+  /** Its line in the directory, by key. Absent where nobody named it. */
+  line?: string;
+  /** The integration it is connected by: Jira and Confluence ride the one Atlassian connection. */
+  connection?: string;
+}
 
 export interface BuiltInService {
   key: "worklet" | "doclet" | "chat" | "gitlet";
@@ -435,12 +447,8 @@ export interface BuiltInService {
    * its place is said once, by the page beneath the header.
    */
   sentence: string;
-  /**
-   * What does this service's work instead, where the company runs something:
-   * the apps it runs in its place (Jira, Confluence, the chat vendors it talks
-   * on), each by its line's key, and their names as one phrase.
-   */
-  replacedBy?: { keys: ReplacingApp[]; name: string };
+  /** The app the company runs in this service's place, where it runs one. */
+  replacedBy?: ReplacedBy;
   open?: { label: string; path: string[] };
 }
 
@@ -707,13 +715,13 @@ function seatRowsOf(
 
 /**
  * The built-in services, from the engine's projection (everybody's), with the
- * chat vendors named by the `viewer` answer, which tells them to a reader
+ * vendor's chat named by the `viewer` answer, which tells it to a reader
  * holding Chatlet.
  */
 export function useBuiltIns(): BuiltInService[] {
   const backends = useBackends();
-  const vendors = useViewer().chatVendors;
-  return useMemo(() => builtIns(backends, vendors), [backends, vendors]);
+  const vendor = useViewer().chatVendor;
+  return useMemo(() => builtIns(backends, vendor), [backends, vendor]);
 }
 
 /** A node running no company has nothing to say about any service. */
@@ -726,15 +734,12 @@ const NO_COMPANY = "This node runs no company yet.";
  */
 export function builtIns(
   backends: OrgServices | null,
-  chatVendors: readonly string[] = [],
+  chatVendor: ChatVendor | null,
 ): BuiltInService[] {
   const tracker = backends?.tracker;
   const knowledge = backends?.knowledge;
   const chat = backends?.chat;
   const code = backends?.code;
-  // THE LINES A VENDOR CHAT IS LISTED ON: the ones the directory has. A vendor
-  // nobody named is still a vendor's chat, said in words, with no line to open.
-  const vendorLines = chatVendors.filter((v): v is "slack" => v === "slack");
   return [
     {
       key: "worklet",
@@ -743,7 +748,9 @@ export function builtIns(
       known: tracker !== undefined,
       on: tracker === "worklet",
       sentence: tracker === undefined ? NO_COMPANY : "Projects, tasks, your inbox and My work.",
-      ...(tracker === "jira" ? { replacedBy: { keys: ["jira"], name: "Jira" } } : {}),
+      ...(tracker === "jira"
+        ? { replacedBy: { name: "Jira", line: "jira", connection: "atlassian" } }
+        : {}),
       ...(tracker === "worklet" ? { open: openService("worklet", "Open Worklet") } : {}),
     },
     {
@@ -754,7 +761,7 @@ export function builtIns(
       on: knowledge === "doclet",
       sentence: knowledge === undefined ? NO_COMPANY : "Spaces and pages and agent skills.",
       ...(knowledge === "confluence"
-        ? { replacedBy: { keys: ["confluence"], name: "Confluence" } }
+        ? { replacedBy: { name: "Confluence", line: "confluence", connection: "atlassian" } }
         : {}),
       ...(knowledge === "doclet" ? { open: openService("doclet", "Open Doclet") } : {}),
     },
@@ -767,7 +774,13 @@ export function builtIns(
       sentence:
         chat === undefined ? NO_COMPANY : "Rooms, threads and direct messages with your agents.",
       ...(chat === "vendor"
-        ? { replacedBy: { keys: vendorLines, name: chatVendorName(chatVendors) } }
+        ? // A vendor nobody named is still a vendor's chat, with no line to open.
+          {
+            replacedBy: {
+              name: chatVendorName(chatVendor),
+              ...(chatVendor && { line: chatVendor.name, connection: chatVendor.name }),
+            },
+          }
         : {}),
       ...(chat === "chatlet" ? { open: openService("chatlet", "Open Chatlet") } : {}),
     },

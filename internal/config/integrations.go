@@ -24,7 +24,7 @@ import (
 type Integrations struct {
 	Jira            *Jira            `yaml:"jira,omitempty" json:"jira,omitempty" desc:"Jira instance or Cloud site, org read account and webhook secret. Absent = disabled."`
 	Confluence      *Confluence      `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"Confluence instance or Cloud site, org read account and webhook secret. Absent = disabled."`
-	Slack           *Slack           `yaml:"slack,omitempty" json:"slack,omitempty" desc:"Slack working-indicator settings. Each seat carries its own app under role.integrations.slack. Absent = disabled."`
+	Slack           *Slack           `yaml:"slack,omitempty" json:"slack,omitempty" desc:"Slack, where each seat has its own app under role.integrations.slack. Absent = disabled."`
 	GitHub          *GitHub          `yaml:"github,omitempty" json:"github,omitempty" desc:"GitHub.com or Enterprise Server, webhook secret and provisioning. Absent = disabled."`
 	GoogleCloud     *GoogleCloud     `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"Google Cloud provisioner service account and federation key, used to create one service account per agent and grant it on the projects prepared for Crewlet. Absent = disabled."`
 	Atlassian       *Atlassian       `yaml:"atlassian,omitempty" json:"atlassian,omitempty" desc:"Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."`
@@ -497,65 +497,13 @@ func sharedToken(p *problems, path Path, value string) {
 	}
 }
 
-// WorkingStatus is when a seat raises the "is thinking…" indicator while it
-// reasons about a chat message.
-type WorkingStatus string
-
-const (
-	// StatusAddressed shows it only when a human is plausibly waiting on
-	// this seat, which is whatever the chat surface's own address rule says
-	// (notify.AddressRule): a direct message, a personal mention, or a
-	// thread the seat is in for a reason that owes an answer — never one it
-	// reached through a room-wide address or only by having spoken there
-	// once, which every seat in the room shares and most stay silent on.
-	StatusAddressed WorkingStatus = "addressed"
-	// StatusAlways shows it on every chat-triggered turn, including
-	// passive channel messages and broadcasts. It is the DEFAULT: a turn
-	// takes minutes, and a reader who sees nothing cannot tell an agent
-	// working from an agent that is dead.
-	StatusAlways WorkingStatus = "always"
-)
-
-// WorkingStatuses is the closed set.
-//
-// THERE IS NO "off". It was here, and what it bought was a company whose
-// agents think in silence for minutes at a time, which is the state this
-// whole feature exists to remove. An operator who finds the indicator noisy
-// wants `addressed`, which is the same judgement made per message rather
-// than once for the deployment.
-var WorkingStatuses = []WorkingStatus{StatusAlways, StatusAddressed}
-
-// validate refuses a status outside the set, at the path it was written.
-//
-// Without it `typing_status: alwyas` validates clean and then degrades
-// silently to the default: the indicator appears on some turns and
-// not others, and the operator concludes the feature is flaky rather than
-// that they typed it wrong. Empty is valid — it is how a block takes the
-// default.
-func (w WorkingStatus) validate(path Path) error {
-	if w == "" || slices.Contains(WorkingStatuses, w) {
-		return nil
-	}
-	var p problems
-	p.add(path, ErrUnknownValue, "%q (want %s)", w, words.Or(WorkingStatuses))
-	return p.err()
-}
-
 // Slack is the org-level Slack block.
 //
-// Every CREDENTIAL is per-agent (role.integrations.slack); this block is
-// the transport-enable marker plus the genuinely org-wide behaviour.
-// Declaring it at all — even as `slack: {}` — turns the transport and
-// per-agent webhook routing on.
+// Every CREDENTIAL is per-agent (role.integrations.slack), and what the
+// company decides about its chat, whichever that is, is under `chat`. This
+// block connects Slack: declaring it at all, even as `slack: {}`, turns the
+// transport and per-agent webhook routing on.
 type Slack struct {
-	// TypingStatus defaults to always: a Slack turn takes minutes, and its
-	// indicator renders TEXT, so the reader waiting on it learns which
-	// phase is running rather than merely that something is.
-	TypingStatus WorkingStatus `yaml:"typing_status,omitempty" json:"typing_status,omitempty" js:"enum=always|addressed" desc:"When to show the working indicator (default always)."`
-
-	// StatusPhrases replaces the words the indicator shows.
-	StatusPhrases StatusPhrases `yaml:"status_phrases,omitempty" json:"status_phrases,omitzero"`
-
 	// AppConfigToken points at the sealed app-configuration token the
 	// engine creates and keeps every agent's Slack app with (D11). A whole
 	// ${VAR} and never a literal: Slack's refresh token works once, so each
@@ -563,15 +511,8 @@ type Slack struct {
 	AppConfigToken string `secret:"true" yaml:"app_config_token,omitempty" json:"app_config_token,omitempty" desc:"Reference to the sealed Slack app-configuration token the engine creates agents' apps with; a whole ${VAR}."`
 }
 
-// validate refuses a typing_status outside the closed set.
-//
-// The block had NO validator, which is why an unknown value reached
-// [Slack.Status] and silently became the default. StatusPhrases is
-// deliberately not validated: its values are free text an operator writes to
-// complete the sentence "<seat> is …", so there is no set to check against.
 func (s *Slack) validate(path Path) error {
 	var p problems
-	p.wrap(s.TypingStatus.validate(at(path, "typing_status")))
 	if token := strings.TrimSpace(s.AppConfigToken); token != "" {
 		if _, whole := envref.Whole(token); !whole {
 			p.add(at(path, "app_config_token"), ErrShape,
@@ -580,37 +521,6 @@ func (s *Slack) validate(path Path) error {
 		}
 	}
 	return p.err()
-}
-
-// Status is the indicator mode, applying the default.
-func (s *Slack) Status() WorkingStatus {
-	if s.TypingStatus == "" {
-		return StatusAlways
-	}
-	return s.TypingStatus
-}
-
-// StatusPhrases overrides the per-phase working-status lines.
-//
-// Each line is suffixed to the seat's name, so every phrase must complete
-// that sentence: "is thinking very hard..." reads as "Agent SWE is thinking
-// very hard…". A phase draws from its whole list — one line is picked per
-// phase and held for its duration — so a list of one is a fixed label and a
-// longer list gives the indicator variety across turns.
-//
-// Keep every phrase GENERIC TO THE PHASE. The pick is arbitrary and never
-// inspects what the agent is doing, so a line naming real work ("is
-// checking Jira...") is a claim that is false most of the time it shows.
-type StatusPhrases struct {
-	Execute []string `yaml:"execute,omitempty" json:"execute,omitempty" desc:"Lines shown while the agent works."`
-	Review  []string `yaml:"review,omitempty" json:"review,omitempty" desc:"Lines shown while the reviewer judges the work."`
-	// Default covers any phase added later that has no pool of its own.
-	Default []string `yaml:"default,omitempty" json:"default,omitempty" desc:"Lines for any phase with no pool of its own."`
-}
-
-// IsZero lets an unset block drop out of a round trip.
-func (s StatusPhrases) IsZero() bool {
-	return len(s.Execute) == 0 && len(s.Review) == 0 && len(s.Default) == 0
 }
 
 // atlassianDeployment is the deployment a Jira or Confluence block is on as far

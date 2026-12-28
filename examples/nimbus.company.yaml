@@ -429,19 +429,20 @@ scheduling:
 # engine creates and staffs it — every seat in the unit's subtree and its
 # lead — and a message there wakes the unit's own agent seats.  A child unit
 # that names none inherits its parent's.  See docs/concepts/chatlet.md.
+#
+# Chatlet's own policy, ``chat.chatlet``, is left at its defaults: a message
+# is kept for a year (``message_retention_days``, 30..3650; 0 keeps messages
+# for ever), and a room created without a stated visibility is readable by
+# every seat (``default_channel_private: false``).
 chat:
   backend: chatlet
-  chatlet:
-    # ``typing_status`` drives the working indicator a seat shows while it
-    # reasons about a message.  ``addressed`` shows it only when someone is
-    # actually waiting on THAT seat — a direct message, a direct @mention,
-    # or a thread it already follows — which keeps a room from lighting up
-    # one indicator per seat on every message.  ``always`` (the default)
-    # covers every turn a message wakes.
-    typing_status: addressed
-    # ``message_retention_days`` is left at its default, a year (30..3650;
-    # 0 keeps messages for ever), and ``default_channel_private`` at false:
-    # a room created without a stated visibility is readable by every seat.
+  # ``typing_status`` drives the working indicator a seat shows while it
+  # reasons about a message.  ``addressed`` shows it only when someone is
+  # actually waiting on THAT seat — a direct message, a direct @mention,
+  # or a thread it already follows — which keeps a room from lighting up
+  # one indicator per seat on every message.  ``always`` (the default)
+  # covers every turn a message wakes.
+  typing_status: addressed
 
 # Which tracker and which knowledge base this company runs.  Nimbus runs
 # Worklet and Doclet: its work items and its pages live in the fleet's own

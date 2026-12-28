@@ -96,7 +96,7 @@ The engine checks the executor's account against its own record three times (`in
 
 Each delivering tool also declares **which surface it reaches**: an MCP tool's is its own server (`slack`, `github`), an engine builtin's is the change feed's own source: `work` for Worklet, `page` for Doclet, `chat` for Chatlet. These are the names an inbound notification reports its source under, and the gate compares the two, because "did this turn reach anybody" and "did the person waiting get told" differ, and only the second matters to the asker (asking the first let a row in the tracker close out a founder's Slack DM).
 
-**A notification may owe a surface other than its own source.** The answer to a [decision](../guides/worklet.md#asking-for-a-decision) whose asker promised to report the outcome in a chat channel arrives from Worklet (`work`), and on its source alone a comment on the item would close the turn. So the asker's copy carries `owes` (the chat surface the decision's `inform` named), and the obligation is raised there instead: the turn is sent back until a tool on `slack` or the engine's own `chat` has run, whether or not Worklet read the wake as addressed. Only the asker's copy owes it, a merge of wakes carries it through, and Worklet partitions an owing wake apart from the rest of the item's conversation, so one turn never owes two surfaces.
+**A notification may owe a surface other than its own source.** The answer to a [decision](../guides/worklet.md#asking-for-a-decision) whose asker promised to report the outcome in a chat channel arrives from Worklet (`work`), and on its source alone a comment on the item would close the turn. So the asker's copy carries `owes` (the company's chat, which the engine recorded on the decision's `inform`), and the obligation is raised there instead: the turn is sent back until a tool on that chat has run, whether or not Worklet read the wake as addressed. Only the asker's copy owes it, a merge of wakes carries it through, and Worklet partitions an owing wake apart from the rest of the item's conversation, so one turn never owes two surfaces.
 
 The surface check **narrows only where it can**; the two fallbacks are the design, not leniency:
 
@@ -773,23 +773,18 @@ indicators it takes down, and the clear goes out even when the turn, drain or
 shutdown that asked for it is already cancelled. A request that times out is
 the one case that can land late; the backend's expiry then takes it down.
 
-Whether it appears is the org-wide `typing_status` setting on the chat block
-that triggered the turn: `always` by default, the only other value `addressed`
-(there is no `off`: a reader who sees nothing cannot tell a working agent from a
-dead one). The decision is the backend driver's: the turn says who it is and
-what woke it, and each chat surface answers for its own conversations. On Slack
-the wording comes from per-phase pools that `integrations.slack.status_phrases`
-can replace. See
+Whether it appears, and in what words, is the company's
+[working indicator setting](../getting-started/configuration.md#the-working-indicator)
+(`chat.typing_status`, `chat.status_phrases`), one for whichever chat it is on.
+The decision is the backend driver's: the turn says who it is and what woke it,
+and each chat answers for its own conversations. What Slack shows is in
 [Slack § Working Status](../integrations/slack.md#working-status-is-thinking).
-On the engine's [own chat](chatlet.md) the setting is
-`chat.chatlet.typing_status`, same two values and default; the indicator shows
-in the dashboard room, raised on the node running the turn as the seat's member
-of the room's
+On the engine's [own chat](chatlet.md) the indicator shows in the dashboard
+room, raised on the node running the turn as the seat's member of the room's
 [presence](chatlet.md#presence-typing-and-the-working-indicator), never written
 to the log (true for minutes, worthless once the turn ends). Every node raises
 it for its own seats, including one that serves no HTTP API, and the room's
-presence carries it to whichever node holds the sockets looking at the room. Its
-wording is the default phrase pools.
+presence carries it to whichever node holds the sockets looking at the room.
 
 ---
 

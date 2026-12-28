@@ -1908,10 +1908,7 @@ integrations:
     webhook_secret: "${CONFLUENCE_WEBHOOK_SECRET}"  # Data Center only — HMAC-SHA256 secret
 
   slack:                                 # per-seat apps live on each role
-    typing_status: always                # working indicator: always (default) | addressed
-    status_phrases:                      # optional — replaces the built-in wording, per phase
-      execute: ["is nimbusing...", "is thinking very hard..."]
-      review:  ["is re-nimbusing...", "is double-checking..."]
+    app_config_token: "${SLACK_APP_CONFIG_TOKEN}"  # optional: the engine creates and keeps every agent's app with it
 
   github:
     enabled: true
@@ -1931,7 +1928,7 @@ integrations:
 - **`atlassian`**: the Atlassian organization one service account per agent seat is created in, and which Atlassian the company runs. `deployment` is `cloud` or `data_center` (the dashboard form opens on `cloud`); a value here also decides the deployment of a `jira` or `confluence` `url` whose host is not Atlassian's own, which is how an Atlassian Isolated Cloud site on its own base domain is configured. `org_id` and `api_key` (an **unscoped** organization API key) are Cloud only. See [Jira](../integrations/jira.md#configuration).
 - **`jira`**: the Atlassian tracker. Give `url` **or** `cloud_id`, never both; `crewlet validate` refuses the ambiguity. `token` is the org read account (an issue's watchers are the one routing input a webhook never carries). `email` switches authentication to Cloud's Basic scheme. `site_url` is the human base for links when the instance is named by a cloud id, and names the Cloud whose gateway that id is read through (Government Cloud's for a `…atlassian-us-gov-mod.net` site). The deployment `url` names is derived from its host and, for a non-Atlassian host, from `atlassian.deployment`. `webhook_secret` is **required for Data Center**; on Cloud it signs the admin webhook the engine registers and is not required, since a company on the Forge relay has no HMAC in its path. Each seat's own credential lives in `mcp_env.atlassian` (or `mcp_env.jira`), and the engine resolves its account id from it. See [Jira](../integrations/jira.md).
 - **`confluence`**: the knowledge base, and the **query-time search** behind the `search_knowledge` tool. Same address rule as `jira`: `url` **or** `cloud_id`. `token` is the org read account a seat with no Confluence credential searches under; a seat WITH one searches as itself and Confluence enforces its page permissions. `webhook_secret` is required for Data Center and unused on Cloud. The knowledge backend is **single-homed**: the engine wires exactly one `knowledge.Searcher`, so an answer never depends on which one was asked. Scope reads with `knowledge.scope`; publish with [`crewlet confluence import`](../reference/cli.md#crewlet-confluence-import). See [Confluence](../integrations/confluence.md).
-- **`slack`**: the hosted chat backend. The org-level block carries **no credentials**: each agent has its OWN Slack app, so the token and signing secret live on each role's `integrations.slack`, and this block holds only working-indicator settings. **`typing_status`** is `always` (default) or `addressed`; there is no `off`. Slack's indicator renders text, so `always` costs least here and `status_phrases` is worth having. Inbound events arrive per seat at `/webhooks/slack/{handle}`, verified against that seat's own signing secret. With `app_config_token` (a whole `${VAR}`, entered on the connect form), the engine creates and keeps every agent's app itself. See [Slack Integration](../integrations/slack.md).
+- **`slack`**: the hosted chat backend. The org-level block carries **no credentials**: each agent has its OWN Slack app, so the token and signing secret live on each role's `integrations.slack`, and declaring this block, even as `slack: {}`, is what connects Slack. When an agent shows that it is working, and in what words, is [the chat's setting](#the-working-indicator), the same on Slack as on Chatlet. Inbound events arrive per seat at `/webhooks/slack/{handle}`, verified against that seat's own signing secret. With `app_config_token` (a whole `${VAR}`, entered on the connect form), the engine creates and keeps every agent's app itself. See [Slack Integration](../integrations/slack.md).
 - **`github`**: the hosted code host. `url` is **optional**: unset for github.com (whose API is on a different host), or name an Enterprise Server; the REST base is derived either way. `webhook_secret` is **required** when enabled and takes any string (GitHub signs with it verbatim). The optional `token` is a read credential for **participant fan-out** (a payload carries author, assignees and requested reviewers but not who commented or reviewed), and is what `crewlet github provision` registers webhooks with. Each seat's app token is issued by the engine at use, under a name only that seat resolves ([One GitHub App per agent](../integrations/github.md#one-github-app-per-agent)), and the engine resolves its login with it; a human seat is reached by `contact.github_login`. The `provisioning:` sub-block is read by [`crewlet github provision`](../reference/cli.md#crewlet-github-provision) **and** the engine's reconcile loop, which registers and heals the hooks it names: `org_webhook: auto` takes one organization-level hook where the credential may (covering later repositories) and falls back to one per repository where it may not. See [GitHub Integration](../integrations/github.md).
 - **`check_interval_seconds`**: how often a **converged** integration is read back, hence how long access revoked by hand at a vendor goes unnoticed; it is the only thing that finds a revoked credential. Unset takes **600**; the floor is **60**, and a shorter value is refused naming the field, not clamped. Zero means unset, never "off". A converged pass costs one vendor read per seat and per project, per surface, per interval, so a small company can afford `60` and a large one should lengthen it. See [Integration Reconcile](../concepts/integration-reconcile.md#the-cadence-follows-who-has-to-act).
 - **`aws`**: one IAM role per agent seat in the company's AWS account, which the engine creates, levels, turns off and deletes through the provisioner role of a CloudFormation stack it renders, signing in with IAM Roles Anywhere and a certificate authority it mints and seals as `AWS_CERTIFICATE_AUTHORITY`. `provisioning` is **required** when enabled: `slug` (the short name every Crewlet name in the account carries), `home_region`, `regions` (Regions agents may work in; empty is the home Region and us-east-1), `iam_read`, `atlas_read` (off by default; adds a read-only role for the [atlas](../concepts/atlas.md#what-integrations-read) to the stack), `certificate_authority` and `connection` (the stack's `CrewletConnection` output, which may follow the certificate authority, and holds two more ARNs once the stack holds the atlas's role). Each seat's access is `roles[].integrations.aws`, with `enabled` and `level` (`read`, the default, `operate` or `administer`); its session is issued at use for 15 minutes, never sealed. See [AWS Integration](../integrations/aws.md).
@@ -2158,15 +2155,39 @@ Which requests waiting on a person an **agent seat decides in that person's plac
 ```yaml
 chat:
   backend: chatlet                       # chatlet (default) | vendor | none
+  typing_status: always                  # when an agent shows that it is working: always (default) | addressed
+  status_phrases:                        # optional: replaces the built-in wording, per phase
+    execute: ["is nimbusing...", "is on the case...", "is cracking on..."]
+    review:  ["is re-nimbusing...", "is double-checking..."]
 ```
 
 Which **chat surface** this company talks on, the third axis, same shape as the two above. Unset derives `vendor` when the company declares a vendor chat surface and `chatlet` otherwise; "declares" means `integrations.slack` **or any seat's own `integrations.slack` app** (Slack's credentials are per seat, so a company may never have written the org-level block). Naming `chatlet` beside any of them is refused (conversations would live in two places). Naming `vendor` with none declared is refused (no surface to talk on). `none` means seats are woken by the tracker, the code host and schedules only.
 
 The value is `vendor` rather than a product name: it names a posture, a vendor's chat, which is Slack.
 
-The resolved backend is published to every signed-in reader beside the other two, as `chat` in [`services` on the org answer](../reference/api-endpoints.md#get-org): no Chatlet in the dashboard unless the company runs it. Which vendors it talks on is told only to a reader holding Chatlet.
+The resolved backend is published to every signed-in reader beside the other two, as `chat` in [`services` on the org answer](../reference/api-endpoints.md#get-org): no Chatlet in the dashboard unless the company runs it. Which vendor's it is on is told only to a reader holding Chatlet.
 
 See [Chatlet](../concepts/chatlet.md) for what Chatlet is, who a message wakes, and what it deliberately does not do.
+
+### The working indicator
+
+While an agent works on a chat message, the conversation shows it ("*Agent SWE is thinking…*"). `chat.typing_status` says when, and `chat.status_phrases` in what words. Both are the company's, on whichever chat it is, and stay when it moves to another. How long the indicator stands is in [The working status](../concepts/turn-engine.md#the-working-status).
+
+| `typing_status` | Shows it when… |
+|---|---|
+| `always` *(default)* | any chat message started the turn, including one to a whole channel |
+| `addressed` | a person is plausibly waiting on **this** agent: a direct or group message, an @mention of it, or a thread it is in because it was named there (not one it merely spoke in, or one a broadcast started) |
+
+There is no `off`: agents that think in silence for minutes look dead. Where one message reaches several agents and most stay silent, `always` lights up all of them; that company wants `addressed`.
+
+`status_phrases` replaces the words of a phase, `execute` or `review`, and `default` those of any phase with none of its own. One line is picked for a phase and held as long as it lasts, so one phrase is a fixed label and several give variety across turns.
+
+- The chat shows a phrase **after the agent's name**, so it has to finish that sentence: `"is nimbusing..."` shows as *Agent SWE is nimbusing…*.
+- **Describe the phase, not the work.** The pick is arbitrary, so a phrase that sounds like a report ("is checking Jira…") is usually false, and costs the reader's trust in every later one.
+- A phase left out, or whose list is empty or blank, keeps the built-in phrases.
+
+Both take effect with the revision that changes them, with no restart. The indicators standing at that moment are taken down: a turn at work finishes without one, and the next shows the new setting.
+
 ### Chatlet's own policy
 
 ```yaml
@@ -2187,9 +2208,6 @@ chat:
                                          #   names no visibility. Default false:
                                          #   a company's rooms are readable by its
                                          #   own seats
-    typing_status: always                # always (default) | addressed — the same
-                                         #   closed set, and the same meaning, as
-                                         #   integrations.slack.typing_status
 ```
 
 `message_retention_days` is **three-valued**: left out is a year, `0` keeps messages for ever, 30 to 3650 is that horizon. `inbox.retention_days` reads `0` as "take the default", because an inbox row is derived from history while a message is the only copy of what was said.

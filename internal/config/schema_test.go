@@ -164,14 +164,7 @@ func TestSchemaEnumsMatchTheValidators(t *testing.T) {
 		{"LocalSandbox", "chromium_sandbox", strs(browser.ChromiumSandboxes())},
 		{"MCPServer", "transport", strs(MCPTransports)},
 		{"Chat", "backend", strs(ChatBackends)},
-		// THE SAME CLOSED SET ON BOTH CHAT SURFACES, which is why it is one
-		// type — and why both rows are here: "is somebody waiting on this
-		// seat" is a property of the message rather than of the product
-		// carrying it, and a rename that updated one of these tags and not
-		// the other would leave enums that agree today and drift on the
-		// next value.
-		{"Slack", "typing_status", strs(WorkingStatuses)},
-		{"ChatletConfig", "typing_status", strs(WorkingStatuses)},
+		{"Chat", "typing_status", strs(WorkingStatuses)},
 		{"GitHubProvisioning", "org_webhook", strs(ContainerWebhookModes)},
 		{"CodeProtection", "direct_push", strs(CodeDirectPushes)},
 		{"CodeRepo", "visibility", strs(CodeVisibilities)},
@@ -708,10 +701,11 @@ turn_engine:
   max_iterations: 3
   executor_min_budget_tokens: 30000
 scheduling: {enabled: true, tick_seconds: 10}
+chat:
+  typing_status: addressed
+  status_phrases: {execute: ["is working on it"]}
 integrations:
-  slack:
-    typing_status: addressed
-    status_phrases: {execute: ["is working on it"]}
+  slack: {app_config_token: "${SLACK_APP_CONFIG_TOKEN}"}
   github:
     enabled: true
     webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
@@ -1050,7 +1044,7 @@ units:
 		// pattern it is the literal text "${…}", which neither admits.
 		{
 			name: "a closed set written as a reference", tier: TierCompany, editorCatches: true,
-			yaml: "name: Acme\nintegrations:\n  slack: {typing_status: \"${TYPING_STATUS}\"}\n",
+			yaml: "name: Acme\nchat: {typing_status: \"${TYPING_STATUS}\"}\n",
 		},
 		{
 			name: "a handle written as a reference", tier: TierCompany, editorCatches: true,
@@ -1143,8 +1137,8 @@ units:
 		// refuse it: the schema because it would underline a working
 		// file, the validator because the engine boots on it.
 		{
-			name: "a slack working indicator", tier: TierCompany,
-			yaml: "name: Acme\nintegrations:\n  slack: {typing_status: addressed}\n",
+			name: "a slack workspace and its working indicator", tier: TierCompany,
+			yaml: "name: Acme\nintegrations:\n  slack: {}\nchat: {typing_status: addressed}\n",
 		},
 		// The hosted code host, which IS served — with an Enterprise
 		// Server address, since github.com is the shape that carries no
@@ -1237,7 +1231,7 @@ units:
 		{
 			name: "a Chatlet policy", tier: TierCompany,
 			yaml: "name: Acme\nchat:\n  chatlet:\n    message_retention_days: 0\n" +
-				"    default_channel_private: true\n    typing_status: addressed\n",
+				"    default_channel_private: true\n",
 		},
 		{
 			name: "a chat backend that is a product name", tier: TierCompany,
@@ -1269,7 +1263,7 @@ units:
 			name: "Chatlet beside a Slack workspace", tier: TierCompany,
 			validatorOnly: true,
 			yaml: "name: Acme\nchat: {backend: chatlet}\nintegrations:\n" +
-				"  slack: {typing_status: addressed}\n",
+				"  slack: {}\n",
 		},
 		{
 			name: "unknown bootstrap key", tier: TierBootstrap, editorCatches: true,

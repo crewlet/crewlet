@@ -39,7 +39,7 @@ func TestAnAskIsRefusedWithEveryFaultAtOnce(t *testing.T) {
 	d := choosing("which one?")
 	d.Options = d.Options[:1]
 	d.Recommended = ""
-	d.Inform = &decision.Inform{Surface: decision.InformSlack, Channel: "eng"}
+	d.Inform = &decision.Inform{Surface: "chat", Channel: "eng"}
 	err := Ask{
 		Question: strings.Repeat("q", decision.MaxQuestion+1),
 		Context:  strings.Repeat("c", MaxAskContextBytes+1),

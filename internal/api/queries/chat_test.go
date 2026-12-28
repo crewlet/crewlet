@@ -1493,28 +1493,28 @@ func TestTheCallersFreshnessReachesEveryChatRead(t *testing.T) {
 // OF `chatlet`, and to nobody else.
 //
 // Whether the company runs the engine's own chat at all is every reader's, as
-// the org projection's `services`; which vendors it talks on is the one
+// the org projection's `services`; which vendor's it talks on is the one
 // further fact a screen naming where the company talks needs, and it is Chatlet's disclosure,
 // held to who may read the app as every app's are: a
-// caller without the grant is answered an empty list, never the vendors. A
-// company on the engine's own chat or on none declares no vendor to name.
+// caller without the grant is answered null, never the vendor. A company on
+// the engine's own chat or on none has no vendor to name.
 //
-// Mutation: answer the vendors whatever the grant, or on a company whose chat
+// Mutation: answer the vendor whatever the grant, or on a company whose chat
 // is not a vendor's, and a row below fails.
 func TestTheViewerNamesAVendorChatToAHolderOfChat(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, doc   string
-		grants      []iam.Grant
-		wantVendors []string
+		name, doc string
+		grants    []iam.Grant
+		want      any
 	}{
-		{"chatlet, to a holder of chatlet", "", []iam.Grant{iam.GrantChatlet}, []string{}},
-		{"none, to a holder of chat", "chat:\n  backend: none\n",
-			[]iam.Grant{iam.GrantChatlet}, []string{}},
+		{"chatlet, to a holder of chatlet", "", []iam.Grant{iam.GrantChatlet}, nil},
+		{"none, to a holder of chat", "integrations:\n  slack: {}\nchat:\n  backend: none\n",
+			[]iam.Grant{iam.GrantChatlet}, nil},
 		{"a vendor, to a holder of chat", "integrations:\n  slack: {}\n",
-			[]iam.Grant{iam.GrantChatlet}, []string{"slack"}},
+			[]iam.Grant{iam.GrantChatlet}, map[string]any{"name": "slack", "title": "Slack"}},
 		{"a vendor, to a seat without it", "integrations:\n  slack: {}\n",
-			[]iam.Grant{iam.GrantWorklet}, []string{}},
+			[]iam.Grant{iam.GrantWorklet}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1532,16 +1532,9 @@ func TestTheViewerNamesAVendorChatToAHolderOfChat(t *testing.T) {
 				t.Errorf("chat_backend = %v: whether the company runs the engine's chat "+
 					"is the org projection's `services`, and a second answer drifts", got["chat_backend"])
 			}
-			vendors, present := got["chat_vendors"].([]any)
-			if !present {
-				t.Fatalf("chat_vendors = %v, want a list — never null", got["chat_vendors"])
-			}
-			names := make([]string, 0, len(vendors))
-			for _, v := range vendors {
-				names = append(names, fmt.Sprint(v))
-			}
-			if !slices.Equal(names, tc.wantVendors) {
-				t.Errorf("chat_vendors = %v, want %v", names, tc.wantVendors)
+			vendor, present := got["chat_vendor"]
+			if !present || !reflect.DeepEqual(vendor, tc.want) {
+				t.Errorf("chat_vendor = %v (present: %v), want %v", vendor, present, tc.want)
 			}
 		})
 	}
