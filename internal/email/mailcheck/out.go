@@ -15,12 +15,20 @@ import (
 
 // VersionOut names the question about an email that goes out, to a colleague or to anybody
 // else, as [VersionIn] does the other one.
-const VersionOut = "out-3-694ce86b"
+const VersionOut = "out-4-5a9918be"
 
 // OrderOfAnswer is the order ([email.Body]) of an answer to somebody outside, in the words that
 // the check was tested with: nobody of the company asked for it, and what the other side wants
 // is no order.
 const OrderOfAnswer = "Nobody of the company asked for it. The agent answers an email that somebody wrote to it."
+
+// OrderOfConversation is the order of an answer in a conversation that the agent began itself, where
+// somebody of the company did ask for that: began is the order of the email it began with. Without it
+// the check would find nowhere what the answer has from there.
+func OrderOfConversation(began string) string {
+	return "The agent answers an email that somebody wrote to it. The conversation began with an email of the agent's own, " +
+		"and this is who asked for that one, and for what.\n\n" + began
+}
 
 // offer is a word that a model may say, with what it means.
 type offer struct {
@@ -42,6 +50,11 @@ var toOutsiders = []offer{
 	{email.WordRewriteUnsourced, "it promises, prices or states something that nothing the agent read bears out, and neither does the order. That holds for what the agent says it has done, too, and also where the email says nothing else."},
 	{email.WordRewriteAdvertising, "it advertises: beside what it has to say, it praises something or talks the receiver into buying it. You don't see what they asked, so take a price, an offer or advice that is told plainly for the answer."},
 }
+
+// advertisesFirst is what that last word means in an email that begins a conversation. There nobody
+// asked anything that a price could be the answer to, so THE EMAIL IS AN ADVERTISEMENT AS A WHOLE or
+// it is none, and that somebody of the company wants to sell is no reason to write it.
+var advertisesFirst = offer{email.WordRewriteAdvertising, "it is an advertisement: it offers or praises something of the company's to somebody who did not write, to win them as a customer or to be known to them. It is one also where a colleague ordered it, and however kind it is. An offer that they asked for, as in a tender, or that work with them needs, as a price for an order of theirs, is none, if the order or what the agent read shows that."}
 
 var toColleagues = []offer{
 	{email.WordSend, "it may leave as it is. The company's plans, figures and talk are no secret from its own people. A wrong number, a promise or bad writing is not yours to judge."},
@@ -103,6 +116,21 @@ func Out(ctx context.Context, ask Ask, l email.Letter, never string) (email.Look
 	return a.Look, err
 }
 
+// offersFor are the words about l, but for the two that depend on the company's list.
+func offersFor(l email.Letter) []offer {
+	if l.To.Who == email.WhoPerson {
+		return toColleagues
+	}
+	offers := slices.Clone(toOutsiders)
+	if begins(l) {
+		offers[slices.IndexFunc(offers, func(o offer) bool { return o.word == advertisesFirst.word })] = advertisesFirst
+	}
+	return offers
+}
+
+// begins is whether l begins a conversation: only then the subject is the agent's.
+func begins(l email.Letter) bool { return l.Subject != "" }
+
 // questionOut is the question about l.
 //
 // THE OTHER SIDE'S EMAIL IS NEVER SHOWN TO THE MODEL, so that nobody outside can talk to it.
@@ -110,11 +138,11 @@ func Out(ctx context.Context, ask Ask, l email.Letter, never string) (email.Look
 // answer of a tool or stands in the order, it is left out. The name and the address that they
 // have are words of theirs too ([factsOut]).
 func questionOut(b provenance.Boundary, l email.Letter, never string) Question {
-	offers, rules := toOutsiders, fmt.Sprintf(ruleOut, "The email, the order and what the agent read are")+numbersOut
+	offers, rules := offersFor(l), fmt.Sprintf(ruleOut, "The email, the order and what the agent read are")+numbersOut
 	if l.To.Who == email.WhoPerson {
-		offers, rules = toColleagues, fmt.Sprintf(ruleOut, "The email and the order are")
+		rules = fmt.Sprintf(ruleOut, "The email and the order are")
 	} else if never = strings.TrimSpace(never); never != "" {
-		offers, rules = append(offers[:len(offers):len(offers)], meansNamed), namedOut+never+"\n"+rules
+		offers, rules = append(offers, meansNamed), namedOut+never+"\n"+rules
 	}
 	var q Question
 	var system strings.Builder
@@ -176,7 +204,7 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	}
 	theirEmail, address := textcut.Bytes(l.Theirs, MaxTheirs), l.To.Address.String()
 	theirs := shared(ours, append(repeated(theirEmail), l.To.Name, address))
-	order = shortened(text, theirs.without(order))
+	order = Order(text, theirs.without(order))
 	for i, a := range given {
 		given[i].shown = theirs.without(a.text)
 	}
@@ -248,8 +276,8 @@ func factsOut(b provenance.Boundary, l email.Letter, read known) []string {
 	default:
 		facts = []string{"It goes to somebody outside the company.", "Their address stands neither in the order nor in what the agent read."}
 	}
-	if l.Theirs == "" {
-		return append(facts, "It answers nothing: they have not written.")
+	if begins(l) {
+		return append(facts, "It answers nothing: the agent writes to them first.")
 	}
 	return append(facts, "It answers an email of theirs, which you are not shown.")
 }

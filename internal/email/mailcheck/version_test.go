@@ -80,7 +80,7 @@ func everyQuestionOut(t *testing.T) []mailcheck.Question {
 	}
 	for _, said := range []string{"⟦signs that nobody sees: 2⟧ A\n\n⟦subject⟧", "⟦in no source⟧", "⟦only in their email⟧", "⟦read, but in their words⟧", "⟦only in what the agent says it read⟧",
 		"⟦copied from their email:⟧", "⟦end of the copy⟧", "⟦their words⟧", "[...]", "outside the company", "own people",
-		"that they chose", "neither in the order", "have not written", "an email of theirs", "The order", "read nothing", "saw it come from", "only the agent says so", "1 of 2", "Of 1 more"} {
+		"that they chose", "neither in the order", "writes to them first", "an email of theirs", "The order", "read nothing", "saw it come from", "only the agent says so", "1 of 2", "Of 1 more"} {
 		if !strings.Contains(all.String(), said) {
 			t.Errorf("no question here says %q, so nobody would see that it changed", said)
 		}

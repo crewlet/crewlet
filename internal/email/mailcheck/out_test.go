@@ -133,6 +133,57 @@ func TestToAColleagueOnlySecretsAndPrivateDataCount(t *testing.T) {
 	}
 }
 
+// ADVERTISING MEANS MORE IN AN EMAIL THAT BEGINS A CONVERSATION, where nobody asked anything that a
+// price could be the answer to. An answer stays one also where nobody has their email any more.
+//
+// Mutation: give all emails the one meaning, or go by whether their words are still there.
+func TestAFirstEmailIsAnAdvertisementAsAWhole(t *testing.T) {
+	t.Parallel()
+	first, answer, colleague := written(t, email.WhoOutsider, "Hello"), written(t, email.WhoOutsider, "Hello"), written(t, email.WhoPerson, "Hello")
+	first.Subject, colleague.Subject = "Lamps", "Lamps"
+	const whole, beside = "also where a colleague ordered it", "beside what it has to say"
+	for name, c := range map[string]struct {
+		l         email.Letter
+		means     string // of the word, and "" where it isn't offered
+		not, fact string
+	}{
+		"a first email":            {first, whole, beside, "\n- It answers nothing: the agent writes to them first.\n"},
+		"an answer":                {answer, beside, whole, "\n- It answers an email of theirs, which you are not shown.\n"},
+		"a first to a colleague":   {colleague, "", "rewrite_advertising", "\n- It answers nothing: the agent writes to them first.\n"},
+		"an answer to a colleague": {written(t, email.WhoPerson, "Hello"), "", "rewrite_advertising", "\n- It answers an email of theirs, which you are not shown.\n"},
+	} {
+		q := mailcheck.QuestionOut(token, c.l, "")
+		if !strings.Contains(q.System, c.means) || strings.Contains(q.System, c.not) || !strings.Contains(q.User, c.fact) {
+			t.Errorf("%s: the question is\n%s\n%s", name, q.System, q.User)
+		}
+		if offered := slices.Contains(q.Words, email.WordRewriteAdvertising); offered != (c.means != "") {
+			t.Errorf("%s: the word is offered: %v", name, offered)
+		}
+	}
+	if q := mailcheck.QuestionOut(token, answer, ""); !strings.Contains(q.System, beside) {
+		t.Error("the question about one email changed the next one's")
+	}
+}
+
+// WHAT IS KEPT OF AN ORDER IS WHAT ITS CHECK IS SHOWN: who asked, and of a long one the places that
+// the email rests on, 4 KB of it at most.
+func TestALongOrderKeepsWhoAskedAndWhatTheEmailRestsOn(t *testing.T) {
+	t.Parallel()
+	const asked = "jane, one of the company's people, in chat: read this and write to the supplier.\n"
+	order := asked + strings.Repeat("Nothing of this matters for the email at all.\n", 1_000) + "The part is number 77120.\n" + strings.Repeat("Nor does this.\n", 1_000)
+	const text = "Hello, we need part 77120."
+	kept := mailcheck.Order(text, order)
+	if len(kept) > 4<<10 || !strings.HasPrefix(kept, asked) || !strings.Contains(kept, "number 77120") || !strings.Contains(kept, "[...]") {
+		t.Errorf("of the order is kept, in %d bytes:\n%s", len(kept), kept)
+	}
+	if again := mailcheck.Order(text, kept); again != kept {
+		t.Errorf("the check is shown another order than the one that is kept:\n%s", again)
+	}
+	if short := "jane: write to them"; mailcheck.Order(text, short) != short {
+		t.Error("a short order is not kept as it is")
+	}
+}
+
 // A NUMBER FROM NO SOURCE IS MARKED, whatever stands around it, and one that a source bears out
 // is not, however the source writes it. Where nobody can tell, it is marked: that costs a second
 // look, and an amount that nobody marks can cost the company.

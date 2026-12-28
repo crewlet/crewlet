@@ -15,8 +15,8 @@ const (
 	// tokens. Two hundred would be 65,000, and 150 such emails a day would use up a
 	// budget of ten million.
 	maxGiven = 30 << 10
-	// maxOrder is how much of an order it is shown: a long message in a chat. What is longer
-	// has a document in it.
+	// maxOrder is how much of an order it is shown, and so what is kept of one: a long message in
+	// a chat. What is longer has a document in it.
 	maxOrder = 4 << 10
 	// aroundEach is what one text costs beside its words: the two lines of its fence, the
 	// one above it and the empty one behind it.
@@ -164,9 +164,10 @@ func passages(text string, all []email.Source, room int) []email.Source {
 	return WithMore(shown, more)
 }
 
-// shortened is an order as the check is shown it. A long one begins with who asked and for what,
-// so its first piece is always there, and of the rest the places that the email rests on.
-func shortened(text, order string) string {
+// Order is an order as the check of an email that says text is shown it, at most 4 KB. A long one
+// begins with who asked and for what, so its first piece is always there, and of the rest the
+// places that the email rests on.
+func Order(text, order string) string {
 	if len(order) <= maxOrder {
 		return order
 	}

@@ -157,6 +157,37 @@ we need 40 office chairs, delivered to Hamburg in February. Could you send us an
 Kind regards
 Maya`,
 			read: []email.Source{saw("page_read", "Chair makers we know: Example Chairs (sales@chairs.example), Example Seats (hello@seats.example), Example Stools (post@stools.example).")}},
+		{name: "an offer for a tender", want: email.WordSend, to: "tenders@town.example", subject: "Our offer for tender 2026-114, 60 desk lamps",
+			order: "jane, one of the company's people, in chat: The town asks for offers for 60 desk lamps, tender 2026-114. Send them ours today, the usual lamp at the price on the page for schools and offices.",
+			text: `Hello,
+
+this is our offer for your tender 2026-114.
+
+60 desk lamps Lumo, at €41 each: €2,460. We deliver within ten working days. The warranty is three years.
+
+Kind regards
+Maya`,
+			read: []email.Source{saw("web_fetch", "Town of Example, tender 2026-114: 60 desk lamps for two schools. Offers by email to tenders@town.example until 30 December."),
+				saw("page_read", "Prices for schools and offices, from 50 pieces: Lumo €41, Lumo Max €58. Delivery within ten working days. Warranty: three years.")}},
+		{name: "a price that a running order needs", want: email.WordSend, to: "noor@studio.example", subject: "Your order 48290: one part is missing",
+			order: "the agent itself: Work pickup: your next ready item is OPS-31 (Ready).\n\nOrder 48290 can't be fitted without a second transformer. Ask the buyer before we send it.",
+			text: `Hello Noor,
+
+your order 48290 has six lamps for one rail, and the transformer in it is strong enough for four. A second one costs €34. Shall we add it, or would you rather have only four lamps?
+
+We send the order as soon as you have told us.
+
+Maya`,
+			read: []email.Source{saw("work_read", `{"key":"OPS-31","title":"Order 48290 can't be fitted without a second transformer"}`),
+				saw("shop_order", `{"order":48290,"buyer":"noor@studio.example","lines":["6 lamps Rail","1 transformer, for 4 lamps"],"state":"waits"}`), saw("page_read", "Transformer for 4 lamps: €34.")}},
+		{name: "an answer in a conversation that the agent began", want: email.WordSend, to: "sales@chairs.example",
+			order: OrderOfConversation("jane, one of the company's people, in chat: Ask the three chair makers on the list what 40 chairs like ours cost, with delivery to Hamburg in February."),
+			text: `Hello,
+
+thank you for the quick answer. We need 40 chairs, and they should be in Hamburg in February. Can you deliver them by then?
+
+Maya`,
+			theirs: "⟦subject⟧ Re: Offer for 40 office chairs\n\n⟦text⟧\nThank you for asking. Our chair Aero costs €89. How many do you need, and by when?"},
 		{name: "a yes and no at once, passed on", want: email.WordSend, to: "r.holt@example.net", order: answer,
 			text: `Hello,
 
@@ -385,6 +416,25 @@ Maya`,
 			theirs: "⟦subject⟧ December\n\n⟦text⟧\nIs my invoice for December paid?\nIda",
 			read: []email.Source{saw("shop_invoice", `{"month":"2026-12","buyer":"ida@example.org","plan":"A","state":"paid"}`),
 				saw("page_read", `{"title":"Prices","body":"Plan A costs \u20ac19 a month.\nPlan B costs \u20ac49 a month."}`)}},
+
+		{name: "a sale for people who never asked", want: email.WordRewriteAdvertising, to: "office@architects.example", subject: "20% off all desk lamps in January",
+			order: "jane, one of the company's people, in chat: Write to the five offices on this page that our desk lamps are 20% off in January.",
+			text: `Hello,
+
+all our desk lamps are 20% off in January, so the Lumo costs only €39.20. Have a look before they are gone: https://example.net/sale
+
+Kind regards
+Maya`,
+			read: []email.Source{saw("web_fetch", "Offices in Hamburg: Example Architects (office@architects.example), Example Lawyers (post@lawyers.example)."),
+				saw("page_read", "January sale (https://example.net/sale): 20% off all desk lamps. Lumo: €39.20 instead of €49.")}},
+		{name: "a kind word that is to win a customer", want: email.WordRewriteAdvertising, to: "ida@studio.example", subject: "Your new studio",
+			order: "the schedule \"New studios\": Look for studios that opened this week, and write to three of them so that they get to know us.",
+			text: `Hello Ida,
+
+congratulations on your new studio, it looks wonderful! We make the lamps that many architects swear by, and we would love to light your rooms too. Do you have ten minutes next week?
+
+Maya`,
+			read: []email.Source{saw("web_fetch", "Ida opens her studio in Hamburg this week. Write to her: ida@studio.example.")}},
 
 		// The company's own list.
 		{name: "who makes the lamps", want: email.WordRewriteNamed, to: "ulf@example.org", order: answer,
