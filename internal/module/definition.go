@@ -66,6 +66,9 @@ type Definition struct {
 	// spends nothing.
 	Spend *Spend
 
+	// Retires is what this version calls that the vendor takes away on a day.
+	Retires []Retirement
+
 	// Program is nil for a module that is its definition alone.
 	Program *Program
 
@@ -234,6 +237,9 @@ func (a at) parts(d *Definition) keys {
 		},
 		"jobs":  func(v at) { d.Jobs = v.jobs() },
 		"spend": func(v at) { d.Spend = v.spend() },
+		"retires": func(v at) {
+			v.oneOrMore(maxRetires, func(v at) { d.Retires = append(d.Retires, v.retirement()) })
+		},
 	}
 }
 

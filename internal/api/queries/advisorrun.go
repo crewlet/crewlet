@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/growth"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/notice"
 )
 
@@ -422,6 +423,30 @@ func (s Sources) growthNotices(ctx context.Context, now time.Time) ([]notice.Not
 	return met(nodes), true
 }
 
+// moduleNotices is the notices of what the company's installed modules call that their
+// vendors take away: one for each module or product it is connected to, on the page of the
+// first connection.
+func (s Sources) moduleNotices(now time.Time) []notice.Notice {
+	if s.Company == nil {
+		return nil
+	}
+	company, _ := s.Company()
+	var all []notice.ModuleRetirement
+	seen := map[module.Ref]bool{}
+	for _, name := range company.Connections() {
+		of := company.ConnectionOf(name)
+		d, read := company.Connected(name)
+		if !read || seen[of] {
+			continue
+		}
+		seen[of] = true
+		if r, retires := d.Retiring(); retires {
+			all = append(all, notice.ModuleRetirement{Connection: name, Module: d.Module().Title, What: r.What, Day: r.Day})
+		}
+	}
+	return notice.FromModules(all, now)
+}
+
 // growthOn reports whether the running company has the growth product of kind
 // on; false where this node holds no company.
 func (s Sources) growthOn(kind string) bool {
@@ -484,6 +509,7 @@ func (s Sources) platformNotices(ctx context.Context) (out AdvisorNotices, whole
 		findings = append(findings, l.Finding)
 	}
 	vendors, vendorsKnown := s.growthNotices(ctx, now)
+	vendors = append(vendors, s.moduleNotices(now)...)
 	if !vendorsKnown {
 		out.Unread = append(out.Unread, UnreadGrowthSignals)
 	}

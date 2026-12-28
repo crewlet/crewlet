@@ -34,6 +34,13 @@
 // Signals) and every node reads the fleet's: a skew closes once a later signed
 // request is accepted, and a deprecation a day after the vendor last said it.
 //
+// # What an installed module calls
+//
+// A module's file says what the module calls that its vendor takes away on a day.
+// [FromModules] reads one notice off it from [RetiringWithin] before that day, of the
+// same class as a retirement that this build meets. An update of the MODULE ends it,
+// so that is what it says, and the file of the next version no longer names it.
+//
 // # The redirect a person registered
 //
 // A client a person registered at its vendor (a Google consent product's, an
@@ -266,7 +273,8 @@ func FromConversationHolds(holds []coord.ConversationHold, handleOf func(uuid.UU
 
 // ClassAPIVersionRetiring is a vendor API version this build calls that its
 // vendor retires within [RetiringWithin], or says is deprecated; its subject is
-// the integration, Name its kind and the version ("meta_ads/v23.0").
+// the integration, Name its kind and the version ("meta_ads/v23.0"). For what an
+// installed module calls, Name is the connection ([FromModules]).
 const ClassAPIVersionRetiring = "api_version_retiring"
 
 // RetiringWithin is how far ahead of a vendor's retirement of an API version
@@ -323,6 +331,37 @@ func retiring(kind, api, version string, retires, since time.Time, node string, 
 			"Crewlet before then.", api, version, retires.UTC().Format("2 January 2006"))
 	}
 	return n
+}
+
+// ModuleRetirement is something an installed module calls that its vendor takes away.
+type ModuleRetirement struct {
+	// Connection is the company's connection whose page updates the module, and Module
+	// what the module is called.
+	Connection, Module string
+
+	// What goes, in the vendor's words, and Day when.
+	What string
+	Day  time.Time
+}
+
+// FromModules is one notice per retirement that is within [RetiringWithin] of now, or past.
+func FromModules(all []ModuleRetirement, now time.Time) []Notice {
+	var out []Notice
+	for _, r := range all {
+		if r.Day.Sub(now) > RetiringWithin {
+			continue
+		}
+		title, ends, update := r.What+" is retiring", "ends", "before then"
+		if !r.Day.After(now) {
+			title, ends, update = r.What+" has retired", "ended", "now"
+		}
+		out = append(out, Notice{Class: ClassAPIVersionRetiring, Since: r.Day.Add(-RetiringWithin),
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: r.Connection},
+			Title:   title,
+			Person: fmt.Sprintf("The module %s calls %s, which %s on %s. Update the module %s.",
+				r.Module, r.What, ends, r.Day.UTC().Format("2 January 2006"), update)})
+	}
+	return Merge(out)
 }
 
 // Read is every notice the advisor's findings, the alarms that stand, the

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	_ "github.com/crewlet/crewlet/internal/googleads" // its catalog, which gives a retirement date
 	"github.com/crewlet/crewlet/internal/growth"
 	"github.com/crewlet/crewlet/internal/issuereport"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notice"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -599,6 +601,39 @@ func TestAGrowthNoticeIsOfAProductTheCompanyHasOn(t *testing.T) {
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: told of %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// A MODULE THAT CALLS WHAT ITS VENDOR TAKES AWAY IS ONE NOTICE FOR EACH THING IT IS
+// CONNECTED TO, however many connections there are to it, and none before its time: one
+// update of the module is the answer for all of them.
+//
+// Mutation: say it for every connection, and a company with two ad accounts has two
+// notices of one update.
+func TestAModulesRetirementIsOneNoticeHoweverOftenItIsConnected(t *testing.T) {
+	t.Parallel()
+	const at = "category: advertising\n"
+	pack := strings.Replace(moduletest.Suite(), at, at+"retires: {what: Acme Ads API v26, day: 2027-11-01}\n", 1)
+	cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.InstalledSuite +
+		"integrations: {suite: {}, ads_eu: {base: suite, product: suite_ads}, suite_ads: {base: suite}, suite_mail: {base: suite}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: pack}); err != nil {
+		t.Fatal(err)
+	}
+	s := Sources{Company: func() (*config.Company, *org.Organization) { return cfg, nil }}
+	day := time.Date(2027, 11, 1, 0, 0, 0, 0, time.UTC)
+	if got := s.moduleNotices(day.Add(-notice.RetiringWithin - time.Hour)); len(got) != 0 {
+		t.Errorf("before its time the company is told of %+v", got)
+	}
+	got := s.moduleNotices(day.Add(-time.Hour))
+	if len(got) != 1 || got[0].Subject.Name != "ads_eu" || got[0].Title != "Acme Ads API v26 is retiring" ||
+		!strings.Contains(got[0].Person, "The module Acme Suite") {
+		t.Errorf("the notices are %+v, want one, of the first connection to the ads", got)
+	}
+	if got := (Sources{}).moduleNotices(day); len(got) != 0 {
+		t.Errorf("a node that holds no company tells of %+v", got)
 	}
 }
 

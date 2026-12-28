@@ -90,6 +90,36 @@ func TestAVendorsDeprecationOpensTheSameNotice(t *testing.T) {
 	}
 }
 
+// WHAT AN INSTALLED MODULE CALLS IS A NOTICE FROM THE SAME NINETY DAYS BEFORE ITS VENDOR
+// TAKES IT AWAY, on the connection's page and for an update of the module, never of
+// Crewlet: no build of the engine changes what a module calls.
+//
+// Mutation: word it as the build's own, and an administrator updates the wrong thing.
+func TestWhatAModuleCallsIsANoticeFromNinetyDaysBeforeItRetires(t *testing.T) {
+	t.Parallel()
+	soon, past := growthNow.Add(notice.RetiringWithin), growthNow
+	got := notice.FromModules([]notice.ModuleRetirement{
+		{Connection: "acme_ads", Module: "Acme Suite", What: "Acme Ads API v26", Day: soon},
+		{Connection: "acme_mail", Module: "Acme Suite", What: "Acme Mail API v1", Day: soon.Add(time.Second)},
+		{Connection: "desk", Module: "Acme Desk", What: "Acme Desk API v3", Day: past},
+	}, growthNow)
+	want := []notice.Notice{
+		{Class: notice.ClassAPIVersionRetiring, Since: past.Add(-notice.RetiringWithin),
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "desk"},
+			Title:   "Acme Desk API v3 has retired",
+			Person: "The module Acme Desk calls Acme Desk API v3, which ended on " + past.Format("2 January 2006") +
+				". Update the module now."},
+		{Class: notice.ClassAPIVersionRetiring, Since: growthNow,
+			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: "acme_ads"},
+			Title:   "Acme Ads API v26 is retiring",
+			Person: "The module Acme Suite calls Acme Ads API v26, which ends on " + soon.Format("2 January 2006") +
+				". Update the module before then."},
+	}
+	if !slices.EqualFunc(got, want, equalNotice) {
+		t.Errorf("the notices are\n%+v\nwant\n%+v", got, want)
+	}
+}
+
 // THE GROWTH NOTICES ARE READ WITH EVERY OTHER: notice.Read lists what the
 // growth products meet beside the findings, the alarms and the holds.
 //
