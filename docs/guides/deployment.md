@@ -495,7 +495,7 @@ logs' 7.88 GiB alone needs 10.50 GiB free. These are the least that **boots**:
 the mailboxes, the other coordination buckets and a joining node's snapshot
 reserve nothing and grow into whatever is left, so give a production host far more.
 The webhook delivery memory, `crewlet_deliveries`, is bounded by age alone:
-about 200 bytes for each delivery the fleet took of GitHub, GitLab or a module
+about 200 bytes for each delivery the fleet took of GitHub or a module
 whose app can send one again, kept eight days, so ten thousand such deliveries
 a day hold about 16 MB a replica
 ([Webhook catch-up](../concepts/webhook-catch-up.md)).

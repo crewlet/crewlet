@@ -118,36 +118,20 @@ type fakeTarget struct {
 	// credential defaults to the name, one credential per hook.
 	credential string
 	pace       time.Duration
-	sync       bool
-	off        bool
-	wakeErr    error
 	failures   []redeliver.Failure
 	failOn     map[string]error
-	// takes is the memory a synchronous vendor's redelivery reaches.
-	takes   *coordmemory.Fleet
-	calls   []string
-	askedAt []time.Time
+	calls      []string
+	askedAt    []time.Time
 }
 
 func (f *fakeTarget) Name() string        { return f.name }
 func (f *fakeTarget) Pace() time.Duration { return f.pace }
-func (f *fakeTarget) Synchronous() bool   { return f.sync }
 
 func (f *fakeTarget) Credential() string {
 	if f.credential != "" {
 		return f.credential
 	}
 	return f.name
-}
-
-func (f *fakeTarget) Wake(context.Context) (bool, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.calls = append(f.calls, "wake")
-	if !f.off {
-		return false, nil
-	}
-	return true, f.wakeErr
 }
 
 func (f *fakeTarget) Failed(context.Context) ([]redeliver.Failure, error) {
@@ -157,18 +141,12 @@ func (f *fakeTarget) Failed(context.Context) ([]redeliver.Failure, error) {
 	return slices.Clone(f.failures), nil
 }
 
-func (f *fakeTarget) Redeliver(ctx context.Context, failure redeliver.Failure) error {
+func (f *fakeTarget) Redeliver(_ context.Context, failure redeliver.Failure) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, "ask "+failure.Key)
 	f.askedAt = append(f.askedAt, time.Now())
-	if err := f.failOn[failure.Key]; err != nil {
-		return err
-	}
-	if f.takes != nil {
-		return f.takes.RememberDelivery(ctx, failure.Key)
-	}
-	return nil
+	return f.failOn[failure.Key]
 }
 
 func (f *fakeTarget) asks() []string {
@@ -240,67 +218,35 @@ func TestADrainSkipsWhatTheFleetTookAndWhatWasAskedForMaxAsksTimes(t *testing.T)
 	}
 }
 
-// THE FIRST FAILED ASK STOPS THE HOOK: GitLab counts each failed delivery
+// THE FIRST FAILED ASK STOPS THE HOOK: a vendor may count each failed delivery
 // toward switching the hook off, so asking on would switch it off.
 func TestADrainStopsAtTheFirstAskThatFails(t *testing.T) {
 	t.Parallel()
 	store := coordmemory.NewFleet()
 	target := &fakeTarget{
-		name: "hook", failures: failures("gitlab|a", "gitlab|b", "gitlab|c"),
-		failOn: map[string]error{"gitlab|b": errors.New("422")},
+		name: "hook", failures: failures("desk|a", "desk|b", "desk|c"),
+		failOn: map[string]error{"desk|b": errors.New("422")},
 	}
 	out := drainOne(t, store, target)
-	if got := target.asks(); !slices.Equal(got, []string{"gitlab|a", "gitlab|b"}) || out.Stopped == nil {
+	if got := target.asks(); !slices.Equal(got, []string{"desk|a", "desk|b"}) || out.Stopped == nil {
 		t.Fatalf("asked for %v (stopped: %v), want a and b, then a stop", got, out.Stopped)
 	}
 }
 
-// A SYNCHRONOUS REDELIVERY THE FLEET DID NOT TAKE IS A FAILED ASK: GitLab
-// answers a resend once the engine has, and a 5xx answer is still a 201.
-func TestASynchronousRedeliveryTheFleetDidNotTakeStopsTheHook(t *testing.T) {
-	t.Parallel()
-	store := coordmemory.NewFleet()
-	target := &fakeTarget{name: "hook", sync: true, failures: failures("gitlab|a", "gitlab|b")}
-	out := drainOne(t, store, target)
-	if got := target.asks(); !slices.Equal(got, []string{"gitlab|a"}) || !errors.Is(out.Stopped, redeliver.ErrStillFailing) {
-		t.Fatalf("asked for %v (stopped: %v), want one ask and a stop", got, out.Stopped)
-	}
-	taking := &fakeTarget{name: "hook", sync: true, takes: store, failures: failures("gitlab|c", "gitlab|d")}
-	if out := drainOne(t, store, taking); out.Stopped != nil || out.Asked != 2 {
-		t.Fatalf("a hook whose resends were taken stopped (%v) after %d asks", out.Stopped, out.Asked)
-	}
-}
-
-// A HOOK ITS VENDOR SWITCHED OFF IS WOKEN BEFORE ANYTHING IS ASKED: GitLab
-// refuses to resend through a hook it holds off.
-func TestADrainWakesASwitchedOffHookBeforeItAsks(t *testing.T) {
-	t.Parallel()
-	store := coordmemory.NewFleet()
-	target := &fakeTarget{name: "hook", off: true, failures: failures("gitlab|a")}
-	out := drainOne(t, store, target)
-	if !out.Woke || !slices.Equal(target.calls, []string{"wake", "failed", "ask gitlab|a"}) {
-		t.Fatalf("woke %v with calls %v, want the wake first", out.Woke, target.calls)
-	}
-	stuck := &fakeTarget{name: "hook", off: true, wakeErr: errors.New("422"), failures: failures("gitlab|a")}
-	if out := drainOne(t, store, stuck); out.Stopped == nil || len(stuck.asks()) != 0 {
-		t.Fatalf("a hook that stayed off was asked %v (stopped: %v)", stuck.asks(), out.Stopped)
-	}
-}
-
-// ASKS ARE SPACED AT THE HOOK'S PACE: GitLab allows five resends a minute for
-// every hook of a group, and a sixth is refused.
+// ASKS ARE SPACED AT THE HOOK'S PACE: a vendor that allows five resends a minute
+// refuses the sixth.
 func TestAsksAreSpacedAtTheHooksPace(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		store := coordmemory.NewFleet()
-		target := &fakeTarget{name: "hook", pace: 13 * time.Second, off: true,
-			failures: failures("gitlab|a", "gitlab|b", "gitlab|c")}
+		target := &fakeTarget{name: "hook", pace: 13 * time.Second,
+			failures: failures("desk|a", "desk|b", "desk|c")}
 		start := time.Now()
 		drainOne(t, store, target)
-		want := []time.Duration{13 * time.Second, 26 * time.Second, 39 * time.Second}
+		want := []time.Duration{0, 13 * time.Second, 26 * time.Second}
 		for i, at := range target.askedAt {
 			if got := at.Sub(start); got != want[i] {
-				t.Errorf("ask %d went at %v, want %v (the wake counts as an ask)", i+1, got, want[i])
+				t.Errorf("ask %d went at %v, want %v", i+1, got, want[i])
 			}
 		}
 	})

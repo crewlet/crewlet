@@ -237,12 +237,6 @@ func (h *githubHook) Name() string        { return "github " + h.name }
 func (h *githubHook) Credential() string  { return h.credential }
 func (h *githubHook) Pace() time.Duration { return githubPace }
 
-// Synchronous is false: GitHub accepts a redelivery and sends it later.
-func (h *githubHook) Synchronous() bool { return false }
-
-// Wake is never needed: GitHub does not switch a hook off for failing.
-func (h *githubHook) Wake(context.Context) (bool, error) { return false, nil }
-
 func (h *githubHook) Failed(ctx context.Context) ([]redeliver.Failure, error) {
 	deliveries, err := h.list(ctx, time.Now().Add(-github.DeliveryHorizon))
 	if err != nil {
