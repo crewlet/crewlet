@@ -194,7 +194,7 @@ func (t Tool) Leave(command string) Call {
 		switch argument := plain(name); argument {
 		case "background", "runinbackground", "isbackground":
 			left[argument] = true
-		case "waitmsbeforeasync", "yieldtimems":
+		case "waitmsbeforeasync", "yieldtimems", "blockuntilms":
 			left[argument] = 500
 		case "mode":
 			if slices.Contains(property.Enum, any("async")) {

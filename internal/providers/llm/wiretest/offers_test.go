@@ -73,7 +73,8 @@ func TestFetchCallsTheToolThatReadsAPage(t *testing.T) {
 // such argument is left by the command itself.
 //
 // Mutations, each red: ask for the background whether or not the shell states it; leave
-// out the `&`; take any `mode` for one that has a call go on by itself.
+// out the `&`; take any `mode` for one that has a call go on by itself; leave a shell's
+// own bound on how long its call blocks unread.
 func TestLeaveAsksForTheBackgroundAsTheShellTakesIt(t *testing.T) {
 	t.Parallel()
 	text, flag, number := Property{Type: "string"}, Property{Type: "boolean"}, Property{Type: "integer"}
@@ -101,6 +102,9 @@ func TestLeaveAsksForTheBackgroundAsTheShellTakesIt(t *testing.T) {
 		"how soon the call gives way": {
 			takes: map[string]Property{"cmd": text, "yield_time_ms": number},
 			want:  map[string]any{"cmd": "serve", "yield_time_ms": 500}},
+		"how long the call blocks": {
+			takes: map[string]Property{"command": text, "description": text, "block_until_ms": number}, required: []string{"command"},
+			want: map[string]any{"command": "serve", "description": "left running", "block_until_ms": 500}},
 		"nothing": {
 			takes: map[string]Property{"command": text, "timeout": number, "mode": modes("raw", "plain")},
 			want:  map[string]any{"command": "{ serve; } < /dev/null > /dev/null 2>&1 &"}},
