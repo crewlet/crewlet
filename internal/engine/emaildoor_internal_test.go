@@ -537,12 +537,13 @@ func doorReading(t *testing.T, e *Engine) statelog.Reading {
 }
 
 // ANOTHER SERVER'S NAME IS NO ALARM: one that `email.server_name` doesn't point to says nothing while
-// the one that it points to takes email, or is there to say itself what keeps it from it. Once that
-// one is gone nobody takes email, and this one says it, with what its own tests say. A store that can't
-// be read for a moment ends no alarm, and begins none.
+// the one that it points to takes email, or is there to say itself what keeps it from it. Nor does it of
+// its lock, which nobody asks after there, so that no trial would ever end it. Once the other one is
+// gone nobody takes email, and this one says it, with what its own tests say. A store that can't be read
+// for a moment ends no alarm, and begins none.
 //
-// Mutations, each red: tell of every shut door; stay silent whatever the others do; forget since when
-// where the others can't be read.
+// Mutations, each red: tell of every shut door, or of a lock that nobody tries any more; stay silent
+// whatever the others do; forget since when where the others can't be read, or begin there.
 func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -551,6 +552,7 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 		e.email.tests = []emailTest{{name: emailAddressTest, where: emailWhereServer}}
 		e.email.server.state = coord.MailShut
 		e.email.server.found = map[string]emailFound{emailAddressTest: {MailTest: elsewhere}}
+		e.email.told.past = "it could read a file (Linux 6.1.0)" // before the name led elsewhere, or as it said hello
 		other := func(state coord.MailState, address coord.MailAnswer) {
 			fleetOf(t, e, map[string]*coord.NodeStatusRecord{"node-b": {Mail: &coord.MailStatus{Carries: 1, State: state,
 				Tests: []coord.MailTest{{Name: emailAddressTest, Answer: address}}}}})
@@ -591,8 +593,69 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 			t.Errorf("once somebody has stopped email the alarm says %+v", got)
 		}
 		e.adoptEmailStop(t.Context(), nil)
-		if e.emailDoorReading(gone, &blind); blind.EmailShutFor != 0 {
-			t.Errorf("a store that can't be read begins an alarm of %v", blind.EmailShutFor)
+		for range 2 {
+			if e.emailDoorReading(gone, &blind); blind.EmailShutFor != 0 {
+				t.Errorf("a store that can't be read begins an alarm of %v", blind.EmailShutFor)
+			}
+			time.Sleep(time.Minute)
+		}
+	})
+}
+
+// WHERE NO SERVER IS LEFT THAT HAS THE ROLE THE OTHERS SAY SO, each that holds the company's records, with
+// what to do: nobody else could, and email is on. While one runs that has it they say nothing, since
+// that one says itself what keeps email out.
+//
+// Mutations, each red: leave it to the mail servers; go by whether the other one's door is open; count
+// a server without the role; begin or end it where the others can't be read.
+func TestWithoutAMailServerTheOthersSaySo(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		roles := func(names ...string) placement.RoleSet {
+			set, err := placement.ParseRoles(names)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return set
+		}
+		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+		e.profile = placement.NodeProfile{ID: "node-a", Roles: roles("data", "ingress", "seats", "workers")}
+		runs := func(node string, has placement.RoleSet) { // for a minute
+			lease, _, err := e.backends.Coord.TryAcquire(t.Context(), coord.NodeResource(node), coord.AcquireOptions{
+				Owner: node + ":1", TTL: time.Minute, Meta: placement.NodeProfile{ID: node, Roles: has}.Meta()})
+			if err != nil || lease == nil {
+				t.Fatalf("claim the presence of %s: %v", node, err)
+			}
+		}
+		gone, cancel := context.WithCancel(t.Context())
+		cancel()
+		shutFor := func(ctx context.Context) time.Duration {
+			var out statelog.Reading
+			e.emailDoorReading(ctx, &out)
+			if says := strings.Contains(out.EmailShutWhy, "`mail` to `node.roles`"); !says || out.EmailLockOpen != "" || out.EmailHidden != 0 {
+				t.Errorf("a server without the role says %+v", out)
+			}
+			return out.EmailShutFor
+		}
+		for range 20 { // The mail server says nothing yet, and so not that its door is open.
+			runs("node-b", roles("data", "mail"))
+			if got := max(shutFor(t.Context()), shutFor(gone)); got != 0 {
+				t.Fatalf("while a mail server runs, the others say for %v that there is none", got)
+			}
+			time.Sleep(time.Minute / 2)
+		}
+		time.Sleep(time.Minute) // The mail server is gone.
+		shutFor(t.Context())
+		for range 20 {
+			runs("node-c", roles("data", "seats"))
+			time.Sleep(time.Minute / 2)
+		}
+		if got, blind := shutFor(t.Context()), shutFor(gone); got != 10*time.Minute || blind != got {
+			t.Errorf("ten minutes after the last mail server the others say so for %v, and for %v while they can't read", got, blind)
+		}
+		runs("node-b", roles("data", "mail"))
+		if got := shutFor(t.Context()); got != 0 {
+			t.Errorf("once one runs again the others say for %v that there is none", got)
 		}
 	})
 }

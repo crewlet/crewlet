@@ -672,12 +672,12 @@ type Reading struct {
 	EmailLockOpen string
 
 	// EmailShutFor is for how long none of the company's servers has taken email,
-	// though it is on, and EmailShutWhy what this one's tests say of that, in whole
-	// sentences. EmailHiddenFor is for how long everybody who connected to this
-	// server's port for email came from an address inside a network, whom it turns
-	// away, and EmailHidden how many did. All of them are zero on a node that is no
-	// mail server, and EmailShutFor on one that nobody meant to be one, while
-	// another is.
+	// though it is on, and EmailShutWhy what this one's tests say of that, or that no
+	// live node is a mail server, in whole sentences. EmailHiddenFor is for how long
+	// everybody who connected to this server's port for email came from an address
+	// inside a network, whom it turns away, and EmailHidden how many did. EmailShutFor
+	// is zero on a node that is no mail server while a live one is, and on a mail
+	// server that nobody meant to be one while a live one was meant.
 	EmailShutFor   time.Duration
 	EmailShutWhy   string
 	EmailHiddenFor time.Duration
