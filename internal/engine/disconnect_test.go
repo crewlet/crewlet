@@ -360,6 +360,7 @@ func (w refusingWriter) Disconnect(context.Context, integration.Kind, string, ia
 // and a teardown before it would have taken away what they sign in with.
 func TestADisconnectOfWhatProductsRestOnTakesNothingAway(t *testing.T) {
 	e, _ := sealingEngine(t, "https://jira.example.com")
+	new(standInHost).on(e)
 	const suite, ads = "  suite: {settings: {account: acme, key: k}}\n", "  suite_ads: {base: suite}\n"
 	e.epoch.current.Store(revisedWith(t, e, moduletest.InstalledSuite, "integrations:\n"+suite+ads, moduletest.Suite()))
 	e.UseConfigWriter(noopWriter{})
