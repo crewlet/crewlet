@@ -89,9 +89,6 @@ const (
 	// maxExcelGap is how many empty cells are shown between two: a table for print has fewer
 	// columns.
 	maxExcelGap = 20
-	// maxExcelLooks is how many looks a book may have for its cells, which is Excel's own
-	// limit. Those for their fonts, fills and formats are lower.
-	maxExcelLooks = 65_490
 	// noColumn is how wide a column is that gets no pixel of a screen, of which a width of 1,
 	// which is that of a digit, takes seven (ECMA-376, part 1, section 18.3.1.13).
 	noColumn = 0.07
@@ -481,7 +478,7 @@ func (b *excelBook) readLooks(part string) {
 		x.each(func(*officeTag) {
 			x.each(func(list *officeTag) {
 				x.each(func(e *officeTag) {
-					b.r.spend(workKept)
+					b.r.spend(3 * workKept) // a look is that much larger than what is kept elsewhere
 					switch list.name {
 					case "s:numFmts":
 						code := e.attr("formatCode")
@@ -500,9 +497,6 @@ func (b *excelBook) readLooks(part string) {
 							look.officeLook = look.with(fills[n])
 						}
 						b.looks = append(b.looks, look)
-					}
-					if max(len(formats), len(fonts), len(fills), len(b.looks)) > maxExcelLooks {
-						x.err = unreadLong
 					}
 				})
 			})

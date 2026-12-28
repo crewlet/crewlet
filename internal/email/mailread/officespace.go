@@ -5,19 +5,13 @@ import (
 	"sync"
 )
 
-// officeSpace is whether Office knows a namespace, and the usual prefix of its elements where
-// some of them are read here.
-func officeSpace(space string) (prefix string, known bool) {
-	if len(space) > maxOfficeSpace {
-		return "", false
-	}
-	prefix, known = officeSpaces()[space]
+// space is whether Office knows a namespace, and the usual prefix of its elements where some of
+// them are read here.
+func (x *officeXML) space(name string) (prefix string, known bool) {
+	x.r.seek(name)
+	prefix, known = officeSpaces()[name]
 	return prefix, known
 }
-
-// maxOfficeSpace is how long the name of a namespace is that Office knows: the longest of them
-// has 83 letters. One element can declare a longer one, and any number of others name it.
-const maxOfficeSpace = 100
 
 var officeSpaces = sync.OnceValue(func() map[string]string {
 	spaces := map[string]string{}

@@ -10,8 +10,6 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
-
-	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // excelFormat is how a cell writes what is in it (ECMA-376, part 1, section 18.8.31).
@@ -50,8 +48,6 @@ const (
 
 // The bounds of a format.
 const (
-	// maxExcelFormat is how long a format is read: Excel takes 255 characters.
-	maxExcelFormat = 4 * 255
 	// maxExcelPlaces is how many digits a number has behind its point, and how many places its
 	// point is moved by, which are both more than Excel lets anybody write.
 	maxExcelPlaces = 30
@@ -71,7 +67,7 @@ var excelFormats = map[string]string{
 
 // formatOf reads a format. An empty one says nothing.
 func formatOf(code string) (f excelFormat) {
-	signs := excelSigns(textcut.Bytes(code, maxExcelFormat))
+	signs := excelSigns(code)
 	if len(signs) == 0 {
 		return f
 	}

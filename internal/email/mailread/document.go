@@ -13,7 +13,7 @@ import (
 const maxWork = 100_000_000
 
 // workKept is the work that it costs to keep a small thing that a document says, such as a
-// value of a PDF or the look of a cell, beside that of reading it. It is what most of them
+// value of a PDF or a style of a letter, beside that of reading it. It is what most of them
 // take in bytes, so a message has no more than 100 MB of them. A book of 350 pages has 5 MB.
 const workKept = 100
 
@@ -23,6 +23,11 @@ func (r *reader) spend(work int) bool {
 	r.work -= work
 	return r.work >= 0
 }
+
+// seek pays for looking for something by its name. One element can say a name of a megabyte, for
+// which that takes 35 microseconds, and any number of others lead to it in a few bytes. Of a
+// usual name it takes 20 nanoseconds, so the price is high, and no real file notices.
+func (r *reader) seek(name string) bool { return r.spend(10 + len(name)/16) }
 
 // document reads a file that is one. It returns what stands in it, or nil where that can't be
 // read, and says in the words of the copy what became of it.

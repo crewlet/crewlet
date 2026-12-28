@@ -360,13 +360,13 @@ func (w *officeText) readStyles(part string, page *officeLook) {
 			case e.name == "w:style":
 				now, table = &style{}, e.attr("type") == "table"
 				x.each(look)
-				styles[e.named("styleId")] = *now
+				styles[e.attr("styleId")] = *now
 				if e.attr("type") == "paragraph" && e.has("default") {
-					usual = e.named("styleId")
+					usual = e.attr("styleId")
 				}
 				now = nil
 			case e.name == "w:basedOn" && now != nil:
-				now.base = e.named("val")
+				now.base = e.attr("val")
 			case table && now != nil:
 				// Which cells a table fills goes by where they stand in it, so what is behind
 				// them is not known.
@@ -388,6 +388,9 @@ func (w *officeText) readStyles(part string, page *officeLook) {
 	for name, s := range styles { // so that no paragraph has to go through what its style is based on
 		look := s.look
 		for range maxOfficeStyles {
+			if s.base == "" || !w.r.seek(s.base) {
+				break
+			}
 			if s = styles[s.base]; s.look != (officeLook{}) {
 				look = s.look.with(look)
 			}
@@ -403,11 +406,11 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 		value := e.attr("val")
 		switch e.name {
 		case "w:pStyle":
-			*l = w.around.with(w.styles[e.named("val")])
+			*l = w.around.with(w.styles[e.attr("val")])
 		case "w:rStyle":
-			*l = l.with(w.styles[e.named("val")])
+			*l = l.with(w.styles[e.attr("val")])
 		case "w:tblStyle":
-			*l = l.with(officeLook{behind: w.styles[e.named("val")].behind})
+			*l = l.with(officeLook{behind: w.styles[e.attr("val")].behind})
 		case "w:vanish":
 			l.hidden = new(isOn(value))
 		case "w:hidden": // a row
@@ -467,7 +470,7 @@ func (w *officeText) wordLook(of *officeTag, l *officeLook) {
 			w.x.each(func(e *officeTag) {
 				switch e.name {
 				case "w:numId":
-					l.list = e.named("val")
+					l.list = e.attr("val")
 				case "w:ilvl":
 					l.level = new(levelOf(e, "val"))
 				}

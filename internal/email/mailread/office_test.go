@@ -187,6 +187,8 @@ func TestOfficeFilesAreRead(t *testing.T) {
 			"xl/comments1.xml":         `<comments` + excelNames + `><commentList><comment ref="E3"><text><r><t>ask </t></r><r><t>Kim</t></r></text></comment><comment ref="Z9"><text><t>far off</t></text></comment></commentList></comments>`,
 			"xl/drawings/drawing1.xml": `<xdr:wsDr` + officeNames + `><xdr:twoCellAnchor><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="2" name="x"/></xdr:nvSpPr><xdr:spPr/><xdr:txBody><a:p><a:r><a:t>on the table</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:twoCellAnchor></xdr:wsDr>`,
 		}), "\u27e6sheet 1: Prices\u27e7\nItem | In stock \u27e6link 1: https://example.com/pay\u27e7 | | Price & tax\nLamp | TRUE | | 1234.50 \u20ac \u27e6comment: ask Kim\u27e7\nin stock | | | | #REF!\n\u27e6comment: far off\u27e7\non the table"},
+		"two cells far from one another": {"a.xlsx", excelOf(t, `<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="XFD1"><v>2</v></c></row></sheetData>`, nil),
+			"\u27e6sheet 1: Prices\u27e7\n1" + strings.Repeat(" |", 20) + " 2"},
 		"numbers in a book": {"a.xlsx", excelOf(t, `<sheetData><row><c><v>0.1</v></c><c><v>0.30000000000000004</v></c><c><v>4006381333931</v></c><c><v>-1.5E-3</v></c><c><v>x</v></c></row>`+
 			`<row><c s="7"><v>46023</v></c><c s="12"><v>46023.75</v></c><c s="10"><v>1.1041666667</v></c><c s="9"><v>0.1234</v></c><c s="8"><v>-2</v></c></row>`+
 			`<row><c s="13"><v>1500</v></c><c s="13"><v>-1500.25</v></c><c s="13"><v>0</v></c><c s="7"><v>99999999</v></c><c s="14"><v>7</v></c></row></sheetData>`, nil),
@@ -352,6 +354,9 @@ func TestCellsAreWrittenByTheirFormat(t *testing.T) {
 		{`# ?/8" of it"`, "0.25", "0.25 of it"},
 		{`0.0E+00`, "1234.5", "1234.5"},
 		{`General" kg"`, "7.5", "7.5 kg"},
+		{"0." + strings.Repeat("0", 30), "0.5", "0.5" + strings.Repeat("0", 29)}, // Excel lets nobody write as many
+		{"0." + strings.Repeat("0", 31), "0.5", "0.5"},
+		{"0" + strings.Repeat("%", 16), "0.5", "0.5"},
 		{`dd/mm/yyyy`, "46023", "2026-01-01"},
 		{`d" de "mmmm" de "yyyy`, "46023", "2026-01-01"},
 		{`"PAY "d"TO DE99"`, "46023", "PAY 2026-01-01TO DE99"},

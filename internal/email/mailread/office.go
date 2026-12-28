@@ -84,8 +84,6 @@ const (
 	maxOfficeDepth = 250
 	// maxOfficeStyles is how many styles may go on from one another. Word takes ten.
 	maxOfficeStyles = 10
-	// maxOfficeName is how much is read of the name of a style. Word gives none a longer one.
-	maxOfficeName = 253
 )
 
 // openOffice opens such a file. Programs differ in which of two parts of one name they take,
@@ -357,7 +355,7 @@ func (x *officeXML) next() xml.Token {
 		x.depth++
 		for _, a := range t.Attr {
 			if a.Name.Space == "xmlns" {
-				_, known := officeSpace(a.Value)
+				_, known := x.space(a.Value)
 				x.names = append(x.names, officeName{a.Name.Local, known, x.depth})
 				names++
 			}
@@ -397,7 +395,7 @@ func (x *officeXML) each(do func(e *officeTag)) {
 		case nil:
 			return
 		case xml.StartElement:
-			prefix, known := officeSpace(t.Name.Space)
+			prefix, known := x.space(t.Name.Space)
 			switch e := (&officeTag{prefix + t.Name.Local, t.Attr}); {
 			case !known && x.strange != nil:
 				x.strange()
@@ -469,9 +467,6 @@ func (e *officeTag) attr(name string) string {
 	}
 	return ""
 }
-
-// named is an attribute that names something in the part, as far as names are read.
-func (e *officeTag) named(attr string) string { return textcut.Bytes(e.attr(attr), maxOfficeName) }
 
 // used is the name that the element has for something its part uses, or nothing.
 func (e *officeTag) used() string {

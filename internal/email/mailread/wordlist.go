@@ -50,7 +50,7 @@ func (w *officeText) readLists(part string) {
 				switch e.name {
 				case "w:abstractNum":
 					kind := &wordKind{}
-					kinds[e.named("abstractNumId")] = kind
+					kinds[e.attr("abstractNumId")] = kind
 					x.each(func(e *officeTag) {
 						if e.name == "w:lvl" {
 							at := levelOf(e, "ilvl")
@@ -59,11 +59,11 @@ func (w *officeText) readLists(part string) {
 					})
 				case "w:num":
 					list := &wordList{kind: &wordKind{}}
-					w.lists[e.named("numId")] = list
+					w.lists[e.attr("numId")] = list
 					x.each(func(e *officeTag) {
 						at := levelOf(e, "ilvl")
 						if e.name == "w:abstractNumId" {
-							list.kind = cmp.Or(kinds[e.named("val")], list.kind)
+							list.kind = cmp.Or(kinds[e.attr("val")], list.kind)
 							return
 						}
 						x.each(func(e *officeTag) {
@@ -95,9 +95,9 @@ func (w *officeText) levelAt(at int) *wordLevel {
 		case "w:start":
 			v.start = int(e.number("val", 0))
 		case "w:numFmt":
-			v.format = e.named("val")
+			v.format = e.attr("val")
 		case "w:lvlText":
-			v.text = e.named("val")
+			v.text = e.attr("val")
 		case "w:lvlRestart":
 			v.after = min(at, int(e.number("val", 0)))
 		case "w:isLgl":
@@ -118,11 +118,11 @@ func (w *officeText) levelAt(at int) *wordLevel {
 // label counts a paragraph that is an item of a list, and writes what stands before it. That
 // is a number, or whatever words the file has for it (section 17.9).
 func (w *officeText) label(l *officeLook) {
-	list := w.lists[l.list]
-	switch {
-	case l.list == "" || l.list == "0":
+	if l.list == "" || l.list == "0" || !w.r.seek(l.list) {
 		return
-	case list == nil || !w.r.spend(workKept):
+	}
+	list := w.lists[l.list]
+	if list == nil || !w.r.spend(workKept) {
 		w.item = "- "
 		return
 	}

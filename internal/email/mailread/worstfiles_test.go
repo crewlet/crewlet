@@ -40,6 +40,7 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 		return withFile("a.xlsx", []byte(excelOf(t, table, more)))
 	}
 	const run, codes = `<w:p><w:r><w:t>a</w:t></w:r></w:p>`, "<</Subtype/Type0/Encoding 8 0 R/DescendantFonts[9 0 R]/ToUnicode 8 0 R>>"
+	long := strings.Repeat("a", 100_000)
 	return map[string]func() []byte{
 		"letters of a page, each by itself": func() []byte { return page("BT /F 9 Tf " + many(3_000_000, "(a)Tj ")) },
 		"words on one spot":                 func() []byte { return page("BT /F 9 Tf " + many(90_000, "1 0 0 1 50 700 Tm (a#)Tj ")) },
@@ -117,7 +118,9 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 			}
 			return pdf(pdfOf("", pageObjects(streamOf("/Filter["+strings.Repeat("/FlateDecode", 8)+"]", content), "")...))
 		},
-		"a page of blanks": func() []byte { return page(strings.Repeat(" ", 16<<20)) },
+		"lists in lists of a page":    func() []byte { return page(strings.Repeat("[", 22_000_000)) },
+		"numbers without an operator": func() []byte { return page(strings.Repeat("0 ", 11_000_000)) },
+		"a page of blanks":            func() []byte { return page(strings.Repeat(" ", 16<<20)) },
 		"rows of a picture with large numbers": func() []byte {
 			return pdf(pdfOf("", pageObjects(packed(t, "/DecodeParms<</Predictor 12/Colors 65536/BitsPerComponent 65536/Columns 65536>>", "abc"), "")...))
 		},
@@ -136,7 +139,7 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 			return pdf(pdfOf("", objects...))
 		},
 		"a color of many parts": func() []byte {
-			objects := pageObjects(packed(t, "", "/C cs "+strings.Repeat("0 sc ", 100_000)), "", "<</N 2147483647>>")
+			objects := pageObjects(packed(t, "", "/C cs "+strings.Repeat("0 sc ", 1_000_000)), "", "<</N 2147483647>>")
 			objects[4] = "<</ColorSpace<</C[/Indexed[/ICCBased 7 0 R]9(abc)]>>>>"
 			return pdf(pdfOf("", objects...))
 		},
@@ -173,7 +176,7 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 			objects[1] = "<</Kids[" + strings.Repeat("2 0 R ", room/8) + "]>>"
 			return pdf(pdfOf("", objects...))
 		},
-		"attributes of an element":       func() []byte { return word("<w:p "+many(room/8, `a#="" `)+"/>", "") },
+		"attributes of an element":       func() []byte { return word("<w:p "+strings.Repeat(`a="" `, 4<<20)+"/>", "") },
 		"elements in elements of a file": func() []byte { return word(strings.Repeat("<w:sdt>", room/8), "") },
 		"paragraphs of a letter":         func() []byte { return word(strings.Repeat(run, 700_000), "") },
 		"hidden paragraphs": func() []byte {
@@ -238,12 +241,16 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 		"tables of a book": func() []byte {
 			return book("", map[string]string{"xl/workbook.xml": `<workbook` + excelNames + `><sheets>` + strings.Repeat(`<sheet name="a" r:id="rId1"/>`, 500_000) + `</sheets></workbook>`})
 		},
-		"styles with long names": func() []byte {
-			name := strings.Repeat("a", 50_000)
-			return word(strings.Repeat("<w:p/>", 2_000_000), strings.ReplaceAll(many(10, `<w:style w:type="paragraph" w:default="1" w:styleId="@#"><w:basedOn w:val="@#"/></w:style>`), "@", name))
+		// These say one long name and lead to it from everywhere, and nothing else in them is much.
+		"styles with a long name": func() []byte {
+			return word("", strings.ReplaceAll(`<w:style w:styleId="a"><w:basedOn w:val="@"/></w:style><w:style w:styleId="@"><w:basedOn w:val="@"/></w:style>`, "@", long)+
+				many(3_000, `<w:style w:styleId="#"><w:basedOn w:val="a"/></w:style>`))
+		},
+		"a list with a long name": func() []byte {
+			return word(strings.Repeat(`<w:p><w:pPr><w:pStyle w:val="a"/></w:pPr></w:p>`, 3_000), `<w:style w:styleId="a"><w:pPr><w:numPr><w:numId w:val="`+long+`"/></w:numPr></w:pPr></w:style>`)
 		},
 		"elements of a long namespace": func() []byte {
-			return word(`<a xmlns:x="`+strings.Repeat("a", 500_000)+`">`+strings.Repeat("<x:a/>", 2_000_000)+"</a>", "")
+			return word(`<a xmlns:x="`+long+`">`+strings.Repeat("<x:a/>", 3_000)+"</a>", "")
 		},
 		"fields with a long link": func() []byte {
 			return word(`<w:p><w:fldChar w:fldCharType="begin"/><w:instrText>HYPERLINK "https://`+strings.Repeat("a", 500_000)+`"</w:instrText>`+
@@ -315,10 +322,14 @@ func worstFiles(t testing.TB, length int) map[string]func() []byte {
 // says how busy the machine is. BenchmarkWorstMessages has the time and the room of it all.
 func TestEveryFileEndsInItsTimeAndRoom(t *testing.T) { // alone, since it looks at the memory of the process
 	const (
-		work  = 10_000_000
 		still = 16 << 20 // what one stream unpacks to, which is counted when it's done
 		room  = 256      // MiB, half of what the process has
 	)
+	// What these would fill the stack and the memory with, a tenth of the work doesn't show.
+	whole := []string{"lists in lists of a page", "numbers without an operator"}
+	// These end at a limit. Any other one does something that isn't counted if it ends before
+	// its work does.
+	limited := []string{"attributes of an element", "elements in elements of a file", "lengths that stand elsewhere, one behind another", "rows of a picture with large numbers"}
 	defer debug.SetGCPercent(debug.SetGCPercent(10)) // else half of the heap is what nobody holds any more
 	all := worstFiles(t, mailread.MaxMessage/25)
 	var before, after runtime.MemStats
@@ -329,9 +340,13 @@ func TestEveryFileEndsInItsTimeAndRoom(t *testing.T) { // alone, since it looks 
 			if len(message) > mailread.MaxMessage/25 {
 				t.Fatalf("the message has %d bytes", len(message))
 			}
+			work := 10_000_000
+			if slices.Contains(whole, name) {
+				work *= 10
+			}
 			m, done := mailread.ReadWith(message, work)
-			if done > work+still {
-				t.Errorf("it does %d more than it may", done-work)
+			if done > work+still || done < work && !slices.Contains(limited, name) {
+				t.Errorf("it does %d of %d", done, work)
 			}
 			if err := m.Validate(); err != nil || len(m.Files) != 1 {
 				t.Errorf("%v, %d files", err, len(m.Files))
