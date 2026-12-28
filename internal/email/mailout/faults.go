@@ -167,8 +167,9 @@ func linkFaults(text string, given []email.Source) (faults []string) {
 		as := textcut.Ellipsis(redact.URL(l.as), 4*beside)
 		switch {
 		case !l.read:
-			faults = append(faults, "The link "+as+" stands in nothing that you have read. "+
-				"Take it out, or write the one that does, letter for letter. If you read it where Crewlet can't see, quote that place as a source.")
+			faults = append(faults, "The link "+as+" stands in nothing that Crewlet has seen you read since this run began or last waited. "+
+				"Take it out, write the one that does, letter for letter, or read what has it again. If Crewlet can't see that, quote the "+
+				"place as a source.")
 		case !l.whole:
 			faults = append(faults, "The link "+as+" is another one to some mail programs, which take what touches it for a part of it. "+
 				"Put a space on both sides of it, and nothing else into the quotes or brackets around it.")

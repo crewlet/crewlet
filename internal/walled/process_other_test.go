@@ -16,6 +16,9 @@ func TestAPlatformWithoutTheWalls(t *testing.T) {
 	if p != nil || !errors.Is(err, ErrNoLock) || !strings.Contains(err.Error(), "it needs Linux, and this is "+runtime.GOOS) {
 		t.Errorf("a process here came to %v, want %v", err, ErrNoLock)
 	}
+	if asked := CanLock(); asked == nil || asked.Error() != err.Error() {
+		t.Errorf("whoever only asks is told %v, and one that starts a process %v", asked, err)
+	}
 	if err := Run("echo", nil, nil); !errors.Is(err, ErrNoLock) {
 		t.Errorf("running one here came to %v, want %v", err, ErrNoLock)
 	}

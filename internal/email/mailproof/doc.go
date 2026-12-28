@@ -60,6 +60,11 @@
 // above them says. The list takes no question either, so a DNS server that is silent cannot
 // leave open whether a stranger's domain is the writer's.
 //
+// Nor are two customers of a service that shares its domain out among them, such as two help
+// desks at zendesk.com ([mailtext.Owner]). The service has one record above all of them, by
+// which they would be one. It speaks itself for each of them where that record lets it: it
+// signs what they send with its own name, and most of their emails have no other signature.
+//
 // What the record asks to be done with a message that is not proven (`p`) is reported and
 // decides nothing.
 //

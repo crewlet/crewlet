@@ -126,4 +126,7 @@
 //
 // A proof that waits for the DNS holds its email and some 10 MiB: 150 MiB for all the long ones
 // together, and 10 for each short one, of which there are as many as the caller has at once.
+//
+// All of it together is [Memory], which a mail server keeps free of its machine's
+// (internal/nodebudget).
 package mailserver

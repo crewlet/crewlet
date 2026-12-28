@@ -208,7 +208,9 @@ const PART_OF: Readonly<Record<string, { screen: readonly string[]; why: string 
   },
   "routes/settings/NodeSettingEditor.tsx": {
     screen: ["routes/settings/NodeSettings.tsx"],
-    why: "one setting's panel, whose change joins those of the node's settings page, which declares them",
+    why:
+      "one setting's panel, whose change joins those of the node's settings page, which declares them; " +
+      "one of the whole fleet's opens the dialog that makes it, and is kept nowhere",
   },
   // MODAL, AND STILL THE TAB'S: every change made in these dialogs lands in
   // the Agents tab's draft and outlives the dialog, until the tab's Review.

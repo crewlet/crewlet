@@ -33,6 +33,20 @@ const OutsiderSaid = "somebody outside the company who wrote an email"
 // internal/notify spells a source's conversations (notify.Namespaced).
 func EmailConversation(thread uuid.UUID) string { return EmailSource + ":" + thread.String() }
 
+// EmailThread is the thread that conversation is, and false for one of anything else, or in
+// another spelling than [EmailConversation]'s: two spellings of one thread would be two.
+func EmailThread(conversation string) (thread uuid.UUID, ok bool) {
+	id, ok := strings.CutPrefix(conversation, EmailSource+":")
+	if !ok {
+		return uuid.Nil, false
+	}
+	thread, err := uuid.Parse(id)
+	if err != nil || thread == uuid.Nil || conversation != EmailConversation(thread) {
+		return uuid.Nil, false
+	}
+	return thread, true
+}
+
 // InEmail reports a conversation that is an email thread's, whoever wrote in it: one of
 // the company's people, a system or an outsider.
 func InEmail(conversation string) bool { return strings.HasPrefix(conversation, EmailSource+":") }
@@ -52,17 +66,12 @@ func OutsiderOf(thread uuid.UUID) *WorkingFor {
 }
 
 // Outsider is the thread of the outsider w names, and false where it names anybody
-// else, no thread, or one in another spelling than [EmailConversation]'s: two
-// spellings of one outsider would be two.
+// else or no thread ([EmailThread]).
 func (w *WorkingFor) Outsider() (thread uuid.UUID, ok bool) {
 	if w == nil || w.Kind != WorkingForOutsider {
 		return uuid.Nil, false
 	}
-	thread, err := uuid.Parse(strings.TrimPrefix(w.Login, EmailSource+":"))
-	if err != nil || thread == uuid.Nil || w.Login != EmailConversation(thread) {
-		return uuid.Nil, false
-	}
-	return thread, true
+	return EmailThread(w.Login)
 }
 
 // IsOutsiders reports whether w names an outsider ([WorkingFor.Outsider]).

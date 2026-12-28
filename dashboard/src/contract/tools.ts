@@ -39,6 +39,7 @@ type BuiltinGroupKey =
   | "projects"
   | "knowledge"
   | "chat"
+  | "email"
   | "artifacts"
   | "code"
   | "health"

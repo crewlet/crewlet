@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/textcut"
 )
 
@@ -19,19 +20,37 @@ import (
 const (
 	// ReasonCopy is an email that another agent answers.
 	ReasonCopy = "copy"
-	// ReasonSystem is a system's email, whose agent was woken: nobody waits for an answer.
+	// ReasonSystem is a listed system's or site's email, whose agent was woken: nobody waits for
+	// an answer.
 	ReasonSystem = "system"
+	// ReasonTaken is a site's email that the run which signed up there took itself, so its agent
+	// is not woken with it.
+	ReasonTaken = "taken"
+	// ReasonUnlisted is one of a system or a site that the company had taken off its list before
+	// anybody was woken with it, or whose agent had left by then. Nobody is.
+	ReasonUnlisted = "unlisted"
 	// ReasonNoAnswer is an email whose agent said that it needs no answer.
 	ReasonNoAnswer = "no_answer"
 	// ReasonSentence is an email that got the fixed sentence, or a draft that came after it.
 	ReasonSentence = "sentence"
 )
 
+// Reasons are all of the book's own that an email can have which came in or, for out, which an agent
+// wrote. Whoever shows emails to people has a sentence for each. Beside them there are the rules of
+// the door, the words of the checks and the lines of other mail servers.
+func Reasons(out bool) []string {
+	if out {
+		return []string{ReasonStopped, ReasonSilent, ReasonBroken, ReasonNotRewritten, ReasonTries, ReasonUnfit, ReasonLeft,
+			ReasonUnread, ReasonDomain, ReasonGone, ReasonNoAnswer, ReasonSentence}
+	}
+	return []string{ReasonCopy, ReasonSystem, ReasonTaken, ReasonUnlisted, ReasonNoAnswer, ReasonSentence}
+}
+
 // Prints are the two digests an email is known again by.
 //
 // same tells it from every other email: its kind, the writer, the Message-ID, the date and
 // the text, or all of its bytes where nobody can read those. Whom it was written to is not in
-// it, so the copies of one email have one print.
+// it, so its copies have one print, but for a private address, which has work of its own for it.
 //
 // word tells what the check was asked: who wrote and how that is proven, what a model is
 // shown, and which models with which prompt. A word is about exactly that. Neither the agent
@@ -42,7 +61,15 @@ const (
 func Prints(a email.Arrival) (same, word [32]byte) {
 	says, address := a.Printed(), a.Writer.Address.Key()
 	text := string(says.Sum[:])
-	same = digest(string(a.Kind), address, a.MessageID, a.Date.UTC().Format(time.RFC3339Nano), text, string(a.Digest[:]))
+	tells := []string{string(a.Kind), address, a.MessageID, a.Date.UTC().Format(time.RFC3339Nano), text, string(a.Digest[:])}
+	if len(a.To) > 0 && a.To[0].Private() { // which gets its messages by itself
+		to := a.To[0]
+		if to.System != "" {
+			to.Agent = "" // the company may set another one for it, and the email is the same
+		}
+		tells = append(tells, to.Agent, to.System, to.Site)
+	}
+	same = digest(tells...)
 	// The name and the subject are shown to the agent beside the text, so a word is about
 	// them too: nobody changes them once an email with other ones was found fine.
 	return same, digest(address, string(a.Writer.Who), a.Writer.Seat, a.Writer.Name, a.Writer.Proof, a.Subject, text,
@@ -259,18 +286,18 @@ func (t *arriving) context() error {
 	return err
 }
 
-// knowsDomain is whether anybody at the writer's domain is a person of the company, a
-// listed system or somebody an agent has answered. At a mail service nobody is known by
+// knowsDomain is whether anybody at the writer's domain is a person of the company, a listed
+// system or site, or somebody an agent has answered. At a mail service nobody is known by
 // the domain, which belongs to all its customers, so it never counts for one of them.
 func (t *arriving) knowsDomain() (bool, error) {
-	domain := Owner(t.a.Writer.Address.Domain())
+	domain := mailtext.Owner(t.a.Writer.Address.Domain())
 	if MailService(domain) {
 		return true, nil
 	}
 	key := t.key(ColumnDomain, domain)
 	for _, p := range []Pick{
 		{Column: ColumnDomain, Key: key, States: []email.State{email.StateAnswered}, Most: 1},
-		{Column: ColumnDomain, Key: key, Whos: []email.Who{email.WhoPerson, email.WhoSystem}, Most: 1},
+		{Column: ColumnDomain, Key: key, Whos: []email.Who{email.WhoPerson, email.WhoSystem, email.WhoSite}, Most: 1},
 	} {
 		if rows, err := t.pick(p); err != nil || len(rows) > 0 {
 			return true, err
@@ -367,6 +394,8 @@ func (t *arriving) take() (email.Standing, error) {
 	switch {
 	case !open:
 		return t.stands(), nil
+	case t.a.Rule != "" && t.a.Writer.Who.Program():
+		return t.hold(t.of(agent))
 	case t.a.Rule != "":
 		return t.line(email.StateRefused, t.a.Rule)
 	case t.a.Kind != email.KindMail:
@@ -401,10 +430,8 @@ func (t *arriving) take() (email.Standing, error) {
 }
 
 // neverRefused is whether nobody hears a no from the check: whoever writes to postmaster, and
-// a system, where nobody reads it.
-func (t *arriving) neverRefused() bool {
-	return t.a.Postmaster || t.a.Writer.Who == email.WhoSystem
-}
+// a listed system or site, where nobody reads it.
+func (t *arriving) neverRefused() bool { return t.a.Postmaster || t.a.Writer.Who.Program() }
 
 // refuse keeps a line of an email that the check stopped for each agent it was written to,
 // so that whoever brings it again hears of the same one. One that no model had to be asked
@@ -548,8 +575,9 @@ func (t *arriving) answered() bool {
 	})
 }
 
-// owes is whether somebody waits for an answer to it. Nobody reads what a system is sent.
-func (t *arriving) owes() bool { return t.a.Writer.Who != email.WhoSystem }
+// owes is whether somebody waits for an answer to it. Nobody reads what a system or a site is
+// sent.
+func (t *arriving) owes() bool { return !t.a.Writer.Who.Program() }
 
 // size is what the file of the email takes, which is one for all agents that get a copy.
 func (t *arriving) size() int64 { return t.a.Size + t.a.Printed().Size }
@@ -612,10 +640,37 @@ func (t *arriving) keep(r *Row, part int64, to email.State, copied bool) error {
 		return t.sentence(*r)
 	}
 	r.Due = t.l.Now
+	if t.a.Writer.Who == email.WhoSite {
+		r.Due = t.l.Now.Add(TakenWithin)
+	}
 	if t.owes() {
 		r.AnswerBy = t.l.Now.Add(AnswerWithin)
 	}
 	return t.step(r, to)
+}
+
+// hold keeps an email of a listed system or site that a rule stopped. IT IS KEPT WHOLE, as what
+// the check stops is: nobody there reads a no and sends it again, so the company has to be able to
+// open it. No model was asked and nobody waits for an answer, so it needs its space and its part
+// of the writer's day, and no budget counts it.
+func (t *arriving) hold(r Row) (email.Standing, error) {
+	r.Reason, r.Keys.Word = t.a.Rule, ""
+	store, err := t.toStore(t.size(), t.isNew)
+	if err != nil {
+		return email.Standing{}, err
+	}
+	day, err := t.perDay()
+	if err != nil {
+		return email.Standing{}, err
+	}
+	if room := worst(store, day); room.May != email.MayYes || t.a.Gone {
+		return t.leave(r, room)
+	}
+	if err := t.keep(&r, t.size(), email.StateHeld, false); err != nil {
+		return email.Standing{}, err
+	}
+	t.known[r.Agent] = r
+	return t.stands(), nil
 }
 
 // thread is what is kept of the ids of a thread: the first one, which began it, and the
@@ -754,7 +809,7 @@ func (t *arriving) perDay() (email.Room, error) {
 	if !t.strangers {
 		return roomy, nil
 	}
-	if isFull, err := full(ColumnDomain, Owner(t.a.Writer.Address.Domain()), fromUnknownDomain); err != nil {
+	if isFull, err := full(ColumnDomain, mailtext.Owner(t.a.Writer.Address.Domain()), fromUnknownDomain); err != nil {
 		return email.Room{}, err
 	} else if isFull {
 		return later(LimitDomain, t.l.Windows[0].End), nil
@@ -817,7 +872,7 @@ func (t *arriving) shutOut() (email.Room, error) {
 		return email.Room{}, err
 	}
 	if t.strangers {
-		all, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, Owner(t.a.Writer.Address.Domain())),
+		all, err := t.pick(Pick{Column: ColumnDomain, Key: t.key(ColumnDomain, mailtext.Owner(t.a.Writer.Address.Domain())),
 			Since: since, States: stoppedStates})
 		if err != nil {
 			return email.Room{}, err

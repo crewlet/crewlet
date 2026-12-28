@@ -7,6 +7,7 @@
 import { describe, expect, test } from "vitest";
 
 import {
+  alarmHome,
   alarmKindTitle,
   alarmLogLines,
   alarmPlace,
@@ -47,6 +48,8 @@ describe("an alarm kind is read as words", () => {
     ["objective_burn", "Objective burn"],
     ["feed_stopped", "Feed stopped"],
     ["log_ceiling_short", "Log ceiling short"],
+    ["fleet_setting_waits", "Fleet setting waits"],
+    ["fleet_setting_not_set", "Fleet setting not set"],
     ["llm_credential_expiring", "LLM credential expiring"],
     ["llm_credential_expires_soon", "LLM credential expires soon"],
     ["llm_sign_in_refused", "LLM sign in refused"],
@@ -64,6 +67,18 @@ describe("an alarm kind is read as words", () => {
 
   test("a kind this build has never seen is still named by the rule", () => {
     expect(alarmKindTitle("shard_skew")).toBe("Shard skew");
+  });
+});
+
+// THE FIRST PRESS LANDS WHERE THE ALARM IS ANSWERED, on the view of that section that draws it.
+// Mutation: leave out a family, or the view of the one that has one.
+test("an alarm is at home in the section that answers it", () => {
+  const nodes = { path: ["settings", "nodes"], label: "Nodes" };
+  expect(alarmHome("node_gone")).toEqual(nodes);
+  expect(alarmHome("fleet_setting_waits")).toEqual({ ...nodes, query: { view: "settings" } });
+  expect(alarmHome("wal_large")).toEqual({
+    path: ["settings", "backups"],
+    label: "Backups & retention",
   });
 });
 

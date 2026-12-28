@@ -342,6 +342,15 @@ var trustDoors = map[string]trustDoor{
 		"internal/email/mailcheck.TestNobodyElseWritesARemark",
 		"internal/email/mailcheck.TestTheWritersWordsNeverReachTheOutgoingCheck",
 	}},
+	// The same email, as its agent reads the conversation back: an outsider's, a system's or a
+	// site's. A colleague's words and the agent's own go by the hosted rule there (fence.go:label).
+	"internal/agent/builtin/emailread.go:emailsRead": {vendor, []string{
+		"internal/agent/builtin.TestEachEmailOfAConversationSaysWhoseItIs",
+	}},
+	// What a site sent to whoever signs up there.
+	"internal/agent/builtin/emailsignup.go:came": {vendor, []string{
+		"internal/agent/builtin.TestWhatASiteSentIsNobodysOrder",
+	}},
 	// A person's note handing a seat's browser back to its agent.
 	"internal/browser/control/words.go:noteLabel": {hosted, []string{
 		"internal/browser/control.TestTheWordsNeutraliseTheHolderAndFenceTheNoteAsAColleaguesWords",

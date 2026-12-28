@@ -309,7 +309,7 @@ The CLI and dashboard rely on it. A non-2xx answer with no code was written by s
 | `GET` | `/fleet/time` | An instant on the fleet's time, which a command installing a harness login on this host stamps it with. Waits up to 20 s for this node's clock to be measured. **Takes `admin`** (see [The fleet's time](#the-fleets-time)) |
 | `GET` | `/feeds/dead-letters` | Every wake feed's dead letters (records no node could read in the hour each was handed back), by feed, each entry by the id a discard names and what its feed kept of the record, never its frame; a feed that could not be listed is named with its error. **Takes `admin`** (see [The wake feeds' dead letters](#the-wake-feeds-dead-letters)) |
 | `POST` | `/feeds/dead-letters/{id}/discard` | Give one entry's wake up for good, whichever feed's subject holds it. `?confirm=` repeats the id; an id no wake feed holds is `404 no_dead_letter`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
-| `GET` | `/email/status` | Whether the company's [agents have email](../concepts/email.md), every reason why not, the stop where somebody set one, what it needs in the DNS, and how each server stands. **Takes `admin`** (see [Agents' email](#agents-email)) |
+| `GET` | `/email/status` | Whether the company's [agents have email](../concepts/email.md), every reason why not, the stop where somebody set one, what it needs in the DNS, the address of each listed system, and how each server stands. **Takes `admin`** (see [Agents' email](#agents-email)) |
 | `PUT` | `/email/stop` | Stop agents' email on every server at once, whatever the settings say: `{"reason": "..."}`. **Takes `admin`** and a [recent proof](#some-gestures-ask-how-recently-you-proved-who-you-are) |
 | `DELETE` | `/email/stop` | Lift that stop, at the version `If-Match` carries, which turns nothing on. **Takes `admin`** and a recent proof |
 | `GET` | `/email/messages` | What an agent got and sent by email, the newest first or the largest, a page at a time (`?agent=&state=&ref=&thread=&older_than=&largest=&limit=&before=`). Whoever leads an agent reads that agent's, **every agent's takes `admin`**, and no agent and not [Ask Crewlet](../concepts/assistant.md) reads any (see [Agents' email](#agents-email)) |
@@ -4329,7 +4329,7 @@ REST route calls, so the two surfaces cannot diverge:
 | `issue_reports` | `{}` | `GET /diagnostics/issue-reports`: Settings › Diagnostics. **Takes `admin`**. A store that cannot be read raises rather than answering an empty list |
 | `email_messages` | `{agent?, address?, state?, ref?, thread?, older_than?, largest?, limit?, before?}` | `GET /email/messages`, and `POST /email/messages/search` for one with an `address`. Decided on the agent, by whoever leads it; every agent's **takes `admin`**. Never an agent's or Ask Crewlet's to ask. See [below](#agents-email) |
 | `email_message` | `{id}` | `GET /email/messages/{id}`: one email as plain text, decided as the list of its agent's is |
-| `email_status` | `{}` | `GET /email/status`: whether the company's agents have email, why not, what it needs in the DNS, and how each server stands. **Takes `admin`**. Status records that cannot be read raise rather than answering a company without a server. See [below](#agents-email) |
+| `email_status` | `{}` | `GET /email/status`: whether the company's agents have email, why not, what it needs in the DNS, the address of each listed system, and how each server stands. **Takes `admin`**. Status records that cannot be read raise rather than answering a company without a server. See [below](#agents-email) |
 | `engine_errors` | `{}` | `GET /diagnostics/errors`: what the live nodes logged at error in the last hour, by name. **Takes `admin`**. Status records that cannot be read raise rather than answering an empty list |
 | `changes` | `{since, until}` | `GET /diagnostics/changes`: what changed under the company in the window, newest first. **Takes `admin`**. An event log that cannot be read raises rather than answering an empty list |
 | `diagnostics_insights` | `{}` | `GET /diagnostics/insights`: Settings › Diagnostics. **Takes `admin`**. A store that cannot be read raises rather than answering an empty list |
@@ -9220,11 +9220,11 @@ that was stopped.
 
 Two fields report failures whose only symptom is an absence: `unmanned_roles`
 lists the roles the company needs that no live node performs (`gitlet` only
-where it sets `code.backend: gitlet`, by the rule each node's
-`fleet_role_unmanned` warning reads) and `unplaceable` lists seats whose
-`role.placement` matches no live node. A lease table that could not be read
-answers `503` with a `Retry-After` rather than an empty fleet: a store blip is
-not evidence that "no node is live".
+where it sets `code.backend: gitlet`, and `mail` only where it has email on, by
+the rule each node's `fleet_role_unmanned` warning reads) and `unplaceable`
+lists seats whose `role.placement` matches no live node. A lease table that
+could not be read answers `503` with a `Retry-After` rather than an empty fleet:
+a store blip is not evidence that "no node is live".
 
 Each seat row carries `acquired_at`: since when its node has held it, an RFC
 3339 UTC time on the coordination store's clock. It is stamped when the lease's
@@ -10157,7 +10157,7 @@ POST   /email/erase?dry_run=true   {"address": "tom@customer.example"}
 POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 ```
 
-**`GET /email/status`** answers `{enabled, on, off, stop, entries, nodes}`, `admin`'s (`fleet.read`'s class, with no recent proof):
+**`GET /email/status`** answers `{enabled, on, off, stop, domain, entries, systems, nodes}`, `admin`'s (`fleet.read`'s class, with no recent proof):
 
 ```json
 {
@@ -10169,15 +10169,19 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
   ],
   "stop": {"by": "jane.founder", "by_kind": "operator", "operator_id": "pat:0190b6d2-7c4e-7a55-9c3e-2f1d5a6b7c8d",
            "reason": "Maya wrote to the wrong customer", "at": "2026-12-27T09:00:00Z", "version": 7},
+  "domain": "agents.example.com",
   "entries": [{"test": "mx", "type": "MX", "name": "agents.example.com", "value": "10 mx.agents.example.com.",
                "answer": "yes", "said": "The MX entry of agents.example.com names mx.agents.example.com."}],
+  "systems": [{"name": "Bills", "from": "billing.example.net", "agent": "maya", "address": "system.k7f3q9m2ab@agents.example.com"}],
   "nodes": [{"node": "node-a", "said": true, "carries": 0, "state": "off", "address": "203.0.113.7", "tests": []}]
 }
 ```
 
 - `enabled` is the switch in the settings the answering node runs, and `on` whether there is email at this moment. `off` holds every reason why not, each with what to do where something is to be done, `why` being `no_company`, `version`, `switch`, `settings` (one for each rule of the settings a stored revision breaks), `stopped`, `stop_unread`, `held` or `hold_unread`. What the node hasn't read yet is a reason, never a yes.
 - `stop` is the stop that stands, `null` for none, with the `version` that lifts it. It is read off the coordination store at each call, where `off` is what the answering node goes by, which can be a moment behind. A stop that a later Crewlet wrote in a shape this one can't read holds all the same: its `by` and `reason` are empty then.
-- `entries` is what email needs [in the DNS](../concepts/email.md#the-dns-entries), with email off too, the same from every node: `[]` while the settings name no mail `domain`, or the answering node hasn't read the key yet. `type`, `name` and `value` are as somebody enters them; a `value` left out is the server's own public IPv4 address, which no node knows. `split` is a long value in pieces, for a form that takes no more than 255 characters. A `PTR` is the reverse name, set at the server's host. `answer` and `said` are as a test's, and one for all entries of the same `test`: `mx`, `a`, `spf`, `dkim`, `dmarc`, `caa`, whose `no` is advice, and `reverse_name`. The answer waits five seconds for the DNS at most and is kept for a minute.
+- `domain` is the mail domain in the settings that the answering node runs, absent while they name none.
+- `entries` is what email needs [in the DNS](../concepts/email.md#the-dns-entries), with email off too, the same from every node: `[]` while there is no `domain`, or the answering node hasn't read the key yet. `type`, `name` and `value` are as somebody enters them; a `value` left out is the server's own public IPv4 address, which no node knows. `split` is a long value in pieces, for a form that takes no more than 255 characters. A `PTR` is the reverse name, set at the server's host. `answer` and `said` are as a test's, and one for all entries of the same `test`: `mx`, `a`, `spf`, `dkim`, `dmarc`, `caa`, whose `no` is advice, and `reverse_name`. The answer waits five seconds for the DNS at most and is kept for a minute.
+- `systems` is every [system](../concepts/email.md#systems-and-sign-ups) that the settings list, with email off too, and `address` where it is to write. **That is a credential**: only a person or a machine token is answered it, never [Ask Crewlet](../concepts/assistant.md). It is left out as well while there is no `domain`, or the answering node can't read the key it is made with.
 - `nodes` is every live node. `said` is `false` for one that has said nothing of email: it has just started, or its Crewlet knows nothing of it. `carries` is what the Crewlet there can do with the work an email starts, 0 being nothing, and `state` how its door stands: `off`, `shut` until every test says yes, or `open`; `since` and `address`, what it sends from, are left out where there is nothing to say. Each of `tests` is `{name, answer, said}`, `answer` one of `yes`, `no` and `cant_tell`, which neither opens a door nor shuts one.
 
 **`PUT /email/stop`** [stops email](../concepts/email.md#stopping-it-at-once) for the whole company and answers `{"stop": ..., "already": false}`, the version as its `ETag`. A `reason` of at most 500 characters is required (`400 invalid_body`). Where a stop stands already it changes nothing and answers that one with `already: true`, so asking again after a lost answer does no harm. `409 conflict` says that the stop which stood was lifted at this very moment and nothing was changed: ask again. A [draining](#during-a-drain) node takes it as well.
@@ -10212,7 +10216,7 @@ Both are `email.stop`, decided as a write of the settings is (`admin`, at the `s
 | `limit` | 50 where it is left out, 500 at most |
 | `before` | the `next` of the page before. A list of the largest has no next page |
 
-- `party` is the other side: whom Crewlet takes it for (`who`: `person`, `system` or `outsider`, absent where a rule refused an email before anybody could tell), with the `seat` of a person or the name of a system, and what proves the `address`. The `name` is what they call themselves, which nothing proves.
+- `party` is the other side: whom Crewlet takes it for (`who`: `person`, `system`, `site` or `outsider`, absent where a rule refused an email before anybody could tell), with the `seat` of a person, the name of a system or the domain of a site, and what proves the `address`. The `name` is what they call themselves, which nothing proves.
 - `reason` is why the email is in its state: the name of a rule, a word of the checks, a line of another mail server's, which begins with its code such as `550`, or a few words of Crewlet's own where no server spoke. `said` is that in a sentence, and absent where the state or those words say it all.
 - `kind` is `mail`, `automatic` (an automatic reply) or `returned` (a notice that an email didn't arrive) for one that came in, and `answer`, `sentence` (Crewlet's own, that there is no answer), `first` or `colleague` for one that goes out (`out`).
 - `answer_by` is until when whoever wrote has to have heard something, `late` that this has passed, and `due` when Crewlet looks at the email again, each absent where nothing is to happen. `tries` is how often its delivery was tried, and `rewrites` how often its agent was asked for other words. `size` is how many bytes of [the room for emails](../concepts/email.md#how-much-room-the-files-have) it takes.

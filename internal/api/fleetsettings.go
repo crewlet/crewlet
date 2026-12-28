@@ -37,23 +37,23 @@ type FleetSettingsControl interface {
 	Change(ctx context.Context, c engine.FleetSettingsChange) (engine.FleetSettingsChanged, error)
 }
 
-// settingsThereAre is GET /fleet/settings' answer.
-type settingsThereAre struct {
-	Settings []settingThereIs `json:"settings"`
+// FleetSettings is GET /fleet/settings' answer: the settings there are.
+type FleetSettings struct {
+	Settings []FleetSetting `json:"settings"`
 	// Fleet is the last change of what the whole fleet has one value of. Null, with the reason in FleetError, where that
 	// couldn't be read; the settings there are don't wait for it.
-	Fleet      *fleetSet `json:"fleet"`
-	FleetError string    `json:"fleet_error,omitempty"`
+	Fleet      *FleetSettingsSet `json:"fleet"`
+	FleetError string            `json:"fleet_error,omitempty"`
 }
 
-// settingThereIs is one of them, with what the fleet has where it has one value of it.
-type settingThereIs struct {
+// FleetSetting is one of them, with what the fleet has where it has one value of it.
+type FleetSetting struct {
 	config.Setting
 	Fleet *engine.FleetSettingSaid `json:"fleet,omitempty"`
 }
 
-// fleetSet is the last change of them.
-type fleetSet struct {
+// FleetSettingsSet is the last change of what the whole fleet has one value of.
+type FleetSettingsSet struct {
 	// Tag is what a change made from this answer names, and the answer's ETag. IT IS OF WHAT IS SET: how far the streams
 	// are moves without anybody having changed anything.
 	Tag string `json:"tag"`
@@ -74,14 +74,14 @@ func (a *App) serveSettingsThereAre(w http.ResponseWriter, r *http.Request) {
 			"hint":   "a setting is " + words.Or(config.SettingClasses())})
 		return
 	}
-	answer := settingsThereAre{Settings: []settingThereIs{}}
+	answer := FleetSettings{Settings: []FleetSetting{}}
 	said, err := a.fleetSettings.Said(r.Context())
 	if err != nil {
 		log.WarnContext(r.Context(), "api_fleet_settings_unread", "error", err)
 		answer.FleetError = httpjson.Sentence(fleetSettingsUnread)
 	} else {
 		w.Header().Set("ETag", strconv.Quote(said.Tag))
-		answer.Fleet = &fleetSet{Tag: said.Tag, By: said.By}
+		answer.Fleet = &FleetSettingsSet{Tag: said.Tag, By: said.By}
 		if !said.At.IsZero() {
 			answer.Fleet.At = &said.At
 		}
@@ -93,7 +93,7 @@ func (a *App) serveSettingsThereAre(w http.ResponseWriter, r *http.Request) {
 			slices.ContainsFunc(sought, func(word string) bool { return !strings.Contains(text, word) }) {
 			continue
 		}
-		row := settingThereIs{Setting: setting}
+		row := FleetSetting{Setting: setting}
 		if is, are := said.Settings[setting.Path]; are {
 			row.Fleet = &is
 		}
@@ -106,8 +106,8 @@ func (a *App) serveSettingsThereAre(w http.ResponseWriter, r *http.Request) {
 // the log has.
 const fleetSettingsUnread = "the store that keeps what the whole fleet has set can't be read now"
 
-// fleetSettingsChanged is the answer to a change that the fleet has from then on, or would have.
-type fleetSettingsChanged struct {
+// FleetSettingsChanged is the answer to a change that the fleet has from then on, or would have.
+type FleetSettingsChanged struct {
 	// Changed is whether a setting comes to hold something else. Without one nothing is written.
 	Changed bool                 `json:"changed"`
 	Moves   []config.SettingMove `json:"moves"`
@@ -147,7 +147,7 @@ func (a *App) changeFleetSettings(w http.ResponseWriter, r *http.Request) {
 		log.WarnContext(r.Context(), "api_fleet_settings_changed", append(said, "tag", out.Tag)...)
 		status = http.StatusAccepted
 	}
-	writeJSON(w, status, fleetSettingsChanged{Changed: len(out.Moves) > 0, Moves: out.Moves, Deletes: out.Deletes,
+	writeJSON(w, status, FleetSettingsChanged{Changed: len(out.Moves) > 0, Moves: out.Moves, Deletes: out.Deletes,
 		Warnings: out.Warnings, Tag: out.Tag})
 }
 

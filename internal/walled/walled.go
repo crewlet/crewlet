@@ -12,7 +12,7 @@ var (
 	ErrNoLock = errors.New("this machine has no lock for such a process")
 
 	// ErrNotHeld is a lock that does not hold: a process behind it was let do what it
-	// must not. The error says what.
+	// must not. The error says what, and by which kernel.
 	ErrNotHeld = errors.New("the lock on this process does not hold")
 )
 

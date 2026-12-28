@@ -31,16 +31,8 @@ const peopleAndAgentsDoc = twoAgentsDoc + `  - {name: Dana Founder, handle: dana
   - {name: Kim Lee, handle: kim, kind: human}
 `
 
-// emailWho IS WHO THE DOOR OF A MAIL SERVER ASKS, but for whether an email may come at this
-// moment, which its server knows by itself.
-var _ door.Company = struct {
-	*emailWho
-	mayCome
-}{}
-
-type mayCome interface {
-	Now(ctx context.Context) error
-}
+// emailWho IS WHO THE DOOR OF A MAIL SERVER ASKS about the company.
+var _ door.Company = (*emailWho)(nil)
 
 func mailAddress(t *testing.T, text string) mailtext.Address {
 	t.Helper()
@@ -59,6 +51,35 @@ func newestServer(t *testing.T, doc string) (*Engine, *emailWho) {
 	e.email.book = newSharedBook()
 	e.Company().ActivatedAt = activate(t, e.backends.Fleet, "rev-1").At
 	return e, newEmailWho(e)
+}
+
+// AN EMAIL MAY COME ONLY WHILE ALL OF THIS HOLDS, each asked at the very moment: the server isn't going
+// down, its tests have the door open, it takes on work, the company has email, and what an email
+// starts can reach the company's streams.
+//
+// Mutations, each red: leave out any of them.
+func TestWhenAnEmailMayCome(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		breaks func(e *Engine)
+		says   string // empty for a yes
+	}{
+		"all of it holds":              {func(*Engine) {}, ""},
+		"it goes down":                 {func(e *Engine) { e.shuttingDown.Store(true) }, "going down"},
+		"a test says no":               {func(e *Engine) { e.email.server.state = coord.MailShut }, "a test of this mail server"},
+		"it takes on no work":          {func(e *Engine) { e.SetAdmits(func() bool { return false }) }, "takes on no work"},
+		"somebody stopped email":       {func(e *Engine) { e.adoptEmailStop(t.Context(), &coord.EmailStop{By: "jane-doe"}) }, "Email is stopped"},
+		"the streams are out of reach": {func(e *Engine) { e.backends.Queue = pathsOf{data: errors.New("silent")} }, "the data path"},
+	} {
+		e := emailNode(coordmem.NewFleet(), "node-a", emailCompany(t, emailDoc))
+		e.adoptEmailStop(t.Context(), nil)
+		e.adoptCompanyHold(t.Context(), nil)
+		e.email.server.state, e.backends.Queue = coord.MailOpen, pathsOf{}
+		tc.breaks(e)
+		if err := newEmailWho(e).Now(t.Context()); (err == nil) != (tc.says == "") || err != nil && !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("%s: an email may come, but for %v; want %q", name, err, tc.says)
+		}
+	}
 }
 
 // ONLY AGENTS HAVE AN ADDRESS at the company's mail domain, each the one its handle makes,
@@ -285,7 +306,7 @@ func (w *emailWho) is(t *testing.T, p mailproof.Result, want email.Party) {
 	var got email.Party
 	waitFor(t, "the accounts to be read", func() bool {
 		var err error
-		got, err = w.Writer(t.Context(), p)
+		got, err = w.Writer(t.Context(), email.Target{Agent: "maya"}, p)
 		return err == nil
 	})
 	if want.Address, want.Name = p.Writer, p.Name; got != want {
@@ -358,8 +379,8 @@ func sits(t *testing.T, e *Engine, seat, who string) {
 // or this node's copy of the accounts is wrong, nobody is taken for either: the email comes
 // again.
 //
-// Mutation: ask for one proof, take an account for a person whatever it is and stands for, or
-// read "can't tell" as a no.
+// Mutation: ask for one proof, take an account for a person whatever it is and stands for, take
+// a seat that this server's settings lack for one that is given up, or read "can't tell" as a no.
 func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 	t.Parallel()
 	people := map[string]string{"dana": "dana@example.com", "omar": "omar@example.com", "kim": "kim@example.com", "lee": ""}
@@ -386,7 +407,7 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 	who.is(t, listed, outsider("SPF"))
 	unsure := from(t, "dana@example.com")
 	unsure.Both = mailproof.Unknown
-	if got, err := who.Writer(t.Context(), unsure); err == nil {
+	if got, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, unsure); err == nil {
 		t.Errorf("where the second proof can't be told dana's email is from %+v, want that it comes again", got)
 	}
 	unsure = from(t, "carl@example.com")
@@ -401,10 +422,20 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 
 	runs := e.Company()
 	for name, doc := range map[string]string{"gone": twoAgentsDoc, "an agent's": twoAgentsDoc + "  - {name: Kim, llm: big}\n"} {
-		changed := *runs
-		changed.Org = seatedEmailCompany(t, doc).Org
-		e.epoch.current.Store(&changed)
 		t.Logf("kim's seat is %s", name)
+		old := *runs
+		old.Org = seatedEmailCompany(t, doc).Org
+		changed := old
+		e.epoch.current.Store(&old)
+		// A SERVER THAT IS BEHIND says no to nobody, since the newest settings may have the seat.
+		changed.ActivatedAt = activate(t, e.backends.Fleet, "rev of a seat that is "+name).At
+		if got, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, from(t, "kim@example.com")); !errors.As(err, new(*errBehindFleet)) {
+			t.Errorf("on a server that is behind kim is %+v (%v), want that their email comes again", got, err)
+		}
+		if account, seat, err := e.emailPeople().At(t.Context(), mailAddress(t, "kim@example.com")); err == nil {
+			t.Errorf("on a server that is behind the address is %s's in the seat %q", account, seat)
+		}
+		e.epoch.current.Store(&changed)
 		who.is(t, from(t, "kim@example.com"), outsider("SPF and DKIM"))
 		sits(t, e, "kim", "")
 	}
@@ -413,14 +444,14 @@ func TestOnlySomebodyActiveWithBothProofsIsYourPerson(t *testing.T) {
 	// WHAT CAN'T BE READ IS NO STRANGER.
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got, err := who.Writer(ctx, from(t, "dana@example.com")); err == nil {
+	if got, err := who.Writer(ctx, email.Target{Agent: "maya"}, from(t, "dana@example.com")); err == nil {
 		t.Errorf("where the accounts can't be read dana's email is from %+v, want that it comes again", got)
 	}
 	waitFor(t, "a wrong copy of the accounts to be asked nothing", func() bool {
 		e.local.mu.Lock()
 		e.local.slot.held = heldVerdict{at: e.local.now(), copyVerdict: wrongOn(iamdomain.Domain{}.Name())}
 		e.local.mu.Unlock()
-		_, err := who.Writer(t.Context(), from(t, "dana@example.com"))
+		_, err := who.Writer(t.Context(), email.Target{Agent: "maya"}, from(t, "dana@example.com"))
 		return err != nil
 	})
 }

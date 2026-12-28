@@ -38,12 +38,17 @@ const (
 	Returned  Outcome = "returned"
 	// Again is one that was taken before, and whose sender did not hear it.
 	Again Outcome = "again"
+	// Dropped is one at a private address from anybody but the system or site that may write
+	// there. THIS COUNT IS ALL THAT IS KEPT OF IT. It is a yes, since some mailing services
+	// never write to an address again that refused them once.
+	Dropped Outcome = "dropped"
 )
 
 // "Later": the other server keeps the message, and tries again.
 const (
 	// Alone is a recipient whose messages are held to other rules than those of the first
-	// one: a return address, or postmaster beside an agent. It gets the message by itself.
+	// one: a return address, a private one, or postmaster beside an agent. It gets the message
+	// by itself.
 	Alone Outcome = "alone"
 	// LaterDirectory, LaterChecks, LaterBook and LaterServer are that [Company], [Checks],
 	// [Book] or [Mail] could not answer.
@@ -56,6 +61,8 @@ const (
 	LaterPlace Outcome = "later_place"
 	LaterRoom  Outcome = "later_room"
 	LaterDNS   Outcome = "later_dns"
+	// LaterClosed is [Closed] for an email that was to begin, or to be taken.
+	LaterClosed Outcome = "later_closed"
 	// LaterWord is that the check gave no word, or none in time.
 	LaterWord Outcome = "later_word"
 	// LaterFault is a fault in this program, which ended the talk it happened in.
@@ -135,6 +142,7 @@ var words = []line{
 	{Automatic, 250, "2.0.0", "Message accepted."},
 	{Returned, 250, "2.0.0", "Message accepted."},
 	{Again, 250, "2.0.0", "Message accepted."},
+	{Dropped, 250, "2.0.0", "Message accepted."},
 
 	{Alone, 452, "4.5.3", "Send the message once more for this recipient alone."},
 	{LaterDirectory, 451, "4.3.0", notNow},
@@ -145,6 +153,7 @@ var words = []line{
 	{LaterRoom, 451, "4.7.0", "We take no more messages for the moment. Try again later."},
 	// The code is what RFC 7208 has for it (section 8.6).
 	{LaterDNS, 451, "4.4.3", "The DNS gave no full answer, so nobody can tell who wrote. Try again later."},
+	{LaterClosed, 421, "4.3.2", notNow},
 	{LaterWord, 451, "4.7.0", "Our automatic check of the message needs more time. Try again in a few minutes."},
 	{LaterFault, 421, "4.3.0", notNow},
 	{Unfinished, 451, "4.3.0", notNow},
@@ -176,6 +185,17 @@ func Outcomes() []Outcome {
 		list[i] = w.outcome
 	}
 	return list
+}
+
+// OfConnection is whether o is what became of a whole connection, and not of one message or
+// recipient.
+func (o Outcome) OfConnection() bool {
+	switch o {
+	case Open, Closed, PrivateClient, Busy, NetworkBusy:
+		return true
+	default:
+		return false
+	}
 }
 
 // Valid reports one of [Outcomes].

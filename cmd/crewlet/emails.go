@@ -80,6 +80,8 @@ func (m listedEmail) with() string {
 		side += ", one of your people: " + printed(p.Seat)
 	case "system":
 		side += ", the system " + printed(p.Seat)
+	case "site":
+		side += ", the site " + printed(p.Seat) + " that the agent signed up at"
 	case "outsider":
 		side += ", an outsider"
 	}
@@ -260,6 +262,8 @@ func emailShow(environ config.Source, args []string, stdout, stderr io.Writer) e
 		fmt.Fprintf(stdout, "\nWhat it says:\n%s", quoted(one.Text, columns(stdout)))
 	case one.Email.Kind == "sentence":
 		fmt.Fprintln(stdout, "\nIt is Crewlet's own sentence, which says that no answer came.")
+	case one.Original:
+		fmt.Fprintln(stdout, "\nNobody could read what it says.")
 	default:
 		fmt.Fprintln(stdout, "\nNothing is kept of what it says.")
 	}

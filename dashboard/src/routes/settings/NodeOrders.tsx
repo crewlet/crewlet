@@ -105,18 +105,17 @@ export interface Refused {
   forceable: boolean;
 }
 
-export function refusedBy(err: unknown): Refused {
+/** What to do about an order to a node that no answer came to. */
+const MAYBE_TAKEN = "The node may be doing it: look at the list of nodes before asking again.";
+
+/** Why what was asked for isn't done. `lost` is what to do where no answer came to it. */
+export function refusedBy(err: unknown, lost = MAYBE_TAKEN): Refused {
   if (!(err instanceof RestError) || err.fault) {
     return { code: "", words: refusalText(err), hint: "", forceable: false };
   }
-  // NOT THE ENGINE'S ANSWER, or none at all: the order may have reached the node.
+  // NOT THE ENGINE'S ANSWER, or none at all: what was asked for may have reached the engine.
   if (err.unanswered) {
-    return {
-      code: "",
-      words: refusalText(err),
-      hint: "The node may be doing it: look at the list of nodes before asking again.",
-      forceable: false,
-    };
+    return { code: "", words: refusalText(err), hint: lost, forceable: false };
   }
   const { actions } = err.body;
   return {
