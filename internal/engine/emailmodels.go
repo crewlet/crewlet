@@ -1,0 +1,183 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"sync/atomic"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/mailcheck"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// THE TWO CHECKING MODELS, TRIED: the tests `check_model` and `check_second_model` of a mail
+// server ([Engine.emailTests]). A model's sign-in and its limits are known without asking it,
+// and don't say that it answers. So each gets ONE REAL QUESTION, about an invented email, after
+// a start and after a change of the model or of what signs it in, and is asked again each hour
+// until it answers one. Any other time a test costs nothing, however long the door waits for
+// another one, such as a DNS entry that somebody has yet to write.
+//
+// NOR IS A YES FOR EVER: a model that hung or broke off over a real email since is tried once
+// more, or its test would go on saying that it answers while every email waits.
+
+// emailTrialEvery is how often a model that gave no answer is asked again. What keeps it from
+// answering is somebody's to mend, and a mended sign-in or another model is tried at once.
+const emailTrialEvery = time.Hour
+
+// emailChecks is what this node keeps for the checks: who waits for a slot of a model, and
+// how each of the two was tried.
+type emailChecks struct {
+	line          checkLine
+	first, second emailModel
+}
+
+// of is what is kept of the first or the second model.
+func (c *emailChecks) of(second bool) *emailModel {
+	if second {
+		return &c.second
+	}
+	return &c.first
+}
+
+// emailModel is what is kept of one checking model.
+type emailModel struct {
+	// tried is touched by the worker that asks its test, and by nobody else.
+	tried emailTrial
+	// broke is that it hung or broke off over an email since it was tried.
+	broke atomic.Bool
+}
+
+// emailTrial is the last real question to one of the two models: what it was asked of, when,
+// and what came of it.
+type emailTrial struct {
+	of string
+	at time.Time
+	coord.MailTest
+}
+
+// testCheckModel is the test of one of the two checking models: whether it can be asked now,
+// and has answered a question as it stands.
+func (e *Engine) testCheckModel(ctx context.Context, second bool) coord.MailTest {
+	c, last := emailChecker{e}, &e.email.checks.of(second).tried
+	if err := c.off(); err != nil {
+		return checkModel{}.told(err)
+	}
+	company := e.Company()
+	m, err := c.model(ctx, company, second)
+	if err != nil {
+		// Where it was tried in vain, that may be over together with this, as a limit is that it
+		// met then. So it is tried at once when it can be asked again. One that has answered
+		// stays the same model behind its limit.
+		if last.Answer != coord.MailYes {
+			*last = emailTrial{}
+		}
+		return m.told(err)
+	}
+	if err := c.meter(company, checkFirst).room(ctx); err != nil {
+		return m.told(err)
+	}
+	if e.email.checks.of(second).broke.Swap(false) {
+		*last = emailTrial{}
+	}
+	of, now := m.identity(), e.now()
+	if last.of == of && (last.Answer == coord.MailYes || now.Sub(last.at) < emailTrialEvery) {
+		return last.MailTest
+	}
+	err = c.trial(ctx, company, second)
+	said := m.told(err)
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return said // Email went off meanwhile, which says nothing of the model.
+	}
+	*last = emailTrial{of: of, at: now, MailTest: said}
+	if err != nil {
+		log.WarnContext(ctx, "email_model_gave_no_word", "setting", m.setting, "model", m.ref, "error", err,
+			"detail", "it was asked about an invented email, and is asked again in an hour, or as soon as "+
+				"the model or its sign-in changes; no email is taken until it answers")
+	}
+	return said
+}
+
+// trial asks one of the two models of company, and no other, about an invented email. Any of
+// the three words will do: what it makes of emails is `crewlet email eval`'s to show.
+func (c emailChecker) trial(ctx context.Context, company *Company, second bool) error {
+	ctx, cancel := context.WithTimeout(ctx, emailCheckTime)
+	defer cancel()
+	a := checkAsker{emailChecker: c, company: company, rank: checkFirst, trial: true}
+	_, _, err := mailcheck.In(ctx, func(ctx context.Context, q mailcheck.Question) (mailcheck.Answer, error) {
+		if q.Second != second {
+			// The other one isn't asked, and an objection of its lets this one be.
+			return mailcheck.Answer{Look: email.Look{Word: email.WordAttack}}, nil
+		}
+		return a.ask(ctx, q)
+	}, mailcheck.SamplesIn()[0].Case)
+	return err
+}
+
+// identity is what a trial of m holds for: what it runs, and what signs each entry in.
+func (m checkModel) identity() string {
+	of := m.what()
+	for _, key := range m.entries() {
+		if signed, ok := m.company.Checkers[key].(interface{ SignInID() harness.SignInID }); ok {
+			of += " " + string(signed.SignInID())
+		}
+	}
+	return of
+}
+
+// told is what the test of m says for err, a yes for nil. A no is about the model or a budget,
+// and says what to do. Whatever is not known to be so is no answer.
+func (m checkModel) told(err error) coord.MailTest {
+	model := fmt.Sprintf("%q (%s)", m.ref, m.setting)
+	if err == nil {
+		return coord.MailTest{Answer: coord.MailYes, Said: "The model " + model + " answers."}
+	}
+	no := noWordIn(err)
+	until := "it is over"
+	if !no.Until.IsZero() {
+		until = no.Until.UTC().Format("15:04 on 2 January") + " UTC"
+	}
+	entry := m.run.key // of a fleet, the member that would be asked first
+	if m.company != nil && slices.Contains(m.entries(), no.Of) {
+		entry = no.Of
+	}
+	within, another := statelog.Spoken(emailCheckTime), "or name another one in "+m.setting+"."
+	switch no.Why {
+	case noWordSilent:
+		return refuses("The model %s works, and answered an email with none of the words it was offered. It can't "+
+			"check email: name another one in %s.", model, m.setting)
+	case noWordLate:
+		return refuses("The model %s gave no answer within %s: look at how it runs with `crewlet llm doctor %s`, %s",
+			model, within, entry, another)
+	case noWordCrowded:
+		return coord.MailTest{Answer: coord.MailCantTell, Said: fmt.Sprintf("Every slot of the model %s was taken for "+
+			"%s, so it was not asked. If that lasts, raise max_concurrent of its entry.", model, within)}
+	case noWordLimited:
+		return refuses("The model %s is at its usage limit. Email waits until %s, %s", model, until, another)
+	case noWordSignedOut:
+		return refuses("Nothing signs the model %s in on this server: do it with `crewlet llm login %s`, %s",
+			model, entry, another)
+	case noWordMissing:
+		return refuses("The program of the model %s can't be started on this server: install it here "+
+			"(`crewlet llm doctor %s` says what is missing), %s", model, entry, another)
+	case noWordSpent:
+		return refuses("The budget %s is used up until %s, and the checks of email spend from it. Raise it, or wait.",
+			no.Of, until)
+	case noWordUncounted:
+		return coord.MailTest{Answer: coord.MailCantTell, Said: "The coordination store doesn't answer, so nobody can " +
+			"say whether the budget " + no.Of + " has room for the checks of email."}
+	case noWordOff:
+		return coord.MailTest{Answer: coord.MailCantTell, Said: "Email went off before the model answered."}
+	}
+	return refuses("The program of the model %s broke off as it was asked about an email. The server's log says how, and "+
+		"`crewlet llm doctor %s` tries it. Mend it, %s", model, entry, another)
+}
+
+// refuses is a no that says so.
+func refuses(said string, args ...any) coord.MailTest {
+	return coord.MailTest{Answer: coord.MailNo, Said: fmt.Sprintf(said, args...)}
+}
