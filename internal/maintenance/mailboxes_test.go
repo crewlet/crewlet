@@ -316,11 +316,12 @@ type emailErasures struct {
 	calls   []runRetirement
 	runs    []int
 	failure error
-	h       *mailboxHarness
+	observe func(uuid.UUID) runRetirement
+	ended   func() []runRetirement
 }
 
 func (e *emailErasures) erase(_ context.Context, seat uuid.UUID, _ string) error {
-	seen, ended := e.h.observeRetirement(seat), len(e.h.runs.recorded())
+	seen, ended := e.observe(seat), len(e.ended())
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.calls, e.runs = append(e.calls, seen), append(e.runs, ended)
@@ -374,7 +375,7 @@ func newMailboxHarness(t *testing.T, tune func(*maintenance.MailboxOptions)) *ma
 		work: &workRetirements{runs: runs}, sessions: &sessionRetirements{runs: runs},
 		emails: &emailErasures{kept: map[uuid.UUID]int{seatID("swe"): 3, seatID("qa"): 2}},
 	}
-	h.emails.h = h
+	h.emails.observe, h.emails.ended = h.observeRetirement, h.runs.recorded
 	h.records.Clock = h.registryNow
 	h.setRegistry(base)
 	h.m = h.build(tune)
