@@ -892,12 +892,12 @@ interface AssistantPlanChange {
 export interface AssistantPlanStep {
   id: string;
   title: string;
-  /** Whether an installed integration's file words the title, rather than the engine. */
-  authored?: boolean;
   where: string;
   kind: AssistantPlanStepKind;
   state: AssistantPlanStepState;
   text?: string;
+  /** What an installed integration's file has done at the step, sentence by sentence. */
+  says?: string[];
   field?: string;
   label?: string;
   /** What a setup's change step proposes, never a credential. */
@@ -968,6 +968,8 @@ interface AssistantPlanBrowser {
   upload?: string;
   /** The setup form's field there; absent where that page is an agent's identity sheet. */
   field?: string;
+  /** The agent whose own form at an installed integration holds `field`, by handle. */
+  seat?: string;
   /** The agent and the lane whose identity takes that file, where the page is an identity sheet. */
   identity?: AssistantPlanBrowserIdentity;
 }

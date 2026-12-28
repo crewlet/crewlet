@@ -170,7 +170,9 @@ func boxPodInstruments() []Instrument {
 			Name: BoxPodsOpen, Kind: KindGauge, Unit: UnitCount,
 			Attributes: []string{"for"},
 			Shows: "The boxes open on Kubernetes, by what they are `for`: `run` " +
-				"(an agent's run) or `check` (a change's). One node counts them, " +
+				"(an agent's run), `check` (a change's) or `question` (Ask " +
+				"Crewlet's, one of which may be waiting for the next question). " +
+				"One node counts them, " +
 				"every 15 seconds, and is the only one to report them or any " +
 				"other `crewlet.box_pods` figure. No node does where the company " +
 				"has no boxes there or the cluster does not answer.",

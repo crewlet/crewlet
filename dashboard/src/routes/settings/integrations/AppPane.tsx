@@ -19,8 +19,10 @@
  * header say what the change left without anybody pressing Check now.
  */
 
-import { GrowthProductSection, growthDetailsOf } from "~/components/growth/GrowthProduct.tsx";
+import { GrowthProductSection } from "~/components/growth/GrowthProduct.tsx";
 import { RecentChanges } from "~/components/growth/RecentChanges.tsx";
+import { SpendCapsSection } from "~/components/growth/SpendCaps.tsx";
+import { billedAccounts } from "~/components/growth/caps.ts";
 import { GROWTH_PRODUCTS } from "~/components/growth/words.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Callout, HeadingLevelProvider, Section, Tabs } from "@crewlethq/ui";
@@ -29,7 +31,7 @@ import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { SetupForm, heldReason } from "../SetupForm.tsx";
 import { agentSection, agentSetupFor } from "./AgentSetup.tsx";
-import { asSentence, listed } from "~/lib/format.ts";
+import { listed } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 import { href, useNavigator, useRoute } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
@@ -314,13 +316,11 @@ export function AppPane({
     const section = askedAgent && agentSection(tool, askedAgent, held, readOnly);
     return section ? [section] : undefined;
   }, [askedAgent, tool, held, readOnly]);
-  // WHY A GROWTH PRODUCT'S ENTRIES SHOW BY ID (its connections' list unread),
-  // said once over the agents and in the chooser, where the IDs are.
-  const row = model.rows.get(tool.entry.key);
-  const scopeNote = useMemo(() => {
-    const unread = growthDetailsOf(row).connections.flatMap((c) => (c.unread ? [c.unread] : []));
-    return unread.length > 0 ? [...new Set(unread)].map(asSentence).join(" ") : undefined;
-  }, [row]);
+  // THE ACCOUNTS A MODULE'S AGENTS MAY SPEND IN, as its app lists them.
+  const billed = useMemo(
+    () => billedAccounts((data?.options ?? []).flatMap((lane) => lane.spend_accounts ?? [])),
+    [data],
+  );
 
   // THE ROWS ARE READ AGAIN when a sync ends, since the engine checked the
   // integration before it let the sync end.
@@ -610,7 +610,6 @@ export function AppPane({
                       onAnswer={access.adopt}
                       stepFor={stepFor}
                       setupFor={setupFor}
-                      scopeNote={scopeNote}
                       arrive={arrive}
                       settle={settleArrival}
                     />
@@ -669,9 +668,25 @@ export function AppPane({
                     />
                   )}
                   {googleRow && <GoogleRelated row={googleRow} />}
+                  {module?.spend && (
+                    <SpendCapsSection
+                      kind={tool.entry.key}
+                      words={{
+                        product: tool.entry.name,
+                        note: module.spend.note,
+                        account: module.spend,
+                      }}
+                      accounts={billed}
+                      unlisted={data?.options.find((lane) => lane.spend_unlisted)?.spend_unlisted}
+                    />
+                  )}
                   {module?.asks && (
                     <Section spacing="tight" title="Recent agent changes">
-                      <RecentChanges product={tool.entry.key} said />
+                      <RecentChanges
+                        product={tool.entry.key}
+                        accounts={new Map(billed.map((account) => [account.id, account]))}
+                        said
+                      />
                     </Section>
                   )}
                   <DocsLink tool={tool} />

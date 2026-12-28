@@ -10,6 +10,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/auth"
 	"github.com/crewlet/crewlet/internal/api/authapi"
+	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/issuereport"
 )
@@ -53,15 +54,15 @@ func handlerPackage(h http.Handler) string {
 
 // EVERY ROUTE SERVED WITHOUT A CREDENTIAL IS IN A PACKAGE A PANIC REPORT TREATS AS
 // EXPOSED, so the report of a defect anybody can reach shows its site and never the
-// way in. Walked over the whole table, the sign-in surface mounted, so a route added
-// later is held without anybody adding it here.
+// way in. Walked over the whole table, the sign-in and setup surfaces mounted, so a
+// route added later is held without anybody adding it here.
 //
 // Mutation: drop internal/api/webhooks from the exposed packages, and every
 // webhook route fails here.
 func TestEveryUnauthenticatedRouteIsServedByAnExposedPackage(t *testing.T) {
 	t.Parallel()
 	opts := listenerOptions(t, false, false)
-	opts.Auth = &authapi.Service{}
+	opts.Auth, opts.Setup = &authapi.Service{}, &setupapi.Service{}
 	a := newApp(t, opts)
 	seen := map[string]bool{}
 	walked := 0

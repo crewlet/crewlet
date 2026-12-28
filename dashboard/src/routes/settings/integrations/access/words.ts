@@ -222,27 +222,6 @@ export const LANE_WORDS: Record<string, LaneWords> = {
     tool: "meta_ads tools, built in",
     issued: "never: Crewlet makes every call",
   },
-  app_store_connect: {
-    name: "App Store Connect",
-    access: "Level on its apps",
-    turnOn:
-      "Turning it on lets the agent use the chosen apps at the chosen level through Crewlet's own tools, each call signed with its own team key once you set it up.",
-    off: "The agent's next App Store Connect call is refused.",
-    remove: "Crewlet deletes the agent's sealed team key. Revoke the key in App Store Connect too.",
-    rotate:
-      "Make a new team key for the agent in App Store Connect and hand it in with Replace identity, then revoke the old one there.",
-    scope: {
-      noun: "Apps",
-      singular: "app",
-      empty: "No app",
-      // A TEAM'S APPS ARE LISTED WITH AN AGENT'S OWN KEY, and an agent is
-      // turned on with at least one: the first is added by its Apple ID.
-      none: "No app is listed yet: add one by its Apple ID",
-      typedHint: "An Apple ID is the app's digits, under App Information in App Store Connect",
-    },
-    tool: "app_store_connect tools, built in",
-    issued: "never: Crewlet makes every call",
-  },
   apple_ads: {
     name: "Apple Ads",
     access: "Level on its ad accounts",
@@ -452,8 +431,8 @@ export function laneWords(
   };
 }
 
-/** GitHub's own words for each access a permission can hold. */
-export const GITHUB_ACCESS_NAMES = {
+/** What each level of a permission is called. */
+export const PERMISSION_LEVEL_NAMES = {
   none: "No access",
   read: "Read-only",
   write: "Read and write",

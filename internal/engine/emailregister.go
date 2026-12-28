@@ -159,11 +159,11 @@ func (e *Engine) emailKeys(ctx context.Context) (*emaildomain.Keys, error) {
 	if keys := e.emailKeysHeld.Load(); keys != nil {
 		return keys, nil
 	}
-	content, err := e.companyKey(ctx, emaildomain.ContentKeyName, e.mayMintEmailKey)
+	content, err := e.companyKey(ctx, emaildomain.ContentKeyName, randomKey, e.mayMintEmailKey)
 	if err != nil {
 		return nil, err
 	}
-	lookup, err := e.companyKey(ctx, emaildomain.LookupKeyName, e.mayMintEmailKey)
+	lookup, err := e.companyKey(ctx, emaildomain.LookupKeyName, randomKey, e.mayMintEmailKey)
 	if err != nil {
 		return nil, err
 	}

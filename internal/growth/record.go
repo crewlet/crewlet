@@ -98,7 +98,7 @@ type Record struct {
 	// held call; "" for every other step, a lapse included.
 	Answerer string
 	// Via is the vendor role of the credential a product holding several made
-	// the call through (App Store Connect's key role), never the credential;
+	// the call through (Meta Ads' token slot), never the credential;
 	// "" for a product with one.
 	Via string
 	// Signer is whose identity signed the call at the vendor ([SignerOwn] or

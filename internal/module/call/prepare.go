@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"time"
@@ -38,8 +39,10 @@ type prepared struct {
 	header http.Header
 	body   []byte
 
-	// shown is the address without its query, for a person.
+	// shown is the address as a person may read it, and quiet what whoever wrote the
+	// request keeps out of that ([Passed.Quiet]).
 	shown string
+	quiet func(address string) string
 
 	// bound says that what signs it is good for its one address ([module.Auth.Bound]).
 	bound bool
@@ -203,7 +206,7 @@ func (c *Caller) fill(ctx context.Context, r *module.Request, to For, as *module
 // finish writes what is the engine's own, and the signature over the whole where a is
 // one. Nothing of p may change after it.
 func (c *Caller) finish(a *module.Auth, p *prepared, values module.Values) (*prepared, error) {
-	p.shown, _, _ = strings.Cut(p.to.String(), "?")
+	p.shown = shown(p.to, p.quiet)
 	p.header.Set("User-Agent", userAgent)
 	if a != nil && a.SigV4 != nil {
 		if err := c.signWhole(a.SigV4, p, values); err != nil {
@@ -216,6 +219,16 @@ func (c *Caller) finish(a *module.Auth, p *prepared, values module.Values) (*pre
 		}
 	}
 	return p, nil
+}
+
+// shown is an address as it may be logged and told: without its query, and without what
+// quiet takes out of it.
+func shown(u *url.URL, quiet func(address string) string) string {
+	address, _, _ := strings.Cut(u.String(), "?")
+	if quiet != nil {
+		address = quiet(address)
+	}
+	return address
 }
 
 // encoded is a JSON body as it is sent.
@@ -271,6 +284,11 @@ func (c *Caller) value(ctx context.Context, p *prepared, to For, place string) (
 	})
 	if s, isText := v.(string); ok && isText && c.def.Secret(place) {
 		p.secret(s)
+	}
+	// WHAT AN AGENT WAS NOT GIVEN IS NEVER LEFT TO THE VENDOR: a request that names no
+	// permission, or none of what it has to be narrowed to, is one for all there are.
+	if ok && err == nil && c.def.IsGiven(place) && reflect.ValueOf(v).Len() == 0 {
+		return nil, false, &module.Missing{Place: place}
 	}
 	return v, ok, err
 }

@@ -1,7 +1,7 @@
 /**
  * A file a plan step downloaded in the desktop app's browser, held for the
- * plan's step whose page takes it (`file.received`): a setup form's field, or
- * an agent's identity sheet.
+ * plan's step whose page takes it (`file.received`): a field of a setup form, an
+ * agent's own at a module included, or an agent's identity sheet.
  *
  * THE APP HOLDS IT, THIS TAB ROUTES IT. The desktop app saves a copy to the
  * person's Downloads as the file arrives and says so itself, keeps the file's
@@ -37,7 +37,7 @@ export interface HandedFile {
   /** The browser step's scope it arrived in, whose report names it. */
   scopeId: string;
   kind: string;
-  /** The setup form's field, or an agent's identity sheet ([identitySlot]). */
+  /** A setup form's field ([formSlot]), or an agent's identity sheet ([identitySlot]). */
   field: string;
   name: string;
   /** The conversation, plan and upload step the file is held for. */
@@ -160,6 +160,11 @@ function update(fileId: string, change: (f: HandedFile) => HandedFile | null): v
 /** The slot an agent's identity at one lane takes a file in: no setup field is spelled so. */
 export function identitySlot(seat: string, lane: string): string {
   return `identity:${seat}:${lane}`;
+}
+
+/** The slot of `field` on a setup form: the company's, or the agent `seat`'s own at a module. */
+export function formSlot(field: string, seat?: string): string {
+  return seat ? `agent:${seat}:${field}` : field;
 }
 
 /**

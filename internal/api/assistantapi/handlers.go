@@ -21,6 +21,22 @@ import (
 // maxListLimit is the most conversations one listing answers, the domain's.
 const maxListLimit = 50
 
+// opened serves POST /assistant/opened: the caller has Ask Crewlet open, or types in it, so a
+// question is on its way. The answer says nothing of what the node makes of that, which is
+// recorded nowhere either.
+func (s *Surface) opened(w http.ResponseWriter, r *http.Request) {
+	var body wire.Versioned
+	if !decode(w, r, &body, func() int { return body.ProtocolVersion }) {
+		return
+	}
+	p, ok := auth.Caller(w, r)
+	if !ok || !s.eligible(w, r, p) {
+		return
+	}
+	s.svc.Expect()
+	w.WriteHeader(http.StatusNoContent)
+}
+
 // list serves GET /assistant/conversations.
 func (s *Surface) list(w http.ResponseWriter, r *http.Request) {
 	limit := 0

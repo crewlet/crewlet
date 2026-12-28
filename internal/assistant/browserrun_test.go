@@ -56,7 +56,7 @@ func TestABrowserStepIsDoneOnlyOnAnEndTheEngineValidated(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t,
 		evals.Call("h1", catalog.BrowserHandoffTool, map[string]any{"kind": "sign-in",
-			"message": "Sign in to Apple, then press Continue."}),
+			"message": "Sign in to Meta, then press Continue."}),
 		evals.Say("You did not finish signing in; press the step's button again when ready."),
 		end("e1", wire.PlanRunDone, "A key already exists for this team."),
 		evals.Say("A key already exists, so nothing was made."),
@@ -87,7 +87,7 @@ func TestABrowserStepIsDoneOnlyOnAnEndTheEngineValidated(t *testing.T) {
 	}
 
 	made, _ := browse(t, f, card, "made")
-	resumeBrowser(t, f, made.TurnID, wire.ProposalApplied, &wire.BrowserReport{URL: ascKeysURL,
+	resumeBrowser(t, f, made.TurnID, wire.ProposalApplied, &wire.BrowserReport{URL: metaUsersURL,
 		Title: "Integrations", Ready: []string{"AuthKey_ABCDE12345.p8"}}, nil)
 	resumeBrowser(t, f, made.TurnID, wire.ProposalApplied, &wire.BrowserReport{}, nil)
 	plan := planNow(t, f, card, "r3")
@@ -130,9 +130,9 @@ func TestABrowserStepIsDoneOnlyOnAnEndTheEngineValidated(t *testing.T) {
 func TestAnAnswerLeavingItsBrowserStepOpenIsSentBack(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t,
-		evals.Say("The page is asking you to sign in to Apple, so I'll hand it to you."),
+		evals.Say("The page is asking you to sign in to Meta, so I'll hand it to you."),
 		evals.Call("h1", catalog.BrowserHandoffTool, map[string]any{"kind": "sign-in",
-			"message": "Sign in to Apple, then press Continue."}))
+			"message": "Sign in to Meta, then press Continue."}))
 	_, frames := browse(t, f, card, "signin")
 	if done := evals.Last(frames, wire.EventDone); done == nil || done.Done.State != wire.TurnWaitingForApproval {
 		t.Fatalf("the turn ended %+v, want it waiting on the person's sign-in", done)
@@ -146,7 +146,7 @@ func TestAnAnswerLeavingItsBrowserStepOpenIsSentBack(t *testing.T) {
 			label = fr.Step.Label
 		}
 	}
-	if label != "Your turn in your browser: Sign in to Apple, then press Continue." {
+	if label != "Your turn in your browser: Sign in to Meta, then press Continue." {
 		t.Errorf("the hand-off's step reads %q, want the person's cue", label)
 	}
 }
@@ -164,7 +164,7 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t, evals.Say("Choose how to work the plan first."),
 		evals.Say("The plan is working that step in your browser."),
-		evals.Say("Do it at App Store Connect."))
+		evals.Say("Do it at Meta Ads Manager."))
 	ask := func(name string, desktop bool) string {
 		before := len(f.Model.Requests())
 		accepted, err := f.Svc.Start(context.Background(), assistant.TurnStart{Person: f.Person,
@@ -209,14 +209,14 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 	}
 	desktop := ask("desktop", true)
 	if !strings.Contains(desktop, "The plan is running") || !strings.Contains(desktop,
-		"Now on step “Generate a team API key” (App Store Connect): the dashboard works it in the "+
+		"Now on step “Generate a team API key” (Meta Ads Manager): the dashboard works it in the "+
 			"person's desktop browser by itself, with nothing to press") ||
 		!strings.Contains(desktop, "desktop app") {
 		t.Errorf("the desktop question was not told the plan works the step itself:\n%s", desktop)
 	}
 	browser := ask("browser", false)
 	if strings.Contains(browser, "The plan is running") ||
-		!strings.Contains(browser, "do it at App Store Connect from the page the step links") {
+		!strings.Contains(browser, "do it at Meta Ads Manager from the page the step links") {
 		t.Errorf("a question from a browser was told the desktop plan's words:\n%s", browser)
 	}
 }
@@ -228,8 +228,8 @@ func TestTheDesktopHintChangesTheWordsAndNeverOffersABrowserTool(t *testing.T) {
 func TestALinkThePlansCurrentStepCarriesIsNotShownAgain(t *testing.T) {
 	t.Parallel()
 	f, _, _ := browserRigWith(t, []string{catalog.OpenOutsideTool},
-		evals.Call("o1", catalog.OpenOutsideTool, map[string]any{"integration": "app_store_connect",
-			"place": "api_keys"}),
+		evals.Call("o1", catalog.OpenOutsideTool, map[string]any{"integration": "meta_ads",
+			"place": "system_users"}),
 		evals.Say("Next is Generate a team API key: the plan works it in your browser."))
 	accepted, err := f.Ask("again", "where do I make the key?", nil)
 	if err != nil {
@@ -261,7 +261,7 @@ func TestALinkThePlansCurrentStepCarriesIsNotShownAgain(t *testing.T) {
 func TestAReplacedPlanIsNotWorkedInTheBrowser(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t,
-		evals.Call("p2", catalog.StartSetupPlanTool, map[string]any{"integration": "app_store_connect"}),
+		evals.Call("p2", catalog.StartSetupPlanTool, map[string]any{"integration": "meta_ads"}),
 		evals.Say("Here is the plan again."))
 	accepted, err := f.Ask("again", "start over", nil)
 	if err != nil {
@@ -273,14 +273,14 @@ func TestAReplacedPlanIsNotWorkedInTheBrowser(t *testing.T) {
 	}
 }
 
-// identityRig answers an App Store Connect agent, sre, whose identity sheet
-// takes Apple's key file where guided (else a pasted token), at status, with
+// identityRig answers a Meta Ads Manager agent, sre, whose identity sheet
+// takes Meta's key file where guided (else a pasted token), at status, with
 // the key kept (none where it is empty), checked now.
 func identityRig(guided bool, status, kept *string) func(exec.Request) exec.Response {
-	rig := &ascRig{}
+	rig := &metaRig{}
 	return func(r exec.Request) exec.Response {
 		switch r.Method + " " + r.Path {
-		case "GET /setup/integrations/app_store_connect/access":
+		case "GET /setup/integrations/meta_ads/access":
 			back := map[string]any{"kind": "token"}
 			if guided {
 				back = map[string]any{"kind": "file", "accept": ".p8"}
@@ -290,9 +290,9 @@ func identityRig(guided bool, status, kept *string) func(exec.Request) exec.Resp
 			if kept != nil && *kept != "" {
 				identity["id"] = *kept
 			}
-			return evals.JSON(map[string]any{"kind": "app_store_connect", "revision": "1", "syncing": false,
+			return evals.JSON(map[string]any{"kind": "meta_ads", "revision": "1", "syncing": false,
 				"options": []any{}, "seats": []any{map[string]any{"handle": "sre", "name": "SRE",
-					"lanes": map[string]any{"app_store_connect": map[string]any{"identity": identity}}}}})
+					"lanes": map[string]any{"meta_ads": map[string]any{"identity": identity}}}}})
 		case "GET /agents/sre":
 			return evals.JSON(map[string]any{"handle": "sre", "role": "SRE"})
 		}
@@ -300,14 +300,14 @@ func identityRig(guided bool, status, kept *string) func(exec.Request) exec.Resp
 	}
 }
 
-// keyPlan is start_plan's call making a key at Apple, then handing it in on
+// keyPlan is start_plan's call making a key at Meta, then handing it in on
 // sre's identity sheet.
 var keyPlan = map[string]any{"title": "Give the SRE agent its key", "steps": []any{
-	map[string]any{"id": "make-key", "title": "Generate a team key at Apple", "kind": "outside",
-		"open":   map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+	map[string]any{"id": "make-key", "title": "Generate a team key at Meta", "kind": "outside",
+		"open":   map[string]any{"integration": "meta_ads", "place": "system_users"},
 		"verify": "The key is listed under Team Keys."},
 	map[string]any{"id": "hand-in-key", "title": "Hand in its key", "kind": "crewlet",
-		"open": map[string]any{"screen": "integration-agent-action", "kind": "app_store_connect",
+		"open": map[string]any{"screen": "integration-agent-action", "kind": "meta_ads",
 			"handle": "sre", "action": "identity"}},
 }}
 
@@ -326,7 +326,7 @@ func TestAGoalPlansKeyStepHandsItsFileToTheAgentsIdentitySheet(t *testing.T) {
 			Tools:  []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
 			Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned.")}})
 		f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
-		accepted, err := f.Ask("plan", "Give the SRE agent its App Store Connect key", nil)
+		accepted, err := f.Ask("plan", "Give the SRE agent its Meta Ads Manager key", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -376,7 +376,7 @@ func TestARunsEndCountsOnlyAHeldFileAndOnlyAnEndCarriedOut(t *testing.T) {
 		end("e2", wire.PlanRunDone, "Key made."),
 		evals.Say("The browser stopped before the end."))
 	saved, _ := browse(t, f, card, "downloads")
-	resumeBrowser(t, f, saved.TurnID, wire.ProposalApplied, &wire.BrowserReport{URL: ascKeysURL,
+	resumeBrowser(t, f, saved.TurnID, wire.ProposalApplied, &wire.BrowserReport{URL: metaUsersURL,
 		Title: "Integrations", Downloads: []string{"AuthKey_ABCDE12345.p8"}}, nil)
 	resumeBrowser(t, f, saved.TurnID, wire.ProposalApplied, &wire.BrowserReport{}, nil)
 	s := stepOf(planNow(t, f, card, "r1"), keyStep)
@@ -402,7 +402,7 @@ func TestTheBrowserStepSendBackEndsOnTheSecondAnswer(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t,
 		evals.Say("I'll hand the page to you."),
-		evals.Say("Sign in to Apple, then press the step's button again."))
+		evals.Say("Sign in to Meta, then press the step's button again."))
 	_, frames := browse(t, f, card, "prose")
 	if done := evals.Last(frames, wire.EventDone); done == nil || done.Done.State != wire.TurnCompleted {
 		t.Fatalf("the turn ended %+v, want completed on its second answer", done)
@@ -436,7 +436,7 @@ func TestANewKeysHandInStepWaitsUntilTheNewKeyIsKept(t *testing.T) {
 				"action": "click", "ref": 9}),
 			end("e1", wire.PlanRunDone, "Key made and downloaded."), evals.Say("Made.")}})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Replace the SRE agent's key")
-	accepted, err := f.Ask("plan", "Give the SRE agent a new App Store Connect key", nil)
+	accepted, err := f.Ask("plan", "Give the SRE agent a new Meta Ads Manager key", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +454,7 @@ func TestANewKeysHandInStepWaitsUntilTheNewKeyIsKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.Follow(run.TurnID, 0)
-	resumeBrowser(t, f, run.TurnID, wire.ProposalApplied, &wire.BrowserReport{URL: ascKeysURL,
+	resumeBrowser(t, f, run.TurnID, wire.ProposalApplied, &wire.BrowserReport{URL: metaUsersURL,
 		Title: "Integrations", Ready: []string{"AuthKey_NEWKEY0002.p8"}}, nil)
 	resumeBrowser(t, f, run.TurnID, wire.ProposalApplied, &wire.BrowserReport{}, nil)
 	if s := stepOf(planNow(t, f, card, "r2"), "hand-in-key"); s.State == wire.PlanDone {
@@ -483,7 +483,7 @@ func TestAHandInStepIsDoneOnceItsIdentityWorks(t *testing.T) {
 		Tools:  []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
 		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned.")}})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
-	accepted, err := f.Ask("plan", "Give the SRE agent its App Store Connect key", nil)
+	accepted, err := f.Ask("plan", "Give the SRE agent its Meta Ads Manager key", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +522,7 @@ func TestARevisionAfterTheChoiceWaitsForThePersonsPress(t *testing.T) {
 	revised := map[string]any{"reason": "Check the key too.", "steps": append(
 		slices.Clone(keyPlan["steps"].([]any)),
 		map[string]any{"id": "tell", "title": "Tell the team", "kind": "outside",
-			"open":   map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+			"open":   map[string]any{"integration": "meta_ads", "place": "system_users"},
 			"verify": "The team says so."})}
 	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(false, &status, nil),
 		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
@@ -530,7 +530,7 @@ func TestARevisionAfterTheChoiceWaitsForThePersonsPress(t *testing.T) {
 		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),
 			evals.Call("v1", catalog.RevisePlanTool, revised), evals.Say("Revised.")}})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its key")
-	accepted, err := f.Ask("plan", "Give the SRE agent its App Store Connect key", nil)
+	accepted, err := f.Ask("plan", "Give the SRE agent its Meta Ads Manager key", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -609,7 +609,7 @@ func TestATaintedPlanIsTakenAsChosenAndALaterRevisionsChangeWaits(t *testing.T) 
 		if r.Method+" "+r.Path == "GET /executors" {
 			return evals.JSON(map[string]any{"runs": []any{map[string]any{"turn_id": "t1",
 				"agent_handle": "dev", "launch_id": "l1", "status": "waiting",
-				"question": "Make the key at Apple and hand it in."}}})
+				"question": "Make the key at Meta and hand it in."}}})
 		}
 		return identity(r)
 	}

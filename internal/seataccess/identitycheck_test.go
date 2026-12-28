@@ -8,7 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/vendortext"
 )
 
-const keysPage = "https://appstoreconnect.apple.com/access/integrations/api"
+const keysPage = "https://keys.example.com/api"
 
 // A PAGE A STEP NAMES IS LINKED THERE, NEVER REPEATED AS A BUTTON: a sheet
 // carries the button only where no step links a page, and always one or the other.

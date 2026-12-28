@@ -90,6 +90,8 @@ type hermesEvents struct {
 	limited bool
 	record  hermesRecord
 	hermesNoteTurns
+	// waitSaid is the last line on a wait that was read ([hermesEvents.waits]).
+	waitSaid string
 	// calledSince is whether the main agent called a tool with a delegation
 	// yet to be heard, and recorded whether the plugin recorded a response of it.
 	calledSince, recorded bool
@@ -273,6 +275,8 @@ func (d *hermesEvents) Line(line []byte) {
 		}
 	case noteTurnEvent, noteTurnFailedEvent, holdLostEvent, hermesOwnTurnEvent, hermesOwnAnswerEvent:
 		d.heldLine(ev)
+	case hermesWaitEvent, hermesBackEvent:
+		d.waits(ev.Type, ev.Line)
 	case hermesRequestEvent:
 		var r hermesRequest
 		if json.Unmarshal(ev.Line, &r) != nil {

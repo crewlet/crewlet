@@ -103,7 +103,7 @@ var links = sync.OnceValue(func() map[string]screen {
 			title: unread(agentAction), named: agentAction},
 		// WHAT A MODULE ASKS OF ONE AGENT, on a form of its own there
 		// (`edit=agent`); no other integration has one.
-		"integration-agent-form": {address: "#/company/integrations/{connection}",
+		ScreenAgentForm: {address: "#/company/integrations/{connection}",
 			query: "tab=agents&seat={handle}&edit=agent", app: iam.GrantAdmin, setup: true,
 			title: unread(agentForm), named: agentForm},
 		// THE GOOGLE PAGE: the connection, reader and sign-in client every Google
@@ -169,6 +169,10 @@ type paramGrammar interface {
 // ScreenAgentAction is the screen of one of an agent's row actions on an
 // integration's Agents tab, its identity sheet among them (`do=identity`).
 const ScreenAgentAction = "integration-agent-action"
+
+// ScreenAgentForm is the screen of what an installed module asks of one agent, on
+// that agent's own form.
+const ScreenAgentForm = "integration-agent-form"
 
 // pattern is a placeholder's pattern as its grammar.
 func pattern(compiled func() *regexp.Regexp) func() paramGrammar {

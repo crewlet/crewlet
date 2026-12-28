@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,8 @@ import (
 	"time"
 
 	"k8s.io/client-go/rest"
+
+	"github.com/crewlet/crewlet/internal/logging"
 )
 
 // silentFrom is how far an API server goes with an exec before it says nothing more.
@@ -187,6 +190,63 @@ func TestAnExecWhoseAPIServerGoesSilentEnds(t *testing.T) {
 	cfg, _, _ := silentAPI(t, silentOnceUpgraded)
 	if handed, err := execOn(t.Context(), t, cfg, 10*time.Second); err == nil || errors.Is(err, errKubeUnopened) || handed == 0 {
 		t.Errorf("the exec = %v with %d bytes of its command read, want it ended as one that opened", err, handed)
+	}
+}
+
+// logLines is the process's log, a line at a time.
+type logLines chan string
+
+func (l logLines) Write(line []byte) (int, error) {
+	l <- string(line)
+	return len(line), nil
+}
+
+// lastWords is a command whose caller gives its exec up as soon as it has been read.
+type lastWords struct {
+	io.Reader
+	giveUp func()
+}
+
+func (w lastWords) Read(p []byte) (int, error) {
+	n, err := w.Reader.Read(p)
+	if err != nil {
+		w.giveUp()
+	}
+	return n, err
+}
+
+// WHAT BECAME OF A STREAM IS ITS EXEC'S ERROR, AND NONE OF THE LOG'S, where whoever watches
+// for errors would find one with every run that was stopped and every closed box. What
+// client-go tells of it is there at debug.
+//
+// Mutation: leave client-go the process's own logger.
+//
+// NOT PARALLEL: it reads the process's log.
+func TestAStreamsEndIsNoErrorOfTheLogs(t *testing.T) {
+	lines := make(logLines, 256)
+	logging.Configure(slog.LevelDebug, logging.FormatText, lines)
+	t.Cleanup(func() { logging.Configure(slog.LevelError, logging.FormatText, io.Discard) })
+	cfg, _, _ := silentAPI(t, silentOnceUpgraded)
+	api, err := newKubeAPI(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, giveUp := context.WithCancel(t.Context())
+	defer giveUp()
+	_, err = kubeStreamExec(kubeConfig(cfg), api.Core, time.Minute)(ctx, "boxes", "box-1", []string{"sh"},
+		lastWords{strings.NewReader("a command"), giveUp}, io.Discard, io.Discard)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("an exec that was given up ended with %v", err)
+	}
+	for told := ""; !strings.Contains(told, "Copying stdout failed"); {
+		select {
+		case told = <-lines:
+			if !strings.Contains(told, "level=DEBUG") {
+				t.Errorf("its stream's end is told as: %s", told)
+			}
+		case <-time.After(time.Minute): //fixedwait:liveness
+			t.Fatal("client-go told nothing of a stream that was given up")
+		}
 	}
 }
 

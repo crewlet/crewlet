@@ -41,7 +41,7 @@ func TestATokenVerifiesUnderItsKeysPublicHalf(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tok, err := es256.Sign(key, "ABC123DEFG", "JWT", map[string]any{"aud": "appstoreconnect-v1", "exp": 2})
+	tok, err := es256.Sign(key, "ABC123DEFG", "JWT", map[string]any{"aud": "https://api.example.com", "exp": 2})
 	if err != nil {
 		t.Fatal(err)
 	}

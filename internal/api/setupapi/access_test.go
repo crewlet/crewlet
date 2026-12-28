@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -16,10 +18,12 @@ import (
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/setupapi"
+	"github.com/crewlet/crewlet/internal/api/trips"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -39,11 +43,21 @@ type fakeAccess struct {
 	// waitingOn the step a seat's lanes wait on a person for.
 	outcomes  map[string]seataccess.Outcome
 	waitingOn map[string]seataccess.StepVerb
+	// trip is the one that a seat of waitingOn waits for, by handle. way, landed and
+	// tripErr are what its program answers, and setOuts and cameBack what it is asked,
+	// by whom.
+	trip              map[string]seataccess.Trip
+	way               trips.Way
+	landed            connection.Landed
+	tripErr           error
+	setOuts, cameBack []string
 	// syncErr is what Sync answers.
 	syncErr error
 	// ghost is a seat the answer lists that the document does not hold, as
-	// one removed between the tab's read and its save.
-	ghost string
+	// one removed between the tab's read and its save, or with departed one
+	// that left with an account the ledger still has.
+	ghost    string
+	departed bool
 	// unreadAfterSync fails every answer once a sync was asked, as a store
 	// that stops answering after a save landed; answerErr fails every one.
 	unreadAfterSync bool
@@ -104,7 +118,7 @@ func (f *fakeAccess) Answer(_ context.Context, q setupapi.AccessQuery) (seatacce
 	answer := seataccess.Answer{Kind: q.Kind, Name: seataccess.KindNameIn(q.Company, q.Kind), Revision: q.Revision, Options: f.options}
 	if f.ghost != "" {
 		answer.Seats = append(answer.Seats, seataccess.SeatAnswer{Handle: f.ghost,
-			Name: f.ghost, Lanes: map[seataccess.Lane]seataccess.LaneAnswer{}})
+			Name: f.ghost, Departed: f.departed, Lanes: map[seataccess.Lane]seataccess.LaneAnswer{}})
 	}
 	for r := range q.Company.EachRole() {
 		if r.Seat().IsHuman() {
@@ -121,6 +135,9 @@ func (f *fakeAccess) Answer(_ context.Context, q setupapi.AccessQuery) (seatacce
 			if verb, ok := f.waitingOn[seat.Handle]; ok {
 				la.Sync = &seataccess.SyncResult{Outcome: seataccess.OutcomeWaiting,
 					Error: &seataccess.Failure{Step: verb, Said: "Delete it at the vendor.", Actor: seataccess.ByYou}}
+				if trip, ok := f.trip[seat.Handle]; ok {
+					la.Sync.Error.Trip = &trip
+				}
 			}
 			if f.identityOffered[lane] {
 				mode := modeOf(q.Kind, lane, la.Desired)
@@ -179,6 +196,20 @@ func (f *fakeAccess) InstallLink(_ context.Context, _ setupapi.AccessQuery,
 		return "", setupapi.ErrNotAwaitingInstall
 	}
 	return "https://slack.com/oauth/v2/authorize?state=fake-" + handle, nil
+}
+
+func (f *fakeAccess) SetOut(_ context.Context, q setupapi.AccessQuery, t trips.Trip, state string) (trips.Way, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.setOuts = append(f.setOuts, fmt.Sprintf("%s@%s %s %s", t.Agent, q.Kind, t.Name, state))
+	return f.way, f.tripErr
+}
+
+func (f *fakeAccess) CameBack(_ context.Context, q setupapi.AccessQuery, t trips.Trip, query url.Values, by iam.Actor) (connection.Landed, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.cameBack = append(f.cameBack, fmt.Sprintf("%s@%s %s %s by %s", t.Agent, q.Kind, t.Name, query.Get("code"), by.Name))
+	return f.landed, f.tripErr
 }
 
 func (f *fakeAccess) lastSync(t *testing.T) setupapi.AccessSync {

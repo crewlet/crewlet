@@ -6,7 +6,7 @@
 person:
   apps: [admin]
 earlier:
-  - question: Please prepare the Site Reliability Engineer seat for Google Play, like its App Store Connect access.
+  - question: Please prepare the Site Reliability Engineer seat for Google Play, like its Meta Ads Manager access.
     script:
       - call: start_setup_plan
         args: {integration: google_play, agent: sre, access: operate}

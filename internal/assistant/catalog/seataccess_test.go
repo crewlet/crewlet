@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"strings"
 	"sync"
@@ -276,5 +277,56 @@ func TestAnAgentIsTurnedOnAtAModule(t *testing.T) {
 		if !errors.Is(err, catalog.ErrInvalidArguments) {
 			t.Errorf("%q: %v, want it refused", named, err)
 		}
+	}
+}
+
+// WHAT AN INTEGRATION GIVES ONE BY ONE IS CHANGED BY ITS OWN KEYS, whichever integration
+// it is: the rest stays as it was, and a key it has not, a level it does not give one at
+// and a role are each refused in words the call can be written again from. Mutation: send
+// every permission that the call leaves out as none.
+func TestPermissionsAreChangedByTheIntegrationsOwnKeys(t *testing.T) {
+	t.Parallel()
+	const tab, lane = "/setup/integrations/hub/access", seataccess.Lane("hub")
+	answer := seataccess.Answer{Kind: "hub", Name: "Acme Hub", Revision: "rev-4",
+		Options: []seataccess.Options{{Lane: lane, Permissions: []seataccess.PermissionSpec{{Key: "contents", Name: "Contents"},
+			{Key: "issues", Name: "Issues"}, {Key: "workflows", Name: "Workflows", WriteOnly: true}}}},
+		Seats: []seataccess.SeatAnswer{{Handle: "ada", Name: "Ada",
+			Lanes: map[seataccess.Lane]seataccess.LaneAnswer{lane: {Desired: seataccess.Desired{Enabled: true,
+				Permissions: seataccess.Permissions{"contents": "read", "issues": "read"}}}}}}}
+	read := func(ctx context.Context, r exec.Request) (exec.Response, error) {
+		if r.Method == http.MethodPut {
+			return resource(tab, "", map[string]any{"kind": "hub", "revision": "rev-4", "plans": []any{},
+				"step_up": false, "warnings": []any{}})(ctx, exec.Request{Method: http.MethodGet, Path: tab})
+		}
+		return resource(tab, `"rev-4"`, answer)(ctx, r)
+	}
+	tool := mustTool(t, "set_seat_access")
+	change := func(more map[string]any) (proposal.Preview, error) {
+		args := map[string]any{"handle": "ada", "integration": "hub"}
+		maps.Copy(args, more)
+		return tool.Preview(t.Context(), read, wednesday, args)
+	}
+	p, err := change(map[string]any{"permissions": map[string]any{"issues": "none", "workflows": "write"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var draft seataccess.Draft
+	if err := json.Unmarshal(p.Request.Body, &draft); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := draft.Seats["ada"][lane].Permissions, (seataccess.Permissions{"contents": "read", "workflows": "write"}); !maps.Equal(got, want) {
+		t.Errorf("the draft gives %v, want %v", got, want)
+	}
+	for says, args := range map[string]map[string]any{
+		`Acme Hub has no permission "pages"; it has "contents", "issues" and "workflows"`: {"permissions": map[string]any{"pages": "read"}},
+		"Acme Hub gives workflows as write or none":                                       {"permissions": map[string]any{"workflows": "read"}},
+		"Acme Hub has no roles to choose from: give its permissions one by one":           {"access": "admin"},
+	} {
+		if _, err := change(args); !errors.Is(err, catalog.ErrInvalidArguments) || !strings.Contains(err.Error(), says) {
+			t.Errorf("%v: %v, want %q", args, err, says)
+		}
+	}
+	if _, err := tool.Build(map[string]any{"handle": "ada", "integration": "hub"}); err != nil {
+		t.Fatal(err)
 	}
 }

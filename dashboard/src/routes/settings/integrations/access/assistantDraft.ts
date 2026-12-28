@@ -72,7 +72,7 @@ import {
   ASSISTANT_PAGE_DRAFT_HINT_MAX_RUNES,
   ASSISTANT_PAGE_DRAFT_LABEL_MAX_RUNES,
 } from "~/contract/assistant.ts";
-import type { AccessSeat, GitHubAccess } from "~/contract/access.ts";
+import type { AccessSeat, PermissionLevel } from "~/contract/access.ts";
 import {
   DraftRefusal,
   latestWrite,
@@ -91,6 +91,7 @@ import { handleLabel } from "~/lib/seats.ts";
 import { andList, orList } from "~/lib/words.ts";
 import type { AccessDraft } from "~/lib/seatAccess/api.ts";
 import {
+  closedTo,
   emptyLevel,
   grantWords,
   joinLevels,
@@ -112,7 +113,7 @@ import {
   withoutGrant,
   type Lane,
 } from "./logic.ts";
-import { GITHUB_ACCESS_NAMES, laneWords } from "./words.ts";
+import { PERMISSION_LEVEL_NAMES, laneWords } from "./words.ts";
 
 /** One field of an integration's access draft. */
 type Field = DraftFieldSpec<AccessDraft>;
@@ -353,34 +354,40 @@ function levelsField(seat: AccessSeat, lane: Lane, path: string): Field {
   };
 }
 
-/** One GitHub permission, as the permissions dialog sets it: No access, Read-only or Read and write. */
+/** One permission, as the permissions dialog sets it: No access, Read-only or Read and write. */
 function permissionField(
   seat: AccessSeat,
   lane: Lane,
   path: string,
   perm: NonNullable<Lane["permissions"]>[number],
 ): Field {
-  // WRITE ONLY IS GITHUB'S RULE (Workflows): the dialog offers no Read-only.
-  const allowed: readonly ("none" | GitHubAccess)[] = perm.write_only
+  // WRITE ONLY IS THE VENDOR'S RULE (GitHub's Workflows): the dialog offers no Read-only.
+  const allowed: readonly ("none" | PermissionLevel)[] = perm.write_only
     ? ["none", "write"]
     : ["none", "read", "write"];
-  const words = orList(allowed.map((access) => GITHUB_ACCESS_NAMES[access]));
+  const words = orList(allowed.map((access) => PERMISSION_LEVEL_NAMES[access]));
   return {
     path: `${path}.permission.${segment(perm.key)}`,
     label: named(seat, (name) => `${name}'s ${perm.name} permission`),
     hint: words,
-    read: (d) => GITHUB_ACCESS_NAMES[wantOf(d, seat, lane.key).permissions?.[perm.key] ?? "none"],
+    read: (d) =>
+      PERMISSION_LEVEL_NAMES[wantOf(d, seat, lane.key).permissions?.[perm.key] ?? "none"],
     write: (d, value) => {
       if (!wantOf(d, seat, lane.key).enabled) {
         return refuse(offWords(seat, lane, `${perm.name} permission`));
       }
       const found = pick(
-        allowed.map((access) => ({ names: [GITHUB_ACCESS_NAMES[access]], value: access })),
+        allowed.map((access) => ({ names: [PERMISSION_LEVEL_NAMES[access]], value: access })),
         typedText(value),
       );
-      return typeof found === "object"
-        ? withPermission(d, seat, lane, perm.key, found.value)
-        : refuse(said`${seat.name}'s ${perm.name} permission is ${words}.`);
+      if (typeof found !== "object") {
+        return refuse(said`${seat.name}'s ${perm.name} permission is ${words}.`);
+      }
+      const saved = seat.lanes[lane.key]?.desired.permissions?.[perm.key];
+      if (perm.unavailable && closedTo(perm, found.value, saved)) {
+        return refuse(said`${perm.unavailable}`);
+      }
+      return withPermission(d, seat, lane, perm.key, found.value);
     },
   };
 }
@@ -441,7 +448,7 @@ function scopeField(seat: AccessSeat, lane: Lane, path: string): Field | null {
           );
         }
         // A TYPED ENTRY HAS THE LANE'S SHAPE where it has one, as the dialog
-        // takes it: a name it lists no app by is never stored as an Apple ID.
+        // takes it: a name it lists no app by is never stored as an ID.
         const takes = takesTyped(lane, typed);
         const id = typeof found === "object" ? found.value : takes ? typed.trim() : null;
         if (id === null && lane.scope_open) {

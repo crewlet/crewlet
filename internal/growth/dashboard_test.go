@@ -40,8 +40,7 @@ func TestTheDashboardReadsTheGrowthWire(t *testing.T) {
 		Roles: []string{"standard"}}
 	holdObject(t, "GrowthAccount", account)
 	holdObject(t, "GrowthConnection", growth.Connection{ID: "main", Name: "Nimbus", Identity: "reader@example.com",
-		State: "connected", RolesHeld: []string{"standard"}, Accounts: []growth.Account{account}, Open: true,
-		Unread: "Add a key that lists accounts"})
+		State: "connected", RolesHeld: []string{"standard"}, Accounts: []growth.Account{account}, Open: true})
 	holdObject(t, "GrowthRoleOffer", growth.RoleOffer{ID: "standard", Name: "Standard", Note: "Changes campaigns.",
 		Classes: []growth.Class{growth.ClassRead}, Levels: []growth.Level{growth.LevelRead}})
 	change := growth.CardChange{Field: "amount_micros", Label: "Daily budget", Before: "1", After: "2", Money: true}

@@ -1049,7 +1049,7 @@ func TestFleetCarriesWhatTheBoxesOnKubernetesUse(t *testing.T) {
 	count("node-a", held["node-a"], 15*time.Second, 3)
 	count("node-b", held["node-b"], 0, 2)
 	count("node-c", left, time.Minute, 9)
-	want := map[string]any{"at": "2026-08-23T16:00:15Z", "runs": 3.0, "checks": 0.0, "measured": 0.0,
+	want := map[string]any{"at": "2026-08-23T16:00:15Z", "runs": 3.0, "checks": 0.0, "questions": 0.0, "measured": 0.0,
 		"quota": map[string]any{"pods": map[string]any{"used": 3.0, "hard": 8.0}}}
 	if got := says(records); !reflect.DeepEqual(got, want) {
 		t.Errorf("the boxes on Kubernetes are %v,\nwant the newer reading of the two: %v", got, want)
@@ -1507,6 +1507,9 @@ func TestAModulesDeliverySecretIsSaidWhereItStands(t *testing.T) {
 	inDocument := strings.NewReplacer(
 		"    signing_secret: {secret: true, make: token}\n", "",
 		`secret: "{company.signing_secret}"`, `secret: "{company.key}"`).Replace(moduletest.Desk)
+	besideAgents := strings.NewReplacer(
+		"webhook:\n  steps:\n", "webhook:\n  address: [agent, company]\n  steps:\n   agent: [Add its address.]\n   company:\n",
+		`secret: "{company.key}"`, `secret: {agent: "{agent.token}", company: "{company.key}"}`).Replace(inDocument)
 	for name, c := range map[string]struct {
 		file, settings  string
 		verifiable      []string
@@ -1519,6 +1522,7 @@ func TestAModulesDeliverySecretIsSaidWhereItStands(t *testing.T) {
 		"written, and unset":         {inDocument, `{key: "${DESK_KEY}"}`, []string{}, true, false},
 		"asked for, and not written": {inDocument, "{}", []string{}, false, false},
 		"of no use":                  {moduletest.Silent(), "{}", []string{}, nil, nil},
+		"beside each agent's own":    {besideAgents, "{}", []string{"desk"}, true, true},
 	} {
 		cfg, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed +
 			"integrations: {desk: {settings: " + c.settings + "}}\n"))
@@ -2510,7 +2514,6 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 	cfg.Integrations.GooglePlay = &config.GooglePlay{Enabled: true}
 	cfg.Integrations.SSH = &config.SSH{Enabled: true}
 	cfg.Integrations.MetaAds = &config.MetaAds{Enabled: true}
-	cfg.Integrations.AppStoreConnect = &config.AppStoreConnect{Enabled: true}
 	cfg.Integrations.AppleAds = &config.AppleAds{Enabled: true}
 
 	body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
@@ -2528,6 +2531,53 @@ func TestEveryIntegrationKindCanBeReported(t *testing.T) {
 		if !seen[string(kind)] {
 			t.Errorf("%s is a surface the reconcile loop reports on, and the "+
 				"integrations answer has no row for it", kind)
+		}
+	}
+}
+
+// APPLE ADS' CONNECTIONS SAY WHAT THEY REACH: a lone one the ad accounts the
+// company narrows agents to, and one the list cannot be told apart for, or
+// with no list, that it is open, never that it reaches no account.
+//
+// Mutation: answer a connection with neither its accounts nor open, and the
+// page says it reaches no account yet.
+func TestAppleAdsConnectionsSayWhatTheyReach(t *testing.T) {
+	t.Parallel()
+	one := map[string]config.AppleAdsConnection{"main": {ClientID: "SEARCHADS.one"}}
+	two := map[string]config.AppleAdsConnection{"main": {ClientID: "SEARCHADS.one"}, "other": {ClientID: "SEARCHADS.two"}}
+	for name, tc := range map[string]struct {
+		block    config.AppleAds
+		accounts []string
+		open     bool
+	}{
+		"a lone one, narrowed": {config.AppleAds{Connections: one, AdAccounts: []string{"123", "456"}}, []string{"123", "456"}, false},
+		"a lone one, open":     {config.AppleAds{Connections: one}, nil, true},
+		"one of two, narrowed": {config.AppleAds{Connections: two, AdAccounts: []string{"123"}}, nil, true},
+	} {
+		cfg := company(t)
+		cfg.Integrations.AppleAds = &tc.block
+		body := asMap(t, answer(t, queries.Sources{FleetTime: fleettime.New(nil, nil),
+			Company: companySource(t, cfg)}, "integrations", nil))
+		rows, _ := body["integrations"].([]any)
+		var connections []any
+		for _, row := range rows {
+			if entry, _ := row.(map[string]any); entry["key"] == "apple_ads" {
+				connections, _ = entry["connections"].([]any)
+			}
+		}
+		if len(connections) != len(tc.block.Connections) {
+			t.Fatalf("%s: connections = %v", name, connections)
+		}
+		got := connections[0].(map[string]any)
+		var accounts []string
+		for _, a := range got["accounts"].([]any) {
+			accounts = append(accounts, a.(map[string]any)["account"].(string))
+		}
+		if got["identity"] != "SEARCHADS.one" || got["open"] != tc.open || !slices.Equal(accounts, tc.accounts) {
+			t.Errorf("%s: %v, want accounts %v and open %v", name, got, tc.accounts, tc.open)
+		}
+		if held, ok := got["roles_held"].([]any); !ok || len(held) != 0 {
+			t.Errorf("%s: roles held = %v, want none", name, got["roles_held"])
 		}
 	}
 }

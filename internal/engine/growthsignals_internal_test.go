@@ -25,14 +25,14 @@ func TestANodesStatusRecordCarriesWhatItsGrowthProductsMet(t *testing.T) {
 	if rows := rowsOf(); rows != nil {
 		t.Fatalf("a node whose products met nothing carries %+v", rows)
 	}
-	e.GrowthSignals().ClockRefused("appstoreconnect", "Apple", -(90*time.Second + 400*time.Millisecond))
+	e.GrowthSignals().ClockRefused("appleads", "Apple", -(90*time.Second + 400*time.Millisecond))
 	e.GrowthSignals().Deprecated("metaads", "v23.0", time.Time{})
 	rows := rowsOf()
 	if rows == nil || len(rows.ClockSkews) != 1 || rows.ClockSkews[0].OffsetSeconds != -90 ||
 		rows.ClockSkews[0].Vendor != "Apple" || len(rows.Deprecations) != 1 || rows.Deprecations[0].Version != "v23.0" {
 		t.Fatalf("the record carries %+v", rows)
 	}
-	e.GrowthSignals().ClockAgreed("appstoreconnect")
+	e.GrowthSignals().ClockAgreed("appleads")
 	if rows := rowsOf(); rows == nil || len(rows.ClockSkews) != 0 {
 		t.Errorf("an accepted request left %+v on the record", rows)
 	}

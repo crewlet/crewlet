@@ -30,7 +30,7 @@ func TestNoCallSiteDiscardsTheUnknownArm(t *testing.T) {
 		"internal/api", "internal/api/assistantapi", "internal/api/auth", "internal/api/browserapi",
 		"internal/api/configapi",
 		"internal/api/operator", "internal/api/queries", "internal/api/secretsapi",
-		"internal/api/setupapi", "internal/api/stream", "internal/e2e",
+		"internal/api/setupapi", "internal/api/stream", "internal/api/trips", "internal/e2e",
 	}
 	module := sourcetree.Root(t)
 	walked, found := 0, 0

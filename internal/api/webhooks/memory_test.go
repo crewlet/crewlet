@@ -89,7 +89,7 @@ func TestAGitLabDeliveryIsKnownByItsSignedWebhookIDNotItsRequestUUID(t *testing.
 func TestADeliveryAnotherRequestHoldsAndNobodyTookIsAnswered503(t *testing.T) {
 	t.Parallel()
 	e, memory, _ := rememberingEdge(t)
-	key := redeliver.DeliveryKey("github", "delivery-1")
+	key := redeliver.DeliveryKey("github", "", "delivery-1")
 	if won, err := e.claims.Claim(t.Context(), key, coord.ClaimTTL); err != nil || !won {
 		t.Fatalf("the other request's claim: %v, %v", won, err)
 	}
@@ -121,7 +121,7 @@ func TestAGitLabTestPushIsAnswered2xx(t *testing.T) {
 		t.Fatalf("a signed test push answered %d, so GitLab would keep the hook switched off", got)
 	}
 	// Remembered like any delivery: a catch-up holds a resend answered 2xx to the memory.
-	if _, ok, err := memory.DeliveryTaken(t.Context(), redeliver.DeliveryKey("gitlab", "test-push")); err != nil || !ok {
+	if _, ok, err := memory.DeliveryTaken(t.Context(), redeliver.DeliveryKey("gitlab", "", "test-push")); err != nil || !ok {
 		t.Fatalf("the test push answered %d and was not remembered (%v, %v)", got, ok, err)
 	}
 }
