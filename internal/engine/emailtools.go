@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -32,18 +33,6 @@ func (e *Engine) emailToolDeps(c *Company) builtin.EmailDeps {
 	return builtin.EmailDeps{Book: book, On: e.emailOn, Finish: e.finishEmail}
 }
 
-// mailHouse is the company as its emails say it.
-func (c *Company) mailHouse() mailout.House {
-	s := c.Config.Email
-	return mailout.House{Company: c.Config.Name, Domain: s.Domain, Contact: s.Contact, Footer: s.Footer,
-		Agent: func(handle string) string {
-			if seat := c.Org.AgentSeatByHandle(handle); seat != nil {
-				return seat.Name
-			}
-			return ""
-		}}
-}
-
 // finishEmail makes the email that leaves of what an agent wrote, or says what keeps the text
 // from its check. The company's own contact and footer count as read, since they stand in every
 // email. WHERE THE SECRETS CAN'T BE READ NOTHING IS MADE: an email that nobody compared with
@@ -51,7 +40,7 @@ func (c *Company) mailHouse() mailout.House {
 func (e *Engine) finishEmail(ctx context.Context, m email.Message, text string, given []email.Source) (
 	finished []byte, faults []string, err error) {
 
-	house := e.Company().mailHouse()
+	house := emailHouse(e.Company())
 	held, err := e.secretsNotIn(ctx, house)
 	if err != nil {
 		return nil, nil, err
@@ -64,24 +53,23 @@ func (e *Engine) finishEmail(ctx context.Context, m email.Message, text string, 
 	return finished, nil, err
 }
 
-// shortestSecret is the fewest characters of a stored secret that an email is searched for: a
-// shorter one stands in half of all texts, and what a vendor issues is far longer.
+// shortestSecret is the fewest characters of a stored secret, or of a line of one, that an email is
+// searched for: a shorter one stands in half of all texts, and what a vendor issues is far longer.
 const shortestSecret = 8
 
 // secretsNotIn finds the values of the company's secret store in a text, as the store holds
-// them now. What the company writes into every email of house itself is none, though somebody
-// keeps it there.
+// them now, and each line of those: a key that an agent quotes from a file rarely comes whole.
+// What the company writes into every email of house itself is none, though somebody keeps it
+// there.
 func (e *Engine) secretsNotIn(ctx context.Context, house mailout.House) (*redact.Known, error) {
 	stored, err := e.secretSnapshot(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("engine: read the secrets that no email may hold: %w", err)
 	}
 	said := strings.Join([]string{house.Company, house.Domain, house.Contact, house.Footer}, "\n")
-	var values []string
-	for _, v := range stored.Values {
-		if len(v) >= shortestSecret && !strings.Contains(said, v) {
-			values = append(values, v)
-		}
-	}
+	values := slices.Collect(maps.Values(stored.Values))
+	values = slices.DeleteFunc(append(values, redact.Lines(values)...), func(v string) bool {
+		return len(v) < shortestSecret || strings.Contains(said, v)
+	})
 	return redact.NewKnown(values, math.MaxInt), nil
 }
