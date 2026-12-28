@@ -1192,6 +1192,7 @@ describe("who holds a person's seat", () => {
     config_managed_by: [],
     chat_vendor: null,
     tracker_vendor: null,
+    knowledge_vendor: null,
   });
   const seats = vi.fn((input: RequestInfo | URL) =>
     Promise.resolve(

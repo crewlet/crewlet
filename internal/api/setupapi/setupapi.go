@@ -948,8 +948,8 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		block := company.Integrations.Confluence
 		reqs = confluence.Requirements(block, company.Integrations.Atlassian.IsCloud(), s.resolve)
 		seats = atlassianSeats(roster, s.resolve, atlassian.ProductConfluence, "Confluence", block != nil, false)
-		if heldBy = string(company.ConfluenceHeldBy()); heldBy != "" {
-			heldByTitle, heldAs = "Doclet", "knowledge"
+		if heldBy, heldByTitle = string(company.ConfluenceHeldBy()), company.ConfluenceHeldByTitle(); heldBy != "" {
+			heldAs = "knowledge"
 		}
 		configured, enabled = block != nil, block != nil
 	case integration.KindAtlassian:
@@ -1894,11 +1894,11 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	// Nor one that the company named as its tracker.
-	if named := company.NamedBy(string(kind)); len(named) > 0 {
+	// Nor one that the company named as its tracker, or its knowledge base.
+	if uses := company.UsesOf(string(kind)); len(uses) > 0 {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeConflict, map[string]string{
-			"detail": seataccess.KindNameIn(company, kind) + " is the company's work tracker, so it can't be disconnected",
-			"hint":   "choose another tracker first: " + words.And(named),
+			"detail": seataccess.KindNameIn(company, kind) + " is the company's " + uses[0].As + ", so it can't be disconnected",
+			"hint":   "choose another " + uses[0].As + " first: " + uses[0].Setting,
 		})
 		return
 	}

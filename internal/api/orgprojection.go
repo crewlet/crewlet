@@ -96,11 +96,11 @@ type OrgProjection struct {
 // `knowledge:`, `chat:` and `code:` blocks: which surfaces exist depends on it.
 // NOTHING ELSE of any block reaches this audience (see the classification test). `vendor`
 // NAMES A POSTURE, NOT A PRODUCT: which app it is, the `viewer` answer tells a holder of
-// Chatlet or of Worklet (`chat_vendor`, `tracker_vendor`).
+// the service whose place it has (`chat_vendor`, `tracker_vendor`, `knowledge_vendor`).
 type OrgServices struct {
 	// Tracker is `worklet`, `jira`, `none`, or `vendor` for a connection to a module.
 	Tracker string `json:"tracker"`
-	// Knowledge is `doclet`, `confluence` or `none`.
+	// Knowledge is `doclet`, `confluence`, `none`, or `vendor` for a connection to a module.
 	Knowledge string `json:"knowledge"`
 	// Chat is `chatlet`, `vendor` or `none`.
 	Chat string `json:"chat"`
@@ -134,9 +134,13 @@ func servicesOf(c *config.Company, awaiting func(*config.Company) []string) *Org
 	if _, connected := c.TrackerConnection(); connected {
 		tracker = VendorService
 	}
+	wiki := string(c.KnowledgeBackendFor())
+	if _, connected := c.KnowledgeConnection(); connected {
+		wiki = VendorService
+	}
 	services := &OrgServices{
 		Tracker:   tracker,
-		Knowledge: string(c.KnowledgeBackendFor()),
+		Knowledge: wiki,
 		Chat:      string(c.ChatBackendFor()),
 		Code:      string(c.CodeBackendFor()),
 	}

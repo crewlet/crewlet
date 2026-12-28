@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/skills"
@@ -469,9 +470,8 @@ func skillPageOf(page Page) skills.Page {
 	return skills.Page{
 		// The VERSION travels with the id. Confluence numbers every edit,
 		// and a skill's provenance names the revision the registry holds;
-		// dropping it stamped every Confluence skill as version 0, the value
-		// reserved for a backend with no version concept.
-		ID: page.ID, Title: page.Title, Version: page.Version,
+		// dropping it would say that Confluence has no version concept.
+		ID: page.ID, Title: page.Title, Version: strconv.Itoa(page.Version),
 		// The DECODED text, so the skills package stays the one place that
 		// decides what a skill is and this one stays the only place that
 		// knows how a page is shaped.

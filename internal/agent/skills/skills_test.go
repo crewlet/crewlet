@@ -23,7 +23,7 @@ trigger:
 
 func parse(t *testing.T, text string) skills.Skill {
 	t.Helper()
-	s, err := skills.Parse(text, skills.Source{PageID: "page-1", Version: 3})
+	s, err := skills.Parse(text, skills.Source{PageID: "page-1", Version: "3"})
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
@@ -45,8 +45,8 @@ func TestASkillIsFrontmatterPlusABody(t *testing.T) {
 	if !slices.Equal(s.Phases, []prompts.Phase{prompts.PhaseExecute, prompts.PhaseReview}) {
 		t.Fatalf("phases = %v", s.Phases)
 	}
-	if s.SourcePageID != "page-1" || s.SourcePageVersion != 3 {
-		t.Fatalf("provenance = %q/%d", s.SourcePageID, s.SourcePageVersion)
+	if s.SourcePageID != "page-1" || s.SourcePageVersion != "3" {
+		t.Fatalf("provenance = %q/%q", s.SourcePageID, s.SourcePageVersion)
 	}
 }
 

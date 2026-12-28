@@ -18,6 +18,24 @@ func (c *Company) TrackerConnection() (string, bool) {
 	return string(b), b != "" && !b.Own()
 }
 
+// KnowledgeConnection is the connection whose app holds the company's pages, named as
+// [Company.TrackerConnection] is, and false for a company that keeps them in a knowledge
+// base of the engine's own or nowhere.
+func (c *Company) KnowledgeConnection() (string, bool) {
+	b := c.Knowledge.Backend
+	return string(b), b != "" && !b.Own()
+}
+
+// VendorKnowledge is the connection of [Company.KnowledgeConnection] with what a person
+// calls it.
+func (c *Company) VendorKnowledge() (VendorApp, bool) {
+	name, named := c.KnowledgeConnection()
+	if !named {
+		return VendorApp{}, false
+	}
+	return c.vendorApp(name), true
+}
+
 // VendorTracker is the connection of [Company.TrackerConnection] with what a person calls it.
 func (c *Company) VendorTracker() (VendorApp, bool) {
 	name, named := c.TrackerConnection()
@@ -43,18 +61,26 @@ func (c *Company) ableTo(does func(*module.Definition) bool) []string {
 	})
 }
 
-// NamedBy is each setting that says what the company uses the connection of that name for.
-// One that is named can't go: the setting would name nothing.
-func (c *Company) NamedBy(connection string) []string {
-	var out []string
+// Use is what the company uses a connection for, in a sentence, and the setting that says so.
+type Use struct{ As, Setting string }
+
+// UsesOf is what the company uses the connection of that name for. One that is used can't
+// go: the setting would name nothing.
+func (c *Company) UsesOf(connection string) []Use {
+	var out []Use
 	if name, on := c.TrackerConnection(); on && name == connection {
-		out = append(out, "tracker.backend")
+		out = append(out, Use{As: "work tracker", Setting: "tracker.backend"})
+	}
+	if name, on := c.KnowledgeConnection(); on && name == connection {
+		out = append(out, Use{As: "knowledge base", Setting: "knowledge.backend"})
 	}
 	return out
 }
 
-// keepsWork reports a module whose app can be a company's tracker.
-func keepsWork(d *module.Definition) bool { return d.Jobs.Tracker != nil }
+// keepsWork reports a module whose app can be a company's tracker, and keepsPages one whose
+// app can be its knowledge base.
+func keepsWork(d *module.Definition) bool  { return d.Jobs.Tracker != nil }
+func keepsPages(d *module.Definition) bool { return d.Jobs.Knowledge != nil }
 
 // judgeNamed holds a setting that names a connection to one whose module does the job. own
 // are the setting's other words, and job is the job in a sentence: "keeps work".

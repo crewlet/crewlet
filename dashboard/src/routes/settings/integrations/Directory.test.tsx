@@ -1376,6 +1376,19 @@ test("a company that keeps its work in a connected app is told which, with the w
   expect(screen.queryByRole("link", { name: "Open Worklet" })).toBeNull();
 });
 
+// AND FOR ONE THAT KEEPS THE PAGES, named to a holder of Doclet.
+test("a company that keeps its pages in a connected app is told which, with the way to it", async () => {
+  mount({ ...ADMIN, knowledge_vendor: { name: "acme_shelf", title: "Acme Shelf" } }, "doclet", {
+    ...BUILT_IN,
+    knowledge: "vendor",
+  });
+  expect(await screen.findByText("Acme Shelf does this for your company")).toBeTruthy();
+  expect(screen.getByRole("link", { name: "Open Acme Shelf" }).getAttribute("href")).toBe(
+    "#/company/integrations/acme_shelf",
+  );
+  expect(screen.queryByRole("link", { name: "Open Doclet" })).toBeNull();
+});
+
 // A VENDOR NOBODY NAMED is still a vendor's chat, never a blank and never
 // "nothing does this": the projection says the chat is a vendor's, and only
 // a holder of Chatlet is told which.
