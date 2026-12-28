@@ -309,7 +309,7 @@ func FuzzRead(f *testing.F) {
 			}
 			return
 		}
-		whole := 0
+		var whole int
 		if bytes.HasPrefix(raw, []byte("PROXY ")) {
 			whole = bytes.Index(raw, []byte("\r\n")) + 2
 			if whole > 107 {

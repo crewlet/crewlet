@@ -181,16 +181,16 @@ func (j judge) points(ctx context.Context, name string) ([]netip.Addr, error) {
 }
 
 // lead is where name points to. Where that says nothing of who is there, it is settled by the
-// answer to test.
-func (j judge) lead(ctx context.Context, test, name string) (at []netip.Addr, settled *coord.MailTest) {
+// answer to [TestA].
+func (j judge) lead(ctx context.Context, name string) (at []netip.Addr, settled *coord.MailTest) {
 	at, err := j.points(ctx, name)
 	inside := slices.IndexFunc(at, func(a netip.Addr) bool { return !httpx.Public(a) })
 	var said coord.MailTest
 	switch {
 	case err != nil:
-		said = silent(test, "the address of "+name)
+		said = silent(TestA, "the address of "+name)
 	case inside >= 0:
-		said = cantTell(test, "The DNS servers that this server asks say that %s points to %s, an address inside a network, where "+
+		said = cantTell(TestA, "The DNS servers that this server asks say that %s points to %s, an address inside a network, where "+
 			"nobody outside finds it. If the entry says so, enter the public address in its place. If only a DNS server of "+
 			"your own does, have it say what the world is told.", name, at[inside])
 	default:
@@ -208,7 +208,7 @@ func (j judge) a(ctx context.Context) coord.MailTest {
 	if j.apart() {
 		return j.bothNames(ctx)
 	}
-	at, settled := j.lead(ctx, TestA, j.Server)
+	at, settled := j.lead(ctx, j.Server)
 	ours := both(j.Addresses, at)
 	others := slices.DeleteFunc(slices.Clone(at), func(a netip.Addr) bool { return slices.Contains(ours, a) })
 	switch {
@@ -240,7 +240,7 @@ func (j judge) a(ctx context.Context) coord.MailTest {
 // each address it leaves from. THAT ONE HAS TO LEAD BACK: large mail servers look up the name of
 // an address, and then the address of that name (RFC 1912, section 2.1).
 func (j judge) bothNames(ctx context.Context) coord.MailTest {
-	at, settled := j.lead(ctx, TestA, j.Server)
+	at, settled := j.lead(ctx, j.Server)
 	switch {
 	case settled != nil:
 		return *settled
@@ -250,7 +250,7 @@ func (j judge) bothNames(ctx context.Context) coord.MailTest {
 		return yes(TestA, "%s points to %s.", j.Server, said(at))
 	}
 	from := j.sends()
-	back, settled := j.lead(ctx, TestA, j.Outgoing)
+	back, settled := j.lead(ctx, j.Outgoing)
 	missing := slices.DeleteFunc(slices.Clone(from), func(a netip.Addr) bool { return slices.Contains(back, a) })
 	switch {
 	case settled != nil:
@@ -276,7 +276,7 @@ const noLoadBalancer = "%s has no A entry, so nobody finds your mail server. Ent
 // whether Server points anywhere on the internet. It takes no Key.
 func Here(ctx context.Context, w Want, dns mailproof.Resolver) coord.MailTest {
 	j := judge{Want: w.whole(), dns: dns, entries: leads(w.whole())}
-	at, settled := j.lead(ctx, TestA, j.Server)
+	at, settled := j.lead(ctx, j.Server)
 	switch ours := both(j.Addresses, at); {
 	case settled != nil:
 		return *settled
