@@ -274,13 +274,14 @@
 | `origin` | records where a failure left the engine's own code: a deferred stamp names the function a failure passed through. |
 | `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
 | `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
+| `emaildomain` | The state log's record of every email an agent gets or sends: `email/book`'s decisions made on one node's rows and arbitrated on one subject, with what names a stranger sealed and found by keyed hashes. |
 | `email/mailcheck` | Asks a model one closed question about each email: may it reach an agent, may it leave? It writes the prompts, holds the answers to them and gives the verdict; who asks is its caller's. |
 | `email/mailproof` | Says who wrote a message and whether SPF, DKIM and DMARC prove it: yes, no, or nobody can tell. It asks the DNS through whoever calls it. |
 | `email` | Agents' email (ADR-3915): an agent's address, the names no agent may have, and the rules that bind whatever in the engine carries a message. |
 | `email/book` | Decides what becomes of every email: which step may follow which, who may take it, how many there may be, and who still waits for a word. Pure: a store asks it. |
 | `email/book/booktest` | TEST-ONLY: the book of all emails in memory, and the suite that it and every other store of the book pass. |
 | `email/mailread` | Says what is in an email: one plain text with what a person would see and marks around what one would not, its files by what they are, and what is odd about it. It opens nothing and decides nothing. |
-| `email/mailtext` | Reads a message's header lines, addresses, character sets and links one way for all of the engine's email. |
+| `email/mailserver` | Opens emails, and carries them to other mail servers, in walled-off processes of the engine's own binary: starts one for each, answers its DNS questions, and believes nothing it says. |
 | `email/mailtext` | Reads a message's header lines, addresses and character sets, one way for every part of the engine's email. |
 | `email/smtptalk` | Speaks SMTP over a connection somebody else opened: takes messages and asks a door about each, or delivers one and says what became of it. |
 | `platformmail` | Opt-in mail through an operator's hook: template-only mail, signed, queued sealed in the coordination store and retried until the hook takes or refuses it. |

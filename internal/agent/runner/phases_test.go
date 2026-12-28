@@ -418,7 +418,8 @@ func buildWith(t *testing.T, entries []phase.Entry, opts buildOpts) (*runner.Run
 
 	runTurn := runner.Turn{RunID: "t-1", WorkKey: "wk-1", AgentID: "a-1", ConversationKey: opts.conversation}
 	if opts.calls != nil {
-		runTurn.Context = &turnctx.Turn{RunID: "t-1", WorkKey: "wk-1", Calls: opts.calls, Boundary: opts.boundary}
+		runTurn.Context = &turnctx.Turn{RunID: "t-1", WorkKey: "wk-1", ConversationKey: opts.conversation,
+			Calls: opts.calls, Boundary: opts.boundary}
 	} else if opts.boundary != "" {
 		t.Fatal("buildOpts.boundary pins the token of the turn context calls builds: set calls beside it")
 	}

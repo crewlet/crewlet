@@ -409,8 +409,13 @@ type Filter struct {
 	Ref     string
 	Address mailtext.Address
 	States  []State
-	Before  time.Time
-	// Largest puts the ones that take the most space first.
+	// Before leaves out what came or was written at that moment or later. With BeforeID it is
+	// a place in a list: of the emails of that very moment, those behind the one with this id
+	// stay. The next page of a list is what is behind the last email of this one, and an
+	// email to several agents is several of one moment.
+	Before   time.Time
+	BeforeID uuid.UUID
+	// Largest puts the ones that take the most space first. Such a list has no next page.
 	Largest bool
 }
 

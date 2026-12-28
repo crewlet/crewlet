@@ -95,7 +95,10 @@ func (m moduleTools) Plan(ctx context.Context, p *plan.Plan, t *module.Tool, to 
 			Now: func(ctx context.Context) (*call.Answer, error) { return by.caller.Make(ctx, w.Sends) }}
 	}
 	p.Sends = sends
-	return nil
+	// WHAT IT SPENDS IS HELD TO THE CAPS OF THIS MOMENT, whoever has it planned and why: before
+	// the question, for its answer, and under the account's lease.
+	caps, _ := m.engine.Company().Config.Integrations.GrowthCaps(p.Connection, p.Account.ID)
+	return p.Within(ctx, caps)
 }
 
 // Hold takes the lease on p's account, by the vendor's id for it where the program named
@@ -135,15 +138,19 @@ func (e *Engine) moduleCard(ctx context.Context, agent string, held *sandbox.Hel
 	}
 	to := call.For{Agent: agent, Args: args}
 	p := plan.Of(c.Module, c.Name, t, to)
-	if err := (moduleTools{e}).Plan(ctx, p, t, to); err != nil {
-		no, declined := errors.AsType[*ask.Refused](err)
-		if !declined {
-			return nil, err
-		}
-		// ALLOWED, IT WOULD BE REFUSED BY NOW, which is what there is to know of it.
+	err = moduleTools{e}.Plan(ctx, p, t, to)
+	no, declined := errors.AsType[*ask.Refused](err)
+	over, capped := errors.AsType[*plan.Capped](err)
+	switch {
+	// ALLOWED, IT WOULD BE REFUSED BY NOW, which is what there is to know of it.
+	case declined:
 		p.Notes = []string{no.Said}
+	case capped:
+		p.Notes = append(p.Notes, "This would be refused by now: "+over.Error()+".")
+	case err != nil:
+		return nil, err
 	}
-	card := p.Card(!growth.BindingHolds(held.Binding, p.Binding()))
+	card := p.Card(declined || capped || !p.Holds(held.Binding))
 	return &card, nil
 }
 

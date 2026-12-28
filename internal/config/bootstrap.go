@@ -1420,8 +1420,8 @@ type Stream struct {
 	// writes and its seats' reads take a day. Before the first boot neither log
 	// exists, so it sets this field from the reference company's day: twice the
 	// mutation log's ceiling, that day's least. Every company pays its ask: below
-	// about 472 GiB free it comes out of the other logs' share (at 100 GiB the
-	// mutation log is created at 12.0 GiB rather than 15.7; docs/guides/replication.md).
+	// about 474 GiB free it comes out of the other logs' share (at 100 GiB the
+	// mutation log is created at 11.9 GiB rather than 15.6; docs/guides/replication.md).
 	CodeLogMaxBytes int64 `yaml:"code_log_max_bytes,omitempty" json:"code_log_max_bytes,omitempty" js:"min=1073741824;max=1099511627776" desc:"Byte ceiling on the code log, the ordered stream a repository's refs, packs and settings move on; unset derives two thirds of the mutation log's ceiling, set or derived, 1 GiB..1 TiB. Reserved whether or not the company hosts code: one that hosts none and is short of broker room sets 1073741824 before the first boot."`
 
 	// AssistantLogMaxBytes is the byte ceiling on the Dashboard Assistant's log.
@@ -1475,6 +1475,14 @@ type Stream struct {
 	// the broker is short. Crossing it refuses the append: the Advisor records nothing
 	// new, the machines' history stops and a person's decision on a finding is refused.
 	AdvisorLogMaxBytes int64 `yaml:"advisor_log_max_bytes,omitempty" json:"advisor_log_max_bytes,omitempty" js:"min=67108864;max=68719476736" desc:"Byte ceiling on the advisor log, where the Advisor's findings, runs, reports and alarm episodes are kept with their history, and what each node's machine did; unset takes 512 MiB, scaled down to 64 MiB where the broker is short, 64 MiB..64 GiB."`
+
+	// EmailLogMaxBytes is the byte ceiling on the email log.
+	//
+	// UNSET TAKES 512 MiB ([DefaultEmailLogMaxBytes]), sized by how many emails the
+	// company's agents get and send, scaled down to its 64 MiB floor where the broker
+	// is short. Crossing it refuses the append: other mail servers are told to try
+	// again later, and what waits to go out waits on.
+	EmailLogMaxBytes int64 `yaml:"email_log_max_bytes,omitempty" json:"email_log_max_bytes,omitempty" js:"min=67108864;max=68719476736" desc:"Byte ceiling on the email log, where every step of every email of the company's agents is recorded; unset takes 512 MiB, scaled down to 64 MiB where the broker is short, 64 MiB..64 GiB."`
 
 	// TrackerRetention is when the log may be trimmed; the trim stops, deliberately,
 	// when a term it depends on is unknown.
@@ -1891,6 +1899,8 @@ func (s *Stream) validate(path Path) error {
 		AtlasLogMaxBytesFloor, AtlasLogMaxBytesCeiling)
 	bytesInRange(&p, path, "advisor_log_max_bytes", s.AdvisorLogMaxBytes,
 		AdvisorLogMaxBytesFloor, AdvisorLogMaxBytesCeiling)
+	bytesInRange(&p, path, "email_log_max_bytes", s.EmailLogMaxBytes,
+		EmailLogMaxBytesFloor, EmailLogMaxBytesCeiling)
 	bytesInRange(&p, path, "store_max_bytes", s.StoreMaxBytes,
 		StoreMaxBytesFloor, StoreMaxBytesCeiling)
 	// A LIMIT SMALLER THAN THE CEILINGS DECLARED INSIDE IT fails the boot: the broker
@@ -1912,8 +1922,8 @@ func (s *Stream) validate(path Path) error {
 				"artifact_data_log_max_bytes %d + assistant_log_max_bytes %d + "+
 				"chat_log_max_bytes %d + executor_log_max_bytes %d + "+
 				"code_log_max_bytes %d + access_log_max_bytes %d + "+
-				"atlas_log_max_bytes %d + advisor_log_max_bytes %d = %d): the "+
-				"broker refuses a stream "+
+				"atlas_log_max_bytes %d + advisor_log_max_bytes %d + "+
+				"email_log_max_bytes %d = %d): the broker refuses a stream "+
 				"whose ceiling it cannot back, so this node would fail to "+
 				"provision one of them. Raise store_max_bytes, or lower the "+
 				"ceilings, and leave headroom, because the state logs reserve only "+
@@ -1922,7 +1932,7 @@ func (s *Stream) validate(path Path) error {
 			s.StoreMaxBytes, s.TrackerLogMaxBytes, s.PagesLogMaxBytes, s.IamLogMaxBytes, s.UsageLogMaxBytes,
 			s.ArtifactsLogMaxBytes, s.ArtifactDataLogMaxBytes, s.AssistantLogMaxBytes,
 			s.ChatLogMaxBytes, s.ExecutorLogMaxBytes, s.CodeLogMaxBytes, s.AccessLogMaxBytes,
-			s.AtlasLogMaxBytes, s.AdvisorLogMaxBytes, declared)
+			s.AtlasLogMaxBytes, s.AdvisorLogMaxBytes, s.EmailLogMaxBytes, declared)
 	}
 	p.wrap(s.TrackerRetention.validate(at(path, "tracker_retention")))
 	// Refused here rather than at the broker, which validates an advertise address

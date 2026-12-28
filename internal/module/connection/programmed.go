@@ -254,7 +254,7 @@ func (s *session) offer(ctx context.Context) (*ask.OptionsAnswer, error) {
 		s.unoffered = s.refusal(refused) // for the next agent as well
 		return nil, s.unoffered
 	}
-	if errors.Is(err, ask.ErrNobody) {
+	if s.nobody = errors.Is(err, ask.ErrNobody); s.nobody {
 		answer, err = s.unseen(), nil
 	}
 	if err != nil {
@@ -330,6 +330,25 @@ func (s *session) fromProgram(ctx context.Context, out seataccess.Options) (seat
 		put(&out.ScopeGroups, e.Value, e.Group)
 	}
 	return out, nil
+}
+
+// SpendAccounts implements [seataccess.Spender]. A module without `spend` is asked nothing.
+func (s *session) SpendAccounts(ctx context.Context) (accounts []seataccess.SpendAccount, unlisted string, err error) {
+	if s.Module.Spend == nil {
+		return nil, "", nil
+	}
+	answer, err := s.offer(ctx)
+	switch {
+	case err != nil:
+		return nil, "", err
+	case s.nobody:
+		return nil, "Once an agent is on here, this lists the accounts " + s.Module.Title + " shows it.", nil
+	}
+	accounts = make([]seataccess.SpendAccount, 0, len(answer.Spend))
+	for _, a := range answer.Spend {
+		accounts = append(accounts, seataccess.SpendAccount{ID: a.ID, Name: a.Name, Currency: a.Currency})
+	}
+	return accounts, "", nil
 }
 
 // levels is what the program listed, for the name of one.

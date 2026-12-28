@@ -31,6 +31,7 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 			Label: provenance.ExecutorSession("swe"), TakesMessages: true}
 	}
 	runs := []RunAround{same, own("run-c", "seat", "bob"), own("run-d", "own", ""), own("run-e", "stranger", ""),
+		own("run-f", "outsider", ""),
 		{Turn: "run-q", Seat: "qa", Stage: "running", Item: "ENG-2", Title: "qa's plan"},
 		{Turn: "run-r", Seat: "qa", Stage: "running", SameConversation: true, Title: "qa's plan"}}
 	got := RunsAround(runs, token, RunsMeet{})
@@ -43,6 +44,7 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 		"turn `run-c` (this seat), a run for `bob`, parked on question, on work item ENG-2, in a chatlet conversation, branch `plan`:\n",
 		"turn `run-d` (this seat), your seat's own work, parked on question",
 		"turn `run-e` (this seat), a run for somebody the company does not know, parked on question",
+		"turn `run-f` (this seat), a run for somebody outside the company who wrote an email, parked on question",
 		"turn `run-q` (seat qa), a run for another requester, running, on work item ENG-2\n",
 		"turn `run-r` (seat qa), a run for another requester, running, in this conversation",
 	} {
@@ -51,14 +53,15 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 		}
 	}
 	fences := provenance.Fences(got, token)
-	for i, title := range []string{"add the logout button", "plan of run-c", "plan of run-d", "plan of run-e"} {
-		if len(fences) != 4 || !strings.Contains(fences[i], title) {
+	for i, title := range []string{"add the logout button", "plan of run-c", "plan of run-d", "plan of run-e",
+		"plan of run-f"} {
+		if len(fences) != 5 || !strings.Contains(fences[i], title) {
 			t.Errorf("the titles are fenced as %q, want one fence each", fences)
 			break
 		}
 	}
 	const judged = "Your own seat's are shown whole"
-	if !strings.Contains(got, judged) || strings.Contains(RunsAround([]RunAround{same, runs[4]}, token, RunsMeet{}), judged) {
+	if !strings.Contains(got, judged) || strings.Contains(RunsAround([]RunAround{same, runs[5]}, token, RunsMeet{}), judged) {
 		t.Errorf("a run is told that it sees its seat's runs whoever asked, with one for somebody else and without:\n%s", got)
 	}
 }

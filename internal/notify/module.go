@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -89,8 +91,10 @@ type ModuleOptions struct {
 
 	Follows ModuleFollows
 
-	// Counter counts across the fleet, since a loop's turns run on any node.
+	// Counter counts across the fleet, since a loop's turns run on any node, and
+	// Claims is the fleet's too, since so does what handles an event's copies.
 	Counter coord.Counter
+	Claims  coord.Claims
 
 	// Org is the company, whose units have the projects and the page spaces that an
 	// event names.
@@ -107,9 +111,9 @@ func NewModule(o ModuleOptions) (Parser, Prompt, error) {
 		return nil, nil, errors.New("notify: a module's parser needs the name of its connection")
 	case o.Definition == nil || o.Definition.Webhook == nil:
 		return nil, nil, fmt.Errorf("notify: the module of %q has no webhook, so nothing of it is parsed", o.Connection)
-	case o.Setting == nil, o.Follows == nil, o.Counter == nil, o.Org == nil:
-		return nil, nil, fmt.Errorf("notify: the parser of %q needs its settings, its follows, its counter and the "+
-			"company", o.Connection)
+	case o.Setting == nil, o.Follows == nil, o.Counter == nil, o.Claims == nil, o.Org == nil:
+		return nil, nil, fmt.Errorf("notify: the parser of %q needs its settings, its follows, its counter, its claims "+
+			"and the company", o.Connection)
 	}
 	if o.Now == nil {
 		o.Now = time.Now
@@ -201,18 +205,66 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 
 	out := make([]Routed, 0, len(wakes))
 	for _, wake := range wakes {
+		id := moduleWakeID(p.Connection, reading.ID, wake.Handle)
+		if p.elsewhere(ctx, id, w.Handle) {
+			continue
+		}
 		if wake.Because == "" && slices.ContainsFunc(company.Followers,
 			func(f deliver.Follower) bool { return f.Handle == wake.Handle }) {
 			// The one reason the engine knows better than the file does.
 			wake.Because = "You are in this conversation"
 		}
-		routed := Routed{Inbound: p.inbound(reading, wake), To: Recipient{Handle: wake.Handle}}
+		routed := Routed{Inbound: p.inbound(reading, wake), To: Recipient{Handle: wake.Handle}, WakeID: id}
 		if reading.By == "" && !p.allow(ctx, wake.Handle, thread) {
 			routed.Refused = ReasonNobodyActed
 		}
 		out = append(out, routed)
 	}
 	return Sequence(out, Sequenced{At: reading.At, Late: ModuleDeliveryWindow}), nil
+}
+
+// moduleWakeID is the id of the wake that an event, by the app's own id for it, is to one
+// agent: the same whichever address the event came to, whenever the app sends it again and
+// on every node. Nil, which takes the delivery's ([DeliveryWakeID]), where the message has
+// no id.
+func moduleWakeID(connection, event, handle string) uuid.UUID {
+	if event == "" {
+		return uuid.Nil
+	}
+	// The app's words LAST, so that no id of one agent's reads as another's.
+	return uuid.NewSHA1(moduleWakeNamespace, []byte(connection+"\x00"+handle+"\x00"+event))
+}
+
+// moduleWakeNamespace scopes the ids [moduleWakeID] makes, fixed as
+// [deliveryWakeNamespace] is.
+var moduleWakeNamespace = uuid.MustParse("5d0f7a3e-9c41-5b8e-b1d6-2e7a4c90f318")
+
+// elsewhere reports whether a copy of the event that came to the other address has this
+// agent already: its own and the company's both name it, and either may come first.
+//
+// ONE ID IS ONE WAKE to the seat's inbox and the completion ledger, but they come after
+// what counts an agent's wakes ([moduleParser.allow], the seat's rate limit). What gets by
+// here is theirs to catch: a copy that is late or handled again, or one that comes while
+// the store is away.
+//
+// TWO CLAIMS, since a delivery whose wake was not published is handled again: the claim of
+// its own address tells it that the one on the wake is its own. The wake's ends first, or
+// a delivery handled again between their ends would be let go of as another's copy.
+func (p *moduleParser) elsewhere(ctx context.Context, wake uuid.UUID, address string) bool {
+	if wake == uuid.Nil || len(p.Definition.Webhook.Addresses) < 2 {
+		return false
+	}
+	key := "module-wake|" + wake.String()
+	fresh, err := p.Claims.Claim(ctx, key+"|"+address, coord.MaxClaimTTL)
+	if err == nil {
+		var first bool
+		if first, err = p.Claims.Claim(ctx, key, coord.ClaimTTL); err == nil {
+			return fresh && !first
+		}
+	}
+	log.WarnContext(ctx, "module_copy_unclaimed", "source", p.Connection, "error", err,
+		"detail", "the event is handled at both addresses, and counts twice for an agent it reaches at both")
+	return false
 }
 
 // followers are the agents in a conversation already.

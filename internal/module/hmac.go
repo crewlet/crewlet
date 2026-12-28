@@ -9,33 +9,46 @@ import (
 	"slices"
 )
 
-// HMAC is the hash of a text under a secret: what proves a delivery ([Proof]), or
-// what shows with a request that its sender has a second secret ([Auth]).
-type HMAC struct {
+// Signature is the hash of a text under a secret: what proves a delivery ([Proof]), or
+// what shows with a request that its sender has a second secret ([HMAC]).
+type Signature struct {
 	Hash Hash
 
 	// Value is how the hash is written, {hex} or {base64}, and Signs the text it
 	// covers.
 	Value Template
 	Signs Template
+}
+
+// keys read s, whose text names the places of covered.
+func (s *Signature) keys(covered spot) keys {
+	return keys{
+		"hash": func(v at) { s.Hash = oneOf(v, Hashes) },
+		"value": func(v at) {
+			s.Value = v.template(maxLabel, spot{own: []string{"hex", "base64"}})
+			if !s.Value.IsZero() && len(s.Value.Places()) != 1 {
+				v.fail("is not one signature: it holds {hex} or {base64}, once")
+			}
+		},
+		"signs": func(v at) { s.Signs = v.template(maxValue, covered) },
+	}
+}
+
+// HMAC is a signature made for each request ([Auth]).
+type HMAC struct {
+	Signature
 
 	// Secret is the one place holding the secret.
 	Secret Template
 }
 
-// keys read h: its text names the places of covered, and its secret stands in secret.
-func (h *HMAC) keys(covered, secret spot) keys {
-	return keys{
-		"hash": func(v at) { h.Hash = oneOf(v, Hashes) },
-		"value": func(v at) {
-			h.Value = v.template(maxLabel, spot{own: []string{"hex", "base64"}})
-			if !h.Value.IsZero() && len(h.Value.Places()) != 1 {
-				v.fail("is not one signature: it holds {hex} or {base64}, once")
-			}
-		},
-		"signs":  func(v at) { h.Signs = v.template(maxValue, covered) },
-		"secret": func(v at) { h.Secret = v.signingSecret(secret) },
-	}
+// hmac reads a hash of one value under another, beside the credential of a request.
+func (a at) hmac(s spot) *HMAC {
+	var h HMAC
+	known := h.keys(s)
+	known["secret"] = func(v at) { h.Secret = v.signingSecret(s) }
+	a.object(known, "hash", "signs", "secret", "value")
+	return &h
 }
 
 // signingSecret reads the one place of the secret that something is signed under.

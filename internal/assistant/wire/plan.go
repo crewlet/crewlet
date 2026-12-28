@@ -146,16 +146,17 @@ type PlanDropped struct {
 type PlanStep struct {
 	// ID is the step's identity within its plan: the requirement it answers,
 	// or the guide step's position ("step-3") for one answering none.
-	ID    string `json:"id"`
-	Title string `json:"title"`
-	// Authored says an installed module's file words the title: a model reads it
-	// as its author's, never as the engine's.
-	Authored bool          `json:"authored,omitempty"` //wiregate:absent-is-false the engine or the plan's own author words most steps
-	Where    string        `json:"where"`
-	Kind     PlanStepKind  `json:"kind"`
-	State    PlanStepState `json:"state"`
+	ID    string        `json:"id"`
+	Title string        `json:"title"`
+	Where string        `json:"where"`
+	Kind  PlanStepKind  `json:"kind"`
+	State PlanStepState `json:"state"`
 	// Text is the step in plain words, as the setup's guide says it.
 	Text string `json:"text,omitempty"`
+	// Says is what an installed module's file has done at the step, sentence by
+	// sentence in its order, none for a step no file words. A model reads them as
+	// their author's, never as the engine's.
+	Says []string `json:"says,omitempty"`
 	// Field is the requirement the step answers, "" for none; Label its
 	// name on the form.
 	Field string `json:"field,omitempty"`
@@ -392,7 +393,7 @@ type PlanCheck struct {
 	Outcome PlanCheckOutcome `json:"outcome"`
 	Said    string           `json:"said"`
 	At      string           `json:"at"`
-	// Authored says an installed module's file words part of Said, as [PlanStep.Authored].
+	// Authored says an installed module's file words part of Said, as it does [PlanStep.Says].
 	Authored bool `json:"authored,omitempty"` //wiregate:absent-is-false the engine words most checks
 }
 

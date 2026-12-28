@@ -19,6 +19,7 @@ import (
 var limitCases = []suiteCase{
 	{"WhatHoldsAPlaceAlwaysGoes", whatHoldsAPlaceAlwaysGoes},
 	{"NewWritersLeaveTheRest", newWritersLeaveTheRest},
+	{"AFileTakesItsRoomOnce", aFileTakesItsRoomOnce},
 	{"NewWritersLeaveRoomForAnswers", newWritersLeaveRoomForAnswers},
 	{"NewWritersWakeAnAgentThreeAtATime", newWritersWakeThreeAtATime},
 	{"ThreeStoppedEmailsShutAWriterOut", threeStoppedEmailsShutAWriterOut},
@@ -141,15 +142,6 @@ func newWritersLeaveTheRest(w *world) {
 	if s := w.look(large(person("ada"))); s.Room.May != email.MayLater || s.Room.Limit != book.LimitSpace {
 		w.Errorf("the space is full: %s", words(s))
 	}
-	two := large(person("ada")) // of which each agent gets its own
-	two.Size = 4_000
-	if s := w.look(two); s.Room.May != email.MayYes {
-		w.Errorf("4,000 bytes for one agent find no room: %s", words(s))
-	}
-	two.To = append(two.To, email.Target{Agent: "ben"}, email.Target{Agent: "carl"})
-	if s := w.look(two); s.Room.Limit != book.LimitSpace {
-		w.Errorf("4,000 bytes for each of three agents: %s", words(s))
-	}
 	if u := w.used("", book.CounterBytes, ""); u.Used < before+90_000 || u.Ceiling != 100_000 {
 		w.Errorf("the space: %+v", u)
 	}
@@ -167,6 +159,33 @@ func newWritersLeaveTheRest(w *world) {
 	}
 	// Whoever has an answer coming gets it, also from a full store.
 	w.answered(w.list(email.Filter{Agent: "maya", States: []email.State{email.StateAccepted}})[0])
+}
+
+// An email to several agents is one file, and takes its room once: a stranger who writes to
+// ten agents uses up no more of it than one who writes to one. Each row has its part of it,
+// and gives that back when it is deleted.
+func aFileTakesItsRoomOnce(w *world) {
+	w.set(func(l *book.Limits) { l.Space = 100_000 })
+	a := w.mail(tom)
+	for i := range 10 {
+		a.To = append(a.To, email.Target{Agent: fmt.Sprintf("agent%d", i)})
+	}
+	a.Size, a.Original = 45_001, strings.NewReader(strings.Repeat("x", 45_001))
+	whole := int(a.Size) + len(a.Copy)
+	w.accepted(w.take(fine(a)))
+	for _, counter := range []string{book.CounterBytes, book.CounterBytesNew} {
+		if used := w.used("", counter, "").Used; used < whole || used > whole+len(a.To) {
+			w.Errorf("%s: a file of %d bytes that ten agents have takes %d", counter, whole, used)
+		}
+	}
+	for left := len(a.To) - 1; left >= 0; left-- {
+		if n, err := w.book.Delete(w.Context(), email.Filter{Agent: a.To[left].Agent, States: email.States}); err != nil || n != 1 {
+			w.Fatalf("delete one of the copies: %d, %v", n, err)
+		}
+		if used, most := w.used("", book.CounterBytes, "").Used, (whole/len(a.To)+1)*left; used > most || left > 0 && used == 0 {
+			w.Errorf("%d of ten rows take %d bytes, want %d", left, used, most)
+		}
+	}
 }
 
 // A new writer's email takes a place for its answer. NEW WRITERS TOGETHER TAKE AT MOST HALF OF

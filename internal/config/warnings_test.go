@@ -475,11 +475,11 @@ func TestAnOperatorFloorNamesEveryCeilingThatWillRefuse(t *testing.T) {
 			ceilings = append(ceilings, "`stream."+name+"`")
 		}
 	}
-	// A FLOOR: thirteen logs' ceilings today, the Dashboard Assistant's,
+	// A FLOOR: fourteen logs' ceilings today, the Dashboard Assistant's,
 	// chat's, the executor log's and the code log's among them, and a
 	// reflection that matched nothing would let any message pass.
-	if len(ceilings) < 13 {
-		t.Fatalf("config.Stream declares %v, fewer than the thirteen state logs' "+
+	if len(ceilings) < 14 {
+		t.Fatalf("config.Stream declares %v, fewer than the fourteen state logs' "+
 			"ceilings, so this compares nothing", ceilings)
 	}
 	for _, want := range append(ceilings, "`backup_age`") {

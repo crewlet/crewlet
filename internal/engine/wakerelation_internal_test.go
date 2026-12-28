@@ -22,9 +22,10 @@ import (
 )
 
 // A WAKE'S RELATION IS DECIDED BY IDENTITY ALONE, the first that holds: another run
-// of the seat, whomever it wrote for; the run's requester; a lead of the seat by the
-// chart (a seat or a person, never a credential); outside the company (an actor the
-// registry resolved to nobody, whoever wrote the words it carries); else a colleague.
+// of the seat, whomever it wrote for; the run's requester, an outsider by their email
+// thread alone; a lead of the seat by the chart (a seat or a person, never a credential,
+// nor one writing for an outsider); outside the company (an actor the registry resolved to
+// nobody, whoever wrote the words it carries); else a colleague.
 // A display name decides nothing. A write for the requester under another pin is its
 // writer's as they are, and says so; one under the run's pin is the requester's, and
 // its header says its writer wrote it for them, never that they are them.
@@ -45,6 +46,8 @@ func TestAWakesRelationIsDecidedByIdentityAlone(t *testing.T) {
 	colleague := provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}
 	external := provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustExternal}
 	stranger := types.CanonicalIdentity{ExternalID: "U0STRANGER", Platform: "slack", DisplayName: "lead"}
+	outsiders := sandbox.PendingRun{AgentHandle: "swe", ConversationKey: bob.Login, WorkingFor: bob}
+	emailer := types.CanonicalIdentity{ExternalID: "bob@example.com", Platform: types.EmailSource, DisplayName: "Bob"}
 	for _, tc := range []struct {
 		name     string
 		run      sandbox.PendingRun
@@ -84,6 +87,17 @@ func TestAWakesRelationIsDecidedByIdentityAlone(t *testing.T) {
 			true},
 		{"a colleague writing for the requester under another pin", pinned,
 			wakeOrigin{requester: "ceo", workingFor: chiefUnder()}, colleague, steer.RelationColleague, true},
+		{"the outsider the run works for", outsiders, wakeOrigin{sender: emailer, workingFor: bob}, external,
+			steer.RelationRequester, false},
+		{"a colleague writing for that outsider", outsiders, wakeOrigin{requester: "ceo", workingFor: bob},
+			colleague, steer.RelationRequester, false},
+		{"another outsider", outsiders, wakeOrigin{sender: emailer, workingFor: mia}, external,
+			steer.RelationOutside, false},
+		{"an outsider the run does not work for", run, wakeOrigin{sender: emailer, workingFor: bob}, external,
+			steer.RelationOutside, false},
+		{"a lead writing for an outsider the run does not work for", run, wakeOrigin{requester: "boss",
+			sender: types.CanonicalIdentity{Handle: "boss"}, workingFor: bob}, colleague, steer.RelationColleague,
+			false},
 		{"a write for the requester under the run's pin", pinned,
 			wakeOrigin{requester: "ceo", workingFor: chiefUnder(iam.GrantWorklet)}, colleague,
 			steer.RelationRequester, false},

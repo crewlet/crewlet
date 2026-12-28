@@ -64,7 +64,9 @@ type Limits struct {
 	// Now is the log's clock, and Windows the company's day, week and month.
 	Now     time.Time
 	Windows coord.Windows
-	// Domain is what stands behind the @ of the company's addresses.
+	// Domain is what stands behind the @ of the company's addresses. A company that has taken
+	// email out of its settings has none. Then no email of ours is written, tried or answered,
+	// and everything else goes on.
 	Domain string
 	// Received and Sent are the ceilings of the whole company, nil where there is none.
 	Received, Sent coord.Caps
@@ -76,14 +78,12 @@ type Limits struct {
 	Space int64
 }
 
-// Validate says what is missing of l. Every decision asks it first, since a limit that
-// was not given must not read as none.
+// Validate says what is missing of l. Every decision that is held to a limit asks it first,
+// since one that was not given must not read as none.
 func (l Limits) Validate() error {
 	switch {
 	case l.Now.IsZero():
 		return errors.New("book: Limits.Now is not set: a decision needs the clock of the log")
-	case l.Domain == "":
-		return errors.New("book: Limits.Domain is not set: an email of ours needs what stands behind the @")
 	case l.Agent == nil || l.Agents == nil:
 		return errors.New("book: Limits.Agent or Limits.Agents is not set: every agent has ceilings of its own")
 	case l.Space <= 0:

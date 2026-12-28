@@ -561,13 +561,6 @@ func (a at) auth(name string) Auth {
 	return auth
 }
 
-// hmac reads a hash of one value under another, beside the credential of a request.
-func (a at) hmac(s spot) *HMAC {
-	var h HMAC
-	a.object(h.keys(s, s), "hash", "signs", "secret", "value")
-	return &h
-}
-
 // sigv4 reads whose key signs a request whole, and what for.
 func (a at) sigv4(s spot) *SigV4 {
 	var out SigV4
