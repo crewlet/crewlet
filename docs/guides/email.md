@@ -10,7 +10,7 @@ How to give your agents an email address each, in the order you do it. [Agents' 
 |---|---|
 | A domain for the agents | one below your own that carries no other mail, such as `agents.example.com`, and access to its DNS entries |
 | A server | Linux 5.13 or newer with Landlock switched on, and a public IPv4 address |
-| Memory | 5 GiB for a server that does nothing but email, 12 GiB for one where agents work as well ([Memory lines](../reference/memory.md#every-line) says what the least is) |
+| Memory | 5 GiB for a server that does nothing but email, 12 GiB for one where agents work as well, both with models that run in Claude Code ([Memory lines](../reference/memory.md#every-line) says what the least is) |
 | Port 25 | open in both directions. [Many hosts](../concepts/email.md#port-25) open it only once you ask, and some never do |
 | Two models | that check every email, best from two makers |
 | Agents in containers | email is refused while an agent's commands can run on the engine's own machine (`direct`), and no server opens its door where they run in pods on Kubernetes |
@@ -61,6 +61,7 @@ It shows both models some 90 invented emails, and says which good ones they woul
    [Service]
    AmbientCapabilities=CAP_NET_BIND_SERVICE
    ```
+5. **Install and sign in what runs the two checking models**, since they check on this very server. `crewlet llm doctor big` says whether one works there, and what it lacks.
 
 ## 4. Keep the agents' containers from port 25
 
