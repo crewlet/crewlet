@@ -361,10 +361,11 @@ them to a data node that fell behind. No key narrows it.
 **A stateless satellite holds none of it.** Its store is scratch, and every
 question its seats ask about the estate, the identity directory's included, is
 a request to a data node. What an email says it seals and opens itself, in the
-object store, so that no text of one is ever in such a request. Whose Slack member or Jira account counts as a
-colleague depends on who holds each human seat and whether they are suspended,
-so it asks a data node that, floored on the identity log, and rereads every
-thirty seconds. Until it has read the directory once it withholds its human
+object store, so it is in no such request; who wrote to whom and the subject
+are, signed and [not encrypted](deployment.md#the-fleets-broker-admits-only-its-own-nodes).
+Whose Slack member or Jira account counts as a colleague depends on who holds
+each human seat and whether they are suspended, so it asks a data node that,
+floored on the identity log, and rereads every thirty seconds. Until it has read the directory once it withholds its human
 seats from routing, because the org chart alone would attribute a suspended
 person's word to their seat.
 
