@@ -148,7 +148,7 @@ func shown(name string) words.Said {
 // the entries then list no other.
 func Named(ctx context.Context, w Want, dns mailproof.Resolver) Want {
 	j := judge{Want: w.whole(), dns: dns}
-	if at, err := j.points(ctx); err == nil {
+	if at, err := j.points(ctx, j.Server); err == nil {
 		if ours := both(w.Addresses, at); len(ours) > 0 {
 			w.Addresses = ours
 		}
@@ -165,11 +165,11 @@ func both(some, others []netip.Addr) (in []netip.Addr) {
 	return in
 }
 
-// points is the IPv4 addresses that Server points to, none where it has none.
-func (j judge) points(ctx context.Context) ([]netip.Addr, error) {
+// points is the IPv4 addresses that host points to, none where it has none.
+func (j judge) points(ctx context.Context, host string) ([]netip.Addr, error) {
 	ctx, cancel := context.WithTimeout(ctx, aQuestion)
 	defer cancel()
-	found, err := j.dns.LookupNetIP(ctx, "ip4", j.Server+".")
+	found, err := j.dns.LookupNetIP(ctx, "ip4", strings.TrimSuffix(host, ".")+".")
 	if err != nil && !isNone(err) {
 		return nil, err
 	}
@@ -183,7 +183,7 @@ func (j judge) points(ctx context.Context) ([]netip.Addr, error) {
 // lead is where Server points to. Where that says nothing of who is there, it is settled by the
 // answer to test.
 func (j judge) lead(ctx context.Context, test string) (at []netip.Addr, settled *coord.MailTest) {
-	at, err := j.points(ctx)
+	at, err := j.points(ctx, j.Server)
 	inside := slices.IndexFunc(at, func(a netip.Addr) bool { return !httpx.Public(a) })
 	var said coord.MailTest
 	switch {
