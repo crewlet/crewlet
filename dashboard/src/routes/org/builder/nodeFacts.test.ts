@@ -148,7 +148,7 @@ describe("the engine's answers about a node", () => {
 describe("integrations", () => {
   test("a tool is connected when its block is present, whatever it holds", () => {
     const company = fixtureCompany();
-    expect(isConnected({ integrations: { aws: {} } }, "aws")).toBe(true);
+    expect(isConnected({ integrations: { google_cloud: {} } }, "google_cloud")).toBe(true);
     expect(isConnected(company, "slack")).toBe(false);
     expect(isConnected({ integrations: { jira: { enabled: false } } }, "jira")).toBe(true);
   });
@@ -208,12 +208,12 @@ describe("credentials", () => {
     doc.integrations = {
       ...doc.integrations,
       atlassian: { org_id: "acme" },
-      aws: { provisioning: { slug: "acme" } },
+      google_cloud: { provisioning: { provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com" } },
     };
     doc.units![0]!.roles![1]!.integrations = {
       confluence: { enabled: true },
     };
-    doc.units![1]!.roles![0]!.integrations = { aws: { enabled: true, level: "operate" } };
+    doc.units![1]!.roles![0]!.integrations = { google_cloud: { enabled: true, level: "operator" } };
     // The engine refuses a seat key in mcp_env, so it names no account.
     doc.units![0]!.children![0]!.roles![0]!.mcp_env = { jira: { JIRA_API_TOKEN: "${SRE_JIRA}" } };
     doc.units![0]!.children![0]!.roles![0]!.integrations = { jira: { enabled: false } };
@@ -224,7 +224,7 @@ describe("credentials", () => {
       return found.node;
     };
     expect(vendorIdentities(state, seat("seat:dev"))).toEqual(["its Atlassian account"]);
-    expect(vendorIdentities(state, seat("seat:account-executive"))).toEqual(["its AWS IAM role"]);
+    expect(vendorIdentities(state, seat("seat:account-executive"))).toEqual(["its Google Cloud service account"]);
     // Connected tools, a block that is off and a stale credential: no enrolment.
     expect(vendorIdentities(state, seat("seat:sre"))).toEqual([]);
 
@@ -245,33 +245,9 @@ describe("credentials", () => {
     expect(qa?.kind === "seat" && vendorIdentities(added, qa.node)).toEqual([]);
   });
 
-  // AN AWS ROLE OUTLIVES ITS SEAT: the engine denies it everything when the
-  // seat goes and deletes it only when somebody removes it, so a seat enrolled
-  // at AWS names it, and one not enrolled names nothing.
-  test("an AWS seat names its IAM role to decommission", () => {
-    const doc = fixtureCompany();
-    doc.integrations = {
-      ...doc.integrations,
-      aws: { enabled: true, provisioning: { region: "us-east-2" } },
-    };
-    const role = doc.units![0]!.children![0]!.roles![0]!;
-    role.integrations = { aws: { enabled: true, level: "read" } };
-    const on = keyedState(doc);
-    const sre = locate(on.draft, "seat:sre");
-    if (sre?.kind !== "seat") throw new Error("seat:sre");
-    expect(TOOL_NAMES.aws).toBe("AWS");
-    expect(vendorIdentities(on, sre.node)).toEqual(["its AWS IAM role"]);
-    role.integrations = { aws: { enabled: false, level: "read" } };
-    const off = keyedState(doc);
-    const offSeat = locate(off.draft, "seat:sre");
-    if (offSeat?.kind !== "seat") throw new Error("seat:sre");
-    expect(vendorIdentities(off, offSeat.node)).toEqual([]);
-  });
-
   // A GOOGLE CLOUD SERVICE ACCOUNT OUTLIVES ITS SEAT: the engine disables it
   // when the seat goes and deletes it only when somebody removes it, so a seat
-  // enrolled at Google Cloud names it. One not enrolled names nothing, by the
-  // rule AWS's roles follow.
+  // enrolled at Google Cloud names it. One not enrolled names nothing.
   test("a Google Cloud seat names its service account to decommission", () => {
     const doc = fixtureCompany();
     doc.integrations = {
@@ -313,7 +289,7 @@ describe("credentials", () => {
       },
     };
     const role = doc.units![0]!.children![0]!.roles![0]!;
-    role.integrations = { ssh: { enabled: true, level: "operate", hosts: ["api-1"] } };
+    role.integrations = { ssh: { enabled: true, level: "operator", hosts: ["api-1"] } };
     const on = keyedState(doc);
     const sre = locate(on.draft, "seat:sre");
     if (sre?.kind !== "seat") throw new Error("seat:sre");

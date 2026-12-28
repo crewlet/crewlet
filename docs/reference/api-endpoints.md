@@ -2855,7 +2855,7 @@ A `secret`'s **credential** is never echoed. Its `value` carries the field's `${
 
 `mintable` means the engine can generate the value, so nobody is asked to invent it. **No route here ever returns a credential.** Most minted values are a random token; a field that signs takes an ES256 key, an ECDSA P-256 private key in PKCS#8 PEM, sealed whole and never shown. Where a person must hand the vendor something made from a minted value, the field carries `public`: `{"text": ..., "language": "sh"}`, text rendered from the public half alone (a key set, or a command block holding it), drawn as code to copy, with `drawn_from`: the fields whose saved answers the text is drawn from, so a form puts the block away while one of them holds an unsaved change. A `live` view is instead redrawn from what the form holds through `POST /setup/integrations/{kind}/draw`, so it never waits on a save; a `mint_first` value is generated when the form opens (an `inputs` call carrying only `generate`), so its block shows before anything is typed. A requirement whose public view would hold the value itself or any private key is never sent.
 
-`printed_by` names the field whose `public` block, run at the vendor, prints this value (Google Cloud's `provider`, AWS's `connection`). Such a field is `required`, so the integration stays unfinished until it is pasted, and it never holds a save of the answers before it: the block is drawn from what is saved, so the Save that mints its key, or changes an answer it is drawn from, leaves the printed field as it is.
+`printed_by` names the field whose `public` block, run at the vendor, prints this value (Google Cloud's `provider`). Such a field is `required`, so the integration stays unfinished until it is pasted, and it never holds a save of the answers before it: the block is drawn from what is saved, so the Save that mints its key, or changes an answer it is drawn from, leaves the printed field as it is.
 
 `multiline` marks a value that spans lines, a PEM private key, which a form draws in a box that keeps line breaks; `accept` names the file types it comes in (`.pem,.key`), for a file picker. A PEM key whose line breaks a one-line box dropped, or turned into spaces, is taken: its line breaks are written back before it is judged and sealed, and anything that is not one key of the field's kind is still refused.
 
@@ -2988,7 +2988,6 @@ What each surface checks, and with what:
 | Surface | Checkable | Read-only call | Proved later, by the vendor's first delivery |
 |---|---|---|---|
 | `atlassian` | `api_key`, against `org_id` | one page of the organization's service accounts, which a scoped key is refused | |
-| `aws` | `connection`, with `slug`, `home_region`, the held `certificate_authority` and `atlas_read` | in parts, a refusal listing each part `Passed` up to the one `Failed`: Sign-in (IAM Roles Anywhere as the provisioner), Stack read, Stack version, Identity split, Policies and roles | |
 | `confluence` | `token`, with `email` on Cloud | `GET /rest/api/user/current` | `webhook_token` (Cloud), `webhook_secret` (Data Center) |
 | `github` | `token`, at `url` for Enterprise Server | `GET /user` | `webhook_secret` |
 | `google_cloud` | `provider`, with `provisioner` and the held `federation_key` | in parts, a refusal listing each part `Passed` up to the one `Failed`: Federation, Acting as the provisioner, the identity project's APIs, the provisioner's grants, the identity project's accounts, prepared projects | |
@@ -3376,10 +3375,9 @@ following a link, so the dashboard asks the begin route above for one and
 submits a form.
 ### Each agent's access to an integration
 
-Every integration that has an account or credential per agent (Slack, Atlassian for Jira and Confluence, GitHub, AWS, Google Cloud and SSH) has an Agents tab; these routes are what it reads and writes. Each agent seat's setting lives in the company document under `roles[].integrations.<lane>`, in the vendor's own terms: whether the agent is on, its role or level as the identifier the vendor's API takes, GitHub's permissions, and the scope it is narrowed to.
+Every integration that has an account or credential per agent (Slack, Atlassian for Jira and Confluence, GitHub, Google Cloud and SSH) has an Agents tab; these routes are what it reads and writes. Each agent seat's setting lives in the company document under `roles[].integrations.<lane>`, in the vendor's own terms: whether the agent is on, its role or level as the identifier the vendor's API takes, GitHub's permissions, and the scope it is narrowed to.
 
 - Level identifiers: a Jira project role id.
-- AWS: `read`, `operate` or `administer`, each a set of Crewlet's customer managed policies.
 - Google Cloud: `viewer`, `operator` or `administer`, each a fixed set of Google's roles.
 - SSH: `read` or `operate`; operate needs a step-up.
 - Scope: Google Cloud's is the project IDs the level is granted on, SSH's the host ids the agent may reach; each names at least one while the agent is on.
@@ -3442,7 +3440,7 @@ Each seat lane's `tool` says whether the agent can use its credential through a 
 
 A `waiting` tool also carries `tool_reason`, a sentence in the engine's words, where it waits on the vendor applying a grant the last sync wrote (a new account not yet grantable, a grant not yet in effect): that sync ended `ok`, since nobody owes a step, and the tool reads as it otherwise would once the vendor's stated wait ends.
 
-A seat lane whose integration puts anything in the agent's own box while it is on (GitHub's token for git, AWS's CLI, Google Cloud's gcloud) also carries `box`, what Crewlet puts there, by reference as configured and never by value; it is absent for a seat that is off.
+A seat lane whose integration puts anything in the agent's own box while it is on (GitHub's token for git, Google Cloud's gcloud) also carries `box`, what Crewlet puts there, by reference as configured and never by value; it is absent for a seat that is off.
 
 - `env` lists every variable by name, a credential (GitHub's `GITHUB_TOKEN`) set to the seat's own sealed or issued name, or a non-secret setting: `{"env": [{"name": "GITHUB_TOKEN", "value": "${GITHUB_APP_TOKEN_QA}"}]}`. A line of the seat's own overrides a setting of the same name; one under a credential's name is ignored ([An agent's own integration credentials](../concepts/code-sandbox.md#an-agents-own-integration-credentials)).
 - `files` lists the files the engine writes into the box itself, by path under the box's home, each with its reference as configured and never its value, and `rewritten` where the completion poll keeps it current: `{"path": ".config/crewlet/token", "value": "${VENDOR_TOKEN_QA}",
@@ -11247,7 +11245,7 @@ Every count is over **one window**, from `traffic_since` (inclusive) to the inst
 }
 ```
 
-`tools` is **one roll-up per tool** this build serves (`slack`, `atlassian` for the organization, Confluence, Jira and the Forge relay, `github`, `aws`, `google_cloud`, `ssh`), configured or not, then one per [module](../getting-started/configuration.md#modules) the company installed and per connection to one, by its name. `state` is `attention` (a person has to act), `not_connected` (configured and not working yet with nobody owing anything, or this node could not read the status), `connected` or `not_in_use` (no block, or every block switched off; `label` says which). `label` is the state in a reader's words, `reason` one sentence on why, `surface` the surface it was taken from. The rules are [One state per tool](../concepts/integration-reconcile.md#one-state-per-tool).
+`tools` is **one roll-up per tool** this build serves (`slack`, `atlassian` for the organization, Confluence, Jira and the Forge relay, `github`, `google_cloud`, `ssh`), configured or not, then one per [module](../getting-started/configuration.md#modules) the company installed and per connection to one, by its name. `state` is `attention` (a person has to act), `not_connected` (configured and not working yet with nobody owing anything, or this node could not read the status), `connected` or `not_in_use` (no block, or every block switched off; `label` says which). `label` is the state in a reader's words, `reason` one sentence on why, `surface` the surface it was taken from. The rules are [One state per tool](../concepts/integration-reconcile.md#one-state-per-tool).
 
 Every reconcile finding carries `label`, the finding in a few words: its `title` where it has one, else its kind's own words about its `subject` ("An agent identity could not be created for sre"). A finding of kind `credential_expiring` carries `expires_at`, the instant the credential stops working, and one whose `subjects` list its record cut carries `subjects_omitted`, how many more it is about. Each `reconcile` carries `findings_omitted` (findings its record dropped from the end of `findings` to fit), `seat_findings_omitted` (an agent's own it kept without their words, which the agent's row draws), `words_omitted` (any other it kept without its title, detail, remedy and link), each finding counted once, and `findings_unread` (true where the findings could not be read beside the status, `findings` then empty until the next read); see [What a surface's records keep](../concepts/integration-reconcile.md#what-a-surfaces-records-keep).
 

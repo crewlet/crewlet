@@ -210,7 +210,6 @@ export type Tool =
   | "jira"
   | "confluence"
   | "atlassian"
-  | "aws"
   | "google_cloud"
   | "ssh"
   | "google_analytics"
@@ -227,7 +226,6 @@ export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
   jira: "Jira",
   confluence: "Confluence",
   atlassian: "Atlassian",
-  aws: "AWS",
   google_cloud: "Google Cloud",
   ssh: "SSH",
   google_analytics: "Google Analytics",
@@ -396,22 +394,22 @@ export function toolServersOf(seat: ConfigRole, home: DraftUnit | undefined): Se
 
 /**
  * The seat blocks each provisioning vendor keeps an account for, by their key
- * under `roles[].integrations` (`config.SeatAccessLanes`): AWS's and Google
- * Cloud's own, and Atlassian's two products over its one account. A seat is enrolled with a vendor by having one of them on. Its
+ * under `roles[].integrations` (`config.SeatAccessLanes`): Google Cloud's own,
+ * and Atlassian's two products over its one account. A seat is enrolled with a
+ * vendor by having one of them on. Its
  * `mcp_env` says nothing about it: the engine seals each account's credential
  * under a name of its own and refuses one written there for a managed
  * integration.
  */
 const VENDOR_LANES = {
   atlassian: ["jira", "confluence"],
-  aws: ["aws"],
   google_cloud: ["google_cloud"],
 } as const;
 
 /**
  * What exists at the vendors for a seat, by name, never by value: its own
- * GitHub App and Slack app, and the Atlassian, AWS and Google Cloud accounts it
- * is enrolled for. Each stays when the seat is deleted or stops being an agent,
+ * GitHub App and Slack app, and the Atlassian and Google Cloud accounts it is
+ * enrolled for. Each stays when the seat is deleted or stops being an agent,
  * until somebody decommissions it.
  *
  * NOTHING FOR A SEAT THIS DRAFT CREATED: it was never saved, so no engine
@@ -420,9 +418,6 @@ const VENDOR_LANES = {
  * because the engine creates accounts for those seats only; naming one for
  * every seat of a company that connected the tool sends somebody to
  * decommission an account that does not exist.
- *
- * AWS'S IAM ROLE STAYS: the engine denies it everything when the seat goes,
- * and deletes it only when somebody removes it on the Agents tab.
  *
  * GOOGLE CLOUD'S SERVICE ACCOUNT STAYS: the engine disables it when the seat
  * goes, and deletes it only when somebody removes it on the Agents tab.
@@ -444,7 +439,6 @@ export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[]
   }
   if (isRecord(getPath(seat.data, ["integrations", "slack"]))) out.push("its Slack app");
   if (isConnected(company, "atlassian") && enrolled("atlassian")) out.push("its Atlassian account");
-  if (isConnected(company, "aws") && enrolled("aws")) out.push("its AWS IAM role");
   if (isConnected(company, "google_cloud") && enrolled("google_cloud")) {
     out.push("its Google Cloud service account");
   }

@@ -122,28 +122,6 @@ func githubSays(status int, message string) vendorSays {
 	return vendorSays{status: status, body: `{"message": "` + message + `", "documentation_url": "https://docs.github.com/rest"}`}
 }
 
-func rolesAnywhereSays(status int, code string) vendorSays {
-	return vendorSays{status: status, header: [2]string{"X-Amzn-Errortype", code}, body: `{"message": "refused"}`}
-}
-
-func stsSays(status int, code string) vendorSays {
-	return vendorSays{status: status, body: `<ErrorResponse><Error><Type>Sender</Type><Code>` + code +
-		`</Code><Message>refused</Message></Error></ErrorResponse>`}
-}
-
-// stsGives is a session in which STS left keyID or expires out where it is "".
-func stsGives(keyID, expires string) vendorSays {
-	part := func(name, value string) string {
-		if value == "" {
-			return ""
-		}
-		return "<" + name + ">" + value + "</" + name + ">"
-	}
-	return vendorSays{status: 200, body: "<AssumeRoleResponse><AssumeRoleResult><Credentials>" + part("AccessKeyId", keyID) +
-		"<SecretAccessKey>x</SecretAccessKey><SessionToken>t</SessionToken>" + part("Expiration", expires) +
-		"</Credentials></AssumeRoleResult></AssumeRoleResponse>"}
-}
-
 func googleSays(status int, code, message string, reasons ...string) vendorSays {
 	details := []any{}
 	for _, r := range reasons {
@@ -229,46 +207,6 @@ func answersOfEveryIssuer() map[integration.Kind]issuerAnswers {
 					"The permissions requested are not granted to this installation.")},
 				{name: "a repository taken away", at: "token", no: true, says: githubSays(422,
 					"There is at least one repository that does not exist or is not accessible to the parent installation.")},
-			}),
-		},
-		integration.KindAWS: {
-			bubble: true,
-			vendor: func() *turnedVendor {
-				return &turnedVendor{
-					where: func(r *http.Request) string {
-						if r.URL.Path == "/sessions" {
-							return "broker"
-						}
-						return "role"
-					},
-					good: func(w http.ResponseWriter, r *http.Request, n int) {
-						if r.URL.Path == "/sessions" {
-							vendorSays{status: 201, body: `{"credentialSet": [{"credentials": {"accessKeyId": "ASIABROKER", ` +
-								`"secretAccessKey": "s", "sessionToken": "broker", "expiration": "` + in(time.Hour) + `"}}]}`}.write(w)
-							return
-						}
-						_, _ = fmt.Fprintf(w, `<AssumeRoleResponse><AssumeRoleResult><Credentials><AccessKeyId>ASIASEAT%d</AccessKeyId>`+
-							`<SecretAccessKey>x</SecretAccessKey><SessionToken>t</SessionToken><Expiration>%s</Expiration>`+
-							`</Credentials></AssumeRoleResult></AssumeRoleResponse>`, n, in(9*time.Minute))
-					}}
-			},
-			engine: func(t *testing.T, v http.Handler) (*Engine, *Company) {
-				return awsEngine(t, &http.Client{Transport: vendorHere{v}})
-			},
-			cases: slices.Concat(noVendorsWord("broker", "role"), []vendorCase{
-				{name: "a throttle", at: "broker", passes: true, says: rolesAnywhereSays(400, "ThrottlingException")},
-				{name: "a throttle", at: "role", passes: true, says: stsSays(400, "ThrottlingException")},
-				{name: "a throttle by its old name", at: "role", passes: true, says: stsSays(400, "Throttling")},
-				{name: "a request it does not take", at: "broker", says: rolesAnywhereSays(400, "ValidationException")},
-				{name: "a request it finds too old", at: "role", says: stsSays(400, "RequestExpired")},
-				{name: "a Region switched off", at: "role", says: stsSays(403, "RegionDisabledException")},
-				{name: "an empty set", at: "broker", passes: true, says: vendorSays{status: 201, body: `{"credentialSet": [{}]}`}},
-				{name: "a session of no expiry", at: "role", passes: true, says: stsGives("ASIASEAT", "")},
-				{name: "a session of no key ID", at: "role", passes: true, says: stsGives("", "2099-01-01T00:00:00Z")},
-				{name: "the certificate refused", at: "broker", no: true, says: rolesAnywhereSays(403, "AccessDeniedException")},
-				{name: "the profile gone", at: "broker", no: true, says: rolesAnywhereSays(404, "ResourceNotFoundException")},
-				// TOLD AS SETTLING, the words STS has for a role it does not know yet.
-				{name: "the role refused", at: "role", no: true, passes: true, says: stsSays(403, "AccessDenied")},
 			}),
 		},
 		integration.KindGoogleCloud: {
@@ -516,8 +454,7 @@ func (v *overtakenVendor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 func TestATokenOvertakenByANoIsHandedToNobody(t *testing.T) {
 	t.Parallel()
 	answers := answersOfEveryIssuer()
-	last := map[integration.Kind]string{integration.KindGitHub: "token", integration.KindAWS: "role",
-		integration.KindGoogleCloud: "account"}
+	last := map[integration.Kind]string{integration.KindGitHub: "token", integration.KindGoogleCloud: "account"}
 	for _, kind := range slices.Sorted(maps.Keys(answers)) {
 		a := answers[kind]
 		if a.oneAtATime {

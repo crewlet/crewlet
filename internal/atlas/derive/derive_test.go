@@ -142,10 +142,6 @@ func TestTheSettingsDeclareWhatTheCompanyRunsOn(t *testing.T) {
 		}
 	}
 	find(t, v, atlas.KindToolServer, "mcp/tickets")
-	aws := find(t, v, atlas.KindAccount, "aws/123456789012")
-	if got := factOf(aws, atlas.FactRegion); !slices.Equal(got, []string{"eu-west-1", "us-east-2"}) {
-		t.Errorf("the AWS account's regions: %v", got)
-	}
 }
 
 // A REPOSITORY THE SETTINGS NAME HAS THE KEY ITS FORGE'S ADDRESS GIVES IT, on

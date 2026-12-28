@@ -32,7 +32,6 @@ import (
 	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/auxspend"
-	awsint "github.com/crewlet/crewlet/internal/aws"
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/browser/control"
@@ -127,10 +126,6 @@ type Engine struct {
 	// mint an hour however many ask, and a refusal one request per wait of
 	// [Engine.seatRetryDelay]. See githubtoken.go.
 	githubIssuer github.Issuer
-
-	// awsIssuer holds the AWS sessions this process has issued its agents,
-	// each until it runs short ([awsSeatIssuer]).
-	awsIssuer awsint.Issuer
 
 	// googleIssuer holds the access tokens issued to agents' Google
 	// accounts, the cloud identity's and the growth identity's, one per
