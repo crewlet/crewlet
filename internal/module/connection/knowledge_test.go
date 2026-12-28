@@ -40,13 +40,18 @@ func (s *shelved) seat(handle string) *org.Role {
 
 func shelfAt(t *testing.T, scope string, p asktest.Program, agents func() ([]deliver.Agent, bool)) *shelved {
 	t.Helper()
+	return shelfOf(t, moduletest.Shelf, scope, p, agents)
+}
+
+func shelfOf(t *testing.T, definition, scope string, p asktest.Program, agents func() ([]deliver.Agent, bool)) *shelved {
+	t.Helper()
 	company, err := config.ParseCompanyDocument([]byte("name: Acme\n" + strings.ReplaceAll(moduletest.Installed, "desk", "shelf") +
 		"integrations: {shelf: {settings: {site: \"${SITE}\", key: \"${KEY}\"}}}\nknowledge: {backend: shelf" + scope + "}\n" +
 		"roles:\n  - {name: Ada, integrations: {shelf: {enabled: true}}}\n  - {name: Bo}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := company.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Shelf}); err != nil {
+	if err := company.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: definition}); err != nil {
 		t.Fatal(err)
 	}
 	c, err := connection.Of(company, "shelf")
@@ -93,6 +98,7 @@ func finds(asked *[]ask.KnowledgeSearchQuestion, pages ...ask.FoundPage) asktest
 func TestWhoMaySearchAWikiAndWhere(t *testing.T) {
 	nobodyRead := func() ([]deliver.Agent, bool) { return nil, false }
 	noAccount := func() ([]deliver.Agent, bool) { return []deliver.Agent{{Handle: "ada"}}, true }
+	boToo := func() ([]deliver.Agent, bool) { return []deliver.Agent{{Handle: "bo", IDs: []string{"u-bo"}}}, true }
 	for name, c := range map[string]struct {
 		scope, seat string
 		agents      func() ([]deliver.Agent, bool)
@@ -108,6 +114,7 @@ func TestWhoMaySearchAWikiAndWhere(t *testing.T) {
 		"nobody":                      {"", "", adaOn, "", nil, false},
 		"on, and not read yet":        {"", "ada", nobodyRead, "", nil, false},
 		"on, with no account to find": {"", "ada", noAccount, "", nil, false},
+		"off, with its account there": {"", "bo", boToo, "", nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var asked []ask.KnowledgeSearchQuestion
@@ -130,6 +137,24 @@ func TestWhoMaySearchAWikiAndWhere(t *testing.T) {
 				t.Errorf("it is asked %+v as %q", asked[0], as)
 			}
 		})
+	}
+}
+
+// An app whose agents have no key of their own is searched with the company's, which is in
+// the company's own spaces alone: nothing would sign as the agent.
+func TestAWikiThatNoAgentSignsAtIsSearchedAsTheCompany(t *testing.T) {
+	const signs, party = "  agent:\n    headers: {Authorization: \"Bearer {agent.token}\"}\n", "\nagent:\n"
+	if !strings.Contains(moduletest.Shelf, signs) {
+		t.Fatal("the shelf's agents sign in another way now")
+	}
+	definition := strings.NewReplacer(signs, "", party, party+"  box: {env: {SHELF_TOKEN: \"{agent.token}\"}}\n").Replace(moduletest.Shelf)
+	for scope, may := range map[string]bool{"": false, ", scope: [ENG]": true} {
+		var asked []ask.KnowledgeSearchQuestion
+		s := shelfOf(t, definition, scope, finds(&asked), adaOn)
+		s.Search(t.Context(), knowledge.Query{Text: "deploy", Seat: s.seat("ada"), Org: s.org})
+		if s.CanSearch(s.seat("ada"), s.org) != may || len(asked) != map[bool]int{true: 1}[may] || may && asked[0].Agent != nil {
+			t.Errorf("with%q it is asked %+v", scope, asked)
+		}
 	}
 }
 
@@ -218,6 +243,7 @@ func TestTheSkillsSpaceIsReadWholeAndOnce(t *testing.T) {
 	at := &space{pages: []ask.WikiPage{
 		{ID: "1", Space: "TS", Title: "Deploy", Version: "1", Text: "one"}, {ID: "2", Space: "ts", Title: "Roll back", Version: "1", Text: "two"},
 		{ID: "3", Space: "TS", Title: "No version", Text: "three"}, {ID: "4", Space: "OLD", Title: "Moved", Version: "1", Text: "four"},
+		{ID: "5", Space: "TS", Title: "Went meanwhile", Version: "1", Gone: true},
 	}}
 	s := shelfAt(t, ", skills_container: TS", at.program(), adaOn)
 	look := func(want, read string) {
@@ -232,12 +258,14 @@ func TestTheSkillsSpaceIsReadWholeAndOnce(t *testing.T) {
 			t.Errorf("the space is %q, %v after reading %q; want %q after %q", got, err, at.read, want, read)
 		}
 	}
-	look("1=one 2=two 3=three", "1 2 3 4")
+	look("1=one 2=two 3=three", "1 2 3 4 5")
 	look("1=one 2=two 3=three", "3")
 	at.pages[0].Version, at.pages[0].Text = "2", "one again"
 	look("1=one again 2=two 3=three", "1 3")
 	at.pages = at.pages[1:]
 	look("2=two 3=three", "3")
+	at.pages[0].Title = "Roll back a release" // Some wikis count no version for a new title.
+	look("2=two 3=three", "2 3")
 
 	at.fails = true
 	if pages, err := s.SkillPages(t.Context(), "TS"); err == nil {
@@ -279,6 +307,15 @@ func TestASiteIsToldFromAnotherByWhatIsNoSecret(t *testing.T) {
 	s.read["SITE"] = "other"
 	if s.Site(s.read.read) == before {
 		t.Error("another site is the same one")
+	}
+	// A product's site is its module's, which its own answers say nothing of.
+	mail := connection.NewWiki(theSuites(t, moduletest.Suite(), bothProducts, "suite_mail"), connection.WikiOptions{})
+	before = mail.Site(suitesKey.read)
+	if mail.Site(variables{"ACCOUNT": "other", "MODULE_SUITE__KEY": "sk-1"}.read) == before {
+		t.Error("a product of another account is of the same site")
+	}
+	if mail.Site(variables{"ACCOUNT": "acme", "MODULE_SUITE__KEY": "sk-2"}.read) != before {
+		t.Error("a new key of its module is another site")
 	}
 }
 

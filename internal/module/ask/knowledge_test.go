@@ -26,6 +26,20 @@ func shelf(t *testing.T, was, is string) *bench {
 	return b
 }
 
+// TestASearchAsksForAFewPages holds one search to what an answer may be.
+func TestASearchAsksForAFewPages(t *testing.T) {
+	b := shelf(t, "", "")
+	for most, want := range map[int]int{3: 3, MostFound + 1: MostFound} {
+		var question KnowledgeSearchQuestion
+		b.program["knowledge_search"] = func(_ context.Context, q asktest.Question) (any, error) {
+			return map[string]any{"pages": []any{}}, q.Into(&question)
+		}
+		if _, err := b.SearchPages(t.Context(), PageSearch{Agent: "ada", Text: "deploy", Most: most}); err != nil || question.Most != want {
+			t.Errorf("asked for %d, a program is asked for %d: %v", most, question.Most, err)
+		}
+	}
+}
+
 // A SEARCH IS SOMEBODY'S: an agent's own account decides what it finds, so nothing of the
 // company's signs then, and one without an account is searched for with the company's.
 func TestASearchSignsAsWhoeverItIsFor(t *testing.T) {
