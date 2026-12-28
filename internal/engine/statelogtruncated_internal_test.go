@@ -562,8 +562,10 @@ func TestAReanchorAndItsStatusDontWaitForAHeartbeatsWrite(t *testing.T) {
 		return err
 	})
 	answers("the retention report", func() error {
-		_, err := h.e.RetentionReport(ctx)
-		return err
+		if _, runs := h.e.RetentionReport(ctx); !runs {
+			return errors.New("the node has no report on its logs")
+		}
+		return nil
 	})
 	answers("what the reanchor is decided from", func() error {
 		_, err := h.e.reanchorInputs(ctx, h.running)
