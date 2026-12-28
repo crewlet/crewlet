@@ -236,8 +236,7 @@ floor and backup point, a node's admission to publish, a retired node id
 (`retired`), a node's capture stamp version (`capture_stamp`), the fields it
 reads on a log (`record_reads`), a feed mark, a seat's pause, the stop of
 email, a box reading, a conversation hold, a model retry, an MCP tool's
-acceptance and restart, an SSH test, an issue report, an insight record, a
-Google identity, the settings of the whole fleet and how far it has come to
+acceptance and restart, an SSH test, an issue report, an insight record, the settings of the whole fleet and how far it has come to
 them. Each record's widest is its fields' widest as stored, every byte of free
 text one JSON escapes six-fold: each field is bounded where its record is
 validated, an engine-written sentence cut to what it takes as stored
@@ -256,7 +255,7 @@ takes no step and is told to narrow it, while a lane going off is never held.
 Every class a boot reads (a node's positions, a floor, an admission) is small,
 read at the term, so no boot window moves. Two readers that cannot wait a
 crossing read less: the atlas lists the MCP listings from the node's watched
-copy, never the store, and one seat's access record (a turn's, a Google Cloud
+copy, never the store, and one seat's access record (a turn's, an issued
 token's) is read by its key, never its integration's
 ledger. The MCP beat reads the definitions a moved catalogue names on its
 loop's context, each under its own read's crossing, since a few at their bound

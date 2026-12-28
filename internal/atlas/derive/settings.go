@@ -150,12 +150,11 @@ func (s Settings) derive(at time.Time) *builder {
 // integration kind has a row: an integration the engine connects is an
 // account the company holds, or for SSH the servers it declares.
 var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
-	integration.KindJira:        jira,
-	integration.KindConfluence:  confluence,
-	integration.KindGoogleCloud: googleCloud,
-	integration.KindSSH:         sshHosts,
-	integration.KindMetaAds:     metaAds,
-	integration.KindAtlassian:   atlassian,
+	integration.KindJira:       jira,
+	integration.KindConfluence: confluence,
+	integration.KindSSH:        sshHosts,
+	integration.KindMetaAds:    metaAds,
+	integration.KindAtlassian:  atlassian,
 }
 
 var errNoHost = errors.New("not an address with a host")
@@ -273,16 +272,6 @@ func metaAds(b *builder, c *config.Company) {
 		where, key = "integrations.meta_ads.app_id", strings.TrimSpace(m.AppID)
 	}
 	b.account(where, atlas.VendorMeta, key, key, "Meta Ads Manager", m.Enabled)
-}
-
-func googleCloud(b *builder, c *config.Company) {
-	g := c.Integrations.GoogleCloud
-	if g == nil {
-		return
-	}
-	project, _ := g.Identity()
-	b.account("integrations.google_cloud.provisioning.identity_project", atlas.VendorGoogleCloud, project, project,
-		"Google Cloud", g.Enabled, atlas.CapabilityCompute)
 }
 
 func sshHosts(b *builder, c *config.Company) {

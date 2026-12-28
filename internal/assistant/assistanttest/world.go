@@ -34,7 +34,7 @@ func atlasEntry(id, kind, key, name, state string, facts, relations, sources []a
 // byPerson and byCloud are the two sources the atlas entries cite.
 var (
 	byPerson = map[string]any{"kind": "person", "name": "pm"}
-	byCloud  = map[string]any{"kind": "integration", "name": "google_cloud"}
+	byCloud  = map[string]any{"kind": "integration", "name": "acme_cloud"}
 )
 
 // World is a small company as the routes a write's preview reads answer it,

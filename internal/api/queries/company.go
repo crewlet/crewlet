@@ -312,16 +312,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 				"cloud_path": "/webhooks/confluence/{event}",
 			})
 	}
-	if in.GoogleCloud.Started() {
-		// PROVISIONING ALONE: nothing arrives from Google, so
-		// there is no delivery secret. The identity project, which holds
-		// every agent's account, is what the row names.
-		var project string
-		if in.GoogleCloud.Provisioning != nil {
-			project = in.GoogleCloud.Provisioning.IdentityProject
-		}
-		add("google_cloud", in.GoogleCloud.Enabled, nil, map[string]any{"identity_project": project})
-	}
 	if in.SSH != nil {
 		// NOTHING INBOUND: the engine dials out to each registered server,
 		// and the row says how many there are.

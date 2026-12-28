@@ -124,7 +124,7 @@ const DRIFT: AtlasReviewItem = {
     others: [
       {
         value: { type: "ip", text: "10.0.4.19" },
-        source: { kind: "integration", name: "google_cloud" },
+        source: { kind: "integration", name: "cloud" },
         confidence: "verified",
         observed_at: "2026-01-01T10:00:00Z",
       },

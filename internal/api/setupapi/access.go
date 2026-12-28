@@ -519,7 +519,7 @@ func accessSavePolicy() authz.Policy {
 // address names no integration that manages an account per agent: what the
 // route refuses such a kind with, and what it declares ([authz.Absent]).
 const accessElsewhere = "an agent's access is set on an integration that manages one " +
-	"account per agent (atlassian for Jira and Confluence, google_cloud, " +
+	"account per agent (atlassian for Jira and Confluence, " +
 	"ssh, and every connected module); connect one with POST " +
 	"/setup/integrations/{kind}/inputs first"
 
@@ -663,13 +663,7 @@ func (s *Service) keepVendorSetting(w http.ResponseWriter, r *http.Request, q Ac
 		})
 		return
 	}
-	kept, err := seataccess.KeptAccess(lane, held.Desired, held.Observed)
-	if err != nil {
-		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeInvalidInput, map[string]string{
-			"detail": seat.Handle + ": " + err.Error(),
-		})
-		return
-	}
+	kept := seataccess.KeptAccess(lane, held.Desired, held.Observed)
 	if seataccess.AsksStepUp(offerOf(q.Company, current, lane), held.Desired, kept) &&
 		!authz.Admit(w, r, s.guard, authz.Policy{Action: authz.ActionSetupAccessRaise}) {
 		return

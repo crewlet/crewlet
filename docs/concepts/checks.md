@@ -19,9 +19,9 @@ A re-check after a while is not a sixth kind: it is a wait step in a plan, or a 
 A check is a typed spec. A model fills it in; the engine validates every field against what the company holds before anything runs, and answers every fault at once.
 
 ```json
-{"kind": "vendor_probe", "integration": "google_cloud", "probe": "api_enabled",
- "target": {"project": "acme-prod", "service": "pubsub.googleapis.com"},
- "cond": {"op": "equals", "value": "ENABLED"}}
+{"kind": "vendor_probe", "integration": "desk_eu", "probe": "queue",
+ "target": {"queue": "billing"},
+ "cond": {"op": "equals", "value": "active"}}
 ```
 
 - **Bound targets.** A repository, app, zone, project, monitor, seat or host must be one of the company's: from its config, or a record the engine wrote from the vendor's own API. Other parameters (a workflow file, a branch, a service) are held to a strict pattern under a bound one. A value a model read somewhere, such as another organisation's repository or a lookalike host, is refused. A plan and a watch bind the same values and hosts; in a plan, an integration's probes and values are offered only where the person may read its setup.
@@ -34,11 +34,7 @@ A result shows what it read only where that is a typed value: a number, a boolea
 
 ## Vendor probes
 
-Each built-in probe is declared in its integration's package and runs on that integration's typed client. It is offered only where the company's credential already holds its read, so no permission is ever added for one.
-
-| Integration | Probe | Target | Reads | Credential and permission |
-|---|---|---|---|---|
-| Google Cloud | `api_enabled` | project, service | whether a service is `ENABLED` or `DISABLED` | the company's Google identity, only on projects where it holds `serviceusage.services.get` |
+A probe is one read of an integration's vendor. It is offered only where the company's credential already holds that read, so no permission is ever added for one. None of the engine's own integrations declares one today; an installed module declares its own.
 
 ### An installed module's checks
 

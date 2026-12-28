@@ -97,10 +97,6 @@ const (
 	KindJira       Kind = "jira"
 	KindConfluence Kind = "confluence"
 
-	// KindGoogleCloud provisions one service account per agent and, in this
-	// build, ingests nothing.
-	KindGoogleCloud Kind = "google_cloud"
-
 	// KindSSH signs short-lived certificates for agents to reach the
 	// company's servers with and ingests nothing.
 	KindSSH Kind = "ssh"
@@ -123,7 +119,7 @@ const (
 // reshuffle between two reads of the same fleet.
 var Kinds = []Kind{
 	KindJira, KindConfluence,
-	KindGoogleCloud, KindSSH, KindMetaAds, KindAtlassian,
+	KindSSH, KindMetaAds, KindAtlassian,
 }
 
 // ConvergeOrder is the order the reconcile loop VISITS surfaces in, which is
@@ -141,7 +137,7 @@ var Kinds = []Kind{
 var ConvergeOrder = []Kind{
 	// THE ACCOUNTS FIRST, then the products that authenticate as them.
 	KindAtlassian, KindJira, KindConfluence,
-	KindGoogleCloud, KindSSH, KindMetaAds,
+	KindSSH, KindMetaAds,
 }
 
 // Valid reports whether k is a surface this build knows.
@@ -193,7 +189,7 @@ const (
 // Ingress reports who maintains this surface's inbound address.
 //
 // Jira and Confluence expose an API for registering their delivery address, which
-// each pass uses. Atlassian, Google Cloud and the other identity-only surfaces ingest
+// each pass uses. Atlassian, SSH and the other identity-only surfaces ingest
 // nothing, so none has an inbound address to go stale.
 func (k Kind) Ingress() Ingress {
 	switch k {
@@ -210,9 +206,9 @@ func (k Kind) Ingress() Ingress {
 // address current, this one whether anything a surface sends is routed to a
 // seat, which is what "no parser turns deliveries into work" is judged on.
 // Atlassian only CREATES accounts (Jira and Confluence have their own webhook
-// and parser); Google Cloud, SSH and the growth products are likewise: credentials there are minted,
+// and parser); SSH and the growth products are likewise: credentials there are minted,
 // pasted or issued, and nothing they send is routed to a seat.
 func (k Kind) Ingests() bool {
 	return k != KindAtlassian &&
-		k != KindGoogleCloud && k != KindSSH && k != KindMetaAds
+		k != KindSSH && k != KindMetaAds
 }

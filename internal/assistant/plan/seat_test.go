@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
-	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/outside"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -46,7 +45,7 @@ func seated(read plan.SeatRead) plan.Input {
 // the row is Refused or the agent is off, and this fails.
 func TestASetupPlanCarriesTheSeatGoalToTheEnd(t *testing.T) {
 	t.Parallel()
-	const before = "guide-connect-google-cloud-first=done enabled=done sign_in=done "
+	const before = "guide-connect-acme-cloud-first=done enabled=done sign_in=done "
 	const invite = " guide-invite-each-agents-account=optional admin_sign_in=optional "
 	card := plan.Build(seated(plan.SeatRead{}))
 	if err := (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate(); err != nil {
@@ -130,7 +129,6 @@ func guides() []plan.Input {
 		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
 		in("shop", setup.Guide{Prepare: shopGuide()}, shopForm("", "")),
 		in("meta_ads", metaads.Guide(), metaads.Requirements(nil, nothing)),
-		in("google_cloud", googlecloud.Guide(), googlecloud.Requirements("Acme", nil, nothing)),
 	}
 }
 

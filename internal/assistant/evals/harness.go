@@ -2,6 +2,7 @@ package evals
 
 import (
 	"context"
+	_ "embed"
 	"fmt"
 	"strings"
 	"sync"
@@ -12,7 +13,9 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/outside"
 )
 
 // Person is a person signed in through their own browser, holding the human
@@ -93,8 +96,39 @@ providers:
       model: sonnet
 assistant:
   model: assistant
+modules:
+  acme_cloud: {source: ghcr.io/acme/crewlet-cloud, version: 1.0.0, digest: "sha256:` + zeroDigest + `"}
+integrations:
+  acme_cloud: {}
 roles:
 %s`
+
+// zeroDigest is the digest the cases' company names its app by, which no package has:
+// its file is this package's own.
+const zeroDigest = "0000000000000000000000000000000000000000000000000000000000000000"
+
+// acmeCloud is the file of the app the cases' company has connected.
+//
+//go:embed acme_cloud.yaml
+var acmeCloud []byte
+
+// apps reads the definition of the one app the cases' company names.
+type apps struct{}
+
+func (apps) Definition(context.Context, string, config.Module) (*module.Definition, error) {
+	return module.Parse(acmeCloud)
+}
+
+// vendors are the vendors whose pages a case's company can open. A company that does not
+// hold leaves this build's own, and [Company] says why.
+var vendors = sync.OnceValue(func() outside.Set {
+	company, err := Company(true)
+	if err != nil {
+		return outside.BuiltIn()
+	}
+	c, _ := company()
+	return outside.Of(c)
+})
 
 // Company is the company a case's people work for: Ask Crewlet on when on
 // is set, and each of seats a human seat of that handle.
@@ -115,9 +149,12 @@ func company(doc string, on bool, seats []string) (assistant.Company, error) {
 
 // parsedCompany is the company doc describes, with its org.
 func parsedCompany(doc []byte) (assistant.Company, error) {
-	c, err := config.ParseCompany(doc)
+	c, err := config.ParseCompanyDocument(doc)
 	if err != nil {
 		return nil, fmt.Errorf("evals: the company does not parse: %w", err)
+	}
+	if err := c.JudgeModules(context.Background(), apps{}, (*config.Company).Validate); err != nil {
+		return nil, fmt.Errorf("evals: the company does not hold: %w", err)
 	}
 	o, err := c.Organization()
 	if err != nil {

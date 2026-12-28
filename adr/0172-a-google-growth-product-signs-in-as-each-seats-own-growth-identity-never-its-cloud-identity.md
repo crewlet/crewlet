@@ -1,18 +1,16 @@
 # ADR-0172: A Google growth product signs in as each seat's own growth identity, never its cloud identity
 
 - **Status:** accepted
-- **Authority:** `internal/googleauth`
-- **Enforced-by:**
-  - `internal/googleauth.TestTheExchangeIsCloudPlatformAndOnlyTheImpersonationCarriesProductScopes`
-  - `internal/googleauth.TestAnIssuedTokenIsKeyedByItsScopeSet`
+- **Authority:** `internal/engine`
+- **Enforced-by:** nothing
 - **Cost-when-tried:** not tried. Google's growth products (Analytics, Search Console, Ads, Play) accept a service account added as a user, but the account a seat holds for Google Cloud puts its `cloud-platform` token in the agent's box (ADR-0102).
 - **Tag-status:** unreleased
 
 ## The decision
 
-The growth products are a module's, `google_cloud` in `crewlet/integrations`, which keeps each agent's second account and the company's reader there. Of what follows, the engine holds the first rule, for Google Cloud's own tokens.
+Google Cloud and the growth products are one module's, `google_cloud` in `crewlet/integrations`, which keeps each agent's two accounts and the company's reader there. What follows is how it keeps them; the engine holds only that an agent is issued only what its module declares for one, so whatever else a program mints for itself reaches no `${VAR}` and no box.
 
-**Every Google token comes from one package.** `internal/googleauth` owns the company's Google identity reached by federation, impersonation, the token caches and the one call path to Google. A token is keyed by the account and the sorted scopes it carries; the STS exchange is always `cloud-platform`, and only the impersonation names a product's scopes.
+**Every Google token comes from one place.** The module's program holds the company's Google identity reached by federation, impersonation, the token caches and the one call path to Google. A token is keyed by the account and the sorted scopes it carries; the STS exchange is always `cloud-platform`, and only the impersonation names a product's scopes.
 
 **Each seat has a second account for the growth products, its growth identity.** `crewlet-g-<handle>-<hash>` in the identity project, hashed over `growth/<company>/<handle>`, so it never collides with the seat's Google Cloud account. Its tokens are minted inside the engine, with the product's own scopes, and never leave it: no growth token is a `${VAR}` or reaches a box. A person adds its email to each product at the role the seat may act with; the vendor's role is the ceiling and the engine's scope and classes the floor.
 

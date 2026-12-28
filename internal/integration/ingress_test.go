@@ -16,12 +16,11 @@ import (
 // healthy integration over deliveries that go nowhere.
 func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
 	want := map[integration.Kind]integration.Ingress{
-		integration.KindJira:        integration.IngressEngine,
-		integration.KindConfluence:  integration.IngressEngine,
-		integration.KindAtlassian:   integration.IngressNone,
-		integration.KindGoogleCloud: integration.IngressNone,
-		integration.KindSSH:         integration.IngressNone,
-		integration.KindMetaAds:     integration.IngressNone,
+		integration.KindJira:       integration.IngressEngine,
+		integration.KindConfluence: integration.IngressEngine,
+		integration.KindAtlassian:  integration.IngressNone,
+		integration.KindSSH:        integration.IngressNone,
+		integration.KindMetaAds:    integration.IngressNone,
 	}
 	for _, kind := range integration.Kinds {
 		expect, listed := want[kind]

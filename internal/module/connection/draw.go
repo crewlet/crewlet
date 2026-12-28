@@ -22,7 +22,7 @@ func (c *Connection) Draw(ctx context.Context, field string, value func(string) 
 		}
 	}
 	if of == nil {
-		return nil, setup.NotDrawable(c.Module.Title, field)
+		return nil, fmt.Errorf("connection: the %s module writes no text for %q", c.Module.Title, field)
 	}
 	held, there := c.stored(read, "", "company."+field)
 	key, _ := held.(string)

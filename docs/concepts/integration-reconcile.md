@@ -127,7 +127,7 @@ Three separate things stop a node running it; debugging *"why is nothing being r
 
 The status lives on the **coordination store**, not the node's own database, because the reader is usually not the writer: `-roles data,ingress` puts the API and the seats on separate hosts on purpose.
 
-**Reading a vendor's inventory is not this loop's.** A converged pass writes nothing, by contract, and its cadence is tuned to catching revoked access. The `atlas-collect` duty reads what the company runs on at each vendor, hourly, and records on the [atlas](atlas.md#what-integrations-read) only what changed; where the two read one listing (Google Cloud's projects), the atlas repeats one cheap call an hour rather than reading inside a pass that may not write.
+**Reading a vendor's inventory is not this loop's.** A converged pass writes nothing, by contract, and its cadence is tuned to catching revoked access. The `atlas-collect` duty reads what the company runs on at each vendor, hourly, and records on the [atlas](atlas.md#what-integrations-read) only what changed; where the two read one listing (an organization's sites), the atlas repeats one cheap call an hour rather than reading inside a pass that may not write.
 
 ```mermaid
 flowchart LR
@@ -156,7 +156,6 @@ Every `crewlet-<handle>` below is one rule, `internal/seatname`: lowercase lette
 
 | App | The account's name | What follows the document instead |
 |---|---|---|
-| Google Cloud | the service account's ID, `crewlet-<handle, at most 17 characters>-<4 characters>`, display name `Crewlet <company> <handle>`, beside the unique ID recorded at creation | Nothing |
 | Atlassian | the marker inside the display name, `{role} (crewlet:<handle>)` | the `{role}` label in front of the marker |
 
 ## What the loop does, and what it leaves alone

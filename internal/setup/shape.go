@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/clientca"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/es256"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -48,14 +47,6 @@ const (
 	// OpenSSH Ed25519 private key ([GenerateSSHCertificateAuthority]).
 	// Servers are shown only its public line.
 	ShapeSSHCertificateAuthority Shape = "ssh_certificate_authority"
-
-	// ShapeGoogleProject is a Google Cloud project's ID that a service
-	// account's email can name, as the console shows it under the name.
-	ShapeGoogleProject Shape = "google_project"
-
-	// ShapeGoogleProvider is a workload identity provider's full resource
-	// name, as config holds it.
-	ShapeGoogleProvider Shape = "google_workload_provider"
 
 	// ShapeMetaToken is a Meta access token, a system user's as Business
 	// Settings generates it: EAA and letters and digits, issued by Meta and
@@ -171,20 +162,6 @@ func (s Shape) Problem(noun, value string) string {
 		}
 		return fmt.Sprintf("This %s is not a Meta access token: it is EAA followed by letters and digits. "+
 			"Paste the token Business Settings, System users, Generate new token shows once.", noun)
-	case ShapeGoogleProject:
-		if config.GoogleCloudIdentityProject(value) {
-			return ""
-		}
-		return fmt.Sprintf("This %s is not a Google Cloud project ID: 6 to 30 lowercase letters, digits and "+
-			"hyphens, starting with a letter and not ending with a hyphen. Google shows it under the project's "+
-			"name, and it can differ from the name.", noun)
-	case ShapeGoogleProvider:
-		if config.GoogleCloudProvider(value) {
-			return ""
-		}
-		return fmt.Sprintf("This %s is not a workload identity provider's full name: it reads "+
-			"projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>, "+
-			"as the last line the Cloud Shell block prints.", noun)
 	case ShapeOpaqueToken:
 	default:
 		return ""
@@ -218,8 +195,8 @@ func opaqueTokenRune(r rune) bool {
 // bits of entropy, URL-safe and safe to paste into a third-party app's header
 // field, which is where a shared token ends up.
 //
-// A VENDOR-ISSUED IDENTIFIER IS NEVER MINTED: a value of [ShapeGoogleProject] or
-// [ShapeGoogleProvider] names something the vendor made, and one Crewlet made up would name nothing.
+// A VENDOR-ISSUED IDENTIFIER IS NEVER MINTED: a [ShapeMetaToken] is
+// Meta's to make, and one Crewlet made up would sign nothing in.
 func (s Shape) Mint(token func() string) (string, error) {
 	switch s {
 	case ShapeCertificateAuthority:
@@ -230,8 +207,6 @@ func (s Shape) Mint(token func() string) (string, error) {
 		return es256.NewKey()
 	case ShapeMetaToken:
 		// MINTED BY META ALONE: one Crewlet made up would sign nothing in.
-		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)
-	case ShapeGoogleProject, ShapeGoogleProvider:
 		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)
 	default:
 		return token(), nil

@@ -36,7 +36,7 @@ var hubOffers = func() string {
 		"      workflows: {label: Workflows, only: write}\n" + moduletest.Hub[to:]
 }()
 
-// company is one with a code hub, Meta Ads Manager and Google Cloud connected and an
+// company is one with a code hub, Meta Ads Manager and SSH connected and an
 // SRE seat on at the first two.
 func company() *config.Company {
 	c := &config.Company{
@@ -45,7 +45,7 @@ func company() *config.Company {
 		Policies: []string{"Only the SRE operates production.", "Every change is reviewed."},
 		Modules:  map[string]config.Module{"hub": {Source: "ghcr.io/acme/crewlet-hub", Version: "1.0.0", Digest: moduletest.Digest}},
 		Integrations: config.Integrations{
-			MetaAds: &config.MetaAds{}, GoogleCloud: &config.GoogleCloud{},
+			MetaAds: &config.MetaAds{}, SSH: &config.SSH{},
 			Connections: map[string]config.Connection{"hub": {}},
 		},
 		Roles: []config.Role{{
@@ -107,7 +107,7 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 	if !slices.Equal(hub.Scope, []string{"acme/api", "acme/web"}) {
 		t.Errorf("hub scope = %v, want sorted", hub.Scope)
 	}
-	if !slices.Equal(s.NotGranted, []string{"google_cloud"}) {
+	if !slices.Equal(s.NotGranted, []string{"ssh"}) {
 		t.Errorf("not granted = %v", s.NotGranted)
 	}
 	text := capability.YourAccess(s, nil)
@@ -121,7 +121,7 @@ func TestASnapshotReadsWhatTheSeatReaches(t *testing.T) {
 			"accepts the app's new permissions at Acme Hub: Commit statuses Read-only.",
 		"Not in your Crewlet grant: Workflows. Your Crewlet grant sets this; an administrator " +
 			"changes it under Settings, Integrations, Acme Hub, Agents.",
-		"- Not in your Crewlet grant: Google Cloud. An administrator grants an integration under " +
+		"- Not in your Crewlet grant: SSH. An administrator grants an integration under " +
 			"Settings, Integrations, then its Agents tab.",
 	} {
 		if !strings.Contains(text, want) {
@@ -315,7 +315,7 @@ func TestASnapshotHoldsNoCredential(t *testing.T) {
 			return "${" + s + "}"
 		}
 		c := company()
-		c.Integrations.GoogleCloud.Provisioning = &config.GoogleCloudProvisioning{FederationKey: plant()}
+		c.Integrations.SSH.Provisioning = &config.SSHProvisioning{CertificateAuthority: plant()}
 		c.Integrations.Jira = &config.Jira{WebhookSecret: ref()}
 		c.SkillVariables = map[string]string{"TOKEN": plant()}
 		c.MCPServers = []config.MCPServer{{Name: "sentry", Env: map[string]string{"KEY": plant()},
@@ -397,7 +397,6 @@ func TestEveryKindOfChangeIsTold(t *testing.T) {
 		lines = append(lines, ch.Line)
 	}
 	want := []string{
-		"Google Cloud: you now have your own account at Viewer.",
 		"Acme Hub: your Crewlet grant no longer gives Checks (was Read-only).",
 		"Acme Hub: your Crewlet grant now gives Contents Read-only (was Read and write).",
 		"Acme Hub: your Crewlet grant now lets you work in acme/docs.",
@@ -406,6 +405,7 @@ func TestEveryKindOfChangeIsTold(t *testing.T) {
 			"owner has to accept the app's new permissions at Acme Hub.",
 		"Acme Hub: Commit statuses Read-only is now in effect.",
 		"Meta Ads Manager: no longer in your Crewlet grant.",
+		"SSH: you now have your own account at Read.",
 		"New tool server: linear.",
 		"sentry: 1 tool now needs a person's approval before each call (list_issues).",
 		`Policy added: "Deploys need a person's approval."`,
@@ -423,7 +423,7 @@ func everyKind() (before, after capability.Snapshot) {
 	before = capability.Take(input(company()))
 	c := company()
 	c.Roles[0].Integrations.MetaAds.Enabled = nil
-	c.Roles[0].Integrations.GoogleCloud = &config.RoleGoogleCloud{Enabled: on(), Level: "viewer"}
+	c.Roles[0].Integrations.SSH = &config.RoleSSH{Enabled: on(), Level: "read"}
 	narrowed(c, "acme/api", "acme/docs")
 	c.Roles[0].Integrations.Connections["hub"].Permissions["contents"] = config.PermissionRead
 	delete(c.Roles[0].Integrations.Connections["hub"].Permissions, "checks")
@@ -435,7 +435,7 @@ func everyKind() (before, after capability.Snapshot) {
 	hub.Ceiling = seataccess.Permissions{"contents": config.PermissionWrite, "checks": config.PermissionRead,
 		"statuses": config.PermissionRead}
 	in.Observed["hub"] = hub
-	in.Observed[seataccess.LaneGoogleCloud] = seataccess.Observed{Exists: true, Enabled: true}
+	in.Observed[seataccess.LaneSSH] = seataccess.Observed{Exists: true, Enabled: true}
 	in.Tools = []capability.ToolServer{{Server: "sentry", Approve: []string{"list_issues", "resolve_issue"}},
 		{Server: "linear", Allow: []string{"search"}}}
 	return before, capability.Take(in)
@@ -474,9 +474,9 @@ func TestATermOfAChangeIsWhatANoteNamesItBy(t *testing.T) {
 	if got := level.Terms(); !slices.Equal(got, []string{"Meta Ads Manager", "meta_ads", "Operate", "Administer"}) {
 		t.Errorf("level terms = %v", got)
 	}
-	scope := capability.Change{Kind: capability.ChangeScopeRemoved, Vendor: "Google Cloud",
-		Lane: "google_cloud", Items: []string{"prod-1"}}
-	if got := scope.Terms(); !slices.Equal(got, []string{"Google Cloud", "google_cloud", "prod-1"}) {
+	scope := capability.Change{Kind: capability.ChangeScopeRemoved, Vendor: "SSH",
+		Lane: "ssh", Items: []string{"web-1"}}
+	if got := scope.Terms(); !slices.Equal(got, []string{"SSH", "web-1"}) {
 		t.Errorf("scope terms = %v", got)
 	}
 	if got := (capability.Change{Kind: capability.ChangePolicyAdded, Vendor: "Policy"}).Terms(); got != nil {

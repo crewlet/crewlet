@@ -32,13 +32,13 @@ test("a vendor is said with its level and the permissions it writes with", () =>
   ).toBe("github (pull requests: write)");
   expect(
     integrationWords({
-      kind: "google_cloud",
-      lane: "google_cloud",
+      kind: "cloud",
+      lane: "cloud",
       on: true,
       shared: false,
       level_name: "Operator",
     }),
-  ).toBe("google_cloud (Operator)");
+  ).toBe("cloud (Operator)");
   expect(integrationWords({ kind: "lounge", lane: "lounge", on: true, shared: false })).toBe(
     "lounge",
   );

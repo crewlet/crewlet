@@ -205,7 +205,7 @@ func deskAnswers() issuerAnswers {
 			vendorCase{name: "gone, as its file says", at: at, no: true,
 				says: vendorSays{status: 422, body: `{"code": "NoSuchAgent"}`}})
 	}
-	return issuerAnswers{bubble: true, holds: 11 * time.Minute, oneAtATime: true, engine: deskEngine, cases: cases,
+	return issuerAnswers{bubble: true, holds: 11 * time.Minute, engine: deskEngine, cases: cases,
 		vendor: func() *turnedVendor { return deskIssues(45 * time.Minute) }}
 }
 

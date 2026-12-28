@@ -135,15 +135,15 @@ func TestLoweringAnAgentIsNoRaiseWhateverTheOffer(t *testing.T) {
 func TestKeepingTheVendorsSettingWritesItsOwnTerms(t *testing.T) {
 	t.Parallel()
 	want := seataccess.Desired{Enabled: true, Level: "role-std"}
-	got, err := seataccess.KeptAccess(robots, want,
+	got := seataccess.KeptAccess(robots, want,
 		seataccess.Observed{Exists: true, Enabled: false})
-	if err != nil || got.Enabled || got.Level != "role-std" {
-		t.Errorf("kept off = %+v, %v; want off at the document's role", got, err)
+	if got.Enabled || got.Level != "role-std" {
+		t.Errorf("kept off = %+v; want off at the document's role", got)
 	}
-	got, err = seataccess.KeptAccess(robots, want,
+	got = seataccess.KeptAccess(robots, want,
 		seataccess.Observed{Exists: true, Enabled: true, Level: "role-ro"})
-	if err != nil || !got.Enabled || got.Level != "role-ro" {
-		t.Errorf("kept the vendor's role = %+v, %v; want on at role-ro", got, err)
+	if !got.Enabled || got.Level != "role-ro" {
+		t.Errorf("kept the vendor's role = %+v; want on at role-ro", got)
 	}
 }
 

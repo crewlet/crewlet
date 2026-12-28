@@ -1176,8 +1176,6 @@ func (c *Company) DeclaresIntegration(surface string) bool {
 		return in.Jira != nil
 	case "confluence":
 		return in.Confluence != nil
-	case "google_cloud":
-		return in.GoogleCloud.Started()
 	case "ssh":
 		return in.SSH != nil
 	case "atlassian":

@@ -93,12 +93,11 @@ const SURFACE_NAMES: Record<string, string> = {
   confluence: "Confluence",
   jira: "Jira",
   forge: "Forge relay",
-  google_cloud: "Google Cloud",
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
 };
 
-/** The tool an engine surface belongs to (`google_cloud` is Google Cloud's). */
+/** The tool an engine surface belongs to (`forge` is Atlassian's). */
 export function entryOfSurface(key: string): Entry | undefined {
   return CATALOG.find((e) => e.surfaces.some((s) => s.key === key));
 }
@@ -130,14 +129,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.meta_ads,
     surfaces: surfacesOf("meta_ads"),
     doc: "meta-ads",
-  },
-  {
-    key: "google_cloud",
-    name: "Google Cloud",
-    description: "Projects, VMs, GKE, Cloud Run and Cloud SQL.",
-    vendor: INTEGRATION_VENDORS.google_cloud,
-    surfaces: surfacesOf("google_cloud"),
-    doc: "google-cloud",
   },
   {
     key: "ssh",

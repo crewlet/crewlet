@@ -1256,8 +1256,6 @@ func LaneName(lane Lane) string {
 		return "Jira"
 	case LaneConfluence:
 		return "Confluence"
-	case LaneGoogleCloud:
-		return "Google Cloud"
 	case LaneSSH:
 		return "SSH"
 	case LaneMetaAds:

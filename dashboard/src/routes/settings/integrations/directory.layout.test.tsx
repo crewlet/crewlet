@@ -92,7 +92,7 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
     async (width) => {
       await mount(width, theme);
       expect(drawn().slice(-2)).toEqual([
-        ["Cloud and Infrastructure", ["Google Cloud", "SSH"]],
+        ["Cloud and Infrastructure", ["SSH"]],
         ["Advertising", ["Meta Ads Manager"]],
       ]);
       const apps = new Set(

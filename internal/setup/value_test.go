@@ -155,40 +155,6 @@ func TestAKeyFileIsPastedWhole(t *testing.T) {
 	}
 }
 
-// A GOOGLE IDENTIFIER IS HELD TO ITS SHAPE AND NEVER MINTED: a service
-// account's email and a workload identity provider's full name name something
-// Google made, and a value Crewlet made up would name nothing.
-func TestAGoogleIdentifierIsHeldToItsShapeAndNeverMinted(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		shape setup.Shape
-		value string
-		ok    bool
-	}{
-		{setup.ShapeGoogleProject, "acme-crewlet-id", true},
-		{setup.ShapeGoogleProject, "Acme Crewlet", false},
-		{setup.ShapeGoogleProject, "example.com:acme-crewlet", false},
-		{setup.ShapeGoogleProject, "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com", false},
-		{setup.ShapeGoogleProvider,
-			"projects/123456789012/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine", true},
-		{setup.ShapeGoogleProvider, "projects/123456789012/locations/global/workloadIdentityPools/crewlet", false},
-		{setup.ShapeGoogleProvider, "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/p/providers/q", false},
-	} {
-		problem := tc.shape.Problem("provider", tc.value)
-		if (problem == "") != tc.ok {
-			t.Errorf("%s %q: problem %q", tc.shape, tc.value, problem)
-		}
-		if problem != "" && strings.Contains(problem, tc.value) {
-			t.Errorf("%s: the refusal quotes the value", tc.shape)
-		}
-	}
-	for _, shape := range []setup.Shape{setup.ShapeGoogleProject, setup.ShapeGoogleProvider} {
-		if value, err := shape.Mint(func() string { return "minted" }); err == nil || value != "" {
-			t.Errorf("%s minted %q", shape, value)
-		}
-	}
-}
-
 // sec1Key is a fresh P-256 key as `openssl ecparam -genkey` writes it.
 func sec1Key(t *testing.T) string {
 	t.Helper()

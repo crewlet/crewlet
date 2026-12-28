@@ -195,8 +195,6 @@ func TestWhatAPassMintsIsReadFromItsOwnPlan(t *testing.T) {
 func TestEveryPassThatMintsASeatsCredentialDeclaresItsPlan(t *testing.T) {
 	t.Parallel()
 	mintsNoSeatCredential := map[integration.Kind]string{
-		// Issued at use by impersonating its service account.
-		integration.KindGoogleCloud: "no pass mints a seat's Google Cloud credential",
 		// Both read the agent's Atlassian account.
 		integration.KindJira:       "reads the account the atlassian pass mints",
 		integration.KindConfluence: "reads the account the atlassian pass mints",

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -20,18 +21,8 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// A CONNECTION'S CHECKS STAND BESIDE THE BUILT-IN ONES for a plan and for a
-// watch, sent with the company's key as it is now, and go the moment the
-// connection does. Two connections to one module have the checks each its own.
-func TestAModulesChecksAreTheConnections(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Api-Key") != "sk-1" {
-			w.WriteHeader(http.StatusUnauthorized)
-		}
-		fmt.Fprint(w, `{"team": {"name": "Acme"}, "state": "open"}`)
-	}))
-	defer srv.Close()
-	const queue = `
+// queueCheck gives the desk a check of a queue among those its settings name.
+const queueCheck = `
 checks:
   queue:
     about: What a queue is doing.
@@ -40,6 +31,17 @@ checks:
     get: "{company.url}/api/queues/{args.queue}"
     fields: {state: state}
 `
+
+// A CONNECTION'S CHECKS ARE OFFERED to a plan and to a watch, sent with the company's
+// key as it is now, and go the moment the connection does. Two connections to one module have the checks each its own.
+func TestAModulesChecksAreTheConnections(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Api-Key") != "sk-1" {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+		fmt.Fprint(w, `{"team": {"name": "Acme"}, "state": "open"}`)
+	}))
+	defer srv.Close()
 	one := fmt.Sprintf(`  desk: {settings: {url: %q, key: "${DESK_KEY}", tags: [vip]}}`+"\n", srv.URL)
 	two := fmt.Sprintf(`  desk_eu: {module: desk, settings: {url: %q, key: old, tags: [late]}}`+"\n", srv.URL)
 	e := connectedEngine(t, "integrations:\n"+one)
@@ -52,7 +54,7 @@ checks:
 		{"two connections", "integrations:\n" + one + two, []string{"desk.queue"}, true},
 		{"none", "", nil, false},
 	} {
-		runs(t, e, c.integrations, moduletest.Desk+queue)
+		runs(t, e, c.integrations, moduletest.Desk+queueCheck)
 		held, err := e.checkReads()(t.Context(), true)
 		if err != nil {
 			t.Fatal(err)
@@ -142,12 +144,16 @@ atlas:
 	}
 }
 
-// A MODULE'S VENDOR THAT ASKS TO WAIT is waited for, as a built-in one is.
+// A MODULE'S VENDOR THAT ASKS TO WAIT is waited for, told by what its answer came to and
+// never by its words.
 func TestAWatchWaitsForAModulesVendor(t *testing.T) {
 	t.Parallel()
 	for outcome, want := range map[module.Outcome]bool{module.Busy: true, module.Down: false, module.Refused: false} {
 		if got := watchRateLimited(fmt.Errorf("check: %w", &call.Error{Outcome: outcome})); got != want {
 			t.Errorf("%s is a rate limit: %v", outcome, got)
 		}
+	}
+	if watchRateLimited(errors.New("desk: 429 Too Many Requests")) {
+		t.Error("an error that only says 429 is a rate limit")
 	}
 }

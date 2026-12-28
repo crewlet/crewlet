@@ -30,8 +30,8 @@ func ads(on bool) plan.Input {
 			{Field: "sign_in", Label: "Sign in for the company", Kind: setup.KindConsent, Required: true},
 			{Field: "admin_sign_in", Label: "An admin's sign-in", Kind: setup.KindConsent},
 		}, Prepare: []setup.Step{
-			{ID: "connect-google-cloud-first", Title: "Connect Google Cloud first", Where: setup.Here,
-				Needs: "google_cloud", Connected: &connected, Text: vendortext.Plain("Connect Google Cloud first.")},
+			{ID: "connect-acme-cloud-first", Title: "Connect Acme Cloud first", Where: setup.Here,
+				Needs: "acme_cloud", Connected: &connected, Text: vendortext.Plain("Connect Acme Cloud first.")},
 			{ID: "turn-it-on", Title: "Turn Meta Ads Manager on", Where: setup.Here, Asks: []string{"enabled"}},
 			{ID: "sign-in", Asks: []string{"sign_in"}},
 			{ID: plan.AgentsOnStep, Title: "Turn agents on", Where: setup.Here,
@@ -78,7 +78,7 @@ func TestAPlanIsTheIntegrationsOwnSetupInOrder(t *testing.T) {
 	if err := (wire.Card{Type: wire.CardPlan, Plan: &card}).Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if got, want := states(card), "guide-connect-google-cloud-first=done enabled=next sign_in=waiting guide-turn-agents-on=waiting "+
+	if got, want := states(card), "guide-connect-acme-cloud-first=done enabled=next sign_in=waiting guide-turn-agents-on=waiting "+
 		"guide-invite-each-agents-account=optional admin_sign_in=optional"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
@@ -107,7 +107,7 @@ func TestAStepMovesOnlyWithTheSetupOrThePerson(t *testing.T) {
 		Checks: map[string]wire.PlanCheck{"sign_in": {Outcome: wire.PlanCheckMissing,
 			Said: "Nobody has signed in yet."}}}
 	card := plan.Build(in)
-	if got, want := states(card), "guide-connect-google-cloud-first=done enabled=done sign_in=failed guide-turn-agents-on=waiting "+
+	if got, want := states(card), "guide-connect-acme-cloud-first=done enabled=done sign_in=failed guide-turn-agents-on=waiting "+
 		"guide-invite-each-agents-account=skipped admin_sign_in=optional"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}
@@ -115,7 +115,7 @@ func TestAStepMovesOnlyWithTheSetupOrThePerson(t *testing.T) {
 	in.State.Checks["guide-turn-agents-on"] = wire.PlanCheck{Outcome: wire.PlanCheckAttested}
 	in.State.Stopped = true
 	card = plan.Build(in)
-	if got, want := states(card), "guide-connect-google-cloud-first=done enabled=done sign_in=done guide-turn-agents-on=done "+
+	if got, want := states(card), "guide-connect-acme-cloud-first=done enabled=done sign_in=done guide-turn-agents-on=done "+
 		"guide-invite-each-agents-account=skipped admin_sign_in=optional"; got != want || !card.Stopped {
 		t.Fatalf("steps = %s stopped %v, want %s and stopped", got, card.Stopped, want)
 	}
@@ -153,7 +153,7 @@ func TestACredentialIsAHandOffAndCarriesNoValue(t *testing.T) {
 
 // THE LIVE SETUP OUTRANKS A STORED CHECK, and a connection is never inferred:
 // a key checked done and removed since reads next, a sign-in checked done
-// that the engine now reads as missing waits, and Google Cloud not
+// that the engine now reads as missing waits, and Acme Cloud not
 // connected stays undone however far the steps after it went. Mutation: let a
 // stored Done set a live step done, or let the later-rule reach a connect
 // first step, and this fails.
@@ -165,7 +165,7 @@ func TestTheLiveSetupOutranksAStoredCheck(t *testing.T) {
 	in.State = assistantdomain.PlanState{Checks: map[string]wire.PlanCheck{
 		"sign_in": {Outcome: wire.PlanCheckDone}, "guide-turn-agents-on": {Outcome: wire.PlanCheckAttested}}}
 	card := plan.Build(in)
-	if got, want := states(card), "guide-connect-google-cloud-first=next enabled=done sign_in=waiting "+
+	if got, want := states(card), "guide-connect-acme-cloud-first=next enabled=done sign_in=waiting "+
 		"guide-turn-agents-on=done guide-invite-each-agents-account=optional admin_sign_in=optional"; got != want {
 		t.Fatalf("steps = %s, want %s", got, want)
 	}

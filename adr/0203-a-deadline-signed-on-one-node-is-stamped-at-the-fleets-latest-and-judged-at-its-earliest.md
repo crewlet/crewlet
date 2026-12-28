@@ -110,8 +110,6 @@
   - `internal/seataccess.TestALaneKeepsTheSettlingThatEndsLast`
   - `internal/seataccess.TestASettlingEncodesAsItsTimeDid`
   - `internal/seataccess.TestASyncWithNoFleetClockIsRefused`
-  - `internal/googlecloud.TestEachSpanIsNeverEarlierThanTheRawTermItReplaced`
-  - `internal/googlecloud.TestAnObserveWithNoFleetClockIsRefused`
   - `internal/watch.TestAWatchsEndIsNeverEarlyOnAnotherNode`
   - `internal/watch.TestAWatchsEndIsRoundedUpToItsRow`
   - `internal/watch.TestAWatchsNextRunIsNeverEarlyOnTheNextHolder`
@@ -127,9 +125,6 @@
   - `internal/agent/prefetch.TestATurnsOpenAsksAreReadAtTheFleetsEarliestEdgeOnce`
   - `internal/api/queries.TestTheWorkAnswersAskAtTheFleetsEarliestEdge`
   - `internal/seataccess.TestAStepThatFailsAfterItsWriteKeepsItsSettling`
-  - `internal/googlecloud.TestAGrantWrittenByAStepThatThenFailedStillSettles`
-  - `internal/googlecloud.TestAWriteWhoseAnswerWasLostStillSettles`
-  - `internal/googlecloud.TestAnAccountMadeByAStepThatThenFailedStillSettles`
   - `internal/advisor.TestAnAppliedFixIsIneffectiveOnlyOnceItsHorizonPassedOnFleetTime`
   - `internal/advisor.TestAnUnconfirmedFindingExpiresNeverEarlyWhenTheLeaseMoves`
   - `internal/advisor/duty.TestEveryPassJudgesTheEffectCheckOnTheFleetsTime`
@@ -328,9 +323,8 @@ stated the instant is inherent to reading it, as checking it against now
 already is. A seat access lane's settling (`seataccess.Settling`) is one: the
 syncing node converts its vendor's guess on the pass's reading
 (`syncer.settlingOf`) from every step that wrote or may have, failed or
-not, the lane keeps the one that ends last (`fleettime.Deadline.Later`), and every judge (`seataccess.ToolOf`, the sync,
-Google Cloud's read-back bound and `googlecloud.GrantSettled`, each a span
-past the settling built with `Deadline.Plus`) reads `seataccess.SettleClock`.
+not, the lane keeps the one that ends last (`fleettime.Deadline.Later`), and every judge (`seataccess.ToolOf` and
+the sync) reads `seataccess.SettleClock`.
 A watch's end is another: the registering node converts the `until` an agent
 names on the reading it validated it against (`watch.Registration.End`,
 rounded up to the microsecond its row keeps), and the duty's holder judges it

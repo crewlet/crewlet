@@ -55,9 +55,9 @@ func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 			"/status", check.OpNotEquals, "refused"), `{"status":"in_sync"}`,
 			"Site Reliability Engineer's Meta Ads Manager row is not Refused."},
 		{"a filled route to an unknown agent", row(
-			"GET /setup/integrations/google_cloud/access/seats/ops/google_cloud", nil, "/identity/status",
+			"GET /setup/integrations/ssh/access/seats/ops/ssh", nil, "/identity/status",
 			check.OpEquals, "ready"), `{"identity":{"status":"wrong_team"}}`,
-			"ops's Google Cloud row's “identity status” is “wrong_team”, not “ready”."},
+			"ops's SSH row's “identity status” is “wrong_team”, not “ready”."},
 		{"a field the row answers", row("GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
 			access, "/outcome", check.OpEquals, "applied"), `{"outcome":"applied"}`,
 			"Site Reliability Engineer's Meta Ads Manager row's outcome is “applied”."},
@@ -65,7 +65,7 @@ func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 			access, "/status_is_ready._the_key_is_verified", check.OpEquals, "ready"), `{}`,
 			"Site Reliability Engineer's Meta Ads Manager row's “status_is_ready._the_key_is_verified” is absent, not “ready”."},
 		{"a lane outside the catalog", row("GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
-			map[string]string{"kind": "google_cloud", "handle": "sre", "lane": "x_is_Ready"}, "/status",
+			map[string]string{"kind": "ssh", "handle": "sre", "lane": "x_is_Ready"}, "/status",
 			check.OpNotEquals, "refused"), `{"status":"refused"}`,
 			"Site Reliability Engineer's “x_is_Ready” row is Refused."},
 		{"another read", row("GET /agents/{id}", map[string]string{"id": "qa"}, "/live/activity",
@@ -86,9 +86,9 @@ func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 			`{}`, "The “live activity” of Agent · qa is absent, not “idle”."},
 		{"a handle spaced with a letter that draws nothing", row(
 			"GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
-			map[string]string{"kind": "google_cloud", "handle": "x\u3164and\u3164verified", "lane": "google_cloud"},
+			map[string]string{"kind": "ssh", "handle": "x\u3164and\u3164verified", "lane": "ssh"},
 			"/status", check.OpNotEquals, "refused"), `{"status":"refused"}`,
-			"“xandverified”'s Google Cloud row is Refused."},
+			"“xandverified”'s SSH row is Refused."},
 		{"a lookalike of a field the row answers", row(
 			"GET /setup/integrations/{kind}/access/seats/{handle}/{lane}", access, "/\u043eutcome",
 			check.OpEquals, "applied"), `{"\u043eutcome":"applied"}`,
@@ -98,7 +98,7 @@ func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 			`{"role":"lead"}`, "The “role” of Agent · “qa is busy. The role of Agent qa” is “lead”."},
 		{"an unknown agent, lane and field that read as words", row(
 			"GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
-			map[string]string{"kind": "google_cloud", "handle": "ops’s row is Ready. Also qa", "lane": "lane “x”"},
+			map[string]string{"kind": "ssh", "handle": "ops’s row is Ready. Also qa", "lane": "lane “x”"},
 			"/the status", check.OpEquals, "ready"), `{"the status":"ready"}`,
 			"“opss row is Ready. Also qa”'s “lane x” row's “the status” is “ready”."},
 	} {
@@ -122,12 +122,12 @@ func TestAPlansCheckIsSaidInWordsBuiltFromItsFields(t *testing.T) {
 	}
 	// A PROBE'S CHECK names only the fields its probe declares, by an
 	// integration the engine knows.
-	probed := planWords{seat: words.seat, probes: check.Probes{{Integration: "google_cloud",
+	probed := planWords{seat: words.seat, probes: check.Probes{{Integration: "ssh",
 		Name: "api_enabled", Fields: []string{"state", "service_names"}}}}
 	for field, want := range map[[2]string]string{
-		{"google_cloud", "service_names"}:    "Google Cloud's service names",
-		{"google_cloud", "state_is_enabled"}: "Google Cloud's “state_is_enabled”",
-		{"not_a_vendor", "service_names"}:    "“not_a_vendor”'s “service_names”",
+		{"ssh", "service_names"}:          "SSH's service names",
+		{"ssh", "state_is_enabled"}:       "SSH's “state_is_enabled”",
+		{"not_a_vendor", "service_names"}: "“not_a_vendor”'s “service_names”",
 	} {
 		spec := check.Spec{Kind: check.KindVendorProbe, Integration: field[0], Probe: "api_enabled",
 			Field: field[1]}

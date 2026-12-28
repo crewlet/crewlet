@@ -208,10 +208,6 @@ type Check struct {
 	// host rule names (Isolated Cloud), from it. Every client this engine
 	// builds for those products is handed the same declaration.
 	Declared atlassianhost.Deployment
-
-	// Company is the company's name, carried for Google Cloud's probe: the
-	// federation token it signs names an issuer and a subject made from it.
-	Company string
 }
 
 // Secret is the credential under check, for a probe that must keep it out

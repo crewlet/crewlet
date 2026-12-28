@@ -56,10 +56,7 @@ export const DIRECTORY: Group[] = [
   {
     key: "cloud",
     label: "Cloud and Infrastructure",
-    lines: [
-      { kind: "app", key: "google_cloud" },
-      { kind: "app", key: "ssh" },
-    ],
+    lines: [{ kind: "app", key: "ssh" }],
   },
   {
     key: "advertising",

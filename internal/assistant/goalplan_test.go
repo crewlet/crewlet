@@ -18,7 +18,6 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/check"
-	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
@@ -298,9 +297,11 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 	t.Parallel()
 	prober := &runProber{}
 	reads := func(context.Context, bool) (check.Bounds, map[string]check.Prober, error) {
-		return check.Bounds{Probes: slices.Concat(releaseProbes(), googlecloud.Probes()),
+		return check.Bounds{Probes: append(releaseProbes(), check.Probe{Integration: "acme_cloud", Name: "api_enabled",
+			Fields: []string{"state"}, Calls: 1, Said: "Whether an API is on.", Params: []check.ProbeParam{
+				{Name: "project", Bound: true}, {Name: "service", Pattern: regexp.MustCompile("^[a-z]+$")}}}),
 			Values: map[string]map[string][]string{
-				"google_cloud": {"project": {"acme-prod"}}, "shop": {"app": {"com.acme.mobile"}}},
+				"acme_cloud": {"project": {"acme-prod"}}, "shop": {"app": {"com.acme.mobile"}}},
 			Hosts: check.PublicHosts{Exact: []string{"status.acme-hosted.example"}},
 		}, map[string]check.Prober{"shop": prober}, nil
 	}
@@ -309,7 +310,7 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 		case "GET /setup/integrations/shop":
 			return evals.JSON(map[string]any{"key": strings.TrimPrefix(r.Path, "/setup/integrations/"),
 				"requirements": []any{}})
-		case "GET /setup/integrations/google_cloud":
+		case "GET /setup/integrations/acme_cloud":
 			return exec.Response{Status: http.StatusForbidden, Header: http.Header{}, Body: []byte(`{}`)}
 		}
 		return assistanttest.Routes(nil)(r)
@@ -320,8 +321,8 @@ func TestAPlansCheckIsBoundByTheEnginesCheckReadsAsThePerson(t *testing.T) {
 		Rounds: []evals.Round{
 			evals.Call("c1", catalog.StartPlanTool, map[string]any{"title": "Watch the project", "steps": []any{
 				map[string]any{"id": "api", "title": "The API is on", "kind": "check",
-					"check": map[string]any{"kind": "vendor_probe", "integration": "google_cloud", "probe": "api_enabled",
-						"target": map[string]any{"project": "acme-prod", "service": "run.googleapis.com"},
+					"check": map[string]any{"kind": "vendor_probe", "integration": "acme_cloud", "probe": "api_enabled",
+						"target": map[string]any{"project": "acme-prod", "service": "run"},
 						"cond":   map[string]any{"op": "equals", "value": "ENABLED"}}}}}),
 			evals.Call("c2", catalog.StartPlanTool, map[string]any{"title": "Ship the release", "steps": []any{
 				map[string]any{"id": "release", "title": "The release is out", "kind": "check",
