@@ -110,7 +110,7 @@ const writesGone = `for hzf in WRITES MINE; do [ ! -d "$hzb$hzf" ] || { rm -rf "
 func settling(own string) string {
 	return strings.NewReplacer("RANNEW", heldRan+".new", "RANOLD", heldRan+".old", "RAN", heldRan, "NOW", heldLook, "OUT", heldOut, "GAVE", heldGave,
 		"RUNS", heldRuns, "FROM", heldFrom, "OVER", heldOver, "SHUT", heldShut, "WRITES", heldWrites, "MINE", heldMine).Replace(
-		`hzp=; hzkeeps() { return 1; }; hzpast() { return 1; }; hzonly() { return 1; }; hzstays() { return 1; }; hzhand() { :; }; hznet() { :; }; hzclean() { :; }; hzfresh() { :; }; hzsteady() { :; }; hzfree() { :; }; hzshut() { hmode "$1"; }; hzrm() { `+writesGone+`for hzf in WRITES WRITES.gone MINE MINE.gone NOW OUT GAVE RANNEW RANOLD RAN RUNS FROM OVER SHUT; do ! hhas "$hzb$hzf" || `+removeAny(`"$hzb$hzf"`)+`; done; }; `+
+		`hzp=; hzkeeps() { return 1; }; hzpast() { return 1; }; hzonly() { return 1; }; hzstays() { return 1; }; hzhand() { :; }; hznet() { :; }; hzclean() { :; }; hzfresh() { :; }; hzsteady() { :; }; hzfree() { :; }; hzshut() { hmode "$1"; }; hzrm() { `+writesGone+`for hzf in WRITES WRITES.gone MINE MINE.gone NOW OUT GAVE RANNEW RANOLD RAN RUNS FROM OVER SHUT .new; do ! hhas "$hzb$hzf" || `+removeAny(`"$hzb$hzf"`)+`; done; }; `+
 			`hzgone() { hzb=$k; ! hours || hzrm; }; `+
 			`hzstill() { [ -n "$hzd" ] || return 0; if [ -e "$hzbNOW" ]; then hsame "$hzbNOW" "$1"; else ! hhas "$1"; fi; }; `+
 			`hgiven() { hzi=0 hzb=$2; while :; do hzn= hzw=; hsettle "$1" "$2" "$3" "$4" || return 1; hzq=0; hback "$1" "$2" "$3" "$4" || hzq=$?; hzb=$2; `+
@@ -202,7 +202,9 @@ const settleOver = `hzplace() { hzname "$1" || return 1; hze=$hzbRAN hzj=0; for 
 // and the run's copy is the older, but where its whole directory went (hzdir), every hold with it; `hzstays PATH` says so and
 // takes a run's out of it. `hzspare FILE`: FILE, moved aside, reads as the launch wrote it, or as it was taken up.
 const settleAside = `hzlist() { hzy1=${crh:-${k-}} hzl=${crh:+$crhWRITES}; [ -n "$hzy1" ] || return 1; [ -z "$hzl" ] || [ ! -d "$hzl" ] || return 0; hzl=${hwt-}; if [ -z "$hzl" ] && [ -n "${crh-}" ] && [ -f "$crhPLACE" ]; then { IFS= read -r hzy; IFS= read -r hzl; IFS= read -r hzl; } < "$crhPLACE" || :; [ -n "$hzl" ] || hzl=$hzy; fi; hzl=${hzl:+$hzlSHAREDWRITES}; }; ` +
-	`hzin() { ( umask 077; { rm -f "$1.new"; cat < "$2" > "$1.new"; } 2> /dev/null && hmode "$1" && { [ -z "$hmo" ] || chmod "$hmo" "$1.new"; } && mv -f "$1.new" "$1" || { rm -f "$1.new"; exit 1; } ); }; ` +
+	// STAGED BESIDE IT UNDER A NAME OF THE HOLD'S: the home's own path takes its lock's, which the next take
+	// removes, and what the hold keeps has names of its own already.
+	`hzin() { hzs1=$1.new; [ "$1" != "${hwa-}" ] || hzs1=$1SHARED.lockn.${hln:-$$}; ( umask 077; { rm -f "$hzs1"; cat < "$2" > "$hzs1"; } 2> /dev/null && hmode "$1" && { [ -z "$hmo" ] || chmod "$hmo" "$hzs1"; } && mv -f "$hzs1" "$1" || { rm -f "$hzs1"; exit 1; } ); }; ` +
 	`hzlook() { hzlist || return 1; hzx=${crh-}; [ -f "$hzx" ] || hzx=$hwt; [ -f "$hzx" ] && [ -f WROTE ] && [ -f HELPER ] && [ ! -L HELPER ] || return 1; rm -f "$hzy1OUT"; ` +
 	`HELPER -adapter settings-kept -harness HARNESS -home HOME -base WROTE -wrote "$hzl" -mine "${crh:+$crhMINE}" -kept "$hzx" -now "$1" -out "$hzy1OUT" < /dev/null 2> /dev/null; }; ` +
 	`hztake() { [ -f "$1" ] && [ ! -L "$1" ] && [ -s "$1" ] || return 0; hzc=0; hzlook "$1" || hzc=$?; case $hzc in 10|13) ` +

@@ -1072,3 +1072,116 @@ func TestAHoldKeepsItsLastLaunches(t *testing.T) {
 		}
 	})
 }
+
+// EVERY NAME A PUT-BACK STAGES A TEXT UNDER IS THE HOLD'S OWN, wherever a file is saved over the link, and
+// wherever the look that finds one there is killed: the others beside it are as they were, bytes and mode, and
+// the next clear leaves nothing of the hold's.
+//
+// Mutations, each red: stage what is left of the home's path under its name and ".new"; leave the stage of the
+// hold's own copy behind; stage a text open to others.
+func TestAPutBackStagesUnderNamesOfItsHold(t *testing.T) {
+	t.Parallel()
+	const theirs, mode, late = "theirs\n", os.FileMode(0o640), "own\nlate\n"
+	begins := func(t *testing.T, argv []string) (h *placedHome, back string, beside func(when string)) {
+		t.Helper()
+		h, launch, back := launchedHome(t, argv, "a link")
+		h.launches(launch)
+		others := []string{h.live + ".new", h.target + ".new", h.live + ".out", h.target + ".out"}
+		for _, at := range others {
+			putAt(t, at, theirs)
+			h.do(os.Chmod(at, mode))
+		}
+		return h, back, func(when string) {
+			t.Helper()
+			for _, at := range others {
+				if info, err := os.Stat(at); err != nil || info.Mode().Perm() != mode || readAt(at) != theirs {
+					t.Errorf("%s: %s reads %q (%v), want %q and mode %v", when, at, readAt(at), err, theirs, mode)
+				}
+			}
+		}
+	}
+	t.Run("saved at each program", func(t *testing.T) {
+		t.Parallel()
+		h, back, beside := begins(t, []string{"dash"})
+		anew, started := h.startsAnew(), h.programs(back)
+		save := strings.ReplaceAll("printf 'own\\nlate\\nrun\\n' > AT.mine; mv -f AT.mine AT", "AT", shellword.Quote(h.live))
+		for n := 1; n <= len(started); n++ {
+			anew()
+			whileAt(t, h.argv, n, back, save, false)
+			h.runs(back)
+			beside(fmt.Sprintf("saved as program %d of %d started, %s", n, len(started), started[n-1]))
+		}
+	})
+	t.Run("the hold's own copy, staged by a run killed at it", func(t *testing.T) {
+		t.Parallel()
+		underEveryShell(t, func(t *testing.T, argv []string) {
+			h, back, beside := begins(t, argv)
+			putAt(t, h.target+heldShared+".new", late+runsLine)
+			code, said := h.runs(back)
+			if left, _ := filepath.Glob(h.target + ".crewlet-*"); code != 0 || len(left) != 0 {
+				t.Errorf("the end exited %d saying %q and left %q", code, said, left)
+			}
+			beside("after the end")
+		})
+	})
+	t.Run("killed at each program", func(t *testing.T) {
+		t.Parallel()
+		underEveryShell(t, func(t *testing.T, argv []string) {
+			h, back, beside := begins(t, argv)
+			// Killed once the hold beside the file was gone, the place still recorded, and then saved over the link.
+			var past []string
+			for _, step := range h.steps(back) {
+				at := func(path string) bool {
+					_, err := os.Lstat(step.tree + strings.TrimPrefix(path, h.root))
+					return err == nil
+				}
+				if at(h.held+heldLed) && at(h.held+heldPlace) && !at(h.target+heldShared+".d") {
+					past = append(past, step.tree)
+				}
+			}
+			if len(past) < 2 {
+				t.Fatalf("%d kills leave the place recorded and no hold beside the file, want some", len(past))
+			}
+			clear, staged := "che=1 chl=1; "+back, 0
+			for _, from := range []string{past[0], past[len(past)-1]} {
+				h.do(os.RemoveAll(h.root))
+				h.do(os.Rename(from, h.root))
+				h.do(os.RemoveAll(h.target + heldShared + ".lock"))
+				h.do(os.Remove(h.live)) // by no name of the four
+				putAt(t, h.live, late+runsLine)
+				h.do(os.Chmod(h.live, 0o644)) //nolint:gosec // others may read it, and never what is staged before it has its mode
+				for _, step := range h.steps(clear) {
+					h.do(os.RemoveAll(h.root))
+					h.do(os.Rename(step.tree, h.root))
+					left, _ := filepath.Glob(h.live + heldShared + ".lockn.*")
+					for _, at := range left {
+						if info, err := os.Stat(at); step.program == "chmod" && readAt(at) == late {
+							staged++
+							if err != nil || info.Mode().Perm() != 0o600 {
+								t.Errorf("staged with the mode %v (%v), want it closed to others", info.Mode(), err)
+							}
+						}
+					}
+					for _, at := range []string{h.live, h.target} {
+						h.do(os.RemoveAll(at + heldShared + ".lock"))
+					}
+					code, said := h.runs(clear)
+					when := fmt.Sprintf("killed as program %d started, %s", step.n, step.program)
+					info, err := os.Lstat(h.live)
+					if got := readAt(h.live); code != 0 || got != late || err != nil || info.Mode() != 0o644 {
+						t.Errorf("%s: the next clear exited %d saying %q, the file reading %q (%v), want %q and its mode", when, code, said, got, err, late)
+					}
+					beside(when)
+					for _, at := range []string{h.live + ".crewlet-*", h.target + ".crewlet-*", h.held + "*"} {
+						if left, _ := filepath.Glob(at); len(left) != 0 {
+							t.Errorf("%s: left after the next clear: %q", when, left)
+						}
+					}
+				}
+			}
+			if staged == 0 {
+				t.Error("no kill met what was staged for the path")
+			}
+		})
+	})
+}
