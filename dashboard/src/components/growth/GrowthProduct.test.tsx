@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen, within } from "@testing-library/rea
 import { afterEach, expect, test, vi } from "vitest";
 import type { IntegrationRow } from "~/contract/integrations.ts";
 import { GrowthProductSection, capAccountsOf, growthDetailsOf } from "./GrowthProduct.tsx";
+import type { CapWords } from "./words.ts";
 
 const viewer = vi.hoisted(() => ({ admin: false }));
 vi.mock("~/lib/viewer.ts", async (original) => ({
@@ -24,6 +25,14 @@ vi.mock("./RecentChanges.tsx", () => ({
   }) => (
     <p>
       changes of {product} in {[...accounts.values()].map((a) => a.currency).join(",")}
+    </p>
+  ),
+}));
+
+vi.mock("./SpendCaps.tsx", () => ({
+  SpendCapsSection: ({ kind, words }: { kind: string; words: CapWords }) => (
+    <p>
+      Spending caps of {words.product} under {kind}
     </p>
   ),
 }));
@@ -100,12 +109,19 @@ test("the caps editor is offered each reported account once, with the vendor's c
   ]);
 });
 
+// A SPENDING PRODUCT'S CAPS NAME IT as people know it. Mutation: name it by its key, and
+// this is red.
+test("a spending product's caps are said of it by its name", () => {
+  render(<GrowthProductSection kind="google_ads" product="Google Ads" row={ROW} />);
+  expect(screen.getByText("Spending caps of Google Ads under google_ads")).toBeTruthy();
+});
+
 test("a measuring product shows its connections and roles, the held one marked, and no caps", () => {
   render(<GrowthProductSection kind="google_analytics" product="Google Analytics" row={ROW} />);
   expect(screen.getByRole("region", { name: "Connections" })).toBeTruthy();
   expect(screen.getByRole("region", { name: "Google Analytics roles" })).toBeTruthy();
   expect(screen.getByText("Held")).toBeTruthy();
-  expect(screen.queryByText("Spending caps")).toBeNull();
+  expect(screen.queryByText(/^Spending caps/)).toBeNull();
   expect(screen.getByRole("region", { name: "Sole connection" })).toBeTruthy();
   // Each connection is labelled by its own heading, whatever its id.
   expect(screen.getAllByRole("heading", { level: 4 }).map((h) => h.id)).toHaveLength(3);

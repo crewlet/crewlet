@@ -21,16 +21,9 @@ import (
 // unsigned url_verification handshake, Forge reads `eventType` for readiness.
 
 func (r *Receiver) github(w http.ResponseWriter, req *http.Request) {
-	// PER SEAT WHEN ADDRESSED TO ONE. GitHub delivers to every app
-	// installed on a repository, each delivery carrying its own id, so a
-	// repository five agents work produces five deliveries of one
-	// comment. Those are not duplicates to collapse — they are five
-	// agents being told, which is the point of each holding its own app —
-	// and without the handle nothing downstream can tell them apart from
-	// a redelivery of one.
-	//
-	// Empty for a single app serving a whole organisation, which names no
-	// seat and must still be accepted.
+	// PER SEAT WHEN ADDRESSED TO ONE, whose app signs with a secret of its
+	// own. Empty for a single app serving a whole organisation, which names
+	// no seat and must still be accepted.
 	handle := req.PathValue("handle")
 
 	raw, ok := r.body(w, req)
@@ -56,10 +49,15 @@ func (r *Receiver) github(w http.ResponseWriter, req *http.Request) {
 		summary: githubSummary(event, body),
 		body:    body,
 		raw:     raw,
-		// GitHub sends a stable per-delivery uuid, and it is the same on
-		// every retry and on a redelivery an operator triggers from the
-		// provider UI. Without it every one of those woke the seat again.
+		// GitHub sends a uuid of the event, the same on every retry and
+		// on a redelivery an operator triggers from the provider UI.
+		// Without it every one of those woke the seat again.
+		//
+		// AND THE SAME AT EVERY HOOK it is sent to: a repository that five
+		// agents' apps are installed on makes five deliveries under one
+		// id, of which the first wakes everybody the event is for.
 		key:      req.Header.Get("X-GitHub-Delivery"),
+		shared:   true,
 		remember: true,
 		handle:   handle,
 		headers:  safeHeaders(req.Header),

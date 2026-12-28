@@ -147,8 +147,8 @@ func (t *withdrawAsk) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 	if seat == "" {
 		return notInATurn(WithdrawAskTool), nil
 	}
-	// WHOEVER THE TURN WORKS FOR (ADR-0109): somebody outside the company never
-	// has the seat withdraw anything, and the asked arm is theirs.
+	// WHOEVER THE TURN WORKS FOR (ADR-0109): somebody the company does not know
+	// never has the seat withdraw anything, and the asked arm is theirs.
 	ceiling, err := ceilingOf(ctx, turn, seat, t.requesters)
 	switch {
 	case err != nil:
@@ -157,7 +157,7 @@ func (t *withdrawAsk) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 				"withdrawn. Try again shortly."), nil
 	case ceiling.Kind == authz.CeilingStranger:
 		return refused(tools.RefusalForbidden, WithdrawAskTool+" is not taken for somebody "+
-			"outside the company."), nil
+			"the company does not know."), nil
 	}
 	reason := strings.TrimSpace(argString(args, "reason"))
 	item := strings.TrimSpace(argString(args, "item"))
@@ -406,12 +406,13 @@ func workingForSeat(c authz.Ceiling) string {
 }
 
 // mayWithdrawRun is nil where a turn worked for ceiling may withdraw run: one
-// nobody woke, or one worked for somebody who may answer the run themselves,
-// by answer_executor's rule (ADR-0111). Otherwise it is the refusal.
+// nothing bounds ([authz.Ceiling.Unbounded]), or one worked for somebody who may
+// answer the run themselves, by answer_executor's rule (ADR-0111). Otherwise it is
+// the refusal.
 func (t *withdrawAsk) mayWithdrawRun(ctx context.Context, ceiling authz.Ceiling,
 	run sandbox.PendingRun) *tools.Result {
 
-	if ceiling.Kind == authz.CeilingNone {
+	if ceiling.Unbounded() {
 		return nil
 	}
 	parties, err := partiesOf(run)

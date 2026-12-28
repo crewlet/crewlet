@@ -22,7 +22,9 @@ import (
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/module/plan"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/tools"
 )
 
@@ -246,6 +248,146 @@ func TestAProgramsPlanIsSentAsItWasAllowed(t *testing.T) {
 	closed = true
 	if card = read(); !card.Moved || len(card.Sends) != 0 || !slices.Equal(card.Findings, []string{"The desk in Bonn is closed."}) {
 		t.Errorf("one that can't be made any more is read as %+v", card)
+	}
+}
+
+// budgetSettings is a company that caps what its agents may ask to spend at the desk, with
+// these for account act_7.
+func budgetSettings(url, caps string) string {
+	return fmt.Sprintf(`integrations: {desk: {settings: {url: %q, key: "${DESK_KEY}"}, spend: {accounts: [{account: act_7, %s}]}}}
+roles: [{name: Ada, integrations: {desk: {enabled: true}}}]
+`, url, caps)
+}
+
+// WHAT A CALL SPENDS IS HELD TO THE CAPS OF THE COMPANY AS IT IS NOW, whoever has it planned:
+// for the question, for whoever opens it, and for their yes. Its figures are on the card.
+func TestWhatACallSpendsIsHeldToTheCompanysCaps(t *testing.T) {
+	t.Parallel()
+	desk := &deskVendor{}
+	srv := httptest.NewServer(desk)
+	t.Cleanup(srv.Close)
+	const wide, narrow = "currency: EUR, per_change: \"50\", daily: \"500\"", "currency: EUR, per_change: \"5\", daily: \"500\""
+	e := connectedEngine(t, budgetSettings(srv.URL, wide))
+	e.backends.Coord = coordmem.New()
+	(&standInHost{Program: asktest.Program{"plan": func(context.Context, asktest.Question) (any, error) {
+		return map[string]any{
+			"class": "spend", "to": "raise the budget of Summer", "account": map[string]any{"id": "act_7", "name": "Acme GmbH"}, "target": "12",
+			"money":   map[string]any{"currency": "EUR", "adds": "10000000", "daily": "40000000", "serves": true},
+			"changes": []any{map[string]any{"about": "Summer", "fields": []any{map[string]any{"name": "budget", "before": "50", "after": "60"}}}},
+			"writes":  []any{map[string]any{"to": "set it", "method": "POST", "url": srv.URL + "/api/campaigns/12", "as": "company", "body": []any{"60"}}},
+		}, nil
+	}}}).on(e)
+	runs(t, e, budgetSettings(srv.URL, wide), moduletest.Budgets())
+	c, err := e.connection("desk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	log := &receivedAccess{}
+	filed := builtin.ModuleTools(moduleTools{e}, routedGrowthAudit(t, log), "desk", c.Module)
+	budget := filed[slices.IndexFunc(filed, func(t *builtin.ModuleTool) bool { return t.RawName() == "set_budget" })]
+	turn := &turnctx.Turn{RunID: "run-1", Seat: e.Company().Org.AgentSeatByHandle("ada"), Org: e.Company().Org}
+	args := map[string]any{"campaign": "12", "amount": "60.00", "reason": "It ran out at noon."}
+
+	asked, refusal := budget.PrepareHold(t.Context(), turn, args)
+	if refusal != nil {
+		t.Fatalf("nobody is asked: %s", refusal.Output)
+	}
+	held := uuid.NewString()
+	run := sandbox.PendingRun{AgentHandle: "ada", TurnID: "t1", HeldCall: &sandbox.HeldCall{ID: held, Server: "desk",
+		Raw: "set_budget", Tool: budget.Name(), Binding: asked.Binding, LapsesAt: sandbox.HeldLapseIn(e.FleetTime())}}
+	read := func() *growth.Card {
+		t.Helper()
+		card, err := e.GrowthCards().Card(t.Context(), run, args)
+		if err != nil || card == nil || card.Money == nil {
+			t.Fatalf("no card with money: %+v, %v", card, err)
+		}
+		return card
+	}
+	want := growth.CardMoney{Currency: "EUR", DeltaMicros: 10_000_000, DailyMicros: 40_000_000, DailyAfterMicros: 50_000_000,
+		PerChangeCapMicros: 50_000_000, DailyCapMicros: 500_000_000, Overdelivery: "Acme Desk may spend more than a daily budget on a single day."}
+	if card := read(); card.Moved || *card.Money != want || len(card.Findings) != 0 || card.Act != growth.ClassSpend.Act() {
+		t.Errorf("an administrator reads %+v with %+v", card, card.Money)
+	}
+
+	const over = "it adds 10 EUR a day to act_7, over the cap of 5 EUR for one change"
+	runs(t, e, budgetSettings(srv.URL, narrow), moduletest.Budgets())
+	if card := read(); !card.Moved || card.Money.PerChangeCapMicros != 5_000_000 || len(card.Sends) != 1 ||
+		!slices.Equal(card.Findings, []string{"This would be refused by now: " + over + "."}) {
+		t.Errorf("under a cap somebody lowered it is read as %+v", card)
+	}
+	yes := tools.WithApproval(t.Context(), tools.Approval{By: "founder", HeldID: held, Binding: asked.Binding})
+	res, err := budget.CallForTurn(yes, turn, args)
+	if err != nil || !res.Failed || !strings.Contains(res.Output, over) || desk.count() != 0 {
+		t.Errorf("the agent reads %+v, %v, and the desk was sent %+v", res, err, desk.sent)
+	}
+	if _, refusal = budget.PrepareHold(t.Context(), turn, args); refusal == nil || !strings.Contains(refusal.Output, over) {
+		t.Errorf("somebody is asked about what the caps refuse: %+v", refusal)
+	}
+
+	runs(t, e, budgetSettings(srv.URL, wide), moduletest.Budgets())
+	if res, err = budget.CallForTurn(yes, turn, args); err != nil || res.Failed || desk.count() != 1 {
+		t.Errorf("the agent reads %+v, %v, and the desk was sent %+v", res, err, desk.sent)
+	}
+	var steps []string
+	for _, r := range log.growth {
+		if steps = append(steps, string(r.Step)+string(r.Failure)); r.Account != "act_7" || r.Money == nil || r.Money.DeltaMicros != 10_000_000 {
+			t.Errorf("the log would keep %+v with %+v", r, r.Money)
+		}
+	}
+	if !slices.Equal(steps, []string{"allowed", "failedcap_exceeded", "allowed", "applied"}) {
+		t.Errorf("the log has %q", steps)
+	}
+}
+
+// WHICH ACCOUNTS THE COMPANY MAY CAP COMES WITH THE PAGE'S OFFER, and an agent's access is
+// offered whether the app lists them or not. What it didn't list is asked for again.
+func TestTheAccountsToCapComeWithTheOffer(t *testing.T) {
+	t.Parallel()
+	settings := budgetSettings("https://desk.example.com", "currency: EUR")
+	e := connectedEngine(t, settings)
+	asked, answer := 0, map[string]any{"spend": []any{map[string]any{"id": "act_7", "name": "Acme GmbH", "currency": "EUR"}}}
+	(&standInHost{Program: asktest.Program{"options": func(context.Context, asktest.Question) (any, error) {
+		if asked++; answer == nil {
+			return nil, errors.New("the desk is closed")
+		}
+		return answer, nil
+	}}}).on(e)
+	runs(t, e, settings, moduletest.Budgets())
+	offer := func(revision string) seataccess.Options {
+		t.Helper()
+		offers := e.seatOffers(t.Context(), "desk", e.Company().Config, e.Company().Org, revision, false)
+		if len(offers) != 1 || offers[0].ReadAt.IsZero() {
+			t.Fatalf("the desk offers %+v", offers)
+		}
+		return offers[0]
+	}
+	for range 2 {
+		if got := offer("r1"); !slices.Equal(got.SpendAccounts, []seataccess.SpendAccount{{ID: "act_7", Name: "Acme GmbH", Currency: "EUR"}}) ||
+			got.SpendUnlisted != "" {
+			t.Errorf("the page has %+v, %q", got.SpendAccounts, got.SpendUnlisted)
+		}
+	}
+	if asked != 1 {
+		t.Errorf("the program was asked %d times within a minute", asked)
+	}
+	answer = map[string]any{"refused": map[string]any{"said": "The key reads no accounts.", "remedy": "Paste an owner's."}}
+	if got := offer("r2"); got.SpendAccounts != nil || got.SpendUnlisted != "The key reads no accounts. Paste an owner's." {
+		t.Errorf("where the desk refuses, the page has %+v, %q", got.SpendAccounts, got.SpendUnlisted)
+	}
+	answer = nil
+	if got := offer("r2"); got.SpendAccounts != nil || got.SpendUnlisted != "Acme Desk did not list its accounts just now." {
+		t.Errorf("where the program fails, the page has %+v, %q", got.SpendAccounts, got.SpendUnlisted)
+	}
+	if asked != 3 {
+		t.Errorf("the program was asked %d times, and what it didn't list was kept", asked)
+	}
+	// AT AN APP THAT ONLY THE AGENTS CAN LOOK AT, the page says so while none is on.
+	runs(t, e, strings.Replace(settings, "enabled: true", "enabled: false", 1),
+		strings.Replace(moduletest.Budgets(), "program: {protocol: 1}", "program: {protocol: 1, looks_as: agents}", 1))
+	e.notify.accounts = notify.Accounts{} // read, and nobody has one
+	e.refreshParties(t.Context(), e.Company())
+	if got := offer("r3"); got.SpendAccounts != nil || got.SpendUnlisted != "Once an agent is on here, this lists the accounts Acme Desk shows it." || asked != 3 {
+		t.Errorf("with nobody on, the page has %+v, %q, and the program was asked %d times", got.SpendAccounts, got.SpendUnlisted, asked)
 	}
 }
 

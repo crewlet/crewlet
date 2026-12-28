@@ -9,11 +9,12 @@ import (
 )
 
 // CeilingKind is who an agent's turn is acting FOR, which bounds what it may
-// do: nobody, a principal the company knows, or somebody it does not.
+// do: nobody, a principal the company knows, an outsider whose email passed the
+// company's checks, or somebody it does not know.
 //
 // A NAMED STRING WHOSE ZERO IS INVALID, and [DecideWithin] refuses the zero:
-// a caller that forgot to say who woke the turn must not read as a turn
-// nobody woke, which is the one kind that bounds nothing.
+// a caller that forgot to say who woke the turn must not read as one of the
+// kinds that bound nothing ([Ceiling.Unbounded]).
 type CeilingKind string
 
 const (
@@ -26,6 +27,14 @@ const (
 	// composed as the request guard would compose them.
 	CeilingRequester CeilingKind = "requester"
 
+	// CeilingOutsider is a turn for somebody outside the company who wrote an
+	// agent an email ([Ceiling.Outsider]). They hold nothing, and BOUND
+	// NOTHING: the email passed the company's fixed rules and its checks before
+	// it reached the agent, which then works with all it holds (ADR-0109). A
+	// kind of its own rather than nobody's, since what the turn hands on is
+	// still theirs, and no person is asked anything in it.
+	CeilingOutsider CeilingKind = "outsider"
+
 	// CeilingStranger is a turn somebody the company does not know woke: a
 	// sender on a chat surface no seat or person maps to. A stranger uses no
 	// app and opens no artifact, so an agent acting for one takes no app's
@@ -34,8 +43,8 @@ const (
 	CeilingStranger CeilingKind = "stranger"
 )
 
-// CeilingKinds are the three, in declaration order.
-var CeilingKinds = []CeilingKind{CeilingNone, CeilingRequester, CeilingStranger}
+// CeilingKinds are the four, in declaration order.
+var CeilingKinds = []CeilingKind{CeilingNone, CeilingRequester, CeilingOutsider, CeilingStranger}
 
 // Valid reports whether k is a ceiling kind this build knows.
 func (k CeilingKind) Valid() bool { return slices.Contains(CeilingKinds, k) }
@@ -50,7 +59,18 @@ type Ceiling struct {
 	// never admin — or a colleague seat as its own turn would. Ignored for
 	// every other kind.
 	Principal iam.Principal
+
+	// Outsider is what the outsider is named by, for [CeilingOutsider] alone:
+	// the email thread they wrote in (internal/events/types' OutsiderOf). It
+	// decides nothing, and rides whatever the turn hands on. Never a
+	// [Ceiling.Principal]: no part of the table is decided for an outsider.
+	Outsider string
 }
+
+// Unbounded reports whether c bounds nothing beyond the agent's own authority: a turn
+// nobody woke, and an outsider's. THE ONE PLACE THIS IS DECIDED: a reader that
+// compares the kind with [CeilingNone] itself forgets one of the two.
+func (c Ceiling) Unbounded() bool { return c.Kind == CeilingNone || c.Kind == CeilingOutsider }
 
 // DecideWithin answers whether agent p may do a to o INSIDE A TURN somebody
 // woke: [Decide] for p, then the same for the principal the turn acts for, the
@@ -73,7 +93,7 @@ func DecideWithin(ctx context.Context, p iam.Principal, c Ceiling, a Action, o O
 	// vendor's surface carries none: its webhook wake has no engine field. It
 	// bounds what a turn does for its requester, not what an agent may tell them.
 	d := DecideWithinApps(ctx, p, c, a, o, chart, clock)
-	if d.Unknown() || !d.Allowed || c.Kind == CeilingNone {
+	if d.Unknown() || !d.Allowed || c.Unbounded() {
 		return d
 	}
 	// EXCEPT EDITS TO ITS OWN WORK: a steerable row ([rule.steerable]) on an
@@ -118,10 +138,10 @@ func DecideWithinApps(ctx context.Context, p iam.Principal, c Ceiling, a Action,
 	if d.Unknown() || !d.Allowed {
 		return d
 	}
-	switch c.Kind {
-	case CeilingNone:
+	switch {
+	case c.Unbounded():
 		return d
-	case CeilingRequester, CeilingStranger:
+	case c.Kind == CeilingRequester, c.Kind == CeilingStranger:
 	default:
 		// A CEILING NOBODY FILLED IN is refused rather than read as a
 		// turn nobody woke: the zero must be the closed end.

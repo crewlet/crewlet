@@ -30,8 +30,8 @@ type Book interface {
 	// Body is what an email says. One that has none is an empty one.
 	Body(ctx context.Context, id uuid.UUID) (email.Body, error)
 	// List is the emails that f names, the newest first or the largest. The empty filter
-	// names all.
-	List(ctx context.Context, f email.Filter) ([]email.Message, error)
+	// names all. more says that there are others behind the last one it shows.
+	List(ctx context.Context, f email.Filter) (shown []email.Message, more bool, err error)
 	Used(ctx context.Context) ([]email.Used, error)
 	// Delete deletes the emails that f names, and says how many went. It refuses the empty
 	// filter.

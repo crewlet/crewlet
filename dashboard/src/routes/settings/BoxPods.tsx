@@ -10,6 +10,7 @@
 import { Card, DescriptionList, type DescriptionListEntry } from "@crewlethq/ui";
 
 import { fmtBytes, fmtCores, fmtCount, plural } from "~/lib/format.ts";
+import { andList } from "~/lib/words.ts";
 import type { BoxPods, BoxQuota, QuotaTaken } from "~/protocol/index.ts";
 import { Bar, coresWords, type InUse } from "./Machine.tsx";
 
@@ -33,19 +34,26 @@ function taken({ used, hard }: QuotaTaken, words: Words): InUse {
   return { used: hard > 0 ? used : of, of, words: words(used, hard) };
 }
 
+const openBoxes = ({ runs, checks, questions }: BoxPods) => runs + checks + questions;
+
 /** What the open boxes use now, and of how many of them that is said. */
-function usedNow({ runs, checks, measured, cores: cpu, memory_bytes: memory }: BoxPods): string {
+function usedNow(pods: BoxPods): string {
+  const { measured, cores: cpu, memory_bytes: memory } = pods;
   if (cpu === undefined || memory === undefined) {
     return "Not measured. The cluster measures a box within a minute, where it runs a metrics server.";
   }
   const use = `${coresWords(cpu)} and ${fmtBytes(memory)} of memory`;
-  return measured < runs + checks ? `${use}, by the ${fmtCount(measured)} measured so far` : use;
+  return measured < openBoxes(pods) ? `${use}, by the ${fmtCount(measured)} measured so far` : use;
 }
 
 function lines(pods: BoxPods): DescriptionListEntry[] {
-  const { runs, checks, quota } = pods;
-  const open = [runs && plural(runs, "run"), checks && plural(checks, "check")].filter(Boolean);
-  const out: DescriptionListEntry[] = [["Open", open.join(" and ") || "None"]];
+  const { runs, checks, questions, quota } = pods;
+  const open = [
+    runs && plural(runs, "run"),
+    checks && plural(checks, "check"),
+    questions && `${fmtCount(questions)} for Ask Crewlet`,
+  ].filter((of) => typeof of === "string");
+  const out: DescriptionListEntry[] = [["Open", andList(open) || "None"]];
   if (open.length > 0) out.push(["In use", usedNow(pods)]);
   if (!quota) {
     out.push(["Quota", "It can’t be read. The log of the node that counts the boxes says why."]);
@@ -63,7 +71,7 @@ export function BoxPodsCard({ pods }: { pods: BoxPods }) {
   return (
     <Card padding="none">
       <Card.Header
-        count={fmtCount(pods.runs + pods.checks)}
+        count={fmtCount(openBoxes(pods))}
         subtitle="on the cluster’s own machines, not on these nodes"
       >
         <Card.Title>Boxes on Kubernetes</Card.Title>

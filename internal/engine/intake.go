@@ -175,7 +175,7 @@ func (e *Engine) weighIntake(ctx context.Context, company *Company, handle strin
 		return e.putOff(handle, ruleIntakeSpent)
 	}
 	conversations := e.givable(handle, listed, evs)
-	takers := e.takersOf(handle, runs, conversations)
+	takers := e.takersOf(handle, runs, conversations, evs)
 	// ONE THAT WAITS NO LONGER starts unasked with no run to give it to.
 	due := step == intakeDue
 	given := slices.ContainsFunc(takers, func(t intakeTaker) bool { return t.takes })
@@ -224,12 +224,15 @@ func (e *Engine) givable(handle string, listed []sandbox.PendingRun, evs []*even
 // it, and whether it handed a message of the work's conversations back before.
 type intakeTaker struct{ takes, handedBack bool }
 
-// takersOf is each of runs, working ones of handle's seat, as one that messages of
-// conversations may be given to. NEVER ONE THAT HANDED ONE OF THEM BACK, which is
+// takersOf is each of runs, working ones of handle's seat, as one that evs, messages of
+// conversations, may be given to. NEVER ONE THAT HANDED ONE OF THEM BACK, which is
 // not on their work, nor one whose ending is decided, which takes no more in, nor
 // one they were given to before: weighed here, they are not with it, so it left as
-// they were given.
-func (e *Engine) takersOf(handle string, runs []sandbox.PendingRun, conversations []string) []intakeTaker {
+// they were given; nor one they may not join, whatever the seat makes of them
+// ([mayJoinFor]).
+func (e *Engine) takersOf(handle string, runs []sandbox.PendingRun, conversations []string,
+	evs []*events.Event) []intakeTaker {
+
 	out := make([]intakeTaker, len(runs))
 	if len(conversations) == 0 {
 		return out
@@ -242,7 +245,8 @@ func (e *Engine) takersOf(handle string, runs []sandbox.PendingRun, conversation
 		out[i].handedBack = slices.ContainsFunc(gaveBack, func(c string) bool {
 			return slices.Contains(conversations, c)
 		})
-		out[i].takes = !out[i].handedBack && run.Ending == nil && !route.memo.gave(run.TurnID, conversations)
+		out[i].takes = !out[i].handedBack && run.Ending == nil && !route.memo.gave(run.TurnID, conversations) &&
+			e.mayJoin(handle, run, evs...)
 	}
 	return out
 }
@@ -391,12 +395,20 @@ func (e *Engine) intakeOf(ctx context.Context, company *Company, handle string,
 	in := prompts.Intake{Seat: handle, AtOnce: atOnce}
 	for _, run := range runs {
 		in.Runs = append(in.Runs, prompts.IntakeRun{Task: textcut.Ellipsis(run.TaskDescription, maxIntakeWords),
-			Age: spokenAge(run.CreatedAt, now), For: cmp.Or(run.Requester, run.RequesterLogin),
-			Item: itemName(run.WorkItem)})
+			Age: spokenAge(run.CreatedAt, now), For: requesterSaid(run), Item: itemName(run.WorkItem)})
 	}
 	in.Budgets, in.BudgetsUnread = e.intakeBudgets(ctx, company, handle, now)
 	in.Plans = intakePlans(chainAgents(company, seat), now)
 	return in
+}
+
+// requesterSaid is whom run works for as a seat weighing its work is told it, "" for its
+// own work. AN OUTSIDER BEFORE WHOEVER HANDED THEIR WORK ON, who is not whom it is for.
+func requesterSaid(run sandbox.PendingRun) string {
+	if run.WorkingFor.IsOutsiders() {
+		return types.OutsiderSaid
+	}
+	return cmp.Or(run.Requester, run.RequesterLogin)
 }
 
 // workIntake is what the decision on evs is made from.

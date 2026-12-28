@@ -1035,6 +1035,20 @@ stream:
                                     #   Closed findings are kept 90 days, runs
                                     #   and the machines' history 30, reports
                                     #   26 weeks
+  # email_log_max_bytes: 536870912  #   the email log, where every step of
+                                    #   every email of the company's agents is
+                                    #   recorded (64 MiB..64 GiB). It runs with
+                                    #   email off too. UNSET TAKES 512 MiB,
+                                    #   sized by the emails the agents get and
+                                    #   send rather than by the disk, and
+                                    #   scaled down as far as 64 MiB where the
+                                    #   broker is short. An email with its
+                                    #   answer is about 9 KB of it (measured),
+                                    #   so 64 MiB holds min_age's week of a
+                                    #   thousand such a day. Crossing it
+                                    #   refuses the append: other mail servers
+                                    #   are told to come again later, and what
+                                    #   waits to go out waits on
   # code_log_max_bytes: 11453246122 #   the code log's ceiling (1 GiB..1 TiB):
                                     #   the ordered stream a repository's refs,
                                     #   packs and settings move on. It runs on
@@ -1994,6 +2008,9 @@ integrations:
     settings:
       account: acme
       secret_key: "${STRIPE_SECRET_KEY}"   # a secret: write the name it is kept under
+    spend:                                 # for a module whose agents may ask to spend money
+      accounts:
+        - {account: act_1234567890, currency: EUR, per_change: "50.00", daily: "200.00"}
   stripe_eu:                               # a second account at the same app
     module: stripe
     settings: {account: acme-eu, secret_key: "${STRIPE_EU_SECRET_KEY}"}
@@ -2014,6 +2031,7 @@ roles:
 - **`permissions` are what the agent holds one by one**, for a module that has them in place of levels: `permissions: {contents: write, issues: read}`, each under the name the app's API has for it. One you leave out is No access. A new or a higher one takes an administrator, and one whose writing administers the app asks them to sign in again. Some apps give one only for writing, and some do nothing without another; the settings then say which, and why. Where the app itself has to be given more first, the agent's row says who does that and where. Until then the agent works with what it had.
 - **`scope` is what the agent is narrowed to**, for a module that has one, such as the projects it may work on. The module says what an agent without one reaches, or that each has to name one. A wider scope takes an administrator.
 - **`approvers` are asked first** about a call the module holds for [an administrator's yes](../guides/tools-and-mcp.md#a-connected-modules-tools): handles of people with a seat. Any administrator may answer it, named here or not, and nobody else.
+- **`spend` caps what agents may ask to spend**, for a module that can, account by account. `account` is written as the vendor writes it, `currency` is the account's own, `per_change` is the most one change may add to what the account can spend in a day, and `daily` the most it may spend in a day at all, both in quotes. An account without both spends nothing: every call that would is [refused before anybody is asked](../guides/tools-and-mcp.md#a-connected-modules-tools). Pausing and lowering need no cap. The **Settings** tab lists the accounts there are, where the module's program can.
 - **`grants` are single permissions beside the level**, for a module that has any to give. Add one on the **Agents** tab, for some hours or for good, or let the agent ask for it with [`request_access`](../guides/tools-and-mcp.md).
 - **A module's program can make the agents' accounts.** Turning an agent on then has the engine make its account at the app and seal what it signs in with, and nobody pastes anything. The engine holds the account to the settings from then on: it undoes a change made by hand at the app, renews a credential that is about to end, and turns the account off with the agent. What the agent signed in with is deleted then, except what the app gives out only once, such as an app's private key, which stays sealed until the account is gone. The account of an agent that is off or left is deleted when you choose **Remove account**. The change's steps, in the module's own words, are in the review before you save.
 - **Where only a person can go on at the app**, the agent's row says so and has the button, such as **Create app** or **Install**. It opens the app in a new tab, and once you are done there you are back at the row: the engine has sealed what the app handed over, and goes on by itself. The way back is yours alone and works once, within ten minutes. After that, press the button again. Where the app leaves you elsewhere, or on a page that says there is nothing to take over, press **Done, check again** on the row. The button takes an administrator who signed in recently, and [`api.external_url`](../concepts/configuration.md#what-tier-a-must-state-once-the-api-is-served), which is where the app sends you back to.
@@ -2026,9 +2044,9 @@ roles:
 - **What the engine keeps for a connection** isn't in the settings. It is sealed under a name of its own: `MODULE_STRIPE__SIGNING_SECRET` for the company's, `MODULE_STRIPE__TOKEN__ADA` for one agent's, and `CONNECTION_STRIPE_EU__STRIPE__TOKEN__ADA` at a second connection called `stripe_eu`. Disconnecting deletes all of it. A secret the settings name stays.
 - **An app in another's place starts afresh.** The name holds the module's, so a connection you point at another `module` never hands it what was given to the first: every agent is asked again.
 - **A person's account at the app stands on their seat**, for a module that asks people for one: `contact: {accounts: {stripe: jane-f}}`, by the connection's name. The seat's editor asks for it in the module's words. An event then says which colleague acted or wrote, and agents are told how to mention them there ([Human seat fields](../concepts/humans-in-the-org.md#human-seat-fields)).
-- **Its events arrive at `/webhooks/<connection>`**, or at `/webhooks/<connection>/<agent>` for a module with an address per agent, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404` until you remove it at the app.
+- **Its events arrive at `/webhooks/<connection>`**, at `/webhooks/<connection>/<agent>` for a module whose agents have addresses of their own, or at both, and wake [whom the module's file says](../concepts/event-system.md#a-modules-event-wakes-agents). A connection taken out of the settings takes none from then on: its address answers `404` until you remove it at the app.
 - **Its tools are the agents' that are on**, each named `<connection>_<tool>`: see [A connected module's tools](../guides/tools-and-mcp.md#a-connected-modules-tools). So are those of [the app's own MCP servers](../guides/tools-and-mcp.md#an-apps-own-mcp-servers), where the module names some.
-- **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`, which are pages of the dashboard already, nor `access_review`, `alarms`, `artifact`, `atlas_drift`, `chat`, `code`, `native`, `page` or `work`, which the engine calls things of its own.
+- **A name under `integrations`** that is neither an integration of the engine's own nor an installed module's is refused. A second connection to one module takes a name of its own and says which `module` it is. No connection is called `google` or `store`, which are pages of the dashboard already, nor `access_review`, `alarms`, `artifact`, `atlas_drift`, `chat`, `code`, `email`, `native`, `page` or `work`, which the engine calls things of its own.
 
 ## Knowledge
 

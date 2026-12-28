@@ -41,6 +41,7 @@ import (
 	"github.com/crewlet/crewlet/internal/codesearch"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/engineparent"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/eventfan"
@@ -275,6 +276,14 @@ type Engine struct {
 	// companykeys.go.
 	keyMint      ctxGate
 	personBlinds personBlinds
+
+	// emailKeysHeld are the company's keys for email once they were read, emailMoves what the
+	// email applier tells of every commit, and emailBook the one book of this process. See
+	// emailregister.go.
+	emailKeysHeld atomic.Pointer[emaildomain.Keys]
+	emailMoves    emaildomain.Moves
+	emailBookMu   sync.Mutex
+	emailBook     *emaildomain.Book
 
 	// startedAt is when THIS engine was built, i.e. the node started; the API
 	// reports the same instant. Carried on the presence heartbeat so a peer
@@ -4103,7 +4112,8 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// search (search_knowledge), on a query it writes once it knows what the
 	// task needs. The seat's access and what changed in it since last told,
 	// read once and frozen on the turn like the endings below (capability.go).
-	told := e.capabilityFor(ctx, company, req.Handle, req.RunID, tel.workKey, tel.workSince)
+	told := e.capabilityFor(ctx, company, req.Handle, req.RunID, tel.workKey, tel.workSince,
+		types.AsksNobody(req.ConversationKey, tel.workingFor))
 	blocks := e.prefetchFor(ctx, company, req, task, tel.askParts, tel.boundary,
 		tel.workingFor, e.turnReadsAtlas(ctx, company, req.Handle, tel), tel.workItem)
 

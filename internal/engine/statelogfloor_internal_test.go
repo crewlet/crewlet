@@ -27,6 +27,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
@@ -1094,6 +1095,16 @@ func TestTheWiredWriteFencesRefuseOnThePublishedFloorAlone(t *testing.T) {
 				By:   iam.Actor{Name: "engine", Kind: iam.ActorSystem},
 				OpID: statelog.NewOpID(time.Now(), "op-"+strings.ToLower(key)),
 			}, advisorOpening("floor.check:"+strings.ToLower(key)), advisordomain.IfNoRecord)
+			return err
+		},
+		// AN EVICTION OF A NODE NOBODY HAS EVICTED: every email is decided on one
+		// subject, which somebody writes once.
+		emaildomain.Domain{}.Name(): func(ctx context.Context, key string) error {
+			w, err := emaildomain.NewGateWriter(s.Domain(emaildomain.Domain{}.Name()).publisher)
+			if err != nil {
+				return err
+			}
+			_, err = w.EvictNode(ctx, iam.ActorFor(gateOperator), statelog.NewOpID(time.Now(), "op-"+key), "node-"+key)
 			return err
 		},
 	}

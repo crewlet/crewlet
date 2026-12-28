@@ -237,9 +237,11 @@ func Build(in Input) wire.PlanCard {
 			}
 			continue
 		}
-		authored := in.Setup.authored(g.ID)
+		// BY WHERE THE STEP CAME FROM, never by the place it names: that is the
+		// module's title, which its author chose too.
+		words := in.Setup.words(g.ID)
 		s := step{PlanStep: wire.PlanStep{ID: guideID(g), Title: titleOf(g), Where: g.Where,
-			Authored: authored, Text: textOf(g)},
+			Says: sentences(words), Text: textOf(g)},
 			required: !g.Optional && !unneeded(g, reqs, in.Setup.Requirements),
 			guided:   !in.Setup.announced(g.ID), done: g.Done}
 		if g.PerAgent && agents && acting {
@@ -253,7 +255,7 @@ func Build(in Input) wire.PlanCard {
 				first := in.First(string(g.Needs))
 				s.Open = &first
 			}
-		case !authored && (g.Where == setup.Here || (g.Where == "" && !atVendor(g))):
+		case len(words) == 0 && (g.Where == setup.Here || (g.Where == "" && !atVendor(g))):
 			s.Kind, s.Where = wire.PlanCrewlet, setup.Here
 			if in.Page.Href != "" {
 				page := in.Page
@@ -261,12 +263,13 @@ func Build(in Input) wire.PlanCard {
 			}
 		default:
 			s.Kind = wire.PlanOutside
-			s.Outside = pageOf(in, kind, g.Text.URLs())
+			links := append(g.Text.URLs(), linksOf(words)...)
+			s.Outside = pageOf(in, kind, links)
 			s.Browser = BrowserOf(in.Vendors, s.Outside, uploadOf(g, reqs))
 			if s.Browser != nil {
 				s.Browser.Field = s.Browser.Upload
 			}
-			if s.Outside == nil {
+			if s.Outside == nil || len(links) > 1 || in.Setup.announced(g.ID) {
 				s.Open, s.Copy = in.shownAt(g.ID)
 			}
 			// The company's identity this step adds at the vendor, found by
@@ -312,8 +315,8 @@ func Build(in Input) wire.PlanCard {
 	return card
 }
 
-// shownAt is where Crewlet shows a guide step whose vendor page the plan has no
-// link to, with every link the step holds, and what a person copies from there:
+// shownAt is where Crewlet shows a guide step the vendor page on the card is not
+// enough for, with every link the step holds, and what a person copies from there:
 // the setup form, or the settings for what a module's vendor needs of Crewlet.
 func (in Input) shownAt(step string) (*wire.Link, []wire.PlanCopy) {
 	at, copied := in.Open, []wire.PlanCopy(nil)
@@ -675,11 +678,7 @@ func Said(plan wire.PlanCard, b provenance.Boundary) string {
 	}
 	out.WriteString(":")
 	for i, s := range plan.Steps {
-		said := s.Title
-		if s.Authored {
-			said = "a step this plan's integration words, below"
-		}
-		out.WriteString("\n" + strconv.Itoa(i+1) + ". [" + s.ID + "] " + said + " (" + s.Where + ", " +
+		out.WriteString("\n" + strconv.Itoa(i+1) + ". [" + s.ID + "] " + s.Title + " (" + s.Where + ", " +
 			string(s.Kind) + "): " + string(s.State))
 		if s.Change != nil && s.Change.ProposalState != "" {
 			out.WriteString("; its proposal is " + string(s.Change.ProposalState))
@@ -693,8 +692,8 @@ func Said(plan wire.PlanCard, b provenance.Boundary) string {
 		if s.Check != nil && s.Check.Said != "" && !s.Check.Authored {
 			out.WriteString("; last check: " + s.Check.Said)
 		}
-		if s.Authored {
-			out.WriteString("\nWhat it asks, in the words of whoever wrote the integration:\n" + Authored(b, s.Title))
+		if len(s.Says) > 0 {
+			out.WriteString("\nWhat it asks, in the words of whoever wrote the integration:\n" + Listed(b, s.Says))
 		}
 		if s.Check != nil && s.Check.Said != "" && s.Check.Authored {
 			out.WriteString("\nIts last check, in words the integration's author wrote:\n" + Authored(b, s.Check.Said))
@@ -772,17 +771,17 @@ func Next(plan wire.PlanCard, at Asked) string {
 		return s.Browser != nil
 	})
 	if browsable && !plan.Mode.Valid() {
-		return fmt.Sprintf("The person is on %s, and has not started the plan yet: "+
+		return fmt.Sprintf("The person is on step “%s” (%s), and has not started the plan yet: "+
 			"the card asks first how to work it, %s or %s, and their choice of one starts it, "+
-			"showing no step's button until then.", stepAt(plan, s), quote(wire.PlanLabelAuto),
+			"showing no step's button until then.", s.Title, s.Where, quote(wire.PlanLabelAuto),
 			quote(wire.PlanLabelGuide)) + movesSaid(at)
 	}
 	identity := KeyIdentity(plan, s.ID)
 	if browsable && plan.Mode == wire.PlanAuto {
 		if act, ok := running(s, at, identity); ok {
 			return fmt.Sprintf("The plan is running: the person chose %s, so the dashboard "+
-				"works each step in turn by itself. Now on %s: %s.",
-				quote(wire.PlanLabelAuto), stepAt(plan, s), act) + movesSaid(at)
+				"works each step in turn by itself. Now on step “%s” (%s): %s.",
+				quote(wire.PlanLabelAuto), s.Title, s.Where, act) + movesSaid(at)
 		}
 	}
 	open, page := "", " from the page the step links"
@@ -856,7 +855,7 @@ func Next(plan wire.PlanCard, at Asked) string {
 	default:
 		act = "do it, then press " + quote(wire.PlanLabelDone)
 	}
-	said := fmt.Sprintf("The person is on %s: %s.", stepAt(plan, s), act)
+	said := fmt.Sprintf("The person is on step “%s” (%s): %s.", s.Title, s.Where, act)
 	said += movesSaid(at)
 	if identity != nil {
 		// A CREDENTIAL IS THE PERSON'S PRESS: asked to do it for them, the

@@ -16,7 +16,7 @@ import type {
   GrowthRoleOffer,
 } from "~/contract/growth.ts";
 import type { IntegrationRow } from "~/contract/integrations.ts";
-import { reachWords, SPEND_PRODUCTS } from "./words.ts";
+import { capWords, reachWords, SPEND_PRODUCTS } from "./words.ts";
 import { GrowthConnections } from "./GrowthConnections.tsx";
 import { AnalyticsAttribution } from "./AnalyticsAttribution.tsx";
 import { useViewer } from "~/lib/viewer.ts";
@@ -142,7 +142,11 @@ export function GrowthProductSection({
         </Section>
       )}
       {SPEND_PRODUCTS.has(kind) ? (
-        <SpendCapsSection kind={kind} accounts={capAccountsOf(connections)} />
+        <SpendCapsSection
+          kind={kind}
+          words={capWords(kind, product)}
+          accounts={capAccountsOf(connections)}
+        />
       ) : null}
       {/* THE ACCESS LOG IS AN ADMINISTRATOR'S, so only one is shown what agents did here. */}
       {viewer.admin ? (
