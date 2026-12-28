@@ -352,6 +352,15 @@ type Message struct {
 	Late bool
 }
 
+// Answering are the Message-IDs that an answer to m names: those of the thread before it, and
+// m's own last, where it has one.
+func (m Message) Answering() []string {
+	if m.MessageID == "" {
+		return m.Refers
+	}
+	return append(slices.Clone(m.Refers), m.MessageID)
+}
+
 // Source is something an agent read before it wrote an email.
 type Source struct {
 	// Tool is where it came from.

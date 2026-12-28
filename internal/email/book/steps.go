@@ -407,7 +407,7 @@ func (d *decision) sentence(in Row) error {
 	r := Row{Message: email.Message{
 		ID: sentenceID(in.ID), Thread: in.Thread, Answers: in.ID, Agent: in.Agent, Out: true, Kind: email.KindSentence,
 		Party: in.Party, Subject: in.Subject, MessageID: email.MessageID(sentenceID(in.ID), d.l.Domain),
-		Refers: answering(in), At: d.l.Now, Due: d.l.Now,
+		Refers: in.Answering(), At: d.l.Now, Due: d.l.Now,
 	}, Sent: d.l.Now}
 	r.Keys = Keys{Agent: in.Keys.Agent, Message: d.messageKey(in.Party, r.MessageID), Address: in.Keys.Address,
 		Writer: in.Keys.Writer, Domain: in.Keys.Domain}
@@ -415,15 +415,6 @@ func (d *decision) sentence(in Row) error {
 		return err
 	}
 	return d.step(&r, email.StateWaiting)
-}
-
-// answering is the ids that an answer to in names: those of the thread before it, and in
-// itself last.
-func answering(in Row) []string {
-	if in.MessageID == "" {
-		return in.Refers
-	}
-	return append(slices.Clone(in.Refers), in.MessageID)
 }
 
 // dayOver ends the promise to answer in once its day is over: with the fixed sentence, which
