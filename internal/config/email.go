@@ -34,8 +34,8 @@ type Email struct {
 	Footer     string `yaml:"footer,omitempty" json:"footer,omitempty" js:"maxlen=1000" desc:"The company's details, which stand below every email an agent sends, over as many lines as you write: what the law asks of a business letter where you are, such as the registered name, the address and the register number, and a link to your privacy notice. At most 1000 characters. A credential is refused, and so is a ${VAR}, since nothing looks one up here."`
 	Postmaster string `yaml:"postmaster,omitempty" json:"postmaster,omitempty" desc:"The agent, by handle, who reads what is written to postmaster and to abuse at the domain."`
 
-	// Checks is the models that read every email. See [EmailChecks].
-	Checks EmailChecks `yaml:"checks,omitempty" json:"checks,omitzero" desc:"The models that read every email, in and out, before it goes any further: which ones, what they may spend, and what must never leave the company."`
+	// Checks is the models that check emails. See [EmailChecks].
+	Checks EmailChecks `yaml:"checks,omitempty" json:"checks,omitzero" desc:"The models that check emails, in and out, before they go any further: which ones, what they may spend, and what must never leave the company."`
 
 	// Systems are the programs whose emails start a job of one agent's, and Signups the sites
 	// that agents may sign up at. Each has an address of its own (emailsystems.go).

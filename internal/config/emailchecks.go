@@ -12,8 +12,8 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// EmailChecks is `email.checks`: the models that read every email, in and out, before it
-// goes any further, what they may spend, and what the company never wants sent.
+// EmailChecks is `email.checks`: the models that check emails, in and out, before they go
+// any further, what they may spend, and what the company never wants sent.
 //
 // TWO MODELS, since what turns somebody away is never to be one model's word: an email is
 // refused only where the second agrees with the first. They share no entry, and where the
