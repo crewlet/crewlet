@@ -599,7 +599,7 @@ func spokenTime(at time.Time) string { return at.UTC().Format("2 January, 15:04 
 // notSaved is why nothing was saved. Where nobody waits any more that is an end like any other.
 func (m mailing) notSaved(ctx context.Context, s email.Standing) (tools.Result, error) {
 	if m.begins() {
-		return notBegun(ctx, s)
+		return notBegun(ctx, s), nil
 	}
 	switch s.Reason {
 	case book.ReasonErased:

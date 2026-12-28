@@ -363,26 +363,26 @@ const tellWhoAsked = " Tell whoever asked you for it."
 
 // notBegun is why the book did not save an email that answers nobody, until when that holds, and
 // what to do instead.
-func notBegun(ctx context.Context, s email.Standing) (tools.Result, error) {
+func notBegun(ctx context.Context, s email.Standing) tools.Result {
 	const nothing = SendEmailTool + ": nothing was sent. "
 	switch s.Reason {
 	case book.ReasonNoMail:
 		return refused(tools.RefusalForbidden, nothing+"They want no email from the company, so no agent writes to this address "+
-			"first any more. If they write to you, you can answer."+tellWhoAsked), nil
+			"first any more. If they write to you, you can answer."+tellWhoAsked)
 	case book.ReasonGone:
 		return refused(tools.RefusalForbidden, nothing+"This address does not exist: an email to it came back. Look for the right "+
-			"one, or ask whoever wants this email for it."), nil
+			"one, or ask whoever wants this email for it.")
 	}
 	switch s.Room.Limit {
 	case book.LimitUnanswered:
 		return refused(tools.RefusalQuotaExceeded, nothing+"The company has written to this address already and has no answer yet. "+
 			"Nobody gets a second email like that before they have answered, and their answer starts a turn of whoever wrote to "+
-			"them."+tellWhoAsked), nil
+			"them."+tellWhoAsked)
 	case book.LimitFirst:
 		return refused(tools.RefusalQuotaExceeded, sentence(nothing+"You, or the whole company, have written to as many new "+
 			"addresses as one may in a day. There is room again on "+spokenTime(s.Room.Until)+". Colleagues can still be written to.",
 			ifOffers(ctx, ScheduleFollowUpTool, "If the email can wait, plan it for then with "+ScheduleFollowUpTool+"."))+
-			tellWhoAsked), nil
+			tellWhoAsked)
 	}
-	return overTheLimit("email", s), nil
+	return overTheLimit("email", s)
 }
