@@ -34,8 +34,7 @@ const (
 // value, compiled at first use: Gitlet's push hook is this binary and pays
 // every package's init (cmd/crewlet's TestTheHookPaysLittleForTheEnginesInit).
 type grammars struct {
-	digits, packageName, gcpProject, slug, hex32, hostname, orgID,
-	consolePath *regexp.Regexp
+	digits, packageName, gcpProject, hostname, orgID, consolePath *regexp.Regexp
 }
 
 func compileGrammars() grammars {
@@ -43,8 +42,6 @@ func compileGrammars() grammars {
 		digits:      regexp.MustCompile(`^[0-9]{1,20}$`),
 		packageName: regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$`),
 		gcpProject:  regexp.MustCompile(`^[a-z][a-z0-9-]{4,28}[a-z0-9]$`),
-		slug:        regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`),
-		hex32:       regexp.MustCompile(`^[0-9a-f]{32}$`),
 		hostname:    regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`),
 		orgID:       regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`),
 		consolePath: regexp.MustCompile(`^[0-9]{1,25}/app/[0-9]{1,25}$`),
@@ -83,9 +80,6 @@ func containsFold(vs []string, v string) bool {
 	}
 	return false
 }
-
-// none is a vendor whose roots take no value of the company's.
-func none(*config.Company, func(string) string) Values { return Values{} }
 
 // hostOf is a configured base URL's host, lower-cased, or def where base is
 // empty or the public service's.
