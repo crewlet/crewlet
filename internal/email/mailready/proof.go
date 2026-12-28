@@ -77,6 +77,7 @@ func Passes(ctx context.Context, domain string, from []netip.Addr, dns mailproof
 // has to list that one instead, and an address that others may send from too as one that proves nothing.
 func (j judge) spf(ctx context.Context) coord.MailTest {
 	ours, enter := j.sends(), j.enter(TestSPF)
+	refusesNobody := false
 	if j.Relay != "" {
 		ours, enter = nil, fmt.Sprintf("`TXT %s v=spf1 include:NAME -all`, with the NAME that the pages of your relay, %s, give",
 			j.Domain, j.Relay)
@@ -112,6 +113,8 @@ func (j judge) spf(ctx context.Context) coord.MailTest {
 				"`ip4:%s` into it, before its last word, and make no second one.", j.Domain, address, address)
 		case stranger && verdict == mailproof.VerdictPass:
 			return no(TestSPF, "The SPF entry of %s lets everybody send as your agents. Put this in its place: %s", j.Domain, enter)
+		case stranger:
+			refusesNobody = verdict == mailproof.VerdictNeutral
 		}
 	}
 	switch {
@@ -120,8 +123,10 @@ func (j judge) spf(ctx context.Context) coord.MailTest {
 	case len(ours) == 0:
 		return cantTell(TestSPF, "%s has an SPF entry. Whether it lists this server can be said once Crewlet knows the "+
 			"address it sends from.", j.Domain)
-	}
-	if j.apart() {
+	case j.apart() && refusesNobody: // so nobody can say whether it means this server
+		return yes(TestSPF, "The SPF entry of %s refuses nobody: it says of every address that nothing is proven by it. Your agents' email "+
+			"is proven by its signature all the same. This one refuses whoever sends from elsewhere: %s", j.Domain, enter)
+	case j.apart():
 		return yes(TestSPF, "The SPF entry of %s names %s and says that nothing is proven by it (`?`): others can send from there too, and "+
 			"the signature proves your agents' email.", j.Domain, said(ours))
 	}

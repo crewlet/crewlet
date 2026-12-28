@@ -274,7 +274,8 @@ func TestWhatIsEntered(t *testing.T) {
 // here knows, and it is said to be missing in words for whoever does.
 //
 // Mutations, each red: print `ip4:` for it; take an entry that says yes to it for right; look for the
-// address at the name that email comes in at; leave out either name's entry.
+// address at the name that email comes in at; leave out either name's entry, or print the outgoing one's
+// behind a relay; take what an entry says of everybody for a word about this server.
 func TestAnOutgoingNameHasEntriesOfItsOwn(t *testing.T) {
 	t.Parallel()
 	w := want(one)
@@ -304,7 +305,15 @@ func TestAnOutgoingNameHasEntriesOfItsOwn(t *testing.T) {
 	}
 	relayed := w
 	relayed.Relay = "smtp.relay.example"
+	// Behind one nobody looks at the address that this server has, so nobody is asked for its entries.
+	for _, e := range Entries(relayed) {
+		if e.Test == TestA && e.String() != "A "+theMX || e.Type == "PTR" || strings.Contains(e.Name, out) {
+			t.Errorf("behind a relay %v is to be entered as well", e)
+		}
+	}
 	spf := "TXT " + w.Domain
+	// WHAT IS SAID OF EVERYBODY NAMES NOBODY, and refuses no forger either.
+	refusesNobody := []string{"refuses nobody", "`" + Entries(w)[3].String() + "`"}
 	for name, c := range map[string]struct {
 		w      Want
 		dns    zone
@@ -319,7 +328,12 @@ func TestAnOutgoingNameHasEntriesOfItsOwn(t *testing.T) {
 		"one that leads elsewhere":      {w, z.with("A "+out, elses.String()), TestA, coord.MailNo, []string{"doesn't point there", "`A " + out + " " + one.String() + "`"}},
 		"an address nobody knows yet":   {blind, z, TestA, coord.MailCantTell, []string{out}},
 		"behind a relay":                {relayed, z.with("A " + out), TestA, coord.MailYes, []string{theMX + " points to " + elses.String()}},
-		"the entry of it":               {w, z, TestSPF, coord.MailYes, []string{one.String(), "signature"}},
+		"the entry of it":               {w, z, TestSPF, coord.MailYes, []string{"names " + one.String(), "signature"}},
+		"one that is about everybody":   {w, z.with(spf, "v=spf1 ?all"), TestSPF, coord.MailYes, refusesNobody},
+		"one that is about nobody":      {w, z.with(spf, "v=spf1"), TestSPF, coord.MailYes, refusesNobody},
+		"one that names the others":     {w, z.with(spf, "v=spf1 mx"), TestSPF, coord.MailYes, refusesNobody},
+		"one that names somebody else":  {w, z.with(spf, "v=spf1 ip4:"+two.String()), TestSPF, coord.MailYes, refusesNobody},
+		"one that ends in a maybe":      {w, z.with(spf, "v=spf1 ?ip4:"+one.String()+" ?all"), TestSPF, coord.MailYes, refusesNobody},
 		"an entry that says yes":        {w, z.with(spf, "v=spf1 ip4:"+one.String()+" -all"), TestSPF, coord.MailNo, []string{"whoever else sends from there", "`?ip4:" + one.String() + "`"}},
 		"one that refuses it":           {w, z.with(spf, "v=spf1 ?ip4:"+two.String()+" -all"), TestSPF, coord.MailNo, []string{"it refuses " + one.String(), "`?ip4:" + one.String() + "`"}},
 		"one that lets everybody":       {w, z.with(spf, "v=spf1 ?ip4:"+one.String()+" +all"), TestSPF, coord.MailNo, []string{"everybody"}},
@@ -431,7 +445,7 @@ func TestWhatIsWrongSaysWhatToDo(t *testing.T) {
 		"another preference":  {z.with("MX "+w.Domain, "0 MX.agents.example.com."), w, TestMX, yes, nil},
 		"no address":          {z.with("A " + theMX), w, TestA, no, []string{"has no A entry", of(TestA).String()}},
 		"nor a known one":     {z.with("A " + theMX), unknown, TestA, no, []string{"public IPv4 address", "`A " + theMX + " ADDRESS`"}},
-		"another address":     {z.with("A "+theMX, elses.String()), w, TestA, no, []string{elses.String(), of(TestA).String(), "a proxy hides it"}},
+		"another address":     {z.with("A "+theMX, elses.String()), w, TestA, no, []string{elses.String(), of(TestA).String(), "a proxy hides it", behindABalancer}},
 		"one of two":          {z.with("A "+theMX, elses.String(), one.String()), w, TestA, yes, []string{one.String() + ".", "points to " + elses.String() + " too", "Delete"}},
 		"inside a network":    {z.with("A "+theMX, "10.0.0.4"), w, TestA, cantTell, []string{"10.0.0.4", "enter the public address"}},
 		"whose address it is": {z, unknown, TestA, cantTell, []string{one.String()}},
@@ -550,7 +564,7 @@ func TestBehindARelayTheEntriesAreAboutItsServers(t *testing.T) {
 		"nobody says it a second time": {zone{has: z.has, silent: onceMore(spf)}, TestSPF, cantTell, nil},
 		"nor what a name leads to":     {zone{has: ours.has, silent: func(q string) bool { return q == web }}, TestSPF, cantTell, nil},
 		"nor where the relay is":       {zone{has: ours.has, silent: func(q string) bool { return q == "A smtp.example.net" }}, TestSPF, cantTell, nil},
-		"a name that leads elsewhere":  {z.with("A "+theMX, elses.String()), TestA, no, []string{elses.String(), "nobody's email finds your agents", "`A " + theMX + " " + one.String() + "`"}},
+		"a name that leads elsewhere":  {z.with("A "+theMX, elses.String()), TestA, no, []string{elses.String(), "nobody's email finds your agents", "`A " + theMX + " " + one.String() + "`", behindABalancer}},
 		"a reverse name of the host's": {z.with("PTR "+one.String(), "static.14.example.net."), TestReverse, yes, []string{w.Relay}},
 	} {
 		for _, test := range Judge(t.Context(), w, c.dns) {
@@ -742,9 +756,11 @@ func TestTheEntriesMeanTheServersThatWereChosen(t *testing.T) {
 
 // A SERVER KNOWS WHETHER THE NAME LEADS TO IT, before the company has a key, and one it doesn't
 // lead to hears where email goes instead, which is no fault: another one may be the mail server.
-// Where its own address isn't known, nor what the world is told, nobody can tell.
+// Where its own address isn't known, nor what the world is told, nobody can tell. Whoever has a load
+// balancer hears that the entry may stand, which leads there: the one that is asked for would lead the
+// company's email past it.
 //
-// Mutation: ask for the key, or take an address that isn't known for another one.
+// Mutation: ask for the key, take an address that isn't known for another one, or leave the load balancer out.
 func TestAServerKnowsWhetherTheNameLeadsToIt(t *testing.T) {
 	t.Parallel()
 	const no, cantTell, yes = coord.MailNo, coord.MailCantTell, coord.MailYes
@@ -759,10 +775,10 @@ func TestAServerKnowsWhetherTheNameLeadsToIt(t *testing.T) {
 		"to it":                    {at(one.String()), []netip.Addr{one}, yes, []string{theMX, one.String()}},
 		"to its second address":    {at(two.String()), []netip.Addr{one, two}, yes, []string{two.String()}},
 		"to it and another":        {at(elses.String(), one.String()), []netip.Addr{one}, yes, nil},
-		"to another":               {at(elses.String()), []netip.Addr{one}, no, []string{elses.String(), "goes there and not here", enter, "a proxy hides it"}},
+		"to another":               {at(elses.String()), []netip.Addr{one}, no, []string{elses.String(), "goes there and not here", enter, "a proxy hides it", behindABalancer}},
 		"to nobody":                {at(), []netip.Addr{one}, no, []string{"no A entry", "If this server is to be it", enter}},
 		"to nobody, and who is it": {at(), nil, no, []string{"`A " + theMX + " ADDRESS`"}},
-		"and who is it":            {at(one.String()), nil, cantTell, []string{one.String()}},
+		"and who is it":            {at(one.String()), nil, cantTell, []string{one.String(), behindABalancer}},
 		"inside a network":         {at("192.168.0.4"), []netip.Addr{one}, cantTell, []string{"192.168.0.4", "enter the public address"}},
 		"as nobody says":           {zone{silent: func(string) bool { return true }}, []netip.Addr{one}, cantTell, []string{"No DNS server"}},
 	} {

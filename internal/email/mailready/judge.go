@@ -203,6 +203,11 @@ func (j judge) lead(ctx context.Context, name string) (at []netip.Addr, settled 
 // put a proxy for web pages before each address by themselves, which takes no email.
 const behindAProxy = "If it is there already, a proxy hides it, which your DNS provider puts before addresses: turn that off for this name."
 
+// behindABalancer is for whoever has a load balancer there. THE ENTRY THAT IS ASKED FOR WOULD LEAD THE COMPANY'S
+// EMAIL PAST IT, and nobody here can tell such a balancer from somebody else's server.
+const behindABalancer = "If a load balancer is there that brings the email here, leave that entry as it is, and write the name of " +
+	"the address that this server sends from as `email.outgoing_name`."
+
 // a is whether the mail server's name leads to it.
 func (j judge) a(ctx context.Context) coord.MailTest {
 	if j.apart() {
@@ -224,10 +229,10 @@ func (j judge) a(ctx context.Context) coord.MailTest {
 			"address it has.", j.Server, said(at))
 	case len(ours) == 0 && j.Relay != "":
 		return no(TestA, "%s points to %s, and your mail server is at %s, so nobody's email finds your agents. Put this in its "+
-			"place: %s. %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy)
+			"place: %s. %s %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy, behindABalancer)
 	case len(ours) == 0:
 		return no(TestA, "%s points to %s, and your agents' email is sent from %s. Large mail servers want the two to be "+
-			"one. Put this in its place: %s. %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy)
+			"one. Put this in its place: %s. %s %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy, behindABalancer)
 	case len(others) > 0:
 		// NO FAULT FOR CERTAIN: another mail server of the company's may be down.
 		return yes(TestA, "%s points to %s. It points to %s too, where a share of the email to your agents goes. Delete that "+
@@ -293,10 +298,11 @@ func Here(ctx context.Context, w Want, dns mailproof.Resolver) coord.MailTest {
 			j.Server, j.enter(TestA))
 	case len(j.Addresses) == 0:
 		return cantTell(TestA, "%s points to %s. Whether that is this server can't be said: none of its network cards has a "+
-			"public address, and no mail server outside has told it which one it is seen at.", j.Server, said(at))
+			"public address, and no mail server outside has told it which one it is seen at. %s", j.Server, said(at), behindABalancer)
 	case len(ours) == 0:
 		return no(TestA, "%s points to %s, and this server is %s, so your agents' email goes there and not here. If this server "+
-			"is to be the mail server, put this in its place: %s. %s", j.Server, said(at), said(j.Addresses), j.enter(TestA), behindAProxy)
+			"is to be the mail server, put this in its place: %s. %s %s", j.Server, said(at), said(j.Addresses), j.enter(TestA),
+			behindAProxy, behindABalancer)
 	default:
 		return yes(TestA, "%s points to this server, %s.", j.Server, said(ours))
 	}
