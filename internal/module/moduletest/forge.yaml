@@ -44,6 +44,15 @@ webhook:
       for: {mention: text, as: "@{account}"}
       by: writer
       about: change.id
+    - when: {type: check, result: failed}
+      did: A check of what you pushed has failed
+      do: Find out why, and correct the cause.
+      for: {account: pusher, because: You pushed it}
+      by: pusher
+      tell_author: true
+      about: change.id
+      title: check
+      commit: commit
 
 jobs:
   code_host:
