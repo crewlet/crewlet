@@ -81,7 +81,11 @@ func TestOnlyANodeThatServesTheLogSparesItAGeneration(t *testing.T) {
 		"it serves":                          {func(*PeerStanding) {}, ReanchorServed},
 		"it stopped":                         {func(p *PeerStanding) { p.Runs = false }, ReanchorLost},
 		"it asks itself, or doesn't say":     {func(p *PeerStanding) { p.AsksNothing = false }, ReanchorLost},
-		"it holds nothing":                   {func(p *PeerStanding) { p.Seq = 0 }, ReanchorLost},
+		"it holds nothing yet":               {func(p *PeerStanding) { p.Seq = 0 }, ReanchorServed},
+		"it holds nothing of a later one":    {func(p *PeerStanding) { p.Seq, p.Generation = 0, 1 }, ReanchorLost},
+		"it lost its rows as well":           {func(p *PeerStanding) { p.Seq, p.Stood = 0, stood(9, 9) }, ReanchorLost},
+		"it holds nothing, and asks":         {func(p *PeerStanding) { p.Seq, p.AsksNothing = 0, false }, ReanchorLost},
+		"it reads again from the start":      {func(p *PeerStanding) { p.Seq, p.Stood = 0, stood(5, 5) }, ReanchorServed},
 		"its rows are past the log":          {func(p *PeerStanding) { p.Seq = 6 }, ReanchorLost},
 		"the log holds another record there": {func(p *PeerStanding) { p.StoredAt = atHour(9) }, ReanchorLost},
 		"its rows are of a deleted log":      {func(p *PeerStanding) { p.Live = false }, ReanchorLost},
@@ -210,8 +214,8 @@ func TestAnEmptyLogIsServedOnlyWhereNobodyHoldsAnyOfIt(t *testing.T) {
 		"this node has rows, past the log": {func(in *ReanchorInputs, _ *PeerStanding) {
 			in.KeyedTo, in.Position = atHour(0), 7
 		}, nil, ReanchorRestored},
-		"a third one has rows":     {none, []PeerStanding{rows}, ReanchorRecreated},
-		"the log holds one record": {func(in *ReanchorInputs, _ *PeerStanding) { in.LastSeq = 1 }, nil, ReanchorRecreated},
+		"a third one has rows":              {none, []PeerStanding{rows}, ReanchorRecreated},
+		"the log's first record came since": {func(in *ReanchorInputs, p *PeerStanding) { in.LastSeq, p.Live = 1, true }, nil, ReanchorServed},
 		"it had read something": {func(_ *ReanchorInputs, p *PeerStanding) {
 			p.Stood = coord.StoodIn{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}
 		}, nil, ReanchorRecreated},
@@ -237,10 +241,10 @@ func TestAnEmptyLogIsServedOnlyWhereNobodyHoldsAnyOfIt(t *testing.T) {
 	}
 }
 
-// WHO WOULD SERVE A LOG THAT NEVER HELD A RECORD, but is stopped, is started first, by the same rule. On a log with records
-// one that holds none of them isn't named: it comes back to whatever the log is then.
+// WHO WOULD SERVE A LOG THAT NEVER HELD A RECORD, but is stopped, is started first, by the same rule, and so
+// is one that hadn't read the log's first records yet.
 //
-// Mutations: name nobody at 0; name one at 0 on any log; name one while somebody's rows hold records of it.
+// Mutations: name nobody at 0; name none on a log with records; name one while somebody's rows hold records of it.
 func TestAStoppedNodeIsStartedFirstOnAnEmptyLogToo(t *testing.T) {
 	t.Parallel()
 	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}
@@ -251,13 +255,14 @@ func TestAStoppedNodeIsStartedFirstOnAnEmptyLogToo(t *testing.T) {
 		last   uint64
 		named  bool
 	}{
-		"its row names no log":     {peer: PeerStanding{}, named: true},
-		"its row names this one":   {peer: PeerStanding{Live: true}, named: true},
-		"it runs":                  {peer: PeerStanding{Runs: true}},
-		"it had read something":    {peer: PeerStanding{Stood: coord.StoodIn{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}}},
-		"it says the log diverged": {peer: PeerStanding{Live: true, Diverged: true}},
-		"a third one has rows":     {beside: []PeerStanding{rows}},
-		"the log holds a record":   {peer: PeerStanding{Live: true}, last: 1},
+		"its row names no log":             {peer: PeerStanding{}, named: true},
+		"its row names this one":           {peer: PeerStanding{Live: true}, named: true},
+		"it runs":                          {peer: PeerStanding{Runs: true}},
+		"it had read something":            {peer: PeerStanding{Stood: coord.StoodIn{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}}},
+		"it says the log diverged":         {peer: PeerStanding{Live: true, Diverged: true}},
+		"a third one has rows":             {beside: []PeerStanding{rows}, named: true},
+		"one stands in a later generation": {beside: []PeerStanding{{GivenUp: GivenUp{Node: "node-c", Generation: 1}, Created: atHour(0)}}},
+		"the log holds a record":           {peer: PeerStanding{Live: true}, last: 1, named: true},
 	} {
 		c.peer.Node, c.peer.Created = "node-b", atHour(0)
 		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: 1,
@@ -312,6 +317,25 @@ func TestForcedPastSomebodysRowsAnEmptyLogIsServedAllTheSame(t *testing.T) {
 		if err != nil || (plan.Case == ReanchorServed) != c.served || c.served != (plan.Generation == 0) {
 			t.Errorf("%s: with it = %+v (%v), want it served in the generation that is open: %v", name, plan, err, c.served)
 		}
+	}
+}
+
+// A NODE THAT HOLDS NOTHING YET READS THE WHOLE LOG, whatever generation was opened there since: one that is new beside a
+// log somebody re-anchored spares it another generation.
+//
+// Mutations: hold its number against that generation.
+func TestANewNodeServesALogThatWasReanchoredBefore(t *testing.T) {
+	t.Parallel()
+	own := HeldRecord{StreamCreatedAt: atHour(0), Generation: 1, Seq: 12, StoredAt: atHour(12)}
+	in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), KeyedTo: atHour(0),
+		Generation: 1, OwnOpened: 1, FirstSeq: 1, LastSeq: 5, Position: 5, RegisterReadable: true, ReadBefore: &own}
+	log := stoodLog{1: atHour(1), 2: atHour(2), 3: atHour(3), 4: atHour(4), 5: atHour(5)}
+	peer := PeerStanding{GivenUp: GivenUp{Node: "node-new"}, Live: true, Created: atHour(0), Runs: true, AsksNothing: true}
+	if err := in.Weigh(t.Context(), log, []PeerStanding{peer}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if which, _, err := in.Case(); err != nil || which != ReanchorServed {
+		t.Fatalf("case %q (%v), want %s", which, err, ReanchorServed)
 	}
 }
 
@@ -399,7 +423,7 @@ func TestANodeThatIsAwayIsStartedBeforeAGenerationIsOpened(t *testing.T) {
 		"it stopped at the log's end": {first: true},
 		"its row is an older one":     {peer: func(p *PeerStanding) { p.Seq, p.StoredAt = 2, atHour(2) }, first: true},
 		"it runs, and asks":           {peer: func(p *PeerStanding) { p.Runs = true }},
-		"it holds nothing":            {peer: func(p *PeerStanding) { p.Seq = 0 }},
+		"it holds nothing yet":        {peer: func(p *PeerStanding) { p.Seq = 0 }, first: true},
 		"it is of another generation": {peer: func(p *PeerStanding) { p.Generation = 1 }},
 		"it is of a deleted log":      {peer: func(p *PeerStanding) { p.Live = false }},
 		"it lost the same": {facts: func(in *ReanchorInputs) {

@@ -40,30 +40,41 @@ type PeerStanding struct {
 	Diverged bool
 	Stood    coord.StoodIn
 
-	// onLog is whether the log holds the very record that its rows end at, by its instant, and all that it had read, and
-	// parted whether it holds another there or none: those rows are from before a restore.
+	// onLog is whether its rows are the log's own and all that it had read is there, and parted whether they are from
+	// before a restore: the log holds another record at their end, or none ([PeerStanding.reads]).
 	onLog, parted bool
 }
 
 // servesAt is whether it serves the log to generation gen: it runs, isn't refused itself, and its rows are the log's own.
+// All of it is by its last row: started again on other rows, it says so with its next one.
 // NEVER BY ITS PLACE ALONE: a row that came back with the log's older copy names an old one, and a log written on grows
 // past the rows of another history.
 func (p PeerStanding) servesAt(gen uint32) bool {
-	return p.Live && p.Runs && p.AsksNothing && !p.Diverged && p.onLog && p.Generation == gen
+	return p.Live && p.Runs && p.AsksNothing && !p.Diverged && p.onLog && (p.Generation == gen || p.atTheStart())
 }
 
-// reads fills in whether log, which begins at first, holds the record that p's rows end at and so the next one.
-func (p *PeerStanding) reads(ctx context.Context, log LogReader, first uint64) error {
-	p.Reads = Replayable(p.Seq, first)
-	if !p.Reads || p.Seq < max(first, 1) {
+// atTheStart is whether its rows hold nothing of the log yet, so that no generation is theirs: a new node's, and every
+// node's until the beat after the log's first record.
+func (p PeerStanding) atTheStart() bool { return p.Seq == 0 && p.Generation == 0 }
+
+// reads fills in whether log holds the next record that p's rows would read, and whether what they end at is that log's.
+//
+// AT 0 THEY ARE THE LOG'S while it begins at record 1, since nothing came before that. Rows right below a trimmed log's
+// first record, as a snapshot's are until the node reads on, can't be told by the log, so they are evidence of nothing.
+func (p *PeerStanding) reads(ctx context.Context, log LogReader, ends LogEnds) error {
+	p.Reads = Replayable(p.Seq, ends.First)
+	if !p.Reads || p.Seq < ends.First && p.Seq > 0 || p.Seq == 0 && ends.Last == 0 {
 		return nil
 	}
-	held, err := HoldsRecord(ctx, log, p.Seq, p.StoredAt)
-	if p.Reads = held && err == nil; !p.Reads {
-		p.parted = err == nil
-		return err
+	if p.Seq > 0 {
+		held, err := HoldsRecord(ctx, log, p.Seq, p.StoredAt)
+		if p.Reads = held && err == nil; !p.Reads {
+			p.parted = err == nil
+			return err
+		}
 	}
-	p.onLog, err = p.readAll(ctx, log, first)
+	var err error
+	p.onLog, err = p.readAll(ctx, log, ends.First)
 	return err
 }
 
@@ -87,7 +98,7 @@ func ServedBy(ctx context.Context, log LogReader, ends LogEnds, at Position, pee
 		if !peers[i].Live {
 			continue
 		}
-		if err := peers[i].reads(ctx, log, ends.First); err != nil {
+		if err := peers[i].reads(ctx, log, ends); err != nil {
 			return nil, err
 		}
 	}
@@ -152,7 +163,8 @@ func (in ReanchorInputs) away() (nodes, parted []string) {
 	none := unheld(in.Peers, in.ends(), in.at())
 	for _, peer := range in.Peers {
 		lost := slices.ContainsFunc(in.PeersRead, func(p PeerRead) bool { return p.Node == peer.Node })
-		reads := peer.Live && peer.Seq > 0 && peer.Generation == in.Generation || none && peer.readNothing()
+		reads := peer.Live && (peer.Seq > 0 && peer.Generation == in.Generation || peer.atTheStart() && peer.onLog) ||
+			none && peer.readNothing()
 		switch {
 		case peer.Runs || lost || !reads:
 		case peer.parted || peer.Diverged:
@@ -237,7 +249,7 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 			peer.Evicts = in.FirstSeq <= 1
 			continue
 		}
-		if err := peer.reads(ctx, log, in.FirstSeq); err != nil {
+		if err := peer.reads(ctx, log, in.ends()); err != nil {
 			return err
 		}
 		peer.Evicts = peer.Reads && in.Trim.Evicts(peer.Generation, peer.Seq, in.FirstSeq)
