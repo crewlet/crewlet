@@ -6,6 +6,7 @@ import (
 	"maps"
 	"net"
 	"net/netip"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -65,7 +66,12 @@ type emailWorld struct {
 	client func(conn *net.TCPConn) netip.Addr
 	// locks is nil where this machine can lock in a process that opens emails ([walled.CanLock]).
 	locks func() error
+	// machine is the node of the Kubernetes cluster that this server's pod is on, "" where nobody said one.
+	machine string
 }
+
+// kubernetesNodeVar is where a pod says that, by the downward API's `spec.nodeName`: nothing inside it knows.
+const kubernetesNodeVar = "CREWLET_KUBERNETES_NODE"
 
 // emailOutside is the world as this node asks it. IN A TEST BINARY NOBODY ANSWERS unless a case
 // put somebody there, so that no test of the engine asks the internet.
@@ -79,7 +85,7 @@ func (e *Engine) emailOutside() emailWorld {
 			listen: noPort, client: clientOf, locks: canLock}
 	}
 	return emailWorld{names: mailserver.Names(), cards: publicCards, greet: e.greetAt, box: tryFromBox,
-		listen: listenAt, client: clientOf, locks: walled.CanLock}
+		listen: listenAt, client: clientOf, locks: walled.CanLock, machine: os.Getenv(kubernetesNodeVar)}
 }
 
 // noPort is [emailWorld.listen] in a test binary, which opens no port for email but one that a case

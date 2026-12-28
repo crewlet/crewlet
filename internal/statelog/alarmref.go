@@ -244,7 +244,8 @@ var alarmMeaning = map[Kind]string{
 		"or by every one where none is. A server whose lock is open raises `email_lock_open` instead.",
 	KindEmailLockOpen: "A process that opens emails on this mail server got past its lock, as it " +
 		"tried before it was given one: it could read a file, start a program or reach the network. " +
-		"The detail says which, and the Linux it runs on. The server takes no email while it stands. " +
+		"The detail says which, the Linux it runs on, and in a cluster whose node that is. The server " +
+		"takes no email while it stands. " +
 		"Raised by the mail server that it is about.",
 	KindEmailNotSent: "A mail server of the company sends none of its agents' emails, because a " +
 		"test of its address, its DNS entries or its way out says no, or an email has waited " +

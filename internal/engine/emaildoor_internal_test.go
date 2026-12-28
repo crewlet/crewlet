@@ -90,7 +90,7 @@ func newPortRig(t *testing.T, names ...string) *portRig {
 		t.Fatal(err)
 	}
 	r.e.metrics, r.e.email.book = r.seen, newSharedBook()
-	meets(r.e, func(w *emailWorld) { w.listen, w.client = r.listen, r.client })
+	meets(r.e, func(w *emailWorld) { w.listen, w.client, w.machine = r.listen, r.client, "worker-3" })
 	for _, name := range names {
 		r.e.email.tests = append(r.e.email.tests, (&scriptedTest{answer: coord.MailYes}).test(name, true, name != "dns"))
 	}
@@ -234,11 +234,12 @@ func TestThePortIsOpenOnlyWhileAllHolds(t *testing.T) {
 }
 
 // A PROCESS THAT GETS PAST ITS LOCK SHUTS THE DOOR IN THAT MOMENT, wherever it did, and not at the
-// next trial: the no names what it got past and the kernel, for whoever has to mend it, and an
-// operator is told. Once a trial shows that the lock holds, the door opens again by itself.
+// next trial: the no names what it got past, the kernel and in a cluster whose that is, for whoever has
+// to mend it, and an operator is told. Once a trial shows that the lock holds, the door opens again by
+// itself.
 //
 // Mutations, each red: leave NotHeld out of the processes' options, wait for the next trial, keep the
-// door shut for good, or tell nobody.
+// door shut for good, tell nobody, or leave the machine of the cluster out.
 func TestAnOpenTryShutsTheDoor(t *testing.T) {
 	t.Parallel()
 	r := newPortRig(t, "builds", emailLockTest)
@@ -250,8 +251,8 @@ func TestAnOpenTryShutsTheDoor(t *testing.T) {
 	if got := told(); got != "" {
 		t.Errorf("with a lock that holds an operator is told %q", got)
 	}
-	const past = "it could read a file (Linux 6.1.0)"
-	r.e.emailNotHeld(fmt.Errorf("mailserver: proof: %w: %s", walled.ErrNotHeld, past))
+	const past = "it could read a file (Linux 6.1.0), on the Kubernetes node worker-3"
+	r.e.emailNotHeld(fmt.Errorf("mailserver: proof: %w: %s", walled.ErrNotHeld, "it could read a file (Linux 6.1.0)"))
 	if r.e.emailDoorOpen() {
 		t.Fatal("a process got past its lock, and the door is open")
 	}
