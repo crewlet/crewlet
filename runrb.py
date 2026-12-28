@@ -713,3 +713,64 @@ BREAKS+=[
 ]
 
 BREAKS+=[('v4-evicted-uncounted','internal/chatlet/fleetcopies_test.go','	said := in.Skipped.Evicted\n','	said := 0\n',CT,'^TestCopiesPutBackKeepTheRules$')]
+
+PR='internal/statelog/peerread.go'; PT='TestAPeersLostReadingIsAskedAboutWhereNothingHoldsIt'; PF='TestAFleetThatLostTheSameRecordIsAskedOnce'; PE='TestAReanchorAsksWhatAnotherNodeHadRead'
+SI='internal/statelog/stoodin.go'; SB='TestWhatANodeHadReadIsNeverABarrier'; RE='internal/statelog/reanchor.go'; LL='internal/statelog/lostlog.go'
+BREAKS+=[
+('w01-usage-asked',PR,'if !in.ClaimsIdentity || stood.Seq == 0 {','if stood.Seq == 0 {',SL,PT),
+('w02-silent-build-asked',PR,'if !in.ClaimsIdentity || stood.Seq == 0 {','if !in.ClaimsIdentity {',SL,PT),
+('w03-its-rows-uncounted',PR,'err != nil || reads {\n		return nil, err\n	}\n	// WHAT','err != nil || false && reads {\n		return nil, err\n	}\n	// WHAT',SL,PT),
+('w04-older-generation-asked',PR,'if SameRecord(stood.StreamCreatedAt, in.KeyedTo) && stood.Generation < in.Generation ||','if false ||',SL,PT),
+('w05-followed-log-asked',PR,'in.Generation > 0 && SameRecord(in.KeyedTo, live) && !SameRecord(stood.StreamCreatedAt, live) {','false {',SL,PT),
+('w06-gone-on-in-asked',PR,'stood.Generation < in.over() || stood.Seq < in.FirstSeq','stood.Seq < in.FirstSeq',SL,PT),
+('w07-trimmed-asked',PR,'stood.Generation < in.over() || stood.Seq < in.FirstSeq','stood.Generation < in.over()',SL,PT),
+('w08-log-unasked',PR,'stood.StoredAt); err != nil || held {','stood.StoredAt); err != nil || false && held {',SL,PT),
+('w09-own-rows-unasked',PR,'if err != nil || held == HeldThere {','if err != nil {',SL,PT),
+('w10-snapshot-unsaid',PR,'if at.SnapshotGeneration == stood.Generation {','if false {',SL,PT),
+('w11-force-for-both',PR,'return in.asWell(p) != asWell })','return asWell })',SL,PF),
+('w12-further-peer-with-own',PR,'own.Seq >= p.Read.Seq && !p.Read.StoredAt.After(own.StoredAt)','true',SL,PF),
+('w13-peer-left-out',SI,'gone, held, in.lostAsWell())','gone, held, "")',SL,PF),
+('w14-given-up-unsaid','internal/statelog/reanchorrunning.go','in.Passed, in.readGivenUp())','in.Passed)',SL,PF),
+('w20-barrier-by-row',SI,'	at.Seq, at.StoredAt = newest.Seq, newest.StoredAt\n','	_ = newest\n',SL,SB),
+('w21-barrier-by-copy','internal/statelog/cursorfile.go','			out[stream] = at\n','			_ = at\n',SL,SB),
+('w22-manifest-names-checkpoint',EL,'if at.Holds.Seq > 0 && at.Holds.Generation == at.Generation {','if false {',EN,A1),
+('w30-peer-unlooked','internal/engine/reanchor.go','if !runs || row.NodeID == self || evicted[row.NodeID] {\n				continue\n			}\n			lost,','if true {\n				continue\n			}\n			lost,',EN,PE),
+('w31-peer-unfetched','internal/engine/reanchor.go',' || at.Stood.Seq > 0) {',') {',EN,PE),
+('w32-status-unsaid','internal/engine/reanchor.go','if read := in.ReadElsewhere(); read != nil {','if read := in.ReadElsewhere(); false {',EN,PE),
+('w33-permit-goes-on',RE,'if refusal := in.withReadElsewhere(in.surpassed()); refusal != nil {','if refusal := in.surpassed(); refusal != nil {',EN,PE),
+('w34-follow-goes-on',RE,'if refusal := in.ReadElsewhere(); refusal != nil && !guard.Force {','if refusal := in.ReadElsewhere(); false && refusal != nil {',SL+' '+CT,'Reanchor|Copies|Peer'),
+('w40-furthest-though-read-more',LL,'out[first].Furthest = out[first].Seq >= read','out[first].Furthest = true',SL,'TestTheReportSaysHowFarEachNodeReaches'),
+('w41-known-under-publishing',EL,'	s.knowing.Lock()\n	own, before :=','	s.publishing.Lock()\n	defer s.publishing.Unlock()\n	s.knowing.Lock()\n	own, before :=',EN,'TestAReanchorAndItsStatusDontWaitForAHeartbeatsWrite'),
+('w42-refusal-uncarried','internal/estate/errors.go','	{"statelog.ErrReadBefore", statelog.ErrReadBefore},\n','','./internal/estate','.'),
+]
+BREAKS+=[
+('w43-dropped-unseen','internal/statelog/reanchorparted.go','"statelog_consumed WHERE stream = ?": {t.stream}} {','} {',SL,'TestRowsHoldHasThreeAnswers'),
+('w44-other-streams-count','internal/statelog/reanchorparted.go','"statelog_consumed WHERE stream = ?": {t.stream}} {','"statelog_consumed WHERE ? <> 0": {1}} {',SL,'TestRowsHoldHasThreeAnswers'),
+]
+OS='internal/statelog/ownsnapshot.go'; OE='internal/engine/ownsnapshot.go'; LR='internal/statelog/lostread.go'; RT='internal/engine/retention.go'
+JT='TestWhatANodeHadReadIsLostOnlyWhereNothingHoldsIt'; OT='TestAnOwnSnapshotFitsOnlyWhereNoLogLoses'; TP='TestATrimPastTheRecordKeepsTheQuestionOpen'
+BREAKS+=[
+('x01-trim-ends-it',LR,'if reads = !open && s.Seq < first; !reads {','if reads = s.Seq < first; !reads {',SL,JT),
+('x02-rows-past-end-it',LR,'		return !open, nil // nothing left','		return true, nil // nothing left',SL,JT),
+('x03-other-history-ends-it',LR,'		return !open, err // the rows','		return true, err // the rows',SL,JT),
+('x04-named-uncounted',LR,'reads = SameRecord(cp.KeyedTo, stood.StreamCreatedAt) && SameRecord(stored, stood.StoredAt)','reads = false',SL,JT),
+('x05-named-by-number',LR,'reads = SameRecord(cp.KeyedTo, stood.StreamCreatedAt) && SameRecord(stored, stood.StoredAt)','reads = !stored.IsZero()',SL,JT),
+('x06-asked-unwritten',LR,'if known[stream].Asked {','if false {',SL,'TestANodesOwnWordIsReadBack'),
+('x07-empty-log-asked',LR,'(!empty || last == 0)','!empty',SL,'TestAnEmptyLogIsNeverAskedAbout'),
+('x08-asked-unsaid',EL,'own.Asked, own.Stood = true, coord.StoodIn{','own.Asked, own.Stood = false, coord.StoodIn{',EN,TP),
+('x09-reanchor-unasked','internal/engine/reanchor.go','c.log.ownRead(running.spec.Name).Asked','false',EN,TP),
+('x10-decision-unwritten',EL,'	case own.Asked:\n','	case false:\n',EN,TP),
+('x11-older-generation-back',OE,'own.Generation = max(own.Generation, lost.Read.Generation)','own.Generation = 0',EN,'TestASnapshotFromBeforeAReanchorIsNotPutBack'),
+('x12-rows-generation-alone',OS,'newest := log.Generation','newest := uint32(0)',SL,OT),
+('x13-own-log-by-its-beginning',OE,'			own.First = trimmed.Below\n','			_ = trimmed\n',EN,'TestReplacedUsageRecordsKeepNoSnapshotFromGoingBack'),
+('x14-own-log-never-refused',OS,'case log.EachOwn && Replayable(at.Seq, log.First):','case log.EachOwn:',SL,OT),
+('x15-asking-log-unnamed',OE,'case !follows || one.runner.LostRead() != nil:','case !follows:',EN,'TestTheAnswerNamesALogThatTheSnapshotDoesNotHelp'),
+('x16-database-first','internal/engine/statelog.go','		read[running.spec.Name] = s.stood[name]\n','		_ = s.remembersReads(ctx, map[string]coord.StoodIn{running.spec.Name: s.stood[name]})\n',EN,'TestANodeKilledBetweenItsRowAndItsDatabaseAsksByTheRow'),
+('x17-stop-writes-nothing','internal/engine/statelog.go','	s.remembersLast(context.WithoutCancel(s.run))\n','',EN,'TestAStoppedNodeRemembersWhatCameAfterItsLastBeat'),
+('x18-went-back-unseen',RT,'return i >= 0 && n.Seq >= was[i].Seq &&','return i >= 0 &&',EN,'TestAHoldPutWhileATrimDecidesStillPins'),
+('x19-new-node-unseen',RT,'return i >= 0 && n.Seq >= was[i].Seq &&','return i < 0 || n.Seq >= was[i].Seq &&',EN,'TestAHoldPutWhileATrimDecidesStillPins'),
+('x20-snapshots-first','internal/engine/restore.go','	if err = v.PlaceStores(ctx, paths[0], paths[1], opts.Progress); err != nil {','	_ = removeSnapshots(b)\n	if err = v.PlaceStores(ctx, paths[0], paths[1], opts.Progress); err != nil {',EN,'TestARestoreOverACompanyIsRefusedUnlessForced'),
+('x21-reach-unsaid','internal/engine/restorecopy.go','b.Store.SnapshotDirFor()+readsFurther(b, m))','b.Store.SnapshotDirFor())',EN,'TestARestoreOverACompanyIsRefusedUnlessForced'),
+('x22-backup-unnamed',LR,'"nothing. If not, this node\'s own snapshot, its newest backup or another data node may hold more: look there before " +','"nothing. Look before " +',SL,'TestTheRefusalNamesWhatMayHoldMoreBeforeTheReanchor'),
+('x23-older-build-unsaid','cmd/crewlet/adoptsnapshot.go','refusal.Code == string(httpjson.CodeNoRoute)','refusal.Code == string(httpjson.CodeNoRoute)+"-"',"./cmd/crewlet",'TestAdoptSnapshotOnANodeThatDoesNotKnowItSaysSo'),
+]

@@ -14,13 +14,7 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/chatlet TestALongerCopyThatBegins|TestATrimOfTheOpenerAlone|TestAWriteThatAReanchor 1'
-          - 'say ./internal/statelog TestAnOlderRecordRightBehind|TestRowsRightBelow|TestAPurgeBetween 1'
-          - 'say ./internal/engine TestANodeRightBelowATrim|TestAPeerWhoseRowsEndRightBelow 1'
-          - 'on tmp/rebuilt-steps seeds 14000196 14000141 14000548 14000441 14000532 14000512 14000096 14000263 14000101 11000338 11000218 11000161 11000443 11000073 11000013 12000208 12000413'
-          - 'hist 14000096 14000141 14000263'
-          - 'hist 11000161 11000338 12000208'
-          - 'seeds 14000196 14000141 14000548 14000441 14000532 14000512 14000096 14000263 14000101 11000338 11000218 11000161 11000443 11000073 11000013 12000208 12000413'
+          - 'on 62d8530211571f249b83d9bf1b597fe0f1098e00 seeds 14000196 14000141 14000548 14000441 14000532 14000512 14000096 14000263 14000101 11000338 11000218 11000161 11000443 11000073 11000013 12000208 12000413'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -29,7 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: a2a618d3b3f8c77c745bccfe70e8d18bdcceb097
+          ref: 22e32bf70f6e461ca7c1624234d1e691df770004
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
