@@ -186,6 +186,34 @@ func TestAnAgentUsesAModulesTools(t *testing.T) {
 	}
 }
 
+// WHAT A PRODUCT'S TOOL LACKS OF ITS MODULE'S IS FILLED IN THERE, at the connection that the
+// product rests on, whatever its owner called it.
+func TestAProductsToolNamesTheConnectionItRestsOn(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	new(standInHost).on(e)
+	sink, err := e.SetupSink(testParty)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(sink.Record(t.Context(), "PRODUCT_ADS_EU__SUITE__SUITE_ADS__TOKEN__ADA", "pat-ada"), sink.Flush(t.Context())); err != nil {
+		t.Fatal(err)
+	}
+	e.epoch.current.Store(revisedWith(t, e, moduletest.InstalledSuite, `integrations:
+  europe: {module: suite, settings: {key: k}}
+  ads_eu: {base: europe, product: suite_ads}
+roles: [{name: Ada, integrations: {ads_eu: {enabled: true}}}]
+`, moduletest.Suite()))
+	if err := e.fileModuleTools(t.Context(), e.Company()); err != nil {
+		t.Fatal(err)
+	}
+	_, call := uses(t, e, "ada")
+	if res := call("ads_eu_spent", `{"month": "2026-11"}`); !res.Failed ||
+		!strings.Contains(res.Output, "at Acme Suite is not there yet. A person fills it in under Settings, Integrations, europe.") {
+		t.Errorf("a product whose module has no account yet: %+v", res)
+	}
+}
+
 // WHAT WOULD NOT BE THE CALL THAT WAS ASKED FOR IS NOT SENT, and the agent is
 // told what stands in the way and whose it is.
 func TestAModulesToolIsNotCalledOnAGuess(t *testing.T) {

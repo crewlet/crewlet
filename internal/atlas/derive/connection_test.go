@@ -78,6 +78,18 @@ func TestAConnectionIsAnAccount(t *testing.T) {
 		t.Errorf("the connections are called %v", got)
 	}
 
+	// A MODULE'S PRODUCT IS A VENDOR OF ITS OWN, by its own title.
+	suite, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.InstalledSuite + "integrations: {suite: {}, suite_ads: {base: suite}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := suite.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Suite()}); err != nil {
+		t.Fatal(err)
+	}
+	if got := derive.FromSettings(suite, "r1", derive.Deployment{}).VendorTitles(); len(got) != 2 || got["suite"] != "Acme Suite" || got["suite_ads"] != "Acme Ads" {
+		t.Errorf("a module and its product are called %v", got)
+	}
+
 	// THE ENGINE'S RECORDS about a connection land on its account.
 	_, joined := s.Records(derive.Records{Integrations: []derive.IntegrationStatus{{Kind: integration.Kind("desk_eu"), Blocked: true, Since: now}}}, now)
 	if got := joined.Signals[e.Ref]; len(got) != 1 || got[0].Kind != atlas.SignalIntegrationBlocked {
