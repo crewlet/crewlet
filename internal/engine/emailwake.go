@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/email"
+	emailbook "github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/estate"
@@ -372,11 +373,25 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 		// sentence, which the book writes as it closes this one.
 		return book.End(ctx, m.ID, "", email.Outcome{State: email.StateClosed})
 	}
+	task := ""
+	if !m.Out && m.Party.Who.Program() {
+		listed, err := e.listedNow(ctx, targetOf(m))
+		if err != nil {
+			return err
+		}
+		if listed == nil {
+			// TAKEN OUT OF THE SETTINGS SINCE IT CAME, so there is no work for it any more.
+			return book.End(ctx, m.ID, "", email.Outcome{State: email.StateClosed, Reason: emailbook.ReasonUnlisted})
+		}
+		task = listed.task
+	}
 	body, err := book.Body(ctx, m.ID)
 	if err != nil {
 		return fmt.Errorf("what an email of %s says can't be read: %w", m.Agent, err)
 	}
-	w, err := emailwake.Encode(emailwake.Of(m, body.Text, e.emailOriginal(m)))
+	r := emailwake.Of(m, body.Text, e.emailOriginal(m))
+	r.Task = task
+	w, err := emailwake.Encode(r)
 	if err != nil {
 		return err
 	}
@@ -394,6 +409,14 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 		state = email.StateHanded
 	}
 	return book.End(ctx, m.ID, "", email.Outcome{State: state})
+}
+
+// targetOf is the listed system or site that sent m.
+func targetOf(m email.Message) email.Target {
+	if m.Party.Who == email.WhoSystem {
+		return email.Target{Agent: m.Agent, System: m.Party.Seat}
+	}
+	return email.Target{Agent: m.Agent, Site: m.Party.Seat}
 }
 
 // emailOriginal is where people open m as it came, and nothing on a node that knows no

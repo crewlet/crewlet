@@ -42,12 +42,14 @@
 //     But nobody has to be asked for it, and the book keeps a line of each email that is
 //     refused, which has its subject then whatever it is refused for.
 //  13. writer: does the From line name one, not from the agents' own mail domain, whom SPF
-//     or DKIM proves, and both for a domain of the company's?
-//  14. person: who is that to the company?
+//     or DKIM proves, and both for a domain of the company's? At a private address this is
+//     the company's answer to the next question.
+//  14. person: who is that to the company? Whoever is not the one that a private address was
+//     given hears yes there, and the email is dropped.
 //  15. form: could the message be read, and in one way?
 //  16. files: does it carry one that nobody should open?
 //  17. reply: did a program write it, for somebody who is away? It is taken then, and no
-//     agent reads it. A listed system is not asked this, nor question 20.
+//     agent reads it. A listed system or site is not asked this, nor question 20.
 //  18. known: does the book have it, with an answer? Its sender hears that again. A yes is for
 //     the email. A no is for what was asked: one that a stranger altered on its way has nobody
 //     turned away who brings the email itself.
@@ -103,6 +105,13 @@
 //
 // What comes to postmaster or abuse is not turned away by a check, nor because its writer is
 // shut out: whoever was turned away by mistake can say so there (RFC 5321, section 4.5.1).
+//
+// A PRIVATE ADDRESS IS ONE WRITER'S ALONE, a system or a site that the company listed. Nobody
+// reads a refusal there, and some mailing services never write again after one. So nobody hears
+// a no at such an address, but of an email that is longer than any may be. What is not proven to
+// come from the one who may write there is dropped, and no line of it kept, or a stranger could
+// fill the book with them. What does come from there and is stopped, by a rule or by the check,
+// is held, and the company is told.
 //
 // An agent's address beside one of these would be a way around the proof or the check. So a
 // recipient that is held to other rules than the first one hears "later", and gets the
