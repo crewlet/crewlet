@@ -30,6 +30,9 @@
   - `internal/engine.TestCantTellNeitherOpensNorShuts`
   - `internal/engine.TestABoxThatReachesPort25IsFound`
   - `internal/config.TestEmailIsRefusedWhereAnAgentSharesTheServersNetwork`
+  - `internal/engine.TestThePortIsOpenOnlyWhileAllHolds`
+  - `internal/engine.TestAnOpenTryShutsTheDoor`
+  - `internal/engine.TestSwitchingOffSaysNoYes`
 - **Tag-status:** unreleased
 
 ## The decision

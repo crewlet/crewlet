@@ -1782,7 +1782,8 @@ The drain waits, with no engine bound, for running turns and, on a Gitlet pod, f
 longest of them is the part of the grace it needs. A pod running `direct` executors also saves
 their sessions for up to 30 s
 ([saved as it works](../concepts/code-sandbox.md#a-running-jobs-session-saved-as-it-works)),
-however short its turns. What follows the
+however short its turns, and a [mail server](#a-mail-server) gives email up to 60 s
+beside them. What follows the
 drain takes about a second on a healthy fleet: letting its consumers' last fetches run out, giving leases back, closing the HTTP listeners (five seconds each,
 which an open sandbox bridge session spends whole), flushing the auxiliary
 spend, the reads of unit repositories and the day's usage, on a seats pod the sandbox coordinator's own end (a retry still running, whose teardowns are held to one grace from the stop, a session keep still
@@ -1795,6 +1796,7 @@ It does not cover a snapshot or backup still copying a large database, which the
 So even a deployment whose turns finish in seconds
 needs 150 s, not Kubernetes' 30 s default; 180 s where a pod runs
 `direct` executors; 60 s for a pod that runs no seats; and 60 s plus the sleep for an `ingress` pod with the `preStop` sleep described above.
+A mail server needs 210 s where its turns finish in seconds, and 120 s where it runs no seats.
 
 #### Sizing the startup probe
 
@@ -2608,7 +2610,9 @@ gitlet:
 
 ## A mail server
 
-A node with the `mail` [role](fleet.md#node-roles), as every node has that lists no roles, takes the [agents' email](../concepts/email.md) from other mail servers and sends what agents write, while the company has email on. The DNS entries and what your host has to let through are in [What a mail server needs](../concepts/email.md#what-a-mail-server-needs).
+A node with the `mail` [role](fleet.md#node-roles), as every node has that lists no roles, takes the [agents' email](../concepts/email.md) from other mail servers and sends what agents write, while the company has email on. The DNS entries, the memory and what your host has to let through are in [What a mail server needs](../concepts/email.md#what-a-mail-server-needs). [`crewlet email status`](../reference/cli.md#crewlet-email) says of each server whether it takes email, and what keeps it from it.
+
+A mail server takes [longer to stop](../concepts/agent-runtime.md#graceful-shutdown), up to a minute for what it has in hand: a systemd unit's `TimeoutStopSec` of 210 s covers it where turns finish in seconds, and 120 s where it runs no seats.
 
 ### Opening port 25
 
@@ -2630,6 +2634,8 @@ nft 'add table inet crewlet_mail; add chain inet crewlet_mail prerouting { type 
 It lasts until the machine starts again. Write it into the file that your system loads its firewall from, such as `/etc/nftables.conf`, to keep it.
 
 A right given to the file itself, `setcap` on the binary, is gone with the next upgrade, and a unit with `NoNewPrivileges=yes` never gets it.
+
+**Nothing in front of the port may hide who connects**, such as a load balancer with an address of its own: [an email is judged by it](../concepts/email.md#port-25).
 
 If the port is taken, that is often a mail program that came with the system and listens at `127.0.0.1:25` for the machine's own notices. Name the machine's public address as [`mail.host`](../concepts/configuration.md#mail), and both have their place.
 
