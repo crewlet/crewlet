@@ -13,7 +13,7 @@ import (
 // reason to want another one. What a company does want to say is in its email budgets.
 const (
 	// maxConnections is how many connections there may be: as many as smtptalk was
-	// measured with, which hold 24 MB together at most.
+	// measured with, which hold 70 MB together at most.
 	maxConnections = 200
 	// maxOfNetwork is how many of them one network may have, so that nobody keeps everybody
 	// else out from fewer than twenty, or from ten wide ones.
