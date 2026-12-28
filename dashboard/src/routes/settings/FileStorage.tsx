@@ -34,8 +34,9 @@ import {
   TableTextCell,
 } from "@crewlethq/ui";
 import { href } from "~/app/router.tsx";
-import { DatabaseGlyph } from "@crewlethq/icons/glyphs";
+import { DatabaseGlyph, ServerGlyph } from "@crewlethq/icons/glyphs";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
+import { RelatedRow } from "~/app/frame/RelatedRow.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { useNow } from "~/lib/clock.ts";
 import { useQuery } from "~/lib/useQuery.ts";
@@ -46,6 +47,7 @@ import {
   OBJECT_AUDIT_INTERVAL_SECONDS,
   OBJECT_COLLECT_INTERVAL_SECONDS,
 } from "~/contract/fleet.ts";
+import { fleetSettingsLink } from "~/lib/fleetSettingsLink.ts";
 import { FROM_NODE_FILE } from "~/lib/nodeFile.ts";
 import type {
   FleetObjects,
@@ -54,6 +56,9 @@ import type {
   ObjectFindings,
   ReportedObjects,
 } from "~/protocol/index.ts";
+
+/** The store that is a bucket of the fleet's own broker. */
+const BROKER = "nats";
 
 /**
  * The store, in words: the fleet's own bucket, or the S3 bucket the identity
@@ -64,7 +69,7 @@ export function backendSummary(backend: string): string {
   // kept in as many copies as every other one (`stream.replicas`). Named by
   // what it does for the reader, never by the broker it is built on; the key
   // that sets it is behind the row's copy control.
-  if (backend === "nats") return "Inside the fleet, copied like the rest of its data";
+  if (backend === BROKER) return "Inside the fleet, copied like the rest of its data";
   if (backend.startsWith("s3:")) return `S3 bucket ${backend.slice("s3:".length)}`;
   // A store a newer engine names: shown as it is rather than guessed at.
   return backend;
@@ -191,6 +196,14 @@ export function FileStoragePage() {
         {data && <FileStorage objects={data.objects} now={now} />}
       </QueryState>
       <StorageQuotas />
+      {data?.objects?.state === "reported" && data.objects.backend === BROKER && (
+        <RelatedRow
+          {...fleetSettingsLink("store.objects.nats_max_bytes")}
+          icon={<ServerGlyph size="sm" />}
+          title="Room for files"
+          description="How much the fleet’s own bucket may hold, set for all nodes at once."
+        />
+      )}
     </>
   );
 }

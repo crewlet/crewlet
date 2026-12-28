@@ -3,7 +3,7 @@
  * last passes.
  */
 
-import { afterEach, describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { cleanup, render, screen, within } from "@testing-library/react";
 
@@ -14,11 +14,15 @@ import {
   cadenceWords,
   collectSummary,
   FileStorage,
+  FileStoragePage,
 } from "./FileStorage.tsx";
 import { OBJECT_FINDINGS, OBJECTS_STATES } from "~/contract/fleet.ts";
 import { Router } from "~/app/router.tsx";
+import { SessionReading } from "~/lib/frameSession.ts";
 import { engineFile } from "~/test/engineFiles.ts";
 import type { FleetObjects, ReportedObjects } from "~/protocol/types.ts";
+import { afterMicrotasks } from "~/test/settle.ts";
+import { engineAnswer, mountSettings, stubEngine } from "~/test/settingsScreen.tsx";
 
 /**
  * THE CARD RENDERS THE ENGINE'S OWN ANSWERS: every block below is read from
@@ -41,7 +45,10 @@ function reported(name: string): ReportedObjects {
 }
 
 describe("file storage", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+  });
   const now = Date.parse("2026-09-01T12:05:00Z");
 
   function renderCard(objects?: FleetObjects) {
@@ -181,6 +188,32 @@ describe("file storage", () => {
     const passes = screen.getByText("Collector passes").closest(".crewlet-card") as HTMLElement;
     expect(within(passes).getByText("Last run by", { exact: false })).toBeTruthy();
     expect(within(passes).getByRole("link", { name: "data-a" })).toBeTruthy();
+  });
+
+  // A BUCKET OF S3'S HAS NO SIZE HERE: what the setting is about is the fleet's own.
+  // Mutation: lead to it whatever holds the files.
+  test("the room for files leads to its setting where the fleet's own bucket holds them", async () => {
+    for (const [backend, to] of [
+      ["nats", ["#/settings/nodes?view=settings&at=store.objects.nats_max_bytes"]],
+      ["s3:https://s3.example.com/files/acme/", []],
+    ] as const) {
+      // THE READER IS THE VIEWER'S: the frame's own session is refused.
+      stubEngine(() => engineAnswer({ error: "not_found" }, 404));
+      mountSettings(
+        <SessionReading>
+          <FileStoragePage />
+        </SessionReading>,
+        { fleet: { objects: { ...reported("reported"), backend } } },
+      );
+      await afterMicrotasks();
+      expect(screen.getByText("Collector passes")).toBeTruthy();
+      const links = screen.queryAllByRole("link", { name: /^Room for files/ });
+      expect(
+        links.map((link) => link.getAttribute("href")),
+        backend,
+      ).toEqual(to);
+      cleanup();
+    }
   });
 
   test("a node that reads no record says it keeps none", () => {

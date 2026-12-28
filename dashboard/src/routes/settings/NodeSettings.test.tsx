@@ -83,7 +83,7 @@ describe("the settings shown", () => {
     expect(rows()).toHaveLength(10);
     expect(screen.queryByRole("row", { name: /^Log to standard error/ })).toBeNull();
     expect(within(row("Log level")).getByText("Command line (-log-level)")).toBeDefined();
-    expect(within(row("Copies of every stream")).getByText("The whole fleet")).toBeDefined();
+    expect(within(row("Copies of every stream")).getByText("Set for all nodes")).toBeDefined();
     await press(screen.getByRole("radio", { name: /^All settings/ }));
     expect(rows()).toHaveLength(SETTINGS.length);
     expect(within(row("Log to standard error")).getByText("Default")).toBeDefined();
@@ -154,20 +154,48 @@ describe("what can be changed", () => {
         label,
       ).toMatch(reason);
     }
-    // ONE THAT TAKES MORE THAN A RESTART, and one that the whole fleet has one value of, say how on
-    // a page of the docs.
-    for (const [label, heading] of [
-      ["Node id", "giving-a-node-another-id"],
-      ["Copies of every stream", "settings-of-the-whole-fleet"],
+    // ONE THAT TAKES MORE THAN A RESTART says how on a page of the docs, and one that all nodes have
+    // one value of leads to where that is changed.
+    for (const [label, link, to] of [
+      [
+        "Node id",
+        /^How to change Node id/,
+        docsHref("docs/guides/node-settings.md#giving-a-node-another-id"),
+      ],
+      [
+        "Copies of every stream",
+        "Change Copies of every stream for all nodes",
+        "#/settings/nodes?view=settings&at=stream.replicas",
+      ],
     ] as const) {
       const is = row(label);
       expect(within(is).queryByRole("button", { name: /^Change/ }), label).toBeNull();
-      expect(
-        within(is)
-          .getByRole("link", { name: new RegExp(`^How to change ${label}`) })
-          .getAttribute("href"),
-        label,
-      ).toBe(docsHref(`docs/guides/node-settings.md#${heading}`));
+      expect(within(is).getByRole("link", { name: link }).getAttribute("href"), label).toBe(to);
+    }
+  });
+
+  // Mutations: say it where the file asks for the same; or where the file's is what is in force.
+  test("says what the node's file asks for where all nodes have another value", async () => {
+    const says = core1();
+    says.settings = { ...says.settings, stream: { replicas: 1 } };
+    await open(says);
+    const asks = "this node’s file asks for 1";
+    expect(within(row("Copies of every stream")).getByText(asks)).toBeDefined();
+    cleanup();
+    // NOT WHERE IT ASKS FOR WHAT THEY HAVE, and not where something of the node's own wins over it.
+    for (const [from, value, replicas] of [
+      ["fleet", 3, 3],
+      ["file", 1, 1],
+      ["flag", 3, 1],
+    ] as const) {
+      const other = core1();
+      other.settings = { ...other.settings, stream: { replicas } };
+      other.effective = other.effective.map((s) =>
+        s.path === "stream.replicas" ? { path: s.path, value, from } : s,
+      );
+      await open(other);
+      expect(within(row("Copies of every stream")).queryByText(/asks for/), from).toBeNull();
+      cleanup();
     }
   });
 

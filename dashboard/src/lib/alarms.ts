@@ -25,6 +25,7 @@
 import { humanize } from "~/lib/format.ts";
 import { sectionOf } from "~/app/nav.ts";
 import { NOTICE_AFTER_MINUTES } from "~/contract/alarms.ts";
+import { fleetSettingsLink } from "~/lib/fleetSettingsLink.ts";
 import type { RetentionTermName } from "~/contract/retention.ts";
 import type { RetentionAlarm } from "~/protocol/index.ts";
 
@@ -133,29 +134,43 @@ export function alarmLogLines(alarm: Pick<RetentionAlarm, "domains">): AlarmLogL
 /** Where an alarm is drawn with what fixes it. */
 export interface AlarmHome {
   path: string[];
+  /** The view of the section that draws it, where it isn't the one that opens. */
+  query?: Record<string, string>;
   /** The section's name, as the Settings column says it. */
   label: string;
 }
 
+/** How the kinds over what all nodes have one value of begin. */
+export const FLEET_SETTING_ALARMS = "fleet_setting_";
+
 /**
  * THE SECTION THAT DRAWS AN ALARM, by its kind's family: the engine names its
- * model, MCP and Gitlet kinds and those about another node `llm_`, `mcp_`,
- * `code_` and `node_`, and Models, MCP & tools, Gitlet and Nodes each draw
- * theirs with the actions that answer them. Every other kind (the state log's,
- * the store's, the answering node's own) is Backups & retention's, the
- * console's alarm list.
+ * model, MCP and Gitlet kinds, those about another node and those over what
+ * all nodes have one value of `llm_`, `mcp_`, `code_`, `node_` and
+ * `fleet_setting_`, and Models, MCP & tools, Gitlet and Nodes each draw theirs
+ * with the actions that answer them. Every other kind (the state log's, the
+ * store's, the answering node's own) is Backups & retention's, the console's
+ * alarm list.
  */
-const FAMILY_HOMES: readonly { prefix: string; path: string[] }[] = [
+const FAMILY_HOMES: readonly {
+  prefix: string;
+  path: string[];
+  query?: Record<string, string>;
+}[] = [
   { prefix: "llm_", path: ["settings", "models"] },
   { prefix: "mcp_", path: ["settings", "mcp-tools"] },
   { prefix: "code_", path: ["settings", "gitlet"] },
   { prefix: "node_", path: ["settings", "nodes"] },
+  { prefix: FLEET_SETTING_ALARMS, ...fleetSettingsLink() },
 ];
 const BACKUPS_PATH = ["settings", "backups"];
 
 export function alarmHome(kind: string): AlarmHome {
-  const path = FAMILY_HOMES.find((h) => kind.startsWith(h.prefix))?.path ?? BACKUPS_PATH;
-  return { path, label: sectionOf(path)?.label ?? humanize(path.at(-1) ?? "") };
+  const { path, query } = FAMILY_HOMES.find((h) => kind.startsWith(h.prefix)) ?? {
+    path: BACKUPS_PATH,
+  };
+  const label = sectionOf(path)?.label ?? humanize(path.at(-1) ?? "");
+  return query ? { path, query, label } : { path, label };
 }
 
 /** Whether Backups & retention is where this alarm is drawn. */

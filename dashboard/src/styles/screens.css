@@ -8993,6 +8993,10 @@ a.decision-key:hover,
   font-weight: var(--font-weight-regular);
   color: var(--color-text-tertiary);
 }
+/* What keeps the whole fleet from a value that somebody set for it. */
+.setting-value-stuck {
+  color: var(--color-feedback-warning-ink);
+}
 /* A NODE'S CHANGES NOT MADE YET: their bar stands at the window's foot on a wide
    screen too, after the last card once that is in view. The list is longer than
    any window, and a bar over it would move the row that was just changed. */
