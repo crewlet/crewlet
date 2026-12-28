@@ -143,8 +143,11 @@ func (o *OptionsAnswer) judge(d *module.Definition) error {
 	if o.Refused != nil {
 		return o.Refused.judge()
 	}
-	if len(o.Levels) > maxOf || len(o.Grants) > maxOf || len(o.GrantScope) > maxOf || !names(o.GrantScope) {
+	switch {
+	case len(o.Levels) > maxOf || len(o.GrantScope) > maxOf || !names(o.GrantScope):
 		return fmt.Errorf("has more than %d of something, or an entry for a grant that is no name", maxOf)
+	case len(o.Grants) > maxOffered:
+		return fmt.Errorf("offers more than %d grants", maxOffered)
 	}
 	if err := o.judgeLevels(d); err != nil {
 		return err

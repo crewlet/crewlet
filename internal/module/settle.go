@@ -76,6 +76,9 @@ type spot struct {
 	// company's own answers may make up.
 	identity bool
 
+	// hosted says that it may name what stands at a label of the request's host ([Host]).
+	hosted bool
+
 	// headers says that it may name one of a delivery's headers.
 	headers bool
 
@@ -155,8 +158,7 @@ func (h *held) pair() Make {
 // toggle that is asked is on or off.
 func (h *held) mayLack(further string) bool {
 	s := h.setting
-	return s != nil && (s.Only != nil || s.Optional && s.Kind != SettingToggle ||
-		slices.Contains(s.parts(), further) && s.Shape.mayLack(further))
+	return s != nil && (s.Only != nil || s.Optional && s.Kind != SettingToggle || s.MayLack(further))
 }
 
 // parts are the values of a credential that is several, nil for any other.
@@ -232,6 +234,7 @@ func (r *reader) settle(d *Definition) {
 	r.settleRuns(d, values[companyHalf])
 	r.settleProgram(d)
 	r.settleOutgoing(d, perAgent)
+	r.settleLabels(d)
 	r.settleServed(values)
 	r.settleTools(d)
 	r.settleProbes(d, values)
@@ -369,6 +372,11 @@ func (r *reader) settleUse(u use, values map[half]map[string]*held) {
 		}
 		return
 	case scope == "header" && u.spot.headers && name != "":
+		return
+	case scope == hostLabel && u.spot.hosted:
+		if !r.labels[name] {
+			u.at.fail("names {%s}, and no entry of hosts has %q under where", u.place, name)
+		}
 		return
 	case u.spot.identity && scope == agentHalf.String() && !slices.Contains([]string{"handle", "short"}, name):
 		u.at.fail(notWho, u.place)
@@ -563,7 +571,7 @@ func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 	usedAuth, usedHost := map[string]bool{}, map[string]bool{}
 	for _, o := range r.outgoing {
 		usedHost[o.host] = true
-		if o.host != "" && !slices.ContainsFunc(d.Hosts, func(h Template) bool { return h.String() == o.host }) {
+		if o.host != "" && !slices.ContainsFunc(d.Hosts, func(h Host) bool { return h.String() == o.host }) {
 			o.at.fail("goes to %s, which hosts does not list", o.host)
 		}
 		switch {
@@ -576,6 +584,9 @@ func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 		}
 		usedAuth[o.as] = true
 		if i := slices.IndexFunc(d.Auths, func(a Auth) bool { return a.Name == o.as }); i >= 0 {
+			if names := d.Auths[i].HostLabels(); len(names) > 0 {
+				o.at.fail("goes out as %q, which signs for {%s.%s}: a program chooses that, and this request's address is the file's", o.as, hostLabel, names[0])
+			}
 			o.settleBody(d.Auths[i])
 		}
 	}
@@ -601,8 +612,11 @@ func (r *reader) settleOutgoing(d *Definition, perAgent map[string]bool) {
 const maxComesTo = 64
 
 // comesTo is how many ways there are to answer what decides h.
-func (d *Definition) comesTo(h Template) int {
+func (d *Definition) comesTo(h Host) int {
 	ways, asked := 1, map[*Setting]bool{}
+	for _, l := range h.Where {
+		ways *= max(len(l.OneOf), 1)
+	}
 	var ask func(place string)
 	ask = func(place string) {
 		s, _ := d.Find(place)

@@ -158,7 +158,7 @@ func TestAKeyOnlySignsAndOnlyForWhomTheFileNames(t *testing.T) {
 		"a name the company chose whole":      {[]string{who, `name: "{company.slug}"`}, ""},
 		"a certificate shown":                 {[]string{head, `headers: {X-Key: "{company.key.id}"}`, "/{agent.short}", "/{agent.short}-{company.anchor.account}"}, ""},
 		"a name that a vendor's answer has":   {[]string{who, `name: "{company.team}"`, kept, kept + "    team: {label: Team}\n", "  keeps:\n    auth", "  check: {get: \"https://tokens.cloud.example/me\", as: nobody, keeps: {team: team}}\n  keeps:\n    auth"}, "could be another agent"},
-		"a name that an agent's form has":     {[]string{who, `name: "{agent.alias}"`, "agent:\n  keeps:", "agent:\n  settings: {alias: {kind: text, label: Alias}}\n  keeps:"}, "could be another agent"},
+		"a name that an agent's form has":     {[]string{who, `name: "{agent.alias}"`, "agent:\n  servers:", "agent:\n  settings: {alias: {kind: text, label: Alias}}\n  servers:"}, "could be another agent"},
 		"a name two agents may share":         {[]string{who, `name: "{agent.name}"`}, "could be another agent"},
 		"a name that is a secret":             {[]string{who, `name: "{company.password}"`, "    anchor:\n", "    password: {kind: secret, label: Password}\n    anchor:\n"}, "a secret, where one may not stand"},
 		"an authority that is a pasted text":  {[]string{by, `by: "{company.password}"`, "    anchor:\n", "    password: {kind: secret, label: Password}\n    anchor:\n"}, "which is no certificate authority: write make: authority"},
@@ -172,7 +172,7 @@ func TestAKeyOnlySignsAndOnlyForWhomTheFileNames(t *testing.T) {
 		"neither":                             {[]string{`key_id: "{agent.broker.id}", `, ""}, "needs key_id and secret, or a certificate"},
 		"a certificate for s3":                {[]string{"service: signin", "service: s3"}, "s3 takes the key that brings"},
 		"a certificate that lives for a day":  {[]string{"lasts: 15m}}", "lasts: 24h}}"}, "lasts"},
-		"a setting that is called short":      {[]string{"agent:\n  keeps:", "agent:\n  settings: {short: {kind: text, label: Short}}\n  keeps:"}, "is a name the engine fills itself"},
+		"a setting that is called short":      {[]string{"agent:\n  servers:", "agent:\n  settings: {short: {kind: text, label: Short}}\n  servers:"}, "is a name the engine fills itself"},
 		"a header that the certificate is in": {[]string{head, `headers: {x-amz-x509: a}`}, "writes the X-Amz-X509 header twice"},
 	} {
 		t.Run(name, func(t *testing.T) {

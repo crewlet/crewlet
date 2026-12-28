@@ -123,7 +123,25 @@ func (a *Auth) Places() []string {
 	for _, t := range more {
 		out = append(out, t.Places()...)
 	}
-	return slices.DeleteFunc(out, func(place string) bool { return place == placeJWT || place == placeHMAC })
+	return slices.DeleteFunc(out, func(place string) bool {
+		return place == placeJWT || place == placeHMAC || strings.HasPrefix(place, hostLabel+".") // which each request fills itself
+	})
+}
+
+// HostLabels are the labels of a request's host that it is signed for, by name.
+func (a *Auth) HostLabels() []string {
+	if a.SigV4 == nil {
+		return nil
+	}
+	var out []string
+	for _, t := range []Template{a.SigV4.Service, a.SigV4.Region} {
+		for _, place := range t.Places() {
+			if name, ok := strings.CutPrefix(place, hostLabel+"."); ok && !slices.Contains(out, name) {
+				out = append(out, name)
+			}
+		}
+	}
+	return out
 }
 
 // Bound reports whether what signs a request says which one it is for, so that it is no
@@ -211,7 +229,10 @@ func (r *RequestClaim) Of(method, path string, query url.Values) string {
 type SigV4 struct {
 	// Service and Region are what the signature is good for, by the vendor's own
 	// names.
-	Service string
+	//
+	// ONE AUTH SIGNS FOR ALL THE HOSTS OF A CLOUD where the two are labels of the host the
+	// request goes to (`{host.service}`, `{host.region}`), which only a program chooses.
+	Service Template
 	Region  Template
 
 	// KeyID says whose the Secret is. Token goes out beside them where the vendor
@@ -239,7 +260,7 @@ type Certificate struct {
 
 // S3 reports whether the request is one of S3's, which signs a path another way, knows
 // one slash only, a place's own included, and is sent the hash of the body.
-func (s *SigV4) S3() bool { return s.Service == "s3" }
+func (s *SigV4) S3() bool { return s.Service.String() == "s3" }
 
 // Algorithm is how a [JWT] is signed.
 type Algorithm string
@@ -593,12 +614,16 @@ func (a at) hmac(s spot) *HMAC {
 func (a at) sigv4(s spot) *SigV4 {
 	var out SigV4
 	open, left := s, s
-	open.secrets, left.alone = false, true
+	open.secrets, open.hosted, left.alone = false, true, true
 	a.object(keys{
 		"service": func(v at) {
-			out.Service = v.phrase(MaxName)
-			if strings.ContainsFunc(out.Service, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' }) {
-				v.fail("is no name that a signature gives a service: small letters, digits and dashes, such as s3")
+			out.Service = v.template(maxLabel, spot{half: s.half, hosted: true})
+			if place, only := out.Service.Only(); only && strings.HasPrefix(place, hostLabel+".") {
+				v.r.services = append(v.r.services, service{at: v, label: strings.TrimPrefix(place, hostLabel+".")})
+				return
+			}
+			if name := out.Service.String(); len(name) > MaxName || strings.ContainsFunc(name, func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' }) {
+				v.fail("is no name that a signature gives a service: small letters, digits and dashes, such as s3, or {host.<label>}")
 			}
 		},
 		"region":      func(v at) { out.Region = v.template(maxLabel, open) },

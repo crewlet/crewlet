@@ -38,9 +38,9 @@ func (c *Caller) signWhole(s *module.SigV4, p *prepared, values module.Values) e
 		from module.Template
 		into *string
 	}
-	var region, authority, name string
+	var service, region, authority, name string
 	var by sigv4.Credentials
-	parts := []filled{{s.Region, &region}}
+	parts := []filled{{s.Service, &service}, {s.Region, &region}}
 	if of := s.Certificate; of != nil {
 		parts = append(parts, filled{of.By, &authority}, filled{of.Name, &name})
 	} else {
@@ -92,8 +92,8 @@ func (c *Caller) signWhole(s *module.SigV4, p *prepared, values module.Values) e
 	}
 	written := ""
 	if leaf == nil {
-		written = sigv4.Sign(whole, by, region, s.Service, at)
-	} else if written, err = sigv4.SignX509(whole, leaf, key, region, s.Service, at); err != nil {
+		written = sigv4.Sign(whole, by, region, service, at)
+	} else if written, err = sigv4.SignX509(whole, leaf, key, region, service, at); err != nil {
 		return err
 	}
 	_, signature, _ := strings.Cut(written, "Signature=")

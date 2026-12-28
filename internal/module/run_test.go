@@ -15,7 +15,7 @@ func TestATextToRunIsWrittenFromWhatTheFileNames(t *testing.T) {
 	const (
 		from  = "from: [company.slug, company.region, company.authority]"
 		slug  = "    slug: {kind: text, label: Short name,"
-		agent = "agent:\n  keeps:"
+		agent = "agent:\n  servers:"
 		run   = "{by: program, label: Script, language: sh, from: [company.key]}"
 	)
 	d, err := cloud(t)
@@ -42,7 +42,7 @@ func TestATextToRunIsWrittenFromWhatTheFileNames(t *testing.T) {
 		"an agent's":          {[]string{from, "from: [agent.handle, company.authority]"}, "no setting and no key"},
 		"one twice":           {[]string{from, "from: [company.slug, company.slug, company.authority]"}, "twice"},
 		"for a secret":        {[]string{slug, "    password: {kind: secret, label: Password, run: " + run + "}\n" + slug}, "so it is a text that is always asked for"},
-		"of an agent's own":   {[]string{agent, "agent:\n  settings: {role: {kind: text, label: Role, run: " + run + "}}\n  keeps:"}, "which only the company's setting is"},
+		"of an agent's own":   {[]string{agent, "agent:\n  settings: {role: {kind: text, label: Role, run: " + run + "}}\n  servers:"}, "which only the company's setting is"},
 		"in another language": {[]string{"language: sh", "language: basic"}, `language is "basic": choose`},
 		"without a program":   {[]string{"program: {protocol: 1}\n", ""}, "the file has none: add program"},
 	} {

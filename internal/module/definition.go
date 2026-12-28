@@ -38,7 +38,7 @@ type Definition struct {
 	Category Category
 
 	// Hosts are the only hosts the engine sends this module's requests to.
-	Hosts []Template
+	Hosts []Host
 
 	Company Party
 	Agent   *Agent
@@ -176,7 +176,7 @@ func (a at) definition() *Definition {
 		"category": func(v at) { d.Category = oneOf(v, Categories) },
 		"hosts": func(v at) {
 			v.list(maxHosts, func(v at) {
-				if h := v.host(); !h.IsZero() {
+				if h := v.hostEntry(); !h.IsZero() {
 					d.Hosts = append(d.Hosts, h)
 					v.r.hosts = append(v.r.hosts, v)
 				}
@@ -242,8 +242,11 @@ func isVersion(s string) bool {
 }
 
 // host is a host as a definition names one, and nothing where it is refused.
-func (a at) host() Template {
-	h := a.template(maxLabel*4, spot{half: companyHalf, host: true, optional: true})
+func (a at) host() Template { return a.hostIn(nil) }
+
+// hostIn is a host whose own places are parts of its name that the file says more of.
+func (a at) hostIn(own []string) Template {
+	h := a.template(maxLabel*4, spot{half: companyHalf, host: true, optional: true, own: own})
 	if !h.IsZero() && !isHost(h) {
 		a.fail("must be a host alone, such as api.example.com, or one url setting")
 		return Template{}

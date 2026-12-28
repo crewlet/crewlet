@@ -377,7 +377,7 @@ func (c *calls) keep(ctx context.Context, keeps []bringing, answer *call.Answer)
 	defer c.keeping.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sealing)
 	defer cancel()
-	doc := module.Doc{Header: answer.Doc.Header, Body: module.Decode(answer.Body)}
+	doc := module.Doc{Header: answer.Doc.Header, Body: module.DecodeAnswer(answer.Body)}
 	fail := func(format string, args ...any) {
 		if unkept == "" {
 			unkept = fmt.Sprintf(format, args...)

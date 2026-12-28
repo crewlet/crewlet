@@ -166,6 +166,15 @@ func (c *Caller) judge(ctx context.Context, r Passed) (u *url.URL, given bool, e
 		if err = wire(a, u); err != nil {
 			return nil, false, err
 		}
+		at, err := c.def.AtHost(u, c.values(ctx, nil, For{}))
+		if err != nil {
+			return nil, false, fmt.Errorf("%s: the hosts: %w", c.connection, err)
+		}
+		for _, name := range a.HostLabels() {
+			if _, there, _ := at("host." + name); !there {
+				return nil, false, unsent("the request goes out as %q, which signs for the %s in a host's name, and %s has none", a.Name, name, u.Host)
+			}
+		}
 	}
 	return u, given, nil
 }
@@ -198,6 +207,10 @@ func (c *Caller) countersign(ctx context.Context, r Passed, u *url.URL, given bo
 	}
 	values, a := c.values(ctx, p, For{Agent: r.Agent, brought: r.Brought}), c.auths[r.As]
 	if a != nil {
+		var err error
+		if values, err = c.def.AtHost(u, values); err != nil {
+			return nil, fmt.Errorf("the hosts: %w", err)
+		}
 		form, object, err := bodyFor(a, r.Body)
 		if err != nil {
 			return nil, err

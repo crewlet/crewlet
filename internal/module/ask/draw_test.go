@@ -33,7 +33,7 @@ func TestATextToRunIsWrittenWithoutARequest(t *testing.T) {
 		t.Fatalf("the text is %+v, %v", got, err)
 	}
 	same(t, "the question", raw, `{"do":"draw","now":"2026-12-27T05:00:00Z","until":"2026-12-27T05:00:10Z","module":{"name":"cloud","version":"1.0.0"},
-		"connection":"meter_eu","company":{"slug":"acme","region":"eu-1"},"setting":"anchor"}`)
+		"connection":"meter_eu","company":{"slug":"acme","region":"eu-1","region.tools":"eu-1","region.end":"cloud.example"},"setting":"anchor"}`)
 	if _, refused := none.(protocol.Refusal); !refused || b.requests() != "" {
 		t.Errorf("a request meanwhile says %v, and the vendor got %s", none, b.requests())
 	}
