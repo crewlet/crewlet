@@ -54,11 +54,13 @@ const (
 	kubeAnnotateTurn   = "crewlet.ai/box-turn"
 	kubeAnnotateCheck  = "crewlet.ai/box-check"
 	kubeAnnotateSeat   = "crewlet.ai/box-seat"
-	// What kubeLabelFor says a box is for: an agent's run, a change's check, or a question
-	// to Ask Crewlet, in a box with no network (kube_closed.go).
+	// What kubeLabelFor says a box is for: an agent's run, a change's check, a question to
+	// Ask Crewlet, in a box with no network (kube_closed.go), or a look at what the first two
+	// reach (kube_try.go).
 	kubeForRun      = "run"
 	kubeForCheck    = "check"
 	kubeForQuestion = "question"
+	kubeForTry      = "try"
 )
 
 // kubeStartBudget bounds how long a box's pod may take to be ready: a node
@@ -114,6 +116,9 @@ type KubeBoxesOptions struct {
 	Activated time.Time
 	// API reaches the Kubernetes API of the cluster the engine runs in.
 	API *KubeAPI
+	// Admit is asked of each box for a run or a check once its pod is up, and before anything of
+	// an agent's is in it: a box that it refuses is taken away. Nil admits every one.
+	Admit Admit
 }
 
 // KubeBoxes is the backend of the [Kubernetes] cell.
@@ -264,8 +269,9 @@ func (k *KubeBoxes) startHome(ctx context.Context, spec Spec, seat uuid.UUID, si
 
 // start makes one box for spec at size: its home's claim first where home
 // asks for one (ADR-0204's order, [KubeHomes]), its pod, the claim then owned
-// by the pod, then the wait for the pod to be ready. Taking a kept home, it makes
-// each call again while the API server is away ([kubeHome.ask]).
+// by the pod, then the wait for the pod to be ready, and last whether it may be
+// used ([KubeBoxesOptions.Admit]). Taking a kept home, it makes each call again
+// while the API server is away ([kubeHome.ask]).
 func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size KubeSize,
 	home *kubeHome) (_ Sandbox, err error) {
 	env := spec.boxEnv()
@@ -321,6 +327,11 @@ func (k *KubeBoxes) start(ctx context.Context, spec Spec, seat uuid.UUID, size K
 		return nil, err
 	}
 	box := k.boxOf(ready)
+	if k.opts.Admit != nil {
+		if err = k.opts.Admit(ctx, box.inside(ready)); err != nil {
+			return nil, err
+		}
+	}
 	box.env = env
 	return box, nil
 }

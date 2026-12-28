@@ -34,7 +34,7 @@ func (k *KubeBoxes) usedTogether(pods []corev1.Pod, samples map[string]*metricsv
 			continue
 		}
 		switch p.Labels[kubeLabelFor] {
-		case kubeForCheck:
+		case kubeForCheck, kubeForTry: // nobody's run
 			out.Checks++
 		case kubeForQuestion:
 			out.Questions++
