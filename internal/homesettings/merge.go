@@ -304,6 +304,26 @@ func (r *merging) both(path []string, h, a, b entry) entry {
 	return entry{out, true}
 }
 
+// unknown is each entry, by path, that m has otherwise than the home's own h, and w otherwise than m, where k, the text w was
+// made from, had not what m has. A server is one entry here too.
+func (r Run) unknown(path []string, h, k, m, w entry) []string {
+	mt, mok := m.value.(map[string]any)
+	wt, wok := w.value.(map[string]any)
+	switch {
+	case m.equal(h), w.equal(m), m.equal(k):
+		return nil
+	case !mok, !wok, r.server(path):
+		return []string{strings.Join(path, ".")}
+	}
+	ht, _ := h.table()
+	kt, _ := k.table()
+	var names []string
+	for _, key := range slices.Compact(slices.Sorted(slices.Values(slices.AppendSeq(slices.Collect(maps.Keys(mt)), maps.Keys(wt))))) {
+		names = append(names, r.unknown(append(slices.Clone(path), key), at(ht, key), at(kt, key), at(mt, key), at(wt, key))...)
+	}
+	return names
+}
+
 // texts is every text in v by its path in it.
 func texts(v any) map[string]string {
 	all := map[string]string{}

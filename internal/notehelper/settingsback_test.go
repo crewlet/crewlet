@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -176,6 +177,60 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A FILE SAVED OVER A LINK AFTER ANOTHER THAT WAS TAKEN UP goes on top of that one: what it took out of it stays out, what a
+// file made anew lacks stays and is named, and so is what it changed that was changed where the link leads meanwhile. One saved
+// over ANOTHER link to the file knew of neither, and stands beside them, whichever is read first.
+//
+// Mutations, each red: take the two side by side; say nothing of a change it didn't know.
+func TestASaveAfterAnotherGoesOnTopOfIt(t *testing.T) {
+	const (
+		home  = "a = 1\nc = 1\n"
+		ran   = home + "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.x\"\n"
+		first = "k = 1\n" + ran
+	)
+	for name, tc := range map[string]struct{ now, second, out, said string }{
+		"one line more":              {ran, "m = 1\n" + first, "a = 1\nc = 1\nk = 1\nm = 1\n", ""},
+		"the first's line taken out": {ran, "m = 1\n" + ran, "a = 1\nc = 1\nm = 1\n", ""},
+		"nothing of the first's":     {ran, ran, home, ""},
+		"made anew":                  {ran, "m = 1\n", "a = 1\nc = 1\nk = 1\nm = 1\n", "it may never have held that: a, c, k"},
+		"left empty":                 {ran, "\n", "a = 1\nc = 1\nk = 1\n", "was left empty"},
+		"changed where it leads too": {strings.Replace(ran, "a = 1", "a = 2", 1), strings.Replace(first, "a = 1", "a = 3", 1), "a = 3\nc = 1\nk = 1\n", "whose own counts: a"},
+		"another entry there":        {strings.Replace(ran, "c = 1", "c = 2", 1), strings.Replace(first, "a = 1", "a = 3", 1), "a = 3\nc = 2\nk = 1\n", ""},
+	} {
+		for _, other := range []string{"", "0", "2"} { // the other link's save, read before that second one or after
+			dir := t.TempDir()
+			base, file := filepath.Join(dir, "base"), filepath.Join(dir, "config.toml")
+			at := base + settingsRan + "/"
+			over := at + settingsOver
+			records := map[string]string{base: home, base + ".now": tc.now, at + "launched": ran, at + "from": home, at + "whole": "",
+				over + "0.1/path": dir + "/path.toml\n", over + "0.1/text": first, over + "0.1/launched": ran, over + "0.1/from": home,
+				over + "1/path": dir + "/path.toml\n", over + "1/text": tc.second, over + "1/launched": first, over + "1/from": first,
+				over + "1/" + settingsSeen: first, over + "1/" + settingsAfter: ""}
+			want := tc.out
+			if other != "" {
+				records[over+other+"/path"], records[over+other+"/text"] = dir+"/other.toml\n", "q = 1\n"+ran
+				records[over+other+"/launched"], records[over+other+"/from"] = ran, home
+				want += "q = 1\n"
+			}
+			for path, text := range records {
+				writeSettings(t, path, text)
+			}
+			var stderr bytes.Buffer
+			code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(dir, "home"),
+				"-base", base, "-kept", base, "-none", base + ".none", "-now", base + ".now", "-file", file, "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
+			out, said := readSettings(base+".out"), stderr.String()
+			if out == "-" { // it is as the copy
+				out = home
+			}
+			lines := strings.SplitAfter(out, "\n")
+			slices.Sort(lines)
+			if !once || code == exitError || code == exitSettingsHeld || strings.Join(lines, "") != want || (said == "") != (tc.said == "") || !strings.Contains(said, tc.said) {
+				t.Errorf("%s, another link's save %q: it answered %d (%v), giving\n%s\nwant\n%s\nit said %q, want it to say %q", name, other, code, once, out, want, said, tc.said)
+			}
+		}
 	}
 }
 

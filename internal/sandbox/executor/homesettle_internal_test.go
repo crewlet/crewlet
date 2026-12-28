@@ -23,7 +23,8 @@ const runsLine = "run\n"
 
 // linesHelper stands in for the note helper: a settings file is its lines, the run's among them, and
 // the copy as the launch left it is what each look starts at. A line of its own is kept where every text
-// has it, the file's and one saved over a link to it, and one somebody added where any has. With no
+// has it, the file's and one saved over a link to it, and one somebody added where any has. One saved after another there
+// changes what is made by then, by what it has otherwise than the text it was held to. With no
 // record of a launch, the copy is what the file held. A launch's record that lacks what it wrote is no answer,
 // nor is a file set aside asked about without the launches' records. One left behind is its lines but a run's,
 // told by that word or by the records; "strange" is one nobody can tell, given the copy.
@@ -69,7 +70,17 @@ tells() { # TEXT LAUNCHED: the copy's lines that TEXT has or LAUNCHED did not kn
 if [ -n "$n" ]; then tells "$n" "$l"; elif [ -n "$b" ]; then cat "$b"; fi > "$o"
 for v in "$r"/over.*; do
   [ -d "$v" ] || continue
-  ! cut "$(cat "$v/path")" "$v/text" "$v/launched" "$b" || continue
+  h=$b; [ ! -e "$v/after" ] || h=$o
+  ! cut "$(cat "$v/path")" "$v/text" "$v/launched" "$h" || continue
+  if [ -e "$v/after" ]; then
+    { while IFS= read -r line; do
+        if grep -qxF -- "$line" "$v/text" || ! grep -qxF -- "$line" "$v/launched"; then printf '%s\n' "$line"; fi
+      done < "$o"
+      while IFS= read -r line; do
+        grep -qxF -- "$line" "$v/launched" || grep -qxF -- "$line" "$o" || printf '%s\n' "$line"
+      done < "$v/text"
+    } > "$o.3"; mv -f "$o.3" "$o"; continue
+  fi
   tells "$v/text" "$v/launched" > "$o.2"
   { while IFS= read -r line; do
       if [ -z "$b" ] || ! grep -qxF -- "$line" "$b" || grep -qxF -- "$line" "$o.2"; then printf '%s\n' "$line"; fi
@@ -500,8 +511,12 @@ func TestASaveAfterAKilledPutBackCounts(t *testing.T) {
 					t.Errorf("killed as it started %s and saved again, the next end exited %d saying %q, the file reading %q", step.program, code, said, readAt(h.live))
 				}
 			}
-			if t.Logf("of %d states a kill leaves, a save in %d is set aside", len(finished), named); named > len(finished)/3 {
-				t.Errorf("a save past %d of %d kills is set aside, want that of a third at most", named, len(finished))
+			most := len(finished) / 3
+			if over && !strings.HasSuffix(name, "gone") {
+				most = len(finished) * 3 / 8 // where the link was made again too: without its last line, nobody can tell a save from a write cut short
+			}
+			if t.Logf("of %d states a kill leaves, a save in %d is set aside", len(finished), named); named > most {
+				t.Errorf("a save past %d of %d kills is set aside, want that of %d at most", named, len(finished), most)
 			}
 		})
 	}
@@ -1308,6 +1323,127 @@ func TestAFileMadeAnewWhereALinkWasTakesNothingOutOfItsFile(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+// A SECOND SAVE OVER A LINK GOES ON TOP OF THE FIRST, held to what it was read from, the file once the link was made again:
+// wherever the end that makes it is killed, a line of the first save that was in either place, or taken up, still is in the
+// file, or named, whether the second is an editor's or a file made anew; one the second took out on purpose stays out, or that
+// save is set aside whole and named, where the run held nothing any more. Another run ends in between or none goes, and
+// nothing of a run's is left while the first one's hold stands. The note helper is the real one.
+//
+// Mutations, each red: hold the second to the launch; let go of the first as the second is taken up; take the two side by side;
+// hold one saved since the link was made again to the first save's text.
+func TestASecondSaveOverALinkTakesNothingOfTheFirstOut(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own = "model = \"own\"\nspare = \"s\"\n"
+	shells := [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}}
+	for _, beside := range []bool{false, true} {
+		for _, second := range []string{"an editor's", "made anew", "the first's line taken out"} {
+			t.Run(map[bool]string{false: "alone, ", true: "another run beside it, "}[beside]+second, func(t *testing.T) {
+				t.Parallel()
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				h := &placedHome{t: t, argv: shells[0], root: root, live: root + "/one/config.toml", target: root + "/dotfiles/config.toml"}
+				putAt(t, h.target, own)
+				program := t.TempDir() + "/helper" // beside the homes, which are copied at each kill
+				writeHostProgram(t, program, helper, 0o700)
+				run := func(box string) homeSettings {
+					linked := *h
+					linked.live = root + "/" + box + "/config.toml"
+					s := linked.settingsOf("box"+box, root+"/holds/"+box+"/config.toml")
+					s.harness, s.helper = "codex", program
+					return s
+				}
+				does := func(cmd string) string {
+					t.Helper()
+					code, said := h.runs(cmd)
+					if code != 0 {
+						t.Fatalf("it exited %d saying %q", code, said)
+					}
+					return said
+				}
+				starts := func(box string) {
+					t.Helper()
+					s, p := run(box), Paths{Home: root + "/box" + box, Box: "box" + box}
+					linkTo(t, "../dotfiles/config.toml", s.live)
+					does(holdHomeShell(s.live, s.held, s.box, s.settle()))
+					putAt(t, p.LaunchedSettings(), readAt(s.held)+"\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1."+box+"\"\n")
+					does(launchedStands(s, p) + "ownhome")
+				}
+				if beside {
+					starts("two")
+				}
+				starts("one")
+				h.savedOver(h.live, "k1 = 1\n"+readAt(h.live))
+				seen, met := map[string]bool{}, 0
+				for _, step := range h.steps(run("one").putBack()) {
+					h.do(os.RemoveAll(root))
+					h.do(os.Rename(step.tree, root))
+					if left := h.asLeft(); seen[left] {
+						continue
+					} else {
+						seen[left] = true
+					}
+					met++
+					h.argv = shells[met%len(shells)]
+					text := "k3 = 3\n"
+					if second != "made anew" {
+						text += readAt(h.live)
+					}
+					if second == "the first's line taken out" {
+						text = strings.Replace(text, "k1 = 1\n", "", 1)
+					}
+					had := strings.Contains(readAt(h.live), "k1 = 1")
+					h.savedOver(h.live, text)
+					first := readAt(h.live) + readAt(h.target) + readAt(h.target+heldShared) // where the first save is by then, its record too
+					overs, _ := filepath.Glob(h.target + heldShared + heldRan + "/over.*/text")
+					for _, at := range overs {
+						first += readAt(at)
+					}
+					stood := strings.Contains(first, "k1 = 1")
+					_, over := os.Lstat(run("one").held + heldPlace) // gone, that run holds nothing any more, and a save is the person's as it stands
+					h.do(os.RemoveAll(h.target + heldShared + ".lock"))
+					h.do(os.RemoveAll(h.live + heldShared + ".lock"))
+					said := ""
+					if beside {
+						said = does(run("two").putBack())
+					}
+					said += does("che=1 chl=1; " + run("one").putBack())
+					all := readAt(h.target) + readAt(h.live)
+					if over == nil && strings.Contains(all, "crewlet_rt1") {
+						t.Errorf("killed as it started %d, %s, then saved again as %q in %s: a run's server was left, the file reading %q; said %q", step.n, step.program, text, h.argv[0], readAt(h.target), said)
+					}
+					whole := false
+					for _, of := range []string{h.live, h.target} { // and what was set aside and named
+						aside, _ := filepath.Glob(of + heldAside + "*")
+						for _, at := range aside {
+							if strings.Contains(said, at) {
+								all += readAt(at)
+								whole = whole || readAt(at) == text
+							}
+						}
+					}
+					if second == "the first's line taken out" && had && !whole && strings.Contains(readAt(h.live), "k1 = 1") { // set aside whole and named, it is theirs to take over
+						t.Errorf("killed as it started %d, %s, in %s: what was taken out of %q is back, the file reading %q; said %q", step.n, step.program, h.argv[0], text, readAt(h.target), said)
+					}
+					for _, want := range []string{"model = \"own\"", "spare = \"s\"", "k1 = 1", "k3 = 3"} {
+						if !strings.Contains(all, want) && (want != "k1 = 1" || stood && second != "the first's line taken out") {
+							t.Errorf("killed as it started %d, %s, then saved again as %q in %s: %s is gone, the file reading %q; said %q", step.n, step.program, text, h.argv[0], want, readAt(h.target), said)
+						}
+					}
+				}
+				if met < 5 {
+					t.Errorf("the kills left %d states, too few to tell", met)
+				}
+			})
+		}
 	}
 }
 

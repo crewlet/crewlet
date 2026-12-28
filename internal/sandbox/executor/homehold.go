@@ -304,10 +304,10 @@ func homePut() string {
 			`! hzstays "$hwa" || exit 0; [ -z "${hzst-}" ] || ! hzplain || hzseen "$hwa" || exit 8; set --; if [ -e "$hwa" ] && [ ! -L "$hwa" ] && ! hzseen "$hwa"; then ` +
 			`set -- "$crl was no link any more as the run that held it was over" "the link to $hwk again"; fi; ` +
 			`hno() { echo "crewlet: $crl $hlm" >&2; exit "$1"; }; ` +
-			`! hhas "$hwa" || haway "$hwa" "$@" || { [ ! -d "$hwa" ] || [ -L "$hwa" ] || ! hours || hno 0; hno 1; }; ` +
+			`! hhas "$hwa" || haway "$hwa" "$@" || { [ ! -d "$hwa" ] || [ -L "$hwa" ] || ! hours || hno 0; hno 1; }; hzlaid; ` +
 			`if hours && hlin "$hwa" "$hwk" && hours; then [ -z "$hqg" ] || echo "crewlet: $crl was deleted during the run, and is the link to $hwk again" >&2; [ -z "$hqk" ] || [ "$#" != 0 ] || ` +
 			// What was moved aside is looked at once more: a file saved there since reads otherwise.
-			`if [ -f "$hqk" ] && [ ! -L "$hqk" ] && ! hzseen "$hqk"; then hname "$hwa"; else [ ! -L "$hqk" ] || [ "$(readlink "$hqk")" = "$hql" ] || hled "$hwa" "$hqk"; hdrop "$hwa"; fi; exit 0; fi; ` +
+			`if [ -f "$hqk" ] && [ ! -L "$hqk" ] && ! hzseen "$hqk"; then hname "$hwa"; else [ ! -L "$hqk" ] || [ "$(readlink "$hqk")" = "$hql" ] || hled "$hwa" "$hqk"; hdrop "$hwa"; fi; exit 0; fi; hzlaid gone; ` +
 			// The lock another's by now, this link is no longer theirs to find; what was moved aside is
 			// then named, and given back while it is ours.
 			`if hours; then [ -z "$hqk" ] || hgive "$hwa"; else [ ! -L "$hwa" ] || [ "$(readlink "$hwa")" != "$hwk" ] || rm -f "$hwa"; ` +
@@ -994,7 +994,7 @@ func putBackHomeWord(live, held, box, reap, look, settle string, kind sandbox.Ho
 	records := h + " " + none + ` "$crt" "$cro" "$hbk" "$crm" "$haw" "$crh` + heldPlace + `"`
 	// The longer tokens first: a replacer tries its pairs in order.
 	return strings.NewReplacer(
-		"PARTGONE", removeAny(part), "SEENGONE", removeAny(`"$crh`+heldSeen+`"`)+"; "+removeAny(`"$crh`+heldLed+`"`)+"; "+removeAny(`"$crh`+heldLeft+`"`), "PLACES", homePut(), "PLACEGONE", removeAny(`"$crh`+heldPlace+`"`), "SAYLOST", homeLost(records, kind, l),
+		"PARTGONE", removeAny(part), "SEENGONE", removeAny(`"$crh`+heldSeen+`"`)+"; "+removeAny(`"$crh`+heldLinked+`"`)+"; "+removeAny(`"$crh`+heldLed+`"`)+"; "+removeAny(`"$crh`+heldLeft+`"`), "PLACES", homePut(), "PLACEGONE", removeAny(`"$crh`+heldPlace+`"`), "SAYLOST", homeLost(records, kind, l),
 		"SHAREDBACK", sharedRelease(true, reap, look), "CLEARRELEASE", `{ [ -z "${chl-}" ] || [ -z "$crs" ] || `+sharedRelease(false, reap, "")+`; }`,
 		"SHAREDHERE", `{ [ -e "$crt" ] || [ -L "$crt" ] || [ -e "$cro" ] || [ -L "$cro" ] || [ -e "$crm" ] || { [ -z "$hqt" ] && `+sharedStands(`"$hwt"`)+`; }; }`,
 		"NONELOST", lostFile(none), "HELDLOST", lostFile(h),

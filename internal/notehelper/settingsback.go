@@ -33,7 +33,7 @@ const (
 // in it settingsFirst, the copy as that launch left it, or settingsNoFirst, that there was none,
 // once a look has changed it, settingsLast, the file as that look read it where it told something, and by settingsOver a
 // directory for each file saved over a link to it: its text, its path, and what the last launch
-// through that link wrote, or, marked by settingsSeen, what an earlier look had taken up there; and settingsRuns, the homes of the runs that held it, a line each.
+// through that link wrote, or, marked by settingsSeen, what an earlier look had taken up there, and settingsAfter, that it was saved after those before it; and settingsRuns, the homes of the runs that held it, a line each.
 //
 // settingsWrites is every launch's since the hold began, a directory for each by its number: what it
 // wrote and the copy it wrote that over, by the names settingsRan has, or a mark that there was none.
@@ -46,6 +46,7 @@ const (
 	settingsLast    = "last"
 	settingsOver    = "over."
 	settingsSeen    = "seen"
+	settingsAfter   = "after"
 	settingsRuns    = ".runs"
 )
 
@@ -296,6 +297,10 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	}
 	for _, over := range overs {
 		over.texts.Home, over.texts.Launches = home, wrote
+		made, madeErr := run.Apply(home, changes...)
+		if over.after = over.after && madeErr == nil; over.after {
+			over.texts.Home = made.Text
+		}
 		change, why, changeErr := settingsChange(run, over.texts, over.path, over.path, true)
 		if one, unread := errors.AsType[*homesettings.RecordError](changeErr); unread {
 			if one.At == "" {
@@ -311,9 +316,9 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		}
 		if change.Left != nil {
 			// MADE ANEW, IT NEVER HAD WHAT IT LACKS: the file is kept as it was without this save, or nothing goes.
-			before, beforeErr := run.Apply(home, changes...)
-			if beforeErr != nil || !before.Exists {
-				before.Text = home
+			before := made.Text
+			if madeErr != nil || !before.Exists {
+				before = home
 			}
 			at, _, _ := setAside(f.file, before.Bytes)
 			if stands, asideErr := os.ReadFile(at); asideErr != nil || !bytes.Equal(stands, before.Bytes) { //nolint:gosec // the run's own script names it
@@ -326,7 +331,11 @@ func settingsBack(f flags) (code int, said []string, err error) {
 			said = append(said, fmt.Sprintf("%s was saved over a link to %s: what it holds was added there, and what it lacks was left there, since it may never have held that: %s",
 				over.path, f.file, entriesNamed(change.Spared)))
 		}
-		changes = append(changes, change)
+		if over.after {
+			changes = run.Upon(home, changes, made, over.texts, change)
+		} else {
+			changes = append(changes, change)
+		}
 	}
 	back, err := run.Apply(home, changes...)
 	switch {
@@ -424,6 +433,7 @@ func (e *recordUnread) Unwrap() error { return e.err }
 type overText struct {
 	at    string // its record
 	path  string
+	after bool // saved after those before it, whose changes it knew
 	texts homesettings.Texts
 }
 
@@ -454,7 +464,8 @@ func readOvers(dir string) ([]overText, error) {
 			return nil, &recordUnread{at, err}
 		}
 		_, seenErr := os.Stat(filepath.Join(at, settingsSeen))
-		o.texts.Seen, o.texts.Over = seenErr == nil, true
+		_, afterErr := os.Stat(filepath.Join(at, settingsAfter))
+		o.texts.Seen, o.texts.Over, o.after = seenErr == nil, true, afterErr == nil
 		overs = append(overs, o)
 	}
 	return overs, nil

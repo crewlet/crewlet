@@ -153,8 +153,8 @@ type Change struct {
 	now     Text
 	dropped []string
 	remarks []string // the comments written since
-	// overtaken is the text's [Result.Overtaken].
-	overtaken []string
+	// overtaken is the text's [Result.Overtaken], and outdone what it is known to change in place of an earlier one ([Run.Upon]).
+	overtaken, outdone []string
 	// Spared is each entry, by path, that the text lacks and the home keeps, since nothing shows that it was
 	// taken out ([Texts].Over).
 	Spared []string
@@ -229,6 +229,27 @@ func (r Run) Changed(t Texts) (Change, error) {
 	return change, nil
 }
 
+// Upon is changes with c, which [Run.Changed] told of t, its Home being made, what [Run.Apply] made of home by them: SAVED
+// AFTER THEM, a text that lacks what one of them added took it out, where beside them it would say nothing of that. What it has in
+// place of a change that the text it was held to did not hold is named as two texts' is ([Result.Outdone]).
+func (r Run) Upon(home Text, changes []Change, made Result, t Texts, c Change) []Change {
+	h, herr := r.Form.values(home.Bytes)
+	m, merr := r.Form.values(made.Bytes)
+	if errors.Join(herr, merr) != nil {
+		return append(changes, c)
+	}
+	if c.want == nil {
+		c.want, c.now = m, made.Text
+	}
+	known, _ := r.Form.values(t.Launched.Bytes) // none it knew, where that doesn't read
+	c.outdone = append(slices.Clone(made.Outdone), r.unknown(nil, entry{h, true}, entry{known, true}, entry{m, true}, entry{c.want, true})...)
+	before := slices.Clone(changes)
+	for i := range before {
+		before[i].want = nil
+	}
+	return append(before, c)
+}
+
 // Apply is home with changes, each of which [Run.Changed] told of that same home: an entry
 // one of them changed is as that one has it, and one that two changed as the later has it, named
 // ([Result.Outdone]). A DELETION COUNTS ONLY WHERE EVERY TEXT IS GONE: one that stands and says
@@ -250,6 +271,7 @@ func (r Run) apply(home Text, changes []Change) (Result, error) {
 	for _, c := range changes {
 		back.Dropped = append(back.Dropped, c.dropped...)
 		back.Overtaken = append(back.Overtaken, c.overtaken...)
+		m.outdone = append(m.outdone, c.outdone...)
 		deleted = deleted && c.deleted
 		switch {
 		case c.want == nil:

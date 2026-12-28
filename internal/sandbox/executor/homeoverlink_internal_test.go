@@ -752,7 +752,8 @@ func TestAChangeTakenBackOverTheLinkStaysSoThoughAnotherLaunched(t *testing.T) {
 }
 
 // WHAT A KILLED END HAD TAKEN UP IS LOOKED AT ONCE MORE where another run's end has taken up something else since, also
-// if it reads as at that first look again.
+// if it reads as at that first look again. What it lacks of the text saved there last is taken out, or it is back and the
+// save stands beside, named: where that is a beginning of the last one, nobody can tell it from a write cut short.
 //
 // Mutation, red: pass over a file that reads as this run's own last look, whatever was taken up since.
 func TestAChangeTakenBackPastTwoEndsStaysSo(t *testing.T) {
@@ -781,7 +782,16 @@ func TestAChangeTakenBackPastTwoEndsStaysSo(t *testing.T) {
 		places++
 		h.savedOver(at, was)
 		said += h.must("che=1 chl=1; " + h.run(0).putBack())
-		if files, records := h.beside(); files[h.end] != "own\nmine\n" || len(files) != 1 || len(records) != 0 {
+		files, records := h.beside()
+		kept := ""
+		for name, text := range files {
+			if strings.Contains(name, heldAside) && strings.Contains(said, name) {
+				kept = text
+			}
+		}
+		stays := files[h.end] == "own\nmine\n" && len(files) == 1
+		back := files[h.end] == "own\nmine\nmore\n" && len(files) == 2 && kept == "own\nmine\n"
+		if !stays && !back || len(records) != 0 {
 			t.Errorf("killed as it started %s (%d): the files are %q, left are %q; said %q", step.program, step.n, files, records, said)
 		}
 	}
