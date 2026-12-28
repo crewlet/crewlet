@@ -19,19 +19,12 @@ var handedInKeys = map[integration.Kind]struct{ servers, keys []string }{
 
 // HandedInName is the variable a seat names for its credential at kind where that
 // credential comes from outside Crewlet, which the Agents tab shows: its own
-// block's for Slack and GitHub, its tool server's otherwise. Empty where the
+// block's for Slack, its tool server's otherwise. Empty where the
 // seat names none, or holds a literal, which names no variable to show.
 func HandedInName(role *config.Role, kind integration.Kind) string {
 	var written []string
-	switch kind {
-	case integration.KindSlack:
-		if b := role.Integrations.Slack; b != nil {
-			written = []string{b.BotToken}
-		}
-	case integration.KindGitHub:
-		if b := role.Integrations.GitHub; b != nil {
-			written = []string{b.PrivateKey}
-		}
+	if b := role.Integrations.Slack; b != nil && kind == integration.KindSlack {
+		written = []string{b.BotToken}
 	}
 	read := handedInKeys[kind]
 	for _, server := range read.servers {

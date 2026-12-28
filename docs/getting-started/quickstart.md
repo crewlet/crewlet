@@ -678,8 +678,8 @@ through it. See [Running One Agent Somewhere Else](../guides/satellite-nodes.md)
 for what a node without data can and cannot do.
 
 The data node exposes the same REST endpoints, webhook handlers
-(`/webhooks/jira`, `/webhooks/slack/{handle}`, `/webhooks/github`,
-`/webhooks/confluence`, `/webhooks/forge`), and the `/config/*` CRUD surface (see
+(`/webhooks/jira`, `/webhooks/slack/{handle}`, `/webhooks/confluence`,
+`/webhooks/forge`), and the `/config/*` CRUD surface (see
 [API Endpoints](../reference/api-endpoints.md)).
 
 ## There is no programmatic setup
@@ -771,10 +771,11 @@ each), then wire them in:
 - Connect a knowledge backend, [Confluence](../integrations/confluence.md),
   so seats find shared procedures with `search_knowledge`; publish
   version-controlled docs with `crewlet confluence import`
-- Connect a code host, [GitHub](../integrations/github.md), and give each
-  seat that pushes its code-host token in `role.sandbox.env` plus the git-auth setup step
-  ([code sandbox](../concepts/code-sandbox.md#the-git-auth-recipe)), so its
-  executor's run opens real merge requests under its own identity, in the
+- Connect a code host from the integration store, such as
+  [GitHub](https://github.com/crewlet/integrations/tree/main/modules/github), and turn
+  each seat that pushes on there: git signs in as the seat in its box
+  ([code sandbox](../concepts/code-sandbox.md#git-at-an-installed-modules-host)), so
+  its executor's run opens real pull requests under its own identity, in the
   container the first step above moved it into; the image needs `git` (and
   `gh` for GitHub pull requests)
 - Bring your team in: add a human seat for each person who is to sign in
@@ -791,8 +792,8 @@ each), then wire them in:
   than one running seats alone ([Memory lines](../reference/memory.md#every-line))
 - Fill in the [founder seat](../concepts/humans-in-the-org.md#the-founder-seat)
   you already have at the root: add the `contact` identities for each
-  surface you connect (`slack_user_id`, `atlassian_account_id`,
-  `github_login`, …) so escalations land in your DMs and agents recognise
+  surface you connect (`slack_user_id`, `atlassian_account_id`, an installed app's under
+  `accounts`) so escalations land in your DMs and agents recognise
   your activity
 - Your config is already encrypted at rest: the keyring every node holds seals
   the **entire** company document into the DB as one opaque blob on every
@@ -803,7 +804,7 @@ each), then wire them in:
   [secret store](../concepts/secret-store.md), which the engine consults ahead
   of the process environment when resolving the `${...}` references you already
   wrote, and when an `api-key` entry reads its harness's own key variable.
-  Provisioners can write there directly (`crewlet github provision …
+  Provisioners can write there directly (`crewlet jira provision …
   -secret-store`), so a minted credential reaches the engine with no file to
   source and no shell to be in
 - Explore the [Nimbus example](../../examples/), a seven-seat company with

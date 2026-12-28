@@ -32,10 +32,7 @@
   - `internal/agent/builtin.TestADeployApprovalIsExactlyWhatWasAsked`
   - `internal/config.TestAMergeRuleAddsOnlyPathGlobsItCanMatch`
   - `internal/engine.TestADelegatesOwnRequestReachesPeopleAtOnce`
-  - `internal/github.TestACheckAnAgentReportedCountsForNothing`
-  - `internal/github.TestADeclaredCheckPassesOnlyAsASuccessfulRunOnTheHead`
-  - `internal/github.TestAPlanWithoutProtectionRequiresNothingOfGitHub`
-  - `internal/github.TestAFreePlansBranchStandsOnTheChecksARuleDeclares`
+  - `internal/codehost.TestADeclaredCheckPassesOnlyAsOneSomebodyRan`
   - `internal/config.TestARuleRequiresChecksOnlyOfABranchItReleases`
   - `internal/agent/builtin.TestAFreePlanReleaseStandsOnTheChecksItsRuleDeclares`
   - `internal/codehost.TestADeclaredCheckPassesOnlyAsOneSomebodyRan`
@@ -113,8 +110,8 @@ request shown). The engine then decides, not the model:
   path: for `ssh_operate`, the answer a person's Allow once gives, the
   five-minute certificate bound to the exact command and the host as shown;
   for `pr_merge`, the engine's merge of exactly that head as the requesting
-  seat (Gitlet's gate still decides it, and GitHub's merge is given the
-  head's SHA); for `deploy`, the approval handed back to the run, since the
+  seat (Gitlet's gate still decides it, and a module's code host is
+  given the head's commit); for `deploy`, the approval handed back to the run, since the
   engine has no deploy path of its own.
   The answer is marked as decided under delegation and its rule.
 - **A request no delegate answered within the company's `deadline_seconds` goes to people**,
@@ -135,20 +132,18 @@ an administrator or a named approver within the step-up window. The seat's
 prompt where it matches the act byte for byte, once per decision; any
 difference asks as before.
 
-**Amended: a rule names the checks where the code host enforces none.** A
-private GitHub repository on a plan without branch protection has no required
-check, and GitHub refuses its protection and rulesets with a 403 that names the
-plan. That answer is read as "the host requires none" (`APIError.PlanLacks`),
-never as a fact the engine cannot read; any other refusal still is one. A
+**Amended: a rule names the checks where the code host enforces none.** At some
+code hosts a repository's plan protects no branch, so nothing there requires a
+check. The module's program answers that the host requires none, never that it
+could not be read; any other refusal still is that. A
 `pr_merge` or `deploy` rule's `required_checks` names, per `owner/name`
 repository and branch, the checks its merges and deploys need beside whatever
-the host requires, and the engine holds each to a stricter test than GitHub's
-own: a check run, the newest of each app that reported it, that completed with
+the host requires, and the engine holds each to a stricter test than the
+host's own: a check run, the newest of each app that reported it, that completed with
 `success` on exactly the commit decided, by an app that is not one of the
-company's agents (`codehost.Checks.Judge`, `github.Reporters`). Neutral,
+company's agents (`codehost.Checks.Judge`). Neutral,
 skipped, pending, missing, a run of another commit and a commit status never
-pass one; no status is read for it, since no agent's app is offered Commit
-statuses. The approval rule is unchanged.
+pass one. The approval rule is unchanged.
 
 **Amended: a seat's repeat of a request still open joins it.** A seat is
 woken about one piece of work more than once, and each turn's run holds its

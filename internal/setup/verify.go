@@ -180,7 +180,7 @@ func Expiry(at, now time.Time) []Detail {
 // VerifyBudget bounds one check, end to end.
 //
 // TEN SECONDS, the same order as the vendor clients' own per-request
-// timeouts (GitHub, Jira and Slack each take ten), because
+// timeouts (Jira and Slack each take ten), because
 // a check is one such request and occasionally two (Slack's auth.test is
 // followed by bots.info). A
 // person is waiting on a button, so a vendor slower than this is reported as
@@ -317,7 +317,7 @@ func verdict(outcome VerifyOutcome, summary string, details []Detail) Verdict {
 // Failure is how a vendor call ended without an answer to act on, as the
 // vendor package can describe it.
 type Failure struct {
-	// App is the vendor's name as a person reads it: "GitHub".
+	// App is the vendor's name as a person reads it: "Jira".
 	App string
 	// Err is what the client returned.
 	Err error
@@ -386,8 +386,7 @@ func Judge(f Failure, secret string) Verdict {
 // page's title, or plain text.
 //
 // THE SHAPE IS THE VENDOR'S, so the vendor names the keys its errors carry
-// a person's sentence under ("message" for GitHub, "errorMessages" for
-// Jira), and a key holding a list answers its first entry. A JSON body with
+// a person's sentence under ("errorMessages" for Jira), and a key holding a list answers its first entry. A JSON body with
 // none of them answers "", because a verdict repeating somebody else's
 // error object is a payload under a button rather than a reason. Text that
 // is not JSON is the reason as it stands.

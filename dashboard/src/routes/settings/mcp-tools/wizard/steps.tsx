@@ -854,7 +854,7 @@ export function testFailure(test: TestState): string | null {
     const reason = test.answer.nodes.map((n) => n.reason).find(Boolean);
     return reason ? reason.replace(/\.$/, "") : "No node answered the test";
   }
-  if (first.class !== "") return failureWords(first.class, first.said).title;
+  if (first.class !== "") return failureWords(first.class).title;
   const said = first.said.replace(/\.$/, "");
   return said.length > 160 ? `${said.slice(0, 159)}…` : said || failureWords("").title;
 }

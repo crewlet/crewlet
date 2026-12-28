@@ -10,12 +10,12 @@ import {
   PAGER_LANE,
   GOOGLE_CLOUD_LANE,
   JIRA_LANE,
-  GITHUB_LANE,
+  HARBOR_LANE,
   NEUTRAL_LANE,
   CLOUD_LANE,
   PAGER,
   pagerAnswer,
-  githubAnswer,
+  harborAnswer,
   neutralAnswer,
   offLane,
   onLane,
@@ -143,7 +143,7 @@ describe("a row's clocks", () => {
 });
 
 describe("what the app holds past the grant", () => {
-  const qa = () => githubAnswer().seats[0]!.lanes.github!;
+  const qa = () => harborAnswer().seats[0]!.lanes.harbor!;
   const withCeiling = (ceiling: Record<string, "read" | "write">) => ({
     ...qa().observed,
     ceiling,
@@ -152,11 +152,11 @@ describe("what the app holds past the grant", () => {
   test("a permission the app holds and the grant lacks is one the agent does not use", () => {
     const want = qa().desired;
     expect(
-      ceilingNote(GITHUB_LANE, want, withCeiling({ ...want.permissions, workflows: "write" })),
+      ceilingNote(HARBOR_LANE, want, withCeiling({ ...want.permissions, workflows: "write" })),
     ).toBe("The app also holds Workflows; this agent does not use it.");
     expect(
       ceilingNote(
-        GITHUB_LANE,
+        HARBOR_LANE,
         { enabled: true, permissions: { issues: "write" } },
         withCeiling({ issues: "write", workflows: "write", deployments: "read" }),
       ),
@@ -166,11 +166,11 @@ describe("what the app holds past the grant", () => {
   test("a level the app holds above the grant names the level the agent uses", () => {
     const want = qa().desired;
     expect(
-      ceilingNote(GITHUB_LANE, want, withCeiling({ ...want.permissions, contents: "write" })),
+      ceilingNote(HARBOR_LANE, want, withCeiling({ ...want.permissions, contents: "write" })),
     ).toBe("The app also holds Contents Read and write; this agent uses Read-only.");
     expect(
       ceilingNote(
-        GITHUB_LANE,
+        HARBOR_LANE,
         { enabled: true, permissions: { contents: "read", checks: "read" } },
         withCeiling({ contents: "write", checks: "write" }),
       ),
@@ -181,10 +181,10 @@ describe("what the app holds past the grant", () => {
 
   test("nothing past the grant, an off agent or another vendor says nothing", () => {
     const want = qa().desired;
-    expect(ceilingNote(GITHUB_LANE, want, withCeiling({ ...want.permissions }))).toBeNull();
-    expect(ceilingNote(GITHUB_LANE, want, { ...qa().observed, ceiling: undefined })).toBeNull();
+    expect(ceilingNote(HARBOR_LANE, want, withCeiling({ ...want.permissions }))).toBeNull();
+    expect(ceilingNote(HARBOR_LANE, want, { ...qa().observed, ceiling: undefined })).toBeNull();
     expect(
-      ceilingNote(GITHUB_LANE, { ...want, enabled: false }, withCeiling({ workflows: "write" })),
+      ceilingNote(HARBOR_LANE, { ...want, enabled: false }, withCeiling({ workflows: "write" })),
     ).toBeNull();
     expect(ceilingNote(PAGER_LANE, sre().desired, withCeiling({ workflows: "write" }))).toBeNull();
   });
@@ -206,8 +206,8 @@ describe("the actions a seat can take", () => {
   });
 
   test("a vendor whose tokens are minted per use offers no rotation", () => {
-    const github = onLane({ variable: "GITHUB_APP_KEY_QA" });
-    expect(availableActions(GITHUB_LANE, github, false, false)).toEqual([]);
+    const harbor = onLane({ variable: "HARBOR_KEY_QA" });
+    expect(availableActions(HARBOR_LANE, harbor, false, false)).toEqual([]);
   });
 });
 
@@ -232,7 +232,7 @@ test("the tool reads as one value", () => {
 test("what the vendor holds is said in the vendor's words", () => {
   expect(accessWords(PAGER_LANE, sre().observed)).toBe("Admin");
   expect(
-    accessWords(GITHUB_LANE, {
+    accessWords(HARBOR_LANE, {
       exists: true,
       enabled: true,
       permissions: { contents: "write", issues: "read" },
@@ -243,13 +243,13 @@ test("what the vendor holds is said in the vendor's words", () => {
 test("two desired states are the same whatever order their scope is in", () => {
   expect(
     sameDesired(
-      GITHUB_LANE,
+      HARBOR_LANE,
       { enabled: true, scope: ["a", "b"] },
       { enabled: true, scope: ["b", "a"] },
     ),
   ).toBe(true);
   expect(
-    sameDesired(GITHUB_LANE, { enabled: true, permissions: { issues: "read" } }, { enabled: true }),
+    sameDesired(HARBOR_LANE, { enabled: true, permissions: { issues: "read" } }, { enabled: true }),
   ).toBe(false);
 });
 
@@ -350,8 +350,8 @@ test("a lane with roles and no empty level refuses an agent that is on with none
   );
   expect(refusedLevel(PAGER_LANE, { enabled: true, level: "r-ro" })).toBeNull();
   expect(refusedLevel(PAGER_LANE, { enabled: false })).toBeNull();
-  // GitHub has permissions rather than levels, and Jira an empty level of its own.
-  expect(refusedLevel(GITHUB_LANE, { enabled: true })).toBeNull();
+  // Harbor has permissions rather than levels, and Jira an empty level of its own.
+  expect(refusedLevel(HARBOR_LANE, { enabled: true })).toBeNull();
   expect(refusedLevel(JIRA_LANE, { enabled: true, level: "" })).toBeNull();
 });
 
@@ -415,38 +415,38 @@ describe("a scope entry's name", () => {
 // says nothing about what exists, or it was read and holds nothing. An open
 // connection takes typed entries, so it always has something to offer.
 test("a scope picker with nothing to offer says whether the list was read", () => {
-  const empty: Lane = { ...GITHUB_LANE, scope: undefined };
+  const empty: Lane = { ...HARBOR_LANE, scope: undefined };
   expect(scopeUnavailable({ ...empty, scope_live: false }, [])).toEqual({
     words: "Crewlet could not read your repositories",
   });
   expect(scopeUnavailable(empty, [])).toEqual({ words: "No repositories to choose from" });
   expect(scopeUnavailable({ ...empty, scope_open: true }, [])).toBeNull();
   expect(scopeUnavailable({ ...empty, scope_live: false }, ["acme/backend"])).toBeNull();
-  expect(scopeUnavailable(GITHUB_LANE, [])).toBeNull();
+  expect(scopeUnavailable(HARBOR_LANE, [])).toBeNull();
 });
 
 // A LANE WHERE AN EMPTY SCOPE REACHES NOTHING refuses an agent that is on with
 // none, as the engine would, and says so under the row before the review.
 test("a lane whose empty scope reaches nothing refuses an agent that is on with none", () => {
-  const required: Lane = { ...GITHUB_LANE, scope_required: true };
+  const required: Lane = { ...HARBOR_LANE, scope_required: true };
   expect(refusedScope(required, { enabled: true, scope: [] }, "SRE")).toBe(
     "Choose at least one repository for SRE: an agent in no repository can reach nothing.",
   );
   expect(refusedScope(required, { enabled: true, scope: ["acme/backend"] }, "SRE")).toBeNull();
   expect(refusedScope(required, { enabled: false }, "SRE")).toBeNull();
-  expect(refusedScope(GITHUB_LANE, { enabled: true, scope: [] }, "SRE")).toBeNull();
+  expect(refusedScope(HARBOR_LANE, { enabled: true, scope: [] }, "SRE")).toBeNull();
   expect(emptyScopeHint(required, { enabled: true })).toBe(
     "Not in any repository yet, so it can reach nothing. Choose its repositories.",
   );
   expect(emptyScopeHint(required, { enabled: false })).toBeNull();
   expect(emptyScopeHint(required, { enabled: true, scope: ["acme/backend"] })).toBeNull();
-  expect(emptyScopeHint(GITHUB_LANE, { enabled: true })).toBeNull();
+  expect(emptyScopeHint(HARBOR_LANE, { enabled: true })).toBeNull();
 });
 
 // A LANE THAT IS NOT SCOPED offers no scope, whatever an answer lists.
 test("a scope is offered only on a lane that narrows by scope", () => {
-  expect(scopeApplies(GITHUB_LANE, { enabled: true })).toBe(true);
-  expect(scopeApplies({ ...GITHUB_LANE, scoped: false }, { enabled: true })).toBe(false);
+  expect(scopeApplies(HARBOR_LANE, { enabled: true })).toBe(true);
+  expect(scopeApplies({ ...HARBOR_LANE, scoped: false }, { enabled: true })).toBe(false);
 });
 
 // THE ONLY ENTRY THERE IS: on a lane where an empty scope reaches nothing, a
@@ -454,7 +454,7 @@ test("a scope is offered only on a lane that narrows by scope", () => {
 // else: not on a lane without the rule, not from several entries or a list
 // that could not be read, and never for a seat that is already on.
 test("a seat turned on takes the only entry there is, and only then", () => {
-  const one: Lane = { ...GITHUB_LANE, scope: ["acme/backend"], scope_required: true };
+  const one: Lane = { ...HARBOR_LANE, scope: ["acme/backend"], scope_required: true };
   expect(onlyScope(one, { enabled: false })).toEqual(["acme/backend"]);
   expect(onlyScope({ ...one, scope_required: false }, { enabled: false })).toBeUndefined();
   expect(onlyScope({ ...one, scope_live: false }, { enabled: false })).toBeUndefined();
@@ -584,7 +584,7 @@ test("an empty project list links to preparing one, only once the list was read"
 // scanning several agents looks for first. One part that moved is named by
 // the lane's own noun; two at once are "Access changed", and the card's rows
 // say which. Mutation: name the level for every edit and the projects and
-// GitHub's permissions are miscalled.
+// Harbor's permissions are miscalled.
 describe("a review card's change in a word", () => {
   const [prod, staging] = CLOUD_LANE.scope!;
   const on = { enabled: true, level: "read", scope: [prod!] };
@@ -609,7 +609,7 @@ describe("a review card's change in a word", () => {
     );
     expect(
       changeSummary(
-        GITHUB_LANE,
+        HARBOR_LANE,
         { enabled: true, permissions: { issues: "read" } },
         { enabled: true, permissions: { issues: "write" } },
       ).label,

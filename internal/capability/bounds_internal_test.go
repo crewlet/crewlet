@@ -45,7 +45,8 @@ func largestSnapshot(scopeTail string) Snapshot {
 	quoting := strings.Repeat(`"\`, 300)
 	var keys []string
 	permissions, names := map[string]string{}, map[string]string{}
-	for _, key := range config.GitHubPermissionKeys() {
+	for i := range 40 { // as many as a module may name
+		key := fmt.Sprintf("permission_%02d", i)
 		keys = append(keys, key)
 		permissions[key] = "write"
 		names[key] = long("p", 40)
@@ -70,17 +71,17 @@ func largestSnapshot(scopeTail string) Snapshot {
 			in.Scope = append(in.Scope, entry)
 			in.ScopeLabels[entry] = long("label", 400)
 		}
-		if lane == seataccess.LaneGitHub {
-			in.Permissions, in.PermissionNames, in.Pending = permissions, names, pending
-		}
 		s.Integrations = append(s.Integrations, in)
 		s.NotGranted = append(s.NotGranted, string(lane))
 	}
 	s.Names = map[string]string{}
 	for i := range config.MaxConnections {
 		name := fmt.Sprintf("%s_%03d", strings.Repeat("m", 36), i)
-		s.Integrations = append(s.Integrations, Integration{Kind: name, Lane: name, On: true, Shared: true,
-			Tool: string(seataccess.ToolBuiltin)})
+		in := Integration{Kind: name, Lane: name, On: true, Shared: true, Tool: string(seataccess.ToolBuiltin)}
+		if i == 0 {
+			in.Permissions, in.PermissionNames, in.Pending = permissions, names, pending
+		}
+		s.Integrations = append(s.Integrations, in)
 		s.NotGranted = append(s.NotGranted, name)
 		s.Names[name] = strings.Repeat("வ", 40) + " (" + name + ")"
 	}
@@ -144,7 +145,7 @@ func TestTheLargestSnapshotFitsItsRecord(t *testing.T) {
 // as removed.
 func TestAShortenedSnapshotIsComparedAtItsOwnLevel(t *testing.T) {
 	t.Parallel()
-	small := Snapshot{V: Version, Integrations: []Integration{{Kind: "github", Lane: "github", On: true,
+	small := Snapshot{V: Version, Integrations: []Integration{{Kind: "hub", Lane: "hub", On: true,
 		Scope: []string{"acme/a", "acme/b", "acme/c", "acme/d", "acme/e", "acme/f"}, Tool: "live"}}}
 	whole := bound(small)
 	short := whole.at(1)

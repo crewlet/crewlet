@@ -342,7 +342,7 @@ func (d *drifter) Kind() integration.Kind {
 	if d.passes == 0 {
 		return integration.KindConfluence
 	}
-	return integration.KindGitHub
+	return integration.KindJira
 }
 
 func (d *drifter) Reconcile(ctx context.Context) ([]integration.Finding, error) {

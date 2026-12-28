@@ -43,9 +43,6 @@ type ApplyEntityRequest struct {
 	// Expect is the revision the caller built this edit on, empty for
 	// unconditional. See [ApplyRequest.Expect].
 	Expect string
-
-	// Engine marks the engine's own write. See [ApplyRequest.Engine].
-	Engine bool
 }
 
 // ApplyEntity splices one entity into the active revision and activates it.
@@ -54,7 +51,7 @@ func (s *Service) ApplyEntity(ctx context.Context, req ApplyEntityRequest) (Appl
 	if err != nil {
 		return Applied{}, err
 	}
-	d.by, d.engine = req.By, req.Engine
+	d.by = req.By
 	prepared, err := s.prepare(ctx, d)
 	if err != nil {
 		return Applied{}, err

@@ -23,7 +23,7 @@ export interface ReconcileFinding {
   seat?: boolean;
   /**
    * The finding's lead, a few words a list sets in bold ahead of `detail`
-   * ("GitHub can't reach this engine"). Every advisory carries one, which is
+   * ("Jira can't reach this engine"). Every advisory carries one, which is
    * what the integration's notes lead with; a finding without one is read by
    * its sentence alone.
    */
@@ -239,7 +239,6 @@ export interface IntegrationRow {
 export const INTEGRATION_TOOLS = {
   slack: ["slack"],
   atlassian: ["atlassian", "confluence", "jira", "forge"],
-  github: ["github"],
   google_cloud: ["google_cloud"],
   ssh: ["ssh"],
   meta_ads: ["meta_ads"],
@@ -260,7 +259,6 @@ export const INTEGRATION_TOOLS = {
 export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, string> = {
   slack: "Slack",
   atlassian: "Atlassian",
-  github: "GitHub",
   google_cloud: "Google Cloud",
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
@@ -326,7 +324,7 @@ export interface IntegrationsAnswer {
  * (`queries.LinkHostKind`): the ones whose addresses the dashboard knows how to
  * read, and `module`, an app that a module connects, whose row says it.
  */
-export type LinkHostKind = "github" | "jira" | "confluence" | "module";
+export type LinkHostKind = "jira" | "confluence" | "module";
 
 /**
  * One kind of page at an app that a module connects (`queries.LinkForm`).

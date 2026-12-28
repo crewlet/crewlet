@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/crewlet/crewlet/internal/assistant"
@@ -15,7 +14,6 @@ import (
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/check/reads"
 	"github.com/crewlet/crewlet/internal/googleplay"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -108,7 +106,7 @@ func (e *Engine) checkAtlas(ctx context.Context) (reads.AtlasValues, error) {
 		}
 		for _, c := range live.Claims {
 			if !c.Denied && c.Facet.Kind == atlas.FacetExists {
-				atlasTarget(&out, src.Kind(), c.Subject)
+				atlasTarget(&out, c.Subject)
 			}
 		}
 	}
@@ -179,16 +177,10 @@ type atlasLive interface {
 	LiveOf(ctx context.Context, src atlas.Source, fresh statelog.Freshness) (atlasdomain.Live, error)
 }
 
-// atlasTarget adds what one entry an integration holds binds: a GitHub
-// repository, or a host name any vendor
-// serves the company at.
-func atlasTarget(out *reads.AtlasValues, kind integration.Kind, r atlas.Ref) {
-	switch {
-	case r.Kind == atlas.KindHostname:
+// atlasTarget adds what one entry an integration holds binds: a host name any
+// vendor serves the company at.
+func atlasTarget(out *reads.AtlasValues, r atlas.Ref) {
+	if r.Kind == atlas.KindHostname {
 		out.Addresses = append(out.Addresses, r.Key)
-	case kind == integration.KindGitHub && r.Kind == atlas.KindRepository:
-		if _, repo, ok := strings.Cut(r.Key, "/"); ok && strings.Count(repo, "/") == 1 {
-			out.Repos = append(out.Repos, repo)
-		}
 	}
 }

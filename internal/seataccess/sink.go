@@ -7,10 +7,10 @@ import (
 
 // SinkName is the one name a seat's credential field is sealed under:
 // `<KIND>_<FIELD>_<HANDLE>`, upper-snaked (`SLACK_BOT_TOKEN_SRE`,
-// `ATLASSIAN_TOKEN_SRE`, `GITHUB_APP_KEY_SENIOR_ENGINEER`).
+// `ATLASSIAN_TOKEN_SENIOR_ENGINEER`).
 //
 // ONE NAMING FUNCTION. It is [envref.SealedName], which setup.SecretNameFor
-// (the connect form, GitHub's per-seat app values) and the org model's tool
+// (the connect form) and the org model's tool
 // binding use too, and which the operator's `ProvisionedName` mirrors, so the
 // engine's rendering and the operator's agree by construction. The name is
 // never written in the company document: the org model binds it to the seat's

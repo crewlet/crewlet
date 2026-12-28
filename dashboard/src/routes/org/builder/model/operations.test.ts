@@ -508,7 +508,7 @@ describe("replacing a saved seat", () => {
     };
     dev.integrations = {
       slack: { bot_token: "__redacted__", signing_secret: "__redacted__" },
-      github: { repos: ["acme/api"], private_key: "${GH_KEY}" },
+      jira: { scope: ["API"], token: "${JIRA_KEY}" },
     };
     const { draft: next } = run(fixture(company), {
       type: "replaceSeat",
@@ -521,7 +521,7 @@ describe("replacing a saved seat", () => {
       ...rest,
       handle: "developer",
       mcp_env: { git: { HOST: "${GIT_HOST}" } },
-      integrations: { github: { repos: ["acme/api"], private_key: "${GH_KEY}" } },
+      integrations: { jira: { scope: ["API"], token: "${JIRA_KEY}" } },
     });
     expect(JSON.stringify(doc(next))).not.toContain("__redacted__");
     expect(withoutMasked(dev).masked).toEqual([

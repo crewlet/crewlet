@@ -127,10 +127,10 @@ test("a surface's own fault is an issue naming the surface", () => {
 // AND NOT TWICE: where the loop raised the finding itself, its words stand.
 test("a fault the loop already raised is said once, in the loop's words", () => {
   const tool = deriveTool(
-    entry("github"),
+    entry("slack"),
     inputs({
       rows: rowsOf({
-        key: "github",
+        key: "slack",
         configured: true,
         secret_usable: false,
         reconcile: {
@@ -150,10 +150,10 @@ test("a fault the loop already raised is said once, in the loop's words", () => 
 // setting moves whether this engine routes an app's deliveries.
 test("a moved address says what to do, and a delivery that reaches nobody is said", () => {
   const tool = deriveTool(
-    entry("github"),
+    entry("slack"),
     inputs({
       rows: rowsOf({
-        key: "github",
+        key: "slack",
         configured: true,
         endpoint_current: false,
         routes: false,
@@ -163,11 +163,11 @@ test("a moved address says what to do, and a delivery that reaches nobody is sai
   );
   expect(tool.issues.map((i) => [i.problem, i.remedy, i.fix])).toEqual([
     [
-      "GitHub delivers to an old address, so its deliveries are lost.",
-      "Set the address at GitHub to the engine's, at the foot of the list.",
+      "Slack delivers to an old address, so its deliveries are lost.",
+      "Set the address at Slack to the engine's, at the foot of the list.",
       undefined,
     ],
-    ["GitHub deliveries arrive but reach no agent.", undefined, undefined],
+    ["Slack deliveries arrive but reach no agent.", undefined, undefined],
   ]);
 });
 
@@ -175,17 +175,17 @@ test("a moved address says what to do, and a delivery that reaches nobody is sai
 // the next move is the loop's own retry.
 test("a failed pass is reported as a failed pass, owed by Crewlet", () => {
   const tool = deriveTool(
-    entry("github"),
+    entry("slack"),
     inputs({
       rows: rowsOf({
-        key: "github",
+        key: "slack",
         configured: true,
-        reconcile: { phase: "degraded", last_error: "the GitHub API timed out" },
+        reconcile: { phase: "degraded", last_error: "the Slack API timed out" },
       }),
     }),
   );
   expect(tool.issues.map((i) => [i.problem, i.owner])).toEqual([
-    ["The last check of GitHub failed: the GitHub API timed out.", "crewlet"],
+    ["The last check of Slack failed: the Slack API timed out.", "crewlet"],
   ]);
 });
 
@@ -231,10 +231,10 @@ test("an advisory is a note, and a finding this build does not know un-readies i
   const seat: SetupSeatState = { handle: "cto", name: "CTO", requirements: [], satisfied: true };
   const at = (findings: ReconcileFinding[]) =>
     deriveTool(
-      entry("github"),
+      entry("slack"),
       inputs({
-        rows: rowsOf({ key: "github", configured: true, reconcile: { phase: "ready", findings } }),
-        setup: new Map([["github", listing("github", { seats: [seat] })]]),
+        rows: rowsOf({ key: "slack", configured: true, reconcile: { phase: "ready", findings } }),
+        setup: new Map([["slack", listing("slack", { seats: [seat] })]]),
         seatOf: (h) =>
           h === "cto" ? { name: "CTO", kind: "agent", avatar: undefined } : undefined,
       }),
@@ -291,10 +291,10 @@ test("a tool's deliveries sum its surfaces once each, and only where counted", (
 
 const issueTool = () =>
   deriveTool(
-    entry("github"),
+    entry("slack"),
     inputs({
       rows: rowsOf({
-        key: "github",
+        key: "slack",
         configured: true,
         reconcile: {
           phase: "awaiting_admin",
@@ -303,36 +303,36 @@ const issueTool = () =>
             {
               kind: "approval_required",
               subject: "agents without an app",
-              detail: "4 agents have no GitHub App of their own",
-              remedy: "Create one per agent, GitHub offers no API for it.",
+              detail: "4 agents have no Slack app of their own",
+              remedy: "Create one per agent, Slack offers no API for it.",
               subjects: ["sre-lead", "cs-lead", "swe", "pm"],
               phase: "awaiting_admin",
             },
           ],
         },
       }),
-      setup: new Map([["github", listing("github")]]),
+      setup: new Map([["slack", listing("slack")]]),
     }),
   );
 
 // THE PROBLEM, WHAT IT IS ABOUT AND THE REMEDY ARE SEPARATE PARTS, never one
 // paragraph: measured as one line, a problem, a name, an instruction and a
 // disclosure summary ran together at one weight. A WAIT ON A PERSON OFFERS NO
-// CONTROL HERE: "Create apps" was offered for every GitHub wait and opened the
+// CONTROL HERE: "Create apps" was offered for every Slack wait and opened the
 // settings form.
 test("an issue lays out its problem, subjects and remedy apart", () => {
   const tool = issueTool();
   const onFix = vi.fn();
   const { container } = render(<IssueRow tool={tool} issue={tool.issues[0]!} onFix={onFix} />);
   const problem = container.querySelector(".int-issue-problem")!;
-  expect(problem.textContent).toBe("4 agents have no GitHub App of their own.");
+  expect(problem.textContent).toBe("4 agents have no Slack app of their own.");
   const subjects = screen.getByRole("list", { name: "what this is about, 4" });
   expect(
     within(subjects)
       .getAllByRole("listitem")
       .map((li) => li.textContent),
   ).toEqual(["sre-lead", "cs-lead", "swe", "pm"]);
-  expect(screen.getByText("Create one per agent, GitHub offers no API for it.")).toBeTruthy();
+  expect(screen.getByText("Create one per agent, Slack offers no API for it.")).toBeTruthy();
   expect(screen.getByText("Waiting on you")).toBeTruthy();
   expect(screen.queryByRole("button")).toBeNull();
 });
@@ -341,10 +341,10 @@ test("an issue lays out its problem, subjects and remedy apart", () => {
 // its reason, where the form behind it cannot open.
 test("an issue a control here answers offers it, and holds it where the form cannot open", () => {
   const tool = deriveTool(
-    entry("github"),
+    entry("slack"),
     inputs({
       rows: rowsOf({
-        key: "github",
+        key: "slack",
         configured: true,
         reconcile: {
           phase: "unconfigured",
@@ -352,14 +352,14 @@ test("an issue a control here answers offers it, and holds it where the form can
           findings: [
             {
               kind: "credential_rejected",
-              subject: "integrations.github.provisioning.org_token",
-              detail: "GitHub refused the organization token",
+              subject: "integrations.slack.config_token",
+              detail: "Slack refused the configuration token",
               phase: "unconfigured",
             },
           ],
         },
       }),
-      setup: new Map([["github", listing("github")]]),
+      setup: new Map([["slack", listing("slack")]]),
     }),
   );
   const onFix = vi.fn();
@@ -378,10 +378,10 @@ test("an issue a control here answers offers it, and holds it where the form can
 // its own, whatever the vendor.
 test("an agent's own wait is marked as its row's, with no control of its own", () => {
   const tool = deriveTool(
-    entry("github"),
+    entry("slack"),
     inputs({
       rows: rowsOf({
-        key: "github",
+        key: "slack",
         configured: true,
         reconcile: {
           phase: "awaiting_admin",
@@ -391,15 +391,14 @@ test("an agent's own wait is marked as its row's, with no control of its own", (
               kind: "approval_required",
               subject: "sre",
               detail: "Add Pull requests to SRE's app permissions",
-              action_url:
-                "https://github.com/organizations/acme/settings/apps/acme-sre/permissions",
+              action_url: "https://api.slack.com/apps/A0SRE",
               phase: "awaiting_admin",
               seat: true,
             },
           ],
         },
       }),
-      setup: new Map([["github", listing("github")]]),
+      setup: new Map([["slack", listing("slack")]]),
     }),
   );
   expect(tool.issues).toHaveLength(1);
@@ -414,20 +413,20 @@ test("an issue listed across apps names its app and links to its page", () => {
   const tool = issueTool();
   render(
     <Router>
-      <IssueRow tool={tool} issue={tool.issues[0]!} showTool go="#/company/integrations/github" />
+      <IssueRow tool={tool} issue={tool.issues[0]!} showTool go="#/company/integrations/slack" />
     </Router>,
   );
-  // THE APP ONCE, under the sentence and never in it: a lead of "GitHub: "
-  // ahead of a finding that named its lane read "GitHub: GitHub: ...".
+  // THE APP ONCE, under the sentence and never in it: a lead of "Slack: "
+  // ahead of a finding that named its lane read "Slack: Slack: ...".
   expect(document.querySelector(".int-issue-meta")?.textContent?.trim()).toBe(
-    "Waiting on you·GitHub",
+    "Waiting on you·Slack",
   );
   expect(document.querySelector(".int-issue-problem")?.textContent).toBe(
-    "4 agents have no GitHub App of their own.",
+    "4 agents have no Slack app of their own.",
   );
   expect(document.querySelector(".int-issue-mark")).not.toBeNull();
-  expect(screen.getByRole("link", { name: "Open GitHub" }).getAttribute("href")).toBe(
-    "#/company/integrations/github",
+  expect(screen.getByRole("link", { name: "Open Slack" }).getAttribute("href")).toBe(
+    "#/company/integrations/slack",
   );
   expect(screen.queryByRole("button")).toBeNull();
 });
@@ -436,10 +435,10 @@ test("an issue listed across apps names its app and links to its page", () => {
 // chart does not have as the subject the engine named.
 test("an issue names its agents as the chart does, and keeps the rest as said", () => {
   const tool = deriveTool(
-    entry("github"),
+    entry("slack"),
     inputs({
       rows: rowsOf({
-        key: "github",
+        key: "slack",
         configured: true,
         reconcile: {
           phase: "awaiting_admin",
@@ -449,8 +448,7 @@ test("an issue names its agents as the chart does, and keeps the rest as said", 
               kind: "approval_required",
               subjects: ["sre", "acme/infra"],
               detail: "Add Pull requests to SRE's app permissions",
-              action_url:
-                "https://github.com/organizations/acme/settings/apps/acme-sre/permissions",
+              action_url: "https://api.slack.com/apps/A0SRE",
               phase: "awaiting_admin",
             },
           ],
@@ -468,7 +466,7 @@ test("an issue names its agents as the chart does, and keeps the rest as said", 
   ]);
   render(
     <Router>
-      <IssueRow tool={tool} issue={issue} showTool go="#/company/integrations/github" />
+      <IssueRow tool={tool} issue={issue} showTool go="#/company/integrations/slack" />
     </Router>,
   );
   const agents = screen.getByRole("group", { name: "agents, 1" });
@@ -477,8 +475,8 @@ test("an issue names its agents as the chart does, and keeps the rest as said", 
   const rest = screen.getByRole("list", { name: "what this is about, 1" });
   expect(rest.textContent).toBe("acme/infra");
   // THE BUTTON SAYS THE FIX, at the vendor where only the vendor takes it.
-  expect(screen.getByRole("link", { name: /Fix on GitHub/ }).getAttribute("href")).toBe(
-    "https://github.com/organizations/acme/settings/apps/acme-sre/permissions",
+  expect(screen.getByRole("link", { name: /Fix on Slack/ }).getAttribute("href")).toBe(
+    "https://api.slack.com/apps/A0SRE",
   );
 });
 

@@ -265,9 +265,9 @@ type Requirement struct {
 	// field holds one of those values, the form neither shows it nor waits
 	// for it. Nil is always asked.
 	//
-	// GitHub is why: under "every repository in the organization" an
-	// organization token is required, under "wherever an agent's app is
-	// installed" it is never used, so no [Required] alone is honest.
+	// A connected module's setting is why (its form's `only`): one that is
+	// required under one choice and never used under another, so no [Required]
+	// alone is honest.
 	AskedWhen *Gate `json:"asked_when,omitempty"`
 
 	// Required reports whether the integration can work without this, where

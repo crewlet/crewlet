@@ -176,7 +176,7 @@ func (m *MCPServer) keyProblem(key string) string {
 	}
 	return fmt.Sprintf("%q is not an environment variable name: a stdio server's process "+
 		"is started with this value under the name, so use letters, digits and _, "+
-		"not starting with a digit (as in GITHUB_TOKEN)", key)
+		"not starting with a digit (as in LINEAR_API_KEY)", key)
 }
 
 // MCPAddressProblem says why the engine will not dial an http tool server at

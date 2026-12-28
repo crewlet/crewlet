@@ -24,8 +24,6 @@ func TestDesiredRoundTripsThroughTheDocument(t *testing.T) {
 		seataccess.LaneConfluence:  {Enabled: false, Level: "create:page read:space", Scope: []string{"ENG"}},
 		seataccess.LaneSlack:       {Enabled: true},
 		seataccess.LaneGoogleCloud: {Enabled: true, Level: "operator", Scope: []string{"acme-data", "acme-web"}},
-		seataccess.LaneGitHub: {Enabled: true, Scope: []string{"acme/api"},
-			Permissions: seataccess.Permissions{"contents": seataccess.AccessRead, "workflows": seataccess.AccessWrite}},
 	}
 	for lane, want := range cases {
 		role := &config.Role{Name: "SRE", Handle: "sre"}

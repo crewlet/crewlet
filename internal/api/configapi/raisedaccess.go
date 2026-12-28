@@ -72,7 +72,7 @@ func levelWords(c *config.Company, lane seataccess.Lane, level string) string {
 	return level
 }
 
-// raisedPermissions is each GitHub permission now holds above was, as
+// raisedPermissions is each permission now holds above was, as
 // `contents: Read and write, was Read-only`, sorted.
 func raisedPermissions(was, now seataccess.Permissions) []string {
 	var out []string

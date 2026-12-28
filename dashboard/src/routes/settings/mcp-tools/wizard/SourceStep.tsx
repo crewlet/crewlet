@@ -312,7 +312,7 @@ function AddressCheck({
   };
   const failed =
     probe.kind === "answered" && !probe.answer.reachable && probe.answer.check.failure
-      ? failureWords(probe.answer.check.failure.class, probe.answer.check.failure.said)
+      ? failureWords(probe.answer.check.failure.class)
       : null;
   const submit = () => {
     const url = draft.url.trim();
@@ -403,7 +403,7 @@ function AddressCheck({
 function Found({ answer }: { answer: McpProbeAnswer }) {
   const info = answer.check.server_info;
   const oauth = answer.oauth;
-  const blocked = oauth?.failure ? failureWords(oauth.failure.class, oauth.failure.said) : null;
+  const blocked = oauth?.failure ? failureWords(oauth.failure.class) : null;
   return (
     <div className="mcp-stack" aria-live="polite">
       <div className="mcp-found">
