@@ -480,14 +480,21 @@ func TestTheReasonIsNeverAnotherServersWords(t *testing.T) {
 }
 
 // WHATEVER BECAME OF ITS EMAIL, the agent is told so, why, to whom it went and what to do now,
-// with its own words below and nothing about who might be waiting where nobody is.
+// with its own words below and nothing about who might be waiting where nobody is. Each reason has
+// words of its own, and none that is no fault of the words has the agent leave the email be.
+//
+// Mutation: leave a reason out of the words for why, or of those for what to do.
 func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 	t.Parallel()
 	reasons := map[email.State][]string{
-		email.StateStopped:     {book.ReasonStopped, book.ReasonSilent, book.ReasonBroken},
-		email.StateUndelivered: {book.ReasonGone, book.ReasonTries, book.ReasonLeft, book.ReasonUnfit, "450 later"},
+		email.StateStopped:     {book.ReasonStopped, book.ReasonSilent, book.ReasonBroken, book.ReasonLeft, book.ReasonUnread, "450 later"},
+		email.StateUndelivered: {book.ReasonGone, book.ReasonTries, book.ReasonUnfit, "450 later"},
 		email.StateUnsure:      {""},
 		email.StateDropped:     {book.ReasonDomain},
+	}
+	next := map[string]string{book.ReasonStopped: "do not write the same again", book.ReasonGone: "nobody writes to this address again."}
+	for _, faultless := range []string{book.ReasonSilent, book.ReasonBroken, book.ReasonLeft, book.ReasonUnread} {
+		next[faultless] = "write a new one if it is still needed."
 	}
 	for _, word := range email.Rewrites {
 		reasons[email.StateRewrite] = append(reasons[email.StateRewrite], string(word))
@@ -527,6 +534,9 @@ func TestAnAgentIsToldWhatBecameOfItsOwnEmail(t *testing.T) {
 				t.Errorf("%s: %q and %q have the same sentence %q", state, reason, other, why)
 			}
 			said[why] = reason
+			if do := lineOf(before, "- **What to do:** "); !strings.HasPrefix(do, next[reason]) {
+				t.Errorf("%s, %s: the agent is to %q, want %q", state, reason, do, next[reason])
+			}
 			if waits := strings.Contains(before, "still wait"); waits != (state == email.StateRewrite) {
 				t.Errorf("%s: that somebody still waits is said %v", state, waits)
 			}

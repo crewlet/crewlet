@@ -28,7 +28,7 @@ var fates = map[email.State]fate{
 		because: checked,
 		next: func(why Why, _ bool) string {
 			switch why {
-			case WhySilent, WhyBroken:
+			case WhySilent, WhyBroken, WhyLeft, WhyUnread:
 				return "write a new one if it is still needed. If not, there is nothing to do."
 			}
 			return "do not write the same again in other words. If they still need something from you that may leave, " +
@@ -43,8 +43,6 @@ var fates = map[email.State]fate{
 				return "the address does not exist."
 			case WhyTried:
 				return "it was tried for days, and their mail server never took it."
-			case WhyLeft:
-				return "it was for a colleague who has left the company since, or has another address."
 			case WhyUnfit:
 				return "Crewlet could not send it as it was written. That is no fault of theirs or yours."
 			}
@@ -54,8 +52,6 @@ var fates = map[email.State]fate{
 			switch why {
 			case WhyAddress:
 				return "nobody writes to this address again. If the work needs the email, look for the right address."
-			case WhyLeft:
-				return "it is not sent again. If the work needs it, look for the colleague who needs it now, and write to them."
 			}
 			return "it is not sent again. If the work needs it, write a new one later, or find another way."
 		},
@@ -76,7 +72,7 @@ var fates = map[email.State]fate{
 	},
 }
 
-// checked is why the check held an email back.
+// checked is why an email was held back before any server got it.
 func checked(why Why) string {
 	if because := Asks(email.Word(why)); because != "" {
 		return because
@@ -88,6 +84,10 @@ func checked(why Why) string {
 		return "no check gave a word about it, and nothing leaves without one."
 	case WhyBroken:
 		return "it ended every server that was to check it."
+	case WhyLeft:
+		return "it is for a colleague, and nobody active in the company has this address any more."
+	case WhyUnread:
+		return "what it says, or what it answers, can't be read any more."
 	}
 	return "it holds something that must not leave."
 }
