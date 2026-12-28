@@ -413,7 +413,7 @@ type flags struct {
 	base, none, now, file string
 	// settings-kept's and settings-left's: the records of what every launch wrote there, and,
 	// settings-back's too, those of the box's own.
-	wrote, mine string
+	wrote, mine, half string
 	// muse-approved's: the plugin whose approval it takes from now into kept.
 	plugin string
 	// codex-settle's: read the run's sub-agents once rather than until none

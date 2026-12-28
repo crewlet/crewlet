@@ -16,8 +16,8 @@ import (
 // change stays, a file that can't be told is the person's own again and what stood there is kept
 // beside it, and no answer says a value.
 //
-// Mutations, each red: answer exitDone for a changed file; take a record that was never finished
-// for a whole one; say nothing of a file kept; start a look at the copy an earlier one changed;
+// Mutations, each red: answer exitDone for a changed file; take what was made from a
+// half for what was made from the whole; say nothing of a file kept; start a look at the copy an earlier one changed;
 // leave what was saved over a link, or where it leads, out of account; say nothing where both changed one entry.
 func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 	const none = "-" // no file, no record
@@ -26,6 +26,8 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 		cut                       bool   // the launch was killed as it wrote the file
 		first                     string // the copy as the launch left it, an earlier look having changed it since
 		over                      string // the file as saved over a link to it
+		half                      string // what stopped as it wrote the file it was made from
+		overHalf                  bool   // as that one may have been
 		link                      string // where the path led as a link leading nowhere
 		code                      int
 		out                       string
@@ -107,6 +109,14 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 			code: exitSettingsStood, out: none, said: "was changed while a run was writing it", kept: "a = 7\n"},
 		"as it was, the launch cut short before it wrote": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 1\n", cut: true,
 			code: exitDone, out: none, kept: none},
+		"made from a put-back's half": {home: "a = 1\nc = 1\n", from: "a = 1\nc = 1\n", launched: "a = 1\nc = 1\nb = 1\n", now: "a = 1\nd = 4\n", half: "put-back",
+			code: exitSettingsStood, out: none, said: "was changed after a put-back of it had been cut short", kept: "a = 1\nd = 4\n"},
+		"made from either's half": {home: "a = 1\nc = 1\n", from: "a = 1\nc = 1\n", launched: "a = 1\nc = 1\nb = 1\n", now: "a = 1\nd = 4\n", half: "write",
+			code: exitSettingsStood, out: none, said: "was changed after a write of it had been cut short", kept: "a = 1\nd = 4\n"},
+		"made from a half over a link": {home: "a = 1\nc = 1\n", from: "a = 1\nc = 1\n", launched: "a = 1\nc = 1\nb = 1\n", now: "a = 1\nc = 1\nb = 1\n", over: "a = 1\nd = 4\n", overHalf: true,
+			code: exitSettingsStood, out: none, said: "/path.toml may have been saved from a file only half written", kept: "a = 1\nd = 4\n"},
+		"made from a half over a link, another changed at its end": {home: "a = 1\nc = 1\n", from: "a = 1\nc = 1\n", launched: "a = 1\nc = 1\nb = 1\n", now: "a = 2\nc = 1\nb = 1\n", over: "a = 1\nd = 4\n", overHalf: true,
+			code: exitSettingsOut, out: "a = 2\nc = 1\n", said: "/path.toml may have been saved from a file only half written", kept: "a = 1\nd = 4\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -129,6 +139,12 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 				for name, text := range map[string]string{"path": dir + "/path.toml\n", "text": tc.over, "launched": tc.launched, "from": tc.from} {
 					writeSettings(t, at+"/"+name, text)
 				}
+				if tc.overHalf {
+					writeSettings(t, at+"/"+settingsHalf, "")
+				}
+			}
+			if tc.cut {
+				tc.half = "launch"
 			}
 			switch tc.first {
 			case "":
@@ -137,9 +153,6 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 			default:
 				writeSettings(t, base+settingsRan+"/"+settingsFirst, tc.first)
 			}
-			if tc.launched != none && !tc.cut {
-				writeSettings(t, base+settingsRan+"/whole", "")
-			}
 			var stderr bytes.Buffer
 			// TWICE, as a put-back killed behind the first asks again: the answer is the same, and
 			// one file is kept.
@@ -147,7 +160,7 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 				stderr.Reset()
 				code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(dir, "home"),
 					"-base", base, "-kept", base, "-none", base + ".none", "-now", base + ".now", "-file", file, "-say", "the box home's config.toml",
-					"-out", base + ".out"}, nil, nil, nil, &stderr)
+					"-half", tc.half, "-out", base + ".out"}, nil, nil, nil, &stderr)
 				if !once || code != tc.code {
 					t.Fatalf("settings-back = %d (%v), want %d: %s", code, once, tc.code, stderr.String())
 				}
@@ -159,7 +172,7 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 			if (said == "") != (tc.said == "") || !strings.Contains(said, tc.said) || strings.Contains(said, "twelve") {
 				t.Errorf("it said %q, want it to say %q and no value", said, tc.said)
 			}
-			kept, err := filepath.Glob(file + settingsKept + "*")
+			kept, err := filepath.Glob(dir + "/*.toml" + settingsKept + "*")
 			if err != nil || (len(kept) == 1) != (tc.kept != none) || len(kept) > 1 {
 				t.Fatalf("beside the file are kept %q (%v), want %q", kept, err, tc.kept)
 			}

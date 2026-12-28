@@ -1526,6 +1526,424 @@ func TestASaveIntoAHalfWrittenFileCostsNothing(t *testing.T) {
 	}
 }
 
+// halfStopped leaves the home as cmd, killed, leaves it where found first holds, its locks another's by then.
+func (h *placedHome) halfStopped(cmd string, found func() bool) {
+	h.t.Helper()
+	for _, step := range h.steps(cmd) {
+		h.do(os.RemoveAll(h.root))
+		h.do(os.Rename(step.tree, h.root))
+		h.do(os.RemoveAll(h.target + heldShared + ".lock"))
+		h.do(os.RemoveAll(h.live + heldShared + ".lock"))
+		if found() {
+			return
+		}
+	}
+	h.t.Fatal("no kill left the file so")
+}
+
+// A SAVE MADE FROM A FILE THAT WAS ONLY HALF WRITTEN COSTS NOTHING OF THE PERSON'S OWN, whatever stopped the write, a put-back's
+// or a launch's, killed or on a full disk, and wherever they saved: into the file, over a link to it, or with the file itself
+// moved there. The next clear leaves all they had before the run, and the save lies beside it, named: what was taken out of a
+// half is back too, since nobody can tell. That clear killed anywhere, the one behind it answers the same. The note helper is the real one.
+//
+// Mutations, each red: ask nothing of a file saved over a link; take the run's own hold of a file moved there for one whose
+// write was over.
+func TestASaveMadeFromAHalfCostsNothing(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const model, midst, last = "model = \"own\"\n", "model_verbosity = \"low\"\n", "review_model = \"theirs\"\n"
+	const own, half, added = model + midst + last, model + midst, "sandbox_mode = \"mine\"\n"
+	const table = "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.0123456789abcdef.c2VhdA\"\n"
+	saves := []struct {
+		name, text string
+		by         func(h *placedHome, text string)
+	}{
+		{"into it, a line more", added + half, func(h *placedHome, text string) { putAt(h.t, h.target, text) }},
+		{"in its place, a line more", half + added, func(h *placedHome, text string) { h.savedOver(h.target, text) }},
+		{"in its place, an entry out", midst, func(h *placedHome, text string) { h.savedOver(h.target, text) }},
+		{"over the link, a line first", added + half, func(h *placedHome, text string) { h.savedOver(h.live, text) }},
+		{"over the link, a line last", half + added, func(h *placedHome, text string) { h.savedOver(h.live, text) }},
+		{"over the link, an entry out", midst, func(h *placedHome, text string) { h.savedOver(h.live, text) }},
+		{"moved over the link", added + half, func(h *placedHome, text string) {
+			h.do(os.Rename(h.target, h.live))
+			putAt(h.t, h.live, text)
+		}},
+		{"over the link, the file gone", added + half, func(h *placedHome, text string) {
+			h.savedOver(h.live, text)
+			h.do(os.Remove(h.target))
+		}},
+	}
+	full := func(h *placedHome) string {
+		return `cat() { if [ "$#" = 0 ] && [ ! -s ` + h.target + ` ]; then head -c ` + strconv.Itoa(len(half)) + `; return 1; fi; command cat "$@"; }; `
+	}
+	stops := map[string]func(h *placedHome, launch, back string){
+		"a killed end": func(h *placedHome, launch, back string) {
+			h.runsWhole(launch)
+			h.halfStopped(back, func() bool { return readAt(h.target) == "" })
+		},
+		"a killed launch": func(h *placedHome, launch, _ string) {
+			h.halfStopped(launch, func() bool { return readAt(h.target) == "" })
+		},
+		"a killed launch, and its end": func(h *placedHome, launch, back string) {
+			h.halfStopped(launch, func() bool { return readAt(h.target) == "" })
+			putAt(h.t, h.target, half)
+			h.halfStopped("che=1 chl=1; "+back, func() bool { return readAt(h.target) == "" })
+		},
+		"an end on a full disk": func(h *placedHome, launch, back string) {
+			h.runsWhole(launch)
+			if code, said := h.runs(full(h) + back); code == 0 || readAt(h.target) != half {
+				h.t.Fatalf("the end exited %d saying %q, the file reading %q", code, said, readAt(h.target))
+			}
+		},
+		"a launch on a full disk": func(h *placedHome, launch, _ string) {
+			if code, said := h.runs(full(h) + launch); code == 0 || readAt(h.target) != half {
+				h.t.Fatalf("the launch exited %d saying %q, the file reading %q", code, said, readAt(h.target))
+			}
+		},
+	}
+	judge := func(h *placedHome, stop, at, text, said, back string) {
+		h.t.Helper()
+		code, more := h.runs("che=1 chl=1; " + back)
+		said += more
+		if got, beside := readAt(h.live), h.kept()[text]; code != 0 || got != own || beside == "" || !strings.Contains(said, beside) {
+			h.t.Errorf("%s: the clear exited %d saying %q, the file reading %q, want all that was theirs, and %q beside it, named", at, code, said, got, text)
+		}
+		// Where a launch and then a put-back stopped, it can't be told which of the two halves the save was made from.
+		if put, run := strings.HasPrefix(stop, "a killed end") || strings.HasPrefix(stop, "an end"), strings.HasPrefix(stop, "a launch") || stop == "a killed launch"; strings.Contains(said, "after a put-back of it had") && !put ||
+			strings.Contains(said, "while a run was writing it") && !run {
+			h.t.Errorf("%s: %q names what did not stop there", at, said)
+		}
+	}
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for stop, stopped := range stops {
+			t.Run(stop, func(t *testing.T) {
+				t.Parallel()
+				h, s, launch := heldCodex(t, argv, helper, true, own, own+table)
+				stopped(h, launch, s.putBack())
+				putAt(t, h.target, half)
+				anew := h.startsAnew()
+				for _, save := range saves {
+					anew()
+					h.markedAnew()
+					save.by(h, save.text)
+					judge(h, stop, save.name, save.text, "", s.putBack())
+				}
+				// AND WITH THAT CLEAR KILLED, as the save was first seen or later: once in each shell for each of the two places.
+				if stop != "a killed end" && stop != "a killed launch" {
+					return
+				}
+				for _, save := range []int{1, 3} {
+					anew()
+					h.markedAnew()
+					saves[save].by(h, saves[save].text)
+					finished := map[string]bool{}
+					for _, step := range h.steps("che=1 chl=1; " + s.putBack()) {
+						h.do(os.RemoveAll(h.root))
+						h.do(os.Rename(step.tree, h.root))
+						left := h.asLeft()
+						if finished[left] {
+							continue
+						}
+						finished[left] = true
+						h.do(os.RemoveAll(h.target + heldShared + ".lock"))
+						h.do(os.RemoveAll(h.live + heldShared + ".lock"))
+						judge(h, stop, fmt.Sprintf("%s, the clear killed as program %d started, %s", saves[save].name, step.n, step.program), saves[save].text, step.said, s.putBack())
+					}
+				}
+			})
+		}
+	})
+}
+
+// AND ONE MADE FROM THE WHOLE FILE COUNTS AS IT IS: a line added over the link is in the file, an entry taken out there stays
+// out, though a put-back is cut short behind that save, and so does what is saved at that path next. Only once the link is
+// there again is a save read from the half behind it. A second run's launch over a half makes the file whole: what is
+// changed from then on is taken up, and nothing is said of a write cut short. The note helper is the real one.
+//
+// Mutations, each red: take every save over a link for one made from a half where the file is one by now; leave the
+// put-back's mark when a launch has written the file.
+func TestASaveMadeFromTheWholeFileCountsBesideAHalf(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const model, midst, last = "model = \"own\"\n", "model_verbosity = \"low\"\n", "review_model = \"theirs\"\n"
+	const own, half, added = model + midst + last, model, "sandbox_mode = \"mine\"\n"
+	const table, second = "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.0123456789abcdef.c2VhdA\"\n",
+		"\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.fedcba9876543210.c2VhdA\"\n"
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		empty := func(h *placedHome) func() bool { return func() bool { return readAt(h.target) == "" } }
+		judge := func(h *placedHome, at, cmd, want string, words bool) {
+			h.t.Helper()
+			code, said := h.runs(cmd)
+			lines := strings.SplitAfter(readAt(h.live), "\n")
+			slices.Sort(lines)
+			wants := strings.SplitAfter(want, "\n")
+			slices.Sort(wants)
+			if got := strings.Join(lines, ""); code != 0 || got != strings.Join(wants, "") || strings.Contains(said, "cut short") != words {
+				h.t.Errorf("%s: the clear exited %d saying %q, the file reading %q, want %q", at, code, said, got, want)
+			}
+		}
+		t.Run("one run", func(t *testing.T) {
+			t.Parallel()
+			h, s, launch := heldCodex(t, argv, helper, true, own, own+table)
+			clearing := "che=1 chl=1; " + s.putBack()
+			h.runsWhole(launch)
+			anew := h.startsAnew()
+			h.savedOver(h.live, added+own+table)
+			judge(h, "a line more over the link", clearing, own+added, false)
+			anew()
+			h.savedOver(h.live, model+midst+table)
+			judge(h, "an entry out over the link", clearing, model+midst, false)
+			anew()
+			h.savedOver(h.live, model+midst+table)
+			h.halfStopped(s.putBack(), empty(h))
+			putAt(t, h.target, half)
+			anew = h.startsAnew()
+			judge(h, "an entry out before the write cut short", "che=1 chl=1; "+s.putBack(), model+midst, true) // the half itself is kept, and said
+			anew()
+			h.savedOver(h.live, added+model+midst+table)
+			judge(h, "a line more at that path since", clearing, model+midst+added, true)
+			anew()
+			h.do(os.Remove(h.live))
+			linkTo(t, "../dotfiles/config.toml", h.live)
+			putAt(t, s.held+heldLinked, model+midst)
+			h.savedOver(h.live, added+half)
+			judge(h, "a line more once the link was there again", clearing, model+midst, true)
+			if h.kept()[added+half] == "" {
+				t.Error("that save is not kept")
+			}
+		})
+		t.Run("a second run over a half", func(t *testing.T) {
+			t.Parallel()
+			h, s, launch := heldCodex(t, argv, helper, true, own, own+table)
+			h.holds = h.target
+			h.runsWhole(launch)
+			h.halfStopped(s.putBack(), empty(h))
+			putAt(t, h.target, half)
+			two := h.settingsOf("two", h.root+"/holds/two/config.toml")
+			two.harness, two.helper, two.live = s.harness, s.helper, h.root+"/two/config.toml"
+			linkTo(t, "../dotfiles/config.toml", two.live)
+			h.runsWhole(holdHomeShell(two.live, two.held, two.box, two.settle()))
+			p := Paths{Home: h.root + "/two", Box: "two"}
+			putAt(t, p.LaunchedSettings(), own+second)
+			launch = launchedStands(two, p) + "ownhome"
+			clearing := "che=1 chl=1; " + s.putBack() + " && " + two.putBack()
+			before := h.startsAnew()
+			h.runsWhole(launch)
+			if got := readAt(h.target); got != own+second {
+				t.Fatalf("the second launch left %q", got)
+			}
+			anew := h.startsAnew()
+			for at, path := range map[string]string{"the file": h.target, "the second's link": two.live} {
+				anew()
+				h.savedOver(path, added+own+second)
+				judge(h, "a line more, "+at, clearing, own+added, false)
+			}
+			// KILLED AS IT HAD WRITTEN THE FILE, before the mark was gone: a save over the link is known by the file, and one in the
+			// file's place is kept beside it, a write of it having been cut short indeed.
+			before()
+			h.halfStopped(launch, func() bool { return readAt(h.target) == own+second && readAt(h.target+heldShared+heldGave) != "" })
+			anew = h.startsAnew()
+			h.savedOver(two.live, added+own+second)
+			judge(h, "a line more over the link, the launch killed behind its write", clearing, own+added, false)
+			anew()
+			h.savedOver(h.target, added+own+second)
+			judge(h, "a line more in the file, the launch killed behind its write", clearing, own, true)
+			beside := false
+			for kept := range h.kept() {
+				beside = beside || strings.HasPrefix(kept, added+own) && !strings.Contains(kept, "crewlet_rt1")
+			}
+			if !beside {
+				t.Errorf("that save is not kept without what was the run's: %q", h.kept())
+			}
+		})
+	})
+}
+
+// NOR DOES ANOTHER RUN IN BETWEEN MAKE IT ONE FROM THE WHOLE FILE: that run's launch makes the file whole, by the same link or
+// by one of its own, before anybody looked at what was saved, or its hold does, where the first run is long dead. All they
+// had is there once both are over, and the save lies beside it, named, one that only took the half's last lines out too.
+// The note helper is the real one.
+//
+// Mutations, each red: forget the paths that were files as a launch wrote the file; write over a half without keeping it; ask
+// anew at each look what a save was made from.
+func TestASaveMadeFromAHalfOutlastsAnotherRun(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const model, midst, last = "model = \"own\"\n", "model_verbosity = \"low\"\n", "review_model = \"theirs\"\n"
+	const own, half, added = model + midst + last, model + midst, "sandbox_mode = \"mine\"\n"
+	const table, second = "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.0123456789abcdef.c2VhdA\"\n",
+		"\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.fedcba9876543210.c2VhdA\"\n"
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		for _, killed := range []string{"the end", "the launch"} {
+			t.Run(killed+" killed", func(t *testing.T) {
+				t.Parallel()
+				h, s, launch := heldCodex(t, argv, helper, true, own, own+table)
+				h.holds = h.target
+				empty := func() bool { return readAt(h.target) == "" }
+				if killed == "the end" {
+					h.runsWhole(launch)
+					h.halfStopped(s.putBack(), empty)
+				} else {
+					h.halfStopped(launch, empty)
+				}
+				putAt(t, h.target, half)
+				anew := h.startsAnew()
+				for _, live := range []string{h.live, h.root + "/two/config.toml"} {
+					two := h.settingsOf("two", h.root+"/holds/two/config.toml")
+					two.harness, two.helper, two.live = s.harness, s.helper, live
+					p := Paths{Home: h.root + "/two", Box: "two"}
+					launched := launchedStands(two, p) + "ownhome"
+					for _, dead := range []bool{false, true} {
+						for path, text := range map[string]string{h.live: added + half, h.target: model} {
+							at := fmt.Sprintf("%s killed, %q saved at %s, the second run by %s, the first dead %v", killed, text, path, live, dead)
+							anew()
+							h.markedAnew()
+							if live != h.live {
+								linkTo(t, "../dotfiles/config.toml", live)
+							}
+							if path == h.live {
+								h.savedOver(path, text)
+							} else {
+								putAt(t, path, text)
+							}
+							if dead {
+								entries, err := filepath.Glob(h.target + heldShared + ".d/*")
+								h.do(err)
+								for _, entry := range entries {
+									aged(t, entry, 2*heldLapseSeconds*time.Second)
+								}
+							}
+							putAt(t, p.LaunchedSettings(), own+second)
+							said, clearing := "", "che=1 chl=1; "+s.putBack()
+							for _, cmd := range []string{holdHomeShell(two.live, two.held, two.box, two.settle()), launched, two.putBack()} {
+								code, more := h.runs(cmd)
+								if said += more; code != 0 {
+									t.Fatalf("%s: a step exited %d, all said %q", at, code, said)
+								}
+							}
+							judge := func(at, said string) {
+								code, more := h.runs(clearing)
+								said += more
+								beside := false
+								for kept, named := range h.kept() {
+									beside = beside || kept == text && strings.Contains(said, named)
+								}
+								if got := readAt(h.target); code != 0 || got != own || !beside {
+									t.Errorf("%s: the clear exited %d, all said %q, the file reading %q, want all that was theirs, and that save beside it, named; kept are %q", at, code, said, got, h.kept())
+								}
+							}
+							if dead || live == h.live || path != h.live || killed != "the end" {
+								judge(at, said)
+								continue
+							}
+							// AND THE FIRST LOOK AT THAT SAVE KILLED: nothing but its record says by then what it was made from.
+							finished := map[string]bool{}
+							for _, step := range h.steps(clearing) {
+								h.do(os.RemoveAll(h.root))
+								h.do(os.Rename(step.tree, h.root))
+								left := h.asLeft()
+								if finished[left] {
+									continue
+								}
+								finished[left] = true
+								h.do(os.RemoveAll(h.target + heldShared + ".lock"))
+								h.do(os.RemoveAll(h.live + heldShared + ".lock"))
+								judge(fmt.Sprintf("%s, the clear killed as program %d started, %s", at, step.n, step.program), said+step.said)
+							}
+						}
+					}
+				}
+			})
+		}
+	})
+}
+
+// WHAT A LAUNCH NOTES OF THE OTHER RUNS' PATHS IS OF THOSE THAT WERE FILES BY THEN ALONE: that launch killed between its note and
+// its write, and run again, a save over a path that was a link still, made from the whole file, counts, and the one noted lies
+// beside its path, named. The note helper is the real one.
+//
+// Mutation, red: note every run's path.
+func TestALaunchsNoteOfOtherPathsLeavesTheLinksAlone(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own, half, added, more = "model = \"own\"\nmodel_verbosity = \"low\"\n", "model = \"own\"\n", "sandbox_mode = \"mine\"\n", "review_model = \"mine\"\n"
+	table := func(token string) string {
+		return "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1." + token + ".c2VhdA\"\n"
+	}
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		h, s, launch := heldCodex(t, argv, helper, true, own, own+table("0123456789abcdef"))
+		h.holds = h.target
+		h.runsWhole(launch)
+		clears, launches, lives := []string{s.putBack()}, map[string]string{}, map[string]string{}
+		for _, box := range []string{"two", "three"} {
+			run := h.settingsOf(box, h.root+"/holds/"+box+"/config.toml")
+			run.harness, run.helper, run.live = s.harness, s.helper, h.root+"/"+box+"/config.toml"
+			linkTo(t, "../dotfiles/config.toml", run.live)
+			h.runsWhole(holdHomeShell(run.live, run.held, run.box, run.settle()))
+			p := Paths{Home: h.root + "/" + box, Box: box}
+			putAt(t, p.LaunchedSettings(), own+table(strings.Repeat(box[:1], 16)))
+			launches[box], lives[box] = launchedStands(run, p)+"ownhome", run.live
+			clears = append(clears, run.putBack())
+		}
+		h.halfStopped(launches["two"], func() bool { return readAt(h.target) == "" })
+		putAt(t, h.target, half)
+		h.savedOver(h.live, added+half)
+		notes := h.target + heldShared + heldHalves
+		h.halfStopped(launches["three"], func() bool {
+			noted, _ := os.ReadDir(notes)
+			return len(noted) != 0 && readAt(h.target) == half
+		})
+		h.runsWhole(launches["three"])
+		if noted, err := os.ReadDir(notes); err != nil || len(noted) != 1 {
+			t.Fatalf("noted are %v (%v), want the one path that was a file", noted, err)
+		}
+		h.savedOver(lives["two"], more+readAt(h.target))
+		said := ""
+		for _, clear := range clears {
+			code, more := h.runs("che=1 chl=1; " + clear)
+			if said += more; code != 0 {
+				t.Fatalf("a clear exited %d, all said %q", code, said)
+			}
+		}
+		got, beside := readAt(h.target), h.kept()[added+half]
+		if !strings.Contains(got, own) || !strings.Contains(got, more) || strings.Contains(got, added) || strings.Contains(got, "crewlet_rt1") || beside == "" || !strings.Contains(said, beside) {
+			t.Errorf("the clears said %q, the file reading %q, want the second's line in it and the first's save beside; kept are %q", said, got, h.kept())
+		}
+	})
+}
+
+// markedAnew has a put-back's mark name the file as it lies now: a copy of the home gave it another number.
+func (h *placedHome) markedAnew() {
+	h.t.Helper()
+	mark := h.target + heldShared + heldGave
+	if _, err := os.Stat(mark); err != nil {
+		return
+	}
+	number, err := exec.CommandContext(h.t.Context(), "ls", "-i", h.target).Output() //nolint:gosec // the test's own file
+	h.do(err)
+	h.do(os.WriteFile(mark, []byte(strings.Fields(string(number))[0]), 0o600))
+}
+
+// runsWhole runs cmd, which has to succeed.
+func (h *placedHome) runsWhole(cmd string) {
+	h.t.Helper()
+	if code, said := h.runs(cmd); code != 0 {
+		h.t.Fatalf("it exited %d saying %q", code, said)
+	}
+}
+
 // A FILE MADE ANEW WHERE A LINK WAS TAKES NOTHING OUT OF THE FILE THAT LED TO, by a person or by another run that found
 // no file there, and changed since: whichever of the runs ends first, a third by that path or not, one of them killed or
 // not, and whatever was changed in the linked file meanwhile. That one has all its own again, or, where the new file has

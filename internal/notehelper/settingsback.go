@@ -33,7 +33,7 @@ const (
 // in it settingsFirst, the copy as that launch left it, or settingsNoFirst, that there was none,
 // once a look has changed it, settingsLast, the file as that look read it where it told something, and by settingsOver a
 // directory for each file saved over a link to it: its text, its path, and what the last launch
-// through that link wrote, or, marked by settingsSeen, what an earlier look had taken up there, and settingsAfter, that it was saved after those before it; settingsRuns, the homes of the runs that held it, a line each; and settingsGave, there while a put-back writes the file.
+// through that link wrote, or, marked by settingsSeen, what an earlier look had taken up there, settingsAfter, that it was saved after those before it, and settingsHalf, that the file may have been half written as it was read there; and settingsRuns, the homes of the runs that held it, a line each.
 //
 // settingsWrites is every launch's since the hold began, a directory for each by its number: what it
 // wrote and the copy it wrote that over, by the names settingsRan has, or a mark that there was none.
@@ -48,8 +48,19 @@ const (
 	settingsSeen    = "seen"
 	settingsAfter   = "after"
 	settingsRuns    = ".runs"
-	settingsGave    = ".gave"
+	settingsHalf    = "half"
 )
+
+// halves is, by what -half says stopped as it wrote the file the text at -now was made from (the executor's `hzhalf`), what to
+// say of that text. Of one saved over a link nobody knows whether that was before (halfOver).
+var halves = map[string]string{
+	"put-back": "was changed after a put-back of it had been cut short",
+	halfLaunch: "was changed while a run was writing it",
+	"write":    "was changed after a write of it had been cut short", // either's
+	halfOver:   "may have been saved from a file only half written",
+}
+
+const halfLaunch, halfOver = "launch", "over"
 
 // settingsRemark is what a look says of a file, named before it, somebody wrote a comment into.
 const settingsRemark = " had a comment written into it during the run, which is not kept: only changes to its settings are"
@@ -178,10 +189,10 @@ func launchesOf(f flags) ([]homesettings.Launch, error) {
 }
 
 // ranTexts is the record of a run's launch: the file as it wrote it, the home's own it wrote it
-// over, whether that write was over, the copy as it was before a look since changed it, and the
+// over, the copy as it was before a look since changed it, and the
 // file as that look read it.
 type ranTexts struct {
-	there, whole, looked        bool
+	there, looked               bool
 	launched, from, first, last homesettings.Text
 }
 
@@ -192,8 +203,6 @@ func readRan(dir string) (r ranTexts, err error) {
 		return r, err
 	}
 	r.there = true
-	_, werr := os.Stat(filepath.Join(dir, "whole"))
-	r.whole = werr == nil
 	if r.launched, err = settingsText(filepath.Join(dir, "launched")); err != nil {
 		return r, err
 	}
@@ -265,7 +274,7 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	}
 	if !ran.there {
 		// NO LAUNCH HAS WRITTEN THE FILE: whatever stands there is the person's.
-		ran.launched, ran.from, ran.whole = home, home, true
+		ran.launched, ran.from = home, home
 	}
 	// EVERY LOOK STARTS AT THE COPY THE LAUNCH LEFT, not at what an earlier look made of it: a save that
 	// takes a change back would read as the launch's own text, and the change stay.
@@ -277,17 +286,12 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	var changes []homesettings.Change
 	if f.now != "" {
 		texts := homesettings.Texts{Home: home, From: ran.from, Launched: ran.launched, Now: now, Launches: wrote}
-		change, why, changeErr := settingsChange(run, texts, f.file, f.say, ran.whole)
+		change, why, changeErr := settingsChange(run, texts, f.file, f.say, f.half)
 		if _, unread := errors.AsType[*homesettings.RecordError](changeErr); unread {
 			return held(changeErr)
 		}
 		if changeErr != nil {
 			return exitError, nil, changeErr
-		}
-		if _, gaveErr := os.Stat(f.base + settingsGave); why == "" && gaveErr == nil && now.Exists && !slices.ContainsFunc([]homesettings.Text{copied, ran.launched, ran.last},
-			func(t homesettings.Text) bool { return t.Exists && bytes.Equal(t.Bytes, now.Bytes) }) {
-			// A PUT-BACK WAS KILLED AS IT WROTE THE FILE, so what this one lacks may only not have been written yet.
-			why = keptBeside(f.file, run, texts, f.say+" was changed after a put-back of it had been cut short, and is given back as it was before that")
 		}
 		if why != "" {
 			// WHAT AN EARLIER LOOK TOOK UP STAYS, where this one finds nothing to go by.
@@ -307,7 +311,7 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		if over.after = over.after && madeErr == nil; over.after {
 			over.texts.Home = made.Text
 		}
-		change, why, changeErr := settingsChange(run, over.texts, over.path, over.path, true)
+		change, why, changeErr := settingsChange(run, over.texts, over.path, over.path, over.half)
 		if one, unread := errors.AsType[*homesettings.RecordError](changeErr); unread {
 			if one.At == "" {
 				changeErr = &recordUnread{over.at, changeErr}
@@ -391,21 +395,21 @@ func settingsBack(f flags) (code int, said []string, err error) {
 }
 
 // settingsChange is what the text t.Now, of the file at path called say, tells of the home's own,
-// or that it tells nothing for sure, and why; whole is whether the launch it is held to wrote its own to
-// the end.
-func settingsChange(run homesettings.Run, t homesettings.Texts, path, say string, whole bool) (homesettings.Change, string, error) {
+// or that it tells nothing for sure, and why. WHAT ONE MADE FROM A HALF OF OURS LACKS may only not have been written yet
+// (half, as -half says it): it changes nothing, and is kept.
+func settingsChange(run homesettings.Run, t homesettings.Texts, path, say, half string) (homesettings.Change, string, error) {
 	change, err := run.Changed(t)
 	none := homesettings.Change{}
 	switch {
 	case errors.Is(err, homesettings.ErrEmpty):
 		return none, say + " was left empty, as a save cut short leaves it, and is given back as it was before that", nil
-	case err == nil && (whole || !t.Now.Exists):
+	case err == nil && (half == "" || !t.Now.Exists):
 		return change, "", nil
-	case !whole && t.Home.Exists && bytes.Equal(t.Now.Bytes, t.Home.Bytes):
+	case half == halfLaunch && t.Home.Exists && bytes.Equal(t.Now.Bytes, t.Home.Bytes):
 		return none, "", nil // the launch had not written it yet, nor had anybody else
-	case err == nil, errors.Is(err, homesettings.ErrUnread) && !whole:
+	case err == nil, errors.Is(err, homesettings.ErrUnread) && half != "":
 		// SAVED BY SOMEBODY AS A RUN WAS WRITING IT, before or over which text can't be told.
-		return none, keptBeside(path, run, t, say+" was changed while a run was writing it, and is given back as it was before that"), nil
+		return none, keptBeside(path, run, t, fmt.Sprintf("%s %s, and is given back as it was before that", say, halves[half])), nil
 	case errors.Is(err, homesettings.ErrCut):
 		return none, keptBeside(path, run, t, say+" holds only the beginning of what stood there, as a save cut short leaves it, and is given back as it was before that"), nil
 	case errors.Is(err, homesettings.ErrUnread):
@@ -439,7 +443,8 @@ func (e *recordUnread) Unwrap() error { return e.err }
 type overText struct {
 	at    string // its record
 	path  string
-	after bool // saved after those before it, whose changes it knew
+	after bool   // saved after those before it, whose changes it knew
+	half  string // [halfOver], or ""
 	texts homesettings.Texts
 }
 
@@ -468,6 +473,9 @@ func readOvers(dir string) ([]overText, error) {
 		}
 		if err != nil {
 			return nil, &recordUnread{at, err}
+		}
+		if _, halfErr := os.Stat(filepath.Join(at, settingsHalf)); halfErr == nil {
+			o.half = halfOver
 		}
 		_, seenErr := os.Stat(filepath.Join(at, settingsSeen))
 		_, afterErr := os.Stat(filepath.Join(at, settingsAfter))
