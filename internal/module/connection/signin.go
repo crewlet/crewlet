@@ -2,6 +2,7 @@ package connection
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/module/call"
+	"github.com/crewlet/crewlet/internal/vendortext"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -93,6 +95,40 @@ func (c *Connection) SignIn(read Lookup) (*SignIn, error) {
 		*part.to = text
 	}
 	return out, nil
+}
+
+// BeforeSignIn is what a person does first where [Connection.SignIn] failed with err, as the
+// start of a sentence. It is empty for an err that no answer of theirs settles.
+func (c *Connection) BeforeSignIn(err error) string {
+	missing, ok := errors.AsType[*module.Missing](err)
+	if !ok {
+		return ""
+	}
+	setting, _ := c.Module.Find(missing.Place)
+	switch {
+	case missing.OfBase():
+		return "Finish the company's own setup of " + c.Base.Module.Title
+	case setting != nil:
+		return "Fill in " + setting.Label + " and save it"
+	}
+	return "Finish the company's own setup of " + c.Module.Title
+}
+
+// SignedOutByHand is how a person ends the company's sign-in at the vendor themselves, without
+// its full stop, and empty where the module's file has nothing on that.
+func (c *Connection) SignedOutByHand() string {
+	k := c.Module.SignIn()
+	if k == nil {
+		return ""
+	}
+	var said strings.Builder
+	for _, p := range k.SignIn.ByHand {
+		said.WriteString(vendortext.Text{p}.String())
+		if p.URL != "" {
+			said.WriteString(" (" + p.URL + ")") // it is read where nothing can be clicked
+		}
+	}
+	return unstopped(said.String())
 }
 
 // scopes are what a sign-in there asks for now: the module's own, and those of each level

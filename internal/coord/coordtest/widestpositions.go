@@ -908,7 +908,7 @@ func widestGrant() coord.OAuthGrant {
 		Resource: escaped(coord.MaxGrantAddressBytes), Redirect: escaped(coord.MaxGrantAddressBytes),
 		By:     plain(coord.MaxActorBytes),
 		ByKind: iam.ActorOperator, OperatorID: plain(coord.MaxActorBytes), At: widestAt,
-		Expiry: &widestAt, Rolls: true, Failure: escaped(coord.MaxGrantWords), FailedAt: &widestAt}
+		Expiry: &widestAt, Rolls: true, Fixed: true, Failure: escaped(coord.MaxGrantWords), FailedAt: &widestAt}
 	for range coord.MaxGrantScopes {
 		g.Scopes = append(g.Scopes, escaped(coord.MaxGrantScopeBytes))
 	}

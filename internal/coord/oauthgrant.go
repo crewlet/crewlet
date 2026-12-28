@@ -157,6 +157,10 @@ type OAuthGrant struct {
 	// once nobody has used it for so long.
 	Rolls bool `json:"rolls,omitempty"`
 
+	// Fixed is that nothing renews it: its server issued no refresh token, so what it did
+	// issue is good until Expiry, or for as long as the server takes it.
+	Fixed bool `json:"fixed,omitempty"`
+
 	// Failure is the authorization server's words for the renewal it last
 	// refused for good, bounded and redacted, and FailedAt when: "" while
 	// the grant renews. A failed grant is one a person signs in to again.

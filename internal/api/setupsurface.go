@@ -90,7 +90,7 @@ func NewSetupSurface(boot *config.Bootstrap, e *engine.Engine, configSurface *co
 		// read-only identity call per vendor, with a credential typed and
 		// not yet stored, and what an installed module asks for its own.
 		Probes: engine.SetupProbes(), Drawers: engine.SetupDrawers(),
-		Means: connection.Means{Asker: e.ModuleAsker},
+		Means: connection.Means{Asker: e.ModuleAsker, SignedIn: e.ModuleSignIn},
 		// WHICH SLACK APP EACH AGENT IS. Named nowhere in the company
 		// document, because the app is what issues the token; the
 		// running transport learned it from Slack when it wired the
