@@ -1,7 +1,7 @@
 /**
  * How agents' email stands, as the engine answers it (`email_status`), and what the page of
  * email knows of it by name: a mail server's tests, its door, and the limits of the settings
- * that the page writes.
+ * that the page writes. At the end the emails themselves, which an agent's own page shows.
  *
  * Each is a COPY of something the engine owns, held to the engine's in both directions: the
  * names by `internal/engine`'s `TestTheEmailPageDrawsEveryTestAndState`, the shapes by
@@ -185,3 +185,107 @@ export const EMAIL_RELAY_PORT = 587;
 export const EMAIL_RECEIVED_A_DAY = 200;
 export const EMAIL_SENT_A_DAY = 1000;
 export const EMAIL_AGENT_SENT_A_DAY = 100;
+
+/** Whom Crewlet takes the other side of an email for (`email.Whos`). */
+export type EmailWho = "person" | "system" | "site" | "outsider";
+
+/** What an email is (`email.Kinds`): the first three come in, the others go out. */
+export type EmailKind =
+  "mail" | "automatic" | "returned" | "answer" | "sentence" | "first" | "colleague";
+
+/** How far an email got (`email.States`): the first seven of one that came in. */
+export type EmailRowState =
+  | "refused"
+  | "checked"
+  | "accepted"
+  | "held"
+  | "handed"
+  | "answered"
+  | "closed"
+  | "checking"
+  | "rewrite"
+  | "stopped"
+  | "waiting"
+  | "delivered"
+  | "undelivered"
+  | "unsure"
+  | "dropped";
+
+/** The other side of an email: whom Crewlet takes it for, and why. */
+export interface EmailParty {
+  /** Absent where a rule refused an email before anybody could tell. */
+  who?: EmailWho;
+  address?: string;
+  /** What they call themselves, which nothing proves. */
+  name?: string;
+  /** A person's seat, a system's name, or the domain of a site. */
+  seat?: string;
+  proof?: string;
+}
+
+/** One email as a list shows it, without a word of its text. */
+export interface EmailRow {
+  id: string;
+  /** The conversation it belongs to: one that was refused belongs to none. */
+  thread?: string;
+  answers?: string;
+  agent: string;
+  /** Whether the agent sent it. */
+  out: boolean;
+  kind: EmailKind;
+  state: EmailRowState;
+  /** Why it is in that state, in a word of the engine's, and in a sentence. */
+  reason?: string;
+  said?: string;
+  /** What its refusal ended in, which its sender still has. */
+  ref?: string;
+  party: EmailParty;
+  subject: string;
+  at: string;
+  due?: string;
+  /** When its writer has to have heard something, and whether that has passed. */
+  answer_by?: string;
+  late: boolean;
+  tries: number;
+  rewrites: number;
+  size: number;
+}
+
+/** A page of emails, the newest first (`email_messages`). */
+export interface EmailsAnswer {
+  emails: EmailRow[];
+  more: boolean;
+  /** Where the next page begins, for `before`. */
+  next?: string;
+}
+
+/** One email and what it says (`email_message`). */
+export interface EmailMessageAnswer {
+  email: EmailRow;
+  /** Plain text, and empty of one whose words were not kept. */
+  text: string;
+  /** Who asked for an email that goes out, and for what. */
+  order?: string;
+  /** Whether there is one to download. */
+  original: boolean;
+}
+
+/** What an erase would take (`POST /email/erase?dry_run=true`). */
+export interface EmailEraseCheck {
+  emails: number;
+  /** Whether there are others beside them, which nobody counted. */
+  more: boolean;
+  /** Whose they are, by their handles. */
+  agents: string[];
+  oldest?: string;
+  newest?: string;
+}
+
+/** What an erase did. */
+export interface EmailEraseAnswer {
+  erased: number;
+  /** Whether its time was over before all of them went. */
+  more: boolean;
+  /** What an erase doesn't reach, a sentence each. */
+  stays: string[];
+}

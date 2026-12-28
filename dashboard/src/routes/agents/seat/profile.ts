@@ -29,20 +29,20 @@ import type {
 // ---------------------------------------------------------------------------
 
 /**
- * FOUR TABS, EACH A GROUP OF SECTIONS. Overview says who the seat is and what
+ * FIVE TABS, EACH A GROUP OF SECTIONS. Overview says who the seat is and what
  * it is doing; Work holds its tasks, then its changes and reviews on Gitlet
  * (Code); Activity holds its Turns, its Meets, then its Memory and sessions;
- * Settings holds its setup, then its Schedules, its Access and the repository
- * configs it trusts. Eight tabs were
+ * Mail holds its email; Settings holds its setup, then its Schedules, its
+ * Access and the repository configs it trusts. Eight tabs were
  * a strip a phone folded half away, and three of them were a single card.
  *
- * THE KIND DECIDES THE SET. Turns, Meets, Memory, Schedules, Access and
+ * THE KIND DECIDES THE SET. Turns, Meets, Memory, email, Schedules, Access and
  * repository configs are properties
  * of a RUNTIME, and a human seat has none (it is addressable and never
- * spawned), so a person's page has no Activity tab and no Schedules or Access
- * section. WORK IS ON BOTH: a person has tasks and changes as a seat does.
+ * spawned), so a person's page has no Activity and no Mail tab and no Schedules
+ * or Access section. WORK IS ON BOTH: a person has tasks and changes as a seat does.
  */
-export const AGENT_TABS = ["overview", "work", "activity", "settings"] as const;
+export const AGENT_TABS = ["overview", "work", "activity", "mail", "settings"] as const;
 export const HUMAN_TABS = ["overview", "work", "settings"] as const;
 export type SeatTab = (typeof AGENT_TABS)[number];
 
@@ -98,11 +98,12 @@ export const ACTIVITY_JUMPS: readonly { section: SeatSection; label: string }[] 
 /**
  * The tabs a seat's page draws for a company running `runs`: its kind's,
  * without Work where the company runs neither Worklet nor Gitlet, since
- * every task on it is Worklet's and every change Gitlet's.
+ * every task on it is Worklet's and every change Gitlet's, and without Mail
+ * but for a reader who is shown it (`mail/useSeatMail.ts`).
  */
-export function seatTabs(human: boolean, runs: ServicesRun): readonly SeatTab[] {
+export function seatTabs(human: boolean, runs: ServicesRun, mail: boolean): readonly SeatTab[] {
   const tabs: readonly SeatTab[] = human ? HUMAN_TABS : AGENT_TABS;
-  return tabs.filter((t) => t !== "work" || runs.tracker || runs.code);
+  return tabs.filter((t) => (t !== "work" || runs.tracker || runs.code) && (t !== "mail" || mail));
 }
 
 /** Each tab's word, in the order the strip draws them. */
@@ -110,6 +111,7 @@ export const TAB_LABELS: Readonly<Record<SeatTab, string>> = {
   overview: "Overview",
   work: "Work",
   activity: "Activity",
+  mail: "Mail",
   settings: "Settings",
 };
 
@@ -176,6 +178,21 @@ export function mayReadTrail(
   if (viewer.admin) return true;
   if (isOwnSeat(viewer, handle)) return true;
   return leadsInLine(index, viewer.handle, handle);
+}
+
+/**
+ * Whether this reader is shown an agent's email, which the engine answers to an
+ * admin and to whoever leads the agent (`email.read`), and to nobody else.
+ *
+ * NOT THE TRAIL'S RULE, whose reader may also be the seat's own: an email is a
+ * stranger's, and its agent gets it once the checks have let it through.
+ */
+export function mayReadMail(
+  viewer: Pick<ViewerState, "admin" | "handle">,
+  index: OrgIndex,
+  handle: string,
+): boolean {
+  return viewer.admin || leadsInLine(index, viewer.handle, handle);
 }
 
 /**

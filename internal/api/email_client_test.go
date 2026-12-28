@@ -2,12 +2,15 @@ package api_test
 
 import (
 	"reflect"
+	"slices"
 	"strconv"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/api/emailapi"
 	"github.com/crewlet/crewlet/internal/api/queries"
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/engine"
 )
 
@@ -33,4 +36,37 @@ func TestTheDashboardReadsExactlyHowEmailStands(t *testing.T) {
 		got != strconv.Itoa(coord.MaxEmailStopReasonRunes) {
 		t.Errorf("the page lets a stop's reason have %q characters (%v), want %d", got, err, coord.MaxEmailStopReasonRunes)
 	}
+}
+
+// AN AGENT'S PAGE READS EXACTLY WHAT THE ENGINE SAYS OF ITS EMAILS, and of an erase of them, and has
+// words for every state, every kind and everybody who can write: a state it has no word for is an
+// email that nobody can tell from another.
+//
+// Mutations, each red: rename a field on one side alone; take a state away from the dashboard's.
+func TestTheDashboardReadsExactlyWhatEmailsAre(t *testing.T) {
+	t.Parallel()
+	heldBothWays(t, "EmailsAnswer", reflect.TypeFor[queries.EmailsAnswer](), 3)
+	heldBothWays(t, "EmailRow", reflect.TypeFor[queries.EmailRow](), 19)
+	heldBothWays(t, "EmailParty", reflect.TypeFor[queries.EmailParty](), 5)
+	heldBothWays(t, "EmailMessageAnswer", reflect.TypeFor[queries.EmailAnswer](), 4)
+	heldBothWays(t, "EmailEraseCheck", reflect.TypeFor[emailapi.EraseCheck](), 5)
+	heldBothWays(t, "EmailEraseAnswer", reflect.TypeFor[emailapi.EraseAnswer](), 3)
+
+	for union, engine := range map[string][]string{
+		"EmailWho": namesOf(email.Whos), "EmailKind": namesOf(email.Kinds), "EmailRowState": namesOf(email.States),
+	} {
+		client, err := clientsource.Union(clientsource.Tree(t), union)
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(client)
+		if len(engine) == 0 || !slices.Equal(engine, client) {
+			t.Errorf("the dashboard's %s is %v and the engine's %v", union, client, engine)
+		}
+	}
+}
+
+// namesOf is every one of a closed set of the engine's, in order.
+func namesOf[T ~string](set []T) []string {
+	return slices.Sorted(slices.Values(backendNames(set)))
 }

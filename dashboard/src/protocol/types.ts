@@ -155,7 +155,7 @@ import type {
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
 import type { ChangesAnswer } from "../contract/changes.ts";
-import type { EmailStatusAnswer } from "../contract/email.ts";
+import type { EmailMessageAnswer, EmailsAnswer, EmailStatusAnswer } from "../contract/email.ts";
 import type { EngineErrorsAnswer } from "../contract/engineErrors.ts";
 import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type {
@@ -9484,6 +9484,9 @@ export interface QueryMap {
   budgets: BudgetsAnswer;
   /** How agents' email stands. */
   email_status: EmailStatusAnswer;
+  /** What an agent got and sent by email, the newest first, and one of them with its text. */
+  email_messages: EmailsAnswer;
+  email_message: EmailMessageAnswer;
   schedules: SchedulesAnswer;
   schedule_runs: ScheduleRunsAnswer;
   integrations: IntegrationsAnswer;
