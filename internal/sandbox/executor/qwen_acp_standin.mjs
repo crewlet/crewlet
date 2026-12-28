@@ -471,12 +471,17 @@ function seed(from) {
 let lastAsked = 0
 let briefAsked = 0
 const counted = { "stub-model": { api: { totalRequests: 1, totalErrors: 0 } } }
+// countTold resolves once the helper has been told the count.
+let toldCount = null
+const countTold = new Promise((resolve) => (toldCount = resolve))
 
 // memory sends the lifecycle of memory's own agents past the turn
-// (QWEN_FAKE_MEMORY).
+// (QWEN_FAKE_MEMORY), a plain request's end once the helper has the count it asks
+// for at the prompt's answer, which then never holds it, however slow the box.
 async function memory() {
   briefAsked = lastAsked
   for (const step of memorySteps()) {
+    if ((step.failed || step.ended) && !step.source && !step.record) await countTold
     await new Promise((resolve) => setTimeout(resolve, step.ms))
     memoryStep(step)
   }
@@ -813,6 +818,7 @@ process.stdin.on("data", (chunk) => {
       }
       case "qwen/status/session/stats":
         send({ jsonrpc: "2.0", id: m.id, result: { v: 1, sessionId: session, models: counted } })
+        toldCount()
         break
       case "qwen/status/session/tasks":
         tasks(m.id)

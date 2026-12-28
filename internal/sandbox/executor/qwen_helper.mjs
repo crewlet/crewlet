@@ -1124,7 +1124,7 @@ class Host {
     }
     if (this.failedAt === 0) this.failedAt = Date.now()
     if (Date.now() - this.failedAt < this.config.passIdleMs) return this.extractor() || this.recorded()
-    const last = unsigned ?? since.toSorted((a, b) => a.at - b.at).at(-1)
+    const last = unsigned ?? since.at(-1)
     process.stderr.write("crewlet: Qwen Code's memory extraction failed" + (keyRefused.has(last?.kind) ? `: ${refusal(last)}` : "") +
       "; the turn's facts are read again on the session's next\n")
     return true
@@ -1191,16 +1191,16 @@ class Host {
   }
 
   // countRequests is how many of the session's requests Qwen Code says ended, each model
-  // it counts for, and its newest failures, a model's oldest first, each with its model,
-  // its time, its status or error (kind) and the agent it was of (source, unset for
-  // none), null where it does not say.
+  // it counts for, and its newest failures, oldest first, each with its model, its time,
+  // its status or error (kind) and the agent it was of (source, unset for none), null
+  // where it does not say.
   async countRequests() {
     const said = await this.call("qwen/status/session/stats", { sessionId: this.config.session }, true, stopWaitMs)
     const models = said?.result?.models
     if (models === null || typeof models !== "object") return null
     const ended = Object.values(models).reduce((n, model) => n + Number(model?.api?.totalRequests), 0)
     const failures = Object.entries(models).flatMap(([model, one]) =>
-      (Array.isArray(one?.failures?.recent) ? one.failures.recent : []).map((failure) => ({ ...failure, model })))
+      (Array.isArray(one?.failures?.recent) ? one.failures.recent : []).map((failure) => ({ ...failure, model }))).toSorted((a, b) => a.at - b.at)
     return Number.isSafeInteger(ended) ? { ended, failures, models: Object.keys(models) } : null
   }
 

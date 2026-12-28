@@ -12,7 +12,7 @@ import (
 
 // saysWhoRefusedItsMemory holds the harness to what ends a run whose memory asks a model
 // that refuses its key (qwen_helper.mjs, extracted): a person's second model, whose refusals
-// the harness counts by model, time and status, and is asked for nothing it refused again.
+// the harness counts by model, time and status.
 func (c *check) saysWhoRefusedItsMemory(t *testing.T, f *fact) {
 	refuses, box := newEndpoint(t), c.box(t)
 	settings, err := json.Marshal(map[string]any{"fastModel": "other-model", "modelProviders": map[string]any{"openai": []map[string]any{
