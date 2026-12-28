@@ -236,7 +236,7 @@ func TestTheReportShowsTheExecutorSection(t *testing.T) {
 	}
 }
 
-// A CLAUDE CODE EXECUTOR A ROOT ENGINE RUNS AS ROOT NEVER LAUNCHES, and the
+// A CLAUDE CODE EXECUTOR A ROOT ENGINE RUNS AS ROOT MAY NEVER LAUNCH, and the
 // smoke run cannot show it (it uses the deny-local-tools profile, not the
 // executor's bypassPermissions mode), so `doctor` is where it is caught. Every
 // cell runs the harness as the engine's user, so every cell is faulted; an

@@ -140,8 +140,8 @@ providers:
                                         # it calls the seat's tools back through this
                                         # node's own listener, so nothing else to set.
                                         # Every seat's executor is Claude Code's own
-                                        # run, fully permissioned (its shell and editor,
-                                        # bypassPermissions) as your own account: a
+                                        # run, fully permissioned (its shell and editor;
+                                        # its auto mode is no wall) as your own account: a
                                         # first run on your own machine while its
                                         # seats take work from you alone. Before a
                                         # seat takes work from anyone else, move the

@@ -208,7 +208,7 @@ func TestARunsReportSaysWhatItsHarnesssReviewRefusedAndMissed(t *testing.T) {
 	for _, want := range []string{
 		`Its harness's review refused it steps that nobody had asked for or allowed: "npm publish" (and 2 more).`,
 		`Its harness refused it steps that its review gave no verdict on: "git push" (and 1 more).`,
-		"Its entry sets auto_mode, but not every step it took was reviewed first: Claude Code left auto mode.",
+		"Its entry has auto mode on, but not every step it took was reviewed first: Claude Code left auto mode.",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the report lacks %q:\n%s", want, text)
