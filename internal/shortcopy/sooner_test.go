@@ -147,7 +147,7 @@ func TestAMailboxCopyMayGoAsSoonAsTwoLooksSaySo(t *testing.T) {
 // first, that the third holds what the leader lacks, or, after ten minutes, that nobody can tell and why. A RESTART IS NAMED ONLY OF
 // A COPY THAT THE LOOKS FOUND SHORT.
 //
-// Mutation: hold the third beside the leader alone, or the leader beside the third; count one that can't be told as short, or as
+// Mutation: call the third short by fewer askings than this copy; hold it beside the leader alone, or the leader beside the third; count one that can't be told as short, or as
 // whole; or say nothing of it.
 func TestAMailboxCopyStaysWhereTheOthersAreNotBothWhole(t *testing.T) {
 	t.Parallel()
@@ -165,6 +165,12 @@ func TestAMailboxCopyStaysWhereTheOthersAreNotBothWhole(t *testing.T) {
 			}
 			return always(974, 990, 0)(member, after)
 		}, "c's copy is compared with the leader's first, which no look could tell since ", []string{"c beside b", "b beside c"}},
+		"the third is whole, and seems short at the few askings that can tell": {func(member string, after time.Duration) streamCopy {
+			if member == "c" && after%(4*closeEvery) != 0 {
+				return with(mail("c", 985), func(c *streamCopy) { c.last = 1010 })
+			}
+			return always(974, 990, 984)(member, after)
+		}, "c's copy is compared with the leader's first, which no look could tell since ", []string{"c beside b"}},
 	} {
 		g := mailGroupOf(tc.holds)
 		if at, goes := g.until(0, unclearFor+2*lookEvery, func(after time.Duration) bool { return g.why(after) == "" }); goes {
@@ -255,8 +261,8 @@ func TestTwoLooksInARowFindAMailboxCopyShort(t *testing.T) {
 		whole, short int
 		lacks        bool
 	}{
-		"half of them told":       {0, tellsOwn, true},
-		"one fewer":               {0, tellsOwn - 1, false},
+		"half of them told":       {0, tellsRow, true},
+		"one fewer":               {0, tellsRow - 1, false},
 		"one whole in six":        {4, 20, true},
 		"one in five":             {4, 16, false},
 		"the others' line, which": {9, 30, false},
@@ -421,6 +427,26 @@ func TestACopyThatNobodyComparedIsSaidAfterTenMinutes(t *testing.T) {
 		got := r.uncomparedSince(now)
 		if (len(got) == 1) != (tc.want != "") || len(got) > 0 && (!strings.Contains(got[0].Why, tc.want) || got[0].Member != "a" || got[0].Beside != "b" || !got[0].Since.Equal(began)) {
 			t.Errorf("%s: %+v, want one that says %q", name, got, tc.want)
+		}
+	}
+}
+
+// ONLY A COPY WHOSE GROUP FITS GOES ALONG TO WHO IS ASKED NEXT, with its settings and its word on whether it is still written: any other
+// would be held against as one that is.
+//
+// Mutation: take along what the answer has of another group.
+func TestWhatIsHeldAgainstTheNextAnswerFitsItsGroup(t *testing.T) {
+	t.Parallel()
+	for _, group := range []string{"S-1", "S-2", ""} {
+		g := mailGroupOf(always(980, 990, 990))
+		b := g.w.record.said[idOf("b")]
+		b.copies = copies(stopped(b.copies["S"]), true)
+		g.w.record.said[idOf("b")] = b
+		g.w.record.closerAsked[idOf("b")] = question{at: g.began, own: g.of("a", 0), then: []peerID{idOf("c")}}
+		theirs := copies(untold(with(mail("b", 990), func(c *streamCopy) { c.group = group })), true)
+		held, goes := g.w.answeredCloser(idOf("b"), g.of("a", 0), theirs, g.began)[idOf("c")].beside["S"]
+		if goes != (group == "S-1") || goes && held.writes != writingStopped {
+			t.Errorf("a copy of group %q goes along: %t, as %+v", group, goes, held)
 		}
 	}
 }

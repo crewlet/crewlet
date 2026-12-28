@@ -58,7 +58,7 @@
 //
 // A CLOSER LOOK AT A MAILBOX'S COPY asks forty times in ten seconds (closer.go), for single ones call a
 // whole copy short in 2 to 21 % and one 16 letters short whole in up to 31 %. Two that find this
-// member's own short, ten seconds apart, start its refill ([tellsOwn]), once the third copy and the
+// member's own short, ten seconds apart, start its refill ([tellsRow]), once the third copy and the
 // leader's are proven whole beside each other ([record.nextPair]). A member answers four
 // a second, eight in such a pair, for all mailboxes together, and rests a minute if none tells.
 //

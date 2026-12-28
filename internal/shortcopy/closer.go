@@ -33,13 +33,13 @@ const (
 	// what a member waits between two of them, and thirty times the longest round trip measured with, 100 ms.
 	closeGap = 3 * time.Second
 
-	// tellsOwn is how many askings that could tell a look at this member's OWN copy of a mailbox needs to call it short, half
-	// of those it has where each answer comes at once, and ownWholeIn how many of them there may be to each that showed it
-	// whole. MORE THAN IS ASKED OF ANOTHER'S COPY, for two such looks empty this one. Measured with three members, one killed
+	// tellsRow is how many askings that could tell a look needs to count towards a [row], half of those it has where each
+	// answer comes at once, and rowWholeIn how many of them there may be to each that showed the copy whole. MORE THAN MAKES
+	// ONE COUNT AS LACKING, for two such looks empty this member's copy, or have a person restart another. Measured with three members, one killed
 	// 48 times: 0 of 378 looks at whole copies said short by this, and 14 by the others' line, each by 15 askings or fewer.
 	// Of a copy 70 letters short 31 of 33 looks said so, and 24 of 34 on a slowed disk.
-	tellsOwn   = int(closeFor/closeEvery) / 2
-	ownWholeIn = 6
+	tellsRow   = int(closeFor/closeEvery) / 2
+	rowWholeIn = 6
 )
 
 // closeLook is such a look: how many askings showed the copy whole, and how many short.
@@ -49,10 +49,10 @@ type closeLook struct {
 	missing       uint64
 }
 
-// lacks is whether l, a look at this member's own copy, says that it is short ([tellsOwn]).
+// lacks is whether l says surely enough that the copy is short to count towards a row ([tellsRow]).
 func (l closeLook) lacks() bool {
 	told := l.whole + l.short
-	return told >= tellsOwn && l.whole*ownWholeIn <= told
+	return told >= tellsRow && l.whole*rowWholeIn <= told
 }
 
 // ended is a look that is over: when it began, and what it said.
@@ -70,7 +70,7 @@ type row struct {
 }
 
 // stands is whether they are enough to act on. ONE LOOK CAN BE WRONG, and none of 186 pairs was in the measurement
-// that [tellsOwn] names.
+// that [tellsRow] names.
 func (l row) stands() bool { return l.times >= 2 }
 
 // holdsAll is whether c, read after earlier, holds everything that one did, which only a copy does that dropped
@@ -120,20 +120,20 @@ func (r *record) looksCloser(of versus, v verdict, now time.Time) (all verdict, 
 }
 
 // counts takes l, a look at of that is over at now and says all, into the row of those that found that copy short, and answers
-// whether it is one of them. Of the others' beside this member's nobody asks for a row.
+// whether it is one of them. ONE THAT IS SHORT BY FEWER ASKINGS ends a proof and so holds a refill up, but names nobody. Of the
+// others' beside this member's nobody asks for a row.
 func (r *record) counts(of versus, l closeLook, all verdict, now time.Time) (found bool) {
-	mine := of.member == r.self
 	switch {
 	case of.against == r.self:
 	case all.whole():
 		delete(r.rows, of)
-	case mine && l.lacks() || !mine && all.missing > 0:
+	case l.lacks():
 		is := r.rows[of]
 		if is.times == 0 {
 			is.since = l.began
 		}
 		is.times, is.missing = is.times+1, l.missing
-		if r.rows[of] = is; mine && is.stands() {
+		if r.rows[of] = is; of.member == r.self && is.stands() {
 			r.finds(of, is, now)
 		}
 		return true
@@ -476,6 +476,7 @@ func (w *Watch) answeredCloser(member peerID, own, theirs map[string]streamCopy,
 	for stream, c := range theirs {
 		was := r.said[member].copies[stream]
 		if c.group == "" || c.group != was.group {
+			delete(theirs, stream) // Or it would go along to whom is asked next without its word on whether it is still written.
 			continue
 		}
 		c.writes, c.keepsFor, c.dropsOnAcks, c.copies, c.lowered = was.writes, was.keepsFor, was.dropsOnAcks, was.copies, was.lowered
