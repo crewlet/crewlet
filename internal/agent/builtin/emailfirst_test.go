@@ -346,7 +346,7 @@ func TestAnOrderGoesOnWhileTheAgentWorks(t *testing.T) {
 	founder := []string{"founder"}
 	for name, c := range map[string]struct {
 		turn      func(m *mails) *turnctx.Turn
-		said      builtin.Said
+		said      []builtin.Said
 		call      map[string]any
 		order     string // how it ends
 		proposed  string
@@ -355,14 +355,14 @@ func TestAnOrderGoesOnWhileTheAgentWorks(t *testing.T) {
 	}{
 		"an answer to its question": {
 			turn:     func(m *mails) *turnctx.Turn { return m.askedBy("founder", "Order new rungs from a supplier.") },
-			said:     builtin.Said{By: founder, Orders: true, Question: question, Words: "Tom, tom@parts.example.com, 40 of 5 cm, 12 EUR each."},
+			said:     []builtin.Said{{By: founder, Orders: true, Question: question, Words: "Tom, tom@parts.example.com, 40 of 5 cm, 12 EUR each."}},
 			call:     firstTo("tom@parts.example.com", "We need 40 rungs of 5 cm and pay 12 EUR each."),
 			order:    "Order new rungs from a supplier.\n\nWhile the agent worked on it, founder, one of the company's people, answered its question: Tom, tom@parts.example.com, 40 of 5 cm, 12 EUR each.",
 			proposed: question, inTheMail: "We need 40 rungs of 5 cm and pay 12 EUR each.",
 		},
 		"a word for an answer to somebody outside": {
 			turn:      func(m *mails) *turnctx.Turn { return m.turnOf(m.comes(email.WhoOutsider, "When do you deliver?")) },
-			said:      builtin.Said{By: founder, Orders: true, Words: "Tell them that it is 14 days."},
+			said:      []builtin.Said{{By: founder, Orders: true, Words: "Tell them that it is 14 days."}},
 			call:      map[string]any{"text": "We deliver in 14 days."},
 			order:     mailcheck.OrderOfAnswer + "\n\nWhile the agent worked on it, founder, one of the company's people, wrote to it: Tell them that it is 14 days.",
 			inTheMail: "We deliver in 14 days.",
@@ -374,17 +374,27 @@ func TestAnOrderGoesOnWhileTheAgentWorks(t *testing.T) {
 					Planned: time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC), Note: "Tell Ben when we deliver."}
 				return turn
 			},
-			said: builtin.Said{By: founder, Orders: true, Words: "Be kind."},
+			said: []builtin.Said{{By: founder, Orders: true, Words: "Be kind."}},
 			call: map[string]any{"text": "We deliver in 14 days."},
 			order: mailcheck.OrderOfAnswer + "\n\nWhile the agent worked on it, lena, one of the company's people, wrote to it: It is 14 days, but tell them on Monday." +
 				"\n\nWhile the agent worked on it, founder, one of the company's people, wrote to it: Be kind.",
 			inTheMail: "We deliver in 14 days.",
 		},
+		"a word that takes back another": {
+			turn: func(m *mails) *turnctx.Turn {
+				return m.askedBy("founder", "Order rungs from Tom, tom@parts.example.com.")
+			},
+			said: []builtin.Said{{By: founder, Orders: true, Words: "Take 40"}, {By: founder, Orders: true, Words: "Take 4"}},
+			call: firstTo("tom@parts.example.com", "We need 4 rungs."),
+			order: "\n\nWhile the agent worked on it, founder, one of the company's people, wrote to it: Take 40" +
+				"\n\nWhile the agent worked on it, founder, one of the company's people, wrote to it: Take 4",
+			inTheMail: "We need 4 rungs.",
+		},
 		"what a colleague writes to it": {
 			turn: func(m *mails) *turnctx.Turn {
 				return m.askedBy("founder", "Order rungs from Tom, tom@parts.example.com.")
 			},
-			said:  builtin.Said{By: []string{"lena"}, Words: "He takes 12 EUR each."},
+			said:  []builtin.Said{{By: []string{"lena"}, Words: "He takes 12 EUR each."}},
 			call:  firstTo("tom@parts.example.com", "We pay 12 EUR each."),
 			order: "Order rungs from Tom, tom@parts.example.com.", inTheMail: "We pay 12 EUR each.",
 			asRead: "lena, one of the company's people: He takes 12 EUR each.",
@@ -400,7 +410,7 @@ func TestAnOrderGoesOnWhileTheAgentWorks(t *testing.T) {
 					t.Errorf("without a word of what was said since: %+v, and %d emails", res, len(m.ours()))
 				}
 				m.failing("", nil)
-				m.said = map[string][]builtin.Said{turn.RunID: {c.said}, "another run": {{By: founder, Orders: true, Words: "Never."}}}
+				m.said = map[string][]builtin.Said{turn.RunID: c.said, "another run": {{By: founder, Orders: true, Words: "Never."}}}
 				if res := m.checkedAs(email.WordSend, turn, c.call); statusOf(t, res) != "on_its_way" {
 					t.Fatalf("the email: %+v", res)
 				}
