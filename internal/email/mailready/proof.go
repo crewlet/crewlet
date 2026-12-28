@@ -27,7 +27,7 @@ type proven struct {
 
 // prove proves a sample from each address.
 func (j judge) prove(ctx context.Context) proven {
-	p := proven{judge: j, from: j.Addresses}
+	p := proven{judge: j, from: j.sends()}
 	if len(p.from) == 0 {
 		p.from = []netip.Addr{standIn}
 	}
@@ -90,7 +90,7 @@ func (p proven) spf() coord.MailTest {
 				"counts. Leave one alone there: %s", p.Domain, p.enter(TestSPF))
 		case mailproof.VerdictPass:
 		default:
-			if len(p.Addresses) > 0 {
+			if len(p.sends()) > 0 {
 				return no(TestSPF, "%s has an SPF entry, and it doesn't list %s, which your agents' email comes from. Write "+
 					"`ip4:%s` into it, before its last word, and make no second one.", p.Domain, p.from[i], p.from[i])
 			}
@@ -99,11 +99,11 @@ func (p proven) spf() coord.MailTest {
 	switch {
 	case unsaid:
 		return silent(TestSPF, "the SPF entry of "+p.Domain)
-	case len(p.Addresses) == 0:
+	case len(p.sends()) == 0:
 		return cantTell(TestSPF, "%s has an SPF entry. Whether it lists this server can be said once Crewlet knows the "+
 			"address it sends from.", p.Domain)
 	}
-	return yes(TestSPF, "The SPF entry of %s lists %s.", p.Domain, said(p.Addresses))
+	return yes(TestSPF, "The SPF entry of %s lists %s.", p.Domain, said(p.from))
 }
 
 // dkim is whether the domain publishes the key that signed the sample.

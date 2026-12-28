@@ -36,6 +36,9 @@ type Want struct {
 	// Addresses are the IPv4 addresses that the mail servers send from, none where nobody
 	// knows them.
 	Addresses []netip.Addr
+	// Own is the one address that [Judge] answers for, where a server asks for itself: what
+	// another one lacks is no fault of its. The zero address is all of them.
+	Own netip.Addr
 	// Key signs every email. Its other half stands in the DNS.
 	Key crypto.Signer
 }
@@ -46,6 +49,14 @@ func (w Want) whole() Want {
 	w.Server = cmp.Or(strings.ToLower(w.Server), "mx."+w.Domain)
 	w.Outgoing = cmp.Or(strings.ToLower(w.Outgoing), w.Server)
 	return w
+}
+
+// sends is the addresses that an email has to be proven from, none where nobody knows them.
+func (w Want) sends() []netip.Addr {
+	if w.Own.IsValid() {
+		return []netip.Addr{w.Own}
+	}
+	return w.Addresses
 }
 
 // Entry is one entry, in the parts a provider of DNS asks for.

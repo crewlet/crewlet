@@ -261,12 +261,13 @@ func said(addresses []netip.Addr) string {
 // reverse is whether each address has the name that the server says of itself.
 func (j judge) reverse(ctx context.Context) coord.MailTest {
 	const where = "Set it to %s where you rent the server: its console calls it reverse DNS, rDNS or PTR."
-	if len(j.Addresses) == 0 {
+	from := j.sends()
+	if len(from) == 0 {
 		return cantTell(TestReverse, "The reverse name belongs to the address that this server sends from, which Crewlet "+
 			"doesn't know yet.")
 	}
 	unsaid := ""
-	for _, address := range j.Addresses {
+	for _, address := range from {
 		names, err := j.names(ctx, address)
 		switch {
 		case err != nil && !isNone(err):
@@ -286,7 +287,7 @@ func (j judge) reverse(ctx context.Context) coord.MailTest {
 	if unsaid != "" {
 		return silent(TestReverse, "the reverse name of "+unsaid)
 	}
-	return yes(TestReverse, "The reverse name of %s is %s.", said(j.Addresses), j.Outgoing)
+	return yes(TestReverse, "The reverse name of %s is %s.", said(from), j.Outgoing)
 }
 
 func (j judge) names(ctx context.Context, address netip.Addr) ([]string, error) {

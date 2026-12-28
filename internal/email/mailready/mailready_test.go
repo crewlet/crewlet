@@ -314,6 +314,39 @@ func TestWhatIsWrongSaysWhatToDo(t *testing.T) {
 	}
 }
 
+// A SERVER THAT ASKS FOR ITSELF HEARS OF ITS OWN FAULTS ALONE: what the entries lack for another
+// one makes none of its emails unproven. What it is told to enter is still for both.
+//
+// Mutation: judge every address for it, or have it enter its own alone.
+func TestAServerHearsOfItsOwnFaultsAlone(t *testing.T) {
+	t.Parallel()
+	all := want(one, two)
+	z := entered(Entries(want(one)))
+	for name, c := range map[string]struct {
+		own    netip.Addr
+		answer coord.MailAnswer
+	}{"both": {netip.Addr{}, coord.MailNo}, "the one that is listed": {one, coord.MailYes}, "the one that isn't": {two, coord.MailNo}} {
+		all.Own = c.own
+		for _, test := range Judge(t.Context(), all, z) {
+			want, about := coord.MailYes, ""
+			if test.Name == TestSPF || test.Name == TestReverse {
+				if want = c.answer; want == coord.MailNo {
+					about = two.String()
+				}
+			}
+			if test.Answer != want || !strings.Contains(test.Said, about) {
+				t.Errorf("for %s %s is %q, want %q about %q: %s", name, test.Name, test.Answer, want, about, test.Said)
+			}
+		}
+	}
+	all.Own = one
+	for _, test := range Judge(t.Context(), all, zone{}) {
+		if test.Name == TestSPF && !strings.Contains(test.Said, "ip4:"+one.String()+" ip4:"+two.String()+" -all") {
+			t.Errorf("with nothing entered one of two servers says: %s", test.Said)
+		}
+	}
+}
+
 // A DNS SERVER THAT SAYS NOTHING MAKES NO ENTRY WRONG: neither where it is silent about all of
 // them nor about one, and a caller that has gone waits for none.
 //
@@ -360,7 +393,7 @@ func TestASilentDNSIsNoAnswer(t *testing.T) {
 }
 
 // hanging is a DNS that says nothing until nobody waits any more.
-type hanging struct{ zone }
+type hanging struct{}
 
 func (h hanging) wait(ctx context.Context) error {
 	<-ctx.Done()
