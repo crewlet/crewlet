@@ -155,6 +155,7 @@ import type {
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
 import type { ChangesAnswer } from "../contract/changes.ts";
+import type { EmailStatusAnswer } from "../contract/email.ts";
 import type { EngineErrorsAnswer } from "../contract/engineErrors.ts";
 import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type {
@@ -9477,6 +9478,8 @@ export interface QueryMap {
   mcp_servers_status: McpServersStatusAnswer | McpMemberServersStatusAnswer;
   backups: BackupsAnswer;
   budgets: BudgetsAnswer;
+  /** How agents' email stands. */
+  email_status: EmailStatusAnswer;
   schedules: SchedulesAnswer;
   schedule_runs: ScheduleRunsAnswer;
   integrations: IntegrationsAnswer;
