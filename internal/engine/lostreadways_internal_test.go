@@ -2,8 +2,10 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -208,7 +210,19 @@ func TestReplacedUsageRecordsKeepNoSnapshotFromGoingBack(t *testing.T) {
 // were named and the node still answers nothing.
 func TestTheAnswerNamesALogThatTheSnapshotDoesNotHelp(t *testing.T) {
 	t.Parallel()
-	ctx, n := t.Context(), readsPastACopy(t)
+	for name, there := range map[string]bool{"the log lost the snapshot's place": false, "it holds that, and lost what was read since": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			namesTheLogItDoesNotHelp(t, there)
+		})
+	}
+}
+
+func namesTheLogItDoesNotHelp(t *testing.T, there bool) {
+	t.Helper()
+	ctx, n := t.Context(), readsPastACopy(t, "in-the-snapshot")
+	since := filepath.Join(brokertest.TempDir(t), "since")
+	copyStoppedBroker(t, since, n.node.Stream.StoreDir)
 	e, back := bootNode(t, &n.node, n.cfg)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	for _, op := range []string{"one", "two", "three"} {
@@ -217,6 +231,13 @@ func TestTheAnswerNamesALogThatTheSnapshotDoesNotHelp(t *testing.T) {
 	e.core.Load().log.publishPositions(ctx)
 	stopNode(e, back)
 	n.brokerBack(t)
+	if there {
+		name := iamdomain.Domain{}.Stream().Name
+		lost, kept := streamDir(t, n.node.Stream.StoreDir, name), streamDir(t, since, name)
+		if err := errors.Join(os.RemoveAll(lost), os.CopyFS(lost, os.DirFS(kept))); err != nil {
+			t.Fatal(err)
+		}
+	}
 	n.drops(t, false)
 	e, _ = bootNode(t, &n.node, n.cfg)
 	s, other := e.core.Load().log, iamdomain.Domain{}

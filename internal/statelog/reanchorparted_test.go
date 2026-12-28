@@ -1,6 +1,7 @@
 package statelog_test
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -28,6 +29,14 @@ func TestRowsHoldHasThreeAnswers(t *testing.T) {
 		t.Fatalf("run through 5: %v", err)
 	}
 	own := h.runner.Committed().Generation
+	// ANOTHER LOG'S RECORD of that number and instant is none of this one's.
+	if err := h.estate.Tx(t.Context(), func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(t.Context(), `INSERT INTO statelog_consumed (stream, position, stored_at) VALUES ('ANOTHER', ?, ?)`,
+			int64(own)*int64(statelog.GenerationStride)+4, otherHistory.UnixMicro())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	for name, tc := range map[string]struct {
 		at   statelog.GivenUp
 		want statelog.Held

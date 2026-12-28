@@ -537,3 +537,55 @@ func TestANodeThatIsAwayIsStartedBeforeAGenerationIsOpened(t *testing.T) {
 		}
 	}
 }
+
+// WHERE THE GENERATION THAT IS OPEN IS PASSED, for what this node had read in it, a peer that had read further there is
+// looked at first, as before any other reanchor that opens one: whoever goes past it ends its question. The force flag
+// accepts that, and the discard flag doesn't. Where the rows go on in the open one, nobody's question ends.
+//
+// Mutation: go on whatever a peer had read.
+func TestGoingPastAnOpenGenerationLooksAtWhatAPeerHadRead(t *testing.T) {
+	t.Parallel()
+	for name, opens := range map[string]bool{"it opens the next one": true, "it goes on in it": false} {
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), KeyedTo: atHour(0),
+			FirstSeq: 1, LastSeq: 9, RegisterReadable: true, Followed: &Followed{Generation: 1, From: 0, Cursor: 4},
+			PeersRead: []PeerRead{{Node: "node-b", Read: HeldRecord{StreamCreatedAt: atHour(0), Generation: 1, Seq: 30, StoredAt: atHour(30)}}}}
+		if opens {
+			in.ReadBefore = &HeldRecord{StreamCreatedAt: atHour(0), Generation: 1, Seq: 20, StoredAt: atHour(20)}
+		}
+		_, err := in.permitFollowing(ReanchorGuard{Discard: true})
+		said, _ := Tell(err)
+		if refused := errors.Is(err, ErrReanchorRefused) && strings.Contains(said, "node-b had read PROBE"); refused != opens {
+			t.Errorf("%s: it says %q (%v), want node-b looked at first: %v", name, said, err, opens)
+		}
+		if plan, err := in.permitFollowing(ReanchorGuard{Discard: true, Force: true}); err != nil || plan.Opens != opens {
+			t.Errorf("%s: with the force flag = %+v (%v), want it to go on", name, plan, err)
+		}
+	}
+}
+
+// WHERE THE REGISTER CAN'T BE READ WHOLE, one that serves the log is no proof that nobody holds what this node had read: the
+// answer waits for it, and with the force flag it doesn't.
+//
+// Mutation: answer by the rows that could be read.
+func TestAServedAnswerWaitsForTheRegister(t *testing.T) {
+	t.Parallel()
+	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}
+	for _, readable := range []bool{true, false} {
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: 1,
+			RegisterReadable: readable, ReadBefore: &own}
+		peers := []PeerStanding{{GivenUp: GivenUp{Node: "node-b"}, Created: atHour(0), Runs: true, AsksNothing: true}}
+		if err := in.Weigh(t.Context(), stoodLog{}, peers, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		guard := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
+		plan, err := PermitReanchor(in, guard)
+		if said, _ := Tell(err); readable != (err == nil && plan.Case == ReanchorServed) ||
+			!readable && !strings.Contains(said, "whether another node still holds that is unknown") {
+			t.Errorf("register read whole %v: %+v, %q (%v)", readable, plan, said, err)
+		}
+		guard.Force = true
+		if plan, err := PermitReanchor(in, guard); err != nil || plan.Case != ReanchorServed {
+			t.Errorf("with the force flag, register read whole %v: %+v (%v), want it served", readable, plan, err)
+		}
+	}
+}
