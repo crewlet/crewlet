@@ -161,6 +161,9 @@ type Change struct {
 	// Spared is each entry, by path, that the text lacks and the home keeps, since nothing shows that it was
 	// taken out ([Texts].Over).
 	Spared []string
+	// Replaced is each server of the home's own, by path, that such a text has another by the name of: SOMEBODY WROTE
+	// THE ONE THAT GOES, and nothing shows that who saved the text knew of it.
+	Replaced []string
 	// Left is the change with nothing taken out, where the text takes something out and may have been made anew: the
 	// caller keeps the file as it was, or goes by this.
 	Left *Change
@@ -221,16 +224,16 @@ func (r Run) Changed(t Texts) (Change, error) {
 		if same(m.want, h) {
 			m.want = nil
 		}
-		return Change{want: m.want, now: t.Now, dropped: m.dropped, overtaken: m.overtaken, remarks: remarks, Spared: m.spared}
+		return Change{want: m.want, now: t.Now, dropped: m.dropped, overtaken: m.overtaken, remarks: remarks, Spared: m.spared, Replaced: m.replaced}
 	}
 	change := says(false)
 	if t.Over && !r.addressed(all[0], n) {
-		switch left := says(true); {
-		case len(left.Spared) == 0:
-		case r.keeps(all, nil, entry{all[0].f, true}, entry{all[0].l, true}, entry{n, true}):
-			change.Left = &left
-		default:
+		left, knew := says(true), r.keeps(all, nil, entry{all[0].f, true}, entry{all[0].l, true}, entry{n, true})
+		switch {
+		case !knew && len(left.Spared)+len(left.Replaced) > 0:
 			change = left
+		case knew && len(left.Spared) > 0:
+			change.Left = &left
 		}
 	}
 	return change, nil

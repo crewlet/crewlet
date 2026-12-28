@@ -39,9 +39,9 @@ func (e entry) equal(o entry) bool { return e.set == o.set && (!e.set || same(e.
 type merging struct {
 	Run
 	dropped, outdone []string
-	// adds has the text take nothing out, and spared is what it lacks.
-	adds   bool
-	spared []string
+	// adds has the text take nothing out, spared is what it lacks, and replaced each server it has another in place of.
+	adds             bool
+	spared, replaced []string
 	// overtaken is each server the text changed that the home has changed since the launch it was made from. Where it
 	// was made from what a look took up (looked), there is none.
 	overtaken []string
@@ -125,8 +125,11 @@ func (r *merging) merge(path []string, h, f, l, n entry) entry {
 	case n.set && r.server(path):
 		// A SERVER IS ONE ENTRY: with what this one lacks of the home's, or has unchanged, it would be one that
 		// nobody wrote. What the launch wrote into it goes.
-		n = unlaid(f, l, n)
-		if !r.looked && !h.equal(f) && !h.equal(n) {
+		switch n = unlaid(f, l, n); {
+		case h.equal(n):
+		case r.adds && h.set:
+			r.replaced = append(r.replaced, strings.Join(path, "."))
+		case !r.looked && !h.equal(f):
 			r.overtaken = append(r.overtaken, strings.Join(path, "."))
 		}
 		return n

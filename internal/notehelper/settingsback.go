@@ -346,6 +346,10 @@ func settingsBack(f flags) (code int, said []string, err error) {
 			said = append(said, fmt.Sprintf("%s was saved over a link to %s: what it holds was added there, and what it lacks was left there, since it may never have held that: %s",
 				over.path, f.file, entriesNamed(change.Spared)))
 		}
+		if len(change.Replaced) > 0 {
+			said = append(said, fmt.Sprintf("%s was saved over a link to %s with another server by the name of one there, which it takes the place of: %s",
+				over.path, f.file, entriesNamed(change.Replaced)))
+		}
 		if over.after {
 			changes = run.Upon(home, changes, made, over.texts, change)
 		} else {

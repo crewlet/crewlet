@@ -353,11 +353,11 @@ func TestAChangeTakenBackOnceItWasTakenUpIsGone(t *testing.T) {
 // A FILE SAVED OVER A LINK TAKES OUT WHAT IT SHOWS IT HAD: with that run's address in it, it was made from the text of the
 // file the link led to, and what it lacks was taken out. With no more than an entry of the person's own as it was, it may
 // as well have been made anew, so what it says with nothing taken out goes along. With neither, what it holds is added,
-// and what it lacks is named and stays. A file saved in its own place is what somebody made of it, whatever it shows.
+// and what it lacks is named and stays, as a server of theirs is that it has another in place of. A file saved in its own place is what somebody made of it, whatever it shows.
 //
 // Mutations, each red: hold every one to the launch; take what each launch writes for a sign, or what the harness
 // saves; ask for the address alone, or for none; ask it of a file in its own place; go through a server's own entries,
-// or a profile's.
+// or a profile's; replace a server and say nothing, or only where the file lacks something too; say one that was changed.
 func TestAFileMadeAnewOverALinkTakesNothingOut(t *testing.T) {
 	const (
 		server = "[mcp_servers.home]\ncommand = \"home-mcp\"\n"
@@ -377,6 +377,7 @@ func TestAFileMadeAnewOverALinkTakesNothingOut(t *testing.T) {
 		seen, place                  bool
 		want, spared                 string
 		left                         string // with nothing taken out, "" where it is sure
+		replaced                     string
 	}{
 		"a file of one line":                   {now: "k2 = 2\n", want: "k2 = 2\n" + home, spared: "mcp_servers model spare"},
 		"another run's, a line added":          {now: "k2 = 2\n" + others, want: "k2 = 2\n" + home, spared: "mcp_servers.home model spare"},
@@ -393,16 +394,18 @@ func TestAFileMadeAnewOverALinkTakesNothingOut(t *testing.T) {
 		"made anew with one of theirs":         {now: "k2 = 2\n" + only, want: "k2 = 2\n" + only, left: "k2 = 2\n" + home},
 		"that one added to another run's":      {now: "k2 = 2\n" + only + others, want: "k2 = 2\n" + only + "[mcp_servers]\n", left: "k2 = 2\n" + home},
 		"a server of theirs written anew": {now: "k2 = 2\n[mcp_servers.home]\nurl = \"http://127.0.0.1:5100/mcp/mine\"\n",
-			want: "k2 = 2\nmodel = \"own\"\nspare = \"s\"\n[mcp_servers.home]\nurl = \"http://127.0.0.1:5100/mcp/mine\"\n", spared: "model spare"},
+			want: "k2 = 2\nmodel = \"own\"\nspare = \"s\"\n[mcp_servers.home]\nurl = \"http://127.0.0.1:5100/mcp/mine\"\n", spared: "model spare", replaced: "mcp_servers.home"},
 		"that, with one of theirs": {now: only + "[mcp_servers.home]\ncommand = \"new-mcp\"\n", want: only + "[mcp_servers.home]\ncommand = \"new-mcp\"\n",
 			home: only + "spare = \"s\"\n[mcp_servers.home]\ncommand = \"home-mcp\"\nargs = [\"-v\"]\n", launched: only + "spare = \"s\"\n[mcp_servers.home]\ncommand = \"home-mcp\"\nargs = [\"-v\"]\n" + own,
 			left: only + "spare = \"s\"\n[mcp_servers.home]\ncommand = \"new-mcp\"\n"},
 		"a server of a profile": {home: only + "[profiles.p.mcp_servers.home]\ncommand = \"home-mcp\"\n", launched: only + own + "[profiles.p.mcp_servers.home]\ncommand = \"home-mcp\"\n",
-			now: "[profiles.p.mcp_servers.home]\nurl = \"http://127.0.0.1:5100/mcp/mine\"\n", want: only + "[profiles.p.mcp_servers.home]\nurl = \"http://127.0.0.1:5100/mcp/mine\"\n", spared: "model"},
+			now: "[profiles.p.mcp_servers.home]\nurl = \"http://127.0.0.1:5100/mcp/mine\"\n", want: only + "[profiles.p.mcp_servers.home]\nurl = \"http://127.0.0.1:5100/mcp/mine\"\n", spared: "model", replaced: "profiles.p.mcp_servers.home"},
 		"with one of theirs changed":            {now: "model = \"new\"\nspare = \"s\"\n", want: "model = \"new\"\nspare = \"s\"\n", left: "model = \"new\"\nspare = \"s\"\n" + server},
 		"in its own place":                      {now: "k2 = 2\n", place: true, want: "k2 = 2\n"},
 		"what Copilot saves of itself":          {harness: "copilot", home: `{"experimental": true, "theme": "x"}`, launched: `{"experimental": true, "theme": "x"}`, now: `{"experimental": true, "k": 1}`, want: `{"experimental": true, "theme": "x", "k": 1}`, spared: "theme"},
 		"a directory of theirs left of several": {harness: "grok", home: "a = 1\n[paths]\nextra_rule_dirs = [\"/mine\", \"/too\"]\n", launched: "a = 1\n[paths]\nextra_rule_dirs = [\"/mine\", \"/too\", \"/srv/run/rules\"]\n", now: "[paths]\nextra_rule_dirs = [\"/too\"]\n", want: "[paths]\nextra_rule_dirs = [\"/too\"]\n", left: "a = 1\n[paths]\nextra_rule_dirs = [\"/too\"]\n"},
+		"the only server written anew":          {home: server, launched: server + own, now: "[mcp_servers.home]\ncommand = \"new-mcp\"\n", want: "[mcp_servers.home]\ncommand = \"new-mcp\"\n", replaced: "mcp_servers.home"},
+		"that one changed, the run's left":      {home: server, launched: server + own, now: "[mcp_servers.home]\ncommand = \"new-mcp\"\n" + own, want: "[mcp_servers.home]\ncommand = \"new-mcp\"\n"},
 	} {
 		if c.harness == "" {
 			c.harness = "codex"
@@ -441,6 +444,9 @@ func TestAFileMadeAnewOverALinkTakesNothingOut(t *testing.T) {
 		}
 		if spared := strings.Join(change.Spared, " "); spared != c.spared {
 			t.Errorf("%s: it names %q as left there, want %q", name, spared, c.spared)
+		}
+		if replaced := strings.Join(change.Replaced, " "); replaced != c.replaced {
+			t.Errorf("%s: it names %q as replaced, want %q", name, replaced, c.replaced)
 		}
 	}
 }
