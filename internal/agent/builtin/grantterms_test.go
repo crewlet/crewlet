@@ -9,15 +9,17 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// EVERY LANE THAT TAKES GRANTS CAN BE ASKED FOR: a seat that names none of them is
-// told each. Mutation: list the first lane alone and the other goes missing.
+// EVERY LANE A PERMISSION CAN BE ASKED ON IS NAMED to a seat that names none of them:
+// those that take grants, and a module that gives permissions one by one. Mutation: list the first lane alone and the other goes missing.
 func TestRequestAccessNamesEveryGrantLane(t *testing.T) {
 	t.Parallel()
-	got := requestOf(t, newFakeTracker(), newGrantDesk(), map[string]any{"integration": "no-such-app", "permission": "any"})
+	desk := newGrantDesk()
+	desk.company = hubCompany(t, "")
+	got := requestOf(t, newFakeTracker(), desk, map[string]any{"integration": "no-such-app", "permission": "any"})
 	if !got.Failed {
 		t.Fatal("a grant was asked on an integration that is none")
 	}
-	for _, lane := range []seataccess.Lane{seataccess.LaneAWS, seataccess.LaneGoogleCloud} {
+	for _, lane := range []seataccess.Lane{seataccess.LaneAWS, seataccess.LaneGoogleCloud, "hub"} {
 		if !strings.Contains(got.Output, "`"+string(lane)+"`") {
 			t.Errorf("it is told %q, which leaves out %s", got.Output, lane)
 		}

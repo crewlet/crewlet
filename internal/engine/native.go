@@ -1542,7 +1542,6 @@ func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
 		// THE ROSTER and the chart seams below are read PER CALL: a seat's tools
 		// are cloned into its lease and an apply does not rebuild the clone, so a
 		// captured chart would refuse a colleague who joined and admit one who left.
-		FleetSeat: e.FleetSeat,
 		Grants:    e.GrantDesk(),
 		ChangeRef: e.codeHosts.ChangeRef,
 		Seats:     e.seatCorpus,
