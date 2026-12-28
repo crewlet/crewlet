@@ -24,7 +24,8 @@ import (
 // printed as if nobody had set any.
 //
 // Mutations: say of one that all have that it is partly there, or the other way round; print a null; leave out what one waits
-// for, or who; print an empty table where nothing could be read; ask for every setting there is.
+// for, or who; print an empty table where nothing could be read; ask for every setting there is; print a size in bytes; say of
+// one that no stream has that nobody knows yet, or the other way round.
 func TestWhatTheWholeFleetHasIsPrinted(t *testing.T) {
 	t.Parallel()
 	var answer, asked string
@@ -35,9 +36,9 @@ func TestWhatTheWholeFleetHasIsPrinted(t *testing.T) {
 	defer server.Close()
 	conf := bootstrapForURL(t, server.URL)
 	at := time.Date(2026, 4, 1, 9, 0, 0, 0, time.UTC)
-	const set = `{"settings": [{"path": "stream.event_retention_hours", "class": "fleet", "fleet": {"value": null, "is": %s, "streams": %d,
-		"done": %d, "met": true}}, {"path": "stream.replicas", "class": "fleet", "fleet": {"value": 3, "is": %s, "streams": 48, "done": %d,
-		"met": %t%s}}], "fleet": %s}`
+	const set = `{"settings": [{"path": "stream.event_retention_hours", "class": "fleet", "fleet": {"value": null, "looked": true, "is": %s,
+		"streams": %d, "done": %d, "met": true}}, {"path": "stream.replicas", "class": "fleet", "fleet": {"value": 3, "looked": true, "is": %s,
+		"streams": 48, "done": %d, "met": %t%s}}], "fleet": %s}`
 	const by = `{"tag": "4", "by": "ada", "at": "2026-04-01T09:00:00Z"}`
 	const how = "\nThe whole fleet has one value of each, and takes another without a restart: crewlet fleet set <setting>=<value>\n" +
 		"What a node has of its own: crewlet fleet settings <node-id>\n"
@@ -52,10 +53,20 @@ func TestWhatTheWholeFleetHasIsPrinted(t *testing.T) {
 			"SETTING                       IS TO BE  IS\n" +
 				"stream.event_retention_hours  not set   24 in 3 of 4 streams, more in the others\n" +
 				"stream.replicas               3         3\n" + changed + how},
-		{fmt.Sprintf(set, "null", 0, 0, "null", 0, false, "", `{"tag": "0", "by": "", "at": null}`),
+		{fmt.Sprintf(set, "null", 4, 0, "null", 0, false, "", `{"tag": "0", "by": "", "at": null}`),
 			"SETTING                       IS TO BE  IS\n" +
 				"stream.event_retention_hours  not set   not known yet\n" +
 				"stream.replicas               3         not known yet\n" + how},
+		{`{"settings": [{"path": "store.objects.nats_max_bytes", "fleet": {"value": null, "looked": true, "is": null, "streams": 0, "met": true}},
+			{"path": "stream.pages_log_max_bytes", "fleet": {"value": null, "looked": false, "is": null, "streams": 0, "met": true}},
+			{"path": "stream.tracker_log_max_bytes", "fleet": {"value": 17179869184, "looked": true, "is": 34359738368, "streams": 1, "done": 0}},
+			{"path": "stream.usage_log_max_bytes", "fleet": {"value": null, "looked": true, "is": 13743895347, "streams": 1, "done": 1}}],
+			"fleet": {"tag": "0", "by": "", "at": null}}`,
+			"SETTING                       IS TO BE  IS\n" +
+				"store.objects.nats_max_bytes  not set   no stream has it\n" +
+				"stream.pages_log_max_bytes    not set   not known yet\n" +
+				"stream.tracker_log_max_bytes  16 GiB    32 GiB, and 16 GiB in 0 of 1 streams\n" +
+				"stream.usage_log_max_bytes    not set   12.8 GiB\n" + how},
 	} {
 		answer = tc.answer
 		out, stderr, err := cli(t, "fleet", "settings", "-config", conf)
@@ -68,7 +79,7 @@ func TestWhatTheWholeFleetHasIsPrinted(t *testing.T) {
 	}
 	out, _, err := cli(t, "fleet", "settings", "-json", "-config", conf)
 	var is struct{ Settings []struct{ Path string } }
-	if err != nil || json.Unmarshal([]byte(out), &is) != nil || len(is.Settings) != 2 {
+	if err != nil || json.Unmarshal([]byte(out), &is) != nil || len(is.Settings) != 4 {
 		t.Errorf("a script is answered (%v):\n%s", err, out)
 	}
 	answer = `{"settings": [{"path": "stream.replicas", "fleet": null}], "fleet": null, "fleet_error": "The store doesn't answer."}`
@@ -153,7 +164,8 @@ func TestASettingOfTheWholeFleetIsSent(t *testing.T) {
 //
 // Mutations: end as the change is taken, or where nothing changed though it is on its way still; print each look; end at a
 // refusal that passes, or go on past one that doesn't; follow the value that somebody else set, or a setting that nobody asked
-// for; count the time from the start, or from the last word on what it waits for, or from how many streams have it alone; never give up.
+// for; count the time from the start, or from the last word on what it waits for, or from how many streams have it alone; never give up;
+// wait on for a log to hold less, or go while anything else is on its way.
 func TestWaitingForTheWholeFleetEndsAsItHasIt(t *testing.T) {
 	t.Parallel()
 	const quiet = statelog.FleetSettingAlarmAfter
@@ -168,7 +180,9 @@ func TestWaitingForTheWholeFleetEndsAsItHasIt(t *testing.T) {
 		// what the change was answered with, 3 copies where a case leaves it out.
 		says  map[time.Duration]string
 		asked string
-		out   string
+		// otherMet is when it has the age of its events too, where that was asked for.
+		otherMet time.Duration
+		out      string
 		// fails and took are how it ends.
 		fails string
 		took  time.Duration
@@ -194,6 +208,16 @@ func TestWaitingForTheWholeFleetEndsAsItHasIt(t *testing.T) {
 		"it had that set before": { // And another setting, which is met.
 			says: map[time.Duration]string{0: "null", time.Second: stands(2, 0, ""), time.Minute: stands(3, 0, "")}, asked: `{"moves": []}`,
 			took: time.Minute, out: "stream.replicas: 2 of 3 streams have 3.\nThe whole fleet has that.\n"},
+		"a log holds more": {
+			says: map[time.Duration]string{0: stands(0, 0, ""), time.Minute: `{"value": 3, "is": 1, "streams": 1, "done": 0,
+				"waits": "A holds too much", "holds_more": true}`},
+			took: time.Minute, fails: "does the rest by itself once there is less in it",
+			out: "stream.replicas: 0 of 3 streams have 3.\nstream.replicas isn't 3 yet. It waits: A holds too much.\n"},
+		"one holds more, and another is on its way": {
+			asked: `{"moves": [{"path": "stream.replicas", "after": 3}, {"path": "stream.event_retention_hours", "after": 24}]}`,
+			says: map[time.Duration]string{0: `{"value": 3, "streams": 1, "holds_more": true}`,
+				time.Minute: stands(3, time.Minute, "")}, otherMet: time.Minute, took: time.Minute,
+			out: "stream.event_retention_hours: 0 of 4 streams have 24.\nstream.replicas isn't 3 yet.\nThe whole fleet has that.\n"},
 		"somebody set another": {
 			says: map[time.Duration]string{0: stands(0, 0, ""), time.Minute: `{"value": 5, "is": 1, "streams": 3, "done": 0}`},
 			took: time.Minute, fails: "somebody has changed stream.replicas since: it is to be 5 now",
@@ -230,8 +254,9 @@ func TestWaitingForTheWholeFleetEndsAsItHasIt(t *testing.T) {
 					case "null":
 						_, _ = w.Write([]byte(`{"settings": [{"path": "stream.replicas", "fleet": null}], "fleet": null}`))
 					default:
+						met := tc.asked != "" && time.Since(began) >= tc.otherMet
 						_, _ = w.Write([]byte(`{"settings": [{"path": "stream.event_retention_hours", "fleet": {"value": 24, "met": ` +
-							strconv.FormatBool(tc.asked != "") + `}}, {"path": "stream.replicas", "fleet": ` + now + `}],
+							strconv.FormatBool(met) + `, "streams": 4}}, {"path": "stream.replicas", "fleet": ` + now + `}],
 							"fleet": {"tag": "2", "by": "ada", "at": "2026-04-01T09:00:00Z"}}`))
 					}
 				}))}

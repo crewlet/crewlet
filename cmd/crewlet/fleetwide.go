@@ -36,13 +36,15 @@ type fleetWideView struct {
 type fleetWideSetting struct {
 	Path  string `json:"path"`
 	Fleet struct {
-		Value   json.RawMessage `json:"value"`
-		Is      json.RawMessage `json:"is"`
-		Streams int             `json:"streams"`
-		Done    int             `json:"done"`
-		Met     bool            `json:"met"`
-		Since   time.Time       `json:"since"`
-		Waits   string          `json:"waits"`
+		Value     json.RawMessage `json:"value"`
+		Looked    bool            `json:"looked"`
+		Is        json.RawMessage `json:"is"`
+		Streams   int             `json:"streams"`
+		Done      int             `json:"done"`
+		Met       bool            `json:"met"`
+		Since     time.Time       `json:"since"`
+		Waits     string          `json:"waits"`
+		HoldsMore bool            `json:"holds_more"`
 	} `json:"fleet"`
 }
 
@@ -68,8 +70,10 @@ func (v fleetWideView) set() map[string]string {
 // is what the streams have of it.
 func (s fleetWideSetting) is() string {
 	at := s.Fleet
-	is, to := given(at.Is), given(at.Value)
+	is, to := sizeSaid(s.Path, given(at.Is)), sizeSaid(s.Path, given(at.Value))
 	switch {
+	case at.Looked && at.Streams == 0:
+		return "no stream has it"
 	case is == "":
 		return "not known yet"
 	case at.Done == at.Streams:
@@ -107,7 +111,7 @@ func fleetWideSettings(client *nodeClient, asJSON bool, w io.Writer) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "SETTING\tIS TO BE\tIS")
 	for _, s := range view.Settings {
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", s.Path, cmp.Or(given(s.Fleet.Value), "not set"), s.is())
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", s.Path, cmp.Or(sizeSaid(s.Path, given(s.Fleet.Value)), "not set"), s.is())
 	}
 	if err = tw.Flush(); err != nil {
 		return err
@@ -165,7 +169,8 @@ func setFleetWide(client *nodeClient, settings []string, check, wait bool, stdou
 //
 // IT GIVES UP WHERE THE FLEET'S OWN ALARM GOES OFF, once nothing has come nearer for [statelog.FleetSettingAlarmAfter], by what
 // the fleet says of that: a large copy that takes hours comes nearer all the while, and no stream has it any sooner. The
-// fleet doesn't: what it waits for may come tomorrow.
+// fleet doesn't: what it waits for may come tomorrow. AND AT ONCE where all that is left waits for a stream to hold less, which
+// needs nobody and may take days.
 func followFleetWide(ctx context.Context, client *nodeClient, says settingsChangedView, every time.Duration, stdout io.Writer) error {
 	wants := map[string]string{}
 	for _, move := range says.Moves {
@@ -183,19 +188,25 @@ func followFleetWide(ctx context.Context, client *nodeClient, says settingsChang
 		if heard && len(wants) == 0 {
 			wants = now.set()
 		}
-		left := len(wants)
+		left, lessens := len(wants), 0
 		for _, s := range now.Settings {
 			want, follows := wants[s.Path]
 			switch to := given(s.Fleet.Value); {
 			case !heard || !follows:
 				continue
 			case to != want:
-				return fmt.Errorf("somebody has changed %s since: it is to be %s now", s.Path, cmp.Or(to, "what each stream has"))
+				return fmt.Errorf("somebody has changed %s since: it is to be %s now", s.Path,
+					cmp.Or(sizeSaid(s.Path, to), "what each stream has"))
 			case s.Fleet.Met:
 				left--
 				continue
+			case s.Fleet.HoldsMore:
+				lessens++
 			}
-			line := fmt.Sprintf("%s: %d of %d streams have %s", s.Path, s.Fleet.Done, s.Fleet.Streams, want)
+			line := fmt.Sprintf("%s: %d of %d streams have %s", s.Path, s.Fleet.Done, s.Fleet.Streams, sizeSaid(s.Path, want))
+			if s.Fleet.Streams == 1 {
+				line = fmt.Sprintf("%s isn't %s yet", s.Path, sizeSaid(s.Path, want))
+			}
 			if s.Fleet.Waits != "" {
 				line += ". It waits: " + s.Fleet.Waits
 			}
@@ -210,6 +221,10 @@ func followFleetWide(ctx context.Context, client *nodeClient, says settingsChang
 		if heard && left == 0 {
 			_, err := fmt.Fprintln(stdout, "The whole fleet has that.")
 			return err
+		}
+		if heard && left == lessens {
+			return errors.New("the fleet hasn't all of that yet, and does the rest by itself once there is less in it: crewlet fleet " +
+				"settings says how far it is")
 		}
 		if time.Since(nearer) > statelog.FleetSettingAlarmAfter {
 			return fmt.Errorf("nothing has come nearer for %.0f minutes. The fleet goes on trying: crewlet fleet settings says "+

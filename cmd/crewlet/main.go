@@ -2309,11 +2309,8 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 		// later. Git routes mount where this node's roles name gitlet; the
 		// reads on every node, through the estate router.
 		Code: api.EngineCode(e),
-		// The capacity window. The engine refuses the verb when this node is
-		// publishing, so the route exists in every mode and answers "wrong
-		// mode" rather than 404, which would send an operator hunting a
-		// version mismatch.
-		Capacity: e,
+		// A log's reanchor and a node id's retirement.
+		StateLogs: e,
 		// The fleet broker's membership: what nodes advertise against what
 		// the metadata group counts, through a member, and removing one gone
 		// for good through a member's system account, reachable only from

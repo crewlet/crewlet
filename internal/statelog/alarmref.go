@@ -190,10 +190,6 @@ var alarmMeaning = map[Kind]string{
 		"record the group has not acknowledged, so the wakes are late rather " +
 		"than lost; on a single data node nobody in the company is woken until " +
 		"it does. One alarm names every feed that is down, with its cause.",
-	KindMaintenanceOpen: "A capacity window has been open for an hour. While " +
-		"it's open no node starts in service, and every node restarted for it " +
-		"publishes nothing. A window this node last read open and can't read " +
-		"now is judged as old as it was when it was read, and says so.",
 	KindVolumeLow: "A volume holding this node's databases has less free space " +
 		"than the next restore, vacuum or snapshot needs for a second copy and for " +
 		"the write-ahead log a copy holds back there while it runs, or could not " +
@@ -247,9 +243,11 @@ var alarmMeaning = map[Kind]string{
 	KindEmailNotSent: "A mail server of the company sends none of its agents' emails, because a " +
 		"test of its address, its DNS entries or its way out says no, or an email has waited " +
 		spoken(EmailLateAlarm) + " for a step that the server could take: to be handed to its " +
-		"agent, to be checked, or to be sent. What waits for a paused agent, for the next try or " +
-		"behind another email to the same domain does not count, and neither does the time in " +
-		"which email was off. Raised by the mail server that it is about.",
+		"agent, to be checked, or to be sent. One whose step failed here waits until it goes well. " +
+		"What waits for a paused agent, for the next try after another mail server said \"later\", " +
+		"behind another email to the same domain or for a receiver whose mail server is slow does " +
+		"not count, and neither does the time in which email was off. Raised by the mail server " +
+		"that it is about.",
 	KindHarnessMemoryHeldUp: "What seats' harnesses remembered waits because it cannot be " +
 		"applied, and has for a day, or uses four fifths of what may wait: 32 jobs or 8 MiB " +
 		"of one seat and harness, or the company's bound, 64 MiB to 251 MiB by its agent " +
@@ -257,12 +255,6 @@ var alarmMeaning = map[Kind]string{
 		"waiting record cannot be read. Raised by the maintenance duty's holder, a data " +
 		"node, which reads it every quarter of an hour: with no data node running, nothing " +
 		"raises it.",
-	KindObjectsBucketRaiseRefused: "This node's `store.objects.nats_max_bytes` is larger " +
-		"than the reservation the fleet's object bucket holds, and the node has not raised " +
-		"the bucket to it, so uploads stay held to the smaller reservation. Either the broker " +
-		"refused at the node's boot, which is decided again at its next one, or the node has " +
-		"not been able to ask for " + spoken(ObjectsRaiseGrace) + ". It goes on asking then, " +
-		"and the alarm clears once it has raised the bucket.",
 	KindObjectiveBurn: "A service objective this node measures (publishing, serving a " +
 		"document, a frame becoming ready in a viewer's browser, a datastore verdict, " +
 		"a committed change reaching the sockets watching it, a wake leaving the " +

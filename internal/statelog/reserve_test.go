@@ -73,7 +73,7 @@ func TestAnOrdinaryAppendIsRefusedAtTheSoftCeiling(t *testing.T) {
 	}
 	for _, want := range []string{
 		fmt.Sprintf("held to %d of its %d-byte ceiling", softCeiling, reserveCeiling),
-		"set-capacity",
+		"`crewlet fleet set`",
 	} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the refusal does not say %q: %v", want, err)

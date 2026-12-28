@@ -260,10 +260,9 @@ hours of each other:
   each record; the newest backup's age, stamped by the node that took it,
   against [`backup_max_age`](retention.md#a-company-that-never-backs-up-never-trims),
   which near its one-hour floor can refuse a fresh backup or accept one three
-  hours old; [`trim_blocked`](../reference/alarms.md#every-alarm) across a move
-  of the trim duty, from the previous holder's instant; and
-  [`maintenance_open`](../reference/alarms.md#every-alarm), from the instant
-  the entering node stamped, which can be raised at once or two hours late.
+  hours old; and [`trim_blocked`](../reference/alarms.md#every-alarm) across a
+  move of the trim duty, from the previous holder's instant, which can be raised
+  at once or two hours late.
 - A node streaming a turn of Ask Crewlet that
   [another node runs](../reference/api-endpoints.md#the-turns-stream) believes
   each frame the running node tells the fleet until thirty seconds after it was
@@ -528,9 +527,8 @@ configuration reserves, split into the logs and the bucket.
 - `store.objects.nats_max_bytes` sets the bucket's reservation instead of a
   quarter of the broker's limit. At its smallest, 1 GiB, a fresh node needs a
   limit of **8.88 GiB**, which three quarters of **11.83 GiB free** reaches.
-  The bucket then holds at most 1 GiB of the company's files until you raise
-  the setting and restart a data node, which raises the reservation where the
-  broker can grant it; see
+  The bucket then holds at most 1 GiB of the company's files until `crewlet
+  fleet set` gives it more, where the broker can grant it; see
   [Object store](../concepts/object-store.md#its-byte-reservation).
 - `stream.store_max_bytes` sets the broker's limit outright, rather than three
   quarters of the free space at boot. It accepts values from 6 GiB, below
@@ -605,10 +603,11 @@ figure up.
   `stream.code_log_max_bytes: 1073741824` before the first boot; the
   [replication guide](replication.md#what-the-code-logs-reservation-costs) has
   the table and what to do once the streams exist.
-- **The ceilings are fixed when the streams are created.** Moving the node to
-  a bigger volume, or setting one of these fields later, changes nothing about
-  streams that already exist; `crewlet retention set-capacity` is what changes a running
-  log's ceiling. A log derived from the disk that is created later (one a new
+- **These fields say what a log is made with.** Moving the node to a bigger
+  volume, or changing one of them in a node's file, changes nothing about
+  streams that already exist: [the whole fleet's
+  setting](retention.md#changing-a-logs-ceiling) does, while the company works. A
+  log derived from the disk that is created later (one a new
   version adds) is sized from what the existing logs' ceilings leave of that
   share, so logs that already hold all of it leave it the 1 GiB floor.
 

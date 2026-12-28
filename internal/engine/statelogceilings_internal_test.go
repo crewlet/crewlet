@@ -64,8 +64,8 @@ func TestTheGateReserveAtEveryFloorAbsorbsItsFleet(t *testing.T) {
 			floor := tierAFloor(t, keys, ceiling.Field, ceiling.Bytes)
 			if floor != ceiling.Floor {
 				t.Errorf("the register holds %s to a floor of %d and Tier A's "+
-					"validation to %d — the capacity verb and a refused boot "+
-					"would offer an operator a ceiling Tier A does not take",
+					"validation to %d — a refused boot would offer an operator "+
+					"a ceiling Tier A does not take",
 					ceiling.Field, ceiling.Floor, floor)
 			}
 			spec := domain.Stream()
@@ -946,8 +946,8 @@ func TestARestartSizesTheLogsAsTheFirstBootDid(t *testing.T) {
 // A BOOT THAT STILL CANNOT RESERVE ITS LOGS SAYS WHAT IT NEEDED, WHAT IT HAD
 // AND WHAT TO CHANGE, none of which the broker's refusal names.
 //
-// WHAT TO CHANGE is only what this node can reach: `crewlet retention
-// set-capacity` needs a node whose state logs are up, so it is never offered.
+// WHAT TO CHANGE is only what this node can reach: `crewlet fleet set` needs a
+// node whose state logs are up, so it is never offered.
 // WHERE THE CEILING CAME FROM is one of four facts: derived, set, the log's own
 // default scaled (the chat log's), or its own fixed default (the identity log's,
 // below the gibibyte scaling stops at), which is offered the smaller ceiling its
@@ -1041,15 +1041,15 @@ func TestARefusedReservationNamesWhatItNeededAndHad(t *testing.T) {
 				tc.log + " needed " + itoa(tc.needed) + " bytes",
 				"the broker had " + itoa(budget.Available()) + " bytes left",
 				"stream.store_dir (/var/lib/crewlet/stream)",
-				"the state logs that already exist keep the ceilings they were created with",
+				"the state logs that already exist keep the ceilings they have, whatever this node's file says",
 			}, tc.says...) {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("the refusal does not say %q:\n%v", want, err)
 				}
 			}
-			if strings.Contains(err.Error(), "set-capacity") {
-				t.Errorf("the refusal offers set-capacity, which this node cannot "+
-					"do:\n%v", err)
+			if strings.Contains(err.Error(), "fleet set") {
+				t.Errorf("the refusal offers `crewlet fleet set`, which this node "+
+					"cannot do:\n%v", err)
 			}
 			for _, untrue := range tc.never {
 				if strings.Contains(err.Error(), untrue) {
@@ -1325,4 +1325,38 @@ func TestAnUnsetChatCeilingIsTheDomainsBudget(t *testing.T) {
 				c.name, got.Bytes, got.Explicit, c.want, c.explicit)
 		}
 	}
+}
+
+// tierAFloor is the smallest value Tier A's own validation accepts for the
+// stream field named field — found by asking it, not by reading a constant —
+// bisected below accepted, a value it takes (the one an unset field derives,
+// which [TestEveryRegisteredDomainIsSizedFromTierA] holds it to taking).
+func tierAFloor(t *testing.T, keys map[string][]int, field string, accepted int64) int64 {
+	t.Helper()
+	index, found := keys[strings.TrimPrefix(field, "stream.")]
+	if !found {
+		t.Fatalf("%s is not a Tier A stream key", field)
+	}
+	accepts := func(v int64) bool {
+		boot := testBootstrap(t)
+		boot.Stream.StoreDir = t.TempDir()
+		reflect.ValueOf(&boot.Stream).Elem().FieldByIndex(index).SetInt(v)
+		return boot.Validate() == nil
+	}
+	// BISECTED between a byte, which no field accepts, and a value this
+	// one does.
+	low, high := int64(1), accepted
+	if accepts(low) || !accepts(high) {
+		t.Fatalf("%s accepts %v at 1 byte and %v at %d, so it has no floor "+
+			"between them", field, accepts(low), accepts(high), high)
+	}
+	for high-low > 1 {
+		mid := low + (high-low)/2
+		if accepts(mid) {
+			high = mid
+		} else {
+			low = mid
+		}
+	}
+	return high
 }

@@ -332,7 +332,7 @@ func TestANodeGoesBackFromAChangeThatNobodyKeeps(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				f := &goingBack{toldFleet: newToldFleet()}
 				e, _ := f.working(t, "node-a")
-				f.e, e.askedMode, e.orders.pause = e, statelog.ModeSeal, func() time.Duration { return pause }
+				f.e, e.askedMode, e.orders.pause = e, statelog.ModeMaintenance, func() time.Duration { return pause }
 				s := onTrial(t, e, "api.port")
 				checkedBy(t, e, func(ctx context.Context, file string) error {
 					if f.broken.Load() {
@@ -367,7 +367,7 @@ func TestANodeGoesBackFromAChangeThatNobodyKeeps(t *testing.T) {
 					says, on := f.says(t, "node-a")
 					stays, told := f.goes("node-a")
 					if !over.is() || !e.orders.down.is() || !on || says.Reason != coord.AwayRestart || says.By != "engine" ||
-						says.ByKind != iam.ActorSystem || says.Mode != string(statelog.ModeSeal) || !told || stays != nil {
+						says.ByKind != iam.ActorSystem || says.Mode != string(statelog.ModeMaintenance) || !told || stays != nil {
 						t.Errorf("it tries no more: %v, and says %+v; whoever runs it was told: %v, that it stays down for %+v",
 							over.is(), says, told, stays)
 					}

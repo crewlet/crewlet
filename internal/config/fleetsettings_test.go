@@ -75,9 +75,11 @@ func TestTheFleetHasWhatSomebodySetForIt(t *testing.T) {
 }
 
 // A VALUE THAT NO STREAM COULD HAVE IS REFUSED, by its setting and with what it may be, and with every other one in the
-// change. None is one: a zero, by which a node's file leaves a setting to somebody else, is null here.
+// change. None is one: a zero, by which a node's file leaves a setting to somebody else, is null here. A size is a number of
+// bytes, and said as somebody reads one.
 //
-// Mutations: let a zero in; take the fraction for a number of copies; drop a bound; stop at the first.
+// Mutations: let a zero in; take the fraction for a number of copies; drop a bound; stop at the first; say a size in bytes, or
+// not that it is one.
 func TestWhatNoFleetCanHaveIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -94,6 +96,9 @@ func TestWhatNoFleetCanHaveIsRefused(t *testing.T) {
 		{`{"stream": {"event_retention_hours": 0}}`, []string{"stream.event_retention_hours|out_of_range|give null"}},
 		{`{"stream": {"event_retention_hours": 0.2}}`, []string{"stream.event_retention_hours|out_of_range|at least 0.25"}},
 		{`{"stream": {"event_retention_hours": 1e12}}`, []string{"stream.event_retention_hours|out_of_range|at most 87600"}},
+		{`{"stream": {"usage_log_max_bytes": 5}}`, []string{"stream.usage_log_max_bytes|out_of_range|must be 64 MiB to 64 GiB, got 5 bytes"}},
+		{`{"stream": {"usage_log_max_bytes": 137438953472}}`, []string{"stream.usage_log_max_bytes|out_of_range|to 64 GiB, got 128 GiB"}},
+		{`{"stream": {"usage_log_max_bytes": "16GiB"}}`, []string{"stream.usage_log_max_bytes|shape|a number of bytes"}},
 		{`{"stream": 3}`, []string{"stream|shape|a block of settings"}},
 		{`{"stream": null}`, []string{"stream|shape|a block of settings"}},
 		{`{"stream": {"copies": 3}}`, []string{"stream.copies|unknown_field|crewlet fleet settings"}},
@@ -227,8 +232,8 @@ func TestEverySettingOfTheFleetIsANumber(t *testing.T) {
 			t.Errorf("%s is %s, from %v to %v", s.Path, s.Type, s.Minimum, s.Maximum)
 		}
 	}
-	if got := slices.Sorted(maps.Keys(seen)); !slices.Equal(got, fleetSettings) {
-		t.Errorf("the fleet has one value of %q, by the rules of %q", got, fleetSettings)
+	if got, want := slices.Sorted(maps.Keys(seen)), slices.Sorted(slices.Values(fleetSettings)); !slices.Equal(got, want) {
+		t.Errorf("the fleet has one value of %q, by the rules of %q", got, want)
 	}
 }
 

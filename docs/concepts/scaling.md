@@ -71,7 +71,7 @@ A node without `data` keeps a scratch store (deleted at every boot, no replicate
 - The executor log (the session each seat's box left, which the seat's next launch continues) is written and read through a data node too, the writes as the engine's own (see [below](#how-a-request-reaches-the-estate)).
 - What it publishes about its turns is kept in exactly one data node's event log ([custody](../guides/deployment.md#custody-the-rows-of-a-node-without-data)).
 - It joins no **fleet-wide consumer group** whose handler needs data (the custody group and each domain's wake feed), because a group any node may attach hands a message to whichever member takes it first, and a stateless member would answer from nothing. It takes its share of the one that does not, inbound notifications. One table, held against the code in both directions, says which each group is (`internal/engine/groups.go`).
-- It is never counted as a copy: the trim, the eviction gate and the search fan-out read the role off the presence lease; the capacity handshake reads the role AND the broker kind (a broker member counts whatever its roles, and a presence that does not say counts as one; see [who has to acknowledge](../guides/retention.md#who-has-to-acknowledge)).
+- It is never counted as a copy: the trim, the eviction gate and the search fan-out read the role off the presence lease.
 
 Use it for a small, disposable agent host: [Running a Fleet](../guides/fleet.md#nodes-that-hold-no-data) and [ADR-0025](https://github.com/crewlet/crewlet/blob/main/adr/0025-a-node-without-data-reaches-the-estate-through-one-that-holds-it.md).
 
@@ -330,8 +330,8 @@ flowchart TD
     to store the barrier on the log every node appends to (`broker_refused`: a
     sealed stream, a store with no resources left); the one member a log is
     stored on did not complete the barrier's write in time (`broker_stalled`:
-    every node's barrier waits on that member's disk); the fleet is in a
-    capacity window (`maintenance`).
+    every node's barrier waits on that member's disk); the fleet is in
+    [maintenance mode](object-store.md#maintenance-mode) (`maintenance`).
   - The next node is handed what the read already paid for (the barrier, the
     position it waited its read budget for), so a walk past every data node
     appends one barrier and waits one read budget.
@@ -823,7 +823,6 @@ Each is a real window, not a theoretical one:
 - **Per-company singletons remain singletons.** They sit behind leases so any node can host them, but the scheduler tick, the launch-node watch and the object store's collector are each one logical instance at a time; a fleet does not parallelise them. Boxes are the exception: every node polls the boxes on its own host, under no duty.
 - **Chatlet reaches a person who is not looking at it on their own devices alone**: the laptops and phones [they turned notifications on in](humans-in-the-org.md#on-a-laptop-or-a-phone). There is no email and no SMS, whatever the node count. See [Chatlet § What is not here](chatlet.md#what-is-not-here).
 - **A rolling upgrade across a protocol bump has a visible outage window**, and a rollback across one needs a full drain. See [Mixed-version fleets](seat-ownership.md#mixed-version-fleets).
-- **A log's ceiling is changed on a fleet of at most 16 member and data nodes.** A capacity window names every node that could hold its request, and every data node's boot reads the window at the read term, so its record is held to a small value that sixteen participants fill; on a larger fleet the verb opens no window and says how many take part. A node id gone for good (a fleet scaled down, a host rebuilt under a new id) is retired once and counts no more. See [Who has to acknowledge](../guides/retention.md#who-has-to-acknowledge).
 
 ---
 

@@ -73,8 +73,10 @@ type FleetSettingState struct {
 	Since time.Time `json:"since,omitzero"`
 
 	// Waits is a sentence on what has to come first, empty where nothing does: they all have it, or the
-	// next one is on its way.
-	Waits string `json:"waits,omitempty"`
+	// next one is on its way. HoldsMore is whether that is for the streams to hold less than they do, which
+	// is no fault and nobody's to see to.
+	Waits     string `json:"waits,omitempty"`
+	HoldsMore bool   `json:"holds_more,omitempty"`
 
 	// Extra is what a later build says of it that this one can't read.
 	Extra map[string]json.RawMessage `json:"-"`
@@ -148,7 +150,7 @@ const (
 	// the kind, given at its longest, takes less than one kilobyte.
 	MaxFleetSettingsBytes = 8 << 10
 
-	// MaxFleetSettingStates is the most settings a state names, twice what there are of the kind.
+	// MaxFleetSettingStates is the most settings a state names, nearly twice what there are of the kind.
 	MaxFleetSettingStates = 32
 
 	// MaxFleetSettingPathBytes is the longest path that one of them goes by.

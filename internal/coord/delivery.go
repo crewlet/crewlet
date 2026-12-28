@@ -3,6 +3,7 @@ package coord
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -38,20 +39,16 @@ type Deliveries interface {
 	MarkEdgeServing(ctx context.Context, rec EdgeRecord) (EdgeRecord, bool, error)
 }
 
-// EdgeRecord is when the fleet's webhook edge last served, and the last span
-// in which no node served for at least [EdgeAwayThreshold], every instant the
-// delivery memory's own, as a delivery's is, so the two compare on one clock
-// (ADR-0210).
+// EdgeRecord is when the fleet's webhook edge last served, and the spans in which no
+// node served for at least [EdgeAwayThreshold], every instant the delivery memory's own,
+// as a delivery's is, so the two compare on one clock (ADR-0210).
 type EdgeRecord struct {
 	// StoredAt is the instant the memory took this revision: when a node
 	// last reported its edge serving. Zero on a write's answer; not encoded.
 	StoredAt Stored[InDeliveries] `json:"-"`
-	// AwayFrom and AwayUntil bound the last long absence; zero for none.
-	// AwayFrom is the stamp of the revision before it; AwayUntil is written
-	// zero beside it, read as the stamp of the revision that ended it, and
-	// carried forward after.
-	AwayFrom  Stored[InDeliveries] `json:"away_from,omitzero"`
-	AwayUntil Stored[InDeliveries] `json:"away_until,omitzero"`
+	// Absences are the long ones that still say something, the newest last
+	// ([EdgeRecord.WentAway]).
+	Absences []EdgeAbsence `json:"absences,omitempty"`
 	// RememberedSince is when the memory began, a failure older than it
 	// may have been taken unremembered: written zero, read as the first
 	// revision's stamp, and carried forward after.
@@ -60,18 +57,52 @@ type EdgeRecord struct {
 	Version uint64 `json:"-"`
 }
 
-// Away reports whether the record holds a long absence.
-func (r EdgeRecord) Away() bool {
-	return !r.AwayFrom.IsZero() && r.AwayUntil.Since(r.AwayFrom) >= EdgeAwayThreshold
+// EdgeAbsence is a span in which no node served.
+type EdgeAbsence struct {
+	// From is the stamp of the revision before it. Until is written zero beside it, read
+	// as the stamp of the revision that ended it, and carried forward after.
+	From  Stored[InDeliveries] `json:"from,omitzero"`
+	Until Stored[InDeliveries] `json:"until,omitzero"`
 }
 
-// Validate refuses a record whose absence has no start or runs backwards.
+// Lasted is how long it was.
+func (a EdgeAbsence) Lasted() time.Duration { return a.Until.Since(a.From) }
+
+// WentAway is r with the absence that its next write ends, on the memory's clock read as now.
+//
+// A LONGER ONE STAYS BESIDE IT, for a vendor that gives up only after that long: the new one
+// says nothing of such a vendor. One no longer than the new one says nothing more, and one
+// that ended a [DeliveryRetention] ago nothing at all.
+func (r EdgeRecord) WentAway(now StoreNow[InDeliveries]) EdgeRecord {
+	kept := slices.DeleteFunc(slices.Clone(r.Absences), func(a EdgeAbsence) bool {
+		return a.Until.StoodFor(now, DeliveryRetention) || r.StoredAt.StoodFor(now, a.Lasted())
+	})
+	r.Absences = slices.Concat(kept, []EdgeAbsence{{From: r.StoredAt}})
+	return r
+}
+
+// Away is the newest absence that lasted at least that long, and false for none.
+func (r EdgeRecord) Away(long time.Duration) (EdgeAbsence, bool) {
+	for _, a := range slices.Backward(r.Absences) {
+		if a.Lasted() >= long {
+			return a, true
+		}
+	}
+	return EdgeAbsence{}, false
+}
+
+// Validate refuses a record with an absence that has no start or runs backwards, or one
+// before the newest that has no end.
 func (r EdgeRecord) Validate() error {
-	switch {
-	case r.AwayFrom.IsZero() && !r.AwayUntil.IsZero():
-		return errors.New("coord: an edge record's absence ends with no start")
-	case !r.AwayUntil.IsZero() && r.AwayUntil.Before(r.AwayFrom):
-		return errors.New("coord: an edge record's absence ends before it begins")
+	for i, a := range r.Absences {
+		switch {
+		case a.From.IsZero():
+			return errors.New("coord: an edge record's absence has no start")
+		case a.Until.IsZero() && i < len(r.Absences)-1:
+			return errors.New("coord: an edge record's absence has no end, and another came after it")
+		case !a.Until.IsZero() && a.Until.Before(a.From):
+			return errors.New("coord: an edge record's absence ends before it begins")
+		}
 	}
 	return nil
 }
@@ -83,8 +114,9 @@ func (r EdgeRecord) Resolved(at Stored[InDeliveries]) EdgeRecord {
 	if r.RememberedSince.IsZero() {
 		r.RememberedSince = at
 	}
-	if !r.AwayFrom.IsZero() && r.AwayUntil.IsZero() {
-		r.AwayUntil = at
+	if n := len(r.Absences); n > 0 && r.Absences[n-1].Until.IsZero() {
+		r.Absences = slices.Clone(r.Absences) // The caller's own stays as it wrote it.
+		r.Absences[n-1].Until = at
 	}
 	return r
 }

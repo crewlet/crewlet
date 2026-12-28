@@ -104,8 +104,8 @@ func TestAFleetOrderIsSentAsItWasTyped(t *testing.T) {
 		want string
 	}{
 		{[]string{"restart", "node-b", conf}, "/fleet/restart/node-b?confirm=node-b"},
-		{[]string{"restart", "node-b", "-mode", "seal", "-now", conf},
-			"/fleet/restart/node-b?confirm=node-b&mode=seal&now=true"},
+		{[]string{"restart", "node-b", "-mode", "maintenance", "-now", conf},
+			"/fleet/restart/node-b?confirm=node-b&mode=maintenance&now=true"},
 		{[]string{"drain", "node-b", conf, "-force"}, "/fleet/drain/node-b?confirm=node-b&force=true"},
 		{[]string{"start", "node-b", conf, "-mode", "normal"}, "/fleet/start/node-b?confirm=node-b&mode=normal"},
 		{[]string{"stop", "node-b", conf}, "/fleet/stop/node-b?confirm=node-b"},
@@ -121,7 +121,7 @@ func TestAFleetOrderIsSentAsItWasTyped(t *testing.T) {
 	}
 	asked := len(node.asked)
 	for _, args := range [][]string{
-		{"drain", "node-b", conf, "-mode", "seal"},
+		{"drain", "node-b", conf, "-mode", "maintenance"},
 		{"stop", "node-b", conf, "-mode", "normal"},
 		{"start", "node-b", conf, "-now"},
 		{"start", "node-b", conf, "-force"},

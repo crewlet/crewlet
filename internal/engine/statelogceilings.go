@@ -27,8 +27,9 @@ import (
 // new log could sit outside. A registered domain with no Tier A ceiling fails
 // the boot naming itself. Sizing decides only what a MISSING stream is created
 // with: a booting node is not a stream's configuration writer, so an existing
-// log keeps its ceiling (resizing is the capacity operation's) and counts at it,
-// and a log created beside it gets what it leaves ([fitCeilings]).
+// log keeps its ceiling (a size for the whole fleet is brought about once a node
+// runs, fleetsizes.go) and counts at it, and a log created beside it gets what it
+// leaves ([fitCeilings]).
 
 // domainCeiling is one domain's stream ceiling and where Tier A puts it.
 type domainCeiling struct {
@@ -96,8 +97,8 @@ const StreamBudgetShare = 0.625
 // tracker's, knowledge base's, code, artifacts, artifact datastore's and
 // chat's), below which such a log refuses appends within a week of a company
 // starting. It is where SCALING stops and nobody else's floor: other
-// fields go down to 64 MiB, scaling never raises a smaller ask, and the
-// capacity verb holds a target to the log's own field floor ([capacityBounds]).
+// fields go down to 64 MiB, scaling never raises a smaller ask, and a size for
+// the whole fleet is held to the log's own field.
 const MinDomainCeiling int64 = 1 << 30
 
 // tierACeiling is where Tier A puts domain's ceiling with free bytes of headroom.
@@ -243,8 +244,8 @@ func sizeCeilings(ctx context.Context, host domainHost, stream config.Stream,
 					"absent: if it exists, every log this boot creates is "+
 					"sized without knowing what it holds, and keeps the "+
 					"ceiling that gives it — larger or smaller than a boot "+
-					"that read it would make — until `crewlet retention "+
-					"set-capacity` changes it once this node is up")
+					"that read it would make — until `crewlet fleet set` "+
+					"gives it another once this node is up")
 		case read.found:
 			held[read.domain.Name()] = read.holds
 			holding += read.holds
@@ -301,8 +302,8 @@ func sizeCeilings(ctx context.Context, host domainHost, stream config.Stream,
 			"detail", "the state logs that already exist hold more of their "+
 				"share than this sizing would give them, so a log created now "+
 				"is sized from what they leave rather than from what it asked "+
-				"for; once this node is up, `crewlet retention set-capacity` "+
-				"gives an existing log's reservation back and raises this one")
+				"for; once this node is up, `crewlet fleet set` gives an "+
+				"existing log a smaller size and this one a larger")
 	}
 	return sized, nil
 }
@@ -488,6 +489,26 @@ func proportion(part, num, whole int64) int64 {
 	return int64(q)
 }
 
+// ceilingField is the setting of a log's ceiling, "" for a domain the register
+// doesn't hold. Neither the field's value nor the volume decides which it is.
+func ceilingField(domain statelog.Domain) string {
+	entry, found := registrationFor(domain.Name())
+	if !found || entry.Ceiling == nil {
+		return ""
+	}
+	return entry.Ceiling(config.Stream{}, 0).Field
+}
+
+// ceilingSetting is the setting that gives the log called stream its ceiling, "" for one that no domain has.
+func ceilingSetting(stream string) string {
+	for _, entry := range register() {
+		if entry.Domain.Stream().Name == stream {
+			return ceilingField(entry.Domain)
+		}
+	}
+	return ""
+}
+
 // streamVolume is the directory whose volume the state logs' ceilings are
 // derived from: the stream's own directory when an embedded broker keeps one,
 // the volume a full log fills and the broker's cap is taken from. An in-memory
@@ -535,10 +556,10 @@ func (s *stateLog) specOf(domain statelog.Domain) (statelog.StreamSpec, domainCe
 // and what sets that limit, and the Tier A field the ceiling came from, as SET,
 // DERIVED, SCALED ([domainCeiling.Scales]) or FIXED, since each bounds a
 // smaller ceiling differently, down to the FIELD's floor. Remedies are only
-// those this node can reach: `crewlet retention set-capacity` needs the state
-// logs up, which every mode starts, so it would fail too; "more room" quotes
-// [BrokerFloor]'s least so one addition suffices. The budget is read AGAIN here: logs created since sizing have
-// reserved, and what matters is what the broker had when it said no.
+// those this node can reach: another size for the whole fleet takes a node that
+// runs, and this may be the only one; "more room" quotes [BrokerFloor]'s least so
+// one addition suffices. The budget is read AGAIN here: logs created since sizing
+// have reserved, and what matters is what the broker had when it said no.
 func (s *stateLog) storageRefused(ctx context.Context, host domainHost,
 	spec statelog.StreamSpec, domain statelog.Domain, ceiling domainCeiling, cause error) error {
 
@@ -575,17 +596,15 @@ func (s *stateLog) storageRefused(ctx context.Context, host domainHost,
 	}
 	return fmt.Errorf("engine: the broker refused to reserve the %s log's "+
 		"ceiling: %s needed %d bytes and %s. %s. %s; the state logs that already "+
-		"exist keep the ceilings they were created with, and no Tier A setting "+
-		"changes them: %w",
+		"exist keep the ceilings they have, whatever this node's file says: %w",
 		domain.Name(), spec.Name, ceiling.Bytes, had, from, remedy, cause)
 }
 
 // roomLeft is what the broker had to reserve when it refused, in an operator's
 // terms: what is left, what of the limit is reserved, the limit, and who sets it.
 //
-// One sentence for both refusals, [stateLog.storageRefused] and
-// [Engine.capacityRefusal], so the two cannot drift. PURE over its inputs: the
-// numbers quoted are the numbers that decided, never a second live read. The
+// PURE over its inputs: the numbers quoted are the numbers that decided, never a
+// second live read. The
 // three cases never collapse: an unread limit is not a zero, and a broker that
 // states none still has server caps this client cannot see.
 func roomLeft(budget jetstream.StorageBudget, readErr error, volume string) string {

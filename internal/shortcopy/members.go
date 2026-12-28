@@ -32,9 +32,10 @@ type Copy struct {
 	// what all of them take.
 	Last  uint64 `json:"last"`
 	Bytes uint64 `json:"bytes"`
-	// MaxAge is how long its server keeps what it holds, 0 for as long as it is wanted: one that refused a change of the stream for
-	// itself goes on with what it had.
-	MaxAge time.Duration `json:"max_age"`
+	// MaxAge is how long its server keeps what it holds, 0 for as long as it is wanted, and MaxBytes the most that it lets it take, 0
+	// for no limit: one that refused a change of the stream for itself goes on with what it had.
+	MaxAge   time.Duration `json:"max_age"`
+	MaxBytes int64         `json:"max_bytes"`
 	// Stopped is whether its server no longer writes it, until its node starts again.
 	Stopped bool `json:"stopped"`
 	// Whole is whether it is known to hold all that any other copy does: false too where the member that answers
@@ -112,8 +113,8 @@ func (r *record) surely(stream string, member peerID) bool {
 func (r *record) memberOf(member peerID, node string, has store, copies map[string]streamCopy) Member {
 	m := Member{Node: node, Limit: has.limit, Stored: has.stored, Reserved: has.reserved, Copies: make(map[string]Copy, len(copies))}
 	for stream, c := range copies {
-		m.Copies[stream] = Copy{Last: c.last, Bytes: c.bytes, MaxAge: c.keepsFor, Stopped: c.writes == writingStopped,
-			Whole: r.surely(stream, member)}
+		m.Copies[stream] = Copy{Last: c.last, Bytes: c.bytes, MaxAge: c.keepsFor, MaxBytes: c.ceiling,
+			Stopped: c.writes == writingStopped, Whole: r.surely(stream, member)}
 	}
 	return m
 }

@@ -265,8 +265,17 @@ func (a emailAccounts) At(ctx context.Context, address mailtext.Address) (accoun
 	if err != nil || row.Kind != iam.KindPerson || row.Stage != iam.StageActive {
 		return "", "", err
 	}
-	// A turn works for a seat, so somebody whose seat the company has given up has none here.
-	if seat := c.Org.SeatByHandle(row.Seat); seat == nil || !seat.IsHuman() {
+	// A turn works for a seat, so somebody whose seat the company has given up has none here. THAT
+	// IS A NO FOR GOOD, so as in [emailWho.Target] only a server says it that runs the settings the
+	// whole fleet is to run: one that is behind may know the account and not yet its seat.
+	isTheirs := func(c *Company) bool { seat := c.Org.SeatByHandle(row.Seat); return seat != nil && seat.IsHuman() }
+	if row.Seat != "" && !isTheirs(c) {
+		if c, err = a.engine.servedFleetRevision(ctx); err != nil {
+			return "", "", fmt.Errorf("this server may not have the newest settings, so it can't say that "+
+				"the company has given up a seat: %w", err)
+		}
+	}
+	if !isTheirs(c) {
 		return "", "", nil
 	}
 	// THE VERY ADDRESS, for the one that was looked up is without its plus tag, and what

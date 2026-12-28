@@ -139,6 +139,10 @@ type Drawn struct {
 	// and not only words like those, is for Files to say.
 	Body  string
 	Files []Placed `json:",omitempty"`
+
+	// Blanks are the ids in it that an earlier request brings, which stand in the address and
+	// the body as their names in braces.
+	Blanks []Blank `json:",omitempty"`
 }
 
 // Draw fills r as [Caller.Send] does, and sends nothing.

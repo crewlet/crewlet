@@ -121,13 +121,15 @@ func TestANodesSettingsArePrinted(t *testing.T) {
 		asks, printed string
 	}{
 		{nil, `{"node": "node-b", "file": "/srv/b.yaml", "effective": [` + roles + `, {"path": "node.id", "value": "node-b",
-			"from": "environment", "by": "CREWLET_NODE_ID"}, {"path": "stream.replicas", "value": 3, "from": "fleet"}],
+			"from": "environment", "by": "CREWLET_NODE_ID"}, {"path": "stream.replicas", "value": 3, "from": "fleet"},
+			{"path": "stream.store_max_bytes", "value": 17179869184, "from": "file"}],
 			"refusal": null}`, "?defaults=false",
 			"node-b reads /srv/b.yaml as it starts.\n\n" +
-				"SETTING          VALUE     FROM\n" +
-				"node.roles       [\"data\"]  -roles\n" +
-				"node.id          node-b    CREWLET_NODE_ID\n" +
-				"stream.replicas  3         the whole fleet\n\n" +
+				"SETTING                 VALUE     FROM\n" +
+				"node.roles              [\"data\"]  -roles\n" +
+				"node.id                 node-b    CREWLET_NODE_ID\n" +
+				"stream.replicas         3         the whole fleet\n" +
+				"stream.store_max_bytes  16 GiB    the file\n\n" +
 				"Every other setting is at its default, which -all lists.\n"},
 		{[]string{"-all"}, `{"node": "node-b", "file": "/srv/b.yaml", "effective": [{"path": "node.managed_by", "value": "",
 			"from": "somewhere new"}], "refusal": {"detail": "Ansible writes it.", "hint": "Ask Ansible."}}`, "",

@@ -396,7 +396,7 @@ func TestAnAdmissionIsWithdrawnOnAShareNoGiveBackCanSpend(t *testing.T) {
 	done()
 	if err := e.withdraw(ctx); err != nil {
 		t.Fatalf("withdraw after the give-backs spent their allowance: %v — the "+
-			"admission has no TTL, and an operator now has to exclude this node", err)
+			"admission has no TTL, and stands until a process of this node takes it back", err)
 	}
 	admissions, err := fleet.Admissions(t.Context())
 	if err != nil {
