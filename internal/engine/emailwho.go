@@ -169,14 +169,12 @@ func (w *emailWho) Writer(ctx context.Context, p mailproof.Result) (email.Party,
 
 // provenBy names what proves the writer, and nothing where nothing does.
 func provenBy(p mailproof.Result) string {
-	holds := func(proof mailproof.Proof) bool {
-		return proof.Verdict == mailproof.VerdictPass && proof.Aligned == mailproof.Yes
-	}
+	proves := func(proof mailproof.Proof) bool { return proof.Proves() == mailproof.Yes }
 	var by []words.Said
-	if holds(p.SPF) {
+	if proves(p.SPF) {
 		by = append(by, "SPF")
 	}
-	if slices.ContainsFunc(p.Signatures, holds) {
+	if slices.ContainsFunc(p.Signatures, proves) {
 		by = append(by, "DKIM")
 	}
 	if len(by) == 0 {
