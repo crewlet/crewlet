@@ -1,0 +1,60 @@
+name: try
+# TEMPORARY, this branch only: a tree's own cases on the runners.
+on:
+  push:
+    branches: [tmp/rebuilt-join]
+permissions:
+  contents: read
+jobs:
+  try:
+    name: try ${{ strategy.job-index }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        what:
+          - 'suite ./internal/statelog/... ./internal/api ./internal/assistant/... ./cmd/crewlet'
+          - 'lint ./internal/statelog/... ./internal/engine ./internal/api/... ./internal/assistant/... ./cmd/crewlet'
+          - 'gates'
+          - 'race ./internal/engine StoppedIsStarted|ForcedPast|NamesOnlyWhat|EvictedComes|BesideTheOthers|FirstRecordOpens|NeverStopped|BeforeTheRestore|AnotherSize|TestANodeAsks|EveryRegisteredLog 1'
+          - 'dash'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: rig
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: tree
+          ref: 0d3a08886f534bc71ea15e35483f93623b75cdda
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: tree/go.mod
+          cache: false
+      - name: try it
+        working-directory: tree
+        env:
+          WHAT: ${{ matrix.what }}
+          JOB: ${{ strategy.job-index }}
+        run: |
+          # shellcheck disable=SC2086 # WHAT is a list of arguments
+          set -o pipefail
+          bash ../rig/try.sh $WHAT 2>&1 | grep --line-buffered -v '^go: ' | tee "/tmp/try-$JOB.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: try-${{ strategy.job-index }}
+          path: /tmp/try-*.txt
+  sum:
+    needs: try
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: all
+          merge-multiple: true
+      - run: for f in all/*.txt; do echo "##### $f"; head -c 15000 "$f"; echo; done
