@@ -125,11 +125,13 @@ func TestOnlyTheServerThatTheNameLeadsToIsAsked(t *testing.T) {
 // on the node's goroutines while the case changes it, so it has a lock.
 type mailWorld struct {
 	mu sync.Mutex
-	// has is what the DNS has, by type and name. silent is that no DNS server answers, and drops
-	// the type of a question that it says nothing to until nobody waits any more.
-	has    map[string][]string
-	silent bool
-	drops  string
+	// has is what the DNS has, by type and name, and answers how long it takes to say so. silent
+	// is that no DNS server answers, and drops the type of a question that it says nothing to
+	// until nobody waits any more.
+	has     map[string][]string
+	answers time.Duration
+	silent  bool
+	drops   string
 	// cards is what the machine's network cards have, and from the address that others see.
 	cards []netip.Addr
 	from  netip.Addr
@@ -241,9 +243,15 @@ func (o *mailWorld) box(_ context.Context, _ *Company, to netip.AddrPort) (sandb
 }
 
 func (o *mailWorld) ask(ctx context.Context, kind, name string) ([]string, error) {
-	var drops string
-	if o.is(func(o *mailWorld) { drops = o.drops }); drops == kind {
-		<-ctx.Done()
+	var comes <-chan time.Time
+	o.is(func(o *mailWorld) {
+		if o.drops != kind {
+			comes = time.After(o.answers)
+		}
+	})
+	select {
+	case <-ctx.Done():
+	case <-comes:
 	}
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -1125,7 +1133,7 @@ func TestADroppedQuestionIsWaitedForOnce(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		e, o := aMailServer(t, coordmem.NewFleet(), "node-a")
-		o.is(func(o *mailWorld) { o.drops = "TXT" })
+		o.is(func(o *mailWorld) { o.drops, o.answers = "TXT", 10*time.Millisecond })
 		ctx, leave := context.WithCancel(t.Context())
 		time.AfterFunc(time.Second, leave)
 		if _, err := e.EmailState(ctx); err != nil {
