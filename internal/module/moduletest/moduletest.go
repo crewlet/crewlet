@@ -149,6 +149,20 @@ var (
 	Ads string
 )
 
+// Clubs is the [Club] with two products: its bar, which goes out with whoever signed in to
+// the club, and its shop, which somebody signs in to for itself, as the club's app.
+func Clubs() string {
+	return Bundle(strings.Replace(Club, "\nhosts:", "\nproducts: [club_bar, club_shop]\nhosts:", 1),
+		map[string]string{"club_bar": bar, "club_shop": shop})
+}
+
+var (
+	//go:embed club_bar.yaml
+	bar string
+	//go:embed club_shop.yaml
+	shop string
+)
+
 // bundled begins the file of a product in a [Bundle], and its name follows. It is a line of
 // YAML that says nothing.
 const bundled = "\n#### "

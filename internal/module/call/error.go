@@ -55,6 +55,10 @@ type Error struct {
 	// for any other: what a person pastes anew where the no is clear.
 	Spent string
 
+	// SignIn says that the request went out with a person's sign-in, or was to: a no to
+	// that is put right by signing in again.
+	SignIn bool
+
 	// Unsure is a write that may have been done all the same: it went out,
 	// and no answer or only a gateway's came back.
 	Unsure bool
@@ -112,6 +116,8 @@ func (e *Error) Error() string {
 		fmt.Fprintf(&b, "%d, %s", e.Status, meaning[e.Outcome])
 	case e.Outcome == module.Busy:
 		b.WriteString("not sent, " + meaning[module.Busy])
+	case e.Outcome == module.Refused:
+		b.WriteString("not sent, " + meaning[module.Refused])
 	default:
 		b.WriteString("no answer")
 	}

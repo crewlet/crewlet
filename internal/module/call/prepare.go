@@ -65,6 +65,9 @@ type prepared struct {
 	// caller whose place that is: a product's request may carry its base's.
 	secrets []string
 	fetched map[fetchedAt]fetch
+
+	// tokens are those of a person's sign-in in it, by whose that is.
+	tokens map[*Caller]signed
 }
 
 type fetchedAt struct {
@@ -72,11 +75,20 @@ type fetchedAt struct {
 	place string
 }
 
-// forget drops what was fetched for p, which its vendor refused, where that is still held.
-func (p *prepared) forget() {
+// forget drops what p went out with and its vendor refused, where that is still held, and
+// reports whether there may be another for the next try.
+func (p *prepared) forget(ctx context.Context) bool {
+	another := len(p.fetched) > 0
 	for at, f := range p.fetched {
 		at.by.fetches.drop(f)
 	}
+	for _, t := range p.tokens {
+		if t.refused != nil {
+			t.refused(ctx, t.text)
+			another = true
+		}
+	}
+	return another
 }
 
 // secret marks v, and the form a query gives it, as not to come back.
@@ -289,6 +301,10 @@ func (c *Caller) value(ctx context.Context, p *prepared, to For, place string) (
 	}
 	if p == nil {
 		p = &prepared{}
+	}
+	if c.signsIn(place) {
+		token, ok, err := c.signedIn(ctx, p, place)
+		return token, ok, err
 	}
 	if i, all, part := c.def.Issued(place); i != nil {
 		text, err := c.credential(ctx, p, For{Agent: agent, brought: to.brought}, all, i)

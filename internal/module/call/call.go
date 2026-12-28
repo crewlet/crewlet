@@ -66,6 +66,11 @@ type Options struct {
 	// a product's. What that keeps is so fetched and held once for all that rest on it.
 	Base *Caller
 
+	// SignIn is how the company's sign-in stands, where a person of it signs in at the
+	// vendor ([module.Definition.SignIn]). It is asked for every request, and answers nil
+	// where nobody did. Nil itself is for a caller that nobody can sign in for.
+	SignIn func(ctx context.Context) (*SignIn, error)
+
 	// NotYet reports whether a vendor's no to a credential for agent says nothing yet:
 	// a change of what it may do is still being applied there, or it never got in. Nil
 	// where nobody can tell, and a no is then a no.
@@ -86,6 +91,7 @@ type Caller struct {
 	connection string
 	stored     func(ctx context.Context, agent, place string) (any, bool, error)
 	base       *Caller // nil for a module's own
+	signIn     func(ctx context.Context) (*SignIn, error)
 	notYet     func(ctx context.Context, agent string) (bool, error)
 	keeper     Keeper
 	auths      map[string]*module.Auth
@@ -114,8 +120,8 @@ func New(o Options) (*Caller, error) {
 		return nil, errors.New("call: a product's caller needs that of the connection it rests on, and no other has one")
 	}
 	c := &Caller{
-		def: o.Definition, connection: o.Connection, stored: o.Stored, base: o.Base, notYet: o.NotYet, keeper: o.Keeper,
-		auths:  map[string]*module.Auth{},
+		def: o.Definition, connection: o.Connection, stored: o.Stored, base: o.Base,
+		signIn: o.SignIn, notYet: o.NotYet, keeper: o.Keeper, auths: map[string]*module.Auth{},
 		public: unfollowed(httpx.Guarded(Timeout)), given: unfollowed(httpx.Client(Timeout)),
 		limit: httpx.VendorRateLimit(), now: time.Now, pause: httpx.Sleep,
 		held: map[string]time.Time{},
@@ -204,8 +210,7 @@ func (c *Caller) send(ctx context.Context, o outgoing, prepare func() (*prepared
 			return answer, nil
 		}
 		switch {
-		case failed.Outcome == module.Refused && len(p.fetched) > 0 && !renewed:
-			p.forget()
+		case failed.Outcome == module.Refused && !renewed && p.forget(ctx):
 			renewed = true
 			continue
 		case failed.Outcome == module.Busy:
@@ -285,7 +290,7 @@ func (c *Caller) once(ctx context.Context, p *prepared) (*Answer, *Error) {
 }
 
 func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
-	failed := &Error{Method: p.method, Address: p.shown, Outcome: module.Down, Spent: p.spends}
+	failed := &Error{Method: p.method, Address: p.shown, Outcome: module.Down, Spent: p.spends, SignIn: len(p.tokens) > 0}
 	resp, sent, err := c.deliver(ctx, p)
 	switch {
 	case errors.Is(err, errAstray), errors.Is(err, httpx.ErrNotPublic):
