@@ -1327,17 +1327,26 @@ func TestOnAgainWhatWaitedMovesOn(t *testing.T) {
 				w.changes.since()
 				noBytes()
 				silence()
-				w.bookPasses(3 * time.Hour)
+				w.sleeps(2 * emailEvery)
 				if made, shown := w.changes.since(), w.judge.since(); len(made)+len(shown) > 0 {
 					t.Errorf("while email was off: %+v, and %d checks", made, len(shown))
 				}
 
 				on()
-				w.sleeps(emailEvery)
+				w.sleeps(emailEvery) // No claim that was made before is over by itself yet.
+				last := w.servers[len(w.servers)-1]
 				for domain, id := range ids {
-					if m := w.servers[len(w.servers)-1].message(id); m.State != email.StateDelivered {
-						t.Errorf("a minute after email is on again the one to %s is %q for %q", domain, m.State, m.Reason)
+					want := email.StateDelivered
+					if domain == "silent.example" { // It may have arrived, so its next try keeps its pause.
+						want = email.StateWaiting
 					}
+					if m := last.message(id); m.State != want {
+						t.Errorf("a minute after email is on again the one to %s is %q for %q, want %q", domain, m.State, m.Reason, want)
+					}
+				}
+				w.bookPasses(time.Hour)
+				if m := last.message(ids["silent.example"]); m.State != email.StateDelivered {
+					t.Errorf("one that may have arrived is %q an hour later", m.State)
 				}
 				if want := map[string]int{"Answer A.": 1, "Answer B.": 1, "Answer C.": 2, "Answer D.": 1, "Answer E.": 1}; !maps.Equal(w.outside.arrived, want) {
 					t.Errorf("%v arrived, want %v", w.outside.arrived, want)
