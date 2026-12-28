@@ -9,14 +9,21 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
+	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode"
 
+	"github.com/google/uuid"
+	"golang.org/x/term"
+
+	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -51,7 +58,6 @@ type listedEmail struct {
 	At       time.Time `json:"at"`
 	AnswerBy time.Time `json:"answer_by"`
 	Late     bool      `json:"late"`
-	Tries    int       `json:"tries"`
 	Size     int64     `json:"size"`
 }
 
@@ -86,9 +92,14 @@ func (m listedEmail) with() string {
 // render prints what a list shows of an email.
 func (m listedEmail) render(w io.Writer) {
 	fmt.Fprintf(w, "%s  %s  %s\n", stampOrDash(m.At), printed(m.Agent), printed(m.State))
+	wide := columns(w) - len("  subject  ")
 	line := func(name, text string) {
-		if text != "" {
-			fmt.Fprintf(w, "  %-8s %s\n", name, text)
+		if text == "" {
+			return
+		}
+		for _, piece := range wrapped(text, wide) {
+			fmt.Fprintf(w, "  %-8s %s\n", name, piece)
+			name = "" // of what is left of it
 		}
 	}
 	if m.Out {
@@ -192,26 +203,32 @@ func emailList(environ config.Source, args []string, stdout, stderr io.Writer) e
 }
 
 func emailShow(environ config.Source, args []string, stdout, stderr io.Writer) error {
-	id, rest := splitSubject(args)
-	if id == "" {
+	subject, rest := splitSubject(args)
+	id, err := uuid.Parse(subject)
+	if err != nil {
+		// NOT ASKED OF THE NODE, whose URL every proxy on the way writes down: what stands here is
+		// an address, as often as not.
 		fmt.Fprintln(stderr, "usage: crewlet email show ID [-original FILE] [-json]")
-		return errors.New("name an email by its id, which `crewlet email list` prints")
+		return errors.New("name an email by its id, which `crewlet email list` prints. " +
+			"The emails of one address come with `crewlet email list -address ADDRESS`")
 	}
 	var original *string
 	var asJSON *bool
 	client, err := nodeClientFor(environ, rest, "email show", stderr, func(fs *flag.FlagSet) {
-		original = fs.String("original", "", "write the email as it came to this new file, and print nothing of it")
+		original = fs.String("original", "", "write the email itself to this new file, and print nothing of it")
 		asJSON = fs.Bool("json", false, "print the node's answer as JSON, for a script")
 	})
 	if err != nil {
 		return err
 	}
-	ctx, at := context.Background(), "/email/messages/"+url.PathEscape(id)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	at := "/email/messages/" + id.String()
 	if *original != "" {
 		if err := client.saveOriginal(ctx, at+"/original", *original); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "The email as it came is in %s. Its writer made it: open it only with a program that a "+
+		fmt.Fprintf(stdout, "The email is in %s, as it came or as it was to leave. Open it only with a program that a "+
 			"stranger's file can't harm.\n", *original)
 		return nil
 	}
@@ -236,11 +253,11 @@ func emailShow(environ config.Source, args []string, stdout, stderr io.Writer) e
 		fmt.Fprintf(stdout, "  %-8s %s\n", "thread", printed(one.Email.Thread))
 	}
 	if one.Order != "" {
-		fmt.Fprintf(stdout, "\nWho asked for it, and for what:\n%s", quoted(one.Order))
+		fmt.Fprintf(stdout, "\nWho asked for it, and for what:\n%s", quoted(one.Order, columns(stdout)))
 	}
 	switch {
 	case one.Text != "":
-		fmt.Fprintf(stdout, "\nWhat it says:\n%s", quoted(one.Text))
+		fmt.Fprintf(stdout, "\nWhat it says:\n%s", quoted(one.Text, columns(stdout)))
 	case one.Email.Kind == "sentence":
 		fmt.Fprintln(stdout, "\nIt is Crewlet's own sentence, which says that no answer came.")
 	default:
@@ -252,31 +269,72 @@ func emailShow(environ config.Source, args []string, stdout, stderr io.Writer) e
 	return nil
 }
 
-// quoted is a text somebody wrote as lines of a terminal, each behind a bar, so that none is taken
-// for a line of this command's. What moves a terminal's cursor, colours its text or turns the
-// order of its signs around is left out.
-func quoted(text string) string {
+// quoted is a text somebody wrote as rows of so many columns, each behind a bar, so that none is
+// taken for a line of this command's. What moves a terminal's cursor, colours its text or turns
+// the order of its signs around is left out.
+func quoted(text string, wide int) string {
+	const bar = "  | "
 	text = strings.Map(func(r rune) rune {
 		switch {
-		case r == '\n' || r == '\t' || unicode.IsPrint(r):
+		case r == '\n' || unicode.IsPrint(r):
 			return r
 		case unicode.IsSpace(r):
 			return ' '
 		}
 		return -1
-	}, strings.ReplaceAll(text, "\r\n", "\n"))
+	}, strings.NewReplacer("\r\n", "\n", "\t", "    ").Replace(text))
 	var b strings.Builder
-	for line := range strings.Lines(strings.TrimRight(text, "\n") + "\n") {
-		b.WriteString("  | " + line)
+	for line := range strings.SplitSeq(strings.TrimRight(text, "\n"), "\n") {
+		for _, piece := range wrapped(line, wide-len(bar)) {
+			b.WriteString(bar + piece + "\n")
+		}
 	}
 	return b.String()
 }
 
-// largestEmail is as many bytes as an email can have: 25 MB, and the lines that mail servers put on
-// top of it.
-const largestEmail = 26 << 20
+// columns is how wide the terminal is that w writes to, and 80 where w is none. Below 40 nothing
+// would be left of a line to read.
+func columns(w io.Writer) int {
+	if f, ok := w.(*os.File); ok {
+		if wide, _, err := term.GetSize(int(f.Fd())); err == nil {
+			return max(wide, 40)
+		}
+	}
+	return 80
+}
 
-// saveOriginal writes a download to a new file, whole or not at all.
+// wrapped is a line in pieces of at most so many columns, broken between words where it can be. A
+// terminal that has to wrap one begins its rest at the left edge, where this command's own lines
+// begin, and whoever writes an email knows where that is. A sign outside ASCII counts for two
+// columns, which is what the widest ones take.
+func wrapped(line string, wide int) (pieces []string) {
+	width := func(text string) (n int) {
+		for _, r := range text {
+			if n++; r > unicode.MaxASCII {
+				n++
+			}
+		}
+		return n
+	}
+	start, word, at := 0, 0, 0 // where the piece begins, its last word, and how many columns it has
+	for i, r := range line {
+		sign := width(string(r))
+		for at+sign > wide {
+			if word <= start {
+				word = i
+			}
+			pieces, start = append(pieces, line[start:word]), word
+			at = width(line[start:i])
+		}
+		if at += sign; r == ' ' {
+			word = i + 1
+		}
+	}
+	return append(pieces, line[start:])
+}
+
+// saveOriginal writes a download to a new file, whole or not at all: it has another name until its
+// end has come, so none that was cut off, or whose command was ended, is taken for the email.
 func (c *nodeClient) saveOriginal(ctx context.Context, path, file string) (err error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, http.NoBody)
 	if err != nil {
@@ -285,30 +343,44 @@ func (c *nodeClient) saveOriginal(ctx context.Context, path, file string) (err e
 	if c.token != "" {
 		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	resp, err := c.patiently(nodeRequestTimeout + objstore.PaceFor(largestEmail)).http.Do(req)
+	resp, err := c.patiently(nodeRequestTimeout + objstore.PaceFor(mailread.MaxMessage)).http.Do(req)
 	if err != nil {
 		return noAnswer{fmt.Errorf("reach the node at %s: %w", c.base, err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode/100 != 2 {
+	if resp.StatusCode/100 != 2 || !httpjson.Marked(resp.Header) { // which may be a proxy's page to sign in at
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, int64(c.answerCap())))
 		if engineCode(resp.Header, body) == "" {
 			return notTheNode(path, resp.StatusCode, resp.Header.Get("Content-Type"), body)
 		}
 		return nodeError(resp.StatusCode, body, c.token != "")
 	}
-	// A NEW ONE, for this person alone: nothing that is there is written over.
-	out, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	// A NEW ONE, for this person alone. Its name is taken before anything is written, so that
+	// nothing that is there by then is written over at the end.
+	taken, err := os.OpenFile(file, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return fmt.Errorf("make the file for the email: %w", err)
 	}
+	_ = taken.Close()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(file)
+		}
+	}()
+	out, err := os.CreateTemp(filepath.Dir(file), ".crewlet-email-")
+	if err != nil {
+		return fmt.Errorf("make a file beside %s: %w", file, err)
+	}
+	defer func() { _ = os.Remove(out.Name()) }()
 	_, err = io.Copy(out, resp.Body)
 	if closed := out.Close(); err == nil {
 		err = closed
 	}
 	if err != nil {
-		_ = os.Remove(file)
-		return fmt.Errorf("the email broke off on its way, so %s was not kept: %w", file, err)
+		return fmt.Errorf("the email broke off on its way, so nothing is in %s: %w", file, err)
+	}
+	if err := os.Rename(out.Name(), file); err != nil {
+		return fmt.Errorf("put the email in place: %w", err)
 	}
 	return nil
 }
@@ -322,7 +394,7 @@ func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, s
 	var waiting, all, yes *bool
 	client, err := nodeClientFor(environ, args, "email erase", stderr, func(fs *flag.FlagSet) {
 		address = fs.String("address", "", "erase every email to and from this address")
-		older = fs.String("older-than", "", "erase every email older than this day or time")
+		older = fs.String("older-than", "", "erase every email from before this day or time, but for those that somebody still waits for")
 		waiting = fs.Bool("waiting", false, "erase what waits to go out, while email is off")
 		all = fs.Bool("all", false, "erase every email, while email is off")
 		yes = fs.Bool("yes", false, "erase without asking")
@@ -345,14 +417,14 @@ func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, s
 			return err
 		}
 		stamp := than.Format(time.RFC3339)
-		name(true, "older_than", stamp, " from before "+stamp)
+		name(true, "older_than", stamp, " from before "+stamp+" that nobody waits for any more")
 	}
 	name(*waiting, "waiting", true, " that still wait to go out")
 	name(*all, "all", true, ", which are all there are")
 	if named != 1 {
 		return errors.New("say what to erase, one thing at a time: -address ADDRESS, -older-than DAY, or while email is off -waiting or -all")
 	}
-	ctx, erased := context.Background(), 0
+	ctx, erased, uncounted := context.Background(), 0, 0
 	var stays []string
 	for {
 		var found struct {
@@ -388,14 +460,22 @@ func emailErase(environ config.Source, args []string, stdin io.Reader, stdout, s
 			return eraseFailed(err, erased)
 		}
 		if erased, stays = erased+done.Erased, done.Stays; !done.More {
+			uncounted = max(0, found.Emails-done.Erased)
 			break
 		}
 	}
-	if erased == 0 {
+	if erased+uncounted == 0 {
 		fmt.Fprintln(stdout, "There is no such email, so nothing was erased.")
 		return nil
 	}
-	fmt.Fprintf(stdout, "%s erased. What an erase doesn't reach:\n", words.Count(erased, "email is", "emails are"))
+	fmt.Fprintf(stdout, "%s erased.", words.Count(erased, "email is", "emails are"))
+	if uncounted > 0 {
+		// GONE, and not by the count of the one who answers: another erase was quicker, or the node
+		// had to ask twice where its first answer was lost.
+		fmt.Fprintf(stdout, " %s not there any more, or had moved on: `crewlet email list` says what is left.",
+			words.Count(uncounted, "other was", "others were"))
+	}
+	fmt.Fprintln(stdout, " What an erase doesn't reach:")
 	for _, one := range stays {
 		fmt.Fprintf(stdout, "  - %s\n", printed(one))
 	}

@@ -46,15 +46,16 @@ Flags:
   -yes                 resume, erase: go ahead without asking
   -agent HANDLE        list: the agent whose email it is; an administrator can leave it out
   -address ADDRESS     list, erase: every email to and from an address
-  -older-than DAY      list, erase: every email from before a day (2026-01-31) or a time
+  -older-than DAY      list: every email from before a day (2026-01-31) or a time;
+                       erase: the same, but for those that somebody still waits for
   -state STATE,...     list: only emails in these states, such as refused,held
   -ref REF             list: the refused email whose refusal ended in these signs
   -thread ID           list: the emails of one conversation
   -largest             list: the ones that take the most space first
   -limit N             list: how many at most, up to 500 (default 50)
   -before PLACE        list: go on where a list ended
-  -original FILE       show: write the email as it came to this new file
-  -waiting             erase: what waits to go out, while email is off
+  -original FILE       show: write the email as it came, or was to leave, to this new file
+  -waiting             erase: what is written and waits to go out, while email is off
   -all                 erase: every email, while email is off
 
 The switch is email.enabled in the company's settings. The node's token comes from

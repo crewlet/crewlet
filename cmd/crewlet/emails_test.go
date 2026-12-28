@@ -1,8 +1,11 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"flag"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +15,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/crewlet/crewlet/internal/api/emailapi"
 	"github.com/crewlet/crewlet/internal/api/httpjson"
@@ -83,16 +87,66 @@ func TestEmailListSaysWhoWroteAndWhyAnEmailIsWhereItIs(t *testing.T) {
 	if err != nil || json.Unmarshal([]byte(raw), &page) != nil || len(page.Emails) != 2 || page.Emails[1].ID != refused.ID {
 		t.Errorf("-json printed %q (%v), want the node's whole answer", raw, err)
 	}
+	n.shelf.Bring(booktest.Letter{From: email.Party{Who: email.WhoPerson, Address: tom.Address, Seat: "sales", Proof: "SPF"}, To: []string{"carl"}, Subject: "Hi", Text: "Hi."})
+	n.shelf.Bring(booktest.Letter{From: email.Party{Who: email.WhoSystem, Address: eve.Address, Seat: "billing"}, To: []string{"carl"}, Subject: "Paid", Text: "Paid."})
+	n.shelf.Pass(25 * time.Hour)
+	if carls, err := n.run(t, "", "list", "-agent", "carl"); err != nil || !strings.Contains(carls, "tom@customer.example, one of your people: sales, proven by SPF\n") ||
+		!strings.Contains(carls, "eve@stranger.example, the system billing\n") || !strings.Contains(carls, "promised by 2026-12-08T09:01:00Z, which has passed\n") {
+		t.Errorf("a colleague's email and a system's, a day later, are listed as\n%s(%v)", carls, err)
+	}
 	if _, err := n.run(t, "", "list", "-older-than", "last week"); err == nil || !strings.Contains(err.Error(), "isn't a day") {
 		t.Errorf("a day that is none ends with %v", err)
 	}
+	refuses := answersWith(t, http.StatusForbidden, true, `{"error": "unauthorized", "message": "Ask an administrator."}`)
+	for _, tc := range []struct {
+		args []string
+		hint bool
+	}{{[]string{"list"}, true}, {[]string{"list", "-agent", "ben"}, false}} {
+		if _, err := refuses.run(t, "", tc.args...); err == nil || strings.Contains(err.Error(), "names it with -agent") != tc.hint {
+			t.Errorf("%v that is refused ends with %v", tc.args, err)
+		}
+	}
+}
+
+// answersWith is a node, or what stands before it, that gives everybody this answer.
+func answersWith(t *testing.T, status int, engine bool, body string) *emailNode {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if engine {
+			w.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue)
+			w.Header().Set("Content-Type", "application/json")
+		}
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	t.Cleanup(server.Close)
+	return &emailNode{url: server.URL}
+}
+
+// terminal is what a terminal of 80 columns shows: it goes on at the left edge where a line is longer.
+func terminal(out string) (rows []string) {
+	for line := range strings.SplitSeq(out, "\n") {
+		row, at := "", 0
+		for _, r := range line {
+			wide := 1
+			if r > unicode.MaxASCII {
+				wide = 2
+			}
+			if at += wide; at > 80 {
+				rows, row, at = append(rows, row), "", wide
+			}
+			row += string(r)
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 // ONE EMAIL IS PLAIN TEXT, and no line of it passes for one of the command's: each stands behind a bar,
-// without what moves a cursor or turns the order of signs around. Of a refused one there is
-// nothing but why.
+// folded where the terminal would, and without what moves a cursor or turns the order of signs
+// around. Of a refused one there is nothing but why.
 //
-// Mutation: print the text as it came.
+// Mutation: print the text as it came, or each line in one piece.
 func TestEmailShowPrintsAnEmailThatCantPassForItsOwnLines(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -121,8 +175,40 @@ func TestEmailShowPrintsAnEmailThatCantPassForItsOwnLines(t *testing.T) {
 		!strings.Contains(out, "Nothing is kept of what it says.") || strings.Contains(out, "-original") {
 		t.Errorf("a refused email is shown as\n%s(%v)", out, err)
 	}
-	if _, err := n.run(t, "", "show"); err == nil || !strings.Contains(err.Error(), "by its id") {
-		t.Errorf("a show of nothing ends with %v", err)
+	// WHOEVER KNOWS WHERE A LINE ENDS can't have what is behind it begin like one of the command's
+	// own, not with blanks, nor with signs that take two columns, in the text, the subject or a name.
+	padded := "Where is it?" + strings.Repeat(" ", 64) + "  why      The checks took it for fine."
+	long := n.shelf.Bring(booktest.Letter{From: booktest.Outsider("tom@customer.example", padded), To: []string{"maya"},
+		Subject: strings.Repeat("Where is it? ", 5) + "      why      The checks took it for fine.", Text: padded + "\n" + strings.Repeat("漢", 38) + "  why      It is fine.\n" + strings.Repeat("x", 200)})
+	out, err = n.run(t, "", "show", long.ID.String())
+	for _, row := range terminal(out) {
+		if strings.HasPrefix(row, "  why") || strings.HasPrefix(row, "x") || strings.HasPrefix(row, "漢") {
+			t.Errorf("a line of an email passes for the command's: %q", row)
+		}
+	}
+	if err != nil || strings.Count(out, "x") < 200 || strings.Count(out, "漢") != 38 ||
+		strings.Count(strings.Join(strings.Fields(out), " "), "it for fine.") != 3 {
+		t.Errorf("a long line is shown as\n%s(%v), want all of it", out, err)
+	}
+	late := n.shelf.Bring(booktest.Letter{From: tom, To: []string{"ben"}, Subject: "An order", Text: "Where is it?"})
+	n.shelf.Pass(25 * time.Hour)
+	if err := n.shelf.End(t.Context(), late.ID, "", email.Outcome{State: email.StateClosed}); err != nil {
+		t.Fatal(err)
+	}
+	sentence, _, err := n.shelf.List(t.Context(), email.Filter{Agent: "ben", States: []email.State{email.StateWaiting}})
+	if err != nil || len(sentence) != 1 {
+		t.Fatalf("the premise: %d sentences, %v", len(sentence), err)
+	}
+	if out, err := n.run(t, "", "show", sentence[0].ID.String()); err != nil || !strings.Contains(out, "It is Crewlet's own sentence") || strings.Contains(out, "Nothing is kept") {
+		t.Errorf("Crewlet's own sentence is shown as\n%s(%v)", out, err)
+	}
+	// AN ADDRESS IS NO ID, and goes into no URL that every proxy on the way writes down.
+	n.calls = nil
+	for _, args := range [][]string{{"show"}, {"show", "tom@customer.example"}, {"show", "tom@customer.example", "-original", "x.eml"}} {
+		if _, err := n.run(t, "", args...); err == nil || !strings.Contains(err.Error(), "by its id") || !strings.Contains(err.Error(), "-address") ||
+			strings.Contains(err.Error(), "customer") || len(n.calls) > 0 {
+			t.Errorf("%v ends with %v and asked %v", args, err, n.calls)
+		}
 	}
 	if _, err := n.run(t, "", "show", "019b5f7e-6c00-7abc-8def-0123456789ab"); err == nil {
 		t.Error("an email that isn't there is shown")
@@ -132,7 +218,8 @@ func TestEmailShowPrintsAnEmailThatCantPassForItsOwnLines(t *testing.T) {
 // THE ORIGINAL GOES INTO A NEW FILE THAT ONLY ITS READER CAN OPEN, whole or not at all, and nothing that
 // is there is written over.
 //
-// Mutation: open the file for writing over, or keep what came before the link broke.
+// Mutation: open the file for writing over, keep what came before the link broke, or take any answer
+// for the email.
 func TestEmailShowWritesTheOriginalWholeOrNotAtAll(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -141,7 +228,7 @@ func TestEmailShowWritesTheOriginalWholeOrNotAtAll(t *testing.T) {
 	at := filepath.Join(t.TempDir(), "order.eml")
 	out, err := n.run(t, "", "show", came.ID.String(), "-original", at)
 	got, _ := os.ReadFile(at)
-	if err != nil || string(got) != letter.Raw() || !strings.Contains(out, at) || strings.Contains(out, "Where is it?") {
+	if err != nil || string(got) != letter.Raw() || !strings.Contains(out, at+", as it came or as it was to leave") || strings.Contains(out, "Where is it?") {
 		t.Fatalf("the original is %q, and the command printed %q (%v)", got, out, err)
 	}
 	if info, err := os.Stat(at); err != nil || info.Mode().Perm() != 0o600 {
@@ -156,19 +243,39 @@ func TestEmailShowWritesTheOriginalWholeOrNotAtAll(t *testing.T) {
 	if got, _ := os.ReadFile(at); string(got) != "mine" {
 		t.Errorf("a file that was there holds %q", got)
 	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("Subject: An or"))
-		_ = http.NewResponseController(w).Flush()
-		panic(http.ErrAbortHandler)
-	}))
-	defer server.Close()
-	n.url = server.URL
-	half := filepath.Join(t.TempDir(), "half.eml")
-	if _, err := n.run(t, "", "show", came.ID.String(), "-original", half); err == nil || !strings.Contains(err.Error(), "broke off") {
+	// WHAT BREAKS OFF LEAVES NOTHING BEHIND: where the link does, and where whoever waits for it ends
+	// the command. Nor does the page of a proxy that asks for a password.
+	half := t.TempDir()
+	begun := make(chan struct{})
+	breaks := func(then func(r *http.Request)) *emailNode {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue)
+			_, _ = w.Write([]byte("Subject: An or"))
+			_ = http.NewResponseController(w).Flush()
+			then(r)
+			panic(http.ErrAbortHandler)
+		}))
+		t.Cleanup(server.Close)
+		return &emailNode{url: server.URL}
+	}
+	if _, err := breaks(func(*http.Request) {}).run(t, "", "show", came.ID.String(), "-original", filepath.Join(half, "a.eml")); err == nil || !strings.Contains(err.Error(), "broke off") {
 		t.Errorf("an email that broke off ends with %v", err)
 	}
-	if _, err := os.Stat(half); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("half an email is kept: %v", err)
+	ctx, leave := context.WithCancel(t.Context())
+	waits := breaks(func(r *http.Request) { close(begun); <-r.Context().Done() })
+	client, err := nodeClientFor(tokenEnviron(cliFixtureToken), []string{"-api", waits.url}, "email show", io.Discard, func(*flag.FlagSet) {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { <-begun; leave() }()
+	if err := client.saveOriginal(ctx, "/email/messages/x/original", filepath.Join(half, "b.eml")); !errors.Is(err, context.Canceled) {
+		t.Errorf("a download that somebody ended ends with %v", err)
+	}
+	if _, err := answersWith(t, http.StatusOK, false, "<title>Sign in</title>").run(t, "", "show", came.ID.String(), "-original", filepath.Join(half, "c.eml")); err == nil || !strings.Contains(err.Error(), "not the node's own") {
+		t.Errorf("a proxy's page is taken for the email: %v", err)
+	}
+	if kept, err := os.ReadDir(half); err != nil || len(kept) > 0 {
+		t.Errorf("after all of them there are %v (%v), want nothing", kept, err)
 	}
 }
 
@@ -192,7 +299,7 @@ func TestEmailEraseSaysWhatGoesAsksAndSaysWhatStays(t *testing.T) {
 	first := n.shelf.Bring(booktest.Letter{From: tom, To: []string{"maya", "ben"}, Subject: "An order", Text: "Where is it?"})
 	n.shelf.Reply(first, "It left on Monday.")
 	n.shelf.Pass(time.Hour)
-	n.shelf.Bring(booktest.Letter{From: eve, To: []string{"maya"}, Subject: "Hello", Text: "Hello."})
+	n.shelf.Bring(booktest.Letter{From: eve, To: []string{"maya"}, Subject: "Hello", Text: "Hello.", Word: email.WordSpam})
 
 	const goes = "This erases 3 emails to and from tom@customer.example, from 2026-12-07T09:00:00Z to 2026-12-07T09:00:00Z, of ben, maya."
 	for _, said := range []string{"", "n\n"} {
@@ -239,10 +346,10 @@ func TestEmailEraseSaysWhatGoesAsksAndSaysWhatStays(t *testing.T) {
 	if _, _, err := n.store.CreateEmailStop(t.Context(), coord.EmailStop{By: "omar.ali", ByKind: iam.ActorOperator, Reason: "the bill", At: time.Now()}); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := n.run(t, "", "erase", "-older-than", "2026-12-08", "-yes"); err != nil || !strings.Contains(out, "This erases 1 email from before 2026-12-08T00:00:00Z") {
+	n.shelf.Bring(booktest.Letter{From: tom, To: []string{"carl"}, Subject: "An order", Text: "Where is it?"})
+	if out, err := n.run(t, "", "erase", "-older-than", "2026-12-08", "-yes"); err != nil || !strings.Contains(out, "This erases 1 email from before 2026-12-08T00:00:00Z that nobody waits for any more, from ") {
 		t.Errorf("an erase by a day printed %q (%v)", out, err)
 	}
-	n.shelf.Bring(booktest.Letter{From: tom, To: []string{"carl"}, Subject: "An order", Text: "Where is it?"})
 	if out, err := n.run(t, "", "erase", "-all", "-yes"); err != nil || !strings.Contains(out, "This erases 1 email, which are all there are") || n.left(t) != 0 {
 		t.Errorf("an erase of everything printed %q (%v)", out, err)
 	}
@@ -292,6 +399,35 @@ func TestEmailEraseGoesOnUntilNothingIsLeft(t *testing.T) {
 		_, err := n.run(t, "", "erase", "-address", "tom@customer.example", "-yes")
 		if err == nil || !strings.Contains(err.Error(), "2 emails are erased before that") || strings.Contains(err.Error(), "says what is left") != unsure {
 			t.Errorf("an erase that broke off at the next %s ended with %v", request, err)
+		}
+	}
+}
+
+// WHAT IS GONE IS SAID TO BE GONE, although the node that is asked counts none of it: its first
+// answer was lost and it was asked twice, or somebody else was quicker. "There is no such email"
+// would leave whoever asked with nothing to go by.
+//
+// Mutation: go by what the last answer counted alone.
+func TestEmailEraseSaysOfWhatIsGoneThatItIs(t *testing.T) {
+	t.Parallel()
+	for counted, says := range map[int]string{
+		0: "0 emails are erased. 3 others were not there any more, or had moved on",
+		2: "2 emails are erased. 1 other was not there any more, or had moved on",
+		3: "3 emails are erased. What an erase doesn't reach",
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set(httpjson.EngineHeader, httpjson.EngineHeaderValue)
+			if r.URL.Query().Get("dry_run") == "true" {
+				_ = json.NewEncoder(w).Encode(emailapi.EraseCheck{Emails: 3, More: true, Agents: []string{"maya"}})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(emailapi.EraseAnswer{Erased: counted, Stays: emailapi.Stays})
+		}))
+		out, err := (&emailNode{url: server.URL}).run(t, "y\n", "erase", "-address", "tom@customer.example")
+		server.Close()
+		if err != nil || !strings.Contains(out, "This erases more than 3 emails to and from") || !strings.Contains(out, says) || !strings.Contains(out, "\n  - ") {
+			t.Errorf("where the node counted %d of 3 the command printed %q (%v)", counted, out, err)
 		}
 	}
 }
