@@ -2862,7 +2862,7 @@ test("a tool's caution is a warning above the first field, said once", () => {
   ).toBeTruthy();
 });
 
-/** A tool whose form carries Setup steps: three of them, a link and two grants. */
+/** A tool whose form carries Setup steps: three of them, with a link and a UI name. */
 function stepsTool(configured: boolean, finished = configured): SetupToolState {
   return {
     ...tool,
@@ -2882,8 +2882,11 @@ function stepsTool(configured: boolean, finished = configured): SetupToolState {
       },
       {
         id: "step-2",
-        text: [{ text: "Attach one policy to it, with:" }],
-        grants: ["IAMApplicationManager", "ProjectReadOnly"],
+        text: [
+          { text: "Attach the policy " },
+          { ui: ["ProjectReadOnly"] },
+          { text: " to it." },
+        ],
         done: false,
       },
       { id: "step-3", text: [{ text: "Paste the keys here and test them." }], done: false },
@@ -2925,12 +2928,12 @@ function stepTexts(within_: HTMLElement): (string | null)[] {
 
 const STEP_TEXTS = [
   "Create an application on your IAM applications page (opens in a new tab).",
-  "Attach one policy to it, with:IAMApplicationManagerProjectReadOnly",
+  "Attach the policy ProjectReadOnly to it.",
   "Paste the keys here and test them.",
 ];
 
 // OPEN WHILE CONNECTING, beside the form in its own landmark, numbered with
-// links and grants, taking no focus. Mutation: default it to put away.
+// links and UI names, taking no focus. Mutation: default it to put away.
 test("the Setup steps stand open beside a form that is connecting", () => {
   render(stepsForm(false));
   const aside = screen.getByRole("complementary", { name: "Setup steps" });

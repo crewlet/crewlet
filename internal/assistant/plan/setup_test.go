@@ -244,8 +244,8 @@ func shopGuide() []setup.Step {
 	return []setup.Step{
 		{ID: "name-the-organization", Text: vendortext.Plain("Name the organization you sell as."),
 			Yields: "org", Asks: []string{"org"}},
-		{ID: "only-for-every-event", Text: vendortext.Plain("Only for every event, create a token with:"),
-			Grants: []string{"events:all"}, Yields: "token"},
+		{ID: "only-for-every-event", Text: vendortext.Plain("Only for every event, create a token with events:all."),
+			Yields: "token"},
 		{ID: "create-each-agents-app", Text: vendortext.Plain("Connect, then create each agent's app from the Agents tab."),
 			PerAgent: true},
 	}
