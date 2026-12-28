@@ -535,6 +535,7 @@ type Filter struct {
 	Ref     string
 	Address mailtext.Address
 	States  []State
+	Kinds   []Kind
 	// Before leaves out what came or was written at that moment or later. With BeforeID it is
 	// a place in a list: of the emails of that very moment, those behind the one with this id
 	// stay. The next page of a list is what is behind the last email of this one, and an
