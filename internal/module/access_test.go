@@ -330,12 +330,16 @@ func TestAnAgentMayWorkAsTheCompanyWhereTheModuleSaysSo(t *testing.T) {
 	before, rest, _ := strings.Cut(moduletest.Robots, "    levels:\n")
 	_, after, _ := strings.Cut(rest, "    scope:")
 	listed := before + "    levels: program\n    scope:" + after
+	_, jobs, _ := strings.Cut(moduletest.Forge, "\njobs:\n")
+	hosts, _, _ := strings.Cut(jobs, "\n\n")
 	for said, definition := range map[string]string{
 		"default":                 moduletest.Shared("sometimes"),
 		"only where the program":  levelled(t, "  access:\n", "  access:\n    company: allowed\n"),
 		"has grants":              strings.Replace(moduletest.Robots, "    by: program\n", by, 1),
 		"levels that the program": strings.Replace(listed, "    by: program\n", by, 1),
 		"has permissions":         strings.Replace(moduletest.Hub, "    by: program\n", by, 1),
+		"a chat or a code host":   moduletest.Shared("allowed") + "\njobs:\n" + hosts,
+		"by program.looks_as":     strings.Replace(moduletest.Shared("allowed"), "\nprogram:\n", "\nprogram:\n  looks_as: agents\n", 1),
 	} {
 		if _, err := module.Parse([]byte(definition)); err == nil || !strings.Contains(err.Error(), said) {
 			t.Errorf("a module that %q is about is read with %v", said, err)

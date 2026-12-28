@@ -511,7 +511,7 @@ func TestAnAgentMovesBetweenItsOwnAccountAndTheCompanys(t *testing.T) {
 	if rec, _ := w.ledger.Record("desk", "ada"); !rec.Held() || rec.Account.ID != "rob-1" {
 		t.Errorf("the ledger has its account as %+v", rec.Account)
 	}
-	w.sync(sharedAda)
+	w.sync(strings.Replace(sharedAda, "p1", "p9", 1)) // which no account can be narrowed to, and it needs none
 	w.did("ada", "ok")
 	w.sync(sharedAdaOwn)
 	w.did("ada", "ok", "ada enable 1/1")

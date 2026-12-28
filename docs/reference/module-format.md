@@ -324,6 +324,7 @@ With `access.company`, an administrator chooses for each agent whether it works 
 
 - **On the company's**, an account the agent had is turned off and kept, as when the agent is turned off. The engine signs nothing with what an agent alone has: no request, server or variable of its box. It refuses a tool whose auth does. The engine holds the agent to its level as before. Its scope the program has to hold, since the company's account may reach more.
 - **On its own**, the engine refuses each of the agent's calls until its account is there, and says what that waits for. It never makes them as the company meanwhile.
+- **Not in every module**: `company` is refused beside `permissions`, `grants` or `levels: program`, which are an account's, in a module that is the company's chat or hosts its code, and beside `looks_as`.
 - **The program** reads in `agent.as`, `own` or `company`, whom a call is for. Where it can't make accounts yet, it says why under `own` in its answer to `options`, and nobody can then choose one.
 
 ### Box

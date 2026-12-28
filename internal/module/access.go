@@ -735,6 +735,12 @@ func (r *reader) settleCompany(d *Definition) {
 	if d.Agent.Access.Permissions != nil {
 		r.access.fail("has permissions, which are an account's, %s: leave them out", none)
 	}
+	if d.Jobs.Chat != nil || d.Jobs.CodeHost != nil {
+		r.access.fail("says that agents may work as the company, and a chat or a code host knows each by an account of its own: leave company out")
+	}
+	if d.Program.AsAgents {
+		r.access.fail("says that agents may work as the company, and by program.looks_as the company has no account there: leave company out")
+	}
 }
 
 // settleHeld refuses what nobody can hold an agent to that has no account of its own.
