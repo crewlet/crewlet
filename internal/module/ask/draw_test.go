@@ -3,6 +3,7 @@ package ask
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -34,7 +35,7 @@ func TestATextToRunIsWrittenWithoutARequest(t *testing.T) {
 	}
 	same(t, "the question", raw, `{"do":"draw","now":"2026-12-27T05:00:00Z","until":"2026-12-27T05:00:10Z","module":{"name":"cloud","version":"1.0.0"},
 		"connection":"meter_eu","company":{"slug":"acme","region":"eu-1","region.tools":"eu-1","region.end":"cloud.example"},"setting":"anchor"}`)
-	if _, refused := none.(protocol.Refusal); !refused || b.requests() != "" {
+	if _, refused := errors.AsType[protocol.Refusal](none); !refused || b.requests() != "" {
 		t.Errorf("a request meanwhile says %v, and the vendor got %s", none, b.requests())
 	}
 	if got, err := draw(map[string]any{"refused": map[string]any{"said": "Type a\nshort name."}}); err != nil || got.Refused == nil || got.Refused.Said != "Type a short name." || got.Text != "" {

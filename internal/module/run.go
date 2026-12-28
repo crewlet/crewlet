@@ -86,9 +86,9 @@ func (r *reader) settleRuns(d *Definition, company map[string]*held) {
 	}
 	carried := map[string]string{}
 	for _, s := range d.Runs() {
-		at, run := r.named[companyHalf.String()+"."+s.Name], s.Run
+		of, run := r.named[companyHalf.String()+"."+s.Name], s.Run
 		if s.Kind != SettingText || s.Default != "" || s.Only != nil {
-			at.fail("is answered by a text a person runs, so it is a text that is always asked for, without a default")
+			of.fail("is answered by a text a person runs, so it is a text that is always asked for, without a default")
 		}
 		from := run.From
 		run.From = nil
@@ -97,25 +97,25 @@ func (r *reader) settleRuns(d *Definition, company map[string]*held) {
 			v := company[name]
 			switch {
 			case !ours || v == nil:
-				at.fail("has a text from %q, which is no setting and no key of the company's: name one as company.<name>", place)
+				of.fail("has a text from %q, which is no setting and no key of the company's: name one as company.<name>", place)
 			case v.pair() != "" && run.Key != "":
-				at.fail("has a text with two keys, %q and %q: one text carries one", run.Key, name)
+				of.fail("has a text with two keys, %q and %q: one text carries one", run.Key, name)
 			case v.pair() != "" && carried[name] != "":
-				at.fail("has a text with the key %q, which the one of %q carries already", name, carried[name])
+				of.fail("has a text with the key %q, which the one of %q carries already", name, carried[name])
 			case v.pair() != "":
 				run.Key, carried[name] = name, s.Name
 			case v.setting == nil || v.secret():
-				at.fail("has a text from {%s}, and one is written from the form's open answers and a key the engine makes", place)
+				of.fail("has a text from {%s}, and one is written from the form's open answers and a key the engine makes", place)
 			case v.setting.Run != nil:
-				at.fail("has a text from {%s}, which a text answers itself", place)
+				of.fail("has a text from {%s}, which a text answers itself", place)
 			case slices.Contains(run.From, name):
-				at.fail("has a text from {%s} twice", place)
+				of.fail("has a text from {%s} twice", place)
 			default:
 				run.From = append(run.From, name)
 			}
 		}
 		if run.Key == "" {
-			at.fail("has a text without a key: list under from the one of company.keeps that the vendor is to trust, made as %s or %s",
+			of.fail("has a text without a key: list under from the one of company.keeps that the vendor is to trust, made as %s or %s",
 				MakeES256, MakeAuthority)
 		}
 	}

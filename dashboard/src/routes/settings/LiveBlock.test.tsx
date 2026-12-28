@@ -153,7 +153,9 @@ test("a redraw a gateway refused says who answered and names no field", async ()
 
 test("a module's text is listed empty and shown once its program wrote it", async () => {
   stubFetch(() =>
-    engineJson({ public: { text: "trust acme", language: "sh", drawn_from: ["slug"], live: true } }),
+    engineJson({
+      public: { text: "trust acme", language: "sh", drawn_from: ["slug"], live: true },
+    }),
   );
   render(
     <LiveBlock
