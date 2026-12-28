@@ -2,6 +2,7 @@ package prefetch
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -140,6 +141,7 @@ type threadBlock struct {
 	// shown is every message the block showed but the seat's own. See
 	// [Blocks.ThreadContextShown].
 	shown []ShownMessage
+	heard Heard
 }
 
 // lineMessage is the message a rendered line shows, zero for a line that shows
@@ -321,8 +323,74 @@ func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string
 	return threadBlock{
 		text: b.String(), posts: posts,
 		read: true, stoppedShort: read.StoppedShort,
-		answered: answered, shown: shown,
+		answered: answered, shown: shown, heard: f.heardBefore(r, read, backend),
 	}
+}
+
+// Heard is what a chat thread said before the message that woke the turn, by who
+// said it: the newest messages of each, whole, within [threadMaxChars], the
+// oldest first. For whoever asks later what the turn was asked
+// ([types.Asked]), where a "yes, send it" says nothing without them.
+type Heard struct {
+	// Asker is what whoever wrote that message had said, for whom the turn
+	// works; Own what the seat itself had; and Others what everybody else had,
+	// each message with who said it.
+	Asker, Own, Others string
+}
+
+// heardBefore is what read says before the message that woke the turn, and
+// nothing where it never reached that one.
+func (f *Fetcher) heardBefore(r Request, read notify.Transcript, backend string) Heard {
+	at, writer := wokenBy(read, r.Message)
+	var asker, own, others []string
+	for i := at - 1; i >= 0; i-- {
+		m := read.Messages[i]
+		switch text := strings.TrimSpace(m.Text); {
+		case text == "":
+		case m.Own:
+			own = append(own, text)
+		case writer != "" && writtenAlike(read, m, writer, r.WorkingFor):
+			asker = append(asker, text)
+		default:
+			others = append(others, f.speaker(m, backend)+": "+text)
+		}
+	}
+	return Heard{Asker: newestOf(asker), Own: newestOf(own), Others: newestOf(others)}
+}
+
+// newestOf is as many of said as [threadMaxChars] holds, the oldest first, where
+// said has the newest first. That one stays however long it is.
+func newestOf(said []string) string {
+	size := 0
+	for i, text := range said {
+		if size += len(text); i > 0 && size > threadMaxChars {
+			said = said[:i]
+			break
+		}
+	}
+	slices.Reverse(said)
+	return strings.Join(said, "\n\n")
+}
+
+// wokenBy is the place of the message that woke the turn, and who wrote it. Below
+// zero where the read never reached that one, and nobody where it can't say who.
+func wokenBy(read notify.Transcript, trigger string) (at int, writer string) {
+	if trigger == "" || read.StoppedShort {
+		return -1, ""
+	}
+	for i, m := range slices.Backward(read.Messages) {
+		if m.ID == trigger {
+			return i, m.SenderID
+		}
+	}
+	return -1, ""
+}
+
+// writtenAlike is whether writer wrote m, for whom the turn works for as well
+// ([notify.WorkingForKey]). Never where the read could not say for whom.
+func writtenAlike(read notify.Transcript, m notify.Message, writer string, workingFor *types.WorkingFor) bool {
+	return m.SenderID == writer && !read.WorkingForUnread &&
+		notify.WorkingForKey(m.WorkingFor) == notify.WorkingForKey(workingFor)
 }
 
 // waitingMessages marks, by position, the messages waiting for the turn the
@@ -336,31 +404,17 @@ func (f *Fetcher) renderThread(r Request, read notify.Transcript, backend string
 // for somebody else; nothing if the read could not say
 // ([notify.Transcript.WorkingForUnread]).
 func waitingMessages(read notify.Transcript, trigger string, workingFor *types.WorkingFor) map[int]bool {
-	if trigger == "" || read.StoppedShort || read.WorkingForUnread {
-		return nil
-	}
-	at := -1
-	for i, m := range read.Messages {
-		if m.ID == trigger {
-			at = i
-		}
-	}
-	if at < 0 {
-		return nil
-	}
-	writer := read.Messages[at].SenderID
+	at, writer := wokenBy(read, trigger)
 	if writer == "" {
 		return nil
 	}
-	whom := notify.WorkingForKey(workingFor)
 	out := map[int]bool{}
 	for i := at - 1; i >= 0; i-- {
 		m := read.Messages[i]
 		if m.Own {
 			break
 		}
-		if m.ID != "" && m.ID != trigger && m.SenderID == writer &&
-			notify.WorkingForKey(m.WorkingFor) == whom {
+		if m.ID != "" && m.ID != trigger && writtenAlike(read, m, writer, workingFor) {
 			out[i] = true
 		}
 	}
