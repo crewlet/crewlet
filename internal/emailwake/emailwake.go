@@ -85,8 +85,8 @@ type Request struct {
 	Name    string    `json:"name,omitempty" untrusted:"name"`
 	Seat    string    `json:"seat,omitempty"`
 	Proof   string    `json:"proof,omitempty"`
-	// Account is a person's own, who was in the seat as the wake was asked for. By the time
-	// its turn starts they can have left, and somebody else can have the seat.
+	// Account is whose the seat of a person was as the wake was asked for. By the time its
+	// turn starts they can have left, and the seat can be somebody else's.
 	Account string `json:"account,omitempty"`
 
 	// Text is what the email says: the reading copy of one that came, and the agent's own
@@ -97,8 +97,8 @@ type Request struct {
 	Original string `json:"original,omitempty"`
 }
 
-// Of is the wake for m, whose Text is text. original is where people open it, if anywhere. The
-// Account of a person is whoever asks for the wake to add.
+// Of is the wake for m, whose Text is text. original is where people open it, if anywhere.
+// Whoever asks for the wake adds the Account of a person, which the book does not keep.
 func Of(m email.Message, text, original string) Request {
 	r := Request{
 		Agent: m.Agent, Email: m.ID, Thread: m.Thread, State: m.State, At: m.At, AnswerBy: m.AnswerBy,

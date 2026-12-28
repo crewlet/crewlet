@@ -15,16 +15,15 @@ import (
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
-// BEFORE THE TURN OF AN EMAIL STARTS it is asked once more whether it still may. A wake can wait
-// in its agent's inbox for hours, behind other work or a pause, and by then
+// BEFORE THE TURN OF AN EMAIL STARTS it is asked once more whether it still may, for its wake
+// can have waited in the inbox for hours, behind other work or a pause. By then
 //
 //   - THE EMAIL CAN BE OVER: whoever wrote has got the fixed sentence or gets it next, or
 //     somebody erased it. No turn starts, since its answer would go nowhere.
 //   - WHO WROTE CAN HAVE LEFT THE COMPANY, though the agent would work for them as for a
 //     colleague. No turn starts either, and the fixed sentence goes once their day is over.
 //   - EMAIL CAN BE OFF, and the turn would have nothing to answer with. The wake waits aside on
-//     the inbox, whose other mail goes on, and its turn starts once email is on again. It is
-//     not worked without one, since a wake is worked once: no copy of it would start a turn.
+//     the inbox, whose other mail goes on. To work it now would use it up: a copy starts none.
 //
 // WHERE THE BOOK CAN'T BE ASKED THE TURN RUNS, since what it writes is held to the book once
 // more. Where nobody can tell who wrote it waits, since nothing later asks that again.

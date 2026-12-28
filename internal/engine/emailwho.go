@@ -146,7 +146,7 @@ func (w *emailWho) carriedMost(ctx context.Context) (int, error) {
 // since others can bring one of them about. Everybody else is an outsider, however well known.
 func (w *emailWho) Writer(ctx context.Context, p mailproof.Result) (email.Party, error) {
 	party := email.Party{Who: email.WhoOutsider, Address: p.Writer, Name: p.Name, Proof: provenBy(p)}
-	_, seat, err := emailAccounts{w.engine}.At(ctx, p.Writer)
+	_, seat, err := w.engine.emailPeople().At(ctx, p.Writer)
 	if err != nil {
 		return email.Party{}, fmt.Errorf("engine: whether one of the company's people wrote can't be told: %w", err)
 	}
