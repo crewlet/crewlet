@@ -125,8 +125,8 @@ type FollowUpFire struct {
 // Asked is who asked for a turn's work and for what, as the engine wrote it down
 // when the turn began. THE CHECK OF AN EMAIL THAT THE TURN BEGINS GOES BY IT: what
 // the turn's own model says about its order is what the check is there to doubt.
-// Of a turn in an email conversation it holds none of the emails' words, which the
-// book of emails alone keeps.
+// Of a turn in an email conversation it holds only what was written to its run, and
+// none of the emails' words, which the book of emails alone keeps.
 type Asked struct {
 	// Order is who asked, and their own words.
 	Order string `json:"order,omitempty" untrusted:"fence"`

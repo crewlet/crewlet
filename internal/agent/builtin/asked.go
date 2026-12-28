@@ -79,15 +79,23 @@ func (s SaidSince) goOn(ctx context.Context, turn *turnctx.Turn, asked *types.Tu
 		}
 		switch {
 		case !one.Orders:
-			asked.Others = strings.TrimSpace(asked.Others + "\n\n" + by + ": " + text)
+			asked.Others = with(asked.Others, by+": "+text)
 		case one.Question == "":
-			asked.Order += "\n\nWhile the agent worked on it, " + by + ", wrote to it: " + text
+			asked.Order = with(asked.Order, "While the agent worked on it, "+by+", wrote to it: "+text)
 		default:
-			asked.Order += "\n\nWhile the agent worked on it, " + by + ", answered its question: " + text
-			asked.Proposed = strings.TrimSpace(asked.Proposed + "\n\n" + redact.Secrets(one.Question))
+			asked.Order = with(asked.Order, "While the agent worked on it, "+by+", answered its question: "+text)
+			asked.Proposed = with(asked.Proposed, redact.Secrets(one.Question))
 		}
 	}
 	return nil
+}
+
+// with is said with more behind it, once: the order of an email that this very run wrote has more already.
+func with(said, more string) string {
+	if strings.Contains(said, more) {
+		return said
+	}
+	return strings.TrimSpace(said + "\n\n" + more)
 }
 
 // carriedAsked is what a follow-up takes along of what its turn was asked, note being what the agent

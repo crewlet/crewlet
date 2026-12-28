@@ -367,6 +367,19 @@ func TestAnOrderGoesOnWhileTheAgentWorks(t *testing.T) {
 			order:     mailcheck.OrderOfAnswer + "\n\nWhile the agent worked on it, founder, one of the company's people, wrote to it: Tell them that it is 14 days.",
 			inTheMail: "We deliver in 14 days.",
 		},
+		"a word to the run that planned this one, and one to this": {
+			turn: func(m *mails) *turnctx.Turn {
+				turn := m.turnOf(m.comes(email.WhoOutsider, "When do you deliver?"))
+				turn.Asked = types.TurnAsked{Asked: types.Asked{Order: "While the agent worked on it, lena, one of the company's people, wrote to it: It is 14 days, but tell them on Monday."},
+					Planned: time.Date(2026, 11, 30, 9, 0, 0, 0, time.UTC), Note: "Tell Ben when we deliver."}
+				return turn
+			},
+			said: builtin.Said{By: founder, Orders: true, Words: "Be kind."},
+			call: map[string]any{"text": "We deliver in 14 days."},
+			order: mailcheck.OrderOfAnswer + "\n\nWhile the agent worked on it, lena, one of the company's people, wrote to it: It is 14 days, but tell them on Monday." +
+				"\n\nWhile the agent worked on it, founder, one of the company's people, wrote to it: Be kind.",
+			inTheMail: "We deliver in 14 days.",
+		},
 		"what a colleague writes to it": {
 			turn: func(m *mails) *turnctx.Turn {
 				return m.askedBy("founder", "Order rungs from Tom, tom@parts.example.com.")

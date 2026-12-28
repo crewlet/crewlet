@@ -314,6 +314,9 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 	if no != nil {
 		return *no, nil
 	}
+	if types.InEmail(turn.ConversationKey) { // what was said to the run that planned this one: the book has the emails alone
+		m.ask.Order, m.ask.Proposed = with(m.ask.Order, turn.Asked.Order), with(m.ask.Proposed, turn.Asked.Proposed)
+	}
 	if err := t.deps.SaidSince.goOn(ctx, turn, &m.ask.TurnAsked); err != nil {
 		return nodeFailure(ctx, tool, err, "Could not read who asked for this", "Nothing was sent."), nil
 	}
