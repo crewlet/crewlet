@@ -26,6 +26,10 @@
   - `internal/email/mailserver.TestNothingBehindTheWallsHoldsAKey`
   - `internal/engine.TestASilentModelIsNeverAYes`
   - `internal/engine.TestTheChecksHaveRunsOfTheirOwn`
+  - `internal/agent/builtin.TestAnAnswerGoesOnlyToWhoWrote`
+  - `internal/agent/builtin.TestTheBytesThatAreCheckedAreTheBytesThatLeave`
+  - `internal/agent/builtin.TestAnAgentReadsOnlyWhatTheCheckLetThrough`
+  - `internal/engine.TestNoSecretOfTheCompanyLeavesInAnEmail`
 - **Tag-status:** unreleased
 
 ## The decision
