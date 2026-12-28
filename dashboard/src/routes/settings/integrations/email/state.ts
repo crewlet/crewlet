@@ -31,15 +31,15 @@ const TEST_TITLES: Record<EmailTestName, string> = {
   settings: "The settings on each server",
   check_model: "The model that reads every email",
   check_second_model: "The second model",
-  address: "The mail server's name",
+  address: "The mail server’s name",
   dns: "The DNS entries",
   reverse_name: "The reverse name",
   out_25: "The way out",
-  boxes_25: "The agents' boxes",
-  other_boxes_25: "The agents' boxes on the other servers",
+  boxes_25: "The agents’ boxes",
+  other_boxes_25: "The agents’ boxes on the other servers",
   port: "The port that emails come in at",
   lock: "The lock around each email",
-  memory: "The server's memory",
+  memory: "The server’s memory",
   room: "The room for emails",
 };
 
@@ -167,7 +167,7 @@ function entriesMissing(entries: readonly EmailEntry[]): Thing[] {
       answer: lacking > 0 ? "no" : "cant_tell",
       said:
         lacking > 0
-          ? `${of(lacking)} aren't there yet. They stand below, to be copied.`
+          ? `${of(lacking)} aren’t there yet. They stand below, to be copied.`
           : `Nobody can say yet whether ${of(unsure)} are right.`,
       servers: [],
     },
@@ -257,8 +257,8 @@ export function entriesByPlace(entries: readonly EmailEntry[]): {
 /** Where to find the value of an entry that no server knows. */
 export function unknownValue(entry: EmailEntry): string {
   return entry.type === "A"
-    ? "This server's public IPv4 address: its host shows it."
-    : "What your relay's own pages say to enter for SPF.";
+    ? "This server’s public IPv4 address: its host shows it."
+    : "What your relay’s own pages say to enter for SPF.";
 }
 
 /**

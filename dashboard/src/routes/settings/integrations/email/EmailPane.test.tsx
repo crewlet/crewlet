@@ -28,6 +28,7 @@ import {
   ENTRIES,
   OFF,
   OPEN,
+  refusal,
   SERVER,
   SPENT,
   STOP,
@@ -141,22 +142,8 @@ describe("each state has one sentence and one button", () => {
   });
 });
 
-/** The dry run's refusal of a change, one problem each. */
-const refusing = (...problems: [path: string, kind: string, words: string][]) =>
-  engineAnswer(
-    {
-      error: "validation_error",
-      detail: "the settings are refused",
-      problems: problems.map(([path, kind, words]) => ({
-        path,
-        segments: null,
-        kind,
-        message: words,
-      })),
-    },
-    400,
-  );
-
+const refusing = (...problems: Parameters<typeof refusal>) =>
+  engineAnswer(refusal(...problems), 400);
 const field = (name: string) => screen.findByRole<HTMLInputElement>("textbox", { name });
 const type = (into: HTMLElement, value: string) => fireEvent.change(into, { target: { value } });
 const saves = (calls: EngineCall[]) =>
@@ -288,8 +275,8 @@ describe("turning it on", () => {
     expect(said.textContent).toContain("Email can't be on while agents run direct by default");
     const links = within(said).getAllByRole("link");
     expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
-      ["the company’s configuration", "#/settings/config"],
-      ["Settings › Models › big", "#/settings/models/big"],
+      ["Open the configuration", "#/settings/config"],
+      ["Open the model big", "#/settings/models/big"],
     ]);
   });
 });
@@ -536,6 +523,17 @@ describe("what came and went", () => {
     expect(screen.queryByRole("meter")).toBeNull();
     expect(screen.queryByText(/emails came/)).toBeNull();
   });
+});
+
+test("the checks say how their two models are tried, once both are chosen", async () => {
+  await open(OPEN);
+  const how = await screen.findByRole("link", { name: /^How to try them/ });
+  expect(how.getAttribute("href")).toMatch(/\/guides\/email\/?#2-try-the-two-models$/);
+  expect(how.closest("p")!.textContent).toContain("run crewlet email eval on the server");
+  cleanup();
+  await open(OFF, { domain: "agents.example.com", checks: { model: "big" } });
+  expect(await button("Edit checks")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: /^How to try them/ })).toBeNull();
 });
 
 test("a system's private address is shown on a press alone", async () => {

@@ -108,6 +108,7 @@ import { SignInStep, sharedSecret } from "./steps/SignInStep.tsx";
 import { routeOf, testWords, type TestState } from "./steps/testCall.ts";
 import { WhereItRuns } from "./steps/WhereItRuns.tsx";
 import { everythingHelpers } from "./uses.ts";
+import "~/styles/models.css";
 
 /** A change the engine's dry run accepted, against the revision it read. */
 interface Prepared {

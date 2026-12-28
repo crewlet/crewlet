@@ -9,6 +9,7 @@ import {
   Copyable,
   DescriptionList,
   EmptyValue,
+  InlineCode,
   Link,
   Section,
   type DescriptionListEntry,
@@ -26,6 +27,7 @@ import {
   type EmailField,
   type EmailForm,
 } from "./settings.ts";
+import { TRY_HREF } from "./words.tsx";
 
 /** One width for the terms of every group, so that the values stand under each other. */
 const TERMS = "minmax(8rem, 14rem)";
@@ -47,7 +49,13 @@ export function EmailSettings({
   const fleets = useQuery("llm_fleets");
   const model = (field: EmailField) => wordOf(valueIn(email, field), fleets.data?.fleets ?? []);
   const seat = (handle: string) => index.byHandle.get(handle)?.name || handle;
-  const groups: { form: EmailForm; title: string; items: [string, string][] }[] = [
+  const both = valueIn(email, "checks.model") && valueIn(email, "checks.second_model");
+  const groups: {
+    form: EmailForm;
+    title: string;
+    items: [string, string][];
+    note?: ReactNode;
+  }[] = [
     {
       form: "address",
       title: "Addresses",
@@ -73,6 +81,16 @@ export function EmailSettings({
         ],
         ["Must never leave", valueIn(email, "checks.never_send")],
       ],
+      // THEY ARE TRIED WHERE THEY RUN, with that machine's sign-ins, so by a command and not here.
+      note: both && (
+        <p className="t-caption">
+          To see what the two make of some 90 invented emails, run{" "}
+          <InlineCode>crewlet email eval</InlineCode> on the server that takes the email.{" "}
+          <Link external size="inherit" href={TRY_HREF}>
+            How to try them
+          </Link>
+        </p>
+      ),
     },
     {
       form: "relay",
@@ -87,7 +105,7 @@ export function EmailSettings({
   ];
   return (
     <>
-      {groups.map(({ form, title, items }) => (
+      {groups.map(({ form, title, items, note }) => (
         <Section
           key={form}
           spacing="tight"
@@ -114,6 +132,7 @@ export function EmailSettings({
               <Value text={value} />,
             ])}
           />
+          {note}
         </Section>
       ))}
       <p className="t-caption">

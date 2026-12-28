@@ -18,6 +18,7 @@ import { Tooltip } from "@crewlethq/ui";
 import { VendorMark, type Vendor } from "@crewlethq/icons";
 import { SquareTerminalGlyph } from "@crewlethq/icons/glyphs";
 import { product } from "./words.ts";
+import "~/styles/models.css";
 
 /** The kit mark each built-in harness draws; every other one is in `GLYPH_HARNESSES`. */
 export const HARNESS_MARKS: Readonly<Record<string, Vendor>> = {

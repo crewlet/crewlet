@@ -104,9 +104,7 @@ export function EmailPane({ reading }: { reading: EmailReading }) {
       status={<EmailDot standing={standing} />}
       description={EMAIL_LINE}
       facts={
-        status?.domain
-          ? [{ label: "Addresses end with", value: `@${status.domain}`, token: true }]
-          : undefined
+        status?.domain ? [{ label: "Addresses at", value: status.domain, token: true }] : undefined
       }
     />
   );

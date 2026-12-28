@@ -147,7 +147,7 @@ export function draftErrors(
   };
   if (form === "setup") for (const field of EMAIL_NEEDS) ask(field, MISSING[field]);
   if (form === "relay" && !namesNoRelay(draft)) {
-    ask("relay.host", "Write the relay's name.");
+    ask("relay.host", "Write the relay’s name.");
     ask("relay.username", "Write the user name of your account there.");
     ask("relay.password", "Write the password of that account.");
   }
@@ -169,8 +169,8 @@ function namesNoRelay(draft: EmailDraft): boolean {
 }
 
 const MISSING: Record<(typeof EMAIL_NEEDS)[number], string> = {
-  domain: "Write the domain that your agents' addresses end with.",
-  server_name: "Write the mail server's own name.",
+  domain: "Write the domain that your agents’ addresses end with.",
+  server_name: "Write the mail server’s own name.",
   contact: "Write where somebody turns when an email went wrong.",
   postmaster: "Choose an agent.",
   "checks.model": "Choose the model that reads every email.",

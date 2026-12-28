@@ -6,6 +6,7 @@
 import { Callout, DescriptionList, StatusDot } from "@crewlethq/ui";
 import type { SetupVerdict, VerifyOutcome } from "~/protocol/index.ts";
 import { marked } from "~/ui/Problems.tsx";
+import "~/styles/integrations.css";
 
 /** The outcome's tone. A refusal is never drawn as success, nor an outage as a refusal. */
 const VERDICT_TONE: Record<VerifyOutcome, "success" | "danger" | "warning" | "neutral"> = {

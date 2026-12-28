@@ -348,8 +348,9 @@ the baseline must be what a component rule outranks). The dashboard's own sheets
 `components.css`, `frame.css`, `screens.css`) come last. The rest are screens'
 own, each imported by the modules that draw its classes so it arrives with
 their chunks. Each lands after every other sheet, so it selects only its own
-classes (`styles/classes.test.ts`, which lists every such sheet), and never a
-kit class (`TestNoLazyStylesheetCarriesTheDesignSystem`).
+classes (`styles/classes.test.ts`, which lists every such sheet and holds each
+chunk to the sheets of the classes it draws), and never a kit class
+(`TestNoLazyStylesheetCarriesTheDesignSystem`).
 
 **There is no alias layer.** Every stylesheet in `dashboard/src` reads the
 package's tokens under their own names (`--color-text-tertiary`,
@@ -4835,7 +4836,7 @@ A credential the engine can check carries **Test key** under its field, and a va
 
 - **One sentence and one button lead it**: *Give every agent an email address of its own* (**Set up email**); *Email is set up, and off* (**Turn on email**); *Email is on, and waits for 2 things*, or *Email is on* with what came and went today (**Stop email**); *Email is stopped*, by whom, when and why (**Let email go on**). It is one control in every state, so the focus is still on it when a dialog has changed the state.
 - **Then only what is left to do**: each test that says no, then each that can't tell, once for all the servers that agree, and the DNS entries still to make, each name and value copied whole by a press. The tests that say yes and the entries that stand are folded. An answer is a word beside its dot, never the dot alone.
-- **Then what came and went** against each budget of the company, and an agent's only once it runs short, and the settings, a side sheet for each part. A refusal stands at its field. One about something set elsewhere links there.
+- **Then what came and went** against each budget of the company, and an agent's only once it runs short, and the settings, a side sheet for each part. The checks name the command that tries their two models. A refusal stands at its field. One about something set elsewhere links there.
 - **Stop email is no setting**, so it is offered to whoever may change the settings on a [managed document](../concepts/configuration.md#managed-configuration) too, and while the settings, the apps or how email stands can't be read. It asks once. Turning email on asks nothing, since a server opens its door only once its tests say yes.
 - Until the settings name a domain, email is a tile in the store and nothing else. Then it has its line in the list and its card on the home, and stands under what needs a look while it waits for something or is stopped.
 
@@ -5410,10 +5411,11 @@ dashboard/                  the source — React 19 + TypeScript, built by Vite
                             leaves alone; routes/gitlet/repo/ and
                             routes/gitlet/change/, Gitlet's repository and
                             change pages, each a chunk beside its section
-                            pages'; four Settings modules, the model wizard,
+                            pages'; five Settings modules, the model wizard,
                             the fleet flow, Access.tsx (People, Service
-                            accounts and API tokens) and mcp-tools/index.ts
-                            (MCP & tools), each a chunk beside Settings'; and
+                            accounts and API tokens), mcp-tools/index.ts
+                            (MCP & tools) and integrations/index.ts
+                            (Integrations), each a chunk beside Settings'; and
                             routes/artifacts/new/, where each kind's create
                             page is a chunk of its own, never prefetched
                             either (see below)
@@ -5493,7 +5495,7 @@ The suites run in **Europe/Berlin** under jsdom (`vitest.config.ts`), and `src/t
 
 **The engine's own suite loads the shell the way a browser does.** `internal/api` fetches `/dashboard` from the server, never from disk, and follows every file a browser is sent to: the shell's script, preload and stylesheet links, every static `import`, every lazy `import()`, the preload list Vite writes beside one (`__vite__mapDeps`, the only place a lazy chunk's own stylesheet is named, entries relative to `base`), each stylesheet's `url()`s and any `/static/` path a module holds. A file that does not answer 200 with the type a browser requires fails the build, naming the file still asking for it, because that is where the fix is. The converse fails too: a file under `assets/` that nothing reached is dead weight in every binary or a reference the crawl cannot read, and a crawl that silently skipped a lazy chunk would certify a screen nobody can open. Every stylesheet the crawl reaches, a lazy one included, is also held to the Content-Security-Policy.
 
-**A chunk per screen directory, and the next one fetched while nobody waits.** `app/lazyScreen.ts` loads every screen: one chunk per directory in the tree above (`routes/<dir>/index.ts`, held to `ScreenDir` by `app/lazy.test.tsx` both ways), plus one for the org builder (Company › Structure, larger than any whole workspace), one for the sign-in screens, and one per kind's create page (`routes/artifacts/new/`). Gitlet is three chunks, by address: section pages, a repository's pages, and a change's page with its peek. Four Settings modules are chunks of their own: the model wizard and the fleet flow, drawn only while one is open; `routes/settings/Access.tsx` (People, Service accounts and API tokens, with the person peek), which a person link in any workspace opens; and `routes/settings/mcp-tools/index.ts` (MCP & tools, with the tool peek). No other Settings screen draws either of the last two, and without them Settings' chunk would outgrow the chunk budget below. A screen's peek lives in its screen's chunk.
+**A chunk per screen directory, and the next one fetched while nobody waits.** `app/lazyScreen.ts` loads every screen: one chunk per directory in the tree above (`routes/<dir>/index.ts`, held to `ScreenDir` by `app/lazy.test.tsx` both ways), plus one for the org builder (Company › Structure, larger than any whole workspace), one for the sign-in screens, and one per kind's create page (`routes/artifacts/new/`). Gitlet is three chunks, by address: section pages, a repository's pages, and a change's page with its peek. Five Settings modules are chunks of their own: the model wizard and the fleet flow, drawn only while one is open; `routes/settings/Access.tsx` (People, Service accounts and API tokens, with the person peek), which a person link in any workspace opens; `routes/settings/mcp-tools/index.ts` (MCP & tools, with the tool peek); and `routes/settings/integrations/index.ts` (Integrations, with the integration peek). No other Settings screen draws any of the last three, and without them Settings' chunk would outgrow the chunk budget below. A screen's peek lives in its screen's chunk.
 
 The entry holds the frame (sidebar, page header, socket client) and nothing a screen draws, so a reader of the Inbox does not parse the org builder. The modules the first paint runs are one chunk, React's apart (`vite.config.ts`, its `shell` group): left to itself the bundler files a module by which lazy chunks import it, so a lazy chunk importing part of the frame's code split it, and the first paint paid for one more file. The cost is in what a change renames: that chunk holds the screens' loaders, so a change to any screen renames it and every chunk importing it, which a returning reader fetches again after an upgrade. The command palette and Ask Crewlet's panel are layers mounted only while open, each its own chunk and the first two the idle prefetch fetches; `app/lazy.test.tsx` refuses a static path to either from `main.tsx`.
 
@@ -5527,7 +5529,7 @@ test's constants. The bundler's own chunk-size warning counts raw kB, and
 tracks a served budget: a chunk this build writes compresses between 2.0x and
 4.0x where it is 10 KiB served or more, and as little as 1.0x where it is
 smaller, so a limit that warns before the least compressible reaches the budget
-(306 kB) would warn about Settings' chunk, 394 kB raw and 114 KiB served, on
+(306 kB) would warn about Settings' chunk, 342 kB raw and 104 KiB served, on
 every build, and Vite's default, 500 kB, would still warn on raw size alone.
 
 **The design system's stylesheet is one sheet, above ours.** A uilet component
