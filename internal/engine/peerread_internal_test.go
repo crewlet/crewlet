@@ -66,9 +66,9 @@ func TestAReanchorAsksWhatAnotherNodeHadRead(t *testing.T) {
 			if reach >= read != readsAll {
 				t.Fatalf("the peer's rows reach %d and the node had read %d, which isn't this case", reach, read)
 			}
-			report, err := p.RetentionReport(t.Context())
-			if err != nil {
-				t.Fatal(err)
+			report, runs := p.RetentionReport(t.Context())
+			if !runs {
+				t.Fatal("the peer has no report on its logs")
 			}
 			for _, d := range report.Domains {
 				for _, row := range d.LostRecords {
