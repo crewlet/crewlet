@@ -94,7 +94,7 @@ func TestEveryNameEndsWithADot(t *testing.T) {
 	}
 	// And a server asks through these names where nobody says otherwise, which ask the DNS alone.
 	for _, r := range []mailproof.Resolver{Names(), New(Options{}).names} {
-		if of, is := r.(names); !is || of.dns != mailproof.Resolver(machine) {
+		if of, is := r.(names); !is || of.dns != mailproof.Resolver(machinesDNS) {
 			t.Errorf("the names are %T over %T", r, of.dns)
 		}
 	}
