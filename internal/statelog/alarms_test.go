@@ -1950,21 +1950,20 @@ func TestTheEmailSpaceAlarmFiresBeforeEitherRoomIsFull(t *testing.T) {
 // Mutation: fire at any wait, wait before a held server says so, or leave out a step's words.
 func TestAnEmailThatWaitsTellsAnOperator(t *testing.T) {
 	t.Parallel()
-	said := map[string]bool{}
-	for _, step := range []string{"agents", "checks", "deliveries"} {
+	for step, words := range map[string]string{
+		"agents":     " wait to be handed to their agents, ",
+		"checks":     " wait for the check that lets them leave, ",
+		"deliveries": " wait to be sent, ",
+	} {
 		r := statelog.Reading{EmailLateStep: step, EmailLateCount: 1, EmailLateFor: statelog.EmailLateAlarm}
 		if a, fired := find(statelog.Evaluate(r), statelog.KindEmailNotSent); fired {
 			t.Errorf("%s: half an hour is late already: %s", step, a.Detail)
 		}
 		r.EmailLateFor += time.Second
 		a, fired := find(statelog.Evaluate(r), statelog.KindEmailNotSent)
-		if !fired || !strings.Contains(a.Detail, "more to do than this server gets done") || strings.Contains(a.Detail, step) {
+		if !fired || !strings.Contains(a.Detail, words) || !strings.Contains(a.Detail, "more to do than this server gets done") {
 			t.Errorf("%s: past half an hour the alarm fires %t and says %q", step, fired, a.Detail)
 		}
-		said[a.Detail] = true
-	}
-	if len(said) != 3 {
-		t.Errorf("the three steps are told apart in %d ways", len(said))
 	}
 	if _, fired := find(statelog.Evaluate(statelog.Reading{EmailHeldBack: "It changed."}), statelog.KindEmailNotSent); !fired {
 		t.Error("a server that sends nothing tells nobody")
