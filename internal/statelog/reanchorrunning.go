@@ -32,9 +32,9 @@ type PeerStanding struct {
 	// eviction from its rows counts there. Reads is whether that log holds the next record they would read.
 	Serves, Evicts, Reads bool
 
-	// Runs is whether it runs as this is asked, and AsksNothing whether its row says that it asks nothing of what it had
-	// read itself ([LostRead]). BOTH TAKE A WORD FOR IT: a node that says neither is no evidence of anything.
-	Runs, AsksNothing bool
+	// Runs is whether it runs as this is asked, and Asks and AsksNothing whether its row says that it asks what it had
+	// read itself ([LostRead]), or that it doesn't. ALL TAKE A WORD FOR IT: a node that says none is no evidence of anything.
+	Runs, Asks, AsksNothing bool
 
 	// Diverged is whether its row says that the log holds another record at its checkpoint, and Stood what it had read.
 	Diverged bool
@@ -228,7 +228,8 @@ func (p PeerStanding) waits(opened uint32) bool {
 // them don't count.
 //
 // A NODE FOLLOWS THE LOG where it stands in the newest generation anybody opened, on a record the log holds
-// or right below its first one. Any other stopped there as this one did, though it runs.
+// or right below its first one, and asks nothing: a node that asks takes no snapshot of its rows until it is answered
+// ([SkipReadBefore]). Any other stopped there as this one did, though it runs.
 func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []PeerStanding, openers map[uint32]string,
 	evicted map[string]bool) error {
 
@@ -259,7 +260,7 @@ func (in *ReanchorInputs) Weigh(ctx context.Context, log LogReader, peers []Peer
 			return err
 		}
 		peer.Evicts = peer.Reads && in.Trim.Evicts(peer.Generation, peer.Seq, in.FirstSeq)
-		peer.Serves = peer.Reads && peer.Generation >= newest
+		peer.Serves = peer.Reads && peer.Generation >= newest && !peer.Asks
 	}
 	in.Peers = peers
 	return nil
@@ -283,6 +284,9 @@ func (in ReanchorInputs) apart() error {
 	if !in.ClaimsIdentity || len(in.Running) == 0 || len(in.Elsewhere) > 0 ||
 		slices.ContainsFunc(in.Peers, func(p PeerStanding) bool { return p.Serves }) {
 		return nil
+	}
+	if _, _, err := in.Case(); err != nil && len(in.ReanchoredPeers) == 0 && in.OwnOpened <= in.Generation {
+		return nil // these rows follow it
 	}
 	others, themselves := make([]string, len(in.Running)), true
 	for i, peer := range in.Running {

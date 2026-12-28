@@ -160,6 +160,62 @@ func TestOnlyANodeThatServesTheLogSparesItAGeneration(t *testing.T) {
 	}
 }
 
+// ONE THAT ASKS HAS NO SNAPSHOT TO GIVE, so nobody is sent to wait for one: the node it went past, which can't go on
+// without it, is sent to answer it. One whose own rows follow the log is stopped at nothing, and told so.
+//
+// Mutations: count one that asks as one that follows the log; call a node stopped whose rows follow it.
+func TestANodeThatAsksIsAnsweredBeforeItsRowsAreTaken(t *testing.T) {
+	t.Parallel()
+	const answers, adopt, follows = `run the verb on "node-b"`, "Adopt its snapshot", "nothing to re-anchor"
+	empty := func(in *ReanchorInputs) {
+		in.KeyedTo, in.Position, in.Peers[0].Generation, in.ReanchoredPeers = time.Time{}, 0, 1, []string{"node-b"}
+	}
+	left := func(in *ReanchorInputs) { in.Peers[0].Generation, in.ReanchoredPeers = 1, []string{"node-b"} }
+	behind := func(in *ReanchorInputs) {
+		in.Peers[0].Seq, in.Highest = 9, 9
+		in.Ahead = []AheadPeer{{GivenUp: in.Peers[0].GivenUp}}
+	}
+	for name, c := range map[string]struct {
+		is   func(*ReanchorInputs)
+		asks bool
+		says string
+	}{
+		"rows that hold nothing, past which it went": {empty, true, answers},
+		"the same, and it asks nothing":              {empty, false, adopt},
+		"rows that it went past":                     {left, true, answers},
+		"the same, and that one asks nothing":        {left, false, "dopt its snapshot"},
+		"rows that follow the log":                   {behind, true, follows},
+	} {
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0),
+			KeyedTo: atHour(0), FirstSeq: 1, LastSeq: 5, Position: 4, RegisterReadable: true,
+			Running: []SeenPeer{{Node: "node-b", NodeSeen: NodeSeen{Live: true}}},
+			Peers: []PeerStanding{{GivenUp: GivenUp{Node: "node-b", Seq: 5, StoredAt: atHour(5)}, Live: true,
+				Created: atHour(0), Runs: true, Asks: c.asks, AsksNothing: !c.asks}}}
+		c.is(&in)
+		if err := in.Weigh(t.Context(), stoodLog{4: atHour(4), 5: atHour(5)}, in.Peers, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		_, err := in.permit(ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt)})
+		if said, _ := Tell(err); !errors.Is(err, ErrReanchorRefused) || !strings.Contains(said, c.says) {
+			t.Errorf("%s: %q (%v), want it to say %q", name, said, err, c.says)
+		}
+	}
+}
+
+// ROWS RIGHT BELOW A TRIMMED LOG'S FIRST RECORD, as a snapshot's are until its node reads on, read that log's next one. The
+// log can't say whose they are, so they are neither from before a restore nor evidence that the node serves it.
+//
+// Mutation: ask the log for the record they end at.
+func TestRowsRightBelowATrimAreEvidenceOfNothing(t *testing.T) {
+	t.Parallel()
+	peer := PeerStanding{GivenUp: GivenUp{Node: "node-b", Seq: 2, StoredAt: atHour(2)}, Live: true, Created: atHour(0),
+		Runs: true, AsksNothing: true}
+	log := stoodLog{3: atHour(3), 4: atHour(4)}
+	if err := peer.reads(t.Context(), log, LogEnds{First: 3, Last: 4}); err != nil || !peer.Reads || peer.parted || peer.servesAt(0) {
+		t.Errorf("they are weighed as %+v (%v), want them to read on and to say nothing more", peer, err)
+	}
+}
+
 // AN ANSWER THAT STOPPED HALFWAY IS FINISHED OVER ITS OWN ROWS ALONE. A record of this node's own that was opened over others,
 // and that these rows don't go on into either, names another database: the refusal says how to put that one back.
 //

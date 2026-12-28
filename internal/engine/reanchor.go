@@ -727,7 +727,8 @@ func standingPeers(rows []coord.NodePositions, domain, self string, created time
 		}
 		at = at.Judged()
 		peers = append(peers, statelog.PeerStanding{Live: sameStream(at.StreamCreatedAt, created), Created: created,
-			Runs: runs(row), AsksNothing: at.Asks != nil && !*at.Asks, Diverged: at.LogDiverged, Stood: at.Stood,
+			Runs: runs(row), Asks: at.Asks != nil && *at.Asks, AsksNothing: at.Asks != nil && !*at.Asks,
+			Diverged: at.LogDiverged, Stood: at.Stood,
 			GivenUp: statelog.GivenUp{Node: row.NodeID, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}})
 	}
 	return peers
