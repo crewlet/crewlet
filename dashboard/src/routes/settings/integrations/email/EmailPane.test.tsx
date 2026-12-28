@@ -583,10 +583,10 @@ describe("the stop", () => {
     );
     await open(OPEN);
     await press();
-    expect(
-      await screen.findByText("Email is stopped already, and that stop stays as it is"),
-    ).toBeTruthy();
     expect(await screen.findByText(/Ana Ito stopped it/)).toBeTruthy();
+    // DRAWN AND READ OUT, so the words stand there twice.
+    const said = "Email is stopped already, and that stop stays as it is";
+    expect(screen.getAllByText(said).length).toBeGreaterThan(0);
   });
 
   test("that somebody else lifted already is lifted, which is no failure", async () => {
@@ -799,6 +799,13 @@ describe("the DNS entries", () => {
     expect(await screen.findByText("Not needed")).toBeTruthy();
   });
 
+  test("say where the value is found that no server knows, with nothing to copy", async () => {
+    const { value: _, ...unknown } = ENTRIES.find((e) => e.test === "a")!;
+    await open({ ...OPEN, entries: [{ ...unknown, answer: "cant_tell" }] });
+    expect(await screen.findByText(/^This server’s public IPv4 address: its host/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Copy the value/ })).toBeNull();
+  });
+
   test("say that they come while the key is made", async () => {
     await open({ ...OFF, entries: [] });
     expect(await screen.findByText(/^They come within a minute/)).toBeTruthy();
@@ -833,6 +840,11 @@ describe("what came and went", () => {
     [
       "received, for a day",
       budget("received", 200, 200),
+      `Used up until ${TODAY}. Emails wait at the mail servers they come from, which try again.`,
+    ],
+    [
+      "received, for a month that ends today, which is no reason to refuse any",
+      budget("received", 900, 900, { period: "month", may: "later" }),
       `Used up until ${TODAY}. Emails wait at the mail servers they come from, which try again.`,
     ],
     [
