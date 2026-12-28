@@ -357,11 +357,10 @@ node that left for good has its runs judged gone. Nothing raises. So the engine 
 node presence and logs `fleet_role_unmanned` when a role has nobody doing it,
 and `fleet_role_manned` when it comes back.
 
-`gitlet` is the one role a company may not need: a company that does not set
-`code.backend: gitlet` hosts nothing to serve, so the role is reported unmanned
-only where the company hosts code. A role that stops being needed while nobody
-held it (code turned off) is logged once as `fleet_role_unneeded`, never as a
-Gitlet node coming back.
+`gitlet` and `mail` are the two roles a company may not need: `gitlet` is reported
+unmanned only where the company sets `code.backend: gitlet`, and `mail` only where
+it has [email](../concepts/email.md) on. A role that stops being needed while nobody
+held it is logged once as `fleet_role_unneeded`, never as a node coming back.
 
 **Which nodes to give `gitlet`.** Every ingress node a load balancer sends `/git/`
 to. A node that **lists** its roles serves git only if the list names it (a
@@ -1122,8 +1121,9 @@ nodes.
 ## Watching a fleet
 
 - **`fleet_role_unmanned`**: a job nobody is doing. Fix the roles. For
-  `gitlet`, said only where the company sets `code.backend: gitlet`;
-  `fleet_role_unneeded` is the role no longer being needed.
+  `gitlet`, said only where the company sets `code.backend: gitlet`, and for
+  `mail` only where it has email on; `fleet_role_unneeded` is the role no longer
+  being needed.
 - **`seats_unplaceable`**: a seat nobody may run. Fix the selector, start a node
   that matches, or clear what made the only matching node withdraw
   (`seats_shed_unserviceable` on that node).

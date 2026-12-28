@@ -9228,11 +9228,11 @@ that was stopped.
 
 Two fields report failures whose only symptom is an absence: `unmanned_roles`
 lists the roles the company needs that no live node performs (`gitlet` only
-where it sets `code.backend: gitlet`, by the rule each node's
-`fleet_role_unmanned` warning reads) and `unplaceable` lists seats whose
-`role.placement` matches no live node. A lease table that could not be read
-answers `503` with a `Retry-After` rather than an empty fleet: a store blip is
-not evidence that "no node is live".
+where it sets `code.backend: gitlet`, and `mail` only where it has email on, by
+the rule each node's `fleet_role_unmanned` warning reads) and `unplaceable`
+lists seats whose `role.placement` matches no live node. A lease table that
+could not be read answers `503` with a `Retry-After` rather than an empty fleet:
+a store blip is not evidence that "no node is live".
 
 Each seat row carries `acquired_at`: since when its node has held it, an RFC
 3339 UTC time on the coordination store's clock. It is stamped when the lease's
