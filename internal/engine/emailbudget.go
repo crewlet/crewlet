@@ -15,26 +15,28 @@ import (
 // budget is used up, and whether other mail servers get in. It is asked only while the settings
 // have email on, since the first question makes the company's keys.
 
-// emailBookWait is how long how email stands waits for the book. A data node answers in
-// milliseconds, and one that doesn't must not hold back all that is known without it.
+// emailBookWait is how long somebody who asks what the book says of it waits for an answer. A data node
+// answers in milliseconds. But what is used up is judged by the clock of the email log's leader, and while
+// the log has none a question lasts for as long as it may. The dashboard waits ten seconds for all the
+// notices of an administrator, the alarms among them, so half of that is left for the others.
 const emailBookWait = 5 * time.Second
 
-// emailInBook is what the book says of the way in and of the budgets. WHERE IT DOESN'T ANSWER the
-// rest of how email stands is told all the same, and that this can't be.
+// emailInBook is what the book says of the way in and of the budgets. WHAT IT DOESN'T SAY takes nothing
+// from the other one, nor from the rest of how email stands. THE WAY IN FIRST, which needs no leader.
 func (e *Engine) emailInBook(ctx context.Context) (*EmailWayIn, []EmailBudget) {
 	ctx, over := context.WithTimeout(ctx, emailBookWait)
 	defer over()
-	var last time.Time
-	budgets, err := e.EmailBudgets(ctx)
-	if err == nil {
-		last, err = e.lastEmailFromOutside(ctx)
+	heard := func(of string, err error) {
+		if err != nil {
+			log.WarnContext(ctx, "email_book_unread", "of", of, "error", err.Error(),
+				"detail", "how the company's email stands is told without it")
+		}
 	}
-	if err != nil {
-		log.WarnContext(ctx, "email_book_unread", "error", err.Error(),
-			"detail", "how email stands is told without its budgets, and without whether other mail servers get in")
-		budgets = nil
-	}
+	last, err := e.lastEmailFromOutside(ctx)
+	heard("whether other mail servers get in", err)
 	way := emailWayIn(last, err)
+	budgets, err := e.EmailBudgets(ctx)
+	heard("how much of each budget is used up", err)
 	return &way, budgets
 }
 
@@ -82,7 +84,7 @@ func newEmailRoom(u email.Used) EmailRoom {
 
 // EmailBudgets is every budget of emails that whoever runs the company looks at: the company's
 // own, those that an agent's role has for itself, and of all the others the ones that are nearly
-// used up. None while the settings have email off.
+// used up. None while the settings have email off. It answers or fails within [emailBookWait].
 func (e *Engine) EmailBudgets(ctx context.Context) ([]EmailBudget, error) {
 	c := e.Company()
 	if c == nil || c.Config == nil || !c.Config.EmailOn() {
@@ -92,6 +94,8 @@ func (e *Engine) EmailBudgets(ctx context.Context) ([]EmailBudget, error) {
 	if err != nil {
 		return nil, err
 	}
+	ctx, over := context.WithTimeout(ctx, emailBookWait)
+	defer over()
 	used, err := book.Used(ctx)
 	if err != nil {
 		return nil, err

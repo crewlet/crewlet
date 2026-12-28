@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/book/booktest"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/period"
 )
 
@@ -36,8 +37,9 @@ var budgetedDoc = strings.NewReplacer("  postmaster: maya\n", `  postmaster: may
 // asks it how email stands.
 type askedBook struct {
 	booktest.Book
-	asked  int
-	broken error
+	asked int
+	// uncounted is why it can't say what is used up, and unread why not when an email came, nil where it can.
+	uncounted, unread error
 }
 
 func newAskedBook(c *Company) *askedBook {
@@ -59,10 +61,32 @@ func newAskedBook(c *Company) *askedBook {
 
 func (b *askedBook) Used(ctx context.Context) ([]email.Used, error) {
 	b.asked++
-	if b.broken != nil {
-		return nil, b.broken
+	if b.uncounted != nil {
+		return nil, b.uncounted
 	}
 	return b.Book.Used(ctx)
+}
+
+func (b *askedBook) WayIn(ctx context.Context) (time.Time, error) {
+	b.asked++
+	if b.unread != nil {
+		return time.Time{}, b.unread
+	}
+	return b.Book.WayIn(ctx)
+}
+
+// silentBook is a company's book that nobody hears from, as one whose log has no leader: whoever asks
+// waits for as long as they care to.
+type silentBook struct{ booktest.Book }
+
+func (silentBook) Used(ctx context.Context) ([]email.Used, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+func (silentBook) WayIn(ctx context.Context) (time.Time, error) {
+	<-ctx.Done()
+	return time.Time{}, ctx.Err()
 }
 
 // takes has the book take an email from this writer to these agents, brought by a server that the
@@ -146,14 +170,68 @@ func TestTheStatusSaysWhatIsLeftOfEachEmailBudget(t *testing.T) {
 	})
 }
 
+// WHAT IS KEPT FOR ANSWERS FILLS A BUDGET AS WHAT IS USED UP DOES, since no other email gets those places:
+// the notice that administrators get goes by this state. One that every agent has is shown from nine
+// tenths on, before its agent takes nothing more.
+//
+// Mutation: go by what is used up alone, or show a budget only once nothing is left of it.
+func TestWhatIsKeptForAnswersFillsABudget(t *testing.T) {
+	t.Parallel()
+	c := emailCompany(t, budgetedDoc)
+	for _, tc := range []struct {
+		used, held int
+		state      types.BudgetState
+		shown      bool // where the budget is one that every agent has
+	}{
+		{0, 0, types.BudgetOK, false},
+		{4, 4, types.BudgetOK, false},
+		{4, 5, types.BudgetNear, true},
+		{9, 0, types.BudgetNear, true},
+		{0, 10, types.BudgetRefusing, true},
+		{10, 0, types.BudgetRefusing, true},
+		{9, 4, types.BudgetRefusing, true}, // as after the limit was lowered
+	} {
+		of := func(agent, counter string, used, held int) email.Used {
+			return email.Used{Agent: agent, Counter: counter, Period: string(period.Day), Used: used, Held: held, Ceiling: 10}
+		}
+		got := emailBudgets(c.Config, []email.Used{of("", book.CounterSent, tc.used, tc.held), of("", book.CounterSentNew, 0, 0),
+			of("ben", book.CounterSent, tc.used, tc.held), of("ben", book.CounterSentNew, 0, 0)})
+		if len(got) == 0 || got[0].Agent != "" || got[0].State != tc.state || got[0].Left != max(0, 10-tc.used-tc.held) {
+			t.Errorf("of 10 with %d used up and %d kept the company is shown %+v, want it %s", tc.used, tc.held, got, tc.state)
+		}
+		if shown := len(got) == 2 && got[1].Agent == "ben" && got[1].State == tc.state; shown != tc.shown || len(got) > 2 {
+			t.Errorf("of 10 with %d used up and %d kept ben's is shown: %t, want %t", tc.used, tc.held, shown, tc.shown)
+		}
+	}
+}
+
+// WHOEVER ASKS FOR THE BUDGETS IS NEVER KEPT WAITING FOR LONG: a book whose log has no leader would keep an
+// administrator's other notices, and every alarm, from the dashboard, which waits ten seconds.
+//
+// Mutation: wait for as long as the caller may.
+func TestABookThatSaysNothingHoldsNobodyUp(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		c := emailCompany(t, emailDoc)
+		e := readyEmailNode(t, coordmem.NewFleet(), "node-a", c)
+		e.email.book = silentBook{}
+		began := time.Now()
+		got, err := e.EmailBudgets(t.Context())
+		if took := time.Since(began); took > 5*time.Second || !errors.Is(err, context.DeadlineExceeded) || got != nil {
+			t.Errorf("of a book that says nothing the budgets are %+v (%v), after %v", got, err, took)
+		}
+	})
+}
+
 // ONLY AN EMAIL WHOSE SPF FITS SHOWS THAT THE WAY IN IS OPEN. A signed one can be brought by
 // anybody, from this very server too, so with that alone nobody can tell, and is told how to try
-// it. A book that doesn't answer is not one without such an email. NONE OF IT OPENS OR SHUTS A
+// it. A book that doesn't answer is not one without such an email, and what it can't say of this
+// takes nothing from the budgets, nor the other way round. NONE OF IT OPENS OR SHUTS A
 // DOOR, and with email off the book is asked nothing, since its first question makes the
 // company's keys.
 //
-// Mutation: take any email for one from outside, answer a book that is away as an empty one, or
-// ask it with email off.
+// Mutation: take any email for one from outside, answer a book that is away as an empty one, throw away
+// the budgets with the way in, or ask it with email off, for the status or for the budgets alone.
 func TestOnlyAFittingSPFProvesTheWayIn(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -186,15 +264,23 @@ func TestOnlyAFittingSPFProvesTheWayIn(t *testing.T) {
 			t.Errorf("after an email that SPF proves, the way in is %+v, want it seen at %s", got, came)
 		}
 
-		b.broken = errors.New("no data node answers")
-		if got := state(); got.WayIn.Answer != coord.MailCantTell || got.WayIn.Said == unseen.Said || got.Budgets != nil {
-			t.Errorf("with the book away, the way in is %+v and the budgets are %+v", got.WayIn, got.Budgets)
+		away := errors.New("no data node answers")
+		b.uncounted = away
+		if got := state(); got.WayIn.Answer != coord.MailYes || got.Budgets != nil {
+			t.Errorf("where nobody says what is used up, the way in is %+v and the budgets are %+v", got.WayIn, got.Budgets)
+		}
+		b.uncounted, b.unread = nil, away
+		if got := state(); got.WayIn.Answer != coord.MailCantTell || got.WayIn.Said == unseen.Said || len(got.Budgets) == 0 {
+			t.Errorf("where nobody says when an email came, the way in is %+v and the budgets are %+v", got.WayIn, got.Budgets)
 		}
 
 		e.epoch.current.Store(emailCompany(t, strings.Replace(emailDoc, "enabled: true", "enabled: false", 1)))
 		before := b.asked
 		if got, err := e.EmailState(t.Context()); err != nil || got.WayIn != nil || got.Budgets != nil || b.asked != before {
 			t.Errorf("with email off the state is %+v (%v), and the book was asked %d times", got, err, b.asked-before)
+		}
+		if got, err := e.EmailBudgets(t.Context()); err != nil || got != nil || b.asked != before {
+			t.Errorf("with email off the budgets are %+v (%v), and the book was asked %d times", got, err, b.asked-before)
 		}
 	})
 }

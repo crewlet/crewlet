@@ -265,8 +265,8 @@ type EmailState struct {
 	// Systems are the systems that the settings list, with the address of each.
 	Systems []EmailSystem
 	// WayIn is whether other mail servers get in, and Budgets how much of each budget is used up,
-	// both off the book of all emails: nil while the settings have email off. Budgets alone is nil
-	// where the book can't be read at the moment.
+	// both off the book of all emails: nil while the settings have email off. Budgets is nil too where
+	// the book doesn't say what is used up.
 	WayIn   *EmailWayIn
 	Budgets []EmailBudget
 }
@@ -287,10 +287,15 @@ func (e *Engine) EmailState(ctx context.Context) (EmailState, error) {
 	if stands {
 		state.Stop = &stop
 	}
+	// THE BOOK AND THE DNS SIDE BY SIDE: each may take five seconds to say nothing, and `crewlet email
+	// status` gives this node ten for all of it.
+	var asked sync.WaitGroup
 	if state.Enabled && c.Config.EmailOn() {
-		state.WayIn, state.Budgets = e.emailInBook(ctx)
+		asked.Go(func() { state.WayIn, state.Budgets = e.emailInBook(ctx) })
 	}
-	if state.Entries, err = e.emailEntries(ctx, c); err != nil {
+	state.Entries, err = e.emailEntries(ctx, c)
+	asked.Wait()
+	if err != nil {
 		return EmailState{}, fmt.Errorf("engine: read which servers the company has: %w", err)
 	}
 	return state, nil
