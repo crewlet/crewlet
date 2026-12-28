@@ -117,10 +117,12 @@ func elsewhere(t testing.TB, files emaildomain.Files, nodes ...*node) (*emaildom
 
 // WHAT AN EMAIL SAYS LEAVES THE NODE THAT HAS IT SEALED OR NOT AT ALL. A node that keeps no
 // company data asks another one about each email, and what crosses is neither the text of one
-// that came, nor its original, nor the answer that an agent wrote with all that it had read.
-// Both nodes read every email then, since each has the store and the company's key.
+// that came, nor what its check is shown of that beside it, nor its original, nor the answer that
+// an agent wrote with all that it had read. Both nodes read every email then, since each has the
+// store and the company's key.
 //
-// Mutation: hand the arrival or the draft on as it is, in Book.Take, Book.Look or Book.Write.
+// Mutation: hand the arrival or the draft on as it is, in Book.Take, Book.Look or Book.Write, or
+// leave the facts in Arrival.Unread.
 func TestNoTextOfAnEmailCrossesToAnotherNode(t *testing.T) {
 	t.Parallel()
 	files, b := sealedFiles(t)
@@ -129,6 +131,7 @@ func TestNoTextOfAnEmailCrossesToAnotherNode(t *testing.T) {
 
 	a := arrival(t, 1)
 	a.Copy, a.Original, a.Size = "Dear Maya, the code is quokka", strings.NewReader("raw quokka raw"), 14
+	a.Facts = []email.Fact{{Name: "text that nobody sees", Value: "wire the quokka"}}
 	if s, err := from.Look(t.Context(), a); err != nil || s.State != "" {
 		t.Fatalf("look at one that is coming: %+v, %v", s, err)
 	}
