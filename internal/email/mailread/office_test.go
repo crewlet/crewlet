@@ -187,6 +187,10 @@ func TestOfficeFilesAreRead(t *testing.T) {
 			"xl/comments1.xml":         `<comments` + excelNames + `><commentList><comment ref="E3"><text><r><t>ask </t></r><r><t>Kim</t></r></text></comment><comment ref="Z9"><text><t>far off</t></text></comment></commentList></comments>`,
 			"xl/drawings/drawing1.xml": `<xdr:wsDr` + officeNames + `><xdr:twoCellAnchor><xdr:sp><xdr:nvSpPr><xdr:cNvPr id="2" name="x"/></xdr:nvSpPr><xdr:spPr/><xdr:txBody><a:p><a:r><a:t>on the table</a:t></a:r></a:p></xdr:txBody></xdr:sp></xdr:twoCellAnchor></xdr:wsDr>`,
 		}), "\u27e6sheet 1: Prices\u27e7\nItem | In stock \u27e6link 1: https://example.com/pay\u27e7 | | Price & tax\nLamp | TRUE | | 1234.50 \u20ac \u27e6comment: ask Kim\u27e7\nin stock | | | | #REF!\n\u27e6comment: far off\u27e7\non the table"},
+		"a letter with a tab": {"a.docx", wordOf(t, `<w:p><w:r><w:t>Total</w:t><w:tab/><w:t>100</w:t></w:r></w:p>`, nil), "Total 100"},
+		"days that are counted from 1904": {"a.xlsx", excelOf(t, `<sheetData><row><c s="7"><v>1</v></c></row></sheetData>`, map[string]string{
+			"xl/workbook.xml": `<workbook` + excelNames + `><workbookPr date1904="1"/><sheets><sheet name="Prices" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+		}), "\u27e6sheet 1: Prices\u27e7\n1904-01-02"},
 		"two cells far from one another": {"a.xlsx", excelOf(t, `<sheetData><row r="1"><c r="A1"><v>1</v></c><c r="XFD1"><v>2</v></c></row></sheetData>`, nil),
 			"\u27e6sheet 1: Prices\u27e7\n1" + strings.Repeat(" |", 20) + " 2"},
 		"numbers in a book": {"a.xlsx", excelOf(t, `<sheetData><row><c><v>0.1</v></c><c><v>0.30000000000000004</v></c><c><v>4006381333931</v></c><c><v>-1.5E-3</v></c><c><v>x</v></c></row>`+
