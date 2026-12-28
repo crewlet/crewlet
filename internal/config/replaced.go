@@ -13,9 +13,6 @@ import (
 // builtinReplaces is the vendor's own MCP servers that each of the engine's own
 // integrations stands in the place of, as a module's file says it of a module.
 var builtinReplaces = map[string][]module.Replaced{
-	"google_ads": {{Title: "Google's Google Ads MCP server", Package: "google-ads-mcp"}},
-	"google_analytics": {{Title: "Google's Analytics MCP server", Package: "analytics-mcp"},
-		{Title: "Google's Analytics MCP server", Package: "google-analytics-mcp"}},
 	"meta_ads": {{Title: "Meta's Ads MCP server", URL: "mcp.facebook.com/ads"}},
 }
 

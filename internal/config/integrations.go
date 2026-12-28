@@ -21,18 +21,15 @@ import (
 // Every block is a POINTER, and nil turns the integration off. An empty block
 // is not the same: `slack: {}` enables Slack with nothing overridden.
 type Integrations struct {
-	Jira            *Jira            `yaml:"jira,omitempty" json:"jira,omitempty" desc:"Jira instance or Cloud site, org read account and webhook secret. Absent = disabled."`
-	Confluence      *Confluence      `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"Confluence instance or Cloud site, org read account and webhook secret. Absent = disabled."`
-	Slack           *Slack           `yaml:"slack,omitempty" json:"slack,omitempty" desc:"Slack, where each seat has its own app under role.integrations.slack. Absent = disabled."`
-	GoogleCloud     *GoogleCloud     `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"Google Cloud provisioner service account and federation key, used to create one service account per agent and grant it on the projects prepared for Crewlet. Absent = disabled."`
-	Atlassian       *Atlassian       `yaml:"atlassian,omitempty" json:"atlassian,omitempty" desc:"Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."`
-	GoogleAnalytics *GoogleAnalytics `yaml:"google_analytics,omitempty" json:"google_analytics,omitempty" desc:"Google Analytics 4: agents read and manage properties as their own Google growth identity, through the Google Cloud connection's identity. Absent = disabled."`
-	GoogleAds       *GoogleAds       `yaml:"google_ads,omitempty" json:"google_ads,omitempty" desc:"Google Ads: agents read and manage accounts as their own Google growth identity, through the Google Cloud connection's identity, spend held to each account's caps. Absent = disabled."`
-	SearchConsole   *SearchConsole   `yaml:"search_console,omitempty" json:"search_console,omitempty" desc:"Google Search Console, with Site Verification and the Indexing API: agents read and manage properties as their own Google growth identity, through the Google Cloud connection's identity. Absent = disabled."`
-	GooglePlay      *GooglePlay      `yaml:"google_play,omitempty" json:"google_play,omitempty" desc:"Google Play: agents read and manage apps as their own Google growth identity, through the Google Cloud connection's identity, publishing held for an administrator. Absent = disabled."`
-	SSH             *SSH             `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"The engine's SSH certificate authority and the servers agents may reach with short-lived certificates it signs. Absent = disabled."`
-	AdMob           *AdMob           `yaml:"admob,omitempty" json:"admob,omitempty" desc:"AdMob: agents read and change app monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."`
-	AdSense         *AdSense         `yaml:"adsense,omitempty" json:"adsense,omitempty" desc:"AdSense: agents read and change website monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."`
+	Jira        *Jira        `yaml:"jira,omitempty" json:"jira,omitempty" desc:"Jira instance or Cloud site, org read account and webhook secret. Absent = disabled."`
+	Confluence  *Confluence  `yaml:"confluence,omitempty" json:"confluence,omitempty" desc:"Confluence instance or Cloud site, org read account and webhook secret. Absent = disabled."`
+	Slack       *Slack       `yaml:"slack,omitempty" json:"slack,omitempty" desc:"Slack, where each seat has its own app under role.integrations.slack. Absent = disabled."`
+	GoogleCloud *GoogleCloud `yaml:"google_cloud,omitempty" json:"google_cloud,omitempty" desc:"Google Cloud provisioner service account and federation key, used to create one service account per agent and grant it on the projects prepared for Crewlet. Absent = disabled."`
+	Atlassian   *Atlassian   `yaml:"atlassian,omitempty" json:"atlassian,omitempty" desc:"Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."`
+	GooglePlay  *GooglePlay  `yaml:"google_play,omitempty" json:"google_play,omitempty" desc:"Google Play: agents read and manage apps as their own Google growth identity, through the Google Cloud connection's identity, publishing held for an administrator. Absent = disabled."`
+	SSH         *SSH         `yaml:"ssh,omitempty" json:"ssh,omitempty" desc:"The engine's SSH certificate authority and the servers agents may reach with short-lived certificates it signs. Absent = disabled."`
+	AdMob       *AdMob       `yaml:"admob,omitempty" json:"admob,omitempty" desc:"AdMob: agents read and change app monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."`
+	AdSense     *AdSense     `yaml:"adsense,omitempty" json:"adsense,omitempty" desc:"AdSense: agents read and change website monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."`
 
 	MetaAds *MetaAds `yaml:"meta_ads,omitempty" json:"meta_ads,omitempty" desc:"The company's Meta app and one system user's tokens, through which the engine makes every Marketing API call for the agents. Absent = disabled."`
 
@@ -129,15 +126,6 @@ func (i *Integrations) validate(path Path) error {
 	}
 	if i.GoogleCloud != nil {
 		p.wrap(i.GoogleCloud.validate(at(path, "google_cloud")))
-	}
-	if i.GoogleAnalytics != nil {
-		p.wrap(i.GoogleAnalytics.validate(i, at(path, "google_analytics")))
-	}
-	if i.GoogleAds != nil {
-		p.wrap(i.GoogleAds.validate(i, at(path, "google_ads")))
-	}
-	if i.SearchConsole != nil {
-		p.wrap(i.SearchConsole.validate(i, at(path, "search_console")))
 	}
 	if i.GooglePlay != nil {
 		p.wrap(i.GooglePlay.validate(i, at(path, "google_play")))

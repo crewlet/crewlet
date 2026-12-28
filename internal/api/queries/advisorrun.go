@@ -390,15 +390,14 @@ func (s Sources) redirectNotices(ctx context.Context) ([]notice.Notice, bool) {
 }
 
 // growthNotices is the notices of what the growth products the company has on
-// meet: this build's catalogs' retirements, and every live node's growth
-// signals off its status record; false where those records cannot be read.
+// meet: every live node's growth signals off its status record; false where
+// those records cannot be read.
 //
-// NONE OF A PRODUCT THAT IS OFF: every build carries every product's catalog,
-// and a node keeps what a vendor called deprecated for a day after it last heard
-// it.
+// NONE OF A PRODUCT THAT IS OFF: a node keeps what a vendor called deprecated for
+// a day after it last heard it.
 func (s Sources) growthNotices(ctx context.Context, now time.Time) ([]notice.Notice, bool) {
 	met := func(nodes []notice.NodeGrowth) []notice.Notice {
-		return slices.DeleteFunc(notice.FromCatalogs(growth.Catalogs(), nodes, now), func(n notice.Notice) bool {
+		return slices.DeleteFunc(notice.FromDeprecations(growth.Catalogs(), nodes, now), func(n notice.Notice) bool {
 			// NAMED BY THE PRODUCT'S KIND, the version after it.
 			kind, _, _ := strings.Cut(n.Subject.Name, "/")
 			return !s.growthOn(kind)

@@ -25,15 +25,15 @@ func (l failingLeases) Hold(context.Context, string) (func(), error) { return ni
 // act reads as one whose outcome is unknown.
 func TestOnlyALeaseAnotherActHoldsIsAnsweredAsAWait(t *testing.T) {
 	t.Parallel()
-	held := fmt.Errorf("%w: another act on write/search_console/s is being applied", growth.ErrActHeld)
-	_, err := (&Client{Name: "Search Console", Leases: failingLeases{err: held}}).hold(t.Context(), "r")
+	held := fmt.Errorf("%w: another act on write/google_play/s is being applied", growth.ErrActHeld)
+	_, err := (&Client{Name: "Google Play", Leases: failingLeases{err: held}}).hold(t.Context(), "r")
 	if refusal, ok := errors.AsType[*growth.Refusal](err); !ok || refusal.Kind != growth.RefusedUnavailable ||
 		!strings.Contains(refusal.Said, "Call again") {
 		t.Errorf("a lease another act holds = %v, want the unavailable refusal to call again", err)
 	}
 	failed := errors.New("coord: a lease's resource of 295 bytes as stored, past the 256")
-	c := &Client{Name: "Search Console", Kind: "search_console", Leases: failingLeases{err: failed}}
-	_, err = c.Apply(t.Context(), growth.Call{Tool: "search_console_submit"},
+	c := &Client{Name: "Google Play", Kind: "google_play", Leases: failingLeases{err: failed}}
+	_, err = c.Apply(t.Context(), growth.Call{Tool: "google_play_submit"},
 		Write{Req: Request{Op: growth.Operation{ID: "submit"}}, Class: growth.ClassOperate}, "")
 	if _, refused := errors.AsType[*growth.Refusal](err); refused || !errors.Is(err, failed) ||
 		!errors.Is(err, growth.ErrNotSent) || strings.Contains(err.Error(), "Call again") {

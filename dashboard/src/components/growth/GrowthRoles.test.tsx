@@ -21,8 +21,8 @@ const ROLES: GrowthRoleOffer[] = [
     levels: ["read"],
   },
   {
-    id: "marketer",
-    name: "Marketer",
+    id: "publisher",
+    name: "Publisher",
     note: "Edits audiences, key events and conversions.",
     classes: ["read", "operate"],
     levels: ["read", "operate"],
@@ -41,8 +41,8 @@ const ROLES: GrowthRoleOffer[] = [
 // one marked; the rest fold away under one line. Mutation: draw every role in
 // one table, and the unused one is a row of it.
 test("each role Crewlet uses is one line with what it allows and the level it backs; the rest fold", () => {
-  render(<GrowthRoles product="Google Analytics" roles={ROLES} held={["marketer"]} />);
-  const used = screen.getByRole("table", { name: "Google Analytics roles Crewlet uses" });
+  render(<GrowthRoles product="AdMob" roles={ROLES} held={["publisher"]} />);
+  const used = screen.getByRole("table", { name: "AdMob roles Crewlet uses" });
   const rows = within(used).getAllByRole("row").slice(1);
   expect(rows).toHaveLength(3);
   expect(within(rows[1]!).getByText("Held")).toBeTruthy();
@@ -61,10 +61,10 @@ const CONNECTIONS: GrowthConnection[] = [
     name: "Nimbus team",
     identity: "crewlet-growth-ab12cd@identity.example.com",
     state: "connected",
-    roles_held: ["marketer"],
+    roles_held: ["publisher"],
     accounts: [
       {
-        product: "google_analytics",
+        product: "admob",
         account: "123456789",
         account_name: "Nimbus web",
         currency: "EUR",
@@ -72,7 +72,7 @@ const CONNECTIONS: GrowthConnection[] = [
         state: "serving",
       },
       {
-        product: "google_analytics",
+        product: "admob",
         account: "987654321",
         account_name: "",
         currency: "JPY",
@@ -94,10 +94,10 @@ const CONNECTIONS: GrowthConnection[] = [
 ];
 
 test("each connection says who Crewlet is there, the roles it holds and every account it reaches", () => {
-  render(<GrowthConnections product="Google Analytics" connections={CONNECTIONS} roles={ROLES} />);
+  render(<GrowthConnections product="AdMob" connections={CONNECTIONS} roles={ROLES} />);
   const main = screen.getByRole("region", { name: "Nimbus team" });
   expect(within(main).getByText("crewlet-growth-ab12cd@identity.example.com")).toBeTruthy();
-  expect(within(main).getByText("Marketer")).toBeTruthy();
+  expect(within(main).getByText("Publisher")).toBeTruthy();
   expect(within(main).getByText("Nimbus web")).toBeTruthy();
   expect(within(main).getAllByText("987654321")).toHaveLength(1);
   expect(within(main).getByText("Suspended by the vendor")).toBeTruthy();
