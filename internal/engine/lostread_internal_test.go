@@ -328,6 +328,11 @@ func TestANodeAsksWhereItHadReadMoreThanIsLeft(t *testing.T) {
 			n.drops(t, true)
 			n.spoils(t)
 		}, statelog.WitnessSnapshot, true},
+		"its row in the register can't be read": {func(t *testing.T, n *lostRead) {
+			n.brokerBack(t)
+			n.drops(t, true)
+			n.forgetsSnapshots(t)
+		}, statelog.WitnessRegister, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -336,7 +341,11 @@ func TestANodeAsksWhereItHadReadMoreThanIsLeft(t *testing.T) {
 			if c.witness != statelog.WitnessNode {
 				SeedStore(t, &n.node)
 			}
-			e, back := bootNode(t, &n.node, n.cfg)
+			e, back := bootNodeWith(t, &n.node, n.cfg, func(back *Backends) {
+				if c.unread && c.witness == statelog.WitnessRegister {
+					unreadRow(t, back, n.node.Node.ID, false)
+				}
+			})
 			s, tracker := e.core.Load().log, worklet.Domain{}.Name()
 			running := s.Domain(tracker)
 			lost := running.runner.LostRead()

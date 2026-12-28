@@ -26,9 +26,9 @@ import (
 
 // truncationReading is what one beat judges a log's peers by.
 type truncationReading struct {
-	// rows is the register, at this node's checkpoint, and first and last the
-	// log's ends.
-	rows        []coord.NodePositions
+	// register is the positions register, at this node's checkpoint, and first and last
+	// the log's ends.
+	register    registerRows
 	at          statelog.Position
 	first, last uint64
 
@@ -76,20 +76,20 @@ func (p *peerLooks) keep(node string, look peerLook) {
 // log holds ANOTHER record for. This node's own reads append barriers that carry
 // the end over a peer's checkpoint, and a peer that is down never says so
 // itself: the one found before is asked about on every beat, the rest as
-// [peerLooks] says.
+// [peerLooks] says. over is every such peer, and the finding the furthest's.
 //
 // A READ THAT FAILS IS AN ERROR and the caller keeps its verdict: an unread
 // register or log shows neither a peer that holds more nor one that does not.
 func (s *stateLog) truncation(ctx context.Context, running *runningLog,
-	in truncationReading) (*statelog.Truncation, error) {
+	in truncationReading) (furthest *statelog.Truncation, over []string, err error) {
 
 	if !running.domain.ClaimsIdentity() {
-		return nil, nil
+		return nil, nil, nil
 	}
 	name := running.domain.Name()
 	keyed := running.runner.KeyedTo()
 	found := map[string]*statelog.Truncation{}
-	for _, row := range in.rows {
+	for _, row := range in.register.judged() {
 		pos, runs := row.Domains[name]
 		pos = pos.Judged()
 		// THE SAME STREAM AND GENERATION ONLY: a sequence in another is in
@@ -105,7 +105,7 @@ func (s *stateLog) truncation(ctx context.Context, running *runningLog,
 		}
 		t, settled, err := judgePeer(ctx, running, row.NodeID, pos, in)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if t != nil {
 			found[row.NodeID] = t
@@ -119,15 +119,23 @@ func (s *stateLog) truncation(ctx context.Context, running *runningLog,
 	// A PEER THE FLEET EVICTED holds rows no disk will read again.
 	evicted, err := s.goneOn(ctx, running.domain, running.spec, running.standing(), peers, false)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var furthest *statelog.Truncation
 	for _, node := range peers {
-		if t := found[node]; !evicted[node] && (furthest == nil || t.Further(*furthest)) {
+		if evicted[node] {
+			continue
+		}
+		over = append(over, node)
+		if t := found[node]; furthest == nil || t.Further(*furthest) {
 			furthest = t
 		}
 	}
-	return furthest, nil
+	if furthest == nil {
+		return nil, nil, nil
+	}
+	said := *furthest // never through the pointer, which may be the one the runner holds
+	said.Said = in.register.said(said.Peer)
+	return &said, over, nil
 }
 
 // found reports whether node is the peer found before.

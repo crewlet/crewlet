@@ -1430,6 +1430,9 @@ type GenerationHolders struct {
 	Fleet   uint32
 	Evicted uint32
 
+	// Said is who shows Fleet by a row that can't be read now, where nobody's that reads does.
+	Said PeerSaid
+
 	// Runs is whether a node runs, and Openers who wrote the records that opened
 	// generations past above ([GenerationOpeners]).
 	Runs    func(ctx context.Context, node string) (bool, error)
@@ -1459,7 +1462,7 @@ func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (chan
 		return false, false, nil
 	}
 	next := *held
-	next.holder, next.vanished, next.unread = passedByEvicted, false, failures{}
+	next.holder, next.vanished, next.unread, next.said = passedByEvicted, false, failures{}, PeerSaid{}
 	attempt := held.holder == passedByOwnAttempt
 	if attempt || now.Fleet < held.fleet && now.Evicted < held.fleet {
 		openers, err := now.Openers(ctx, own)
@@ -1501,7 +1504,7 @@ func (r *Runner) RecheckPassed(ctx context.Context, now GenerationHolders) (chan
 	}
 	switch {
 	case now.Fleet >= next.fleet:
-		next.holder = passedByPeer
+		next.holder, next.said = passedByPeer, now.Said
 	case next.writer == r.nodeID && next.writer != "":
 		next.holder = passedByOwnAttempt
 	case next.writer != "" && r.evicted == nil:

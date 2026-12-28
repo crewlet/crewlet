@@ -435,6 +435,13 @@ func (r *readBetween) Positions(ctx context.Context) ([]coord.NodePositions, err
 	return r.fleetRegister.Positions(ctx)
 }
 
+func (r *readBetween) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
+	if happens := r.happens.Load(); happens != nil {
+		(*happens)()
+	}
+	return r.fleetRegister.ReadablePositions(ctx)
+}
+
 // handoverFleet hands a pin over to the row that replaces it — the row first,
 // then the release, the order every holder follows — in the instant after the
 // trim's FIRST read of the register, whichever read that is.

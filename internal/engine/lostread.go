@@ -14,12 +14,15 @@ import (
 )
 
 // readKnown takes over what this node knows of how far it read its logs, as it starts: by its row in the register,
-// by its own database, and whether either database says anything at all. BY THE BOOT ALONE, which fails without it:
+// by its own database, and whether either database says anything at all; and what it keeps of its peers' rows. BY THE BOOT ALONE, which fails without it:
 // a beat writes its row whatever that database answers.
 func (s *stateLog) readKnown(ctx context.Context) error {
 	s.publishing.Lock()
 	defer s.publishing.Unlock()
 	if err := s.readStood(ctx); err != nil {
+		return err
+	}
+	if err := s.readShown(ctx); err != nil {
 		return err
 	}
 	readTo, err := statelog.ReadTo(ctx, s.db)
@@ -63,10 +66,13 @@ func (s *stateLog) setOwnRead(stream string, known statelog.KnownRead) {
 func (s *stateLog) knownReads(domain statelog.Domain) []statelog.KnownRead {
 	name, stream := domain.Name(), domain.Stream().Name
 	s.knowing.Lock()
-	own, before, kept := s.readTo[stream], s.stoodBefore[name], s.readKept
+	own, before, unread, kept := s.readTo[stream], s.stoodBefore[name], s.stoodUnread, s.readKept
 	s.knowing.Unlock()
 	own.By = statelog.WitnessNode
-	known := []statelog.KnownRead{own, {By: statelog.WitnessRegister, Stood: before}}
+	if kept {
+		unread = nil
+	}
+	known := []statelog.KnownRead{own, {By: statelog.WitnessRegister, Stood: before, Unread: unread}}
 	for _, snapshot := range snapshotReads(s.snapshotDir, domain) {
 		if snapshot.Unread == nil || !kept {
 			known = append(known, snapshot)
@@ -75,9 +81,9 @@ func (s *stateLog) knownReads(domain statelog.Domain) []statelog.KnownRead {
 	return known
 }
 
-// keptRead settles [stateLog.readKept], from which on a manifest that can't be read opens no question: a log that has
-// neither rows nor a word beside others that have one is a log that this node never read, as in a company that writes no
-// pages. Only where both databases are empty can that manifest be all that is left.
+// keptRead settles [stateLog.readKept], from which on a manifest or a row of this node's own that can't be read opens no
+// question: a log that has neither rows nor a word beside others that have one is a log that this node never read, as in a
+// company that writes no pages. Only where both databases are empty can that be all that is left.
 func (s *stateLog) keptRead(ctx context.Context) error {
 	for _, domain := range registeredDomains() {
 		cp, _, err := statelog.CheckpointOf(ctx, s.estate().Reader(), domain.Stream().Name)
@@ -306,18 +312,17 @@ func (s *stateLog) readPast(ctx context.Context, node string) (past map[string]s
 	if s.fleet == nil {
 		return nil, time.Time{}, nil
 	}
-	rows, err := s.fleet.Positions(ctx)
+	row, found, err := s.fleet.PositionsOf(ctx, node)
 	if err != nil {
-		return nil, time.Time{}, fmt.Errorf("engine: read the positions register: %w", err)
+		return nil, time.Time{}, fmt.Errorf("engine: read %s's row of the positions register: %w", node, err)
 	}
-	at := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == node })
-	if at < 0 {
+	if !found {
 		return nil, time.Time{}, nil
 	}
 	past = map[string]statelog.HeldRecord{}
 	for _, running := range s.running() {
 		name := running.domain.Name()
-		stood := rows[at].Domains[name].Judged().Stood
+		stood := row.Domains[name].Judged().Stood
 		if !running.domain.ClaimsIdentity() || stood.Seq == 0 {
 			continue
 		}
@@ -337,7 +342,7 @@ func (s *stateLog) readPast(ctx context.Context, node string) (past map[string]s
 		past[name] = statelog.HeldRecord{StreamCreatedAt: stood.StreamCreatedAt, Generation: stood.Generation,
 			Seq: stood.Seq, StoredAt: stood.StoredAt}
 	}
-	return past, rows[at].At.UTC(), nil
+	return past, row.At.UTC(), nil
 }
 
 // takesReadBack ends the question of what this node had read of running's log, in the generation that is open, once an

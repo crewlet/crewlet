@@ -1,0 +1,356 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/nats-io/nats.go"
+	natsjs "github.com/nats-io/nats.go/jetstream"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/worklet"
+)
+
+// rowsBucket is the positions register as the broker behind back holds it.
+func rowsBucket(t *testing.T, back *Backends) natsjs.KeyValue {
+	t.Helper()
+	q := back.Queue.(interface{ JetStream() natsjs.JetStream })
+	bucket, err := q.JetStream().KeyValue(t.Context(), "crewlet_statelog_positions")
+	if err != nil {
+		t.Fatalf("open the register's bucket: %v", err)
+	}
+	return bucket
+}
+
+// unreadRow is a row of node's that this build can't read: one that is damaged, or one as a newer build may write it, a field
+// of every log being of another type.
+func unreadRow(t *testing.T, back *Backends, node string, newer bool) {
+	t.Helper()
+	body := []byte(`{"domains": 7}`)
+	if newer {
+		domains := map[string]any{}
+		for _, name := range registeredNames() {
+			domains[name] = map[string]any{"seq": map[string]any{"at": 1}}
+		}
+		var err error
+		if body, err = json.Marshal(map[string]any{"node_id": node, "engine_version": "v9.9.9", "domains": domains}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := rowsBucket(t, back).Put(t.Context(), coord.PositionKey(node), body); err != nil {
+		t.Fatalf("write %s's row: %v", node, err)
+	}
+	if _, _, err := back.Fleet.PositionsOf(t.Context(), node); !errors.Is(err, coord.ErrPositionsUnreadable) {
+		t.Fatalf("the premise: %s's row reads (%v)", node, err)
+	}
+}
+
+// readsOne has the node read a record of running's log, so that its rows hold a checkpoint there.
+func readsOne(t *testing.T, running *runningLog) {
+	t.Helper()
+	body, err := worklet.EncodeBarrier(statelog.Envelope{Kind: statelog.BarrierKind, Gen: running.runner.Committed().Generation,
+		Subject: statelog.Subject{Kind: statelog.BarrierKind}, Scope: statelog.ScopeSet{Paths: []string{statelog.FrameworkScope}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq, _, err := running.log.Append(t.Context(), running.spec.SubjectPrefix+"."+statelog.BarrierKind, "", nil, running.signer.Seal(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitUntil(t, 20*time.Second, "the node to read its own record", func() bool { return running.runner.Committed().Seq >= seq })
+}
+
+// opensNext has node-x open the generation after the one running's rows are in, on the log alone.
+func opensNext(t *testing.T, running *runningLog) {
+	t.Helper()
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec, _, err := worklet.GenerationRecord{}.GenerationRecord(statelog.GenerationFacts{
+		Generation: running.runner.Committed().Generation + 1, Case: statelog.ReanchorRestored,
+		Inputs: statelog.ReanchorInputs{Stream: running.spec.Name, StreamCreatedAt: stats.CreatedAt},
+		By:     "ops-x", Writer: "node-x", At: time.Now().UTC(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	zero := uint64(0)
+	if _, _, err := running.log.Append(t.Context(), running.spec.SubjectPrefix+"."+rec.Subject.String(), rec.OpID, &zero,
+		running.signer.Seal(rec.Payload)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// standsX writes a row of node-x's that reads: where node stands, in the next generation of the tracker's log where it opened one.
+func standsX(t *testing.T, back *Backends, node string, opened bool) {
+	t.Helper()
+	row, held, err := back.Fleet.PositionsOf(t.Context(), node)
+	if err != nil || !held {
+		t.Fatalf("the premise: %s has a row: %v (%v)", node, held, err)
+	}
+	row.NodeID, row.At = "node-x", time.Now().UTC()
+	if at := row.Domains[worklet.Domain{}.Name()]; opened {
+		at.Generation++
+		row.Domains[worklet.Domain{}.Name()] = at
+	}
+	if err := back.Fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// evictsX evicts node-x on every log.
+func evictsX(t *testing.T, e *Engine) {
+	t.Helper()
+	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "evict-x"), By: gateOperator})
+	if err != nil || !res.Complete() {
+		t.Fatalf("the eviction of node-x = %+v (%v), want every log to hold it", res, err)
+	}
+}
+
+// A NODE STARTS BESIDE A PEER'S ROW IT CAN'T READ, damaged or a newer build's, and serves what it would serve had that peer no
+// row: all of it, or nothing of a log on which the peer opened a generation, whether or not it is evicted since.
+//
+// Mutations: end the start over the row; never ask the log who opened a generation; let an eviction end over that row, or be taken
+// back by it.
+func TestANodeStartsBesideAPeersRowItCantRead(t *testing.T) {
+	t.Parallel()
+	const unreadSince = "a row damaged once an eviction named where it stood"
+	for name, tc := range map[string]struct{ opened, evicted bool }{
+		"the peer as it was":           {false, false},
+		"it opened a generation":       {true, false},
+		"it is evicted":                {false, true},
+		"it opened one and is evicted": {true, true},
+	} {
+		for kind, plant := range map[string]func(*testing.T, *Backends){
+			"no row":        func(*testing.T, *Backends) {},
+			"a damaged row": func(t *testing.T, back *Backends) { t.Helper(); unreadRow(t, back, "node-x", false) },
+			"a newer row":   func(t *testing.T, back *Backends) { t.Helper(); unreadRow(t, back, "node-x", true) },
+			unreadSince:     func(t *testing.T, back *Backends) { t.Helper(); unreadRow(t, back, "node-x", false) },
+		} {
+			t.Run(name+"/"+kind, func(t *testing.T) {
+				t.Parallel()
+				n := openRejoinNode(t)
+				e := n.start(t)
+				waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+				s := e.core.Load().log
+				readsOne(t, s.Domain(worklet.Domain{}.Name()))
+				s.publishPositions(t.Context())
+				if kind != unreadSince {
+					plant(t, n.back)
+				}
+				if tc.opened {
+					opensNext(t, s.Domain(worklet.Domain{}.Name()))
+				}
+				if kind == unreadSince {
+					standsX(t, n.back, e.id, tc.opened)
+				}
+				if tc.evicted {
+					evictsX(t, e)
+				}
+				if kind == unreadSince {
+					plant(t, n.back)
+				}
+				e.Stop(context.Background())
+
+				again, err := New(t.Context(), Options{Bootstrap: &n.boot, Company: n.company, Backends: n.back})
+				if err != nil {
+					t.Fatalf("the start ends: %v", err)
+				}
+				t.Cleanup(func() { again.Stop(context.Background()) })
+				s = again.core.Load().log
+				running := s.Domain(worklet.Domain{}.Name())
+				waitUntil(t, 20*time.Second, "the tracker's log to be judged", func() bool {
+					s.publishPositions(t.Context())
+					passed := running.runner.StreamIdentity()
+					return errors.Is(passed, statelog.ErrGenerationPassed) == tc.opened && (tc.opened || passed == nil && hydrated(t, again)())
+				})
+				if refusal := running.runner.StreamIdentity(); tc.opened &&
+					strings.Contains(refusal.Error(), "only nodes the fleet has evicted") != tc.evicted {
+					t.Errorf("the refusal says %v, want it to name an evicted node's generation: %v", refusal, tc.evicted)
+				}
+				// The refusal comes off the log. ASKING FOR THE SNAPSHOT that ends it takes knowing that a node holds one.
+				need, err := s.replayable(t.Context(), s.openLogs())
+				if asks := slices.Contains(need.passed, running.domain.Name()); err != nil || asks != (tc.opened && !tc.evicted && kind != "no row") {
+					t.Errorf("the node asks for a snapshot of that generation: %v (%v)", asks, err)
+				}
+				if tc.opened && tc.evicted && kind != "no row" { // the way on it names is refused over that row, and says what helps
+					if _, err := again.ReanchorStatus(t.Context(), running.spec.Name); err == nil || !strings.Contains(toldOrError(err), "Start node-x") {
+						t.Errorf("a reanchor beside that row says %v, want whose it is and what writes it again", err)
+					}
+				}
+			})
+		}
+	}
+}
+
+// WHAT A PEER'S ROW SHOWED ISN'T TAKEN BACK BY ITS BECOMING UNREADABLE: a log refused over that row stays refused until it reads
+// again and says otherwise, or its node is evicted.
+//
+// Mutations: judge a beat by the rows that read alone; keep it once the row reads again.
+func TestALogRefusedOverAPeersRowStaysSoWhileTheRowCantBeRead(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		ahead   func(at *coord.DomainPosition)
+		refuses error
+		of      func(r *statelog.Runner) error
+		evicted error // what an eviction leaves
+	}{
+		"it stands past the log's end": {func(at *coord.DomainPosition) { at.Seq += 10; at.AppliedThrough = at.Seq },
+			statelog.ErrLogTruncated, (*statelog.Runner).Truncated, nil},
+		"it stands in a later generation": {func(at *coord.DomainPosition) { at.Generation++ },
+			statelog.ErrGenerationPassed, (*statelog.Runner).StreamIdentity, statelog.ErrGenerationPassed},
+	} {
+		for ends, evicts := range map[string]bool{"the row reads again": false, "the peer is evicted": true} {
+			t.Run(name+"/"+ends, func(t *testing.T) {
+				t.Parallel()
+				n := openRejoinNode(t)
+				e := n.start(t)
+				waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+				s := e.core.Load().log
+				quietHeartbeat(s)
+				s.publishPositions(t.Context())
+				running := s.Domain(worklet.Domain{}.Name())
+				row, _, err := n.back.Fleet.PositionsOf(t.Context(), e.id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				row.NodeID = "node-x"
+				level := row.Domains[running.domain.Name()]
+				ahead := level
+				tc.ahead(&ahead)
+				says := func(at coord.DomainPosition) {
+					t.Helper()
+					row.At, row.Domains = time.Now().UTC(), map[string]coord.DomainPosition{running.domain.Name(): at}
+					if err := n.back.Fleet.PutPositions(t.Context(), row); err != nil {
+						t.Fatal(err)
+					}
+				}
+				refuses := func(when string, want error) {
+					t.Helper()
+					s.publishPositions(t.Context())
+					if got := tc.of(running.runner); !errors.Is(got, want) {
+						t.Fatalf("%s the log's refusal is %v, want %v", when, got, want)
+					}
+				}
+				says(ahead)
+				refuses("beside the row", tc.refuses)
+				unreadRow(t, n.back, "node-x", false)
+				for range 3 {
+					refuses("beside the same row, unreadable,", tc.refuses)
+				}
+				if evicts {
+					evictsX(t, e)
+					refuses("with its node evicted", tc.evicted)
+					return
+				}
+				says(level)
+				refuses("once the row says otherwise", nil)
+			})
+		}
+	}
+}
+
+// WHAT AN EVICTION GIVES UP IS SAID BY THE EVICTED NODE'S OWN ROW: "couldn't be looked up" where that one can't be read, and not where
+// another's can't.
+//
+// Mutation: read every row for it.
+func TestAnEvictionSaysWhetherItsOwnNodesRowCantBeRead(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	e := n.start(t)
+	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	s.publishPositions(t.Context())
+	row, _, err := n.back.Fleet.PositionsOf(t.Context(), e.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.NodeID = "node-y"
+	if err := n.back.Fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	unreadRow(t, n.back, "node-x", false)
+	for node, unread := range map[string]bool{"node-x": true, "node-y": false} {
+		res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: node, OpID: statelog.NewOpID(time.Now(), "evict-"+node), By: gateOperator})
+		if err != nil || !res.Complete() || res.ReadKnown == nil || res.ReadKnown.Unread != unread {
+			t.Errorf("the eviction of %s answers %+v (%v), want every log to hold it and its row unread: %v", node, res.ReadKnown, err, unread)
+		}
+	}
+}
+
+// countedRegister counts how often the register is listed and how often one row of it is read.
+type countedRegister struct {
+	sharedFleet
+	lists, rows atomic.Int64
+}
+
+func (c *countedRegister) Positions(ctx context.Context) ([]coord.NodePositions, error) {
+	c.lists.Add(1)
+	return c.sharedFleet.Positions(ctx)
+}
+
+func (c *countedRegister) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
+	c.lists.Add(1)
+	return c.sharedFleet.ReadablePositions(ctx)
+}
+
+func (c *countedRegister) PositionsOf(ctx context.Context, node string) (coord.NodePositions, bool, error) {
+	c.rows.Add(1)
+	return c.sharedFleet.PositionsOf(ctx, node)
+}
+
+// A START WHOSE REGISTER READS PAYS NOTHING FOR ROWS THAT MIGHT NOT: the register is listed once, no row is read by itself, and each
+// log is asked one thing, where it ends.
+//
+// Mutations: ask each log who opened its generations though every row reads; list the register again.
+func TestAStartWhoseRegisterReadsAsksNothingMore(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	register := &countedRegister{sharedFleet: n.back.Fleet}
+	n.back.Fleet = register
+	e := n.start(t)
+	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	quietRetention(t, e)
+	s.publishPositions(t.Context())
+	row, _, err := n.back.Fleet.PositionsOf(t.Context(), e.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.NodeID = "node-x"
+	if err := n.back.Fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	// THE LEAST OF MANY, since the engine around it talks on the same connection.
+	conn := n.back.Queue.(interface{ Conn() *nats.Conn }).Conn()
+	least := func() (sent uint64, lists, rows int64) {
+		t.Helper()
+		sent, lists, rows = 1<<62, 1<<62, 1<<62
+		for range 100 {
+			sentBefore, listsBefore, rowsBefore := conn.Stats().OutMsgs, register.lists.Load(), register.rows.Load()
+			if _, err := s.replayable(t.Context(), s.openLogs()); err != nil {
+				t.Fatal(err)
+			}
+			sent = min(sent, conn.Stats().OutMsgs-sentBefore)
+			lists, rows = min(lists, register.lists.Load()-listsBefore), min(rows, register.rows.Load()-rowsBefore)
+		}
+		return sent, lists, rows
+	}
+	if sent, lists, rows := least(); sent != uint64(len(s.openLogs())) || lists != 1 || rows != 0 {
+		t.Errorf("a start asks the logs %d things, lists the register %d times and reads %d rows of it, want one each of the %d logs, once and none",
+			sent, lists, rows, len(s.openLogs()))
+	}
+	unreadRow(t, n.back, "node-x", false)
+	if sent, lists, _ := least(); sent <= uint64(len(s.openLogs())) || lists != 1 {
+		t.Errorf("the premise: beside a row that can't be read a start asks the logs %d things and lists the register %d times", sent, lists)
+	}
+}

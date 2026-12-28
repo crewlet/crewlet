@@ -1,0 +1,209 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"slices"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/statelog"
+)
+
+// A PEER'S ROW THAT CAN'T BE READ KEEPS NO NODE FROM STARTING. The register holds a row of every node that ever ran, so
+// a damaged one, or one a newer build wrote in another shape, would otherwise end each start of every other node.
+//
+// WHAT A START NEEDS OF THAT ROW THE LOG SAYS TOO: which generation its node opened. The opener's record is written before
+// the row says so, and where the trim removed it, the published floor names that generation or a later one. A log that was
+// put back below the record says nothing of it, and then this node serves until the row reads again.
+//
+// WHAT THE ROW ONCE SAID ISN'T TAKEN BACK BY ITS BECOMING UNREADABLE. A process goes on judging by what it last read of it,
+// so a log that was refused over that row stays refused until the row reads again and says otherwise, or its node is evicted.
+// The node's own database keeps what such a refusal rests on ([statelog.PeerShown]), so a restart doesn't take it back either.
+// WHAT IS KEPT REFUSES NOTHING BY ITSELF: it stands in for a row that is there and can't be read, never for one that reads or is gone.
+
+// registerRows is the positions register as one start or one beat read it.
+type registerRows struct {
+	// read is the rows that decode.
+	read []coord.NodePositions
+
+	// unread is the nodes whose row doesn't, and last what each of those last said, where this node ever read it.
+	unread []string
+	last   []coord.NodePositions
+}
+
+// judged is the rows that this node judges its logs by.
+func (r registerRows) judged() []coord.NodePositions { return slices.Concat(r.read, r.last) }
+
+// readRegister reads the register, and says of a peer's row that it can't be read, once until it can. AN ERROR IS A STORE
+// THAT DOESN'T ANSWER, which says nothing of any row.
+func (s *stateLog) readRegister(ctx context.Context) (registerRows, error) {
+	rows, unread, err := s.fleet.ReadablePositions(ctx)
+	if err != nil {
+		return registerRows{}, err
+	}
+	s.rowsRead.Lock()
+	defer s.rowsRead.Unlock()
+	out, known := registerRows{read: rows, unread: unread}, make(map[string]coord.NodePositions, len(rows))
+	for _, row := range rows {
+		known[row.NodeID] = row
+	}
+	for _, node := range unread {
+		row, was := s.lastRows[node]
+		if !was {
+			row, was = s.shownRow(node)
+		}
+		if was {
+			known[node] = row
+			out.last = append(out.last, row)
+		}
+	}
+	was := s.unreadRows
+	s.lastRows, s.unreadRows = known, unread
+	for _, node := range unread {
+		// Its own it writes over, and says so itself ([stateLog.readStood]).
+		if node != s.nodeID && !slices.Contains(was, node) {
+			log.WarnContext(ctx, "statelog_peer_row_unreadable", "node", s.nodeID, "peer", node,
+				"detail", fmt.Sprintf("%s's row in the positions register can't be read. This node goes on without it, by what "+
+					"that row last said and what the logs say of %[1]s. The row reads again once %[1]s runs and writes it. If "+
+					"%[1]s runs already, it is a newer build than this node: upgrade this one", node))
+		}
+	}
+	for _, node := range was {
+		if node != s.nodeID && !slices.Contains(unread, node) {
+			log.InfoContext(ctx, "statelog_peer_row_readable", "node", s.nodeID, "peer", node,
+				"detail", node+"'s row in the positions register can be read again, or is gone")
+		}
+	}
+	return out, nil
+}
+
+// said is who of the rows that can't be read last said where it stands, and when.
+func (r registerRows) said(node string) statelog.PeerSaid {
+	if i := slices.IndexFunc(r.last, func(row coord.NodePositions) bool { return row.NodeID == node }); i >= 0 {
+		return statelog.PeerSaid{Peer: node, At: r.last[i].At}
+	}
+	return statelog.PeerSaid{}
+}
+
+// shownOn is a peer on a log, by its stream.
+type shownOn struct{ stream, peer string }
+
+// readShown takes over what this node's own database keeps of its peers' rows, once, as it starts.
+func (s *stateLog) readShown(ctx context.Context) error {
+	kept, err := statelog.PeersShown(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	s.rowsRead.Lock()
+	defer s.rowsRead.Unlock()
+	s.shown = make(map[shownOn]statelog.PeerShown, len(kept))
+	for _, p := range kept {
+		s.shown[shownOn{p.Stream, p.Peer}] = p
+	}
+	return nil
+}
+
+// shownRow is node's row as far as this node's own database keeps it. Under rowsRead.
+func (s *stateLog) shownRow(node string) (row coord.NodePositions, kept bool) {
+	row = coord.NodePositions{NodeID: node, Domains: map[string]coord.DomainPosition{}}
+	for _, domain := range registeredDomains() {
+		if p, is := s.shown[shownOn{domain.Stream().Name, node}]; is {
+			row.Domains[domain.Name()], kept = p.At, true
+			if p.Said.After(row.At) {
+				row.At = p.Said
+			}
+		}
+	}
+	return row, kept
+}
+
+// keepShown keeps what the rows of peers show of running's log, BEFORE THIS NODE REFUSES IT OVER THEM, and only where that
+// isn't what it keeps already. Never a condition: unwritten, the refusal stands all the same.
+func (s *stateLog) keepShown(ctx context.Context, running *runningLog, register registerRows, peers []string) {
+	name, stream := running.domain.Name(), running.spec.Name
+	s.rowsRead.Lock()
+	defer s.rowsRead.Unlock()
+	var fresh []statelog.PeerShown
+	for _, row := range register.judged() {
+		if slices.Contains(peers, row.NodeID) {
+			p := statelog.ShownBy(stream, row.NodeID, row.Domains[name], row.At)
+			if was, kept := s.shown[shownOn{stream, row.NodeID}]; !kept || !was.Same(p) {
+				fresh = append(fresh, p)
+			}
+		}
+	}
+	if len(fresh) == 0 {
+		return
+	}
+	if err := statelog.KeepPeersShown(ctx, s.db, fresh); err != nil {
+		s.shownUnwritten(ctx, name, err)
+		return
+	}
+	if s.shown == nil {
+		s.shown = map[shownOn]statelog.PeerShown{}
+	}
+	for _, p := range fresh {
+		s.shown[shownOn{p.Stream, p.Peer}] = p
+	}
+}
+
+// dropShown forgets what is kept of each peer that running's log, at own, is refused over no longer: standing is who it is.
+// A PEER WHOSE ROW IS GONE SAID NOTHING OTHERWISE, so what is kept of it stays, until these rows are in a later generation.
+func (s *stateLog) dropShown(ctx context.Context, running *runningLog, register registerRows, own uint32, standing []string) {
+	s.rowsRead.Lock()
+	defer s.rowsRead.Unlock()
+	var over []statelog.PeerShown
+	for on, p := range s.shown {
+		says := slices.ContainsFunc(register.judged(), func(row coord.NodePositions) bool { return row.NodeID == on.peer })
+		if on.stream == running.spec.Name && !slices.Contains(standing, on.peer) && (says || p.At.Generation < own) {
+			over = append(over, p)
+		}
+	}
+	if len(over) == 0 {
+		return
+	}
+	if err := statelog.ForgetPeersShown(ctx, s.db, over); err != nil {
+		s.shownUnwritten(ctx, running.domain.Name(), err)
+		return
+	}
+	for _, p := range over {
+		delete(s.shown, shownOn{p.Stream, p.Peer})
+	}
+}
+
+// shownUnwritten says that what a refusal rests on, or its end, isn't in this node's own database.
+func (s *stateLog) shownUnwritten(ctx context.Context, name string, err error) {
+	if ctx.Err() == nil {
+		log.WarnContext(ctx, "statelog_peer_shown_unwritten", "node", s.nodeID, "domain", name, "error", err.Error(),
+			"detail", "what a peer's row shows of this log couldn't be written to this node's own database. What the node refuses "+
+				"now isn't changed by that, but started again beside that row unreadable, it goes by what was written before. The "+
+				"next heartbeat tries again")
+	}
+}
+
+// openedBy is where nodes stand on domain's log by the generations past above that they opened, for nodes whose row can't
+// be read. ASKED OF THE LOG FOR THOSE ALONE: a register that reads costs a start nothing here.
+func openedBy(ctx context.Context, domain statelog.Domain, on statelog.StandingLog, stats jetstream.LogStats, above uint32,
+	nodes []string) ([]standsAt, error) {
+
+	if len(nodes) == 0 || !domain.ClaimsIdentity() {
+		return nil, nil
+	}
+	enc, err := generationEncoder(domain)
+	if err != nil {
+		return nil, err
+	}
+	openers, err := statelog.GenerationOpeners(ctx, domain, domain.Stream(), enc, on, above)
+	if err != nil {
+		return nil, fmt.Errorf("engine: read who opened the generations of %s, since the positions of %v can't be read: %w",
+			domain.Name(), nodes, err)
+	}
+	var out []standsAt
+	for generation, writer := range openers {
+		if slices.Contains(nodes, writer) {
+			out = append(out, standsAt{writer, coord.DomainPosition{Generation: generation, StreamCreatedAt: stats.CreatedAt}, byRecord})
+		}
+	}
+	return out, nil
+}

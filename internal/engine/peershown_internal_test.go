@@ -1,0 +1,373 @@
+package engine
+
+import (
+	"context"
+	"database/sql/driver"
+	"errors"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/worklet"
+)
+
+// shownTable is a driver wrapper that counts the statements on the table that keeps what peers' rows showed, reads and writes apart,
+// and refuses the writes while refuses.
+type shownTable struct {
+	reads, writes atomic.Int64
+	refuses       atomic.Bool
+}
+
+func (c *shownTable) wrap(d driver.Driver) driver.Driver { return shownDriver{d, c} }
+
+// statement is q's turn, with the error it is refused with.
+func (c *shownTable) statement(q string) error {
+	switch q = strings.TrimSpace(q); {
+	case !strings.Contains(q, "statelog_peer_shown"):
+	case strings.HasPrefix(q, "SELECT"):
+		c.reads.Add(1)
+	case c.refuses.Load():
+		return errors.New("the disk is full")
+	default:
+		c.writes.Add(1)
+	}
+	return nil
+}
+
+type shownDriver struct {
+	inner driver.Driver
+	count *shownTable
+}
+
+func (d shownDriver) Open(name string) (driver.Conn, error) {
+	conn, err := d.inner.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	return &shownConn{Conn: conn, count: d.count}, nil
+}
+
+// shownConn forwards every optional interface the store's connections carry, as storetest's wrappers do.
+type shownConn struct {
+	driver.Conn
+	count *shownTable
+}
+
+func (c *shownConn) ExecContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Result, error) {
+	ex, ok := c.Conn.(driver.ExecerContext)
+	if !ok {
+		return nil, driver.ErrSkip
+	}
+	if err := c.count.statement(q); err != nil {
+		return nil, err
+	}
+	return ex.ExecContext(ctx, q, args)
+}
+
+func (c *shownConn) QueryContext(ctx context.Context, q string, args []driver.NamedValue) (driver.Rows, error) {
+	qr, ok := c.Conn.(driver.QueryerContext)
+	if !ok {
+		return nil, driver.ErrSkip
+	}
+	if err := c.count.statement(q); err != nil {
+		return nil, err
+	}
+	return qr.QueryContext(ctx, q, args)
+}
+
+func (c *shownConn) PrepareContext(ctx context.Context, q string) (driver.Stmt, error) {
+	if err := c.count.statement(q); err != nil {
+		return nil, err
+	}
+	pc, ok := c.Conn.(driver.ConnPrepareContext)
+	if !ok {
+		return c.Conn.Prepare(q)
+	}
+	return pc.PrepareContext(ctx, q)
+}
+
+func (c *shownConn) IsValid() bool {
+	v, ok := c.Conn.(driver.Validator)
+	return !ok || v.IsValid()
+}
+
+func (c *shownConn) RetireSwitch() func() {
+	r, ok := c.Conn.(interface{ RetireSwitch() func() })
+	if !ok {
+		return func() {}
+	}
+	return r.RetireSwitch()
+}
+
+func (c *shownConn) BeginTx(ctx context.Context, opts driver.TxOptions) (driver.Tx, error) {
+	bt, ok := c.Conn.(driver.ConnBeginTx)
+	if !ok {
+		//nolint:staticcheck // SA1019: the fallback database/sql itself uses.
+		return c.Conn.Begin()
+	}
+	return bt.BeginTx(ctx, opts)
+}
+
+// rowRefusal is one of the two that rest on a peer's row, and how that row shows it.
+type rowRefusal struct {
+	name  string
+	ahead func(at *coord.DomainPosition)
+	is    error
+	of    func(r *statelog.Runner) error
+}
+
+var rowRefusals = []rowRefusal{
+	{"past the log's end", func(at *coord.DomainPosition) { at.Seq += 10; at.AppliedThrough = at.Seq }, statelog.ErrLogTruncated,
+		(*statelog.Runner).Truncated},
+	{"in a later generation", func(at *coord.DomainPosition) { at.Generation++ }, statelog.ErrGenerationPassed,
+		(*statelog.Runner).StreamIdentity},
+}
+
+// besidePeer is a node with a peer whose row shows what a case says.
+type besidePeer struct {
+	*rejoinNode
+	t       *testing.T
+	refusal rowRefusal
+	table   *shownTable
+	e       *Engine
+	level   coord.DomainPosition
+}
+
+func startsBesideAPeer(t *testing.T, r rowRefusal) *besidePeer {
+	t.Helper()
+	p := &besidePeer{t: t, refusal: r, table: &shownTable{}}
+	p.rejoinNode = openRejoinNodeOver(t, p.table.wrap)
+	p.starts()
+	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, p.e))
+	row, _, err := p.back.Fleet.PositionsOf(t.Context(), p.e.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.level = row.Domains[worklet.Domain{}.Name()]
+	return p
+}
+
+// starts has the node start, again where it ran, and beat once.
+func (p *besidePeer) starts() {
+	p.t.Helper()
+	if p.e != nil {
+		p.e.Stop(context.Background())
+	}
+	p.e = p.start(p.t)
+	quietHeartbeat(p.e.core.Load().log)
+	p.beats()
+}
+
+func (p *besidePeer) beats() { p.e.core.Load().log.publishPositions(p.t.Context()) }
+
+// says writes node's row on the tracker's log, ahead or level, and answers when it says so.
+func (p *besidePeer) says(node string, ahead bool) time.Time {
+	p.t.Helper()
+	at := p.level
+	if ahead {
+		p.refusal.ahead(&at)
+	}
+	row := coord.NodePositions{NodeID: node, At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): at}}
+	if err := p.back.Fleet.PutPositions(p.t.Context(), row); err != nil {
+		p.t.Fatal(err)
+	}
+	return row.At
+}
+
+// refuses holds the node to refusing the log or not, and answers with what words.
+func (p *besidePeer) refuses(when string, want bool) string {
+	p.t.Helper()
+	err := p.refusal.of(p.e.core.Load().log.Domain(worklet.Domain{}.Name()).runner)
+	if errors.Is(err, p.refusal.is) != want || !want && err != nil {
+		p.t.Fatalf("%s the log's refusal is %v, want one: %v", when, err, want)
+	}
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+// keeps holds the node's own database to what it keeps of peers.
+func (p *besidePeer) keeps(when string, peers ...string) {
+	p.t.Helper()
+	kept, err := statelog.PeersShown(p.t.Context(), p.e.core.Load().log.db)
+	var got []string
+	for _, k := range kept {
+		got = append(got, k.Peer)
+	}
+	if err != nil || strings.Join(got, " ") != strings.Join(peers, " ") {
+		p.t.Fatalf("%s the node keeps what the rows of %v showed (%v), want %v", when, got, err, peers)
+	}
+}
+
+// eachRefusal runs f for both.
+func eachRefusal(t *testing.T, f func(t *testing.T, p *besidePeer)) {
+	t.Helper()
+	for _, r := range rowRefusals {
+		t.Run(r.name, func(t *testing.T) {
+			t.Parallel()
+			f(t, startsBesideAPeer(t, r))
+		})
+	}
+}
+
+// A REFUSAL OUTLIVES A RESTART BESIDE THE ROW IT RESTS ON, unreadable by then, and says that it goes by what that row last said, and
+// when. It ends once the row says otherwise, or its node is evicted, and nothing of it is kept.
+//
+// Mutations: keep nothing; don't read it at a start; keep it once the row says otherwise; leave out of the refusal what it goes by.
+func TestARefusalOverAPeersRowOutlivesARestartBesideItUnreadable(t *testing.T) {
+	t.Parallel()
+	eachRefusal(t, func(t *testing.T, p *besidePeer) {
+		at := p.says("node-x", true)
+		p.beats()
+		if words := p.refuses("beside the row", true); strings.Contains(words, "can't be read now") {
+			t.Errorf("beside a row that reads the refusal says %q", words)
+		}
+		p.keeps("beside the row", "node-x")
+		unreadRow(t, p.back, "node-x", true)
+		for _, when := range []string{"started again beside that row unreadable,", "and once more,"} {
+			p.starts()
+			words, by := p.refuses(when, true), "node-x's row in the positions register last said, at "+at.Format(time.RFC3339)
+			if !strings.Contains(words, by) || !strings.Contains(words, "can't be read now") {
+				t.Errorf("%s the refusal says %q, want %q in it", when, words, by)
+			}
+			p.keeps(when, "node-x")
+		}
+		p.says("node-x", false)
+		p.beats()
+		p.refuses("once the row says otherwise", false)
+		p.keeps("once the row says otherwise")
+
+		p.says("node-x", true)
+		p.beats()
+		unreadRow(t, p.back, "node-x", true)
+		p.starts()
+		evictsX(t, p.e)
+		p.beats()
+		p.keeps("with its node evicted")
+		p.starts()
+		if err := p.refusal.of(p.e.core.Load().log.Domain(worklet.Domain{}.Name()).runner); errors.Is(err, statelog.ErrLogTruncated) {
+			t.Errorf("started again after the eviction the node still refuses its writes: %v", err)
+		}
+	})
+}
+
+// WHAT IS KEPT REFUSES NOTHING BY ITSELF: a row that reads counts alone, and so does one that is gone. The latter said nothing
+// otherwise, so what was kept of it stays, for the next start beside a row that can't be read.
+//
+// Mutations: go by what is kept where the row reads; go by it where there is none; forget it with the row.
+func TestWhatIsKeptOfAPeersRowRefusesNothingByItself(t *testing.T) {
+	t.Parallel()
+	eachRefusal(t, func(t *testing.T, p *besidePeer) {
+		p.says("node-x", true)
+		p.beats()
+		p.refuses("beside the row", true)
+		p.e.Stop(context.Background())
+		p.e = nil
+		if err := rowsBucket(t, p.back).Purge(t.Context(), coord.PositionKey("node-x")); err != nil {
+			t.Fatal(err)
+		}
+		p.starts()
+		p.refuses("started again with the row gone", false)
+		p.keeps("with the row gone", "node-x")
+		unreadRow(t, p.back, "node-x", true)
+		p.starts()
+		p.refuses("started again with a row that can't be read in its place", true)
+		p.e.Stop(context.Background())
+		p.e = nil
+		p.says("node-x", false)
+		p.starts()
+		p.refuses("started again beside a row that reads and says otherwise", false)
+		p.keeps("beside that row")
+	})
+}
+
+// A LATER GENERATION OF THIS NODE'S OWN ENDS IT, whatever became of the row: somebody decided there.
+//
+// Mutation: go by the row alone.
+func TestALaterGenerationOfThisNodesOwnEndsWhatIsKept(t *testing.T) {
+	t.Parallel()
+	eachRefusal(t, func(t *testing.T, p *besidePeer) {
+		p.says("node-x", true)
+		p.beats()
+		s := p.e.core.Load().log
+		running, showed := s.Domain(worklet.Domain{}.Name()), p.level
+		p.refusal.ahead(&showed)
+		s.dropShown(t.Context(), running, registerRows{}, showed.Generation, nil)
+		p.keeps("in the generation it showed, with its row gone", "node-x")
+		s.dropShown(t.Context(), running, registerRows{}, showed.Generation+1, nil)
+		p.keeps("in a later one")
+	})
+}
+
+// OF TWO PEERS THE REFUSAL NAMES ONE AND RESTS ON BOTH, so evicting that one doesn't lose what the other showed.
+//
+// Mutation: keep what the one it names showed.
+func TestARefusalOverTwoPeersKeepsWhatBothShowed(t *testing.T) {
+	t.Parallel()
+	eachRefusal(t, func(t *testing.T, p *besidePeer) {
+		p.says("node-x", true)
+		p.says("node-y", true)
+		p.beats()
+		p.keeps("beside both rows", "node-x", "node-y")
+		evictsX(t, p.e)
+		p.beats()
+		p.keeps("with the first evicted", "node-y")
+		unreadRow(t, p.back, "node-y", true)
+		p.starts()
+		p.refuses("started again beside the second's row unreadable", true)
+	})
+}
+
+// A REFUSAL IS NEVER CONDITIONAL ON WHAT THE DATABASE TAKES: where that can't be written the node refuses all the same, and writes it
+// at the next beat that can.
+//
+// Mutations: refuse only once it is written; go by what is written alone while the row can't be read.
+func TestANodeRefusesThoughItCantKeepWhatThatRestsOn(t *testing.T) {
+	t.Parallel()
+	eachRefusal(t, func(t *testing.T, p *besidePeer) {
+		p.table.refuses.Store(true)
+		p.says("node-x", true)
+		p.beats()
+		p.refuses("with nothing written", true)
+		p.keeps("with nothing written")
+		unreadRow(t, p.back, "node-x", true)
+		for range 3 {
+			p.beats()
+			p.refuses("with nothing written, beside that row unreadable,", true)
+		}
+		p.says("node-x", true)
+		p.table.refuses.Store(false)
+		p.beats()
+		p.refuses("a beat later", true)
+		p.keeps("a beat later", "node-x")
+		written := p.table.writes.Load()
+		for range 10 {
+			p.beats()
+		}
+		if now := p.table.writes.Load(); now != written {
+			t.Errorf("ten beats beside the same row write it %d more times, want none", now-written)
+		}
+	})
+}
+
+// A FLEET THAT REFUSES NOTHING PAYS ONE READ A START: nothing is written in a hundred beats beside a level peer.
+//
+// Mutations: keep every row; read the table on a beat.
+func TestAHealthyFleetKeepsNothingOfItsPeersRows(t *testing.T) {
+	t.Parallel()
+	p := startsBesideAPeer(t, rowRefusals[0])
+	p.says("node-x", false)
+	before := p.table.reads.Load()
+	p.starts()
+	for range 100 {
+		p.beats()
+	}
+	if reads, writes := p.table.reads.Load()-before, p.table.writes.Load(); reads != 1 || writes != 0 {
+		t.Errorf("a start and a hundred beats read what is kept %d times and write it %d times, want once and never", reads, writes)
+	}
+	p.refuses("beside a level peer", false)
+}
