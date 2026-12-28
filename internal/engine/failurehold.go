@@ -276,8 +276,11 @@ func (e *Engine) liftPodPauses(ctx context.Context) {
 		}
 	}
 	e.pauses.mu.Unlock()
-	over = slices.DeleteFunc(over, func(p coord.SeatPause) bool { return !e.holdsSeat(p.Seat) })
-	e.liftFailurePauses(ctx, e.Company(), over, "the cluster keeps pods from port 25 again")
+	c := e.Company()
+	over = slices.DeleteFunc(over, func(p coord.SeatPause) bool {
+		return c.Org.AgentSeatByID(p.Seat) == nil || !e.holdsSeat(p.Seat)
+	})
+	e.liftFailurePauses(ctx, c, over, "the cluster keeps pods from port 25 again")
 }
 
 // liftFailurePauses lifts pauses of seats that c has, since detail.
