@@ -378,6 +378,45 @@ func TestARelayThatTakesNoLoginEndsNoEmail(t *testing.T) {
 	})
 }
 
+// WHAT A RELAY SAYS TO ONE LOGIN CUTS NO OTHER EMAIL. Some take so many at once and no more, and turn
+// the one too many away while they have all of another email but its end. That one arrives, also
+// once `out_25` says the no, and the other goes when the relay takes it.
+//
+// Mutation: ask before an email's last bytes what `out_25` says, or what the relay said last.
+func TestANoToOneLoginCutsNoOtherEmail(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t)
+		var r *aRelay
+		s := w.starts("node-a", func(e *Engine) {
+			out := emailTest{name: emailOutTest, always: true, sends: true, run: e.testEmailOut}
+			e.email.tests, e.email.workers = append(e.email.tests, out), append(e.email.workers, e.emailAsker(out))
+			r = throughARelay(e)
+		})
+		goesOn := w.outside.hangs(w.outside.before, "client-1.example")
+		_, first := w.toDana("client-1.example")
+		if n := w.outside.has(first); n != 0 || len(r.sent) != 1 {
+			t.Fatalf("premise: the relay has taken on %d emails, and the first arrived %d times", len(r.sent), n)
+		}
+		r.answers(func(mailout.Account) *smtptalk.NoLogin { return &smtptalk.NoLogin{Why: smtptalk.WhyAway, Code: 421} })
+		_, second := w.toDana("client-2.example")
+		w.sleeps(emailEvery)
+		if held := s.e.emailSendingHeld(); held == nil || held.Name != emailOutTest || s.e.emailRelayShut() == nil {
+			t.Fatalf("premise: sending is held back by %+v and %v", held, s.e.emailRelayShut())
+		}
+		goesOn()
+		if n := w.outside.has(first); n != 1 {
+			t.Errorf("the email that the relay had but for its end arrived %d times", n)
+		}
+		r.answers(nil)
+		w.bookPasses(time.Hour)
+		if n := w.outside.has(second); n != 1 {
+			t.Errorf("once the relay takes another login the second email arrived %d times", n)
+		}
+		w.holds()
+	})
+}
+
 // A NAME OR A PASSWORD THAT NOBODY STORED IS CALLED BY ITS NAME, and nobody logs in with half of them.
 //
 // Mutation: log in with what is there.
