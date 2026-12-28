@@ -5,9 +5,10 @@
 //
 // What an integration of the engine's answers in Go, a program answers in JSON, in
 // the same terms: the agents' accounts, one step of a change to one, a check, a part
-// of the atlas, a tool's call. So the engine keeps all it decides for either kind,
-// and code that is written for the one kind moves to the other nearly as it stands.
-// Why the program decides and the engine acts, and what else was tried, is ADR-3846.
+// of the atlas, a thread of the company's chat, a tool's call. So the engine keeps all
+// it decides for either kind, and code that is written for the one kind moves to the
+// other nearly as it stands. Why the program decides and the engine acts, and what
+// else was tried, is ADR-3846.
 //
 // Each question is a struct here with [Question] in it, and so is its answer. What
 // the definition must say before the engine asks is internal/module's: `by: program`
@@ -65,6 +66,18 @@
 //
 // WHAT COMES BACK WITH THEM IS AS GOOD AS A PASSWORD for some minutes. The program reads
 // it, and nothing that is logged of either question has it, nor the state.
+//
+// # What was not delivered
+//
+// Of a vendor that keeps a log of what it sent, a program says what came of each try
+// ([Asker.Missed]) and has the vendor make one again ([Asker.Resend]). WHICH ARE OWED IS THE
+// ENGINE'S TO SAY, as for its own integrations (internal/redeliver): it knows what the fleet
+// took, how often one was asked for and how fast to go. So these are two questions, one that
+// only looks and one for each delivery. A program that did both in one run would decide all
+// that itself, and one that was cut short would have sent again nobody knows which.
+//
+// WHAT CHANGED AS ONE WAS SENT AGAIN IS KEPT value by value, each under a name of its own: a
+// pass may be keeping others on another node meanwhile, and neither undoes the other's.
 //
 // # When it fails
 //

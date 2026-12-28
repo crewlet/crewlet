@@ -96,12 +96,6 @@ type CodeAnswer struct {
 
 func (a *CodeAnswer) no() *Refused { return a.Refused }
 
-// answersCode is an answer about code.
-type answersCode interface {
-	answers
-	no() *Refused
-}
-
 // CodeChangeAnswer is a change as the host has it now.
 type CodeChangeAnswer struct {
 	codehost.Facts
@@ -254,7 +248,7 @@ func Counting(ctx context.Context, sent *atomic.Int64) context.Context {
 // THREE ANSWERS ARE NONE, and each is told apart: the account may not have it (a
 // [*Refused]), the host asks for fewer requests ([codehost.ErrWait]), and anything else.
 // Whether the host asks for that is the engine's to see and not the program's to say.
-func (a *Asker) code(ctx context.Context, do Do, agent string, question func(CodeQuestion) asks, answer answersCode) error {
+func (a *Asker) code(ctx context.Context, do Do, agent string, question func(CodeQuestion) asks, answer refusable) error {
 	asked, err := a.question(ctx, do, codeWithin)
 	if err != nil {
 		return err
@@ -263,14 +257,14 @@ func (a *Asker) code(ctx context.Context, do Do, agent string, question func(Cod
 	if err != nil {
 		return err
 	}
-	var busy atomic.Bool
+	var busy wait
 	sent, _ := ctx.Value(counted{}).(*atomic.Int64)
 	may := allowed{agents: []string{agent}, writes: do == DoCodeMerge, own: true, within: codeWithin, sent: sent, busy: &busy}
 	err = a.ask(ctx, do, may, question(CodeQuestion{Question: asked, Agent: who}), answer)
 	if no := answer.no(); err == nil && no != nil {
 		err = no
 	}
-	if err != nil && busy.Load() {
+	if _, waits := busy.of(); waits && err != nil {
 		return errors.Join(codehost.ErrWait, err)
 	}
 	return err

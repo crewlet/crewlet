@@ -179,7 +179,7 @@ async function reach(
     project: "",
     config_writer: true,
     config_managed_by: [],
-    chat_vendors: [],
+    chat_vendor: null,
   };
   const store = new Store();
   store.setConnected(true);

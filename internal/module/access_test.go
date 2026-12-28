@@ -209,6 +209,20 @@ func TestWhatIsGivenOutOnceIsTheProgramsToBring(t *testing.T) {
 	}
 }
 
+// A CHANGE OF AN AGENT'S ACCOUNT MAY FIND WHAT IS THE COMPANY'S TOO, such as who owns it
+// there, so a value that only a change brings is brought.
+func TestAChangeMayBringAValueOfTheCompanys(t *testing.T) {
+	t.Parallel()
+	const was = "  check: {by: program}\n"
+	if strings.Count(moduletest.Robots, was) != 1 {
+		t.Fatalf("the definition has %q %d times", was, strings.Count(moduletest.Robots, was))
+	}
+	file := strings.Replace(moduletest.Robots, was, "  keeps:\n    owner: {label: Owner, by: program}\n", 1)
+	if _, err := module.Parse([]byte(file)); err != nil {
+		t.Error(err)
+	}
+}
+
 // SEVERAL AGENTS MAY SHARE AN ACCOUNT, whoever looks at it, unless an event has to name one
 // of them by it.
 func TestWhenAgentsMayShareAnAccount(t *testing.T) {

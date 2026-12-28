@@ -297,7 +297,7 @@ In a turn that an [email](email.md) started, whoever wrote it, and in all work f
 
 - a tool at Needs approval, a vendor's or the engine's own (`ask_to_merge`, `ask_to_deploy`, `ssh_operate`, a growth act);
 - `ask_and_wait`, `request_access` and `ask_to_operate`;
-- a step [its harness itself asks about](code-sandbox.md#what-the-harness-itself-asks), which the harness refuses in its own words, offering no plan mode either;
+- a step [its harness itself asks about](code-sandbox.md#what-the-harness-itself-asks), which the harness refuses in its own words, offering no plan mode and no question tool of its own either;
 - an `ask` to a person on a work item, and a date an item waits until for a person;
 - a comment or a chat message that `asks` and names a person, or is put to one: in a direct conversation, in a room it addresses whole, in answer to their words, or on an artifact they own. One that asks and neither names nor answers an agent is put to whoever reads it, so it is refused too;
 - in a meet, a message that asks an answer of a person who spoke there;
@@ -309,7 +309,7 @@ The prompt says so in place of how to ask for a decision: change nothing the wor
 
 ### The thread a turn was woken in
 
-A chat thread reply is usually thin ("yes", "+1") and the thread is the context. So the engine reads the thread at turn start, instead of telling the agent to fetch it with chat tools (a round of the run spent on what the engine already knows), and renders it as ``## The thread so far``. Everything it needs is already on the node: the channel and the thread root are stamped on the trigger's own metadata by the chat parser, and each seat's authenticated client is held by its transport — so **the read is made as that agent**, on that bot's own token and its own channel membership. No new credential, and no new scope: [Slack](../integrations/slack.md) reads `conversations.replies` on the `*:history` scopes the app manifest already requests.
+A chat thread reply is usually thin ("yes", "+1") and the thread is the context. So the engine reads the thread at turn start, instead of telling the agent to fetch it with chat tools (a round of the run spent on what the engine already knows), and renders it as ``## The thread so far``. Everything it needs is already on the node: the channel and the thread root are stamped on the trigger's own metadata by the chat parser, and each seat's authenticated client is held by its transport — so **the read is made as that agent**, on that bot's own token and its own channel membership. No new credential, and no new scope: [Slack](../integrations/slack.md) reads `conversations.replies` on the `*:history` scopes the app manifest already requests. On [a chat from a module](../getting-started/configuration.md#a-chat-from-a-module) the module's program reads the thread, with the agent's own account, and hands over at most 100 messages.
 
 The engine's [own chat](chatlet.md) reads the thread through the company's estate as the seat it woke, so a private room answers only its members. It reads from the **newest** end: the root and as many of the newest replies as one read answers (up to 500), stepping over a deleted one, with any left out counted rather than walked, so a thread never stops short of the message that woke the turn; read that deep, its middle is bounded as below. A node that holds no data reads it from a data node, like every other read its seats make. It is the only thread context a Chatlet wake gets (the message's own record carries none), so one thread is never in a prompt twice.
 

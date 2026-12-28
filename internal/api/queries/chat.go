@@ -699,15 +699,23 @@ func (s Sources) chatDefaultPrivate() bool {
 	return c.Chat.Chatlet.DefaultPrivate()
 }
 
-// chatVendors is the vendor chat surfaces a company talking on a vendor's
-// chat declares: empty, never nil, on a company that talks on the engine's
-// own chat or on none, and with no company.
-func (s Sources) chatVendors() []string {
+// ChatVendor is the vendor's chat a company is on, as a client is told it.
+type ChatVendor struct {
+	// Name is its key on the integrations answer, and Title what a person
+	// calls it, which a client prints as it stands.
+	Name  string `json:"name"`
+	Title string `json:"title"`
+}
+
+// chatVendor is the vendor's chat the company is on, and false where it talks on
+// the engine's own chat or on none, and with no company.
+func (s Sources) chatVendor() (ChatVendor, bool) {
 	c := s.company()
-	if c == nil || c.ChatBackendFor() != config.ChatVendor {
-		return []string{}
+	if c == nil {
+		return ChatVendor{}, false
 	}
-	return c.ChatVendors()
+	vendor, on := c.VendorChat()
+	return ChatVendor{Name: vendor.Name, Title: vendor.Title}, on
 }
 
 // company is the running company's document, or nil before one is running.

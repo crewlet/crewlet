@@ -1,6 +1,7 @@
 package deliver
 
 import (
+	"cmp"
 	"slices"
 	"time"
 
@@ -23,7 +24,11 @@ type Reading struct {
 	// By is the account that acted.
 	By string
 
+	// About is what it belongs to, and Chat where in the company's chat it stands, nil
+	// for what is no message there.
 	About string
+	Chat  *Place
+
 	Title string
 	Link  string
 
@@ -42,6 +47,52 @@ type Reading struct {
 // WorkItem is the ticket, issue or task a delivery is about, as
 // [module.WorkItem] says where each stands.
 type WorkItem struct{ ID, Key, Project string }
+
+// Place is where in the company's chat a message stands, as [module.ChatPlace] says.
+type Place struct {
+	Channel, Message string
+
+	// Thread is the message that this one is a reply under, and empty for one that is
+	// under none. Threaded says that the app has threads.
+	Thread   string
+	Threaded bool
+
+	Direct bool
+}
+
+// Conversation is what the message belongs to: its thread, which it begins itself where it
+// is under no other, and the whole channel where that is direct or has no threads.
+func (p Place) Conversation() string {
+	if p.Direct {
+		return p.Channel
+	}
+	return p.inChannel(p.Anchor())
+}
+
+// Batch is what the message is handled together with, which is its conversation but in a
+// direct channel's thread: messages under two of them are answered in two places.
+func (p Place) Batch() string {
+	if p.Thread != "" {
+		return p.inChannel(p.Thread)
+	}
+	return p.Conversation()
+}
+
+// Anchor is what an answer goes under: the message that this one is under, or this one,
+// and the channel itself where the app has no threads.
+func (p Place) Anchor() string {
+	if !p.Threaded {
+		return p.Channel
+	}
+	return cmp.Or(p.Thread, p.Message)
+}
+
+func (p Place) inChannel(anchor string) string {
+	if anchor == p.Channel {
+		return p.Channel
+	}
+	return p.Channel + ":" + anchor
+}
 
 // Fact is one pair of [module.Event.Facts] the message has a value for.
 type Fact struct {
@@ -73,6 +124,11 @@ func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
 		Title: says(e.Title), Link: says(e.Link), Text: says(e.Text), Writer: says(e.Writer),
 		doc: d,
 	}
+	if e.Chat != nil {
+		if r.Chat = placeOf(e.Chat, says); r.Chat != nil {
+			r.About = r.Chat.Conversation()
+		}
+	}
 	// BY ITS ID OR NOT AT ALL: a move or a rename changes a key, and one item would
 	// be charged as two.
 	if id := says(e.Work.ID); id != "" {
@@ -92,6 +148,21 @@ func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
 		}
 	}
 	return r, true
+}
+
+// placeOf is where the message stands, and nil where it does not say its channel or its own
+// id: it is then a message of no conversation. ONE THAT IS UNDER ITSELF IS UNDER NONE, as an
+// app writes that begins a thread with its first reply.
+func placeOf(c *module.ChatPlace, says func(module.Value) string) *Place {
+	p := &Place{Channel: says(c.Channel), Message: says(c.Message), Thread: says(c.Thread),
+		Threaded: !c.Thread.IsZero(), Direct: c.Direct}
+	if p.Channel == "" || p.Message == "" {
+		return nil
+	}
+	if p.Thread == p.Message {
+		p.Thread = ""
+	}
+	return p
 }
 
 // Settled is the change at the code host that the delivery says was merged or closed, and

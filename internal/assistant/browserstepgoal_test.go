@@ -30,7 +30,7 @@ func goalBrowserRig(t *testing.T, plan map[string]any, rounds ...evals.Round) (*
 	t.Helper()
 	status := "none"
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
-	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(true, &status, nil),
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(&status),
 		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool)},
 		Rounds: append([]evals.Round{evals.Call("p1", catalog.StartPlanTool, plan), evals.Say("Planned.")},
 			rounds...)})
@@ -112,7 +112,7 @@ func TestABrowserStepWhoseGoalAlreadyHoldsIsAlreadySoAndThePlanMovesOn(t *testin
 // already so, and this fails.
 func TestAStepThatBringsAFileIsDecidedByWhetherOneCame(t *testing.T) {
 	t.Parallel()
-	f, card := goalBrowserRig(t, keyPlan,
+	f, card := goalBrowserRig(t, fileKeyPlan,
 		end("e1", wire.PlanRunAlready, "A key already exists for this team."), evals.Say("Already there."),
 		end("e2", wire.PlanRunDone, "Key made."), evals.Say("Made."),
 		end("e3", wire.PlanRunNotDone, "**Not done:**\n- The sign-in was left."), evals.Say("Sign in first."),

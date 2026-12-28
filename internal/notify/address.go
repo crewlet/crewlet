@@ -57,6 +57,12 @@ type AddressRule struct {
 	// silently fell back to this package's reasons would read every one of
 	// them as "does not address".
 	Follows []FollowReason
+
+	// WaitsField is the metadata key under which a wake says itself that
+	// somebody waits for the seat's answer (`true`), whatever brought it
+	// there: a module's file says so of each event. Empty for a backend
+	// whose wakes say no such thing.
+	WaitsField string
 }
 
 // AddressingFollows are the follow reasons that oblige a reply.
@@ -88,18 +94,24 @@ func (r AddressRule) IsDirect(metadata map[string]string) bool {
 
 // Addressed reports whether this message obliges the seat an answer.
 //
-// TWO KEYS, because they are two different facts and a message can carry
+// TWO KEYS where the wake does not say so itself ([AddressRule.WaitsField]),
+// because they are two different facts and a message can carry
 // either alone: [FollowReasonField] is why THIS MESSAGE reached the seat —
 // the only answer a top-level mention has, since it rode no follow — and
 // [FollowingField] is why the seat is in this THREAD at all, which is the
 // only answer a later reply has once the message that named it has scrolled
 // away.
 func (r AddressRule) Addressed(metadata map[string]string) bool {
-	if r.IsDirect(metadata) {
+	if r.IsDirect(metadata) || r.waits(metadata) {
 		return true
 	}
 	return r.addressing(FollowReason(metadata[FollowReasonField])) ||
 		r.addressing(FollowReason(metadata[FollowingField]))
+}
+
+// waits reports whether the wake says itself that somebody waits.
+func (r AddressRule) waits(metadata map[string]string) bool {
+	return r.WaitsField != "" && metadata[r.WaitsField] == "true"
 }
 
 // addressing reports whether being in a conversation for this reason obliges

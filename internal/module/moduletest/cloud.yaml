@@ -1,0 +1,81 @@
+# A made-up cloud that stores no key of its customers': it trusts a certificate
+# authority of the company's own, and who signs in is the name in the certificate.
+format: 1
+name: cloud
+version: 1.0.0
+title: Acme Cloud
+summary: Each agent signs in as itself, and no key is stored there.
+category: cloud
+hosts:
+  - "signin.{company.region}.cloud.example"
+  - "api.{company.region}.cloud.example"
+  - tokens.cloud.example
+  - "tools.{company.region.tools}.cloud.example"
+  - {host: "{service}.{region}.{company.region.end}", where: {service: [compute, queues], region: "[a-z]{2}-[0-9]"}}
+
+program: {protocol: 1}
+
+company:
+  settings:
+    slug: {kind: text, label: Short name, shape: {pattern: "[a-z0-9-]{1,20}", says: "small letters, digits and dashes, 20 at most"}}
+    region: {kind: choice, label: Region, options: [
+      {value: eu-1, label: Europe, with: {tools: eu-1, end: cloud.example}}, {value: us-1, label: United States, with: {tools: eu-1, end: cloud.example.us}}]}
+    anchor:
+      kind: text
+      label: Trust anchor
+      shape: {pattern: "acme:(?P<account>[0-9]+):anchor/(?P<id>[a-z0-9]+)(?:/(?P<profile>[a-z]+))?", says: "acme:, the account, :anchor/ and its id"}
+      run:
+        by: program
+        label: Setup script
+        hint: Run it in the shell of Acme Cloud's console.
+        more: It makes the role that agents sign in to, and is safe to run again.
+        language: sh
+        from: [company.slug, company.region, company.authority]
+  keeps:
+    authority: {secret: true, make: authority}
+    key: {secret: true, make: es256}
+
+agent:
+  servers:
+    console: {url: "https://tools.{company.region.tools}.cloud.example/mcp", meta: {ACME_REGION: "{company.region}"}}
+  keeps:
+    broker:
+      secret: true
+      issued:
+        post: "https://signin.{company.region}.cloud.example/sessions"
+        as: certified
+        json: {anchor: "{company.anchor}", role: "{company.anchor.account}/{agent.short}", profile: "{company.anchor.profile}"}
+        parts: {id: session.id, key: session.key, token: session.token}
+        expires: session.ends_at
+    pass:
+      secret: true
+      issued: {post: "https://tokens.cloud.example/token", as: assertion, form: {grant: assertion}, value: token, lasts: 1h}
+
+auth:
+  certified:
+    headers: {X-Account: "{company.anchor.account}"}
+    sigv4: {service: signin, region: "{company.region}", certificate: {by: "{company.authority}", name: "acme-{company.slug}-seat-{agent.short}", lasts: 15m}}
+  assertion:
+    form: {assertion: "{jwt}"}
+    jwt: {algorithm: ES256, key: "{company.key}", key_id: "{company.key.id}", subject: "{agent.short}", lasts: 10m}
+  agent:
+    headers: {X-Pass: "{agent.pass}"}
+    sigv4: {service: api, region: "{company.region}", key_id: "{agent.broker.id}", secret: "{agent.broker.key}", token: "{agent.broker.token}"}
+
+  # A project's files are listed under a key that names the project.
+  files:
+    where: {project: "[a-z]{3}-[0-9]{4}", mode: [plain, "as team"]}
+    headers: {X-Mode: "{request.mode}"}
+    sigv4: {service: s3, region: "{company.region}", key_id: "{agent.broker.id}@{request.project}", secret: "{agent.broker.key}", token: "{agent.broker.token}"}
+
+  anywhere:
+    sigv4: {service: "{host.service}", region: "{host.region}", key_id: "{agent.broker.id}", secret: "{agent.broker.key}", token: "{agent.broker.token}"}
+
+tools:
+  list_servers:
+    about: List the servers.
+    get: "https://api.{company.region}.cloud.example/servers"
+  explain:
+    about: Say what an agent may reach.
+    by: program
+    writes: false

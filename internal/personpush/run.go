@@ -35,7 +35,7 @@ func Parked(names Names, run Run) Item {
 	if run.HeldCall != nil {
 		item.ID += "/" + run.HeldCall.ID
 	}
-	if run.HeldCall != nil || run.HarnessPrompt != nil {
+	if run.AsksApproval() {
 		item.Title = who + " asks for your approval" + on
 	}
 	if run.Asks {
@@ -46,12 +46,12 @@ func Parked(names Names, run Run) Item {
 
 // asked is what a parked run asks, in a line.
 func asked(names Names, run sandbox.PendingRun) string {
-	// THE ENGINE WORDS A HELD CALL'S QUESTION and a harness's prompt, naming the agent
-	// by its handle.
+	// THE ENGINE WORDS A HELD CALL'S QUESTION and one about a harness's step or plan,
+	// naming the agent by its handle.
 	if run.HeldCall != nil {
 		return names.named(run.Question, run.AgentHandle)
 	}
-	if run.HarnessPrompt != nil {
+	if run.AsksApproval() {
 		return names.named(plain(run.Question), run.AgentHandle)
 	}
 	if run.Decision != nil {

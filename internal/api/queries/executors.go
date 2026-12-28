@@ -497,6 +497,7 @@ var runKeys = map[string]runShown{
 	"question":            runQuestion,
 	"question_context":    runQuestion,
 	"decision":            runQuestion,
+	"questions":           runQuestion, // the several it asks at once, in a decision's place
 	"held_call":           runQuestion, // the tool and server a held call names, never its arguments
 	"held_arguments":      runBody,     // what the held call would send: the seat's trail
 	"audience":            runStatus,
@@ -709,7 +710,7 @@ func runRow(run sandbox.PendingRun, calls sandbox.BridgeLog, opened runOpened) m
 		// THE QUESTION AS IT WAS ASKED (ADR-0068): one sentence and its
 		// Markdown context, always sent, the context empty where it gave
 		// none, as every reader of a run's ask sends them. The choice it
-		// offers is added below where it has one ([withDecision]).
+		// offers, or its several questions, are added below ([withDecision]).
 		"question":         run.Question,
 		"question_context": run.QuestionContext,
 		"audience":         run.Audience,
@@ -854,12 +855,16 @@ func toldCalls(calls sandbox.BridgeLog, tellings []sandbox.CallTelling) []toldCa
 	return out
 }
 
-// withDecision adds the choice a run's question offers to its row, and leaves
-// the key ABSENT on an open question, as every reader of a run's ask does:
-// absent is "no choice", never a null a client has to tell from one.
+// withDecision adds the choice a run's question offers to its row, or the several
+// questions it asks at once, and leaves either key ABSENT on any other question, as
+// every reader of a run's ask does: absent is "no choice", never a null a client has
+// to tell from one.
 func withDecision(run sandbox.PendingRun, row map[string]any) map[string]any {
 	if run.Decision != nil {
 		row["decision"] = run.Decision
+	}
+	if len(run.Questions) > 0 {
+		row["questions"] = run.Questions
 	}
 	return row
 }

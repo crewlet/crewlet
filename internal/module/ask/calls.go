@@ -70,6 +70,9 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 	if err := c.one(); err != nil {
 		return protocol.Response{}, err
 	}
+	if c.may.silent {
+		return protocol.Response{}, protocol.Refusal(fmt.Sprintf("%q is answered without a request: it is asked while somebody types", c.do))
+	}
 	passed, err := c.passed(ctx, r)
 	if err != nil {
 		return protocol.Response{}, err
@@ -82,9 +85,13 @@ func (c *calls) Send(ctx context.Context, r protocol.Request) (protocol.Response
 	passed.Writing, passed.Room = func() error { return c.writing(r.As) }, room.hold
 	passed.Brought = func(place string) (string, bool) { return c.brought.of(passed.Agent, place) }
 	answer, err := c.asker.Sender.Pass(ctx, passed)
-	if no, ok := errors.AsType[*call.Error](err); c.may.busy != nil &&
-		(ok && no.Outcome == module.Busy || err == nil && answer.Outcome == module.Busy) {
-		c.may.busy.Store(true)
+	if no, ok := errors.AsType[*call.Error](err); c.may.busy != nil {
+		switch {
+		case ok && no.Outcome == module.Busy:
+			c.may.busy.asked(no.Wait)
+		case err == nil && answer.Outcome == module.Busy:
+			c.may.busy.asked(answer.Wait)
+		}
 	}
 	if err != nil {
 		room.leave()
@@ -224,7 +231,7 @@ func (c *calls) passed(ctx context.Context, r protocol.Request) (call.Passed, er
 		return call.Passed{}, err
 	}
 	body, err := c.body(ctx, r.Body)
-	return call.Passed{Method: r.Method, URL: r.URL, As: r.As, Agent: agent, Header: header, Body: body, Quiet: c.may.quiet}, err
+	return call.Passed{Method: r.Method, URL: r.URL, As: r.As, Where: r.Where, Agent: agent, Header: header, Body: body, Quiet: c.may.quiet}, err
 }
 
 // agent is whose own credential a request is signed with where its auth takes one:
@@ -344,7 +351,7 @@ func (c *calls) keeps(of map[string]string, agent string) ([]bringing, error) {
 	for _, place := range slices.Sorted(maps.Keys(of)) {
 		half, name, _ := strings.Cut(place, ".")
 		_, value := c.asker.Definition.Find(place)
-		if value == nil || value.Name != name || value.By != module.ByProgram {
+		if value == nil || value.Name != name || value.By != module.ByProgram || half == "base" {
 			return nil, protocol.Refusal(fmt.Sprintf("%q is no value the program brings: write by: %s where the definition keeps it",
 				place, module.ByProgram))
 		}
@@ -374,7 +381,7 @@ func (c *calls) keep(ctx context.Context, keeps []bringing, answer *call.Answer)
 	defer c.keeping.Unlock()
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sealing)
 	defer cancel()
-	doc := module.Doc{Header: answer.Doc.Header, Body: module.Decode(answer.Body)}
+	doc := module.Doc{Header: answer.Doc.Header, Body: module.DecodeAnswer(answer.Body)}
 	fail := func(format string, args ...any) {
 		if unkept == "" {
 			unkept = fmt.Sprintf(format, args...)

@@ -192,7 +192,8 @@
 |---|---|
 | `api` | REST, the sockets and the dashboard, served inside the engine's process over its own store, broker and coordination plane; every request is guarded, and each surface states its authority where it mounts. |
 | `api/webhooks` | Inbound vendor webhooks (GitHub, GitLab, Jira, Confluence, Slack, Forge) and the OAuth landings, each verified before the delivery is recorded |
-| `redeliver` | Webhook catch-up: asks GitHub and GitLab to redeliver what failed while the edge was away, and the edge serving record behind the Slack advisory (ADR-0193) |
+| `redeliver` | Webhook catch-up: has each vendor that can redeliver what failed while the edge was away, and the edge serving record behind the Slack advisory (ADR-0193) |
+| `redeliver/redelivertest` | TEST-ONLY: what every vendor that keeps missed deliveries is held to, a hook of GitHub's or GitLab's and a module's address alike, at a made-up vendor each stands up its own way. |
 | `runtoken` | The signed, self-describing per-run credential (OTLP receiver, tool bridge, Gitlet box git, artifact view ticket) that any node of a fleet can mint and verify; its key derivation also feeds the broker credentials. |
 | `recordseal` | A record's seal under the fleet's keyring (ADR-0031): the frame, `Signer`, `Verifier` and three verdicts (`Verified`, `KeyUnknown`, `Tampered`). A leaf that imports nothing of the engine, so every sealing channel can use it. |
 | `signedask` | The one rule for a request one node asks another to carry out over the queue's ephemeral verbs, and its reply: sealed with the fleet's record seal, bound to an id and deadline, never replayable (ADR-0031) |
@@ -338,6 +339,7 @@
 | `browser/holderask` | The one loop asking a seat's holder on the browser's signed channels, generic over the channel: the seat's lease read, the incarnation it names asked, only its bound reply believed, a move followed within one budget. Decisions are in the package doc. |
 | `browser/hostreach` | The launch's check that a browser seat's box is off its host's network: the box on the engine's own kernel (`EngineKernel`), and no route of it reaching a listener on the engine's loopback (`Check`), with the box's half (`reach.js`). |
 | `browser/screen` | A seat's browser screen across the fleet: the hub on the seat's holder bounding what a box's relay posts, and the follower streaming it to whoever watches. Decisions are in the package doc. |
+| `clientca` | A company's own certificate authority, whose short-lived certificates sign one in at a vendor, on the standard library alone. |
 | `sigv4` | AWS request signing on the standard library alone: Signature Version 4 with an access key, and the IAM Roles Anywhere form that signs the same canonical request with an X.509 key. |
 | `modelcatalog` | What a model step suggests: each coding harness vendor's models, read from models.dev's public keyless catalogue and cached in memory on this node, never through a model vendor's API. |
 | `api/httpjson` | How every JSON surface answers: the refusal envelope, 503/429 with `Retry-After`, immutable answers, strict body reading, the engine header. |

@@ -12,10 +12,12 @@ import { Integrations } from "./Directory.tsx";
 import {
   DESK,
   SPENDING_DESK,
+  SUITE,
   connectedAs,
   deskAccess,
   deskSetup,
   staffedSetup,
+  suiteSetup,
   type Standings,
 } from "./moduleFixtures.ts";
 
@@ -42,10 +44,15 @@ const CAPPED = ACCOUNTS.slice(0, 2).map((a) => ({
 }));
 
 function open(hash: string, connected: readonly string[], module = DESK) {
+  const of = (key: string) => (key === "suite" ? SUITE : module);
   stubEngine((call) => {
     const [path] = call.path.split("?");
     if (path === "/modules") {
-      return engineAnswer({ modules: [{ ...module, connections: connected }] }, 200);
+      const modules = [module, SUITE].map((m) => ({
+        ...m,
+        connections: connected.filter((key) => of(key) === m),
+      }));
+      return engineAnswer({ modules }, 200);
     }
     if (path === "/config") {
       const document = { integrations: { desk: { spend: { accounts: CAPPED } } } };
@@ -54,6 +61,7 @@ function open(hash: string, connected: readonly string[], module = DESK) {
     if (path === "/setup/integrations") {
       const tools = [
         connected.length > 0 ? staffedSetup("desk", AGENTS) : deskSetup("desk", false),
+        suiteSetup("suite", "", true),
       ];
       return engineAnswer({ tools, external_url: null }, 200);
     }
@@ -64,7 +72,11 @@ function open(hash: string, connected: readonly string[], module = DESK) {
     if (path?.startsWith("/secrets/")) return engineAnswer({ value: LONG }, 200);
     return engineAnswer({}, 200);
   });
-  mountSettings(<Routed />, { integrations: connectedAs(connected) }, { hash });
+  const integrations = connectedAs(connected, (key) => ({
+    module: of(key).name,
+    title: of(key).title,
+  }));
+  mountSettings(<Routed />, { integrations }, { hash });
 }
 
 afterEach(() => {
@@ -102,6 +114,12 @@ test.each(SIZES)("at %ipx in %s nothing runs out sideways", async (width, theme)
   expect(overflowing(document.body)).toEqual([]);
   fireEvent.click(screen.getByRole("link", { name: "Set up: Dev" }));
   await screen.findByRole("button", { name: "Save" });
+  expect(overflowing(document.body)).toEqual([]);
+  cleanup();
+
+  // THE PRODUCTS OF ANOTHER, each with the button that connects it.
+  open("#/company/integrations/suite?tab=products", ["suite"]);
+  await screen.findByRole("button", { name: "Connect Acme Mail" });
   expect(overflowing(document.body)).toEqual([]);
 });
 

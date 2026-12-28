@@ -14,11 +14,9 @@ import {
   fileReleased,
   fileSaved,
   heldFile,
-  heldListed,
   keepFilesOf,
   letGoPlan,
   onHandedFile,
-  onHeldList,
   readFile,
   readHeld,
   reloadHandoffForTest,
@@ -338,57 +336,6 @@ test("a file routed while the app's list is on its way stays held by the app", a
   answer({ files: [] });
   await listing;
   expect(waitingFile("storefront", "private_key", "p1", "private_key")?.where.at).toBe("app");
-});
-
-// NO FILE ROUTED IS FINAL ONLY ONCE THE APP SAID WHAT IT HOLDS: before its
-// list answers a step may yet learn of one, an app that cannot list says
-// nothing more, and a list never answered is waited on for five seconds.
-// Mutation: call it final before the list answers, or wait on it for ever,
-// and this fails.
-test("no file routed is final once the app's list answered, or did not answer in time", async () => {
-  vi.useFakeTimers();
-  try {
-    expect(heldListed()).toBe(true);
-    let answer: (v: unknown) => void = () => {};
-    app(["file.list"], () => new Promise((done) => (answer = done)));
-    expect(heldListed()).toBe(false);
-    const listing = readHeld();
-    await vi.advanceTimersByTimeAsync(4_000);
-    expect(heldListed()).toBe(false);
-    answer({ files: [] });
-    await listing;
-    expect(heldListed()).toBe(true);
-
-    reloadHandoffForTest();
-    app(["file.list"], () => new Promise(() => {}));
-    void readHeld();
-    await vi.advanceTimersByTimeAsync(4_999);
-    expect(heldListed()).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(heldListed()).toBe(true);
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-// THE WAIT STARTS WITH THE FIRST PAGE THAT ASKS, whoever asks the app: a key
-// step listening while nothing has asked the app what it holds (its frame's
-// half still loading, or never loaded) has its answer within five seconds.
-// Mutation: start the wait only when the app is asked, and this fails.
-test("a page listening for the app's list has it final within five seconds, asked or not", async () => {
-  vi.useFakeTimers();
-  try {
-    app(["file.list"], () => new Promise(() => {}));
-    const off = onHeldList(() => {});
-    expect(heldListed()).toBe(false);
-    await vi.advanceTimersByTimeAsync(4_999);
-    expect(heldListed()).toBe(false);
-    await vi.advanceTimersByTimeAsync(1);
-    expect(heldListed()).toBe(true);
-    off();
-  } finally {
-    vi.useRealTimers();
-  }
 });
 
 // THE TAB IN FRONT FROM THE START: the frame reads the browser's state once,

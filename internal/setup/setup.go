@@ -436,7 +436,7 @@ type Requirement struct {
 	// company-wide one.
 	//
 	// IT CHANGES WHAT ConfigPath MEANS, and it has to. A company-wide
-	// path is absolute (`integrations.slack.typing_status`); a per-seat
+	// path is absolute (`integrations.slack.app_config_token`); a per-seat
 	// one is RELATIVE TO THE SEAT (`integrations.slack.bot_token`),
 	// because a seat is addressed by its handle rather than by its
 	// position, and a merge patch cannot reach a list element without

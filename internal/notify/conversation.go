@@ -42,8 +42,8 @@
 //
 // Writes (the working indicator, a [StatusPost]) and reads ([ThreadReader],
 // [ThreadReaders]) are per-backend seams. The fan-out routes on the trigger's
-// own transport, because a company runs two chat surfaces and a caller holding
-// one backend's reader silently reads none. [ThreadOf] is not [ConversationOf]:
+// own transport, never on the chat the company is on now: a turn of the chat it
+// has just left would silently be read none. [ThreadOf] is not [ConversationOf]:
 // one answers where a reply lands, the other what was already said.
 //
 // # The spine fences every wake's body
