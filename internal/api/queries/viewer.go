@@ -106,15 +106,15 @@ func (s Sources) viewer(ctx context.Context, _ Params) (any, error) {
 		// LABELS, never values. ALWAYS AN ARRAY; empty is not managed.
 		"config_writer":     s.companyWriters().MayWriteCompany(iam.ActorFor(principal)),
 		"config_managed_by": slices.Clone(s.companyWriters().CompanyWriters),
-		// WHICH VENDOR CHAT SURFACES THIS COMPANY DECLARES, on a company
-		// whose chat is a vendor's. Whether it runs the engine's own chat
-		// at all is every reader's, as the org projection's `services`; the
-		// vendors' names are the one further fact a screen naming where
-		// the company talks needs, and they are ANSWERED TO A HOLDER OF
-		// `chatlet`, the app they describe, as every app's disclosures are
-		// (ADR-0033): an empty list for anybody else, for a company on the
-		// engine's own chat or on none, and for a node with no company yet.
-		"chat_vendors": []string{},
+		// WHICH VENDOR'S CHAT THE COMPANY IS ON. Whether it runs the
+		// engine's own chat at all is every reader's, as the org
+		// projection's `services`; the vendor's name is the one further
+		// fact a screen naming where the company talks needs, and it is
+		// ANSWERED TO A HOLDER OF `chatlet`, the app it describes, as every
+		// app's disclosures are (ADR-0033): null for anybody else, for a
+		// company on the engine's own chat or on none, and for a node with
+		// no company yet.
+		"chat_vendor": nil,
 		// WHETHER A FRAMED KIND'S PAGE CAN BE OPENED HERE, so a create page says
 		// so before it spends a publish, rather than the frame refusing after.
 		"artifact_pages": s.ArtifactPages,
@@ -126,8 +126,8 @@ func (s Sources) viewer(ctx context.Context, _ Params) (any, error) {
 	if s.Dictation != nil {
 		out["dictation"] = s.Dictation()
 	}
-	if principal.Can(iam.GrantChatlet) {
-		out["chat_vendors"] = s.chatVendors()
+	if vendor, on := s.chatVendor(); on && principal.Can(iam.GrantChatlet) {
+		out["chat_vendor"] = vendor
 	}
 	if out["config_managed_by"] == nil {
 		out["config_managed_by"] = []string{}

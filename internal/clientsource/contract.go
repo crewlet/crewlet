@@ -132,7 +132,6 @@ var contract = []Entry{
 		"internal/worklet.TestTheDashboardBoundsWorkletTextAtTheEnginesCaps"},
 	{"ITEM_CONVERSATION_PREFIX", ReadScalar,
 		"internal/worklet.TestTheDashboardKnowsAnItemsConversationByTheEnginesKey"},
-	{"InformSurface", ReadUnion, "internal/worklet.TestTheDashboardNamesEveryInformSurface"},
 	{"FLOW_STATES", ReadLiteral, "internal/worklet.TestTheDashboardDrawsEveryFlowStateAndCause"},
 	{"FLOW_CAUSES", ReadLiteral, "internal/worklet.TestTheDashboardDrawsEveryFlowStateAndCause"},
 

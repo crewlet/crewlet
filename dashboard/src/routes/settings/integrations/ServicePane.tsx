@@ -75,7 +75,7 @@ import { workloadWords } from "~/lib/flow.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import type { CompanyDocument } from "~/protocol/types.ts";
 import { FeedRow, ServiceMark, ServiceState } from "./parts.tsx";
-import type { BuiltInService, Model, ReplacingApp } from "./model.ts";
+import type { BuiltInService, Model } from "./model.ts";
 
 /** What a service gives the company: what running it here would give, or what Chatlet gives. */
 const GIVES: Record<BuiltInService["key"], string[]> = {
@@ -133,29 +133,14 @@ const HOLDS: Record<BuiltInService["key"], string> = {
   gitlet: "repositories",
 };
 
-/** A replacing app's name on its own line and button. */
-const APP_NAMES: Record<ReplacingApp, string> = {
-  jira: "Jira",
-  confluence: "Confluence",
-  slack: "Slack",
-};
-
-/**
- * The tool on the directory that connects a replacing app: Jira and
- * Confluence are one Atlassian connection, and a chat vendor is its own.
- */
-function connectionOf(app: ReplacingApp): "atlassian" | "slack" {
-  return app === "jira" || app === "confluence" ? "atlassian" : app;
-}
-
 /** What replaces a service the company does not run here. */
 function Elsewhere({ service, model }: { service: BuiltInService; model: Model | null }) {
   const by = service.replacedBy;
   const what = HOLDS[service.key];
-  const apps = by?.keys ?? [];
+  const connection = by?.connection === undefined ? undefined : model?.byKey.get(by.connection);
   // THE SENTENCE NAMES THE CONNECTION THE APP RIDES: Jira and Confluence
   // through the one Atlassian integration, a chat vendor as itself. A vendor
-  // nobody named (the `viewer` answer tells the names to a holder of Chatlet) is
+  // nobody named (the `viewer` answer tells it to a holder of Chatlet) is
   // still a vendor's chat, said in words.
   // GITLET OFF NAMES NOTHING IN ITS PLACE (see the file's doc).
   if (service.key === "gitlet") return <GitletOff service={service} />;
@@ -170,7 +155,7 @@ function Elsewhere({ service, model }: { service: BuiltInService; model: Model |
 
         title={
           by
-            ? `${capitalised(by.name)} ${apps.length > 1 ? "do" : "does"} this for your company`
+            ? `${capitalised(by.name)} does this for your company`
             : "Nothing does this for your company"
         }
       >
@@ -183,26 +168,18 @@ function Elsewhere({ service, model }: { service: BuiltInService; model: Model |
         The company document decides which system holds the company&apos;s {what}, so this page
         offers no switch: moving them is a change to plan, not a toggle.
       </p>
-      {apps.length > 0 && (
+      {by?.line !== undefined && (
         <div className="int-row-start">
-          {apps.map((app) => (
-            <ButtonLink
-              key={app}
-              size="small"
-              variant="secondary"
-              href={href(["company", "integrations", app])}
-            >
-              Open {APP_NAMES[app]}
-            </ButtonLink>
-          ))}
-          {[...new Set(apps.map(connectionOf))].map((key) => {
-            const tool = model?.byKey.get(key);
-            return tool && !tool.configured ? (
-              <span key={key} className="t-caption">
-                {tool.entry.name} is not connected.
-              </span>
-            ) : null;
-          })}
+          <ButtonLink
+            size="small"
+            variant="secondary"
+            href={href(["company", "integrations", by.line])}
+          >
+            Open {by.name}
+          </ButtonLink>
+          {connection && !connection.configured ? (
+            <span className="t-caption">{connection.entry.name} is not connected.</span>
+          ) : null}
         </div>
       )}
     </div>

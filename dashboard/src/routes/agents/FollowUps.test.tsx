@@ -105,7 +105,7 @@ const VIEWER: ViewerState = {
   assistantModel: null,
   assistantReadsImages: false,
   assistantCanAssign: false,
-  chatVendors: [],
+  chatVendor: null,
 };
 
 /** Each seat's answer, held so a re-render reads the same object, as `useQuery`'s does. */

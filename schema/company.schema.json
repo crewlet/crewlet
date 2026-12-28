@@ -580,6 +580,19 @@
         },
         "chatlet": {
           "$ref": "#/$defs/ChatletConfig"
+        },
+        "status_phrases": {
+          "$ref": "#/$defs/StatusPhrases",
+          "description": "What the working indicator says in each phase, in place of the built-in lines."
+        },
+        "typing_status": {
+          "description": "When an agent shows that it is working on a message, on whichever chat the company runs (default always).",
+          "enum": [
+            "always",
+            "addressed",
+            "",
+            null
+          ]
         }
       },
       "type": [
@@ -606,15 +619,6 @@
           "type": [
             "integer",
             "null"
-          ]
-        },
-        "typing_status": {
-          "description": "When to show the working indicator (default always).",
-          "enum": [
-            "always",
-            "addressed",
-            "",
-            null
           ]
         }
       },
@@ -2852,7 +2856,7 @@
         },
         "slack": {
           "$ref": "#/$defs/Slack",
-          "description": "Slack working-indicator settings. Each seat carries its own app under role.integrations.slack. Absent = disabled."
+          "description": "Slack, where each seat has its own app under role.integrations.slack. Absent = disabled."
         },
         "ssh": {
           "$ref": "#/$defs/SSH",
@@ -6597,18 +6601,6 @@
             "null"
           ],
           "x-crewlet-secret": true
-        },
-        "status_phrases": {
-          "$ref": "#/$defs/StatusPhrases"
-        },
-        "typing_status": {
-          "description": "When to show the working indicator (default always).",
-          "enum": [
-            "always",
-            "addressed",
-            "",
-            null
-          ]
         }
       },
       "type": [
