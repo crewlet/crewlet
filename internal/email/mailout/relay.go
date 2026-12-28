@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -22,9 +23,9 @@ const (
 	// taking its customers' email answers each step within seconds, and the others wait meanwhile.
 	loginTime = time.Minute
 
-	// loginRest is how long nobody logs in again once the relay said no to the login. What locks
-	// people out by itself counts, as fail2ban does, five such noes in ten minutes, and each server
-	// of the company makes one of them.
+	// loginRest is how long nobody logs in again once the relay said no to the login, or to any
+	// email behind one. What locks people out by itself counts, as fail2ban does, five such noes in
+	// ten minutes, and each server of the company makes one of them.
 	loginRest = 10 * time.Minute
 )
 
@@ -71,10 +72,10 @@ type refusal struct {
 // Try takes a signed email to the relay once, as [Road.Try] does to the receiver's own server.
 //
 // WHAT IS WRONG WITH THE ACCOUNT IS NO WORD ABOUT THE EMAIL, which goes later: a password that was
-// changed, a certificate that ran out, a relay that is away, or one that wants no email from the
-// company's domain. The error is a [*smtptalk.NoLogin] then. What the relay says of the receiver
-// and of the email itself counts as another server's word, and so does a no to an email without a
-// return address, which some take from nobody.
+// changed, a certificate that ran out, a relay that is away, or that says before the email begins
+// that it wants none from the company's domain, or no more for now. The error is a
+// [*smtptalk.NoLogin] then. What it says of the receiver, or behind the whole email, counts as
+// another server's word, and so does a no to the empty return address, which some take from nobody.
 //
 // A NO TO THE RECEIVER CAN BE ONE TO THE SENDER, which many say only there. So the relay is asked
 // at once whether it would take that sender's email for the company's own postmaster.
@@ -87,15 +88,16 @@ func (r *Relay) Try(ctx context.Context, a Account, d smtptalk.Delivery, message
 		d.Message, d.Ready = email, true
 		return r.Carrier.Carry(ctx, conn, d)
 	})
-	if err != nil || result.Outcome != smtptalk.Refused || d.From.IsZero() {
+	if err != nil || result.Outcome != smtptalk.Refused || result.NoSuchAddress() {
 		return result, err
 	}
+	why := smtptalk.WhySender
 	switch {
-	case result.Step == smtptalk.StepMail:
-		no := &smtptalk.NoLogin{Why: smtptalk.WhySender, Code: result.Code, Enhanced: result.Enhanced}
-		r.refused(a, no, d.From)
-		return smtptalk.Result{}, no
-	case result.Step == smtptalk.StepRcpt && !result.NoSuchAddress():
+	case result.Step == smtptalk.StepData:
+		why = smtptalk.WhyNoEmail
+	case result.Step == smtptalk.StepMessage, d.From.IsZero():
+		return result, nil
+	case result.Step == smtptalk.StepRcpt:
 		own, err := mailtext.ParseAddress("postmaster@" + d.From.Domain())
 		if err == nil {
 			err = r.ask(ctx, a, d.Name, d.From, own)
@@ -103,18 +105,22 @@ func (r *Relay) Try(ctx context.Context, a Account, d smtptalk.Delivery, message
 		if err != nil {
 			return smtptalk.Result{}, err // also where nobody can say whom it was about
 		}
+		return result, nil
 	}
-	return result, nil
+	no := &smtptalk.NoLogin{Why: why, Code: result.Code, Enhanced: result.Enhanced}
+	r.refused(a, no, d.From)
+	return smtptalk.Result{}, no
 }
 
 // Check logs in at the relay, asks whether it takes email from own, an address of the company's,
 // for that same one, and sends none. The error is a [*smtptalk.NoLogin] where nothing can be sent,
 // or ctx's own. WHERE AN EMAIL WAS REFUSED FOR ITS SENDER THAT ONE IS ASKED ABOUT: a relay that
-// takes one address of a domain and not another would else say yes here and no to each email.
+// takes one address of a domain and not another would else say yes here and no to each email. One
+// at another domain than own's is of a company that has a new one, and says nothing of that.
 func (r *Relay) Check(ctx context.Context, a Account, name string, own mailtext.Address) error {
 	from := own
 	r.mu.Lock()
-	if r.last.of == a && !r.last.from.IsZero() {
+	if r.last.of == a && r.last.from.Domain() == own.Domain() {
 		from = r.last.from
 	}
 	r.mu.Unlock()
@@ -184,7 +190,9 @@ func (r *Relay) logIn(ctx context.Context, name string, a Account) (net.Conn, er
 	return conn, err
 }
 
-// rests is why nobody logs in now, for whoever came for it at that time, and nil where they do.
+// rests is why nobody logs in now, for whoever came for it at that time, and nil where they do. A
+// NO TO ANY EMAIL STANDS AS LONG AS ONE TO THE LOGIN: a check sends none, so it can't hear that it is
+// over, and the next email finds out.
 func (r *Relay) rests(a Account, came time.Time) *smtptalk.NoLogin {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -192,8 +200,8 @@ func (r *Relay) rests(a Account, came time.Time) *smtptalk.NoLogin {
 	if no == nil || r.last.of != a {
 		return nil
 	}
-	refused := no.Why == smtptalk.WhyLogin || no.Why == smtptalk.WhyLoginLater
-	if r.last.at.Before(came) && (!refused || time.Since(r.last.at) >= loginRest) {
+	stands := slices.Contains([]smtptalk.Why{smtptalk.WhyLogin, smtptalk.WhyLoginLater, smtptalk.WhyNoEmail}, no.Why)
+	if r.last.at.Before(came) && (!stands || time.Since(r.last.at) >= loginRest) {
 		return nil
 	}
 	return no
