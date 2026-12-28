@@ -36,10 +36,10 @@ func (t *signUpEmail) Name() string { return SignUpEmailTool }
 func (t *signUpEmail) OutputUnkept() bool { return true }
 
 func (t *signUpEmail) Description() string {
-	return fmt.Sprintf("Get an email address to sign up at a site that the company's settings list, and then what the site sends "+
-		"there. The first call of a turn answers with the address, which is yours for this one site: enter it there. Call again, "+
-		"and it waits up to %s for the code or the link. What comes later starts a turn of its own. You have no password and no "+
-		"money: if a site needs one, tell whoever asked.", statelog.Spoken(waitCallBound))
+	return fmt.Sprintf("Get your email address to sign up at a site that the company's settings list, and then what the site "+
+		"sends there. The first call answers with the address at once. Call again with the same site to wait up to %s for "+
+		"its code or link; what you don't wait for starts a turn of its own. Write the address nowhere else. You have no "+
+		"password and no money: where a site needs one, tell whoever asked.", statelog.Spoken(waitCallBound))
 }
 
 func (t *signUpEmail) Parameters() map[string]any {
