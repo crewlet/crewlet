@@ -394,7 +394,7 @@ func logReaderGate(t *testing.T, needs []string, got func(sandbox.SessionPolicy)
 // The log's evictions are this node's own rows. A second at least stays spare,
 // and the figure is MediaReadersRoom's doc's. [mediaFleet] holds the one listing.
 //
-// Mutation: drop a part, raise coord.MaxReadFieldsBytes by half, or ask for every record at once.
+// Mutation: drop a part, raise coord.MaxReadFieldsBytes by half, ask for every record at once, or list the clock rows too.
 func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 	t.Parallel()
 	widest := map[string]int{}
@@ -410,22 +410,34 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 		t.Errorf("%d records at once cross in %v at the floor, and a read is asked again after %v: "+
 			"ask for fewer at once", saidReadsAtOnce, at, again)
 	}
-	var reads time.Duration
-	var parts []string
-	for _, part := range []struct {
+	type part struct {
 		what  string
 		takes time.Duration
-	}{
+	}
+	made := []part{
 		{"the activation pointer", cross(coord.MaxPointerBytes) + jsprovision.ReadTerm},
 		{"the listing of live nodes", time.Duration(coord.WidestFleet)*cross(coord.SmallValueBytes) +
 			jsprovision.ReadTerm},
 		{"the register's listing", jsprovision.ReadTerm},
-		{"its position rows", fleet(coord.PositionClass)},
-		{"its clock rows", fleet(coord.ClockClass)},
-		{"its capture stamp records", fleet(coord.CaptureStampClass)},
-		{"its retirements", fleet(coord.RetirementClass)},
 		{"what each node reads, by key", fleet(coord.RecordReadsClass) + jsprovision.ReadTerm},
+	}
+	for _, of := range []struct {
+		what, class string
+		read        bool
+	}{
+		{"its position rows", coord.PositionClass, mediaNodeRecords.Positions},
+		{"its clock rows", coord.ClockClass, mediaNodeRecords.Clocks},
+		{"its capture stamp records", coord.CaptureStampClass, mediaNodeRecords.CaptureStamps},
+		{"its admissions", coord.AdmissionClass, mediaNodeRecords.Admissions},
+		{"its retirements", coord.RetirementClass, mediaNodeRecords.Retirements},
 	} {
+		if of.read {
+			made = append(made, part{of.what, fleet(of.class)})
+		}
+	}
+	var reads time.Duration
+	var parts []string
+	for _, part := range made {
 		reads += part.takes
 		parts = append(parts, fmt.Sprintf("%s %v", part.what, part.takes.Round(10*time.Millisecond)))
 	}
@@ -433,8 +445,8 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 		t.Errorf("the gate's reads take %v at the floor and leave %v of its room, %v, want a second at least: "+
 			"make the part that grew cheaper (%s)", reads, spare, sandbox.MediaReadersRoom, strings.Join(parts, ", "))
 	}
-	if got := reads.Round(100 * time.Millisecond).String(); got != "28.8s" {
-		t.Errorf("the gate's reads take %s at the floor (%s), and sandbox.MediaReadersRoom's doc states 28.8s: "+
+	if got := reads.Round(100 * time.Millisecond).String(); got != "28.2s" {
+		t.Errorf("the gate's reads take %s at the floor (%s), and sandbox.MediaReadersRoom's doc states 28.2s: "+
 			"restate it", got, strings.Join(parts, ", "))
 	}
 }
@@ -684,9 +696,15 @@ type mediaFleet struct {
 	readsErr error
 }
 
-func (f mediaFleet) NodeRecords(ctx context.Context) (coord.NodeRecords, error) {
-	nodes, err := f.rosterFleet.NodeRecords(ctx)
-	nodes.CaptureStamps, nodes.Retirements = f.stamps, f.retired
+func (f mediaFleet) NodeRecords(ctx context.Context, read coord.NodeRecordsRead) (coord.NodeRecords, error) {
+	nodes, err := f.rosterFleet.NodeRecords(ctx, read)
+	nodes.CaptureStamps, nodes.Retirements = nil, nil
+	if read.CaptureStamps {
+		nodes.CaptureStamps = f.stamps
+	}
+	if read.Retirements {
+		nodes.Retirements = f.retired
+	}
 	return nodes, err
 }
 
@@ -769,7 +787,7 @@ func (f mediaFleet) RecordReadsOf(ctx context.Context, log, node string) (coord.
 // unreadablePositions is a fleet whose position register cannot be read.
 type unreadablePositions struct{ *rosterFleet }
 
-func (unreadablePositions) NodeRecords(context.Context) (coord.NodeRecords, error) {
+func (unreadablePositions) NodeRecords(context.Context, coord.NodeRecordsRead) (coord.NodeRecords, error) {
 	return coord.NodeRecords{}, errors.New("the store did not answer")
 }
 
@@ -777,7 +795,7 @@ func (unreadablePositions) NodeRecords(context.Context) (coord.NodeRecords, erro
 // its reader stops waiting.
 type silentPositions struct{ *rosterFleet }
 
-func (silentPositions) NodeRecords(ctx context.Context) (coord.NodeRecords, error) {
+func (silentPositions) NodeRecords(ctx context.Context, _ coord.NodeRecordsRead) (coord.NodeRecords, error) {
 	<-ctx.Done()
 	return coord.NodeRecords{}, ctx.Err()
 }

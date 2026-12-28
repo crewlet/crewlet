@@ -527,17 +527,33 @@ func (f *FleetStore) PutCaptureStamp(ctx context.Context, r coord.CaptureStampRe
 	return nil
 }
 
-// NodeRecords reads every node's position row, clock row, capture stamp record, admission
-// and retirement in ONE pass over the five classes, filtered at the broker.
+// NodeRecords reads of every node what read asks for, in ONE pass over those classes,
+// filtered at the broker.
 //
 // A DECODE FAILURE IS RAISED, for each class's own reason ([positionRow], [admission],
 // [FleetStore.NodeRetirements]); a capture stamp record skipped here is a node
 // the media gate reads at what it says elsewhere, or not at all.
-func (f *FleetStore) NodeRecords(ctx context.Context) (coord.NodeRecords, error) {
+func (f *FleetStore) NodeRecords(ctx context.Context, read coord.NodeRecordsRead) (coord.NodeRecords, error) {
 	var out coord.NodeRecords
-	filters := []string{coord.DocumentFilter(coord.PositionClass), coord.DocumentFilter(coord.ClockClass),
-		coord.DocumentFilter(coord.CaptureStampClass), coord.DocumentFilter(coord.AdmissionClass),
-		coord.DocumentFilter(coord.RetirementClass)}
+	filters := make([]string, 0, 5)
+	if read.Positions {
+		filters = append(filters, coord.DocumentFilter(coord.PositionClass))
+	}
+	if read.Clocks {
+		filters = append(filters, coord.DocumentFilter(coord.ClockClass))
+	}
+	if read.CaptureStamps {
+		filters = append(filters, coord.DocumentFilter(coord.CaptureStampClass))
+	}
+	if read.Admissions {
+		filters = append(filters, coord.DocumentFilter(coord.AdmissionClass))
+	}
+	if read.Retirements {
+		filters = append(filters, coord.DocumentFilter(coord.RetirementClass))
+	}
+	if len(filters) == 0 { // Which would be a listing of the whole register.
+		return out, nil
+	}
 	err := eachEntryUnderAny(ctx, f.js, f.positions, filters, "what the register holds of each node",
 		func(kve jetstream.KeyValueEntry) error {
 			segments, ok := coord.DocumentSegments(kve.Key())

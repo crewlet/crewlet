@@ -30,19 +30,20 @@ func TestOneUnreadableRecordFailsTheListingOfTheNodesAndIsNamed(t *testing.T) {
 		Domains: map[string]coord.DomainPosition{}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{coord.PositionKey("node-2"), coord.CaptureStampKey("node-2"),
+	every := coord.NodeRecordsRead{Positions: true, Clocks: true, CaptureStamps: true, Admissions: true, Retirements: true}
+	for _, key := range []string{coord.PositionKey("node-2"), coord.ClockKey("node-2"), coord.CaptureStampKey("node-2"),
 		coord.AdmissionKey("node-2"), coord.RetirementKey("node-2")} {
 		if _, err := store.positions.Put(ctx, key, []byte("{")); err != nil {
 			t.Fatal(err)
 		}
-		if nodes, err := store.NodeRecords(ctx); err == nil || !strings.Contains(err.Error(), key) {
+		if nodes, err := store.NodeRecords(ctx, every); err == nil || !strings.Contains(err.Error(), key) {
 			t.Errorf("with %s unreadable the listing answers %+v, %v, want an error that names the key", key, nodes, err)
 		}
 		if err := store.positions.Delete(ctx, key); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if nodes, err := store.NodeRecords(ctx); err != nil || len(nodes.Positions) != 1 {
+	if nodes, err := store.NodeRecords(ctx, every); err != nil || len(nodes.Positions) != 1 {
 		t.Errorf("with every record readable the listing answers %+v, %v, want node-1's row", nodes, err)
 	}
 }

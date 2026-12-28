@@ -241,7 +241,7 @@ func (e *Engine) stillStoring(ctx context.Context) error {
 // goes by its positions row, which a node with an admission writes for as long as it runs,
 // and by its presence, which one that comes back has before.
 func (e *Engine) publishing(ctx context.Context) ([]string, error) {
-	records, err := e.backends.Fleet.NodeRecords(ctx)
+	records, err := e.backends.Fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true, Admissions: true, Retirements: true})
 	if err != nil {
 		return nil, err
 	}

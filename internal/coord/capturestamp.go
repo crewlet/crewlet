@@ -63,8 +63,8 @@ type CaptureStampRecords interface {
 	// only the node writes its own key.
 	PutCaptureStamp(ctx context.Context, r CaptureStampRecord) error
 
-	// NodeRecords reads what the register holds of every node ([NodeRecords]).
-	NodeRecords(ctx context.Context) (NodeRecords, error)
+	// NodeRecords reads what the register holds of every node ([NodeRecords]), as far as read asks for it.
+	NodeRecords(ctx context.Context, read NodeRecordsRead) (NodeRecords, error)
 }
 
 // NodeRecords is what the positions register holds of every node: its position
@@ -79,4 +79,10 @@ type NodeRecords struct {
 	CaptureStamps []CaptureStampRecord
 	Admissions    []Admission
 	Retirements   []NodeRetirement
+}
+
+// NodeRecordsRead is which of them a reader goes by. All of them together cross a slow
+// link in seconds, so it names no other. The zero value reads none.
+type NodeRecordsRead struct {
+	Positions, Clocks, CaptureStamps, Admissions, Retirements bool
 }

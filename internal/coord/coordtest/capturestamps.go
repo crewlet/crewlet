@@ -1,6 +1,7 @@
 package coordtest
 
 import (
+	"reflect"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -26,7 +27,7 @@ var captureStampCases = []fleetCase{
 			ByKind: iam.ActorOperator, At: time.Now().UTC()}); err != nil {
 			h.t.Fatal(err)
 		}
-		nodes, err := h.node().NodeRecords(h.ctx)
+		nodes, err := h.node().NodeRecords(h.ctx, coord.NodeRecordsRead{CaptureStamps: true, Retirements: true})
 		got, retired := nodes.CaptureStamps, nodes.Retirements
 		if err != nil || len(got) != 1 || got[0].NodeID != "node-9" || got[0].CaptureStampVersion != 1 ||
 			got[0].At.IsZero() || got[0].StoredAt.IsZero() {
@@ -40,7 +41,7 @@ var captureStampCases = []fleetCase{
 				"before, stored at %v", retired[0].StoredAt, got[0].StoredAt)
 		}
 	}},
-	{"one listing answers each node's rows, record and retirement, and nothing filed beside them", func(h *fleetHarness) {
+	{"one listing answers each node's records of what it is asked for, and nothing filed beside them", func(h *fleetHarness) {
 		if err := h.f.PutPositions(h.ctx, coord.NodePositions{NodeID: "node-1",
 			Domains: map[string]coord.DomainPosition{}}); err != nil {
 			h.t.Fatal(err)
@@ -64,7 +65,8 @@ var captureStampCases = []fleetCase{
 			h.t.Fatal(err)
 		}
 		peer := h.node()
-		nodes, err := peer.NodeRecords(h.ctx)
+		nodes, err := peer.NodeRecords(h.ctx,
+			coord.NodeRecordsRead{Positions: true, Clocks: true, CaptureStamps: true, Admissions: true, Retirements: true})
 		if err != nil || len(nodes.Positions) != 1 || len(nodes.CaptureStamps) != 1 || len(nodes.Retirements) != 1 ||
 			nodes.Positions[0].NodeID != "node-1" || nodes.Retirements[0].NodeID != "node-2" ||
 			nodes.CaptureStamps[0].NodeID != "node-3" || len(nodes.Clocks) != 1 || nodes.Clocks[0].NodeID != "node-5" ||
@@ -75,6 +77,19 @@ var captureStampCases = []fleetCase{
 		if nodes.Positions[0].StoredAt.IsZero() || nodes.Clocks[0].StoredAt.IsZero() || nodes.Retirements[0].StoredAt.IsZero() ||
 			nodes.Admissions[0].StoredAt.IsZero() {
 			h.t.Errorf("a record came without the instant the store took it: %+v", nodes)
+		}
+		// NO OTHER IS SENT, since whoever reads a few has only the time that these take.
+		for read, want := range map[coord.NodeRecordsRead]coord.NodeRecords{
+			{}:                    {},
+			{Positions: true}:     {Positions: nodes.Positions},
+			{Clocks: true}:        {Clocks: nodes.Clocks},
+			{CaptureStamps: true}: {CaptureStamps: nodes.CaptureStamps},
+			{Admissions: true}:    {Admissions: nodes.Admissions},
+			{Retirements: true}:   {Retirements: nodes.Retirements},
+		} {
+			if got, some := peer.NodeRecords(h.ctx, read); some != nil || !reflect.DeepEqual(got, want) {
+				h.t.Errorf("a reading of %+v alone answered %+v, %v, want %+v", read, got, some, want)
+			}
 		}
 		rows, err := peer.Positions(h.ctx)
 		if err != nil || len(rows) != 1 || rows[0].NodeID != "node-1" {
@@ -88,7 +103,7 @@ var captureStampCases = []fleetCase{
 				h.t.Errorf("the record %+v was written", bad)
 			}
 		}
-		if got, err := h.node().NodeRecords(h.ctx); err != nil || len(got.CaptureStamps) != 0 {
+		if got, err := h.node().NodeRecords(h.ctx, coord.NodeRecordsRead{CaptureStamps: true}); err != nil || len(got.CaptureStamps) != 0 {
 			h.t.Errorf("the records read %+v, %v after two refusals, want none", got.CaptureStamps, err)
 		}
 	}},

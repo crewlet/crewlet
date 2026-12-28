@@ -420,6 +420,10 @@ type mediaReads struct {
 	says    []coord.RecordReads
 }
 
+// mediaNodeRecords is what the media gate goes by of the nodes' records, and nothing beside: each takes of the
+// one room that all its reads have.
+var mediaNodeRecords = coord.NodeRecordsRead{Positions: true, CaptureStamps: true, Retirements: true}
+
 // readMediaReaders reads [mediaReads] on room, or names what could not be read.
 func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, error) {
 	var read mediaReads
@@ -427,7 +431,7 @@ func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, err
 	if read.held, err = e.backends.Coord.ListLive(room, coord.ClassNode); err != nil {
 		return read, "the live nodes could not be listed", err
 	}
-	nodes, err := e.backends.Fleet.NodeRecords(room)
+	nodes, err := e.backends.Fleet.NodeRecords(room, mediaNodeRecords)
 	if err != nil {
 		return read, "the position register could not be read", err
 	}
