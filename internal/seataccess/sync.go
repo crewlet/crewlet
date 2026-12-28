@@ -962,6 +962,7 @@ func converged(rec *Record, want Desired, have Observed) Observed {
 		out.Level, out.Permissions, out.Scope, out.Grants = want.Level, want.Permissions, want.Scope, want.Grants
 		out.DisabledBy = ""
 		out.ChangedByHandAt = time.Time{}
+		out.CredentialGone = false // a mint was among the steps
 	} else {
 		out.DisabledBy = DisabledByCrewlet
 	}
