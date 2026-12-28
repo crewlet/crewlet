@@ -188,7 +188,7 @@ func TestEachCommitHasEveryWaitLookAgain(t *testing.T) {
 // on one server and the check runs on another; and a wait ends with whoever waits, and for
 // an email that is gone.
 //
-// Mutation: look once in Book.Await, listen to nothing, or take a claim for a word.
+// Mutation: look once in Book.Await, listen to nothing, or take for a word a claim or a row that is not there.
 func TestAWaitHearsTheWordOfAnotherServer(t *testing.T) {
 	t.Parallel()
 	a, b := pair(t)
@@ -238,6 +238,9 @@ func TestAWaitHearsTheWordOfAnotherServer(t *testing.T) {
 	}
 	if h := <-erased; !errors.Is(h.err, email.ErrLost) {
 		t.Errorf("a wait for an erased email: %+v", h)
+	}
+	if s, said, err := a.rows.Said(t.Context(), second.ID); said || s != (email.Standing{}) || !errors.Is(err, email.ErrLost) {
+		t.Errorf("the word about it is %+v, %t, %v, want none", s, said, err)
 	}
 }
 
