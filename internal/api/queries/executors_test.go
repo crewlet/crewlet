@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -860,8 +861,41 @@ func TestARunsAskHasOneShapeOnTheBoard(t *testing.T) {
 	if string(row["question_context"]) != `""` {
 		t.Errorf("question_context is %s on an open question, want an empty string", row["question_context"])
 	}
-	if d, present := row["decision"]; present {
-		t.Errorf("decision is %s on an open question, want it absent", d)
+	for _, key := range []string{"decision", "questions"} {
+		if d, present := row[key]; present {
+			t.Errorf("%s is %s on an open question, want it absent", key, d)
+		}
+	}
+}
+
+// SEVERAL QUESTIONS ASKED AT ONCE ARE THE QUESTION'S, read by whom it is put to with their
+// options, and by nobody else.
+//
+// Mutation: leave them off the row, or out of the question's class, and this fails.
+func TestARunsSeveralQuestionsReachTheirAudience(t *testing.T) {
+	t.Parallel()
+	run := parkedRun()
+	run.Question, run.Decision = "2 questions: Database, Checks", nil
+	run.Questions = []decision.Question{
+		{ID: "1", Header: "Database", Question: "Which database?",
+			Options: []decision.Option{{ID: "1", Label: "Postgres"}, {ID: "2", Label: "SQLite"}}},
+		{ID: "2", Header: "Checks", Question: "Which checks?", Multiple: true,
+			Options: []decision.Option{{ID: "1", Label: "Lint"}, {ID: "2", Label: "Tests"}}}}
+	r := queries.NewRegistry()
+	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Sandbox: fixedRuns{run}, Chart: flatChart{}})
+	rowFor := func(person string) map[string]any {
+		t.Helper()
+		got, err := r.Answer(asSeat(t, person), "executors", nil)
+		if err != nil {
+			t.Fatalf("executors: %v", err)
+		}
+		return got.(map[string]any)["runs"].([]any)[0].(map[string]any)
+	}
+	if got := rowFor("ana")["questions"]; !reflect.DeepEqual(got, run.Questions) {
+		t.Errorf("the person asked reads %+v, want both questions", got)
+	}
+	if got, shown := rowFor("bo")["questions"]; shown {
+		t.Errorf("somebody they are not put to reads %+v", got)
 	}
 }
 

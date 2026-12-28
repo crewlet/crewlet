@@ -493,12 +493,14 @@ type ExecutorAsked struct {
 	SandboxID string `json:"sandbox_id"`
 	// Question is what the run asked, in one sentence; QuestionContext its
 	// Markdown context, and Decision the choice it asks for, absent for an
-	// open question (ADR-0068).
-	Question        string             `json:"question"`
-	QuestionContext string             `json:"question_context,omitempty"`
-	Decision        *decision.Decision `json:"decision,omitempty"`
-	Audience        string             `json:"audience"`
-	ConversationKey string             `json:"conversation_key"`
+	// open question (ADR-0068). Questions are the several it asked at once, in
+	// a decision's place: Question then names them in a line.
+	Question        string              `json:"question"`
+	QuestionContext string              `json:"question_context,omitempty"`
+	Decision        *decision.Decision  `json:"decision,omitempty"`
+	Questions       []decision.Question `json:"questions,omitempty"`
+	Audience        string              `json:"audience"`
+	ConversationKey string              `json:"conversation_key"`
 	// WorkItem is the item the parked turn is charged to — the one its row
 	// recorded at launch — so a question can be shown against the work it
 	// is about. Absent when the turn is on nothing.
@@ -791,10 +793,14 @@ type ExecutorAnswerGiven struct {
 
 	// Choice is the option of the run's question the person chose, by its
 	// id, or empty for an answer in words alone. The run reads it as that
-	// option's label and id beside the words (internal/sandbox's
-	// AnswerText), checked against the question this answer is pinned to
+	// option's label beside the words (internal/sandbox's AnswerText),
+	// checked against the question this answer is pinned to
 	// ([ExecutorAnswerGiven.LaunchID]).
 	Choice string `json:"choice,omitempty"`
+
+	// Answers are what the person gave each of the several questions the run
+	// asked at once, in place of a Choice; one they left out is not among them.
+	Answers []decision.Answer `json:"answers,omitempty"`
 
 	// AnsweredBy, AnsweredByKind and OperatorID are who answered, in the
 	// three halves iam.ActorFor makes of a principal: the author (the seat
@@ -1122,22 +1128,25 @@ type ExecutorAnswered struct {
 	LaunchID string    `json:"launch_id,omitempty"`
 	AskedAt  time.Time `json:"asked_at,omitzero"`
 
-	// Question, QuestionContext and Decision are what the run asked, as
-	// its row held them ([ExecutorAsked]), and
+	// Question, QuestionContext, Decision and Questions are what the run
+	// asked, as its row held them ([ExecutorAsked]), and
 	// AudienceHandles whom it was put to: the one record of the question
 	// that outlives the run, read back as a person's answered decision
 	// (ADR-0068).
-	Question        string             `json:"question,omitempty"`
-	QuestionContext string             `json:"question_context,omitempty"`
-	Decision        *decision.Decision `json:"decision,omitempty"`
-	AudienceHandles []string           `json:"audience_handles,omitempty"`
+	Question        string              `json:"question,omitempty"`
+	QuestionContext string              `json:"question_context,omitempty"`
+	Decision        *decision.Decision  `json:"decision,omitempty"`
+	Questions       []decision.Question `json:"questions,omitempty"`
+	AudienceHandles []string            `json:"audience_handles,omitempty"`
 
-	// Choice is the option the person chose, by id, and Answer their own
-	// words, redacted; either may be empty, never both on an answer by
-	// turn. Empty on a reply [AnswerTooLarge], whose words are the very thing
-	// no record of the run could carry, and which the run was never given.
-	Choice string `json:"choice,omitempty"`
-	Answer string `json:"answer,omitempty"`
+	// Choice is the option the person chose, by id, Answers what they gave
+	// each of several questions, and Answer their own words, redacted; any
+	// may be empty, never all on an answer by turn. No words on a reply
+	// [AnswerTooLarge], which are the very thing no record of the run could
+	// carry, and which the run was never given.
+	Choice  string            `json:"choice,omitempty"`
+	Answers []decision.Answer `json:"answers,omitempty"`
+	Answer  string            `json:"answer,omitempty"`
 
 	// AnswerBytes is what an answer [AnswerTooLarge] came to, and
 	// AnswerMaxBytes what an answer may, on the measure it was refused on:
