@@ -42,7 +42,7 @@ const producedReport = "Posted the summary.\n\n## Summary\n- deploy 2.3 shipped 
 const iterationLedger = "### Round 1 — sent back\n" +
 	"- `slack_history` (read) → success\n" +
 	"- `slack_post` → success: \"## Deploy 2.3 — done 🎉\"\n" +
-	"### Round 2\n- `jira_create` → error: field \"résumé\" is required\n"
+	"### Round 2\n- `ticket_create` → error: field \"résumé\" is required\n"
 
 // richSeat is the lead of a mixed company, so every identity section the
 // executor renders has something to say. Seats are named by handle, a seat's
@@ -70,8 +70,8 @@ func richSeat() Seat {
 					BehavioralGuidelines: []string{"Be concise.", "Cite the ticket."},
 					Manages:              []string{"eng", "sarah-chen"},
 					MCPEnv: org.MCPEnv{
-						"atlassian": {"token": "x"},
-						"github":    {"Authorization": "Bearer x"},
+						"tracker": {"token": "x"},
+						"github":  {"Authorization": "Bearer x"},
 					},
 				},
 				{
@@ -85,7 +85,7 @@ func richSeat() Seat {
 					Name:           "Sarah Chen",
 					DeclaredHandle: "sarah-chen",
 					Kind:           org.KindHuman,
-					Contact:        &org.HumanContact{AtlassianAccountID: "acc-human"},
+					Contact:        &org.HumanContact{Accounts: map[string]string{"lounge": "acc-human"}},
 					Availability:   "CET business hours",
 				},
 			},
@@ -101,7 +101,7 @@ func richSkills() *fakeCatalogue {
 	all := []Phase{PhaseExecute, PhaseReview}
 	return &fakeCatalogue{skills: []fakeSkill{
 		{key: "chat-conventions", summary: "How we post — threads, never top-level 🧵",
-			mcpServer: "atlassian", phases: all},
+			mcpServer: "tracker", phases: all},
 		{key: "pr-etiquette", summary: "Link the ticket.\nSquash on merge.",
 			tool: "read_file", mcpServer: "github", phases: all},
 	}}
@@ -153,7 +153,7 @@ func richReviewInput() ReviewInput {
 		EarlierIterations: iterationLedger,
 		Delivered:         DeliveredRefs([]string{"acme/api#41 — fix the flake 🧪"}, 2),
 		Skills:            richSkills(),
-		MCPServers:        []string{"atlassian", "github"},
+		MCPServers:        []string{"tracker", "github"},
 	}
 }
 

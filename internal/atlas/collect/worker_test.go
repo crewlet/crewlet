@@ -22,14 +22,14 @@ import (
 
 // fakeSource is a source whose world the test sets.
 type fakeSource struct {
-	kind   integration.Kind // Jira's, where it is not said
+	kind   integration.Kind // "tickets", where it is not said
 	mu     sync.Mutex
 	claims []atlas.Claim
 	err    error
 	reads  int
 }
 
-func (s *fakeSource) Kind() integration.Kind { return cmp.Or(s.kind, integration.KindJira) }
+func (s *fakeSource) Kind() integration.Kind { return cmp.Or(s.kind, "tickets") }
 
 func (s *fakeSource) Collect(_ context.Context, in collect.Input) (collect.Read, error) {
 	s.mu.Lock()
@@ -137,7 +137,7 @@ func newHarness(t *testing.T, more ...func(*collect.Options)) *harness {
 	}
 	h := &harness{t: t, source: &fakeSource{}, log: newFakeLog(), store: store, clock: t0, held: true}
 	company := &config.Company{Name: "acme"}
-	company.Integrations.Jira = &config.Jira{URL: "https://acme.atlassian.net"}
+	company.Integrations.Connections = map[string]config.Connection{"tickets": {}}
 	opts := collect.Options{
 		Sources:  []collect.Source{h.source},
 		Store:    store,
@@ -181,13 +181,13 @@ func (h *harness) standing() collect.Status {
 	if err != nil {
 		h.t.Fatal(err)
 	}
-	return all[integration.KindJira]
+	return all["tickets"]
 }
 
 // misses is the source's standing with its misses, read by their key.
 func (h *harness) misses() collect.Status {
 	h.t.Helper()
-	st, err := h.store.Misses(h.t.Context(), collect.Status{Kind: integration.KindJira})
+	st, err := h.store.Misses(h.t.Context(), collect.Status{Kind: "tickets"})
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestAFailedReadRecordsAndRetiresNothing(t *testing.T) {
 	h := newHarness(t)
 	h.source.set(world(t, t0, originA), nil)
 	h.tick(0)
-	h.source.set(nil, errors.New("jira: read the zones: 503"))
+	h.source.set(nil, errors.New("tickets: read the zones: 503"))
 	h.tick(time.Hour)
 	st := h.standing()
 	if st.Completed || st.LastError == "" || !st.LastCompleteAt.Equal(t0) || h.log.recorded() != 4 {
@@ -295,7 +295,7 @@ func TestOnlyTheDutysHolderReadsAndADisconnectedSourceIsForgotten(t *testing.T) 
 	}
 	h.source.set(nil, integration.ErrNotConfigured)
 	h.tick(time.Hour)
-	if _, kept := mustLoad(t, h)[integration.KindJira]; kept {
+	if _, kept := mustLoad(t, h)["tickets"]; kept {
 		t.Error("a source the company no longer connects keeps its standing")
 	}
 	if h.log.recorded() != 4 {
@@ -382,7 +382,7 @@ func TestAStandingRoundTripsThroughTheStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := collect.Status{Kind: integration.KindJira, LastAttemptAt: t0, Completed: true, LastCompleteAt: t0,
+	want := collect.Status{Kind: "tickets", LastAttemptAt: t0, Completed: true, LastCompleteAt: t0,
 		Digest: "ab", Entries: 3, Missed: 3, Missing: []collect.Missing{{Since: t0, Entries: []string{"a", "b"}}},
 		MissingOverflow: 1}
 	if err := store.SaveMisses(t.Context(), want); err != nil {
@@ -403,8 +403,8 @@ func TestAStandingRoundTripsThroughTheStore(t *testing.T) {
 		t.Errorf("Load = %+v, want the saved standing alone, its misses counted and not carried", got)
 	}
 	raw, err := fleet.AtlasSourceStatuses(t.Context())
-	if err != nil || strings.Contains(string(raw["jira"]), `"a"`) {
-		t.Errorf("the standing's record %s (%v) carries its misses", raw["jira"], err)
+	if err != nil || strings.Contains(string(raw["tickets"]), `"a"`) {
+		t.Errorf("the standing's record %s (%v) carries its misses", raw["tickets"], err)
 	}
 	missed, err := store.Misses(t.Context(), got[want.Kind])
 	if err != nil || missed.MissingOverflow != 1 || len(missed.Missing) != 1 ||
@@ -441,7 +441,7 @@ func (s optionalSource) On(*config.Company) bool { return s.on }
 func TestAnOptionalSourceIsReadOnlyOnceAsked(t *testing.T) {
 	t.Parallel()
 	company := &config.Company{Name: "acme"}
-	company.Integrations.Jira = &config.Jira{URL: "https://acme.atlassian.net"}
+	company.Integrations.Connections = map[string]config.Connection{"tickets": {}}
 	src := optionalSource{fakeSource: &fakeSource{}}
 	if collect.Connected(src, company) {
 		t.Fatal("an optional source nobody asked for counts as connected")
@@ -468,7 +468,7 @@ func TestAnOptionalSourceIsReadOnlyOnceAsked(t *testing.T) {
 	if src.reads != 0 {
 		t.Fatal("an optional source nobody asked for was read")
 	}
-	if _, kept := mustLoadStore(t, store)[integration.KindJira]; kept {
+	if _, kept := mustLoadStore(t, store)["tickets"]; kept {
 		t.Fatal("an optional source nobody asked for keeps a standing")
 	}
 	src.on = true

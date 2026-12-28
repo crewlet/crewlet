@@ -698,7 +698,7 @@ chat:
   typing_status: addressed
   status_phrases: {execute: ["is working on it"]}
 integrations:
-  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_WEBHOOK_SECRET}"}
+  ssh: {provisioning: {certificate_authority: "${SSH_CA}", source_addresses: [203.0.113.7/32]}}
 mcp_servers:
   - name: tracker
     shared: false
@@ -717,7 +717,6 @@ roles:
   - name: Founder
     kind: human
     manages: [ceo]
-    contact: {atlassian_account_id: acc-founder}
   - name: CEO
     handle: ceo
     llm: {default: default, intake: sub}
@@ -733,7 +732,7 @@ units:
       - name: CTO
         handle: cto
         llm: [oc, default]
-        integrations: {jira: {enabled: true, project_role: "10101"}}
+        integrations: {ssh: {enabled: false, level: operate}}
         sandbox:
           max_turns: 0
           pause_ttl_seconds: 600
