@@ -27,6 +27,7 @@ var holdNames = map[string][]string{
 // companyKeyNames is every name expression a companyKey call passes, with the
 // key it names.
 var companyKeyNames = map[string]string{
+	"emailKeyName":               emailKeyName,
 	"emaildomain.ContentKeyName": emaildomain.ContentKeyName,
 	"emaildomain.LookupKeyName":  emaildomain.LookupKeyName,
 	"iamdomain.BlindKeyName":     iamdomain.BlindKeyName,

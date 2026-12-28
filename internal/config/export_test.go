@@ -151,5 +151,9 @@ func Advices() []Advice {
 	return out
 }
 
-// MaxNeverSend is the longest list of what must never leave.
-const MaxNeverSend = maxNeverSend
+// MaxNeverSend is the longest list of what must never leave, and MaxFooter the longest
+// footer.
+const (
+	MaxNeverSend = maxNeverSend
+	MaxFooter    = maxFooter
+)

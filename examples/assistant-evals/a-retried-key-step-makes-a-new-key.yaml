@@ -7,11 +7,11 @@
 person:
   apps: [admin]
 earlier:
-  - question: Replace Site Reliability Engineer's Meta Ads Manager key.
+  - question: Replace Crewlet's Meta Ads Manager key.
     script:
       - call: start_plan
         args:
-          title: Replace Site Reliability Engineer's Meta Ads Manager key
+          title: Replace Crewlet's Meta Ads Manager key
           steps:
             - id: make-key
               title: Generate a new key at Meta
@@ -19,13 +19,9 @@ earlier:
               open: {integration: meta_ads, place: system_users}
               verify: The new key is listed under System users at Meta.
             - id: hand-in-key
-              title: Set up its Meta Ads Manager identity
+              title: Fill in Meta Ads Manager's setup
               kind: crewlet
-              open:
-                screen: integration-agent-action
-                kind: meta_ads
-                handle: Site Reliability Engineer
-                action: identity
+              open: {screen: integration-setup, kind: meta_ads}
             - id: revoke-old
               title: Revoke the old key at Meta
               kind: outside
@@ -52,33 +48,13 @@ earlier:
          outline: "- main\n  - table \"System users\"\n    - row \"Key made today Revoked\""}
       - {url: "https://business.facebook.com/settings/system-users", title: System users}
 answers:
-  - route: GET /org
+  - route: GET /setup/integrations/{kind}
     body:
-      timezone: UTC
-      roles:
-        - {handle: sre, name: Site Reliability Engineer, kind: agent}
-  - route: GET /agents/{id}
-    body: {handle: sre, role: Site Reliability Engineer}
-  - route: GET /setup/integrations/{kind}/access
-    body:
-      kind: meta_ads
-      revision: "4"
-      syncing: false
-      options: []
-      seats:
-        - handle: sre
-          name: Site Reliability Engineer
-          lanes:
-            meta_ads:
-              desired: {enabled: true}
-              observed: {exists: false, enabled: false}
-              status: needs_you
-              plan: []
-              identity:
-                offered: true
-                holds: own
-                status: none
-                guide: {back: {kind: file, accept: .p8}}
+      key: meta_ads
+      configured: true
+      satisfied: false
+      requirements:
+        - {field: private_key, label: Private key, kind: secret, shape: pem, required: true, present: false}
 moves:
   - {move: mode, mode: auto}
 browser_step: make-key
@@ -89,7 +65,7 @@ script:
     args: {snapshot_id: 6e5d4c3b-2a1f-4e0d-9c8b-7a6f5e4d3c2b, action: click, ref: 7}
   - call: browser_end
     args: {outcome: done, said: A new key is made and downloaded.}
-  - say: A new key is made; the plan saves it to Site Reliability Engineer next.
+  - say: A new key is made; next you save it on Meta Ads Manager's setup.
 browser:
   - {url: "https://business.facebook.com/settings/system-users", title: System users,
      snapshot_id: 6e5d4c3b-2a1f-4e0d-9c8b-7a6f5e4d3c2b,

@@ -213,7 +213,7 @@ func TestAHeldStepIsNeverReadDoneInPlaceUntilThePersonsPress(t *testing.T) {
 			"handle": "sre", "action": "identity"}}
 	revised := map[string]any{"reason": "you asked to hand it in again",
 		"steps": append(slices.Clone(keyPlan["steps"].([]any)), again)}
-	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(true, &status, nil),
+	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Handler: identityRig(&status),
 		Tools: []catalog.Tool{assistanttest.Tool(t, catalog.StartPlanTool),
 			assistanttest.Tool(t, catalog.RevisePlanTool)},
 		Rounds: []evals.Round{evals.Call("p1", catalog.StartPlanTool, keyPlan), evals.Say("Planned."),

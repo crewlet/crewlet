@@ -43,7 +43,7 @@ func checkedRig(t *testing.T, row *string, rounds ...evals.Round) (*assistanttes
 		t.Fatal(err)
 	}
 	status := "none"
-	identities := identityRig(true, &status, nil)
+	identities := identityRig(&status)
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
 	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Catalogue: api,
 		Handler: func(r exec.Request) exec.Response {
