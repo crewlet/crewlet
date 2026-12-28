@@ -1,0 +1,302 @@
+package builtin_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/tools"
+)
+
+// shelf is a book that lists what it is given, the newest first, whatever a real one would.
+type shelf struct {
+	emails []email.Message
+	texts  map[uuid.UUID]string
+	more   bool
+}
+
+func (s *shelf) List(_ context.Context, f email.Filter) ([]email.Message, bool, error) {
+	return slices.DeleteFunc(slices.Clone(s.emails), func(m email.Message) bool {
+		return m.Thread != f.Thread || m.Agent != f.Agent
+	}), s.more, nil
+}
+
+func (s *shelf) Body(_ context.Context, id uuid.UUID) (email.Body, error) {
+	return email.Body{Text: s.texts[id]}, nil
+}
+
+func (*shelf) Write(_ context.Context, d email.Draft) (email.Standing, error) {
+	return email.Standing{ID: d.ID, State: email.StateWaiting}, nil
+}
+func (*shelf) Await(context.Context, uuid.UUID) (email.Standing, error) { return email.Standing{}, nil }
+func (*shelf) Close(context.Context, uuid.UUID, bool) error             { return nil }
+
+// puts one more email behind the ones that are there.
+func (s *shelf) puts(m email.Message, text string) email.Message {
+	m.ID, m.At = uuid.New(), time.Date(2026, time.December, 7, 9, 0, 0, 0, time.UTC).Add(-time.Duration(len(s.emails))*time.Hour)
+	if m.Thread == uuid.Nil {
+		m.Thread = m.ID
+	}
+	if m.Agent == "" {
+		m.Agent = "agent-cto"
+	}
+	if s.texts == nil {
+		s.texts = map[uuid.UUID]string{}
+	}
+	s.emails, s.texts[m.ID] = append(s.emails, m), text
+	return m
+}
+
+// readsOver is read_email over s, called in a turn that woke started.
+func readsOver(t *testing.T, s *shelf, woke email.Message) (call func(from string) tools.Result, turn *turnctx.Turn) {
+	t.Helper()
+	deps := gated(fullDeps(t))
+	deps.Email = emailDepsOver(s)
+	tool, turn := registered(t, deps, builtin.ReadEmailTool), (&mails{T: t}).turnOf(woke)
+	return func(from string) tools.Result {
+		args := map[string]any{}
+		if from != "" {
+			args["from"] = from
+		}
+		return callFor(t, tool, turn, args)
+	}, turn
+}
+
+// readAnswer is what read_email shows.
+type readAnswer struct {
+	Emails []struct {
+		ID                                              uuid.UUID
+		From, Address, Name, Colleague, Subject, Stands string
+		Text, Part                                      string
+		AnswerBy                                        *time.Time `json:"answer_by"`
+	}
+	Next, Older string
+	HowToRead   string `json:"how_to_read"`
+}
+
+func readAnswerOf(t *testing.T, res tools.Result) (a readAnswer) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(res.Output), &a); err != nil || res.Failed {
+		t.Fatalf("read_email answers %+v (%v), want a conversation", res, err)
+	}
+	return a
+}
+
+// AN AGENT READS ONLY WHAT THE CHECK LET THROUGH. Of an email that was refused, that nobody
+// has taken yet, that is held, that a program sent, or that came back, it sees neither the text
+// nor the subject nor the names of its files, and not that there is one. Of its own it sees
+// what has left: one that the check stopped, or that is to be written anew, is no part of the
+// conversation. Another agent's emails are not there at all, though the turn works for the
+// person who wrote them.
+//
+// Mutation: show one more state or one more kind, or leave the agent out of the question.
+func TestAnAgentReadsOnlyWhatTheCheckLetThrough(t *testing.T) {
+	t.Parallel()
+	s := &shelf{}
+	woke := s.puts(email.Message{Kind: email.KindMail, State: email.StateHanded, Party: partyOf(t, email.WhoOutsider),
+		Subject: "The first"}, "the first text")
+	theirs := []email.State{email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed}
+	ours := []email.State{email.StateWaiting, email.StateDelivered, email.StateUndelivered, email.StateUnsure}
+	n := 0
+	want := map[string]bool{}
+	for _, state := range email.States {
+		for _, kind := range email.Kinds {
+			for _, out := range []bool{false, true} {
+				for _, agent := range []string{"agent-cto", "agent-ceo"} {
+					n++
+					word, let := fmt.Sprintf("word%03d.", n), slices.Contains(ours, state)
+					if !out {
+						let = kind == email.KindMail && slices.Contains(theirs, state)
+					}
+					want[word] = let && agent == "agent-cto"
+					s.puts(email.Message{Thread: woke.Thread, Kind: kind, State: state, Out: out, Agent: agent, Party: woke.Party,
+						Subject: "about " + word}, "says "+word+" Files: "+word+"pdf")
+				}
+			}
+		}
+	}
+	call, _ := readsOver(t, s, woke)
+	shown, from := "", ""
+	for {
+		res := call(from)
+		shown += res.Output
+		if from = readAnswerOf(t, res).Next; from == "" {
+			break
+		}
+	}
+	for word, let := range want {
+		if got := strings.Contains(shown, word); got != let {
+			t.Errorf("%s is shown: %v, want %v", describe(s, word), got, let)
+		}
+	}
+	if !strings.Contains(shown, "the first text") {
+		t.Errorf("the email that started the turn is not shown:\n%s", shown)
+	}
+	if strings.Contains(shown, "held") || strings.Contains(shown, "refused") {
+		t.Errorf("the agent hears that there is something it doesn't see:\n%s", shown)
+	}
+}
+
+// describe names the email of a shelf that says word.
+func describe(s *shelf, word string) string {
+	for _, m := range s.emails {
+		if strings.Contains(m.Subject, word) {
+			return fmt.Sprintf("a %s (out: %v) of %s that is %s", m.Kind, m.Out, m.Agent, m.State)
+		}
+	}
+	return word
+}
+
+// EACH EMAIL SAYS WHOSE WORDS IT IS, and how it stands. An outsider's stand in the fence of
+// somebody outside and a colleague's in theirs, a system's are nobody's of the company, and the
+// whole answer says so once more. Only of somebody who still waits it is said that they do. Of
+// the fixed sentence there is no text.
+//
+// Mutation: fence every email as an outsider's, or a system's by the rule of a colleague's words.
+func TestEachEmailOfAConversationSaysWhoseItIs(t *testing.T) {
+	t.Parallel()
+	by := time.Date(2026, time.December, 8, 9, 0, 0, 0, time.UTC)
+	outsiders, colleagues, systems := partyOf(t, email.WhoOutsider), partyOf(t, email.WhoPerson), partyOf(t, email.WhoSystem)
+	for name, c := range map[string]struct {
+		m                    email.Message
+		from, stands, fenced string
+	}{
+		"an outsider who waits": {email.Message{State: email.StateHanded, AnswerBy: by, Party: outsiders},
+			"they", "they wait for your answer", "source=email trust=external authors=unknown"},
+		"a colleague who waits": {email.Message{State: email.StateHanded, AnswerBy: by, Party: colleagues},
+			"they", "they wait for your answer", "source=email trust=colleague authors=human:founder"},
+		"an outsider who doesn't": {email.Message{State: email.StateClosed, Reason: book.ReasonNoAnswer, Party: outsiders},
+			"they", "it needs no answer", "source=email trust=external authors=unknown"},
+		"a system": {email.Message{State: email.StateHanded, Party: systems}, "they", "it needs no answer", "source=email trust=external authors=unknown"},
+		"a copy": {email.Message{State: email.StateClosed, Reason: book.ReasonCopy, Party: outsiders},
+			"they", "another agent got it too and answers it", "source=email trust=external authors=unknown"},
+		"one that got the sentence": {email.Message{State: email.StateClosed, Reason: book.ReasonSentence, Party: outsiders},
+			"they", "no answer came in time, and they got a fixed sentence of the company's", "source=email trust=external authors=unknown"},
+		"its own": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindAnswer, Party: outsiders},
+			"you", "delivered", "source=email trust=own authors=agent:agent-cto"},
+		"the sentence": {email.Message{State: email.StateDelivered, Out: true, Kind: email.KindSentence, Party: outsiders},
+			"the company", "delivered", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, text := &shelf{}, "Where is it?"
+			if c.m.Kind == "" {
+				c.m.Kind = email.KindMail
+			}
+			if c.fenced == "" {
+				text = ""
+			}
+			c.m.Subject = "Our order"
+			call, _ := readsOver(t, s, s.puts(c.m, text))
+			res := call("")
+			a := readAnswerOf(t, res)
+			if len(a.Emails) != 1 {
+				t.Fatalf("%d emails are shown, want one: %s", len(a.Emails), res.Output)
+			}
+			e := a.Emails[0]
+			if e.From != c.from || e.Stands != c.stands || (e.AnswerBy != nil) != !c.m.AnswerBy.IsZero() ||
+				(e.Address != "") == c.m.Out || (e.Colleague == "founder") != (c.m.Party.Who == email.WhoPerson) || (a.HowToRead == "") != c.m.Out {
+				t.Errorf("the email is shown as %+v, read as %q", e, a.HowToRead)
+			}
+			if text == "" {
+				if e.Text != "" {
+					t.Errorf("an email that has no text here shows %q", e.Text)
+				}
+				return
+			}
+			if opens, _, _ := strings.Cut(e.Text, "]\n"); !strings.HasSuffix(opens, " "+c.fenced) || unfenced(t, e.Text) != text {
+				t.Errorf("its words stand as\n%s\nwant them under %q", e.Text, c.fenced)
+			}
+			var answer map[string]any
+			if err := json.Unmarshal([]byte(res.Output), &answer); err != nil {
+				t.Fatal(err)
+			}
+			_, label, _ := strings.Cut(c.fenced, "trust=")
+			trust, author, _ := strings.Cut(label, " authors=")
+			writers := 1
+			if author == "unknown" {
+				writers = 0
+			}
+			assertEnvelope(t, answer, provenance.Trust(trust), writers)
+		})
+	}
+}
+
+// A LONG CONVERSATION IS READ WHOLE, a piece at a time: every byte of every email is shown
+// once, no answer is longer than a run can hold, no letter is cut in two, and a place that is
+// no answer's `next` is refused. Where the book lists less than there is, the agent hears it.
+//
+// Mutation: cut a text at its room, drop what found none, end where an answer has as many
+// emails as it may, or go on behind the last piece.
+func TestALongConversationIsReadWhole(t *testing.T) {
+	t.Parallel()
+	s := &shelf{more: true}
+	var woke email.Message
+	texts := map[uuid.UUID]string{}
+	// Long ones, as many short ones as fill a few answers, and more very short ones than one answer
+	// has emails.
+	for i, size := range slices.Concat([]int{40, 300 << 10, 0, 9 << 10}, slices.Repeat([]int{700}, 60), slices.Repeat([]int{1}, 120)) {
+		text := strings.Repeat(fmt.Sprintf("%d: Größe € \"q\" <b>\x01\n", i), size/20+1)
+		if size == 0 {
+			text = ""
+		}
+		m := s.puts(email.Message{Thread: woke.Thread, Kind: email.KindMail, State: email.StateAnswered, Party: partyOf(t, email.WhoOutsider)}, text)
+		if texts[m.ID] = text; i == 0 {
+			woke = m
+		}
+	}
+	call, _ := readsOver(t, s, woke)
+	read, order := map[uuid.UUID]string{}, []uuid.UUID{}
+	calls := 0
+	for from := ""; ; {
+		res := call(from)
+		a := readAnswerOf(t, res)
+		if calls++; len(res.Output) > builtin.ToolAnswerBytes || len(a.Emails) == 0 || calls > 60 {
+			t.Fatalf("answer %d has %d bytes and %d emails", calls, len(res.Output), len(a.Emails))
+		}
+		for _, e := range a.Emails {
+			if len(order) == 0 || order[len(order)-1] != e.ID {
+				order = append(order, e.ID)
+			}
+			read[e.ID] += unfenced(t, e.Text)
+		}
+		if from = a.Next; from == "" {
+			if a.Older == "" {
+				t.Error("nothing says that there are older emails than the book lists")
+			}
+			break
+		}
+	}
+	if len(order) != len(s.emails) {
+		t.Fatalf("%d emails are shown, want %d, each once", len(order), len(s.emails))
+	}
+	for i, m := range s.emails {
+		want := texts[m.ID]
+		if want == "" {
+			want = "(It says nothing.)"
+		}
+		if order[i] != m.ID || read[m.ID] != want {
+			t.Errorf("email %d is read as %d bytes, want its %d, in its place", i, len(read[m.ID]), len(want))
+		}
+	}
+	t.Logf("%d emails were read in %d answers", len(order), calls)
+	for _, from := range []string{"x", uuid.NewString(), s.emails[0].ID.String() + "/x", s.emails[0].ID.String() + "/-5"} {
+		if res := call(from); tools.RefusalOf(res) != tools.RefusalInvalid || !strings.Contains(res.Output, "`from`") {
+			t.Errorf("to read on from %q answers %+v, want the argument refused", from, res)
+		}
+	}
+	if a := readAnswerOf(t, call(s.emails[0].ID.String()+"/99999999999")); len(a.Emails) == 0 || a.Emails[0].ID != s.emails[0].ID {
+		t.Errorf("to read on behind the end of a text shows %+v", a)
+	}
+}

@@ -142,7 +142,7 @@ func (w *writing) answer() (email.Standing, error) {
 		return s, nil
 	}
 	return w.saveAnswer(in, Row{Message: email.Message{ID: w.d.ID, Thread: in.Thread, Answers: in.ID, Kind: email.KindAnswer,
-		Party: in.Party, Subject: in.Subject, Refers: answering(in)},
+		Party: in.Party, Subject: in.Subject, Refers: in.Answering()},
 		Keys: Keys{Address: in.Keys.Address, Writer: in.Keys.Writer, Domain: in.Keys.Domain}})
 }
 

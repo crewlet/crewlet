@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // Prompt is what an agent is told that an email wakes, and what is asked of it.
@@ -166,7 +167,8 @@ func (t *telling) ofOneThatCame() {
 	if t.Metadata[threadField] != t.Metadata[emailField] {
 		// THE AGENT MAY NEVER HAVE HAD THE EARLIER ONES: an email that came while it was paused
 		// for a day got the fixed sentence, and woke nobody.
-		t.say(" It goes on with a conversation by email. There can be earlier emails in it that you have not read.")
+		t.say(" It goes on with a conversation by email. There can be earlier emails in it that you have not read, and `",
+			toolname.ReadEmail, "` shows them.")
 	}
 	t.say("\n\n")
 
@@ -177,8 +179,8 @@ func (t *telling) ofOneThatCame() {
 	t.line("From:", from)
 	t.worksFor()
 	if by := t.waits(); by != "" {
-		t.line("They wait for an answer", "to this email until "+by+". It goes to this address and nowhere else. If the "+
-			"email needs none, say that it needs none.")
+		t.line("They wait for an answer", "to this email until "+by+". `"+toolname.SendEmail+"` sends it, to this address and "+
+			"nowhere else. If the email needs none, say so with `"+toolname.CloseEmail+"`.")
 	}
 	if original := t.plain(originalField, maxLink); original != "" {
 		t.line("The email as it came,", "with its files, is for the company's people alone: <"+original+">. You can't open "+

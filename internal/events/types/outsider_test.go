@@ -3,6 +3,7 @@ package types_test
 import (
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -69,6 +70,24 @@ func TestAnEmailsConversationIsKnownByItsSource(t *testing.T) {
 	} {
 		if got := types.InEmail(key); got != want {
 			t.Errorf("%q is an email's conversation: %v, want %v", key, got, want)
+		}
+	}
+}
+
+// A CONVERSATION NAMES ITS THREAD IN ONE SPELLING, so no two keys stand for one thread, and
+// a key that only looks like one names none.
+//
+// Mutation: parse what stands behind the colon and ask no more of it.
+func TestAConversationNamesItsThreadInOneSpelling(t *testing.T) {
+	t.Parallel()
+	thread := uuid.New()
+	if got, ok := types.EmailThread(types.EmailConversation(thread)); !ok || got != thread {
+		t.Errorf("the conversation of %s names %s (%v)", thread, got, ok)
+	}
+	for _, key := range []string{"", "email", "email:", "email:7k2f", thread.String(), "chatlet:" + thread.String(),
+		"email:" + strings.ToUpper(thread.String()), "email:{" + thread.String() + "}", "email:" + uuid.Nil.String()} {
+		if got, ok := types.EmailThread(key); ok || got != uuid.Nil {
+			t.Errorf("%q names the thread %s", key, got)
 		}
 	}
 }

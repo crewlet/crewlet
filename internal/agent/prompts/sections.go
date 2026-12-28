@@ -456,6 +456,18 @@ func BuildPoliciesSection(s Seat) []string {
 	return parts
 }
 
+// CompanyWords is what the company's settings tell a seat in its prompt, its
+// colleagues left out: what it is there for, and by which rules. An email that it
+// writes may rest on them, and no tool's answer holds them (internal/agent/builtin).
+func CompanyWords(s Seat) string {
+	if !s.ok() {
+		return ""
+	}
+	return strings.TrimSpace(strings.Join(slices.Concat([]string{s.Role.Goal}, BuildOrgMissionVisionSection(s),
+		buildBackgroundSection(s), buildResponsibilitiesSection(s), buildGuidelinesSection(s),
+		BuildUnitContextSection(s), BuildPoliciesSection(s)), "\n"))
+}
+
 // isLineBreak reports whether r ends a line: a line feed, a carriage return,
 // or one of the separators Unicode defines as ending one.
 func isLineBreak(r rune) bool {

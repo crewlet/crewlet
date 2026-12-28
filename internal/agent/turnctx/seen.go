@@ -1,14 +1,19 @@
 package turnctx
 
-import "sync"
+import (
+	"iter"
+	"slices"
+	"sync"
+)
 
 // Seen is what the tool calls of one turn answered, so a later call can be held
 // to what an earlier one showed it: the atlas's record tool cites a call, and
 // the engine reads the value from that call's own answer, never from what the
-// model says about it (ADR-0132). It holds every call answered (failed ones
-// left out) as the text the model was handed. In memory for the turn's life,
-// shared by derived Turns as [Lookups] is; a resumed segment starts empty, so a
-// call from before the park cannot be cited.
+// model says about it (ADR-0132); an email is checked against all of them. It
+// holds every call answered (failed ones left out) as the text the model was
+// handed. In memory for the turn's life, shared by derived Turns as [Lookups]
+// is; a resumed segment starts empty, so a call from before the park cannot be
+// cited.
 //
 // Bounded at [MaxSeenBytes], oldest dropped first, each drop counted against its
 // tool so a citation of a dropped call is told apart from one never made. A
@@ -33,6 +38,30 @@ type Answer struct {
 	Origin string
 	Args   map[string]any
 	Output string
+}
+
+// Given is every text among the arguments of the call, however deep it stands: what whoever
+// called wrote there, and a tool may have repeated in its answer.
+func (a Answer) Given() iter.Seq[string] {
+	return func(yield func(string) bool) {
+		var walk func(v any) bool
+		walk = func(v any) bool {
+			switch v := v.(type) {
+			case string:
+				return yield(v)
+			case []any:
+				return !slices.ContainsFunc(v, func(e any) bool { return !walk(e) })
+			case map[string]any:
+				for _, e := range v {
+					if !walk(e) {
+						return false
+					}
+				}
+			}
+			return true
+		}
+		walk(a.Args)
+	}
 }
 
 // NewSeen is an empty record, for a turn that has called nothing yet.
@@ -80,4 +109,20 @@ func (s *Seen) Of(tool string) (answers []Answer, dropped int) {
 		}
 	}
 	return answers, s.dropped[tool]
+}
+
+// All is every answer the turn still holds, the newest first, and how many the bound
+// dropped.
+func (s *Seen) All() (answers []Answer, dropped int) {
+	if s == nil {
+		return nil, 0
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	answers = slices.Clone(s.answers)
+	slices.Reverse(answers)
+	for _, n := range s.dropped {
+		dropped += n
+	}
+	return answers, dropped
 }
