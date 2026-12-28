@@ -471,9 +471,9 @@ type streamSpec struct {
 // specFieldClass is what a boot does when the running stream's value for a
 // field differs from this node's spec.
 //
-// The replication factor has no class: it is Tier A's, identical for every
-// stream on the node, so not a [streamSpec] field; a boot answers for
-// durability in [Queue.observeStream].
+// The replication factor has no class: it is the whole fleet's, alike for every
+// stream, so not a [streamSpec] field. Nor is a difference in the age of the
+// company's events one ([Queue.observeStream]).
 type specFieldClass int
 
 const (

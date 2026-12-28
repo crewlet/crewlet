@@ -536,9 +536,8 @@ const deliveryOverhead = 4 << 10
 // creates only when told the bucket is absent or nobody answered
 // ([jsprovision.Timing.Place]), then reads it back ([jsprovision.SettleWith])
 // rather than write again: the create may have landed or lost to a peer. An
-// existing bucket is never reconfigured. One replicated BELOW THIS NODE IS
-// REFUSED, as the queue refuses it: an upload acknowledged there proves fewer
-// copies than `stream.replicas` promises.
+// existing bucket is never reconfigured, and how many copies it is kept in is
+// the whole fleet's to say (coord.FleetSettings), so no node refuses it for them.
 func Open(ctx context.Context, js jetstream.JetStream, cfg Config) (*Backend, error) {
 	timing := jsprovision.Clustered(cfg.Clustered).Timing()
 	if cfg.AcrossLink {
@@ -614,13 +613,6 @@ func open(ctx context.Context, js jetstream.JetStream, cfg Config, timing jsprov
 			return nil, boundErr
 		}
 		stream, held = bounded, bounded.CachedInfo().Config
-	}
-	if got := jsprovision.Copies(held.Replicas, held.Metadata); got < replicas {
-		return nil, fmt.Errorf("natsobj: the %s bucket is replicated %dx and this "+
-			"node is configured for %dx (stream.replicas): an upload acknowledged "+
-			"there would prove fewer copies than this node promises — raise the "+
-			"bucket's replicas or align stream.replicas on every node",
-			Bucket, got, replicas)
 	}
 	if err := checkCeiling(ctx, held.MaxBytes, cfg); err != nil { //nolint:govet // shadow: scoped to this block; see .golangci.yml
 		return nil, err
