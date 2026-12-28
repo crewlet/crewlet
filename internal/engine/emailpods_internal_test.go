@@ -241,6 +241,7 @@ func TestAPodThatReachesPort25RunsNoAgent(t *testing.T) {
 		// ONCE AN HOUR, as long as all is well.
 		o.is(func(o *mailWorld) { o.cluster.wanted = nil })
 		time.Sleep(3 * time.Hour)
+		synctest.Wait()
 		if n := len(o.cluster.wanted); n < 2 || n > 3 {
 			t.Errorf("in three hours the test had %d pods, want one an hour", n)
 		}
