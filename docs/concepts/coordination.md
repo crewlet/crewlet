@@ -87,7 +87,7 @@ third of the listings would name a node gone for minutes, and a healthy node wou
 seats to it. So a pass has a consumer that only the leader makes, over its own copy, and an
 answer by a server that made an ordinary one is no pass.
 
-**A leader that was replaced is not believed.** A member cut off from the others goes on
+**A leader cut off from the others is not believed.** Such a member goes on
 answering as the leader for up to twenty seconds, while they elect another after four and
 store on. Its answer to the index says when it last heard from each copy, and one that heard
 from no majority within three seconds is asked for again, as if there were no leader. For a
@@ -95,6 +95,11 @@ moment after it is back there can be two. So while a leader has led for less tha
 seconds, a pass is taken only once its copy reaches the revision the index ended at, which the
 older leader's doesn't, and no key is read by itself unless its answer is newer than that. Such a
 pass takes up to a quarter of a second longer.
+
+**About a second is left.** Where only the link between the leader and the member elected in
+its place is cut, the old leader still hears from a majority, and leads on until a member that
+reaches both refuses its next heartbeat. A listing in that second can lack what was written
+since the election.
 
 **Nothing is mended in a pass.** One that did not come to its end, because its consumer was
 refused, went silent or lost a delivery, or because the leader moved, is thrown away and
@@ -158,7 +163,9 @@ stream goes on answering that stream's leader reads from its own copy until it
 notices it has lost them — **ten to twenty seconds**, the broker's lost-quorum
 interval and its check — while the majority elects a leader of its own and moves on. So
 through a node on the minority side of a partition, a bucket its member led
-reads up to that far behind, and a record the majority wrote reads as absent.
+reads up to that far behind: a record the majority changed reads as it was. One they made
+is **unavailable** there, never absent: an absence is held to the key index, and a member cut
+off from the rest is not believed about that.
 Nothing written through that node lands, since a write needs its quorum, and a
 lease is fenced by its epoch, so what the window can mislead is a decision that
 writes nothing. Closing it would take a read that proves a quorum — a barrier
@@ -451,7 +458,8 @@ lost-quorum check notices (ten seconds without a quorum, checked every ten
 seconds) it goes on answering reads by key from its own copy, while the other members
 have elected a successor. A listing is held to more ([The three-valued
 answer](#the-three-valued-answer)): to a leader that heard from a majority within
-the last three seconds, where the others take at least four to elect another.
+the last three seconds, where the others take at least four to elect another, which
+leaves the second named there.
 Every **write** through a leader cut off fails for that whole time, since it has
 nothing to commit against. This is the isolated former
 leader the state logs' `linearizable` level is built around

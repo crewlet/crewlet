@@ -453,8 +453,11 @@ func leads(cluster *server.ClusterInfo) bool {
 // heardWithin is how lately a leader must have heard from its group. Three seconds rest on
 // two of the server's own (nats-server raft.go): LESS than the four that a member which
 // hears nothing from its leader waits before it stands for election (minElectionTimeout), so
-// a leader believed has no other beside it; and MORE than two of the heartbeats that a
-// member which is well answers once a second (hbInterval), so one lost costs nothing.
+// a leader cut off from all the others is out before they have another; and MORE than the two
+// that the heartbeats of a group which is well can lie apart (hbInterval, one left out where
+// anything was sent within it). A leader cut off ONLY from the member that is elected still
+// hears from the rest, and leads beside it until one of them refuses its next heartbeat for
+// its older term: about a second, which nothing in its answer shows.
 // TestTheBoundsOnALeadersWordRestOnTheServersClock goes red where a server's differ.
 const heardWithin = 3 * time.Second
 
