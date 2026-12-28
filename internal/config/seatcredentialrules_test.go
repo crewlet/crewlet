@@ -110,7 +110,7 @@ func TestASeatReadsOnlyItsOwnSealedNames(t *testing.T) {
 	doc := `
 name: Acme
 integrations:
-  github: {enabled: false, webhook_secret: "${GITHUB_HOOK}"}
+  jira: {url: "https://jira.example.com", token: "${JIRA_TOKEN}", webhook_secret: "${JIRA_HOOK}"}
 roles:
   - {name: CTO, handle: cto}
   - name: SRE
@@ -124,7 +124,7 @@ roles:
 	if !strings.Contains(err.Error(), "seat cto's own credential") {
 		t.Fatalf("the refusal must name the seat whose credential it is: %v", err)
 	}
-	err = rejects(t, strings.Replace(doc, "%q", `"${GITHUB_HOOK}"`, 1), "roles[1]")
+	err = rejects(t, strings.Replace(doc, "%q", `"${JIRA_HOOK}"`, 1), "roles[1]")
 	if !strings.Contains(err.Error(), "company integration's credential") {
 		t.Fatalf("the refusal must say it is the company's: %v", err)
 	}
@@ -157,15 +157,12 @@ roles:
 }
 
 // seatSignInDoc is a company whose agent SRE runs its executor on chain, over
-// the entries in llm, with its GitHub lane on and box.
+// the entries in llm, with its Slack lane on and box.
 func seatSignInDoc(llm, chain, box string) string {
 	return `
 name: Acme
 integrations:
-  github:
-    enabled: true
-    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
-    provisioning: {org: acme}
+  slack: {app_config_token: "${SLACK_APP_CONFIG_TOKEN}"}
 providers:
   sandbox: {local: {}, default_run_in: direct}
   llm:
@@ -174,15 +171,7 @@ roles:
   - name: SRE
     handle: sre
     llm: ` + chain + `
-    integrations:
-      github:
-        enabled: true
-        repos: [acme/backend]
-        app_id: 101
-        app_slug: acme-sre
-        installation_id: 9001
-        private_key: "${GITHUB_APP_KEY_SRE}"
-        permissions: {contents: write}
+    integrations: {slack: {enabled: true}}
     sandbox:
 ` + box
 }
@@ -195,7 +184,7 @@ const copilotEntry = `    cp:
       env: {GITHUB_TOKEN: "${COPILOT_KEY}"}
 `
 
-// A SEAT'S OWN VENDOR CREDENTIAL NEVER SIGNS ITS EXECUTOR IN: gh's
+// A SEAT'S OWN VENDOR CREDENTIAL NEVER SIGNS ITS EXECUTOR IN:
 // GITHUB_TOKEN set to the seat's own token is refused, in its env or a setup
 // step's, where a member of its executor chain is Copilot, which signs in by
 // that name. The same line beside an entry signed
@@ -204,23 +193,23 @@ const copilotEntry = `    cp:
 // refusal here is accepted.
 func TestASeatsToolCredentialNeverSignsItsExecutorIn(t *testing.T) {
 	t.Parallel()
-	const line = `GITHUB_TOKEN: "${GITHUB_APP_TOKEN_SRE}"`
+	const line = `GITHUB_TOKEN: "${SLACK_BOT_TOKEN_SRE}"`
 	claude := `    cc:
       harness: claude-code
       model: sonnet
       auth: {mode: api-key, api_key: "${ANTHROPIC_KEY}"}
 `
-	const ghServer = "Give this agent the github MCP server instead"
+	const slackServerWords = "Give this agent the slack MCP server instead"
 	for _, tc := range []struct {
 		name, llm, chain, box, path, server string
 	}{
-		{name: "in its env", llm: copilotEntry, chain: "cp", server: ghServer,
+		{name: "in its env", llm: copilotEntry, chain: "cp", server: slackServerWords,
 			box: "      env: {" + line + "}\n", path: "roles[0].sandbox.env.GITHUB_TOKEN"},
-		{name: "in a setup step's env", llm: copilotEntry, chain: "cp", server: ghServer,
+		{name: "in a setup step's env", llm: copilotEntry, chain: "cp", server: slackServerWords,
 			box:  "      setup: [{name: gh, env: {" + line + "}}]\n",
 			path: "roles[0].sandbox.setup[0].env.GITHUB_TOKEN"},
 		{name: "beside a fallback member", llm: claude + copilotEntry, chain: "[cc, cp]",
-			server: ghServer, box: "      env: {" + line + "}\n",
+			server: slackServerWords, box: "      env: {" + line + "}\n",
 			path: "roles[0].sandbox.env.GITHUB_TOKEN"},
 	} {
 		err := rejects(t, seatSignInDoc(tc.llm, tc.chain, tc.box), tc.path)

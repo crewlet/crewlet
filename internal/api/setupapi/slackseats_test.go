@@ -15,7 +15,7 @@ const slackDoc = `{
     "roles": [
     {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"},
     {"name": "Jane Founder", "handle": "founder", "kind": "human",
-     "contact": {"github_login": "jane"}}
+     "contact": {"slack_user_id": "U0FOUNDER"}}
   ]
 }`
 

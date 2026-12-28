@@ -138,7 +138,7 @@ type InboundDelivery struct {
 	Text string `json:"summary"`
 
 	// Recipient is the seat a per-seat delivery was addressed to — a Slack
-	// or GitHub app's seat. Empty for a company-wide delivery, which the
+	// app's seat. Empty for a company-wide delivery, which the
 	// notification spine routes rather than the URL addresses.
 	Recipient string `json:"recipient,omitempty"`
 

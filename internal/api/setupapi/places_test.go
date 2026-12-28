@@ -14,7 +14,7 @@ import (
 )
 
 // placesCompany connects Google Play with two developer accounts and
-// GitHub with its organization named by a reference.
+// an Atlassian organization whose id is named by a reference.
 const placesCompany = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
@@ -22,7 +22,7 @@ const placesCompany = `{
   "integrations": {
     "google_play": {"developer_accounts": ["5678901234567890123", "1111"], "apps": ["com.example.app"],
       "console_apps": {"com.example.app": "1111/4975123456789012345"}},
-    "github": {"provisioning": {"org": "${GITHUB_ORG}", "repos": ["acme/web"]}}
+    "atlassian": {"org_id": "${ORG_ID}", "api_key": "${ORG_KEY}"}
   }
 }`
 
@@ -45,7 +45,7 @@ func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 	s := newSurface(t)
 	s.seedDocument(t, placesCompany)
 	s.vault.mu.Lock()
-	s.vault.values = map[string]string{"GITHUB_ORG": "acme"}
+	s.vault.values = map[string]string{"ORG_ID": "0f3a6c1e-0000-4000-8000-00000000c0de"}
 	s.vault.mu.Unlock()
 
 	code, play := placesOf(t, s, "google_play")
@@ -69,18 +69,17 @@ func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 		t.Errorf("google_play places = %v, want the console app's internal testing by its package", play)
 	}
 
-	code, hub := placesOf(t, s, "github")
-	i = slices.IndexFunc(hub, func(p map[string]any) bool { return p["place"] == "repo_settings" })
-	if code != http.StatusOK || i < 0 || hub[i]["which"] != "acme/web" {
-		t.Errorf("github places = %v, want the repository's settings", hub)
+	code, admin := placesOf(t, s, "atlassian")
+	if code != http.StatusOK || !slices.ContainsFunc(admin, func(p map[string]any) bool { return p["place"] == "api_keys" }) {
+		t.Errorf("atlassian places = %v, want the organization's API keys", admin)
 	}
 	var body struct {
 		Values map[string][]string `json:"values"`
 	}
-	res := s.do(t, http.MethodGet, "/setup/integrations/github/places", "", nil)
+	res := s.do(t, http.MethodGet, "/setup/integrations/atlassian/places", "", nil)
 	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil ||
-		!slices.Equal(body.Values["org"], []string{"acme"}) {
-		t.Errorf("github values = %v (%v), want the resolved organization", body.Values, err)
+		!slices.Equal(body.Values["org_id"], []string{"0f3a6c1e-0000-4000-8000-00000000c0de"}) {
+		t.Errorf("atlassian values = %v (%v), want the resolved organization", body.Values, err)
 	}
 
 	if code, _ := placesOf(t, s, "ssh"); code != http.StatusNotFound {

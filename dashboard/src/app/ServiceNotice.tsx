@@ -103,7 +103,7 @@ export function noticeTitle(
         : "This company runs no chat";
     case "code":
       // NO VENDOR STANDS IN GITLET'S PLACE: a company's repositories on
-      // GitHub or GitLab are integrations its seats call, and the engine draws
+      // GitHub or GitLab are apps its seats call, and the engine draws
       // none of them here, so the heading says only what is true of every
       // such company.
       return "Crewlet is not hosting git repositories for this company";

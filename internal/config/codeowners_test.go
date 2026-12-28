@@ -17,25 +17,26 @@ func TestARuleIsToldOfChecksThatAreNeverRead(t *testing.T) {
 	const none, outside = "Required checks without a code host", "Required checks outside your code"
 	installed := strings.ReplaceAll(moduletest.Installed, "desk", "forge")
 	forge := func(group string) string { return "  forge: {settings: {group: " + group + "}}\n" }
-	const github = "  github: {enabled: true, webhook_secret: s, provisioning: {org: Acme}}\n"
+	second := func(group string) string {
+		return "  forge_eu: {module: forge, settings: {group: " + group + "}}\n"
+	}
 	for name, c := range map[string]struct {
 		installed, connected, repo string
 		want                       string
 	}{
-		"no code host":                          {"", "", "acme/api", none},
-		"a module nobody connected":             {installed, "", "acme/api", none},
-		"a module that hosts no code":           {moduletest.Installed, "  desk: {}\n", "acme/api", none},
-		"a module's":                            {installed, forge("Acme"), "acme/api", ""},
-		"another owner's there":                 {installed, forge("Acme"), "other/api", outside},
-		"an owner that only begins the same":    {installed, forge("Acme"), "acme-labs/api", outside},
-		"in the group it names":                 {installed, forge("acme/platform"), "Acme/Platform/api", ""},
-		"beside the group it names":             {installed, forge("acme/platform"), "acme/api", outside},
-		"behind a variable":                     {installed, forge(`"${GROUP}"`), "other/api", ""},
-		"in a group nobody named yet":           {installed, "  forge: {settings: {}}\n", "other/api", ""},
-		"GitHub's":                              {"", github, "acme/api", ""},
-		"outside GitHub, and there is a module": {installed, github + forge("other"), "other/api", ""},
-		"outside both":                          {installed, github + forge("other"), "third/api", outside},
-		"outside GitHub, behind a variable":     {installed, github + forge(`"${GROUP}"`), "other/api", ""},
+		"no code host":                        {"", "", "acme/api", none},
+		"a module nobody connected":           {installed, "", "acme/api", none},
+		"a module that hosts no code":         {moduletest.Installed, "  desk: {}\n", "acme/api", none},
+		"a module's":                          {installed, forge("Acme"), "acme/api", ""},
+		"another owner's there":               {installed, forge("Acme"), "other/api", outside},
+		"an owner that only begins the same":  {installed, forge("Acme"), "acme-labs/api", outside},
+		"in the group it names":               {installed, forge("acme/platform"), "Acme/Platform/api", ""},
+		"beside the group it names":           {installed, forge("acme/platform"), "acme/api", outside},
+		"behind a variable":                   {installed, forge(`"${GROUP}"`), "other/api", ""},
+		"in a group nobody named yet":         {installed, "  forge: {settings: {}}\n", "other/api", ""},
+		"the second code host's":              {installed, forge("Acme") + second("other"), "other/api", ""},
+		"outside both":                        {installed, forge("Acme") + second("other"), "third/api", outside},
+		"outside one, the other's a variable": {installed, forge("Acme") + second(`"${GROUP}"`), "other/api", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

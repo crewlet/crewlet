@@ -172,7 +172,7 @@ func TestGoogleCloudSeatCredentialsAreTheEnginesOnlyWithAProvisioner(t *testing.
 	} {
 		c := &config.Company{}
 		c.Integrations.GoogleCloud = tc.gc
-		if got := c.SeatCredentialMode("google_cloud", false); got != tc.want {
+		if got := c.SeatCredentialMode("google_cloud"); got != tc.want {
 			t.Errorf("%s: mode = %q, want %q", tc.name, got, tc.want)
 		}
 	}

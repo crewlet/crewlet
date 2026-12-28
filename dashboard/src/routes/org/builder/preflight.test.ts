@@ -109,7 +109,7 @@ describe("stranded schedules", () => {
             {
               name: "Head",
               handle: "head",
-              ...(kind === "human" ? { kind, contact: { github_login: "h" } } : {}),
+              ...(kind === "human" ? { kind, contact: { slack_user_id: "U0H" } } : {}),
             },
           ],
           children: [

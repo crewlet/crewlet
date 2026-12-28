@@ -22,9 +22,11 @@ func company() *org.Organization {
 			{
 				Name: "Dana Founder", Kind: org.KindHuman,
 				Email:   "dana@example.com",
-				Contact: &org.HumanContact{SlackUserID: "U0FOUNDER", GitHubLogin: "DanaF"},
+				Contact: &org.HumanContact{SlackUserID: "U0FOUNDER", Accounts: map[string]string{"github": "DanaF"}},
 			},
 		},
+		// A connected app whose accounts are one whatever their case.
+		PeopleApps: map[string]org.PeopleApp{"github": {Title: "GitHub", IgnoreCase: true}},
 	}
 }
 

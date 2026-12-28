@@ -16,11 +16,10 @@ import (
 // values this file states rather than from whatever a row happens to say.
 type LinkHostKind string
 
-// The apps a link host can belong to: the code hosts, and the tracker and
-// wiki on an Atlassian site, whose addresses the dashboard knows how to read,
-// and an app that a module connects, whose row says it ([LinkHost.App]).
+// The apps a link host can belong to: the tracker and wiki on an Atlassian
+// site, whose addresses the dashboard knows how to read, and an app that a
+// module connects, whose row says it ([LinkHost.App]).
 const (
-	LinkHostGitHub     LinkHostKind = "github"
 	LinkHostJira       LinkHostKind = "jira"
 	LinkHostConfluence LinkHostKind = "confluence"
 	LinkHostModule     LinkHostKind = "module"
@@ -29,7 +28,7 @@ const (
 // LinkHostKinds is every kind this answer sends, the closed set the
 // dashboard's `LinkHostKind` declares.
 var LinkHostKinds = []LinkHostKind{
-	LinkHostGitHub, LinkHostJira, LinkHostConfluence, LinkHostModule,
+	LinkHostJira, LinkHostConfluence, LinkHostModule,
 }
 
 // Valid reports whether k is one of the kinds this answer sends.
@@ -40,8 +39,7 @@ func (k LinkHostKind) Valid() bool { return slices.Contains(LinkHostKinds, k) }
 type LinkHost struct {
 	Kind LinkHostKind `json:"kind"`
 	URL  string       `json:"url"`
-	// Owners are a code host's organizations (GitHub) or top-level groups (any
-	// that a module connects), in small letters, sorted, each once. Absent on
+	// Owners are a code host's organizations or top-level groups, in small letters, sorted, each once. Absent on
 	// every other kind. See [config.CodeOwners].
 	Owners []string `json:"owners,omitempty"`
 	// App is a module's app, on that kind alone.
@@ -87,24 +85,21 @@ func (s Sources) linkHosts(ctx context.Context, _ Params) (any, error) {
 	if company == nil {
 		return map[string]any{"hosts": hosts}, nil
 	}
-	lookup, expand := s.resolvers()
-	add := func(kind LinkHostKind, raw string, owners []string) {
+	expand := s.expansion()
+	add := func(kind LinkHostKind, raw string) {
 		if base := browserBase(raw); base != "" {
-			hosts = append(hosts, LinkHost{Kind: kind, URL: base, Owners: owners})
+			hosts = append(hosts, LinkHost{Kind: kind, URL: base})
 		}
 	}
 	in := company.Integrations
-	if web, owners, ok := githubHost(company, lookup, expand); ok {
-		add(LinkHostGitHub, web, owners)
-	}
 	// THE SHAREABLE BASE, never the REST one: a cloud id's API gateway is
 	// not a place a browser goes, and a cloud id with no site URL has no
 	// shareable base at all, so it adds no host.
 	if in.Jira != nil {
-		add(LinkHostJira, (&config.Jira{URL: expand(in.Jira.URL), SiteURL: expand(in.Jira.SiteURL)}).ShareableBaseURL(), nil)
+		add(LinkHostJira, (&config.Jira{URL: expand(in.Jira.URL), SiteURL: expand(in.Jira.SiteURL)}).ShareableBaseURL())
 	}
 	if in.Confluence != nil {
-		add(LinkHostConfluence, (&config.Confluence{URL: expand(in.Confluence.URL), SiteURL: expand(in.Confluence.SiteURL)}).ShareableBaseURL(), nil)
+		add(LinkHostConfluence, (&config.Confluence{URL: expand(in.Confluence.URL), SiteURL: expand(in.Confluence.SiteURL)}).ShareableBaseURL())
 	}
 	if s.ModuleLinks != nil {
 		for _, h := range s.ModuleLinks(ctx) {
@@ -126,33 +121,18 @@ func topOwners(owners []string) []string {
 	return config.CodeOwners(tops, nil, func(v string) string { return v })
 }
 
-// resolvers are the serving node's chain ([Sources.Env], the process's own
-// environment where none is wired) and the expansion of a `${VAR}` field
-// through it, as every caller that builds a link from the company's
-// integration fields resolves them.
-func (s Sources) resolvers() (func(string) (string, bool), func(string) string) {
+// expansion resolves a `${VAR}` field through the serving node's chain ([Sources.Env],
+// the process's own environment where none is wired), as every caller that builds a
+// link from the company's integration fields does.
+func (s Sources) expansion() func(string) string {
 	lookup := s.Env
 	if lookup == nil {
 		lookup = os.LookupEnv
 	}
-	return lookup, func(value string) string {
+	return func(value string) string {
 		out, _ := envref.Expand(value, lookup)
 		return strings.TrimSpace(out)
 	}
-}
-
-// githubHost is the GitHub configuration's web base and the owners it names
-// (its organization, and the owner of every repository a seat works in), for the
-// link hosts a reader links references by.
-func githubHost(company *config.Company, lookup func(string) (string, bool),
-	expand func(string) string) (string, []string, bool) {
-
-	gh := company.Integrations.GitHub
-	if gh == nil {
-		return "", nil, false
-	}
-	_, web := gh.Bases(lookup)
-	return web, company.GitHubOwners(expand), true
 }
 
 // browserBase is raw as the address a browser opens, or "" when it is not an

@@ -1,8 +1,8 @@
 package engine
 
 import (
+	"errors"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -12,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
@@ -176,65 +175,39 @@ func TestARunWaitingForAMintedCredentialSaysWhatItWaitsFor(t *testing.T) {
 	}
 }
 
-// A MINT GITHUB DID NOT ANSWER IS A WAIT, AND ONE IT REFUSED IS A PERSON'S, in
-// the sentence both the run's gap and a held-back tool server say. A mint that
-// met a GitHub-side failure, its rate limit or no answer is asked again on the
-// restart schedule; one GitHub refused (a suspended installation, a revoked
-// key) is refused at every ask until somebody fixes the app, so the gap says
-// that rather than a wait that ends nothing. Beside a variable nobody set, the
-// gap tells both.
+// AN ISSUE ITS VENDOR DID NOT ANSWER IS A WAIT, AND ONE IT REFUSED IS A PERSON'S, in
+// the sentence both the run's gap and a held-back tool server say: the first is asked
+// for again on the restart schedule, the second is refused at every ask until somebody
+// repairs the grant, so the gap says that rather than a wait that ends nothing. Beside
+// a variable nobody set, the gap tells both.
 //
-// Mutation: read every unissued mint as passing and the refused rows go red;
-// read every one as refused and the waiting rows do; read a 403 by its status
-// alone and the rate limit's row does.
-func TestAMintGitHubDidNotAnswerIsAWaitAndOneItRefusedIsAPersons(t *testing.T) {
+// Mutation: read every refused issue as passing, or every one as a person's, and a
+// row goes red.
+func TestAnIssueNotAnsweredIsAWaitAndOneRefusedIsAPersons(t *testing.T) {
 	t.Parallel()
-	closed := "http://" + httpxtest.Refusing(t)
-	const (
-		askedAgain = "GitHub is asked for it again on the restart schedule"
-		fixTheApp  = "until somebody fixes the agent's GitHub App"
-	)
-	for name, c := range map[string]struct {
-		// status is what the token endpoint answers, with its rate limit's
-		// header where limited is set, and url where GitHub is when it is
-		// not the fixture: one nothing listens on.
-		status  int
-		limited bool
-		url     string
-		also    map[string]string
-		says    []string
+	words := (*fakeIssuer)(nil).words()
+	for name, tc := range map[string]struct {
+		passes bool
+		also   map[string]string
+		says   []string
 	}{
-		"a 503":                        {status: http.StatusServiceUnavailable, says: []string{askedAgain}},
-		"a 429":                        {status: http.StatusTooManyRequests, says: []string{askedAgain}},
-		"a 403 at GitHub's rate limit": {status: http.StatusForbidden, limited: true, says: []string{askedAgain}},
-		"GitHub not reached":           {url: closed, says: []string{askedAgain}},
-		"a suspended installation":     {status: http.StatusForbidden, says: []string{fixTheApp}},
-		"a revoked key":                {status: http.StatusUnauthorized, says: []string{fixTheApp}},
-		"a 503 beside a variable nobody set": {status: http.StatusServiceUnavailable,
+		"not answered": {passes: true, says: []string{words.retried}},
+		"refused":      {says: []string{words.refused}},
+		"not answered, beside a variable nobody set": {passes: true,
 			also: map[string]string{"OTHER_TOKEN": "${BUILDER_NOBODY_SETS}"},
-			says: []string{"${BUILDER_NOBODY_SETS} is not set", askedAgain}},
+			says: []string{"${BUILDER_NOBODY_SETS} is not set", words.retried}},
 	} {
-		gh := newAppGitHub(t)
-		gh.status, gh.limited = c.status, c.limited
-		at := gh.url
-		if c.url != "" {
-			at = c.url
-		}
-		co := appCompany(t, at, true)
-		builder := co.Org.AgentSeatByHandle("builder")
-		env := map[string]string{"GITHUB_TOKEN": "${GITHUB_APP_TOKEN_BUILDER}"}
-		maps.Copy(env, c.also)
-		run := launchEnvironment(t.Context(), appEngine(t, co), co, builder,
-			&org.RoleSandbox{Env: env}, nil, nil)
+		e, c, fake := twoIssuers(t)
+		fake.refuse, fake.passes = errors.New("fakecloud: POST /token: no"), tc.passes
+		env := map[string]string{"FAKE_TOKEN": "${" + builderFake + "}"}
+		maps.Copy(env, tc.also)
+		run := launchEnvironment(t.Context(), e, c, c.Org.AgentSeatByHandle("builder"), &org.RoleSandbox{Env: env}, nil, nil)
 		if run.gap == nil {
-			t.Errorf("%s: the run was given a token GitHub did not issue", name)
+			t.Errorf("%s: the run was given a token its vendor did not issue", name)
 			continue
 		}
 		said := run.gap.reason()
-		if !strings.Contains(said, "${GITHUB_APP_TOKEN_BUILDER} could not be issued") {
-			t.Errorf("%s: the gap says %q, want the mint's failure", name, said)
-		}
-		for _, want := range c.says {
+		for _, want := range append(tc.says, "${"+builderFake+"} could not be issued") {
 			if !strings.Contains(said, want) {
 				t.Errorf("%s: the gap says %q, want %q", name, said, want)
 			}
@@ -445,36 +418,6 @@ func TestASetupFileWhoseSecretIsEmptyIsTheRunsGap(t *testing.T) {
 	}
 }
 
-// githubRunDoc is a company whose SRE agent is on at GitHub.
-const githubRunDoc = `
-name: Acme
-providers:
-  sandbox: {fake: true}
-  llm:
-    zulu:
-      model: claude-sonnet-5
-integrations:
-  github:
-    enabled: true
-    webhook_secret: "${GITHUB_WEBHOOK_SECRET}"
-    provisioning:
-      org: acme
-roles:
-  - name: SRE
-    handle: sre
-    llm: zulu
-    integrations:
-      github:
-        enabled: true
-        repos: [acme/backend]
-        app_id: 101
-        app_slug: acme-sre
-        installation_id: 9001
-        private_key: "${GITHUB_APP_KEY_SRE}"
-        permissions:
-          contents: write
-`
-
 // AN INTEGRATION'S BOX DEFAULTS SIT BELOW EVERY LAYER A PERSON WRITES, and
 // apart from the run's own: a setup step, the seat's own env and the agent's
 // identity each keep a name, the rest are returned for the launch to lay
@@ -482,21 +425,21 @@ roles:
 // out and said, never holding the run.
 func TestBoxDefaultsSitBelowEveryLayerAPersonWrites(t *testing.T) {
 	t.Parallel()
-	c := specCompany(t, githubRunDoc)
-	seat := c.Org.AgentSeatByHandle("sre")
+	c := specCompany(t, issuedFromNowhere)
+	seat := c.Org.AgentSeatByHandle("builder")
 	e := &Engine{}
 	defaults := []seataccess.BoxDefault{
-		{Kind: integration.KindGitHub, Env: "CLI_ORG", Value: seataccess.BoxRef("org-1")},
-		{Kind: integration.KindGitHub, Env: "CLI_PROJECT", Value: seataccess.BoxRef("project-1")},
-		{Kind: integration.KindGitHub, Env: "CLI_ZONE", Value: seataccess.BoxRef("fr-par-1")},
-		{Kind: integration.KindGitHub, Env: "CREWLET_AGENT_HANDLE", Value: seataccess.BoxRef("impostor")},
-		{Kind: integration.KindGitHub, Env: "CLI_UNSET", Value: seataccess.BoxRef("${NOBODY_SETS_THIS}")},
+		{Kind: fakeCloud, Env: "CLI_ORG", Value: seataccess.BoxRef("org-1")},
+		{Kind: fakeCloud, Env: "CLI_PROJECT", Value: seataccess.BoxRef("project-1")},
+		{Kind: fakeCloud, Env: "CLI_ZONE", Value: seataccess.BoxRef("fr-par-1")},
+		{Kind: fakeCloud, Env: "CREWLET_AGENT_HANDLE", Value: seataccess.BoxRef("impostor")},
+		{Kind: fakeCloud, Env: "CLI_UNSET", Value: seataccess.BoxRef("${NOBODY_SETS_THIS}")},
 	}
 	step := []sandbox.SetupStep{{Name: "tools", Env: map[string]string{"CLI_PROJECT": "from-step"}}}
 	run := launchEnvironment(t.Context(), e, c, seat,
 		&org.RoleSandbox{Env: map[string]string{"CLI_ZONE": "nl-ams-1"}}, step, defaults)
 	for key, want := range map[string]string{
-		"CLI_PROJECT": "from-step", "CLI_ZONE": "nl-ams-1", "CREWLET_AGENT_HANDLE": "sre",
+		"CLI_PROJECT": "from-step", "CLI_ZONE": "nl-ams-1", "CREWLET_AGENT_HANDLE": "builder",
 	} {
 		if got := run.env[key]; got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
@@ -511,7 +454,7 @@ func TestBoxDefaultsSitBelowEveryLayerAPersonWrites(t *testing.T) {
 	if run.gap != nil {
 		t.Errorf("an unresolved default held the run: %+v", run.gap)
 	}
-	if !slices.Contains(run.facted, "integrations.github") {
+	if !slices.Contains(run.facted, "integrations.fakecloud") {
 		t.Errorf("the unresolved default is not said: facted = %v", run.facted)
 	}
 	if slices.Contains(run.secrets, "org-1") {
@@ -535,7 +478,7 @@ func TestTheLaunchSetsEveryNameAsTheDeclaredMergeWinsIt(t *testing.T) {
 	settings := &org.RoleSandbox{Env: map[string]string{"ALL": "seat", "OWN": "seat", "TAKEN": "seat",
 		"REF": "${REF_VALUE}", "GONE": "${GONE_VALUE}"},
 		Setup: []org.SandboxSetupStep{{Name: "mine", Env: map[string]string{"ALL": "mine", "STEPS": "mine"}}}}
-	boxDefaults := []seataccess.BoxDefault{{Kind: integration.KindGitHub, Env: "TAKEN", Value: seataccess.BoxRef("fake-token"), Credential: true}}
+	boxDefaults := []seataccess.BoxDefault{{Kind: fakeCloud, Env: "TAKEN", Value: seataccess.BoxRef("fake-token"), Credential: true}}
 
 	view := declaredEnv(seat, settings, defaults, boxDefaults)
 	won := map[string]string{}

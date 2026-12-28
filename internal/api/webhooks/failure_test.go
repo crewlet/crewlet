@@ -37,8 +37,7 @@ func TestABodyThatStopsMidWayIsNotHalfAccepted(t *testing.T) {
 	// still has to be written, or the handler falls off the end and Go
 	// answers 200 to a delivery it never read.
 	e := newEdge(t)
-	req := httptest.NewRequest(http.MethodPost, "/webhooks/github", &brokenBody{})
-	req.Header.Set("X-GitHub-Event", "issues")
+	req := httptest.NewRequest(http.MethodPost, "/webhooks/jira", &brokenBody{})
 	res := httptest.NewRecorder()
 	e.mux.ServeHTTP(res, req)
 
@@ -62,7 +61,7 @@ func TestAFailedStoreWriteDoesNotFailTheDelivery(t *testing.T) {
 	e := newEdge(t)
 	e.closeStore(t)
 
-	res := e.post(t, "/webhooks/github", issueBody, githubDelivery(issueBody, "gh-secret"))
+	res := e.post(t, "/webhooks/jira", issueBody, jiraDelivery(issueBody, "jira-secret"))
 	if res.Code != http.StatusOK {
 		t.Fatalf("got %d, want 200", res.Code)
 	}
@@ -90,7 +89,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		t.Fatal("a receiver wired to nothing was built")
 	}
 	for _, field := range []string{
-		"Secrets", "Publisher", "Claims", "Configured", "SettingsAt", "AppFlow", "CloudIDs",
+		"Secrets", "Publisher", "Claims", "Configured", "SettingsAt", "CloudIDs",
 	} {
 		if !strings.Contains(err.Error(), "Options."+field) {
 			t.Errorf("the refusal does not name Options.%s: %v", field, err)

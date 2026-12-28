@@ -14,8 +14,8 @@ import (
 // exactly one, since it may be a different account.
 //
 // ONE REQUEST PER CREDENTIAL, across callers: each surface resolves at boot from
-// both a start path ([Engine.startGitHub] and siblings) and a rewire path
-// ([Engine.rewireGitHub] and siblings) concurrently, so a miss is CLAIMED under
+// both a start path ([Engine.startJira]) and a rewire path
+// ([Engine.rewireJira]) concurrently, so a miss is CLAIMED under
 // the lock that observed it and a second caller waits on the claim. The wait is
 // the contract: each call site registers seats from its own snapshot right
 // after, so returning early binds the seat to nobody, and a later hit never
@@ -37,8 +37,7 @@ type identityCache[K comparable] struct {
 // unresolvedSeatDetail is what an operator is told when one seat's credential
 // could not be resolved, stated once because it describes this cache's contract
 // (the seat is skipped, the next pass retries, nothing to apply). Each surface
-// keeps its own log KEY (github_seat_identity_unresolved and its
-// Jira twin), which is what an operator greps for.
+// keeps its own log KEY (jira_seat_identity_unresolved), which is what an operator greps for.
 func unresolvedSeatDetail(events string) string {
 	return "this seat receives no " + events + " until a lookup succeeds; the " +
 		"reconcile loop retries it on this surface's own pass, so nothing has " +

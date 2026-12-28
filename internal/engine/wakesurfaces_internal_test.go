@@ -29,7 +29,6 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/jira"
@@ -158,17 +157,12 @@ func wakeSurfaces() map[string]wakeSurface {
 			reg *notify.Registry, said string) *events.Event {
 			return vendorChatWake(t, o, reg, said)
 		}, provenance.SourceChatThread},
-		github.Backend: {githubPrompt(), routedWake(github.Backend, githubPrompt(),
-			github.CommentMention, map[string]string{
-				"event_type": github.CommentMention, "repo": "acme/api", "issue_number": "3",
-				notify.BodySourceField: string(provenance.SourceWorkComment),
-				notify.BodyAuthorField: "mallory",
-			}), provenance.SourceWorkComment},
 		jira.Backend: {jiraPrompt(), routedWake(jira.Backend, jiraPrompt(),
 			"comment_created", map[string]string{
 				jira.RoutedViaField: jira.ViaMention, "event_type": "comment_created",
 				"issue_key":            "ENG-42",
 				notify.BodySourceField: string(provenance.SourceWorkComment),
+				notify.BodyAuthorField: "mallory",
 			}), provenance.SourceWorkComment},
 		confluence.Backend: {confluencePrompt(), routedWake(confluence.Backend,
 			confluencePrompt(), "page_updated", map[string]string{

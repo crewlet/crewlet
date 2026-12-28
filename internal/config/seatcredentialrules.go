@@ -29,7 +29,7 @@ import (
 type seatField struct {
 	name string
 	// tool is a value a seat's tool server may read; the rest only the
-	// engine reads (a Slack app's signing secret, a GitHub App's key).
+	// engine reads (a Slack app's signing secret).
 	tool bool
 }
 
@@ -45,8 +45,6 @@ func seatFields(kind string) []seatField {
 	case "slack":
 		return []seatField{{"BOT_TOKEN", true}, {"SIGNING_SECRET", false},
 			{"CLIENT_SECRET", false}, {"CLIENT_ID", false}}
-	case "github":
-		return []seatField{{"APP_KEY", false}, {"APP_WEBHOOK_SECRET", false}, {"APP_TOKEN", true}}
 	case "google_cloud":
 		// The access token the engine issues at use for an hour, never sealed.
 		return []seatField{{"ACCESS_TOKEN", true}}
@@ -56,26 +54,13 @@ func seatFields(kind string) []seatField {
 }
 
 // SeatSealedFields is every value the engine holds per seat for kind, by
-// field, the credential first ([seatFields]). GitHub's APP_TOKEN is the
-// installation token the engine issues at use.
+// field, the credential first ([seatFields]).
 func SeatSealedFields(kind string) []string {
 	var out []string
 	for _, f := range seatFields(kind) {
 		out = append(out, f.name)
 	}
 	return out
-}
-
-// documentMode is [Company.SeatCredentialMode] as the document alone can tell
-// it. Whether the deployment is managed (`api.auth.company_writers`) is a
-// bootstrap fact the document does not carry, and it turns only GitHub's mode:
-// GitHub's agents' apps are the engine's only where the engine writes the
-// document. So the document's rules read GitHub as external, the stricter
-// engine rules being a subset no managed deployment may be held to, and an
-// agent's app key still reaches the seat only through its own exclusive
-// variable.
-func (c *Company) documentMode(kind string) SeatCredentialMode {
-	return c.SeatCredentialMode(kind, true)
 }
 
 // credentialKindOf is the integration whose seat credential an `mcp_env`
@@ -146,10 +131,6 @@ func (r *Role) credentialPositions() []credentialPosition {
 		add("slack", "BOT_TOKEN", "integrations.slack.bot_token", s.BotToken)
 		add("slack", "SIGNING_SECRET", "integrations.slack.signing_secret", s.SigningSecret)
 	}
-	if g := in.GitHub; g != nil {
-		add("github", "APP_KEY", "integrations.github.private_key", g.PrivateKey)
-		add("github", "APP_WEBHOOK_SECRET", "integrations.github.webhook_secret", g.WebhookSecret)
-	}
 	return out
 }
 
@@ -166,7 +147,7 @@ func (c *Company) validateSeatCredentials(refs VariableReferences) error {
 		// ENGINE MODE: the document names no credential for the kind.
 		for _, server := range sortedKeys(role.MCPEnv) {
 			kind, isManaged := credentialKindOf(server)
-			if !isManaged || c.documentMode(kind) != SeatCredentialEngine {
+			if !isManaged || c.SeatCredentialMode(kind) != SeatCredentialEngine {
 				continue
 			}
 			block := role.MCPEnv[server]
@@ -187,7 +168,7 @@ func (c *Company) validateSeatCredentials(refs VariableReferences) error {
 			name, whole := envref.Whole(strings.TrimSpace(pos.value))
 			mine := envref.SealedName(pos.kind, pos.field, own)
 			switch {
-			case c.documentMode(pos.kind) == SeatCredentialEngine:
+			case c.SeatCredentialMode(pos.kind) == SeatCredentialEngine:
 				if !whole || name != mine {
 					p.add(here, ErrConflict,
 						"the engine provisions %s for this company and seals this agent's "+
@@ -222,7 +203,7 @@ func (c *Company) validateSeatCredentials(refs VariableReferences) error {
 			}
 		}
 
-		// A VALUE ONLY THE ENGINE READS (a GitHub App's key) is
+		// A VALUE ONLY THE ENGINE READS (a Slack app's signing secret) is
 		// named nowhere but its own credential position: never a box, a
 		// tool or a setting.
 		mine, atPosition := c.engineOnly(own), map[string]int{}
@@ -260,7 +241,7 @@ func (c *Company) validateSeatCredentials(refs VariableReferences) error {
 	for unit, path := range c.EachUnit() {
 		for _, server := range sortedKeys(unit.MCPEnv) {
 			kind, isManaged := credentialKindOf(server)
-			if !isManaged || c.documentMode(kind) != SeatCredentialEngine {
+			if !isManaged || c.SeatCredentialMode(kind) != SeatCredentialEngine {
 				continue
 			}
 			block := unit.MCPEnv[server]

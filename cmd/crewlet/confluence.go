@@ -303,7 +303,7 @@ func runConfluenceProvision(inv invocation, args []string, stdout, stderr io.Wri
 	}
 
 	// RESOLVED BEFORE ANYTHING IS PRINTED, a -dry-run's included, for the
-	// reason GitHub's command gives; the hooks' whole ${VAR}s, which a real
+	// reason Jira's command gives; the hooks' whole ${VAR}s, which a real
 	// run's sink reads back before it mints, are in the reads already. A real
 	// run's sink is chosen before that, for the same reason.
 	if !*dryRun {
@@ -394,9 +394,9 @@ func printConfluenceHooks(w io.Writer, res *confluence.Result) {
 				// an error, so the reconcile never yielded a hook
 				// without a URL and this printed nothing ever; a refused
 				// event is recorded and the walk continues, so one
-				// bad event no longer hides the other seven. orDash for
-				// the same reason the GitHub printer has it: an empty
-				// detail would render as a dangling colon.
+				// bad event no longer hides the other seven. orDash,
+				// since an empty detail would render as a dangling
+				// colon.
 				state = "NOT registered: " + orDash(hook.Detail)
 			case hook.Created:
 				state = "created"

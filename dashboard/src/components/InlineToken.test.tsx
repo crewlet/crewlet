@@ -24,6 +24,7 @@ import {
   renderTokens,
   type RenderOptions,
 } from "~/lib/markdown.ts";
+import { githubHost, markIn } from "~/test/codeHost.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { InertWebSocket } from "~/test/client.tsx";
@@ -74,7 +75,7 @@ const numbered = (owners?: string[]): LinkHost => ({
 async function draw(
   node: ReactNode,
   {
-    hosts = [{ kind: "github", url: "https://github.com" }] as LinkHost[],
+    hosts = [] as LinkHost[],
     projects = ["GP"],
     viewer = VIEWER as Record<string, unknown>,
     rooms = [] as { id: string; name: string; kind: string }[],
@@ -130,7 +131,7 @@ async function draw(
 const md = (source: string, options: RenderOptions = {}) => renderMarkdown(source, options);
 
 /** GitHub with the company's organization, as `link_hosts` answers it. */
-const ACME: LinkHost[] = [{ kind: "github", url: "https://github.com", owners: ["acme"] }];
+const ACME = [githubHost(["acme"])];
 
 /** The colour a swatch is drawn in, or null. */
 function swatch(el: Element | null): string | null {
@@ -263,7 +264,7 @@ describe("references, keys and seats", () => {
     });
     const links = [...el.querySelectorAll("a")];
     expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://github.com/acme/backend"]);
-    expect(links[0]!.querySelector("[data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+    expect(markIn(links[0]!)).toBe("logo");
     expect(el.textContent).toContain("and/or src/app or 2024/10");
   });
 
@@ -281,10 +282,7 @@ describe("references, keys and seats", () => {
 
   test("with two code hosts a reference goes to the host whose owners hold it", async () => {
     const el = await draw(md("PR acme/backend#14 and platform/api#3."), {
-      hosts: [
-        { kind: "github", url: "https://github.com", owners: ["acme"] },
-        numbered(["platform"]),
-      ],
+      hosts: [githubHost(["acme"]), numbered(["platform"])],
     });
     expect([...el.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual([
       "https://github.com/acme/backend/issues/14",
@@ -294,7 +292,7 @@ describe("references, keys and seats", () => {
 
   test("with two code hosts a reference either could own is words", async () => {
     const el = await draw(md("PR acme/backend#14."), {
-      hosts: [{ kind: "github", url: "https://github.com" }, numbered()],
+      hosts: [githubHost(), numbered()],
     });
     expect(el.querySelector("a")).toBeNull();
     expect(el.querySelector("[data-vendor]")).toBeNull();
@@ -383,7 +381,7 @@ describe.each([
   ["the Inbox", CHECKED_WORDS],
 ])("checked links, in %s", (_, options) => {
   const COMPANY: LinkHost[] = [
-    { kind: "github", url: "https://github.com", owners: ["acme"] },
+    githubHost(["acme"]),
     { kind: "jira", url: "https://acme.atlassian.net" },
   ];
   const hrefs = (el: Element) => [...el.querySelectorAll("a")].map((a) => a.getAttribute("href"));
@@ -574,19 +572,19 @@ describe("somebody else's repository", () => {
     for (const options of [{}, CHECKED_WORDS]) {
       const el = await draw(md(`See ${text}.`, options), { hosts: ACME });
       expect(el.querySelector("a")).toBeNull();
-      expect(el.querySelector("[data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+      expect(markIn(el)).toBe("logo");
       cleanup();
     }
   });
 
   test("a host that names no owners links no reference and opens no address where links are checked", async () => {
-    const bare: LinkHost[] = [{ kind: "github", url: "https://github.com" }];
+    const bare = [githubHost()];
     const el = await draw(
       md("See acme/backend#14 and https://github.com/acme/backend/pull/14.", CHECKED_WORDS),
       { hosts: bare },
     );
     expect(el.querySelector("a")).toBeNull();
-    expect(el.querySelector("[data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+    expect(markIn(el)).toBe("logo");
   });
 
   test("a longer path than owner/repo is no GitHub reference", async () => {
@@ -780,7 +778,7 @@ describe("bare numbers", () => {
       { hosts: ACME },
     );
     // THE TITLE IS NO CONTROL: its reference carries the mark and no link.
-    expect(el.querySelector("h1 [data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+    expect(markIn(el.querySelector("h1")!)).toBe("logo");
     expect(el.querySelector("h1 a")).toBeNull();
     expect(el.querySelector("h1")?.textContent).toContain("#11");
   });

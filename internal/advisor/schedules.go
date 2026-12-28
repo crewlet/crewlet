@@ -67,12 +67,18 @@ func placeOfSchedule(c *config.Company, k scheduleKey) (place, bool) {
 }
 
 // writesUnseen reports a seat granted a vendor home for work, where the engine
-// keeps no record of what each turn wrote: GitHub with a write permission,
+// keeps no record of what each turn wrote: a connected code host it may write to,
 // Jira or Confluence.
-func writesUnseen(in config.RoleIntegrations) bool {
+func writesUnseen(c *config.Company, in config.RoleIntegrations) bool {
 	on := func(enabled *bool) bool { return enabled == nil || *enabled }
-	if g := in.GitHub; g != nil && on(g.Enabled) && slices.Contains(slices.Collect(maps.Values(g.Permissions)), config.PermissionWrite) {
-		return true
+	for name, part := range in.Connections {
+		d, read := c.Connected(name)
+		if !read || d.Jobs.CodeHost == nil || !on(part.Enabled) {
+			continue
+		}
+		if len(d.Permissions()) == 0 || slices.Contains(slices.Collect(maps.Values(part.Permissions)), config.PermissionWrite) {
+			return true
+		}
 	}
 	return in.Jira != nil && on(in.Jira.Enabled) ||
 		in.Confluence != nil && on(in.Confluence.Enabled)
@@ -82,7 +88,7 @@ func writesUnseen(in config.RoleIntegrations) bool {
 func unseenWriters(c *config.Company) map[string]bool {
 	out := map[string]bool{}
 	for role := range c.EachRole() {
-		if writesUnseen(role.Integrations) {
+		if writesUnseen(c, role.Integrations) {
 			out[role.Seat().Handle()] = true
 		}
 	}
