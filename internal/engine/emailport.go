@@ -61,8 +61,10 @@ const (
 	// and 7 seconds, so an address that answers this server in one has been asked four times.
 	emailBoxTime = 10 * time.Second
 
-	// emailBoxesTest is the test whether this node's containers are kept from port 25, and
-	// emailOthersTest what every other node said of its own.
+	// emailOutTest is the test whether this server has a way out for email, emailBoxesTest whether
+	// this node's containers are kept from port 25, and emailOthersTest what every other node said
+	// of its own.
+	emailOutTest    = "out_25"
 	emailBoxesTest  = "boxes_25"
 	emailOthersTest = "other_boxes_25"
 )
