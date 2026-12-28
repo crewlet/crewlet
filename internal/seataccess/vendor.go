@@ -72,8 +72,9 @@ type OpenInput struct {
 
 	// WebhookBase is the public address vendors reach this deployment at
 	// ([setup.PassInput.WebhookBase]), which Slack builds each app's
-	// request and redirect URLs from. Empty on a preview, where the
-	// session creates and restores nothing.
+	// request and redirect URLs from, and a connected module each agent's
+	// own webhook. Empty on a preview, where the session creates and
+	// restores nothing.
 	WebhookBase string
 
 	// Derive is a 32-byte key for one purpose, derived from the fleet's
@@ -137,6 +138,17 @@ type Session interface {
 // Reporter is a [Session] that found something no seat's record holds, such as a
 // credential that ends soon. The sync says it beside its own findings.
 type Reporter interface{ Findings() []integration.Finding }
+
+// Finisher is a [Session] with something left to do at the vendor for each account that
+// works, once every seat's is as the document has it: a webhook of the account's own. The
+// sync has it done before it asks the [Reporter], and not as it disconnects the integration.
+type Finisher interface {
+	// Finish does it for the seats with these records, by handle: those whose account is on
+	// and takes what it signs in with, with no change to it that the vendor is still applying
+	// ([Settling]). A session without a sink only looks. WHAT CAN'T BE DONE FOR ONE SEAT IS A
+	// FINDING of that one's: an error ends the sync, as one whose context is done does.
+	Finish(ctx context.Context, works map[string]Record) error
+}
 
 // ObserveInput is the seats a session reads back.
 type ObserveInput struct {

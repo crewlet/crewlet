@@ -22,7 +22,7 @@ A catch-up asks the vendor to send a delivery again, and the redelivery re-enter
 A node asks once its own readiness verdict holds, the one `/ready` answers: configured, not draining, and able to serve from the replicated estate. Until then an orchestrator may not route to it, a redelivery fails again, and an app may count every failure toward switching the webhook off. It reads each hook this engine registered that delivers to it, and each agent's own GitHub App hook that does:
 
 - **GitHub:** the organization hook and each repository hook whose delivery URL is this engine's `/webhooks/github`, read with `integrations.github.token`, and each agent's app hook that delivers to `/webhooks/github/<handle>`, read as the app. It lists the attempts of the last three days and asks for a redelivery through `POST .../deliveries/{id}/attempts`.
-- **An installed module:** each address of the connection whose secret this node holds, the company's `/webhooks/<connection>` and `/webhooks/<connection>/<handle>` of each agent that is on. The module's program reads what the app tried to deliver there, over all the webhooks that lead to it, and has the app send one again. Which are owed, how many and at what pace is the engine's to say, as for the others. A webhook the app stopped calling is the program's to switch on ([below](#a-webhook-its-app-stopped-calling)).
+- **An installed module:** each address of the connection whose secret this node holds, the company's `/webhooks/<connection>` and `/webhooks/<connection>/<handle>` of each agent that is on and has what it signs in with. The module's program reads what the app tried to deliver there, over all the webhooks that lead to it, and has the app send one again. Which are owed, how many and at what pace is the engine's to say, as for the others. A webhook the app stopped calling is the program's to switch on ([below](#a-webhook-its-app-stopped-calling)).
 
 The credentials are the ones that registered the hooks, so a catch-up needs no grant of its own. A module's program asks with the company's, and about an agent's address with the agent's too. A vendor that cannot be read is logged as `webhook_catchup_unreadable` and skipped; the next start reads it again. A round with nothing to read, because no company revision is active or no public base names where vendors deliver, logs `webhook_catchup_skipped` with which.
 
@@ -52,7 +52,7 @@ A round stops a hook at its first failed ask, and goes on with the others, also 
 
 Some apps stop calling a webhook that failed too often. Of an installed module's app, the module's program knows it: it switches the webhook on again as it is asked to have a delivery sent again, and at every [integration pass](integration-reconcile.md).
 
-What the app did not send while the webhook was off, no API reads back, and the engine does not invent those events. The program may have the engine keep when it switched the webhook on, and then reports `deliveries_missed`, so a person can review what changed in that span.
+What the app did not send while the webhook was off, no API reads back, and the engine does not invent those events. The program may have the engine keep when it switched the webhook on, and the next pass then reports `deliveries_missed`, naming the agent at an agent's address, so a person can review what changed in that span. That needs a module whose program [sets up the webhook](../getting-started/configuration.md#a-modules-program) of that address: no pass asks about another one.
 
 ## The delivery memory
 

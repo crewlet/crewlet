@@ -183,9 +183,9 @@ function Attention({ model }: { model: Model }) {
   return (
     <Section spacing="tight" title="Needs a look">
       <div className="int-issues">
-        {owed.map(({ tool, issue }) => (
+        {owed.map(({ tool, issue }, at) => (
           <IssueRow
-            key={`${tool.entry.key}:${issue.key}`}
+            key={`${tool.entry.key}:${issue.key}:${at}`}
             tool={tool}
             issue={issue}
             go={pageOf(tool.entry.key, issue.fix?.intent)}
