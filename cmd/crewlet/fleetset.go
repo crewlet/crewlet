@@ -31,7 +31,8 @@ import (
 const fleetSetUsage = "usage: crewlet fleet set <node-id> <setting>=<value> … [<config.yaml>] [-check] [-now] [-force] [-wait] " +
 	"[-api URL]\n" +
 	"       crewlet fleet set <node-id> -keep [<config.yaml>] [-api URL]\n" +
-	"       crewlet fleet set <setting>=<value> … [<config.yaml>] [-check] [-wait] [-api URL]"
+	"       crewlet fleet set <setting>=<value> … [<config.yaml>] [-check] [-wait] [-api URL]\n" +
+	"A size takes a unit, as stream.tracker_log_max_bytes=16GiB."
 
 // settingsChangedView is its answer: a shape of this command's own, for [brokerView]'s reason.
 type settingsChangedView struct {
@@ -227,14 +228,20 @@ func keptSettings(ctx context.Context, client *nodeClient, node string) (*nodeSe
 func givesSetting(arg string) bool { return !strings.HasPrefix(arg, "-") && strings.Contains(arg, "=") }
 
 // patchOf is settings as the change that gives them: a JSON merge patch (RFC 7396) of a node's file. WHAT READS AS JSON IS
-// SENT AS THAT, so a null takes the setting out of the file, and anything else is sent as the text it is.
+// SENT AS THAT, so a null takes the setting out of the file, a size as its bytes, and anything else as the text it is. A number of
+// bytes in another unit is none of these, and the node would only say that it wants a number.
 func patchOf(settings []string) (map[string]any, error) {
 	patch := map[string]any{}
 	for _, setting := range settings {
 		path, text, _ := strings.Cut(setting, "=")
 		var value any = text
-		if json.Valid([]byte(text)) {
+		switch bytes, is := sizeOf(path, text); {
+		case is:
+			value = bytes
+		case json.Valid([]byte(text)):
 			value = json.RawMessage(text)
+		case config.CountsBytes(path) && text != "" && text[0] >= '0' && text[0] <= '9':
+			return nil, fmt.Errorf("%s can't be %q: give a size in KiB, MiB, GiB or TiB, as 16GiB, or as its number of bytes", path, text)
 		}
 		at, names := patch, strings.Split(path, ".")
 		for i, name := range names {
@@ -286,16 +293,16 @@ func changeSettings(client *nodeClient, node string, patch map[string]any, asks 
 // renderSettingsChange prints what comes to hold something else, what goes for good by it and the warnings it brings. none
 // is what one that isn't given is said to be.
 func renderSettingsChange(w io.Writer, says settingsChangedView, none string) error {
-	value := func(held json.RawMessage) string {
+	value := func(path string, held json.RawMessage) string {
 		if held == nil {
 			return none
 		}
-		return settingText(held)
+		return sizeSaid(path, settingText(held))
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(tw, "SETTING\tWAS\tIS")
 	for _, move := range says.Moves {
-		fmt.Fprintf(tw, "%s\t%s\t%s\n", move.Path, value(move.Before), value(move.After))
+		fmt.Fprintf(tw, "%s\t%s\t%s\n", move.Path, value(move.Path, move.Before), value(move.Path, move.After))
 	}
 	if err := tw.Flush(); err != nil {
 		return err
