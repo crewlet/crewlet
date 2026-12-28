@@ -101,9 +101,6 @@ func TestADeadTalkIsReplaced(t *testing.T) {
 	}
 }
 
-// comeAgain is what a mail server hears where there is no talk.
-const comeAgain = "421 4.3.0 This server can take no email at the moment, try again later"
-
 // WHERE THERE IS NO TALK A MAIL SERVER HEARS THAT IT IS TO COME AGAIN, and nothing of what it
 // says is looked at.
 func TestWhoCannotBeTalkedWith(t *testing.T) {

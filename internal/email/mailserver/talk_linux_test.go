@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -23,80 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/walled"
 )
-
-// caught is an email as a door got it.
-type caught struct {
-	Envelope smtptalk.Envelope
-	Text     string
-	Whole    bool
-}
-
-// porter is a door that says yes, or what it has for a question, and writes down what it was
-// asked. A question is its word, and behind that whom it is about.
-type porter struct {
-	answers map[string]smtptalk.Answer
-	unread  bool                                                      // it answers without a look at the email
-	ponders func(context.Context, *smtptalk.Answer)                   // before it answers to an email that it has read
-	reads   func(context.Context, smtptalk.Envelope, io.Reader) error // in place of the porter
-
-	mu     sync.Mutex
-	asked  []string
-	emails []caught
-}
-
-func (p *porter) ask(what, whom string) smtptalk.Answer {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.asked = append(p.asked, strings.TrimSpace(what+" "+whom))
-	for _, question := range []string{strings.TrimSpace(what + " " + whom), what} {
-		if a, is := p.answers[question]; is {
-			return a
-		}
-	}
-	return smtptalk.Answer{Code: 250, Enhanced: "2.0.0", Text: "Yes"}
-}
-
-func (p *porter) Connect(_ context.Context, client netip.Addr) smtptalk.Answer {
-	return p.ask("connect", client.String())
-}
-
-func (p *porter) Mail(_ context.Context, e smtptalk.Envelope) smtptalk.Answer {
-	return p.ask("mail", e.From.String())
-}
-
-func (p *porter) Rcpt(_ context.Context, to mailtext.Address) smtptalk.Answer {
-	return p.ask("rcpt", to.String())
-}
-
-func (p *porter) Unheard(context.Context) { p.ask("unheard", "") }
-
-func (p *porter) Message(ctx context.Context, e smtptalk.Envelope, message io.Reader) smtptalk.Answer {
-	a := p.ask("message", "")
-	if p.unread {
-		return a
-	}
-	var text bytes.Buffer
-	var err error
-	if p.reads != nil {
-		err = p.reads(ctx, e, message)
-	} else {
-		_, err = text.ReadFrom(message)
-	}
-	p.mu.Lock()
-	p.emails = append(p.emails, caught{e, text.String(), err == nil})
-	p.mu.Unlock()
-	if p.ponders != nil {
-		p.ponders(ctx, &a)
-	}
-	return a
-}
-
-// was is all that it was asked.
-func (p *porter) was() []string {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return slices.Clone(p.asked)
-}
 
 // dialog is a mail server that brings an email, as far as a line at a time.
 type dialog struct {

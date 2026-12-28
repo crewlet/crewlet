@@ -47,8 +47,8 @@ func TestWithoutWallsNoEmailIsOpened(t *testing.T) {
 	later("a hello", err)
 	its, mine := connected()
 	over := make(chan error, 1)
-	go func() { over <- s.Serve(t.Context(), its, at, nil) }() // whose door is not asked
-	if heard, err := io.ReadAll(mine); err != nil || string(heard) != notServed {
+	go func() { over <- s.Serve(t.Context(), its, at, &porter{}) }()
+	if heard, err := io.ReadAll(mine); err != nil || string(heard) != comeAgain+"\r\n" {
 		t.Errorf("a mail server hears %q, %v", heard, err)
 	}
 	later("a talk", <-over)
