@@ -132,8 +132,8 @@ const VendorService = "vendor"
 
 // servicesOf is the company's resolved backends, and which of them this node
 // serves only once restarted, as awaiting reads them off the same company; a
-// nil awaiting names none. emailOn is [config.Company.EmailOn], handed in so
-// that both of its answers are held also by a version that can't run email.
+// nil awaiting names none. emailOn is [config.Company.EmailOn], handed in for
+// the case that holds what is said under each of its answers.
 func servicesOf(c *config.Company, emailOn bool, awaiting func(*config.Company) []string) *OrgServices {
 	tracker := string(c.TrackerBackendFor())
 	if _, connected := c.TrackerConnection(); connected {
