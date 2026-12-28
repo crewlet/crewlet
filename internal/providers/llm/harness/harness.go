@@ -105,6 +105,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/childrun"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 )
 
@@ -223,11 +224,23 @@ type Provider struct {
 	zone *time.Location
 
 	// janitor empties the captures something still held at their child's
-	// end until it lets go ([janitor]): one per provider, ready as it is.
-	janitor janitor
-	// hooks are the captures' seams ([captureHooks]); nil is the platform.
-	// The suite's alone.
-	hooks *captureHooks
+	// end until it lets go: one per provider, ready as it is.
+	janitor childrun.Janitor
+	// hooks are a run's seams; nil is the platform. The suite's alone.
+	hooks *runHooks
+
+	// pages reads the engine's web fetch's pages; nil is the process's reader
+	// ([publicPages]). The suite's alone.
+	pages pageReader
+
+	// toldUnread is where an address that names no host stands, once logged
+	// ([Provider.openGate]): the entry's, whichever of its runs met it.
+	toldUnread *sync.Map
+
+	// box is where the provider's runs go, nil for this machine ([Provider.Boxed]), and
+	// boxNeeds what it has to have for them.
+	box      *Box
+	boxNeeds BoxNeeds
 
 	// now is the clock the bench is read against — time.Now, and a fixed
 	// clock in the suite, which has to watch a window end without waiting
@@ -304,6 +317,7 @@ func New(cfg Config) (*Provider, error) {
 		timeout:          cfg.Timeout,
 		termGrace:        termGrace,
 		slots:            make(chan struct{}, slots),
+		toldUnread:       &sync.Map{},
 		now:              time.Now,
 	}
 	if p.timeout <= 0 {
@@ -395,13 +409,17 @@ func (p *Provider) routeFor(req llm.Request) harnessprofile.Route {
 	return p.profile.RouteFor(req.Agent)
 }
 
-// toolsLine is the profile's sentence after the engine's tools note
-// ([harnessprofile.MCP.PromptLine]), "" for a profile that states none.
-func (p *Provider) toolsLine() string {
-	if p.profile.MCP == nil {
+// toolsNote is what [withHarnessNote] adds on a call with tools: [harnessToolsNote] and
+// the profile's own sentence ([harnessprofile.MCP.PromptLine]). NOTHING IN A BOX, where
+// the harness's own tools are there to be used beside the engine's.
+func (p *Provider) toolsNote() string {
+	switch {
+	case p.box != nil:
 		return ""
+	case p.profile.MCP == nil || p.profile.MCP.PromptLine == "":
+		return harnessToolsNote
 	}
-	return p.profile.MCP.PromptLine
+	return harnessToolsNote + " " + p.profile.MCP.PromptLine
 }
 
 // Complete runs one harness invocation and reads its answer. An entry its
@@ -442,6 +460,9 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 			"harness cannot be handed a seat's tools — declare providers.llm.%s.overrides.mcp, or "+
 			"run seats on another entry and keep this one for text functions", p.harness, p.key))
 	}
+	if req.Tools == nil && p.box != nil {
+		return nil, p.fail(llm.KindFatal, errors.New("a run in a box is one with the engine's tools, and this call has none"))
+	}
 	if len(req.Images) > 0 && p.profile.ImageInput == nil {
 		return nil, p.fail(llm.KindFatal, fmt.Errorf("%w: the %q profile declares no "+
 			"image_input", llm.ErrNoImages, p.harness))
@@ -455,7 +476,10 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 	// it is never both.
 	route := p.routeFor(req)
 	if route.KeepsDefault {
-		req = withHarnessNote(req, p.toolsLine())
+		req = withHarnessNote(req, p.toolsNote())
+	}
+	if p.profile.FetchesThroughProxy() {
+		req = withWebNote(req)
 	}
 	var system string
 	if route.Channel.Declared() {
@@ -491,12 +515,7 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		return nil, sitting
 	}
 
-	var checkout *Checkout
-	if p.signsInWithKey() {
-		checkout, err = p.ws.AcquireForKey(ctx, seat, p.key, callID, p)
-	} else {
-		checkout, err = p.ws.Acquire(ctx, seat, callID, p)
-	}
+	checkout, err := p.checkOut(ctx, seat, callID)
 	if err != nil {
 		// CLASSIFIED, not fatal outright: a seat's generation runs the harness
 		// itself now, so what failed may be a slow host or an unusable
@@ -521,11 +540,29 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		}
 	}()
 
+	if err = p.stateSignIn(ctx, checkout); err != nil {
+		return nil, p.fail(llm.KindFatal, err)
+	}
+
+	gate, err := p.openGate(ctx, seat, checkout)
+	if err != nil {
+		return nil, p.fail(llm.KindFatal, err)
+	}
+	defer gate.close()
+
+	given, dir := childEnv(p.profile, checkout, p.callEnv(), p.auth), checkout.Work
+	var boxed *boxedRun
+	if p.box != nil {
+		dir = p.box.Files.Dir
+		if boxed, err = p.inBox(checkout, gate, given); err != nil {
+			return nil, p.fail(llm.KindFatal, &NoBoxError{Cause: err})
+		}
+	}
 	in := invocation{
 		binary:  p.profile.Binary,
 		args:    p.argv(req.Tools != nil),
-		dir:     checkout.Work,
-		env:     buildEnv(p.profile, checkout, p.callEnv(), p.auth),
+		dir:     dir,
+		env:     gate.environ(given),
 		timeout: p.timeout,
 		grace:   p.termGrace,
 		failOn:  p.profile.FailureMarkers,
@@ -537,9 +574,11 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		// A text function's stdout is a line stream when its profile prints
 		// JSONL; a run with tools is told its route's by serveTools.
 		lineStream: p.profile.EffectiveOutput() == harnessprofile.OutputJSONL,
+		box:        boxed,
 		hooks:      p.hooks,
 		janitor:    &p.janitor,
 	}
+	in.args = append(in.args, checkout.says...)
 	if len(req.Images) > 0 {
 		in.args = append(in.args, p.profile.ImageInput.Args...)
 	}
@@ -604,6 +643,11 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 			in.args = append(in.args, strings.ReplaceAll(arg, "{usage_file}", usagePath))
 		}
 	}
+	// THE HARNESS'S OWN LOG, of this run alone, read as the run goes: see
+	// [harnessprofile.LimitLog].
+	var logArgs []string
+	in.spent, logArgs = spentLogIn(p.profile, checkout.Work)
+	in.args = append(in.args, logArgs...)
 	// THE SEAT'S TOOLS, served for this run alone, and the harness told how to
 	// reach them — before the system prompt and the prompt, as the model is.
 	// Closed on every way out, BEFORE the checkout is released (deferred
@@ -712,10 +756,13 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		// the next member is no answer to, so it is fatal. A harness that DID run
 		// comes back as a result whatever happened to it, and [completion]
 		// classifies it by what that was.
+		if boxed != nil {
+			return nil, p.fail(llm.KindFatal, &NoBoxError{Cause: err})
+		}
 		return nil, p.fail(llm.KindFatal, fmt.Errorf("%w: %w", llm.ErrNotRunnable, err))
 	}
 	log.DebugContext(ctx, "harness_call", "provider", p.key, "agent", p.harness, "model", p.model,
-		"seat", seat, "exit", res.exitCode, "elapsed_ms", time.Since(started).Milliseconds())
+		"seat", seat, "exit", res.ExitCode, "elapsed_ms", time.Since(started).Milliseconds())
 	connected := false
 	if tools != nil {
 		// THE RECORD WHOLE, THEN THE RUN RELEASED: every request the record
@@ -723,6 +770,9 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		// which waits for every call still running on it.
 		tools.ran(ctx, res)
 		connected = tools.finish()
+		if boxed != nil {
+			boxed.prose.flush()
+		}
 		reportOffered(ctx, tools.reader.offeredTools())
 		record = tools.events.text()
 	}
@@ -771,7 +821,7 @@ func (p *Provider) complete(ctx context.Context, req llm.Request) (*llm.Completi
 		for _, arg := range p.profile.UsageArgs {
 			args = append(args, strings.ReplaceAll(arg, "{session}", session))
 		}
-		env := buildEnv(p.profile, checkout, p.env, p.auth)
+		env := gate.environ(childEnv(p.profile, checkout, p.env, p.auth))
 		ask := true
 		reportCtx := ctx
 		if tools != nil {
@@ -890,15 +940,18 @@ func (p *Provider) modelInEnv() bool {
 func (p *Provider) completion(
 	ctx context.Context, sent string, res *rawResult, usageDoc string,
 ) (*llm.Completion, error) {
-	p.observeLimits(res.stdout, p.now())
+	p.observeLimits(res.Stdout, p.now())
+	if hit, ok := p.spentPlan(res.spentLine); ok {
+		return nil, p.classified(ctx, hit, hit.Said)
+	}
 	if res.timedOut {
 		return nil, p.fail(llm.KindTimeout, fmt.Errorf(
 			"the harness did not answer within %s — raise timeout_seconds if this model "+
-				"legitimately reasons for longer:\n%s", p.timeout, tail(res.stderr)))
+				"legitimately reasons for longer:\n%s", p.timeout, tail(res.Stderr)))
 	}
 
 	// A RUN THE ENGINE ENDED OVER ITS OUTPUT IS NOT AN ANSWER. Its stdout past
-	// maxOutput, or either stream that ran that far ahead of the engine's
+	// its bound, or either stream that ran that far ahead of the engine's
 	// reading, ended the run where it stood, and everything below would then
 	// parse whatever was kept and hand it back as a completion — a
 	// half-written envelope, a JSON body missing its close, a report cut
@@ -908,24 +961,24 @@ func (p *Provider) completion(
 	// a failure the harness never had. Refused as a SERVER failure so the
 	// fallback chain may try another member and the credential is not
 	// benched: nothing about the prompt was rejected.
-	if res.cut != nil {
-		err := fmt.Errorf("the %s harness's output is incomplete: %w", p.harness, res.cut)
+	if res.Cut != nil {
+		err := fmt.Errorf("the %s harness's output is incomplete: %w", p.harness, res.Cut)
 		// ONLY AN ANSWER PAST ITS BOUND says what the harness printed. A
 		// volume that refused the room ahead, or a reading that fell behind,
 		// says nothing about it, and the cut's own words name the remedy.
-		if res.cut.why == cutBound {
+		if res.Cut.Why == childrun.CutBound {
 			err = fmt.Errorf("%w. No completion comes near %d bytes, so the harness printed "+
 				"something besides one: run `crewlet llm doctor %s` to see what, or point this "+
-				"provider at a model that streams less", err, maxOutput, p.key)
+				"provider at a model that streams less", err, childrun.MaxOutput, p.key)
 		}
 		return nil, p.fail(llm.KindServer, err)
 	}
 
-	out := extract(p.profile, res.stdout)
+	out := extract(p.profile, res.Stdout)
 	// Whether the harness said the run FAILED — a non-zero exit, or its own flag
 	// at the profile's error_paths. It decides where a marker may stand, and
 	// that the call is refused below rather than answered.
-	failed := res.exitCode != 0 || out.failed
+	failed := res.ExitCode != 0 || out.failed
 	// The harness's own report wins over stdout: a profile names one only when
 	// its vendor puts the counts nowhere else. A report that ARRIVED and could
 	// not be read is said out loud, because the counts then fall back to an
@@ -960,12 +1013,12 @@ func (p *Provider) completion(
 	// harness's own failure events ([harnessprofile.MarkerScope]), so stdout
 	// is handed over too, as is whether the run FAILED, which decides where a
 	// sentinel may stand ([classifyMarkers]).
-	said := nonEmpty(out.text, res.stdout)
+	said := nonEmpty(out.text, res.Stdout)
 	if hit, ok := classifyMarkers(p.profile, harnessOutput{
-		said: said, stdout: res.stdout, stderr: res.stderr, record: res.record, failed: failed,
+		said: said, stdout: res.Stdout, stderr: res.Stderr, record: res.record, failed: failed,
 		at: p.now(), zone: p.zone,
 	}); ok {
-		return nil, p.classified(ctx, hit, nonEmpty(hit.Said, firstLine(said, res.stderr)))
+		return nil, p.classified(ctx, hit, nonEmpty(hit.Said, firstLine(said, res.Stderr)))
 	}
 
 	// A RUN THE HARNESS SAYS FAILED, FOR NO REASON A PROFILE RECOGNISES, IS A
@@ -980,9 +1033,9 @@ func (p *Provider) completion(
 	// because only it is known to last; a failure the next call may not meet
 	// must not hold every seat on the node off a working entry.
 	if failed {
-		what := failedRun(p.harness, res.exitCode, out.says)
+		what := failedRun(p.harness, res.ExitCode, out.says)
 		return nil, p.fail(llm.KindServer, fmt.Errorf("%s:\n%s", what,
-			tail(nonEmpty(res.stderr, out.text, res.stdout))))
+			tail(nonEmpty(res.Stderr, out.text, res.Stdout))))
 	}
 	// A RUN NOT SEEN TO ITS END IS A SERVER FAILURE TOO, whatever it printed.
 	// A stdout something the harness left running still held a grace after it
@@ -995,11 +1048,11 @@ func (p *Provider) completion(
 	//
 	// After the markers, which classify on what the vendor SAID: a spent plan
 	// reported on a stdout a helper then held is still a spent plan.
-	if why := res.unfinished(); why != "" {
+	if why := res.Unfinished(); why != "" {
 		return nil, p.fail(llm.KindServer, fmt.Errorf("the %s harness exited 0, but %s:\n%s",
-			p.harness, why, tail(nonEmpty(res.stderr, res.stdout))))
+			p.harness, why, tail(nonEmpty(res.Stderr, res.Stdout))))
 	}
-	if strings.TrimSpace(res.stdout) == "" {
+	if strings.TrimSpace(res.Stdout) == "" {
 		// Exit zero and nothing on stdout AT ALL — no envelope, no
 		// banner, no prose. Checked before the two cases below because
 		// neither can say anything true about output that does not
@@ -1009,7 +1062,7 @@ func (p *Provider) completion(
 		// member, and the entry is not benched.
 		return nil, p.fail(llm.KindServer, fmt.Errorf(
 			"the %s harness exited 0 but printed nothing at all%s",
-			p.harness, stderrDetail(res.stderr)))
+			p.harness, stderrDetail(res.Stderr)))
 	}
 	if !out.located {
 		// THE PROFILE HAS DRIFTED FROM THE HARNESS. The output parsed, but
@@ -1028,7 +1081,7 @@ func (p *Provider) completion(
 				"installed harness, so nothing it printed can be read as the model's "+
 				"reply. Run `crewlet llm doctor %s` and set "+
 				"providers.llm.%s.overrides.text_paths. It printed:\n%s",
-			p.harness, harnessprofile.PathList(p.profile.TextPaths), p.key, p.key, tail(res.stdout)))
+			p.harness, harnessprofile.PathList(p.profile.TextPaths), p.key, p.key, tail(res.Stdout)))
 	}
 	// LOCATED AND EMPTY IS AN ANSWER OF NOTHING, NOT A FAULT. The harness
 	// exited 0, reported no error, and the text path resolved to an empty
@@ -1224,6 +1277,9 @@ const (
 	// [harnessprofile.MarkerScopeEvents] or, for a failed run with tools, by the
 	// profile's [harnessprofile.MCP.FailureEvents].
 	sourceEvent markerSource = "event"
+	// sourceLog is the log the harness writes of a run
+	// ([harnessprofile.LimitLog]).
+	sourceLog markerSource = "log"
 )
 
 // markerHit is what a matched sentinel tells the caller.

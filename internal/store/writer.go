@@ -153,6 +153,9 @@ var tagKeys = map[string]string{
 	// server it was made on, under a key of its own because `server` means
 	// other things on other types.
 	"mcp_server": "mcp_server",
+	// And an order to a node (types.NodeOrdered): the node that was told, under a key
+	// of its own because `node` is the one that took the request.
+	"ordered_node": "ordered_node",
 	// The Dashboard Assistant's CONVERSATION a runtime audit row belongs to
 	// (types.AssistantTurnCompleted, and an approved write the act route
 	// records under the assistant transport), so the Audit log lists every
@@ -384,8 +387,8 @@ func ExtractTags(payload []byte) map[string]string {
 	//
 	// BOTH HALVES OR NOTHING: a backend with no id names no item, and `native:`
 	// would make every such row the same one. The backend is a string, not
-	// checked with [types.WorkBackend.Valid], so a newer peer's unknown tracker
-	// is indexed like a known one.
+	// checked with [types.WorkBackend.Valid]: what an event says is indexed as it
+	// says it.
 	if raw, ok := flat["work_item"]; ok {
 		var item struct {
 			Backend string `json:"backend"`

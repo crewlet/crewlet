@@ -33,7 +33,7 @@ func TestAKeyIsWithinReachAsItsVendorMatchesIt(t *testing.T) {
 		{conf, "eng", true},
 		{conf, "~alice", true},
 		{conf, "~Alice", false},
-		{seataccess.Options{Lane: seataccess.LaneGitHub, ScopeOpen: true}, "acme/anything", true},
+		{seataccess.Options{Lane: robots, ScopeOpen: true}, "acme/anything", true},
 	} {
 		if got := tc.opts.Reaches(tc.entry); got != tc.want {
 			t.Errorf("%s: Reaches(%q) = %v, want %v", tc.opts.Lane, tc.entry, got, tc.want)
@@ -43,7 +43,7 @@ func TestAKeyIsWithinReachAsItsVendorMatchesIt(t *testing.T) {
 	if !slices.Equal(d.Scope, []string{"ENG", "~Bob"}) {
 		t.Errorf("NormalizedFor = %v", d.Scope)
 	}
-	if got := seataccess.ScopeKey(seataccess.LaneGitLab, " Acme/API "); got != "Acme/API" {
+	if got := seataccess.ScopeKey(robots, " Acme/API "); got != "Acme/API" {
 		t.Errorf("another lane's entry = %q, want it trimmed and otherwise as written", got)
 	}
 }
@@ -55,7 +55,7 @@ func TestTheDocumentIsReadAndWrittenInTheVendorsSpelling(t *testing.T) {
 	role := &config.Role{Integrations: config.RoleIntegrations{
 		Jira: &config.RoleJira{Enabled: yes(), ProjectRole: "a", Projects: []string{"eng"}},
 	}}
-	if d, _ := seataccess.DesiredOf(role, seataccess.LaneJira); !slices.Equal(d.Scope, []string{"ENG"}) {
+	if d, _ := seataccess.DesiredOf(nil, role, seataccess.LaneJira); !slices.Equal(d.Scope, []string{"ENG"}) {
 		t.Fatalf("read = %v", d.Scope)
 	}
 	err := seataccess.SetDesired(role, seataccess.LaneConfluence,

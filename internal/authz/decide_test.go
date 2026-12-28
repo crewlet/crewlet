@@ -639,6 +639,17 @@ func TestTheAuthorityTableDecidesEveryClass(t *testing.T) {
 		{"and a colleague does not", personLeading("sam"),
 			authz.ActionTurnSteer, authz.Object{Kind: authz.KindPerson, Owner: "sre"},
 			false, authz.ReasonNotSelf},
+		// A MEET IS STEERED BY WHOEVER STEERS A TURN OF ONE SEAT IN IT, so its rule
+		// is that one's, asked of a seat at a time.
+		{"a lead speaks in a meet their report is in", personLeading("cto"),
+			authz.ActionMeetSteer, authz.Object{Kind: authz.KindPerson, Owner: "sre"},
+			true, authz.ReasonLead},
+		{"a colleague holding every app does not", personLeading("sam", iam.Apps...),
+			authz.ActionMeetSteer, authz.Object{Kind: authz.KindPerson, Owner: "sre"},
+			false, authz.ReasonNotSelf},
+		{"nor does a seat, which speaks in the meets it is in", seat("cto", admin),
+			authz.ActionMeetSteer, authz.Object{Kind: authz.KindPerson, Owner: "sre"},
+			false, authz.ReasonSeatRefused},
 		// THE REQUESTER ANSWERS A RUN THROUGH THE SELF ARM: the tool asks
 		// about the requester's own seat when that is who is calling.
 		{"the requester answers the run they asked for", personLeading("sam"),
@@ -1085,9 +1096,9 @@ func TestANameNobodyResolvedIsDecidedBeforeTheDirectoryIsAsked(t *testing.T) {
 
 // NO LOGIN OR SEAT IS THE OWNER OF AN UNRESOLVED OBJECT.
 //
-// Steering a turn, reading a run's trail, and watching and taking its browser
-// are decided first under [authz.UnresolvedOwner], before the record naming
-// the run's seat is read. No grammar a principal is named in admits it, so
+// Steering a turn or a meet, reading a run's trail or an email, and watching and taking a
+// run's browser are decided first under [authz.UnresolvedOwner], before the record naming
+// the seat is read. No grammar a principal is named in admits it, so
 // the self arm never admits on it; and it is not empty, so the owner-or-lead
 // class reaches its lead arm rather than refusing every caller as unnamed.
 // Mutation: without its parentheses the sentinel is a seat handle; emptied,
@@ -1105,8 +1116,8 @@ func TestNoLoginOrSeatIsTheOwnerOfAnUnresolvedObject(t *testing.T) {
 	}
 	unresolved := authz.Object{Kind: authz.KindPerson, ID: uuid.NewString(),
 		Owner: owner, Unresolved: true}
-	for _, action := range []authz.Action{authz.ActionTurnSteer, authz.ActionSeatTrailRead,
-		authz.ActionBrowserWatch, authz.ActionBrowserControl} {
+	for _, action := range []authz.Action{authz.ActionTurnSteer, authz.ActionMeetSteer,
+		authz.ActionSeatTrailRead, authz.ActionBrowserWatch, authz.ActionBrowserControl, authz.ActionEmailRead} {
 		t.Run(string(action), func(t *testing.T) {
 			t.Parallel()
 			for _, c := range []struct {

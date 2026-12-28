@@ -157,7 +157,7 @@
 // of a take by the reader, so it is offered nowhere the take's admission or
 // the holder's view would refuse it, a park's `box_paused` among them. Who
 // holds the browser now is the store's to answer (`409 browser_held`), and
-// whether a node draining for a shutdown takes it the node's ("The drain").
+// whether a draining node takes it the node's ("The drain").
 // This surface decides the admission, a take's own
 // (iam.SignedInPerson, then [Service.admit]: the verb as named, then on the
 // sealed anchor's seat), on the record the read's decision read, never a copy

@@ -1,0 +1,174 @@
+package host
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"time"
+)
+
+// ticket is a run, or a compile, that waits for its turn.
+type ticket struct {
+	// program is whose run it is, nil for a compile, which takes room instead.
+	program *installed
+	room    int64
+
+	// turn is closed when it has its turn, and worker is then what runs it.
+	turn   chan struct{}
+	worker *process
+}
+
+// take waits for t's turn, which [Host.leave] ends.
+func (h *Host) take(ctx context.Context, t *ticket) error {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return ErrClosed
+	}
+	h.waiting = append(h.waiting, t)
+	h.next()
+	h.mu.Unlock()
+	var err error
+	select {
+	case <-t.turn:
+		return nil
+	case <-ctx.Done():
+		err = ctx.Err()
+	case <-h.stopping:
+		err = ErrClosed
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if at := slices.Index(h.waiting, t); at >= 0 {
+		h.waiting = slices.Delete(h.waiting, at, at+1)
+		h.next()
+		return err
+	}
+	// Its turn came at the same moment.
+	h.left(t)
+	return err
+}
+
+// leave ends t's turn.
+func (h *Host) leave(t *ticket) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.left(t)
+}
+
+func (h *Host) left(t *ticket) {
+	defer h.next()
+	if t.program == nil {
+		h.charged -= t.room
+		return
+	}
+	i := t.program
+	h.charged -= h.limits.run()
+	h.runs--
+	if h.of[i.Module]--; h.of[i.Module] == 0 {
+		delete(h.of, i.Module)
+	}
+	// Its worker may be another by now: this one's ended under it.
+	if i.worker != t.worker {
+		return
+	}
+	if i.runs--; i.runs > 0 || h.closed {
+		return
+	}
+	i.since = time.Now()
+	i.idle = time.AfterFunc(h.limits.idle, func() {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if i.worker == t.worker && i.runs == 0 {
+			h.end(i, errIdle)
+		}
+	})
+}
+
+// next gives a turn to each ticket that can have one. h.mu is held.
+//
+// First come, first served, with one exception: a run of a module that has its half is
+// passed over. One that waits for memory is not, or smaller ones would go past it
+// forever.
+func (h *Host) next() {
+	for at := 0; at < len(h.waiting) && !h.closed; {
+		t := h.waiting[at]
+		need := t.room
+		if i := t.program; i != nil {
+			if h.runs == h.limits.runs {
+				return
+			}
+			if h.of[i.Module] == h.limits.each {
+				at++
+				continue
+			}
+			if need = h.limits.run(); i.worker == nil {
+				need += h.weight(i)
+			}
+		}
+		if !h.room(need, t.program) {
+			return
+		}
+		h.waiting = slices.Delete(h.waiting, at, at+1)
+		h.charged += need
+		if i := t.program; i != nil {
+			h.runs++
+			h.of[i.Module]++
+			if i.idle != nil {
+				i.idle.Stop()
+				i.idle = nil
+			}
+			if i.worker == nil {
+				i.runs = 0
+				i.worker = h.start(i, h.weight(i))
+			}
+			i.runs++
+			t.worker = i.worker
+		}
+		close(t.turn)
+	}
+}
+
+// weight is what a worker of i is charged before it has loaded: what the last one held,
+// or for the first what one may hold.
+func (h *Host) weight(i *installed) int64 {
+	if i.holds > 0 {
+		return i.holds
+	}
+	return h.limits.program
+}
+
+// room is whether the line has need left. Where it has not, idle workers are ended, the
+// longest idle first, until it will have: a worker's memory is given back once it is
+// gone, and [Host.next] is asked again then. h.mu is held.
+func (h *Host) room(need int64, but *installed) bool {
+	for h.charged-h.leaving+need > h.limits.line {
+		var idle *installed
+		for _, i := range h.programs {
+			if i != but && i.worker != nil && i.runs == 0 && (idle == nil || i.since.Before(idle.since)) {
+				idle = i
+			}
+		}
+		if idle == nil {
+			return false
+		}
+		h.end(idle, errCrowded)
+	}
+	return h.charged+need <= h.limits.line
+}
+
+// Why a worker is ended. The first two are of one without a run.
+var (
+	errIdle      = errors.New("it had nothing to do")
+	errCrowded   = errors.New("another module needs its memory")
+	errNotLoaded = errors.New("it did not load")
+)
+
+// end ends i's worker. The next run of i's has a new one. h.mu is held.
+func (h *Host) end(i *installed, why error) {
+	w := i.worker
+	i.worker = nil
+	w.leaving = true
+	h.leaving += w.charge
+	w.end(why)
+}

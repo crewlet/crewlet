@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/gitlet"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -294,6 +295,7 @@ func (l *localEstate) For(ctx context.Context, domain string) (estate.Backend, b
 	}
 	b := l.e.estateBackend(c, l.e.native.Load())
 	b.Answers = func(context.Context) bool { return v.answers(domain) }
+	b.People.Lacks = v.domains[iamdomain.Domain{}.Name()].deferred
 	return b, true
 }
 
@@ -423,6 +425,17 @@ func (l *localEstate) outOfService(ctx context.Context, domains ...string) []str
 	return out
 }
 
+// lacksARecord reports, without waiting, whether this node's copy of domain was
+// found to hold a record this build can't decode. A copy never judged isn't.
+func (l *localEstate) lacksARecord(ctx context.Context, domain string) bool {
+	c := l.e.core.Load()
+	if c == nil || c.log == nil {
+		return false
+	}
+	v, _, _ := l.peek(ctx, c)
+	return v.domains[domain].deferred
+}
+
 // refresh reads the copy's verdict once and stores it, stamped when the read
 // LANDED: stamped when it began, a read slower than [servingRecheck] would be
 // stale on arrival and the next request would read again at once.
@@ -463,9 +476,8 @@ func (l *localEstate) refresh(ctx context.Context, c *core, done chan struct{}) 
 // native halves where the company keeps them (n is nil before one). USAGE
 // ROWS ARE THE CORE'S ([HoldsEstate]), never the native runtime's: a company on
 // vendors hosting no code has none, so usage screens would get endless 503s.
-// WRITES ONLY WHILE THIS NODE PUBLISHES: a maintenance mode is the evidence a
-// capacity operation is established from, so every writer, the core's
-// included, is absent ([Engine.writeSide]) and a write answers "not here".
+// WRITES ONLY WHILE THIS NODE PUBLISHES: in maintenance mode every writer, the
+// core's included, is absent ([Engine.writeSide]) and a write answers "not here".
 // [estate.Backend.Current] is [Engine.admits], read per operation since a
 // backend outlives its posture: a node behind the company's configuration is
 // asked last, so its epoch's chart, units, scope and code limits answer only
@@ -473,7 +485,7 @@ func (l *localEstate) refresh(ctx context.Context, c *core, done chan struct{}) 
 func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 	b := estate.Backend{
 		Usage: usage.Reader{Estate: e.usageEstate()}, Current: e.admits,
-		Reached: e.WaitReached,
+		Reached: e.WaitReached, Beyond: e.beyondEnd,
 		Admits: func(ctx context.Context) bool {
 			ok, refusal := c.log.Established(ctx, true)
 			if !ok && refusal != "" {
@@ -487,11 +499,16 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 	// present.
 	if c.iamReader != nil {
 		b.Identity = c.iamReader
+		b.People = estate.PeopleHalf{Reader: c.iamReader, Fleet: e.FleetTime()}
+	}
+	publishes := e.mode.Publishes()
+	if publishes && c.iamWriter != nil {
+		b.Ends, b.Opens = c.iamWriter, c.iamWriter
+		b.Changes = peopleChanges{writer: c.iamWriter, rows: c.iamReader, fleet: e.FleetTime()}
 	}
 	// THE ARTIFACTS ESTATE, run on every data node from boot, so a node without
 	// `data` reaches it through any data node. Set only where both sides are
 	// (a typed nil reads as present); its WRITER only while this node publishes.
-	publishes := e.mode.Publishes()
 	if c.artifactsReader != nil && c.artifactsWriter != nil {
 		b.Artifacts = estate.ArtifactsHalf{Reader: c.artifactsReader}
 		if publishes {
@@ -509,7 +526,7 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 	// wherever its seat is held, and what it did is recorded and read back at
 	// the next launch through whichever data node answers (ADR-0073).
 	if c.executorReader != nil && c.executorWriter != nil {
-		b.Executor = estate.ExecutorHalf{Reader: c.executorReader}
+		b.Executor = estate.ExecutorHalf{Reader: c.executorReader, Evicted: e.answersEvicted}
 		if publishes {
 			b.Executor.Writer = c.executorWriter
 		}
@@ -537,6 +554,14 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 		b.Advisor = estate.AdvisorHalf{Reader: c.advisorReader}
 		if publishes {
 			b.Advisor.Writer = c.advisorWriter
+		}
+	}
+	// AND THE EMAIL LOG, with email on or off: what came before email was turned
+	// off is still read and erased, from any node.
+	if rows, err := e.emailRows(); err == nil {
+		b.Email = estate.EmailHalf{Reader: rows}
+		if publishes {
+			b.Email.Writer = rows
 		}
 	}
 	if n == nil {

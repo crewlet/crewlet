@@ -41,6 +41,9 @@ type fakeInbox struct {
 	changed chan struct{}
 	closed  bool
 	takes   []string
+	// dues counts the asks whether a note waits, asked closed at the first.
+	dues    int
+	asked   chan struct{}
 	calls   []*sandbox.NoteCall
 	cancels []sandbox.NoteCall
 	reads   [][]string
@@ -54,7 +57,9 @@ type fakeInbox struct {
 	readErr  error
 }
 
-func newFakeInbox() *fakeInbox { return &fakeInbox{changed: make(chan struct{})} }
+func newFakeInbox() *fakeInbox {
+	return &fakeInbox{changed: make(chan struct{}), asked: make(chan struct{})}
+}
 
 func (i *fakeInbox) Take(_ context.Context, event string, call *sandbox.NoteCall) string {
 	i.mu.Lock()
@@ -80,6 +85,17 @@ func (i *fakeInbox) Wait(_ context.Context, after int) ([]mcpbridge.SteerNote, <
 		}
 	}
 	return out, i.changed
+}
+
+// Due reports a note that waits, recording that it was asked and nothing else.
+func (i *fakeInbox) Due(context.Context) (bool, <-chan struct{}) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.dues++
+	if i.dues == 1 {
+		close(i.asked)
+	}
+	return len(i.notes) > 0, i.changed
 }
 
 // Read records the read, or, AS THE CONTRACT SAYS, takes none once the inbox is
@@ -672,6 +688,61 @@ func (p *parkedFence) fence() error {
 	return nil
 }
 
+// A HOOK THAT HOLDS ITS AGENT'S REST IS TOLD WHETHER A NOTE WAITS, AND NOTHING
+// IS TAKEN: held while none does, answered as one comes, false at the hold's end,
+// and the note itself neither named nor served. False for a run whose tools are
+// closed, as its steer_take is answered nothing, and refused to a forged token.
+//
+// Mutations: answer without holding; take or read the notes in the inbox;
+// answer true past the closed tools.
+func TestAHookIsToldWhetherANoteWaitsAndTakesNothing(t *testing.T) {
+	t.Parallel()
+	f := newSteerFixture(t, time.Minute)
+	type said struct {
+		status int
+		body   string
+	}
+	ask := func(url string) said {
+		res, err := f.server.Client().Get(url) //nolint:noctx // the case's own server
+		if err != nil {
+			t.Error(err)
+			return said{}
+		}
+		defer res.Body.Close()
+		raw, _ := io.ReadAll(res.Body)
+		return said{res.StatusCode, strings.TrimSpace(string(raw))}
+	}
+	url := mcpbridge.SteerURL(f.url) + "/waiting"
+	done := make(chan said, 1)
+	go func() { done <- ask(url) }()
+	<-f.inbox.asked
+	// THE ASK FOUND NONE and is held: only the note filed now can answer it true.
+	f.inbox.file(mcpbridge.SteerNote{Seq: 1, ID: "n-1", Message: "use staging"})
+	if got := <-done; got != (said{http.StatusOK, `{"waiting":true}`}) {
+		t.Errorf("a note that came answered %+v, want true, the note not named", got)
+	}
+	if takes, reads := f.inbox.taken(), f.inbox.readIDs(); len(takes) != 0 || len(reads) != 0 {
+		t.Errorf("the ask took %v and read %v, want neither", takes, reads)
+	}
+	forged := f.server.URL + mcpbridge.PathPrefix + "v1.run-1.99999999999.x/steer/waiting"
+	if got := ask(forged); got.status != http.StatusUnauthorized {
+		t.Errorf("a forged token was answered %+v, want 401", got)
+	}
+	// NONE WAITS: false once the hold is over.
+	quiet := newSteerFixture(t, time.Millisecond)
+	if got := ask(mcpbridge.SteerURL(quiet.url) + "/waiting"); got != (said{http.StatusOK, `{"waiting":false}`}) {
+		t.Errorf("with no note the ask answered %+v, want false", got)
+	}
+	// ITS TOOLS CLOSED, a run is told of no note, as its take is handed none.
+	closed := newSteerFixtureWith(t, time.Millisecond, func(s *mcpbridge.Session) {
+		s.Fence = func() error { return errors.New("the seat is leaving") }
+	})
+	closed.inbox.file(mcpbridge.SteerNote{Seq: 1, ID: "n-1"})
+	if got := ask(mcpbridge.SteerURL(closed.url) + "/waiting"); got != (said{http.StatusOK, `{"waiting":false}`}) {
+		t.Errorf("with its tools closed the ask answered %+v, want false", got)
+	}
+}
+
 // A HELD POLL ENDS AT ITS HOLD, with nothing: a gateway between a box and the
 // bridge cuts a request held longer than its own timeout, so the bridge answers
 // first and the poller asks again.
@@ -1108,53 +1179,58 @@ func TestTheNotesRouteReachesTheSessionsHolderThroughTheRelay(t *testing.T) {
 // A poll that arrives after the shutdown is turned away the same way.
 //
 // Mutation: forward the poll under the request's own context, as every call
-// was, and the poll waits out the holder's hold.
+// was, and the poll waits out the holder's hold; or take `waiting` for no poll.
 func TestShutdownLetsGoOfAPollItRelays(t *testing.T) {
 	t.Parallel()
-	fx := newFixture(t)
-	f := newFleet(t, 2, 10*time.Second)
-	entry, holder := f.members[0], f.members[1]
-	for _, m := range f.members {
-		mux := m.server.Config.Handler.(*http.ServeMux)
-		mux.Handle(mcpbridge.SteerPattern, m.bridge.SteerHandler())
+	for _, verb := range []string{"/notes", "/waiting"} {
+		t.Run(verb, func(t *testing.T) {
+			t.Parallel()
+			fx := newFixture(t)
+			f := newFleet(t, 2, 10*time.Second)
+			entry, holder := f.members[0], f.members[1]
+			for _, m := range f.members {
+				mux := m.server.Config.Handler.(*http.ServeMux)
+				mux.Handle(mcpbridge.SteerPattern, m.bridge.SteerHandler())
+			}
+			const hold = time.Minute
+			mcpbridge.HoldPollsFor(holder.bridge, hold)
+			session := &mcpbridge.Session{RunID: "run-1", Launch: "job-1", Handle: "dev", Role: "Engineer",
+				Surface: fx.surface, Ledger: fx.ledger, Steer: newFakeInbox()}
+			route := mcpbridge.SteerURL(f.takeOver(t, holder, session)) + verb
+			poll := func() polled {
+				t.Helper()
+				return pollWith(t.Context(), t, entry.server.Client(), route)
+			}
+			done := make(chan polled, 1)
+			go func() { done <- poll() }()
+			// THE POLL IS HELD AT THE HOLDER, relayed by the entry.
+			time.Sleep(300 * time.Millisecond)
+			select {
+			case got := <-done:
+				t.Fatalf("the relayed poll answered %v before anything happened", got.res)
+			default:
+			}
+			stopped := time.Now()
+			entry.bridge.Shutdown()
+			select {
+			case got := <-done:
+				if got.res == nil || got.res.StatusCode != http.StatusServiceUnavailable {
+					t.Fatalf("the relayed poll answered %v when its node stopped, want a 503", got.res)
+				}
+				wantTurnedAway(t, got, "draining")
+				if took := time.Since(stopped); took > 2*time.Second {
+					t.Errorf("the relayed poll was let go %s after its node stopped, want at once", took)
+				}
+			case <-time.After(hold / 2):
+				t.Fatal("the relayed poll waited out the holder's hold after its node stopped")
+			}
+			after := poll()
+			if after.res == nil || after.res.StatusCode != http.StatusServiceUnavailable || after.took > 2*time.Second {
+				t.Fatalf("a poll after the shutdown answered %v after %s, want a 503 at once", after.res, after.took)
+			}
+			wantTurnedAway(t, after, "draining")
+		})
 	}
-	const hold = time.Minute
-	mcpbridge.HoldPollsFor(holder.bridge, hold)
-	session := &mcpbridge.Session{RunID: "run-1", Launch: "job-1", Handle: "dev", Role: "Engineer",
-		Surface: fx.surface, Ledger: fx.ledger, Steer: newFakeInbox()}
-	route := mcpbridge.SteerURL(f.takeOver(t, holder, session)) + "/notes"
-	poll := func() polled {
-		t.Helper()
-		return pollWith(t.Context(), t, entry.server.Client(), route)
-	}
-	done := make(chan polled, 1)
-	go func() { done <- poll() }()
-	// THE POLL IS HELD AT THE HOLDER, relayed by the entry.
-	time.Sleep(300 * time.Millisecond)
-	select {
-	case got := <-done:
-		t.Fatalf("the relayed poll answered %v before anything happened", got.res)
-	default:
-	}
-	stopped := time.Now()
-	entry.bridge.Shutdown()
-	select {
-	case got := <-done:
-		if got.res == nil || got.res.StatusCode != http.StatusServiceUnavailable {
-			t.Fatalf("the relayed poll answered %v when its node stopped, want a 503", got.res)
-		}
-		wantTurnedAway(t, got, "draining")
-		if took := time.Since(stopped); took > 2*time.Second {
-			t.Errorf("the relayed poll was let go %s after its node stopped, want at once", took)
-		}
-	case <-time.After(hold / 2):
-		t.Fatal("the relayed poll waited out the holder's hold after its node stopped")
-	}
-	after := poll()
-	if after.res == nil || after.res.StatusCode != http.StatusServiceUnavailable || after.took > 2*time.Second {
-		t.Fatalf("a poll after the shutdown answered %v after %s, want a 503 at once", after.res, after.took)
-	}
-	wantTurnedAway(t, after, "draining")
 }
 
 // THE NOTES ROUTE JUDGES A CALL'S HOST AS THE MCP ENDPOINT DOES. A seat's poll

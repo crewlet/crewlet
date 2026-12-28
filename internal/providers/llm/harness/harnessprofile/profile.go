@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -188,6 +189,23 @@ type LimitMarker struct {
 	Reset ResetReading `yaml:",inline"`
 }
 
+// LimitLog has the harness write its log to a file of the run's own, read as the
+// run goes: the first line that is a Refusal and carries a [LimitMarker] ends the
+// run as a spent plan. Antigravity CLI 1.6.4 asks nine times over some 150 s for a
+// spent day, and until the last says so nowhere else (measured).
+//
+// A log that is not written, or whose words changed, ends nothing: the run goes
+// as one without it.
+type LimitLog struct {
+	// Args is the flag naming the file, through `{log_file}`.
+	Args []string `yaml:"args,omitempty"`
+
+	// Refusal is a regular expression, from the line's start, of what the harness
+	// writes of a request of its own that was refused, so that no other line
+	// quoting a marker is one.
+	Refusal string `yaml:"refusal,omitempty"`
+}
+
 // ResetReading says where a vendor's limit report names the instant the limit
 // lifts, and how to read it: the text after Separator, as Unit.
 //
@@ -347,6 +365,133 @@ const (
 // Valid reports whether t is a stance this package knows.
 func (t LocalTools) Valid() bool {
 	return t == LocalToolsDenied || t == LocalToolsVendorDefault
+}
+
+// HostTools states every tool of the harness's own that a call on the engine
+// host may be offered: its web tools, and what no switch of the vendor's
+// removes. The daily check holds each harness's newest release to it
+// (internal/harnesscheck), so a tool a release adds is found the day it ships.
+//
+// THE RULE IS WHAT A TOOL CAN REACH, not that it runs: nothing offered may start
+// a program on the engine host, write or return a file there, or open a
+// connection beside the web tools the call was given. A leftover inside that
+// rule is named with its reason; one outside it is switched off, or the profile
+// serves no call.
+type HostTools struct {
+	// Web is the harness's web tools, by the names its model is offered them.
+	Web []string `yaml:"web,omitempty"`
+	// Fetch is what keeps the harness's web fetch to the public internet.
+	Fetch HostFetch `yaml:"fetch,omitempty"`
+	// Leftovers is every other tool that may be on offer.
+	Leftovers []Leftover `yaml:"leftovers,omitempty"`
+}
+
+// HostFetch is what keeps a harness's own web fetch, whose address its model
+// chooses, off the engine's network.
+type HostFetch string
+
+const (
+	// FetchProxied is a harness that sends every request through the proxy it is
+	// told of, loopback included, so the engine's holds it (package webgate).
+	FetchProxied HostFetch = "proxied"
+	// FetchRefused is a harness that refuses such an address itself.
+	FetchRefused HostFetch = "refused"
+	// FetchEngine is a harness whose own fetch neither holds, so it is off, and a
+	// run with tools is offered the engine's in its place.
+	FetchEngine HostFetch = "engine"
+)
+
+// Valid reports whether f is a value this package knows.
+func (f HostFetch) Valid() bool { return f == FetchProxied || f == FetchRefused || f == FetchEngine }
+
+// FetchesThroughProxy reports whether a call of this profile runs behind the
+// engine's proxy: its web is on, and a proxy is what holds its fetch.
+func (p *Profile) FetchesThroughProxy() bool {
+	return p.HostTools != nil && p.HostTools.Fetch == FetchProxied && p.EffectiveWebTools() == WebToolsAllowed
+}
+
+// FetchesThroughEngine reports whether a call of this profile with tools is
+// offered the engine's own web fetch: its web is on, and its harness's is off.
+func (p *Profile) FetchesThroughEngine() bool {
+	return p.HostTools != nil && p.HostTools.Fetch == FetchEngine && p.EffectiveWebTools() == WebToolsAllowed
+}
+
+// Leftover is tools no switch removes, and why they may stay: what they reach.
+// The doctor prints both.
+type Leftover struct {
+	Names []string `yaml:"names"`
+	Why   string   `yaml:"why"`
+}
+
+// HostToolNames is every tool of the harness's own a call of this profile may be
+// offered under its web stance, and whether the profile says.
+func (p *Profile) HostToolNames() ([]string, bool) {
+	if p.HostTools == nil {
+		return nil, false
+	}
+	var out []string
+	switch p.EffectiveWebTools() {
+	case WebToolsAllowed:
+		out = append(out, p.HostTools.Web...)
+	case WebToolsSearch:
+		if p.WebSearch != nil {
+			out = append(out, p.WebSearch.Tool)
+		}
+	case WebToolsDenied:
+	}
+	for _, left := range p.HostTools.Leftovers {
+		out = append(out, left.Names...)
+	}
+	return out, true
+}
+
+// clone is a copy sharing nothing.
+func (h *HostTools) clone() *HostTools {
+	if h == nil {
+		return nil
+	}
+	out := &HostTools{Web: slices.Clone(h.Web), Fetch: h.Fetch, Leftovers: slices.Clone(h.Leftovers)}
+	for i := range out.Leftovers {
+		out.Leftovers[i].Names = slices.Clone(out.Leftovers[i].Names)
+	}
+	return out
+}
+
+// HostSettings is the settings files of the machine's administrator, which a
+// harness reads: a model gateway one names is where its calls go, so the engine's
+// proxy admits the addresses they name as it does the entry's ([FetchProxied]). A
+// variable that moves such a file (Qwen Code has two) is not followed.
+type HostSettings struct {
+	// Files are their absolute paths on every system, lowest first: each may be a
+	// pattern ([path/filepath.Match]) for a directory's, read in name order.
+	Files []string `yaml:"files"`
+
+	// Whole is a harness that names a gateway outside the files' `env` too, so
+	// their whole text is read for addresses. The `env` is read of every harness.
+	Whole bool `yaml:"whole,omitempty"`
+}
+
+// clone is a copy sharing nothing.
+func (h *HostSettings) clone() *HostSettings {
+	if h == nil {
+		return nil
+	}
+	return &HostSettings{Files: slices.Clone(h.Files), Whole: h.Whole}
+}
+
+// validateHostSettings holds a host_settings block to its shape.
+func (p *Profile) validateHostSettings(add func(string, ...any)) {
+	if p.HostSettings == nil {
+		return
+	}
+	if len(p.HostSettings.Files) == 0 {
+		add("host_settings names no files")
+	}
+	for i, file := range p.HostSettings.Files {
+		if _, err := filepath.Match(file, ""); err != nil || !filepath.IsAbs(file) {
+			add("host_settings.files[%d] is %q: give an absolute path, or a pattern of one", i, file)
+		}
+	}
 }
 
 // WebTools says whether a run keeps the harness's OWN web tools (fetch and
@@ -677,6 +822,10 @@ type SystemPromptFile struct {
 	// prompt. Empty writes the prompt alone.
 	Template string `yaml:"template,omitempty"`
 
+	// Escape is how the prompt is written for a harness that fills in names of
+	// its own across the whole file, the engine's text included ([Escape]).
+	Escape Escape `yaml:"escape,omitempty"`
+
 	// Discovered says the harness FINDS the file by location instead of being
 	// handed its path ([Discovery]).
 	Discovered Discovery `yaml:"discovered,omitempty"`
@@ -687,6 +836,27 @@ type SystemPromptFile struct {
 	// is no bound. Antigravity CLI cuts an AGENTS.md past 24,000 bytes
 	// (measured on 1.5.30).
 	MaxBytes int `yaml:"max_bytes,omitempty"`
+}
+
+// Escape is how text is written into a file whose names the harness fills in,
+// for the model to read it as it was. Empty writes it as it is.
+type Escape string
+
+// EscapeKimi is for an agent file of Kimi Code's, which fills in each `${name}`
+// it knows, in one pass and with no escape of its own: every `${` is broken by
+// a name an agent file leaves empty, which that pass takes out again (measured
+// on 2.7.2 and 2.11.0). The daily check of its newest release holds it.
+const EscapeKimi Escape = "kimi"
+
+// Valid reports whether e is a known escape, the empty one included.
+func (e Escape) Valid() bool { return e == "" || e == EscapeKimi }
+
+// Write is text as the file is to hold it.
+func (e Escape) Write(text string) string {
+	if e == EscapeKimi {
+		return strings.ReplaceAll(text, "${", "$${role_additional}{")
+	}
+	return text
 }
 
 // Discovery is how a harness comes to read a file it finds by location.
@@ -732,7 +902,11 @@ func (f *SystemPromptFile) CarriesPolicy() bool {
 
 // Render returns the bytes to write for one call's system prompt.
 func (f *SystemPromptFile) Render(system string) string {
-	if f == nil || f.Template == "" {
+	if f == nil {
+		return system
+	}
+	system = f.Escape.Write(system)
+	if f.Template == "" {
 		return system
 	}
 	return strings.ReplaceAll(f.Template, "{system}", system)
@@ -846,6 +1020,15 @@ type Profile struct {
 	// harness's in-box runner. Whatever they start must end by itself and call
 	// no model. Empty for every other harness, whose first start is as any.
 	PrepareArgs []string `yaml:"prepare_args,omitempty"`
+
+	// ProviderNamesArgs run [ProviderNamesScript], its path and the names after
+	// them, for a harness that knows a provider by several names: a call on the
+	// host whose settings use one this build does not know asks whose it is.
+	ProviderNamesArgs []string `yaml:"provider_names_args,omitempty"`
+
+	// ProviderArgs name a call's provider on its command, {provider} substituted, where the call
+	// says one ([HostSignIn.Says]).
+	ProviderArgs []string `yaml:"provider_args,omitempty"`
 
 	// CompleteArgs is the argv of one completion, before ModelArgs and
 	// before the prompt. Lists replace wholesale on override: merging two
@@ -1167,6 +1350,10 @@ type Profile struct {
 	// LimitMarkers recognise a spent subscription by the vendor's words.
 	LimitMarkers []LimitMarker `yaml:"limit_markers,omitempty"`
 
+	// LimitLog is the harness's own log of a run, for one that says of a spent
+	// plan only there while it goes on asking ([LimitLog]). Nil reads none.
+	LimitLog *LimitLog `yaml:"limit_log,omitempty"`
+
 	// AuthMarkers recognise an expired login.
 	AuthMarkers []AuthMarker `yaml:"auth_markers,omitempty"`
 
@@ -1209,6 +1396,10 @@ type Profile struct {
 	// place of is read off it ([Profile.SignIns]). Every variable a runner
 	// declares to sign a run in is in it or in the lists above.
 	SignInRoutes []SignInRoute `yaml:"sign_in_routes,omitempty"`
+
+	// AddressFiles are the files of the harness's own settings that may name a
+	// provider's address ([AddressFile]).
+	AddressFiles []AddressFile `yaml:"address_files,omitempty"`
 
 	// ProviderNamedBy is what names the route a run's model is on, for a harness
 	// of many providers: [ProviderNamedByModel], or a variable. Empty where
@@ -1279,9 +1470,21 @@ type Profile struct {
 	// would also cut the web. Printed by the doctor beside the probe.
 	LocalToolsNote string `yaml:"local_tools_note,omitempty"`
 
+	// HostTools is every tool of the harness's own a call on the engine host may
+	// be offered ([HostTools]). Nil is unsaid, which the doctor reports.
+	HostTools *HostTools `yaml:"host_tools,omitempty"`
+
+	// HostSettings is the settings of the machine's administrator, which the
+	// harness reads beside its entry's ([HostSettings]).
+	HostSettings *HostSettings `yaml:"host_settings,omitempty"`
+
 	// ToolsOff is how the run is left with NO tool of its own, by construction
 	// in its argv, or nil where no measured way exists ([ToolsOff]).
 	ToolsOff *ToolsOff `yaml:"tools_off,omitempty"`
+
+	// Boxed is how the harness runs with its own tools in a closed box, or nil where
+	// no measured way exists ([Boxed]).
+	Boxed *Boxed `yaml:"boxed,omitempty"`
 
 	// SeedFiles are settings files written before a call, for vendors taking
 	// tool policy from a file ([SeedFile]).
@@ -1883,6 +2086,7 @@ func (p *Profile) problems() []string {
 		}
 		m.Reset.validate(fmt.Sprintf("limit_markers[%d]", i), add)
 	}
+	p.validateLimitLog(add)
 	p.validateLimitEvents(add)
 	p.validatePlanRead(add)
 	p.validateModelRead(add)
@@ -1946,7 +2150,10 @@ func (p *Profile) problems() []string {
 			"denial the vendor lacks")
 	}
 	p.validateWebStance(add)
+	p.validateHostTools(add)
+	p.validateHostSettings(add)
 	p.validateToolsOff(add)
+	p.validateBoxed(add)
 	p.validateImageInput(add)
 	for i, f := range p.SeedFiles {
 		if strings.TrimSpace(f.Path) == "" {
@@ -2131,6 +2338,50 @@ func (p *Profile) validateImageInput(add func(string, ...any)) {
 	}
 	if p.EffectivePromptMode() != PromptStdin {
 		add("image_input needs prompt_mode stdin: the message carrying the images is written there")
+	}
+}
+
+// validateHostTools holds a host_tools block to its shape: each tool named once,
+// each leftover with its reason, and no web tool where the profile has none.
+func (p *Profile) validateHostTools(add func(string, ...any)) {
+	h := p.HostTools
+	if h == nil {
+		return
+	}
+	if p.NoWebTools && len(h.Web) > 0 {
+		add("host_tools.web names %s, but no_web_tools says the harness has no web tool", strings.Join(h.Web, ", "))
+	}
+	seen := map[string]bool{}
+	named := func(where, name string) {
+		switch {
+		case strings.TrimSpace(name) == "":
+			add("%s holds an empty name", where)
+		case seen[name]:
+			add("%s names %q, which host_tools names already", where, name)
+		}
+		seen[name] = true
+	}
+	for _, name := range h.Web {
+		named("host_tools.web", name)
+	}
+	switch {
+	case h.Fetch == "":
+	case !h.Fetch.Valid():
+		add("host_tools.fetch is %q: use %q, %q or %q", h.Fetch, FetchProxied, FetchRefused, FetchEngine)
+	case len(h.Web) == 0 && h.Fetch != FetchEngine:
+		add("host_tools.fetch is set, but host_tools.web names no web tool")
+	}
+	for i, left := range h.Leftovers {
+		where := fmt.Sprintf("host_tools.leftovers[%d]", i)
+		if len(left.Names) == 0 {
+			add("%s names no tool", where)
+		}
+		if strings.TrimSpace(left.Why) == "" {
+			add("%s.why is empty: say what the tool reaches, since no switch removes it", where)
+		}
+		for _, name := range left.Names {
+			named(where, name)
+		}
 	}
 }
 
@@ -2421,6 +2672,7 @@ func (p *Profile) validateHomePaths(add func(string, ...any)) {
 			}
 		}
 	}
+	p.addressFileFaults(add)
 	for _, name := range slices.Sorted(maps.Keys(p.IdentityKeys)) {
 		if byName[name] == "" {
 			add("identity_keys names %q, which is the file name of no credential_paths entry — "+
@@ -2674,6 +2926,29 @@ func (p *Profile) validateEventMarkers(add func(string, ...any)) {
 	}
 }
 
+// validateLimitLog holds a [LimitLog] to one that can end a run, and only on the
+// harness's own refusal.
+func (p *Profile) validateLimitLog(add func(string, ...any)) {
+	l := p.LimitLog
+	if l == nil {
+		return
+	}
+	if !hasPlaceholder(l.Args, "{log_file}") {
+		add("limit_log.args carries no {log_file} placeholder — there is nothing to " +
+			`substitute the path into, e.g. ["--log-file", "{log_file}"]`)
+	}
+	if _, err := regexp.Compile(l.Refusal); err != nil {
+		add("limit_log.refusal is no regular expression: %v", err)
+	} else if !strings.HasPrefix(l.Refusal, "^") {
+		add("limit_log.refusal %q does not start with ^ — unanchored, a line that quotes "+
+			"a refusal is taken for one", l.Refusal)
+	}
+	if len(p.LimitMarkers) == 0 || p.EffectiveMarkerScope() == MarkerScopeEvents {
+		add("limit_log is set, but no limit_markers are looked for in a line's words " +
+			"(none declared, or marker_scope: " + string(MarkerScopeEvents) + "), so no line of it says the plan is spent")
+	}
+}
+
 // validate holds a reset reading to a unit it can be taken in. what names the
 // declaration, for the message.
 func (r ResetReading) validate(what string, add func(string, ...any)) {
@@ -2837,6 +3112,10 @@ func (ch namedChannel) validate(add func(string, ...any)) {
 	if !ch.File.Discovered.Valid() {
 		add("%s.file.discovered %q (want selected or always, or unset for a file "+
 			"handed over by path)", f, ch.File.Discovered)
+	}
+	if !ch.File.Escape.Valid() {
+		add("%s.file.escape %q (want kimi, or unset for a file the harness reads as "+
+			"it is)", f, ch.File.Escape)
 	}
 	if !ch.WritesFile() {
 		// Not harmless: on a `{system}` channel the identity goes on argv

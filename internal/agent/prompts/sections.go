@@ -4,7 +4,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/org"
@@ -320,20 +319,21 @@ func rosterProfile(s Seat, report *org.Role) []string {
 		// there whatever accounts they hold elsewhere.
 		parts = append(parts, "  - Chat: @"+report.Handle())
 	}
-	if report.Contact != nil {
-		seen := make(map[string]bool)
-		for _, id := range report.Contact.ResolvedIdentities(s.Env) {
-			// One account id can serve several transports (an Atlassian
-			// id covers Jira and Confluence): show it once, under its
-			// first transport, since repeating it reads as two accounts.
-			// Every transport listed must be one a message reaches.
-			if seen[id.ExternalID] {
-				continue
-			}
-			seen[id.ExternalID] = true
-			addressable = true
-			parts = append(parts, "  - "+capitalize(string(id.Transport))+" ID: "+id.ExternalID)
+	seen := make(map[string]bool)
+	for _, id := range report.Contact.ResolvedIdentities(s.Env) {
+		// One account can serve several surfaces (an Atlassian id covers
+		// Jira and Confluence): show it once, under its first, since
+		// repeating it reads as two accounts. By where it is declared and
+		// not by its text, which two people's logins at two apps share.
+		if seen[id.Key] {
+			continue
 		}
+		seen[id.Key] = true
+		parts = append(parts, "  - "+id.Title+" ID: "+id.ExternalID)
+		if id.Mention != "" {
+			parts = append(parts, "  - To mention them on "+id.Title+", write: "+id.Mention)
+		}
+		addressable = addressable || id.Mentionable()
 	}
 	if report.Availability != "" {
 		parts = append(parts, "  - Availability: "+report.Availability)
@@ -385,18 +385,6 @@ func BuildRosterSection(s Seat, r roster) []string {
 	return parts
 }
 
-// capitalize upper-cases the first rune and lower-cases the rest, so it
-// renders "Github ID:": a model reads the label the same either way, and only
-// the id after it has to be exact.
-func capitalize(s string) string {
-	if s == "" {
-		return ""
-	}
-	runes := []rune(strings.ToLower(s))
-	runes[0] = unicode.ToUpper(runes[0])
-	return string(runes)
-}
-
 // BuildHumanColleaguesNote renders the working-with-humans contract, only in
 // an org with a human seat, so pure-agent prompts are unchanged. It tells
 // every agent how human seats behave (external surfaces, asynchronous
@@ -419,17 +407,15 @@ func BuildHumanColleaguesNote(s Seat) []string {
 	if !human {
 		return nil
 	}
-	note := "Seats marked (human) or **human teammate** — `kind: human` in " +
-		"`" + toolname.LookupColleague + "` — are held by people. Reach them with an " +
-		"@-mention on the team's chat or a comment where the work lives, " +
-		"never in a meet, and hand them work by assigning it in the PM " +
-		"tool. They reply asynchronously: give them the full context, " +
-		"then finish your turn — their reply wakes you."
+	note := "Seats marked (human) or **human teammate** (`kind: human` in `" + toolname.LookupColleague +
+		"`) are people. Reach them with an @-mention on the team's chat or a comment where the work " +
+		"lives, never by calling a meet, and hand them work by assigning it in the PM tool. They answer later: " +
+		"give them the whole context and finish your turn, and their reply wakes you."
 	if s.Chatlet {
 		// On the engine's own chat a person answers to their profile's
 		// handle and a DM is a tool of its own: said once, here.
-		note += " On the company's own chat, mention a person by the @handle " +
-			"their profile gives, or message them directly with `" + toolname.SendDM + "`."
+		note += " On the company's own chat, mention them by the @handle their profile gives, or use `" +
+			toolname.SendDM + "`."
 	}
 	return []string{"\n## Human colleagues", note}
 }
@@ -592,25 +578,27 @@ const escalationTool = toolname.CommentOnWorkItem
 // so this says only WHEN to ask, that every question to a person is asked so,
 // a request included (ADR-0100), and that asking ends the branch: a seat that
 // asked and kept going has chosen for the person or waits in a turn that
-// cannot receive the reply, which is a wake.
-//
-// Gated on the tool: a prompt never tells a model to call what it lacks.
-func BuildEscalationSection(availableTools []string) []string {
+// cannot receive the reply, which is a wake. Gated on the tool: a prompt never
+// tells a model to call what it lacks.
+func BuildEscalationSection(availableTools []string, asksNobody bool) []string {
+	const heading = "\n## When a decision is not yours to make"
+	if asksNobody {
+		// WHATEVER THE SURFACE HOLDS, since every such call is refused there: what to
+		// do with the step a person would decide is to leave it undone and say so,
+		// never to choose for them.
+		return []string{heading, "An email started this work, so nobody is asked in it: every question to a " +
+			"person is refused, one for their approval or for access included. Don't choose for them either, and " +
+			"change nothing the work doesn't ask for: finish what doesn't depend on it, and say in `" +
+			toolname.SubmitWork + "` what you left undone and whose decision it is."}
+	}
 	if !slices.Contains(availableTools, escalationTool) {
 		return nil
 	}
 	return []string{
-		"\n## When a decision is not yours to make",
-		"When your work reaches a choice above your authority, one that trades " +
-			"off something your role does not own, or one you are genuinely " +
-			"torn on, ask the person who decides with an `ask` and a " +
-			"`decision` — on the work item with `" + escalationTool + "`, or " +
-			"with `" + toolname.CreateWorkItem + "` when there is no item yet.",
-		"Ask a person EVERY question this way, a request included: offer " +
-			"the answers you expect, with the one you recommend and why.",
-		"Then END THIS TURN BLOCKED ON THAT BRANCH. Do not pick an option " +
-			"yourself and do not wait or poll: finish whatever does not depend " +
-			"on the answer, and stop. Their answer wakes you with the option " +
-			"they chose.",
+		heading,
+		"Ask the person who decides, with an `ask` and a `decision`, on the work item (`" + escalationTool +
+			"`, or `" + toolname.CreateWorkItem + "` where there is none): the answers you expect, the one " +
+			"you recommend and why. Every question to a person goes this way. Don't choose for them: finish " +
+			"what doesn't depend on the answer, then end the turn. Their answer wakes you.",
 	}
 }

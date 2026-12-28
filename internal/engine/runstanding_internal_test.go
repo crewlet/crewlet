@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -97,7 +98,7 @@ func padToTheBound(t *testing.T, across kvtest.Across, turn string) {
 	if i < 0 {
 		t.Fatalf("run %s is not among the runs' standing %v", turn, stood)
 	}
-	if _, changed, err := across.Member.MutateSandboxRun(t.Context(), turn,
+	if _, changed, err := across.Member.MutateSandboxRun(brokertest.LargeWrite(t), turn,
 		func(read coord.Record) (coord.SandboxRunChange, error) {
 			return coord.SandboxRunChange{Put: kvtest.AtTheBound(t, read.Value, 8<<10),
 				Standing: stood[i].Standing}, nil

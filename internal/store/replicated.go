@@ -334,7 +334,7 @@ func (h ReplicatedHandle) Reader() ReplicatedReader { return ReplicatedReader{h:
 // become a writer, by accident or through a statement inside its read: the
 // rule that only an applier writes the replicated estate is then a property
 // of the type such a holder is handed, before any gate reads the code, and
-// the gate that does read it (internal/store's
+// the gate that does read it (internal/storegate's
 // TestOnlyTheApplierWritesTheReplicatedEstate) has only to find who holds the
 // other type.
 type ReplicatedReader struct{ h ReplicatedHandle }

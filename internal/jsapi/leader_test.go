@@ -60,16 +60,18 @@ func leaderServerFor(t *testing.T, opts ...jetstream.JetStreamOpt) (*server.Serv
 // — the one broker every case of this package's own reads stands up.
 func testBroker(t *testing.T, name string) (*server.Server, *nats.Conn) {
 	t.Helper()
-	return testBrokerIn(t, name, brokertest.TempDir(t))
+	return testBrokerIn(t, name, brokertest.TempDir(t), "")
 }
 
 // testBrokerIn is [testBroker] with its store in dir, which a case that starts it
-// again on what it held gives twice.
-func testBrokerIn(t *testing.T, name, dir string) (*server.Server, *nats.Conn) {
+// again on what it held gives twice, its JetStream serving domain, or none where
+// it is empty.
+func testBrokerIn(t *testing.T, name, dir, domain string) (*server.Server, *nats.Conn) {
 	t.Helper()
 	srv, err := server.NewServer(&server.Options{
 		ServerName:        name,
 		JetStream:         true,
+		JetStreamDomain:   domain,
 		DontListen:        true,
 		StoreDir:          dir,
 		JetStreamMaxStore: brokertest.StoreMaxBytes,
@@ -82,16 +84,77 @@ func testBrokerIn(t *testing.T, name, dir string) (*server.Server, *nats.Conn) {
 		srv.Shutdown()
 		t.Fatal("the broker did not become ready")
 	}
-	t.Cleanup(func() {
-		srv.Shutdown()
-		srv.WaitForShutdown()
-	})
+	t.Cleanup(func() { stopIdle(srv) })
 	nc, err := nats.Connect("", nats.InProcessServer(srv))
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
 	t.Cleanup(nc.Close)
 	return srv, nc
+}
+
+// stopIdle stops srv, whose connections are closed, once it has taken every request they
+// sent. One that is still in its queue as it stops may be taken by a worker that runs only
+// then, which finds no JetStream any longer and ends the whole test binary (nats-server
+// v2.15.4, server/jetstream_api.go:1074).
+func stopIdle(srv *server.Server) {
+	for {
+		js, err := srv.Jsz(&server.JSzOptions{})
+		if err != nil || js.API.Inflight == 0 {
+			break // one that a case has stopped already has none
+		}
+		time.Sleep(time.Millisecond) //fixedwait:liveness
+	}
+	srv.Shutdown()
+	srv.WaitForShutdown()
+}
+
+// A READER THAT HEEDS A REFUSAL IS TOLD OF IT AT ONCE, in words that nothing asks again for, and
+// reads as any other where there is none. The one it was made of waits the refusal out still.
+//
+// Mutation: ask again after the refusal, or change the reader it is made of.
+func TestAReaderThatHeedsARefusalIsToldOfIt(t *testing.T) {
+	t.Parallel()
+	srv, leader := leaderServer(t)
+	heeds := leader.Heeding()
+	if msg, err := heeds.Last(t.Context(), "log.a"); err != nil || string(msg.Data) != "held" {
+		t.Fatalf("a read that nobody refuses = %v, %v", msg, err)
+	}
+	held := jsapitest.Hold(t, srv, jsapitest.MsgGet("LOG"))
+	refuse := func() {
+		t.Helper()
+		read, err := held.Next(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := read.Leaderless(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	answers := make(chan error, 1)
+	ask := func(by *jsapi.Leader) {
+		go func() {
+			_, err := by.Last(t.Context(), "log.a")
+			answers <- err
+		}()
+	}
+	ask(heeds)
+	refuse()
+	if err := <-answers; !errors.Is(err, jsapi.ErrRefused) || jsprovision.Leaderless(err) {
+		t.Errorf("a refusal reads as %v, want ErrRefused and nothing to ask again for", err)
+	}
+	ask(leader)
+	refuse()
+	read, err := held.Next(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := read.Pass(); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-answers; err != nil {
+		t.Errorf("a refusal waited out reads as %v", err)
+	}
 }
 
 // A LEADER READ A MEMBER DROPS IS ASKED AGAIN.
@@ -276,6 +339,13 @@ func TestALeaderReadWithNoDeadlineEndsAtItsClientsDefault(t *testing.T) {
 				return err
 			}
 			return m.StreamNames(ctx, func(string) error { return nil })
+		}},
+		{"a consumer names page", jsapitest.ConsumerNames("LOG"), func(ctx context.Context, js jetstream.JetStream) error {
+			m, err := jsapi.NewMeta(js)
+			if err != nil {
+				return err
+			}
+			return m.ConsumerNames(ctx, "LOG", func(string) error { return nil })
 		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

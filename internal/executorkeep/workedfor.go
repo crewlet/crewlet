@@ -16,12 +16,16 @@ const (
 	WorkedForSeat WorkedForKind = "seat"
 	// WorkedForCredential is a credential acting as no seat, by its login.
 	WorkedForCredential WorkedForKind = "credential"
+	// WorkedForOutsider is somebody outside the company who wrote the seat an
+	// email, who has no name here: a name of theirs is theirs to choose.
+	WorkedForOutsider WorkedForKind = "outsider"
 	// WorkedForStranger is somebody the company does not know, who has no name.
 	WorkedForStranger WorkedForKind = "stranger"
 )
 
 // WorkedForKinds is the closed set.
-var WorkedForKinds = []WorkedForKind{WorkedForOwn, WorkedForSeat, WorkedForCredential, WorkedForStranger}
+var WorkedForKinds = []WorkedForKind{WorkedForOwn, WorkedForSeat, WorkedForCredential, WorkedForOutsider,
+	WorkedForStranger}
 
 // Valid reports whether k is one of [WorkedForKinds].
 func (k WorkedForKind) Valid() bool { return slices.Contains(WorkedForKinds, k) }
@@ -32,7 +36,7 @@ type WorkedFor struct {
 	Kind WorkedForKind `json:"kind"`
 
 	// Name is the seat's handle or the credential's login, "" for the seat's
-	// own work and a stranger.
+	// own work, an outsider and a stranger.
 	Name string `json:"name,omitempty" untrusted:"name"`
 }
 

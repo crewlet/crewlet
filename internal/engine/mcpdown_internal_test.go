@@ -15,25 +15,25 @@ import (
 	"github.com/crewlet/crewlet/internal/store/storetest"
 )
 
-// failingAt is ops's Datadog child failing, as a pass in a process started at
+// failingAt is ops's Grafana child failing, as a pass in a process started at
 // since dates it.
 func failingAt(ops uuid.UUID, since time.Time) map[string][]mcpOutcome {
-	return map[string][]mcpOutcome{"ops": {{server: "datadog", seat: ops,
+	return map[string][]mcpOutcome{"ops": {{server: "grafana", seat: ops,
 		err: errors.New(`calling "initialize": Unauthorized`), since: since}}}
 }
 
-// heartbeat is the datadog row a node's status record carries, keeping every
+// heartbeat is the grafana row a node's status record carries, keeping every
 // outage as statusRecordRows does.
 func heartbeat(t *testing.T, e *Engine) coord.MCPServerStatus {
 	t.Helper()
 	rows := e.mcpStatus(t.Context())
 	e.keepMCPDown(t.Context())
 	for _, row := range rows {
-		if row.Server == "datadog" {
+		if row.Server == "grafana" {
 			return row
 		}
 	}
-	t.Fatalf("rows = %+v, want datadog's", rows)
+	t.Fatalf("rows = %+v, want grafana's", rows)
 	return coord.MCPServerStatus{}
 }
 
@@ -72,7 +72,7 @@ func TestAnMCPOutageKeepsItsStartAcrossARestart(t *testing.T) {
 	restarted.keepMCPDown(t.Context())
 
 	// SERVING AGAIN resets it, kept across the next restart too.
-	restarted.mcpSeats = map[string][]mcpOutcome{"ops": {{server: "datadog", seat: ops, tools: 3}}}
+	restarted.mcpSeats = map[string][]mcpOutcome{"ops": {{server: "grafana", seat: ops, tools: 3}}}
 	if row := heartbeat(t, restarted); row.Started != 1 || !row.DownSince.IsZero() {
 		t.Fatalf("a serving instance's row is %+v", row)
 	}

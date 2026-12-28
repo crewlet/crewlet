@@ -2,8 +2,8 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"os"
-	"slices"
 	"sort"
 	"time"
 
@@ -47,17 +47,19 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	if positions, err := r.fleet.Positions(ctx); err == nil {
 		in.Register, in.RegisterReadable = positions, true
 	}
-	// THE LIVE DATA NODES, LISTED ONCE and from the trim's own source — the
-	// gate's own reading ([livePresences]): they are both who the node block
+	nodes := nodesRead{self: r.nodeID, rows: in.Register, rowsRead: in.RegisterReadable, evicted: logEvictions{},
+		now: fleet, ttl: r.leaseTTL, startWithin: r.cfg.RejoinWindow()}
+	// WHERE EVERY NODE IS, READ ONCE and as an eviction is judged
+	// ([Engine.whereAll]): the live data nodes are both who the node block
 	// marks live and the half of every log's counted set that is not the
-	// register ([statelog.ReportInputs.Live]). Listed once for each question,
-	// every node's every tick paid a second certified listing a round trip
-	// after the first, and a screen assembling the set differently from the
-	// gate is how the two come to disagree about a peer. Unread, each log's
-	// mark counts its rows alone.
-	if r.holders != nil {
-		if live, err := r.holders.LiveData(ctx); err == nil {
-			in.Live = live
+	// register ([statelog.ReportInputs.Live]), and a node that is only away
+	// isn't one to evict. A listing for each question would cost every node's
+	// every tick another round trip, and could disagree about a peer.
+	if r.where != nil {
+		at, err := r.where(ctx)
+		in.Live, in.Away, in.PresenceReadable = at.liveData(), at.entries(), err == nil
+		if err == nil {
+			nodes.where = &at
 		}
 	}
 	// AN UNREADABLE FLOOR IS NOT AN ABSENT ONE: a domain whose floor could
@@ -110,12 +112,14 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			d.FirstSeq, d.LastSeq = stats.FirstSeq, stats.LastSeq
 			d.Bytes, d.MaxBytes, d.OldestAge = stats.Bytes, stats.MaxBytes, stats.OldestAge
 			d.StreamReadable = true
+			d.LiveCreatedAt = stats.CreatedAt
 			d.Rebuilt = statelog.IdentityOf(running.runner.KeyedTo(), stats.CreatedAt, true) == statelog.StreamRecreated
 		}
 		// THE TICK'S MEASUREMENT, read back rather than taken: see
 		// [retention.measureRates] for why a report never searches a log.
 		d.BytesPerDay = r.rateOf(name)
 		d.FloorState = statelog.TrimFloorNoneAtGeneration
+		d.TrimStuck = r.trims.stuck(name)
 		floor, published, floorErr := read.row(name)
 		if floorErr != nil {
 			d.FloorState = statelog.TrimFloorUnreadable
@@ -136,6 +140,15 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			// report, except on a log each node re-anchors for itself.
 			d.TrimFloor = floor.Floor
 			d.BlockedSince = floor.BlockedSince
+			if !floor.UnpurgedSince.IsZero() {
+				// TO THE LAST TICK, never to now: nothing was tried since.
+				d.TrimStuck.Owed = floor.At.Sub(floor.UnpurgedSince)
+				d.TrimStuck.Last, d.TrimStuck.By = floor.At, floor.By
+				if floor.By != r.nodeID && d.TrimStuck.Idle <= statelog.TrimStuckAfter {
+					// It runs, so why this node does not run it is no reason.
+					d.TrimStuck.Why = fmt.Sprintf("node %s was refused, so its own alarm and log say why", floor.By)
+				}
+			}
 			d.Decision = decisionOf(floor)
 			d.FloorState = statelog.TrimFloorPublished
 		}
@@ -146,7 +159,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		if healthErr != nil {
 			// THE PROBE'S OWN ANSWER to a health nobody could read.
 			d.NotReady = &statelog.DomainRefusal{
-				Code:   string(statelog.RefuseBrokerUnreachable),
+				Code:   string(statelog.UnreadRefusal(healthErr)),
 				Detail: healthErr.Error(),
 			}
 		} else {
@@ -173,26 +186,33 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 			perLog = append(perLog, tombs)
 			d.EvictionsUnreadable = !read
 			d.Tombstones = tombs
+			if read {
+				nodes.evicted.landed(name, tombs)
+			}
 			d.Clock, _ = readLog(ctx, r.logClockOf(running))
 		} else {
 			d.CarriesNone = true
 		}
 		d.SnapshotSkip = r.skipFor(in.Register, running)
 		// ONE CAUSE, ONE ALARM: a log another alarm names is left out of `apply_lag`,
-		// a halted one, raised or held off, and one that ends below this node's rows,
-		// from its first reading. The worst of the rest, because the reading describes
-		// one NODE: averaging would hide the one log that is behind.
+		// a halted one, raised or held off, one that ends below this node's rows,
+		// from its first reading, and one whose applier keeps failing. The worst of
+		// the rest, because the reading describes one NODE: averaging would hide the
+		// one log that is behind.
 		refuses, judged := running.runner.Judged()
 		if halt, halted := running.runner.Halted(now); halted {
-			d.Stopped = &halt
+			d.Stopped, judged = &halt, true
 		} else if rewind, rewound := running.runner.Rewound(now); rewound {
 			d.Rewound, judged = &rewind, rewind.Ahead
+		}
+		if failing, retrying := running.runner.Retrying(now); retrying && !judged {
+			d.Stopped, judged = &failing, true
 		}
 		if !judged {
 			applyLag = max(applyLag, applyLagOf(health,
 				running.runner.Drain(), running.progress.frozenFor(now)))
 		}
-		r.deferral(&d, running, now)
+		r.remembered(&d, running, now)
 		// THE HEARTBEAT'S OBSERVATION OF THIS LOG'S FLOOR, read back rather
 		// than taken, because its age is an interval between observations —
 		// one taken per poll would make it whatever the poll rate is.
@@ -208,12 +228,9 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 				d.LinearizableReads, d.LinearizableReadsExpected = c.reads, expected
 			}
 		}
-		// THE FIELD THIS LOG'S CEILING IS SET BY, from the register's own
-		// declaration ([capacityBounds]), which `census_drift` names on
-		// the log's line: each log is sized by its own field.
-		if _, ceiling, known := capacityBounds(running.spec.Name); known {
-			d.CeilingField = ceiling.Field
-		}
+		// THE SETTING OF THIS LOG'S CEILING, which its alarms name with the
+		// command that changes it: each log is sized by its own.
+		d.CeilingField = ceilingField(running.domain)
 		// THE POINT THIS LOG'S TRIM COUNTS, under the operator's own
 		// policy and for this log alone — not the newest of every owner,
 		// and not the newest point whatever it covers. Under
@@ -239,16 +256,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	}
 	in.Tombstones = fleetTombstones(perLog)
 
-	// THE CAPACITY WINDOWS, READ ONCE and handed to both the banner and the
-	// alarm, for the lag's reason: two reads a round trip apart could
-	// disagree about whether a window is open, and the report would show one
-	// answer under an alarm evaluated on the other. A log whose window
-	// couldn't be read is named as such ([readWindows]), never read as one
-	// with no window.
-	windows := readWindows(ctx, r.fleet)
-	in.Reading = r.reading(ctx, now, applyLag, r.windows.observe(ctx, now, windows))
-	in.Maintenance = r.openMaintenance(ctx, windows)
-	in.MaintenanceUnread = windows.unread
+	in.Reading = r.reading(ctx, now, applyLag, nodes)
 	return statelog.NewReport(in)
 }
 
@@ -306,20 +314,22 @@ func (r *retention) presentGenerations(ctx context.Context, held []*runningLog,
 	return present, upTo
 }
 
-// deferral fills one log's held record: the oldest this node's applier retains
-// and cannot decode, and how long it has been held.
+// remembered fills what this process's own memory holds of one log: its run of
+// refused reads ([statelog.Reader.RefusedRun]), and the oldest record its applier
+// retains and cannot decode, with how long it has been held.
 //
-// THE MEASURED AGE, from the two facts the copy's judgement reads (the applier
-// holding an undecodable record NOW, the heartbeat's first sighting of it)
-// through the one arithmetic both share ([statelog.DeferredSince.Age]); the
-// grace never stands in for the age, or a rule past the grace would compare it
-// with itself and never fire. NOTHING HERE READS COORDINATION: both facts are
-// this process's memory, so a blip neither clears a firing alarm nor hides a
-// new one. PER LOG, and EVERY log's whatever it declares about seat admission:
-// a deferral past the grace takes that log's copy out of service only
-// ([stateLog.judgeCopy], ADR-0079).
-func (r *retention) deferral(d *statelog.DomainInputs, running *runningLog,
+// THE RECORD'S MEASURED AGE, from the two facts the copy's judgement reads
+// (what the applier holds NOW, the heartbeat's first sighting of it) through
+// the one arithmetic both share ([statelog.DeferredSince.Age]), never the
+// grace, which a rule past it would compare with itself. NOTHING HERE READS
+// COORDINATION, so a blip neither clears an alarm nor hides one. EVERY log's,
+// gating seats or not: each copy is judged alone ([stateLog.judgeCopy]).
+func (r *retention) remembered(d *statelog.DomainInputs, running *runningLog,
 	now time.Time) {
+
+	if running.reader != nil {
+		d.Refused = running.reader.RefusedRun(now)
+	}
 
 	record, holding := running.runner.Deferred()
 	if !holding {
@@ -366,114 +376,6 @@ func fleetTombstones(perLog [][]statelog.Tombstone) []statelog.Tombstone {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].NodeID < out[j].NodeID })
 	return out
-}
-
-// openMaintenance is every capacity operation one read found holding the fleet,
-// the oldest first, as the report shows it.
-//
-// EVERY ONE, oldest first: a window is per log and two can be open at once, each
-// waiting on its own nodes, so one reported alone hid what the other awaited.
-// The alarm still takes the oldest ([oldestWindow]). Read from the register, not
-// this node's coordinator, because whichever node ran the verb opened the
-// operation and every other is merely a PARTICIPANT, so a per-node memory is
-// useless. A log whose window could not be read is the report's
-// `maintenance_unread`, not here.
-func (r *retention) openMaintenance(ctx context.Context, read windowsRead) []statelog.MaintenanceReport {
-	var open []statelog.MaintenanceReport
-	for _, op := range read.open {
-		if r.judge != nil {
-			// UNJUDGED, NOBODY IS WAIVED: each retired participant is then
-			// reported as owing what any participant owes, the block's
-			// sentence says it couldn't judge, and the log says why.
-			var err error
-			op, err = r.judge(ctx, op)
-			r.windows.part(ctx, op.Stream, partRetired, err)
-		}
-		row := statelog.MaintenanceReport{
-			Stream: op.Stream, OperationID: op.OperationID,
-			Phase: string(op.Phase), Attempt: op.Attempt,
-			TargetMaxBytes: op.TargetMaxBytes, OriginalMaxBytes: op.OriginalMaxBytes,
-			Since: op.EnteredAt.UTC(), By: op.By, OperatorID: op.OperatorID,
-			Blocked:     op.Blocked,
-			AbandonedBy: op.AbandonedBy,
-		}
-		// WHAT COULDN'T BE READ IS SAID AS THAT, never as a list: a list
-		// formed from nothing named every participant as owing a restart,
-		// or no admission as holding the window, and both surfaces print
-		// either as a fact. ONE READ OF THE ACKNOWLEDGEMENTS serves the
-		// list and the block's sentence, which an abandoned window's seal
-		// decides ([statelog.BlockedDetail]).
-		acks, err := windowAcks(ctx, r.fleet, op)
-		r.windows.part(ctx, op.Stream, partAcks, err)
-		row.AcksUnread = err != nil
-		if err == nil {
-			row.ParticipantsMissing = outstanding(op, acks)
-		}
-		row.BlockedDetail = statelog.BlockedDetail(op, acks, err)
-		held, err := holdingAdmissions(ctx, r.fleet, op)
-		r.windows.part(ctx, op.Stream, partAdmissions, err)
-		row.AdmissionsBlocking, row.AdmissionsUnread = held, err != nil
-		open = append(open, row)
-	}
-	return open
-}
-
-// outstanding names the participants the window's next step is still waiting
-// for: at `opened`, those with no restart into a maintenance mode recorded
-// ([statelog.BaselineMissing], what the baseline reads); from the baseline to
-// the seal, those whose acknowledgement the seal does not take yet
-// ([statelog.SealOutstanding], the seal's own rule); and once sealed, nobody,
-// since the verify and the release wait on no node. The seal's rule alone is
-// wrong elsewhere: at `opened` it names every node though the next step is the
-// operator's, and at `sealed` or `confirmed` it would name a node restarted
-// after the seal. FORMED ONLY FROM ACKNOWLEDGEMENTS THAT WERE READ: an
-// unreadable register answered as everyone or as "nobody" misdirects an
-// operator, so the report says it couldn't read them ([windowAcks]).
-func outstanding(op coord.MaintenanceOperation, acks []coord.MaintenanceAck) []string {
-	switch op.Phase {
-	case coord.PhaseSealed, coord.PhaseConfirmed:
-		return nil
-	case coord.PhaseOpened:
-		return statelog.BaselineMissing(op, acks)
-	}
-	return statelog.SealOutstanding(op, acks)
-}
-
-// windowAcks reads a window's acknowledgements where anything about it reads
-// them: every phase before the seal holds, which is what [outstanding] and an
-// abandoned window's sentence judge. Once it has sealed nothing does, and none
-// is read.
-func windowAcks(ctx context.Context, fleet coord.Fleet,
-	op coord.MaintenanceOperation) ([]coord.MaintenanceAck, error) {
-
-	switch op.Phase {
-	case coord.PhaseSealed, coord.PhaseConfirmed:
-		return nil, nil
-	}
-	if fleet == nil {
-		return nil, errNoFleet
-	}
-	return fleet.MaintenanceAcks(ctx, op.Stream)
-}
-
-// holdingAdmissions names the nodes whose admission keeps a window at `opened`
-// from sending anything ([statelog.AdmissionBlocks]), and none past it, where
-// no step reads one. An unreadable register is an error rather than nobody: an
-// empty list reads as nothing holding the window.
-func holdingAdmissions(ctx context.Context, fleet coord.Fleet,
-	op coord.MaintenanceOperation) ([]string, error) {
-
-	if op.Phase != coord.PhaseOpened {
-		return nil, nil
-	}
-	if fleet == nil {
-		return nil, errNoFleet
-	}
-	admissions, err := fleet.Admissions(ctx)
-	if err != nil {
-		return nil, err
-	}
-	return statelog.AdmissionBlocks(admissions, op.Waived()), nil
 }
 
 // decisionOf turns a published floor back into the decision that wrote it.
@@ -539,11 +441,10 @@ func (r *retention) replica() statelog.ReplicaReport {
 //
 // A FIELD THIS NODE CANNOT MEASURE IS LEFT AT ITS ZERO VALUE, which every
 // condition reads as "nothing to report" rather than as "at the floor" — see
-// [statelog.Reading]. That is what lets a node with no recorder, no search
-// backend and no maintenance in flight evaluate the same table as one with all
-// three.
+// [statelog.Reading]. That is what lets a node with no recorder and no search
+// backend evaluate the same table as one with both.
 func (r *retention) reading(ctx context.Context, now time.Time,
-	applyLag time.Duration, windows []judgedWindow) statelog.Reading {
+	applyLag time.Duration, nodes nodesRead) statelog.Reading {
 
 	out := statelog.Reading{ApplyLag: applyLag}
 	// WHAT IS UP NOW, so an alarm that clears past its raise is judged against
@@ -586,7 +487,10 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 	measures := r.measures()
 	window := measures.window()
 	measures.read(ctx, &out, now, window)
-	oldestWindow(now, windows, &out)
+	if r.issuer != nil {
+		r.issuer(&out)
+	}
+	nodes.reading(now, &out)
 	r.observed(&out, window)
 	// HOW FAR THIS NODE'S CLOCK, AND THE BROKER MEMBER'S, STAND FROM THE
 	// FLEET'S, as the position heartbeat last measured them — read back,
@@ -599,34 +503,7 @@ func (r *retention) reading(ctx context.Context, now time.Time,
 // measures is this node's own measures as [nodeMeasures] reads them.
 func (r *retention) measures() nodeMeasures {
 	return nodeMeasures{db: r.db, metrics: r.metrics, objectives: r.objectives, boxes: r.boxes,
-		volumes: r.volumes}
-}
-
-// oldestWindow is the oldest capacity window the alarm judges open.
-//
-// THE OLDEST, because the alarm is about how long publishing has been stopped
-// and two open operations do not stop it twice. JUDGED, not merely read
-// ([windowWatch.observe]): a window this node last read open and can't read
-// now is still the window it knows of, AS OLD AS IT WAS WHEN THAT READ
-// ANSWERED, never aged on this node's clock since. Aged, a window last read
-// open at 59 minutes crossed the hour during a two-minute blip and raised the
-// alarm about a window that might have closed meanwhile. So a blip neither
-// clears a firing alarm nor raises one, and the detail says when the figure
-// was read.
-func oldestWindow(now time.Time, windows []judgedWindow, out *statelog.Reading) {
-	for _, w := range windows {
-		if w.op.EnteredAt.IsZero() {
-			continue
-		}
-		if since := w.readAt.Sub(w.op.EnteredAt); since > out.MaintenanceOpenFor {
-			out.MaintenanceOpenFor, out.MaintenancePhase = since, string(w.op.Phase)
-			out.MaintenanceStream = w.op.Stream
-			out.MaintenanceUnreadable, out.MaintenanceReadAgo = w.unreadable, 0
-			if w.unreadable {
-				out.MaintenanceReadAgo = now.Sub(w.readAt)
-			}
-		}
-	}
+		settings: r.settings, volumes: r.volumes}
 }
 
 // applyLagOf is how far behind one log is for the alarm table: by the request
@@ -716,21 +593,10 @@ func (r *retention) observed(out *statelog.Reading, window []metrics.Snapshot) {
 			out.SearchP95 = max(out.SearchP95, p95Duration(snapshot))
 		case metrics.StatelogRecordsGated:
 			out.RecordsGated += int(snapshot.Total)
+		case metrics.StatelogRecordsMalformed:
+			out.RecordsMalformed += int(snapshot.Total)
 		case metrics.TrackerFeedUnreadable:
 			out.FeedUnreadable += int(snapshot.Total)
-		case metrics.StatelogReadRefusals:
-			// ANY REFUSAL AT ALL IS ONE, and the alarm's own
-			// condition is a DURATION rather than a count — so what
-			// this contributes is "there are refusals", and the
-			// tracker beside it is what turns that into how long
-			// they have been going on.
-			//
-			// NOT ONE ANOTHER ALARM NAMES, decided as the read was refused
-			// ([statelog.Runner.NamedBy]): judged against the log's state now,
-			// a day's refusals would raise this alarm when that stop ends.
-			if snapshot.Total > 0 && !refusalIsOrdinaryLag(snapshot) && !refusalIsNamed(snapshot) {
-				out.RefusalsSince = max(out.RefusalsSince, statelog.RefusalAlarmFloor)
-			}
 		}
 	}
 }
@@ -752,8 +618,8 @@ type logCensus struct {
 // enforces, never the Tier A figure this node would CREATE the stream with
 // ([stateLog.specOf]), which an existing stream ignores: a raised
 // `stream.code_log_max_bytes` would grow the census and silence the alarm, a
-// `crewlet retention set-capacity` resize would leave it stale, and unset it is
-// each node's own disk-derived figure, so two nodes would judge one log apart.
+// change for the whole fleet would leave it stale, and unset it is each node's
+// own disk-derived figure, so two nodes would judge one log apart.
 func (c logCensus) expectedAt(holds uint64, read bool, minAge time.Duration) (int, bool) {
 	census := c.census
 	if c.clients != nil {
@@ -826,21 +692,4 @@ func (r *retention) census(running []*runningLog) map[string]logCensus {
 // caller could spell differently from the budget it is compared with.
 func p95Duration(s metrics.Snapshot) time.Duration {
 	return time.Duration(s.Quantile(0.95) * float64(time.Millisecond))
-}
-
-// refusalIsOrdinaryLag reports whether a refusal series is one a caller only
-// has to wait out.
-//
-// FROM THE CODE'S OWN CLASSIFICATION rather than from a list written here: the
-// alarm exists to separate a fault from a wait, and a second list of which
-// codes are waits is a second answer that drifts from the first. The names
-// come off the series' own attribute, which is what the recorder wrote.
-func refusalIsOrdinaryLag(s metrics.Snapshot) bool {
-	code := statelog.ReadRefusal(s.Attrs["code"])
-	return code == statelog.RefuseBehind || code == statelog.RefuseTooStale
-}
-
-// refusalIsNamed reports whether another alarm said why these reads were refused.
-func refusalIsNamed(s metrics.Snapshot) bool {
-	return slices.Contains(statelog.Kinds(), statelog.Kind(s.Attrs["alarm"]))
 }

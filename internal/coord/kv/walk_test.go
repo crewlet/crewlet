@@ -247,23 +247,20 @@ func TestAnAbandonedWalkLeavesNoConsumer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stream: %v", err)
 	}
-	info, err := stream.Info(ctx)
-	if err != nil {
-		t.Fatalf("stream info: %v", err)
-	}
-	if info.State.Consumers != 0 {
-		names := []string{}
-		for name := range stream.ListConsumers(ctx).Info() {
-			names = append(names, name.Name)
+	// ASKED UNTIL IT IS GONE, since no listing waits for the broker's word that
+	// it is ([bucketWatcher.Stop]).
+	pollUntil(t, "the abandoned walk's consumer to be removed", func() bool {
+		info, err := stream.Info(ctx)
+		if err != nil {
+			t.Fatalf("stream info: %v", err)
 		}
-		t.Errorf("the abandoned walk left %d consumer(s) on %s: %s",
-			info.State.Consumers, stream.CachedInfo().Config.Name, strings.Join(names, ", "))
-	}
+		return info.State.Consumers == 0
+	})
 }
 
 // A FAILED LISTING NAMES THE LISTING, not the bucket it lives in: eight key
 // classes share the positions register, and "read crewlet_positions" names
-// none of the trim floors, trim holds or maintenance acknowledgements, three
+// none of the trim floors, trim holds or admissions, three
 // very different outages.
 func TestAFailedListingNamesTheListingRatherThanTheBucket(t *testing.T) {
 	t.Parallel()

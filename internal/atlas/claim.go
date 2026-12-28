@@ -551,6 +551,14 @@ func (c Claim) validateFact() error {
 	if c.Source.Kind == SourceCode && f.Spec().Meaning {
 		return fmt.Errorf("a repository's files never set %s: a person decides it", f)
 	}
+	if f == FactVendor && !c.Denied && !Vendor(c.Value.Text).Known() {
+		// A VENDOR THE ENGINE DOES NOT KNOW IS A CONNECTION'S OWN WORD: a person
+		// or an agent picks from the set, so one vendor has one spelling.
+		switch c.Source.Kind {
+		case SourcePerson, SourceAgent, SourceCode:
+			return fmt.Errorf("%s: %w: a word is %s", f, ErrInvalid, words.Or(Vendors))
+		}
+	}
 	v, err := f.Value(c.Value.Text)
 	if err != nil {
 		return err

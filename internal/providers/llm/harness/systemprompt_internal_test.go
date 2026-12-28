@@ -338,15 +338,20 @@ func TestTheHarnessNoteOpensATranscriptsSystemSection(t *testing.T) {
 				// own (see prompt_test.go), so the note is asked of the
 				// system message it is written into.
 				req.Tools = newTestHost(t)
-				got := withHarnessNote(req, "").Messages[0].Content
-				if want := harnessNote + harnessToolsNote + "\n\n" + identity; got != want {
-					t.Errorf("the system message is %q, want the note, the tools sentence and "+
-						"then the seat's prompt", got)
-				}
 				const line = "Read each schema first."
-				got = withHarnessNote(req, line).Messages[0].Content
-				if want := harnessNote + harnessToolsNote + " " + line + "\n\n" + identity; got != want {
-					t.Errorf("the system message is %q, want the profile's line after the tools sentence", got)
+				own := harnessprofile.Profile{MCP: &harnessprofile.MCP{PromptLine: line}}
+				for what, one := range map[string]struct {
+					p    *Provider
+					want string
+				}{
+					"the tools sentence":                           {&Provider{}, harnessToolsNote},
+					"the profile's line after it":                  {&Provider{profile: own}, harnessToolsNote + " " + line},
+					"in a box, whose harness has its own, no word": {&Provider{profile: own, box: &Box{}}, ""},
+				} {
+					got := withHarnessNote(req, one.p.toolsNote()).Messages[0].Content
+					if want := harnessNote + one.want + "\n\n" + identity; got != want {
+						t.Errorf("the system message is %q, want the note, %s and then the seat's prompt", got, what)
+					}
 				}
 				return
 			}

@@ -73,6 +73,7 @@ export interface AdvisorFindingSubject {
     | "alarm"
     | "model"
     | "tool_server"
+    | "node"
     | "atlas"
     | (string & {});
   /** Its id within its kind: a handle, `<seat or unit/id>/<schedule>`, a name. */

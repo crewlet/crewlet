@@ -81,10 +81,7 @@ func natsBroker(t *testing.T, domain string) (*server.Server, *nats.Conn) {
 // seedStream creates a stream and publishes messages into it.
 func seedStream(t *testing.T, nc *nats.Conn, name, subject string, messages int) {
 	t.Helper()
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
+	js := backup.SetupClient(t, nc)
 	if _, err := js.CreateOrUpdateStream(t.Context(), jetstream.StreamConfig{
 		Name:     name,
 		Subjects: []string{subject},
@@ -102,10 +99,7 @@ func seedStream(t *testing.T, nc *nats.Conn, name, subject string, messages int)
 // seedBucket creates a coordination-shaped KV bucket with a value in it.
 func seedBucket(t *testing.T, nc *nats.Conn, bucket, key, value string) {
 	t.Helper()
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
+	js := backup.SetupClient(t, nc)
 	kv, err := js.CreateOrUpdateKeyValue(t.Context(), jetstream.KeyValueConfig{Bucket: bucket})
 	if err != nil {
 		t.Fatalf("create bucket %s: %v", bucket, err)
@@ -188,7 +182,7 @@ func service(t *testing.T, db *store.DB, nc *nats.Conn) *backup.Service {
 	t.Helper()
 	fleet := memory.NewFleet()
 	return build(t, backup.Options{
-		Store: db, Estate: backup.HoldsReplicated, Conn: nc, API: jsapi.Embedded(), Timing: soloTiming, NodeID: "node-0", Holds: fleet, Backups: fleet,
+		Store: db, Estate: backup.HoldsReplicated, Conn: nc, API: jsapi.Embedded(), Timing: soloTiming, NodeID: "node-0", Holds: fleet, Register: fleet, Backups: fleet,
 		Now: func() time.Time { return clock },
 	})
 }
@@ -537,7 +531,10 @@ func TestNewRefusesAMissingStoreOrRegister(t *testing.T) {
 		"Logs": {NodeID: "n", Store: db, Estate: held, Holds: fleet, Backups: fleet,
 			Keyring: suiteRing},
 		"Timing": {NodeID: "n", Store: db, Estate: backup.HoldsNodeOnly, Holds: fleet, Backups: fleet,
-			Conn: new(nats.Conn), API: jsapi.Embedded()},
+			Conn: new(nats.Conn), API: jsapi.Embedded(), Register: fleet},
+		// NO NODES' ROWS, on a node that copies the register they are in.
+		"Register": {NodeID: "n", Store: db, Estate: backup.HoldsNodeOnly, Holds: fleet, Backups: fleet,
+			Conn: new(nats.Conn), API: jsapi.Embedded(), Timing: soloTiming},
 		// NO FLEET TIME, on a node whose point every trim ages.
 		"Clock": {NodeID: "n", Store: db, Estate: backup.HoldsNodeOnly, Holds: fleet, Backups: fleet},
 	} {

@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1178,12 +1179,13 @@ func TestALongChatSearchPhraseIsRefusedNamingTheLimit(t *testing.T) {
 }
 
 // THE ANSWER IS RENDERED, and it carries the serving node's denominator, its
-// position and whether its index was still building.
+// position, whether its index was still building and what it left unread.
 //
 // `searched` is what tells "nothing matched" from "nothing was looked at";
 // `building` is what tells "nobody said that" from "the index has not
-// reached it yet", which a reader acts on in opposite ways, and the note
-// says it in words for a reader that shows sentences rather than flags; the
+// reached it yet", which a reader acts on in opposite ways, `cut` from "one
+// search does not read that far back", and the note
+// says both in words for a reader that shows sentences rather than flags; the
 // instant is an instant a client can parse; each hit names its room as the
 // rail does, by name and kind; and an empty answer is an empty list rather
 // than null.
@@ -1191,6 +1193,7 @@ func TestASearchRendersWhatTheServingNodeRanked(t *testing.T) {
 	t.Parallel()
 	index := &stubChatSearch{answer: estate.ChatSearchAnswer{
 		Searched: 2, Building: true,
+		Cut: &search.ChatCut{Words: []string{"acquisition"}, Since: time.Date(2031, 4, 1, 9, 0, 0, 0, time.UTC)},
 		Hits: []search.ChatHit{{
 			MessageID: "m-9", ChannelID: cEng, ThreadRoot: "m-1", Author: "bo",
 			AuthorKind: string(chatlet.AuthorSystem),
@@ -1215,8 +1218,15 @@ func TestASearchRendersWhatTheServingNodeRanked(t *testing.T) {
 			"a half-built index reads as a company that never said the word",
 			got["building"])
 	}
-	if note, _ := got["note"].(string); !strings.Contains(note, "still indexing chat") {
-		t.Errorf("note = %v, want the building index said in words", got["note"])
+	if note, _ := got["note"].(string); !strings.Contains(note, "still indexing chat") ||
+		!strings.Contains(note, `up to 2031-04-01T09:00:00Z that say "acquisition"`) ||
+		!strings.Contains(note, "one room or one person") {
+		t.Errorf("note = %v, want the building index said in words, and what was left unread", got["note"])
+	}
+	unread := map[string]any{"words": []any{"acquisition"}, "since": "2031-04-01T09:00:00Z"}
+	if !reflect.DeepEqual(got["cut"], unread) {
+		t.Errorf("cut = %v, want %v: without it an answer that left messages unread reads as "+
+			"every match", got["cut"], unread)
 	}
 	hits, _ := got["hits"].([]any)
 	if len(hits) != 2 {
@@ -1259,6 +1269,9 @@ func TestASearchRendersWhatTheServingNodeRanked(t *testing.T) {
 	}
 	if _, said := empty["note"]; said {
 		t.Errorf("a search over a caught-up index carried a note: %v", empty)
+	}
+	if _, said := empty["cut"]; said {
+		t.Errorf("a search that left nothing unread said what it cut: %v", empty)
 	}
 }
 
@@ -1480,28 +1493,28 @@ func TestTheCallersFreshnessReachesEveryChatRead(t *testing.T) {
 // OF `chatlet`, and to nobody else.
 //
 // Whether the company runs the engine's own chat at all is every reader's, as
-// the org projection's `services`; which vendors it talks on is the one
+// the org projection's `services`; which vendor's it talks on is the one
 // further fact a screen naming where the company talks needs, and it is Chatlet's disclosure,
 // held to who may read the app as every app's are: a
-// caller without the grant is answered an empty list, never the vendors. A
-// company on the engine's own chat or on none declares no vendor to name.
+// caller without the grant is answered null, never the vendor. A company on
+// the engine's own chat or on none has no vendor to name.
 //
-// Mutation: answer the vendors whatever the grant, or on a company whose chat
+// Mutation: answer the vendor whatever the grant, or on a company whose chat
 // is not a vendor's, and a row below fails.
 func TestTheViewerNamesAVendorChatToAHolderOfChat(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name, doc   string
-		grants      []iam.Grant
-		wantVendors []string
+		name, doc string
+		grants    []iam.Grant
+		want      any
 	}{
-		{"chatlet, to a holder of chatlet", "", []iam.Grant{iam.GrantChatlet}, []string{}},
-		{"none, to a holder of chat", "chat:\n  backend: none\n",
-			[]iam.Grant{iam.GrantChatlet}, []string{}},
+		{"chatlet, to a holder of chatlet", "", []iam.Grant{iam.GrantChatlet}, nil},
+		{"none, to a holder of chat", "integrations:\n  slack: {}\nchat:\n  backend: none\n",
+			[]iam.Grant{iam.GrantChatlet}, nil},
 		{"a vendor, to a holder of chat", "integrations:\n  slack: {}\n",
-			[]iam.Grant{iam.GrantChatlet}, []string{"slack"}},
+			[]iam.Grant{iam.GrantChatlet}, map[string]any{"name": "slack", "title": "Slack"}},
 		{"a vendor, to a seat without it", "integrations:\n  slack: {}\n",
-			[]iam.Grant{iam.GrantWorklet}, []string{}},
+			[]iam.Grant{iam.GrantWorklet}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1519,16 +1532,9 @@ func TestTheViewerNamesAVendorChatToAHolderOfChat(t *testing.T) {
 				t.Errorf("chat_backend = %v: whether the company runs the engine's chat "+
 					"is the org projection's `services`, and a second answer drifts", got["chat_backend"])
 			}
-			vendors, present := got["chat_vendors"].([]any)
-			if !present {
-				t.Fatalf("chat_vendors = %v, want a list — never null", got["chat_vendors"])
-			}
-			names := make([]string, 0, len(vendors))
-			for _, v := range vendors {
-				names = append(names, fmt.Sprint(v))
-			}
-			if !slices.Equal(names, tc.wantVendors) {
-				t.Errorf("chat_vendors = %v, want %v", names, tc.wantVendors)
+			vendor, present := got["chat_vendor"]
+			if !present || !reflect.DeepEqual(vendor, tc.want) {
+				t.Errorf("chat_vendor = %v (present: %v), want %v", vendor, present, tc.want)
 			}
 		})
 	}

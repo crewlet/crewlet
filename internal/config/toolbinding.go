@@ -18,8 +18,8 @@ import (
 // credential, under the key that server reads. The document names none, so no
 // writer can point a seat's tool at a variable anything else reads (D4).
 //
-// No fixed key fits every server (`glab mcp serve` reads GITLAB_TOKEN, another
-// GitLab server GITLAB_PERSONAL_ACCESS_TOKEN): an `mcp_servers` entry declares
+// No fixed key fits every server (one server reads
+// SLACK_BOT_TOKEN, another SLACK_MCP_XOXB_TOKEN): an `mcp_servers` entry declares
 // it ([MCPServer.SeatCredentials]) or the catalogue does ([catalogue.SeatKeysFor]);
 // a per-seat server with neither is reported ([Company.UnboundSeatServers]).
 // BOUND WHERE THE ORG MODEL IS BUILT ([Company.organization]), the one source.
@@ -28,7 +28,7 @@ import (
 // `mcp_servers` entry declares it.
 type SeatCredential struct {
 	// Kind is the integration whose seat credential it is.
-	Kind string `yaml:"kind" json:"kind" js:"required;enum=atlassian|cloudflare|datadog|digitalocean|expo|github|gitlab|google_cloud|scaleway|slack" desc:"Integration whose per-seat credential this server reads."`
+	Kind string `yaml:"kind" json:"kind" js:"required;enum=atlassian|google_cloud|slack" desc:"Integration whose per-seat credential this server reads."`
 
 	// Field is which of the integration's seat credentials: TOKEN or EMAIL
 	// for Atlassian; empty is the integration's credential itself.
@@ -47,8 +47,7 @@ type SeatCredential struct {
 }
 
 // SeatToolFields is each integration's per-seat fields a seat's tool server
-// may read, the credential itself first ([seatFields]). GitHub's is the
-// installation token the engine issues at use, never sealed.
+// may read, the credential itself first ([seatFields]).
 func SeatToolFields(kind string) []string {
 	var out []string
 	for _, f := range seatFields(kind) {
@@ -62,7 +61,7 @@ func SeatToolFields(kind string) []string {
 // SeatCredentialKinds is every integration a server can read a seat
 // credential of.
 func SeatCredentialKinds() []string {
-	return []string{"atlassian", "cloudflare", "datadog", "digitalocean", "expo", "github", "gitlab", "google_cloud", "scaleway", "slack"}
+	return []string{"atlassian", "google_cloud", "slack"}
 }
 
 // SeatCredentialKind is the integration a seat block's lane belongs to:
@@ -106,9 +105,6 @@ func (m *MCPServer) Launch() catalogue.Launch {
 // under on its own transport.
 type BoundSeatKey struct {
 	Kind, Field, Key, Prefix string
-	// Sign is a credential the engine signs each request with and sends
-	// nowhere: Key and Prefix are empty, and no seat's block holds it.
-	Sign bool
 }
 
 // SeatBindings is every seat credential this per-seat server reads: what it
@@ -136,84 +132,12 @@ func (m *MCPServer) SeatBindings() []BoundSeatKey {
 		return nil
 	}
 	for _, k := range keys {
-		if k.Sign {
-			if m.Kind() == TransportHTTP {
-				out = append(out, BoundSeatKey{Kind: kind, Field: k.Field, Sign: true})
-			}
-			continue
-		}
 		key, prefix := k.Env, ""
 		if m.Kind() == TransportHTTP {
 			key, prefix = k.Header, k.Prefix
 		}
 		if key != "" {
 			out = append(out, BoundSeatKey{Kind: kind, Field: k.Field, Key: key, Prefix: prefix})
-		}
-	}
-	return out
-}
-
-// BoundOrgKey is one of an integration's own values a per-seat server is
-// started with beside each seat's credential ([catalogue.OrgKey]), under the
-// key and prefix its own transport reads.
-type BoundOrgKey struct {
-	Kind, Field, Key, Prefix string
-}
-
-// OrgBindings is every value of its integration's own this per-seat server
-// reads, as this build recognises it ([catalogue.OrgKeysFor]); none for a
-// shared server or one that declares its seat_credentials.
-func (m *MCPServer) OrgBindings() []BoundOrgKey {
-	if m.IsShared() || len(m.SeatCredentials) > 0 {
-		return nil
-	}
-	kind, keys, ok := catalogue.OrgKeysFor(m.Launch())
-	if !ok {
-		return nil
-	}
-	var out []BoundOrgKey
-	for _, k := range keys {
-		key, prefix := k.Env, ""
-		if m.Kind() == TransportHTTP {
-			key, prefix = k.Header, k.Prefix
-		}
-		if key != "" {
-			out = append(out, BoundOrgKey{Kind: kind, Field: k.Field, Key: key, Prefix: prefix})
-		}
-	}
-	return out
-}
-
-// orgFields is each integration's own values by the field the catalogue
-// names ([catalogue.OrgKey]), read off the company's block: the one place
-// config reads them for a tool.
-var orgFields = map[string]map[string]func(*Integrations) string{
-	"datadog": {"API_KEY": func(in *Integrations) string {
-		if d := in.Datadog; d != nil && d.Enabled && d.Provisioning != nil {
-			return d.Provisioning.APIKey
-		}
-		return ""
-	}},
-}
-
-// orgValue is k's value as the document writes it (`${DATADOG_API_KEY}`), ""
-// where the company holds none.
-func (c *Company) orgValue(k BoundOrgKey) string {
-	read, ok := orgFields[k.Kind][k.Field]
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(read(&c.Integrations))
-}
-
-// HandedOrgKeys is every value of its integration's own c hands server's
-// instances: each of [MCPServer.OrgBindings] the company holds and the entry
-// writes no value of its own for.
-func (c *Company) HandedOrgKeys(server *MCPServer) []BoundOrgKey {
-	var out []BoundOrgKey
-	for _, k := range server.OrgBindings() {
-		if c.orgValue(k) != "" && !server.writesKey(server.ownValues(), k.Key) {
-			out = append(out, k)
 		}
 	}
 	return out
@@ -228,17 +152,6 @@ func (m *MCPServer) writesKey(block map[string]string, key string) bool {
 		}
 	}
 	return false
-}
-
-// SignedBinding is the seat credential this per-seat server's requests are
-// signed with, and false for a server that is handed its credential instead.
-func (m *MCPServer) SignedBinding() (BoundSeatKey, bool) {
-	for _, k := range m.SeatBindings() {
-		if k.Sign {
-			return k, true
-		}
-	}
-	return BoundSeatKey{}, false
 }
 
 // validateSeatCredentials checks a server's declared seat credentials.
@@ -327,16 +240,12 @@ func (c *Company) UnboundSeatServers(kind string) []string {
 //
 //   - ENGINE-HELD (the engine provisions the integration): the name the
 //     engine seals the seat's credential under.
-//   - GITHUB in either mode: the installation token the engine issues at use
-//     from the seat's own app key, which answers that name for that seat.
 //   - EXTERNAL (handed in from outside Crewlet): the seat's own position for
 //     it where the integration has one on the seat's block (a Slack bot
 //     token), and otherwise the value the seat already names
 //     for the server, which the engine does not touch.
 func (c *Company) boundRef(in *RoleIntegrations, handle string, k BoundSeatKey) (string, bool) {
-	// NOT MANAGED: whether only an operator writes the document changes the
-	// mode for GitHub alone, which is bound the same way in either.
-	if k.Kind == "github" || c.SeatCredentialMode(k.Kind, false) == SeatCredentialEngine {
+	if c.SeatCredentialMode(k.Kind) == SeatCredentialEngine {
 		return "${" + envref.SealedName(k.Kind, k.Field, handle) + "}", true
 	}
 	var external string
@@ -353,8 +262,7 @@ func (c *Company) boundRef(in *RoleIntegrations, handle string, k BoundSeatKey) 
 // bindSeatTools adds each agent seat's own credential to its environment for
 // every per-seat server that reads an integration it is on at. It runs after
 // normalization, so the engine's binding wins over a unit's value for the same
-// key, as a seat's own value always does. The integration's own values fill
-// only a key neither the entry nor the seat's block names.
+// key, as a seat's own value always does.
 func (c *Company) bindSeatTools(o *org.Organization) {
 	seats := map[string]*org.Role{}
 	for seat := range o.AllRoles() {
@@ -374,20 +282,14 @@ func (c *Company) bindSeatTools(o *org.Organization) {
 			// key to value: what the server reads, and what it is handed.
 			bound := map[string]string{}
 			for _, k := range server.SeatBindings() {
-				if k.Sign || !role.seatOnAt(k.Kind) {
+				if !role.seatOnAt(k.Kind) {
 					continue
 				}
 				if ref, ok := c.boundRef(&role.Integrations, seat.Handle(), k); ok {
 					bound[k.Key] = k.Prefix + ref
 				}
 			}
-			orgs := map[string]string{}
-			for _, k := range c.HandedOrgKeys(server) {
-				if role.seatOnAt(k.Kind) {
-					orgs[k.Key] = k.Prefix + c.orgValue(k)
-				}
-			}
-			if len(bound) == 0 && len(orgs) == 0 {
+			if len(bound) == 0 {
 				continue
 			}
 			env := seat.MCPEnv.Clone()
@@ -407,11 +309,6 @@ func (c *Company) bindSeatTools(o *org.Organization) {
 					}
 				}
 				block[key] = value
-			}
-			for key, value := range orgs {
-				if !server.writesKey(block, key) {
-					block[key] = value
-				}
 			}
 			env[server.Name] = block
 			seat.MCPEnv = env

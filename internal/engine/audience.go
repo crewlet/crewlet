@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -13,7 +12,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/colleague"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/authz/orgchart"
-	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -50,33 +48,38 @@ func (r audienceResolver) ResolveAudience(run sandbox.PendingRun, label string) 
 		// A HELD CALL IS PUT TO WHO MAY ANSWER IT, whatever the run named.
 		return heldAudience(company, run, r.engine.adminSeats())
 	}
-	return resolveAudience(company.Org, r.engine.LookupSecret, r.engine.WithheldContacts(),
+	named := resolveAudience(company.Org, r.engine.LookupSecret, r.engine.WithheldContacts(),
 		run, label)
+	if run.AsksApproval() {
+		return approvalAudience(company.Org, run, named, r.engine.adminSeats)
+	}
+	return named
 }
 
-// MayAnswer reports whether whoever holds seat may answer a parked question in
-// the conversation now ([sandbox.AudienceResolver.MayAnswer]), as the
-// authority table composes the seat's holder ([turnRequesters.Requester]).
-func (r audienceResolver) MayAnswer(ctx context.Context, seat string) (bool, error) {
+// MayAnswer reports whether whoever holds seat may answer run's question in the
+// conversation now ([sandbox.AudienceResolver.MayAnswer]), as the authority
+// table composes the seat's holder ([turnRequesters.Requester]).
+func (r audienceResolver) MayAnswer(ctx context.Context, run sandbox.PendingRun, seat string) (bool, error) {
 	p, err := turnRequesters(r).Requester(ctx, seat)
-	return holderMayAnswer(p, err)
+	return holderMayAnswer(p, err, run.AsksApproval())
 }
 
 // holderMayAnswer is [audienceResolver.MayAnswer]'s decision over the seat's
 // holder as the authority table composed it: an agent seat the chart holds
-// answers; a human seat answers only where a person holds it and may act now.
+// answers, but for an approval, which no agent gives; a human seat answers only
+// where a person holds it and may act now.
 //
 // Not a seat nobody holds, though the authority table lets its contacts keep
 // its shares: a question is put to the person holding the seat. Not a seat the
 // chart lost (errNoSuchSeat). Any other error is UNKNOWN.
-func holderMayAnswer(p iam.Principal, err error) (bool, error) {
+func holderMayAnswer(p iam.Principal, err error, approval bool) (bool, error) {
 	switch {
 	case errors.Is(err, errNoSuchSeat):
 		return false, nil
 	case err != nil:
 		return false, err
 	case p.Kind == iam.KindSeat:
-		return true, nil
+		return !approval, nil
 	}
 	return p.Kind == iam.KindPerson && p.ID != uuid.Nil && p.Stage.MayAct(), nil
 }
@@ -112,6 +115,25 @@ func resolveAudience(o *org.Organization, lookup org.EnvLookup, withheld func(ha
 		return sandbox.Audience{Handles: named}
 	}
 	return sandbox.Audience{Handles: leadChain(o, seat), Fallback: true}
+}
+
+// approvalAudience is who a step or a plan run's harness asks about is put to: the
+// people among named, else the people who lead its seat, nearest first, else the
+// administrators, admins. PEOPLE ALONE, as a held call's is ([heldAudience]): no agent
+// may let a run go on, so one put to an agent reaches nobody who may.
+func approvalAudience(o *org.Organization, run sandbox.PendingRun, named sandbox.Audience,
+	admins func() []string) sandbox.Audience {
+	people := slices.DeleteFunc(slices.Clone(named.Handles), func(handle string) bool {
+		seat := o.Role(handle)
+		return seat == nil || !seat.IsHuman()
+	})
+	if len(people) > 0 {
+		return sandbox.Audience{Handles: people, Fallback: named.Fallback}
+	}
+	if people = orgchart.PeopleLeading(o, run.AgentHandle); len(people) == 0 {
+		people = admins()
+	}
+	return sandbox.Audience{Handles: people, Fallback: true}
 }
 
 // namedAudience is the seats a label names, or nothing when it names nobody
@@ -201,18 +223,14 @@ func leadChain(o *org.Organization, seat *org.Role) []string {
 	return out
 }
 
-// askBrief is the standing instruction that tells an executor run how to get
-// a person's answer, and whom it can name when it asks. It gives TWO WAYS: a
-// question the run can go on without is asked with the seat's own tools and
-// answered in its next turn, and only one the work cannot proceed without parks
-// the run through `ask_and_wait` (ADR-0068); a run told only of the park holds
-// its box on every question, and told of neither it guesses. It asks for
-// OPTIONS as the tool's options, never prose a person cannot answer with one
-// press. The roster and manager are handles, so a `to` copying either resolves
-// through [exactTiers] rather than falling back. Written for the tools the run
-// is listed ([askWithoutWaiting]). Beside it go the PEOPLE who lead the seat,
-// to whom a browser seat's brief sends its run: the manager this text names
-// may be an agent.
+// askBrief is the standing instruction that tells an executor run when to ask a
+// person ([askFirst]), how to get their answer, and whom it can name when it asks.
+// It gives TWO WAYS ([askWays]): a run told only of the park holds its box on every
+// question, and told of neither it guesses. What a park takes is its tool's to say
+// ([builtin.AskAndWait]). The roster and manager are handles, so a `to` copying
+// either resolves through [exactTiers] rather than falling back. Beside it go
+// the PEOPLE who lead the seat, to whom a browser seat's brief sends its run:
+// the manager this text names may be an agent.
 func askBrief(o *org.Organization, seat *org.Role) sandbox.AskBrief {
 	var roster, leads []string
 	manager := ""
@@ -229,54 +247,35 @@ func askBrief(o *org.Organization, seat *org.Role) sandbox.AskBrief {
 			manager = m.Handle()
 		}
 	}
-	parked := []string{
-		"### If you cannot go on without the answer",
-		"You CANNOT pause to ask interactively, so park this run rather than guess:",
-		"1. Commit and push your work in progress.",
-		"2. Call `" + builtin.AskAndWaitTool + "` with a specific, self-contained `question` " +
-			"in one sentence, the `context` the person needs in Markdown (what you found, " +
-			"what is at stake, links to what you cite), `to` (`" + sandbox.AskToRequester +
-			"` for a clarification of what was asked, `" + sandbox.AskToTeam + "` for a " +
-			"design or technical decision, `" + sandbox.AskToManager + "`, or a teammate's " +
-			"handle) and the `branch` exactly as you pushed it.",
-		fmt.Sprintf("   When the person has to CHOOSE, give %d to %d `options` (each an `id`, "+
-			"a short `label` and a `detail` on what choosing it means), the one you "+
-			"`recommended`, your `rationale`, and the `role` they answer in. Never write "+
-			"the options into the question or the context: a person answers options with "+
-			"one press, and prose with a reply they have to compose.",
-			decision.MinOptions, decision.MaxOptions),
-		"3. End your turn as soon as it is recorded, without calling `" + runner.SubmitWorkTool +
-			"`. When they answer, this session continues where you stopped, with their " +
-			"answer as your next prompt — on this machine, or on a fresh one from that " +
-			"branch if this one is gone by then. Only where the session cannot be continued " +
-			"does a fresh run start from that branch with your question and their answer.",
-	}
+	var named []string
 	if len(roster) > 0 {
-		parked = append(parked, "Teammates you can name: "+strings.Join(roster, ", ")+".")
+		named = append(named, "Teammates you can name: "+strings.Join(roster, ", ")+".")
 	}
 	if manager != "" {
-		parked = append(parked, "Your manager: "+manager+".")
+		named = append(named, "Your manager: "+manager+".")
 	}
 	return sandbox.AskBrief{Leads: leads, Text: func(tools []string) string {
-		return strings.Join(append([]string{
-			"## When you need a person's answer",
-			"### If you can go on without it",
-			askWithoutWaiting(tools),
-		}, parked...), "\n")
+		return strings.Join(append([]string{"## When you need a person's answer", askFirst, askWays(tools)}, named...), "\n")
 	}}
 }
 
-// askWithoutWaiting is how a run asks a question it can go on without: with the
-// comment tool where tools, the run's, hold it, which a run of a company on
-// another tracker or none does not, and in a message. It names no place to
-// send one: a turn a schedule woke was asked nowhere.
-func askWithoutWaiting(tools []string) string {
-	with := "send whoever owes the answer a message"
+// askFirst is when a run asks: its harness holds back no step of its own, so what it may
+// change is what its work asks for and what whoever asked has allowed in words.
+const askFirst = "Ask before you change something this work doesn't ask for. The steps the work itself takes need no " +
+	"question, nor does anything whoever asked for it said you may do."
+
+// askWays is the two ways a run gets a person's answer: with the comment tool
+// where tools, the run's, hold it, which a run of a company on another tracker
+// or none does not, or a message, answered in its next turn; and the park, for
+// an answer the work cannot proceed without (ADR-0068). It names no place to
+// send a message: a turn a schedule woke was asked nowhere.
+func askWays(tools []string) string {
+	with := "a message"
 	if slices.Contains(tools, builtin.CommentOnWorkTool) {
-		with = "`" + builtin.CommentOnWorkTool + "` with `ask` naming whoever owes the answer puts " +
-			"the question on the work item, or send them a message"
+		with = "`" + builtin.CommentOnWorkTool + "`'s `ask` or a message"
 	}
-	return "Ask with your tools and keep working: " + with + ". Then finish your turn as usual with `" +
-		runner.SubmitWorkTool + "`, saying what is waiting on whom. Their answer wakes a new turn of " +
-		"yours; do not wait for it here."
+	return "Nobody is at the terminal to answer you. If you can go on without the answer, ask whoever owes it " +
+		"with " + with + ", and finish as usual, saying in `" + runner.SubmitWorkTool + "` what waits on whom: " +
+		"their answer wakes a new turn. If you can't, don't guess: park this run with `" + builtin.AskAndWaitTool +
+		"`, and end your turn without `" + runner.SubmitWorkTool + "`."
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/artifacts"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -774,9 +775,7 @@ func (s *Service) moveOne(r *http.Request, p iam.Principal, item moveItem, key s
 		var written artifactsdomain.Written
 		written, err = s.writes.Move(r.Context(), c, id, item.Folder)
 		if err == nil && written.Result.Outcome == statelog.OutcomeUnknown {
-			out.Outcome = string(httpjson.CodeUnavailable)
-			out.Message = "whether the move landed is unknown; send the request again with the same key"
-			return out
+			err = estate.ErrOutcomeUnknown
 		}
 	}
 	if err == nil {
@@ -814,6 +813,9 @@ func moveOutcome(err error) (string, string) {
 		return string(httpjson.CodeNotFound), "there is no such artifact"
 	case errors.Is(err, artifactsdomain.ErrInvalid):
 		return string(httpjson.CodeInvalid), say(err)
+	case errors.Is(err, estate.ErrOutcomeUnknown):
+		return string(httpjson.CodeUnavailable), "whether the move landed is unknown; send the " +
+			"request again with the same key"
 	}
 	return string(httpjson.CodeUnavailable), "this node could not move it right now; send the " +
 		"request again with the same key"

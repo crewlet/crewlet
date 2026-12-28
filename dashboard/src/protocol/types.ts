@@ -56,8 +56,14 @@ import type { BUDGET_WINDOWS } from "../contract/config.ts";
 import type { SettingRange } from "../contract/limits.ts";
 import type { GrowthChangesAnswer } from "../contract/growth.ts";
 import type {
+  AwayFailure,
+  AwayNode,
   MACHINE_HOLDINGS,
   MACHINE_WINDOWS,
+  MachineCPU,
+  MachineMemory,
+  MachinePressure,
+  MachineShare,
   OBJECT_FINDINGS,
   OBJECTS_STATES,
 } from "../contract/fleet.ts";
@@ -194,7 +200,7 @@ import type {
   READ_RULES,
 } from "../contract/artifactsworkspace.ts";
 import { PRESENCE_ACTIVITIES, PRESENCE_ROOMS } from "../contract/presence.ts";
-import type { InformSurface, WorkViewShape } from "../contract/work.ts";
+import type { WorkViewShape } from "../contract/work.ts";
 import type { AssistantInstructions } from "../contract/instructions.ts";
 import type {
   RetentionGenerationState,
@@ -960,6 +966,9 @@ export interface ExecutorEntry {
   /** The options the question offers, where it asks to choose. Absent,
    *  never null, on an open question. */
   decision?: WorkDecision;
+  /** The several questions it asks at once, in `decision`'s place. Absent,
+   *  never null, on any other. */
+  questions?: RunAskedQuestion[];
   audience?: string;
   /** Whether the question waits on a person: the run is parked on it, or held
    *  with it put while it still works (ADR-0213), which `status` alone does not
@@ -1087,6 +1096,10 @@ export interface ExecutorRow {
    *  ask's shape, never with an `inform` (body). Absent, never null, on an
    *  open question, which is answered in words. */
   decision?: WorkDecision;
+  /** The several questions the run asks at once, which `question` then names in
+   *  a line (body). In `decision`'s place, never beside it, and absent, never
+   *  null, on any other. */
+  questions?: RunAskedQuestion[];
   /** What reached the waiting party, where something did — body. */
   reply?: string;
   audience: string;
@@ -1251,13 +1264,16 @@ export interface ElidedCall {
 /**
  * A run's decided ending, as the `executors` board carries it: when it was
  * decided, the reason it announces (empty for a run whose turn came back,
- * which announces nothing) and who stopped it, for a person's stop (empty
- * otherwise).
+ * which announces nothing), who stopped it, for a person's stop (empty
+ * otherwise), and whether the engine is still keeping its box's files for the
+ * conversation's next turn, minutes for a large home: absent on a row from an
+ * engine that does not say.
  */
 export interface ExecutorEnding {
   at: string;
   reason: string;
   stopped_by: string;
+  keeping_box?: boolean;
 }
 
 /**
@@ -1726,8 +1742,7 @@ export interface ConfigRole {
   llm?: PhaseLLM;
   llm_review?: ProviderKeys;
   llm_intake?: ProviderKeys;
-  /** A human seat's identities: one per surface, keyed by [HumanContactKey]. */
-  contact?: Record<string, string>;
+  contact?: HumanContact;
   availability?: string;
   /**
    * How an agent seat is drawn: a Crewlet character and a colour, each
@@ -1741,8 +1756,8 @@ export interface ConfigRole {
   placement?: Record<string, unknown>;
   /**
    * The seat's code access, `role.code.access`: how much of a repository the
-   * seat may do on Gitlet, whose chart grants it caps. GitHub never reads it:
-   * a seat's app holds its own permissions (`integrations.github.permissions`).
+   * seat may do on Gitlet, whose chart grants it caps. No other code host reads
+   * it: there a seat has what its integration's Agents tab grants.
    */
   code?: { access?: string; [key: string]: unknown };
   integrations?: ConfigRoleIntegrations;
@@ -1762,28 +1777,23 @@ export interface ConfigRole {
 }
 
 /**
- * The identities a human seat's `contact` holds, as `org.HumanContact` names
- * them: a Slack member ID, an Atlassian account ID, a GitHub login and a
- * GitLab username. The engine refuses a human seat with none.
+ * The accounts a human seat's `contact` has a field for, as `org.HumanContact`
+ * names them: a Slack member ID and an Atlassian account ID.
  */
-export type HumanContactKey =
-  "slack_user_id" | "atlassian_account_id" | "github_login" | "gitlab_username";
+export type HumanContactKey = "slack_user_id" | "atlassian_account_id";
+
+/** A human seat's accounts elsewhere. A person with none is reached through the dashboard alone. */
+export type HumanContact = { [K in HumanContactKey]?: string } & {
+  /** The account at each connection to an installed module, by the connection. */
+  accounts?: Record<string, string>;
+};
 
 /**
  * A seat's own integration blocks, as `config.RoleIntegrations` writes them:
- * the chat apps it speaks as and the GitHub App it acts as. Its project and
+ * the chat app it speaks as and the accounts it acts as. Its project and
  * space are not here — they are [ConfigRole]'s own `project` and `space`.
  */
 export interface ConfigRoleIntegrations {
-  github?: {
-    repos?: string[];
-    app_id?: number;
-    app_slug?: string;
-    installation_id?: number;
-    private_key?: string;
-    webhook_secret?: string;
-    [key: string]: unknown;
-  };
   slack?: { bot_token?: string; signing_secret?: string; [key: string]: unknown };
   [key: string]: unknown;
 }
@@ -1877,7 +1887,7 @@ export interface ConfigProblem {
  */
 export interface ConfigWarning {
   kind: "dangling_reference" | "admission" | (string & {});
-  ref: "lead" | "unit" | "manages" | "gitlab_access_level" | "" | (string & {});
+  ref: "lead" | "unit" | "manages" | "" | (string & {});
   path: string;
   /** As on [ConfigProblem]: `null` when it names no place in the document. */
   segments: (string | number)[] | null;
@@ -2114,6 +2124,26 @@ export interface Derived {
   seats: DerivedSeat[] | null;
   /** Depth first, parents before children: the authored unit tree's order. */
   units: DerivedUnit[] | null;
+  /**
+   * Every setting of the company's integrations that holds a seat's handle.
+   * Carried by the guarded config answers alone, and absent when there is none.
+   */
+  seat_settings?: SeatSetting[];
+}
+
+/** One setting that holds a seat's handle: where it is written, never what it holds. */
+export interface SeatSetting {
+  /** The keys down to the answer: from the company, or from each seat with `per_seat`. */
+  path: string[];
+  /** Every seat has an answer of its own. */
+  per_seat: boolean;
+  /** The integration, as a person reads it: `Desk (desk_eu)` for a second account. */
+  integration: string;
+  label: string;
+  /** It may be left without an answer. */
+  optional: boolean;
+  /** The words for the answer `none`, where the setting takes it. */
+  none?: string;
 }
 
 export interface DerivedSeat {
@@ -2273,13 +2303,18 @@ export interface ScheduleRunRow {
     | "skipped_superseded"
     | "";
   trace_id: string;
+  /** How many fires the row stands for, where the schedule skipped several in
+   *  a row for one reason: the row's own fields are the last one's, and
+   *  `since` is when the first was due. Both absent for a fire of its own. */
+  count?: number;
+  since?: string;
 }
 
 export interface SchedulesAnswer {
   schedules: ScheduleRow[];
   /** The cap a schedule that sets none runs to, as the engine holds it. */
   default_timeout_seconds: number;
-  /** The COMPANY's newest fires, capped across every schedule — so a company
+  /** The COMPANY's newest fires by when each was due, capped across every schedule — so a company
    *  with twenty hourly ones fills this in a couple of hours. One schedule's
    *  own history is `schedule_runs`. */
   recent_runs?: ScheduleRunRow[];
@@ -2425,7 +2460,8 @@ export interface FleetNode {
    * The alarms firing on this node, as its own table found them at its last
    * beat — the longest-standing first. ABSENT RATHER THAN EMPTY on a node
    * that has evaluated no table (one running no state log, or mid-boot): an
-   * empty list is a node that looked and found nothing.
+   * empty list is a node that looked and found nothing. One about a model, a
+   * tool server or another node is none of its own: `FleetAnswer.alarms`.
    */
   alarms?: FleetNodeAlarm[];
   /**
@@ -2452,34 +2488,6 @@ export interface MachineReading {
   system?: MachineSystem;
 }
 
-/** The processors the node may use, and how many of them were busy. */
-export interface MachineCPU {
-  /** A fraction where a quota on the node makes it one. */
-  cores: number;
-  /** Whether that is less than what the machine has. */
-  limited: boolean;
-  used?: number;
-  /** Shares of their time, 0 to 1: idle for a disk, and taken by their host. None under a quota. */
-  iowait?: number;
-  steal?: number;
-  /** Over 1, 5 and 15 minutes. The machine's alone. */
-  load_average?: [number, number, number];
-}
-
-/** The memory the node may use, in bytes. */
-export interface MachineMemory {
-  total_bytes: number;
-  /** A file cache the kernel can drop is not in it. */
-  used_bytes: number;
-  /** What the node may still take: less than the rest where others have taken some of its limit. */
-  available_bytes: number;
-  /** Whether the total is a limit rather than what the machine has. */
-  limited: boolean;
-  /** 0 on a machine with no swap. */
-  swap_total_bytes?: number;
-  swap_used_bytes?: number;
-}
-
 /** What a node keeps on a volume. */
 export type MachineHolding = (typeof MACHINE_HOLDINGS)[number];
 
@@ -2502,21 +2510,6 @@ export interface MachineVolume {
 export interface MachineNetwork {
   in_bytes_per_second: number;
   out_bytes_per_second: number;
-}
-
-/** The share of the time, 0 to 1, some work stood waiting for each. */
-export interface MachinePressure {
-  cpu?: number;
-  memory?: number;
-  io?: number;
-}
-
-/** How much of the machine something uses. */
-export interface MachineShare {
-  /** How many processors it kept busy. */
-  cores?: number;
-  /** The memory it alone holds, file cache not in it. */
-  memory_bytes?: number;
 }
 
 /** What Crewlet itself uses of the machine. */
@@ -2634,6 +2627,19 @@ export interface FleetNodeAlarm {
   person?: string;
   /** When it was raised, empty where the node did not say. */
   since: string;
+}
+
+/** An alarm about one model, tool server or node, as the fleet answer lists it. */
+export interface FleetCompanyAlarm {
+  kind: string;
+  /** Which one: the model's key, the tool server's name, or the node's id. */
+  name: string;
+  /** When the first node to find it did. */
+  since: string;
+  /** What `name` names, and the kind's words for a company owner; absent for a kind this build does not raise. */
+  about?: "model" | "tool_server" | "node";
+  title?: string;
+  person?: string;
 }
 
 /**
@@ -2759,6 +2765,9 @@ export interface RetentionReport {
    * during.
    */
   register_readable: boolean;
+  /** False means that the node couldn't tell which nodes are live or away: a
+   *  row that says neither is no answer then. */
+  presence_readable: boolean;
   /**
    * The level the node SERVED this document at, which is what keeps a
    * replication answer inside the read-level contract rather than exempt from
@@ -2772,68 +2781,6 @@ export interface RetentionReport {
   snapshots: RetentionSnapshot[];
   replica: RetentionReplica;
   alarms: RetentionAlarm[];
-  /**
-   * Every capacity operation currently holding the fleet, the oldest first,
-   * ABSENT when there is none. Maintenance stops every publisher on every
-   * node — no seats, no duties, no scheduler, no write routes — and it was
-   * visible on no screen at all: an operator watching a company go quiet had
-   * nothing to look at that said why. EVERY ONE, because a window is per log
-   * and two can be open at once, each waiting on its own nodes.
-   */
-  maintenance?: RetentionMaintenance[];
-  /**
-   * Every log whose capacity window this node couldn't read, ABSENT when it
-   * read every one. Not a log with no window: the read that fails is the
-   * coordination read, and that outage is when somebody opens this screen to
-   * ask why the company has gone quiet.
-   */
-  maintenance_unread?: string[];
-}
-
-/** One open capacity operation. */
-export interface RetentionMaintenance {
-  stream: string;
-  operation_id: string;
-  /** Where it stands, and which write-then-seal cycle it is on. */
-  phase: string;
-  attempt: number;
-  target_max_bytes: number;
-  original_max_bytes: number;
-  since: string;
-  /** Who opened it, and the credential they opened it through. */
-  by?: string;
-  operator_id?: string;
-  /**
-   * The nodes the window's next step is still waiting for: at `opened`, those
-   * with no restart into a maintenance mode recorded; from the baseline to the
-   * seal, those whose acknowledgement the seal is still waiting for; and once
-   * it has sealed, none, since nothing after it waits on a node. EMPTY IS NOT
-   * UNKNOWN: an
-   * operation with nobody outstanding is one waiting on its operator, which is
-   * the state somebody finding this most needs to see.
-   */
-  participants_missing?: string[];
-  /**
-   * The nodes whose admission keeps a window at `opened` from sending
-   * anything. Empty past `opened`, where nothing reads one.
-   */
-  admissions_blocking?: string[];
-  /**
-   * The registers `participants_missing` and `admissions_blocking` are read
-   * from couldn't be read. Either list is then absent, and NEITHER IS EMPTY:
-   * drawn as an empty list, an unread register read as nobody owing anything.
-   */
-  acks_unread?: boolean;
-  admissions_unread?: boolean;
-  /**
-   * Why it cannot proceed without a person, empty while it can: a CODE for
-   * scripts, never drawn. `blocked_detail` is the same in the node's words,
-   * who blocked it and what clears it, and it is what the banner shows.
-   */
-  blocked?: string;
-  blocked_detail?: string;
-  /** Who abandoned it, and the credential they used, once somebody has. */
-  abandoned_by?: { by: string; operator_id?: string };
 }
 
 /** One registered domain's row. */
@@ -2915,8 +2862,11 @@ export interface RetentionRowsReach {
   seq: number;
   /** Kept open, so a standing a newer node names is shown rather than dropped. */
   rows: RetentionRowsStanding | (string & {});
-  /** The one that reaches furthest of those holding what the log lost. */
+  /** The one that reaches furthest of those holding what the log lost. No node
+   *  is while another had read further than that one's rows reach. */
   furthest: boolean;
+  /** How far the node had read, where its rows hold less now. ABSENT elsewhere. */
+  read?: number;
 }
 
 /** Why the answering node refuses a domain. */
@@ -2961,11 +2911,21 @@ export interface RetentionNode {
    *  live-and-not-counted is one inside its eviction fence window. */
   counted: boolean;
   live: boolean;
+  /** What it does where it takes no work and still runs or comes back, or that
+   *  somebody stopped it, ABSENT otherwise. It has the last word over `live`. */
+  away?: RetentionNodeAway;
   /** ABSENT for a node that is live and has never reported, which renders as
    *  "counted, no position yet" rather than as a node at position zero. */
   at?: string;
   domains?: Record<string, RetentionNodeDomain>;
   evicted?: RetentionEviction;
+}
+
+/** The part of its entry in `GET /fleet`'s `away` that says what the node does. */
+export interface RetentionNodeAway {
+  reason: AwayNode["reason"];
+  state: AwayNode["state"];
+  failed?: Pick<AwayFailure, "tries" | "since">;
 }
 
 export interface RetentionNodeDomain {
@@ -3038,6 +2998,11 @@ export interface RetentionAlarm {
    * node-wide condition.
    */
   domains?: RetentionAlarmDomain[];
+  /**
+   * Everything the alarm stands on where it is about one model, tool server or node: which
+   * one, what was measured of it, and since when. Absent for every other alarm.
+   */
+  entries?: { key: string; detail: string; since?: string }[];
 }
 
 /**
@@ -3075,6 +3040,9 @@ export interface RetentionGateResult {
   op_id: string;
   /** Whether every log holds the record durably (`applied` or `pending`). */
   complete: boolean;
+  /** As of when it is known what the evicted node had read, or that it isn't,
+   *  in a sentence. Absent on a readmission. */
+  gives_up?: string;
   domains: RetentionGateDomain[];
 }
 
@@ -3101,6 +3069,9 @@ export interface RetentionGateDomain {
   /** Where the record is durable — ABSENT for `unknown`, which has none: a
    *  zero position would read as a record at the log's origin. */
   position?: { stream: string; generation: number; seq: number };
+  /** What the evicted node had read of this log that the log doesn't hold,
+   *  and its eviction gives up, in a sentence. Absent where there is none. */
+  gives_up?: string;
   /** Why the log gave no outcome, and the refusal's name (`log_full`,
    *  `evicted`, …) where it was a refusal. */
   error?: string;
@@ -3163,6 +3134,8 @@ export interface BoxPods {
   at: string;
   runs: number;
   checks: number;
+  /** Ask Crewlet's, one of which may stand ready for the next question. */
+  questions: number;
   /** How many of those the cluster has measured, which are the ones that follow. */
   measured: number;
   /** Absent where boxes are open and none is measured. */
@@ -3204,6 +3177,8 @@ export interface FleetAnswer {
   /** Agent seats no live node that runs seats may claim, with the constraint that rules them out. */
   unplaceable: { handle: string; placement?: FleetPlacement }[];
   unmanned_roles: string[];
+  /** The nodes that take no work now, in the order they were told. */
+  away: AwayNode[];
   this_node: string;
   /**
    * The epoch every node is meant to converge on. A number, not an id: which
@@ -3223,6 +3198,14 @@ export interface FleetAnswer {
   objects?: FleetObjects;
   /** Absent where no node counts any, and where none could read them. */
   box_pods?: BoxPods;
+  /**
+   * The alarms about the company's models, tool servers and nodes, each once
+   * whichever nodes found it, the longest-standing first. ABSENT RATHER THAN EMPTY
+   * where no node has judged them: an empty list is one that found nothing.
+   */
+  alarms?: FleetCompanyAlarm[];
+  /** How many more there are than the nodes' records name; absent where they name them all. */
+  alarms_more?: number;
 }
 
 // ---------------------------------------------------------------------------
@@ -5269,6 +5252,14 @@ export interface ChatSearchAnswer {
    * building", which a screen must say rather than "nobody said that".
    */
   building?: boolean;
+  /**
+   * What the search left unread, absent for nothing: words said in more
+   * messages than one search reads, and when the newest message one of them
+   * was not looked for in was posted. Every later one that says a word looked
+   * for was weighed; an older one may be missing, which a screen says for the
+   * same reason.
+   */
+  cut?: { words: string[]; since: string };
   /** What the VISIBLE SET was resolved at. */
   read_level: ReadLevel;
   /** This node's applied position, read BEFORE the visible set was resolved,
@@ -6471,7 +6462,7 @@ export interface SetupListing {
   tools: SetupToolState[];
   /**
    * Where a THIRD-PARTY APP reaches this deployment: the address every
-   * webhook, Slack request URL and GitHub App manifest on this screen is
+   * webhook, Slack request URL and app manifest on this screen is
    * built on. The public listener's `api.public.external_url` where
    * `api.public` is configured, and `api.external_url` otherwise —
    * `config_path` names which key it was read from, since there are two once
@@ -6750,14 +6741,40 @@ export interface WorkDecision {
   /** `approver`: the answer IS the decision. `contributor`: it is an input
    *  to a decision somebody else makes. */
   role: "approver" | "contributor";
-  /** Where the asker will report what was decided. */
-  inform?: { surface: InformSurface; channel: string };
+  /** Where the asker will report what was decided: a channel of the company's
+   *  chat, `surface` being that chat's own name (`chat`, a vendor's, or a
+   *  connection's), which the engine writes. */
+  inform?: { surface: string; channel: string };
 }
 
 export interface WorkDecisionOption {
   id: string;
   label: string;
   detail?: string;
+}
+
+/** One of the several questions a run asks at once, as its harness's own
+ *  question tool puts them (`decision.Question`). Its options are a decision's. */
+export interface RunAskedQuestion {
+  /** What its answer names it by. */
+  id: string;
+  /** What it is about, in a word or two. */
+  header?: string;
+  question: string;
+  options: WorkDecisionOption[];
+  /** Whether several of its options may be chosen. */
+  multiple: boolean;
+  /** The options the asker would choose, by id: one at most, unless
+   *  `multiple`. */
+  recommended?: string[];
+}
+
+/** What a person gave one of them (`decision.Answer`): options, words or both,
+ *  as `answer_executor` takes it in `answers`. */
+export interface RunQuestionAnswer {
+  question: string;
+  options?: string[];
+  words?: string;
 }
 
 /** One thing a decision cites. A task's `ref` is its id — resolved at write,
@@ -7361,9 +7378,10 @@ export interface TurnRow {
  *  `web!42`, `reason` the code notice's), `alarm` (`id` the alarm instance as the alarms page names it,
  *  `reason` its transition: `fired` or `cleared`), `delegated_request`
  *  (`id` the request a delegate decides, `reason` its act), `followup`
- *  (`id` the follow-up the seat scheduled for itself) or `meet` (`id` the
- *  meet whose call or message started it). OPEN, for a kind a newer engine
- *  adds. */
+ *  (`id` the follow-up the seat scheduled for itself), `meet` (`id` the
+ *  meet whose call or message started it) or `email` (`id` the email that came
+ *  for the seat or that it wrote, `reason` who wrote it or what became of it).
+ *  OPEN, for a kind a newer engine adds. */
 export interface TurnOrigin {
   kind:
     | "chat_message"
@@ -7374,6 +7392,7 @@ export interface TurnOrigin {
     | "delegated_request"
     | "followup"
     | "meet"
+    | "email"
     | (string & {});
   id: string;
   reason?: string;
@@ -7385,7 +7404,7 @@ export interface TurnOrigin {
  *  spelling every stored record keeps, and no screen shows it
  *  (`lib/work.ts`'s `WORKLET_ITEM_BACKEND`). */
 export interface TurnWorkItem {
-  backend: "native" | "jira" | "github" | "gitlab" | (string & {});
+  backend: "native" | "jira" | (string & {});
   id: string;
   key: string;
   project: string;
@@ -7454,16 +7473,23 @@ export interface Viewer {
    *  client reads as off (`assistantUnavailable`). */
   assistant?: AssistantViewerAssistant;
   /** On a company whose chat is a vendor's (`services.chat` is `vendor` on
-   *  the org projection), the vendor surfaces it declares (`slack`): told to
-   *  a caller holding the Chatlet app, and empty for anybody else and
-   *  everywhere else. */
-  chat_vendors: string[];
+   *  the org projection), that chat: told to a caller holding the Chatlet
+   *  app, and null for anybody else and everywhere else. */
+  chat_vendor: ChatVendor | null;
   /** Whether this deployment names an artifact origin, so a framed kind's page
    *  can be opened at all (Tier A's `api.artifacts.external_url`). */
   artifact_pages?: boolean;
   /** Whether a composer's microphone can dictate through this node's own
    *  recognizer, and why not (`speech.Availability`). */
   dictation?: ViewerDictation;
+}
+
+/** A vendor's chat, as the viewer's `chat_vendor` names it. */
+export interface ChatVendor {
+  /** Its line on Company › Integrations: `slack`, or a connection's own name. */
+  name: string;
+  /** What a person calls it (Slack). */
+  title: string;
 }
 
 /** The viewer's `dictation`: `reason` only while it is unavailable. */
@@ -7483,6 +7509,12 @@ export interface ViewerDictation {
  * other route with, so one string names it wherever it is met.
  */
 export type SessionStatus = "signed_in" | "second_factor_enrolment_required";
+
+/**
+ * What became of the session a browser signed out of: over, still running, or
+ * nobody can say, since a node was asked to end it and its answer was lost.
+ */
+export type SessionEnd = "ended" | "not_ended" | "unknown";
 
 /**
  * What every completed sign-in answers — a password, a redemption, a token
@@ -7547,7 +7579,17 @@ export interface SecondFactorEnrolled {
   status: "enrolled";
   /** The whole session that replaced an enrolment-only one, or absent. */
   session?: SignedIn;
+  /** What to do next where this node has not applied the factor yet, so the
+   *  enrolment-only session was not replaced; absent otherwise. */
+  detail?: string;
 }
+
+/**
+ * What redeeming an invitation answers: the session it opened, or, where this
+ * node has not applied the redemption yet, that the person has joined and how
+ * they sign in.
+ */
+export type InvitationRedeemed = SignedIn | { status: "joined"; detail: string };
 
 /** The one and only time a set of recovery codes is readable. */
 export interface RecoveryCodes {
@@ -7573,14 +7615,9 @@ export interface SessionAnswer {
    *  sessions names it by — absent exactly where `expires_at` is. */
   lineage?: string;
   status: SessionStatus;
-}
-
-/** What a client reads before anybody signs in (`GET /auth/config`). */
-export interface AuthConfig {
-  /** The floor every password is held to, in characters. */
-  min_password_length: number;
-  /** Whether a person signing in with a password must hold a second factor. */
-  second_factor: "required" | "optional";
+  /** Whether single sign-on opened the session, which is confirmed with a
+   *  second factor alone, never a password. */
+  opened_by_issuer: boolean;
 }
 
 /**
@@ -7820,6 +7857,8 @@ export interface AnsweredRunAsk {
   /** The options the run asked a person to choose between. Absent, never
    *  null, on an open question, which was answered in words. */
   decision?: WorkDecision;
+  /** The several questions it asked at once, in `decision`'s place. */
+  questions?: RunAskedQuestion[];
   asked_at: string;
   /** The task the run was on, where it was on one. */
   work_item?: WorkItemRef;
@@ -7835,6 +7874,9 @@ export interface AnsweredRun {
   /** `body` is the person's words, or the chosen option's label where nothing
    *  else was written, as a work item's answer is. */
   answer: WorkAskAnswer;
+  /** What they gave each of its several questions; absent where it asked one,
+   *  or where they answered the lot in words. */
+  answers?: RunQuestionAnswer[];
 }
 
 /** One question put to a person and closed lately: a work item's ask, or a
@@ -9466,7 +9508,7 @@ export interface QueryMap {
   /** The rules delegates decide by, and what they decided: an administrator's
    *  and the people a rule escalates to (ADR-0125). */
   delegated_decisions: DelegatedDecisionsAnswer;
-  /** What a rule can name from the company's GitHub: its repositories, one's
+  /** What a rule can name from the company's code host: its repositories, one's
    *  branches and the checks on a branch's newest commit (an administrator's). */
   delegated_repositories: DelegatedRepositoriesAnswer;
   delegated_branches: DelegatedBranchesAnswer;

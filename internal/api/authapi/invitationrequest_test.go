@@ -487,11 +487,14 @@ func TestTheKeySetPublishesAKeyPerKeyringEntryAndTheActiveOneSigns(t *testing.T)
 	b.Secrets = ring("k1", "k1", "k2", "k3", "k4", "k5")
 	b.API.Auth.OIDC = config.APIOIDC{Issuer: issuer.URL, ClientID: issuerClient}
 	rp, err := oidc.New(oidc.Settings{Issuer: issuer.URL, ClientID: issuerClient,
-		RedirectURL: "https://crewlet.example.com" + config.OIDCCallbackPath, Client: issuer.Client()})
+		RedirectURL: "https://crewlet.example.com" + config.OIDCCallbackPath, Client: issuer.Client(),
+		Fleet: fleettime.New(nil, nil)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = tryBuild(t, b, func(o *authapi.Options) { o.Issuer, o.Claims = rp, memory.NewFleet() })
+	_, err = tryBuild(t, b, func(o *authapi.Options) {
+		o.Issuer, o.Claims, o.Checks = rp, memory.NewFleet(), &filedChecks{}
+	})
 	if err == nil || !strings.Contains(err.Error(), "secrets.vault") {
 		t.Errorf("a ring of five was answered %v, want refused naming the Vault keyring", err)
 	}

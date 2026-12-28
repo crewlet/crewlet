@@ -43,6 +43,8 @@ var RuntimeAuditTypes = []string{
 	OwnRecordMarked{}.EventType(),
 	BackupRequested{}.EventType(),
 	CodeRepairRequested{}.EventType(),
+	NodeOrdered{}.EventType(),
+	FleetSettingsChanged{}.EventType(),
 	ModelActed{}.EventType(),
 	MCPServerActed{}.EventType(),
 	AssistantConversationRead{}.EventType(),
@@ -101,7 +103,8 @@ const (
 	// `/doclet/pages/…` and `/chatlet/…` (internal/api/workapi): the scriptable
 	// resource REST a harness or a script writes through, which calls the
 	// same dispatch rather than the tools directly, and whose verbs with
-	// no tool are recorded under it too.
+	// no tool are recorded under it too, as the stop of agents' email and
+	// an erase of it are (`/email/stop`, `/email/erase`, internal/api/emailapi).
 	TransportWork = "work"
 	// TransportGit is a person's git client, smart HTTP at `/git/`: every
 	// push it makes is one record, whatever became of it.
@@ -205,10 +208,10 @@ type OperatorActed struct {
 	Position string `json:"position,omitempty"`
 	// Refusal is the refusal class of a `refused` call.
 	Refusal string `json:"refusal,omitempty"`
-	// Remote is the client address an operate call came from, and Count how
-	// many seats it acted on; both are empty on every other transport.
+	// Remote is the client address an operate call came from. Count is how
+	// many seats an operate stop acted on, or how many emails an erase took.
 	Remote string `json:"remote,omitempty"`
-	Count  int    `json:"count,omitempty"` //wiregate:absent-is-zero only an operate stop counts seats, and none counted is none stopped
+	Count  int    `json:"count,omitempty"` //wiregate:absent-is-zero only an operate stop and an erase of email count, and none counted is none stopped or erased
 	// Limits is what an operate limits write changed, absent on every
 	// other call.
 	Limits *LimitsChange `json:"limits,omitempty"`

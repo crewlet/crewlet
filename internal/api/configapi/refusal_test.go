@@ -185,34 +185,24 @@ func TestARefusedDocumentCarriesLocatedProblems(t *testing.T) {
 // from the stored revision before validating. So the values a refusal judges
 // are credentials the caller was never shown, and anything a message says
 // about one (the value, a fragment of it, how long it is) is answered to
-// whoever sent the masks back. Every credential here is a literal its rule
-// refuses, so each is judged, and each judgement is checked for the value.
+// whoever sent the masks back. The credential here is a literal its rule
+// refuses, so it is judged, and each judgement is checked for the value.
 func TestNoRefusalRepeatsARestoredCredentialOrItsLength(t *testing.T) {
 	t.Parallel()
-	const (
-		signing    = "not-a-whsec-SIGNINGLITERAL"
-		datadog    = "DATADOGLITERAL"
-		confluence = "CONFLUENCELITERAL"
-	)
+	const literal = "CONFLUENCELITERAL"
 	s := newSurface(t)
 	s.seedStored(t, companyDoc, func(document map[string]any) {
 		integrations := document["integrations"].(map[string]any)
-		integrations["gitlab"].(map[string]any)["signing_secret"] = signing
-		integrations["datadog"] = map[string]any{
-			"enabled": true, "site": "datadoghq.com", "webhook_token": datadog, "route_to": "ceo",
-		}
 		integrations["confluence"] = map[string]any{
-			"url": "https://example.atlassian.net/wiki", "webhook_token": confluence,
+			"url": "https://example.atlassian.net/wiki", "webhook_token": literal,
 		}
 	})
 	read := s.do(t, http.MethodGet, "/config", "", nil)
 	if read.Code != http.StatusOK {
 		t.Fatalf("GET /config = %d: %s", read.Code, read.Body)
 	}
-	for _, literal := range []string{signing, datadog, confluence} {
-		if strings.Contains(read.Body.String(), literal) {
-			t.Fatalf("the read served the literal %q, so this proves nothing", literal)
-		}
+	if strings.Contains(read.Body.String(), literal) {
+		t.Fatalf("the read served the literal %q, so this proves nothing", literal)
 	}
 
 	for name, res := range map[string]*httptest.ResponseRecorder{
@@ -225,25 +215,18 @@ func TestNoRefusalRepeatsARestoredCredentialOrItsLength(t *testing.T) {
 		for _, p := range body.Problems {
 			judged[p.Path] = true
 		}
-		for _, path := range []string{
-			"integrations.gitlab.signing_secret", "integrations.datadog.webhook_token",
-			"integrations.confluence.webhook_token",
-		} {
-			if !judged[path] {
-				t.Errorf("%s: nothing judged %s, so its message was never checked: %s", name, path, res.Body)
-			}
+		if path := "integrations.confluence.webhook_token"; !judged[path] {
+			t.Errorf("%s: nothing judged %s, so its message was never checked: %s", name, path, res.Body)
 		}
 		text := res.Body.String()
-		for _, literal := range []string{signing, datadog, confluence} {
-			if strings.Contains(text, literal) {
-				t.Errorf("%s repeats the restored credential %q: %s", name, literal, text)
-			}
-			length := strconv.Itoa(len(literal))
-			for _, p := range body.Problems {
-				for _, word := range strings.FieldsFunc(p.Message, func(r rune) bool { return r < '0' || r > '9' }) {
-					if word == length && !strings.Contains(p.Message, "at least "+length) {
-						t.Errorf("%s: %q names %s, the length of a restored credential", name, p.Message, length)
-					}
+		if strings.Contains(text, literal) {
+			t.Errorf("%s repeats the restored credential %q: %s", name, literal, text)
+		}
+		length := strconv.Itoa(len(literal))
+		for _, p := range body.Problems {
+			for _, word := range strings.FieldsFunc(p.Message, func(r rune) bool { return r < '0' || r > '9' }) {
+				if word == length && !strings.Contains(p.Message, "at least "+length) {
+					t.Errorf("%s: %q names %s, the length of a restored credential", name, p.Message, length)
 				}
 			}
 		}

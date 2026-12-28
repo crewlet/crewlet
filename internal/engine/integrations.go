@@ -2,12 +2,9 @@ package engine
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/datadog"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -85,8 +82,9 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 
 	worker, err := integration.New(integration.Options{
 		Registrations: regs,
+		Connections:   e.connectionPasses,
 		Store:         store,
-		// Endpoint, Registration, SettledInterval and Configured read the
+		// Endpoint, SettledInterval and Configured read the
 		// applied revision per pass, never a value captured now: an apply can
 		// change it.
 		Endpoint: func() string {
@@ -94,19 +92,6 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 			// missing. The VENDORS' address, never the one a person reaches:
 			// behind a public listener they differ ([config.API.WebhookBase]).
 			return e.webhookBase
-		},
-		// The name a registration is held under, for the one surface whose
-		// address cannot find it again; a change to it is what this notices.
-		Registration: func(kind integration.Kind) string {
-			company := e.Company()
-			if company == nil || kind != integration.KindDatadog {
-				return ""
-			}
-			cfg := company.Config.Integrations.Datadog
-			if cfg == nil {
-				return ""
-			}
-			return datadog.WebhookNameOf(cfg)
 		},
 		// How long a converged surface is trusted: the only thing that finds
 		// access revoked by hand at the vendor, so a shortened interval must
@@ -156,17 +141,19 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 	worker.Start(context.WithoutCancel(ctx))
 }
 
-// Converges reports whether a reconcile pass converges this surface in this
-// build: a property of the build, read from [Engine.setupPasses] rather than
-// the runner, which is nil on a node with no coordination store. It tells a
-// surface awaiting its first report from one that will never get one.
+// Converges reports whether a reconcile pass converges this surface: this
+// build's own, read from [Engine.setupPasses] rather than the runner, which is
+// nil on a node with no coordination store, or one of the company's connections
+// to an installed module. It tells a surface awaiting its first report from one
+// that will never get one.
 func (e *Engine) Converges(kind integration.Kind) bool {
 	for _, pass := range e.setupPasses() {
 		if pass.Kind() == kind {
 			return true
 		}
 	}
-	return false
+	_, connected := e.connectionPass(kind)
+	return connected
 }
 
 // Integrations exposes the reconcile loop, exported as [Engine.Maintenance]
@@ -209,20 +196,6 @@ func (e *Engine) stopIntegrations() {
 	if e.integrations != nil {
 		e.integrations.Stop()
 	}
-}
-
-// githubReconcileClient builds the org client the read-only pass uses. The
-// org token is OPTIONAL here, so no token is a nil client and no error: the
-// pass then reports credential_missing and reads nothing.
-func githubReconcileClient(cfg *config.GitHub, env *config.Resolver) (*github.Client, error) {
-	token := strings.TrimSpace(env.Value(cfg.Token))
-	if token == "" {
-		return nil, nil
-	}
-	apiBase, webBase := cfg.Bases(env.LookupOK)
-	return github.NewClient(github.ClientOptions{
-		APIBase: apiBase, WebBase: webBase, Token: token,
-	})
 }
 
 // confluenceBaseURL is the REST base this node reads the wiki on, resolved
@@ -303,7 +276,7 @@ func (c *passConverger) Reconcile(ctx context.Context) ([]integration.Finding, e
 		return nil, err
 	}
 	// AND WHAT THIS NODE'S WIRING COULD NOT RESOLVE, which no vendor pass
-	// sees: a seat's tracker or code-host account, read with the seat's own
+	// sees: a seat's tracker account, read with the seat's own
 	// credential by the engine. This visit is the retry
 	// ([Engine.resolveRouting]), and the finding keeps the visits coming and
 	// the card from reading ready over a seat that receives nothing.
@@ -316,8 +289,7 @@ func (c *passConverger) Reconcile(ctx context.Context) ([]integration.Finding, e
 // same seats with the same credential, so one failed lookup would be two
 // findings disagreeing about who acts (an admin, or the engine). The pass's
 // wins, carrying the vendor's words; the wiring adds only the seats it said
-// nothing about (every seat on both code hosts, whose passes report no
-// per-seat identity).
+// nothing about.
 func reported(findings []integration.Finding) map[string]bool {
 	seen := make(map[string]bool, len(findings))
 	for _, f := range findings {

@@ -65,8 +65,8 @@ func TestSeatsWhoseTurnsCostSeveralTimesTheCompanysAreOneFinding(t *testing.T) {
 func TestASeatWhoseSchedulesKeepItBusyWhileItsWorkWaitsIsAFinding(t *testing.T) {
 	t.Parallel()
 	var fires []advisor.ScheduleFire
-	for i := range 7 * 48 {
-		fires = append(fires, advisor.ScheduleFire{Seat: "rev", Name: []string{"health", "window", "post"}[i%3]})
+	for _, name := range []string{"health", "window", "post"} {
+		fires = append(fires, advisor.ScheduleFire{Seat: "rev", Name: name, Runs: 7 * 16})
 	}
 	flow := []worklet.FlowHours{{Seat: "rev", State: worklet.FlowDue, Stood: 60 * time.Hour, Items: 14}}
 	found := staffed(t, teamShape, advisor.Evidence{Fires: fires, Flow: flow}, advisor.ClassScheduleLoad)

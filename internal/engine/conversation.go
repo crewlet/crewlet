@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/executordomain"
@@ -322,7 +323,15 @@ func turnEndingOf(s executordomain.Session) prompts.TurnEnding {
 	if e == nil {
 		return t
 	}
-	t.Outcome, t.Decision = string(e.Outcome), e.Decision
+	t.Outcome = string(e.Outcome)
+	switch phase.Decision(e.Decision) {
+	case phase.Skipped:
+		t.Skipped = true
+	case phase.HandedOver:
+		t.HandedTo = e.HandedTo
+	default:
+		t.Decision = e.Decision
+	}
 	t.Delivered, t.DeliveredTo, t.DeliveryUnknown = e.Delivered, e.DeliveredTo, e.DeliveryUnknown
 	t.DeliveredAlso = e.DeliveredAlso
 	t.CompletedWork, t.BlockedOn = e.CompletedWork, e.BlockedOn

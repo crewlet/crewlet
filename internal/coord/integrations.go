@@ -20,8 +20,8 @@ const (
 // MaxIntegrationStatusBytes bounds one surface's status as stored, read at
 // the read term: [SmallValueBytes], a 23,328-byte reply, 0.67 s at the
 // slowest link pace. Its writer cuts the fault and the report's sentence to
-// fit, and keeps exact what it compares (the address and the registration's
-// name, each bounded in the configuration).
+// fit, and keeps exact what it compares (the address, bounded in the
+// configuration).
 const MaxIntegrationStatusBytes = SmallValueBytes
 
 // MaxIntegrationFindingsBytes bounds one surface's findings as stored. No

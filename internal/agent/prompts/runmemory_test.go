@@ -27,7 +27,8 @@ func TestARunIsShownTheLineThatStopsTheSorting(t *testing.T) {
 			t.Errorf("%s: the brief says\n%s\nwant it to quote %q and say what a line must be", name, got, tc.quoted)
 		}
 	}
-	if got := prompts.MemoryOfRun(prompts.RunMemory{Project: "ENG"}); strings.Contains(got, "sorted") {
-		t.Errorf("a run whose index is sorted is told\n%s", got)
+	if got := prompts.MemoryOfRun(prompts.RunMemory{Project: "ENG"}); strings.Contains(got, "sorted") ||
+		!strings.Contains(got, "project is `ENG`: label a note about it alone with that name") {
+		t.Errorf("a run whose index is sorted is told\n%s\nwant how to label a note, and nothing of the sorting", got)
 	}
 }

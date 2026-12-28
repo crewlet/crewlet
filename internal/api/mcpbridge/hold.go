@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strconv"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -40,14 +40,29 @@ const holdReportBody = 256 << 10
 
 // holdReport is a box's report as it posts it.
 type holdReport struct {
-	Work  []sandbox.HeldWork `json:"work"`
-	Said  int                `json:"said"`
-	Tells bool               `json:"tells"`
+	Work  []reportedWork `json:"work"`
+	Said  int            `json:"said"`
+	Tells bool           `json:"tells"`
+	// Untold is the ids of what ended and nobody told the agent of.
+	Untold []string `json:"untold"`
 	// StepsLeft is absent for a run with no cap.
 	StepsLeft *int `json:"steps_left"`
 	Deaf      bool `json:"deaf"`
 	Working   bool `json:"working"`
 }
+
+// reportedWork is one piece of a report's work.
+type reportedWork struct {
+	sandbox.HeldWork
+	// TurnAgeMS is how many milliseconds before the report was sent the main
+	// agent's turn that started it opened ([sandbox.HoldReport.TurnAges]): absent
+	// where the box can't tell.
+	TurnAgeMS *int64 `json:"turn_age_ms"`
+}
+
+// maxTurnAge bounds an age read: past any turn's, and far from what a
+// [time.Duration] holds.
+const maxTurnAge = 365 * 24 * time.Hour
 
 // HoldWord is what the box is told to do next.
 type HoldWord struct {
@@ -142,22 +157,45 @@ func (b *Bridge) serveHold(w http.ResponseWriter, r *http.Request, opened *bindi
 func readHold(body []byte, key func() []byte) (sandbox.HoldReport, int, error) {
 	var in holdReport
 	if err := json.Unmarshal(body, &in); err != nil {
-		return sandbox.HoldReport{}, 0, fmt.Errorf("a report is a JSON object of work, said, tells, steps_left, deaf and working: %w", err)
+		return sandbox.HoldReport{}, 0, fmt.Errorf("a report is a JSON object of work, said, tells, untold, steps_left, deaf and working: %w", err)
 	}
-	named := slices.DeleteFunc(slices.Clone(in.Work), func(w sandbox.HeldWork) bool { return w.ID == "" })
-	for i, work := range named {
-		named[i].Name = sandbox.HeldName(work.Name)
+	named := make([]sandbox.HeldWork, 0, len(in.Work))
+	var ages map[string]time.Duration // none where the box dates nothing
+	for _, reported := range in.Work {
+		work := reported.HeldWork
+		if work.ID == "" {
+			continue
+		}
+		work.Name = sandbox.HeldName(work.Name)
 		if !sandbox.ValidWorkID(work.ID) {
-			named[i].ID = sandbox.WorkID(work.ID, key())
+			work.ID = sandbox.WorkID(work.ID, key())
 		}
 		if !work.Kind.Valid() {
-			named[i].Kind = sandbox.WorkUnknown
+			work.Kind = sandbox.WorkUnknown
 		}
+		named = append(named, work)
+		if ms := reported.TurnAgeMS; ms != nil {
+			if ages == nil {
+				ages = map[string]time.Duration{}
+			}
+			ages[work.ID] = time.Duration(min(max(*ms, 0), maxTurnAge.Milliseconds())) * time.Millisecond
+		}
+	}
+	// What ended is known by the id it was listed under.
+	var untold []string
+	for _, id := range in.Untold[:min(len(in.Untold), sandbox.MaxHeldWork)] {
+		if id == "" {
+			continue
+		}
+		if !sandbox.ValidWorkID(id) {
+			id = sandbox.WorkID(id, key())
+		}
+		untold = append(untold, id)
 	}
 	left := -1
 	if in.StepsLeft != nil {
 		left = max(*in.StepsLeft, 0)
 	}
-	return sandbox.HoldReport{Work: named, Said: in.Said, Tells: in.Tells, StepsLeft: left,
+	return sandbox.HoldReport{Work: named, TurnAges: ages, Said: in.Said, Tells: in.Tells, Untold: untold, StepsLeft: left,
 		Deaf: in.Deaf, Working: in.Working}, len(in.Work) - len(named), nil
 }

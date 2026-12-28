@@ -24,6 +24,7 @@ import {
   renderTokens,
   type RenderOptions,
 } from "~/lib/markdown.ts";
+import { githubHost, markIn } from "~/test/codeHost.ts";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { LiveSocket, Store } from "~/protocol/index.ts";
 import { InertWebSocket } from "~/test/client.tsx";
@@ -53,11 +54,28 @@ const VIEWER = {
   acts: [],
 };
 
+/** A module's code host whose people write an issue as GitHub's do. */
+const numbered = (owners?: string[]): LinkHost => ({
+  kind: "module",
+  url: "https://tickets.example.com",
+  owners,
+  app: {
+    title: "Acme Tickets",
+    logo: "<svg/>",
+    forms: [
+      {
+        address: "https://tickets.example.com/{repository}/issues/{number}",
+        shown: "{repository}#{number}",
+      },
+    ],
+  },
+});
+
 /** Drawn as the frame draws it: inside the client and the frame's readings. */
 async function draw(
   node: ReactNode,
   {
-    hosts = [{ kind: "github", url: "https://github.com" }] as LinkHost[],
+    hosts = [] as LinkHost[],
     projects = ["GP"],
     viewer = VIEWER as Record<string, unknown>,
     rooms = [] as { id: string; name: string; kind: string }[],
@@ -113,7 +131,7 @@ async function draw(
 const md = (source: string, options: RenderOptions = {}) => renderMarkdown(source, options);
 
 /** GitHub with the company's organization, as `link_hosts` answers it. */
-const ACME: LinkHost[] = [{ kind: "github", url: "https://github.com", owners: ["acme"] }];
+const ACME = [githubHost(["acme"])];
 
 /** The colour a swatch is drawn in, or null. */
 function swatch(el: Element | null): string | null {
@@ -246,7 +264,7 @@ describe("references, keys and seats", () => {
     });
     const links = [...el.querySelectorAll("a")];
     expect(links.map((a) => a.getAttribute("href"))).toEqual(["https://github.com/acme/backend"]);
-    expect(links[0]!.querySelector("[data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+    expect(markIn(links[0]!)).toBe("logo");
     expect(el.textContent).toContain("and/or src/app or 2024/10");
   });
 
@@ -264,23 +282,17 @@ describe("references, keys and seats", () => {
 
   test("with two code hosts a reference goes to the host whose owners hold it", async () => {
     const el = await draw(md("PR acme/backend#14 and platform/api#3."), {
-      hosts: [
-        { kind: "github", url: "https://github.com", owners: ["acme"] },
-        { kind: "gitlab", url: "https://gitlab.example.com", owners: ["platform"] },
-      ],
+      hosts: [githubHost(["acme"]), numbered(["platform"])],
     });
     expect([...el.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual([
       "https://github.com/acme/backend/issues/14",
-      "https://gitlab.example.com/platform/api/-/issues/3",
+      "https://tickets.example.com/platform/api/issues/3",
     ]);
   });
 
   test("with two code hosts a reference either could own is words", async () => {
     const el = await draw(md("PR acme/backend#14."), {
-      hosts: [
-        { kind: "github", url: "https://github.com" },
-        { kind: "gitlab", url: "https://gitlab.example.com" },
-      ],
+      hosts: [githubHost(), numbered()],
     });
     expect(el.querySelector("a")).toBeNull();
     expect(el.querySelector("[data-vendor]")).toBeNull();
@@ -369,7 +381,7 @@ describe.each([
   ["the Inbox", CHECKED_WORDS],
 ])("checked links, in %s", (_, options) => {
   const COMPANY: LinkHost[] = [
-    { kind: "github", url: "https://github.com", owners: ["acme"] },
+    githubHost(["acme"]),
     { kind: "jira", url: "https://acme.atlassian.net" },
   ];
   const hrefs = (el: Element) => [...el.querySelectorAll("a")].map((a) => a.getAttribute("href"));
@@ -440,7 +452,7 @@ describe.each([
     ["a look-alike host", "https://github.com.login.example.net/acme/backend/pull/14"],
     ["a credential before the host", "https://github.com@login.example.net/acme/backend"],
     ["a tenant anybody can register", "https://evil.slack.com/archives/C1/p1"],
-    ["a code host the company did not configure", "https://gitlab.com/g/app/-/issues/3"],
+    ["a code host the company did not configure", "https://forge.example.com/g/app/issues/3"],
   ])("%s is its words and no link", async (__, address) => {
     const el = await draw(md(`Open ${address} now.`, options), { hosts: COMPANY });
     expect(el.querySelector("a")).toBeNull();
@@ -459,12 +471,98 @@ describe.each([
   });
 });
 
+// A CODE HOST THAT A MODULE CONNECTS IS DRAWN AS ANY OTHER, by the name and the
+// logo that its module has. The logo is somebody else's file: an image, whose
+// document runs nothing, and never a part of the page.
+//
+// Mutation: put the logo into the page and its script is in it.
+describe("a code host that a module connects", () => {
+  const forge = (logo: string): LinkHost[] => [
+    {
+      kind: "module",
+      url: "https://forge.example.com",
+      owners: ["acme"],
+      app: {
+        title: "Acme Forge",
+        logo,
+        forms: [
+          {
+            address: "https://forge.example.com/{repository}/changes/{number}",
+            shown: "{repository}!{number}",
+          },
+          {
+            address: "https://forge.example.com/{repository}/commits/{commit}",
+            shown: "{repository}@{commit}",
+          },
+          { address: "https://forge.example.com/{repository}", shown: "{repository}" },
+        ],
+      },
+    },
+  ];
+  const LOGO =
+    '<svg xmlns="http://www.w3.org/2000/svg" color="#123"><script>alert(1)</script></svg>';
+
+  test("its references, repositories and addresses carry its logo and open there", async () => {
+    const el = await draw(
+      md(
+        "acme/web!41 at b5362d2 is in acme/api, as https://forge.example.com/acme/web/changes/41/files says.",
+      ),
+      { hosts: forge(LOGO) },
+    );
+    const links = [...el.querySelectorAll("a")];
+    expect(links.map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      [
+        "Acme Forge: acme/web!41 (opens in a new tab)",
+        "https://forge.example.com/acme/web/changes/41",
+      ],
+      [
+        "Acme Forge: b5362d2 (opens in a new tab)",
+        "https://forge.example.com/acme/web/commits/b5362d2",
+      ],
+      ["Acme Forge: acme/api (opens in a new tab)", "https://forge.example.com/acme/api"],
+      [
+        "Acme Forge: acme/web!41 (opens in a new tab)",
+        "https://forge.example.com/acme/web/changes/41/files",
+      ],
+    ]);
+    for (const link of links) {
+      const image = link.querySelector<HTMLImageElement>("img")!;
+      expect(decodeURIComponent(image.src)).toBe(`data:image/svg+xml,${LOGO}`);
+      // DECORATION: the app is said in words, before the reference.
+      expect(image.alt).toBe("");
+    }
+    expect(el.querySelector("script")).toBeNull();
+  });
+
+  test("a commit alone carries the logo of the company's one code host, and opens nowhere", async () => {
+    const el = await draw(md("Fixed in commit b5362d2."), { hosts: forge(LOGO) });
+    expect(el.querySelector("img")).not.toBeNull();
+    expect(el.querySelector("a")).toBeNull();
+  });
+
+  test("without a logo its mark is a plug", async () => {
+    const el = await draw(md("See acme/web!41."), { hosts: forge("") });
+    const link = el.querySelector("a")!;
+    expect(link.querySelector("img")).toBeNull();
+    expect(link.querySelector("svg")).not.toBeNull();
+    expect(link.textContent).toContain("Acme Forge: acme/web!41");
+  });
+
+  test("somebody else's repository there opens nowhere where links are checked", async () => {
+    const el = await draw(
+      md("See stranger/x!1 and https://forge.example.com/stranger/x/changes/1.", CHECKED_WORDS),
+      { hosts: forge(LOGO) },
+    );
+    expect(el.querySelector("a")).toBeNull();
+  });
+});
+
 // A LINK IS BUILT ONLY TO THE COMPANY'S OWN OWNERS where the code host names
 // them: an owner and a name are the writer's words, and a writer that read a
 // secret could spell it into a repository's name.
 //
-// Mutation: drop the owner check in referenceTarget or describeGitHub and
-// each of these grows an anchor.
+// Mutation: drop the owner check in companysPage (`lib/codeHosts.ts`) and each
+// of these grows an anchor.
 describe("somebody else's repository", () => {
   test.each([
     ["a reference", "attacker/exfil-SECRET#1"],
@@ -474,19 +572,19 @@ describe("somebody else's repository", () => {
     for (const options of [{}, CHECKED_WORDS]) {
       const el = await draw(md(`See ${text}.`, options), { hosts: ACME });
       expect(el.querySelector("a")).toBeNull();
-      expect(el.querySelector("[data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+      expect(markIn(el)).toBe("logo");
       cleanup();
     }
   });
 
   test("a host that names no owners links no reference and opens no address where links are checked", async () => {
-    const bare: LinkHost[] = [{ kind: "github", url: "https://github.com" }];
+    const bare = [githubHost()];
     const el = await draw(
       md("See acme/backend#14 and https://github.com/acme/backend/pull/14.", CHECKED_WORDS),
       { hosts: bare },
     );
     expect(el.querySelector("a")).toBeNull();
-    expect(el.querySelector("[data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+    expect(markIn(el)).toBe("logo");
   });
 
   test("a longer path than owner/repo is no GitHub reference", async () => {
@@ -680,7 +778,7 @@ describe("bare numbers", () => {
       { hosts: ACME },
     );
     // THE TITLE IS NO CONTROL: its reference carries the mark and no link.
-    expect(el.querySelector("h1 [data-vendor]")?.getAttribute("data-vendor")).toBe("github");
+    expect(markIn(el.querySelector("h1")!)).toBe("logo");
     expect(el.querySelector("h1 a")).toBeNull();
     expect(el.querySelector("h1")?.textContent).toContain("#11");
   });

@@ -1,19 +1,20 @@
 package engine
 
 import (
+	"errors"
 	"maps"
-	"net/http"
 	"slices"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/runtoken"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -48,7 +49,7 @@ roles:
     llm: zulu
     sandbox:
       env:
-        GITLAB_TOKEN: "${GITLAB_TOKEN_SWE}"
+        CODE_HOST_TOKEN: "${CODE_HOST_TOKEN_SWE}"
         DATABASE_URL: "${SWE_TEST_DATABASE}"
       optional_keys: [DATABASE_URL]
 `
@@ -79,12 +80,12 @@ func TestAnExecutorRunCarriesWhatItsEnvironmentResolves(t *testing.T) {
 	if err := launchExecutor(t, e, c, seat, "t1"); err != nil {
 		t.Fatalf("an executor was refused for a code-host token nothing has sealed yet: %v", err)
 	}
-	if value, present := jobs.Started()[0].Env["GITLAB_TOKEN"]; present {
-		t.Errorf("the unset GITLAB_TOKEN reached the run as %q, want it absent", value)
+	if value, present := jobs.Started()[0].Env["CODE_HOST_TOKEN"]; present {
+		t.Errorf("the unset CODE_HOST_TOKEN reached the run as %q, want it absent", value)
 	}
 
 	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{"GITLAB_TOKEN_SWE": "glpat-swe"})
+	e.installSecrets(map[string]string{"CODE_HOST_TOKEN_SWE": "fake-swe"})
 	e.secretsMu.Unlock()
 	if err := launchExecutor(t, e, c, seat, "t2"); err != nil {
 		t.Fatalf("LaunchExecutor once the token was sealed: %v", err)
@@ -94,8 +95,8 @@ func TestAnExecutorRunCarriesWhatItsEnvironmentResolves(t *testing.T) {
 		t.Fatalf("%d jobs started, want the two launches", len(started))
 	}
 	env := started[1].Env
-	if env["GITLAB_TOKEN"] != "glpat-swe" {
-		t.Errorf("the run's GITLAB_TOKEN is %q, want the sealed token", env["GITLAB_TOKEN"])
+	if env["CODE_HOST_TOKEN"] != "fake-swe" {
+		t.Errorf("the run's CODE_HOST_TOKEN is %q, want the sealed token", env["CODE_HOST_TOKEN"])
 	}
 	for _, key := range []string{"DATABASE_URL", "NPM_TOKEN"} {
 		if value, present := env[key]; present {
@@ -114,11 +115,11 @@ func TestARunWaitingForAMintedCredentialSaysWhatItWaitsFor(t *testing.T) {
 	e := &Engine{}
 
 	run := launchEnvironment(t.Context(), e, c, seat, &org.RoleSandbox{
-		Env: map[string]string{"GITLAB_TOKEN": "${GITLAB_TOKEN_SWE}"}}, nil, nil)
+		Env: map[string]string{"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_SWE}"}}, nil, nil)
 	if run.gap == nil || !run.gap.waiting() {
-		t.Fatalf("gap = %+v: want a run waiting for the gitlab integration", run.gap)
+		t.Fatalf("gap = %+v: want a run waiting for the atlassian integration", run.gap)
 	}
-	if said := "waiting for the gitlab integration to mint ${GITLAB_TOKEN_SWE}"; !strings.Contains(run.gap.reason(), said) {
+	if said := "waiting for the atlassian integration to mint ${ATLASSIAN_TOKEN_SWE}"; !strings.Contains(run.gap.reason(), said) {
 		t.Errorf("the gap %q does not say %q", run.gap.reason(), said)
 	}
 	run.logGap(t.Context(), seat.Handle(), "the run starts without them")
@@ -144,95 +145,69 @@ func TestARunWaitingForAMintedCredentialSaysWhatItWaitsFor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
-	if err := store.RecordPass(t.Context(), statedAs(integration.KindGitLab,
+	if err := store.RecordPass(t.Context(), statedAs(integration.KindAtlassian,
 		integration.Finding{Kind: integration.FindingCredentialMissing,
-			Detail: "the GitLab admin token did not resolve"})); err != nil {
+			Detail: "the Atlassian organization's API key did not resolve"})); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	stopped := launchEnvironment(t.Context(), blocked, c, seat, &org.RoleSandbox{
-		Env: map[string]string{"GITLAB_TOKEN": "${GITLAB_TOKEN_SWE}"}}, nil, nil)
+		Env: map[string]string{"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_SWE}"}}, nil, nil)
 	if stopped.gap == nil || stopped.gap.waiting() {
-		t.Fatalf("gap = %+v: want a run the blocked gitlab pass will not mint for", stopped.gap)
+		t.Fatalf("gap = %+v: want a run the blocked atlassian pass will not mint for", stopped.gap)
 	}
 	reason := stopped.gap.reason()
-	for _, said := range []string{"the gitlab integration will not mint", "until a person acts",
-		"admin token"} {
+	for _, said := range []string{"the atlassian integration will not mint", "until a person acts",
+		"API key"} {
 		if !strings.Contains(reason, said) {
 			t.Errorf("the gap %q does not say %q", reason, said)
 		}
 	}
 
 	// DECLARED OPTIONAL, IT IS STILL WAITED FOR: the declaration is for a
-	// value nothing will supply, and started without its code-host identity
-	// the run would spend its box cloning nothing.
+	// value nothing will supply, and started without its tracker identity
+	// the run would spend its box reading nothing.
 	declared := launchEnvironment(t.Context(), e, c, seat, &org.RoleSandbox{
-		Env:          map[string]string{"GITLAB_TOKEN": "${GITLAB_TOKEN_SWE}"},
-		OptionalKeys: []string{"GITLAB_TOKEN"}}, nil, nil)
+		Env:          map[string]string{"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_SWE}"},
+		OptionalKeys: []string{"JIRA_API_TOKEN"}}, nil, nil)
 	if declared.gap == nil || !declared.gap.waiting() {
 		t.Errorf("gap = %+v: a key a pass mints, declared optional, must still wait for it",
 			declared.gap)
 	}
 }
 
-// A MINT GITHUB DID NOT ANSWER IS A WAIT, AND ONE IT REFUSED IS A PERSON'S, in
-// the sentence both the run's gap and a held-back tool server say. A mint that
-// met a GitHub-side failure, its rate limit or no answer is asked again on the
-// restart schedule; one GitHub refused (a suspended installation, a revoked
-// key) is refused at every ask until somebody fixes the app, so the gap says
-// that rather than a wait that ends nothing. Beside a variable nobody set, the
-// gap tells both.
+// AN ISSUE ITS VENDOR DID NOT ANSWER IS A WAIT, AND ONE IT REFUSED IS A PERSON'S, in
+// the sentence both the run's gap and a held-back tool server say: the first is asked
+// for again on the restart schedule, the second is refused at every ask until somebody
+// repairs the grant, so the gap says that rather than a wait that ends nothing. Beside
+// a variable nobody set, the gap tells both.
 //
-// Mutation: read every unissued mint as passing and the refused rows go red;
-// read every one as refused and the waiting rows do; read a 403 by its status
-// alone and the rate limit's row does.
-func TestAMintGitHubDidNotAnswerIsAWaitAndOneItRefusedIsAPersons(t *testing.T) {
+// Mutation: read every refused issue as passing, or every one as a person's, and a
+// row goes red.
+func TestAnIssueNotAnsweredIsAWaitAndOneRefusedIsAPersons(t *testing.T) {
 	t.Parallel()
-	closed := "http://" + httpxtest.Refusing(t)
-	const (
-		askedAgain = "GitHub is asked for it again on the restart schedule"
-		fixTheApp  = "until somebody fixes the agent's GitHub App"
-	)
-	for name, c := range map[string]struct {
-		// status is what the token endpoint answers, with its rate limit's
-		// header where limited is set, and url where GitHub is when it is
-		// not the fixture: one nothing listens on.
-		status  int
-		limited bool
-		url     string
-		also    map[string]string
-		says    []string
+	words := (*fakeIssuer)(nil).words()
+	for name, tc := range map[string]struct {
+		passes bool
+		also   map[string]string
+		says   []string
 	}{
-		"a 503":                        {status: http.StatusServiceUnavailable, says: []string{askedAgain}},
-		"a 429":                        {status: http.StatusTooManyRequests, says: []string{askedAgain}},
-		"a 403 at GitHub's rate limit": {status: http.StatusForbidden, limited: true, says: []string{askedAgain}},
-		"GitHub not reached":           {url: closed, says: []string{askedAgain}},
-		"a suspended installation":     {status: http.StatusForbidden, says: []string{fixTheApp}},
-		"a revoked key":                {status: http.StatusUnauthorized, says: []string{fixTheApp}},
-		"a 503 beside a variable nobody set": {status: http.StatusServiceUnavailable,
+		"not answered": {passes: true, says: []string{words.retried}},
+		"refused":      {says: []string{words.refused}},
+		"not answered, beside a variable nobody set": {passes: true,
 			also: map[string]string{"OTHER_TOKEN": "${BUILDER_NOBODY_SETS}"},
-			says: []string{"${BUILDER_NOBODY_SETS} is not set", askedAgain}},
+			says: []string{"${BUILDER_NOBODY_SETS} is not set", words.retried}},
 	} {
-		gh := newAppGitHub(t)
-		gh.status, gh.limited = c.status, c.limited
-		at := gh.url
-		if c.url != "" {
-			at = c.url
-		}
-		co := appCompany(t, at, true)
-		builder := co.Org.AgentSeatByHandle("builder")
-		env := map[string]string{"GITHUB_TOKEN": "${GITHUB_APP_TOKEN_BUILDER}"}
-		maps.Copy(env, c.also)
-		run := launchEnvironment(t.Context(), appEngine(t, co), co, builder,
-			&org.RoleSandbox{Env: env}, nil, nil)
+		e, c, fake := twoIssuers(t)
+		fake.refuse, fake.passes = errors.New("fakecloud: POST /token: no"), tc.passes
+		env := map[string]string{"FAKE_TOKEN": "${" + builderFake + "}"}
+		maps.Copy(env, tc.also)
+		run := launchEnvironment(t.Context(), e, c, c.Org.AgentSeatByHandle("builder"), &org.RoleSandbox{Env: env}, nil, nil)
 		if run.gap == nil {
-			t.Errorf("%s: the run was given a token GitHub did not issue", name)
+			t.Errorf("%s: the run was given a token its vendor did not issue", name)
 			continue
 		}
 		said := run.gap.reason()
-		if !strings.Contains(said, "${GITHUB_APP_TOKEN_BUILDER} could not be issued") {
-			t.Errorf("%s: the gap says %q, want the mint's failure", name, said)
-		}
-		for _, want := range c.says {
+		for _, want := range append(tc.says, "${"+builderFake+"} could not be issued") {
 			if !strings.Contains(said, want) {
 				t.Errorf("%s: the gap says %q, want %q", name, said, want)
 			}
@@ -306,7 +281,7 @@ func TestARunStartedWithoutTheSeatsEmailSaysSo(t *testing.T) {
 		Material: runtoken.OneKey("k", "test-key"), BaseURL: "https://engine.example.com",
 	}))
 	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{"GITLAB_TOKEN_SWE": "glpat-swe"})
+	e.installSecrets(map[string]string{"CODE_HOST_TOKEN_SWE": "fake-swe"})
 	e.secretsMu.Unlock()
 	seat := c.Org.AgentSeatByHandle("swe")
 	seat.Email = "${SWE_EMAIL_NOBODY_SETS}"
@@ -450,21 +425,21 @@ func TestASetupFileWhoseSecretIsEmptyIsTheRunsGap(t *testing.T) {
 // out and said, never holding the run.
 func TestBoxDefaultsSitBelowEveryLayerAPersonWrites(t *testing.T) {
 	t.Parallel()
-	c := specCompany(t, expoRunDoc)
-	seat := c.Org.AgentSeatByHandle("qa")
+	c := specCompany(t, issuedFromNowhere)
+	seat := c.Org.AgentSeatByHandle("builder")
 	e := &Engine{}
 	defaults := []seataccess.BoxDefault{
-		{Kind: integration.KindExpo, Env: "CLI_ORG", Value: "org-1"},
-		{Kind: integration.KindExpo, Env: "CLI_PROJECT", Value: "project-1"},
-		{Kind: integration.KindExpo, Env: "CLI_ZONE", Value: "fr-par-1"},
-		{Kind: integration.KindExpo, Env: "CREWLET_AGENT_HANDLE", Value: "impostor"},
-		{Kind: integration.KindExpo, Env: "CLI_UNSET", Value: "${NOBODY_SETS_THIS}"},
+		{Kind: fakeCloud, Env: "CLI_ORG", Value: seataccess.BoxRef("org-1")},
+		{Kind: fakeCloud, Env: "CLI_PROJECT", Value: seataccess.BoxRef("project-1")},
+		{Kind: fakeCloud, Env: "CLI_ZONE", Value: seataccess.BoxRef("fr-par-1")},
+		{Kind: fakeCloud, Env: "CREWLET_AGENT_HANDLE", Value: seataccess.BoxRef("impostor")},
+		{Kind: fakeCloud, Env: "CLI_UNSET", Value: seataccess.BoxRef("${NOBODY_SETS_THIS}")},
 	}
 	step := []sandbox.SetupStep{{Name: "tools", Env: map[string]string{"CLI_PROJECT": "from-step"}}}
 	run := launchEnvironment(t.Context(), e, c, seat,
 		&org.RoleSandbox{Env: map[string]string{"CLI_ZONE": "nl-ams-1"}}, step, defaults)
 	for key, want := range map[string]string{
-		"CLI_PROJECT": "from-step", "CLI_ZONE": "nl-ams-1", "CREWLET_AGENT_HANDLE": "qa",
+		"CLI_PROJECT": "from-step", "CLI_ZONE": "nl-ams-1", "CREWLET_AGENT_HANDLE": "builder",
 	} {
 		if got := run.env[key]; got != want {
 			t.Errorf("%s = %q, want %q", key, got, want)
@@ -479,7 +454,7 @@ func TestBoxDefaultsSitBelowEveryLayerAPersonWrites(t *testing.T) {
 	if run.gap != nil {
 		t.Errorf("an unresolved default held the run: %+v", run.gap)
 	}
-	if !slices.Contains(run.facted, "integrations.expo") {
+	if !slices.Contains(run.facted, "integrations.fakecloud") {
 		t.Errorf("the unresolved default is not said: facted = %v", run.facted)
 	}
 	if slices.Contains(run.secrets, "org-1") {
@@ -503,7 +478,7 @@ func TestTheLaunchSetsEveryNameAsTheDeclaredMergeWinsIt(t *testing.T) {
 	settings := &org.RoleSandbox{Env: map[string]string{"ALL": "seat", "OWN": "seat", "TAKEN": "seat",
 		"REF": "${REF_VALUE}", "GONE": "${GONE_VALUE}"},
 		Setup: []org.SandboxSetupStep{{Name: "mine", Env: map[string]string{"ALL": "mine", "STEPS": "mine"}}}}
-	boxDefaults := []seataccess.BoxDefault{{Kind: integration.KindGitHub, Env: "TAKEN", Value: "fake-token", Credential: true}}
+	boxDefaults := []seataccess.BoxDefault{{Kind: fakeCloud, Env: "TAKEN", Value: seataccess.BoxRef("fake-token"), Credential: true}}
 
 	view := declaredEnv(seat, settings, defaults, boxDefaults)
 	won := map[string]string{}
@@ -527,5 +502,63 @@ func TestTheLaunchSetsEveryNameAsTheDeclaredMergeWinsIt(t *testing.T) {
 	}
 	if run.credentials["TAKEN"] != "fake-token" {
 		t.Errorf("credentials = %v, want the integration's TAKEN", run.credentials)
+	}
+}
+
+// boxFill is a [seataccess.BoxValue] that fills as it says.
+type boxFill struct{ seataccess.BoxFill }
+
+func (boxFill) String() string                                        { return "" }
+func (boxFill) Secret() bool                                          { return true }
+func (f boxFill) Fill(func(string) (string, bool)) seataccess.BoxFill { return f.BoxFill }
+
+// WHAT AN APP PUTS IN THE BOX OF AN AGENT ONCE IT HAS IT ALL: a value naming the
+// box's home waits for the box, one that carries a credential lies over every
+// layer all the same and is scrubbed, and an app that has nothing to give yet is
+// told and holds nothing up. Mutation: lay the home's credential with the settings,
+// and the entry's line wins; make what is left a gap, and the run is said to lack it.
+func TestAnAppsValuesAreLaidAsAnIntegrationsAre(t *testing.T) {
+	t.Setenv(config.HarnessHomeEnv, t.TempDir())
+	c := companyFor(t, `
+name: Acme
+providers:
+  sandbox: {fake: true}
+  llm:
+    claude: {model: claude-sonnet-5, auth: {mode: api-key, api_key: sk-ant-company}, env: {DESK_ARGS: the entry's}}
+roles:
+  - {name: Engineer, handle: eng, llm: claude}
+`)
+	seat := seatNamed(t, c, "Engineer")
+	member, err := c.Models.Head(seat, phase.Execute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	args := []string{"--key k1 --config ", "/.crewlet/apps/desk/a.json"}
+	run := launchEnvironment(t.Context(), &Engine{}, c, seat,
+		&org.RoleSandbox{Env: map[string]string{"DESK_ARGS": "a person's"}}, nil, []seataccess.BoxDefault{
+			{Kind: "desk", Env: "DESK_ARGS", Credential: true, Value: boxFill{seataccess.BoxFill{Text: args, Secrets: []string{"k1"}}}},
+			{Kind: "desk", Env: "DESK_NONE", Value: boxFill{}},
+			{Kind: "desk", Env: "ANTHROPIC_API_KEY", Credential: true, Value: boxFill{seataccess.BoxFill{Text: args, Secrets: []string{"k1"}}}},
+			{Kind: "shop", Env: "SHOP_TOKEN", Credential: true, Value: boxFill{seataccess.BoxFill{Left: "Fill in its Token"}}},
+			{Kind: "shop", File: &seataccess.BoxFile{Path: "shop.json", Content: boxFill{seataccess.BoxFill{Left: "Fill in its Token"}}}},
+		})
+	if run.gap != nil || run.facts != nil || !maps.Equal(run.left, map[integration.Kind]string{"shop": "Fill in its Token"}) {
+		t.Errorf("gap %+v, facts %+v, left %v: want the shop told, and no gap", run.gap, run.facts, run.left)
+	}
+	if len(run.setup) > 0 || len(run.credentials) > 0 || len(run.defaults) > 0 {
+		t.Errorf("an app with nothing to give gave %v, %v and %v", run.setup, run.credentials, run.defaults)
+	}
+	if !slices.Contains(run.secrets, "k1") {
+		t.Error("the credential beside the path is not scrubbed")
+	}
+	made := newExecutorEnv(member.Provider.(*harness.Provider), run)
+	if !slices.Equal(made.homePaths["DESK_ARGS"], args) {
+		t.Errorf("DESK_ARGS waits for the box as %q, want %q", made.homePaths["DESK_ARGS"], args)
+	}
+	if over, set := made.env["DESK_ARGS"]; set {
+		t.Errorf("DESK_ARGS is laid over as %q", over)
+	}
+	if _, set := made.homePaths["ANTHROPIC_API_KEY"]; set || !slices.Equal(made.withheld, []string{"ANTHROPIC_API_KEY"}) {
+		t.Errorf("an app's credential under the model's own name: withheld %v, want it told and never set", made.withheld)
 	}
 }

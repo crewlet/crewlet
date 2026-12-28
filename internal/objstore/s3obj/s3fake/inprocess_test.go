@@ -2,6 +2,7 @@ package s3fake_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"testing"
@@ -67,4 +68,39 @@ func TestAnAnswerServedInProcessCrossesAtThePaceAndLeavesTheBucketsHand(t *testi
 			t.Fatalf("the answer read after the bucket let it go read %d bytes, %v; want the object", len(got), err)
 		}
 	})
+}
+
+// A BODY READ TO ITS END STAYS AT ITS END, as net/http's does, whatever
+// becomes of the request's context after it: the backend cancels its attempt
+// as an answer ends, and the SDK reads an answer past its end (its 200-error
+// check first, its deserializer after).
+//
+// Mutation: read the pieces again after the end, and a later read answers the
+// cancellation instead.
+func TestABodyReadToItsEndStaysAtItsEnd(t *testing.T) {
+	t.Parallel()
+	srv := s3fake.Start(t, "files")
+	srv.Put("k", []byte("whole"))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://bucket.invalid/files/k", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := srv.InProcess().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if got, err := io.ReadAll(res.Body); err != nil || string(got) != "whole" {
+		t.Fatalf("the body read %q, %v; want the object", got, err)
+	}
+	cancel()
+	// Both of the read's waits are ready, and a select picks either: enough
+	// reads that one going back to the pieces answers the cancellation.
+	for range 64 {
+		if n, err := res.Body.Read(make([]byte, 1)); n != 0 || err != io.EOF { //nolint:errorlint // a Reader answers io.EOF itself
+			t.Fatalf("a read past the body's end, its request cancelled, answered %d bytes, %v; want io.EOF", n, err)
+		}
+	}
 }

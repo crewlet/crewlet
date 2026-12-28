@@ -29,6 +29,8 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/gitlet/host"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
@@ -54,12 +56,22 @@ func drainingAppOn(t *testing.T, rt api.NodeRuntime) *api.App {
 	t.Helper()
 	b := closedPosture()
 	b.API.Auth.AllowedOrigins = []string{"https://ops.example.com"}
+	desk, err := module.Parse([]byte(moduletest.Desk))
+	if err != nil {
+		t.Fatal(err)
+	}
 	a := newApp(t, api.Options{
 		Bootstrap: &b,
 		Runtime:   rt,
 		Inbound: api.Inbound{
-			Secrets:   func() webhooks.Secrets { return webhooks.Secrets{GitHub: "gh-secret"} },
+			Secrets:   func() webhooks.Secrets { return webhooks.Secrets{Jira: "jira-secret"} },
 			Publisher: memory.New(),
+			Modules: webhooks.Modules{
+				Definition: func(connection string) (*module.Definition, bool) { return desk, connection == "desk" },
+				Place:      func(context.Context, string, string, string) (string, bool, error) { return "", false, nil },
+				Keep:       func(context.Context, string, string, string, string) (bool, error) { return false, nil },
+				Address:    func(connection, _ string) string { return "https://crewlet.example.com/webhooks/" + connection },
+			},
 		},
 		// A FAKE OF GITLET WHOSE EVERY HANDLER ANSWERS `served`, on a node of
 		// every role: so a git request the gate lets through reaches a
@@ -113,10 +125,12 @@ var startsWork = []struct {
 	method, path string
 	mounted      bool
 }{
-	{http.MethodPost, "/webhooks/github", true},
+	{http.MethodPost, "/webhooks/desk", true},
 	{http.MethodPost, "/webhooks/slack/ceo", true},
-	{http.MethodGet, "/webhooks/github-app?code=c&state=s", true},
+	{http.MethodGet, "/webhooks/desk?challenge=c", true},
 	{http.MethodGet, "/webhooks/slack-oauth?code=c", true},
+	{http.MethodGet, "/trips/desk?code=c&state=s", false},
+	{http.MethodGet, "/trips/desk/go?state=s", false},
 	{http.MethodPut, "/config", false},
 	{http.MethodPatch, "/config", false},
 	{http.MethodPost, "/config/reload", false},
@@ -128,6 +142,7 @@ var startsWork = []struct {
 	{http.MethodPost, "/worklet/retention/ack", true},
 	{http.MethodPost, "/fleet/broker/remove/node-c", true},
 	{http.MethodPost, "/fleet/broker/remove-peer/abcdefgh", true},
+	{http.MethodPatch, "/fleet/settings", true},
 	// UNCONFIRMED, so a serving node's handler answers it 400 rather than the
 	// 404 its feeds holding nothing would give a confirmed one — which this
 	// declaration's other half reads as a route that is not mounted.
@@ -161,6 +176,71 @@ func TestADrainRefusesEveryRequestThatWouldStartWork(t *testing.T) {
 		if got := rec.Header().Get("Retry-After"); got != want {
 			t.Errorf("%s %s: Retry-After = %q, want %q", req.method, req.path, got, want)
 		}
+	}
+}
+
+// A NODE TOLD TO DRAIN CAN BE TOLD TO COME BACK: it stays drained until somebody
+// restarts it, so the orders are served, another node's among them, and the sign-in and the
+// recent proof one asks for. The one such node of a company could only be brought back from
+// its machine otherwise.
+//
+// Mutation: drop any of them from the gate.
+func TestADrainedNodeTakesWhatBringsItBack(t *testing.T) {
+	t.Parallel()
+	a := drainingApp(t, true)
+	for path, status := range map[string]int{"/fleet/restart/node-a?confirm=node-a": http.StatusAccepted,
+		"/fleet/drain/node-a?confirm=node-a&now=true": http.StatusAccepted, "/fleet/start/node-b?confirm=node-b": http.StatusAccepted,
+		"/fleet/settings/node-b/keep": http.StatusOK} {
+		if rec := send(t, a, http.MethodPost, path); rec.Code != status {
+			t.Errorf("POST %s answered %d %s on a drained node, want the order taken", path, rec.Code, rec.Body)
+		}
+	}
+	for _, path := range []string{"/auth/login", "/auth/step-up", "/auth/oidc/start"} {
+		if rec := send(t, a, http.MethodPost, path); refusedForDraining(t, rec) {
+			t.Errorf("POST %s was refused for draining, and an order asks for a recent proof", path)
+		}
+	}
+}
+
+// A DRAINING NODE STILL STOPS EMAIL: the stop starts nothing, a company of one node has no
+// other to ask for as long as the drain lasts, and what waits to go out would leave as soon
+// as the engine is back. It lifts no stop, which another node or a later moment can.
+//
+// Mutation: refuse the stop as every other write, or serve the lift with it.
+func TestADrainingNodeStillStopsEmail(t *testing.T) {
+	t.Parallel()
+	fleet := coordmemory.NewFleet()
+	a := drainingAppOn(t, &fakeRuntime{state: api.RuntimeState{ShuttingDown: true, Posture: "serve"}, emailStops: fleet})
+	ask := func(method, body, ifMatch string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/email/stop", strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer secret")
+		r.Header.Set("If-Match", ifMatch)
+		rec := httptest.NewRecorder()
+		a.ServeHTTP(rec, r)
+		return rec
+	}
+	stopped := ask(http.MethodPut, `{"reason": "a customer complained"}`, "")
+	stop, stands, err := fleet.EmailStop(t.Context())
+	if stopped.Code != http.StatusOK || err != nil || !stands || stop.Reason != "a customer complained" {
+		t.Fatalf("a draining node answered the stop %d %s and holds %+v (%t, %v), want it taken", stopped.Code, stopped.Body, stop, stands, err)
+	}
+	if lifted := ask(http.MethodDelete, "", stopped.Header().Get("ETag")); !refusedForDraining(t, lifted) {
+		t.Errorf("a draining node answered the lift %d %s, want it refused", lifted.Code, lifted.Body)
+	}
+}
+
+// A QUESTION THAT IS ASKED IN A BODY IS A READ, and a draining node answers it: whoever stops the
+// email of a company of one node looks there for what waits to go out. An erase isn't one.
+//
+// Mutation: take every POST for a write.
+func TestADrainingNodeStillAnswersAQuestionInABody(t *testing.T) {
+	t.Parallel()
+	a := drainingApp(t, true)
+	if list := send(t, a, http.MethodPost, "/email/messages/search"); list.Code != http.StatusOK {
+		t.Errorf("a draining node answered the list of emails %d %s, want it served", list.Code, list.Body)
+	}
+	if erase := send(t, a, http.MethodPost, "/email/erase"); !refusedForDraining(t, erase) {
+		t.Errorf("a draining node answered an erase %d %s, want it refused", erase.Code, erase.Body)
 	}
 }
 
@@ -266,7 +346,7 @@ func TestADrainingNodeFinishesAFetchAndBeginsNoGitWork(t *testing.T) {
 			if strings.Contains(req.path, "/-/") {
 				what = "download"
 			}
-			sentence := "this node is draining for a shutdown and begins no new " + what + ": " +
+			sentence := "this node is draining and begins no new " + what + ": " +
 				"retry in 30 s, against another node or once it has restarted\n"
 			if got := rec.Body.String(); got != sentence {
 				t.Errorf("%s %s said %q, want %q", req.method, req.path, got, sentence)

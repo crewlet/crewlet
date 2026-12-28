@@ -338,8 +338,9 @@ export interface RenderOptions {
   /**
    * What a search matched, marked in the TEXT a reader reads (`Highlight`), its
    * code included: the engine finds a page by the names in its code as by its
-   * words. Never in a link's address or an image's source, which no reader
-   * sees.
+   * words. Each is a word as the page writes it, so it is marked whole and
+   * never as the start of a longer one. Never in a link's address or an image's
+   * source, which no reader sees.
    */
   highlight?: readonly string[];
   /**
@@ -568,8 +569,8 @@ export function renderInline(
  * the plain text it is, which `InlineCode` breaks at a path's separators.
  */
 function markedCode(code: string, terms: readonly string[] = []): ReactNode {
-  return highlightRanges(code, terms).length > 0
-    ? createElement(Highlight, { text: code, terms })
+  return highlightRanges(code, terms, true).length > 0
+    ? createElement(Highlight, { text: code, terms, whole: true })
     : code;
 }
 
@@ -662,7 +663,9 @@ function tokenise(said: ReactNode, key: string, options: InlineOptions): ReactNo
     if (typeof piece !== "string") return piece;
     // A LABEL'S WORDS ARE WORDS ([asLabel]), marked where a search matched.
     if (options.label) {
-      return terms ? createElement(Highlight, { key: `${key}-${i}`, text: piece, terms }) : piece;
+      return terms
+        ? createElement(Highlight, { key: `${key}-${i}`, text: piece, terms, whole: true })
+        : piece;
     }
     return createElement(TokenRun, {
       key: `${key}-${i}`,

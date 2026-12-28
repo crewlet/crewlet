@@ -17,6 +17,7 @@ assistantdomain.Eviction.evicted_at
 assistantdomain.Eviction.evicted_by
 assistantdomain.Eviction.node_id
 assistantdomain.Eviction.readmitted
+assistantdomain.Eviction.stands
 assistantdomain.FileRecorded.content_key
 assistantdomain.FileRecorded.file
 assistantdomain.FileRecorded.hash
@@ -167,6 +168,31 @@ statelog.GivenUp.generation
 statelog.GivenUp.node
 statelog.GivenUp.seq
 statelog.GivenUp.stored_at
+statelog.HeldRecord.generation
+statelog.HeldRecord.seq
+statelog.HeldRecord.stored_at
+statelog.HeldRecord.stream_created_at
+statelog.MissedRecords.from
+statelog.MissedRecords.held
+statelog.MissedRecords.may
+statelog.MissedRecords.to
+statelog.PeerStands.generation
+statelog.PeerStands.opener_seq
+statelog.PeerStands.opener_stored_at
+statelog.PeerStands.seq
+statelog.PeerStands.stored_at
+statelog.PeerStands.stream_created_at
+statelog.ReanchoredRows.ended
+statelog.ReanchoredRows.from
+statelog.ReanchoredRows.held
+statelog.ReanchoredRows.lacked
+statelog.ReanchoredRows.missed
+statelog.ReanchoredRows.opened
+statelog.ReanchoredRows.restored
+statelog.ReanchoredRows.seq
+statelog.ReanchoredRows.stored_at
+statelog.RowEnd.by
+statelog.RowEnd.from
 wire.CardKind brief
 wire.CardKind entity
 wire.CardKind error
@@ -185,7 +211,6 @@ wire.PlanAct browser
 wire.PlanAct fill
 wire.PlanAct missing
 wire.PlanAct prepare
-wire.PlanAct save_key
 wire.PlanAct unconfirmed
 wire.ProposalScope page
 wire.ProposalScope server

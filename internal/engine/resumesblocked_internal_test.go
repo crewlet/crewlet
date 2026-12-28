@@ -158,7 +158,8 @@ func TestANodeSaysInItsStatusRecordWhichRunsWaitForAnOperator(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Launch: %v", err)
 	}
-	if _, err := store.MarkSuspended(ctx, "t1", sandbox.Suspension{State: []byte(`{"messages":[]}`)}); err != nil {
+	if _, err := store.MarkSuspended(ctx, "t1", sandbox.Suspension{Launch: sandboxtest.JobOf(t, store, "t1"),
+		State: []byte(`{"messages":[]}`)}); err != nil {
 		t.Fatalf("MarkSuspended: %v", err)
 	}
 	runner.Finish(sandbox.Result{Success: true, Text: "fixed"})
@@ -168,8 +169,8 @@ func TestANodeSaysInItsStatusRecordWhichRunsWaitForAnOperator(t *testing.T) {
 	}
 	completed := types.ExecutorFinished{Agent: run.AgentID, AgentHandle: "swe", RoleName: run.Role,
 		TurnID: "t1", LaunchID: run.LaunchID, SandboxID: run.SandboxID, Harness: run.Harness}
-	if err := coordinator.OnCompleted(ctx, completed, events.New(completed, events.TraceContext{})); err == nil {
-		t.Fatal("the premise: a resume on a full disk is handed back")
+	if err := coordinator.OnCompleted(ctx, completed, events.New(completed, events.TraceContext{})); err != nil {
+		t.Fatalf("the premise: a resume on a full disk = %v, want its run held for the next attempt", err)
 	}
 
 	// AS A PEER READS IT, off the wire the record is written as.

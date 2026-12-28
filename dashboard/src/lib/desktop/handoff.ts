@@ -1,7 +1,7 @@
 /**
  * A file a plan step downloaded in the desktop app's browser, held for the
- * plan's step whose page takes it (`file.received`): a setup form's field, or
- * an agent's identity sheet.
+ * plan's step whose page takes it (`file.received`): a field of a setup
+ * form, an agent's own at a module included.
  *
  * THE APP HOLDS IT, THIS TAB ROUTES IT. The desktop app saves a copy to the
  * person's Downloads as the file arrives and says so itself, keeps the file's
@@ -14,8 +14,7 @@
  * takes them and kept in memory only, never in storage, a request or a log.
  *
  * OWNED BY ITS STEP: it is offered to its page only once that plan step's own
- * button opened it ([armFile]), or taken by that step's own save, and that
- * page takes it once. It is let go once its page saves it (the app is told,
+ * button opened it ([armFile]), and that page takes it once. It is let go once its page saves it (the app is told,
  * `file.taken`) or the person saves another value there, once a newer file
  * takes its slot, and once its plan is stopped or no longer the conversation's
  * active one ([keepFilesOf], [letGoPlan]); the app then lets its held copy go
@@ -37,7 +36,7 @@ export interface HandedFile {
   /** The browser step's scope it arrived in, whose report names it. */
   scopeId: string;
   kind: string;
-  /** The setup form's field, or an agent's identity sheet ([identitySlot]). */
+  /** A setup form's field ([formSlot]). */
   field: string;
   name: string;
   /** The conversation, plan and upload step the file is held for. */
@@ -68,17 +67,6 @@ let cache: readonly HandedFile[] | null = null;
  */
 const heard = new Map<string, number>();
 let heardAt = 0;
-/** The app answered what it holds since this page started (`file.list`), or could not say. */
-let listed = false;
-/**
- * How long a page waits on the app's list before what this tab routes is
- * final: the app answers its own list in milliseconds, so five seconds is an
- * app that will not, and a step with no file then says so rather than wait.
- */
-const LIST_WAIT_MS = 5_000;
-/** The wait on the app's list, from the first ask or the first listener, whichever is first. */
-let listWait: number | undefined;
-
 const slot = (f: Pick<HandedFile, "kind" | "field">) => `${f.kind}\u0000${f.field}`;
 
 function whereOf(v: unknown): FileWhere | null {
@@ -157,9 +145,9 @@ function update(fileId: string, change: (f: HandedFile) => HandedFile | null): v
   );
 }
 
-/** The slot an agent's identity at one lane takes a file in: no setup field is spelled so. */
-export function identitySlot(seat: string, lane: string): string {
-  return `identity:${seat}:${lane}`;
+/** The slot of `field` on a setup form: the company's, or the agent `seat`'s own at a module. */
+export function formSlot(field: string, seat?: string): string {
+  return seat ? `agent:${seat}:${field}` : field;
 }
 
 /**
@@ -239,7 +227,7 @@ export function fileFilled(file: HandedFile): void {
 }
 
 /** Whether this tab still holds `file`: not saved, and not let go. */
-export function holds(file: HandedFile): boolean {
+function holds(file: HandedFile): boolean {
   return read().some((f) => f.fileId === file.fileId);
 }
 
@@ -300,51 +288,12 @@ export function syncHeld(files: readonly HeldFile[], asked: number): void {
 export async function readHeld(): Promise<void> {
   if (!hasDesktop("file.list")) return;
   const asked = heardAt;
-  waitOnList();
   try {
     const { files } = await invokeDesktop("file.list", {});
     syncHeld(files, asked);
   } catch {
     // THE APP COULD NOT SAY: what this tab last knew stands.
   }
-  settleHeldList();
-}
-
-/** Start the wait on the app's list, once, where the app has one. */
-function waitOnList(): void {
-  if (listed || listWait !== undefined || !hasDesktop("file.list")) return;
-  listWait = window.setTimeout(settleHeldList, LIST_WAIT_MS);
-}
-
-/**
- * What this tab routes is final from now, heard by every listener once: the
- * app answered its list, its wait ran out, or nothing will ask it (the
- * frame's desktop half could not load).
- */
-export function settleHeldList(): void {
-  window.clearTimeout(listWait);
-  if (listed) return;
-  listed = true;
-  for (const listener of listeners) listener();
-}
-
-/**
- * Hear what this tab routes change, as [onHandedFile] does, starting the wait
- * on the app's list: a page that asks whether no file is final gets its
- * answer within the wait, whoever asks the app.
- */
-export function onHeldList(listener: () => void): () => void {
-  waitOnList();
-  return onHandedFile(listener);
-}
-
-/**
- * Whether what this tab routes is final: the app answered what it holds
- * since this page started, or cannot be asked. Before that, a step with no
- * file routed may yet learn of one.
- */
-export function heldListed(): boolean {
-  return listed || !hasDesktop("file.list");
 }
 
 /** The app let a file go (`file.released`): taken, or left to the copy in Downloads. */
@@ -379,9 +328,6 @@ export function reloadHandoffForTest(): void {
   armed.clear();
   texts.clear();
   heard.clear();
-  listed = false;
-  window.clearTimeout(listWait);
-  listWait = undefined;
   cache = null;
 }
 
@@ -390,9 +336,6 @@ export function resetHandoffForTest(): void {
   armed.clear();
   texts.clear();
   heard.clear();
-  listed = false;
-  window.clearTimeout(listWait);
-  listWait = undefined;
   listeners.clear();
   cache = null;
   try {

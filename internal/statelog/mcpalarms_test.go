@@ -279,7 +279,7 @@ func TestAnMCPSignInAlarmSaysWhyAndStandsInPlaceOfFailing(t *testing.T) {
 	t.Parallel()
 	refused := statelog.MCPServerCondition{Server: "linear", Failed: 2, DownSince: mcpAt.Add(-time.Hour),
 		SignIn: &statelog.MCPSignInCondition{Held: true, FailedAt: mcpAt.Add(-time.Hour),
-			Failure: "the vendor refused to renew the sign-in: invalid_grant: token revoked"}}
+			Failure: "invalid_grant: token revoked"}}
 	got := mcpKinds(servers(refused))
 	if _, failing := got[statelog.KindMCPServerFailing]; failing || len(got) != 1 {
 		t.Fatalf("raised %v, want the sign-in alarm alone", got)
@@ -344,12 +344,12 @@ func TestAnUnreadServerIsUnjudgedNotClear(t *testing.T) {
 	}
 
 	r := servers(
-		statelog.MCPServerCondition{Server: "datadog", Changes: 2, ChangesUnread: true},
+		statelog.MCPServerCondition{Server: "desk", Changes: 2, ChangesUnread: true},
 		statelog.MCPServerCondition{Server: "docs"},
 	)
-	r.ModelsAt = mcpAt
+	r.ModelsAt, r.NodesAt = mcpAt, mcpAt
 	refs := statelog.Unjudged(r)
-	if !slices.Equal(refs, []statelog.AlarmRef{{Kind: changes, Entry: "datadog"}}) {
+	if !slices.Equal(refs, []statelog.AlarmRef{{Kind: changes, Entry: "desk"}}) {
 		t.Errorf("unjudged = %v, want the unread server's change alone", refs)
 	}
 	if got := mcpKinds(r)[changes]; len(got) != 0 {

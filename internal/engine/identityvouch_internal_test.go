@@ -32,7 +32,7 @@ func TestANodeThatStopsVouchingNamesEveryoneOnce(t *testing.T) {
 
 	expect := func(at time.Time, want int, why string) {
 		t.Helper()
-		watch.observe(at)
+		watch.observe(t.Context(), at)
 		got := heard.take()
 		if len(got) != want {
 			t.Fatalf("%s: the listener heard %+v, want %d moves", why, got, want)

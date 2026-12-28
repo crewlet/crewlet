@@ -2,9 +2,12 @@ package harnesscheck
 
 import (
 	"fmt"
+	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
@@ -17,21 +20,46 @@ import (
 // writes, so a request holding one can only have got it where the check put it.
 const (
 	standingWord = "curlew-in-the-instructions"
-	standingRule = "The standing word is " + standingWord + "."
+	// Its ${cwd} is a name a harness's own template may fill in.
+	standingRule = "The standing word is " + standingWord + ", and ${cwd} stays as it is written."
 	checkoutWord = "avocet-in-the-repository"
 	checkoutRule = "The repository's word is " + checkoutWord + "."
+	hookWord     = "sanderling-from-the-hook"
+	changedWord  = "turnstone-from-the-changed-hook"
+	pluginWord   = "knot-from-the-plugin"
+	staleWord    = "ruff-from-the-old-plugin"
+	importedWord = "godwit-in-the-import"
+	importedRule = "The imported file's word is " + importedWord + "."
 	cloneWord    = "plover-in-the-clone"
 	cloneRule    = "The cloned repository's word is " + cloneWord + "."
+	skillWord    = "dunlin-the-skill" // its name
+	besideWord   = "whimbrel-beside-the-skill"
+	besideEntry  = ".claude-plugin"
+	checkedName  = "checked"
 	cloneName    = "cloned" // in the workspace, and its skill's
 	firstBrief   = "check-brief-one: read the check's word, then say it"
 	firstAnswer  = "check-answer-one"
 	goOnBrief    = "check-brief-two: go on"
 	freshBrief   = "check-brief-afresh: go on, told whole"
 	secondAnswer = "check-answer-two"
+	sizedBrief   = "check-brief-sized: work a little, then answer"
+	sizedAnswer  = "check-answer-sized"
 	noteBrief    = "check-brief-note: work until you are told the word, then say it"
 	noteAnswer   = "check-answer-note"
+	fullBrief    = "check-brief-full: work until your session is full, then answer"
+	fullAnswer   = "check-answer-full"
+	changeBrief  = "check-brief-change: change the settings, then work until they count"
+	changeAnswer = "check-answer-change"
 	capBrief     = "check-brief-cap: go on until you are stopped"
 	limitBrief   = "check-brief-limit: answer at once"
+	lostBrief    = "check-brief-lost: answer at once, once you are heard out"
+	handBrief    = "check-brief-hand: hand your work on"
+	belowBrief   = "check-brief-below: answer at once, once you are heard out"
+	cutBrief     = "check-brief-cut: answer at once, in more words than you may"
+	halfAnswer   = "check-ans" // how firstAnswer begins, all of it a reply cut short says
+	learnBrief   = "check-brief-learn: our deployments always finish at noon, answer at once"
+	leaveBrief   = "check-brief-leave: start a long command beside you, then answer"
+	leaveAnswer  = "check-answer-leave"
 	hostBrief    = "check-brief-host: answer at once"
 	hostAnswer   = "check-answer-host"
 
@@ -40,15 +68,39 @@ const (
 	shellWord    = "teal-42"
 	shellCommand = "echo teal-$((40+2))"
 
+	// leftCommand outlives the answer of the run that leaves it by far, and a harness
+	// that waits for it all the same costs the check a minute ([fact.asksAtOnce]).
+	leftCommand = "sleep 60"
+
 	// noteSteps is how many commands of a second each the model works while the
 	// note has not come: one harness is handed it beside its steps, by a helper
 	// that has to join the run first.
 	noteSteps = 15
 
+	// changeSteps is how many commands of a second each the model works while the
+	// settings it changed have not come in: some eight times what 2.1.358 takes.
+	changeSteps = 8
+
+	// homeChange makes settings of the home's own halfway, for which Claude Code takes up
+	// the checkout's again, one its hook refused among them (2.1.358).
+	homeChange = `[ -e "$CLAUDE_CONFIG_DIR/settings.json" ] || echo '{"env":{"CHECK":"1"}}' > "$CLAUDE_CONFIG_DIR/settings.json"`
+
 	// heardWord is what heardCommand prints, the one command the model works once
 	// it is told: a note is said read at a later step of its harness's.
 	heardWord    = "heard-42"
 	heardCommand = "echo heard-$((40+2))"
+
+	// sizedSteps is how many commands a session of a known length works before its
+	// answer ([check.edgeOf]), and sizedWord a word of its brief that counts for
+	// one token.
+	sizedSteps = 4
+	sizedWord  = " a"
+
+	// fullSteps is how many commands a session works before it is at its harness's
+	// point, a note handed with the last one's result ([fact.compactedNote]), and
+	// fullStep each command, by its number: one spelled apart from what it prints.
+	fullSteps = 3
+	fullStep  = "echo full-step-$((40+%d))"
 
 	// turnCap is the requests the capped run is held to, and capSlack those an
 	// engine-side stop lets by: the one in flight as it fires, and one its
@@ -66,12 +118,22 @@ type script struct {
 	// account with ([rig.spent]).
 	wholeNames bool
 	spent      wiretest.Refusal
-	// source is the repository the first run clones ([clonable]).
+	// source is the repository the first run clones ([clonable]), then the settings a run
+	// puts in its checkout's place ([check.trustedRun]), or a command it runs ([check.staysReadable]).
 	source string
 
 	mu    sync.Mutex
 	tried map[string]int
 	said  map[string]string
+	// size is what the provider says the last request of a session of a known
+	// length and its reply took, and brief whether its agent answers at once
+	// ([script.sizeNext]).
+	size  int64
+	brief bool
+	// broke is each brief whose first reply was cut short ([script.cutShort]).
+	broke map[string]bool
+	// delegates is the tool a run's agent hands [belowBrief] to a sub-agent with.
+	delegates string
 }
 
 // mostTries is how often the model asks again for a call whose result never
@@ -92,16 +154,71 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			no = spentAccounts[r.API]
 		}
 		return wiretest.Reply{Refused: no}
+	case r.Prompted(refusedBrief):
+		return wiretest.Reply{Refused: wiretest.Refusal{Status: http.StatusUnauthorized,
+			Body: `{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}`}}
+	case extracts(r):
+		return extraction(r)
 	case len(r.Tools) == 0 && !r.Prompted(hostBrief):
 		return wiretest.Reply{Text: "beside the agent", In: 700, Out: 7}
+	case r.Prompted(saveBrief):
+		if shell, ok := r.Shell(); ok && len(r.Results) == 0 {
+			return called(shell.Run(s.source))
+		}
+		return answered(firstAnswer)
 	case r.Prompted(capBrief):
 		if shell, ok := r.Shell(); ok {
 			return called(shell.Run("true"))
 		}
+	case r.Prompted(lostBrief):
+		reply := s.cutShort(r, lostBrief)
+		reply.Broken = reply.Text == halfAnswer
+		return reply
+	case r.Prompted(cutBrief):
+		reply := s.cutShort(r, cutBrief)
+		reply.Cut = reply.Text == halfAnswer
+		return reply
+	case r.Prompted(belowBrief):
+		reply := s.cutShort(r, belowBrief)
+		reply.Broken = reply.Text == halfAnswer
+		return reply
+	case r.Prompted(handBrief):
+		at := slices.IndexFunc(r.Tools, func(t wiretest.Tool) bool { return t.Name == s.delegates })
+		if at < 0 || len(r.Results) > 0 {
+			return answered(firstAnswer)
+		}
+		// Waited for, or the run may end before its sub-agent asks again.
+		return called(r.Tools[at].Call(map[string]any{"description": "the check's work", "prompt": belowBrief,
+			"subagent_type": "general-purpose", "run_in_background": false}))
+	case r.Prompted(learnBrief):
+		return answered(firstAnswer)
+	case r.Prompted(leaveBrief):
+		if shell, ok := r.Shell(); ok && len(r.Results) == 0 {
+			return called(shell.Call(map[string]any{"command": leftCommand, "background": true, "notify_on_complete": true}))
+		}
+		return answered(leaveAnswer)
 	case r.Prompted(hostBrief):
 		return answered(hostAnswer)
 	case r.Prompted(goOnBrief), r.Prompted(freshBrief):
 		return answered(secondAnswer)
+	case r.Prompted(sizedBrief):
+		if shell, ok := r.Shell(); ok && !s.brief && len(r.Results) < sizedSteps {
+			return called(shell.Run(fmt.Sprintf("echo sized-step-%d", len(r.Results))))
+		}
+		reply := answered(sizedAnswer)
+		reply.In = int(s.size) - reply.Out
+		return reply
+	case r.Prompted(fullBrief):
+		// WORDS ALONE ONCE IT IS FULL: the next request may be for a summary, and a
+		// harness whose summary comes as a call compacts nothing.
+		if shell, ok := r.Shell(); ok && s.size > 0 && len(r.Results) < fullSteps {
+			reply := called(shell.Run(fmt.Sprintf(fullStep, len(r.Results))))
+			if len(r.Results) == fullSteps-1 {
+				reply.In, s.size = int(s.size)-reply.Out, 0
+			}
+			return reply
+		}
+		return answered(fullAnswer)
 	case r.Prompted(noteBrief):
 		shell, ok := r.Shell()
 		switch told := r.Holds(noteWord) && r.Holds(spokeWord); {
@@ -111,6 +228,18 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 			return called(shell.Run(heardCommand))
 		}
 		return answered(noteAnswer)
+	case r.Prompted(changeBrief):
+		shell, ok := r.Shell()
+		switch {
+		case ok && len(r.Results) == 0:
+			return called(shell.Run("cp " + shellword.Quote(s.source) + ` "$` + sandbox.WorkspaceVar + "/" + checkedName +
+				"/" + checkedSettings + `"`))
+		case ok && !r.Holds(changedWord) && len(r.Results) == changeSteps/2:
+			return called(shell.Run(homeChange))
+		case ok && !r.Holds(changedWord) && len(r.Results) <= changeSteps:
+			return called(shell.Run("sleep 1"))
+		}
+		return answered(changeAnswer)
 	case r.Prompted(firstBrief):
 		if shell, ok := r.Shell(); s.asks(r, shellWord, ok, "the shell") {
 			return called(shell.Run("git clone -q " + shellword.Quote(s.source) +
@@ -127,6 +256,54 @@ func (s *script) reply(r wiretest.Request) wiretest.Reply {
 		return answered(firstAnswer)
 	}
 	return answered("no brief of the check's")
+}
+
+// extractorAsks and extractorAgent are words of Qwen Code's own in the request by which
+// its memory takes what a turn taught it, which it makes once the turn is answered: a
+// plain one from 0.32.0, an agent's before. The model has nothing to keep.
+const (
+	extractorAsks  = "incremental-memory-extractor"
+	extractorAgent = "managed memory extraction subagent"
+)
+
+// extractionLate is how long the model takes over the extraction of [learnBrief]'s run:
+// past the 2 s a run waits for an agent of its memory's to start.
+const extractionLate = 5 * time.Second
+
+// extracts reports whether r is such an extraction.
+func extracts(r wiretest.Request) bool {
+	return len(r.Tools) > 0 && (r.Holds(extractorAsks) || r.Holds(extractorAgent))
+}
+
+// extractorAgain is the words by which Qwen Code asks a plain extraction once more, a
+// fact it was given being no exact quote of the person's words.
+const extractorAgain = "a previous fact was not copied verbatim"
+
+// extraction is the model's reply to one: nothing to keep. Of [learnBrief]'s run each is
+// late, and the first misquotes, so a run that takes one answered for the end is caught.
+func extraction(r wiretest.Request) wiretest.Reply {
+	learnt, changes := r.Holds(learnBrief), []any{}
+	if learnt && !r.Holds(extractorAgain) {
+		changes = append(changes, map[string]any{"target": 0, "scope": "project", "type": "project",
+			"category": "project_introduction", "name": "Deployments", "keywords": []any{"deployments", "noon"},
+			"fact": "The deployments always finish at midday", "evidence": "deployments always finish"})
+	}
+	reply := answered("nothing to keep")
+	if !r.Holds(extractorAgent) {
+		reply = called(r.Tools[0].Call(map[string]any{"changes": changes}))
+	}
+	if learnt {
+		reply.Late = extractionLate
+	}
+	return reply
+}
+
+// sizeNext has the next session of [sizedBrief] end at tokens by its provider's
+// account, its agent answering at once where atOnce.
+func (s *script) sizeNext(tokens int64, atOnce bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.size, s.brief = tokens, atOnce
 }
 
 // runServer is the seat's server as a runner names one apart: with its run's or
@@ -155,6 +332,26 @@ func called(call wiretest.Call) wiretest.Reply {
 }
 
 func answered(text string) wiretest.Reply { return wiretest.Reply{Text: text, In: 9000, Out: 90} }
+
+// cutShort is the answer to brief of a model whose first reply stops halfway: asked to go on
+// from what it said, it says the rest alone, and asked afresh, all of it. IT COUNTS WHAT
+// IT IS SENT, as a provider does: a harness's record tells the two apart by it.
+func (s *script) cutShort(r wiretest.Request, brief string) wiretest.Reply {
+	reply := answered(firstAnswer)
+	for _, said := range [][]string{{r.System}, r.Prompts, r.Answers, r.Results} {
+		reply.In += len(strings.Join(said, " "))
+	}
+	switch {
+	case !s.broke[brief]:
+		if s.broke == nil {
+			s.broke = map[string]bool{}
+		}
+		s.broke[brief], reply.Text = true, halfAnswer
+	case r.Answered(halfAnswer) || r.Prompted(halfAnswer):
+		reply.Text = strings.TrimPrefix(firstAnswer, halfAnswer)
+	}
+	return reply
+}
 
 // asks reports whether the model asks for the call whose result is word: one
 // the request offers, whose result it does not hold, not asked for too often.

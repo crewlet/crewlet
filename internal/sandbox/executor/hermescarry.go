@@ -193,12 +193,14 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
 	q := shellword.Quote
 	// THE LAUNCH KEPT AS IT STARTS, not once it exits, so a session whose
-	// first launch was cut off still continues under it.
-	keep := fmt.Sprintf(`printf '%%s%%s\n' %s "$PWD" > %s"$sid"`, q(hermesPolicy(req)), q(paths.HermesPolicy("")))
+	// first launch was cut off still continues under it: with its provider ($pv,
+	// known once the overlay is written) where the launch says one.
+	line(`launched() { printf '%%s%%s\n' %s "$PWD"; [ -z "$pv" ] || printf 'provider %%s\n' "$pv"; }`, q(hermesPolicy(req)))
+	keep := fmt.Sprintf(`launched > %s"$sid"`, q(paths.HermesPolicy("")))
 	if !session.Continues {
 		line(`sid=%s k=no w= refused=`, q(session.ID))
+		b.WriteString(hermesInstallOverlay(paths, paths.HermesOverlayStaged(), req.Model, directHosts(req), hermesGuarded(req)))
 		line(`%s`, keep)
-		b.WriteString(hermesInstallOverlay(paths, paths.HermesOverlayStaged(), directHosts(req), hermesGuarded(req)))
 		return b.String()
 	}
 	carried := q(paths.SessionCarried())
@@ -220,18 +222,18 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 	line(`  rm -rf %s`, q(paths.SessionStaging()))
 	line(`fi`)
 	line(`rm -f %s`, carried)
-	// THE LAUNCH HERMES FROZE WITH THE SESSION: a resume naming another model,
-	// effort or round cap, or from another working directory, is refused or
-	// runs in the old one (measured on 0.23.3), so it starts a session of its own.
 	line(`if [ -z "$w" ] && [ ! -f %s"$sid" ]; then w='no launch of it was kept to continue it under'; fi`,
 		q(paths.HermesPolicy("")))
-	line(`if [ -z "$w" ] && [ "$(cat %s"$sid" 2> /dev/null)" != "$(printf '%%s%%s' %s "$PWD")" ]; then w='its launch (model, effort, round cap or working directory) is not the one Hermes froze with the session'; fi`,
-		q(paths.HermesPolicy("")), q(hermesPolicy(req)))
 	// THE MODEL ROUTE HERMES FROZE, which a resume keeps whatever the box's
 	// configuration says (measured on 0.23.3), so a continued session would
 	// keep a route its entry no longer names.
-	line(`if [ -z "$w" ]; then case "$(hcarry route %s "$sid" %s)" in 'crewlet-carry ok') ;; 'crewlet-carry moved') w='its model route (provider, base URL or model) is not the one Hermes froze with the session';; *) w='the model route Hermes froze with the session could not be read';; esac; fi`,
-		q(paths.HermesStateDB()), q(req.Model))
+	line(`if [ -z "$w" ]; then mr=$(hcarry route %s "$sid" %s %s); case "$mr" in 'crewlet-carry ok') pv=;; 'crewlet-carry ok '?*) pv=${mr#crewlet-carry ok };; 'crewlet-carry moved') w='its model route (provider, base URL or model) is not the one Hermes froze with the session';; *) w='the model route Hermes froze with the session could not be read';; esac; fi`,
+		q(paths.HermesStateDB()), q(req.Model), q(paths.HermesOverlayStaged()))
+	// THE LAUNCH HERMES FROZE WITH THE SESSION: a resume naming another model,
+	// effort, round cap or provider, or from another working directory, is refused or
+	// runs in the old one (measured on 0.23.3), so it starts a session of its own.
+	line(`if [ -z "$w" ] && [ "$(cat %s"$sid" 2> /dev/null)" != "$(launched)" ]; then w='its launch (model, effort, round cap, provider or working directory) is not the one Hermes froze with the session'; fi`,
+		q(paths.HermesPolicy("")))
 	// THE RUN'S OWN STANDING INSTRUCTIONS, in place of the ones Hermes froze
 	// with the session (measured on 0.23.3: the resume then carries them).
 	line(`if [ -z "$w" ] && [ "$(hcarry renew %s "$sid" %s)" != 'crewlet-carry ok' ]; then w='its standing instructions could not be renewed to this run'"'"'s'; fi`,
@@ -253,10 +255,9 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 	if rewired {
 		line(`  rm -f %s`, q(paths.HermesOverlayFresh()))
 	}
-	b.WriteString(codexIndented(hermesInstallOverlay(paths, paths.HermesOverlayStaged(), directHosts(req), hermesGuarded(req))))
+	b.WriteString(codexIndented(hermesInstallOverlay(paths, paths.HermesOverlayStaged(), req.Model, directHosts(req), hermesGuarded(req))))
 	line(`else`)
 	line(`  sid=%s k=no`, q(session.Fresh))
-	line(`  %s`, keep)
 	line(`  printf '%%s%%s\n' %s "$w" >&2`, q("crewlet: this run was asked to continue the Hermes session "+
 		session.ID+", and starts a new session instead: "))
 	// THE FRESH BRIEF TOLD UNDER THE VERDICT THIS GATE STAMPS: history_too_large's
@@ -270,7 +271,8 @@ func hermesSessionGate(req sandbox.RunRequest, session Session, paths Paths, rew
 		overlay = paths.HermesOverlayFresh()
 		b.WriteString(codexIndented(hermesFreshRoutes(req, paths)))
 	}
-	b.WriteString(codexIndented(hermesInstallOverlay(paths, overlay, directHosts(req), hermesGuarded(req))))
+	b.WriteString(codexIndented(hermesInstallOverlay(paths, overlay, req.Model, directHosts(req), hermesGuarded(req))))
+	line(`  %s`, keep)
 	line(`fi`)
 	return b.String()
 }
@@ -304,16 +306,32 @@ func hermesFreshRoutes(req sandbox.RunRequest, paths Paths) string {
 // tool filter or a header is left to [hermesGuard]. An answer the check cannot
 // read refuses nothing, and is said ([hermesUnchecked]). Why: code-sandbox.md, "The box's Hermes must run the
 // run's servers as the overlay writes them".
-func hermesInstallOverlay(paths Paths, overlay string, hosts, guarded []string) string {
+func hermesInstallOverlay(paths Paths, overlay, model string, hosts, guarded []string) string {
 	q := shellword.Quote
 	names, _ := json.Marshal(guarded) // names always marshal
-	return fmt.Sprintf("ho=$(hcarry overlay %[1]s %[2]s %[3]s %[7]s); case \"$ho\" in 'crewlet-carry ok') ;; 'crewlet-carry unasked') %[5]s;;\n"+
+	return fmt.Sprintf("ho=$(hcarry overlay %[1]s %[2]s %[3]s %[7]s %[8]s %[9]s %[10]s); case \"$ho\" in 'crewlet-carry ok') ;; 'crewlet-carry unasked') %[5]s;;\n"+
 		"'crewlet-carry short '?*) unchecked \"${ho#crewlet-carry short }\";;\n"+
+		"'crewlet-carry refused '?*) printf 'crewlet: %%s, so the run does not start\\n' \"${ho#crewlet-carry refused }\" >&2; exit 1;;\n"+
 		"*) echo 'crewlet: the Hermes overlay of the run could not be installed, so the run does not start' >&2; exit 1;; esac\n"+
 		"hs=$(hcarry servers %[1]s %[4]s); case \"$hs\" in 'crewlet-carry refused '?*) printf 'crewlet: %%s, so the run does not start\\n' \"${hs#crewlet-carry refused }\" >&2; exit 1;; %[6]s esac\n"+
-		"rm -f %[1]s\n", q(overlay), q(paths.HermesManaged()), q(strings.Join(hosts, ",")), q(string(names)), hermesPlatformsUnasked,
+		"rm -f %[1]s; pv=$(cat %[10]s)\n", q(overlay), q(paths.HermesManaged()), q(strings.Join(hosts, ",")), q(string(names)), hermesPlatformsUnasked,
 		hermesUnchecked("hs", "whether Hermes Agent runs the run's MCP servers as the run wrote them was not checked"),
-		q(paths.HermesLastWord()))
+		q(paths.HermesLastWord()), q(paths.HermesStated()), q(model), q(paths.HermesProviderSaid()))
+}
+
+// hermesTidy is the shell taking out of the home's config.yaml what a save of
+// Hermes's left emptied of the run's own settings (the carry script's tidy), once
+// the run has ended: from the run's script, and from the clear after a run that was
+// killed, so it asks as an exec of its own does ([hermesCarryAsk]). HERMES STARTS FOR
+// IT ONLY WHERE THAT FILE WAS WRITTEN SINCE THE LAUNCH, which few runs do. What stays
+// is said, and fails nothing.
+func hermesTidy(paths Paths) string {
+	stated := shellword.Quote(paths.HermesStated())
+	return fmt.Sprintf(`if [ -f %[1]s ] && [ %[2]s -nt %[1]s ]; then
+ct=$(%[3]s 2> /dev/null | sed -n 's/^crewlet-carry //p' | tail -n 1)
+case "$ct" in ok) ;; 'short '?*) printf 'crewlet: %%s\n' "${ct#short }" >&2 ;;
+*) echo 'crewlet: Hermes Agent did not say whether a save of its left anything empty of the run'"'"'s own settings in its config.yaml' >&2 ;; esac
+fi; rm -f %[1]s`, stated, shellword.Quote(paths.HermesRunHome()+"/config.yaml"), hermesCarryAsk(paths, "tidy "+stated))
 }
 
 // hermesUnchecked is the rest of a `case` on the carry script's answer in the
@@ -430,11 +448,9 @@ const searchUnremovedMax = executorkeep.UnkeptReasonMaxBytes
 // script goes through the standard library's cProfile, whose output is
 // discarded; it keeps no exit status, so the answer is the last line printed.
 //
-// And `unchecked`, which says on the run's error stream what a launch could not
-// check or loses, and keeps it in $unc for the session record: nobody reads the
-// error stream of a run that succeeds.
+// And `unchecked`, for what a launch could not check or loses ([uncheckedShell]).
 func hermesCarryRun(paths Paths) string {
-	return "unc=\nunchecked() { printf 'crewlet: %s\\n' \"$1\" >&2; unc=\"$unc${unc:+; }$1\"; }\n" +
+	return uncheckedShell +
 		fmt.Sprintf("hcarry() { CREWLET_HERMES_OWN_HOME=\"$hhown\" hermes --run-module cProfile -o /dev/null %s \"$@\" < /dev/null 2> %s | tail -n 1; }\n",
 			shellword.Quote(paths.HermesCarry()), shellword.Quote(paths.HermesCarryErrors()))
 }
@@ -482,14 +498,16 @@ func hermesCarryAlone(paths Paths) string {
 // and under the run's own home ([hermesCarryAlone]). An exec's own PATH may hold
 // none, or another. [hermesCarryAnswer] reads it.
 func hermesCarryAsk(paths Paths, args string) string {
-	return "sh -lc " + shellword.Quote("PATH="+shellword.Quote(paths.BinDir())+`:"$PATH"; export PATH`+"\n"+
-		hermesCarryAlone(paths)+"hcarry "+args)
+	return shellword.Login("PATH=" + shellword.Quote(paths.BinDir()) + `:"$PATH"; export PATH` + "\n" +
+		hermesCarryAlone(paths) + "hcarry " + args)
 }
 
-// hermesCarryAnswer is what [hermesCarryAsk] answered: its last line, since the
-// profile a login shell reads may print before it.
+// hermesCarryAnswer is what [hermesCarryAsk] answered: the one line `hcarry` prints,
+// past what the login profile printed and before what it prints as the shell ends.
 func hermesCarryAnswer(res sandbox.ExecResult) string {
-	return string(lastLine([]byte(strings.TrimSpace(res.Stdout))))
+	said, _ := shellword.LoginSaid(res.Stdout)
+	answer, _, _ := strings.Cut(said, "\n")
+	return strings.TrimSpace(answer)
 }
 
 // meter is the take's meter of a Hermes archive ([carrier.meter]): no figure.

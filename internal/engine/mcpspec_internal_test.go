@@ -100,31 +100,23 @@ roles:
 	}
 }
 
-// provisioningDoc is a company whose agents are each on at three vendors under
-// per-seat access, with the provisioning blocks iff provisioned. Off, no
-// integration may create an agent's account, so the accounts are made by hand
-// and Datadog (which refuses an enabled block without provisioning) is off.
+// provisioningDoc is a company whose agents are each on at Atlassian under
+// per-seat access, with the organization's block iff provisioned. Off, no
+// integration may create an agent's account, so the accounts are made by hand.
 //
 // Each seat's tool names its own sealed names ([envref.SealedName]): what the
 // engine seals under where it provisions, and what an operator hands an
 // external credential in under where it does not.
 func provisioningDoc(provisioned bool) string {
-	atlassian, gitlab := "", ""
-	datadogEnabled := "false"
+	atlassian := ""
 	if provisioned {
-		datadogEnabled = "true"
 		atlassian = `
   atlassian:
     org_id: "${ATLASSIAN_ORG_ID}"
     api_key: "${ATLASSIAN_ORG_KEY}"`
-		gitlab = `
-    provisioning:
-      group: acme
-      admin_token: "${GITLAB_ADMIN_TOKEN}"`
 	}
 	return `
 name: Acme
-seat_access_migrated: [atlassian, datadog, gitlab]
 providers:
   sandbox: {fake: true}
   llm:
@@ -134,18 +126,6 @@ integrations:` + atlassian + `
   jira:
     url: https://acme.atlassian.net
     token: "${JIRA_ORG_TOKEN}"
-  gitlab:
-    enabled: true
-    url: https://gitlab.example.com
-    signing_secret: "whsec_Y3Jld2xldC10ZXN0LXNpZ25pbmcta2V5LTMyYnl0ZXM="` + gitlab + `
-  datadog:
-    enabled: ` + datadogEnabled + `
-    webhook_token: EXAMPLEDATADOGTOKEN0000000
-    route_to: ops
-    provisioning:
-      site: datadoghq.com
-      api_key: "${DD_API_KEY}"
-      app_key: "${DD_APP_KEY}"
 roles:
   - name: CEO
     handle: ceo
@@ -160,18 +140,11 @@ roles:
     handle: swe
     llm: zulu
     integrations:
-      gitlab: {enabled: true, access_level: 30}
+      jira: {enabled: true, project_role: "10101"}
     mcp_env:
-      gitlab:
-        GITLAB_TOKEN: "${GITLAB_TOKEN_SWE}"
-  - name: Ops
-    handle: ops
-    llm: zulu
-    integrations:
-      datadog: {enabled: true, role: "dd-role-ops"}
-    mcp_env:
-      datadog:
-        DD_APP_KEY: "${DATADOG_APP_KEY_OPS}"
+      atlassian:
+        JIRA_USERNAME: "${ATLASSIAN_EMAIL_SWE}"
+        JIRA_API_TOKEN: "${ATLASSIAN_TOKEN_SWE}"
 `
 }
 
@@ -192,8 +165,10 @@ func TestWhatAPassMintsIsReadFromItsOwnPlan(t *testing.T) {
 			"ATLASSIAN_EMAIL_CEO": integration.KindAtlassian,
 			"ATLASSIAN_TOKEN_CEO": integration.KindAtlassian,
 		},
-		"swe": {"GITLAB_TOKEN_SWE": integration.KindGitLab},
-		"ops": {"DATADOG_APP_KEY_OPS": integration.KindDatadog},
+		"swe": {
+			"ATLASSIAN_EMAIL_SWE": integration.KindAtlassian,
+			"ATLASSIAN_TOKEN_SWE": integration.KindAtlassian,
+		},
 	}
 	for handle, minted := range want {
 		if got := e.mintedFor(provisioned, handle); !maps.Equal(got, minted) {
@@ -220,22 +195,15 @@ func TestWhatAPassMintsIsReadFromItsOwnPlan(t *testing.T) {
 func TestEveryPassThatMintsASeatsCredentialDeclaresItsPlan(t *testing.T) {
 	t.Parallel()
 	mintsNoSeatCredential := map[integration.Kind]string{
-		// An agent's GitHub App is created by a person's gesture, and its
-		// token is issued at use (githubtoken.go), never sealed by a pass.
-		integration.KindGitHub: "no pass mints a seat's GitHub credential",
 		// Issued at use by impersonating its service account.
 		integration.KindGoogleCloud: "no pass mints a seat's Google Cloud credential",
 		// Both read the agent's Atlassian account.
 		integration.KindJira:       "reads the account the atlassian pass mints",
 		integration.KindConfluence: "reads the account the atlassian pass mints",
-		// Issued at use through the broker.
-		integration.KindAWS: "no pass mints a seat's AWS credential",
 		// Signed at use.
 		integration.KindSSH: "no pass mints a seat's SSH credential",
 		// The system user's tokens stay in the engine, which makes every call (ADR-0170).
 		integration.KindMetaAds: "no seat holds a Meta Ads token",
-		// The team's keys stay in the engine, which makes every call (ADR-0170).
-		integration.KindAppStoreConnect: "no seat holds an App Store Connect key",
 		// The API users' keys stay in the engine, which makes every call (ADR-0170).
 		integration.KindAppleAds:        "no seat holds an Apple Ads key",
 		integration.KindGoogleAnalytics: "no pass mints a seat's Google Analytics credential: its tokens are minted at use",
@@ -267,7 +235,6 @@ func heldBackCompany(t *testing.T) *Company {
 	t.Helper()
 	return specCompany(t, `
 name: Acme
-seat_access_migrated: [atlassian]
 providers:
   sandbox: {fake: true}
   llm:

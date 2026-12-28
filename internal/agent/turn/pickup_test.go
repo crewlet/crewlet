@@ -61,7 +61,7 @@ func TestACommentAloneDoesNotAnswerAPickup(t *testing.T) {
 	if v := turn.Check(assigned, nil, turn.ToolReply(""), s); v.Correction != "" {
 		t.Errorf("an assignment answered by a comment was sent back: %q", v.Correction)
 	}
-	for _, want := range []string{"a comment alone", "update_work_item", "`ask`", "`waiting_on`",
+	for _, want := range []string{"a comment or your report alone records nothing", "update_work_item", "`ask`", "`waiting_on`",
 		"`wait_until`", "`assignee`"} {
 		if !strings.Contains(turn.PickupUntyped, want) && !strings.Contains(types.PickupAnswers, want) {
 			t.Errorf("the pickup's correction does not name %q:\n%s", want, turn.PickupUntyped)

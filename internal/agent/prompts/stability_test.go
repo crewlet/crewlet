@@ -65,7 +65,7 @@ func TestExecutorPromptIsByteStableAcrossRounds(t *testing.T) {
 		// comment_on_work_item and the code tools, so the escalation and
 		// code guidance they gate are inside the bytes held stable.
 		AvailableTools: append([]string{"post_message", "search_knowledge", "comment_on_work_item"},
-			slices.Concat(CodeHistoryTools(), CodeSearchTools(), CodeWriteTools(), CodeMergeTools())...),
+			slices.Concat(CodeReadTools(), CodeWriteTools())...),
 		ThreadContext: "- **Ana Ruiz (ana)**: staging redirects in a loop",
 	}
 	// What a round actually changes, and where it goes: the user message.

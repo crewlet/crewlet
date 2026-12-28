@@ -73,9 +73,11 @@ type Routed struct {
 	// Nil takes an id derived from the delivery's and the recipient's
 	// ([DeliveryWakeID]); redeliveries and replays handle a delivery again,
 	// and a random id woke the seat each time. The engine's producers set
-	// it, since their first dedupe layer fails open by design; a derived id lets the inbox dedupe and completion ledger catch
-	// what slips through. PER RECIPIENT: one change makes several wakes, and
-	// a shared id would deduplicate all but the first. See [changefeed.WakeID].
+	// it, since their first dedupe layer fails open by design, and a module's
+	// parser, to whom an app sends one event twice ([moduleWakeID]): a derived
+	// id lets the inbox dedupe and completion ledger catch what slips
+	// through. PER RECIPIENT: one change makes several wakes, and a shared id
+	// would deduplicate all but the first. See [changefeed.WakeID].
 	WakeID uuid.UUID
 
 	// WakeAt is the instant a DERIVED wake is stamped with: an engine
@@ -98,6 +100,17 @@ type Routed struct {
 	// Held is a recipient the change told and does not wake: nothing is
 	// delivered, and an agent seat's held wake is recorded ([types.WakeHeld]).
 	Held bool
+
+	// Refused is why this copy wakes nobody, where only the parser can know
+	// (it counted, [ModuleWakesPerSubject]): recorded as the service's own
+	// refusals are. Empty for a copy that is delivered.
+	Refused SkipReason
+
+	// Bounded is a wake whose source is held to limits of its own, as agents' email is to
+	// its budgets. The valve neither refuses nor counts it: a stranger who writes many
+	// emails would else use up what lets a colleague's message through, and the one that
+	// was refused would be an email somebody waits for.
+	Bounded bool
 }
 
 // Recipient is an addressee, in any of the forms a third-party app can name one.
@@ -197,6 +210,12 @@ type Options struct {
 	// nothing here parses.
 	FirstParty []string
 
+	// Behind reports whether this node runs older settings than the ones
+	// activated at that instant, a delivery's (types.RawWebhook.SettingsAt). One
+	// it has no parser for is then passed ([DeferNewerSettings]). Nil is a node
+	// whose settings never change, which is never behind.
+	Behind func(settings time.Time) bool
+
 	// DeadLetters is what the replay of the inbound group's unhandled
 	// deliveries lists, reads and drops them through (replay.go). Nil is
 	// Queue's own verbs. The engine hands over the ledger its alarm reading
@@ -232,6 +251,9 @@ type Service struct {
 	// firstParty is [Options.FirstParty], as a set.
 	firstParty map[string]bool
 
+	// behind is [Options.Behind].
+	behind func(settings time.Time) bool
+
 	// retired is every source whose parser [Service.Unregister] took away,
 	// the only way to tell a DISCONNECTED surface from one nothing here ever
 	// parsed. The next steps differ: a webhook still registered at the app
@@ -245,6 +267,11 @@ type Service struct {
 
 	mu      sync.RWMutex
 	started bool
+
+	// asides is what hands back the deliveries that wait aside, by their key, until
+	// [Service.Stop], which leaves nil ([Service.readmitAt]).
+	asides map[string]*time.Timer
+
 	// parsers, prompts and retired are guarded because a third-party app can
 	// JOIN after the service is running — an extension registering a custom
 	// transport, or a backend that came up late — and the delivery path
@@ -283,6 +310,7 @@ func New(opts Options) (*Service, error) {
 		admits:   opts.Admits,
 		now:      opts.Now,
 		observe:  opts.Observe,
+		behind:   opts.Behind,
 
 		firstParty: make(map[string]bool, len(opts.FirstParty)),
 	}
@@ -426,7 +454,7 @@ func (s *Service) Start(ctx context.Context) error {
 		s.mu.Unlock()
 		return fmt.Errorf("notify: subscribe inbound: %w", err)
 	}
-	s.started = true
+	s.started, s.asides = true, map[string]*time.Timer{}
 	// The list is built HERE rather than through Sources(): this holds
 	// the write lock, and Go's RWMutex is not reentrant — a read lock
 	// taken by the same goroutine deadlocks the boot.
@@ -443,24 +471,54 @@ func (s *Service) Start(ctx context.Context) error {
 	return nil
 }
 
-// Stop ends what [Service.Start] began that outlives it, the replay, and waits
-// for it to return, or for ctx to end, which it answers with ctx's error
-// wrapped: the replay is then still running. Nothing before Start, and nothing
-// more the second time.
+// readmitAt has the deliveries that wait aside under key handled again at that time. One
+// timer is enough for a key: whatever still can't be handled then waits again. A delivery
+// that is only being set aside as it ends is handed back too ([queue.EventQueue.Readmit]).
+func (s *Service) readmitAt(ctx context.Context, key string, at time.Time) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, waits := s.asides[key]; waits || s.asides == nil {
+		return // A stop hands back all that waits.
+	}
+	ctx = context.WithoutCancel(ctx)
+	s.asides[key] = time.AfterFunc(at.Sub(s.now()), func() {
+		s.mu.Lock()
+		delete(s.asides, key)
+		s.mu.Unlock()
+		if _, err := s.queue.Readmit(ctx, topics.NotificationsInbound, InboundGroup, key); err != nil {
+			log.WarnContext(ctx, "inbound_not_readmitted", "waits", key, "error", err,
+				"detail", "the deliveries come back once their acknowledgement is overdue")
+		}
+	})
+}
+
+// Stop leaves the inbound group and ends the replay, waiting for it to return, or
+// for ctx to end, which it answers with ctx's error wrapped: the replay is then
+// still running. Nothing before Start, and nothing more the second time.
 //
-// A REPLAY STOPPED PART WAY LOSES NOTHING: a copy it never reached is still
-// kept, and one it was handling when stopped either settled — its wakes
-// published and its entry dropped — or is kept as a delivery whose wake was not
-// published, for another node's replay or the next start.
+// THE GROUP IS LEFT HERE, not with the queue: the next delivery goes to a peer
+// rather than to a node whose parts are stopping, and this one's last fetch runs out
+// beside the rest of the stop, not after it.
 //
-// The inbound subscription is left as it is: the queue it is on ends it, as it
-// ends every subscription of the node.
+// A REPLAY STOPPED PART WAY LOSES NOTHING: a copy it never reached is still kept,
+// and one it was handling when stopped either settled, its wakes published and its
+// entry dropped, or is kept as a delivery whose wake was not published, for another
+// node's replay or the next start.
 func (s *Service) Stop(ctx context.Context) error {
 	s.mu.Lock()
 	run := s.replaying
+	for _, timer := range s.asides {
+		timer.Stop()
+	}
+	s.asides = nil
 	s.mu.Unlock()
 	if run == nil {
 		return nil
+	}
+	// Without ctx's end, which is often what the caller is cleaning up after.
+	if _, err := s.queue.Detach(context.WithoutCancel(ctx), topics.NotificationsInbound, InboundGroup); err != nil {
+		log.WarnContext(ctx, "notify_inbound_not_left", "error", err.Error(),
+			"detail", "this node's consumer of the inbound group ends with its queue instead")
 	}
 	run.cancel()
 	select {
@@ -534,6 +592,16 @@ func (s *Service) handle(ctx context.Context, ev *events.Event, replaying bool) 
 		// tells an operator their integration is wired at the edge and
 		// nowhere else.
 		//
+		// NEITHER, WHERE THE APP WAS CONNECTED SINCE this node's settings:
+		// asked before anything else, as a source it retired can be connected
+		// again.
+		if s.behind != nil && !w.SettingsAt.IsZero() && s.behind(w.SettingsAt) {
+			d := &Deferral{Reason: DeferNewerSettings, Err: fmt.Errorf(
+				"no parser for %q under this node's settings, which are older than the delivery's", ev.Source)}
+			log.InfoContext(ctx, "inbound_deferred", "source", ev.Source,
+				"event", ev.ID, "reason", string(d.Reason), "error", d.Err)
+			return queue.Pass(string(d.Reason), d)
+		}
 		// AND A DISCONNECTED SURFACE IS NEITHER. A delivery arriving after
 		// [Service.Unregister] is a webhook still registered at a
 		// third-party app for an integration this company no longer has,
@@ -583,6 +651,12 @@ func (s *Service) handle(ctx context.Context, ev *events.Event, replaying bool) 
 		// that it reached nobody.
 		log.InfoContext(ctx, "inbound_deferred", "source", ev.Source,
 			"event", ev.ID, "reason", string(d.Reason), "error", d.Err)
+		// ASIDE ONLY WHERE THERE IS ROOM: one past it would come back at once, over and over.
+		if room, known := queue.AsideRoom(ctx); !d.Until.IsZero() && known && room > 0 {
+			key := string(d.Reason) + ":" + ev.Source
+			s.readmitAt(ctx, key, d.Until)
+			return queue.Aside(key, string(d.Reason))
+		}
 		return queue.Pass(string(d.Reason), d)
 	}
 	if err != nil {
@@ -662,6 +736,12 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	if r.Held {
 		return s.held(ctx, ev, r, party)
 	}
+	if r.Refused != "" {
+		log.WarnContext(ctx, "notification_skipped", "source", r.Source,
+			"handle", party.Handle, "reason", string(r.Refused))
+		s.skip(ctx, r.Source, party.Handle, r.Refused, nil)
+		return nil
+	}
 	if deliverable, why := Deliverable(prompts, reg, r.Inbound, party); !deliverable {
 		log.InfoContext(ctx, "notification_skipped", "source", r.Source,
 			"handle", party.Handle, "reason", string(why))
@@ -692,7 +772,10 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	// acked, and the fail-open below — the documented behaviour of
 	// [Valve], and the reason a safety valve is allowed to exist on this
 	// path at all — was unreachable code the whole time.
-	allowed, err := s.allow(ctx, party, paced)
+	allowed, err := r.Bounded, error(nil)
+	if !allowed {
+		allowed, err = s.allow(ctx, party, paced)
+	}
 	if err == nil && !allowed && paced {
 		// A REPLAYED WAKE IS PACED, NOT DROPPED: the replays' wakes piled
 		// up over a roll and come in one burst, which the live path would
@@ -1021,6 +1104,10 @@ const (
 	// ReasonRateLimited: the company's notification rate limit refused the
 	// recipient another wake.
 	ReasonRateLimited SkipReason = "rate limit exceeded"
+	// ReasonNobodyActed: the event names nobody who acted, so it may be the
+	// recipient's own doing, and such events woke it often enough today
+	// ([ModuleWakesPerSubject]).
+	ReasonNobodyActed SkipReason = "woken often enough today by events that name nobody"
 )
 
 // Valid reports whether r is a reason this build records. A reason read off
@@ -1030,7 +1117,7 @@ func (r SkipReason) Valid() bool {
 	switch r {
 	case ReasonUnreadable, ReasonRetired, ReasonUnparsed, ReasonParseFailed,
 		ReasonNoSeat, ReasonHumanSeat, ReasonSelfAction, ReasonUnaddressable,
-		ReasonRateLimited:
+		ReasonRateLimited, ReasonNobodyActed:
 		return true
 	}
 	return false

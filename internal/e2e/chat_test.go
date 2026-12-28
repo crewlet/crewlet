@@ -1089,7 +1089,7 @@ func TestAPersonIsNeverAnsweredBySilence(t *testing.T) {
 			"you are the most senior agent in this room"},
 		{"a person's @channel", chatlet.NewMessage{
 			Body: "@channel where are we on the release?", Collective: true},
-			"so this is a request to every seat in it"},
+			"A person asked the whole room"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

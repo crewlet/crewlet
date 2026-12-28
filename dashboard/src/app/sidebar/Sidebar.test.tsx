@@ -66,6 +66,7 @@ async function mount(answer: (what: string, params: Record<string, unknown>) => 
       </ClientContext.Provider>,
     );
   });
+  return store;
 }
 
 const pinnedGroup = () =>
@@ -165,6 +166,17 @@ describe("the row the sidebar marks", () => {
     await screen.findByText(/there is no such screen/);
     expect(await current()).toEqual(["Budgets"]);
   });
+});
+
+// THE ONE ROW EVERY SCREEN HAS says why the server is silent, where it told the tab. Mutation:
+// leave that out of what the row is read from, and a server that somebody stopped is unreachable.
+test("the engine's row says why its server's engine is down", async () => {
+  const store = await mount((what) => (what === "viewer" ? viewer([]) : undefined));
+  // A TICK EACH, as the rest of the page draws itself anew with them.
+  await act(async () => store.setConnected(false));
+  expect(await screen.findByRole("button", { name: "Engine unreachable" })).toBeDefined();
+  await act(async () => store.setEngineDown({ stopped: { since: "2026-11-02T09:00:00Z" } }));
+  expect(screen.getByRole("button", { name: "Engine stopped" })).toBeDefined();
 });
 
 // THE ADVISOR'S ROW CARRIES WHAT BLOCKS OR COSTS THE COMPANY, read off one row

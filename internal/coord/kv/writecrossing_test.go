@@ -46,7 +46,8 @@ const slowLinkRate = 96 << 10
 // five seconds.
 func TestAListingAcrossALeafsLinkIsWaitedForAsLongAsItsBytesTakeToCross(t *testing.T) {
 	t.Parallel()
-	link := linktest.Slow(t, fmt.Sprintf("127.0.0.1:%d", leafMember(t)), slowLinkRate)
+	link := linktest.Slow(t, "", slowLinkRate)
+	link.To(fmt.Sprintf("127.0.0.1:%d", leafMemberAt(t, link.Addr())))
 	fleet := openFleetVia(t, leafClientAt(t, link.Addr(), "leaf"), AcrossLink,
 		fmt.Sprintf("x%d", bucketSeq.Add(1)))
 	listing := listingNearTheBound(t)
@@ -525,8 +526,6 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			{coord.GrantRequestKey("abcdefghij"), coord.GrantRequestFilter(), jsprovision.ReadTerm, passIdle},
 			// A BOOT'S READS AND LISTINGS keep the term and the pass's idle.
 			{coord.PositionKey("node-a"), coord.DocumentFilter(coord.PositionClass), jsprovision.ReadTerm, passIdle},
-			{coord.MaintenanceKey("CREWLET_TRACKER_LOG"), coord.DocumentFilter(coord.MaintenanceClass),
-				jsprovision.ReadTerm, passIdle},
 			{coord.FloorKey("tracker"), coord.DocumentFilter(coord.FloorClass), jsprovision.ReadTerm, passIdle},
 			{coord.AdmissionKey("node-a"), coord.DocumentFilter(coord.AdmissionClass), jsprovision.ReadTerm, passIdle},
 			{"", jetstream.AllKeys, 0, raw(coord.MaxMCPListingBytes)},
@@ -624,13 +623,13 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			key, keys  string // key "" for a filter no read names
 			term, idle time.Duration
 		}{
-			{store.atlasSources, coord.AtlasSourceStandingKey("cloudflare"),
+			{store.atlasSources, coord.AtlasSourceStandingKey("acme"),
 				coord.DocumentFilter(coord.AtlasSourceStandingClass),
 				deciding(coord.MaxAtlasSourceStandingBytes), raw(coord.MaxAtlasSourceStandingBytes)},
-			{store.atlasSources, coord.AtlasSourceMissesKey("cloudflare"), coord.AtlasSourceMissesKey("cloudflare"),
+			{store.atlasSources, coord.AtlasSourceMissesKey("acme"), coord.AtlasSourceMissesKey("acme"),
 				carrying(coord.MaxAtlasSourceMissesBytes), raw(coord.MaxAtlasSourceMissesBytes)},
 			{store.atlasSources, "", jetstream.AllKeys, 0, raw(coord.MaxAtlasSourceMissesBytes)},
-			{store.atlasRefresh, encodeKey("cloudflare"), jetstream.AllKeys, jsprovision.ReadTerm, passIdle},
+			{store.atlasRefresh, encodeKey("acme"), jetstream.AllKeys, jsprovision.ReadTerm, passIdle},
 			{store.atlasCode, coord.AtlasCodeScanKey("github", ""), coord.AtlasCodeScanFilter("github"),
 				jsprovision.ReadTerm, passIdle},
 			{store.atlasCode, coord.AtlasCodeScanKey(coord.AtlasCodeGitlet, turnID), jetstream.AllKeys,
@@ -756,7 +755,7 @@ func openedHoldings(t *testing.T, nc *nats.Conn) []holding {
 	}
 	for _, want := range []holding{runsHolding, configHolding, positionsHolding, uploadsHolding,
 		chatReadsHolding, harnessPendingHolding, secretsHolding, atlasSourcesHolding, atlasSmallHolding, integrationsHolding,
-		nodeStatusHolding, counterHolding, claimHolding, ledgerHolding, applyStatusHolding, chatterHolding,
+		nodeStatusHolding, counterHolding, claimHolding, firesHolding, ledgerHolding, applyStatusHolding, chatterHolding,
 		objectsHolding, leaseHolding, epochsHolding} {
 		if !slices.ContainsFunc(found, want.same) {
 			t.Fatalf("premise: no opened bucket holds %+v, so the walk read the handles wrong", want)
@@ -947,12 +946,12 @@ func TestASettledWriteIsHeldToItsClassBound(t *testing.T) {
 	sources := settled(termed{term: jsapi.RequestTerm}, named{KeyValue: a, bucket: "atlas_sources"}, AcrossLink, false,
 		atlasSourcesHolding)
 	standing := make([]byte, coord.MaxAtlasSourceStandingBytes+1)
-	_, err = sources.Put(t.Context(), coord.AtlasSourceStandingKey("cloudflare"), standing)
+	_, err = sources.Put(t.Context(), coord.AtlasSourceStandingKey("acme"), standing)
 	if !errors.Is(err, coord.ErrValueTooLarge) || !strings.Contains(err.Error(), "65536") {
 		t.Errorf("a standing of %d bytes put = %v, want coord.ErrValueTooLarge naming its bound, 65536",
 			len(standing), err)
 	}
-	if _, err := sources.Put(t.Context(), coord.AtlasSourceMissesKey("cloudflare"), standing); err != nil ||
+	if _, err := sources.Put(t.Context(), coord.AtlasSourceMissesKey("acme"), standing); err != nil ||
 		len(a.writes) != 1 {
 		t.Errorf("misses of %d bytes put = %v and reached the client %d times, want written once", len(standing),
 			err, len(a.writes))

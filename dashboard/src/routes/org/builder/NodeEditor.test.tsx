@@ -18,7 +18,6 @@ import { locate } from "./model/draft.ts";
 import type { BuilderState } from "./model/reducer.ts";
 import { fixtureCompany } from "./model/testkit.ts";
 import { builderReducer, INITIAL_BUILDER } from "./model/reducer.ts";
-import { getPath } from "./model/json.ts";
 import { ACKNOWLEDGEMENT_TEXT } from "./dialogParts.tsx";
 import type { EditorSectionName } from "./BuilderContext.tsx";
 import { NodeEditor } from "./NodeEditor.tsx";
@@ -34,9 +33,15 @@ import {
 import { Callout } from "@crewlethq/ui";
 import { AVATAR_CHARACTERS } from "~/contract/avatar.ts";
 import { drawnClasses, isDrawnAs } from "~/testing.tsx";
+import { PEOPLED_DESK, withDesks } from "~/routes/settings/integrations/moduleFixtures.ts";
+import { engineAnswer, stubEngine } from "~/test/settingsScreen.tsx";
 import { afterMicrotasks } from "~/test/settle.ts";
+import { ADMIN_VIEWER } from "~/test/viewer.ts";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 function edit(
   state: BuilderState,
@@ -122,7 +127,6 @@ function connected(): CompanyDocument {
   doc.providers = { llm: { fast: {}, smart: {} }, llm_order: ["smart", "fast"] };
   doc.integrations = {
     ...doc.integrations,
-    github: { enabled: true, webhook_secret: "__redacted__" },
     slack: {},
   };
   doc.units![0]!.roles![1] = {
@@ -132,11 +136,7 @@ function connected(): CompanyDocument {
     sandbox: { env: { KEY: "__redacted__" }, max_turns: 40 },
     code: { access: "review" },
     integrations: {
-      github: {
-        app_slug: "acme-dev",
-        private_key: "${DEV_GITHUB_KEY}",
-        webhook_secret: "__redacted__",
-      },
+      desk: { settings: { token: "${DEV_DESK_KEY}", secret: "__redacted__" } },
       slack: {
         bot_token: "Bearer sk-live-${SUFFIX}",
         signing_secret: "${DEV_SLACK_SECRET}",
@@ -277,6 +277,59 @@ describe("a lead's draft of one unit", () => {
     expect(disabled(field("Reports to"))).toBe(false);
   });
 
+  // AN AGENT'S INTEGRATIONS ARE AN ADMINISTRATOR'S. The lead's draft holds no
+  // company settings, so the tab names what the agent is on at, says who
+  // changes it, and claims nothing of what the company connected.
+  test("the integrations an agent is on at are for reading, with who may change them", () => {
+    const reason =
+      /Turning an integration on for an agent, or raising what it may do there, takes Admin access, on the integration's Agents tab\./;
+    const company = fixtureCompany();
+    company.units![0]!.roles![1]!.integrations = {
+      google_cloud: { enabled: true, level: "operator" },
+      jira: { enabled: true },
+      google_ads: { enabled: false },
+    };
+    edit(scopedState(company, "engineering"), "seat:dev");
+    tab("Integrations");
+    const on = screen.getByRole("list", { name: "Integrations this agent is on at" });
+    expect([...on.children].map((li) => li.textContent)).toEqual(["Atlassian", "Google Cloud"]);
+    expect(screen.getByText(reason)).toBeDefined();
+    expect(screen.queryByText(/not in use/)).toBeNull();
+    cleanup();
+
+    delete company.units![0]!.roles![1]!.integrations;
+    edit(scopedState(company, "engineering"), "seat:dev");
+    tab("Integrations");
+    expect(screen.getByText("This agent is on at no integration.")).toBeDefined();
+    expect(screen.queryByText(/not in use/)).toBeNull();
+    cleanup();
+
+    edit(keyedState(company), "seat:dev");
+    tab("Integrations");
+    expect(screen.queryByText(reason)).toBeNull();
+  });
+
+  // UNDER ANOTHER HANDLE IT IS A NEW AGENT WITH THE INTEGRATION ON, so the
+  // engine refuses a lead the replacement and the editor offers none.
+  test("an agent with access at an integration is not replaced by its lead", () => {
+    const company = fixtureCompany();
+    company.units![0]!.roles![1]!.integrations = {
+      google_cloud: { enabled: true, level: "viewer" },
+    };
+    const button = () => screen.getByRole("button", { name: "Replace this seat…" });
+    edit(scopedState(company, "engineering"), "seat:dev");
+    expect(disabled(button())).toBe(true);
+    expect(screen.getAllByText(/Under another handle this is a new agent/).length).toBeGreaterThan(
+      0,
+    );
+    cleanup();
+    edit(keyedState(company), "seat:dev");
+    expect(disabled(button())).toBe(false);
+    cleanup();
+    edit(scopedState(fixtureCompany(), "engineering"), "seat:dev");
+    expect(disabled(button())).toBe(false);
+  });
+
   // THE KEYS ANOTHER SYSTEM FINDS A NODE BY are the company grant's on every
   // node of the draft, so they are drawn and never edited, with the reason.
   // Each is looked for on the tab that draws it.
@@ -342,7 +395,11 @@ describe("the head", () => {
    */
   test("each kind of node is marked as its own kind", () => {
     const human = fixtureCompany();
-    human.units![0]!.roles![1] = { name: "Dev", kind: "human", contact: { github_login: "dev" } };
+    human.units![0]!.roles![1] = {
+      name: "Dev",
+      kind: "human",
+      contact: { slack_user_id: "U0DEV" },
+    };
     const cases: [CompanyDocument, NodeKey][] = [
       [fixtureCompany(), COMPANY_KEY],
       [fixtureCompany(), "unit:engineering"],
@@ -369,7 +426,11 @@ describe("the head", () => {
 describe("an agent seat's profile icon", () => {
   test("only an agent seat's editor offers a character and a colour", () => {
     const human = fixtureCompany();
-    human.units![0]!.roles![1] = { name: "Dev", kind: "human", contact: { github_login: "dev" } };
+    human.units![0]!.roles![1] = {
+      name: "Dev",
+      kind: "human",
+      contact: { slack_user_id: "U0DEV" },
+    };
     for (const [doc, key] of [
       [human, "seat:dev"],
       [fixtureCompany(), "unit:engineering"],
@@ -509,8 +570,8 @@ describe("the unsaved-changes prompt", () => {
     [
       "a choice",
       () => {
-        tab("Integrations");
-        choose("Access level", "Maintainer");
+        tab("Advanced");
+        choose("Starts another run", "When the agent decides to");
       },
     ],
     [
@@ -701,10 +762,8 @@ describe("seat fields", () => {
     ).toBeDefined();
   });
 
-  // A NEW SEAT'S HANDLE IS ITS OWN from the add, so its access level is
-  // offered at once, kept under that handle and moved with it when the handle
-  // is retyped before the save.
-  test("a new seat's handle is checked as it is typed, and its access level follows it", () => {
+  // A NEW SEAT'S HANDLE IS ITS OWN from the add, and may be retyped before the save.
+  test("a new seat's handle is checked as it is typed", () => {
     const added = builderReducer(keyedState(fixtureCompany()), {
       type: "record",
       intent: {
@@ -715,28 +774,14 @@ describe("seat fields", () => {
       },
     });
     const view = edit(added, "new:qa");
-    tab("Integrations");
-    expect((field("Access level") as HTMLSelectElement).disabled).toBe(false);
-    expect(screen.getByText("Follows the seat’s handle.")).toBeDefined();
-    tab("Profile");
     type("Handle", "dev");
     expect(shownReason("dev already names a seat or a unit.")).toBeDefined();
     expect(applyRefuses()).toBe(true);
     type("Handle", "Quality");
     expect(applyRefuses()).toBe(true);
     type("Handle", "quality");
-    tab("Integrations");
-    choose("Access level", "Maintainer");
     apply();
     expect(seatData(view.state(), "new:qa").handle).toBe("quality");
-    expect(
-      getPath(view.state().draft.company, [
-        "integrations",
-        "gitlab",
-        "provisioning",
-        "access_levels",
-      ]),
-    ).toEqual({ dev: "developer", sre: "maintainer", quality: "maintainer" });
   });
 
   // THE ORDER IS THE CHAIN, read first to last, so it is MOVED rather than
@@ -756,15 +801,6 @@ describe("seat fields", () => {
     apply();
     expect(view.state().log.ops).toHaveLength(1);
     expect(seatData(view.state(), "seat:dev").llm).toEqual(["fast", "smart"]);
-  });
-
-  test("a GitLab block without provisioning has no access level to set, and says so", () => {
-    const doc = fixtureCompany();
-    doc.integrations = { ...doc.integrations, gitlab: { enabled: true } };
-    edit(keyedState(doc), "seat:dev");
-    tab("Integrations");
-    expect(screen.queryByLabelText(labelled("Access level"))).toBeNull();
-    expect(screen.getByText(/GitLab isn’t set up\./)).toBeDefined();
   });
 
   test("a seat, a unit and the company each need a name before Apply", () => {
@@ -940,7 +976,7 @@ describe("seat fields", () => {
   // THE ADVANCED FACTS ARE FIELDS NOW: the per-phase models on Model, and
   // placement and the executor box's own settings on
   // Advanced. What the builder still does not edit (the box's setup and
-  // environment, the tool credentials, the Datadog fallback) is shown with
+  // environment, the tool credentials, a setting that names it) is shown with
   // where it is edited instead.
   test("the advanced settings are fields, and what stays the document's says where it is edited", () => {
     const doc = fixtureCompany();
@@ -970,7 +1006,8 @@ describe("seat fields", () => {
       within(section).getByText(label).closest(".crewlet-fact-list__row") as HTMLElement;
     expect(fact("Executor box setup").textContent).toContain("1 variable · up to 40 turns");
     expect(fact("Executor box setup").textContent).toContain("edited in the configuration file");
-    expect(fact("Datadog fallback").textContent).toContain("Another seat");
+    // One that names another seat is not this one's to show.
+    expect(within(section).queryByText(/Who gets a ticket/)).toBeNull();
     expect(section.innerHTML).not.toContain("__redacted__");
   });
 
@@ -1074,7 +1111,7 @@ describe("seat fields", () => {
     const doc = fixtureCompany();
     // Hosting its own code, so an agent seat here would be offered a code access.
     doc.code = { backend: "gitlet" };
-    doc.units![0]!.roles![1] = { name: "Dev", kind: "human", contact: { github_login: "dev" } };
+    doc.units![0]!.roles![1] = { name: "Dev", kind: "human", contact: { slack_user_id: "U0DEV" } };
     edit(keyedState(doc), "seat:dev");
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([
       "Profile",
@@ -1083,7 +1120,7 @@ describe("seat fields", () => {
     ]);
     expect(screen.queryByLabelText(labelled("Behavioral guidelines"))).toBeNull();
     tab("Contact");
-    expect((field("GitHub login") as HTMLInputElement).value).toBe("dev");
+    expect((field("Slack member ID") as HTMLInputElement).value).toBe("U0DEV");
     expect(field("Availability")).toBeDefined();
     // A tier caps nothing a person does — they act on every code host as
     // themselves — so no tab offers one, even where the company hosts code.
@@ -1091,6 +1128,41 @@ describe("seat fields", () => {
       tab(label);
       expect(screen.queryByLabelText(labelled("Code access")), label).toBeNull();
     }
+  });
+
+  // AN APP THAT ASKS PEOPLE FOR THEIR ACCOUNT asks here in its own words, with what the
+  // engine said of one under its box; and an account at a connection that is gone stays
+  // until somebody takes it away.
+  test("a person's accounts at connected apps are asked for, and a stale one is there to clear", async () => {
+    stubEngine((call) =>
+      call.path === "/modules"
+        ? engineAnswer({ modules: [PEOPLED_DESK] }, 200)
+        : engineAnswer({}, 404),
+    );
+    const doc = withDesks(fixtureCompany());
+    const contact = { slack_user_id: "U0DEV", accounts: { desk: "jane", old: "o-1" } };
+    doc.units![0]!.roles![1] = { name: "Dev", kind: "human", contact };
+    const said = "no member is called that";
+    const state = checkWithProblems(keyedState(doc), [
+      problemAt(["units", 0, "roles", 1, "contact", "accounts", "desk"], said),
+    ]);
+    const view = edit(state, "seat:dev", {
+      viewer: ADMIN_VIEWER as unknown as NonNullable<HarnessOptions["viewer"]>,
+    });
+    tab("Contact");
+    expect((field("Account at old") as HTMLInputElement).value).toBe("o-1");
+    const desk = (await screen.findByLabelText(labelled("Desk member ID"))) as HTMLInputElement;
+    expect(desk.value).toBe("jane");
+    expect(errorOf(desk)?.textContent).toContain(said);
+    type("Desk member ID", "d-1");
+    type("Desk member ID (desk_eu)", "d-2");
+    type("Account at old", "");
+    expect(field("Account at old")).toBeDefined();
+    apply();
+    expect(seatData(view.state(), "seat:dev").contact).toEqual({
+      slack_user_id: "U0DEV",
+      accounts: { desk: "d-1", desk_eu: "d-2" },
+    });
   });
 });
 
@@ -1118,7 +1190,7 @@ describe("who holds a person's seat", () => {
     project: "",
     config_writer: true,
     config_managed_by: [],
-    chat_vendors: [],
+    chat_vendor: null,
   });
   const seats = vi.fn((input: RequestInfo | URL) =>
     Promise.resolve(
@@ -1185,10 +1257,10 @@ describe("integrations", () => {
   test("a tool the company has not connected says so and links to Integrations", () => {
     edit(keyedState(fixtureCompany()), "seat:dev");
     tab("Integrations");
-    // ONE LINE for every tool the company does not use, never a section each.
-    const unused = screen.getByText("GitHub and Slack: not in use.").closest("p")!;
+    // ONE LINE for a tool the company does not use, never a section.
+    const unused = screen.getByText("Slack: not in use.").closest("p")!;
     expect(within(unused).getByRole("link").getAttribute("href")).toBe("#/company/integrations");
-    expect(screen.queryByRole("region", { name: "GitHub" })).toBeNull();
+    expect(screen.queryByRole("region", { name: "Slack" })).toBeNull();
     // Nothing reads a seat's code access here: the company runs no Gitlet.
     expect(screen.queryByLabelText(labelled("Code access"))).toBeNull();
     // WHAT A SEAT OWNS IS NO TOOL'S. The tracker project and the knowledge
@@ -1197,12 +1269,6 @@ describe("integrations", () => {
     // Confluence is missing.
     expect(screen.queryByText("Jira is not connected.", { exact: false })).toBeNull();
     expect(screen.queryByText("Confluence is not connected.", { exact: false })).toBeNull();
-    // GitLab provisioning is connected in the fixture.
-    expect(
-      within(screen.getByRole("region", { name: "GitLab" })).getByLabelText(
-        labelled("Access level"),
-      ),
-    ).toBeDefined();
     tab("Work");
     expect(field("Tracker project")).toBeDefined();
     expect(field("Knowledge space")).toBeDefined();
@@ -1216,7 +1282,7 @@ describe("integrations", () => {
       name: "Dev",
       handle: "dev",
       kind: "human",
-      contact: { github_login: "dev" },
+      contact: { slack_user_id: "U0DEV" },
     };
     edit(keyedState(doc), "seat:dev");
     // Every tab draws its own panel, so every one of them is looked in.
@@ -1230,25 +1296,19 @@ describe("integrations", () => {
   test("with the tools connected, each field is there and says what it changes", () => {
     edit(keyedState(connected()), "seat:dev");
     tab("Integrations");
-    // EACH CONNECTED TOOL IS A CARD named for the tool, with its real mark.
-    const github = screen.getByRole("region", { name: "GitHub" });
-    expect(within(github).getByText("acme-dev")).toBeDefined();
-    expect(within(github).getByText("Created, waiting to be installed")).toBeDefined();
+    // A CONNECTED TOOL IS A CARD named for the tool, with its real mark.
+    const slack = screen.getByRole("region", { name: "Slack" });
     // A seat's Slack app has no channel of its own: the seat speaks in its
     // unit's, so the section says so rather than offering a box the engine
     // refuses on every save.
-    expect(screen.getByText(/speaks as its own Slack app, in its unit's channel/)).toBeDefined();
+    expect(
+      within(slack).getByText(/speaks as its own Slack app, in its unit's channel/),
+    ).toBeDefined();
     expect(screen.queryByLabelText(labelled("Slack channel ID"))).toBeNull();
-    // Already enrolled: its block exists, so nothing asks for its app to be created.
-    expect(screen.queryByText(/Create its GitHub app in Integrations/)).toBeNull();
-    // GITHUB NEVER READS A CODE ACCESS. The seat holds a tier, but the company
-    // runs no Gitlet, and GitHub registers the seat's app with the seat's own
-    // permissions, so no tier is offered as though it were the app's: the
-    // app's row says where those permissions are set instead.
+    // GITLET ALONE READS A CODE ACCESS. The seat holds a tier, but the company
+    // runs no Gitlet, so none is offered as though something took it.
     expect(screen.queryByRole("heading", { name: "Code", level: 2 })).toBeNull();
     expect(screen.queryByLabelText(labelled("Code access"))).toBeNull();
-    const app = within(github).getByText("acme-dev").closest(".crewlet-fact-list__row")!;
-    expect(app.textContent).toContain("GitHub's Agents tab sets what it may do");
   });
 
   // ONE STATUS VOCABULARY: a tool's card carries the Integrations screen's own
@@ -1257,84 +1317,67 @@ describe("integrations", () => {
     edit(keyedState(connected()), "seat:dev", {
       tools: [
         {
-          key: "github",
-          surfaces: ["github"],
+          key: "slack",
+          surfaces: ["slack"],
           state: "attention",
           label: "Action needed",
           reason: "",
         },
-        { key: "slack", surfaces: ["slack"], state: "connected", label: "Connected", reason: "" },
+        { key: "jira", surfaces: ["jira"], state: "connected", label: "Connected", reason: "" },
       ],
     });
     tab("Integrations");
-    const github = screen.getByRole("region", { name: "GitHub" });
-    expect(await within(github).findByText("Action needed")).toBeDefined();
-    expect(within(github).queryByText("Connected")).toBeNull();
     const slack = screen.getByRole("region", { name: "Slack" });
-    expect(within(slack).getByText("Connected")).toBeDefined();
+    expect(await within(slack).findByText("Action needed")).toBeDefined();
+    expect(within(slack).queryByText("Connected")).toBeNull();
+    cleanup();
     // A tool the engine has not rolled up yet says nothing rather than guess.
+    edit(keyedState(connected()), "seat:dev", { tools: [] });
+    tab("Integrations");
     expect(
-      within(screen.getByRole("region", { name: "GitLab" })).queryByText(/Connected|needed/),
+      within(screen.getByRole("region", { name: "Slack" })).queryByText(/Connected|needed/),
     ).toBeNull();
   });
 
-  // THE ACCESS IS GITLET'S, NOT THE SEAT'S GITHUB BLOCK'S. On a company that
-  // runs Gitlet and is connected to GitHub, choosing one writes `code.access`
-  // and leaves `integrations.github` alone, so it enrols nobody in GitHub;
-  // naming a repository writes the block, and that does.
-  test("a code access writes the seat's own code block, and only a repository enrols it in GitHub", () => {
+  // THE ACCESS IS GITLET'S: choosing one writes `code.access` and none of the
+  // seat's integrations.
+  test("a code access writes the seat's own code block and enrols it nowhere", () => {
     const doc = connected();
     doc.code = { backend: "gitlet" };
     const view = edit(keyedState(doc), "seat:sre");
+    const before = seatData(view.state(), "seat:sre").integrations;
     tab("Integrations");
     choose("Code access", "Review");
-    expect(screen.queryByText(/Create its GitHub app in Integrations/)).toBeNull();
     apply();
     const written = seatData(view.state(), "seat:sre");
     expect(written.code).toEqual({ access: "review" });
-    expect(written.integrations?.github).toBeUndefined();
-    cleanup();
-
-    edit(keyedState(doc), "seat:sre");
-    tab("Integrations");
-    type("New repository", "acme/api");
-    fireEvent.keyDown(field("New repository"), { key: "Enter" });
-    expect(screen.getByText(/Create its GitHub app in Integrations/)).toBeDefined();
+    expect(written.integrations).toEqual(before);
   });
 
   // GITLET IS WHAT READS THE FIELD. A company running it caps each seat's
-  // grant by its tier, so the field is there with GitHub not connected.
-  test("a company hosting its own code offers a seat's code access without GitHub", () => {
+  // grant by its tier, so the field is there with no other app connected.
+  test("a company hosting its own code offers a seat's code access with no app connected", () => {
     const doc = fixtureCompany();
     doc.code = { backend: "gitlet" };
     const view = edit(keyedState(doc), "seat:dev");
     tab("Integrations");
-    expect(screen.getByText("GitHub and Slack: not in use.")).toBeDefined();
+    expect(screen.getByText("Slack: not in use.")).toBeDefined();
     choose("Code access", "Full access");
     apply();
     expect(seatData(view.state(), "seat:dev").code).toEqual({ access: "full_access" });
   });
 
-  test("a seat with no chat app of its own says so, and the Datadog fallback is named on its seat", () => {
+  test("a seat with no chat app of its own says so, and a setting that names it is shown on it", () => {
     edit(keyedState(connected()), "seat:sre");
     tab("Integrations");
     expect(screen.getByText(/has no Slack app of its own/)).toBeDefined();
     tab("Advanced");
-    const fallback = () =>
-      screen.getByText("Datadog fallback").closest(".crewlet-fact-list__row")!.textContent;
-    expect(fallback()).toContain("This seat");
+    const named = screen
+      .getByText("Desk: Who gets a ticket nobody owns")
+      .closest(".crewlet-fact-list__row")!.textContent;
+    expect(named).toContain("This seat");
     // Where it is chosen, which is also where the builder asks for a new one.
-    expect(fallback()).toContain("Set it in Integrations.");
-    cleanup();
-
-    // Switched off, Datadog wakes nobody whatever its route_to names, which
-    // is how the engine and the chart read it.
-    const off = connected();
-    off.integrations = { ...off.integrations, datadog: { enabled: false, route_to: "sre" } };
-    edit(keyedState(off), "seat:sre");
-    tab("Advanced");
-    expect(fallback()).toContain("Datadog is off");
-    expect(fallback()).not.toContain("This seat");
+    expect(named).toContain("Set it in Integrations.");
   });
 
   test("no credential reaches the page: not a mask, not a reference, not the literal half of a partial one", () => {
@@ -1346,7 +1389,7 @@ describe("integrations", () => {
       for (const secret of [
         "__redacted__",
         "sk-live",
-        "DEV_GITHUB_KEY",
+        "DEV_DESK_KEY",
         "DEV_SLACK_SECRET",
         "TRACKER_URL",
       ]) {
@@ -1379,19 +1422,18 @@ describe("problems", () => {
   // A problem about a field this form does not draw must not be attached to
   // one: it would be reported nowhere a reader can see it.
   test("a problem about a field the form does not draw is listed at the top", () => {
-    // The fixture company has not connected GitHub, so the seat's GitHub
-    // fields are not drawn at all: a repository the engine refuses there,
-    // in the words its validator refuses it with, has no field to sit under.
+    // A seat's Slack app is a fact here, never a field: a credential the
+    // engine refuses there has no field to sit under.
     const state = checkWithProblems(keyedState(fixtureCompany()), [
       problemAt(
-        ["units", 0, "roles", 1, "integrations", "github", "repos", 0],
-        'units[0].roles[1].integrations.github.repos[0]: value not in the allowed set: "acme" is not a repository; give it as owner/name, which is how GitHub addresses one and how an installation lists them',
+        ["units", 0, "roles", 1, "integrations", "slack", "bot_token"],
+        "units[0].roles[1].integrations.slack.bot_token: names no secret",
       ),
     ]);
     edit(state, "seat:dev");
     const alerts = screen.getAllByRole("alert");
     expect(alerts).toHaveLength(1);
-    expect(alerts[0]!.textContent).toContain("is not a repository");
+    expect(alerts[0]!.textContent).toContain("names no secret");
     expect(describesAControl(alerts[0]!)).toBe(false);
     cleanup();
 
@@ -1464,7 +1506,7 @@ describe("problems", () => {
     doc.units![0]!.roles![1] = {
       name: "Dev",
       kind: "human",
-      contact: { github_login: "dev" },
+      contact: { slack_user_id: "U0DEV" },
       schedules: [{ name: "digest", cron: "0 8 * * *", task: "Digest" }],
     };
     const state = checkWithProblems(keyedState(doc), [

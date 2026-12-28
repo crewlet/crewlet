@@ -79,7 +79,8 @@
 //     makes the race not happen. Heartbeated, because a pin that outlived its
 //     owner would stop the trim for ever and the log would grow to its ceiling.
 //   - THE ASSERTION is `first_seq <= position + 1`, per domain, checked after
-//     the stream snapshots from the bounds those snapshots already captured. It
+//     the stream snapshots from the bounds those snapshots already captured (on the
+//     usage log, from what the trim removed: [Options.GoneBelow]). It
 //     is what makes "restorable" a CHECKABLE inequality rather than a hope, and
 //     it is why the hold failing is a refused backup instead of a corrupt one.
 //
@@ -348,6 +349,18 @@ type Manifest struct {
 	// describing it, and the live cursor names where the node was when the copy
 	// STARTED. A restore replays the log from it.
 	Domains map[string]statelog.Position `json:"domains,omitempty"`
+
+	// Positions is every node's row of the positions register as it stood BEFORE THE FIRST
+	// COPY, by its key there. The register's bucket is copied after the logs, so on a fleet
+	// that writes it names records the copied logs don't hold; what these name, they do, and
+	// a restore puts them back. Nil without Streams: the register comes back with the
+	// cluster's own restore then.
+	Positions map[string]coord.NodePositions `json:"positions,omitzero"`
+
+	// PositionsUnread is the nodes whose row didn't decode then: a restore leaves such a row to
+	// its node, whose next write alone replaces it. A backup is taken all the same, since the
+	// row of a node that is gone would keep the fleet from every one.
+	PositionsUnread []string `json:"positions_unread,omitempty"`
 }
 
 // StoreArtifact describes one database copy inside a backup.
@@ -441,6 +454,10 @@ type Options struct {
 	// loud, as a refused backup rather than an unrestorable one.
 	Holds coord.HoldRegister
 
+	// Register is where every node's row is read before the first copy
+	// ([Manifest.Positions]). Required with a Conn.
+	Register PositionReader
+
 	// Backups is where a finished copy is announced to the fleet. Required,
 	// exactly as Holds is.
 	//
@@ -480,6 +497,15 @@ type Options struct {
 	// off the rows alone, the backup named only the logs that had applied
 	// something, and the rest were covered by no backup at all.
 	Logs []string
+
+	// GoneBelow is the sequence below which records a copy at the checkpoint at of
+	// stream lacks may be gone from it, first and last being what the snapshot of it
+	// holds. Asked only where first is past the copy's next record, and only of a log
+	// this build registers. Nil answers first.
+	//
+	// FIRST ITSELF ON EVERY LOG BUT ONE: the usage log keeps one record a subject, so a
+	// newer record raises it too, and what a restore replays has lost nothing by that.
+	GoneBelow func(ctx context.Context, stream string, at statelog.FileCursor, first, last uint64) (uint64, error)
 
 	// StreamDir is the directory this node's own broker keeps its streams
 	// in, and empty where it runs none: a disk a backup must not fill, as a
@@ -539,6 +565,12 @@ func HoldingFor(replicated bool) EstateHolding {
 	return HoldsNodeOnly
 }
 
+// PositionReader lists every node's row of the positions register, and the nodes whose row
+// doesn't decode.
+type PositionReader interface {
+	ReadablePositions(ctx context.Context) (rows []coord.NodePositions, unread []string, err error)
+}
+
 // Service takes backups.
 type Service struct {
 	store   *store.DB
@@ -548,6 +580,7 @@ type Service struct {
 	timing  jsprovision.Timing
 	holds   coord.HoldRegister
 	backups coord.BackupRegister
+	rows    PositionReader
 	nodeID  string
 	objects *Objects
 	// tables is the declared tables a copy is read against —
@@ -558,9 +591,11 @@ type Service struct {
 	// ([Options.Keyring]).
 	ring recordseal.Keyring
 	// logs is every registered domain's stream ([Options.Logs]).
-	logs    []string
-	metrics *metrics.Recorder
-	now     func() time.Time
+	logs []string
+	// goneBelow is what a snapshotted log lost ([Options.GoneBelow]).
+	goneBelow func(ctx context.Context, stream string, at statelog.FileCursor, first, last uint64) (uint64, error)
+	metrics   *metrics.Recorder
+	now       func() time.Time
 	// clock is the fleet's time the announced point is stamped on
 	// ([Options.Clock]).
 	clock fleettime.Clock
@@ -632,6 +667,9 @@ func New(opts Options) (*Service, error) {
 		return nil, errors.New("backup: Options.API is required with a Conn: the " +
 			"stream snapshots are raw requests, and only the API names where " +
 			"they are answered")
+	case opts.Conn != nil && opts.Register == nil:
+		return nil, errors.New("backup: Options.Register is required with a Conn: what each " +
+			"node's row said before the first copy is what a restore puts back")
 	}
 	if opts.Conn != nil {
 		if err := opts.Timing.Unset(); err != nil {
@@ -666,8 +704,8 @@ func New(opts Options) (*Service, error) {
 		now = func() time.Time { return time.Now().UTC() }
 	}
 	return &Service{store: opts.Store, holding: opts.Estate, conn: opts.Conn, api: opts.API, timing: opts.Timing, holds: opts.Holds,
-		backups: opts.Backups, nodeID: opts.NodeID, objects: opts.Objects,
-		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs), closing: opts.Closing,
+		backups: opts.Backups, rows: opts.Register, nodeID: opts.NodeID, objects: opts.Objects,
+		tables: references.All, ring: opts.Keyring, logs: slices.Clone(opts.Logs), goneBelow: opts.GoneBelow, closing: opts.Closing,
 		metrics: opts.Metrics, now: now, clock: opts.Clock, streamDir: opts.StreamDir, boxes: opts.Boxes,
 		volumeFree: machine.FreeBytes, sameVolume: machine.SameVolume}, nil
 }
@@ -719,6 +757,28 @@ func (s *Service) placed(rows map[string]statelog.Position, where string) (
 		}
 	}
 	return out, nil
+}
+
+// positions reads every node's row of the register into m, by its key. A REGISTER THAT DOESN'T ANSWER
+// FAILS THE BACKUP: without the rows, a restore would take their nodes for ones that had never read
+// anything. A row that doesn't decode is named instead.
+func (s *Service) positions(ctx context.Context, m *Manifest) error {
+	rows, unread, err := s.rows.ReadablePositions(ctx)
+	if err != nil {
+		return fmt.Errorf("backup: read where every node stands, before the first copy: %w", err)
+	}
+	m.Positions, m.PositionsUnread = make(map[string]coord.NodePositions, len(rows)), unread
+	for _, row := range rows {
+		// The store's instant isn't in the row, and by it an engine last ran there.
+		row.LastRan = row.Ran()
+		m.Positions[coord.PositionKey(row.NodeID)] = row
+	}
+	if len(unread) > 0 {
+		log.WarnContext(ctx, "backup_positions_unread", "nodes", strings.Join(unread, ","),
+			"detail", "their rows in the positions register don't decode, so the backup doesn't say where these "+
+				"nodes stood. Each writes its row again when it starts")
+	}
+	return nil
 }
 
 // Take writes a complete backup somebody asked for into dir and returns its
@@ -822,6 +882,12 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 	}
 	defer release()
 
+	if s.conn != nil {
+		if err = s.positions(ctx, &manifest); err != nil {
+			return Manifest{}, err
+		}
+	}
+
 	// THE STORE FIRST, and the order is a decision rather than a
 	// convenience — see the package doc. A store copy older than the
 	// stream estate makes a restore repeat work; the other way round makes
@@ -909,7 +975,7 @@ func (s *Service) take(ctx context.Context, dir string, scheduled bool) (_ Manif
 		// HOLDS the records — so a trim that ran inside the window is
 		// caught here, from bounds the snapshots already captured, and
 		// the manifest is refused rather than written over a hole.
-		if err := assertReplayable(manifest); err != nil {
+		if err := s.assertReplayable(ctx, manifest, cursors); err != nil {
 			return Manifest{}, err
 		}
 	}
@@ -1317,8 +1383,9 @@ func copyOf(m Manifest, estate store.Estate) string {
 // that afterwards, so this refuses before the manifest is written, from the
 // stream snapshot's first sequence, through [statelog.Replayable], the
 // predicate every reader of that boundary shares, so a backup and the node
-// restoring it cannot disagree by one.
-func assertReplayable(m Manifest) error {
+// restoring it cannot disagree by one; and on the usage log from what is gone below that
+// ([Options.GoneBelow]), as that node judges it.
+func (s *Service) assertReplayable(ctx context.Context, m Manifest, cursors map[string]statelog.FileCursor) error {
 	if len(m.Domains) == 0 {
 		return nil
 	}
@@ -1330,13 +1397,19 @@ func assertReplayable(m Manifest) error {
 			// position on it.
 			continue
 		}
-		first, _, err := capturedBounds(artifact)
+		first, last, err := capturedBounds(artifact)
 		if err != nil {
 			return err
 		}
+		if s.goneBelow != nil && !statelog.Replayable(at.Seq, first) {
+			if first, err = s.goneBelow(ctx, artifact.Name, cursors[artifact.Name], first, last); err != nil {
+				return fmt.Errorf("backup: tell whether %s lost a record a restore replays past the "+
+					"store copy; take the backup again: %w", artifact.Name, err)
+			}
+		}
 		if !statelog.Replayable(at.Seq, first) {
 			return fmt.Errorf("%w: the store copy stands at %s sequence %d "+
-				"and the captured log starts at %d: the records between them "+
+				"and the captured log lost what stood below %d: the records between them "+
 				"were trimmed while the copy ran, so a restore would apply a "+
 				"prefix with a hole in it and report nothing. The trim hold did "+
 				"not cover the copy; look for %s in this node's log (a hold "+

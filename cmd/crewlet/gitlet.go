@@ -1742,7 +1742,14 @@ type gitCall struct {
 	stdout io.Writer
 	live   io.Writer
 	asks   bool
+	// trace is a file git holds open as its descriptor [gitTraceFD], which env
+	// may name for a trace of git's own; nil hands it none.
+	trace *os.File
 }
+
+// gitTraceFD is the descriptor [gitCall].trace is in git: the first after its
+// standard streams, where os/exec puts a command's one extra file.
+const gitTraceFD = 3
 
 // call runs the operator's git as c says, answering what it wrote to stdout
 // where nothing else read it (on a failure too: a push's porcelain lines are
@@ -1778,6 +1785,9 @@ func (g operatorGit) call(ctx context.Context, c gitCall, args ...string) ([]byt
 		cmd.Cancel = func() error { return procgroup.Terminate(cmd.Process.Pid) }
 	}
 	cmd.WaitDelay = gitKillGrace
+	if c.trace != nil {
+		cmd.ExtraFiles = []*os.File{c.trace}
+	}
 	if c.stdin != nil {
 		cmd.Stdin = bytes.NewReader(c.stdin)
 	}

@@ -17,6 +17,7 @@ func TestAPublicHostIsAPublicName(t *testing.T) {
 	}
 	for _, host := range []string{"10.0.0.8", "[::1]", "https://acme.dev", "acme.dev:8443", "acme.dev/status",
 		"WWW.ACME.DEV", "intranet", "printer.local", "wiki.internal", "nas.home.arpa", "app.localhost",
+		"www.acme.test", "www.acme.invalid", "acme.onion",
 		"-bad.acme.dev", strings.Repeat("a", 64) + ".acme.dev"} {
 		c := &Company{PublicHosts: []string{host}}
 		if err := c.validatePublicHosts(); err == nil {

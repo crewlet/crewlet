@@ -77,6 +77,52 @@ func TestACopyOfADroppedDeliveryLastsAsLongAsItsRun(t *testing.T) {
 	}
 }
 
+// WHAT STARTED A TURN IS KEPT WHOLE OR NOT AT ALL, in one write: a part that held
+// some of it would have its run give its work away without the rest. One kept
+// already stands beside those it came with, and what is held reads back in order.
+//
+// Mutations: keep those that fit, and a refused write leaves one; answer kept for
+// the first alone, and a part closed on one of two says both are kept.
+func TestTheCopiesOfOneWriteAreKeptTogether(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	store := sandbox.NewCoordStore(memory.NewFleet(), unmeasuredFleet)
+	copyOf := func(wake string, size int) sandbox.DroppedCopy {
+		return sandbox.DroppedCopy{Wake: wake, Sealed: bytes.Repeat([]byte("x"), size)}
+	}
+	if held, err := store.HeldDropped(ctx, "t1"); err != nil || len(held) != 0 {
+		t.Fatalf("a run with no record holds %d copies (%v), want none", len(held), err)
+	}
+	if _, err := store.BeginLaunch(ctx, sandbox.PendingRun{TurnID: "t1", AgentHandle: "swe",
+		CreatedAt: time.Now().UTC()}, sandbox.Fence{}); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := store.KeepDropped(ctx, "t1"); err == nil || kept {
+		t.Errorf("a write of no copy = %v, %v, want it refused", kept, err)
+	}
+	if kept, err := store.KeepDropped(ctx, "t1", copyOf("w1", 1), copyOf("w2", sandbox.RowBytes)); !errors.Is(err,
+		sandbox.ErrDroppedFull) || kept {
+
+		t.Errorf("two copies, the second past the part's bound = %v, %v, want ErrDroppedFull", kept, err)
+	}
+	if kept, err := store.KeepDropped(ctx, "t1", copyOf("w1", 1)); err != nil || !kept {
+		t.Fatalf("keeping w1: %v, %v", kept, err)
+	}
+	if kept, err := store.KeepDropped(ctx, "t1", copyOf("w1", 2), copyOf("w3", 3)); err != nil || !kept {
+		t.Fatalf("keeping w1 again beside w3: %v, %v", kept, err)
+	}
+	held, err := store.HeldDropped(ctx, "t1")
+	if err != nil || len(held) != 2 || held[0].Wake != "w1" || len(held[0].Sealed) != 1 || held[1].Wake != "w3" {
+		t.Fatalf("the run holds %+v (%v), want the first copy of w1, then w3", held, err)
+	}
+	if _, err := store.TakeDropped(ctx, "t1", []string{"w1"}); err != nil {
+		t.Fatal(err)
+	}
+	if kept, err := store.KeepDropped(ctx, "t1", copyOf("w1", 1), copyOf("w3", 3)); err != nil || kept {
+		t.Errorf("two copies, one the ending took and one it left = %v, %v, want them not kept", kept, err)
+	}
+}
+
 // A PART CLOSED EMPTY STAYS CLOSED: an ending that found no copy still refuses
 // one kept behind it, which nothing would publish.
 //

@@ -376,6 +376,7 @@ describe("routing", () => {
       ["doclet", "pages", "66666666-6666-4666-8666-666666666666"],
       ["chatlet", "88888888-8888-4888-8888-888888888888"],
       ["settings", "nodes", "node-a"],
+      ["settings", "nodes", "node-a", "settings"],
       ["company", "integrations", "slack"],
       ["settings", "secrets", "SLACK_SIGNING_SECRET"],
       ["settings", "config", "revisions", "77777777-7777-4777-8777-777777777777"],
@@ -795,6 +796,21 @@ describe("a section, for a reader holding none of its grants", () => {
     expect(view.container.querySelector('nav[aria-label="Your rooms"]')).toBeNull();
   });
 
+  // ONE MEET IS OPEN TO WHOEVER LEADS AN AGENT IT NAMES, where the list of every meet is
+  // an admin's: the frame mounts its page and leaves the refusal to the read, which knows
+  // who was called. Mutation: lock it with its section, and that lead is told they need
+  // Admin access.
+  test("one meet's page is mounted and its own read refuses, where the list is locked", async () => {
+    location.hash = buildHash(["live", "meets", "6f1d2c3b-0a9e-4c8d-9b7a-1e2f3a4b5c6d"]);
+    mountAs(Promise.resolve({ ...reader, grants: ["worklet"] }));
+    expect(await screen.findByText(REFUSED_UNNAMED)).toBeDefined();
+    expect(screen.queryByText("You need Admin access")).toBeNull();
+    cleanup();
+    location.hash = buildHash(["live", "meets"]);
+    mountAs(Promise.resolve({ ...reader, grants: ["worklet"] }));
+    expect(await screen.findByText("You need Admin access")).toBeDefined();
+  });
+
   // THE CHARTER IS PUBLIC, and so is MCP & tools: a member reads each
   // server's condition and its tools, which is why an agent lacks one, in a
   // reading that names no launch line or credential.
@@ -883,7 +899,7 @@ describe("chat, for a person", () => {
             kind: "human",
             grants: ["chatlet"],
             acts: [],
-            chat_vendors: [],
+            chat_vendor: null,
           };
         case "chat_channels":
           return { ...served, read_state: true, waiting: [], waiting_capped: false, channels: [] };
@@ -1545,7 +1561,7 @@ test("a chat address on a company not running Chatlet says where it talks", asyn
     handle: "ana",
     grants: ["chatlet"],
     acts: [],
-    chat_vendors: ["slack"],
+    chat_vendor: { name: "slack", title: "Slack" },
   };
   const store = new Store();
   store.applyOrg(

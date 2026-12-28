@@ -15,7 +15,7 @@ model underneath it.
 
 ## What a node is
 
-A node is one process that has declared what it will do. Its seats, duties and
+A node is one engine that has declared what it will do. Its seats, duties and
 config revision are discovered at runtime from shared state, never configured
 per node.
 
@@ -36,7 +36,7 @@ node:
 | `gitlet` | Serves the company's git repositories where it sets [`code.backend: gitlet`](gitlet.md), from a [cache](gitlet.md#the-cache-on-a-gitlet-node) on its own disk — see [Gitlet nodes](#gitlet-nodes). Requires `ingress`, whose listener git is served on |
 | `ingress` | Serves the HTTP API — every integration's webhooks, the dashboard, the REST and WebSocket read surface, and the tool bridge every seat's executor reaches its tools through from its box, which relays each call to the node holding the run's seat — served where the node is given `CREWLET_MCP_BRIDGE_URL`, or, for its own `direct` boxes alone, where it runs `seats` too ([Running a Fleet](../guides/fleet.md#what-a-fleet-needs)) |
 | `seats` | Claims seat leases, spawns the agents, consumes their inboxes, runs turns, and answers their executor runs' tool calls: a `container` box is relayed to it from an `ingress` node through the fleet's `CREWLET_MCP_BRIDGE_URL`, and a `direct` box dials its own node's listener on loopback — on a node without `ingress`, `api.port`, served to that host alone |
-| `workers` | The company-wide [singleton duties](seat-ownership.md#singleton-duties): the scheduler tick, the launch-node watch, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the integration reconcile loop, the atlas collect duty, the atlas wake duty, the state logs' trim, the identity sweep, the object store's collector, the storage count, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep. These read their work list from the **org**, never from the node's own seats: a `workers` node runs no seats at all, so a duty that iterated the local seats would cover nothing. Creating every seat's mailbox is not among them: every node converges those, at start, on each apply and on its own seat sweep; see [What a mailbox costs](#what-a-mailbox-costs) for why running it everywhere is affordable |
+| `workers` | The company-wide [singleton duties](seat-ownership.md#singleton-duties): the scheduler tick, the launch-node watch, the maintenance sweep (retention, removed-seat mailbox retirement, and forgetting the chat read state and Home board of a human seat the company no longer has), the integration reconcile loop, the atlas collect duty, the atlas wake duty, the state logs' trim, the identity sweep, the object store's collector, the storage count, the fleet settings duty, the trash reaper, Chatlet's message horizon, the code-retention duty, the box meter, the machine history and the delegated decisions sweep. These read their work list from the **org**, never from the node's own seats: a `workers` node runs no seats at all, so a duty that iterated the local seats would cover nothing. Creating every seat's mailbox is not among them: every node converges those, at start, on each apply and on its own seat sweep; see [What a mailbox costs](#what-a-mailbox-costs) for why running it everywhere is affordable |
 
 ```mermaid
 flowchart TB
@@ -70,7 +70,7 @@ A node without `data` keeps a scratch store (deleted at every boot, no replicate
 - The executor log (the session each seat's box left, which the seat's next launch continues) is written and read through a data node too, the writes as the engine's own (see [below](#how-a-request-reaches-the-estate)).
 - What it publishes about its turns is kept in exactly one data node's event log ([custody](../guides/deployment.md#custody-the-rows-of-a-node-without-data)).
 - It joins no **fleet-wide consumer group** whose handler needs data (the custody group and each domain's wake feed), because a group any node may attach hands a message to whichever member takes it first, and a stateless member would answer from nothing. It takes its share of the one that does not, inbound notifications. One table, held against the code in both directions, says which each group is (`internal/engine/groups.go`).
-- It is never counted as a copy: the trim, the eviction gate and the search fan-out read the role off the presence lease; the capacity handshake reads the role AND the broker kind (a broker member counts whatever its roles, and a presence that does not say counts as one; see [who has to acknowledge](../guides/retention.md#who-has-to-acknowledge)).
+- It is never counted as a copy: the trim, the eviction gate and the search fan-out read the role off the presence lease.
 
 Use it for a small, disposable agent host: [Running a Fleet](../guides/fleet.md#nodes-that-hold-no-data) and [ADR-0025](https://github.com/crewlet/crewlet/blob/main/adr/0025-a-node-without-data-reaches-the-estate-through-one-that-holds-it.md).
 
@@ -329,8 +329,8 @@ flowchart TD
     to store the barrier on the log every node appends to (`broker_refused`: a
     sealed stream, a store with no resources left); the one member a log is
     stored on did not complete the barrier's write in time (`broker_stalled`:
-    every node's barrier waits on that member's disk); the fleet is in a
-    capacity window (`maintenance`).
+    every node's barrier waits on that member's disk); the fleet is in
+    [maintenance mode](object-store.md#maintenance-mode) (`maintenance`).
   - The next node is handed what the read already paid for (the barrier, the
     position it waited its read budget for), so a walk past every data node
     appends one barrier and waits one read budget.
@@ -339,7 +339,8 @@ flowchart TD
     knowledge-base or chat write carrying its caller's key (a seat's always
     does), a chat erase or prune under its own operation. A knowledge-base or
     chat write with no key that went unanswered is reported unknown and never
-    sent twice. A write one data node answered *unvouched* (its ledger cannot
+    sent twice. A node with no process there to take the request, one that died a
+    moment ago, was handed nothing, so every write moves on from it. A write one data node answered *unvouched* (its ledger cannot
     say whether the operation landed) is asked of the next under the same id
     before the caller is told the outcome is unknown.
 - **The executor log is written by the engine alone.** Its writes are the
@@ -420,20 +421,25 @@ flowchart TD
   mode and covers none of the corpus, rendered as "could not be searched" rather
   than "nothing matched".
 
-A read waits up to fifteen seconds on one data node before the next is asked, a
-write up to a minute (or the caller's own deadline); none is ever longer than
-the caller's deadline. The request carries that wait, and the data node counts
-it from the request's arrival on its own clock, so a node whose clock stands
-ahead of the asker's still has all of it; it takes the request until the
+A read waits up to fifteen seconds on one data node before the next is asked
+(three for what a request's caller is checked against, since a page waits for
+it), a write up to a minute (or the caller's own deadline; four seconds for a
+sign-out); none is ever longer than the caller's deadline. The request carries that wait, and the data node
+counts it from the request's arrival on its own clock, so a node whose clock
+stands ahead of the asker's still has all of it; it takes the request until the
 asker's deadline by the asker's clock and two hours more by its own, so only
-one ahead by more than those two hours and the wait refuses it
-([Every machine's clock](../guides/deployment.md#every-machines-clock)).
-Every request carries the asking node's own writes as a floor, so the
-answering node has applied them or says it is behind; see
-[Read Consistency](../guides/consistency.md#reading-your-own-write-back). It says
-so **while the asker is still listening**: every wait a data node makes before
-answering (for that floor, for the barrier a `linearizable` read appends and the
-position it established, for a write's own record) ends a second before the
+one ahead by more than those two hours and the wait refuses it ([Every
+machine's clock](../guides/deployment.md#every-machines-clock)). Every request
+carries the asking node's own writes as a floor, so the answering node has
+applied them or says it is behind, as it does when its applier stops while the
+request waits; see [Read
+Consistency](../guides/consistency.md#reading-your-own-write-back). A question
+about who may act carries the rows the last such answer came from too, and is
+answered by none older ([Identity &
+access](identity-and-access.md#a-stalled-identity-log-does-not-stop-your-agents)). It says so
+**while the asker is still listening**: every wait a data node makes before
+answering (for that floor, for the barrier a `linearizable` read appends and
+the position it established, for a write's own record) ends a second before the
 asker stops waiting, so a merely-behind node is heard saying so and only a node
 that says nothing is asked last as silent.
 
@@ -614,7 +620,7 @@ node is starting a process and removing one is stopping it.
 | `leases` | Which node runs which seat, which node holds which duty, and which nodes are alive at all | [Seat Ownership](seat-ownership.md#the-lease) |
 | `config` · `status` | Which company revision is current, and which nodes have reached it | [Control Plane](control-plane.md) |
 | `ledger` | Has this trigger already been worked — read before a turn, written after one | [The completion ledger](seat-ownership.md#the-completion-ledger) |
-| `claims` | Has this inbound delivery been seen (the dedupe, once a per-process map, that GitHub and GitLab lacked) | [Event System](event-system.md) |
+| `claims` | Has this inbound delivery been seen (the dedupe) | [Event System](event-system.md) |
 | `rate` | The notification valve | [Event System](event-system.md) |
 | `budgets` | Org and per-seat spend against the cap. Caps stay config-derived in memory; only *usage* is shared | [Deployment § Token budgets](../guides/deployment.md#token-budgets) |
 | `objects` | Which store the company's files are in (recorded by the first node, so a node configured with another refuses to boot), and what the object store's collector and the trash reaper last did | [Object Store](object-store.md#one-store-per-fleet) |
@@ -664,13 +670,13 @@ company that cannot claim a seat. See
   agent turn, per node, so an org's ceiling is N × the configured value. Size it
   per node, not per company; it is the one knob a fleet changes the meaning of.
   (A `providers.llm` entry's own `max_concurrent` is a different knob: it caps
-  that entry's harness processes, also per node.)
+  that entry's harness processes for each kind of caller, also per node.)
 - **A spent plan's sit-out.** An entry whose harness reported a spent plan or a
   rate limit sits out on the node that heard it, until the reset the vendor
   named (never more than an hour away) or, where none, for 1, 2, 5, then 15
   minutes, stepping up with each probe the limit refuses. Other nodes are not
   told: each learns from its own calls once per window, at most `max_concurrent`
-  of them (a call queued behind those is refused once one reports), cheaper than
+  of them for each kind of caller (a call queued behind those is refused once one reports), cheaper than
   a coordination read before every model call.
 - **A seat's MCP subprocesses.** Children of the node that claimed the seat;
   they die with the release.
@@ -803,6 +809,8 @@ Both columns are **per node**. Every node ensures every seat, so a fleet of thre
 
 A converged node spends **nothing** per [seat sweep](seat-ownership.md#the-unowned-seat) in steady state: with every seat in its set and the set younger than a lease, the pass makes no broker call. The listing returns on a boot, a revision that adds a seat, a failed create, or when the set is older than the **seat lease TTL**, the interval at which a node re-asks rather than trusting itself. That last case makes convergence survive a recreated stream: the consumers are gone, nothing announces it, and a node trusting its own memory would leave every seat silently dropping its mail.
 
+The embedded broker doesn't limit how many consumers a stream holds, so it never decides how many agents a company has. nats-server does unless told otherwise, so an external cluster [has to be](../guides/deployment.md#the-consumer-limit-every-server-must-lift).
+
 ---
 
 ## What the design does not promise
@@ -814,7 +822,6 @@ Each is a real window, not a theoretical one:
 - **Per-company singletons remain singletons.** They sit behind leases so any node can host them, but the scheduler tick, the launch-node watch and the object store's collector are each one logical instance at a time; a fleet does not parallelise them. Boxes are the exception: every node polls the boxes on its own host, under no duty.
 - **Chatlet reaches a person who is not looking at it on their own devices alone**: the laptops and phones [they turned notifications on in](humans-in-the-org.md#on-a-laptop-or-a-phone). There is no email and no SMS, whatever the node count. See [Chatlet § What is not here](chatlet.md#what-is-not-here).
 - **A rolling upgrade across a protocol bump has a visible outage window**, and a rollback across one needs a full drain. See [Mixed-version fleets](seat-ownership.md#mixed-version-fleets).
-- **A log's ceiling is changed on a fleet of at most 16 member and data nodes.** A capacity window names every node that could hold its request, and every data node's boot reads the window at the read term, so its record is held to a small value that sixteen participants fill; on a larger fleet the verb opens no window and says how many take part. A node id gone for good (a fleet scaled down, a host rebuilt under a new id) is retired once and counts no more. See [Who has to acknowledge](../guides/retention.md#who-has-to-acknowledge).
 
 ---
 

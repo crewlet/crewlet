@@ -49,6 +49,12 @@ func (Hermes) Name() string { return HermesName }
 // progress token, so the bridge's progress keeps the response from it.
 func (Hermes) MCPCallCeiling() time.Duration { return 0 }
 
+// NamesTool is `mcp__<server>__<tool>`, each [underscored] (measured on 0.23.3), cut
+// past 64 characters.
+func (Hermes) NamesTool(name, server, tool string) bool {
+	return name == mcpToolName(underscored(server), underscored(tool))
+}
+
 // hermesResumeFrameBytes is the largest frame a Hermes client takes from its
 // gateway, and a `session.resume` answer carries the session's history in one
 // (0.23.3's hermes_cli/gateway_client.py, connect_gateway's max_size).
@@ -181,12 +187,12 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	// ahead of the traps below; a run killed outright leaves them to the next run's
 	// clear ([homeKeeper]).
 	home := hermesLaunchHome(paths, req.Model)
-	line(`hput() { %s; }; trap hput EXIT`, home.ended(everyStep(home.restore(),
-		releaseRunSkills(paths.HermesSkills(), paths.HermesSkillHeld, paths))))
+	line(`hput() { %s; }; trap hput EXIT`, home.ended(hermesPutBack(paths)))
 	b.WriteString(putOnSignal("hput"))
 	b.WriteString(endPrologue(paths, times.stop))
 	b.WriteString(hermesStopGateway(paths, times.gateway))
-	b.WriteString(endHarness("endgw"))
+	ending := hermesEndsHold(req, paths)
+	b.WriteString(endHarness(ending + "endgw"))
 	line(`command -v hermes > /dev/null || { echo 'crewlet: no hermes on the box PATH' >&2; exit 127; }`)
 	b.WriteString(hermesOwnHome(paths)) // before any `hermes`, which writes into its home, --version too
 	b.WriteString(hermesReleaseRead(paths) + hermesReleaseUnread)
@@ -196,8 +202,14 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(hermesInstall(paths))
 	line(`st= code=1`)
 	b.WriteString(hermesFinish(paths))
-	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; endgw; end "$harness"; harness=; hput; finish; exit "$1"; }`)
-	line(`trap 'endgw; hput' EXIT`)
+	// AFTER THE PACK where the run is ended: its waits are the session's, and what a kill
+	// cuts off here the next clear does ([Hermes.homeRestore]); a deleted box has no such file.
+	line("htidy() { %s; }", hermesTidy(paths))
+	defineWaits, watchWaits, waitsShown := hermesWaits(paths)
+	b.WriteString(defineWaits)
+	line(`quit() { trap '' USR1; trap - EXIT TERM INT HUP; %sendgw; end "$harness"; harness=
+%shput; finish; htidy; exit "$1"; }`, ending, waitsShown)
+	line(`trap 'endgw; hput; htidy' EXIT`)
 	line(`trap 'quit 143' TERM; trap 'quit 130' INT; trap 'quit 129' HUP`)
 	// NO GATEWAY WHILE THE STORE IS RESTORED OR RENEWED, nor one an earlier run
 	// left serving the next client with its own environment and plugin
@@ -209,6 +221,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	b.WriteString(home.gate())
 	b.WriteString(hermesSystemWithCheckouts(paths))
 	b.WriteString(hermesSessionGate(req, session, paths, req.FreshWiring != nil))
+	b.WriteString(hookHoldGate(req, session, paths))
 	b.WriteString(hermesSearched(paths, req.Searched))
 	b.WriteString(hermesGuard(req) + hermesQuiet)
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrefused %%s\nsearched %%s\nunremoved %%s\nunchecked %%s\nrelease %%s\n' "$sid" "$k" "$w" "$refused" "$srch" "$srchun" "$(printf '%%s' "$unc" | tr '\n' ' ' | head -c %d)" "$v" > %s`,
@@ -218,7 +231,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	// THE BRIEF KEPT, so the relaunch after a discard hands the same words.
 	line(`cat > %s || { echo 'crewlet: the brief could not be kept for Hermes, so the run does not start' >&2; exit 1; }`,
 		q(paths.HermesBrief()))
-	line(`rm -f %s %s %s`, q(paths.HermesRecord()), q(paths.HermesOpenRequests()), q(paths.HermesStderr()))
+	line(`rm -f %s %s %s %s %s`, q(paths.HermesRecord()), q(paths.HermesOpenRequests()), q(paths.HermesStderr()), q(paths.HermesWaits()), q(paths.HermesWaitsAdded()))
 	line(`sp=; [ ! -s %s ] || sp=$(cat %s)`, q(paths.HermesSystem()), q(paths.HermesSystem()))
 	// WHERE THIS LAUNCH'S ROWS BEGIN in the store, for its notes' confirm
 	// ([Hermes.notesHeld]); none written where it cannot be read.
@@ -226,10 +239,11 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 		q(paths.HermesRunStart()), q(paths.HermesStateDB()))
 	b.WriteString(hermesSpentBefore(paths))
 	line(`set -- -c "$sid"; [ "$k" = yes ] || set -- "$@" --create-if-missing`)
-	launch := hermesLaunch(req, paths)
+	define, launch := hermesClient(req, paths)
+	b.WriteString(define)
 	b.WriteString(recordsDue())
-	b.WriteString(launchHarness(launch, paths))
-	b.WriteString(hermesDiscard(paths, launch))
+	launched := launchWatched(launch, strings.TrimSpace(watchWaits), paths) + waitsShown
+	b.WriteString(launched + hermesDiscard(paths, launched))
 	line(`endgw; hput`)
 	line(`st=$(sed -n 's/^Session: *\([A-Za-z0-9_-]*\)$/\1/p' %s 2> /dev/null | head -n 1)`, q(paths.HermesStderr()))
 	b.WriteString(hermesIndex(paths))
@@ -242,6 +256,7 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 			q(hermesCapSentence), q(hermesCapNoSummary), q(paths.Result()), hermesCappedEvent, limit)
 	}
 	line(`finish`)
+	line(`htidy`)
 	line(`trap - EXIT TERM INT HUP`)
 	line(`[ "$code" = 0 ] || [ ! -s %[1]s ] || { echo 'crewlet: hermes said:' >&2; grep -v '^Session: ' %[1]s | tail -c %[2]d >&2; }`,
 		q(paths.HermesStderr()), hermesStderrShown)
@@ -249,18 +264,20 @@ func hermesScript(req sandbox.RunRequest, session Session, paths Paths, times he
 	return b.String()
 }
 
-// hermesLaunch is the client's command line: the brief from its kept file, the
-// stream on stdout, its error stream kept ([Paths.HermesStderr]), and the
-// launch flags Hermes freezes with a session ([hermesPolicy]). The standing
+// hermesLaunch is the client's command line: the prompt from its file, the
+// session the shell words session name, the stream on stdout, its error stream
+// kept by the redirection keep ([Paths.HermesStderr]), and the launch flags
+// Hermes freezes with a session ([hermesPolicy]), the provider the box said among
+// them ([Paths.HermesProviderSaid]). The standing
 // instructions ride HERMES_EPHEMERAL_SYSTEM_PROMPT, the client's alone.
-func hermesLaunch(req sandbox.RunRequest, paths Paths) string {
+func hermesLaunch(req sandbox.RunRequest, paths Paths, prompt, session, keep string) string {
 	q := shellword.Quote
 	flags := strings.Join(hermesFlags(req), " ")
 	if flags != "" {
 		flags = " " + flags
 	}
-	return fmt.Sprintf(`HERMES_EPHEMERAL_SYSTEM_PROMPT="$sp" hermes chat --query-file %s --format stream-json "$@"%s 2> %s`,
-		q(paths.HermesBrief()), flags, q(paths.HermesStderr()))
+	return fmt.Sprintf(`HERMES_EPHEMERAL_SYSTEM_PROMPT="$sp" hermes chat --query-file %s --format stream-json %s%s ${pv:+--provider "$pv"} 2%s %s`,
+		q(prompt), session, flags, keep, q(paths.HermesStderr()))
 }
 
 // hermesFlags is the launch flags of req's run, each shell-quoted: its round
@@ -285,7 +302,7 @@ func hermesFlags(req sandbox.RunRequest) []string {
 // hermesPolicy is the launch Hermes freezes with a session (its model, effort,
 // round cap and working directory), as the file the session gate compares
 // ([Paths.HermesPolicy]); the working directory is the script's own, so it is
-// filled in there.
+// filled in there, as the provider is where the launch says one.
 func hermesPolicy(req sandbox.RunRequest) string {
 	return fmt.Sprintf("model %s\nreasoning %s\nmax_turns %d\ncwd ", req.Model, req.Effort, req.Limits.MaxTurns)
 }
@@ -332,13 +349,13 @@ func hermesStopGateway(paths Paths, gateway time.Duration) string {
 // responses the run's plugin recorded ([hermesRequestEvent]) and, as they are,
 // its lines on lost requests ([lostRequestMark] and the two beside it, none of
 // them a response), or that the record is there and cannot be read ([unreadRecordShell]); and [unansweredMark]
-// where the plugin left one ([Paths.HermesOpenRequests]).
+// or [noneSentMark] where the plugin left one ([Paths.HermesOpenRequests]).
 func hermesRecordLines(paths Paths) string {
 	record, open := shellword.Quote(paths.HermesRecord()), shellword.Quote(paths.HermesOpenRequests())
 	return unreadRecordShell + `if crrecord ` + record + `; then sed -e '/^` + lostRequestMark + `$/b' -e '/^` + lostHeardMark +
 		`$/b' -e '/^` + lostUnreadMark + `$/b' -e 's/^/{"type":"` + hermesRequestEvent +
 		`","line":/' -e 's/$/}/' ` + record + " || crunread; fi\n" +
-		`if crrecord ` + open + `; then grep -x -F -m 1 -e '` + unansweredMark + `' ` + open + "; fi\n" + hermesSpentLine(paths) + recordsRead()
+		`if crrecord ` + open + `; then grep -x -F -m 1 -e '` + unansweredMark + `' -e '` + noneSentMark + `' ` + open + "; fi\n" + hermesSpentLine(paths) + recordsRead()
 }
 
 // hermesSpentEvent is the type of the line a run's script adds to its stream
@@ -369,13 +386,13 @@ esac
 // exit 3, its answer naming `hermes sessions discard` (measured on 0.23.3 after
 // a SIGKILL). The brief was not sent, so it is sent again once the lost turn
 // is discarded.
-func hermesDiscard(paths Paths, launch string) string {
+func hermesDiscard(paths Paths, launched string) string {
 	q := shellword.Quote
 	return fmt.Sprintf(`if [ "$code" = 3 ] && [ "$k" = yes ] && [ -z "$endasked" ] && grep -qF 'hermes sessions discard' %[1]s; then
 st=$(sed -n "s/^$sid //p" %[2]s 2> /dev/null | head -n 1)
 if [ -n "$st" ] && hermes sessions discard "$st" --yes < /dev/null > /dev/null 2>&1; then
 endgw
-`, q(paths.Result()), q(paths.HermesSessions())) + hermesSpentBefore(paths) + launchHarness(launch, paths) + "fi\nfi\n"
+`, q(paths.Result()), q(paths.HermesSessions())) + hermesSpentBefore(paths) + launched + "fi\nfi\n"
 }
 
 // hermesIndex records the session the box now holds: its stored id against
@@ -457,15 +474,19 @@ func (Hermes) Parse(stdout []byte) sandbox.Result { return decodeAll(&hermesEven
 // artifactFiles is what a Hermes run leaves in its box beside the session it
 // continues: the overlays with their tokens and the managed .env beside them,
 // the plugin's settings and record, the routes, the kept brief, the client's
-// error stream, the carry script, and the note helper with its launch config
-// and the system prompt with the checkouts' sections.
+// error stream, the carry script, the one that asks for its providers and what the
+// overlay stated and said, the note helper with its launch config and the system prompt with
+// the checkouts' sections, and what a held run and its plugin tell each other
+// ([hermesHeldRun]).
 func (Hermes) artifactFiles(p Paths) []string {
 	return []string{p.HermesOverlay(), p.HermesManagedEnv(), p.HermesOverlayStaged(), p.HermesOverlayFresh(), p.HermesPluginConfig(),
-		p.HermesRecord(), p.HermesOpenRequests(), p.HermesNotesURL(), p.HermesNotesURLFresh(), p.HermesSkillsURL(),
+		p.HermesRecord(), p.HermesOpenRequests(), p.HermesWaits(), p.HermesWaitsAdded(), p.HermesNotesURL(), p.HermesNotesURLFresh(), p.HermesSkillsURL(),
 		p.HermesSkillsURLFresh(), p.HermesBrief(), p.HermesStderr(), p.HermesCarry(), p.HermesCarryErrors(),
 		p.HermesRecordRead(), p.HermesRunStart(), p.HermesNoteHelper(), p.HermesCheckoutLaunch(),
 		p.HermesCheckoutSections(), p.HermesSystem(), p.HermesSearched(),
-		p.HermesSessions() + ".next", p.HermesReleaseSaid()}
+		p.HermesSessions() + ".next", p.HermesReleaseSaid(), p.HermesProviders(), p.HermesStated(), p.HermesProviderSaid(), p.HermesHeld(), p.HermesHeld() + ".next",
+		p.HermesHeld() + ".lock", p.HermesOwn(), p.HermesPrompt(), p.HermesWord(), p.HermesWord() + ".next", p.HermesNote(),
+		p.HermesNotePipe(), p.HermesOwnAdded(), p.HermesEnding()}
 }
 
 // artifactDirs is the staging directory a Hermes run installs its plugin from

@@ -18,7 +18,7 @@ import (
 // Mutation: say a callout's mark, or a rule's dashes, and its case fails.
 func TestAMarkdownTextIsSaidAsTheDashboardDrawsIt(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join(clientsource.Tree(t), "lib", "markdown.test.tsx"))
+	raw, err := os.ReadFile(filepath.Join(clientsource.Tree(t).Dir(), "lib", "markdown.test.tsx"))
 	if err != nil {
 		t.Fatal(err)
 	}

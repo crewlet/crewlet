@@ -163,9 +163,6 @@ type turn struct {
 	typed bool
 	// runs is the one plan this turn started at once ([turn.claimStart]).
 	runs uuid.UUID
-	// held are where the files the conversation's plan steps downloaded are
-	// now ([wire.TurnRequest.HeldFiles]).
-	held []wire.HeldFile
 	// desktopOpen offers browser_open, and origin is the engine's own host,
 	// which it never opens ([wire.TurnRequest.DesktopOpen]).
 	desktopOpen bool
@@ -182,6 +179,13 @@ type turn struct {
 	// browser_use_tab is offered again.
 	opening  string
 	declined bool
+	// box is the turn's side of its runs' boxes, nil for a turn that needs none, and own
+	// the calls that its harness made of its own tools there, by their ids, as the steps
+	// that [turn.onProgress] draws of them (box.go). ownTools are those tools' names,
+	// across the turn's segments.
+	box      *turnBox
+	own      map[string]*ownStep
+	ownTools []string
 	// moves is plan_move offered on the turn's first segment ([reachOf]);
 	// the plan's wording names it only as far as the turn's reach, which
 	// narrows once the turn reads outside text itself.
@@ -191,7 +195,7 @@ type turn struct {
 // asked is what this turn's question says about where the person works card
 // from, and the move tool while it may move card ([plan.Asked]).
 func (t *turn) asked(card wire.PlanCard) plan.Asked {
-	at := askedOf(t.desktop, t.held, card)
+	at := plan.Asked{Desktop: t.desktop}
 	if t.moves {
 		at = withMoves(at, t.reach(&card))
 	}
@@ -202,18 +206,6 @@ func (t *turn) asked(card wire.PlanCard) plan.Asked {
 // ([reachOf]), as the turn stands now.
 func (t *turn) reach(card *wire.PlanCard) moveReach {
 	return reachOf(t.typed, t.readOutside(), t.taint(), card)
-}
-
-// askedOf is [plan.Asked] for card, from the app and the held files a
-// question reported: only card's own files count.
-func askedOf(desktop bool, held []wire.HeldFile, card wire.PlanCard) plan.Asked {
-	at := plan.Asked{Desktop: desktop, Held: map[string]wire.HeldFileWhere{}}
-	for _, f := range held {
-		if f.PlanID == card.PlanID {
-			at.Held[f.Step] = f.Where
-		}
-	}
-	return at
 }
 
 // write is the record caller for this segment, with no step yet.
@@ -626,6 +618,7 @@ func (t *turn) onProgress(res toolloop.Result) {
 	for _, r := range commits {
 		t.recordReply(t.ctx, r.id, r.drawn, outside)
 	}
+	t.ownSteps(res)
 }
 
 // replyLocked is the message of round: the round being written, or a new
@@ -1051,6 +1044,8 @@ type parked struct {
 	// use, and Declined that the person said no to a site in this turn.
 	Opening  string `json:"opening,omitempty"`
 	Declined bool   `json:"declined,omitempty"`
+	// OwnTools are the harness's own tools that the loop holds calls of ([ownCut]).
+	OwnTools []string `json:"own_tools,omitempty"`
 }
 
 // parkedTail is how many frames a segment tells after its park record has
@@ -1071,7 +1066,7 @@ func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 		Planned: t.planned,
 		Browser: t.browser, BrowserCalls: t.browserCalls, DesktopOpen: t.desktopOpen,
 		Origin: t.origin, Opening: t.opening, Declined: t.declined, DesktopUseTab: t.desktopUseTab,
-		DesktopTabs: t.desktopTabs, Tabs: t.tabs}
+		DesktopTabs: t.desktopTabs, Tabs: t.tabs, OwnTools: t.ownTools}
 	if t.anchor != uuid.Nil {
 		keep.Anchor, keep.Anchored = t.anchor.String(), string(t.anchored)
 	}
@@ -1081,6 +1076,10 @@ func (t *turn) park(ctx context.Context, res *toolloop.Result) error {
 	slices.Sort(keep.Apps)
 	t.mu.Unlock()
 	raw, err := json.Marshal(keep)
+	if err == nil && len(raw) > ParkedMaxBytes {
+		keep.Messages = ownCut(keep.Messages, keep.OwnTools)
+		raw, err = json.Marshal(keep)
+	}
 	if err != nil {
 		return fmt.Errorf("encode the parked loop: %w", err)
 	}

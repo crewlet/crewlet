@@ -21,7 +21,7 @@ import (
 
 // toldApart is the note a marked line ends with, after the space the ledger
 // puts before a note.
-const toldApart = " (a call of its own: another call this message tells could be taken for it)"
+const toldApart = " " + prompts.ToldApartNote
 
 // TWO TOLD CALLS THAT COULD BE TAKEN FOR EACH OTHER ARE EACH MARKED. A cut-off
 // capture saved at the round's first call: one job's post landed late, another

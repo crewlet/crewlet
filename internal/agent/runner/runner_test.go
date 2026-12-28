@@ -83,7 +83,7 @@ func TestAnInvalidSubmissionGoesBackToTheModel(t *testing.T) {
 	if !res.Failed {
 		t.Fatal("an invalid outcome was accepted")
 	}
-	if !strings.Contains(res.Output, "delivered, no_action or blocked") {
+	if !strings.Contains(res.Output, "delivered, no_action, blocked or handed_over") {
 		t.Errorf("the failure does not say what is allowed: %s", res.Output)
 	}
 	if _, called := tool.Value(); called {
@@ -234,7 +234,7 @@ func TestNothingDeliveredYetSaysSoRatherThanListingNothing(t *testing.T) {
 	if !strings.Contains(err.Error(), "nothing has been delivered yet") {
 		t.Errorf("err = %v", err)
 	}
-	if !strings.Contains(err.Error(), "Call the tool that delivers") {
+	if !strings.Contains(err.Error(), "Reply with the tool for where the request came from") {
 		t.Errorf("the refusal does not say how to deliver: %v", err)
 	}
 }
@@ -387,11 +387,11 @@ func TestANothingDeliveredRefusalSaysWhatTheTurnCalled(t *testing.T) {
 // naming the calls, as one bounced call rather than a round the engine's check
 // relaunches; a read, a failed call or no call leave it open. Only no_action is
 // refused: delivered and blocked both stay open after an act. LIVE ONLY: the
-// replay's decodeWork accepts it (turn.Check corrects a made one), and on a
+// collection's readWork accepts it (turn.Check corrects a made one), and on a
 // turn somebody waits on, the decline rule speaks first.
 //
 // Mutation: drop the check, and every refusal is accepted; move it into
-// decodeWork, and the replay refuses what the run had made; refuse any outcome
+// readWork, and the collection refuses what the run had made; refuse any outcome
 // but delivered after an act, and the blocked turn that asked is refused.
 func TestANoActionIsRefusedAtSubmissionOnceTheTurnActed(t *testing.T) {
 	t.Parallel()
@@ -440,9 +440,8 @@ func TestANoActionIsRefusedAtSubmissionOnceTheTurnActed(t *testing.T) {
 	}
 
 	asked := []ledger.Call{{Name: "ask"}}
-	replay := decodeWork(turn.NoReply(), func() []ledger.Call { return asked }, surface)
-	if _, err := replay(args(t, quiet)); err != nil {
-		t.Errorf("the replay's decoder refused a no_action the run had made: %v", err)
+	if _, err := readWork(args(t, quiet)); err != nil {
+		t.Errorf("the collection refused a no_action the run had made: %v", err)
 	}
 	if err := mustErr(t, making(turn.ToolReply(""), asked), quiet); !strings.Contains(err.Error(), "even to decline") {
 		t.Errorf("on an awaited turn: refusal = %v, want the decline rule's", err)
@@ -717,7 +716,7 @@ func TestAPickupsSubmissionIsRefusedOverWordsAlone(t *testing.T) {
 	pickup.Item = "w-1"
 	posted := []ledger.Call{{Name: "slack_post"}}
 	answer := types.PickupUnanswered
-	decode := typedPickup(pickup, func(context.Context) types.PickupAnswer { return answer },
+	decode := typedPickup(pickup, func(context.Context, turn.Reply) types.PickupAnswer { return answer },
 		decodeWork(pickup, func() []ledger.Call { return posted }, deliverySurface))
 	for _, blob := range []string{
 		`{"outcome":"delivered","summary":"commented","deliveries":["slack_post"]}`,
@@ -740,7 +739,7 @@ func TestAPickupsSubmissionIsRefusedOverWordsAlone(t *testing.T) {
 		}
 	}
 	asked := 0
-	assigned := typedPickup(turn.ToolReply(""), func(context.Context) types.PickupAnswer {
+	assigned := typedPickup(turn.ToolReply(""), func(context.Context, turn.Reply) types.PickupAnswer {
 		asked++
 		return types.PickupUnanswered
 	}, decodeWork(turn.ToolReply(""), func() []ledger.Call { return posted }, deliverySurface))

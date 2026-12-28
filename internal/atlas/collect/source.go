@@ -33,7 +33,7 @@ type Source interface {
 }
 
 // Optional is a source a company turns on apart from its integration, because
-// it reads under an identity the company adds by choice (ADR-0148). Off, it is
+// it reads under an identity the company adds by choice. Off, it is
 // neither read nor listed among the atlas's sources: nothing waits on it, and
 // a source nobody asked to read is not one to show as waiting for a read.
 type Optional interface {

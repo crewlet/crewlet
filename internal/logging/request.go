@@ -8,7 +8,7 @@ import (
 
 // THE TWO ATTRIBUTES A REQUEST'S LINES ARE FOUND BY, each under one fixed name
 // on every listener, so a collector can join a request's lines and mask the
-// client's address without knowing which surface wrote them. hygiene_test.go
+// client's address without knowing which surface wrote them. internal/loggate
 // refuses either name spelled anywhere else.
 const (
 	// RemoteKey names the client's address, resolved through the trusted

@@ -87,6 +87,8 @@ func TestARefusalOfWhatTheCallNamedSaysAskCrewletAskedForIt(t *testing.T) {
 			"Ask Crewlet asked for access that is not set up on GitHub.", true},
 		{wire.Refusal{Code: string(httpjson.CodeNoSeatAccess)}, notFound,
 			"Ask Crewlet asked for an integration that is not set up here.", true},
+		{wire.Refusal{Code: string(httpjson.CodeUnknownKind)}, notFound,
+			"Ask Crewlet asked for an integration that is not set up here.", true},
 		{wire.Refusal{Code: string(httpjson.CodeNotFound)}, notFound,
 			"Ask Crewlet asked for something that is not here.", true},
 		{wire.Refusal{Code: "http_404"}, notFound, "Ask Crewlet asked for something that is not here.", true},
@@ -111,8 +113,8 @@ func TestARefusalOfWhatTheCallNamedSaysAskCrewletAskedForIt(t *testing.T) {
 
 // A REFUSAL THAT IS NO RACE IS NEVER WORDED AS ONE. A 409 says the request met
 // a state of the target, and most of those states are not a race: a turn
-// holding as many notes as it may, or one that has taken all it takes, a turn
-// that ended, an item handed on as often as it may be, a full inbox, a spent
+// holding as many notes as it may, a turn or meet that has taken all it takes, a
+// turn that ended, an item handed on as often as it may be, a full inbox, a spent
 // budget, a question already answered, an artifact being purged, a write that
 // can no longer be undone. Each reads as what it is, and one no change mends,
 // to the request or to the state it met, is hinted as settled rather than as
@@ -129,7 +131,7 @@ func TestARefusalThatIsNoRaceIsNeverWordedAsOne(t *testing.T) {
 		settled bool
 	}{
 		httpjson.CodeNotesFull:          {"Send it again once it has read them", false},
-		httpjson.CodeNotesSpent:         {"Put the rest on its work item", true},
+		httpjson.CodeNotesSpent:         {"Put the rest on the work item", true},
 		httpjson.CodeNotRunning:         {"not running any more", true},
 		httpjson.CodeAlreadyAnswered:    {"already answered", true},
 		httpjson.CodeReassignmentBudget: {"A person has to pick it up", false},

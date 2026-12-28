@@ -126,6 +126,53 @@ func TestTheLastFinishIsSaidBeforeTheRunEnds(t *testing.T) {
 	}
 }
 
+// WHAT ENDED BEFORE THE AGENT RESTED AND NOBODY TOLD IT OF IS SAID ONCE, by the
+// next note, whichever that is, and holds the run open for that one turn alone:
+// also where nothing runs and nothing was chosen. Never to an agent that chose to
+// end, or that can act on no note; a box that reports none is answered as before.
+//
+// Mutations, each red: end a run nothing holds without telling it; say it to an
+// agent that chose the end, or past its cap; name it in a note of its own alone;
+// say again what the last note named; ask about a choice met by it.
+func TestWhatEndedUntoldIsSaidOnce(t *testing.T) {
+	ended := func(report HoldReport) HoldReport {
+		report.Untold = []string{"s9"}
+		return report
+	}
+	h, got := wantHold(t, RunHold{}, ended(atRest(0)), 0, HoldSay, WhyFinished)
+	if !slices.Equal(got.Named, []string{"s9"}) || len(got.Untold) != 0 {
+		t.Errorf("the note names %v and %v beside it, want s9 once", got.Named, got.Untold)
+	}
+	h, got = wantHold(t, h, ended(atRest(0)), time.Minute, HoldSay, WhyFinished)
+	if got.Said != 1 {
+		t.Errorf("a note whose answer was lost is number %d, want 1 again", got.Said)
+	}
+	wantHold(t, h, atRest(1), 2*time.Minute, HoldStop, WhyFinished)
+	wantHold(t, h, ended(atRest(1)), 2*time.Minute, HoldStop, WhyFinished)
+
+	// Beside another note, and then no more.
+	h, got = wantHold(t, RunHold{}, ended(atRest(0, shellWork)), 0, HoldSay, WhyUnchosen)
+	if !slices.Equal(got.Untold, []string{"s9"}) {
+		t.Errorf("the ask tells of %v beside it, want s9", got.Untold)
+	}
+	wantHold(t, h.Choose(HoldKeepOpen, nil, 0, holdAt(time.Minute)), atRest(1, shellWork), time.Minute, HoldWait, "")
+
+	// Chosen to wait for: told, and the choice is met.
+	kept := RunHold{}.Choose(HoldKeepOpen, []string{"s9"}, 0, holdAt(0))
+	h, _ = wantHold(t, kept, ended(atRest(0, shellWork)), 0, HoldSay, WhyFinished)
+	wantHold(t, h, atRest(1, shellWork), time.Minute, HoldStop, WhyFinished)
+	both := RunHold{}.Choose(HoldKeepOpen, []string{"s9", "s1"}, 0, holdAt(0))
+	h, _ = wantHold(t, both, ended(atRest(0, shellWork)), 0, HoldSay, WhyFinished)
+	wantHold(t, h, atRest(1, shellWork), time.Minute, HoldWait, "")
+
+	wantHold(t, RunHold{}.Choose(HoldEnd, nil, 0, holdAt(0)), ended(atRest(0, shellWork)), 0, HoldStop, WhyChosen)
+	for name, spent := range map[string]HoldReport{"past its cap": {StepsLeft: holdAskSteps - 1}, "deaf": {StepsLeft: -1, Deaf: true}} {
+		if h, _ = wantHold(t, RunHold{}, ended(spent), 0, HoldStop, WhyFinished); h.Ended != "" {
+			t.Errorf("%s: the end of a run nothing held is recorded", name)
+		}
+	}
+}
+
 // AN END IS TOLD AGAIN TO A BOX THAT LOST IT, whatever it reports, and no later
 // choice opens the hold anew: the agent it would ask is being stopped. A run's
 // `finished` is recorded once something held it; with nothing held it is never
@@ -209,6 +256,24 @@ func TestAMistypedIDStopsNothing(t *testing.T) {
 	wantHold(t, chosen, over, 0, HoldStop, WhyFinished)
 }
 
+// A NOTE SAID AGAIN KEEPS WHAT IT LISTS TOO, the work started since the first among
+// it, and still has told what ended in between.
+//
+// Mutations: cover by the first note alone; wait only for what the last one lists.
+func TestAnUnlistedNoteSaidAgainKeepsAllItLists(t *testing.T) {
+	h := RunHold{}.Choose(HoldKeepOpen, []string{"s9"}, 0, holdAt(0))
+	h, _ = wantHold(t, h, atRest(0, subWork), time.Minute, HoldSay, WhyUnlisted)
+	h, _ = wantHold(t, h, atRest(1, shellWork, otherSub), 2*time.Minute, HoldSay, WhyUnlisted)
+	h, got := wantHold(t, h, atRest(2, shellWork, otherSub), 3*time.Minute, HoldSay, WhyFinished)
+	if !slices.Equal(got.Named, []string{"a1"}) {
+		t.Errorf("the agent is told %q ended, want a1", got.Named)
+	}
+	h, _ = wantHold(t, h, atRest(3, shellWork, otherSub), 4*time.Minute, HoldWait, "")
+	if !slices.Equal(h.WaitFor, []string{"s1", "a2"}) {
+		t.Errorf("the run waits for %q, want all the last note listed", h.WaitFor)
+	}
+}
+
 // WORK OF A KIND THIS BUILD DOES NOT KNOW IS WAITED FOR, as a sub-agent is.
 func TestUnknownWorkIsWaitedFor(t *testing.T) {
 	wantHold(t, RunHold{Unanswered: holdAsks}, atRest(0, HeldWork{ID: "w1", Kind: WorkUnknown}), 0, HoldWait, "")
@@ -223,6 +288,126 @@ func TestWorkStartedAfterTheChoiceIsAskedAbout(t *testing.T) {
 	told := atRest(2, otherSub)
 	told.Tells = true
 	wantHold(t, h, told, 3*time.Minute, HoldWait, "")
+}
+
+// A CHOICE COVERS WHAT ITS AGENT COULD CHOOSE FOR: the work of the choosing turn, the
+// piece started after the choice among it, and never that of a turn the harness opened
+// itself before its box first reported at rest. Whatever was chosen, such work is asked
+// about, and where nobody can be asked it is left to the default policy.
+func TestAChoiceDoesNotCoverALaterTurnsWork(t *testing.T) {
+	const chosen, reported = time.Minute, 2 * time.Minute
+	before, after := reported-chosen+time.Second, reported-chosen-time.Second // the opening, before the choice and after it
+	dated := func(work []HeldWork, ages ...time.Duration) HoldReport {
+		r := atRest(0, work...)
+		r.TurnAges = map[string]time.Duration{}
+		for i, age := range ages {
+			r.TurnAges[work[i].ID] = age
+		}
+		return r
+	}
+	both, shells := []HeldWork{subWork, otherSub}, []HeldWork{shellWork, {ID: "s2", Kind: WorkShell, Name: "npm test"}}
+	for name, tc := range map[string]struct {
+		choice  HoldChoice
+		waitFor []string
+		report  HoldReport
+		do      HoldDo
+		why     HoldWhy
+		covers  []string
+	}{
+		"the choosing turn's, kept":              {HoldKeepOpen, nil, dated(both, before, before), HoldWait, "", []string{"a1", "a2"}},
+		"the choosing turn's, ended":             {HoldEnd, nil, dated(both, before, before), HoldStop, WhyChosen, []string{"a1", "a2"}},
+		"a later turn's beside it, kept":         {HoldKeepOpen, nil, dated(both, before, after), HoldSay, WhyUnchosen, []string{"a1"}},
+		"a later turn's beside it, ended":        {HoldEnd, nil, dated(both, before, after), HoldSay, WhyUnchosen, []string{"a1"}},
+		"a later turn's alone, ended":            {HoldEnd, nil, dated(both[1:], after), HoldSay, WhyUnchosen, []string{}},
+		"a later turn's beside the one named":    {HoldKeepOpen, []string{"a1"}, dated(both, before, after), HoldSay, WhyUnchosen, []string{"a1"}},
+		"named, whatever turn it is dated by":    {HoldKeepOpen, []string{"a1", "a2"}, dated(both, before, after), HoldWait, "", []string{"a1", "a2"}},
+		"one whose turn opened just now":         {HoldKeepOpen, nil, dated(both, before, 0), HoldSay, WhyUnchosen, []string{"a1"}},
+		"none dated, as an older box reports it": {HoldEnd, nil, atRest(0, both...), HoldStop, WhyChosen, []string{"a1", "a2"}},
+		"one not dated beside one that is":       {HoldEnd, nil, dated(both, before), HoldStop, WhyChosen, []string{"a1", "a2"}},
+		"a later shell, with nobody to ask": {HoldKeepOpen, nil, func() HoldReport { r := dated(shells, before, after); r.Deaf = true; return r }(),
+			HoldWait, "", []string{"s1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := wantHold(t, RunHold{}.Choose(tc.choice, tc.waitFor, 0, holdAt(chosen)), tc.report, reported, tc.do, tc.why)
+			if !slices.Equal(h.Covers, tc.covers) {
+				t.Errorf("the choice covers %q, want %q", h.Covers, tc.covers)
+			}
+			if slices.Contains(h.WaitFor, "s2") {
+				t.Errorf("the run waits for %q, a later turn's shell nobody chose for among it", h.WaitFor)
+			}
+		})
+	}
+}
+
+// NOR WHERE WHAT THE AGENT NAMED HAD ENDED BY ITS FIRST REPORT, the choice then being for
+// the rest of what it knew of.
+func TestAChoiceWhoseNamedWorkEndedCoversNoLaterTurnsWork(t *testing.T) {
+	report := atRest(0, subWork, otherSub)
+	report.Untold = []string{"s1"}
+	report.TurnAges = map[string]time.Duration{"a1": 90 * time.Second, "a2": 30 * time.Second}
+	h, _ := RunHold{}.Choose(HoldKeepOpen, []string{"s1"}, 0, holdAt(time.Minute)).Next(report, testCheck, holdAt(2*time.Minute))
+	if !h.Covered || !slices.Equal(h.Covers, []string{"a1"}) {
+		t.Errorf("the choice covers %q, want what its own turn started", h.Covers)
+	}
+}
+
+// A PERSON'S ANSWER GIVEN BEFORE THE CHOICE COVERED ANYTHING OPENS A LATER TURN: what the
+// agent starts in it is asked about, and what the choice was made for is not.
+func TestTheTurnOfAPersonsAnswerIsPastAnEarlierChoice(t *testing.T) {
+	h := RunHold{}.Choose(HoldKeepOpen, nil, 0, holdAt(time.Minute))
+	h.Answered = true
+	first := atRest(0, subWork)
+	first.TurnAges = map[string]time.Duration{"a1": 90 * time.Second}
+	h, _ = wantHold(t, h, first, 2*time.Minute, HoldSay, WhyAnswered)
+	next := atRest(h.Said, subWork, otherSub)
+	next.TurnAges = map[string]time.Duration{"a1": 210 * time.Second, "a2": time.Minute}
+	h, _ = wantHold(t, h, next, 4*time.Minute, HoldSay, WhyUnchosen)
+	if !slices.Equal(h.Covers, []string{"a1"}) {
+		t.Errorf("the choice covers %q, want what its own turn started", h.Covers)
+	}
+}
+
+// A CHOICE COVERS A LATER TURN'S WORK ONCE IT IS MADE AFTER IT, so the agent asked about
+// it is asked once.
+func TestAChoiceMadeForALaterTurnsWorkIsItsLast(t *testing.T) {
+	report := atRest(0, subWork, otherSub)
+	report.TurnAges = map[string]time.Duration{"a1": 10 * time.Minute, "a2": time.Second}
+	h, _ := wantHold(t, RunHold{}.Choose(HoldKeepOpen, nil, 0, holdAt(time.Minute)), report, 2*time.Minute, HoldSay, WhyUnchosen)
+	h = h.Choose(HoldEnd, nil, 0, holdAt(3*time.Minute))
+	report.Said, report.TurnAges = 1, map[string]time.Duration{"a1": 12 * time.Minute, "a2": 2*time.Minute + time.Second}
+	wantHold(t, h, report, 4*time.Minute, HoldStop, WhyChosen)
+}
+
+// THE INTERVAL BEGINS WITH THE CHOICE AND STAYS THERE UNTIL THE CHOICE COVERS ITS WORK,
+// whatever its box reports and is told before: it is the instant a turn is judged by.
+//
+// Mutation: begin the interval again with a note, or as the agent works.
+func TestNothingMovesAChoicesInstantBeforeItCoversItsWork(t *testing.T) {
+	h := RunHold{}.Choose(HoldKeepOpen, nil, 0, holdAt(time.Minute))
+	h.Answered = true
+	chosen, working := h.Since, atRest(0, subWork)
+	working.Working = true
+	for i, step := range []struct {
+		report HoldReport
+		do     HoldDo
+		why    HoldWhy
+	}{
+		{working, HoldWait, ""},
+		{atRest(0, subWork), HoldSay, WhyAnswered}, // the person's answer, given before anything is covered
+		{atRest(0, subWork), HoldSay, WhyAnswered}, // and given again, lost
+		{working, HoldWait, ""},
+	} {
+		h, _ = wantHold(t, h, step.report, time.Duration(i+2)*time.Minute, step.do, step.why)
+		if h.Covered || !h.Since.Equal(chosen) {
+			t.Fatalf("after step %d the choice covers its work %v and stands since %v, want since %v and nothing covered", i, h.Covered, h.Since, chosen)
+		}
+	}
+	last := atRest(1, subWork, otherSub)
+	last.TurnAges = map[string]time.Duration{"a1": 5*time.Minute + time.Second, "a2": 5*time.Minute - time.Second}
+	h, _ = wantHold(t, h, last, 6*time.Minute, HoldSay, WhyUnchosen)
+	if !slices.Equal(h.Covers, []string{"a1"}) {
+		t.Errorf("the choice covers %q, want what its own turn started", h.Covers)
+	}
 }
 
 // AN AGENT IS ASKED ONLY WHERE IT CAN ANSWER: with the cap nearly spent, or a

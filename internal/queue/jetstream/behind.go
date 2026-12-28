@@ -109,25 +109,26 @@ func (a *attachment) behindFor(d delivery) bool {
 	return held
 }
 
-// behindUnlessHead is up to n of what a holds behind the heads, taken out for
-// a drain holding batch, the rest readmitted for the next, unless batch holds a
-// head, which settles first.
-func (a *attachment) behindUnlessHead(batch []delivery, n int) []delivery {
+// behindUnlessHead offers take what a holds behind the heads, for a drain holding
+// batch, until it refuses one, the rest readmitted for the next; nothing where
+// batch holds a head, which settles first.
+func (a *attachment) behindUnlessHead(batch []delivery, take func(delivery) bool) {
 	a.asideMu.Lock()
 	defer a.asideMu.Unlock()
 	for _, d := range batch {
 		if _, head := a.heads[d.seq]; head {
-			return nil
+			return
 		}
 	}
-	n = max(0, min(n, len(a.behind)))
-	out := slices.Clone(a.behind[:n])
-	for i := range out {
-		out[i].readmitted = true
+	for len(a.behind) > 0 {
+		d := a.behind[0]
+		d.readmitted = true
+		if !take(d) {
+			break
+		}
+		a.behind = a.behind[1:]
 	}
-	a.behind = a.behind[n:]
 	a.readmitBehindLocked()
-	return out
 }
 
 // readmitBehind readmits what a holds behind the heads: a read of the topic

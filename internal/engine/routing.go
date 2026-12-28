@@ -2,10 +2,8 @@ package engine
 
 import (
 	"context"
-	"strings"
 	"sync"
 
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/notify"
 )
@@ -31,19 +29,12 @@ func (e *Engine) resolveRouting(
 	if company == nil {
 		return nil
 	}
-	var unresolved []string
-	switch kind {
-	case integration.KindJira:
-		unresolved = e.rewireJira(ctx, company)
-	case integration.KindGitLab:
-		unresolved = e.rewireGitLab(ctx, company)
-	case integration.KindGitHub:
-		unresolved = e.rewireGitHub(ctx, company)
-	default:
+	if kind != integration.KindJira {
 		// Every other surface resolves a seat without a lookup (Slack at
-		// connect, Confluence and Datadog from the handle).
+		// connect, Confluence from the handle).
 		return nil
 	}
+	unresolved := e.rewireJira(ctx, company)
 
 	out := make([]integration.Finding, 0, len(unresolved))
 	for _, handle := range unresolved {
@@ -96,8 +87,7 @@ func (e *Engine) rewireJira(ctx context.Context, c *Company) []string {
 // logRewired records a retry that resolved seats, so the log does not end on
 // the apply's `*_has_no_seat_identities` warning after routing recovered.
 //
-// Only on a change of the registered count: it runs on every pass of three
-// surfaces, and a line per pass would drown the lines that matter.
+// Only on a change of the registered count: it runs on every pass, and a line per pass would drown the lines that matter.
 func (e *Engine) logRewired(
 	ctx context.Context, kind integration.Kind, registered int, unresolved []string,
 ) {
@@ -133,64 +123,4 @@ func (r *rewireLog) changed(kind integration.Kind, registered int) bool {
 	// Zero is not news: the pass's finding and the
 	// `*_has_no_seat_identities` warning already say it.
 	return registered > 0
-}
-
-// rewireGitLab is the code host's half, on identical terms.
-func (e *Engine) rewireGitLab(ctx context.Context, c *Company) []string {
-	cfg := c.Config.Integrations.GitLab
-	if cfg == nil || !cfg.Enabled {
-		return nil
-	}
-	env := e.resolver()
-	url := env.Value(cfg.URL)
-	// The start path's refusal, through the same function: without it this
-	// would report agents wired behind a route answering 503 to every
-	// delivery. The pass reports the unusable secret; a finding per seat
-	// here would bury it.
-	if url == "" || gitlabWirable(cfg, env) != nil {
-		return nil
-	}
-	e.notify.gitlab.resolve(ctx, url, gitlabSeatTokens(c, env))
-	// Into the registry built for c or nowhere ([Engine.registryOf]): a
-	// newer revision's registry holds its own credentials' accounts, and
-	// writing c's over them would route a rotated credential to nobody.
-	registered, current := e.intoRegistryOf(c, func(reg *notify.Registry) int {
-		return e.notify.gitlab.register(reg, c, env)
-	})
-	if !current {
-		return nil
-	}
-	unresolved := e.notify.gitlab.unresolved(c, env)
-	e.logRewired(ctx, integration.KindGitLab, registered, unresolved)
-	return unresolved
-}
-
-// rewireGitHub is the hosted code host's rewire. A seat with its own app needs
-// no lookup (GitHub derives the account from its slug), so it is never
-// reported unresolved.
-func (e *Engine) rewireGitHub(ctx context.Context, c *Company) []string {
-	cfg := c.Config.Integrations.GitHub
-	if cfg == nil || !cfg.Enabled {
-		return nil
-	}
-	env := e.resolver()
-	resolved := *cfg
-	resolved.URL = strings.TrimSpace(env.Value(cfg.URL))
-	api, web := resolved.APIBase(), resolved.WebURL()
-	if api == "" || githubWirable(cfg, env) != nil {
-		return nil
-	}
-	e.notify.github.resolve(ctx, api, web, github.SeatCredentials(c.Org, env.Value))
-	// Into the registry built for c or nowhere ([Engine.registryOf]): a
-	// newer revision's registry holds its own credentials' accounts, and
-	// writing c's over them would route a rotated credential to nobody.
-	registered, current := e.intoRegistryOf(c, func(reg *notify.Registry) int {
-		return e.notify.github.register(reg, c, env)
-	})
-	if !current {
-		return nil
-	}
-	unresolved := e.notify.github.unresolved(c, env)
-	e.logRewired(ctx, integration.KindGitHub, registered, unresolved)
-	return unresolved
 }

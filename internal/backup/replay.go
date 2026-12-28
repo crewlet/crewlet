@@ -11,7 +11,6 @@ import (
 
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/nats-io/nuid"
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -150,7 +149,7 @@ func (p *objectPass) readWindow(ctx context.Context, nc *nats.Conn, api jsapi.AP
 		return fmt.Errorf("backup: reach the JetStream API: %w", err)
 	}
 	for _, l := range logs {
-		if err := p.readLog(ctx, js, t, l, m, cursors); err != nil {
+		if err := p.readLog(ctx, js, api, t, l, m, cursors); err != nil {
 			return err
 		}
 	}
@@ -381,7 +380,7 @@ func (p *objectPass) readDeferred(ctx context.Context, logs []declaringLog) erro
 // readLog folds (P, L] of one declaring log into the window: every record
 // after the copy's position through the last sequence the log's snapshot
 // captured.
-func (p *objectPass) readLog(ctx context.Context, js jetstream.JetStream, t jsprovision.Timing,
+func (p *objectPass) readLog(ctx context.Context, js jetstream.JetStream, api jsapi.API, t jsprovision.Timing,
 	l declaringLog, m Manifest, cursors map[string]statelog.FileCursor) error {
 
 	artifact, captured := snapshotOf(m, l.stream)
@@ -440,7 +439,7 @@ func (p *objectPass) readLog(ctx context.Context, js jetstream.JetStream, t jspr
 			"records a restore replays from the copy name cannot be read", ErrLogGap,
 			l.stream, first, from)
 	}
-	records, err := readRange(ctx, js, t, l.stream, from, last, func(seq uint64, payload []byte) error {
+	records, err := readRange(ctx, js, api, t, l.stream, from, last, func(seq uint64, payload []byte) error {
 		return p.noteRecord(l, fmt.Sprintf("the record at %s sequence %d", l.stream, seq), payload)
 	})
 	if err != nil {
@@ -460,26 +459,24 @@ func (p *objectPass) readLog(ctx context.Context, js jetstream.JetStream, t jspr
 // EACH RECORD IS WAITED FOR UP TO snapshotChunkWait: a shorter wait asked
 // again never sees the iterator's heartbeat check fire (rescheduled at every
 // wait), so a consumer whose pull the broker dropped would be waited on rather
-// than remade. THE CREATE IS A METADATA WRITE ([jsprovision.Timing.Write]),
-// asked again under a name of its own, so a second ask makes the same
-// consumer; the iterator's own re-creates are nats.go's, retried.
-func readRange(ctx context.Context, js jetstream.JetStream, t jsprovision.Timing, stream string,
+// than remade. The consumer is this read's alone ([jsprovision.MakeOwn]); the
+// iterator's own re-creates are nats.go's, retried.
+func readRange(ctx context.Context, js jetstream.JetStream, api jsapi.API, t jsprovision.Timing, stream string,
 	from, through uint64, each func(seq uint64, payload []byte) error) (int, error) {
 
-	config := jetstream.OrderedConsumerConfig{
-		DeliverPolicy: jetstream.DeliverByStartSequencePolicy,
-		OptStartSeq:   from + 1,
-		NamePrefix:    "backup_" + nuid.Next(),
-	}
-	var cons jetstream.Consumer
-	err := t.Write(ctx, func(ctx context.Context) error {
-		var createErr error
-		cons, createErr = js.OrderedConsumer(ctx, stream, config)
-		return createErr
-	}, nil)
+	cons, err := jsprovision.MakeOwn(ctx, t, func(ctx context.Context, id string) (jetstream.Consumer, error) {
+		return js.OrderedConsumer(ctx, stream, jetstream.OrderedConsumerConfig{
+			DeliverPolicy: jetstream.DeliverByStartSequencePolicy,
+			OptStartSeq:   from + 1,
+			NamePrefix:    api.OwnConsumer("backup", id),
+		})
+	}, func(id string, _ jetstream.Consumer) {
+		api.DiscardNamed(js.Conn(), stream, jsapi.OrderedConsumer(api.OwnConsumer("backup", id)))
+	})
 	if err != nil {
 		return 0, fmt.Errorf("backup: read %s past the copy: %w", stream, err)
 	}
+	defer api.Discard(js.Conn(), stream, cons)
 	iter, err := cons.Messages(jetstream.PullMaxBytes(windowBufferBytes))
 	if err != nil {
 		return 0, fmt.Errorf("backup: read %s past the copy: %w", stream, err)

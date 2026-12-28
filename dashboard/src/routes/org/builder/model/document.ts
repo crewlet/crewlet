@@ -17,11 +17,10 @@
  * they changed. `roles` and `units` are sent whole when anything in them
  * changed, because a JSON merge patch replaces an array wholesale and cannot
  * address one element; the engine merges back what the element held that this
- * build cannot represent. The two integration keys a seat edit reaches are
- * sent as the single values they are, with `null` for a removed key, because
- * a merge patch keeps every key it does not name: sending the access level map
- * of the seats that remain would leave a removed seat's entry in place, and
- * that entry grants its level to the next seat given the same handle.
+ * build cannot represent. A company-wide integration setting that names a seat,
+ * the one thing outside the chart a seat edit reaches, is sent as the single
+ * value it is, with `null` for a removed one, because a merge patch keeps every
+ * key it does not name.
  */
 
 import type {
@@ -31,13 +30,15 @@ import type {
   Derived,
   DerivedSeat,
   DerivedUnit,
+  SeatSetting,
 } from "~/protocol/index.ts";
-import { cloneJson, getPath, isRecord, jsonEqual, setPath, type JsonRecord } from "./json.ts";
+import { cloneJson, isRecord, jsonEqual, mergeDiff, type JsonRecord } from "./json.ts";
 import { COMPANY_KEY, seatKey, unitKey, type NodeKey } from "./keys.ts";
 import {
   allUnits,
   declaredHandle,
   declaredUnitKey,
+  EMPTY_DRAFT,
   type Draft,
   type DraftSeat,
   type DraftUnit,
@@ -72,17 +73,6 @@ const PRINCIPLES: Readonly<Record<keyof Charter, true>> = {
   policies: true,
 };
 export const PRINCIPLES_FIELDS: readonly string[] = Object.keys(PRINCIPLES);
-
-/** Where the Datadog fallback seat lives in the document. */
-export const DATADOG_ROUTE_TO: readonly string[] = ["integrations", "datadog", "route_to"];
-
-/** Where the per-handle GitLab access levels live in the document. */
-export const GITLAB_ACCESS_LEVELS: readonly string[] = [
-  "integrations",
-  "gitlab",
-  "provisioning",
-  "access_levels",
-];
 
 /**
  * Which node sits at which authored path in one document, both ways.
@@ -126,8 +116,11 @@ export function pathOfSegments(segments: readonly Segment[]): string {
  * A document holding one identity twice, which the engine refuses, keys the
  * second node the same way, so no two nodes ever share a key.
  */
-export function fromDocument(doc: CompanyDocument | null): Draft {
-  if (!doc) return { company: {}, roles: [], units: [] };
+export function fromDocument(
+  doc: CompanyDocument | null,
+  seatSettings: readonly SeatSetting[] = [],
+): Draft {
+  if (!doc) return { ...EMPTY_DRAFT, seatSettings };
   const source = cloneJson(doc);
 
   const seats = new Set<string>();
@@ -158,6 +151,7 @@ export function fromDocument(doc: CompanyDocument | null): Draft {
     company: company as CompanyDocument,
     roles: (Array.isArray(roles) ? roles : []).map(seatNode),
     units: (Array.isArray(list) ? list : []).map(unitNode),
+    seatSettings,
   };
 }
 
@@ -304,31 +298,15 @@ function normalized(value: unknown): unknown {
  * edits and only what changed. An empty object when nothing did.
  */
 export function buildPatch(base: CompanyDocument | null, draft: CompanyDocument): MergePatch {
-  let patch: MergePatch = {};
+  const patch: MergePatch = {};
   for (const key of WHOLE_KEYS) {
     const before = normalized(base?.[key]);
     const after = normalized(draft[key]);
     if (!jsonEqual(before, after)) patch[key] = after === undefined ? null : after;
   }
 
-  const routeBefore = getPath(base, DATADOG_ROUTE_TO);
-  const routeAfter = getPath(draft, DATADOG_ROUTE_TO);
-  if (!jsonEqual(routeBefore, routeAfter)) {
-    patch = setPath(patch, DATADOG_ROUTE_TO, routeAfter === undefined ? null : routeAfter);
-  }
-
-  const levelsBefore = getPath(base, GITLAB_ACCESS_LEVELS);
-  const levelsAfter = getPath(draft, GITLAB_ACCESS_LEVELS);
-  const before = isRecord(levelsBefore) ? levelsBefore : {};
-  const after = isRecord(levelsAfter) ? levelsAfter : {};
-  for (const handle of new Set([...Object.keys(before), ...Object.keys(after)])) {
-    if (jsonEqual(before[handle], after[handle])) continue;
-    patch = setPath(
-      patch,
-      [...GITLAB_ACCESS_LEVELS, handle],
-      after[handle] === undefined ? null : after[handle],
-    );
-  }
+  const settings = mergeDiff(base?.integrations, draft.integrations);
+  if (settings !== undefined) patch.integrations = settings;
   return patch;
 }
 

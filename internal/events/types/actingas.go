@@ -14,8 +14,9 @@ type ActsAs struct {
 	Kind ActsAsKind
 	// Seat is the seat's handle, for kind seat.
 	Seat string
-	// Login is the credential's login, for kind credential, and the login a
-	// write from the seat carried, for kind seat.
+	// Login is the credential's login, for kind credential, the login a write
+	// from the seat carried, for kind seat, and what an outsider is named by
+	// ([OutsiderOf]), for kind outsider.
 	Login string
 	// Apps is the apps a credential's carrier or writes named, for kind
 	// credential.
@@ -26,7 +27,7 @@ type ActsAs struct {
 	Within *[]iam.Grant
 }
 
-// ActsAsKind is which of the four an [ActsAs] is.
+// ActsAsKind is which of the five an [ActsAs] is.
 type ActsAsKind string
 
 const (
@@ -34,6 +35,8 @@ const (
 	ActsAsSeat ActsAsKind = "seat"
 	// ActsAsCredential is a credential acting as no seat.
 	ActsAsCredential ActsAsKind = "credential"
+	// ActsAsOutsider is somebody outside the company who wrote an agent an email.
+	ActsAsOutsider ActsAsKind = "outsider"
 	// ActsAsNobody is the seat's own work, or nobody named.
 	ActsAsNobody ActsAsKind = "nobody"
 	// ActsAsStranger is somebody the company does not know.
@@ -43,7 +46,7 @@ const (
 // Valid reports a kind this build knows.
 func (k ActsAsKind) Valid() bool {
 	switch k {
-	case ActsAsSeat, ActsAsCredential, ActsAsNobody, ActsAsStranger:
+	case ActsAsSeat, ActsAsCredential, ActsAsOutsider, ActsAsNobody, ActsAsStranger:
 		return true
 	}
 	return false
@@ -59,8 +62,8 @@ func (a ActsAs) Same(b ActsAs) bool {
 // hand-on or a write made for somebody works for whom it carried, never the
 // seat that asked or wrote; then the requester seat, with any login it
 // carried; then a credential acting as no seat, with apps. A carrier naming
-// seat itself is its own work (nobody); one naming no seat or login, a
-// stranger, nobody, a kind this build does not know, or a faulty pin
+// seat itself is its own work (nobody); one naming no seat, login or email
+// thread, a stranger, nobody, a kind this build does not know, or a faulty pin
 // ([WorkingFor.PinFault]) is a stranger. Pure:
 // internal/agent/builtin composes a ceiling from it with a directory read, and
 // internal/engine weighs a busy seat's wakes by it with none.
@@ -82,6 +85,10 @@ func ActingAs(seat, requester, login string, apps []iam.Grant, carrier *WorkingF
 		case WorkingForCredential:
 			if carried := strings.TrimSpace(carrier.Login); carried != "" {
 				return ActsAs{Kind: ActsAsCredential, Login: carried, Apps: carrier.Apps}
+			}
+		case WorkingForOutsider:
+			if carrier.IsOutsiders() {
+				return ActsAs{Kind: ActsAsOutsider, Login: carrier.Login}
 			}
 		}
 		return ActsAs{Kind: ActsAsStranger}

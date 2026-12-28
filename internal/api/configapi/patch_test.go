@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -46,7 +48,7 @@ func TestAPatchChangesOnlyWhatItNames(t *testing.T) {
 	}
 	// EVERYTHING ELSE SURVIVED. A merge that replaced the document would
 	// pass the assertion above and lose the company.
-	for _, want := range []string{`"Acme"`, "zulu", "gitlab.example.com"} {
+	for _, want := range []string{`"Acme"`, "zulu", "acme-crewlet-id"} {
 		if !strings.Contains(document, want) {
 			t.Errorf("%s is gone from the document after a patch: %s", want, document)
 		}
@@ -111,7 +113,7 @@ func TestAPatchRestoresARedactedValue(t *testing.T) {
 	// mask alone restores to the document as it is, which stores nothing.
 	patchOnly(t, s,
 		`{"mission": "a mission the write changes", `+
-			`"integrations": {"gitlab": {"signing_secret": "__redacted__"}}}`,
+			`"integrations": {"google_cloud": {"provisioning": {"federation_key": "__redacted__"}}}}`,
 		summaryHeader)
 
 	document := s.activeDocument(t)
@@ -130,10 +132,37 @@ func TestAPatchRemovesASectionWithNull(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t, companyDoc)
 
-	patchOnly(t, s, `{"integrations": {"gitlab": null}}`, summaryHeader)
+	patchOnly(t, s, `{"integrations": {"google_cloud": null}}`, summaryHeader)
 
-	if document := s.activeDocument(t); strings.Contains(document, "gitlab.example.com") {
+	if document := s.activeDocument(t); strings.Contains(document, "acme-crewlet-id") {
 		t.Fatalf("the section survived a null: %s", document)
+	}
+}
+
+// A LIMIT ON EMAILS THAT A PATCH TAKES AWAY GIVES ITS DEFAULT BACK, whether a figure stood
+// there or none: null is how a merge patch gives a setting back, and a company that writes
+// no figure is held to the default, never to nothing.
+//
+// Mutation: let config read a direction with no window as a budget without a limit.
+func TestAPatchThatTakesAnEmailLimitAwayGivesItsDefaultBack(t *testing.T) {
+	t.Parallel()
+	const plain = "name: Acme\nroles: [{name: Dev, handle: dev}]\n"
+	aDay := func(n int) map[period.Period]int { return map[period.Period]int{period.Day: n} }
+	wantAll, wantOne := config.EmailCeilings{Received: aDay(200), Sent: aDay(1000)}, config.EmailCeilings{Sent: aDay(100)}
+	const patch = `{"email": {"budget": {"sent": {"day": null}}, "seat_budget": {"sent": {"day": null}}}}`
+	for name, doc := range map[string]string{
+		"over a figure": plain + "email: {budget: {sent: {day: 5}}, seat_budget: {sent: {day: 3}}}\n",
+		"over none":     plain,
+	} {
+		s := newSurface(t)
+		s.seed(t, doc)
+		after := activeCompany(t, patchOnly(t, s, patch, summaryHeader))
+		if got := after.EmailCeilings(); !reflect.DeepEqual(got, wantAll) {
+			t.Errorf("%s, the company is held to %v after the patch, want the default %v", name, got, wantAll)
+		}
+		if got := after.SeatEmailCeilings("dev"); !reflect.DeepEqual(got, wantOne) {
+			t.Errorf("%s, an agent is held to %v after the patch, want the default %v", name, got, wantOne)
+		}
 	}
 }
 
@@ -165,13 +194,13 @@ func TestAPatchThatBreaksTheCompanyIsRefused(t *testing.T) {
 	s.seed(t, companyDoc)
 	before := s.activeDocument(t)
 
-	// A signing secret whose SHAPE the validator checks. Chosen over
+	// A signing key taken out of an integration that is on. Chosen over
 	// "delete the provider every seat names", which is deliberately
 	// ACCEPTED: a company with no models at all is a documented authoring
 	// state (an org chart written before the credentials exist), and every
 	// node applies it, holding each seat's work until a provider returns.
 	res := s.do(t, http.MethodPatch, "/config",
-		`{"integrations": {"gitlab": {"signing_secret": "not-a-signing-secret"}}}`,
+		`{"integrations": {"google_cloud": {"provisioning": {"federation_key": null}}}}`,
 		summaryHeader)
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("PATCH = %d %s, want 400", res.Code, res.Body.String())

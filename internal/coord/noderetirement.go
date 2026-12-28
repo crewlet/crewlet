@@ -9,17 +9,16 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// A NODE'S RETIREMENT is an operator's assertion, for the whole fleet and
-// past any one capacity window, that a node id will never run again: its
-// machine is gone for good (a StatefulSet scaled down, a host rebuilt under a
-// new id). The positions register keeps every node id's row for life
-// ([PositionRegister]), and every row's node takes part in each capacity
-// window ([MaxMaintenanceParticipants]), so without it ids long gone would
-// count against every window for ever.
+// A NODE'S RETIREMENT is an operator's assertion, for the whole fleet, that a
+// node id will never run again: its machine is gone for good (a StatefulSet
+// scaled down, a host rebuilt under a new id). The positions register keeps
+// every node id's row for life ([PositionRegister]), and what must be read by
+// every node waits for each that has one, so without it an id long gone would
+// be waited for for ever.
 //
 // NOT AN EVICTION, which says whose records apply: an evicted node may still
-// run and queue a request. It is VOID once the node is back, by a row stored
-// after it or live presence.
+// run and read. It is VOID once the node is back, by a row stored after it or
+// live presence.
 
 // NodeRetirement is one retired node id, as the register holds it.
 type NodeRetirement struct {

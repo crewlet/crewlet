@@ -24,10 +24,7 @@ import (
 func TestASnapshotPastTheInFlightWindowStillCompletes(t *testing.T) {
 	t.Parallel()
 	nc := embeddedNATS(t)
-	js, err := jetstream.New(nc)
-	if err != nil {
-		t.Fatalf("jetstream: %v", err)
-	}
+	js := backup.SetupClient(t, nc)
 	if _, err := js.CreateOrUpdateStream(t.Context(), jetstream.StreamConfig{
 		Name: "CREWLET_EVENTS", Subjects: []string{"crewlet.events.>"},
 		Storage: jetstream.FileStorage,

@@ -40,12 +40,12 @@ func TestTheLostSessionSectionHandsTheSummaryFenced(t *testing.T) {
 		{name: "a fresh run, handed the summary whole",
 			lost: LostSession{Sentence: sentence, Summary: summary(nil), Read: "t-1"},
 			want: []string{lostSessionHeader + "\n" + sentence, "of turn `t-1`'s session at 2026-11-24T10:12:03Z",
-				"Rerun the failing test.", "Read the session itself with `read_session`, turn_id `t-1`"},
-			deny: []string{lostNewerHeader, "It is cut", "No summary"}},
+				"Rerun the failing test.", "`read_session` with turn_id `t-1` reads the session itself."},
+			deny: []string{lostNewerHeader, "Only its last", "No summary"}},
 		{name: "this turn's own, kept until the run saves",
 			lost: LostSession{Sentence: sentence, Summary: summary(func(s *HandedSummary) { s.ThisTurn = true }),
 				Read: "t-1", ThisTurn: true},
-			want: []string{"of this turn's session", "before this run first saves its own session"}},
+			want: []string{"of this turn's session", "until this run first saves its own session"}},
 		{name: "a schedule's fire",
 			lost: LostSession{Sentence: sentence, Summary: summary(func(s *HandedSummary) { s.ThisTurn = true }),
 				Fire: true},
@@ -54,7 +54,7 @@ func TestTheLostSessionSectionHandsTheSummaryFenced(t *testing.T) {
 			lost: LostSession{Sentence: sentence, Summary: summary(func(s *HandedSummary) {
 				s.Text, s.Bytes, s.Cut, s.Rest = "…Rerun the failing test.", 9000, true, "t-1"
 			})},
-			want: []string{"only its last 26 bytes of 9000 are here; `read_session` reads it under turn_id `t-1`"}},
+			want: []string{"Only its last 26 bytes of 9000 are here: `read_session` with turn_id `t-1` reads the rest."}},
 		{name: "cut where it was kept",
 			lost: LostSession{Sentence: sentence, Summary: summary(func(s *HandedSummary) {
 				s.Bytes, s.KeptCut, s.Rest = 9000, true, "t-1"
@@ -68,20 +68,20 @@ func TestTheLostSessionSectionHandsTheSummaryFenced(t *testing.T) {
 		{name: "the newer session, its summary handed",
 			lost: LostSession{Sentence: sentence, Newer: true, Summary: summary(nil), Read: "t-0"},
 			want: []string{lostNewerHeader + "\n" + sentence, "work the session this run continues does not hold"},
-			deny: []string{"Read the session itself"}},
+			deny: []string{"reads the session itself"}},
 		{name: "the newer session, no summary newer than it",
 			lost: LostSession{Sentence: sentence, Newer: true},
 			want: []string{lostNewerHeader + "\n" + sentence}, deny: []string{"summary"}},
 		{name: "a summary that could not be read",
 			lost: LostSession{Sentence: sentence, Unread: true},
-			want: []string{"could not be read for this brief"}, deny: []string{"No summary"}},
+			want: []string{"could not be read here"}, deny: []string{"No summary"}},
 		{name: "no summary",
 			lost: LostSession{Sentence: sentence},
-			want: []string{"No summary its harness wrote of it was kept"}},
+			want: []string{"No summary of it was kept"}},
 		{name: "nothing named, a kept session to read",
 			lost: LostSession{Read: "t-1"},
-			want: []string{lostSessionHeader + "\nThis conversation's last turn worked in a session this run does " +
-				"not continue. Read what it did with `read_session`, turn_id `t-1`"}},
+			want: []string{lostSessionHeader + "\nThis conversation's last turn worked in another session. " +
+				"`read_session` with turn_id `t-1`"}},
 	} {
 		got := LostSessionSection(c.lost, b)
 		for _, w := range c.want {

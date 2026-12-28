@@ -803,10 +803,74 @@ test("a repair of the damaged repository copies is a Gitlet row", async () => {
   expect(runtimeWhere({ type: "code_repair_requested", tags: {} })).toBe("gitlet");
 });
 
+// AN ORDER TO A NODE NAMES THE NODE THAT WAS TOLD, not the one that took the request,
+// which is the row's own node.
+//
+// Mutation: read the row's node for its subject.
+test("a node told to restart is a row about that node", async () => {
+  serving({
+    events: {
+      events: [
+        runtimeEvent({
+          id: "ev-order",
+          type: "node_ordered",
+          actor: "ada",
+          failed: false,
+          summary: "ada told node-b to restart in maintenance mode",
+          tags: { node: "node-a", action: "restart", ordered_node: "node-b" },
+        }),
+      ],
+      next: null,
+      exhausted: true,
+    },
+  });
+  mount();
+  await waitFor(() =>
+    expect(screen.getByText("Told node-b to restart in maintenance mode.")).toBeTruthy(),
+  );
+  const row = screen.getByText("node restart").closest(".crewlet-data-grid__row") as HTMLElement;
+  expect(within(row).getByRole("link", { name: "node-b" }).getAttribute("href")).toBe(
+    "#/settings/nodes/node-b",
+  );
+  expect(within(row).getByText("Nodes")).toBeTruthy();
+});
+
+// A CHANGE OF WHAT THE WHOLE FLEET HAS ONE VALUE OF IS A ROW ABOUT EVERY NODE, and not about the
+// one that took the request, which is the row's own node.
+//
+// Mutation: read the row's node for its subject, or leave the type out of what is read.
+test("a change of the whole fleet's settings is a row about every node", async () => {
+  serving({
+    events: {
+      events: [
+        runtimeEvent({
+          id: "ev-fleet",
+          type: "fleet_settings_changed",
+          actor: "ada",
+          failed: false,
+          summary: "ada changed for the whole fleet: stream.replicas from 1 to 3",
+          tags: { node: "node-a" },
+        }),
+      ],
+      next: null,
+      exhausted: true,
+    },
+  });
+  mount();
+  await waitFor(() =>
+    expect(
+      screen.getByText("Changed for the whole fleet: stream.replicas from 1 to 3."),
+    ).toBeTruthy(),
+  );
+  const row = screen.getByText("fleet settings").closest(".crewlet-data-grid__row") as HTMLElement;
+  expect(within(row).getByText("Every node")).toBeTruthy();
+  expect(within(row).getByText("Nodes")).toBeTruthy();
+});
+
 // A CALL MADE IN CHATLET OR GITLET SAYS SO, and the filter offers both: every
 // call was "Runtime", and the filter had no Chatlet or Gitlet to pick.
 // EXPORT FOLDS INTO "MORE" ON A PHONE: beside the window's five choices, the
-// bar's menu and Ask, it was cut to a faded "Expo" at 390px. The bar hides
+// bar's menu and Ask, its label is cut short at 390px. The bar hides
 // what a screen marks `page-action-folds` at that width (frame.css), and the
 // screen publishes the same gesture to the menu. Mutation: drop the mark and
 // the button stays on the phone's one line.
@@ -1113,6 +1177,22 @@ test("a windowed source whose page filled says so", async () => {
   const note = screen.getByText(/newest rows/);
   expect(note.textContent).toBe("Only the newest rows of Tool calls are shown.");
   expect(note.closest(".crewlet-card")).toBeNull();
+});
+
+// THE IDENTITY TRAIL'S PAGE SAYS WHETHER MORE FOLLOWS, short of its limit or
+// not: it ends at a size in bytes too. The CONTROL is the same page with nothing
+// after it. Mutation: judge it by how many rows arrived and nothing is said.
+test.each([
+  [40, 1],
+  [0, 0],
+])("a short identity page whose next is %i is reported %i times", async (next, notices) => {
+  restAnswers.identity = () => json({ events: [identityEntry()], next, position: "" });
+  serving({});
+  mount();
+  await waitFor(() => expect(screen.getByText("invited sam.okafor")).toBeTruthy());
+  expect(screen.queryAllByText("Only the newest rows of Identity are shown.")).toHaveLength(
+    notices,
+  );
 });
 
 // EVERY SOURCE THAT FILLED IS NAMED, in one notice. The two smallest pages

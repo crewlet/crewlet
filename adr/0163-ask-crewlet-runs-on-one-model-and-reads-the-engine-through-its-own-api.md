@@ -20,7 +20,7 @@
   - `internal/engine.TestAHelpersRunHasNoWebToolWhateverItsEntrySays`
   - `internal/api/queries.TestEveryModelEntrySaysWhetherAHelperCanRunOnIt`
   - `internal/assistant.TestATurnRunsUnderTheFixedBounds`
-  - `internal/assistant.TestABigTaskBecomesATaskForAnAgentSeat`
+  - `internal/assistant.TestWorkThatIsNotAskCrewletsIsHandedOver`
   - `internal/assistant.TestAQuestionsImagesAreHandedToItsModel`
   - `internal/api.TestEveryScreenReadIsAnAssistantRead`
   - `internal/api.TestAGenericReadIsTaggedWithTheAppsItDrewOn`
@@ -47,9 +47,13 @@
 
 **There is no deep work.** A task that needs a shell, files or hours of steps is proposed as a work item for one of the company's agent seats, which already run in boxes with their own tools, budgets and review. [ADR-0054](0054-deep-work-runs-the-assistants-cli-with-its-own-tools-only-in-a-box.md) is superseded.
 
-**The web is read through the engine, from any public host, and only at addresses nobody composed after seeing the company's data.** A page is fetched by the engine (`https`, port 443, `httpx.Guarded` at connect time, `GET` with no credential or configured header, ADR-0151's size, time and per-turn bounds) only at a URL the engine recorded as seen in the conversation: in the person's own words, in a search tool's result blocks, among the links of a page it fetched, or in a URL field of an answer the turn read. A URL the model wrote is refused. A search runs as a search-only run of the same entry's harness: the vendor's server-side search and no other tool, no engine tool server, and nothing but the query. Every page and result is fenced as external and taints the turn: once a turn has read one, it proposes only on the records the person named, and each proposal names the page, for the rest of the turn and its resumed segments, whatever it reads after. [ADR-0151](0151-ask-crewlet-reads-the-web-only-through-the-engine-from-hosts-the-company-lists.md) is superseded.
+**The web is read through the engine, from any public host, and only at addresses nobody composed after seeing the company's data.** A page is fetched by the engine (`https`, port 443, `httpx.GuardedOffHost` at connect time, `GET` with no credential or configured header, ADR-0151's size, time and per-turn bounds) only at a URL the engine recorded as seen in the conversation: in the person's own words, in a search tool's result blocks, among the links of a page it fetched, or in a URL field of an answer the turn read. A URL the model wrote is refused. A search runs as a search-only run of the same entry's harness: the vendor's server-side search and no other tool, no engine tool server, and nothing but the query. Every page and result is fenced as external and taints the turn: once a turn has read one, it proposes only on the records the person named, and each proposal names the page, for the rest of the turn and its resumed segments, whatever it reads after. [ADR-0151](0151-ask-crewlet-reads-the-web-only-through-the-engine-from-hosts-the-company-lists.md) is superseded.
 
 **Its page is a chat.** `/ask` is a full page with the person's conversation history (listed, searched by title, renamed, deleted), and the drawer opens the same conversation there.
+
+**Amended by ADR-3868.** What decides whether work goes to an agent is who knows enough to do it well, not whether it takes a shell, and what goes there is the chat, a work item only where the company runs no chat of its own.
+
+**Amended by ADR-3944.** Where the entry's runs are made in containers, a turn's run has its harness's own shell and files, in a closed box made for it. On the engine's host it has none, as decided here. Its web tools are off in both.
 
 ## Why the obvious alternatives are wrong
 

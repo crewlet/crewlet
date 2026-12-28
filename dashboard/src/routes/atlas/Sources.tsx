@@ -153,7 +153,7 @@ function scopeStanding(scope: AtlasSourceScope) {
 
 function SourceCard({ source, now }: { source: AtlasSourceStanding; now: number }) {
   const refresh = useAct("atlas_refresh");
-  const name = sourceName(source.kind);
+  const name = source.title ?? sourceName(source.kind);
   const state = SOURCE_STATES[source.state];
   const findings = findingsOf(source, name);
   const seatBadge = useSeatBadgeOf();

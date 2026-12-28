@@ -223,10 +223,6 @@ type ApplyRequest struct {
 	// for the party — or the engine's own name for a write a timer made.
 	By iam.Actor
 
-	// Engine marks the engine's own write ([draft].engine), which may change
-	// a field only the engine writes.
-	Engine bool
-
 	// Expect is the revision the caller built this edit on. Empty states no
 	// precondition, which is what a script that owns the config outright
 	// wants: the edit is built on the fleet's revision as this call reads
@@ -335,12 +331,8 @@ type draft struct {
 	// Nil for none.
 	warnings func(next, prior *config.Company) []config.Warning
 	// authored is a write a caller composed (a patch, a whole document, an
-	// entity, a removal), held to every rule an author is, and engine the
-	// engine's own write of one: an installation it discovered, an app it
-	// recorded, a block a disconnect removed. Only an authored write that is
-	// not the engine's is refused a change to a field the engine alone
-	// writes ([config.RefuseEngineWritten]).
-	authored, engine bool
+	// entity, a removal), held to every rule an author is.
+	authored bool
 	// republishes is a write that re-publishes the active document's
 	// stored bytes unchanged ([Service.Reload]). It changes nothing about
 	// the company, so a managed document does not refuse it: see
@@ -379,10 +371,9 @@ type prepared struct {
 	baseFleet    bool
 	document     []byte
 	warnings     []config.Warning
-	// held are the warnings the active revision already carries, by
-	// [warningKey]: what a dry run tells apart from the ones this write
-	// introduces ([checkedWarnings]).
-	held    map[warningKey]bool
+	// held are the warnings the active revision already carries, which a dry
+	// run tells apart from the ones this write introduces.
+	held    []config.Warning
 	derived config.Derived
 	// by is the draft's party, carried rather than passed again to
 	// [Service.commit], so the author stored is the one prepare judged.
@@ -437,12 +428,18 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 		return nil, err
 	}
 	active := cur.revision
+	stands := true
+	if d.expect != "" && found {
+		if stands, err = s.stillStands(ctx, d.expect, cur); err != nil {
+			return nil, err
+		}
+	}
 	switch {
 	case d.requireActive && !found:
 		return nil, ErrNoActiveRevision
 	case d.expectAbsent && found:
 		return nil, &RacedError{Current: active.ID}
-	case d.expect != "" && (!found || !matchesTag(d.expect, etagOf(active))):
+	case d.expect != "" && (!found || !stands):
 		// THE SAME RULE THE HTTP GUARD USES, because callers hand this the
 		// same strings. `/setup`'s force-disconnect passes the raw
 		// `If-Match` header straight through, and a correctly-formed
@@ -514,8 +511,13 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 	if err := s.admitWithheld(company, b.prior); err != nil {
 		return nil, err
 	}
+	// ITS MODULES ARE READ HERE, by a dry run too, once the caller may make
+	// the change: a package that can't be had is one of the document's faults.
+	invalid := company.JudgeModules(ctx, s.modules, func(next *config.Company) error {
+		return d.rules(next, b.prior)
+	})
+	// ONCE ITS MODULES ARE READ, which say which of their settings name an agent.
 	derived := config.Derive(company)
-	invalid := d.rules(company, b.prior)
 	// A SIGN-IN VALUE PAST THIS NODE'S LIMITS is refused where it is written;
 	// a reload or an import is held to the limits by every node's sign-ins.
 	if d.authored {
@@ -543,15 +545,6 @@ func (s *Service) prepare(ctx context.Context, d draft) (*prepared, error) {
 	}
 	if invalid != nil {
 		return nil, &ValidationError{Err: invalid, Derived: derived}
-	}
-	// A FIELD ONLY THE ENGINE WRITES, changed by anybody else, is refused:
-	// a GitHub App id written by a person or a model points an agent at an
-	// app that is not its own. A document the operator writes is exempt:
-	// it renders what the engine reported back to it.
-	if d.authored && !d.engine && !s.Managed() {
-		if refused := config.RefuseEngineWritten(b.prior, company); refused != nil {
-			return nil, &ValidationError{Err: refused, Derived: derived}
-		}
 	}
 	// A RAISE IS A PERSON'S (raise.go), asked of a request's write once its
 	// rules hold, since judging it may ask a vendor what it offers.
@@ -808,6 +801,13 @@ func (s *Service) checks(p *prepared, summary string) error {
 // never unconditional. BY IS THE AUTHOR AND THE CREDENTIAL BOTH: a bare `pat:<id>`
 // is swept a week after it lapses, with the only record of whose write it was.
 func (s *Service) commit(ctx context.Context, p *prepared, summary string) (Applied, error) {
+	// THE PACKAGES BEFORE THE REVISION, so no node is ever pointed at a module
+	// whose package only this one has.
+	if s.modules != nil {
+		if err := s.modules.Keep(ctx, p.company.Modules); err != nil {
+			return Applied{}, &ValidationError{Err: err, Derived: p.derived}
+		}
+	}
 	by := p.by
 	at := s.now()
 	payload, origin, err := s.sealed(p, summary, at)
@@ -901,12 +901,12 @@ func (s *Service) commit(ctx context.Context, p *prepared, summary string) (Appl
 }
 
 // authoredRules is what a document a caller WROTE is held to: every rule
-// [config.Company.Validate] holds, and the charter's on what the write
-// changes, judged against the revision it replaces
-// ([config.Company.ValidateCharterChange]), so a charter fault the write did
-// not touch is a warning on the answer rather than a refusal of the write.
+// [config.Company.Validate] holds, and those on what the write changes, judged
+// against the revision it replaces ([config.Company.ValidateChange]), so a
+// charter or a person's account that was at fault before is a warning on the
+// answer rather than a refusal of the write.
 func authoredRules(next, prior *config.Company) error {
-	return errors.Join(next.Validate(), next.ValidateHost(processEUID()), next.ValidateCharterChange(prior))
+	return errors.Join(next.Validate(), next.ValidateHost(processEUID()), next.ValidateChange(prior))
 }
 
 // processEUID is the user this node runs as, which a launch's rules depend
@@ -923,9 +923,9 @@ func runnableRules(next, _ *config.Company) error {
 }
 
 // importRules is what an import is held to ([Service.mayImport]): every rule
-// [config.Company.Validate] holds, and the charter's as warnings only, which
-// the answer carries, because a restored file must import whatever its charter
-// says.
+// [config.Company.Validate] holds, and those of [config.Company.ValidateChange]
+// as warnings only, which the answer carries, because a restored file must
+// import whatever its charter or its people's accounts say.
 func importRules(next, _ *config.Company) error {
 	return errors.Join(next.Validate(), next.ValidateHost(processEUID()))
 }
@@ -939,7 +939,7 @@ func importRules(next, _ *config.Company) error {
 func patchDraft(req ApplyRequest, sent *yaml.Node) draft {
 	return draft{
 		expect: req.Expect, stated: statedPrecondition(req.Stated, req.Expect),
-		requireActive: true, by: req.By, engine: req.Engine,
+		requireActive: true, by: req.By,
 		rules: authoredRules, authored: true,
 		build: func(b base) (*config.Company, []byte, error) {
 			if len(req.Patch) == 0 {
@@ -1161,55 +1161,22 @@ func (s *Service) Reload(ctx context.Context, summary string, by iam.Actor,
 	return s.commit(ctx, prepared, summary)
 }
 
-// warningKey is what one warning is, wherever it sits: its kind, the seat,
-// unit and reference it is about, and its words. NOT ITS PATH, which is a
-// list index (`units[0].roles[2]`) a write moves by adding or removing a seat
-// before it, so the same advisory about the same seat would read as new.
-type warningKey struct {
-	kind, ref, seat, unit, from, to, message string
-}
-
-func keyOf(w config.Warning) warningKey {
-	return warningKey{kind: w.Kind, ref: w.Ref, seat: w.Seat, unit: w.Unit, from: w.From,
-		to: w.To, message: w.Message}
-}
-
 // heldWarnings are the warnings the active document carries, nil when nothing
 // is active (every warning of a first write is its own).
 //
 // READ AS A WRITE'S OWN ARE ([Service.warnings]), the cross-tier ones
 // included: read off the document alone, a cross-tier warning the active
 // revision already carries would be answered as one every write introduces.
-func (s *Service) heldWarnings(prior *config.Company) map[warningKey]bool {
+func (s *Service) heldWarnings(prior *config.Company) []config.Warning {
 	if prior == nil {
 		return nil
 	}
-	held := map[warningKey]bool{}
-	for _, w := range s.warnings(prior) {
-		held[keyOf(w)] = true
-	}
-	return held
+	return s.warnings(prior)
 }
 
-// checkedWarning is one warning as a dry run answers it: the warning, and
-// whether the write introduces it rather than the active revision already
-// carrying it.
-type checkedWarning struct {
-	config.Warning
-	Introduced bool `json:"introduced"`
-}
-
-// checkedWarnings are a prepared write's warnings, each marked with whether
-// the write introduces it. A client showing the person what THIS change means
-// (the Dashboard Assistant's proposal card) shows the introduced ones: a
-// human seat that had no chat contact before the change is not news about a
-// change that added somebody else.
-func checkedWarnings(p *prepared) []checkedWarning {
-	out := make([]checkedWarning, 0, len(p.warnings))
-	for _, w := range p.warnings {
-		out = append(out, checkedWarning{Warning: w, Introduced: !p.held[keyOf(w)]})
-	}
-	return out
+// checkedWarnings are a prepared write's warnings, as its dry run answers them.
+func checkedWarnings(p *prepared) []config.CheckedWarning {
+	return config.CheckedWarnings(p.warnings, p.held)
 }
 
 // statedPrecondition is whether expect is a precondition its request stated:

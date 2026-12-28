@@ -204,7 +204,7 @@ func TestAnAntigravityRunIsReadFromItsStream(t *testing.T) {
 func TestAnAntigravityModelIsToldWhereAToolsSchemaIsRead(t *testing.T) {
 	t.Parallel()
 	p := fakeAs(t, "antigravity-cli", fakeScript{}, nil)
-	system, _ := SplitSystem(withHarnessNote(phase(newTestHost(t, "search")), p.toolsLine()))
+	system, _ := SplitSystem(withHarnessNote(phase(newTestHost(t, "search")), p.toolsNote()))
 	for _, want := range []string{"read_resource", "ServerName `crewlet`", "Uri `" + toolsession.ToolSchemaURI + "`", "call_mcp_tool"} {
 		if !strings.Contains(system, want) {
 			t.Errorf("a call with tools is told %q, which does not name %q", system, want)
@@ -216,8 +216,8 @@ func TestAnAntigravityModelIsToldWhereAToolsSchemaIsRead(t *testing.T) {
 }
 
 // A SPENT DAILY QUOTA SITS THE ENTRY OUT; A PER-MINUTE LIMIT DOES NOT. agy
-// ends a run whose project spent its day at once, exit 3, its QuotaFailure
-// naming a quota id per day; a per-minute 429 it retries itself, and one
+// ends a run whose project spent its day with exit 3, its QuotaFailure naming a
+// quota id per day (one it still asks for is ended by its log: spentlog_internal_test.go); a per-minute 429 it retries itself, and one
 // still refused after nine requests fails the run alone, exit 3 as well, or
 // exit 0 where an operator's --print-timeout ended the retries (all measured
 // on 1.5.30).
@@ -519,7 +519,7 @@ func TestAnAntigravityCallPastItsInstructionsBoundIsRefused(t *testing.T) {
 	written := func(p *Provider, req llm.Request) int {
 		route := p.routeFor(req)
 		if route.KeepsDefault {
-			req = withHarnessNote(req, p.toolsLine())
+			req = withHarnessNote(req, p.toolsNote())
 		}
 		system, _ := SplitSystem(req)
 		return len(route.Channel.File.Render(system))

@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/org"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // THE DOCUMENT'S RULES FOR PER-SEAT ACCESS.
@@ -46,7 +46,7 @@ func (c *Company) validateSeatBlocks() error {
 			present bool
 			enabled *bool
 		}{}
-		for _, lane := range SeatAccessLanes() {
+		for _, lane := range role.seatLanes() {
 			on, present := role.seatEnabled(lane)
 			blocks = append(blocks, struct {
 				lane    string
@@ -60,15 +60,17 @@ func (c *Company) validateSeatBlocks() error {
 			}
 			here := at(base, b.lane)
 			if role.Kind == org.KindHuman {
-				// GitHub's and Slack's are refused for a human seat already,
-				// each with its own remedy: the GitHub App by
-				// [Company.validateHumanSeatCode], the chat app by the org
-				// model's agent-only rule.
-				if slices.Contains([]string{"datadog", "gitlab", "jira", "confluence", "cloudflare", "expo", "digitalocean", "scaleway", "aws", "google_cloud", "ssh"}, b.lane) ||
-					isGrowthSeat(b.lane) {
+				// SLACK'S IS REFUSED for a human seat already, with its own
+				// remedy, by the org model's agent-only rule.
+				if b.lane != "slack" {
 					p.add(here, ErrConflict, "%s: a person signs in as themselves. "+
 						"Remove this block, or make the seat an agent seat", seatAccessOnHuman)
 				}
+				continue
+			}
+			if _, ofModule := in.Connections[b.lane]; ofModule && !c.connects(b.lane) && (b.enabled == nil || *b.enabled) {
+				p.add(at(here, "enabled"), ErrConflict, "the company has connected nothing called %s. Check the spelling of "+
+					"the integration's name, add integrations.%s first, or turn the agent off", b.lane, b.lane)
 				continue
 			}
 			if b.enabled == nil {
@@ -85,22 +87,14 @@ func (c *Company) validateSeatBlocks() error {
 					b.lane, b.lane)
 			}
 			if *b.enabled {
-				checkScopeChosen(&p, here, role, b.lane, SeatScopeRequired)
+				checkScopeChosen(&p, here, role, b.lane, c.scopeRequired)
 			}
 		}
 		if role.Kind == org.KindHuman {
 			continue
 		}
-		c.checkDatadog(&p, at(base, "datadog"), in.Datadog)
-		c.checkGitLab(&p, at(base, "gitlab"), in.GitLab)
 		c.checkJira(&p, at(base, "jira"), in.Jira, projects)
 		c.checkConfluence(&p, at(base, "confluence"), in.Confluence, spaces)
-		c.checkGitHubAccess(&p, at(base, "github"), in.GitHub)
-		c.checkCloudflare(&p, at(base, "cloudflare"), in.Cloudflare)
-		c.checkScaleway(&p, at(base, "scaleway"), in.Scaleway)
-		c.checkExpo(&p, at(base, "expo"), in.Expo)
-		c.checkDigitalOcean(&p, at(base, "digitalocean"), in.DigitalOcean)
-		c.checkAWS(&p, at(base, "aws"), in.AWS)
 		c.checkGoogleCloud(&p, at(base, "google_cloud"), in.GoogleCloud)
 		c.checkSSH(&p, at(base, "ssh"), in.SSH)
 		for _, kind := range growthSeatKeys() {
@@ -118,9 +112,9 @@ func (c *Company) validateSeatBlocks() error {
 // engine's own tools read (a Data Center site included, whose seats'
 // credentials are external, D4b), and the company's SSH block.
 //
-// THE OTHER LANES NEED NONE OF THEIR OWN. Where the engine provisions Slack,
-// GitHub, GitLab or Datadog the company block is there by definition
-// ([Company.SeatCredentialMode]); where it does not, an agent's app or token
+// THE OTHER LANES NEED NONE OF THEIR OWN. Where the engine provisions Slack
+// the company block is there by definition
+// ([Company.SeatCredentialMode]); where it does not, an agent's app
 // was made outside Crewlet and is bound to its tool from the seat alone, so
 // `enabled` there needs no company block.
 func (c *Company) connected(lane string) bool {
@@ -133,20 +127,12 @@ func (c *Company) connected(lane string) bool {
 	case "ssh":
 		return in.SSH != nil
 	default:
+		if !slices.Contains(SeatAccessLanes(), lane) {
+			return c.connects(lane)
+		}
 		// A growth product's seat acts through the company's connection.
 		return !isGrowthSeat(lane) || in.GrowthEnabled(lane)
 	}
-}
-
-// levelRequired reports whether a seat that is on at kind must name a level.
-//
-// ONLY WHERE THE ENGINE PROVISIONS THE KIND ([Company.documentMode]). An
-// agent whose account or token was made outside Crewlet (D4b) holds whatever
-// access it was given there; the engine binds its credential and grants
-// nothing, so a level would be a setting nothing reads, and requiring one left
-// a migrated company with external seats failing its own admission.
-func (c *Company) levelRequired(kind string) bool {
-	return c.documentMode(kind) == SeatCredentialEngine
 }
 
 // namedContainers is every tracker project and knowledge space the document
@@ -167,6 +153,15 @@ func (c *Company) namedContainers() (projects, spaces []string) {
 	return projects, spaces
 }
 
+// UnitsName is every project, or every page space, that the company's units and seats name.
+func (c *Company) UnitsName(of module.Units) []string {
+	projects, spaces := c.namedContainers()
+	if of == module.UnitsSpace {
+		return spaces
+	}
+	return projects
+}
+
 // withinReach refuses every scope entry outside reach, where the company lists
 // a reach at all: an empty list is a connection that does not narrow, so any
 // entry the vendor accepts is within it. Both sides are compared under key,
@@ -183,47 +178,6 @@ func withinReach(p *problems, path Path, scope, reach []string, key func(string)
 					"%s to %s first, or remove it here", entry, noun, where)
 		}
 	}
-}
-
-func (c *Company) checkDatadog(p *problems, path Path, b *RoleDatadog) {
-	if b == nil || !SeatAccessOn(b.Enabled) {
-		return
-	}
-	if strings.TrimSpace(b.Role) == "" && c.levelRequired("datadog") {
-		p.add(at(path, "role"), ErrMissing,
-			"required while this agent is on: the Datadog role id its service "+
-				"account holds, as GET /api/v2/roles lists it")
-	}
-}
-
-func (c *Company) checkGitLab(p *problems, path Path, b *RoleGitLab) {
-	if b == nil {
-		return
-	}
-	if b.AccessLevel != 0 && !slices.Contains(GitLabRoles(), b.AccessLevel) {
-		p.add(at(path, "access_level"), ErrUnknownValue,
-			"%d is not a GitLab role this engine offers; give 10 Guest, 15 Planner, "+
-				"20 Reporter, 30 Developer, 40 Maintainer or 50 Owner", b.AccessLevel)
-	}
-	if b.AccessLevel != 0 && b.MemberRoleID != 0 {
-		p.add(at(path, "member_role_id"), ErrConflict,
-			"a GitLab member holds a default role or a custom role, not both: "+
-				"remove access_level or member_role_id")
-	}
-	if b.MemberRoleID < 0 {
-		p.add(at(path, "member_role_id"), ErrOutOfRange, "%d is not a GitLab custom role id", b.MemberRoleID)
-	}
-	if SeatAccessOn(b.Enabled) && b.AccessLevel == 0 && b.MemberRoleID == 0 && c.levelRequired("gitlab") {
-		p.add(at(path, "access_level"), ErrMissing,
-			"required while this agent is on: its GitLab role (access_level) or "+
-				"a custom role (member_role_id)")
-	}
-	var reach []string
-	if gl := c.Integrations.GitLab; gl != nil && gl.Provisioning != nil {
-		reach = gl.Provisioning.Projects
-	}
-	withinReach(p, at(path, "projects"), b.Projects, reach, strings.TrimSpace, "project",
-		"integrations.gitlab.provisioning.projects")
 }
 
 func (c *Company) checkJira(p *problems, path Path, b *RoleJira, projects []string) {
@@ -273,89 +227,4 @@ func (c *Company) checkConfluence(p *problems, path Path, b *RoleConfluence, spa
 	}
 	withinReach(p, at(path, "spaces"), b.Spaces, spaces, ConfluenceSpaceKey, "space",
 		"a unit's or a root seat's `space`")
-}
-
-func (c *Company) checkGitHubAccess(p *problems, path Path, b *RoleGitHub) {
-	if b == nil {
-		return
-	}
-	for _, key := range sortedKeys(b.Permissions) {
-		access := b.Permissions[key]
-		here := at(at(path, "permissions"), key)
-		switch {
-		case !slices.Contains(GitHubPermissionKeys(), key):
-			p.add(here, ErrUnknownValue,
-				"%q is not a GitHub App permission an agent's app holds; give one of %s",
-				key, words.Or(GitHubPermissionKeys()))
-		case !access.Valid():
-			p.add(here, ErrUnknownValue,
-				"%q is not a GitHub grant; give read or write, or leave the "+
-					"permission out for No access", access)
-		case key == GitHubPermWorkflows && access != GitHubWrite:
-			p.add(here, ErrUnknownValue,
-				"GitHub grants Workflows as write or not at all; give write, or "+
-					"leave it out")
-		}
-	}
-	var reach []string
-	if gh := c.Integrations.GitHub; gh != nil && gh.Provisioning != nil {
-		reach = gh.Provisioning.Repos
-	}
-	withinReach(p, at(path, "repos"), b.Repos, reach, strings.TrimSpace, "repository",
-		"integrations.github.provisioning.repos")
-}
-
-// EngineWrittenChanges is every engine-written field next changes from prior,
-// as a document path: a GitHub App's `app_id`, `app_slug` and
-// `installation_id`, which only the engine writes after GitHub has answered,
-// and `seat_access_migrated`, which only the engine's migration writes.
-//
-// A WRITE RULE, NOT A DOCUMENT RULE: the document cannot say who wrote it, so
-// the write path refuses a change here from any writer but the engine's own.
-// Seats are matched by the derived handle the org model keys them by, and a
-// seat new to the document is held to an empty record: a writer adding a seat
-// with an app id would point a new agent at an app that is not its own. A
-// seat removed whole is not a change to these fields.
-func EngineWrittenChanges(prior, next *Company) []string {
-	if prior == nil || next == nil {
-		return nil
-	}
-	var out []string
-	if !sameSet(prior.SeatAccessMigrated, next.SeatAccessMigrated) {
-		out = append(out, field("seat_access_migrated").String())
-	}
-	before := map[string]*RoleGitHub{}
-	for role := range prior.EachRole() {
-		if handle := role.IdentityKey(); handle != "" {
-			before[handle] = role.Integrations.GitHub
-		}
-	}
-	for role, path := range next.EachRole() {
-		var a, b RoleGitHub
-		if was := before[role.IdentityKey()]; was != nil {
-			a = *was
-		}
-		if now := role.Integrations.GitHub; now != nil {
-			b = *now
-		}
-		here := at(at(path, "integrations"), "github")
-		if a.AppID != b.AppID {
-			out = append(out, at(here, "app_id").String())
-		}
-		if a.AppSlug != b.AppSlug {
-			out = append(out, at(here, "app_slug").String())
-		}
-		if a.InstallationID != b.InstallationID {
-			out = append(out, at(here, "installation_id").String())
-		}
-	}
-	return out
-}
-
-// sameSet reports whether a and b hold the same entries, in any order.
-func sameSet(a, b []string) bool {
-	a, b = slices.Clone(a), slices.Clone(b)
-	slices.Sort(a)
-	slices.Sort(b)
-	return slices.Equal(slices.Compact(a), slices.Compact(b))
 }

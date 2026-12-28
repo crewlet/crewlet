@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/objstore"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/jetstreamtest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/linktest"
 )
@@ -97,7 +98,7 @@ func TestWaitingCapturesListAcrossALeafsLinkWithoutTheirBodies(t *testing.T) {
 	t.Parallel()
 	member, leaf, link := overASlowLeaf(t, runLinkRate)
 	p := coordtest.WidestHarnessPending()
-	if created, err := member.CreateHarnessPending(t.Context(), p); err != nil || !created {
+	if created, err := member.CreateHarnessPending(brokertest.LargeWrite(t), p); err != nil || !created {
 		t.Fatalf("file the widest capture = (%v, %v), want filed", created, err)
 	}
 	before := link.Count(server.DEFAULT_GLOBAL_ACCOUNT, linktest.ToNode).Carried
@@ -118,7 +119,7 @@ func TestWaitingCapturesListAcrossALeafsLinkWithoutTheirBodies(t *testing.T) {
 // Mutation: remove the record with the bucket's own delete, and this is red.
 func TestAWaitingCaptureIsRemovedFromAFullBroker(t *testing.T) {
 	t.Parallel()
-	ctx := t.Context()
+	ctx := brokertest.LargeWrite(t)
 	ns, nc := embeddedServer(t)
 	f := openFleetForTest(t, nc, fmt.Sprintf("f%d", bucketSeq.Add(1)))
 	p := coordtest.WidestHarnessPending()
@@ -256,7 +257,7 @@ func TestTheHarnessQueueIsKeptOnlyWhereTheBrokerHasRoom(t *testing.T) {
 	if most := stream.CachedInfo().Config.MaxBytes; most != coord.HarnessPendingMaxBytes {
 		t.Errorf("the bucket reserves %d bytes, want %d", most, coord.HarnessPendingMaxBytes)
 	}
-	if created, filed := early.CreateHarnessPending(ctx, p); filed != nil || !created {
+	if created, filed := early.CreateHarnessPending(brokertest.LargeWrite(t), p); filed != nil || !created {
 		t.Fatalf("a store opened before the bucket was made files = (%t, %v), want filed", created, filed)
 	}
 

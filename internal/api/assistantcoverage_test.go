@@ -52,7 +52,7 @@ func TestEveryScreenReadIsAnAssistantRead(t *testing.T) {
 
 	tree := clientsource.Tree(t)
 	questions, err := clientsource.Calls(tree, "useQuery", "useSearchQuery", "useCodeQuery",
-		"query")
+		"useNodeLook", "query")
 	if err != nil {
 		t.Fatal(err)
 	}

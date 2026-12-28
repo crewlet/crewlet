@@ -774,6 +774,9 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 	if reporter, ok := events.(windowReporter); ok {
 		out.window = reporter.reportedWindow()
 	}
+	if asked, ok := events.(repliesAsked); ok {
+		out.replies = asked.askedReplies()
+	}
 	if reporter, ok := events.(limitReporter); ok {
 		out.limits = reporter.limitReport()
 	}

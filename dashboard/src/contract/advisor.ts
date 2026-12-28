@@ -20,11 +20,13 @@ export const ACCESS_OPTION_PREFIX = "grant-";
 export const PAUSED_SEAT_CLASSES = [
   "models.credential_refused",
   "sandbox.image_unstartable",
+  "sandbox.sign_in_address",
 ] as const;
 
-/** Pages an `open_page` fix opens on its `target`: `backups` (Take a backup), `item`, `seat`.
- *  Held both ways to the engine's `advisor.Pages`, so no finding's row lacks its step. */
-export const ADVISOR_PAGES = ["backups", "item", "seat"] as const;
+/** Pages an `open_page` fix opens on its `target`: `backups` (Take a backup), `item`, `seat`, and
+ *  `node_settings` (the nodes, where it names none). Held both ways to the engine's
+ *  `advisor.Pages`, so no finding's row lacks its step. */
+export const ADVISOR_PAGES = ["backups", "item", "seat", "node_settings"] as const;
 
 /**
  * The class of the notice naming the OAuth clients a person registered whose
@@ -33,6 +35,7 @@ export const ADVISOR_PAGES = ["backups", "item", "seat"] as const;
  */
 export const OAUTH_REDIRECT_MOVED = "oauth_redirect_moved";
 
-/** Where such a client is registered: `google` (Google Cloud) or `mcp` (an MCP
- *  server's vendor). Held both ways to the engine's `notice.Vendors`. */
-export const OAUTH_CLIENT_VENDORS = ["google", "mcp"] as const;
+/** Where such a client is registered: `google` (Google Cloud), `mcp` (an MCP server's
+ *  vendor) or `module` (an installed module's app). Held both ways to the engine's
+ *  `notice.Vendors`. */
+export const OAUTH_CLIENT_VENDORS = ["google", "mcp", "module"] as const;

@@ -23,77 +23,165 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// AN INTEGRATION'S CONSENT GRANT (ADR-0178): the integration family of the
-// company's grants (oauthgrant.go), one per kind, for a Google product that
-// refuses service accounts (googleauth.Consent). It signs in at Google's fixed
-// endpoints as the company's own OAuth client, asks for the scopes its seats'
-// levels need and keeps the grant only if Google granted exactly those. Signing in again never
-// revokes the grant it replaces, and giving one up revokes at Google only
-// when no other live grant of the company has a client in the same project.
+// AN INTEGRATION'S GRANT (ADR-0178): the integration family of the company's
+// grants (oauthgrant.go), one for each integration that a person signs in to. It
+// is a module's (modulegrant.go), or a consent product's: a Google product that
+// refuses service accounts (googleauth.Consent). That one signs in at Google's
+// fixed endpoints as the company's own OAuth client, asks for the scopes its
+// seats' levels need and keeps the grant only if Google granted exactly those.
+// Signing in again never revokes the grant it replaces, and giving one up
+// revokes it only where that ends no other live grant of the company's.
 
-// consentKeyPrefix marks an integration grant's key ([grantKind.key]): no MCP
-// server name holds a '/'.
-const consentKeyPrefix = "integration/"
+// integrationKeyPrefix marks an integration grant's key ([grantKind.key]): no
+// MCP server name holds a '/'.
+const integrationKeyPrefix = "integration/"
 
 // The refusals of an integration's sign-in.
 var (
 	// ErrIntegrationSignInNeeded is an integration whose grant nobody holds,
 	// or whose vendor refused to renew it.
 	ErrIntegrationSignInNeeded = errors.New("engine: the integration needs somebody to sign in with its vendor")
-	// ErrNoConsentProduct is an integration kind no consent product is.
-	ErrNoConsentProduct = errors.New("engine: this integration is not signed in to with a person's consent")
-	// ErrNoConsentCallback is an engine with no public address: Google sends
-	// the person's browser back to it, and offers these scopes no device
-	// sign-in that would do without one.
-	ErrNoConsentCallback = errors.New("engine: this engine has no public address for Google to send " +
-		"the person back to, and Google offers no device sign-in for this product; set api.external_url " +
-		"to an address the person's browser reaches, then sign in")
+	// ErrNoIntegrationSignIn is an integration nobody signs in to: a kind that
+	// is no consent product, a module's that has nobody do so, or none at all.
+	ErrNoIntegrationSignIn = errors.New("engine: this integration is not signed in to with a person's consent")
 	// ErrIntegrationNotSignedIn is a sign-out of an integration nobody
 	// signed in to.
 	ErrIntegrationNotSignedIn = errors.New("engine: nobody is signed in to the integration")
 )
 
-// consentGrants is the integration family's [grantKind].
-type consentGrants struct{}
+// integrationKind is a [grantKind] of the integration family.
+type integrationKind interface {
+	grantKind
+	// vendor is whom name's grant is at.
+	vendor(e *Engine, name string) signInVendor
+	// before is whom name's grant is at, and as what it is revoked there,
+	// under a configuration that may be gone.
+	before(ctx context.Context, e *Engine, was *config.Company, name string) (signInVendor,
+		func(grantClient) (oauth.Client, error))
+	// ends reports whether revoking a grant made as clientID at issuer ends
+	// other's too.
+	ends(clientID, issuer string, other coord.OAuthGrant) bool
+}
 
-func (consentGrants) family() coord.GrantFamily { return coord.IntegrationGrantFamily }
-func (consentGrants) source() secrets.Source    { return secrets.SourceIntegrationSignIn }
-func (consentGrants) key(kind string) string    { return consentKeyPrefix + kind }
-func (consentGrants) page() string              { return "the integration's page in Settings, Integrations" }
+// integrationKindOf is the kind of the integration of that name.
+func integrationKindOf(name string) integrationKind {
+	if _, consent := googleauth.ConsentOf(integration.Kind(name)); consent {
+		return consentGrants{}
+	}
+	return moduleGrants{}
+}
 
-func (consentGrants) title(kind string) string {
+// signInVendor is whom a person signed in at, as a sentence about ending it
+// names them.
+type signInVendor struct {
+	// Name is what a person calls them, and ByHand how that person ends the
+	// access there themselves: a sentence without its full stop, "" where
+	// nobody said how.
+	Name, ByHand string
+}
+
+func (v signInVendor) byHand() string {
+	return cmpOr(v.ByHand, "Remove Crewlet in "+v.Name+"'s own settings to end the access there")
+}
+
+// integrationGrants is what every kind of the integration family shares.
+type integrationGrants struct{}
+
+func (integrationGrants) family() coord.GrantFamily { return coord.IntegrationGrantFamily }
+func (integrationGrants) source() secrets.Source    { return secrets.SourceIntegrationSignIn }
+func (integrationGrants) key(name string) string    { return integrationKeyPrefix + name }
+func (integrationGrants) page() string {
+	return "the integration's page in Settings, Integrations"
+}
+
+// revokesReplaced is false: a revocation may end every grant that the person
+// made to the client, as Google's does for all of the client's project, and so
+// the one just sealed. The one before is held nowhere and lapses there.
+func (integrationGrants) revokesReplaced() bool { return false }
+
+// keepFresh leaves a refused grant unrevoked where revoking it would end a live
+// one too: this integration's own, signed in before, or another's
+// ([integrationKind.ends]), as a sign-out does.
+func (integrationGrants) keepFresh(ctx context.Context, e *Engine, name string, g sealedGrant) string {
+	kind := integrationKindOf(name)
+	ending, err := e.alsoEnded(ctx, kind, name, g)
+	if err == nil {
+		var held bool
+		if _, held, err = e.backends.Fleet.OAuthGrant(ctx, coord.IntegrationGrantFamily, name); held {
+			ending = append([]string{kind.title(e, name)}, ending...)
+		}
+	}
+	by := kind.vendor(e, name)
+	left := "nothing was kept, and nothing was revoked at " + by.Name + ", since "
+	switch {
+	case err != nil:
+		return left + "the other sign-ins could not be read. " + by.byHand()
+	case len(ending) > 0:
+		return left + "that would also end " + signInsOf(ending) + ". " + by.byHand()
+	}
+	return ""
+}
+
+// signInsOf is the sign-ins of what titles name, in a sentence.
+func signInsOf(titles []string) string {
+	said := make([]words.Said, len(titles))
+	for i, title := range titles {
+		said[i] = words.Said(title)
+	}
+	return words.And(said) + "'s sign-in"
+}
+
+// alsoEnded is every other live integration grant that revoking g, which is
+// name's, would end too, by what a person calls each.
+func (e *Engine) alsoEnded(ctx context.Context, kind integrationKind, name string, g sealedGrant) ([]string, error) {
+	grants, err := e.backends.Fleet.ListOAuthGrants(ctx, coord.IntegrationGrantFamily)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, other := range grants {
+		if other.Name != name && !other.Failed() && kind.ends(g.Client.ID, g.Endpoints.Issuer, other) {
+			out = append(out, integrationKindOf(other.Name).title(e, other.Name))
+		}
+	}
+	return out, nil
+}
+
+// consentGrants is the [integrationKind] of a consent product.
+type consentGrants struct{ integrationGrants }
+
+func (consentGrants) keepsFixed() bool { return false }
+
+func (consentGrants) at(said, issuer string) bool { return mcpGrants{}.at(said, issuer) }
+
+func (consentGrants) title(_ *Engine, kind string) string {
 	if p, ok := googleauth.ConsentOf(integration.Kind(kind)); ok {
 		return p.Name
 	}
 	return kind
 }
 
-// revokesReplaced is false: Google's revocation ends every grant the person
-// made to the client's project, so revoking the old token would end the one
-// just sealed. The old token is held nowhere and lapses at Google.
-func (consentGrants) revokesReplaced() bool { return false }
+func (consentGrants) vendor(*Engine, string) signInVendor {
+	return signInVendor{Name: "Google", ByHand: "Remove Crewlet at myaccount.google.com to end the access there"}
+}
 
-// keepFresh leaves a refused token unrevoked where revoking it would end a
-// live grant too: this kind's own grant, signed in before, or another kind's
-// with a client in the same Cloud project (as a sign-out does).
-func (consentGrants) keepFresh(ctx context.Context, e *Engine, kind, clientID string) string {
-	ending, err := e.sharingProject(ctx, integration.Kind(kind), clientID)
-	if err == nil {
-		var held bool
-		if _, held, err = e.backends.Fleet.OAuthGrant(ctx, coord.IntegrationGrantFamily, kind); held {
-			ending = append([]string{kind}, ending...)
-		}
+func (k consentGrants) before(_ context.Context, e *Engine, was *config.Company, kind string) (signInVendor,
+	func(grantClient) (oauth.Client, error)) {
+
+	secret := ""
+	if p, ok := googleauth.ConsentOf(integration.Kind(kind)); ok && was != nil {
+		client, _ := p.Client(was)
+		secret = client.Secret
 	}
-	switch {
-	case err != nil:
-		return "nothing was kept, and nothing was revoked at Google, since the other sign-ins could not " +
-			"be read; remove Crewlet at myaccount.google.com to end the access there"
-	case len(ending) > 0:
-		return "nothing was kept, and nothing was revoked at Google, since that would also end " +
-			GrantSignOut{Shared: ending}.titles() + "'s sign-in; remove Crewlet at myaccount.google.com " +
-			"to end the access there"
-	}
-	return ""
+	return k.vendor(e, kind), func(c grantClient) (oauth.Client, error) { return e.consentClient(c.ID, secret) }
+}
+
+// ends is for every grant whose client is in the same Cloud project
+// ([googleauth.ProjectNumber]).
+func (consentGrants) ends(clientID, _ string, other coord.OAuthGrant) bool {
+	project, known := googleauth.ProjectNumber(clientID)
+	its, itsKnown := googleauth.ProjectNumber(other.ClientID)
+	return known && itsKnown && its == project || other.ClientID == clientID
 }
 
 // accept keeps the grant only where Google granted exactly the scopes asked.
@@ -140,13 +228,13 @@ func (e *Engine) consentConfigured(kind string) (googleauth.Consent, googleauth.
 // usable holds a grant back while its integration is off or names no client,
 // and one made as another client than the configuration names now: Google
 // renews a refresh token only for the client it was issued to.
-func (consentGrants) usable(e *Engine, kind string, g *coord.OAuthGrant) *signInNeeded {
+func (consentGrants) usable(e *Engine, kind string, g coord.OAuthGrant) *signInNeeded {
 	_, client, needed := e.consentConfigured(kind)
 	if needed != nil {
 		return needed
 	}
-	if g != nil && g.ClientID != client.ID {
-		return &signInNeeded{server: kind, integration: true,
+	if g.ClientID != client.ID {
+		return &signInNeeded{server: kind, integration: true, changed: true,
 			unconfigured: "the integration's OAuth client changed since the sign-in; sign in again"}
 	}
 	return nil
@@ -184,14 +272,15 @@ func (e *Engine) consentEndpoints() *mcp.OAuthEndpoints {
 	}
 }
 
-// StartIntegrationSignIn begins kind's consent sign-in as by: the company's
-// own client, Google's endpoints, and exactly the scopes the product's seats
-// need now.
+// StartIntegrationSignIn begins kind's sign-in as by. A consent product's is as
+// the company's own client at Google's endpoints, for exactly the scopes the
+// product's seats need now, and a module's as its file says
+// ([Engine.startModuleSignIn]).
 func (e *Engine) StartIntegrationSignIn(ctx context.Context, kind integration.Kind, by iam.Actor) (SignInStarted, error) {
 	p, client, needed := e.consentConfigured(string(kind))
 	switch {
-	case needed != nil && p.Kind == "":
-		return SignInStarted{}, ErrNoConsentProduct
+	case p.Kind == "":
+		return e.startModuleSignIn(ctx, string(kind), by)
 	case needed != nil:
 		return SignInStarted{}, &SignInRefusal{Status: http.StatusConflict, Reason: needed.Error(),
 			Remedy: needed.remedy()}
@@ -201,7 +290,7 @@ func (e *Engine) StartIntegrationSignIn(ctx context.Context, kind integration.Ki
 	}
 	redirect := e.CallbackURL()
 	if redirect == "" {
-		return SignInStarted{}, ErrNoConsentCallback
+		return SignInStarted{}, ErrNoCallbackAddress
 	}
 	if _, err := e.consentClient(client.ID, client.Secret); err != nil {
 		return SignInStarted{}, &SignInRefusal{Status: http.StatusConflict, Reason: err.Error(),
@@ -228,6 +317,16 @@ func (e *Engine) IntegrationGrant(ctx context.Context, kind integration.Kind) (c
 		return coord.OAuthGrant{}, false, errors.New("engine: this engine holds no fleet store")
 	}
 	return e.backends.Fleet.OAuthGrant(ctx, coord.IntegrationGrantFamily, string(kind))
+}
+
+// IntegrationSignedIn reports whether somebody is signed in to kind for the
+// company, and what they signed in with still stands.
+func (e *Engine) IntegrationSignedIn(ctx context.Context, kind integration.Kind) (bool, error) {
+	if _, consent := googleauth.ConsentOf(kind); !consent {
+		return e.moduleSignedIn(ctx, string(kind))
+	}
+	g, found, err := e.IntegrationGrant(ctx, kind)
+	return found && !g.Failed(), err
 }
 
 // SignInClientSubject is the subject of a consent product's finding that no
@@ -334,67 +433,44 @@ func (e *Engine) SignOutIntegration(ctx context.Context, kind integration.Kind, 
 	}
 	log.InfoContext(ctx, "integration_signed_out", "grant", string(kind), "by", by.Name,
 		"revocation", string(out.Revocation))
-	e.reloadForGrant(ctx, consentKeyPrefix+string(kind), "reload: signed out of integration "+string(kind), by)
+	e.reloadForGrant(ctx, integrationKeyPrefix+string(kind), "reload: signed out of integration "+string(kind), by)
 	return out, nil
 }
 
 // RevokeIntegrationGrant deletes kind's sealed row, record and any sign-in in
-// progress, reporting whether there was a grant. It revokes at Google only
-// where no other live grant of the company has a client in the same Cloud
-// project, since Google's revocation would end that one too.
+// progress, reporting whether there was a grant. It revokes the grant at its
+// vendor only where that ends no other live one of the company's
+// ([integrationKind.ends]).
 //
 // BEFORE IS THE CONFIGURATION BEFORE a disconnect: the client secret it names
 // authenticates the revocation, which the new configuration may not name.
 func (e *Engine) RevokeIntegrationGrant(ctx context.Context, before *config.Company, kind integration.Kind) (GrantSignOut, bool, error) {
-	secret := ""
-	if p, ok := googleauth.ConsentOf(kind); ok && before != nil {
-		client, _ := p.Client(before)
-		secret = client.Secret
-	}
-	return e.giveUp(ctx, consentGrants{}, string(kind),
-		func(c grantClient) (oauth.Client, error) { return e.consentClient(c.ID, secret) },
+	of := integrationKindOf(string(kind))
+	by, client := of.before(ctx, e, before, string(kind))
+	out, held, err := e.giveUp(ctx, of, string(kind), client,
 		func(g sealedGrant) *GrantSignOut {
-			others, err := e.sharingProject(ctx, kind, g.Client.ID)
+			others, err := e.alsoEnded(ctx, of, string(kind), g)
 			switch {
 			case err != nil:
 				// NOT KNOWN TO BE ALONE, SO KEPT: a revocation cannot be
-				// taken back, and a grant left at Google lapses unused.
+				// taken back, and a grant left there lapses unused.
 				return &GrantSignOut{Revocation: RevokeFailed,
-					Said: "the other sign-ins could not be read, so nothing was revoked at Google"}
+					Said: "the other sign-ins could not be read, so nothing was asked of it"}
 			case len(others) > 0:
 				return &GrantSignOut{Revocation: RevokeShared, Shared: others}
 			}
 			return nil
 		})
-}
-
-// sharingProject is every other live integration grant whose client is in the
-// same Cloud project as clientID's ([googleauth.ProjectNumber]), by kind.
-func (e *Engine) sharingProject(ctx context.Context, kind integration.Kind, clientID string) ([]string, error) {
-	grants, err := e.backends.Fleet.ListOAuthGrants(ctx, coord.IntegrationGrantFamily)
-	if err != nil {
-		return nil, err
-	}
-	project, known := googleauth.ProjectNumber(clientID)
-	var out []string
-	for _, g := range grants {
-		if g.Name == string(kind) || g.Failed() {
-			continue
-		}
-		other, otherKnown := googleauth.ProjectNumber(g.ClientID)
-		if (known && otherKnown && other == project) || g.ClientID == clientID {
-			out = append(out, g.Name)
-		}
-	}
-	return out, nil
+	out.By = by
+	return out, held, err
 }
 
 // GiveUpIntegrationGrant is [Engine.RevokeIntegrationGrant] in the plain words
 // a disconnect answers (configapi.Grants): the revocation, the sentence a
-// person reads about it, and whether there was a grant. A kind no consent
-// product is has none.
+// person reads about it, and whether there was a grant. A built-in kind that is
+// no consent product has none.
 func (e *Engine) GiveUpIntegrationGrant(ctx context.Context, before *config.Company, kind string) (string, string, bool, error) {
-	if _, ok := googleauth.ConsentOf(integration.Kind(kind)); !ok {
+	if _, consent := googleauth.ConsentOf(integration.Kind(kind)); !consent && integration.Kind(kind).Valid() {
 		return "", "", false, nil
 	}
 	out, held, err := e.RevokeIntegrationGrant(ctx, before, integration.Kind(kind))
@@ -404,28 +480,19 @@ func (e *Engine) GiveUpIntegrationGrant(ctx context.Context, before *config.Comp
 	return string(out.Revocation), out.Sentence(), true, nil
 }
 
-// Sentence is what a person reads about a consent grant given up: what Google
-// was asked, and where the engine left Google alone, why and how to finish it.
+// Sentence is what a person reads about an integration's grant given up: what
+// its vendor was asked, and where the access may still stand, why and how they
+// end it.
 func (o GrantSignOut) Sentence() string {
+	const deleted = "Crewlet deleted its copy"
 	switch o.Revocation {
 	case RevokedAtVendor:
-		return "Crewlet deleted its copy and Google revoked the access."
+		return deleted + " and " + o.By.Name + " revoked the access."
 	case RevokeShared:
-		return "Crewlet deleted its copy. To remove the access at Google too, remove Crewlet at " +
-			"myaccount.google.com, which also ends " + o.titles() + "'s sign-in."
+		return deleted + " and left the access at " + o.By.Name + ", since ending that also ends " +
+			signInsOf(o.Shared) + ". " + o.By.byHand() + "."
 	case RevokeFailed:
-		return "Crewlet deleted its copy; Google could not be asked to revoke it (" + o.Said +
-			"). Remove Crewlet at myaccount.google.com to end the access there."
+		return deleted + ", and " + o.By.Name + " did not revoke the access (" + o.Said + "). " + o.By.byHand() + "."
 	}
-	return "Crewlet deleted its copy."
-}
-
-// titles are the products of the grants a revocation would have ended, as a
-// sentence names them.
-func (o GrantSignOut) titles() string {
-	titles := make([]words.Said, len(o.Shared))
-	for i, kind := range o.Shared {
-		titles[i] = words.Said(consentGrants{}.title(kind))
-	}
-	return words.And(titles)
+	return deleted + ". The access may still stand at " + o.By.Name + ". " + o.By.byHand() + "."
 }

@@ -432,6 +432,35 @@ func TestAStartReturnsWhileItsReplayRunsAndAStopEndsIt(t *testing.T) {
 	})
 }
 
+// A STOPPED SERVICE TAKES NO MORE OF THE GROUP'S DELIVERIES, though the queue it is
+// on runs on: the next one waits for a peer, rather than be routed by a node whose
+// parts are stopping.
+//
+// Mutation: leave the subscription to the queue's own stop, and the delivery is
+// handled.
+func TestAStoppedServiceLeavesTheNextDeliveryToAPeer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newService(t, nil)
+		h.parser.out = []notify.Routed{to(notify.Recipient{Handle: "engineering-lead"}, "please look")}
+		start(t, h.svc)
+		if err := h.svc.Stop(context.Background()); err != nil {
+			t.Fatalf("Stop: %v", err)
+		}
+		if err := h.q.Publish(t.Context(), topics.NotificationsInbound, delivery("tracker")); err != nil {
+			t.Fatalf("Publish: %v", err)
+		}
+		synctest.Wait()
+		h.quiet(t, inbox("engineering-lead"))
+		left, err := h.q.Backlog(t.Context(), topics.NotificationsInbound, notify.InboundGroup, 2)
+		if err != nil {
+			t.Fatalf("Backlog: %v", err)
+		}
+		if len(left) != 1 {
+			t.Errorf("the group holds %d deliveries for a peer, want the 1 published after the stop", len(left))
+		}
+	})
+}
+
 // A RUNNING NODE REPLAYS A COPY KEPT AFTER IT STARTED.
 //
 // A node of the newer build already running reads every copy kept after its
@@ -530,6 +559,106 @@ func TestARunningReplayHoldsBackWhatItsBuildCannotRead(t *testing.T) {
 		if len(left) != 2 || left[0].Seq == stagedAt || left[1].Seq == stagedAt {
 			t.Errorf("the unhandled subject holds %d copies, want the passed and the too-large "+
 				"ones", len(left))
+		}
+	})
+}
+
+// waitingParser passes every delivery for reason until this node has read what
+// it takes, and then finds nobody in it.
+type waitingParser struct {
+	reason notify.DeferReason
+	read   *atomic.Bool
+}
+
+func (waitingParser) Source() string { return "desk" }
+
+func (p waitingParser) Parse(context.Context, types.RawWebhook, *notify.Registry) ([]notify.Routed, error) {
+	if !p.read.Load() {
+		return nil, notify.Defer(p.reason, errors.New("not read yet"))
+	}
+	return nil, nil
+}
+
+// A COPY THAT WAITS ON WHAT THIS NODE READS AS IT RUNS IS DELIVERED ONCE IT HAS
+// READ IT, with no restart: its settings and who its agents are, unlike its
+// build.
+//
+// Mutation: hold back every passed copy, and an app's first events wait in the
+// dead letters for the node's next start.
+func TestARunningReplayTriesAgainWhatItMayReadLater(t *testing.T) {
+	for _, reason := range []notify.DeferReason{
+		notify.DeferNewerSettings, notify.DeferUnreadSetting, notify.DeferUnreadAccounts,
+	} {
+		t.Run(string(reason), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var read atomic.Bool
+				h := newService(t, func(o *notify.Options, _ *harness) {
+					o.Parsers = []notify.Parser{waitingParser{reason, &read}}
+					o.Behind = func(time.Time) bool { return !read.Load() }
+				})
+				start(t, h.svc)
+				ev := events.New(types.RawWebhook{Body: map[string]any{"id": "1"}, Headers: map[string]string{},
+					SettingsAt: time.Now()}, events.NewTrace())
+				ev.Source = "desk"
+				if reason == notify.DeferNewerSettings {
+					ev.Source = "connected_since"
+				}
+				staged(t, h, "an app's delivery", ev)
+				time.Sleep(notify.ReplayPoll + time.Second)
+				synctest.Wait()
+				if left := inboundLetters(t, h.q, notify.UnhandledSubject()); len(left) != 1 {
+					t.Fatalf("a node that has not read it yet left %d copies, want it kept", len(left))
+				}
+
+				read.Store(true)
+				time.Sleep(notify.ReplayRetry + notify.ReplayPoll)
+				synctest.Wait()
+				if left := inboundLetters(t, h.q, notify.UnhandledSubject()); len(left) != 0 {
+					t.Errorf("a node that has read it left %d copies, want none", len(left))
+				}
+			})
+		})
+	}
+}
+
+// unlistedLetters is a queue whose dead letters cannot be listed while out is set.
+type unlistedLetters struct {
+	queue.EventQueue
+	out *atomic.Bool
+}
+
+func (q unlistedLetters) DeadLettersOn(ctx context.Context, subject string) ([]queue.Kept, error) {
+	if q.out.Load() {
+		return nil, fmt.Errorf("list the dead letters on %s: %w", subject, queue.ErrUnavailable)
+	}
+	return q.EventQueue.DeadLettersOn(ctx, subject)
+}
+
+// A COPY WHOSE SUBJECT COULD NOT BE LISTED IS DELIVERED ONCE IT CAN BE, though nothing
+// on the subject moved since: a pass that read none of its copies has done nothing, and
+// the count alone cannot tell it from one that has.
+//
+// Mutation: wait for the subject to move, and a copy kept before the start waits for
+// the next one.
+func TestARunningReplayListsAgainWhatItCouldNotList(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var out atomic.Bool
+		out.Store(true)
+		h := newService(t, func(o *notify.Options, h *harness) {
+			o.Parsers = []notify.Parser{recordParser{reads: laterField}}
+			o.DeadLetters = unlistedLetters{h.q, &out}
+		})
+		staged(t, h, "kept before the start", relayed(laterField, "op-60"))
+		start(t, h.svc)
+		if left := inboundLetters(t, h.q, notify.UnhandledSubject()); len(left) != 1 {
+			t.Fatalf("a replay that could not list left %d copies, want the one kept", len(left))
+		}
+
+		out.Store(false)
+		time.Sleep(notify.ReplayRetry + notify.ReplayPoll)
+		synctest.Wait()
+		if left := inboundLetters(t, h.q, notify.UnhandledSubject()); len(left) != 0 {
+			t.Errorf("a replay whose subject lists again left %d copies, want none", len(left))
 		}
 	})
 }

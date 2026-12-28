@@ -103,6 +103,10 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// every removal's marker, and every listing reads each again from
 		// the stream leader, so a listing's cost grows with every removal.
 		"coordination_markers",
+		"email_consumed",
+		// The email log's operation ledger (see pages_ops). Its emails are
+		// Replicated: they go by a record every node applies.
+		"email_ops",
 		"events",
 		"executor_consumed",
 		// The executor log's operation ledger. Its sessions are Replicated
@@ -139,6 +143,11 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// closed, as the channels'.
 		"meets",
 		"meets_idle",
+		// The packages of modules no revision names: this node's own files
+		// after a week, the company's copies as long after as a revision is
+		// kept.
+		"module_files",
+		"module_packages",
 		"pages_consumed",
 		// Every registered domain's `<domain>_ops` ledger, a row per applied
 		// record. Per node, because the rows record what THIS applier
@@ -166,6 +175,11 @@ func TestTheEngineSweepsEveryShortHorizonTable(t *testing.T) {
 		// the life of the deployment (a deleted one keeps them, since a
 		// restore brings back the same id).
 		"repo_config_trusts",
+		// Deletes nothing: it says which boxes on this host nothing here removes.
+		"sandbox_host_boxes",
+		// The logins kept past their box on this node's disk, whichever cells
+		// the company runs.
+		"sandbox_kept_logins",
 		// No native backend sweeps rows: the knowledge base's prune rides
 		// each commit, a create is one transaction, and history is a
 		// Replicated table only an applier deletes.

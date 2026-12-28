@@ -9,6 +9,8 @@ import (
 	"io"
 	"maps"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -511,12 +513,8 @@ func CountingBy(r *Runner, readBytes int64) *Watched {
 		case *codexThreadsCount:
 			part.root.readBytes = readBytes
 		}
-	case *maxCount:
-		for _, part := range c.parts {
-			if rc, ok := part.(*recordCount); ok {
-				rc.readBytes = readBytes
-			}
-		}
+	case agentsBeside:
+		c.record.readBytes = readBytes
 	}
 	return Watch(r, c)
 }
@@ -525,8 +523,8 @@ func CountingBy(r *Runner, readBytes int64) *Watched {
 // record of the session rather than its stream.
 func RecordCounted(h Harness) bool {
 	_, one := h.(recordCounted)
-	_, several := h.(recordsCounted)
-	return one || several
+	_, agents := h.(agentsRecorded)
+	return one || agents
 }
 
 // CounterKept reports whether h is counted live off a counter its run keeps
@@ -549,7 +547,7 @@ func CodexSubagentsFollowUp(threads ...string) string {
 const MuseTraceNeedle = museTraceNeedle
 
 // CollectedRecordCount is what r's collection counts off its harness's records
-// in box beside a stream that counts none of them ([recordsCounted]), and
+// in box beside a stream that counts none of them ([agentsRecorded]), and
 // whether one changed while it was read; none for a harness counted off its
 // stream.
 func CollectedRecordCount(ctx context.Context, r *Runner, box sandbox.Sandbox) (sandbox.RequestCount, bool, error) {
@@ -663,14 +661,36 @@ const (
 	RecordsReadMark = recordsReadMark
 )
 
-// LostReleases is each runner's releases its lost requests were measured on.
-var LostReleases = lostReleases
+// LostMeasured is a release a runner's lost requests are read on.
+func LostMeasured(name string) string { return lostMeasured(name) }
 
 // CodexLogUnformed is what a run says of a server's log that is not JSON.
 const CodexLogUnformed = codexLogUnformed
 
 // LostRequestMark is the line that says a run's harness lost a model request.
 const LostRequestMark = lostRequestMark
+
+// LostUnreadMark is the line that says a run's record of its requests was not read.
+const LostUnreadMark = lostUnreadMark
+
+// LostHeardMark is the line that says a run's record told of a request sent again.
+const LostHeardMark = lostHeardMark
+
+// HermesHooksStandIn is the Python a probe of the plugin loads it under: every
+// function a hook was given is kept, and call runs them all in the order they came,
+// answering with the first that says something, as Hermes does (0.23.3 and 1.1.1,
+// hermes_cli/plugins_dispatch.py and model_tools.py).
+const HermesHooksStandIn = `hooks = {}
+class Ctx:
+    def register_hook(self, name, fn, **kw):
+        hooks.setdefault(name, []).append(fn)
+def call(name, **kw):
+    said = [fn(**kw) for fn in hooks[name]]
+    return next((r for r in said if r is not None), None)
+`
+
+// NoneSentMark is the line that says a run sent its model no request.
+const NoneSentMark = noneSentMark
 
 // DroppedMark is the line that says a reply was dropped for a newer message.
 const DroppedMark = droppedMark
@@ -881,6 +901,9 @@ func HoldHeard(t *testing.T, log string) (started map[string]any, lines []map[st
 	return holdHeard(t, log)
 }
 
+// TakeOpenings is [takeOpenings].
+func TakeOpenings(report map[string]any) map[string]any { return takeOpenings(report) }
+
 // HoldHome holds live at held in box as a run's launch does ([holdHomeShell]).
 func HoldHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
 	return execOK(ctx, box, holdHomeShell(live, held, PathsFor(box).Box), "holding "+live)
@@ -889,7 +912,7 @@ func HoldHome(ctx context.Context, box sandbox.Sandbox, live, held string) error
 // PutBackHome puts live back from held in box as a run's end does
 // ([putBackHome]).
 func PutBackHome(ctx context.Context, box sandbox.Sandbox, live, held string) error {
-	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box, sandbox.HomeLeftSettings), "putting back "+live)
+	return execOK(ctx, box, putBackHome(live, held, PathsFor(box).Box), "putting back "+live)
 }
 
 // AgyScript is a new Antigravity CLI conversation's whole script ([agyScript]).
@@ -930,3 +953,25 @@ var ClaudeAddressPin = claudeAddressPin
 
 // ClaudeAWSPins is what that step writes of AWS's endpoints for routes.
 var ClaudeAWSPins = claudeAWSPins
+
+// MuseOwnHookScript is the script a run's plugin's hooks go through ([museOwnHook]).
+func MuseOwnHookScript(p Paths) string { return museOwnHook(p) }
+
+// KilledHold leaves live as a run killed while it held it does, whatever stood there held at held
+// by the hold every launch makes: runs in its place, written before the run's last sign of life.
+func KilledHold(t *testing.T, p Paths, live, held, runs string) {
+	t.Helper()
+	if out, err := exec.CommandContext(t.Context(), "sh", "-c", holdHomeShell(live, held, p.Box)).CombinedOutput(); err != nil { //nolint:gosec // the test's own paths
+		t.Fatalf("the killed run's hold: %v (%s)", err, out)
+	}
+	if err := os.MkdirAll(filepath.Dir(live), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(live, []byte(runs), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	before := time.Now().Add(-time.Minute)
+	if err := os.Chtimes(live, before, before); err != nil {
+		t.Fatal(err)
+	}
+}

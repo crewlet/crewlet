@@ -59,7 +59,7 @@ func TestTheEmbeddedArtifactTreeServesWhatTheDashboardBuilds(t *testing.T) {
 // to link an older kit than the dashboard previews with.
 func TestTheEmbeddedArtifactTreeHoldsTheKitTheDashboardPins(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join(filepath.Dir(clientsource.Tree(t)), "package.json"))
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(clientsource.Tree(t).Dir()), "package.json"))
 	if err != nil {
 		t.Fatal(err)
 	}

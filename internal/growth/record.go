@@ -81,7 +81,8 @@ func (f Failure) Valid() bool { return slices.Contains(Failures(), f) }
 // fields, a published text goes as its digest and length, and people are
 // counted, never named.
 type Record struct {
-	// Product is the integration kind, Connection the connection's id,
+	// Product is the integration's name in the company's settings, which is a
+	// connection's own for an installed module; Connection the connection's id,
 	// Account the vendor account and Target the object the act changes ("" for
 	// an act on several, as a public ask's replies are).
 	Product, Connection, Account, Target string
@@ -97,7 +98,7 @@ type Record struct {
 	// held call; "" for every other step, a lapse included.
 	Answerer string
 	// Via is the vendor role of the credential a product holding several made
-	// the call through (App Store Connect's key role), never the credential;
+	// the call through (Meta Ads' token slot), never the credential;
 	// "" for a product with one.
 	Via string
 	// Signer is whose identity signed the call at the vendor ([SignerOwn] or

@@ -37,12 +37,12 @@ func (standingDomain) EvictionSubject(node string) statelog.Subject {
 	return statelog.Subject{Kind: "evict", ID: node}
 }
 
-func (standingDomain) Evicts(payload []byte) (string, bool, error) {
+func (standingDomain) Evicts(payload []byte) (statelog.NodeGate, error) {
 	var record struct{ Body string }
 	if err := json.Unmarshal(payload, &record); err != nil {
-		return "", false, err
+		return statelog.NodeGate{}, err
 	}
-	return "ops", record.Body == "evict", nil
+	return statelog.NodeGate{By: "ops", Evicts: record.Body == "evict"}, nil
 }
 
 // standOn lands, straight on the log, the operator's record of node's standing

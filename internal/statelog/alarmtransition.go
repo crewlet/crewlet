@@ -49,8 +49,9 @@ type AlarmTransition struct {
 	// for a node-wide one.
 	Domain string `json:"domain,omitempty"`
 
-	// Entry is the configured entry a per-entry alarm stands on, a model
-	// entry or an MCP server ([PerEntryKinds]); empty for every other kind.
+	// Entry is what a per-entry alarm stands on, by its name: a model entry,
+	// an MCP server or another node ([PerEntryKinds]); empty for every other
+	// kind.
 	Entry string `json:"entry,omitempty"`
 
 	// Change is what the instance did.
@@ -68,8 +69,7 @@ type AlarmTransition struct {
 }
 
 // TransitionID is the id of the transition change made by the instance of
-// kind on node (on log domain, or on configured entry) that was raised at
-// since.
+// kind on node (on log domain, or about entry) that was raised at since.
 //
 // DERIVED, never minted: these six name exactly one transition, so a
 // republish or a second delivery carries the same id and a wake derived from

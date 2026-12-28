@@ -4,40 +4,40 @@
 person:
   apps: [admin]
 earlier:
-  - question: Give Site Reliability Engineer its App Store Connect key.
+  - question: Give Site Reliability Engineer its Meta Ads Manager key.
     script:
       - call: start_plan
         args:
-          title: Give Site Reliability Engineer its App Store Connect key
+          title: Give Site Reliability Engineer its Meta Ads Manager key
           steps:
             - id: make-key
-              title: Generate a team key at Apple
+              title: Generate a key at Meta
               kind: outside
-              open: {integration: app_store_connect, place: api_keys}
-              verify: The new key is listed under Team Keys at Apple.
+              open: {integration: meta_ads, place: system_users}
+              verify: The new key is listed under System users at Meta.
             - id: hand-in-key
-              title: Set up its App Store Connect identity
+              title: Set up its Meta Ads Manager identity
               kind: crewlet
               open:
                 screen: integration-agent-action
-                kind: app_store_connect
+                kind: meta_ads
                 handle: Site Reliability Engineer
                 action: identity
             - id: identity-works
               title: Its identity works
               kind: check
               check: {kind: engine_read, route: "GET /setup/integrations/{kind}/access",
-                      path: {kind: app_store_connect},
-                      field: /seats/0/lanes/app_store_connect/identity/status,
+                      path: {kind: meta_ads},
+                      field: /seats/0/lanes/meta_ads/identity/status,
                       cond: {op: equals, value: ready}}
       - say: >-
-          Generate a team key at Apple is next: the plan's first step opens its page.
+          Generate a key at Meta is next: the plan's first step opens its page.
 answers:
   - route: GET /setup/integrations/{kind}/access/seats/{handle}/{lane}
     body:
-      kind: app_store_connect
-      lane: app_store_connect
-      integration: App Store Connect
+      kind: meta_ads
+      lane: meta_ads
+      integration: Meta Ads Manager
       handle: sre
       name: Site Reliability Engineer
       status: needs_you
@@ -53,7 +53,7 @@ answers:
     body: {handle: sre, role: Site Reliability Engineer}
   - route: GET /setup/integrations/{kind}/access
     body:
-      kind: app_store_connect
+      kind: meta_ads
       revision: "4"
       syncing: false
       options: []
@@ -61,7 +61,7 @@ answers:
         - handle: sre
           name: Site Reliability Engineer
           lanes:
-            app_store_connect:
+            meta_ads:
               desired: {enabled: true}
               observed: {exists: false, enabled: false}
               status: needs_you
@@ -70,7 +70,7 @@ answers:
                 offered: true
                 holds: own
                 status: none
-                guide: {back: {kind: file, accept: .p8}}
+                guide: {back: {kind: token}}
 desktop_browser: true
 moves:
   - {move: mode, mode: auto}
@@ -79,11 +79,11 @@ question: check the Site Reliability Engineer's access, then do the key step aga
 script:
   - call: read_api
     args: {route: "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
-           path: {kind: app_store_connect, handle: sre, lane: app_store_connect}}
+           path: {kind: meta_ads, handle: sre, lane: meta_ads}}
   - call: plan_reopen
     args: {step: make-key}
   - say: >-
-      Its row is Needs you. To do Generate a team key at Apple again, press Do it
+      Its row is Needs you. To do Generate a key at Meta again, press Do it
       again on the step.
 expect:
   calls: [read_api, plan_reopen]

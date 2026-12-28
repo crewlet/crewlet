@@ -155,14 +155,14 @@ func TestAHeldCallRunsOnceAfterOnceAndNeverAfterDeny(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(tool.calls) != 1 ||
-		!strings.Contains(Asked{Held: unknown}.Continuation(provenance.NewBoundary()), "may or may not have taken effect") {
+		!strings.Contains(Asked{Held: unknown}.Continuation(provenance.NewBoundary()), "it may have taken effect: check before making it again.") {
 		t.Fatalf("a call an earlier attempt marked and recorded nothing for was made again or not said: %d calls",
 			len(tool.calls))
 	}
 
 	for told, missed := range map[string]*ledgerCommit{
-		"closed #7":                        {marked: true, unseen: true, result: &sandbox.HeldResult{Output: "closed #7"}},
-		"may or may not have taken effect": {marked: true, unseen: true},
+		"closed #7": {marked: true, unseen: true, result: &sandbox.HeldResult{Output: "closed #7"}},
+		"it may have taken effect: check before making it again.": {marked: true, unseen: true},
 	} {
 		late := &HeldCall{Tool: "tr_close_issue", Server: "tracker", Digest: "sha256:d1",
 			Args: map[string]any{"id": "7"}, Choice: sandbox.HeldOnce, Commit: missed}
@@ -184,8 +184,9 @@ func TestAHeldCallRunsOnceAfterOnceAndNeverAfterDeny(t *testing.T) {
 	if len(tool.calls) != 1 || denied.Commit.(*ledgerCommit).marked {
 		t.Fatal("a denied call was made, or marked as being made")
 	}
-	if told := (Asked{Held: denied}).Continuation(provenance.NewBoundary()); !strings.Contains(told, "forbidden") {
-		t.Fatalf("a denied call tells the run %q, want it refused as forbidden", told)
+	if told := (Asked{Held: denied}).Continuation(provenance.NewBoundary()); !strings.Contains(told, "A person denied it.") ||
+		!strings.Contains(told, "Don't make it again") {
+		t.Fatalf("a denied call tells the run %q, want it told it was denied, and not to make it again", told)
 	}
 }
 
@@ -284,7 +285,7 @@ func TestACallAnEarlierAttemptMarkedIsAnsweredFromItsMark(t *testing.T) {
 			for told, commit := range map[string]*ledgerCommit{
 				"closed #7": recorded,
 				// A FIRST ATTEMPT STOPPED after marking, before recording.
-				"may or may not have taken effect": {marked: true},
+				"it may have taken effect: check before making it again.": {marked: true},
 			} {
 				again := attempt(commit)
 				if err := makeHeld(ctx, since(t, tool, again), again); err != nil {
@@ -378,8 +379,8 @@ func TestAMadeCallWhoseResultCannotBeReadHereIsToldAsMade(t *testing.T) {
 		failed bool
 		said   string
 	}{
-		"the tool reported success":   {said: "reported success, so it ALREADY RAN"},
-		"the tool reported a failure": {failed: true, said: "reported a failure"},
+		"the tool reported success":   {said: "The call was made and succeeded, so it ALREADY RAN"},
+		"the tool reported a failure": {failed: true, said: "The call was made, and the tool reported a failure."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -391,9 +392,8 @@ func TestAMadeCallWhoseResultCannotBeReadHereIsToldAsMade(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := Asked{Held: held}.Continuation(provenance.NewBoundary())
-			if !strings.Contains(got, "The call was made, and the tool "+tc.said) ||
-				!strings.Contains(got, "cannot be read on the node carrying this run on") ||
-				strings.Contains(got, "may or may not have taken effect") {
+			if !strings.Contains(got, tc.said) || !strings.Contains(got, "cannot be read on this node.") ||
+				strings.Contains(got, "it may have taken effect: check before making it again.") {
 				t.Errorf("a made call whose result cannot be read here is told:\n%s\nwant it made, %q, and "+
 					"its result recorded but unreadable here", got, tc.said)
 			}

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,9 +25,10 @@ func consumedEstate(t *testing.T, stream string, held ...ConsumedRecord) (store.
 	db, estate := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
 	t.Cleanup(func() { _ = db.Close() })
 	names := tables{stream: stream}
-	records := make([]Record, len(held))
+	records := make([]consumedName, len(held))
 	for i, h := range held {
-		records[i] = Record{Position: Position{Stream: stream, Generation: h.Generation, Seq: h.Seq}, StoredAt: h.StoredAt}
+		records[i] = consumedName{Record: Record{Position: Position{Stream: stream, Generation: h.Generation, Seq: h.Seq},
+			StoredAt: h.StoredAt}}
 	}
 	if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
 		return names.writeConsumed(t.Context(), tx, records, db.Caps().MaxVariables)
@@ -121,8 +123,8 @@ func TestTheSweepKeepsTheNewestRecordAtItsBound(t *testing.T) {
 	held = append(held, ConsumedRecord{1, many + 20, consumedInstant(many + 20)}, ConsumedRecord{1, many + 40, consumedInstant(many + 40)})
 	estate, names := consumedEstate(t, stream, held...)
 	if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
-		return tables{stream: other}.writeConsumed(t.Context(), tx, []Record{{Position: Position{Stream: other, Seq: 1},
-			StoredAt: consumedInstant(1)}}, 999)
+		return tables{stream: other}.writeConsumed(t.Context(), tx, []consumedName{{Record: Record{
+			Position: Position{Stream: other, Seq: 1}, StoredAt: consumedInstant(1)}}}, 999)
 	}); err != nil {
 		t.Fatalf("name another log's record: %v", err)
 	}
@@ -182,6 +184,52 @@ func TestTheSweepKeepsTheNewestRecordAtItsBound(t *testing.T) {
 	}
 }
 
+// A GATE'S NAME IS NEVER SWEPT, on any log that has them: whether these rows read an eviction is
+// asked of one a broker brings back from before the last trim. A page's worth of them hides no
+// name behind it from the sweep.
+//
+// Mutations: sweep them like any other; leave out the generation record; keep every name; pass
+// over them after the page is cut.
+func TestTheSweepKeepsTheNameOfEveryGate(t *testing.T) {
+	t.Parallel()
+	const stream = "CREWLET_NAMES_LOG"
+	estate, names := consumedEstate(t, stream)
+	r := &Runner{db: estate, tables: names, domain: gatedProbe{}}
+	opens, _ := gatedOpeners{}.GenerationSubject(1)
+	var held []consumedName
+	for i := range OpsPurgeBatch {
+		held = append(held, consumedName{gate: true, Record: Record{StoredAt: consumedInstant(0),
+			Position: Position{Stream: stream, Seq: uint64(i + 1)}}})
+	}
+	for i, env := range []Envelope{
+		{Kind: "edit", Subject: Subject{Kind: "edit", ID: "x"}},
+		{Kind: "eviction", Subject: Subject{Kind: "eviction", ID: "node-b"}},
+		{Kind: opens.Kind, Subject: opens, Gen: 1},
+		{Kind: "edit", Subject: Subject{Kind: "edit", ID: "y"}, Gen: 1},
+		{Kind: "edit", Subject: Subject{Kind: "edit", ID: "z"}, Gen: 1},
+	} {
+		held = append(held, r.nameOf(Record{Envelope: env, StoredAt: consumedInstant(uint64(i + 1)),
+			Position: Position{Stream: stream, Generation: 1, Seq: uint64(i + 1)}}))
+	}
+	if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
+		return names.writeConsumed(t.Context(), tx, held, 999)
+	}); err != nil {
+		t.Fatalf("name the records: %v", err)
+	}
+	if _, err := r.PurgeConsumed(t.Context(), Position{Stream: stream, Generation: 1, Seq: 9}); err != nil {
+		t.Fatalf("sweep: %v", err)
+	}
+	for seq, kept := range map[uint64]bool{1: false, 2: true, 3: true, 4: false, 5: true} {
+		var named bool
+		if err := estate.Reader().Read(t.Context(), func(tx *sql.Tx) (err error) {
+			named, err = names.consumedRecord(t.Context(), tx, 1, seq, consumedInstant(seq))
+			return err
+		}); err != nil || named != kept {
+			t.Errorf("after the sweep the record at %d is named %v (%v), want %v", seq, named, err, kept)
+		}
+	}
+}
+
 // WHAT A NAME TAKES is what docs/guides/retention.md prices the code log's at: the table
 // travels in every snapshot, a row a record. Most of it is the log's name, once in the row
 // and once in the key. Rows of a log written alone, from a million on.
@@ -205,9 +253,10 @@ func TestANameTakesItsMeasuredBytes(t *testing.T) {
 	}
 	next := uint64(1_000_000)
 	name := func() {
-		records := make([]Record, batch)
+		records := make([]consumedName, batch)
 		for i := range records {
-			records[i] = Record{Position: Position{Stream: stream, Generation: 1, Seq: next}, StoredAt: consumedInstant(next)}
+			records[i] = consumedName{Record: Record{Position: Position{Stream: stream, Generation: 1, Seq: next},
+				StoredAt: consumedInstant(next)}}
 			next++
 		}
 		if err := estate.Tx(t.Context(), func(tx *sql.Tx) error {
@@ -234,6 +283,22 @@ func TestANameTakesItsMeasuredBytes(t *testing.T) {
 type identityProbe struct{ Domain }
 
 func (identityProbe) ClaimsIdentity() bool { return true }
+
+// gatedProbe is a domain whose log has evictions and generation records.
+type gatedProbe struct {
+	identityProbe
+	EvictionProbe
+}
+
+func (gatedProbe) NodeGate(env Envelope) bool { return env.Kind == "eviction" }
+
+func (gatedProbe) Generations() GenerationEncoder { return gatedOpeners{} }
+
+type gatedOpeners struct{ GenerationEncoder }
+
+func (gatedOpeners) GenerationSubject(gen uint32) (Subject, bool) {
+	return Subject{Kind: "generation", ID: strconv.FormatUint(uint64(gen), 10)}, true
+}
 
 // EVERY STATEMENT SEEKS THE TABLE'S ONE INDEX. The table gets a row a record on every log,
 // so one that walked it would cost a boot, an offer and each sweep the whole estate.

@@ -22,7 +22,7 @@ import (
 // dashboard's signed-in sessions, so the template's escaping is the first
 // defence and the policy holds if the escaping is ever wrong.
 //
-// BUILT AT THE FIRST REQUEST THAT RENDERS IT, for [githubAppPage]'s reason:
+// BUILT AT THE FIRST REQUEST THAT RENDERS IT, never at package init:
 // every push's proc-receive hook is this binary, and runs every package's init.
 var slackOAuthPage = sync.OnceValues(func() (*template.Template, string) {
 	page := template.Must(template.New("slack-oauth").Parse(slackOAuthTemplate))

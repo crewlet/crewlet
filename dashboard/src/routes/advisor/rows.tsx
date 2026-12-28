@@ -178,14 +178,6 @@ export function questionAbout(f: AdvisorKeptFinding): string {
   return "What does this finding rest on, does it still hold, and what would its fix change?";
 }
 
-/** Whether the engine builds a change for the finding that Apply re-checks and sends. */
-export function appliable(f: AdvisorKeptFinding): boolean {
-  return (
-    f.state === "open" &&
-    ((f.fix.kind === "config_change" && f.fix.options.length > 0) || f.fix.kind === "api_change")
-  );
-}
-
 /**
  * A finding's one press, labelled with what it does. `subject` names whom it
  * is for where its words alone are the same on every line beside it (the

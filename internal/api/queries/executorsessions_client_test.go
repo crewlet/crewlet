@@ -57,6 +57,9 @@ func TestTheSessionsScreenReadsWhatTheAnswersSend(t *testing.T) {
 				Older: &executorkeep.CapturePlace{LaunchSeq: 1, CaptureSeq: 1}}}}
 	missing := sealedSession(t, store, "ana", gzipText(t, openCodeExport("fix the flake")))
 	missing.EndedAtPosition = statelog.Position{Stream: stubAt.Stream, Generation: 1, Seq: 1}
+	// ITS TURN GAVE ITS WORK TO ANOTHER RUN, which alone sends which.
+	missing.Ending = &executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted, Decision: "handed_over",
+		HandedTo: "t-taker"}
 	if err := backend.Delete(t.Context(), missing.Object.Key.Name()); err != nil {
 		t.Fatal(err)
 	}

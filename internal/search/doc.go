@@ -60,23 +60,24 @@
 // its document's bucket, length and container among it, and what a word is worth
 // is kept beside the postings (kb_terms) rather than counted.
 //
-// Chat, a corpus of millions, keeps a bound ([maxChatPostings]).
+// Chat, a corpus of millions, keeps a bound, and says what it left unread
+// ([ChatCut]).
 //
 // # Shards and the fan-out
 //
-// Every indexed document carries a SHARD, a stable hash of its own identity
-// into 64 buckets, so a re-filed source keeps its bucket. Nothing routes on it:
-// every data node holds every bucket, and it only divides a scan. It stands
-// after the term in the index a list is read through, so a participant reads its
-// own buckets of a list and no others. A coordinator divides the buckets across
-// the live data nodes and merges what comes back BY SCORE, never by rank: a rank
-// says how a document stands in its own slice, so merging ranks would order by
-// placement (a rank 1 on a weak slice would tie with a rank 1 on a strong one).
-// BM25 stays comparable because every node holds the whole corpus: the scan is
-// bucket-limited and the statistics are global. An assignment that does not
-// answer is named (buckets answered, buckets missing, absent nodes), never
-// silently truncated, because a short result is indistinguishable from a short
-// corpus.
+// Every page and work item indexed carries a SHARD, a stable hash of its own
+// identity into 64 buckets, so a re-filed source keeps its bucket. Nothing
+// routes on it: every data node holds every bucket, and it only divides a scan.
+// It stands after the term in the index a list is read through, so a
+// participant reads its own buckets of a list and no others. A coordinator
+// divides the buckets across the live data nodes and merges what comes back BY
+// SCORE, never by rank: a rank says how a document stands in its own slice, so
+// merging ranks would order by placement (a rank 1 on a weak slice would tie
+// with a rank 1 on a strong one). BM25 stays comparable because every node
+// holds the whole corpus: the scan is bucket-limited and the statistics are
+// global. An assignment that does not answer is named (buckets answered,
+// buckets missing, absent nodes), never silently truncated, because a short
+// result is indistinguishable from a short corpus.
 //
 // # The chat index is a second corpus
 //
@@ -90,9 +91,19 @@
 // pruned). A replaced estate is announced ([ChatIndexer.RequestRebuild]) and its
 // index dropped a batch a sweep from a durable mark, since one transaction would
 // hold the node's only writer. A search names the rooms its viewer may see, and
-// one naming none is refused, not read as everything. A frequent term
-// contributes its newest postings, the scan walking its list backwards by UUIDv7
-// id.
+// one naming none is refused, not read as everything.
+//
+// Documents, rooms and speakers are numbered, and a term's list is read through
+// (term, room, document), so a search reads the part of a list its rooms hold,
+// and a document's number says how long ago it was posted. A search reads a word's
+// list from its newest back, a stretch at a time ([chatReach]), as far as
+// [maxChatPostings] allow, or its share of what [chatWholeWords] of them would read
+// in a search of more, and looks the word up in the older messages a rarer word
+// found. So every message posted since then is weighed for it, and an older one that
+// says two common words and nothing rarer is what an answer may miss. IT SAYS SO:
+// [ChatFound.Cut] names the words and the instant, unless no message left unread
+// could be among the best. A question of more than [chatSearchWords] words is
+// answered by its rarest, and by the rest too while those find less than a page.
 //
 // # Plan gates
 //

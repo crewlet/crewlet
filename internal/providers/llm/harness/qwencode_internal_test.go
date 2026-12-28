@@ -92,7 +92,8 @@ func qwenStrings(t *testing.T, doc map[string]any, path string) []string {
 var qwenWebTools = []string{"web_fetch", "web_search"}
 
 // qwenMeasuredTools is every tool name Qwen Code 0.28.4 registers (its
-// ToolNames table), the web tools included.
+// ToolNames table), the web tools included, and prune_tool_result, which 0.31.1
+// offered beside them.
 var qwenMeasuredTools = []string{
 	"advisor", "agent", "artifact", "ask_user_question", "autofix_pr", "create_sub_session",
 	"cron_create", "cron_delete", "cron_list", "display_image", "edit",
@@ -103,7 +104,7 @@ var qwenMeasuredTools = []string{
 	"omni_clip_video", "omni_convert_image", "omni_downsample_audio",
 	"omni_downsample_image", "omni_downscale_video", "omni_extract_audio",
 	"omni_extract_keyframes", "omni_ocr_image", "omni_recall_media_memory",
-	"omni_transcribe_audio", "omni_understand_video_segments", "propose_goal",
+	"omni_transcribe_audio", "omni_understand_video_segments", "propose_goal", "prune_tool_result",
 	"read_file", "read_mcp_resource", "record_artifact", "record_source",
 	"report_findings", "request_shutdown", "run_shell_command", "save_memory",
 	"search_memory", "send_message", "skill", "structured_output", "task_create",
@@ -300,8 +301,8 @@ func qwenProvider(t *testing.T, env map[string]string, overrides map[string]any,
 // QWEN_SYSTEM_MD replaces the whole default. A call sets one and never both:
 // with QWEN_SYSTEM_MD set, the harness ignores the identity file. The seat's text
 // opens with the note that says which prompt is the role, and the side pass's
-// is exactly its instruction. Driven through Complete, so what is checked is
-// the environment a call is handed.
+// is its instruction; both close with what a refused fetch means. Driven through
+// Complete, so what is checked is the environment a call is handed.
 func TestQwenCodeSeatAppendsAndASidePassReplaces(t *testing.T) {
 	t.Parallel()
 	const identity = "You are Agent PM at Nimbus."
@@ -311,9 +312,9 @@ func TestQwenCodeSeatAppendsAndASidePassReplaces(t *testing.T) {
 		want       string
 	}{
 		"a seat at work": {agent: true, take: "QWEN_SYSTEM_IDENTITY_MD", skip: "QWEN_SYSTEM_MD",
-			want: harnessNote + "\n\n" + identity},
+			want: harnessNote + "\n\n" + identity + "\n\n" + webNote},
 		"a side pass": {agent: false, take: "QWEN_SYSTEM_MD", skip: "QWEN_SYSTEM_IDENTITY_MD",
-			want: identity},
+			want: identity + "\n\n" + webNote},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

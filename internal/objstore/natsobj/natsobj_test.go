@@ -12,7 +12,6 @@ import (
 	"io"
 	"maps"
 	"net"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -287,17 +286,7 @@ func TestAListingEndsPastMetadataItCannotRead(t *testing.T) {
 	}
 	// AND IT LEAVES NO CONSUMER BEHIND for the broker to reap later: a
 	// collection lists the bucket every hour.
-	stream, err := client.Stream(t.Context(), natsobj.Stream)
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, err := stream.Info(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.State.Consumers != 0 {
-		t.Fatalf("a finished listing left %d consumers on %s", info.State.Consumers, natsobj.Stream)
-	}
+	leavesNoConsumer(t, client, "a finished listing")
 }
 
 // A DELETE LEAVES NOT ONE MESSAGE — no delete marker in the metadata's place —
@@ -327,9 +316,7 @@ func TestADeleteLeavesNoMessage(t *testing.T) {
 	if got := messages(t, client); got != 0 {
 		t.Fatalf("a deleted object left %d messages in %s", got, natsobj.Stream)
 	}
-	if got := consumers(t, client); got != 0 {
-		t.Fatalf("a closed get left %d consumers on %s", got, natsobj.Stream)
-	}
+	leavesNoConsumer(t, client, "a closed get")
 }
 
 // A DELETE REMOVES NOTHING WRITTEN AFTER THE METADATA IT READ: its purge is
@@ -573,9 +560,7 @@ func TestARangeIsFoundByTheMessagesOwnSizes(t *testing.T) {
 			t.Fatalf("Get(%d, %d) = %q, %v; want %q", c.off, c.n, got, err, data[c.off:end])
 		}
 	}
-	if got := consumers(t, client); got != 0 {
-		t.Fatalf("ranged gets left %d consumers", got)
-	}
+	leavesNoConsumer(t, client, "the ranged gets")
 }
 
 // AN OBJECT WHOSE PIECES ARE GONE ENDS BEFORE IT BEGINS — which the store
@@ -680,9 +665,7 @@ func TestAListingWhoseConsumerIsLostFinishesOnItsReplacement(t *testing.T) {
 		t.Fatalf("the listing's last names came from %v, and its consumer %v was deleted "+
 			"under the tenth: nothing stages the replacement this case is for", last, deleted)
 	}
-	if got := consumers(t, client); got != 0 {
-		t.Fatalf("a listing that replaced its consumer left %d behind", got)
-	}
+	leavesNoConsumer(t, client, "a listing that replaced its consumer")
 }
 
 // lostConsumerBound is the most a consumer lost under a read may cost it: the
@@ -851,9 +834,7 @@ func TestAReadWhoseFirstPullNeverArrivedRemakesItsConsumer(t *testing.T) {
 				t.Fatalf("the read made %d consumers, want its own %d and the deaf one's remake",
 					made, c.makes)
 			}
-			if left := consumers(t, client); left != 0 {
-				t.Fatalf("the read left %d consumers behind, the deaf one among them", left)
-			}
+			leavesNoConsumer(t, client, "the read whose first pull never arrived")
 		})
 	}
 }
@@ -883,9 +864,7 @@ func TestAReadRemakesAnUnpulledConsumerOnlySoOften(t *testing.T) {
 		t.Fatalf("the get made %d consumers in %v, want %d: the first and %d remakes",
 			made, wait, want, natsobj.FirstPullRemakes)
 	}
-	if left := consumers(t, client); left != 0 {
-		t.Fatalf("the get left %d consumers behind", left)
-	}
+	leavesNoConsumer(t, client, "the get")
 }
 
 // A READ WHOSE CLIENT SKIPPED A PULL GOES ON A SECOND LATER, not two
@@ -920,9 +899,7 @@ func TestAReadWhoseClientSkippedAPullGoesOn(t *testing.T) {
 	if skipped := skip.skipped.Load(); skipped != 1 {
 		t.Fatalf("%d waits were spent hearing nothing, want the one this case is for", skipped)
 	}
-	if left := consumers(t, client); left != 0 {
-		t.Fatalf("the read left %d consumers behind", left)
-	}
+	leavesNoConsumer(t, client, "the read")
 }
 
 // A READ ON A REPLICA BEHIND THE STREAM'S LEADER READS WHAT THE LEADER HOLDS.
@@ -974,9 +951,7 @@ func TestAReadOnAReplicaBehindTheLeaderReadsWhatTheLeaderHolds(t *testing.T) {
 				t.Fatalf("the read made %d consumers, want %d: the one behind the leader and "+
 					"what read on past it", made, c.makes)
 			}
-			if left := consumers(t, client); left != 0 {
-				t.Fatalf("the read left %d consumers behind", left)
-			}
+			leavesNoConsumer(t, client, "the read")
 		})
 	}
 }
@@ -1042,9 +1017,7 @@ func TestAListingOnAReplicaBehindTheLeaderNamesWhatTheLeaderHeld(t *testing.T) {
 			if err != nil {
 				t.Fatalf("Pending over a listing behind the leader: %v", err)
 			}
-			if left := consumers(t, client); left != 0 {
-				t.Fatalf("the listings left %d consumers behind", left)
-			}
+			leavesNoConsumer(t, client, "the listings")
 		})
 	}
 }
@@ -1073,9 +1046,7 @@ func TestAReadThatStaysBehindTheLeaderAsksAgainOnlySoOften(t *testing.T) {
 		t.Fatalf("the get made %d consumers in %d quiet seconds, want the first, one at once "+
 			"and one a quiet second apart: %d at most", made, pauses, most)
 	}
-	if left := consumers(t, client); left != 0 {
-		t.Fatalf("the get left %d consumers behind", left)
-	}
+	leavesNoConsumer(t, client, "the get")
 }
 
 // lastSeq is the newest sequence the bucket's stream has stored.
@@ -1425,18 +1396,30 @@ func replacedBy(t *testing.T, client jetstream.JetStream, deleted []string) {
 		"from no replacement", now, deleted)
 }
 
-// consumers is how many consumers the bucket's stream has.
-func consumers(t *testing.T, client jetstream.JetStream) int {
+// leavesNoConsumer waits for the bucket's stream to have none: a read has its own
+// removed and waits for no answer ([jsapi.API.Discard]), and the broker takes a
+// removal and a question about the stream off two queues. One it was not asked to
+// remove stays for minutes, well past the wait.
+func leavesNoConsumer(t *testing.T, client jetstream.JetStream, what string) {
 	t.Helper()
 	stream, err := client.Stream(t.Context(), natsobj.Stream)
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := stream.Info(t.Context())
-	if err != nil {
-		t.Fatal(err)
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		info, err := stream.Info(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.State.Consumers == 0 {
+			return
+		}
+		if time.Until(deadline) <= 0 { //fixedwait:measure a poll's own deadline
+			t.Fatalf("%s left %d consumers on %s", what, info.State.Consumers, natsobj.Stream)
+		}
+		time.Sleep(5 * time.Millisecond) //fixedwait:liveness
 	}
-	return info.State.Consumers
 }
 
 // deadline is a context fit for a read.
@@ -1982,19 +1965,21 @@ func TestEveryReadOpenMakesIsAskedAgainAtTheReadTerm(t *testing.T) {
 // guard sits under.
 const readOpenPatience = 20 * time.Second
 
-// A BUCKET REPLICATED BELOW THIS NODE IS REFUSED, BY THE SETTING, as the queue
-// refuses such a stream: an upload acknowledged there would prove fewer copies
-// than stream.replicas promises, and nothing here rewrites a bucket that
-// exists to make it match.
-func TestABucketReplicatedBelowThisNodeIsRefused(t *testing.T) {
+// A BUCKET THAT IS THERE KEEPS ITS COPIES WHATEVER A NODE'S FILE SAYS, and the node opens it: how many there are is the whole
+// fleet's to say, which changes it while its nodes run.
+//
+// Mutations: refuse a bucket kept in fewer copies than this node would make it with; write this node's own number.
+func TestABucketKeepsItsCopiesWhateverANodesFileSays(t *testing.T) {
 	t.Parallel()
 	c := memberClient(t)
 	open(t, c)
-
-	_, err := natsobj.Open(t.Context(), c, natsobj.Config{MaxBytes: testCeiling, Replicas: 3})
-	if err == nil || !strings.Contains(err.Error(), "stream.replicas") {
-		t.Fatalf("a node configured for three copies opened a bucket kept at "+
-			"one: %v — want a refusal naming stream.replicas", err)
+	openWith(t, c, natsobj.Config{MaxBytes: testCeiling, Replicas: 3})
+	s, err := c.Stream(t.Context(), natsobj.Stream)
+	if err != nil {
+		t.Fatalf("read the bucket's stream: %v", err)
+	}
+	if got := s.CachedInfo().Config.Replicas; got != 1 {
+		t.Errorf("the bucket came to be kept in %d copies", got)
 	}
 }
 
@@ -2438,7 +2423,7 @@ func TestABucketThatHoldsNoCeilingTakesAnExplicitReservation(t *testing.T) {
 }
 
 // OPENING A BUCKET THAT EXISTS KEEPS THE CEILING IT HOLDS, whatever this node
-// was configured with: raising it is [natsobj.Backend.Raise]'s.
+// was configured with: the whole fleet is set to another.
 func TestABucketThatExistsKeepsItsCeiling(t *testing.T) {
 	t.Parallel()
 	c := memberClient(t)
@@ -2456,114 +2441,6 @@ func TestABucketThatExistsKeepsItsCeiling(t *testing.T) {
 	if usage.MaxBytes != 2*testCeiling {
 		t.Fatalf("the bucket reports a ceiling of %d, want the %d it was created with", usage.MaxBytes, 2*testCeiling)
 	}
-}
-
-// A RAISE LIFTS THE RESERVATION AND NOTHING ELSE: one stream update, every
-// other field of the stream as it was, and what the bucket held reads back.
-func TestARaiseLiftsTheReservationAndNothingElse(t *testing.T) {
-	t.Parallel()
-	c := memberClient(t)
-	w := &bucketJS{JetStream: c}
-	b := openWith(t, w, natsobj.Config{MaxBytes: testCeiling, Replicas: 1})
-	store, err := objstore.NewStore(b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := []byte("kept through the raise")
-	o, err := store.Put(t.Context(), bytes.NewReader(body), int64(len(body)), objstore.PutMeta{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	before, opened := bucketConfig(t, c), len(w.sent())
-	raised, err := b.Raise(t.Context(), 3*testCeiling)
-	if err != nil || raised != 3*testCeiling {
-		t.Fatalf("Raise answered %d, %v; want the %d asked for", raised, err, 3*testCeiling)
-	}
-	if sent := w.sent()[opened:]; !slices.Equal(sent, []string{"update stream"}) {
-		t.Errorf("the raise sent %v; want the one stream update", sent)
-	}
-	after := bucketConfig(t, c)
-	before.MaxBytes = 3 * testCeiling
-	if !reflect.DeepEqual(after, before) {
-		t.Errorf("the raise changed more than the reservation:\nbefore %+v\nafter  %+v", before, after)
-	}
-	usage, err := b.Usage(t.Context())
-	if err != nil || usage.MaxBytes != 3*testCeiling {
-		t.Fatalf("Usage answered %+v, %v; want the raised %d", usage, err, 3*testCeiling)
-	}
-	rc, err := store.Open(deadline(t), o)
-	if err != nil {
-		t.Fatalf("an object stored before the raise does not open: %v", err)
-	}
-	got, err := io.ReadAll(rc)
-	_ = rc.Close()
-	if err != nil || !bytes.Equal(got, body) {
-		t.Fatalf("read back %q, %v; want what was stored before the raise", got, err)
-	}
-}
-
-// A RAISE NEVER LOWERS: a figure at or under the reservation sends nothing and
-// answers the reservation the bucket keeps.
-func TestARaiseNeverLowersTheReservation(t *testing.T) {
-	t.Parallel()
-	c := memberClient(t)
-	w := &bucketJS{JetStream: c}
-	b := openWith(t, w, natsobj.Config{MaxBytes: 2 * testCeiling, Replicas: 1})
-	opened := len(w.sent())
-	for _, target := range []int64{2 * testCeiling, testCeiling} {
-		held, err := b.Raise(t.Context(), target)
-		if err != nil || held != 2*testCeiling {
-			t.Errorf("Raise to %d answered %d, %v; want the %d kept", target, held, err, 2*testCeiling)
-		}
-	}
-	if sent := w.sent()[opened:]; len(sent) != 0 {
-		t.Errorf("a raise to no more than the reservation sent %v", sent)
-	}
-	if got := bucketConfig(t, c).MaxBytes; got != 2*testCeiling {
-		t.Fatalf("the bucket holds %d, want the %d it was created with", got, 2*testCeiling)
-	}
-}
-
-// A RAISE THE BROKER CANNOT RESERVE IS ErrNoRoom, and the bucket keeps the
-// reservation it held.
-func TestARaiseTheBrokerCannotReserveIsNoRoom(t *testing.T) {
-	t.Parallel()
-	c := memberClient(t)
-	b := openWith(t, c, natsobj.Config{MaxBytes: testCeiling, Replicas: 1})
-	held, err := b.Raise(t.Context(), 2*brokertest.StoreMaxBytes)
-	if !errors.Is(err, natsobj.ErrNoRoom) {
-		t.Fatalf("a raise past the broker's limit answered %v, want ErrNoRoom", err)
-	}
-	if held != testCeiling || bucketConfig(t, c).MaxBytes != testCeiling {
-		t.Fatalf("a refused raise left %d (the stream holds %d), want the %d kept",
-			held, bucketConfig(t, c).MaxBytes, testCeiling)
-	}
-}
-
-// A SEALED BUCKET IS NEVER RAISED: its files moved to another store.
-func TestASealedBucketIsNeverRaised(t *testing.T) {
-	t.Parallel()
-	c := memberClient(t)
-	b := openWith(t, c, natsobj.Config{MaxBytes: testCeiling, Replicas: 1})
-	if err := b.Seal(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := b.Raise(t.Context(), 2*testCeiling); !errors.Is(err, natsobj.ErrSealed) {
-		t.Fatalf("a raise of a sealed bucket answered %v, want ErrSealed", err)
-	}
-	if got := bucketConfig(t, c).MaxBytes; got != testCeiling {
-		t.Fatalf("the sealed bucket holds %d, want the %d it was sealed at", got, testCeiling)
-	}
-}
-
-// bucketConfig is the bucket's stream configuration as the broker holds it.
-func bucketConfig(t *testing.T, c jetstream.JetStream) jetstream.StreamConfig {
-	t.Helper()
-	stream, err := c.Stream(t.Context(), natsobj.Stream)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return stream.CachedInfo().Config
 }
 
 // A FULL BUCKET LEAVES THE COORDINATION REMAINDER: a put past its reservation
@@ -2597,8 +2474,8 @@ func TestAFullBucketLeavesTheCoordinationRemainder(t *testing.T) {
 	if full.Remedy != natsobj.FullRemedy {
 		t.Errorf("a full bucket named the room %q, want the bucket's own, %q", full.Remedy, natsobj.FullRemedy)
 	}
-	if !strings.HasPrefix(full.Remedy, "an operator makes room: raises store.objects.nats_max_bytes") {
-		t.Errorf("a full bucket's room does not lead with the setting every node can raise: %q", full.Remedy)
+	if !strings.HasPrefix(full.Remedy, "an operator makes room: gives the bucket more (crewlet fleet set store.objects.nats_max_bytes=") {
+		t.Errorf("a full bucket's room does not lead with what gives it more: %q", full.Remedy)
 	}
 	usage, err := b.Usage(t.Context())
 	if err != nil {

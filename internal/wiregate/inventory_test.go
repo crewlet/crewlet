@@ -109,7 +109,6 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/coord": {
 		"ChatReadState.revision", "InsightRecord.answer", "InsightRecord.attempts",
-		"MaintenanceOperation.observed_max_bytes",
 	},
 	"internal/doclet": {
 		"Container.chart_epoch", "PageChange.quiet", "Summary.children", "Summary.folder",
@@ -158,9 +157,6 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/executorkeep": {
 		"Ending.delivered", "Ending.delivery_unknown", "Ending.went_on",
-	},
-	"internal/github": {
-		"Manifest.setup_on_update",
 	},
 	"internal/gitlet": {
 		"BlameCommit.author_bytes", "BlameCommit.author_email_bytes", "BlameCommit.committer_bytes",
@@ -246,10 +242,11 @@ var omittedInventory = map[string][]string{
 		"TaskLink.key_collision",
 	},
 	"internal/seataccess": {
-		"BoxLine.tool", "GrantEntry.max_hours", "GrantEntry.write", "LaneAnswer.administers",
-		"LaneView.lookup_more", "Level.administers", "Level.custom", "Notice.replace_key",
-		"Observed.credential_gone", "Options.multiple", "Options.releasable", "Options.rotatable",
+		"GrantEntry.max_hours", "GrantEntry.write", "LaneAnswer.administers",
+		"LaneView.lookup_more", "Level.administers", "Level.custom",
+		"Observed.credential_gone", "Options.levelled", "Options.multiple", "Options.rotatable",
 		"Options.scope_live", "Options.scope_open", "Options.scope_required", "Options.scoped",
+		"Options.signed_in",
 		"PermissionSpec.administers_on_write", "PermissionSpec.write_only", "PlanAnswer.step_up",
 		"SeatAnswer.departed", "SeatPlan.step_up", "SeatReview.at_least", "Step.drift",
 	},
@@ -259,7 +256,6 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/statelog": {
 		"DomainReport.evictions_unreadable", "DomainReport.max_bytes", "DomainReport.reserve_bytes",
-		"MaintenanceReport.acks_unread", "MaintenanceReport.admissions_unread",
 		"NodeDomainReport.deferred", "NodeDomainReport.log_diverged", "SnapshotReport.bytes",
 	},
 	"internal/store": {

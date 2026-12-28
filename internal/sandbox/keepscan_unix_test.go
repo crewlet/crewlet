@@ -94,7 +94,7 @@ func TestBothKeepScansRemoveTheSameFiles(t *testing.T) {
 
 	t.Run("the host's", func(t *testing.T) {
 		t.Parallel()
-		removed, _, err := homecache.Scrub(home(t), secrets)
+		removed, _, err := homecache.Scrub(t.Context(), home(t), secrets)
 		if err != nil {
 			t.Fatal(err)
 		}

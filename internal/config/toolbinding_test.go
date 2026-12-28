@@ -30,29 +30,13 @@ func TestRecognisedServersReadTheirOwnKeys(t *testing.T) {
 		server config.MCPServer
 		want   []config.BoundSeatKey
 	}{
-		"Datadog's remote server": {remote("dd", "https://mcp.datadoghq.com/v1/mcp"),
-			[]config.BoundSeatKey{bound("datadog", "APP_KEY", "DD_APPLICATION_KEY", "")}},
-		"Datadog's remote server on another site": {remote("dd", "https://mcp.us5.datadoghq.com/v1/mcp"),
-			[]config.BoundSeatKey{bound("datadog", "APP_KEY", "DD_APPLICATION_KEY", "")}},
-		"Datadog's government site": {remote("dd", "https://mcp.ddog-gov.com/v1/mcp"),
-			[]config.BoundSeatKey{bound("datadog", "APP_KEY", "DD_APPLICATION_KEY", "")}},
-		"Datadog's EU site": {remote("dd", "https://mcp.datadoghq.eu/v1/mcp"),
-			[]config.BoundSeatKey{bound("datadog", "APP_KEY", "DD_APPLICATION_KEY", "")}},
-		// A SEAT'S KEY GOES ONLY TO A DATADOG SITE: a host that merely
-		// contains a site's name is somebody else's server.
-		"a host that ends in a site's name":  {remote("dd", "https://mcp.datadoghq.com.example.net/v1/mcp"), nil},
-		"a host that contains a site's name": {remote("dd", "https://evil-datadoghq.com/v1/mcp"), nil},
-		"a site's name as a subdomain":       {remote("dd", "https://datadoghq.evil.example/v1/mcp"), nil},
-		"GitHub's remote server": {remote("gh", "https://api.githubcopilot.com/mcp/"),
-			[]config.BoundSeatKey{bound("github", "APP_TOKEN", "Authorization", "Bearer ")}},
-		"GitHub's local server": {stdio("gh", "docker", "run", "-i", "ghcr.io/github/github-mcp-server"),
-			[]config.BoundSeatKey{bound("github", "APP_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN", "")}},
-		"glab": {stdio("gl", "glab", "mcp", "serve"),
-			[]config.BoundSeatKey{bound("gitlab", "TOKEN", "GITLAB_TOKEN", "")}},
-		"glab at a full path": {stdio("gl", "/usr/local/bin/glab", "mcp", "serve"),
-			[]config.BoundSeatKey{bound("gitlab", "TOKEN", "GITLAB_TOKEN", "")}},
-		"GitLab's community server": {stdio("gl", "npx", "-y", "@modelcontextprotocol/server-gitlab"),
-			[]config.BoundSeatKey{bound("gitlab", "TOKEN", "GITLAB_PERSONAL_ACCESS_TOKEN", "")}},
+		"Google's Monitoring server": {remote("metrics", "https://monitoring.googleapis.com/mcp"),
+			[]config.BoundSeatKey{bound("google_cloud", "ACCESS_TOKEN", "Authorization", "Bearer ")}},
+		// A SEAT'S TOKEN GOES ONLY TO THE VENDOR'S OWN HOST: one that merely
+		// contains its name is somebody else's server.
+		"a host that ends in the vendor's name":  {remote("metrics", "https://monitoring.googleapis.com.example.net/mcp"), nil},
+		"a host that contains the vendor's name": {remote("metrics", "https://evil-monitoring.googleapis.com/mcp"), nil},
+		"the vendor's name as a subdomain":       {remote("metrics", "https://monitoring.googleapis.com.evil.example/mcp"), nil},
 		"slack-mcp-server": {stdio("chat", "npx", "-y", "slack-mcp-server@latest", "--transport", "stdio"),
 			[]config.BoundSeatKey{bound("slack", "BOT_TOKEN", "SLACK_MCP_XOXB_TOKEN", "")}},
 		"mcp-atlassian, both fields for both products": {stdio("atl", "docker", "run", "-i", "ghcr.io/sooperset/mcp-atlassian:latest"),
@@ -66,7 +50,7 @@ func TestRecognisedServersReadTheirOwnKeys(t *testing.T) {
 			t.Errorf("%s: bindings %+v, want %+v", name, got, tc.want)
 		}
 	}
-	shared := remote("dd", "https://mcp.datadoghq.com/v1/mcp")
+	shared := stdio("chat", "slack-mcp-server")
 	shared.Shared = org.On()
 	if got := shared.SeatBindings(); got != nil {
 		t.Errorf("a shared server reads a seat's credential: %+v", got)
@@ -123,7 +107,7 @@ func TestASeatCredentialDeclarationIsChecked(t *testing.T) {
 		}
 	}
 	ok := "  - {name: x, transport: http, url: \"https://mcp.example.com/\", shared: false, " +
-		"seat_credentials: [{kind: gitlab, key: Private-Token, as: header}]}\n"
+		"seat_credentials: [{kind: slack, key: X-Token, as: header}]}\n"
 	if _, err := config.ParseCompany([]byte(doc(ok))); err != nil {
 		t.Errorf("a well-formed declaration was refused: %v", err)
 	}
@@ -173,16 +157,17 @@ func TestTheSeatsCredentialIsBoundToEveryServerThatReadsIt(t *testing.T) {
 // one it recognises, one that declares, and a shared one are not.
 func TestUnboundSeatServersAreTheOnesThatActAsNobody(t *testing.T) {
 	t.Parallel()
-	declared := stdio("datadog", "my-dd")
-	declared.SeatCredentials = []config.SeatCredential{{Kind: "datadog", Key: "DD_KEY"}}
+	declared := stdio("atlassian", "my-atlassian")
+	declared.SeatCredentials = []config.SeatCredential{{Kind: "atlassian", Key: "ATLASSIAN_KEY"}}
+	google := config.SeatServerName("google_cloud")
 	shared := stdio("jira", "my-jira")
 	shared.Shared = org.On()
 	cfg := &config.Company{MCPServers: []config.MCPServer{
-		stdio("gitlab", "my-gitlab"), stdio("confluence", "my-wiki"), declared, shared,
+		stdio(google, "my-google"), stdio("confluence", "my-wiki"), declared, shared,
 		stdio("slack", "npx", "slack-mcp-server"),
 	}}
 	for kind, want := range map[string][]string{
-		"gitlab": {"gitlab"}, "atlassian": {"confluence"}, "datadog": nil, "slack": nil,
+		"google_cloud": {google}, "atlassian": {"confluence"}, "digitalocean": nil, "slack": nil,
 	} {
 		if got := cfg.UnboundSeatServers(kind); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: unbound %v, want %v", kind, got, want)
@@ -201,23 +186,24 @@ func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
 	cfg := &config.Company{
 		Name: "acme",
 		Integrations: config.Integrations{
-			Slack:   &config.Slack{},
-			Datadog: &config.Datadog{},
+			Slack:     &config.Slack{},
+			Atlassian: &config.Atlassian{Deployment: config.AtlassianDataCenter},
+			Jira:      &config.Jira{URL: "https://jira.example.com", Token: "${JIRA_TOKEN}"},
 		},
 		MCPServers: []config.MCPServer{
 			stdio("chat", "npx", "-y", "slack-mcp-server@latest", "--transport", "stdio"),
-			remote("dd", "https://mcp.datadoghq.com/v1/mcp"),
+			stdio("tracker", "uvx", "mcp-atlassian"),
 		},
 		Roles: []config.Role{{
 			Name: "SRE", Handle: "sre",
-			MCPEnv: map[string]map[string]string{"dd": {"DD_APPLICATION_KEY": "${SRE_OWN_DD_KEY}"}},
+			MCPEnv: map[string]map[string]string{"tracker": {"JIRA_API_TOKEN": "${SRE_OWN_JIRA_TOKEN}"}},
 			Integrations: config.RoleIntegrations{
-				Slack:   &config.RoleSlack{Enabled: &on, BotToken: "${SRE_SLACK_TOKEN}"},
-				Datadog: &config.RoleDatadog{Enabled: &on},
+				Slack: &config.RoleSlack{Enabled: &on, BotToken: "${SRE_SLACK_TOKEN}"},
+				Jira:  &config.RoleJira{Enabled: &on},
 			},
 		}},
 	}
-	if mode := cfg.SeatCredentialMode("slack", false); mode != config.SeatCredentialExternal {
+	if mode := cfg.SeatCredentialMode("slack"); mode != config.SeatCredentialExternal {
 		t.Fatalf("the fixture's Slack is %q, want external", mode)
 	}
 	o, err := cfg.Organization()
@@ -228,8 +214,8 @@ func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
 	if got := sre.MCPEnv["chat"]["SLACK_MCP_XOXB_TOKEN"]; got != "${SRE_SLACK_TOKEN}" {
 		t.Errorf("the Slack server reads %q, want the seat's own bot token", got)
 	}
-	if got := sre.MCPEnv["dd"]["DD_APPLICATION_KEY"]; got != "${SRE_OWN_DD_KEY}" {
-		t.Errorf("the Datadog server reads %q, want the seat's own value left alone", got)
+	if got := sre.MCPEnv["tracker"]["JIRA_API_TOKEN"]; got != "${SRE_OWN_JIRA_TOKEN}" {
+		t.Errorf("the Jira server reads %q, want the seat's own value left alone", got)
 	}
 }
 
@@ -241,31 +227,25 @@ func TestAnExternalCredentialIsBoundFromWhereTheSeatNamesIt(t *testing.T) {
 func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
-	declared := stdio("metrics", "my-datadog-server")
-	declared.SeatCredentials = []config.SeatCredential{{Kind: "datadog", Key: "DD_APPLICATION_KEY"}}
+	declared := stdio("room", "my-chat-server")
+	declared.SeatCredentials = []config.SeatCredential{{Kind: "slack", Key: "CHAT_TOKEN"}}
 	cfg := &config.Company{
-		Name: "acme",
-		Integrations: config.Integrations{
-			Cloudflare: &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
-				AccountID: "0123456789abcdef0123456789abcdef", APIToken: "${CLOUDFLARE_API_TOKEN}"}},
-			Datadog: &config.Datadog{Enabled: true, Provisioning: &config.DatadogProvisioning{
-				Site: "datadoghq.com", APIKey: "${DD_API_KEY}", AppKey: "${DD_APP_KEY}"}},
-		},
+		Name:         "acme",
+		Integrations: config.Integrations{Slack: &config.Slack{AppConfigToken: "${SLACK_APP_CONFIG_TOKEN}"}},
 		Roles: []config.Role{
-			{Name: "SRE", Handle: "sre", MCPEnv: map[string]map[string]string{"cloudflare": {"X-Team": "edge"}},
+			{Name: "SRE", Handle: "sre", MCPEnv: map[string]map[string]string{"slack": {"SLACK_MCP_ADD_MESSAGE_TOOL": "true"}},
 				Integrations: config.RoleIntegrations{
-					Cloudflare: &config.RoleCloudflare{Enabled: &on}, Datadog: &config.RoleDatadog{Enabled: &on}}},
+					Slack: &config.RoleSlack{Enabled: &on}}},
 			{Name: "Designer", Handle: "designer", Integrations: config.RoleIntegrations{
-				Cloudflare: &config.RoleCloudflare{Enabled: &off}, Datadog: &config.RoleDatadog{Enabled: &off}}},
+				Slack: &config.RoleSlack{Enabled: &off}}},
 		},
 	}
 	for _, tc := range []struct {
 		entry      config.MCPServer
 		key, bound string
 	}{
-		{remote("cloudflare", "https://mcp.cloudflare.com/mcp"), "Authorization",
-			"Bearer ${" + envref.SealedName("cloudflare", "API_TOKEN", "sre") + "}"},
-		{declared, "DD_APPLICATION_KEY", "${" + envref.SealedName("datadog", "APP_KEY", "sre") + "}"},
+		{stdio("slack", "slack-mcp-server"), "SLACK_MCP_XOXB_TOKEN", "${" + envref.SealedName("slack", "BOT_TOKEN", "sre") + "}"},
+		{declared, "CHAT_TOKEN", "${" + envref.SealedName("slack", "BOT_TOKEN", "sre") + "}"},
 	} {
 		got := cfg.SeatToolEnv(&tc.entry, "sre")
 		if got[tc.key] != tc.bound {
@@ -284,7 +264,7 @@ func TestASeatsBlockForAnUnsavedEntryIsTheOneItsSaveBinds(t *testing.T) {
 			t.Errorf("%s: a seat that is off was bound: %v", tc.entry.Name, got)
 		}
 	}
-	if got := cfg.SeatToolEnv(new(remote("cloudflare", "https://mcp.cloudflare.com/mcp")), "sre"); got["X-Team"] != "edge" {
+	if got := cfg.SeatToolEnv(new(stdio("slack", "slack-mcp-server")), "sre"); got["SLACK_MCP_ADD_MESSAGE_TOOL"] != "true" {
 		t.Errorf("the seat's own value was dropped: %v", got)
 	}
 	if len(cfg.MCPServers) != 0 {

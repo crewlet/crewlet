@@ -24,12 +24,12 @@ import (
 func (p *Provider) toolCompletion(
 	ctx context.Context, res *rawResult, usageDoc string, t *toolRun, connected bool,
 ) (*llm.Completion, error) {
-	p.observeLimits(res.stdout, p.now())
+	p.observeLimits(res.Stdout, p.now())
 	out, read := t.reader.stdoutResult()
 	if !read {
-		out = extract(p.profile.Routed(), res.stdout)
+		out = extract(p.profile.Routed(), res.Stdout)
 	}
-	failed := res.exitCode != 0 || out.failed
+	failed := res.ExitCode != 0 || out.failed
 	if outcome := out.applyUsageReport(p.profile, usageDoc); outcome.unreadable() && !failed {
 		log.WarnContext(ctx, "harness_usage_report_unreadable", "provider", p.key,
 			"agent", p.harness, "source", usageSource(p.profile), "reason", outcome.String(),
@@ -66,13 +66,16 @@ func (p *Provider) toolCompletion(
 		events = joinDetail("it never listed the seat's tools", events)
 	}
 
+	if hit, ok := p.spentPlan(res.spentLine); ok {
+		return nil, p.classified(ctx, hit, hit.Said)
+	}
 	switch {
 	case res.failureMarker != "":
-		return nil, p.confinementFailed(res.failureMarker, res.stderr)
+		return nil, p.confinementFailed(res.failureMarker, res.Stderr)
 	case res.timedOut:
 		return nil, p.fail(llm.KindTimeout, fmt.Errorf("the model worked longer than %s without "+
 			"calling a tool or answering — raise timeout_seconds if this model legitimately "+
-			"reasons for longer%s", p.timeout, failureDetail(res.stderr, events)))
+			"reasons for longer%s", p.timeout, failureDetail(res.Stderr, events)))
 	case res.stopped:
 		// The host ended the run: whatever the harness's exit says is the
 		// signal's doing. No stop reason — the run ending was the host's.
@@ -81,17 +84,22 @@ func (p *Provider) toolCompletion(
 		// The run's loop was its harness's server's, and the run was aborted
 		// when it went: whatever the run's own exit says is that.
 		return nil, p.fail(llm.KindServer, fmt.Errorf("the %s harness's server exited %d during the run%s",
-			p.harness, t.server.exitCode, failureDetail(res.stderr, events)))
+			p.harness, t.server.exitCode, failureDetail(res.Stderr, events)))
+	}
+	if p.box != nil && !res.Exited && res.Cause == nil && res.WaitErr != nil {
+		// Its box went, and nobody ended it: the exit it has is made up.
+		return nil, p.fail(llm.KindServer, fmt.Errorf("the %s harness ran, and %w%s",
+			p.harness, res.WaitErr, failureDetail(res.Stderr, events)))
 	}
 	// A RUN THE ENGINE ENDED OVER ITS OUTPUT is refused whether or not its
-	// record was read: an answer past its bound, a stream that ran maxOutput
+	// record was read: an answer past its bound, a stream that ran as far
 	// ahead of the engine's reading, a volume that would not keep the room
 	// ahead. Before the cap and the markers, which would read the engine's
 	// kill as the harness's own exit.
-	if res.cut != nil {
+	if res.Cut != nil {
 		return nil, p.fail(llm.KindServer, fmt.Errorf("the %s harness's run was cut short: %w: run "+
 			"`crewlet llm doctor %s` to see what it printed%s",
-			p.harness, res.cut, p.key, failureDetail(res.stderr, events)))
+			p.harness, res.Cut, p.key, failureDetail(res.Stderr, events)))
 	}
 	if p.capped(res, t.reader) {
 		return completion(llm.StopCap), nil
@@ -99,38 +107,38 @@ func (p *Provider) toolCompletion(
 	// The harness's own words where they stand: the answer it located and
 	// stderr — never the whole of stdout, which is the tools' words too.
 	if hit, ok := classifyMarkers(p.profile, harnessOutput{
-		said: out.text, stdout: res.stdout, stderr: res.stderr, record: res.record, failed: failed,
+		said: out.text, stdout: res.Stdout, stderr: res.Stderr, record: res.record, failed: failed,
 		events: t.reader.failureLines(), at: p.now(),
 	}); ok {
-		return nil, p.classified(ctx, hit, nonEmpty(hit.Said, firstLine(out.text, res.stderr)))
+		return nil, p.classified(ctx, hit, nonEmpty(hit.Said, firstLine(out.text, res.Stderr)))
 	}
 	// A failure the profile names says why the run never reached its server
 	// (a harness that refuses a run before it starts one); unnamed, not
 	// reaching it is the news.
 	if failed && out.says != "" {
-		return nil, p.fail(llm.KindServer, fmt.Errorf("%s%s", failedRun(p.harness, res.exitCode, out.says),
-			failureDetail(res.stderr, events)))
+		return nil, p.fail(llm.KindServer, fmt.Errorf("%s%s", failedRun(p.harness, res.ExitCode, out.says),
+			failureDetail(res.Stderr, events)))
 	}
 	if !connected {
 		return nil, p.fail(llm.KindServer, fmt.Errorf("the %s harness never reached the seat's tools: "+
 			"it did not list the crewlet server's tools, so the profile's mcp block does not "+
 			"match the installed harness or the relay could not start — run `crewlet llm doctor %s`%s",
-			p.harness, p.key, failureDetail(res.stderr, t.reader.failureDetail())))
+			p.harness, p.key, failureDetail(res.Stderr, t.reader.failureDetail())))
 	}
 	if failed {
-		what := failedRun(p.harness, res.exitCode, out.says)
-		return nil, p.fail(llm.KindServer, fmt.Errorf("%s%s", what, failureDetail(res.stderr, events)))
+		what := failedRun(p.harness, res.ExitCode, out.says)
+		return nil, p.fail(llm.KindServer, fmt.Errorf("%s%s", what, failureDetail(res.Stderr, events)))
 	}
-	if why := res.unfinished(); why != "" {
+	if why := res.Unfinished(); why != "" {
 		return nil, p.fail(llm.KindServer, fmt.Errorf("the %s harness exited 0, but %s%s",
-			p.harness, why, failureDetail(res.stderr, events)))
+			p.harness, why, failureDetail(res.Stderr, events)))
 	}
 	if !observed && !out.located {
 		// THE PROFILE HAS DRIFTED FROM THE HARNESS — see [Provider.completion] —
 		// said by the record's shape, never its lines.
-		if strings.TrimSpace(res.stdout) == "" {
+		if strings.TrimSpace(res.Stdout) == "" {
 			return nil, p.fail(llm.KindServer, fmt.Errorf(
-				"the %s harness exited 0 but printed nothing at all%s", p.harness, stderrDetail(res.stderr)))
+				"the %s harness exited 0 but printed nothing at all%s", p.harness, stderrDetail(res.Stderr)))
 		}
 		return nil, p.fail(llm.KindServer, fmt.Errorf(
 			"the %s harness's record showed no model request and none of the text_paths this "+
@@ -164,7 +172,7 @@ func (p *Provider) capped(res *rawResult, reader *recordReader) bool {
 	if c == nil {
 		return false
 	}
-	if c.ExitCode != nil && res.exitCode != *c.ExitCode {
+	if c.ExitCode != nil && res.ExitCode != *c.ExitCode {
 		return false
 	}
 	if len(c.Match) == 0 {
@@ -173,9 +181,9 @@ func (p *Provider) capped(res *rawResult, reader *recordReader) bool {
 	if p.profile.RouteOutput() == harnessprofile.OutputJSONL {
 		return reader.hitCap()
 	}
-	doc, ok := decodeObject(strings.TrimSpace(res.stdout))
+	doc, ok := decodeObject(strings.TrimSpace(res.Stdout))
 	if !ok {
-		if bare, found := outermostObject(res.stdout); found {
+		if bare, found := outermostObject(res.Stdout); found {
 			doc, ok = decodeObject(bare)
 		}
 	}

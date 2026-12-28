@@ -23,7 +23,7 @@
 
 import { AVATAR_CHARACTERS, AVATAR_COLORS } from "~/contract/avatar.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
-import type { CompanyDocument, ConfigRole, ConfigUnit } from "~/protocol/index.ts";
+import type { CompanyDocument, ConfigRole, ConfigUnit, SeatSetting } from "~/protocol/index.ts";
 import { COMPANY_KEY, handleOfKey, isMintedKey, unitIdOfKey, type NodeKey } from "./keys.ts";
 
 /** One seat: its key and its authored role object. */
@@ -48,10 +48,16 @@ export interface Draft {
   readonly company: CompanyDocument;
   readonly roles: readonly DraftSeat[];
   readonly units: readonly DraftUnit[];
+  /**
+   * The settings outside the chart that may name a seat (`seatSettings.ts`), as
+   * the engine last said. No edit changes them, and none is known before the
+   * first check answers.
+   */
+  readonly seatSettings: readonly SeatSetting[];
 }
 
 /** A draft with no company name, seats or units: the start of create mode. */
-export const EMPTY_DRAFT: Draft = { company: {}, roles: [], units: [] };
+export const EMPTY_DRAFT: Draft = { company: {}, roles: [], units: [], seatSettings: [] };
 
 /**
  * Where a node sits: under which parent (a unit, or [COMPANY_KEY] for the

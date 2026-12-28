@@ -22,8 +22,8 @@ import {
   DOWNLOAD_TIMEOUT_MS,
   engineWaitMs,
   openStream,
+  readRefusal,
   readThroughWaits,
-  retryHintOf,
   streamRefusal,
 } from "./rest.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
@@ -922,7 +922,7 @@ describe("every refused answer is read one way, whichever path met it", () => {
           : { state: "unread", retryAfter: reads[0]!.retryHint },
       );
       needs["the snapshot"] = currentSessionNeed();
-      expect(await retryHintOf(answer())).toBe(reads[0]!.retryHint);
+      expect((await readRefusal(answer())).retryHint).toBe(reads[0]!.retryHint);
 
       // THE ENGINE'S 401 IS NOBODY SIGNED IN, on every path that notes a
       // session; nothing else asks for one, a proxy's 401 included.

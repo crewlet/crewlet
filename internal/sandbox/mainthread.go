@@ -103,12 +103,13 @@ type AskedTake struct {
 
 // TakeReceipts is what the job's session shows of the takes asked: each asked
 // take in one list at most, or in none where the read cannot decide it, Why
-// saying why where none is decided. A thread that compacted or rooted again
-// decides none (executor's package doc, "A hook's note").
+// saying why one is not (executor's package doc, "A hook's note").
 type TakeReceipts struct {
 	// Held are takes the session shows taken after its last restart.
 	Held []string
-	// Restarted are takes it shows taken only before its last restart.
+	// Restarted are takes it shows the model read, which a resume of it is
+	// not known to hold: taken before its last restart, or in a session whose
+	// resume the read cannot place.
 	Restarted []string
 	// Absent are takes its whole thread proves it never took.
 	Absent []string

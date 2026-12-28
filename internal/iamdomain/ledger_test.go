@@ -2,6 +2,7 @@ package iamdomain_test
 
 import (
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -56,6 +57,51 @@ func TestARetriedInvalidationIsNotAnnouncedAgain(t *testing.T) {
 	}
 }
 
+// AN END ASKED FOR AGAIN STATES WHERE THINGS STAND, which a node whose own rows
+// won't take the record holds what was ended to: asked again at once it is what the
+// first moved to, and after a second end what that one did.
+//
+// Mutation: state what the decide read, and each repeat states zero, which ends
+// nothing there.
+func TestAnEndAskedForAgainStatesWhereThingsStand(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	for _, tc := range []struct {
+		name string
+		end  func(op string) (iamdomain.Ended, error)
+	}{
+		{"one person's sessions", func(op string) (iamdomain.Ended, error) {
+			return rig.writer.EndSessions(t.Context(), rig.writer.Author(), person, "a case", op)
+		}},
+		{"a suspension", func(op string) (iamdomain.Ended, error) {
+			return rig.writer.Suspend(t.Context(), person, op, "a case")
+		}},
+		{"everybody's sessions", func(op string) (iamdomain.Ended, error) {
+			return rig.writer.EndEveryone(t.Context(), op, "a case")
+		}},
+	} {
+		asked := func(op string, again bool) uint64 {
+			t.Helper()
+			var ended iamdomain.Ended
+			err := rig.during(func() (err error) { ended, err = tc.end(op); return err })
+			if err != nil || ended.Result.Collapsed != again || ended.Result.Outcome != statelog.OutcomeApplied {
+				t.Fatalf("%s = %+v, %v, want it applied, collapsed = %v", tc.name, ended, err, again)
+			}
+			return ended.Epoch + ended.Generation // One of the two is always zero.
+		}
+		op := operationKey()
+		first := asked(op, false)
+		if got := asked(op, true); got != first || first == 0 {
+			t.Errorf("%s asked for again states %d, want the %d it moved to", tc.name, got, first)
+		}
+		second := asked(operationKey(), false)
+		if got := asked(op, true); got != second || second <= first {
+			t.Errorf("%s asked for again after another states %d, want %d", tc.name, got, second)
+		}
+	}
+}
+
 // A RETRIED SESSION START HANDS OUT NO COUNTERS.
 //
 // A bearer carries the revocation epoch and session generation its session
@@ -71,7 +117,7 @@ func TestARetriedSessionStartHandsOutNoCounters(t *testing.T) {
 	person := enrolSomebody(t, rig, "sarah.chen")
 	lineage := uuid.Must(uuid.NewV7()).String()
 	start := iamdomain.SessionStart{
-		Lineage: lineage, Person: person,
+		Lineage: lineage, Person: person, Proof: rig.proved(person),
 		AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(24 * time.Hour)),
 		OpID:              statelog.StepOpID(lineage, "session"),
 	}
@@ -98,14 +144,13 @@ func TestARetriedSessionStartHandsOutNoCounters(t *testing.T) {
 	}
 }
 
-// A RETRIED MINT HANDS OUT NO GRANTS.
+// A RETRIED MINT ANSWERS THE TOKEN THAT LANDED, read back: its grants were cut, inside
+// the decide, to what its owner held then, which the retry never ran. Only to who holds
+// its value, and only while it stands: then it says that it has ended.
 //
-// A token's grants are cut, inside the decide, to what its owner holds in
-// that snapshot; the retry the ledger answers never ran that cut, so its
-// grants describe no token, and the copy that landed is one nobody was shown.
-//
-// Mutation: hand a collapsed mint's grants out and the retry answers nil.
-func TestARetriedMintHandsOutNoGrants(t *testing.T) {
+// Mutations: answer the retry's own decide, and it hands out nothing; leave out the
+// verifier or the ending, and a value is handed out that opens nothing.
+func TestARetriedMintAnswersTheTokenThatLanded(t *testing.T) {
 	t.Parallel()
 	rig := newWriteRig(t)
 	machine := uuid.Must(uuid.NewV7()).String()
@@ -118,28 +163,76 @@ func TestARetriedMintHandsOutNoGrants(t *testing.T) {
 		t.Fatalf("enrol the service account: %v", err)
 	}
 	rig.drain()
-	credential := uuid.Must(uuid.NewV7()).String()
 	mint := iamdomain.TokenMint{
-		PersonID: machine, ID: credential, Verifier: "sha256:verifier",
+		PersonID: machine, ID: uuid.Must(uuid.NewV7()).String(), Verifier: "sha256:verifier",
 		Label: "release", Lifetime: 24 * time.Hour,
 		OpID: statelog.NewOpID(time.Now(), "credentials-mint"), Reason: "a token",
 	}
-	if err := rig.during(func() error {
-		_, err := rig.writer.MintToken(rig.t.Context(), mint)
-		return err
-	}); err != nil {
+	ask := func(in iamdomain.TokenMint) (minted iamdomain.TokenMinted, err error) {
+		err = rig.during(func() error {
+			minted, err = rig.writer.MintToken(rig.t.Context(), in)
+			return err
+		})
+		return minted, err
+	}
+	first, err := ask(mint)
+	if err != nil {
 		t.Fatalf("mint: %v", err)
 	}
-	var minted iamdomain.TokenMinted
-	err := rig.during(func() error {
-		var err error
-		minted, err = rig.writer.MintToken(rig.t.Context(), mint)
+	again, err := ask(mint)
+	if err != nil || !again.Result.Collapsed || !slices.Equal(again.Grants, first.Grants) || len(again.Grants) == 0 ||
+		!again.ExpiresAt.Equal(first.ExpiresAt) || again.Epoch != first.Epoch || again.Generation != first.Generation ||
+		again.Result.Position != first.Result.Position {
+		t.Errorf("the retry answered %+v (%v), want the first's %+v", again, err, first)
+	}
+	other := mint
+	other.Verifier = "sha256:another"
+	if got, err := ask(other); !errors.Is(err, iamdomain.ErrCollapsed) || errors.Is(err, iamdomain.ErrEndedSince) ||
+		len(got.Grants) != 0 {
+		t.Errorf("a retry with another value answered %+v (%v), want %v", got, err, iamdomain.ErrCollapsed)
+	}
+	if err := rig.during(func() error {
+		_, err := rig.writer.RevokeCredential(rig.t.Context(), iamdomain.CredentialRevocation{PersonID: machine,
+			CredentialID: mint.ID, OpID: operationKey(), Reason: "a case"})
 		return err
-	})
-	if !errors.Is(err, iamdomain.ErrCollapsed) || !minted.Result.Collapsed ||
-		len(minted.Grants) != 0 {
-		t.Fatalf("the retry answered %+v (%v), want %v and no grants",
-			minted, err, iamdomain.ErrCollapsed)
+	}); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	if got, err := ask(mint); !errors.Is(err, iamdomain.ErrEndedSince) || len(got.Grants) != 0 {
+		t.Errorf("a retry of a revoked token answered %+v (%v), want %v", got, err, iamdomain.ErrEndedSince)
+	}
+}
+
+// A PASSWORD LINK ISSUED AGAIN BY A REPEAT IS THE ONE THAT LANDED while it opens, and
+// has ended once another replaced it. Mutation: answer the repeat as it came back, and a
+// replaced link is handed out.
+func TestARetriedPasswordLinkAnswersWhetherItOpens(t *testing.T) {
+	t.Parallel()
+	rig := newIdentityRig(t)
+	issue := func() iamdomain.PasswordLinkIssue {
+		return iamdomain.PasswordLinkIssue{PersonID: rig.dana, CredentialID: uuid.Must(uuid.NewV7()).String(),
+			Verifier: "sha256:" + uuid.NewString(), ExpiresAt: fleettime.StoredDeadline(brokerAt.Add(24 * time.Hour)),
+			OpID: operationKey(), Reason: "a case"}
+	}
+	ask := func(in iamdomain.PasswordLinkIssue) (result statelog.Result, err error) {
+		err = rig.during(func() error {
+			result, err = rig.writer.IssuePasswordLink(rig.t.Context(), in)
+			return err
+		})
+		return result, err
+	}
+	first := issue()
+	if _, err := ask(first); err != nil {
+		t.Fatalf("issue: %v", err)
+	}
+	if again, err := ask(first); err != nil || !again.Collapsed {
+		t.Errorf("the repeat answered %+v (%v), want the link that landed", again, err)
+	}
+	if _, err := ask(issue()); err != nil {
+		t.Fatalf("issue another: %v", err)
+	}
+	if _, err := ask(first); !errors.Is(err, iamdomain.ErrEndedSince) {
+		t.Errorf("a repeat of a replaced link answered %v, want %v", err, iamdomain.ErrEndedSince)
 	}
 }
 
@@ -200,6 +293,7 @@ func TestAWriteAboutARemovedPersonIsRefusedBeforeItIsPublished(t *testing.T) {
 	err = rig.during(func() error {
 		_, err := rig.writer.OpenSession(rig.t.Context(), iamdomain.SessionStart{
 			Lineage: lineage, Person: person,
+			Proof:             iamdomain.SessionProof{Password: "theirs"},
 			AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(24 * time.Hour)),
 			OpID:              statelog.StepOpID(lineage, "session"),
 		})
@@ -310,7 +404,7 @@ func TestEveryOperationAGestureDerivesCarriesItsMintInstant(t *testing.T) {
 	if err := rig.during(func() error {
 		_, err := rig.writer.OpenSession(rig.t.Context(), iamdomain.SessionStart{
 			Lineage: lineage, Person: person, AbsoluteExpiresAt: fleettime.StoredDeadline(wall.Add(time.Hour)),
-			OpID: statelog.StepOpID(lineage, "session"),
+			OpID: statelog.StepOpID(lineage, "session"), Proof: rig.proved(person),
 		})
 		return err
 	}); err != nil {

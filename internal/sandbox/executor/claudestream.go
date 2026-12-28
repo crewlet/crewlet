@@ -294,9 +294,9 @@ type claudeEvents struct {
 	// began is whether the harness's opening line was read, since whether a
 	// request was answered with no result after it, and saved what its session's
 	// own totals say the run spent, nil where they say nothing
-	// ([claudeEvents.totals]): what a run stopped before its result is charged.
-	began, since bool
-	saved        *runSpend
+	// ([claudeEvents.totals]), then totalsUnread where they were there to read.
+	began, since, totalsUnread bool
+	saved                      *runSpend
 	// selected is whether the run's memory selector ran, whose request no
 	// figure counts ([claudeMemorySelected]).
 	selected bool
@@ -308,7 +308,10 @@ type claudeEvents struct {
 	// the figure ([claudeEvents.request]), its why empty where none did.
 	last        int64
 	usage, main bool
-	cleared     contextRead
+	// first is the run's first such request's input side, 0 where that one's
+	// usage did not read ([sandbox.Result.FirstRequest]).
+	first   int64
+	cleared contextRead
 	// subagent is whether any assistant line named a parent tool call: a
 	// sub-agent's request, which a result's main-thread `usage` leaves out
 	// ([claudeEvents.spendGap]).
@@ -326,7 +329,8 @@ type claudeEvents struct {
 
 	// retried is whether the main thread lost a request and sent it again
 	// ([requestLoser]); a sub-agent's is the debug log's alone ([claudeLostLine]).
-	retried bool
+	// again is whether it sent any again, a refused one too ([resender]).
+	retried, again bool
 	// unsaid is whether the main thread made a request whose loss no `api_retry`
 	// is known to say ([claudeEvents.statesLost]).
 	unsaid bool
@@ -334,7 +338,7 @@ type claudeEvents struct {
 	// ([claudeVersionOf]), at most [claudeResultModelsMax]: one the result names
 	// and none did made a request the stream never showed ([claudeEvents.state]).
 	// BY VERSION, since a line names the dated id the answer did and the result
-	// the one asked for (measured on [lostReleases]).
+	// the one asked for (measured on 2.1.310, 2.1.322 and 2.1.330).
 	models map[string]bool
 }
 
@@ -359,6 +363,7 @@ func (d *claudeEvents) measure(parent, usage json.RawMessage) {
 		d.subagent = d.subagent || parent != nil
 		return
 	}
+	opens := !d.main
 	d.main = true
 	var u threadUsage
 	if err := readUsage(usage, &u); err != nil {
@@ -369,6 +374,9 @@ func (d *claudeEvents) measure(parent, usage json.RawMessage) {
 	}
 	if n := u.Input + u.CacheRead + u.CacheWrite; n > 0 {
 		d.last, d.cleared = n, contextRead{}
+		if opens {
+			d.first = n
+		}
 	}
 }
 
@@ -378,7 +386,7 @@ func (d *claudeEvents) measure(parent, usage json.RawMessage) {
 func (d *claudeEvents) request() contextRead {
 	switch {
 	case d.last > 0:
-		return contextRead{measure: sandbox.RequestMeasure{Tokens: d.last, Own: true}}
+		return contextRead{measure: sandbox.RequestMeasure{Tokens: d.last, Own: true}, first: d.first}
 	case d.cleared.why != "":
 		return d.cleared
 	case d.usage && !d.main:
@@ -388,20 +396,18 @@ func (d *claudeEvents) request() contextRead {
 	return contextRead{why: "the stream reports no main-thread request with a usage: the run made none"}
 }
 
-// runSpend is the run's own spend summed over every result its stream carried,
-// and whether any carried per-run figures (2.1.310 and later). A run can print
-// several results (a note handed to it as it finished carries its loop on),
-// each stating only the calls since the one before, so the sum is the run's.
+// runSpend is the run's own spend summed over every result its stream carried
+// (each states only the calls since the one before), and whether any carried
+// per-run figures (2.1.310 and later). NONE ONCE ONE RESULT'S FIGURES ARE UNREAD
+// ([claudeResult.sinceLastResult]): the run is then charged by its result's
+// figures for its session ([Runner.ownSpend]), never some calls and not the rest.
 //
-// NONE ONCE ONE RESULT'S FIGURES ARE UNREAD (more models than
-// [claudeResultModelsMax], or no object: [claudeResult.sinceLastResult]): the
-// others' sum would charge some calls and not the rest. Stated by none, the run
-// is charged by its result's figures for its session ([Runner.ownSpend]).
-//
-// WHERE ITS LAST REQUESTS HAVE NO RESULT, stopped before one, its session's saved
-// totals state them all ([claudeTotalsEvent]).
+// OR WHAT ITS SESSION'S SAVED TOTALS GAINED ([claudeTotalsEvent]), where its last
+// requests have no result, and where that is more: a memory extraction runs once
+// the answer's result is printed, which counts its first request alone (measured
+// on 2.1.358). ONE OF THE TWO, NEVER BOTH: each holds every agent's requests.
 func (d *claudeEvents) runSpend() (runSpend, bool) {
-	if d.saved != nil && d.unresulted() {
+	if d.saved != nil && (d.unresulted() || d.stated && !d.unread && d.saved.covers(d.own)) {
 		return *d.saved, true
 	}
 	if d.unread {
@@ -439,6 +445,9 @@ func (d *claudeEvents) figureGap() (types.SpendGap, types.SpendGapWhy) {
 		return types.SpendCut, types.SpendWhyModelUsageUnread
 	case !d.stated && d.subagent:
 		return types.SpendCut, types.SpendWhySubagentsUnsaid
+	case d.stated && d.totalsUnread:
+		// What it asked after its last result, if anything, was theirs to say.
+		return shortBy(d.own, types.SpendWhyUsageTotalUnread)
 	}
 	return "", ""
 }
@@ -448,6 +457,9 @@ func (d *claudeEvents) unresulted() bool { return !d.ended || d.since }
 
 // lostRequest implements [requestLoser].
 func (d *claudeEvents) lostRequest() bool { return d.retried }
+
+// resent implements [resender].
+func (d *claudeEvents) resent() bool { return d.again }
 
 // claudeAskingTools is the tools that make a model request of their own, which
 // the stream shows as the call alone.
@@ -500,6 +512,7 @@ func (d *claudeEvents) Line(line []byte) {
 	}
 	var ev claudeEventWire
 	if wireAlias(line, &ev) != nil {
+		d.totalsUnread = d.totalsUnread || bytes.HasPrefix(line, []byte(`{"type":"`+claudeTotalsEvent+`"`))
 		// A partial object: read mid-write (the next read has it whole) or
 		// cut short where the harness was killed. Either may be a later
 		// request's line.
@@ -524,8 +537,9 @@ func (d *claudeEvents) Line(line []byte) {
 			d.unsaid = true
 		}
 		d.task(ev)
-		if looseString(ev.Subtype) == "api_retry" && string(ev.ErrorStatus) == "null" {
-			d.retried = true
+		if looseString(ev.Subtype) == "api_retry" {
+			d.again = true
+			d.retried = d.retried || string(ev.ErrorStatus) == "null"
 		}
 		if said, ok := claudeSteerSaid(looseString(ev.Subtype), ev.Content); ok {
 			d.transcript.handed(said)
@@ -665,8 +679,13 @@ func claudeVersionOf(model string) string {
 }
 
 // Skipped counts a line past the stream's bound into the transcript and clears
-// the newest request's figure ([claudeEvents.lost]).
+// the newest request's figure ([claudeEvents.lost]). A hook's own line, as long as
+// what the hook printed ([ClaudeCode.asksHold]'s --include-hook-events), says
+// nothing at any length.
 func (d *claudeEvents) Skipped(line LongLine) {
+	if lineType(line) == "system" && strings.HasPrefix(windowField(line.Head, "subtype", false), "hook_") {
+		return
+	}
 	n, bound := line.Size, line.Bound
 	d.transcript.skip(n, bound)
 	d.lost(fmt.Sprintf("a line of %s, past the %s a line of the stream is read within,", humanSize(n),

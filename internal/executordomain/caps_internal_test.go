@@ -33,8 +33,8 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 	turn := statelog.NewOpID(monday, "")
 	conversation := worst(ConversationKeyMaxBytes)
 	ending := worstEnding()
-	if err := ending.Validate(); err != nil {
-		t.Fatalf("the premise: the writer refuses an ending fitted to its caps: %v", err)
+	if _, left := ending.Held(); len(left) != 0 {
+		t.Fatalf("the premise: an ending fitted to its caps is held without %v", left)
 	}
 	// DISTINCT AND NONE THE TURN'S OWN, every byte one JSON escapes to six.
 	served := make([]string, MaxServed)
@@ -138,16 +138,17 @@ func TestEveryRecordAtEveryCapFitsTheDeclaredBound(t *testing.T) {
 func worst(n int) string { return strings.Repeat("<", n) }
 
 // worstEnding is an ending with every field at its cap, at its heaviest: what
-// [executorkeep.Ending.Validate] admits, the longest outcome, both delivery
+// [executorkeep.Ending.Held] keeps whole, the longest outcome, both delivery
 // marks, and every engine word, surface and session id at its cap, each one JSON
-// writes as itself (the ending refuses one it escapes).
+// writes as itself (the ending leaves out one it escapes).
 func worstEnding() executorkeep.Ending {
 	word, session := strings.Repeat("s", executorkeep.WordMaxBytes), strings.Repeat("s", executorkeep.SessionIDMaxBytes)
 	return executorkeep.Ending{
 		Outcome: slices.MaxFunc(executorkeep.Outcomes, func(a, b executorkeep.Outcome) int {
 			return len(a) - len(b)
 		}),
-		Decision: word, DeliveryUnknown: true, Delivered: true, DeliveredTo: word,
+		Decision: word, HandedTo: worst(executorkeep.TurnIDMaxBytes),
+		DeliveryUnknown: true, Delivered: true, DeliveredTo: word,
 		DeliveredAlso: slices.Repeat([]string{word}, executorkeep.DeliveredMaxSurfaces-1),
 		CompletedWork: worst(executorkeep.CompletedWorkMaxBytes), BlockedOn: worst(executorkeep.BlockedOnMaxBytes),
 		StoppedBy: worst(executorkeep.ActorMaxBytes), StopReason: worst(executorkeep.StopReasonMaxBytes),

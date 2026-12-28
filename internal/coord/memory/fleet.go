@@ -44,16 +44,26 @@ type Fleet struct {
 	windows map[windowKey]int
 	claims  map[string]claimEntry[coord.InClaims]
 	spends  map[string]claimEntry[coord.InSpends]
-	worked  map[string]workedEntry
-	applies map[string]coord.NodeApply
-	budgets map[string]coord.Tally
-	meets   map[uuid.UUID][]byte
+	notices map[string]noticeMark
+	// issuerChecks are versioned from issuerCheckVersion.
+	issuerChecks       map[uuid.UUID]issuerCheck
+	issuerCheckVersion uint64
+
+	// issuerPass is the last finished pass over them, zero for none, and
+	// issuerPassWritten when it was kept.
+	issuerPass        coord.IssuerPass
+	issuerPassWritten time.Time
+	worked            map[string]workedEntry
+	applies           map[string]coord.NodeApply
+	budgets           map[string]coord.Tally
+	meets             map[uuid.UUID][]byte
 	// meetWatchers are the open watches of one meet each, told of every
 	// write of it under the lock that made it ([Fleet.WatchMeet]).
 	meetWatchers map[uuid.UUID]map[*watcher[coord.MeetUpdate]]struct{}
 	follows      map[string]followEntry
 	chatReads    map[string]coord.ChatReadState
-	fires        map[string]map[string]uuid.UUID
+	fires        map[string]map[string]coord.FireClaim
+	fireMark     firesMark
 	custody      map[string]string
 	rebases      map[string]rebaseEntry
 	runs         map[string]coord.Record
@@ -165,19 +175,18 @@ type Fleet struct {
 	floors      map[string]coord.TrimFloor
 	feedMarks   map[string]coord.FeedMark
 	backups     map[string]coord.BackupPoint
-	maintenance map[string]coord.MaintenanceOperation
 	admissions  map[string]coord.Admission
-	maintAcks   map[string]coord.MaintenanceAck
-	maintRev    uint64
 
 	// pauseWatchers are the open seat-pause watches, runWatchers the open
 	// watches of each executor's row by its turn id, partWatchers those of a
-	// part beside one, and chatReadWatchers the open watches of the chat read
-	// state, each told of every change under the lock that made it.
-	pauseWatchers    map[*watcher[coord.SeatPauseUpdate]]struct{}
-	runWatchers      map[string]map[*watcher[coord.SandboxRunUpdate]]struct{}
-	partWatchers     map[runPartKey]map[*watcher[coord.SandboxRunUpdate]]struct{}
-	chatReadWatchers map[*watcher[coord.ChatReadUpdate]]struct{}
+	// part beside one, chatReadWatchers the open watches of the chat read
+	// state and seatAccessWatchers those of the seat access ledger, each told
+	// of every change under the lock that made it.
+	pauseWatchers      map[*watcher[coord.SeatPauseUpdate]]struct{}
+	runWatchers        map[string]map[*watcher[coord.SandboxRunUpdate]]struct{}
+	partWatchers       map[runPartKey]map[*watcher[coord.SandboxRunUpdate]]struct{}
+	chatReadWatchers   map[*watcher[coord.ChatReadUpdate]]struct{}
+	seatAccessWatchers map[*watcher[coord.SeatAccessUpdate]]struct{}
 
 	// retries and signIns are two classes keyed by a model entry, each with
 	// its own open watches, and modelChecks the third, which nothing
@@ -238,6 +247,20 @@ type Fleet struct {
 	operatorLimits *coord.OperatorLimits
 	// limitWatchers are the open watches of the limits record.
 	limitWatchers map[*watcher[coord.OperatorLimitsUpdate]]struct{}
+
+	// emailStop is the stop of the company's email, nil where none stands, and
+	// emailStopWatchers the open watches of it.
+	emailStop         *coord.EmailStop
+	emailStopWatchers map[*watcher[coord.EmailStopUpdate]]struct{}
+
+	// nodesAway is the record of the nodes away, version 0 until written.
+	nodesAway coord.NodesAway
+
+	// fleetSettings is what the whole fleet is to have, nil until written, fleetSettingsWatchers the
+	// open watches of it, and fleetSettingsState how far it has come, version 0 until written.
+	fleetSettings         *coord.FleetSettings
+	fleetSettingsWatchers map[*watcher[coord.FleetSettingsUpdate]]struct{}
+	fleetSettingsState    coord.FleetSettingsState
 
 	// usageTotals is the usage totals series by entry, each absent until
 	// minted.
@@ -327,13 +350,15 @@ func NewFleet() *Fleet {
 		windows:           map[windowKey]int{},
 		claims:            map[string]claimEntry[coord.InClaims]{},
 		spends:            map[string]claimEntry[coord.InSpends]{},
+		notices:           map[string]noticeMark{},
+		issuerChecks:      map[uuid.UUID]issuerCheck{},
 		worked:            map[string]workedEntry{},
 		applies:           map[string]coord.NodeApply{},
 		budgets:           map[string]coord.Tally{},
 		meets:             map[uuid.UUID][]byte{},
 		follows:           map[string]followEntry{},
 		chatReads:         map[string]coord.ChatReadState{},
-		fires:             map[string]map[string]uuid.UUID{},
+		fires:             map[string]map[string]coord.FireClaim{},
 		custody:           map[string]string{},
 		rebases:           map[string]rebaseEntry{},
 		runs:              map[string]coord.Record{},
@@ -1002,12 +1027,17 @@ func (f *Fleet) OpenMeets(context.Context) ([]coord.Meet, error) {
 	return f.listMeets(coord.Meet.Open)
 }
 
+// UnsettledMeets returns every meet open or owing somebody a word, by id.
+func (f *Fleet) UnsettledMeets(context.Context) ([]coord.Meet, error) {
+	return f.listMeets(coord.Meet.Unsettled)
+}
+
 // AllMeets returns every meet this store still holds, by id.
 func (f *Fleet) AllMeets(context.Context) ([]coord.Meet, error) {
 	return f.listMeets(func(coord.Meet) bool { return true })
 }
 
-// listMeets is the one walk both listings take, in the KV backend's order.
+// listMeets is the one walk every listing takes, in the KV backend's order.
 func (f *Fleet) listMeets(keep func(coord.Meet) bool) ([]coord.Meet, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -1097,34 +1127,54 @@ func (f *Fleet) toldOfMeet(id uuid.UUID, raw []byte) {
 // holds it.
 //
 // KEPT BY MINUTE, each minute's runners together, which is the shape the KV
-// backend's keys have and what lets [Fleet.FireMinuteClaimed] answer without
+// backend's keys have and what lets [Fleet.FireMinuteClaims] answer without
 // reading every claim.
-func (f *Fleet) ClaimFire(_ context.Context, minute, runner string, claim uuid.UUID, _ time.Time) (bool, error) {
-	if minute == "" || claim == uuid.Nil {
+func (f *Fleet) ClaimFire(_ context.Context, minute string, claim coord.FireClaim) (bool, error) {
+	if minute == "" || claim.ID == uuid.Nil {
 		return false, errors.New("coord/memory: a fire claim needs a minute and an id")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	runners := f.fires[minute]
-	if holder, taken := runners[runner]; taken {
-		return holder == claim, nil
+	if holder, taken := runners[claim.Runner]; taken {
+		ours := holder.HeldBy(claim)
+		if ours && claim.Open != nil {
+			holder.Open = claim.Open
+			runners[claim.Runner] = holder
+		}
+		return ours, nil
 	}
 	if runners == nil {
-		runners = map[string]uuid.UUID{}
+		runners = map[string]coord.FireClaim{}
 		f.fires[minute] = runners
 	}
-	runners[runner] = claim
+	claim.At = time.Time{} // no read answers it
+	runners[claim.Runner] = claim
 	return true, nil
 }
 
-// FireMinuteClaimed reports whether any runner, or none, holds the minute.
-func (f *Fleet) FireMinuteClaimed(_ context.Context, minute string) (bool, error) {
-	if minute == "" {
-		return false, errors.New("coord/memory: a fire minute read needs a minute")
+// FinishFire takes Open off the runner's claim, where claim holds it.
+func (f *Fleet) FinishFire(_ context.Context, minute, runner string, claim uuid.UUID) error {
+	if minute == "" || claim == uuid.Nil {
+		return errors.New("coord/memory: finishing a fire needs its minute and its claim's id")
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.fires[minute]) > 0, nil
+	if held, ok := f.fires[minute][runner]; ok && held.ID == claim {
+		held.Open = nil
+		f.fires[minute][runner] = held
+	}
+	return nil
+}
+
+// FireMinuteClaims answers every claim on the minute, one of no runner for a skip.
+func (f *Fleet) FireMinuteClaims(_ context.Context, minute string) ([]coord.FireClaim, error) {
+	if minute == "" {
+		return nil, errors.New("coord/memory: a fire minute read needs a minute")
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Collect(maps.Values(f.fires[minute])), nil
 }
 
 // ---- the custody claims ----------------------------------------------- //
@@ -1406,8 +1456,8 @@ func (f *Fleet) DeleteIntegrationStatus(_ context.Context, kind string) error {
 // same record the real backend does: a test that asserted on a field the twin
 // silently dropped would pass against a backend that never stored it.
 type followEntry struct {
-	reason string
-	at     time.Time
+	reason    string
+	at, until time.Time
 }
 
 // followKey composes one follow's key, through the SAME grammar the real
@@ -1423,7 +1473,7 @@ func followKey(backend, handle, channel, thread string) string {
 // ONE MUTEX ACROSS THE READ, THE CHOICE AND THE WRITE, which is the property
 // the KV backend reaches by binding its write to the revision it read: no
 // other follow can land between what choose was shown and what is written.
-func (f *Fleet) Follow(_ context.Context, backend, handle, channel, thread string, at time.Time,
+func (f *Fleet) Follow(_ context.Context, backend, handle, channel, thread string, at, until time.Time,
 	choose func(held string, following bool) string) (string, error) {
 
 	if backend == "" || handle == "" || thread == "" {
@@ -1433,26 +1483,54 @@ func (f *Fleet) Follow(_ context.Context, backend, handle, channel, thread strin
 	defer f.mu.Unlock()
 	key := followKey(backend, handle, channel, thread)
 	held, following := f.follows[key]
+	if following && coord.FollowEnded(held.until, at) {
+		held, following = followEntry{}, false
+	}
+	if following {
+		until = coord.FollowUntil(held.until, until)
+	}
 	reason := choose(held.reason, following)
 	if err := coord.CheckFollowReason(reason); err != nil {
 		return "", err
 	}
-	f.follows[key] = followEntry{reason: reason, at: at.UTC()}
+	f.follows[key] = followEntry{reason: reason, at: at.UTC(), until: until.UTC()}
 	return reason, nil
 }
 
 // Following reports why a seat follows a thread, and whether it does.
-func (f *Fleet) Following(_ context.Context, backend, handle, channel, thread string) (string, bool, error) {
+func (f *Fleet) Following(_ context.Context, backend, handle, channel, thread string,
+	at time.Time) (string, bool, error) {
+
 	if backend == "" || handle == "" || thread == "" {
 		return "", false, nil
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	entry, ok := f.follows[followKey(backend, handle, channel, thread)]
-	if !ok {
+	if !ok || coord.FollowEnded(entry.until, at) {
 		return "", false, nil
 	}
 	return entry.reason, true, nil
+}
+
+// Followers is every seat that follows a thread, by its reason.
+func (f *Fleet) Followers(_ context.Context, backend, channel, thread string,
+	at time.Time) (map[string]string, error) {
+
+	if backend == "" || channel == "" || thread == "" {
+		return nil, nil
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	followers := map[string]string{}
+	for key, entry := range f.follows {
+		segments, ok := coord.DocumentSegments(key)
+		if ok && len(segments) == 5 && segments[1] == backend && segments[3] == channel && segments[4] == thread &&
+			!coord.FollowEnded(entry.until, at) {
+			followers[segments[2]] = entry.reason
+		}
+	}
+	return followers, nil
 }
 
 // ---- the per-person chat read state ------------------------------------ //

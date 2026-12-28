@@ -17,12 +17,14 @@
 
 import type { Vendor } from "@crewlethq/icons";
 import type { Tone } from "@crewlethq/ui";
+import type { ModuleCategory, ModuleRow, ModuleSpend } from "~/contract/modules.ts";
+import type { SetupToolState } from "~/contract/setup.ts";
 import {
   INTEGRATION_TOOLS,
   type IntegrationRow,
   type IntegrationTool,
 } from "~/contract/integrations.ts";
-import { growthProductName } from "~/components/growth/words.ts";
+import { connectedPart } from "~/lib/connectedApps.ts";
 import { INTEGRATION_VENDORS } from "~/lib/integrationVendors.ts";
 import { TOOL_TONE } from "~/lib/toolState.ts";
 
@@ -52,15 +54,31 @@ export interface Entry {
    * own Slack app") said one fact twice on every page.
    */
   description: string;
-  vendor: Vendor;
+  /** The app's mark, for an app this build has itself; a module brings its own logo. */
+  vendor?: Vendor;
+  /**
+   * The installed module this is a connection to, and which of its products, with the
+   * connection that one rests on: both empty for the module itself. `asks`: it has a tool
+   * whose calls an administrator allows; `spend`: what agents may ask to spend there.
+   */
+  module?: {
+    name: string;
+    product: string;
+    base: string;
+    category: ModuleCategory;
+    logo: string;
+    asks: boolean;
+    spend: ModuleSpend | null;
+  };
   /** The API rows that together are this tool. Most tools have one. */
   surfaces: Surface[];
   /**
    * This tool's page on docs.crewlet.com, `docs/integrations/<doc>.md` in the
    * engine's tree, for the one tile that has nothing a person can do from
-   * here: Learn more.
+   * here: Learn more. A module has none: what it says of itself is on its own
+   * page in the store.
    */
-  doc: string;
+  doc?: string;
 }
 
 /**
@@ -78,18 +96,9 @@ const SURFACE_NAMES: Record<string, string> = {
   confluence: "Confluence",
   jira: "Jira",
   forge: "Forge relay",
-  github: "GitHub",
-  gitlab: "GitLab",
-  datadog: "Datadog",
-  cloudflare: "Cloudflare",
-  expo: "Expo",
-  digitalocean: "DigitalOcean",
-  scaleway: "Scaleway",
-  aws: "AWS",
   google_cloud: "Google Cloud",
   ssh: "SSH",
   meta_ads: "Meta Ads Manager",
-  app_store_connect: "App Store Connect",
   apple_ads: "Apple Ads",
   google_analytics: "Google Analytics",
   admob: "AdMob",
@@ -132,54 +141,6 @@ export const CATALOG: Entry[] = [
     doc: "jira",
   },
   {
-    key: "github",
-    name: "GitHub",
-    description: "Issues, pull requests and failed checks.",
-    vendor: INTEGRATION_VENDORS.github,
-    surfaces: surfacesOf("github"),
-    doc: "github",
-  },
-  {
-    key: "gitlab",
-    name: "GitLab",
-    description: "Merge requests, pipelines and code.",
-    vendor: INTEGRATION_VENDORS.gitlab,
-    surfaces: surfacesOf("gitlab"),
-    doc: "gitlab",
-  },
-  {
-    key: "datadog",
-    name: "Datadog",
-    description: "Alerts reach seats by tag.",
-    vendor: INTEGRATION_VENDORS.datadog,
-    surfaces: surfacesOf("datadog"),
-    doc: "datadog",
-  },
-  {
-    key: "cloudflare",
-    name: "Cloudflare",
-    description: "Zones, cache and DNS.",
-    vendor: INTEGRATION_VENDORS.cloudflare,
-    surfaces: surfacesOf("cloudflare"),
-    doc: "cloudflare",
-  },
-  {
-    key: "scaleway",
-    name: "Scaleway",
-    description: "Projects, servers, networks and storage.",
-    vendor: INTEGRATION_VENDORS.scaleway,
-    surfaces: surfacesOf("scaleway"),
-    doc: "scaleway",
-  },
-  {
-    key: "expo",
-    name: "Expo",
-    description: "EAS builds, updates and submissions.",
-    vendor: INTEGRATION_VENDORS.expo,
-    surfaces: surfacesOf("expo"),
-    doc: "expo",
-  },
-  {
     key: "meta_ads",
     name: "Meta Ads Manager",
     description:
@@ -187,14 +148,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.meta_ads,
     surfaces: surfacesOf("meta_ads"),
     doc: "meta-ads",
-  },
-  {
-    key: "app_store_connect",
-    name: growthProductName("app_store_connect"),
-    description: "Apps, listings, reviews and replies, TestFlight, prices, sales and analytics.",
-    vendor: INTEGRATION_VENDORS.app_store_connect,
-    surfaces: surfacesOf("app_store_connect"),
-    doc: "app-store-connect",
   },
   {
     key: "apple_ads",
@@ -212,22 +165,6 @@ export const CATALOG: Entry[] = [
     vendor: INTEGRATION_VENDORS.google_play,
     surfaces: surfacesOf("google_play"),
     doc: "google-play",
-  },
-  {
-    key: "digitalocean",
-    name: "DigitalOcean",
-    description: "Droplets, Kubernetes, databases and DNS.",
-    vendor: INTEGRATION_VENDORS.digitalocean,
-    surfaces: surfacesOf("digitalocean"),
-    doc: "digitalocean",
-  },
-  {
-    key: "aws",
-    name: "AWS",
-    description: "EC2, ECS, EKS, Lambda, RDS, S3 and CloudWatch.",
-    vendor: INTEGRATION_VENDORS.aws,
-    surfaces: surfacesOf("aws"),
-    doc: "aws",
   },
   {
     key: "google_cloud",
@@ -325,6 +262,48 @@ export interface EntryState {
 }
 
 export type Present = { surface: Surface; row: IntegrationRow };
+
+/**
+ * An entry for each connection to an installed module, and for each module
+ * nobody has connected: what the catalogue says of an app, in the module's own
+ * words. A CONNECTION UNDER A NAME OF ITS OWN SAYS IT, so two accounts of one
+ * app are told apart wherever one is named.
+ */
+export function moduleEntries(
+  rows: ReadonlyMap<string, IntegrationRow>,
+  setup: ReadonlyMap<string, SetupToolState> = new Map(),
+  installed: readonly ModuleRow[] = [],
+): Entry[] {
+  const keys = new Set([
+    ...[...rows.values()].filter((r) => r.module).map((r) => r.key),
+    ...[...setup.values()].filter((t) => t.module).map((t) => t.key),
+  ]);
+  return [...keys].sort().map((key) => {
+    const row = rows.get(key);
+    const state = setup.get(key)?.module;
+    const of = state?.name ?? row?.module ?? key;
+    const product = state?.product ?? row?.product ?? "";
+    const module = installed.find((m) => m.name === of);
+    const app = connectedPart(module, product);
+    const title = state?.title ?? row?.title ?? app?.title ?? (product || of);
+    const name = key === (product || of) ? title : `${title} (${key})`;
+    return {
+      key,
+      name,
+      description: app?.summary ?? "",
+      module: {
+        name: of,
+        product,
+        base: state?.base ?? "",
+        category: state?.category ?? app?.category ?? "other",
+        logo: module?.logo ?? "",
+        asks: app?.asks.tools.some((t) => t.asks !== "") ?? false,
+        spend: app?.asks.spend ?? null,
+      },
+      surfaces: [{ key, name }],
+    };
+  });
+}
 
 export function presentSurfaces(entry: Entry, rows: Map<string, IntegrationRow>): Present[] {
   return entry.surfaces

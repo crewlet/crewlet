@@ -68,7 +68,7 @@ func TestTheContainerCellIsReadyWhenItsDaemonAnswers(t *testing.T) {
 // engine restarts.
 func TestAMissingRuntimeIsNotReady(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
-	got := ProbeContainer(t.Context(), "docker")
+	got := ProbeContainer(t.Context(), "docker", nil)
 	if got.Ready || !strings.Contains(got.Fix, "restart the engine") {
 		t.Fatalf("probe = %+v, want not ready, saying to restart after installing", got)
 	}
@@ -78,7 +78,7 @@ func TestAMissingRuntimeIsNotReady(t *testing.T) {
 // cannot.
 func TestTheDirectCellNeedsAWritableBoxRoot(t *testing.T) {
 	t.Parallel()
-	if got := ProbeDirect(t.TempDir()); !got.Ready {
+	if got := ProbeDirect(t.TempDir(), nil); !got.Ready {
 		t.Fatalf("probe of a writable state dir = %+v, want ready", got)
 	}
 	blocked := filepath.Join(t.TempDir(), "file")
@@ -86,7 +86,7 @@ func TestTheDirectCellNeedsAWritableBoxRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	// A state dir that is a FILE: its box root cannot be made under it.
-	if got := ProbeDirect(blocked); got.Ready || got.Fix == "" {
+	if got := ProbeDirect(blocked, nil); got.Ready || got.Fix == "" {
 		t.Fatalf("probe of an unwritable state dir = %+v, want not ready with a fix", got)
 	}
 }

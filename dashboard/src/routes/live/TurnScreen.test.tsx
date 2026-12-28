@@ -1192,8 +1192,11 @@ test("the turn as JSON is in the page bar's menu, and only Steer stays on a phon
 // item carries no collision flag, so its key may be one another task claimed
 // first; Open task goes by the Worklet task's id, which opens it whoever holds
 // the key, and never by the key, which opened the claimant.
-test("Open task opens the task the turn is charged to by its id", async () => {
-  mount({
+//
+// ANOTHER TRACKER'S ITEM IS NO TASK HERE, and is offered none: Worklet may have one
+// of the same key. Mutation: open it by its key, and this fails.
+test("Open task opens the task the turn is charged to by its id, and no other tracker's item", async () => {
+  const on = (work_item: Record<string, string>) => ({
     events: [
       event({
         type: "agent_turn_started",
@@ -1201,15 +1204,21 @@ test("Open task opens the task the turn is charged to by its id", async () => {
           turn_id: TURN,
           role: "CEO",
           agent_handle: "ceo",
-          work_item: { backend: "native", id: "t-dup", key: "ENG-7", project: "ENG" },
+          work_item: { key: "ENG-7", project: "ENG", ...work_item },
           started_at: "2026-09-13T10:00:00Z",
           resumed: false,
         },
       }),
     ],
   });
+  mount(on({ backend: "native", id: "t-dup" }));
   fireEvent.click(await screen.findByRole("button", { name: "Open task" }));
   expect(location.hash).toBe("#/worklet/t-dup");
+  cleanup();
+
+  mount(on({ backend: "jira", id: "10042" }));
+  await screen.findByText("No phase completed.");
+  expect(screen.queryByRole("button", { name: "Open task" })).toBeNull();
 });
 
 // ---------------------------------------------------------------------------

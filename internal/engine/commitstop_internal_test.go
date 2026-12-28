@@ -66,9 +66,9 @@ func TestTheCodeRetentionLoopStopsBeforeTheDutiesAreReleased(t *testing.T) {
 
 // THE ADMISSION IS WITHDRAWN ONLY ONCE EVERY STATE-LOG PUBLISHER HAS STOPPED.
 //
-// The admission is what keeps a capacity coordinator from taking its exclusion
-// while this node may publish (statelog.AdmissionBlocks): withdrawn while a
-// loop still appends, the coordinator may seal a log this node is writing.
+// The admission is what keeps whoever moves the company's files from calling them
+// all there while this node may publish ([Engine.stillStoring]): withdrawn while a
+// loop still appends, a file that this node still names may be left behind.
 // Every teardown loop that appends to a log is named below.
 //
 // Mutation: move any of them after `e.withdraw(ctx)` and its row goes red.
@@ -80,6 +80,7 @@ func TestEveryStateLogPublisherStopsBeforeTheAdmissionIsWithdrawn(t *testing.T) 
 		t.Fatal("the teardown never withdraws this node's admission")
 	}
 	for _, c := range []struct{ stop, appends string }{
+		{"stopEmail", "what the workers of agents' email write of each step"},
 		{"stopRetention", "the trim's purges and trimmed records"},
 		{"stopUsage", "the usage log's records"},
 		{"stopCodeRetention", "the code log's purge steps and re-declarations"},

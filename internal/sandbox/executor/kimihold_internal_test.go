@@ -27,9 +27,9 @@ import (
 // for a run's script to start: it logs its arguments and route, then each line
 // the script writes it, and answers the nth report of the agent at rest with
 // work with the nth of words. A word `@N <line>` waits for such a report saying
-// N heard; `given <line>` answers the next `given` instead, and `working
-// <line>` the next report of the agent at work. It returns the helper's path
-// and its log's.
+// N heard, and `#N <line>` for one of N pieces of work; `given <line>` answers
+// the next `given` instead, and `working <line>` the next report of the agent
+// at work. It returns the helper's path and its log's.
 func holdHelper(t *testing.T, words ...string) (string, string) {
 	t.Helper()
 	node := prereqtest.OnPath(t, "node", "the stand-in hold client runs under it",
@@ -52,11 +52,11 @@ process.stdin.on("data", (chunk) => {
     fs.appendFileSync(log, line + "\n")
     const heard = JSON.parse(line)
     const word = words[n] ?? ""
-    const at = /^@(\d+) /.exec(word)
+    const at = /^([@#])(\d+) /.exec(word)
     if ("given" in heard && word.startsWith("given ")) process.stdout.write(words[n++].slice(6) + "\n")
     else if (heard.report?.working && word.startsWith("working ")) process.stdout.write(words[n++].slice(8) + "\n")
     else if (heard.report && !heard.report.working && heard.report.work.length > 0 && word !== "" && !/^(given|working) /.test(word) &&
-      (at === null || heard.report.said >= Number(at[1]))) process.stdout.write(words[n++].slice(at === null ? 0 : at[0].length) + "\n")
+      (at === null || (at[1] === "@" ? heard.report.said : heard.report.work.length) >= Number(at[2]))) process.stdout.write(words[n++].slice(at === null ? 0 : at[0].length) + "\n")
   }
 })
 `, node, log, said), 0o700)
@@ -64,7 +64,9 @@ process.stdin.on("data", (chunk) => {
 }
 
 // holdHeard is what the stand-in helper logged: how it was started, then each
-// report, given and delivered the driver wrote it, in order.
+// report, given and delivered the driver wrote it, in order. When the turn of each
+// piece of work opened is taken out of its report and put beside it, as `opened`,
+// by the piece's id (takeOpenings).
 func holdHeard(t *testing.T, log string) (started map[string]any, lines []map[string]any) {
 	t.Helper()
 	f, err := os.Open(log)
@@ -82,9 +84,29 @@ func holdHeard(t *testing.T, log string) (started map[string]any, lines []map[st
 			started = line
 			continue
 		}
+		if report, ok := line["report"].(map[string]any); ok {
+			if opened := takeOpenings(report); len(opened) > 0 {
+				line["opened"] = opened
+			}
+		}
 		lines = append(lines, line)
 	}
 	return started, lines
+}
+
+// takeOpenings takes when the turn of each piece of report's work opened out of
+// it: by the piece's id, none for one that says nothing of it.
+func takeOpenings(report map[string]any) map[string]any {
+	opened := map[string]any{}
+	work, _ := report["work"].([]any)
+	for _, w := range work {
+		piece, _ := w.(map[string]any)
+		if at, ok := piece["turn_opened_ms"]; ok {
+			opened[fmt.Sprint(piece["id"])] = at
+			delete(piece, "turn_opened_ms")
+		}
+	}
+	return opened
 }
 
 // kimiHeldWork is the work the held cases' records leave running, as a report
@@ -440,5 +462,68 @@ func TestAKimiRunAsksTheEngineOnlyWhereItHasARoute(t *testing.T) {
 		case !asks && err != nil:
 			t.Errorf("a run that asks nothing, in a box with no helper build: WriteConfig answered %v, want it started", err)
 		}
+	}
+}
+
+// KIMI WORK IS OF THE MAIN AGENT'S TURN THAT STARTED IT, by the times its records
+// give: what an earlier turn left keeps that turn's, what a later one starts has the
+// later one's, and a command a sub-agent left is of the turn that gave the sub-agent
+// its work, whenever the sub-agent started it.
+//
+// Mutations: date by the newest turn; date a sub-agent's command by its own start.
+func TestAHeldKimiRunSaysWhichTurnStartedItsWork(t *testing.T) {
+	t.Parallel()
+	command, _ := kimiShell(t)
+	helper, log := holdHelper(t, `{"do":"say","say":"HOLDNOTE 1","said":1}`, `@1 {"do":"end","why":"chosen"}`)
+	line := func(format string, args ...any) string { return fmt.Sprintf(format, args...) + "\n" }
+	prompt := func(id string, turn, at int) string {
+		return line(`{"type":"turn.prompt","agentId":"main","input":[],"origin":{"kind":"user"},"promptId":%q,"turnId":%d,"trigger":"normal","time":%d}`, id, turn, at)
+	}
+	ends := func(agent string, turn int) string {
+		return line(`{"type":"turn.ended","agentId":%q,"turnId":%d,"reason":"completed","durationMs":5,"time":1}`, agent, turn)
+	}
+	shell := func(agent, id string, at int) string {
+		return line(`{"type":"task.started","agentId":%q,"info":{"taskId":%q,"command":"make %s","pid":%d,"status":"running","detached":true,"kind":"process","startedAt":%d},"time":%[5]d}`, agent, id, id, command.Process.Pid, at)
+	}
+	probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), hold: map[string]any{"url": "https://engine.example.com/mcp/the-token/hold",
+		"helper": helper, "tries": filepath.Join(t.TempDir(), "hold-tries")},
+		grows: []map[string]string{{
+			"main": prompt("crewlet-brief-x", 0, 1000) + shell("main", "bash-a", 1500) +
+				line(`{"type":"task.started","agentId":"main","info":{"taskId":"agent-s","description":"look","status":"running","detached":true,"kind":"agent","agentId":"agent-0","startedAt":1600},"time":1600}`) +
+				ends("main", 0),
+			"agent-0": line(`{"type":"turn.prompt","agentId":"agent-0","input":[],"turnId":0,"time":1600}`),
+		}}}
+	probe.onCancel = func(string) {
+		stopped := kimiStoppedRecords()
+		for agent, records := range stopped {
+			stopped[agent] = strings.ReplaceAll(records, "agent-l90zd02w", "agent-s")
+		}
+		probe.grow(stopped)
+	}
+	probe.onPrompt = func(id string) {
+		if !strings.HasPrefix(id, "crewlet-hold-") {
+			return
+		}
+		probe.grow(map[string]string{
+			"agent-0": shell("agent-0", "bash-s", 5600) + ends("agent-0", 0),
+			"main": prompt(id, 1, 5000) + line(`{"type":"context.append_loop_event","agentId":"main","event":{"type":"step.begin","uuid":"s1","turnId":"1","step":1},"time":5100}`) +
+				shell("main", "bash-b", 5500) + ends("main", 1),
+		})
+	}
+	probe.idle <- struct{}{}
+	cmd, stdout := kimiDriverRun(t, probe, "")
+	if code := kimiDriverEnds(t, cmd); code != 0 {
+		t.Fatalf("the driver exited %d, want 0:\n%s\n%s", code, stdout, probe.stderr.String())
+	}
+	_, lines := holdHeard(t, log)
+	var last map[string]any
+	for _, l := range lines {
+		if r, ok := l["report"].(map[string]any); ok && r["said"] == 1.0 && r["working"] == nil {
+			last, _ = l["opened"].(map[string]any)
+		}
+	}
+	want := map[string]any{"bash-a": 1000.0, "agent-s": 1000.0, "bash-s": 1000.0, "bash-b": 5000.0}
+	if !reflect.DeepEqual(last, want) {
+		t.Errorf("after its second turn the run dates its work %v, want %v", last, want)
 	}
 }

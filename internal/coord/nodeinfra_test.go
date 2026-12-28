@@ -14,7 +14,8 @@ import (
 func TestANodesInfraSummaryRoundTripsThroughItsStatusRecord(t *testing.T) {
 	t.Parallel()
 	want := coord.NodeInfra{Address: "10.0.0.4", Cluster: "acme", BrokerServers: []string{"nats-1.internal", "nats-2.internal"},
-		ObjectsBackend: "s3", Bucket: "acme-files", Region: "eu-west-1", Endpoint: "s3.eu-west-1.amazonaws.com"}
+		ObjectsBackend: "s3", Bucket: "acme-files", Region: "eu-west-1", Endpoint: "s3.eu-west-1.amazonaws.com",
+		RestsOnCopies: 3}
 	got := recorded(t, coord.NodeStatusRecord{Node: "n1", Epoch: 1, Infra: want})
 	if !reflect.DeepEqual(got.Infra, want) {
 		t.Errorf("summary read back as %+v, want %+v", got.Infra, want)

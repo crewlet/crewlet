@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/browser"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -67,20 +68,20 @@ const hermesBrowserToolset = "browser"
 const hermesSystemMaxBytes = 128<<10 - len("HERMES_EPHEMERAL_SYSTEM_PROMPT=") - 1
 
 // hermesOverlay is a Hermes run's overlay ([Paths.HermesManaged]): its MCP
-// servers, every value as written, and on each of Crewlet's own
-// ([crewletServers]) the leaves [hermesOwnLeaves] states; the toolsets it
-// disables, which the box adds its own to ([hermesInstallOverlay]):
-// [hermesWebToolsets] on a web-denied run, else [hermesBrowserToolset] on a
-// run handed no seat's browser; and where a server is always loaded, Hermes's
-// tool search off. JSON, which Hermes's YAML reader reads. Hermes merges it
-// over the box's configuration per leaf (measured on 0.23.3), so the box's own
-// servers stay. Tool search defers every MCP server's tools and exempts none by
-// server (0.23.3's is_deferrable_tool_name), so it goes whole: every tool on
-// every request.
-func hermesOverlay(servers map[string]sandbox.MCPServer, webDenied bool) ([]byte, error) {
+// servers, every value as written, and apart from them, under
+// [hermesOwnLeavesKey], the leaves each of Crewlet's own ([crewletServers])
+// takes back from the box's entry ([hermesOwnLeaves]), and under
+// [hermesSignInsKey] signIns, of no model; the toolsets it disables, which the
+// box adds its own to: [hermesWebToolsets] on a web-denied run, else
+// [hermesBrowserToolset] on a run handed no seat's browser; and where a server
+// is always loaded, Hermes's tool search off, whole, since it exempts none by
+// server (0.23.3's is_deferrable_tool_name). JSON, which Hermes's YAML reader
+// reads and merges over the box's configuration per leaf (measured on 0.23.3),
+// so the box's own servers stay.
+func hermesOverlay(servers map[string]sandbox.MCPServer, webDenied bool, signIns []harnessprofile.StatedSignIn) ([]byte, error) {
 	overlay := map[string]any{}
 	if len(servers) > 0 {
-		out := map[string]map[string]any{}
+		out, leaves := map[string]map[string]any{}, map[string]map[string]any{}
 		for _, name := range slices.Sorted(maps.Keys(servers)) {
 			s := servers[name]
 			entry := map[string]any{}
@@ -96,9 +97,9 @@ func hermesOverlay(servers map[string]sandbox.MCPServer, webDenied bool) ([]byte
 				put("url", s.URL, s.URL != "")
 				put("headers", s.Headers, len(s.Headers) > 0)
 				if s.AlwaysLoaded {
-					maps.Copy(entry, hermesOwnLeaves())
+					leaves[name] = hermesOwnLeaves()
 					if len(s.Headers) == 0 {
-						entry["headers"] = []string{}
+						leaves[name]["headers"] = []string{}
 					}
 				}
 			} else {
@@ -109,6 +110,9 @@ func hermesOverlay(servers map[string]sandbox.MCPServer, webDenied bool) ([]byte
 			out[name] = entry
 		}
 		overlay["mcp_servers"] = out
+		if len(leaves) > 0 {
+			overlay[hermesOwnLeavesKey] = leaves
+		}
 	}
 	_, seatBrowser := servers[browser.ServerName]
 	switch {
@@ -130,20 +134,36 @@ func hermesOverlay(servers map[string]sandbox.MCPServer, webDenied bool) ([]byte
 		return nil, errors.New("executor: a value of the run's MCP servers holds `${`, which Hermes would " +
 			"expand from the box's environment, so the run cannot be wired as written")
 	}
-	return raw, nil
+	if len(signIns) == 0 {
+		return raw, nil
+	}
+	stated := map[string]any{}
+	for _, s := range signIns {
+		stated[s.Provider] = s.Settings()
+	}
+	overlay[hermesSignInsKey] = stated
+	return json.Marshal(overlay)
 }
 
+// hermesSignInsKey is the staged overlay's key for the providers the run's entry signs in
+// to, which the box states where its own configuration gives them no address (the carry
+// script's SIGN_INS).
+const hermesSignInsKey = "crewlet_sign_ins"
+
+// hermesOwnLeavesKey is the staged overlay's key for [hermesOwnLeaves], by
+// server. The carry script takes it out: no Hermes reads it.
+const hermesOwnLeavesKey = "crewlet_own_leaves"
+
 // hermesOwnLeaves are the leaves a Hermes run states on each of Crewlet's own
-// servers, so the box's entry of that name cannot cut it off: Hermes 0.23.3
-// merges the overlay per leaf, a null clearing a scalar or a list
-// (_deep_merge). A box's `transport: sse`, `auth`, a `command` with `args`
-// (skipped as suspicious), a malformed `tool_costs`, `spend_limit` or
-// `cost_unit` scalar, an `ssl_verify` CA path or a `client_cert` or
-// `client_key` (each left the bridge unreached) give way (measured). Its own
-// `enabled: false`, `disabled` or `tools` lists the overlay never states back
-// but the guard refuses, as it does an `env` or a `tool_costs` table, which a
-// null cannot clear ([hermesGuard]); `headers` is replaced whole by an empty list where the run
-// sends none, which every reader of 0.23.3 takes as no headers (`or {}`).
+// servers WHERE THE BOX'S ENTRY OF THAT NAME HOLDS THEM (the carry script's
+// `stated`), each measured on 0.23.3 to leave the bridge unreached there. Never
+// on every run: 1.1.0 warns that `connect_timeout` goes away, and every release
+// of a `command` beside the `url`, by the key being there. Hermes merges the
+// overlay per leaf, a null clearing a scalar or a list; what a null cannot
+// clear (an `env`, a `tool_costs` table) and the entry's own switches
+// (`enabled`, `disabled`, `tools`), which the run never states back, the guard
+// refuses ([hermesGuard]). Where the run sends no headers, an empty list is a
+// leaf too: it replaces the box's `headers` whole, and Hermes reads it as none.
 func hermesOwnLeaves() map[string]any {
 	return map[string]any{"transport": nil, "auth": nil, "connect_timeout": hermesConnectSeconds, "command": nil, "args": nil,
 		"tool_costs": nil, "spend_limit": nil, "cost_unit": nil, "ssl_verify": true, "client_cert": nil, "client_key": nil}
@@ -151,19 +171,23 @@ func hermesOwnLeaves() map[string]any {
 
 // hermesConnectSeconds is the run's servers' `connect_timeout`: Hermes
 // 0.23.3's own default (tools/mcp_tool.py's _DEFAULT_CONNECT_TIMEOUT), under
-// which every run whose box names none was measured to connect; stated so a
-// box's smaller value cannot cut the bridge's first connection short.
+// which every run whose box names none connects; stated over a box's own, so a
+// smaller value cannot cut the bridge's first connection short.
 const hermesConnectSeconds = 60
 
 // hermesPluginSettings is the plugin's settings for req's run
 // ([Paths.HermesPluginConfig]): its record, the route files it reads at each
-// use, each skill's digest as installed, keyed by its listed name, and how it
+// use, each skill's digest as installed, keyed by its listed name, where a held
+// run's plugin and script tell each other of it ([hermesHeldRun]), and how it
 // hands a checkout cloned during the run (nested, nil where the box has no
 // note helper).
 func hermesPluginSettings(req sandbox.RunRequest, paths Paths, nested *hermesNestedHand) ([]byte, error) {
-	settings := map[string]any{"record": paths.HermesRecord(), "open": paths.HermesOpenRequests()}
+	settings := map[string]any{"record": paths.HermesRecord(), "open": paths.HermesOpenRequests(), "waits": paths.HermesWaits()}
 	if nested != nil {
 		settings["checkouts"] = nested
+	}
+	if req.Hold != "" {
+		settings["held"] = map[string]string{"state": paths.HermesHeld(), "own": paths.HermesOwn(), "prompt": paths.HermesPrompt()}
 	}
 	if req.Steer.Set() {
 		settings["notes_url_file"] = paths.HermesNotesURL()
@@ -195,7 +219,7 @@ func hermesPluginSettings(req sandbox.RunRequest, paths Paths, nested *hermesNes
 //
 // THE STANDING INSTRUCTIONS ARE TOLD OF NOTES on a run wired to them
 // ([withNoteInstruction]).
-func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, _ Session,
+func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRequest, session Session,
 	paths Paths) (string, error) {
 	box = homeFiles(box)
 	// EVERY REFUSAL BEFORE THE BOX IS TOUCHED: a refused launch leaves the
@@ -209,7 +233,7 @@ func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbo
 			"one environment variable, which holds %d; shorten the seat's prompt or policies", len(system),
 			hermesSystemMaxBytes)
 	}
-	overlay, err := hermesOverlay(req.MCPServers, req.WebDenied)
+	overlay, err := hermesOverlay(req.MCPServers, req.WebDenied, req.Stated)
 	if err != nil {
 		return "", err
 	}
@@ -224,7 +248,7 @@ func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbo
 				"one of its own, do not reach the same routes, so the run cannot be wired to whichever " +
 				"session its box starts")
 		}
-		if fresh, err = hermesOverlay(f.MCPServers, req.WebDenied); err != nil {
+		if fresh, err = hermesOverlay(f.MCPServers, req.WebDenied, req.Stated); err != nil {
 			return "", err
 		}
 	}
@@ -277,6 +301,9 @@ func (h Hermes) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbo
 	}
 	wired := sandbox.Wiring{Steer: req.Steer, SkillLoads: req.SkillLoads}
 	if err := hermesRoutes(write, req, wired, paths.HermesNotesURL(), paths.HermesSkillsURL()); err != nil {
+		return "", err
+	}
+	if err := writeHookHold(ctx, box, req, session, paths); err != nil {
 		return "", err
 	}
 	return "", writeRunSkills(ctx, box, paths, skills, paths.HermesSkills(), paths.HermesSkillHeld)

@@ -84,9 +84,11 @@ var ActTransportCodes = []httpjson.Code{
 	// among them.
 	httpjson.CodeInvalidBody, httpjson.CodeBodyTooLarge, httpjson.CodeUnreadableBody,
 	// A node that has not been handed a company, or is draining — or is
-	// still starting, which its listener answers for every route before the
-	// node hands it this surface (internal/api's Boot).
+	// still starting, can't run its engine or was stopped, which its listener
+	// answers for every route before the node hands it this surface
+	// (internal/api's Boot).
 	httpjson.CodeNoActiveRevision, httpjson.CodeDraining, httpjson.CodeStarting,
+	httpjson.CodeEngineFailed, httpjson.CodeEngineStopped,
 }
 
 // ActAnswer is what a write that went through answers.

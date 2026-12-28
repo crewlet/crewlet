@@ -17,7 +17,8 @@ const (
 	// ConversationKeyMaxBytes bounds a conversation's key, a surface's own id
 	// for a thread, issue or channel (a GitHub `owner/repo#n` is under 200
 	// bytes). A longer key is refused, not cut: a cut key would merge two
-	// conversations.
+	// conversations. A source's own long key is digested before it gets here
+	// (internal/notify's Namespaced).
 	ConversationKeyMaxBytes = 512
 
 	// WorkKeyMaxBytes bounds a turn's work key: internal/workkey's

@@ -154,6 +154,13 @@ func (m *LinkMeter) Carried() (acked, read uint64) {
 	return acked, m.read.Load()
 }
 
+// Opened is how many sockets the link has opened, each redial's included.
+func (m *LinkMeter) Opened() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.opened
+}
+
 // Moving reports whether the link carried, in at least one direction, at
 // least [movingShare] of what the floor carries over the last d, read off
 // readings the newest of which is at most a [meterPeriod] old. A meter younger

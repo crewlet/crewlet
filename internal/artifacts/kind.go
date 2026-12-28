@@ -279,7 +279,7 @@ func (s KindSpec) Capabilities() []Capability {
 var kindSpecs = []KindSpec{
 	{
 		Kind:    KindHTML,
-		Summary: "runs the page's own code in a sandbox",
+		Summary: "a page running its own code",
 		Render:  RenderFramed,
 		Entry:   EntryRule{Essences: []string{"text/html"}, Defaults: []string{"index.html"}},
 		Store:   StoreDeclared,
@@ -290,7 +290,7 @@ var kindSpecs = []KindSpec{
 	},
 	{
 		Kind:    KindDoc,
-		Summary: "is a document of one or more Markdown tabs the dashboard draws",
+		Summary: "Markdown in tabs",
 		Render:  RenderNative,
 		Entry: EntryRule{Essences: []string{"text/markdown"},
 			Indexes:  []EntryIndex{{Path: "doc.json", Essence: "application/json"}},
@@ -303,7 +303,7 @@ var kindSpecs = []KindSpec{
 	},
 	{
 		Kind:    KindSlides,
-		Summary: "is a deck of 16:9 slides the dashboard draws and presents",
+		Summary: "a 16:9 deck",
 		Render:  RenderNative,
 		Entry: EntryRule{Indexes: []EntryIndex{{Path: "deck.json", Essence: "application/json"}},
 			Defaults: []string{"deck.json"}},
@@ -315,7 +315,7 @@ var kindSpecs = []KindSpec{
 	},
 	{
 		Kind:    KindDashboard,
-		Summary: "is a board of figures over live data the dashboard draws, each answered as its viewer",
+		Summary: "figures over live data",
 		Render:  RenderNative,
 		Entry: EntryRule{Indexes: []EntryIndex{{Path: "dashboard.json", Essence: "application/json"}},
 			Defaults: []string{"dashboard.json"}},
@@ -327,7 +327,7 @@ var kindSpecs = []KindSpec{
 	},
 	{
 		Kind:    KindSheet,
-		Summary: "is a table drawn from its datastore",
+		Summary: "a table over its datastore",
 		Render:  RenderNative,
 		Entry:   EntryRule{Optional: true},
 		Store:   StoreContent,
@@ -338,7 +338,7 @@ var kindSpecs = []KindSpec{
 	},
 	{
 		Kind:    KindDesign,
-		Summary: "is a canvas of artboards, each an HTML page run in a sandbox",
+		Summary: "HTML artboards",
 		Render:  RenderFramed,
 		Entry: EntryRule{Indexes: []EntryIndex{{Path: "canvas.json", Essence: "application/json"}},
 			Defaults: []string{"canvas.json"}},
@@ -350,7 +350,7 @@ var kindSpecs = []KindSpec{
 	},
 	{
 		Kind:    KindBrand,
-		Summary: "is a brand kit: the company's logos, colours, type and voice, which an administrator adopts",
+		Summary: "the company's logos, colours, type and voice",
 		Render:  RenderNative,
 		Entry: EntryRule{Indexes: []EntryIndex{{Path: "brand.json", Essence: "application/json"}},
 			Defaults: []string{"brand.json"}},
@@ -437,13 +437,13 @@ func DefaultEntries() []string {
 }
 
 // KindSummaries is the table as one sentence an agent tool's description
-// carries: "`html` runs the page's own code in a sandbox, ...".
+// carries: "`html`: a page running its own code; ...".
 func KindSummaries() string {
 	parts := make([]string, len(kindSpecs))
 	for i, s := range kindSpecs {
-		parts[i] = fmt.Sprintf("`%s` %s", s.Kind, s.Summary)
+		parts[i] = fmt.Sprintf("`%s`: %s", s.Kind, s.Summary)
 	}
-	return strings.Join(parts, ", ") + "."
+	return strings.Join(parts, "; ") + "."
 }
 
 func (s KindSpec) clone() KindSpec {

@@ -1,8 +1,8 @@
 /**
  * Where the alarm a finding is about stands now: on which nodes and since when (`fleet`), or
- * what the engine last heard of the one model or tool server it is about (`llm_entries`,
- * `mcp_servers_status`); and what each node said of the errors the engine puts down to it
- * (`engine_errors`).
+ * what the engine last heard of the one model, tool server or node it is about (`llm_entries`,
+ * `mcp_servers_status`, `retention`); and what each node said of the errors the engine puts
+ * down to it (`engine_errors`).
  *
  * THE ALARM MAY BE OVER before its finding closes, which waits for it to stay clear: the
  * page then says so, rather than showing nothing.
@@ -15,6 +15,7 @@ import { QueryState } from "~/components/common.tsx";
 import { CLOSES_AFTER_MINUTES } from "~/contract/alarms.ts";
 import { alarmHome, alarmsLink, drawnOnBackups } from "~/lib/alarms.ts";
 import type { AdvisorFindingDetail } from "~/protocol/advisorFindings.ts";
+import { marked } from "~/ui/Problems.tsx";
 import { useEngineErrors, useEntryAlarms, useFleetAlarms } from "./api.ts";
 import { SaidRow } from "./LoggedError.tsx";
 
@@ -95,20 +96,19 @@ function OnNodes({ finding: f, kind }: { finding: AdvisorFindingDetail; kind: st
   );
 }
 
-/** An alarm as either answer carries it: what it says of each model, or of each tool server. */
-interface EntryAlarm {
-  kind: string;
-  entries?: readonly { key: string; detail: string; since?: string | null }[];
-}
+/** The page of each kind of thing an alarm is about, by its subject's kind. */
+const ENTRY_PAGES: Readonly<Record<string, string[]>> = {
+  model: ["settings", "models"],
+  tool_server: ["settings", "mcp-tools", "servers"],
+  node: ["settings", "nodes"],
+};
 
-/** The one model or tool server the alarm is about, with what the engine last heard of it. */
+/** The one thing the alarm is about, with what the engine last heard of it. */
 function OfOne({ finding: f, kind }: { finding: AdvisorFindingDetail; kind: string }) {
-  const server = f.subject.kind === "tool_server";
-  const read = useEntryAlarms(server);
-  const alarms: readonly EntryAlarm[] =
-    (read.data?.reading === "admin" ? read.data.alarms : null) ?? [];
+  const { alarms, ...read } = useEntryAlarms(f.subject.kind);
   const entry = alarms.find((a) => a.kind === kind)?.entries?.find((e) => e.key === f.subject.id);
-  const page = server ? ["settings", "mcp-tools", "servers"] : ["settings", "models"];
+  const page = ENTRY_PAGES[f.subject.kind];
+  const name = <span className="mono">{f.subject.name}</span>;
   return (
     <QueryState
       error={read.error}
@@ -120,16 +120,24 @@ function OfOne({ finding: f, kind }: { finding: AdvisorFindingDetail; kind: stri
         <ul className="run-ledger">
           <li className="run step-mark">
             <div className="run-head">
-              <Link href={href([...page, f.subject.id])} size="caption">
-                <span className="mono">{f.subject.name}</span>
-              </Link>
+              {page ? (
+                <Link href={href([...page, f.subject.id])} size="caption">
+                  {name}
+                </Link>
+              ) : (
+                name
+              )}
               {entry.since ? (
                 <span className="t-caption muted">
                   began <AgoTime value={entry.since} />
                 </span>
               ) : null}
             </div>
-            <div className="t-caption">{entry.detail}</div>
+            {/* A NODE'S IS THE ENGINE'S OWN SENTENCE, drawn with its instants in the reader's
+                zone; a vendor's or a server's words may hold a link, and are drawn as text. */}
+            <div className="t-caption">
+              {f.subject.kind === "node" ? marked(entry.detail, "inherit") : entry.detail}
+            </div>
           </li>
         </ul>
       ) : read.data ? (

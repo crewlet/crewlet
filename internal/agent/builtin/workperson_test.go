@@ -118,19 +118,24 @@ func TestAPriorityNamingNoTaskIsRefused(t *testing.T) {
 // spy, which is the only surface set_priorities is registered on.
 func operatorRegistry(t *testing.T, trk *fakeTracker, person builtin.PersonWriter) *tools.Registry {
 	t.Helper()
-	reg := tools.NewRegistry()
-	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{
-		Work: builtin.WorkDeps{
-			Fleet:        fleettime.New(nil, nil),
-			Reader:       trk,
-			Writer:       trk.as,
-			PersonWriter: func(builtin.Actor) builtin.PersonWriter { return person },
-			Actor: func(context.Context, *turnctx.Turn) (builtin.Actor, error) {
-				return builtin.Actor{Handle: "ops", Kind: worklet.AuthorOperator}, nil
-			},
+	return peoplesRegistry(t, builtin.WorkDeps{
+		Fleet:        fleettime.New(nil, nil),
+		Reader:       trk,
+		Writer:       trk.as,
+		PersonWriter: func(builtin.Actor) builtin.PersonWriter { return person },
+		Actor: func(context.Context, *turnctx.Turn) (builtin.Actor, error) {
+			return builtin.Actor{Handle: "ops", Kind: worklet.AuthorOperator}, nil
 		},
-		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil)),
-	}) {
+	})
+}
+
+// peoplesRegistry is the tracker as the operator surface serves people, over
+// deps: the one surface offering the arguments an agent is always refused.
+func peoplesRegistry(t *testing.T, deps builtin.WorkDeps) *tools.Registry {
+	t.Helper()
+	reg := tools.NewRegistry()
+	for _, tool := range builtin.OperatorTools(builtin.OperatorDeps{Work: deps,
+		Authorize: builtin.Decide(chartLeads, fleettime.New(nil, nil))}) {
 		if err := reg.Register(tool, tools.OriginBuiltin); err != nil {
 			t.Fatalf("register %s: %v", tool.Name(), err)
 		}

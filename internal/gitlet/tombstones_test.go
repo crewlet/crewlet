@@ -251,6 +251,11 @@ func TestACommittedRecordNeverRemovesItsOwnDeletions(t *testing.T) {
 
 	gate := newGate(n.pub)
 	c, _ := committerOn(t, n, gate)
+	// THE QUEUE'S CLOCK STANDS STILL: a push that has waited a CommitBudget
+	// behind others is refused busy, and on a loaded machine these records
+	// take longer than that. The case is about what a record holds.
+	queuedAt := time.Now()
+	gitlet.SetCommitterClock(c, func() time.Time { return queuedAt })
 	lead := proposeAsync(t.Context(), c, proposal(repo, update("refs/heads/lead", gitlet.ZeroOID, oidOf("L"))))
 	eventually(t, "the first publish reaching the gate", func() bool { return gate.calls.Load() == 1 })
 	var queued []<-chan answer

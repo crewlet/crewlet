@@ -150,8 +150,8 @@ func TestTheDisconnectIntentIsVisibleBeforeAPassHasRun(t *testing.T) {
 //
 // The findings on a row are statements about a world the operator is
 // dismantling, and an actor is not owed a step in it. Measured: pressing
-// Disconnect on Datadog left the card carrying that pass's "re-enable it at
-// Datadog: this pass will not" underneath the word Disconnecting — so the one
+// Disconnect on Confluence left the card carrying that pass's "re-enable it at
+// Confluence: this pass will not" underneath the word Disconnecting — so the one
 // thing on the screen told the operator they had work to do at a third-party
 // app they had just asked to be let go of.
 //
@@ -160,23 +160,23 @@ func TestTheDisconnectIntentIsVisibleBeforeAPassHasRun(t *testing.T) {
 func TestAskingForATeardownDropsWhatTheLastPassFound(t *testing.T) {
 	t.Parallel()
 	settled := State{
-		Kind: KindDatadog,
+		Kind: KindConfluence,
 		Findings: []Finding{{
 			Kind:   FindingApprovalRequired,
-			Detail: "re-enable it at Datadog: this pass will not",
+			Detail: "re-enable it at Confluence: this pass will not",
 		}},
 		LastError:     "the last pass could not read the organization",
 		Attempts:      4,
 		NextAttemptAt: time.Now().Add(9 * time.Minute),
 		Report: Report{
 			Phase: PhaseDegraded, Actor: ActorAdmin,
-			Detail: "re-enable it at Datadog: this pass will not",
+			Detail: "re-enable it at Confluence: this pass will not",
 		},
 	}
 
 	asker := iam.Actor{Name: "ana.admin", Kind: iam.ActorOperator,
 		OperatorID: "pat:0192f00d-0000-7000-8000-00000000000a"}
-	got := AskTeardown(settled, KindDatadog, true, asker)
+	got := AskTeardown(settled, KindConfluence, true, asker)
 
 	if len(got.Findings) != 0 {
 		t.Errorf("findings = %+v, which describe a world being taken apart", got.Findings)
@@ -240,7 +240,7 @@ func TestAPassOfAnySizeIsLoggedWholeInLinearWork(t *testing.T) {
 		findings = append(findings, Finding{Kind: FindingApprovalRequired, Seat: true,
 			Subject: fmt.Sprintf("agent-%06d", i), Detail: strings.Repeat("d", MaxDetailLength+100)})
 	}
-	l := logWhole(t.Context(), KindGitHub, findings, nil)
+	l := logWhole(t.Context(), KindJira, findings, nil)
 	cut := 0
 	for _, c := range l.cut[1:] {
 		if c {
@@ -288,7 +288,7 @@ func TestWhatARowShortensIsLoggedWhole(t *testing.T) {
 		findings = append(findings, Finding{Kind: FindingGrantPending, Subject: fmt.Sprintf("seat-%03d", i),
 			Remedy: strings.Repeat("v", 600) + fmt.Sprintf("DROPPED-TAIL-%03d", i)})
 	}
-	LogWhole(t.Context(), KindGitHub, findings, fault)
+	LogWhole(t.Context(), KindJira, findings, fault)
 
 	got := out.String()
 	lines := func(event, tail string) int {

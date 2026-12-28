@@ -4,15 +4,18 @@ import (
 	"context"
 	"errors"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/queue"
 )
 
 // The seat's inbox is held while its runs hold every slot of its cap, its mail
 // set aside fills what the inbox keeps, or an answer is owed: a pause hold under
 // one reason ([SeatHold]), lifted the moment none holds, at the transition
-// itself. Held, the mail waits on the broker in order at no cost, read by the
-// engine's router of the seat without being consumed (ADR-3065); a delivery
-// that reaches a held seat anyway is deferred. Below the cap a delivery waiting
+// itself. Held, the mail waits in order at no cost, on the broker but for what
+// this node had in hand ([queue.EventQueue.PauseTopic]), read by the engine's
+// router of the seat without being consumed (ADR-3065); a delivery that reaches a
+// held seat anyway is deferred. Below the cap a delivery waiting
 // on one of the runs waits aside, readmitted as the run leaves (seatcap.go). An
 // answer by turn travels on the control topic and its resume waits ([SeatFull],
 // [ConversationBusy]). This node's alone; each hold names its inbox attachment
@@ -25,13 +28,13 @@ import (
 // by reason. Called with the seat's handle and implemented on its id, a pure
 // function of the handle (ADR-0013). Each names the attachment the hold is for:
 // Hold refuses an ended one with [queue.ErrAttachmentGone], and Release under
-// one lifts nothing. Readmit hands back the inbox's mail set aside under key,
+// one lifts nothing. Readmit hands back the inbox's mail set aside under key, but except,
 // freed by turn's run leaving [Holding] ([Coordinator.readmitFreed]), turn empty
 // where no run's leaving did ([Coordinator.HandBack]), and answers how many.
 type SeatHold interface {
 	Hold(ctx context.Context, handle string, inbox queue.Attachment) error
 	Release(ctx context.Context, handle string, inbox queue.Attachment) error
-	Readmit(ctx context.Context, handle, key, turn string) (int, error)
+	Readmit(ctx context.Context, handle, key, turn string, except ...uuid.UUID) (int, error)
 }
 
 // wantsHoldLocked reports whether a seat's inbox must be held: its runs hold

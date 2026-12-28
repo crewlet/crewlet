@@ -157,3 +157,45 @@ func TestAnOpenCodeServersInstancesKeepOneCount(t *testing.T) {
 		}
 	}
 }
+
+// AN OPENCODE COMPACTION'S SUMMARY IS NO STEP: the usage its session updates
+// between the compaction's start and its end, a refused summary's second attempt
+// included, is spend, while a step beside it in another session still counts, and
+// so does each of the session's own once it has ended, failed, or stepped again
+// without either heard. Two instances that both hear it count as one does.
+//
+// Mutation: count what a compacting session updates, hold back another
+// session's, never leave the compaction, or take a second delivery of its start
+// for a new one, and a check goes red.
+func TestAnOpenCodeCompactionIsNoStep(t *testing.T) {
+	t.Parallel()
+	const step, usage = "step.started", "usage.updated"
+	const start, end, fail = "compaction.started", "compaction.ended", "compaction.failed"
+	stream := func(events ...string) string {
+		out := make([]string, len(events))
+		for i, ev := range events {
+			session, kind, _ := strings.Cut(ev, " ")
+			out[i] = fmt.Sprintf(`{"id":"evt_%d","type":"session.%s","data":{"sessionID":"ses_%s"}}`, i, kind, session)
+		}
+		return "[" + strings.Join(out, ",") + "]"
+	}
+	compacted := stream("a "+step, "a "+usage, "a "+start, "a "+usage, "a "+usage, "a "+end, "a "+step, "a "+usage)
+	for _, c := range []struct {
+		name, events string
+		want         int
+	}{
+		{"a compaction of two attempts between two steps", compacted, 2},
+		{"one that ended, no step's start heard after it", stream("a "+start, "a "+usage, "a "+end, "a "+usage), 1},
+		{"one that failed", stream("a "+usage, "a "+start, "a "+usage, "a "+fail, "a "+usage), 2},
+		{"another session's steps beside it", stream("a "+start, "b "+usage, "a "+usage, "b "+usage, "a "+end), 2},
+		{"its end never heard", stream("a "+start, "a "+usage, "a "+step, "a "+usage), 1},
+		{"heard by two instances", "[" + compacted + "," + compacted + "]", 2},
+		{"its start heard again once it ended", "[" + stream("a "+start, "a "+usage, "a "+end) + "," +
+			stream("a "+start, "b "+usage, "b "+usage, "a "+usage) + "]", 1},
+	} {
+		options, _ := json.Marshal(map[string]string{"file": filepath.Join(t.TempDir(), "count.json")})
+		if got, want := probeCount(t, string(options), c.events), fmt.Sprintf(`{"started":true,"requests":%d,"undecided":0}`+"\n", c.want); got != want {
+			t.Errorf("%s: the counter holds %q, want %q", c.name, got, want)
+		}
+	}
+}

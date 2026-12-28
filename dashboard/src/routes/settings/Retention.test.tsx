@@ -24,13 +24,10 @@ import {
   LogRetention,
   LogRow,
   sharedTrimStatus,
-  MaintenanceBanner,
-  MaintenanceBanners,
   NodePositions,
   ServedLevelBanner,
   SnapshotsCard,
   Tombstone,
-  UnreadWindowsBanner,
 } from "./Retention.tsx";
 import { Router } from "~/app/router.tsx";
 import { engineAlarm, ENGINE_ALARMS_NOW } from "~/test/retentionAlarms.ts";
@@ -273,215 +270,6 @@ test("a log's gate reserve is drawn beside its headroom, and only where it keeps
   expect(screen.queryByText(/kept for evictions/)).toBeNull();
 });
 
-// --- maintenance, which was visible on no screen at all -------------------
-
-// A WINDOW HOLDS THE WHOLE FLEET, and an operator watching a company go quiet
-// had nothing to look at that said why. The alarm that names it only fires
-// after an hour. Only a node in service draws this screen, so the banner says
-// what holds the fleet, never that publishing has stopped, which was false of
-// the node drawing it. Mutation: say "publishing is paused" again.
-test("an open capacity operation is rendered as an outage in progress", () => {
-  render(
-    <MaintenanceBanner
-      op={{
-        stream: "CREWLET_TRACKER",
-        operation_id: "op-1",
-        phase: "observe",
-        attempt: 2,
-        target_max_bytes: 2_000_000_000,
-        original_max_bytes: 1_000_000_000,
-        since: new Date(Date.now() - 3_600_000).toISOString(),
-        by: "sre@example.com",
-        participants_missing: ["node-b", "node-c"],
-      }}
-      now={Date.now()}
-    />,
-  );
-  expect(screen.getByRole("alert").className).toContain("danger");
-  expect(screen.getByText(/Waiting on node-b and node-c\./)).toBeTruthy();
-  expect(screen.getByRole("alert").textContent).toContain(
-    "no node starts in service until it closes",
-  );
-  expect(screen.getByRole("alert").textContent).not.toMatch(/publishing is paused/);
-});
-
-// WHAT THE NODE COULDN'T READ IS SAID AS THAT, never drawn as a list. The
-// acknowledgements and the admissions are read beside each window, and an
-// unreadable register drawn as an empty list read as nobody owing anything:
-// "Waiting on its operator" over a window that may be waiting on every node.
-// Mutation: draw the lists whatever the flags say, and the operator line
-// comes back.
-test("a window whose acknowledgements or admissions couldn't be read says so", () => {
-  render(
-    <MaintenanceBanner
-      op={{
-        stream: "CREWLET_TRACKER_LOG",
-        operation_id: "op-1",
-        phase: "opened",
-        attempt: 1,
-        target_max_bytes: 2_000_000_000,
-        original_max_bytes: 1_000_000_000,
-        since: new Date(Date.now() - 60_000).toISOString(),
-        acks_unread: true,
-        admissions_unread: true,
-      }}
-      now={Date.now()}
-    />,
-  );
-  const text = screen.getByRole("alert").textContent ?? "";
-  expect(text).toContain("Couldn’t read whether an admission is holding it.");
-  expect(text).toContain("Couldn’t read which nodes have restarted for it");
-  expect(text).not.toMatch(/Waiting on/);
-});
-
-// EVERY OPEN WINDOW GETS ITS OWN BANNER. A window is per log and two can be
-// open at once, each waiting on its own nodes; one banner for the oldest hid
-// what the other was waiting on. Mutation: draw the first window alone and the
-// pages log's banner is missing.
-test("every open capacity window is drawn with what it waits on", () => {
-  const since = new Date(Date.now() - 60_000).toISOString();
-  render(
-    <MaintenanceBanners
-      windows={[
-        {
-          stream: "CREWLET_TRACKER_LOG",
-          operation_id: "op-1",
-          phase: "sealing",
-          attempt: 1,
-          target_max_bytes: 2_000_000_000,
-          original_max_bytes: 1_000_000_000,
-          since,
-          participants_missing: ["node-b"],
-        },
-        {
-          stream: "CREWLET_PAGES_LOG",
-          operation_id: "op-2",
-          phase: "sealing",
-          attempt: 1,
-          target_max_bytes: 2_000_000_000,
-          original_max_bytes: 1_000_000_000,
-          since,
-          participants_missing: ["node-c"],
-        },
-      ]}
-      now={Date.now()}
-    />,
-  );
-  const banners = screen.getAllByRole("alert");
-  expect(banners).toHaveLength(2);
-  expect(within(banners[0]!).getByText(/Maintenance on CREWLET_TRACKER_LOG/)).toBeTruthy();
-  expect(within(banners[0]!).getByText(/Waiting on node-b/)).toBeTruthy();
-  expect(within(banners[1]!).getByText(/Maintenance on CREWLET_PAGES_LOG/)).toBeTruthy();
-  expect(within(banners[1]!).getByText(/Waiting on node-c/)).toBeTruthy();
-});
-
-// A WINDOW HELD BY AN ADMISSION SAYS SO, ahead of who it waits on. Every node
-// can have restarted and the window still wait on one node's stale admission,
-// which no participant owes, and such a window is not waiting on its operator.
-test("a window held by an admission names it and not its operator", () => {
-  render(
-    <MaintenanceBanner
-      op={{
-        stream: "CREWLET_TRACKER",
-        operation_id: "op-1",
-        phase: "opened",
-        attempt: 1,
-        target_max_bytes: 2_000_000_000,
-        original_max_bytes: 1_000_000_000,
-        since: new Date(Date.now() - 60_000).toISOString(),
-        admissions_blocking: ["node-c"],
-      }}
-      now={Date.now()}
-    />,
-  );
-  expect(
-    screen.getByText(/Held by an admission from node-c: nothing is sent while it stands/),
-  ).toBeTruthy();
-  expect(screen.queryByText(/Waiting on its operator/)).toBeNull();
-});
-
-// NOBODY OUTSTANDING IS NOT PROGRESS — it is the operation waiting on whoever
-// ran the verb. An empty list rendered as a list reads as "nearly done", which
-// is the one reading that stops somebody finishing it.
-test("an operation with nobody outstanding says it is waiting on its operator", () => {
-  render(
-    <MaintenanceBanner
-      op={{
-        stream: "CREWLET_TRACKER",
-        operation_id: "op-1",
-        phase: "sealed",
-        attempt: 1,
-        target_max_bytes: 2_000_000_000,
-        original_max_bytes: 1_000_000_000,
-        since: new Date(Date.now() - 60_000).toISOString(),
-      }}
-      now={Date.now()}
-    />,
-  );
-  expect(screen.getByText("Waiting on its operator.")).toBeTruthy();
-  expect(screen.queryByText(/^Waiting on (?!its operator\.$)/)).toBeNull();
-});
-
-// A BLOCKED WINDOW SAYS WHY IN THE NODE'S WORDS, AND WHO ABANDONED IT, ONCE.
-// The banner printed the block's code (`abandoned_by_operator`), which told a
-// person nothing they could act on, and dropped who abandoned the window,
-// whose decision it is still carrying out. Who opened it and who abandoned it
-// each read with their credential, and nobody is named twice or inside
-// parentheses inside parentheses. Mutation: draw `op.blocked`, drop the
-// abandoning party, or wrap the opener in parentheses again, and this goes red.
-test("a blocked window says why in words and who abandoned it", () => {
-  const { container } = render(
-    <MaintenanceBanner
-      op={{
-        stream: "CREWLET_TRACKER_LOG",
-        operation_id: "op-1",
-        phase: "sealing",
-        attempt: 1,
-        target_max_bytes: 2_000_000_000,
-        original_max_bytes: 1_000_000_000,
-        since: new Date(Date.now() - 60_000).toISOString(),
-        by: "sre@example.com",
-        operator_id: "pat:0191",
-        blocked: "abandoned_by_operator",
-        blocked_detail: "This window was abandoned, so it's no longer trying to reach 1.9 GiB.",
-        abandoned_by: { by: "ana.admin", operator_id: "pat:0192" },
-      }}
-      now={Date.now()}
-    />,
-  );
-  const text = container.textContent ?? "";
-  expect(text).toContain("This window was abandoned");
-  expect(text).toContain("Abandoned by ana.admin (through a personal access token).");
-  expect(text.split("ana.admin").length - 1).toBe(1);
-  expect(text).toContain(", run by sre@example.com (through a personal access token). Resizing");
-  expect(text).not.toContain("((");
-  expect(text).not.toContain("abandoned_by_operator");
-});
-
-// A WINDOW THE NODE COULDN'T READ IS SAID, AND NAMED. Left out, a log whose
-// window the coordination read couldn't answer drew no banner, which reads as a
-// log with no window open during exactly the outage that stops the read.
-// Mutation: render nothing for it and the first half goes red; render it for
-// an empty list and the second does.
-test("a capacity window the node couldn't read is named, never drawn as none", () => {
-  render(
-    <UnreadWindowsBanner
-      streams={["CREWLET_CHAT_LOG", "CREWLET_PAGES_LOG", "CREWLET_TRACKER_LOG"]}
-    />,
-  );
-  // THE ANSWERING NODE IS IN SERVICE, so the banner says what a restart would
-  // meet rather than that publishing may be paused. One list style with the
-  // CLI. Mutation: say "publishing may be paused" again.
-  const said = screen.getByText(
-    /Couldn’t read whether a capacity window is open on CREWLET_CHAT_LOG, CREWLET_PAGES_LOG and CREWLET_TRACKER_LOG\./,
-  ).textContent;
-  expect(said).toContain("A data node restarted now won’t start in service until it can read it.");
-  expect(said).not.toMatch(/publishing/);
-  cleanup();
-  const { container } = render(<UnreadWindowsBanner streams={[]} />);
-  expect(container.textContent).toBe("");
-});
-
 // A DOCUMENT THAT CANNOT CLAIM AN AGE SAYS SO, and one that can says nothing.
 //
 // The retention answer is the one a person opens DURING the outage it
@@ -698,6 +486,7 @@ test("a model alarm is named with a link to Models & Fleets, and not drawn as a 
           remedy: "",
         },
         { kind: "code_commit_busy", title: "", person: "", detail: "busy", remedy: "" },
+        { kind: "node_gone", title: "", person: "", detail: "silent", remedy: "" },
       ]}
       now={NOW}
     />,
@@ -711,8 +500,9 @@ test("a model alarm is named with a link to Models & Fleets, and not drawn as a 
   expect(screen.getByRole("link", { name: "Gitlet" }).getAttribute("href")).toBe(
     "#/settings/gitlet",
   );
+  expect(screen.getByRole("link", { name: "Nodes" }).getAttribute("href")).toBe("#/settings/nodes");
   expect(container.textContent).toContain(
-    "Also standing: LLM limit on Models & Fleets and Code commit busy on Gitlet.",
+    "Also standing: LLM limit on Models & Fleets, Code commit busy on Gitlet and Node gone on Nodes.",
   );
 });
 

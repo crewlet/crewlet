@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/delegated"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/gitlet"
@@ -23,9 +24,9 @@ type releaseFacts struct {
 
 // unmet is every condition a merge or a deploy does not meet now, read from
 // its code host when a delegate allows it: as the delegate's turn on Gitlet,
-// whose grant the reads are held to, and as the requesting seat's app on
-// GitHub, which the merge is made with. None where the allow may stand. A
-// condition the engine cannot read is unmet: a person decides.
+// whose grant the reads are held to, and on another host as the requesting
+// seat's account, which the merge is made with. None where the allow may
+// stand. A condition the engine cannot read is unmet: a person decides.
 func (d ReleaseDeps) unmet(ctx context.Context, turn *turnctx.Turn, requester string, kind delegated.Kind,
 	args map[string]any, rule delegated.Release, f releaseFacts) []delegated.Unmet {
 
@@ -35,8 +36,8 @@ func (d ReleaseDeps) unmet(ctx context.Context, turn *turnctx.Turn, requester st
 		if refusal != nil {
 			return []delegated.Unmet{unread("the request's arguments no longer read as a merge")}
 		}
-		if a.github {
-			return d.pullMergeUnmet(ctx, requester, a, rule)
+		if a.hosted {
+			return d.hostedMergeUnmet(ctx, requester, a, rule)
 		}
 		return d.gitletMergeUnmet(ctx, turn, requester, a, rule.EscalatePaths, f)
 	case delegated.KindDeploy:
@@ -44,8 +45,8 @@ func (d ReleaseDeps) unmet(ctx context.Context, turn *turnctx.Turn, requester st
 		if refusal != nil {
 			return []delegated.Unmet{unread("the request's arguments no longer read as a deploy")}
 		}
-		if a.github {
-			return d.pullDeployUnmet(ctx, requester, a, rule)
+		if a.hosted {
+			return d.hostedDeployUnmet(ctx, requester, a, rule)
 		}
 		return d.gitletDeployUnmet(ctx, turn, a, rule.EscalatePaths, f)
 	}
@@ -75,19 +76,19 @@ func pathsUnmet(ref string, paths []string, complete bool, rulePaths []string) [
 
 // checksUnmet is what a commit's required checks leave unmet: none required by
 // the code host or declared by the rule, or each that did not pass.
-func checksUnmet(what string, required []CheckFact) []delegated.Unmet {
+func checksUnmet(what string, required []codehost.Check) []delegated.Unmet {
 	if len(required) == 0 {
 		return []delegated.Unmet{{Word: delegated.UnmetNoChecks, Says: what + "'s branch requires no check and " +
 			"the rule declares none for it, so nothing shows CI passed."}}
 	}
 	var failing []string
 	for _, c := range required {
-		if c.Result != CheckPassed {
+		if c.Standing != codehost.CheckPassed {
 			by := ""
 			if c.Declared {
 				by = ", declared by the rule"
 			}
-			failing = append(failing, c.Name+" ("+c.Result+by+")")
+			failing = append(failing, c.Name+" ("+string(c.Standing)+by+")")
 		}
 	}
 	if len(failing) == 0 {
@@ -97,97 +98,108 @@ func checksUnmet(what string, required []CheckFact) []delegated.Unmet {
 		": " + words.And(failing) + "."}}
 }
 
-// ---- GitHub ------------------------------------------------------------ //
+// ---- Another code host ------------------------------------------------- //
 
-// pullMergeUnmet is a pull request's merge conditions, as the requester reads
-// it.
-func (d ReleaseDeps) pullMergeUnmet(ctx context.Context, requester string, a mergeAsk,
+// hostedMergeUnmet is the merge conditions of a change on another code host, as
+// the requester reads it.
+func (d ReleaseDeps) hostedMergeUnmet(ctx context.Context, requester string, a mergeAsk,
 	rule delegated.Release) []delegated.Unmet {
 
-	f, err := d.Pulls.Facts(ctx, requester, a.pull, rule.RequiredChecks)
+	host := a.on.Host.Title
+	f, err := d.Hosts.Read(ctx, requester, a.on, codehost.Want{Reviews: true, Files: true})
 	if err != nil {
 		log.WarnContext(ctx, "release_facts_unread", "change", a.ref, "error", err.Error())
-		return []delegated.Unmet{unread(a.ref + " from GitHub")}
+		return []delegated.Unmet{unread(a.ref + " from " + host)}
 	}
 	var out []delegated.Unmet
 	add := func(word, says string) { out = append(out, delegated.Unmet{Word: word, Says: says}) }
 	switch {
-	case !f.Open:
+	case f.State != codehost.Open:
+		// NOTHING ELSE IS SAID OF IT: no host answers who approved what is over.
 		add(delegated.UnmetNotOpen, a.ref+" is not open.")
+		return out
 	case f.Head != a.head:
 		add(delegated.UnmetHeadMoved, fmt.Sprintf("%s's head is %s now, not %s, the one asked about.", a.ref,
 			f.Head, a.head))
 	case f.Draft:
 		add(delegated.UnmetNotReady, a.ref+" is a draft.")
 	}
-	if !f.RequiredRead {
-		out = append(out, unread("which checks "+a.ref+"'s branch requires"))
+	checks, err := d.Hosts.Checks(ctx, requester, a.on.Repository, f.Base, f.Head,
+		delegated.DeclaredFor(rule.RequiredChecks, a.on.Path, f.Base))
+	if err != nil {
+		log.WarnContext(ctx, "release_checks_unread", "change", a.ref, "error", err.Error())
+		out = append(out, unread("which checks "+a.ref+"'s branch requires, and their results on its head"))
 	} else {
-		out = append(out, checksUnmet(a.ref+"'s head", f.Required)...)
+		out = append(out, checksUnmet(a.ref+"'s head", checks)...)
 	}
-	switch {
-	case f.Mergeable == nil:
-		add(delegated.UnmetMergeable, "GitHub has not yet worked out whether "+a.ref+" merges cleanly.")
-	case !*f.Mergeable || f.MergeableState == "dirty":
+	switch f.Merges {
+	case codehost.MergingClean:
+	case codehost.MergingConflict:
 		add(delegated.UnmetMergeable, a.ref+" does not merge cleanly into "+f.Base+".")
-	case f.MergeableState == "blocked" || f.MergeableState == "behind":
-		add(delegated.UnmetNotReady, fmt.Sprintf("GitHub's rules for %s hold %s back (%s).", f.Base, a.ref,
-			f.MergeableState))
+	case codehost.MergingHeld:
+		why := ""
+		if f.Why != "" {
+			why = " (" + f.Why + ")"
+		}
+		add(delegated.UnmetNotReady, fmt.Sprintf("%s's rules for %s hold %s back%s.", host, f.Base, a.ref, why))
+	default:
+		add(delegated.UnmetMergeable, host+" has not yet worked out whether "+a.ref+" merges cleanly.")
 	}
-	if !slices.ContainsFunc(f.Approvers, func(by string) bool { return by != f.Author && by != requester }) {
+	if !slices.ContainsFunc(f.Approved, func(by string) bool { return by != f.Author && by != requester }) {
 		add(delegated.UnmetApproval, "Nobody but its author and the requester approved "+a.ref+" at "+
 			abbrevOID(a.head)+".")
 	}
 	if label, sensitive := delegated.SensitiveLabel(f.Labels); sensitive {
 		add(delegated.OverruledLabel, a.ref+" is labelled "+label+".")
 	}
-	return append(out, pathsUnmet(a.ref, f.Paths, f.PathsComplete, rule.EscalatePaths)...)
+	return append(out, pathsUnmet(a.ref, f.Paths, f.Whole, rule.EscalatePaths)...)
 }
 
-// MergedAlready is what the engine tells a held merge whose pull request merged
+// MergedAlready is what the engine tells a held merge whose change merged
 // before anybody decided it, "" for one still to decide: read as the
-// requesting seat's app, as every read of its merge is. A Gitlet change is read
+// requesting seat, as every read of its merge is. A Gitlet change is read
 // only for a turn, so it is never answered here; its delegate's conditions read
 // it when it is decided ([ReleaseDeps.unmet]).
 func (d ReleaseDeps) MergedAlready(ctx context.Context, requester string, args map[string]any) (string, error) {
-	if d.Pulls == nil {
+	if d.Hosts == nil {
 		return "", nil
 	}
 	a, refusal := d.mergeAskOf(ReviewDelegatedTool, args)
-	if refusal != nil || !a.github {
+	if refusal != nil || !a.hosted {
 		return "", nil
 	}
-	f, err := d.Pulls.Facts(ctx, requester, a.pull, nil)
+	f, err := d.Hosts.Read(ctx, requester, a.on, codehost.Want{})
 	switch {
 	case err != nil:
 		return "", err
-	case !f.Merged:
+	case f.State != codehost.Merged:
 		return "", nil
-	case f.MergeCommit != "":
+	case f.MergedAs != "":
 		return fmt.Sprintf("%s has already merged (as %s), so there is nothing left to merge; nobody was "+
-			"asked.", a.ref, abbrevOID(f.MergeCommit)), nil
+			"asked.", a.ref, abbrevOID(f.MergedAs)), nil
 	}
 	return a.ref + " has already merged, so there is nothing left to merge; nobody was asked.", nil
 }
 
-// pullDeployUnmet is a deploy's conditions on GitHub, as the requester reads
-// them.
-func (d ReleaseDeps) pullDeployUnmet(ctx context.Context, requester string, a deployAsk,
+// hostedDeployUnmet is a deploy's conditions on another code host, as the
+// requester reads them.
+func (d ReleaseDeps) hostedDeployUnmet(ctx context.Context, requester string, a deployAsk,
 	rule delegated.Release) []delegated.Unmet {
 
 	var out []delegated.Unmet
 	add := func(word, says string) { out = append(out, delegated.Unmet{Word: word, Says: says}) }
 	base := ""
 	for _, n := range a.changes {
-		ref := PullRef{Owner: a.pulls.Owner, Repo: a.pulls.Repo, Number: int(n)}
-		f, err := d.Pulls.Facts(ctx, requester, ref, nil)
+		change := d.Hosts.ChangeOf(a.on, int(n))
+		ref := change.Name
+		f, err := d.Hosts.Read(ctx, requester, change, codehost.Want{Files: true})
 		if err != nil {
-			log.WarnContext(ctx, "release_facts_unread", "change", ref.String(), "error", err.Error())
-			return append(out, unread(ref.String()+" from GitHub"))
+			log.WarnContext(ctx, "release_facts_unread", "change", ref, "error", err.Error())
+			return append(out, unread(ref+" from "+a.on.Host.Title))
 		}
 		switch {
-		case !f.Merged || f.MergeCommit == "":
-			add(delegated.UnmetNotMerged, ref.String()+" has not merged.")
+		case f.State != codehost.Merged || f.MergedAs == "":
+			add(delegated.UnmetNotMerged, ref+" has not merged.")
 			continue
 		case base != "" && f.Base != base:
 			add(delegated.UnmetNotContained, fmt.Sprintf("%s merged into %s and another change into %s: a "+
@@ -195,35 +207,37 @@ func (d ReleaseDeps) pullDeployUnmet(ctx context.Context, requester string, a de
 			continue
 		}
 		base = f.Base
-		held, err := d.Pulls.Contains(ctx, requester, a.pulls, a.commit, f.MergeCommit)
+		held, err := d.Hosts.Contains(ctx, requester, a.on, a.commit, f.MergedAs)
 		switch {
 		case err != nil:
-			return append(out, unread("whether "+abbrevOID(a.commit)+" holds "+ref.String()))
+			return append(out, unread("whether "+abbrevOID(a.commit)+" holds "+ref))
 		case !held:
 			add(delegated.UnmetNotContained, fmt.Sprintf("%s does not hold %s (merged as %s).",
-				abbrevOID(a.commit), ref, abbrevOID(f.MergeCommit)))
+				abbrevOID(a.commit), ref, abbrevOID(f.MergedAs)))
 		}
 		if label, sensitive := delegated.SensitiveLabel(f.Labels); sensitive {
-			add(delegated.OverruledLabel, ref.String()+" is labelled "+label+".")
+			add(delegated.OverruledLabel, ref+" is labelled "+label+".")
 		}
-		out = append(out, pathsUnmet(ref.String(), f.Paths, f.PathsComplete, rule.EscalatePaths)...)
+		out = append(out, pathsUnmet(ref, f.Paths, f.Whole, rule.EscalatePaths)...)
 	}
 	if base == "" {
 		return out
 	}
 	// ON THE BRANCH THE CHANGES MERGED INTO: its tip holds the commit.
-	onBranch, err := d.Pulls.OnBranch(ctx, requester, a.pulls, base, a.commit)
+	onBranch, err := d.Hosts.OnBranch(ctx, requester, a.on, base, a.commit)
 	switch {
 	case err != nil:
 		return append(out, unread("whether "+base+" holds "+abbrevOID(a.commit)))
 	case !onBranch:
 		add(delegated.UnmetNotContained, abbrevOID(a.commit)+" is not on "+base+".")
 	}
-	required, read, err := d.Pulls.Checks(ctx, requester, a.pulls, base, a.commit, rule.RequiredChecks)
-	if err != nil || !read {
+	checks, err := d.Hosts.Checks(ctx, requester, a.on, base, a.commit,
+		delegated.DeclaredFor(rule.RequiredChecks, a.on.Path, base))
+	if err != nil {
+		log.WarnContext(ctx, "release_checks_unread", "repository", a.on.Path, "error", err.Error())
 		return append(out, unread("which checks "+base+" requires, and their results on "+abbrevOID(a.commit)))
 	}
-	return append(out, checksUnmet(abbrevOID(a.commit), required)...)
+	return append(out, checksUnmet(abbrevOID(a.commit), checks)...)
 }
 
 // ---- Gitlet ------------------------------------------------------------ //

@@ -10,7 +10,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/configplane"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -39,19 +38,6 @@ type epoch struct {
 // company that never existed — a hazard removable only at the call site.
 func (e *Engine) Company() *Company { return e.epoch.current.Load() }
 
-// RecheckGitHub asks the reconcile loop to look at GitHub now rather than
-// waiting out its cadence, for the moment a person finishes something there.
-//
-// Installing an agent's App is a click at GitHub that sends no webhook here
-// (the App is private), and the admin-owed card asking for it backs off to ten
-// minutes ([integration.Schedule]), so the wait is longest just after the
-// install. The redirect supplies only the timing: nothing about it is believed
-// and no installation id travels with it ([integration.Worker.Refresh]), so
-// the pass that follows is the ordinary verified one.
-func (e *Engine) RecheckGitHub() {
-	e.integrations.Refresh(integration.KindGitHub)
-}
-
 // installEpoch publishes an epoch and tells the store what derives from it:
 // ONE function for boot and apply, as state set on one path and forgotten on
 // the other fails silently.
@@ -71,6 +57,10 @@ func (e *Engine) installEpoch(ctx context.Context, c *Company) {
 		// Its chart as Gitlet judges a seat by, built at the first agent
 		// read that asks rather than at every apply.
 		c.roster = rosterOf(c)
+		// And which rules of email it breaks, asked at the first question.
+		if c.Config != nil {
+			c.emailRules = e.emailRulesOf(ctx, c.Config.ValidateEmail)
+		}
 	}
 	if c != nil && !e.indexes(c) {
 		e.refreshParties(ctx, c)
@@ -97,6 +87,8 @@ func (e *Engine) installEpoch(ctx context.Context, c *Company) {
 	e.kickRunnerProbe()
 	// Each login likewise: an entry may have started or stopped using one.
 	e.kickHostLogins()
+	// And email may be on, off or another by now.
+	e.kickEmail()
 }
 
 // stampActivation records on c the instant the fleet activated the revision it
@@ -233,6 +225,9 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		// Each cached home no seat of this revision launches in a container.
 		sandboxManager.CollectHomes(homeOwners(cfg))
 	}
+	// AND WHAT A CELL IT DOES NOT RUN LEFT HERE before this process began, which
+	// only a node's first company has not looked for.
+	e.takeUpLeftBoxes(ctx, cfg)
 
 	// The party index is rebuilt BEFORE the publish: a removed seat stays
 	// addressable an instant (a recorded skip) rather than an added seat being
@@ -253,10 +248,8 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 		// boot-time parser routes the revision's work by the old org chart
 		// (TestEveryVendorReconcilerRunsOnApply).
 		e.reconcileConfluence(next)
-		e.reconcileDatadog(ctx, next)
 		e.reconcileJira(ctx, next)
-		e.reconcileGitLab(ctx, next)
-		e.reconcileGitHub(ctx, next)
+		e.reconcileModules(ctx, next)
 		// The chat surface too, or one connected after boot routes every
 		// delivery to nobody until a restart ([Engine.reconcileSlack]).
 		e.reconcileSlack(ctx, next)
@@ -342,7 +335,7 @@ func (e *Engine) Apply(ctx context.Context, cfg *config.Company,
 // workspace registry): a later revision driving another harness from the same
 // directory is refused until a restart.
 func buildRevision(cfg *config.Company, env *config.Resolver, plans *harness.Plans, ledger *fleet.Ledger,
-	otel *sandbox.OtelReceiver, fake fakeCell, homes sandbox.HomeMeter, owner string,
+	otel *sandbox.OtelReceiver, fake fakeCell, homes sandbox.HomeMeter, owner boxOwners,
 	uses sandbox.KubeUses, activatedAt time.Time) (*Company, *sandbox.Manager, []string, error) {
 
 	next, err := newCompany(cfg, env, plans, ledger)

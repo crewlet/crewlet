@@ -1310,33 +1310,39 @@ func TestACompletionTheBudgetHeldOnItsRowIsKeptForTheHold(t *testing.T) {
 	t.Run("re-fired once where the signal's lift lands after the recovery's keep has re-fired it",
 		func(t *testing.T) {
 			t.Parallel()
-			live := t.Context()
-			rig := newCoordRig(t)
-			budgetHeldOnRow(t, rig, rig.now.Add(24*time.Hour))
-			rig.restart(t, rig.queue, "", rigLease, nil)
-			// THE RECOVERY KEEPS THE ROW IT READ HELD, finds the signal
-			// landed since and lifts and re-fires it; the signal's own lift
-			// lands before the keep's, and finds the job's re-fire on its way.
-			restarted := rig.coordinator
-			counted := &countedCalls{PendingStore: restarted.pending}
-			recovered := make(chan struct{})
-			restarted.pending = &signalledOnRecovery{
-				PendingStore: &liftAfterRecovery{PendingStore: counted, recovered: recovered,
-					second: make(chan struct{})},
-				signal: func() { restarted.Readmit("budget", "swe") }}
-			rig.resumer.beforeBegin = func(context.Context) { <-recovered }
-			if err := rig.recoverSeat(live, rigLease.Owner, rigLease.Epoch); err != nil {
-				t.Fatalf("recovering the seat: %v", err)
-			}
-			close(recovered)
-			restarted.inflight.Wait()
-			if resumed := rig.resumer.calls(); len(resumed) != 1 || !resumed[0].Success {
-				t.Fatalf("the turn resumed %d times (%+v); want it carried once", len(resumed), resumed)
-			}
-			if claims := counted.claims.Load(); claims != 1 {
-				t.Fatalf("the job was claimed %d times; want it re-fired once, by the recovery's keep, and "+
-					"not again by the signal's lift that found that re-fire on its way", claims)
-			}
+			synctest.Test(t, func(t *testing.T) {
+				live := t.Context()
+				rig := newCoordRig(t)
+				budgetHeldOnRow(t, rig, rig.now.Add(24*time.Hour))
+				rig.restart(t, rig.queue, "", rigLease, nil)
+				// THE RECOVERY KEEPS THE ROW IT READ HELD, finds the signal
+				// landed since and lifts and re-fires it; the signal's own lift
+				// lands before the keep's, and finds the job's re-fire on its way:
+				// held at its turn's begin until that lift has looked, since one
+				// that is through by then is offered again, to a claim it loses.
+				restarted := rig.coordinator
+				counted := &countedCalls{PendingStore: restarted.pending}
+				recovered, looked := make(chan struct{}), make(chan struct{})
+				restarted.pending = &signalledOnRecovery{
+					PendingStore: &liftAfterRecovery{PendingStore: counted, recovered: recovered,
+						second: make(chan struct{})},
+					signal: func() { restarted.Readmit("budget", "swe") }}
+				rig.resumer.beforeBegin = func(context.Context) { <-looked }
+				if err := rig.recoverSeat(live, rigLease.Owner, rigLease.Epoch); err != nil {
+					t.Fatalf("recovering the seat: %v", err)
+				}
+				close(recovered)
+				synctest.Wait()
+				close(looked)
+				restarted.inflight.Wait()
+				if resumed := rig.resumer.calls(); len(resumed) != 1 || !resumed[0].Success {
+					t.Fatalf("the turn resumed %d times (%+v); want it carried once", len(resumed), resumed)
+				}
+				if claims := counted.claims.Load(); claims != 1 {
+					t.Fatalf("the job was claimed %d times; want it re-fired once, by the recovery's keep, and "+
+						"not again by the signal's lift that found that re-fire on its way", claims)
+				}
+			})
 		})
 
 	t.Run("re-fired on a signal whose lift lands once the seat's recovery has kept it", func(t *testing.T) {

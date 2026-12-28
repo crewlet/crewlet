@@ -557,7 +557,7 @@ func scanSession(row rowScanner) (Session, error) {
 		}
 		// The columns win over the ending's bytes: a dedupe merges the
 		// outcome and the delivery into the row, not into the bytes.
-		e.Outcome, e.Delivered = executorkeep.Outcome(outcome), delivered == 1
+		e.Outcome, e.Delivered = executorkeep.ReadOutcome(outcome), delivered == 1
 		s.Ending = &e
 	}
 	return s, nil

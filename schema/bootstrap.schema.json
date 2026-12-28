@@ -285,6 +285,22 @@
             "boolean",
             "null"
           ]
+        },
+        "offline_access": {
+          "anyOf": [
+            {
+              "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$"
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$"
+            }
+          ],
+          "description": "Ask the issuer for offline_access, for an issuer that gives a refresh token only then. With it, the hourly check still ends the session of a closed account, but not one whose sign-out at the issuer Crewlet never heard of. Default false.",
+          "type": [
+            "boolean",
+            "string",
+            "null"
+          ]
         }
       },
       "type": [
@@ -1244,6 +1260,23 @@
             "null"
           ]
         },
+        "managed_by": {
+          "anyOf": [
+            {
+              "maxLength": 64
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "The tool that writes this file, such as ansible, where one does. The engine then changes nothing in the file, since the tool would write over it, and says to make the change there. At most 64 characters, all of them printable.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
         "max_concurrent": {
           "anyOf": [
             {
@@ -1263,11 +1296,22 @@
         "roles": {
           "description": "What this node does: data, gitlet, ingress, seats, workers. Omit for all five. A node without data keeps no durable state and needs store.scratch; it joins an embedded fleet as a leaf, through stream.leaf.urls, and runs neither ingress nor workers. gitlet needs ingress.",
           "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
+            "anyOf": [
+              {
+                "enum": [
+                  "data",
+                  "gitlet",
+                  "ingress",
+                  "seats",
+                  "workers",
+                  "",
+                  null
+                ]
+              },
+              {
+                "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}",
+                "type": "string"
+              }
             ]
           },
           "type": [
@@ -1315,6 +1359,32 @@
             }
           ],
           "description": "The most memory, in MiB, the agents' runs in this node's direct and container boxes are given at once, each counted at the most its agent's recent runs used; 0 gives them what the engine leaves."
+        }
+      },
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "NodeModules": {
+      "additionalProperties": false,
+      "properties": {
+        "store": {
+          "anyOf": [
+            {
+              "maxLength": 512
+            },
+            {
+              "pattern": "\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+            }
+          ],
+          "description": "Container registry address of the signed list of modules the Integrations page offers. Empty = ghcr.io/crewlet/integrations/store. Name your own copy of the list for a node with no route to it, or none to offer none: modules are then added by address or as files. An installed module never needs the list.",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
         }
       },
       "type": [
@@ -1825,6 +1895,15 @@
             "null"
           ]
         },
+        "max_issuer_grace": {
+          "description": "Longest sign_in.issuer_grace_seconds the company may set (default 24h, 0s..24h).",
+          "type": [
+            "string",
+            "number",
+            "boolean",
+            "null"
+          ]
+        },
         "max_session_lifetime": {
           "description": "Longest session lifetime the company may set (default 720h, 1h..720h).",
           "type": [
@@ -2175,9 +2254,27 @@
             "null"
           ]
         },
+        "email_log_max_bytes": {
+          "anyOf": [
+            {
+              "maximum": 68719476736,
+              "minimum": 67108864,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "pattern": "^\\$\\{[A-Za-z_][A-Za-z0-9_]*\\}$",
+              "type": "string"
+            }
+          ],
+          "description": "Byte ceiling on the email log, where every step of every email of the company's agents is recorded; unset takes 512 MiB, scaled down to 64 MiB where the broker is short, 64 MiB..64 GiB."
+        },
         "event_retention_hours": {
           "anyOf": [
             {
+              "maximum": 87600,
               "minimum": 0,
               "type": [
                 "number",
@@ -2545,7 +2642,7 @@
           ]
         },
         "rejoin_window": {
-          "description": "Budget for a node to become a complete replica (default 30m, 5m..24h).",
+          "description": "Budget for a node to become a complete replica (default 30m, 5m..24h). The alarm node_failing names a node that takes longer to start.",
           "type": [
             "string",
             "number",
@@ -2870,6 +2967,9 @@
     },
     "logging": {
       "$ref": "#/$defs/Logging"
+    },
+    "modules": {
+      "$ref": "#/$defs/NodeModules"
     },
     "node": {
       "$ref": "#/$defs/Node"

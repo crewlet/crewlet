@@ -71,9 +71,9 @@ type NativeReads struct {
 	ChatDraft    queries.ChatDrafter
 	ChatMentions builtin.MentionResolver
 
-	// PullRequests reads a pull request for a chat link's preview through
-	// the company's GitHub wiring.
-	PullRequests queries.PullRequestReader
+	// CodeChanges reads a change on the company's code host for a chat link's
+	// preview.
+	CodeChanges queries.CodeChanges
 }
 
 // NativeSources are this engine's native read sources.
@@ -95,9 +95,8 @@ func NativeSources(e *engine.Engine) NativeReads {
 		// company runs, and which a chat question reads only after it has
 		// read rooms — a company with no Chatlet never asks it.
 		ChatReads: e.Backends().Fleet,
-		// THE ENGINE'S OWN GITHUB WIRING, the one a thread's participants
-		// are read through, rebuilt on every apply.
-		PullRequests: e,
+		// THE ENGINE'S OWN CODE HOSTS, wired again on every apply.
+		CodeChanges: e.CodeHosts(),
 	}
 }
 
@@ -110,7 +109,7 @@ func (n NativeReads) Into(s *queries.Sources) {
 		n.Work, n.Pages, n.Backlinks, n.WorkSearch, n.Files
 	s.Chat, s.ChatSearch, s.ChatReads = n.Chat, n.ChatSearch, n.ChatReads
 	s.ChatDraft, s.ChatMentions = n.ChatDraft, n.ChatMentions
-	s.PullRequests = n.PullRequests
+	s.CodeChanges = n.CodeChanges
 }
 
 // nativeAbsent is why a half is not here: no company met yet, the half turned

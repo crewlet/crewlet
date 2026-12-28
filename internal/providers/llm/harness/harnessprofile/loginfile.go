@@ -9,6 +9,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/BurntSushi/toml"
 
@@ -64,6 +65,15 @@ type FileRule struct {
 	// MaySign are those of Addresses a key signs in at only where the route's own
 	// key is not set: beside that one, the address is not this key's.
 	MaySign map[string][]string `json:"may_sign,omitempty"`
+
+	// ByHost are, for a `.env` file, the addresses whose calls the key their host is
+	// named for signs in too ([SignInRoute.ByHost]).
+	ByHost []string `json:"by_host,omitempty"`
+
+	// Pool is, for a `.env` file of a harness with [AddressFile]s, the keys that sign the
+	// calls to each of Addresses in: IT TAKES THEM IN TURN, so each that holds one ([HoldsKey])
+	// may be sent there. Nil for a harness of which that isn't read.
+	Pool map[string][]string `json:"pool,omitempty"`
 }
 
 // FileRule is the rule of the credential file named name.
@@ -78,6 +88,19 @@ func (p *Profile) FileRule(name string) FileRule {
 	}
 	if rule.dotenv() {
 		rule.Addresses, rule.MaySign = p.addressesByKey()
+		if len(p.AddressFiles) > 0 {
+			rule.Pool = map[string][]string{}
+			for _, r := range p.SignInRoutes {
+				for _, name := range r.addresses() {
+					rule.Pool[name] = append(rule.Pool[name], r.Signs...)
+				}
+			}
+		}
+		for _, r := range p.SignInRoutes {
+			if r.ByHost {
+				rule.ByHost = append(rule.ByHost, r.Address...)
+			}
+		}
 	}
 	return rule
 }
@@ -149,7 +172,9 @@ func (r FileRule) login(content []byte, addressed bool) ([]byte, error) {
 		// out, and would keep the address from the one that goes.
 		keys := maps.Clone(login)
 		for name, value := range doc {
-			if r.goesWith(name, keys, keys) {
+			beside := maps.Clone(keys)
+			beside[name] = value
+			if r.goesWith(name, keys, beside) {
 				login[name] = value
 			}
 		}
@@ -309,6 +334,57 @@ func (r FileRule) SameTokens(a, b []byte) bool {
 		held = held || inA
 	}
 	return held
+}
+
+// refreshedKeys are the names, last on a refresh key's path, under which harnesses keep when
+// a token was minted or ends: either grows with each refresh.
+var refreshedKeys = []string{"last_refresh", "obtained_at", "create_time", "expiresAt", "expires_at", "expires"}
+
+// RefreshedAt is when content's login was last refreshed, as the first of its refresh keys
+// that says it does, the latest where that stands for several entries. FOR ORDER ALONE,
+// between copies of one file: a harness's own unit, and an expiry as good as a mint. False
+// for a file that does not say.
+func (r FileRule) RefreshedAt(content []byte) (float64, bool) {
+	doc, err := r.decode(content)
+	if err != nil {
+		return 0, false
+	}
+	for _, key := range r.RefreshKeys {
+		path := strings.Split(key, ".")
+		last := path[len(path)-1]
+		if !slices.Contains(refreshedKeys, last) {
+			continue
+		}
+		latest, said := 0.0, false
+		if len(path) == 1 {
+			latest, said = momentOf(doc[last])
+		}
+		for _, at := range entriesAt(doc, path[:len(path)-1]) {
+			v, _ := lookupKey(doc, slices.Concat(at, path[len(path)-1:]))
+			if t, ok := momentOf(v); ok {
+				latest, said = max(latest, t), true
+			}
+		}
+		if said {
+			return latest, true
+		}
+	}
+	return 0, false
+}
+
+// momentOf is the moment a login file's value names: a number, or an RFC 3339 time.
+func momentOf(v any) (float64, bool) {
+	switch v := v.(type) {
+	case float64:
+		return v, true
+	case json.Number:
+		f, err := v.Float64()
+		return f, err == nil
+	case string:
+		t, err := time.Parse(time.RFC3339, v)
+		return float64(t.UnixMicro()), err == nil
+	}
+	return 0, false
 }
 
 // toml reports whether the file is TOML.

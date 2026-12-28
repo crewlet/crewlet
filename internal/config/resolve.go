@@ -157,8 +157,8 @@ func WithStore(store Source) *Resolver { return NewResolver(store, EnvSource{}) 
 // chain, with one source laid in front of it.
 //
 // FOR A VALUE ONE CALLER ALONE MAY READ. A seat's own credential that the
-// engine issues at use rather than seals (its GitHub App's installation
-// token) is answered by a source built for that seat and laid in front of
+// engine issues at use rather than seals (its token at a
+// connection) is answered by a source built for that seat and laid in front of
 // the company's chain for that seat's resolution only, so no other seat's
 // values can name it. The chain r keeps is shared, never changed.
 //
@@ -222,7 +222,7 @@ func (r *Resolver) Lookup(name string) string {
 //
 // IT NAMES BOTH SIDES, the one that answered and the first one it hid,
 // because the remedy is to remove the hidden value, and a chain is not always
-// the store over the environment: a seat's issued GitHub App token answers in
+// the store over the environment: a seat's issued token answers in
 // front of both ([Resolver.Ahead]), and a stale value stored or exported
 // under its name is the one to remove.
 func (r *Resolver) warnShadowed(name, winner string, index int) {

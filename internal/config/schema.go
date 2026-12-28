@@ -294,10 +294,17 @@ func (g *schemaGen) structSchema(t reflect.Type, secret bool) map[string]any {
 	// An `,inline` struct contributes its fields to the enclosing object,
 	// which is what yaml.v3 does when decoding one ([inlined]) — and a tag
 	// on the inlined field covers them, as it does for redaction.
+	// further is what a key that is none of the fields may hold: nothing, or
+	// an entry of an inlined map.
+	var further any = false
 	var walk func(reflect.Type, bool)
 	walk = func(typ reflect.Type, secret bool) {
 		for i := range typ.NumField() {
 			f := typ.Field(i)
+			if inlined(f) && f.Type.Kind() == reflect.Map {
+				further = g.fieldSchema(f.Type.Elem(), parseDirectives(f.Tag.Get("js")), secret || secrets.Field(f))
+				continue
+			}
 			if inlined(f) {
 				walk(indirect(f.Type), secret || secrets.Field(f))
 				continue
@@ -344,7 +351,7 @@ func (g *schemaGen) structSchema(t reflect.Type, secret bool) map[string]any {
 		// say so too — a schema that quietly allowed extra keys would tell
 		// an author their typo is fine right up until the engine refuses
 		// to boot on it.
-		"additionalProperties": false,
+		"additionalProperties": further,
 	}
 	if len(required) > 0 {
 		out["required"] = required
@@ -448,8 +455,12 @@ func (g *schemaGen) fieldSchema(t reflect.Type, directives map[string]string, se
 	case reflect.Struct:
 		return g.ref(t, secret)
 	case reflect.Interface:
-		// A deliberately open value — the harness profile overrides, whose
-		// shape belongs to the profile being overridden.
+		// A deliberately open value: the harness profile overrides, whose
+		// shape belongs to the profile being overridden, and the answers to
+		// a module's form, whose shape is the module's.
+		if secret {
+			return map[string]any{secretKeyword: true}
+		}
 		return map[string]any{}
 	default:
 		return map[string]any{}

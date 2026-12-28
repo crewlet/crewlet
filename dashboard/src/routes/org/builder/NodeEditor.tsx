@@ -23,19 +23,15 @@
  * drawn: the configuration document keeps them, and the builder preserves
  * every key it does not model.
  *
- * A FIELD FOR A TOOL IS DRAWN ONLY WHERE THE TOOL IS. A seat's GitHub
- * repositories and GitLab access level mean something only when the company has connected that tool, so each says "<Tool> is not
- * connected" instead of offering a setting that does nothing. A seat's code
- * access is drawn only where Gitlet reads it (`code.backend: gitlet`): GitHub never
- * reads it, since a seat's app is registered with the seat's own
- * `integrations.github.permissions`, which GitHub's Agents tab on the
- * Integrations screen sets and which no field here edits. A project and a
+ * A FIELD FOR A TOOL IS DRAWN ONLY WHERE THE TOOL IS: an unconnected tool is
+ * named as not in use instead of offering a setting that does nothing. A seat's
+ * code access is drawn only where Gitlet reads it (`code.backend: gitlet`),
+ * since a code host an integration connects has its own access, which its
+ * Agents tab on the Integrations screen sets. A project and a
  * space are NOT a tool's: they are the seat's or unit's own `project` and
  * `space`, naming a container on whichever tracker and knowledge base the
  * company runs — the engine's own by default — so they are drawn unless the
- * company runs none. One of the seat's fields changes more than its field,
- * and says so beside it: naming a repository on a seat with no GitHub block
- * enrols the seat in GitHub.
+ * company runs none.
  *
  * NO CREDENTIAL IS RENDERED. Tool credentials appear as server and variable
  * names, a seat's chat app blocks as the settings a person writes (a channel,
@@ -65,12 +61,21 @@ import {
   fleetRoom,
   standAlone,
 } from "~/lib/fleets.ts";
+import { appAccounts, type AppAccount } from "~/lib/connectedApps.ts";
 import { sandboxWords } from "~/routes/agents/seat/profile.ts";
+import { ModuleLogo } from "~/components/AppMark.tsx";
+import { useConnectedModules } from "~/routes/settings/integrations/store/modules.ts";
+import { VendorWords } from "~/ui/VendorWords.tsx";
 import { useViewer } from "~/lib/viewer.ts";
 import { useHumanSeats } from "~/lib/directory.ts";
 import { SeatHolding, canManagePeople, useSeatGesture } from "~/components/people.tsx";
 import { TOOL_TONE, toolRollup } from "~/lib/toolState.ts";
-import type { IntegrationTool } from "~/contract/integrations.ts";
+import {
+  INTEGRATION_TOOLS,
+  INTEGRATION_TOOL_NAMES,
+  type IntegrationTool,
+} from "~/contract/integrations.ts";
+import { INTEGRATION_VENDORS } from "~/lib/integrationVendors.ts";
 import { AVATAR_CHARACTERS } from "~/contract/avatar.ts";
 import type { HumanContactKey } from "~/protocol/index.ts";
 import { VendorMark, type Vendor } from "@crewlethq/icons";
@@ -139,19 +144,16 @@ import { COMPANY_KEY, isMintedKey, mintKey, type NodeKey } from "./model/keys.ts
 import { kindOf, withoutMasked, type EditPartIntent } from "./model/operations.ts";
 import type { PlacedProblem } from "./model/problems.ts";
 import { recordIntent } from "./model/reducer.ts";
-import { scopeLimit } from "./model/scope.ts";
+import { lanesOn, outsideScope, scopeLimit } from "./model/scope.ts";
 import { CONTACT_IDENTITIES } from "./model/templates.ts";
-import { datadogEnabled, datadogFallback } from "./chartModel.ts";
+import { settingsNaming, settingSubject } from "./model/seatSettings.ts";
 import {
   PHASE_MODEL_FIELDS,
   TOOL_NAMES,
   backendFor,
   currentCheck,
-  defaultGitLabAccessLevel,
   derivedSeatOf,
   derivedUnitOf,
-  gitLabAccessLevel,
-  hasGitLabProvisioning,
   identityProblemOf,
   isConnected,
   nameOfHandle,
@@ -381,7 +383,6 @@ function changedPaths(parts: readonly EditPartIntent[]): Segment[][] {
         break;
       default:
         if ("set" in part) for (const field of part.set) out.push([...field.path]);
-        if ("accessLevel" in part && part.accessLevel !== undefined) out.push(ACCESS_LEVEL);
     }
   }
   return out;
@@ -390,9 +391,6 @@ function changedPaths(parts: readonly EditPartIntent[]): Segment[][] {
 /** What an editor's panel focuses first: its first field, whatever kind of control it is. */
 const FIRST_FIELD =
   "input:not([type=hidden]), textarea, select, [role=combobox], [role=radio][aria-checked=true]";
-
-/** Where a seat's GitLab access level is said to live, for its tab's marker. */
-const ACCESS_LEVEL: Segment[] = ["integrations", "gitlab", "access_level"];
 
 function EditorShell({
   title,
@@ -1132,13 +1130,13 @@ function UnitEditor({
 // ---------------------------------------------------------------------------
 
 const CODE_ACCESS: Segment[] = ["code", "access"];
-const GITHUB_REPOS: Segment[] = ["integrations", "github", "repos"];
+const accountPath = (connection: string): Segment[] => ["contact", "accounts", connection];
 
 /** The field paths a seat's form draws; see [unitFieldPaths] for why it matters. */
 function seatFieldPaths(
   company: CompanyDocument,
   data: ConfigRole,
-  { human, minted }: { human: boolean; minted: boolean },
+  { human, minted, accounts }: { human: boolean; minted: boolean; accounts: readonly AppAccount[] },
 ): Segment[][] {
   return [
     ["name"],
@@ -1152,7 +1150,11 @@ function seatFieldPaths(
     ["responsibilities"],
     ["manages"],
     ...(human
-      ? [["contact"] as Segment[], ["availability"] as Segment[]]
+      ? [
+          ["contact"] as Segment[],
+          ...accounts.map((a) => accountPath(a.connection)),
+          ["availability"] as Segment[],
+        ]
       : [
           ["avatar"] as Segment[],
           ["avatar", "character"] as Segment[],
@@ -1165,7 +1167,6 @@ function seatFieldPaths(
           ...BUDGET_WINDOWS.map(({ period }) => ["token_budget", period] as Segment[]),
           ...(schedulesOf(data).length > 0 ? [["schedules"] as Segment[]] : []),
           ...(readsCodeAccess(company) ? [CODE_ACCESS] : []),
-          ...(isConnected(company, "github") ? [GITHUB_REPOS] : []),
           ...ownsFieldPaths(company),
         ]),
   ];
@@ -1199,7 +1200,7 @@ function SeatEditor({
   const handle = handleOf(seat);
   const served = useServedLook();
   const { initial, form, set, dirty } = useForm<SeatForm>(
-    () => seatForm(data, gitLabAccessLevel(company, handle), served(handle)),
+    () => seatForm(data, served(handle)),
     presetProject(preset),
   );
   // AN AGENT NOTHING DRAWS YET (not saved, no look written) opens on the
@@ -1209,15 +1210,19 @@ function SeatEditor({
     [human, state.draft, served],
   );
   const look = form.avatar ?? suggested;
+  // AS THE FORM OPENED: a box somebody empties stays until it is applied.
+  const installed = useConnectedModules(company);
+  const accounts = human ? appAccounts(company, installed, initial.accounts) : [];
   const { refusal, apply } = useApply(api, key, onClose);
   const { errorFor, rest } = placeOnFields(
     placedOn(api, key),
-    seatFieldPaths(company, data, { human, minted }),
+    seatFieldPaths(company, data, { human, minted, accounts }),
   );
   const disabled = api.readOnly;
   // A LEAD'S DRAFT keeps the keys another system finds a seat by
   // (`model/scope.ts`), on a seat it added as on a saved one.
   const keyLimit = scopeLimit(state.scope, state.draft, key, "key");
+  const accessLimit = scopeLimit(state.scope, state.draft, key, "access");
   const handleProblem = minted
     ? identityProblemOf(takenIdentities(state, api.identities), "seat", form.handle, initial.handle)
     : null;
@@ -1449,6 +1454,22 @@ function SeatEditor({
                       disabled={disabled || keyLimit !== null}
                     />
                   ))}
+                  {accounts.map(({ connection, label, logo, people }) => (
+                    <ConfigField
+                      key={connection}
+                      label={label}
+                      mark={<ModuleLogo logo={logo} size={14} />}
+                      kind="id"
+                      value={form.accounts[connection] ?? ""}
+                      onChange={(value) =>
+                        set({ accounts: { ...form.accounts, [connection]: value } })
+                      }
+                      required={false}
+                      disabled={disabled || keyLimit !== null}
+                      help={people?.hint.length ? <VendorWords text={people.hint} /> : undefined}
+                      error={errorFor(accountPath(connection))}
+                    />
+                  ))}
                 </div>
               </EditorSection>
               <EditorSection title="Availability">
@@ -1564,15 +1585,14 @@ function SeatEditor({
         {
           id: "integrations",
           label: "Integrations",
-          paths: [["integrations"], ACCESS_LEVEL, ["code"]],
+          paths: [["integrations"], ["code"]],
           content: (
             <>
               {/* GITLET'S, NOT A TOOL'S: Gitlet alone reads a seat's code
                   access, so it is drawn only where the company runs Gitlet,
                   as a section of its own beside the tools rather than a
                   field of one, on the tab that holds what the seat may
-                  reach. It is never a GitHub setting: the seat's app holds
-                  its own permissions, set on GitHub's Agents tab. */}
+                  reach. */}
               {readsCodeAccess(company) && (
                 <EditorSection title="Code">
                   <ConfigField
@@ -1587,14 +1607,11 @@ function SeatEditor({
                   />
                 </EditorSection>
               )}
-              <IntegrationsSection
-                data={data}
-                minted={minted}
-                form={form}
-                set={set}
-                errorFor={errorFor}
-                disabled={disabled}
-              />
+              {accessLimit === null ? (
+                <IntegrationsSection data={data} />
+              ) : (
+                <HeldAccess data={data} reason={accessLimit} />
+              )}
             </>
           ),
         },
@@ -1688,6 +1705,12 @@ function HandleFact({
   const [refusal, setRefusal] = useState<string | null>(null);
   const taken = takenIdentities(state, api.identities);
   const next = typed ?? mintHandle(seat.data.name, taken);
+  const limit = outsideScope(state.scope, state.draft, {
+    type: "replaceSeat",
+    target: seat.key,
+    key: seat.key,
+    handle: next,
+  });
   const problem = identityProblemOf(taken, "seat", next, "");
   const uncarried = withoutMasked(seat.data).masked;
 
@@ -1715,7 +1738,9 @@ function HandleFact({
         reason={
           dirty
             ? `${IDENTITY_FIXED.seat} Apply or discard the changes in this form before replacing it.`
-            : IDENTITY_FIXED.seat
+            : limit
+              ? `${IDENTITY_FIXED.seat} ${limit}`
+              : IDENTITY_FIXED.seat
         }
       >
         <span className="row wrap">
@@ -1724,6 +1749,7 @@ function HandleFact({
             variant="secondary"
             size="small"
             disabled={dirty || api.readOnly}
+            disabledReason={limit ?? undefined}
             aria-expanded={open}
             onClick={() => setOpen(!open)}
           >
@@ -1734,7 +1760,7 @@ function HandleFact({
       {open && (
         <EditorSection
           title={`Replace ${handleLabel(handle)}`}
-          hint={`This is a new seat: a new mailbox, new memory and a new agent id. ${seat.data.name || "This seat"}'s work, memory and history stay with ${handleLabel(handle)}, which stops running once the change is saved. The new seat takes its place and fields, and every lead, manages entry and Datadog fallback naming ${handleLabel(handle)} moves to it.`}
+          hint={`This is a new seat: a new mailbox, new memory and a new agent id. ${seat.data.name || "This seat"}'s work, memory and history stay with ${handleLabel(handle)}, which stops running once the change is saved. The new seat takes its place and fields, and every lead, manages entry and integration setting naming ${handleLabel(handle)} moves to it.`}
         >
           <Refusal message={refusal} />
           {uncarried.length > 0 && (
@@ -2124,142 +2150,64 @@ function ceilingHelp(period: BudgetWindow, typed: string): string {
   return `${what} The company limit also applies.`;
 }
 
-function IntegrationsSection({
-  data,
-  minted,
-  form,
-  set,
-  errorFor,
-  disabled,
-}: {
-  data: ConfigRole;
-  minted: boolean;
-  form: SeatForm;
-  set: (patch: Partial<SeatForm>) => void;
-  errorFor: (path: readonly Segment[]) => string | undefined;
-  disabled: boolean;
-}) {
+/**
+ * What a unit's lead reads of an agent's integrations: the ones it is on, and
+ * who changes that. Their draft holds no company settings, so whether the
+ * company connected a tool is unknown here and never said.
+ */
+function HeldAccess({ data, reason }: { data: ConfigRole; reason: string }) {
+  const lanes = lanesOn(data);
+  const tools = (Object.keys(INTEGRATION_TOOLS) as (keyof typeof INTEGRATION_TOOLS)[]).filter(
+    (tool) => (INTEGRATION_TOOLS[tool] as readonly string[]).some((l) => lanes.includes(l)),
+  );
+  return (
+    <EditorSection title="On for this agent" hint={reason}>
+      {tools.length === 0 ? (
+        <p className="builder-note muted">This agent is on at no integration.</p>
+      ) : (
+        <ul className="node-editor-held" aria-label="Integrations this agent is on at">
+          {tools.map((tool) => (
+            <li key={tool}>
+              <VendorMark vendor={INTEGRATION_VENDORS[tool]} size="sm" />
+              {INTEGRATION_TOOL_NAMES[tool]}
+            </li>
+          ))}
+        </ul>
+      )}
+    </EditorSection>
+  );
+}
+
+function IntegrationsSection({ data }: { data: ConfigRole }) {
   const { state } = useBuilder();
   const company = state.draft.company;
-  const github = getPath(data, ["integrations", "github"]);
-  const appSlug = isRecord(github) && typeof github.app_slug === "string" ? github.app_slug : "";
-  // A BLOCK IS THE OPT-IN, and only naming repositories writes it here: the
-  // seat's code access is Gitlet's and never part of it, and what the app may
-  // do (its `permissions`) is set on GitHub's Agents tab, whose steps say
-  // what a raise past the app's registration waits for at GitHub.
-  const enrolling = !isRecord(github) && form.githubRepos.length > 0;
   const slack = getPath(data, ["integrations", "slack"]);
-  const gitlabDefault = defaultGitLabAccessLevel(company);
 
   const integrations = useQuery("integrations", undefined, {});
   const tools = integrations.data?.tools;
-  const used = (["github", "slack", "gitlab"] as const).filter((tool) =>
-    isConnected(company, tool),
-  );
-  const unused = (["github", "slack", "gitlab"] as const).filter(
-    (tool) => !isConnected(company, tool),
-  );
-  const installed =
-    isRecord(github) && github.installation_id !== undefined && github.installation_id !== "";
+  const connected = isConnected(company, "slack");
 
   return (
     <>
-      {used.includes("github") && (
-        <ToolCard tool="github" tools={tools}>
-          {appSlug && (
-            <FactList
-              items={[
-                {
-                  key: "app",
-                  label: "This seat's app",
-                  value: (
-                    <>
-                      <InlineCode>{appSlug}</InlineCode>
-                      {installed ? "Installed" : "Created, waiting to be installed"}
-                    </>
-                  ),
-                  reason:
-                    "Created from Integrations, where GitHub's Agents tab sets what it may do; its credentials are never shown.",
-                },
-              ]}
-            />
-          )}
-          <ListInput
-            label="Repositories"
-            itemName="repository"
-            value={form.githubRepos}
-            onChange={(githubRepos) => set({ githubRepos })}
-            optional
-            disabled={disabled}
-            placeholder="owner/name"
-            helper="Empty means every repository the installation covers."
-            helperOnFocus
-            error={withProblems(errorFor(GITHUB_REPOS))}
-          />
-          {enrolling && (
-            <Callout
-              variant="info"
-              action={
-                <ScreenLink to="integrations" standalone>
-                  Open Integrations
-                </ScreenLink>
-              }
-            >
-              Create its GitHub app in Integrations.
-            </Callout>
-          )}
-        </ToolCard>
-      )}
-
-      {used.includes("gitlab") && (
-        <ToolCard tool="gitlab" tools={tools}>
-          {!hasGitLabProvisioning(company) ? (
-            <p className="builder-note muted">
-              GitLab isn’t set up. <ScreenLink to="integrations">Open Integrations</ScreenLink>
-            </p>
-          ) : (
-            <ConfigField
-              label="Access level"
-              kind="choice"
-              choices={[
-                { value: "", label: `Company default (${gitlabDefault})` },
-                { value: "developer", label: "Developer" },
-                { value: "maintainer", label: "Maintainer" },
-              ]}
-              value={form.accessLevel}
-              onChange={(accessLevel) => set({ accessLevel })}
-              disabled={disabled}
-              help={
-                minted
-                  ? "Follows the seat’s handle."
-                  : "The level this seat's GitLab account joins the group with."
-              }
-            />
-          )}
-        </ToolCard>
-      )}
-
-      {used.includes("slack") && (
-        <ToolCard tool="slack" tools={tools}>
+      {connected && (
+        <SlackCard tools={tools}>
           <p className="builder-note muted">
             {isRecord(slack)
               ? "This seat speaks as its own Slack app, in its unit's channel, whose credentials are set from Integrations."
               : "This seat has no Slack app of its own."}{" "}
             <ScreenLink to="integrations">Open Integrations</ScreenLink>
           </p>
-        </ToolCard>
+        </SlackCard>
       )}
 
-      {/* A TOOL THE COMPANY DOES NOT USE IS ONE LINE, not a section each: its
-          mark drained of colour, its name, and the way to connect it. */}
-      {unused.length > 0 && (
+      {/* A TOOL THE COMPANY DOES NOT USE IS ONE LINE, not a section: its mark
+          drained of colour, its name, and the way to connect it. */}
+      {!connected && (
         <p className="node-editor-unused">
           <span className="node-editor-unused-marks" aria-hidden="true">
-            {unused.map((tool) => (
-              <VendorMark key={tool} vendor={tool} size="sm" muted />
-            ))}
+            <VendorMark vendor="slack" size="sm" muted />
           </span>
-          <span>{`${joinNames(unused.map((tool) => TOOL_NAMES[tool]))}: not in use.`}</span>
+          <span>{`${TOOL_NAMES.slack}: not in use.`}</span>
           <ScreenLink to="integrations">Open Integrations</ScreenLink>
         </p>
       )}
@@ -2268,25 +2216,22 @@ function IntegrationsSection({
 }
 
 /**
- * A connected tool's card: its own mark, its name, and its company-wide state
- * in the Integrations screen's words and tone. A seat's own detail (its app
- * being created or installed) is a row inside the card, never a second tag.
+ * Slack's card, where it is connected: its own mark, its name, and its
+ * company-wide state in the Integrations screen's words and tone.
  */
-function ToolCard({
-  tool,
+function SlackCard({
   tools,
   children,
 }: {
-  tool: "github" | "gitlab" | "slack";
   tools: readonly IntegrationTool[] | undefined;
   children: ReactNode;
 }) {
-  const rollup = toolRollup(tools, tool);
+  const rollup = toolRollup(tools, "slack");
   return (
-    <section className="node-editor-card" aria-label={TOOL_NAMES[tool]}>
+    <section className="node-editor-card" aria-label={TOOL_NAMES.slack}>
       <div className="node-editor-card-head">
-        <VendorMark vendor={tool} size="lg" />
-        <span className="node-editor-card-name">{TOOL_NAMES[tool]}</span>
+        <VendorMark vendor="slack" size="lg" />
+        <span className="node-editor-card-name">{TOOL_NAMES.slack}</span>
         {rollup && (
           <Tag size="xs" variant={TOOL_TONE[rollup.state] ?? "neutral"} appearance="soft">
             {rollup.label}
@@ -2296,13 +2241,6 @@ function ToolCard({
       {children}
     </section>
   );
-}
-
-/** "A", "A and B", "A, B and C". */
-function joinNames(names: readonly string[]): string {
-  return names.length <= 1
-    ? (names[0] ?? "")
-    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 /**
@@ -2344,8 +2282,6 @@ function DeleteNode({
 const CONTACT_VENDOR: Readonly<Record<HumanContactKey, Vendor>> = {
   slack_user_id: "slack",
   atlassian_account_id: "atlassian",
-  github_login: "github",
-  gitlab_username: "gitlab",
 };
 
 /** The executor box's own keys this section edits; the rest stay the document's. */
@@ -2485,7 +2421,6 @@ function RuntimeSection({
  */
 function DocumentFacts({ data, handle }: { data: ConfigRole; handle: string }) {
   const { state } = useBuilder();
-  const company = state.draft.company;
   const facts: FactListItem[] = [];
 
   if (isRecord(data.sandbox) && Object.keys(data.sandbox).some((key) => !BOX_KEYS.has(key))) {
@@ -2502,20 +2437,12 @@ function DocumentFacts({ data, handle }: { data: ConfigRole; handle: string }) {
   }
   const credentials = toolCredentialNames(data);
   if (credentials.length > 0) facts.push(toolCredentialItem(credentials));
-  if (isConnected(company, "datadog")) {
-    // A block that is switched off wakes nobody, whatever its route_to says,
-    // which is how the engine reads it and how the chart draws it.
-    const on = datadogEnabled(company);
-    const fallback = datadogFallback(company) === handle;
+  for (const { setting, holder } of settingsNaming(state.draft, handle)) {
+    const owner = locate(state.draft, holder);
     facts.push({
-      key: "datadog",
-      label: (
-        <span className="field-mark">
-          <VendorMark vendor="datadog" size="sm" />
-          Datadog fallback
-        </span>
-      ),
-      value: !on ? "Datadog is off" : fallback ? "This seat" : "Another seat",
+      key: `${holder} ${setting.path.join(".")}`,
+      label: settingSubject(setting),
+      value: owner?.kind === "seat" ? `This seat, for ${owner.node.data.name}` : "This seat",
       reason: "Set it in Integrations.",
     });
   }

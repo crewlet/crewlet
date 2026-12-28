@@ -1,6 +1,7 @@
 package s3fake
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"io"
@@ -147,17 +148,23 @@ func (w *pipeWriter) end(err error) {
 type pipeBody struct {
 	w    *pipeWriter
 	left []byte
+	// ended is what the read that ended the body answered, and what every
+	// read after it answers, as net/http's body does: a client may cancel
+	// the request's context at the end and read once more, and that read is
+	// still the end, never the cancellation.
+	ended error
 }
 
 func (b *pipeBody) Read(p []byte) (int, error) {
+	if b.ended != nil {
+		return 0, b.ended
+	}
 	for len(b.left) == 0 {
 		select {
 		case piece, ok := <-b.w.pieces:
 			if !ok {
-				if b.w.err != nil {
-					return 0, b.w.err
-				}
-				return 0, io.EOF
+				b.ended = cmp.Or(b.w.err, io.EOF)
+				return 0, b.ended
 			}
 			b.left = piece
 		case <-b.w.gone:

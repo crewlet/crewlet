@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/session"
+	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/runtoken"
 )
 
@@ -40,8 +41,8 @@ func (assistChart) Seat(_ context.Context, handle string) (session.Seat, bool, e
 // assistStanding says the one session is live and whose it is.
 type assistStanding struct{ owner string }
 
-func (s assistStanding) SessionStanding(context.Context, string, fleettime.Clock) (string, bool, error) {
-	return s.owner, true, nil
+func (s assistStanding) SessionStanding(context.Context, string) (iamdomain.HeldSession, error) {
+	return iamdomain.HeldSession{Owner: s.owner}, nil
 }
 
 // assistApp is an App serving one signed-in person holding grants on a human

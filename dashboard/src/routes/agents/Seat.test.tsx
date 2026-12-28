@@ -28,6 +28,7 @@ import type {
   AgentRow,
   CompanyDocument,
   DerivedSeat,
+  MeetRow,
   OrgProjection,
   ScheduleRow,
   SeatLastRuns,
@@ -37,6 +38,8 @@ import { emptyDay } from "~/test/myWork.ts";
 import { ZERO_VERSIONS } from "~/test/liveCall.ts";
 import { settled } from "~/test/settle.ts";
 import { ENGINE_HEADERS } from "~/test/engineAnswer.ts";
+import { PEOPLED_DESK, withDesks } from "~/routes/settings/integrations/moduleFixtures.ts";
+import { engineAnswer, stubEngine } from "~/test/settingsScreen.tsx";
 import { TRANSCRIPT_QUERY_TIMEOUT_MS } from "~/contract/wire.ts";
 
 // EVERY ROW A LIST KEEPS IN ITS VIEW, recorded: jsdom lays nothing out, so
@@ -99,7 +102,7 @@ const ORG: OrgProjection = {
               goal: GOAL,
               responsibilities: ["Owns provisioner/ end to end"],
               llm: { execute: ["anthropic-main", "openai-fallback"] },
-              tool_sources: ["builtin", "mcp:gitlab"],
+              tool_sources: ["builtin", "mcp:tracker"],
             },
           ],
         },
@@ -161,7 +164,7 @@ const DOCUMENT: CompanyDocument = {
           id: "core",
           name: "Core",
           // INHERITED BY THE UNIT'S DIRECT AGENT MEMBERS, SWE among them.
-          mcp_env: { gitlab: { GITLAB_HOST: "${ENGINEERING_GITLAB_HOST}" } },
+          mcp_env: { tracker: { TRACKER_HOST: "${ENGINEERING_TRACKER_HOST}" } },
           roles: [
             {
               name: "SWE",
@@ -1591,6 +1594,29 @@ test("a turn on a task whose key another claimed names and opens that task, not 
   expect(askedFor("work_item_turns").map((q) => q.params)).toEqual([{ id: "t-dup", limit: 1 }]);
 });
 
+// ANOTHER TRACKER'S ITEM IS NAMED, AND WORKLET IS ASKED NOTHING ABOUT IT: a task
+// of the same key would give it that task's title, and its link opens no page of it.
+// Mutation: address it by its key, and this fails.
+test("a turn on another tracker's item names it, and opens and asks for no task", async () => {
+  const elsewhere = structuredClone(WORKING);
+  const ref = { backend: "jira", id: "10042", key: "ENG-412", project: "ENG" };
+  elsewhere.turns![0]!.work_item = ref;
+  elsewhere.live_calls![0]!.work_item = ref;
+  mount("#/company/org/seats/swe", {
+    agents: [elsewhere],
+    answers: {
+      work_item: { task: { id: "t-1", key: "ENG-412", title: "Worklet's own" } },
+      work_item_turns: { item: "t-1", key: "ENG-412", turns: [], complete: true },
+      turns: { turns: [], next: null },
+    },
+  });
+  await settle();
+  const card = document.querySelector(".prof-turn") as HTMLElement;
+  expect(card.querySelector(".prof-turn-about")?.textContent).toBe("On ENG-412");
+  expect(card.querySelector("a.work-key")).toBeNull();
+  expect([...askedFor("work_item"), ...askedFor("work_item_turns")]).toEqual([]);
+});
+
 test("the current turn names its round against the granted cap, its calls and the one running", async () => {
   mount("#/company/org/seats/swe", {
     agents: [WORKING],
@@ -1666,7 +1692,7 @@ test("the setup card reads the chart's model and tools, and the document's own r
   const setup = screen.getByText("Setup").closest(".crewlet-card") as HTMLElement;
   expect(setup.textContent).toContain("anthropic-main");
   expect(setup.textContent).toContain("openai-fallback");
-  expect(setup.textContent).toContain("gitlab");
+  expect(setup.textContent).toContain("tracker");
   expect(setup.textContent).toContain("Nodes labelled pool=build");
   expect(within(setup).getByRole("link", { name: "Edit" }).getAttribute("href")).toBe(
     "#/company/org?seat=swe&editor=open",
@@ -3116,7 +3142,7 @@ test("a seat's recurring work has the company grid's columns, ordered by its nex
             scope_id: "swe",
             scope_name: "swe",
             schedule_name: "daily-standup",
-            fire_label: "2026-01-05T09:00:00Z",
+            fire_label: "20260105T0900Z",
             target_handle: "swe",
             scheduled_at: "2026-01-05T09:00:00Z",
             fired_at: new Date(Date.now() - 3_600_000).toISOString(),
@@ -3185,11 +3211,11 @@ test("the settings tab names a seat's credentials and prints none of their value
   });
   await waitFor(() => expect(screen.getByText("API_TOKEN")).toBeTruthy());
   expect(screen.getByText("AUTH_HEADER")).toBeTruthy();
-  expect(screen.getByText("GITLAB_HOST")).toBeTruthy();
+  expect(screen.getByText("TRACKER_HOST")).toBeTruthy();
   const page = document.body.textContent ?? "";
   expect(page).not.toContain("sk-live");
   expect(page).not.toContain("__redacted__");
-  expect(page).not.toContain("ENGINEERING_GITLAB_HOST");
+  expect(page).not.toContain("ENGINEERING_TRACKER_HOST");
   expect(page).toContain("from the secret store");
   expect(screen.getByText("swe@example.com")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Edit in org" }).getAttribute("href")).toBe(
@@ -3273,6 +3299,26 @@ test("a person's settings carry their contacts and no model, budget or credentia
   expect(screen.queryByText("slack user id")).toBeNull();
 });
 
+// AN ACCOUNT AT A CONNECTED APP IS A CONTACT LIKE ANY OTHER, called what the app calls
+// it, and one at a connection that is gone is called after that.
+test("a person's accounts at connected apps are among their contacts", async () => {
+  stubEngine((call) =>
+    call.path === "/modules"
+      ? engineAnswer({ modules: [PEOPLED_DESK] }, 200)
+      : engineAnswer({}, 404),
+  );
+  const document = withDesks(structuredClone(DOCUMENT));
+  document.roles![1]!.contact = { accounts: { desk: "d-1", old: "o-1" } };
+  mount("#/company/org/seats/jane?tab=settings", {
+    answers: { viewer: OPERATOR, config: document },
+  });
+  expect(await screen.findByText("Desk member ID")).toBeTruthy();
+  for (const shown of ["d-1", "Account at old", "o-1"]) {
+    expect(screen.getByText(shown), shown).toBeTruthy();
+  }
+  expect(screen.queryByText(/^Reached only through the dashboard/)).toBeNull();
+});
+
 // A CONTACT IS OPTIONAL: a person with none is reached through the dashboard,
 // and the tab says that rather than that one is required.
 test("a person with no contact identity is said to be reached through the dashboard only", async () => {
@@ -3283,13 +3329,13 @@ test("a person with no contact identity is said to be reached through the dashbo
   });
   expect(
     await screen.findByText(
-      "Reached only through the dashboard: their Slack, GitHub or tracker activity is not attributed to them. Add a contact identity in Structure.",
+      "Reached only through the dashboard: their Slack or tracker activity is not attributed to them. Add a contact identity in Structure.",
     ),
   ).toBeTruthy();
 });
 
 test("a contact key is labelled by the table, and one a newer engine added in sentence case", () => {
-  expect(contactLabel("github_login")).toBe("GitHub login");
+  expect(contactLabel("slack_user_id")).toBe("Slack member id");
   expect(contactLabel("teams_user_id")).toBe("Teams user id");
 });
 
@@ -3541,8 +3587,8 @@ test("the Activity tab's head jumps to each of its sections", async () => {
   const labels = within(nav)
     .getAllByRole("button")
     .map((b) => b.textContent);
-  expect(labels).toEqual(["Tokens", "Turns", "Transcripts", "Memory", "Sessions"]);
-  for (const section of ["tokens", "turns", "transcripts", "memory", "sessions"]) {
+  expect(labels).toEqual(["Tokens", "Turns", "Transcripts", "Meets", "Memory", "Sessions"]);
+  for (const section of ["tokens", "turns", "transcripts", "meets", "memory", "sessions"]) {
     expect(document.getElementById(`seat-section-${section}`), section).toBeTruthy();
   }
   const sessions = document.getElementById("seat-section-sessions") as HTMLElement;
@@ -3554,4 +3600,73 @@ test("the Activity tab's head jumps to each of its sections", async () => {
   // SESSIONS IS ITS OWN SECTION, not the tail of Memory's.
   const memory = document.getElementById("seat-section-memory") as HTMLElement;
   expect(memory.contains(sessions)).toBe(false);
+});
+
+/** One meet as a listing answers it: `summary` is what a row is read by. */
+function meetRow(n: number): MeetRow {
+  const at = `2026-09-21T09:${String(59 - n).padStart(2, "0")}:00Z`;
+  return {
+    id: `meet-${n}`,
+    summary: `Settle point ${n}`,
+    depth: 1,
+    caller: { seat: "swe", turn_id: "t-1", launch_id: "l-1", works_for: "" },
+    participants: [],
+    status: n === 0 ? "open" : "closed",
+    budget: 16,
+    used: 3,
+    closed_by: "",
+    close_reason: n === 0 ? "" : "outcome",
+    opened_at: at,
+    last_at: at,
+    closed_at: n === 0 ? "" : at,
+  };
+}
+
+// WHERE A LEAD FINDS A MEET their agent was in, since the list of every seat's is an
+// admin's: the seat's own, the newest few until the rest are asked for, each a link to its
+// page. Mutation: ask for every seat's meets, or for the open ones alone;
+// draw the section for an admin only; count a cut listing as whole; or leave the button
+// up once everything is asked for.
+test("the Activity tab lists the seat's newest meets to its lead, and the rest on a press", async () => {
+  const all = Array.from({ length: 12 }, (_, i) => meetRow(i));
+  mount("#/company/org/seats/swe?tab=meets", {
+    answers: {
+      viewer: { login: "t-cto", grants: ["worklet"], handle: "cto", owner: "cto", acts: [] },
+      meets: (p: Record<string, unknown>) => {
+        const rows = all.slice(0, typeof p.limit === "number" ? p.limit : all.length);
+        return { meets: rows, available: true, state: "all", truncated: rows.length < all.length };
+      },
+    },
+  });
+  await settle();
+  const card = document.getElementById("seat-section-meets")!;
+  await within(card).findByText("Settle point 0");
+  expect(askedFor("meets").map((a) => a.params)).toEqual([
+    { seat: "swe", state: "all", limit: 10 },
+  ]);
+  const header = () => card.querySelector(".crewlet-card__header")?.textContent;
+  expect(header()).toContain("10+");
+  const link = within(card)
+    .getByText("Settle point 0")
+    .closest(".crewlet-data-grid__row")
+    ?.querySelector("a.crewlet-data-grid__row-link");
+  expect(link?.getAttribute("href")).toBe("#/live/meets/meet-0");
+
+  fireEvent.click(within(card).getByRole("button", { name: "Show more meets" }));
+  await within(card).findByText("Settle point 11");
+  expect(askedFor("meets").at(-1)?.params).toEqual({ seat: "swe", state: "all" });
+  expect(header()).toContain("12");
+  expect(header()).not.toContain("+");
+  expect(within(card).queryByRole("button", { name: "Show more meets" })).toBeNull();
+});
+
+// Mutation: draw a record this node could not read as a seat with no meets.
+test("meets this node can't read are not a seat that had none", async () => {
+  mount("#/company/org/seats/swe?tab=meets", {
+    answers: { meets: { meets: [], available: false, truncated: false, note: "store down" } },
+  });
+  await settle();
+  const card = document.getElementById("seat-section-meets")!;
+  expect(await within(card).findByText("Can’t read meets from this node right now.")).toBeTruthy();
+  expect(within(card).queryByText("No meets in the record for this seat")).toBeNull();
 });

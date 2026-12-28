@@ -1,6 +1,7 @@
 package runner_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -130,6 +131,82 @@ func TestARelaunchTellsAgainAHookNoteItsSessionHeldOnlyBeforeARestart(t *testing
 			again := answeredRelaunch(t, tc.basis, steered, tc.set)
 			toldAgainOnly(t, continuedBrief(t, again, tc.basis.Continues()), []steer.Read{restarted, after},
 				[]steer.Read{brief})
+		})
+	}
+}
+
+// A RESTARTED NOTE IS TOLD AGAIN ONCE, BY THE FIRST LAUNCH AFTER ITS JOB. That
+// launch names it for the record; from then on a session of that launch or a
+// later one holds it, so neither it nor what was read after it is told one
+// again. An earlier launch's session still lacks it; and where the session of
+// the launch that told it restarted in its turn, that brief may be gone too, so
+// every note is told again, this one among them.
+//
+// Mutation: read no launch in firstUnheld, or hold the note in every session
+// once one was told it, or name it at every launch, and a case goes red.
+func TestARestartedNoteIsToldAgainOnceUnlessThatLaunchRestartsToo(t *testing.T) {
+	t.Parallel()
+	brief := noteRead("brief", 1, types.SteerBoundaryBrief, false)
+	untold := noteRead("restarted", 2, types.SteerBoundaryToolBatch, true)
+	after := noteRead("after", 3, types.SteerBoundaryToolBatch, false)
+	told := untold
+	told.ToldSince = 2
+	compacted := &sandbox.ResumedCount{Tokens: 10_000, Restart: new("r-1")}
+	at := func(launch int64) runner.SessionBasis {
+		basis := keptBasis
+		basis.LaunchSeq, basis.NoteCursor = launch, 3
+		return basis
+	}
+	second := keptClaude(compacted, false)
+	second.LaunchSeq, second.NoteCursor = 2, 3
+	ended := func(r *runner.Resume) { r.HarnessEnd = sandbox.HarnessEndOwnRun }
+	for name, tc := range map[string]struct {
+		read  steer.Read
+		basis runner.SessionBasis
+		set   func(*runner.Resume)
+		again []steer.Read
+		names []string
+	}{
+		"told by no launch yet": {read: untold, basis: at(1), again: []steer.Read{untold, after},
+			names: []string{"restarted"}},
+		"the session of the launch that told it":   {read: told, basis: at(2)},
+		"the session of a later launch":            {read: told, basis: at(3)},
+		"the session of the launch before":         {read: told, basis: at(1), again: []steer.Read{told, after}},
+		"the copy in the box of the newest launch": {read: told, set: ended},
+		"that launch's session, restarted too": {read: told, basis: second,
+			set:   func(r *runner.Resume) { r.BasisRestart = new("") },
+			again: []steer.Read{brief, told, after}},
+		"that launch's copy in its box, restarted too": {read: told, set: func(r *runner.Resume) {
+			copyOf(sandbox.HarnessEndOwnRun, compacted)(r)
+			r.BasisRestart = new("")
+		}, again: []steer.Read{brief, told, after}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			steered := []steer.Read{brief, tc.read, after}
+			req := answeredRelaunch(t, tc.basis, steered, tc.set)
+			if !slices.Equal(req.ToldAgain, tc.names) {
+				t.Errorf("the launch says it tells %v again, want %v", req.ToldAgain, tc.names)
+			}
+			words := continuedBrief(t, req, tc.basis.Continues())
+			if tc.again != nil {
+				toldAgainOnly(t, words, tc.again, slices.DeleteFunc(steered, func(r steer.Read) bool {
+					return slices.ContainsFunc(tc.again, func(a steer.Read) bool { return a.ID == r.ID })
+				}))
+				return
+			}
+			if strings.Contains(words, notesAgainHeader) || strings.Contains(words, noteMsg(tc.read)) {
+				t.Errorf("a session that holds every note is told one again:\n%s", words)
+			}
+			if !tc.basis.Continues() {
+				return
+			}
+			// AND THE BRIEF FOR A RELEASE NOT READ tells the hook's read past it
+			// alone: this one it holds as a brief's, whatever its box runs.
+			if req.Session.Unheld == nil {
+				t.Fatal("the continuation carries no brief for a box whose release the resume was not read in")
+			}
+			toldAgainOnly(t, req.Session.Unheld.Brief, []steer.Read{after}, []steer.Read{brief, told})
 		})
 	}
 }

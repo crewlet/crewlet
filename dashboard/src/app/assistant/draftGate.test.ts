@@ -47,12 +47,7 @@
 
 import { posix } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
-import {
-  SymbolFlags,
-  TypeFlags,
-  type Symbol as TsSymbol,
-  type Type,
-} from "typescript/unstable/sync";
+import { SymbolFlags, TypeFlags, type Symbol as TsSymbol, type Type } from "typescript/sync";
 import {
   isArrowFunction,
   isAsExpression,
@@ -72,18 +67,21 @@ import {
   isObjectLiteralExpression,
   isPropertyAccessExpression,
   isPropertyAssignment,
+  isQualifiedName,
   isShorthandPropertyAssignment,
   isStringLiteral,
   isTypeAssertion,
+  isTypeReferenceNode,
   isVariableDeclaration,
   type CallExpression,
+  type Identifier,
   type InterfaceDeclaration,
   type JsxAttributeLike,
   type JsxOpeningLikeElement,
   type JsxTagNameExpression,
   type Node as TsNode,
   type SourceFile,
-} from "typescript/unstable/ast";
+} from "typescript/ast";
 import { nodesOf, placeOf, typedFixture, typedTree, type Typed } from "~/test/checker.ts";
 import { modules, parse, stringValue, walk, type Module, type Node } from "~/test/source.ts";
 
@@ -208,6 +206,10 @@ const PART_OF: Readonly<Record<string, { screen: readonly string[]; why: string 
     screen: ["routes/gitlet/change/ChangePage.tsx"],
     why: "a finding written on picked lines and each finding's reply box, fields of the change page's one draft",
   },
+  "routes/settings/NodeSettingEditor.tsx": {
+    screen: ["routes/settings/NodeSettings.tsx"],
+    why: "one setting's panel, whose change joins those of the node's settings page, which declares them",
+  },
   // MODAL, AND STILL THE TAB'S: every change made in these dialogs lands in
   // the Agents tab's draft and outlives the dialog, until the tab's Review.
   "routes/settings/integrations/access/Dialogs.tsx": {
@@ -241,6 +243,8 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   "components/people.tsx": "modal: an invitation or a person's details, in their dialogs",
   "components/writes.tsx": "modal: each write control's own dialog",
   "components/answers.tsx": "modal: an answer's reply, choice or assignee, in its dialog",
+  "components/AnswerQuestions.tsx":
+    "one message: the answers to an executor's questions, sent once, in the Inbox, which declares no draft, or in a modal",
   "components/AskLater.tsx": "modal: a not yet's day and reason, in its dialog",
   "components/budgetWrite.tsx": "modal: a scope's three ceilings, in the Raise budget dialog",
   "components/seatControls.tsx": "modal: a pause's reason, in the dialog a seat's Pause opens",
@@ -279,6 +283,8 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
     "one message: a comment on a whole version, posted and cleared; an open artifact declares no draft",
   "routes/artifacts/comments/DraftComposer.tsx":
     "one message: a comment on a pinned part, posted and cleared; an open artifact declares no draft",
+  "routes/live/SayInMeet.tsx":
+    "one message: what a person says in a meet between agents, sent and cleared; a meet's page declares no draft",
   "routes/live/browser/control/Copying.tsx":
     "not an editor: a copy's words the clipboard refused, read only, to copy by hand, gone with the hold, in a panel Ask Crewlet is sent no part of",
   "routes/live/browser/control/HandBackForm.tsx":
@@ -291,8 +297,6 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
     "modal: the fields of the builder's side sheet and dialogs, the sheet's or the dialog's own until its Apply, Add, Move or Delete records them",
   "routes/settings/AccessDialogs.tsx":
     "modal: a service account, or a person's login, seat and access, saved by its dialog's own write",
-  "routes/settings/integrations/access/HandoffSheet.tsx":
-    "modal: an agent's robot token pasted in its sheet, a credential and never a draft",
   "routes/worklet/NewProject.tsx": "modal: a new project's owner and key",
   "routes/worklet/NewTask.tsx": "modal: the one sheet every New task opens",
   "routes/worklet/ProjectSettings.tsx":
@@ -304,6 +308,7 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   "routes/settings/SecretDialog.tsx":
     "modal: a sealed secret's value, a credential and never a draft",
   "routes/settings/TakeBackupDialog.tsx": "modal: a backup's note, in its dialog",
+  "routes/settings/NodeOrders.tsx": "modal: what a restarted node starts as, in its order's dialog",
   "routes/settings/mcp-tools/flows/SignInDialog.tsx":
     "modal: a sign-in's consent at the vendor; its one field is the callback address, read-only",
   "routes/settings/models/flows/RemoveDialog.tsx":
@@ -332,6 +337,10 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   "routes/gitlet/repo/TagWrites.tsx": "modal: a new tag's name, target and message, in its dialog",
   "routes/gitlet/repo/RepoWrites.tsx":
     "modal: a repository's details, its new name and its mirrors, in their dialogs",
+  "routes/settings/integrations/store/dialogs.tsx":
+    "modal: the address of a module to look up, in its dialog",
+  "routes/settings/integrations/Another.tsx":
+    "modal: the name of a second connection to a module's app, in its dialog",
   "routes/settings/integrations/SshServers.tsx":
     "modal: an SSH server's fields and host keys, in its Add a server and Edit dialog",
   "components/SettingEditor.tsx":
@@ -349,6 +358,7 @@ const NOT_A_DRAFT: Readonly<Record<string, string>> = {
   "routes/signin/Invite.tsx": "signed out: accepting an invitation",
   "routes/signin/NewPassword.tsx": "signed out: a password reset",
   "routes/signin/SecondFactor.tsx": "signed out: a sign-in's second factor",
+  "routes/signin/SingleSignOn.tsx": "signed out: the code asked for after the issuer",
 };
 
 /** What one module's tree says: whether it edits, and whether it declares a draft. */
@@ -749,12 +759,27 @@ function writingAlso(b: Branded, paths: readonly string[]): string[] {
 }
 
 /**
+ * Every name under `root` that stands for a value: each identifier but a type
+ * reference's own (`ReturnType<typeof f>`), which holds nothing, and which the
+ * checker answers with the type as declared, a conditional assignable to any.
+ */
+function namesIn(root: TsNode): Identifier[] {
+  return nodesOf(root)
+    .filter(isIdentifier)
+    .filter((name) => {
+      let at: TsNode = name.parent;
+      while (isQualifiedName(at)) at = at.parent;
+      return !isTypeReferenceNode(at);
+    });
+}
+
+/**
  * Every name in a module typed by a draft's branded state: what it holds of
  * a page's draft, whether it took it from context, from a prop, or minted it.
  */
 function heldIn(b: Branded, path: string): Refusal[] {
   const file = sourceOf(b.typed, path);
-  const names = nodesOf(file).filter(isIdentifier);
+  const names = namesIn(file);
   const types = b.typed.checker.getTypeAtLocation(names);
   return names.flatMap((name, i) =>
     b.held(types[i])
@@ -840,7 +865,7 @@ function runs(node: TsNode | undefined): TsNode | null {
  * through its own module's declarations; null where it reaches none.
  */
 function reaches(b: Branded, file: SourceFile, expr: TsNode, seen: Set<number>): string | null {
-  const names = nodesOf(expr).filter(isIdentifier);
+  const names = namesIn(expr);
   if (names.length === 0) return null;
   const { checker } = b.typed;
   const types = checker.getTypeAtLocation(names);
@@ -1066,6 +1091,15 @@ export function Sheet({ title, onDone }: { title: string; onDone: (name: string)
   );
 }
 `,
+  "routes/probe/Named.tsx": `
+import { useState } from "react";
+
+const useName = () => useState("");
+
+export function Named({ name }: { name: ReturnType<typeof useName> }) {
+  return <output>{name[0]}</output>;
+}
+`,
   "routes/probe/Board.tsx": `
 import { createContext, useContext } from "react";
 import type { DraftDispatch } from "~/app/assistant/draft.ts";
@@ -1156,6 +1190,12 @@ describe("the checker's reading of a draft", () => {
     expect(said(refusedModals(brand, field, ["routes/probe/Field.tsx"]))).toEqual([
       "routes/probe/Field.tsx <- routes/probe/Field.tsx holds dispatch",
     ]);
+  });
+
+  // A TYPE'S NAME HOLDS NOTHING, whatever its declaration is assignable to.
+  test("passes a modal whose prop is typed by a conditional type", () => {
+    const named = { "routes/probe/Named.tsx": "modal: a name, in its dialog" };
+    expect(said(refusedModals(brand, named, ["routes/probe/Named.tsx"]))).toEqual([]);
   });
 
   // AN OBJECT HANDED WHOLE carries what it holds: a page's API, its dispatch with it.

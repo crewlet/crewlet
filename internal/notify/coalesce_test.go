@@ -69,6 +69,9 @@ func (tracker) DigestBody(eventType, body string) string {
 	return body
 }
 
+// DigestNote: an issue that is due by a day says which.
+func (tracker) DigestNote(m map[string]string) string { return m["due"] }
+
 func note(sender, body, eventType string, opts ...func(*types.ExternalNotification)) types.ExternalNotification {
 	salient := body
 	n := types.ExternalNotification{
@@ -132,7 +135,7 @@ func TestTheLatestConstituentRendersInFullAfterTheDigest(t *testing.T) {
 	if !found {
 		t.Fatalf("no separator between the digest and the latest event:\n%s", merged.Body)
 	}
-	for _, want := range []string{"ana", "first", "bo", "second"} {
+	for _, want := range []string{"ana", "first", "bo", "second", "Handle them as ONE piece of work, and reply at most once"} {
 		if !strings.Contains(digest, want) {
 			t.Fatalf("the digest is missing %q:\n%s", want, digest)
 		}
@@ -245,7 +248,7 @@ func TestASupersededBodyCollapsesToItsLead(t *testing.T) {
 	if strings.Contains(digest, "the whole stale description") {
 		t.Fatalf("a superseded body rendered anyway:\n%s", digest)
 	}
-	if !strings.Contains(digest, "superseded by later state") {
+	if !strings.Contains(digest, "(no message body)") {
 		t.Fatalf("the digest does not say why the line is empty:\n%s", digest)
 	}
 }
@@ -263,8 +266,34 @@ func TestARepeatedBodyFromOneSenderRendersOnce(t *testing.T) {
 		t.Fatalf("the repeated body rendered %d times:\n%s",
 			strings.Count(digest, "the full unchanged description"), digest)
 	}
-	if !strings.Contains(digest, "identical to a later update") {
+	if !strings.Contains(digest, "(the same as a later update)") {
 		t.Fatalf("the collapsed line does not say why:\n%s", digest)
+	}
+}
+
+// What the engine says of one message alone stands beside it, since the latest one's lines
+// are about the latest: also where the words are the same as a later one's.
+func TestAnEarlierMessageKeepsWhatIsSaidOfItAlone(t *testing.T) {
+	due := func(day string) func(*types.ExternalNotification) {
+		return func(n *types.ExternalNotification) { n.Metadata["due"] = "due by " + day }
+	}
+	merged, _ := notify.Coalesce(prompts(), []types.ExternalNotification{
+		note("ana", "please look at this", "comment", due("Monday")),
+		note("bo", "me too", "comment"),
+		note("ana", "please look at this", "comment", due("Tuesday")),
+	}, at(0, 1, 2))
+
+	digest, _, _ := strings.Cut(merged.Body, "\n---\n")
+	for _, line := range []string{
+		"- **ana** (2026-08-23T12:00:00Z, comment; due by Monday): (the same as a later update)",
+		"- **bo** (2026-08-23T12:01:00Z, comment): me too",
+	} {
+		if !strings.Contains(digest, line+"\n") {
+			t.Errorf("the digest has no line %q:\n%s", line, digest)
+		}
+	}
+	if strings.Contains(merged.Body, "due by Tuesday") {
+		t.Errorf("the latest is noted as if it were an earlier one:\n%s", merged.Body)
 	}
 }
 

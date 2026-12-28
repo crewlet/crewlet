@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iamdomain"
@@ -63,8 +64,8 @@ func TestTheGateReserveAtEveryFloorAbsorbsItsFleet(t *testing.T) {
 			floor := tierAFloor(t, keys, ceiling.Field, ceiling.Bytes)
 			if floor != ceiling.Floor {
 				t.Errorf("the register holds %s to a floor of %d and Tier A's "+
-					"validation to %d — the capacity verb and a refused boot "+
-					"would offer an operator a ceiling Tier A does not take",
+					"validation to %d — a refused boot would offer an operator "+
+					"a ceiling Tier A does not take",
 					ceiling.Field, ceiling.Floor, floor)
 			}
 			spec := domain.Stream()
@@ -120,6 +121,7 @@ func TestTheRetentionGuideStatesEveryLogsGateReserve(t *testing.T) {
 		accessdomain.Domain{}.Name():    "access",
 		atlasdomain.Domain{}.Name():     "atlas",
 		advisordomain.Domain{}.Name():   "advisor",
+		emaildomain.Domain{}.Name():     "email",
 	}
 	keys := streamKeys(t)
 	held := map[string]bool{}
@@ -754,13 +756,26 @@ func TestAnUnstatedServerHoldsTheBucketAndEveryLog(t *testing.T) {
 //
 // A kill, timeout or refused create between two creates leaves some streams
 // existing, and the restart sizes the missing ones from what the existing ones
-// leave of the share; on this budget the parts of four of them round down to one
-// byte past their fit. So three sizings run as the broker sees them: the first
-// boot, a restart after only the tracker's create, and a restart with every
-// stream, each of which must be reported at exactly what it holds.
+// leave of the share, where a part may round down to one byte past its fit. ON
+// WHICH BUDGETS ONE DOES CHANGES WITH EVERY LOG THERE IS, so the case goes on to
+// the next budget until one has.
 func TestAnInterruptedFirstBootLeavesLogsARestartReportsAsMade(t *testing.T) {
 	t.Parallel()
-	const free, limit = 64 * gib, 48 * gib
+	const free = 64 * gib
+	for limit := 48 * gib; limit <= free; limit += gib / 4 {
+		if interruptFirstBoot(t, free, limit) > 0 {
+			return
+		}
+	}
+	t.Fatal("under no limit does a log's part of what the tracker leaves pass its fit, so nothing here asks for the cap")
+}
+
+// interruptFirstBoot runs three sizings as the broker sees them: the first boot, a
+// restart after only the tracker's create, and a restart with every stream, each of
+// which must be reported at exactly what it holds. It answers how many logs' parts
+// of what the tracker leaves would pass their fit, divided among those logs alone.
+func interruptFirstBoot(t *testing.T, free, limit int64) (past int) {
+	t.Helper()
 	host := sizingHost{budget: jetstream.StorageBudget{
 		Limit: limit, Source: jetstream.BudgetServerStore,
 	}}
@@ -787,8 +802,6 @@ func TestAnInterruptedFirstBootLeavesLogsARestartReportsAsMade(t *testing.T) {
 	host.held = map[string]int64{}
 	create(trackerName, first[trackerName].Bytes)
 
-	// THE PREMISE: divided among the others alone, what the tracker leaves is
-	// past some log's fit, or nothing here asks for the cap.
 	others := map[string]domainCeiling{}
 	for _, domain := range registeredDomains() {
 		ask, err := tierACeiling(config.Stream{}, domain, free)
@@ -800,15 +813,10 @@ func TestAnInterruptedFirstBootLeavesLogsARestartReportsAsMade(t *testing.T) {
 		}
 	}
 	share := int64(float64(limit)*StreamBudgetShare) - first[trackerName].Bytes
-	past := 0
 	for name, ceiling := range divide(others, share) {
 		if ceiling.Bytes > first[name].Bytes {
 			past++
 		}
-	}
-	if past == 0 {
-		t.Fatalf("under a %d-byte limit no log's part of what the tracker leaves passes its fit: "+
-			"choose a limit where one does", limit)
 	}
 
 	restart := boot()
@@ -822,10 +830,11 @@ func TestAnInterruptedFirstBootLeavesLogsARestartReportsAsMade(t *testing.T) {
 	for _, domain := range registeredDomains() {
 		holds := host.held[domain.Stream().Name]
 		if reported := again[domain.Name()].Bytes; reported != holds {
-			t.Errorf("%s's stream holds %d and every boot now reports it against "+
-				"%d — a capacity difference nobody made", domain.Name(), holds, reported)
+			t.Errorf("under a %d-byte limit %s's stream holds %d and every boot now reports it "+
+				"against %d — a capacity difference nobody made", limit, domain.Name(), holds, reported)
 		}
 	}
+	return past
 }
 
 // brokerWithHeadroom is an embedded file-store broker with exactly headroom
@@ -885,13 +894,13 @@ func sizeAndProvision(t *testing.T, q *jetstream.Queue, stream config.Stream, fr
 // budget, the fixed defaults beside the ones scaled to their floors.
 //
 // THE HOST IS THE SMALLEST THE LOGS' FLOORS FIT, the figure the deployment
-// guide states: 10.42 GiB, whose broker grants three quarters of it. A log
+// guide states: 10.50 GiB, whose broker grants three quarters of it. A log
 // added later moves this figure, and the guide's, with it.
 func TestTheStateLogsFitTheBrokerTheyBootOn(t *testing.T) {
 	t.Parallel()
-	// 10.42 GiB, in hundredths so the arithmetic stays in integers: the
+	// 10.50 GiB, in hundredths so the arithmetic stays in integers: the
 	// first hundredth of a gibibyte whose three quarters hold the logs.
-	free := 1042 * gib / 100
+	free := 1050 * gib / 100
 	brokerCap := free / 4 * 3
 	q := brokerWithHeadroom(t, brokerCap)
 	if err := sizeAndProvision(t, q, config.Stream{}, free); err != nil {
@@ -937,8 +946,8 @@ func TestARestartSizesTheLogsAsTheFirstBootDid(t *testing.T) {
 // A BOOT THAT STILL CANNOT RESERVE ITS LOGS SAYS WHAT IT NEEDED, WHAT IT HAD
 // AND WHAT TO CHANGE, none of which the broker's refusal names.
 //
-// WHAT TO CHANGE is only what this node can reach: `crewlet retention
-// set-capacity` needs a node whose state logs are up, so it is never offered.
+// WHAT TO CHANGE is only what this node can reach: `crewlet fleet set` needs a
+// node whose state logs are up, so it is never offered.
 // WHERE THE CEILING CAME FROM is one of four facts: derived, set, the log's own
 // default scaled (the chat log's), or its own fixed default (the identity log's,
 // below the gibibyte scaling stops at), which is offered the smaller ceiling its
@@ -1032,15 +1041,15 @@ func TestARefusedReservationNamesWhatItNeededAndHad(t *testing.T) {
 				tc.log + " needed " + itoa(tc.needed) + " bytes",
 				"the broker had " + itoa(budget.Available()) + " bytes left",
 				"stream.store_dir (/var/lib/crewlet/stream)",
-				"the state logs that already exist keep the ceilings they were created with",
+				"the state logs that already exist keep the ceilings they have, whatever this node's file says",
 			}, tc.says...) {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("the refusal does not say %q:\n%v", want, err)
 				}
 			}
-			if strings.Contains(err.Error(), "set-capacity") {
-				t.Errorf("the refusal offers set-capacity, which this node cannot "+
-					"do:\n%v", err)
+			if strings.Contains(err.Error(), "fleet set") {
+				t.Errorf("the refusal offers `crewlet fleet set`, which this node "+
+					"cannot do:\n%v", err)
 			}
 			for _, untrue := range tc.never {
 				if strings.Contains(err.Error(), untrue) {
@@ -1316,4 +1325,38 @@ func TestAnUnsetChatCeilingIsTheDomainsBudget(t *testing.T) {
 				c.name, got.Bytes, got.Explicit, c.want, c.explicit)
 		}
 	}
+}
+
+// tierAFloor is the smallest value Tier A's own validation accepts for the
+// stream field named field — found by asking it, not by reading a constant —
+// bisected below accepted, a value it takes (the one an unset field derives,
+// which [TestEveryRegisteredDomainIsSizedFromTierA] holds it to taking).
+func tierAFloor(t *testing.T, keys map[string][]int, field string, accepted int64) int64 {
+	t.Helper()
+	index, found := keys[strings.TrimPrefix(field, "stream.")]
+	if !found {
+		t.Fatalf("%s is not a Tier A stream key", field)
+	}
+	accepts := func(v int64) bool {
+		boot := testBootstrap(t)
+		boot.Stream.StoreDir = t.TempDir()
+		reflect.ValueOf(&boot.Stream).Elem().FieldByIndex(index).SetInt(v)
+		return boot.Validate() == nil
+	}
+	// BISECTED between a byte, which no field accepts, and a value this
+	// one does.
+	low, high := int64(1), accepted
+	if accepts(low) || !accepts(high) {
+		t.Fatalf("%s accepts %v at 1 byte and %v at %d, so it has no floor "+
+			"between them", field, accepts(low), accepts(high), high)
+	}
+	for high-low > 1 {
+		mid := low + (high-low)/2
+		if accepts(mid) {
+			high = mid
+		} else {
+			low = mid
+		}
+	}
+	return high
 }

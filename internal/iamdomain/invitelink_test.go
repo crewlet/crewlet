@@ -43,21 +43,53 @@ func redeemAs(t *testing.T, rig *writeRig, issued iamdomain.InviteIssued,
 	address, secret, seat string) (statelog.Result, error) {
 
 	t.Helper()
-	person := uuid.Must(uuid.NewV7()).String()
-	var result statelog.Result
+	var redeemed iamdomain.Redeemed
 	err := rig.draining(func() error {
 		var err error
-		result, err = nodeWriter(rig).Redeem(t.Context(), iamdomain.Redemption{
-			PersonID: person, Stage: iam.StageActive,
-			Name: "A joiner", Email: address, Login: iam.LoginFromAddress(address),
-			Password:   aPassword(),
-			Grants:     []iam.Grant{iam.GrantWorklet},
-			Invitation: issued.ID, InvitationSecret: secret, Seat: seat,
-			OpID: "invite:" + issued.ID, Reason: "redeemed an invitation",
-		})
+		redeemed, err = nodeWriter(rig).Redeem(t.Context(), redemptionOf(issued, address, secret, seat))
 		return err
 	})
-	return result, err
+	return redeemed.Result, err
+}
+
+// redemptionOf is one attempt at redeeming issued, a fresh person's.
+func redemptionOf(issued iamdomain.InviteIssued, address, secret, seat string) iamdomain.Redemption {
+	person := uuid.Must(uuid.NewV7()).String()
+	return iamdomain.Redemption{
+		PersonID: person, Stage: iam.StageActive,
+		Name: "A joiner", Email: address, Login: iam.LoginFromAddress(address),
+		Password:   aPassword(person),
+		Grants:     []iam.Grant{iam.GrantWorklet},
+		Invitation: issued.ID, InvitationSecret: secret, Seat: seat,
+		OpID: "invite:" + issued.ID, Reason: "redeemed an invitation",
+	}
+}
+
+// WHOEVER JOINS IS STORED SEALED: the name and the address they joined with open under
+// their own row, and neither is in it as typed. Mutation: publish either as typed.
+func TestAJoinersNameAndAddressAreStoredSealed(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	issued, err := inviteFor(t, rig, "priya@example.com", rig.vacantSeat("platform-lead"))
+	if err != nil {
+		t.Fatalf("invite: %v", err)
+	}
+	in := redemptionOf(issued, "priya@example.com", issued.Secret, "platform-lead")
+	if err := rig.draining(func() error {
+		_, err := nodeWriter(rig).Redeem(t.Context(), in)
+		return err
+	}); err != nil {
+		t.Fatalf("redeem: %v", err)
+	}
+	rig.drain()
+	held, sealer := rig.heldBy(in.PersonID), newSealer(t)
+	for field, c := range map[iamdomain.Field]struct{ stored, typed string }{
+		iamdomain.FieldName: {held.NameSealed, in.Name}, iamdomain.FieldEmail: {held.EmailSealed, in.Email},
+	} {
+		if opened, err := sealer.Open(in.PersonID, field, c.stored); err != nil || opened != c.typed || c.stored == c.typed {
+			t.Errorf("the %s is stored as %q, which opens to %q (%v); want %q, sealed", field, c.stored, opened, err, c.typed)
+		}
+	}
 }
 
 // AN INVITATION KEEPS ITS LINK'S SECRET ONLY AS A VERIFIER.
@@ -179,7 +211,7 @@ func TestARedemptionCarriesOnlyThePasswordItsInviteeChose(t *testing.T) {
 	}
 	for _, method := range []iamdomain.CredentialMethod{iamdomain.MethodToken,
 		iamdomain.MethodReset, iamdomain.MethodTOTP} {
-		carried := aPassword()
+		carried := aPassword(who)
 		carried.Method = method
 		err := rig.during(func() error {
 			_, err := nodeWriter(rig).Redeem(t.Context(), iamdomain.Redemption{

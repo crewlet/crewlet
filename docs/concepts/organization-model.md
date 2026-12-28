@@ -71,9 +71,9 @@ Role (a SEAT: can live at root level OR inside a unit)
 │                                       optional, one line, at most 100 chars)
 ├── Responsibilities, BehavioralGuidelines []string
 ├── Contact *HumanContact              (human seats, optional: slack_user_id,
-│                                       atlassian_account_id, github_login,
-│                                       gitlab_username — where a
-│                                       message can be sent. Who holds the seat
+│                                       atlassian_account_id, and accounts,
+│                                       by the connection to an installed
+│                                       module — where a message can be sent. Who holds the seat
 │                                       on the engine's own surface is the
 │                                       identity directory's, not a field here)
 ├── Availability string                (human seats: rendered into rosters)
@@ -87,8 +87,7 @@ Role (a SEAT: can live at root level OR inside a unit)
 │                                       manages)
 ├── MCPEnv MCPEnv                      (per-server tool credentials: env vars for
 │                                       stdio servers, headers for http servers
-│                                       like the remote GitHub MCP. Tool creds
-│                                       only; the tracker and knowledge identity
+│                                       like a remote MCP. Tool creds only; the tracker and knowledge identity
 │                                       is the Project / Space fields below)
 ├── Project string                     (a root-level seat's own tracker identity;
 │                                       a seat inside a unit takes the unit's:
@@ -357,7 +356,7 @@ Marcus Rivera       marcus-rivera
 Alex Kim            alex-kim
 ```
 
-Handles are the canonical identity inside and outside the document: a unit's `lead:` and every `manages:` entry name a seat by handle, as do notification routing and external mappings (e.g. a Jira assignee, a GitLab service account). Nothing references a seat by its `name`. A seat's `email` is matched too, since inbound Jira and GitHub payloads identify people by address. A plus tag spelling a seat's handle names that seat (`notif+sarah-chen@co.com` is `sarah-chen`, whatever address she declares); otherwise an address matches the seat that declared it, compared lower-cased with any plus tag dropped, so `sarah+jira@co.com` reaches the seat declaring `sarah@co.com`. Two seats whose addresses compare equal that way are refused, and a person's own sub-address tag should not be a seat's handle. Set a custom handle:
+Handles are the canonical identity inside and outside the document: a unit's `lead:` and every `manages:` entry name a seat by handle, as do notification routing and external mappings (e.g. a Jira assignee, a Slack app). Nothing references a seat by its `name`. A seat's `email` is matched too, since inbound payloads (Jira's, a code host's) identify people by address. A plus tag spelling a seat's handle names that seat (`notif+sarah-chen@co.com` is `sarah-chen`, whatever address she declares); otherwise an address matches the seat that declared it, compared lower-cased with any plus tag dropped, so `sarah+jira@co.com` reaches the seat declaring `sarah@co.com`. Two seats whose addresses compare equal that way are refused, and a person's own sub-address tag should not be a seat's handle. Set a custom handle:
 
 ```yaml
 roles:
@@ -399,7 +398,7 @@ duplicate unit key "platform": 2 units answer to it (unit "Platform" under unit 
 Handle uniqueness is a **runnable** rule: a document breaking it is refused everywhere it is read. Unit-key uniqueness is an **admission rule**, as is a [`unit:` reference on a seat declared inside another unit](#a-seats-unit-reference): authoring hygiene that a company breaking one still runs under, which a later build may add to or relax. They are enforced where a document is *submitted* and only reported where a revision is *applied*, because in a rolling upgrade a newer peer may activate a revision admitted under rules this build does not share, and refusing it would split the fleet's epoch:
 
 - **Refused on every write.** `PUT /config`, `PATCH /config`, a per-entity write, a `/setup` submission that changes the document, `crewlet config import`, `crewlet validate` and a company file `crewlet run` imports as a new revision (`-company` where no company exists yet, `-import-company` over a different company) all refuse a document that breaks one, naming the rule. This includes a write to a company whose stored revision already breaks it and a write that does not touch what breaks it. The write that corrects it is accepted.
-- **Applied with a warning.** A stored revision that breaks one (activated by a newer peer) is applied by every node: one started with `-import-company` naming a file that is that revision, a node booting on it (with a `-company` file beside it that is that revision, or one the store's own company outranks), and `POST /config/reload`, a `/setup` credential rotation (which reloads) and a revert to it all still work. The vendor commands that act on a company file without storing it (`crewlet gitlab provision` and its siblings, `crewlet llm status`) read one as it stands. Each node logs `org_admission_warning` once per violation when it applies the epoch, naming the revision and the entities, with each document path under `paths`.
+- **Applied with a warning.** A stored revision that breaks one (activated by a newer peer) is applied by every node: one started with `-import-company` naming a file that is that revision, a node booting on it (with a `-company` file beside it that is that revision, or one the store's own company outranks), and `POST /config/reload`, a `/setup` credential rotation (which reloads) and a revert to it all still work. The vendor commands that act on a company file without storing it (`crewlet jira provision` and its siblings, `crewlet llm status`) read one as it stands. Each node logs `org_admission_warning` once per violation when it applies the epoch, naming the revision and the entities, with each document path under `paths`.
 - **Always readable.** `GET /config`, the revision reads, diffs, `crewlet config show` and `crewlet config export` serve the stored document as it is, so a violation can be seen and corrected.
 
 ### A unit's key is its identity
@@ -503,7 +502,7 @@ Here VP Engineering auto-manages only `tech-lead`; `dev-a` and `dev-b` report to
 
 **The dashboard draws exactly this primary line.** In **Company › Structure**, the Org chart's **Reporting view** hangs each seat's card under the manager `Organization.Manager` names, and the Table's **Reports to** column names the same seat, so a member with two managers is drawn once, under the one an identity prompt names; a chart that looks wrong is a `manages` list worth reading. See [Structure is the company running](../reference/dashboard-design.md#structure-is-the-company-running). Both are the org builder and draw the DRAFT on screen from the engine's dry run, so a change to `manages` or a unit's lead can be read before saving, and the builder says so when reordering seats moves a primary manager ([The Org Builder](../guides/org-builder.md#the-reporting-view)).
 
-A lead may **narrow the MCP servers** their teams get, with `mcp_limits` on the units and seats they lead: a server turned off for a team, or a tool held at `approve` (each call waits for a person) or `blocked`. A seat is held to the strictest of its own block, every enclosing unit's at any depth, and the server's own entry, so a lead never loosens what a lead above set, and only an administrator lifts a limit ([Narrowing a server for a team](../guides/tools-and-mcp.md#narrowing-a-server-for-a-team)).
+A lead may **narrow the MCP servers** their teams get, with `mcp_limits` on the units and seats they lead: a server turned off for a team, or a tool held at `approve` (each call waits for a person) or `blocked`. A seat is held to the strictest of its own block, every enclosing unit's at any depth, and the server's own entry, so a lead never loosens what a lead above set, and only an administrator lifts a limit ([Narrowing a server for a team](../guides/tools-and-mcp.md#narrowing-a-server-for-a-team)). An agent's access at an integration works the same way: a lead turns it off or lowers it, and an administrator turns it on or raises it.
 
 The lead can be a **human seat**: a human manager running an AI team is first-class. Agents escalate to the human with their own Slack/Jira tools (an @-mention), and the human assigns work in the PM tool. See [Humans in the Org Chart](humans-in-the-org.md).
 
@@ -588,8 +587,6 @@ A `lead`, a root seat's `unit` or a `manages` entry names a seat by handle or a 
 Each line also carries `epoch`, `revision` and a `detail` sentence saying what the engine does meanwhile and how to resolve it.
 
 **What was written is reported, once.** A dangling lead is reported on the unit that declares it, not on child units that inherit it. A child that writes the same name itself is reported separately (a second place to correct). A `manages` entry keying a unit with no seats resolves to nobody but is not reported.
-
-**Remove a stale GitLab access level promptly.** An override names a seat by handle, so it dangles only when no seat holds the key, and then grants its level to whichever seat is next given that handle. It is reported whether or not GitLab is enabled, since re-enabling is when the stale grant takes effect.
 
 ---
 

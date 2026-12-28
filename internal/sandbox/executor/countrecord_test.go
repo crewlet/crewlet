@@ -2,12 +2,15 @@ package executor_test
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
@@ -46,13 +49,24 @@ const (
 )
 
 // qwenChatLine is a line of a Qwen Code chat file: kind "response" an answered
-// request's ui_telemetry line, "error" a failed attempt's, else an assistant entry.
+// request's ui_telemetry line, which says nothing of an agent, "step" one a
+// subagent of the model's own made, "error" a failed attempt's, else an
+// assistant entry.
 func qwenChatLine(i int, kind string) string {
 	switch kind {
+	case "step":
+		return qwenAgentLine(i, `"subagent_name":"general-purpose","subagent_task_name":"look it up"`)
 	case "response", "error":
 		return fmt.Sprintf(`{"uuid":"t%[1]d","type":"system","subtype":"ui_telemetry","systemPayload":{"uiEvent":{"event.name":"qwen-code.api_%[2]s","response_id":"c%[1]d"}}}`, i, kind)
 	}
 	return fmt.Sprintf(`{"uuid":"a%d","type":"assistant","message":{"role":"model","parts":[{"text":"step"}]}}`, i)
+}
+
+// qwenAgentLine is an answered request's line saying agent of whose it was, its
+// event named in its first half.
+func qwenAgentLine(i int, agent string) string {
+	return fmt.Sprintf(`{"uuid":"t%[1]d","type":"system","subtype":"ui_telemetry","systemPayload":{"uiEvent":{"event.name":"qwen-code.api_response","response_id":"c%[1]d",`+
+		`"model":"stand-in","status_code":200,"duration_ms":12,"thoughts_token_count":0,"prompt_id":"p%[1]d",%[2]s}}}`, i, agent)
 }
 
 // kimiStep is the line of a Kimi Code wire log that begins a step, request i.
@@ -66,6 +80,12 @@ func (f recordFixture) of(name string) string {
 		return f.harness
 	}
 	return name
+}
+
+// codexCallOutput is the rollout line of what request i's call answered, which
+// shows its response to be a step.
+func codexCallOutput(i int) string {
+	return fmt.Sprintf(`{"timestamp":"t","ordinal":%d,"type":"response_item","payload":{"type":"function_call_output","call_id":"c%[1]d","output":"ok"}}`, i)
 }
 
 func codexUsageRecord(i int) string {
@@ -100,7 +120,7 @@ var recordFixtures = map[string]recordFixture{
 		earlier: []string{codexUsageRecord(91), codexUsageRecord(92)},
 		request: func(i int) []string {
 			return []string{fmt.Sprintf(`{"timestamp":"t","ordinal":%d,"type":"response_item","payload":{"type":"function_call","name":"shell","arguments":"{}"}}`, 1000+i),
-				codexUsageRecord(i)}
+				codexUsageRecord(i), codexCallOutput(i)}
 		},
 		stream: func(own []string) string {
 			kept := regexp.MustCompile(executor.CodexRolloutKinds)
@@ -161,9 +181,9 @@ var recordFixtures = map[string]recordFixture{
 			return p.QwenDir() + "/projects/-tmp-sb-work-proj/chats/" + fixtureSession + ".jsonl"
 		},
 		pointed: true, depth: 2,
-		earlier: []string{qwenChatLine(91, "response"), qwenChatLine(92, "response")},
+		earlier: []string{qwenChatLine(91, "step"), qwenChatLine(92, "step")},
 		request: func(i int) []string {
-			return []string{qwenChatLine(i, "response"), qwenChatLine(i, "assistant")}
+			return []string{qwenChatLine(i, "step"), qwenChatLine(i, "assistant")}
 		},
 	},
 	qwenTelemetryRow: {
@@ -172,8 +192,8 @@ var recordFixtures = map[string]recordFixture{
 			return p.QwenDir() + "/projects/-tmp-sb-work-proj/chats/" + fixtureSession + ".telemetry.json"
 		},
 		pointed: true, depth: 2,
-		earlier: []string{qwenChatLine(91, "response"), qwenChatLine(92, "response")},
-		request: func(i int) []string { return []string{qwenChatLine(i, "response")} },
+		earlier: []string{qwenChatLine(91, "step"), qwenChatLine(92, "step")},
+		request: func(i int) []string { return []string{qwenChatLine(i, "step")} },
 	},
 }
 
@@ -441,56 +461,153 @@ func TestACopilotJournalsCheckpointsAreNoRequests(t *testing.T) {
 	}
 }
 
-// A QWEN CODE RUN IS COUNTED BY THE LARGER OF ITS STREAM AND ITS CHAT FILE,
-// live and at its collection alike: the stream's usage shows no compression's
-// side requests, the chat file an api_response line for every answered
-// request, side ones included, and a failed attempt's api_error line counts
-// nothing. Each is a lower bound, so the larger never counts a request the
-// run did not make.
+// A QWEN CODE RUN'S STEPS ARE ITS STREAM'S OF THE MAIN AGENT AND ITS RECORD'S OF
+// THE SUBAGENTS, live and at its collection alike, or its stream's whole where
+// that is larger. A compression, a pass of Qwen Code's own agents and a failed
+// attempt are no step, and neither is a request the record does not say whose it
+// was: a side agent a later release adds, a line that does not read. None of
+// them ends a run or fails one that took its whole cap.
 //
-// Mutation: count the stream alone, the chat file alone, their sum, or a
-// failed attempt's line, and a row goes red.
-func TestAQwenRunIsCountedByTheLargerOfItsStreamAndChatFile(t *testing.T) {
+// Mutation: count every answered request, a subagent's compression, an agent
+// with no task, or an unread line; or add the stream's steps of a subagent to the
+// record's; and a row goes red.
+func TestAQwenRunsStepsAreItsAgentsAlone(t *testing.T) {
 	t.Parallel()
-	runner := executor.New(executor.QwenCode{})
-	chat := recordFixtures[qwenChatRow]
+	runner := executor.Bounded(executor.New(executor.QwenCode{}), sandbox.MaxFailureBytes, countLineBound)
+	const sub = `"subagent_name":"general-purpose","subagent_task_name":"look it up"`
+	step := func(i int) string { return qwenChatLine(i, "step") }
+	long := func(line string) string {
+		return line[:len(line)/2] + strings.Repeat("x", 3*countLineBound) + line[len(line)/2:]
+	}
 	for _, c := range []struct {
-		name           string
-		streamed, chat int
-		want           int
+		name          string
+		main, spawned int
+		record        []string
+		want          int
 	}{
-		{"a compression's side requests the stream never shows", 2, 3, 3},
-		{"a chat file not yet named", 4, 0, 4},
+		{"the main agent's own lines, which its stream shows", 2, 0,
+			[]string{qwenChatLine(1, "response"), qwenChatLine(2, "response")}, 2},
+		{"compressions, marked and not", 2, 0, []string{qwenChatLine(1, "response"), qwenChatLine(2, "response"),
+			qwenChatLine(3, "response"), qwenAgentLine(4, `"timing_excluded":true`)}, 2},
+		{"a subagent in the background, which its stream never shows", 2, 0, []string{step(1), step(2), step(3)}, 5},
+		{"a subagent the main agent waits for, which both show", 2, 2, []string{step(1), step(2)}, 4},
+		{"a record behind its stream", 2, 2, []string{step(1)}, 4},
+		{"no record named", 4, 0, nil, 4},
+		{"a subagent's own compression", 2, 0, []string{step(1), qwenAgentLine(2, `"timing_excluded":true,`+sub)}, 3},
+		{"a pass of Qwen Code's own", 2, 0, []string{qwenAgentLine(1, `"subagent_name":"managed-auto-memory-extractor"`)}, 2},
+		{"a side agent of a later release", 2, 0, []string{qwenAgentLine(1, `"subagent_name":"proof-reader"`)}, 2},
+		{"a failed attempt", 2, 0, []string{step(1), qwenChatLine(2, "error")}, 3},
+		{"a subagent's line past the bound, its marks at its end", 2, 0, []string{long(step(1))}, 3},
+		{"a line past the bound that names nothing", 2, 0, []string{`{"pad":"` + strings.Repeat("x", 3*countLineBound) + `"}`}, 2},
+		{"a torn line", 2, 0, []string{step(1)[:200]}, 2},
 	} {
-		b := recordBox(t, runner, chat)
+		b := recordBox(t, runner, recordFixtures[qwenChatRow])
 		p := executor.PathsFor(b)
-		if c.chat > 0 {
-			record, _ := fixtureRecord(chat, c.chat, 0)
-			b.Put(chat.path(p), record+qwenChatLine(99, "error")+"\n")
+		if c.record != nil {
+			lines := append(slices.Clone(recordFixtures[qwenChatRow].earlier), c.record...)
+			b.Put(recordFixtures[qwenChatRow].path(p), strings.Join(lines, "\n")+"\n")
 		} else {
 			b.Put(p.CountRecord(), "")
 		}
-		b.Put(executor.QwenCode{}.Output(p).Stdout, requestStreams[executor.QwenCodeName](c.streamed))
-		if got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b); err != nil || got.Requests != c.want {
-			t.Errorf("%s: the live count reads %+v (%v), want %d", c.name, got, err, c.want)
+		spawned := strings.Repeat(`{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk",`+
+			`"content":{"type":"text","text":""},"_meta":{"parentToolCallId":"call_1","usage":{"inputTokens":1,"outputTokens":1}}}}}`+"\n", c.spawned)
+		b.Put(executor.QwenCode{}.Output(p).Stdout, spawned+requestStreams[executor.QwenCodeName](c.main))
+		got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b)
+		if err != nil || got.Requests != c.want || got.Undecided != 0 {
+			t.Errorf("%s: the live count reads %+v (%v), want %d and none undecided", c.name, got, err, c.want)
 		}
 		b.Put(p.Findings(), "Outcome: succeeded")
 		b.Put(p.ExitCode(), "0")
 		for turnCap, past := range map[int]bool{c.want: false, c.want - 1: true} {
 			res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: turnCap}, queue.NewAnswerBudget(nil))
-			if err != nil || res.TurnCapExceeded != past {
-				t.Errorf("%s: collected under a cap of %d as exceeded %v (%v), want %v", c.name, turnCap,
-					res.TurnCapExceeded, err, past)
+			if err != nil || res.TurnCapExceeded != past || res.Success == past {
+				t.Errorf("%s: collected under a cap of %d as exceeded %v, a success %v (%v, %q), want exceeded %v", c.name,
+					turnCap, res.TurnCapExceeded, res.Success, err, res.Error, past)
 			}
 		}
+	}
+}
+
+// A QWEN CODE RUN MAY TAKE ITS WHOLE CAP, whatever its side calls: two runs of
+// 0.31.1 against a stand-in (testdata/qwen/0.31.1/steps, its measured.txt), one
+// compressed twice, one whose subagents, the first waited for and the second in
+// the background, were each compressed too. Each is counted at its agents'
+// steps, live and at its collection, held to a cap of exactly those, and charged
+// every request its usage line totals, or, with no such line, every one its chat
+// file records, the compressions with them.
+//
+// Mutation: raise the count to the record's requests or the usage line's, or
+// charge the steps alone, and a case goes red.
+func TestAQwenRunMayTakeItsWholeCap(t *testing.T) {
+	t.Parallel()
+	runner := executor.New(executor.QwenCode{})
+	for _, c := range []struct {
+		name                     string
+		streamed, steps, in, out int
+		why                      types.SpendGapWhy
+		recordedIn, recordedOut  int
+	}{
+		{"compacted", 6, 6, 464045, 135, "", 464045, 135},
+		// It recalled a memory, which its usage line alone totals, and no log of
+		// 0.31.1's says whether a recall was lost.
+		{"agents", 17, 22, 570351, 611, types.SpendWhyLostUnread, 480350, 600},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			fixture := func(ext string) string {
+				raw, err := os.ReadFile(filepath.Join("testdata", "qwen", "0.31.1", "steps", c.name+ext))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(raw)
+			}
+			b := qwenChargeBox(t, runner, nil, 0, fixture(".stream.jsonl"), "0")
+			p := executor.PathsFor(b)
+			at := p.QwenDir() + "/projects/-home-user-workspace/chats/" + fixtureSession + ".telemetry.json"
+			b.Put(at, fixture(".telemetry.json"))
+			b.Put(p.CountRecord(), at+"\n0\n")
+			b.Put(p.QwenRunStart(), fixtureSession+" 0\n")
+			b.Put(p.QwenUsageBefore(), "0\n")
+			b.Put(p.QwenUsageRecord(), fixture(".usage.jsonl"))
+			dec := executor.QwenCode{}.Events()
+			for l := range strings.Lines(fixture(".stream.jsonl")) {
+				dec.Line([]byte(strings.TrimSuffix(l, "\n")))
+			}
+			if dec.Requests() != c.streamed {
+				t.Fatalf("the premise: the stream shows %d steps, want %d", dec.Requests(), c.streamed)
+			}
+			if got, err := executor.Watch(runner, runner.Count(sandbox.RunHandle{})).Read(t.Context(), b); err != nil || got.Requests != c.steps {
+				t.Errorf("the run counts %+v live (%v), want %d steps", got, err, c.steps)
+			}
+			for turnCap, past := range map[int]bool{c.steps: false, c.steps - 1: true} {
+				res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: turnCap}, queue.NewAnswerBudget(nil))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res.TurnCapExceeded != past || res.Success == past {
+					t.Errorf("%d steps under a cap of %d: exceeded %v, a success %v, saying %q; want exceeded %v", c.steps,
+						turnCap, res.TurnCapExceeded, res.Success, res.Error, past)
+				}
+				if res.InputTokens != c.in || res.OutputTokens != c.out || res.SpendGapWhy != c.why {
+					t.Errorf("charged %d in, %d out, marked %q (%q); want every request's %d and %d, %q", res.InputTokens,
+						res.OutputTokens, res.SpendGap, res.SpendGapWhy, c.in, c.out, c.why)
+				}
+			}
+			b.Put(p.QwenUsageRecord(), "")
+			res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{}, queue.NewAnswerBudget(nil))
+			if err != nil || res.InputTokens != c.recordedIn || res.OutputTokens != c.recordedOut {
+				t.Errorf("with no usage line, charged %d in, %d out (%v); want the %d and %d its chat file records",
+					res.InputTokens, res.OutputTokens, err, c.recordedIn, c.recordedOut)
+			}
+		})
 	}
 }
 
 // A QWEN CODE RUN IN ITS PASSES IS JUDGED BY ITS TURN (ADR-2865): by the exit
 // status its marker states and the requests its stream shows, both written
 // before the passes began. Neither the end the engine asks of them, which the box
-// records and the wrapper's exit status shows, nor their own requests, which the
-// chat file counts beside the turn's, fails the run it answered. A turn past its
+// records and the wrapper's exit status shows, nor a request its record shows past
+// the turn's, fails the run it answered. A turn past its
 // cap by its own stream fails, and so does a run ended on request with no passes,
 // whose session alone is one cut off.
 //

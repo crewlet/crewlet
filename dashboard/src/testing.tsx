@@ -551,13 +551,13 @@ export function installScreen(width: number): { restore: () => void } {
 /**
  * A window width the suite drives, answered to every width query asked of it.
  *
- * jsdom has no `matchMedia`, and the setup file's stub answers "never
- * matches" to everything — which is one layout, and the frame has several.
+ * jsdom's window is 1024 by 768 and answers every query for that size —
+ * which is one layout, and the frame has several.
  * The peek's shape turns on a width the shell computes per screen and per
  * density (`app/layout.ts`), so a suite has to stand at a width and have
  * every `(width >= N)` and `(width < N)` answered the way a browser would —
  * the kit's own drawer query included — and move the window and hear the
- * change. Any other feature answers as the setup stub does. `asked` is every
+ * change. Any other feature never matches. `asked` is every
  * query the page put, in order, for a suite that holds WHICH width a frame
  * asked about.
  */

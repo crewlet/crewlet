@@ -76,6 +76,8 @@ type wakeSealBody struct {
 	On           string             `json:"on" untrusted:"name"`
 	Unplaced     bool               `json:"unplaced"`
 	Given        bool               `json:"given"`
+	HandedOver   bool               `json:"handed_over"`
+	Brief        string             `json:"brief"`
 	Text         string             `json:"text" untrusted:"fence"`
 	Cut          int                `json:"cut"`
 	Relation     steer.Relation     `json:"relation"`
@@ -89,8 +91,11 @@ type wakeSealBody struct {
 	Earlier      []steer.EarlierRun `json:"earlier"`
 	Meet         string             `json:"meet"`
 	Seq          int                `json:"seq"`
+	MeetSince    int                `json:"meet_since"`
 
-	Happened *types.NotificationEvent `json:"happened,omitempty"`
+	MeetKind   types.MeetMessageKind    `json:"meet_kind"`
+	MeetAwaits types.MeetAwaits         `json:"meet_awaits"`
+	Happened   *types.NotificationEvent `json:"happened,omitempty"`
 }
 
 // errNoWakeSeal is a wake sealed by run steers built with no wake seal.
@@ -120,10 +125,11 @@ func (s *runSteers) sealWake(turnID, job string, w steer.Wake) (_ sandbox.Sealed
 			ByKind: string(w.ByKind), WorkingFor: w.WorkingFor, Conversation: w.Conversation,
 			Partition: w.Partition, Label: w.Label, OwesAnswer: w.OwesAnswer, At: w.At.UTC(),
 			Owes: w.Owes, Seen: w.Seen, Title: w.Title, On: w.On, Unplaced: w.Unplaced, Given: w.Given,
-			Text: w.Text, Cut: w.Cut, Relation: w.Relation,
+			HandedOver: w.HandedOver, Brief: w.Brief, Text: w.Text, Cut: w.Cut, Relation: w.Relation,
 			OtherPin: w.OtherPin, Name: w.Name, Platform: w.Platform, Account: w.Account,
 			WritesFor: w.WritesFor, RunsFor: w.RunsFor,
-			Message: w.Message, Earlier: w.Earlier, Meet: w.Meet, Seq: w.Seq, Happened: w.Happened,
+			Message: w.Message, Earlier: w.Earlier, Meet: w.Meet, Seq: w.Seq, MeetSince: w.MeetSince,
+			MeetKind: w.MeetKind, MeetAwaits: w.MeetAwaits, Happened: w.Happened,
 		})
 		if marshalErr != nil {
 			return sandbox.SealedWake{}, fmt.Errorf("engine: sealing wake %s to turn %s: %w", w.ID, turnID,
@@ -176,10 +182,11 @@ func (s *runSteers) openWake(turnID, job string, sealed sandbox.SealedWake) (ste
 		ByKind: iam.ActorKind(body.ByKind), WorkingFor: body.WorkingFor, Conversation: body.Conversation,
 		Partition: body.Partition, Label: body.Label, OwesAnswer: body.OwesAnswer, At: body.At,
 		Owes: body.Owes, Seen: body.Seen, Title: body.Title, On: body.On, Unplaced: body.Unplaced,
-		Given: body.Given, Text: body.Text, Cut: body.Cut,
+		Given: body.Given, HandedOver: body.HandedOver, Brief: body.Brief, Text: body.Text, Cut: body.Cut,
 		Relation: body.Relation, OtherPin: body.OtherPin, Name: body.Name,
 		Platform: body.Platform, Account: body.Account, WritesFor: body.WritesFor, RunsFor: body.RunsFor,
-		Message: body.Message, Earlier: body.Earlier, Meet: body.Meet, Seq: body.Seq, Happened: body.Happened,
+		Message: body.Message, Earlier: body.Earlier, Meet: body.Meet, Seq: body.Seq, MeetSince: body.MeetSince,
+		MeetKind: body.MeetKind, MeetAwaits: body.MeetAwaits, Happened: body.Happened,
 		HandedBack: sealed.HandedBack != nil, Answered: sealed.Answered}, true
 }
 
@@ -248,10 +255,11 @@ func roomOfWake(w steer.Wake) sandbox.WakeRoom {
 }
 
 // redirects reports whether w is the word of whom its run works for or of who
-// leads its seat, which is shown before anybody else's. AN EVENT NEVER IS, whoever
-// caused it: one push can fail ten checks.
+// leads its seat, or work another run gave this one, which is shown before anybody
+// else's. AN EVENT NEVER IS, whoever caused it: one push can fail ten checks.
 func redirects(w steer.Wake) bool {
-	return w.Happened == nil && (w.Relation == steer.RelationRequester || w.Relation == steer.RelationLead)
+	return w.HandedOver ||
+		w.Happened == nil && (w.Relation == steer.RelationRequester || w.Relation == steer.RelationLead)
 }
 
 // maxWakeItemUnits is the most UTF-16 units one wake item's message may take
@@ -264,7 +272,8 @@ var _ = [1]struct{}{}[maxWakeItemUnits-sandbox.MaxWakeItemUnits]
 
 // A MEET'S WHOLE BUDGET FITS ONE RUN'S RECORD, every message at its widest, which
 // this holds as it compiles: a message the record has no room for reaches its run no
-// other way.
+// other way. The budget is what its members start with: what people say comes on top
+// ([meet.Meet.Steer]), and one past the room is told to its writer as not delivered.
 var _ [sandbox.MaxMeetWakeBytes - meet.MessageBudget*sandbox.MaxWakeItemBytes]struct{}
 
 // wakeUnits is how long w is as the run's model is shown it, the longer of the
@@ -573,23 +582,66 @@ func (s *runSteers) wakesEnded(ctx context.Context, run sandbox.PendingRun, wake
 	}()
 }
 
+// endedWakes is every wake item of run's record as its ending reports it: one a
+// brief read whose job never started was handed to nobody
+// ([sandbox.PendingRun.BriefNeverRan]), so it is as it stood before.
+func endedWakes(run sandbox.PendingRun) []sandbox.RunNote {
+	out := wakeItems(run.Steer.Notes)
+	for i, n := range out {
+		if run.BriefNeverRan(n) {
+			out[i].Read = nil
+		}
+	}
+	return out
+}
+
+// briefedWakes reports delivered the meets' messages the brief of run's next job
+// told, items by id, once that job started: their one record, as a step's read is
+// ([runSteers.joined]). run is the record the brief was built from.
+func (s *runSteers) briefedWakes(ctx context.Context, run sandbox.PendingRun, launch string, round int,
+	items []string) {
+	if s == nil || len(items) == 0 {
+		return
+	}
+	var told []openedNote
+	for _, n := range run.Steer.Notes {
+		if !slices.Contains(items, n.ID) {
+			continue
+		}
+		n.Read = briefRead(round)
+		n.Read.At, n.Read.Launch = s.now().UTC(), launch
+		told = append(told, openedNote{held: n, wakes: s.openWakes(run.TurnID, n)})
+	}
+	s.joined(ctx, identityOfRun(run), told)
+}
+
 // carriedWakes is every wake on run's record a session continued from it may
 // hold, opened, in the order filed ([runner.Resume.Wakes]): each a step read,
 // the turn's whichever job read it, at its read's place, and each its job was
-// served and never shown reading, at its serve's. One never served is left to
-// a turn of its own and never told.
+// served and never shown reading, at its serve's; and every meet's message no step
+// read, served or not, which the next brief tells ([runner.HeldWake.Item]): its
+// delivery was settled as the run took it. Any other never served is left to a turn
+// of its own and never told.
 func (s *runSteers) carriedWakes(run sandbox.PendingRun) []runner.HeldWake {
 	if s == nil {
 		return nil
 	}
 	var out []runner.HeldWake
 	for _, n := range run.Steer.Notes {
-		if end := n.WakeEnd(); end == "" || end == types.JoinUnread {
+		end := n.WakeEnd()
+		if end == "" || (end == types.JoinUnread && !n.Wake.Meet) {
 			continue
 		}
 		held := runner.HeldWake{Place: n.Place}
+		if n.Read == nil && n.Wake.Meet {
+			held.Item, held.Unserved = n.ID, end == types.JoinUnread
+		}
 		if n.Read != nil {
 			held.Place, held.Read, held.Restarted = n.Read.Order, true, n.Read.Restarted
+			held.ToldSince = n.Read.ToldSince
+			if held.Restarted && held.ToldSince == 0 {
+				held.Item = n.ID
+			}
 			held.Hook = n.Read.Boundary == string(types.SteerBoundaryToolBatch) ||
 				n.Read.Boundary == string(types.SteerBoundaryFinish)
 		}
@@ -635,10 +687,11 @@ func (s *runSteers) served(ctx context.Context, run sandbox.PendingRun) []string
 	return out
 }
 
-// given is the conversation of each message run's seat gave it ([steer.Wake.Given])
-// that waits on its record for the job it works as: once a step reads it, it is one
-// run served ([runSteers.served]). gaveBack is the conversation of each message run
-// handed back, whatever tied the message to it.
+// given is the conversation of each message run's seat gave it ([steer.Wake.Given]),
+// or another run of the seat did ([steer.Wake.HandedOver]), that waits on its record
+// for the job it works as: once a step reads it, it is one run served
+// ([runSteers.served]). gaveBack is the conversation of each message run handed back,
+// whatever tied the message to it.
 func (s *runSteers) given(run sandbox.PendingRun) (given, gaveBack []string) {
 	if s == nil {
 		return nil, nil
@@ -649,12 +702,30 @@ func (s *runSteers) given(run sandbox.PendingRun) (given, gaveBack []string) {
 			case w.Conversation == "":
 			case w.HandedBack:
 				gaveBack = append(gaveBack, w.Conversation)
-			case w.Given && n.Waiting() && n.For == run.LaunchID:
+			case (w.Given || w.HandedOver) && n.Waiting() && n.For == run.LaunchID:
 				given = append(given, w.Conversation)
 			}
 		}
 	}
 	return given, gaveBack
+}
+
+// heldWakes is every wake of run's record that ended as one of ends
+// ([sandbox.RunNote.WakeEnd]) and the run has not handed back, as this node opens
+// it, in the order they were filed.
+func (s *runSteers) heldWakes(run sandbox.PendingRun, ends ...types.JoinOutcome) []steer.Wake {
+	var out []steer.Wake
+	for _, n := range run.Steer.Notes {
+		if !slices.Contains(ends, n.WakeEnd()) {
+			continue
+		}
+		for _, w := range s.openWakes(run.TurnID, n) {
+			if !w.HandedBack {
+				out = append(out, w)
+			}
+		}
+	}
+	return out
 }
 
 // turnReply is the obligation run's resumed turn answers: the one its turn
@@ -669,20 +740,26 @@ func (s *runSteers) turnReply(run sandbox.PendingRun) (turn.Reply, error) {
 	if err != nil || s == nil {
 		return reply, err
 	}
-	merge := func(owes string) {
-		if owed := turn.ParseReply(owes); owes != "" && owed.Valid() {
-			reply = reply.With(owed)
-		}
-	}
-	for _, n := range run.Steer.Notes {
-		if !n.IsWake() || n.WakeEnd() != types.JoinDelivered {
-			continue
-		}
-		for _, w := range s.openWakes(run.TurnID, n) {
-			if !w.HandedBack {
-				merge(w.Owes)
-			}
-		}
+	for _, w := range s.heldWakes(run, types.JoinDelivered) {
+		reply = reply.With(turn.ParseReply(w.Owes))
 	}
 	return reply, nil
+}
+
+// joinedTo reads the wakes turnID's run was handed while it works and has not handed
+// back ([runner.Config.Joined]), off its record at each call: what [runSteers.turnReply]
+// would hold the turn to, were the run over now, and every wake SERVED TOO, whose read
+// its session has not shown yet, for its model may answer it only while it works. A
+// run with no record was handed none. Nil on an engine that keeps no runs.
+func (s *runSteers) joinedTo(turnID string) func(context.Context) ([]steer.Wake, error) {
+	if s == nil {
+		return nil
+	}
+	return func(ctx context.Context) ([]steer.Wake, error) {
+		run, found, err := s.store.Get(ctx, turnID)
+		if err != nil || !found {
+			return nil, err
+		}
+		return s.heldWakes(run, types.JoinDelivered, types.JoinUnconfirmed), nil
+	}
 }

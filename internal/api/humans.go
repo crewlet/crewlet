@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/agent/colleague"
@@ -23,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam/credential"
 	"github.com/crewlet/crewlet/internal/iam/session"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/issuercheck"
 	"github.com/crewlet/crewlet/internal/oidc"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -90,6 +92,13 @@ type HumanSurfaces struct {
 	// Push is what telling people what is new on their devices takes of the
 	// engine, nil on a node that can send no push message ([pushOf]).
 	Push *Push
+
+	// IssuerChecks is the duty that asks the OpenID Connect issuer again whether each
+	// sign-in through it stands, nil on a node with no issuer.
+	IssuerChecks *issuercheck.Duty
+
+	// IssuerWatch is this node's view of whether any node still asks.
+	IssuerWatch *issuercheck.Watch
 }
 
 // NewHumanSurfaces builds a node's human surfaces over its engine and the Tier
@@ -105,9 +114,25 @@ type HumanSurfaces struct {
 // base up. Were they absent, the node a company is bootstrapped on would be the
 // one nobody could sign in to until restarted.
 func NewHumanSurfaces(boot *config.Bootstrap, e *engine.Engine) (HumanSurfaces, error) {
-	signIn, sessions, err := signInSurface(boot, e)
+	issuer, err := issuerOf(boot, e.FleetTime())
 	if err != nil {
 		return HumanSurfaces{}, err
+	}
+	signIn, sessions, err := signInSurface(boot, e, issuer)
+	if err != nil {
+		return HumanSurfaces{}, err
+	}
+	// AND THE DUTY THAT ASKS THAT ISSUER AGAIN about the sign-ins it vouched for.
+	checks, err := issuerChecksOf(boot, e, issuer)
+	if err != nil {
+		return HumanSurfaces{}, err
+	}
+	// EVERY NODE WATCHES IT, one with no issuer of its own too: it reads the sessions
+	// another node opened.
+	policy := signInPolicyOf(boot, engineCompany(e))
+	watch, err := e.IssuerWatch(func() time.Duration { return policy().IssuerGrace })
+	if err != nil {
+		return HumanSurfaces{}, fmt.Errorf("api: watching that the issuer is asked again: %w", err)
 	}
 	// AND THE THIRD CREDENTIAL, a machine token the directory minted.
 	tokens, err := auth.NewTokens(auth.TokensDeps{
@@ -142,7 +167,8 @@ func NewHumanSurfaces(boot *config.Bootstrap, e *engine.Engine) (HumanSurfaces, 
 	return HumanSurfaces{
 		SignIn: signIn, Sessions: sessions, Tokens: tokens,
 		Directory: directory, Work: work, Operator: operators,
-		Listens: listens, Push: pushOf(boot, e),
+		Listens: listens, Push: pushOf(boot, e), IssuerChecks: checks,
+		IssuerWatch: watch,
 	}, nil
 }
 
@@ -160,7 +186,7 @@ func (h HumanSurfaces) Mount(o *Options) {
 	o.Sessions, o.Tokens = h.Sessions, h.Tokens
 	o.IAM, o.Work = h.Directory, h.Work
 	o.Operator, o.OperatorListens = h.Operator, h.Listens
-	o.Push = h.Push
+	o.Push, o.IssuerChecks, o.IssuerWatch = h.Push, h.IssuerChecks, h.IssuerWatch
 }
 
 // signInSurface builds /auth and the session arm beside it.
@@ -174,7 +200,7 @@ func (h HumanSurfaces) Mount(o *Options) {
 //
 // A session signer this function cannot build is a fault it returns, not a
 // node it quietly narrows: Tier A and the engine both refuse a missing keyring.
-func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
+func signInSurface(boot *config.Bootstrap, e *engine.Engine, rp *oidc.RelyingParty) (
 	*authapi.Service, *auth.Sessions, error) {
 
 	reader, writer := e.IAM(), e.IAMWriter()
@@ -183,12 +209,7 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 	}
 	// THE COMPANY'S SIGN-IN POLICY within this node's limits, read per
 	// request by the signer and the sign-in alike.
-	policy := signInPolicyOf(boot, func() *config.Company {
-		if c := e.Company(); c != nil {
-			return c.Config
-		}
-		return nil
-	})
+	policy := signInPolicyOf(boot, engineCompany(e))
 	material, err := boot.Secrets.TokenMaterial()
 	if err != nil {
 		return nil, nil, fmt.Errorf("api: the session signer: %w", err)
@@ -212,9 +233,10 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		return nil, nil, errors.New("api: sign-in needs a keyring. Set " +
 			"`secrets.keys` in this node's config file")
 	}
-	issuer, err := issuerOf(boot)
-	if err != nil {
-		return nil, nil, err
+	// A NODE WITH NO ISSUER hands the surface no interface, rather than one holding nil.
+	var issuer authapi.RelyingParty
+	if rp != nil {
+		issuer = rp
 	}
 	// CHECKED HERE for the sealer's reason; built with the identity estate, so
 	// its absence is that estate's.
@@ -222,6 +244,9 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 	if devices == nil {
 		return nil, nil, errNoIdentityEstate
 	}
+	// WHAT THIS NODE'S CONFIGURATION SAYS OF ITS CALLERS, for a node that judges one
+	// in its place.
+	guard := auth.New(boot, e.FleetTime()).WithSignIn(policy)
 	surface, err := authapi.New(authapi.Options{
 		Bootstrap: boot,
 		SignIn:    policy,
@@ -243,13 +268,29 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		// AND THAT WRITER WRITING FOR A PERSON, for every gesture a person
 		// makes through these routes: the node only writes it down, and
 		// the trail names who made it — see [iamdomain.Writer.For].
-		Behalf:   func(person iam.Principal) authapi.Writer { return writer.For(person) },
+		Behalf: func(person iam.Principal) authapi.Writer { return writer.For(person) },
+		// A SIGN-OUT ENDS SESSIONS THROUGH ANOTHER DATA NODE while this
+		// node's own identity copy is out of service.
+		Ends:    e.SessionEnds(writer),
+		EndsFor: func(person iam.Principal) authapi.Ender { return e.SessionEnds(writer.For(person)) },
+		// AND A SIGN-IN WRITES THROUGH ONE where its rows came from one.
+		Elsewhere: func(person iam.Principal) authapi.Opener {
+			return e.SignInElsewhere(writer.For(person).Author())
+		},
+		// AND THEIR OWN ACCOUNT IS CHANGED THROUGH ONE while this node's own copy
+		// is out of service.
+		OutOfService: e.PeopleChangedElsewhere,
+		AccountElsewhere: func(person iam.Principal) authapi.AccountWriter {
+			return e.OwnAccountElsewhere(writer, person, guard.LineageSettings)
+		},
 		Signer:   signer,
 		Hasher:   credential.NewHasher(credential.Default(), credential.VerifyCap()),
 		Throttle: throttle,
 		Blinder:  e.PersonBlinder(),
 		Sealer:   sealer,
-		Sessions: reader,
+		// THIS NODE'S ROWS, or a data node's while its own copy is out of
+		// service, for the guard and for these routes alike.
+		Sessions: e.SessionRows(),
 		// THE SAME PURE FUNCTION THE GUARD USES over the same Tier A,
 		// which is one PARSER rather than one instance — see
 		// [auth.Clients].
@@ -261,8 +302,12 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 		Audit: e.AuthEvents(),
 		// THE ISSUER `api.auth.oidc` NAMES, or none (ADR-0185).
 		Issuer: issuer,
+		// WHERE THE ISSUER'S REFRESH TOKENS ARE KEPT, for the duty that asks it again.
+		Checks: e.IssuerCheckFiles(),
 		// THE FLEET'S CLAIMS, where a notice from the issuer is taken once.
 		Claims: e.Backends().Fleet,
+		// AND ITS MARKS, which a sign-in still under way is judged by.
+		Marks: e.Backends().Fleet,
 		// THE BROWSERS PEOPLE ARE TOLD ON, the ones the sweep judges and
 		// messages go to.
 		Devices: devices,
@@ -277,11 +322,11 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 	// separately, which is the shape nobody reproduces.
 	sessions, err := auth.NewSessions(auth.SessionsDeps{
 		Signer:    signer,
-		Directory: reader,
-		// THE SAME READER'S APPLIER, which a write presenting a session
-		// this node has not applied yet waits on — the sign-in above
+		Directory: e.SessionRows(),
+		// AND THE APPLIER BEHIND THOSE ROWS, which a write presenting a
+		// session they do not hold yet waits on — the sign-in above
 		// answers before it does.
-		Applier: reader,
+		Applier: e.SessionRows(),
 		// THE SEAT VIEW over the company this node runs — never nil, which
 		// internal/iam/session reads as the seatless arm; a node running no
 		// company yet answers UNKNOWN. See [engine.SeatViewOf].
@@ -299,20 +344,37 @@ func signInSurface(boot *config.Bootstrap, e *engine.Engine) (
 // one: the issuer and the endpoints it publishes are the operator's chosen root
 // of trust, which a deployment may reach over a private path; internal/oidc
 // bounds each request and follows no redirect.
-func issuerOf(boot *config.Bootstrap) (authapi.RelyingParty, error) {
+func issuerOf(boot *config.Bootstrap, fleet fleettime.Clock) (*oidc.RelyingParty, error) {
 	configured := boot.API.Auth.OIDC
 	if !configured.Configured() {
 		return nil, nil
 	}
 	rp, err := oidc.New(oidc.Settings{
 		Issuer: configured.Issuer, ClientID: configured.ClientID,
-		RedirectURL: boot.API.ExternalBase() + config.OIDCCallbackPath,
-		Client:      httpx.Client(0),
+		RedirectURL:   boot.API.ExternalBase() + config.OIDCCallbackPath,
+		OfflineAccess: configured.OfflineAccess,
+		Client:        httpx.Client(0),
+		Fleet:         fleet,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("api: the issuer `api.auth.oidc` names: %w", err)
 	}
 	return rp, nil
+}
+
+// issuerChecksOf is the duty that asks rp again whether each sign-in through it stands,
+// or nil on a node with no issuer.
+func issuerChecksOf(boot *config.Bootstrap, e *engine.Engine, rp *oidc.RelyingParty) (*issuercheck.Duty, error) {
+	if rp == nil {
+		return nil, nil
+	}
+	policy := signInPolicyOf(boot, engineCompany(e))
+	duty, err := e.IssuerChecks(rp, func() time.Duration { return policy().IssuerGrace },
+		boot.API.Auth.OIDC.OfflineAccess)
+	if err != nil {
+		return nil, fmt.Errorf("api: asking the issuer again: %w", err)
+	}
+	return duty, nil
 }
 
 // signInDirectory is the sign-in surface's [authapi.Directory]: this node's
@@ -329,10 +391,31 @@ type signInDirectory struct {
 	engine *engine.Engine
 }
 
+// SessionStanding is a named sign-out's question, so how old the rows are is
+// left out: ending a session on old rows harms nobody.
 func (d signInDirectory) SessionStanding(ctx context.Context, lineage string,
 	fleet fleettime.Clock) (string, bool, error) {
 
-	return d.engine.SessionStanding(ctx, lineage, fleet)
+	held, err := d.engine.SessionStanding(ctx, lineage)
+	return held.Owner, held.Live(fleet), err
+}
+
+// SignIn reads this node's rows, or a data node's while its own copy is out of
+// service ([engine.Engine.SignIn]).
+func (d signInDirectory) SignIn(ctx context.Context, login, emailBlind string) (iamdomain.SignIn, error) {
+	found, err := d.engine.SignIn(ctx, login, emailBlind)
+	if errors.Is(err, engine.ErrNoSignInRows) {
+		err = fmt.Errorf("%w: %w", authapi.ErrNoRows, err)
+	}
+	return found, err
+}
+
+// SignInByIssuer is [signInDirectory.SignIn] for the issuer's account under blind
+// ([engine.Engine.SignInByIssuer]).
+func (d signInDirectory) SignInByIssuer(ctx context.Context, blind string, from iamdomain.Through) (
+	iamdomain.IssuerSignIn, error) {
+
+	return d.engine.SignInByIssuer(ctx, blind, from)
 }
 
 func (d signInDirectory) SessionsToSignOut(ctx context.Context, person, under string,
@@ -377,8 +460,12 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		return nil, errors.New("api: the people directory needs a keyring. " +
 			"Set `secrets.keys` in this node's config file")
 	}
+	// WHAT THIS NODE'S CONFIGURATION SAYS OF ITS CALLERS, from the same Tier A and
+	// the same company the request guard reads.
+	guard := auth.New(boot, e.FleetTime()).WithSignIn(signInPolicyOf(boot, engineCompany(e)))
 	surface, err := iamapi.New(iamapi.Options{
-		Directory: reader, Fleet: e.FleetTime(),
+		// THIS NODE'S ROWS OR ANOTHER'S, by whether its own copy is in service.
+		Directory: e.PeopleRows(), Fleet: e.FleetTime(),
 		// What whatever runs the engine withholds: the identity trail is
 		// the audit log's (ADR-0209).
 		Withheld: engine.WithheldFeatures(e),
@@ -388,9 +475,13 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		// is not an audit trail. The party is the caller's principal,
 		// whole — its name, the credential beside it, its grants and its
 		// id, which a person's own mint is decided on.
+		//
+		// THROUGH ANOTHER NODE while this one's copy is out of service, for
+		// what takes access away, and nothing else then.
 		Authority: func(principal iam.Principal) iamapi.Writer {
-			return writer.As(principal)
+			return e.PeopleWriter(writer, principal, guard.LineageSettings)
 		},
+		Elsewhere:    e.PeopleChangedElsewhere,
 		Opener:       sealer,
 		ExternalBase: boot.API.ExternalBase(),
 		// THIS NODE'S OWN ADMIN POSTURE, which the report reads to say
@@ -414,7 +505,7 @@ func directorySurface(boot *config.Bootstrap, e *engine.Engine) (guardedMounter,
 		// A the request guard is: which bearer authenticates is a pure
 		// function of that document, and this surface is built before the
 		// API's own guard exists.
-		TokenIDs: auth.New(boot, e.FleetTime()).TokenIDs,
+		TokenIDs: guard.TokenIDs,
 		// AND WHICH OF THEM ALONE MAY CHANGE A MANAGED COMPANY DOCUMENT
 		// (ADR-0030), from the same Tier A the config surface enforces it
 		// from.
@@ -492,6 +583,7 @@ func operatorSurface(e *engine.Engine, authority authz.Chart,
 		// answers with: the running node offers a note as the person it
 		// names on this node's decision, so neither half may be unsigned.
 		Steer: builtin.SteerDeps{Asker: e.Backends().Queue, Wire: e.SteerWire(), Runs: e.RunSteers()},
+		Meets: e.MeetSteers(),
 		// EVERY CALL THAT MAY WRITE is audited onto this node's own queue,
 		// so the event store here holds who did what through any of the
 		// three transports.
@@ -614,17 +706,18 @@ func NativeToolDeps(e *engine.Engine) (builtin.WorkDeps, builtin.PageDeps) {
 	// THE READS WHEREVER THIS NODE SERVES THEM, THE WRITES ONLY WHERE IT HANDS
 	// OUT A WRITER: two facts, two gates. A node in a maintenance mode serves
 	// reads but hands no writer, so it gets the read tools and no write tool;
-	// gated on both at once its operator would have no read for a whole capacity
-	// window. Every tool is gated on its own seam ([builtin.OperatorTools]), so a
+	// gated on both at once its operator would have no read for as long as that
+	// lasts. Every tool is gated on its own seam ([builtin.OperatorTools]), so a
 	// reader without a writer serves exactly the reads ([readsOnly]).
 	if readable {
 		work = builtin.WorkDeps{
 			Reader:       reader,
 			ArtifactLink: e.ArtifactLink,
-			ChangeRef:    e.ChangeRef,
+			ChangeRef:    e.CodeHosts().ChangeRef,
 			// A PERSON'S ANSWER THAT APPROVES AN ACT is decided as that
 			// act's approval, at its proof (ADR-0125).
 			ApprovesAct: e.ApprovesAct,
+			AskCrewlet:  e.RunsAskCrewlet,
 			// THE OPERATOR'S OWN CREDENTIAL IS THE PARTY, and it comes
 			// from the request's context rather than from the call: a
 			// tracker whose author field is chosen by the writer is not
@@ -731,8 +824,7 @@ func NativeToolDeps(e *engine.Engine) (builtin.WorkDeps, builtin.PageDeps) {
 			// one — the same check every seat's tools make.
 			// AND THE FLEET'S SEATS, which an answer choosing a grant is
 			// checked against (ADR-0118).
-			FleetSeat: e.FleetSeat,
-			Grants:    e.GrantDesk(),
+			Grants: e.GrantDesk(),
 			Seats: func() []colleague.Seat {
 				c := e.Company()
 				if c == nil {

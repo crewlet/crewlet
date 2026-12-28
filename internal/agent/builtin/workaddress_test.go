@@ -248,7 +248,7 @@ func TestAnUnknownWriteOnAKeysDuplicateSendsTheCallerToItsID(t *testing.T) {
 // pass by no longer being seen.
 func TestEveryArgumentOfferingAKeySaysWhenToUseTheID(t *testing.T) {
 	t.Parallel()
-	offersKey := regexp.MustCompile(`(?i)ENG-42|\bkeys? or (an |its )?ids?\b|\bids? or keys?\b`)
+	offersKey := regexp.MustCompile(`(?i)ENG-42|\bby key\b|\bkeys? or (an |its )?ids?\b|\bids? or keys?\b`)
 	schemas := map[string]map[string]any{}
 	reg := tools.NewRegistry()
 	if _, err := builtin.Register(reg, gated(fullDeps(t))); err != nil {

@@ -124,13 +124,18 @@ const (
 	// EndIssuerLogout is the issuer's back-channel logout ending the
 	// session: the person signed out at the issuer (ADR-0185).
 	EndIssuerLogout SessionEndReason = "issuer_logout"
+
+	// EndIssuerRecheck is the hourly question to the issuer ending the session: the
+	// issuer said the sign-in is over there, or confirmed it neither within the hour
+	// nor within the company's grace (ADR-0185).
+	EndIssuerRecheck SessionEndReason = "issuer_recheck"
 )
 
 // Valid reports whether r is a reason this build names.
 func (r SessionEndReason) Valid() bool {
 	switch r {
 	case EndLogout, EndLogoutAll, EndRevoked, EndPersonRemoved, EndIssuerDisabled,
-		EndIssuerLogout:
+		EndIssuerLogout, EndIssuerRecheck:
 		return true
 	}
 	return false
@@ -141,7 +146,8 @@ type FailureMethod string
 
 const (
 	// FailPassword is a sign-in or a step-up whose first proof failed —
-	// no such login, a wrong password, a person who may not act. One
+	// no such login, a wrong password, a person who may not act, a proof that
+	// was over by the time its session was to open. One
 	// method for all of them on purpose: the arms are distinguishable in
 	// the node's own log line, and a count keyed on which arm fired is a
 	// roster read back out of the metrics.
@@ -176,8 +182,8 @@ const (
 	FailBearer FailureMethod = "bearer"
 
 	// FailIssuer is a sign-in through the issuer (ADR-0185) that did not
-	// open a session: a flight that did not hold, an ID token refused, or a
-	// subject no person here holds.
+	// open a session: a flight that did not hold, an ID token refused, a
+	// subject no person here holds, or a proof that was over by then.
 	FailIssuer FailureMethod = "issuer"
 )
 

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/advisor"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
@@ -30,6 +31,14 @@ import (
 // GrantDesk is the engine's half of an agent's request for one grant and of
 // its answer.
 type GrantDesk interface {
+	// Company is the running company document, nil while none runs.
+	Company() *config.Company
+
+	// FleetCompany is the company document as the revision the fleet's activation
+	// pointer names holds it, once this node runs that revision: what an answer
+	// choosing a grant is checked against (ADR-0118).
+	FleetCompany(ctx context.Context) (*config.Company, error)
+
 	// Offer is the seat's setting on lane in the running company document,
 	// and what lane offers now, its grant catalogue read live.
 	Offer(ctx context.Context, handle string, lane seataccess.Lane) (seataccess.Desired, seataccess.Options, error)
@@ -63,6 +72,11 @@ type GrantDesk interface {
 func (t *requestAccess) requestGrant(ctx context.Context, turn *turnctx.Turn, args map[string]any) (tools.Result, error) {
 	desk := t.comment.deps.Grants
 	lane := seataccess.Lane(strings.TrimSpace(argString(args, "integration")))
+	for _, spec := range advisor.PermissionLanes(t.company()) {
+		if spec.Lane == lane {
+			return t.requestPermission(ctx, turn, args, spec)
+		}
+	}
 	permission := strings.TrimSpace(argString(args, "permission"))
 	scope := argStrings(args, "scope")
 	hours, hoursGiven := argIntValue(args["hours"])
@@ -74,9 +88,12 @@ func (t *requestAccess) requestGrant(ctx context.Context, turn *turnctx.Turn, ar
 	case desk == nil:
 		return failed(RequestAccessTool + ": this server cannot ask for an integration's permission. " +
 			outsideList), nil
-	case !slices.Contains(seataccess.GrantLanes(), lane):
+	case !slices.Contains(seataccess.GrantLanes(desk.Company()), lane):
 		return failed(fmt.Sprintf("%s: `integration` is one of %s, the integrations that grant one "+
-			"permission beside an agent's level. %s", RequestAccessTool, grantLaneList(), outsideList)), nil
+			"permission. %s", RequestAccessTool, askableLaneList(desk.Company()), outsideList)), nil
+	case strings.TrimSpace(argString(args, "level")) != "":
+		return failed(fmt.Sprintf("%s: a permission on %s has no level: leave out `level`.", RequestAccessTool,
+			seataccess.LaneNameIn(desk.Company(), lane))), nil
 	case permission == "":
 		return failed(RequestAccessTool + " needs `permission`: the permission you lacked, as the " +
 			"integration's catalogue names it."), nil
@@ -90,13 +107,13 @@ func (t *requestAccess) requestGrant(ctx context.Context, turn *turnctx.Turn, ar
 	if refused := askable(turn, person, why); refused != nil {
 		return *refused, nil
 	}
+	name := seataccess.LaneNameIn(desk.Company(), lane)
 	want, opts, err := desk.Offer(ctx, handle, lane)
 	if err != nil {
 		return failed(fmt.Sprintf("%s: %s's catalogue could not be read just now (%v); try again in "+
-			"a minute.", RequestAccessTool, seataccess.LaneName(lane), err)), nil
+			"a minute.", RequestAccessTool, name, err)), nil
 	}
 	fleet := desk.Fleet().Pinned()
-	name := seataccess.LaneName(lane)
 	entry, listed := opts.Grantable(permission)
 	asked := seataccess.Grant{Permission: permission, Scope: scope, Target: target}
 	switch {
@@ -110,7 +127,7 @@ func (t *requestAccess) requestGrant(ctx context.Context, turn *turnctx.Turn, ar
 	case !want.Enabled:
 		return failed(fmt.Sprintf("%s: you have no %s access to add a permission to; an administrator "+
 			"turns it on under %s. Ask for it in words with %s, naming that place.", RequestAccessTool,
-			name, seataccess.GrantPlace(lane), CommentOnWorkTool)), nil
+			name, seataccess.GrantPlaceAt(seataccess.KindNameIn(desk.Company(), lane.Kind())), CommentOnWorkTool)), nil
 	case !listed:
 		return failed(fmt.Sprintf("%s: %s offers no permission %q an agent can be granted.%s Permissions "+
 			"that manage credentials, members or billing are never granted to an agent.",
@@ -163,7 +180,7 @@ func (t *requestAccess) requestGrant(ctx context.Context, turn *turnctx.Turn, ar
 	}
 	res, _, err := tools.Invoke(decision.WithEngineOptions(ctx), tools.Invocation{
 		Name: CommentOnWorkTool, Tool: t.comment,
-		Args:   tools.ArgsOf(t.comment, false, grantAsk(turn.Seat, req, entry)),
+		Args:   tools.ArgsOf(t.comment, false, grantAsk(desk.Company(), turn.Seat, req, entry)),
 		AsSeat: true, Turn: turn, Where: RequestAccessTool,
 	})
 	if err != nil || res.Failed {
@@ -206,8 +223,8 @@ func askable(turn *turnctx.Turn, person, why string) *tools.Result {
 
 // grantAsk is the comment_on_work_item arguments that post req as the
 // engine's own decision ([seataccess.RequestAsk]), in the wire form the tool reads.
-func grantAsk(seat *org.Role, req seataccess.GrantRequest, entry seataccess.GrantEntry) map[string]any {
-	body, asked := seataccess.RequestAsk(seat.Name, req, entry)
+func grantAsk(company *config.Company, seat *org.Role, req seataccess.GrantRequest, entry seataccess.GrantEntry) map[string]any {
+	body, asked := seataccess.RequestAsk(company, seat.Name, req, entry)
 	options := make([]any, 0, len(asked.Options))
 	for _, o := range asked.Options {
 		options = append(options, map[string]any{"id": o.ID, "label": o.Label, "detail": o.Detail})
@@ -217,24 +234,14 @@ func grantAsk(seat *org.Role, req seataccess.GrantRequest, entry seataccess.Gran
 			"recommended": asked.Recommended, "rationale": asked.Rationale, "options": options}}
 }
 
-// grantLaneTerms is one sentence part per lane an agent may ask a grant on:
-// the lane's name and what of its [seataccess.GrantTerms] part picks, each
-// lane whose part is empty left out.
-func grantLaneTerms(part func(seataccess.GrantTerms) string) string {
-	var out []string
-	for _, lane := range seataccess.GrantLanes() {
-		if text := part(seataccess.GrantTermsOf(lane)); text != "" {
-			out = append(out, seataccess.LaneName(lane)+": "+text)
-		}
-	}
-	return strings.Join(out, "; ")
-}
-
-// grantLaneList is the lanes an agent may ask a grant on, for a sentence.
-func grantLaneList() string {
-	parts := make([]words.Said, 0, len(seataccess.GrantLanes()))
-	for _, lane := range seataccess.GrantLanes() {
+// askableLaneList is the lanes an agent may ask a permission on, for a sentence.
+func askableLaneList(c *config.Company) string {
+	var parts []words.Said
+	for _, lane := range seataccess.GrantLanes(c) {
 		parts = append(parts, words.Said("`"+string(lane)+"`"))
+	}
+	for _, spec := range advisor.PermissionLanes(c) {
+		parts = append(parts, words.Said("`"+string(spec.Lane)+"`"))
 	}
 	return words.Or(parts)
 }

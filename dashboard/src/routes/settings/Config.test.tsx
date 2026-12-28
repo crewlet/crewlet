@@ -43,7 +43,7 @@ const revisions = [
     created_by_kind: "operator",
     operator_id: "",
     source: "api",
-    summary: "connect datadog",
+    summary: "connect pager",
     is_active: true,
   },
   {
@@ -62,8 +62,8 @@ const diff = {
   from: "01JCFGBBBB0000000000000002",
   to: "01JCFGAAAA0000000000000001",
   changes: [
-    { path: "integrations.datadog.route_to", kind: "added", to: "sre-lead" },
-    { path: "integrations.gitlab.url", kind: "changed", from: "a", to: "b" },
+    { path: "integrations.pager.settings.owner", kind: "added", to: "sre-lead" },
+    { path: "integrations.jira.url", kind: "changed", from: "a", to: "b" },
     { path: "integrations.slack", kind: "removed", from: {} },
   ],
   changes_total: 3,
@@ -168,7 +168,7 @@ test("a revision row renders the server's own field names", async () => {
   // was read under a name the server does not send.
   expect(await screen.findByText("01JCFGAAAA")).toBeDefined();
   expect(screen.getByText("01JCFGBBBB")).toBeDefined();
-  expect(screen.getByText("connect datadog")).toBeDefined();
+  expect(screen.getByText("connect pager")).toBeDefined();
   // The author, WHAT the author is, and the active marker. The kind is the
   // revision's own word: a node's seed reads as the engine's (`system`),
   // never as a person's.
@@ -186,7 +186,7 @@ test("a revision row renders the server's own field names", async () => {
 test("a change is drawn as its setting's lines, each kind said in words", async () => {
   const { container } = mount("#/config?lens=diff&revision=01JCFGAAAA0000000000000001");
 
-  expect(await screen.findByText("integrations.datadog.route_to")).toBeDefined();
+  expect(await screen.findByText("integrations.pager.settings.owner")).toBeDefined();
   const lines = [...container.querySelectorAll<HTMLElement>(".crewlet-diff-view__line")];
   expect(lines.map((el) => el.getAttribute("data-kind"))).toEqual([
     "add",
@@ -195,9 +195,9 @@ test("a change is drawn as its setting's lines, each kind said in words", async 
     "remove",
   ]);
   expect(lines.map((el) => el.querySelector(".crewlet-diff-view__path")?.textContent)).toEqual([
-    "integrations.datadog.route_to",
-    "integrations.gitlab.url",
-    "integrations.gitlab.url",
+    "integrations.pager.settings.owner",
+    "integrations.jira.url",
+    "integrations.jira.url",
     "integrations.slack",
   ]);
   // AND THE VALUE OF THE SIDE EACH LINE IS: the new for an addition, the old
@@ -366,7 +366,7 @@ describe("a change as the diff draws it", () => {
 // landed on a list and showed no change at all.
 test("the changes sit above the revisions they are picked from", async () => {
   const { container } = mount("#/config?lens=diff&revision=01JCFGAAAA0000000000000001");
-  const path = await screen.findByText("integrations.datadog.route_to");
+  const path = await screen.findByText("integrations.pager.settings.owner");
   const table = await screen.findByText("first import");
   expect(
     path.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING,
@@ -492,7 +492,7 @@ test("a link naming the side to compare against reads the diff against it", asyn
     "#/settings/config?lens=diff&revision=01JCFGAAAA0000000000000001&against=01JCFGBBBB0000000000000002",
   );
 
-  expect(await screen.findByText("integrations.datadog.route_to")).toBeDefined();
+  expect(await screen.findByText("integrations.pager.settings.owner")).toBeDefined();
   expect(againstAsked()).toEqual(["01JCFGBBBB0000000000000002"]);
   expect(screen.getByText("against revision 01JCFGBBBB")).toBeDefined();
 });
@@ -556,7 +556,7 @@ describe("an empty diff", () => {
 test("with no side named the diff is read against the active revision", async () => {
   mount("#/settings/config?lens=diff&revision=01JCFGAAAA0000000000000001");
 
-  expect(await screen.findByText("integrations.datadog.route_to")).toBeDefined();
+  expect(await screen.findByText("integrations.pager.settings.owner")).toBeDefined();
   expect(againstAsked()).toEqual(["active"]);
   expect(screen.getByText("against the active revision")).toBeDefined();
 });
@@ -609,7 +609,7 @@ test("the picked entity is drawn as a list selection, never the primary button",
 // bounded, so that column is exactly its content; When and By size to theirs.
 test("the summary is the one flexible track, and the revision is exactly its own width", async () => {
   const { container } = mount("#/config?lens=audit");
-  expect(await screen.findByText("connect datadog")).toBeDefined();
+  expect(await screen.findByText("connect pager")).toBeDefined();
   const grid = container.querySelector<HTMLElement>(".crewlet-data-grid")!;
   const heads = [...grid.querySelectorAll(".crewlet-data-grid__head > .crewlet-data-grid__th")].map(
     (h) => h.textContent?.trim(),
@@ -677,7 +677,7 @@ describe("the revisions table, laid out", () => {
   async function drawn(width: number) {
     box = width;
     const { container } = mount("#/config?lens=audit");
-    expect(await screen.findByText("connect datadog")).toBeDefined();
+    expect(await screen.findByText("connect pager")).toBeDefined();
     const grid = container.querySelector<HTMLElement>(".crewlet-data-grid")!;
     return {
       heads: [...grid.querySelectorAll(".crewlet-data-grid__head > .crewlet-data-grid__th")].map(
@@ -770,7 +770,7 @@ test("the revision the peek is open on is the marked row", async () => {
   const { container } = mount(
     `#/config?lens=audit&revision=${revisions[0]!.revision_id}&peek=revision:${peeked}`,
   );
-  expect(await screen.findByText("connect datadog")).toBeDefined();
+  expect(await screen.findByText("connect pager")).toBeDefined();
   const marked = [
     ...container.querySelectorAll(".crewlet-data-grid .crewlet-data-grid__row--selected"),
   ];
@@ -784,7 +784,7 @@ test("the revision the peek is open on is the marked row", async () => {
 // before the name loses a character; the title still carries both.
 test("an author's name comes before its kind, on a line the kind leaves first", async () => {
   const { container } = mount("#/config?lens=audit");
-  expect(await screen.findByText("connect datadog")).toBeDefined();
+  expect(await screen.findByText("connect pager")).toBeDefined();
   const author = container.querySelector<HTMLElement>(
     ".crewlet-data-grid__cell > .revision-author",
   )!;
@@ -853,6 +853,7 @@ describe("which nodes run a revision", () => {
       duties: [],
       unplaceable: [],
       unmanned_roles: [],
+      away: [],
       this_node: nodes[0]!.id,
       target_epoch: 3,
       activation: { epoch: 3, revision_id: id, at: "2026-08-23T15:00:00Z", summary: "" },
@@ -1043,7 +1044,7 @@ test("the lenses are drawn in the page bar's lens slot", async () => {
   document.body.append(lenses, actions);
   try {
     mount("#/config?lens=audit");
-    await screen.findByText("connect datadog");
+    await screen.findByText("connect pager");
     const tabs = within(lenses).getAllByRole("tab");
     expect(tabs.map((tab) => tab.textContent)).toEqual(["Active", "Entities", "History", "Diff"]);
     expect(within(actions).queryByText("History")).toBeNull();

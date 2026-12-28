@@ -81,7 +81,7 @@ func (e *Engine) stopBoxMeter() {
 func (e *Engine) meterBoxes(ctx context.Context, claim schedule.DutyFunc) bool {
 	var roster sandbox.NodeRoster
 	if e.backends != nil && e.backends.Coord != nil {
-		roster = nodeRoster{coord: e.backends.Coord}
+		roster = nodeRoster{e}
 	}
 	pods, failed := meterManager(ctx, e.sandboxManager(), claim, roster)
 	e.sayBoxPods(pods)
@@ -98,7 +98,7 @@ func (e *Engine) sayBoxPods(pods *coord.BoxPods) {
 	}
 	g := machineGauges{e.metrics}
 	now := cmp.Or(pods, &coord.BoxPods{})
-	for purpose, open := range map[string]int{"run": now.Runs, "check": now.Checks} {
+	for purpose, open := range map[string]int{"run": now.Runs, "check": now.Checks, "question": now.Questions} {
 		g.say(metrics.BoxPodsOpen, whenMeasured(pods != nil, float64(open)), metrics.Attrs{"for": purpose})
 	}
 	g.say(metrics.BoxPodsCPUUsed, now.Cores, nil)

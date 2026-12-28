@@ -121,8 +121,8 @@ const (
 	// months.
 	//
 	// NO BARRIER TERM, by declaration: no identity read is `linearizable`, so the
-	// domain declares a read rate of zero (statelog.ReadModel); a reader that starts
-	// at that level makes `census_drift` name this field.
+	// domain declares a read rate of zero (statelog.ReadModel). A lagging node's
+	// checks for the log's end (statelog.EndChecksPerDay) are 400 KiB a day.
 	DefaultIamLogMaxBytes int64 = 512 << 20
 
 	// IamLogMaxBytesFloor is 64 MiB, not the gibibyte [engine.MinDomainCeiling]
@@ -269,6 +269,25 @@ const (
 	// AdvisorLogMaxBytesCeiling is a typo guard.
 	AdvisorLogMaxBytesCeiling int64 = 64 << 30
 
+	// DefaultEmailLogMaxBytes is the email log's ceiling when unset (every step of
+	// every email of the company's agents: internal/emaildomain). THE LOG GROWS WITH
+	// THEIR EMAILS, NOT THE DISK: an email and its answer are eight records and 8.8 KB
+	// of it, and one that a rule refused is 1.1 KB, both measured. With the 200 a day
+	// that a company receives by default, each answered, and the thousand refused ones
+	// that a day keeps at most (internal/email/book), that is 3 MB a day: 512 MiB is
+	// half a year of it under a COMPLETELY BLOCKED trim, against a `trim_blocked`
+	// alarm after a day.
+	DefaultEmailLogMaxBytes int64 = 512 << 20
+
+	// EmailLogMaxBytesFloor is 64 MiB, by the per-log rule [IamLogMaxBytesFloor]
+	// records, three weeks of that company's or `min_age`'s seven days of a thousand
+	// answered emails a day, and where scaling stops, for
+	// [AssistantLogMaxBytesFloor]'s reason.
+	EmailLogMaxBytesFloor int64 = 64 << 20
+
+	// EmailLogMaxBytesCeiling is a typo guard.
+	EmailLogMaxBytesCeiling int64 = 64 << 30
+
 	// DerivedPagesLogDivisor is how much smaller an unset PagesLogMaxBytes
 	// is than the mutation log's ceiling.
 	//
@@ -315,7 +334,7 @@ const (
 	// DerivedCodeLogNumerator and DerivedCodeLogDenominator: an unset CodeLogMaxBytes is TWO THIRDS of
 	// the mutation log's ceiling, set or derived. THE SHARE IS A RESERVATION EVERY NODE MAKES, codeless companies included: a node sizes its
 	// logs on its first boot, before the company says whether it hosts code, so the share is
-	// weighed against what it costs the logs beside it. Below about 472 GiB free it is room the
+	// weighed against what it costs the logs beside it. Below about 474 GiB free it is room the
 	// other logs give up in the fit (docs/guides/replication.md; internal/engine's
 	// TestThePagesPrintTheCeilingsAFirstBootCreates computes it): two thirds makes a first boot's
 	// mutation log about a quarter shorter. A share at the code log's byte rate would cost every
@@ -335,9 +354,9 @@ const (
 	// mutation log beside it is 16.2 GiB, and the mutation log is created at 8.1 GiB
 	// (docs/guides/replication.md).
 	// Once the streams exist, its own ratio is the two logs' crewlet.statelog.log.bytes_per_day,
-	// domain code against domain tracker, and `crewlet retention set-capacity` moves the code
-	// log to that share of the mutation log's ceiling, since a log keeps the ceiling it was
-	// created with.
+	// domain code against domain tracker, and `crewlet fleet set stream.code_log_max_bytes=…` moves
+	// the code log to that share of the mutation log's ceiling, since a log keeps the ceiling it was
+	// created with until the fleet is set to another.
 
 	// A HALF SUFFICES WHILE THE CODE LOG TAKES AT MOST HALF OF WHAT THE MUTATION LOG TAKES A DAY, so
 	// half the mutation log's ceiling fills no sooner under a blocked trim. That is only a company
@@ -345,11 +364,11 @@ const (
 	// at their least, are more than the mutation log's whole day. HALF IS OF THE CEILING THE MUTATION
 	// LOG IS CREATED WITH, never of its ask: a ceiling set in stream.code_log_max_bytes comes off the
 	// logs' share whole and is never scaled, while the derived ones are scaled into what it leaves, so
-	// on a first boot below about 442 GiB free half the mutation log's ask is more than half of what
+	// on a first boot below about 444 GiB free half the mutation log's ask is more than half of what
 	// that log is created with beside it — at 100 GiB free, 12½ GiB beside a mutation log created at
-	// 9.9 GiB. Before the first boot the half is about 54 % of what the mutation log is created with
-	// beside a derived code log, and no more than 32 GiB, half its 64 GiB clamp: at 100 GiB free 6.4
-	// GiB, beside which the mutation log is created at 12.7 GiB rather than 12.0. Once the streams
+	// 9.8 GiB. Before the first boot the half is about 54 % of what the mutation log is created with
+	// beside a derived code log, and no more than 32 GiB, half its 64 GiB clamp: at 100 GiB free 6.3
+	// GiB, beside which the mutation log is created at 12.7 GiB rather than 11.9. Once the streams
 	// exist it is half the ceiling in crewlet.statelog.log.max_bytes.
 
 	// DerivedArtifactsLogDivisor is how much smaller an unset
@@ -607,7 +626,7 @@ func (s Stream) DeclaredLogCeilings() int64 {
 		s.IamLogMaxBytes + s.UsageLogMaxBytes + s.ArtifactsLogMaxBytes +
 		s.ArtifactDataLogMaxBytes + s.AssistantLogMaxBytes + s.ChatLogMaxBytes +
 		s.ExecutorLogMaxBytes + s.CodeLogMaxBytes + s.AccessLogMaxBytes + s.AtlasLogMaxBytes +
-		s.AdvisorLogMaxBytes
+		s.AdvisorLogMaxBytes + s.EmailLogMaxBytes
 }
 
 // IamMaxBytes is the identity estate's log ceiling, and whether it was derived.
@@ -727,6 +746,19 @@ func (s Stream) AdvisorMaxBytes() (int64, bool) {
 		return s.AdvisorLogMaxBytes, false
 	}
 	return DefaultAdvisorLogMaxBytes, true
+}
+
+// EmailMaxBytes is the email log's ceiling, and whether it was derived: the
+// operator's value, or the fixed default ([DefaultEmailLogMaxBytes]), which
+// reports `true` because a value nobody wrote is one the shared-budget scaling
+// may lower. It takes no free-space argument, for [Stream.IamMaxBytes]'s
+// reason: the log grows with the emails the company's agents get and send, not
+// with the volume.
+func (s Stream) EmailMaxBytes() (int64, bool) {
+	if s.EmailLogMaxBytes > 0 {
+		return s.EmailLogMaxBytes, false
+	}
+	return DefaultEmailLogMaxBytes, true
 }
 
 // SnapshotDirFor is where a node keeps its snapshots, with the default

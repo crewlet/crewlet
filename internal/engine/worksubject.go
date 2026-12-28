@@ -4,10 +4,9 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/github"
-	"github.com/crewlet/crewlet/internal/gitlab"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/jira"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -17,7 +16,7 @@ import (
 //
 //  1. TRIGGER: the wake names it — a Worklet wake, a pickup (ADR-0112), a
 //     follow-up (ADR-0212), a wake on a change implementing one (ADR-0097), a
-//     vendor's issue webhook.
+//     vendor's issue webhook, a connected app's event about one.
 //  2. CALLED_BY: a seat a meet's call started inherits the caller's item.
 //  3. RESUME: the parked executor's row recorded it.
 //  4. SOLE_WRITE: its writes committed to exactly one, which only its end can
@@ -33,16 +32,18 @@ type workItemNamer interface {
 	WorkItem(metadata map[string]string) (types.WorkItem, bool)
 }
 
-// workItemNamers are the sources whose wakes can name an item, by source: a
-// fixed set rather than this node's routed prompts, because a wake was routed
-// by whichever node took the webhook, and an integration disconnected since
-// does not change which issue it was about.
+// workItemNamers are the sources of the engine's own whose wakes can name an item,
+// by source: a fixed set rather than this node's routed prompts, because a wake
+// was routed by whichever node took the webhook, and an integration disconnected
+// since does not change which issue it was about. A connected app's wakes name
+// theirs in one way ([notify.ModuleWorkItem]), for the same reason read without
+// asking for the connection.
 var workItemNamers = func() map[string]workItemNamer {
 	namers := map[string]workItemNamer{}
 	for _, source := range []interface {
 		workItemNamer
 		Source() string
-	}{worklet.Prompt{}, gitlet.Prompt{}, jira.Prompt{}, github.Prompt{}, gitlab.Prompt{}} {
+	}{worklet.Prompt{}, gitlet.Prompt{}, jira.Prompt{}} {
 		namers[source.Source()] = source
 	}
 	return namers
@@ -67,11 +68,10 @@ func workItemOf(req Request) (*types.WorkItem, types.WorkItemBasis) {
 // the delivery obligation reads it that way (see [ReplyFor]).
 func workItemOfEvent(ev *events.Event) (*types.WorkItem, types.WorkItemBasis) {
 	if n, ok := events.DataAs[*types.ExternalNotification](ev); ok {
-		namer, known := workItemNamers[n.NotificationSource]
-		if !known {
-			return nil, ""
+		item, named := notify.ModuleWorkItem(n.NotificationSource, n.Metadata)
+		if namer, own := workItemNamers[n.NotificationSource]; own {
+			item, named = namer.WorkItem(n.Metadata)
 		}
-		item, named := namer.WorkItem(n.Metadata)
 		if !named || item.ID == "" {
 			return nil, ""
 		}

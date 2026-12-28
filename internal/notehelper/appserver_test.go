@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -291,6 +292,20 @@ func tokens(t *testing.T, app *fakeAppServer, thread, turn string, total int) {
 		"tokenUsage": map[string]any{"total": map[string]any{"totalTokens": total}, "last": map[string]any{"totalTokens": 10}}})
 }
 
+// item notifies that thread's turn started an item of kind.
+func item(t *testing.T, app *fakeAppServer, thread, turn, kind string) {
+	t.Helper()
+	app.notify(t, "item/started", map[string]any{"threadId": thread, "turnId": turn, "item": map[string]any{"type": kind, "id": "i"}})
+}
+
+// calls notifies a response of thread's turn that ran a command, at total, in
+// Codex's order: the command's item, then the usage.
+func calls(t *testing.T, app *fakeAppServer, thread, turn string, total int) {
+	t.Helper()
+	item(t, app, thread, turn, "commandExecution")
+	tokens(t, app, thread, turn, total)
+}
+
 // A MODEL RESPONSE IS A RISE OF THE THREAD'S TOKENS, IN THE TURN IN FLIGHT:
 // each update whose total rose is one step of the turn in flight; a repeat of
 // the same total, a lower one, another turn's or another thread's is none.
@@ -298,7 +313,7 @@ func TestAModelResponseIsARiseOfTheThreadsTokens(t *testing.T) {
 	t.Parallel()
 	app := newFakeAppServer(t, "turn-1", 0)
 	var steps record[string]
-	joinedWith(t, app, events{step: func(turn string) { steps.add(turn) }}, skillSet{})
+	joinedWith(t, app, events{step: func(turn string, _ bool) { steps.add(turn) }}, skillSet{})
 	tokens(t, app, "thread-A", "turn-1", 100)
 	tokens(t, app, "thread-A", "turn-1", 100)
 	tokens(t, app, "thread-A", "turn-1", 90)
@@ -328,7 +343,7 @@ func TestACompactionsRiseIsNoStep(t *testing.T) {
 	t.Parallel()
 	app := newFakeAppServer(t, "turn-1", 0)
 	var steps record[string]
-	joinedWith(t, app, events{step: func(turn string) { steps.add(turn) }}, skillSet{})
+	joinedWith(t, app, events{step: func(turn string, _ bool) { steps.add(turn) }}, skillSet{})
 	compaction := func(method string) {
 		app.notify(t, method, map[string]any{"threadId": "thread-A", "turnId": "turn-1",
 			"item": map[string]any{"type": "contextCompaction", "id": "c-1"}})
@@ -377,7 +392,7 @@ func TestACompactionLeftOpenStopsTheCountNoLongerThanTheTurnsWork(t *testing.T) 
 			t.Parallel()
 			app := newFakeAppServer(t, "turn-1", 0)
 			var steps record[string]
-			a := joinedWith(t, app, events{step: func(turn string) { steps.add(turn) }}, skillSet{})
+			a := joinedWith(t, app, events{step: func(turn string, _ bool) { steps.add(turn) }}, skillSet{})
 			app.notify(t, "item/started", map[string]any{"threadId": "thread-A", "turnId": "turn-1",
 				"item": map[string]any{"type": "contextCompaction", "id": "c-1"}})
 			tokens(t, app, "thread-A", "turn-1", 100)
@@ -389,6 +404,38 @@ func TestACompactionLeftOpenStopsTheCountNoLongerThanTheTurnsWork(t *testing.T) 
 				t.Errorf("steps %v, want %v", got, c.want)
 			}
 		})
+	}
+}
+
+// A RESPONSE CALLED A TOOL WHERE ITS TURN STARTED A TOOL'S ITEM SINCE THE ONE
+// BEFORE, as Codex 0.180.0 sends them: a command's item, then the usage of the
+// response that called it. An answer's item, a hosted search's, another
+// thread's command and one of an ended turn call none; and every item of the
+// turn in flight is reported, which is how a tool with no item shows.
+//
+// Mutation: keep a call past its response, take any item for a call or another
+// thread's, or report no item, and it goes red.
+func TestAResponseCalledAToolWhereItsTurnStartedOnesItem(t *testing.T) {
+	t.Parallel()
+	app := newFakeAppServer(t, "turn-1", 0)
+	var seen record[string]
+	joinedWith(t, app, events{step: func(turn string, called bool) { seen.add(fmt.Sprintf("%s called %v", turn, called)) },
+		item: func(turn string) { seen.add(turn + " item") }}, skillSet{})
+	calls(t, app, "thread-A", "turn-1", 100)
+	tokens(t, app, "thread-A", "turn-1", 200)
+	item(t, app, "thread-A", "turn-1", "webSearch")
+	item(t, app, "thread-A", "turn-1", "agentMessage")
+	item(t, app, "thread-sub", "turn-1", "commandExecution")
+	item(t, app, "thread-A", "turn-0", "commandExecution")
+	tokens(t, app, "thread-A", "turn-1", 300)
+	item(t, app, "thread-A", "turn-1", "mcpToolCall")
+	app.completeTurn(t, "thread-A", "turn-1")
+	app.startTurn(t, "thread-A", "turn-2")
+	tokens(t, app, "thread-A", "turn-2", 400)
+	want := []string{"turn-1 item", "turn-1 called true", "turn-1 called false", "turn-1 item", "turn-1 item",
+		"turn-1 called false", "turn-1 item", "turn-2 called false"}
+	if got := seen.await(func(s []string) bool { return len(s) >= len(want) }); !slices.Equal(got, want) {
+		t.Errorf("the turn showed %q, want %q", got, want)
 	}
 }
 

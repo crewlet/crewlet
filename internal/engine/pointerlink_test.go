@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv/kvtest"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 )
 
 // pointerLinkRate is the pace the cases hold a leaf's link to, each way: 640
@@ -35,7 +36,7 @@ func TestAReconcilerAcrossASlowLinkAppliesARevisionAtItsBound(t *testing.T) {
 	e := newEngine(t, engine.Options{})
 	p := planeFor(t, e, func(o *engine.ReconcilerOptions) { o.Fleet = across.Leaf })
 	body := kvtest.SealedAtTheBound(t, e.Cipher(), yamlToJSON(t, grownCompanyDoc), bodyRoom)
-	published, err := across.Member.Activate(t.Context(), coord.ActivationRequest{
+	published, err := across.Member.Activate(brokertest.LargeWrite(t), coord.ActivationRequest{
 		RevisionID: uuid.NewString(), Summary: "a company at its bound", Payload: body,
 		At: pinnedNow, Origin: anOrigin})
 	if err != nil {

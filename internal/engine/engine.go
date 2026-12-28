@@ -3,6 +3,7 @@ package engine
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -13,11 +14,13 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
 	"github.com/crewlet/crewlet/internal/agent/skills"
+	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/toolloop"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/module/connection"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/origin"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -50,10 +53,13 @@ type Company struct {
 	// rather than crashed.
 	Models *phase.Registry
 
-	// Helpers are the entries a helper (Ask Crewlet, the Advisor) runs on,
-	// each built again as a helper's run ([buildHelpers]), by key. Nil where
-	// no helper runs on any.
+	// Helpers are the entries Ask Crewlet and the Advisor run on, each built
+	// again as a helper's run ([buildHelpers]), by key. Nil where neither runs on
+	// any.
 	Helpers map[string]llm.Provider
+	// Checkers are the same of the two checks of agents' email, which have runs of
+	// their own (emailchecks.go). Nil in a company without email.
+	Checkers map[string]llm.Provider
 	// Searchers are Ask Crewlet's search runs of the entries its model runs
 	// on ([buildSearchers]), by key; an entry whose harness has none is absent.
 	Searchers map[string]searchRun
@@ -75,6 +81,10 @@ type Company struct {
 	// [Engine] because it belongs to the seat's lease and an epoch is
 	// replaced by every apply (the seatTools field in run.go).
 	Tools *tools.Registry
+
+	// connections are the company's connections to its modules, by name, as
+	// their tools were filed on Tools ([Engine.fileModuleTools]).
+	connections map[string]*connection.Connection
 
 	// AskTool is `ask_and_wait`, the tool an executor's run asks a person
 	// through and parks on (ADR-0068): offered on that run's surface alone
@@ -163,6 +173,9 @@ type Company struct {
 	// node is asked, never treating the seat as standing nowhere. A function,
 	// so an epoch copied whole copies no lock.
 	roster func() codeRoster
+	// emailRules is each rule of email that this epoch's settings break, none where they keep
+	// them all ([Engine.emailRulesOf]), stamped at install. A function, as roster is.
+	emailRules func() []EmailOff
 	// catalogue is the sandbox catalogue this epoch was built with
 	// ([buildSandbox]): cells, runners, engine-wide setup steps and the
 	// default turn cap. Nil where the company reaches no cell.
@@ -173,16 +186,27 @@ type Company struct {
 	// coordinator keeps the live manager, whose newest catalogue carries every
 	// cell a run already out may be in ([sandbox.Coordinator.SetManager]).
 	catalogue *sandbox.Manager
+	// questionBoxes is what this node knows of the boxes this epoch has made for Ask
+	// Crewlet's questions (assistantbox.go). A pointer, so an epoch copied whole copies
+	// no lock.
+	questionBoxes *questionBoxes
 }
 
-// NewCompany builds an epoch from a validated config.
+// NewCompany builds an epoch from a validated config, for a caller that judges
+// a company and runs none.
 //
 // It does NOT reach the network, so `crewlet validate` does not depend on a
-// vendor being up.
+// vendor being up. A module nobody read is let through for the same reason: the
+// caller says which it did without, and a node refuses it ([newCompany]).
 func NewCompany(c *config.Company) (*Company, error) {
+	if c == nil {
+		return nil, errNoCompany
+	}
 	// Env-only: the secret store lives in a database `validate` must not need.
-	return NewCompanyWith(c, config.EnvOnly())
+	return buildCompany(c, c.WithoutUnread(c.ValidateRunnable()), config.EnvOnly(), nil, nil)
 }
+
+var errNoCompany = errors.New("engine: no company config")
 
 // NewCompanyWith is [NewCompany] over a caller-supplied ${VAR} resolver.
 //
@@ -208,16 +232,22 @@ var processEUID = os.Geteuid
 func newCompany(c *config.Company, env *config.Resolver, plans *harness.Plans,
 	ledger *fleet.Ledger) (*Company, error) {
 	if c == nil {
-		return nil, fmt.Errorf("engine: no company config")
+		return nil, errNoCompany
 	}
+	return buildCompany(c, c.ValidateRunnable(), env, plans, ledger)
+}
+
+// buildCompany is the epoch of a company the runnable rules said invalid of.
+func buildCompany(c *config.Company, invalid error, env *config.Resolver, plans *harness.Plans,
+	ledger *fleet.Ledger) (*Company, error) {
 	// VALIDATED HERE: a Company can be built directly, bypassing
 	// ParseCompany, and an invalid epoch boots then fails at its first turn.
 	// Everything below relies on it (a validated role always yields a
 	// handle). The RUNNABLE rules only: a stored revision a newer peer
 	// admitted under rules this build lacks still runs, or the fleet's epoch
 	// splits; admission rules ran at the door ([config.Company.ValidateRunnable]).
-	if err := c.ValidateRunnable(); err != nil {
-		return nil, fmt.Errorf("engine: invalid company config: %w", err)
+	if invalid != nil {
+		return nil, fmt.Errorf("engine: invalid company config: %w", invalid)
 	}
 	if err := c.ValidateHost(processEUID()); err != nil {
 		return nil, fmt.Errorf("engine: this node cannot launch the company config: %w", err)
@@ -230,7 +260,11 @@ func newCompany(c *config.Company, env *config.Resolver, plans *harness.Plans,
 	if err != nil {
 		return nil, err
 	}
-	helpers, err := buildHelpers(c, env, plans)
+	helpers, err := buildHelpers(c, env, plans, config.JobAssistant, config.JobAdvisor)
+	if err != nil {
+		return nil, err
+	}
+	checkers, err := buildHelpers(c, env, plans, config.JobEmailCheck, config.JobEmailSecondCheck)
 	if err != nil {
 		return nil, err
 	}
@@ -247,9 +281,12 @@ func newCompany(c *config.Company, env *config.Resolver, plans *harness.Plans,
 		Org:       organization,
 		Models:    models,
 		Helpers:   helpers,
+		Checkers:  checkers,
 		Searchers: searchers,
 		Tools:     registry,
 		contacts:  env.LookupOK,
+
+		questionBoxes: &questionBoxes{},
 	}, nil
 }
 
@@ -328,10 +365,11 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 	}
 	// A pickup's turn carries the read of its answer, for the same reason:
 	// without it the submission checks hold the turn to nothing on its item
-	// (ADR-0122).
-	if in.Reply.Item != "" && in.PickupAnswer == nil {
-		return nil, fmt.Errorf("engine: RunnerInput.Reply names item %q for %q and no "+
-			"PickupAnswer reads it: build it with Engine.pickupAnswerFor", in.Reply.Item, handle)
+	// (ADR-0122). So does a turn a message may join, which may be a pickup's.
+	if in.PickupAnswer == nil && (in.Reply.Item != "" || in.Joined != nil) {
+		return nil, fmt.Errorf("engine: RunnerInput for %q may owe a typed answer on an item (Reply names %q, "+
+			"Joined: %t) and no PickupAnswer reads it: build it with Engine.pickupAnswerFor",
+			handle, in.Reply.Item, in.Joined != nil)
 	}
 	if in.Fleet.IsZero() {
 		return nil, fmt.Errorf("engine: RunnerInput.Fleet is unset for %q: the seat's builtins are "+
@@ -373,7 +411,9 @@ func (c *Company) RunnerFor(ctx context.Context, handle string, reg *tools.Regis
 		Task:         in.Task,
 		Context:      in.Context,
 		Reply:        in.Reply,
+		Joined:       in.Joined,
 		PickupAnswer: in.PickupAnswer,
+		HandOver:     in.HandOver,
 		TaskLeft:     in.TaskLeft,
 		Endings:      in.Endings,
 		// Rendered at the dispatch and frozen with the endings (capability.go).
@@ -468,10 +508,19 @@ type RunnerInput struct {
 	// before the turn starts. See [turn.Reply].
 	Reply turn.Reply
 
-	// PickupAnswer reads how the turn has left the item a work pickup
-	// handed it ([Engine.pickupAnswerFor]); required where Reply names an
-	// item, nil otherwise.
-	PickupAnswer func(ctx context.Context) (types.PickupAnswer, error)
+	// Joined reads the messages handed to the turn's run while it worked that
+	// it has not handed back ([runner.Config.Joined]): [runSteers.joinedTo]'s.
+	// Nil is a turn whose run no message joins.
+	Joined func(ctx context.Context) ([]steer.Wake, error)
+
+	// PickupAnswer reads how the turn has left the items a work pickup handed
+	// it ([Engine.pickupAnswerFor]); required where Reply names an item or
+	// Joined is set.
+	PickupAnswer func(ctx context.Context, reply turn.Reply) (types.PickupAnswer, error)
+
+	// HandOver answers whether another run of the seat can take this turn's work
+	// over ([runner.Config.HandOver]): [Engine.takeOverCheck]'s.
+	HandOver func(ctx context.Context, to string) error
 
 	// TaskLeft reads how the turn's task ended for its seat, before or after the
 	// turn's work began ([Engine.taskLeftFor]); nil for a turn on no task of the tracker.

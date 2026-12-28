@@ -229,7 +229,7 @@ func TrimmedAnchorsGoAndAZeroWriteIsFenced(t *testing.T, new Factory) error {
 		Domain: c.Domain, Spec: spec,
 		Log: log, Signer: signer, Rows: rows,
 		Fence: fence, Gates: openGates{},
-		Standings: log, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
+		Standings: log, Peers: NoPeers, Records: statelog.VerifiedLog{Log: log, Verifier: verifier},
 		Waiter: suiteWaiter{at: committed}, Voids: suiteWaiter{at: committed},
 		Identity:   suiteWaiter{at: committed},
 		NodeID:     writer,

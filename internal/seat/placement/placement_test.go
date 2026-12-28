@@ -393,6 +393,32 @@ func TestFromMetaOfARowThatDoesNotSayDoesEverything(t *testing.T) {
 	}
 }
 
+// A peer of a later build may run a role this one has never heard of. It has still
+// said what it runs, so it is given no other: read as every role, it would be counted
+// on for the agents, the data and the git repositories it does not have.
+func TestAPeersUnknownRoleGivesItNoOther(t *testing.T) {
+	t.Parallel()
+
+	for name, roles := range map[string]any{
+		"as this build writes a list": []string{"data", "nonsense"},
+		"through JSON":                []any{"data", "nonsense"},
+		"the unknown one first":       []any{"nonsense", "data"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			back := FromMeta("newer", map[string]any{"roles": roles})
+			for _, role := range Vocabulary() {
+				if has, want := back.Roles.Has(role), role == RoleData; has != want {
+					t.Errorf("a node that lists data and a role nobody here knows has %q: %t, want %t", role, has, want)
+				}
+			}
+			if got, want := back.Roles.String(), "data,nonsense"; got != want {
+				t.Errorf("its roles are shown as %q, want what it listed: %q", got, want)
+			}
+		})
+	}
+}
+
 // A peer's bad row must not take down the reader's sweep, and there is only
 // one safe reading of one.
 func TestFromMetaOfAMalformedRowDoesEverythingToo(t *testing.T) {
@@ -403,7 +429,7 @@ func TestFromMetaOfAMalformedRowDoesEverythingToo(t *testing.T) {
 		meta map[string]any
 	}{
 		{"roles as a bare string", map[string]any{"roles": "seats"}},
-		{"an unknown role name", map[string]any{"roles": []any{"nonsense"}}},
+		{"no role name this build knows", map[string]any{"roles": []any{"nonsense"}}},
 		{"a numeric role", map[string]any{"roles": []any{7}}},
 		{"roles as a map", map[string]any{"roles": map[string]any{"seats": true}}},
 		{"labels as a number", map[string]any{"labels": 7}},
@@ -602,6 +628,32 @@ func TestComputePreservesSeatOrder(t *testing.T) {
 	}
 }
 
+// ANOTHER NODE MAY RUN A SEAT, AND WOULD START IT NOW, ARE TWO ANSWERS: one that takes no seats, or
+// lately failed this one, may run it yet. The node that asks is no other, and any one that would
+// start it is enough.
+//
+// Mutation: count the node that asks; go by the first of the others, or the last; say of one that
+// takes no seats that it would start it, or that it may not run it.
+func TestAnotherNodeMayRunASeatItWouldNotStartNow(t *testing.T) {
+	t.Parallel()
+	seats := []Seat{
+		{ID: seatID("free"), Handle: "free", Placement: anywhere},
+		{ID: seatID("mine"), Handle: "mine", Placement: SeatPlacement{Node: "me"}},
+		{ID: seatID("shut"), Handle: "shut", Placement: SeatPlacement{Node: "a"}},
+		{ID: seatID("failed"), Handle: "failed", Placement: SeatPlacement{Node: "b"}},
+		{ID: seatID("nobody's"), Handle: "nobody's", Placement: SeatPlacement{Node: "gone"}},
+	}
+	me := NodeProfile{ID: "me"}
+	plan := Compute(seats, me, []NodeProfile{me, {ID: "a", Closed: true},
+		{ID: "b", Failed: map[uuid.UUID]int{seatID("failed"): 1}}, {ID: "c", Closed: true}})
+	for handle, want := range map[string][2]bool{"free": {true, true}, "mine": {}, "shut": {true, false},
+		"failed": {true, false}, "nobody's": {}, "unknown": {}} {
+		if may, starts := plan.Elsewhere(seatID(handle)); may != want[0] || starts != want[1] {
+			t.Errorf("%s: another node may run it: %v, and would start it now: %v, want %v", handle, may, starts, want)
+		}
+	}
+}
+
 // A presence row that names no node cannot be placed on, and one node's two rows
 // are one node.
 func TestComputeIgnoresAnonymousAndDuplicatePeers(t *testing.T) {
@@ -791,8 +843,9 @@ func TestEveryAdvertisedBrokerKindRoundTrips(t *testing.T) {
 
 // A ROW THAT DOES NOT SAY IS UNKNOWN, NEVER A LEAF — a row with no kind, a
 // value of the wrong type, a kind a newer build added. A leaf is the one
-// reading that would drop a member out of a capacity seal, so it is the one a
-// row that says nothing must never be given; unknown is what a seal counts.
+// reading that would let a member that runs be taken out of the broker's group,
+// so it is the one a row that says nothing must never be given; unknown counts
+// as a member there.
 func TestABrokerKindTheRowDoesNotStateIsUnknownNeverALeaf(t *testing.T) {
 	t.Parallel()
 	for name, meta := range map[string]map[string]any{

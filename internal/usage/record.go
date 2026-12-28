@@ -71,6 +71,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "Meters.Agents", Path: []string{"meters", "agents"}},
 	{Name: "Tokens.Gapped", Path: []string{"tokens", "gapped"}},
 	{Name: "LedgerRow.Gapped", Path: []string{"ledger", "gapped"}},
+	{Name: "Record.FileEdition", Path: []string{"file_edition"}},
 }
 
 // Kind is what a usage record is about.
@@ -130,8 +131,8 @@ func (k Kind) Valid() bool { return slices.Contains(Kinds, k) }
 type Subject struct {
 	Kind Kind `json:"kind"`
 
-	// Node is the publishing node's id, which is also the only node that
-	// may ever publish on this subject.
+	// Node is the life of a node's file the day is of (life.go): the node's id
+	// and a random part.
 	Node string `json:"node"`
 
 	// Day is the company-local date label, `2026-09-23`.
@@ -216,7 +217,7 @@ func (s Subject) Validate() error {
 func (s Subject) validateShared() error {
 	if strings.TrimSpace(s.Node) == "" {
 		return fmt.Errorf("usage: a %s record names no node — the node is half "+
-			"of the object's identity, and the only writer allowed on it", s.Kind)
+			"of the object's identity", s.Kind)
 	}
 	if _, err := period.Parse(period.Day, s.Day, nil); err != nil {
 		return fmt.Errorf("usage: a %s record's day: %w", s.Kind, err)
@@ -326,7 +327,8 @@ type RecordEnvelope struct {
 	// Gen is the generation the writer published in.
 	Gen uint32 `json:"gen,omitempty"`
 
-	// Writer is the publishing node — always the subject's own node.
+	// Writer is the publishing node: the subject's own, or one that puts the day
+	// back after the log lost it (putback.go).
 	Writer string `json:"writer,omitempty"`
 
 	// Scope is the object's path, carried rather than derived so a newer
@@ -416,6 +418,11 @@ type Record struct {
 	// Fires are a schedule's dispatches, as this node's scheduler recorded
 	// them.
 	Fires []Fire `json:"fires,omitempty"`
+
+	// FileEdition is the edition of its node's file the record was published
+	// under, which that node's next start compares with its file's
+	// ([Publisher.checkOwn]): no row holds it. 0 on a day another node put back.
+	FileEdition int64 `json:"file_edition,omitempty"`
 
 	// Superseded are the fires of a schedule a seat on this node did not
 	// run, because a later fire of it ran in its place: whichever node's
@@ -649,8 +656,7 @@ type Fire struct {
 	At fleettime.Started `json:"at"`
 
 	// ScheduledAt is the instant the fire was due, and FireLabel that tick
-	// as the dispatch ledger keys it: the schedule's local wall-clock
-	// minute. On a catch-up both name the tick being made up rather than
+	// as the dispatch ledger keys it: its minute, in UTC. On a catch-up both name the tick being made up rather than
 	// the moment it ran.
 	ScheduledAt time.Time `json:"scheduled_at,omitzero"`
 	FireLabel   string    `json:"fire_label,omitempty"`
@@ -723,6 +729,9 @@ func Decode(payload []byte) (Record, error) {
 // fault rather than a newer build, since this build reads every field it needs;
 // applying it would write rows under an object that does not own them.
 func (r Record) validateBody() error {
+	if r.FileEdition < 0 {
+		return fmt.Errorf("usage: the record on %s states edition %d of its node's file", r.Subject, r.FileEdition)
+	}
 	if r.Subject.Kind != KindRepoRead && (r.RepoName != "" || len(r.RepoReads) > 0 || r.RepoReadersElided != 0) {
 		return fmt.Errorf("usage: the %s record on %s carries a repository's readers", r.Subject.Kind, r.Subject)
 	}

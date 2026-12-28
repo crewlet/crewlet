@@ -1,9 +1,12 @@
 package builtin
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/caveat"
+	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -77,16 +81,10 @@ var _ tools.SeatCallable = (*answerExecutor)(nil)
 func (t *answerExecutor) Name() string { return AnswerExecutorTool }
 
 func (t *answerExecutor) Description() string {
-	return "Answer a seat's executor that stopped to ask a person a question, " +
-		"by naming its turn. Where the question offers options, name the one " +
-		"chosen in `choice`, with any words beside it in `answer`; an open " +
-		"question is answered in `answer`. The answer is recorded on the " +
-		"executor's row at once, and the executor carries on with it as the " +
-		"reply to the question it is waiting on now, on the node that holds its " +
-		"seat, as soon as that seat is free of any other turn's executor. Use " +
-		"this for any parked executor, including one started by a schedule, an " +
-		"assignment or a colleague, which has no conversation to reply in. Find " +
-		"parked executors and their questions on the executors board."
+	return "Answer what an agent's run stopped to ask a person, as the executors board lists it: `choice` where it " +
+		"offers options, `answers` where it asks several `questions`, and `answer` for words, alone or beside " +
+		"either. The run goes on with it once its seat is free of any other turn's. A run that a schedule, an " +
+		"assignment or a colleague started has no conversation to reply in, so it is answered here."
 }
 
 func (t *answerExecutor) Parameters() map[string]any {
@@ -95,26 +93,37 @@ func (t *answerExecutor) Parameters() map[string]any {
 		"properties": map[string]any{
 			"turn_id": map[string]any{
 				"type":        "string",
-				"description": "The turn id of the parked executor — its `turn_id` on the executors board.",
+				"description": "The run's `turn_id` on the executors board.",
 			},
 			"launch_id": map[string]any{
 				"type": "string",
-				"description": "The question you are answering: the executor's `launch_id` on " +
-					"the executors board, read with the question. An executor that has moved " +
-					"on to another question since refuses the answer, so it never answers one " +
-					"you did not see.",
+				"description": "The run's `launch_id` there, read with the question: one that has since asked " +
+					"another refuses the answer.",
 			},
 			"choice": map[string]any{
-				"type": "string",
-				"description": "The id of the option chosen, where the executor's question " +
-					"offers options: one of its `decision.options` on the executors board.",
+				"type":        "string",
+				"description": "The id of one of its `decision.options`.",
+			},
+			"answers": map[string]any{
+				"type": "array",
+				"description": "One for each of its `questions` you have an answer to, by `options`, `words` or " +
+					"both. One you leave out is told as not answered.",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"question": map[string]any{"type": "string", "description": "The question's `id`."},
+						"options": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
+							"description": "The ids of the options chosen: one, unless it is `multiple`."},
+						"words": map[string]any{"type": "string"},
+					},
+					"required":             []any{"question"},
+					"additionalProperties": false,
+				},
 			},
 			"answer": map[string]any{
 				"type": "string",
-				"description": fmt.Sprintf("Your answer to the executor's question, as "+
-					"its harness should read it: the whole answer to an open question, "+
-					"or what to add to a `choice`. At most %d KiB: put anything longer on "+
-					"a page the executor can read, and say where it is.", sandbox.MaxAnswerTextBytes>>10),
+				"description": fmt.Sprintf("At most %d KiB. Put anything longer on a page the agent can read, and "+
+					"say where.", sandbox.MaxAnswerTextBytes>>10),
 			},
 		},
 		"required": []any{"turn_id", "launch_id"},
@@ -147,13 +156,16 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return failed(AnswerExecutorTool + " needs a `launch_id`: the question you are answering, " +
 			"the executor's `launch_id` read with it on the executors board."), nil
 	}
-	answer := strings.TrimSpace(argString(args, "answer"))
-	choice := strings.TrimSpace(argString(args, "choice"))
-	switch {
-	case answer == "" && choice == "":
-		return failed(AnswerExecutorTool + " needs a `choice` naming the option chosen, or an " +
-			"`answer` saying what the harness should be told, or both."), nil
-	case len(answer) > sandbox.MaxAnswerTextBytes:
+	given, err := readAnswer(args)
+	if err != nil {
+		return failed(fmt.Sprintf("%s: `answers` does not have the shape its schema describes (%v). It takes "+
+			"[{question, options, words}]. Nothing was answered.", AnswerExecutorTool, err)), nil
+	}
+	switch said := sandbox.SaidBytes(given.words, given.answers); {
+	case given.words == "" && given.choice == "" && len(given.answers) == 0:
+		return failed(AnswerExecutorTool + " needs a `choice` naming the option chosen, `answers` to several " +
+			"questions, or an `answer` saying what the harness should be told."), nil
+	case said > sandbox.MaxAnswerTextBytes:
 		// Measured as the coordinator measures where it records: trimmed,
 		// before redaction ([sandbox.MaxAnswerTextBytes]), so an answer
 		// accepted here is never refused there for a redaction marker.
@@ -162,7 +174,7 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			"executor cannot carry on in its own session, and its harness reads it again "+
 			"at every step after. Put the detail on a page the executor can read, and answer "+
 			"with where it is.",
-			kib(len(answer)), sandbox.MaxAnswerTextBytes>>10)), nil
+			kib(said), sandbox.MaxAnswerTextBytes>>10)), nil
 	}
 
 	run, found, err := t.deps.Desk.Run(ctx, turnID)
@@ -184,10 +196,10 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		recorded := t.deps.Desk.Answered(run)
 		by := recorded.By
 		if _, isRefusal := run.Refused(); !isRefusal && launchID == run.LaunchID &&
-			sameAnswer(recorded, actor, choice, answer) {
+			given.is(recorded, actor) {
 			// THIS PERSON'S OWN ANSWER, LANDED: a retry of a press whose
 			// answer was lost is told it was recorded, and nothing is sent.
-			return answerReceipt(ctx, turn, actor, run, run.AgentHandle, choice, statelog.OutcomeApplied, uuid.Nil)
+			return answerReceipt(ctx, turn, actor, run, run.AgentHandle, given, statelog.OutcomeApplied, uuid.Nil)
 		}
 		if refusal, isRefusal := run.Refused(); isRefusal {
 			return toPerson(refused(tools.RefusalAlreadyAnswered, refusedAlready(run, refusal, by)),
@@ -218,9 +230,9 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			"%s): read its question again on the executors board and answer that one. "+
 			"Nothing was answered.", clip(turnID), clip(launchID))), caveat.QuestionChanged()), nil
 	}
-	// The choice is checked against the row just read as waiting: a run asks a
+	// What it chooses is checked against the row just read as waiting: a run asks a
 	// new question only under a new job, and the answer is pinned to this one.
-	if _, unoffered := sandbox.AnswerText(run.Decision, choice, answer); unoffered != nil {
+	if _, unoffered := run.AnswerText(given.choice, given.answers, given.words); unoffered != nil {
 		return refusedBy(tools.RefusalInvalid, unoffered, fmt.Sprintf(AnswerExecutorTool+
 			" was refused: %s. Nothing was answered.", unoffered.Error())), nil
 	}
@@ -235,16 +247,16 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	// Named as [iam.ActorFor] names them: a person bound to a seat answers AS
 	// it, kind human, beside the credential used. The desk re-reads the row to
 	// stamp the seat it delivers to, so it is the seat named here.
-	given := types.ExecutorAnswerGiven{
+	delivered := types.ExecutorAnswerGiven{
 		TurnID: run.TurnID, Agent: parties.seat.String(), AgentHandle: parties.handle,
-		Answer: answer, Choice: choice, AnsweredBy: actor.Handle,
+		Answer: given.words, Choice: given.choice, Answers: given.answers, AnsweredBy: actor.Handle,
 		AnsweredByKind: string(actor.Kind),
 		OperatorID:     actor.OperatorID,
 		// The run resumes with the answer only while it still waits on this.
 		LaunchID: run.LaunchID,
 	}
 	outcome := statelog.OutcomePending
-	answerID, err := t.deps.Desk.Deliver(ctx, given)
+	answerID, err := t.deps.Desk.Deliver(ctx, delivered)
 	if err != nil {
 		// The publish may have landed, so `unknown`, not a refusal
 		// ([sandbox.AnswerDesk.Deliver]). A retry is safe: both copies name
@@ -253,13 +265,13 @@ func (t *answerExecutor) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			"turn_id", run.TurnID, "seat", parties.handle, "error", err.Error())
 		outcome = statelog.OutcomeUnknown
 	}
-	return answerReceipt(ctx, turn, actor, run, parties.handle, choice, outcome, answerID)
+	return answerReceipt(ctx, turn, actor, run, parties.handle, given, outcome, answerID)
 }
 
-// answerReceipt is the answer to a question answered with choice: its outcome,
+// answerReceipt is the answer to a question answered with given: its outcome,
 // and the answer's id where this call delivered one.
-func answerReceipt(ctx context.Context, turn *turnctx.Turn, actor Actor, run sandbox.PendingRun, handle,
-	choice string, outcome statelog.Outcome, answerID uuid.UUID) (tools.Result, error) {
+func answerReceipt(ctx context.Context, turn *turnctx.Turn, actor Actor, run sandbox.PendingRun, handle string,
+	given answerGiven, outcome statelog.Outcome, answerID uuid.UUID) (tools.Result, error) {
 
 	result := map[string]any{
 		"turn_id": run.TurnID, "agent_handle": handle,
@@ -270,8 +282,15 @@ func answerReceipt(ctx context.Context, turn *turnctx.Turn, actor Actor, run san
 	if answerID != uuid.Nil {
 		result["answer_id"] = answerID.String()
 	}
-	if choice != "" {
-		result["choice"] = choice
+	if given.choice != "" {
+		result["choice"] = given.choice
+	}
+	if len(given.answers) > 0 {
+		answered := make([]string, len(given.answers))
+		for i, a := range given.answers {
+			answered[i] = a.Question
+		}
+		result["answered"] = answered
 	}
 	// The question is the harness's words, usually read through an assistant:
 	// fenced by [provenance.Executor] like every door to them (ADR-0040).
@@ -282,13 +301,44 @@ func answerReceipt(ctx context.Context, turn *turnctx.Turn, actor Actor, run san
 	return read.answer(ctx, AnswerExecutorTool, result, "")
 }
 
-// sameAnswer reports whether recorded is the answer actor gives now, by turn,
-// under the same credential and in the words as recorded (redacted): the same
-// press sent again after its answer was lost, never another's or other words.
-func sameAnswer(recorded sandbox.AnswerWords, actor Actor, choice, answer string) bool {
+// answerGiven is what a person answers a run with: the option they chose, their
+// answers to its several questions, and their words, each trimmed.
+type answerGiven struct {
+	choice, words string
+	answers       []decision.Answer
+}
+
+// readAnswer reads an answer from args. An unknown key of one of its `answers` is
+// refused by name: a misspelled `option` would otherwise read as one not chosen.
+func readAnswer(args map[string]any) (answerGiven, error) {
+	given := answerGiven{choice: strings.TrimSpace(argString(args, "choice")),
+		words: strings.TrimSpace(argString(args, "answer"))}
+	encoded, err := json.Marshal(args["answers"])
+	if err != nil {
+		return answerGiven{}, err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(encoded))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&given.answers); err != nil {
+		return answerGiven{}, err
+	}
+	for i := range given.answers {
+		given.answers[i].Words = strings.TrimSpace(given.answers[i].Words)
+	}
+	return given, nil
+}
+
+// is reports whether recorded is the answer actor gives now, by turn, under the same
+// credential and in the words as recorded (redacted): the same press sent again after
+// its answer was lost, never another's or other words.
+func (g answerGiven) is(recorded sandbox.AnswerWords, actor Actor) bool {
 	return recorded.By != "" && recorded.By == actor.Handle && recorded.OperatorID == actor.OperatorID &&
-		recorded.Via == types.AnswerViaOperator && recorded.Choice == choice &&
-		recorded.Text == redact.Secrets(answer)
+		recorded.Via == types.AnswerViaOperator && recorded.Choice == g.choice &&
+		recorded.Text == redact.Secrets(g.words) &&
+		slices.EqualFunc(recorded.Answers, g.answers, func(was, now decision.Answer) bool {
+			return was.Question == now.Question && slices.Equal(was.Options, now.Options) &&
+				was.Words == redact.Secrets(now.Words)
+		})
 }
 
 // refusedAlready is the model's refusal for a question an oversized reply

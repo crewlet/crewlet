@@ -39,6 +39,9 @@ type Registry struct {
 	// [NewRegistry]. A fact about the engine rather than the org, and
 	// fixed for the registry's life like the rest of this half.
 	handles map[string]bool
+	// apps are the connected apps whose modules say how they know people, by
+	// connection ([org.Organization.PeopleApps]).
+	apps map[string]org.PeopleApp
 
 	// external and reverse are exact INVERSES of each other within each
 	// namespace — a bijection between the ids a namespace knows and the
@@ -55,6 +58,12 @@ type Registry struct {
 	// reconcile registered, so the next one can withdraw exactly its own
 	// stale pairs without ever touching an agent identity.
 	owned map[identityKey]string
+
+	// accounts are the agents' accounts at the company's connections, nil until
+	// somebody said who they are, and accountIDs is each of their ids:
+	// connection -> id -> handle ([Registry.SetAccounts]).
+	accounts   Accounts
+	accountIDs map[string]map[string]string
 
 	// standing is the reading of the identity directory the last human
 	// reconcile applied, and withheld the seats it left out because of it.
@@ -97,7 +106,7 @@ func NewRegistry(o *org.Organization, lookup org.EnvLookup, handleNamespaces ...
 	if o == nil {
 		return r
 	}
-	r.orgName = o.Name
+	r.orgName, r.apps = o.Name, o.PeopleApps
 	for role := range o.AllRoles() {
 		handle := role.Handle()
 		if handle == "" {

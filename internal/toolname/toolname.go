@@ -117,9 +117,9 @@ const (
 	WaitInMeet = "wait_in_meet"
 	// LeaveMeet takes the caller's seat out of a meet.
 	LeaveMeet = "leave_meet"
-	// CloseMeet closes a meet with its outcome.
+	// CloseMeet puts a meet's outcome to everyone in it, or closes the meet on it.
 	CloseMeet = "close_meet"
-	// AnswerMeetOutcome confirms, or objects to, a closed meet's outcome.
+	// AnswerMeetOutcome says whether the caller is done with a meet's outcome.
 	AnswerMeetOutcome = "answer_meet_outcome"
 	// ReadMeet reads a meet's messages in order.
 	ReadMeet = "read_meet"

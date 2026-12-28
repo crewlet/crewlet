@@ -39,7 +39,7 @@ const GROWTH: [key: string, name: string, vendor: Vendor][] = [
   ["adsense", "AdSense", "google-adsense"],
   ["admob", "AdMob", "google-admob"],
 ];
-const base = CATALOG.find((e) => e.key === "app_store_connect")!;
+const base = CATALOG.find((e) => e.key === "google_ads")!;
 const EVERY: Entry[] = [
   ...CATALOG,
   ...GROWTH.map(([key, name, vendor]) => ({ ...base, key, name, vendor })),
@@ -113,7 +113,7 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
     async (width) => {
       await mount(width, theme, EVERY, ATTENTION);
       expect(drawn().slice(-4)).toEqual([
-        ["Mobile apps", ["Expo", "App Store Connect", "Google Play"]],
+        ["Mobile apps", ["Google Play"]],
         ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
         ["Analytics", ["Google Analytics", "Search Console"]],
         ["Ad revenue", ["AdSense", "AdMob"]],
@@ -146,7 +146,7 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
     async (width) => {
       await mount(width, theme, CATALOG);
       expect(drawn().slice(-4)).toEqual([
-        ["Mobile apps", ["Expo", "App Store Connect", "Google Play"]],
+        ["Mobile apps", ["Google Play"]],
         ["Advertising", ["Google Ads", "Meta Ads Manager", "Apple Ads"]],
         ["Analytics", ["Google Analytics", "Search Console"]],
         ["Ad revenue", ["AdSense", "AdMob"]],

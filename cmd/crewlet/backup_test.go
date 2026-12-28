@@ -46,6 +46,7 @@ func newBackupNode(t *testing.T) *backupNode {
 				"objects": map[string]any{"dir": "objects", "objects": 40, "bytes": 41943040,
 					"lost": []map[string]any{{"object": "019a0000-0000-7000-8000-000000000001",
 						"named_by": "ENG/reports/q3.csv"}}},
+				"positions_unread": []string{"node-3"},
 				"streams": []map[string]any{
 					{"name": "CREWLET_AGENT", "file": "streams/CREWLET_AGENT.snapshot",
 						"bytes": 4096, "messages": 12},
@@ -86,7 +87,9 @@ func TestBackupSendsTheDestinationAndReportsWhatWasCaptured(t *testing.T) {
 	for _, want := range []string{"/var/backups/tonight", "store (node)", "store (replicated)",
 		"2 migrations", "objects", "40 objects", "CREWLET_AGENT", "12 messages",
 		// A FILE THE BACKUP COULD NOT CARRY IS SAID, by the file.
-		"1 file(s) could not be carried", "ENG/reports/q3.csv"} {
+		"1 file(s) could not be carried", "ENG/reports/q3.csv",
+		// SO IS A NODE WHOSE ROW COULD NOT BE READ.
+		"row of node-3 can't be read"} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("the report never mentions %q:\n%s", want, stdout)
 		}

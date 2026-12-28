@@ -41,13 +41,13 @@ func TestTheLevelsInUseAreTheSeatsThatAreOn(t *testing.T) {
 	t.Parallel()
 	on, off := true, false
 	company := &config.Company{Roles: []config.Role{
-		{Name: "SRE", Integrations: config.RoleIntegrations{Cloudflare: &config.RoleCloudflare{Enabled: &on, Level: "operate"}}},
-		{Name: "Ops", Integrations: config.RoleIntegrations{Cloudflare: &config.RoleCloudflare{Enabled: &on, Level: "operate"}}},
-		{Name: "Reviewer", Integrations: config.RoleIntegrations{Cloudflare: &config.RoleCloudflare{Enabled: &on}}},
-		{Name: "Edge", Integrations: config.RoleIntegrations{Cloudflare: &config.RoleCloudflare{Enabled: &off, Level: "configure"}}},
+		{Name: "SRE", Integrations: config.RoleIntegrations{GoogleCloud: &config.RoleGoogleCloud{Enabled: &on, Level: "operator"}}},
+		{Name: "Ops", Integrations: config.RoleIntegrations{GoogleCloud: &config.RoleGoogleCloud{Enabled: &on, Level: "operator"}}},
+		{Name: "Reviewer", Integrations: config.RoleIntegrations{GoogleCloud: &config.RoleGoogleCloud{Enabled: &on}}},
+		{Name: "Edge", Integrations: config.RoleIntegrations{GoogleCloud: &config.RoleGoogleCloud{Enabled: &off, Level: "configure"}}},
 		{Name: "PM"},
 	}}
-	if got := seataccess.LevelsInUse(company, seataccess.LaneCloudflare); !slices.Equal(got, []string{"operate", "read"}) {
+	if got := seataccess.LevelsInUse(company, seataccess.LaneGoogleCloud); !slices.Equal(got, []string{"operator", "viewer"}) {
 		t.Errorf("levels in use = %v, want operate and read", got)
 	}
 }

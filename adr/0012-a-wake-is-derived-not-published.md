@@ -15,6 +15,7 @@
   - `internal/engine.TestABeatWhoseMarksDidNotMoveListsNothing`
   - `internal/engine.TestAKeepAndAnExpiryInOneBeatAreBothSeen`
   - `internal/engine.TestAnEntryThatGoesWhileNothingIsKeptLeavesTheReading` and `internal/engine.TestAListingThatDisagreesWithTheMarksIsListedAgain`, and for an operator's discard `internal/engine.TestADiscardDropsTheEntryItNamesAnswersItAndLogsAndCountsIt` and `internal/engine.TestADiscardIsAccountedSoNoNodeCountsItAsAWakeTheRetentionLost`
+  - `internal/engine.TestAnEmailWakesItsAgentOnce` and `internal/engine.TestAWakeThatGotLostIsHandedAgain`, for the amendment on emails
 - **Cost-when-tried:** the failure mode was already in the tree when this was written. The webhook path is correct only because the vendor retries it, which is a property of somebody else's product rather than of this engine.
 - **Tag-status:** unreleased
 
@@ -105,10 +106,10 @@ can translate is handed back the same way, still counted as `feed_unreadable`.
 
 The broker caps no redelivery of a domain feed's consumer (`MaxDeliver: -1`, so
 a budget never drops a wake silently), and a deferral cannot circle for ever:
-pinned nats-server v2.15.2 keeps a delayed NAK in the consumer's pending set
-(`server/consumer.go:3297-3313`), stops delivering new messages once that set
-reaches `MaxAckPending` (`5019-5022`), and gives a consumer that sets none 1000
-(`604`, `697-705`) — so a thousand records no node will read would stall every
+pinned nats-server v2.15.4 keeps a delayed NAK in the consumer's pending set
+(`server/consumer.go`, `processNak`), stops delivering new messages once that set
+reaches `MaxAckPending` (`getNextMsg`), and gives a consumer that sets none 1000
+(`setConsumerConfigDefaults`) — so a thousand records no node will read would stall every
 new wake of the domain. The feed therefore bounds it: a record handed back for
 an hour from its stored instant is DEAD-LETTERED — kept in `CREWLET_DLQ` on
 `dlq.changefeed.<source>.<group>.<digest>` as a self-contained entry, its
@@ -168,3 +169,22 @@ the expiry or another discard accounted for first removed nothing and says so.
 A TAMPERED frame — a MAC that fails under a key the node holds — is still
 acknowledged and skipped: no node should act on a frame this fleet did not
 write. ADR-0031's sentence on the feed is corrected to say so.
+
+## Amendment — the row of an email is the record its wake derives from
+
+An email that an agent is to be woken with, one that came or one of its own, is a
+row of the company's book of emails, which the door of a mail server or a check
+commits. NO FEED DERIVES ITS WAKE, because when an agent is woken takes more than
+the commit: the agent can be paused, three strangers' emails can be with it
+already, and a wake that no turn has worked is made again after 1, 4 and 12
+hours. A feed would have to hold a record back for as long, or keep a list of its
+own beside the row.
+
+So the row says when it is due. The loop of every mail server whose door is open
+reads what is due, publishes the wake, and then notes on the row that it did
+(`internal/engine`, `internal/email/book`). The decision above holds unchanged:
+whoever commits the email wakes nobody, and a server that ends between the
+publish and the note leaves a row that is due again. Nobody claims a wake, so
+there is nothing to fail open: its id is the email's own and its instant the
+email's, and that is the layer that collapses the copies. One more copy costs a
+message, never a turn.

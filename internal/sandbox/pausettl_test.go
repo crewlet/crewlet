@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -52,6 +53,18 @@ func TestASeatsPauseTTLOverridesTheEngineWideOne(t *testing.T) {
 	off := newPauseManager(t, &never)
 	if got := off.BuildSpec(sandbox.SpecInput{}).PauseTTLSec; got != 0 {
 		t.Errorf("a seat inheriting a never-pause provider got %v", got)
+	}
+}
+
+// A LAUNCH'S SPEC CARRIES WHAT ITS HARNESS'S PROFILE SAYS OF ITS FILES AND ITS PROVIDER.
+//
+// Mutations, each red: leave out the settings files; or the naming.
+func TestASpecCarriesTheHarnesssSettingsFilesAndNaming(t *testing.T) {
+	t.Parallel()
+	profile, _ := harnessprofile.Builtin("hermes")
+	spec := newPauseManager(t, nil).BuildSpec(sandbox.SpecInput{AddressFiles: profile.AddressRules(), Naming: profile.Naming()})
+	if len(spec.AddressFiles) != len(profile.AddressRules()) || len(spec.AddressFiles) == 0 || spec.Naming.Variable == "" {
+		t.Errorf("the spec holds the files %+v and the naming %+v", spec.AddressFiles, spec.Naming)
 	}
 }
 

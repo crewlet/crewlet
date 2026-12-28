@@ -41,7 +41,7 @@ type ClaimFunc func(ctx context.Context, key string, ttl time.Duration) (bool, e
 // the long TTL, which outlasts every later jump wherever it is stamped.
 func CheckClaimLapsesAtItsOwnTTL(ctx context.Context, claim ClaimFunc, jump func(time.Duration)) []error {
 	const (
-		short = "gitlab|lapsing"
+		short = "hub|lapsing"
 		long  = "pickup|seat|alice"
 		// inside is how far short of a TTL a claim is judged still held:
 		// beyond any real time a case's round trips take.
@@ -241,7 +241,7 @@ func firstOfMany(verb string, won int) error {
 }
 
 func raceClaims(ctx context.Context, f coord.Fleet, round int, _ time.Time) []error {
-	key := fmt.Sprintf("gitlab|raced-%d", round)
+	key := fmt.Sprintf("hub|raced-%d", round)
 	if errs := landed(f.Claim(ctx, key, coord.ClaimTTL)).as("the first Claim"); len(errs) > 0 {
 		return errs
 	}

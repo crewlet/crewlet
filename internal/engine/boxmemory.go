@@ -44,12 +44,14 @@ var ErrBoxLimitShort = errors.New("engine: node.boxes.max_memory_mib is less tha
 var ErrRunsFloorShort = errors.New("engine: this node's memory cannot hold the engine's lines for the runs it hosts")
 
 // boxMemory is what the node sized its boxes' room by, its memory and where it
-// read it, the engine's other lines and whether it serves Gitlet, and the room.
+// read it, the engine's other lines, the ones that it can do without among them (for its
+// modules' programs and for Ask Crewlet's box), and whether it serves Gitlet, and the room.
 type boxMemory struct {
-	memory, engine int64
-	from           string
-	gitlet         bool
-	room           sandbox.BoxRoom
+	memory, engine      int64
+	programs, assistant int64
+	from                string
+	gitlet              bool
+	room                sandbox.BoxRoom
 }
 
 // runsRoom is the room a node that keeps line bytes for its boxes has for the runs
@@ -110,9 +112,9 @@ func turnsThatFit(n nodebudget.Node, memory int64, readSlots int64, configured i
 }
 
 // boxesWanted judges a later revision's runs against the room the node has:
-// refused where one of them no longer fits beside the engine's lines, or in what
-// node.boxes gives, logged where it is past the memory kept. Nothing on a node not
-// yet sized.
+// refused where one of them no longer fits beside the engine's lines but the ones that
+// it can do without, or in what node.boxes gives, logged where it is past the memory
+// kept. Nothing on a node not yet sized.
 func (e *Engine) boxesWanted(ctx context.Context, cfg *config.Company) error {
 	kept := e.boxMemory.Load()
 	if kept == nil {
@@ -121,11 +123,12 @@ func (e *Engine) boxesWanted(ctx context.Context, cfg *config.Company) error {
 	n := e.budgetNode(e.boot)
 	n.Runs = cfg.HostRuns()
 	floor, by := n.BoxFloor()
-	f := floors{memory: nodememory.Memory{Bytes: kept.memory, From: kept.from}, engine: kept.engine,
-		boxes: floor, harness: by}
+	f := floors{memory: nodememory.Memory{Bytes: kept.memory, From: kept.from},
+		engine: kept.engine - kept.programs - kept.assistant, boxes: floor, harness: by}
 	if err := f.fit(e.boot); err != nil {
 		return err
 	}
+	e.linesUnreserved(ctx, cfg, kept.memory)
 	if floor > kept.room.Memory {
 		log.WarnContext(ctx, "node_box_memory_reserved_short", "line", kept.room.Memory, "floor", floor,
 			"harness", by, "detail", "this revision places a harness whose runs need more of the node's "+
@@ -273,10 +276,12 @@ func mibUp(n int64) int64 { return (n + 1<<20 - 1) >> 20 }
 // for room at now (`box_room_held`), nothing of which on a node that keeps no room,
 // where every launch starts at once; and, on any node, its agents waiting for room in
 // the quota of the boxes' namespace (`box_quota_held`), the counts of its capped runs
-// kept apart from their readings ([Engine.readingCounts]) and the held runs whose
-// reports are turned away (`run_hold_turned_away`).
+// kept apart from their readings ([Engine.readingCounts]), the held runs whose
+// reports are turned away (`run_hold_turned_away`) and the conversations waiting for
+// their box, with the boxes waiting to be sealed (`sealed_box_waits`).
 func (e *Engine) boxReading(now time.Time, out *statelog.Reading) {
 	e.readingCounts(out)
+	e.sealedBoxesHeld(now, out)
 	if w := e.sandboxWaiter.Load(); w != nil {
 		holdsTurnedAway(w.HoldsTurnedAway(), now, out)
 	}

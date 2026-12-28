@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	natsjs "github.com/nats-io/nats.go/jetstream"
+
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
@@ -223,7 +225,7 @@ func TestABlockedTrimsClockSurvivesTheDutyMovingBetweenNodes(t *testing.T) {
 	}
 	first := time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)
 
-	if err := r.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{
+	if err := r.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, logMade, trimEdge{}, fleetInputs{
 		at: first, previous: map[string]coord.TrimFloor{},
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -243,7 +245,7 @@ func TestABlockedTrimsClockSurvivesTheDutyMovingBetweenNodes(t *testing.T) {
 	// THE DUTY MOVES to another node three hours later.
 	later := first.Add(3 * time.Hour)
 	peer := onDutysClock(&retention{fleet: r.fleet, nodeID: "node-b"})
-	if err := peer.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{
+	if err := peer.publish(ctx, worklet.Domain{}, 1, blocked, statelog.LogEnds{}, logMade, trimEdge{}, fleetInputs{
 		at: later, previous: map[string]coord.TrimFloor{"tracker": published[0]},
 	}); err != nil {
 		t.Fatalf("publish from the new holder: %v", err)
@@ -278,7 +280,7 @@ func TestATickCarriesNoFloorOfALogDeletedSince(t *testing.T) {
 			r, name := floorFleet(t), domain.Name()
 			old := coord.TrimFloor{Domain: name, Generation: generation, Floor: 900, TrimTo: 900, Removed: 900,
 				BlockedBy: string(statelog.TermBackupFloor), BlockedSince: now.Add(-time.Hour), RemovedFrom: logMade.Add(-time.Hour)}
-			if err := r.publish(t.Context(), domain, 1, blocked, statelog.LogEnds{First: 5, Last: 2_000}, logMade, time.Time{},
+			if err := r.publish(t.Context(), domain, 1, blocked, statelog.LogEnds{First: 5, Last: 2_000}, logMade, trimEdge{},
 				fleetInputs{at: now, previous: map[string]coord.TrimFloor{name: old}}); err != nil {
 				t.Errorf("%s, over a floor at %d of the log deleted since: %v", name, generation, err)
 				continue
@@ -327,7 +329,7 @@ func TestABlockedTrimIsSaidWhenItStartsChangesAndEnds(t *testing.T) {
 		for _, f := range published {
 			previous[f.Domain] = f
 		}
-		if err := r.publish(ctx, worklet.Domain{}, 1, decision, statelog.LogEnds{First: 1}, logMade, time.Time{}, fleetInputs{
+		if err := r.publish(ctx, worklet.Domain{}, 1, decision, statelog.LogEnds{First: 1}, logMade, trimEdge{}, fleetInputs{
 			at: at, previous: previous}); err != nil {
 			t.Fatalf("publish: %v", err)
 		}
@@ -407,7 +409,7 @@ func TestATrimThatAdvancesClearsItsBlockedClock(t *testing.T) {
 		To:    900,
 		Terms: []statelog.Term{{Name: statelog.TermBackupFloor, Seq: 900, Known: true}},
 	}
-	if err := r.publish(ctx, worklet.Domain{}, 1, advancing, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{
+	if err := r.publish(ctx, worklet.Domain{}, 1, advancing, statelog.LogEnds{}, logMade, trimEdge{}, fleetInputs{
 		at: first.Add(time.Hour), previous: map[string]coord.TrimFloor{"tracker": was},
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -438,7 +440,7 @@ func TestATrimThatAdvancedAndBlockedAgainStartsANewClock(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied}},
-	}, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{at: now, previous: map[string]coord.TrimFloor{"tracker": was}}); err != nil {
+	}, statelog.LogEnds{}, logMade, trimEdge{}, fleetInputs{at: now, previous: map[string]coord.TrimFloor{"tracker": was}}); err != nil {
 		t.Fatalf("publish: %v", err)
 	}
 	published, _ := fleetFloors(ctx, r.fleet)
@@ -463,7 +465,7 @@ func TestABlockedTrimsClockSurvivesTheTermChangingUnderIt(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied}},
-	}, statelog.LogEnds{}, logMade, time.Time{}, fleetInputs{
+	}, statelog.LogEnds{}, logMade, trimEdge{}, fleetInputs{
 		at: first.Add(9 * time.Hour), previous: map[string]coord.TrimFloor{"tracker": was},
 	}); err != nil {
 		t.Fatalf("publish: %v", err)
@@ -558,7 +560,7 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		To:    900,
 		Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: 900, Known: true}},
-	}, statelog.LogEnds{First: 1}, logMade, time.Time{}, fleetInputs{at: now, previous: map[string]coord.TrimFloor{}}); err != nil {
+	}, statelog.LogEnds{First: 1}, logMade, trimEdge{}, fleetInputs{at: now, previous: map[string]coord.TrimFloor{}}); err != nil {
 		t.Fatalf("publish the advance: %v", err)
 	}
 	advanced, err := fleetFloors(ctx, r.fleet)
@@ -568,7 +570,7 @@ func TestABlockedTickPublishesTheFloorAnEarlierTickLicensed(t *testing.T) {
 	if err := r.publish(ctx, worklet.Domain{}, 1, statelog.TrimDecision{
 		BlockedBy: statelog.TermApplied,
 		Terms:     []statelog.Term{{Name: statelog.TermApplied, Known: true}},
-	}, statelog.LogEnds{First: 1}, logMade, time.Time{}, fleetInputs{
+	}, statelog.LogEnds{First: 1}, logMade, trimEdge{}, fleetInputs{
 		at: now.Add(statelog.TrimInterval), previous: map[string]coord.TrimFloor{"tracker": advanced[0]},
 	}); err != nil {
 		t.Fatalf("publish the block: %v", err)
@@ -649,7 +651,8 @@ func agedTick(t *testing.T, log *jetstream.DomainLog, stats jetstream.LogStats, 
 	if in.AgeFloor, err = firstSince(t.Context(), log, statelog.ReplayStrict, stats, cutoff); err != nil {
 		in.AgeUnread = err.Error()
 	}
-	d, _ := decideTrim(in, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, nil)
+	d, _ := decideTrim(in, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq},
+		func(uint64) (trimEdge, error) { return trimEdge{}, nil })
 	return d
 }
 
@@ -729,7 +732,7 @@ func TestATickPurgesNothingWhereTheLeaderLostRecordsItMustKeep(t *testing.T) {
 			d := agedTick(t, log, stats, cutoff)
 			r := floorFleet(t)
 			first, err := r.apply(t.Context(), log, worklet.Domain{}, 1, d, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq},
-				stats.CreatedAt, time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+				stats.CreatedAt, trimEdge{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
 			if err != nil || first != stats.FirstSeq {
 				t.Errorf("a tick over a log of %d to %d purged below %d (%v), want nothing: the records from %d on are inside min_age",
 					stats.FirstSeq, stats.LastSeq, first, err, c.young)
@@ -745,8 +748,8 @@ func TestATickPurgesNothingWhereTheLeaderLostRecordsItMustKeep(t *testing.T) {
 // broker's answer, so its row starts the clock `trim_blocked` reads: an error alone left
 // the row as it was, and a log nobody trims any more would raise nothing.
 //
-// Mutations: go on without the instant, and the purge hides a restored log; ask it of a
-// log that claims an identity, or where nothing is removed, and each tick reads for nothing.
+// Mutations: go on without the instant, and the purge hides a restored log; ask it where
+// nothing is removed, and each tick reads for nothing.
 func TestATickThatCannotFindWhatItRemovesIsBlocked(t *testing.T) {
 	t.Parallel()
 	in := statelog.TrimInputs{CountedReadable: true, HoldsReadable: true, EachOwn: true, AgeFloor: 40, HasBackupFloor: true, BackupFloor: 90,
@@ -757,19 +760,19 @@ func TestATickThatCannotFindWhatItRemovesIsBlocked(t *testing.T) {
 	}
 	at := time.Date(2031, 4, 1, 9, 0, 0, 0, time.UTC)
 	var asked []uint64
-	answer := func(err error) func(uint64) (time.Time, error) {
+	answer := func(err error) func(uint64) (trimEdge, error) {
 		asked = nil
-		return func(to uint64) (time.Time, error) {
+		return func(to uint64) (trimEdge, error) {
 			asked = append(asked, to)
-			return at, err
+			return trimEdge{removed: at}, err
 		}
 	}
 	ends := statelog.LogEnds{First: 1, Last: 90}
-	if d, newest := decideTrim(in, ends, answer(nil)); d.Blocked() || d.To != 40 || !newest.Equal(at) || !slices.Equal(asked, []uint64{40}) {
-		t.Errorf("it removes below %d, the newest of %s, asked for %v; want 40, %s, once", d.To, newest, asked, at)
+	if d, edge := decideTrim(in, ends, answer(nil)); d.Blocked() || d.To != 40 || !edge.removed.Equal(at) || !slices.Equal(asked, []uint64{40}) {
+		t.Errorf("it removes below %d, the newest of %s, asked for %v; want 40, %s, once", d.To, edge.removed, asked, at)
 	}
-	d, newest := decideTrim(in, ends, answer(errors.New("the leader did not answer")))
-	if d.BlockedBy != statelog.TermAgeFloor || d.To != 0 || !newest.IsZero() ||
+	d, edge := decideTrim(in, ends, answer(errors.New("the leader did not answer")))
+	if d.BlockedBy != statelog.TermAgeFloor || d.To != 0 || edge != (trimEdge{}) ||
 		!strings.Contains(d.Detail, "the leader did not answer") {
 		t.Errorf("unanswered, it removes below %d, blocked by %q: %q; want nothing, by %s and with the answer",
 			d.To, d.BlockedBy, d.Detail, statelog.TermAgeFloor)
@@ -777,8 +780,82 @@ func TestATickThatCannotFindWhatItRemovesIsBlocked(t *testing.T) {
 	if d, _ := decideTrim(in, statelog.LogEnds{First: 40, Last: 90}, answer(errors.New("down"))); d.Blocked() || asked != nil {
 		t.Errorf("with nothing to remove it asked for %v and is blocked by %q", asked, d.BlockedBy)
 	}
-	if d, newest := decideTrim(in, ends, nil); d.To != 40 || !newest.IsZero() {
-		t.Errorf("on a log that claims an identity it removes below %d and names %s", d.To, newest)
+}
+
+// THE NEWEST RECORD STAYS, also right after a restore from an older copy, when every
+// position on the register stands past the log's end and every record there is older than the age.
+//
+// Mutation: remove what the terms permit.
+func TestATrimLeavesTheNewestRecord(t *testing.T) {
+	t.Parallel()
+	in := statelog.TrimInputs{CountedReadable: true, HoldsReadable: true, AgeFloor: 6, HasBackupFloor: true, BackupFloor: 90,
+		Counted: []statelog.NodePosition{{NodeID: "node-a", Seq: 90}}, LogEnd: 5}
+	if permitted := statelog.Trim(in.Terms()); permitted.Blocked() || permitted.To != 6 {
+		t.Fatalf("the premise: the terms permit removing below %d (%s: %s), want 6, which is all of it",
+			permitted.To, permitted.BlockedBy, permitted.Detail)
+	}
+	at := func(to uint64) (trimEdge, error) { return trimEdge{removed: time.Unix(int64(to), 0)}, nil }
+	if d, edge := decideTrim(in, statelog.LogEnds{First: 1, Last: 5}, at); d.To != 5 || edge.removed.Unix() != 5 {
+		t.Errorf("it removes below %d, and names the edge at %d; want 5, which stays", d.To, edge.removed.Unix())
+	}
+	if d, _ := decideTrim(in, statelog.LogEnds{First: 5, Last: 5}, at); removes(d, statelog.LogEnds{First: 5, Last: 5}) {
+		t.Errorf("it removes below %d of a log that holds one record at 5", d.To)
+	}
+}
+
+// WHAT A TRIM SAYS IT REMOVED LAST is the one record right below where it leaves the log, beside the one it leaves there,
+// and nothing where the broker holds none: the one before it isn't what rows that end there read, and named in its place
+// would stop them. A log that claims no identity keeps the newest there is, whichever sequence it has.
+//
+// Mutations: take the newest record below it on every log; leave a hole to block the trim.
+func TestATrimNamesTheRecordRightBelowIt(t *testing.T) {
+	t.Parallel()
+	q, err := jetstream.Open(t.Context(), jetstream.Config{ServerName: "member", StoreDir: brokertest.TempDir(t),
+		StoreMaxBytes: brokertest.StoreMaxBytes})
+	if err != nil {
+		t.Fatalf("open the broker: %v", err)
+	}
+	t.Cleanup(func() { _ = q.Stop(context.WithoutCancel(t.Context())) })
+	if err := q.EnsureDomainStream(t.Context(), jetstream.DomainStream{Name: agedStream,
+		Subjects: []string{"crewlet.aged.log.>"}, MaxBytes: 16 << 20, Duplicates: time.Minute}); err != nil {
+		t.Fatalf("create the log: %v", err)
+	}
+	log, err := q.DomainLog(t.Context(), agedStream)
+	if err != nil {
+		t.Fatalf("open the log: %v", err)
+	}
+	stored := map[uint64]time.Time{}
+	const lost = "crewlet.aged.log.lost"
+	for _, subject := range []string{"crewlet.aged.log.object", "crewlet.aged.log.object", lost, "crewlet.aged.log.object"} {
+		seq, _, err := log.Append(t.Context(), subject, "", nil, []byte("{}"))
+		if err != nil {
+			t.Fatalf("append: %v", err)
+		}
+		if _, _, stored[seq], _, err = log.At(t.Context(), seq); err != nil {
+			t.Fatalf("read the record at %d: %v", seq, err)
+		}
+	}
+	stream, err := q.JetStream().Stream(t.Context(), agedStream)
+	if err != nil {
+		t.Fatalf("open the stream: %v", err)
+	}
+	if err := stream.Purge(t.Context(), natsjs.WithPurgeSubject(lost)); err != nil {
+		t.Fatalf("lose the record at 3: %v", err)
+	}
+	for _, c := range []struct {
+		domain statelog.Domain
+		to     uint64
+		want   trimEdge
+	}{
+		{worklet.Domain{}, 3, trimEdge{removed: stored[2]}},
+		{worklet.Domain{}, 4, trimEdge{left: stored[4]}},
+		{worklet.Domain{}, 2, trimEdge{removed: stored[1], left: stored[2]}},
+		{usage.Domain{}, 4, trimEdge{removed: stored[2]}},
+	} {
+		at, err := edgeAt(t.Context(), log, c.domain, c.to)
+		if err != nil || !at.removed.Equal(c.want.removed) || !at.left.Equal(c.want.left) {
+			t.Errorf("a trim of %s's log up to %d names %+v (%v), want %+v", c.domain.Name(), c.to, at, err, c.want)
+		}
 	}
 }
 
@@ -909,7 +986,7 @@ func TestTheFloorIsPublishedBeforeThePurgeItLicenses(t *testing.T) {
 		statelog.TrimDecision{
 			To:    to,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: to, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), trimEdge{}, fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: map[string]coord.TrimFloor{}})
 	if err != nil {
 		t.Fatalf("apply: %v", err)
 	}
@@ -954,8 +1031,8 @@ func TestATrimStoppedBeforeItsPurgeHasSaidWhatItRemoves(t *testing.T) {
 	if _, err := r.apply(ctx, running.log, running.domain, running.runner.Committed().Generation, statelog.TrimDecision{
 		To:    stats.LastSeq,
 		Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: stats.LastSeq, Known: true}},
-	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, time.Time{},
-		fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}}); err == nil {
+	}, statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, trimEdge{},
+		fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: map[string]coord.TrimFloor{}}); err == nil {
 		t.Fatal("the premise: a tick stopped after its row was written purged all the same")
 	}
 	if first, _, err := running.log.Bounds(t.Context()); err != nil || first != stats.FirstSeq {
@@ -985,7 +1062,7 @@ func TestAFloorThatCouldNotBePublishedPurgesNothing(t *testing.T) {
 		running.runner.Committed().Generation, statelog.TrimDecision{
 			To:    last,
 			Terms: []statelog.Term{{Name: statelog.TermApplied, Seq: last, Known: true}},
-		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), time.Time{}, fleetInputs{at: time.Now().UTC(), previous: map[string]coord.TrimFloor{}})
+		}, statelog.LogEnds{First: first, Last: last}, running.runner.StreamCreatedAt(), trimEdge{}, fleetInputs{at: time.Now().UTC(), positions: registered(t, back), previous: map[string]coord.TrimFloor{}})
 	if err == nil {
 		t.Fatal("a tick whose floor could not be published reported success")
 	}
@@ -1008,7 +1085,8 @@ func TestEachLogsTrimWaitsOnItsOwnWakeFeed(t *testing.T) {
 	// 24-hour floor, so the age term permits everything written and the
 	// other five decide.
 	r := onDutysClock(&retention{fleet: back.Fleet, state: e.core.Load().log, nodeID: "node-a",
-		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}})
+		estate: func() statelog.ReadEstate { return e.core.Load().log.estate().Reader() },
+		cfg:    config.TrackerRetention{MinAgeRaw: "1ns"}})
 	for _, name := range e.core.Load().log.held().order {
 		running := e.core.Load().log.Domain(name)
 		t.Run(name, func(t *testing.T) {
@@ -1039,6 +1117,8 @@ func TestEachLogsTrimWaitsOnItsOwnWakeFeed(t *testing.T) {
 					name, seq, has, readable, group, acked)
 			}
 
+			// WHERE THE NODE STANDS NOW, in the register too: the trim looks there again before it removes anything.
+			e.core.Load().log.publishPositions(t.Context())
 			committed := running.runner.Committed()
 			stream := running.spec.Name
 			now := time.Now().UTC()
@@ -1624,6 +1704,80 @@ func TestAHoldPinsTheTrimWhateverTheDutysClockReads(t *testing.T) {
 	if term := minHoldAfterTick(t, r, running); !term.Known || term.Seq != 1 {
 		t.Fatalf("with the duty's clock 2h5m ahead the min_hold term reads %+v, "+
 			"want it known at 1: a live pin was ignored on a clock", term)
+	}
+}
+
+// A HOLD PUT WHILE A TICK DECIDES STILL PINS: the holds are listed again once the floor is published, and the purge goes
+// no further than those allow. One that a crashed holder left stays read past.
+func TestAHoldPutWhileATrimDecidesStillPins(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		holdAt uint64 // zero for none
+		listed bool   // the tick's own listing had it, past the bound
+		first  uint64 // where the log begins afterwards
+
+		was, now uint64 // where that node's row stood as the tick listed them and stands now, zero for no row
+	}{
+		"none":                {first: 4},
+		"put since":           {holdAt: 1, first: 1},
+		"put since, midway":   {holdAt: 2, first: 2},
+		"a crashed holder's":  {holdAt: 1, listed: true, first: 4},
+		"one past the trim's": {holdAt: 9, first: 4},
+		// THE HOLD IS GONE AGAIN, and the rows that its holder went back to need what it held.
+		"put and released, and its node went back": {was: 5, now: 2, first: 2},
+		"put and released, and its node is new":    {now: 1, first: 1},
+		"its node read on":                         {was: 1, now: 5, first: 4},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			e, _ := aRunningNode(t)
+			r := quietRetention(t, e)
+			running := e.core.Load().log.Domain(worklet.Domain{}.Name())
+			for range 4 {
+				waitingTask(t, e, worklet.StatusInProgress)
+			}
+			stats, err := running.log.Stats(ctx)
+			if err != nil || stats.FirstSeq != 1 || stats.LastSeq < 5 {
+				t.Fatalf("the log holds %d to %d (%v), want at least five records", stats.FirstSeq, stats.LastSeq, err)
+			}
+			stream, generation := running.spec.Name, running.runner.Committed().Generation
+			var shared fleetInputs
+			stands := func(at uint64) {
+				if at == 0 {
+					return
+				}
+				if err := r.fleet.PutPositions(ctx, coord.NodePositions{NodeID: "node-holder", At: time.Now().UTC(),
+					Domains: map[string]coord.DomainPosition{running.domain.Name(): {Seq: at, Generation: generation,
+						StreamCreatedAt: stats.CreatedAt}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			stands(c.was)
+			if shared.positions, err = r.fleet.Positions(ctx); err != nil {
+				t.Fatal(err)
+			}
+			stands(c.now)
+			if c.holdAt > 0 {
+				if err = r.fleet.PutHold(ctx, coord.TrimHold{Owner: "node-holder/join", Reason: "a join",
+					Streams: map[string]coord.Position{stream: {Stream: stream, Generation: generation, Seq: c.holdAt}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.listed {
+				if shared.holds, err = r.fleet.Holds(ctx); err != nil {
+					t.Fatal(err)
+				}
+				shared.silent = map[string]time.Duration{"node-holder/join": statelog.TrimHoldStale + time.Second}
+			}
+			first, err := r.apply(ctx, running.log, running.domain, generation, statelog.TrimDecision{To: 4},
+				statelog.LogEnds{First: stats.FirstSeq, Last: stats.LastSeq}, stats.CreatedAt, trimEdge{}, shared)
+			after, statErr := running.log.Stats(ctx)
+			if err != nil || statErr != nil || first != c.first || after.FirstSeq != c.first {
+				t.Fatalf("it answers that the log begins at %d (%v) and it begins at %d (%v), want %d",
+					first, err, after.FirstSeq, statErr, c.first)
+			}
+		})
 	}
 }
 
@@ -2490,7 +2644,8 @@ func (c *countingLister) ListLive(ctx context.Context, class coord.Class) ([]coo
 // THE REPORT LISTS THE PRESENCE LEASES ONCE, and takes its counted mark from
 // that listing: the live data nodes are both who is live and who every log's
 // counted set counts. A second listing costs every tick a certified round trip
-// and can disagree with the first about who is there.
+// and can disagree with the first about who is there. One that failed is said to
+// have: a report that names no node live would have every one of them gone.
 func TestTheReportListsPresenceOnce(t *testing.T) {
 	t.Parallel()
 	e, _ := aRunningNode(t)
@@ -2502,8 +2657,8 @@ func TestTheReportListsPresenceOnce(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a",
-		holders: presenceHolders{leases: lister}})
+	looks := &Engine{id: e.id, backends: &Backends{Coord: lister, Fleet: e.backends.Fleet}}
+	r := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a", where: looks.whereAll})
 	report := r.Report(t.Context())
 	if n := lister.calls.Load(); n != 1 {
 		t.Errorf("one report listed the presence leases %d times, want once", n)
@@ -2513,6 +2668,12 @@ func TestTheReportListsPresenceOnce(t *testing.T) {
 			t.Errorf("a live data node with no row is marked counted %v, live %v; want both",
 				node.Counted, node.Live)
 		}
+	}
+	lost := func(context.Context) (fleetWhere, error) { return fleetWhere{}, errStoreDown }
+	unread := onDutysClock(&retention{fleet: e.backends.Fleet, state: s, nodeID: "node-a", where: lost})
+	if !report.PresenceReadable || unread.Report(t.Context()).PresenceReadable {
+		t.Errorf("a report says %v that it could tell who is live, and want false only of the one that couldn't",
+			report.PresenceReadable)
 	}
 }
 
@@ -2532,7 +2693,8 @@ func TestOneDomainsUnreadableFloorStopsThatDomainsTrimAlone(t *testing.T) {
 	// Only this loop publishes under its own node id ([coord.TrimFloor.By]),
 	// which must not be the node's.
 	r := onDutysClock(&retention{fleet: fleet, state: e.core.Load().log, nodeID: "node-a",
-		cfg: config.TrackerRetention{MinAgeRaw: "1ns"}})
+		estate: func() statelog.ReadEstate { return e.core.Load().log.estate().Reader() },
+		cfg:    config.TrackerRetention{MinAgeRaw: "1ns"}})
 	if own := e.core.Load().log.nodeID; own == r.nodeID {
 		t.Fatalf("the node is named %s, as this case's tick is, so its boot tick's "+
 			"rows would pass for this tick's", own)

@@ -72,7 +72,7 @@ function EntryPeek({ answer, reads }: { answer: AtlasEntryAnswer; reads: EntryRe
         <Signals entry={entry} now={now} />
         <Touches self={self} reads={reads} stacked headingLevel={3} />
         <Section spacing="tight" headingLevel={3} title="Facts">
-          <Facts entry={entry} now={now} />
+          <Facts answer={answer} now={now} />
         </Section>
         <RelatedSections groups={groups} reads={reads} headingLevel={3} limit={PEEK_RELATED} />
         <PeekWork id={entry.id} reading={work} />

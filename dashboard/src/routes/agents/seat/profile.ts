@@ -31,13 +31,13 @@ import type {
 /**
  * FOUR TABS, EACH A GROUP OF SECTIONS. Overview says who the seat is and what
  * it is doing; Work holds its tasks, then its changes and reviews on Gitlet
- * (Code); Activity holds its Turns, then its Memory and sessions;
+ * (Code); Activity holds its Turns, its Meets, then its Memory and sessions;
  * Settings holds its setup, then its Schedules, its Access and the repository
  * configs it trusts. Eight tabs were
  * a strip a phone folded half away, and three of them were a single card.
  *
- * THE KIND DECIDES THE SET. Turns, Memory, Schedules, Access and repository
- * configs are properties
+ * THE KIND DECIDES THE SET. Turns, Meets, Memory, Schedules, Access and
+ * repository configs are properties
  * of a RUNTIME, and a human seat has none (it is addressable and never
  * spawned), so a person's page has no Activity tab and no Schedules or Access
  * section. WORK IS ON BOTH: a person has tasks and changes as a seat does.
@@ -52,6 +52,7 @@ export type SeatSection =
   | "tokens"
   | "turns"
   | "transcripts"
+  | "meets"
   | "memory"
   | "sessions"
   | "schedules"
@@ -67,6 +68,7 @@ export const SECTION_TABS: Readonly<Record<SeatSection, SeatTab>> = {
   tokens: "activity",
   turns: "activity",
   transcripts: "activity",
+  meets: "activity",
   memory: "activity",
   sessions: "activity",
   schedules: "settings",
@@ -88,6 +90,7 @@ export const ACTIVITY_JUMPS: readonly { section: SeatSection; label: string }[] 
   { section: "tokens", label: "Tokens" },
   { section: "turns", label: "Turns" },
   { section: "transcripts", label: "Transcripts" },
+  { section: "meets", label: "Meets" },
   { section: "memory", label: "Memory" },
   { section: "sessions", label: "Sessions" },
 ];

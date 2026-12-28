@@ -19,6 +19,10 @@ the company config creates the project on the next apply, on every data node,
 with no gesture from anybody, so a fresh company files its first task in its
 first minute.
 
+An administrator adds one with **New project** on Worklet's projects page, or by
+asking [Ask Crewlet](../concepts/assistant.md). An agent never does: asked for a
+new project, it says whose change that is.
+
 A project's name, purpose and unit follow the configuration **activated last**,
 whichever node applies what when. Each project is stamped with the instant its
 configuration was activated (`chart_epoch`); an earlier chart never overwrites
@@ -693,7 +697,7 @@ Twenty tools, and they are deliberately few: eleven that act on a task, three th
 | `update_work_item` | change any field, with an optional `if_match`. `routing_unit` points the item at another team and belongs to the **lead** of the project the item is filed in (or an administrator), because it decides which team hears about somebody else's work: see [Which team an item belongs to](#which-team-an-item-belongs-to). `watch: true`/`false` is about the CALLER only; the engine resolves it against the current watchers in its own transaction, so following never removes an existing follower. `waiting_on`, `blocking`, `linked`, `linked_pages` and `linked_entries` are **set-valued** (see below); `fields` sets custom fields by slug, checked against each field's declaration. It takes the four **scheduling** arguments, where `null` CLEARS one. An `assignee` may carry a **`reason`**: one line, at most 500 characters, which the new assignee is woken with and the history shows beside the hand-off; a `reason` without an `assignee` is refused (explaining any other change is a comment). **`checklist`** makes one change to the item's checklists: see [Checklists](#checklists). **`verified`** is the assignee's typed answer to a check the item asks it to make, `{outcome, evidence}`: `passed`, `failed` or `unknown`, and one line of what it saw (at most 200 bytes), recorded with who answered and when; anybody else is refused |
 | `create_work_item` and `update_work_item` | both take `fields`, keyed by field **slug** — see "What a field value may be" above |
 | `comment_on_work_item` | add to the thread, optionally as a **question** somebody owes an answer to (`ask`, with a `decision` when they must choose) or as the **answer** that closes one (`answers`, with a `choice` naming an option; `body` is then optional) |
-| `request_access` | ask a person for one more kind of access, named from a closed list (watching the engine's health, or any permission the seat's GitHub App can hold, at any level the Agents tab offers), as a decision on the item that needs it: the grant or declining; or one permission at an integration beside its level (`integration`, `permission`, `scope`, `hours`), as grant for this change, grant permanently or not now. The person sees the exact change before it is made, and nothing changes until they apply it ([ADR-0118](../../adr/0118-an-agent-asks-for-access-as-one-grant-a-person-previews-and-sends.md), [ADR-0150](../../adr/0150-an-agents-access-at-an-integration-is-its-level-plus-grants-a-person-makes.md)) |
+| `request_access` | ask a person for one more kind of access, named from a closed list (watching the engine's health, or any permission of an integration that gives them one by one, at any level the Agents tab offers), as a decision on the item that needs it: the grant or declining; or one permission at an integration beside its level (`integration`, `permission`, `scope`, `hours`), as grant for this change, grant permanently or not now. The person sees the exact change before it is made, and nothing changes until they apply it ([ADR-0118](../../adr/0118-an-agent-asks-for-access-as-one-grant-a-person-previews-and-sends.md), [ADR-0150](../../adr/0150-an-agents-access-at-an-integration-is-its-level-plus-grants-a-person-makes.md)) |
 | `search_work_items` | find an item by what it **says**: ranked over every title *and description*, which no filter reaches. `list_work_items`' `text` is a substring of the key or title only, so the two are different questions (narrow a board vs rank a corpus). A `text` that is exactly one task key, in any case, answers that task first (the current key or one a move or rename left, opened as a point read), then the ranking without it, because the words index splits a key into pieces that would rank every mention above the task itself. It ranks by words, in any of their forms (see [Search](search.md#how-words-match)). `text` is at most 400 bytes, the bound every search shares; a longer one is refused naming the limit. A node still building its index says so rather than answering empty, since "there is nothing" gets a duplicate filed; an answer over part of the fleet carries a `partial` sentence for the same reason |
 | `merge_work_item` | fold a duplicate into the surviving item: the duplicate is linked to it, its **subtasks are re-parented onto it** (`move_subtasks`, true unless you say otherwise), and it is closed as `cancelled`. Nothing is destroyed; both histories stay readable. (Closing by hand leaves subtasks under a closed parent where nobody finds them.) A subtask lives in its parent's project and is drawn on neither board under an item in another project, so a merge whose duplicate **has subtasks to carry** into another project is refused before writing unless `move_subtasks` is false: first `move_work_item` the duplicate (subtasks go with it), or merge with `move_subtasks: false`. A duplicate with no subtasks merges across projects either way. Also refused: moving the subtasks onto one of them (a subtask would end up under itself); both items must be live, so a merge of an item in the **trash**, or into one, is refused either way (restore first), and a trashed subtask is frozen and stays under the duplicate, where a restore finds it. It answers **unavailable** while a **cross-project move has not yet carried** the duplicate or survivor (the walk is about to change that end's project; the same call a moment later is decided on where it went). A merge that stops part-way (node died, stream refused an append) is finished by the `tracker` duty on its first pass (every 15 minutes) after the merge's claim has lapsed (a minute after its holder's last heartbeat), never beside a running merge. Merges only a person can unblock wait, named on every tick with what releases them, without holding up the rest: a survivor trashed since (`tracker_merges_waiting_on_the_trash`) until restored, a duplicate trashed since (`tracker_merges_of_items_in_the_trash`) until restored (the trash takes no write), and a survivor since filed under one of the duplicate's subtasks (`tracker_merges_waiting_on_a_cycle`) until filed elsewhere. A merge whose survivor was purged has nothing to merge into: its mark is cleared and the duplicate stays open |
 | `move_work_item` | move a top-level item, with everything under it, to another project: each task in the subtree is re-keyed (ENG-7 becomes OPS-3) with its old key still resolving, the subtree's tags are declared in the new project (a label the new project already gives a different tag refuses the move, naming both, before anything is written), and the people on the item are told. Authority is `routing_unit`'s: the **lead** of the item's project, or an administrator. A subtask does not move on its own; move its root. A move that stops part-way is finished by the same call, or by the `tracker` duty (see [how a move is carried out](#what-a-project-row-carries-about-its-work)) |
@@ -1077,20 +1081,20 @@ stamped permanently one-sided (`final`); `tracker_one_sided_final` for each edge
 stamped, with the reason; and `tracker_one_sided_repair_failed` (a warning) for
 an edge whose repair failed and is retried next pass.
 
-**A task can wait on a pull request** on the company's GitHub: give its URL in
+**A task can wait on a pull request** at the company's [code
+host](delegated-decisions.md#a-code-host-from-a-module): give its URL in
 `waiting_on` (any tab of its page reads as the page itself). It must be under an
-owner the company's GitHub configuration names, its organization or the owner of
-a repository a seat works in; any other owner is refused naming them. The task
+owner the company's settings name there; any other owner is refused naming them. The task
 reads blocked until the pull request merges or closes. The engine records that
 with no agent's turn: a `change_settled` record keeps the pull request among the
 task's `changes` (its state, when, and whether the webhook or the poll learned
 it), unblocks the task, and tells whoever holds it to update it, addressed. The
-task's status is never moved. The engine learns it from GitHub's webhook, or
-else from a fleet poll that asks GitHub about at most fifty open pull requests
-every 15 minutes, through the agents' apps' cached tokens, once the pull request
-settled more than ten minutes ago. A rate limit ends a pass where it stood and
-the next resumes there. A pull request GitHub will not show the apps (deleted,
-moved, out of reach) is logged once as `change_poll_unreadable` and asked again
+task's status is never moved. The engine learns it from the host's webhook, or
+else from a fleet poll that asks about at most fifty open pull requests every 15
+minutes, as the agents there, once
+the pull request settled more than ten minutes ago. A host at its rate limit is
+asked nothing more in that pass, and the next resumes there. A pull request the
+host will not show any agent (deleted, moved, out of reach) is logged once as `change_poll_unreadable` and asked again
 after a wait that grows from an hour to a day; its tasks stay blocked until a
 person removes the wait. Each settle is written once however many deliveries and
 polls saw it. A wait on a pull request has no mirror, is never one-sided, and a
@@ -1101,7 +1105,7 @@ delivery did, the advisor says so to the owner as `integration.inbound_silent`
 **A wait nothing moves is a dead wait, and it comes back.** The same poll reads
 whether anybody or anything is moving each open pull request a task waits on: a
 reviewer or team asked for, a review submitted on its current head by anybody
-but its author, a merge armed on GitHub, or an `ask_to_merge` call held for it
+but its author, a merge armed at the host, or an `ask_to_merge` call held for it
 and still waiting on its answer. Where none holds, and the task has waited on it
 at least 15 minutes (so a turn that waits and then asks for review is never
 caught), the engine records a `dead_wait` on the task: the pull request, the
@@ -1112,7 +1116,7 @@ pull request settles or the task stops waiting on it. A row's `waiting_on` edge
 carries `dead: true`, and the board reads **Nobody is reviewing PR #12**. An item
 whose every open wait is dead is ready work for whoever holds it, and the [work
 pickup](../concepts/scheduling.md#the-work-pickup) hands it back once per head.
-A pull request the engine cannot read (GitHub refuses it or its reviews, or the
+A pull request the engine cannot read (the host refuses it or its reviews, or the
 held merge asks cannot be read) records nothing either way; the wait stays as it
 was until a pass can read it
 ([ADR-0128](../../adr/0128-a-wait-nothing-moves-is-handed-back-once-per-head.md)).
@@ -1309,7 +1313,7 @@ answered in words.
 | `rationale` | required, at most 1,500 bytes: why the asker recommends that option |
 | `evidence` | at most 8, each `{kind, ref, label?}`: `task` (by key or id, stored as the task's id since a key moves; the Inbox shows its current key before its label, so a label that starts with one of the task's keys is stored without it), `page` (by id or `CONTAINER/Title`; must exist and not be in the trash, stored as its id since a rename moves the title; a company not on Doclet cites a page as a `url`), `turn`, `run`, `artifact` (by id; the `url` an artifact tool answered for one is stored as this kind, so it is a link on any deployment's URL), or `url` (an absolute `https://` address) |
 | `role` | `approver` (the answer **is** the decision) or `contributor` (an input to one somebody else makes) |
-| `inform` | optional `{surface, channel}`: the chat channel the asker will report the outcome in, a promise the engine keeps (see below). Only an **agent seat** may ask with one (a person has no turn to hold to it): refused `forbidden` for an operator and `invalid` at the tracker for any author that is not an agent. `surface` is `slack` or `chat` (the engine's own), and must be one the company runs **and** the asking seat can post on (a bot it holds on a vendor surface, or the seat itself on `chat`); `channel` must be one a unit in the org chart declares (`units[].channel`). A leading `#` is accepted and the chart's own spelling is stored |
+| `inform` | optional `{channel}`: the chat channel the asker will report the outcome in, a promise the engine keeps (see below). Only an **agent seat** may ask with one (a person has no turn to hold to it): refused `forbidden` for an operator and `invalid` at the tracker for any author that is not an agent. The asking seat must be able to post on the company's chat (with the bot it holds on a vendor's, as itself on the engine's own), and `channel` must be one a unit in the org chart declares (`units[].channel`). A leading `#` is accepted and the chart's own spelling is stored, with the chat's name in `surface` (`chat` is the engine's own), which the engine writes |
 
 The engine enforces only that a decision is well formed and recommends one of its
 options, that an agent seat's question to a person carries one, that it rides
@@ -1352,17 +1356,18 @@ recommendation marked, the evidence, and the answering call written out whole
 it. The asker is woken with the question, the option chosen by its label, and,
 when the decision named an `inform` channel, where it said it would report.
 
-**An inform is enforced.** The asker's `answered` wake **owes** the chat surface
-its decision named: the notification carries `owes` (`slack` or `chat`), and the turn it wakes is held to a delivery on that surface rather than
-on the tracker. A round that only comments on the item is sent back with a
-correction naming the surface, and the turn ends once a tool there has posted,
+**An inform is enforced.** The asker's `answered` wake **owes** the chat its
+decision was to be reported on: the notification carries `owes` (the chat's name,
+such as `slack` or `chat`), and the turn it wakes is held to a delivery there
+rather than on the tracker. A round that only comments on the item is sent back
+with a correction naming the chat, and the turn ends once a tool there has posted,
 because the person who answered was told the outcome would be posted there. Only
 the asker's copy owes it; a watcher woken by the same answer owes nothing. An
-answer that owes a surface is its own inbox partition of the item's conversation
-(the conversation key is unchanged), so two answers promising different surfaces
-are never merged into one turn that could keep only one. If the seat has since
-lost every tool on that surface, the obligation falls back to any delivery, like
-every other surface the seat cannot reach.
+answer that owes a chat is its own inbox partition of the item's conversation
+(the conversation key is unchanged), so two answers promised on different chats,
+as when the company moved between them, are never merged into one turn that could
+keep only one. If the seat has since lost every tool on that chat, the obligation
+falls back to any delivery, like every other surface the seat cannot reach.
 
 A comment from somebody who is not the assignee, naming nobody and asking nobody,
 leaves the assignee unasked, and the result says so in a `warnings` line, so a

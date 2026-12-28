@@ -8,7 +8,12 @@
  * them beside the wire shapes that use them.
  */
 
-import { BROKER_FINDING_KINDS, BROKER_KINDS, BROKER_REMOVE_TIMEOUT_MS } from "../contract/fleet.ts";
+import {
+  BROKER_FINDING_KINDS,
+  BROKER_KINDS,
+  BROKER_REMOVE_TIMEOUT_MS,
+  type AwayNode,
+} from "../contract/fleet.ts";
 
 export { BROKER_FINDING_KINDS, BROKER_KINDS, BROKER_REMOVE_TIMEOUT_MS };
 
@@ -85,6 +90,9 @@ export interface FleetBrokerAnswer {
   /** A fleet on an external cluster, whose membership is its operator's. */
   external: boolean;
   nodes: BrokerNode[] | null;
+  /** The nodes that take no work now: each advertises nothing, and its broker
+   *  still runs or comes back, unless somebody stopped it. */
+  away: AwayNode[];
   group?: MetaGroup;
   group_from?: string;
   group_error?: string;

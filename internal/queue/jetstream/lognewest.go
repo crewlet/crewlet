@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
-	"github.com/nats-io/nuid"
+
+	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // newestWait is how long a walk of a log's subjects waits for its next record:
@@ -32,22 +34,20 @@ func (l *DomainLog) Newest(ctx context.Context) (map[string]uint64, error) {
 	if last < first || last == 0 {
 		return newest, nil
 	}
-	config := jetstream.OrderedConsumerConfig{
-		DeliverPolicy: jetstream.DeliverAllPolicy,
-		HeadersOnly:   true,
-		// NAMED, so a create asked again makes the same consumer.
-		NamePrefix: "newest_" + nuid.Next(),
-	}
-	var cons jetstream.Consumer
-	l.q.noteConsumerProposal()
-	err = l.q.provisioning().Write(ctx, func(ctx context.Context) error {
-		var createErr error
-		cons, createErr = l.js.OrderedConsumer(ctx, l.name, config)
-		return createErr
-	}, func(int) { l.q.noteConsumerProposal() })
+	cons, err := jsprovision.MakeOwn(ctx, l.q.provisioning(), func(ctx context.Context, id string) (jetstream.Consumer, error) {
+		l.q.noteConsumerProposal()
+		return l.js.OrderedConsumer(ctx, l.name, jetstream.OrderedConsumerConfig{
+			DeliverPolicy: jetstream.DeliverAllPolicy,
+			HeadersOnly:   true,
+			NamePrefix:    l.q.ownConsumer("newest", id),
+		})
+	}, func(id string, _ jetstream.Consumer) {
+		l.q.discard(l.name, jsapi.OrderedConsumer(l.q.ownConsumer("newest", id)))
+	})
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: read the subjects of %q: %w", l.name, err)
 	}
+	defer l.q.API().Discard(l.q.nc, l.name, cons)
 	records, err := cons.Messages()
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: read the subjects of %q: %w", l.name, err)

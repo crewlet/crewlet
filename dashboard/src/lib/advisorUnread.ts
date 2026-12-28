@@ -43,7 +43,7 @@ const UNREAD_WORDS: Readonly<Record<string, string>> = {
   own_backups:
     "How the nodes' own backups stand couldn't be read, so one whose backups might not restore, or are in no bucket, may be missing.",
   gone_nodes:
-    "Which nodes the company still counts couldn't be read, so one that is gone may be missing.",
+    "Which nodes the company still counts couldn't be read, so one that was removed only halfway may be missing.",
   engine_defects:
     "The record of the bugs the engine finds in itself couldn't be read, so one may be missing.",
   engine_errors:

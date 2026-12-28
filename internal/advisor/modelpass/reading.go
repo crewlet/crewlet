@@ -30,6 +30,10 @@ type Reads interface {
 	Answer(ctx context.Context, name string, params map[string]any) (any, error)
 }
 
+// readSaid is what a run is told of asking one.
+const readSaid = "Ask one read by name, with its parameters. The answer is kept whole as read_N, and a large one " +
+	"comes as its outline: look into it rather than reading it again."
+
 // Question is one read a run may ask. Words is what it reads as its step says it
 // to the administrator ("token spend"); the model is not told it.
 type Question struct {

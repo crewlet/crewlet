@@ -119,8 +119,11 @@ export const ACT_ERRORS = {
   unreadable_body: "The change could not be read in full by the engine.",
   no_active_revision:
     "This node isn’t running a company yet, so there’s nothing to change. Try again once it is.",
-  draining: "This node is shutting down and takes no changes now. Try again in a moment.",
+  draining: "This node is draining and takes no changes now. Try again in a moment.",
   starting: "This node is still starting and takes no changes yet. Try again in a moment.",
+  engine_failed: "This node’s engine can’t run, so nothing changed. It is started again by itself.",
+  engine_stopped:
+    "This node was stopped, so nothing changed. It stays so until somebody starts it.",
   // The tool's own refusal classes. `internal_error` is one of them — a fault
   // of the node, which no retry clears — and is also what a failure that
   // carried no class at all is answered with.
@@ -141,7 +144,7 @@ export const ACT_ERRORS = {
   notes_full:
     "The turn already holds as many notes as it can before it reads them. Send this again once it has read them, at its next step.",
   notes_spent:
-    "The turn has taken as many notes as a turn takes, so sending this again changes nothing. Put the rest on the work item.",
+    "The turn or meet has taken as many messages from people as one takes, so sending this again changes nothing. Put the rest on the work item.",
   not_running: "It is not running any more.",
   company_held:
     "This company is on hold, so nothing new was started. It starts again once the hold is lifted.",

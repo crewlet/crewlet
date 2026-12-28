@@ -12,7 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// nodeAlarms is what one live node says of its alarms.
+// nodeAlarms is what one live node says of the alarms that stand on it.
 type nodeAlarms struct {
 	node string
 	// said is false for a node whose alarm table has not run yet, as one that has just
@@ -41,84 +41,103 @@ func (s Sources) alarmsOf(leases []coord.Lease) []nodeAlarms {
 	return out
 }
 
-// fleetAlarms is what every live node says of its alarms ([Sources.alarmsOf]).
-func (s Sources) fleetAlarms(ctx context.Context) ([]nodeAlarms, error) {
+// companyRuns is the company's alarms, each about a model, a tool server or a node that isn't
+// there, by this node's own table and the other live nodes' records ([coord.CompanyAlarmRuns]);
+// nil where nobody has judged them.
+func (s Sources) companyRuns(records map[string]coord.NodeStatusRecord) *coord.AlarmRuns {
+	var own *coord.AlarmRuns
+	if s.AlarmRuns != nil {
+		own = s.AlarmRuns()
+	}
+	return coord.CompanyAlarmRuns(s.NodeID, own, records)
+}
+
+// fleetAlarms is every alarm that stands: what each live node says of itself
+// ([Sources.alarmsOf]), and the company's ([Sources.companyRuns]). The latter are answered
+// beside an error too, and by this node's table alone where the records cannot be read: that
+// one judges them all.
+func (s Sources) fleetAlarms(ctx context.Context) ([]nodeAlarms, *coord.AlarmRuns, error) {
 	if s.Coord == nil {
-		return nil, errors.New("queries: this node reaches no coordination store to read the nodes' alarms from")
+		return nil, s.companyRuns(nil),
+			errors.New("queries: this node reaches no coordination store to read the nodes' alarms from")
 	}
 	leases, err := s.Coord.ListLive(ctx, coord.ClassNode)
 	if err != nil {
-		return nil, err
+		return nil, s.companyRuns(nil), err
 	}
-	return s.alarmsOf(leases), nil
+	return s.alarmsOf(leases), s.companyRuns(s.statuses(ctx, leases, coord.NodeStatusRead{Alarms: true})), nil
 }
 
-// noticedAlarms is each live node's marks, as a notice reads them; false where the fleet
-// cannot be read, or a live node has not said which alarms it has.
-func (s Sources) noticedAlarms(ctx context.Context) ([]notice.NodeAlarms, bool) {
-	fleet, err := s.fleetAlarms(ctx)
+// noticedAlarms is what stands, as a notice reads it. It is false where the fleet cannot be
+// read, a live node has not said which alarms it has, or nobody has judged the company's.
+func (s Sources) noticedAlarms(ctx context.Context) (notice.Alarms, bool) {
+	fleet, runs, err := s.fleetAlarms(ctx)
+	complete := err == nil && runs != nil
 	if err != nil {
 		log.WarnContext(ctx, "advisor_fleet_alarms_unread", "error", err.Error())
-		return nil, false
 	}
-	var out []notice.NodeAlarms
-	complete := true
+	var out notice.Alarms
+	if runs != nil {
+		out.Company = runs.Runs
+	}
 	for _, n := range fleet {
 		if !n.said {
 			complete = false
 			continue
 		}
-		out = append(out, notice.NodeAlarms{Node: n.node, Marks: n.marks})
+		out.Nodes = append(out.Nodes, notice.NodeAlarms{Node: n.node, Marks: n.marks})
 	}
 	return out, complete
 }
 
 // standingAlarms is which alarms stay, for the Advisor's finding of each: on the live nodes,
-// and for each model and tool server.
+// and the company's.
 func (s Sources) standingAlarms(ctx context.Context) (advisor.FleetAlarms, error) {
-	fleet, err := s.fleetAlarms(ctx)
+	fleet, runs, err := s.fleetAlarms(ctx)
 	if err != nil {
 		return advisor.FleetAlarms{}, err
 	}
-	return standing(fleet, s.entryRuns()), nil
+	return standing(fleet, runs), nil
 }
 
-// entryRuns is each model's and tool server's alarm as this node's own table judges it. One
-// that has not run yet is not silent about them alone: this node says so of every alarm
-// ([Sources.alarmsOf]).
-func (s Sources) entryRuns() []statelog.EntryRun {
-	if s.AlarmEntries == nil {
-		return nil
+// companyAlarms is each run that stands, as the fleet question lists it: which alarm, about
+// what and what that is called, since when, and in this build's words for the kind, absent
+// for one that only a newer build raises.
+func companyAlarms(runs []coord.AlarmRun) []map[string]any {
+	out := make([]map[string]any, 0, len(runs))
+	for _, r := range runs {
+		if !r.Stands {
+			continue
+		}
+		alarm := map[string]any{"kind": r.Kind, "name": r.Entry, "since": isoOrEmpty(r.Since)}
+		if title, person, ok := statelog.PersonWords(statelog.Kind(r.Kind)); ok {
+			alarm["about"], alarm["title"], alarm["person"] = statelog.AboutOf(statelog.Kind(r.Kind)), title, person
+		}
+		out = append(out, alarm)
 	}
-	runs, _ := s.AlarmEntries()
-	return runs
+	return out
 }
 
 // standing is the alarms that stay, in the alarm table's own terms: fleet's by kind, and
-// entries' by the model or the tool server each is about, but for those that leave nothing to
-// find out ([statelog.Known]). One that has just cleared on a node and stays on another has
-// not lapsed: it is the other's still.
-func standing(fleet []nodeAlarms, entries []statelog.EntryRun) advisor.FleetAlarms {
+// runs by what each is about, but for those that leave nothing to find out
+// ([statelog.Known]). One that has just cleared on a node and stays on another has not
+// lapsed: it is the other's still. A nil runs is a fleet nobody has judged yet, each of
+// whose nodes is silent.
+func standing(fleet []nodeAlarms, runs *coord.AlarmRuns) advisor.FleetAlarms {
 	var out advisor.FleetAlarms
 	on, lapsed := map[string][]string{}, map[string]bool{}
-	// SAID BY A NODE OF ITSELF, and worth finding out about: a per-entry kind is read
-	// off entries, which name what it is about.
-	ofNode := func(kind string) bool {
-		k := statelog.Kind(kind)
-		return !statelog.Known(k) && !slices.Contains(statelog.PerEntryKinds(), k)
-	}
 	for _, n := range fleet {
 		if !n.said {
 			out.Silent = append(out.Silent, n.node)
 			continue
 		}
 		for _, m := range n.marks {
-			if m.Settled && ofNode(m.Kind) {
+			if m.Settled && !statelog.Known(statelog.Kind(m.Kind)) {
 				on[m.Kind] = append(on[m.Kind], n.node)
 			}
 		}
 		for _, l := range n.lapsed {
-			if l.Settled && ofNode(l.Kind) {
+			if l.Settled && !statelog.Known(statelog.Kind(l.Kind)) {
 				lapsed[l.Kind] = true
 			}
 		}
@@ -137,31 +156,23 @@ func standing(fleet []nodeAlarms, entries []statelog.EntryRun) advisor.FleetAlar
 	for _, kind := range slices.Sorted(maps.Keys(lapsed)) {
 		out.Lapsed = append(out.Lapsed, advisor.AlarmID{Kind: kind})
 	}
-	for _, e := range entries {
-		if statelog.Known(e.Kind) {
-			continue
-		}
-		id := advisor.AlarmID{Kind: string(e.Kind), Of: subjectOf(e)}
+	slices.Sort(out.Silent)
+	if runs == nil {
+		return out
+	}
+	for _, r := range runs.Runs {
+		id := advisor.AlarmID{Kind: r.Kind, Of: notice.SubjectOf(r)}
 		switch {
-		case !e.Stands:
+		case statelog.Known(statelog.Kind(r.Kind)):
+		case !r.Stands:
 			out.Lapsed = append(out.Lapsed, id)
-		case !e.Settled:
+		case !r.Settled:
 			out.Begun = append(out.Begun, id)
 		default:
 			stays(id, nil)
 		}
 	}
-	slices.Sort(out.Silent)
 	return out
-}
-
-// subjectOf is what e's alarm is about: a model entry, or a tool server.
-func subjectOf(e statelog.EntryRun) advisor.Subject {
-	kind := advisor.SubjectModel
-	if slices.Contains(statelog.PerServerKinds(), e.Kind) {
-		kind = advisor.SubjectToolServer
-	}
-	return advisor.Subject{Kind: kind, Name: e.Entry}
 }
 
 // explaining is each alarm that a line named event, logged at error on node, is put down

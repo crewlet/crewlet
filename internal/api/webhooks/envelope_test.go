@@ -30,36 +30,32 @@ func TestEveryWebhookRefusalIsTheEnginesEnvelope(t *testing.T) {
 		code       httpjson.Code
 		retryAfter string
 	}{
-		{name: "a forged signature", path: "/webhooks/github",
-			headers: githubDelivery(issueBody, "wrong"),
+		{name: "a forged signature", path: "/webhooks/jira",
+			headers: jiraDelivery(issueBody, "wrong"),
 			status:  http.StatusUnauthorized, code: httpjson.CodeInvalidSignature},
 		{name: "a Forge delivery with no invocation token", path: "/webhooks/forge",
 			status: http.StatusUnauthorized, code: httpjson.CodeInvalidSignature},
 		{name: "a per-seat delivery to a seat with no app", path: "/webhooks/slack/nobody",
 			status: http.StatusUnauthorized, code: httpjson.CodeInvalidSignature},
-		{name: "a node with no active revision", path: "/webhooks/github",
-			headers: githubDelivery(issueBody, "gh-secret"),
+		{name: "a node with no active revision", path: "/webhooks/jira",
+			headers: jiraDelivery(issueBody, "jira-secret"),
 			arrange: func(e *edge) { *e.configured = false },
 			status:  http.StatusServiceUnavailable, code: httpjson.CodeNoActiveRevision,
 			retryAfter: "15"},
-		{name: "a route with no secret", path: "/webhooks/github",
-			headers: githubDelivery(issueBody, "gh-secret"),
-			arrange: func(e *edge) { e.secrets.GitHub = "" },
+		{name: "a route with no secret", path: "/webhooks/jira",
+			headers: jiraDelivery(issueBody, "jira-secret"),
+			arrange: func(e *edge) { e.secrets.Jira = "" },
 			status:  http.StatusServiceUnavailable, code: httpjson.CodeNoWebhookSecret,
 			retryAfter: "300"},
-		{name: "a GitLab signing key in a form GitLab never signs with", path: "/webhooks/gitlab",
-			arrange: func(e *edge) { e.secrets.GitLab = "a-plain-string" },
-			status:  http.StatusServiceUnavailable, code: httpjson.CodeUnusableWebhookSecret,
-			retryAfter: "300"},
-		{name: "a shared token too short to be the check", path: "/webhooks/datadog",
-			headers: datadogDelivery("letmein"),
-			arrange: func(e *edge) { e.secrets.Datadog = "letmein" },
+		{name: "a shared token too short to be the check", path: "/webhooks/confluence/page_updated",
+			headers: map[string]string{"X-Crewlet-Token": "letmein"},
+			arrange: func(e *edge) { e.secrets.ConfluenceToken = "letmein" },
 			status:  http.StatusServiceUnavailable, code: httpjson.CodeUnusableWebhookSecret,
 			retryAfter: "300"},
 		// The broker's election timeout, not the config poll's fifteen
 		// seconds: nothing about a broker outage clears on a reconcile.
-		{name: "a verified delivery the broker would not take", path: "/webhooks/github",
-			headers: githubDelivery(issueBody, "gh-secret"),
+		{name: "a verified delivery the broker would not take", path: "/webhooks/jira",
+			headers: jiraDelivery(issueBody, "jira-secret"),
 			arrange: func(e *edge) { e.published.fail(errors.New("nats: connection closed")) },
 			status:  http.StatusServiceUnavailable, code: httpjson.CodeUnavailable,
 			retryAfter: "4"},
@@ -70,11 +66,7 @@ func TestEveryWebhookRefusalIsTheEnginesEnvelope(t *testing.T) {
 			if tc.arrange != nil {
 				tc.arrange(e)
 			}
-			body := issueBody
-			if tc.path == "/webhooks/datadog" {
-				body = []byte(`{"id":"n-1","title":"CPU high","alert_transition":"Triggered"}`)
-			}
-			res := e.post(t, tc.path, body, tc.headers)
+			res := e.post(t, tc.path, issueBody, tc.headers)
 			if res.Code != tc.status {
 				t.Fatalf("status = %d, want %d: %s", res.Code, tc.status, res.Body)
 			}

@@ -14,14 +14,10 @@ import (
 
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/check/reads"
-	"github.com/crewlet/crewlet/internal/cloudflare"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/memory"
-	"github.com/crewlet/crewlet/internal/datadog"
-	"github.com/crewlet/crewlet/internal/expo"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/github"
 	"github.com/crewlet/crewlet/internal/googleauth"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seat/placement"
@@ -156,7 +152,7 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
-	spec := check.Spec{Kind: check.KindVendorProbe, Integration: "github", Probe: "workflow_run",
+	spec := check.Spec{Kind: check.KindVendorProbe, Integration: "hub", Probe: "workflow_run",
 		Target: map[string]string{"repo": "acme/web", "workflow": "deploy.yml"},
 		Cond:   check.Condition{Op: check.OpEquals, Value: "success"}}
 	first := &worklet.WatchResult{Outcome: string(check.OutcomeFailed), Digest: "an earlier reading",
@@ -166,7 +162,7 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 	watchOn := func(id, item string) worklet.Watch {
 		return worklet.Watch{ID: id, Task: item, Seat: "sre", Check: specJSON, Every: 300,
 			Until:  fleet.DeadlineIn(time.Hour),
-			WakeOn: worklet.WakeOnChange, Said: "watching github workflow run of acme/web", First: first, Last: first}
+			WakeOn: worklet.WakeOnChange, Said: "watching hub workflow run of acme/web", First: first, Last: first}
 	}
 	tracker := &fakeWatchTracker{
 		watches: []worklet.Watch{watchOn("w-a", "item-a"), watchOn("w-b", "item-b"), watchOn("w-c", "item-c")},
@@ -188,7 +184,9 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 	tick := watchTick{reader: tracker, writer: tracker, runs: runs, now: func() time.Time { return now },
 		fleet: fleet, rand: rand.New(rand.NewPCG(1, 2)),
 		reads: func(context.Context, string) (reads.Reads, error) {
-			return reads.Reads{Probes: github.Probes(), Probers: map[string]check.Prober{"github": prober}}, nil
+			return reads.Reads{Probers: map[string]check.Prober{"hub": prober}, Probes: check.Probes{{Integration: "hub",
+				Name: "workflow_run", Params: []check.ProbeParam{{Name: "repo", Bound: true}, {Name: "workflow", Bound: true}},
+				Fields: []string{"conclusion"}, Calls: 1}}}, nil
 		}}
 
 	tally, swept, err := tick.run(ctx)
@@ -218,21 +216,16 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 	}
 }
 
-// A VENDOR'S RATE LIMIT IS TOLD FROM ITS OTHER REFUSALS: GitHub's own word
-// for one, or a 429 from a vendor whose client keeps the status, however
-// wrapped, and never a refusal of the credential.
+// A VENDOR'S RATE LIMIT IS TOLD FROM ITS OTHER REFUSALS: a module's vendor that asks
+// to wait, or a 429 from a vendor whose client keeps the status, however wrapped, and
+// never a refusal of the credential.
 func TestAVendorsRateLimitIsToldFromItsOtherRefusals(t *testing.T) {
 	t.Parallel()
 	limited := http.StatusTooManyRequests
 	for err, want := range map[error]bool{
-		&github.APIError{Status: http.StatusForbidden, RateLimited: true}:     true,
-		&github.APIError{Status: http.StatusForbidden}:                        false,
 		fmt.Errorf("check: probe: %w", &googleauth.APIError{Status: limited}): true,
-		fmt.Errorf("expo: read: %w", &expo.APIError{Status: limited}):         true,
-		&cloudflare.APIError{Status: limited}:                                 true,
-		&datadog.APIError{Status: limited}:                                    true,
-		&cloudflare.APIError{Status: http.StatusForbidden}:                    false,
-		errors.New("datadog: 429 Too Many Requests, said in words only"):      false,
+		&googleauth.APIError{Status: http.StatusForbidden}:                    false,
+		errors.New("gitlab: 429 Too Many Requests, said in words only"):       false,
 	} {
 		if got := watchRateLimited(err); got != want {
 			t.Errorf("watchRateLimited(%v) = %v, want %v", err, got, want)

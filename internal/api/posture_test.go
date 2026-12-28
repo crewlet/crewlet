@@ -196,9 +196,6 @@ func TestThePostureMatrix(t *testing.T) {
 		forbd  = http.StatusForbidden
 		bad    = http.StatusBadRequest
 		absent = http.StatusNotFound
-		// unread is a 503 a wait clears: the route admitted the caller and
-		// the fixture's coordination read didn't answer.
-		unread = http.StatusServiceUnavailable
 		// stepUp is a 403 that says `step_up_required`: the caller may
 		// take the verb and has not proved who they are recently enough.
 		// Its own cell, because a 403 for a permission the caller lacks
@@ -285,23 +282,18 @@ func TestThePostureMatrix(t *testing.T) {
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, stepUp}},
 		{"readmitting a node", "POST", "/worklet/retention/readmit/n1?confirm=n1", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, stepUp}},
-		// ADMITTED AS A 400: no target named.
-		{"resizing a stream", "POST", "/worklet/retention/capacity", "",
-			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
-		// ADMITTED AS A 503: this fixture's capacity window cannot be read.
-		{"the maintenance window's state", "GET",
-			"/worklet/retention/maintenance?stream=CREWLET_TRACKER_LOG", "",
-			[len(shapes)]int{unath, unath, forbd, forbd, forbd, unread, forbd, unread, unath, forbd, forbd, unread, unath, forbd, unread}},
-		{"abandoning a resize", "POST", "/worklet/retention/maintenance/abandon", "",
-			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
-		{"excluding a participant", "POST", "/worklet/retention/maintenance/exclude", "",
-			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
-		{"retiring a node", "POST", "/worklet/retention/maintenance/retire", "",
+		// ADMITTED AS A 400: no node named.
+		{"retiring a node", "POST", "/worklet/retention/retire", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
 		{"the value a reanchor must echo", "GET",
 			"/worklet/retention/reanchor?stream=CREWLET_TRACKER_LOG", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, absent, forbd, absent, unath, forbd, forbd, absent, unath, forbd, absent}},
 		{"re-anchoring a log", "POST", "/worklet/retention/reanchor", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
+		{"the snapshot a node would go back to", "GET",
+			"/worklet/retention/adopt-snapshot?stream=CREWLET_TRACKER_LOG", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, absent, forbd, absent, unath, forbd, forbd, absent, unath, forbd, absent}},
+		{"going back to a node's own snapshot", "POST", "/worklet/retention/adopt-snapshot", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
 		// THE RECORDS NO NODE COULD READ are the deployment's to read,
 		// whatever app a caller holds: a read, so a stale proof is served.
@@ -315,6 +307,15 @@ func TestThePostureMatrix(t *testing.T) {
 		// of a login, a read, so a stale proof is served.
 		{"an instant on the fleet's time", "GET", "/fleet/time", "",
 			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
+		// WHAT A NODE'S SETTINGS FILE CAN HOLD is for whoever may change one, and a node's own settings say where the
+		// deployment is reached and what it holds, so both are the deployment's, credentials masked or not.
+		{"the settings there are", "GET", "/fleet/settings", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
+		{"a node's own settings", "GET", "/fleet/settings/node-a", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, ok, forbd, ok, unath, forbd, forbd, ok, unath, forbd, ok}},
+		// ADMITTED AS A 400: a word for a check that means none.
+		{"changing what the whole fleet has one value of", "PATCH", "/fleet/settings?dry_run=yes", "",
+			[len(shapes)]int{unath, unath, forbd, forbd, forbd, bad, forbd, bad, unath, forbd, forbd, bad, unath, forbd, stepUp}},
 
 		// --- the company's credentials: admin ------------------------ //
 		{"which credentials the company holds", "GET", "/secrets", "",

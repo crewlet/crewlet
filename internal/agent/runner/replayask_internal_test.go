@@ -49,14 +49,9 @@ func TestASubmissionBeforeTheAnswerIsNotReplayed(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			tool := structured.New(SubmitWorkTool, submitWorkDescription, workSchema,
-				func(args map[string]any) (workPayload, error) {
-					summary, _ := args["summary"].(string)
-					return workPayload{Summary: summary}, nil
-				})
+			tool := structured.New(SubmitWorkTool, submitWorkDescription, workSchema, readWork)
 			since := bridgedLedger(sinceAnswer(tc.calls, tc.answered))
-			replaySubmission(t.Context(), tool, sinceAnswer(tc.calls, tc.answered))
-			got, replayed := tool.Value()
+			got, replayed := replaySubmission(t.Context(), tool, 1, sinceAnswer(tc.calls, tc.answered))
 			if replayed != (tc.want != "") || got.Summary != tc.want {
 				t.Fatalf("replayed %q (submitted %v), want %q", got.Summary, replayed, tc.want)
 			}

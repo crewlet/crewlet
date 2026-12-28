@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -28,10 +29,8 @@ type nodeListeners struct {
 // serves them the boot surface, or binds nothing when api.port is 0, which is
 // the hard off switch for every one of them.
 //
-// api.public is bound by [api.PublicListener]'s rule and the artifact origin by
-// [api.ArtifactsListener]'s: each on an ingress node whose file sets a port
-// for it. A failed bind of any of them closes what was bound and fails the boot,
-// naming the address, before anything slow has run.
+// A failed bind of any of them closes what was bound and fails the boot, naming
+// the address, before anything slow has run.
 //
 // THE NODE ID IS THE ONE THE ENGINE WILL RUN UNDER, resolved by the same rule,
 // so /health names the node by the name its peers will know it by from its
@@ -46,43 +45,58 @@ func bindListeners(ctx context.Context, boot *config.Bootstrap, nodeID string,
 	if err != nil {
 		return nil, err
 	}
-	server, addr, err := listenAPI(ctx, bind, boot.API.Addr(), surface.Handler(), log)
+	l, err := openListeners(ctx, boot, nodeID, surface, bind, log)
 	if err != nil {
+		l.close(context.WithoutCancel(ctx), log)
 		return nil, err
-	}
-	l := &nodeListeners{api: server, boot: surface}
-	publicAddr := ""
-	if api.PublicListener(boot, nodeID) {
-		l.public, publicAddr, err = listenAPI(ctx, bind, boot.API.Public.Addr(), surface.Public(), log)
-		if err != nil {
-			l.close(context.WithoutCancel(ctx), log)
-			return nil, err
-		}
-	}
-	artifactsAddr := ""
-	if api.ArtifactsListener(boot, nodeID) {
-		l.artifacts, artifactsAddr, err = listenAPI(ctx, bind, boot.API.Artifacts.Addr(),
-			surface.Artifacts(), log)
-		if err != nil {
-			l.close(context.WithoutCancel(ctx), log)
-			return nil, err
-		}
 	}
 	// A SIGNAL BEFORE THE HANDOVER is a node stopping before it served, and
 	// the boot surface answers a drain's answers from then on, as far as a
 	// starting node can ([api.Boot]). The context is the signal context,
 	// cancelled by the first SIGINT or SIGTERM.
 	context.AfterFunc(ctx, surface.Stopping)
-	log.InfoContext(ctx, "api_bound", "addr", addr, "node", nodeID,
+	log.InfoContext(ctx, "api_bound", "addr", l.api.addr(), "node", nodeID,
 		// Empty unless this node binds api.public.
-		"public_addr", publicAddr,
+		"public_addr", l.public.addr(),
 		// Empty unless this node binds api.artifacts.
-		"artifacts_addr", artifactsAddr,
+		"artifacts_addr", l.artifacts.addr(),
 		"detail", "the listener answers from now on: /health 503 while this node "+
 			"recovers what it holds and 200 once it has, /ready 503, and every "+
 			"route the node will serve 503 starting until it serves "+
 			"(api_listening, or api_probes_listening on a node without ingress)")
 	return l, nil
+}
+
+// openListeners opens the sockets boot has this node listen on, each answering
+// surface's: api.port, api.public by [api.PublicListener]'s rule and the artifact
+// origin by [api.ArtifactsListener]'s, each on an ingress node whose file sets a port
+// for it. WHERE ONE CAN'T BE BOUND the others are open all the same and err names it:
+// whether the node goes on without it is the caller's to say.
+func openListeners(ctx context.Context, boot *config.Bootstrap, nodeID string, surface *api.Boot,
+	bind bindFunc, log *slog.Logger,
+) (*nodeListeners, error) {
+	var refused []error
+	open := func(addr string, h http.Handler) *apiListener {
+		l, err := listenAPI(ctx, bind, addr, h, log)
+		refused = append(refused, err)
+		return l
+	}
+	l := &nodeListeners{boot: surface, api: open(boot.API.Addr(), surface.Handler())}
+	if api.PublicListener(boot, nodeID) {
+		l.public = open(boot.API.Public.Addr(), surface.Public())
+	}
+	if api.ArtifactsListener(boot, nodeID) {
+		l.artifacts = open(boot.API.Artifacts.Addr(), surface.Artifacts())
+	}
+	return l, errors.Join(refused...)
+}
+
+// addr is the address l is bound to, empty for a listener the node doesn't have.
+func (l *apiListener) addr() string {
+	if l == nil {
+		return ""
+	}
+	return l.socket.Addr().String()
 }
 
 // boxHostURL is where a box that shares this node's loopback (the `direct`
@@ -156,8 +170,8 @@ func (l *nodeListeners) recovered() {
 
 // close closes every listener bound, in [httpSurface.stop]'s order and for its
 // reason: api.port, which carries the probes, last. It is the close of a boot
-// that failed before the handover; after it the sockets are the surface's, and
-// [shutdown] closes them.
+// that failed before the handover, and of what stands in for an engine; after the
+// handover the sockets are the surface's, and [shutdown] closes them.
 func (l *nodeListeners) close(ctx context.Context, log *slog.Logger) {
 	if l == nil {
 		return
@@ -168,7 +182,9 @@ func (l *nodeListeners) close(ctx context.Context, log *slog.Logger) {
 	if l.public != nil {
 		shutdownListener(ctx, l.public, "public", log)
 	}
-	shutdownListener(ctx, l.api, "api", log)
+	if l.api != nil {
+		shutdownListener(ctx, l.api, "api", log)
+	}
 }
 
 // handlerSlot is the handler one listener's server answers with: the boot

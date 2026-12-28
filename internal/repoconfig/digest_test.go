@@ -25,7 +25,7 @@ var golden = []repoconfig.File{
 		SHA256: "299001868fb8c02fd431c336c6d058f5558c5dff5b5af5e6fe04b870a6a9cbba"},
 }
 
-const goldenDigest = "8ddc4970931e578a803824437e83bff68806c69ab5e57e7bb8abc89d534f3b1d"
+const goldenDigest = "f90645afa061a21b9c4ca598a066e718a985bbb67fcf07fa72d7fdc17aebe20e"
 
 // THE DIGEST IS THE PACKAGE DOC'S VERSIONED ENCODING, byte for byte: the
 // helper's digest when a seat trusts and its digest at each later start, by
@@ -127,7 +127,7 @@ func TestDigestRefusesAManifestItCannotStandFor(t *testing.T) {
 		"uppercase sha256":      {repoconfig.AntigravityCLI, with(func(f *repoconfig.File) { f.SHA256 = strings.Repeat("A", 64) }), repoconfig.ErrManifest},
 		"short sha256":          {repoconfig.AntigravityCLI, with(func(f *repoconfig.File) { f.SHA256 = "abc" }), repoconfig.ErrManifest},
 		"negative bytes":        {repoconfig.AntigravityCLI, with(func(f *repoconfig.File) { f.Bytes = -1 }), repoconfig.ErrManifest},
-		"unknown harness":       {"claude-code", []repoconfig.File{entry(".claude/settings.json")}, repoconfig.ErrUnknownHarness},
+		"unknown harness":       {"codex", []repoconfig.File{entry(".claude/settings.json")}, repoconfig.ErrUnknownHarness},
 		"past MaxFiles":         {repoconfig.AntigravityCLI, many, repoconfig.ErrTooLarge},
 		"past MaxBytes in all":  {repoconfig.AntigravityCLI, []repoconfig.File{half(".agents/a"), half(".agents/b")}, repoconfig.ErrTooLarge},
 		"past MaxBytes in one":  {repoconfig.AntigravityCLI, with(func(f *repoconfig.File) { f.Bytes = repoconfig.MaxBytes + 1 }), repoconfig.ErrManifest},

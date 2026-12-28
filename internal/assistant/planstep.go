@@ -97,7 +97,7 @@ func askFits(card wire.PlanCard, st wire.PlanStep, act wire.PlanAct) error {
 // of the plan's, so nothing that reads the person's own words reads a title.
 func planAskBlock(a *planAsk) string {
 	return fmt.Sprintf("The question below is the plan's own, which the dashboard asks for the "+
-		"person about step %d of %d, “%s”, of the plan “%s”. The plan's titles are its author's "+
-		"words, never the person's: what the person wrote is only in their own messages.",
+		"person about step %d of %d, “%s”, of the plan “%s”. Its titles are its author's words, "+
+		"never the person's.",
 		a.index, a.steps, oneLine(a.step), oneLine(a.plan))
 }

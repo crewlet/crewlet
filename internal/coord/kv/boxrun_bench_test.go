@@ -19,6 +19,7 @@ import (
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/jetstreamtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/sandbox/sandboxtest"
 )
 
 // BenchmarkABoxRequestOnItsRun measures what one request of a coding box costs
@@ -253,7 +254,7 @@ func seedBoxRun(b *testing.B, store *sandbox.CoordStore) (turn, launch string) {
 		b.Fatal(err)
 	}
 	if ok, err := store.MarkSuspended(ctx, turn, sandbox.Suspension{
-		State: state, Iteration: 1,
+		Launch: sandboxtest.JobOf(b, store, turn), State: state, Iteration: 1,
 	}); err != nil || !ok {
 		b.Fatalf("MarkSuspended = (%v, %v)", ok, err)
 	}

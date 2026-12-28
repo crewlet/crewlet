@@ -37,6 +37,7 @@ function finding(over: Partial<AtlasFinding>): AtlasFinding {
   return {
     class: "atlas.unowned",
     title: "7 services have no owner.",
+    subject: { kind: "atlas", id: "", name: "", seat: "", unit: "", schedule: "" },
     why: "Nobody is named as answering for a service the company runs.",
     evidence: {
       window: { from: "2026-01-01T00:00:00Z", to: "2026-01-08T00:00:00Z" },
@@ -156,6 +157,14 @@ describe("an atlas finding's fix", () => {
       finding({
         class: "atlas.source_stale",
         title: "The atlas has not read Datadog whole in 4 hours.",
+        subject: {
+          kind: "integration",
+          id: "datadog",
+          name: "Datadog",
+          seat: "",
+          unit: "",
+          schedule: "",
+        },
         evidence: {
           window: { from: "2026-01-01T00:00:00Z", to: "2026-01-08T00:00:00Z" },
           facts: [{ key: "hours", label: "Hours since a whole read", value: 4, unit: "hours" }],

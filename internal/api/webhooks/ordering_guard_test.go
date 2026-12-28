@@ -22,11 +22,13 @@ import (
 
 // mintSites are the functions allowed to construct a verified.
 //
-//   - authenticate is the shared HMAC gate for five of the routes.
+//   - authenticate is the shared HMAC gate for four of the routes.
 //   - forgeWebhook checks a JWT rather than an HMAC, so it cannot go through
 //     that gate — and it is the one place where a second mint site is
 //     justified rather than convenient.
-var mintSites = map[string]bool{"authenticate": true, "forgeWebhook": true}
+//   - prove is authenticate for the company's modules, each of whose files
+//     says which of three checks its deliveries pass.
+var mintSites = map[string]bool{"authenticate": true, "forgeWebhook": true, "prove": true}
 
 func TestOnlyTheGuardsMintAVerifiedDelivery(t *testing.T) {
 	t.Parallel()

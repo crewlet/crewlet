@@ -37,15 +37,16 @@ var pointerOrigin = coord.RevisionOrigin{Author: "maya", AuthorKind: iam.ActorOp
 // own process and a leaf across a link carrying rate bytes a second each way.
 func overASlowLeaf(t *testing.T, rate int64) (member, leaf *FleetStore, link *linktest.Link) {
 	t.Helper()
+	link = linktest.SlowEachWay(t, "", rate)
 	// A MEMBER THAT SERVES LEAVES PERSISTS, or it is refused.
 	srv, err := js.StartServer(t.Context(), js.Config{ServerName: "member",
-		LeafHost: "127.0.0.1", LeafPort: js.AnyPort, StoreDir: brokertest.TempDir(t),
+		LeafHost: "127.0.0.1", LeafPort: js.AnyPort, LeafAdvertise: link.Addr(), StoreDir: brokertest.TempDir(t),
 		StoreMaxBytes: brokertest.StoreMaxBytes, FleetAuth: leafFleetAuth()})
 	if err != nil {
 		t.Fatalf("start a member serving leaves: %v", err)
 	}
 	t.Cleanup(srv.Shutdown)
-	link = linktest.SlowEachWay(t, fmt.Sprintf("127.0.0.1:%d", srv.LeafPort()), rate)
+	link.To(fmt.Sprintf("127.0.0.1:%d", srv.LeafPort()))
 	nc, err := srv.Conn()
 	if err != nil {
 		t.Fatalf("connect to the member: %v", err)
@@ -72,7 +73,7 @@ func activateAtTheBound(t *testing.T, store *FleetStore) coord.Activation {
 		t.Fatal(err)
 	}
 	text := base64.StdEncoding.EncodeToString(random)[:coord.MaxValueBytes-frame]
-	published, err := store.Activate(t.Context(), coord.ActivationRequest{
+	published, err := store.Activate(brokertest.LargeWrite(t), coord.ActivationRequest{
 		RevisionID: "rev-1", Payload: []byte(`{"v":"` + text + `"}`), At: time.Now(),
 		Origin: pointerOrigin})
 	if err != nil {

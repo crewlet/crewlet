@@ -392,6 +392,40 @@ func TestAStreamToANewFileTheBoxCouldNotResolveNamesIt(t *testing.T) {
 	}
 }
 
+// hangingBox is a box whose execs run out of time, as each cell answers one.
+type hangingBox struct{ *FakeSandbox }
+
+func (hangingBox) Exec(context.Context, string, ExecOptions) (ExecResult, error) {
+	return ExecResult{ExitCode: exitTimedOut, Stderr: "timed out after 2m0s"}, nil
+}
+
+// A CELL THAT HANGS HAS SAID NOTHING OF A HOME FILE its links lead to, so a launch
+// that fails there leaves the turn's box to the next ([unasked]).
+//
+// Mutation: read the time-out as what the box answered, and it is a refusal.
+func TestAHomeFileACellThatHangsWasAskedForIsUnanswered(t *testing.T) {
+	t.Parallel()
+	const linked = DefaultHome + "/.tool/token"
+	box := NewFakeSandbox("box-1")
+	box.PlantInPlace(DefaultHome+"/dotfiles/token", []byte("x"))
+	box.LinkInPlace(linked, DefaultHome+"/dotfiles/token")
+	h, err := NewHomeFiles(hangingBox{box}, DefaultHome+"/.crewlet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, ask := range map[string]func(context.Context) error{
+		"a read":         func(ctx context.Context) error { _, err := h.ReadFile(ctx, linked); return err },
+		"a write":        func(ctx context.Context) error { return h.WriteFile(ctx, linked, nil) },
+		"a replacement":  func(ctx context.Context) error { return h.replace(ctx, linked, nil, true) },
+		"what may write": func(ctx context.Context) error { return h.Writable(ctx, DefaultHome+"/plain") },
+		"a clear":        func(ctx context.Context) error { return h.ClearStaged(ctx) },
+	} {
+		if err := ask(t.Context()); !unasked(t.Context(), err) || !strings.Contains(err.Error(), "timed out after") {
+			t.Errorf("%s = %v, want it unanswered, saying the box timed out", name, err)
+		}
+	}
+}
+
 // A HOME FILE IS JUDGED WRITABLE AS A WRITE THROUGH ITS LINKS WOULD LAND, in
 // every shell a box may run and by the twin alike: a regular file whose mode
 // grants a write, or nothing yet, under a directory the box's user may write

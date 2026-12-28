@@ -1,0 +1,29 @@
+-- A reanchor's row names the evictions, readmissions and generation records it took unread.
+--
+-- # What was missing
+--
+-- Whether these rows know what became of such a record was told by the broker's instant: at or
+-- below the checkpoint, and no newer than the newest the rows had read. A restore can bring the
+-- broker back on a machine whose clock is behind, and what is written there then looks read. So
+-- an eviction answered as applied counted for nobody on the node that re-anchored, and nothing
+-- said so.
+--
+-- # The shape
+--
+-- statelog_consumed names every record the rows read, by its position and its instant. A
+-- reanchor that puts the checkpoint at a restored log's end skips what was written there since,
+-- and its generation record says what became of the gates among that. taken_over names those: a
+-- JSON list of {"seq", "stored_at"}, the instant in micros as opener_stored_at has it.
+--
+-- An empty list is NONE TAKEN OVER, never "not known": a row from before this column stands
+-- after a reanchor whose skipped gates, if any, then count as unread, and the log answers.
+--
+-- WHAT BOUNDS IT: the gates on the log at or below the checkpoint the reanchor placed that
+-- statelog_consumed doesn't name, so what operators evicted, readmitted and re-anchored between
+-- the copy the log came back from and the reanchor. WHEN IT GOES: with its row, as 0249 says.
+-- The reanchor that removes a row lists again what of it is still at or below its own
+-- checkpoint, so no list is carried on.
+--
+-- A snapshot copies this table with the checkpoint and statelog_consumed, so a node that adopts
+-- one answers as its donor does.
+ALTER TABLE statelog_reanchored ADD COLUMN taken_over TEXT NOT NULL DEFAULT '[]';

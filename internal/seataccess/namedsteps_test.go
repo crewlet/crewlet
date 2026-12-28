@@ -3,7 +3,6 @@ package seataccess_test
 import (
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
 	"github.com/crewlet/crewlet/internal/seataccess/seataccesstest"
 )
@@ -28,26 +27,26 @@ func TestThePlanHandsTheLanesOptionsToAVendorThatNamesItsLevels(t *testing.T) {
 	in := seataccess.SeatInput{
 		Seat: seataccess.SeatRef{Handle: "sre"},
 		Want: map[seataccess.Lane]seataccess.Desired{
-			seataccess.LaneDatadog: {Enabled: true, Level: "role-1"},
+			robots: {Enabled: true, Level: "role-1"},
 		},
-		Options: map[seataccess.Lane]seataccess.Options{seataccess.LaneDatadog: {
-			Levels: []seataccess.Level{{ID: "role-1", Name: "Datadog Standard Role"}},
+		Options: map[seataccess.Lane]seataccess.Options{robots: {
+			Levels: []seataccess.Level{{ID: "role-1", Name: "Build"}},
 		}},
 	}
-	named := namingVendor{seataccesstest.NewVendor(integration.KindDatadog)}
+	named := namingVendor{seataccesstest.NewVendor(robotsKind)}
 	plan, err := seataccess.Plan(named, in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	steps := plan[seataccess.LaneDatadog]
-	if len(steps) != 1 || steps[0].Text != "Create it as Datadog Standard Role" {
+	steps := plan[robots]
+	if len(steps) != 1 || steps[0].Text != "Create it as Build" {
 		t.Fatalf("steps = %+v", steps)
 	}
-	plain, err := seataccess.Plan(seataccesstest.NewVendor(integration.KindDatadog), in)
+	plain, err := seataccess.Plan(seataccesstest.NewVendor(robotsKind), in)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plain[seataccess.LaneDatadog]) == 0 {
+	if len(plain[robots]) == 0 {
 		t.Fatal("a vendor drawing without Options drew nothing")
 	}
 }

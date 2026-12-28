@@ -1,7 +1,7 @@
 // The hold client a run's own node script asks the engine through how the run
 // ends where its main agent leaves work running, one copy for each such script
-// (opencode_over.js, kimi_driver.js, qwen_helper.mjs, pi_hold.mjs), written beside it in the box
-// (holdclient.go). It runs the note helper's hold client (`-adapter
+// (opencode_over.js, kimi_driver.js, qwen_helper.mjs, pi_hold.mjs,
+// copilot_hold.mjs), written beside it in the box (holdclient.go). It runs the note helper's hold client (`-adapter
 // hold-stdio`, whose lines internal/notehelper's holdstdio.go gives) for as
 // long as the run goes on, and starts it again where it exits: a box that
 // never starts one reports nothing, and the engine ends it as silent.
@@ -63,6 +63,27 @@ export function commandName(line, env = process.env) {
   }
   return boundedName(command)
 }
+
+// turnOpenings keeps when each turn of a run's main agent opened, for the engine to
+// tell what the agent's choice was made for (internal/notehelper's turnage.go). A
+// TURN IS FROM REST TO REST, however many requests it makes. of is the opening of
+// the turn that work begun at started belongs to, undefined where none is known:
+// such work is reported with no turn, which leaves it to the choice, as `dated`
+// has it. Every instant is one clock's, the box's, in milliseconds since 1970.
+export function turnOpenings() {
+  const openings = []
+  return {
+    // A whole millisecond, whatever the harness wrote: the helper takes no other.
+    opened(at = Date.now()) {
+      const ms = Math.floor(at)
+      if (Number.isFinite(ms) && ms > (openings.at(-1) ?? 0)) openings.push(ms)
+    },
+    of: (started) => openings.findLast((at) => at <= started),
+  }
+}
+
+// dated is a piece of work with the opening of the turn that started it.
+export const dated = (work, opened) => (opened === undefined ? work : { ...work, turn_opened_ms: opened })
 
 // unheardClock calls lost once a note given to the session has gone unheardMs
 // undelivered while not waiting: waiting says whether it waits behind a turn

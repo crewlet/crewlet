@@ -34,7 +34,7 @@
  *   template seat may share a name, and never a handle.
  */
 
-import type { HumanContactKey } from "~/protocol/index.ts";
+import type { HumanContact, HumanContactKey } from "~/protocol/index.ts";
 import type { DraftSeat, DraftUnit } from "./draft.ts";
 import { mintHandle, mintUnitKey } from "./identity.ts";
 import { mintKey, type KeySource } from "./keys.ts";
@@ -47,8 +47,6 @@ export const CONTACT_IDENTITIES: readonly {
 }[] = [
   { key: "slack_user_id", label: "Slack member ID" },
   { key: "atlassian_account_id", label: "Atlassian account ID" },
-  { key: "github_login", label: "GitHub login" },
-  { key: "gitlab_username", label: "GitLab username" },
 ];
 
 /** Who leads the units of the Established company template. */
@@ -272,14 +270,16 @@ export function templateIntent(options: TemplateOptions, keys: KeySource): Templ
 
   const roles: DraftSeat[] = [];
   if (founder && founderName && founderHandle) {
-    const contact = founder.value.trim();
+    const account = founder.value.trim();
+    const contact: HumanContact = {};
+    if (account) contact[founder.identity] = account;
     roles.push({
       key: mintKey(keys),
       data: {
         name: founderName,
         handle: founderHandle,
         kind: "human",
-        ...(contact ? { contact: { [founder.identity]: contact } } : {}),
+        ...(account ? { contact } : {}),
         ...(shape.top ? { manages: [handleOf(shape.top.name)] } : {}),
       },
     });

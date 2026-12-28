@@ -957,8 +957,8 @@ func TestOnlyARefusalWaitingCanClearCarriesAHint(t *testing.T) {
 // facts about the whole fleet are not. Every node appends to the one stream, so
 // a full log and a broker's own refusal (a sealed stream, a store out of
 // resources) refuse every node's barrier; a log one member stores takes every
-// barrier through that member's write, so its stall holds every node; and a
-// capacity window holds every node. Each code is named, so a new code is a
+// barrier through that member's write, so its stall holds every node; and the
+// maintenance mode is a whole fleet's. Each code is named, so a new code is a
 // decision this table must make, and a newer build's code is final.
 func TestOnlyAFleetWideRefusalIsFinalForEveryNode(t *testing.T) {
 	t.Parallel()
@@ -971,6 +971,7 @@ func TestOnlyAFleetWideRefusalIsFinalForEveryNode(t *testing.T) {
 		statelog.RefuseFloorUnknown:         true,
 		statelog.RefuseEvicted:              true,
 		statelog.RefuseBrokerUnreachable:    true,
+		statelog.RefuseStoreUnreadable:      true,
 		statelog.RefuseNoQuorum:             true,
 		statelog.RefuseWrongStream:          true,
 		statelog.RefuseTooStale:             true,
@@ -1321,26 +1322,48 @@ func TestAStaleReadRefusesPastTheBoundItAsksFor(t *testing.T) {
 	}
 }
 
-// A READINESS NOBODY COULD READ REFUSES `broker_unreachable`, NAMING WHY, at
-// every level, and after a wait as well as before one.
+// A READINESS NOBODY COULD READ REFUSES BY WHOSE FAILURE IT WAS, NAMING WHY, at
+// every level, and after a wait as well as before one: `store_unreadable` where
+// the provider marks its own database's, else `broker_unreachable`.
 //
 // The provider's failure is its own return, not a sentence in
 // [statelog.Health.Err]: folded into a zero health, the zero floor beside it
 // would be refused first as a floor never read, sending an operator to
 // coordination for a stream leader that stopped answering.
-func TestAnUnreadableReadinessRefusesBrokerUnreachable(t *testing.T) {
+//
+// Mutation: refuse either of the two places with a fixed code.
+func TestAnUnreadableReadinessRefusesByWhoseFailureItWas(t *testing.T) {
 	t.Parallel()
-	const why = "the stream's leader does not answer"
+	for name, tc := range map[string]struct {
+		err  error
+		why  string
+		want statelog.ReadRefusal
+	}{
+		"the broker's": {errors.New("the stream's leader does not answer"),
+			"the stream's leader does not answer", statelog.RefuseBrokerUnreachable},
+		"the database's": {fmt.Errorf("read the health: %w: %w", statelog.ErrStoreUnreadable,
+			errors.New("no such table")), "no such table", statelog.RefuseStoreUnreadable},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			refusesUnread(t, tc.err, tc.why, tc.want)
+		})
+	}
+}
+
+// refusesUnread is that case for one failure of the provider's.
+func refusesUnread(t *testing.T, failure error, why string, want statelog.ReadRefusal) {
+	t.Helper()
 	refusedFor := func(t *testing.T, err error, level statelog.ReadLevel) {
 		t.Helper()
 		var refusal *statelog.Refused
-		if !errors.As(err, &refusal) || refusal.Code != statelog.RefuseBrokerUnreachable ||
+		if !errors.As(err, &refusal) || refusal.Code != want ||
 			!strings.Contains(refusal.Detail, why) {
 			t.Fatalf("a %s read over an unreadable readiness = %v, want %q naming %q",
-				level, err, statelog.RefuseBrokerUnreachable, why)
+				level, err, want, why)
 		}
 	}
-	unread := func() (statelog.Health, error) { return statelog.Health{}, errors.New(why) }
+	unread := func() (statelog.Health, error) { return statelog.Health{}, failure }
 	db := newStubStore(t)
 	r, err := statelog.NewReader(statelog.ReaderDeps{
 		Domain: probeDomain{}, Spec: specOf(probeDomain{}), Mode: statelog.ModeNormal,
@@ -1802,11 +1825,9 @@ func TestAPointReadNamedByReferenceIsProbedWhereItResolves(t *testing.T) {
 
 // A NODE THAT PUBLISHES NOTHING APPENDS NO BARRIER.
 //
-// A barrier is a record on the log, and a node in maintenance or seal mode
-// exists so the logs hold still while a capacity window measures them (a
-// seal-mode acknowledgement is evidence because nothing on that node writes).
-// So a linearizable read there is refused `maintenance`, which neither a wait
-// nor another node clears (every node is in the window), while every level
+// A barrier is a record on the log, and a node in maintenance mode writes
+// none. So a linearizable read there is refused `maintenance`, which neither a
+// wait nor another node clears (every node is in that mode), while every level
 // appending nothing is answered.
 // The reader cannot be built with a read index, nor without naming its mode.
 func TestANodeThatPublishesNothingAppendsNoBarrier(t *testing.T) {
@@ -1827,7 +1848,7 @@ func TestANodeThatPublishesNothingAppendsNoBarrier(t *testing.T) {
 			Waiter: &stubWaiter{at: healthy().Position},
 		}
 	}
-	for _, mode := range []statelog.MaintenanceMode{statelog.ModeMaintenance, statelog.ModeSeal} {
+	for _, mode := range []statelog.MaintenanceMode{statelog.ModeMaintenance} {
 		if _, err := statelog.NewReader(deps(mode, index)); err == nil {
 			t.Errorf("a reader in %s mode was built over a read index, which "+
 				"appends", mode)

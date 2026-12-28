@@ -26,7 +26,7 @@ type SeatSteps struct{ On, Invite, Ready string }
 
 // seatStepPrefixes begin every seat goal's step id, and nothing else's: a
 // colon is no handle's ([agentSteps]' "seat-<handle>").
-var seatStepPrefixes = []string{"seat-on:", "seat-invite:", "seat-ready:"}
+var seatStepPrefixes = []string{"seat-on:", "seat-invite:", "seat-ready:", "seat-own:"}
 
 // SeatStepsOf are seat's step ids, KEYED BY THE AGENT, ITS LANE AND ITS
 // LEVEL: a goal for another agent or level is new steps, which inherit no
@@ -38,6 +38,13 @@ func SeatStepsOf(seat wire.PlanSeat) SeatSteps {
 	key := hex.EncodeToString(sum[:5])
 	return SeatSteps{On: seatStepPrefixes[0] + key, Invite: seatStepPrefixes[1] + key,
 		Ready: seatStepPrefixes[2] + key}
+}
+
+// ownStepID is the id of a step seat takes for itself at a module ([ownSteps]):
+// one of its file's, or a box of the agent's form, keyed as [SeatStepsOf] keys.
+func ownStepID(seat wire.PlanSeat, of string) string {
+	sum := sha256.Sum256([]byte(seat.Handle + "\x00" + seat.Lane + "\x00" + seat.Level + "\x00" + of))
+	return seatStepPrefixes[3] + hex.EncodeToString(sum[:5])
 }
 
 // IsSeatStep reports whether id is a seat goal's step, of any agent or level.
@@ -239,7 +246,7 @@ func seatSteps(in Input, name, where string) (on, invite, ready *step) {
 		if id.Status == seataccess.IdentityPreparing {
 			invite.Text = id.Said
 		} else {
-			invite.Browser = BrowserOf(invite.Outside, "")
+			invite.Browser = BrowserOf(in.Vendors, invite.Outside, "")
 		}
 		if !invite.done && id.Status != seataccess.IdentityNone && id.Status != seataccess.IdentityPreparing &&
 			id.Said != "" {

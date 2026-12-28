@@ -28,9 +28,11 @@ const refusedForNow = () =>
   new RestError(503, { error: "unavailable", detail: "Not yet." }, 2, true);
 
 const CARD: GrowthCard = {
-  act: "ad_spend",
+  act: "spend",
   product: "google_ads",
+  app: "Google Ads",
   tool: "google_ads_raise_budget",
+  does: "",
   account: {
     product: "google_ads",
     account: "123-456-7890",
@@ -63,6 +65,8 @@ const CARD: GrowthCard = {
   lapses_at: new Date(Date.now() + 3_600_000).toISOString(),
   moved: false,
   other_open_asks: 0,
+  sends: [],
+  files: [],
 };
 
 const WHOLE = {
@@ -150,7 +154,7 @@ test("a held growth call offers its card to decide on, never Always allow", asyn
         seat="growth"
         fixed
         approvers="admin"
-        act={"ad_spend" as DelegatedAct}
+        act={"spend" as DelegatedAct}
       />
     </ToastProvider>,
   );

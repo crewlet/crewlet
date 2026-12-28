@@ -32,9 +32,14 @@ func onArg(screen, param, arg, fallback string) screenOf {
 // seatAccessScreen is the agent's row on the Agents tab of the integration
 // whose lane a call of set_seat_access changes.
 func seatAccessScreen(a Args) (string, map[string]string, string) {
-	kind := string(seataccess.Lane(a.String("integration")).Kind())
+	kind := string(seataccess.Lane(integrationKey(a.String("integration"))).Kind())
 	return "integration-agent", map[string]string{"kind": kind, "handle": a.String("handle")},
 		"integrations"
+}
+
+// setupStepScreen is the form of the integration whose setup a step is of.
+func setupStepScreen(a Args) (string, map[string]string, string) {
+	return "integration-setup", map[string]string{"kind": integrationKey(a.String("integration"))}, "integrations"
 }
 
 // writeScreens are each curated write tool's screen.
@@ -59,10 +64,11 @@ var writeScreens = sync.OnceValue(func() map[string]screenOf {
 		"set_token_budget":          on("budgets"),
 		"update_company_principles": on("principles"),
 		"set_seat_access":           seatAccessScreen,
-		DoSetupStepTool:             onArg("integration-setup", "kind", "integration", "integrations"),
+		DoSetupStepTool:             setupStepScreen,
 		"post_chat_message":         onArg("chatlet", "id", "channel", "chatlet-activity"),
 		"reply_in_chat_thread":      onArg("chatlet", "id", "channel", "chatlet-activity"),
 		"send_direct_message":       on("chatlet-activity"),
+		HandOverTool:                on("chatlet-activity"),
 		"edit_chat_message":         onArg("chatlet", "id", "channel", "chatlet-activity"),
 		"delete_chat_message":       onArg("chatlet", "id", "channel", "chatlet-activity"),
 		"update_chat_room":          onArg("chatlet", "id", "channel", "chatlet-activity"),
@@ -106,6 +112,9 @@ var routeFamilies = sync.OnceValue(func() []struct {
 		{regexp.MustCompile(`^/worklet/([^/]+)`), "item", "id"},
 		{regexp.MustCompile(`^/doclet/pages/([^/]+)`), "page", "id"},
 		{regexp.MustCompile(`^/setup/integrations/([^/]+)`), "integration-setup", "kind"},
+		{regexp.MustCompile(`^/fleet/settings/([^/]+)`), "node-settings", "node"},
+		{regexp.MustCompile(`^/fleet/(?:restart|drain|stop|start)/([^/]+)`), "node", "node"},
+		{regexp.MustCompile(`^/fleet`), "nodes", ""},
 	}
 })
 

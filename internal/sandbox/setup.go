@@ -26,15 +26,14 @@ const DefaultSetupTimeout = 10 * time.Minute
 // SetupStep is one declarative provisioning unit applied to a fresh sandbox.
 //
 // A launch's steps come from company config, in order: providers.sandbox.setup,
-// then role.sandbox.setup. The engine ships none, git auth included: it gives
-// only what config cannot know, as generic run env (the LLM credentials,
-// CREWLET_AGENT_HANDLE, CREWLET_AGENT_EMAIL; tokens come from role.sandbox.env),
+// then role.sandbox.setup. The engine ships none: it gives only what config
+// cannot know, as generic run env (the LLM credentials, CREWLET_AGENT_HANDLE),
 // and commands run WITH that env, so a recipe maps it into its tool's shape.
 //
-// The exception is Gitlet, whose repositories a run is granted: the
-// `code_checkout` granting one hands the run the engine's [CodingSteps] to run
-// itself, never at launch, with [BoxGit]'s environment (ADR-0093) and the
-// run's credential in the file it names ([GitAccessStep]).
+// Git alone is the engine's to set up: at a host an integration signs it in to
+// ([Given.GitHosts]), and for Gitlet's repositories, whose [CodingSteps] a run is
+// handed as it is granted one, with [BoxGit]'s environment (ADR-0093) and its
+// credential in the file that names ([GitAccessStep]).
 type SetupStep struct {
 	// Name is a short identifier, used in logs and setup-failure errors.
 	Name string `yaml:"name" json:"name"`
@@ -158,6 +157,10 @@ func (e *SetupError) why() (Why, bool) {
 // to use it.
 const exitTempFail = 75
 
+// exitTimedOut is the status of a command a box stopped at its time limit, as
+// timeout(1) reports one.
+const exitTimedOut = 124
+
 // ApplySetup applies every step to a box, files then commands, in order: a
 // fresh box's provisioning, or a check box's git floor and checkout
 // ([Manager.AcquireBox]). Commands run WITH env, the harness's run env, so a
@@ -216,13 +219,9 @@ func ApplySetup(ctx context.Context, box Sandbox, steps []SetupStep, env map[str
 func EnvironmentBrief(workspace string, steps []SetupStep, servers map[string]MCPServer, browserBrief string) string {
 	lines := []string{
 		"\n## Your environment",
-		"You are running autonomously inside an isolated sandbox with your " +
-			"own shell, filesystem, and a full developer toolchain (git, " +
-			"language runtimes, build tools). Work directly here — there is no " +
-			"other machine to set up.",
-		"Your workspace is `" + workspace + "` (`$" + WorkspaceVar + "`), whatever directory you start in: each " +
-			"repository checked out for you is a directory in it, and a path you give a tool to read from this " +
-			"box counts from it.",
+		"This box is yours to work in: a shell and a developer toolchain (git, language runtimes, build tools).",
+		"Your workspace is `" + workspace + "` (`$" + WorkspaceVar + "`), whatever directory you start in: " +
+			"repositories checked out for you are in it, and a path you give a tool counts from it.",
 	}
 	for _, step := range steps {
 		if step.Brief != "" {
@@ -231,8 +230,7 @@ func EnvironmentBrief(workspace string, steps []SetupStep, servers map[string]MC
 	}
 	if len(servers) > 0 {
 		names := slices.Sorted(maps.Keys(servers))
-		lines = append(lines, "You also have these MCP tool servers connected: "+
-			strings.Join(names, ", ")+".")
+		lines = append(lines, "MCP servers connected: "+strings.Join(names, ", ")+".")
 		for _, name := range names {
 			if description := strings.TrimSpace(servers[name].Description); description != "" {
 				lines = append(lines, "`"+name+"`: "+description)

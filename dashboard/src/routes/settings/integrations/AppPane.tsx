@@ -19,15 +19,19 @@
  * header say what the change left without anybody pressing Check now.
  */
 
-import { GrowthProductSection, growthDetailsOf } from "~/components/growth/GrowthProduct.tsx";
+import { GrowthProductSection } from "~/components/growth/GrowthProduct.tsx";
+import { RecentChanges } from "~/components/growth/RecentChanges.tsx";
+import { SpendCapsSection } from "~/components/growth/SpendCaps.tsx";
+import { billedAccounts } from "~/components/growth/caps.ts";
 import { GROWTH_PRODUCTS } from "~/components/growth/words.ts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Callout, HeadingLevelProvider, Tabs } from "@crewlethq/ui";
+import { Button, Callout, HeadingLevelProvider, Section, Tabs } from "@crewlethq/ui";
 import { RotateCwGlyph } from "@crewlethq/icons/glyphs";
 import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { SetupForm, heldReason } from "../SetupForm.tsx";
-import { asSentence, listed } from "~/lib/format.ts";
+import { agentSection, agentSetupFor } from "./AgentSetup.tsx";
+import { listed } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
 import { href, useNavigator, useRoute } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
@@ -35,6 +39,7 @@ import {
   GOOGLE,
   agentArrivalOf,
   formOf,
+  isAgentForm,
   isGoogleProduct,
   tabOf,
   type IntegrationForm,
@@ -42,13 +47,9 @@ import {
 import { googlePlace, sharedGoogleIssue } from "./google.ts";
 import { GoogleAction, GoogleRelated, GoogleStepCallout } from "./GoogleProduct.tsx";
 import { WATCH_MS } from "../recheck.ts";
-import {
-  SetupPasses,
-  SurfaceDeliveries,
-  appHeading,
-  integrationFacts,
-  seatStepFor,
-} from "./catalogue.tsx";
+import { SetupPasses, SurfaceDeliveries, appHeading, integrationFacts } from "./catalogue.tsx";
+import { AnotherDialog } from "./Another.tsx";
+import { AtTheApp } from "./AtTheApp.tsx";
 import {
   agentsWaiting,
   connectionUnfinished,
@@ -57,6 +58,7 @@ import {
   type Tool,
   type WaitingAgent,
 } from "./model.ts";
+import { Products, connectedProducts } from "./Products.tsx";
 import {
   actionName,
   BeforeYouStart,
@@ -196,7 +198,14 @@ export function AppPane({
 }) {
   const route = useRoute();
   const nav = useNavigator();
-  const askedTab = tabOf(route.query.get("tab"));
+  const module = tool.entry.module;
+  // WHAT CAN BE CONNECTED HERE: a product rests on a connection to its module alone.
+  const products =
+    module?.product === ""
+      ? (model.modules.data?.modules.find((m) => m.name === module.name)?.asks.products ?? [])
+      : [];
+  const resting = [...connectedProducts(model, tool.entry.key).values()].map((t) => t.entry.name);
+  const askedTab = tabOf(route.query.get("tab"), products.length > 0);
   const askedForm = formOf(route.query.get("edit"));
   // ONE AGENT ON AGENTS (`seat=`) and the sheet of its row asked for (`do=`).
   const askedSeat = route.query.get("seat");
@@ -258,10 +267,16 @@ export function AppPane({
       : nav.replace(route.path, { edit: intent === "rotate" ? "key" : "settings" });
   // A SAVE LANDS WHERE THE SETUP NOW STANDS (the bare address's default);
   // Cancel on the Settings tab's read view, or the landing before a connect.
+  // A MODULE'S SAVE LANDS ON SETTINGS, which say what is left at its app.
   const saved = useRef(false);
   const closeForm = () => {
-    const back: Record<string, string> =
-      saved.current || !tool.configured ? {} : { tab: "settings" };
+    const back: Record<string, string> = saved.current
+      ? module
+        ? { tab: "settings" }
+        : {}
+      : tool.configured
+        ? { tab: "settings" }
+        : {};
     saved.current = false;
     nav.replace(route.path, back);
   };
@@ -282,24 +297,29 @@ export function AppPane({
   // here so it lasts the page view rather than one opening of the form.
   const [stepsOpen, setStepsOpen] = useState<boolean | null>(null);
   const [checking, setChecking] = useState(false);
+  const [another, setAnother] = useState(false);
   const [refused, setRefused] = useState("");
   const access = useAccess(tool.configured ? tool.entry.key : null);
   // STABLE PROPS FOR THE ACCESS TABLE, which is `memo`: a closure made per
   // render drew every row again on each re-read of an unchanged reading.
   const accessReload = access.reload;
   const reloadAccess = useCallback(() => void accessReload({ quiet: true }), [accessReload]);
-  const replaceKey = useCallback(() => nav.replace(route.path, { edit: "key" }), [nav, route.path]);
-  const { guarded, managed } = model;
-  const stepFor = useMemo(() => seatStepFor(tool, { guarded, managed }), [tool, guarded, managed]);
   const data = access.data;
   const readOnly = useOperatorManaged(data);
-  // WHY A GROWTH PRODUCT'S ENTRIES SHOW BY ID (its connections' list unread),
-  // said once over the agents and in the chooser, where the IDs are.
-  const row = model.rows.get(tool.entry.key);
-  const scopeNote = useMemo(() => {
-    const unread = growthDetailsOf(row).connections.flatMap((c) => (c.unread ? [c.unread] : []));
-    return unread.length > 0 ? [...new Set(unread)].map(asSentence).join(" ") : undefined;
-  }, [row]);
+  const held = accessHold(model.managed, model.admin, readOnly);
+  const setupFor = useMemo(() => agentSetupFor(tool, held, readOnly), [tool, held, readOnly]);
+  // ONE AGENT'S FORM AT A MODULE stands in the table's place, once the answer
+  // that says who may change it is read.
+  const askedAgent = data && isAgentForm(route.query.get("edit")) ? arrive?.seat : undefined;
+  const agentForm = useMemo(() => {
+    const section = askedAgent && agentSection(tool, askedAgent, held, readOnly);
+    return section ? [section] : undefined;
+  }, [askedAgent, tool, held, readOnly]);
+  // THE ACCOUNTS A MODULE'S AGENTS MAY SPEND IN, as its app lists them.
+  const billed = useMemo(
+    () => billedAccounts((data?.options ?? []).flatMap((lane) => lane.spend_accounts ?? [])),
+    [data],
+  );
 
   // THE ROWS ARE READ AGAIN when a sync ends, since the engine checked the
   // integration before it let the sync end.
@@ -350,9 +370,22 @@ export function AppPane({
             },
           ]
         : []),
+      ...(module?.base
+        ? [
+            {
+              label: "Connection",
+              value: model.byKey.get(module.base)?.entry.name ?? module.base,
+              path: ["company", "integrations", module.base],
+              query: { tab: "products" },
+            },
+          ]
+        : []),
     ];
-  }, [off, tool, model, counts, googleRow]);
+  }, [off, tool, model, counts, googleRow, module]);
 
+  // THE ENGINE REFUSES IT TOO: a product would have nothing to work with.
+  const staying =
+    model.managed ?? (resting.length > 0 ? `Disconnect ${andList(resting)} first.` : undefined);
   const header = (
     <ObjectHeader
       {...appHeading(tool.entry, 36)}
@@ -366,15 +399,25 @@ export function AppPane({
           ) : (
             !open && <PrimaryAction tool={tool} model={model} onOpen={setOpen} />
           )}
+          {module && !module.product && tool.configured && (
+            <Button
+              size="small"
+              variant="secondary"
+              disabledReason={model.managed ?? undefined}
+              onClick={() => !model.managed && setAnother(true)}
+            >
+              Connect another
+            </Button>
+          )}
           {/* A GOOGLE PRODUCT IS TURNED OFF ON THE GOOGLE PAGE, and Google Cloud
               disconnects with Google itself. */}
           {tool.configured && !googleRow && (
             <Button
               size="small"
               variant="danger"
-              disabledReason={model.managed ?? undefined}
+              disabledReason={staying}
               onClick={() => {
-                if (!model.managed) onDisconnect();
+                if (!staying) onDisconnect();
               }}
             >
               Disconnect
@@ -435,17 +478,18 @@ export function AppPane({
   const kinds = tool.entry.surfaces
     .filter((s) => tool.sections.some((x) => x.tool.key === s.key))
     .map((s) => s.key);
-  const held = accessHold(model.managed, model.admin, readOnly);
-  // THE SHARED-KEY NOTICE IS SAID ONCE: the access answer's, with its repair,
-  // rather than again as the loop's finding. AND AN AGENT'S OWN WAIT IS SAID
-  // ON ITS ROW, with the step's own control, so the list above the agents
-  // holds what is wrong with the integration itself.
+  // AN AGENT'S OWN WAIT IS SAID ON ITS ROW, with the step's own control, so the
+  // list above the agents holds what is wrong with the integration itself.
   // AND A GOOGLE STEP IS SAID ONCE, by the callout that links to Google.
   const issues = tool.issues.filter(
-    (i) =>
-      !i.seat &&
-      !(data?.notice && i.kind === "credential_shared") &&
-      !(googleRow && sharedGoogleIssue(i, googleRow)),
+    (i) => !i.seat && !(googleRow && sharedGoogleIssue(i, googleRow)),
+  );
+  const wrong = issues.length > 0 && (
+    <div className="int-issues">
+      {issues.map((issue, at) => (
+        <IssueRow key={`${issue.key}:${at}`} tool={tool} issue={issue} onFix={setOpen} />
+      ))}
+    </div>
   );
   const waitsOnGoogle = googleRow?.state === "waits";
   // ONLY WHERE A PASS RUNS: a tool whose accounts are made by hand has no
@@ -454,6 +498,13 @@ export function AppPane({
   return (
     <>
       {header}
+      {another && module && (
+        <AnotherDialog
+          to={{ module: module.name }}
+          title={`Connect another ${tool.sections[0]?.tool.module?.title ?? tool.entry.name}`}
+          onClose={() => setAnother(false)}
+        />
+      )}
       {/* THE TAB BAR AND ITS PANEL, one step apart (`.tab-detail`). */}
       <div className="tab-detail">
         <Tabs
@@ -467,13 +518,13 @@ export function AppPane({
               label: "Agents",
               // THE AGENTS THAT ARE ON, said once the access answer has.
               ...(counts ? { count: counts.on } : {}),
-              ...(tool.issues.length > 0 ||
-              (counts?.waiting ?? 0) > 0 ||
-              waiting.length > 0 ||
-              data?.notice
+              ...(tool.issues.length > 0 || (counts?.waiting ?? 0) > 0 || waiting.length > 0
                 ? { marker: { tone: "warning" as const, label: "Needs attention" } }
                 : {}),
             },
+            ...(products.length > 0
+              ? [{ value: "products", label: "Products", count: resting.length }]
+              : []),
             { value: "activity", label: "Activity" },
             { value: "settings", label: "Settings" },
           ]}
@@ -510,7 +561,26 @@ export function AppPane({
         )}
         {/* A TAB'S SECTIONS HEAD ONE LEVEL UNDER THE PAGE'S TITLE. */}
         <HeadingLevelProvider level={3}>
-          {tab === "agents" && (
+          {tab === "products" && (
+            <div className="int-tab">
+              <Products tool={tool} products={products} model={model} />
+            </div>
+          )}
+          {tab === "agents" && agentForm && (
+            <div className="int-tab">
+              <SetupForm
+                key={askedAgent}
+                sections={agentForm}
+                title={tool.entry.name}
+                onClose={() => nav.replace(route.path, { tab: "agents" })}
+                onDone={() => {
+                  model.watch();
+                  reloadAccess();
+                }}
+              />
+            </div>
+          )}
+          {tab === "agents" && !agentForm && (
             <div className="int-tab">
               {/* AN UNFINISHED CONNECTION LEADS WITH ITS NEXT STEP: no agent
                 can be given access through it yet. */}
@@ -541,13 +611,7 @@ export function AppPane({
                 />
               )}
               {googleRow && place && <GoogleStepCallout row={googleRow} place={place} />}
-              {issues.length > 0 && (
-                <div className="int-issues">
-                  {issues.map((issue) => (
-                    <IssueRow key={issue.key} tool={tool} issue={issue} onFix={setOpen} />
-                  ))}
-                </div>
-              )}
+              {wrong}
               {!unfinished && !waitsOnGoogle && (
                 <QueryState
                   error={access.code}
@@ -564,9 +628,7 @@ export function AppPane({
                       readOnly={readOnly}
                       avatarOf={model.avatarOf}
                       onAnswer={access.adopt}
-                      onReplaceKey={replaceKey}
-                      stepFor={stepFor}
-                      scopeNote={scopeNote}
+                      setupFor={setupFor}
                       arrive={arrive}
                       settle={settleArrival}
                     />
@@ -596,6 +658,7 @@ export function AppPane({
             <div className="int-tab">
               {form || (
                 <>
+                  <AtTheApp tool={tool} />
                   {/* A GOOGLE PRODUCT KEEPS ITS OWN SECTIONS; its shared settings are Google's. */}
                   {!googleRow && (
                     <>
@@ -624,6 +687,27 @@ export function AppPane({
                     />
                   )}
                   {googleRow && <GoogleRelated row={googleRow} />}
+                  {module?.spend && (
+                    <SpendCapsSection
+                      kind={tool.entry.key}
+                      words={{
+                        product: tool.entry.name,
+                        note: module.spend.note,
+                        account: module.spend,
+                      }}
+                      accounts={billed}
+                      unlisted={data?.options.find((lane) => lane.spend_unlisted)?.spend_unlisted}
+                    />
+                  )}
+                  {module?.asks && (
+                    <Section spacing="tight" title="Recent agent changes">
+                      <RecentChanges
+                        product={tool.entry.key}
+                        accounts={new Map(billed.map((account) => [account.id, account]))}
+                        said
+                      />
+                    </Section>
+                  )}
                   <DocsLink tool={tool} />
                 </>
               )}

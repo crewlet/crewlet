@@ -63,22 +63,17 @@ func checklistSchema() map[string]any {
 	}
 	return map[string]any{
 		"type": "object",
-		"description": "ONE change to the item's checklists. add_list {name, " +
-			"items?}; remove_list {list}; rename_list {list, name}; add_item " +
-			"{list, name, assignee?}; remove_item {item}; rename_item {item, " +
-			"name}; set_done {item, done}; assign_item {item, assignee} " +
-			"(\"\" for nobody). Lists and items are named by the ids " +
-			GetWorkItemTool + " shows; the change is applied to the checklists as " +
-			"they are when it lands, so somebody else's tick in the meantime " +
-			"is kept.",
+		"description": "add_list {name, items}, rename_list {list, name}, remove_list {list}, add_item " +
+			"{list, name, assignee}, rename_item {item, name}, set_done {item, done}, assign_item {item, " +
+			"assignee}, remove_item {item}. " + GetWorkItemTool + " shows the ids.",
 		"properties": map[string]any{
 			"op":       map[string]any{"type": "string", "enum": ops},
-			"list":     map[string]any{"type": "string", "description": "The checklist's id."},
-			"item":     map[string]any{"type": "string", "description": "The checklist item's id."},
+			"list":     map[string]any{"type": "string"},
+			"item":     map[string]any{"type": "string"},
 			"name":     map[string]any{"type": "string"},
-			"items":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "add_list only: the new list's first items, in order."},
+			"items":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 			"done":     map[string]any{"type": "boolean"},
-			"assignee": map[string]any{"type": "string", "description": "A seat's handle."},
+			"assignee": map[string]any{"type": "string", "description": "A handle."},
 		},
 		"required": []any{"op"},
 	}

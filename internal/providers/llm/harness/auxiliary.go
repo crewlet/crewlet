@@ -1,6 +1,7 @@
 package harness
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -39,6 +40,9 @@ type auxiliary struct {
 	// credential is a command handed or printing a credential — the
 	// credential store's import and exports — captured in memory on linux.
 	credential bool
+	// limit bounds a command that may be the harness's first start in its home
+	// ([Provider.startLimit]), 0 for [auxiliaryTimeout].
+	limit time.Duration
 }
 
 // runAuxiliary runs one auxiliary command and returns its stdout. NOTHING IT WAS
@@ -54,14 +58,14 @@ type auxiliary struct {
 // [auxiliaryUnfinishedError] checked before the exit its kill made; non-zero, an
 // [auxiliaryExitError]; exit 0 not seen to its end, unfinished (a truncated login).
 func (p *Provider) runAuxiliary(ctx context.Context, a auxiliary) (string, error) {
-	command := string(p.profile.Binary) + " " + strings.Join(a.args, " ")
+	command, limit := string(p.profile.Binary)+" "+strings.Join(a.args, " "), cmp.Or(a.limit, auxiliaryTimeout)
 	res, err := run(ctx, invocation{
 		binary:     p.profile.Binary,
 		args:       a.args,
 		stdin:      a.stdin,
 		dir:        a.dir,
 		env:        a.env,
-		timeout:    auxiliaryTimeout,
+		timeout:    limit,
 		grace:      p.termGrace,
 		outDir:     a.outDir,
 		setting:    p.stateSetting(),
@@ -70,7 +74,7 @@ func (p *Provider) runAuxiliary(ctx context.Context, a auxiliary) (string, error
 		janitor:    &p.janitor,
 	})
 	switch {
-	case err == nil && !res.timedOut && res.exitCode == 0 && res.unfinished() == "":
+	case err == nil && !res.timedOut && res.ExitCode == 0 && res.Unfinished() == "":
 		// Ran to the end — whatever the caller's context did meanwhile,
 		// since what it was waiting for is done. A document past the
 		// bound is not here: the cut is among unfinished's reasons, and a
@@ -81,39 +85,40 @@ func (p *Provider) runAuxiliary(ctx context.Context, a auxiliary) (string, error
 	case err != nil:
 		return "", err
 	default:
-		return "", auxiliaryFailure(command, res, a.stdin)
+		return "", auxiliaryFailure(command, res, a.stdin, limit)
 	}
-	return res.stdout, nil
+	return res.Stdout, nil
 }
 
 // auxiliaryFailure is the error for a command that ran and did not succeed —
 // timed out, exited non-zero, or exited 0 without being seen to its end — with
 // its stderr scrubbed of what it was handed on stdin and what it printed
 // ([scrubAuxiliary]).
-func auxiliaryFailure(command string, res *rawResult, stdin string) error {
-	stderr := scrubAuxiliary(res.stderr, stdin, res.stdout)
+func auxiliaryFailure(command string, res *rawResult, stdin string, limit time.Duration) error {
+	stderr := scrubAuxiliary(res.Stderr, stdin, res.Stdout)
 	switch {
-	case res.cut != nil:
-		return &auxiliaryUnfinishedError{command: command, why: res.unfinished(), stderr: stderr}
+	case res.Cut != nil:
+		return &auxiliaryUnfinishedError{command: command, why: res.Unfinished(), stderr: stderr}
 	case res.timedOut:
-		return &auxiliaryTimeoutError{command: command, stderr: stderr}
-	case res.exitCode != 0:
-		return &auxiliaryExitError{command: command, code: res.exitCode, stderr: stderr}
+		return &auxiliaryTimeoutError{command: command, limit: limit, stderr: stderr}
+	case res.ExitCode != 0:
+		return &auxiliaryExitError{command: command, code: res.ExitCode, stderr: stderr}
 	default:
-		return &auxiliaryUnfinishedError{command: command, why: res.unfinished(), stderr: stderr}
+		return &auxiliaryUnfinishedError{command: command, why: res.Unfinished(), stderr: stderr}
 	}
 }
 
 // auxiliaryTimeoutError is an auxiliary command that ran past
-// [auxiliaryTimeout] and was stopped.
+// its limit and was stopped.
 type auxiliaryTimeoutError struct {
 	command string
+	limit   time.Duration
 	// stderr is already scrubbed.
 	stderr string
 }
 
 func (e *auxiliaryTimeoutError) Error() string {
-	return fmt.Sprintf("%s did not finish within %s%s", e.command, auxiliaryTimeout, stderrDetail(e.stderr))
+	return fmt.Sprintf("%s did not finish within %s%s", e.command, e.limit, stderrDetail(e.stderr))
 }
 
 // Unwrap makes the timeout a [context.DeadlineExceeded], the one fact every
@@ -144,7 +149,7 @@ func (e *auxiliaryExitError) Error() string {
 // failure an exit is, a local harness that did not answer usably.
 type auxiliaryUnfinishedError struct {
 	command string
-	// why is [rawResult.unfinished], which repeats nothing the command was
+	// why is [childrun.Result.Unfinished], which repeats nothing the command was
 	// handed or printed.
 	why string
 	// stderr is already scrubbed.

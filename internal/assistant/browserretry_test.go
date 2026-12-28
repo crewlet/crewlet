@@ -29,14 +29,14 @@ const guessed = "I didn't make a new key because the key made a moment ago alrea
 // or drop the retry's words, and this fails.
 func TestARetriedRunReadsThePageAfreshNotAnEarlierRunsWords(t *testing.T) {
 	t.Parallel()
-	f, card := goalBrowserRig(t, keyPlan,
+	f, card := goalBrowserRig(t, fileKeyPlan,
 		evals.Call("r0", catalog.BrowserReadTool, map[string]any{}),
 		end("e0", wire.PlanRunNotDone, guessed), evals.Say(guessed),
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
 		evals.Call("a1", catalog.BrowserActTool, map[string]any{"snapshot_id": uuid.NewString(),
 			"action": "click", "ref": 7}),
 		end("e1", wire.PlanRunDone, "New key made and downloaded."), evals.Say("The new key is made."))
-	page := &wire.BrowserReport{URL: ascKeysURL, Title: "Integrations",
+	page := &wire.BrowserReport{URL: metaUsersURL, Title: "Integrations",
 		Outline: "- main\n  - row \"Key made today Revoked\"\n  - button \"Generate\" [ref=7]"}
 	runStep(t, f, card, "first", "make-key", page, &wire.BrowserReport{})
 	if s := stepOf(planNow(t, f, card, "r0"), "make-key"); s.Run == nil || s.Run.Outcome != wire.PlanRunNotDone {
@@ -45,7 +45,7 @@ func TestARetriedRunReadsThePageAfreshNotAnEarlierRunsWords(t *testing.T) {
 
 	asked := len(f.Model.Requests())
 	runStep(t, f, card, "retry", "make-key", page,
-		&wire.BrowserReport{URL: ascKeysURL, Title: "Integrations", Ready: []string{"AuthKey_NEW1234567.p8"}},
+		&wire.BrowserReport{URL: metaUsersURL, Title: "Integrations", Ready: []string{"AuthKey_NEW1234567.p8"}},
 		&wire.BrowserReport{})
 	requests := f.Model.Requests()
 	if len(requests) <= asked {
@@ -54,9 +54,8 @@ func TestARetriedRunReadsThePageAfreshNotAnEarlierRunsWords(t *testing.T) {
 	told := requestsText(requests[asked])
 	for _, want := range []string{"This step ran in the browser once before in this conversation, " +
 		"the last run ending not done", "history, not a fact about now",
-		"Read the page first and decide from what it shows now",
-		"a reason to do the job again, never a reason to stop",
-		"never for a guess about what might happen"} {
+		"Read the page first", "again where an earlier attempt's result no longer stands",
+		"never on a guess"} {
 		if !strings.Contains(told, want) {
 			t.Errorf("the retry was not told %q:\n%s", want, told)
 		}
@@ -79,12 +78,12 @@ func TestAFirstRunIsToldNoEarlierRun(t *testing.T) {
 		end("e1", wire.PlanRunAlready, "Nothing to revoke."), evals.Say("Nothing to do."))
 	asked := len(f.Model.Requests())
 	runStep(t, f, card, "revoke", "revoke-old",
-		&wire.BrowserReport{URL: ascKeysURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: metaUsersURL, Title: "Integrations", Outline: "- main"}, &wire.BrowserReport{})
 	question := requestsText(f.Model.Requests()[asked])
 	switch {
 	case strings.Contains(question, "ran in the browser"):
 		t.Errorf("a first run was told of an earlier run:\n%s", question)
-	case !strings.Contains(question, "Read the page first and decide from what it shows now"):
+	case !strings.Contains(question, "Read the page first"):
 		t.Errorf("a first run was not told to decide on the page as it is:\n%s", question)
 	}
 }
@@ -97,7 +96,7 @@ func TestAFirstRunIsToldNoEarlierRun(t *testing.T) {
 func TestARetriedRunsAddedStepStillWaitsForContinue(t *testing.T) {
 	t.Parallel()
 	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second team",
-		"kind": "outside", "open": map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+		"kind": "outside", "open": map[string]any{"integration": "meta_ads", "place": "system_users"},
 		"verify": "Only the new key is active in the second team."}
 	f, card := goalBrowserRig(t, revokePlan,
 		evals.Call("r0", catalog.BrowserReadTool, map[string]any{}),
@@ -105,7 +104,7 @@ func TestARetriedRunsAddedStepStillWaitsForContinue(t *testing.T) {
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
 		adjust("j1", map[string]any{"add": []any{second}, "reason": "finding the old key in a second team"}),
 		end("e1", wire.PlanRunDone, "Old key revoked in the first team."), evals.Say("Revoked."))
-	page := &wire.BrowserReport{URL: ascKeysURL, Title: "Integrations", Outline: "- main"}
+	page := &wire.BrowserReport{URL: metaUsersURL, Title: "Integrations", Outline: "- main"}
 	runStep(t, f, card, "first", "revoke-old", page, &wire.BrowserReport{})
 	runStep(t, f, card, "retry", "revoke-old", page, &wire.BrowserReport{})
 	if answer, _ := lastToolAnswer(f, "j1"); answer.Failed {

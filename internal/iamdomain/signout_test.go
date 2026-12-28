@@ -1,6 +1,7 @@
 package iamdomain_test
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"slices"
@@ -31,7 +32,7 @@ func TestTheSessionsALogoutEndsAreReadAtTheLogsEnd(t *testing.T) {
 		lineage := uuid.Must(uuid.NewV7()).String()
 		if err := rig.draining(func() error {
 			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
-				Lineage: lineage, Person: person, IssuerSession: under,
+				Lineage: lineage, Person: person, IssuerSession: under, Proof: rig.proved(person),
 				AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().UTC().Add(time.Hour)),
 				OpID:              "session:" + lineage,
 			})
@@ -127,7 +128,7 @@ func TestALogoutEndsSessionsFromBeforeAReanchor(t *testing.T) {
 		lineage := uuid.Must(uuid.NewV7()).String()
 		if err := rig.draining(func() error {
 			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
-				Lineage: lineage, Person: person,
+				Lineage: lineage, Person: person, Proof: rig.proved(person),
 				AbsoluteExpiresAt: fleettime.StoredDeadline(time.Now().UTC().Add(time.Hour)),
 				OpID:              "session:" + lineage,
 			})
@@ -223,6 +224,34 @@ func TestASessionIsClosedOnce(t *testing.T) {
 	}
 }
 
+// A SESSION SIGNED OUT ON THE LOG IS NOT CLOSED ON ROWS THAT DON'T HOLD IT YET: the
+// close a replacement begins with is decided while the sign-out is on its way here,
+// and is refused as ended, so nothing replaces a session its person signed out of.
+//
+// Mutation: publish a close without arbitrating it on the session.
+func TestAReplacedSessionSignedOutMeanwhileIsNotClosedAgain(t *testing.T) {
+	t.Parallel()
+	rig := newWriteRig(t)
+	person := enrolForSessions(t, rig)
+	lineage := rig.openSession(person, time.Now().UTC().Add(time.Hour))
+	asked := 0
+	meanwhile := func(ctx context.Context, _ *iamdomain.Reader) error {
+		if asked++; asked > 1 {
+			return nil
+		}
+		_, err := rig.writer.CloseSession(ctx, lineage, person, "signed out", operationKey())
+		return err
+	}
+	err := rig.during(func() error {
+		_, err := rig.writer.Judged(rig.reader(t), meanwhile).CloseSession(t.Context(), lineage, person,
+			"replaced after confirming it's them", operationKey())
+		return err
+	})
+	if !errors.Is(err, iamdomain.ErrSessionEnded) || asked != 2 {
+		t.Errorf("the close = %v after %d snapshots, want it refused as ended on the second", err, asked)
+	}
+}
+
 // A LOGOUT ENDS A SESSION ANOTHER NODE STILL HONOURS: a session whose deadline
 // another node stamped is left off the list only once it has passed at the
 // earliest the fleet's time can be, so a node measured forty minutes ahead,
@@ -240,7 +269,7 @@ func TestALogoutEndsASessionAnotherNodeStillHonours(t *testing.T) {
 	if err := rig.draining(func() error {
 		_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
 			Lineage: lineage, Person: person, AbsoluteExpiresAt: fleettime.StoredDeadline(deadline),
-			OpID: "session:" + lineage,
+			OpID: "session:" + lineage, Proof: rig.proved(person),
 		})
 		return err
 	}); err != nil {

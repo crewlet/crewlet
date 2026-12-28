@@ -958,6 +958,13 @@ func TestEveryRunThePayloadClassTakesIsWellFormed(t *testing.T) {
 	r := rand.New(rand.NewPCG(9, 9))
 	const bytesOf = "ABCDabcd0189+/-_=.\\"
 	run := []byte(mediaPayload(53, mediaMinBytes))
+	// THE MEBIBYTE EVERY STRING BEGINS WITH IS READ ONCE, and each string's
+	// own end from there: the strings differ in their last bytes alone, and
+	// reading the whole of each took minutes under the race detector.
+	const shared = mediaMinBytes - 8
+	var begun mediaRun
+	begun.begin()
+	begun.feed(run[:shared])
 	taken := 0
 	for range 4000 {
 		tail := make([]byte, r.IntN(6))
@@ -965,9 +972,8 @@ func TestEveryRunThePayloadClassTakesIsWellFormed(t *testing.T) {
 			tail[i] = bytesOf[r.IntN(len(bytesOf))]
 		}
 		text := append(append([]byte(nil), run[:mediaMinBytes-r.IntN(8)]...), tail...)
-		var m mediaRun
-		m.begin()
-		m.feed(text)
+		m := begun
+		m.feed(text[shared:])
 		if !m.payload() {
 			continue
 		}

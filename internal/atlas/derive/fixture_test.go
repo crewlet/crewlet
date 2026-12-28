@@ -13,13 +13,6 @@ import (
 // in an answer by this prefix alone.
 const Canary = "atlas-canary-"
 
-// awsConnection is a stack output for the slug acme in us-east-2.
-const awsConnection = "arn:aws:rolesanywhere:us-east-2:123456789012:trust-anchor/0f0e0d0c-0b0a-4908-8706-050403020100," +
-	"arn:aws:rolesanywhere:us-east-2:123456789012:profile/00010203-0405-4607-8809-0a0b0c0d0e0f," +
-	"arn:aws:iam::123456789012:role/crewlet/acme/crewlet-acme-provisioner," +
-	"arn:aws:rolesanywhere:us-east-2:123456789012:profile/10010203-0405-4607-8809-0a0b0c0d0e0f," +
-	"arn:aws:iam::123456789012:role/crewlet/acme/crewlet-acme-broker"
-
 // AcmeCompany is a company that connects every integration the engine knows,
 // declares its servers, tool servers, models and sandbox, and hosts its code
 // on Gitlet: what the settings alone tell the atlas.
@@ -29,22 +22,9 @@ func AcmeCompany() *config.Company {
 	in.Slack = &config.Slack{}
 	in.Jira = &config.Jira{CloudID: "11111111-2222-4333-8444-555555555555", SiteURL: "https://acme.atlassian.net"}
 	in.Confluence = &config.Confluence{CloudID: "11111111-2222-4333-8444-555555555555"}
-	in.GitHub = &config.GitHub{Enabled: true,
-		Provisioning: &config.GitHubProvisioning{Org: "acme", Repos: []string{"acme/api", "web"}}}
-	in.GitLab = &config.GitLab{Enabled: true, URL: "https://gitlab.acme.example",
-		Provisioning: &config.GitLabProvisioning{Group: "platform", Projects: []string{"platform/infra"}}}
-	in.Datadog = &config.Datadog{Enabled: true, Provisioning: &config.DatadogProvisioning{Site: "us5.datadoghq.com"}}
-	in.Cloudflare = &config.Cloudflare{Enabled: true, Provisioning: &config.CloudflareProvisioning{
-		AccountID: "0123456789abcdef0123456789abcdef", Zones: []string{"acme.example", "Acme-Status.example."}}}
-	in.Expo = &config.Expo{Enabled: true, Provisioning: &config.ExpoProvisioning{AccountName: "acme"}}
-	in.DigitalOcean = &config.DigitalOcean{Provisioning: &config.DigitalOceanProvisioning{Team: "acme"}}
-	in.Scaleway = &config.Scaleway{Enabled: true,
-		Provisioning: &config.ScalewayProvisioning{OrganizationID: "A1B2C3D4-0000-4000-8000-000000000001"}}
 	in.GoogleCloud = &config.GoogleCloud{Enabled: true,
 		Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-prod"}}
 	in.Atlassian = &config.Atlassian{OrgID: "a1b2c3d4-e5f6-4a7b-8c9d-0e1f2a3b4c5d"}
-	in.AWS = &config.AWS{Enabled: true, Provisioning: &config.AWSProvisioning{Slug: "acme", HomeRegion: "us-east-2",
-		Regions: []string{"us-east-2", "eu-west-1"}, Connection: awsConnection}}
 	in.SSH = &config.SSH{Enabled: true, Hosts: []config.SSHHost{
 		{ID: "web-1", Address: "9.9.9.9", Containers: true},
 		{ID: "db-1", Address: "10.0.0.5", Port: 2222},

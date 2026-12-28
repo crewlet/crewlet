@@ -49,12 +49,14 @@ func (h *harness) syncOn(t *testing.T, c *config.Company, n node, at time.Time) 
 	}
 }
 
-// settlingCompany is sre on Datadog at level, with Datadog's server bound,
+// settlingCompany is sre on the robots at level, with Slack's server bound, as
+// whose lane the cases read the tool: a module's is always the engine's own,
 // so its tool reads live once nothing settles.
 func settlingCompany(level string) *config.Company {
-	c := company(&config.RoleDatadog{Enabled: yes(), Role: level})
-	c.MCPServers = []config.MCPServer{{Name: "datadog", Transport: config.TransportHTTP,
-		URL: "https://mcp.datadoghq.com/v1/mcp", Shared: org.Off()}}
+	c := company(&config.RoleConnection{Enabled: yes(), Level: level})
+	c.MCPServers = []config.MCPServer{{Name: "slack", Transport: config.TransportHTTP,
+		URL: "https://mcp.slack.example.com/", Shared: org.Off(),
+		SeatCredentials: []config.SeatCredential{{Kind: "slack", Key: "Authorization"}}}}
 	return c
 }
 
@@ -70,14 +72,14 @@ func TestASettlingIsNeverClearedEarlyOnAnotherNode(t *testing.T) {
 	t.Parallel()
 	const why, window = "the vendor is still applying the grant", 10 * time.Minute
 	c := settlingCompany("a")
-	want, _ := seataccess.DesiredOf(&c.Roles[0], dd)
+	want, _ := seataccess.DesiredOf(c, &c.Roles[0], robots)
 	late := 4 * fleettime.WindowClockErr
 	for _, stamp := range nodes() {
 		h := newHarness()
 		h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{
 			seataccess.OpCreate: {Reason: why, Until: at.Add(stamp.skew).Add(window)}}
 		h.syncOn(t, c, stamp, at)
-		lane := h.record(t).Lanes[dd]
+		lane := h.record(t).Lanes[robots]
 		for _, judge := range nodes() {
 			for name, tc := range map[string]struct {
 				at     time.Time
@@ -87,7 +89,7 @@ func TestASettlingIsNeverClearedEarlyOnAnotherNode(t *testing.T) {
 				"a nanosecond before the window ends": {at.Add(window - time.Nanosecond), seataccess.ToolWaiting, why},
 				"four caps past it":                   {at.Add(window + late), seataccess.ToolLive, ""},
 			} {
-				tool, reason := seataccess.ToolOf(c, "sre", dd, want, lane.Observed, lane.Settling, judge.clock(tc.at))
+				tool, reason := seataccess.ToolOf(c, seataccess.LaneSlack, want, lane.Observed, lane.Settling, judge.clock(tc.at))
 				if tool != tc.tool || reason != tc.reason {
 					t.Errorf("synced on %+v, judged on %+v %s: tool %q (%q), want %q (%q)",
 						stamp, judge, name, tool, reason, tc.tool, tc.reason)
@@ -111,13 +113,13 @@ func TestASettlingIsConvertedOnceAtReceipt(t *testing.T) {
 	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{
 		seataccess.OpCreate: {Reason: "applying", Until: at.Add(ahead.skew).Add(10 * time.Minute)}}
 	h.syncOn(t, c, ahead, at)
-	minted := h.record(t).Lanes[dd].Settling
+	minted := h.record(t).Lanes[robots].Settling
 	if minted == nil || !minted.Until.Equal(seataccess.SettleClock(ahead.clock(at)).DeadlineIn(10*time.Minute)) {
 		t.Fatalf("the receiving node recorded %+v, want its own reading plus the vendor's ten minutes", minted)
 	}
 	h.v.Settle = nil
 	h.syncOn(t, c, behind, at.Add(time.Minute))
-	if kept := h.record(t).Lanes[dd].Settling; kept == nil || !kept.Until.Equal(minted.Until) {
+	if kept := h.record(t).Lanes[robots].Settling; kept == nil || !kept.Until.Equal(minted.Until) {
 		t.Errorf("a quiet pass on another node recorded %+v, want %s kept as minted", kept, minted.Until.Shown())
 	}
 }
@@ -133,12 +135,12 @@ func TestALaneKeepsTheSettlingThatEndsLast(t *testing.T) {
 	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{
 		seataccess.OpCreate: {Reason: "granting", Until: at.Add(10 * time.Minute)}}
 	h.syncOn(t, settlingCompany("a"), node{}, at)
-	grant := h.record(t).Lanes[dd].Settling
+	grant := h.record(t).Lanes[robots].Settling
 
 	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{
 		seataccess.OpLevel: {Reason: "changing", Until: at.Add(time.Minute).Add(3 * time.Minute)}}
 	h.syncOn(t, settlingCompany("b"), node{}, at.Add(time.Minute))
-	if got := h.record(t).Lanes[dd].Settling; got == nil || got.Reason != "granting" || !got.Until.Equal(grant.Until) {
+	if got := h.record(t).Lanes[robots].Settling; got == nil || got.Reason != "granting" || !got.Until.Equal(grant.Until) {
 		t.Fatalf("after a quicker change the lane waits on %+v, want the grant's %+v", got, grant)
 	}
 
@@ -146,7 +148,7 @@ func TestALaneKeepsTheSettlingThatEndsLast(t *testing.T) {
 		seataccess.OpLevel: {Reason: "changing", Until: at.Add(2 * time.Minute).Add(20 * time.Minute)}}
 	h.syncOn(t, settlingCompany("a"), node{}, at.Add(2*time.Minute))
 	want := seataccess.SettleClock(node{}.clock(at.Add(2 * time.Minute))).DeadlineIn(20 * time.Minute)
-	if got := h.record(t).Lanes[dd].Settling; got == nil || got.Reason != "changing" || !got.Until.Equal(want) {
+	if got := h.record(t).Lanes[robots].Settling; got == nil || got.Reason != "changing" || !got.Until.Equal(want) {
 		t.Errorf("after a longer change the lane waits on %+v, want the change's to %s", got, want.Shown())
 	}
 }
@@ -161,17 +163,17 @@ func TestALaneTurnedOffRecordsItsSettling(t *testing.T) {
 	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{
 		seataccess.OpCreate: {Reason: "granting", Until: at.Add(10 * time.Minute)}}
 	h.syncOn(t, settlingCompany("a"), node{}, at)
-	off := company(&config.RoleDatadog{Enabled: no(), Role: "a"})
+	off := company(&config.RoleConnection{Enabled: no(), Level: "a"})
 	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{
 		seataccess.OpDisable: {Reason: "disabling", Until: at.Add(time.Minute).Add(20 * time.Minute)}}
 	h.syncOn(t, off, node{}, at.Add(time.Minute))
-	lane := h.record(t).Lanes[dd]
+	lane := h.record(t).Lanes[robots]
 	disabled := seataccess.SettleClock(node{}.clock(at.Add(time.Minute))).DeadlineIn(20 * time.Minute)
 	if lane.Settling == nil || lane.Settling.Reason != "disabling" || !lane.Settling.Until.Equal(disabled) {
 		t.Fatalf("the lane turned off recorded %+v, want its disable's settling", lane.Settling)
 	}
-	want, _ := seataccess.DesiredOf(&off.Roles[0], dd)
-	if tool, _ := seataccess.ToolOf(off, "sre", dd, want, lane.Observed, lane.Settling,
+	want, _ := seataccess.DesiredOf(off, &off.Roles[0], robots)
+	if tool, _ := seataccess.ToolOf(off, seataccess.LaneSlack, want, lane.Observed, lane.Settling,
 		fleetAt(at.Add(time.Minute))); tool != seataccess.ToolOff {
 		t.Errorf("the tool of a lane turned off reads %q, want off", tool)
 	}
@@ -191,7 +193,7 @@ func TestAStepThatFailsAfterItsWriteKeepsItsSettling(t *testing.T) {
 	h.v.Refuse = map[seataccess.Op]*seataccess.Refusal{
 		seataccess.OpCreate: {Said: "the vendor's read-back did not show the grant"}}
 	h.syncOn(t, settlingCompany("a"), node{}, at)
-	lane := h.record(t).Lanes[dd]
+	lane := h.record(t).Lanes[robots]
 	if lane.Sync == nil || lane.Sync.Outcome != seataccess.OutcomeFailed {
 		t.Fatalf("the lane's sync is %+v, want it failed: the case's own premise", lane.Sync)
 	}

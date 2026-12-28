@@ -92,9 +92,15 @@ type OfferRequest struct {
 
 	// Need is, per domain, the lowest position an artefact must name to
 	// be usable: one below the higher of the stream's first surviving
-	// sequence and the published trim floor. An offer below it names a
-	// resume point whose records are already gone.
+	// sequence and the published trim floor, or the last of the records the
+	// log lost from inside it that the joiner needs, or that only rows hold
+	// now ([OfferRequest.Lost]), where that is higher.
 	Need map[string]uint64 `json:"need"`
+
+	// Lost is, for each log that lost records the joiner's rows applied, the last of
+	// them: an artefact that stops before it would replace what may be their last copy.
+	// THE JOINER'S OWN, to tell that refusal from a floor's: a donor reads it in Need.
+	Lost map[string]uint64 `json:"-"`
 
 	// Generations is, per domain, the generation the joiner's live stream
 	// is on. An artefact from another generation names a different
@@ -143,8 +149,18 @@ type Offer struct {
 	Holds map[string]bool `json:"holds,omitempty"`
 }
 
-// lacks is the logs of the request whose newest record this offer doesn't say it holds.
-func (o Offer) lacks(req OfferRequest) []string { return notHeld(req.Holding, o.Holds) }
+// lacks is the logs of which this offer isn't shown to hold what the joiner's rows do:
+// their newest record, or those the log lost since. Sorted.
+func (o Offer) lacks(req OfferRequest) []string {
+	out := notHeld(req.Holding, o.Holds)
+	for name, last := range req.Lost {
+		if o.Manifest.Domains[name].Seq < last {
+			out = append(out, name)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
 
 // notHeld is the logs asked about that held doesn't answer for, sorted.
 func notHeld(asked map[string]AskedRecord, held map[string]bool) []string {
@@ -244,7 +260,8 @@ func (o Offer) Usable(req OfferRequest, build map[string]Registered, known []str
 				name, pos.StreamCreatedAt.UTC().Format(time.RFC3339Nano),
 				created.UTC().Format(time.RFC3339Nano))
 		}
-		if need, named := req.Need[name]; named && pos.Seq < need {
+		// What it lacks of [OfferRequest.Lost] is refused by [Offer.lacks].
+		if need, named := req.Need[name]; named && pos.Seq < need && pos.Seq >= req.Lost[name] {
 			return fmt.Errorf("%s names position %d and this node needs at least "+
 				"%d — an artefact below the floor resumes at records that are "+
 				"already gone", name, pos.Seq, need)
@@ -286,6 +303,11 @@ type DonorDeps struct {
 	// ([HoldsConsumed]). Required: a donor that can't say keeps every joiner it is
 	// asked by out.
 	Holds func(ctx context.Context, asked map[string]AskedRecord) (map[string]bool, error)
+
+	// Short is told of an ask this node's artefact is too old for, on a log both
+	// are on one generation of: without it the asking node waits for the next one,
+	// up to the snapshot interval away. Nil tells nobody. It must not block.
+	Short func(OfferRequest)
 
 	// MaxTransfers bounds how many fetches this node streams at once; zero
 	// takes [DefaultMaxTransfers]. Each transfer holds a goroutine, an open
@@ -536,6 +558,9 @@ func (d *Donor) answerOffer(ctx context.Context, msg *nats.Msg) {
 				"detail", "whether this node's rows hold what the asking node's do "+
 					"couldn't be read, so it doesn't take the snapshot and asks again")
 		}
+		if err == nil && d.deps.Short != nil && m.short(req) {
+			d.deps.Short(req)
+		}
 	}
 	body, err := json.Marshal(answer)
 	if err != nil {
@@ -547,6 +572,19 @@ func (d *Donor) answerOffer(ctx context.Context, msg *nats.Msg) {
 		d.log.WarnContext(ctx, "statelog_snapshot_offer_failed",
 			"node", d.deps.NodeID, "error", err.Error())
 	}
+}
+
+// short reports an artefact below what req needs of a log at its own generation: one
+// taken later covers it, where one of another generation is another history's.
+func (m Manifest) short(req OfferRequest) bool {
+	for name, need := range req.Need {
+		pos, named := m.Domains[name]
+		gen, asked := req.Generations[name]
+		if named && pos.Seq < need && (!asked || gen == pos.Generation) {
+			return true
+		}
+	}
+	return false
 }
 
 // stream sends the artefact the fetch names to the deliver subject its body

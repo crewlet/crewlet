@@ -21,18 +21,18 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// A WAKE'S RELATION IS DECIDED BY IDENTITY ALONE, the first that holds: the
-// run's requester, a lead of the seat by the chart (an agent seat or a person,
-// never a credential), outside the company (an actor the registry resolved to
-// nobody, whoever wrote the words it carries), else a colleague. An outside
-// writer whose display name is the requester's handle is outside; a write for
-// the requester under another pin is its writer's as they are, and says so;
-// one under the run's pin is the requester's, and its header says its writer
-// wrote it for them, never that they are whom the turn works for.
+// A WAKE'S RELATION IS DECIDED BY IDENTITY ALONE, the first that holds: another run
+// of the seat, whomever it wrote for; the run's requester, an outsider by their email
+// thread alone; a lead of the seat by the chart (a seat or a person, never a credential,
+// nor one writing for an outsider); outside the company (an actor the registry resolved to
+// nobody, whoever wrote the words it carries); else a colleague.
+// A display name decides nothing. A write for the requester under another pin is its
+// writer's as they are, and says so; one under the run's pin is the requester's, and
+// its header says its writer wrote it for them, never that they are them.
 //
 // Mutation: compare the display name with the requester, ask the chart for a
-// credential, keep another pin's carrier, decide outside by the words' label,
-// or render the carried write as the requester, and a case goes red.
+// credential, keep another pin's carrier, decide outside by the words' label or the
+// seat's own run after the requester, or render the carried write as the requester.
 func TestAWakesRelationIsDecidedByIdentityAlone(t *testing.T) {
 	t.Parallel()
 	r := newChartRig(t)
@@ -46,6 +46,8 @@ func TestAWakesRelationIsDecidedByIdentityAlone(t *testing.T) {
 	colleague := provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustColleague}
 	external := provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustExternal}
 	stranger := types.CanonicalIdentity{ExternalID: "U0STRANGER", Platform: "slack", DisplayName: "lead"}
+	outsiders := sandbox.PendingRun{AgentHandle: "swe", ConversationKey: bob.Login, WorkingFor: bob}
+	emailer := types.CanonicalIdentity{ExternalID: "bob@example.com", Platform: types.EmailSource, DisplayName: "Bob"}
 	for _, tc := range []struct {
 		name     string
 		run      sandbox.PendingRun
@@ -54,6 +56,12 @@ func TestAWakesRelationIsDecidedByIdentityAlone(t *testing.T) {
 		want     steer.Relation
 		otherPin bool
 	}{
+		{"another run of the seat", run, wakeOrigin{ownRun: true}, colleague, steer.RelationOwnRun, false},
+		{"another run of the seat writing for the requester", pinned,
+			wakeOrigin{ownRun: true, workingFor: chiefUnder(iam.GrantWorklet)}, colleague, steer.RelationOwnRun,
+			false},
+		{"another run of the seat writing for the requester under another pin", pinned,
+			wakeOrigin{ownRun: true, workingFor: chiefUnder()}, colleague, steer.RelationOwnRun, true},
 		{"the requester", run, wakeOrigin{requester: "lead"}, colleague, steer.RelationRequester, false},
 		{"a person who leads the seat", run, wakeOrigin{requester: "boss"}, colleague, steer.RelationLead, false},
 		{"an agent seat that leads it", run, wakeOrigin{requester: "chief"}, colleague, steer.RelationLead, false},
@@ -79,6 +87,17 @@ func TestAWakesRelationIsDecidedByIdentityAlone(t *testing.T) {
 			true},
 		{"a colleague writing for the requester under another pin", pinned,
 			wakeOrigin{requester: "ceo", workingFor: chiefUnder()}, colleague, steer.RelationColleague, true},
+		{"the outsider the run works for", outsiders, wakeOrigin{sender: emailer, workingFor: bob}, external,
+			steer.RelationRequester, false},
+		{"a colleague writing for that outsider", outsiders, wakeOrigin{requester: "ceo", workingFor: bob},
+			colleague, steer.RelationRequester, false},
+		{"another outsider", outsiders, wakeOrigin{sender: emailer, workingFor: mia}, external,
+			steer.RelationOutside, false},
+		{"an outsider the run does not work for", run, wakeOrigin{sender: emailer, workingFor: bob}, external,
+			steer.RelationOutside, false},
+		{"a lead writing for an outsider the run does not work for", run, wakeOrigin{requester: "boss",
+			sender: types.CanonicalIdentity{Handle: "boss"}, workingFor: bob}, colleague, steer.RelationColleague,
+			false},
 		{"a write for the requester under the run's pin", pinned,
 			wakeOrigin{requester: "ceo", workingFor: chiefUnder(iam.GrantWorklet)}, colleague,
 			steer.RelationRequester, false},
@@ -334,7 +353,7 @@ func TestASeatsOwnOutcomeAndTheEnginesRecordAreStatedAsSuch(t *testing.T) {
 		}
 		msg := prompts.WakeMessage(w, provenance.NewBoundary(), "chat:C1")
 		if !strings.HasPrefix(msg, prompts.WakeHeadOpen+tc.heading+prompts.WakeHeadClose) ||
-			strings.Contains(msg, "a colleague in the company") || strings.Contains(msg, "is whom this turn works for") {
+			strings.Contains(msg, "is a colleague") || strings.Contains(msg, "is whom this turn works for") {
 			t.Errorf("%s is not headed as %q's own record:\n%s", tc.name, tc.heading, msg)
 		}
 	}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/queuetest"
 )
 
 // unansweredRead is a read the broker did not answer within its bound, as a
@@ -20,21 +21,22 @@ var unansweredRead = pullAnswer{refusal: fmt.Errorf("%w (scripted)", errUnanswer
 
 // A DRAIN A READ THE BROKER DID NOT ANSWER ENDED DISPATCHES NOTHING MORE, and
 // what it held comes back in the next drain, its deliveries unspent (lane.go in
-// internal/queue). Each case fails the read a lane conformance case stands on,
-// over two drains of scripted mailboxes: the lane's before the next partition,
-// while the person's message waits there; the topic's tail after the lane gave
-// the person's message, its follow-up waiting on the topic; and the lane's at
-// the drain's start, past which the topic is not read.
+// internal/queue). Each case fails one read over two drains of scripted mailboxes:
+// the lane's before the next partition, a person's message waiting there; the
+// topic's tail, their follow-up waiting there; the lane's at the drain's start;
+// and the topic's first with some mail in hand, and one in an open window, each
+// before the message that belongs with what came.
 //
-// Mutation: dispatch past a failed read (log it and go on), and each case's
-// order breaks; Nak what the drain held, and the kept message's delivery is
-// spent.
+// Mutation: dispatch past a failed read, and each case's order breaks; Nak what
+// the drain held, and the kept message's delivery is spent.
 func TestADrainAReadFailedDispatchesNothingMore(t *testing.T) {
 	t.Parallel()
 	cases := map[string]struct {
 		lane, topic func(m map[string]*answeredMsg) []pullAnswer
 		want        [][]string
 		kept        string
+		// window is the drain's, half of it gone with each read of the topic.
+		window time.Duration
 	}{
 		"the_lane_before_the_next_partition": {
 			lane: func(m map[string]*answeredMsg) []pullAnswer {
@@ -67,6 +69,29 @@ func TestADrainAReadFailedDispatchesNothingMore(t *testing.T) {
 			},
 			want: [][]string{{"person"}, {"background-0"}},
 		},
+		"the_first_with_some_mail_in_hand": {
+			lane: func(m map[string]*answeredMsg) []pullAnswer {
+				return []pullAnswer{{}, {delivered: []mail{m["person"]}}, {}}
+			},
+			topic: func(m map[string]*answeredMsg) []pullAnswer {
+				return []pullAnswer{{delivered: []mail{m["followup"]}, refusal: unansweredRead.refusal},
+					{delivered: []mail{m["background-0"]}}, {}}
+			},
+			want: [][]string{{"followup", "person"}, {"background-0"}},
+			kept: "followup",
+		},
+		"one_in_an_open_window": {
+			lane: func(m map[string]*answeredMsg) []pullAnswer {
+				return []pullAnswer{{}, {delivered: []mail{m["person"]}}, {}}
+			},
+			topic: func(m map[string]*answeredMsg) []pullAnswer {
+				return []pullAnswer{{delivered: []mail{m["followup"]}}, unansweredRead,
+					{delivered: []mail{m["background-0"]}}, {}}
+			},
+			want:   [][]string{{"followup", "person"}, {"background-0"}},
+			kept:   "followup",
+			window: time.Minute,
+		},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -77,7 +102,9 @@ func TestADrainAReadFailedDispatchesNothingMore(t *testing.T) {
 				"background-1": conversationMsg(t, "background-1", "background-1", 3, 2, false),
 				"person":       conversationMsg(t, "person", "direct", 4, 3, true),
 			}
-			a := spacingAttachment(t, &scriptedConsumer{t: t, answers: c.topic(m)})
+			clock := &queuetest.Clock{}
+			a := spacingAttachment(t, &scriptedConsumer{t: t, answers: c.topic(m), clock: clock, step: c.window / 2})
+			a.q.cfg.clock = clock
 			a.lane = &scriptedConsumer{t: t, answers: c.lane(m)}
 			var got [][]string
 			h := func(_ context.Context, evs []*events.Event) queue.Result {
@@ -89,7 +116,7 @@ func TestADrainAReadFailedDispatchesNothingMore(t *testing.T) {
 				return queue.Ack()
 			}
 			key := func(ev *events.Event) string { c, _ := ev.Payload["conversation"].(string); return c }
-			opts := queue.DefaultBatchOptions()
+			opts := queue.NewBatchOptions(c.window.Seconds(), queue.DefaultBatchOptions().EffectiveMaxBatch())
 			for range 2 {
 				a.dispatchBatch(t.Context(), a.drain(t.Context(), opts), h, key, opts)
 			}

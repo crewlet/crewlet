@@ -11,7 +11,7 @@ import (
 
 // answering is a session whose Options answers scope as given, whatever the
 // document says: the shape of a session that restates its vendor's reach
-// wrongly, as App Store Connect's once did with no app list.
+// wrongly.
 type answering struct {
 	scope []string
 	open  bool
@@ -34,12 +34,9 @@ func (answering) Apply(context.Context, seataccess.ApplyInput) (seataccess.StepR
 func listingCompany() *config.Company {
 	return &config.Company{
 		Integrations: config.Integrations{
-			GitLab: &config.GitLab{Provisioning: &config.GitLabProvisioning{Projects: []string{"acme/api"}}},
-			GitHub: &config.GitHub{Provisioning: &config.GitHubProvisioning{Repos: []string{"acme/web"}}},
 			SSH: &config.SSH{Enabled: true, Hosts: []config.SSHHost{{ID: "api-1"}},
 				Provisioning: &config.SSHProvisioning{CertificateAuthority: "${SSH_CA}"}},
 			GoogleCloud:     &config.GoogleCloud{Enabled: true, Provisioning: &config.GoogleCloudProvisioning{IdentityProject: "acme-identity"}},
-			AppStoreConnect: &config.AppStoreConnect{Enabled: true},
 			AppleAds:        &config.AppleAds{Enabled: true, AdAccounts: []string{"4567"}},
 			MetaAds:         &config.MetaAds{Enabled: true, AdAccounts: []string{"act_1234"}},
 			AdSense:         &config.AdSense{Enabled: true, Accounts: []string{"pub-1234567890123456"}},
@@ -58,7 +55,6 @@ func listingCompany() *config.Company {
 func openCompany() *config.Company {
 	c := listingCompany()
 	i := &c.Integrations
-	i.GitLab.Provisioning.Projects, i.GitHub.Provisioning.Repos = nil, nil
 	i.AppleAds.AdAccounts, i.MetaAds.AdAccounts = nil, nil
 	i.AdSense.Accounts, i.AdMob.Accounts, i.GoogleAnalytics.Properties = nil, nil, nil
 	i.GoogleAds.Customers, i.GooglePlay.Apps, i.SearchConsole.Sites = nil, nil, nil
@@ -74,8 +70,8 @@ func openCompany() *config.Company {
 // the document alone is read through its real session too.
 //
 // Mutation: drop WithReach from ReadOptions, and every document lane takes its
-// session's word, and App Store Connect's own session, which names no reach,
-// refuses every app of a company naming none (the sync's refusal this fixed).
+// session's word, so a session that names no reach refuses everything a company
+// naming none may reach.
 func TestEveryLanesOfferAgreesWithItsReach(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()

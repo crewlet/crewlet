@@ -12,7 +12,7 @@
  *   confirmation of who you are (D10); the transport asks for it when the
  *   engine refuses.
  * - THE REMOVAL of one agent's account, allowed only once it is off (D1).
- * - GITHUB'S PERMISSIONS for one agent, edited into the draft in GitHub's own
+ * - THE APP'S PERMISSIONS for one agent, edited into the draft in the vendor's own
  *   words, so the row stays at one size.
  * - ONE AGENT'S SCOPE (repositories, projects, spaces, channels, servers),
  *   ticked from what the connection reaches and edited into the draft, so the
@@ -72,7 +72,7 @@ import type {
   AccessPlanAnswer,
   AccessSeat,
   AccessStep,
-  GitHubAccess,
+  PermissionLevel,
 } from "~/contract/access.ts";
 import type { AgentAvatar } from "~/lib/avatar.ts";
 import { handleLabel } from "~/lib/seats.ts";
@@ -87,6 +87,7 @@ import {
   type PlacedRefusal,
 } from "~/lib/seatAccess/api.ts";
 import {
+  closedTo,
   changeSummary,
   grantWords,
   lanesOf,
@@ -102,7 +103,7 @@ import {
   takesTyped,
   type Lane,
 } from "./logic.ts";
-import { GITHUB_ACCESS_NAMES, laneWords } from "./words.ts";
+import { PERMISSION_LEVEL_NAMES, laneWords } from "./words.ts";
 
 /**
  * What changes on one agent's lane, as labels and values. Turning the lane on
@@ -110,7 +111,7 @@ import { GITHUB_ACCESS_NAMES, laneWords } from "./words.ts";
  */
 function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow[] {
   const out: ChangeListRow[] = [];
-  const access = laneWords(lane.key).access;
+  const access = laneWords(lane).access;
   if (from.enabled !== to.enabled) {
     if (!to.enabled) return out;
     // TURNED ON: what it is turned on with.
@@ -118,12 +119,12 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
       out.push({ kind: "fact", label: access, value: levelName(lane, to.level) });
     for (const perm of lane.permissions ?? []) {
       const held = to.permissions?.[perm.key];
-      if (held) out.push({ kind: "fact", label: perm.name, value: GITHUB_ACCESS_NAMES[held] });
+      if (held) out.push({ kind: "fact", label: perm.name, value: PERMISSION_LEVEL_NAMES[held] });
     }
     if (scopeApplies(lane, to))
       out.push({
         kind: "fact",
-        label: laneWords(lane.key).scope?.noun ?? "Scope",
+        label: laneWords(lane).scope?.noun ?? "Scope",
         value: scopeWords(lane, to.scope),
       });
     return out;
@@ -144,14 +145,14 @@ function rows(lane: Lane, from: AccessDesired, to: AccessDesired): ChangeListRow
       out.push({
         kind: "changed",
         label: perm.name,
-        from: GITHUB_ACCESS_NAMES[a],
-        to: GITHUB_ACCESS_NAMES[b],
+        from: PERMISSION_LEVEL_NAMES[a],
+        to: PERMISSION_LEVEL_NAMES[b],
       });
   }
   if (scopeApplies(lane, to) && scopeWords(lane, from.scope) !== scopeWords(lane, to.scope)) {
     out.push({
       kind: "changed",
-      label: laneWords(lane.key).scope?.noun ?? "Scope",
+      label: laneWords(lane).scope?.noun ?? "Scope",
       from: scopeWords(lane, from.scope),
       to: scopeWords(lane, to.scope),
     });
@@ -290,7 +291,7 @@ function SeatReview({
       {changes.length > 0 && <ChangeList rows={changes} />}
       {off && (
         <Text variant="caption" tone="secondary">
-          {laneWords(lane.key).off}
+          {laneWords(lane).off}
         </Text>
       )}
       {steps ? (
@@ -342,7 +343,7 @@ export function ReviewDialog({
   //
   // THE PLAN NAMES THE REVISION IT WAS DRAWN FROM, the document as it stands
   // now. One the tab has not read means the document moved since the tab read
-  // it (the access migration writes one just after a first connect), and a
+  // it, and a
   // save sent with the tab's revision would be refused as stale. So the tab
   // reads again, keeping the draft, once per newer revision, and Save waits
   // for the plan drawn from the revision read.
@@ -566,7 +567,7 @@ export function RemoveDialog({
       onClose={onClose}
       onConfirm={onRemove}
     >
-      <p>{laneWords(lane.key).remove}</p>
+      <p>{laneWords(lane).remove}</p>
       <p className="t-caption">
         Turning {seat.name} on at {name} again later creates a new account with a new credential.
       </p>
@@ -593,7 +594,7 @@ export function RotateDialog({
       onClose={onClose}
       onConfirm={onRotate}
     >
-      <p>{laneWords(lane.key).rotate}</p>
+      <p>{laneWords(lane).rotate}</p>
     </SeatConfirm>
   );
 }
@@ -608,9 +609,10 @@ export function PermissionsDialog({
   seat: AccessSeat;
   lane: Lane;
   want: AccessDesired;
-  onChange: (key: string, access: "none" | GitHubAccess) => void;
+  onChange: (key: string, access: "none" | PermissionLevel) => void;
   onClose: () => void;
 }) {
+  const saved = seat.lanes[lane.key]?.desired.permissions;
   return (
     <Modal
       open
@@ -629,18 +631,28 @@ export function PermissionsDialog({
         fit
         items={(lane.permissions ?? []).map((perm) => [
           perm.name,
-          <SegmentedControl
-            key={perm.key}
-            size="sm"
-            semantics="radio"
-            label={`${seat.name}'s ${perm.name} permission`}
-            value={want.permissions?.[perm.key] ?? "none"}
-            onValueChange={(v) => onChange(perm.key, v as "none" | GitHubAccess)}
-            options={(perm.write_only
-              ? (["none", "write"] as const)
-              : (["none", "read", "write"] as const)
-            ).map((v) => ({ value: v, label: GITHUB_ACCESS_NAMES[v] }))}
-          />,
+          <Stack key={perm.key} gap={1}>
+            <SegmentedControl
+              size="sm"
+              semantics="radio"
+              label={`${seat.name}'s ${perm.name} permission`}
+              value={want.permissions?.[perm.key] ?? "none"}
+              onValueChange={(v) => onChange(perm.key, v as "none" | PermissionLevel)}
+              options={(perm.write_only
+                ? (["none", "write"] as const)
+                : (["none", "read", "write"] as const)
+              ).map((v) => ({
+                value: v,
+                label: PERMISSION_LEVEL_NAMES[v],
+                disabled: closedTo(perm, v, saved?.[perm.key]),
+              }))}
+            />
+            {perm.unavailable && (
+              <Text variant="caption" tone="secondary">
+                {marked(perm.unavailable)}
+              </Text>
+            )}
+          </Stack>,
         ])}
       />
     </Modal>
@@ -659,7 +671,6 @@ export function ScopeDialog({
   lane,
   want,
   refused,
-  note,
   onChange,
   onClose,
 }: {
@@ -668,12 +679,10 @@ export function ScopeDialog({
   want: AccessDesired;
   /** The engine's refusal of this seat's scope, said over the list until the draft changes. */
   refused?: string | undefined;
-  /** Why the entries show by identifier and not by name, said under the list's label. */
-  note?: string | undefined;
   onChange: (scope: string[]) => void;
   onClose: () => void;
 }) {
-  const words = laneWords(lane.key).scope;
+  const words = laneWords(lane).scope;
   const noun = (words?.noun ?? "Scope").toLowerCase();
   const singular = words?.singular ?? "entry";
   const held = want.scope ?? [];
@@ -690,8 +699,8 @@ export function ScopeDialog({
         `${c.label} ${c.value} ${c.description ?? ""}`.toLowerCase().includes(find),
       )
     : choices;
-  // A SEARCH IS NOT AN ENTRY: where the engine sends an entry's shape (an
-  // Apple ID's digits), a name typed to find one is never offered.
+  // A SEARCH IS NOT AN ENTRY: where the engine sends an entry's shape (a
+  // product number's digits), a name typed to find one is never offered.
   const typed =
     takesTyped(lane, term) && !choices.some((c) => c.value.toLowerCase() === find)
       ? term.trim()
@@ -717,8 +726,8 @@ export function ScopeDialog({
       ...(c.label !== c.value ? { id: c.value } : {}),
       ...(lane.scope_groups?.[c.value] ? { group: lane.scope_groups[c.value] } : {}),
     }));
-  // ENTRIES ARE CHOSEN BY NAME: where entries are IDs the vendor names (an
-  // Apple ID, a property's digits), are grouped or carry a second identifier,
+  // ENTRIES ARE CHOSEN BY NAME: where entries are IDs the vendor names (a
+  // customer ID, a property's digits), are grouped or carry a second identifier,
   // the list searches itself and is counted, with Choose all, and an entry it
   // does not list is added by its ID.
   const byName =
@@ -739,7 +748,6 @@ export function ScopeDialog({
           {refused ?? refusedScope(lane, want, seat.name)}
         </p>
       )}
-      {note && <p className="t-caption">{note}</p>}
     </>
   );
   const addWords = `Add ${one} by its ID`;

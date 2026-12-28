@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -846,11 +845,12 @@ type NewEnd struct {
 // after this, and a second end is [ErrTurnEnded]. With no row it writes an
 // ended row naming no object; with one it absorbs and dedupes the
 // conversation's ended rows (see the package doc), and each other conversation
-// it served reads the row from then on. An end naming another conversation or
-// another unit of work than the turn's row, or other conversations it could
-// not have served ([checkServed]), is [ErrInvalid]: the end is authoritative
-// for the turn's work key where its captures carried none, and contradicts
-// nothing they carried. ITS SCOPE IS THE SEAT: its apply reads and writes
+// it served reads the row from then on. An end naming no turn, or another
+// conversation or unit of work than the turn's row, is [ErrInvalid]: the end is
+// authoritative for the turn's work key where its captures carried none, and
+// contradicts nothing they carried. IT IS NEVER REFUSED FOR ITS DETAIL: a part no
+// record holds is left out ([NewEnd.fitted]) and said once the end landed.
+// ITS SCOPE IS THE SEAT: its apply reads and writes
 // other conversations' rows (package doc, "A turn serves every conversation
 // its run read").
 func (w *Writer) End(ctx context.Context, c Call, n NewEnd) (statelog.Result, error) {
@@ -860,31 +860,10 @@ func (w *Writer) End(ctx context.Context, c Call, n NewEnd) (statelog.Result, er
 	if err := checkTurn(n.Handle, n.Turn, n.ConversationKey, n.WorkKey); err != nil {
 		return statelog.Result{}, err
 	}
-	if err := n.Ending.Validate(); err != nil {
-		return statelog.Result{}, fmt.Errorf("%w: %w", ErrInvalid, err)
-	}
-	if !utf8.ValidString(n.Ask) {
-		return statelog.Result{}, invalid("the ask is not valid UTF-8")
-	}
-	if err := checkServed(n.Served, n.ConversationKey); err != nil {
-		return statelog.Result{}, err
-	}
-	if !executorkeep.WorkItemWithin(n.WorkItem) {
-		return statelog.Result{}, invalid("the work item %q is not a reference the log records: at most %d bytes, "+
-			"none of them one JSON escapes", n.WorkItem, executorkeep.WorkItemMaxBytes)
-	}
-	if !n.WorkedFor.Within() {
-		return statelog.Result{}, invalid("whom the turn worked for is not one the log records: %+v", *n.WorkedFor)
-	}
-	p := End{
-		Handle: n.Handle, Turn: n.Turn,
-		ConversationKey: n.ConversationKey, WorkKey: n.WorkKey,
-		AskExcerpt: executorkeep.Excerpt(n.Ask, AskExcerptMaxBytes), Ending: n.Ending.Fit(),
-		WorkItem: n.WorkItem, WorkedFor: n.WorkedFor, Served: slices.Clone(n.Served),
-	}
+	p, left := n.fitted()
 	subject := ConversationSubject(n.Handle, n.ConversationKey, n.Turn)
 	scope := seatScope(n.Handle)
-	return publish(ctx, w.publisher, request(subject, scope, c.OpID,
+	res, err := publish(ctx, w.publisher, request(subject, scope, c.OpID,
 		func(tx *sql.Tx, stamp statelog.Stamp) (statelog.Decision, error) {
 			removal, decideErr := decideEnd(ctx, tx, n)
 			if decideErr != nil {
@@ -896,6 +875,25 @@ func (w *Writer) End(ctx context.Context, c Call, n NewEnd) (statelog.Result, er
 			decided.Ending.Summary = nameableSummary(p.Ending.Summary, at)
 			return decision(stamp, c.By, subject, OpEnd, scope, c.OpID, decided, at)
 		}))
+	if err == nil && len(left) > 0 {
+		log.WarnContext(ctx, "executor_turn_end_shortened", "agent", n.Handle, "turn_id", n.Turn, "left_out", left,
+			"detail", "the turn's end is recorded without the parts named, each outside what a record of the "+
+				"executor log holds")
+	}
+	return res, err
+}
+
+// fitted is the end's record as this build writes it, and what was left out of
+// it: the applier's own rule ([End.held]) over words cut to their bounds.
+func (n NewEnd) fitted() (End, []executorkeep.Left) {
+	ending, left := n.Ending.Fitted()
+	p, more := End{
+		Handle: n.Handle, Turn: n.Turn,
+		ConversationKey: n.ConversationKey, WorkKey: n.WorkKey,
+		AskExcerpt: executorkeep.Excerpt(n.Ask, AskExcerptMaxBytes), Ending: ending,
+		WorkItem: n.WorkItem, WorkedFor: n.WorkedFor, Served: n.Served,
+	}.held()
+	return p, append(left, more...)
 }
 
 // nameableSummary is summary where an end decided at at may name it, and nil

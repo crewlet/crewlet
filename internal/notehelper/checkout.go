@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -31,16 +32,15 @@ import (
 
 // checkoutSpec is what a harness reads from a checkout's root and where a run
 // puts its copies: Instructions, the slots ([instructionSlot]), every slot's
-// text in order, within Limit, the harness's own bound on them in bytes (nil
-// where it has none); SkillDirs, the skill directories ([skillDirSlot]), an
-// earlier one's skill winning a name; Skills, the run's skills directory (""
-// copies none), and Copied, the file listing each skill copied there;
-// Reserved, the tags no repository takes; ImportInstructions, each instruction
-// file named as an import in place of its text ([rootImports]), Limit not
-// applying; SkillSep, what joins a copy's tag and skill ([skillName]);
-// FiringLimit, a nested firing's bound in bytes on all its checkouts'
-// instructions, frames counted, nil for none ([fitFiring]); Gated, the
-// harness's own code answering for each checkout ([checkoutGate]) on stdin.
+// text in order, within Limit, the harness's own bound in bytes (nil for none);
+// SkillDirs, the skill directories ([skillDirSlot]), an earlier one's skill
+// winning a name; Skills, the run's skills directory ("" copies none), and
+// Copied, the file listing each skill copied there; Reserved, the tags no
+// repository takes; ImportInstructions, each file named as an import in place of
+// its text ([importedInstructions]), Limit not applying, by from and outside;
+// SkillSep, what joins a copy's tag and skill ([skillName]); FiringLimit, a nested
+// firing's bound in bytes on all its checkouts' instructions, nil for none
+// ([fitFiring]); Gated, the harness's own answer for each checkout ([checkoutGate]).
 type checkoutSpec struct {
 	Instructions       []instructionSlot `json:"instructions"`
 	Limit              *int              `json:"limit,omitempty"`
@@ -50,8 +50,13 @@ type checkoutSpec struct {
 	Copied             string            `json:"copied,omitempty"`
 	Reserved           []string          `json:"reserved,omitempty"`
 	ImportInstructions bool              `json:"importInstructions,omitempty"`
-	SkillSep           skillSep          `json:"skillSep,omitempty"`
-	Gated              bool              `json:"gated,omitempty"`
+	// from is the directory the harness starts in, "" for the workspace, and outside
+	// whether an import from outside it loads there ([outsideImports]). Neither is on the
+	// wire.
+	from     string
+	outside  bool
+	SkillSep skillSep `json:"skillSep,omitempty"`
+	Gated    bool     `json:"gated,omitempty"`
 	// Staging is the name of the directory beside Skills its copies are built
 	// in where no rename leads there from the state ([copyStaging]), "" for none.
 	Staging string `json:"staging,omitempty"`
@@ -80,6 +85,7 @@ type checkoutSpec struct {
 	// ([checkoutStart.native]). Neither is on the wire.
 	native       string
 	nativeSkills []skillDirSlot
+	nativeText   bool
 }
 
 // skillSep is what joins a copy's tag and skill: `:` (the zero value), or `-`
@@ -105,7 +111,9 @@ func (s skillSep) String() string {
 // nested adapter that hands skills alone (its spec then names no instruction
 // file); Budget, the bound the sections share with what loads beside them (nil
 // for none); Skipped, lines for the run's skip log ([skippedLog]); RepoConfig,
-// for a harness that loads a checkout's own config only as a root it adds.
+// for a harness that loads a checkout's own config only as a root it adds;
+// Linked, for an importing spec, the directory where each linked checkout's
+// text stands in one of its own ([handDirectories]).
 // Workdir is the box's workspace, which every clone goes into: named, since a
 // harness may start elsewhere and its script with it ([workdir]).
 type launchConfig struct {
@@ -117,6 +125,7 @@ type launchConfig struct {
 	Budget           *launchBudget     `json:"budget,omitempty"`
 	Skipped          []string          `json:"skipped,omitempty"`
 	RepoConfig       *launchRepoConfig `json:"repoConfig,omitempty"`
+	Linked           string            `json:"linked,omitempty"`
 	checkoutSpec
 }
 
@@ -127,6 +136,9 @@ type launchConfig struct {
 type nestedConfig struct {
 	State   string `json:"state"`
 	Workdir string `json:"workdir"`
+	// Reads, for a start inside a checkout, is what a read in another one brings of its
+	// instructions (claudereads.go).
+	Reads []instructionSlot `json:"reads,omitempty"`
 	checkoutSpec
 	firing *firingBound
 }
@@ -137,10 +149,12 @@ const maxSkillDescription = 1024
 
 // handedCheckout is a checkout claimed: its name in the workspace,
 // its root, its instructions ("" for none), the files they were read from
-// (parts, as the core read them; files, as a gate names them), and the skills
-// copied for it.
+// (parts, as the core read them; files, as a gate names them), whether they
+// stand apart from the other checkouts' ([importedInstructions]), and the
+// skills copied for it.
 type handedCheckout struct {
 	name, root, text string
+	apart            bool
 	parts            []instructionPart
 	files            []string
 	skills           []handedSkill
@@ -207,6 +221,9 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 		(c.FiringLimit != nil && *c.FiringLimit < 0) {
 		return errors.New("the launch config names no state, no instruction file, or a negative limit or firingLimit")
 	}
+	if c.ImportInstructions && c.Linked == "" {
+		return errors.New("the launch config imports the instructions and names no directory for a linked checkout's")
+	}
 	if !c.SkillSep.Valid() {
 		return fmt.Errorf("the launch config's skillSep %q is neither %q nor %q", c.SkillSep, ":", "-")
 	}
@@ -255,10 +272,26 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 		return err
 	}
 	keepSkipped(c.State, c.Skipped, stderr)
+	c.outside = c.ImportInstructions && outsideImports(work, getenv)
 	launchSpec, roots := c.checkoutSpec, []string(nil)
 	var start *checkoutStart
-	starts := c.RepoConfig != nil && handedForms[c.RepoConfig.Harness].starts
+	var form handedForm
+	if c.RepoConfig != nil {
+		form = handedForms[c.RepoConfig.Harness]
+	}
+	starts, asRules, listed := form.starts, c.RepoConfig != nil && !form.starts && !form.inside, ""
 	switch {
+	case form.inside:
+		if start, listed, err = c.RepoConfig.startInside(c.State, work, c.First, getenv, stderr); err != nil {
+			return err
+		}
+		if start != nil {
+			if launchSpec.from, err = filepath.EvalSymlinks(filepath.Join(work, start.name)); err != nil {
+				return err
+			}
+			launchSpec.outside = outsideImports(launchSpec.from, getenv)
+		}
+		launchSpec = start.native(c.RepoConfig.Harness, launchSpec)
 	case starts:
 		if start, err = c.RepoConfig.startIn(ctx, c.State, work, c.First, getenv(gitURLVar), stderr); err != nil {
 			return err
@@ -275,7 +308,7 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 	if err != nil {
 		return err
 	}
-	if c.RepoConfig != nil && !starts {
+	if asRules {
 		// HANDED AS RULE FILES, never as one section file: the harness keeps
 		// only part of a rule past its bound, so each file is one rule.
 		if err = c.RepoConfig.handRules(c.State, roots, handed, c.Reserved, &skips{stderr: stderr}); err != nil {
@@ -283,22 +316,27 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 		}
 	}
 	var sections []string
+	var apart []handedCheckout
 	switch {
 	case room != nil:
 		if answer := hermesAnswer(handed, nil, room); answer != "" {
 			sections = append(sections, answer)
 		}
 	case c.Budget != nil:
-		sections = museSections(*c.Budget, work, c.Instructions, handed, &skips{stderr: stderr})
+		sections = museSections(*c.Budget, handed, &skips{stderr: stderr})
 	}
 	kept := make([]launched, 0, len(handed))
 	for _, h := range handed {
 		l := launched{Name: h.name, Root: h.root, Text: h.text}
 		if start != nil && start.name == h.name {
-			l.Start, l.Trusted = true, start.trusted
+			l.Start, l.Trusted, l.Own = true, start.trusted, start.own
 		}
 		kept = append(kept, l)
-		if c.Budget == nil && c.RepoConfig == nil && h.text != "" {
+		switch {
+		case c.Budget != nil || asRules || starts || h.text == "":
+		case h.apart:
+			apart = append(apart, h)
+		default:
 			sections = append(sections, checkoutSection(h))
 		}
 	}
@@ -313,15 +351,61 @@ func checkoutLaunch(ctx context.Context, config string, stdin io.Reader, stderr 
 			return err
 		}
 	}
+	if c.ImportInstructions {
+		if err = c.handDirectories(len(sections) > 0, apart, listed); err != nil {
+			return err
+		}
+	}
 	spec := c.checkoutSpec
 	if c.NestedSkillsOnly {
 		spec.Instructions, spec.Limit = nil, nil
 	}
-	nested, err := json.Marshal(nestedConfig{State: c.State, Workdir: work, checkoutSpec: spec})
+	var reads []instructionSlot
+	if form.inside && start != nil {
+		reads = c.Instructions
+	}
+	nested, err := json.Marshal(nestedConfig{State: c.State, Workdir: work, Reads: reads, checkoutSpec: spec})
 	if err != nil {
 		return err
 	}
 	return os.WriteFile(filepath.Join(c.State, "nested.json"), append(nested, '\n'), 0o600)
+}
+
+// addDirsFile is the file under a run's checkout state where checkout-launch lists, a path
+// a line, the directories the harness is handed for their instruction file ([handDirectories]).
+const addDirsFile = "add-dirs"
+
+// handDirectories writes each of apart's text into a directory of its own under c.Linked,
+// named after the checkout, and lists what the harness is handed: the sections' directory
+// where there are any, then those. APART, because Claude Code reads a file as one markdown
+// document: a fence or a comment one text leaves open would take the import lines behind it
+// (measured on 2.1.310 and 2.1.358). So is listed, the checkouts whose config did not
+// load ("" for none), which quotes what repositories wrote.
+func (c launchConfig) handDirectories(sections bool, apart []handedCheckout, listed string) error {
+	var dirs []string
+	if sections {
+		dirs = append(dirs, filepath.Dir(c.Agents))
+	}
+	hand := func(name, text string) error {
+		dir := filepath.Join(c.Linked, name)
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return err
+		}
+		dirs = append(dirs, dir)
+		return os.WriteFile(filepath.Join(dir, filepath.Base(c.Agents)), []byte(text), 0o600)
+	}
+	for _, h := range apart {
+		if err := hand(h.name, checkoutSection(h)); err != nil {
+			return err
+		}
+	}
+	if listed != "" {
+		// A DOT FIRST, which no checkout's name has ([checkoutNames]).
+		if err := hand(".crewlet-repo-config", listed); err != nil {
+			return err
+		}
+	}
+	return writeNames(filepath.Join(c.State, addDirsFile), dirs)
 }
 
 // checkoutHeader is the line a checkout's section opens with, naming it.
@@ -340,13 +424,14 @@ const launchedFile = "launched.json"
 
 // launched is one checkout checkout-launch handed: its name, root and
 // instructions ("" for none), and whether it is the one the harness starts in
-// ([checkoutStart]) and trusts.
+// ([checkoutStart]) and trusts, by which entries of the engine's.
 type launched struct {
-	Name    string `json:"name"`
-	Root    string `json:"root"`
-	Text    string `json:"text"`
-	Start   bool   `json:"start,omitempty"`
-	Trusted bool   `json:"trusted,omitempty"`
+	Name    string   `json:"name"`
+	Root    string   `json:"root"`
+	Text    string   `json:"text"`
+	Start   bool     `json:"start,omitempty"`
+	Trusted bool     `json:"trusted,omitempty"`
+	Own     []string `json:"own,omitempty"`
 }
 
 // writeLaunched writes kept to state's [launchedFile].
@@ -552,11 +637,12 @@ type firingBound struct {
 	// left allows, a file past it kept unread for its adapter to name, not
 	// left out.
 	unitBytes, readCap int
-	// names is what is left, in nameCount (bytes where nil), for the lines
-	// naming the files left out, each with its "\n- ", and for nameCost's
-	// block naming a claimed checkout's files ([fitClaim]); namesCap whether
-	// no later firing names more, so the first checkout is claimed even past
-	// it; namesUsed whether one took any; namesSaid whether a wait was said.
+	// names is what is left, in nameCount (bytes where nil), for all the answer
+	// must name: the lines naming the files left out, each with its "\n- ",
+	// nameCost's block naming a claimed checkout's files ([fitClaim]), and the
+	// skills copied ([firingBound.lists]); namesCap whether no later firing names
+	// more, so the first is taken even past it; namesUsed whether one took any;
+	// namesSaid whether a wait was said.
 	names                          int
 	nameCount                      func(string) int
 	nameCost                       func(name, root string, parts []instructionPart) int
@@ -569,10 +655,29 @@ func unboundNames(b *firingBound) *firingBound {
 	return b
 }
 
-// namesWithin is the bytes a firing's left-out listing, taken first from
-// budget b ([listingBudget.listings]), holds for its lines.
+// namesWithin is what an answer listed within b holds for what it must name
+// ([firingBound.names]), beside the left-out listing's head and a cut's line.
 func (b *listingBudget) namesWithin() int {
-	return max(b.left-len(skippedListing([]string{""})), 0)
+	return max(b.left-b.count(skippedListing([]string{""})), 0)
+}
+
+// nameUnits is s's length in b's names.
+func (b *firingBound) nameUnits(s string) int {
+	if b.nameCount == nil {
+		return byteCount(s)
+	}
+	return b.nameCount(s)
+}
+
+// lists is whether the answer names h's skills whole beside all else it must name, or,
+// too long for any answer, first and cut. hold takes their room. Skills it does not are
+// owed, not copied unnamed: a later firing, with a room of its own, lists them.
+func (b *firingBound) lists(h handedCheckout) (hold func(), fits bool) {
+	cost := b.nameUnits(skillsListing(h) + "\n\n")
+	if cost > b.names && (b.namesUsed || !b.namesCap) {
+		return nil, false
+	}
+	return func() { b.names, b.namesUsed = b.names-cost, true }, true
 }
 
 // byteCount is s's length in bytes.
@@ -642,36 +747,48 @@ const maxListing = 64 << 10
 // listingCut ends a firing's listings cut at [maxListing].
 const listingCut = "(The rest of this listing passes its 64 KiB bound and is not shown.)"
 
-// listingBudget is one firing's bound on its listings, what is left of it, the
-// line a cut ends with, naming that bound, and whether they were cut.
+// listingBudget is one answer's bound on its listings, what is left of it, both as
+// count counts them, the line a cut ends with, and whether they were cut. Every
+// harness's answer is listed by it, so none lists by another rule ([listingBudget.listings]).
 type listingBudget struct {
 	bound   int
 	left    int
+	count   func(string) int
 	cutLine string
 	cut     bool
-	// keepsSkills lists the skills whole where they fit the bound alone, what was
-	// left out cut beside them, and else keeps them half of it: they are copied on
-	// the word that the answer names them ([hermesRoom.lists]).
-	keepsSkills bool
 }
 
 func newListingBudget() *listingBudget { return newListingBudgetWithin(maxListing) }
 
-// newListingBudgetWithin is a budget whose listings, with the blank line
-// before each, never pass bound bytes: the cut line and the separator before
-// the block it ends are reserved, since a cut keeps at most what is left (its
-// last newline standing in for the cut line's own). A bound below
-// [maxListing] is the room the answer had, which its cut line names; one too
-// small to say a cut lists nothing.
+// newListingBudgetWithin is a budget of bound bytes. A bound below [maxListing] is the
+// room the answer had, which its cut line names.
 func newListingBudgetWithin(bound int) *listingBudget {
 	cutLine := listingCut
 	if bound < maxListing {
 		cutLine = fmt.Sprintf("(The rest of this listing passes the %d bytes this answer had room for and is not shown.)",
 			bound)
 	}
-	b := &listingBudget{bound: bound, left: bound - len(cutLine) - len("\n\n"), cutLine: cutLine}
+	return newListingBudgetOf(bound, byteCount, cutLine)
+}
+
+// newListingBudgetOf is a budget whose listings, with the blank line before each,
+// never pass bound as count counts them: the cut line and the separator before the
+// block it ends are reserved, since a cut keeps at most what is left (its last newline
+// standing in for the cut line's own). One too small to say a cut cuts nothing: it
+// lists what fits it whole, or nothing.
+func newListingBudgetOf(bound int, count func(string) int, cutLine string) *listingBudget {
+	b := &listingBudget{bound: bound, count: count, cutLine: cutLine}
+	b.left = bound - b.cost(cutLine)
 	b.cut = b.left < 0
 	return b
+}
+
+// cost is what block takes of b: itself and the blank line before it, nothing for "".
+func (b *listingBudget) cost(block string) int {
+	if block == "" {
+		return 0
+	}
+	return b.count(block) + b.count("\n\n")
 }
 
 // take is block within what is left of b, block apart from the one before by
@@ -682,16 +799,19 @@ func (b *listingBudget) take(block string) string {
 	if block == "" || b.cut {
 		return ""
 	}
-	if len(block)+2 <= b.left {
-		b.left -= len(block) + 2
+	if n := b.cost(block); n <= b.left {
+		b.left -= n
 		return block
 	}
 	b.cut = true
-	kept := block[:min(max(b.left, 0), len(block))]
-	if i := strings.LastIndexByte(kept, '\n'); i >= 0 {
-		return kept[:i] + "\n" + b.cutLine
+	kept, left := 0, b.left
+	for line := range strings.Lines(block) {
+		if left -= b.count(line); left < 0 || !strings.HasSuffix(line, "\n") {
+			break
+		}
+		kept += len(line)
 	}
-	return b.cutLine
+	return block[:kept] + b.cutLine
 }
 
 // takeHalf is [listingBudget.take] of block within half the bound, the rest of what
@@ -701,7 +821,7 @@ func (b *listingBudget) takeHalf(block string) string {
 	half.left -= b.bound / 2
 	half.cut = b.cut || half.left < 0
 	kept := half.take(block)
-	b.left -= listingCost(kept)
+	b.left -= b.cost(kept)
 	return kept
 }
 
@@ -726,33 +846,31 @@ func appendNonEmpty(blocks []string, more ...string) []string {
 
 // listings is each handed checkout's skills' listing ([skillsListing]) and
 // what the firing left out ([skippedListing]) within b, in the order they
-// are shown (each checkout's, then the left out), the left-out lines taken
-// first: a checkout is claimed for good, so a file or skill it was not
-// handed is the model's to find only by the line naming it, but for a budget
-// that keeps the skills their room ([listingBudget.keepsSkills]). Where all of it
-// fits the bound, none is cut for the cut line's own room.
+// are shown (each checkout's, then the left out). THE SKILLS ARE LISTED WHOLE
+// where they fit the bound alone, the left-out lines cut beside them: a skill is
+// copied, and never listed again, on the word that this answer names it, as an
+// instruction file's line is, which comes first of the left out and has its room
+// ([firingBound.lists]). A list too long for any answer is cut, the left-out lines
+// held to half. Where all of it fits, none is cut for the cut line's own room.
 func (b *listingBudget) listings(handed []handedCheckout, skipped []string) (skills []string, left string) {
 	left = skippedListing(skipped)
 	skills = make([]string, len(handed))
 	own := 0
 	for i, h := range handed {
 		skills[i] = skillsListing(h)
-		own += listingCost(skills[i])
+		own += b.cost(skills[i])
 	}
-	if own+listingCost(left) <= b.bound {
+	if own+b.cost(left) <= b.bound {
 		return skills, left
 	}
-	last := b.keepsSkills && own <= b.left
-	switch {
-	case !b.keepsSkills:
-		left = b.take(left)
-	case !last:
+	long := own > b.left
+	if long {
 		left = b.takeHalf(left)
 	}
 	for i, listing := range skills {
 		skills[i] = b.take(listing)
 	}
-	if last {
+	if !long {
 		left = b.take(left)
 	}
 	return skills, left
@@ -867,15 +985,15 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 		return spec.room.take(h, said)
 	}
 	lists := func(name string, planned []plannedSkill, leftOut []string) (hold func(), fits bool) {
-		if spec.room == nil {
-			return func() {}, true
-		}
 		h := handedCheckout{name: name, root: filepath.Join(work, name)}
 		if _, again := was[name]; !again && spec.gate != nil {
 			leftOut = slices.Concat(leftOut, spec.gate.Checkouts[h.root].Said)
 		}
 		for _, p := range planned {
 			h.skills = append(h.skills, p.listed(spec))
+		}
+		if spec.room == nil {
+			return firing.lists(h)
 		}
 		return spec.room.lists(h, slices.Concat(said.lines, leftOut))
 	}
@@ -980,7 +1098,7 @@ func handCheckouts(ctx context.Context, state, work string, first []string, spec
 			h.text, h.files = g.Text, g.Files
 			said.sayAll(g.Said)
 		case spec.ImportInstructions:
-			h.text = rootImports(root, spec.Instructions, said)
+			h.text, h.apart = importedInstructions(cmp.Or(spec.from, work), root, spec.handedTo(name).Instructions, spec.outside, said)
 		default:
 			h.text, h.parts = joinParts(parts[name]), parts[name]
 		}
@@ -1032,13 +1150,9 @@ func fitClaim(work, name string, limit int, spec checkoutSpec, firing *firingBou
 	read, _ := instructionPartsWithin(root, limit, spec.Instructions, firing, trial)
 	try := *firing
 	kept := fitFiring(read, &try, trial)
-	count := firing.nameCount
-	if count == nil {
-		count = byteCount
-	}
 	cost := 0
 	for _, line := range trial.lines {
-		cost += count(line + "\n- ")
+		cost += firing.nameUnits(line + "\n- ")
 	}
 	if firing.nameCost != nil && len(kept) > 0 {
 		cost += firing.nameCost(name, root, kept)

@@ -92,16 +92,20 @@ func readMemoryFacts(ctx context.Context, box sandbox.Sandbox, paths Paths, row 
 		realpath, err := boxRealpath(ctx, box, dir, "the harness's working directory")
 		return memoryFacts{Paths: paths, Realpath: realpath}, err
 	}
-	cmd := memoryFactsCommand(paths, dir, *row.Reads, switches)
-	res, err := box.Exec(ctx, "sh -lc "+shellword.Quote(cmd),
-		sandbox.ExecOptions{Env: env, TimeoutSec: memoryFactsWait.Seconds()})
-	if err == nil && res.ExitCode != 0 {
+	opts := sandbox.ExecOptions{Env: env, TimeoutSec: memoryFactsWait.Seconds()}
+	res, err := box.Exec(ctx, shellword.Login(memoryFactsCommand(paths, dir, *row.Reads, switches)), opts)
+	said, ready := shellword.LoginSaid(res.Stdout)
+	switch {
+	case err != nil:
+	case !ready:
+		err = fmt.Errorf("%w: %s", errFactsUnread, loginShellEnded(ctx, box, paths, res, opts))
+	case res.ExitCode != 0:
 		err = fmt.Errorf("%w: exit %d: %s", errFactsUnread, res.ExitCode, firstLine(res.Stderr, transcriptDetailLimit))
 	}
 	if err != nil {
 		return memoryFacts{}, fmt.Errorf("executor: reading where the harness keeps its memory: %w", err)
 	}
-	return parseMemoryFacts(paths, res.Stdout)
+	return parseMemoryFacts(paths, said)
 }
 
 // memoryFactsCommand prints a launch's facts, each record a letter, its
@@ -115,7 +119,7 @@ func memoryFactsCommand(paths Paths, dir string, reads memoryReads, switches str
 	b.WriteString(`PATH=` + q(paths.BinDir()) + `:"$PATH"; export PATH; ` + switches + `
 mkdir -p -- ` + q(dir) + ` && cd -- ` + q(dir) + ` || exit 1
 mr=$(pwd -P) || exit 1; printf 'R%s\0' "$mr"
-mg=$mr; while :; do [ ! -e "$mg/.git" ] || { printf 'G%s\0' "$mg"; break; }; [ "$mg" != / ] || break; mg=$(dirname -- "$mg"); done
+` + dirUp + `mg=$mr; while :; do [ ! -e "$mg/.git" ] || { printf 'G%s\0' "$mg"; break; }; [ "$mg" != / ] || break; dirup "$mg"; mg=$dru; done
 printf 'V%s\0' "$(` + reads.Version + ` < /dev/null 2> /dev/null | head -n 1)"
 `)
 	for _, name := range reads.Env {
@@ -145,10 +149,12 @@ for mfp in`)
 	return b.String()
 }
 
-// parseMemoryFacts reads [memoryFactsCommand]'s output.
+// parseMemoryFacts reads [memoryFactsCommand]'s output: each record ends with a
+// NUL, so what follows the last is none, as a profile's EXIT trap prints it.
 func parseMemoryFacts(paths Paths, out string) (memoryFacts, error) {
 	f := memoryFacts{Paths: paths, Env: map[string]string{}, Settings: map[string][]byte{}}
 	words := strings.Split(out, "\x00")
+	words = words[:len(words)-1]
 	for i := 0; i < len(words); i++ {
 		w := words[i]
 		if w == "" {

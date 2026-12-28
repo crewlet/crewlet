@@ -596,6 +596,7 @@ func (e *Engine) publishTurnCompleted(ctx context.Context, t turnTelemetry,
 		ReviewOutcome:   decision,
 		Iterations:      res.Rounds,
 		Outcome:         spend.Outcome,
+		HandedTo:        res.HandedTo,
 		PickupAnswer:    res.PickupAnswer,
 		Interactions:    recordedInteractions(t.interactions),
 		ConversationKey: t.convKey,
@@ -1001,8 +1002,9 @@ func requesterIdentity(company *Company, handle string) string {
 // a later voice in the thread did not start the conversation.
 //
 // NEVER THE SEAT ITSELF: the outcome of its own act (a workflow its push
-// failed) wakes it as its own sender, and naming itself would route a run's
-// questions back to it; the requester is whoever spoke first besides it.
+// failed) wakes it as its own sender, as another run of it does in a meet, and
+// naming itself would route a run's questions back to it; the requester is
+// whoever spoke first besides it.
 func requesterOf(evs []*events.Event, interactions []types.InboundInteraction, seat string) string {
 	for _, ev := range evs {
 		if ev == nil {
@@ -1011,9 +1013,14 @@ func requesterOf(evs []*events.Event, interactions []types.InboundInteraction, s
 		if start, ok := events.DataAs[*types.MeetStart](ev); ok && start != nil {
 			return start.Caller
 		}
-		// A MEET'S MESSAGE is its writing seat's, and the engine's names nobody.
+		// A MEET'S MESSAGE is the seat's whose run wrote it, by whichever key it
+		// spoke, or a person's; the engine's names nobody, and a credential's is
+		// [credentialRequesterOf]'s.
 		if msg, ok := events.DataAs[*types.MeetMessage](ev); ok {
-			return msg.From
+			if msg.FromRunOf(seat) || msg.FromKind == iam.ActorOperator {
+				return ""
+			}
+			return types.MeetSeatOf(msg.From)
 		}
 		break
 	}
@@ -1041,7 +1048,8 @@ func speakerOf(interactions []types.InboundInteraction, seat string) types.Canon
 // ITS APPS ARE EVERY WRITE'S, intersected, off the ask's constituents (the
 // interactions carry no apps): a merge must not launder a constraint. A write
 // carrying none leaves none, and a credential's turn with no apps is worked
-// for as a stranger (ADR-0109).
+// for as a stranger (ADR-0109). What a credential said in a meet carries none: a turn
+// it starts works for whom the meet's caller does ([workingForIn]).
 func credentialRequesterOf(evs, ask []*events.Event, interactions []types.InboundInteraction,
 	seat string) (string, []iam.Grant) {
 
@@ -1052,7 +1060,10 @@ func credentialRequesterOf(evs, ask []*events.Event, interactions []types.Inboun
 		if _, ok := events.DataAs[*types.MeetStart](ev); ok {
 			return "", nil
 		}
-		if _, ok := events.DataAs[*types.MeetMessage](ev); ok {
+		if msg, ok := events.DataAs[*types.MeetMessage](ev); ok {
+			if msg.FromKind == iam.ActorOperator {
+				return msg.From, nil
+			}
 			return "", nil
 		}
 		break
@@ -1160,10 +1171,10 @@ func followUpCarrier(w *types.WorkingFor) *types.WorkingFor {
 // writtenForIn is whom the agent's write a notification announces was made
 // for ([types.NotificationWriter.WorkingFor]): its FIRST constituent's, since
 // the partition splits on it (notify.KeyOf), or the notification's own where
-// nothing was coalesced. The engine's writer counts too, carrying an agent's
-// earlier act's carrier (ADR-0109's amendment, notify.FirstPartyWriter). Nil
-// for a vendor's notification and for a person's or credential's writer, who
-// write for nobody but themselves.
+// nothing was coalesced. The engine's writer counts too, carrying whom what it
+// tells of is for (ADR-0109's amendments, notify.FirstPartyWriter). Nil for a
+// vendor's notification and for a person's or credential's writer, who write
+// for nobody but themselves.
 //
 // THE ONE READING for the turn it wakes, a parked run's reply
 // ([replyWorkingFor]) and a chat edit's worked-through key, so none drifts

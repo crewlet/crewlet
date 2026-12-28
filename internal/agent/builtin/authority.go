@@ -301,13 +301,15 @@ var subjectOf = map[string]subject{
 	// A seat's work is decided on the seat, never quite what the arguments
 	// state: a pause or resume resolves a typed handle (`@sre`) through the
 	// org; a note names a turn, whose seat only its running node can say,
-	// so steer_turn asks it first; a run's answer is decided on the run's
-	// row (its requester, else its seat's lead); a schedule run on every
-	// seat the schedule resolves to. See seatpause.go, steer.go,
-	// answerexecutor.go and runschedule.go.
+	// so steer_turn asks it first; a message to a meet is decided on the
+	// seats in it; a run's answer on the run's row (its requester, else its
+	// seat's lead); a schedule run on every seat the schedule resolves to.
+	// See seatpause.go, steer.go, steermeet.go, answerexecutor.go and
+	// runschedule.go.
 	PauseSeatTool:      {kind: authz.KindPerson, inTool: true},
 	ResumeSeatTool:     {kind: authz.KindPerson, inTool: true},
 	SteerTurnTool:      {kind: authz.KindPerson, inTool: true},
+	SteerMeetTool:      {kind: authz.KindPerson, inTool: true},
 	AnswerExecutorTool: {kind: authz.KindPerson, inTool: true},
 	RunScheduleTool:    {kind: authz.KindPerson, inTool: true},
 	// A plan reset resolves its typed handle as a pause does

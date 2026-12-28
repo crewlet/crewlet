@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // holdNamed is how many pieces of its work a note names to the agent, which
@@ -23,8 +25,9 @@ const holdNamed = 20
 // the row's hold moved by the box's report ([sandbox.RunHold.Next]) and, where
 // the agent is to be asked or told, the words for it, what it named drawn
 // under boundary. A run the row no longer has working is told to end; a
-// person's question asked while it is held is put to them.
-func (e *Engine) runHold(turnID, job, handle string, boundary provenance.Boundary,
+// person's question asked while it is held is put to them. shellLimit is what its
+// harness does to a shell left running ([sandbox.ShellLimiter]).
+func (e *Engine) runHold(turnID, job, handle, shellLimit string, boundary provenance.Boundary,
 ) func(context.Context, sandbox.HoldReport) (mcpbridge.HoldWord, error) {
 	return func(ctx context.Context, report sandbox.HoldReport) (mcpbridge.HoldWord, error) {
 		rt := e.sandbox.Load()
@@ -65,11 +68,14 @@ func (e *Engine) runHold(turnID, job, handle string, boundary provenance.Boundar
 		}
 		switch answer.Do {
 		case sandbox.HoldSay:
-			say := holdMessage(answer, report.Work, held, handle, boundary)
+			say := holdMessage(answer, report.Work, held, handle, shellLimit, boundary)
 			if answer.Why == sandbox.WhyAnswered {
 				if say, err = e.heldAnswerSay(ctx, rt, turnID, boundary); err != nil {
 					return mcpbridge.HoldWord{}, err
 				}
+			}
+			if len(answer.Untold) > 0 {
+				say = holdFinished(answer.Untold) + "\n" + say
 			}
 			word.Said, word.Say = answer.Said, say
 		case sandbox.HoldStop:
@@ -112,10 +118,17 @@ func holdCheckOf(c *Company, handle string) time.Duration {
 	return c.Config.Providers.Sandbox.HoldCheck()
 }
 
+// holdFinished tells an agent of work of its own that ended, whether during its
+// turn or since.
+func holdFinished(ids []string) string {
+	return "Work you started has finished: " + strings.Join(ids, ", ") + ". Read the result and go on with it."
+}
+
 // holdMessage is what the main agent is asked or told about the work it left
 // running. The names are its own words, a command line or a description, so
-// they are drawn fenced as a run's are, under boundary.
-func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Duration, handle string,
+// they are drawn fenced as a run's are, under boundary. With a shell among it
+// the agent is told shellLimit, its harness's own bound on one.
+func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Duration, handle, shellLimit string,
 	boundary provenance.Boundary) string {
 
 	const tool = "`" + builtin.FinishRunTool + "`"
@@ -128,6 +141,7 @@ func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Durati
 			case sandbox.WorkSubagent:
 				kind = "sub-agent"
 			case sandbox.WorkShell:
+				// Hermes's plugin reads "<id> (shell)" as one that still runs (_TELLS_OF_AN_END).
 				kind = "shell"
 			}
 			list = append(list, strings.TrimSuffix(fmt.Sprintf("- %s (%s): %s", w.ID, kind, w.Name), ": "))
@@ -136,9 +150,12 @@ func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Durati
 			list = append(list, fmt.Sprintf("- and %d more", more))
 		}
 		b.WriteString(provenance.Executor(handle).Fence(boundary, strings.Join(list, "\n")) + "\n")
+		if shellLimit != "" && slices.ContainsFunc(work, func(w sandbox.HeldWork) bool { return w.Kind == sandbox.WorkShell }) {
+			b.WriteString(shellLimit + "\n")
+		}
 	}
-	choose := func() {
-		b.WriteString("Call " + tool + " with your choice, then end your turn:\n" +
+	choose := func(offer string) {
+		b.WriteString("Call " + tool + " " + offer + ", then end your turn:\n" +
 			"- `then: \"end\"` where this work does not need their results. All of them are stopped for good: a later " +
 			"run may find the files they left, never the processes.\n" +
 			"- `then: \"keep_open\"` to wait for them, or for the ones you name in `wait_for`. You get another turn " +
@@ -148,7 +165,7 @@ func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Durati
 	}
 	switch a.Why {
 	case sandbox.WhyFinished:
-		b.WriteString("Finished since you ended your turn: " + strings.Join(a.Named, ", ") + ". Read the result and go on with it.\n")
+		b.WriteString(holdFinished(a.Named) + "\n")
 		if len(work) > 0 {
 			b.WriteString("Still running:\n")
 			still()
@@ -164,18 +181,34 @@ func holdMessage(a sandbox.HoldAnswer, work []sandbox.HeldWork, held time.Durati
 		}
 		b.WriteString("Still running:\n")
 		still()
-		choose()
+		choose("with your choice")
 		b.WriteString("If you do not choose, the run stays open for all of it.\n")
 	case sandbox.WhyCheck:
 		fmt.Fprintf(&b, "This run has been held open for %s by work that is still running:\n", config.DurationWords(max(held.Round(time.Minute), time.Minute)))
 		still()
 		b.WriteString("Check that it is still getting somewhere, then choose again.\n")
-		choose()
+		choose("with your choice")
 		b.WriteString("If you do not choose, the run ends with this turn and all of it is stopped.\n")
 	default:
 		b.WriteString("You ended your turn while work you started is still running:\n")
 		still()
-		choose()
+		if a.Stands != "" {
+			// WHAT IT CHOSE IS SAID BACK, so the agent need not remember it, and
+			// what silence means for each part of the list.
+			chose, rest := "to end the run", words.AndMore(a.Named, holdNamed)
+			if a.Stands == sandbox.HoldKeepOpen {
+				chose = "to keep the run open"
+				if len(a.Waits) > 0 {
+					chose = "to wait for " + words.AndMore(a.Waits, holdNamed)
+				}
+			}
+			b.WriteString("You chose " + chose + ", and have not chosen for " + rest + ".\n")
+			choose("with a choice for all of this work")
+			b.WriteString("If you do not choose, your earlier choice stands for the rest; of " + rest +
+				", sub-agents are waited for and shells are stopped.\n")
+			break
+		}
+		choose("with your choice")
 		b.WriteString("If you do not choose, sub-agents are waited for and shells are stopped.\n")
 	}
 	return strings.TrimSuffix(b.String(), "\n")

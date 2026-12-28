@@ -110,7 +110,7 @@ func TestALapsedGrowthActIsNeverAllowed(t *testing.T) {
 	heldAt := rig.now.Add(-HeldLapse - time.Minute)
 	held := HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000e1", LaunchID: run.LaunchID, Server: "crewlet",
 		Tool: "ads_raise_budget", Raw: "ads_raise_budget", Digest: "sha256:ads", HeldAt: heldAt,
-		LapsesAt: HeldLapseIn(clockAt(heldAt)), Fixed: true, Approvers: HeldApproversAdmin, Act: "ad_spend",
+		LapsesAt: HeldLapseIn(clockAt(heldAt)), Fixed: true, Approvers: HeldApproversAdmin, Act: "spend",
 		Binding: strings.Repeat("cd", 32)}
 	if held.Arguments, err = NewCallSeal(cipher).SealArguments("t1", held, map[string]any{"daily_budget": "60"}); err != nil {
 		t.Fatal(err)
@@ -135,6 +135,39 @@ func TestALapsedGrowthActIsNeverAllowed(t *testing.T) {
 	if d, err := rig.coordinator.AnswerByTurn(t.Context(), given, events.New(given, events.TraceContext{})); err != nil ||
 		d != AnswerConsumed {
 		t.Fatalf("a late deny = %q, %v, want consumed", d, err)
+	}
+}
+
+// WHAT A CALL IS BOUND TO MAY BE MORE THAN A DIGEST: behind it stands the most a module's
+// spend may add. The subject, by which a repeat is known, is a digest and nothing else.
+func TestAHeldCallsBindingMayCarryASumAndItsSubjectNone(t *testing.T) {
+	t.Parallel()
+	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1", Keys: map[string][]byte{"k1": make([]byte, 32)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const question = "May swe raise a campaign's daily budget?"
+	digest, at := strings.Repeat("cd", 32), time.Now().UTC()
+	for name, c := range map[string]struct {
+		binding, subject string
+		refused          string
+	}{
+		"digests":                     {digest, digest, ""},
+		"a sum behind the binding":    {digest + " -1000000000000000000", digest, ""},
+		"more than a sum behind it":   {digest + strings.Repeat("0", 33), digest, "held_call.binding"},
+		"a sum behind the subject":    {digest, digest + " -1000000000000000000", "held_call.subject"},
+		"a subject that is no digest": {digest, "campaign 7", "held_call.subject"},
+	} {
+		held := HeldCall{ID: "0190f3a8-0000-7000-8000-0000000000e2", LaunchID: "l1", Server: "ads", Tool: "ads_set_budget",
+			Raw: "set_budget", Digest: "sha256:ads", HeldAt: at, LapsesAt: HeldLapseIn(clockAt(at)),
+			Fixed: true, Approvers: HeldApproversAdmin, Act: "spend", Binding: c.binding, Subject: c.subject}
+		if held.Arguments, err = NewCallSeal(cipher).SealArguments("t1", held, map[string]any{"amount": "60"}); err != nil {
+			t.Fatal(err)
+		}
+		err = Ask{Question: question, Decision: HeldFixedDecision(question, nil), To: AskToManager, Held: &held}.Validate()
+		if (err == nil) != (c.refused == "") || err != nil && !strings.Contains(err.Error(), c.refused+" ") {
+			t.Errorf("%s: %v, want a refusal of %q", name, err, c.refused)
+		}
 	}
 }
 

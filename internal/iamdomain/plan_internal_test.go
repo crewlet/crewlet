@@ -200,6 +200,7 @@ func directoryReads() map[string]directoryIndexed {
 		"a login's sighting":        seek(login, sightingByLogin.statement, "jane.doe"),
 		"an address's sighting":     seek(address, sightingByBlind.statement, "blind"),
 		"an issuer link's sighting": seek(issuer, sightingByIssuer.statement, "blind"),
+		"usable passwords' keys":    seek("iam_people_stage_idx", usablePasswordsStatement, "active", "password"),
 		"an issuer link taken":      seek(issuer, takenStatements[UniqueIssuer], "blind", "p1"),
 		"a login taken":             seek(login, takenStatements[UniqueLogin], "jane.doe", "p1"),
 		"an address taken":          seek(address, takenStatements[UniqueEmail], "blind", "p1"),
@@ -294,6 +295,11 @@ func directoryCensuses() map[string]directoryPlanned {
 	// until a page of them matches.
 	statement, args = peoplePageStatement(PeopleQuery{After: "p0", Q: "jane"}, DefaultPageSize)
 	out["a page of a search"] = directoryPlanned{statement, args}
+
+	// ONE PERSON'S SESSIONS AND CREDENTIALS, sought by the person and sorted:
+	// a set one person bounds, never the table.
+	out["a part of one person's sessions"] = directoryPlanned{personSessionsStatement, []any{"p1", 10, "s1"}}
+	out["one person's credentials"] = directoryPlanned{personCredentialsStatement, []any{"p1"}}
 	return out
 }
 

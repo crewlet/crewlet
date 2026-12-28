@@ -138,7 +138,7 @@ A unit's room is answered by the lead of the unit that still declares it; a room
 
 **A seat woken in a thread is handed the thread.** The waking message arrives whole, and the conversation around it is read at the start of the turn, as that seat (a private room answers only for its members) and put in front of it as [the thread so far](agent-runtime.md#the-thread-a-turn-was-woken-in): root and newest replies verbatim, the middle of a long thread left out and counted past its share, under the one byte bound every chat surface shares. That read is the turn's only copy; the message's record carries none, so a thread is never in a prompt twice. A seat on a node holding no data reads it from a data node, like every other read.
 
-**A seat that is working shows it.** While a woken seat's turn runs, the room shows it working ("is thinking…", then the phase) and the line goes when the turn ends. `chat.chatlet.typing_status` decides when: `always` (the default) for every turn a message woke, `addressed` only where the message obliged an answer (same values and meaning as the vendor surfaces' setting). It is [presence](#presence-typing-and-the-working-indicator), not a record: raised on the node running the turn, because it is true for minutes and worthless after. Every node raises the indicators its own seats hold, whether or not it serves the HTTP API, so a turn on a `seats`-only member or a node with `api.port: 0` shows in the room.
+**A seat that is working shows it.** While a woken seat's turn runs, the room shows it working ("is thinking…", then the phase) and the line goes when the turn ends. When, and in what words, is [the company's setting](../getting-started/configuration.md#the-working-indicator) for whichever chat it is on. It is [presence](#presence-typing-and-the-working-indicator), not a record: raised on the node running the turn, because it is true for minutes and worthless after. Every node raises the indicators its own seats hold, whether or not it serves the HTTP API, so a turn on a `seats`-only member or a node with `api.port: 0` shows in the room.
 
 **A room stays live on a node whose own copy is out of service.** Every node that serves sockets hands each committed message to the screens watching its room. A node whose copy is out of service (an applier stopped on a record it cannot read) keeps doing so from a sound peer's batches, as for the inbox ([Humans in the org chart](humans-in-the-org.md#how-a-person-learns-they-have-work)), and every switch between its own applier and a peer's asks every chat screen on it to re-read its rooms, so a gap is a re-read, not a hole. What the peer relays is signed under the fleet keyring and bound to the ask it answers; a relayed answer the fleet did not sign is passed over and no screen sees it.
 
@@ -221,11 +221,30 @@ over the rooms they may read only:
   with who shared it and when.
 - **Link previews**: a link to one of this dashboard's own tasks, pages or
   artifacts is drawn as that record, read as the reader (one they may not open is
-  a plain link); a link to a pull request in the company's own code on GitHub is
-  drawn with its title and state
-  ([what that discloses](../integrations/github.md#pull-request-previews-in-chat)).
+  a plain link); a link to a change in the company's own code is drawn with its
+  title and state ([what that discloses](#previews-of-changes-at-a-code-host)).
 - **One message in place**: a message by id, with its thread's root and the
   replies just before it; how Activity and Saved open one where it was said.
+
+## Previews of changes at a code host
+
+A link in a message to a change (a pull request, a merge request) at the company's
+[code host](../guides/delegated-decisions.md#a-code-host-from-a-module) is drawn with
+the repository and number, the title, the state (open, draft, merged or closed) and
+its size in lines added and removed. No description, comment or author is read.
+
+- **Only the company's own code.** A preview is read only for a change under an owner
+  the connection's settings name. A link to anything else is a plain link, and nothing
+  is fetched. The address in the message is never fetched itself: the change is asked
+  of the host's API by owner, repository and number.
+- **Read as an agent.** The first of the company's agents there that may read the
+  repository answers. With none, the link is plain.
+- **Who sees it.** Everyone who can read the message sees the title and state, whether
+  or not they have access to the repository at the host. Leave a repository out of the
+  connection, or out of every agent's reach, to keep its changes' titles out of chat.
+- **Briefly cached, gently read.** A node keeps each preview for a minute (failures
+  too), at most 512 at once, and reads at most four at a time. A read that fails or
+  times out is a plain link.
 
 ## What waits on a reader
 
@@ -268,10 +287,16 @@ those rooms' own statistics, so how often a word is said in a room you cannot
 read never moves your ranking. An answer says how many rooms it searched, and one
 from an index still being built says so rather than reading as nothing said.
 
-**A common word is looked for in the newest 5,000 messages that say it**, out of
-the rooms that seat may read: a year of chat is millions of messages, and a common
-word is in hundreds of thousands of them. An older message is found by a rarer
-word it says.
+**A common word is looked for in the newest messages that say it, up to 100,000 of
+them**, out of the rooms searched: a year of chat is millions of messages, and the
+commonest words are said in hundreds of thousands. A search of more than three such
+words shares what three would read, the rarest reaching furthest back. One of more than
+24 words is answered by its 24 rarest, and by the next rarest while fewer than 40 messages
+are found, so a pasted paragraph takes about as long as a phrase of common words. An
+older message is still found by any rarer word of the search it says, and is then
+weighed for the common ones too. Where a message left unread could have been among
+the best, the answer names the words and the instant up to which one may be missing.
+One room, one speaker or a rarer word reaches further back.
 
 Every data node keeps the index beside its copy of the rooms. A node with no data
 keeps neither: a seat's `search_messages` there is answered by a data node, as is

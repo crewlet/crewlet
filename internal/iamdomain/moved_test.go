@@ -39,6 +39,7 @@ func TestABatchSaysWhoseCredentialsItMoved(t *testing.T) {
 	}
 	rig.drain()
 	rig.vacantSeat("sarah-desk")
+	proof := rig.proved(person)
 	rig.takeMoved()
 	lineage := uuid.Must(uuid.NewV7()).String()
 
@@ -49,7 +50,7 @@ func TestABatchSaysWhoseCredentialsItMoved(t *testing.T) {
 	}{
 		{"a sign-in names nothing", func() error {
 			_, err := rig.writer.OpenSession(t.Context(), iamdomain.SessionStart{
-				Lineage: lineage, Person: person,
+				Lineage: lineage, Person: person, Proof: proof,
 				AbsoluteExpiresAt: fleettime.StoredDeadline(brokerAt.Add(12 * time.Hour)),
 				OpID:              "session:" + lineage,
 			})

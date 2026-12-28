@@ -15,9 +15,9 @@ agent's words.
 | Act | What it is |
 |---|---|
 | `ssh_operate` | An agent's command on a server as its operate user ([SSH](../integrations/ssh.md#the-agents-tools)), or a decision `ask_to_operate` composed for one exact command |
-| `pr_merge` | Merging one change at exactly the head the agent read, asked with [`ask_to_merge`](#asking-to-merge-and-to-deploy): a Gitlet change or a GitHub pull request |
+| `pr_merge` | Merging one change at exactly the head the agent read, asked with [`ask_to_merge`](#asking-to-merge-and-to-deploy): a Gitlet change or one at the company's code host, such as a GitHub pull request |
 | `deploy` | Deploying one commit that holds merged changes to an environment, asked with [`ask_to_deploy`](#asking-to-merge-and-to-deploy) |
-| `ad_spend`, `public_post`, `account_admin` | A growth integration's call that starts or raises ad spend, publishes to customers, or manages the vendor account (its users, access, keys, billing setup and policies, or an irreversible change). Never delegated: an administrator answers each, present, at a fresh sign-in, and an unanswered one lapses after a day (ADR-0171) |
+| `spend`, `public_post`, `account_admin` | An integration's call that spends money or raises what may be spent, publishes to customers, or manages the vendor account (its users, access, keys, billing setup and policies, or an irreversible change). Never delegated: an administrator answers each, present, at a fresh sign-in, and an unanswered one lapses after a day (ADR-0171) |
 | `other` | Every other request. Never delegated |
 
 ## Turning it on
@@ -51,7 +51,7 @@ delegated_decisions:
 | `rules[].escalate_to` | People an escalation goes to, beside administrators. At least one. They read the digest and spot-checks and may approve the rule's requests as approvers do. |
 | `rules[].sample_one_in` | One decision in this many is shown to `escalate_to` afterwards, as a spot-check. |
 | `rules[].always_escalate_paths` | Path globs (`docs/**`, `services/*/billing/**`) beside the [built-in list](#paths-no-delegate-allows): a merge or deploy touching one goes to people. `pr_merge`/`deploy` rules only; at most 64. |
-| `rules[].required_checks` | Checks a GitHub branch requires before a delegate's merge or deploy stands, beside any its protection or rulesets require: each entry a `repo` (`owner/name`), a `branch` and its `checks` (1 to 32 names, as GitHub shows their check runs). See [Checks a rule requires](#checks-a-rule-requires). `pr_merge`/`deploy` rules only; at most 64 entries, one per repository and branch. |
+| `rules[].required_checks` | Checks a branch at the company's code host requires before a delegate's merge or deploy stands, beside any its protection or rulesets require: each entry a `repo` (`owner/name`, with any groups between the two), a `branch` and its `checks` (1 to 32 names, as the code host shows them). See [Checks a rule requires](#checks-a-rule-requires). `pr_merge`/`deploy` rules only; at most 64 entries, one per repository and branch. |
 | `deadline_seconds` | How long a request waits on its delegates before going to people: 300 to 1800 seconds, default 900. |
 | `allows_per_hour` | Requests of one kind one delegate may allow per clock hour (UTC), counted across the fleet; past it, requests go to people. 1 to 60, default 30. |
 | `server_allows_per_hour` | Commands delegates may allow on one server per clock hour (UTC), counted across the fleet; past it, commands go to people. 1 to 60, default 10. |
@@ -142,7 +142,7 @@ Each case below goes to people.
 | A merge's conditions | Read from the code host at verdict time; any unmet: the head is the one asked about; the change is open, not a draft, merges cleanly, and its target's own gate is otherwise met; every check its target requires and every one its rule [requires of that branch](#checks-a-rule-requires) passed on that head, reported by something other than the company's own agents (a target with neither checks goes to people); somebody other than its authors and the requesting agent approved that head. |
 | A deploy's conditions | Every change it names has merged into one branch, the commit holds each and is on that branch, and every check the branch requires and its rule requires of it passed on the commit (a branch with neither goes to people; on Gitlet the commit is at or behind the branch's newest green commit). |
 | Hourly caps | Past `allows_per_hour` per kind and delegate, or `server_allows_per_hour` per server, in a clock hour (UTC) across the fleet; also when Crewlet cannot take the count. |
-| A fact it cannot read | A code host that does not answer, a change touching more paths than Crewlet reads, or a check it may not read. Not one: GitHub refusing branch protection or rulesets because the plan lacks them; that reads as the branch requiring nothing of its own, and the rule's checks decide. |
+| A fact it cannot read | A code host that does not answer, a change touching more paths than Crewlet reads, or a check it may not read. Not one: a host refusing branch protection because the plan lacks it; that reads as the branch requiring nothing of its own, and the rule's checks decide. |
 | Time | No delegate answered within `deadline_seconds`. A new deadline applies at once to every waiting request. It is timed on the clock of the engine process that held the request, or on the sweeping node's own clock from the minute's sweep that first saw it, and never more than two hours past the deadline by the sweeping node's clock ([every machine's clock](deployment.md#every-machines-clock)). |
 | Turning it off | `enabled: false`, removing a rule, or changing its delegates shows its waiting requests to people on the next read, and records why within a minute. |
 
@@ -165,12 +165,13 @@ An agent asks with a tool that holds the call on its run, as a command on a
 server is held:
 
 - `ask_to_merge {change, head, method, reason}`: `change` is a Gitlet change
-  (`web!42`) or a GitHub pull request's address on the company's GitHub, `head`
-  the commit the agent read. An approval, a delegate's or a person's, merges
-  exactly that head, once, as the agent: on Gitlet through the target's own
-  merge gate, which still decides; on GitHub through GitHub's merge with that
-  head's SHA, as the agent's own app (needs Contents write). A change pushed
-  to since is not merged; the agent asks again.
+  (`web!42`) or the address of one at the company's code host, a GitHub pull
+  request say, `head` the commit the agent read. An approval, a delegate's or a
+  person's, merges exactly that head, once, as the agent: on Gitlet through the
+  target's own merge gate, which still decides; at a
+  [module's code host](#a-code-host-from-a-module) as the agent's app or account
+  there, which has to be allowed to merge. A change pushed to since is not merged;
+  the agent asks again.
 - `ask_to_deploy {repo, commit, changes, environment, rollback, reason}`: an
   approval tells the agent it may deploy exactly that commit to that
   environment, once. Crewlet has no deploy path of its own; the agent deploys
@@ -247,46 +248,54 @@ that person through that decision.
 ## Checks a rule requires
 
 Delegation allows a merge or deploy only where something shows CI passed on
-the commit decided. On GitHub that is the checks the branch requires in its
+the commit decided. At a code host that is the checks the branch requires in its
 protection or rulesets. A private repository on a plan without branch
-protection has neither (GitHub answers "Upgrade to GitHub Pro or make this
-repository public"), so every merge and deploy there goes to people.
-`required_checks` names the checks for such a branch, enforced whatever the
+protection, as on GitHub, has neither, so every merge and deploy there goes to
+people. `required_checks` names the checks for such a branch, enforced whatever the
 delegate says:
 
-- **The union.** GitHub's required checks for the branch, where readable, plus
-  what the rule names for that repository and branch. A branch with neither
+- **The union.** The code host's required checks for the branch, where readable,
+  plus what the rule names for that repository and branch. A branch with neither
   goes to people.
 - **A check run that succeeded on exactly that commit.** A named check passes
-  only as a check run completed with `success` on the head asked about (for a
-  deploy, the commit), the newest of each app that reported it, from an app
-  that is not one of the company's own agents. Missing, pending, failed,
+  only as one that succeeded on the head asked about (for a deploy, the commit),
+  the newest of each app that reported it, from one that is not one of the
+  company's own agents. Missing, pending, failed,
   cancelled, timed out, neutral, skipped, or on another commit goes to people.
-  A GitHub-required check still passes on neutral or skipped, as GitHub counts
-  it; a name both require must pass both ways.
-- **No commit status.** A commit status never meets a named check and none is
-  read: agent apps are not offered GitHub's Commit statuses permission, so in a
-  private repository Crewlet cannot read one. Name the check run your CI
-  reports (a GitHub Actions job's name, such as `test (ubuntu-latest)`).
+  A check the host requires still passes as the host counts it, on GitHub also
+  neutral or skipped; a name both require must pass both ways.
+- **No commit status on GitHub.** A commit status never meets a named check: an
+  agent's app is not offered the permission to read one. Name the check run your
+  CI reports (a GitHub Actions job's name, such as `test (ubuntu-latest)`).
 - **Approval is unchanged.** Somebody other than the change's authors and the
-  requesting agent must have approved that head in a GitHub review.
-- **Read as the agent's own app.** The agent needs Checks (Read-only); without
-  it the check reads as unread and the request goes to people.
+  requesting agent must have approved that head in a review.
+- **Read as the agent.** Its app or account there has to be allowed to read
+  checks (on GitHub, Checks: Read-only); without it the check reads as unread and
+  the request goes to people.
 
 The repository matches ignoring case; branch and check names exactly. An entry
-for a repository outside the company's GitHub (its organization, or a seat's
-`integrations.github.repos`) is never read, and `crewlet validate` says so as
-an advisory. Gitlet changes are held to their target's own merge gate, so
-`required_checks` applies to GitHub repositories. **Settings › Delegated
-decisions** lists each rule's required checks on its line.
+for a repository that is not the company's at any code host it has connected is
+never read, and `crewlet validate` says so as an advisory where it can tell. Gitlet changes
+are held to their target's own merge gate, so `required_checks` applies to the
+other code hosts. **Settings › Delegated decisions** lists each rule's required
+checks on its line.
 
-In a rule's sheet, **Required checks** offers the company's GitHub
-repositories, then the chosen one's branches, then the check names reported on
+In a rule's sheet, **Required checks** offers the repositories at the company's
+code hosts, then the chosen one's branches, then the check names reported on
 that branch's newest commit (minus any an agent's own app reported), read when
-the form asks through the agents' own apps (`GET /delegated-decisions/repositories`, `/branches` and `/checks`, an
+the form asks, as the agents there (`GET /delegated-decisions/repositories`, `/branches` and `/checks`, an
 administrator's). A repository, branch or check not listed can still be typed;
-where nothing could be read the form says why: no agent's app installed on the
-repository, or none with Checks (Read-only).
+where nothing could be read the form says why.
+
+## A code host from a module
+
+An installed [module](../getting-started/configuration.md#modules) can be where the
+company's code is; the question before its install says so. A merge, a deploy and
+`required_checks` then work there by these rules: the module says
+how a change and its checks stand, as the agent it is asked for, and Crewlet
+decides. Whose repositories are the company's is the module's to say, from what its
+form asks. In the dashboard, a link to one of its pages carries the module's logo and
+reads as its people write it, such as `acme/web!41`.
 
 ## What is not supported yet
 
@@ -294,6 +303,6 @@ repository, or none with Checks (Read-only).
   bind an allow to the head shown. An agent asks with `ask_and_wait`, and a
   person decides.
 - A GitHub check that external CI reports only as a commit status, in a
-  private repository: agent apps lack the Commit statuses permission, so a
+  private repository: an agent's app lacks the Commit statuses permission, so a
   check the branch requires reads as unread, a check a rule requires is never
   met, and the merge or deploy goes to people.

@@ -15,21 +15,21 @@ import (
 	"github.com/crewlet/crewlet/internal/assistant/exec"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/check"
-	"github.com/crewlet/crewlet/internal/github"
+	"github.com/crewlet/crewlet/internal/googleplay"
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// sreRowRoute is the Agents tab's row of the SRE agent at App Store Connect.
-const sreRowRoute = "/setup/integrations/app_store_connect/access/seats/sre/app_store_connect"
+// sreRowRoute is the Agents tab's row of the SRE agent at Meta Ads Manager.
+const sreRowRoute = "/setup/integrations/meta_ads/access/seats/sre/meta_ads"
 
 // invitePlan is start_plan's call inviting the SRE agent's own account at
-// Apple, checked by Crewlet's read of its row on the Agents tab.
-var invitePlan = map[string]any{"title": "Give the SRE agent its own Apple account", "steps": []any{
-	map[string]any{"id": "invite", "title": "Invite the SRE agent's account at Apple", "kind": "outside",
-		"open": map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+// Meta, checked by Crewlet's read of its row on the Agents tab.
+var invitePlan = map[string]any{"title": "Give the SRE agent its own Meta account", "steps": []any{
+	map[string]any{"id": "invite", "title": "Invite the SRE agent's account at Meta", "kind": "outside",
+		"open": map[string]any{"integration": "meta_ads", "place": "system_users"},
 		"check": map[string]any{"kind": "engine_read",
 			"route": "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
-			"path":  map[string]any{"kind": "app_store_connect", "handle": "sre", "lane": "app_store_connect"},
+			"path":  map[string]any{"kind": "meta_ads", "handle": "sre", "lane": "meta_ads"},
 			"field": "/status", "cond": map[string]any{"op": "equals", "value": "in_sync"}}},
 }}
 
@@ -43,7 +43,7 @@ func checkedRig(t *testing.T, row *string, rounds ...evals.Round) (*assistanttes
 		t.Fatal(err)
 	}
 	status := "none"
-	identities := identityRig(true, &status, nil)
+	identities := identityRig(&status)
 	admin := evals.Person("ada", "ada", iam.GrantAdmin)
 	f := assistanttest.NewRig(t, evals.RigOptions{Person: &admin, Catalogue: api,
 		Handler: func(r exec.Request) exec.Response {
@@ -55,7 +55,7 @@ func checkedRig(t *testing.T, row *string, rounds ...evals.Round) (*assistanttes
 		Rounds: append([]evals.Round{evals.Call("p1", catalog.StartPlanTool, invitePlan),
 			evals.Say("Planned.")}, rounds...)})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its own account")
-	accepted, err := f.Ask("plan", "Give the SRE agent its own App Store Connect account", nil)
+	accepted, err := f.Ask("plan", "Give the SRE agent its own Meta Ads Manager account", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func checkedRig(t *testing.T, row *string, rounds ...evals.Round) (*assistanttes
 
 // A STEP ITS CHECK READS DONE BINDS NO BROWSER RUN: Crewlet looks before the
 // browser acts. The invite step's check read the row missing; the person then
-// invited the account at Apple by hand, so the row reads in sync. A run asked
+// invited the account at Meta by hand, so the row reads in sync. A run asked
 // for past the check's gap checks the step first as the person, records what
 // it read on the plan, and binds nothing: the step is done, and no turn
 // worked it. Mutation: bind on the check the plan recorded earlier, and this
@@ -126,7 +126,7 @@ func TestARunIsToldWhatCrewletsCheckReadBeforeIt(t *testing.T) {
 		end("e1", wire.PlanRunNotDone, "The invite form did not load."), evals.Say("Not yet."))
 	asked := len(f.Model.Requests())
 	runStep(t, f, card, "run", "invite",
-		&wire.BrowserReport{URL: ascKeysURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
+		&wire.BrowserReport{URL: metaUsersURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
 	told := requestsText(f.Model.Requests()[asked])
 	if !strings.Contains(told, "Crewlet's own check of this step, made as the person before this run, "+
 		"reads it not done yet") {
@@ -137,21 +137,21 @@ func TestARunIsToldWhatCrewletsCheckReadBeforeIt(t *testing.T) {
 	}
 }
 
-// A STEP ITS CHECK READS ON ITS WAY BINDS NO BROWSER RUN: the deploy the step
-// waits on is still running at GitHub, so the check made before the run reads
+// A STEP ITS CHECK READS ON ITS WAY BINDS NO BROWSER RUN: the release the step
+// waits on is still rolling out at Google Play, so the check made before the run reads
 // it in progress; the run is refused, and the step reads checking, which the
 // plan watches. Mutation: bind a run on a check that reads it pending, and
 // this fails.
 func TestAStepItsCheckReadsOnItsWayBindsNoBrowserRun(t *testing.T) {
 	t.Parallel()
 	reads := func(context.Context, bool) (check.Bounds, map[string]check.Prober, error) {
-		return check.Bounds{Probes: github.Probes(),
-			Values: map[string]map[string][]string{"github": {"repo": {"acme/web"}}},
-		}, map[string]check.Prober{"github": runningProber{}}, nil
+		return check.Bounds{Probes: googleplay.Probes(),
+			Values: map[string]map[string][]string{"google_play": {"app": {"com.acme.mobile"}}},
+		}, map[string]check.Prober{"google_play": runningProber{}}, nil
 	}
 	handler := func(r exec.Request) exec.Response {
-		if r.Method+" "+r.Path == "GET /setup/integrations/github" {
-			return evals.JSON(map[string]any{"key": "github", "requirements": []any{}})
+		if r.Method+" "+r.Path == "GET /setup/integrations/google_play" {
+			return evals.JSON(map[string]any{"key": "google_play", "requirements": []any{}})
 		}
 		return assistanttest.Routes(nil)(r)
 	}
@@ -160,13 +160,13 @@ func TestAStepItsCheckReadsOnItsWayBindsNoBrowserRun(t *testing.T) {
 		Catalogue: &catalog.API{}, Handler: handler, Person: &admin, Checks: reads,
 		Rounds: []evals.Round{
 			evals.Call("p1", catalog.StartPlanTool, map[string]any{"title": "Ship the release", "steps": []any{
-				map[string]any{"id": "rerun", "title": "Upload the build once the deploy ran", "kind": "outside",
-					"open": map[string]any{"integration": "app_store_connect", "place": "api_keys"},
-					"check": map[string]any{"kind": "vendor_probe", "integration": "github", "probe": "workflow_run",
-						"target": map[string]any{"repo": "acme/web", "workflow": "deploy.yml"},
-						"cond":   map[string]any{"op": "equals", "value": "success"}}}}}),
+				map[string]any{"id": "announce", "title": "Announce the build once it is out", "kind": "outside",
+					"open": map[string]any{"integration": "meta_ads", "place": "system_users"},
+					"check": map[string]any{"kind": "vendor_probe", "integration": "google_play", "probe": "track",
+						"target": map[string]any{"app": "com.acme.mobile", "track": "production"},
+						"cond":   map[string]any{"op": "equals", "value": "completed"}}}}}),
 			evals.Say("Planned.")}})
-	accepted, err := f.Ask("plan", "Re-run the acme/web deploy", nil)
+	accepted, err := f.Ask("plan", "Announce the release once it is out", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,11 +180,11 @@ func TestAStepItsCheckReadsOnItsWayBindsNoBrowserRun(t *testing.T) {
 		answer, _ := lastToolAnswer(f, "p1")
 		t.Fatalf("no plan was drawn: %s", answer.Content)
 	}
-	_, err = inBrowser(f, "run", card, "rerun")
+	_, err = inBrowser(f, "run", card, "announce")
 	if !errors.Is(err, assistant.ErrBrowserStep) || !strings.Contains(err.Error(), "on its way at the vendor") {
 		t.Fatalf("a run of a step its check reads on its way answered %v, want refused as on its way", err)
 	}
-	if s := stepOf(planNow(t, f, card, "r1"), "rerun"); s.State != wire.PlanChecking || s.Check == nil ||
+	if s := stepOf(planNow(t, f, card, "r1"), "announce"); s.State != wire.PlanChecking || s.Check == nil ||
 		s.Check.Outcome != wire.PlanCheckPending {
 		t.Errorf("the step reads %s with %+v after its check before the run, want checking", s.State, s.Check)
 	}
@@ -217,7 +217,7 @@ func TestARequirementCheckTheRouteCouldNotReadIsUnread(t *testing.T) {
 		Rounds: []evals.Round{
 			evals.Call("p1", catalog.StartPlanTool, map[string]any{"title": "List the app", "steps": []any{
 				map[string]any{"id": "account", "title": "Register the developer account", "kind": "outside",
-					"open": map[string]any{"integration": "app_store_connect", "place": "api_keys"},
+					"open": map[string]any{"integration": "meta_ads", "place": "system_users"},
 					"check": map[string]any{"kind": "requirement", "integration": "google_play",
 						"requirement": "developer_accounts"}}}}),
 			evals.Say("Planned.")}})

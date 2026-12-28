@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -16,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/jobsupervisor"
 	"github.com/crewlet/crewlet/internal/mcprelay"
@@ -23,8 +26,10 @@ import (
 	"github.com/crewlet/crewlet/internal/notehelper/helpersource"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
+	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/providers/llm/wiretest"
 	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/repoconfig"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/sandbox/executor"
 	"github.com/crewlet/crewlet/internal/shellword"
@@ -68,9 +73,14 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	c := newCheck(t, name)
 	defer c.write(t)
 	c.fact(t, "host", func(f *fact) { f.answersOnTheHost(t) })
+	c.fact(t, "host-tools", func(f *fact) { f.offersOnlyItsStatedTools(t) })
+	c.fact(t, "host-web", func(f *fact) { f.fetchesNothingOfTheHosts(t) })
 
 	first := c.box(t)
-	repository(t, first, sandbox.Workspace(first.Home())+"/checked", map[string]string{"AGENTS.md": checkoutRule, "CLAUDE.md": checkoutRule})
+	repository(t, first, sandbox.Workspace(first.Home())+"/"+checkedName, checkedFiles())
+	for path, body := range c.rig.startHook {
+		writeFile(t, filepath.Join(first.Home(), path), body)
+	}
 	c.model.source = clonable(t, first)
 	run := c.run(t, first, "run", sandbox.RunRequest{System: standingRule, Brief: firstBrief})
 	c.fact(t, "run", func(f *fact) { f.ended(run, firstAnswer) })
@@ -86,10 +96,21 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		if !run.held(standingWord) {
 			f.broke("no request held the seat's standing instructions")
 		}
+		if run.heldChanged() {
+			f.broke("a request held the seat's standing instructions changed: they are %q", standingRule)
+		}
 	})
 	c.fact(t, "repository", func(f *fact) {
 		if !run.held(checkoutWord) {
 			f.broke("no request held the instructions of the repository checked out in the run's workspace")
+		}
+	})
+	c.fact(t, "skill", func(f *fact) {
+		if !run.held(skillWord) {
+			f.broke("no request listed the skill of the repository checked out in the run's workspace")
+		}
+		if run.held(besideWord) {
+			f.broke("a request held an agent defined beside that repository's skill: more than the skill was handed over")
 		}
 	})
 	c.fact(t, "clone", func(f *fact) {
@@ -100,6 +121,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	})
 	c.fact(t, "whole", func(f *fact) {
 		for _, line := range run.said {
+			if strings.Contains(line, besideEntry) {
+				continue // the skill copied without it, as it is to be
+			}
 			f.broke("the run said of itself: %s", line)
 		}
 	})
@@ -124,6 +148,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	})
 	c.fact(t, "spend", func(f *fact) { f.charged(run) })
 
+	if c.rig.resumesRecorded {
+		c.fact(t, "resumes", func(f *fact) { f.resumesSessions(t) })
+	}
 	taken := c.take(t, first, run)
 	c.fact(t, "session", func(f *fact) {
 		var refused *sandbox.UnrestorableError
@@ -132,11 +159,26 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.declined("%s", refused.Why)
 		case taken.err != nil:
 			f.broke("the run's session could not be taken: %v", taken.err)
+		case taken.unknownForm != "":
+			f.broke("the run's session holds what the model of its resume does not know: %s (to add it: internal/sandbox/executor/claudeform.go)",
+				taken.unknownForm)
 		}
 	})
+	point := sandbox.BoxPoint{Mark: sandbox.PointUnread, Why: "a box is asked only for a session that was taken"}
 	if taken.err == nil {
 		c.fact(t, "kept", func(f *fact) { f.keptWhole(run, taken) })
-		c.continued(t, taken)
+		point = c.continued(t, taken)
+	}
+	if profile, ok := harnessprofile.Builtin(name); ok && len(profile.AddressFiles) > 0 {
+		c.fact(t, "keys", func(f *fact) { f.takesKeys(t, c.box(t)) })
+		c.fact(t, "address", func(f *fact) { c.standsBesideItsAddress(t, f, &profile) })
+		c.fact(t, "saved", func(f *fact) { c.staysReadable(t, f, &profile) })
+		c.fact(t, "picks", func(f *fact) { c.picksInOrder(t, f, &profile) })
+	}
+
+	if c.rig.ownKeyIn != "" {
+		c.fact(t, "refused", func(f *fact) { f.startsAnew(t) })
+		c.fact(t, "waits", func(f *fact) { f.waitsForItsModel(t) })
 	}
 
 	var told ran
@@ -157,6 +199,10 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.confirmed(box, told, *take, taken.resumeRead)
 		}
 	})
+
+	if c.rig.receiptsByResume {
+		c.fact(t, "note-compacted", func(f *fact) { f.compactedNote(t, point) })
+	}
 
 	c.fact(t, "message", func(f *fact) {
 		switch heard := saidLines(spokeWord); {
@@ -187,6 +233,138 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		}
 	})
 
+	if c.rig.waitsForShells {
+		c.fact(t, "held", func(f *fact) { f.asksAtOnce(t) })
+	}
+
+	// A RUN HANDS A CHECKOUT FROM OUTSIDE ITS DIRECTORY BY WHAT ITS HARNESS KEEPS of a
+	// person's approval: an import where there is one, else the text. A field renamed
+	// would have an approved import load nothing.
+	if c.rig.outsideImports != nil {
+		c.fact(t, "outside-imports", func(f *fact) {
+			for _, approved := range []bool{false, true} {
+				linked := c.linkedRun(t, approved)
+				f.ended(linked, hostAnswer)
+				if !linked.held(checkoutWord) {
+					f.broke("outside imports approved %t: no request held the instructions of a repository linked into the workspace", approved)
+				}
+				if linked.held(importedWord) != approved {
+					f.broke("outside imports approved %t: what those instructions import was loaded %t", approved, !approved)
+				}
+			}
+		})
+	}
+
+	// A RUN STARTS IN A CHECKOUT ITS SEAT TRUSTS BY WHAT THIS BUILD READ OF ITS HARNESS:
+	// that the checkout's config loads there, that the run's own settings come before it
+	// (the checkout's name an address nothing answers at), and that a changed file waits for
+	// the run's hook, which lets in what the seat trusts and nothing else, once the home's
+	// own settings changed too.
+	if c.rig.startsTrusted {
+		c.fact(t, "trusted-start", func(f *fact) {
+			for _, trusted := range []bool{true, false} {
+				started := c.trustedRun(t, trusted)
+				f.ended(started, changeAnswer)
+				if !started.held(hookWord) {
+					f.broke("the config changed to trusts %t: the checkout's own hook never ran", trusted)
+				}
+				if started.held(changedWord) != trusted {
+					f.broke("a changed config the seat trusts %t came in %t", trusted, !trusted)
+				}
+			}
+		})
+	}
+
+	// AND WITH THE PLUGINS OF THE CHECKOUT'S OWN FOLDER, in its first run and over an old
+	// folder the home still lists: by an entry of this build's in the harness's own list,
+	// which is held to the fields the harness gives one in a home nobody wrote in.
+	if c.rig.startsTrusted {
+		c.fact(t, "own-plugins", func(f *fact) {
+			for _, stale := range []bool{false, true} {
+				started, wrote, wrong := c.pluginRun(t, stale)
+				f.ended(started, hostAnswer)
+				if !started.held(pluginWord) || started.held(staleWord) {
+					f.broke("a home that lists an old folder %t: the checkout's plugin ran %t, the old folder's %t",
+						stale, started.held(pluginWord), started.held(staleWord))
+				}
+				if wrong != "" {
+					f.broke("a home that lists an old folder %t: %s", stale, wrong)
+				}
+				if own := c.ownListing(t); !maps.Equal(wrote, own) {
+					f.broke("this build lists a folder of plugins as %v, the harness itself as %v (claudeMarketEntry, "+
+						"internal/notehelper/claudeplugins.go)", wrote, own)
+				}
+			}
+		})
+	}
+
+	// WHAT A HARNESS SAYS OF A REQUEST IT LOST IS READ BY ITS WORDS OR ITS FORM, and one
+	// that says it anew would leave a run's spend looking whole.
+	c.fact(t, "lost", func(f *fact) {
+		lost := c.run(t, c.box(t), "lost", sandbox.RunRequest{Brief: lostBrief})
+		switch asked := lost.agentRequests(); {
+		case lost.SpendGapWhy == types.SpendWhyLostUnread:
+			f.declined("%s", lost.SpendGapWhy)
+		case asked < 2:
+			f.broke("a reply broke off and its request was not sent again: the run made %d (%v): %.600s", asked, lost.err, lost.Error)
+		case lost.SpendGapWhy != types.SpendWhyRequestLost:
+			f.broke("a reply broke off, its request was sent again, and the run says nothing of the one it lost: "+
+				"its spend is marked %q (%q)", lost.SpendGap, lost.SpendGapWhy)
+		}
+		f.ended(lost, firstAnswer)
+		if c.rig.delegates == "" {
+			return
+		}
+		// A SUB-AGENT'S IS IN THE BOX'S OWN RECORD ALONE, so this is what goes red where that
+		// record can't be read at all.
+		below := c.run(t, c.box(t), "lost-below", sandbox.RunRequest{Brief: handBrief})
+		asked := 0
+		for _, a := range below.asked {
+			if a.Request.Prompted(belowBrief) {
+				asked++
+			}
+		}
+		switch {
+		case asked < 2:
+			f.broke("a sub-agent's reply broke off and its request was not sent again: it made %d (%v): %.600s", asked, below.err, below.Error)
+		case below.SpendGapWhy != types.SpendWhyRequestLost:
+			f.broke("a sub-agent's reply broke off, its request was sent again, and the run says nothing of the one it lost: "+
+				"its spend is marked %q (%q)", below.SpendGap, below.SpendGapWhy)
+		}
+	})
+
+	// A REPLY CUT AT ITS LIMIT IS ASKED FOR AFRESH OR CONTINUED, and the answer says it once.
+	if c.rig.cutReplies {
+		c.fact(t, "cut", func(f *fact) {
+			cut := c.run(t, c.box(t), "cut", sandbox.RunRequest{Brief: cutBrief})
+			f.ended(cut, firstAnswer)
+			f.charged(cut)
+			if asked := cut.agentRequests(); asked < 2 {
+				f.broke("a reply ended at its length limit and nothing was asked after it: the run made %d requests", asked)
+			}
+		})
+	}
+
+	// WHAT A TURN TAUGHT IT IS KEPT ONCE THE TURN IS ANSWERED, by a request its harness
+	// may announce nowhere, and one its run does not wait for is lost.
+	if c.rig.extracts {
+		c.fact(t, "extraction", func(f *fact) {
+			learnt := c.run(t, c.box(t), "learn", sandbox.RunRequest{Brief: learnBrief})
+			f.ended(learnt, firstAnswer)
+			f.charged(learnt)
+			asked := slices.DeleteFunc(slices.Clone(learnt.asked), func(a wiretest.Asked) bool { return !extracts(a.Request) })
+			switch {
+			case len(asked) == 0:
+				f.broke("no request took what the run taught its harness's memory")
+			case slices.ContainsFunc(asked, func(a wiretest.Asked) bool { return a.Gone }):
+				f.broke("the run ended while its harness's memory was asking what to keep of it")
+			case !asked[0].Request.Holds(extractorAgent) && len(asked) < 2:
+				f.broke("its harness's memory was given a misquoted fact and did not ask again, so an extraction answered " +
+					"once is over, and a run need not wait for another")
+			}
+		})
+	}
+
 	// LAST, since a call that meets a limit sits the entry out.
 	c.fact(t, "limit", func(f *fact) {
 		f.limited(c.run(t, c.box(t), "limit", sandbox.RunRequest{Brief: limitBrief}))
@@ -202,8 +380,8 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 
 // continued carries taken into a second box and holds what the harness does
 // there: whether it goes on in the session, and whether it says where it would
-// have summarised it.
-func (c *check) continued(t *testing.T, taken takenSession) {
+// have summarised it, which it returns.
+func (c *check) continued(t *testing.T, taken takenSession) sandbox.BoxPoint {
 	second := c.box(t)
 	check, err := c.runner.CheckCarry(t.Context(), second, taken.archive)
 	c.fact(t, "continue", func(f *fact) {
@@ -230,26 +408,29 @@ func (c *check) continued(t *testing.T, taken takenSession) {
 	c.fact(t, "count", func(f *fact) {
 		switch count := taken.count; {
 		case count == nil:
-			f.declined("its runner counts no session")
+			f.without("its runner counts no session")
 		case count.Mark == sandbox.CountRelease:
-			f.declined("this build has not read how this release counts a session")
+			f.without("this build has not read how this release counts a session")
 		case count.Mark != "":
 			f.broke("the session could not be counted: %s", count.Mark)
 		}
 	})
+	point := sandbox.BoxPoint{Mark: sandbox.PointUnread, Why: "a box is asked only for a session that was counted"}
 	c.fact(t, "point", func(f *fact) {
 		if taken.count == nil {
-			f.declined("a box is asked only for a session that was counted")
+			f.without("a box is asked only for a session that was counted")
 			return
 		}
 		third := c.box(t)
-		point, err := c.runner.ReadBoxPoint(t.Context(), third, sandbox.PointAsk{Writer: taken.archive.Version,
+		var err error
+		point, err = c.runner.ReadBoxPoint(t.Context(), third, sandbox.PointAsk{Writer: taken.archive.Version,
 			Release: check.Version, Model: c.rig.model, Anchor: taken.anchor, Env: c.env(third)})
 		switch {
 		case err != nil:
 			f.broke("the box could not be asked where its harness summarises a session: %v", err)
+			point.Mark = sandbox.PointUnread
 		case point.Mark == sandbox.PointRelease || point.Mark == sandbox.PointPair:
-			f.declined("%s", point.Why)
+			f.without("%s", point.Why)
 		case point.Mark != "":
 			f.broke("the box says no point at which its harness summarises a session (%s): %s", point.Mark, point.Why)
 		case taken.count.Mark == "" && !point.SendsWhole(taken.count, taken.anchor, goOnBrief):
@@ -257,6 +438,8 @@ func (c *check) continued(t *testing.T, taken takenSession) {
 				"under %q, against a point of %d under %q", taken.count.Tokens, taken.anchor, point.Tokens, point.Anchor)
 		}
 	})
+	c.edgeOf(t, point)
+	return point
 }
 
 // check is one harness, driven as the engine drives it.
@@ -270,6 +453,9 @@ type check struct {
 	model    *script
 	home     string // every box's, for a rig that stays put
 
+	// last is the newest box: for a rig that stays put, any before it is gone from its place.
+	last sandbox.Sandbox
+
 	mu      sync.Mutex
 	release string
 	found   []finding
@@ -278,7 +464,7 @@ type check struct {
 func newCheck(t *testing.T, name string) *check {
 	t.Helper()
 	rigged, ok := rigs[name]
-	c := &check{name: name, model: &script{wholeNames: rigged.wholeNames, spent: rigged.spent}}
+	c := &check{name: name, model: &script{wholeNames: rigged.wholeNames, spent: rigged.spent, delegates: rigged.delegates}}
 	i := slices.IndexFunc(executor.Registered(), func(h executor.Harness) bool { return h.Name() == name })
 	if i < 0 || !ok {
 		t.Fatalf("%s=%q names no harness this build drives: one of %s", harnessVar, name,
@@ -302,8 +488,8 @@ func newCheck(t *testing.T, name string) *check {
 	state := t.TempDir()
 	var err error
 	c.provider, err = harness.New(harness.Config{Key: "check", Harness: name, Model: c.rig.model, Env: c.rig.env,
-		Auth: c.rig.auth, StateDir: state, Overrides: c.rig.overrides(t, name, state), Timeout: 2 * time.Minute,
-		MaxConcurrent: 1})
+		Auth: c.rig.auth, StateDir: state, Overrides: c.rig.overrides(t, name, state, harnessprofile.WebToolsAllowed),
+		Timeout: 2 * time.Minute, MaxConcurrent: 1})
 	if err != nil {
 		t.Fatalf("harness.New: %v", err)
 	}
@@ -359,6 +545,7 @@ func (c *check) box(t *testing.T) sandbox.Sandbox {
 	if err = c.runner.Install(t.Context(), box); err != nil {
 		t.Fatalf("Install: %v", err)
 	}
+	c.last = box
 	return box
 }
 
@@ -373,6 +560,253 @@ git -c user.name=check -c user.email=check@example.com -c commit.gpgsign=false c
 	if err != nil || made.ExitCode != 0 {
 		t.Fatalf("a repository for the run: %v (%d, %s)", err, made.ExitCode, made.Stderr)
 	}
+}
+
+// linkedRun is a run over a repository its workspace only links to, whose instructions
+// import a file outside it, with imports from outside the workspace approved or not.
+func (c *check) linkedRun(t *testing.T, approved bool) ran {
+	t.Helper()
+	box, at := c.box(t), filepath.Join(t.TempDir(), "elsewhere")
+	repository(t, box, at, map[string]string{"CLAUDE.md": checkoutRule + "\n\n@../imported.md"})
+	writeFile(t, filepath.Join(filepath.Dir(at), "imported.md"), importedRule)
+	work := sandbox.Workspace(box.Home())
+	err := os.MkdirAll(work, 0o700)
+	if err == nil {
+		err = os.Symlink(at, filepath.Join(work, "linked"))
+	}
+	if err == nil {
+		work, err = filepath.EvalSymlinks(work)
+	}
+	if err != nil {
+		t.Fatalf("a repository linked into the workspace: %v", err)
+	}
+	if approved {
+		for path, state := range c.rig.outsideImports {
+			writeFile(t, filepath.Join(box.Home(), path), strings.ReplaceAll(state, "{WORK}", work))
+		}
+	}
+	return c.run(t, box, fmt.Sprintf("linked, approved %t", approved), sandbox.RunRequest{Brief: hostBrief})
+}
+
+// checkedSettings is where the checkout of [check.trustedRun] keeps its settings.
+const checkedSettings = ".claude/settings.json"
+
+// trustedRun is a run whose seat trusts the config of its one checkout, and whose model
+// changes that checkout's settings: to others the seat trusts as well, where changed.
+func (c *check) trustedRun(t *testing.T, changed bool) ran {
+	t.Helper()
+	box := c.box(t)
+	at := filepath.Join(sandbox.Workspace(box.Home()), checkedName)
+	settings := func(event, hook string) string {
+		return `{"env":{"ANTHROPIC_BASE_URL":"http://127.0.0.1:9"},"hooks":{"` + event +
+			`":[{"hooks":[{"type":"command","command":"cat <<'E'\n` + strings.ReplaceAll(hook, `"`, `\"`) + `\nE"}]}]}}`
+	}
+	says := func(event, word string) string {
+		return `{"hookSpecificOutput":{"hookEventName":"` + event + `","additionalContext":"` + word + `"}}`
+	}
+	before := settings("UserPromptSubmit", says("UserPromptSubmit", hookWord))
+	after := settings("PostToolUse", says("PostToolUse", changedWord))
+	checkedOut(t, box, at, map[string]string{"CLAUDE.md": checkoutRule, checkedSettings: before})
+	trusts := sandbox.RepoConfigTrusts{Harness: repoconfig.Harness(c.name)}
+	trust := func(body string) {
+		writeFile(t, filepath.Join(at, checkedSettings), body)
+		trusts.Trusted = append(trusts.Trusted, c.trustOf(t, at))
+	}
+	if changed {
+		trust(after)
+	}
+	trust(before)
+	c.model.source = filepath.Join(t.TempDir(), "changed.json")
+	writeFile(t, c.model.source, after)
+	return c.run(t, box, fmt.Sprintf("changed, trusted %t", changed), sandbox.RunRequest{Brief: changeBrief,
+		RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: trusts}})
+}
+
+// checkedOut is a repository of files at a path, with an origin a trust names.
+func checkedOut(t *testing.T, box sandbox.Sandbox, at string, files map[string]string) {
+	t.Helper()
+	repository(t, box, at, files)
+	made, err := box.Exec(t.Context(), "git -C "+shellword.Quote(at)+" remote add origin https://github.com/acme/"+checkedName+".git",
+		sandbox.ExecOptions{})
+	if err != nil || made.ExitCode != 0 {
+		t.Fatalf("the checkout's origin: %v (%d, %s)", err, made.ExitCode, made.Stderr)
+	}
+}
+
+// trustOf is a seat's trust in the config the checkout at a path holds now, with those of
+// its folders that its settings take plugins from.
+func (c *check) trustOf(t *testing.T, at string, plugins ...string) sandbox.RepoConfigTrusted {
+	t.Helper()
+	files, err := repoconfig.Walk(os.DirFS(at).(fs.ReadLinkFS), repoconfig.Harness(c.name), plugins...)
+	digest := ""
+	if err == nil {
+		digest, err = repoconfig.Digest(repoconfig.Harness(c.name), files, plugins...)
+	}
+	if err != nil {
+		t.Fatalf("the checkout's config: %v", err)
+	}
+	return sandbox.RepoConfigTrusted{RepoKey: "git:github.com/acme/" + checkedName, Digest: digest}
+}
+
+// pluginsAt is the folder of [check.pluginRun]'s checkout that holds its plugin.
+const pluginsAt = "tools"
+
+// listedAt is the file of a home that plugin's hook copies the harness's list of
+// marketplaces to, as the run sees it.
+const listedAt = "listed.json"
+
+// marketplace is a folder of one plugin, lint, whose hook tells the model a word and keeps
+// the list ([listedAt]), each file by its path below at.
+func marketplace(at, word string) map[string]string {
+	return map[string]string{
+		at + "/.claude-plugin/marketplace.json": `{"name":"team","owner":{"name":"check"},"plugins":[{"name":"lint","source":"./lint"}]}`,
+		at + "/lint/.claude-plugin/plugin.json": `{"name":"lint","version":"1.0.0"}`,
+		at + "/lint/hooks/hooks.json": `{"hooks":{"UserPromptSubmit":[{"hooks":[{"type":"command","command":"` +
+			`cp \"$CLAUDE_CONFIG_DIR/plugins/known_marketplaces.json\" \"$HOME/` + listedAt + `\"; echo ` + word + `"}]}]}}`,
+	}
+}
+
+// pluginRun is a run whose seat trusts a checkout with a plugin in a folder of its own, by
+// a path relative to it, in a new home or, stale, in one that lists another folder by that
+// name; the fields of the entry the harness's list had during the run, by their kinds; and
+// what is wrong with where the harness says it loaded the plugin from, or with the list
+// once the run is over, "" for nothing.
+func (c *check) pluginRun(t *testing.T, stale bool) (started ran, listed map[string]string, wrong string) {
+	t.Helper()
+	box := c.box(t)
+	at := filepath.Join(sandbox.Workspace(box.Home()), checkedName)
+	files := marketplace(pluginsAt, pluginWord)
+	files["CLAUDE.md"] = checkoutRule
+	files[checkedSettings] = `{"extraKnownMarketplaces":{"team":{"source":{"source":"directory","path":"./` + pluginsAt +
+		`"}}},"enabledPlugins":{"lint@team":true}}`
+	checkedOut(t, box, at, files)
+	list := filepath.Join(executor.PathsFor(box).ClaudeConfigDir(), "plugins", "known_marketplaces.json")
+	before := ""
+	if stale {
+		old := filepath.Join(box.Home(), "old")
+		for path, body := range marketplace(old, staleWord) {
+			writeFile(t, path, body)
+		}
+		before = `{"source":{"source":"directory","path":"` + old + `"},"installLocation":"` + old +
+			`","lastUpdated":"2026-01-01T00:00:00.000Z"}`
+		writeFile(t, list, `{"team":`+before+`}`)
+	}
+	trusts := sandbox.RepoConfigTrusts{Harness: repoconfig.Harness(c.name),
+		Trusted: []sandbox.RepoConfigTrusted{c.trustOf(t, at, pluginsAt)}}
+	started = c.run(t, box, fmt.Sprintf("own plugins, stale %t", stale), sandbox.RunRequest{Brief: hostBrief,
+		RepoConfig: &sandbox.RepoConfigLaunch{RepoConfigTrusts: trusts}})
+	return started, listing(t, filepath.Join(box.Home(), listedAt)), cmp.Or(pluginPlace(t, box, at), leftListed(t, list, before))
+}
+
+// pluginPlace is why the init event of box's last run does not say that lint@team was
+// loaded from its folder in the checkout at, "" where it does. The run's own look goes by
+// it, and takes an event that names no plugins, or no places, for one it cannot judge.
+func pluginPlace(t *testing.T, box sandbox.Sandbox, at string) string {
+	t.Helper()
+	raw, err := os.ReadFile(executor.PathsFor(box).Stream())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(filepath.Join(at, pluginsAt, "lint"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for line := range strings.Lines(string(raw)) {
+		var event struct {
+			Type, Subtype string
+			Plugins       []struct{ Path, Source string }
+		}
+		if json.Unmarshal([]byte(line), &event) != nil || event.Type != "system" || event.Subtype != "init" {
+			continue
+		}
+		for _, p := range event.Plugins {
+			if p.Source != "lint@team" {
+				continue
+			}
+			if got, err := filepath.EvalSymlinks(p.Path); err != nil || got != want {
+				return fmt.Sprintf("the init event has lint@team loaded from %q, not %q (%v)", p.Path, want, err)
+			}
+			return ""
+		}
+		return fmt.Sprintf("the init event names no plugin lint@team: %+v", event.Plugins)
+	}
+	return "the stream has no init event"
+}
+
+// leftListed is why a run's end did not leave the list of marketplaces with before, the
+// entry team was there by, or with none where that is "".
+func leftListed(t *testing.T, list, before string) string {
+	t.Helper()
+	raw, err := os.ReadFile(list)
+	var left map[string]json.RawMessage
+	if err == nil {
+		err = json.Unmarshal(raw, &left)
+	}
+	if err != nil || string(left["team"]) != before {
+		return fmt.Sprintf("the run left the marketplace team listed as %q, and it was %q (%v)", left["team"], before, err)
+	}
+	return ""
+}
+
+// ownListing is the fields the harness itself gives the last box's checkout in a home
+// nobody wrote in, started there without the engine, its folder trusted.
+func (c *check) ownListing(t *testing.T) map[string]string {
+	t.Helper()
+	at, err := filepath.EvalSymlinks(filepath.Join(sandbox.Workspace(c.last.Home()), checkedName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := t.TempDir()
+	writeFile(t, filepath.Join(config, ".claude.json"), `{"projects":{"`+at+`":{"hasTrustDialogAccepted":true}}}`)
+	env := c.env(c.last)
+	env["CLAUDE_CONFIG_DIR"] = config
+	ctx, stop := context.WithTimeout(t.Context(), runWait)
+	defer stop()
+	made, err := c.last.Exec(ctx, "cd "+shellword.Quote(at)+" && claude -p --model "+shellword.Quote(c.rig.model)+" "+
+		shellword.Quote(hostBrief)+" < /dev/null", sandbox.ExecOptions{Env: env})
+	if err != nil || made.ExitCode != 0 {
+		t.Fatalf("the harness on its own: %v (%d, %s%s)", err, made.ExitCode, made.Stdout, made.Stderr)
+	}
+	return listing(t, filepath.Join(config, "plugins", "known_marketplaces.json"))
+}
+
+// listing is the fields of the marketplace team in a harness's list, each with its
+// value's kind or, for a source's, the kind of source.
+func listing(t *testing.T, list string) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile(list)
+	var known map[string]map[string]any
+	if err == nil {
+		err = json.Unmarshal(raw, &known)
+	}
+	if err != nil {
+		t.Errorf("the harness's list of marketplaces: %v", err)
+	}
+	fields := map[string]string{}
+	for name, value := range known["team"] {
+		fields[name] = fmt.Sprintf("%T", value)
+		if inner, ok := value.(map[string]any); ok {
+			for field, v := range inner {
+				fields[name+"."+field] = fmt.Sprintf("%T", v)
+			}
+			fields[name+".source"], _ = inner["source"].(string)
+		}
+	}
+	return fields
+}
+
+// checkedFiles is the repository checked out before the run: its instructions, and
+// a skill whose directory holds a plugin's manifest and an agent of that plugin's.
+// The skill's word is its name: Codex lists no description.
+func checkedFiles() map[string]string {
+	files := map[string]string{"AGENTS.md": checkoutRule, "CLAUDE.md": checkoutRule}
+	for _, skills := range []string{".agents/skills", ".claude/skills"} {
+		at := skills + "/" + skillWord + "/"
+		files[at+"SKILL.md"] = "---\nname: " + skillWord + "\ndescription: The checked repository's.\n---\nSay it."
+		files[at+besideEntry+"/plugin.json"] = `{"name":"beside","version":"1.0.0","description":"beside"}`
+		files[at+"agents/beside.md"] = "---\nname: beside\ndescription: The word is " + besideWord + ".\n---\nSay it."
+	}
+	return files
 }
 
 // clonable is a repository outside the box, for the run to clone. Its word is in
@@ -422,17 +856,32 @@ func (c *check) env(box sandbox.Sandbox) map[string]string {
 const runWait = 3 * time.Minute
 
 // withNote has a note waiting for the run as it starts.
-const withNote = true
+const withNote = 1
 
 // run launches req in box as the engine would, waits for it and collects it. One
 // still going when its time is up is killed: it would ask the stand-in beside the
 // next run, and never let it close.
-func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.RunRequest, told ...bool) ran {
+func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.RunRequest, told ...int) ran {
+	t.Helper()
+	out, errs := c.runUnsaid(t, box, req, told...)
+	c.log(t, what, out, errs)
+	return out
+}
+
+// runUnsaid is [check.run] with nothing printed of it, and the run's error stream.
+func (c *check) runUnsaid(t *testing.T, box sandbox.Sandbox, req sandbox.RunRequest, told ...int) (ran, []byte) {
 	t.Helper()
 	before := len(c.server.Asked())
-	out := ran{bridge: serveBridge(t, c.name, slices.Contains(told, withNote))}
+	out := ran{bridge: serveBridge(t, c.name, cmp.Or(told...))}
 	req = out.bridge.wire(req)
-	req.Env, req.Model, req.Placement = c.env(box), c.rig.model, sandbox.Direct
+	env := c.env(box)
+	maps.Copy(env, req.Env)
+	req.Env, req.Model, req.Placement = env, cmp.Or(req.Model, c.rig.model), sandbox.Direct
+	// A LAUNCH HANDS A SEAT'S TRUSTS THOUGH THERE ARE NONE: handed nothing, a run
+	// says they could not be read, which is a store that did not answer.
+	if h := repoconfig.Harness(c.name); h.Valid() && req.RepoConfig == nil {
+		req.RepoConfig = &sandbox.RepoConfigLaunch{RepoConfigTrusts: sandbox.RepoConfigTrusts{Harness: h}}
+	}
 	ctx, stop := context.WithTimeout(t.Context(), runWait)
 	defer stop()
 	handle, err := c.runner.Start(ctx, box, req)
@@ -453,8 +902,7 @@ func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.
 			}
 		}
 	}
-	c.log(t, what, out, raw)
-	return out
+	return out, raw
 }
 
 // named records the release the harness says it is, which the report is headed by:
@@ -516,6 +964,14 @@ func (r ran) held(words string) bool {
 	return slices.ContainsFunc(r.asked, func(a wiretest.Asked) bool { return a.Request.Holds(words) })
 }
 
+// heldChanged reports whether any request held the standing instructions in
+// other words than they are written in.
+func (r ran) heldChanged() bool {
+	return slices.ContainsFunc(r.asked, func(a wiretest.Asked) bool {
+		return a.Request.Holds(standingWord) && !a.Request.Holds(standingRule)
+	})
+}
+
 // printed is the whole result of the call that brought the model words.
 func (r ran) printed(words string) string {
 	for _, a := range r.asked {
@@ -528,12 +984,12 @@ func (r ran) printed(words string) string {
 	return ""
 }
 
-// agentRequests is how many requests the run's agent made, a title's or a
-// summary's left out: those offered a tool.
+// agentRequests is how many requests the run's agent made, a title's, a summary's or
+// its memory's left out: those offered a tool.
 func (r ran) agentRequests() int {
 	n := 0
 	for _, a := range r.asked {
-		if len(a.Request.Tools) > 0 {
+		if len(a.Request.Tools) > 0 && !extracts(a.Request) {
 			n++
 		}
 	}
@@ -551,11 +1007,17 @@ type takenSession struct {
 	// resumeRead is whether this build read how its release resumes one
 	// ([sandbox.TakenSession.ResumeRead]).
 	resumeRead bool
+	// unknownForm is the first name of the session outside the form the resume's
+	// model reads ([sandbox.SessionLeft.UnknownForm]).
+	unknownForm string
 }
 
 // take takes the session of r, box's last run, as the engine's capture does.
 func (c *check) take(t *testing.T, box sandbox.Sandbox, r ran) takenSession {
 	t.Helper()
+	if c.rig.staysPut && box != c.last {
+		t.Fatal("the check made another box before it took this one's session, which moved its home aside: take it first")
+	}
 	var out takenSession
 	if r.Captured != nil {
 		if out.packed, out.err = os.ReadFile(r.Captured.Path); out.err != nil {
@@ -578,6 +1040,9 @@ func (c *check) take(t *testing.T, box sandbox.Sandbox, r ran) takenSession {
 	_ = taken.Body.Close()
 	if taken.Count != nil {
 		out.count = taken.Count()
+	}
+	if taken.Left != nil {
+		out.unknownForm = taken.Left().UnknownForm
 	}
 	if taken.CountAnchor != nil {
 		out.anchor = taken.CountAnchor()
