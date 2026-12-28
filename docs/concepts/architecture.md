@@ -27,7 +27,7 @@ flowchart TB
     end
 
     subgraph proc["<b>crewlet run</b> — one engine, one binary"]
-        NODE["<b>A node</b><br/>data · git · ingress · seats · workers<br/><i>embedded event stream · local store file</i>"]
+        NODE["<b>A node</b><br/>data · git · ingress · mail · seats · workers<br/><i>embedded event stream · local store file</i>"]
     end
 
     MCPS["<b>MCP servers</b><br/>stdio children this process supervises,<br/>or remote http endpoints"]
@@ -94,8 +94,8 @@ routes end to end.
 ## 2. Inside one node
 
 `crewlet run` is *the* node; what it does is a config value. `node.roles` picks
-from `data`, `gitlet`, `ingress`, `seats` and `workers`; declaring none means
-all five, the single-process company: it holds the records, serves the API,
+from `data`, `gitlet`, `ingress`, `mail`, `seats` and `workers`; declaring none means
+all six, the single-process company: it holds the records, serves the API,
 the dashboard and its hosted git repositories, runs every agent, and performs
 the company-wide duties. A node without `data` holds no copy of the replicated
 estate and answers its seats' tools through a node that does; see
@@ -775,8 +775,8 @@ and a lease already settles that.
 ```mermaid
 flowchart TB
     subgraph fleetbox["A fleet — every node is the same binary"]
-        N1["<b>node-a</b><br/><i>data · git · ingress · seats · workers</i>"]
-        N2["<b>node-b</b><br/><i>data · git · ingress · seats · workers</i>"]
+        N1["<b>node-a</b><br/><i>data · git · ingress · mail · seats · workers</i>"]
+        N2["<b>node-b</b><br/><i>data · git · ingress · mail · seats · workers</i>"]
         N3["<b>sat-eu</b><br/><i>seats</i> · labels: zone=eu"]
     end
 
