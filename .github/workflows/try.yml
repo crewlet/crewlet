@@ -14,8 +14,10 @@ jobs:
       fail-fast: false
       matrix:
         what:
-          - 'say ./internal/engine TestAnAnswerEndsTheQuestion 1'
-          - 'brksay z01-past-peers-that-stand z02-word-never-gives-way z03-same-reading-asked-apart z04-later-rows-hold-nothing z05-goes-on-in-the-open-one'
+          - 'on 62d8530211571f249b83d9bf1b597fe0f1098e00 seeds 11000629 11000961 12000560 12000925 13000515'
+          - 'on 62d8530211571f249b83d9bf1b597fe0f1098e00 seeds 14000728 14000762 14000796 14001005 14001179'
+          - 'lint ./internal/engine/... ./internal/statelog/... ./cmd/crewlet/ ./internal/chatlet/... ./internal/estate/... ./internal/api/'
+          - 'seeds 14000728'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: tree
-          ref: a60c0d400324b1de0dd30de48fe3954a02ba02af
+          ref: 834e0a7f1041280e1f8fb72a67b7ba1ad3c13609
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
