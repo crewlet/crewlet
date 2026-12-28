@@ -93,9 +93,15 @@ func another(writer mailtext.Address, texts ...string) mailtext.Address {
 // visible is text without the characters that nobody sees, which can hide words from a
 // person and show them to a program: those Unicode calls default ignorable, among them
 // the ones without width, the tag letters and the turns of direction. It is on one line.
+// The signs that stand around the engine's own remarks in a copy of an email, and those that
+// look like them, are square brackets, as they are in such a copy (internal/email/mailread).
 func visible(text string) string {
 	return strings.TrimSpace(strings.Map(func(r rune) rune {
 		switch {
+		case r == '\u27e6' || r == '\u301a':
+			return '['
+		case r == '\u27e7' || r == '\u301b':
+			return ']'
 		case unicode.IsControl(r) || unicode.In(r, unicode.Zl, unicode.Zp):
 			return ' '
 		case unicode.In(r, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point):

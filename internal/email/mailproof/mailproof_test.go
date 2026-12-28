@@ -612,9 +612,11 @@ func TestAWritersNameIsShortAndHidesNothing(t *testing.T) {
 		"\"Ada\u200b\u202e\U000e0041\ufe0f\"": "Ada",           // no width, a turn of direction, a tag letter, a variant
 		"\"Ada\u3164\u115f\u034f\"":           "Ada",           // three more that Unicode has nobody see
 		"\"Ada\u2028Love\u2029lace\"":         "Ada Love lace", // a line's end, and a paragraph's
-		strings.Repeat("\u00e4", 200):         strings.Repeat("\u00e4", 125) + "\u2026",
-		strings.Repeat("a", 254):              strings.Repeat("a", 254), // as long as an address may be
-		strings.Repeat("a", 255):              strings.Repeat("a", 251) + "\u2026",
+		// The signs around what the engine says in a copy of an email, and two that look like them.
+		"\"Ada \u27e6proven\u27e7 \u301atoo\u301b\"": "Ada [proven] [too]",
+		strings.Repeat("\u00e4", 200):                strings.Repeat("\u00e4", 125) + "\u2026",
+		strings.Repeat("a", 254):                     strings.Repeat("a", 254), // as long as an address may be
+		strings.Repeat("a", 255):                     strings.Repeat("a", 251) + "\u2026",
 	} {
 		if r := check(t, dns(nil), from(""), "From: "+name+" <ada@example.com>\r\n\r\n"); r.Name != want {
 			t.Errorf("%q is called %q, want %q", name, r.Name, want)
