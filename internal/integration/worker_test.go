@@ -435,7 +435,7 @@ func TestARegistrationNeedsAReconciler(t *testing.T) {
 // reshuffle when the duty moves.
 //
 // THE ORDER IS [ConvergeOrder], NOT [Kinds], and the fixture must hold a pair
-// that tells them apart: Google Cloud and SSH sort identically under both.
+// that tells them apart: Confluence and SSH sort identically under both.
 // Atlassian before Jira is that pair, and a real dependency: Atlassian CREATES
 // the service account Jira's pass checks for. In reading order a reconnect
 // showed "Action required" and a 401 until Atlassian's pass ran.
@@ -445,14 +445,14 @@ func TestOrderIsCanonicalNotRegistrationOrder(t *testing.T) {
 		Registrations: []Registration{
 			{Reconciler: &fakeReconciler{kind: KindSSH}},
 			{Reconciler: &fakeReconciler{kind: KindJira}},
-			{Reconciler: &fakeReconciler{kind: KindGoogleCloud}},
+			{Reconciler: &fakeReconciler{kind: KindConfluence}},
 			{Reconciler: &fakeReconciler{kind: KindAtlassian}},
 		},
 	})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	want := []Kind{KindAtlassian, KindJira, KindGoogleCloud, KindSSH}
+	want := []Kind{KindAtlassian, KindJira, KindConfluence, KindSSH}
 	var order []Kind
 	for _, reg := range w.registered(nil) {
 		order = append(order, reg.kind())
@@ -807,12 +807,12 @@ func TestOnlyAnEngineRegisteredAddressIsStampedByAPass(t *testing.T) {
 	// surface with no inbound address at all.
 	store := newStore(
 		State{Kind: "lounge", Module: "lounge", Endpoint: stale},
-		State{Kind: KindGoogleCloud},
+		State{Kind: KindSSH},
 	)
 	w, err := New(Options{
 		Registrations: []Registration{
 			{Reconciler: &fakeReconciler{kind: KindConfluence}},
-			{Reconciler: &fakeReconciler{kind: KindGoogleCloud}},
+			{Reconciler: &fakeReconciler{kind: KindSSH}},
 		},
 		Connections: func([]State) []Registration {
 			return []Registration{{Reconciler: &fakeReconciler{kind: "lounge"}, Module: "lounge", Ingress: IngressOperator}}
@@ -833,8 +833,8 @@ func TestOnlyAnEngineRegisteredAddressIsStampedByAPass(t *testing.T) {
 		t.Errorf("the lounge's endpoint = %q, want %q left alone: only a person "+
 			"can move an address they typed at the third-party app", got, stale)
 	}
-	if got := store.get(t, KindGoogleCloud).Endpoint; got != "" {
-		t.Errorf("google cloud endpoint = %q, want none: nothing delivers to an "+
+	if got := store.get(t, KindSSH).Endpoint; got != "" {
+		t.Errorf("ssh endpoint = %q, want none: nothing delivers to an "+
 			"address for this surface, so one would be a false alarm waiting "+
 			"for the next base change", got)
 	}
@@ -1404,10 +1404,10 @@ func TestASurfaceHoldingALapseIsDueAtIt(t *testing.T) {
 		"past":     {now.Add(-time.Minute), now},
 		"no lapse": {time.Time{}, now.Add(DefaultSchedule.Settled)},
 	} {
-		r := &pacedReconciler{fakeReconciler: fakeReconciler{kind: KindGoogleCloud}, due: c.due}
+		r := &pacedReconciler{fakeReconciler: fakeReconciler{kind: KindSSH}, due: c.due}
 		store := newStore()
 		at(t, now, store, nil, Registration{Reconciler: r}).Tick(context.Background())
-		if row := store.get(t, KindGoogleCloud); !row.NextAttemptAt.Equal(c.want) {
+		if row := store.get(t, KindSSH); !row.NextAttemptAt.Equal(c.want) {
 			t.Errorf("%s: the next attempt is %s, want %s", name, row.NextAttemptAt, c.want)
 		}
 	}

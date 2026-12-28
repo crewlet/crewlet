@@ -15,7 +15,7 @@ import (
 // grantsOffer is a lane whose catalogue offers one read and one write
 // permission on its zones, and one account write it cannot grant yet.
 func grantsOffer() seataccess.Options {
-	return seataccess.Options{Lane: seataccess.LaneGoogleCloud,
+	return seataccess.Options{Lane: robots,
 		Levels: []seataccess.Level{{ID: "read"}, {ID: "operate"}, {ID: "secure", Administers: true}},
 		Grants: []seataccess.GrantEntry{
 			{ID: "Origin Read", Name: "Origin Rules: Read", ScopeKind: "zone"},
@@ -64,15 +64,15 @@ func TestALapsingGrantLeavesThePlanBeforeItsExpiry(t *testing.T) {
 	}
 	on := true
 	c := &config.Company{Roles: []config.Role{{Name: "SRE", Handle: "sre",
-		Integrations: config.RoleIntegrations{GoogleCloud: &config.RoleGoogleCloud{Enabled: &on, Grants: grants}}}}}
-	next, ok := seataccess.NextExpiry(c, "google_cloud", clockAt(grantAt))
+		Integrations: atRobots(&config.RoleConnection{Enabled: &on, Grants: grants})}}}
+	next, ok := seataccess.NextExpiry(c, robotsKind, clockAt(grantAt))
 	// THE LATER ORIGIN WRITE OUTLASTS THE EARLIER, so its lapse is the one.
 	if want := 5*time.Hour - seataccess.LapseLead; !ok || next != want {
 		t.Errorf("next expiry in %s (%v), want %s", next, ok, want)
 	}
 	permanent := []seataccess.Grant{grant("g0000000004", "DNS Read", time.Time{})}
-	c.Roles[0].Integrations.GoogleCloud.Grants = permanent
-	if next, ok := seataccess.NextExpiry(c, "google_cloud", clockAt(grantAt)); ok {
+	c.Roles[0].Integrations = atRobots(&config.RoleConnection{Enabled: &on, Grants: permanent})
+	if next, ok := seataccess.NextExpiry(c, robotsKind, clockAt(grantAt)); ok {
 		t.Errorf("a permanent grant arms the loop in %s, want no expiry", next)
 	}
 }
@@ -211,7 +211,7 @@ func TestAGrantForOneChangeIsNeverPermanentNorPastItsBound(t *testing.T) {
 	if err := seataccess.CheckGrant(opts, "", grant("g0000000001", "Bucket Write", grantAt.Add(4*time.Hour))); err == nil {
 		t.Error("a stored grant lasting past its bound from when it was granted was applied")
 	}
-	req := seataccess.GrantRequest{ID: "aaaaaaaaaa", Kind: "google_cloud", Lane: seataccess.LaneGoogleCloud,
+	req := seataccess.GrantRequest{ID: "aaaaaaaaaa", Kind: robotsKind, Lane: robots,
 		Handle: "sre", Permission: "Bucket Write", Hours: 1, Target: "user-uploads"}
 	if err := req.Validate(); err != nil {
 		t.Fatalf("a request naming its target was refused: %v", err)
@@ -312,7 +312,7 @@ func TestARequestsOptionsCarryItsID(t *testing.T) {
 // bound is accepted.
 func TestARequestPastWhatItsRecordKeepsIsRefusedNamingWhatToNarrow(t *testing.T) {
 	t.Parallel()
-	req := seataccess.GrantRequest{ID: "aaaaaaaaaa", Kind: "google_cloud", Lane: seataccess.LaneGoogleCloud,
+	req := seataccess.GrantRequest{ID: "aaaaaaaaaa", Kind: robotsKind, Lane: robots,
 		Handle: "sre", Permission: "Zone Write", Hours: 1, AskedAt: grantAt}
 	req.Scope = []string{""}
 	req.Scope[0] = strings.Repeat("z", coord.MaxGrantRequestBytes-req.StoredBytes())

@@ -17,20 +17,20 @@ import (
 // inside an identifier (store.max_open_conns), and this fails.
 func TestAPlaceOpensOnlyWhenTheQuestionAsksForIt(t *testing.T) {
 	t.Parallel()
-	google := []string{"Google Cloud setup", "google_cloud", "Google Cloud"}
+	cloud := []string{"Acme Cloud setup", "acme_cloud", "Acme Cloud"}
 	for _, c := range []struct {
 		question string
 		names    []string
 		setup    bool
 		want     bool
 	}{
-		{"please open the Google Cloud integration setup for me", google, true, true},
-		{"please help me connect Google Cloud", google, true, true},
+		{"please open the Acme Cloud integration setup for me", cloud, true, true},
+		{"please help me connect Acme Cloud", cloud, true, true},
 		{"Take me to my inbox.", []string{"Inbox"}, false, true},
 		{"open ENG-12", []string{"ENG-12"}, false, true},
-		{"please help me connect Google Cloud", []string{"Google Cloud"}, false, false},
+		{"please help me connect Acme Cloud", []string{"Acme Cloud"}, false, false},
 		{"what does this page say?", []string{"Nodes"}, false, false},
-		{"open the Google Cloud setup", []string{"Nodes"}, false, false},
+		{"open the Acme Cloud setup", []string{"Nodes"}, false, false},
 		{"who reopened ENG-12?", []string{"ENG-12"}, false, false},
 		{"how do I open an inboxing rule?", []string{"Inbox"}, false, false},
 		{"raise store.max_open_conns on node-b", []string{"node-b"}, false, false},
@@ -51,9 +51,9 @@ func TestAResumedTurnKeepsItsOwnQuestion(t *testing.T) {
 	messages := []assistantdomain.Message{
 		{Turn: other, Role: wire.RoleUser, Text: "open my inbox"},
 		{Turn: turn, Role: wire.RoleAssistant, Text: "open Settings"},
-		{Turn: turn, Role: wire.RoleUser, Text: "connect Google Cloud"},
+		{Turn: turn, Role: wire.RoleUser, Text: "connect Acme Cloud"},
 	}
-	if got := questionOf(messages, turn); got != "connect Google Cloud" {
+	if got := questionOf(messages, turn); got != "connect Acme Cloud" {
 		t.Errorf("the resumed turn asks with %q", got)
 	}
 }
@@ -73,7 +73,7 @@ func TestThePlansOwnQuestionsNameNothingOfThePersons(t *testing.T) {
 		}
 		questions = append(questions, q)
 	}
-	places := []string{"Slack", "Google Cloud", "GitHub", "Inbox", "Settings", "Budgets", "ENG-12"}
+	places := []string{"Slack", "Acme Cloud", "GitHub", "Inbox", "Settings", "Budgets", "ENG-12"}
 	for _, q := range questions {
 		if got := subjectsOf(q, nil); len(got) > 0 {
 			t.Errorf("%q names the subjects %v", q, got)

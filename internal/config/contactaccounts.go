@@ -110,17 +110,17 @@ func (c *Company) judgeContactAccount(p *problems, a contactAccount) {
 
 // ValidateChange is every rule a write from prior to c is held to in what it
 // changes, and in nothing it leaves as it was: the charter's
-// ([Company.ValidateCharterChange]) and those on people's accounts at connected
-// apps. A nil prior refuses nothing.
+// ([Company.ValidateCharterChange]), those on people's accounts at connected
+// apps and those on a connection's credentials. A nil prior refuses nothing.
 func (c *Company) ValidateChange(prior *Company) error {
 	if prior == nil {
 		return nil
 	}
-	return errors.Join(c.ValidateCharterChange(prior), c.contactFaults(prior))
+	return errors.Join(c.ValidateCharterChange(prior), c.contactFaults(prior), c.credentialFaults(prior))
 }
 
 // ChangeWarnings is every rule of [Company.ValidateChange] that c breaks, whatever
 // wrote it.
 func (c *Company) ChangeWarnings() []Warning {
-	return append(c.CharterWarnings(), warningsOf(c.contactFaults(nil))...)
+	return append(c.CharterWarnings(), warningsOf(errors.Join(c.contactFaults(nil), c.credentialFaults(nil)))...)
 }

@@ -3815,9 +3815,9 @@ test("answering a marked field clears its error and the banner counts what is le
   expect(baseElement.textContent).not.toContain("not filled in yet");
 });
 
-/** Google Cloud before anything is saved: a key Crewlet makes first, and a live block. */
-const googleCloud: SetupToolState = {
-  key: "google_cloud",
+/** Acme Cloud before anything is saved: a key Crewlet makes first, and a live block. */
+const cloud: SetupToolState = {
+  key: "cloud",
   configured: false,
   enabled: false,
   satisfied: false,
@@ -3828,7 +3828,7 @@ const googleCloud: SetupToolState = {
       field: "identity_project",
       label: "Identity project ID",
       kind: "id",
-      config_path: "integrations.google_cloud.provisioning.identity_project",
+      config_path: "integrations.cloud.settings.identity_project",
       default: "crewlet-nimbus-cda2",
       connect: true,
     }),
@@ -3838,7 +3838,7 @@ const googleCloud: SetupToolState = {
       kind: "secret",
       mintable: true,
       mint_first: true,
-      config_path: "integrations.google_cloud.provisioning.federation_key",
+      config_path: "integrations.cloud.settings.federation_key",
       connect: true,
     }),
   ],
@@ -3870,8 +3870,8 @@ test.each([
   );
   render(
     <SetupForm
-      sections={[{ name: "Google Cloud", tool: googleCloud }]}
-      title="Google Cloud"
+      sections={[{ name: "Acme Cloud", tool: cloud }]}
+      title="Acme Cloud"
       onClose={() => {}}
       onDone={() => {}}
     />,
@@ -3882,10 +3882,10 @@ test.each([
   expect(callout?.textContent).toContain(said);
 });
 
-test("Google Cloud's key is made as the form opens, and its block follows the typed project", async () => {
+test("Acme Cloud's key is made as the form opens, and its block follows the typed project", async () => {
   const held: SetupToolState = {
-    ...googleCloud,
-    requirements: googleCloud.requirements.map((r) =>
+    ...cloud,
+    requirements: cloud.requirements.map((r) =>
       r.field === "federation_key"
         ? {
             ...r,
@@ -3908,7 +3908,7 @@ test("Google Cloud's key is made as the form opens, and its block follows the ty
         return engineJson(
           {
             error: "invalid_input",
-            detail: "This is not a Google Cloud project ID.",
+            detail: "This is not an Acme Cloud project ID.",
             field: "identity_project",
           },
           400,
@@ -3923,11 +3923,11 @@ test("Google Cloud's key is made as the form opens, and its block follows the ty
     return new Response(JSON.stringify({ secrets: [] }), { status: 200 });
   });
   function Page() {
-    const [tool, setTool] = useState(googleCloud);
+    const [tool, setTool] = useState(cloud);
     return (
       <SetupForm
-        sections={[{ name: "Google Cloud", tool }]}
-        title="Google Cloud"
+        sections={[{ name: "Acme Cloud", tool }]}
+        title="Acme Cloud"
         onClose={() => {}}
         onDone={() => setTool(held)}
       />
@@ -3946,7 +3946,7 @@ test("Google Cloud's key is made as the form opens, and its block follows the ty
     target: { value: "Nimbus-IDs" },
   });
   await eventually(() =>
-    expect(screen.getByText("This is not a Google Cloud project ID.")).toBeTruthy(),
+    expect(screen.getByText("This is not an Acme Cloud project ID.")).toBeTruthy(),
   );
   expect(screen.queryByText(/IDENTITY=/)).toBeNull();
 });

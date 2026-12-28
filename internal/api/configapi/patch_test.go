@@ -48,7 +48,7 @@ func TestAPatchChangesOnlyWhatItNames(t *testing.T) {
 	}
 	// EVERYTHING ELSE SURVIVED. A merge that replaced the document would
 	// pass the assertion above and lose the company.
-	for _, want := range []string{`"Acme"`, "zulu", "acme-crewlet-id"} {
+	for _, want := range []string{`"Acme"`, "zulu", "acme.atlassian.net"} {
 		if !strings.Contains(document, want) {
 			t.Errorf("%s is gone from the document after a patch: %s", want, document)
 		}
@@ -113,7 +113,7 @@ func TestAPatchRestoresARedactedValue(t *testing.T) {
 	// mask alone restores to the document as it is, which stores nothing.
 	patchOnly(t, s,
 		`{"mission": "a mission the write changes", `+
-			`"integrations": {"google_cloud": {"provisioning": {"federation_key": "__redacted__"}}}}`,
+			`"integrations": {"jira": {"token": "__redacted__"}}}`,
 		summaryHeader)
 
 	document := s.activeDocument(t)
@@ -132,9 +132,9 @@ func TestAPatchRemovesASectionWithNull(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t, companyDoc)
 
-	patchOnly(t, s, `{"integrations": {"google_cloud": null}}`, summaryHeader)
+	patchOnly(t, s, `{"integrations": {"jira": null}}`, summaryHeader)
 
-	if document := s.activeDocument(t); strings.Contains(document, "acme-crewlet-id") {
+	if document := s.activeDocument(t); strings.Contains(document, "acme.atlassian.net") {
 		t.Fatalf("the section survived a null: %s", document)
 	}
 }
@@ -194,13 +194,13 @@ func TestAPatchThatBreaksTheCompanyIsRefused(t *testing.T) {
 	s.seed(t, companyDoc)
 	before := s.activeDocument(t)
 
-	// A signing key taken out of an integration that is on. Chosen over
+	// The token taken out of a connected integration. Chosen over
 	// "delete the provider every seat names", which is deliberately
 	// ACCEPTED: a company with no models at all is a documented authoring
 	// state (an org chart written before the credentials exist), and every
 	// node applies it, holding each seat's work until a provider returns.
 	res := s.do(t, http.MethodPatch, "/config",
-		`{"integrations": {"google_cloud": {"provisioning": {"federation_key": null}}}}`,
+		`{"integrations": {"jira": {"token": null}}}`,
 		summaryHeader)
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("PATCH = %d %s, want 400", res.Code, res.Body.String())

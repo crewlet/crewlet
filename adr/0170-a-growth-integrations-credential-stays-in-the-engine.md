@@ -4,6 +4,7 @@
 - **Authority:** `internal/growth`
 - **Enforced-by:**
   - `internal/config.TestAGrowthCredentialIsNamedAtItsOwnFieldAlone`
+  - `internal/config.TestACredentialOfWhatAnAdministratorAllowsIsNamedUnderIntegrationsAlone`
   - `internal/config.TestAVendorsOwnServerIsKnownHoweverItIsRun`
   - `internal/config.TestAVendorsOwnServerIsRefusedBesideAModule`
   - `internal/agent/builtin.TestAGrowthCallIsMadeOnlyAtTheLevelItsClassNeeds`
