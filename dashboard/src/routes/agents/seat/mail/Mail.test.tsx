@@ -173,6 +173,45 @@ describe("the list", () => {
     expect(notice).not.toContain("Nothing");
   });
 
+  // AN EMAIL TO A NEW ADDRESS IS A CONVERSATION OF ITS OWN until somebody answers it. Whoever gets it
+  // has proven nothing and is an outsider all the same, and none of its ends is an answer.
+  // Mutation: read what the agent wrote first as an answer, or its receiver as not proven.
+  test("each email to a new address says to whom, and how far it got", async () => {
+    const ends = [
+      ["checking", "Being checked", ""],
+      ["rewrite", "Needs other words", "The check wants an offer taken out that nobody asked for."],
+      ["stopped", "Not sent", "The check doesn't let it leave."],
+      ["waiting", "Waits to leave", ""],
+      ["delivered", "Sent", ""],
+      ["undelivered", "Didn't arrive", "There is no such address."],
+    ] as const;
+    const at = "2026-12-28T11:00:00Z";
+    await opened(
+      ends.map(([state, , said], n) =>
+        sent({
+          id: id(70 + n),
+          thread: id(70 + n),
+          kind: "first",
+          state,
+          at,
+          tries: 0,
+          party: { who: "outsider", address: `ann${n}@supplier.example` },
+          subject: "200 chairs",
+          ...(said ? { said } : {}),
+        }),
+      ),
+    );
+    expect(entries()).toEqual(
+      ends.map(
+        ([, word, said], n) =>
+          `ann${n}@supplier.example${relTime(at, NOON)}200 chairs${word}Outsider${said}`,
+      ),
+    );
+    await choose(/^ann0@supplier/);
+    await waitFor(() => expect(emails()).toHaveLength(1));
+    expect(emails()[0]!.textContent).toContain("Maya wrote");
+  });
+
   test("a filter asks for its states, and stands in the page's address", async () => {
     const mail = await opened(LIST);
     fireEvent.click(screen.getByRole("radio", { name: "Refused" }));
@@ -466,12 +505,19 @@ describe("one conversation", () => {
   });
 
   test("an email that was asked for says by whom, beside its words", async () => {
-    await opened([sent()], {
-      over: { email_message: whole(sent(), { text: "Hello Tom", order: NOBODY_ASKED }) },
-    });
-    await choose(/Invoice 2231/);
-    const order = await screen.findByText(NOBODY_ASKED);
-    expect(order.parentElement!.textContent).toContain("Who asked for it, and for what");
+    const asked =
+      "jane, one of the company's people, in chat: Ask ann@supplier.example what 200 chairs cost.";
+    for (const [row, order] of [
+      [sent({ kind: "first" }), asked],
+      [sent(), NOBODY_ASKED],
+    ] as const) {
+      await opened([row], { over: { email_message: whole(row, { order }) } });
+      await choose(/Invoice 2231/);
+      const said = await screen.findByText(order);
+      expect(said.parentElement!.textContent).toContain("Who asked for it, and for what");
+      cleanup();
+      location.hash = "#/";
+    }
   });
 
   // THE ORIGINAL IS A DOWNLOAD, with the sentence that such a file can do harm.
