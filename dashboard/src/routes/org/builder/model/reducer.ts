@@ -271,7 +271,7 @@ export function checkTrigger(prev: BuilderState, next: BuilderState): "reset" | 
  * compared is whether the draft holds anything the builder writes at all.
  */
 export function hasChanges(state: BuilderState): boolean {
-  const patch = buildPatch(state.base.document, toDocument(state.draft).document);
+  const patch = buildPatch(state.base.document, toDocument(state.draft));
   return Object.keys(patch).length > 0;
 }
 

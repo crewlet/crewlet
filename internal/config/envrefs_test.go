@@ -42,11 +42,8 @@ roles:
     llm: zulu
     mcp_env:
       notion: {NOTION_TOKEN: "${NOTION_TOKEN}"}
-    integrations:
-      slack:
-        enabled: false
-        bot_token: "${SLACK_BOT_TOKEN_CEO}"
-        signing_secret: "${SLACK_SIGNING_CEO}"
+    sandbox:
+      env: {REGISTRY_TOKEN: "${REGISTRY_TOKEN_CEO}"}
 `
 
 func referenceCompany(t *testing.T) *Company {
@@ -70,9 +67,8 @@ func TestEveryReferenceIsReportedAtItsOwnPath(t *testing.T) {
 		{Path: "integrations.jira.webhook_secret", Name: "JIRA_HOOK"},
 		{Path: "mcp_servers[0].env.NOTION_TOKEN", Name: "NOTION_TOKEN"},
 		{Path: "providers.llm.zulu.env.ROTATED_KEY", Name: "ROTATED_KEY"},
-		{Path: "roles[0].integrations.slack.bot_token", Name: "SLACK_BOT_TOKEN_CEO"},
-		{Path: "roles[0].integrations.slack.signing_secret", Name: "SLACK_SIGNING_CEO"},
 		{Path: "roles[0].mcp_env.notion.NOTION_TOKEN", Name: "NOTION_TOKEN"},
+		{Path: "roles[0].sandbox.env.REGISTRY_TOKEN", Name: "REGISTRY_TOKEN_CEO"},
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("References mismatch\n got %v\nwant %v", got, want)

@@ -199,10 +199,15 @@ func raisedPart(d *module.Definition, was, is RoleConnection) []OrgRaise {
 	if on && !SeatAccessOn(was.Enabled) {
 		return []OrgRaise{{Kind: RaiseOn, Name: "enabled"}}
 	}
-	if !on && len(is.Settings) == 0 && is.Level == "" && len(is.Permissions) == 0 && len(is.Scope) == 0 && len(is.Grants) == 0 {
+	if !on && len(is.Settings) == 0 && is.Identity == "" && is.Level == "" && len(is.Permissions) == 0 && len(is.Scope) == 0 && len(is.Grants) == 0 {
 		return nil
 	}
 	var out []OrgRaise
+	// WHO IT WORKS AS is another's reach either way. Of a module that was not read nobody
+	// knows what an agent does that nobody chose for.
+	if d == nil && was.Identity != is.Identity || d != nil && was.WorksAsCompany(d) != is.WorksAsCompany(d) {
+		out = append(out, OrgRaise{Kind: RaiseSetting, Name: "identity"})
+	}
 	if was.Level != is.Level {
 		place := func(level string) int {
 			return slices.IndexFunc(levels, func(l module.Level) bool { return l.Value == level || level == "" })

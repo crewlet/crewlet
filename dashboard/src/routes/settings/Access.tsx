@@ -429,7 +429,6 @@ export const INVITATION_WORDS: Record<string, Words> = {
  * field order. A key this build has no word for is drawn as the key itself.
  */
 const CONTACT_SURFACES: Record<string, string> = {
-  slack_user_id: "Slack",
   atlassian_account_id: "Atlassian",
 };
 

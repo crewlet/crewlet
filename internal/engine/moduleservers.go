@@ -49,6 +49,12 @@ func (e *Engine) moduleServers(ctx context.Context, c *Company, seat *org.Role) 
 		if agent == nil || len(agent.Servers) == 0 || !conn.On(seat.Handle()) || seat.LimitOn(name).Off {
 			continue
 		}
+		if missing, _, err := e.moduleWaits(ctx, conn, seat.Handle()); err != nil {
+			log.ErrorContext(ctx, "module_server_unconfigured", "connection", name, "seat", seat.Handle(), "error", err)
+			continue
+		} else if missing {
+			continue // its tools say what for
+		}
 		by, err := e.moduleSender(conn)
 		if err != nil {
 			log.ErrorContext(ctx, "module_server_unconfigured", "connection", name, "seat", seat.Handle(), "error", err)
@@ -56,6 +62,9 @@ func (e *Engine) moduleServers(ctx context.Context, c *Company, seat *org.Role) 
 		}
 		for i := range agent.Servers {
 			server := &agent.Servers[i]
+			if conn.WorksAsCompany(seat.Handle()) && conn.Module.ServerNeedsOwn(server) {
+				continue
+			}
 			to, err := by.caller.Server(ctx, server, seat.Handle())
 			if errors.Is(err, call.ErrNotServed) {
 				continue

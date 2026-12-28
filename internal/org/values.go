@@ -237,7 +237,7 @@ func (t Toggle) MarshalJSON() ([]byte, error) {
 // for an http one.
 //
 // This is how each seat authenticates as a distinct identity — its own Jira
-// token, its own Slack bot token, its own tracker authorization header —
+// token, its own bot token in chat, its own tracker authorization header —
 // which is the whole reason a `shared: false` server is launched once per
 // seat rather than once per company.
 type MCPEnv map[string]map[string]string

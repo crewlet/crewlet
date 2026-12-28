@@ -220,7 +220,7 @@ own box holds, which went on past every capture of it.
   whose run's record is gone by its end (finished by the seat's next holder, or
   a launch its fence refused) tells its conversation nothing, since the record
   held what it lost; each launch's own record still says it on the turn's page.
-  A reply the seat posts on another surface (Slack, an issue) is the
+  A reply the seat posts on another surface (the chat, an issue) is the
   seat's own words, to which the engine adds nothing; the turn's page and its
   Sessions say it there;
 - `crewlet.executor.session.not_continued{reason, instead, summary}` counts each
@@ -480,11 +480,11 @@ in it restores the same kept session into it, over the box's own copy.
 and its conversation's: `conversation_key` is the **conversation identity** the
 trigger was stamped with, the `{source}:{local}` grammar of
 [the event system](event-system.md#inbox-batching--coalescing): `jira:POC-7`,
-`slack:C9:1718.001`, `github:acme/api#42`, `work:task:<id>`, or a schedule's own,
+`lounge:C9:1718.001`, `github:acme/api#42`, `work:task:<id>`, or a schedule's own,
 `schedule/unit/backend/daily-standup`. It is never the partition key the seat's
 inbox coalesces on. The two are the same string for every source but chat: **a
 direct message is one conversation however it is threaded**, so a DM's turns key
-on the bare channel (`slack:D1`) while a reply inside it still partitions on its
+on the bare channel (`lounge:D1`) while a reply inside it still partitions on its
 thread, and the reply's turn continues the burst's session.
 
 Two seats serving one conversation (a lead and its report on one ticket) each

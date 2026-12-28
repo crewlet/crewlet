@@ -223,7 +223,7 @@ func TestARunNotReadWholeMarksItsSegmentsCharge(t *testing.T) {
 func TestAnUnattributedTurnChargesNothing(t *testing.T) {
 	t.Parallel()
 	ended := time.Unix(1_700_000_060, 0).UTC()
-	jira := types.WorkItem{Backend: types.WorkJira, ID: "10001", Key: "OPS-1"}
+	ticket := types.WorkItem{Backend: "desk", ID: "10001", Key: "OPS-1"}
 	two := dispatchTel(nil)
 	two.written.Add(workletItem)
 	two.written.Add(types.WorkItem{Backend: types.WorkWorklet, ID: "t-2", Key: "ENG-2"})
@@ -231,7 +231,7 @@ func TestAnUnattributedTurnChargesNothing(t *testing.T) {
 	for name, c := range map[string]segmentCharge{
 		"on nothing": dispatchTel(nil).chargeFor(segmentSpend(1),
 			turn.Result{Decision: phase.Done}, nil, ended),
-		"on a jira issue": dispatchTel(&jira).chargeFor(segmentSpend(1),
+		"on another tracker's item": dispatchTel(&ticket).chargeFor(segmentSpend(1),
 			turn.Result{Decision: phase.Done}, nil, ended),
 		"writing two items": two.chargeFor(segmentSpend(1),
 			turn.Result{Decision: phase.Done}, nil, ended),

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -49,24 +51,31 @@ func TestADraftIsJudgedAsTheVendorJudgesIt(t *testing.T) {
 // entry is "outside reach" while the vendor is down.
 func TestAScopeIsJudgedOnWhatWasRead(t *testing.T) {
 	t.Parallel()
-	unread := seataccess.Options{Lane: seataccess.LaneJira, Scoped: true,
-		Levels: []seataccess.Level{{ID: "10101", Name: "Developers"}}}
-	if refusal := notOffered(nil, seataccess.LaneJira, seataccess.LaneName(seataccess.LaneJira), unread,
-		seataccess.Desired{Enabled: true, Level: "10101", Scope: []string{"web"}}); refusal != nil {
+	company, err := config.ParseCompanyDocument([]byte("name: Acme\n" + moduletest.Installed + "integrations: {desk: {}}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := company.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Robots}); err != nil {
+		t.Fatal(err)
+	}
+	unread := seataccess.Options{Lane: "desk", Scoped: true,
+		Levels: []seataccess.Level{{ID: "build", Name: "Build"}}}
+	if refusal := notOffered(company, "desk", "Acme Robots", unread,
+		seataccess.Desired{Enabled: true, Level: "build", Scope: []string{"web"}}); refusal != nil {
 		t.Fatalf("an entry was judged against a list nobody read: %v", refusal)
 	}
 	required := unread
 	required.ScopeRequired = true
-	refusal := notOffered(nil, seataccess.LaneJira, seataccess.LaneName(seataccess.LaneJira), required,
-		seataccess.Desired{Enabled: true, Level: "10101"})
+	refusal := notOffered(company, "desk", "Acme Robots", required,
+		seataccess.Desired{Enabled: true, Level: "build"})
 	if refusal == nil || refusal.Field != seataccess.FieldScope || !strings.Contains(refusal.Detail, "can reach nothing") {
 		t.Fatalf("an agent on with no scope = %v, want it refused", refusal)
 	}
 	for name, want := range map[string]seataccess.Desired{
-		"off":           {Level: "10101"},
-		"with an entry": {Enabled: true, Level: "10101", Scope: []string{"ENG"}},
+		"off":           {Level: "build"},
+		"with an entry": {Enabled: true, Level: "build", Scope: []string{"ENG"}},
 	} {
-		if refusal := notOffered(nil, seataccess.LaneJira, seataccess.LaneName(seataccess.LaneJira), required, want); refusal != nil {
+		if refusal := notOffered(company, "desk", "Acme Robots", required, want); refusal != nil {
 			t.Errorf("%s: refused: %v", name, refusal)
 		}
 	}
@@ -77,7 +86,7 @@ func TestAScopeIsJudgedOnWhatWasRead(t *testing.T) {
 // key in refusalFields, and the body no longer matches the gated type.
 func TestARefusalsFieldsAreTheGatedType(t *testing.T) {
 	t.Parallel()
-	full := seataccess.OfferRefusal{Seat: "sre", Lane: seataccess.LaneJira, Field: seataccess.FieldScope,
+	full := seataccess.OfferRefusal{Seat: "sre", Lane: "desk", Field: seataccess.FieldScope,
 		Detail: "d", Offered: []string{"ENG"}, Required: "read:space"}
 	raw, err := json.Marshal(full)
 	if err != nil {
@@ -91,7 +100,7 @@ func TestARefusalsFieldsAreTheGatedType(t *testing.T) {
 	if !slices.Equal(slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want))) {
 		t.Fatalf("fields %v, want the type's %v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
 	}
-	bare := refusalFields(seataccess.OfferRefusal{Seat: "sre", Lane: seataccess.LaneJira,
+	bare := refusalFields(seataccess.OfferRefusal{Seat: "sre", Lane: "desk",
 		Field: seataccess.FieldLevel, Detail: "d"})
 	if _, ok := bare["offered"]; ok {
 		t.Error("an unset offered list was written")

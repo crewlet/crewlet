@@ -315,16 +315,20 @@ func originOf(u *url.URL) origin {
 
 // Reaches reports whether a request of the program's may go to u: to one of
 // [Definition.Hosts], with the company's answers in it. given says that a person of
-// the company gave that address, where the definition names every other one.
+// the company gave that address ([Definition.Theirs]).
 func (d *Definition) Reaches(u *url.URL, values Values) (reaches, given bool, err error) {
-	_, reaches, given, err = among(d.Hosts, u, values)
-	return reaches, given, err
+	at, _, err := among(d.Hosts, u, values)
+	if err != nil || at == nil {
+		return false, false, err
+	}
+	given, err = d.Theirs(at.Template, values)
+	return err == nil, given, err
 }
 
 // AtHost is values for a request to u, and what stands at each label of its host that a
 // program chose ([Host]).
 func (d *Definition) AtHost(u *url.URL, values Values) (Values, error) {
-	labels, _, _, err := among(d.Hosts, u, values)
+	_, labels, err := among(d.Hosts, u, values)
 	return func(place string) (any, bool, error) {
 		if name, ok := strings.CutPrefix(place, hostLabel+"."); ok {
 			v, there := labels[name]
@@ -334,17 +338,20 @@ func (d *Definition) AtHost(u *url.URL, values Values) (Values, error) {
 	}, err
 }
 
-// among reports whether u is at one of hosts, with what stands at that one's labels, and
-// whether it is an address a person of the company gave.
-func among(hosts []Host, u *url.URL, values Values) (labels map[string]string, is, given bool, err error) {
-	for _, h := range hosts {
-		labels, is, given, err = h.at(u, values)
+// among is the one of hosts that u is at, with what stands at its labels, and nil where it
+// is at none.
+func among(hosts []Host, u *url.URL, values Values) (at *Host, labels map[string]string, err error) {
+	for i := range hosts {
+		labels, is, err := hosts[i].at(u, values)
 		if _, unanswered := errors.AsType[*Missing](err); unanswered {
 			continue // nothing goes there yet
 		}
-		if err != nil || is {
-			return labels, is, given, err
+		if err != nil {
+			return nil, nil, err
+		}
+		if is {
+			return &hosts[i], labels, nil
 		}
 	}
-	return nil, false, false, nil
+	return nil, nil, nil
 }

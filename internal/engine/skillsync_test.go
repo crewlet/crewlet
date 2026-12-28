@@ -1,59 +1,22 @@
 package engine_test
 
 import (
-	"encoding/json"
-	"fmt"
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/confluence"
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
+	"github.com/crewlet/crewlet/internal/module/ask"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
-
-// wikiWithOneSkill is a Confluence instance holding a single skill page in TS,
-// enough for the walk the engine runs: the space listing, and the one page.
-func wikiWithOneSkill(t *testing.T, key string) *httptest.Server {
-	t.Helper()
-	storage, err := confluence.StorageOf("---\nkey: " + key + "\ntitle: Deploying\nsummary: how this company deploys\n" +
-		"phases: [execute]\ntrigger:\n  tool: deploy\n---\nTag the release.")
-	if err != nil {
-		t.Fatal(err)
-	}
-	body, err := json.Marshal(storage)
-	if err != nil {
-		t.Fatalf("encode the page body: %v", err)
-	}
-	page := fmt.Sprintf(`{"id":"1001","title":"Deploying","type":"page",`+
-		`"space":{"key":"TS"},"body":{"storage":{"value":%s}},`+
-		`"version":{"number":3},"ancestors":[],`+
-		`"metadata":{"labels":{"results":[]}}}`, body)
-
-	server := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, req *http.Request) {
-		rw.Header().Set("Content-Type", "application/json")
-		switch {
-		case req.URL.Path == "/rest/api/content" && req.URL.Query().Get("start") == "0":
-			fmt.Fprintf(rw, `{"results":[%s]}`, page)
-		case req.URL.Path == "/rest/api/content":
-			fmt.Fprint(rw, `{"results":[]}`)
-		default:
-			rw.WriteHeader(http.StatusNotFound)
-			fmt.Fprint(rw, `{"message":"no such route"}`)
-		}
-	}))
-	t.Cleanup(server.Close)
-	return server
-}
 
 // CONNECTING THE KNOWLEDGE BASE BY AN APPLY LOADS ITS SKILLS, AND DISCONNECTING
 // IT RETIRES THEM, with no restart: otherwise a disconnected wiki's guidance
 // is served for the process's life, under a credential the revision revoked.
 func TestConnectingTheKnowledgeBaseLoadsItsSkillsAndDisconnectingRetiresThem(t *testing.T) {
 	t.Parallel()
-	wiki := wikiWithOneSkill(t, "deploy")
-
-	e := newEngine(t, engine.Options{})
+	e := newEngine(t, engine.WithShelf(engine.Options{},
+		ask.WikiPage{ID: "7", Space: "TS", Title: "Deploying", Version: "3", Text: engine.SkillPage + "Tag the release."}))
 	if err := e.Start(t.Context()); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
@@ -61,18 +24,15 @@ func TestConnectingTheKnowledgeBaseLoadsItsSkillsAndDisconnectingRetiresThem(t *
 		t.Fatal("a company with no knowledge base has skills")
 	}
 
-	connected := companyDoc + `
-integrations:
-  confluence:
-    url: ` + wiki.URL + `
-    email: bot@example.com
-    token: t
-    webhook_secret: cf
-knowledge:
-  backend: confluence
-`
-	if _, _, err := e.Apply(t.Context(), parsedCompany(t, connected), time.Now()); err != nil {
-		t.Fatalf("Apply with confluence: %v", err)
+	connected, err := config.ParseCompanyDocument([]byte(companyDoc + moduletest.Installed + engine.ItsWiki))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := connected.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Shelf}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.Apply(t.Context(), connected, time.Now()); err != nil {
+		t.Fatalf("Apply with the wiki: %v", err)
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
@@ -89,7 +49,7 @@ knowledge:
 	// DISCONNECTED: the revision names another backend, so the wiki's skills
 	// go with the apply.
 	if _, _, err := e.Apply(t.Context(), parsedCompany(t, companyDoc), time.Now()); err != nil {
-		t.Fatalf("Apply without confluence: %v", err)
+		t.Fatalf("Apply without the wiki: %v", err)
 	}
 	if got := e.Skills().Len(); got != 0 {
 		t.Fatalf("a disconnected knowledge base left %d skill(s) registered", got)

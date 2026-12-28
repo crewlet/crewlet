@@ -60,22 +60,21 @@ func (h Host) Label(place string) *Label {
 	return nil
 }
 
-// at reports whether u is there, with what stands at each label. given says that a person
-// of the company gave the address.
-func (h Host) at(u *url.URL, values Values) (labels map[string]string, is, given bool, err error) {
+// at reports whether u is there, with what stands at each label.
+func (h Host) at(u *url.URL, values Values) (labels map[string]string, is bool, err error) {
 	filled := func(place string) (any, bool, error) {
 		if h.Label(place) != nil {
 			return "x", true, nil
 		}
 		return values(place)
 	}
-	address, given, err := h.Base(filled)
+	address, err := h.Base(filled)
 	if err != nil {
-		return nil, false, false, err
+		return nil, false, err
 	}
 	if len(h.Where) == 0 {
 		at, bad := url.Parse(address)
-		return nil, bad == nil && originOf(at) == originOf(u), given, nil
+		return nil, bad == nil && originOf(at) == originOf(u), nil
 	}
 	var name strings.Builder
 	for _, p := range h.parts {
@@ -87,29 +86,29 @@ func (h Host) at(u *url.URL, values Values) (labels map[string]string, is, given
 		default:
 			v, bad := values.text(p.place)
 			if bad != nil {
-				return nil, false, false, bad
+				return nil, false, bad
 			}
 			name.WriteString(regexp.QuoteMeta(strings.ToLower(v)))
 		}
 	}
 	whole, err := regexp.Compile(`\A` + name.String() + `\z`)
 	if err != nil {
-		return nil, false, false, err
+		return nil, false, err
 	}
 	to := originOf(u)
 	found := whole.FindStringSubmatch(to.host)
 	if to.scheme != "https" || found == nil {
-		return nil, false, false, nil
+		return nil, false, nil
 	}
 	labels = map[string]string{}
 	for _, place := range h.Places() {
 		if l := h.Label(place); l != nil {
 			if labels[place] = found[len(labels)+1]; !l.takes(labels[place]) {
-				return nil, false, false, nil
+				return nil, false, nil
 			}
 		}
 	}
-	return labels, true, false, nil
+	return labels, true, nil
 }
 
 // hostEntry reads an entry of the definition's hosts: a name, or one with labels that a

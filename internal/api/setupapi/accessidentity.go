@@ -83,7 +83,7 @@ func (s *Service) accessIdentity(w http.ResponseWriter, r *http.Request) {
 	}
 	seat, found := seatOf(current, handle)
 	la := seat.Lanes[lane]
-	if !found || la.Identity == nil || !la.Identity.Offered {
+	if !found || la.Identity == nil || !la.Identity.Offered || la.Identity.Choice {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeNoSeatAccess, map[string]string{
 			"detail": string(kind) + " offers " + handle + " no identity of its own",
 		})
@@ -192,7 +192,6 @@ func (s *Service) writeIdentity(w http.ResponseWriter, r *http.Request, q Access
 // identityRefused answers err, true where there is none to answer.
 func (s *Service) identityRefused(w http.ResponseWriter, r *http.Request, kind integration.Kind, handle string,
 	err error) bool {
-	var refusal *AccessRefusal
 	switch {
 	case err == nil:
 		return true
@@ -212,10 +211,6 @@ func (s *Service) identityRefused(w http.ResponseWriter, r *http.Request, kind i
 	case errors.Is(err, ErrAccessSyncInFlight):
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodePassInFlight, map[string]string{
 			"hint": "a sync of this integration's agents is running; try again when it finishes",
-		})
-	case errors.As(err, &refusal):
-		httpjson.FailWith(w, refusal.Status, httpjson.CodeInvalidInput, map[string]string{
-			"detail": refusal.Reason, "hint": refusal.Remedy, "field": "value",
 		})
 	case errors.Is(err, ErrAccessUnavailable):
 		s.accessFault(w, r, kind, "setup_access_identity_unchecked", err)

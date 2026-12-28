@@ -135,19 +135,18 @@ roles:
 }
 
 // wakeWithPointer publishes a trigger that only NAMES what changed, from the
-// founder, by the Slack id the
-// company document gives her seat, so the turn is worked for somebody the
-// company knows (a vendor's sender it cannot place is a stranger, for whom an
-// agent uses no app: ADR-0109).
+// founder, by the Atlassian account the company document gives her seat, so the
+// turn is worked for somebody the company knows (a vendor's sender it cannot
+// place is a stranger, for whom an agent uses no app: ADR-0109).
 func wakeWithPointer(t *testing.T, n *node, handle string) {
 	t.Helper()
 	body := "PR !42 got a comment"
 	ev := events.New(types.ExternalNotification{
-		NotificationSource: "slack", SourceEventType: "message",
+		NotificationSource: "jira", SourceEventType: "message",
 		Sender: "Jane Doe", Subject: "Add the rate limiter",
 		Body: body, SalientBody: &body,
 		Metadata: map[string]string{
-			notify.ActorField:       "U0FOUNDER",
+			notify.ActorField:       "acc-founder",
 			notify.ChannelKindField: string(types.ChannelDM),
 		},
 	}, events.TraceContext{})

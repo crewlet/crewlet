@@ -247,7 +247,7 @@
       "additionalProperties": false,
       "properties": {
         "backend": {
-          "description": "Which chat surface: chatlet, vendor, or none. Empty derives from integrations.slack, the seats' Slack apps and any connection to a module that is a chat.",
+          "description": "Which chat surface: chatlet, vendor, or none. Empty is vendor for a company with a connection to a module that is a chat, and chatlet for every other.",
           "enum": [
             "chatlet",
             "vendor",
@@ -2085,14 +2085,6 @@
             "boolean",
             "null"
           ]
-        },
-        "slack_user_id": {
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ]
         }
       },
       "type": [
@@ -2203,10 +2195,6 @@
         "meta_ads": {
           "$ref": "#/$defs/MetaAds",
           "description": "The company's Meta app and one system user's tokens, through which the engine makes every Marketing API call for the agents. Absent = disabled."
-        },
-        "slack": {
-          "$ref": "#/$defs/Slack",
-          "description": "Slack, where each seat has its own app under role.integrations.slack. Absent = disabled."
         },
         "ssh": {
           "$ref": "#/$defs/SSH",
@@ -4045,6 +4033,15 @@
             "null"
           ]
         },
+        "identity": {
+          "description": "Who the agent works there as, where the module lets a company choose. own: an account of its own, which Crewlet makes. company: the company's account; one it had of its own is turned off and kept. Absent: what the module says of an agent that nobody chose for, which another version of it may say differently.",
+          "enum": [
+            "own",
+            "company",
+            "",
+            null
+          ]
+        },
         "level": {
           "description": "What the agent may do there: one of the levels the module has. Absent: the module's first, which is the least.",
           "maxLength": 200,
@@ -4219,10 +4216,6 @@
         "meta_ads": {
           "$ref": "#/$defs/RoleMetaAds",
           "description": "This seat's Meta Ads access: whether it is on, its level, its ad accounts and whether it reaches what no ad account owns."
-        },
-        "slack": {
-          "$ref": "#/$defs/RoleSlack",
-          "description": "This seat's own Slack app: whether it is on."
         },
         "ssh": {
           "$ref": "#/$defs/RoleSSH",
@@ -4542,44 +4535,6 @@
             "array",
             "null"
           ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleSlack": {
-      "additionalProperties": false,
-      "properties": {
-        "bot_token": {
-          "description": "Bot token for outbound Web API calls.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
-        },
-        "enabled": {
-          "description": "Whether this agent has its own Slack app. Off revokes the bot token and keeps the app.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "signing_secret": {
-          "description": "Verifies inbound webhooks for this seat's app.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
         }
       },
       "type": [
@@ -5207,7 +5162,6 @@
           "enum": [
             "atlassian",
             "google_cloud",
-            "slack",
             "",
             null
           ]
@@ -5412,25 +5366,6 @@
             "number",
             "null"
           ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "Slack": {
-      "additionalProperties": false,
-      "properties": {
-        "app_config_token": {
-          "description": "Reference to the sealed Slack app-configuration token the engine creates agents' apps with; a whole ${VAR}.",
-          "type": [
-            "string",
-            "number",
-            "boolean",
-            "null"
-          ],
-          "x-crewlet-secret": true
         }
       },
       "type": [

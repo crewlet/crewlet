@@ -283,8 +283,7 @@ type Requirement struct {
 	// ordering, not VISIBILITY: the form is the same one in both directions.
 	//
 	// NOT the same as Required: a connect field can be optional to the
-	// integration (Slack works with an app that a person made) and still be what you
-	// are asked for when you press Connect.
+	// integration and still be what you are asked for when you press Connect.
 	Connect bool `json:"connect,omitempty"`
 
 	// Shared marks a value that is ONE value across every surface of its
@@ -434,13 +433,12 @@ type Requirement struct {
 	// Seat is the handle a per-seat requirement belongs to, empty for a
 	// company-wide one.
 	//
-	// IT CHANGES WHAT ConfigPath MEANS, and it has to. A company-wide
-	// path is absolute (`integrations.slack.app_config_token`); a per-seat
-	// one is RELATIVE TO THE SEAT (`integrations.slack.bot_token`),
-	// because a seat is addressed by its handle rather than by its
-	// position, and a merge patch cannot reach a list element without
-	// replacing the whole list. So a per-seat write goes through the
-	// entity route instead, where the handle IS the address.
+	// IT CHANGES WHAT ConfigPath MEANS, and it has to. A company-wide path is
+	// absolute (`integrations.jira.token`); a per-seat one is RELATIVE TO THE
+	// SEAT (`mcp_env.atlassian.JIRA_API_TOKEN`), because a seat is addressed by
+	// its handle rather than by its position, and a merge patch cannot reach a
+	// list element without replacing the whole list. So a per-seat write goes
+	// through the entity route instead, where the handle IS the address.
 	Seat string `json:"seat,omitempty"`
 
 	// Stored is what the config document holds at ConfigPath right now: a

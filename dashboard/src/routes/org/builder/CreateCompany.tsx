@@ -50,7 +50,6 @@ import {
 } from "~/app/assistant/draft.ts";
 import { PROVIDER_STEPS } from "~/contract/providersteps.ts";
 import { managerOf } from "~/protocol/configAnswer.ts";
-import type { HumanContactKey } from "~/protocol/index.ts";
 import type { KeySource } from "./model/keys.ts";
 import type { Intent, TemplateId } from "./model/operations.ts";
 import { CONTACT_IDENTITIES, templateIntent, type LeadsAre } from "./model/templates.ts";
@@ -87,6 +86,9 @@ const TEMPLATES: readonly { id: TemplateId; label: string; hint: string }[] = [
   },
 ];
 
+/** What the form calls the one account it asks a person for. */
+const YOUR_ACCOUNT = `Your ${CONTACT_IDENTITIES[0]!.label}`;
+
 /** What the create form holds. */
 export interface CreateForm {
   readonly name: string;
@@ -94,8 +96,8 @@ export interface CreateForm {
   readonly leads: LeadsAre;
   readonly ownSeat: boolean;
   readonly seatName: string;
-  readonly identity: HumanContactKey;
-  readonly value: string;
+  /** The person's account at the app the form asks about, empty for none. */
+  readonly account: string;
 }
 
 /** What the assistant is told about the create form, beside its fields. */
@@ -137,10 +139,6 @@ export function createCompanyDraft(
       { value: "no", label: "No seat of your own" },
     ],
     "whether to add a seat for yourself",
-  );
-  const reach = one(
-    CONTACT_IDENTITIES.map((c) => ({ value: c.key, label: c.label })),
-    "how agents reach you",
   );
   return {
     kind: "client",
@@ -201,23 +199,13 @@ export function createCompanyDraft(
         },
       },
       {
-        path: "seat.reach",
-        label: "How agents reach you",
-        hint: reach.hint,
-        read: (f) => f.identity,
-        write: (f, v) => {
-          const picked = reach.pick(v);
-          return picked instanceof DraftRefusal ? picked : { ...f, identity: picked };
-        },
-      },
-      {
         path: "seat.contact",
-        label: "Your contact identity",
+        label: YOUR_ACCOUNT,
         hint: "Empty if you will work only through the dashboard",
-        read: (f) => f.value,
+        read: (f) => f.account,
         write: (f, v) => {
-          const value = textOf(v);
-          return value === null ? refuse("A contact identity is one value.") : { ...f, value };
+          const account = textOf(v);
+          return account === null ? refuse("An account ID is one value.") : { ...f, account };
         },
       },
     ],
@@ -242,14 +230,13 @@ export function CreateCompany({
   // template, so a box ticked from the start starts with one.
   const [ownSeat, setOwnSeat] = useDraftState(true);
   const [seatName, setSeatName] = useDraftState("Founder");
-  const [identity, setIdentity] = useDraftState<HumanContactKey>(CONTACT_IDENTITIES[0]!.key);
-  const [value, setValue] = useDraftState("");
+  const [account, setAccount] = useDraftState("");
   const [error, setError] = useState<string | null>(null);
   const chosen = TEMPLATES.find((t) => t.id === template)!;
 
   // WHAT IS OPEN, for the assistant: the form as filled in so far, each
   // value set through the form's own setters; Create stays the person's.
-  const form: CreateForm = { name, template, leads, ownSeat, seatName, identity, value };
+  const form: CreateForm = { name, template, leads, ownSeat, seatName, account };
   useAssistantDraft(
     createCompanyDraft(
       form,
@@ -259,8 +246,7 @@ export function CreateCompany({
         leads: setLeads,
         ownSeat: setOwnSeat,
         seatName: setSeatName,
-        identity: setIdentity,
-        value: setValue,
+        account: setAccount,
       }),
     ),
   );
@@ -270,7 +256,7 @@ export function CreateCompany({
       {
         template,
         name,
-        ...(ownSeat ? { founder: { name: seatName, identity, value } } : {}),
+        ...(ownSeat ? { founder: { name: seatName, account } } : {}),
         ...(template === "established_company" ? { leads } : {}),
       },
       keys,
@@ -348,17 +334,9 @@ export function CreateCompany({
               help="Name the role, not the person."
             />
             <ConfigField
-              label="How agents reach you"
-              kind="choice"
-              value={identity}
-              onChange={(v) => setIdentity(v as HumanContactKey)}
-              disabled={disabled}
-              choices={CONTACT_IDENTITIES.map((c) => ({ value: c.key, label: c.label }))}
-            />
-            <ConfigField
-              label={CONTACT_IDENTITIES.find((c) => c.key === identity)!.label}
-              value={value}
-              onChange={setValue}
+              label={YOUR_ACCOUNT}
+              value={account}
+              onChange={setAccount}
               required={false}
               disabled={disabled}
               help="Leave it empty if you will work only through the dashboard: no other system will then know you."

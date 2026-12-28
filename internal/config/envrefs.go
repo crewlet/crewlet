@@ -35,8 +35,8 @@ type Reference struct {
 // named, ordered by path and then by name.
 //
 // A name appears once per field that references it, which is the whole point:
-// one credential routinely has several readers — `role.integrations.slack.bot_token`
-// and `role.mcp_env.slack.SLACK_MCP_XOXB_TOKEN` are two pointers at one row —
+// one credential routinely has several readers — `integrations.jira.token`
+// and `mcp_servers[].env.JIRA_API_TOKEN` are two pointers at one row —
 // and an operator about to delete that row needs to see both.
 //
 // Paths are meaningful for a decoded [Company], which is the shape every

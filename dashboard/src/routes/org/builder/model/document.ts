@@ -92,6 +92,8 @@ export interface PathIndex {
 export interface IndexedDocument {
   readonly document: CompanyDocument;
   readonly index: PathIndex;
+  /** The company's keys that hold a setting naming a seat or a unit (`seatSettings.ts`). */
+  readonly settingKeys: ReadonlySet<string>;
 }
 
 /** Renders segments as the engine renders a path: dotted keys, bracketed indexes. */
@@ -190,7 +192,10 @@ export function toDocument(draft: Draft): IndexedDocument {
   const document: CompanyDocument = { ...draft.company };
   if (draft.roles.length > 0) document.roles = draft.roles.map((s, i) => seat(s, ["roles", i]));
   if (draft.units.length > 0) document.units = draft.units.map((u, i) => unit(u, ["units", i]));
-  return { document, index: { byPath, pathOf, segmentsOf } };
+  const settingKeys = new Set(
+    draft.seatSettings.filter((s) => !s.per_seat).map(({ path }) => String(path[0])),
+  );
+  return { document, index: { byPath, pathOf, segmentsOf }, settingKeys };
 }
 
 /**
@@ -297,7 +302,10 @@ function normalized(value: unknown): unknown {
  * The merge patch that turns `base` into `draft`, naming only what the builder
  * edits and only what changed. An empty object when nothing did.
  */
-export function buildPatch(base: CompanyDocument | null, draft: CompanyDocument): MergePatch {
+export function buildPatch(
+  base: CompanyDocument | null,
+  { document: draft, settingKeys }: Pick<IndexedDocument, "document" | "settingKeys">,
+): MergePatch {
   const patch: MergePatch = {};
   for (const key of WHOLE_KEYS) {
     const before = normalized(base?.[key]);
@@ -305,8 +313,13 @@ export function buildPatch(base: CompanyDocument | null, draft: CompanyDocument)
     if (!jsonEqual(before, after)) patch[key] = after === undefined ? null : after;
   }
 
-  const settings = mergeDiff(base?.integrations, draft.integrations);
-  if (settings !== undefined) patch.integrations = settings;
+  // Of a key that holds a setting naming a seat, what changed inside it. A list
+  // is sent whole, and an emptied one as empty: a tool server with no list of
+  // whom it is for is for every agent.
+  for (const key of settingKeys) {
+    const changed = mergeDiff(base?.[key], draft[key]);
+    if (changed !== undefined) patch[key] = changed;
+  }
   return patch;
 }
 

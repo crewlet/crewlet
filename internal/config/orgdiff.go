@@ -112,7 +112,7 @@ type OrgChange struct {
 	// its path inside the object, sorted. Never a lead's: a `${VAR}` names any
 	// variable the process can resolve, and a human seat's `email` and contact
 	// identities resolve one, recited by `lookup_colleague` and the prompt
-	// roster, so a lead could read a secret back as their own Slack id. A
+	// roster, so a lead could read a secret back as their own account id. A
 	// setting outside `roles` and `units` is listed apart for the same reason.
 	Credentials []string
 

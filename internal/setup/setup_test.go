@@ -37,14 +37,14 @@ func TestADerivedSecretNameIsAlwaysReferenceable(t *testing.T) {
 			"DESK_WEBHOOK_TOKEN",
 		},
 		"a per-seat requirement carries its handle": {
-			integration.KindSlack,
+			desk,
 			setup.Requirement{Field: "bot_token", Seat: "sre-lead"},
-			"SLACK_BOT_TOKEN_SRE_LEAD",
+			"DESK_BOT_TOKEN_SRE_LEAD",
 		},
 		"a handle the grammar refuses becomes one it accepts": {
-			integration.KindSlack,
+			desk,
 			setup.Requirement{Field: "bot_token", Seat: "nova.1-eu"},
-			"SLACK_BOT_TOKEN_NOVA_1_EU",
+			"DESK_BOT_TOKEN_NOVA_1_EU",
 		},
 		"the third-party app's own declaration wins": {
 			desk,
@@ -88,9 +88,9 @@ func TestEveryVendorKindDerivesAReferenceableName(t *testing.T) {
 // other's name.
 func TestTwoSeatsNeverCollideOnOneName(t *testing.T) {
 	t.Parallel()
-	a := setup.SecretNameFor(integration.KindSlack,
+	a := setup.SecretNameFor(desk,
 		setup.Requirement{Field: "bot_token", Seat: "nova-1"})
-	b := setup.SecretNameFor(integration.KindSlack,
+	b := setup.SecretNameFor(desk,
 		setup.Requirement{Field: "bot_token", Seat: "nova1"})
 	if a == b {
 		t.Fatalf("nova-1 and nova1 both derive %q", a)
@@ -562,13 +562,13 @@ func TestAFailedPatchLeavesTheSealedValueAndNamesIt(t *testing.T) {
 var seatReqs = []setup.Requirement{
 	{
 		Field: "bot_token", Kind: setup.KindSecret, Required: true,
-		ConfigPath: "integrations.slack.bot_token", Seat: "sre-lead",
-		SecretName: "SLACK_BOT_TOKEN_SRE_LEAD",
+		ConfigPath: "integrations.desk.bot_token", Seat: "sre-lead",
+		SecretName: "DESK_BOT_TOKEN_SRE_LEAD",
 	},
 	{
 		Field: "app_token", Kind: setup.KindSecret, Required: true,
-		ConfigPath: "integrations.slack.app_token", Seat: "sre-lead",
-		SecretName: "SLACK_APP_TOKEN_SRE_LEAD",
+		ConfigPath: "integrations.desk.app_token", Seat: "sre-lead",
+		SecretName: "DESK_APP_TOKEN_SRE_LEAD",
 	},
 }
 
@@ -597,7 +597,7 @@ func TestAFailedSealNamesItselfAndWhatWasSealedBeforeIt(t *testing.T) {
 			SecretName: "DESK_API_KEY",
 		}}, setup.Submission{Kind: desk,
 			Values: map[string]string{"webhook_token": "tok", "api_key": "key"}}},
-		{"per seat", seatReqs, setup.Submission{Kind: integration.KindSlack,
+		{"per seat", seatReqs, setup.Submission{Kind: desk,
 			Seat:   "sre-lead",
 			Values: map[string]string{"bot_token": "xoxb", "app_token": "xapp"}}},
 	} {
@@ -652,10 +652,10 @@ func TestARotationReloadsTheRevisionItReadAndNamesWhatItSealed(t *testing.T) {
 			setup.Submission{Kind: desk,
 				Values: map[string]string{"webhook_token": "fresh"}},
 			"DESK_WEBHOOK_TOKEN"},
-		{"per seat", withStored(seatReqs[:1], "bot_token", "${SLACK_BOT_TOKEN_SRE_LEAD}"),
-			setup.Submission{Kind: integration.KindSlack, Seat: "sre-lead",
+		{"per seat", withStored(seatReqs[:1], "bot_token", "${DESK_BOT_TOKEN_SRE_LEAD}"),
+			setup.Submission{Kind: desk, Seat: "sre-lead",
 				Values: map[string]string{"bot_token": "xoxb-fresh"}},
-			"SLACK_BOT_TOKEN_SRE_LEAD"},
+			"DESK_BOT_TOKEN_SRE_LEAD"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -771,11 +771,11 @@ func TestAPerSeatSubmissionWritesThroughTheSeat(t *testing.T) {
 	rec := &recorder{seat: []byte(`{"name":"SRE Lead","handle":"sre-lead"}`)}
 	reqs := []setup.Requirement{{
 		Field: "bot_token", Kind: setup.KindSecret, Required: true,
-		ConfigPath: "integrations.slack.bot_token", Seat: "sre-lead",
-		SecretName: "SLACK_BOT_TOKEN_SRE_LEAD",
+		ConfigPath: "integrations.desk.bot_token", Seat: "sre-lead",
+		SecretName: "DESK_BOT_TOKEN_SRE_LEAD",
 	}}
 	result, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
-		Kind: integration.KindSlack, Seat: "sre-lead",
+		Kind: desk, Seat: "sre-lead",
 		Values: map[string]string{"bot_token": "xoxb-value"}, By: founder,
 	})
 	if err != nil {
@@ -785,7 +785,7 @@ func TestAPerSeatSubmissionWritesThroughTheSeat(t *testing.T) {
 		t.Fatalf("events = %v", rec.events)
 	}
 	// The secret first, then the seat, exactly as the company-wide path.
-	if !strings.HasPrefix(rec.events[0], "secret:SLACK_BOT_TOKEN_SRE_LEAD") {
+	if !strings.HasPrefix(rec.events[0], "secret:DESK_BOT_TOKEN_SRE_LEAD") {
 		t.Fatalf("the first write was %q", rec.events[0])
 	}
 	if !strings.HasPrefix(rec.events[1], "seat:sre-lead") {
@@ -796,7 +796,7 @@ func TestAPerSeatSubmissionWritesThroughTheSeat(t *testing.T) {
 	if strings.Contains(rec.events[1], "xoxb-value") {
 		t.Fatalf("the seat carries the credential: %s", rec.events[1])
 	}
-	if !strings.Contains(rec.events[1], `"bot_token":"${SLACK_BOT_TOKEN_SRE_LEAD}"`) {
+	if !strings.Contains(rec.events[1], `"bot_token":"${DESK_BOT_TOKEN_SRE_LEAD}"`) {
 		t.Fatalf("the seat does not point at the secret: %s", rec.events[1])
 	}
 	if !strings.Contains(rec.events[1], `"handle":"sre-lead"`) {
@@ -820,10 +820,10 @@ func TestAListPositionIsRefused(t *testing.T) {
 	rec := &recorder{}
 	reqs := []setup.Requirement{{
 		Field: "bot_token", Kind: setup.KindText,
-		ConfigPath: "roles[2].integrations.slack.channel",
+		ConfigPath: "roles[2].integrations.desk.channel",
 	}}
 	_, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
-		Kind: integration.KindSlack, Values: map[string]string{"bot_token": "x"},
+		Kind: desk, Values: map[string]string{"bot_token": "x"},
 	})
 	if err == nil || !strings.Contains(err.Error(), "list position") {
 		t.Fatalf("err = %v, want a refusal naming the list position", err)
@@ -1149,8 +1149,8 @@ func TestAManagedDocumentRefusesAChangeBeforeAnythingIsSealed(t *testing.T) {
 	t.Parallel()
 	seatReqs := []setup.Requirement{{
 		Field: "bot_token", Kind: setup.KindSecret, Required: true,
-		ConfigPath: "integrations.slack.bot_token", Seat: "sre-lead",
-		SecretName: "SLACK_BOT_TOKEN_SRE_LEAD",
+		ConfigPath: "integrations.desk.bot_token", Seat: "sre-lead",
+		SecretName: "DESK_BOT_TOKEN_SRE_LEAD",
 	}}
 	for name, tc := range map[string]struct {
 		reqs []setup.Requirement
@@ -1161,7 +1161,7 @@ func TestAManagedDocumentRefusesAChangeBeforeAnythingIsSealed(t *testing.T) {
 			Values: map[string]string{"webhook_token": "s3cr3t-value", "route_to": "sre-lead"},
 		}},
 		"per seat": {seatReqs, setup.Submission{
-			Kind: integration.KindSlack, Seat: "sre-lead",
+			Kind: desk, Seat: "sre-lead",
 			Values: map[string]string{"bot_token": "xoxb-value"},
 		}},
 	} {

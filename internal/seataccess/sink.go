@@ -6,7 +6,7 @@ import (
 )
 
 // SinkName is the one name a seat's credential field is sealed under:
-// `<KIND>_<FIELD>_<HANDLE>`, upper-snaked (`SLACK_BOT_TOKEN_SRE`,
+// `<KIND>_<FIELD>_<HANDLE>`, upper-snaked (`ATLASSIAN_EMAIL_SRE`,
 // `ATLASSIAN_TOKEN_SENIOR_ENGINEER`).
 //
 // ONE NAMING FUNCTION. It is [envref.SealedName], which setup.SecretNameFor

@@ -481,6 +481,90 @@ func TestAProgramTakesAnAccountAway(t *testing.T) {
 	}
 }
 
+const (
+	sharedAda     = "Ada, integrations: {desk: {enabled: true, level: build, scope: [p1], identity: company}}"
+	sharedAdaOwn  = "Ada, integrations: {desk: {enabled: true, level: build, scope: [p1], identity: own}}"
+	sharedAdaNone = "Ada, integrations: {desk: {enabled: true, level: build, scope: [p1]}}"
+)
+
+// newShared is the robots' vendor where agents may work as the company, as use says.
+func newShared(t *testing.T, use string) *works {
+	w := newWorks(t)
+	w.definition, w.options.Grants = moduletest.Shared(use), nil
+	return w
+}
+
+// AN AGENT THAT WORKS AS THE COMPANY HAS NO ACCOUNT MADE, and one it had is turned off, ended
+// and KEPT: without its record it would count as turned off by hand, and never come back.
+func TestAnAgentMovesBetweenItsOwnAccountAndTheCompanys(t *testing.T) {
+	t.Parallel()
+	w := newShared(t, "allowed")
+	w.sync(sharedAda)
+	w.did("ada", "ok")
+	w.sync(sharedAdaNone)
+	w.did("ada", "ok", "ada create 1/2", "ada create 2/2")
+	w.sync(sharedAda)
+	w.did("ada", "ok", "ada disable 1/1", "ada revoke 1/1")
+	if _, held := w.sealed.Held(robotToken); held || len(w.robots) != 1 || w.robots[0].On {
+		t.Errorf("sealed for it: %v; the vendor has %+v", held, w.robots)
+	}
+	if rec, _ := w.ledger.Record("desk", "ada"); !rec.Held() || rec.Account.ID != "rob-1" {
+		t.Errorf("the ledger has its account as %+v", rec.Account)
+	}
+	w.sync(strings.Replace(sharedAda, "p1", "p9", 1)) // which no account can be narrowed to, and it needs none
+	w.did("ada", "ok")
+	w.sync(sharedAdaOwn)
+	w.did("ada", "ok", "ada enable 1/1")
+	if got, _ := w.sealed.Held(robotToken); got == "" || !w.robots[0].On {
+		t.Errorf("with its own again it has %q", got)
+	}
+	in := w.input(w.company(sharedAda))
+	in.Asks = map[string]seataccess.Ask{"ada": {Remove: true}}
+	w.run(in)
+	if rec, _ := w.ledger.Record("desk", "ada"); rec.Held() || len(w.robots) != 0 {
+		t.Errorf("removed, the ledger has %+v and the vendor %+v", rec.Account, w.robots)
+	}
+}
+
+// WHO AN AGENT WORKS AS THAT NOBODY CHOSE FOR IS THE MODULE'S WORD, and the program and the
+// Agents tab hear the same.
+func TestTheModuleSaysWhoAnAgentWorksAs(t *testing.T) {
+	t.Parallel()
+	for use, want := range map[string]ask.As{"allowed": ask.AsOwn, "default": ask.AsCompany} {
+		for part, as := range map[string]ask.As{sharedAda: ask.AsCompany, sharedAdaOwn: ask.AsOwn, sharedAdaNone: want} {
+			w := newShared(t, use)
+			w.options.Own = &ask.Closed{Why: "Acme has no seat left"}
+			c := w.company(part)
+			ada := &c.Roles[1]
+			of, err := connection.Of(c, "desk")
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, may := of.Access("ada", fleettime.New(nil, nil))
+			if got != as || may.Level != "build" || !of.On("ada") || of.HasOwn("ada") != (as == ask.AsOwn) {
+				t.Errorf("%s, %s: it works as %q with %+v", use, part, got, may)
+			}
+			vendor, _ := seataccess.VendorOf(c, "desk")
+			session, err := vendor.Open(t.Context(), w.input(c).Open)
+			if err != nil {
+				t.Fatal(err)
+			}
+			offer, err := session.Options(t.Context(), "desk")
+			if err != nil || seataccess.UnreadOffers(c, "desk", false)["desk"].Identity != seataccess.IdentityMode(want) ||
+				offer.OwnUnavailable != "Acme has no seat left" {
+				t.Errorf("%s: the tab is offered %+v, %v", use, offer, err)
+			}
+			d, _ := seataccess.DesiredAt(c, ada, "desk", fleettime.New(nil, nil))
+			if state := seataccess.ToolStateOf(c, "desk", d, seataccess.Observed{}); (state == seataccess.ToolBuiltin) != (as == ask.AsCompany) {
+				t.Errorf("%s, %s: with no account its tools are %s", use, part, state)
+			}
+			if raw := ada.Integrations.Connections["desk"].Identity; raw != string(d.Identity) {
+				t.Errorf("%s: what is written is %q, and read %q", part, raw, d.Identity)
+			}
+		}
+	}
+}
+
 // WHAT THE VENDOR GIVES OUT ONCE STAYS WHILE THE AGENT IS OFF, since nobody could have it again:
 // no step forgets it, and turning the agent on needs nothing new. It goes with the account,
 // whoever deletes that, and once the program says that it is dead.
@@ -1049,11 +1133,11 @@ func TestWhatAnAgentMayIsWhatItHoldsNow(t *testing.T) {
 	forever, ends := ask.Grant{Permission: "dns.write"}, ask.Grant{Permission: "logs.read"}
 	for hour, grants := range map[int][]ask.Grant{1: {forever, ends}, 7: {forever}} {
 		want := ask.Access{Level: "build", Scope: []string{"p1"}, Grants: grants}
-		if got := of.Access("ada", at(hour)); !reflect.DeepEqual(got, want) {
+		if as, got := of.Access("ada", at(hour)); as != "" || !reflect.DeepEqual(got, want) {
 			t.Errorf("at %d ada may %+v, want %+v", hour, got, want)
 		}
 	}
-	if got := of.Access("bob", at(1)); got.Level != of.Module.Levels()[0].Value || got.Scope != nil || got.Grants != nil {
+	if _, got := of.Access("bob", at(1)); got.Level != of.Module.Levels()[0].Value || got.Scope != nil || got.Grants != nil {
 		t.Errorf("an agent whose level is unsaid may %+v", got)
 	}
 }

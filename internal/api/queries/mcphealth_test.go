@@ -240,9 +240,9 @@ mcp_servers:
     transport: http
     url: http://10.0.0.5:8080/mcp
     tools: {default: allow}
-  - name: slack
+  - name: atlassian
     shared: false
-    command: slack-mcp-server
+    command: mcp-atlassian
     args: ["stdio"]
 roles:
   - name: SWE
@@ -313,14 +313,14 @@ roles:
 		t.Errorf("intranet's warnings = %+v, want none: a remote server is started by no box", intranet.Warnings)
 	}
 
-	slack := read("slack")
-	if slack.Auth != queries.MCPAuthIntegration || slack.Binding == nil ||
-		slack.Binding.Vendor != "slack" || slack.Binding.By != queries.MCPBindingRecognised ||
-		len(slack.Binding.Keys) == 0 || slack.Binding.Keys[0].Key == "" {
-		t.Errorf("slack = %+v (binding %+v), want slack's recognised binding", slack, slack.Binding)
+	atlassian := read("atlassian")
+	if atlassian.Auth != queries.MCPAuthIntegration || atlassian.Binding == nil ||
+		atlassian.Binding.Vendor != "atlassian" || atlassian.Binding.By != queries.MCPBindingRecognised ||
+		len(atlassian.Binding.Keys) == 0 || atlassian.Binding.Keys[0].Key == "" {
+		t.Errorf("atlassian = %+v (binding %+v), want atlassian's recognised binding", atlassian, atlassian.Binding)
 	}
-	if len(slack.BoxSeats) != 0 || len(slack.Warnings) != 0 {
-		t.Errorf("slack is given to boxes nobody named: %+v", slack)
+	if len(atlassian.BoxSeats) != 0 || len(atlassian.Warnings) != 0 {
+		t.Errorf("atlassian is given to boxes nobody named: %+v", atlassian)
 	}
 }
 
@@ -342,16 +342,18 @@ providers:
   sandbox: {fake: true}
   llm:
     main: {model: sonnet, run_in: direct}
+integrations:
+  jira: {url: "https://jira.example.com", token: t, webhook_secret: s}
 mcp_servers:
   - {name: search, command: search-mcp}
   - {name: docs, command: docs-mcp, access: {units: [eng], seats: [ceo], except: [intern]}, tools: {default: allow}}
   - name: chat
     command: chat-mcp
     shared: false
-    seat_credentials: [{kind: slack, key: SLACK_MCP_XOXB_TOKEN}]
+    seat_credentials: [{kind: atlassian, key: JIRA_API_TOKEN}]
 roles:
   - {name: Founder, handle: founder, kind: human}
-  - {name: CEO, handle: ceo, integrations: {slack: {enabled: true}}}
+  - {name: CEO, handle: ceo, integrations: {jira: {enabled: true}}}
   - {name: Ops, handle: ops, llm: main, sandbox: {mcp: {servers: [docs]}}}
 units:
   - name: Eng
@@ -377,7 +379,7 @@ units:
 		"search": {{Seat: "ceo", Reason: config.MCPReachEveryAgent}, {Seat: "ops", Reason: config.MCPReachEveryAgent},
 			{Seat: "dev", Reason: config.MCPReachEveryAgent}, {Seat: "intern", Reason: config.MCPReachEveryAgent}},
 		"docs": {{Seat: "ceo", Reason: config.MCPReachSeat}, {Seat: "dev", Reason: config.MCPReachUnit, Via: via("eng")}},
-		"chat": {{Seat: "ceo", Reason: config.MCPReachIntegration, Via: via("slack")}},
+		"chat": {{Seat: "ceo", Reason: config.MCPReachIntegration, Via: via("jira")}},
 	} {
 		got, err := s.MCPServer(t.Context(), name)
 		if err != nil {

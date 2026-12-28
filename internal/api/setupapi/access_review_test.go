@@ -131,7 +131,7 @@ func TestASeatGoneBeforeTheWriteIsNotFound(t *testing.T) {
 // check that answered a plan for a save that would be refused would be wrong.
 func TestACheckOnTheOperatorsDocumentIsRefused(t *testing.T) {
 	t.Parallel()
-	s := newManagedSurface(t, nil, fixtureWebhookBase, "operator")
+	s := newManagedSurface(t, "operator")
 	s.access.options = robotsOptions
 	s.seedDocument(t, robotsCompany)
 	res := s.do(t, http.MethodPut, "/setup/integrations/robots/access?dry_run=true",

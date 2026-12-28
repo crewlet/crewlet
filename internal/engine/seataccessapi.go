@@ -49,11 +49,6 @@ type SeatAccessAPI struct {
 	// fleet is the fleet's company and revision, which a save's sync waits
 	// for this node to run.
 	fleet func(ctx context.Context) (*config.Company, string, error)
-	// installLink mints one seat's Slack install link for its app
-	// ([SeatAccessAPI.UseSlackInstalls]); nil where this node mints none.
-	installLink func(ctx context.Context, handle, appID string) (string, error)
-	// awaitsInstall is Slack's one rule for a seat waiting on its install.
-	awaitsInstall func(seataccess.Record) bool
 
 	mu sync.Mutex
 	// running is each integration's syncs this node has under way, and when
@@ -86,45 +81,6 @@ var _ setupapi.Access = (*SeatAccessAPI)(nil)
 func (e *Engine) SeatAccessAPI(fleet func(ctx context.Context) (*config.Company, string, error)) *SeatAccessAPI {
 	return &SeatAccessAPI{engine: e, fleet: fleet,
 		running: map[integration.Kind]syncMark{}}
-}
-
-// UseSlackInstalls hands the adapter Slack's install-link minter (slack's
-// Installs.Link: signed for the seat and app, recorded as issued so it is
-// single-use, refusing as [setupapi.AccessRefusal]) and its rule for a seat
-// awaiting install (slack.AwaitsInstall). It returns the adapter.
-func (a *SeatAccessAPI) UseSlackInstalls(
-	link func(ctx context.Context, handle, appID string) (string, error),
-	awaits func(seataccess.Record) bool) *SeatAccessAPI {
-	a.installLink, a.awaitsInstall = link, awaits
-	return a
-}
-
-// ErrNoSlackInstalls reports a node that mints no Slack install links.
-var ErrNoSlackInstalls = errors.New("engine: this node mints no Slack install links")
-
-// InstallLink mints one agent's Slack install link, for the app the ledger
-// records for the seat.
-func (a *SeatAccessAPI) InstallLink(ctx context.Context, q setupapi.AccessQuery,
-	handle string) (string, error) {
-
-	if a.installLink == nil || a.awaitsInstall == nil {
-		return "", ErrNoSlackInstalls
-	}
-	ledger, err := a.engine.SeatAccessLedger()
-	if err != nil {
-		return "", err
-	}
-	rec, ok, err := ledger.SeatRecord(ctx, integration.KindSlack, handle)
-	if errors.Is(err, coord.ErrUnavailable) {
-		return "", fmt.Errorf("%w: %w", setupapi.ErrAccessUnavailable, err)
-	}
-	if err != nil {
-		return "", err
-	}
-	if !ok || !rec.Held() || !a.awaitsInstall(rec) {
-		return "", fmt.Errorf("%w: %s", setupapi.ErrNotAwaitingInstall, handle)
-	}
-	return a.installLink(ctx, handle, rec.Account.ID)
 }
 
 // Answer composes one integration's Agents tab.
@@ -309,7 +265,7 @@ func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Ven
 			Tool: tool, ToolReason: reason,
 			Administers: seataccess.Administers(offers[lane], d),
 			Box:         seataccess.BoxOf(q.Company, q.Kind, ref.Handle),
-			Identity:    seataccess.IdentityOf(vendor, q.Company, ref, lane, d, lr.Identity, now),
+			Identity:    seataccess.IdentityOf(vendor, q.Company, ref, lane, d, observed, lr.Identity, now),
 		}
 	}
 	return sa, nil
@@ -364,7 +320,7 @@ func liveOffer(base, live seataccess.Options) seataccess.Options {
 	live.Rotatable = base.Rotatable
 	live.Scoped, live.ScopeRequired = base.Scoped, base.ScopeRequired
 	live.ScopeWords, live.Levelled, live.SignedIn = base.ScopeWords, base.Levelled, base.SignedIn
-	live.ScopeLive = base.Scoped
+	live.ScopeLive, live.Identity = base.Scoped, base.Identity
 	return live
 }
 
@@ -699,7 +655,7 @@ func equalSettings(a, b map[string]seatSettings) bool {
 		}
 		for lane, d := range held.lanes {
 			o := other.lanes[lane]
-			if d.Enabled != o.Enabled || !d.SameAccess(o) {
+			if d.Enabled != o.Enabled || !d.SameAccess(o) || d.Identity != o.Identity {
 				return false
 			}
 		}

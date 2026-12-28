@@ -140,6 +140,25 @@ func TestWhoMaySearchAWikiAndWhere(t *testing.T) {
 	}
 }
 
+// ONE THAT WORKS AS THE COMPANY SEARCHES AS IT, with an account of its own still on record.
+func TestWhoWorksAsTheCompanySearchesAsIt(t *testing.T) {
+	for use, own := range map[string]bool{"allowed": true, "default": false} {
+		definition := strings.Replace(moduletest.Shelf, `  settings:
+    token: {kind: secret, label: Token}
+  check: {by: program}
+`, `  keeps:
+    token: {label: Token, secret: true, by: program}
+  access: {by: program, company: `+use+`}
+`, 1)
+		var asked []ask.KnowledgeSearchQuestion
+		s := shelfOf(t, definition, ", scope: [eng]", finds(&asked), adaOn)
+		s.Search(t.Context(), knowledge.Query{Text: "deploy", Seat: s.seat("ada"), Org: s.org, Limit: 3})
+		if len(asked) != 1 || (asked[0].Agent != nil) != own {
+			t.Errorf("%s: it is asked %+v", use, asked)
+		}
+	}
+}
+
 // An app whose agents have no key of their own is searched with the company's, which is in
 // the company's own spaces alone: nothing would sign as the agent.
 func TestAWikiThatNoAgentSignsAtIsSearchedAsTheCompany(t *testing.T) {

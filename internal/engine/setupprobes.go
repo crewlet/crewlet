@@ -9,7 +9,6 @@ import (
 	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/metaads"
 	"github.com/crewlet/crewlet/internal/setup"
-	"github.com/crewlet/crewlet/internal/slack"
 	sshint "github.com/crewlet/crewlet/internal/ssh"
 )
 
@@ -30,7 +29,6 @@ func SetupProbes() map[integration.Kind]setup.Probe {
 		integration.KindGoogleCloud: googlecloud.Probe(nil),
 		integration.KindGooglePlay:  googleplay.Probe(nil),
 		integration.KindJira:        jira.Probe(nil),
-		integration.KindSlack:       slack.Probe(nil),
 		integration.KindSSH:         sshint.Probe(nil),
 	}
 }

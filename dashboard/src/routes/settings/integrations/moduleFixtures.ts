@@ -151,7 +151,6 @@ export function deskSetup(key: string, connected: boolean): SetupToolState {
     configured: connected,
     enabled: connected,
     satisfied: connected,
-    form_complete: connected,
     agents_waiting: [],
     can_provision: true,
     requirements: [

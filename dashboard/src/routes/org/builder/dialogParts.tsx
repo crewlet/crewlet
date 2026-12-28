@@ -21,6 +21,7 @@ import { href } from "~/app/router.tsx";
 import { ConfigField } from "~/components/ConfigField.tsx";
 
 import { plural } from "~/lib/format.ts";
+import type { SeatSetting } from "~/protocol/index.ts";
 import type { Acknowledgement } from "./model/changes.ts";
 import type { Segment } from "./model/document.ts";
 import { CONTACT_IDENTITIES } from "./model/templates.ts";
@@ -127,6 +128,9 @@ export const SCREENS = {
   models: ["settings", "models"],
   /** Who holds which human seat, and the invitations that name one. */
   people: ["settings", "people"],
+  /** The tool servers, each with whom it is for. */
+  tools: ["settings", "mcp-tools"],
+  delegated: ["settings", "delegated-decisions"],
 } as const satisfies Record<string, readonly [string, ...string[]]>;
 
 /** A screen the builder can send a reader to. */
@@ -173,6 +177,20 @@ export function ScreenLink({
       {children}
     </a>
   );
+}
+
+/** Where a setting outside the chart is edited, and that screen's own name for itself. */
+export function settingPlace(path: SeatSetting["path"]): { name: string; to: ScreenName } {
+  switch (path[0]) {
+    case "integrations":
+      return { name: "Integrations", to: "integrations" };
+    case "mcp_servers":
+      return { name: "MCP & tools", to: "tools" };
+    case "delegated_decisions":
+      return { name: "Delegated decisions", to: "delegated" };
+    default:
+      return { name: "Configuration", to: "config" };
+  }
 }
 
 /**
@@ -479,7 +497,7 @@ export function AvatarField({
 /** An account at a connected app, as a choice among the identities a contact has fields for. */
 export const accountChoice = (connection: string): string => `accounts.${connection}`;
 
-/** One contact identity for a human seat: which surface, and the identity there. */
+/** One contact identity for a human seat: which surface, where there are several, and the identity there. */
 export function ContactField({
   identity,
   accounts,
@@ -504,13 +522,15 @@ export function ContactField({
   const hint = accounts.find((a) => accountChoice(a.connection) === identity)?.people?.hint;
   return (
     <div className="builder-pair">
-      <ConfigField
-        label="Contact"
-        kind="choice"
-        choices={choices}
-        value={identity}
-        onChange={onIdentity}
-      />
+      {choices.length > 1 && (
+        <ConfigField
+          label="Contact"
+          kind="choice"
+          choices={choices}
+          value={identity}
+          onChange={onIdentity}
+        />
+      )}
       <ConfigField
         label={choices.find((c) => c.value === identity)?.label ?? identity}
         kind="id"

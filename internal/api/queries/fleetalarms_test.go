@@ -93,7 +93,7 @@ func TestTheFleetListsAnAlarmAboutAModelOrAToolServerOnce(t *testing.T) {
 	const down, signIn, newer = string(statelog.KindMCPServerFailing), string(statelog.KindLLMSignInRefused), "a_newer_kind"
 	judged := map[string]*coord.AlarmRuns{
 		"node-a": {Runs: []coord.AlarmRun{run(signIn, "claude", 0, true), run(down, "linear", 9*time.Second, true),
-			run(down, "slack", 0, false)}},
+			run(down, "docs", 0, false)}},
 		"node-b": {Runs: []coord.AlarmRun{run(signIn, "claude", 4*time.Second, true),
 			run(down, "linear", 2*time.Second, true), run(newer, "x", 30*time.Second, true)}},
 	}

@@ -20,7 +20,6 @@ const GOOGLE_CLOUD = {
   configured: true,
   enabled: true,
   satisfied: false,
-  form_complete: false,
   agents_waiting: [],
   requirements: [
     {

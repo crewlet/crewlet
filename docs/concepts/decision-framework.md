@@ -38,7 +38,7 @@ Rules for each part, the caps and the tools' arguments are in [Asking for a deci
 
 **An executor asks in the same shape.** A seat's executor is its harness in a box; a question it cannot go on without parks it. It calls `ask_and_wait` with the question, context, and the same options, recommendation, rationale, role and evidence a decision takes ([Mid-run clarification](code-sandbox.md#mid-run-clarification-ask_and_wait), [ADR-0068](../../adr/0068-a-run-asks-a-person-in-the-shape-a-decision-is-asked.md)). The person reads both in one layout in the Inbox and answers both with one press: a work item's ask with `comment_on_work_item{answers, choice}`, an executor's with `answer_executor{turn_id, choice}`, which carries the executor on with the option chosen. The executor's ask lives on its own record, because its turn need not be on a work item and a company on another tracker has none. It carries no `inform`: its answer resumes the executor itself, not a turn that could be held to a promise. What its harness asks reaches a person the same way ([What the harness itself asks](code-sandbox.md#what-the-harness-itself-asks)): leave to run a command or carry out a plan, with nothing recommended, and its agent's own questions, up to four in one form.
 
-The team channel is set on the unit (`channel`) and is integration-neutral. On the engine's [own chat](chatlet.md) it opens the unit's room and needs nothing else; every agent seat posts there as itself. On a vendor's, a seat's transport identity is its own [Slack](../integrations/slack.md) app:
+The team channel is set on the unit (`channel`) and is integration-neutral. On the engine's [own chat](chatlet.md) it opens the unit's room and needs nothing else; every agent seat posts there as itself. On [a module's chat](../getting-started/configuration.md#a-chat-from-a-module), a seat posts with its own account at the app, which it has once it is on at that connection:
 
 ```yaml
 units:
@@ -49,16 +49,14 @@ units:
     channel: core-engineering    # the team's channel on the chat surface
     roles:
       - name: CTO
-        integrations:                                  # per-agent transport identity
-          slack:
+        integrations:
+          lounge:                                      # the connection to the chat's module
             enabled: true                              # the engine names and binds its credentials
       - name: Engineer
         integrations:
-          slack:
+          lounge:
             enabled: true
 ```
-
-One app per seat: the engine binds its sealed bot token to both the transport and the seat's Slack MCP server, so neither is named in the document ([Slack § Configure in YAML](../integrations/slack.md#configure-in-yaml)).
 
 Each agent's system prompt includes its team channel, with guidance to use it for team discussions and decisions.
 

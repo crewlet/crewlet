@@ -126,8 +126,8 @@ type Audience struct {
 	// other an answer for ever.
 	Waits bool
 
-	// Otherwise makes the entry count only where none before it named an
-	// agent of this company.
+	// Otherwise makes the entry count only where none before it named anybody
+	// of this company: an agent, or a person by the account they wrote down.
 	Otherwise bool
 }
 

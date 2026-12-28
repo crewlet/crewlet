@@ -43,7 +43,7 @@ func TestAnAgentOnALaneThatRequiresAScopeMustNameOne(t *testing.T) {
 	if key, entries := role("OPS").SeatScope("jira"); key != "projects" || len(entries) != 1 {
 		t.Errorf("SeatScope = %q %v", key, entries)
 	}
-	if key, entries := role().SeatScope("slack"); key != "" || entries != nil {
+	if key, entries := role().SeatScope("ssh"); key != "" || entries != nil {
 		t.Errorf("a lane with no scope has %q %v", key, entries)
 	}
 }

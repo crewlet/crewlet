@@ -162,9 +162,11 @@ export function fixtureSeatSettings(doc: CompanyDocument): SeatSetting[] {
         {
           path: TRIAGE,
           per_seat: false,
-          integration: "Desk",
+          subject: "Desk",
           label: "Who gets a ticket nobody owns",
-          optional: false,
+          holds: "agent",
+          list: false,
+          needs: 1,
         },
       ];
 }

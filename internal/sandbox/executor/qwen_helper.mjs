@@ -74,7 +74,7 @@
 // agent rests with work in the background, the helper reports it through the
 // hold client (hold_client.mjs), says each note of the engine's to the session
 // as a session/prompt of its own once the gate opens (Host.quiet), and, told
-// to end, stops each task it listed. A prompt sent into a turn Qwen Code opened
+// to end, stops each sub-agent it listed. A prompt sent into a turn Qwen Code opened
 // cuts it: a notification turn's notice is folded into ours, and a cron
 // turn's prompt too, the fires queued behind it dropped (measured on 0.28.4).
 // The gate keeps the note out of both; a cron turn starts unasked, so one that
@@ -141,7 +141,7 @@ const heartbeatMs = 5_000
 const heartbeatCategories = ["agent", "notification", "shell", "session", "workflow", "tool"]
 
 // holdEndBoundMs bounds how long a run the engine ended waits for the turns
-// Qwen Code opens to tell of what it stopped to START; a turn begun runs
+// Qwen Code opens to tell of each sub-agent it stopped to START; a turn begun runs
 // whole. A cancelled task's turn began 20 ms after its cancel (measured on
 // 0.28.4); fifteen seconds is kimi_driver.js's bound for the same wait.
 const holdEndBoundMs = 15_000
@@ -310,12 +310,16 @@ class Host {
     // call that started it, or gave more work, by its task, and whose end it has
     // not been told of; messages is the task each message under way is to. turns
     // is the turns of Qwen Code's own under way, and lastTurn how the newest
-    // ended.
+    // ended that is the run's work: endedIn is the turn that had asked the model
+    // last as the engine's end was said, null before it, and noteTurn the newest a
+    // person's note went into (afterEnd).
     this.untold = new Set()
     this.messages = new Map()
     this.turns = new Set()
     this.turned = 0
     this.lastTurn = "end_turn"
+    this.endedIn = null
+    this.noteTurn = undefined
     // memoryOut is each request of memory's own agents still out, by its
     // execution, with the agent it is of; memoryAgents each agent of theirs that
     // made one, with its pass (memorySettle), when its last ended (at) and how
@@ -727,7 +731,7 @@ class Host {
   // holdSettle is settle for a held run (config.hold): it reports what the
   // main agent leaves running through the hold client until the engine's word,
   // each note of the engine's said to the session (holdSay), and, told to end,
-  // stops each task listed (holdStop). It answers the shells and monitors
+  // stops each sub-agent listed (holdStop). It answers the shells and monitors
   // still running as the run ends, which end with it.
   async holdSettle(session) {
     this.settling = true
@@ -760,7 +764,8 @@ class Host {
       this.holdTell()
       if (this.holdOver !== null) {
         // WHAT FOLLOWS IS TEARDOWN: the turn telling of a sub-agent the stop
-        // ends carries none of the run's work on (qwenstream.go).
+        // ends carries none of the run's work on, nor its answer (afterEnd).
+        this.endedIn = String(this.turnPrompt ?? "")
         this.out({ type: "crewlet_qwen_engine_end" })
         await this.holdStop(session)
         break
@@ -975,20 +980,22 @@ class Host {
     if (!mine.person) this.hold?.delivered(mine.number)
   }
 
-  // holdStop stops each task the run listed, the engine having ended it, by
-  // qwen/control/session/task/cancel naming its kind, and waits for the turns
-  // Qwen Code opens to tell of each to START, within holdEndBoundMs: a
-  // stopped task's end is told in a turn of its own, which runs whole, so a
-  // sub-agent stopped is heard (measured on 0.28.4). A note already written
-  // runs whole too, past the bound: its prompt is the session's to answer.
-  // THE BEAT AT REST THAT ENDS THE WAIT comes after the last cancel's answer
-  // in Qwen Code's output, counted from the beat as that answer was read, not
-  // as its await resumed, by when a beat read with it has been counted, nor
-  // from before the cancels, which a periodic beat passes before a stopped
+  // holdStop stops each sub-agent the run listed, the engine having ended it, by
+  // qwen/control/session/task/cancel, and waits for the turns Qwen Code opens to
+  // tell of each to START, within holdEndBoundMs: a stopped task's end is told in a
+  // turn of its own, which runs whole, so a sub-agent stopped is heard (measured on
+  // 0.28.4). A SHELL OR A MONITOR IS LEFT to Qwen Code's end, as in any run: one
+  // stopped sooner is told in such a turn too (measured on 0.33.1), for nothing. A
+  // note already written runs whole, past the bound: its prompt is the session's to
+  // answer. THE BEAT AT REST THAT ENDS THE WAIT for a sub-agent comes after the last
+  // cancel's answer in Qwen Code's output, counted from the beat as that answer was
+  // read, not as its await resumed, by when a beat read with it has been counted,
+  // nor from before the cancels, which a periodic beat passes before a stopped
   // task's turn opens. A wait the bound ends says so.
   async holdStop(session) {
+    const agents = this.listed.filter((t) => t.kind === "agent")
     let beat = this.beat.seq
-    for (const t of this.listed) {
+    for (const t of agents) {
       const done = await this.call("qwen/control/session/task/cancel", { sessionId: session, taskId: String(t.id),
         taskKind: t.kind }, true, stopWaitMs)
       beat = done?.beatSeq ?? this.beat.seq
@@ -998,14 +1005,23 @@ class Host {
       }
     }
     const until = Date.now() + holdEndBoundMs
-    while (!this.stopping && !this.outputClosed && this.listed.length > 0) {
-      if (this.turns.size === 0 && this.sending === null && this.beat.seq > beat && this.quiet()) break
-      if (this.turns.size === 0 && this.sending === null && Date.now() >= until) {
+    while (!this.stopping && !this.outputClosed) {
+      const working = this.turns.size > 0 || this.sending !== null
+      if (!working && this.quiet() && (agents.length === 0 || this.beat.seq > beat)) break
+      if (!working && Date.now() >= until) {
         process.stderr.write(`crewlet: Qwen Code did not settle within ${holdEndBoundMs / 1000}s of the engine's end; the run ends\n`)
         break
       }
       await this.pause(taskPollMs)
     }
+  }
+
+  // afterEnd is whether turn is one Qwen Code opened itself once the engine had
+  // ended the run: it had not asked the model by then, and no person's note went
+  // into it. How it ends is not how the run did, and the stream's reader keeps the
+  // run's answer from the same turns (qwenstream.go, replyAsked).
+  afterEnd(turn) {
+    return this.endedIn !== null && turn !== this.endedIn && turn !== this.noteTurn
   }
 
   // unrequested forgets the fires seen as mine's prompt went in where it was
@@ -1596,7 +1612,7 @@ class Host {
       return
     }
     if (m.method === "_qwencode/end_turn" && this.turns.delete(m.params?.turnId)) {
-      this.lastTurn = String(m.params?.reason ?? "")
+      if (!this.afterEnd(m.params.turnId)) this.lastTurn = String(m.params?.reason ?? "")
       this.nudge()
       this.gate()
     }
@@ -1617,10 +1633,13 @@ class Host {
         this.turns.add(m.params?.turnId)
         this.answer(m.id, {})
         return
-      case "craft/drainMidTurnQueue":
+      case "craft/drainMidTurnQueue": {
         // AT ONCE, from what is held: the ask's 2 s are Qwen Code's.
-        this.answer(m.id, { messages: this.inbox.drain() })
+        const messages = this.inbox.drain()
+        if (messages.length > 0) this.noteTurn = this.turnPrompt
+        this.answer(m.id, { messages })
         return
+      }
       case "session/request_permission": {
         // Never asked under yolo (measured); a headless run cannot ask anybody.
         const option = (m.params?.options ?? []).find((o) => /^allow/.test(o?.kind ?? ""))

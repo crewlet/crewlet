@@ -41,7 +41,7 @@ roles:
 // does another.
 func TestACheckIntervalBelowTheFloorIsRefused(t *testing.T) {
 	t.Parallel()
-	err := validateIntegrationDoc(t, "slack", "  check_interval_seconds: 5")
+	err := validateIntegrationDoc(t, "ssh", "  check_interval_seconds: 5")
 	if err == nil {
 		t.Fatal("a five-second check interval was accepted")
 	}
@@ -54,7 +54,7 @@ func TestACheckIntervalBelowTheFloorIsRefused(t *testing.T) {
 // tuned for a large company; a small one can afford to be told sooner.
 func TestACheckIntervalAtTheFloorIsAccepted(t *testing.T) {
 	t.Parallel()
-	if err := validateIntegrationDoc(t, "slack", "  check_interval_seconds: 60"); err != nil {
+	if err := validateIntegrationDoc(t, "ssh", "  check_interval_seconds: 60"); err != nil {
 		t.Fatalf("a one-minute check interval was refused: %v", err)
 	}
 }

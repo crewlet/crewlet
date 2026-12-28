@@ -4,7 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -101,11 +100,11 @@ func TestAFieldBothSuppliedAndGeneratedSaysSo(t *testing.T) {
 func TestTheAuditSummaryCarriesTheCallersWordsWhole(t *testing.T) {
 	t.Parallel()
 	words := strings.Repeat("é", 200) + " rotated after the incident"
-	got := auditSummary(integration.KindJira, "  "+words+"\nsecond line ")
-	if got != "connect jira: "+words+" second line" {
+	got := auditSummary("desk", "  "+words+"\nsecond line ")
+	if got != "connect desk: "+words+" second line" {
 		t.Errorf("auditSummary = %q, want the words whole on one line", got)
 	}
-	if got := auditSummary(integration.KindJira, " \n "); got != "connect jira" {
+	if got := auditSummary("desk", " \n "); got != "connect desk" {
 		t.Errorf("an empty note = %q, want the generated sentence alone", got)
 	}
 }

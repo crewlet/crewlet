@@ -30,12 +30,32 @@ type moduleTools struct{ engine *Engine }
 var _ builtin.ModuleConnections = moduleTools{}
 
 // Uses says what connection is to, and what agent has of it.
-func (m moduleTools) Uses(name, agent string) (builtin.ModuleUse, error) {
+func (m moduleTools) Uses(ctx context.Context, name, agent string) (builtin.ModuleUse, error) {
 	c, err := m.engine.connection(name)
 	if err != nil {
 		return builtin.ModuleUse{}, err
 	}
-	return builtin.ModuleUse{Of: c.Module, On: c.On(agent), Level: c.Level(agent)}, nil
+	use := builtin.ModuleUse{Of: c.Module, On: c.On(agent), Level: c.Level(agent), AsCompany: c.WorksAsCompany(agent)}
+	use.NotReady, use.Waits, err = m.engine.moduleWaits(ctx, c, agent)
+	if err != nil {
+		return builtin.ModuleUse{}, err
+	}
+	return use, nil
+}
+
+// moduleWaits reports whether an agent that is to work at c with an account of its own waits
+// for that, and for what. ONLY WHERE A COMPANY CHOOSES: elsewhere what the company signs is
+// nobody's in place of the agent, and what the agent signs says itself what is missing.
+func (e *Engine) moduleWaits(ctx context.Context, c *connection.Connection, agent string) (missing bool, waits string, err error) {
+	if c.Module.CompanyOr() == "" || !c.HasOwn(agent) {
+		return false, "", nil
+	}
+	rec, err := e.moduleRecord(ctx, c.Name, agent)
+	if err != nil {
+		return false, "", err
+	}
+	missing, waits = connection.NotReady(rec, c.Name)
+	return missing, waits, nil
 }
 
 // through is the connection of that name, and the one caller it has.
