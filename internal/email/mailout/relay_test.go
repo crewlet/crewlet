@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/email/mailout"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 )
 
@@ -184,14 +185,21 @@ func (carries) Carry(ctx context.Context, c net.Conn, d smtptalk.Delivery) (smtp
 	return smtptalk.Deliver(ctx, c, d)
 }
 
-// goes is one try to send signedText through the relay, and whether its last bytes were asked for.
-func goes(t *testing.T, through *mailout.Relay, a mailout.Account) (result smtptalk.Result, asked bool) {
+// goes is one try to send signedText through the relay: what became of it, or why nothing goes
+// that way, "" for no reason, and whether its last bytes were asked for.
+func goes(t *testing.T, through *mailout.Relay, a mailout.Account) (result smtptalk.Result, why smtptalk.Why, asked bool) {
 	t.Helper()
 	result, err := through.Try(t.Context(), a, envelope("tom@customer.example"), []byte(signedText), func(context.Context) error { asked = true; return nil })
-	if err != nil {
+	no, is := errors.AsType[*smtptalk.NoLogin](err)
+	switch {
+	case err != nil && !is:
 		t.Errorf("Try: %v", err)
+	case is && (result != (smtptalk.Result{}) || asked):
+		t.Errorf("nothing goes through the relay (%v), and it comes to %+v, asked is %t", no, result, asked)
+	case is:
+		why = no.Why
 	}
-	return result, asked
+	return result, why, asked
 }
 
 // AN EMAIL GOES TO THE RELAY OF THE SETTINGS AND NOWHERE ELSE, whomever it is for: over an
@@ -203,10 +211,10 @@ func TestAnEmailGoesThroughTheRelay(t *testing.T) {
 				r, a := certified(t, nil)
 				a.Port = port
 				through := &mailout.Relay{Carrier: carries{}, Dial: r.dial}
-				result, asked := goes(t, through, a)
+				result, why, asked := goes(t, through, a)
 				synctest.Wait()
-				if result.Outcome != smtptalk.Delivered || !asked || through.Shut(a) != nil {
-					t.Errorf("it comes to %+v, asked is %t, and shut is %v", result, asked, through.Shut(a))
+				if result.Outcome != smtptalk.Delivered || !asked || why != "" || through.Shut(a) != nil {
+					t.Errorf("it comes to %+v, %q, asked is %t, and shut is %v", result, why, asked, through.Shut(a))
 				}
 				if want := []string{fmt.Sprintf("smtp.example.net:%d", port)}; !slices.Equal(r.dialled, want) {
 					t.Errorf("it dialled %q, want %q", r.dialled, want)
@@ -257,13 +265,10 @@ func TestARelayWithoutItsCertificateGetsNothing(t *testing.T) {
 					a.Port = c.port
 				}
 				through := &mailout.Relay{Carrier: carries{}, Dial: r.dial}
-				result, asked := goes(t, through, a)
+				_, why, asked := goes(t, through, a)
 				synctest.Wait()
-				if result.Outcome != smtptalk.Later || asked || len(r.arrived) > 0 {
-					t.Errorf("it comes to %+v, asked is %t, and there arrived %q", result, asked, r.arrived)
-				}
-				if no := through.Shut(a); no == nil || no.Why != c.want {
-					t.Errorf("nothing is sent because of %v, want %s", no, c.want)
+				if no := through.Shut(a); why != c.want || no == nil || no.Why != c.want || asked || len(r.arrived) > 0 {
+					t.Errorf("nothing is sent because of %q, want %s, shut is %v, asked is %t, and there arrived %q", why, c.want, no, asked, r.arrived)
 				}
 				if words := r.said("EHLO") + r.said("STARTTLS") + r.said("QUIT"); words != len(r.lines) {
 					t.Errorf("the relay heard %q", r.lines)
@@ -294,8 +299,8 @@ func TestAWrongPasswordIsSaidOnce(t *testing.T) {
 					var all sync.WaitGroup
 					for range 8 {
 						all.Go(func() {
-							if result, asked := goes(t, through, a); result.Outcome != smtptalk.Later || asked {
-								t.Errorf("it comes to %+v, and asked is %t", result, asked)
+							if _, why, _ := goes(t, through, a); why != want {
+								t.Errorf("nothing is sent because of %q, want %s", why, want)
 							}
 						})
 					}
@@ -321,7 +326,7 @@ func TestAWrongPasswordIsSaidOnce(t *testing.T) {
 				if through.Shut(a) != nil {
 					t.Error("a password that nobody has tried is refused")
 				}
-				if result, _ := goes(t, through, a); result.Outcome != smtptalk.Delivered || through.Shut(a) != nil {
+				if result, _, _ := goes(t, through, a); result.Outcome != smtptalk.Delivered || through.Shut(a) != nil {
 					t.Errorf("with another password it comes to %+v, and shut is %v", result, through.Shut(a))
 				}
 			})
@@ -355,8 +360,8 @@ func TestARelayThatIsAway(t *testing.T) {
 				var all sync.WaitGroup
 				for range 8 {
 					all.Go(func() {
-						if result, asked := goes(t, through, a); result.Outcome != smtptalk.Later || asked {
-							t.Errorf("it comes to %+v, and asked is %t", result, asked)
+						if _, why, _ := goes(t, through, a); why != c.want {
+							t.Errorf("nothing is sent because of %q, want %s", why, c.want)
 						}
 					})
 				}
@@ -380,19 +385,23 @@ func TestARelayThatIsAway(t *testing.T) {
 // WHAT THE RELAY SAYS OF THE RECEIVER AND OF THE EMAIL ENDS THAT EMAIL as another server's word
 // does, and says nothing about the account. A no to the sender is the other way round: it is
 // about what the company may send there, so the email waits and nothing else is sent.
+//
+// Mutation: end the email at a no to its sender, or shut the relay for an email without one.
 func TestWhatARelaySaysOfAnEmail(t *testing.T) {
 	for name, c := range map[string]struct {
-		says peer
-		want smtptalk.Result // without its text
-		dead bool
-		shut smtptalk.Why
+		says   peer
+		nobody bool            // whether the email has no return address
+		want   smtptalk.Result // without its text
+		dead   bool
+		shut   smtptalk.Why
 	}{
 		"no such address":    {says: peer{"RCPT": "550 5.1.1 no"}, dead: true, want: smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepRcpt, Code: 550, Enhanced: "5.1.1"}},
 		"not this email":     {says: peer{"text": "554 5.7.1 no"}, want: smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepMessage, Code: 554, Enhanced: "5.7.1"}},
 		"later":              {says: peer{"RCPT": "451 4.7.1 no"}, want: smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepRcpt, Code: 451, Enhanced: "4.7.1"}},
 		"no word at its end": {says: peer{"text": "-"}, want: smtptalk.Result{Outcome: smtptalk.Unsure, Step: smtptalk.StepMessage}},
-		"not from there": {says: peer{"MAIL": "553 5.7.1 not yours"}, shut: smtptalk.WhySender,
-			want: smtptalk.Result{Outcome: smtptalk.Later, Step: smtptalk.StepMail, Code: 553, Enhanced: "5.7.1"}},
+		"not from there":     {says: peer{"MAIL": "553 5.7.1 not yours"}, shut: smtptalk.WhySender},
+		"not from nobody": {says: peer{"MAIL": "553 5.7.1 from whom"}, nobody: true,
+			want: smtptalk.Result{Outcome: smtptalk.Refused, Step: smtptalk.StepMail, Code: 553, Enhanced: "5.7.1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -400,21 +409,63 @@ func TestWhatARelaySaysOfAnEmail(t *testing.T) {
 				for word, answer := range c.says {
 					r.peer[word] = answer
 				}
-				through := &mailout.Relay{Carrier: carries{}, Dial: r.dial}
-				result, _ := goes(t, through, a)
-				if result.Text = ""; result != c.want || result.NoSuchAddress() != c.dead {
-					t.Errorf("it comes to %+v, want %+v", result, c.want)
+				through, d := &mailout.Relay{Carrier: carries{}, Dial: r.dial}, envelope("tom@customer.example")
+				if c.nobody {
+					d.From = mailtext.Address{}
 				}
-				no, check := through.Shut(a), through.Check(t.Context(), a, "mx.agents.example.com", address("a@agents.example.com"))
-				if (no != nil) != (c.shut != "") || no != nil && no.Why != c.shut || (check != nil) != (c.shut != "") {
-					t.Errorf("nothing is sent because of %v, and a check says %v, want %q", no, check, c.shut)
+				result, err := through.Try(t.Context(), a, d, []byte(signedText), func(context.Context) error { return nil })
+				if result.Text = ""; result != c.want || result.NoSuchAddress() != c.dead || (err != nil) != (c.shut != "") {
+					t.Errorf("it comes to %+v, %v, want %+v", result, err, c.want)
+				}
+				if no := through.Shut(a); (no != nil) != (c.shut != "") || no != nil && (no.Why != c.shut || no.Code != 553 || no.Enhanced != "5.7.1") {
+					t.Errorf("nothing is sent because of %v, want %q", no, c.shut)
 				}
 			})
 		})
 	}
 }
 
-// A CHECK SENDS NOTHING, and with it a relay that is well again is one that emails go to.
+// A SENDER THAT THE RELAY REFUSED IS THE ONE THAT IT IS ASKED ABOUT AGAIN, also when it was away
+// in between. Many take an address of the company's that somebody has confirmed there and no other
+// one, so with any other sender a check would say that all is well, each minute, and each email
+// would hear a no.
+//
+// Mutation: ask with the address that a check comes with, or forget the sender once the relay is away.
+func TestARefusedSenderIsAskedAboutAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, a := certified(t, nil)
+		through := &mailout.Relay{Carrier: carries{}, Dial: r.dial}
+		check := func(want smtptalk.Why) {
+			t.Helper()
+			err := through.Check(t.Context(), a, "mx.agents.example.com", address("postmaster@agents.example.com"))
+			if no, is := errors.AsType[*smtptalk.NoLogin](err); is != (want != "") || is && no.Why != want || (through.Shut(a) != nil) != is {
+				t.Errorf("a check says %v, and shut is %v, want %q", err, through.Shut(a), want)
+			}
+			time.Sleep(time.Minute)
+			synctest.Wait() // for the talk to be over
+		}
+		check("")
+		r.peer["MAIL"] = "550 5.7.1 confirm that address first"
+		if _, why, _ := goes(t, through, a); why != smtptalk.WhySender {
+			t.Fatalf("premise: nothing is sent because of %q", why)
+		}
+		time.Sleep(time.Second) // whoever comes at the same moment has the same answer
+		synctest.Wait()
+		check(smtptalk.WhySender)
+		r.peer["greeting"] = "421 4.3.2 later"
+		check(smtptalk.WhyLater)
+		delete(r.peer, "greeting")
+		delete(r.peer, "MAIL")
+		check("")
+		check("")
+		asked := []int{r.said("MAIL FROM:<postmaster@agents.example.com>"), r.said("MAIL FROM:<" + envelope("tom@customer.example").From.String() + ">")}
+		if want := []int{2, 3}; !slices.Equal(asked, want) { // the second time once by the email, and twice by checks
+			t.Errorf("asked about the postmaster and about the sender %d times, want %d", asked, want)
+		}
+	})
+}
+
+// A CHECK SENDS NOTHING, and a relay is one that emails go to again once a check went well.
 func TestACheckOfTheRelaySendsNothing(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		r, a := certified(t, nil)
