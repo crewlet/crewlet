@@ -69,10 +69,9 @@ func TestAnInformedAnswerOwesItsAskerAndNobodyElse(t *testing.T) {
 // (`task:<id>`, never its key: see [worklet.Prompt.ConversationIdentity]), so
 // every wake about the task continues one conversation.
 //
-// The chat is known by its name's shape: a connection's owes as `slack` does,
-// and what is no name owes nothing and never comes into the key.
+// A connection's chat owes as `slack` does, and an inform on none owes nothing.
 //
-// Mutation: judge the name by a list of chats, and a connection's owes nothing.
+// Mutation: judge the chat by a list of names, and a connection's owes nothing.
 func TestAnOwedWakeIsItsOwnPartitionOfTheTask(t *testing.T) {
 	t.Parallel()
 	meta := func(via worklet.Reason, inform string) map[string]string {
@@ -114,11 +113,8 @@ func TestAnOwedWakeIsItsOwnPartitionOfTheTask(t *testing.T) {
 	if got := worklet.Owes(connection); got != "team_talk" {
 		t.Errorf("an inform on a connection's chat owes %q, want the connection", got)
 	}
-	for _, none := range []string{"", "#owes:slack", "Team Talk"} {
-		raw := `{"surface":"` + none + `","channel":"x"}`
-		if got := worklet.Owes(meta(worklet.ReasonAnswered, raw)); got != "" {
-			t.Errorf("an inform on %q, which is no chat's name, owes %q", none, got)
-		}
+	if got := worklet.Owes(meta(worklet.ReasonAnswered, `{"surface":"","channel":"x"}`)); got != "" {
+		t.Errorf("an inform on no chat owes %q", got)
 	}
 }
 

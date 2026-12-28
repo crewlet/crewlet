@@ -111,8 +111,8 @@ func TestADecisionIsValidatedField(t *testing.T) {
 		{"an inform on no chat", func(d *decision.Decision) {
 			d.Inform = &decision.Inform{Channel: "eng"}
 		}, "inform.surface"},
-		{"an inform on what is no chat's name", func(d *decision.Decision) {
-			d.Inform = &decision.Inform{Surface: "Team Talk", Channel: "eng"}
+		{"an inform on a chat of too long a name", func(d *decision.Decision) {
+			d.Inform = &decision.Inform{Surface: strings.Repeat("a", decision.MaxInformSurface+1), Channel: "eng"}
 		}, "inform.surface"},
 		{"an inform with no channel", func(d *decision.Decision) {
 			d.Inform = &decision.Inform{Surface: "slack"}

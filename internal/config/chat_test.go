@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/decision"
+	"github.com/crewlet/crewlet/internal/module"
 )
 
 // slackBlock is the org-level Slack integration, which is how a company
@@ -697,6 +699,16 @@ func TestAChatletCompanyWithNoChannelsIsWarnedAbout(t *testing.T) {
 	// on.
 	if got := channelWarnings(mustCompany(t, "name: Acme\nroles:\n  - name: CEO\n")); len(got) != 0 {
 		t.Errorf("a company with no units warned about channels: %v", got)
+	}
+}
+
+// WHATEVER A COMPANY'S CHAT IS NAMED FITS A DECISION'S RECORD, which is refused
+// rather than cut: an agent whose chat has a longer name could promise nothing there.
+func TestTheNameOfAnyChatFitsADecisionsRecord(t *testing.T) {
+	t.Parallel()
+	if module.MaxName > decision.MaxInformSurface {
+		t.Errorf("a connection's name may have %d characters, and a decision's record holds %d",
+			module.MaxName, decision.MaxInformSurface)
 	}
 }
 

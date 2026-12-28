@@ -8,7 +8,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/decision"
 	"github.com/crewlet/crewlet/internal/events/types"
-	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -73,7 +72,7 @@ func Owes(metadata map[string]string) string {
 	}
 	var inform decision.Inform
 	if raw := metadata[MetaInform]; raw == "" ||
-		json.Unmarshal([]byte(raw), &inform) != nil || !module.IsName(inform.Surface) {
+		json.Unmarshal([]byte(raw), &inform) != nil {
 		return ""
 	}
 	return inform.Surface
@@ -81,7 +80,8 @@ func Owes(metadata map[string]string) string {
 
 // owedPartition is the separator between a conversation and the chat a
 // partition of it owes. Neither a conversation identity (`task:<id>` or
-// `<object>:<id>`) nor a chat's name ([module.IsName]) carries it.
+// `<object>:<id>`) nor a chat's name (letters, digits and underscores)
+// carries it.
 const owedPartition = "#owes:"
 
 // PartitionKey implements [notify.Prompt]: the task is the conversation, and

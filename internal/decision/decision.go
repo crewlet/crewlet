@@ -56,7 +56,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/module"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -102,6 +101,10 @@ const (
 	// long case, and 2048 is the length every browser and proxy in common
 	// use still carries whole.
 	MaxEvidenceRef = 2048
+
+	// MaxInformSurface is the longest name of a company's chat: a connection's,
+	// which the company chooses (internal/config's chat tests compare the two).
+	MaxInformSurface = 40
 
 	// MaxInformChannel is the longest channel name of a chat the engine
 	// speaks: Slack's own ceiling, where Chatlet's is 64.
@@ -225,9 +228,9 @@ type Inform struct {
 	// ENGINE writes it, since a company is on one chat, and the asker names
 	// the channel alone.
 	//
-	// Held to a name's SHAPE ([module.IsName]) and never to a list: the chat
-	// may be a connection, which the company names, and a record outlives the
-	// revision that had it.
+	// Held to a name's LENGTH and never to a list: the chat may be a
+	// connection, which the company names and the config judges, and a record
+	// outlives the revision that had it.
 	Surface string `json:"surface"`
 
 	// Channel is the channel as the chart spells it.
@@ -378,10 +381,8 @@ func (d Decision) shapeFaults(prefix string) []error {
 			prefix, d.Role, RoleApprover, RoleContributor))
 	}
 	if d.Inform != nil {
-		if !module.IsName(d.Inform.Surface) {
-			note(invalid("%sinform.surface is %q, which is no chat's name: "+
-				"the engine writes the chat the company is on", prefix, d.Inform.Surface))
-		}
+		note(CheckText(prefix+"inform.surface", d.Inform.Surface,
+			MaxInformSurface, true))
 		note(CheckText(prefix+"inform.channel", d.Inform.Channel,
 			MaxInformChannel, true))
 	}
