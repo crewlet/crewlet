@@ -277,7 +277,7 @@ export interface AccessDesired {
 /** A seat's credential: the engine-owned variable it is sealed in, and when. Never the value. */
 interface AccessCredential {
   variable: string;
-  /** Further variables the same credential seals (an Atlassian account address, a Slack signing secret). */
+  /** Further variables the same credential seals (an Atlassian account address). */
   others?: string[];
   /** The vendor's own id for it, where a later change deletes it by that. */
   id?: string;
@@ -724,7 +724,7 @@ export interface AccessIdentitySaved {
   access: AccessAnswer;
 }
 
-/** `POST .../access/seats/{handle}/{lane}/install`: a fresh, single-use install link. */
-export interface AccessInstallLink {
+/** `POST .../access/seats/{handle}/{lane}/trip`: a fresh, single-use link to leave from. */
+export interface AccessTripLink {
   url: string;
 }

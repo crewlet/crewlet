@@ -465,7 +465,7 @@ export function permissionCount(lane: Lane, p: Permissions | undefined): string 
 export function accessWords(lane: Lane, o: AccessObserved): string {
   if (managedOutside(lane)) return MANAGED_OUTSIDE;
   if (lane.permissions) return permissionWords(lane, o.permissions);
-  return laneWords(lane).fixed ?? levelName(lane, o.level);
+  return levelName(lane, o.level);
 }
 
 /** How a person reads one scope entry: the vendor's name for it, else the identifier stored. */

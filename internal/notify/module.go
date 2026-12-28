@@ -206,6 +206,7 @@ func (p *moduleParser) Parse(ctx context.Context, w types.RawWebhook, r *Registr
 	var unread error
 	company := deliver.Company{
 		Agents:      agents,
+		People:      r.PeopleOn(p.Connection),
 		Account:     func(id string) string { return r.account(p.Connection, id) },
 		ProjectLead: p.projects,
 		SpaceLead:   p.spaces,

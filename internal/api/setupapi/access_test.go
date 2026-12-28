@@ -40,9 +40,7 @@ type fakeAccess struct {
 	observed map[string]map[seataccess.Lane]seataccess.Observed
 	// stepUp is what every plan answers.
 	stepUp bool
-	// outcomes are the last sync's outcome per seat, on every lane, and
-	// waitingOn the step a seat's lanes wait on a person for.
-	outcomes  map[string]seataccess.Outcome
+	// waitingOn is the step a seat's lanes wait on a person for, by handle.
 	waitingOn map[string]seataccess.StepVerb
 	// trip is the one that a seat of waitingOn waits for, by handle. way, landed and
 	// tripErr are what its program answers, and setOuts and cameBack what it is asked,
@@ -130,9 +128,6 @@ func (f *fakeAccess) Answer(_ context.Context, q setupapi.AccessQuery) (seatacce
 		for _, lane := range seataccess.LanesOf(q.Kind) {
 			la := seataccess.LaneAnswer{Desired: desiredOf(r, lane),
 				Observed: f.observed[seat.Handle][lane], Plan: []seataccess.Step{}}
-			if outcome, ok := f.outcomes[seat.Handle]; ok {
-				la.Sync = &seataccess.SyncResult{Outcome: outcome}
-			}
 			if verb, ok := f.waitingOn[seat.Handle]; ok {
 				la.Sync = &seataccess.SyncResult{Outcome: seataccess.OutcomeWaiting,
 					Error: &seataccess.Failure{Step: verb, Said: "Delete it at the vendor.", Actor: seataccess.ByYou}}
@@ -187,16 +182,6 @@ func (f *fakeAccess) Sync(_ context.Context, req setupapi.AccessSync) error {
 	defer f.mu.Unlock()
 	f.syncs = append(f.syncs, req)
 	return f.syncErr
-}
-
-func (f *fakeAccess) InstallLink(_ context.Context, _ setupapi.AccessQuery,
-	handle string) (string, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if f.outcomes[handle] != seataccess.OutcomeWaiting {
-		return "", setupapi.ErrNotAwaitingInstall
-	}
-	return "https://slack.com/oauth/v2/authorize?state=fake-" + handle, nil
 }
 
 func (f *fakeAccess) SetOut(_ context.Context, q setupapi.AccessQuery, t trips.Trip, state string) (trips.Way, error) {
@@ -709,7 +694,7 @@ func TestARaiseIsAskedOfAPersonAndALoweringOfNobody(t *testing.T) {
 // change is made instead, and a rotation, which writes none, still runs.
 func TestTheOperatorsDocumentIsReadOnlyHere(t *testing.T) {
 	t.Parallel()
-	s := newManagedSurface(t, nil, fixtureWebhookBase, "operator")
+	s := newManagedSurface(t, "operator")
 	s.access.options = robotsOptions
 	s.access.observed = map[string]map[seataccess.Lane]seataccess.Observed{
 		"sre-lead": {robots: {Exists: true, Enabled: true, Level: "view"}},
@@ -754,47 +739,6 @@ func TestAnExternalCredentialIsNotRotated(t *testing.T) {
 	}
 	if len(s.access.syncs) != 0 {
 		t.Error("a refused rotation reached the sync")
-	}
-}
-
-// slackCompany is a company with Slack connected and two agents on it: the CTO
-// on, whose app waits for its install, and the SRE lead on and installed.
-const slackCompany = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"slack": {}},
-  "roles": [
-    {"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu",
-     "integrations": {"slack": {"enabled": true, "bot_token": "${SLACK_BOT_TOKEN_SRE_LEAD}",
-       "signing_secret": "${SLACK_SIGNING_SECRET_SRE_LEAD}"}}},
-    {"name": "CTO", "handle": "cto", "llm": "zulu",
-     "integrations": {"slack": {"enabled": true, "bot_token": "${SLACK_BOT_TOKEN_CTO}",
-       "signing_secret": "${SLACK_SIGNING_SECRET_CTO}"}}}
-  ]
-}`
-
-// A SLACK INSTALL LINK IS MINTED ONLY WHILE THE APP WAITS FOR ITS INSTALL, is
-// never cached, and is never part of the tab.
-func TestASlackInstallLinkIsMintedOnlyWhileWaiting(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.access.outcomes = map[string]seataccess.Outcome{"cto": seataccess.OutcomeWaiting,
-		"sre-lead": seataccess.OutcomeOK}
-	s.seedDocument(t, slackCompany)
-	res := s.do(t, http.MethodPost, "/setup/integrations/slack/access/seats/cto/slack/install",
-		"", nil)
-	if res.Code != http.StatusOK || !strings.HasPrefix(decode(t, res)["url"].(string),
-		"https://slack.com/") || res.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("an install link for a waiting app = %d %s %v", res.Code, res.Body, res.Header())
-	}
-	res = s.do(t, http.MethodPost, "/setup/integrations/slack/access/seats/sre-lead/slack/install",
-		"", nil)
-	if res.Code != http.StatusConflict {
-		t.Errorf("an install link for an installed app = %d %s, want 409", res.Code, res.Body)
-	}
-	tab := s.do(t, http.MethodGet, "/setup/integrations/slack/access", "", nil)
-	if strings.Contains(tab.Body.String(), "oauth") {
-		t.Errorf("the tab carries an install link: %s", tab.Body)
 	}
 }
 

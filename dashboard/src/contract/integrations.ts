@@ -237,7 +237,6 @@ export interface IntegrationRow {
  * its own body cannot account for.
  */
 export const INTEGRATION_TOOLS = {
-  slack: ["slack"],
   atlassian: ["atlassian", "confluence", "jira", "forge"],
   google_cloud: ["google_cloud"],
   ssh: ["ssh"],
@@ -251,7 +250,6 @@ export const INTEGRATION_TOOLS = {
  * place named off its own page (an Ask Crewlet card) reads its name, not its key.
  */
 export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, string> = {
-  slack: "Slack",
   atlassian: "Atlassian",
   google_cloud: "Google Cloud",
   ssh: "SSH",

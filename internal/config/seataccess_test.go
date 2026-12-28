@@ -18,7 +18,7 @@ func TestOnlyAConnectedIntegrationHasSeatAccess(t *testing.T) {
 		want bool
 	}{
 		"connected":              {config.Integrations{SSH: &config.SSH{}}, "ssh", true},
-		"not connected":          {config.Integrations{SSH: &config.SSH{}}, "slack", false},
+		"not connected":          {config.Integrations{SSH: &config.SSH{}}, "atlassian", false},
 		"atlassian through jira": {config.Integrations{Jira: &config.Jira{}}, "atlassian", true},
 		"atlassian with only the organization": {
 			config.Integrations{Atlassian: &config.Atlassian{}}, "atlassian", false},

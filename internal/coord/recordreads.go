@@ -16,20 +16,33 @@ import (
 // which records exist, so a reader asks for those nodes' records by key. A
 // listing would answer every node id that ever ran, and grow with each.
 
-// MaxReadFields and MaxReadFieldBytes bound one record: the fields of one log,
-// and one field's name. A log's table is held to them by its suite
-// (statelog.RecordFields.Check).
+// MaxReadFieldBytes and MaxReadFieldsBytes bound one record: one field's name, and
+// the names of one log's fields together ([ReadFieldsBytes]). A log's table is held
+// to them by its suite (statelog.RecordFields.Check).
 //
-// 64 IS WELL PAST THE LONGEST TABLE, and what a reader has room for: a
-// record at its widest is about 3.4 KiB, 0.16 s across a link at the slowest pace
-// allowed, 30 s a mebibyte, so reading the widest fleet's for one log
-// ([WidestFleet] nodes) crosses one in 2.6 s. The media gate makes
-// those reads beside its others in 28.8 s of its 30 (sandbox.MediaReadersRoom), and
-// 32 more fields would take one more. Computed, never timed, from the widest records.
+// BYTES AND NOT A COUNT, since a reader waits for the bytes, and the names have 19 on
+// average. 64 OF THE LONGEST is well past the longest table, and what a reader has
+// room for: a record at its widest is about 3.4 KiB, 0.16 s across a link at the
+// slowest pace allowed, 30 s a mebibyte, so reading the widest fleet's for one log
+// ([WidestFleet] nodes) crosses one in 2.6 s. The media gate makes those reads beside
+// its others in 28.8 s of its 30 (sandbox.MediaReadersRoom), and half as many bytes
+// again would take one more. Computed, never timed, from the widest records.
 const (
-	MaxReadFields     = 64
-	MaxReadFieldBytes = 48
+	MaxReadFieldBytes  = 48
+	MaxReadFieldsBytes = 64 * (MaxReadFieldBytes + nameMarks)
 )
+
+// nameMarks is what a record holds beside each name: its quotes and a comma.
+const nameMarks = len(`"",`)
+
+// ReadFieldsBytes is what names take in a record.
+func ReadFieldsBytes(names []string) int {
+	size := 0
+	for _, name := range names {
+		size += len(name) + nameMarks
+	}
+	return size
+}
 
 // RecordReads is one node's record for one log.
 type RecordReads struct {
@@ -57,9 +70,9 @@ func (r RecordReads) Validate() error {
 	case r.NodeID == "" || !plainWithin(r.NodeID, MaxNodeIDBytes):
 		return fmt.Errorf("coord: a record of what a node reads needs the node id it is "+
 			"keyed by: at most %d plain bytes", MaxNodeIDBytes)
-	case len(r.Fields) > MaxReadFields:
-		return fmt.Errorf("coord: node %s's record for %s names %d fields and holds at most %d",
-			r.NodeID, r.Log, len(r.Fields), MaxReadFields)
+	case ReadFieldsBytes(r.Fields) > MaxReadFieldsBytes:
+		return fmt.Errorf("coord: node %s's record for %s names %d fields in %d bytes and holds at most %d",
+			r.NodeID, r.Log, len(r.Fields), ReadFieldsBytes(r.Fields), MaxReadFieldsBytes)
 	}
 	for i, name := range r.Fields {
 		if name == "" || !plainWithin(name, MaxReadFieldBytes) {

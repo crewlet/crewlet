@@ -177,7 +177,7 @@ Crewlet is the engine; you choose the surfaces your agents work on: [Choosing yo
 | **Tracker** | [Jira](docs/integrations/jira.md) (Cloud or Data Center) or [GitHub](https://github.com/crewlet/integrations/tree/main/modules/github) / [GitLab](https://github.com/crewlet/integrations/tree/main/modules/gitlab) issues |
 | **Knowledge base** | [Confluence](docs/integrations/confluence.md) (searched on demand, as the asking seat) |
 | **Code host** | [Gitlet, the engine's own](docs/concepts/gitlet.md) (clone and push over HTTPS, changes reviewed in the dashboard, can run beside a vendor), or from the integration store, [GitHub](https://github.com/crewlet/integrations/tree/main/modules/github) (github.com or Enterprise Server) or [GitLab](https://github.com/crewlet/integrations/tree/main/modules/gitlab) |
-| **Chat** | [Chatlet, the engine's own](docs/concepts/chatlet.md) (dashboard rooms; the default where no vendor is declared) or a vendor's: [Slack](docs/integrations/slack.md) (one app per agent), or [an installed module that is a chat](docs/getting-started/configuration.md#a-chat-from-a-module) |
+| **Chat** | [Chatlet, the engine's own](docs/concepts/chatlet.md) (dashboard rooms; the default where no vendor is declared) or a vendor's: [an installed module that is a chat](docs/getting-started/configuration.md#a-chat-from-a-module), such as [Slack](https://github.com/crewlet/integrations/tree/main/modules/slack) (one app per agent) |
 | **Code sandbox** | [The engine host](docs/concepts/code-sandbox.md), as a process tree or a container, with Claude Code, Codex, Qwen Code, OpenCode, GitHub Copilot CLI, Grok Build, Muse Code, Kimi Code, Hermes Agent, Pi or Antigravity CLI as the harness |
 
 The knowledge base is **single-homed**: one searcher per company, because two would make the answer to "what do we already know about this" depend on which was asked. It sits behind the backend-neutral `knowledge.Searcher` seam, so a second backend is a new implementation. Everything else composes: a company can run GitHub beside GitLab (a migration, an open-source presence).
@@ -200,7 +200,7 @@ With `-secret-store`, minted credentials go straight into the encrypted [secret 
 
 ```mermaid
 flowchart LR
-    EXT["<b>External surfaces</b><br/>Slack · Jira / Confluence<br/>GitHub / GitLab"]
+    EXT["<b>External surfaces</b><br/>A vendor's chat · Jira / Confluence<br/>GitHub / GitLab"]
     API["<b>REST API + dashboard</b><br/><i>inside the engine's<br/>own process</i>"]
     Q["<b>Event stream</b><br/><i>embedded JetStream,<br/>clustered or external for a fleet</i>"]
     ENG["<b>Engine</b><br/><i>one turn engine<br/>per seat</i>"]

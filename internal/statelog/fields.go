@@ -178,14 +178,15 @@ func (f RecordFields) Stamp(op string, record []byte, stated []string, everyBuil
 // time, bounded by the record each node keeps of it ([coord.RecordReads]): a
 // field with no name, a name listed twice, one past [coord.MaxReadFieldBytes] or
 // holding anything but plain printable ASCII, a field with no path, a retired one
-// with anything but its name and gate, and more than [coord.MaxReadFields].
+// with anything but its name and gate, and names of more than
+// [coord.MaxReadFieldsBytes] together.
 func (f RecordFields) Check() error {
-	if len(f) > coord.MaxReadFields {
-		return fmt.Errorf("statelog: the table holds %d versioned fields and a node's record "+
-			"of what it reads holds %d, retired ones among them, and no row may go: raise "+
-			"coord.MaxReadFields with the media gate's room measured again, or bring what the "+
-			"records gain together under one new field, which is one row",
-			len(f), coord.MaxReadFields)
+	if size := coord.ReadFieldsBytes(f.Names()); size > coord.MaxReadFieldsBytes {
+		return fmt.Errorf("statelog: the names of the table's %d versioned fields take %d bytes "+
+			"and a node's record of what it reads holds %d, retired ones among them, and no row "+
+			"may go: raise coord.MaxReadFieldsBytes with the media gate's room measured again, or "+
+			"bring what the records gain together under one new field, which is one row",
+			len(f), size, coord.MaxReadFieldsBytes)
 	}
 	names := map[string]bool{}
 	for _, field := range f {

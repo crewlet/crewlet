@@ -36,7 +36,7 @@ import { plural } from "~/lib/format.ts";
 import { COMPANY_KEY, type NodeKey } from "./keys.ts";
 import { allSeats, allUnits, type Draft } from "./draft.ts";
 import { type PathIndex, placeDerivation, toDocument } from "./document.ts";
-import { NO_SEAT, seatSettingValue, settingSubject } from "./seatSettings.ts";
+import { NO_SEAT, seatSettingNames, settingSubject } from "./seatSettings.ts";
 import { isRecord, jsonEqual } from "./json.ts";
 import {
   kindOf,
@@ -148,8 +148,9 @@ export interface ChangeSet {
     readonly from: string;
   }[];
   /**
-   * The company's own settings that name another seat, or none, by handle. One
-   * a seat has of its own is among that seat's `edited` fields.
+   * The company's own settings that name others than they did, or nobody: every
+   * name each holds, a handle with its @. One a seat has of its own is among that
+   * seat's `edited` fields.
    */
   readonly seatSettings: readonly {
     readonly subject: string;
@@ -392,16 +393,21 @@ export function deriveChanges(inputs: ChangeInputs): ChangeSet {
   }
 
   const clearedReferences = inputs.reports.flatMap((report) =>
-    report.cleared.map((effect) => ({
-      kind: effect.kind,
-      holder: next.refs.get(effect.holder) ?? ref(base, effect.holder),
-      from: effect.from,
-    })),
+    // A setting is said once, by what it holds before and after, or on its seat.
+    report.cleared
+      .filter(({ kind }) => kind !== "setting")
+      .map((effect) => ({
+        kind: effect.kind,
+        holder: next.refs.get(effect.holder) ?? ref(base, effect.holder),
+        from: effect.from,
+      })),
   );
 
   const named = (side: Indexed, setting: SeatSetting) => {
-    const handle = seatSettingValue(side.draft, COMPANY_KEY, setting.path);
-    return handle === undefined || handle === NO_SEAT ? null : handle;
+    const names = seatSettingNames(side.draft, COMPANY_KEY, setting.path)
+      .filter((name) => name !== NO_SEAT)
+      .map((name) => (setting.holds === "unit" ? name : `@${name}`));
+    return names.length === 0 ? null : names.join(", ");
   };
   const seatSettings = next.draft.seatSettings
     .filter((setting) => !setting.per_seat)

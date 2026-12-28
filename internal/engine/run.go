@@ -25,7 +25,6 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/steer"
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/artifactdata"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
 	"github.com/crewlet/crewlet/internal/atlas/collect"
@@ -1048,14 +1047,6 @@ type Engine struct {
 	seatTools map[string]*tools.Registry
 	mcpShared []mcpOutcome
 	mcpSeats  map[string][]mcpOutcome
-
-	// hooks caches the webhook verification material for the company it was
-	// assembled from; see [Engine.WebhookSecrets] for the keying and why lazy.
-	hooks struct {
-		mu       sync.Mutex
-		built    *Company
-		material webhooks.Secrets
-	}
 
 	// cloudIDs reads the cloud id of a Cloud site the company names by url,
 	// once per process, for the Forge route, the passes and setup. The

@@ -63,7 +63,7 @@ func TestTheRollupTable(t *testing.T) {
 	}{{
 		// A tool nobody set up has nothing to report: a fault list of every
 		// tool a company does not use is not a catalogue.
-		name: "nothing configured is not in use", tool: "slack",
+		name: "nothing configured is not in use", tool: "ssh",
 		state: ToolNotInUse, label: "Not in use",
 	}, {
 		name: "a block switched off is paused, not broken", tool: "ssh",
@@ -166,25 +166,25 @@ func TestTheRollupTable(t *testing.T) {
 		},
 		state: ToolAttention, surface: "jira",
 	}, {
-		// Slack's apps are created by hand, so no pass ever reports on it:
-		// "connecting" would be permanent. Judged from what can be seen.
-		name: "a surface no pass converges is connected on working ingress", tool: "slack",
-		present: []SurfaceStatus{{Key: "slack", Enabled: true, Known: true, Converges: no()}},
+		// No pass ever reports on it, so "connecting" would be permanent.
+		// Judged from what can be seen.
+		name: "a surface no pass converges is connected on working ingress", tool: "atlassian",
+		present: []SurfaceStatus{{Key: "confluence", Enabled: true, Known: true, Converges: no()}},
 		state:   ToolConnected, label: "Connected",
 	}, {
-		name: "a surface no pass converges needs action on broken ingress", tool: "slack",
+		name: "a surface no pass converges needs action on broken ingress", tool: "atlassian",
 		present: []SurfaceStatus{{
-			Key: "slack", Enabled: true, Known: true, Converges: no(), EndpointCurrent: no(),
+			Key: "confluence", Enabled: true, Known: true, Converges: no(), EndpointCurrent: no(),
 		}},
-		state: ToolAttention, label: "Action needed", reasonHas: "Slack is registered",
+		state: ToolAttention, label: "Action needed", reasonHas: "Confluence is registered",
 	}, {
 		// A ROW IS NOT A REPORT: the setup write stamps an address on a
 		// surface no pass converges, and that row carries no phase. Read
 		// as a report it drew a card with no state at all, on the one
 		// surface whose moved address only a person can put right.
-		name: "a row carrying only an address is not a report", tool: "slack",
+		name: "a row carrying only an address is not a report", tool: "atlassian",
 		present: []SurfaceStatus{{
-			Key: "slack", Enabled: true, Known: true, Converges: no(),
+			Key: "confluence", Enabled: true, Known: true, Converges: no(),
 			State: &State{Endpoint: "https://old.example.com"}, EndpointCurrent: no(),
 		}},
 		state: ToolAttention, label: "Action needed",

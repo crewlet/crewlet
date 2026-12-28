@@ -112,7 +112,7 @@ providers:
   - name: Founder
     kind: human
     contact:
-      slack_user_id: U0FOUNDER
+      atlassian_account_id: acc-founder
 turn_engine:
   max_iterations: 1
 `

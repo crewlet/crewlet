@@ -70,7 +70,7 @@ Role (a SEAT: can live at root level OR inside a unit)
 ├── Title string                       (what the seat does, beside its name;
 │                                       optional, one line, at most 100 chars)
 ├── Responsibilities, BehavioralGuidelines []string
-├── Contact *HumanContact              (human seats, optional: slack_user_id,
+├── Contact *HumanContact              (human seats, optional:
 │                                       atlassian_account_id, and accounts,
 │                                       by the connection to an installed
 │                                       module — where a message can be sent. Who holds the seat
@@ -115,8 +115,6 @@ Role (a SEAT: can live at root level OR inside a unit)
 │                                       per-seat code tier: Gitlet's cap on
 │                                       what the chart grants.
 │                                       Agent seats only)
-├── Slack SlackIdentity                (role.integrations.slack: this seat's OWN
-│                                       Slack app, bot_token and signing_secret)
 └── Schedules []Schedule               (role-scoped recurring work; see
                                         [Scheduling](scheduling.md))
 ```
@@ -140,14 +138,14 @@ Roles live in two places:
 
 Org-wide leaders sit at the root, outside any unit. They manage unit leads via `manages[]` and take part in task routing.
 
-The root is also where the **founder** belongs, as a [human seat](humans-in-the-org.md#the-founder-seat) above the top agent, so escalations end at a person and agents recognise the founder's activity on Slack/Jira/GitHub:
+The root is also where the **founder** belongs, as a [human seat](humans-in-the-org.md#the-founder-seat) above the top agent, so escalations end at a person and agents recognise the founder's activity in the chat, on Jira and at a connected app:
 
 ```yaml
 roles:
   - name: "Jane Founder"
     kind: human
     manages: [ceo]            # handles, not display names
-    contact: { slack_user_id: U0FOUNDER }
+    contact: { atlassian_account_id: 5b10ac8d-... }
   - name: "CEO"
     handle: ceo
     goal: "Set company direction"
@@ -356,7 +354,7 @@ Marcus Rivera       marcus-rivera
 Alex Kim            alex-kim
 ```
 
-Handles are the canonical identity inside and outside the document: a unit's `lead:` and every `manages:` entry name a seat by handle, as do notification routing and external mappings (e.g. a Jira assignee, a Slack app). Nothing references a seat by its `name`. A seat's `email` is matched too, since inbound payloads (Jira's, a code host's) identify people by address. A plus tag spelling a seat's handle names that seat (`notif+sarah-chen@co.com` is `sarah-chen`, whatever address she declares); otherwise an address matches the seat that declared it, compared lower-cased with any plus tag dropped, so `sarah+jira@co.com` reaches the seat declaring `sarah@co.com`. Two seats whose addresses compare equal that way are refused, and a person's own sub-address tag should not be a seat's handle. Set a custom handle:
+Handles are the canonical identity inside and outside the document: a unit's `lead:` and every `manages:` entry name a seat by handle, as do notification routing and external mappings (e.g. a Jira assignee, an account at a connected app). Nothing references a seat by its `name`. A seat's `email` is matched too, since inbound payloads (Jira's, a code host's) identify people by address. A plus tag spelling a seat's handle names that seat (`notif+sarah-chen@co.com` is `sarah-chen`, whatever address she declares); otherwise an address matches the seat that declared it, compared lower-cased with any plus tag dropped, so `sarah+jira@co.com` reaches the seat declaring `sarah@co.com`. Two seats whose addresses compare equal that way are refused, and a person's own sub-address tag should not be a seat's handle. Set a custom handle:
 
 ```yaml
 roles:
@@ -424,7 +422,7 @@ References *inside the org chart itself* (a unit's `lead`, a `manages` entry, a 
 
 Hierarchy is encoded through `manages` on roles: a Team Lead manages Engineers, a VP manages Team Leads. See [Agent Runtime](agent-runtime.md) for how it drives execution.
 
-- **Authority** flows from hierarchy, beside the [permissions](identity-and-access.md#access-admin-and-one-permission-per-app) a person holds: a lead re-orders their reports' queues, pauses, steers and answers for their agents, reads their trail and edits their own team. The agent's identity prompt names the manager so handoffs (a Slack mention, a Jira comment, or a [meet](meets.md) during Execute) reach the right person.
+- **Authority** flows from hierarchy, beside the [permissions](identity-and-access.md#access-admin-and-one-permission-per-app) a person holds: a lead re-orders their reports' queues, pauses, steers and answers for their agents, reads their trail and edits their own team. The agent's identity prompt names the manager so handoffs (a mention in the chat, a Jira comment, or a [meet](meets.md) during Execute) reach the right person.
 - **Task assignment** is the unit lead's job: the lead agent reasons about its members and assigns tasks.
 
 #### Managing by unit key
@@ -504,7 +502,7 @@ Here VP Engineering auto-manages only `tech-lead`; `dev-a` and `dev-b` report to
 
 A lead may **narrow the MCP servers** their teams get, with `mcp_limits` on the units and seats they lead: a server turned off for a team, or a tool held at `approve` (each call waits for a person) or `blocked`. A seat is held to the strictest of its own block, every enclosing unit's at any depth, and the server's own entry, so a lead never loosens what a lead above set, and only an administrator lifts a limit ([Narrowing a server for a team](../guides/tools-and-mcp.md#narrowing-a-server-for-a-team)). An agent's access at an integration works the same way: a lead turns it off or lowers it, and an administrator turns it on or raises it.
 
-The lead can be a **human seat**: a human manager running an AI team is first-class. Agents escalate to the human with their own Slack/Jira tools (an @-mention), and the human assigns work in the PM tool. See [Humans in the Org Chart](humans-in-the-org.md).
+The lead can be a **human seat**: a human manager running an AI team is first-class. Agents escalate to the human with their own tools (an @-mention), and the human assigns work in the PM tool. See [Humans in the Org Chart](humans-in-the-org.md).
 
 The lead's system prompt includes a **roster** of direct reports. Each member's profile (title, background, goal, responsibilities, and for a human report its contact identities and availability) renders into the lead's executor prompt from the in-memory `Organization` model.
 

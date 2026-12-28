@@ -42,7 +42,6 @@ function cloud(saved: {
     configured: held,
     enabled: held,
     satisfied: saved.satisfied ?? false,
-    form_complete: false,
     agents_waiting: [],
     can_provision: true,
     requirements: [

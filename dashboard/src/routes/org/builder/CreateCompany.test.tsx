@@ -55,8 +55,8 @@ async function startCompany(
     fireEvent.click(screen.getByRole("checkbox", { name: /^Add a seat for yourself/ }));
   }
   if (options.seat === true) {
-    fireEvent.change(screen.getByLabelText(/^Slack member ID/), {
-      target: { value: "U0FOUNDER" },
+    fireEvent.change(screen.getByLabelText(/^Your Atlassian account ID/), {
+      target: { value: "acc-founder" },
     });
   }
   fireEvent.click(screen.getByRole("button", { name: "Start the company" }));
@@ -85,7 +85,7 @@ test("the form starts the company from a template, and the check is create-only"
     name: "Founder",
     handle: "founder",
     kind: "human",
-    contact: { slack_user_id: "U0FOUNDER" },
+    contact: { atlassian_account_id: "acc-founder" },
     manages: ["chief-executive"],
   });
   expect(sent.roles?.[1]).toMatchObject({ name: "Chief Executive", handle: "chief-executive" });

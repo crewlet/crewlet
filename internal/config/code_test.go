@@ -1859,7 +1859,7 @@ func TestATierNoGitletReadsWarns(t *testing.T) {
 			warns: "review", why: "An agent's access at a connected code host is its own setting there"},
 		"on Gitlet": {doc: seat("    code: {access: full_access}\n") + "code:\n  backend: gitlet\n"},
 		"a human seat, refused instead": {doc: "name: Acme\nroles:\n  - name: Founder\n    kind: human\n" +
-			"    contact: {slack_user_id: U0FOUNDER}\n    code: {access: full_access}\n"},
+			"    contact: {atlassian_account_id: acc-founder}\n    code: {access: full_access}\n"},
 		"a tier validation refuses": {doc: seat("    code: {access: admin}\n")},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -10,7 +10,7 @@ import (
 // appCompany is a company with one person, whose accounts these are, connected to an
 // app that ignores case and has a mention, and to one that does neither.
 func appCompany(accounts map[string]string) (*Organization, *HumanContact) {
-	contact := &HumanContact{SlackUserID: "U0HUMAN", Accounts: accounts}
+	contact := &HumanContact{AtlassianAccountID: "acc-human", Accounts: accounts}
 	o := &Organization{Name: "Nimbus", Roles: []*Role{human(func(r *Role) { r.Contact = contact })},
 		PeopleApps: map[string]PeopleApp{
 			"acme_tracker": {Title: "Acme Tracker", IgnoreCase: true, Mention: []string{"@[", "]"}},
@@ -28,7 +28,8 @@ func TestAPersonIsKnownAtAConnectedApp(t *testing.T) {
 	_, c := appCompany(map[string]string{"desk": " D-Sarah ", "acme_tracker": "${SARAH_AT_ACME}"})
 	got := c.ResolvedIdentities(lookupFrom(map[string]string{"SARAH_AT_ACME": " U-Sarah "}))
 	want := []Identity{
-		{Transport: TransportSlack, ExternalID: "U0HUMAN", Key: "slack_user_id", Title: "Slack"},
+		{Transport: TransportJira, ExternalID: "acc-human", Key: "atlassian_account_id", Title: "Jira"},
+		{Transport: TransportConfluence, ExternalID: "acc-human", Key: "atlassian_account_id", Title: "Confluence"},
 		{Transport: "acme_tracker", ExternalID: "u-sarah", Key: "accounts.acme_tracker", Title: "Acme Tracker",
 			Mention: "@[u-sarah]"},
 		{Transport: "desk", ExternalID: "D-Sarah", Key: "accounts.desk", Title: "Desk"},
@@ -36,12 +37,12 @@ func TestAPersonIsKnownAtAConnectedApp(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("Sarah is\n%+v\nwant\n%+v", got, want)
 	}
-	for i, mentionable := range []bool{true, true, false} {
+	for i, mentionable := range []bool{true, true, true, false} {
 		if got[i].Mentionable() != mentionable {
 			t.Errorf("an agent can name Sarah on %s: %v, want %v", got[i].Title, !mentionable, mentionable)
 		}
 	}
-	if unset := c.ResolvedIdentities(lookupFrom(nil)); len(unset) != 2 || len(c.Identities()) != 3 {
+	if unset := c.ResolvedIdentities(lookupFrom(nil)); len(unset) != 3 || len(c.Identities()) != 4 {
 		t.Errorf("with the variable unset Sarah is %+v, and %+v as written", unset, c.Identities())
 	}
 }
@@ -67,7 +68,7 @@ func TestAnAccountIsStoredAsItsAppSpellsIt(t *testing.T) {
 func TestAnAccountAtAnUnknownConnectionIsKept(t *testing.T) {
 	t.Parallel()
 	o, c := appCompany(map[string]string{"gone": "Sarah.C"})
-	if ids := c.ResolvedIdentities(lookupFrom(nil)); len(ids) != 1 || len(c.Identities()) != 1 {
+	if ids := c.ResolvedIdentities(lookupFrom(nil)); len(ids) != 2 || len(c.Identities()) != 2 {
 		t.Errorf("Sarah is known by %+v", ids)
 	}
 	if c.Accounts["gone"] != "Sarah.C" || !c.Has(AccountKey("gone")) || c.Has(AccountKey("desk")) {
@@ -75,7 +76,7 @@ func TestAnAccountAtAnUnknownConnectionIsKept(t *testing.T) {
 	}
 	o.PeopleApps = map[string]PeopleApp{"gone": {Title: "Back"}}
 	o.Normalize()
-	if ids := c.Identities(); len(ids) != 2 || ids[1].ExternalID != "Sarah.C" {
+	if ids := c.Identities(); len(ids) != 3 || ids[2].ExternalID != "Sarah.C" {
 		t.Errorf("once it is connected again Sarah is known by %+v", ids)
 	}
 }

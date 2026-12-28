@@ -120,7 +120,7 @@ Say in `agent.leaves` what stays at the app of an agent that is turned off. If a
 - **`about` is an id that stays**, not a title. Events about one thing are handled together.
 - **An edit wakes only whom it newly names**: `except` takes the path to who was named before, and `when: {changes.body: {present: true}}` leaves out an edit of something else.
 - **A mention is written as the app writes it.** `"@{account}"` holds the account's name, `"<@{id}>"` its id.
-- **An event goes to somebody.** Where nobody is named, `{followers: true}` tells those who were in the conversation, and an entry with `otherwise: true` whoever looks after it.
+- **An event goes to somebody.** Where nobody is named, `{followers: true}` tells those who were in the conversation, and an entry with `otherwise: true` whoever looks after it. A person of the company counts as named.
 - **What a message leaves out**, the program can look up: `fetch: {by: program}`.
 
 Replay a few recorded deliveries of the app before you publish. Most mistakes are a path that one kind of event doesn't have.

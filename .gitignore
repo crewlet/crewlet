@@ -114,16 +114,6 @@ __pycache__/
 # root (.env.github, any operator variant) — never
 # committable.
 .env.*
-# ...except the committed template.
-!.env.example
-
-# The Slack provisioning ledger `crewlet slack provision` writes beside a
-# company document. It holds the app client secrets and signing secrets
-# Slack serves once, at creation, and the operator's app-configuration
-# token pair — so it is a secrets file exactly like .env, and committing
-# it publishes credentials nothing can rotate for you.
-slack-apps.json
-**/slack-apps.json
 
 # Key material never belongs in git. A `stream.tls` block for an external
 # NATS server names a private CA bundle and a client keypair (see

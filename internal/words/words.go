@@ -84,7 +84,7 @@ func list[S ~[]E, E Word](set S, conjunction string) string {
 
 // Said is a member its caller has already said as the sentence says it, which
 // [Or], [And] and [AndMore] write as it is: a command in backticks, a
-// variable reference written `${NAME}`, a phrase ("the Slack integration to
+// variable reference written `${NAME}`, a phrase ("the Jira integration to
 // mint ${TOKEN}"), a name a screen prints capitalised.
 //
 // A VALUE IS QUOTED and a Said is not, because the two are different things

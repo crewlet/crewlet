@@ -19,7 +19,7 @@ import type {
   AccessIdentitySaved,
   AccessDraftRequest,
   AccessGrantRequest,
-  AccessInstallLink,
+  AccessTripLink,
   AccessPlanAnswer,
   AccessRefusal,
   AccessRefusalField,
@@ -105,18 +105,12 @@ export const accessApi = {
     (await rest.del(
       `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/identity`,
     )) as AccessIdentitySaved,
-  /** A fresh, single-use link to install a seat's app at the vendor (Slack's approval). */
-  install: async (kind: string, handle: string, lane: string) =>
-    (await rest.post(
-      `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/install`,
-      {},
-    )) as AccessInstallLink,
   /** The page of the engine's own that a person leaves from on `trip`, for them alone and once. */
   trip: async (kind: string, handle: string, lane: string, trip: string) =>
     (await rest.post(
       `/setup/integrations/${pathSegment(kind)}/access/seats/${pathSegment(handle)}/${pathSegment(lane)}/trip`,
       { trip },
-    )) as AccessInstallLink,
+    )) as AccessTripLink,
 };
 
 /** What the identity route takes: how the identity was made, and what came back from the vendor. */

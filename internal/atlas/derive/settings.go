@@ -150,7 +150,6 @@ func (s Settings) derive(at time.Time) *builder {
 // integration kind has a row: an integration the engine connects is an
 // account the company holds, or for SSH the servers it declares.
 var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
-	integration.KindSlack:       slack,
 	integration.KindJira:        jira,
 	integration.KindConfluence:  confluence,
 	integration.KindGoogleCloud: googleCloud,
@@ -223,13 +222,6 @@ func hostOf(raw string) string {
 		return ""
 	}
 	return strings.ToLower(u.Hostname())
-}
-
-func slack(b *builder, c *config.Company) {
-	if c.Integrations.Slack == nil {
-		return
-	}
-	b.account("integrations.slack", atlas.VendorSlack, "", "", "Slack", true, atlas.CapabilityChat)
 }
 
 // atlassianSite claims an Atlassian site the tracker or the knowledge base

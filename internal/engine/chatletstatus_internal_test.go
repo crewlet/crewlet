@@ -200,22 +200,6 @@ func TestTheChatletIndicatorSaysTheCompanysPhrases(t *testing.T) {
 	}
 }
 
-// SLACK SHOWS IT WHEN AND IN THE WORDS THE COMPANY SAYS, as Chatlet does: one
-// setting for whichever chat it is on.
-//
-// Mutations: run Slack in the default mode; leave the company's words out.
-func TestSlacksIndicatorIsTheCompanysToo(t *testing.T) {
-	t.Parallel()
-	got := slackConfig(config.Chat{TypingStatus: config.StatusAddressed,
-		StatusPhrases: config.StatusPhrases{Execute: []string{"is on it..."}}}, nil)
-	if got.Status != notify.StatusAddressed {
-		t.Errorf("Slack shows an agent working %q, want the company's `addressed`", got.Status)
-	}
-	if words := got.Phrases.Pick("execute", "turn-1", 0); words != "is on it..." {
-		t.Errorf("Slack says %q, want the company's own words", words)
-	}
-}
-
 // AN APPLY THAT CHANGES THE MODE TAKES EFFECT, one that changes nothing keeps
 // the driver — and its live indicators — and one that leaves Chatlet takes
 // the indicator away.

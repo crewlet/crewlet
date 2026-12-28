@@ -27,7 +27,7 @@ import { reportingForest } from "./reporting.ts";
 import { templateIntent, type TemplateOptions } from "./templates.ts";
 import { countingKeys, fixtureDerived } from "./testkit.ts";
 
-const FOUNDER = { name: "Alex Rivera", identity: "slack_user_id", value: "U0FOUNDER" } as const;
+const FOUNDER = { name: "Alex Rivera", account: "acc-founder" } as const;
 
 const CASES: readonly (TemplateOptions & { label: string })[] = [
   { label: "New company", template: "new_company", name: "Acme" },
@@ -136,7 +136,7 @@ describe("templates", () => {
       expect(new Set(identities).size).toBe(identities.length);
       for (const seat of seatsOf(doc)) {
         if (options.founder && seat.name === options.founder.name) {
-          expect(seat.contact).toEqual({ [options.founder.identity]: options.founder.value });
+          expect(seat.contact).toEqual({ atlassian_account_id: options.founder.account });
         } else {
           expect(seat.contact, seat.name).toBeUndefined();
         }
@@ -198,7 +198,7 @@ describe("templates", () => {
     const { doc } = build({
       template: "new_company",
       name: "Acme",
-      founder: { name: "Chief Executive", identity: "slack_user_id", value: "alex" },
+      founder: { name: "Chief Executive", account: "alex" },
     });
     expect(doc.roles!.map((r) => [r.name, r.handle, r.manages])).toEqual([
       ["Chief Executive", "chief-executive", ["chief-executive-2"]],
@@ -215,7 +215,7 @@ describe("templates", () => {
       template: "established_company",
       name: "Acme",
       leads: "agents",
-      founder: { name: "Engineering Lead", identity: "slack_user_id", value: "alex" },
+      founder: { name: "Engineering Lead", account: "alex" },
     });
     const engineering = doc.units!.find((u) => u.name === "Engineering")!;
     expect(engineering.roles!.map((r) => [r.name, r.handle])).toEqual([
@@ -238,7 +238,7 @@ describe("templates", () => {
     // The operator's contact identity is optional: the engine admits a human
     // seat with none, and the person is then reached through the dashboard.
     const unreached = templateIntent(
-      { template: "empty", name: "Acme", founder: { ...FOUNDER, value: " " } },
+      { template: "empty", name: "Acme", founder: { ...FOUNDER, account: " " } },
       keys,
     );
     expect(unreached.ok).toBe(true);

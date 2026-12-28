@@ -53,7 +53,7 @@ import { seatBadge } from "~/ui/SeatAvatar.tsx";
 
 /**
  * What an app's action is called to a screen reader: its visible words, then
- * whose it is ("Open Worklet", "Replace key Slack").
+ * whose it is ("Open Worklet", "Replace key Atlassian").
  *
  * A COLUMN OF CARDS EACH SAYING "Open" is a list of identical link names, and
  * a reader listing the page's links could not tell one card's from the next.
@@ -191,12 +191,12 @@ function Subjects({ about }: { about: About }) {
  *
  * THE APP IS NAMED ONCE, by its mark and on the line under the sentence,
  * never in the sentence: the engine's sentence is the finding alone, and a
- * row that led it with the app's name read "Slack: Slack: ..." where the
+ * row that led it with the app's name read "Atlassian: Jira: ..." where the
  * finding named its lane as well.
  *
  * THE BUTTON SAYS THE FIX. A control here that answers it is the fix (Replace
  * key), and in a list across apps it opens on the app's page with that
- * control; a fix only the vendor takes goes there ("Fix on Slack"); anything
+ * control; a fix only the vendor takes goes there ("Fix on Atlassian"); anything
  * else in a list across apps sends the reader to the app's page.
  */
 export function IssueRow({
@@ -281,7 +281,6 @@ export function IssueRow({
 /** What a tool is set to, minus credentials, which are named and never shown. */
 export function SettingsSummary({ tool }: { tool: Tool }) {
   const reqs = tool.sections
-    .filter((s) => s.seat === undefined)
     .flatMap((s) => s.tool.requirements)
     .filter(
       (r, i, all) =>
@@ -339,7 +338,7 @@ function SettingValue({ r, value }: { r: SetupRequirement; value: string }) {
  * the foot of the directory.
  *
  * WHAT TO HAVE AND WHAT TO DO ARE TWO LISTS. The step a person takes by hand
- * ("Create one Slack app per agent from the manifest Crewlet writes") was the
+ * ("Create a Business app and an Employee system user") was the
  * last item of the numbered list of values to have ready, which read as one
  * more thing to fetch; it is its own section, a sentence rather than an item.
  */
@@ -452,10 +451,7 @@ export function useDisconnect(model: Model | null) {
       kinds={dropping.kinds}
       stuck={dropping.stuck || undefined}
       stuckOn={dropping.stuckOn || undefined}
-      apps={dropping.apps}
-      appPath={dropping.appPath}
       module={dropping.module}
-      avatarOf={model.avatarOf}
       onClose={() => setDropping(null)}
       onDone={() => model.watch()}
     />

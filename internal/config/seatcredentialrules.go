@@ -3,7 +3,6 @@ package config
 import (
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/org"
@@ -18,49 +17,28 @@ import (
 // integration ([Company.SeatCredentialMode], D4b).
 //   - ENGINE MODE: the engine seals it under the seat's own name
 //     ([envref.SealedName]); the document names none.
-//   - EXTERNAL MODE: the seat names its variable in `mcp_env.<kind>` or the
-//     role position (D4a); exclusive to the seat, nobody's sealed name.
+//   - EXTERNAL MODE: the seat names its variable in `mcp_env.<kind>` (D4a);
+//     exclusive to the seat.
 // In both, another seat's sealed name or a company `integrations` variable is
 // refused (a seat's own stays readable in its entry), as is, in the box, a name
 // its executor signs in by ([Company.validateSeatSignIns]). Admission rules; internal/seataccess holds it at the vendor.
 
-// seatField is one value the engine holds for an agent seat at an
-// integration, by the field name the vendor's catalog gives it.
-type seatField struct {
-	name string
-	// tool is a value a seat's tool server may read; the rest only the
-	// engine reads (a Slack app's signing secret).
-	tool bool
-}
-
-// seatFields is each integration's per-seat values, the credential first,
-// as the vendors' catalogs name them: THE ONE RESTATEMENT of them in config,
-// which every per-kind list here derives from. Config is the leaf every
-// vendor package depends on, so it restates rather than imports, and
-// internal/seataccess holds every registered vendor's catalog to this list.
-func seatFields(kind string) []seatField {
+// SeatFields is each integration's per-seat values, the credential first, as the
+// vendors' catalogs name them: THE ONE RESTATEMENT of them in config, which
+// every per-kind list here derives from. Each is one the seat's tool server may
+// read. Config is the leaf every vendor package depends on, so it restates
+// rather than imports, and internal/seataccess holds every registered vendor's
+// catalog to this list.
+func SeatFields(kind string) []string {
 	switch kind {
 	case "atlassian":
-		return []seatField{{"TOKEN", true}, {"EMAIL", true}}
-	case "slack":
-		return []seatField{{"BOT_TOKEN", true}, {"SIGNING_SECRET", false},
-			{"CLIENT_SECRET", false}, {"CLIENT_ID", false}}
+		return []string{"TOKEN", "EMAIL"}
 	case "google_cloud":
 		// The access token the engine issues at use for an hour, never sealed.
-		return []seatField{{"ACCESS_TOKEN", true}}
+		return []string{"ACCESS_TOKEN"}
 	default:
 		return nil
 	}
-}
-
-// SeatSealedFields is every value the engine holds per seat for kind, by
-// field, the credential first ([seatFields]).
-func SeatSealedFields(kind string) []string {
-	var out []string
-	for _, f := range seatFields(kind) {
-		out = append(out, f.name)
-	}
-	return out
 }
 
 // credentialKindOf is the integration whose seat credential an `mcp_env`
@@ -82,7 +60,7 @@ func (c *Company) sealedOwners() map[string]string {
 			continue
 		}
 		for _, kind := range SeatCredentialKinds() {
-			for _, field := range SeatSealedFields(kind) {
+			for _, field := range SeatFields(kind) {
 				out[envref.SealedName(kind, field, handle)] = handle
 			}
 		}
@@ -93,43 +71,14 @@ func (c *Company) sealedOwners() map[string]string {
 	return out
 }
 
-// engineOnly is handle's sealed names that no tool reads ([seatField.tool]):
-// values the engine reads itself, from the role's credential position where
-// it has one. At a module they are what waits for its vendor to end it.
+// engineOnly is handle's sealed names that no tool reads: at a module, what
+// waits for its vendor to end it.
 func (c *Company) engineOnly(handle string) map[string]bool {
 	out := map[string]bool{}
-	for _, kind := range SeatCredentialKinds() {
-		for _, f := range seatFields(kind) {
-			if !f.tool {
-				out[envref.SealedName(kind, f.name, handle)] = true
-			}
-		}
-	}
 	for _, name := range c.Connections() {
 		if d, ok := c.Connected(name); ok && d.Revokes() {
 			out[c.retired(name, handle)] = true
 		}
-	}
-	return out
-}
-
-// credentialPosition is one role field that names a seat's credential.
-type credentialPosition struct {
-	kind, field, key, value string
-}
-
-// credentialPositions is every role credential position the seat fills.
-func (r *Role) credentialPositions() []credentialPosition {
-	var out []credentialPosition
-	add := func(kind, field, key, value string) {
-		if strings.TrimSpace(value) != "" {
-			out = append(out, credentialPosition{kind, field, key, value})
-		}
-	}
-	in := r.Integrations
-	if s := in.Slack; s != nil {
-		add("slack", "BOT_TOKEN", "integrations.slack.bot_token", s.BotToken)
-		add("slack", "SIGNING_SECRET", "integrations.slack.signing_secret", s.SigningSecret)
 	}
 	return out
 }
@@ -162,27 +111,6 @@ func (c *Company) validateSeatCredentials(refs VariableReferences) error {
 			}
 		}
 
-		// THE ROLE CREDENTIAL POSITIONS.
-		for _, pos := range role.credentialPositions() {
-			here := at(path, pos.key)
-			name, whole := envref.Whole(strings.TrimSpace(pos.value))
-			mine := envref.SealedName(pos.kind, pos.field, own)
-			switch {
-			case c.SeatCredentialMode(pos.kind) == SeatCredentialEngine:
-				if !whole || name != mine {
-					p.add(here, ErrConflict,
-						"the engine provisions %s for this company and seals this agent's "+
-							"credential under ${%s} itself: remove this field, or name exactly "+
-							"that variable", pos.kind, mine)
-				}
-			case whole && owners[name] != "" && name != mine:
-				p.add(here, ErrConflict,
-					"${%s} is the engine's own name for a credential it seals for %s, "+
-						"so it cannot hold one provided from outside: name a variable "+
-						"of this agent's own", name, owners[name])
-			}
-		}
-
 		// EXCLUSIVE: no other seat's credential positions name this seat's.
 		for _, name := range sortedKeys(refs.SeatCredentials[own]) {
 			var others []string
@@ -203,17 +131,11 @@ func (c *Company) validateSeatCredentials(refs VariableReferences) error {
 			}
 		}
 
-		// A VALUE ONLY THE ENGINE READS (a Slack app's signing secret) is
-		// named nowhere but its own credential position: never a box, a
+		// A VALUE ONLY THE ENGINE READS is named nowhere: never a box, a
 		// tool or a setting.
-		mine, atPosition := c.engineOnly(own), map[string]int{}
-		for _, pos := range role.credentialPositions() {
-			for _, name := range envref.Names(pos.value) {
-				atPosition[name]++
-			}
-		}
+		mine := c.engineOnly(own)
 		for _, name := range sortedKeys(refs.Seats[own]) {
-			if mine[name] && refs.Seats[own][name] > atPosition[name] {
+			if mine[name] {
 				p.add(path, ErrConflict,
 					"${%s} is a value the engine holds for this agent and reads only itself, "+
 						"which no box, tool or setting may be handed: remove the reference", name)
@@ -266,9 +188,8 @@ func allOwn(names []string, handle string, owners map[string]string) bool {
 // SeatCredentialVariables is every variable the agent seat with handle keeps
 // one of its own vendor credentials in, mapped to the integration it is a
 // credential at, by the rules above: its sealed names, which the engine writes
-// in engine mode, and every variable its own credential positions name (its
-// `mcp_env` block for an integration, its role credential fields), where
-// somebody outside Crewlet holds the account. Empty for a human seat and a
+// in engine mode, and every variable its `mcp_env` block for an integration
+// names, where somebody outside Crewlet holds the account. Empty for a human seat and a
 // handle no seat holds.
 //
 // A value of the seat's box that references one is the seat's credential for a
@@ -292,7 +213,7 @@ func (r *Role) credentialVariables(atModules map[string]string) map[string]strin
 	out := map[string]string{}
 	maps.Copy(out, atModules)
 	for _, kind := range SeatCredentialKinds() {
-		for _, field := range SeatSealedFields(kind) {
+		for _, field := range SeatFields(kind) {
 			out[envref.SealedName(kind, field, handle)] = kind
 		}
 	}
@@ -305,11 +226,6 @@ func (r *Role) credentialVariables(atModules map[string]string) map[string]strin
 			for _, name := range envref.Names(value) {
 				out[name] = kind
 			}
-		}
-	}
-	for _, pos := range r.credentialPositions() {
-		for _, name := range envref.Names(pos.value) {
-			out[name] = pos.kind
 		}
 	}
 	return out

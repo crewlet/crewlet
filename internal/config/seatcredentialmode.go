@@ -1,7 +1,5 @@
 package config
 
-import "strings"
-
 // SeatCredentialMode is who holds an agent seat's credential at one
 // integration: the engine, which provisions an account per agent and seals its
 // credential under the seat's own name, or somebody outside Crewlet, who handed
@@ -28,11 +26,10 @@ const (
 // company (D4b): the engine only where it holds the authority that creates an
 // agent's account there.
 //
-// Engine mode: an enabled `provisioning` block for
-// google_cloud and ssh, an enabled growth
-// block; atlassian's organization block on a Cloud site; slack's sealed `integrations.slack.app_config_token` (D11);
-// and every connected module. Any other kind, an unconnected one, and a block
-// with `enabled: false` is external: the engine has no authority there.
+// Engine mode: an enabled `provisioning` block for google_cloud and ssh, an
+// enabled growth block; atlassian's organization block on a Cloud site; and
+// every connected module. Any other kind, an unconnected one, and a block with
+// `enabled: false` is external: the engine has no authority there.
 func (c *Company) SeatCredentialMode(kind string) SeatCredentialMode {
 	if c == nil {
 		return SeatCredentialExternal
@@ -42,8 +39,6 @@ func (c *Company) SeatCredentialMode(kind string) SeatCredentialMode {
 	switch kind {
 	case "atlassian":
 		engine = in.Atlassian != nil && in.Atlassian.IsCloud()
-	case "slack":
-		engine = in.Slack != nil && strings.TrimSpace(in.Slack.AppConfigToken) != ""
 	case "google_cloud":
 		engine = in.GoogleCloud != nil && in.GoogleCloud.Enabled && in.GoogleCloud.Provisioning != nil
 	case "ssh":

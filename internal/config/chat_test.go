@@ -14,22 +14,16 @@ import (
 	"github.com/crewlet/crewlet/internal/module"
 )
 
-// slackBlock is the org-level Slack integration, which is how a company
-// declares the vendor chat surface with no seat carrying an app.
-const slackBlock = "integrations:\n  slack: {app_config_token: \"${SLACK_APP_CONFIG_TOKEN}\"}\n"
-
 // THE THIRD AXIS DERIVES FROM THE VENDOR IT WOULD DUPLICATE, as the tracker
 // and the knowledge base do.
 //
-// The signal is the BLOCK'S PRESENCE and nothing inside it, because every
-// setting a chat block carries has a default: `slack: {}` says where a
-// company's people are, and writing nothing says its seats need somewhere to
-// talk.
+// The signal is the connection's PRESENCE and nothing inside it: a connection to a
+// module that is a chat says where a company's people are, and writing none says
+// its seats need somewhere to talk.
 //
-// AND THE FIELD'S DESCRIPTION NAMES EVERY SOURCE: an editor shows it beside
-// `chat.backend`, so a company whose only Slack declaration was the org-level
-// block would derive `vendor` with nothing saying why. Each vendor row carries
-// the words the description must contain.
+// AND THE FIELD'S DESCRIPTION NAMES THAT SOURCE: an editor shows it beside
+// `chat.backend`, so a company that never wrote the field would derive `vendor`
+// with nothing saying why.
 func TestTheChatBackendDerivesFromTheVendorPresent(t *testing.T) {
 	t.Parallel()
 	backend, ok := reflect.TypeFor[Chat]().FieldByName("Backend")
@@ -47,33 +41,11 @@ func TestTheChatBackendDerivesFromTheVendorPresent(t *testing.T) {
 		"a company that configures nothing talks natively": {
 			"name: Acme\n", ChatChatlet, "",
 		},
-		"an org-level slack block is a vendor surface": {
-			"name: Acme\n" + slackBlock, ChatVendor, "integrations.slack",
-		},
-		// A BLOCK WITH NOTHING IN IT STILL COUNTS, because the derivation
-		// asks where this company's conversations live rather than what the
-		// block tunes: switching such a company to Chatlet behind its
-		// operator's back is how a team comes back to two histories.
-		"a slack block with nothing in it is a vendor surface": {
-			"name: Acme\nintegrations:\n  slack: {}\n", ChatVendor, "integrations.slack",
-		},
-		// SLACK IS THE ONE THAT HIDES. Every agent's credentials are on its
-		// seat, so a company with seven Slack apps and no
-		// `integrations.slack` is a vendor company, and asking the block
-		// alone would derive Chatlet for it.
-		"a seat's own slack app is a vendor surface with no org block at all": {
-			"name: Acme\nroles:\n  - name: CEO\n    integrations:\n" +
-				"      slack: {enabled: true, bot_token: \"${T}\", signing_secret: \"${S}\"}\n",
-			ChatVendor, "the seats' Slack apps",
-		},
-		"a seat's slack app inside a unit counts too": {
-			"name: Acme\nunits:\n  - name: Core\n    channel: core\n    roles:\n" +
-				"      - name: CTO\n        integrations:\n" +
-				"          slack: {enabled: true, bot_token: \"${T}\", signing_secret: \"${S}\"}\n",
-			ChatVendor, "the seats' Slack apps",
+		"a connection to a module that is a chat is a vendor surface": {
+			"name: Acme\n" + onVendorChat, ChatVendor, "a connection to a module that is a chat",
 		},
 		"a named backend wins over the derivation": {
-			"name: Acme\nchat: {backend: none}\n" + slackBlock, ChatNone, "",
+			"name: Acme\nchat: {backend: none}\n" + onVendorChat, ChatNone, "",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -90,68 +62,6 @@ func TestTheChatBackendDerivesFromTheVendorPresent(t *testing.T) {
 	}
 }
 
-// THE VENDOR CHAT SURFACES ARE ONE STATEMENT, and every reader of them agrees.
-//
-// Which backend a company derives, whether it declares a surface, the name a
-// client is told and the path a refusal names all read [chatVendors]. They
-// were a list of names beside a function that tested the same blocks by hand,
-// and a vendor added to one would have had the viewer answer `vendor` naming
-// nobody, or name a surface the backend decision never counted. So each
-// vendor, declared ALONE, must be all four things at once.
-func TestEveryVendorChatSurfaceIsReadFromOneStatement(t *testing.T) {
-	t.Parallel()
-	// HOW A COMPANY DECLARES EACH, written out by hand: a vendor added to the
-	// table with no document here fails rather than passing over a company
-	// that declares nothing.
-	declaring := map[string]string{
-		"slack": "name: Acme\n" + slackBlock,
-	}
-	if len(chatVendors) != len(declaring) {
-		t.Errorf("%d chat vendors and %d declaring documents: a vendor was "+
-			"added to one and not the other", len(chatVendors), len(declaring))
-	}
-	for _, vendor := range chatVendors {
-		t.Run(vendor.name, func(t *testing.T) {
-			t.Parallel()
-			doc, ok := declaring[vendor.name]
-			if !ok {
-				t.Fatalf("no document in this test declares the chat vendor %q",
-					vendor.name)
-			}
-			cfg := mustCompany(t, doc)
-			if got := cfg.ChatBackendFor(); got != ChatVendor {
-				t.Errorf("a company declaring only %s derives chat %q, want %q",
-					vendor.name, got, ChatVendor)
-			}
-			if !cfg.DeclaresIntegration(vendor.name) {
-				t.Errorf("a company declaring only %s does not declare it", vendor.name)
-			}
-			if got, on := cfg.VendorChat(); !on || got != (VendorApp{Name: vendor.name, Title: vendor.title}) {
-				t.Errorf("a company declaring only %s names its chat %+v, %v",
-					vendor.name, got, on)
-			}
-			// AND CHATLET BESIDE IT IS REFUSED BY THE PATH IT WAS
-			// DECLARED AT, which is what an author has to delete.
-			path := vendor.declaredAt(cfg).String()
-			if path == "" {
-				t.Fatalf("%s declares no path on a company that declares it", vendor.name)
-			}
-			cfg.Chat.Backend = ChatChatlet
-			if err := cfg.validateChat(); err == nil || !strings.Contains(err.Error(), path) {
-				t.Errorf("Chatlet beside %s: %v, want a refusal naming %s",
-					vendor.name, err, path)
-			}
-		})
-	}
-	// A COMPANY ON ITS OWN CHAT, OR ON NONE, names no vendor's, whatever it
-	// declares: what is asked is where the company talks.
-	for _, doc := range []string{"name: Acme\n", "name: Acme\nchat: {backend: none}\n" + slackBlock} {
-		if got, on := mustCompany(t, doc).VendorChat(); on || got != (VendorApp{}) {
-			t.Errorf("a company on no vendor's chat names %+v, %v:\n%s", got, on, doc)
-		}
-	}
-}
-
 // EACH REFUSAL NAMES THE FIELD AN AUTHOR HAS TO EDIT. A conflict reported
 // without a path is one an operator searches their file for by guessing.
 func TestTheChatAxisRefusesWhatItCannotResolve(t *testing.T) {
@@ -162,36 +72,26 @@ func TestTheChatAxisRefusesWhatItCannotResolve(t *testing.T) {
 	// one surface and the agents are reading the other.
 	t.Run("Chatlet beside a vendor chat surface is refused", func(t *testing.T) {
 		t.Parallel()
-		err := rejects(t, "name: Acme\nchat: {backend: chatlet}\n"+slackBlock,
+		err := rejects(t, "name: Acme\nchat: {backend: chatlet}\n"+onVendorChat,
 			"chat.backend")
 		if !errors.Is(err, ErrConflict) {
 			t.Fatalf("want ErrConflict, got %v", err)
 		}
-		for _, want := range []string{"integrations.slack", "Remove one"} {
+		for _, want := range []string{"integrations.lounge", "Remove one"} {
 			if !strings.Contains(err.Error(), want) {
 				t.Errorf("refusal = %q, want it to say %q", err, want)
 			}
 		}
-		// AND A SEAT'S OWN SLACK APP IS A VENDOR SURFACE HERE TOO, named
-		// where it was written: a refusal pointing at `integrations.slack`
-		// would send an author to a block their document does not have.
-		err = rejects(t, "name: Acme\nchat: {backend: chatlet}\nroles:\n"+
-			"  - name: CEO\n    integrations:\n"+
-			"      slack: {enabled: true, bot_token: \"${T}\", signing_secret: \"${S}\"}\n",
-			"chat.backend")
-		if !strings.Contains(err.Error(), "roles[0].integrations.slack") {
-			t.Errorf("refusal = %q, want it to name the seat's own app", err)
-		}
 	})
 
-	t.Run("a vendor backend with no vendor block is refused", func(t *testing.T) {
+	t.Run("a vendor backend with no chat connected is refused", func(t *testing.T) {
 		t.Parallel()
 		err := rejects(t, "name: Acme\nchat: {backend: vendor}\n", "chat.backend")
 		if !errors.Is(err, ErrConflict) {
 			t.Fatalf("want ErrConflict, got %v", err)
 		}
-		if !strings.Contains(err.Error(), "integrations.slack") {
-			t.Errorf("refusal = %q, want it to name a surface to add", err)
+		if !strings.Contains(err.Error(), "Install the module and connect it") {
+			t.Errorf("refusal = %q, want it to say what to add", err)
 		}
 	})
 
@@ -201,7 +101,7 @@ func TestTheChatAxisRefusesWhatItCannotResolve(t *testing.T) {
 	t.Run("a Chatlet block on a vendor company is refused", func(t *testing.T) {
 		t.Parallel()
 		err := rejects(t, "name: Acme\nchat:\n  chatlet:\n    message_retention_days: 90\n"+
-			slackBlock, "chat.chatlet")
+			onVendorChat, "chat.chatlet")
 		if !errors.Is(err, ErrConflict) {
 			t.Fatalf("want ErrConflict, got %v", err)
 		}
@@ -214,7 +114,7 @@ func TestTheChatAxisRefusesWhatItCannotResolve(t *testing.T) {
 
 	t.Run("a backend outside the closed set is refused", func(t *testing.T) {
 		t.Parallel()
-		err := rejects(t, "name: Acme\nchat: {backend: slack}\n", "chat.backend")
+		err := rejects(t, "name: Acme\nchat: {backend: lounge}\n", "chat.backend")
 		if !errors.Is(err, ErrShape) {
 			t.Fatalf("want ErrShape, got %v", err)
 		}
@@ -261,11 +161,11 @@ func TestTheChatAxisRefusesInShortSentences(t *testing.T) {
 			"      - name: Ann\n  - name: Beta\n    channel: eng\n    roles:\n      - name: Bob\n"
 	)
 	refusals := []struct{ name, doc, path string }{
-		{"a backend outside the set", "name: Acme\nchat: {backend: slack}\n", "chat.backend"},
-		{"Chatlet beside a vendor", "name: Acme\nchat: {backend: chatlet}\n" + slackBlock, "chat.backend"},
+		{"a backend outside the set", "name: Acme\nchat: {backend: lounge}\n", "chat.backend"},
+		{"Chatlet beside a vendor", "name: Acme\nchat: {backend: chatlet}\n" + onVendorChat, "chat.backend"},
 		{"a vendor with no surface", "name: Acme\nchat: {backend: vendor}\n", "chat.backend"},
 		{"a Chatlet block on a vendor company",
-			"name: Acme\nchat:\n  chatlet:\n    message_retention_days: 90\n" + slackBlock, "chat.chatlet"},
+			"name: Acme\nchat:\n  chatlet:\n    message_retention_days: 90\n" + onVendorChat, "chat.chatlet"},
 		{"a retention out of range",
 			"name: Acme\nchat:\n  chatlet:\n    message_retention_days: 3\n", "chat.chatlet.message_retention_days"},
 		{"two units on one channel", twoTeams, "units[0].channel"},
@@ -282,7 +182,7 @@ func TestTheChatAxisRefusesInShortSentences(t *testing.T) {
 	}
 	var said []struct{ name, message string }
 	for _, tc := range refusals {
-		_, err := ParseCompany([]byte(tc.doc))
+		_, err := parsed(t, tc.doc)
 		found := false
 		for _, p := range Problems(err) {
 			if p.Path == tc.path {
@@ -472,7 +372,7 @@ func TestTheWorkingIndicatorIsTheCompanysOnWhicheverChatItIs(t *testing.T) {
 				doc := "name: Acme\nchat:\n" + on + "  typing_status: " + string(status) +
 					"\n  status_phrases: {review: [\"is reading it over...\"]}\n"
 				if strings.Contains(on, "vendor") {
-					doc += slackBlock
+					doc += onVendorChat
 				}
 				cfg := mustCompany(t, doc)
 				if got := cfg.Chat.Status(); got != status {
@@ -491,7 +391,7 @@ func TestTheWorkingIndicatorIsTheCompanysOnWhicheverChatItIs(t *testing.T) {
 // that is dead.
 func TestAnAgentShowsThatItIsWorkingByDefault(t *testing.T) {
 	t.Parallel()
-	for _, doc := range []string{"name: Acme\n", "name: Acme\nchat: {backend: chatlet}\n", "name: Acme\n" + slackBlock} {
+	for _, doc := range []string{"name: Acme\n", "name: Acme\nchat: {backend: chatlet}\n", "name: Acme\n" + onVendorChat} {
 		if got := mustCompany(t, doc).Chat.Status(); got != StatusAlways {
 			t.Errorf("unset typing status = %q, want always:\n%s", got, doc)
 		}
@@ -533,8 +433,8 @@ func TestAUnitChannelIsAnAddressWithAGrammar(t *testing.T) {
 		"a hyphenated name":          "core-engineering",
 		"digits":                     "team-42",
 		"a name starting in a digit": "2fa-rollout",
-		// THE UNDERSCORE IS EVERY VENDOR'S: a Slack company
-		// whose real channel is `core_engineering` names it as written.
+		// THE UNDERSCORE IS EVERY VENDOR'S: a company on one whose real channel
+		// is `core_engineering` names it as written.
 		"an underscore":   "core_engineering",
 		"the longest one": strings.Repeat("e", 64),
 	} {
@@ -547,7 +447,7 @@ func TestAUnitChannelIsAnAddressWithAGrammar(t *testing.T) {
 
 	for name, channel := range map[string]string{
 		"a rendered mention":     "\"#engineering\"",
-		"a slack id":             "C_ENG",
+		"a vendor's id":          "C_ENG",
 		"upper case":             "Engineering",
 		"a leading underscore":   "_ops",
 		"prose":                  "\"core engineering\"",
@@ -587,13 +487,13 @@ func TestAUnitChannelIsAnAddressWithAGrammar(t *testing.T) {
 // on only one cannot tell which.
 //
 // A warning rather than a refusal THERE: two teams that genuinely stand up
-// together in one Slack channel is a real company, and so is a unit split
-// in the chart before its own room exists. On Chatlet the engine builds
-// the room and a room belongs to one unit, so the same shape is an admission
-// rule instead (unitrooms_test.go).
+// together in one channel is a real company, and so is a unit split in the
+// chart before its own room exists. On Chatlet the engine builds the room and a
+// room belongs to one unit, so the same shape is an admission rule instead
+// (unitrooms_test.go).
 func TestAChannelTwoUnitsDeclareIsWarnedAboutBesideBoth(t *testing.T) {
 	t.Parallel()
-	c := mustCompany(t, "name: Acme\n"+slackBlock+"units:\n"+
+	c := mustCompany(t, "name: Acme\n"+onVendorChat+"units:\n"+
 		"  - name: Product\n    id: product\n    channel: delivery\n"+
 		"    roles:\n      - name: PM\n"+
 		"  - name: Engineering\n    id: engineering\n    channel: delivery\n"+
@@ -628,7 +528,7 @@ func TestAChannelTwoUnitsDeclareIsWarnedAboutBesideBoth(t *testing.T) {
 	// AND A CHILD THAT INHERITS ITS PARENT'S IS NOT A COLLISION. Inheritance
 	// is the feature: reading the effective channel rather than the declared
 	// one would warn about every team in a division that named a room once.
-	inherits := mustCompany(t, "name: Acme\n"+slackBlock+"units:\n"+
+	inherits := mustCompany(t, "name: Acme\n"+onVendorChat+"units:\n"+
 		"  - name: Engineering\n    id: engineering\n    channel: delivery\n"+
 		"    roles:\n      - name: CTO\n"+
 		"    children:\n      - name: Platform\n        id: platform\n"+
@@ -688,9 +588,9 @@ func TestAChatletCompanyWithNoChannelsIsWarnedAbout(t *testing.T) {
 	}
 
 	// AND A VENDOR COMPANY IS NOT WARNED, because the rooms are already
-	// there: somebody made them in Slack, and a unit that names none
+	// there: somebody made them in that chat, and a unit that names none
 	// costs a line in a prompt rather than a place to talk.
-	if got := channelWarnings(mustCompany(t, chart+slackBlock)); len(got) != 0 {
+	if got := channelWarnings(mustCompany(t, chart+onVendorChat)); len(got) != 0 {
 		t.Errorf("a vendor-chat company warned about channels: %v", got)
 	}
 
