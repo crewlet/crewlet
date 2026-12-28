@@ -251,7 +251,9 @@ type stateLog struct {
 	stood map[string]coord.StoodIn
 
 	// stoodBefore is what that row said as this node started, by domain, and readTo what the node's
-	// own database says, by stream ([statelog.ReadTo]), both under publishing and read with stood.
+	// own database says, by stream ([statelog.ReadTo], [stateLog.readKnown]), both under knowing. NOT UNDER
+	// publishing, which a beat holds while the store takes its row: a reanchor asks this first.
+	knowing     sync.Mutex
 	stoodBefore map[string]coord.StoodIn
 	readTo      map[string]statelog.KnownRead
 
@@ -766,7 +768,7 @@ func (e *Engine) startStateLog(ctx context.Context, boot *config.Bootstrap,
 	// What this node had read of each log, by its rows beside the database, before a log
 	// is served from that ([stateLog.judgeRead]). Inside that ceiling, as what each log is
 	// asked about it is, so that it adds nothing to the time a boot is given.
-	if err = errors.Join(s.readStood(consumerCtx), s.keptRead(consumerCtx)); err != nil {
+	if err = s.readKnown(consumerCtx); err != nil {
 		s.Stop()
 		return nil, fmt.Errorf("engine: read how far this node had read its logs, without which it can't tell "+
 			"whether they lost anything: %w", err)
@@ -4194,21 +4196,14 @@ func (s *stateLog) readStood(ctx context.Context) error {
 	case err != nil:
 		return err
 	}
-	readTo, err := statelog.ReadTo(ctx, s.db)
-	if err != nil {
-		return err
-	}
-	stood, before := map[string]coord.StoodIn{}, map[string]coord.StoodIn{}
+	stood := make(map[string]coord.StoodIn, len(row.Domains))
 	for name, at := range row.Domains {
-		stood[name], before[name] = at.Stood, at.Stood
+		stood[name] = at.Stood
 	}
-	for _, domain := range registeredDomains() {
-		if at, name := readTo[domain.Stream().Name].Stood, domain.Name(); at.Seq > 0 {
-			// The row lies in the broker, which may have come back older than this database.
-			stood[name] = statelog.StoodSince(stood[name], at, at.StreamCreatedAt)
-		}
-	}
-	s.stood, s.stoodBefore, s.readTo = stood, before, readTo
+	s.stood = stood
+	s.knowing.Lock()
+	s.stoodBefore = maps.Clone(stood)
+	s.knowing.Unlock()
 	return nil
 }
 

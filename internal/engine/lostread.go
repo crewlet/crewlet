@@ -12,13 +12,56 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
-// knownReads is every witness's word on how far this node had read domain's log ([statelog.JudgeRead]), under
-// s.publishing, once [stateLog.readStood] took the two rows over.
+// readKnown takes over what this node knows of how far it read its logs, as it starts: by its row in the register,
+// by its own database, and whether either database says anything at all. BY THE BOOT ALONE, which fails without it:
+// a beat writes its row whatever that database answers.
+func (s *stateLog) readKnown(ctx context.Context) error {
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
+	if err := s.readStood(ctx); err != nil {
+		return err
+	}
+	readTo, err := statelog.ReadTo(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	for _, domain := range registeredDomains() {
+		if at, name := readTo[domain.Stream().Name].Stood, domain.Name(); at.Seq > 0 {
+			// The row lies in the broker, which may have come back older than this database.
+			s.stood[name] = statelog.StoodSince(s.stood[name], at, at.StreamCreatedAt)
+		}
+	}
+	s.knowing.Lock()
+	s.readTo = readTo
+	s.knowing.Unlock()
+	return s.keptRead(ctx)
+}
+
+// ownRead is what this node's own database says of how far it read stream, as this process last read or wrote it.
+func (s *stateLog) ownRead(stream string) statelog.KnownRead {
+	s.knowing.Lock()
+	defer s.knowing.Unlock()
+	return s.readTo[stream]
+}
+
+// setOwnRead is [stateLog.ownRead] from now on, once the database says it.
+func (s *stateLog) setOwnRead(stream string, known statelog.KnownRead) {
+	s.knowing.Lock()
+	defer s.knowing.Unlock()
+	if s.readTo == nil {
+		s.readTo = map[string]statelog.KnownRead{}
+	}
+	s.readTo[stream] = known
+}
+
+// knownReads is every witness's word on how far this node had read domain's log ([statelog.JudgeRead]).
 func (s *stateLog) knownReads(domain statelog.Domain) []statelog.KnownRead {
 	name, stream := domain.Name(), domain.Stream().Name
-	own := s.readTo[stream]
+	s.knowing.Lock()
+	own, before := s.readTo[stream], s.stoodBefore[name]
+	s.knowing.Unlock()
 	own.By = statelog.WitnessNode
-	known := []statelog.KnownRead{own, {By: statelog.WitnessRegister, Stood: s.stoodBefore[name]}}
+	known := []statelog.KnownRead{own, {By: statelog.WitnessRegister, Stood: before}}
 	for _, snapshot := range snapshotReads(s.snapshotDir, name) {
 		if snapshot.Unread == nil || !s.readKept {
 			known = append(known, snapshot)
@@ -36,7 +79,7 @@ func (s *stateLog) keptRead(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		s.readKept = s.readKept || cp.At.Seq > 0 || s.readTo[domain.Stream().Name].Stood.Seq > 0
+		s.readKept = s.readKept || cp.At.Seq > 0 || s.ownRead(domain.Stream().Name).Stood.Seq > 0
 	}
 	return nil
 }
@@ -48,10 +91,7 @@ func (s *stateLog) furthestRead(domain statelog.Domain, row coord.StoodIn, live 
 	if !domain.ClaimsIdentity() {
 		return own
 	}
-	s.publishing.Lock()
-	known := append(s.knownReads(domain), own)
-	s.publishing.Unlock()
-	at, _ := statelog.Furthest(live, known...)
+	at, _ := statelog.Furthest(live, append(s.knownReads(domain), own)...)
 	return at
 }
 
@@ -148,7 +188,7 @@ func (s *stateLog) remembersAsking(ctx context.Context, domain, stream string, l
 		}
 		s.stood[domain] = own.Stood
 	}
-	s.readTo[stream] = own
+	s.setOwnRead(stream, own)
 	return nil
 }
 
@@ -156,13 +196,13 @@ func (s *stateLog) remembersAsking(ctx context.Context, domain, stream string, l
 func (s *stateLog) decidedRead(ctx context.Context, stream string) error {
 	s.publishing.Lock()
 	defer s.publishing.Unlock()
-	if s.readTo[stream].Unread == nil {
+	if s.ownRead(stream).Unread == nil {
 		return nil
 	}
 	if err := statelog.ForgetUnread(ctx, s.db, stream); err != nil {
 		return err
 	}
-	delete(s.readTo, stream)
+	s.setOwnRead(stream, statelog.KnownRead{})
 	return nil
 }
 
@@ -182,7 +222,7 @@ func (s *stateLog) judgesReadAgain(ctx context.Context, running *runningLog) {
 // remembersRead writes in this node's own database that it read stream up to at, where that moved. A failed write is
 // tried again by the next beat.
 func (s *stateLog) remembersRead(ctx context.Context, stream string, at coord.StoodIn) {
-	if at.Seq == 0 || statelog.SameStood(at, s.readTo[stream].Stood) {
+	if at.Seq == 0 || statelog.SameStood(at, s.ownRead(stream).Stood) {
 		return
 	}
 	if err := statelog.WriteReadTo(ctx, s.db, stream, at); err != nil {
@@ -193,5 +233,5 @@ func (s *stateLog) remembersRead(ctx context.Context, stream string, at coord.St
 		}
 		return
 	}
-	s.readTo[stream] = statelog.KnownRead{By: statelog.WitnessNode, Stood: at}
+	s.setOwnRead(stream, statelog.KnownRead{By: statelog.WitnessNode, Stood: at})
 }
