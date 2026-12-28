@@ -174,7 +174,7 @@ func lookFromPod(ctx context.Context, pod sandbox.Inside, mail []netip.AddrPort,
 func (e *Engine) admitEmailPod(ctx context.Context, pod sandbox.Inside) error {
 	c := e.Company()
 	if e.emailOn() != nil || c.Config.Providers.Sandbox.Kubernetes == nil {
-		return nil
+		return nil //nolint:nilerr // why there is no email is nothing against a pod
 	}
 	witnesses, _ := e.email.port.known()
 	if !slices.ContainsFunc(witnesses[:], func(w emailWitness) bool { return w.at[0].IsValid() }) {
@@ -219,9 +219,10 @@ func (e *Engine) podLooked(ctx context.Context, c *Company, on string, look emai
 		now = coord.MailTest{Answer: coord.MailNo, Said: fmt.Sprintf(podReachesPort25, on)}
 	case look.noWeb:
 		now.Said += " " + podLacksWeb
-		noWeb = errors.New(podLacksWeb)
+		noWeb = errPodLacksWeb
 	}
-	p.pods.noWeb = sayFailing(ctx, p.pods.noWeb, noWeb, podsWithoutWeb, podsWithWeb, "docs/concepts/email.md says which plugins do")
+	p.pods.noWeb = sayFailing(ctx, p.pods.noWeb, noWeb, podsWithoutWeb, podsWithWeb, "either the cluster's network plugin doesn't "+
+		"know a range of ports in a NetworkPolicy (`endPort`), or a rule of your own keeps agents from the web: docs/concepts/email.md")
 	p.pods.of, p.pods.at, p.pods.said, p.pods.on = of, time.Now(), now, on
 	return now
 }
@@ -282,6 +283,9 @@ func tryFromPod(ctx context.Context, c *Company, on string, look sandbox.Admit) 
 	}
 	return cell.TryFromPod(ctx, on, look)
 }
+
+// errPodLacksWeb is [podLacksWeb] for the log.
+var errPodLacksWeb = errors.New("an agent's pod reaches no web server at port 443, and this server does")
 
 const (
 	podsKeptIn = "No pod of an agent reaches other mail servers at port 25: each is tried before its agent starts."

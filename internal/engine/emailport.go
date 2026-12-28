@@ -382,8 +382,7 @@ func (e *Engine) testEmailBoxes(ctx context.Context) coord.MailTest {
 	cells := c.Config.SandboxPlacements()
 	_, containers := cells[config.PlacementContainer]
 	_, pods := cells[config.PlacementKubernetes]
-	switch {
-	case !e.startsContainers() || !containers && !pods || c.Config.Providers.Sandbox.Fake:
+	if !e.startsContainers() || !containers && !pods || c.Config.Providers.Sandbox.Fake {
 		return coord.MailTest{Answer: coord.MailYes, Said: "This server starts no container for an agent."}
 	}
 	domain, names := c.Config.Email.Domain, e.emailOutside().names
