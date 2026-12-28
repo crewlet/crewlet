@@ -595,10 +595,10 @@ The cluster's network plugin has to carry it out, and not all do. Amazon's does 
 
 So **Crewlet tries each pod itself**, from inside and before the agent's run is in it: whether it reaches port 25 of a mail server that the engine has just reached, over IPv4 and IPv6.
 
-- **A pod that gets there runs no agent.** It is asked again for four seconds, since some plugins are late with a new pod's rule, and then taken away. The run fails with the reason, `boxes_25` says no, and the door shuts. A minute after you mend the rule it opens again.
-- **A pod that doesn't starts its agent**, two seconds later than it would, or at once where the plugin refuses what others drop. That is once for each pod, and not for each run in it.
+- **A pod that gets there runs no agent.** It is asked three times more within some four seconds, since some plugins are late with a new pod's rule, and then taken away. The run fails with the reason, `boxes_25` says no, and the door shuts. A minute after you mend the rule it opens again.
+- **A pod that doesn't starts its agent**, about two and a half seconds later than it would, or up to five where its network isn't up at once: on a test cluster made with kind, IPv6 came up to two seconds after the pod. That is once for each pod, and not for each run in it.
 - **Where the engine itself reaches no mail server** a pod that doesn't either shows nothing, so the agent starts and the door stays as it is. With a relay, the SPF entry decides then: it doesn't list you.
-- **Port 443 is tried beside it.** A plugin that doesn't know `endPort` lets such a pod out at port 1 alone, so your agents have no web. `boxes_25` and the log (`email_pod_without_web`) say so.
+- **Port 443 is tried first**, over both as well, since nothing gets out of a pod whose network isn't up yet. One that doesn't reach it is asked once more. A plugin that doesn't know `endPort` lets a pod out at port 1 alone, so your agents have no web. `boxes_25` and the log (`email_pod_without_web`) say so.
 
 ## Turning it on
 
