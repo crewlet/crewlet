@@ -8,6 +8,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
+	"github.com/crewlet/crewlet/internal/toolname"
 )
 
 // Prompt is what an agent is told that an email wakes, and what is asked of it.
@@ -132,7 +133,8 @@ func (t *telling) ofOneThatCame() {
 		t.say("**Email.** Somebody outside the company wrote you an email.")
 	}
 	if t.Metadata[threadField] != t.Metadata[emailField] {
-		t.say(" It goes on with a conversation that you had by email, and only what is new stands here.")
+		t.say(" It goes on with a conversation that you had by email. Only what is new stands here, and `", toolname.ReadEmail,
+			"` shows the rest.")
 	}
 	t.say("\n\n")
 
@@ -146,8 +148,8 @@ func (t *telling) ofOneThatCame() {
 	t.line("From:", from)
 	t.worksFor()
 	if by := t.date(answerByField); by != "" && t.who != email.WhoSystem {
-		t.line("They wait for an answer", "until "+by+". It goes to this address and nowhere else. If the email needs "+
-			"none, say that it needs none.")
+		t.line("They wait for an answer", "until "+by+". `"+toolname.SendEmail+"` sends it, to this address and nowhere "+
+			"else. If the email needs none, say so with `"+toolname.CloseEmail+"`.")
 	}
 	if original := t.plain(originalField, maxLink); original != "" {
 		t.line("The email as it came,", "with its files, is for the company's people alone: <"+original+">. You can't open "+

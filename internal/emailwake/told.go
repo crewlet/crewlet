@@ -1,6 +1,9 @@
 package emailwake
 
-import "github.com/crewlet/crewlet/internal/email"
+import (
+	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/toolname"
+)
 
 // fate is what became of an email of an agent's, as the agent is told it.
 type fate struct {
@@ -18,7 +21,7 @@ var fates = map[email.State]fate{
 		because: checked,
 		next: func(_ Why, answer bool) string {
 			if answer {
-				return "write the answer again without that. They still wait for it."
+				return "write the answer again without that, with `" + toolname.SendEmail + "`. They still wait for it."
 			}
 			return "write it again without that, to the same address, if it is still needed. If not, there is nothing to do."
 		},
