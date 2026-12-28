@@ -431,8 +431,7 @@ allows, so a much higher number mostly buys rate-limit errors. A call waiting fo
 slot gives up when its turn is cancelled. Raise it on a large host with an account
 that permits it; it is per entry, so size entries together (see [Per-phase
 models](#per-phase-models)). Like `timeout_seconds` it counts the phases on this
-host only: an executor run is a process in its own box, not counted, and each seat
-runs at most one at a time.
+host only: an executor run is a process in its own box, not counted.
 
 **`env`** is the one way to give the harness anything beyond `PATH`, locale, TLS
 trust and proxy settings, because the child gets an
@@ -760,7 +759,7 @@ A harness may hear of a spent plan and go on asking. Antigravity CLI asks nine t
 **The entry then sits out, on this node.** A spent window lasts hours, and without a sit-out every call of every seat on the entry would start a harness (seconds of a runtime holding one of the entry's few slots) only to hear the same sentence. Instead every call to the entry, including one already queued for a slot, fails at once as a rate limit saying `sitting out until …` with the harness's own sentence, until the window ends:
 
 - at the reset instant the vendor named, where its profile can read one, however far away: a weekly limit sits out for days, and no call is sent to learn it is still spent. [The plan's status read](#the-engine-reads-each-plans-status) brings the entry back sooner when the plan resets or is raised, and a renewed login is a new sign-in with nothing to sit out. Claude Code names a time of day and zone, read as the next occurrence: "resets 2am" at 11 pm is three hours away, "resets 5am" at 4 pm is tomorrow's, thirteen hours away; a weekly reset names its day ("resets Nov 30 at 7am (UTC)"). One that passed less than five minutes ago is the window turning over as the report was read, and reads as no instant, and one more than a month away is a misread and reads as none;
-- otherwise after a window that grows with each probe the limit refuses again: **1, 2, 5, then 15 minutes**, back to the first step once the entry answers after the window it sat out (an answer from inside the window, or from a call already running when it began, says nothing about the limit). A probe costs at most the entry's `max_concurrent` process launches (the calls that take a slot once the window ends, before the first answers); every call queued behind them is refused as soon as one reports the plan still spent.
+- otherwise after a window that grows with each probe the limit refuses again: **1, 2, 5, then 15 minutes**, back to the first step once the entry answers after the window it sat out (an answer from inside the window, or from a call already running when it began, says nothing about the limit). A probe costs at most the entry's `max_concurrent` process launches for each kind of caller (the calls that take a slot once the window ends, before the first answers); every call queued behind them is refused as soon as one reports the plan still spent.
 
 The window is kept on the wall clock, so a host that sleeps through its end wakes with the entry tried again.
 
