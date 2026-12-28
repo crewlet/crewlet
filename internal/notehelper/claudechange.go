@@ -69,7 +69,7 @@ func changedConfig(config string, getenv func(string) string, stderr io.Writer) 
 		return "", errors.New("the run started in no checkout")
 	}
 	name := filepath.Base(dir)
-	c.RepoConfig.markets = c.RepoConfig.readHomeMarkets(getenv)
+	c.RepoConfig.readRun(getenv)
 	loads, why := c.RepoConfig.loads(name, dir, getenv(gitURLVar), stderr)
 	if !loads && why == "" {
 		files, werr := repoconfig.Walk(checkoutFiles(dir), c.RepoConfig.Harness)

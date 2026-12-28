@@ -2676,7 +2676,7 @@
           "$ref": "#/$defs/HarnessAuth"
         },
         "auto_mode": {
-          "description": "Run executor runs on this entry in the harness's own auto mode: a step that nobody asked for or allowed is held back, and the agent asks a person (default off: every step is taken unasked). claude-code only: refused on every other harness. A run that nothing can review takes every step, and its report says so.",
+          "description": "Run executor runs on this entry in the harness's own auto mode: a step that nobody asked for or allowed is held back, and the agent asks a person. Unset = true on claude-code, the only harness it is turned on for; true is refused on every other. false = every step is taken unasked. A run that nothing can review takes every step, and its report says so.",
           "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
           "type": [
             "boolean",

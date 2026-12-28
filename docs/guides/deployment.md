@@ -1297,11 +1297,13 @@ logging.
 ### The engine's user and Claude Code
 
 **Do not run the engine as root when it hosts Claude Code executors in a `direct` or
-`container` box.** Those boxes run the harness as the engine's own user, and a seat's
-Claude Code executor starts with `--permission-mode bypassPermissions`, which Claude
+`container` box.** Those boxes run the harness as the engine's own user, and a Claude Code
+executor outside [auto mode](../concepts/llm-backends.md#auto-mode), one whose steps nothing
+can review among them, starts with `--permission-mode bypassPermissions`, which Claude
 Code refuses for uid 0 (`--dangerously-skip-permissions cannot be used with root/sudo
-privileges`). Every launch would fail at its seat's first work, so the engine refuses
-to apply a company that puts one there: `crewlet validate`, a boot, an apply and a
+privileges`). Such a launch would fail at its seat's work, so the engine refuses
+to apply a company that puts Claude Code there, whatever the entry's `auto_mode`:
+`crewlet validate`, a boot, an apply and a
 config write answer with the entry's `run_in` path, and `crewlet llm doctor` reports
 it under `executor` as a problem. Run the engine as a non-root user (the container
 image already does). An OpenCode entry is not

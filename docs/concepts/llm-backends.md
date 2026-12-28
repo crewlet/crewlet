@@ -337,10 +337,11 @@ providers:
                                      #   copilot only, refused on every other harness, and
                                      #   while a seat that can launch on the entry has no
                                      #   turn cap). See "Workflows"
-      auto_mode: false               # optional: the harness's own auto mode in its executor
+      auto_mode: true                # optional: the harness's own auto mode in its executor
                                      #   runs, which refuses a step nobody asked for or
-                                     #   allowed (default off: every step is taken unasked;
-                                     #   claude-code only). See "Auto mode"
+                                     #   allowed (default on for claude-code, the only
+                                     #   harness that takes it; false: every step is taken
+                                     #   unasked). See "Auto mode"
       run_in: ""                     # where a seat's executor runs on this entry (a harness
                                      #   with a runner only): direct | container | kubernetes. Empty
                                      #   = providers.sandbox.default_run_in — see "Where the
@@ -633,17 +634,20 @@ of 6 with four agents at work, 23,055 of 25,105).
 
 ### Auto mode
 
-`auto_mode: true` on an entry has its executor runs work in Claude Code's
+A Claude Code entry's executor runs work in its
 [auto mode](https://code.claude.com/docs/en/permission-modes#eliminate-prompts-with-auto-mode):
 before a step that reaches past reading and the checkout's own files, a model of
 Anthropic's reads the conversation, and refuses a step that nobody asked for or
 allowed. A sub-agent's steps are reviewed like the run's own, whatever
-`permissionMode` its definition sets. It is **off unless turned on**: a run then takes
-every step unasked, and its [cell](code-sandbox.md#where-a-run-happens) is what bounds
-it. To turn it on for one seat, give it an entry of its own. In the dashboard it is a
-switch on the model's Limits
+`permissionMode` its definition sets. It is **on unless the entry turns it off**, as in a
+session a person starts. With `auto_mode: false` a run takes every step unasked, and its
+[cell](code-sandbox.md#where-a-run-happens) alone bounds it. To turn it off for one seat,
+give it an entry of its own. In the dashboard it is a switch on the model's Limits
 ([Settings › Models & Fleets](#managing-models-from-the-dashboard)). Every other harness
-refuses the field, an admission rule like `effort`'s.
+refuses `auto_mode: true`, an admission rule like `effort`'s.
+
+Anthropic's service makes the review as part of the run's own requests and
+[charges nothing for it](https://code.claude.com/docs/en/auto-mode-classifier-billing).
 
 **Whose words count.** Nobody types to a run, so its reviewer is told who its user is
 ([ADR-4048](../../adr/4048-a-harness-that-reviews-its-agents-steps-is-told-whose-words-count.md)):
@@ -675,14 +679,17 @@ shown outside. The code hosts the seat is signed in to are named as the company'
 **Where nothing can review it, the run takes every step unasked**, and its report says
 so and why:
 
-- a Claude Code older than 2.1.345, or a model or a setting that has no auto mode, which
+- a Claude Code older than 2.1.345, a model that has no auto mode, or a setting that turns
+  it off (`disableAutoMode`, in a repository's settings where the run
+  [starts there](code-sandbox.md#a-claude-code-run-starts-in-a-checkout-its-seat-trusts)):
   Claude Code is asked before the run starts;
 - a gateway in front of the model that
   [passes no review on](https://code.claude.com/docs/en/auto-mode-classifier-billing#make-the-session-eligible),
-  which shows at the first step it refuses. Until 16 February 2027 Claude Code then asks a
-  model itself, on the entry's bill: Claude Sonnet 5, or the run's own model where the
-  gateway serves no Sonnet 5. So until then only a run whose `env` turns such requests off
-  (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`) goes unreviewed.
+  or a cloud provider that makes none yet, which shows at the first step it refuses. Until
+  16 February 2027 Claude Code then asks a model itself, on the entry's bill: Claude
+  Sonnet 5, or the run's own model where there is no Sonnet 5. So until then only a run
+  whose `env` turns such requests off (`CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`) goes
+  unreviewed; `auto_mode: false` spares the bill too.
 
 **A review that is only down is waited for.** A step it gives no verdict on is refused, and
 the agent may try it again; after
