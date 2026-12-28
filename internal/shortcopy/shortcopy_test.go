@@ -515,7 +515,7 @@ func shrinksBeside(t *testing.T, b streamCopy) {
 func TestCopiesInReadsTheEnginesReplicatedStreams(t *testing.T) {
 	t.Parallel()
 	stream := func(name, group string) server.StreamDetail {
-		return server.StreamDetail{Name: name, RaftGroup: group,
+		return server.StreamDetail{Name: name, RaftGroup: group, Created: noon.Add(-time.Hour),
 			Cluster: &server.ClusterInfo{RaftGroup: "S-1", Leader: "a", LeaderSince: &noon, Replicas: peers("b", "c")},
 			Config:  &server.StreamConfig{MaxAge: time.Minute, Retention: server.InterestPolicy},
 			State:   server.StreamState{Msgs: 5, FirstSeq: 2, LastSeq: 9, FirstTime: noon}}
@@ -532,7 +532,7 @@ func TestCopiesInReadsTheEnginesReplicatedStreams(t *testing.T) {
 	}
 	s := got["S"]
 	if !s.leads || s.leader != idOf("a") || s.group != "S-1" || len(s.members) != 3 || s.msgs != 5 || s.first != 2 || s.last != 9 ||
-		!s.firstAt.Equal(noon) || !s.at.Equal(info.Now) || s.server != info.ID || s.keepsFor != time.Minute || !s.dropsOnAcks {
+		!s.firstAt.Equal(noon) || !s.created.Equal(noon.Add(-time.Hour)) || !s.at.Equal(info.Now) || s.server != info.ID || s.keepsFor != time.Minute || !s.dropsOnAcks {
 		t.Errorf("S reads as %+v", s)
 	}
 	// A stream of one copy has no group and a leader all the same. One whose log closed while

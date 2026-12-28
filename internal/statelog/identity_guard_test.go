@@ -17,9 +17,9 @@ import (
 )
 
 // TestOnlyStreamCreatedAtReadsAStreamsCreationInstant fails when a non-test
-// file under internal/ or cmd/ but [allowedReader] reads the BROKER'S creation
-// instant rather than statelog.StreamCreatedAt (ADR-0083): such a reader passes
-// every test but a restore-shaped one. It flags an uncalled X.Created whose X
+// file under internal/ or cmd/ reads the BROKER'S creation instant, but in a
+// function of [allowedReads], rather than statelog.StreamCreatedAt (ADR-0083):
+// such a reader passes every test but a restore-shaped one. It flags an uncalled X.Created whose X
 // internal/sourcetree/decltype types as holding that field from one of
 // [streamInstantRoots], directly or promoted. A selector it cannot type, or
 // whose field it cannot find, FAILS: an absence gate that skipped what it
@@ -36,21 +36,23 @@ func TestOnlyStreamCreatedAtReadsAStreamsCreationInstant(t *testing.T) {
 			"certifying nothing. Check the module root and the internal/ and cmd/ walks",
 			found.candidates, found.selectors)
 	}
-	// An ABSENCE guard passes identically when its matcher goes inert; the
-	// one reader is KNOWN to read the field, so it must be seen.
-	if found.allowed == 0 {
-		t.Fatalf("found no read of a stream's creation instant in %s, the one reader "+
-			"allowed one. Either the walk has gone inert — and every verdict below is "+
-			"worthless — or statelog.StreamCreatedAt stopped reading the broker's instant "+
-			"for a stream carrying no stamp, in which case this guard's subject moved",
-			allowedReader)
+	// An ABSENCE guard passes identically when its matcher goes inert; each
+	// allowed reader is KNOWN to read the field, so it must be seen.
+	for _, reader := range slices.Sorted(maps.Keys(allowedReads)) {
+		if n := found.allowed[reader]; n != 1 {
+			t.Errorf("found %d read(s) of a stream's creation instant in %s, which is allowed "+
+				"one. With none, either the walk has gone inert — and every verdict here is "+
+				"worthless — or that function stopped reading it or moved: name it where it "+
+				"is now, or take it out of allowedReads", n, reader)
+		}
 	}
 	for _, h := range found.hits {
 		t.Errorf("%s:%d in %s reads %s.Created — a stream's creation instant as the "+
 			"broker reports it, which a snapshot restore moves.\n\tRead the stream's "+
 			"identity with statelog.StreamCreatedAt, which reads the instant the stream's "+
 			"creator stamped and falls back to this one only for a stream carrying none "+
-			"(ADR-0083)", h.file, h.line, h.fn, h.owner)
+			"(ADR-0083). internal/shortcopy's copiesIn reads it to know whether a stream's "+
+			"COPIES are other ones: an exception for that question, not for its package", h.file, h.line, h.fn, h.owner)
 	}
 	for _, u := range found.untyped {
 		t.Errorf("%s:%d in %s selects Created on %s, whose type this walk cannot "+
@@ -58,9 +60,8 @@ func TestOnlyStreamCreatedAtReadsAStreamsCreationInstant(t *testing.T) {
 			"Spell the value's type where it is declared, or teach this guard the shape",
 			u.file, u.line, u.fn, u.owner)
 	}
-	t.Logf("judged %d file(s) holding Created: %d selector(s), %d in %s; read %d "+
-		"package(s) on demand", found.candidates, found.selectors, found.allowed,
-		allowedReader, found.packages)
+	t.Logf("judged %d file(s) holding Created: %d selector(s), allowed %v; read %d "+
+		"package(s) on demand", found.candidates, found.selectors, found.allowed, found.packages)
 }
 
 // THE WALK, ON A TREE WHOSE VERDICT IS KNOWN: every shape a reader of a
@@ -102,8 +103,10 @@ func TestTheStreamInstantWalkJudgesAKnownTree(t *testing.T) {
 			}
 		}
 	}
-	if found.allowed != 1 {
-		t.Errorf("recognised %d read(s) in %s, want its 1", found.allowed, allowedReader)
+	for reader := range allowedReads {
+		if found.allowed[reader] != 1 {
+			t.Errorf("recognised %d read(s) in %s, want its 1", found.allowed[reader], reader)
+		}
 	}
 }
 
@@ -164,14 +167,17 @@ func TestEveryCreatedFieldOfTheNATSPackagesIsClassified(t *testing.T) {
 
 const (
 	identityModule = "github.com/crewlet/crewlet"
-	// allowedReader is the one file allowed to read the field: the reading
-	// every other consumer of a stream's identity goes through.
-	allowedReader = "internal/statelog/identity.go"
-
-	jetstreamPath = "github.com/nats-io/nats.go/jetstream"
-	natsPath      = "github.com/nats-io/nats.go"
-	serverPath    = "github.com/nats-io/nats-server/v2/server"
+	jetstreamPath  = "github.com/nats-io/nats.go/jetstream"
+	natsPath       = "github.com/nats-io/nats.go"
+	serverPath     = "github.com/nats-io/nats-server/v2/server"
 )
+
+// allowedReads are the functions allowed to read the field, as "file: function",
+// and what each asks of it.
+var allowedReads = map[string]string{
+	"internal/statelog/identity.go: StreamCreatedAt": "the reading every other consumer of a stream's identity goes through",
+	"internal/shortcopy/shortcopy.go: copiesIn":      "whether a stream's COPIES are other ones, which a restore makes them",
+}
 
 // streamInstantRoots are the types whose Created field is a stream's creation
 // instant as the broker reports it: the client's two views of a stream's
@@ -213,8 +219,8 @@ type streamInstantWalk struct {
 	// candidates is every file judged, and selectors every Created selector
 	// in them that is not a call.
 	candidates, selectors int
-	// allowed counts the reads in [allowedReader]: the one reader, recognised.
-	allowed int
+	// allowed counts the reads in each of [allowedReads], recognised.
+	allowed map[string]int
 	// packages is every package whose declarations were read.
 	packages int
 	hits     []streamInstantRead
@@ -234,7 +240,7 @@ type streamInstantRead struct {
 func streamInstantReads(t *testing.T, root string, dirs map[string]string) streamInstantWalk {
 	t.Helper()
 	w := decltype.New(root, identityModule, dirs)
-	var out streamInstantWalk
+	out := streamInstantWalk{allowed: map[string]int{}}
 	for _, sub := range []string{"internal", "cmd"} {
 		start := filepath.Join(root, sub)
 		if _, err := os.Stat(start); err != nil {
@@ -314,8 +320,8 @@ func judgeStreamInstants(w *decltype.World, path string, out *streamInstantWalk)
 					return true
 				}
 				read.owner = field.Owner.String()
-				if f.Rel == allowedReader {
-					out.allowed++
+				if reader := f.Rel + ": " + label; allowedReads[reader] != "" {
+					out.allowed[reader]++
 				} else {
 					out.hits = append(out.hits, read)
 				}

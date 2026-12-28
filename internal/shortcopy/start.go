@@ -95,7 +95,7 @@ func BeforeStart(ctx context.Context, storeDir, self string, join Join) (clean b
 		} else if !isKnown {
 			continue
 		}
-		k.Group, k.Held, k.Members = was.Group, &was.counts, was.Members // Newer than the last look's.
+		k.Group, k.Created, k.Held, k.Members = was.Group, was.Created, &was.counts, was.Members // Newer than the last look's.
 		short[stream] = k
 	}
 	unnoted := func(err error) {
@@ -151,7 +151,7 @@ func fill(storeDir string, self peerID, short map[string]known, kept []*aside, a
 		var a *aside
 		if k.Why = f.why; f.may {
 			k.Members = f.members
-			a, k.Why = k.empty(storeDir, olds, needs+int64(f.leader.bytes), now)
+			a, k.Why = k.empty(storeDir, olds, f.leader, needs+int64(f.leader.bytes), now)
 		}
 		if a == nil {
 			log.Warn("stream_copy_left_short", "stream", stream, "why", k.Why,
@@ -168,9 +168,9 @@ func fill(storeDir string, self peerID, short map[string]known, kept []*aside, a
 
 // empty sets the copy aside, needs bytes being what the volume has to have free, and answers
 // why it didn't.
-func (k known) empty(storeDir string, olds []*aside, needs int64, now time.Time) (*aside, string) {
+func (k known) empty(storeDir string, olds []*aside, leader streamCopy, needs int64, now time.Time) (*aside, string) {
 	begun := func(a *aside) bool { return a.used }
-	if why := refusal(slices.DeleteFunc(slices.Clone(olds), begun)); why != "" {
+	if why := refusal(slices.DeleteFunc(slices.Clone(olds), begun), leader); why != "" {
 		return nil, why
 	}
 	free, err := machine.FreeBytes(storeDir)
