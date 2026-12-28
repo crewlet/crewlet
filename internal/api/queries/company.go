@@ -355,25 +355,6 @@ func (s Sources) integrations(ctx context.Context, _ Params) (any, error) {
 		add("meta_ads", m.Enabled, nil, map[string]any{"app_id": m.AppID, "business_id": m.BusinessID,
 			"tokens": tokens, "ad_accounts": len(m.AdAccounts), "permissions": metaads.Catalog().Permissions})
 	}
-	if in.AdMob != nil {
-		// NO SECRET: the OAuth client's public ID, the accounts the company
-		// narrows agents to, and its catalog's roles with what each allows.
-		var client string
-		if in.AdMob.OAuth != nil {
-			client = in.AdMob.OAuth.ClientID
-		}
-		add("admob", in.AdMob.Enabled, nil, map[string]any{"client_id": client, "accounts": in.AdMob.Accounts,
-			"roles": growthRoles("admob")})
-	}
-	if in.AdSense != nil {
-		// AdMob's shape: the client's public ID, the accounts, and the roles.
-		var client string
-		if in.AdSense.OAuth != nil {
-			client = in.AdSense.OAuth.ClientID
-		}
-		add("adsense", in.AdSense.Enabled, nil, map[string]any{"client_id": client,
-			"accounts": in.AdSense.Accounts, "roles": growthRoles("adsense")})
-	}
 	if in.GooglePlay != nil {
 		// NO SECRET: the apps, developer accounts and reports buckets the
 		// company names, and its catalog's permissions with what each allows.

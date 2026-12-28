@@ -32,20 +32,18 @@ func ConsentParams() url.Values {
 		"include_granted_scopes": {"false"}}
 }
 
-// Consent is one Google product that refuses service accounts, so the company
-// reaches it through a person's consent grant, sealed and renewed by the
-// engine (ADR-0178); or one whose seats sign in as their own identities
-// (Play), where the grant is an admin's that only adds each seat's identity at
-// the product and signs no seat's call.
+// Consent is one Google product with a person's consent grant, sealed and
+// renewed by the engine (ADR-0178): an admin's at a product whose seats sign
+// in as their own identities (Play), which only adds each seat's identity
+// there and signs no seat's call.
 type Consent struct {
 	// Kind is the product's integration kind, and its grant's name.
 	Kind integration.Kind
 
-	// Name is what a person calls it ("AdSense").
+	// Name is what a person calls it ("Google Play").
 	Name string
 
-	// Scopes is the set of scopes a sign-in asks for under c, each in full:
-	// what the seats' levels need now (reading alone, or changes too). The
+	// Scopes is the set of scopes a sign-in asks for under c, each in full. The
 	// grant is kept only as exactly that set, so Google's granular consent
 	// can never grant part of it.
 	Scopes func(c *config.Company) []string

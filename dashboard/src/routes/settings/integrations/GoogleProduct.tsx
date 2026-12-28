@@ -58,12 +58,7 @@ export function GoogleAction({
       link
     );
   }
-  const held =
-    model.managed ??
-    row.tool.blocked ??
-    (row.signIn?.required && !place.clientSet
-      ? "Add the Google sign-in client first, on the Google page."
-      : undefined);
+  const held = model.managed ?? row.tool.blocked;
   const on = (
     <Button
       size="small"
@@ -129,39 +124,16 @@ export function GoogleStepCallout({ row, place }: { row: GoogleProductRow; place
       </Callout>
     );
   }
-  if (row.state !== "needs_you" || !row.next || row.next.kind === "issue") return null;
-  switch (row.next.kind) {
-    case "client":
-      return (
-        <Callout
-          variant="warning"
-          title="Add the Google sign-in client"
-          action={there("Add it in Google", { edit: "client", product: row.kind })}
-        >
-          {name} is reached through a Google sign-in, set up once for every Google product.
-        </Callout>
-      );
-    case "sign_in":
-      return (
-        <Callout
-          variant="warning"
-          title="Sign in with Google"
-          action={there("Open Google", { product: row.kind })}
-        >
-          {name} is reached through a person's Google sign-in, made on the Google page.
-        </Callout>
-      );
-    case "reader":
-      return (
-        <Callout
-          variant="warning"
-          title="Add the company reader"
-          action={there("Show me how", { product: row.kind })}
-        >
-          {name} does not list the company reader yet; it is added once, at its read role.
-        </Callout>
-      );
-  }
+  if (row.state !== "needs_you" || row.next?.kind !== "reader") return null;
+  return (
+    <Callout
+      variant="warning"
+      title="Add the company reader"
+      action={there("Show me how", { product: row.kind })}
+    >
+      {name} does not list the company reader yet; it is added once, at its read role.
+    </Callout>
+  );
 }
 
 /** The row back to Google, under a product's own settings. */

@@ -45,9 +45,4 @@ export function capWords(kind: string, product: string): CapWords {
 export const SPEND_PRODUCTS: ReadonlySet<string> = new Set(["meta_ads"]);
 
 /** The marketing, growth and app store products, each drawn with its connections, roles and figures. */
-export const GROWTH_PRODUCTS: ReadonlySet<string> = new Set([
-  "meta_ads",
-  "adsense",
-  "admob",
-  "google_play",
-]);
+export const GROWTH_PRODUCTS: ReadonlySet<string> = new Set(["meta_ads", "google_play"]);

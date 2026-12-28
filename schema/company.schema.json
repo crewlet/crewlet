@@ -18,110 +18,6 @@
         "null"
       ]
     },
-    "AdMob": {
-      "additionalProperties": false,
-      "properties": {
-        "accounts": {
-          "description": "Publisher IDs agents may be given (pub- and 16 digits), at most 50. Absent: every AdMob account the person who signs in reaches. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "approvers": {
-          "description": "Handles of human seats an agent's admin acts are routed to first. Only an administrator answers one, at a fresh step-up; without approvers every administrator is asked. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on. Needs the company's own OAuth client (integrations.google_cloud.sign_in_client, or oauth here) and a person's Google sign-in, made on the Google page.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "oauth": {
-          "$ref": "#/$defs/GoogleOAuthClient",
-          "description": "The OAuth client AdMob alone signs in as, in place of integrations.google_cloud.sign_in_client. Optional."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "AdSense": {
-      "additionalProperties": false,
-      "properties": {
-        "accounts": {
-          "description": "Publisher IDs agents may be given (pub- and 16 digits), at most 50. Absent: every AdSense account the person who signs in reaches. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "approvers": {
-          "description": "Handles of human seats an agent's public and admin acts are routed to first. Only an administrator answers one, at a fresh step-up; without approvers every administrator is asked. Optional.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Turn the integration on. Needs the company's own OAuth client (integrations.google_cloud.sign_in_client, or oauth here) and a person's Google sign-in, made on the Google page.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "oauth": {
-          "$ref": "#/$defs/GoogleOAuthClient",
-          "description": "The OAuth client AdSense alone signs in as, in place of integrations.google_cloud.sign_in_client. Optional."
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "Advisor": {
       "additionalProperties": false,
       "properties": {
@@ -1862,7 +1758,7 @@
         },
         "sign_in_client": {
           "$ref": "#/$defs/GoogleOAuthClient",
-          "description": "The company's own OAuth client (a Web application, in a Google Cloud project it controls) every Google sign-in is made as: AdMob's and AdSense's, and the admin sign-in of Google Play. A product's own oauth overrides it for that product. Optional."
+          "description": "The company's own OAuth client (a Web application, in a Google Cloud project it controls) Google Play's admin sign-in is made as. Google Play's own oauth overrides it. Optional."
         }
       },
       "type": [
@@ -1929,7 +1825,7 @@
           ]
         },
         "client_secret": {
-          "description": "The OAuth client's secret, usually ${GOOGLE_OAUTH_CLIENT_SECRET}; shown back as __redacted__. Every consent product signing in as this client may name the same variable.",
+          "description": "The OAuth client's secret, usually ${GOOGLE_OAUTH_CLIENT_SECRET}; shown back as __redacted__.",
           "type": [
             "string",
             "number",
@@ -2268,14 +2164,6 @@
         "$ref": "#/$defs/Connection"
       },
       "properties": {
-        "admob": {
-          "$ref": "#/$defs/AdMob",
-          "description": "AdMob: agents read and change app monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."
-        },
-        "adsense": {
-          "$ref": "#/$defs/AdSense",
-          "description": "AdSense: agents read and change website monetization through one Google sign-in by a person who manages the account, made as the company's own OAuth client. Absent = disabled."
-        },
         "atlassian": {
           "$ref": "#/$defs/Atlassian",
           "description": "Atlassian organization and its unscoped API key, used to create one service account per agent. Absent = accounts are made by hand."
@@ -4000,92 +3888,6 @@
         "null"
       ]
     },
-    "RoleAdMob": {
-      "additionalProperties": false,
-      "properties": {
-        "accounts": {
-          "description": "Publisher IDs this agent may reach, within integrations.admob.accounts when that is set. Required when the agent is on.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent may reach AdMob.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): accounts, apps, ad units, mediation and reports. operate: also creates apps, ad units and mappings, and changes mediation groups and A/B experiments, at once. administer: also asks an administrator to approve what cannot be undone: linking an app to its store listing, removing a mediation line.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
-    "RoleAdSense": {
-      "additionalProperties": false,
-      "properties": {
-        "accounts": {
-          "description": "Publisher IDs this agent may reach, within integrations.adsense.accounts when that is set. Required when the agent is on.",
-          "items": {
-            "type": [
-              "string",
-              "number",
-              "boolean",
-              "null"
-            ]
-          },
-          "type": [
-            "array",
-            "null"
-          ]
-        },
-        "enabled": {
-          "description": "Whether this agent may reach AdSense.",
-          "pattern": "^(?:y|Y|yes|Yes|YES|n|N|no|No|NO|on|On|ON|off|Off|OFF)$",
-          "type": [
-            "boolean",
-            "string",
-            "null"
-          ]
-        },
-        "level": {
-          "description": "read (the default): accounts, sites, ad clients, ad units, channels, alerts, policy issues, payments, ad code and reports. operate: also creates ad units and custom channels and renames, archives or turns them on at once, and asks an administrator to approve a live ad unit's size or type, or a site's review. administer: also asks an administrator to approve what cannot be undone: deleting a custom channel, a platform's sub-accounts, their sites and events, and moving a site to another revenue group.",
-          "enum": [
-            "read",
-            "operate",
-            "administer",
-            "",
-            null
-          ]
-        }
-      },
-      "type": [
-        "object",
-        "null"
-      ]
-    },
     "RoleAvatar": {
       "additionalProperties": false,
       "properties": {
@@ -4398,14 +4200,6 @@
         "$ref": "#/$defs/RoleConnection"
       },
       "properties": {
-        "admob": {
-          "$ref": "#/$defs/RoleAdMob",
-          "description": "This seat's AdMob access: whether it is on, its level and its publisher accounts."
-        },
-        "adsense": {
-          "$ref": "#/$defs/RoleAdSense",
-          "description": "This seat's AdSense access: whether it is on, its level and its publisher accounts."
-        },
         "confluence": {
           "$ref": "#/$defs/RoleConfluence",
           "description": "This seat's Confluence access: whether it is on, its space role and its spaces."

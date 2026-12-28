@@ -78,15 +78,14 @@ func TestEveryLevelNeedsARoleTheProductHas(t *testing.T) {
 }
 
 // THE ACCESS LOG SAYS WHOSE IDENTITY SIGNED A GOOGLE CALL, as the client
-// says it: the seat's own for a product's client, the company's for a reader
-// client, and nobody's for a consent product, whose lane offers no seat
-// identity.
+// says it: the seat's own for a product's client, and the company's for a
+// reader client.
 //
 // Mutation: leave the record's signer unset, and every record names nobody.
 func TestAGoogleCallIsRecordedAsSignedByItsClientsIdentity(t *testing.T) {
 	t.Parallel()
 	call := growth.Call{Tool: "google_play_read", Handle: "mobile-lead"}
-	for _, signer := range []growth.Signer{growth.SignerOwn, growth.SignerCompany, ""} {
+	for _, signer := range []growth.Signer{growth.SignerOwn, growth.SignerCompany} {
 		c := &googlegrowth.Client{Kind: "google_play", Signer: signer}
 		if got := c.Record(call, googlegrowth.Request{}, growth.ClassRead).Signer; got != signer {
 			t.Errorf("a client signing as %q records %q", signer, got)

@@ -504,7 +504,7 @@ func TestTheCatalogHoldsTheMatrixAndItsDecisions(t *testing.T) {
 		"no rule names": {[]growth.Change{{Field: "smart_promotion_type", After: "x"}}, growth.ClassSpend},
 		"a cap removed": {[]growth.Change{{Field: "spend_cap", Before: "100", After: "0"}}, growth.ClassSpend},
 	} {
-		if got := growth.Classify(update, tc.ch); got != tc.want {
+		if got := growth.Classify(update, tc.ch, nil); got != tc.want {
 			t.Errorf("campaign.update %s is %s, want %s", name, got, tc.want)
 		}
 	}

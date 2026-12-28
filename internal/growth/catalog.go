@@ -104,13 +104,11 @@ type Change struct {
 // over its changes, and op's own class for a write that names no field. A
 // field no rule names takes the highest class op's rules give, so a field
 // spelled otherwise or added by the vendor never lowers a write.
-func Classify(op Operation, changes []Change) Class { return ClassifyIn(op, changes, nil) }
-
-// ClassifyIn is [Classify] with the target's states as holds reads them: the
-// first of op's States that holds replaces its class, the class of every field
-// no rule names too, and a field's While lowers it. A nil holds holds no
-// state, the stricter reading.
-func ClassifyIn(op Operation, changes []Change, holds func(state string) bool) Class {
+//
+// holds reads the target's states: the first of op's States that holds replaces
+// its class, the class of every field no rule names too, and a field's While
+// lowers it. A nil holds holds no state, the stricter reading.
+func Classify(op Operation, changes []Change, holds func(state string) bool) Class {
 	in := func(state string) bool { return holds != nil && holds(state) }
 	base := op.Class
 	state := slices.IndexFunc(op.States, func(s StateRule) bool { return in(s.When) })
@@ -507,7 +505,7 @@ func (c Catalog) validateAbove(t Tool, bad func(string, ...any)) {
 
 // wordsOf is text cut into the words a tool's name is made of, joined across
 // a hyphen where hyphened is set, as a class's word is ("admin-class"): a
-// name beside a hyphen ("admob_admin-made") is still the name.
+// name beside a hyphen ("meta_ads_admin-made") is still the name.
 func wordsOf(text string, hyphened bool) []string {
 	return strings.FieldsFunc(text, func(r rune) bool {
 		return r != '_' && (!hyphened || r != '-') && (r < 'a' || r > 'z') && (r < '0' || r > '9')

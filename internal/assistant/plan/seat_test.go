@@ -9,8 +9,6 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/crewlet/crewlet/internal/admob"
-	"github.com/crewlet/crewlet/internal/adsense"
 	"github.com/crewlet/crewlet/internal/assistant/plan"
 	"github.com/crewlet/crewlet/internal/assistant/wire"
 	"github.com/crewlet/crewlet/internal/assistantdomain"
@@ -165,8 +163,6 @@ func guides() []plan.Input {
 	return []plan.Input{
 		play(), seated(plan.SeatRead{Identity: invited("none", "")}), seat, playSeat(plan.SeatRead{}),
 		loungeSeat(plan.SeatRead{}),
-		in("admob", admob.Guide(), admob.Requirements(nil)),
-		in("adsense", adsense.Guide(), adsense.Requirements(nil)),
 		in("ssh", ssh.Guide(), ssh.Requirements(nil, nothing)),
 		in("shop", setup.Guide{Prepare: shopGuide()}, shopForm("", "")),
 		in("meta_ads", metaads.Guide(), metaads.Requirements(nil, nothing)),

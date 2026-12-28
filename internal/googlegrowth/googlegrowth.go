@@ -1,18 +1,9 @@
-// Package googlegrowth is what every Google growth product shares on top of the
+// Package googlegrowth is what a Google growth product takes on top of the
 // growth framework (internal/growth; ADR-0170, ADR-0171): a vendor request
 // built from a catalog operation, sent as a seat's own Google growth identity
-// (internal/googleauth, ADR-0172), held to its target's live state, and
-// recorded on the access log. Each product keeps its catalog, its scope (the
-// apps or publisher accounts a seat names), its tool words and how it shapes
-// an answer.
-//
-// # A consent product sends as the company's grant
-//
-// Google refuses service accounts at AdSense and AdMob, so their calls go as
-// the company's consent grant ([Client.Grant]): one token every seat shares,
-// renewed once where Google answers 401, on the same call path as a seat's
-// ([googleauth.Transport]). Nothing at Google then tells two seats apart, so
-// the product holds each seat to its level and scope alone.
+// (internal/googleauth, ADR-0172), and recorded on the access log. The product
+// keeps its catalog, its scope (the apps a seat names), its tool words, how it
+// holds a write to its target's live state and how it shapes an answer.
 //
 // # A seat's own identity at the product
 //
@@ -29,42 +20,30 @@
 //
 // # A request addresses its operation's resource and nothing else
 //
-// [NewRequest] fills an operation's `{name}` path parameters with IDs alone
-// and refuses one its path does not name, so a call can never reach another
-// resource than the one its operation names, and the host is the catalog's,
-// so a seat's token only goes to Google.
+// [NewRequest] fills an operation's `{name}` path parameters by the product's
+// rule and refuses one its path does not name, so a call can never reach
+// another resource than the one its operation names, and the host is the
+// catalog's, so a seat's token only goes to Google.
 //
-// # A write is classed as Google reads it
+// # A change is read as Google reads it
 //
 // Google takes a field by its lowerCamel JSON name or its proto name, in the
 // body and in the update mask (`updateMask` or `update_mask`), so
-// [Request.Changes] reads a field's value in either spelling and
-// [Held.Class] classes it by the lowerCamel name a catalog's rules use, while
-// a card and a record show the request as written; a body naming one field in
-// two spellings with two values is read as neither value, which no rule
-// lowers. A `*` mask replaces the whole resource, so it changes every field
-// the target holds as well as the body's.
+// [Request.Changes] reads a field's value in either spelling, while a card and
+// a record show the request as written; a body naming one field in two
+// spellings with two values is read as neither value. A `*` mask replaces the
+// whole resource, so it changes every field the target holds as well as the
+// body's.
 //
 // # A held call binds to what a person saw
 //
 // [Request.Digest] is the SHA-256 of the exact request and of its target's
-// before-state. [Client.Apply] records the administrator's answer first and
-// acts only on the act's one answer; then, under the account's apply lease
-// and within growth.ApplyBound, it reads the target again and sends nothing
-// where the digest moved or the product's last check refuses it (a spend's
-// caps), recording the outcome: applied, void, or failed with a closed
-// reason. A write that went unanswered may have reached Google, so its
-// outcome is unknown, never "unavailable" ([FailureOf]). A failure before the
-// change left (the lease, the read again, the last check, its context's end)
-// changed nothing: it answers [growth.ErrNotSent], and an answer lost there
-// is recorded timed out at a deadline and unavailable otherwise, never
-// unknown.
-//
-// A call that says a change to its target rather than the whole of it (an
-// owner added to a list Google takes whole) is made from the before-state the
-// binding holds ([Request.Shape]): read once, under the lease, so no other
-// change is overwritten, and a state the change no longer applies to is a
-// target that moved, void rather than failed.
+// before-state. [Client.Allow] records the administrator's answer first, and
+// the product acts only on the act's one answer. A write that went unanswered
+// may have reached Google, so its outcome is unknown, never "unavailable"
+// ([FailureOf]). A failure before the change left changed nothing: it is
+// recorded timed out at a deadline and unavailable otherwise, never unknown
+// ([StepFailure]).
 //
 // # Every act on the access log
 //
@@ -74,26 +53,16 @@
 // URI), or whose value is structured, goes as its digest and length, never as
 // itself; a field the log may not name is left out and counted
 // ([RecordChange]).
-//
-// # Credentials
-//
-// A secret an answer carries (a Measurement Protocol secret, a channel token)
-// is replaced before an agent reads it ([Client.Secrets], [Scrub]). A secret a
-// request carries is filled into its query only as it is sent
-// ([Request.Fill]), so no digest, card or record holds it, and a failed
-// request's error names its path alone (internal/googleauth).
 package googlegrowth
 
 import (
 	"bytes"
 	"cmp"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"maps"
-	"net/http"
 	"net/url"
 	"reflect"
 	"regexp"
@@ -108,7 +77,7 @@ import (
 
 // Request is one vendor call as the engine will send it: the operation, its
 // address with every path parameter filled, its query and body, and the
-// account or property it acts in, as the access log names it.
+// app it acts in, as the access log names it.
 type Request struct {
 	Op      growth.Operation
 	Address string
@@ -116,27 +85,8 @@ type Request struct {
 	Query   url.Values
 	// Params are the path parameters the call gave, by name.
 	Params map[string]string
-	// Header is what the API asks beyond the engine's own headers.
-	Header http.Header
-	// Account is set by the product: an app's package, a publisher;
-	// "" where the call acts in none, and the log then names its target.
+	// Account is set by the product: an app's package; "" where the call acts in none, and the log then names its target.
 	Account string
-	// Fill makes the query sent from Query, adding a credential only as the
-	// request is sent; nil sends Query. It reads nothing it changes.
-	Fill func(ctx context.Context, q url.Values) (url.Values, error)
-	// Diff, where set, is the product's reading of what the request changes
-	// on its target: for an update mask that is not the body's field names
-	// (a map entry's key, a snake_case path). Nil reads the mask ([Request.Changes]).
-	Diff func(before map[string]any) []growth.Change
-	// Raw marks a method answering google.api.HttpBody (a CSV report): its
-	// answer is {"contentType", "data"}, data the bytes Google sent as text.
-	Raw bool
-	// Shape makes the request sent from its target's before-state, where the
-	// call says a change to the target rather than the whole of it (owners
-	// added and removed, sent as the whole list), so the change is built on
-	// the state its approval binds; nil sends the request as built. A refusal
-	// is a state the change does not apply to.
-	Shape func(before []byte) (Request, error)
 }
 
 // pathParam is one `{name}` of an operation's path.
@@ -149,19 +99,14 @@ var idValue = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`
 func IDParam(_, value string) bool { return idValue().MatchString(value) }
 
 // NewRequest builds op's request from a call's path parameters, query and
-// body, every path parameter an ID ([IDParam]).
-func NewRequest(op growth.Operation, path, query map[string]string, body map[string]any) (Request, error) {
-	return NewRequestWith(op, path, query, body, IDParam)
-}
-
-// NewRequestWith is [NewRequest] with the product's own rule for what each
-// path parameter may hold (a site's URL, a sitemap's). Every `{name}` must be
-// given and is escaped into one path segment, and a value made only of dots is
-// refused whatever the rule says, since a dot segment would address the
-// resource above; a parameter the path does not name is refused, since a
-// product reads where a call acts from its parameters. A refused request
-// keeps its operation and body, for the record of it.
-func NewRequestWith(op growth.Operation, path, query map[string]string, body map[string]any,
+// body, with the product's own rule for what each path parameter may hold
+// ([IDParam] for an ID). Every `{name}` must be given and is escaped into one
+// path segment, and a value made only of dots is refused whatever the rule
+// says, since a dot segment would address the resource above; a parameter the
+// path does not name is refused, since a product reads where a call acts from
+// its parameters. A refused request keeps its operation and body, for the
+// record of it.
+func NewRequest(op growth.Operation, path, query map[string]string, body map[string]any,
 	valid func(name, value string) bool) (Request, error) {
 	var missing []string
 	named := map[string]bool{}
@@ -209,20 +154,6 @@ func (r Request) URL() string {
 // Reads reports whether the request changes nothing.
 func (r Request) Reads() bool { return r.Op.Class == growth.ClassRead }
 
-// Resource is the address of what a write acts on, for its before-state: the
-// path without its custom verb (`:archive`), or "" for a create and for a
-// custom verb on a collection (`properties:createRollupProperty`), which act
-// on nothing that one read returns. The verb is read off the operation's
-// template, since an ID may hold a colon itself.
-func (r Request) Resource() string {
-	verb := r.verb()
-	onCollection := verb != "" && !strings.HasSuffix(strings.TrimSuffix(r.Op.Path, ":"+verb), "}")
-	if r.Op.Method == "POST" && (verb == "" || onCollection) {
-		return ""
-	}
-	return strings.TrimSuffix(r.Address, ":"+verb)
-}
-
 // verb is the operation's custom verb, "" where its path ends in a resource.
 func (r Request) verb() string {
 	last := r.Op.Path[strings.LastIndex(r.Op.Path, "/")+1:]
@@ -236,14 +167,9 @@ func (r Request) verb() string {
 // Changes is what the request changes on before, field by field, each named
 // and valued as the request writes it, so a card shows what Google receives:
 // the fields its update masks name, every field the body sets where it names
-// none, and for a `*` mask those and every field before holds; or its
-// product's own reading ([Request.Diff]). Values are read in either spelling
-// Google takes (package doc), and [Held.Class] classes each field by its
-// lowerCamel name.
+// none, and for a `*` mask those and every field before holds. Values are
+// read in either spelling Google takes (package doc).
 func (r Request) Changes(before map[string]any) []growth.Change {
-	if r.Diff != nil {
-		return r.Diff(before)
-	}
 	fields, masked := r.masked()
 	if !masked || slices.Contains(fields, "*") {
 		fields = slices.Collect(maps.Keys(r.Body))
@@ -288,10 +214,6 @@ func (r Request) masked() ([]string, bool) {
 	return out, len(out) > 0
 }
 
-// Field is a dotted field's value in the request's body, each key read in
-// either spelling Google takes (package doc), nil where it is absent.
-func (r Request) Field(field string) any { return Lookup(r.Body, field) }
-
 // LowerCamel is a dotted field path as Google's lowerCamel JSON names it:
 // `daily_export_enabled` is `dailyExportEnabled`, and a lowerCamel path is
 // itself.
@@ -326,7 +248,7 @@ func (conflict) MarshalJSON() ([]byte, error) { return []byte(`"(named twice, wi
 // Lookup is a dotted field's value in a JSON object, each key on its path
 // matched by its lowerCamel name and its value returned as written: a key
 // named in two spellings with two values is a [conflict], and the keys inside
-// the value (a Measurement Protocol event's own) are left as they are.
+// the value (a map's own) are left as they are.
 func Lookup(m map[string]any, field string) any {
 	var cur any = m
 	for _, part := range strings.Split(LowerCamel(field), ".") {
@@ -360,14 +282,6 @@ func (r Request) Digest(before []byte) string {
 		h.Write(part)
 	}
 	return hex.EncodeToString(h.Sum(nil))
-}
-
-// Subject names what the request decides, for joining one seat's repeats:
-// its operation, its address and the account it acts in, which an address
-// alone does not always name (a site given in the body).
-func (r Request) Subject(kind string) string {
-	sum := sha256.Sum256([]byte(kind + "\x00" + r.Op.ID + "\x00" + r.Address + "\x00" + r.AccountOrTarget()))
-	return hex.EncodeToString(sum[:])
 }
 
 // apiVersion is a path segment naming an API's version: v1, v1beta, v3alpha2.
@@ -405,28 +319,6 @@ func (r Request) Describe() string {
 	verb := cmp.Or(r.verb(), map[string]string{"POST": "create or run", "PATCH": "change", "PUT": "replace",
 		"DELETE": "delete"}[r.Op.Method])
 	return verb + " " + r.Op.Resource + " (" + r.Op.ID + ") on " + r.Target()
-}
-
-// withheld is what replaces a credential in an answer.
-const withheld = "[withheld by Crewlet]"
-
-// Scrub replaces every field named in secrets, at any depth.
-func Scrub(v any, secrets []string) any {
-	switch t := v.(type) {
-	case map[string]any:
-		for k, inner := range t {
-			if slices.Contains(secrets, k) {
-				t[k] = withheld
-				continue
-			}
-			t[k] = Scrub(inner, secrets)
-		}
-	case []any:
-		for i := range t {
-			t[i] = Scrub(t[i], secrets)
-		}
-	}
-	return v
 }
 
 // Compact is JSON as one line, for an answer.

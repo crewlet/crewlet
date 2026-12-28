@@ -16,8 +16,8 @@
   - `internal/spendguard.TestAnApplyReadsAndAppliesInsideTheLease`
   - `internal/agent/builtin.TestAHeldGrowthCallsAskIsRecordedOnceItIsHeld`
   - `internal/accessdomain.TestAGrowthActHoldsOneAnswerAndOneOutcome`
-  - `internal/googlegrowth.TestTwoAppliesOnOneTargetMakeOneCall`
-  - `internal/googlegrowth.TestAHeldCallsAnswerIsRecordedBeforeItActs`
+  - `internal/engine.TestTwoConnectionsToOneAccountWaitForEachOther`
+  - `internal/googlegrowth.TestAHeldCallActsOnlyOnItsOneAnswerRecordedFirst`
   - `internal/agent/builtin.TestAModulesCallIsHeldForAnAdministrator`
   - `internal/agent/builtin.TestAnAllowedCallIsMadeAsItWasRead`
   - `internal/agent/builtin.TestAnAllowedCallThatChangedIsNotMade`

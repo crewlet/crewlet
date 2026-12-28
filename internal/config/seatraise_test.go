@@ -88,8 +88,8 @@ func TestEveryListOfASeatBlockSaysWhatItsAbsenceReaches(t *testing.T) {
 			t.Errorf("seatListAbsence names %s, which no seat block holds", list)
 		}
 	}
-	if len(seen) < 10 {
-		t.Fatalf("found %d lists, so this sweep holds nothing", len(seen))
+	if len(seen) == 0 {
+		t.Fatal("found no list, so this sweep holds nothing")
 	}
 }
 
@@ -213,14 +213,12 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		return RoleIntegrations{SSH: &RoleSSH{Enabled: on, Level: level, Hosts: hosts}}
 	}
 	ssh := func(level string, hosts ...string) RoleIntegrations { return sshAt(yes(), level, hosts...) }
-	play := func(level string) RoleIntegrations {
-		return RoleIntegrations{GooglePlay: &RoleGooglePlay{Enabled: yes(), Level: level, Apps: []string{"com.acme.app"}}}
+	playIn := func(level string, apps ...string) RoleIntegrations {
+		return RoleIntegrations{GooglePlay: &RoleGooglePlay{Enabled: yes(), Level: level, Apps: apps}}
 	}
+	play := func(level string) RoleIntegrations { return playIn(level, "com.acme.app") }
 	meta := func(whole bool, accounts ...string) RoleIntegrations {
 		return RoleIntegrations{MetaAds: &RoleMetaAds{Enabled: yes(), BusinessResources: whole, AdAccounts: accounts}}
-	}
-	admob := func(accounts ...string) RoleIntegrations {
-		return RoleIntegrations{AdMob: &RoleAdMob{Enabled: yes(), Accounts: accounts}}
 	}
 	dns := SeatGrant{ID: "g1", Permission: "DNS Write", Scope: []string{"a.example.com"}}
 	wider := SeatGrant{ID: "g1", Permission: "DNS Write"}
@@ -271,11 +269,11 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		{"play raised", play("read"), play("operate"), "google_play.level level"},
 		{"play lowered", play("administer"), play("operate"), ""},
 		{"play its default written out", play(""), play("read"), ""},
+		{"play an app added", play("read"), playIn("read", "com.acme.app", "com.acme.shop"), "google_play.apps scope"},
 
 		{"meta what no ad account owns", meta(false, "act_1"), meta(true, "act_1"), "meta_ads.business_resources scope"},
 		{"meta its ad accounts alone", meta(true, "act_1"), meta(false, "act_1"), ""},
 		{"meta an ad account respelled", meta(false, "1"), meta(false, "act_1"), ""},
-		{"admob an account added", admob("pub-1"), admob("pub-1", "pub-2"), "admob.accounts scope"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

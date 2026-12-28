@@ -32,8 +32,6 @@ const SERVICES: BuiltInService[] = (["chat", "worklet", "doclet", "gitlet"] as c
 const GROWTH: [key: string, name: string, vendor: Vendor][] = [
   ["google_play", "Google Play", "google-play"],
   ["meta_ads", "Meta Ads Manager", "meta-ads"],
-  ["adsense", "AdSense", "google-adsense"],
-  ["admob", "AdMob", "google-admob"],
 ];
 const base = CATALOG.find((e) => e.key === "meta_ads")!;
 const EVERY: Entry[] = [
@@ -108,10 +106,9 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
     "every growth group under its heading at %ipx, each name whole beside its mark and its state",
     async (width) => {
       await mount(width, theme, EVERY, ATTENTION);
-      expect(drawn().slice(-3)).toEqual([
+      expect(drawn().slice(-2)).toEqual([
         ["Mobile apps", ["Google Play"]],
         ["Advertising", ["Meta Ads Manager"]],
-        ["Ad revenue", ["AdSense", "AdMob"]],
       ]);
       expect(overflowing(host!)).toEqual([]);
       for (const label of host!.querySelectorAll<HTMLElement>(".crewlet-directory__label")) {
@@ -140,10 +137,9 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
     "with this build's catalogue only the groups with a served product are drawn at %ipx",
     async (width) => {
       await mount(width, theme, CATALOG);
-      expect(drawn().slice(-3)).toEqual([
+      expect(drawn().slice(-2)).toEqual([
         ["Mobile apps", ["Google Play"]],
         ["Advertising", ["Meta Ads Manager"]],
-        ["Ad revenue", ["AdSense", "AdMob"]],
       ]);
       expect(overflowing(host!)).toEqual([]);
     },
