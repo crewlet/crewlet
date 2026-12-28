@@ -27,8 +27,7 @@ const (
 	answerWithin = 30 * time.Second
 )
 
-// ErrNone is a node that reads no list: its settings name none, or its engine
-// has no key to check one with.
+// ErrNone is a node whose settings say it reads no list.
 var ErrNone = errors.New("this node reads no list of modules")
 
 // Listing is what a page shows.
@@ -80,11 +79,7 @@ func NewReader(address string, keys []ed25519.PublicKey, from Registry) (*Reader
 	if at.Version == "" {
 		at.Version = Tag
 	}
-	// AN ADDRESS IS READ BEFORE THE KEYS ARE COUNTED, so a wrong one is said on
-	// an engine that has none too.
-	if len(keys) > 0 {
-		r.at = &at
-	}
+	r.at = &at
 	return r, nil
 }
 
