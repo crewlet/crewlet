@@ -221,7 +221,7 @@ func knowledgeResync(environ config.Source, args []string, stdout, stderr io.Wri
 	if err := client.patiently(knowledgeWait).get(context.Background(), "/knowledge/skills", &found); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "%s has %s: %s, and %s that are no skills.\n", found.Container, words.Count(found.Pages, "page", "pages"),
+	fmt.Fprintf(stdout, "%s has %s: %s, and %s without one.\n", found.Container, words.Count(found.Pages, "page", "pages"),
 		words.Count(len(found.Loaded), "tool skill", "tool skills"), words.Count(found.Ordinary, "page", "pages"))
 	for _, skill := range found.Loaded {
 		fmt.Fprintf(stdout, "  %-28s %s\n", skill.Key, skill.Title)

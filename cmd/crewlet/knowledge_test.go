@@ -42,7 +42,7 @@ func (n *wikiNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"error": string(code), "detail": detail})
 	}
 	if slices.Contains(n.down, what) {
-		refuse(http.StatusInternalServerError, httpjson.CodeInternal, "it broke")
+		refuse(http.StatusInternalServerError, httpjson.CodeInternalError, "it broke")
 		return
 	}
 	var answer any
@@ -58,7 +58,7 @@ func (n *wikiNode) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case what == "PUT /knowledge/pages":
 		var page publish.Page
 		if err := json.NewDecoder(r.Body).Decode(&page); err != nil {
-			refuse(http.StatusBadRequest, httpjson.CodeBadRequest, err.Error())
+			refuse(http.StatusBadRequest, httpjson.CodeInvalidBody, err.Error())
 			return
 		}
 		if slices.Contains(n.locked, page.Title) {
@@ -257,7 +257,7 @@ func TestKnowledgeResyncSaysWhatANodeReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "TS has 3 pages: 1 tool skill, and 1 page") || !strings.Contains(out, "deploy") {
+	if !strings.Contains(out, "TS has 3 pages: 1 tool skill, and 1 page without one.") || !strings.Contains(out, "deploy") {
 		t.Errorf("it says:\n%s", out)
 	}
 	n.loaded.Undecodable = []string{"Broken: it has no key"}
