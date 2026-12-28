@@ -74,8 +74,8 @@
 // AN OUTSIDER WHOM NO AGENT HAS ANSWERED NEVER GETS THE LAST OF ANYTHING. Everybody can
 // write, and with as many addresses as he likes, so what new writers use together has a
 // ceiling of its own: half of what may be received, half of the places for an answer, half of
-// the space, three wakes at a time for an agent. The company's own people, its systems and
-// whoever was answered before have the rest.
+// the space, three wakes at a time for an agent. The company's own people, the systems and sites
+// it listed and whoever was answered before have the rest.
 //
 // # Threads
 //

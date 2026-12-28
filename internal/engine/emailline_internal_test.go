@@ -158,10 +158,10 @@ func TestNewWritersNeverTakeTheLastSlotOrToken(t *testing.T) {
 }
 
 // WHO IS ASKING COUNTS BEFORE WHEN THEY CAME: what wants to leave and what the company's own
-// people write go first, then whoever was answered before and the company's systems, then new
-// writers, and among each whoever came first.
+// people write go first, then whoever was answered before and the systems and sites that the
+// company listed, then new writers, and among each whoever came first.
 //
-// Mutation: serve the line in the order they came, or a system as a stranger.
+// Mutation: serve the line in the order they came, or a system or a site as a stranger.
 func TestTheLineServesTheCompanysOwnFirst(t *testing.T) {
 	t.Parallel()
 	doc := strings.Replace(emailDoc, "big: {model: sonnet}", "big: {model: sonnet, max_concurrent: 1}", 1)
@@ -172,14 +172,15 @@ func TestTheLineServesTheCompanysOwnFirst(t *testing.T) {
 		c.in(t, "new", email.WhoOutsider, true)
 		c.in(t, "known", email.WhoOutsider, false)
 		c.in(t, "system", email.WhoSystem, true)
+		c.in(t, "site", email.WhoSite, true)
 		c.in(t, "colleague", email.WhoPerson, true)
 		c.out(t, "answer")
 		c.in(t, "colleague-2", email.WhoPerson, false)
-		for range 7 {
+		for range 8 {
 			big.goesOn(nil)
 		}
 		c.ends.Wait()
-		if got, want := big.had(), "first colleague answer colleague-2 known system new"; got != want {
+		if got, want := big.had(), "first colleague answer colleague-2 known system site new"; got != want {
 			t.Errorf("the model was asked for %q, want %q", got, want)
 		}
 	})

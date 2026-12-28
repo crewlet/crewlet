@@ -323,6 +323,17 @@ func threeStoppedEmailsShutAWriterOut(w *world) {
 	if r := shut(eve); r.May != email.MayYes {
 		w.Errorf("another domain is shut out with it: %+v", r)
 	}
+	// Whose domain a system or a site has written from is known by that alone.
+	for _, of := range []email.Party{system("bills"), site("shop.example")} {
+		w.accepted(w.take(fine(w.private(of, "maya"))))
+		at := of.Address.Domain()
+		for i := range 3 {
+			stop(outsider(fmt.Sprintf("n%d@%s", i, at)))
+		}
+		if r := shut(outsider("help@" + at)); r.May != email.MayYes {
+			w.Errorf("three strangers at a %s's domain shut it out: %+v", of.Who, r)
+		}
+	}
 
 	// Tim was shut out alone, at a domain that somebody knew. It stays so when nobody does
 	// any longer.
@@ -722,8 +733,10 @@ func everyLimitHolds(w *world) {
 		w.Error("the answer to a first email is in another thread")
 	}
 	w.written(w.unasked("ben", eve))
-	if s := w.write(w.unasked("maya", system("bills"))); s.State != "" || s.Reason != book.ReasonNotYours {
-		w.Errorf("an email to a system: %s", words(s))
+	for _, to := range []email.Party{system("bills"), site("shop.example")} {
+		if s := w.write(w.unasked("maya", to)); s.State != "" || s.Reason != book.ReasonNotYours {
+			w.Errorf("an email to a %s: %s", to.Who, words(s))
+		}
 	}
 }
 
