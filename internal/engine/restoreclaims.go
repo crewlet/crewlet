@@ -6,12 +6,11 @@ import (
 	"strconv"
 	"strings"
 
-	natsjs "github.com/nats-io/nats.go/jetstream"
-
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/topics"
@@ -77,28 +76,36 @@ func restoredEnd(ctx context.Context, broker *jetstream.Coordination, timing jsp
 
 	spec := entry.Domain.Stream()
 	end := statelog.Position{Stream: spec.Name, Generation: gen}
-	var ask []natsjs.StreamInfoOpt
-	opener, keeps := entry.Generation.GenerationSubject(1)
-	if keeps {
-		ask = append(ask, natsjs.WithSubjectFilter(topics.LogSubject(spec.SubjectPrefix, opener.Kind, ">")))
-	}
-	info, err := jsprovision.ReadWith(ctx, timing, func(ctx context.Context) (*natsjs.StreamInfo, error) {
-		stream, err := broker.JetStream().Stream(ctx, spec.Name)
-		if err != nil {
-			return nil, err
-		}
-		return stream.Info(ctx, ask...)
-	}, nil)
+	leader, err := jsapi.NewLeader(broker.JetStream(), spec.Name)
 	if err != nil {
 		return end, err
 	}
-	end.Seq = info.State.LastSeq
-	for subject := range info.State.Subjects {
-		n, err := strconv.ParseUint(subject[strings.LastIndex(subject, ".")+1:], 10, 32)
-		if err != nil {
-			return end, fmt.Errorf("the generation record %s names no generation: %w", subject, err)
+	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
+	defer cancel()
+	opener, keeps := entry.Generation.GenerationSubject(1)
+	if !keeps {
+		info, infoErr := leader.Info(ctx)
+		if infoErr != nil {
+			return end, infoErr
 		}
-		end.Generation = max(end.Generation, uint32(n))
+		end.Seq = info.State.LastSeq
+		return end, nil
 	}
+	opened := end.Generation
+	last, err := leader.SubjectsSince(ctx, topics.LogSubject(spec.SubjectPrefix, opener.Kind, ">"),
+		func(page map[string]uint64) error {
+			for subject := range page {
+				n, numErr := strconv.ParseUint(subject[strings.LastIndex(subject, ".")+1:], 10, 32)
+				if numErr != nil {
+					return fmt.Errorf("the generation record %s names no generation: %w", subject, numErr)
+				}
+				opened = max(opened, uint32(n))
+			}
+			return nil
+		})
+	if err != nil {
+		return end, err
+	}
+	end.Seq, end.Generation = last, opened
 	return end, nil
 }

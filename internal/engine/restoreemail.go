@@ -6,13 +6,12 @@ import (
 	"fmt"
 	"time"
 
-	natsjs "github.com/nats-io/nats.go/jetstream"
-
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/store"
@@ -94,17 +93,16 @@ func emailRestored(ctx context.Context, b *config.Bootstrap, broker *jetstream.C
 
 // emailOnRestoredLog is whether the restored log of emails has a record of the book.
 func emailOnRestoredLog(ctx context.Context, b *config.Bootstrap, broker *jetstream.Coordination) (bool, error) {
-	stream, book := emaildomain.Domain{}.Stream().Name, emaildomain.BookSubject().Wire()
-	info, err := jsprovision.ReadWith(ctx, jsprovision.Clustered(clusteredStream(b)).Timing(),
-		func(ctx context.Context) (*natsjs.StreamInfo, error) {
-			log, err := broker.JetStream().Stream(ctx, stream)
-			if err != nil {
-				return nil, err
-			}
-			return log.Info(ctx, natsjs.WithSubjectFilter(book))
-		}, nil)
+	timing := jsprovision.Clustered(clusteredStream(b)).Timing()
+	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
+	defer cancel()
+	log, err := jsapi.NewLeader(broker.JetStream(), emaildomain.Domain{}.Stream().Name)
 	if err != nil {
 		return false, fmt.Errorf("engine: read the restored log of emails: %w", err)
 	}
-	return info.State.Subjects[book] > 0, nil
+	held, err := log.Names(ctx, emaildomain.BookSubject().Wire())
+	if err != nil {
+		return false, fmt.Errorf("engine: read the restored log of emails: %w", err)
+	}
+	return held, nil
 }
