@@ -3,11 +3,14 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
@@ -113,6 +116,108 @@ func TestAReanchorAsksWhatAnotherNodeHadRead(t *testing.T) {
 			plan, err := p.Reanchor(t.Context(), ask)
 			if err != nil || len(plan.GivenUp) != 1 || plan.GivenUp[0].Node != n.node.Node.ID || plan.GivenUp[0].Seq != read {
 				t.Errorf("forced it gives up %+v (%v), want what %s had read up to %d", plan.GivenUp, err, n.node.Node.ID, read)
+			}
+		})
+	}
+}
+
+// ONE NODE'S ANSWER ENDS THE QUESTION OF ANOTHER that lost its database too: it takes the answered rows by itself,
+// though a node that asks takes no other snapshot, serves the log again, and asks no more, neither now nor started again.
+//
+// Mutations: call a record still lost to rows of a later generation; request no snapshot while the question is open.
+func TestAnAnswerEndsTheQuestionOfANodeThatTakesItsRows(t *testing.T) {
+	t.Parallel()
+	stream, tracker := worklet.Domain{}.Stream().Name, worklet.Domain{}.Name()
+	for name, asking := range map[string]bool{"on offer as it starts": false, "offered while it asks": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx, n, older := t.Context(), beforeACopy(t), filepath.Join(t.TempDir(), "older")
+			if err := os.CopyFS(older, os.DirFS(filepath.Dir(n.aged.Store.Path))); err != nil {
+				t.Fatal(err)
+			}
+			n.readsOn(t)
+			n.aged.Stream = n.node.Stream
+			p, back := bootNode(t, &n.aged, n.cfg)
+			waitUntil(t, 20*time.Second, "the peer to admit seats", hydrated(t, p))
+			waitApplied(t, p.core.Load().log.Domain(tracker))
+			stopNode(p, back)
+
+			// BOTH LOSE THEIR DATABASES, and the peer has an older one put back, or none.
+			n.brokerBack(t)
+			n.aged.Stream = n.node.Stream
+			n.drops(t, false)
+			replicated := store.ReplicatedPath(n.aged.Store.Path, n.aged.Store.ReplicatedPath)
+			n.removes(t, replicated)
+			if asking {
+				found, err := filepath.Glob(filepath.Join(older, filepath.Base(replicated)+"*"))
+				if err != nil || len(found) == 0 {
+					t.Fatalf("no older rows of the peer (%v)", err)
+				}
+				for _, file := range found {
+					if err := copyFile(filepath.Join(filepath.Dir(replicated), filepath.Base(file)), file); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			p, back = bootNode(t, &n.aged, n.cfg)
+			refusesTheTracker(t, p)
+			if p.core.Load().log.Domain(tracker).runner.LostRead() == nil {
+				t.Fatal("the peer asks nothing, so nothing was staged")
+			}
+			stopNode(p, back)
+
+			e, back := bootNode(t, &n.node, n.cfg)
+			view, err := e.ReanchorStatus(ctx, stream)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ask := ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true, Confirm: statelog.ConfirmationOf(view.CreatedAt)}
+			if plan, err := e.Reanchor(ctx, ask); err != nil || plan.Case != statelog.ReanchorLost {
+				t.Fatalf("the answer = %+v (%v), want case %s with the discard flag alone", plan, err, statelog.ReanchorLost)
+			}
+			waitUntil(t, 20*time.Second, "the answered node to admit seats", hydrated(t, e))
+			retitle(t, e, "op-answered", "t-1", "written since the answer")
+			e.core.Load().log.publishPositions(ctx)
+			answered := trackerStands(e).Generation
+			offered := snapshotOf(t, e, n.node.Node.ID)
+			stopNode(e, back)
+
+			if asking {
+				p, back = bootNode(t, &n.aged, n.cfg)
+				if p.core.Load().log.Domain(tracker).runner.LostRead() == nil {
+					t.Fatal("the peer asks nothing before it was offered the answered rows")
+				}
+				offered(back)
+			} else {
+				p, back = bootNodeWith(t, &n.aged, n.cfg, offered)
+			}
+			s := p.core.Load().log
+			waitUntil(t, 60*time.Second, "the peer to take the answered rows and ask no more", func() bool {
+				s.rejoinMu.Lock()
+				s.rejoinAfter = time.Time{} // it asks the fleet at each beat
+				s.rejoinMu.Unlock()
+				s.publishPositions(ctx)
+				running := s.Domain(tracker)
+				return running != nil && running.runner.Committed().Generation == answered && running.runner.LostRead() == nil
+			})
+			waitUntil(t, 20*time.Second, "the peer to admit seats again", hydrated(t, p))
+			if title := taskState(t, p, "t-1").title; title != "written since the answer" {
+				t.Fatalf("the peer reads %q, want what the answered node wrote", title)
+			}
+			retitle(t, p, "op-taken", "t-1", "written by the peer")
+			s.publishPositions(ctx)
+			known, err := statelog.ReadTo(ctx, s.db)
+			if word := known[stream]; err != nil || word.Asked || word.Stood.Generation != answered {
+				t.Fatalf("the peer's own database says %+v (%v), want no question and generation %d", word, err, answered)
+			}
+			if plan, err := p.Reanchor(ctx, ask); !errors.Is(err, statelog.ErrReanchorRefused) {
+				t.Fatalf("the peer is let open another generation: %+v (%v)", plan, err)
+			}
+			stopNode(p, back)
+			p, _ = bootNode(t, &n.aged, n.cfg)
+			asksNothing(t, p)
+			if at := trackerStands(p); at.Generation != answered {
+				t.Fatalf("started again, the peer stands at %s, want generation %d", at, answered)
 			}
 		})
 	}
