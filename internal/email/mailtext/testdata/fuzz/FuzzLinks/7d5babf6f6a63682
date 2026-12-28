@@ -1,0 +1,2 @@
+go test fuzz v1
+string("I.nom://b a.com-x a.com@\x14g :.|e+b@c.com 例。com/价www.a a.com점\xecc\x9c。x gailto:?to=a \x8a>tps:1.2.3.4/x]'a.com/y www.a :1.2.3.\x90\xecc\x9c")
