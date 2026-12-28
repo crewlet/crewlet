@@ -2970,6 +2970,9 @@ func (e *Engine) buildDispatcher(opts Options, backends *Backends) *Dispatcher {
 	if d.DelegatedRequests == nil {
 		d.DelegatedRequests = e.readDelegatedRequests
 	}
+	if d.StandingEmails == nil {
+		d.StandingEmails = e.standingEmails
+	}
 	if d.StaleWakes == nil {
 		d.StaleWakes = e.dropStaleWakes
 	}

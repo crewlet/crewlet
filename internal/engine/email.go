@@ -21,9 +21,11 @@ type emailPart struct {
 	loop   emailLoop   // what runs its workers (emailloop.go)
 	server emailServer // what its tests found, and so how its door stands (emailtests.go)
 
-	// workers and tests replace the lists below, for a test of the engine.
+	// workers, tests and book stand in for the lists below and for the company's book
+	// ([Engine.EmailBook]), for a test of the engine.
 	workers []emailWorker
 	tests   []emailTest
+	book    allEmails
 }
 
 // emailNeed is what has to hold for a worker to run.
@@ -80,7 +82,7 @@ func (e *Engine) emailWorkers() []emailWorker {
 	for _, t := range e.emailTests() {
 		workers = append(workers, e.emailAsker(t))
 	}
-	return workers
+	return append(workers, e.emailLoopWorker(e.emailLanes))
 }
 
 // emailTests is every test of a mail server, in the order a person reads them.

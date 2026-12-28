@@ -314,7 +314,8 @@ func (e *Engine) refreshParties(ctx context.Context, c *Company) {
 // revision that can disagree with [Engine.nativeParsers]. A native source
 // missing here reads every sender as an outside party, so a person's comment
 // wakes a seat that will not act for them; a test holds every native
-// parser's source to this list.
+// parser's source to this list. AN EMAIL'S IS NONE OF THEM: its senders are
+// addresses out in the world, and a colleague's names their seat as its writer.
 var firstPartySources = []string{worklet.Source, doclet.Source, chatlet.Source, gitlet.Source,
 	artifactsdomain.Source}
 
