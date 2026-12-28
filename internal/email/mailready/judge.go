@@ -57,13 +57,13 @@ type judge struct {
 
 // enter is the entries of a test as somebody is told to enter them.
 func (j judge) enter(test string) string {
-	var lines []string
+	var lines []words.Said
 	for _, e := range j.entries {
 		if e.Test == test {
-			lines = append(lines, "`"+e.String()+"`")
+			lines = append(lines, words.Said("`"+e.String()+"`"))
 		}
 	}
-	return strings.Join(lines, " or ")
+	return words.Or(lines)
 }
 
 // at is the name of a test's entry.
