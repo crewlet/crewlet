@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -170,5 +171,43 @@ func TestANameThatFitsNoCertificateSendsNothing(t *testing.T) {
 		if strings.HasSuffix(s.url, "/sessions") {
 			t.Errorf("it was sent %+v", s)
 		}
+	}
+}
+
+// A PART THAT NOT EVERY SUCH TEXT HAS IS LEFT OUT where it stands alone, in what signs a
+// request too. The text itself is not.
+func TestAPartThatATextHasNoneOfIsLeftOut(t *testing.T) {
+	const head = `headers: {X-Account: "{company.anchor.account}"}`
+	_, values := signingIn(t)
+	b := benchOf(t, strings.Replace(moduletest.Cloud, head, `headers: {X-Account: "{company.anchor}", X-Profile: "{company.anchor.profile}"}`, 1), values)
+	b.vendor.answer = func(w http.ResponseWriter, _ seen, _ int) {
+		fmt.Fprint(w, `{"token": "a", "session": {"id": "a", "key": "b", "token": "c"}}`)
+	}
+	signed := func() (*seen, error) {
+		before := len(b.vendor.requests())
+		_, err := b.tool(t, "list_servers", "ada", nil)
+		for _, s := range b.vendor.requests()[before:] {
+			if strings.HasSuffix(s.url, "/sessions") {
+				return &s, err
+			}
+		}
+		return nil, err
+	}
+	for anchor, want := range map[string]string{"acme:42:anchor/ab1": "", "acme:42:anchor/ab1/main": "main"} {
+		b.stored.set("company.anchor", anchor)
+		s, err := signed()
+		if err != nil || s == nil {
+			t.Fatalf("%s: %v", anchor, err)
+		}
+		if got, there := s.header["X-Profile"]; there != (want != "") || there && got[0] != want {
+			t.Errorf("%s is sent as the profile %q", anchor, got)
+		}
+	}
+	b.stored.set("company.anchor", nil)
+	if s, err := signed(); err == nil || s != nil {
+		t.Errorf("without an anchor it signs in as %+v, %v", s, err)
+	}
+	if missing, ok := errors.AsType[*module.Missing](b.absentAt("company.anchor.profile", b.values(t.Context(), nil, For{}))); !ok || missing.Place != "company.anchor.profile" {
+		t.Errorf("a part of a text that is not there is missing as %v", missing)
 	}
 }
