@@ -184,3 +184,23 @@ func equalClient(a, b notice.RegisteredClient) bool {
 	return a.Vendor == b.Vendor && a.ID == b.ID && a.Label == b.Label && slices.Equal(a.Uses, b.Uses) &&
 		a.Redirect == b.Redirect && a.At.Equal(b.At)
 }
+
+// THE APP A MODULE'S SIGN-IN IS MADE AS is a client that a person registered: once the
+// engine's address moved, its page is named, once for all that sign in as it.
+func TestTheRedirectNoticeNamesAModulesApp(t *testing.T) {
+	t.Parallel()
+	v := newClubVendor(t)
+	a, b, clock := clubNodes(t, v)
+	if clients, err := a.RegisteredClients(t.Context()); err != nil || len(clients) != 0 {
+		t.Fatalf("before anybody signed in the clients are %+v, %v", clients, err)
+	}
+	clubSignIn(t, v, a, b, "club")
+	clock.advance(time.Minute)
+	clubSignIn(t, v, a, b, "club_shop")
+	clients, err := a.RegisteredClients(t.Context())
+	want := []notice.ClientUse{{Name: "club_shop", Title: "Acme Club Shop"}, {Name: "club", Title: "Acme Club"}}
+	if err != nil || len(clients) != 1 || clients[0].Vendor != notice.VendorModule || clients[0].ID != "crewlet" ||
+		clients[0].Label != "Acme Club" || clients[0].Redirect != a.CallbackURL() || !slices.Equal(clients[0].Uses, want) {
+		t.Errorf("the clients are %+v, %v", clients, err)
+	}
+}
