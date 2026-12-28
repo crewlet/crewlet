@@ -297,7 +297,7 @@ func (v vendor) Open(_ context.Context, in seataccess.OpenInput) (seataccess.Ses
 		s.sender, s.asker, s.read, s.records = reads.Sender, reads.Asker, reads.Read, reads.Records
 		return s.opened(), nil
 	}
-	sender, err := v.caller(s.read, v.Stored(s.read))
+	sender, err := v.caller(s.read, v.Stored(s.read), nil)
 	if err != nil {
 		return nil, fmt.Errorf("connection: %s: %w", v.Name, err)
 	}
@@ -661,15 +661,18 @@ func (s *session) refusedFor(handle string, out seataccess.Observed, err error) 
 	}
 	s.silent = 0
 	refusal := &seataccess.Refusal{Actor: seataccess.ByYou}
+	_, over := errors.AsType[*call.Over](err)
 	switch {
 	case no.OfBase:
 		refusal.Said = s.Base.Module.Title + " does not take what Crewlet signs in with"
 		refusal.Remedy = "Repair the company's own setup of " + s.Base.Module.Title + " first"
+	case !over && no.Outcome == module.Refused && len(s.provedBy()) > 0:
+		out.CredentialGone, s.said[handle] = true, no.Says
+		return out, nil
+	case over || no.SignIn && (no.Outcome == module.Refused || no.Outcome == module.Forbidden):
+		refusal.Said = app + " does not let whoever signed in for the company look at its account"
+		refusal.Remedy = "Sign in again on the connection's own setup first"
 	case no.Outcome == module.Refused:
-		if len(s.provedBy()) > 0 {
-			out.CredentialGone, s.said[handle] = true, no.Says
-			return out, nil
-		}
 		refusal.Said = app + " does not take what Crewlet signs in with for it"
 		refusal.Remedy = "Repair the company's own setup first"
 	case no.Outcome == module.Forbidden:

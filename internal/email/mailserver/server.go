@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailread"
 	"github.com/crewlet/crewlet/internal/logging"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/walled"
 )
@@ -109,7 +110,7 @@ func New(o Options) *Server {
 	}
 	return &Server{names: asked, metrics: o.Metrics, command: WorkerCommand, limits: limits,
 		places: make(chan struct{}, atOnce), calls: map[int]context.CancelCauseFunc{}, name: o.Name, notHeld: o.NotHeld,
-		texts: texts{folder: o.Folder, most: mostTexts, each: textsOfNetwork, free: staysFree}}
+		texts: texts{folder: o.Folder, volume: machine.StatVolume, most: mostTexts, each: textsOfNetwork, free: staysFree}}
 }
 
 // Close ends every process with what goes on in it, and refuses every later call. Each talk says

@@ -193,7 +193,7 @@ func (t mailTalk) toAnswer(turn *turnctx.Turn) (email.Message, bool) {
 // shownToAgent is whether an agent may see what an email of its own conversations says: of
 // those that came, what the check let through, and of its own what has left. NOTHING of the
 // others is shown, neither the subject nor the name of a file: not of one that was refused, is
-// held, that a program sent, or that came back, and not that there is one.
+// held, is an automatic reply, or came back, and not that there is one.
 func shownToAgent(m email.Message) bool {
 	if m.Out {
 		return slices.Contains([]email.State{email.StateWaiting, email.StateDelivered, email.StateUndelivered,
@@ -280,8 +280,8 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 		return refused(tools.RefusalConflict, sentence(tool+": nothing was sent. You haven't read the email that you would answer.",
 			ifOffers(ctx, ReadEmailTool, "Read the conversation with "+ReadEmailTool+" first."))), nil
 	case in.Party.Who.Program():
-		return refused(tools.RefusalForbidden, tool+": nothing was sent. A system that the company listed sent this email, and "+
-			"nobody reads an answer to it."), nil
+		return refused(tools.RefusalForbidden, tool+": nothing was sent. A system or a site that the company listed sent this "+
+			"email, and nobody reads an answer to it."), nil
 	}
 	// A run that was asked for other words read its own first ones in a fence, and may send that
 	// along.

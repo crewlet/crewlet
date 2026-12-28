@@ -46,6 +46,13 @@ export const SETTINGS: readonly NodeSetting[] = [
   setting("api.port", { class: "person", type: "integer", minimum: 0, maximum: 65535 }),
   setting("api.auth.tokens", { class: "person", type: "array", items: "object", secret: true }),
   setting("stream.store_max_bytes", { type: "integer", minimum: 6 * 1024 ** 3 }),
+  setting("stream.replicas", {
+    class: "fleet",
+    how: "docs/guides/node-settings.md#settings-of-the-whole-fleet",
+    type: "integer",
+    minimum: 0,
+    maximum: 5,
+  }),
   setting("backup.interval"),
   setting("platform_mail.key", { class: "person", secret: true }),
 ];
@@ -55,6 +62,7 @@ const DEFAULTS: readonly NodeSettingInForce[] = [
   { path: "logging.stderr", value: true, from: "default" },
   { path: "stream.store_max_bytes", value: 10 * 1024 ** 3, from: "default" },
   { path: "backup.interval", value: "6h", from: "default" },
+  { path: "stream.replicas", value: 3, from: "fleet" },
 ];
 
 /** core-1 as it says what it runs with. */

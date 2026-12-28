@@ -1,6 +1,7 @@
 /**
  * `changes`: what changed under the company between two instants, newest first: its own
- * configuration, what each node runs on, each node's starts and what a person told it to do.
+ * configuration, what each node runs on, each node's starts, what a person told it to do and
+ * what the whole fleet has one value of.
  *
  * EXACTLY WHAT `internal/api/queries` SENDS, held there by
  * `TestAFindingsPageReadsWhatTheChangesAnswerSends` in both directions.
@@ -11,20 +12,24 @@ import type { Coverage } from "./coverage.ts";
 /**
  * `company`: a revision of the configuration began to serve. `node`: a node's release, a
  * setting of its own file, or a harness's release on it. `start`: a node started. `order`:
- * a person told a node to restart, to drain or to start.
+ * a person told a node to restart, to drain or to start. `fleet`: a person changed what the
+ * whole fleet has one value of.
  */
-type ChangeKind = "company" | "node" | "start" | "order";
+type ChangeKind = "company" | "node" | "start" | "order" | "fleet";
 
 export interface ChangeRow {
   /** The event it was read from. */
   id: string;
   at: string;
   kind: ChangeKind;
-  /** The node it happened on, "" for the configuration, which is every node's. */
+  /**
+   * The node it happened on, "" for the configuration and the fleet's settings, which are every
+   * node's.
+   */
   node: string;
   /**
-   * Who activated the revision or gave the order, and the revision's id, each "" for
-   * anything a node says of itself.
+   * Who activated the revision, gave the order or changed the fleet's settings, and the
+   * revision's id, each "" for anything a node says of itself.
    */
   author: string;
   revision: string;

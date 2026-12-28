@@ -55,8 +55,6 @@ var fates = map[email.State]fate{
 				return "a mail server took it and sent it back later, and gave no reason that Crewlet can read."
 			case WhyTried:
 				return "it was tried for days, and no mail server took it."
-			case WhyLeft:
-				return "it was for a colleague who has left the company since, or has another address."
 			case WhyUnfit:
 				return "Crewlet could not send it as it was written. That is no fault of theirs or yours."
 			}
@@ -68,8 +66,6 @@ var fates = map[email.State]fate{
 				return "nobody writes to this address again. If the work needs the email, look for the right address."
 			case WhySpam:
 				return "do not write the same again in other words, which makes it worse. If the work needs it, find another way."
-			case WhyLeft:
-				return "it is not sent again. If the work needs it, look for the colleague who needs it now, and write to them."
 			}
 			return "it is not sent again. If the work needs it, write a new one later, or find another way."
 		},
@@ -116,9 +112,15 @@ func Stopped(s email.Standing) string {
 
 // unchecked is whether no word of a check stopped an email, so that nothing is wrong with what it
 // says.
-func unchecked(why Why) bool { return why == WhySilent || why == WhyBroken }
+func unchecked(why Why) bool {
+	switch why {
+	case WhySilent, WhyBroken, WhyLeft, WhyUnread:
+		return true
+	}
+	return false
+}
 
-// checked is why the check held an email back.
+// checked is why an email was held back before any server got it.
 func checked(why Why) string {
 	if because := Asks(email.Word(why)); because != "" {
 		return because
@@ -130,6 +132,10 @@ func checked(why Why) string {
 		return "no check gave a word about it, and nothing leaves without one."
 	case WhyBroken:
 		return "it ended every server that was to check it."
+	case WhyLeft:
+		return "it is for a colleague, and nobody active in the company has this address any more."
+	case WhyUnread:
+		return "what it says, or what it answers, can't be read any more."
 	}
 	return "it holds something that must not leave."
 }

@@ -38,6 +38,7 @@ const (
 	proofField    = "email_proof"
 	originalField = "email_original"
 	taskField     = "email_task"
+	unreadField   = "email_unread"
 )
 
 // Parser turns one request into the wake of the agent it names. Where the company has no
@@ -157,6 +158,9 @@ func (r Request) metadata() map[string]string {
 	if r.Answer {
 		out[answerField] = "true"
 	}
+	if r.Unread {
+		out[unreadField] = "true"
+	}
 	if !r.AnswerBy.IsZero() {
 		out[answerByField] = r.AnswerBy.UTC().Format(time.RFC3339)
 	}
@@ -170,8 +174,10 @@ type About struct {
 	State    email.State
 	Rewrites int
 
-	Who           email.Who
-	Seat, Account string // of a person
+	Who email.Who
+	// Seat is what the company calls a person, a system or a site ([email.Party]), and Account
+	// whose the seat of a person was.
+	Seat, Account string
 }
 
 // AboutOf is what n is about, false where it is no email's wake.

@@ -417,6 +417,50 @@ func TestANoToOneLoginCutsNoOtherEmail(t *testing.T) {
 	})
 }
 
+// A SLOW RELAY KEEPS EVERY PLACE. It has the whole try the next time, as a slow receiver has. But no
+// email gets past it, so two places for whoever is behind it would leave the others to nobody.
+//
+// Mutation: count the receivers behind a slow relay as slow.
+func TestASlowRelayKeepsEveryPlace(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t, "node-a")
+		throughARelay(w.servers[0].e)
+		var all []string
+		var goesOn []func()
+		for i := range emailToAnybody {
+			domain := fmt.Sprintf("client-%d.example", i)
+			goesOn = append(goesOn, w.outside.hangs(w.outside.before, domain))
+			_, words := w.toDana(domain)
+			all = append(all, words)
+		}
+		w.sleeps(emailSlowTime + time.Second)
+		if busy := w.outside.atWork(); len(busy) != 0 {
+			t.Fatalf("premise: two minutes later the relay still has %q", busy)
+		}
+		for i := 0; len(w.outside.atWork()) < emailToAnybody; i++ {
+			if i == 60 {
+				t.Fatalf("within an hour a slow relay was asked for %q at once, want all %d", w.outside.atWork(), emailToAnybody)
+			}
+			w.sleeps(emailEvery)
+		}
+		w.sleeps(emailSlowTime + time.Second)
+		if busy := w.outside.atWork(); len(busy) != emailToAnybody {
+			t.Errorf("the next time %q have more than two minutes, want all %d", busy, emailToAnybody)
+		}
+		for _, on := range goesOn {
+			on()
+		}
+		synctest.Wait()
+		for _, words := range all {
+			if n := w.outside.has(words); n != 1 {
+				t.Errorf("%q arrived %d times", words, n)
+			}
+		}
+		w.holds()
+	})
+}
+
 // A NAME OR A PASSWORD THAT NOBODY STORED IS CALLED BY ITS NAME, and nobody logs in with half of them.
 //
 // Mutation: log in with what is there.

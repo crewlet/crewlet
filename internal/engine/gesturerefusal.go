@@ -7,9 +7,9 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// THE RETENTION GESTURES' REFUSALS, TOLD. A reanchor, a capacity change, its
-// abandonment and an exclusion are each refused with a [statelog.Told], written
-// where the refusal is decided: the sentence is what the route answers, the
+// THE RETENTION GESTURES' REFUSALS, TOLD. A reanchor, a retirement and a node's
+// gates are each refused with a [statelog.Told], written where the refusal is
+// decided: the sentence is what the route answers, the
 // error's text (which keeps what it stands on) what the route logs. An error a
 // gesture returns that is not a Told is a fault, which the route tells in its
 // own words.

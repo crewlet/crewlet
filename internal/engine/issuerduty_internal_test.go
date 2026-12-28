@@ -248,7 +248,7 @@ func TestTheLeaseOnAskingTheIssuerIsAWritingNodes(t *testing.T) {
 	if held, err := claim(ctx, true); err != nil || !held {
 		t.Fatalf("wanting it again it holds the lease %t (%v)", held, err)
 	}
-	holder.mode = statelog.ModeSeal
+	holder.mode = statelog.ModeMaintenance
 	if held, err := claim(ctx, true); err != nil || held {
 		t.Errorf("a holder that writes nothing any more holds it still: %t (%v)", held, err)
 	}

@@ -64,7 +64,7 @@ func whatHoldsAPlaceAlwaysGoes(w *world) {
 	if s := w.write(w.unasked("carl", person("cid"))); s.State != email.StateChecking || s.Room.May != email.MayLater || s.Room.Limit != book.LimitSent {
 		w.Errorf("with the day full it is saved, and waits: %s", words(s))
 	}
-	w.lost(errOf(w.book.Claim(w.Context(), second.ID, "early")), "an email that nobody waits for, on a full day")
+	w.lost(errOf(w.book.Claim(w.Context(), w.message(second.ID), "early")), "an email that nobody waits for, on a full day")
 	if m := w.message(second.ID); m.State != email.StateWaiting || !m.Due.Equal(w.time().Add(time.Hour)) {
 		w.Errorf("filled by answers still to come, it is %q and looked at again at %s", m.State, m.Due)
 	}
@@ -78,7 +78,7 @@ func whatHoldsAPlaceAlwaysGoes(w *world) {
 		w.Errorf("on a full day both answers go: %+v", u)
 	}
 	w.pass(time.Hour)
-	w.lost(errOf(w.book.Claim(w.Context(), second.ID, "early")), "one more on a day that is used up")
+	w.lost(errOf(w.book.Claim(w.Context(), w.message(second.ID), "early")), "one more on a day that is used up")
 	midnight := w.used("", book.CounterSent, "day").Until
 	if m := w.message(second.ID); !m.Due.Equal(midnight) {
 		w.Errorf("on a day that is used up it is looked at again at %s", m.Due)
@@ -322,6 +322,17 @@ func threeStoppedEmailsShutAWriterOut(w *world) {
 	}
 	if r := shut(eve); r.May != email.MayYes {
 		w.Errorf("another domain is shut out with it: %+v", r)
+	}
+	// Whose domain a system or a site has written from is known by that alone.
+	for _, of := range []email.Party{system("bills"), site("shop.example")} {
+		w.accepted(w.take(fine(w.private(of, "maya"))))
+		at := of.Address.Domain()
+		for i := range 3 {
+			stop(outsider(fmt.Sprintf("n%d@%s", i, at)))
+		}
+		if r := shut(outsider("help@" + at)); r.May != email.MayYes {
+			w.Errorf("three strangers at a %s's domain shut it out: %+v", of.Who, r)
+		}
 	}
 
 	// Tim was shut out alone, at a domain that somebody knew. It stays so when nobody does
@@ -722,8 +733,10 @@ func everyLimitHolds(w *world) {
 		w.Error("the answer to a first email is in another thread")
 	}
 	w.written(w.unasked("ben", eve))
-	if s := w.write(w.unasked("maya", system("bills"))); s.State != "" || s.Reason != book.ReasonNotYours {
-		w.Errorf("an email to a system: %s", words(s))
+	for _, to := range []email.Party{system("bills"), site("shop.example")} {
+		if s := w.write(w.unasked("maya", to)); s.State != "" || s.Reason != book.ReasonNotYours {
+			w.Errorf("an email to a %s: %s", to.Who, words(s))
+		}
 	}
 }
 
@@ -950,7 +963,7 @@ func aMonthThatIsUsedUp(w *world) {
 	saved := w.written(w.unasked("maya", bob))
 	w.check(saved, email.WordSend)
 	w.set(func(l *book.Limits) { l.Sent = month(2) })
-	w.lost(errOf(w.book.Claim(w.Context(), saved, "early")), "a claim in a month that is used up")
+	w.lost(errOf(w.book.Claim(w.Context(), w.message(saved), "early")), "a claim in a month that is used up")
 	if m := w.message(saved); !m.Due.Equal(w.time().Add(24*time.Hour)) || w.isDue(saved) {
 		w.Errorf("in a month that is used up it is looked at again at %s", m.Due)
 	}
@@ -963,7 +976,7 @@ func aMonthThatIsUsedUp(w *world) {
 		w.Fatalf("an hour before the month is over: %s", words(s))
 	}
 	w.check(d.ID, email.WordSend)
-	w.lost(errOf(w.book.Claim(w.Context(), d.ID, "early")), "a claim in the old month")
+	w.lost(errOf(w.book.Claim(w.Context(), w.message(d.ID), "early")), "a claim in the old month")
 	if m := w.message(d.ID); !m.Due.Equal(january) {
 		w.Errorf("it is looked at again at %s", m.Due)
 	}
@@ -1022,9 +1035,10 @@ func manyAtOnceNeverPassOneLimit(w *world) {
 		w.Fatalf("one email has %d ids", len(ids))
 	}
 	id := w.written(w.draft(w.message(ids[0])))
+	seen := w.message(id)
 	var won sync.Map
 	at(func(i int) {
-		if _, err := w.book.Claim(w.Context(), id, fmt.Sprint("server ", i)); err == nil {
+		if _, err := w.book.Claim(w.Context(), seen, fmt.Sprint("server ", i)); err == nil {
 			won.Store(i, true)
 		}
 	})

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
-	"sort"
 	"strings"
 	"syscall"
 
@@ -114,8 +113,10 @@ func (e *Engine) emailLockSays(err error) coord.MailTest {
 
 // behind is what err says behind the words of what it is.
 func behind(err, is error) string {
-	_, why, _ := strings.Cut(err.Error(), is.Error()+": ")
-	return why
+	if _, why, found := strings.Cut(err.Error(), is.Error()+": "); found {
+		return why
+	}
+	return err.Error() // those words, and nothing behind them
 }
 
 // testEmailRoom is the test `room`: whether an email has a place, on this server's disk while it comes
@@ -191,7 +192,7 @@ func (e *Engine) testEmailMemory(context.Context) coord.MailTest {
 		levers := fmt.Sprintf("Give it more, lower `max_concurrent` of the models that check email (they check up to %d at once), "+
 			"or have another server take the email", atOnce)
 		return refuses("Email may take up to %s of memory here, and beside what else this server does it needs at least %s in all. "+
-			"It has %s. %s.", inGiB(n.Email, math.Ceil), inGiB(leastMemory(has.Bytes, fits), math.Ceil),
+			"It has %s. %s.", inGiB(n.Email, math.Ceil), inGiB(nodebudget.LeastMemory(fits), math.Ceil),
 			inGiB(has.Bytes, math.Floor), levers)
 	}
 	said := fmt.Sprintf("This server has room for the %s of memory that email may take.", inGiB(n.Email, math.Ceil))
@@ -199,17 +200,6 @@ func (e *Engine) testEmailMemory(context.Context) coord.MailTest {
 		said += " It keeps that much free from its next start on."
 	}
 	return coord.MailTest{Answer: coord.MailYes, Said: said}
-}
-
-// leastMemory is the least of a node's memory that fits, to the MiB, where has does not. Nothing
-// larger than mostMemory is asked about: what does not fit there wants something else than memory.
-func leastMemory(has int64, fits func(bytes int64) bool) int64 {
-	const mostMemory = 1 << 42 // 4 TiB
-	below, enough := has>>20, max(1, has>>20)
-	for !fits(enough<<20) && enough<<20 < mostMemory {
-		below, enough = enough, 2*enough
-	}
-	return (below + int64(sort.Search(int(enough-below), func(more int) bool { return fits((below + int64(more)) << 20) }))) << 20
 }
 
 // inGiB is a size in GiB to the tenth. What is needed is rounded up and what there is down, so

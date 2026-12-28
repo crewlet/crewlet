@@ -47,10 +47,14 @@ type emailListener struct {
 	talks, refusals sync.WaitGroup
 }
 
-// mostAcceptWait is how long the port rests at most after it could not take a connection, as where
-// this process has no descriptor left. Whoever comes waits in the kernel's line meanwhile, which
-// other mail servers do for minutes.
-const mostAcceptWait = time.Second
+// How long the port rests after it could not take a connection: from firstAcceptWait, twice as long each
+// time and mostAcceptWait at most, as a server of net/http does. Most often one client left while it
+// waited in the kernel's line, and the next is there already. Where this process has no descriptor left,
+// whoever comes waits in that line, which other mail servers do for minutes.
+const (
+	firstAcceptWait = 5 * time.Millisecond
+	mostAcceptWait  = time.Second
+)
 
 // emailDoorWorker is the worker that has the port open.
 func (e *Engine) emailDoorWorker() emailWorker {
@@ -60,14 +64,14 @@ func (e *Engine) emailDoorWorker() emailWorker {
 
 // openEmailPort opens the port with a new door behind it, unless it is open. One that can't be
 // opened is a no of its test, which shuts the door.
-func (e *Engine) openEmailPort(ctx, work context.Context) error {
+func (e *Engine) openEmailPort(ctx, _ context.Context) error {
 	p := &e.email.entrance
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.at != nil {
 		select {
 		case <-p.at.over: // It broke off, and the log says how.
-			e.takeEmailAt(ctx, work, p.at)
+			e.takeEmailAt(ctx, p.at)
 		default:
 		}
 		return nil
@@ -83,16 +87,21 @@ func (e *Engine) openEmailPort(ctx, work context.Context) error {
 		}
 		return nil
 	}
-	p.at = &emailListener{socket: socket, shut: make(chan struct{}), door: door.New(door.Options{
+	p.at = &emailListener{socket: socket, shut: make(chan struct{}), door: door.New(e.emailDoorOptions(book))}
+	log.InfoContext(ctx, "email_port_opened", "address", socket.Addr().String())
+	e.takeEmailAt(ctx, p.at)
+	return nil
+}
+
+// emailDoorOptions is what the door of this server is made of, with the company's book.
+func (e *Engine) emailDoorOptions(book door.Book) door.Options {
+	return door.Options{
 		Mail: e.emailProcesses(), Checks: emailChecker{e: e}, Company: newEmailWho(e), Book: book,
 		Domain:  func() string { return e.emailSettings().Domain },
 		Contact: func() string { return e.emailSettings().Contact },
 		Broken:  func(err error) bool { return errors.As(err, new(*mailserver.Broken)) },
 		Count:   e.countEmailAtDoor,
-	})}
-	log.InfoContext(ctx, "email_port_opened", "address", socket.Addr().String())
-	e.takeEmailAt(ctx, work, p.at)
-	return nil
+	}
 }
 
 // listenForEmail opens the port, for whoever holds [emailEntrance].mu.
@@ -118,32 +127,25 @@ func clientOf(conn *net.TCPConn) netip.Addr {
 }
 
 // takeEmailAt has l take whoever comes, until its socket is closed. Each has a talk of its own, which
-// is told to end with ctx. ONE WHO COMES AFTER THAT is told so by the door, and not that somebody
-// hung up, for which it needs a context that lasts a moment longer.
-func (e *Engine) takeEmailAt(ctx, work context.Context, l *emailListener) {
+// is told to end with ctx.
+func (e *Engine) takeEmailAt(ctx context.Context, l *emailListener) {
 	over := make(chan struct{})
 	l.over = over
 	go func() {
 		defer close(over)
 		_ = e.emailStep(ctx, "door", func(ctx context.Context) error {
-			l.take(ctx, func(conn *net.TCPConn) {
-				if ctx.Err() != nil {
-					e.talkOfEmail(work, l, conn)
-					return
-				}
-				e.talkOfEmail(ctx, l, conn)
-			})
+			l.take(ctx, l.socket.AcceptTCP, func(conn *net.TCPConn) { e.talkOfEmail(ctx, l, conn) })
 			return nil
 		})
 	}()
 }
 
-// take hands each connection to talk, on a goroutine of its own. HOW MANY THERE ARE AT ONCE THE DOOR
-// SAYS, which turns the others away in one line.
-func (l *emailListener) take(ctx context.Context, talk func(*net.TCPConn)) {
+// take hands each connection that accept gives to talk, on a goroutine of its own. HOW MANY THERE ARE AT
+// ONCE THE DOOR SAYS, which turns the others away in one line.
+func (l *emailListener) take(ctx context.Context, accept func() (*net.TCPConn, error), talk func(*net.TCPConn)) {
 	failing, failed := "", 0
 	for {
-		conn, err := l.socket.AcceptTCP()
+		conn, err := accept()
 		if errors.Is(err, net.ErrClosed) {
 			return
 		}
@@ -156,7 +158,7 @@ func (l *emailListener) take(ctx context.Context, talk func(*net.TCPConn)) {
 		}
 		failed++
 		select {
-		case <-time.After(backoff.Doubling(failed, 5*time.Millisecond, mostAcceptWait)):
+		case <-time.After(backoff.Doubling(failed, firstAcceptWait, mostAcceptWait)):
 		case <-l.shut:
 		}
 	}
@@ -240,5 +242,5 @@ func (e *Engine) countEmailAtDoor(o door.Outcome) {
 		e.metrics.Add(metrics.EmailConnections, 1, metrics.Attrs{"outcome": string(o)})
 		return
 	}
-	e.metrics.Add(metrics.EmailMessages, 1, metrics.Attrs{"direction": "in", "outcome": string(o)})
+	e.metrics.Add(metrics.EmailMessages, 1, metrics.Attrs{"outcome": string(o)})
 }

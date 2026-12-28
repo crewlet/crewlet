@@ -46,7 +46,7 @@ type Checks interface {
 // Company knows who is who, and whether email may come.
 type Company interface {
 	// Now is whether an email may come at this moment, and the error why not. The other server
-	// hears [Closed], and nothing of the reason.
+	// hears [Closed] or [LaterClosed], and nothing of the reason.
 	Now(ctx context.Context) error
 	// Target is whom an address of the company's stands for. [email.ErrNobody] is nobody,
 	// for good. Any other error is that nobody can say now.

@@ -62,7 +62,9 @@ type Wake struct {
 
 	// Joins says that this event brings the agent into the conversation, so
 	// that later ones reach it as a follower. Being the one an address
-	// belongs to does not: every message of a channel would.
+	// belongs to does not: every message of a channel would. Nor does having
+	// the project or the page space: such an entry is for want of somebody
+	// nearer, and a lead who hands the thing on would hear all that is done to it.
 	Joins bool
 }
 
@@ -138,7 +140,7 @@ func (r Reading) named(a module.Audience, c Company) []Wake {
 		}
 		for _, key := range what.All(r.doc) {
 			if handle := lead(key); known(handle) {
-				add(handle, a.Waits, true)
+				add(handle, a.Waits, false)
 			}
 		}
 	}

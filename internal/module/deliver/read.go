@@ -107,11 +107,17 @@ type Answer struct {
 	Args []Fact
 }
 
-// Read is what d says, and false for a delivery that is none of w's events: a
-// vendor sends more than a module has a use for.
-func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
+// Find is which of w's events d is, by its place in the file, and false for a delivery that
+// is none of them: a vendor sends more than a module has a use for.
+func Find(w *module.Webhook, d module.Doc) (int, bool) {
 	i := slices.IndexFunc(w.Events, func(e module.Event) bool { return e.When.Holds(d) })
-	if i < 0 {
+	return i, i >= 0
+}
+
+// Read is what d says, and false for a delivery that is none of w's events ([Find]).
+func Read(w *module.Webhook, d module.Doc) (Reading, bool) {
+	i, ok := Find(w, d)
+	if !ok {
 		return Reading{}, false
 	}
 	e := &w.Events[i]

@@ -90,16 +90,16 @@ func TestChatDepsAreEmptyWhereNoRoomsAreServed(t *testing.T) {
 	// that failed, not a surface to serve half of.
 	half := roomsNode(t)
 	half.native.Store(&native{chat: &chatlet.Store{}})
-	// A MAINTENANCE MODE PUBLISHES NOTHING, and a seat's chat tools are
+	// MAINTENANCE MODE PUBLISHES NOTHING, and a seat's chat tools are
 	// publishers ([Engine.writeSide]).
-	sealed := roomsNode(t)
-	sealed.mode = statelog.ModeSeal
+	still := roomsNode(t)
+	still.mode = statelog.ModeMaintenance
 	vendors, _ := statelessOver(t)
 	vendors.remote.Store(&remoteNative{tracker: true, wiki: true})
 	for name, e := range map[string]*Engine{
 		"no native runtime":                     {},
 		"a node holding only the write side":    half,
-		"a data node in seal mode":              sealed,
+		"a data node in maintenance mode":       still,
 		"a stateless node of a vendor-chat one": vendors,
 	} {
 		if got := e.chatDeps(c); got.Reader != nil || got.Writer != nil || got.Search != nil {

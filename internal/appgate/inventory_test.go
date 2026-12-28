@@ -79,7 +79,7 @@ var stays = map[string]map[string]string{
 	},
 	"an address on the open web that is no integration": {
 		"internal/artifactupload/lint/allowlist.go": "cloudflare",
-		"internal/email/book/services.go":           "atlassian",
+		"internal/email/mailtext/owner.go":          "atlassian",
 		"internal/providers/llm/harness/doctor.go":  "cloudflare",
 	},
 	"where Claude Code gets a plugin from": {
@@ -153,7 +153,6 @@ var named = map[string]string{
 	"internal/api/webhooks/forge.go":                                "atlassian",
 	"internal/api/webhooks/forge_route.go":                          "atlassian confluence jira",
 	"internal/api/webhooks/forge_site.go":                           "confluence jira",
-	"internal/api/webhooks/memory.go":                               "slack",
 	"internal/api/webhooks/module.go":                               "slack",
 	"internal/api/webhooks/routes.go":                               "atlassian confluence jira slack",
 	"internal/api/webhooks/secrets.go":                              "confluence jira slack",

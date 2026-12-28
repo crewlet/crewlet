@@ -187,3 +187,35 @@ func TestTwoCustomersOfAPublicSuffixAreNeverOne(t *testing.T) {
 		}
 	}
 }
+
+// So it is where a service shares one domain out among its customers, with one record above all
+// of them: no help desk has a word for the next one, nor for the service. THE SERVICE HAS ONE FOR
+// EACH, since it signs what they send with its own name, unless the record is strict.
+//
+// Mutation: leave [mailtext.Owner] out of related, and Eve is Ada; leave the service out of it, and
+// an honest email of Ada's is nobody's.
+func TestTwoCustomersOfAServiceAreNeverOne(t *testing.T) {
+	yes, no := mailproof.Yes, mailproof.No
+	const relaxed, strict = "v=DMARC1; p=reject", "v=DMARC1; p=reject; aspf=s; adkim=s"
+	for _, service := range []string{"zendesk.com", "onmicrosoft.com", "mail.onmicrosoft.com"} {
+		for _, c := range []struct {
+			writer, other, record string
+			want                  mailproof.Answer
+		}{
+			{"ada.", "eve.", relaxed, no},
+			{"mail.ada.", "mail.eve.", relaxed, no},
+			{"", "eve.", relaxed, no},
+			{"ada.", "", relaxed, yes},
+			{"mail.ada.", "", relaxed, yes},
+			{"ada.", "mail.ada.", relaxed, yes},
+			{"ada.", "", strict, no},
+		} {
+			writer, other := c.writer+service, c.other+service
+			z := dns(map[string][]string{"TXT _dmarc." + service: {c.record}, "TXT " + other: {"v=spf1 +all"}, "TXT s1._domainkey." + other: {edKey().record}})
+			r := check(t, z, from("x@"+other), signature{domain: other}.on(strings.Replace(letter, "example.com", writer, 1)))
+			if r.SPF.Verdict != mailproof.VerdictPass || r.Signatures[0].Verdict != mailproof.VerdictPass || r.Proven != c.want || !r.Valid() {
+				t.Errorf("%s: %s proves %s: %q, want %q: %+v", c.record, other, writer, r.Proven, c.want, r)
+			}
+		}
+	}
+}

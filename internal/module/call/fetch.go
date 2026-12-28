@@ -380,22 +380,23 @@ func (c *Caller) issuedIn(i *module.Issued, answer *Answer) (Credential, error) 
 
 // basis is the key for what r fetches with the values as they stand.
 func (c *Caller) basis(ctx context.Context, to For, place string, r *module.Request) (fetchKey, error) {
-	from, err := c.digest(c.filledWith(r.Places(), r.As), c.values(ctx, nil, to), func(string) error { return nil })
+	from, err := c.digest(ctx, c.filledWith(r.Places(), r.As), c.values(ctx, nil, to), func(string) error { return nil })
 	return fetchKey{agent: to.Agent, place: place, from: from}, err
 }
 
 // digest tells apart what fills places, and asks absent of one that nothing fills.
 //
 // NOTHING IS FETCHED FOR IT: a credential the vendor issues is told apart by what it is
-// asked for with. So one that is renewed leaves alone what was fetched with the last.
-func (c *Caller) digest(places []string, values module.Values, absent func(place string) error) ([sha256.Size]byte, error) {
+// asked for with, and a person's sign-in by which one it is. So one that is renewed leaves
+// alone what was fetched with the last.
+func (c *Caller) digest(ctx context.Context, places []string, values module.Values, absent func(place string) error) ([sha256.Size]byte, error) {
 	h := sha256.New()
-	err := c.tell(h, places, values, absent)
+	err := c.tell(ctx, h, places, values, absent)
 	return [sha256.Size]byte(h.Sum(nil)), err
 }
 
 // tell writes to h what [Caller.digest] is of.
-func (c *Caller) tell(h hash.Hash, places []string, values module.Values, absent func(place string) error) error {
+func (c *Caller) tell(ctx context.Context, h hash.Hash, places []string, values module.Values, absent func(place string) error) error {
 	seen := map[string]bool{}
 	var base []string
 	var add func(places []string) error
@@ -416,7 +417,7 @@ func (c *Caller) tell(h hash.Hash, places []string, values module.Values, absent
 				}
 				continue
 			}
-			v, ok, err := values(place)
+			v, ok, err := c.standsFor(ctx, place, values)
 			if err == nil && !ok {
 				err = absent(place)
 			}
@@ -433,8 +434,20 @@ func (c *Caller) tell(h hash.Hash, places []string, values module.Values, absent
 	// What the base fetches is told apart by what it is asked for with, as its own is.
 	fmt.Fprintln(h, "base")
 	here := func(place string) string { return "base." + strings.TrimPrefix(place, "company.") }
-	return c.base.tell(h, base, func(place string) (any, bool, error) { return values(here(place)) },
+	return c.base.tell(ctx, h, base, func(place string) (any, bool, error) { return values(here(place)) },
 		func(place string) error { return absent(here(place)) })
+}
+
+// standsFor is what tells apart what fills a place: the value, or which sign-in it is.
+func (c *Caller) standsFor(ctx context.Context, place string, values module.Values) (any, bool, error) {
+	if !c.signsIn(place) {
+		return values(place)
+	}
+	in, err := c.SignedIn(ctx, place)
+	if err != nil || in == nil {
+		return nil, false, err
+	}
+	return in.ID, true, nil
 }
 
 // filledWith is every place that something with places of its own, which goes

@@ -72,8 +72,9 @@ for that.
 A program that the company listed, a system or a site that an agent signs up at,
 writes to an address of its own. The engine makes that address with a secret of
 the company's, takes there only what is proven to come from that one writer, and
-nobody answers. The address is a credential: an administrator or its agent sees
-it, and nobody else.
+nobody answers. The address is a credential: Crewlet shows it to an administrator
+and to its agent alone. What came there names it, for whoever may read that
+agent's emails.
 
 What no agent reads or wrote needs no model: a fixed sentence of the engine's
 own, such as the one for whoever waited in vain, and an automatic reply or a

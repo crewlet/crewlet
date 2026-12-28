@@ -35,7 +35,7 @@ func (f *follows) key(backend, handle, channel, thread string) string {
 	return backend + "|" + handle + "|" + channel + "|" + thread
 }
 
-func (f *follows) Follow(_ context.Context, backend, handle, channel, thread string, _ time.Time,
+func (f *follows) Follow(_ context.Context, backend, handle, channel, thread string, _, _ time.Time,
 	choose func(string, bool) string) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -49,7 +49,7 @@ func (f *follows) Follow(_ context.Context, backend, handle, channel, thread str
 	return reason, nil
 }
 
-func (f *follows) Following(_ context.Context, backend, handle, channel, thread string) (string, bool, error) {
+func (f *follows) Following(_ context.Context, backend, handle, channel, thread string, _ time.Time) (string, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.err != nil {

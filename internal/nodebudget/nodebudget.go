@@ -182,7 +182,7 @@
 //
 // It is kept by a node that can be a mail server and whose first company has email on, and
 // given up where the node is too small for it. SUCH A NODE TAKES NO EMAIL (the test `memory`,
-// internal/engine's emaildoor.go), while programs and questions do without their lines, so
+// internal/engine's testEmailMemory), while programs and questions do without their lines, so
 // this one is kept before those two.
 //
 // # The answers in flight
@@ -474,6 +474,24 @@ func (n Node) Holds(memory int64) bool {
 		l.Serving = cache.ServingMemoryPerCore
 	}
 	return l.Kept() <= memory
+}
+
+// LeastMemory is the least memory, to the mebibyte, that is enough, where all above it is enough
+// too. It asks about 4 TiB at most: what doesn't fit there wants something else than memory.
+func LeastMemory(enough func(memory int64) bool) int64 {
+	const mebi, most = 1 << 20, 4 << 20
+	below, at := int64(0), int64(1)
+	for at < most && !enough(at*mebi) {
+		below, at = at, 2*at
+	}
+	for at-below > 1 {
+		if mid := below + (at-below)/2; enough(mid * mebi) {
+			at = mid
+		} else {
+			below = mid
+		}
+	}
+	return at * mebi
 }
 
 // WithSets is n's lines on a node of memory bytes once Gitlet's lanes are

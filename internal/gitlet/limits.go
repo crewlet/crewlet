@@ -86,7 +86,7 @@ const BarrierRecordBytes = 170
 // floor. A JUDGEMENT: smaller fires census_drift on a busy healthy git host,
 // larger lets barriers crowd the log's pushes before anybody is told. The
 // share follows the ceiling the stream holds, so a company that outgrows it
-// resizes the log (`crewlet retention set-capacity`).
+// resizes the log (`crewlet fleet set stream.code_log_max_bytes=…`).
 const GitReadsShare = 10
 
 // GitReadsPerDay is the linearizable git reads a day the code log's census

@@ -329,10 +329,11 @@ func (w *world) hand(id uuid.UUID) {
 	w.end(id, "", email.Outcome{State: email.StateHanded})
 }
 
+// claim takes the next step of an email as it stands now.
 func (w *world) claim(id uuid.UUID) (email.Message, string) {
 	w.Helper()
 	by := fmt.Sprintf("claim %d", w.next())
-	m, err := w.book.Claim(w.Context(), id, by)
+	m, err := w.book.Claim(w.Context(), w.message(id), by)
 	w.must(err, "claim")
 	return m, by
 }
@@ -342,6 +343,14 @@ func (w *world) lost(err error, what string) {
 	w.Helper()
 	if !errors.Is(err, email.ErrLost) {
 		w.Fatalf("%s: got %v, want it refused", what, err)
+	}
+}
+
+// wrong wants an error to say that a step can't end so, whoever ends it.
+func (w *world) wrong(err error, what string) {
+	w.Helper()
+	if err == nil || errors.Is(err, email.ErrLost) {
+		w.Fatalf("%s: got %v, want a mistake", what, err)
 	}
 }
 

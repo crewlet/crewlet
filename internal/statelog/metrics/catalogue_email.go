@@ -23,17 +23,18 @@ func emailInstruments() []Instrument {
 		},
 		{
 			Name: EmailMessages, Kind: KindCounter, Unit: UnitCount,
-			Attributes: []string{"direction", "outcome"},
-			Shows: "Emails, and recipients of one that was turned away before its text, by `direction` " +
-				"(`in`) and by what the other mail server heard. `accepted`, `held` (an agent does not " +
+			Attributes: []string{"outcome"},
+			Shows: "Emails that other mail servers brought, and recipients of one that was turned away before " +
+				"its text, by what the other mail server heard. `accepted`, `held` (an agent does not " +
 				"get it), `dropped` (somebody else than the listed system or site wrote to its address, " +
 				"and nothing is kept), `automatic`, `returned` and `again` are a yes. `alone`, " +
 				"`unfinished` and what begins with `later_` are \"try again later\", by who had no " +
 				"answer: `later_dns`, `later_word` (no word from the check in time), `later_checks`, " +
-				"`later_book`, `later_directory`, `later_server`, `later_place`, `later_room` or " +
+				"`later_book`, `later_directory`, `later_server`, `later_place`, `later_room`, " +
+				"`later_closed` (this server stopped taking email while it was brought) or " +
 				"`later_fault`, a fault in Crewlet. All others are a no for good, by the rule that said " +
 				"it: a run of `stopped` is the check at work, and one of `unproven` mostly senders that " +
-				"nobody knows.",
+				"nobody knows. What agents send is in `crewlet.email.tries`.",
 		},
 		{
 			Name: EmailWorkerRuns, Kind: KindCounter, Unit: UnitCount,
@@ -91,9 +92,10 @@ func emailInstruments() []Instrument {
 			Name: EmailWaiting, Kind: KindGauge, Unit: UnitCount,
 			Attributes: []string{"step"},
 			Shows: "Emails that wait for a `step` (`agents`, `checks`, `deliveries`) that is due and " +
-				"that this mail server could take, as it finds them once a minute, 1000 at most. What " +
-				"waits for a paused agent, for a later try or behind another email to the same domain " +
-				"is none of them. All mail servers count the same emails: read the largest number, and " +
+				"that this mail server could take, or whose last one failed here, as it finds them once " +
+				"a minute, 1000 at most. What waits for a paused agent, for a later try, behind another " +
+				"email to the same domain or for a receiver whose mail server is slow is none of them. " +
+				"All mail servers count the same emails: read the largest number, and " +
 				"never the sum. It is about 0 while everything goes; the `email_not_sent` alarm fires " +
 				"where one has waited for 30 minutes.",
 		},

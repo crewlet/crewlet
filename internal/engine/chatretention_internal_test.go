@@ -888,9 +888,9 @@ roles:
 // it, the loop would read absent tables hourly for the life of the process.
 //
 // And it is the write side's store ([Engine.writeSide]), never the runtime's:
-// a node in `maintenance` or `seal` publishes nothing, and a prune published
-// into a seal's capacity window would void its acknowledgement as evidence.
-// Every other gate on that path is a caller's, so this case holds the duty's.
+// a node in maintenance mode publishes nothing, so that the company's files can
+// be moved with nothing adding to them. Every other gate on that path is a
+// caller's, so this case holds the duty's.
 func TestTheChatPruneIsArmedOnlyWhereTheRoomsAre(t *testing.T) {
 	t.Parallel()
 	node, _ := storetest.OpenEstate(t, filepath.Join(t.TempDir(), "node.db"), store.Options{}, 1)
@@ -911,11 +911,10 @@ func TestTheChatPruneIsArmedOnlyWhereTheRoomsAre(t *testing.T) {
 	noWorkers.profile = placement.NodeProfile{
 		Roles: placement.Roles(placement.RoleData, placement.RoleSeats)}
 	for name, e := range map[string]*Engine{
-		"an engine with no native backends":     {},
-		"a node running no chat domain":         noChat,
-		"a node in a maintenance window":        rooms(statelog.ModeMaintenance),
-		"a node sealed for a capacity decision": rooms(statelog.ModeSeal),
-		"a data node that runs no workers":      noWorkers,
+		"an engine with no native backends": {},
+		"a node running no chat domain":     noChat,
+		"a node in maintenance mode":        rooms(statelog.ModeMaintenance),
+		"a data node that runs no workers":  noWorkers,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

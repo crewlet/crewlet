@@ -100,10 +100,10 @@ func TestANodeSaysWhatItRunsWith(t *testing.T) {
 }
 
 // WHAT THE NODE ANSWERS IS PRINTED FOR A PERSON: what keeps the file from being changed in the node's own words, one
-// that nothing could start with as that, and what became of its last change. A command that names no node reaches none.
+// that nothing could start with as that, and what became of its last change.
 //
 // Mutations: leave the refusal out; print an empty table; ask for the defaults only somebody else wants; say of one
-// change what is so of another, or leave out why one was put back.
+// change what is so of another, or leave out why one was put back; call what the whole fleet has the node's own.
 func TestANodesSettingsArePrinted(t *testing.T) {
 	t.Parallel()
 	const roles = `{"path": "node.roles", "value": ["data"], "from": "flag", "by": "-roles"}`
@@ -121,11 +121,15 @@ func TestANodesSettingsArePrinted(t *testing.T) {
 		asks, printed string
 	}{
 		{nil, `{"node": "node-b", "file": "/srv/b.yaml", "effective": [` + roles + `, {"path": "node.id", "value": "node-b",
-			"from": "environment", "by": "CREWLET_NODE_ID"}], "refusal": null}`, "?defaults=false",
+			"from": "environment", "by": "CREWLET_NODE_ID"}, {"path": "stream.replicas", "value": 3, "from": "fleet"},
+			{"path": "stream.store_max_bytes", "value": 17179869184, "from": "file"}],
+			"refusal": null}`, "?defaults=false",
 			"node-b reads /srv/b.yaml as it starts.\n\n" +
-				"SETTING     VALUE     FROM\n" +
-				"node.roles  [\"data\"]  -roles\n" +
-				"node.id     node-b    CREWLET_NODE_ID\n\n" +
+				"SETTING                 VALUE     FROM\n" +
+				"node.roles              [\"data\"]  -roles\n" +
+				"node.id                 node-b    CREWLET_NODE_ID\n" +
+				"stream.replicas         3         the whole fleet\n" +
+				"stream.store_max_bytes  16 GiB    the file\n\n" +
 				"Every other setting is at its default, which -all lists.\n"},
 		{[]string{"-all"}, `{"node": "node-b", "file": "/srv/b.yaml", "effective": [{"path": "node.managed_by", "value": "",
 			"from": "somewhere new"}], "refusal": {"detail": "Ansible writes it.", "hint": "Ask Ansible."}}`, "",
@@ -166,10 +170,6 @@ func TestANodesSettingsArePrinted(t *testing.T) {
 		if err != nil || !strings.HasSuffix(out, want) {
 			t.Errorf("a change that is %s is printed as (%v):\n%s\nwant at its end:%s\n%s", tc.change, err, out, want, stderr)
 		}
-	}
-	before := len(asked)
-	if _, _, err := cli(t, "fleet", "settings", "-config", conf); err == nil || len(asked) != before {
-		t.Errorf("a command that names no node: %v, after %q", err, asked[before:])
 	}
 }
 

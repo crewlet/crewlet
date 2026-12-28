@@ -84,7 +84,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { boundedName, holdThrough, unheardClock } from "./hold_client.mjs"
+import { boundedName, dated, holdThrough, turnOpenings, unheardClock } from "./hold_client.mjs"
 
 // framing is what Qwen Code puts before a drained message, in the request and
 // in its record (measured on 0.28.4).
@@ -363,6 +363,9 @@ class Host {
     this.holdAsked = false
     this.holdKey = ""
     this.listed = []
+    // openings is when each turn of the main agent opened, the newest under turnPrompt.
+    this.openings = turnOpenings()
+    this.turnPrompt = undefined
     this.owed = false
     this.heard = 0
     this.sending = null
@@ -764,8 +767,8 @@ class Host {
   // work once asked; at rest, what runs, with the steps its cap leaves;
   // null with nothing to ask.
   holdReport() {
-    const work = this.listed.map((t) => ({ id: String(t.id), kind: holdKinds.get(t.kind),
-      name: boundedName(String(t.description ?? t.label ?? t.command ?? "")) }))
+    const work = this.listed.map((t) => dated({ id: String(t.id), kind: holdKinds.get(t.kind),
+      name: boundedName(String(t.description ?? t.label ?? t.command ?? "")) }, this.openings.of(t.startTime)))
     if (!this.holdResting()) return this.holdAsked ? { work, said: this.heard, working: true } : null
     if (work.length === 0) return null
     this.holdAsked = true
@@ -1506,6 +1509,11 @@ class Host {
       this.memory(life)
       this.requested(life)
       this.savedNote(update)
+      // EACH TURN HAS A PROMPT ID OF ITS OWN, whoever opened it (0.33.1).
+      if (mainRequest(update) && life.promptId !== this.turnPrompt) {
+        this.turnPrompt = life.promptId
+        this.openings.opened(life.startedAt)
+      }
       if (clientRequest(update)) {
         this.asked = life.startedAt
         this.notesTurn(life.startedAt)

@@ -386,7 +386,7 @@ func logReaderGate(t *testing.T, needs []string, got func(sandbox.SessionPolicy)
 
 // THE MEDIA GATE'S READS FIT ITS ROOM AT THE FLOOR: every read the policy makes
 // across a link ([executorKeep.Policy]) of a fleet at its widest
-// (coord.MaxMaintenanceParticipants nodes), the activation pointer
+// (coord.WidestFleet nodes), the activation pointer
 // ([Engine.servedFleetRevision]) and the gate's ([Engine.readMediaReaders]),
 // each reply whole at the floor pace (jsapi.Crossing at objstore.MiBPace) and a
 // read term for each round trip. The records of what the nodes read count one:
@@ -403,7 +403,7 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 	}
 	cross := func(n int) time.Duration { return jsapi.Crossing(n, objstore.MiBPace) }
 	fleet := func(class string) time.Duration {
-		return time.Duration(coord.MaxMaintenanceParticipants) * cross(widest[class])
+		return time.Duration(coord.WidestFleet) * cross(widest[class])
 	}
 	if at, again := saidReadsAtOnce*cross(widest[coord.RecordReadsClass]),
 		jsprovision.ReadTerm+jsprovision.ReAsk; at >= again {
@@ -417,7 +417,7 @@ func TestTheMediaGatesReadsFitItsRoomAtTheFloor(t *testing.T) {
 		takes time.Duration
 	}{
 		{"the activation pointer", cross(coord.MaxPointerBytes) + jsprovision.ReadTerm},
-		{"the listing of live nodes", time.Duration(coord.MaxMaintenanceParticipants)*cross(coord.SmallValueBytes) +
+		{"the listing of live nodes", time.Duration(coord.WidestFleet)*cross(coord.SmallValueBytes) +
 			jsprovision.ReadTerm},
 		{"the register's listing", jsprovision.ReadTerm},
 		{"its position rows", fleet(coord.PositionClass)},
