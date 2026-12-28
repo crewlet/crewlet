@@ -9003,9 +9003,12 @@ The held call `{id}` whole, for whoever may answer it: `{"id", "server",
 `card` is what a spend, public or admin act comes to as it reads now, and null
 for any other call or where it could not be read. Of an installed module's
 call it holds, in `does`, the call in one line and, in `sends`, each request
-Allow once sends: `{method, address, as, own, where, header, body}`, `as` naming
-how it is signed, `own` whether it goes out in the agent's own name, and `where`
-the words it is signed for, by name, such as whose project it is for. Its `files`
+Allow once sends: `{method, address, as, own, where, header, body, undo}`, `as`
+naming how it is signed, `own` whether it goes out in the agent's own name, and
+`where` the words it is signed for, by name, such as whose project it is for. An
+id that only an earlier request brings stands in an address or a body by its
+name, `{draft.id}`. `undo` is true of the last one where that is sent only if the
+others stop before the end, to throw away what they began. Its `files`
 are those the requests have in them, each where a `body` says so: `{label, type,
 size, sha256, artifact, path, version}`, `version` the artifact's that has it, 0
 for an asset. Its `acts` are what the agent said, or each change its program

@@ -393,14 +393,17 @@ func moving(t *testing.T, said func(*ask.Plan)) (*oneConnection, *deskLedger, *b
 		for i, ticket := range both {
 			p.Sends = append(p.Sends, plan.Send{Does: planned.Writes[i].To, Reads: planned.Writes[i].Reads,
 				Drawn: modulecall.Drawn{Method: "PUT", Address: "https://desk.example.com/api/tickets/" + ticket, As: "company"},
-				Now: func(ctx context.Context) (*modulecall.Answer, error) {
+				Now: func(ctx context.Context, ids map[string]string) (*modulecall.Answer, error) {
 					sent := "send " + ticket
 					if _, ends := ctx.Deadline(); !ends {
 						sent += " with no end to it"
 					}
 					o.leases = append(o.leases, sent)
-					return o.make(ctx)
+					return o.make(ctx, ids)
 				}})
+		}
+		if undo := p.Sends[0]; planned.Staged {
+			p.Undoes = &undo
 		}
 		return nil
 	}
@@ -659,7 +662,7 @@ func TestAnAgentReadsWhatBecameOfEachRequest(t *testing.T) {
 			o.plans = func(p *plan.Plan) error {
 				err := plans(p)
 				for i := range p.Sends {
-					p.Sends[i].Now = func(context.Context) (*modulecall.Answer, error) {
+					p.Sends[i].Now = func(context.Context, map[string]string) (*modulecall.Answer, error) {
 						if n++; errs[n-1] != nil {
 							return nil, errs[n-1]
 						}
@@ -707,5 +710,92 @@ func TestAnAgentReadsWhatBecameOfEachRequest(t *testing.T) {
 	}, nil)
 	if res.Failed || strings.Contains(res.Output, "mmmm") || !strings.Contains(res.Output, "too long to show") || !strings.Contains(res.Output, "did 2 of 2") {
 		t.Errorf("what is too long to show reads: %.400s", res.Output)
+	}
+}
+
+// AN AGENT READS OF A STAGED CALL AS OF ONE THING: it was done, or nothing was changed, or
+// nobody knows. What the requests before had made is not told, since none of it is in effect.
+//
+// Mutation: tell it as several requests, and an agent goes to look for what was thrown away.
+func TestAnAgentReadsAStagedCallAsOneThing(t *testing.T) {
+	t.Parallel()
+	no := &modulecall.Error{Method: "PUT", Status: 403, Outcome: module.Forbidden, Says: "not yours"}
+	unsure := &modulecall.Error{Method: "PUT", Outcome: module.Down, Unsure: true, Err: errors.New("cut off")}
+	const looks, left = "Look before you call it again", "What was begun may still be there"
+	for name, c := range map[string]struct {
+		errs    []error // of each request, and of the one that undoes them
+		undone  int     // how many requests go out in all
+		step    growth.Step
+		failure growth.Failure
+		has     []string
+		hasNot  []string
+	}{
+		"done": {[]error{nil, nil, nil}, 2, growth.StepApplied, "", []string{"did 2 of 2.", "m-7"}, []string{looks, left, "Nothing was changed"}},
+		"the last refused": {[]error{nil, no, nil}, 3, growth.StepFailed, growth.FailureUnauthorized,
+			[]string{"Nothing was changed", "move ticket 13", "not yours", "Who runs Acme Desk can change that"}, []string{"did 1 of 2", "move ticket 12", "m-7", looks, left, `"state"`}},
+		"no word of the first": {[]error{unsure, nil, nil}, 2, growth.StepFailed, growth.FailureVendorUnavailable,
+			[]string{"Nothing was changed", "move ticket 12", "doesn't answer, or failed"}, []string{looks, left, "move ticket 13"}},
+		"not thrown away": {[]error{nil, no, unsure}, 3, growth.StepFailed, growth.FailureUnauthorized,
+			[]string{"Nothing was changed", left, "takes no effect"}, []string{looks, "m-7"}},
+		"no word of the last": {[]error{nil, unsure, nil}, 2, growth.StepFailed, growth.FailureUnknownOutcome,
+			[]string{"It may have been done", looks, "move ticket 13"}, []string{"Nothing was changed", left, "m-7"}},
+	} {
+		sent := 0
+		_, log, res := moved(t, func(o *oneConnection, _ *deskLedger) {
+			plans := o.plans
+			o.plans = func(p *plan.Plan) error {
+				err := plans(p)
+				sent = 0
+				for i, s := range []*plan.Send{&p.Sends[0], &p.Sends[1], p.Undoes} {
+					s.Now = func(context.Context, map[string]string) (*modulecall.Answer, error) {
+						if sent++; c.errs[i] != nil {
+							return nil, c.errs[i]
+						}
+						return o.answer, nil
+					}
+				}
+				return err
+			}
+		}, func(p *ask.Plan) { p.Staged = true })
+		if res.Failed != (c.failure != "") || errors.Is(res.Cause, tools.ErrOutcomeUnknown) != (c.failure == growth.FailureUnknownOutcome) || sent != c.undone {
+			t.Errorf("%s: failed %v, for %v, after %d requests", name, res.Failed, res.Cause, sent)
+		}
+		for _, part := range c.has {
+			if !strings.Contains(res.Output, part) {
+				t.Errorf("%s: the agent reads nothing of %q:\n%s", name, part, res.Output)
+			}
+		}
+		for _, part := range c.hasNot {
+			if strings.Contains(res.Output, part) {
+				t.Errorf("%s: the agent reads %q:\n%s", name, part, res.Output)
+			}
+		}
+		last := len(log.steps) - 1
+		if log.steps[last] != c.step || log.records[last].Failure != c.failure {
+			t.Errorf("%s: it is recorded as %s with %q", name, log.steps[last], log.records[last].Failure)
+		}
+	}
+}
+
+// AN AGENT READS THAT AN ANSWER SAYS NO ID: what was made stands, and what needed its id was
+// not sent.
+func TestAnAgentReadsThatAnAnswerSaysNoID(t *testing.T) {
+	t.Parallel()
+	_, log, res := moved(t, func(o *oneConnection, _ *deskLedger) {
+		o.answer.Doc.Body = map[string]any{"id": "two words"}
+		plans := o.plans
+		o.plans = func(p *plan.Plan) error {
+			err := plans(p)
+			p.Sends[0].Name, p.Sends[1].Wants = "first", []string{"first.move"}
+			return err
+		}
+	}, nil)
+	for _, part := range []string{"did 1 of 2.", `"made"`, `"not_sent"`, "Acme Desk made the one before it, and its answer doesn't say its id", "Look at what is there"} {
+		if !strings.Contains(res.Output, part) {
+			t.Errorf("the agent reads nothing of %q:\n%s", part, res.Output)
+		}
+	}
+	if last := len(log.steps) - 1; !res.Failed || log.steps[last] != growth.StepFailed || log.records[last].Failure != growth.FailureVendorUnavailable {
+		t.Errorf("it is recorded as %v: %+v", log.steps, log.records)
 	}
 }

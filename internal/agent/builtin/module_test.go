@@ -87,14 +87,14 @@ func (o *oneConnection) Hold(_ context.Context, p *plan.Plan) (func(), error) {
 	return func() { o.leases = append(o.leases, "release") }, nil
 }
 
-func (o *oneConnection) make(context.Context) (*modulecall.Answer, error) {
+func (o *oneConnection) make(context.Context, map[string]string) (*modulecall.Answer, error) {
 	o.sent++
 	return o.answer, o.err
 }
 
 func (o *oneConnection) Send(ctx context.Context, _ string, _ *module.Request, to modulecall.For) (*modulecall.Answer, error) {
 	o.given = to.Args
-	return o.make(ctx)
+	return o.make(ctx, nil)
 }
 
 // toolsOf is a connection to the module this file defines, and its tools by name.

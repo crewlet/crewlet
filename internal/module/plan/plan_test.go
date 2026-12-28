@@ -386,7 +386,7 @@ func TestARequestThatIsNotMadeStopsTheRest(t *testing.T) {
 		p, sent := planned(t, func(p *ask.Plan) { p.Each = c.each }), 0
 		p.Sends = nil
 		for _, err := range c.errs {
-			p.Sends = append(p.Sends, plan.Send{Now: func(context.Context) (*call.Answer, error) {
+			p.Sends = append(p.Sends, plan.Send{Now: func(context.Context, map[string]string) (*call.Answer, error) {
 				sent++
 				if err != nil {
 					return nil, err
@@ -394,7 +394,10 @@ func TestARequestThatIsNotMadeStopsTheRest(t *testing.T) {
 				return &call.Answer{Status: 200}, nil
 			}})
 		}
-		done := p.Make(t.Context())
+		done, left := p.Make(t.Context())
+		if left != nil {
+			t.Errorf("%s: something is left of a plan that is not staged: %v", name, left)
+		}
 		var got []plan.Outcome
 		tried := 0
 		for _, d := range done {

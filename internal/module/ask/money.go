@@ -94,7 +94,7 @@ func (o *OptionsAnswer) judgeSpend(d *module.Definition) error {
 	for i := range o.Spend {
 		a := &o.Spend[i]
 		switch {
-		case !isRef(a.ID) || !d.Spend.Account.Fits(a.ID) || seen[a.ID]:
+		case !IsRef(a.ID) || !d.Spend.Account.Fits(a.ID) || seen[a.ID]:
 			return fmt.Errorf("lists %q to spend in, which is no account as the definition has one, or there twice", said(a.ID, maxTitle))
 		case a.Currency != "" && !growth.ValidCurrency(a.Currency):
 			return fmt.Errorf("has the currency %q for %s, and one is three capital letters", said(a.Currency, maxTitle), a.ID)
