@@ -99,6 +99,9 @@ type fleetSetting struct {
 	// byCopy marks one whose change has the members make whole copies. One stream then changes at a time, the smallest
 	// first, and the next once every member that runs has all of the one before.
 	byCopy bool
+	// judge is what whoever asks for to of it should know beforehand, by how the fleet is now, or an error where that would take
+	// something from a node that goes by it (fleetsettingschange.go).
+	judge func(s *FleetSettings, ctx context.Context, now streamsNow, of fleetSetting, to int64) (foreseen, error)
 }
 
 // hinders is why stream can't have to of s yet by what the broker's servers say of themselves, "" where nothing keeps it from that.
@@ -125,6 +128,7 @@ var fleetSettingTable = []fleetSetting{
 		// More of them than a file asks for harms nobody, and what a node that joined late says is no reason for fewer.
 		lacks:  func(file, has float64) bool { return has < file },
 		byCopy: true,
+		judge:  (*FleetSettings).judgeCopies,
 	},
 	{
 		path:  fleetEventAge,
@@ -140,6 +144,7 @@ var fleetSettingTable = []fleetSetting{
 		spells: func(age int64) float64 { return math.Round(time.Duration(age).Hours()*1e9) / 1e9 },
 		says:   func(hours float64) string { return hoursSaid(hours) + " of events" },
 		lacks:  func(file, has float64) bool { return has != file },
+		judge:  (*FleetSettings).judgeEventAge,
 	},
 }
 

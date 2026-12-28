@@ -71,7 +71,7 @@ func (n *fakeDownNode) Order(_ context.Context, order engine.NodeOrder) (engine.
 }
 
 // Settings is of a file that ansible writes and that gives nothing.
-func (n *fakeDownNode) Settings() (engine.NodeSettings, error) {
+func (n *fakeDownNode) Settings(context.Context) (engine.NodeSettings, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	n.read++

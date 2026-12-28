@@ -608,6 +608,9 @@ own_record_marked          # the same record as operator_acted, for a call to
 backup_requested           # a POST /backup that began copying: dir, whether
                            # it finished, and how many streams. Which node's
                            # disk holds it is the envelope's `node`
+fleet_settings_changed     # a change of what the whole fleet has one value of,
+                           # refused ones included: each setting with what it was
+                           # and is to be, the outcome and the refusal
 node_ordered               # a node told to restart, to drain, to stop, to start or to
                            # change its settings, refused orders included: which node
                            # (ordered_node), the action, the settings by path, its

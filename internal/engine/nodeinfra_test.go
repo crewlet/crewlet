@@ -28,6 +28,7 @@ func TestANodesSummaryOfItselfHoldsNoCredential(t *testing.T) {
 		AccessKeyID: canary, SecretAccessKey: canary,
 	}
 	boot.API.Host = "10.0.0.4"
+	boot.Stream.Sync = "30s"
 	raw, err := json.Marshal(NodeInfra(boot).Meta())
 	if err != nil {
 		t.Fatal(err)
@@ -37,8 +38,11 @@ func TestANodesSummaryOfItselfHoldsNoCredential(t *testing.T) {
 	}
 	got := NodeInfra(boot)
 	if got.Address != "10.0.0.4" || got.Endpoint != "s3.acme.example" || got.Bucket != "acme-files" ||
-		len(got.BrokerServers) != 2 || got.BrokerServers[0] != "nats-1.internal" {
-		t.Errorf("summary = %+v, want the hosts and names and nothing else", got)
+		len(got.BrokerServers) != 2 || got.BrokerServers[0] != "nats-1.internal" || got.RestsOnCopies != 3 {
+		t.Errorf("summary = %+v, want the hosts and names, what it rests on, and nothing else", got)
+	}
+	if boot.Stream.Sync = "always"; NodeInfra(boot).RestsOnCopies != 0 {
+		t.Error("a node that writes everything to its disk first rests on others")
 	}
 }
 

@@ -1013,6 +1013,9 @@ func TestEverySettingOfTheFleetIsBroughtAbout(t *testing.T) {
 	}
 	for _, s := range fleetSettingTable {
 		got = append(got, s.path)
+		if s.judge == nil {
+			t.Errorf("nobody judges a change of %s", s.path)
+		}
 	}
 	slices.Sort(want)
 	slices.Sort(got)

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/settingsfile"
 )
@@ -77,7 +79,7 @@ func TestANodeSaysWhatItsFileGivesAndWhatItRunsWith(t *testing.T) {
 	s := ownFile(t, t.TempDir(), "node: {id: node-a, max_concurrent: 2}\n")
 	said := func(runs bool) NodeSettings {
 		t.Helper()
-		says, err := s.says("node-a", runs)
+		says, err := s.says(settingsReader{node: "node-a", runs: runs})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -118,6 +120,72 @@ func TestANodeSaysWhatItsFileGivesAndWhatItRunsWith(t *testing.T) {
 	}
 	if says := said(true); runsWith(t, says, "node.max_concurrent") != turns(int64(2)) {
 		t.Errorf("running, with a file it couldn't start with again, it says %+v", says)
+	}
+}
+
+// WHAT SOMEBODY SET FOR THE WHOLE FLEET WINS OVER THE NODE'S OWN FILE, which says what it says, and no reader is told that nothing
+// moved once somebody has. What stands in for an engine that is down asks the fleet for it, and says what it can where nobody
+// answers.
+//
+// Mutations: say what the file gives for what is in force, or the other way round; leave out what the file says nothing of; keep
+// the tag; ask on behalf of a running engine alone, or fail with the question.
+func TestWhatTheFleetHasSetWinsOverANodesFile(t *testing.T) {
+	t.Parallel()
+	s := ownFile(t, t.TempDir(), "node: {id: node-a}\n")
+	writeSettings(t, s.File.Path(), strings.Replace(string(s.File.Text()), "stream: {", "stream: {replicas: 1, ", 1))
+	var err error
+	if s.File, err = settingsfile.Read(s.File.Path()); err != nil {
+		t.Fatal(err)
+	}
+	const fleet = `{"stream": {"replicas": 3, "event_retention_hours": 24}}`
+	says := func(by settingsReader) NodeSettings {
+		t.Helper()
+		out, err := s.says(by)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stream, _ := out.Settings["stream"].(map[string]any); stream["replicas"] != int64(1) {
+			t.Errorf("it says that the file gives %+v", out.Settings["stream"])
+		}
+		return out
+	}
+	set, err := config.ReadFleetSettings(json.RawMessage(fleet))
+	if err != nil {
+		t.Fatal(err)
+	}
+	copies := func(value int64, from config.SettingFrom) config.SettingInForce {
+		return config.SettingInForce{Path: copiesPath, Value: value, From: from}
+	}
+	age := config.SettingInForce{Path: agePath, Value: int64(24), From: config.FromFleet}
+	for _, runs := range []bool{true, false} {
+		own, over := says(settingsReader{node: "node-a", runs: runs}), says(settingsReader{node: "node-a", runs: runs, fleet: set})
+		if runsWith(t, own, copiesPath) != copies(1, config.FromFile) || runsWith(t, own, agePath).From == config.FromFleet {
+			t.Errorf("running (%t), with nothing set for the fleet, it runs with %+v", runs, own.Effective)
+		}
+		if runsWith(t, over, copiesPath) != copies(3, config.FromFleet) || runsWith(t, over, agePath) != age {
+			t.Errorf("running (%t), it runs with %+v", runs, over.Effective)
+		}
+		if own.Tag == over.Tag {
+			t.Errorf("running (%t), its tag is the same before and after", runs)
+		}
+	}
+	for name, tc := range map[string]struct {
+		reached *fleetReached
+		want    config.SettingInForce
+	}{
+		"nobody is reached": {nil, copies(1, config.FromFile)},
+		"nobody answers": {&fleetReached{settings: func(context.Context) (coord.FleetSettings, error) {
+			return coord.FleetSettings{}, errStoreDown
+		}}, copies(1, config.FromFile)},
+		"the fleet answers": {&fleetReached{settings: func(context.Context) (coord.FleetSettings, error) {
+			return coord.FleetSettings{Settings: json.RawMessage(fleet)}, nil
+		}}, copies(3, config.FromFleet)},
+	} {
+		n := &DownNode{id: "node-a", settings: s, fleet: tc.reached}
+		out, err := n.Settings(t.Context())
+		if got := runsWith(t, out, copiesPath); err != nil || got != tc.want {
+			t.Errorf("down, where %s, it would run with %+v (%v), want %+v", name, got, err, tc.want)
+		}
 	}
 }
 
@@ -221,7 +289,7 @@ func TestWhatKeepsASettingsFileAsItIs(t *testing.T) {
 			t.Parallel()
 			s := ownFile(t, t.TempDir(), tc.more)
 			tc.does(t, s)
-			says, err := s.says("node-a", true)
+			says, err := s.says(settingsReader{node: "node-a", runs: true})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -245,7 +313,7 @@ func TestWhatKeepsASettingsFileAsItIs(t *testing.T) {
 	}
 	defer func() { _ = os.Chmod(dir, 0o700) }()
 	_, tried := os.CreateTemp(dir, "")
-	says, err := s.says("node-a", true)
+	says, err := s.says(settingsReader{node: "node-a", runs: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +345,7 @@ func TestANodeSaysWhatBecameOfItsLastChange(t *testing.T) {
 	s := ownFile(t, t.TempDir(), "")
 	says := func(runs bool) *settingsfile.Change {
 		t.Helper()
-		says, err := s.says("node-a", runs)
+		says, err := s.says(settingsReader{node: "node-a", runs: runs})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -326,7 +394,7 @@ func TestANodesSettingsAreReadFromAnyOther(t *testing.T) {
 					n.settings = s
 					n.Start(t.Context())
 					synctest.Wait()
-					own = n.Settings
+					own = func() (NodeSettings, error) { return n.Settings(t.Context()) }
 				} else {
 					a := f.started(t, "node-a", nil)
 					a.settingsFile = s

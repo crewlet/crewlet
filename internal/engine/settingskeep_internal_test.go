@@ -104,7 +104,7 @@ func TestAChangeThatMayShutEverybodyOutNeedsKeeping(t *testing.T) {
 			s := reachable(t, "")
 			judged := func(patch string) settingsJudged {
 				t.Helper()
-				out, err := s.judge("node-a", true, changes(patch))
+				out, err := s.judge(settingsReader{node: "node-a", runs: true}, changes(patch))
 				if err != nil {
 					t.Fatal(err)
 				}
