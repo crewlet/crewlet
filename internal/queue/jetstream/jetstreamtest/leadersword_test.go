@@ -83,7 +83,10 @@ func TestALeaderIsHeardPastAMemberWhoseCopyStoppedAsItLed(t *testing.T) {
 		if _, held, err := own.LastSeq(t.Context(), on); err != nil || held {
 			t.Fatalf("a subject that was never written holds a record %t, %v", held, err)
 		}
-		seq, _, err := own.Append(t.Context(), on, on, &none, []byte("own"))
+		seq, err := stored(t.Context(), func(ctx context.Context) (uint64, error) {
+			seq, _, err := own.Append(ctx, on, on, &none, []byte("own"))
+			return seq, err
+		})
 		if err != nil {
 			t.Fatalf("append: %v", err)
 		}
@@ -128,6 +131,23 @@ func stopAsItLeads(t *testing.T, c *Cluster, broker *js.Queue, member int, conn 
 	})
 }
 
+// stored is where write, which goes under one id, was kept: made again while nobody acknowledges it, for
+// twenty seconds. One that arrives while nobody leads is dropped without a word, and on two busy CPUs a
+// stream has elections of its own.
+func stored(ctx context.Context, write func(context.Context) (uint64, error)) (uint64, error) {
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	for {
+		once, done := context.WithTimeout(ctx, 2*time.Second)
+		seq, err := write(once)
+		done()
+		unheard := errors.Is(err, context.DeadlineExceeded) || errors.Is(err, jetstream.ErrNoStreamResponse)
+		if !unheard || ctx.Err() != nil {
+			return seq, err
+		}
+	}
+}
+
 // asksPastARefusal writes, reads and removes messages of its own on nc, fifteen times over, each
 // round within twenty seconds: by the first answer alone, a question through the member that refuses is
 // refused 99 times in a hundred, and asked again a second later.
@@ -145,12 +165,19 @@ func asksPastARefusal(t *testing.T, name string, nc *nats.Conn, stream, subject 
 	for range 15 {
 		var seqs [2]uint64
 		for i := range seqs {
-			ack, err := client.Publish(t.Context(), subject, []byte(name))
+			id := jetstream.WithMsgID(nuid.Next())
+			seq, err := stored(t.Context(), func(ctx context.Context) (uint64, error) {
+				ack, err := client.Publish(ctx, subject, []byte(name), id)
+				if err != nil {
+					return 0, err
+				}
+				return ack.Sequence, nil
+			})
 			if err != nil {
 				t.Errorf("%s: write: %v", name, err)
 				return
 			}
-			seqs[i] = ack.Sequence
+			seqs[i] = seq
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 		msg, lastErr := leader.Last(ctx, subject)
