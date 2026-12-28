@@ -21,7 +21,7 @@ func meter(t *testing.T, replace ...string) []byte {
 // engine, and that a program takes nothing else off the file.
 func TestADefinitionSaysWhatItsProgramDoes(t *testing.T) {
 	d := mustParse(t, meter(t))
-	if d.Program == nil || d.Program.Protocol != 1 || len(d.Program.Reads) != 4 {
+	if d.Program == nil || d.Program.Protocol != 1 || len(d.Program.Reads) != 5 {
 		t.Fatalf("the program is %+v", d.Program)
 	}
 	usage, _ := d.Tool("usage")
@@ -186,6 +186,9 @@ func TestAWrongProgramIsRefusedWithItsLine(t *testing.T) {
 		"a get":                      {[]string{"{post: https://api.meter.example.com/graphql", "{get: https://api.meter.example.com/graphql"}, "only reads already"},
 		"a query in the address":     {[]string{"https://api.meter.example.com/graphql, when", `"https://api.meter.example.com/graphql?a=1", when`}, "has a query"},
 		"half a part of the path":    {[]string{"/v1/*/search", "/v1/a*/search"}, "has a * beside other characters"},
+		"a verb before the *":        {[]string{"/v1/*/search", "/v1/search:*"}, "has a * beside other characters"},
+		"half a verb":                {[]string{"/v1/*/search", "/v1/*:se*"}, "has a * beside other characters"},
+		"a * with an empty verb":     {[]string{"/v1/*/search", "/v1/*:"}, "has a * beside other characters"},
 		"a host nobody listed":       {[]string{"https://api.meter.example.com/graphql", "https://elsewhere.example.com/graphql"}, "goes to elsewhere.example.com, which hosts does not list"},
 		"an agent's own answer":      {[]string{"https://api.meter.example.com/v1/preview, when", `"https://api.meter.example.com/v1/{agent.handle}", when`}, "{agent.handle}"},
 		"a test of a header":         {[]string{"query.dry_run", "header.X-Dry-Run"}, "header.X-Dry-Run, which is no place in a request"},
@@ -336,6 +339,12 @@ func TestARequestNobodyListedMayChangeSomething(t *testing.T) {
 		"two parts for the one":         {"POST", eu + "/v1/projects/7/search", "", true},
 		"no part for the one":           {"POST", eu + "/v1//search", "", true},
 		"a longer address":              {"POST", eu + "/v1/projects/search/7", "", true},
+		"any one with the verb":         {"POST", eu + "/v1/meters/7:query", "", false},
+		"another verb":                  {"POST", eu + "/v1/meters/7:delete", "", true},
+		"a verb behind another":         {"POST", eu + "/v1/meters/7:delete:query", "", true},
+		"no name before the verb":       {"POST", eu + "/v1/meters/:query", "", true},
+		"more behind the verb":          {"POST", eu + "/v1/meters/7:query/all", "", true},
+		"no verb":                       {"POST", eu + "/v1/meters/7", "", true},
 		"the other region":              {"POST", "https://us.meter.example.com/v1/projects/search", "", true},
 		"a listed query and form":       {"PUT", api + "/v1/preview?dry_run=true", "mode=plan", false},
 		"without the query":             {"PUT", api + "/v1/preview", "mode=plan", true},
