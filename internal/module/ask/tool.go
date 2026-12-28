@@ -46,8 +46,11 @@ type Caller struct {
 type As string
 
 const (
-	AsOwn     As = "own"     // an account of its own
-	AsCompany As = "company" // the company, which has no account of the agent's to sign with
+	// AsOwn is an account of its own.
+	AsOwn As = "own"
+
+	// AsCompany is the company, which has no account of the agent's to sign with.
+	AsCompany As = "company"
 )
 
 // Valid reports whether a is one this build knows.

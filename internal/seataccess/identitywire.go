@@ -164,7 +164,7 @@ type IdentityAnswer struct {
 	// Choice is a lane where a company chooses in the agent's own setting
 	// ([IdentitySpec.Account]): neither answer needs a person, and what an account of the
 	// agent's own still waits for is the lane's status.
-	Choice bool `json:"choice,omitempty"`
+	Choice bool `json:"choice,omitempty"` //wiregate:absent-is-false what a lane without the choice is
 
 	// Mode is the document's setting, Holds who signs now.
 	Mode  IdentityMode  `json:"mode"`
