@@ -153,6 +153,10 @@ type OAuthGrant struct {
 	// as it is used, until somebody revokes it.
 	Expiry *time.Time `json:"expiry,omitempty"`
 
+	// Rolls is that a renewal moved Expiry on, as a server does that ends a grant only
+	// once nobody has used it for so long.
+	Rolls bool `json:"rolls,omitempty"`
+
 	// Failure is the authorization server's words for the renewal it last
 	// refused for good, bounded and redacted, and FailedAt when: "" while
 	// the grant renews. A failed grant is one a person signs in to again.
@@ -236,6 +240,22 @@ const MaxOAuthGrantBytes = 208 << 10
 
 // Failed reports whether the grant's last renewal was refused for good.
 func (g OAuthGrant) Failed() bool { return g.Failure != "" }
+
+// Ends is when the grant runs out, whatever the engine does, as it reads at now. False is
+// that it does not as far as anybody knows: its server named no such time, or moves it on
+// with each renewal. One of those that nobody renewed in time has ended like any other.
+func (g OAuthGrant) Ends(now time.Time) (time.Time, bool) {
+	if g.Expiry == nil || g.Rolls && now.Before(*g.Expiry) {
+		return time.Time{}, false
+	}
+	return *g.Expiry, true
+}
+
+// Ended reports whether the grant has run out by now.
+func (g OAuthGrant) Ended(now time.Time) bool {
+	end, ends := g.Ends(now)
+	return ends && !now.Before(end)
+}
 
 // serverOf recovers the entry from a key of class, reporting false for a key
 // of another class or one this grammar did not write.

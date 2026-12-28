@@ -1155,11 +1155,23 @@ func (e *Engine) recordRenewalRefused(ctx context.Context, fam coord.GrantFamily
 		"detail", "the grant needs somebody to sign in again")
 }
 
-// recordGrantExpiry records when the grant now runs out, where the vendor
-// moved it.
+// oauthExpiryDrift is by how much a grant's end may differ between two renewals and still
+// be the same one: a server says how many whole seconds are left, and [oauth]'s 15-second
+// budget bounds how long its answer was under way.
+const oauthExpiryDrift = time.Minute
+
+// recordGrantExpiry records when the grant now runs out, where the vendor moved it.
+//
+// ONE THAT MOVES ON WITH A RENEWAL is no end that anybody has to do something about: a
+// grant of seven days that is renewed each hour would be told as about to run out for good
+// ([coord.OAuthGrant.Ends]).
 func (e *Engine) recordGrantExpiry(ctx context.Context, fam coord.GrantFamily, record coord.OAuthGrant, expiry time.Time) {
-	if record.Expiry != nil && record.Expiry.Equal(expiry) {
-		return
+	if record.Expiry != nil {
+		moved := expiry.Sub(*record.Expiry)
+		if moved.Abs() <= oauthExpiryDrift {
+			return
+		}
+		record.Rolls = moved > 0
 	}
 	record.Expiry = &expiry
 	if _, _, err := e.backends.Fleet.UpdateOAuthGrant(ctx, fam, record); err != nil {

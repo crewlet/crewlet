@@ -359,7 +359,7 @@ func TestAServiceIdentityIsNeverSignedInToAndRaisesNoSignInAlarm(t *testing.T) {
 	if source, ok := sourceOf(t, a).(*oauthSource); !ok || source.service == nil {
 		t.Fatalf("a service identity's server starts with a person's grant: %#v", source)
 	}
-	conds := mcpConditions(a.Company(), nil, map[string]coord.OAuthGrant{"vendor": stale})
+	conds := mcpConditions(a.Company(), nil, map[string]coord.OAuthGrant{"vendor": stale}, a.now())
 	if len(conds) != 1 || conds[0].SignIn != nil {
 		t.Fatalf("a service identity has a sign-in condition: %+v", conds)
 	}

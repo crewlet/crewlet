@@ -470,6 +470,41 @@ func TestARefusedRenewalAsksForASignInAndTheVendorNoMore(t *testing.T) {
 	}
 }
 
+// AN END THAT A RENEWAL MOVES ON IS NOT ONE TO WARN OF, and one that stays is, however
+// many seconds each answer rounds it by.
+//
+// Mutation: leave Rolls out of the record, and an alarm asks somebody to sign in again to a
+// server whose sign-in is renewed each hour.
+func TestOnlyAnEndThatStaysIsWarnedOf(t *testing.T) {
+	t.Parallel()
+	v := newOAuthVendor(t)
+	a, b := oauthNodes(t, v, "dcr")
+	signIn(t, v, a, b)
+	now := a.now()
+	for _, step := range []struct {
+		name string
+		end  time.Time // as the next renewal's answer has it
+		told bool
+	}{
+		{"named for the first time", now.Add(24 * time.Hour), true},
+		{"the same, seconds off", now.Add(24*time.Hour + 20*time.Second), true},
+		{"moved on", now.Add(25 * time.Hour), false},
+		{"the same again", now.Add(25*time.Hour - 20*time.Second), false},
+		{"brought forward", now.Add(2 * time.Hour), true},
+	} {
+		grant := mustGrant(t, a)
+		if step.name == "named for the first time" {
+			grant.Expiry = nil
+		}
+		a.recordGrantExpiry(t.Context(), coord.MCPGrantFamily, grant, step.end)
+		got := signInCondition(map[string]coord.OAuthGrant{"vendor": mustGrant(t, b)}, "vendor", now)
+		//fixedwait:stated an end that the case names against the one on record
+		if told := !got.Expiry.IsZero(); told != step.told || told && got.Expiry.Sub(step.end).Abs() > oauthExpiryDrift {
+			t.Errorf("%s: the alarm reads an end at %v, want one told: %t", step.name, got.Expiry, step.told)
+		}
+	}
+}
+
 // A SIGN-OUT REVOKES THE GRANT AT THE VENDOR AND DELETES IT HERE: the refresh
 // token is sent to the revocation endpoint, the sealed row and the public
 // record are gone, the server's next pass holds it back for a sign-in, and a
