@@ -325,19 +325,23 @@ func TestAStopOfEmailHoldsNoFullInbox(t *testing.T) {
 			}
 		}
 
-		// WHERE THE BOOK IS AWAY nothing is let go that it would have to hear of.
-		later := s.wakeOf(s.takes(email.WhoSystem, "swe"))
+		// WHERE THE BOOK IS AWAY nothing is let go that it would have to hear of. The first of the two
+		// takes the last place aside.
+		last, later := s.wakeOf(s.takes(email.WhoPerson, "swe")), s.wakeOf(s.takes(email.WhoSystem, "swe"))
 		r.e.email.book = deaf{s.book}
 		s.stops(true)
-		r.arrive(t, later)
+		r.arrive(t, last, later)
 		if got := ran(); !slices.Equal(got, want) {
 			t.Errorf("while email is stopped turns started on %v, want %v", got, want)
 		}
 		r.e.email.book = s.book
 		s.stops(false)
 		time.Sleep(emailEvery)
-		if want = append(want, later.ID.String()); !slices.Equal(ran(), want) {
-			t.Errorf("a system's email that the book heard nothing of starts %v, want %v", ran(), want)
+		got := ran()
+		for _, wake := range []*events.Event{last, later} {
+			if !slices.Contains(got, wake.ID.String()) {
+				t.Errorf("once the book can be told again turns started on %v, and not on %s", got, wake.ID)
+			}
 		}
 	})
 }
