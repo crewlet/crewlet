@@ -32,7 +32,8 @@
 // And a harness whose resume this build models (Claude Code) resumes every recorded
 // session, under every set of its flags, and its first request is held to what the
 // model answers and to what each older release sent (internal/harnesscheck/resumes);
-// a session of its own holds no name the model does not know.
+// a session of its own, and one of each way its auto mode goes on, holds no name the model
+// does not know.
 // What one harness alone does is its runner's suite's, but for ten things: what a run
 // goes by of its harness's own state, Claude Code's approval of imports from outside the
 // run's directory; what Claude Code loads of a checkout it starts in, a plugin of the
