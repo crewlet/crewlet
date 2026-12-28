@@ -415,7 +415,7 @@ mcp_servers:
   - name: atlassian
     tools: {default: allow}
     shared: false
-    command: "/nonexistent/definitely-not-mcp-atlassian"
+    command: "/nonexistent/definitely-not-a-tracker"
     optional_keys: [JIRA_USERNAME, JIRA_API_TOKEN]
 `)
 	e := &Engine{}
