@@ -141,6 +141,11 @@ type Options struct {
 	// vendor doesn't narrow the agent has to. Nil is for a definition without such a tool or
 	// without an access.
 	Access func(handle string) (Access, error)
+
+	// Files finds the file that agent named in a call, as far as they may read it, and
+	// reads nothing of it. Its error is a [*growth.Refusal] where they may not or there is
+	// none. Nil is for a definition without a tool that takes one.
+	Files func(ctx context.Context, agent, named string) (*File, error)
 }
 
 // ErrNobody is that no agent is on whose account a program could look with.
@@ -170,6 +175,9 @@ func New(o Options) (*Asker, error) {
 		slices.ContainsFunc(o.Definition.Tools, func(t module.Tool) bool { return t.By == module.ByProgram }) {
 		return nil, errors.New("ask: the module's tools do what an agent may, and nothing says what that is")
 	}
+	if o.Files == nil && slices.ContainsFunc(o.Definition.Tools, func(t module.Tool) bool { return t.TakesFile() }) {
+		return nil, errors.New("ask: a tool of the module's takes a file, and nothing finds one")
+	}
 	return &Asker{Options: o, seed: maphash.MakeSeed(), now: time.Now}, nil
 }
 
@@ -198,6 +206,10 @@ type allowed struct {
 	// tells is the secret a request's body may hold, so that the vendor has it, and empty
 	// where there is none to tell.
 	tells proving
+
+	// files are those a request's body may hold, and nil where it may hold none. NO RUN HAS
+	// ANY: only the requests a plan ends in do, which the engine makes itself.
+	files []PlanFile
 
 	// within bounds the run, the time it waits for the vendor included.
 	within time.Duration

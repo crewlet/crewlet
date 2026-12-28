@@ -9203,10 +9203,13 @@ for any other call or where it could not be read. Of an installed module's
 call it holds, in `does`, the call in one line and, in `sends`, each request
 Allow once sends: `{method, address, as, own, where, header, body}`, `as` naming
 how it is signed, `own` whether it goes out in the agent's own name, and `where`
-the words it is signed for, by name, such as whose project it is for. Its `acts`
-are what the agent said, or each change its program planned, and its `findings`
-what the program has to say beside them. `moved` is that the call is no longer
-the one that was asked about, so allowing it sends nothing.
+the words it is signed for, by name, such as whose project it is for. Its `files`
+are those the requests have in them, each where a `body` says so: `{label, type,
+size, sha256, artifact, path, version}`, `version` the artifact's that has it, 0
+for an asset. Its `acts` are what the agent said, or each change its program
+planned, and its `findings` what the program has to say beside them. `moved` is
+that the call is no longer the one that was asked about, so allowing it sends
+nothing.
 Once the call is answered or its run has moved on, `arguments` are redacted
 and `arguments_sha256` is empty: nothing is answered from them.
 Decided as the answer is (`tools.approve`, `ssh.operate.approve` for an SSH

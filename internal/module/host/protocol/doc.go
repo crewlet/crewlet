@@ -69,14 +69,13 @@
 //
 // The body is a list of pieces, sent one after another ([Piece]): text, bytes, a
 // file the engine reads, or a secret it writes, both of which the program only
-// names. One rule makes a file a whole body, a part of a form and a base64 field
-// inside JSON:
+// names. So a file is a whole body or a part of a form alike, and it is always sent
+// whole:
 //
 //	"text"
 //	{"bytes":"3q2+7w=="}
-//	{"file":"artifact:7f3a/app.aab"}
-//	{"file":"artifact:7f3a/app.aab","from":0,"length":5242880}
-//	{"file":"artifact:7f3a/logo.png","base64":true}
+//	{"file":"args.image"}
+//	{"file":"args.shots[0]"}
 //	{"secret":"company.signing_secret","in":"json"}
 //
 // An answer's body comes as text in `body`, or as `bytes` in base64 where it is

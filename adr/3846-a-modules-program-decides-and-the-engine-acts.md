@@ -8,9 +8,11 @@
   - `internal/module/ask.TestASecretIsSealedBeforeTheProgramReadsOn`
   - `internal/module/ask.TestARunThatWroteAndHasNoAnswerSaysSo`
   - `internal/module/ask.TestAPlanChangesNothing`
+  - `internal/module/ask.TestAFileLeavesWithAPlansWritesAlone`
   - `internal/module/ask.TestATripLeadsWhereItsDefinitionSays`
   - `internal/module/ask.TestWhatATripBringsIsSealedBeforeTheProgramReadsOn`
   - `internal/module/plan.TestWhatACallSpendsIsHeldToTheCompanysCaps`
+  - `internal/module/plan.TestAFileIsAllowedByItsBytes`
   - `internal/module/call.TestWhatAProgramMayNotSendStaysHere`
   - `internal/module/host.TestAStandInIsAskedAsAProgramIs`
   - `internal/engine.TestAModuleWhoseProgramCannotRunIsNotInstalled`
@@ -47,6 +49,11 @@ answers what the call would change and the requests that change it. The engine s
 those, and sends them itself once they are allowed (ADR-0171), so what a person read is
 what is sent. The program works out what a change spends, and the engine whether the
 company's caps let it: no program is told what they are.
+
+**A file is sent by its content, and never by the program.** An agent names one of the
+files it shares. The program hears what that is, and says where in a request it goes. The
+engine reads it as it sends the request, and sends nothing where its content is no longer
+the one that was planned.
 
 **A person is sent where a request may go.** For a step that only a person can take at the
 app, a program may send them there and have them back. Their browser is led to one of the

@@ -268,7 +268,7 @@ func TestAModulesToolNeverTakesABuiltInsName(t *testing.T) {
 	if got := e.unfiledTools("desk", desk); got != nil {
 		t.Fatalf("with no name taken the row says %+v", got)
 	}
-	taken := builtin.ModuleTools(moduleTools{e}, nil, "desk", "", desk)[0]
+	taken := builtin.ModuleTools(moduleTools{e}, nil, nil, "desk", "", desk)[0]
 	c.Tools = tools.NewRegistry()
 	if err := c.Tools.Register(taken, tools.OriginBuiltin); err != nil {
 		t.Fatal(err)

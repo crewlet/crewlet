@@ -390,7 +390,7 @@ func (c *Caller) deliver(ctx context.Context, p *prepared) (resp *http.Response,
 		client = c.given
 	}
 	for hops := 0; ; hops++ {
-		resp, err = client.Do(req)
+		resp, err = patient(client, len(p.body)).Do(req)
 		if err != nil {
 			return nil, wrote.Load(), err
 		}

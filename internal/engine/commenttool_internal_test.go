@@ -132,9 +132,15 @@ func (sweptArtifacts) Artifact(_ context.Context, id artifacts.ID, _ statelog.Fr
 	return head, statelog.Position{}, nil
 }
 
-// sweptRouter is a stateless node's router to one data node serving
-// [sweptPages] and [sweptArtifacts], over one broker.
+// sweptRouter is [routerTo] a data node serving [sweptPages] and [sweptArtifacts].
 func sweptRouter(t *testing.T) *estate.Router {
+	t.Helper()
+	return routerTo(t, estate.Backend{Pages: sweptPages{}, Artifacts: estate.ArtifactsHalf{Reader: sweptArtifacts{}}})
+}
+
+// routerTo is a stateless node's router to one data node serving backend, over
+// one broker.
+func routerTo(t *testing.T, backend estate.Backend) *estate.Router {
 	t.Helper()
 	broker := memory.NewBroker()
 	start := func() *memory.Queue {
@@ -148,8 +154,7 @@ func sweptRouter(t *testing.T) *estate.Router {
 	envelopes := routerEnvelopes(t)
 	stop, err := estate.Serve(t.Context(), start(), estate.ServerOptions{
 		Held: signedasktest.Uncounted, Incarnation: testBoot("data-1"), Envelopes: envelopes,
-		Local: &servedEstate{backend: estate.Backend{Pages: sweptPages{},
-			Artifacts: estate.ArtifactsHalf{Reader: sweptArtifacts{}}}},
+		Local: &servedEstate{backend: backend},
 	})
 	if err != nil {
 		t.Fatalf("serve: %v", err)
