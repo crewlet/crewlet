@@ -126,12 +126,24 @@ func (in ReanchorInputs) servedBy() []string {
 func (in ReanchorInputs) ends() LogEnds { return LogEnds{First: in.FirstSeq, Last: in.LastSeq} }
 func (in ReanchorInputs) at() Position  { return Position{Generation: in.Generation, Seq: in.Position} }
 
+// goingPast is in as the force flag has it judged. ON A LOG THAT NEVER HELD A RECORD somebody's rows that hold some of it
+// keep whoever read nothing from counting as serving it ([unheld]). The flag gives those up, as the eviction of their nodes
+// does, so what serves it then is asked without them.
+func (in ReanchorInputs) goingPast() ReanchorInputs {
+	past := in
+	past.Peers = slices.DeleteFunc(slices.Clone(in.Peers), func(p PeerStanding) bool { return p.Seq > 0 && p.Generation == 0 })
+	if !in.served() && past.served() {
+		return past
+	}
+	return in
+}
+
 // away is, where a reanchor from these facts would open a generation over what this node had read, who counts there and
 // isn't running: EACH MAY SERVE THE LOG AS IT IS, and would come back to a log it has to take this node's rows for. Not
 // one that lost the same as this node ([ReanchorInputs.asWell]), nor once the record that opens it is on the log. parted is
 // those whose rows are from before a restore by the register: STARTED ON THEM, one stops the writes of whoever serves.
 func (in ReanchorInputs) away() (nodes, parted []string) {
-	which, _, err := in.Case()
+	which, _, err := in.goingPast().Case()
 	asks := which == ReanchorLost || which == ReanchorRecreated && in.asksRowless()
 	if err != nil || !asks || in.OwnOpened > in.Generation {
 		return nil, nil

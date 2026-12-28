@@ -121,15 +121,15 @@ func (in ReanchorInputs) withReadElsewhere(refusal error) error {
 	}
 	ends := fmt.Sprintf(" A reanchor here ends the asking on %s unanswered, and the snapshot there is then replaced by one "+
 		"of this node's rows.", words.And(nodes))
-	if in.served() {
-		ends = "" // it opens nothing, so each goes on asking for itself
+	instead := " If that reaches further than this node's rows, put it back and re-anchor there instead."
+	if in.goingPast().served() {
+		ends, instead = "", "" // it opens nothing, so each goes on asking for itself, and a reanchor there stops who serves
 	}
 	return joined(refusal, fmt.Sprintf("%s. %s: they reach %d in generation %d.%s So look there FIRST: "+
-		"`crewlet retention reanchor -stream %s` on %s says what can be put back. If that reaches further than this node's "+
-		"rows, put it back and re-anchor there instead. To give up what only %s had read, evict it on a node this log takes "+
+		"`crewlet retention reanchor -stream %s` on %s says what can be put back.%s To give up what only %s had read, evict it on a node this log takes "+
 		"an eviction from (`crewlet retention evict <node> -confirm <node>`) and re-run. If no such node is left, re-run "+
 		"with the force flag", saidOfPeers(in.Stream, peers), lacks, in.reach(), in.Generation, ends, in.Stream,
-		words.And(nodes), words.And(nodes)))
+		words.And(nodes), instead, words.And(nodes)))
 }
 
 // lostAsWell says which peers lost what this node had read too, "" for none: ANY OF THEM may have the snapshot that

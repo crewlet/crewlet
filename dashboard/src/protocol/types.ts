@@ -3102,6 +3102,9 @@ export interface RetentionGateResult {
   op_id: string;
   /** Whether every log holds the record durably (`applied` or `pending`). */
   complete: boolean;
+  /** As of when it is known what the evicted node had read, or that it isn't,
+   *  in a sentence. Absent on a readmission. */
+  gives_up?: string;
   domains: RetentionGateDomain[];
 }
 

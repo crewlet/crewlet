@@ -979,6 +979,9 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		return err
 	}
 	fmt.Fprintf(stdout, "%s %s (operation %s)\n", verb, node, answer.OpID)
+	if answer.GivesUp != "" {
+		fmt.Fprintf(stdout, "  %s.\n", answer.GivesUp)
+	}
 	// retry is a log the same command finishes NOW, and keep one it finishes
 	// once what its own line names is done — both under this gesture's own
 	// operation id, never a fresh one.
@@ -1107,6 +1110,10 @@ type gateAnswer struct {
 	OpID     string       `json:"op_id"`
 	Complete bool         `json:"complete"`
 	Domains  []gateDomain `json:"domains"`
+
+	// GivesUp is the node's sentence on as of when it is known what an
+	// evicted node had read.
+	GivesUp string `json:"gives_up"`
 }
 
 // gateDomain is one log's answer: an outcome and its position, or the reason

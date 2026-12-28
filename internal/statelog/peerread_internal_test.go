@@ -227,6 +227,45 @@ func TestAStoppedNodeIsStartedFirstOnAnEmptyLogToo(t *testing.T) {
 	}
 }
 
+// THE FORCE FLAG GIVES UP A PEER'S ROWS AS ITS EVICTION DOES: on a log that never held a record, whoever serves it once they
+// don't count goes on, and nothing is opened. Without the flag the refusal says who that is, and sends nobody to the peer.
+//
+// Mutations: judge who serves the log with those rows in; give up rows of a later generation too; say to re-anchor there.
+func TestForcedPastSomebodysRowsAnEmptyLogIsServedAllTheSame(t *testing.T) {
+	t.Parallel()
+	own := HeldRecord{StreamCreatedAt: atHour(0), Seq: 1, StoredAt: atHour(1)}
+	for name, c := range map[string]struct {
+		runs   bool
+		gen    uint32
+		served bool
+	}{
+		"beside one that serves it":     {runs: true, served: true},
+		"beside one that is stopped":    {},
+		"past rows of a later reanchor": {runs: true, gen: 1},
+	} {
+		away := GivenUp{Node: "node-c", Generation: c.gen, Seq: 4, StoredAt: atHour(4)}
+		in := ReanchorInputs{Node: "node-a", Stream: "PROBE", ClaimsIdentity: true, StreamCreatedAt: atHour(0), FirstSeq: 1,
+			RegisterReadable: true, ReadBefore: &own, Ahead: []AheadPeer{{GivenUp: away}}}
+		peers := []PeerStanding{{GivenUp: GivenUp{Node: "node-b"}, Created: atHour(0), Runs: c.runs, AsksNothing: true},
+			{GivenUp: away, Live: true, Created: atHour(0)}}
+		if err := in.Weigh(t.Context(), stoodLog{}, peers, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		guard := ReanchorGuard{Confirm: ConfirmationOf(in.StreamCreatedAt), Discard: true}
+		_, err := PermitReanchor(in, guard)
+		said, _ := Tell(err)
+		if beside := strings.Contains(said, `"node-b" serves PROBE without that`) && !strings.Contains(said, "re-anchor"); !errors.Is(err, ErrReanchorRefused) ||
+			!strings.Contains(said, "node-c") || beside != c.served {
+			t.Errorf("%s: without the force flag it says %q (%v), want node-c named, and node-b as serving it: %v", name, said, err, c.served)
+		}
+		guard.Force = true
+		plan, err := PermitReanchor(in, guard)
+		if err != nil || (plan.Case == ReanchorServed) != c.served || c.served != (plan.Generation == 0) {
+			t.Errorf("%s: with it = %+v (%v), want it served in the generation that is open: %v", name, plan, err, c.served)
+		}
+	}
+}
+
 // ONE FROM BEFORE THE RESTORE ISN'T STARTED ON ITS OLD ROWS, on which it refuses the log and stops the writes of whoever
 // serves it: they are moved aside first, or it is evicted. The force flag goes past it.
 //

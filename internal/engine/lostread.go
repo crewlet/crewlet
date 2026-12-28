@@ -298,20 +298,21 @@ func (s *stateLog) gaveUpByEviction(ctx context.Context, domain statelog.Domain,
 }
 
 // readPast is what node had read of each log that the log doesn't hold, by its row in the register: what an eviction of
-// it gives up. Nothing of a log whose trim passed the record, which nobody lost.
-func (s *stateLog) readPast(ctx context.Context, node string) (map[string]statelog.HeldRecord, error) {
+// it gives up. Nothing of a log whose trim passed the record, which nobody lost. report is when the node wrote that row,
+// zero where the register has none.
+func (s *stateLog) readPast(ctx context.Context, node string) (past map[string]statelog.HeldRecord, report time.Time, err error) {
 	if s.fleet == nil {
-		return nil, nil
+		return nil, time.Time{}, nil
 	}
 	rows, err := s.fleet.Positions(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("engine: read the positions register: %w", err)
+		return nil, time.Time{}, fmt.Errorf("engine: read the positions register: %w", err)
 	}
 	at := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID == node })
 	if at < 0 {
-		return nil, nil
+		return nil, time.Time{}, nil
 	}
-	past := map[string]statelog.HeldRecord{}
+	past = map[string]statelog.HeldRecord{}
 	for _, running := range s.running() {
 		name := running.domain.Name()
 		stood := rows[at].Domains[name].Judged().Stood
@@ -320,12 +321,12 @@ func (s *stateLog) readPast(ctx context.Context, node string) (map[string]statel
 		}
 		stats, err := running.log.Stats(ctx)
 		if err != nil {
-			return nil, fmt.Errorf("engine: read where %s ends: %w", running.spec.Name, err)
+			return nil, time.Time{}, fmt.Errorf("engine: read where %s ends: %w", running.spec.Name, err)
 		}
 		if sameStream(stood.StreamCreatedAt, stats.CreatedAt.UTC()) {
 			held, err := statelog.HoldsRecord(ctx, running.log, stood.Seq, stood.StoredAt)
 			if err != nil {
-				return nil, err
+				return nil, time.Time{}, err
 			}
 			if held || stood.Seq < stats.FirstSeq {
 				continue
@@ -334,7 +335,7 @@ func (s *stateLog) readPast(ctx context.Context, node string) (map[string]statel
 		past[name] = statelog.HeldRecord{StreamCreatedAt: stood.StreamCreatedAt, Generation: stood.Generation,
 			Seq: stood.Seq, StoredAt: stood.StoredAt}
 	}
-	return past, nil
+	return past, rows[at].At.UTC(), nil
 }
 
 // takesReadBack ends the question of what this node had read of running's log, in the generation that is open, once an

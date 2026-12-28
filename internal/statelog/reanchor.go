@@ -1520,6 +1520,9 @@ func (in ReanchorInputs) surpassed() error {
 		nodes[i] = peer.Node
 	}
 	ahead = slices.DeleteFunc(ahead, func(p AheadPeer) bool { return !in.beyond(p.GivenUp) })
+	if past := in.goingPast(); past.served() {
+		return past.beside(nodes, ahead, own)
+	}
 	if len(ahead) == 0 {
 		return refuseReanchor("this node is at %d in generation %d, and %s. No reanchor keeps what both hold. To go on "+
 			"with the rows of %s, re-anchor there instead. To go on with this node's, evict it on a node this log takes "+
@@ -1543,6 +1546,22 @@ func (in ReanchorInputs) surpassed() error {
 		words.And(reached), own, furthestOf(givenOf(ahead)))
 }
 
+// beside is [ReanchorInputs.surpassed] where another node serves the log, which a reanchor on one of nodes would stop
+// there: so it sends nobody to one. ahead are those of nodes that stand past these rows, and own what the others hold.
+func (in ReanchorInputs) beside(nodes []string, ahead []AheadPeer, own string) error {
+	holds := make([]string, 0, len(ahead)+1)
+	for _, peer := range ahead {
+		holds = append(holds, fmt.Sprintf("%s reached %d, holding history the log doesn't", peer.Node, peer.Seq))
+	}
+	if own != "" {
+		holds = append(holds, own)
+	}
+	return refuseReanchor("%s. %s serves %s without that. To go on beside it, evict %s on a node this log takes an eviction "+
+		"from (`crewlet retention evict <node> -confirm <node>`), or stop it, "+MoveAside+" and start it again, and re-run. "+
+		"If neither can be done, re-run with the force flag. Each gives up what only that peer's rows hold",
+		strings.Join(holds, ". Besides, "), words.And(in.servedBy()), in.Stream, words.And(nodes))
+}
+
 // PermitReanchor decides whether the transition may run, to which generation,
 // and where it puts the checkpoint.
 //
@@ -1562,6 +1581,9 @@ func PermitReanchor(in ReanchorInputs, guard ReanchorGuard) (ReanchorPlan, error
 }
 
 func (in ReanchorInputs) permit(guard ReanchorGuard) (ReanchorPlan, error) {
+	if guard.Force {
+		in = in.goingPast()
+	}
 	if guard.Confirm == "" && !in.StreamCreatedAt.IsZero() {
 		return ReanchorPlan{}, refuseReanchor("confirm the live stream's creation instant "+
 			"(%s). This declares every position this node holds on %s "+
@@ -2087,6 +2109,9 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	// WHAT A REPLACED DATABASE HAD READ IS ASKED ABOUT LAST ([ReanchorInputs.ReadBefore]): one flag accepts that and
 	// what the log holds, which isn't counted whole until it's known which generation this opens. SERVED opens none, and
 	// rows that hold nothing yet are another case without that question.
+	if guard.Force {
+		in = in.goingPast()
+	}
 	first := in
 	first.ReadBefore, first.ReadUnread = nil, ""
 	plan, err := PermitReanchor(first, guard)

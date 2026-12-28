@@ -480,6 +480,9 @@ func TestANodeThatWasEvictedComesBackAndAsksNothing(t *testing.T) {
 // the row names, and on no other, it names that record. The identity log is one.
 func givesUpWhatIsGone(t *testing.T, e *Engine, node string, res GateResult) {
 	t.Helper()
+	if res.ReadKnown == nil || res.ReadKnown.Unread || res.ReadKnown.Report.IsZero() {
+		t.Errorf("the eviction goes by the report %+v, want the one that %s wrote", res.ReadKnown, node)
+	}
 	s := e.core.Load().log
 	rows, err := s.fleet.Positions(t.Context())
 	if err != nil {
@@ -510,7 +513,8 @@ func givesUpWhatIsGone(t *testing.T, e *Engine, node string, res GateResult) {
 
 // AN EVICTION NAMES ONLY WHAT THE LOG LOST: not a record it holds, nor one that a trim took, which nobody lost.
 //
-// Mutations: name each record that isn't on the log; judge it by its number; pass over one of a deleted log.
+// Mutations: name each record that isn't on the log; judge it by its number; pass over one of a deleted log; answer a report
+// where there is none.
 func TestAnEvictionNamesOnlyWhatTheLogLost(t *testing.T) {
 	t.Parallel()
 	n := beforeACopy(t)
@@ -552,10 +556,15 @@ func TestAnEvictionNamesOnlyWhatTheLogLost(t *testing.T) {
 			Domains: map[string]coord.DomainPosition{tracker.domain.Name(): {StreamCreatedAt: live, Seq: 1, Stood: c.stood}}}); err != nil {
 			t.Fatal(err)
 		}
-		past, err := s.readPast(t.Context(), "node-gone")
-		if read, gone := past[tracker.domain.Name()]; err != nil || gone != c.gone || gone && read.Seq != c.stood.Seq || len(past) > 1 {
-			t.Errorf("where %s its eviction gives up %+v (%v), want something: %v", name, past, err, c.gone)
+		past, report, err := s.readPast(t.Context(), "node-gone")
+		if read, gone := past[tracker.domain.Name()]; err != nil || report.IsZero() || gone != c.gone ||
+			gone && read.Seq != c.stood.Seq || len(past) > 1 {
+			t.Errorf("where %s its eviction gives up %+v by a report of %s (%v), want something: %v", name, past, report, err, c.gone)
 		}
+	}
+	// NO ROW IS NO WORD, never that nothing was read.
+	if past, report, err := s.readPast(t.Context(), "node-unheard-of"); err != nil || !report.IsZero() || len(past) > 0 {
+		t.Errorf("a node with no row had read %+v by a report of %s (%v), want no report", past, report, err)
 	}
 }
 
@@ -599,7 +608,7 @@ func TestAnEvictionGivesUpOnlyWhatWasReadBeforeIt(t *testing.T) {
 // a log that never held a record.
 func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 	t.Parallel()
-	n := readsPastACopy(t)
+	n := readsPastACopy(t, "only-this-node-read")
 	other := n.aged.Node.ID
 	n.brokerBack(t)
 	n.together(t)
@@ -653,6 +662,64 @@ func TestAHealthyNodeThatIsStoppedIsStartedFirst(t *testing.T) {
 	servesEveryLog(t, "the other node, afterwards,", a)
 	if now := generations(a); !maps.Equal(now, stood) {
 		t.Fatalf("the other node stands at %v, want %v as before it stopped", now, stood)
+	}
+}
+
+// FORCED PAST A THIRD NODE'S OLD ROWS, an empty log goes on as it is: the node that serves it neither opens a generation nor
+// stops, as after the eviction that the refusal names instead of a reanchor on the third.
+//
+// Mutation: judge who serves the log with the rows in that the force flag gives up.
+func TestForcedPastAThirdNodeAnEmptyLogGoesOn(t *testing.T) {
+	t.Parallel()
+	identity, away := iamdomain.Domain{}, "node-away"
+	stream := identity.Stream().Name
+	n := readsPastACopy(t, "only-this-node-read")
+	n.brokerBack(t)
+	n.together(t)
+	a, _ := bootPresent(t, &n.aged, n.cfg)
+	quietRetention(t, a)
+	servesEveryLog(t, "the other node", a)
+	stood := generations(a)
+	n.drops(t, false)
+	b, _ := bootPresent(t, &n.node, n.cfg)
+	quietRetention(t, b)
+	asks := b.core.Load().log.Domain(identity.Name())
+	waitUntil(t, 20*time.Second, "the node to ask about the empty log", func() bool { return asks.runner.LostRead() != nil })
+	read := asks.runner.LostRead().Read
+	if err := a.backends.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: away, Domains: map[string]coord.DomainPosition{
+		identity.Name(): {StreamCreatedAt: read.StreamCreatedAt, Seq: read.Seq, CheckpointStoredAt: read.StoredAt,
+			Stood: coord.StoodIn{StreamCreatedAt: read.StreamCreatedAt, Seq: read.Seq, StoredAt: read.StoredAt}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	view, err := b.ReanchorStatus(t.Context(), stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := ReanchorRequest{Stream: stream, By: reanchorOperator, Discard: true, Confirm: statelog.ConfirmationOf(view.CreatedAt)}
+	said := ""
+	waitUntil(t, 20*time.Second, "the refusal to say who serves the log", func() bool {
+		a.core.Load().log.publishPositions(t.Context())
+		_, err = b.Reanchor(t.Context(), answer)
+		said, _ = statelog.Tell(err)
+		return !errors.Is(err, statelog.ErrReanchorRefused) || strings.Contains(said, n.aged.Node.ID+"\" serves "+stream)
+	})
+	if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, away) || strings.Contains(said, "re-anchor") {
+		t.Fatalf("past %s it says %q (%v), want its eviction named and no reanchor there", away, said, err)
+	}
+	answer.Force = true
+	done, err := b.Reanchor(t.Context(), answer)
+	if err != nil || done.Case != statelog.ReanchorServed || done.Generation != 0 {
+		t.Fatalf("with the force flag = case %s in generation %d (%v), want case %s in the open one", done.Case, done.Generation, err,
+			statelog.ReanchorServed)
+	}
+	if ends, err := asks.log.Stats(t.Context()); err != nil || ends.LastSeq != 0 {
+		t.Fatalf("the answer left the empty log ending at %d (%v)", ends.LastSeq, err)
+	}
+	writesIdentity(t, a, "written-on")
+	servesEveryLog(t, "the other node, afterwards,", a)
+	if now := generations(a); !maps.Equal(now, stood) {
+		t.Fatalf("the other node stands at %v, want %v as before the answer", now, stood)
 	}
 }
 

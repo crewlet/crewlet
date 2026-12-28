@@ -83,11 +83,12 @@ test("a gesture applied on every log renders as the confirmation", () => {
 });
 
 // WHAT AN EVICTION GIVES UP IS SAID on the log it was read from, in the engine's words.
-// Mutation: leave the sentence out.
+// So is as of when that is known. Mutation: leave either sentence out.
 test("an eviction names what the node had read and the log doesn't hold", () => {
   render(<GateOutcome result={answer("gives_up")} evict />);
   expect(screen.getByRole("status").className).toContain("success");
   expect(screen.getByText(/node-4 had read CREWLET_PAGES_LOG up to record 4633/)).toBeTruthy();
+  expect(screen.getByText(/is known by its report of 2026-09-21T12:00:05Z/)).toBeTruthy();
 });
 
 // `pending` IS DURABLE AND UNRESOLVED: not success, not a failure, and never

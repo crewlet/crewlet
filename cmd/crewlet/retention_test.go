@@ -1059,10 +1059,17 @@ func TestAGateGestureThatMissedALogSaysHowToFinishIt(t *testing.T) {
 		Domain: "tracker", Stream: "CREWLET_TRACKER_LOG", OpID: gesture + ".evict.tracker",
 		Outcome: statelog.OutcomeApplied, Position: applied.Position,
 		GivesUp: &statelog.HeldRecord{StreamCreatedAt: time.Now(), Generation: 1, Seq: 4633}}}}
-	if stdout, _, err = cli(t, "retention", "evict", "node-4", base,
-		"-confirm", "node-4", "-op-id", gesture); err != nil ||
-		!strings.Contains(stdout, "node-4 had read CREWLET_TRACKER_LOG up to record 4633 of generation 1") {
-		t.Errorf("the eviction doesn't say what is given up with it (%v):\n%s", err, stdout)
+	for want, known := range map[string]*engine.ReadKnown{
+		"known by its report of 2026-09-21T12:00:00Z": {Report: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)},
+		"node-4 has no report of what it had read":    {},
+		"What node-4 had read couldn't be looked up":  {Unread: true},
+	} {
+		node.gateResult.ReadKnown = known
+		if stdout, _, err = cli(t, "retention", "evict", "node-4", base,
+			"-confirm", "node-4", "-op-id", gesture); err != nil || !strings.Contains(stdout, want) ||
+			!strings.Contains(stdout, "node-4 had read CREWLET_TRACKER_LOG up to record 4633 of generation 1") {
+			t.Errorf("the eviction doesn't say what is given up with it, %q among it (%v):\n%s", want, err, stdout)
+		}
 	}
 
 	// A FULL LOG IS NOT OFFERED THE SAME COMMAND AGAIN, and says what makes

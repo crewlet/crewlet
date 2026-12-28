@@ -2566,6 +2566,7 @@ its own line with its
 ```
 $ crewlet retention evict node-4 -confirm node-4
 evict node-4 (operation 01a0cd85-735a-7294-9d3e-38998abd698c.evict-node-4)
+  What node-4 had read is known by its report of 2026-09-23T12:01:40Z. Whatever it read after that and the logs don't hold is given up too.
   tracker: applied at CREWLET_TRACKER_LOG 918280002
   pages: applied at CREWLET_PAGES_LOG 4410
   iam: applied at CREWLET_IAM_LOG 58311
@@ -2603,6 +2604,7 @@ The node you ran it on writes every log itself (every data node holds the
 whole estate).
 Under a log that doesn't hold a record the node had read, a line names that
 record: it is [given up with the eviction](../guides/retention.md#after-a-nodes-rows-were-moved-aside).
+The line below the operation says as of when it is known what the node had read, or that it isn't.
 
 The gesture is **judged once, before any log is written**. A node that still
 runs or comes back is refused with `409 eviction_refused`, since eviction would

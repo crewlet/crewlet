@@ -156,6 +156,7 @@
       "evicted": true,
       "op_id": "01a0c450-6c00-7170-b8e5-7908c2cd9718.evict-node-4",
       "complete": true,
+      "gives_up": "What node-4 had read is known by its report of 2026-09-21T12:00:05Z. Whatever it read after that and the logs don't hold is given up too",
       "domains": [
         {
           "domain": "tracker",

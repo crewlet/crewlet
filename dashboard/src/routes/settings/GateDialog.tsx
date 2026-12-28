@@ -629,6 +629,7 @@ export function GateOutcome({ result, evict }: { result: RetentionGateResult; ev
           </li>
         ))}
       </ul>
+      {result.gives_up && <span className="t-caption">{result.gives_up}</span>}
       <span className="t-caption">
         Operation <InlineCode>{result.op_id}</InlineCode>
       </span>
