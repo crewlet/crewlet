@@ -498,6 +498,7 @@ Each server with [the role](#the-role) can be a mail server. It opens its door, 
 | Test | Yes when | Asked | A later no |
 |---|---|---|---|
 | `builds` | every live node runs a Crewlet that can take on the work an email starts, since that work may reach any of them | every minute | shuts the door |
+| `settings` | no other server runs newer settings that this one [couldn't take on](control-plane.md#posture-what-a-lagging-node-does) | every minute | shuts the door |
 | `check_model` | the first checking model has answered a question as it stands now, and can be asked: it is signed in on this server, below its limits, and its budgets have room | every minute, and every hour once the door is open | has emails wait, one by one, as they find no word |
 | `check_second_model` | the same of the second | the same | the same |
 | `address` | `server_name` points to this server | every minute, and every hour once the door is open | holds back sending |

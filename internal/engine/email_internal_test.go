@@ -1025,8 +1025,8 @@ func TestANodeFollowsTheCompanysEmailFromStartToEnd(t *testing.T) {
 	off := func() bool { return e.mailStatus().State == coord.MailOff }
 	shut := func() bool {
 		got := e.mailStatus()
-		return got.State == coord.MailShut && len(got.Tests) == len(e.emailTests()) && got.Tests[0].Answer == coord.MailYes &&
-			got.Tests[1].Answer == coord.MailNo && got.Tests[2].Answer == coord.MailNo
+		return got.State == coord.MailShut && len(got.Tests) == len(e.emailTests()) && emailSays(e, "builds").Answer == coord.MailYes &&
+			emailSays(e, "check_model").Answer == coord.MailNo && emailSays(e, "check_second_model").Answer == coord.MailNo
 	}
 	waitFor(t, "a node whose company has email to ask its tests", shut)
 	fleet := e.backends.Fleet

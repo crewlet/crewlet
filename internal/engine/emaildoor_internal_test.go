@@ -597,6 +597,30 @@ func TestAnotherServersNameIsNoAlarm(t *testing.T) {
 	})
 }
 
+// A SERVER THAT TAKES ON NO WORK SHUTS ITS DOOR, so that everybody who asks how it stands hears what
+// whoever connects does: the other servers, the metrics and an operator. It opens again once the
+// server runs the settings that the others run.
+//
+// Mutations, each red: say yes to any; have the no of `settings` shut nothing.
+func TestAServerThatTakesOnNoWorkShutsItsDoor(t *testing.T) {
+	t.Parallel()
+	r := newPortRig(t, "settings")
+	settings := r.e.emailTests()[0]
+	settings.run = r.e.testEmailSettings
+	r.e.SetAdmits(func() bool { return false })
+	r.e.askEmailTest(t.Context(), settings)
+	if got := r.e.mailStatus(); got.State != coord.MailShut || !strings.Contains(emailShutWhy(got.Tests), "newest settings") {
+		t.Errorf("of a server that takes on no work the others read %+v", got)
+	}
+	if got := doorReading(t, r.e); !strings.Contains(got.EmailShutWhy, "under Settings, Nodes") {
+		t.Errorf("an operator hears %+v", got)
+	}
+	waitFor(t, "the port to shut", r.isShut)
+	r.e.SetAdmits(func() bool { return true })
+	r.e.askEmailTest(t.Context(), settings)
+	r.opened(2)
+}
+
 // A SERVER THAT CAN'T TELL WHO COMES SAYS SO, on its test and to an operator: behind a load balancer
 // that hides them every client has an address inside a network, is turned away, and nothing else
 // looks wrong. One who comes from the internet ends it for a day, so somebody of the company's own
