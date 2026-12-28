@@ -259,6 +259,28 @@ func TestAPodIsAskedForWhatCounts(t *testing.T) {
 	}
 }
 
+// WHAT THIS SERVER ITSELF LACKED FOR A MOMENT IS NO REASON TO BELIEVE A POD FOR AN HOUR: its own IPv6 may be
+// up a moment after it too, and until it is a pod's silence there counts without anything beside it.
+//
+// Mutation: seek the web again after an hour, whatever came of it.
+func TestTheWebIsSoughtAgainWhereItWasMissing(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		e, o := aClusterServer(t)
+		o.is(func(o *mailWorld) {
+			o.noSix, o.cluster.six, o.cluster.wakes = true, map[string]sandbox.Reach{"worker-1": sandbox.Reached}, 3200*time.Millisecond
+		})
+		if err := e.admitEmailPod(t.Context(), o.on("worker-1")); err != nil {
+			t.Fatalf("premise: nobody can see that this pod gets out over IPv6 later, and yet: %v", err)
+		}
+		o.is(func(o *mailWorld) { o.noSix = false })
+		time.Sleep(emailEvery)
+		if err := e.admitEmailPod(t.Context(), o.on("worker-1")); err == nil {
+			t.Error("this server has had IPv6 for a minute, and an agent starts in a pod that gets out over it")
+		}
+	})
+}
+
 // A MACHINE THAT IS GONE KEEPS NO DOOR SHUT FOR GOOD: one whose pod got out, and that the cluster has no more,
 // takes no pod that asks for it, and the next one is asked on any.
 //

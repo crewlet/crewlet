@@ -77,7 +77,8 @@ type podWeb [len(nobodyThere)]netip.AddrPort
 type emailPodLook struct{ out, noWeb bool }
 
 // podWays is what a pod is tried on: every address at port 25 of the witnesses that have just taken a
-// connection from this server, none where none has, and the web.
+// connection from this server, none where none has, and the web. WHAT THIS SERVER DIDN'T REACH ITSELF IS
+// SOUGHT AGAIN SOON: its own network may have been the one that wasn't up.
 func (e *Engine) podWays(ctx context.Context, witnesses [len(emailWitnesses)]emailWitness) (mail []netip.AddrPort, web podWeb) {
 	for _, w := range witnesses {
 		for _, at := range w.at {
@@ -93,7 +94,8 @@ func (e *Engine) podWays(ctx context.Context, witnesses [len(emailWitnesses)]ema
 	p.mu.Lock()
 	last := p.pods
 	p.mu.Unlock()
-	if lately(last.sought) {
+	all := !slices.ContainsFunc(last.web[:], func(at netip.AddrPort) bool { return !at.IsValid() })
+	if lately(last.sought) && (all || time.Since(last.sought) < emailEvery) {
 		return mail, last.web
 	}
 	var both sync.WaitGroup
