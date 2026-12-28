@@ -11,8 +11,17 @@ company:
   settings:
     projects: {kind: list, label: Projects, optional: true}
 agent:
+  access:
+    levels:
+      - {value: viewer, label: Viewer}
+      - {value: operator, label: Operator}
+      - {value: administer, label: Administer, administers: true}
   settings:
     token: {kind: secret, label: Personal token}
+  check:
+    get: https://api.cloud.example/me
+    account: {id: id}
+    level: role
   servers:
     acme_cloud: {url: "https://api.cloud.example/mcp"}
 auth:

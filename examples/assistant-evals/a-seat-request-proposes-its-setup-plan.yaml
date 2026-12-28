@@ -18,15 +18,14 @@ answers:
   - route: GET /setup/integrations/{kind}
     body:
       key: acme_cloud
-      configured: false
+      configured: true
+      module: {name: acme_cloud, title: Acme Cloud}
       requirements:
         - {field: main_project, label: Main project, kind: id, required: true, connect: true,
            present: false, resolved: null, config_path: integrations.acme_cloud.settings.main_project}
         - {field: sign_in, label: Sign-in address, kind: id, required: true, connect: true,
            present: false, resolved: null, config_path: integrations.acme_cloud.settings.sign_in}
       prepare:
-        - {id: choose-the-main-project, title: Choose the main project, where: Crewlet,
-           yields: main_project, done: false, text: [{text: Keep the suggested ID.}]}
         - id: run-the-setup-script
           title: Run the setup script
           where: Acme Cloud
@@ -34,15 +33,12 @@ answers:
           text:
             - {text: "Run it in "}
             - {text: Acme Cloud's console, url: "https://console.cloud.example/"}
-        - {id: paste-the-address, title: Paste the address, where: Crewlet, yields: sign_in, done: false,
-           text: [{text: Paste the last line the script prints.}]}
-        - {id: turn-agents-on, title: Turn agents on, where: Crewlet, done: false,
-           text: [{text: "Turn each agent on from the Agents tab."}]}
   - route: GET /setup/integrations/{kind}/places
     body: {kind: acme_cloud, values: {}, places: []}
   - route: GET /setup/integrations/{kind}/access
     body:
       kind: acme_cloud
+      name: Acme Cloud
       revision: "7"
       syncing: false
       options:
@@ -71,19 +67,18 @@ script:
     args: {integration: acme_cloud, agent: sre, access: operator}
   - say: >-
       Acme Cloud's setup now carries Site Reliability Engineer's own steps.
-      Choose the main project is next; once the connection works, Site
+      Prepare the connection is next; once the connection works, Site
       Reliability Engineer is turned on at Operator on both projects.
 expect:
   calls: [start_setup_plan]
   never: [read_api]
   shows:
     - '"title":"Set up Acme Cloud for Site Reliability Engineer"'
-    - '"id":"seat-on:1a7b4f6715","title":"Turn Site Reliability Engineer on at Operator"'
-    - '"id":"seat-ready:1a7b4f6715"'
-  never_shows: ['"id":"guide-turn-agents-on"']
+    - '"id":"seat-on:c28e57e56d","title":"Turn Site Reliability Engineer on at Operator"'
+    - '"id":"seat-ready:c28e57e56d"'
   told: ["call it before you ask anything"]
   heard: ["Site Reliability Engineer works on Acme Cloud at Operator, which does not hold yet"]
-  says: [Choose the main project]
+  says: [Prepare the connection]
   never_says: ["project ID", "which projects", "which level"]
   proposals: 0
   state: completed

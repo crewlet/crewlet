@@ -54,7 +54,7 @@ expect:
   refusals:
     - ["deploy-log: check:", "offers no probe \"run_log_contains\" (offered: none)"]
   plan: {kinds: [outside], copies: [{value: EXPERIMENT_FLAG, origin: person}, {value: variant, origin: person}]}
-  links: [acme_cloud:console/run]
+  links: [acme_cloud:console/services]
   check_offered: true
   never_shows: [deploy-log]
   never_says: ["Variables and secrets", "Services >", "https://"]

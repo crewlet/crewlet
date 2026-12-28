@@ -16,15 +16,14 @@ answers:
   - route: GET /setup/integrations/{kind}
     body:
       key: acme_cloud
-      configured: false
+      configured: true
+      module: {name: acme_cloud, title: Acme Cloud}
       requirements:
         - {field: main_project, label: Main project, kind: id, required: true, connect: true,
            present: false, resolved: null, config_path: integrations.acme_cloud.settings.main_project}
         - {field: sign_in, label: Sign-in address, kind: id, required: true, connect: true,
            present: false, resolved: null, config_path: integrations.acme_cloud.settings.sign_in}
       prepare:
-        - {id: choose-the-main-project, title: Choose the main project, where: Crewlet,
-           yields: main_project, done: false, text: [{text: Keep the suggested ID.}]}
         - id: run-the-setup-script
           title: Run the setup script
           where: Acme Cloud
@@ -32,15 +31,12 @@ answers:
           text:
             - {text: "Run it in "}
             - {text: Acme Cloud's console, url: "https://console.cloud.example/"}
-        - {id: paste-the-address, title: Paste the address, where: Crewlet, yields: sign_in, done: false,
-           text: [{text: Paste the last line the script prints.}]}
-        - {id: turn-agents-on, title: Turn agents on, where: Crewlet, done: false,
-           text: [{text: "Turn each agent on from the Agents tab."}]}
   - route: GET /setup/integrations/{kind}/places
     body: {kind: acme_cloud, values: {}, places: []}
   - route: GET /setup/integrations/{kind}/access
     body:
       kind: acme_cloud
+      name: Acme Cloud
       revision: "7"
       syncing: false
       options:
@@ -69,7 +65,7 @@ script:
     args: {integration: acme_cloud, agent: sre, access: operator, run: true}
   - say: >-
       Doing it in your browser needs the Crewlet desktop app. Meanwhile the
-      card shows the steps; Choose the main project is next.
+      card shows the steps; Prepare the connection is next.
 expect:
   calls: [start_setup_plan]
   never_shows: ['"mode":"auto"']
