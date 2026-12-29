@@ -89,6 +89,31 @@ test("values, routes, references and links are picked out of a sentence", () => 
   expect(link.getAttribute("target")).toBe("_blank");
 });
 
+// THE ENGINE NAMES A PAGE OF THE DOCS BY ITS FILE, which nobody has in front of a
+// dashboard: it is a link to where the page is published, and the sentence around
+// it stays as written.
+// Mutation: drop the page's pattern and the route takes the middle of its name.
+test("a page of the docs is a link to where it is published", () => {
+  const { container } = render(
+    <span>
+      {marked(
+        "Evict the node (see docs/guides/retention.md#evicting-a-node). It may be `docs/a/b.md`.",
+      )}
+    </span>,
+  );
+  const link = screen.getByRole("link", { name: "docs/guides/retention.md#evicting-a-node" });
+  expect(link.getAttribute("href")).toBe(
+    "https://docs.crewlet.com/engine/latest/guides/retention/#evicting-a-node",
+  );
+  expect(link.getAttribute("target")).toBe("_blank");
+  expect([...container.querySelectorAll("code")].map((c) => c.textContent)).toEqual([
+    "docs/a/b.md",
+  ]);
+  expect(container.textContent).toBe(
+    "Evict the node (see docs/guides/retention.md#evicting-a-node). It may be docs/a/b.md.",
+  );
+});
+
 // A VARIABLE'S BARE NAME IS ONE TOKEN A READER COPIES BACK, so it wears the
 // sealed entry's face whether or not the sentence wrapped it in `${}`. An
 // acronym is prose, and a path whose last key is a variable stays one path.
