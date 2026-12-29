@@ -260,6 +260,14 @@ func TestTheRecordIsPointedAtAnotherStoreOnlyFromTheOneItNames(t *testing.T) {
 	if again, _, _ := fleet.ObjectBackends(ctx); again.Version != moved.Version {
 		t.Error("the same move again wrote the record again")
 	}
+	// WHERE NEW FILES GO THERE ALREADY, as part way through a move, no other store stays named.
+	recordFiles(t, fleet, inStores(t, b, a))
+	if err := pointObjects(ctx, fleet, a.Identity(), b); err != nil {
+		t.Errorf("a move to where new files go already: %v", err)
+	}
+	if alone, _, _ := fleet.ObjectBackends(ctx); len(alone.Named()) != 1 || recordedStore(t, fleet) != b.Identity() {
+		t.Errorf("after it the record names %d stores, want %s alone", len(alone.Named()), b.Identity())
+	}
 	if err := pointObjects(ctx, &outrun{Fleet: fleet, left: recordTries, by: same}, b.Identity(), a); !errors.Is(err, errRecordContended) {
 		t.Errorf("a move that others came before each time = %v, want it given up", err)
 	}
@@ -475,6 +483,31 @@ func TestAStoreThatEveryNodeIsToldOfIsOpenedAsItIsTold(t *testing.T) {
 	}
 	if ids := by(); len(ids) != 0 {
 		t.Errorf("a store that was refused was asked as %q", ids)
+	}
+}
+
+// A BUCKET THAT DOESN'T OPEN IS SAID WITH THE SETTINGS THAT GIVE IT: this node's own, or those of the whole fleet, which are changed elsewhere.
+//
+// Mutations: say the provider's error alone; name the node's own for both.
+func TestABucketThatDoesNotOpenIsSaidWithTheSettingsThatGiveIt(t *testing.T) {
+	t.Setenv("FILES_ID", "AKIAEXAMPLE")
+	t.Setenv("FILES_KEY", "example-secret")
+	srv := s3fake.Start(t, "files")
+	srv.AllowOnly("another/")
+	boot := testBootstrap(t)
+	boot.Store.Objects = bucketOn(srv)
+	own, err := objectBackendOf(boot.Store.Objects)
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := boot.Store.Objects
+	told.S3.AccessKeyID, told.S3.SecretAccessKey = "${FILES_ID}", "${FILES_KEY}"
+	for says, store := range map[string]coord.ObjectBackend{
+		"this node's store.objects.s3: ": own, "the fleet's store.objects.s3: ": toldEntry(t, told)} {
+		_, err := openObjectStore(t.Context(), &boot, store, &Backends{Fleet: coordmemory.NewFleet()}, nil, nil)
+		if err == nil || !strings.HasPrefix(err.Error(), says) || !strings.Contains(err.Error(), "AccessDenied") {
+			t.Errorf("a bucket that takes nothing from the node opens with %v, want %q and why", err, says)
+		}
 	}
 }
 

@@ -188,8 +188,8 @@ func agreeObjects(ctx context.Context, fleet coord.ObjectStores, o config.StoreO
 	return coord.ObjectBackends{}, errRecordContended
 }
 
-// pointObjects has the record say that the company's files are where to says. It must say that they are in from until
-// then, or where to says already.
+// pointObjects has the record say that the company's files are where to says, and nowhere else. It must say that new ones
+// go into from until then, or where to says already.
 func pointObjects(ctx context.Context, fleet coord.ObjectStores, from string, to config.StoreObjects) error {
 	next, err := objectBackendOf(to)
 	if err != nil {
@@ -207,13 +207,11 @@ func pointObjects(ctx context.Context, fleet coord.ObjectStores, from string, to
 		if err != nil {
 			return err
 		}
-		switch in.Identity() {
-		case to.Identity():
+		switch is := in.Identity(); {
+		case held.In.Same(next) && len(held.Also) == 0 && held.Next == nil && !held.Closed:
 			return nil
-		case from:
-		default:
-			return fmt.Errorf("the fleet's record says by now that the company's files are in %s, no longer in %s",
-				in.Identity(), from)
+		case is != from && is != to.Identity():
+			return fmt.Errorf("the fleet's record says by now that the company's files are in %s, no longer in %s", is, from)
 		}
 		held.In, held.Also, held.Next, held.Closed = next, nil, nil, false
 		if _, ok, err := fleet.SetObjectBackends(ctx, held); err != nil || ok {
