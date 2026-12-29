@@ -501,6 +501,7 @@ A **handshake** is answered and never read as an event:
 | `title`, `link` | | *Values* |
 | `text`, `writer` | | *Values*: what somebody wrote, and who |
 | `whole` | | `true` where `text` is all of the thing's text again |
+| `comment` | | `true` where somebody has just written `text` and nothing else happened, or what they wrote it on: `part`, a *value* such as `"{file}:{line}"`, and `unnamed`, a condition for one that is on a part the delivery doesn't name. A run at work gets a comment as its writer's own words, and any other event as something that happened. Whoever acted is the writer, so `writer` can be left out. Needs `for`, `text` and an account in `by`. Not beside `whole`, `commit` or `chat`, whose messages are comments already |
 | `facts` | | Short pairs shown with it, at most 12. Not beside `chat` |
 | `commit` | | A *value*: the whole id of the commit it is about, such as the one that a failed check ran on. Of an agent's runs at work, the one that made that commit is told of the event. It is shown as the fact `Commit`. Only with `for`, and not beside `chat` |
 | `work` | | The item it is about: `id` (*needed*), `key` and `project`, all *values* |

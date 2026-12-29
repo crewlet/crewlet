@@ -57,12 +57,16 @@ type Event struct {
 	Link  Value
 
 	// Text is what somebody wrote, and Writer who did, which is often not
-	// who acted; of a message in the chat it is, so the file need not say it.
+	// who acted; of a comment and a message in the chat it is, so the file need not say it.
 	// Whole says that Text is the thing's whole text again, so of several
 	// events only the newest copy is shown.
 	Text   Value
 	Writer Value
 	Whole  bool
+
+	// Comment says that Text is a comment that By has just written, and what it is on. Nil
+	// for every other event.
+	Comment *Comment
 
 	// Work is the item it is about: the turn it wakes is charged to that. Zero for
 	// an event about none.
@@ -176,6 +180,22 @@ type Fact struct {
 	Value Value
 }
 
+// Comment is an event that is a comment: somebody has written it, and nothing else happened.
+//
+// WHAT IT SAYS IS ITS WRITER'S WORDS. A run at work is handed them as such, and those of
+// whom it works for, or of who leads its agent, before anybody else's. Of any other event it
+// is told as something that happened, whoever caused it: a review that asks for changes says
+// more than its text, and of a text that was edited nobody knows who wrote which part.
+type Comment struct {
+	// Part is the part of its thing that it was written on, such as a file and a line, and
+	// zero for one on the whole.
+	Part Value
+
+	// Unnamed holds where it is on one part and the message doesn't say which: its reader is
+	// told to look. Empty for a vendor that always says.
+	Unnamed Condition
+}
+
 // CommitFact is the fact that an event's commit is shown as, beside its own ([Event.Facts]).
 const CommitFact = "Commit"
 
@@ -240,6 +260,7 @@ func (a at) event() Event {
 		"text":        func(v at) { e.Text = v.value() },
 		"writer":      func(v at) { e.Writer = v.value() },
 		"whole":       func(v at) { e.Whole = v.flag() },
+		"comment":     func(v at) { e.Comment = v.comment() },
 		"work":        func(v at) { e.Work = v.work() },
 		"facts": func(v at) {
 			pairs := v.pairs()
@@ -282,6 +303,11 @@ func (a at) event() Event {
 			"and not beside chat")
 	case has["commit"] && slices.ContainsFunc(e.Facts, func(f Fact) bool { return strings.EqualFold(f.Name, CommitFact) }):
 		a.fail("has a fact %s beside its commit, which is shown as that fact already: leave the fact out", CommitFact)
+	case has["comment"] && (has["chat"] || has["whole"] || has["commit"]):
+		a.fail("is a comment: leave out chat, whose messages are comments already, whole, which is for a text that was changed, " +
+			"and commit, by which a failed check finds its run")
+	case has["comment"] && (!has["text"] || len(e.For) == 0 || e.By.IsZero()):
+		a.fail("is a comment, and it needs for, text, and a by that is not nobody: whoever acted wrote it")
 	case e.Text.IsZero() && (!e.Writer.IsZero() || e.Whole):
 		a.fail("has a writer, or is whole, of a text it does not have")
 	case e.TellAuthor && e.By.IsZero():
@@ -292,7 +318,7 @@ func (a at) event() Event {
 	case len(e.For) > 0 && e.For[0].Otherwise:
 		a.fail("begins with an entry that counts only after another")
 	}
-	if e.Chat != nil && !e.Text.IsZero() && e.Writer.IsZero() {
+	if (e.Chat != nil || e.Comment != nil) && !e.Text.IsZero() && e.Writer.IsZero() {
 		e.Writer = e.By
 	}
 	return e
@@ -310,6 +336,22 @@ func (a at) follows() time.Duration {
 		return 0
 	}
 	return a.span(leastFollows, MostFollows)
+}
+
+// comment reads `true`, or what the comment is on.
+func (a at) comment() *Comment {
+	var c Comment
+	if !a.isMapping() {
+		if s, ok := a.scalar(); ok && s != "true" {
+			a.fail("must be true, or say what it is on: {part: <a value>}. For an event that is none, leave it out")
+		}
+		return &c
+	}
+	a.object(keys{
+		"part":    func(v at) { c.Part = v.value() },
+		"unnamed": func(v at) { c.Unnamed = v.condition() },
+	})
+	return &c
 }
 
 func (a at) work() WorkItem {

@@ -107,6 +107,22 @@ func TestAnEventSaysWhatItsFileSays(t *testing.T) {
 	if work := (deliver.WorkItem{ID: "123456789012345678", Key: "ENG-7", Project: "ENG"}); r.Work != work {
 		t.Errorf("it is about %+v, want %+v", r.Work, work)
 	}
+	if r.Comment == nil || *r.Comment != (deliver.Comment{}) {
+		t.Errorf("a comment on the whole issue is on %+v", r.Comment)
+	}
+	for stands, want := range map[string]deliver.Comment{
+		`"file": "a.go", "line": 7`: {Part: "a.go:7"}, `"file": "a.go", "on_a_line": true`: {Unnamed: true},
+	} {
+		on := read(t, w, `{"type": "comment", "action": "created", "comment": {"body": "look", "user": {"id": 900}, `+stands+`}}`)
+		if on.Comment == nil || *on.Comment != want {
+			t.Errorf("a comment is on %+v, want %+v", on.Comment, want)
+		}
+	}
+	says := tracker(t, `      comment: {part: "{comment.file}:{comment.line}", unnamed: {comment.on_a_line: true}}`, "      comment: true").Webhook
+	if on := read(t, says, `{"type": "comment", "action": "created", "comment": {"body": "look", "user": {"id": 900}}}`); on.Comment == nil ||
+		*on.Comment != (deliver.Comment{}) {
+		t.Errorf("a comment whose file says no more is on %+v", on.Comment)
+	}
 	if r.Commit != "" {
 		t.Errorf("a comment is about the commit %q", r.Commit)
 	}
