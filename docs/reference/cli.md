@@ -86,6 +86,7 @@ subcommand below is served by it.
 | `crewlet module add <name\|address[:version]\|file> [-name NAME] [-yes]` | Show what a module asks for and, on a yes, install it or change it to that version |
 | `crewlet module remove <name> [-yes]` | Remove an installed module |
 | `crewlet module pack <dir> [-o FILE]` | Write a module's folder as one package file |
+| `crewlet module try <dir> <tool>` or `<dir> -delivery FILE` | Show what one call of a module's tool would send, or whom one recorded delivery would wake; it sends nothing |
 | `crewlet module push <dir\|file> <address> [-check]` | Publish a module to a container registry, under its own version |
 | `crewlet module store <dir> [address]` | Check a store's folder, or sign the list of its modules and publish it |
 | `crewlet knowledge import <folder>` | Publish a folder of Markdown, knowledge pages and [tool skills](../concepts/tool-skills.md), into the app that is the company's knowledge base, through a running node. See [below](#crewlet-knowledge-import) |
@@ -1059,6 +1060,32 @@ crewlet module pack DIR [-o FILE]
 Checks the module in `DIR` as the engine will and writes it as one file, `NAME-VERSION.tar.gz` unless `-o` names another, printing its digest. It packs `module.yaml`, `logo.svg`, `README.md`, `LICENSE` and, for a module that has them, `module.wasm` and its products' files, `products/NAME.yaml`; anything else in the folder is left out. The same files always make the same package.
 
 It writes nothing where the engine would refuse the module, and names all that is wrong at once: each file that is missing, each fault of `module.yaml` with its line, and a program that no node could run. Otherwise it prints what a company is asked before it installs the module: the hosts, the secrets, and what agents will be able to do. It needs no running engine.
+
+### `crewlet module try`
+
+```
+crewlet module try DIR TOOL [-args JSON] [-answer FILE] [-set NAME=VALUE]...
+crewlet module try DIR -delivery FILE [-account HANDLE=ID]... [-to HANDLE] [-set NAME=VALUE]...
+```
+
+It sends nothing and opens no store: it needs no node, no company and no key. It shows what a module's file makes of one call of a tool, or of one delivery of the app's, by the engine's own code. `DIR` is the module's folder, which needs no logo and no program yet, or its package file.
+
+**A call** is shown as it would go out, with everything that signs it by its name, `{agent.token}`, and with who has the tool, whether an administrator is asked first and with which words. With `-answer` it also shows what the agent reads of that answer of the app's.
+
+- `-args` is what the agent says, as an object: `-args '{"ticket": "t-81"}'`.
+- `-answer` is a file with an answer that the app gave, as `curl -i` prints it, or its body alone, which counts as one of status 200.
+- `TOOL` is `PRODUCT/TOOL` where two [products](module-format.md#products) of the module have a tool of that name.
+
+**A delivery** is a file with the request as it came: its header lines, an empty line and its body. The request's own line may stand first, and has to where the proof or an event is read from the address. The command says which event it is, whom it wakes and why, why it wakes nobody else, and what the agent reads. A handshake is shown as one.
+
+- `-account ada=u-81` gives an agent and the account of that agent at the app, once for each. A second one for the same agent is the name of the account there, for an app whose mentions have names.
+- `-to` is the agent whose own address it came to, where the app has [one for each agent](module-format.md#webhook).
+- **Whether the app sent it is never answered with yes**, since that takes the secret. It says no where no secret could prove it: a header that isn't there, or a signature that is written otherwise.
+- **A recorded delivery may hold the app's real token.** What proves it is named and never printed, and so is a secret that a handshake brings. The event's own text is printed.
+
+`-set company.region=eu` answers a setting of the module's forms, for both. A setting that is a secret is refused.
+
+It can't show whether the app takes the request, whether the key may do it, or whether the app still sends such a delivery: its last line says so. What the module's [program](../guides/writing-an-integration.md#test-it) answers is left to the test kit, and refused here. It exits with 1 where the file, the arguments or the recording are refused, and with 0 where it could show the call or the delivery, also one that wakes nobody.
 
 ### `crewlet module push`
 

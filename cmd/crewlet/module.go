@@ -50,6 +50,8 @@ Usage:
   crewlet module add FILE                  Install one from a package file
   crewlet module remove NAME               Remove one
   crewlet module pack DIR [-o FILE]        Write a module's folder as one package file
+  crewlet module try DIR TOOL              Show what one call of a tool would send; sends nothing
+  crewlet module try DIR -delivery FILE    Show whom a recorded delivery would wake; keeps nothing
   crewlet module push FILE|DIR ADDRESS     Publish a module to a registry, under its version;
                                            with -check, only say whether it could be
   crewlet module store DIR [ADDRESS]       Check a store's folder; with an address, sign and publish its list
@@ -77,6 +79,8 @@ func runModule(environ config.Source, args []string, stdin io.Reader, stdout, st
 		return moduleRemove(environ, rest, stdin, stdout, stderr)
 	case "pack":
 		return modulePack(rest, stdout, stderr)
+	case "try":
+		return moduleTry(rest, stdout, stderr)
 	case "push":
 		return modulePush(environ, rest, stdout, stderr)
 	case "store":
