@@ -80,6 +80,7 @@ import { EntryMark } from "./EntryMark.tsx";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import { SUBJECT_NOUN } from "~/lib/listNouns.ts";
 import { marked } from "~/ui/Problems.tsx";
+import { WordForWord } from "../VerdictResult.tsx";
 import { startedBy } from "./passStart.ts";
 
 // THE TONE VOCABULARY IS uilet's NOW. This screen used to declare its own
@@ -1191,7 +1192,7 @@ function passState(run: SetupRun): { glyph: string; label: string; tone: Tone; t
         glyph: "✕",
         label: "failed",
         tone: "danger",
-        title: run.error || "This pass failed",
+        title: run.problem || run.error || "This pass failed",
       };
     case "done": {
       const phase = run.report?.phase ?? "";
@@ -1235,7 +1236,8 @@ function passMs(run: SetupRun): number | null {
 function concludedLine(run: SetupRun): string {
   // THE FAULT FIRST. A pass that could not run has no report to classify, and
   // the engine's sentence is the whole of what happened.
-  if (run.error) return run.error;
+  const fault = run.problem || run.error;
+  if (fault) return fault;
   if (run.report?.detail) return run.report.detail;
   if (run.state === "running") return "still running";
   const found = run.findings?.length ?? 0;
@@ -1491,6 +1493,7 @@ function PassDetail({
   const state = passState(run);
   const start = startedBy(run, seat);
   const findings = run.findings ?? [];
+  const fault = run.problem || run.error;
   return (
     <div className="int-row-note">
       <div className="int-row-note-text">
@@ -1507,9 +1510,10 @@ function PassDetail({
             Each of Crewlet’s passes since {fmtDateTime(run.since)} found the same.
           </span>
         )}
-        {/* THE FAULT, WHERE THERE IS ONE. A pass that could not run has no
-            findings to show and the engine's sentence is the whole answer. */}
-        {run.error && <p className="int-note-problem">{run.error}</p>}
+        {/* THE FAULT, WHERE THERE IS ONE, and never beside "nothing outstanding":
+            a pass that could not run looked at nothing. */}
+        {fault && <p className="int-note-problem">{fault}</p>}
+        {run.problem && run.error && <WordForWord said={run.error} />}
         {findings.length > 0 ? (
           <ul className="col int-findings">
             {findings.map((finding, at) => (
@@ -1528,11 +1532,13 @@ function PassDetail({
             ))}
           </ul>
         ) : (
-          <span className="int-row-note-when">
-            {run.state === "running"
-              ? "Nothing outstanding so far."
-              : "This pass found nothing outstanding."}
-          </span>
+          !fault && (
+            <span className="int-row-note-when">
+              {run.state === "running"
+                ? "Nothing outstanding so far."
+                : "This pass found nothing outstanding."}
+            </span>
+          )
         )}
       </div>
     </div>
