@@ -80,7 +80,7 @@ func TestEveryNativeSourceNamesItsSendersByHandle(t *testing.T) {
 			"the alarms', want Worklet's, Doclet's, Chatlet's, Gitlet's and the artifacts'",
 			len(parsers))
 	}
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	for _, p := range parsers {
 		party, ok := reg.ByExternalID(p.Source(), "ada")
 		if !ok || party.Handle != "ada" || !party.Human {
@@ -106,7 +106,7 @@ func TestEveryNativeSourceNamesItsSendersByHandle(t *testing.T) {
 func TestATurnAPersonWokeOnAFirstPartySurfaceActsForThem(t *testing.T) {
 	t.Parallel()
 	o := firstPartyChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	for name, wake := range map[string]func(t *testing.T, author string) *events.Event{
 		"a comment on a native task":    trackerCommentWake,
 		"a remark on a Doclet page":     pageCommentWake,
@@ -151,7 +151,7 @@ func TestATurnAPersonWokeOnAFirstPartySurfaceActsForThem(t *testing.T) {
 func TestAChatletThreadFencesItsColleaguesAsColleagues(t *testing.T) {
 	t.Parallel()
 	o := firstPartyChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	seat := o.AgentSeatByHandle("swe")
 	thread := notify.Thread{Backend: chatlet.Source, Channel: "room-1", Root: "msg-1"}
 	f := prefetch.New(prefetch.Sources{Parties: reg, Threads: oneThread{

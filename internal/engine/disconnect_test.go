@@ -35,7 +35,6 @@ func TestEverySurfaceHasADisconnector(t *testing.T) {
 // surface is never what a case's disconnect stops on.
 type noopWriter struct{}
 
-func (noopWriter) Apply(context.Context, []byte, string, iam.Actor) error { return nil }
 func (noopWriter) Disconnect(context.Context, integration.Kind, string, iam.Actor) ([]string, error) {
 	return nil, nil
 }
@@ -154,7 +153,7 @@ func TestTheCredentialsOfARemovedAccountAreDeleted(t *testing.T) {
 	if err := sink.Flush(t.Context()); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}
-	if got := e.Resolve("${SRE_DESK_TOKEN}"); got == "" {
+	if got := e.resolver().Value("${SRE_DESK_TOKEN}"); got == "" {
 		t.Fatal("precondition: the seat's token was never sealed")
 	}
 
@@ -170,13 +169,13 @@ func TestTheCredentialsOfARemovedAccountAreDeleted(t *testing.T) {
 
 	e.refreshSecrets(t.Context())
 	for _, gone := range []string{"SRE_DESK_TOKEN", "SRE_DESK_EMAIL"} {
-		if got := e.Resolve("${" + gone + "}"); got != "" {
+		if got := e.resolver().Value("${" + gone + "}"); got != "" {
 			t.Errorf("%s still resolves to %q after its account was removed", gone, got)
 		}
 	}
 	// AND ONLY THE SEAT'S OWN: a company-level credential may be shared
 	// with another deployment, so it survives and is reported instead.
-	if got := e.Resolve("${SHARED_ADMIN}"); got == "" {
+	if got := e.resolver().Value("${SHARED_ADMIN}"); got == "" {
 		t.Error("a credential no removed account held was deleted too")
 	}
 }
@@ -203,7 +202,7 @@ func TestATeardownThatRemovedNothingDeletesNothing(t *testing.T) {
 	}
 
 	e.refreshSecrets(t.Context())
-	if got := e.Resolve("${KEEP_ME}"); got != "value" {
+	if got := e.resolver().Value("${KEEP_ME}"); got != "value" {
 		t.Errorf("KEEP_ME = %q over a teardown that removed no account", got)
 	}
 }
@@ -265,7 +264,7 @@ func TestADisconnectDeletesWhatItsTeardownStranded(t *testing.T) {
 	if err := sink.Flush(t.Context()); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}
-	if e.Resolve("${SRE_DESK_TOKEN}") == "" {
+	if e.resolver().Value("${SRE_DESK_TOKEN}") == "" {
 		t.Fatal("precondition: nothing was sealed")
 	}
 
@@ -283,7 +282,7 @@ func TestADisconnectDeletesWhatItsTeardownStranded(t *testing.T) {
 	}
 
 	e.refreshSecrets(t.Context())
-	if got := e.Resolve("${SRE_DESK_TOKEN}"); got != "" {
+	if got := e.resolver().Value("${SRE_DESK_TOKEN}"); got != "" {
 		t.Errorf("SRE_DESK_TOKEN = %q after its account was removed: the "+
 			"seat still maps to an account that no longer exists", got)
 	}
