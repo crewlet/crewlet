@@ -148,7 +148,7 @@ Then follows exactly the text that the checks read, [in a fence](agent-runtime.m
 - **An answer** is for whoever is on the other side of the thread, and so is its news. Of one to a colleague who has no active account under that address any more the agent hears nothing.
 - **An email that [answers nobody](#writing-first)** is for whoever asked for it, and so is its news, whoever got it: a colleague, held to the apps they could use in the turn that wrote it, an agent, or the agent itself where nobody asked. The agent is told who asked and for what, so that it can tell them. It can write the email again, and after "there is no such address" it can look for the right one and write there. Once whoever asked has left the company or their seat, it hears nothing.
 
-What the other side writes meanwhile starts a turn of its own, for them, and is answered there.
+What the other side writes meanwhile starts a turn of its own, for them, and is answered there. From then on the turn for whoever asked writes nothing to them, and [to nobody](#writing-first) where they are outside the company.
 
 ## How an agent answers
 
@@ -178,7 +178,7 @@ While the company has email, its agents have three [tools](../guides/tools-and-m
 
 ## Writing first
 
-With an address and a subject, `send_email` also writes to a colleague, or to somebody outside who has not written. **Only the company's own work can do it**: what one of your people or an agent asked for, what a schedule says, and what the agent does by itself. The work of somebody outside writes to nobody but them, however many agents it is handed on through. An email of a [system or a site](#systems-and-sign-ups) is nobody's order either, so the turn that it starts writes to nobody first. Work that this turn hands on to a colleague counts as the agent's own.
+With an address and a subject, `send_email` also writes to a colleague, or to somebody outside who has not written. **Only the company's own work can do it**: what one of your people or an agent asked for, what a schedule says, and what the agent does by itself. The work of somebody outside writes to nobody but them, however many agents it is handed on through. Once they have written in a conversation that the agent began, the agent's work there for whoever asked writes to nobody either, since what they wrote stands in it. An email of a [system or a site](#systems-and-sign-ups) is nobody's order either, so the turn that it starts writes to nobody first. Work that this turn hands on to a colleague counts as the agent's own.
 
 **The check reads the email with the order that led to it**: the message, the task or the schedule in its own words, and whose it was. Crewlet writes that down and not the agent, so the check can tell an email that nobody asked for. One that is to win somebody over as a customer never leaves, whoever ordered it.
 
@@ -312,7 +312,7 @@ A mail server that took an email may find out later that it can't deliver it, an
 | a rule against spam, or another rule of theirs (`5.7.…`) | that, and not to send the same again in other words |
 | anything else, or nothing | that it came back and nobody said why |
 
-The agent is told once, and may write another email. A notice that is wrong or forged ends no other email than the one at whose return address it comes, and none that has not left yet. One that an email is late and still tried ends nothing. A few mail servers send a notice without codes: Crewlet takes that for an automatic reply, and the email stays one that has arrived.
+The agent is told once, and may write another email. A notice that is wrong or forged ends no other email than the one at whose return address it comes, and none that has not left yet. Nor does it end the email that an agent began a conversation with, once whoever got it has written there: they have it. One that an email is late and still tried ends nothing. A few mail servers send a notice without codes: Crewlet takes that for an automatic reply, and the email stays one that has arrived.
 
 ### What holds email up
 
@@ -412,7 +412,7 @@ Where the room is all taken, an email that is still coming in from the network w
 
 ## What is kept
 
-Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. In the row the other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; the seat of whoever asked for one that answers nobody, and the apps they could use; what the checks said of it, and whether it shut its writer out; whether the other side is one of your people, a system, a site or an outsider, and new; which emails belong together; and the signs that a refusal ended in.
+Every email is a row on every data node, written through [a log of its own](architecture.md#5-where-state-lives), so any server can take its next step. In the row the other side's address and name, the subject and the ids of messages are sealed under a key that the engine makes for the company and [nobody can read back](secret-store.md#the-engines-own-keys-share-the-bucket-and-never-the-namespace), and an email is found by keyed hashes of them. In the clear stand the agent's handle, times, sizes and how far an email got; the seat and the account of whoever asked for one that answers nobody, and the apps they could use; what the checks said of it, and whether it shut its writer out; whether the other side is one of your people, a system, a site or an outsider, and new; which emails belong together; and the signs that a refusal ended in.
 
 **What an email says is in a file**, one for each email, in the [object store](object-store.md): of one that came in, the text its agent reads and the original as it arrived; of one that an agent wrote, the finished email, what the agent was asked to do, what it had said to whoever asked, what they had forwarded, and what it had read. The file is sealed under the same key before it leaves the server that writes it, and stored before the other side hears that the email was taken. Each part of a file is checked before anybody reads it. An original that is damaged or cut off never passes for a whole one, and the text in front of it can still be read.
 
