@@ -53,7 +53,7 @@ func (f *FleetStore) SetNodesAway(ctx context.Context, a coord.NodesAway) (coord
 }
 
 // NodesAwayAlone is the record for a process that runs no engine: the one bucket it is
-// kept in, out of all that an engine opens ([OpenFleet]).
+// kept in, out of all that an engine opens ([OpenFleet]), which says too whom somebody removed.
 type NodesAwayAlone struct{ fleet *FleetStore }
 
 var (
@@ -96,6 +96,11 @@ func (r *NodesAwayAlone) NodesAway(ctx context.Context) (coord.NodesAway, error)
 // SetNodesAway writes the nodes away at the version they were read at.
 func (r *NodesAwayAlone) SetNodesAway(ctx context.Context, a coord.NodesAway) (coord.NodesAway, bool, error) {
 	return r.fleet.SetNodesAway(ctx, a)
+}
+
+// NodeRemoval reads node's removal.
+func (r *NodesAwayAlone) NodeRemoval(ctx context.Context, node string) (coord.NodeRemoval, bool, error) {
+	return r.fleet.NodeRemoval(ctx, node)
 }
 
 // StoreClock reads the clock of the one bucket this has ([coord.StoreClocks]).

@@ -630,7 +630,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		domains := map[string]coord.DomainPosition{
 			running.domain.Name(): {Generation: generation, Seq: trackerSeq,
 				AppliedThrough: trackerSeq, StreamCreatedAt: running.runner.KeyedTo()},
-			days.domain.Name(): {Generation: days.runner.Committed().Generation,
+			days.domain.Name(): {Generation: days.runner.Committed().Generation + 1, // Its own number of it.
 				StreamCreatedAt: days.runner.KeyedTo()},
 		}
 		for _, r := range others {
@@ -670,6 +670,25 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		}
 		return out
 	}
+	// WHO HAS ALL OF THE COMPANY'S DATA goes by the same witnesses, log by log ([stateLog.Holders]): the compacted one is judged there too, by
+	// what it still holds alone, since each node numbers it by itself. unread is the one that nobody could judge.
+	holds := func(lacks, unread string) {
+		t.Helper()
+		rows, err := back.Fleet.Positions(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		judged := map[string]bool{}
+		for _, on := range s.Holders(t.Context(), rows) {
+			judged[on.log] = true
+			if has := on.nodes[away]; has != (on.log != lacks && on.log != unread) || (on.unread != nil) != (on.log == unread) {
+				t.Errorf("%s has all of %s: %v (%v), want what it lacks to be in %q and what nobody can judge %q", away, on.log, has, on.unread, lacks, unread)
+			}
+		}
+		if len(judged) != len(registeredDomains()) || !judged[usageName] {
+			t.Errorf("only %v are judged, want every log", judged)
+		}
+	}
 	readmit := GateRequest{Node: away, OpID: statelog.NewOpID(time.Now(), "readmit"), By: gateOperator}
 	refusedIn := func(domain string, seq, floorWant, firstWant uint64) {
 		t.Helper()
@@ -698,6 +717,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 	floor(running, at.Seq)
 	floor(days, 1_000_000)
 	refusedIn(running.domain.Name(), 1, at.Seq, 1)
+	holds(running.domain.Name(), "")
 
 	// THE STREAM HAS LOST WHAT IT NEEDS while the published floor says
 	// nothing — a floor at zero is what a floor from another generation
@@ -707,6 +727,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		t.Fatalf("purge: %v", err)
 	}
 	refusedIn(running.domain.Name(), 1, 0, at.Seq)
+	holds(running.domain.Name(), "")
 
 	// CAUGHT UP ON THE TRACKER, BEHIND ON ANOTHER LOG — each in turn: a node
 	// is a replica of every log it runs or of none.
@@ -714,6 +735,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 	for _, r := range others {
 		floor(r, 5)
 		refusedIn(r.domain.Name(), 0, 5, logFirstOf(t, r))
+		holds(r.domain.Name(), "")
 		floor(r, 0)
 	}
 
@@ -727,6 +749,7 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 	// row has moved on since, and would stop applying the log until it rejoined.
 	holdHeartbeat(t, s)
 	reportIn(at.Generation+1, 1)
+	holds("", running.domain.Name())
 	before := end()
 	_, behindErr := gate.Readmit(t.Context(), readmit)
 	var unjudged *ReadmissionUnjudged
@@ -739,6 +762,15 @@ func TestANodeBelowTheFloorIsNotReadmitted(t *testing.T) {
 		t.Fatalf("the logs moved from %v to %v on an unjudged readmission", before, last)
 	}
 	report(at.Seq - 1)
+	holds("", "")
+	// WHERE THE BROKER GIVES NO ANSWER nobody can say who has all of a log, which is no word that none has.
+	ended, stop := context.WithCancel(t.Context())
+	stop()
+	for _, on := range s.Holders(ended, []coord.NodePositions{{NodeID: away}}) {
+		if on.unread == nil {
+			t.Errorf("with no answer %s is read, and has %v", on.log, on.nodes)
+		}
+	}
 
 	// AND ONCE IT HOLDS EVERYTHING THAT MAY BE GONE, IT IS TAKEN BACK — on
 	// every log.

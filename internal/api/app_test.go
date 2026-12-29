@@ -590,6 +590,9 @@ func withRequired(opts api.Options) api.Options {
 	if opts.FleetNodes == nil {
 		opts.FleetNodes = &fakeFleetNodes{}
 	}
+	if opts.NodeRemovals == nil {
+		opts.NodeRemovals = &fakeNodeRemovals{}
+	}
 	if opts.FleetSettings == nil {
 		opts.FleetSettings = &fakeFleetSettings{}
 	}
@@ -659,7 +662,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 		"Runtime", "Sources.Company", "Sources.Events", "Sources.NodeID",
 		"Sources.Chart", "Sources.Holders", "Sources.WithheldContacts", "Sources.Coord",
 		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.SettingsAt", "Inbound.CloudIDs",
-		"Config", "Secrets", "Setup", "Models", "Modules", "Retention", "StateLogs", "FleetBroker", "FleetNodes", "Backup",
+		"Config", "Secrets", "Setup", "Models", "Modules", "Retention", "StateLogs", "FleetBroker", "FleetNodes", "NodeRemovals", "Backup",
 		"AuthEvents", "Inbox", "Credentials", "ChatLive", "Nodes", "Code", "Audit",
 	} {
 		if !strings.Contains(err.Error(), "Options."+field) {

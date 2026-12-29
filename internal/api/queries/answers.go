@@ -340,6 +340,10 @@ type Sources struct {
 	// leaves `away` out of the answer.
 	FleetNodes AwayLister
 
+	// NodeRemovals is the nodes that somebody removed, and how far each is, for the fleet view. Nil leaves
+	// `removals` out of the answer.
+	NodeRemovals RemovalLister
+
 	// NodeLooks is what goes on inside each node. Nil leaves `node_log`, `node_programs` and `node_profile` unregistered.
 	NodeLooks NodeLooks
 

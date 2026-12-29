@@ -62,6 +62,9 @@ var (
 	nodes = family[NodeCondition]{AboutNode,
 		func(r Reading) ([]NodeCondition, time.Time) { return r.Nodes, r.NodesAt },
 		func(n NodeCondition) string { return n.Node }}
+	removals = family[NodeRemovalCondition]{AboutNode,
+		func(r Reading) ([]NodeRemovalCondition, time.Time) { return r.NodeRemovals, r.NodeRemovalsAt },
+		func(n NodeRemovalCondition) string { return n.Node }}
 )
 
 // entryRule is a rule that is judged once for each of a family.

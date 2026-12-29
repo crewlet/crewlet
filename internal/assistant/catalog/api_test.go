@@ -452,8 +452,8 @@ func TestACallOnTheActRouteIsTitledByItsTool(t *testing.T) {
 // creates, body drawn as added. A target is named by a read where the table
 // serves one, never by a path id; an undeclared POST is never a card.
 // Mutation: title every POST a create, rate a destruction by its method, draw
-// a rewrite's body as added, drop its query, name a record by its id, draw a
-// card for an undeclared POST, or drop the retirement's row, and a case fails.
+// a rewrite's body as added, drop its query, name a record by its id, or draw
+// a card for an undeclared POST, and a case fails.
 func TestAPostIsNamedForWhatItsRouteDeclares(t *testing.T) {
 	t.Parallel()
 	table, err := catalog.NewRouteTable([]catalog.Route{
@@ -470,8 +470,6 @@ func TestAPostIsNamedForWhatItsRouteDeclares(t *testing.T) {
 		{Pattern: "POST /worklet/items", Action: authz.ActionWorkCreate,
 			Effect: authz.EffectCreates},
 		{Pattern: "POST /doclet/pages", Action: authz.ActionPageCreate},
-		{Pattern: "POST /worklet/retention/retire", Action: authz.ActionFleetOperate,
-			Effect: authz.EffectRewrites},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -525,13 +523,6 @@ func TestAPostIsNamedForWhatItsRouteDeclares(t *testing.T) {
 	if err != nil || p.Title != "Check an artifact's files" || p.Risk != "" ||
 		!strings.Contains(p.Note.Text(), "changes nothing") || rows(p)["title"].Kind != wire.ChangeFact {
 		t.Errorf("a check reads %q: %q with %+v (%v)", p.Title, p.Note.Text(), p.Changes, err)
-	}
-
-	// A NODE'S RETIREMENT reads as what it asserts.
-	p, err = preview("POST /worklet/retention/retire", nil, nil)
-	if err != nil || p.Title != "Retire a node id for good" ||
-		p.ApproveLabel != "Approve and retire" {
-		t.Errorf("a retirement reads %q / %q (%v)", p.Title, p.ApproveLabel, err)
 	}
 
 	p, err = preview("POST /worklet/items", nil, map[string]any{"title": "Ship it"})
@@ -625,6 +616,90 @@ func TestANodeOrdersApprovalSaysWhatTheNodeDoes(t *testing.T) {
 				t.Errorf("%s with %v says %q, want no %q in it", c.op, c.query, p.Summary.Text(), words)
 			}
 		}
+	}
+}
+
+// WHOEVER APPROVES A NODE'S REMOVAL READS WHAT IT COMES TO, as the engine answered when it was asked: what other nodes are given first, whether
+// the node works or is down already, what the company loses with it, and that it was under way already. It is a destruction that can be
+// taken back, and having the node back is none. One that the engine refuses is no card at all.
+//
+// Mutations: say one sentence whatever the engine answered; leave out what is lost, or say so where it was only asked for; call it final; make
+// a card of a refusal.
+func TestANodesRemovalSaysWhatItComesTo(t *testing.T) {
+	t.Parallel()
+	table, err := catalog.NewRouteTable([]catalog.Route{
+		{Pattern: "POST /fleet/remove/{node}", Action: authz.ActionFleetOperate, Effect: authz.EffectDestroys, DryRun: true},
+		{Pattern: "POST /fleet/readmit/{node}", Action: authz.ActionFleetOperate, Effect: authz.EffectRewrites},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	change := catalog.GenericTools(table, admin, nil)[1] // the table holds no read
+	for name, tc := range map[string]struct {
+		answers   string
+		with      string // what is asked for beside
+		says, not []string
+	}{
+		"one that works": {answers: `{"removal":{"copies":3},"again":false,"runs":true,"bytes":12582912,"warnings":["Only node-a and node-c are left."]}`,
+			says: []string{"given 3 copies of streams that it keeps first, 12 MiB in all. It finishes the turns", "in boxes there", "the others do without it"},
+			not:  []string{"only this node", "run those turns again", "already"}},
+		"one that keeps nothing for others, at once": {answers: `{"removal":{"copies":0},"again":false,"runs":true,"bytes":0,"warnings":[]}`,
+			with: "now", says: []string{"node node-b. It ends the turns", "run those turns again", "the others do without it"}, not: []string{"given", "only this node"}},
+		"one whose role nobody else has": {answers: `{"removal":{"copies":0,"without_roles":true},"again":false,"runs":true,"bytes":0,"warnings":[]}`,
+			with: "without_roles", says: []string{"It finishes the turns", "does without what only this node does"}, not: []string{"lost for good"}},
+		"one whose roles others have, whatever was asked for": {answers: `{"removal":{"copies":0,"without_roles":false},"again":false,"runs":true,"bytes":0,"warnings":[]}`,
+			with: "without_roles", says: []string{"It finishes the turns"}, not: []string{"only this node"}},
+		"one that is down": {answers: `{"removal":{"copies":0},"again":false,"runs":false,"bytes":0,"warnings":[]}`,
+			says: []string{"It is down already", "nobody can start it until"}, not: []string{"finishes", "given", "only this node"}},
+		"one that is down, with what it alone has": {answers: `{"removal":{"copies":0,"without_copies":true},"again":false,"runs":false,"bytes":0,"warnings":[]}`,
+			with: "without_copies", says: []string{"It is down already", "Whatever only this node has is lost for good."}, not: []string{"does without what"}},
+		"one that is being removed": {answers: `{"removal":{"copies":2,"without_copies":true},"again":true,"runs":false,"bytes":0,"warnings":[]}`,
+			says: []string{"under way already, and this changes nothing"}, not: []string{"finishes", "down already", "lost for good"}},
+		"one that is being removed, hurried": {answers: `{"removal":{"copies":2},"again":true,"runs":false,"bytes":0,"warnings":[]}`, with: "now",
+			says: []string{"under way already. From now on it waits neither for the turns"}, not: []string{"changes nothing", "down already"}},
+		"one that is being removed, and goes on without what it alone has": {answers: `{"removal":{"copies":0,"without_copies":true},"again":true,"runs":false,"bytes":0,"warnings":[]}`,
+			with: "without_copies", says: []string{"under way already, and goes on. Whatever only this node has is lost for good."}, not: []string{"changes nothing", "turns"}},
+	} {
+		query := map[string]any{"confirm": "node-b"}
+		if tc.with != "" {
+			query[tc.with] = "true"
+		}
+		p, err := change.Preview(t.Context(), func(_ context.Context, r exec.Request) (exec.Response, error) {
+			if r.Path != "/fleet/remove/node-b" || r.Query.Get("dry_run") != "true" {
+				t.Errorf("%s: the engine is asked %s %s?%s", name, r.Method, r.Path, r.Query.Encode())
+			}
+			return exec.Response{Status: http.StatusOK, Body: []byte(tc.answers)}, nil
+		}, wednesday, map[string]any{"route": "POST /fleet/remove/{node}", "path": map[string]any{"node": "node-b"}, "query": query})
+		if err != nil || p.Title != "Remove node node-b" || p.ApproveLabel != "Approve and remove" || p.Risk != wire.RiskDestructive ||
+			!strings.Contains(p.Note.Text(), "have it back later") {
+			t.Errorf("%s reads %q / %q at risk %q, noted %q (%v)", name, p.Title, p.ApproveLabel, p.Risk, p.Note.Text(), err)
+			continue
+		}
+		if warned := rows(p)["check.warning.1"].To.Text(); (warned == "Only node-a and node-c are left.") != strings.Contains(tc.answers, "Only") {
+			t.Errorf("%s warns %q", name, warned)
+		}
+		for _, words := range tc.says {
+			if !strings.Contains(p.Summary.Text(), words) {
+				t.Errorf("%s says %q, want %q in it", name, p.Summary.Text(), words)
+			}
+		}
+		for _, words := range tc.not {
+			if strings.Contains(p.Summary.Text(), words) {
+				t.Errorf("%s says %q, want no %q in it", name, p.Summary.Text(), words)
+			}
+		}
+	}
+	var refused *catalog.PreviewRefusal
+	if _, err := change.Preview(t.Context(), func(context.Context, exec.Request) (exec.Response, error) {
+		return exec.Response{Status: http.StatusConflict, Body: []byte(`{"error":"node_needed","detail":"One node would be left."}`)}, nil
+	}, wednesday, map[string]any{"route": "POST /fleet/remove/{node}", "path": map[string]any{"node": "node-b"},
+		"query": map[string]any{"confirm": "node-b"}}); !errors.As(err, &refused) || !strings.Contains(err.Error(), "One node would be left.") {
+		t.Errorf("a removal that the engine refuses is previewed: %v", err)
+	}
+	p, err := change.Preview(t.Context(), resource("/nowhere", "", nil), wednesday, map[string]any{"route": "POST /fleet/readmit/{node}",
+		"path": map[string]any{"node": "node-b"}, "query": map[string]any{"confirm": "node-b"}})
+	if err != nil || p.Title != "Readmit node node-b" || p.Risk != "" || !strings.Contains(p.Summary.Text(), "once it has caught up") {
+		t.Errorf("having it back reads %q at risk %q: %q (%v)", p.Title, p.Risk, p.Summary.Text(), err)
 	}
 }
 

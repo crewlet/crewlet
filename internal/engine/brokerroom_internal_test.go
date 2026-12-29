@@ -102,7 +102,7 @@ func TestNoCopyIsGivenUpThatMayBeTheLastWholeOne(t *testing.T) {
 	t.Parallel()
 	const (
 		unknown = "'s copy isn't known to hold all that the others do, and could be the one that stays"
-		away    = " is away, and may hold what the others lack: start it, or take it out of the broker for good with `crewlet fleet broker remove`"
+		away    = " is away, and may hold what the others lack: start it, or remove it for good with `crewlet fleet remove`"
 		stopped = " no longer writes its copy, which may hold what the others lack: restart it with `crewlet fleet restart "
 	)
 	type has = shortcopy.Copy
@@ -347,7 +347,7 @@ func TestNothingIsChangedThatAServerWouldRefuse(t *testing.T) {
 				s = jetstream.FleetStream{Name: "A", Copies: 3, Sure: 3, Last: whole, On: peersOf("node-a", "node-b", "node-c")}
 			}
 			b := membersOf(group.Peers, tc.stores, []jetstream.FleetStream{s})
-			for what, got := range map[string][2]string{"anything": {b.refuses(s, false), tc.other}, "three copies": {b.hinders(s, 3), tc.three},
+			for what, got := range map[string][2]string{"anything": {b.refuses(s, false, ""), tc.other}, "three copies": {b.hinders(s, 3), tc.three},
 				"one": {b.hinders(s, 1), tc.one}} {
 				if got[0] != got[1] {
 					t.Errorf("it can't have %s as %q, want %q", what, got[0], got[1])
@@ -356,7 +356,7 @@ func TestNothingIsChangedThatAServerWouldRefuse(t *testing.T) {
 		})
 	}
 	var nobody *brokerMembers
-	if got := nobody.refuses(taken, false); got != "" {
+	if got := nobody.refuses(taken, false, ""); got != "" {
 		t.Errorf("where there is nobody to ask it can't be changed as %q", got)
 	}
 }
