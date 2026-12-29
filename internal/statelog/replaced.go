@@ -1028,11 +1028,20 @@ func (f *Followed) asks(in ReanchorInputs) error {
 		also = fmt.Sprintf(" The same goes for %s, which that database held too: decide about all of them before you "+
 			"pass that flag for one.", words.And(f.Also))
 	}
-	return refuseReanchor("this node's database was replaced since generation %d of %s was opened. "+putBack+". The rows it "+
+	return refuseReanchor("this node's database was replaced since generation %d of %s was opened.%s "+putBack+". The rows it "+
 		"has now go up to %d in generation %d.%s %s Otherwise nothing brings it back: re-run with the force flag, which "+
 		"opens the next generation from what the log holds. THAT MAKES THE LOSS FINAL: a node that comes back "+
-		"afterwards takes this one's rows.%s", f.Generation, in.Stream, in.Position, in.Generation, f.missing(in),
+		"afterwards takes this one's rows.%s", f.Generation, in.Stream, f.stoodThere(), in.Position, in.Generation, f.missing(in),
 		f.held(in), also)
+}
+
+// stoodThere is who else was seen in the generation f opened, "" where a trim took of it: what those may hold says it then
+// ([Followed.seenThere]).
+func (f *Followed) stoodThere() string {
+	if len(f.Holders) == 0 || f.gone() != nil {
+		return ""
+	}
+	return fmt.Sprintf(" %s stood in that generation.", words.And(f.Holders))
 }
 
 // missing says what the log lacks of the rows f was opened over.
