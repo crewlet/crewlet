@@ -580,15 +580,16 @@ func TestEachShareHasAPartOfTheSmallestBudgetToo(t *testing.T) {
 
 // WHAT A CHECK SPENDS IS BOOKED ONCE ON EACH COUNTER AND UNDER ITS PURPOSE, the second look's
 // too: on the outsiders' where one of them wrote or gets the answer, and on the new writers' alone
-// where it was one's. The question that passes a ceiling still has its word, which is paid for and
-// somebody waits for. The next one is refused.
+// where it was one's. What an agent writes to an outsider first is the company's own. The question that
+// passes a ceiling still has its word, which is paid for and somebody waits for. The next one is refused.
 //
 // Mutation: charge it through a meter that refuses what it counts, count a new writer's twice
-// or not at all, leave out an answer to an outsider, or file both looks under one purpose.
+// or not at all, leave out an answer to an outsider, count a first email as one, or file both looks
+// under one purpose.
 func TestAChecksSpendIsBookedOnBothBudgetsAndCostsNoWord(t *testing.T) {
 	t.Parallel()
-	big, other := plays(submits("attack"), submits("send"), submits("fine"), submits("send")), plays(submits("attack"))
-	r := newCheckRig(t, cappedEmailDoc("{day: 100000}", "{day: 400}"), map[string]llm.Provider{"big": big, "other": other})
+	big, other := plays(submits("attack"), submits("send"), submits("send"), submits("fine"), submits("send")), plays(submits("attack"))
+	r := newCheckRig(t, cappedEmailDoc("{day: 100000}", "{day: 500}"), map[string]llm.Provider{"big": big, "other": other})
 	published := &capturedEvents{}
 	r.e.auxSpend = auxspend.NewLedger(published, nil)
 	each := llmtest.DefaultUsage.Input + llmtest.DefaultUsage.Output
@@ -608,13 +609,19 @@ func TestAChecksSpendIsBookedOnBothBudgetsAndCostsNoWord(t *testing.T) {
 		t.Fatalf("an answer to an outsider comes to %q (%v)", look.Word, err)
 	}
 	hold("after an answer to an outsider", 3, 3, 2)
+	first := ofAgent()
+	first.Kind = email.KindFirst
+	if look, err := r.Out(t.Context(), first); look.Word != email.WordSend || err != nil {
+		t.Fatalf("an agent's first email to an outsider comes to %q (%v)", look.Word, err)
+	}
+	hold("after an agent's first email to an outsider", 4, 3, 2)
 	if word, _, err := r.In(t.Context(), letter(email.WhoPerson, false)); word != email.WordFine || err != nil {
 		t.Fatalf("the question that passes the ceiling comes to %q (%v), want its word", word, err)
 	}
-	hold("after a colleague's email", 4, 3, 2)
+	hold("after a colleague's email", 5, 3, 2)
 	_, err := r.Out(t.Context(), ofAgent())
 	noWord(t, "the next one", err, noWordSpent)
-	hold("after one that was refused", 4, 3, 2)
+	hold("after one that was refused", 5, 3, 2)
 
 	r.e.auxSpend.Flush(t.Context())
 	spent := map[string]string{}
@@ -623,7 +630,7 @@ func TestAChecksSpendIsBookedOnBothBudgetsAndCostsNoWord(t *testing.T) {
 			record.Calls, record.TotalTokens, record.SpendDays[0].Day, record.ActorSeat+record.AgentHandle)
 	}
 	want := map[string]string{
-		"email_check":        fmt.Sprintf(`background big 3 calls %d tokens on 2026-06-14 for ""`, 3*each),
+		"email_check":        fmt.Sprintf(`background big 4 calls %d tokens on 2026-06-14 for ""`, 4*each),
 		"email_second_check": fmt.Sprintf(`background other 1 calls %d tokens on 2026-06-14 for ""`, each),
 	}
 	if fmt.Sprint(spent) != fmt.Sprint(want) {

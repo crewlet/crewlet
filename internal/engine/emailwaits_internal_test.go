@@ -364,9 +364,10 @@ func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if l.Theirs != want || l.Subject != "" || l.Body.Text != answerNo(8) || l.Body.Order != "Answer them." || l.To.Address != from {
-		t.Errorf("the check of an answer is told of %q, with the subject %q, to %s, and of theirs %q, want %q",
-			l.Body.Text, l.Subject, l.To.Address, l.Theirs, want)
+	if l.Kind != email.KindAnswer || l.Theirs != want || l.Subject != "" || l.Body.Text != answerNo(8) || l.Body.Order != "Answer them." ||
+		l.To.Address != from {
+		t.Errorf("the check of an answer is told of %q (%s), with the subject %q, to %s, and of theirs %q, want %q",
+			l.Body.Text, l.Kind, l.Subject, l.To.Address, l.Theirs, want)
 	}
 	one := "Question 5."
 	b.reads = func(text string) (string, error) {
@@ -400,8 +401,8 @@ func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 	}
 	b.reads = nil
 	l, err = new(Engine).letterOf(t.Context(), b, write(email.Draft{Subject: "Plan B", To: dana, Body: finishedEmail(answerNo(9))}))
-	if err != nil || l.Subject != "Plan B" || l.Theirs != "" {
-		t.Errorf("the check of an email that answers nobody has the subject %q and %q of theirs: %v", l.Subject, l.Theirs, err)
+	if err != nil || l.Kind != email.KindColleague || l.Subject != "Plan B" || l.Theirs != "" {
+		t.Errorf("the check of an email that answers nobody (%s) has the subject %q and %q of theirs: %v", l.Kind, l.Subject, l.Theirs, err)
 	}
 }
 
