@@ -77,14 +77,17 @@ The checks never turn away an email to `postmaster` or `abuse`, nor does the las
 
 An automatic reply wakes no agent. Neither does the notice of a mail server that an agent's email [came back](#an-email-that-comes-back). Such a notice needs no proof, since each email an agent sends has a return address of its own that nobody can guess.
 
+What is only odd turns nobody away. The checks are told of it: hidden text, a link that opens another site than it names, a domain that looks like yours, a mail server without a proper name, signs that somebody has sent on an old email or one to somebody else.
+
+### How much at once
+
 One mail server takes 200 connections at once. A network (256 addresses of IPv4, a /64 of IPv6) has at most 10 of them, and opens 30 at once and then one every two seconds. A /48 of IPv6, which one customer can have whole, counts as two networks.
 
-The server checks 12 emails at once, two of one network. A writer no agent has answered yet never gets the last free place. Until it is proven who wrote, the network stands for the writer:
+The server checks 12 emails at once, two of one network. A writer no agent has answered yet never gets the last free place. A network whose emails hold a place and get no further, as where their DNS server is silent, has one for ten seconds in a minute.
 
-- Four places are kept for networks from which one of your people, a system or a site that you listed, or a writer an agent has answered has written since the server started.
-- A network whose emails hold a place and get no further, as where their DNS server is silent, has one for ten seconds in a minute.
+**Strangers never have all of it.** Until it is proven who wrote, the network stands for the writer. So 20 connections and four places are kept for networks from which one of your people, or a system or a site that you listed, has written since the server opened its door. That an agent has answered an outsider there doesn't count, since anybody can bring that about.
 
-What is only odd turns nobody away. The checks are told of it: hidden text, a link that opens another site than it names, a domain that looks like yours, a mail server without a proper name, signs that somebody has sent on an old email or one to somebody else.
+**Whoever has networks enough can still fill the rest.** Every other stranger is told to try again later then, and so is one who is connected and for ten seconds has neither begun an email nor gone on with one: it takes more to fill a server than to connect and wait. After five minutes the alarm [`email_not_taken`](../reference/alarms.md) says since when that is so and how many networks have the room, unless another of your servers takes email. `ss -tn 'sport = :25'` on the server lists their addresses. Shut those networks out in its firewall, or wait until they are gone.
 
 ## The checks
 
@@ -666,6 +669,7 @@ So **Crewlet tries each pod itself**, from inside and before the agent's run is 
 - **A plugin that doesn't know `endPort`** lets a pod out at port 1 alone, so your agents have no web. `boxes_25` and the log (`email_pod_without_web`) say so.
 - **Where the try itself fails** no agent starts, and its run comes again. From an image without `git` nobody can try anything, so `boxes_25` says no: the door shuts, and agents start as they would without email.
 - **Where the engine itself reaches no mail server** the silence of a pod shows nothing, so the agent starts and the door stays as it is. Behind [a relay](#through-a-relay) the silence is enough.
+- **Where the engine reaches them over IPv4 alone** a pod is still tried over both, and one that gets out over IPv6 runs no agent either. Its silence there proves nothing then, and `boxes_25` says so where the engine has IPv6.
 
 ## Turning it on
 
@@ -707,21 +711,21 @@ Each server with [the role](#the-role) can be a mail server. It opens its door, 
 | `port` | Crewlet can listen at [port 25](#port-25), or at the one that `mail.port` names | every minute | shuts the door |
 | `lock` | an email of Crewlet's own was taken, proven and read here, in [processes that reach nothing](#what-opens-an-email) | every minute, and every hour once the door is open | shuts the door |
 | `memory` | this server has [the memory](#how-much-memory-it-needs) that email may take, beside all else it does | the same | keeps a door shut that isn't open |
-| `room` | this server's disk has room for an email, and [the files of emails](#how-much-room-the-files-have) have some left | every minute | has each email that doesn't fit wait |
+| `room` | this server's disk has room for an email, [the files of emails](#how-much-room-the-files-have) have some left, and strangers haven't [filled the server](#how-much-at-once) | every minute | has each email that doesn't fit wait |
 
 So an older Crewlet that joins the fleet shuts email everywhere until it is upgraded: it doesn't know whom such work is for, and would let it join somebody else's. A node that has only just started and said nothing yet shuts nothing.
 
 A checking model is asked **one real question**, about an invented email, after a start and after a change of the model or of what signs it in, and within a minute after it broke off, or was too late, as it checked an email. One that gave no answer is asked again every hour, behind an open door every three minutes, or as soon as what kept it from answering is over, and an email that it has checked since answers for it. Any other time these two tests cost nothing, however long a door waits for something else.
 
-**While a checking model's test or `room` says no, no email comes in,** though the door is open. `crewlet email status` says so within a minute, and the alarm [`email_not_taken`](../reference/alarms.md) after five. A model that is well again checks the next email at once, and its test says so a few minutes later at most.
+**While a checking model's test or `room` says no, no email comes in,** though the door is open. `crewlet email status` says so within two minutes, and the alarm [`email_not_taken`](../reference/alarms.md) after five. A server that strangers have filled still takes what comes from [the networks it keeps room for](#how-much-at-once). A model that is well again checks the next email at once, and its test says so a few minutes later at most.
 
 **Two of the tests don't wait until they are asked.** A port that can't be opened after all shuts the door in that moment, and so does a process that gets past its lock while it works on an email. On a machine that has no such lock, macOS among them, `lock` says so, and beside it only `address` and `boxes_25` are asked.
 
 A test whose no holds back sending is asked every minute again, so sending goes on soon after somebody has mended it, and after a DNS entry as soon as [it can be seen](#the-dns-entries). What a second mail server lacks holds back nothing of the first. A server that `server_name` doesn't point to takes no email, and is asked for no more than `address` and `boxes_25`. With an `outgoing_name` Crewlet can't tell which ones these are, so each server with the role opens its door.
 
-Two alarms tell an operator when no email comes in. [`email_not_taken`](../reference/alarms.md) says that for five minutes no server could take one, that none that runs has the role, or that a server turns others away since [nobody can tell who they are](#port-25). [`email_lock_open`](../reference/alarms.md) says that an email can't be opened safely on a server, and what a process got past there.
+Two alarms tell an operator when no email comes in. [`email_not_taken`](../reference/alarms.md) says that for five minutes no server could take one or [had room for a stranger's](#how-much-at-once), that none that runs has the role, or that a server turns others away since [nobody can tell who they are](#port-25). [`email_lock_open`](../reference/alarms.md) says that an email can't be opened safely on a server, and what a process got past there.
 
-Neither of the two mail servers outside is greeted more than once an hour, however often email goes off and on, nor reached from a container more often. A pod that is kept in reaches neither. Once one got out, none on its machine is tried for ten minutes, and then at one address. So a line in the firewall is noticed within a minute if it refuses, as those above do, and within the hour if it drops or was missing for IPv6 alone. A server that gets no connection at port 25 asks the two at port 587, where they take the email of their own customers, which address they see it at.
+Neither of the two mail servers outside is greeted more than once an hour, however often email goes off and on, nor reached from a container more often. A pod that is kept in reaches neither. Once one got out, none on its machine is tried for ten minutes, and then at one address. So a line in the firewall is noticed within a minute if it refuses, as those above do, and within the hour if it drops or was missing for IPv6 alone. One that is taken away is noticed within the hour too. A server that gets no connection at port 25 asks the two at port 587, where they take the email of their own customers, which address they see it at.
 
 ### Whether anybody gets in
 
