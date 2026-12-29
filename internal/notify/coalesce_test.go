@@ -423,7 +423,7 @@ func TestTheMergedSalientTextMatchesWhatTheExecutorSees(t *testing.T) {
 //
 // Mutation: give each the label of the whole wake, or take every message along.
 func TestEachMessageOfAWakeKeepsItsWriter(t *testing.T) {
-	people := notify.NewRegistry(&org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "Ana", DeclaredHandle: "ana", Kind: org.KindHuman}}}, nil)
+	people := notify.NewRegistry(&org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "Ana", DeclaredHandle: "ana", Kind: org.KindHuman}}})
 	if err := people.Register("tracker", "u-ana", "ana"); err != nil {
 		t.Fatal(err)
 	}
