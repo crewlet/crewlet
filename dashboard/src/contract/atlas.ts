@@ -78,7 +78,7 @@ export type AtlasVendor =
   | "other";
 
 /** A vendor as an answer names it (`atlas.Vendor`): one the engine knows, or
- *  the word an installed module goes by, in `AtlasRead.vendor_apps`. */
+ *  the word an installed module goes by, in `LinkHostsAnswer.apps`. */
 type AtlasVendorWord = AtlasVendor | (string & {});
 
 /** One thing the atlas says about an entry (`atlas.Fact`). */
@@ -255,19 +255,9 @@ export interface AtlasRead {
   revision: string;
   coverage: AtlasCoverage[];
   withheld: number;
-  /** Each vendor that is an installed module's, by its word. */
-  vendor_apps: Readonly<Record<string, AtlasVendorApp>>;
   /** Each connection to an installed module, by the name of a source whose
    *  kind is `integration`. */
   connections: Readonly<Record<string, AtlasConnection>>;
-}
-
-/** The app of an installed module (`queries.VendorApp`). */
-export interface AtlasVendorApp {
-  title: string;
-  /** An SVG file somebody else wrote: drawn as an image alone (`ModuleLogo`).
-   *  Empty where the serving node could not read it. */
-  logo: string;
 }
 
 /** A connection to an installed module, as a source is shown (`derive.Connection`). */

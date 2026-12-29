@@ -107,7 +107,9 @@ async function mount(
           ? entriesAnswer(fixture, 50, 0, "health")
           : what === "atlas_activity"
             ? activityAnswer(fixture)
-            : undefined;
+            : what === "link_hosts"
+              ? { hosts: [], apps: fixture.apps ?? {} }
+              : undefined;
   flushSync(() =>
     root!.render(
       <LayoutClient answers={FRAME} ask={ask} org={ORG}>

@@ -71,20 +71,13 @@ func TestAConnectionIsAnAccount(t *testing.T) {
 		}
 	}
 	s := derive.FromSettings(c, "r1", derive.Deployment{})
-	if got := s.VendorApps(); len(got) != 1 || got["desk"] != (derive.App{Title: "Acme Desk", Package: c.Modules["desk"]}) {
-		t.Errorf("the vendors are %+v", got)
-	}
 	if got := s.Connections(); !maps.Equal(got, map[string]derive.Connection{
 		"desk": {Title: "Acme Desk", Vendor: "desk"}, "desk_eu": {Title: "Acme Desk (desk_eu)", Vendor: "desk"}}) {
 		t.Errorf("the connections are %+v", got)
 	}
 
-	// AN ACCOUNT OF ANOTHER VENDOR'S DOES NOT RENAME IT: the module is not all that
-	// vendor is.
+	// A MODULE MAY NAME ANOTHER VENDOR, and its connection is that vendor's then.
 	other := derive.FromSettings(desks(t, "\natlas: {vendor: google}\n", two), "r1", derive.Deployment{})
-	if got := other.VendorApps(); len(got) != 0 {
-		t.Errorf("a module that names another vendor calls it %+v", got)
-	}
 	if got := other.Connections()["desk"]; got != (derive.Connection{Title: "Acme Desk", Vendor: "google"}) {
 		t.Errorf("its connection is %+v", got)
 	}
@@ -97,8 +90,9 @@ func TestAConnectionIsAnAccount(t *testing.T) {
 	if err := suite.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Suite()}); err != nil {
 		t.Fatal(err)
 	}
-	if got := derive.FromSettings(suite, "r1", derive.Deployment{}).VendorApps(); len(got) != 2 || got["suite"].Title != "Acme Suite" || got["suite_ads"].Title != "Acme Ads" {
-		t.Errorf("a module and its product are called %v", got)
+	if got := derive.FromSettings(suite, "r1", derive.Deployment{}).Connections(); !maps.Equal(got, map[string]derive.Connection{
+		"suite": {Title: "Acme Suite", Vendor: "suite"}, "suite_ads": {Title: "Acme Ads", Vendor: "suite_ads"}}) {
+		t.Errorf("a module and its product are %+v", got)
 	}
 
 	// THE ENGINE'S RECORDS about a connection land on its account.

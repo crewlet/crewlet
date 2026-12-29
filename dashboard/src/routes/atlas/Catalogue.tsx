@@ -35,6 +35,7 @@ import type {
 } from "~/contract/atlas.ts";
 import { useNow } from "~/lib/clock.ts";
 import { fmtDateTime } from "~/lib/format.ts";
+import { useModuleApps } from "~/lib/linkHosts.ts";
 import { useClient } from "~/lib/store-hooks.ts";
 import { useQuery, withFloor, type QueryResult } from "~/lib/useQuery.ts";
 import { usePaged } from "~/lib/usePaged.ts";
@@ -111,7 +112,7 @@ export function Catalogue({
   );
   const rows = paged.items;
   const total = paged.answers[0]?.total ?? 0;
-  const apps = paged.answers[0]?.vendor_apps;
+  const apps = useModuleApps();
   const logged = useMemo(
     () => new Map((activity.data?.entries ?? []).map((one): [string, Activity] => [one.id, one])),
     [activity.data],
@@ -177,7 +178,7 @@ export function Catalogue({
               phoneLead: true,
               cell: (row) => (
                 <TableTwoLineCell
-                  icon={<EntryDisc entry={row} apps={apps} size="md" />}
+                  icon={<EntryDisc entry={row} size="md" />}
                   value={row.name}
                   detail={KINDS[row.kind].word}
                   titleWhenCut

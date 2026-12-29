@@ -14,7 +14,6 @@ import {
   generatedCompany,
   grownCompany,
   mapAnswer,
-  facetsAnswer,
   sparseCompany,
   summary,
   traceAnswer,
@@ -53,28 +52,27 @@ function mount(
 const DESK = { title: "Acme Desk!", logo: "<svg/>" };
 
 describe("the coverage line", () => {
-  const untitled = (vendors: Record<string, number>) => ({ vendors, vendor_apps: {} });
-
   // AN ATLAS IS NEVER COMPLETE, and the line never says it is.
   test("names the vendors, most entries first, four before the rest", () => {
-    expect(coverageLine(3, untitled({}))).toBe("3 entries");
-    expect(coverageLine(1, untitled({ github: 1 }))).toBe("1 entry, from GitHub");
-    expect(coverageLine(12, untitled({ github: 4, cloudflare: 6, other: 2 }))).toBe(
+    expect(coverageLine(3, { vendors: {} }, {})).toBe("3 entries");
+    expect(coverageLine(1, { vendors: { github: 1 } }, {})).toBe("1 entry, from GitHub");
+    expect(coverageLine(12, { vendors: { github: 4, cloudflare: 6, other: 2 } }, {})).toBe(
       "12 entries, from Cloudflare and GitHub",
     );
     const many = coverageLine(
       48,
-      untitled({ github: 9, cloudflare: 8, aws: 7, datadog: 6, anthropic: 5, openai: 4 }),
+      { vendors: { github: 9, cloudflare: 8, aws: 7, datadog: 6, anthropic: 5, openai: 4 } },
+      {},
     );
     expect(many).toBe("48 entries, from GitHub, Cloudflare, AWS, Datadog and 2 more");
     expect(many).not.toMatch(/complete/i);
   });
 
   // AN INSTALLED MODULE'S VENDOR is in no list this build holds: its title comes
-  // with the answer, and its own word stands in where the module is gone.
+  // with the company's apps, and its own word stands in where the module is gone.
   test("names a vendor that is an installed module's", () => {
     const vendors = { acme_desk: 2, old_tracker: 1 };
-    expect(coverageLine(3, { vendors, vendor_apps: { acme_desk: DESK } })).toBe(
+    expect(coverageLine(3, { vendors }, { acme_desk: DESK })).toBe(
       "3 entries, from Acme Desk! and Old tracker",
     );
   });
@@ -208,6 +206,7 @@ describe("the map's cards and lines", () => {
       traceAnswer(company, db, "down", 1),
       traceAnswer(company, db, "up", 1),
       0,
+      {},
     );
     const lane = (name: string) => near.nodes.find((node) => node.name === name)?.lane;
     expect(lane("orders-db")).toBe("self");
@@ -226,7 +225,7 @@ describe("the map's cards and lines", () => {
     for (const entry of [company.ordersDb, company.web1, company.checkout]) {
       const down = traceAnswer(company, entry, "down", 1);
       const up = traceAnswer(company, entry, "up", 1);
-      const counted = touching(neighbourhood(entry, down, up, 0).nodes);
+      const counted = touching(neighbourhood(entry, down, up, 0, {}).nodes);
       const listed = relatedOf(entry.id, down, up);
       expect(
         {
@@ -369,12 +368,8 @@ describe("the filters", () => {
   test("an installed module's vendor is drawn and filtered by its title", async () => {
     const grown = grownCompany();
     const desk = summary("vendor_account", "Acme Desk", { key: "acme_desk", vendor: "acme_desk" });
-    const fixture = { ...grown, nodes: [...grown.nodes, desk] };
-    const { asked } = mountAtlas("#/company/atlas?vendor=acme_desk", <Atlas />, fixture, {
-      answers: {
-        atlas_facets: facetsAnswer(fixture, { vendor_apps: { acme_desk: DESK } }),
-      },
-    });
+    const fixture = { ...grown, nodes: [...grown.nodes, desk], apps: { acme_desk: DESK } };
+    const { asked } = mount("#/company/atlas?vendor=acme_desk", <Atlas />, fixture);
     const chips = await screen.findByRole("group", { name: "Filters in force" });
     await waitFor(() => expect(chips.textContent).toContain("Vendor is Acme Desk!"));
     // Its logo stands among the marks of where the atlas comes from, by its name.
@@ -781,12 +776,11 @@ describe("an entry", () => {
         ],
       }),
       connections: { desk_eu: { title: "Acme Desk (desk_eu)", vendor: "acme_desk" } },
-      vendor_apps: { acme_desk: DESK },
     };
     mount(
       `#/company/atlas/${company.ordersDb.id}`,
       <EntryPage id={company.ordersDb.id} />,
-      company,
+      { ...company, apps: { acme_desk: DESK } },
       (id) => (id === company.ordersDb.id ? reported : undefined),
     );
     expect(await screen.findByText(/seen by Acme Desk \(desk_eu\)/)).toBeTruthy();

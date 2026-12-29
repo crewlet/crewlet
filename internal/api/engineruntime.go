@@ -228,7 +228,7 @@ type delegatedRuntime interface {
 // to them, are drawn.
 type linkRuntime interface {
 	ModuleLinks(ctx context.Context) []queries.LinkHost
-	ModuleLogo(ctx context.Context, m config.Module) string
+	ModuleApps(ctx context.Context) map[string]queries.ModuleApp
 }
 
 var _ linkRuntime = engineRuntime{}
@@ -247,9 +247,13 @@ func (r engineRuntime) ModuleLinks(ctx context.Context) []queries.LinkHost {
 	return out
 }
 
-// ModuleLogo is the engine's.
-func (r engineRuntime) ModuleLogo(ctx context.Context, m config.Module) string {
-	return r.engine.ModuleLogo(ctx, m)
+// ModuleApps is the engine's, as the readers of links take them.
+func (r engineRuntime) ModuleApps(ctx context.Context) map[string]queries.ModuleApp {
+	out := map[string]queries.ModuleApp{}
+	for word, app := range r.engine.ModuleApps(ctx) {
+		out[word] = queries.ModuleApp(app)
+	}
+	return out
 }
 
 // atlasRuntime is a runtime that reads the company's atlas: the settings it

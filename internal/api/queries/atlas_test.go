@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -470,27 +469,26 @@ func rich(t *testing.T) atlas.View {
 	}, atlasNow)
 }
 
-// WHAT AN INSTALLED APP IS CALLED AND LOOKS LIKE COMES WITH EVERY ANSWER, to every
-// reader of the atlas; how the settings pin its package does not.
-func TestAnInstalledAppIsSentAsPeopleKnowIt(t *testing.T) {
+// NO ATLAS ANSWER HAS A LOGO IN IT. An open page asks them again every half minute, and
+// a logo may be hundreds of kilobytes: `link_hosts` has them, asked for once.
+func TestNoAtlasAnswerCarriesALogo(t *testing.T) {
 	t.Parallel()
-	s := atlasSources(atlasCode())
-	ask := func() (apps, connections any) {
-		answer := askAtlas(asAtlasReader(t), t, s, "atlas_facets", nil)
-		return answer["vendor_apps"], answer["connections"]
+	s := atlasSourcesWith(atlasCode(), acmeLog(t))
+	s.ModuleApps = func(context.Context) map[string]queries.ModuleApp {
+		return map[string]queries.ModuleApp{"desk": {Title: "Acme Desk", Logo: "LOGOMARK"}}
 	}
-	app := map[string]any{"title": "Acme Desk", "logo": ""}
-	if apps, _ := ask(); !reflect.DeepEqual(apps, map[string]any{"desk": app}) {
-		t.Errorf("without a reader of packages the apps are %v", apps)
-	}
-	s.ModuleLogo = func(_ context.Context, m config.Module) string { return "<svg>" + m.Digest + "</svg>" }
-	app["logo"] = "<svg>" + moduletest.Digest + "</svg>"
-	apps, connections := ask()
-	if !reflect.DeepEqual(apps, map[string]any{"desk": app}) {
-		t.Errorf("the apps are %v", apps)
-	}
-	if want := map[string]any{"desk": map[string]any{"title": "Acme Desk", "vendor": "desk"}}; !reflect.DeepEqual(connections, want) {
-		t.Errorf("the connections are %v", connections)
+	desk := map[string]any{"id": entryID(atlas.KindAccount, "desk")}
+	for what, params := range map[string]map[string]any{
+		"atlas_entries": nil, "atlas_map": nil, "atlas_facets": nil, "atlas_log": nil, "atlas_activity": nil,
+		"atlas_review": nil, "atlas_sources": nil, "atlas_entry": desk, "atlas_trace": desk,
+	} {
+		raw, err := json.Marshal(askAtlas(asAtlasReader(t), t, s, what, params))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "LOGOMARK") {
+			t.Errorf("%s carries the logo of an app", what)
+		}
 	}
 }
 
@@ -556,7 +554,6 @@ func TestTheAtlasAnswersAreTheirDeclaredShapes(t *testing.T) {
 	for iface, rows := range map[string][]map[string]any{
 		"AtlasRead":          answers,
 		"AtlasCoverage":      pluck(answers, "coverage"),
-		"AtlasVendorApp":     {asMap(t, asMap(t, facets["vendor_apps"])["desk"])},
 		"AtlasConnection":    {asMap(t, asMap(t, facets["connections"])["desk"])},
 		"AtlasSummary":       summaries,
 		"AtlasEntriesAnswer": {entries},

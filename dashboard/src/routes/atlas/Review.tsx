@@ -200,7 +200,7 @@ export function Review() {
                       />
                       <div className="atlas-review__body">
                         <div className="atlas-review__head">
-                          <EntryDisc entry={item.entry} apps={first.data?.vendor_apps} size="sm" />
+                          <EntryDisc entry={item.entry} size="sm" />
                           <Link href={href(entryPath(item.entry.id))}>{item.entry.name}</Link>
                           <Tag variant="neutral" size="xs" appearance="outline">
                             {words.one}

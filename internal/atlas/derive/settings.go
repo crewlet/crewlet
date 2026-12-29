@@ -33,7 +33,6 @@ type connected struct {
 	name    string
 	to      module.Ref
 	title   string
-	pinned  config.Module
 	account connection.AtlasAccount
 }
 
@@ -46,8 +45,7 @@ func connections(c *config.Company) []connected {
 	var out []connected
 	for _, name := range connection.Names(c) {
 		if conn, err := connection.Of(c, name); err == nil && conn.Made {
-			out = append(out, connected{name: name, to: conn.Ref, title: conn.Module.Title,
-				pinned: conn.Package, account: conn.AtlasAccount()})
+			out = append(out, connected{name: name, to: conn.Ref, title: conn.Module.Title, account: conn.AtlasAccount()})
 		}
 	}
 	return out
@@ -185,26 +183,6 @@ func (b *builder) account(where string, vendor atlas.Vendor, name, id, label str
 func (b *builder) connection(of connected) {
 	a := of.account
 	b.account("integrations."+of.name, a.Vendor, a.Called, a.Name, a.Title, a.Does...)
-}
-
-// App is an installed module, or a product of one, as people know it.
-type App struct {
-	Title string
-
-	// Package is how the settings pin the module, whose package holds its logo.
-	Package config.Module
-}
-
-// VendorApps is the app that goes by each vendor's word. A VENDOR THE ENGINE KNOWS
-// IS NO EXCEPTION: the module says what its app is called and looks like.
-func (s Settings) VendorApps() map[atlas.Vendor]App {
-	out := map[atlas.Vendor]App{}
-	for _, of := range s.connected {
-		if v := of.account.Vendor; string(v) == of.to.Own() {
-			out[v] = App{Title: of.title, Package: of.pinned}
-		}
-	}
-	return out
 }
 
 // Connection is a connection to an installed module, as a source is shown.

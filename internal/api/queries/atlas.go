@@ -26,7 +26,6 @@ import (
 	"github.com/crewlet/crewlet/internal/atlas/derive"
 	"github.com/crewlet/crewlet/internal/atlas/gather"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/gitlet"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -61,21 +60,10 @@ type AtlasRead struct {
 	Coverage []gather.Coverage `json:"coverage"`
 	Withheld int               `json:"withheld"`
 
-	// VendorApps is each vendor that is an installed module's, by its word.
-	VendorApps map[atlas.Vendor]VendorApp `json:"vendor_apps"`
-
-	// Connections is each connection to one, by the name of a source of the
-	// kind `integration`.
+	// Connections is each connection to an installed module, by the name of a
+	// source of the kind `integration`. What its app looks like is in the
+	// `link_hosts` answer ([ModuleApp]).
 	Connections map[string]derive.Connection `json:"connections"`
-}
-
-// VendorApp is the app of an installed module, as its entries are drawn.
-type VendorApp struct {
-	Title string `json:"title"`
-
-	// Logo is an SVG file as [LinkApp]'s is, empty where the module's package
-	// could not be read.
-	Logo string `json:"logo"`
 }
 
 // AtlasEntriesAnswer is one page of the atlas as a list.
@@ -222,19 +210,8 @@ func (s Sources) atlasView(ctx context.Context, what string) (atlas.View, AtlasR
 			"atlas to read", ErrUnavailable)
 	}
 	read := AtlasRead{Revision: answer.Revision, Coverage: answer.Coverage, Withheld: len(answer.Withheld),
-		VendorApps: make(map[atlas.Vendor]VendorApp, len(answer.VendorApps)), Connections: answer.Connections}
-	for vendor, app := range answer.VendorApps {
-		read.VendorApps[vendor] = VendorApp{Title: app.Title, Logo: s.logo(ctx, app.Package)}
-	}
+		Connections: answer.Connections}
 	return atlas.For(answer.View, atlas.Reader{Admin: principal.Can(iam.GrantAdmin)}), read, nil
-}
-
-// logo is a module's, empty where nothing here reads packages.
-func (s Sources) logo(ctx context.Context, m config.Module) string {
-	if s.ModuleLogo == nil {
-		return ""
-	}
-	return s.ModuleLogo(ctx, m)
 }
 
 // atlasGitlet is Gitlet as the asker reads it, or none and why: the atlas

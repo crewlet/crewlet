@@ -32,6 +32,7 @@ import type {
 } from "~/contract/atlas.ts";
 import { href } from "~/app/router.tsx";
 import { fmtCountShort, fmtDate } from "~/lib/format.ts";
+import { useModuleApps } from "~/lib/linkHosts.ts";
 import type { QueryResult } from "~/lib/useQuery.ts";
 import { EntryDisc, vendorIcon } from "./parts.tsx";
 import {
@@ -115,6 +116,7 @@ export function Band({
   /** A sheet stands beside the page: the band keeps to its first two tiles, on one row. */
   beside?: boolean;
 }) {
+  const apps = useModuleApps();
   const health = RING_ORDER.map((one) => ({
     id: one,
     label: HEALTH[one].label,
@@ -129,7 +131,6 @@ export function Band({
     color: WORD_COLORS[word],
   }));
   // ONLY THE VENDORS WITH A LOGO OR A MARK stand here.
-  const apps = facets.vendor_apps;
   const marks = Object.entries(facets.vendors)
     .filter(([, count = 0]) => count > 0)
     .map(([vendor, count = 0]) => ({
@@ -198,7 +199,7 @@ export function Band({
                       className="atlas-band__entry"
                       onClick={() => onShow(row.id)}
                     >
-                      <EntryDisc entry={row} apps={apps} size="md" />
+                      <EntryDisc entry={row} size="md" />
                       <span className="atlas-band__entry-words">
                         <Text variant="body" truncate className="atlas-band__name">
                           {row.name}

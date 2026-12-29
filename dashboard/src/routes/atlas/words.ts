@@ -16,7 +16,6 @@ import type {
   AtlasHealth,
   AtlasKind,
   AtlasLane,
-  AtlasRead,
   AtlasRelation,
   AtlasSignalKind,
   AtlasSourceKind,
@@ -26,6 +25,7 @@ import type {
   AtlasVendor,
   AtlasWord,
 } from "~/contract/atlas.ts";
+import type { LinkHostsAnswer } from "~/contract/integrations.ts";
 import type { Grant } from "~/lib/access.ts";
 import { plural } from "~/lib/format.ts";
 
@@ -183,8 +183,8 @@ export const VENDORS: Readonly<Record<AtlasVendor, { name: string; mark?: MarkVe
 /** A vendor as an answer names it: one the engine knows, or an installed module's word. */
 export type VendorWord = NonNullable<AtlasSummary["vendor"]>;
 
-/** The installed modules' vendors, as an answer brings them. */
-export type VendorApps = AtlasRead["vendor_apps"];
+/** The connected modules' apps, by the vendor's word each goes by (`useModuleApps`). */
+export type VendorApps = LinkHostsAnswer["apps"];
 
 /**
  * A vendor's name, and its logo or mark. AN INSTALLED MODULE SAYS ITS OWN, of a

@@ -42,6 +42,7 @@ import type { AtlasLane, AtlasMapAnswer, AtlasSummary } from "~/contract/atlas.t
 import { holds } from "~/lib/access.ts";
 import { useNow } from "~/lib/clock.ts";
 import { leaveFullscreen } from "~/lib/fullscreen.ts";
+import { useModuleApps } from "~/lib/linkHosts.ts";
 import { useNarrowerThan } from "~/lib/useNarrowerThan.ts";
 import { arrangeMap, mapMetrics, mapRoom, type LaneLoad, type MapPlan } from "./arrange.ts";
 import type { TraceChoice } from "./filters.ts";
@@ -161,6 +162,7 @@ function loadsOf(
   depths: ReadonlyMap<string, number> | null,
   work: ReadonlyMap<string, number> | null,
   emptyWords: (lane: AtlasLane) => number,
+  apps: VendorApps,
 ): LaneLoad[] {
   return lanes.map(({ id, row }) => {
     const inLane = answer.nodes.filter((node) => node.lane === id);
@@ -173,7 +175,7 @@ function loadsOf(
     for (const node of inLane) groups.set(groupOf(node), (groups.get(groupOf(node)) ?? 0) + 1);
     const label = (key: string) => {
       const vendor = inLane.find((node) => groupOf(node) === key)?.vendor;
-      return vendor ? vendorFace(vendor, answer.vendor_apps).name : NO_VENDOR;
+      return vendor ? vendorFace(vendor, apps).name : NO_VENDOR;
     };
     return {
       id,
@@ -302,6 +304,7 @@ export function AtlasMap({
   /** What `answer` was read with: the map fits again when it moves. */
   fitKey: string;
 }) {
+  const apps = useModuleApps();
   const now = useNow();
   const box = useRef<HTMLDivElement>(null);
   // THE CARD BESIDE AN ENTRY ANSWERS THE READER'S OWN GESTURE on the map: a
@@ -335,17 +338,24 @@ export function AtlasMap({
   }
   const plan = useMemo<MapPlan | null>(() => {
     if (!basis) return null;
-    const loads = loadsOf(lanes, answer, grouped, depths, work, (lane) =>
-      narrowed
-        ? NOTHING_MATCHES.length
-        : LANES[lane].empty.length + (LANES[lane].link?.label.length ?? 0),
+    const loads = loadsOf(
+      lanes,
+      answer,
+      grouped,
+      depths,
+      work,
+      (lane) =>
+        narrowed
+          ? NOTHING_MATCHES.length
+          : LANES[lane].empty.length + (LANES[lane].link?.label.length ?? 0),
+      apps,
     );
     return arrangeMap(
       loads,
       mapRoom(basis.width, basis.height, basis.rem),
       mapMetrics(basis.rem, basis.density),
     );
-  }, [basis, lanes, answer, grouped, depths, work, narrowed]);
+  }, [basis, lanes, answer, grouped, depths, work, narrowed, apps]);
 
   const spans = useMemo(
     () => new Map(plan?.rows.flatMap((row) => row.lanes.map((lane) => [lane.id, lane.columns]))),
@@ -357,23 +367,23 @@ export function AtlasMap({
     return answer.nodes.map((summary) => {
       const depth = depths?.get(summary.id);
       return {
-        ...cardOf(summary, now, answer.vendor_apps, work?.get(summary.id)),
+        ...cardOf(summary, now, apps, work?.get(summary.id)),
         lane: summary.lane,
         group: grouped ? groupOf(summary) : undefined,
         column: depth === undefined ? undefined : Math.min(depth, last),
       };
     });
-  }, [answer, now, grouped, work, depths, spans]);
+  }, [answer, now, grouped, work, depths, spans, apps]);
   const edges = useMemo<GraphEdge[]>(() => answer.edges.map(lineOf), [answer]);
   const groups = useMemo<GraphGroup[]>(
     () =>
       grouped
         ? answer.groups.map((group) => {
-            const lead = vendorIcon(group.vendor, answer.vendor_apps);
+            const lead = vendorIcon(group.vendor, apps);
             return {
               id: group.key,
               lane: group.lane,
-              label: group.vendor ? vendorFace(group.vendor, answer.vendor_apps).name : NO_VENDOR,
+              label: group.vendor ? vendorFace(group.vendor, apps).name : NO_VENDOR,
               // A LEAD ONLY WHERE THERE IS ONE: an element drawing nothing took
               // the card's cell and left it a blank box (No vendor, and vendors
               // with neither a logo nor a mark); with none, the card draws its
@@ -382,7 +392,7 @@ export function AtlasMap({
             };
           })
         : [],
-    [answer, grouped],
+    [answer, grouped, apps],
   );
   const bands = useMemo<GraphBand[]>(
     () =>
@@ -451,16 +461,14 @@ export function AtlasMap({
               engaged && !narrow
                 ? (id) => {
                     const one = byId.get(id);
-                    return one ? (
-                      <HoverCard entry={one} open={work?.get(id) ?? 0} apps={answer.vendor_apps} />
-                    ) : null;
+                    return one ? <HoverCard entry={one} open={work?.get(id) ?? 0} /> : null;
                   }
                 : undefined
             }
             dock={
               selected ? (
                 <div className="atlas-dock">
-                  <EntryDisc entry={selected} apps={answer.vendor_apps} size="sm" />
+                  <EntryDisc entry={selected} size="sm" />
                   <div className="atlas-dock__words">
                     <Text variant="body" truncate>
                       {selected.name}
@@ -508,10 +516,11 @@ export function AtlasMap({
  * it is, how it is, and how many open tasks name it, which an entry that is
  * not quiet has no notch left to say.
  */
-function HoverCard({ entry, open, apps }: { entry: AtlasSummary; open: number; apps: VendorApps }) {
+function HoverCard({ entry, open }: { entry: AtlasSummary; open: number }) {
+  const apps = useModuleApps();
   return (
     <div className="atlas-hover">
-      <EntryDisc entry={entry} apps={apps} size="md" />
+      <EntryDisc entry={entry} size="md" />
       <div className="atlas-hover__words">
         <Text variant="body" truncate>
           {entry.name}
@@ -558,6 +567,7 @@ function EmptyLane({ lane, held }: { lane: AtlasLane; held: readonly string[] })
  * map is never taken for the whole.
  */
 function Collapsed({ answer }: { answer: AtlasMapAnswer }) {
+  const apps = useModuleApps();
   const byKey = new Map(answer.groups.map((group) => [group.key, group]));
   const closed = answer.collapsed.flatMap((key) => {
     const group = byKey.get(key);
@@ -571,7 +581,7 @@ function Collapsed({ answer }: { answer: AtlasMapAnswer }) {
       <NoticeList
         notices={closed.map((group) => ({
           key: group.key,
-          title: `${group.vendor ? vendorFace(group.vendor, answer.vendor_apps).name : NO_VENDOR} in ${LANES[group.lane].label} (${group.count.toLocaleString()})`,
+          title: `${group.vendor ? vendorFace(group.vendor, apps).name : NO_VENDOR} in ${LANES[group.lane].label} (${group.count.toLocaleString()})`,
           action: (
             <Link
               href={href(["company", "atlas"], {

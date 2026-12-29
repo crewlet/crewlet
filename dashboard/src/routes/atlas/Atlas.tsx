@@ -23,6 +23,7 @@ import { PageToolbar } from "~/app/frame/PageToolbar.tsx";
 import { QueryState } from "~/components/common.tsx";
 import type { AtlasFacetsAnswer } from "~/contract/atlas.ts";
 import { WORKLET, holds } from "~/lib/access.ts";
+import { useModuleApps } from "~/lib/linkHosts.ts";
 import { reveal } from "~/lib/scroller.ts";
 import { useQuery } from "~/lib/useQuery.ts";
 import { useHeldGrants } from "~/lib/viewer.ts";
@@ -144,7 +145,7 @@ export function Atlas() {
         </span>
       </PageToolbar>
       {adding && <AddEntry onClose={() => setAdding(false)} />}
-      <ActiveFilters filters={filters} apps={facets.data?.vendor_apps} />
+      <ActiveFilters filters={filters} />
       <IgnoredFilters ignored={ignored} />
       <Coverage
         facets={facets.data}
@@ -196,12 +197,13 @@ function Coverage({
   /** The marks of open work are a part of them, which the line says. */
   workCapped: boolean;
 }) {
+  const apps = useModuleApps();
   if (!facets) return null;
   const notes = [...coverageNotes(facets), ...(workCapped ? [WORK_CAPPED] : [])];
   const line =
     facets.total === 0 && !narrowed
       ? ["Nothing in the atlas yet", FILLS, ...notes]
-      : [coverageLine(facets.total, facets), ...notes];
+      : [coverageLine(facets.total, facets, apps), ...notes];
   return <PageNote>{line.join(" · ")}</PageNote>;
 }
 

@@ -31,6 +31,7 @@ import type {
 } from "~/contract/atlas.ts";
 import type { SetBy } from "~/app/frame/ObjectHeader.tsx";
 import { fmtDateTime, relTime } from "~/lib/format.ts";
+import { useModuleApps } from "~/lib/linkHosts.ts";
 import { seatPath, unitByKey, useOrgIndex, useSeatBadgeOf } from "~/lib/seats.ts";
 import { andList } from "~/lib/words.ts";
 import {
@@ -60,7 +61,7 @@ export { KindGlyph };
  */
 export function vendorIcon(
   vendor: VendorWord | undefined,
-  apps: VendorApps | undefined,
+  apps: VendorApps,
   { size = "sm", titled = false }: { size?: "xs" | "sm" | "md"; titled?: boolean } = {},
 ): ReactElement | undefined {
   if (!vendor) return undefined;
@@ -71,7 +72,8 @@ export function vendorIcon(
 }
 
 /** A vendor's mark and its name. */
-export function VendorName({ vendor, apps }: { vendor: VendorWord; apps: VendorApps }) {
+export function VendorName({ vendor }: { vendor: VendorWord }) {
+  const apps = useModuleApps();
   return (
     <span className="atlas-vendor">
       {vendorIcon(vendor, apps)}
@@ -88,16 +90,8 @@ export type EntryFace = Pick<AtlasSummary, "kind" | "vendor" | "health" | "word"
  * and a badge when it needs a person, and a dashed edge while nobody has
  * confirmed it. Decorative: the words are always said beside it.
  */
-export function EntryDisc({
-  entry,
-  apps,
-  size = "md",
-}: {
-  entry: EntryFace;
-  /** The answer's own, undefined only while there is none. */
-  apps: VendorApps | undefined;
-  size?: "sm" | "md" | "lg";
-}) {
+export function EntryDisc({ entry, size = "md" }: { entry: EntryFace; size?: "sm" | "md" | "lg" }) {
+  const apps = useModuleApps();
   const tone = HEALTH[entry.health].dot;
   return (
     <IconTile
@@ -235,16 +229,15 @@ export interface SourceNamer {
 }
 
 /** How this screen names a source, by the answer it came in. */
-export function useSourceNamer(
-  read?: Pick<AtlasRead, "connections" | "vendor_apps"> | null,
-): SourceNamer {
+export function useSourceNamer(read?: Pick<AtlasRead, "connections"> | null): SourceNamer {
   const badge = useSeatBadgeOf();
+  const apps = useModuleApps();
   const connections = read?.connections ?? {};
   return {
     name: (source) => sourceName(source, connections, (handle) => badge(handle).name),
     mark: (source) =>
       source.kind === "integration" && source.name
-        ? vendorIcon(connections[source.name]?.vendor ?? source.name, read?.vendor_apps, {
+        ? vendorIcon(connections[source.name]?.vendor ?? source.name, apps, {
             size: "xs",
           })
         : undefined,
@@ -331,7 +324,8 @@ const COVERAGE_NAMES = 4;
  */
 export function coverageLine(
   total: number,
-  { vendors, vendor_apps: apps }: Pick<AtlasFacetsAnswer, "vendors" | "vendor_apps">,
+  { vendors }: Pick<AtlasFacetsAnswer, "vendors">,
+  apps: VendorApps,
 ): string {
   const named = Object.entries(vendors)
     .filter(([vendor, count = 0]) => vendor !== "other" && count > 0)

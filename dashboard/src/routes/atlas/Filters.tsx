@@ -31,6 +31,7 @@ import type {
   AtlasWord,
 } from "~/contract/atlas.ts";
 import { plural } from "~/lib/format.ts";
+import { useModuleApps } from "~/lib/linkHosts.ts";
 import { useQuiet } from "~/lib/useQuiet.ts";
 import {
   FILTER_KEYS,
@@ -61,7 +62,7 @@ const HELD = FILTER_KEYS.filter((key) => key !== "q");
 /** The filters in force, as a chip says each: its field and the value chosen. */
 export function chipsOf(
   filters: AtlasFilters,
-  apps?: VendorApps,
+  apps: VendorApps,
 ): { key: FilterKey; field: string; value?: string }[] {
   const out: { key: FilterKey; field: string; value?: string }[] = [];
   if (filters.kind !== "")
@@ -152,7 +153,8 @@ export function FilterControl({
   facets: AtlasFacetsAnswer | null;
 }) {
   const { set, clearKeys } = useSetFilter();
-  const active = chipsOf(filters).length;
+  const apps = useModuleApps();
+  const active = chipsOf(filters, apps).length;
   const hidden = facets?.words.unconfirmed ?? 0;
   return (
     <Popover
@@ -229,8 +231,8 @@ export function FilterControl({
               vendorOrder(facets, filters.vendor),
               facets?.vendors,
               filters.vendor,
-              (vendor) => vendorFace(vendor, facets?.vendor_apps).name,
-              (vendor) => vendorIcon(vendor, facets?.vendor_apps),
+              (vendor) => vendorFace(vendor, apps).name,
+              (vendor) => vendorIcon(vendor, apps),
             )}
           />
         </FilterRow>
@@ -357,7 +359,8 @@ export function IgnoredFilters({ ignored }: { ignored: readonly IgnoredFilter[] 
  * The filters in force, each a chip removed on its own, with the way to
  * clear them all. Nothing is drawn while none is set.
  */
-export function ActiveFilters({ filters, apps }: { filters: AtlasFilters; apps?: VendorApps }) {
+export function ActiveFilters({ filters }: { filters: AtlasFilters }) {
+  const apps = useModuleApps();
   const { set, clearKeys } = useSetFilter();
   const chips = chipsOf(filters, apps);
   if (chips.length === 0) return null;

@@ -993,7 +993,7 @@ func New(opts Options) (*App, error) {
 	}
 	// And how its modules' apps, and links to them, are drawn.
 	if l, ok := opts.Runtime.(linkRuntime); ok {
-		sources.ModuleLinks, sources.ModuleLogo = l.ModuleLinks, l.ModuleLogo
+		sources.ModuleLinks, sources.ModuleApps = l.ModuleLinks, l.ModuleApps
 	}
 	// And what agents asked for at a module's app (ADR-0171).
 	if g, ok := opts.Runtime.(growthRuntime); ok {

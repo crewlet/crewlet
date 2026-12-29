@@ -37,6 +37,7 @@ import type {
   AtlasWord,
   AtlasWorkAnswer,
 } from "~/contract/atlas.ts";
+import type { LinkHostsAnswer } from "~/contract/integrations.ts";
 import type { WorkSummary } from "~/protocol/index.ts";
 
 export const SEEN = "2026-11-11T09:00:00Z";
@@ -122,7 +123,6 @@ export function read(over: Partial<AtlasRead> = {}): AtlasRead {
       { source: "integrations", complete: true },
     ],
     withheld: 0,
-    vendor_apps: {},
     connections: {},
     ...over,
   };
@@ -134,8 +134,8 @@ export interface AtlasFixture {
   edges: AtlasMapEdge[];
   /** The activity answers as a count the engine cut at its bytes. */
   activityCut?: boolean;
-  /** The installed apps that its vendors are, as an answer brings them. */
-  apps?: AtlasRead["vendor_apps"];
+  /** The connected modules' apps, which `link_hosts` answers. */
+  apps?: LinkHostsAnswer["apps"];
 }
 
 /** The map answer for a fixture, every group open unless named closed. */
@@ -162,7 +162,7 @@ export function mapAnswer(
   );
   const drawn = new Set(shown.map((node) => node.id));
   return {
-    ...read({ vendor_apps: fixture.apps ?? {}, ...over.read }),
+    ...read(over.read),
     lanes: LANES.map((lane) => ({
       lane,
       band: BAND.has(lane),
@@ -189,7 +189,7 @@ export function facetsAnswer(
     return out;
   };
   return {
-    ...read({ vendor_apps: fixture.apps ?? {}, ...over }),
+    ...read(over),
     kinds: count((node) => node.kind),
     lanes: count((node) => node.lane),
     vendors: count((node) => node.vendor),
@@ -218,7 +218,7 @@ export function entriesAnswer(
       : fixture.nodes;
   const rows = ordered.slice(after, after + page);
   return {
-    ...read({ vendor_apps: fixture.apps ?? {} }),
+    ...read(),
     rows,
     ...(after + page < ordered.length ? { next_cursor: String(after + page) } : {}),
     total: ordered.length,
