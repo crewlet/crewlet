@@ -289,8 +289,12 @@ func (e *Event) Summary() string {
 			return out
 		}
 	}
-	return titleWords(strings.ReplaceAll(e.Type, "_", " "))
+	return Title(e.Type)
 }
+
+// Title is an event type as a row says it that has nothing else to say, and nothing of what
+// any one event of the type holds: "Agent Turn Completed".
+func Title(eventType string) string { return titleWords(strings.ReplaceAll(eventType, "_", " ")) }
 
 // References is what [Event.Summary] names, in the order it names them: nil
 // for a payload that names nothing a person can open.
