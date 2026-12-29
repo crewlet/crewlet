@@ -106,11 +106,12 @@ type Voids interface {
 // Truncated answers for a PEER whose rows hold records the log lost
 // ([ErrLogTruncated]): a write from here is one that peer's restored reanchor
 // would apply nowhere, so every write refuses on it but a node gate, the
-// gesture that ends it ([Request.NodeGate]). On the log of emails it answers
-// too until email is stopped for what the log lost, and while this node can't
-// tell whether it lost any ([TruncatedReason]).
+// gesture that ends it ([Request.NodeGate]).
 type Identity interface {
 	StreamIdentity() error
+
+	// Truncated answers on the log of emails too until email is stopped for what
+	// it lost, and while this node can't tell whether it lost any ([TruncatedReason]).
 	Truncated() error
 }
 
