@@ -214,10 +214,10 @@ func TestLinksToAModulesAppAreDrawnAsItSays(t *testing.T) {
 		}}
 	}
 	if got, want := e.ModuleLinks(t.Context()), []ModuleLinks{of("acme", "<svg/>"), of("acme-labs", "<svg/>")}; !reflect.DeepEqual(got, want) {
-		t.Errorf("links are drawn as\n%q\nwant\n%q", got, want)
+		t.Errorf("links are drawn as\n%+v\nwant\n%+v", got, want)
 	}
 	e.modules = node()
 	if got, want := e.ModuleLinks(t.Context()), []ModuleLinks{of("acme", ""), of("acme-labs", "")}; !reflect.DeepEqual(got, want) {
-		t.Errorf("without the package, links are drawn as\n%q\nwant\n%q", got, want)
+		t.Errorf("without the package, links are drawn as\n%+v\nwant\n%+v", got, want)
 	}
 }
