@@ -86,10 +86,6 @@ const (
 	// MCPAuthHeaders is one it sends values the configuration sets for it:
 	// HTTP headers to a remote server, environment variables to a local one.
 	MCPAuthHeaders MCPAuth = "headers"
-	// MCPAuthIntegration is a per-agent server that reads each agent's own
-	// credential from one of the company's integrations
-	// ([config.MCPServer.SeatBindings]).
-	MCPAuthIntegration MCPAuth = "integration"
 	// MCPAuthOAuth is a remote server the company signs in to with OAuth
 	// ([config.MCPOAuth]): the engine sends an access token, issued under a
 	// person's grant or to the company's service identity, which the
@@ -98,7 +94,7 @@ const (
 )
 
 // MCPAuths is every value, for a reader's copy.
-var MCPAuths = []MCPAuth{MCPAuthNone, MCPAuthHeaders, MCPAuthIntegration, MCPAuthOAuth}
+var MCPAuths = []MCPAuth{MCPAuthNone, MCPAuthHeaders, MCPAuthOAuth}
 
 // MCPRunsOnEngineHost is where a local server runs: on the engine's host, each
 // node that runs an instance of it starting its command. A remote server runs
@@ -116,9 +112,6 @@ type MCPResolved struct {
 	// Timeouts are the startup and per-call bounds in force, the engine's
 	// defaults applied where the configuration sets none.
 	Timeouts MCPTimeouts `json:"timeouts"`
-	// Binding is the integration whose per-agent credential the server
-	// reads, null for a server that reads none.
-	Binding *MCPBinding `json:"binding"`
 	// BoxSeats are the seats whose executor box is given the server
 	// (`sandbox.mcp.servers`, for a seat the server is granted to, while
 	// every tool of it is allowed), each with the cell its box runs in.
@@ -136,32 +129,6 @@ type MCPTimeouts struct {
 	RequestSeconds float64 `json:"request_seconds"`
 	StartupDefault bool    `json:"startup_default"`
 	RequestDefault bool    `json:"request_default"`
-}
-
-// MCPBinding is the integration a per-agent server reads each agent's
-// credential from.
-type MCPBinding struct {
-	// Vendor is the integration (`atlassian`, ...).
-	Vendor string `json:"vendor"`
-	// By says how the engine knows: `declared` by the server's
-	// `seat_credentials`, or `recognised` from its address or command.
-	By string `json:"by"`
-	// Keys are the headers or variables the credential reaches the server
-	// under, by name. ALWAYS A LIST.
-	Keys []MCPBoundKey `json:"keys"`
-}
-
-// The two ways the engine knows a server's binding.
-const (
-	MCPBindingDeclared   = "declared"
-	MCPBindingRecognised = "recognised"
-)
-
-// MCPBoundKey is one value the integration hands a per-agent server: which of
-// its seat credentials or its own values, and the header or variable it goes in.
-type MCPBoundKey struct {
-	Field string `json:"field"`
-	Key   string `json:"key"`
 }
 
 // MCPBoxSeat is one seat whose executor box is given the server, and the cell
@@ -184,7 +151,6 @@ func resolvedOf(company *config.Company, roster *org.Organization, server *confi
 	out := MCPResolved{
 		Auth:     authOf(server),
 		Timeouts: timeoutsOf(server),
-		Binding:  bindingOf(server),
 		BoxSeats: []MCPBoxSeat{},
 		Warnings: []MCPPlacementWarning{},
 	}
@@ -250,8 +216,6 @@ func authOf(server *config.MCPServer) MCPAuth {
 	switch {
 	case server.OAuth != nil:
 		return MCPAuthOAuth
-	case len(server.SeatBindings()) > 0:
-		return MCPAuthIntegration
 	case server.Kind() == config.TransportHTTP && len(server.Headers) > 0,
 		server.Kind() == config.TransportStdio && len(server.Env) > 0:
 		return MCPAuthHeaders
@@ -271,23 +235,6 @@ func timeoutsOf(server *config.MCPServer) MCPTimeouts {
 	}
 	if out.RequestSeconds <= 0 {
 		out.RequestSeconds, out.RequestDefault = mcp.DefaultRequestTimeout.Seconds(), true
-	}
-	return out
-}
-
-// bindingOf is the integration server reads each agent's credential from,
-// nil for one that reads none.
-func bindingOf(server *config.MCPServer) *MCPBinding {
-	bound := server.SeatBindings()
-	if len(bound) == 0 {
-		return nil
-	}
-	out := &MCPBinding{Vendor: bound[0].Kind, By: MCPBindingRecognised, Keys: make([]MCPBoundKey, 0, len(bound))}
-	if len(server.SeatCredentials) > 0 {
-		out.By = MCPBindingDeclared
-	}
-	for _, k := range bound {
-		out.Keys = append(out.Keys, MCPBoundKey{Field: k.Field, Key: k.Key})
 	}
 	return out
 }

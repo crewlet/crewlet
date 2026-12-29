@@ -24,7 +24,7 @@ func TestTheSSHFormMintsItsAuthorityAndShowsItsPublicLine(t *testing.T) {
 	if reqs[1].Field != "enabled" || !reqs[1].Hidden || reqs[1].Default != "true" {
 		t.Errorf("the switch is %+v", reqs[1])
 	}
-	held, err := setup.ShapeSSHCertificateAuthority.Mint(nil)
+	held, err := setup.ShapeSSHCertificateAuthority.Mint()
 	if err != nil {
 		t.Fatal(err)
 	}

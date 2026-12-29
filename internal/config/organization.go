@@ -50,8 +50,6 @@ func (c *Company) organization() (*org.Organization, *identityIndex) {
 		o.Units = append(o.Units, unit)
 	}
 	o.Normalize()
-	c.bindSeatTools(o)
-	c.markAccessLanes(o)
 	c.markDelegates(o)
 	return o, index
 }

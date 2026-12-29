@@ -550,7 +550,7 @@ func TestTheModuleSaysWhoAnAgentWorksAs(t *testing.T) {
 				t.Fatal(err)
 			}
 			offer, err := session.Options(t.Context(), "desk")
-			if err != nil || seataccess.UnreadOffers(c, "desk", false)["desk"].Identity != seataccess.IdentityMode(want) ||
+			if err != nil || seataccess.UnreadOffers(c, "desk")["desk"].Identity != seataccess.IdentityMode(want) ||
 				offer.OwnUnavailable != "Acme has no seat left" {
 				t.Errorf("%s: the tab is offered %+v, %v", use, offer, err)
 			}
@@ -1092,6 +1092,12 @@ func TestAGrantThatWaitsNamesTheVendor(t *testing.T) {
 	found := w.sync(strings.Replace(robotAda, "dns.write", "billing", 1))
 	if !slices.ContainsFunc(found, func(f integration.Finding) bool { return f.Kind == integration.FindingGrantShort && f.Remedy == remedy }) {
 		t.Errorf("it says %+v", found)
+	}
+	// SO DOES A PASS THAT ONLY LOOKS, which is recorded as this one is.
+	in := w.input(w.company(strings.Replace(robotAda, "dns.write", "billing", 1)))
+	in.Sink, in.Open.Sink = nil, nil
+	if again := w.run(in); !reflect.DeepEqual(again, found) {
+		t.Errorf("a look says %+v, where the sync said %+v", again, found)
 	}
 }
 

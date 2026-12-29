@@ -386,14 +386,13 @@ repo checkout, fetch it from
 ### What it can't do
 
 It writes config; it doesn't provision. Setting up the workspace of your chat, the
-Atlassian site, the API keys, and the
+site of your tracker, the API keys, and the
 harness your model runs through
 ([installed on the engine host](installation.md#a-harness)) is your job;
 [Choosing your stack](choosing-your-stack.md) lists what to create by hand for
 each. Once those exist, each integration's Agents tab turns each agent on
 there, and the engine creates the per-seat accounts and seals their tokens
-itself. Atlassian issues no credential on a provisioner's behalf, so its
-commands report which account each hand-created credential turned out to be.
+itself, or asks you for one where the app lets nobody else make it.
 
 ---
 

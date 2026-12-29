@@ -221,7 +221,7 @@ func carriesNoObjectOf(t *testing.T, unowed objstore.ReferenceTable) {
 		svc := build(t, backup.Options{
 			Store: db, Estate: backup.HoldsReplicated, NodeID: "n", Holds: fleet, Backups: fleet,
 			Now: func() time.Time { return clock },
-			Objects: &backup.Objects{Stream: "OBJ_crewlet_files",
+			Objects: &backup.Objects{Stream: rides("OBJ_crewlet_files"),
 				Stat: func(ctx context.Context, k objstore.Key) (objstore.Info, error) {
 					if k != held[0].object.Key {
 						t.Errorf("the backup asked after %s, which only a %s row names", k, unowed.Standing)
@@ -390,7 +390,7 @@ func TestABackupOfObjectsInAStreamAsksTheStoreForEach(t *testing.T) {
 	svc := build(t, backup.Options{
 		Store: db, Estate: backup.HoldsReplicated, NodeID: "n", Holds: fleet, Backups: fleet,
 		Now: func() time.Time { return clock },
-		Objects: &backup.Objects{Stream: "OBJ_crewlet_files",
+		Objects: &backup.Objects{Stream: rides("OBJ_crewlet_files"),
 			Stat: func(ctx context.Context, k objstore.Key) (objstore.Info, error) {
 				if k == held[3].object.Key {
 					return objstore.Info{}, fmt.Errorf("%w: its metadata does not decode", objstore.ErrCorrupt)
@@ -433,7 +433,7 @@ func TestABackupMissingAnObjectWritesNoManifest(t *testing.T) {
 		"an object nobody answered for": {Open: func(context.Context, objstore.Object) (io.ReadCloser, error) {
 			return nil, unanswered
 		}},
-		"a stream nobody answered for": {Stream: "OBJ_crewlet_files",
+		"a stream nobody answered for": {Stream: rides("OBJ_crewlet_files"),
 			Open: func(context.Context, objstore.Object) (io.ReadCloser, error) { return nil, unanswered },
 			Stat: func(context.Context, objstore.Key) (objstore.Info, error) {
 				return objstore.Info{}, unanswered

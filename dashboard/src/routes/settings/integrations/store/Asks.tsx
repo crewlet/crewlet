@@ -163,9 +163,9 @@ const JOBS: Readonly<
   },
   code_host: {
     glyph: <GitMergeGlyph size="sm" aria-hidden />,
-    says: "Answers for your company's code",
+    says: "Can be where your company's code lives",
     opened:
-      "Crewlet reads your repositories, changes and checks through it, as your agents. What it says decides whether a merge or a deployment they ask for can go ahead, and the merge is made through it.",
+      "Once you connect it, Crewlet reads your repositories, changes and checks through it, as your agents. What it says decides whether a merge or a deployment they ask for can go ahead, and the merge is made through it.",
   },
   tracker: {
     glyph: <SquareKanbanGlyph size="sm" aria-hidden />,
@@ -202,7 +202,7 @@ function secretsLine(secrets: ModuleAsks["secrets"]): string {
  * The lines of what `asks` holds, nothing for a kind it has none of. WHAT IT REACHES,
  * KEEPS AND DOES comes first, and what somebody does to set it up after that.
  */
-function linesOf(asks: ModuleAsks): Line[] {
+function linesOf(asks: ModuleAsks, title: string): Line[] {
   const lines: Line[] = [];
   const line = (
     key: string,
@@ -318,7 +318,7 @@ function linesOf(asks: ModuleAsks): Line[] {
     line(
       "permissions",
       <UsersGlyph size="sm" aria-hidden />,
-      `Can give agents ${plural(asks.permissions.length, "permission")} there`,
+      `Can give agents ${plural(asks.permissions.length, "permission")} at ${title}`,
       <p>{chosen(asks)}</p>,
     );
   }
@@ -420,7 +420,7 @@ function linesOf(asks: ModuleAsks): Line[] {
     line(
       "trips",
       <BadgeCheckGlyph size="sm" aria-hidden />,
-      "Sends you there to approve",
+      `Sends you to ${title} to approve each agent`,
       asks.trips.map((t) => <p key={t.name}>{t.label}</p>),
     );
   }
@@ -428,7 +428,7 @@ function linesOf(asks: ModuleAsks): Line[] {
     line(
       "runs",
       <SquareTerminalGlyph size="sm" aria-hidden />,
-      "Gives you something to run there",
+      `Gives you something to run at ${title}`,
       <>
         {asks.runs.map((r) => (
           <p key={r.name}>{r.label}</p>
@@ -481,10 +481,13 @@ function brief(asks: ModuleAsks): string {
  */
 export function Asks({
   asks,
+  title,
   also = false,
   within = false,
 }: {
   asks: ModuleAsks;
+  /** What people call the app. */
+  title: string;
   also?: boolean;
   /** Under a product's own line. */
   within?: boolean;
@@ -494,7 +497,7 @@ export function Asks({
     also ? `Also ${words.charAt(0).toLowerCase()}${words.slice(1)}` : words;
   return (
     <ul className="int-asks">
-      {linesOf(asks).map(({ key, glyph, says, names, opened }) => (
+      {linesOf(asks, title).map(({ key, glyph, says, names, opened }) => (
         <li key={key}>
           <Disclosure
             headingLevel={level}
@@ -531,7 +534,7 @@ export function Asks({
               {asksNothing(p.asks) ? (
                 <p>It asks for nothing more.</p>
               ) : (
-                <Asks asks={p.asks} also={also} within />
+                <Asks asks={p.asks} title={p.title} also={also} within />
               )}
             </Disclosure>
           </li>

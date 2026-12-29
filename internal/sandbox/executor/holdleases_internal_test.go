@@ -57,7 +57,7 @@ func TestNoBoxsClockDecidesWhoseRunIsDead(t *testing.T) {
 			aged(t, s.target, time.Hour) // the run's own text, so nothing is said of it
 			aged(t, s.entries()[0], age)
 			p := s.paths[1]
-			return holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box), func() bool { return readAt(s.target) == run }
+			return holdHomeShell(p.CopilotSettings(), p.CopilotHeldSettings(), p.Box, ""), func() bool { return readAt(s.target) == run }
 		},
 		"a holder of a skill": func(t *testing.T, age time.Duration) (string, func() bool) {
 			shared, boxes, paths := skillBoxes(t)

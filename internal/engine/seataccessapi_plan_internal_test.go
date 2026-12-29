@@ -1,30 +1,38 @@
 package engine
 
 import (
+	"context"
+	"errors"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/setupapi"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/ask/asktest"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// accessCompany is kind's access query over a company with the SRE on Jira
-// and the CTO on nothing, under a case's integrations. Those name its revision too:
-// no two documents share one, and the engine keeps what a connection offers by it,
-// so cases on one revision are answered from each other's.
-func accessCompany(t *testing.T, kind integration.Kind, integrations string) setupapi.AccessQuery {
+// sshQuery is the access query of ssh over a company with one server and the CTO on
+// none, with the integration on or off. Each has a revision of its own: the engine keeps
+// what a connection offers by it, so two on one revision are answered from each other's.
+func sshQuery(t *testing.T, on bool) setupapi.AccessQuery {
 	t.Helper()
-	cfg, err := config.ParseCompany([]byte(`{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": ` + integrations + `,
-  "roles": [
-    {"name": "SRE", "handle": "sre", "llm": "zulu",
-     "integrations": {"jira": {"enabled": true, "project_role": "10101"}}},
-    {"name": "CTO", "handle": "cto", "llm": "zulu"}
-  ]
-}`))
+	cfg, err := config.ParseCompany([]byte(strings.NewReplacer("ON", strconv.FormatBool(on), "HOSTKEY", sshHostKey(t)).Replace(`
+name: Acme
+providers:
+  sandbox: {fake: true}
+  llm: {zulu: {model: claude-sonnet-5}}
+integrations:
+  ssh:
+    enabled: ON
+    provisioning: {certificate_authority: "${SSH_CERTIFICATE_AUTHORITY}"}
+    hosts: [{id: web-1, address: web-1.example.com, host_keys: ["HOSTKEY"], users: {read: crewlet-read}}]
+roles:
+  - {name: CTO, handle: cto, llm: zulu}
+`)))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -32,71 +40,46 @@ func accessCompany(t *testing.T, kind integration.Kind, integrations string) set
 	if err != nil {
 		t.Fatalf("organization: %v", err)
 	}
-	return setupapi.AccessQuery{Kind: kind, Company: cfg, Roster: roster, Revision: integrations}
+	return setupapi.AccessQuery{Kind: integration.KindSSH, Company: cfg, Roster: roster, Revision: "ssh on: " + strconv.FormatBool(on)}
 }
 
-// handedInJira is Jira connected with nothing for the engine to provision by, so
-// its accounts are managed outside Crewlet.
-const handedInJira = `{"jira": {"url": "https://jira.example.com", "token": "${JIRA_TOKEN}", "webhook_secret": "${JIRA_HOOK}"}}`
-
-// provisionedJira is Jira on an Atlassian organization whose accounts the engine makes,
-// its key named but unset, so its vendor cannot be read.
-const provisionedJira = `{"atlassian": {"deployment": "cloud", "org_id": "o-1", "api_key": "${ATLASSIAN_ORG_KEY}"},
-  "jira": {"url": "https://acme.atlassian.net", "token": "${JIRA_TOKEN}", "webhook_secret": "${JIRA_HOOK}"}}`
-
-// A PLAN IS DRAWN ONLY WHERE THE SYNC TAKES STEPS (H3).
+// A PLAN IS WHAT THE SYNC WOULD DO: an agent's access at a module is set up step by step,
+// so turning it on is planned. Its access to servers is the document alone, so that
+// promises no step.
 //
-// Atlassian provisioned: the CTO's turn-on is planned. Managed outside:
-// no plan and no step-up. Mutation: plan regardless of the mode, and a case here
-// fails.
+// Mutation: draw no plan at a connection, or a step for SSH, and a case here fails.
 func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
-	api := e.SeatAccessAPI(nil)
-	turnOn := func(lane seataccess.Lane, level string) seataccess.Draft {
-		on := seataccess.Desired{Enabled: true, Level: level}
-		return seataccess.Draft{Seats: map[string]map[seataccess.Lane]seataccess.Desired{"cto": {lane: on}}}
-	}
-	steps := func(p seataccess.PlanAnswer) int {
-		n := 0
-		for _, sp := range p.Plans {
-			n += len(sp.Steps)
-		}
-		return n
-	}
-	for name, tc := range map[string]struct {
-		lane            seataccess.Lane
-		level           string
-		integrations    string
-		planned, stepUp bool
+	e := connectedEngine(t, atDesk("https://desk.example.com", "false"))
+	company := e.Company()
+	for lane, c := range map[seataccess.Lane]struct {
+		query   setupapi.AccessQuery
+		handle  string
+		want    seataccess.Desired
+		planned bool
 	}{
-		"provisioned":             {seataccess.LaneJira, "10101", provisionedJira, true, true},
-		"managed outside Crewlet": {seataccess.LaneJira, "10101", handedInJira, false, false},
+		desk: {setupapi.AccessQuery{Kind: "desk", Company: company.Config, Roster: company.Org, Revision: "rev-1"},
+			"ada", seataccess.Desired{Enabled: true}, true},
+		seataccess.LaneSSH: {sshQuery(t, true), "cto", seataccess.Desired{Enabled: true, Scope: []string{"web-1"}}, false},
 	} {
-		q := accessCompany(t, tc.lane.Kind(), tc.integrations)
-		plan, err := api.Plan(t.Context(), q, turnOn(tc.lane, tc.level))
+		api := e.SeatAccessAPI(nil)
+		plan, err := api.Plan(t.Context(), c.query, seataccess.Draft{
+			Seats: map[string]map[seataccess.Lane]seataccess.Desired{c.handle: {lane: c.want}}})
 		if err != nil {
-			t.Fatalf("%s: plan: %v", name, err)
+			t.Fatalf("%s: plan: %v", lane, err)
 		}
-		if got := steps(plan) > 0; got != tc.planned {
-			t.Errorf("%s: the draft's plan lists steps = %v, want %v (%+v)", name, got,
-				tc.planned, plan.Plans)
+		if len(plan.Plans) != 1 || (len(plan.Plans[0].Steps) > 0) != c.planned {
+			t.Errorf("%s: turning %s on is planned as %+v, want steps %v", lane, c.handle, plan.Plans, c.planned)
 		}
-		if plan.StepUp != tc.stepUp {
-			t.Errorf("%s: step_up = %v, want %v", name, plan.StepUp, tc.stepUp)
-		}
-		answer, err := api.Answer(t.Context(), q)
+		answer, err := api.Answer(t.Context(), c.query)
 		if err != nil {
-			t.Fatalf("%s: answer: %v", name, err)
+			t.Fatalf("%s: answer: %v", lane, err)
 		}
 		for _, seat := range answer.Seats {
-			la := seat.Lanes[tc.lane]
-			if got := len(la.Plan) > 0; got && !tc.planned {
-				t.Errorf("%s: the tab plans %s: %+v", name, seat.Handle, la.Plan)
-			}
+			la := seat.Lanes[lane]
 			// THE STATUS IS THE ENGINE'S, read off the lane as answered.
-			if want := seataccess.StatusOf(la, answer.Syncing, seat.Departed); la.Status != want {
-				t.Errorf("%s: %s reads %q, want %q", name, seat.Handle, la.Status, want)
+			if want := seataccess.StatusOf(answer, la, seat.Departed); la.Status != want {
+				t.Errorf("%s: %s reads %q, want %q", lane, seat.Handle, la.Status, want)
 			}
 		}
 	}
@@ -104,35 +87,100 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 
 // AN OFFER THAT COULD NOT BE READ VOUCHES FOR NOTHING, AND IS NEVER KEPT.
 //
-// The Atlassian organization's key is unset, so its vendor cannot be opened: the lane offers no
-// levels (a turn-on asks a step-up) and nothing is cached. One managed
-// outside Crewlet needs no vendor, so its offer is whole and kept. Mutation:
-// cache what failed, and the first case fails.
+// While the module's program fails no level is offered, so a turn-on at one asks a step-up,
+// whatever its file says of that level. The next to ask is answered by the program, and that
+// is kept. SSH switched off needs no vendor, so its offer is whole and kept too.
+//
+// Mutation: cache what failed, and the program is not asked again.
 func TestAFailedOfferReadIsNeverKept(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://jira.example.com")
-	cached := func(kind integration.Kind, revision string) bool {
+	e := connectedEngine(t, "")
+	fails := errors.New("the robots do not answer")
+	(&standInHost{Program: asktest.Program{"options": func(context.Context, asktest.Question) (any, error) {
+		return map[string]any{}, fails
+	}}}).on(e)
+	runs(t, e, `integrations: {desk: {settings: {key: "${DESK_KEY}"}}}
+roles: [{name: Ada}]
+`, moduletest.Robots)
+	kept := func(q setupapi.AccessQuery) bool {
 		e.offers.mu.Lock()
 		defer e.offers.mu.Unlock()
-		_, ok := e.offers.byKey[string(kind)+"\x00"+revision]
+		_, ok := e.offers.byKey[string(q.Kind)+"\x00"+q.Revision]
 		return ok
 	}
-	q := accessCompany(t, integration.KindAtlassian, provisionedJira)
-	offers := e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-failed")
-	if len(offers) != 2 || len(offers[0].Levels) != 0 || !seataccess.AsksStepUp(offers[0],
-		seataccess.Desired{}, seataccess.Desired{Enabled: true, Level: "10101"}) {
-		t.Errorf("an unreadable Atlassian offers %+v, want no levels, so a turn-on asks a "+
-			"step-up", offers)
+	robots := setupapi.AccessQuery{Kind: "desk", Company: e.Company().Config, Roster: e.Company().Org, Revision: "rev-1"}
+	for _, c := range []struct {
+		fails  error
+		levels int
+	}{{fails, 0}, {nil, 3}} {
+		fails = c.fails
+		offers := e.seatOffers(t.Context(), robots.Kind, robots.Company, robots.Roster, robots.Revision)
+		if len(offers) != 1 || len(offers[0].Levels) != c.levels || kept(robots) != (c.fails == nil) {
+			t.Fatalf("the program failing with %v, the robots offer %+v (kept %t), want %d levels, kept only where read",
+				c.fails, offers, kept(robots), c.levels)
+		}
+		on := seataccess.Desired{Enabled: true, Level: "view"}
+		if asks := seataccess.AsksStepUp(offers[0], seataccess.Desired{}, on); asks != (c.fails != nil) {
+			t.Errorf("the program failing with %v, a turn-on to view asks a step-up: %t", c.fails, asks)
+		}
 	}
-	if cached(integration.KindAtlassian, "rev-failed") {
-		t.Error("an offer that could not be read was cached")
+	off := sshQuery(t, false)
+	if offers := e.seatOffers(t.Context(), off.Kind, off.Company, off.Roster, off.Revision); len(offers) != 1 || !kept(off) {
+		t.Errorf("SSH switched off offers %+v (kept %t), want it kept", offers, kept(off))
 	}
-	q = accessCompany(t, integration.KindAtlassian, handedInJira)
-	offers = e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-external")
-	if len(offers) != 2 || offers[0].Managed != seataccess.ManagedExternal ||
-		!cached(integration.KindAtlassian, "rev-external") {
-		t.Errorf("an external Atlassian offers %+v (cached %v), want it external and kept",
-			offers, cached(integration.KindAtlassian, "rev-external"))
+}
+
+// AN AGENT THAT IS ON AT SSH HAS NO ACCESS WHILE THE COMPANY HAS SSH OFF, or without the key
+// the engine signs with: its row says what it waits for and offers no tool, whatever the
+// last sync recorded of it. Connected again, it reads as working with nothing to sync.
+//
+// Mutation: leave the integration out of the status or of the tool, and a case fails.
+func TestAnAgentWaitsForSSHToBeConnected(t *testing.T) {
+	t.Parallel()
+	e, _ := sealingEngine(t, "https://desk.example.com")
+	on := seataccess.Desired{Enabled: true, Level: config.SSHLevelRead, Scope: []string{"web-1"}}
+	query := func(ssh func(*config.Company)) setupapi.AccessQuery {
+		q := sshQuery(t, true)
+		if err := seataccess.SetDesired(&q.Company.Roles[0], seataccess.LaneSSH, on); err != nil {
+			t.Fatal(err)
+		}
+		ssh(q.Company)
+		return q
+	}
+	ledger, err := e.SeatAccessLedger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindSSH, Handle: "cto", Name: "CTO",
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneSSH: {
+			Observed: seataccess.Observed{Exists: true, Enabled: true, Level: on.Level, Scope: on.Scope},
+			Sync:     &seataccess.SyncResult{Outcome: seataccess.OutcomeOK}}}}); err != nil {
+		t.Fatal(err)
+	}
+	const waits = "Waiting for SSH to be connected"
+	for name, c := range map[string]struct {
+		ssh   func(*config.Company)
+		label string
+		tool  seataccess.ToolState
+	}{
+		"connected":     {func(*config.Company) {}, "In sync", seataccess.ToolBuiltin},
+		"switched off":  {func(c *config.Company) { c.Integrations.SSH.Enabled = false }, waits, seataccess.ToolOff},
+		"without a key": {func(c *config.Company) { c.Integrations.SSH.Provisioning = nil }, waits, seataccess.ToolOff},
+		"never set up":  {func(c *config.Company) { c.Integrations.SSH = nil }, waits, seataccess.ToolOff},
+	} {
+		answer, err := e.SeatAccessAPI(nil).Answer(t.Context(), query(c.ssh))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		row := answer.Seats[0].Lanes[seataccess.LaneSSH]
+		if row.StatusLabel != c.label || row.Tool != c.tool || len(row.Plan) != 0 {
+			t.Errorf("%s: the row reads %q with its tools %s and steps %v, want %q, %s and none",
+				name, row.StatusLabel, row.Tool, row.Plan, c.label, c.tool)
+		}
+		// AS THE ASSISTANT READS IT, from the same answer.
+		if view, _ := seataccess.RowOf(answer, "cto", seataccess.LaneSSH); view.StatusLabel != c.label {
+			t.Errorf("%s: the assistant reads %q, want %q", name, view.StatusLabel, c.label)
+		}
 	}
 }
 
@@ -148,14 +196,14 @@ func TestALiveOfferKeepsTheCatalogsFactsAndMarksItsScopeRead(t *testing.T) {
 		len(live.Scope) != 1 || live.ScopeNames["web-1"] != "Web 1" {
 		t.Fatalf("live offer = %+v", live)
 	}
-	unscoped := liveOffer(seataccess.Options{Lane: seataccess.LaneConfluence}, seataccess.Options{Lane: seataccess.LaneConfluence, Live: true})
+	unscoped := liveOffer(seataccess.Options{Lane: "desk"}, seataccess.Options{Lane: "desk", Live: true})
 	if unscoped.Scoped || unscoped.ScopeLive {
 		t.Errorf("an unscoped lane = %+v, want neither scoped nor read", unscoped)
 	}
 	// THE VENDOR'S PAGE IS THE VENDOR'S, beside what the catalog keeps.
 	const page = "https://admin.example.com/apps"
-	paged := liveOffer(seataccess.Options{Lane: seataccess.LaneConfluence, Rotatable: true},
-		seataccess.Options{Lane: seataccess.LaneConfluence, ActionURL: page})
+	paged := liveOffer(seataccess.Options{Lane: "desk", Rotatable: true},
+		seataccess.Options{Lane: "desk", ActionURL: page})
 	if !paged.Rotatable || paged.ActionURL != page {
 		t.Errorf("a live offer with a page = %+v, want it rotatable with its page", paged)
 	}

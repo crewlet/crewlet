@@ -45,8 +45,8 @@
 
 Webhooks reach the engine directly, and nothing in front of it stores them. A
 delivery that arrives while a node drains or boots is answered 503 with a
-`Retry-After`, as before, and waits at its vendor. Jira sends it
-again on its own; others do not, but keep what they sent and can be asked to
+`Retry-After`, as before, and waits at its vendor. Some send it
+again on their own; others do not, but keep what they sent and can be asked to
 send it again. So a node that begins to serve asks, once its own readiness
 verdict holds (the one `/ready` answers), the app of each installed module
 whose file says that it keeps what it sent, and for how long (`webhook.missed`,

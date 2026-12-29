@@ -103,7 +103,7 @@ describe("an untouched form", () => {
     const padded: ConfigRole = {
       name: "Dev",
       email: "dev@example.com ",
-      contact: { atlassian_account_id: " acc-dev" },
+      contact: { accounts: { desk: " acc-dev" } },
       project: "OPS ",
       space: " ENG",
     };
@@ -163,7 +163,6 @@ describe("a seat", () => {
       ...initial,
       goal: "",
       backstory: "Came from ops",
-      contact: { ...initial.contact },
       tokenBudget: { ...initial.tokenBudget, day: "5000" },
     };
     expect(seatParts("seat:dev", dev(), initial, form, { editableHandle: false })).toEqual([
@@ -357,9 +356,8 @@ describe("a seat", () => {
     ]);
   });
 
-  // THE PROJECT IS THE DOCUMENT'S OWN FIELD. No seat and no unit carries a
-  // vendor's block for it: the engine refuses `integrations.jira` as an
-  // unknown key, so a form that wrote one was refused on every check.
+  // THE PROJECT IS THE DOCUMENT'S OWN FIELD. No seat and no unit carries an
+  // app's block for it.
   test("the code access writes inside its own block, and what the seat owns beside it", () => {
     const initial = seatForm(dev(), undefined);
     const form = {
@@ -446,7 +444,7 @@ describe("a seat", () => {
     const person: ConfigRole = {
       name: "Dev",
       kind: "human",
-      contact: { atlassian_account_id: "acc-dev" },
+      contact: { accounts: { desk: "acc-dev" } },
     };
     expect(seatForm(person, undefined).avatar).toBeNull();
   });

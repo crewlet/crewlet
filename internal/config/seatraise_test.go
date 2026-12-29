@@ -128,12 +128,9 @@ func TestTurningAnyIntegrationOnForAnAgentIsARaise(t *testing.T) {
 
 // EVERY FIELD OF EVERY BLOCK IS JUDGED: said on an agent already on, where it
 // was not said before, each is a raise, but a credential, which is refused as
-// one, and the few that narrow what a silent block gives.
+// one.
 func TestSayingAnyFieldOfASeatBlockIsARaise(t *testing.T) {
 	t.Parallel()
-	narrows := []string{
-		"jira.projects", "confluence.spaces", // everything until listed
-	}
 	judged := 0
 	blockFields(func(lane string, field reflect.StructField) {
 		name := jsonName(field)
@@ -157,12 +154,6 @@ func TestSayingAnyFieldOfASeatBlockIsARaise(t *testing.T) {
 			return c
 		}
 		got := raisesOf(block(false), block(true))
-		if slices.Contains(narrows, lane+"."+name) {
-			if got != nil {
-				t.Errorf("%s.%s: raised %v, want nothing", lane, name, got)
-			}
-			return
-		}
 		judged++
 		if len(got) != 1 {
 			t.Errorf("%s.%s: raised %v, want it named once", lane, name, got)
@@ -183,12 +174,8 @@ func fillField(t *testing.T, lane string, v reflect.Value, field reflect.StructF
 		if order := seatLevels(lane); jsonName(field) == "level" && order != nil {
 			*v = order[len(order)-1]
 		}
-	case *bool:
-		*v = true
 	case *[]string:
 		*v = []string{"x"}
-	case *[]SeatGrant:
-		*v = []SeatGrant{{ID: "g1", Permission: "x"}}
 	default:
 		t.Fatalf("%s.%s is a %s this sweep cannot fill: teach it, and raisedField what the field gives",
 			lane, jsonName(field), field.Type)
@@ -199,13 +186,6 @@ func fillField(t *testing.T, lane string, v reflect.Value, field reflect.StructF
 // can be shown to give less is no raise, and any other is.
 func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	t.Parallel()
-	jiraAt := func(on *bool, role string, projects ...string) RoleIntegrations {
-		return RoleIntegrations{Jira: &RoleJira{Enabled: on, ProjectRole: role, Projects: projects}}
-	}
-	jira := func(role string, projects ...string) RoleIntegrations { return jiraAt(yes(), role, projects...) }
-	confluence := func(role string, ops []string, spaces ...string) RoleIntegrations {
-		return RoleIntegrations{Confluence: &RoleConfluence{Enabled: yes(), SpaceRole: role, Operations: ops, Spaces: spaces}}
-	}
 	sshAt := func(on *bool, level string, hosts ...string) RoleIntegrations {
 		return RoleIntegrations{SSH: &RoleSSH{Enabled: on, Level: level, Hosts: hosts}}
 	}
@@ -216,35 +196,18 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 		before, after RoleIntegrations
 		want          string
 	}{
-		{"jira another role", jira("10001"), jira("10002"), "jira.project_role level"},
-		{"jira no role", jira("10001", "OPS"), jira(""), ""},
-		{"jira a role", jira(""), jira("10001"), "jira.project_role level"},
-		{"jira a project respelled", jira("10001", "ops"), jira("10001", "OPS"), ""},
-		{"jira cleared while off", jiraAt(no(), "10001", "OPS"), jiraAt(no(), ""), ""},
-		{"jira its projects emptied while off", jiraAt(no(), "10001", "OPS"), jiraAt(no(), "10001"),
-			"jira.projects scope"},
-		{"jira turned off and its projects emptied", jira("10001", "OPS"), jiraAt(no(), "10001"),
-			"jira.projects scope"},
-		{"jira turned off with nothing else said", jira("10001", "OPS"), jiraAt(no(), ""), ""},
-		{"jira removed", jira("10001"), RoleIntegrations{}, ""},
-		{"jira narrowed to projects", jira("10001"), jira("10001", "OPS"), ""},
-		{"jira a project taken out", jira("10001", "OPS", "ENG"), jira("10001", "OPS"), ""},
-		{"jira projects reordered", jira("10001", "OPS", "ENG"), jira("10001", "ENG", "OPS"), ""},
-		{"jira a project added", jira("10001", "OPS"), jira("10001", "OPS", "ENG"), "jira.projects scope"},
-		{"jira every project", jira("10001", "OPS"), jira("10001"), "jira.projects scope"},
-
-		{"confluence an operation taken out", confluence("", []string{"read:space", "create:page"}),
-			confluence("", []string{"read:space"}), ""},
-		{"confluence an operation added", confluence("", []string{"read:space"}),
-			confluence("", []string{"read:space", "create:page"}), "confluence.operations level"},
-		{"confluence neither", confluence("role", nil, "ENG"), confluence("", nil), ""},
-		{"confluence another role", confluence("role", nil), confluence("other", nil), "confluence.space_role level"},
-
 		{"ssh raised", ssh("read", "a"), ssh("operate", "a"), "ssh.level level"},
 		{"ssh raised while off", sshAt(no(), "read", "a"), sshAt(no(), "operate", "a"), "ssh.level level"},
 		{"ssh turned off and raised", ssh("read", "a"), sshAt(no(), "operate", "a"), "ssh.level level"},
 		{"ssh a server added", ssh("read", "a"), ssh("read", "a", "b"), "ssh.hosts scope"},
 		{"ssh a server taken out", ssh("operate", "a", "b"), ssh("read", "a"), ""},
+		{"ssh its servers reordered", ssh("read", "a", "b"), ssh("read", "b", "a"), ""},
+		{"ssh every server taken out", ssh("read", "a"), ssh("read"), ""},
+		{"ssh lowered by saying no level", ssh("operate", "a"), ssh("", "a"), ""},
+		{"ssh a server added while off", sshAt(no(), "read", "a"), sshAt(no(), "read", "a", "b"), "ssh.hosts scope"},
+		{"ssh cleared while off", sshAt(no(), "operate", "a"), sshAt(no(), ""), ""},
+		{"ssh turned off with nothing else said", ssh("operate", "a"), sshAt(no(), ""), ""},
+		{"ssh removed", ssh("operate", "a"), RoleIntegrations{}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -265,8 +228,8 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 // its settings as they were is not.
 func TestAnAgentThatArrivesWithAnIntegrationOnIsARaise(t *testing.T) {
 	t.Parallel()
-	on := RoleIntegrations{Jira: &RoleJira{Enabled: yes(), ProjectRole: "10001"}}
-	off := RoleIntegrations{Jira: &RoleJira{Enabled: no()}}
+	on := RoleIntegrations{SSH: &RoleSSH{Enabled: yes(), Level: SSHLevelRead, Hosts: []string{"a"}}}
+	off := RoleIntegrations{SSH: &RoleSSH{Enabled: no()}}
 	dev := Role{Name: "Dev", Handle: "dev", Integrations: on}
 	company := func(rooted []Role, teamed ...Role) *Company {
 		return &Company{Name: "Acme", Roles: rooted, Units: []Unit{{Name: "Eng", ID: "eng", Roles: teamed}}}
@@ -278,13 +241,13 @@ func TestAnAgentThatArrivesWithAnIntegrationOnIsARaise(t *testing.T) {
 		before, after *Company
 		want          []string
 	}{
-		{"added on", company(nil), company(nil, dev), []string{"dev integrations.jira.enabled on new"}},
+		{"added on", company(nil), company(nil, dev), []string{"dev integrations.ssh.enabled on new"}},
 		{"added with no block", company(nil), company(nil, Role{Name: "Dev", Handle: "dev"}), nil},
 		{"added off", company(nil), company(nil, Role{Name: "Dev", Handle: "dev", Integrations: off}), nil},
 		{"under another handle", company(nil, dev), company(nil, renamed),
-			[]string{"developer integrations.jira.enabled on new"}},
+			[]string{"developer integrations.ssh.enabled on new"}},
 		{"a person's seat made an agent's", company(nil, person), company(nil, dev),
-			[]string{"dev integrations.jira.enabled on new"}},
+			[]string{"dev integrations.ssh.enabled on new"}},
 		{"moved", company([]Role{dev}), company(nil, dev), nil},
 		{"removed", company(nil, dev), company(nil), nil},
 	} {

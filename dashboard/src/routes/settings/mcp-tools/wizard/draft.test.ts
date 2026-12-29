@@ -1,7 +1,7 @@
 // @vitest-environment node
 
 import { describe, expect, test } from "vitest";
-import type { McpCatalogueEntry, McpValueState } from "~/contract/mcp.ts";
+import type { McpCatalogueEntry } from "~/contract/mcp.ts";
 import type { ConfigProblem } from "~/protocol/types.ts";
 import {
   catalogueRows,
@@ -40,7 +40,6 @@ function entry(over: Partial<McpCatalogueEntry> = {}): McpCatalogueEntry {
         secret: true,
         value: "",
         format: "Bearer <API key>",
-        from_integration: false,
       },
     ],
     env: [],
@@ -48,7 +47,6 @@ function entry(over: Partial<McpCatalogueEntry> = {}): McpCatalogueEntry {
     tool_annotations: {},
     auth: ["oauth", "headers"],
     oauth_client: "cimd",
-    integration: "",
     prerequisite: "",
     docs: "https://linear.app/docs/mcp",
     read_at: "2026-11-01",
@@ -62,7 +60,7 @@ function entry(over: Partial<McpCatalogueEntry> = {}): McpCatalogueEntry {
   };
 }
 
-/** An entry for a per-agent local server its integration signs in for, with two fixed switches. */
+/** A local server, with a token to type, a switch the catalogue sets and a team. */
 const paging = entry({
   id: "paging",
   name: "paging",
@@ -81,7 +79,6 @@ const paging = entry({
       secret: true,
       value: "",
       format: "",
-      from_integration: true,
     },
     {
       name: "PAGING_MCP_ADD_ALERT_TOOL",
@@ -90,7 +87,6 @@ const paging = entry({
       secret: false,
       value: "true",
       format: "",
-      from_integration: false,
     },
     {
       name: "PAGING_TEAM",
@@ -99,12 +95,10 @@ const paging = entry({
       secret: false,
       value: "",
       format: "",
-      from_integration: false,
     },
   ],
   tool_prefix: "paging_",
-  auth: ["integration"],
-  integration: "paging",
+  auth: ["headers"],
 });
 
 const typed = (d: Draft, key: string, value: string): Draft => ({
@@ -114,19 +108,29 @@ const typed = (d: Draft, key: string, value: string): Draft => ({
 });
 
 describe("a catalogue entry", () => {
-  // Mutation: keep a key the integration fills as a row, and this is red.
-  test("leaves out the keys nobody types, and runs one instance per agent where an integration signs in", () => {
+  // Mutation: build the rows afresh, and what was typed before is lost.
+  test("keeps what a row already holds when its rows are laid out again", () => {
+    const rows = catalogueRows(paging, [
+      { ...newRow("PAGING_MCP_TOKEN"), value: "typed" },
+      newRow("PAGING_EXTRA"),
+    ]);
+    expect(rows.map((r) => [r.key, r.value, r.required])).toEqual([
+      ["PAGING_MCP_TOKEN", "typed", true],
+      ["PAGING_TEAM", "", false],
+      ["PAGING_EXTRA", "", false],
+    ]);
+  });
+
+  // Mutation: draw the catalogue's own switch as a row, and this is red.
+  test("draws a row for each key a person types, and writes the switch the catalogue sets", () => {
     const d = fromCatalogue(paging, emptyDraft());
-    expect(d.signIn).toBe("integration");
-    expect(d.shared).toBe(false);
-    expect(d.env.map((r) => r.key)).toEqual(["PAGING_TEAM"]);
+    expect(d.env.map((r) => r.key)).toEqual(["PAGING_MCP_TOKEN", "PAGING_TEAM"]);
     const written = entityOf(d, null);
     expect(written).toEqual({
       name: "paging",
       transport: "stdio",
       description: "Issues and projects.",
       tool_prefix: "paging_",
-      shared: false,
       command: "npm",
       args: ["exec", "--yes", "--", "paging-mcp-server@1.3.0"],
       env: { PAGING_MCP_ADD_ALERT_TOOL: "true" },
@@ -184,43 +188,22 @@ describe("an edit", () => {
     headers: { Authorization: "${LINEAR_KEY}", "X-Team": "masked", "X-Agent": "${GH}" },
     optional_keys: ["X-Team"],
   };
-  const values: McpValueState[] = [
-    {
-      key: "Authorization",
-      as: "header",
-      variable: "LINEAR_KEY",
-      set: true,
-      stored_at: null,
-      stored_by: null,
-      optional: false,
-      bound_by: null,
-    },
-    {
-      key: "X-Agent",
-      as: "header",
-      variable: "",
-      set: true,
-      stored_at: null,
-      stored_by: null,
-      optional: false,
-      bound_by: "github",
-    },
-  ];
 
   // AN EDIT WRITES BACK WHAT IT READ. Mutation: build the entry from the
   // draft alone, and the timeout, the annotations and the switch are lost.
   test("writes back every field it does not draw, and each stored key as it is spelled", () => {
-    const d = fromServer(base, values, null, "headers");
+    const d = fromServer(base, null, "headers");
     expect(d.headers.map((r) => [r.key, r.stored])).toEqual([
       ["Authorization", true],
+      ["X-Agent", true],
       ["X-Team", true],
     ]);
     expect(entityOf(d, base)).toEqual(base);
   });
 
-  // Mutation: keep the removed key, or drop the integration's, and this is red.
-  test("drops a stored key the person removed, keeping the one an integration fills", () => {
-    const d = fromServer(base, values, null, "headers");
+  // Mutation: keep the removed key, and this is red.
+  test("drops a stored key the person removed, keeping the others", () => {
+    const d = fromServer(base, null, "headers");
     const without = { ...d, headers: d.headers.filter((r) => r.key !== "X-Team") };
     const written = entityOf(without, base);
     expect(written.headers).toEqual({ Authorization: "${LINEAR_KEY}", "X-Agent": "${GH}" });
@@ -237,8 +220,7 @@ describe("an edit", () => {
       shared: false,
       env: { PAGING_MCP_ADD_ALERT_TOOL: "false", PAGING_MCP_TOKEN: "masked" },
     };
-    const bound: McpValueState = { ...values[1]!, key: "PAGING_MCP_TOKEN", as: "env" };
-    const d = fromServer(saved, [bound], paging, "integration");
+    const d = fromServer(saved, paging, "headers");
     expect(entityOf(d, saved)).toEqual(saved);
   });
 
@@ -252,102 +234,15 @@ describe("an edit", () => {
       oauth: { client: "dcr", scopes: ["read"] },
       headers: { "X-Workspace": "${NOTION_WORKSPACE}" },
     };
-    const d = fromServer(saved, [], null, "oauth");
+    const d = fromServer(saved, null, "oauth");
     expect(entityOf(d, saved)).toEqual(saved);
     expect(valuesOf(d)).toEqual({});
   });
 
   test("keeps a stored key as spelled when a new value replaces it", () => {
-    const d = typed(fromServer(base, values, null, "headers"), "Authorization", "Bearer new");
+    const d = typed(fromServer(base, null, "headers"), "Authorization", "Bearer new");
     expect(entityOf(d, base).headers).toEqual(base.headers);
     expect(valuesOf(d)).toEqual({ Authorization: "Bearer new" });
-  });
-});
-
-/** Pager's entry: both keys its integration sends, and a third it does not. */
-const pager = entry({
-  id: "pager",
-  name: "pager",
-  title: "Pager",
-  vendor: "pager",
-  url: "https://mcp.pager.example.com/v1/mcp",
-  headers: ["DD_API_KEY", "DD_APPLICATION_KEY"].map((name) => ({
-    name,
-    description: "",
-    required: true,
-    secret: true,
-    value: "",
-    format: "",
-    from_integration: true,
-  })),
-  auth: ["integration", "oauth", "headers"],
-  oauth_client: "dcr",
-  integration: "pager",
-});
-
-describe("an integration's sign-in", () => {
-  // ROWS FOLLOW THE SIGN-IN: nobody types what the integration sends, and a
-  // header sign-in types every key. Mutation: leave the integration's keys
-  // out of a header sign-in, and its server is saved without them.
-  test("takes no row the integration sends, and a header sign-in takes every key", () => {
-    const d = fromCatalogue(pager, emptyDraft());
-    expect(d.signIn).toBe("integration");
-    expect(d.headers).toEqual([]);
-    const headers = catalogueRows(pager, "headers", d.headers);
-    expect(headers.map((r) => [r.key, r.required])).toEqual([
-      ["DD_API_KEY", true],
-      ["DD_APPLICATION_KEY", true],
-    ]);
-    const typedRows = headers.map((r) => ({ ...r, value: `${r.key}-typed` }));
-    expect(catalogueRows(pager, "integration", typedRows)).toEqual([]);
-  });
-
-  // NO SAVE DROPS A HEADER THE INTEGRATION DOES NOT SEND: an edit of a server
-  // in an integration's sign-in writes back every stored header the engine
-  // does not report as the integration's, as its entry spells it. Mutation:
-  // send no rows in an integration's sign-in, and the headers are lost.
-  test("writes back each stored header the integration does not send", () => {
-    const saved = {
-      name: "pager",
-      transport: "http",
-      url: "https://mcp.pager.example.com/v1/mcp",
-      shared: false,
-      headers: { DD_API_KEY: "${PAGER_API_KEY}", "X-Region": "eu" },
-    };
-    const state = (key: string, bound: string | null): McpValueState => ({
-      key,
-      as: "header",
-      variable: "",
-      set: true,
-      stored_at: null,
-      stored_by: null,
-      optional: false,
-      bound_by: bound,
-    });
-    const d = fromServer(
-      saved,
-      [state("DD_API_KEY", null), state("X-Region", null), state("DD_APPLICATION_KEY", "pager")],
-      pager,
-      "integration",
-    );
-    expect(d.headers.map((r) => [r.key, r.stored])).toEqual([
-      ["DD_API_KEY", true],
-      ["X-Region", true],
-    ]);
-    expect(entityOf({ ...d, autoAccept: true }, saved)).toEqual({
-      ...saved,
-      tools: { auto_accept_changes: true },
-    });
-  });
-
-  // Mutation: send no rows in an integration's sign-in, and the value is never stored.
-  test("asks for and stores a value typed for a key the integration does not send", () => {
-    const d = {
-      ...fromCatalogue(pager, emptyDraft()),
-      headers: [newRow("X-Region", { required: true })],
-    };
-    expect(missingIn(d, "signin").row).toBeDefined();
-    expect(valuesOf(typed(d, "X-Region", " eu "))).toEqual({ "X-Region": "eu" });
   });
 });
 
@@ -365,7 +260,7 @@ describe("a server's timeouts", () => {
   };
 
   test("an edit changes them, and an emptied one is the engine's default again", () => {
-    const d = fromServer(base, [], null, "none");
+    const d = fromServer(base, null, "none");
     expect([d.startupTimeout, d.requestTimeout]).toEqual(["30", ""]);
     const written = entityOf({ ...d, startupTimeout: "", requestTimeout: "600" }, base);
     expect(written).not.toHaveProperty("startup_timeout_seconds");
@@ -500,17 +395,6 @@ describe("who gets it and each tool's level", () => {
     ).toEqual({ levels: { list_issues: "allow" } });
   });
 
-  // A SERVER AN INTEGRATION SIGNS IN FOR takes its agents from the
-  // integration, and the engine refuses `access` on it.
-  test("writes no grant for a server an integration signs in for", () => {
-    const d: Draft = {
-      ...fromCatalogue(entry({ integration: "github" }), emptyDraft()),
-      access: { every: false, units: [], seats: ["pm"], except: [] },
-    };
-    expect(d.signIn).toBe("integration");
-    expect(entityOf(d, null)).not.toHaveProperty("access");
-  });
-
   // AN EDIT READS THEM BACK, and writes back exactly what it read.
   test("an edit reads the grant and the levels off the entry and writes them back", () => {
     const base = {
@@ -520,7 +404,7 @@ describe("who gets it and each tool's level", () => {
       access: { units: ["eng"] },
       tools: { default: "blocked", levels: { list_issues: "allow", nonsense: "maybe" } },
     };
-    const d = fromServer(base, [], null, "none");
+    const d = fromServer(base, null, "none");
     expect(d.access).toEqual({ every: false, units: ["eng"], seats: [], except: [] });
     expect(d.baseline).toBe("blocked");
     expect(d.levels).toEqual({ list_issues: "allow" });
@@ -603,21 +487,9 @@ describe("an OAuth sign-in", () => {
         scopes: ["read"],
       },
     };
-    const secret: McpValueState = {
-      key: "oauth.client_secret",
-      as: "oauth",
-      variable: "MCP_VENDOR_OAUTH_CLIENT_SECRET",
-      set: true,
-      stored_at: null,
-      stored_by: null,
-      optional: false,
-      bound_by: null,
-    };
-    const d = fromServer(saved, [secret], null, "oauth");
+    const d = fromServer(saved, null, "oauth");
     expect(d.signIn).toBe("client_credentials");
     expect(d.secretStored).toBe(true);
-    // NAMED BY THE ENTRY is kept, whatever the store holds for it now.
-    expect(fromServer(saved, [{ ...secret, set: false }], null, "oauth").secretStored).toBe(true);
     expect(entityOf(d, saved)).toEqual(saved);
     expect(valuesOf(d)).toEqual({});
     // A typed timeout is a number of seconds, 0 or more; empty is the default.
@@ -651,7 +523,7 @@ describe("auto-accepting tool changes", () => {
       url: "https://mcp.linear.app/mcp",
       tools: { default: "allow", auto_accept_changes: true },
     };
-    const edited = fromServer(base, [], null, "none");
+    const edited = fromServer(base, null, "none");
     expect(edited.autoAccept).toBe(true);
     expect(entityOf(edited, base).tools).toEqual({ default: "allow", auto_accept_changes: true });
     expect(entityOf({ ...edited, autoAccept: false }, base).tools).toEqual({ default: "allow" });

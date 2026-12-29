@@ -18,17 +18,17 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 )
 
-// sreRowRoute is the Agents tab's row of the SRE agent at Atlassian.
-const sreRowRoute = "/setup/integrations/atlassian/access/seats/sre/jira"
+// sreRowRoute is the Agents tab's row of the SRE agent at Acme Cloud.
+const sreRowRoute = "/setup/integrations/acme_cloud/access/seats/sre/acme_cloud"
 
 // invitePlan is start_plan's call inviting the SRE agent's own account at
-// Atlassian, checked by Crewlet's read of its row on the Agents tab.
-var invitePlan = map[string]any{"title": "Give the SRE agent its own Atlassian account", "steps": []any{
-	map[string]any{"id": "invite", "title": "Invite the SRE agent's account at Atlassian", "kind": "outside",
-		"open": map[string]any{"integration": "atlassian", "place": "users"},
+// Acme Cloud, checked by Crewlet's read of its row on the Agents tab.
+var invitePlan = map[string]any{"title": "Give the SRE agent its own Acme Cloud account", "steps": []any{
+	map[string]any{"id": "invite", "title": "Invite the SRE agent's account at Acme Cloud", "kind": "outside",
+		"open": map[string]any{"integration": "acme_cloud", "root": "console", "which": "acme-prod", "path": "users"},
 		"check": map[string]any{"kind": "engine_read",
 			"route": "GET /setup/integrations/{kind}/access/seats/{handle}/{lane}",
-			"path":  map[string]any{"kind": "atlassian", "handle": "sre", "lane": "jira"},
+			"path":  map[string]any{"kind": "acme_cloud", "handle": "sre", "lane": "acme_cloud"},
 			"field": "/status", "cond": map[string]any{"op": "equals", "value": "in_sync"}}},
 }}
 
@@ -53,7 +53,7 @@ func checkedRig(t *testing.T, row *string, rounds ...evals.Round) (*assistanttes
 		Rounds: append([]evals.Round{evals.Call("p1", catalog.StartPlanTool, invitePlan),
 			evals.Say("Planned.")}, rounds...)})
 	f.Store.Seed(f.Person.ID, f.Conversation, "Give the SRE agent its own account")
-	accepted, err := f.Ask("plan", "Give the SRE agent its own Atlassian account", nil)
+	accepted, err := f.Ask("plan", "Give the SRE agent its own Acme Cloud account", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func checkedRig(t *testing.T, row *string, rounds ...evals.Round) (*assistanttes
 
 // A STEP ITS CHECK READS DONE BINDS NO BROWSER RUN: Crewlet looks before the
 // browser acts. The invite step's check read the row missing; the person then
-// invited the account at Atlassian by hand, so the row reads in sync. A run asked
+// invited the account at Acme Cloud by hand, so the row reads in sync. A run asked
 // for past the check's gap checks the step first as the person, records what
 // it read on the plan, and binds nothing: the step is done, and no turn
 // worked it. Mutation: bind on the check the plan recorded earlier, and this

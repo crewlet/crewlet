@@ -9,8 +9,8 @@ import (
 //
 // One vocabulary for every surface. Third-party apps differ in what they call things,
 // but an integration always passes through the same stations: a credential,
-// sometimes an app or an approval, then identities, then the third-party app applying
-// what it accepted.
+// sometimes an app or an approval, then a pass that reads the app and points it
+// at this engine.
 //
 // The phase is what an operator reads and what the cadence is derived from,
 // so a new corner case is added here once rather than in seven classifiers
@@ -25,17 +25,15 @@ const (
 	PhaseUnconfigured Phase = "unconfigured"
 
 	// PhaseAwaitingAdmin means a person must install or approve something
-	// at the third-party app before the engine can act: an app's installation, the
-	// Atlassian Forge app. The engine cannot do it and retrying does not
-	// help, but it resumes on its own the moment they finish.
+	// at the third-party app before the engine can act, an app's installation
+	// say. The engine cannot do it and retrying does not help, but it resumes on
+	// its own the moment they finish.
 	PhaseAwaitingAdmin Phase = "awaiting_admin"
 
-	// PhaseProvisioning means the engine is creating identities. Its own
-	// work, and the next pass carries it forward.
-	PhaseProvisioning Phase = "provisioning"
-
-	// PhaseActivating means the third-party app accepted something and has not
-	// applied it yet: a membership, a role, an install. Nobody has to act.
+	// PhaseActivating means the engine could not finish this time and tries
+	// again: a delivery path it did not get to establish
+	// ([FindingIngressPending]), or a pass that could not read the third-party
+	// app at all ([Observe]). Nobody has to act.
 	PhaseActivating Phase = "activating"
 
 	// PhaseDegraded means agents are working but something needs a person:
@@ -80,10 +78,8 @@ func (p Phase) Label() string {
 		return "Action required"
 	case PhaseAwaitingAdmin:
 		return "Action needed"
-	case PhaseProvisioning:
-		return "Setting up agents"
 	case PhaseActivating:
-		return "Waiting for the provider"
+		return "Trying again"
 	case PhaseDisconnecting:
 		return "Disconnecting"
 	case PhaseUnconfigured:
@@ -111,7 +107,7 @@ var Phases = []Phase{
 	// being removed invites a reader to act on something that is going
 	// away, which is the same precedence the console gives it.
 	PhaseDisconnecting,
-	PhaseUnconfigured, PhaseAwaitingAdmin, PhaseProvisioning,
+	PhaseUnconfigured, PhaseAwaitingAdmin,
 	PhaseActivating, PhaseDegraded, PhaseReady,
 }
 
@@ -126,9 +122,9 @@ func (p Phase) String() string { return string(p) }
 //
 // This is the field the cadence turns on, and the distinction it draws is not
 // "is something wrong" but "is anybody going to fix it without being asked".
-// Nothing the engine or a third-party app is doing needs a person told about it. What
-// a person owes needs saying plainly, and needs watching at a rate that
-// matches how they will actually get to it.
+// Nothing the engine is doing needs a person told about it. What a person owes
+// needs saying plainly, and needs watching at a rate that matches how they will
+// actually get to it.
 type Actor string
 
 const (
@@ -138,9 +134,6 @@ const (
 
 	// ActorEngine means the next pass carries it forward.
 	ActorEngine Actor = "engine"
-
-	// ActorProvider means the third-party app is applying what it already accepted.
-	ActorProvider Actor = "provider"
 
 	// ActorAdmin means a person must act AT THE THIRD-PARTY APP: install
 	// the app, approve the scopes, widen the grant, remove access somebody
@@ -163,7 +156,7 @@ const (
 )
 
 // Actors is every actor, engine-owned work first.
-var Actors = []Actor{ActorNobody, ActorEngine, ActorProvider, ActorAdmin, ActorOperator}
+var Actors = []Actor{ActorNobody, ActorEngine, ActorAdmin, ActorOperator}
 
 // Valid reports whether a is an actor this build knows.
 func (a Actor) Valid() bool { return slices.Contains(Actors, a) }
@@ -197,8 +190,8 @@ const (
 //
 // Detail and ActionURL exist so a blocked integration can be acted on without
 // reading logs or guessing. They are filled only for an actor who is a
-// person: telling an operator that "the third-party app is applying agent access" and
-// giving them a link is an invitation to go and interfere with it.
+// person: telling an operator that the engine is trying again and giving them a
+// link is an invitation to go and interfere with it.
 //
 // The zero value is NOT a valid report (PhaseReady is a claim, and the empty
 // phase would silently pass for one in a switch that defaults). Build one

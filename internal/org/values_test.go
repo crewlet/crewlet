@@ -240,29 +240,29 @@ func TestToggleMarshalsBothWays(t *testing.T) {
 func TestMCPEnvWithDefaults(t *testing.T) {
 	t.Parallel()
 	unit := MCPEnv{
-		"atlassian": {"JIRA_URL": "https://acme.example.com", "JIRA_API_TOKEN": "team"},
-		"github":    {"Authorization": "Bearer team"},
+		"desk":   {"DESK_URL": "https://acme.example.com", "DESK_API_TOKEN": "team"},
+		"github": {"Authorization": "Bearer team"},
 	}
 	seat := MCPEnv{
-		"atlassian": {"JIRA_API_TOKEN": "mine"},
-		"gitlab":    {"GITLAB_TOKEN": "mine"},
+		"desk":   {"DESK_API_TOKEN": "mine"},
+		"gitlab": {"GITLAB_TOKEN": "mine"},
 	}
 	got := seat.WithDefaults(unit)
 
 	want := MCPEnv{
-		"atlassian": {"JIRA_URL": "https://acme.example.com", "JIRA_API_TOKEN": "mine"},
-		"github":    {"Authorization": "Bearer team"},
-		"gitlab":    {"GITLAB_TOKEN": "mine"},
+		"desk":   {"DESK_URL": "https://acme.example.com", "DESK_API_TOKEN": "mine"},
+		"github": {"Authorization": "Bearer team"},
+		"gitlab": {"GITLAB_TOKEN": "mine"},
 	}
 	if !mcpEnvEqual(got, want) {
 		t.Errorf("merged = %#v, want %#v", got, want)
 	}
 	// Neither input may be aliased into the result: the unit's map is
 	// shared by every member of the team.
-	if unit["atlassian"]["JIRA_API_TOKEN"] != "team" {
+	if unit["desk"]["DESK_API_TOKEN"] != "team" {
 		t.Error("merging wrote back into the unit's credentials")
 	}
-	if len(seat["atlassian"]) != 1 {
+	if len(seat["desk"]) != 1 {
 		t.Error("merging wrote back into the seat's own credentials")
 	}
 }

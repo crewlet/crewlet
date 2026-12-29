@@ -2,78 +2,17 @@ package outside_test
 
 import (
 	"errors"
-	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/outside"
 )
 
-// EVERY ROOT AND SHORTCUT IS A CLOSED ADDRESS: a served integration, a home
-// needing no company value unless the vendor's host is the company's own, a
-// grammar per parameter, https on the vendor's hosts, and no shortcut under a
-// tail its vendor refuses. Mutation: an http root, a host off the list, an
-// ungrammared parameter or a shortcut on a missing root.
-func TestEveryRootAndShortcutIsAClosedAddress(t *testing.T) {
-	t.Parallel()
-	for _, v := range outside.BuiltIn() {
-		if !slices.ContainsFunc(integration.Tools, func(tool integration.Tool) bool {
-			return tool.Key == v.Kind || slices.ContainsFunc(tool.Surfaces, func(s integration.ToolSurface) bool {
-				return s.Key == v.Kind
-			})
-		}) {
-			t.Errorf("%s is not an integration this build serves", v.Kind)
-		}
-		if v.Home().ID != "home" || v.Home().Tail {
-			t.Errorf("%s's first root is %q; want home, which takes no path", v.Kind, v.Home().ID)
-		}
-		if _, err := v.Resolve(outside.Target{Root: "home"}, v.Values(nil, nil)); err != nil && len(v.Hosts) > 0 {
-			t.Errorf("%s's home is not offered with no company value: %v", v.Kind, err)
-		}
-		seen := map[string]bool{}
-		for _, r := range v.Roots {
-			if seen[r.ID] || len(r.Label) == 0 {
-				t.Errorf("%s root %s is named twice or has no label", v.Kind, r.ID)
-			}
-			seen[r.ID] = true
-			for _, param := range outside.ParamsOf(r) {
-				if g, ok := v.Params[param]; !ok || g.Pattern == nil {
-					t.Errorf("%s %s takes %s, which declares no grammar", v.Kind, r.ID, param)
-				}
-			}
-			if r.Which != "" && !slices.Contains(outside.ParamsOf(r), r.Which) {
-				t.Errorf("%s %s picks %s, which its address does not take", v.Kind, r.ID, r.Which)
-			}
-			if !strings.HasPrefix(r.URL, "https://") {
-				t.Errorf("%s %s is %s, not https", v.Kind, r.ID, r.URL)
-			}
-			if u, err := url.Parse(r.URL); err == nil && !strings.Contains(u.Host, "{") &&
-				!slices.Contains(v.Hosts, u.Host) {
-				t.Errorf("%s %s opens %s, off the vendor's hosts %v", v.Kind, r.ID, u.Host, v.Hosts)
-			}
-		}
-		places := map[string]bool{}
-		for _, p := range v.Places {
-			if _, ok := v.Root(p.Root); !ok || places[p.ID] || len(p.Label) == 0 {
-				t.Errorf("%s shortcut %s is under no root, named twice or has no label", v.Kind, p.ID)
-			}
-			places[p.ID] = true
-			if path, _, _ := strings.Cut(p.Tail, "?"); path != "" && (v.Denied(path) || outside.CheckPath(path) != nil) {
-				t.Errorf("%s shortcut %s's tail %q is one a path may not be", v.Kind, p.ID, p.Tail)
-			}
-		}
-	}
-}
-
 // cloud is a made-up vendor whose pages are one console's, the project in their query.
 var cloud = outside.Vendor{
-	Kind: "cloud", Hosts: []string{"console.cloud.example"},
+	Kind: "cloud", Names: []string{"Acme Cloud"}, Hosts: []string{"console.cloud.example"},
 	Params: map[string]outside.Param{"project": {Pattern: regexp.MustCompile(`^[a-z-]+$`)}},
 	Roots: []outside.Root{
 		{ID: "home", Label: []string{"Acme Cloud"}, URL: "https://console.cloud.example/"},
@@ -84,19 +23,32 @@ var cloud = outside.Vendor{
 		{ID: "new_project", Root: "home", Tail: "projects/new", Label: []string{"Acme Cloud", "New project"}},
 		{ID: "quotas", Root: "console", Tail: "iam/quotas", Label: []string{"Acme Cloud", "{project}", "Quotas"}},
 	},
-	Deny:   []string{"iam/accounts/*/keys"},
-	Values: func(*config.Company, func(string) string) outside.Values { return nil },
+	Deny: []string{"iam/accounts/*/keys"},
 }
 
-// madeUp are this build's vendors and the ones made up here.
-func madeUp() outside.Set { return slices.Concat(outside.BuiltIn(), outside.Set{hub, cloud}) }
+// bureau is a made-up vendor with a page for each organization, and one of a person's own
+// on another host.
+var bureau = outside.Vendor{
+	Kind: "bureau", Names: []string{"Acme Bureau"}, Hosts: []string{"admin.bureau.example", "id.bureau.example"},
+	Params: map[string]outside.Param{"org_id": {Pattern: regexp.MustCompile(`^[0-9A-Za-z-]{1,64}$`)}},
+	Roots: []outside.Root{
+		{ID: "home", Label: []string{"Acme Bureau"}, URL: "https://admin.bureau.example"},
+		{ID: "org", Label: []string{"Acme Bureau"}, URL: "https://admin.bureau.example/o/{org_id}", Tail: true},
+		{ID: "account", Label: []string{"Your account"}, URL: "https://id.bureau.example/profile", Tail: true},
+	},
+	Places: []outside.Place{{ID: "api_keys", Root: "org", Tail: "api-keys", Label: []string{"Acme Bureau", "API keys"}}},
+	Deny:   []string{"logout"},
+}
+
+// madeUp are the vendors made up here.
+func madeUp() outside.Set { return outside.Set{hub, cloud, bureau} }
 
 // hub is a made-up code host a company may run itself: a repository of the company's
 // owner, and pages under it.
 var hub = outside.Vendor{
-	Kind: "hub", Hosts: []string{"hub.example.com"},
+	Kind: "hub", Names: []string{"Acme Hub"}, Hosts: []string{"hub.example.com"}, HostsOf: []string{"{host}"},
 	Params: map[string]outside.Param{
-		"host": {Pattern: regexp.MustCompile(`^[a-z0-9.-]+$`), Host: true},
+		"host": {Pattern: regexp.MustCompile(`^[a-z0-9.-]+$`)},
 		"org":  {Pattern: regexp.MustCompile(`^[a-z-]+$`)},
 		"repo": {Pattern: regexp.MustCompile(`^[a-z-]+/[a-z-]+$`)},
 	},
@@ -109,22 +61,12 @@ var hub = outside.Vendor{
 		{ID: "repo_new_variable", Root: "repo", Tail: "settings/variables/actions/new",
 			Label: []string{"Acme Hub", "{repo}", "Settings", "Secrets and variables", "Actions", "New variable"}},
 	},
-	Deny:   []string{"login", "releases/download"},
-	Values: func(*config.Company, func(string) string) outside.Values { return nil },
+	Deny: []string{"login", "releases/download"},
 }
 
 // atHub is what the company has at the hub that answers at host.
 func atHub(host string) outside.Values {
 	return outside.Values{"host": {host}, "org": {"acme"}, "repo": {"acme/web"}}
-}
-
-func vendor(t *testing.T, kind string) outside.Vendor {
-	t.Helper()
-	v, ok := outside.BuiltIn().Vendor(kind)
-	if !ok {
-		t.Fatalf("no vendor %s", kind)
-	}
-	return v
 }
 
 // A PAGE'S VALUES ARE THE COMPANY'S: a pick is only matched against them, and
@@ -245,15 +187,11 @@ func TestAModelNeverSuppliesAQuery(t *testing.T) {
 // the root.
 func TestEveryVendorRefusesItsSignInAndDownloadPaths(t *testing.T) {
 	t.Parallel()
-	values := map[string]outside.Values{}
-	for _, v := range madeUp() {
-		values[v.Kind] = v.Values(nil, nil)
+	values := map[string]outside.Values{
+		"cloud":  {"project": {"acme-prod"}},
+		"hub":    atHub("hub.example.com"),
+		"bureau": {"org_id": {"abc-123"}},
 	}
-	values["cloud"] = outside.Values{"project": {"acme-prod"}}
-	values["hub"] = atHub("hub.example.com")
-	values["jira"] = outside.Values{"site": {"acme.atlassian.net"}}
-	values["confluence"] = outside.Values{"site": {"acme.atlassian.net"}}
-	values["atlassian"] = outside.Values{"org_id": {"abc-123"}}
 	for _, v := range madeUp() {
 		for _, d := range v.Deny {
 			path := strings.ReplaceAll(d, "*", "x")
@@ -287,17 +225,17 @@ func TestAnAddressOffTheVendorsHostsIsRefused(t *testing.T) {
 		t.Errorf("built %+v (%v), want refused", l, err)
 	}
 	for address, want := range map[string]bool{
-		"https://admin.atlassian.com/o":             true,
-		"http://admin.atlassian.com/o":              false,
-		"https://admin.atlassian.com.evil.example/": false,
-		"https://user@admin.atlassian.com/o":        false,
-		"https://evil.example/admin.atlassian.com":  false,
-		"javascript:alert(1)//admin.atlassian.com":  false,
-		"https://admin.atlassian.com:8443/o":        false,
-		"https://console.cloud.example/":            false,
+		"https://admin.bureau.example/o":             true,
+		"http://admin.bureau.example/o":              false,
+		"https://admin.bureau.example.evil.example/": false,
+		"https://user@admin.bureau.example/o":        false,
+		"https://evil.example/admin.bureau.example":  false,
+		"javascript:alert(1)//admin.bureau.example":  false,
+		"https://admin.bureau.example:8443/o":        false,
+		"https://console.cloud.example/":             false,
 	} {
-		if got := vendor(t, "atlassian").Allows(address, nil); got != want {
-			t.Errorf("Allowed(atlassian, %s) = %v, want %v", address, got, want)
+		if got := bureau.Allows(address, nil); got != want {
+			t.Errorf("Allowed(bureau, %s) = %v, want %v", address, got, want)
 		}
 	}
 	if !hub.Allows("https://hub.acme.example/", atHub("hub.acme.example")) || hub.Allows("https://hub.acme.example/", nil) {
@@ -315,84 +253,4 @@ func TestASelfHostedCodeHostOpensAtItsOwnHost(t *testing.T) {
 			t.Errorf("at %s = %+v, %v, want %s", host, got, err, want)
 		}
 	}
-}
-
-// docsReferences are addresses on a vendor's host the integration docs cite
-// that are not the company's pages: other projects' source and releases, and
-// the vendor's public pages.
-var docsReferences = regexp.MustCompile(`^https://(github\.com/[^/]+/[^/]+(/(blob|releases|issues|pull)/.*)?|` +
-	`github\.com/\{owner\}/.*|gitlab\.com/gitlab-org/.*|gitlab\.com/\.\.\.)$`)
-
-// A DOCS PAGE EVERY INTEGRATION LINKS IS A SHORTCUT: each address on a
-// vendor's host in docs/integrations that is a page of the company's own is
-// a vendor's home or shortcut, so a doc never sends a person somewhere Ask
-// Crewlet cannot open. Mutation: drop a shortcut a doc links.
-func TestADocsPageEveryIntegrationLinksIsAShortcut(t *testing.T) {
-	t.Parallel()
-	files, err := filepath.Glob("../../docs/integrations/*.md")
-	if err != nil || len(files) == 0 {
-		t.Fatalf("no integration docs: %v", err)
-	}
-	address := regexp.MustCompile("https://[A-Za-z0-9.-]+[^\\s)<>\"`'\\]]*")
-	for _, f := range files {
-		body, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, a := range address.FindAllString(string(body), -1) {
-			a = strings.TrimRight(a, ".,;:")
-			u, err := url.Parse(a)
-			if err != nil {
-				continue
-			}
-			v, ok := vendorAt(u.Host)
-			if !ok || docsReferences.MatchString(a) {
-				continue
-			}
-			if !shortcutOf(v, a) {
-				t.Errorf("%s links %s, which is no home or shortcut of %s", filepath.Base(f), a, v.Kind)
-			}
-		}
-	}
-}
-
-// vendorAt is the vendor whose fixed hosts hold host.
-func vendorAt(host string) (outside.Vendor, bool) {
-	for _, v := range outside.BuiltIn() {
-		if slices.Contains(v.Hosts, host) {
-			return v, true
-		}
-	}
-	return outside.Vendor{}, false
-}
-
-// shortcutOf reports whether address is v's home or one of its shortcuts,
-// any bound value standing in for its placeholder.
-func shortcutOf(v outside.Vendor, address string) bool {
-	address = strings.TrimSuffix(address, "/")
-	var templates []string
-	for _, r := range v.Roots {
-		templates = append(templates, r.URL)
-	}
-	for _, p := range v.Places {
-		r, _ := v.Root(p.Root)
-		base, query, _ := strings.Cut(r.URL, "?")
-		path, tq, _ := strings.Cut(p.Tail, "?")
-		t := strings.TrimSuffix(base, "/")
-		if path != "" {
-			t += "/" + path
-		}
-		if q := strings.Trim(query+"&"+tq, "&"); q != "" {
-			t += "/?" + q
-		}
-		templates = append(templates, t)
-	}
-	for _, t := range templates {
-		pattern := regexp.QuoteMeta(strings.TrimSuffix(t, "/"))
-		pattern = regexp.MustCompile(`\\\{[a-z_]+\\\}`).ReplaceAllString(pattern, `[^?#]+`)
-		if regexp.MustCompile("^" + pattern + "/?$").MatchString(address) {
-			return true
-		}
-	}
-	return false
 }

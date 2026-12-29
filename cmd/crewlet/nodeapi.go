@@ -51,8 +51,7 @@ const nodeAPIFlagName = "api"
 // ONE SPELLING, REGISTERED IN ONE PLACE, so no command names one address two
 // ways (`-api` or `-url`). `-api` is the name kept: more commands took it, and
 // it names WHAT is addressed (the node's API, which Tier A's `api` block is the
-// default for), where `-url` would sit beside a provisioner's `-public-url`
-// naming something else entirely.
+// default for).
 func nodeAPIFlag(fs *flag.FlagSet, usage string) *string {
 	return fs.String(nodeAPIFlagName, "", usage)
 }

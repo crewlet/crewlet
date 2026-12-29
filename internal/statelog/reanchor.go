@@ -340,6 +340,10 @@ type ReanchorInputs struct {
 	ReadBy     ReadWitness
 	ReadUnread string
 
+	// AsksEvicted is whether this node asks that although it stands evicted ([LostRead.Evicted]). FOR THE WORDS ALONE:
+	// whether it may open a generation is read again, last ([ReanchorDeps.Evicted]).
+	AsksEvicted bool
+
 	// PeersRead is every peer that counts and had read what neither its rows nor the log hold, nor these for all
 	// that is known ([PeerReadBefore]).
 	PeersRead []PeerRead

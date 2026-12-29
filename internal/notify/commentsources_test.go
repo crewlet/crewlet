@@ -35,8 +35,7 @@ var (
 func TestEverySourceSaysWhatARunIsToldOfItsWakes(t *testing.T) {
 	t.Parallel()
 	want := map[string]bool{
-		"artifactsdomain": true, "chatlet": true, "confluence": true, "doclet": true,
-		"gitlet": true, "jira": true, "worklet": true,
+		"artifactsdomain": true, "chatlet": true, "doclet": true, "gitlet": true, "worklet": true,
 		// EVERY CONNECTED MODULE'S, by what its file says of each event.
 		"notify": true,
 		// EVENTS ALONE, whoever wrote what they quote.
@@ -78,8 +77,8 @@ func TestEverySourceSaysWhatARunIsToldOfItsWakes(t *testing.T) {
 	// WHAT IS NO SOURCE'S IS LEFT OUT: the engine says what none stated of a message
 	// one run gives another.
 	maps.DeleteFunc(states, func(pkg string, _ bool) bool { return !parses[pkg] })
-	stating := map[string]bool{"alarmwake": true, "artifactsdomain": true, "confluence": true,
-		"doclet": true, "gitlet": true, "jira": true, "notify": true, "worklet": true}
+	stating := map[string]bool{"alarmwake": true, "artifactsdomain": true, "doclet": true,
+		"gitlet": true, "notify": true, "worklet": true}
 	if !maps.Equal(states, stating) {
 		t.Errorf("the sources that state their events are %v, want %v", states, stating)
 	}

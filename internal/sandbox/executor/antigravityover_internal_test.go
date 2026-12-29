@@ -123,7 +123,7 @@ func TestEveryAntigravityLaunchEndsOverItsShells(t *testing.T) {
 			}
 		}
 	}
-	raw, err := agyHooks(paths, "crewlet_ab12", 0, false, false)
+	raw, err := agyHooks(paths, "crewlet_ab12", false, 0, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}

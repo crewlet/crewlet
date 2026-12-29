@@ -235,7 +235,7 @@ test("a run's task is a link to it by its id, and another tracker's item is none
     await mount(
       heldRun({
         held_call,
-        work_item: { backend: "jira", id: "10042", key: "ENG-7", project: "ENG" },
+        work_item: { backend: "desk", id: "10042", key: "ENG-7", project: "ENG" },
       }),
     );
     expect(screen.getByText("ENG-7").closest("a")).toBeNull();
@@ -266,7 +266,7 @@ test("a stopped seat's task is offered to reassign, and another tracker's item n
     );
     await afterMicrotasks();
   };
-  await stopped("jira");
+  await stopped("desk");
   expect(screen.getByText("ENG-7").closest("a")).toBeNull();
   expect(screen.queryByRole("button", { name: "Reassign" })).toBeNull();
   expect(task).not.toHaveBeenCalled();

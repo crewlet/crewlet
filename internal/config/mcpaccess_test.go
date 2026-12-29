@@ -8,13 +8,10 @@ import (
 )
 
 // accessDoc is a company whose servers reach their seats every way a grant
-// can: every agent, a unit (and the unit beneath it), a seat, a unit with a
-// seat left out, and an integration lane for a server reading each agent's own
-// vendor credential.
+// can: every agent, a unit (and the unit beneath it), a seat, and a unit with a
+// seat left out.
 const accessDoc = `
 name: Acme
-integrations:
-  jira: {url: "https://jira.example.com", token: t, webhook_secret: s}
 mcp_servers:
   - {name: search, command: search-mcp}
   - {name: docs, command: docs-mcp, access: {units: [eng], except: [intern]}}
@@ -22,13 +19,9 @@ mcp_servers:
   - {name: tracker, command: tracker-mcp, shared: false, access: {seats: [ceo]}}
   - {name: nobody, command: nobody-mcp, shared: false, access: {}}
   - {name: off, command: off-mcp, enabled: false, access: {seats: [ceo]}}
-  - name: work
-    command: work-mcp
-    shared: false
-    seat_credentials: [{kind: atlassian, key: WORK_TOKEN}]
 roles:
   - {name: Founder, handle: founder, kind: human}
-  - {name: CEO, handle: ceo, integrations: {jira: {enabled: true}}}
+  - {name: CEO, handle: ceo}
 units:
   - name: Eng
     id: eng
@@ -48,12 +41,11 @@ units:
 `
 
 // A SEAT HOLDS A SERVER ONLY THROUGH ITS GRANT: `access` on the entry (absent,
-// every agent seat; written, the units and seats it names, minus `except`), or
-// for a server reading each agent's own vendor credential, the integration lane
-// the seat is on at. Each seat it reaches says why, and a seat named nowhere is
-// not reached whatever else it holds: the intern inherits its unit's docs block
-// and is left out. A person's seat runs no tools. A server turned off keeps its
-// grant (Reach) and grants nobody (Grants).
+// every agent seat; written, the units and seats it names, minus `except`). Each
+// seat it reaches says why, and a seat named nowhere is not reached whatever
+// else it holds: the intern inherits its unit's docs block and is left out. A
+// person's seat runs no tools. A server turned off keeps its grant (Reach) and
+// grants nobody (Grants).
 //
 // Mutation: make Reach ignore `except`, or read `mcp_env` presence again, and
 // this is red.
@@ -78,7 +70,6 @@ func TestASeatHoldsAServerOnlyThroughItsGrant(t *testing.T) {
 		"tracker":  {{"ceo", "seat", ""}},
 		"nobody":   nil,
 		"off":      {{"ceo", "seat", ""}},
-		"work":     {{"ceo", "integration", "jira"}},
 	} {
 		var got []reach
 		for seat := range o.AllRoles() {
@@ -110,10 +101,8 @@ func TestASeatHoldsAServerOnlyThroughItsGrant(t *testing.T) {
 // AN MCP_ENV BLOCK GRANTS NOTHING, and one for a server that does not reach its
 // seat is refused, so a grant that changes fails the write instead of silently
 // dropping a seat's tools: a seat's block, a unit's block reaching none of the
-// unit's own agents, a box listing, and a block for a server reading a vendor
-// credential the seat is not on at. A server turned off is held to the same
-// rule. A block the engine reads by its own name is not a server's alone, so it
-// is left to its own rules. A stored revision carrying one runs and warns.
+// unit's own agents, and a box listing. A server turned off is held to the same
+// rule. A stored revision carrying one runs and warns.
 //
 // Mutation: drop the seat loop of validateMCPAccess, and this is red.
 func TestAnMCPEnvBlockForAServerThatDoesNotReachItsSeatIsRefused(t *testing.T) {
@@ -167,16 +156,6 @@ roles:
   - {name: CEO, handle: ceo}
   - {name: Dev, handle: dev, sandbox: {mcp: {servers: [tracker]}}}
 `, "roles[1].sandbox.mcp.servers[0]"},
-		{"a vendor credential the seat is not on at", `
-name: Acme
-mcp_servers:
-  - name: work
-    command: work-mcp
-    shared: false
-    seat_credentials: [{kind: atlassian, key: WORK_TOKEN}]
-roles:
-  - {name: Dev, handle: dev, mcp_env: {work: {WORK_TOKEN: "${DEV_WORK}"}}}
-`, "roles[0].mcp_env.work"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
@@ -209,14 +188,6 @@ units:
     mcp_env: {tracker: {TOKEN: "${ENG_TRACKER}"}}
     roles:
       - {name: Dev, handle: dev, mcp_env: {tracker: {TOKEN: "${DEV_TRACKER}"}}, sandbox: {mcp: {servers: [notes]}}}
-`)
-	// THE ENGINE'S OWN BLOCK is read by its name whatever the server's grant.
-	mustCompany(t, `
-name: Acme
-mcp_servers:
-  - {name: jira, command: my-tracker-server, shared: false}
-roles:
-  - {name: Dev, handle: dev, mcp_env: {jira: {JIRA_HOST: jira.example.com}}}
 `)
 }
 
@@ -268,26 +239,6 @@ mcp_servers:
 		"mcp_servers[0].access.seats[0]")
 	rejects(t, strings.Replace(granted, "  - name: Eng\n    id: eng\n    roles: [{name: Dev, handle: dev}]\n",
 		"", 1), "mcp_servers[0].access.units[0]")
-}
-
-// A SERVER READING EACH AGENT'S OWN VENDOR CREDENTIAL TAKES NO ACCESS: the
-// integration's lane grants it, and two switches for one grant would disagree.
-// A declared binding and a recognised one alike.
-func TestAServerBoundToAVendorCredentialTakesNoAccess(t *testing.T) {
-	t.Parallel()
-	for _, entry := range []string{
-		"{name: work, command: work-mcp, shared: false, seat_credentials: [{kind: atlassian, key: WORK_TOKEN}], access: {seats: [dev]}}",
-		"{name: board, command: uvx, args: [mcp-atlassian], shared: false, access: {seats: [dev]}}",
-	} {
-		err := rejects(t, "name: Acme\nroles:\n  - {name: Dev, handle: dev}\nmcp_servers:\n  - "+entry+"\n",
-			"mcp_servers[0].access")
-		if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "integrations") {
-			t.Errorf("want a conflict naming the integration lane, got %v", err)
-		}
-	}
-	// SHARED, the same server reads no seat's credential, and takes access.
-	mustCompany(t, "name: Acme\nroles:\n  - {name: Dev, handle: dev}\nmcp_servers:\n"+
-		"  - {name: board, command: uvx, args: [mcp-atlassian], access: {seats: [dev]}}\n")
 }
 
 // A GRANT TO NOBODY IS ADVISED, never refused: the page writes one while a

@@ -4,9 +4,9 @@
  * # Four services
  *
  * A company runs Worklet (the engine's own tracker: projects, tasks, the
- * Inbox's updates and My work) or another tracker in its place, Jira or an app
+ * Inbox's updates and My work) or another tracker in its place, an app
  * a module connects, or none at all; Doclet (the engine's own knowledge base: spaces and pages) or
- * Confluence or such an app, or none; Chatlet (the engine's own rooms) or the chat of
+ * such an app, or none; Chatlet (the engine's own rooms) or the chat of
  * a module it connects, or none; and it hosts its git repositories in Gitlet
  * (the engine's own git host, `code.backend: gitlet`) or does not. The engine resolves which
  * from the company document and hands it to every reader on the org
@@ -202,7 +202,7 @@ export function useCompanyName(turnedAway = false): string {
  * DRAWING AND ASKING DIFFER ON A COLD LOAD. Until the projection lands, a
  * place is drawn as if every service ran ([useServicesRun]), so nothing is
  * hidden on a guess; but a read sent then for a service the company does not
- * run is refused (`unknown_query`), and a tab opened on Jira's company asked
+ * run is refused (`unknown_query`), and a tab opened on a company with another tracker asked
  * the tracker for its inbox, its queue and its projects before it knew. A
  * read waits for the projection instead.
  */

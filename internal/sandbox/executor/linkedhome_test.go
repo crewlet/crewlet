@@ -214,13 +214,12 @@ FAKE_MCP_LIST='{"data":[{"name":"crewlet","status":{"status":"connected"}}]}'`, 
 	},
 	executor.CopilotName: {
 		runner: executor.NewCopilot,
-		// It saves `--experimental` into its settings, through a link, as
-		// Copilot does.
+		// It saves `--experimental` into its settings beside what they hold,
+		// through a link, as Copilot does.
 		stand: standIns(map[string]string{"copilot": `#!/bin/sh
 case " $* " in *" config --list --json"*) while [ "$1" != config ]; do shift; done;; esac
 case "$1" in --version) echo 'GitHub Copilot CLI 1.0.129.'; exit 0;; config) [ "$3" != --json ] || if [ -z "$4" ] && [ -s "$COPILOT_HOME/settings.json" ]; then cat "$COPILOT_HOME/settings.json"; echo; else echo '{}'; fi; exit 0;; esac
-printf '{"experimental":true}' > "$COPILOT_HOME/settings.json"
-` + linkedStart + `s= prev=; for a; do case "$prev" in --session-id) s=$a;; esac; prev=$a; done
+` + copilotSaves + linkedStart + `s= prev=; for a; do case "$prev" in --session-id) s=$a;; esac; prev=$a; done
 p=$COPILOT_HOME/session-state/$s; mkdir -p "$p" && cp "$c/record" "$p/events.jsonl"
 `}),
 		record: "copilot/1.0.129/compacted-after-tools.events.jsonl", summary: "SUMMARY of the scripted steps",

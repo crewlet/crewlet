@@ -61,6 +61,19 @@ func (q Question) Post(ctx context.Context, url, as string, body any, keeps map[
 		Headers: map[string]string{"Content-Type": "application/json"}, Body: []protocol.Piece{{Text: string(text)}}})
 }
 
+// Preparing is the question that stands for putting p on the node before its first run. One
+// that p has no function for takes no time.
+const Preparing = "preparing"
+
+// Prepare does what p has for [Preparing].
+func (p Program) Prepare(ctx context.Context, _ host.Program) error {
+	if prepare := p[Preparing]; prepare != nil {
+		_, err := prepare(ctx, Question{})
+		return err
+	}
+	return nil
+}
+
 // Run runs p as a [host.Host] does a program.
 func (p Program) Run(ctx context.Context, of host.Program, question json.RawMessage, calls protocol.Calls) (json.RawMessage, error) {
 	var asked struct {

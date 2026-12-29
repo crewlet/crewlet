@@ -111,27 +111,6 @@ func TestAPlaceOutsideTheClosedSetIsRefused(t *testing.T) {
 	}
 }
 
-// A PLACE AT A HOST THE COMPANY CONFIGURED READS THE HOST AS THE PERSON: Jira's
-// webhooks open at the company's own site, and at none for a person who may not
-// read which it is. Mutation: build the page from anything but what was read.
-func TestAPlaceAtTheCompanysOwnHostReadsTheHost(t *testing.T) {
-	t.Parallel()
-	answers := map[string]exec.Response{"GET /setup/integrations/jira/places": evals.JSON(map[string]any{
-		"kind": "jira", "values": map[string]any{"site": []string{"acme.atlassian.net"}}, "places": []any{}})}
-	_, got := outsideRig(t, evals.Person("ada", "ada", iam.GrantAdmin), answers,
-		map[string]any{"integration": "jira", "place": "webhooks"})
-	if len(got) != 1 || got[0].URL != "https://acme.atlassian.net/plugins/servlet/webhooks" {
-		t.Fatalf("cards = %+v, want the webhooks page at the company's own site", got)
-	}
-	refused := map[string]exec.Response{"GET /setup/integrations/jira/places": {Status: 403,
-		Body: []byte(`{"error": "forbidden"}`)}}
-	_, got = outsideRig(t, evals.Person("grace", "grace", iam.GrantWorklet), refused,
-		map[string]any{"integration": "jira", "place": "webhooks"})
-	if len(got) != 1 || got[0].Root != "home" {
-		t.Fatalf("a person who may not read the host got %+v, want the vendor's home", got)
-	}
-}
-
 // cloudPlaces is the places route's answer for a company with one Acme Cloud
 // project.
 func cloudPlaces() exec.Response {
