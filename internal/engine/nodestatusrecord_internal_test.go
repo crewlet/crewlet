@@ -43,7 +43,7 @@ func recordedRows(t *testing.T, r coord.NodeStatusRecord) coord.NodeStatusRecord
 
 // everyPart reads every class of a node's status.
 var everyPart = coord.NodeStatusRead{MCP: true, Models: true, Machine: true, BoxPods: true,
-	Errors: true, Alarms: true, Mail: true, Clock: true}
+	Errors: true, Alarms: true, Mail: true, Files: true, Clock: true}
 
 // A DATA NODE'S RECORD SAYS WHAT IT FINDS OF THE COMPANY'S MODELS AND TOOL SERVERS, by name,
 // and its presence only what stands on the node. Before its table has run the record says
@@ -178,6 +178,9 @@ func TestANodesStatusRowsLeaveItsPresenceLease(t *testing.T) {
 	if want := NodeInfra(e.boot); record.Infra.Meta() == nil || !slices.Equal(record.Infra.BrokerServers, want.BrokerServers) ||
 		record.Infra.ObjectsBackend != want.ObjectsBackend || record.Infra.Address != want.Address {
 		t.Errorf("the record says it runs on %+v, want what its file says, %+v", record.Infra, want)
+	}
+	if is := back.Objects.Record(); record.Files == nil || record.Files.Version != is.Version {
+		t.Errorf("the record says of the company's files %+v, want that the node goes by version %d", record.Files, is.Version)
 	}
 
 	// A CLEAN STOP REMOVES IT, rather than leaving it for the age.

@@ -69,7 +69,8 @@ type objectStore struct {
 }
 
 // startObjects builds this node's object store over the stores that the fleet's
-// record names, which [OpenBackends] opened, and follows that record from now on.
+// record names, which [OpenBackends] opened, and follows that record from now on,
+// telling the fleet how far it is ([Engine.filesStatus]).
 //
 // THE MODULES' PACKAGES ARE BUILT HERE because the store is where the company
 // keeps them; an engine with none reads its own folder and the registry.
@@ -87,7 +88,7 @@ func (e *Engine) startObjects(ctx context.Context, storePath string) error {
 		store.LimitRoom(&storageRoom{records: e.backends.Fleet, now: time.Now, clock: e.FleetTime()})
 	}
 	e.objects = &objectStore{store: store, follows: startRunning(ctx, func(ctx context.Context) {
-		e.backends.Objects.Run(ctx, func() {})
+		e.backends.Objects.Run(ctx, e.statusRowsMoved)
 	})}
 	if e.router != nil {
 		e.modules.Rows, e.modules.Objects = e.router.Artifacts(), store

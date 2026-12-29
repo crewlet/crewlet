@@ -2,11 +2,72 @@ package engine
 
 import (
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/nodebudget"
 	"github.com/crewlet/crewlet/internal/nodememory"
+	objwhereabouts "github.com/crewlet/crewlet/internal/objstore/whereabouts"
 )
+
+// WHAT THIS NODE SAYS OF WHERE THE COMPANY'S FILES ARE ([coord.FilesStatus]). Whoever moves them to another store waits until every node that
+// runs can use that one, and until none may still put a file where new ones don't go.
+
+// signedStamp is an instant of this node's own clock, and what it is in the fleet's time.
+type signedStamp struct {
+	at    time.Time
+	stamp fleettime.Deadline
+}
+
+// filesStatus is how far this node is with the fleet's record of them, nil without an object store.
+func (e *Engine) filesStatus() *coord.FilesStatus {
+	if e.backends == nil || e.backends.Objects == nil {
+		return nil
+	}
+	is := e.backends.Objects.State()
+	out := coord.FilesStatus{Version: is.Version, Puts: is.Puts, Signed: e.signedUntil(is.Signed)}
+	for _, store := range is.Unopened {
+		out.Unopened = append(out.Unopened, coord.UnopenedStore{At: store.At, Why: events.Diagnostic(store.Why.Error())})
+	}
+	next := func(u objwhereabouts.Unopened) bool { return u.At == is.NextAt }
+	if is.Next != nil && !slices.ContainsFunc(is.Unopened, next) {
+		if err := e.cantTake(*is.Next); err != nil {
+			out.Unopened = append(out.Unopened, coord.UnopenedStore{At: is.NextAt, Why: events.Diagnostic(err.Error())})
+		}
+	}
+	return &out
+}
+
+// signedUntil is at, until when a client may put a file into a store by itself, in the fleet's time, zero once it has passed. ONE STAMP FOR AN
+// INSTANT: a stamp of each look's own is another each time, and this node's row would be written at every one.
+func (e *Engine) signedUntil(at time.Time) fleettime.Deadline {
+	left := time.Until(at)
+	if left <= 0 {
+		return fleettime.Deadline{}
+	}
+	if held := e.filesSigned.Load(); held != nil && held.at.Equal(at) {
+		return held.stamp
+	}
+	stamp := e.FleetTime().DeadlineIn(left)
+	e.filesSigned.Store(&signedStamp{at: at, stamp: stamp})
+	return stamp
+}
+
+// cantTake is what keeps this node from having the company's files go into next, which it may well have opened, nil for nothing.
+func (e *Engine) cantTake(next coord.ObjectBackend) error {
+	files, err := reachedBy(next, e.boot.Store.Objects)
+	if err != nil {
+		return err
+	}
+	if err := e.apartFromBackups(files); err != nil {
+		return err
+	}
+	return e.memoryHolds(files)
+}
 
 // memoryHolds is what keeps this node from holding the buffers of files beside those of the stores that it has, as it does while the company's
 // files are moved there, nil where its memory keeps its floors with them: its lines sized on the memory that it read as it started, as it sizes

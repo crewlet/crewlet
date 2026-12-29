@@ -526,6 +526,8 @@ type Engine struct {
 	// boxMemory is the room the node has for its boxes and what it sized it by
 	// ([Engine.limitMemory]), nil until its first company's lines are sized.
 	boxMemory atomic.Pointer[boxMemory]
+	// filesSigned is what [Engine.signedUntil] stamped last.
+	filesSigned atomic.Pointer[signedStamp]
 	// questionOnLine is whether a box that Ask Crewlet answers from has the memory that
 	// the node keeps for one ([Engine.roomForQuestion]).
 	questionOnLine atomic.Bool
@@ -2683,6 +2685,10 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// loop, as a forgotten publisher breaks the exclusion; it is the LAST thing
 	// in the constructor, so a later loop cannot start by accident.
 	if !e.mode.Publishes() {
+		// WHAT IT IS, IT SAYS IN EVERY MODE, beside its presence: whoever takes a
+		// server out, keeps fewer copies of the logs or moves the files waits for
+		// each node that runs to say so.
+		e.startStatusRecords(ctx)
 		log.InfoContext(ctx, "maintenance_mode_started",
 			"mode", e.mode, "node", nodeID, "incarnation", e.incarnation,
 			"detail", "the broker and the coordination estate are up and no "+
