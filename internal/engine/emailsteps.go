@@ -274,7 +274,7 @@ func (e *Engine) letterOf(ctx context.Context, emails allEmails, m email.Message
 // as the check compares. Without one that only another server has yet, their words could pass for a source, so
 // the list is brought up to date first. Of what m answers the check can't do without a word.
 func (e *Engine) theirThread(ctx context.Context, emails allEmails, m email.Message) (string, error) {
-	var words strings.Builder
+	var words earlierWords
 	var awaited error
 	f := email.Filter{Thread: m.Thread, Kinds: []email.Kind{email.KindMail}, States: email.LetIn, UpToDate: true}
 	for more := true; more && words.Len() < mailcheck.MaxTheirs; {
@@ -296,19 +296,39 @@ func (e *Engine) theirThread(ctx context.Context, emails allEmails, m email.Mess
 		}
 		more = further && len(page) > 0
 	}
-	return words.String(), awaited
+	if awaited != nil {
+		return "", awaited
+	}
+	return words.all(ctx), nil
 }
 
-// errEarlierAwaited is an email that stands before the one to check, and whose file may come back. It is all that
-// the log says of one that is lost, so it says what follows.
+// errEarlierAwaited is an email that stands before the one to check, and whose file may come back. The log has it
+// as long as the check waits, so it says what follows.
 var errEarlierAwaited = errors.New("an earlier email of the conversation is lost, and the check goes on without it after an hour")
+
+// earlierWords is what a check is shown of the emails that stand before the one to check, and the numbers of
+// those that it goes on without.
+type earlierWords struct {
+	strings.Builder
+	without []string
+}
+
+// all is that for a check which goes on now. THE LOG NAMES WHAT IT GOES ON WITHOUT, once for each check: a try
+// that still waits for another one doesn't come here, and there is one every minute.
+func (w *earlierWords) all(ctx context.Context) string {
+	if len(w.without) > 0 {
+		log.WarnContext(ctx, "email_checked_without_earlier", "earlier", w.without, "detail", "the files of these emails have "+
+			"been gone or damaged for an hour, so a later one of the conversation is checked without them, and the check is told so")
+	}
+	return w.String()
+}
 
 // theirWords adds to words what those emails say, each below the name that its writer gave in it, and none
 // behind the one that makes them so many bytes. ONE WHOSE FILE IS GONE OR DAMAGED HAS AN HOUR TO COME BACK, then
 // the check goes on without it and is told so, unless it is needed. The rest is read meanwhile, so that the
 // hours of all that are lost run at once. ONE THAT IS NOT IN THE BOOK IS NEVER PASSED OVER, since a server that
 // is behind says so of one that it hasn't got yet. Whoever asks again finds one that was erased no more.
-func (e *Engine) theirWords(ctx context.Context, emails allEmails, words *strings.Builder, those []email.Earlier, bytes int,
+func (e *Engine) theirWords(ctx context.Context, emails allEmails, words *earlierWords, those []email.Earlier, bytes int,
 	needed ...uuid.UUID) error {
 
 	var awaited error
@@ -325,6 +345,7 @@ func (e *Engine) theirWords(ctx context.Context, emails allEmails, words *string
 			return err
 		case givenUp:
 			words.WriteString(mailcheck.Lost(m.Name))
+			words.without = append(words.without, m.ID.String())
 		default:
 			awaited = fmt.Errorf("%w: email %s: %w", errEarlierAwaited, m.ID, err)
 		}

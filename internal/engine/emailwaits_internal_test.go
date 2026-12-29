@@ -518,17 +518,17 @@ func TestTheCheckIsToldWhatAnEmailAnswers(t *testing.T) {
 }
 
 // AN EARLIER EMAIL THAT IS LOST KEEPS NO CHECK WAITING FOR LONGER THAN AN HOUR, in either direction. Then the
-// check goes on without it, and is shown below its name that it stood there. THE HOUR RUNS FROM THE FIRST FAILURE
-// until that email can be read again or is erased, however far apart the tries are, for all that are lost at once,
-// and on each server anew. A store that is away begins no such hour and ends none, and one that is erased is
-// never passed over. Nor is the email that is answered.
+// check goes on without it, is shown below its name that it stood there, and the log has its number. THE HOUR RUNS
+// FROM THE FIRST FAILURE until that email can be read again or is erased, however far apart the tries are, for all
+// that are lost at once, and on each server anew. A store that is away begins no such hour and ends none, and one
+// that is erased is never passed over. Nor is the email that is answered.
 //
 // Mutation: go on at once or never, forget the first failure where the tries lie apart or the store goes away, or
 // remember it where the email was read since, take a store that is away or an email that is erased for one that is
 // lost, begin the hour of one behind that of another, on its page or on the next, leave out the remark or the
-// name, or go on without what is answered.
+// name, log nothing, or at each try, or go on without what is answered.
 func TestAnEarlierEmailThatIsLostIsWaitedForForAnHour(t *testing.T) {
-	t.Parallel()
+	logs := captureLogs(t)
 	const emails = 7 // on three pages
 	b := &threeAtATime{sharedBook: newSharedBook()}
 	from, err := mailtext.ParseAddress("dana@client.example")
@@ -594,18 +594,33 @@ func TestAnEarlierEmailThatIsLostIsWaitedForForAnHour(t *testing.T) {
 			return text, nil
 		}
 	}
-	// without is the conversation as a check is shown it that goes on without those.
-	without := func(f fails) string {
+	number := func(i int) string { return next.Joins.Emails[emails-1-i].ID.String() }
+	// without is the conversation as a check is shown it that goes on without those, and the line of the log for it.
+	without := func(f fails) (_ string, lines []string) {
 		var shown strings.Builder
+		var numbers []string
 		for i := emails - 1; i >= 0; i-- {
 			name, text := says(i)
 			if slices.Contains(f.those, i) {
 				shown.WriteString(mailcheck.Lost(name))
+				numbers = append(numbers, number(i))
 			} else {
 				shown.WriteString(mailcheck.Before(name, text))
 			}
 		}
-		return shown.String()
+		if len(numbers) > 0 {
+			lines = []string{fmt.Sprint(numbers)}
+		}
+		return shown.String(), lines
+	}
+	// logged is what each line of the log names, from this one on, that a check goes on without.
+	logged := func(from int) (lines []string) {
+		for _, line := range logs.records(t)[from:] {
+			if line["msg"] == "email_checked_without_earlier" {
+				lines = append(lines, fmt.Sprint(line["earlier"]))
+			}
+		}
+		return lines
 	}
 
 	gone := fmt.Errorf("its file is gone: %w", emaildomain.ErrUnreadable)
@@ -640,17 +655,22 @@ func TestAnEarlierEmailThatIsLostIsWaitedForForAnHour(t *testing.T) {
 				for i, c := range tries {
 					now = now.Add(c.after)
 					loses(c.fails)
-					want, why := "", c.why
+					want, lines, why := "", []string(nil), c.why
 					if c.goes {
-						want, why = without(c.fails), nil
+						want, lines = without(c.fails)
+						why = nil
 					}
+					from := len(logs.records(t))
 					if shown, err := check(e); shown != want || !errors.Is(err, why) {
 						t.Errorf("at try %d the check is shown %q, want %q, and waits for %v, want %v", i+1, shown, want, err, why)
 					}
+					if got := logged(from); !slices.Equal(got, lines) {
+						t.Errorf("at try %d the log says that a check goes on without %q, want %q", i+1, got, lines)
+					}
 				}
 				loses(one)
-				if shown, err := check(starts()); !errors.Is(err, gone) {
-					t.Errorf("a server that has just started goes on at once with %q: %v", shown, err)
+				if shown, err := check(starts()); !errors.Is(err, gone) || !strings.Contains(err.Error(), number(1)) {
+					t.Errorf("a server that has just started goes on at once with %q, or doesn't say which email it waits for: %v", shown, err)
 				}
 			})
 		}
