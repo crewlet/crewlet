@@ -147,9 +147,10 @@ type history struct {
 	ours  map[uuid.UUID]*sent
 	went  map[string]int // of a day, how many emails of ours went out for the first time
 	outs  map[string]int // and how many of them went to an outsider who had written
-	// judged is of a day which letters a server had judged, each with how often emails were deleted before:
-	// one that comes again after that is a new one for the book.
+	// judged is of a day which letters a server had judged, and counted which of them a budget ever had, each with
+	// how often emails were deleted before: one that comes again after that is a new one for the book.
 	judged  map[string]map[[2]int]bool
+	counted map[[2]int]bool
 	deleted int
 	had     map[uuid.UUID]time.Time // when an agent first had an outsider's email
 
@@ -255,7 +256,7 @@ func newHistory(w *world, busier bool) *history {
 	h := &history{world: w, on: true, paused: map[string]bool{}, removed: map[string]time.Time{},
 		worked: map[string]bool{}, runs: map[string]*run{}, texts: map[string]text{}, taken: map[uuid.UUID]*taken{},
 		ours: map[uuid.UUID]*sent{}, went: map[string]int{}, outs: map[string]int{}, judged: map[string]map[[2]int]bool{},
-		had: map[uuid.UUID]time.Time{}, before: map[uuid.UUID]email.Message{}}
+		counted: map[[2]int]bool{}, had: map[uuid.UUID]time.Time{}, before: map[uuid.UUID]email.Message{}}
 	if busier { // so that a writer and a domain come to their own limits before the company does
 		w.set(func(l *book.Limits) { l.Received, l.Sent = day(80), day(60) })
 		return h
@@ -462,10 +463,17 @@ func (h *history) bring(l *letter, to []email.Target, server int) bool {
 			if h.judged[h.today()] == nil {
 				h.judged[h.today()] = map[[2]int]bool{}
 			}
-			h.judged[h.today()][[2]int{l.n, h.deleted}] = true
+			is, before := [2]int{l.n, h.deleted}, h.used("", book.CounterReceived, "day").Used
+			h.judged[h.today()][is] = true
 			s, err := h.book.Take(h.Context(), a)
 			h.mine(err, "take")
 			h.tell("server %d takes email %d, its sender still there: %v: %s", server+1, l.n, !a.Gone, words(s))
+			if h.used("", book.CounterReceived, "day").Used > before {
+				if h.counted[is] && len(a.Looks) == 0 {
+					h.breaks("email %d has the word that it was counted for, and counts once more", l.n)
+				}
+				h.counted[is] = true
+			}
 			h.shutOut(l, s)
 			h.wasTaken(l, to[0].Agent, s)
 			return answer(s)
