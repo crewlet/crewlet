@@ -351,8 +351,8 @@ func (e *Engine) emailSendingShut() error {
 func (e *Engine) emailMayLeave() bool { return e.emailSendingShut() == nil }
 
 // emailForbidden is why no email may leave this server now, whatever its way out. ONE THAT ANOTHER
-// SERVER HAS AGREED TO TAKE ASKS NO MORE THAN THAT: it is through already where the next one may be
-// turned away, as at a relay that takes so many logins at once and no more, or finds no way.
+// SERVER HAS AGREED TO TAKE ASKS NO MORE THAN THAT: it is through already where the next one may find
+// no way, or be turned away, as at a relay that takes so many logins at once and no more.
 func (e *Engine) emailForbidden() error {
 	if err := e.emailOn(); err != nil {
 		return err

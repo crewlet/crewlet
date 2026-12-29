@@ -339,9 +339,10 @@ func emailAnswer(answers []coord.MailTest, name string) coord.MailTest {
 // testEmailNames is the test `dns_answers`: whether a DNS server of this machine can find a name, asked as the door
 // and a delivery ask it ([mailserver.Names]). ANY ANSWER IS ONE, also that there is no such name.
 //
-// A NEW NAME EACH TIME, below the domain of one of the witnesses and then of the other. What a DNS server has in its
-// cache, or is itself in charge of, it goes on saying while the line behind it is down and it finds nobody who
-// writes: the company's own domain first of all, so that is not asked for.
+// A NEW NAME EACH TIME, below the domain of one of the witnesses. A DNS server goes on saying what it has in its
+// cache, or is itself in charge of, while the line behind it is down and it finds nobody else, and the company's own
+// domain is the first of these. Below the other's as well, since the DNS servers of one can be out of reach alone, or
+// be taken for dead for a while after an outage.
 func (e *Engine) testEmailNames(ctx context.Context) coord.MailTest {
 	names, asked := e.emailOutside().names, time.Time{}
 	answered := slices.ContainsFunc(emailWitnesses[:], func(w emailProvider) bool {
