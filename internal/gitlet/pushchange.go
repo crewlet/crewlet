@@ -43,8 +43,8 @@ func ChangeOptionKeys() []string {
 
 // ChangeOption is the change a push's options ask for: proposed beside the
 // push ([Proposal.Change]) and carried by the entry that opens it
-// ([PushEntry.Change]). BASE FORMAT, as that field is: every field rides it
-// and takes no row of its own.
+// ([PushEntry.Change]). BASE FORMAT, as that field is, but for what a later
+// build added ([versionedFields]).
 type ChangeOption struct {
 	// Target is the branch the change proposes into, as a ref. A proposal
 	// leaves it empty for the repository's default branch, which its decide
@@ -62,6 +62,9 @@ type ChangeOption struct {
 	// revert_change's build alone (an engine write's push), never by a push's
 	// options; kept on code_changes.reverts.
 	Reverts int64 `json:"reverts,omitempty"`
+	// TitleFromOutside is [ChangeOpen.TitleFromOutside], stamped by the push's
+	// decide ([pushOpen]).
+	TitleFromOutside bool `json:"title_from_outside,omitempty"`
 }
 
 // ParseChangeOptions reads the change a push's options ask for, in the order
@@ -201,6 +204,7 @@ func (o *ChangeOption) measured() *ChangeOption {
 	if m.Title == "" {
 		m.Title = strings.Repeat("<", MaxChangeTitleBytes)
 	}
+	m.TitleFromOutside = true // as its decide may stamp it
 	return &m
 }
 
@@ -286,6 +290,7 @@ func pushOpen(p Proposal, cmds []Command, w *working, book *changeBook, repo pus
 	}
 	opened := *p.Change
 	opened.Target = target
+	_, opened.TitleFromOutside = p.WrittenFor.Carrier().OutsidersWords()
 	return &opened, &ChangeAnswer{ChangeID: PushChangeID(p.PushID), Opened: true}
 }
 

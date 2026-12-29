@@ -187,6 +187,28 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			EntryID: "0190f3c4-0000-7000-8000-0000000000e1", Reason: gitlet.EjectCheckFailed, Checks: []string{"e2e"},
 			TestedIn: &gitlet.EjectionTrain{CandidateID: "0190f3c4-0000-7000-8000-0000000000d1",
 				BaseOID: oidOf("A"), CommitOID: oidOf("M")}}}}
+	case "Mutation.TitleFromOutside", "ChangeRouting.TitleFromOutside":
+		// A TITLE THAT AN AGENT WROTE AT WORK WITH AN OUTSIDER'S WORDS, and a
+		// later record about the change that carries it.
+		title := "Send the drawings"
+		edit := gitlet.ChangeEdit{RepoID: repo, ChangeID: change, By: gitlet.Principal{Kind: gitlet.PrincipalAgent, Seat: "dev"},
+			Title: &title, TitleFromOutside: true}
+		if field.Name == "ChangeRouting.TitleFromOutside" {
+			edit.TitleFromOutside = false
+			edit.Routing = &gitlet.ChangeRouting{ChangeID: change, RepoName: "web", Title: title, TitleFromOutside: true}
+		}
+		op, payload = gitlet.OpChangeEdit, edit
+	case "ChangeOption.TitleFromOutside", "PushEntry.Routing.TitleFromOutside":
+		// THE SAME OF A CHANGE THAT A PUSH OPENS.
+		entry.Commands = []gitlet.Command{{Ref: "refs/heads/feature", Old: gitlet.ZeroOID, New: oidOf("B"),
+			Result: gitlet.ResultOK}}
+		if field.Name == "ChangeOption.TitleFromOutside" {
+			entry.Change = &gitlet.ChangeOption{Target: mainRef, Title: "Send the drawings", TitleFromOutside: true}
+		} else {
+			entry.Routing = []gitlet.ChangeRouting{{ChangeID: change, RepoName: "web", Title: "Send the drawings",
+				TitleFromOutside: true}}
+		}
+		op, payload = gitlet.OpPush, gitlet.PushBatch{RepoID: repo, Pushes: []gitlet.PushEntry{entry}}
 	case "ChangeOption.Reverts":
 		// A REVERT'S PUSH: its new branch opens the change that reverts change 1.
 		entry.Commands = []gitlet.Command{{Ref: "refs/heads/revert-1", Old: gitlet.ZeroOID, New: oidOf("B"),
