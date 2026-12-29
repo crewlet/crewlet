@@ -25,7 +25,7 @@ import (
 // broker. Two nodes run through that, over a broker of its own; one of them had read an email that the copy lacks and stops
 // email for it. Once it is evicted, nothing but the stop keeps the other from sending what it knows nothing of.
 //
-// Mutations: take the stop off the store only while this node writes no email, or leave it to the watch.
+// Mutation: take the stop off the store only while this node writes no email.
 func TestTheStopReachesANodeThatRanThroughItsBrokersReturn(t *testing.T) {
 	t.Parallel()
 	srv, cfg, keys := externaltest.Start(t, queue.MaxPayloadBytes), parseCompany(t, emailSettingsDoc(50)), testBootstrap(t).Secrets
