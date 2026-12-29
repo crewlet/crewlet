@@ -34,9 +34,9 @@ func (empty) Rows(book.Pick) ([]book.Row, error) { return nil, nil }
 // A LIMIT THAT NOBODY GAVE IS NOT ONE THAT NOBODY SET. The zero value of Limits has no
 // ceiling, no clock and no room, and every verb refuses it, and each field that is missing,
 // before it reads the book. So it does with a domain that is written in a second way, by the name
-// of the field. Only the end of a step needs neither the domain nor the space to begin with.
+// of the field. THE END OF A STEP NEEDS THE CLOCK ALONE, whatever else is missing or wrong.
 //
-// Mutation: pass over the domain in Validate, or ask an end for the domain or the space.
+// Mutation: pass over the domain in Validate, or hold an end to more or to less than the clock.
 func TestNoDecisionIsMadeWithoutItsLimits(t *testing.T) {
 	t.Parallel()
 	whole := book.Limits{Now: time.Date(2026, 12, 7, 9, 0, 0, 0, time.UTC), Domain: "agents.example.com", Space: 1 << 30,
@@ -65,8 +65,12 @@ func TestNoDecisionIsMadeWithoutItsLimits(t *testing.T) {
 		"due":   func(l book.Limits) error { _, err := book.Due(v, l, email.Ripe{Most: 1}); return err },
 		"claim": func(l book.Limits) error { _, _, err := book.Claim(v, l, email.Message{ID: id}, "a"); return err },
 		"ahead": func(l book.Limits) error { _, err := book.Ahead(v, l, id, "a"); return err },
-		"end":   func(l book.Limits) error { _, err := book.End(v, l, id, "a", email.Outcome{}); return err },
 		"used":  func(l book.Limits) error { _, err := book.Used(v, l); return err },
+	}
+	// ends is whether an end gets as far as the book, which says that there is no such email.
+	ends := func(l book.Limits) bool {
+		_, err := book.End(empty{}, l, id, "a", email.Outcome{})
+		return errors.Is(err, email.ErrLost)
 	}
 	for missing, without := range map[string]func(l *book.Limits){
 		"everything":           func(l *book.Limits) { *l = book.Limits{} },
@@ -84,6 +88,9 @@ func TestNoDecisionIsMadeWithoutItsLimits(t *testing.T) {
 				t.Errorf("%s without %s: %v", name, missing, err)
 			}
 		}
+		if ends(l) == l.Now.IsZero() {
+			t.Errorf("an end without %s gets as far as the book: %t", missing, ends(l))
+		}
 	}
 	for _, domain := range []string{"Agents.Example.com", "agents.example.com.", "agents", " "} {
 		l := whole
@@ -92,6 +99,9 @@ func TestNoDecisionIsMadeWithoutItsLimits(t *testing.T) {
 			if err := verb(l); err == nil || !strings.Contains(err.Error(), "Limits.Domain") {
 				t.Errorf("%s with the domain %q: %v, want it refused by its name", name, domain, err)
 			}
+		}
+		if !ends(l) {
+			t.Errorf("an end with the domain %q doesn't get as far as the book", domain)
 		}
 	}
 	nowhere, unsized := whole, whole
@@ -106,8 +116,7 @@ func TestNoDecisionIsMadeWithoutItsLimits(t *testing.T) {
 			t.Errorf("%s without the space: %v", name, err)
 		}
 	}
-	nowhere.Space = 0
-	if _, err := book.End(empty{}, nowhere, id, "a", email.Outcome{}); !errors.Is(err, email.ErrLost) {
-		t.Errorf("end without either: %v, want that there is no such email", err)
+	if !ends(book.Limits{Now: whole.Now}) {
+		t.Error("an end with the clock alone doesn't get as far as the book")
 	}
 }

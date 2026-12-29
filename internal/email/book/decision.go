@@ -29,19 +29,18 @@ type decision struct {
 	gone  []uuid.UUID
 }
 
-var errNoDomain = errors.New("book: Limits.Domain is not set: an email of ours needs what stands behind the @")
-
-// decide begins a decision, once l says all that it needs. AN END SAYS WHAT HAS HAPPENED, whatever
-// the settings are now: one that was refused would have the same email sent a second time. So it
-// needs no space, and a domain only where it writes the fixed sentence ([decision.sentence]).
+// decide begins a decision, once l says all that it needs. AN END NEEDS THE CLOCK ALONE, whatever is
+// wrong with the settings by then: one that was refused would have an email that arrived sent a second
+// time. What the fixed sentence needs besides, [decision.sentence] asks for.
 func decide(v View, l Limits, by Verb) (*decision, error) {
 	err := l.Validate()
 	switch {
+	case by == VerbEnd && !l.Now.IsZero():
 	case err != nil:
 		return nil, err
 	case l.Domain == "" && slices.Contains([]Verb{VerbTake, VerbWrite, VerbClaim}, by):
-		return nil, errNoDomain
-	case l.Space <= 0 && by != VerbEnd:
+		return nil, l.hasDomain()
+	case l.Space <= 0:
 		return nil, errors.New("book: Limits.Space is not set: how many bytes the files of all emails may take")
 	}
 	return begin(v, l, by), nil
