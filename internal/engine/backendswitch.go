@@ -84,8 +84,8 @@ func (s backendSwitch) detail() string {
 
 // backendSwitches is every choice c makes that a runtime built with b does not
 // serve: a change of WHETHER a half is native, the one thing the runtime was
-// built around. Moving between two vendors (jira to none) is not one, since a
-// vendor's parser is rebuilt live by its reconciler. In a fixed order:
+// built around. Moving between two that are not (a connection to none) is not
+// one, since a connection's parser is rebuilt live ([Engine.reconcileModules]). In a fixed order:
 // tracker, knowledge, chat, then Gitlet, whose axis names no vendor, so any
 // change of it is one. PURE, so the rule is tested without an engine;
 // [Engine.sayBackendSwitches] says each.

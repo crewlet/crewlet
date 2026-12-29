@@ -92,6 +92,11 @@ func (s *Service) moduleSeats(roster *org.Organization, c *connection.Connection
 				Steps: c.Steps(handle, s.resolve), Announce: c.Announce(handle, s.resolve), Kept: c.Kept(handle, s.resolve),
 			},
 		}
+		if !c.Made {
+			// Nothing reads what an agent holds for an app the company is not
+			// connected to.
+			state.Satisfied, state.Detail = false, "Waiting for "+c.Module.Title+" to be connected"
+		}
 		if s.webhookBase != "" && state.InboundPath != "" {
 			state.PublicURL = s.webhookBase + state.InboundPath
 		}
@@ -232,12 +237,12 @@ func (s ToolState) installed() string {
 	return s.Module.Name
 }
 
-// ingress says who keeps the address kind's events arrive at.
-func ingress(kind integration.Kind, state ToolState) integration.Ingress {
-	if state.Module != nil {
-		return state.Module.of.Ingress()
+// ingress says who keeps the address the integration's events arrive at.
+func (s ToolState) ingress() integration.Ingress {
+	if s.Module != nil {
+		return s.Module.of.Ingress()
 	}
-	return kind.Ingress()
+	return integration.IngressNone
 }
 
 // refuseUnread answers for a module this node has not read yet, which works

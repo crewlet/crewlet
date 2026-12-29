@@ -33,9 +33,8 @@ const (
 	RecoveryCodeCount = 10
 
 	// recoveryBytes is the entropy per code: 16 bytes, base32-encoded to
-	// 26 characters. That is the same floor the webhook shared token uses
-	// and for the same reason — it is what this engine's own mint hands
-	// out, so an operator who took the offered value is above it.
+	// 26 characters. That is the length of the webhook shared token's floor,
+	// and past guessing for the same reason.
 	recoveryBytes = 16
 )
 

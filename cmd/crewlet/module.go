@@ -256,7 +256,9 @@ func section(w io.Writer, title string, lines []string) {
 	}
 	fmt.Fprintf(w, "\n%s\n", title)
 	for _, line := range lines {
-		fmt.Fprintf(w, "  %s\n", line)
+		// ONE LINE EACH, whatever breaks a module's own words have in its file.
+		text := strings.TrimLeft(line, " ")
+		fmt.Fprintf(w, "  %s%s\n", line[:len(line)-len(text)], strings.Join(strings.Fields(text), " "))
 	}
 }
 

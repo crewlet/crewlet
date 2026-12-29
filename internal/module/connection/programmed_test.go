@@ -550,7 +550,7 @@ func TestTheModuleSaysWhoAnAgentWorksAs(t *testing.T) {
 				t.Fatal(err)
 			}
 			offer, err := session.Options(t.Context(), "desk")
-			if err != nil || seataccess.UnreadOffers(c, "desk", false)["desk"].Identity != seataccess.IdentityMode(want) ||
+			if err != nil || seataccess.UnreadOffers(c, "desk")["desk"].Identity != seataccess.IdentityMode(want) ||
 				offer.OwnUnavailable != "Acme has no seat left" {
 				t.Errorf("%s: the tab is offered %+v, %v", use, offer, err)
 			}

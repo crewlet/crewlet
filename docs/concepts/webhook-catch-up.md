@@ -4,7 +4,6 @@ Webhooks reach the engine directly, and nothing in front of it stores them. A de
 
 | Vendor | Sends a failed delivery again on its own | Keeps a delivery it can send again | What the engine does |
 |---|---|---|---|
-| Jira | Yes | No | Nothing more is needed |
 | The app of an [installed module](../getting-started/configuration.md#connecting-an-installed-module) | It depends on the app | As long as the module says (`webhook.missed`), a week at most | Where the module says so, has its program ask the app to send it again, once a node is ready, and reports an address the app may have stopped sending to ([below](#an-app-that-stops-sending-events)) |
 
 The decision and why the alternatives were rejected are in [ADR-0193](../../adr/0193-a-node-that-begins-to-serve-has-what-failed-sent-again.md).

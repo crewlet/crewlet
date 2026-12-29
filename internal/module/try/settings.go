@@ -12,7 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/words"
 )
 
-// Kit is what runs a module's program without an engine.
+// Kit is what tests a module's program without an engine.
 const Kit = "the test kit of the module library, moduletest (docs/guides/writing-an-integration.md, \"Test it\")"
 
 // Settings are the answers of a module's forms that an author gives, by their places
@@ -21,8 +21,9 @@ type Settings struct {
 	of     *module.Definition
 	values map[string]any
 
-	// asked are the places that something asked for and nobody gave, in order.
-	asked []string
+	// asked are the places that something asked for and nobody gave, in order, and untold
+	// those that only the program would be told of.
+	asked, untold []string
 }
 
 // Read holds each NAME=VALUE to the form of d that it is of.
@@ -111,19 +112,24 @@ func (s *Settings) party(half string) (*module.Definition, *module.Party) {
 
 // stored is what the engine would hold for a place, for the one agent there is.
 func (s *Settings) stored(_ context.Context, agent, place string) (any, bool, error) {
-	switch {
-	case place == "agent.handle", place == "agent.name":
-		return agent, true, nil
-	case s.of.IsGiven(place):
-		if v, ok := s.of.Given(place, nil, nil, nil); ok {
-			return v, true, nil
-		}
-	}
-	v, ok := s.values[place]
+	v, ok := s.held(agent, place)
 	if !ok && !slices.Contains(s.asked, place) {
 		s.asked = append(s.asked, place)
 	}
 	return v, ok, nil
+}
+
+func (s *Settings) held(agent, place string) (any, bool) {
+	switch {
+	case place == "agent.handle", place == "agent.name":
+		return agent, true
+	case s.of.IsGiven(place):
+		if v, ok := s.of.Given(place, nil, nil, nil); ok {
+			return v, true
+		}
+	}
+	v, ok := s.values[place]
+	return v, ok
 }
 
 // based is [Settings.stored] for the connection that a product rests on.
@@ -142,9 +148,12 @@ func (s *Settings) text(ctx context.Context, place string) (string, bool, error)
 
 // lacking are the settings of places that were asked for, that a company has to answer and
 // that nobody gave.
-func (s *Settings) lacking() []string {
+func (s *Settings) lacking() []string { return s.wanted(s.asked) }
+
+// wanted are those of places that a company has to answer, or that are kept for it.
+func (s *Settings) wanted(places []string) []string {
 	var out []string
-	for _, place := range s.asked {
+	for _, place := range places {
 		half, name, _ := strings.Cut(place, ".")
 		of, _ := s.party(half)
 		if of == nil {

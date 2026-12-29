@@ -312,8 +312,8 @@ func TestAWritingSyncRecordsTheVendorsNamesForTheGrant(t *testing.T) {
 	h := newHarness()
 	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "c"}), nil)
 	words := h.record(t).Lanes[robots].Words
-	if words == nil || len(words.Levels) != 1 || words.Levels[0].ID != "c" || words.Levels[0].Name != "C" ||
-		words.Levels[0].Administers {
+	if words == nil || words.Level == nil || words.Level.ID != "c" || words.Level.Name != "C" ||
+		words.Level.Administers {
 		t.Fatalf("words = %+v, want the vendor's name for level c alone", words)
 	}
 	if _, err := seataccess.Sync(t.Context(), seataccess.SyncInput{Vendor: h.v,
@@ -322,11 +322,11 @@ func TestAWritingSyncRecordsTheVendorsNamesForTheGrant(t *testing.T) {
 		Ledger: h.ledger, Now: func() time.Time { return at.Add(time.Minute) }}); err != nil {
 		t.Fatalf("Sync: %v", err)
 	}
-	if kept := h.record(t).Lanes[robots].Words; kept == nil || kept.Levels[0].Name != "C" {
+	if kept := h.record(t).Lanes[robots].Words; kept == nil || kept.Level == nil || kept.Level.Name != "C" {
 		t.Fatalf("a dry run left words %+v, want the writing sync's kept", kept)
 	}
 	h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "b"}), nil)
-	if moved := h.record(t).Lanes[robots].Words; moved == nil || moved.Levels[0].Name != "B" {
+	if moved := h.record(t).Lanes[robots].Words; moved == nil || moved.Level == nil || moved.Level.Name != "B" {
 		t.Fatalf("after the level moved, words = %+v, want level b's name", moved)
 	}
 }
@@ -545,6 +545,142 @@ func TestALookSeesWhatWasMendedAtTheVendor(t *testing.T) {
 			}
 			if got := h.record(t).Lanes[robots].Sync; got.Outcome != seataccess.OutcomeOK || got.Error != nil || !got.At.Equal(at) {
 				t.Errorf("the row has %+v, want nothing left of the failure and its instant kept", got)
+			}
+		})
+	}
+}
+
+// AN AGENT THAT IS OFF is mended at the vendor as one that is on is: what was refused is
+// over once nothing is left to do there. What stays is a credential that could not be
+// taken back, whose sealed value no vendor shows, until a writing sync has cleared it.
+//
+// Mutation: ask that the lane is on, and the first two stay refused; count every failure as
+// one the vendor shows, and the last two are called done with the key still sealed.
+func TestALookSeesWhatWasMendedForAnAgentThatIsOff(t *testing.T) {
+	t.Parallel()
+	on := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
+	off := company(&config.RoleConnection{Enabled: no(), Level: "a"})
+	refusal := &seataccess.Refusal{Said: "Only an owner may", Remedy: "Do it there", Actor: seataccess.ByYou}
+	for name, tc := range map[string]struct {
+		breaks func(t *testing.T, h *harness)
+		stays  bool
+	}{
+		"an account that was not turned off is deleted there": {func(t *testing.T, h *harness) {
+			h.sync(t, on, nil)
+			h.v.Refuse[seataccess.OpDisable] = refusal
+			h.sync(t, off, nil)
+			h.v.Delete("sre")
+		}, false},
+		"an account that was never made is not wanted now": {func(t *testing.T, h *harness) {
+			h.v.Refuse[seataccess.OpCreate] = refusal
+			h.sync(t, on, nil)
+		}, false},
+		"a key that was not taken back, its account deleted there": {func(t *testing.T, h *harness) {
+			h.sync(t, on, nil)
+			h.v.Refuse[seataccess.OpRevoke] = refusal
+			h.sync(t, off, nil)
+			h.v.Delete("sre")
+		}, true},
+		"a sealed key that was not cleared": {func(t *testing.T, h *harness) {
+			h.sync(t, on, nil)
+			h.v.Delete("sre")
+			h.sink.FailForget = errors.New("store unavailable")
+			h.sync(t, off, nil)
+			h.sink.FailForget = nil
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness()
+			tc.breaks(t, h)
+			if got := h.record(t).Lanes[robots].Sync; got.Outcome != seataccess.OutcomeFailed {
+				t.Fatalf("the writing sync ended as %+v, want a failure", got)
+			}
+			if got := h.look(t, off); (len(got) != 0) != tc.stays {
+				t.Errorf("a look says %+v, want something: %t", got, tc.stays)
+			}
+			if got := h.record(t).Lanes[robots].Sync.Outcome == seataccess.OutcomeFailed; got != tc.stays {
+				t.Errorf("the row reads refused: %t, want %t", got, tc.stays)
+			}
+			h.sync(t, off, nil)
+			if _, sealed := h.sink.Held("ROBOTS_APP_KEY_SRE"); sealed {
+				t.Error("the sync after the look left the key sealed")
+			}
+			if got := h.look(t, off); len(got) != 0 {
+				t.Errorf("a look says %+v once the key is cleared", got)
+			}
+		})
+	}
+}
+
+// A LOOK CLOSES NO RECORD, since it clears no sealed value: the next writing sync still
+// finds the dead key of an account that is gone, whether its agent is off or has left.
+//
+// Mutation: let a dry run close the record, and the key stays sealed for good.
+func TestALookLeavesADeadKeyToTheNextSync(t *testing.T) {
+	t.Parallel()
+	left := company(nil)
+	left.Roles = left.Roles[1:]
+	for name, c := range map[string]*config.Company{
+		"the agent is off":               company(&config.RoleConnection{Enabled: no(), Level: "a"}),
+		"the agent has left the company": left,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness()
+			h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
+			h.v.Delete("sre")
+			h.look(t, c)
+			if rec := h.record(t); !rec.Held() || rec.Credential == nil {
+				t.Errorf("a look left the record as %+v, want its account held and its key named", rec)
+			}
+			h.sync(t, c, nil)
+			if !slices.Contains(h.sink.Forgotten, "ROBOTS_APP_KEY_SRE") {
+				t.Errorf("forgotten = %v, want the dead key cleared by the sync after the look", h.sink.Forgotten)
+			}
+		})
+	}
+}
+
+// A LOOK BETWEEN TWO SYNCS IS ONE MORE PASS OF THE SAME WAIT: the integration's phase, who
+// it waits for and when it is asked next are what a writing sync in the look's place leaves.
+//
+// Mutation: have a look say nothing of the agent, and it reads as ready until the next sync,
+// whose wait then begins anew.
+func TestALookBetweenTwoSyncsKeepsTheIntegrationsWait(t *testing.T) {
+	t.Parallel()
+	on := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
+	for name, set := range map[string]func(*harness){
+		"it waits for a person": func(h *harness) {
+			h.v.Wait[seataccess.OpCreate] = &seataccess.Waiting{Detail: "Fill in its key"}
+		},
+		"the vendor refused it": func(h *harness) {
+			h.v.Refuse[seataccess.OpCreate] = &seataccess.Refusal{Said: "No seats left", Actor: seataccess.ByYou}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			passes := func(second func(h *harness) []integration.Finding) (states []integration.State, waits []time.Duration) {
+				h := newHarness()
+				set(h)
+				write := func(h *harness) []integration.Finding { return h.sync(t, on, nil).Findings }
+				var state integration.State
+				for _, pass := range []func(*harness) []integration.Finding{write, second, write} {
+					state, _ = integration.Observe(state, robotsKind, pass(h), nil, at)
+					states = append(states, state)
+					waits = append(waits, integration.DefaultSchedule.Next(state.Report, state.Attempts))
+				}
+				return states, waits
+			}
+			looked, waits := passes(func(h *harness) []integration.Finding { return h.look(t, on) })
+			synced, want := passes(func(h *harness) []integration.Finding { return h.sync(t, on, nil).Findings })
+			for i, state := range looked {
+				if state.Report.Phase == integration.PhaseReady {
+					t.Errorf("after pass %d the integration is ready while its agent waits", i+1)
+				}
+			}
+			if !reflect.DeepEqual(looked, synced) || !slices.Equal(waits, want) {
+				t.Errorf("with a look between: %+v, waits %v\nwith syncs alone: %+v, waits %v", looked, waits, synced, want)
 			}
 		})
 	}
@@ -914,47 +1050,26 @@ func TestASeatTheVendorCouldNotReadFaultsAlone(t *testing.T) {
 	}
 }
 
-// A FINDING NAMES ITS LANE ONLY WHERE THE KIND HAS SEVERAL: the robots' one
-// lane is the integration the list already names, and Jira is one of the two
-// products an Atlassian account is granted.
-func TestSyncNamesTheLaneOnlyWhereTheKindHasSeveral(t *testing.T) {
+// A FINDING IS THE VENDOR'S SENTENCE ALONE, since the list it is drawn in already names
+// the integration.
+func TestAFindingIsTheVendorsSentenceAlone(t *testing.T) {
 	t.Parallel()
-	refusal := func() *seataccess.Refusal {
-		return &seataccess.Refusal{Said: "the key may not manage users", Actor: seataccess.ByYou}
-	}
 	h := newHarness()
-	h.v.Refuse[seataccess.OpCreate] = refusal()
+	h.v.Refuse[seataccess.OpCreate] = &seataccess.Refusal{Said: "the key may not manage users", Actor: seataccess.ByYou}
 	report := h.sync(t, company(&config.RoleConnection{Enabled: yes(), Level: "a"}), nil)
 	if len(report.Findings) != 1 || report.Findings[0].Detail != "the key may not manage users" {
 		t.Fatalf("findings = %+v, want the vendor's sentence alone", report.Findings)
-	}
-
-	v := seataccesstest.NewVendor(integration.KindAtlassian, "TOKEN", "EMAIL")
-	v.Refuse[seataccess.OpCreate] = refusal()
-	c := &config.Company{Name: "Acme", Roles: []config.Role{{
-		Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: yes(), ProjectRole: "a"}},
-	}}}
-	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
-		Fleet:  fleettime.New(func() time.Time { return at }, nil),
-		Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: seataccesstest.NewLedger(),
-		Sink: seataccesstest.NewSink(), Pass: "pass-1", By: "reconcile loop", Now: func() time.Time { return at },
-	})
-	if err != nil {
-		t.Fatalf("Sync: %v", err)
-	}
-	if len(report.Findings) != 1 || report.Findings[0].Detail != "Jira: the key may not manage users" {
-		t.Fatalf("findings = %+v, want the sentence led by its lane", report.Findings)
 	}
 }
 
 // A GRANT ITS VENDOR IS STILL APPLYING HOLDS THE TOOL, NEVER THE SYNC. The sync
 // ends OK with no finding, since a waiting sync means a person's step; the
 // lane's record keeps the settling, fleet-wide; the tool reads waiting with
-// its reason until the settling ends and live after; and the first sync past
+// its reason until the settling ends and builtin after; and the first sync past
 // its end clears it from the record.
 //
 // Mutation: record the settling as a Waiting, and the sync raises the approval
-// finding; drop it from the record, or ToolOf's check, and the tool reads live.
+// finding; drop it from the record, or ToolOf's check, and the tool reads builtin.
 func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 	t.Parallel()
 	h := newHarness()
@@ -962,9 +1077,6 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 	until := at.Add(10 * time.Minute)
 	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{seataccess.OpCreate: {Reason: why, Until: until}}
 	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
-	c.MCPServers = []config.MCPServer{{Name: "tracker", Transport: config.TransportHTTP,
-		URL: "https://mcp.example.com/", Shared: org.Off(),
-		SeatCredentials: []config.SeatCredential{{Kind: "atlassian", Key: "Authorization"}}}}
 	if report := h.sync(t, c, nil); len(report.Findings) != 0 {
 		t.Fatalf("findings = %+v, want none: nobody owes a step", report.Findings)
 	}
@@ -980,11 +1092,9 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 		reason string
 	}{
 		"while it settles":    {at, seataccess.ToolWaiting, why},
-		"once it has settled": {until, seataccess.ToolLive, ""},
+		"once it has settled": {until, seataccess.ToolBuiltin, ""},
 	} {
-		// READ AS JIRA'S, whose tool is a server's here: a module's is
-		// always the engine's own.
-		tool, reason := seataccess.ToolOf(c, seataccess.LaneJira, want, lane.Observed, lane.Settling, fleetAt(tc.now))
+		tool, reason := seataccess.ToolOf(c, robots, want, lane.Observed, lane.Settling, fleetAt(tc.now))
 		if tool != tc.tool || reason != tc.reason {
 			t.Errorf("%s: tool %q (%q), want %q (%q)", name, tool, reason, tc.tool, tc.reason)
 		}
@@ -1017,13 +1127,11 @@ func TestASeatWhoseAccessOutgrowsItsLedgerRecordIsNotSynced(t *testing.T) {
 	for i := range projects {
 		projects[i] = fmt.Sprintf("P%063d", i)
 	}
-	v := seataccesstest.NewVendor(integration.KindAtlassian, "TOKEN", "EMAIL")
-	v.Levels[seataccess.LaneJira] = []seataccess.Level{{ID: "30", Name: "Developer"}}
-	v.Scope[seataccess.LaneJira] = projects
+	v := seataccesstest.NewVendor(robotsKind, "APP_KEY")
+	v.Levels[robots] = []seataccess.Level{{ID: "30", Name: "Developer"}}
+	v.Scope[robots] = projects
 	ledger := seataccesstest.NewLedger()
-	c := &config.Company{Name: "Acme", Roles: []config.Role{{Name: "SRE", Handle: "sre",
-		Integrations: config.RoleIntegrations{Jira: &config.RoleJira{Enabled: yes(), ProjectRole: "30",
-			Projects: projects}}}}}
+	c := company(&config.RoleConnection{Enabled: yes(), Level: "30", Scope: projects})
 	report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 		Fleet:  fleettime.New(func() time.Time { return at }, nil),
 		Vendor: v, Open: seataccess.OpenInput{Config: c}, Ledger: ledger, Sink: seataccesstest.NewSink(),
@@ -1035,16 +1143,16 @@ func TestASeatWhoseAccessOutgrowsItsLedgerRecordIsNotSynced(t *testing.T) {
 	if len(v.Applied) != 0 {
 		t.Fatalf("the vendor was asked %v for a seat whose record cannot be kept", v.Applied[:min(len(v.Applied), 3)])
 	}
-	rec, ok := ledger.Record(integration.KindAtlassian, "sre")
+	rec, ok := ledger.Record(robotsKind, "sre")
 	if !ok {
 		t.Fatal("the ledger holds no record for sre")
 	}
-	got := rec.Lanes[seataccess.LaneJira].Sync
+	got := rec.Lanes[robots].Sync
 	if got == nil || got.Outcome != seataccess.OutcomeFailed || got.Error == nil ||
 		got.Error.Step != seataccess.VerbScope || got.Error.Actor != seataccess.ByYou {
 		t.Fatalf("the seat's sync = %+v, want a scope failure for a person to narrow", got)
 	}
-	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Detail, "Jira") ||
+	if len(report.Findings) != 1 || !strings.Contains(report.Findings[0].Detail, "access on robots") ||
 		!strings.Contains(report.Findings[0].Detail, "5000 scope entries") {
 		t.Fatalf("findings = %+v, want one naming the lane and its scope", report.Findings)
 	}

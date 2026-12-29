@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/seataccess"
@@ -105,21 +104,6 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 	worker.Start(context.WithoutCancel(ctx))
 }
 
-// Converges reports whether a reconcile pass converges this surface: this
-// build's own, read from [Engine.setupPasses] rather than the runner, which is
-// nil on a node with no coordination store, or one of the company's connections
-// to an installed module. It tells a surface awaiting its first report from the
-// one that never gets one, the Forge relay.
-func (e *Engine) Converges(kind integration.Kind) bool {
-	for _, pass := range e.setupPasses() {
-		if pass.Kind() == kind {
-			return true
-		}
-	}
-	_, connected := e.connectionPass(kind)
-	return connected
-}
-
 // Integrations exposes the reconcile loop, exported as [Engine.Maintenance]
 // is: whether anything checks the integrations, and what it found, is an
 // operator's question to ask.
@@ -162,12 +146,6 @@ func (e *Engine) stopIntegrations() {
 	}
 }
 
-// confluenceBaseURL is the REST base this node reads the wiki on, resolved
-// ([config.Confluence.ResolvedBaseURL]).
-func confluenceBaseURL(cfg *config.Confluence, env *config.Resolver) string {
-	return cfg.ResolvedBaseURL(env.Value)
-}
-
 // passConverger runs a [setup.Pass] as the loop's reconciler, so the loop and
 // the dashboard's button run ONE implementation per surface and cannot
 // disagree about its state. It supplies the sink and the webhook base
@@ -202,7 +180,7 @@ func (c *passConverger) Reconcile(ctx context.Context) ([]integration.Finding, e
 	// integration status on its way out. Checked here, the one frame the loop
 	// reaches every [setup.Pass] through, and in [setup.Runner.Execute] for
 	// the dashboard's; each vendor's own Reconcile checks too (its conformance
-	// harness drives it). The passes in setuppass.go carry none: seven copies
+	// harness drives it). The passes themselves carry none: a copy each
 	// of a rule with two homes.
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -230,38 +208,12 @@ func (c *passConverger) Reconcile(ctx context.Context) ([]integration.Finding, e
 	// claim is NOT reentrant, so it would answer not-held on every tick, while
 	// the coord lease IS reentrant for its owner, which makes the mistake easy.
 	// ctx is the guard's, bounded by [setup.PassDeadline] inside the lease.
-	findings, err := c.pass.Run(ctx, setup.PassInput{
+	return c.pass.Run(ctx, setup.PassInput{
 		Sink:           sink,
 		By:             loopActor(),
 		WebhookBase:    c.engine.webhookBase,
 		WebhookBaseKey: c.engine.webhookBaseKey,
 	})
-	if err != nil {
-		return nil, err
-	}
-	// AND WHAT THIS NODE'S WIRING COULD NOT RESOLVE, which no vendor pass
-	// sees: a seat's tracker account, read with the seat's own
-	// credential by the engine. This visit is the retry
-	// ([Engine.resolveRouting]), and the finding keeps the visits coming and
-	// the card from reading ready over a seat that receives nothing.
-	return append(findings,
-		c.engine.resolveRouting(ctx, c.pass.Kind(), reported(findings))...), nil
-}
-
-// reported is the set of seats the surface's own pass already said something
-// about. ONE CAUSE, ONE FINDING: the pass and this node's wiring resolve the
-// same seats with the same credential, so one failed lookup would be two
-// findings disagreeing about who acts (an admin, or the engine). The pass's
-// wins, carrying the vendor's words; the wiring adds only the seats it said
-// nothing about.
-func reported(findings []integration.Finding) map[string]bool {
-	seen := make(map[string]bool, len(findings))
-	for _, f := range findings {
-		if f.Subject != "" {
-			seen[f.Subject] = true
-		}
-	}
-	return seen
 }
 
 // loopActor is who the loop's writes are attributed to, so an audit row says a

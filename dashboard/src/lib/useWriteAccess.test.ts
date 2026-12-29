@@ -237,21 +237,21 @@ test("messaging your own seat is held after everything a person can clear", () =
 // the first two read `can: true`.
 test("a change into a service the company does not run is held, and says why", () => {
   const acting = { ...BOUND, acts: ["create_work_item", "write_page", "pause_seat"] };
-  const jira: ServicesRun = { tracker: false, knowledge: true, chat: true, code: true };
-  expect(writeAccess("create_work_item", acting, "open", jira)).toEqual({
+  const desk: ServicesRun = { tracker: false, knowledge: true, chat: true, code: true };
+  expect(writeAccess("create_work_item", acting, "open", desk)).toEqual({
     can: false,
     block: "held",
     reason: SERVICE_OFF_REASONS.tracker,
   });
-  const confluence: ServicesRun = { tracker: true, knowledge: false, chat: true, code: true };
-  expect(writeAccess("write_page", acting, "open", confluence)).toEqual({
+  const wiki: ServicesRun = { tracker: true, knowledge: false, chat: true, code: true };
+  expect(writeAccess("write_page", acting, "open", wiki)).toEqual({
     can: false,
     block: "held",
     reason: SERVICE_OFF_REASONS.knowledge,
   });
-  expect(writeAccess("pause_seat", acting, "open", jira).can).toBe(true);
+  expect(writeAccess("pause_seat", acting, "open", desk).can).toBe(true);
   // AFTER WHAT THE PERSON CAN CLEAR: offline is still said first.
-  expect(writeAccess("create_work_item", acting, "offline", jira)).toMatchObject({
+  expect(writeAccess("create_work_item", acting, "offline", desk)).toMatchObject({
     block: "offline",
   });
 });

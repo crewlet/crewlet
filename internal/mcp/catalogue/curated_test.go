@@ -124,16 +124,8 @@ func holdAuth(t *testing.T, e catalogue.Entry) {
 		t.Errorf("%s offers OAuth %v with the client registration %q: one goes with the other",
 			e.ID, seen[catalogue.AuthOAuth], e.OAuthClient)
 	}
-	if seen[catalogue.AuthIntegration] != (e.Integration != "") {
-		t.Errorf("%s offers its integration %v and names %q", e.ID, seen[catalogue.AuthIntegration], e.Integration)
-	}
 	if seen[catalogue.AuthHeaders] && (e.Transport != catalogue.TransportHTTP || len(e.Headers) == 0) {
 		t.Errorf("%s offers a header sign-in and names no header to send", e.ID)
-	}
-	if e.Integration != "" {
-		if _, _, ok := catalogue.SeatKeysFor(launchOf(e)); !ok {
-			t.Errorf("%s is its integration's server, and its own launch binds no seat credential", e.ID)
-		}
 	}
 }
 
@@ -157,43 +149,7 @@ func holdInputs(t *testing.T, e catalogue.Entry) {
 		if in.Secret && in.Value != "" {
 			t.Errorf("%s fixes a value for its credential %s", e.ID, in.Name)
 		}
-		if in.FromIntegration && e.Integration == "" {
-			t.Errorf("%s says an integration hands %s over, and names none", e.ID, in.Name)
-		}
-		// WHAT THE ENTRY SAYS THE INTEGRATION HANDS OVER IS WHAT ITS
-		// RECOGNITION BINDS, so the add flow never leaves a key to an
-		// integration that does not send it.
-		if bound := boundKeys(e); in.FromIntegration != bound[in.Name] {
-			t.Errorf("%s says its integration hands %s over %v, and its recognition binds it %v",
-				e.ID, in.Name, in.FromIntegration, bound[in.Name])
-		}
-		// A SERVER ITS INTEGRATION SIGNS IN starts with every key it needs.
-		if slices.Contains(e.Auth, catalogue.AuthIntegration) && in.Required && in.Value == "" &&
-			!in.FromIntegration {
-			t.Errorf("%s needs %s, which its integration sign-in leaves to nobody", e.ID, in.Name)
-		}
 	}
-}
-
-// boundKeys is every key an entry's own launch is handed by its integration
-// on its transport, each seat's credential.
-func boundKeys(e catalogue.Entry) map[string]bool {
-	out := map[string]bool{}
-	pick := func(env, header string) {
-		key := env
-		if e.Transport == catalogue.TransportHTTP {
-			key = header
-		}
-		if key != "" {
-			out[key] = true
-		}
-	}
-	if _, keys, ok := catalogue.SeatKeysFor(launchOf(e)); ok {
-		for _, k := range keys {
-			pick(k.Env, k.Header)
-		}
-	}
-	return out
 }
 
 func launchOf(e catalogue.Entry) catalogue.Launch {
@@ -233,115 +189,12 @@ func TestTheCuratedTableCannotBeChangedThroughACopy(t *testing.T) {
 	}
 }
 
-// key is one seat credential as the binding table it replaces spelled it.
-type key struct {
-	field, env, header, prefix string
-}
-
-// replaced is the binding table recognition replaces (SeatToolBindings in
-// internal/config, before this package held it), integration by integration
-// in its own order: the conventional server's name and the keys it reads.
-var replaced = []struct {
-	vendor, server string
-	keys           []key
-}{
-	{"atlassian", "atlassian", []key{{"TOKEN", "JIRA_API_TOKEN", "", ""}, {"EMAIL", "JIRA_USERNAME", "", ""},
-		{"TOKEN", "CONFLUENCE_API_TOKEN", "", ""}, {"EMAIL", "CONFLUENCE_USERNAME", "", ""}}},
-}
-
-func keysOf(in []catalogue.SeatKey) []key {
-	out := make([]key, 0, len(in))
-	for _, k := range in {
-		out = append(out, key{k.Field, k.Env, k.Header, k.Prefix})
-	}
-	return out
-}
-
 func stdio(command string, args ...string) catalogue.Launch {
 	return catalogue.Launch{Transport: catalogue.TransportStdio, Command: command, Args: args}
 }
 
 func remote(address string) catalogue.Launch {
 	return catalogue.Launch{Transport: catalogue.TransportHTTP, URL: address}
-}
-
-// RECOGNITION MATCHES THE SEAT BINDINGS IT REPLACES, launch by launch: every
-// server the table it replaces bound a seat's credential to is bound to the
-// same keys, and every one it refused, a lookalike host or a launch on the
-// wrong transport, is still refused. A seat's credential is handed to
-// whatever this matches, so a recognition wider than the table's would hand
-// it to a server nobody declared as reading it.
-func TestRecognitionMatchesTheSeatBindingsItReplaces(t *testing.T) {
-	t.Parallel()
-	bound := func(i int) []key { return replaced[i].keys }
-	cases := []struct {
-		name   string
-		launch catalogue.Launch
-		vendor string
-		keys   []key
-	}{
-		{"GitHub's remote server", remote("https://api.githubcopilot.com/mcp/"), "", nil},
-		{"GitHub's remote server in capitals", remote("https://API.GITHUBCOPILOT.COM/mcp/"), "", nil},
-		{"a host under GitHub's", remote("https://x.api.githubcopilot.com/mcp/"), "", nil},
-		{"GitHub's local server", stdio("github-mcp-server", "stdio"), "", nil},
-		{"GitHub's image", stdio("docker", "run", "-i", "--rm", "ghcr.io/github/github-mcp-server"), "", nil},
-		{"mcp-atlassian", stdio("uvx", "mcp-atlassian==0.23.1"), "atlassian", bound(0)},
-		{"mcp-atlassian's image", stdio("docker", "run", "ghcr.io/sooperset/mcp-atlassian:latest"), "atlassian", bound(0)},
-		{"mcp-atlassian named in an address", remote("https://example.com/mcp-atlassian"), "", nil},
-		{"DigitalOcean's router", remote("https://mcp.digitalocean.com/mcp"), "", nil},
-		{"a DigitalOcean service's own server", remote("https://droplets.mcp.digitalocean.com/mcp"), "", nil},
-		{"DigitalOcean's API itself", remote("https://api.digitalocean.com/v2/"), "", nil},
-		{"a lookalike of DigitalOcean's router", remote("https://mcp.digitalocean.com.example.net/mcp"), "", nil},
-		{"DigitalOcean's host spelled on stdio", stdio("curl", "https://mcp.digitalocean.com/mcp"), "", nil},
-		{"scw serving MCP", stdio("scw", "mcp", "server", "serve"), "", nil},
-		{"scw by its path", stdio("/usr/local/bin/scw", "mcp", "server", "serve", "namespaces=instance"), "", nil},
-		{"scw doing something else", stdio("scw", "instance", "server", "list"), "", nil},
-		{"Google's Monitoring server", remote("https://monitoring.googleapis.com/mcp"), "", nil},
-		{"a lookalike of a Google server", remote("https://monitoring.googleapis.com.example.net/mcp"), "", nil},
-		{"a server nobody recognises", stdio("uvx", "some-server==1.0.0"), "", nil},
-		{"an address nobody recognises", remote("https://mcp.example.com/"), "", nil},
-		{"an address that does not parse", remote("://mcp.cloudflare.com"), "", nil},
-	}
-	for _, tc := range cases {
-		vendor, keys, ok := catalogue.SeatKeysFor(tc.launch)
-		if ok != (tc.vendor != "") || vendor != tc.vendor || !slices.Equal(keysOf(keys), tc.keys) {
-			t.Errorf("%s: bound to %q with %v (%v), want %q with %v", tc.name, vendor, keysOf(keys), ok,
-				tc.vendor, tc.keys)
-		}
-	}
-
-	// THE CONVENTIONAL SERVER PER INTEGRATION, and every binding, in the
-	// order the table it replaces kept within an integration.
-	byVendor := map[string][][]key{}
-	for _, b := range catalogue.Bindings() {
-		byVendor[b.Vendor] = append(byVendor[b.Vendor], keysOf(b.Keys))
-	}
-	wantByVendor := map[string][][]key{}
-	for _, r := range replaced {
-		wantByVendor[r.vendor] = append(wantByVendor[r.vendor], r.keys)
-		b, ok := catalogue.BindingFor(r.vendor)
-		if !ok || b.Server != r.server || b.Vendor != r.vendor {
-			t.Errorf("the conventional %s server is %+v (%v), want %q", r.vendor, b, ok, r.server)
-		}
-	}
-	for vendor, want := range wantByVendor {
-		got := byVendor[vendor]
-		if len(got) != len(want) {
-			t.Errorf("%s has %d bindings, want %d", vendor, len(got), len(want))
-			continue
-		}
-		for i := range want {
-			if !slices.Equal(got[i], want[i]) {
-				t.Errorf("%s's binding %d reads %v, want %v", vendor, i, got[i], want[i])
-			}
-		}
-	}
-	if len(byVendor) != len(wantByVendor) {
-		t.Errorf("bindings for %d integrations, want %d", len(byVendor), len(wantByVendor))
-	}
-	if _, ok := catalogue.BindingFor("jira"); ok {
-		t.Error("a lane is not an integration: Jira's server is Atlassian's")
-	}
 }
 
 // A SERVER IS RECOGNISED AS THE ENTRY IT WAS ADDED FROM, by address or
@@ -364,6 +217,9 @@ func TestAServerIsRecognisedByItsAddressOrItsCommand(t *testing.T) {
 		{remote("https://mcp.datadoghq.com.example.net/v1/mcp"), ""},
 		{stdio("uvx", "postgres-mcp==0.3.0", "--access-mode=restricted"), "postgres"},
 		{stdio("npx", "-y", "tavily-mcp@0.2.22"), "tavily"},
+		{stdio("uvx", "mcp-atlassian==0.23.1"), "atlassian"},
+		{stdio("docker", "run", "ghcr.io/sooperset/mcp-atlassian:latest"), "atlassian"},
+		{remote("https://example.com/mcp-atlassian"), ""},
 		{stdio("mcp.linear.app"), ""},
 	}
 	for _, tc := range cases {
@@ -371,22 +227,5 @@ func TestAServerIsRecognisedByItsAddressOrItsCommand(t *testing.T) {
 		if ok != (tc.id != "") || e.ID != tc.id {
 			t.Errorf("%+v is recognised as %q (%v), want %q", tc.launch, e.ID, ok, tc.id)
 		}
-	}
-}
-
-// EXPO'S SERVER SIGNS IN WITH OAUTH AND BINDS NO SEAT'S TOKEN: it is its own
-// authorization server, and an agent's Expo token reaches its box as
-// EXPO_TOKEN instead.
-func TestExpoServerBindsNoSeatCredential(t *testing.T) {
-	t.Parallel()
-	e, ok := catalogue.Recognise(remote("https://mcp.expo.dev/mcp"))
-	if !ok || e.Integration != "" || !slices.Equal(e.Auth, []catalogue.AuthMethod{catalogue.AuthOAuth}) {
-		t.Fatalf("expo = %+v, want an OAuth sign-in and no integration", e)
-	}
-	if _, _, bound := catalogue.SeatKeysFor(remote("https://mcp.expo.dev/mcp")); bound {
-		t.Error("Expo's server binds a seat credential")
-	}
-	if _, bound := catalogue.BindingFor("expo"); bound {
-		t.Error("the expo integration has a recognised tool binding")
 	}
 }

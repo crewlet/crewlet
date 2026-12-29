@@ -717,13 +717,13 @@ func has(key string, inner map[string]any) map[string]any {
 
 // companyRules is empty, and that is a statement rather than an omission.
 //
-// NO CROSS-FIELD RULE THE SCHEMA CAN STATE. The company tier's one remaining
-// cross-field rule — a Confluence read scope needs an integrations.confluence
-// block — turns on a block's mere PRESENCE, which a JSON Schema `if` can
-// express only by enumerating what "present" means for every shape the block
-// can take. An editor that got that subtly wrong would red-underline a config
-// the engine runs, which the package doc above calls worse than no schema at
-// all. So the validator holds it alone, and this returns nothing.
+// NO CROSS-FIELD RULE THE SCHEMA CAN STATE. What the company tier holds two
+// fields to turns on a block's mere PRESENCE or on what a connected module
+// says, which a JSON Schema `if` can express only by enumerating what
+// "present" means for every shape the block can take. An editor that got that
+// subtly wrong would red-underline a config the engine runs, which the package
+// doc above calls worse than no schema at all. So the validator holds them
+// alone, and this returns nothing.
 //
 // Kept as a function rather than dropped so the two tiers stay symmetric and
 // the next expressible rule has an obvious home.

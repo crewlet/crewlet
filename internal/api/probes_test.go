@@ -244,7 +244,7 @@ func TestTheProbeSurfaceServesNothingButItsProbes(t *testing.T) {
 		{http.MethodGet, "/query/viewer"}, {http.MethodGet, "/stream/snapshot"},
 		{http.MethodGet, "/ws/stream"}, {http.MethodGet, "/config"},
 		{http.MethodGet, "/secrets"}, {http.MethodGet, "/mcp/a-token"},
-		{http.MethodPost, "/webhooks/jira"}, {http.MethodPost, "/config"},
+		{http.MethodPost, "/webhooks/desk"}, {http.MethodPost, "/config"},
 		{http.MethodPost, "/backup"}, {http.MethodPost, "/operator/mcp"},
 		{http.MethodPost, "/otlp/a-token/v1/traces"}, {http.MethodPost, "/mcp/a-token"},
 	} {

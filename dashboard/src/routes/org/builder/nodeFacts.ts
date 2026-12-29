@@ -55,7 +55,7 @@ import { lookOf, type AgentAvatar } from "~/lib/avatar.ts";
 import { kindOf } from "./model/operations.ts";
 import { keyOfHandle } from "./chartModel.ts";
 import { placeDerivation, type CheckedDocument, type PlacedDerivation } from "./model/document.ts";
-import { COMPANY_KEY, isMintedKey, type NodeKey } from "./model/keys.ts";
+import { COMPANY_KEY, type NodeKey } from "./model/keys.ts";
 import {
   allSeats,
   allUnits,
@@ -203,47 +203,16 @@ export function unitsLedBy(draft: Draft, handle: string): DraftUnit[] {
 // Integrations
 // ---------------------------------------------------------------------------
 
-/** The tools a seat or unit field depends on, as the company document names their blocks. */
-export type Tool = "jira" | "confluence" | "atlassian" | "ssh";
-
-/** How each tool is named on screen. */
-export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
-  jira: "Jira",
-  confluence: "Confluence",
-  atlassian: "Atlassian",
-  ssh: "SSH",
-};
-
 /**
- * Whether the company has connected a tool: its `integrations.<tool>` block
- * is present.
- *
- * PRESENCE, NOT `enabled`, which is the reading the builder's operations use
- * too (`model/seatSettings.ts` writes a setting only into a block that is there
- * and never creates one). A block with `enabled` off is still the company's
- * settings for that tool, and a seat's field under it is what applies when the
- * tool is switched on.
- */
-export function isConnected(company: CompanyDocument, tool: Tool): boolean {
-  return isRecord(getPath(company, ["integrations", tool]));
-}
-
-/**
- * The backend a company's tracker or knowledge base runs on, derived as the
- * engine derives it (`config.Company.TrackerBackendFor` and
- * `KnowledgeBackendFor`): the backend the document names, else the vendor
- * whose block is connected, else the engine's own.
- *
- * NOT `isConnected`: a seat's or a unit's `project` and `space` are
- * vendor-neutral, so they mean something on Worklet and Doclet (the
- * defaults, which need no block at all), and only a company that runs NONE
- * has nothing for them to name.
+ * The backend a company's tracker or knowledge base runs on, as the engine reads
+ * it (`config.Company.TrackerBackendFor` and `KnowledgeBackendFor`): the one the
+ * document names, else the engine's own. A seat's or a unit's `project` and
+ * `space` mean something on each but `none`.
  */
 export function backendFor(company: CompanyDocument, axis: "tracker" | "knowledge"): string {
   const named = getPath(company, [axis, "backend"]);
   if (typeof named === "string" && named !== "") return named;
-  if (axis === "tracker") return isConnected(company, "jira") ? "jira" : "worklet";
-  return isConnected(company, "confluence") ? "confluence" : "doclet";
+  return axis === "tracker" ? "worklet" : "doclet";
 }
 
 /**
@@ -367,31 +336,6 @@ export function toolServersOf(seat: ConfigRole, home: DraftUnit | undefined): Se
   );
 }
 
-/**
- * What exists at the vendors for a seat, by name, never by value: the Atlassian
- * account it is enrolled for, by having Jira or Confluence on (its two products
- * over the one account, `config.SeatAccessLanes`). It stays when the seat is
- * deleted or stops being an agent, until somebody decommissions it.
- *
- * NOTHING FOR A SEAT THIS DRAFT CREATED: it was never saved, so no engine
- * made anything for it anywhere. And the account is named only where the seat
- * is enrolled and the company provisions it, because the engine creates
- * accounts for those seats only; naming one for every seat of a company that
- * connected the tool sends somebody to decommission an account that does not
- * exist. The seat's `mcp_env` says nothing about it: the engine seals the
- * account's credential under a name of its own.
- *
- * NOTHING FOR SSH: a seat holds only certificates the engine signs for minutes,
- * and nothing is made on a server for it, so nothing is left to decommission.
- */
-export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[] {
-  if (isMintedKey(seat.key) || !isConnected(state.draft.company, "atlassian")) return [];
-  const enrolled = ["jira", "confluence"].some(
-    (product) => getPath(seat.data, ["integrations", product, "enabled"]) === true,
-  );
-  return enrolled ? ["its Atlassian account"] : [];
-}
-
 /** What a seat has at the installed modules it is on at. */
 export interface ModuleAccounts {
   /** What a person made there, and so only a person deletes. */
@@ -401,8 +345,7 @@ export interface ModuleAccounts {
 }
 
 /**
- * A seat's accounts at installed modules, the built-in apps' being
- * [vendorIdentities]'s. `installed` is undefined where the list of modules was
+ * A seat's accounts at installed modules. `installed` is undefined where the list of modules was
  * not read, and an account is then named with nothing claimed: a module whose
  * agents use the company's own credential gives them none.
  */

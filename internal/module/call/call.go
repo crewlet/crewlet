@@ -306,9 +306,9 @@ func (c *Caller) read(ctx context.Context, p *prepared) (*Answer, *Error) {
 	return c.weigh(p, resp, came, failed)
 }
 
-// Recorded is what [Caller.Send] would make of resp, had the vendor given it to r. It
+// SendRecorded is what [Caller.Send] would make of resp, had the vendor given it to r. It
 // signs and sends nothing, and asks nobody for a credential.
-func (c *Caller) Recorded(ctx context.Context, r *module.Request, to For, resp *http.Response) (*Answer, error) {
+func (c *Caller) SendRecorded(ctx context.Context, r *module.Request, to For, resp *http.Response) (*Answer, error) {
 	p, err := c.fill(ctx, r, to, nil)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", c.connection, err)

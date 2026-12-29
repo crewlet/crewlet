@@ -33,7 +33,6 @@ import (
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/httpx"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
@@ -292,9 +291,8 @@ func TestAnAwkwardNameIsEscapedIntoThePath(t *testing.T) {
 
 // A MISSING SECRET COMES BACK AS THE SENTINEL, not as a generic refusal.
 //
-// The provisioning sink treats absence as "mint one" and any other error as
-// "stop"; collapsing the two would have a node it cannot reach look exactly
-// like a credential nobody set, and the run would rotate the lot.
+// Collapsing the two would have a node the command cannot reach look exactly
+// like a credential nobody set.
 func TestAMissingSecretIsTheNotFoundSentinel(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
@@ -331,9 +329,8 @@ func TestA404WithoutTheBodyIsReportedAsAMissingSurface(t *testing.T) {
 // named for what it is. A node without the ingress role binds api.port for
 // its probes alone ([api.Probes]), and its router answers every other
 // path `no_route` — never `not_found`, the one this client reads as "no such
-// secret" — so it is not taken for a store holding nothing, which the
-// provisioning sink would answer by minting a value it could never write. And
-// it is not told it is "not a Crewlet node" either: it is one, missing a role.
+// secret" — so it is not taken for a store holding nothing. And it is not told
+// it is "not a Crewlet node" either: it is one, missing a role.
 func TestTheRoutersOwn404IsAMissingSurfaceNotAMissingSecret(t *testing.T) {
 	t.Parallel()
 	server := httptest.NewServer(asEngine(httpjson.Mux(http.NewServeMux())))
@@ -615,7 +612,7 @@ func TestUnsetReportsWhetherARowWent(t *testing.T) {
 func TestAnUnsetThroughANodeSaysWhatItsReactivationDid(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"removed":true,"read_by":["integrations.jira.token"],` +
+	node.body = `{"removed":true,"read_by":["integrations.desk.settings.key"],` +
 		`"reload":{"revision_id":"r-9","epoch":12}}`
 	cfg := bootstrapWithKeyring(t, "k1")
 
@@ -650,7 +647,7 @@ func TestAnUnsetThroughANodeSaysWhatItsReactivationDid(t *testing.T) {
 func TestTheCommandWritesThroughTheNamedNode(t *testing.T) {
 	t.Parallel()
 	node := newFakeSecretsNode(t)
-	node.body = `{"read_by":["integrations.jira.token"],"reload":{"revision_id":"r-9","epoch":12}}`
+	node.body = `{"read_by":["integrations.desk.settings.key"],"reload":{"revision_id":"r-9","epoch":12}}`
 	cfg := bootstrapWithKeyring(t, "k1")
 
 	var out, errs bytes.Buffer
@@ -926,7 +923,7 @@ func TestASetOfValuesIsReadInRequestsOfTheNodesSize(t *testing.T) {
 	}
 	node := newRevealNode(t, held)
 	client, err := newSecretsClient(tokenEnviron("ops-token"), bootWithAPI(t, "127.0.0.1", 1, ""),
-		node.server.URL, storeRun{command: "crewlet jira provision", reveals: true})
+		node.server.URL, storeRun{command: "crewlet llm status", reveals: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -968,7 +965,7 @@ func TestARefusedBatchFailsTheWholeRead(t *testing.T) {
 	node := newRevealNode(t, map[string]string{"A": "a"})
 	node.refuse = http.StatusForbidden
 	client, err := newSecretsClient(tokenEnviron("ops-token"), bootWithAPI(t, "127.0.0.1", 1, ""),
-		node.server.URL, storeRun{command: "crewlet jira provision", reveals: true})
+		node.server.URL, storeRun{command: "crewlet llm status", reveals: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1010,9 +1007,6 @@ type nodeCompany struct {
 	mu      sync.Mutex
 	reads   map[string][]string
 	reloads []string
-	// refuse is what each reload answers in turn before they land, for a
-	// case about a re-activation that fails and is retried.
-	refuse []error
 }
 
 func (c *nodeCompany) Reads(_ context.Context, names []string) (map[string][]string, error) {
@@ -1032,11 +1026,6 @@ func (c *nodeCompany) Reload(_ context.Context, summary string, _ iam.Actor,
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.reloads = append(c.reloads, summary)
-	if len(c.refuse) > 0 {
-		err := c.refuse[0]
-		c.refuse = c.refuse[1:]
-		return configapi.Applied{}, err
-	}
 	return configapi.Applied{RevisionID: "r-" + strconv.Itoa(len(c.reloads)),
 		Epoch: int64(100 + len(c.reloads))}, nil
 }
@@ -1055,24 +1044,6 @@ func secretsNodeReading(t *testing.T, fleet coord.Fleet, cipher secrets.Cipher,
 	if err := svc.Routes(mux); err != nil {
 		t.Fatal(err)
 	}
-	// AND THE RE-ACTIVATION, as the config surface answers it, over the
-	// same company: what a provisioning run's flush sends.
-	mux.HandleFunc("POST /config/reload", func(w http.ResponseWriter, r *http.Request) {
-		applied, err := c.Reload(r.Context(), r.Header.Get("X-Summary"), iam.Actor{}, "")
-		var raced *configapi.RacedError
-		var invalid *configapi.ValidationError
-		switch {
-		case errors.As(err, &raced):
-			httpjson.Fail(w, http.StatusConflict, httpjson.CodeRevisionAdvanced)
-		case errors.As(err, &invalid):
-			httpjson.Fail(w, http.StatusBadRequest, httpjson.CodeValidationError)
-		case err != nil:
-			httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
-		default:
-			httpjson.Write(w, http.StatusCreated, map[string]any{
-				"revision_id": applied.RevisionID, "epoch": applied.Epoch})
-		}
-	})
 	caller := iam.Principal{
 		ID:    uuid.NewSHA1(auth.TokenNamespace, []byte("ops")),
 		Login: iam.TokenLogin("ops"), Kind: iam.KindMachine,
@@ -1251,148 +1222,6 @@ func TestSettingSeveralSecretsIsOneActivation(t *testing.T) {
 	}
 	if len(company.reloads) != 1 {
 		t.Errorf("a refused set re-activated: %q", company.reloads)
-	}
-}
-
-// A PROVISIONING RUN THROUGH A NODE RE-ACTIVATES ONCE, HOWEVER MANY VALUES IT
-// MINTS, AND SEALS NOTHING TWICE.
-//
-// Each minted credential is sealed the moment it exists (the sink's contract:
-// a token live at the vendor and recorded nowhere cannot be revoked), with its
-// re-activation deferred; the run's flush re-activates once, and seals nothing,
-// so a value rotated while the run went on is not written back over.
-func TestAProvisioningRunThroughANodeReactivatesOnce(t *testing.T) {
-	t.Parallel()
-	names := []string{"JIRA_TOKEN_CEO", "JIRA_TOKEN_QA", "JIRA_TOKEN_SWE"}
-	company := &nodeCompany{reads: map[string][]string{}}
-	for _, name := range names {
-		company.reads[name] = []string{"roles.integrations.jira.token"}
-	}
-	client, sink := nodeSinkOver(t, company)
-	for _, name := range names {
-		if err := sink.Record(t.Context(), name, "tok-"+name); err != nil {
-			t.Fatalf("record %s: %v", name, err)
-		}
-	}
-	if len(company.reloads) != 0 {
-		t.Fatalf("a recorded value re-activated before the run ended: %q", company.reloads)
-	}
-	held, err := client.Values(t.Context(), names)
-	if err != nil || len(held) != len(names) {
-		t.Fatalf("the minted values are not durable before the flush: (%v, %v)", held, err)
-	}
-	// SOMEBODY ROTATES ONE meanwhile, and the flush must not undo it.
-	if _, err := client.Set(t.Context(), "JIRA_TOKEN_QA", "tok-rotated", secrets.Author{},
-		secrets.SourceCLI, time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	reloadsBefore := len(company.reloads)
-	if err := sink.Flush(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(company.reloads) - reloadsBefore; got != 1 {
-		t.Errorf("the flush made %d re-activations, want ONE for the whole run", got)
-	}
-	if held, _ := client.Values(t.Context(), []string{"JIRA_TOKEN_QA"}); held["JIRA_TOKEN_QA"] != "tok-rotated" {
-		t.Errorf("the flush wrote back over a rotation: %q", held["JIRA_TOKEN_QA"])
-	}
-	if step := sink.NextStep(); !strings.Contains(step, "re-activated the company once") {
-		t.Errorf("next step = %q", step)
-	}
-	if err := sink.Flush(t.Context()); err != nil || len(company.reloads)-reloadsBefore != 1 {
-		t.Errorf("a second flush with nothing new re-activated: %q (%v)", company.reloads, err)
-	}
-}
-
-// nodeSinkOver is a provisioning run's sink through one node's /secrets and
-// its re-activation, waiting nothing between retries, beside the node's
-// client.
-func nodeSinkOver(t *testing.T, company *nodeCompany) (*secretsClient, *nodeSecretSink) {
-	t.Helper()
-	sum := make([]byte, 32)
-	sum[0] = 3
-	cipher, err := secrets.NewCipher(secrets.Keyring{ActiveID: "k1",
-		Keys: map[string][]byte{"k1": sum}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	client := secretsNodeReading(t, coordmem.NewFleet(), cipher, company)
-	target := &secretTarget{secretBackend: client, throughNode: true, where: "the node"}
-	store := sinkStore{target: target,
-		values: &storedValues{values: map[string]string{}, held: map[string]bool{}}}
-	return client, &nodeSecretSink{SecretStoreSink: provision.NewSecretStoreSink(store, hostAuthor()),
-		reload: client.Reload, retries: []time.Duration{0, 0}}
-}
-
-// A RUN THAT DIES BEFORE ITS FLUSH LEAVES ITS VALUES SEALED AND INACTIVE until
-// the company is next re-activated: nothing that runs reads them before.
-func TestARunThatDiesBeforeItsFlushLeavesItsValuesSealedAndInactive(t *testing.T) {
-	t.Parallel()
-	company := &nodeCompany{reads: map[string][]string{
-		"JIRA_TOKEN_A": {"roles[0].integrations.jira.token"},
-		"JIRA_TOKEN_B": {"roles[1].integrations.jira.token"},
-	}}
-	client, died := nodeSinkOver(t, company)
-	for _, name := range []string{"JIRA_TOKEN_A", "JIRA_TOKEN_B"} {
-		if err := died.Record(t.Context(), name, "tok-"+name); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// THE PROCESS DIES HERE: no flush.
-	held, err := client.Values(t.Context(), []string{"JIRA_TOKEN_A", "JIRA_TOKEN_B"})
-	if err != nil || len(held) != 2 {
-		t.Fatalf("the values of a run that died = (%v, %v), want both sealed", held, err)
-	}
-	if len(company.reloads) != 0 {
-		t.Fatalf("a run that never flushed re-activated: %q", company.reloads)
-	}
-	// THE NEXT RE-ACTIVATION, whoever makes it, is what the company reads
-	// them at.
-	if _, err := client.Reload(t.Context(), "reload"); err != nil || len(company.reloads) != 1 {
-		t.Errorf("a reload after the run died = %v, reloads %q", err, company.reloads)
-	}
-}
-
-// A FLUSH WHOSE RE-ACTIVATION FAILS NEVER ROLLS THE RUN BACK.
-//
-// The values are sealed and the accounts exist: an error from Flush would have
-// the run revoke and delete good credentials. A transient failure is retried;
-// a refusal is said in the next step, with the reload to make, and Flush
-// answers no error.
-func TestAFailedFlushRevokesNothing(t *testing.T) {
-	t.Parallel()
-	company := &nodeCompany{reads: map[string][]string{"TOKEN": {"roles[0].x"}},
-		refuse: []error{&configapi.RacedError{Base: "r-1", Current: "r-2"}}}
-	_, sink := nodeSinkOver(t, company)
-	if err := sink.Record(t.Context(), "TOKEN", "v"); err != nil {
-		t.Fatal(err)
-	}
-	if err := sink.Flush(t.Context()); err != nil {
-		t.Fatalf("a flush that lost one race = %v, want it retried", err)
-	}
-	if len(company.reloads) != 2 || !strings.Contains(sink.NextStep(), "re-activated the company once") {
-		t.Errorf("reloads = %q, next step %q, want the raced one and its retry", company.reloads,
-			sink.NextStep())
-	}
-
-	refused := &nodeCompany{reads: map[string][]string{"TOKEN": {"roles[0].x"}},
-		refuse: []error{&configapi.ValidationError{Err: errors.New("seat x names no model")}}}
-	client, sink := nodeSinkOver(t, refused)
-	if err := sink.Record(t.Context(), "TOKEN", "v"); err != nil {
-		t.Fatal(err)
-	}
-	if err := sink.Flush(t.Context()); err != nil {
-		t.Fatalf("a refused re-activation failed the flush (%v): the run would roll back", err)
-	}
-	if len(refused.reloads) != 1 {
-		t.Errorf("a refusal was retried %d times", len(refused.reloads))
-	}
-	if step := sink.NextStep(); !strings.Contains(step, "NOT re-activated") ||
-		!strings.Contains(step, "POST /config/reload") {
-		t.Errorf("next step = %q, want the reload left to make", step)
-	}
-	if held, _ := client.Values(t.Context(), []string{"TOKEN"}); held["TOKEN"] != "v" {
-		t.Errorf("a refused flush left %v, want the value sealed", held)
 	}
 }
 

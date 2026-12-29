@@ -64,14 +64,25 @@ test("the tone follows how much is not working", () => {
   // EVERY IN-PROGRESS PHASE IS AMBER. Each one is an integration that does
   // not work yet, and neutral is the tone this screen uses for a state
   // nobody needs to come back to.
-  for (const phase of ["provisioning", "activating", "awaiting_admin", "disconnecting"]) {
+  for (const phase of ["activating", "awaiting_admin", "disconnecting"]) {
     expect(phaseTone(phase)).toBe("warning");
   }
 });
 
 // --- one row per tool ----------------------------------------------------- //
 
-const atlassian = CATALOG.find((e) => e.key === "atlassian")!;
+/** A tool of several surfaces, in the engine's grouping: where its accounts are made, then its two products. */
+const acme: Entry = {
+  key: "acme",
+  name: "Acme",
+  description: "Customers and pages.",
+  vendor: "ssh",
+  surfaces: [
+    { key: "acme", name: "Organization" },
+    { key: "acme_crm", name: "Acme CRM" },
+    { key: "acme_wiki", name: "Acme Wiki" },
+  ],
+};
 const ssh = CATALOG.find((e) => e.key === "ssh")!;
 
 function rowsOf(...rows: IntegrationRow[]): Map<string, IntegrationRow> {
@@ -87,25 +98,25 @@ function rowsOf(...rows: IntegrationRow[]): Map<string, IntegrationRow> {
  * holds is what the screen does with the answer.
  */
 function rolled(
-  key: keyof typeof INTEGRATION_TOOLS,
+  key: string,
   state: IntegrationToolState,
   label: string,
   reason = "",
 ): IntegrationTool[] {
-  return [{ key, surfaces: [...INTEGRATION_TOOLS[key]], state, label, reason }];
+  return [{ key, surfaces: [key], state, label, reason }];
 }
 
 // THE CARD'S WORD IS THE ENGINE'S. The label arrives decided, and the screen
 // neither re-derives it from the rows nor overrides it.
 test("a card's tag is the engine's roll-up label", () => {
   const state = entryState(
-    atlassian,
-    rowsOf({ key: "jira", configured: true, reconcile: { phase: "ready" } }),
-    rolled("atlassian", "attention", "Action required", "swe has no Jira account"),
+    acme,
+    rowsOf({ key: "acme_crm", configured: true, reconcile: { phase: "ready" } }),
+    rolled("acme", "attention", "Action required", "swe has no account"),
   );
   expect(state.tag).toBe("Action required");
   expect(state.tone).toBe("warning");
-  expect(state.reason).toBe("swe has no Jira account");
+  expect(state.reason).toBe("swe has no account");
 });
 
 // NOT CONFIGURED, PAUSED and CONNECTING are three different facts. Absent is
@@ -156,7 +167,7 @@ test("only a connected tool is drawn green", () => {
 // not judge is drawn as unknown and offers nothing, rather than as whatever a
 // second classifier here would have guessed.
 test("a configured tool with no roll-up is not given a state", () => {
-  const state = entryState(atlassian, rowsOf({ key: "jira", configured: true }), []);
+  const state = entryState(acme, rowsOf({ key: "acme_crm", configured: true }), []);
   expect(state.tag).toBe("Status unavailable");
   expect(state.tone).not.toBe("success");
   expect(state.busy).toBe(true);
@@ -244,13 +255,7 @@ test("a disconnect in progress offers nothing", () => {
 // --- the action slot -------------------------------------------------------- //
 
 import { asSentence } from "~/lib/format.ts";
-import {
-  actionFor,
-  deliveryEvent,
-  formBlocked,
-  sectionsFor,
-  ROTATE_FINDINGS,
-} from "./catalogue.tsx";
+import { actionFor, formBlocked, sectionsFor, ROTATE_FINDINGS } from "./catalogue.tsx";
 import type { Entry } from "./entries.ts";
 import type { SetupToolState } from "~/protocol/types.ts";
 import type { ReconcileFinding } from "~/contract/integrations.ts";
@@ -285,9 +290,9 @@ function kindOf(...args: Parameters<typeof actionFor>): string {
 // still has somewhere to go — its own page.
 test("the action follows the state", () => {
   const ready = entryState(
-    atlassian,
-    rowsOf({ key: "jira", configured: true, reconcile: { phase: "ready" } }),
-    rolled("atlassian", "connected", "Connected"),
+    acme,
+    rowsOf({ key: "acme_crm", configured: true, reconcile: { phase: "ready" } }),
+    rolled("acme", "connected", "Connected"),
   );
   // NOTHING CONFIGURED: Connect.
   expect(kindOf(ready, [toolState({ configured: false })], false, [], false)).toBe("connect");
@@ -298,20 +303,20 @@ test("the action follows the state", () => {
   // A FAULT A NEW CREDENTIAL DOES NOT FIX is still Manage: what is wrong and
   // where to fix it are on the page, beside the settings the square opens.
   const owed = entryState(
-    atlassian,
+    acme,
     rowsOf({
-      key: "jira",
+      key: "acme_crm",
       configured: true,
       reconcile: { phase: "degraded", actor: "admin", detail: "x" },
     }),
-    rolled("atlassian", "attention", "Action required", "x"),
+    rolled("acme", "attention", "Action required", "x"),
   );
   expect(kindOf(owed, [toolState({})], true, [], false)).toBe("manage");
 });
 
 // A CREDENTIAL THE VENDOR REFUSED OR IS ABOUT TO IS ROTATE TOKEN, and it
 // outranks an unfinished form: it lapses on a date whether or not anybody
-// looks, and a half-connected Atlassian has no date on it.
+// looks, and a half-connected tool has no date on it.
 test("an expiring or refused credential is rotated", () => {
   const owed = entryState(
     CATALOG.find((e) => e.key === "ssh")!,
@@ -364,41 +369,44 @@ test("a tile the rows say is gone offers to connect it again", () => {
 // going is exactly what they want to watch.
 test("a tile the engine is mid-flight on offers only its page", () => {
   const connecting = entryState(
-    atlassian,
-    rowsOf({ key: "atlassian", configured: true }),
-    rolled("atlassian", "not_connected", "Connecting"),
+    acme,
+    rowsOf({ key: "acme", configured: true }),
+    rolled("acme", "not_connected", "Connecting"),
   );
   expect(connecting.tag).toBe("Connecting");
   expect(
     kindOf(
       connecting,
-      [toolState({ key: "atlassian" }), toolState({ configured: false })],
+      [toolState({ key: "acme" }), toolState({ configured: false })],
       true,
       [expiring],
       false,
     ),
   ).toBe("manage");
   const going = entryState(
-    atlassian,
-    rowsOf({ key: "jira", configured: true, reconcile: { phase: "ready", disconnecting: true } }),
-    rolled("atlassian", "not_connected", "Disconnecting"),
+    acme,
+    rowsOf({
+      key: "acme_crm",
+      configured: true,
+      reconcile: { phase: "ready", disconnecting: true },
+    }),
+    rolled("acme", "not_connected", "Disconnecting"),
   );
   expect(kindOf(going, [toolState({ configured: false })], true, [], false)).toBe("manage");
 });
 
 // A TOOL IS COMPLETE ONLY WHEN EVERY CONFIGURED SURFACE IS, and a surface
 // nobody configured on a partly-connected tool is something to Continue:
-// connecting the Atlassian organization alone left the card with nothing on
-// screen that would add the products.
+// with the organization alone connected, nothing else on screen adds the products.
 test("one unfinished surface makes the whole tool unfinished", () => {
   const ready = entryState(
-    atlassian,
-    rowsOf({ key: "jira", configured: true, reconcile: { phase: "ready" } }),
-    rolled("atlassian", "connected", "Connected"),
+    acme,
+    rowsOf({ key: "acme_crm", configured: true, reconcile: { phase: "ready" } }),
+    rolled("acme", "connected", "Connected"),
   );
-  const tools = (confluence: Partial<SetupToolState>) => [
-    toolState({ key: "jira", configured: true, satisfied: true }),
-    toolState({ key: "confluence", ...confluence }),
+  const tools = (wiki: Partial<SetupToolState>) => [
+    toolState({ key: "acme_crm", configured: true, satisfied: true }),
+    toolState({ key: "acme_wiki", ...wiki }),
   ];
   expect(kindOf(ready, tools({ configured: true, satisfied: false }), true, [], false)).toBe(
     "continue",
@@ -453,14 +461,6 @@ test("a reason leads a tile as a sentence", () => {
     "The third-party app refused this integration's credential.",
   );
   expect(asSentence("")).toBe("");
-});
-
-// A DELIVERY ROW SHOWS WHAT THE PROVIDER CALLED IT, whichever edge it came in
-// on: the engine files a row under its edge's prefix and the provider's own
-// event name, and the operator is matching the name against their console.
-test("a delivery's event drops the engine's filing prefix", () => {
-  expect(deliveryEvent("webhook:push")).toBe("push");
-  expect(deliveryEvent("forge:avi:jira:created:issue")).toBe("avi:jira:created:issue");
 });
 
 // AN APP'S AGENTS ARE A LIST TO READ, never a form each: an agent's credential
@@ -547,85 +547,17 @@ test("a waiting agent leaves the work to its own row", () => {
 
 // DISCONNECT MEANS THE CARD, and the provisioner goes last.
 //
-// It took the surface that happened to be listed first: on Atlassian the
-// organization's account was deleted and its block removed while Jira and
-// Confluence were left untouched, under a card still reading Connected. And
-// the order is not arbitrary — the organization's credential is what removes
+// Every surface goes, or the card still reads Connected over what is left. And
+// the order is not arbitrary: the organization's credential is what removes
 // the accounts, so taking it first would strand what the products still hold.
 test("disconnect takes every configured surface, provisioner last", () => {
-  rowsOf(
-    { key: "atlassian", configured: true },
-    { key: "jira", configured: true },
-    { key: "confluence", configured: true },
-  );
   const sections = [
-    // can_provision IS TRUE ON ALL THREE, because the engine registers a
-    // pass for each. Saying false for the products is the fixture that let
-    // this function ship ordering by a field that cannot discriminate.
-    { name: "Organization", tool: toolState({ key: "atlassian", can_provision: true }) },
-    { name: "Jira", tool: toolState({ key: "jira", can_provision: true }) },
-    { name: "Confluence", tool: toolState({ key: "confluence", can_provision: true }) },
+    { name: "Organization", tool: toolState({ key: "acme", can_provision: true }) },
+    { name: "Acme CRM", tool: toolState({ key: "acme_crm", can_provision: true }) },
+    { name: "Acme Wiki", tool: toolState({ key: "acme_wiki", can_provision: true }) },
   ];
-  // The catalogue's dependency order reversed. What this asserts is the LAST
-  // position; the two products are peers and either order between them takes
-  // the same things away.
-  expect(disconnectOrder(atlassian, new Map(), sections)).toEqual([
-    "jira",
-    "confluence",
-    "atlassian",
-  ]);
-});
-
-// THE FORGE RELAY IS NOT A SURFACE ANYTHING CAN DISCONNECT, and it used to be
-// the first one this asked to.
-//
-// It is an ingress PATH for Jira and Confluence Cloud rather than a kind:
-// `integration.Kinds` does not contain it, so `DELETE /setup/integrations/forge`
-// answers 404 — and the setup payload, built from the same set, offers it no
-// tool state at all. This function also admitted anything with a TRAFFIC row,
-// and the relay has one on every Cloud company. So `forge` sorted ahead of the
-// three real surfaces (nothing gave it a section, so it fell in the
-// non-provisioning half) and the dialog aborted on its very first request,
-// having touched nothing.
-test("disconnect leaves out the relay, which is not a kind anything can delete", () => {
-  const sections = [
-    { name: "Organization", tool: toolState({ key: "atlassian", can_provision: true }) },
-    { name: "Confluence", tool: toolState({ key: "confluence", can_provision: true }) },
-    { name: "Jira", tool: toolState({ key: "jira", can_provision: true }) },
-    // NO SECTION FOR forge, which is what the engine actually serves: the
-    // setup payload is built from integration.Kinds and the relay is not one.
-  ];
-  const order = disconnectOrder(atlassian, new Map(), sections);
-  expect(order).not.toContain("forge");
-  expect(order).toEqual(["jira", "confluence", "atlassian"]);
-});
-
-// THE ORGANIZATION GOES LAST EVEN THOUGH EVERY SURFACE PROVISIONS, which is
-// the production shape and the one the old fixtures denied.
-//
-// `can_provision` says a surface has a reconcile pass. The engine registers one
-// for Atlassian, Jira and Confluence alike, so partitioning on it put all three
-// in the same half and shipped the catalogue's own order — organization FIRST,
-// the exact order its doc forbade. The order is the declared dependency
-// reversed instead, which cannot collapse.
-test("disconnect puts the account-creating surface last however many provision", () => {
-  const sections = [
-    { name: "Organization", tool: toolState({ key: "atlassian", can_provision: true }) },
-    { name: "Confluence", tool: toolState({ key: "confluence", can_provision: true }) },
-    { name: "Jira", tool: toolState({ key: "jira", can_provision: true }) },
-  ];
-  const order = disconnectOrder(atlassian, new Map(), sections);
-  expect(order[order.length - 1]).toBe("atlassian");
-  expect(order).toHaveLength(3);
-});
-
-// AND A SURFACE NOBODY CONFIGURED IS NOT DELETED. A card lists what a tool
-// CAN be made of; a delete against a surface with no block behind it is a
-// request with nothing behind it.
-test("disconnect skips the surfaces this company does not have", () => {
-  rowsOf({ key: "jira", configured: true });
-  const sections = [{ name: "Jira", tool: toolState({ key: "jira" }) }];
-  expect(disconnectOrder(atlassian, new Map(), sections)).toEqual(["jira"]);
+  // The entry's dependency order reversed.
+  expect(disconnectOrder(acme, new Map(), sections)).toEqual(["acme_wiki", "acme_crm", "acme"]);
 });
 
 // --- disconnecting ---------------------------------------------------------- //
@@ -639,15 +571,13 @@ test("disconnect skips the surfaces this company does not have", () => {
 test("the catalogue is ordered by name, whatever is connected", () => {
   const names = [...CATALOG].sort((a, b) => a.name.localeCompare(b.name)).map((e) => e.name);
   expect(names).toEqual([...names].sort((a, b) => a.localeCompare(b)));
-  // And the order does not depend on state: the same list, connected or not.
-  expect(names[0]).toBe("Atlassian");
   expect(names.at(-1)).toBe("SSH");
 });
 
 // WHICH PHASES THE SCREEN KEEPS WATCHING, and the rule tying that to what it
 // paints. A connect starts work that takes seconds, and the row is the only
 // place saying how it went: polled at a minute's cadence, a card said
-// "Waiting for the provider" long after it had settled, which reads as the
+// "Trying again" long after it had settled, which reads as the
 // connect having done nothing.
 //
 // AMBER AND IN-FLIGHT ARE NEARLY THE SAME SET, and the exception is the
@@ -658,47 +588,13 @@ test("every in-flight phase is amber, and the only amber phase that settles is d
   for (const phase of IN_FLIGHT) {
     expect(phaseTone(phase)).toBe("warning");
   }
-  const amber = ["awaiting_admin", "provisioning", "activating", "disconnecting", "degraded"];
+  const amber = ["awaiting_admin", "activating", "disconnecting", "degraded"];
   for (const phase of amber) {
     expect(phaseTone(phase)).toBe("warning");
     expect(IN_FLIGHT.has(phase)).toBe(phase !== "degraded");
   }
   expect(phaseTone("ready")).toBe("success");
   expect(IN_FLIGHT.has("ready")).toBe(false);
-});
-
-// THE SURFACE THAT DELETES THE ACCOUNTS RECEIVES NO DELIVERIES.
-//
-// Atlassian's organization has no inbound route: it is where accounts are
-// made, not somewhere Atlassian posts to. This filtered on the TRAFFIC rows,
-// so the organization was dropped from every disconnect, its teardown never
-// ran, and "remove the accounts Crewlet created" removed nothing while
-// reporting success. The service accounts stayed in the admin console.
-test("disconnect includes a configured surface that has no traffic row", () => {
-  // Only the products have rows, which is what the engine reports.
-  rowsOf({ key: "jira", configured: true }, { key: "confluence", configured: true });
-  const sections = [
-    { name: "Organization", tool: toolState({ key: "atlassian", can_provision: true }) },
-    { name: "Confluence", tool: toolState({ key: "confluence", can_provision: true }) },
-    { name: "Jira", tool: toolState({ key: "jira", can_provision: true }) },
-  ];
-  const order = disconnectOrder(atlassian, new Map(), sections);
-  expect(order).toContain("atlassian");
-  // AND STILL LAST: the organization's credential is what removes the
-  // accounts, so taking it first would strand them.
-  expect(order[order.length - 1]).toBe("atlassian");
-});
-
-// AND A SURFACE NOBODY CONFIGURED IS STILL LEFT ALONE. A delete against one
-// is a request with nothing behind it.
-test("disconnect skips a surface this company never configured", () => {
-  rowsOf({ key: "jira", configured: true });
-  const sections = [
-    { name: "Jira", tool: toolState({ key: "jira", can_provision: true }) },
-    // Declared by the catalogue, never configured by this company.
-    { name: "Forge relay", tool: toolState({ key: "forge", configured: false }) },
-  ];
-  expect(disconnectOrder(atlassian, new Map(), sections)).toEqual(["jira"]);
 });
 
 // --- the listing, and when it is worth reading again ---------------------- //
@@ -768,15 +664,15 @@ test("the roster is read again when the tab comes back", async () => {
 // closed exactly as it does after a real teardown — an operator told the
 // integration was being removed while nothing had been asked of anything.
 test("a configured surface is disconnectable even when the setup listing is unreadable", () => {
-  const rows = rowsOf({ key: "atlassian", configured: true }, { key: "jira", configured: true });
-  expect(disconnectOrder(atlassian, rows, [])).toEqual(["jira", "atlassian"]);
+  const rows = rowsOf({ key: "acme", configured: true }, { key: "acme_crm", configured: true });
+  expect(disconnectOrder(acme, rows, [])).toEqual(["acme_crm", "acme"]);
 });
 
 // AND A SURFACE NEITHER SOURCE KNOWS IS STILL NOT DISCONNECTED, so the
 // fallback does not turn the whole catalogue into a teardown list.
 test("an unconfigured surface stays out of the disconnect order", () => {
-  expect(disconnectOrder(atlassian, rowsOf({ key: "jira", configured: true }), [])).toEqual([
-    "jira",
+  expect(disconnectOrder(acme, rowsOf({ key: "acme_crm", configured: true }), [])).toEqual([
+    "acme_crm",
   ]);
 });
 
@@ -867,7 +763,7 @@ test("a finding's subject list cut by the engine says how many it left out", () 
 });
 
 test("a surface whose findings were cut or unread says so under its list", () => {
-  const surface = atlassian.surfaces[0]!;
+  const surface = acme.surfaces[0]!;
   const at = (reconcile: IntegrationRow["reconcile"]) => [
     { surface, row: { key: surface.key, configured: true, reconcile } as IntegrationRow },
   ];
@@ -896,13 +792,13 @@ test("a surface whose findings were cut or unread says so under its list", () =>
   };
   expect(findingsNotShown(at(unreadWordless), 0)).toBeNull();
   expect(findingsNotShown(at(unreadWordless), 1)).toBe("Some findings could not be read just now.");
-  const jira = atlassian.surfaces[1]!;
+  const crm = acme.surfaces[1]!;
   const both = [
     ...at(unreadWordless),
     {
-      surface: jira,
+      surface: crm,
       row: {
-        key: jira.key,
+        key: crm.key,
         configured: true,
         reconcile: { phase: "degraded", words_omitted: 2 },
       } as IntegrationRow,
@@ -918,7 +814,7 @@ test("a surface whose findings were cut or unread says so under its list", () =>
 // says which it is, once. Mutation: choose the silence from the reconcile
 // alone, and the unread surface reads "found nothing outstanding".
 test("an empty list of findings this node could not read never reads as nothing outstanding", () => {
-  const surface = atlassian.surfaces[0]!;
+  const surface = acme.surfaces[0]!;
   const at = (reconcile: IntegrationRow["reconcile"]) => [
     { surface, row: { key: surface.key, configured: true, reconcile } as IntegrationRow },
   ];

@@ -884,7 +884,6 @@ statelog.ReanchoredRows.seq
 statelog.ReanchoredRows.stored_at
 statelog.RowEnd.by
 statelog.RowEnd.from
-types.WorkBackend jira
 types.WorkBackend native
 types.WorkItem.backend
 types.WorkItem.id
