@@ -27,6 +27,13 @@ const (
 	hermesOwnAnswerEvent = "crewlet.own_answer"
 )
 
+// hermesClientLeft is what the script puts in [Paths.HermesPrompt] once a client
+// has exited (hermes_plugin.py's _CLIENT_LEFT). THE TURN IT GAVE IS OVER THEN,
+// whatever the plugin was told: Hermes empties its hooks as it loads its plugins
+// again, which it does for each one a new home's first run installs, and an end
+// it announces meanwhile reaches nobody (measured on 1.1.2).
+const hermesClientLeft = "left"
+
 // hermesEndsHold marks that the script stops the gateway itself, before each
 // time it does: the ask that then finds it gone has lost nothing.
 func hermesEndsHold(req sandbox.RunRequest, paths Paths) string {
@@ -68,12 +75,13 @@ func hermesHeldRun(req sandbox.RunRequest, paths Paths, first string) string {
 	alive := q(paths.HermesNoteHelper()) + " -adapter hermes-hold -once -state " + q(paths.HermesHeld())
 	var b strings.Builder
 	line := func(format string, args ...any) { fmt.Fprintf(&b, format+"\n", args...) }
-	// open names the prompt a client is about to give.
+	// open names the prompt a client is about to give, and left that it has gone.
 	open := func(file string) string { return fmt.Sprintf(`printf '%%s' %s > %s`, q(file), prompt) }
+	left := "echo " + hermesClientLeft + " > " + prompt
 	b.WriteString(hermesTurnOrder(paths))
 	line(`hermesrun() { cp= bp= rp= sn=0; trap 'end "$bp"; end "$cp" again; [ -z "$rp" ] || { true 3<> "$np"; drained; }; exit 143' TERM`)
 	line(`np=%s; rm -f %s %s %s %s %s`, pipe, q(paths.HermesHeld()), own, count, word, q(paths.HermesEnding()))
-	line(`%s; %s & cp=$!; wait "$cp"; c=$?; cp=`, open(paths.HermesBrief()), first)
+	line(`%s; %s & cp=$!; wait "$cp"; c=$?; cp=; %s`, open(paths.HermesBrief()), first, left)
 	line(`[ "$c" != 0 ] || [ -s %s ] || echo 'crewlet: the runner'"'"'s Hermes plugin did not say what the agent left running, so it ends with the run' >&2`,
 		q(paths.HermesHeld()))
 	line(`while [ "$c" = 0 ]; do`)
@@ -86,8 +94,8 @@ func hermesHeldRun(req sandbox.RunRequest, paths Paths, first string) string {
 	line(`rm -f "$np"; mkfifo "$np" || break; %s`, open(paths.HermesNote()))
 	line(`%s -working & bp=$!`, asks)
 	line(`noted < "$np" & rp=$!`)
-	line(`%s > "$np" & cp=$!; wait "$cp"; nc=$?; cp=; drained; end "$bp"; bp=`,
-		hermesLaunch(req, paths, paths.HermesNote(), `-c "$sid"`, ">>"))
+	line(`%s > "$np" & cp=$!; wait "$cp"; nc=$?; cp=; %s; drained; end "$bp"; bp=`,
+		hermesLaunch(req, paths, paths.HermesNote(), `-c "$sid"`, ">>"), left)
 	line(`if [ "$nc" = 0 ]; then sn=$hn; continue; fi`)
 	line(`if [ "$nc" = 1 ] && tail -n 1 %s | grep -qF -e %s -e %s; then c=1; break; fi`, q(paths.Result()),
 		q(hermesCapSentence), q(hermesCapNoSummary))
