@@ -182,8 +182,8 @@ func gapsIn(storeDir string) ([]lastwhole.Extra, error) {
 			continue
 		}
 		out = append(out, lastwhole.Extra{Taken: room.Taken, Owed: room.Owed, Go: func() error {
-			if err := a.remove(); err != nil {
-				return err
+			if failed := a.remove(); failed != nil {
+				return failed
 			}
 			logging.Get("shortcopy").Info("stream_blocks_removed", "stream", a.Stream, "dir", a.dir, "bytes", room.Taken,
 				"detail", "the volume under stream.store_dir hasn't room for all that this member keeps of whole copies, and these blocks go first: "+
