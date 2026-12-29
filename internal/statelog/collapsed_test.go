@@ -190,15 +190,18 @@ func TestWhatALostAnswerLeftIsCollapsedOnlyWhereAnEarlierTryWroteIt(t *testing.T
 		h.rows.mu.Lock()
 		h.rows.afterSnapshot = func() {
 			if rounds++; rounds == 2 {
-				h.lands(subject, op, "this call's")
-				h.appends.inner = callsItADuplicate{h.appends.inner, h.applier.Committed().Seq}
+				// AS THE SECOND APPEND LEAVES: any earlier, and the publisher finds it on the log and never appends.
+				h.appends.before = func() {
+					h.lands(subject, op, "this call's")
+					h.appends.inner = callsItADuplicate{h.appends.inner, h.applier.Committed().Seq}
+				}
 			}
 		}
 		h.rows.mu.Unlock()
 		res, err := h.write(subject, op, "this call's")
-		if err != nil || rounds != 2 || res.Rounds != 2 || res.Outcome != statelog.OutcomeApplied || !res.Collapsed {
-			t.Errorf("the write = %+v, %v after %d rounds, want it applied in the second and collapsed, since the "+
-				"broker calls it a duplicate", res, err, rounds)
+		if err != nil || h.appends.appends.Load() != 2 || res.Rounds != 2 || res.Outcome != statelog.OutcomeApplied || !res.Collapsed {
+			t.Errorf("the write = %+v, %v after %d appends, want it applied by the second and collapsed, since the "+
+				"broker calls it a duplicate", res, err, h.appends.appends.Load())
 		}
 	})
 	t.Run("one that can't be read", func(t *testing.T) {
