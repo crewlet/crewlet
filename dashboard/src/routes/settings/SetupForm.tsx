@@ -71,6 +71,7 @@ import { VerdictResult } from "./VerdictResult.tsx";
 import { untilReady } from "./untilReady.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupConsentSignIn } from "~/contract/setup.ts";
+import { useAfterPress } from "~/lib/afterPress.ts";
 import { isWholeReference } from "~/lib/references.ts";
 import { wrongForm } from "./wrongForm.ts";
 import { asSentence, listed } from "~/lib/format.ts";
@@ -797,6 +798,7 @@ export function SetupForm({
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   // MARKS OF THE PAGE'S OWN, apart from what holds a save: they hold nothing.
   const [wrong, setWrong] = useState<Record<string, string>>({});
+  const afterPress = useAfterPress();
   // Whether the banner counts the unanswered fields a submit marked. See [bannerText].
   const [counting, setCounting] = useState(false);
   // THE BLOCKS A SAVE CHANGED under a printed value already pasted, by value
@@ -921,7 +923,8 @@ export function SetupForm({
   function judgeLeft(section: SetupSection, r: SetupRequirement): void {
     const key = valueKey(section, r);
     const said = wrongForm(r, values[key] ?? "");
-    if (said) setWrong((was) => ({ ...was, [key]: said }));
+    // ONCE THE PRESS THAT LEFT IT IS OVER, or the mark's line moves Save from under it.
+    if (said) afterPress(() => setWrong((was) => ({ ...was, [key]: said })));
   }
 
   /** Put `v` in `r`'s box, as typing or choosing a file does. */
