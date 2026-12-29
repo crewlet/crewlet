@@ -20,7 +20,7 @@ import (
 // derives and holds this figure to. It binds a run's row and parts
 // (internal/sandbox's RowBytes) and the activation's body ([BodyRef], held by
 // internal/api/configapi); every other class is declared far below it.
-const MaxValueBytes = 6_290_393
+const MaxValueBytes = 6_290_346
 
 // MaxValueCrossing is the longest a CHANGE of a run's value at [MaxValueBytes],
 // a read-decide-write ([SandboxRuns.MutateSandboxRun]), takes to cross a node's
@@ -72,7 +72,7 @@ func HoldValue(key string, size, bound int) error {
 // given no crossing of its own, may hold (internal/coord/kv's key classes,
 // the activation pointer's among them, and every bucket's records but a
 // run's, a body and the few classes declared larger): at this bound a read's reply
-// (internal/jsapi's ReplyBytes, the most write header included) is 23,264
+// (internal/jsapi's ReplyBytes, the most write header included) is 23,328
 // bytes, 0.67 s at the floor, inside internal/jsprovision's ReadTerm of a
 // second. internal/coord/kv holds the figure to it.
 const SmallValueBytes = 16 << 10
@@ -81,7 +81,7 @@ const SmallValueBytes = 16 << 10
 // every probe, heartbeat and tick on every node reads it, so its read must
 // cross a link at the slowest pace allowed inside a probe's 1.875 s. At this
 // bound a read's reply (internal/jsapi's ReplyBytes, the most write header
-// included) is 12,340 bytes: 0.35 s at the floor. Its fixed fields take under 600 bytes and
+// included) is 12,404 bytes: 0.35 s at the floor. Its fixed fields take under 600 bytes and
 // [MaxSummaryBytes] 4 KiB, so the rest is room for an origin no valid one
 // approaches. The company document rides its own key, named by the pointer.
 const MaxPointerBytes = 8 << 10

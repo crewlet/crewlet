@@ -684,9 +684,10 @@ var runCases = []fleetCase{{
 		}
 	},
 }, {
-	// WHAT A RUN'S WRITER STATES IS WHAT THE STANDING LISTS: a seat's
-	// listings select on it without reading a record, so a standing behind its
-	// record would hand a seat another's runs. Each record once, at the
+	// WHAT A RUN'S WRITER STATES IS WHAT THE STANDING LISTS: the boot's epoch
+	// floor and a seat's listings select on it without reading a record, so a
+	// standing behind its record would floor a seat below a lease its run
+	// carries, or hand a seat another's runs. Each record once, at the
 	// version its value stands at; a part or a session claim is no record.
 	//
 	// Mutation: drop Standing from a backend's write, and the second state
@@ -695,7 +696,7 @@ var runCases = []fleetCase{{
 	name: "a run's standing is the one its last write stated",
 	fn: func(h *fleetHarness) {
 		seat := uuidOf(1)
-		first, second := coord.StandingOf(seat, "qa"), coord.StandingOf(seat, "swe")
+		first, second := coord.StandingOf(seat, "swe", 3), coord.StandingOf(seat, "swe", 7)
 		if created, err := h.f.CreateSandboxRun(h.ctx, "turn-1", []byte(`{"status":"launching"}`),
 			&first); err != nil || !created {
 			h.t.Fatalf("CreateSandboxRun = (%v, %v), want created", created, err)
@@ -707,14 +708,14 @@ var runCases = []fleetCase{{
 		}
 		if got := h.standings(); len(got) != 1 || got["turn-1"].Standing == nil ||
 			*got["turn-1"].Standing != first {
-			h.t.Fatalf("the standings after the create = %+v, want turn-1's alone, as qa", got)
+			h.t.Fatalf("the standings after the create = %+v, want turn-1's alone, at epoch 3", got)
 		}
 		written, _ := h.mutateRun("turn-1", func(coord.Record) (coord.SandboxRunChange, error) {
 			return coord.SandboxRunChange{Put: []byte(`{"status":"running"}`), Standing: &second}, nil
 		})
 		got := h.standings()["turn-1"]
 		if got.Standing == nil || *got.Standing != second || got.Version != written.Version {
-			h.t.Errorf("the standing after the change = %+v, want swe's at version %d", got, written.Version)
+			h.t.Errorf("the standing after the change = %+v, want epoch 7 at version %d", got, written.Version)
 		}
 		if !got.Standing.Names("swe") || got.Standing.Names("qa") {
 			h.t.Errorf("the standing names swe %v and qa %v, want swe alone",
@@ -729,7 +730,7 @@ var runCases = []fleetCase{{
 	// Mutation: keep a record's standing through a write stating none.
 	name: "a write stating none lists none",
 	fn: func(h *fleetHarness) {
-		stated := coord.StandingOf(uuidOf(2), "qa")
+		stated := coord.StandingOf(uuidOf(2), "qa", 4)
 		if _, err := h.f.CreateSandboxRun(h.ctx, "turn-1", []byte(`{"status":"running"}`), &stated); err != nil {
 			h.t.Fatalf("CreateSandboxRun: %v", err)
 		}
@@ -748,7 +749,7 @@ var runCases = []fleetCase{{
 	fn: func(h *fleetHarness) {
 		h.createRun("turn-1", `{"status":"running"}`)
 		before, _ := h.run("turn-1")
-		stated := coord.StandingOf(uuidOf(3), "swe")
+		stated := coord.StandingOf(uuidOf(3), "swe", 1)
 		for name, change := range map[string]coord.SandboxRunChange{
 			"a delete": {Delete: true, Standing: &stated},
 			"no value": {Standing: &stated},

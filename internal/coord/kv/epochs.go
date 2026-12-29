@@ -138,6 +138,61 @@ func (e *Epochs) Next(ctx context.Context, resource string) (int64, error) {
 	return epoch, err
 }
 
+// Floor raises resource's counter to at least floor, so the next token it
+// mints is above it, and reports whether it moved. It never lowers one.
+//
+// FOR A TOKEN THE COUNTER DID NOT MINT, or minted and lost: a deployment whose
+// counter lived in its process left executor rows stamped with tokens this
+// bucket never held, and deleting a bucket while the fleet is down (the remedy
+// every retention mismatch names) empties this one under rows that keep theirs.
+// Either way the seat's next holder would be older than its own rows, and
+// refused on every one.
+func (e *Epochs) Floor(ctx context.Context, resource string, floor int64) (bool, error) {
+	key := encodeResource(resource)
+
+	for range casAttempts {
+		kve, err := e.read.live(ctx, key)
+		if errors.Is(err, jetstream.ErrKeyNotFound) {
+			//nolint:govet // shadow: scoped to this block; see .golangci.yml
+			data, err := encodeValue(resourceValue{Resource: resource, Epoch: floor})
+			if err != nil {
+				return false, err
+			}
+			if _, err := createKey(ctx, e.js, e.kv, key, data, nil); err != nil {
+				if errors.Is(err, jetstream.ErrKeyExists) {
+					continue
+				}
+				return false, unavailable("floor epoch "+resource, err)
+			}
+			return true, nil
+		}
+		if err != nil {
+			return false, unavailable("read epoch "+resource, err)
+		}
+		var cur resourceValue
+		if err = json.Unmarshal(kve.Value(), &cur); err != nil {
+			return false, fmt.Errorf("%w: decode epoch record for %s: %w",
+				coord.ErrUnavailable, resource, err)
+		}
+		if cur.Epoch >= floor {
+			return false, nil
+		}
+		cur.Resource, cur.Epoch = resource, floor
+		data, err := encodeValue(cur)
+		if err != nil {
+			return false, err
+		}
+		if _, err := e.kv.Update(ctx, key, data, kve.Revision()); err != nil {
+			if errors.Is(err, jetstream.ErrKeyRevisionMismatch) {
+				continue
+			}
+			return false, unavailable("floor epoch "+resource, err)
+		}
+		return true, nil
+	}
+	return false, contended("floor", resource)
+}
+
 // advance moves resource's counter on by a CAS and returns the new token with the placement hint
 // that now stands. Its caller already holds the resource in the claiming state; the CAS loop is for
 // a claiming record that lapsed while a peer took over.

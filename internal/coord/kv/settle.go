@@ -516,7 +516,7 @@ func checkReach(config string, r Reach) error {
 // removal's operation, a purge's rollup, a conditional write's revision and a
 // purge marker's age, each at its longest, and a run's standing at its widest
 // ([standingHeader]). The client sets the first four from options this package
-// cannot read back, so every write is counted at the most (295 bytes,
+// cannot read back, so every write is counted at the most (342 bytes,
 // milliseconds at the floor). "KV-Operation" and "PURGE" are the client's
 // words, which it does not export.
 var kvHeaderBytes = func() int {

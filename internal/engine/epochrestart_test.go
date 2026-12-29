@@ -137,37 +137,47 @@ func TestAnAnswerToARunParkedBeforeAGracefulRestartIsRecordedAfterIt(t *testing.
 	}
 }
 
-// A SEAT OWNS THE RUNS A LOST COUNTER STAMPED: with the epochs bucket deleted,
-// the seat's first claim outranks them, with no repair by hand.
-//
-// Mutation: count on from the record alone.
-func TestASeatOwnsTheRunsALostCounterStamped(t *testing.T) {
+// AN UPGRADE OWNS THE RUNS ITS PREDECESSOR'S COUNTER STAMPED. A node that ran a
+// build whose counter lived in its process left runs stamped with epochs the
+// persistent counter never minted, and an operator who deletes the epochs
+// bucket leaves the same: rows above an empty counter. The boot floors each
+// seat's counter at the highest epoch its runs carry, so the seat's first
+// claim already outranks them, with no repair by hand.
+func TestAnUpgradeOwnsTheRunsItsPredecessorsCounterStamped(t *testing.T) {
 	t.Parallel()
 	r := newRestartRig(t)
 
-	// Stamped just now by a counter that is gone: no claim is made on this
-	// boot, so the bucket knows nothing of the seat.
+	// Stamped at 2 by a counter this deployment's bucket never held, as the
+	// live runs were: no claim is made on this boot, so the bucket knows
+	// nothing of the seat.
 	first := r.boot(t)
-	run, old := r.parkUnder(t, sandbox.Fence{Owner: "node-0/first", Epoch: time.Now().UnixMilli()})
+	run, old := r.parkUnder(t, sandbox.Fence{Owner: "node-0/old-build", Epoch: 2})
 	old.coordinator.Stop()
 	first.Close(context.WithoutCancel(t.Context()))
 
-	r.answeredAfter(t, run)
+	if after := r.answeredAfter(t, run); after.Epoch <= 2 {
+		t.Errorf("the first claim over runs at epoch 2 minted %d, want one above it", after.Epoch)
+	}
 }
 
-// ONE RUN RECORD NOTHING CAN READ DOES NOT STOP THE SEAT. Its recovery and the
-// answer's record each list the seat's runs: each skips it, logged, and works
-// every run it can read.
-func TestAnUnreadableRunRecordDoesNotStopTheSeat(t *testing.T) {
+// ONE RUN RECORD NOTHING CAN READ STOPS NEITHER THE BOOT NOR THE SEAT. The
+// boot's epoch floor, the seat's recovery and the answer's record each list
+// the seat's runs, and each failed on the first record that did not decode:
+// no node started, and once one did, every seat it claimed was handed back.
+// Now each skips it, logged, and works every run it can read.
+func TestAnUnreadableRunRecordStopsNeitherTheBootNorTheSeat(t *testing.T) {
 	t.Parallel()
 	r := newRestartRig(t)
 	first := r.boot(t)
-	run, old := r.parkUnder(t, sandbox.Fence{Owner: "node-0/first", Epoch: 2})
+	run, old := r.parkUnder(t, sandbox.Fence{Owner: "node-0/old-build", Epoch: 2})
 	old.coordinator.Stop()
 	if _, err := first.Fleet.CreateSandboxRun(t.Context(), "t-garbled", []byte("{not json"), nil); err != nil {
 		t.Fatalf("CreateSandboxRun: %v", err)
 	}
 	first.Close(context.WithoutCancel(t.Context()))
 
-	r.answeredAfter(t, run)
+	if after := r.answeredAfter(t, run); after.Epoch <= 2 {
+		t.Errorf("the first claim beside an unreadable record minted %d, want one above "+
+			"the readable run's 2", after.Epoch)
+	}
 }

@@ -300,7 +300,7 @@ type fakeRuns struct{ records []coord.Record }
 func (f fakeRuns) SandboxRunStandings(context.Context) ([]coord.StoodRun, error) {
 	out := make([]coord.StoodRun, 0, len(f.records))
 	for _, r := range f.records {
-		seat := coord.StandingOf(uuid.New(), "ana")
+		seat := coord.StandingOf(uuid.New(), "ana", 1)
 		out = append(out, coord.StoodRun{TurnID: r.Key, Version: r.Version, Standing: &seat})
 	}
 	// One an older build wrote, stating none.

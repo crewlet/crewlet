@@ -21,8 +21,9 @@ import (
 
 // A RUN'S STANDING CROSSES A LEAF'S LINK WITHOUT ITS RECORDS. Three records at
 // their bound are about 18 MiB, three quarters of a minute at this link's pace
-// and minutes at the slowest a link is allowed; a seat's listings read
-// what they state of their seat, which crosses as headers in milliseconds. The link's count is the signal: a pass that moved a record
+// and minutes at the slowest a link is allowed; the boot's epoch floor reads
+// what they state of their seat and lease, which crosses as headers in
+// milliseconds. The link's count is the signal: a pass that moved a record
 // carries megabytes toward the leaf.
 //
 // Mutation: pass over the records' values (kv.Watch) in place of their
@@ -31,8 +32,8 @@ func TestARunsStandingCrossesALeafsLinkWithoutItsRecords(t *testing.T) {
 	t.Parallel()
 	member, leaf, link := overASlowLeaf(t, runLinkRate)
 	want := map[string]coord.RunStanding{}
-	for _, turn := range []string{"t1", "t2", "t3"} {
-		standing := coord.StandingOf(uuid.New(), "swe-"+turn)
+	for i, turn := range []string{"t1", "t2", "t3"} {
+		standing := coord.StandingOf(uuid.New(), "swe-"+turn, int64(i+1))
 		if created, err := member.CreateSandboxRun(brokertest.LargeWrite(t), turn, runAtTheBound(t), &standing); err != nil ||
 			!created {
 			t.Fatalf("create a run's record at its bound = (%v, %v), want created", created, err)
@@ -84,7 +85,7 @@ func TestAStandingLandsInTheMessageOfItsRecord(t *testing.T) {
 			t.Errorf("the message at revision %d states %+v, want %+v", version, got, want)
 		}
 	}
-	launched := coord.StandingOf(uuid.New(), "swe")
+	launched := coord.StandingOf(uuid.New(), "swe", 3)
 	if created, err := leaf.CreateSandboxRun(ctx, "t1", []byte(`{"status":"launching"}`), &launched); err != nil ||
 		!created {
 		t.Fatalf("create the run through the leaf = (%v, %v), want created", created, err)
@@ -95,14 +96,14 @@ func TestAStandingLandsInTheMessageOfItsRecord(t *testing.T) {
 	}
 	inMessage(created.Version, `{"status":"launching"}`, launched)
 
-	renamed := coord.StandingOf(launched.Seat, "engineer")
+	claimed := coord.StandingOf(launched.Seat, "swe", 7)
 	written, changed, err := leaf.MutateSandboxRun(ctx, "t1", func(coord.Record) (coord.SandboxRunChange, error) {
-		return coord.SandboxRunChange{Put: []byte(`{"status":"running"}`), Standing: &renamed}, nil
+		return coord.SandboxRunChange{Put: []byte(`{"status":"running"}`), Standing: &claimed}, nil
 	})
 	if err != nil || !changed {
 		t.Fatalf("change the run through the leaf = (%v, %v), want changed", changed, err)
 	}
-	inMessage(written.Version, `{"status":"running"}`, renamed)
+	inMessage(written.Version, `{"status":"running"}`, claimed)
 
 	if _, _, err := leaf.MutateSandboxRun(ctx, "t1", func(coord.Record) (coord.SandboxRunChange, error) {
 		return coord.SandboxRunChange{Put: []byte(`{"status":"resumed"}`)}, nil
@@ -144,7 +145,7 @@ func TestAStandingIsPublishedWhereTheClientsOwnUpdateIs(t *testing.T) {
 			if _, err := b.KeyValue.Update(ctx, theirs, []byte(theirs), 0); err != nil {
 				t.Fatalf("the client's own update: %v", err)
 			}
-			standing := coord.StandingOf(uuid.New(), "swe")
+			standing := coord.StandingOf(uuid.New(), "swe", 1)
 			if _, err := b.update(ctx, ours, []byte(ours), 0, stating(&standing)); err != nil {
 				t.Fatalf("an update stating a standing: %v", err)
 			}
@@ -169,8 +170,8 @@ func TestAStandingIsPublishedWhereTheClientsOwnUpdateIs(t *testing.T) {
 // THE WIDEST STANDING IS COUNTED IN kvHeaderBytes: every write's crossing and
 // the bound on a value are counted with it, so a standing past it would put a
 // record at its bound past what a leaf's read carries back. A seat and a
-// digest are one width whatever they hold, so no handle, however long, widens
-// it. 295 bytes, as the docs state.
+// digest are one width whatever they hold, an epoch at most twenty bytes, so
+// no handle, however long, widens it. 342 bytes, as the docs state.
 //
 // Mutation: count kvHeaderBytes without the standing, or carry the handle
 // itself, and a standing is past it.
@@ -187,17 +188,20 @@ func TestTheWidestStandingIsCountedInKvHeaderBytes(t *testing.T) {
 		maps.Copy(h, standingHeader(&s))
 		return (&nats.Msg{Header: h}).Size()
 	}
+	if widest := sized(coord.StandingOf(uuid.Max, strings.Repeat("h", 64<<10), math.MinInt64)); widest != kvHeaderBytes {
+		t.Errorf("a write with the widest standing carries %d bytes of header, and kvHeaderBytes counts %d",
+			widest, kvHeaderBytes)
+	}
 	for _, s := range []coord.RunStanding{
-		coord.StandingOf(uuid.Max, strings.Repeat("h", 64<<10)),
-		coord.StandingOf(uuid.Nil, ""),
-		coord.StandingOf(uuid.New(), "swe"),
+		coord.StandingOf(uuid.Nil, "", 0),
+		coord.StandingOf(uuid.New(), "swe", math.MaxInt64),
 	} {
-		if size := sized(s); size != kvHeaderBytes {
-			t.Errorf("a write stating %+v carries %d bytes of header, and kvHeaderBytes counts %d", s, size, kvHeaderBytes)
+		if size := sized(s); size > kvHeaderBytes {
+			t.Errorf("a write stating %+v carries %d bytes of header, past the %d counted", s, size, kvHeaderBytes)
 		}
 	}
-	if kvHeaderBytes != 295 {
-		t.Errorf("kvHeaderBytes is %d, and coord.MaxValueBytes and the docs state 295", kvHeaderBytes)
+	if kvHeaderBytes != 342 {
+		t.Errorf("kvHeaderBytes is %d, and coord.MaxValueBytes and the docs state 342", kvHeaderBytes)
 	}
 }
 
@@ -207,10 +211,10 @@ func TestTheWidestStandingIsCountedInKvHeaderBytes(t *testing.T) {
 // header this build does not know is not read.
 //
 // Mutation: read a missing header as its zero value, and a half-stated
-// standing names no seat.
+// standing names no seat at epoch zero.
 func TestAStandingIsReadOnlyWhereEveryOneOfItsHeadersParses(t *testing.T) {
 	t.Parallel()
-	stated := coord.StandingOf(uuid.New(), "swe")
+	stated := coord.StandingOf(uuid.New(), "swe", 9)
 	later := standingHeader(&stated)
 	later.Set("Crewlet-Run-Something-Later", "x")
 	if got := standingOf(later); got == nil || *got != stated {
@@ -219,8 +223,12 @@ func TestAStandingIsReadOnlyWhereEveryOneOfItsHeadersParses(t *testing.T) {
 	for name, garble := range map[string]func(nats.Header){
 		"no seat":           func(h nats.Header) { h.Del(runSeatHeader) },
 		"no handle":         func(h nats.Header) { h.Del(runHandleHeader) },
+		"no epoch":          func(h nats.Header) { h.Del(runEpochHeader) },
 		"a short digest":    func(h nats.Header) { h.Set(runHandleHeader, "abcd") },
 		"a seat not a UUID": func(h nats.Header) { h.Set(runSeatHeader, "swe") },
+		"an epoch not a number": func(h nats.Header) {
+			h.Set(runEpochHeader, "seven")
+		},
 	} {
 		h := standingHeader(&stated)
 		garble(h)
