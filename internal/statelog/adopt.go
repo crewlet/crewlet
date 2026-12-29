@@ -319,7 +319,8 @@ var ErrEstateNotRestored = errors.New("statelog: the live replicated database " 
 // nodeFault marks a join failure that is THIS NODE'S rather than the offer's
 // (its disk, its store, its trim-hold register), before anything was
 // installed. Unexported: a caller branches on the join's answer, which
-// [Adopter.Join] files as [ErrJoinerFault] rather than as a donor's refusal.
+// [Adopter.Join] files as [ErrJoinerFault] rather than as a donor's refusal,
+// and [Adopter.AdoptOwn] as that too.
 type nodeFault struct{ err error }
 
 func (f *nodeFault) Error() string { return f.err.Error() }

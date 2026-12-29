@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -119,7 +121,8 @@ func withoutItsRows(t *testing.T, n *lostRead, both, trimmed bool) (*Engine, *Ba
 // that still begin at their first record were read, so its database isn't empty.
 //
 // Mutations: go back beside another node; take a listing that fails for one that names nobody; look for others only before
-// the copy; count the register's rows; never go back; go back where nothing is missing either.
+// the copy; count the register's rows; never go back; go back where nothing is missing either; say a fault of the node's own
+// disk as no donor.
 func TestANodeWithNobodyElseGoesBackToItsOwnSnapshot(t *testing.T) {
 	logs := captureLogs(t)
 	n := readsPastACopy(t, "beside")
@@ -193,6 +196,19 @@ func TestANodeWithNobodyElseGoesBackToItsOwnSnapshot(t *testing.T) {
 	}
 	if others, err := e.recipients(t.Context(), s); err != nil || others < 2 {
 		t.Fatalf("the premise: %d other node(s) counted (%v), want the two that stopped", others, err)
+	}
+
+	// NOBODY ELSE RUNS, AND ITS DISK TAKES NO COPY: that is a fault of its own, not that no donor is there, which would have a
+	// person look for another node. Something in the copy's place that can't be removed stands for the disk.
+	inTheWay := e.backends.Store.ReplicatedFile() + statelog.AdoptPartSuffix
+	if err = os.MkdirAll(filepath.Join(inTheWay, "kept"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err = e.rejoin(t.Context(), s); !errors.Is(err, errJoinUnable) || !strings.Contains(err.Error(), inTheWay) || adoptions(t, back) != 0 {
+		t.Fatalf("with no place for the copy it answers %v and adopted %d, want a fault of its own that names %s", err, adoptions(t, back), inTheWay)
+	}
+	if err = os.RemoveAll(inTheWay); err != nil {
+		t.Fatal(err)
 	}
 
 	// NOBODY ELSE RUNS, and somebody writes all the while, first over rows that lack what the log removed.
@@ -313,15 +329,14 @@ func TestASnapshotItsLogLeftIsNotReplacedByAnEmptyNodes(t *testing.T) {
 	}
 }
 
-// A FAULT OF THE NODE'S OWN IN GOING BACK IS SAID AS ONE, as over a peer's snapshot: told that no donor is there, a person
-// looks for another node. Any other failure leaves what the join came to.
+// A WAY BACK THAT LEAVES NO DATABASE OPEN IS SAID AS THAT, and any other failure leaves what the join came to. A fault of the
+// node's own disk is staged in [TestANodeWithNobodyElseGoesBackToItsOwnSnapshot].
 //
 // Mutation: leave every failure at the join's own answer.
-func TestAFaultInGoingBackIsTheNodesOwn(t *testing.T) {
+func TestAWayBackThatFailsIsSaidAsWhatItLeft(t *testing.T) {
 	t.Parallel()
 	for err, want := range map[error]joinOutcome{
 		statelog.ErrEstateNotRestored:                 "",
-		statelog.ErrJoinerFault:                       joinUnable,
 		errors.New("the artefact hashes differently"): joinUnfit,
 	} {
 		if got := joinUnfit.afterOwn(fmt.Errorf("put back: %w", err)); got != want {

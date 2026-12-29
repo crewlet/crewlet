@@ -1323,7 +1323,7 @@ Run it on the node that asks. The first call says what the snapshot holds and wh
 
 A node that comes back later and had read further than one of these logs reaches refuses its own writes to that log until the reanchor.
 
-While another data node is running, or whether one is can't be told, the node changes nothing, and `statelog_own_snapshot_not_put_back` says why. Either wait until another node has a snapshot that the logs go on from, which this node then takes by itself, or run the command. A snapshot of its own that every log still goes on from is taken like another node's, in a fleet too.
+While another data node is running, or nobody can tell whether one is, the node changes nothing, and `statelog_own_snapshot_not_put_back` says why. Either wait until another node has a snapshot that the logs go on from, which this node then takes by itself, or run the command. A snapshot of its own that every log still goes on from is taken like another node's, in a fleet too.
 
 **This re-anchors nothing.** The node goes on refusing each log that the snapshot reads further than, and each other one it still asks about, also after a restart, and where others wrote to that log in the meantime. The answer lists the `reanchor` commands for those. Each says what it would give up, now over rows that hold more, before you pass `-discard`. The snapshot stays where it is.
 
