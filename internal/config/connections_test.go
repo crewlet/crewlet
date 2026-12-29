@@ -980,7 +980,7 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 func TestAConnectionsNameIsNoOtherPages(t *testing.T) {
 	t.Parallel()
 	c := connected(t, "", true)
-	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "jira": false, "google_cloud": false,
+	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "jira": false, "ssh": false, "google_cloud": true,
 		"check_interval_seconds": false, "google": true, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false,
 		"work": false, "native": false, "email": false, "worklet": false, "doclet": false, "none": false, "work_eu": true, "email_eu": true} {
 		if got := config.IsConnectionName(name); got != want {

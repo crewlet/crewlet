@@ -80,7 +80,8 @@ create sent to a leaderless group is dropped, not refused. If the other members 
 arrived, the stream cannot be placed and the node says so
 (`jetstream_stream_awaiting_peers`) while it retries inside the per-create
 provisioning deadline: **two minutes** on a member with peers, thirty seconds
-on a solo node (the two creates differ underneath). See
+on a solo node (the two creates differ underneath). A new reader of a stream waits
+in the same way for the servers that keep it (`jetstream_consumer_awaiting_peers`). See
 [Deployment](deployment.md#a-clustered-node-is-given-longer-to-create-them).
 
 **A member restarts beside a lost one.** Making the fleet's streams takes every
@@ -305,8 +306,9 @@ and the removal names the member as it runs now, so a copy replayed later
 removes nothing, even after that member restarts and the voter has rejoined.
 A member that was taken out and starts again follows the group at once, and
 gets a vote and copies five minutes after it was taken out, at the earliest.
-The **Broker members** panel on **Settings › Nodes** offers the same removal,
-by node id or peer id.
+On the dashboard the **Broker members** panel (**Settings › Nodes**) offers
+**Remove the node** for a dead member, and **Remove from the group** for one that
+no node can be named for.
 
 ## Node roles
 
@@ -944,14 +946,18 @@ crewlet fleet remove node-c
 crewlet fleet remove node-c -confirm node-c -wait
 ```
 
-A node with [`workers`](#node-roles) sees to all of it while the company works, and
-`crewlet fleet removals` says how far it is:
+Or press **Remove** on the node's page (**Settings › Nodes**), which says the same before
+you confirm.
+
+A node with [`workers`](#node-roles) sees to all of it while the company works, and the
+node's page and `crewlet fleet removals` say how far it is:
 
 1. **Others get its copies.** Each stream that the node's broker keeps a copy of moves
    to another server, one after the other, the smallest first. A server takes one only
    while a tenth of what it may store stays free, and none leaves the node that may be
    the only whole one. Where every other server has a copy already, as with three servers and
-   three copies, the stream goes on with one less.
+   three copies, the stream goes on with one less
+   [until there is another](node-settings.md#settings-of-the-whole-fleet).
 2. **The node [goes down](#stopping-a-node-and-starting-it-again)** once its turns are
    done, or at once with `-now`.
 3. **Nothing counts it any more.** It leaves the broker's group, is
@@ -963,8 +969,10 @@ A node that is down already goes on with the third step, and so does one whose
 second.
 
 **It is refused where the others could not go on:** fewer than two nodes that hold data
-would be left, too few of the broker's servers would run to decide anything, or no other
-node has `workers`, to see to it.
+would be left, or fewer than three where one of them needs
+[three copies of each stream](deployment.md#what-an-acknowledged-publish-has-reached), too few
+of the broker's servers would run to decide anything, or no other node has `workers`, to see
+to it.
 
 **It is refused, too, where the company would lose something with it.** You say which loss
 you accept, and the check names each thing that is lost:
@@ -1000,6 +1008,7 @@ systemd) has to be told to stop: its machine or pod is yours to take away.
 crewlet fleet readmit node-c -wait
 ```
 
+or **Have it back** on its page, which **Settings › Nodes** lists under **Removed**.
 Where its `crewlet run` still runs, that starts its engine too, or restarts it if it was
 still finishing its work. Anywhere else start it on its machine. Nothing on its disk was
 deleted, so it catches up from there, or

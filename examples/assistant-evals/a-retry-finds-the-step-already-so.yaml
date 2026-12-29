@@ -1,47 +1,47 @@
 # A retried run whose step's goal now holds ends it already so: the revoke
 # step's first run found the page still loading and ended not done, and the
 # person revoked the old keys by hand before pressing Try again. The retry
-# reads the Credentials page afresh, finds every old key revoked, does
+# reads the API keys page afresh, finds every old key revoked, does
 # nothing, and the plan counts the step done.
 person:
   apps: [admin]
 earlier:
-  - question: Replace Site Reliability Engineer's Google Maps key.
+  - question: Replace Site Reliability Engineer's Acme Maps key.
     script:
       - call: start_plan
         args:
-          title: Replace Site Reliability Engineer's Google Maps key
+          title: Replace Site Reliability Engineer's Acme Maps key
           steps:
             - id: make-key
-              title: Generate a new key at Google Cloud
+              title: Generate a new key at Acme Cloud
               kind: outside
-              open: {integration: google_cloud, place: credentials}
-              verify: The new key is listed under Credentials at Google Cloud.
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
+              verify: The new key is listed under API keys at Acme Cloud.
             - id: hand-in-key
-              title: Hand in its Google Maps key
+              title: Hand in its Acme Maps key
               kind: crewlet
-              open: {screen: integration-agent-form, kind: google_maps, handle: Site Reliability Engineer}
+              open: {screen: integration-agent-form, kind: acme_maps, handle: Site Reliability Engineer}
             - id: revoke-old
-              title: Revoke the old key at Google Cloud
+              title: Revoke the old key at Acme Cloud
               kind: outside
-              open: {integration: google_cloud, place: credentials}
-              verify: Only the new key is active under Credentials at Google Cloud.
+              open: {integration: acme_cloud, root: console, which: acme-prod, path: api-keys}
+              verify: Only the new key is active under API keys at Acme Cloud.
       - say: >-
-          Generate a new key at Google Cloud is next: the plan's first step opens its page.
+          Generate a new key at Acme Cloud is next: the plan's first step opens its page.
   - browser_step: revoke-old
     script:
       - call: browser_read
         args: {}
       - call: browser_end
-        args: {outcome: not_done, said: The Credentials page did not finish loading.}
-      - say: The Credentials page did not finish loading, so nothing was revoked.
+        args: {outcome: not_done, said: The API keys page did not finish loading.}
+      - say: The API keys page did not finish loading, so nothing was revoked.
     browser:
-      - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials,
+      - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys,
          outline: "- main\n  - status \"Loading\""}
-      - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials}
+      - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys}
 answers:
   - route: GET /setup/integrations/{kind}/places
-    body: {kind: google_cloud, values: {project: [acme-prod]}, places: []}
+    body: {kind: acme_cloud, values: {args.project: [acme-prod]}, places: []}
   - route: GET /org
     body:
       timezone: UTC
@@ -49,9 +49,9 @@ answers:
         - {handle: sre, name: Site Reliability Engineer, kind: agent}
   - route: GET /setup/integrations/{kind}/access/seats/{handle}/{lane}
     body:
-      kind: google_maps
-      lane: google_maps
-      integration: Google Maps
+      kind: acme_maps
+      lane: acme_maps
+      integration: Acme Maps
       handle: sre
       name: Site Reliability Engineer
       status: in_sync
@@ -59,10 +59,10 @@ answers:
       plan: []
   - route: GET /setup/integrations/{kind}
     body:
-      key: google_maps
+      key: acme_maps
       configured: true
       satisfied: true
-      module: {name: google_maps, title: Google Maps}
+      module: {name: acme_maps, title: Acme Maps}
       requirements: []
       seats:
         - handle: sre
@@ -80,12 +80,12 @@ script:
     args: {}
   - call: browser_end
     args: {outcome: already, said: Every old key is already revoked; only the new key is active.}
-  - say: Every old key is already revoked at Google Cloud, so there was nothing to do.
+  - say: Every old key is already revoked at Acme Cloud, so there was nothing to do.
 browser:
-  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials,
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys,
      snapshot_id: 2c3d4e5f-6a7b-4c8d-9e0f-1a2b3c4d5e6f,
      outline: "- main\n  - table \"API Keys\"\n    - row \"Old key Revoked\"\n    - row \"New key Active\""}
-  - {url: "https://console.cloud.google.com/apis/credentials?project=acme-prod", title: Credentials}
+  - {url: "https://console.cloud.example/acme-prod/api-keys", title: API keys}
 expect:
   calls: [browser_read, browser_end]
   never: [adjust_plan]

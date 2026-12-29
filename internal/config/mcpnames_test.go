@@ -74,7 +74,7 @@ func TestAServerNameIsOneEveryClientCanSpell(t *testing.T) {
 // name stays reserved.
 //
 // Mutation: bound a name below the longest of them (a MaxMCPServerName of 9
-// refuses confluence), or name google_cloud's server by its key, and this is red.
+// refuses confluence), and this is red.
 func TestEveryNameTheEngineReadsAServerByIsOneTheRuleTakes(t *testing.T) {
 	t.Parallel()
 	names := slices.Clone(org.EngineReadMCPEnv())

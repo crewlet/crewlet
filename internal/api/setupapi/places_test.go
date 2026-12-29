@@ -13,17 +13,12 @@ import (
 	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
-// placesCompany connects Google Cloud, whose agents work in two projects beside
-// the identity project, and an Atlassian organization whose id is a reference.
+// placesCompany connects an Atlassian organization whose id is a reference.
 const placesCompany = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu",
-    "integrations": {"google_cloud": {"enabled": true, "level": "viewer", "projects": ["acme-web", "acme-data"]}}}],
+  "roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"}],
   "integrations": {
-    "google_cloud": {"enabled": true, "provisioning": {"identity_project": "acme-crewlet-id",
-      "provider": "projects/123456789012/locations/global/workloadIdentityPools/crewlet/providers/crewlet-engine",
-      "federation_key": "${GOOGLE_CLOUD_FEDERATION_KEY}"}},
     "atlassian": {"org_id": "${ORG_ID}", "api_key": "${ORG_KEY}"}
   }
 }`
@@ -39,8 +34,8 @@ func placesOf(t *testing.T, s *surface, kind string) (int, []map[string]any) {
 	return res.Code, body.Places
 }
 
-// VENDOR PAGES ARE BUILT FROM THE COMPANY'S CONFIG, references resolved, one per
-// value, home first, each shortcut with its root, for a setup reader only. Mutation: skip the resolution,
+// VENDOR PAGES ARE BUILT FROM THE COMPANY'S CONFIG, references resolved,
+// home first, each shortcut with its root, for a setup reader only. Mutation: skip the resolution,
 // build a value the config lacks, or mount the route under a wider verb.
 func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 	t.Parallel()
@@ -50,29 +45,24 @@ func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 	s.vault.values = map[string]string{"ORG_ID": "0f3a6c1e-0000-4000-8000-00000000c0de"}
 	s.vault.mu.Unlock()
 
-	code, cloud := placesOf(t, s, "google_cloud")
-	if code != http.StatusOK || len(cloud) == 0 || cloud[0]["root"] != "home" || cloud[0]["place"] != nil {
-		t.Fatalf("google_cloud places = %d %v, want 200 with the home first", code, cloud)
+	code, admin := placesOf(t, s, "atlassian")
+	if code != http.StatusOK || len(admin) == 0 || admin[0]["root"] != "home" || admin[0]["place"] != nil {
+		t.Fatalf("atlassian places = %d %v, want 200 with the home first", code, admin)
 	}
-	var quotas []string
-	for _, p := range cloud {
+	keys := 0
+	for _, p := range admin {
 		if _, addressed := p["url"]; addressed {
 			t.Errorf("a place answered its address %v; only a card carries one", p)
 		}
-		if p["place"] == "quotas" {
-			quotas = append(quotas, p["which"].(string))
-			if p["root"] != "console" {
-				t.Errorf("the quotas shortcut answered %v, want it under its root", p)
+		if p["place"] == "api_keys" {
+			keys++
+			if p["root"] != "org" {
+				t.Errorf("the API keys shortcut answered %v, want it under its root", p)
 			}
 		}
 	}
-	if want := []string{"acme-crewlet-id", "acme-web", "acme-data"}; !slices.Equal(quotas, want) {
-		t.Errorf("quotas pages = %v, want one per project %v", quotas, want)
-	}
-
-	code, admin := placesOf(t, s, "atlassian")
-	if code != http.StatusOK || !slices.ContainsFunc(admin, func(p map[string]any) bool { return p["place"] == "api_keys" }) {
-		t.Errorf("atlassian places = %v, want the organization's API keys", admin)
+	if keys != 1 {
+		t.Errorf("atlassian places = %v, want the organization's API keys once", admin)
 	}
 	var body struct {
 		Values map[string][]string `json:"values"`
@@ -90,7 +80,7 @@ func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
 	narrow := newSurface(t)
 	narrow.seedDocument(t, placesCompany)
 	narrow.grants = slices.Clone(iam.Apps)
-	if code, _ := placesOf(t, narrow, "google_cloud"); code != http.StatusForbidden {
+	if code, _ := placesOf(t, narrow, "atlassian"); code != http.StatusForbidden {
 		t.Errorf("a person holding every app and not admin = %d, want 403", code)
 	}
 }

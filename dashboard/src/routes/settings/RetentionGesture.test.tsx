@@ -6,7 +6,7 @@
  * in Retention.test.tsx must not see.
  */
 
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { engineFile } from "~/test/engineFiles.ts";
 import type {
@@ -209,6 +209,36 @@ test("a complete gesture reopens as itself until the report shows it", async () 
     </Router>,
   );
   await waitFor(() => expect(screen.getByRole("button", { name: "Readmit…" })).toBeTruthy());
+});
+
+// A NODE THAT SOMEBODY REMOVED IS HAD BACK WHOLE, on its own page: the engine refuses to readmit it by
+// itself, and its removal is what evicted and stopped it.
+//
+// Mutations: offer it a gesture; say what its removal did to it beside that it was removed.
+test("a removed node opens its page, and is offered no gesture here", () => {
+  const away = { reason: "stop", state: "stopped" } as const;
+  for (const [removal, word, over] of [
+    ["leaving", "being removed", { away }],
+    ["out", "removed", {}],
+    ["returning", "coming back", { away }],
+  ] as const) {
+    query.data = report([node({ removal, evicted, ...over }), node({ node_id: "node-5" })]);
+    render(
+      <Router>
+        <Panels />
+      </Router>,
+    );
+    const row = within(screen.getByRole("row", { name: /node-4/ }));
+    expect(row.getByText(word)).toBeTruthy();
+    expect(row.queryByText(/evicted|stopped|not live/)).toBeNull();
+    expect(row.queryByRole("button", { name: /Evict|Readmit/ })).toBeNull();
+    expect(row.getByRole("link", { name: "Open node-4" }).getAttribute("href")).toBe(
+      "#/settings/nodes/node-4",
+    );
+    const other = within(screen.getByRole("row", { name: /node-5/ }));
+    expect(other.getByRole("button", { name: "Evict…" })).toBeTruthy();
+    cleanup();
+  }
 });
 
 // WHAT IS HELD AGAINST A REPORT: every gesture a request can still finish, and

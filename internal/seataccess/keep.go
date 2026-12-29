@@ -1,17 +1,6 @@
 package seataccess
 
-import (
-	"errors"
-	"maps"
-	"slices"
-
-	"github.com/crewlet/crewlet/internal/config"
-)
-
-// ErrNoGoogleCloudLevel refuses keeping a service account's roles that are no
-// level's: different on two projects, or roles no level grants.
-var ErrNoGoogleCloudLevel = errors.New("the agent's roles are not one Google Cloud level on every project: " +
-	"save the level it should hold here, and Crewlet sets its roles to that")
+import "maps"
 
 // KeptAccess is one seat's lane as the vendor holds it, in the document's
 // terms: what "Keep the vendor's setting" (after drift, D2) and "Keep off"
@@ -22,25 +11,17 @@ var ErrNoGoogleCloudLevel = errors.New("the agent's roles are not one Google Clo
 //     turning it back on restores that rather than nothing;
 //   - an app keeps its permissions, and an account its level;
 //   - a lane that narrows by scope keeps the vendor's scope.
-func KeptAccess(lane Lane, want Desired, have Observed) (Desired, error) {
+func KeptAccess(lane Lane, want Desired, have Observed) Desired {
 	kept := want.Normalized()
 	kept.Enabled = have.Exists && have.Enabled
 	if !kept.Enabled {
-		return kept, nil
+		return kept
 	}
-	switch lane {
-	case LaneGoogleCloud:
-		if !slices.Contains(config.GoogleCloudLevels(), have.Level) {
-			return Desired{}, ErrNoGoogleCloudLevel
-		}
-		kept.Level = have.Level
-	default:
-		kept.Level, kept.Permissions = have.Level, maps.Clone(have.Permissions)
-	}
+	kept.Level, kept.Permissions = have.Level, maps.Clone(have.Permissions)
 	if scoped(lane) {
 		kept.Scope = have.Scope
 	}
-	return kept.Normalized(), nil
+	return kept.Normalized()
 }
 
 // scoped reports a lane that narrows by scope, by its vendor's catalog; a lane

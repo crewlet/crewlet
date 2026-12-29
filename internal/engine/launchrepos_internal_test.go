@@ -55,7 +55,6 @@ providers:
 roles:
   - name: Founder
     kind: human
-    contact: {atlassian_account_id: acc-founder}
 units:
   - name: Engineering
     id: eng

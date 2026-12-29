@@ -332,7 +332,9 @@ func claudeOwnHook(stdout, stderr string) bool {
 
 // errHookLets ends the ask of a hook that is to let its harness go on: Claude
 // Code itself tells its agent of what ended, and hands it what another hook
-// answered, but each only once this hook returns.
+// answered, as Antigravity CLI hands it a message of a command's ([agyWatch.asked])
+// and Grok Build opens a turn on each end ([grokWatch.asked]), but each only once
+// the hook returns.
 var errHookLets = errors.New("the harness has something of its own to tell its agent")
 
 // doLet is the word of an ask [errHookLets] ended: never the engine's.

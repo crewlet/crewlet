@@ -141,23 +141,22 @@ func TestARemovalStillWaitingHoldsTheDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := accountsLeft(t.Context(), ledger, integration.KindGoogleCloud, true, nil); err != nil {
+	if err := accountsLeft(t.Context(), ledger, integration.KindAtlassian, true, nil); err != nil {
 		t.Errorf("an empty ledger held the disconnect: %v", err)
 	}
+	off := seataccess.LaneRecord{Applied: &seataccess.Desired{}, Sync: &seataccess.SyncResult{Outcome: seataccess.OutcomeOK}}
 	if err := ledger.Put(t.Context(), seataccess.Record{
-		Kind: integration.KindGoogleCloud, Handle: "swe",
-		Account: &seataccess.Account{ID: "swe@acme-crewlet-id.iam.gserviceaccount.com", State: seataccess.AccountDisabled},
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneGoogleCloud: {
-			Applied: &seataccess.Desired{}, Sync: &seataccess.SyncResult{Outcome: seataccess.OutcomeOK},
-		}},
+		Kind: integration.KindAtlassian, Handle: "swe",
+		Account: &seataccess.Account{ID: "712020:swe", State: seataccess.AccountDisabled},
+		Lanes:   map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneJira: off, seataccess.LaneConfluence: off},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := accountsLeft(t.Context(), ledger, integration.KindGoogleCloud, true, nil); err == nil ||
+	if err := accountsLeft(t.Context(), ledger, integration.KindAtlassian, true, nil); err == nil ||
 		!strings.Contains(err.Error(), "swe") {
 		t.Errorf("an account still held answered %v, want a refusal naming it", err)
 	}
-	if err := accountsLeft(t.Context(), ledger, integration.KindGoogleCloud, false, nil); err != nil {
+	if err := accountsLeft(t.Context(), ledger, integration.KindAtlassian, false, nil); err != nil {
 		t.Errorf("one that is off held a disconnect that removes nothing: %v", err)
 	}
 }

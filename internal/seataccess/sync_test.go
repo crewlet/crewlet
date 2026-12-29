@@ -818,9 +818,9 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 	until := at.Add(10 * time.Minute)
 	h.v.Settle = map[seataccess.Op]*seataccess.StepSettling{seataccess.OpCreate: {Reason: why, Until: until}}
 	c := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
-	c.MCPServers = []config.MCPServer{{Name: "gcp", Transport: config.TransportHTTP,
-		URL: "https://mcp.gcp.example.com/", Shared: org.Off(),
-		SeatCredentials: []config.SeatCredential{{Kind: "google_cloud", Key: "Authorization"}}}}
+	c.MCPServers = []config.MCPServer{{Name: "tracker", Transport: config.TransportHTTP,
+		URL: "https://mcp.example.com/", Shared: org.Off(),
+		SeatCredentials: []config.SeatCredential{{Kind: "atlassian", Key: "Authorization"}}}}
 	if report := h.sync(t, c, nil); len(report.Findings) != 0 {
 		t.Fatalf("findings = %+v, want none: nobody owes a step", report.Findings)
 	}
@@ -838,9 +838,9 @@ func TestASettlingGrantHoldsTheToolNotTheSync(t *testing.T) {
 		"while it settles":    {at, seataccess.ToolWaiting, why},
 		"once it has settled": {until, seataccess.ToolLive, ""},
 	} {
-		// READ AS GOOGLE CLOUD'S, whose tool is a server's: a module's is
+		// READ AS JIRA'S, whose tool is a server's here: a module's is
 		// always the engine's own.
-		tool, reason := seataccess.ToolOf(c, seataccess.LaneGoogleCloud, want, lane.Observed, lane.Settling, fleetAt(tc.now))
+		tool, reason := seataccess.ToolOf(c, seataccess.LaneJira, want, lane.Observed, lane.Settling, fleetAt(tc.now))
 		if tool != tc.tool || reason != tc.reason {
 			t.Errorf("%s: tool %q (%q), want %q (%q)", name, tool, reason, tc.tool, tc.reason)
 		}

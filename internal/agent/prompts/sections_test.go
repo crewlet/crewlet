@@ -76,7 +76,11 @@ func TestHumanColleaguesNoteAppearsOnlyInMixedOrgs(t *testing.T) {
 func TestRosterRendersHumanMemberBlock(t *testing.T) {
 	t.Parallel()
 	o := &org.Organization{
-		PeopleApps: onTheLounge(),
+		PeopleApps: map[string]org.PeopleApp{
+			"lounge":    {Title: "Acme Lounge"},
+			"acme":      {Title: "Acme", Mention: []string{"@[", "]"}},
+			"acme_wiki": {Title: "Acme Wiki", AccountAt: "acme"},
+		},
 		Units: []*org.Unit{{
 			Name: "Eng Team",
 			Type: org.UnitTypeTeam,
@@ -87,8 +91,7 @@ func TestRosterRendersHumanMemberBlock(t *testing.T) {
 					Name: "Sarah Chen",
 					Kind: org.KindHuman,
 					Contact: &org.HumanContact{
-						Accounts:           map[string]string{"lounge": "u-sarah"},
-						AtlassianAccountID: "5b10-s",
+						Accounts: map[string]string{"lounge": "u-sarah", "acme": "5b10-s"},
 					},
 					Availability: "CET business hours",
 				},
@@ -101,12 +104,11 @@ func TestRosterRendersHumanMemberBlock(t *testing.T) {
 	p := BuildExecutor(seatIn(o, "lead"), ExecutorInput{}).Text
 
 	contains(t, p, "**Sarah Chen** (sarah-chen) — **human teammate**")
-	// Identities render generically, labelled by transport. The shared
-	// Atlassian id covers both Jira and Confluence and renders ONCE, under
-	// the first transport that claims it — twice would read as two
-	// different accounts.
-	contains(t, p, "Acme Lounge ID: u-sarah", "Jira ID: 5b10-s")
-	excludes(t, p, "Confluence ID: 5b10-s")
+	// Identities render generically, labelled by the app. An account at a
+	// module is one at its products too and renders ONCE, under the module:
+	// twice would read as two different accounts.
+	contains(t, p, "Acme Lounge ID: u-sarah", "Acme ID: 5b10-s")
+	excludes(t, p, "Acme Wiki ID:")
 	contains(t, p, "Availability: CET business hours")
 	if got := strings.Count(p, "PM tool"); got != 1 {
 		t.Errorf("how to hand a person work is said %d times, want once — in the note", got)
@@ -121,7 +123,8 @@ func TestRosterRendersHumanMemberBlock(t *testing.T) {
 func TestRosterOmitsUnresolvedContactReferences(t *testing.T) {
 	t.Parallel()
 	o := &org.Organization{
-		Name: "Acme",
+		Name:       "Acme",
+		PeopleApps: onTheLounge(),
 		Units: []*org.Unit{{
 			Name: "Eng Team",
 			Type: org.UnitTypeTeam,
@@ -131,7 +134,7 @@ func TestRosterOmitsUnresolvedContactReferences(t *testing.T) {
 				{
 					Name:    "Sarah Chen",
 					Kind:    org.KindHuman,
-					Contact: &org.HumanContact{AtlassianAccountID: "${SARAH_ACCOUNT_ID}"},
+					Contact: &org.HumanContact{Accounts: map[string]string{"lounge": "${SARAH_ACCOUNT_ID}"}},
 				},
 			},
 		}},
@@ -139,12 +142,12 @@ func TestRosterOmitsUnresolvedContactReferences(t *testing.T) {
 	o.Normalize()
 	seat := seatIn(o, "lead")
 
-	excludes(t, BuildExecutor(seat, ExecutorInput{}).Text, "${SARAH_ACCOUNT_ID}", "Jira ID:")
+	excludes(t, BuildExecutor(seat, ExecutorInput{}).Text, "${SARAH_ACCOUNT_ID}", "Acme Lounge ID:")
 
 	seat.Env = func(name string) (string, bool) {
 		return "acc-resolved", name == "SARAH_ACCOUNT_ID"
 	}
-	contains(t, BuildExecutor(seat, ExecutorInput{}).Text, "Jira ID: acc-resolved")
+	contains(t, BuildExecutor(seat, ExecutorInput{}).Text, "Acme Lounge ID: acc-resolved")
 }
 
 // A seat missing its chart renders the phase contract and no identity,
@@ -392,7 +395,8 @@ func TestTheUserMessagesBlocksAreAllPeers(t *testing.T) {
 func TestRosterRendersNoIdentityForAWithheldSeat(t *testing.T) {
 	t.Parallel()
 	o := &org.Organization{
-		Name: "Acme",
+		Name:       "Acme",
+		PeopleApps: onTheLounge(),
 		Units: []*org.Unit{{
 			Name: "Eng Team",
 			Type: org.UnitTypeTeam,
@@ -401,7 +405,7 @@ func TestRosterRendersNoIdentityForAWithheldSeat(t *testing.T) {
 				{Name: "Lead", DeclaredHandle: "lead"},
 				{
 					Name: "Sarah Chen", Kind: org.KindHuman,
-					Contact:      &org.HumanContact{AtlassianAccountID: "acc-human"},
+					Contact:      &org.HumanContact{Accounts: map[string]string{"lounge": "acc-human"}},
 					Availability: "CET business hours",
 				},
 			},
@@ -410,7 +414,7 @@ func TestRosterRendersNoIdentityForAWithheldSeat(t *testing.T) {
 	o.Normalize()
 	seat := seatIn(o, "lead")
 
-	contains(t, BuildExecutor(seat, ExecutorInput{}).Text, "Jira ID: acc-human")
+	contains(t, BuildExecutor(seat, ExecutorInput{}).Text, "Acme Lounge ID: acc-human")
 
 	seat.Withheld = func(handle string) bool { return handle == "sarah-chen" }
 	p := BuildExecutor(seat, ExecutorInput{}).Text
@@ -418,7 +422,7 @@ func TestRosterRendersNoIdentityForAWithheldSeat(t *testing.T) {
 		"cannot be reached on any chat or code-host account",
 		"in the PM tool, assigned to the seat",
 		"Availability: CET business hours")
-	excludes(t, p, "acc-human", "Jira ID:", "nobody to @-mention",
+	excludes(t, p, "acc-human", "Acme Lounge ID:", "nobody to @-mention",
 		"suspended", "removed", "retired")
 }
 

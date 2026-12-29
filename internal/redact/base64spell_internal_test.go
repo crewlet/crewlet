@@ -60,6 +60,7 @@ func needsOutside(re *syntax.Regexp, in func(rune) bool) bool {
 // base64Spelled are the markers of the rules a run of base64 can spell: the
 // tokens a payload's encoded bytes may spell by chance.
 var base64Spelled = map[string]bool{
+	Marker + "machine-token]":        true,
 	Marker + "google-refresh-token]": true,
 	Marker + "google-client-secret]": true,
 	Marker + "api-key]":              true,

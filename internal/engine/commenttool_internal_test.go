@@ -31,10 +31,9 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/googlecloud"
 	"github.com/crewlet/crewlet/internal/httpx/httpxtest"
 	"github.com/crewlet/crewlet/internal/iam"
-	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/memobj"
 	"github.com/crewlet/crewlet/internal/org"
@@ -59,8 +58,8 @@ var sweptTrackers = map[config.TrackerBackend]struct{ tracker, integration strin
 
 // sweptCompany is a company on tracker whose one agent seat, web, runs in a
 // container on claude-code, falling back where fallsBack to opencode, and is
-// managed by ana, a person, who so leads it. It is granted Google Cloud,
-// which takes grants beside a level.
+// managed by ana, a person, who so leads it. It is on the made-up robots,
+// which take grants beside a level.
 func sweptCompany(tracker config.TrackerBackend, fallsBack bool) string {
 	on := sweptTrackers[tracker]
 	chain, fallback := "zulu", ""
@@ -69,6 +68,8 @@ func sweptCompany(tracker config.TrackerBackend, fallsBack bool) string {
 	}
 	return `
 name: Acme
+modules:
+  robots: {source: ghcr.io/acme/crewlet-robots, version: 1.0.0, digest: "` + moduletest.Digest + `"}
 ` + on.tracker + `providers:
   sandbox: {fake: true}
   llm:
@@ -77,12 +78,7 @@ name: Acme
       model: claude-sonnet-5
       run_in: container
 ` + fallback + `integrations:
-` + on.integration + `  google_cloud:
-    enabled: true
-    provisioning:
-      identity_project: acme-crewlet-id
-      provider: ` + gcpProvider + `
-      federation_key: "${` + googlecloud.FederationKeySecret + `}"
+` + on.integration + `  robots: {}
 roles:
   - name: Ana
     handle: ana
@@ -94,7 +90,7 @@ roles:
     handle: web
     llm: ` + chain + `
     integrations:
-      google_cloud: {enabled: true, projects: [acme-prod]}
+      robots: {enabled: true, scope: [acme-prod]}
 `
 }
 
@@ -229,7 +225,14 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 	mux.Handle(mcpbridge.BrowserPattern, bridge.BrowserHandler())
 	serving.Store(mux)
 
-	c, err := NewCompany(parseCompany(t, sweptCompany(tracker, box.laterAsks)))
+	cfg, err := config.ParseCompanyDocument([]byte(sweptCompany(tracker, box.laterAsks)))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if err := cfg.AttachModules(t.Context(), moduletest.Packages{moduletest.Digest: moduletest.Robots}); err != nil {
+		t.Fatalf("the robots: %v", err)
+	}
+	c, err := NewCompany(cfg)
 	if err != nil {
 		t.Fatalf("NewCompany: %v", err)
 	}
@@ -253,6 +256,7 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 	}
 	c.Models = launchable
 	e, runners := launchRigRunners(t, c, bridge)
+	(&standInHost{}).on(e)
 	jobs := runners["claude-code"]
 	jobs.HoldAsks, runners["opencode"].HoldAsks = box.asks, box.laterAsks
 	provider, err := c.catalogue.Provider(sandbox.Container)
@@ -286,14 +290,14 @@ func launchSwept(t *testing.T, tracker config.TrackerBackend, box sweptBox) swep
 		t.Fatalf("equip: %v", err)
 	}
 
-	// ITS Google Cloud ACCOUNT ACTIVE, as a sync records it, so its line says
-	// how a permission Google Cloud refuses is asked for.
+	// ITS ACCOUNT AT THE ROBOTS ACTIVE, as a sync records it, so its line says
+	// how a permission they refuse is asked for.
 	ledger, err := e.seatAccessReads()
 	if err != nil {
 		t.Fatalf("the seat access ledger: %v", err)
 	}
-	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindGoogleCloud, Handle: "web",
-		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneGoogleCloud: {
+	if err := ledger.Put(t.Context(), seataccess.Record{Kind: "robots", Handle: "web",
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{"robots": {
 			Observed: seataccess.Observed{Exists: true, Enabled: true}}}}); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -369,7 +373,7 @@ func lineWith(text, words string) string {
 // reads them.
 const (
 	sweptAccess     = "Your access's opening"
-	sweptGrant      = "Your access's Google Cloud line"
+	sweptGrant      = "Your access's line on the robots"
 	sweptEscalation = "the escalation section"
 	sweptAsk        = "the ask section"
 	sweptBrowser    = "the browser paragraph"
@@ -443,7 +447,7 @@ func TestARunIsToldOfTheCommentAndAccessToolsOnlyWhereItsCompanyRunsWorklet(t *t
 				"the run's standing instructions": run.job.System, "the run's brief": run.job.Brief,
 				"the run's fresh brief": run.job.FreshBrief, "the run's brief on a refused resume": run.job.RefusedBrief,
 				sweptAccess:     lineWith(access, "What you can reach with your own credentials now."),
-				sweptGrant:      lineWith(access, "- Google Cloud (acme-prod): "),
+				sweptGrant:      lineWith(access, "- Acme Robots (acme-prod): "),
 				sweptEscalation: section(run.job.System, "## When a decision is not yours to make"),
 				sweptAsk:        section(run.job.System, "## When you need a person's answer"),
 				sweptBrowser:    lineWith(run.job.System, "can take control of your browser"),

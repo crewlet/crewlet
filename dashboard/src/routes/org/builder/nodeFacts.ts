@@ -204,14 +204,13 @@ export function unitsLedBy(draft: Draft, handle: string): DraftUnit[] {
 // ---------------------------------------------------------------------------
 
 /** The tools a seat or unit field depends on, as the company document names their blocks. */
-export type Tool = "jira" | "confluence" | "atlassian" | "google_cloud" | "ssh";
+export type Tool = "jira" | "confluence" | "atlassian" | "ssh";
 
 /** How each tool is named on screen. */
 export const TOOL_NAMES: Readonly<Record<Tool, string>> = {
   jira: "Jira",
   confluence: "Confluence",
   atlassian: "Atlassian",
-  google_cloud: "Google Cloud",
   ssh: "SSH",
 };
 
@@ -369,51 +368,28 @@ export function toolServersOf(seat: ConfigRole, home: DraftUnit | undefined): Se
 }
 
 /**
- * The seat blocks each provisioning vendor keeps an account for, by their key
- * under `roles[].integrations` (`config.SeatAccessLanes`): Google Cloud's own,
- * and Atlassian's two products over its one account. A seat is enrolled with a
- * vendor by having one of them on. Its
- * `mcp_env` says nothing about it: the engine seals each account's credential
- * under a name of its own and refuses one written there for a managed
- * integration.
- */
-const VENDOR_LANES = {
-  atlassian: ["jira", "confluence"],
-  google_cloud: ["google_cloud"],
-} as const;
-
-/**
- * What exists at the vendors for a seat, by name, never by value: the
- * Atlassian and Google Cloud accounts it is enrolled for.
- * Each stays when the seat is deleted or stops being an agent,
- * until somebody decommissions it.
+ * What exists at the vendors for a seat, by name, never by value: the Atlassian
+ * account it is enrolled for, by having Jira or Confluence on (its two products
+ * over the one account, `config.SeatAccessLanes`). It stays when the seat is
+ * deleted or stops being an agent, until somebody decommissions it.
  *
  * NOTHING FOR A SEAT THIS DRAFT CREATED: it was never saved, so no engine
- * made anything for it anywhere. And an account is named only where the seat
- * is enrolled for it (see [VENDOR_LANES]) and the company provisions it,
- * because the engine creates accounts for those seats only; naming one for
- * every seat of a company that connected the tool sends somebody to
- * decommission an account that does not exist.
- *
- * GOOGLE CLOUD'S SERVICE ACCOUNT STAYS: the engine disables it when the seat
- * goes, and deletes it only when somebody removes it on the Agents tab.
+ * made anything for it anywhere. And the account is named only where the seat
+ * is enrolled and the company provisions it, because the engine creates
+ * accounts for those seats only; naming one for every seat of a company that
+ * connected the tool sends somebody to decommission an account that does not
+ * exist. The seat's `mcp_env` says nothing about it: the engine seals the
+ * account's credential under a name of its own.
  *
  * NOTHING FOR SSH: a seat holds only certificates the engine signs for minutes,
  * and nothing is made on a server for it, so nothing is left to decommission.
  */
 export function vendorIdentities(state: BuilderState, seat: DraftSeat): string[] {
-  if (isMintedKey(seat.key)) return [];
-  const company = state.draft.company;
-  const enrolled = (vendor: keyof typeof VENDOR_LANES) =>
-    VENDOR_LANES[vendor].some(
-      (lane) => getPath(seat.data, ["integrations", lane, "enabled"]) === true,
-    );
-  const out: string[] = [];
-  if (isConnected(company, "atlassian") && enrolled("atlassian")) out.push("its Atlassian account");
-  if (isConnected(company, "google_cloud") && enrolled("google_cloud")) {
-    out.push("its Google Cloud service account");
-  }
-  return out;
+  if (isMintedKey(seat.key) || !isConnected(state.draft.company, "atlassian")) return [];
+  const enrolled = ["jira", "confluence"].some(
+    (product) => getPath(seat.data, ["integrations", product, "enabled"]) === true,
+  );
+  return enrolled ? ["its Atlassian account"] : [];
 }
 
 /** What a seat has at the installed modules it is on at. */

@@ -703,10 +703,6 @@ func TestAStatelessNodesPartyRegistryReadsTheDirectory(t *testing.T) {
 		why, withheld := agent.Registry().Withholding(janeSeat)
 		return withheld && why == notify.WithheldSuspended
 	}, standing)
-	if _, routes := agent.Registry().ByExternalID("jira", "acc-founder"); routes {
-		t.Error("the stateless node still attributes the suspended founder's " +
-			"Atlassian account to their seat")
-	}
 }
 
 // A NODE THAT SERVES NO API CAN STILL BE PROBED, and its readiness is whether
@@ -800,7 +796,7 @@ func TestAStatelessNodeAnswersItsProbes(t *testing.T) {
 		{http.MethodGet, "/"}, {http.MethodGet, "/dashboard"}, {http.MethodGet, "/agents"},
 		{http.MethodGet, "/events"}, {http.MethodGet, "/query/viewer"},
 		{http.MethodGet, "/ws/stream"}, {http.MethodGet, "/config"},
-		{http.MethodPost, "/webhooks/jira"}, {http.MethodPost, "/worklet"},
+		{http.MethodPost, "/webhooks/desk"}, {http.MethodPost, "/worklet"},
 		{http.MethodPost, "/operator/act/create_work_item"},
 	} {
 		if status, _ := probeAt(t, probes, route[0], route[1]); status != http.StatusNotFound &&
@@ -964,17 +960,16 @@ func probeAt(t *testing.T, srv *httptest.Server, method, path string) (int, map[
 	return res.StatusCode, body
 }
 
-// wakeWithMessage publishes a substantive trigger from the founder's
-// Atlassian account.
+// wakeWithMessage publishes a substantive trigger that the founder wrote.
 func wakeWithMessage(t *testing.T, n *node, handle string) {
 	t.Helper()
 	body := "can you send the weekly numbers, plainly, no preamble"
 	ev := events.New(types.ExternalNotification{
-		NotificationSource: "jira", SourceEventType: "message",
-		Sender: "Jane Doe", Subject: "weekly numbers",
+		NotificationSource: chatlet.Source, SourceEventType: "message",
+		Sender: "Jane Doe", Writer: byFounder(), Subject: "weekly numbers",
 		Body: body, SalientBody: &body,
 		Metadata: map[string]string{
-			notify.ActorField:       "acc-founder",
+			notify.ActorField:       janeSeat,
 			notify.ChannelKindField: string(types.ChannelDM),
 		},
 	}, events.TraceContext{})

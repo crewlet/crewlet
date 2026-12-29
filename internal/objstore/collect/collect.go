@@ -319,7 +319,6 @@
 package collect
 
 import (
-	"container/heap"
 	"context"
 	"errors"
 	"fmt"
@@ -2143,48 +2142,23 @@ type listedObject struct {
 // is asked about by name; the collection, which deletes, is the pass that must
 // refuse to judge what it cannot date.
 func (a *auditor) listWindow(ctx context.Context, after objstore.Key) (window, error) {
-	held := map[objstore.Key]listedObject{}
-	var largest keyHeap
-	truncated := false
+	kept := objstore.NewSmallest[objstore.Key, listedObject](a.window, objstore.Key.Compare)
 	err := a.store.List(ctx, func(info objstore.Info) error {
-		k, ours := keyNamed(info.Name)
-		if !ours || (!after.IsZero() && k.Compare(after) <= 0) {
-			return nil
-		}
-		if _, again := held[k]; again {
-			return nil // what the backend that is read first holds is what a read gets
-		}
-		held[k] = listedObject{size: info.Size, digest: info.Digest}
-		heap.Push(&largest, k)
-		if largest.Len() > a.window {
-			delete(held, heap.Pop(&largest).(objstore.Key))
-			truncated = true
+		if k, ours := keyNamed(info.Name); ours && (after.IsZero() || k.Compare(after) > 0) {
+			// THE FIRST OF A KEY'S ENTRIES STANDS: what the backend that is read
+			// first holds is what a read gets.
+			kept.Add(k, listedObject{size: info.Size, digest: info.Digest})
 		}
 		return nil
 	})
 	if err != nil && !errors.Is(err, objstore.ErrUndated) {
 		return window{}, err
 	}
-	w := window{held: held, last: !truncated}
-	if truncated {
-		w.through = largest[0]
+	through, more := kept.Through()
+	if !more {
+		through = objstore.Key{}
 	}
-	return w, nil
-}
-
-// keyHeap is a max-heap of keys: a window keeps the smallest keys it has
-// seen, so the one it gives up is always the largest.
-type keyHeap []objstore.Key
-
-func (h keyHeap) Len() int           { return len(h) }
-func (h keyHeap) Less(i, j int) bool { return h[i].Compare(h[j]) > 0 }
-func (h keyHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *keyHeap) Push(x any)        { *h = append(*h, x.(objstore.Key)) }
-func (h *keyHeap) Pop() any {
-	old := *h
-	k := old[len(old)-1]
-	*h = old[:len(old)-1]
-	return k
+	return window{held: kept.Held(), through: through, last: !more}, nil
 }
 
 // keyNamed is the key a listed name stores, and whether it is one at all —

@@ -16,13 +16,8 @@ import { refusalText } from "~/lib/refusal.ts";
 import { isAbort } from "~/protocol/rest.ts";
 import { href } from "~/app/router.tsx";
 import { installChange, look, newer, removeChange, type Asked } from "./modules.ts";
-import { Answers, Asks, asksNothing, Managed, Reworded, Unlisted } from "./parts.tsx";
-
-/** An offer, and the store's word on who made it where the store lists it. */
-export interface Listed {
-  offer: ModuleOffer;
-  publisher: string | null;
-}
+import { Asks, asksNothing } from "./Asks.tsx";
+import { Answers, Managed, Reworded, Unlisted } from "./parts.tsx";
 
 /** Saves what the last check found, or checks it: one button for both. */
 function commit(write: SettingWrite, submit: () => void) {
@@ -30,20 +25,20 @@ function commit(write: SettingWrite, submit: () => void) {
 }
 
 export function InstallDialog({
-  listed: { offer, publisher },
+  offer,
   write,
   managedBy,
   onClose,
   onReload,
 }: {
-  listed: Listed;
+  offer: ModuleOffer;
   write: SettingWrite;
   /** Who manages the settings, or null where this reader changes them. */
   managedBy: readonly string[] | null;
   onClose: () => void;
   onReload: () => void;
 }) {
-  const { module: m, installed: was } = offer;
+  const { module: m, installed: was, publisher } = offer;
   const same = was?.digest === m.digest;
   const update = was !== null && newer(m.version, was.version);
   const verb = was === null ? "Install" : update ? "Update" : "Change";
@@ -63,6 +58,7 @@ export function InstallDialog({
   return (
     <Modal
       open
+      size="lg"
       onClose={onClose}
       dismissable={!write.busy}
       title={same ? m.title : title}
@@ -81,9 +77,16 @@ export function InstallDialog({
           </>
         )
       }
+      outcome={
+        <SettingWriteStatus
+          write={write}
+          onReload={onReload}
+          unchanged="It is installed already."
+        />
+      }
     >
       <div className="int-dialog">
-        {publisher === null && !same && <Unlisted />}
+        {!publisher && !same && <Unlisted unread={publisher === null} />}
         {was !== null && was.source !== m.source && !same && (
           <p>
             {was.source
@@ -98,11 +101,6 @@ export function InstallDialog({
         {!same && <Reworded words={offer.reworded} />}
         <Answers offer={offer} />
         {!same && managedBy && <Managed by={managedBy} module={m} update={was !== null} />}
-        <SettingWriteStatus
-          write={write}
-          onReload={onReload}
-          unchanged="It is installed already."
-        />
       </div>
     </Modal>
   );
@@ -277,8 +275,9 @@ export function RemoveDialog({
           </Button>
         </>
       }
-    >
-      <SettingWriteStatus write={write} onReload={onReload} unchanged="It is removed already." />
-    </Modal>
+      outcome={
+        <SettingWriteStatus write={write} onReload={onReload} unchanged="It is removed already." />
+      }
+    />
   );
 }

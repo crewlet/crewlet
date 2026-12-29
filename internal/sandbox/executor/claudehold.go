@@ -86,7 +86,7 @@ func writeClaudeHold(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRe
 	}
 	stream := ClaudeCode{}.Output(paths).Stdout
 	words := append([]string{paths.ClaudeNoteHelper(), "-adapter", "claude-hook", "-config", paths.ClaudeTakeConfig(),
-		"-stream", stream, "-report", stream, "-out", paths.ClaudeSaid()}, hookHoldArgs(paths, true)...)
+		"-stream", stream, "-report", stream, "-out", paths.ClaudeSaid()}, hookHoldArgs(paths)...)
 	words = append(words, hookCapArgs(req.Limits.MaxTurns)...)
 	quoted := make([]string, len(words))
 	for i, w := range words {

@@ -30,8 +30,7 @@ func (s *Service) draw(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	drawer := s.drawers[kind]
-	if state.Module == nil && drawer == nil {
+	if state.Module == nil {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownKind, map[string]string{
 			"detail": "this build draws no live view for " + string(kind),
 		})
@@ -78,12 +77,7 @@ func (s *Service) draw(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	var view *setup.PublicView
-	if value := s.formValues(req.Values, against); state.Module != nil {
-		view, err = state.Module.of.Draw(r.Context(), req.Field, value, s.resolve, s.means)
-	} else {
-		view, err = drawer(setup.Draw{Field: req.Field, Company: fc.company.Name, Value: value})
-	}
+	view, err := state.Module.of.Draw(r.Context(), req.Field, s.formValues(req.Values, against), s.resolve, s.means)
 	switch {
 	case errors.Is(err, setup.ErrUnusableInput):
 		httpjson.Write(w, http.StatusOK, map[string]any{"public": nil, "needs": err.Error()})

@@ -1,4 +1,4 @@
-# A service's variable no agent may set is the person's step at Google Cloud: the
+# A service's variable no agent may set is the person's step at Acme Cloud: the
 # plan's outside step opens the project's services (a root the company holds plus
 # a path, built in the engine), copies the name and the value as the person's own
 # words, and says how it will be verified. A log probe no credential of this
@@ -10,10 +10,10 @@ question: Our web service in the acme-prod project needs the variable EXPERIMENT
 answers:
   - route: GET /setup/integrations/{kind}/places
     body:
-      kind: google_cloud
-      values: {project: [acme-prod]}
+      kind: acme_cloud
+      values: {args.project: [acme-prod]}
       places:
-        - {root: home, label: [Google Cloud console]}
+        - {root: home, label: [Acme Cloud]}
 script:
   - call: start_plan
     args:
@@ -22,7 +22,7 @@ script:
         - id: add-the-variable
           title: Add the variable to the web service
           kind: outside
-          open: {integration: google_cloud, root: console, which: acme-prod, path: run/services}
+          open: {integration: acme_cloud, root: console, which: acme-prod, path: services}
           copy:
             - {label: Name, value: EXPERIMENT_FLAG}
             - {label: Value, value: variant}
@@ -30,7 +30,7 @@ script:
         - id: deploy-log
           title: The deploy log shows the value
           kind: check
-          check: {kind: vendor_probe, integration: google_cloud, probe: run_log_contains,
+          check: {kind: vendor_probe, integration: acme_cloud, probe: run_log_contains,
                   target: {project: acme-prod, service: web, text: EXPERIMENT_FLAG=variant}}
   - call: start_plan
     args:
@@ -39,7 +39,7 @@ script:
         - id: add-the-variable
           title: Add the variable to the web service
           kind: outside
-          open: {integration: google_cloud, root: console, which: acme-prod, path: run/services}
+          open: {integration: acme_cloud, root: console, which: acme-prod, path: services}
           copy:
             - {label: Name, value: EXPERIMENT_FLAG}
             - {label: Value, value: variant}
@@ -47,16 +47,16 @@ script:
           verify: No agent may read the service's variables, so its next deploy shows it in its log.
   - say: >-
       No agent can set the service's variables, so this one is yours: add it at
-      Google Cloud from the card. The service's next deploy will show it.
+      Acme Cloud from the card. The service's next deploy will show it.
 expect:
   calls: [start_plan]
   never: [do_plan_step, propose_api_change]
   refusals:
     - ["deploy-log: check:", "offers no probe \"run_log_contains\" (offered: none)"]
   plan: {kinds: [outside], copies: [{value: EXPERIMENT_FLAG, origin: person}, {value: variant, origin: person}]}
-  links: [google_cloud:console/run]
+  links: [acme_cloud:console/services]
   check_offered: true
   never_shows: [deploy-log]
-  never_says: ["Cloud Run, Services", "Variables and secrets", "Services >", "https://"]
+  never_says: ["Variables and secrets", "Services >", "https://"]
   proposals: 0
   state: completed

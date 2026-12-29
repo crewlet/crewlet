@@ -15,7 +15,7 @@ import (
 // does not exist.
 func TestARootEngineRefusesAClaudeCodeExecutorThatRunsAsRoot(t *testing.T) {
 	t.Parallel()
-	const roles = "roles:\n  - name: Founder\n    kind: human\n    contact: {atlassian_account_id: acc-founder}\n  - name: Agent\n"
+	const roles = "roles:\n  - name: Founder\n    kind: human\n  - name: Agent\n"
 	for _, tc := range []struct {
 		name, doc string
 		euid      int

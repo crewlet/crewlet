@@ -266,7 +266,7 @@ COMPOSE ?= docker compose
 
 .DEFAULT_GOAL := help
 
-.PHONY: help build crewlet install fmt tidy image schema derived gate-answer setup-steps ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
+.PHONY: help build crewlet install fmt tidy image schema derived gate-answer ssh-held-words objects-answer broker-answer assistant-fixtures retention-alarms browser-stream browser-holds \
         dashboard dashboard-check dashboard-dev dashboard-test dashboard-lint notehelper \
         check fmt-check tidy-check signoff-check signoff-test adr-number-check adr-number-test release-commit-test git-test chromium-test node-test playwright-tree-test vet lint test test-norace test-cross cross-targets test-solo test-gates test-units test-solo-units test-prebuild \
         require-npm bench git test-gitproc test-capture test-speech speech-pin-test docs-changed-test keep-issue-test chromium node playwright-tree \
@@ -1420,14 +1420,6 @@ derived: ## regenerate internal/config/testdata/derived/*.derived.json from the 
 gate-answer: ## regenerate internal/api/testdata/gate_answer.json from the gate routes' renderer
 	CREWLET_REGENERATE_GATE_ANSWER=1 $(GO) test ./internal/api -count=1 \
 	  -run TestTheGateAnswerMatchesItsGoldenFile
-
-# internal/api/setupapi/testdata/setup_steps.json is the setup route's answer
-# at each point of the outside-step integrations' steps; the dashboard's Setup
-# steps suite renders the form from the SAME file and finds every field and
-# control a step taken in Crewlet names. Read the diff before committing it.
-setup-steps: ## regenerate internal/api/setupapi/testdata/setup_steps.json from the setup route
-	CREWLET_REGENERATE_SETUP_STEPS=1 $(GO) test ./internal/api/setupapi -count=1 \
-	  -run TestTheSetupStepsMatchTheirGoldenFile
 
 # Rewrites internal/agent/builtin/testdata/ssh_operate_held.json, the words an
 # ssh_operate call puts to a person, from the tool itself; the dashboard's Inbox

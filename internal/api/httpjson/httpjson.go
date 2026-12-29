@@ -882,8 +882,7 @@ const (
 	// counts. Each refusal sends an operator somewhere of its own and carries
 	// `detail` and `hint`; the dashboard's Nodes screen branches on them.
 
-	// CodeVoterInvalid is a removal naming a voter by a spelling no node id or peer
-	// id has. 400.
+	// CodeVoterInvalid is a removal naming a voter by a spelling no peer id has. 400.
 	CodeVoterInvalid Code = "voter_invalid"
 	// CodeMemberLive is a removal of a member whose node holds a live presence lease
 	// as a member, or does not say what its broker is. 409: a running member taken out
@@ -1641,7 +1640,7 @@ var codes = map[Code]string{
 		"says which. Read where the reanchor stands before running it again.",
 
 	CodeVoterInvalid: "That names no voter a removal could reach, so nothing " +
-		"changed. Name it by the node id or the peer id the broker listing shows.",
+		"changed. Name it by the peer id the broker listing shows.",
 	CodeMemberLive: "That member is still running, so it was not removed. The " +
 		"hint says what to do first.",
 	CodeRemovalOutcomeUnknown: "The member carrying the removal may have " +

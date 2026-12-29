@@ -457,7 +457,7 @@ func TestAStreamThatDecidesEarlySaysSo(t *testing.T) {
 	// A shape of every hold, and those that read a claim otherwise: at
 	// this hold a token's claim too can come past it, and these refuse.
 	each := []string{"a1", "b1", "c1", "d4", "e1", "g2", "gd1", "gd2", "gd3", "gd4", "gd5", "gd6", "hc1", "pb1", "pc4", "pd2"}
-	refuse := []string{"c1", "e1", "g2", "pb1", "pc4"}
+	refuse := []string{"c1", "e1", "g2", "pb1", "pc4", "pd2"}
 	for _, s := range holdShapes(768 << 10) {
 		if !slices.Contains(each, s.name[:strings.IndexByte(s.name, ' ')]) {
 			continue

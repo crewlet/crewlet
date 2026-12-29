@@ -32,7 +32,7 @@ func hubCompany(t *testing.T, cto string) *config.Company {
 	c, err := config.ParseCompanyDocument([]byte("name: Nimbus\n" + strings.ReplaceAll(moduletest.Installed, "desk", "hub") +
 		"integrations: {hub: {}}\nroles:\n  - {name: Agent CEO, handle: agent-ceo}\n" +
 		"  - {name: Agent CTO, handle: agent-cto" + cto + "}\n" +
-		"  - {name: Founder, kind: human, contact: {atlassian_account_id: acc-founder}}\n"))
+		"  - {name: Founder, kind: human}\n"))
 	if err != nil {
 		t.Fatal(err)
 	}

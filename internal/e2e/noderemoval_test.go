@@ -6,20 +6,25 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/gitlet/gitlettest"
+	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
 // A NODE IS TAKEN OUT BY ONE REQUEST AND HAD BACK BY ANOTHER, while the company works, and the fleet sees to all the rest: neither the
-// broker nor a state log counts it once it is down, whatever starts it then finds that it is to stay out, and once somebody has it back
-// it catches up with what was filed meanwhile.
+// broker nor a state log counts it once it is down, each stream goes on with the two copies that are left, so that whoever is hired gets a
+// mailbox, whatever starts the node then finds that it is to stay out, and once somebody has it back it catches up with what was filed meanwhile.
 //
-// Mutation: leave it to the broker's servers, or to the logs, to count it; have it join before it asks; or forget it once it is out.
+// Mutation: leave it to the broker's servers, or to the logs, to count it; leave the streams asking for three copies; have it join before it
+// asks; or forget it once it is out.
 func claimANodeIsTakenOutAndHadBack(t *testing.T, c *cluster) {
 	const goes = fleetSize - 1
 	gone, stay := c.nodes[goes].id, c.nodes[:goes]
@@ -63,6 +68,18 @@ func claimANodeIsTakenOutAndHadBack(t *testing.T, c *cluster) {
 		return len(said) == 1 && said[0].Node == gone && said[0].Step == coord.RemovalOut
 	})
 	countedBy(t, stay, gone, false)
+	var copies engine.FleetSettingSaid
+	waitFor(t, "each stream to ask for the two copies that are left", func() bool {
+		copies = settingsOfTheFleet(t, stay[1])[copiesPath]
+		return string(copies.Is) == "2" && strings.Contains(copies.Waits, "the broker has 2 servers")
+	}, func() string { return fmt.Sprintf("copies %+v", copies) })
+	hired, queue := uuid.New(), stay[1].engine.Backends().Queue
+	if _, err := queue.EnsureSubscription(t.Context(), topics.AgentInbox(hired), topics.AgentInboxGroup(hired)); err != nil {
+		t.Errorf("with %s out, whoever is hired gets no mailbox: %v", gone, err)
+	}
+	if _, err := queue.DeleteSubscription(t.Context(), topics.AgentInbox(hired), topics.AgentInboxGroup(hired)); err != nil {
+		t.Error(err)
+	}
 
 	started := func() (*node, teardown, error) {
 		return buildMember(t.Context(), t, &c.boots[goes], goes, gitlettest.HookCommand(t), c.outside.of(goes))

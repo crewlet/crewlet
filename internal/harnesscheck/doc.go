@@ -25,12 +25,14 @@
 // another box, remembered there, sent whole just short of the point its box says
 // it compacts at and compacted first at that point; where its session is what shows a
 // note was read, one it compacts right after the note came is read by what the next
-// request held; where its harness waits itself for a shell it left running, a held one
-// asks of it at once; an account its provider says
-// is spent, read as one; and, on the engine's host, the doctor's own probes
-// and every kind of call a phase makes, offered only the tools of its harness's
-// own that its profile states (harnessprofile.HostTools), whose web fetch reaches
-// nothing of that host, by its address, by name or by a redirect.
+// request held; a run that leaves a command running asks the engine of it at once, ends
+// where it is told to with what its agent had said, whatever its harness tells its agent
+// of a sub-agent that end stopped ([rig.leavesAgent]), and else gives its agent one more
+// turn once the command ended; an account its provider says is spent, read as one; and,
+// on the engine's host, the doctor's own probes and every kind of call a phase makes,
+// offered only the tools of its harness's own that its profile states
+// (harnessprofile.HostTools), whose web fetch reaches nothing of that host, by its
+// address, by name or by a redirect.
 // And a harness whose resume this build models (Claude Code) resumes every recorded
 // session, under every set of its flags, and its first request is held to what the
 // model answers and to what each older release sent (internal/harnesscheck/resumes);

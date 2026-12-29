@@ -585,8 +585,8 @@ func (a AntigravityCLI) system(req sandbox.RunRequest, servers []string, paths P
 // is capped or wired to its notes; and PreInvocation its agy-nested
 // ([agyCheckouts]). Where hold says so, Stop's
 // agy-hook also asks at the hold route, under [hookHoldSeconds]
-// ([hookHoldArgs]); its `end` needs no mark, since the rest it keeps ends the
-// run's commands ([agyOver]). It reads the transcript past an
+// ([hookHoldArgs]), and marks the engine's `end`, on which the script ends the
+// run ([agyOver]). It reads the transcript past an
 // earlier job's lines ([Paths.AgyTranscriptStart]); a capped run's records each
 // request sent ([Paths.AgyFired]) and counts what is left as the run's live
 // count does ([agyFiredCount]).
@@ -627,7 +627,7 @@ func agyHooks(paths Paths, name string, cap int, notes, hold bool) ([]byte, erro
 	events["PreInvocation"] = append(once(agyAsks(paths, before)), once(run("agy-nested", paths.AgyCheckouts()+"/nested.json"))...)
 	events["Stop"] = once(agyRests(paths, rests))
 	if hold {
-		asks := append(hookHoldArgs(paths, false), "-pointer", paths.AgyTranscriptStart())
+		asks := append(hookHoldArgs(paths), "-pointer", paths.AgyTranscriptStart())
 		if cap > 0 {
 			asks = append(asks, "-stream", AntigravityCLI{}.Output(paths).Stdout)
 		}
