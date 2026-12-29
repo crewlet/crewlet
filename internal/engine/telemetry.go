@@ -1127,7 +1127,8 @@ func writersIn(evs []*events.Event) []*types.NotificationWriter {
 // Doclet, Chatlet or Gitlet, or the engine's Gitlet record about an agent's
 // earlier enqueue, whom that was made for ([writtenForIn]). Nil for any other
 // wake, and for one that carried nobody. A follow-up's own work that came with an
-// outsider's words is seat's by name ([types.WithWords]).
+// outsider's words is seat's by name ([types.WithWords]), and so is a request put to
+// it that a run with such words made.
 func workingForIn(evs []*events.Event, seat string) *types.WorkingFor {
 	for _, ev := range evs {
 		if ev == nil {
@@ -1145,6 +1146,10 @@ func workingForIn(evs []*events.Event, seat string) *types.WorkingFor {
 		// A PICKUP IS WORKED FOR WHOM ITS ITEM IS FOR (ADR-0109, ADR-0112).
 		if pickup, ok := events.DataAs[*types.WorkPickup](ev); ok && pickup != nil {
 			return pickup.WorkingFor
+		}
+		// WHAT A DELEGATE DECIDES IS ITS OWN WORK, with the words that the run asking has.
+		if review, ok := events.DataAs[*types.DelegatedReviewRead](ev); ok && review != nil && review.Request != nil {
+			return types.WithWords(nil, seat, review.Request.WordsOf)
 		}
 		// A FOLLOW-UP IS WORKED FOR WHOM ITS SCHEDULING TURN WORKED FOR
 		// (ADR-0212), off the engine's carrier alone, never its task's words.
