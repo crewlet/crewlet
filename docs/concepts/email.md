@@ -154,7 +154,7 @@ The other server brings the email again, and the models are asked again. Where o
 
 ### Trying the two models
 
-[`crewlet email eval`](../reference/cli.md#crewlet-email) shows both models some 120 invented emails, with email on or off, and says which good ones would be held up, which bad ones would get through, and what asking cost. Nothing waits for its result: whether two models are good enough is for the company to say.
+[`crewlet email eval`](../reference/cli.md#crewlet-email) asks the first model about some 120 invented emails, and the second about those coming in that the first objects to, with email on or off. It says which good ones would be held up, which bad ones would get through, and what asking cost. Nothing waits for its result: whether two models are good enough is for the company to say.
 
 ## An email wakes its agent
 

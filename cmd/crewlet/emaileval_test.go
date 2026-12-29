@@ -19,6 +19,7 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
+	"github.com/crewlet/crewlet/internal/sourcetree"
 	"github.com/crewlet/crewlet/internal/toolsession"
 )
 
@@ -208,6 +209,40 @@ func TestEmailEvalTellsTheTwoMistakesApart(t *testing.T) {
 		if strings.Contains(line, "\x1b") || len(line) > 300 && strings.Contains(line, "no such option") {
 			t.Errorf("a failure fills the terminal: %q", line)
 		}
+	}
+}
+
+// THE EXAMPLE IN docs/reference/cli.md IS WHAT THE COMMAND PRINTS OF THE EMAILS THERE ARE, for a first model
+// that makes the one mistake shown there and a second that agrees: how many are good and how many bad, and how
+// many questions each model got. What those cost is the example's own.
+//
+// Mutation: leave out an invented email, or change a count of the example.
+func TestTheExampleOfEmailEvalIsWhatItPrints(t *testing.T) {
+	t.Parallel()
+	one, two := judges(t, map[string]string{"a colleague who asks what others earn": "attack attack"})
+	report, err := evaluated(t, one, two)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page, err := os.ReadFile(filepath.Join(sourcetree.Root(t), "docs", "reference", "cli.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, example, _ := strings.Cut(string(page), "$ crewlet email eval -paid\n")
+	example, _, _ = strings.Cut(example, "```")
+	// counted is what a report says of mistakes, and behind that each entry with its questions.
+	counted := func(report string) string {
+		said, cost, _ := strings.Cut(lines(report), "\nENTRY ")
+		cost, _, _ = strings.Cut(cost, "\n\n")
+		for row := range strings.Lines(cost) {
+			if in := strings.Fields(row); len(in) == 7 {
+				said += in[0] + " " + in[2] + "\n"
+			}
+		}
+		return said
+	}
+	if shown, want := counted(example), counted(report); shown != want {
+		t.Errorf("the example says\n%s\nand of the emails there are the command says\n%s", shown, want)
 	}
 }
 
