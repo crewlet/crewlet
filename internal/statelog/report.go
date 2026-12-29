@@ -165,6 +165,11 @@ type DomainReport struct {
 	// every such log is re-anchored on ([RowsReach]); absent otherwise.
 	LostRecords []RowsReach `json:"lost_records,omitempty"`
 
+	// LeftOut is the records that this node left out because they build on what
+	// a reanchor gave up, by the reanchor and the newest first
+	// ([ReasonRowLost]); absent where there are none.
+	LeftOut []LeftOut `json:"left_out,omitempty"`
+
 	// Prose is the sentence a blocked trim leads with: the answer to the
 	// question this command is run for.
 	Prose string `json:"prose,omitempty"`
@@ -669,6 +674,9 @@ type DomainInputs struct {
 	DeferredAge    time.Duration
 	DeferredRecord string
 
+	// LeftOut is [DomainReport.LeftOut].
+	LeftOut []LeftOut
+
 	// Refused is this log's run of refused reads ([Reading.Refused]).
 	Refused RefusedRun
 
@@ -867,6 +875,7 @@ func (in ReportInputs) domain(d DomainInputs) DomainReport {
 		NotReady:            d.NotReady,
 		WritesRefused:       d.WritesRefused,
 		LostRecords:         in.lostRecords(d),
+		LeftOut:             d.LeftOut,
 		EvictionsUnreadable: d.EvictionsUnreadable,
 		BackupAt:            d.BackupAt.UTC(),
 		// Never null, though a domain with no conclusion has no terms

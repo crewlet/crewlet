@@ -1541,6 +1541,28 @@ export function DomainSize({ domain: d }: { domain: RetentionDomain }) {
  * the number is not an answer.
  */
 export function Checks({ domain: d }: { domain: RetentionDomain }) {
+  return (
+    <>
+      <LeftOut domain={d} />
+      <Terms domain={d} />
+    </>
+  );
+}
+
+/** The changes this node left out for what a re-anchor gave up: nothing repairs
+ *  them, so it's a fact beside the checks and no warning. */
+function LeftOut({ domain: d }: { domain: RetentionDomain }) {
+  return d.left_out?.map((left) => (
+    <p key={left.generation} className="t-caption muted">
+      {left.count === 1 ? "1 change was" : `${left.count} changes were`} left out. Another change
+      that it builds on was lost when this log was re-anchored into generation {left.generation}.
+      The newest is {left.newest.subject} at {left.newest.seq}
+      {left.newest.writer && `, written by ${left.newest.writer}`}.
+    </p>
+  ));
+}
+
+function Terms({ domain: d }: { domain: RetentionDomain }) {
   if (d.terms.length === 0) {
     const empty = noConclusion(d);
     return empty ? <p className="t-caption muted">{empty}</p> : null;

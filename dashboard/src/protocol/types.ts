@@ -2841,6 +2841,10 @@ export interface RetentionDomain {
   /** While the answering node finds that the log lost records some node's rows
    *  hold: how far each node's rows reach on it. ABSENT otherwise. */
   lost_records?: RetentionRowsReach[];
+  /** What the answering node left out because it builds on what a re-anchor gave
+   *  up, by the generation that one opened, the newest first. ABSENT where
+   *  nothing was. */
+  left_out?: RetentionLeftOut[];
   /** The sentence a blocked trim leads with. */
   prose?: string;
   /** The snapshot loop's OWN skip reason — a different problem from a blocked
@@ -2862,6 +2866,20 @@ export interface RetentionDomain {
    * `backup_age` names, per log.
    */
   backup_at?: string;
+}
+
+/** The changes left out for what one re-anchor gave up, and the newest of them. */
+export interface RetentionLeftOut {
+  generation: number;
+  count: number;
+  newest: {
+    seq: number;
+    kind: string;
+    subject: string;
+    writer?: string;
+    op_id?: string;
+    stored_at: string;
+  };
 }
 
 /** How far one node's rows reach on a log that lost records. */

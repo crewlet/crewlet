@@ -1092,6 +1092,11 @@ type ReanchorView struct {
 	// [ReanchorRequest.Force] goes on without it.
 	ReadElsewhere string
 
+	// LeavesOut says, where the reanchor gives something up, that later records which build on it
+	// may be left out as well ([statelog.Runner.LeavesOut]). Empty where nothing is given up, or
+	// on a log that leaves none out.
+	LeavesOut string
+
 	// OwnSnapshot is this node's newest snapshot, where that reads this log further than the rows and the
 	// log do, nil otherwise: it can go back to that first ([Engine.AdoptOwnSnapshot]), or Refused says why not.
 	OwnSnapshot *OwnSnapshot
@@ -1176,6 +1181,10 @@ func (e *Engine) ReanchorStatusWithin(ctx context.Context, stream string, within
 	}
 	if splitting := in.Splitting(); splitting != nil {
 		view.Splitting = toldOrError(splitting)
+	}
+	if view.Discarding+view.Lacking+view.ReadElsewhere != "" && running.runner.LeavesOut() {
+		view.LeavesOut = "Records that were written later and build on what is given up may be left out too. " +
+			"`crewlet retention status` counts them afterwards and names the newest"
 	}
 	return view, nil
 }

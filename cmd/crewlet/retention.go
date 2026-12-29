@@ -18,6 +18,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // `crewlet retention` — what the log holds, why, and the gestures that change it.
@@ -149,6 +150,9 @@ type retentionDomain struct {
 		Furthest bool   `json:"furthest"`
 		Read     uint64 `json:"read"`
 	} `json:"lost_records"`
+
+	// LeftOut is what the answering node left out for what a reanchor gave up.
+	LeftOut []statelog.LeftOut `json:"left_out"`
 
 	// EvictionsUnreadable says the answering node could not read this
 	// log's evictions, so the node block's EVICTED column is not an answer
@@ -328,6 +332,10 @@ func retentionStatus(environ config.Source, args []string, stdout, stderr io.Wri
 		if r := d.WritesRefused; r != nil {
 			fmt.Fprintf(stdout, "WRITES REFUSED %s: %s: %s\n", d.Domain,
 				refusalCode(*r), r.Detail)
+		}
+		for _, left := range d.LeftOut {
+			fmt.Fprintf(stdout, "LEFT OUT %s: %s, for what they build on was given up when generation %d was opened. "+
+				"The newest is %s.\n", d.Domain, words.Count(int(left.Count), "record", "records"), left.Generation, left.Newest)
 		}
 	}
 
