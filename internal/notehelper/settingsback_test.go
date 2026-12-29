@@ -1030,35 +1030,39 @@ func TestWhatStoodAtAPathBeforeASaveIsKept(t *testing.T) {
 //
 // Mutations, each red: hold it to the slip; go one step back alone; have none to hold it to where the slip's record is gone; take a launch's
 // for a slip; take the first such slip, not the nearest before; say of one put right since that the file is given back;
-// have the save know what was changed in the file.
+// have the save know what was changed in the file; take the same slip at another path.
 func TestASaveOverOneThatDoesNotReadCounts(t *testing.T) {
-	const own, slip, other = "a = 1\nc = 1\n", "a = 1\nc = 1\nb = [\n", "a = 1\nc = 1\nb = {\n"
+	const own, changed, slip, other = "a = 1\nc = 1\n", "a = 9\nc = 1\n", "a = 1\nc = 1\nb = [\n", "a = 1\nc = 1\nb = {\n"
 	const ours = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.x\"\n"
 	const first, last = settingsOver + "0.7", settingsOver + "7"
 	type save struct{ text, launched, from, seen string }
 	for name, c := range map[string]struct {
-		saves map[string]save
-		out   string // "-", none, for held
-		file  string // what the file has by then, "" for what the launch wrote
+		saves map[string]save // by record, those of one path ending alike
+		out   string          // "-", none, for held
+		file  string          // what the file has by then, "" for what the launch wrote
 	}{
-		"after a slip":                        {map[string]save{first: {slip + ours, own + ours, own, ""}, last: {"a = 2\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\n", ""},
-		"after two":                           {map[string]save{settingsOver + "0.7": {slip + ours, own + ours, own, ""}, settingsOver + "0z.7": {other + ours, slip + ours, slip + ours, slip + ours}, last: {"a = 2\n" + ours, other + ours, other + ours, other + ours}}, "a = 2\n", ""},
-		"after a change and a slip":           {map[string]save{first: {"a = 1\nc = 3\n" + ours, own + ours, own, ""}, settingsOver + "0z.7": {slip + ours, "a = 1\nc = 3\n" + ours, "a = 1\nc = 3\n" + ours, "a = 1\nc = 3\n" + ours}, last: {"a = 2\nc = 3\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\nc = 3\n", ""},
-		"after the same slip twice":           {map[string]save{first: {slip + ours, own + ours, own, ""}, settingsOver + "0z.7": {"z = 1\n" + own + ours, slip + ours, slip + ours, slip + ours}, settingsOver + "0zz.7": {slip + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours}, last: {"a = 2\nc = 1\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\nc = 1\n", ""},
-		"before the same slip again":          {map[string]save{first: {"z = 1\n" + own + ours, slip + ours, slip + ours, slip + ours}, last: {slip + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours}}, own + "z = 1\n", ""},
+		"after a slip":               {map[string]save{first: {slip + ours, own + ours, own, ""}, last: {"a = 2\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\n", ""},
+		"after two":                  {map[string]save{settingsOver + "0.7": {slip + ours, own + ours, own, ""}, settingsOver + "0z.7": {other + ours, slip + ours, slip + ours, slip + ours}, last: {"a = 2\n" + ours, other + ours, other + ours, other + ours}}, "a = 2\n", ""},
+		"after a change and a slip":  {map[string]save{first: {"a = 1\nc = 3\n" + ours, own + ours, own, ""}, settingsOver + "0z.7": {slip + ours, "a = 1\nc = 3\n" + ours, "a = 1\nc = 3\n" + ours, "a = 1\nc = 3\n" + ours}, last: {"a = 2\nc = 3\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\nc = 3\n", ""},
+		"after the same slip twice":  {map[string]save{first: {slip + ours, own + ours, own, ""}, settingsOver + "0z.7": {"z = 1\n" + own + ours, slip + ours, slip + ours, slip + ours}, settingsOver + "0zz.7": {slip + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours}, last: {"a = 2\nc = 1\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\nc = 1\n", ""},
+		"before the same slip again": {map[string]save{first: {"z = 1\n" + own + ours, slip + ours, slip + ours, slip + ours}, last: {slip + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours}}, own + "z = 1\n", ""},
+		"after the same slip at two paths": {map[string]save{first: {slip + ours, own + ours, own, ""}, settingsOver + "0.2": {changed + ours, own + ours, own, ""},
+			settingsOver + "0z.2": {slip + ours, changed + ours, changed + ours, changed + ours}, last: {"a = 1\nc = 5\n" + ours, slip + ours, slip + ours, slip + ours},
+			settingsOver + "2": {changed + ours, slip + ours, slip + ours, slip + ours}}, "a = 9\nc = 5\n", ""},
 		"after a slip, the file changed too":  {map[string]save{first: {slip + ours, own + ours, own, ""}, last: {"a = 2\nc = 1\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\nc = 1\n", "a = 5\nc = 1\n" + ours},
 		"after a slip with no record":         {map[string]save{last: {"a = 2\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\n", ""},
 		"after a launch's that does not read": {map[string]save{last: {"a = 2\n" + ours, slip + ours, own, ""}}, "-", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
-			base, path := dir+"/base", dir+"/path.toml"
+			base := dir + "/base"
 			at := base + settingsRan + "/"
 			records := map[string]string{base: own, base + ".now": own + ours, at + "launched": own + ours, at + "from": own, at + "whole": ""}
 			if c.file != "" {
 				records[base+".now"] = c.file
 			}
 			for over, s := range c.saves {
+				path := dir + "/path" + filepath.Ext(over) + ".toml"
 				over = at + over + "/"
 				records[over+"path"], records[over+"text"], records[over+"launched"], records[over+"from"] = path+"\n", s.text, s.launched, s.from
 				if s.seen != "" {
