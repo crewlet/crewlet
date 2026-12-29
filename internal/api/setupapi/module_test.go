@@ -658,10 +658,12 @@ func TestAnAgentIsSetUpAtAModule(t *testing.T) {
 		t.Errorf("the save starts the sync %+v", sync)
 	}
 
-	// THE COMPANY'S OWN SAVE is nobody's sign-in.
+	// THE COMPANY'S OWN SAVE is nobody's sign-in, and what it saved is tried all the same.
 	s.connect(t, "desk", `{"values": {"country": "de"}}`)
-	if len(s.access.syncs) != 1 {
-		t.Errorf("the company's save started a sync of its agents: %+v", s.access.syncs)
+	sync = s.access.lastSync(t)
+	if len(s.access.agentsSyncs()) != 1 || sync.Kind != "desk" || !sync.Company || len(sync.Handles) != 0 || !sync.AfterSave ||
+		sync.Revision != s.active(t).ID || sync.Then == nil {
+		t.Errorf("the company's save starts the sync %+v, want the check alone, once it applies", sync)
 	}
 }
 
@@ -721,8 +723,8 @@ func TestARefusedTokenIsNotSaved(t *testing.T) {
 			if got, there := s.vault.get(sealed); there {
 				t.Errorf("the token is sealed as %q", got)
 			}
-			if len(s.access.syncs) != 0 || leadAt(t, s, "desk").Enabled {
-				t.Errorf("a refused save turned the agent on, or started %+v", s.access.syncs)
+			if syncs := s.access.agentsSyncs(); len(syncs) != 0 || leadAt(t, s, "desk").Enabled {
+				t.Errorf("a refused save turned the agent on, or started %+v", syncs)
 			}
 		})
 	}
