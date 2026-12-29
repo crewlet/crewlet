@@ -73,6 +73,7 @@
 import { useState } from "react";
 import { Button, Callout, ConsequenceList, InlineCode, Input, Link, Tag } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { ServerGlyph } from "@crewlethq/icons/glyphs";
 import { GATE_REQUEST_TIMEOUT_MS } from "~/contract/gate.ts";
 import { keepsOperation, newGateOpID, pathSegment, rest, RestError } from "~/protocol/index.ts";
@@ -373,7 +374,7 @@ export function GateDialog({
       outcome={
         <div className="col gap-3">
           {gesture?.unanswered && (
-            <Callout variant="warning" role="alert">
+            <Refused variant="warning">
               <span className="col" style={{ gap: 6 }}>
                 <span>
                   <strong>No answer</strong> ({gesture.unanswered}). Finish it with the same
@@ -384,13 +385,13 @@ export function GateDialog({
                   {gesture.force && <> · forced</>}
                 </span>
               </span>
-            </Callout>
+            </Refused>
           )}
           {/* A REFUSAL RENDERS WHEREVER IT ARRIVED — beside the answer a gesture
               already had when it was a Finish that was refused, since that answer
               is still true, and with its own remedies either way. */}
           {refusal && (
-            <Callout variant="danger" role="alert">
+            <Refused>
               <span className="col" style={{ gap: 6 }}>
                 {answered && <strong>Finishing it was refused, and wrote nothing.</strong>}
                 <span>{refusal.detail}</span>
@@ -403,7 +404,44 @@ export function GateDialog({
                     </span>
                   ))}
               </span>
-            </Callout>
+            </Refused>
+          )}
+          {/* FORCE, OFFERED ONLY WHERE THE REFUSAL SAYS IT IS THE WAY PAST IT,
+              and under it: at the end of the body it would lie behind it. It has
+              its own tick and its own typed confirmation, as the one gesture
+              here nobody's evidence cleared. */}
+          {offersForce && (
+            <>
+              <ConsequenceList
+                items={[
+                  {
+                    kind: "choice",
+                    key: "force",
+                    label: "Force the eviction",
+                    description:
+                      "Only if you know it’s gone. Its records stop applying everywhere.",
+                    tone: "danger",
+                    checked: forcing,
+                    disabled: busy,
+                    onCheckedChange: setForcing,
+                  },
+                ]}
+              />
+              {forcing && (
+                <label className="col" style={{ gap: 6 }}>
+                  <span className="t-caption">
+                    Type <InlineCode>{node}</InlineCode> again to force it
+                  </span>
+                  <Input
+                    value={typedForce}
+                    onChange={(e) => setTypedForce(e.target.value)}
+                    spellCheck={false}
+                    disabled={busy}
+                    aria-label={`Type ${node} again to force it`}
+                  />
+                </label>
+              )}
+            </>
           )}
         </div>
       }
@@ -498,42 +536,6 @@ export function GateDialog({
             </span>
           )}
           <GateOutcome result={gesture.answer} evict={evict} />
-        </>
-      )}
-
-      {/* FORCE, OFFERED ONLY WHERE THE REFUSAL SAYS IT IS THE WAY PAST IT,
-          and behind its own tick and its own typed confirmation: it is the
-          one gesture here nobody's evidence cleared. */}
-      {offersForce && (
-        <>
-          <ConsequenceList
-            items={[
-              {
-                kind: "choice",
-                key: "force",
-                label: "Force the eviction",
-                description: "Only if you know it’s gone. Its records stop applying everywhere.",
-                tone: "danger",
-                checked: forcing,
-                disabled: busy,
-                onCheckedChange: setForcing,
-              },
-            ]}
-          />
-          {forcing && (
-            <label className="col" style={{ gap: 6 }}>
-              <span className="t-caption">
-                Type <InlineCode>{node}</InlineCode> again to force it
-              </span>
-              <Input
-                value={typedForce}
-                onChange={(e) => setTypedForce(e.target.value)}
-                spellCheck={false}
-                disabled={busy}
-                aria-label={`Type ${node} again to force it`}
-              />
-            </label>
-          )}
         </>
       )}
     </Modal>
