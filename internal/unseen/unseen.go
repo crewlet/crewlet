@@ -10,8 +10,12 @@
 // it, at places that Unicode names. A choice of the writer's is in those too, so [In] counts both
 // kinds, for whoever has to judge the text.
 //
-// A text that is handed on, or sent, has the needed ones alone ([WithoutNeedless]). Whoever looks in
-// one for an address or a secret looks at it without any ([WithoutAny]).
+// What becomes of them is the caller's to say:
+//
+//   - A text that is handed on, or sent, has the needed ones alone ([WithoutNeedless]).
+//   - A line that the engine writes itself, with a name in it that somebody else chose, shows where
+//     one was that hides something ([Exposed]).
+//   - Whoever looks in a text for an address or a secret looks at it without any ([WithoutAny]).
 //
 // Whoever takes a name or a text in and whoever shows one go by this rule, so it has one
 // implementation (ADR-0008): a name that is whole in one place and broken in another would be two
@@ -54,7 +58,7 @@ const Emoji = "emoji"
 
 // In is what text has of the signs that nobody sees.
 func In(text string) Signs {
-	_, signs := sift(text)
+	_, signs := sift(text, false)
 	return signs
 }
 
@@ -72,7 +76,7 @@ func Letters(signs string) string {
 // WithoutNeedless is text without the signs that nobody sees and nothing needs, and with a sign that
 // says so for what is no character in it.
 func WithoutNeedless(text string) string {
-	kept, _ := sift(text)
+	kept, _ := sift(text, false)
 	return kept
 }
 
@@ -88,17 +92,30 @@ func WithoutAny(text string) string {
 	}, text)
 }
 
-// sift takes the needless signs out of a text. WHAT LEAVES AND WHAT IS TOLD OF IT COME FROM HERE
-// ALIKE, or there would be a sign that leaves and that nobody hears of.
-func sift(text string) (string, Signs) {
+// Exposed is [WithoutNeedless] with U+FFFD in the place of each sign that is taken out, so that a
+// reader sees that something was hidden there. One that people write there all the same ([IsUsual])
+// hides nothing, and leaves without a mark: a name would look broken that is not.
+func Exposed(text string) string {
+	shown, _ := sift(text, true)
+	return shown
+}
+
+// sift takes the needless signs out of a text, and has a mark in the place of those that hide
+// something where expose says so. WHAT LEAVES AND WHAT IS TOLD OF IT COME FROM HERE ALIKE, or there
+// would be a sign that leaves and that nobody hears of.
+func sift(text string, expose bool) (string, Signs) {
 	text = strings.ToValidUTF8(text, string(utf8.RuneError))
 	var kept, needless strings.Builder
 	needed := map[string]int{}
 	for at, c := range text {
 		if Is(c) {
-			by := neededBy(text[:at], c, text[at+utf8.RuneLen(c):])
+			before, behind := text[:at], text[at+utf8.RuneLen(c):]
+			by := neededBy(before, c, behind)
 			if by == "" {
 				needless.WriteRune(c)
+				if expose && !isUsual(before, c, behind) {
+					kept.WriteRune(unicode.ReplacementChar)
+				}
 				continue
 			}
 			needed[by]++
@@ -106,6 +123,35 @@ func sift(text string) (string, Signs) {
 		kept.WriteRune(c)
 	}
 	return kept.String(), Signs{needless.String(), needed}
+}
+
+// IsUsual is whether people write c, a sign that nobody sees, beside another one, needed there or
+// not. It is a joiner beside a letter of an alphabet that is written with joiners, and behind a sign
+// that can be drawn in several ways the one that chooses between them (a variation selector): an
+// emoji, what becomes one, or one of the letters that Chinese and Japanese share.
+func IsUsual(beside, c rune) bool {
+	switch {
+	case c == parts || c == joins:
+		return unicode.In(beside, unicode.Arabic, unicode.Syriac, unicode.Nko, unicode.Mongolian, unicode.Devanagari,
+			unicode.Bengali, unicode.Gurmukhi, unicode.Gujarati, unicode.Oriya, unicode.Tamil, unicode.Telugu, unicode.Kannada,
+			unicode.Malayalam, unicode.Sinhala, unicode.Tibetan, unicode.Khmer, unicode.Myanmar)
+	case !unicode.Is(unicode.Variation_Selector, c):
+		return false
+	case c >= 0xe0100: // the later ones are for those letters alone
+		return unicode.Is(unicode.Han, beside)
+	}
+	return beside >= 0x1800 || strings.ContainsRune(onKeys+"\u00a9\u00ae", beside)
+}
+
+// isUsual is [IsUsual] between two texts: a joiner may belong to either side, and a variation selector
+// to the sign that it stands behind, if that one shows.
+func isUsual(before string, c rune, behind string) bool {
+	if c == parts || c == joins {
+		letter, next := lettersBeside(before, behind)
+		return IsUsual(letter, c) || IsUsual(next, c)
+	}
+	last, size := utf8.DecodeLastRuneInString(before)
+	return size > 0 && !Is(last) && IsUsual(last, c)
 }
 
 // neededBy is what an unseen sign changes in how the text before and behind it is shown, [Emoji] or

@@ -7,6 +7,7 @@ import (
 	"unicode"
 
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/unseen"
 )
 
 // Trust is how far a reader may rely on fenced text, decided by who wrote it.
@@ -574,47 +575,27 @@ const MaxPlaceRunes = 256
 // OneLine is value, a name, a title or a path somebody else chose, as the engine
 // may write it in a line of its own outside every fence: on one line, at most
 // limit characters of it, defused under b, and "" where nothing is left to show. A
-// line break could otherwise end the engine's line and open another, and a rune
-// with no glyph (a format or private-use one) shows as U+FFFD: it hides what a
-// reader sees. One that the name is written with stays ([draws]).
+// line break could otherwise end the engine's line and open another. A rune that
+// shows nothing hides something from a reader, so U+FFFD shows in its place, but for
+// one that the letters or the pictures beside it need or that people write there all
+// the same ([unseen.Exposed]).
 func OneLine(b Boundary, value string, limit int) string {
-	var line strings.Builder
-	var base rune // the last one that is no mark on another
-	for _, r := range value {
+	value = strings.TrimSpace(strings.Map(func(r rune) rune {
 		switch {
 		case unicode.IsControl(r) || r == '\u2028' || r == '\u2029':
-			r = ' '
-		case !unicode.IsGraphic(r) && !draws(base, r):
-			r = unicode.ReplacementChar
+			return ' '
+		case !unicode.IsGraphic(r) && !unicode.Is(unicode.Cf, r): // each of those that is left shows, or is needed
+			return unicode.ReplacementChar
 		}
-		line.WriteRune(r)
-		if !unicode.IsMark(r) {
-			base = r
-		}
-	}
-	value = strings.TrimSpace(line.String())
+		return r
+	}, unseen.Exposed(value)))
 	if runes := []rune(value); len(runes) > limit {
-		value = string(runes[:limit])
+		value = unseen.WithoutNeedless(string(runes[:limit])) // a joiner at the cut joins nothing
 	}
 	if value == "" {
 		return ""
 	}
 	return Neutralise(b, value)
-}
-
-// draws is whether r, a rune with no glyph of its own, changes what a reader sees
-// behind base and its marks. A sign that stands around a number does, as Arabic has
-// them. So does a joiner, in the many alphabets that write two letters as one or keep
-// them apart, as Persian and Hindi do, and in a picture that is made of two. Behind
-// Latin, Greek and Cyrillic letters it only hides, and behind all else in ASCII.
-func draws(base, r rune) bool {
-	switch {
-	case unicode.Is(unicode.Prepended_Concatenation_Mark, r):
-		return true
-	case !unicode.Is(unicode.Join_Control, r) || base <= unicode.MaxASCII:
-		return false
-	}
-	return unicode.In(base, unicode.L, unicode.S) && !unicode.In(base, unicode.Latin, unicode.Greek, unicode.Cyrillic)
 }
 
 // Quoted is [OneLine] in quotes, which say where a value ends that could read as

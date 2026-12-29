@@ -137,6 +137,41 @@ func TestTheListOfPicturesIsUnicodes(t *testing.T) {
 	}
 }
 
+// WHERE A SIGN HIDES SOMETHING A READER SEES THAT IT DID, and where people write one all the same nothing is
+// said of it: many an honest name has a joiner at its end, or a letter drawn as its family draws it.
+//
+// Mutation: mark each sign that is taken out, or none, leave one behind another without a mark, go by the letter
+// before a joiner alone, or leave an alphabet out of those that are written with joiners.
+func TestASignThatHidesSomethingIsExposed(t *testing.T) {
+	t.Parallel()
+	const written, never = "ا ܐ ߊ ᠠ अ অ ਅ અ ଅ அ అ ಅ അ අ ཀ ក က ", "a α я ա ა א አ ก ກ 가 あ 漢 "
+	for _, c := range []struct{ what, text, shown string }{
+		{"needed ones", "می" + parts + "خواهم क्" + joins + "ष 👩" + joins + "👧 ❤" + drawn, "می" + parts + "خواهم क्" + joins + "ष 👩" + joins + "👧 ❤" + drawn},
+		{"what shows", "no. \u0600\u0661 J\u00fcrgen \ue000", "no. \u0600\u0661 J\u00fcrgen \ue000"},
+
+		{"a joiner at a word's end", "علی" + parts + " क्" + joins, "علی क्"},
+		{"in each alphabet that is written with joiners", strings.ReplaceAll(written, " ", parts+" "), written},
+		{"behind a letter that touches nothing", "د" + parts + "ارا کارّ" + parts + "ها", "دارا کارّها"},
+		{"ahead of a letter", "۵" + parts + "شنبه PDF" + parts + "ها »" + parts + "ها", "۵شنبه PDFها »ها"},
+		{"two in a row, a letter beside each", "می" + parts + parts + "خ", "میخ"},
+		{"the third of them", "می" + parts + joins + parts + "خ", "می\ufffdخ"},
+		{"other ways to draw a sign", "葛\U000e0100城 ᠠ\u180b ❤\ufe0e 1" + drawn, "葛城 ᠠ ❤ 1"},
+		{"one behind another", "葛\U000e0100\U000e0101 😀\ufe01\ufe02", "葛\ufffd 😀\ufffd"},
+		{"none that has other ways", "a\ufe01 \u00e9\U000e0100 😀\U000e0100 " + drawn, "a\ufffd \u00e9\ufffd 😀\ufffd \ufffd"},
+		{"one ahead of the whole text", drawn + "a", "\ufffda"},
+
+		{"a joiner between other letters", "A" + joins + "da 王" + joins + "伟 א" + parts + "ב", "A\ufffdda 王\ufffd伟 א\ufffdב"},
+		{"in alphabets that are never written with one", strings.ReplaceAll(never, " ", joins+" "), strings.ReplaceAll(never, " ", "\ufffd ")},
+		{"two behind such a letter", "Ad" + joins + joins + "a", "Ad\ufffd\ufffda"},
+		{"no letters", "€" + joins + "50 ™" + joins + " 👩" + joins, "€\ufffd50 ™\ufffd 👩\ufffd"},
+		{"others", "a\u200bb\u00ad\u202e\u3164\U000e0041", "a\ufffdb\ufffd\ufffd\ufffd\ufffd"},
+	} {
+		if got := unseen.Exposed(c.text); got != c.shown {
+			t.Errorf("%s: %+q is shown as %+q, want %+q", c.what, c.text, got, c.shown)
+		}
+	}
+}
+
 // WHOEVER LOOKS FOR AN ADDRESS OR A SECRET FINDS ONE THAT ANY UNSEEN SIGN PARTS, also where a letter needs the
 // sign, and one that is parted by the signs around a number in Arabic, which do show.
 //
@@ -162,4 +197,24 @@ func TestNoSignPartsWhatIsLookedFor(t *testing.T) {
 	if got := unseen.WithoutAny("می" + parts + "خ क्" + joins + "ष ❤" + drawn); got != "میخ क्ष ❤" {
 		t.Errorf("with those that are needed it is %+q", got)
 	}
+}
+
+// Whatever somebody calls himself, nothing hides in the line that has the name: what stays unseen is needed, and
+// all that shows is still there.
+func FuzzExposed(f *testing.F) {
+	f.Add("علی" + parts + "رضا" + parts + parts + " क्" + joins + "ष د" + parts + "ا")
+	f.Add("❤" + drawn + joins + "🔥 👩" + drawn + joins + "👧 1" + drawn + "\u20e3 葛\U000e0100\U000e0101")
+	f.Add("A" + joins + "da\u200b \U000e0041\xff" + parts + "ന്" + joins + "\u0600\u0661")
+	f.Fuzz(func(t *testing.T, name string) {
+		shown := unseen.Exposed(name)
+		if signs := unseen.In(shown); signs.Needless != "" {
+			t.Errorf("%+q is shown as %+q, which hides %+q", name, shown, signs.Needless)
+		}
+		seen := func(text string) string {
+			return strings.ReplaceAll(unseen.WithoutAny(strings.ToValidUTF8(text, "")), "\ufffd", "")
+		}
+		if seen(shown) != seen(name) {
+			t.Errorf("%+q shows something else as %+q", name, shown)
+		}
+	})
 }
