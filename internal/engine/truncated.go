@@ -81,7 +81,7 @@ func (p *peerLooks) keep(node string, look peerLook) {
 // A READ THAT FAILS IS AN ERROR and the caller keeps its verdict: an unread
 // register or log shows neither a peer that holds more nor one that does not.
 func (s *stateLog) truncation(ctx context.Context, running *runningLog,
-	in truncationReading) (furthest *statelog.Truncation, over []string, err error) {
+	in truncationReading) (furthest *statelog.Truncation, over []string, _ error) {
 
 	if !running.domain.ClaimsIdentity() {
 		return nil, nil, nil
