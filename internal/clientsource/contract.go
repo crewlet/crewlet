@@ -388,6 +388,9 @@ var contract = []Entry{
 	{"StoreModule", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 	{"StoreAnswer", ReadInterface, "internal/api/modulesapi.TestThePageReadsWhatTheRoutesSend"},
 
+	// moduleAsks.ts
+	{"ASK_LINES", ReadLiteral, "internal/module/asks.TestTheDashboardAsksInTheSameWords"},
+
 	// config.ts
 	{"ENTITY_KINDS", ReadLiteral, "internal/api/configapi.TestEntityKindsMatchTheClient"},
 	{"BUDGET_WINDOWS", ReadLiteral, "internal/config.TestTheBudgetEditorOffersExactlyTheEnginesWindows"},

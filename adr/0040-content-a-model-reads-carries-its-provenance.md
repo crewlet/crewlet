@@ -10,6 +10,7 @@
   - `internal/agent/builtin.TestARecordsDeclaredWordsAreNeverAnsweredUnlabelled`
   - `internal/provenance.TestEveryDeclaredFieldHoldsText`
   - `internal/agent/builtin.TestEveryArtifactToolResultIsFenced`
+  - `internal/agent/runner.TestWhatAnApprovedCallReturnedIsFencedWhereItIsTold`
   - `internal/engine.TestEveryWakeSurfaceFencesWhatSomebodyWrote`
   - `internal/engine.TestEveryPromptBuilderIsAWakeSurface`
   - `internal/engine.TestEveryWakeTypeFencesSomebodyElsesWords`
