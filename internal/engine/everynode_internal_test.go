@@ -27,7 +27,7 @@ func TestEveryDataNodeHoldsAllThree(t *testing.T) {
 		"Chatlet": e.Chat() != nil && e.ChatStore() != nil && e.ChatIndex() != nil,
 	} {
 		if !held {
-			t.Errorf("the node holds no %s, so an apply that turns it on would wait for a restart", name)
+			t.Errorf("the node holds no %s, so an apply that turns it on would have nothing to serve it with", name)
 		}
 	}
 	b := e.estateBackend(e.core.Load(), e.native.Load())

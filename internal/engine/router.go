@@ -628,7 +628,7 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 	// and the lifecycle store only where this node publishes. Nil in a
 	// maintenance mode, gitlet.Served refuses those as a node that ran nothing,
 	// so the router asks the next data node with the same push id or operation.
-	if n.built.runsCode() {
+	if n.built == config.CodeGitlet {
 		b.Code = gitlet.Served{Committer: w.committer, ChangeWriter: w.changes, ChecksWriter: w.checks,
 			Reader: n.codeReader, Store: w.code, Marks: w.marks}
 	}

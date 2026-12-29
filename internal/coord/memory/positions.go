@@ -334,7 +334,8 @@ func (f *Fleet) Clocks(_ context.Context) ([]coord.NodeClock, error) {
 	return out, nil
 }
 
-// NodeRecords reads of every node what read asks for. See the KV backend.
+// NodeRecords reads of every node what read asks for, none of it unread: nothing here has to decode.
+// See the KV backend.
 func (f *Fleet) NodeRecords(ctx context.Context, read coord.NodeRecordsRead) (out coord.NodeRecords, err error) {
 	if read.Positions {
 		if out.Positions, err = f.Positions(ctx); err != nil {

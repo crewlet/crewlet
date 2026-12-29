@@ -2513,6 +2513,67 @@ test("a key check posts the typed value and the form's other values, and shows t
   expect(verdict.closest(".crewlet-status")?.classList.contains("crewlet-status--wrap")).toBe(true);
 });
 
+// ONE TEST, WHATEVER IS CHOSEN: under the answer that asks for no key it is the
+// connection's, waits for nothing that is not asked for, and gives way to the key's.
+test("an answer that asks for no key has a test of its own", async () => {
+  const { checks } = stubCheck({ outcome: "works", summary: "Harbor has it." });
+  const at = (field: string) => ({ field, config_path: `integrations.harbor.${field}` });
+  const reach = { field: "reach", in: ["whole"] };
+  const harbor: SetupToolState = {
+    ...tool,
+    key: "harbor",
+    requirements: [
+      req({ ...at("org"), label: "Organization", connect: true }),
+      req({
+        ...at("reach"),
+        label: "What reaches your agents",
+        kind: "choice",
+        connect: true,
+        required: false,
+        default: "apps",
+        choices: [
+          { value: "apps", label: "Each app's own" },
+          { value: "whole", label: "Everything" },
+        ],
+        checkable: true,
+        check_when: { field: "reach", in: ["apps"] },
+        check_with: ["org", "token"],
+      }),
+      req({
+        ...at("token"),
+        label: "Organization token",
+        kind: "secret",
+        connect: true,
+        asked_when: reach,
+        checkable: true,
+        check_with: ["org", "reach"],
+      }),
+    ],
+  };
+  render(
+    <SetupForm
+      sections={[{ name: "Harbor", tool: harbor }]}
+      title="Harbor"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  const tests = () => screen.getAllByRole("button", { name: /^Test/ }).map((b) => b.textContent);
+  expect(tests()).toEqual(["Test connection"]);
+  fireEvent.change(screen.getByLabelText("Organization"), { target: { value: "acme" } });
+  fireEvent.click(screen.getByRole("button", { name: "Test connection" }));
+  await screen.findByText("Harbor has it.");
+  expect(checks).toEqual([
+    {
+      path: "/setup/integrations/harbor/verify",
+      body: { field: "reach", value: "apps", values: { org: "acme" } },
+    },
+  ]);
+
+  choose(screen.getByLabelText(/What reaches your agents/), /Everything/);
+  expect(tests()).toEqual(["Test keys"]);
+});
+
 // AN AGENT'S KEY IS CHECKED AS THAT AGENT'S: its own form's credential belongs
 // to one agent, so the engine has to be told which one to read the rest from.
 test("a key check in an agent's own form names the seat", async () => {

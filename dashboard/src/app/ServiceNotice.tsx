@@ -22,16 +22,20 @@
  * the notice offers the step that turns it on, the company document on
  * Configuration, instead.
  *
- * # A service this node is waiting to start
+ * # Off is not gone
  *
- * A node starts Crewlet's own services as it boots, so a company that turns
- * one on while the node is running has it only after the node restarts, and
- * until then every read of it there is refused (`lib/services.ts`'s
- * [awaitsRestart]). That is not "not in use here": the notice says the
- * company uses it, that this node starts it when it restarts, and who does
- * that, with the nodes' page for a reader who may open it. It said only "Not
- * available on this node" on every screen of the workspace, under a sidebar
- * row that looked like any other.
+ * What a company kept in a service that it turned off is still there, and
+ * opens again once the service is back on, so the notice says both: somebody
+ * who follows an old link otherwise takes the task or the page for lost.
+ *
+ * # Gitlet, where this node is waiting to start it
+ *
+ * A node starts Gitlet as it boots, so a company that turns it on while the
+ * node is running has it only after the node restarts, and until then every
+ * read of it there is refused (`lib/services.ts`'s [gitletAwaitsRestart]).
+ * That is not "off": the notice says the company uses it, that this node
+ * starts it when it restarts, and who does that, with the nodes' page for a
+ * reader who may open it.
  */
 
 import { ButtonLink, EmptyState } from "@crewlethq/ui";
@@ -42,7 +46,7 @@ import {
   SquareKanbanGlyph,
 } from "@crewlethq/icons/glyphs";
 import {
-  awaitsRestart,
+  gitletAwaitsRestart,
   chatVendorName,
   knowledgeVendorName,
   trackerVendorName,
@@ -110,21 +114,23 @@ export function noticeTitle(
   }
 }
 
+/** What became of what is in a service that is off, and what brings it back. */
+function keptText(service: Service): string {
+  return `Anything in it is kept, and opens again once the company turns ${SERVICE_NAMES[service]} on.`;
+}
+
 /** The sentence under it: why the page the address names is not here. */
 export function noticeText(service: Service, path: readonly string[]): string {
-  if (service === "knowledge") {
-    return "Doclet is not in use here.";
-  }
-  if (service === "chat") {
-    return "Chatlet is not in use here.";
+  if (service === "knowledge" || service === "chat") {
+    return `${SERVICE_NAMES[service]} is off here. ${keptText(service)}`;
   }
   if (service === "code") {
-    return "Gitlet shows the changes, repositories and pushes of the git repositories Crewlet hosts for a company, and it is turned off here.";
+    return `Gitlet shows the changes, repositories and pushes of the git repositories Crewlet hosts for a company, and it is off here. ${keptText(service)}`;
   }
   // A NEW DESIGN IS MADE BY AN AGENT WORKING A TASK, so a reader who asked
   // for one is told that, not only that another app handles work.
   if (path[0] === "artifacts") {
-    return "A new design is made by an agent working a task, and Worklet, where tasks live, is not in use here.";
+    return "A new design is made by an agent working a task, and Worklet, where tasks live, is off here.";
   }
   // WORKLET'S OWN PAGES ARE THE SERVICE, so they name it once. Elsewhere the
   // place is named as the reader knows it: a workspace whose row reads
@@ -132,9 +138,9 @@ export function noticeText(service: Service, path: readonly string[]): string {
   // workspace as a whole does not read it (My work's Queue, beside a Reviews
   // tab that is Gitlet's; Settings › Expensive tasks).
   const row = workspaceRow(workspaceOf(path));
-  if (row?.key === "worklet") return "Worklet is not in use here.";
+  if (row?.key === "worklet") return `Worklet is off here. ${keptText(service)}`;
   const label = (row?.service ? row.label : sectionOf(path)?.label) ?? "This page";
-  return `${label} is part of Worklet, which is not in use here.`;
+  return `${label} is part of Worklet, which is off here. ${keptText(service)}`;
 }
 
 export function ServiceNotice({ service, path }: { service: Service; path: readonly string[] }) {
@@ -153,12 +159,12 @@ export function ServiceNotice({ service, path }: { service: Service; path: reado
   const line = LINES[service];
   const canOpen = held !== null && closedBy(INTEGRATIONS_PATH, held.grants) === null;
   const Glyph = GLYPHS[service];
-  if (awaitsRestart(backends, service)) {
+  if (service === "code" && gitletAwaitsRestart(backends)) {
     return (
       <EmptyState
         icon={<Glyph size={32} />}
-        title={restartTitle(service)}
-        description={restartText(service)}
+        title={RESTART_TITLE}
+        description={RESTART_TEXT}
         action={<RestartStep grants={held?.grants ?? null} />}
       />
     );
@@ -181,22 +187,18 @@ export function ServiceNotice({ service, path }: { service: Service; path: reado
   );
 }
 
-/** The heading where the company runs the service and this node has not started it. */
-export function restartTitle(service: Service): string {
-  return `${SERVICE_NAMES[service]} starts when this node restarts`;
-}
+/** The heading where the company runs Gitlet and this node has not started it. */
+export const RESTART_TITLE = "Gitlet starts when this node restarts";
 
 /** The sentence under it: why it is not here yet, and what brings it. */
-export function restartText(service: Service): string {
-  const name = SERVICE_NAMES[service];
-  return `This company turned ${name} on while this node was running, and a node starts ${name} as it boots. Restart the engine on each node, one at a time, and ${name} opens here.`;
-}
+export const RESTART_TEXT =
+  "This company turned Gitlet on while this node was running, and a node starts Gitlet as it boots. Restart the engine on each node, one at a time, and Gitlet opens here.";
 
 /** Where the engine's nodes are listed, for whoever restarts one. */
 const NODES_PATH = ["settings", "nodes"] as const;
 
 /**
- * The step a reader takes where the node is waiting to start a service: a
+ * The step a reader takes where the node is waiting to start Gitlet: a
  * reader who may open the nodes' page is sent there to see which node this
  * is and what each is running; anybody else is told who can restart it.
  */

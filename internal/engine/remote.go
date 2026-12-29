@@ -29,8 +29,8 @@ import (
 // remoteNative is a stateless node's native runtime: every service is reached
 // through the router. Written once, like [native], before it is published.
 type remoteNative struct {
-	// built is what the company used when it started, as [native.built] is.
-	built builtWith
+	// built is the git host of the company that started it, as [native.built] is.
+	built config.CodeBackend
 }
 
 // startRemote brings up a stateless node's native runtime, over the router
@@ -40,11 +40,10 @@ func (e *Engine) startRemote(c *Company) error {
 		return errors.New("engine: this node holds no data and has no router " +
 			"to reach a node that does")
 	}
-	built := builtFrom(c.Config)
+	built := c.Config.CodeBackendFor()
 	e.remote.Store(&remoteNative{built: built})
 	log.Info("native_backends_remote", "node", e.id,
-		"tracker", built.runsTracker(), "knowledge", built.runsWiki(), "chat", built.runsChat(),
-		"code", built.runsCode(),
+		"code", built == config.CodeGitlet,
 		"detail", "this node holds no data: its seats read and write "+
 			"Worklet, Doclet, Chatlet and Gitlet through a data node")
 	return nil

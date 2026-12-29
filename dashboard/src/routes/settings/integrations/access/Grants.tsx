@@ -73,8 +73,8 @@ export function GrantsCell({
   want: AccessDesired;
   /** No grant may change here: the tab is held, read-only, or the seat is off. */
   disabled: boolean;
-  onRemove: (index: number) => void;
-  onAdd: () => void;
+  onRemove?: ((index: number) => void) | undefined;
+  onAdd?: (() => void) | undefined;
 }) {
   // THE MINUTE, from the shared clock: an expiry reads in minutes, so the
   // cell draws again once a minute rather than every second.
@@ -97,7 +97,7 @@ export function GrantsCell({
             size="sm"
             variant={variant}
             title={title}
-            onRemove={() => onRemove(i)}
+            onRemove={() => onRemove?.(i)}
             removeAriaLabel={`Remove ${seat.name}'s grant of ${entry?.name ?? g.permission}`}
           >
             {label}
