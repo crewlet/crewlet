@@ -123,15 +123,17 @@
   .agent-access-choice :is(button, a) {
     scroll-margin-block: 18rem 8rem;
   }
-  /* Over the kit's own rule for the bar, which keeps it to one line. */
-  .agent-access > .crewlet-toolbar.agent-access-bar {
+  /* Over the kit's own rule for the bar, which keeps it to one line. None of its
+     class names is written here: a sheet that comes with a lazy chunk carries no
+     rule about them. */
+  .agent-access > .agent-access-bar.agent-access-bar {
     flex-wrap: wrap;
     row-gap: var(--spacing-1);
   }
-  .agent-access-bar > .crewlet-selection-bar__actions {
+  .agent-access-bar > :has(> .agent-access-lead) {
     display: contents;
   }
-  .agent-access-bar > .crewlet-selection-bar__count,
+  .agent-access-bar > :first-child,
   .agent-access .agent-access-lead {
     flex: 1 0 100%;
   }

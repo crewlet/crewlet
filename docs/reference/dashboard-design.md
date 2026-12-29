@@ -2015,7 +2015,7 @@ A page's history shows **what a save changed**, not only what one version said. 
 | Written | Drawn |
 |---|---|
 | `#ffe100` in words, or a code span that is one colour (`` `#fff` ``, `` `rgb(255, 225, 0)` ``) | A swatch before the value |
-| A web address | The mark of its app (or a globe) and the reference it is (`acme/backend#14`, `Message in acme`, `~design-review`, `MOB-12`, `DES page 123`) in place of the address, which the link's title keeps |
+| A web address | The mark of its app (or a globe) and the reference it is (`acme/backend#14`, `Message in acme.slack.com`, `MOB-12`, `DES page 123`) in place of the address, which the link's title keeps |
 | `[label](address)` | Its label as written, after the mark of its address's app |
 | `owner/repo#14`, `group/project!7`, `owner/repo@b5362d2` | The code host's mark, linked to the company's code host |
 | `owner/repo`, under an owner the company works in | The code host's mark, linked to the repository |
@@ -2046,19 +2046,19 @@ Whether the reader may open each ref, and its current name, is one `references` 
   - An address swallows every key and colour spelled inside it.
 - **Too trusting.**
   - A mark is chosen from the parsed address a link GOES TO, never from its words: a link labelled "github.com/…" going elsewhere carries no GitHub mark, and a look-alike host (`github.com.login.example.net`, `github.com@login.example.net`) is nobody's.
-  - An app is recognised at its public host exactly (github.com, gitlab.com), under its own domain on a dot (`*.slack.com`, `*.atlassian.net`), or at a host the company configured for it.
+  - An app is recognised only where the company connected it and is there: its code host, its site, its workspace. Anything else, however well known, is its host and path after a globe.
   - A link's label is read as words, never as a token, so `[https://github.com/a/b/pull/1](https://login.example.net)` draws no GitHub mark.
-  - A label built from an address names only what its site vouches for: an Atlassian site the company did not connect is said after its key or page ("DES page 123 (evil.atlassian.net)"); a page is named by space and id, never by the title its address carries; a path segment that decodes to a slash (`a%2Fevil`) or that no code host allows labels nothing, so the address shows as host and path.
+  - A label built from an address names only what is the company's: a page is named by space and id, never by the title its address carries; a path segment that decodes to a slash (`a%2Fevil`) or that no code host allows labels nothing, so the address shows as host and path.
 - **Too slow.** Every pattern runs in linear time, since every reader renders an agent's comment, and a run is read once, not on every render of the surrounding surface.
 
 **The company's hosts reach every reader, and nothing else of its integrations does.** An Enterprise Server or a tracker's site lives at an address no rule can guess, so the frame reads `link_hosts` once ([API Endpoints](api-endpoints.md)): a base address and the app per connection, which every reader may ask for (`integrations` is an administrator's). A code host's row also names its owners (organizations or groups the company works in), which is what makes a bare `owner/repo` a repository; it carries no repository, project, team, credential or health. A row brings what the dashboard can't know of its app: the name, the logo, and how its pages are addressed and written. Beside the rows, `apps` has the name and the logo of every connected module's app, which the atlas draws its vendors by. A logo travels in this answer alone, since one may be hundreds of kilobytes.
 - One rule draws every code host's links (`lib/codeHosts.ts`); what differs between hosts is only how their pages are addressed and written.
-- A link to a code host is built only to a repository under an owner its row names: `attacker/exfil#1` keeps GitHub's mark and links nowhere, since owner and name are the writer's words.
+- A link to a code host is built only to a repository under an owner its row names: `attacker/exfil#1` keeps the host's mark and links nowhere, since owner and name are the writer's words.
 - A code host whose row names no owners links no reference at all.
 - With several code hosts whose people write a reference the same way, it goes to the host whose owners hold it; one that none or several hold is words.
 - Where a host has no groups, as GitHub has none, a repository is exactly `owner/repo`; a longer path is words.
 - **Two apps at one host**: an address is the app's whose own addresses go deepest in it, so with the code at `/` and a tracker at `/jira`, `/jira/projects/ENG` is the tracker's and no repository. A first folder that another app's addresses begin with is that app's, unless the code host's row names it as an owner; where the row names no owners, only what is below those addresses is.
-- With no code host configured, `owner/repo#14` keeps GitHub's mark and links nowhere.
+- With no code host connected, `owner/repo#14` is words.
 - Project keys are the reader's own `work_projects`, read once by the frame where Worklet is served to them. Room names are the reader's own `chat_room_names` (every room they may read, joined or not), read once by the frame where Chatlet is served to them as a seat, plus any room this tab has seen a live frame for since.
 - No mark is ever fetched from anywhere: every mark is the design system's, or the logo in a module's row. A logo is its author's file, so it is always drawn as an image, in which nothing runs (`components/AppMark.tsx`).
 
