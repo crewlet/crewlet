@@ -246,20 +246,23 @@ func TestASetOfIdsIsChargedAtLeastWhatItHolds(t *testing.T) {
 func TestEveryMapAReadingHoldsIsChargedAtItsPuts(t *testing.T) {
 	t.Parallel()
 	neverDeletes := map[string]string{
-		"claudeEvents.models":   "each model the run's answers named, set, never deleted: at most a result's models",
-		"kimiEvents.steps":      "each turn's most steps, set and raised, never deleted",
-		"codexResponses.turns":  "each of the run's own turns, set, never deleted",
-		"codexResponses.under":  "each root turn's sub-agent responses, raised, never deleted",
-		"codexAsked.answered":   "each different reply the server's log states, counted, never deleted",
-		"codexAsked.kept":       "each different reply a rollout records, counted, never deleted",
-		"codexAsked.open":       "each thread and model the server's log names a request of, counted, never deleted",
-		"codexAsked.recorded":   "each thread a rollout records a reply of, set, never deleted",
-		"codexAsked.incomplete": "each thread the server's log names an incomplete reply of, counted, never deleted",
-		"museEvents.children":   "each subagent thread the script added records of, set, never deleted",
-		"museEvents.sessionOf":  "each subagent's session the main thread bound, set, never deleted",
-		"museEvents.stopped":    "each subagent the main agent stopped, set, never deleted",
-		"openCodeEvents.newest": "each stopped session's newest request, set, never deleted: at most the list's thousand",
-		"Tally.calls":           "each different call, counted, never deleted: a full one is made again of its newer half",
+		"claudeEvents.models":     "each model the run's answers named, set, never deleted: at most a result's models",
+		"kimiEvents.steps":        "each turn's most steps, set and raised, never deleted",
+		"kimiEvents.turnedAway":   "each prompt whose turn the driver refused, set, never deleted",
+		"kimiEvents.turnedJobs":   "each cron job whose fire was one such, set, never deleted",
+		"kimiEvents.refusedTurns": "each turn of one such, set, never deleted",
+		"codexResponses.turns":    "each of the run's own turns, set, never deleted",
+		"codexResponses.under":    "each root turn's sub-agent responses, raised, never deleted",
+		"codexAsked.answered":     "each different reply the server's log states, counted, never deleted",
+		"codexAsked.kept":         "each different reply a rollout records, counted, never deleted",
+		"codexAsked.open":         "each thread and model the server's log names a request of, counted, never deleted",
+		"codexAsked.recorded":     "each thread a rollout records a reply of, set, never deleted",
+		"codexAsked.incomplete":   "each thread the server's log names an incomplete reply of, counted, never deleted",
+		"museEvents.children":     "each subagent thread the script added records of, set, never deleted",
+		"museEvents.sessionOf":    "each subagent's session the main thread bound, set, never deleted",
+		"museEvents.stopped":      "each subagent the main agent stopped, set, never deleted",
+		"openCodeEvents.newest":   "each stopped session's newest request, set, never deleted: at most the list's thousand",
+		"Tally.calls":             "each different call, counted, never deleted: a full one is made again of its newer half",
 	}
 	roots := []reflect.Type{reflect.TypeFor[follower](), reflect.TypeFor[demotedCount]()}
 	for _, h := range Registered() {

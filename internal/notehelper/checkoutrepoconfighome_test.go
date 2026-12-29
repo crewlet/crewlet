@@ -36,8 +36,8 @@ func homeRefused(t *testing.T, err error) *homeRefusal {
 // checkout's, Crewlet's own server name and the name elsewhere pass.
 //
 // Mutations, each red: drop a spelling, the customization root or the
-// plugin-only directory; take a plugin-only or an agents-only directory's
-// root files; hold the home to Crewlet's own name; judge the checkouts first.
+// plugin-only directory; take a plugin-only directory's root files; hold the
+// home to Crewlet's own name; judge the checkouts first.
 func TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart(t *testing.T) {
 	t.Parallel()
 	const both = `{"crewlet_cd34":{"enabled":false},"mcpServers":{"crewlet_ab12":{}}}`
@@ -53,6 +53,7 @@ func TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart(t *testing.T) {
 		"gemini root":         {".gemini/mcp_config.json", both, ""},
 		"gemini plugin":       {".gemini/plugins/p/mcp_config.json", both, ""},
 		"another gemini dir":  {".gemini/antigravity/mcp_config.json", both, ""},
+		"an agent":            {".gemini/config/agents/crewlet_cd34.md", both, ""},
 		"a checkout's":        {"repo/.agents/hooks.json", both, ""},
 		"a checkout's plugin": {"repo/.agent/plugins/p/hooks/hooks.json", both, ""},
 		"crewlet's own":       {".gemini/config/mcp_config.json", `{"mcpServers":{"crewlet":{}}}`, ""},
@@ -100,93 +101,28 @@ func TestAHomeDeclaringTheRunsHookOrServerRefusesTheStart(t *testing.T) {
 	}
 }
 
-// A HOME DEFINING THE RUN'S AGENT REFUSES THE START, naming the file: in the
-// agents directory of the customization root, a root spelling, ~/.gemini or
-// the antigravity-cli home, or of a plugin of any of them, by the file's name
-// or its frontmatter's `name:`, quoted or not. Another or a longer name, a
-// checkout's definition, one nested deeper and the builtin's pass.
-//
-// Mutations, each red: drop a spelling, the plugins' agents or the
-// agents-only directories; match the file's name alone.
-func TestAHomeDefiningTheRunsAgentRefusesTheStart(t *testing.T) {
-	t.Parallel()
-	named := func(name string) string { return "---\nname: " + name + "\ntools: []\n---\nbody\n" }
-	type agentCase struct {
-		file, body string
-		refused    bool
-	}
-	cases := map[string]agentCase{
-		"config by name":  {".gemini/config/agents/mine.md", named(runAgent), true},
-		"config by file":  {".gemini/config/agents/" + runAgent + ".md", "no frontmatter\n", true},
-		"quoted name":     {"_agent/agents/mine.md", named(`"` + runAgent + `"`), true},
-		"another name":    {".agents/agents/" + "crewlet-000000.md", named("crewlet-000000"), false},
-		"a longer name":   {".agents/agents/mine.md", named(runAgent + "0"), false},
-		"a checkout's":    {"repo/.agents/agents/" + runAgent + ".md", named(runAgent), false},
-		"cli home agents": {".gemini/antigravity-cli/agents/" + runAgent + ".md", named(runAgent), true},
-		"gemini agents":   {".gemini/agents/mine.md", named(runAgent), true},
-		"nested":          {".gemini/config/agents/sub/" + runAgent + ".md", named(runAgent), false},
-		"builtin agents":  {".gemini/antigravity-cli/builtin/agents/" + runAgent + ".md", named(runAgent), false},
-		"another dir":     {".gemini/antigravity/agents/" + runAgent + ".md", named(runAgent), false},
-	}
-	for _, dir := range []string{".gemini/config", ".gemini/antigravity-cli", ".gemini"} {
-		cases[dir+" plugin"] = agentCase{dir + "/plugins/p/agents/mine.md", named(runAgent), true}
-	}
-	for _, dir := range repoconfig.Roots(repoconfig.AntigravityCLI) {
-		cases[dir+" by file"] = agentCase{dir + "/agents/" + runAgent + ".md", "no frontmatter\n", true}
-		cases[dir+" by name"] = agentCase{dir + "/agents/mine.md", named(runAgent), true}
-		cases[dir+" plugin"] = agentCase{dir + "/plugins/p/agents/" + runAgent + ".md", "x", true}
-	}
-	for name, tc := range cases {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			r := newRepoRun(t, map[string]string{"repo/.git/": "", tc.file: tc.body})
-			_, err := r.launchHome(t, gated(), nil)
-			refused := homeRefused(t, err)
-			const what = "defines an agent named " + runAgent + ", the name of this run's own agent"
-			switch {
-			case (refused != nil) != tc.refused:
-				t.Errorf("refused the start %v, want %v: %v", refused != nil, tc.refused, err)
-			case refused != nil && (refused.file != filepath.Join(r.work, tc.file) || refused.what != what):
-				t.Errorf("the refusal names %q and %q, want %q and %q", refused.file, refused.what,
-					filepath.Join(r.work, tc.file), what)
-			}
-		})
-	}
-}
-
 // A HOME FILE SWAPPED FOR A FIFO IS NEVER WAITED ON, AND ONE THAT CANNOT BE
-// READ REFUSES THE START: where a process in a reused box puts a FIFO at a
-// hooks.json the launch found, between its listing and its open, or a
-// directory or a FIFO at an agents file between its stat and its read, the
-// open answers at once and the start is refused, the launch unable to tell
-// whether the file names the run's own. A hang is bounded by the test
+// READ REFUSES THE START: where a process in a reused box puts a FIFO, or a
+// directory, at a hooks.json the launch found, between its listing and its
+// open, the open answers at once and the start is refused, the launch unable
+// to tell whether the file names the run's own. A hang is bounded by the test
 // binary's -timeout. Not parallel: it stands in for checkoutFiles.
 //
 // Mutations, each red: read a home file past checkoutFiles (os.ReadFile:
-// nothing is swapped); answer an unreadable file, or an agents FIFO, as
-// naming nothing.
+// nothing is swapped); answer an unreadable file as naming nothing.
 func TestAHomeFileSwappedOrUnreadableRefusesTheStartAtOnce(t *testing.T) {
-	for name, tc := range map[string]struct {
-		file, body, says string
-		dir              bool
-	}{
-		"fifo at hooks.json": {".gemini/config/hooks.json", `{"someone_else":{}}`,
-			"holds no hooks the launch can read", false},
-		"dir at an agents file": {".agents/agents/a.md", "---\nname: someone-else\n---\n",
-			"cannot be read to tell whether it defines this run's own agent", true},
-		"fifo at an agents file": {".gemini/config/agents/a.md", "---\nname: someone-else\n---\n",
-			"cannot be read to tell whether it defines this run's own agent", false},
-	} {
+	const file, says = ".gemini/config/hooks.json", "holds no hooks the launch can read"
+	for name, dir := range map[string]bool{"fifo": false, "directory": true} {
 		t.Run(name, func(t *testing.T) {
-			r := newRepoRun(t, map[string]string{tc.file: tc.body})
-			swap := swapAt(t, filepath.Base(r.work), 1, tc.file)
-			swap.dir = tc.dir
+			r := newRepoRun(t, map[string]string{file: `{"someone_else":{}}`})
+			swap := swapAt(t, filepath.Base(r.work), 1, file)
+			swap.dir = dir
 			_, err := r.launchHome(t, gated(), nil)
 			refused := homeRefused(t, err)
-			if !swap.swapped || refused == nil || refused.file != filepath.Join(r.work, tc.file) ||
-				!strings.HasPrefix(refused.what, tc.says) {
+			if !swap.swapped || refused == nil || refused.file != filepath.Join(r.work, file) ||
+				!strings.HasPrefix(refused.what, says) {
 				t.Errorf("swapped %v; the launch answered %v, want the home's %s refused: %s", swap.swapped, err,
-					tc.file, tc.says)
+					file, says)
 			}
 		})
 	}
@@ -388,21 +324,18 @@ func (o openRecorder) Open(name string) (fs.File, error) {
 }
 
 // A HOME ENTRY THAT IS NO REGULAR FILE REFUSES THE START, UNOPENED: a FIFO
-// (as a device or a socket would) at an agents file, whatever its name, a
-// hooks.json or an mcp_config.json is one agy may open and the launch cannot
-// read, so the start is refused naming it, and the launch never opens what
-// its stat found no regular file, a device's open acting on its own. Not
-// parallel: it stands in for checkoutFiles.
+// (as a device or a socket would) at a hooks.json or an mcp_config.json is
+// one agy may open and the launch cannot read, so the start is refused naming
+// it, and the launch never opens what its stat found no regular file, a
+// device's open acting on its own. Not parallel: it stands in for
+// checkoutFiles.
 //
-// Mutations, each red: answer an agents entry that is no regular file as
-// defining nothing; open what the stat found no regular file.
+// Mutations, each red: answer an entry that is no regular file as naming
+// nothing; open what the stat found no regular file.
 func TestAHomeEntryThatIsNoRegularFileRefusesTheStartUnopened(t *testing.T) {
-	const agent = "cannot be read to tell whether it defines this run's own agent"
 	for name, tc := range map[string]struct{ file, says string }{
-		"agents file of the run's name": {".agents/agents/" + runAgent + ".md", agent},
-		"another agents file":           {".gemini/config/agents/other.md", agent},
-		"hooks":                         {".gemini/config/hooks.json", "holds no hooks the launch can read"},
-		"servers":                       {"_agent/plugins/p/mcp_config.json", "holds no MCP servers the launch can read"},
+		"hooks":   {".gemini/config/hooks.json", "holds no hooks the launch can read"},
+		"servers": {"_agent/plugins/p/mcp_config.json", "holds no MCP servers the launch can read"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRepoRun(t, map[string]string{filepath.Dir(tc.file) + "/": ""})

@@ -187,6 +187,7 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Unread     []string              `json:"rows_unread"`
 		Evicted    int                   `json:"void_of_evicted"`
 		NewestVoid *statelog.TailRecord  `json:"newest_void"`
+		VoidOf     []string              `json:"void_writers"`
 		ReadBefore *statelog.HeldRecord  `json:"read_before"`
 		ServedBy   []string              `json:"served_by"`
 		WaitOn     []string              `json:"writes_wait_on"`
@@ -287,8 +288,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		if answer.Evicted > 0 {
 			skips = words.Count(answer.Evicted, "record", "records")
 		}
-		fmt.Fprintf(stdout, "It also skips %s by evicted nodes, which evicting them gave up; the newest was %s.\n",
-			skips, *answer.NewestVoid)
+		fmt.Fprintf(stdout, "It also skips %s by evicted nodes (%s). Evicting them gave up all that only they had, what they "+
+			"wrote before the eviction too; the newest was %s.\n", skips, words.And(answer.VoidOf), *answer.NewestVoid)
 	}
 	if gone := answer.Refused; gone != nil {
 		least := ""

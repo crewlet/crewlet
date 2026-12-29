@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/integration"
+	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/provision"
 )
 
@@ -76,6 +77,8 @@ type SyncReport struct {
 	Records  map[string]Record
 	Findings []integration.Finding
 }
+
+var log = logging.Get("seataccess")
 
 // Sync holds the vendor to the document for every seat at one kind: it reads
 // the vendor back, plans each seat with [Plan]'s rules, takes the steps,
@@ -1146,9 +1149,15 @@ func (s *syncer) failureOf(step Step, lane Lane, err error) *Failure {
 	if lane != "" {
 		where = LaneNameIn(s.in.Open.Config, lane)
 	}
+	said := err.Error()
+	if plain, ok := errors.AsType[*integration.Plain](err); ok {
+		// THE RECORD HAS A PERSON'S WORDS, so the fault's own go to the log.
+		log.Warn("seat_access_step_failed", "integration", s.kind.String(), "step", string(step.Verb), "error", err)
+		said = strings.TrimRight(plain.Says, ".")
+	}
 	return &Failure{
 		Step: step.Verb, Actor: ByCrewlet,
-		Said: err.Error(),
+		Said: said,
 		Remedy: fmt.Sprintf("Crewlet tries again on the next sync; if %s keeps failing, "+
 			"choose Retry once it answers", where),
 	}

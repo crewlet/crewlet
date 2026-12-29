@@ -5,18 +5,20 @@ import (
 	"encoding/json"
 	"io"
 	"log"
-	"slices"
 	"time"
 )
 
 // THE CLAUDE CODE STOP HOOK (-adapter claude-hook), of a run that asks what to do
 // with the work its main agent leaves running. It asks, and is told of a held run's
-// note, as [stopAsk] says; the notes at the finish are the bridge's own hook's. It
+// note, as [stopAsk] says; the notes at the finish are the bridge's own hook's, and
+// this one's in a run held to a cap, which alone counts what is left to read one. It
 // runs beside every other Stop hook, whose answers wait for it, so it lets them
 // answer first ([claudeOthersWait]) and asks only at a rest, where none handed its
 // agent a turn ([claudeStream]). Claude Code tells the agent of each job that ends
-// once this hook returns, so it returns then, saying nothing (measured on 2.1.310
-// and 2.1.358).
+// once this hook returns, in a turn it opens, so it returns then, saying nothing;
+// where the cap leaves too few steps for that turn ([toldSteps]), and once the
+// engine ends the run, it stays instead, and the run ends with the answer it gave
+// (measured on 2.1.310 and 2.1.358).
 
 // claudeOthersWait bounds the wait for the Stop's other hooks: Claude Code's own
 // limit on a hook that names none, past which only one that runs on in the
@@ -27,10 +29,6 @@ const claudeOthersWait = 10 * time.Minute
 // keep from ending the turn before the next that would ends it: Claude Code's own
 // bound, which the run raises, since a hold's notes are blocks too.
 const claudeBlocks = 8
-
-// claudeEndWait is how long a hook that marked the run's end waits for the script
-// to end its harness, which looks once a second.
-const claudeEndWait = time.Minute
 
 // claudeStopInput is the part of a Stop's input read.
 type claudeStopInput struct {
@@ -46,7 +44,7 @@ func runClaudeHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr
 	_ func(string) string) int {
 	ask := hookAsk
 	ask.take = claudeTake
-	claudeHook(ctx, f, stdin, stdout, stderr, ask, claudeOthersWait, claudeEndWait)
+	claudeHook(ctx, f, stdin, stdout, stderr, ask, claudeOthersWait)
 	return exitDone
 }
 
@@ -62,7 +60,7 @@ func claudeTake(ctx context.Context, cfg takeConfig, boundary string) (answer, t
 
 // claudeHook is [runClaudeHook] asking through ask.
 func claudeHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.Writer, ask stopAsk,
-	othersWait, endWait time.Duration) {
+	othersWait time.Duration) {
 
 	logger := log.New(stderr, "notehelper: ", 0)
 	raw, err := io.ReadAll(io.LimitReader(stdin, grokInputBytes))
@@ -80,13 +78,10 @@ func claudeHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io
 		return
 	}
 	defer ask.rest(f)()
-	if f.out != "" {
-		// WHAT THE TURN CAME TO, for the run's script: a result whose turn a hook
-		// ended for good holds no text.
-		said, _ := json.Marshal(in.Said)
-		if err = writeAtomic(f.out, said); err != nil {
-			logger.Printf("claude-hook: the turn's last words could not be kept: %v", err)
-		}
+	// WHAT THE TURN CAME TO, for the run's script: a result whose turn a hook ended for
+	// good holds no text.
+	if err = keepSaid(f, in.Said); err != nil {
+		logger.Printf("claude-hook: the turn's last words could not be kept: %v", err)
 	}
 	s := newClaudeStream(f.stream)
 	if err = s.read(); err != nil {
@@ -98,18 +93,29 @@ func claudeHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io
 			return s.work(in.Tasks), read
 		}
 	})
+	steps := &capSteps{limit: f.limit, made: s.made}
+	short := func(ctx context.Context) bool { return fewerSteps(ctx, steps.left, toldSteps) }
 	last, _, _, _, _ := lastTries(f.tries)
 	// NOTHING RUNS AND NOTHING WAS EVER HELD: an ordinary run's end waits for no
 	// hook and asks nobody. One held before asks again, as the engine may have an
-	// answer to give it.
-	idle := len(s.work(in.Tasks)) == 0 && last == ""
-	row, silent := s.blocked()
-	if idle && row < claudeBlocks {
-		return
-	}
+	// answer to give it, and so does one the harness would open a turn for past its
+	// cap.
+	idle := len(s.work(in.Tasks)) == 0 && last == "" && (len(s.waits()) == 0 || !short(ctx))
 	var turn func()
 	if !idle {
 		turn = func() { ask.given(ctx, f, readSaid(f.say), stderr) }
+	}
+	if f.limit > 0 {
+		if note := ask.takeHeld(ctx, cfg, steps.left, logger); note.answer != "" {
+			if note.write(stdout, stderr) && turn != nil {
+				turn()
+			}
+			return
+		}
+	}
+	row, silent := s.blocked()
+	if idle && row < claudeBlocks {
+		return
 	}
 	did := ask.others(ctx, f, s, turn, othersWait)
 	switch {
@@ -129,8 +135,7 @@ func claudeHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io
 	}
 	g := f
 	g.ended, g.tells = "", true
-	word, heard := ask.ask(ctx, g, cfg, stderr, "claude-hook", claudeLook(s, in.Tasks, logger),
-		hookLeft(f.limit, s.made))
+	word, heard := ask.ask(ctx, g, cfg, stderr, "claude-hook", claudeLook(s, in.Tasks, short, logger), steps)
 	switch {
 	case word.Do == doNote && word.note.write(stdout, stderr), word.Do == doLet:
 		ask.given(ctx, f, heard, stderr)
@@ -138,16 +143,14 @@ func claudeHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io
 		// What a later Stop knows this block by as the run's own ([claudeOwnHook]).
 		logger.Print("the agent was asked about the work it left running")
 		ask.handed(ctx, f, word, heard, stderr)
-	// ENDED INSIDE THIS HOOK, a harness whose sub-agent runs keeps its result, and
-	// ended after it may print none. With shells alone the hook returns, and the
-	// run's script ends the harness as it does a run that asks nothing.
-	case word.Do == "end" && f.ended != "" &&
-		slices.ContainsFunc(s.work(in.Tasks), func(w heldWork) bool { return w.Kind != "shell" }):
+	// ENDED INSIDE THIS HOOK the harness prints its result, whatever still runs, and
+	// opens no turn on what ends meanwhile; ended after it, it may print none. With
+	// nothing running and nothing to tell it ends by itself.
+	case word.Do == "end" && f.ended != "" && len(s.work(in.Tasks))+len(s.waits()) > 0:
 		if err = markEnded(f, word.Why); err != nil {
 			logger.Printf("claude-hook: the run's end could not be marked: %v", err)
-			return
 		}
-		sleep(ctx, endWait)
+		ask.stays(ctx, f)
 	}
 }
 

@@ -78,7 +78,7 @@ func (e *Engine) skillSource(c *Company) skillsync.Source {
 		}
 		return src
 	default:
-		return e.wikiSkillSource(src)
+		return e.wikiSkillSource(src, c.Config.Knowledge.SkillsContainer != nil)
 	}
 }
 
