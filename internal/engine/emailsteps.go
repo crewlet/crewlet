@@ -112,7 +112,10 @@ func (e *Engine) deliverEmail(ctx, work context.Context, emails allEmails, road 
 		if err = e.emailNamesAsked(ctx); err != nil {
 			return err
 		}
-		return e.emailSendingShut() // LAST, since it took a while to read.
+		if err = e.emailSendingShut(); err != nil { // LAST, since it took a while to read.
+			return emailShut{err}
+		}
+		return nil
 	}, func(by string) (email.Outcome, error) {
 		return e.tryEmail(ctx, work, emails, road, m, message, by)
 	})

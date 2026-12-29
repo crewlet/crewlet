@@ -56,10 +56,14 @@ type emailLane struct {
 	// and work [emailStopTime] after it, for what must not be broken off.
 	//
 	// An error is "later": the email stays due, and this server comes back to it a minute
-	// later. It says nothing out of the email, since it is logged. An email that is gone, or
-	// another server's by now, is no error.
+	// later, but for [emailShut]. It says nothing out of the email, since it is logged. An
+	// email that is gone, or another server's by now, is no error.
 	step func(ctx, work context.Context, m email.Message) error
 }
+
+// emailShut is the error of a step that did nothing, since [emailLane.ripe] would let none begin by then. THE
+// EMAIL IS AS DUE AS IT WAS, and goes on with the others as soon as that is over.
+type emailShut struct{ error }
 
 // allEmails is what this node asks of the book of all emails: to take one in, to take one of them a
 // step further, and to say how email stands.
@@ -288,6 +292,10 @@ func (l *emailLaneAtWork) keep(work context.Context, m email.Message, since time
 	lost := errors.Is(err, email.ErrLost) // Another server was faster, or somebody erased it.
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if _, shut := errors.AsType[emailShut](err); shut {
+		delete(l.begun, m.ID)
+		return
+	}
 	l.begun[m.ID] = emailBegun{Message: m, over: l.engine.now(), failed: err != nil && !lost}
 	// What ended because it was told to has not failed.
 	if !lost && (err == nil || work.Err() == nil) {

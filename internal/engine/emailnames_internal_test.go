@@ -332,6 +332,36 @@ func TestNoEmailIsTriedWithoutADNSServer(t *testing.T) {
 	}
 }
 
+// A SHORT SILENCE HOLDS AN EMAIL BACK FOR A MINUTE AT MOST once it is over. The step that met it right before its claim
+// did nothing, so it is no step that failed and has to rest: the test asks every minute, and has the email leave with
+// its first yes.
+//
+// Mutation: pass over an email for a minute whose step ended since nothing may leave.
+func TestAShortSilenceHoldsNoEmailBackForLong(t *testing.T) {
+	t.Parallel()
+	for _, lasts := range []time.Duration{2 * time.Second, 20 * time.Second, 47 * time.Second} {
+		synctest.Test(t, func(t *testing.T) {
+			w, o := wayOutOf(t), aWorld(mailOne)
+			s := w.starts("node-a", func(e *Engine) { asksNames(t, e, o) })
+			silent := func(is bool) { o.is(func(o *mailWorld) { o.silent = is }) }
+			w.sleeps(time.Second)
+			silent(true)
+			_, words := w.toDana("colleague.example")
+			w.sleeps(lasts)
+			if got := emailSays(s.e, emailNamesTest); got.Answer != coord.MailCantTell || w.outside.has(words) != 0 {
+				t.Fatalf("premise: in a silence the test said %+v, and an email arrived %d times", got, w.outside.has(words))
+			}
+			silent(false)
+			w.sleeps(emailEvery)
+			if n := w.outside.has(words); n != 1 {
+				t.Errorf("a minute after a silence of %v an email arrived %d times", lasts, n)
+			}
+			w.comesToRest(nil)
+			w.holds()
+		})
+	}
+}
+
 // THROUGH A RELAY EMAILS GO ON LEAVING, since the machine's own resolver looks up its name. Only what comes in
 // waits, and that is all that the test says of it then. Nobody waits for a DNS server before an email is
 // claimed either, and that way out can be in order while none answers.
