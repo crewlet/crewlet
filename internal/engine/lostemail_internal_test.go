@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/emaildomain"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -69,7 +70,8 @@ func brokerConn(t *testing.T, e *Engine) *nats.Conn {
 	return q.Conn()
 }
 
-// saveLog copies the log of emails as e's broker holds it now, consumers and all.
+// saveLog copies the log of emails as e's broker holds it now, without its consumers: a node goes on reading with one that
+// it makes itself, and the copy of the one before can't be put beside that.
 func saveLog(t *testing.T, e *Engine) (saved savedLog) {
 	t.Helper()
 	nc := brokerConn(t, e)
@@ -81,7 +83,7 @@ func saveLog(t *testing.T, e *Engine) (saved savedLog) {
 	defer func() { _ = sub.Unsubscribe() }()
 	name := emaildomain.Domain{}.Stream().Name
 	if err = json.Unmarshal(askBroker(t, e, fmt.Sprintf(server.JSApiStreamSnapshotT, name),
-		server.JSApiStreamSnapshotRequest{DeliverSubject: inbox}), &saved); err != nil || saved.Error != nil {
+		server.JSApiStreamSnapshotRequest{DeliverSubject: inbox, NoConsumers: true}), &saved); err != nil || saved.Error != nil {
 		t.Fatalf("copy %s: %v, %+v", name, err, saved.Error)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -238,12 +240,13 @@ func (b *lossBench) lift() {
 }
 
 // takes writes the n-th email, and is whether the log took it. A refusal that is not for what the log lost fails the case.
+// A node whose copy was out of service, as while its log was put back, is asked again only a second later.
 func (b *lossBench) takes(n int) bool {
 	b.Helper()
 	s, err := emailBook(b.T, b.e).Take(b.Context(), emailToSWE(b.T, n))
 	var refused *statelog.Unavailable
 	if errors.As(err, &refused) && (refused.Reason == statelog.ReasonLogTruncated && errors.Is(err, statelog.ErrLogTruncated) ||
-		refused.Reason == statelog.ReasonWrongStream) {
+		refused.Reason == statelog.ReasonWrongStream) || errors.As(err, new(*estate.ErrUnserved)) {
 		b.refused = err
 		return false
 	}
