@@ -518,7 +518,6 @@ const (
 	moduleAboutField   = "module_about"
 	moduleBatchField   = "module_batch"
 	moduleAnswerField  = "module_answer"
-	moduleByNameField  = "module_by_name"
 
 	moduleWorkIDField      = "module_work_id"
 	moduleWorkKeyField     = "module_work_key"
@@ -573,7 +572,7 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		moduleAboutField:   r.About,
 		moduleAnswerField:  p.answer(r.Answer),
 		ActorField:         r.By,
-		moduleByNameField:  oneLine(r.ByName, maxModuleName),
+		ActorNameField:     oneLine(r.ByName, maxModuleName),
 		BodyAuthorField:    r.Writer,
 
 		moduleWorkIDField:      item.ID,
@@ -772,7 +771,7 @@ func (p modulePrompt) Build(n Inbound, parties Parties) string {
 // stands in quotes, as their account does, and what the engine says of them beside it.
 func actedBy(n Inbound, parties Parties) string {
 	shown := func(s string) string { return provenance.Quoted(n.Fence, s, maxModuleName) }
-	account, name := shown(n.Metadata[ActorField]), shown(n.Metadata[moduleByNameField])
+	account, name := shown(n.Metadata[ActorField]), shown(n.Metadata[ActorNameField])
 	if parties == nil || account == "" {
 		return ""
 	}
