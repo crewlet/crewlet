@@ -129,6 +129,34 @@ test("a connected module says what is left at its app, in its own words", async 
   expect(left.textContent).toContain("Support");
 });
 
+// AN APP THAT SENDS NO EVENTS HAS NO COUNT OF THEM AND NO EMPTY LIST, which told a person to
+// check that it is sending. Mutation: leave either to show for a row with no path.
+test("a module without a webhook has no deliveries to speak of", async () => {
+  const at = (inbound_path: string | null) => ({
+    answers: {
+      integrations: connectedAs(["desk"], () => ({
+        module: "desk",
+        title: "Acme Desk",
+        inbound_path,
+      })),
+      events: { events: [] },
+    },
+  });
+  const said = () => document.body.textContent!;
+  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at("/webhooks/desk"));
+  expect(await screen.findByText("Nothing has arrived on Acme Desk")).toBeTruthy();
+  expect(said()).toContain("Delivered");
+  expect(said()).toContain("Dropped");
+  cleanup();
+
+  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at(null));
+  expect(await screen.findByText("Last check")).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Activity", selected: true })).toBeTruthy();
+  for (const gone of ["Delivered", "Dropped", "Acme Desk deliveries", "Nothing has arrived"]) {
+    expect(said()).not.toContain(gone);
+  }
+});
+
 // A SECRET IS READ ON A PRESS AND NEVER BEFORE, since each reading is logged.
 test("a made secret is asked for on a press alone, and hidden again on the next", async () => {
   const calls = await open(SETTINGS, ["desk"]);

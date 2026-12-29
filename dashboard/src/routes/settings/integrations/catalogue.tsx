@@ -211,6 +211,9 @@ export function soonestOf(
   return best === "" ? null : best;
 }
 
+/** Whether an app sends events to the surface a row is of: not where the row has no path for any. */
+export const takesEvents = (row: IntegrationRow | undefined): boolean => row?.inbound_path !== null;
+
 /**
  * The facts one integration answers, in one order.
  *
@@ -231,6 +234,9 @@ export function soonestOf(
  * `skipped` and `coalesced` are already three-valued on the wire; they are
  * gated too, because a rule applied to one count and not its neighbours is one
  * somebody has to re-derive per column.
+ *
+ * AN APP THAT SENDS NOTHING HAS NEITHER COUNT ([takesEvents]): its zero would
+ * read as one that fell silent.
  */
 export function integrationFacts(
   entry: Entry,
@@ -251,7 +257,7 @@ export function integrationFacts(
   // EVERY VALUE IS PLAIN TEXT at the value's size, so the line holds the
   // labels' size and the values' and nothing else. What the engine merged
   // into a pending wake rides on Delivered, the count it qualifies.
-  return [
+  const counts: Fact[] = [
     {
       label: "Delivered",
       value: (
@@ -274,6 +280,10 @@ export function integrationFacts(
       label: "Dropped",
       value: fmtCount(counted((r) => r.skipped)),
     },
+  ];
+  const silent = present.length > 0 && !present.some((p) => takesEvents(p.row));
+  return [
+    ...(silent ? [] : counts),
     {
       // THE LOOP'S OWN CLOCK, which is the one thing a card never says: it
       // reports what the last pass CONCLUDED and never when that was. A CHECK,
