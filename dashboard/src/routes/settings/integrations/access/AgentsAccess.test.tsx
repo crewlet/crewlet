@@ -524,7 +524,7 @@ test("a raise to an administration role warns that saving asks to confirm who yo
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   // QA turns on at its default role, which the plan does not mark.
   await screen.findByText("Create the service account crewlet-qa@agents.crewlet.invalid");
-  expect(screen.queryByText(/Saving asks you to confirm it is you/)).toBeNull();
+  expect(screen.queryByText(/Saving asks you to confirm/)).toBeNull();
 });
 
 test("where the engine's plan asks for a step-up, the review names who gets administration access", async () => {
@@ -534,7 +534,7 @@ test("where the engine's plan asks for a step-up, the review names who gets admi
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   expect(
     await screen.findByText(
-      "QA gets administration access at Pager. Saving asks you to confirm it is you.",
+      "QA gets administration access at Pager. Saving asks you to confirm it’s you unless you did recently.",
     ),
   ).toBeTruthy();
 });
