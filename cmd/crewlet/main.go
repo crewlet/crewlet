@@ -326,6 +326,9 @@ Usage:
                               row it produced and which nothing undoes
   crewlet objects status      Where the company's files are kept, and what the
                               object store's collector last found missing
+  crewlet objects give-up <store>  Have the company's files go on without a store
+                              that is gone for good, one that they are being moved
+                              out of; without -confirm, say what that comes to
   crewlet objects migrate     Move the company's files to an S3 bucket: copy on a
                               live fleet, then -final in maintenance mode
   crewlet gitlet <cmd>        Gitlet: status, verify a node's cache,
