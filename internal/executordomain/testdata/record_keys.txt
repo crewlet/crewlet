@@ -215,6 +215,7 @@ executorkeep.LeftOutReason delivered
 executorkeep.LeftOutReason evicted
 executorkeep.LeftOutReason held_by_seat
 executorkeep.LeftOutReason holds_harness_files
+executorkeep.LeftOutReason holds_secret
 executorkeep.LeftOutReason in_checkout
 executorkeep.LeftOutReason never_carried
 executorkeep.LeftOutReason no_room

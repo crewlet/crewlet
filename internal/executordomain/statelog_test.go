@@ -291,6 +291,17 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		}
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id), wide
+	case "HarnessFiles.Put.Kind config":
+		h := harnessOf(id)
+		h.Put[0].Kind = executorkeep.FileConfig
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.Unmerged.Kind config":
+		h, left := harnessOf(id), "echo "+id
+		h.Unmerged = []executordomain.HarnessUnmerged{{Path: "hooks/" + id + ".sh", Kind: executorkeep.FileConfig,
+			Digest: executorkeep.FileDigest(left), Size: int64(len(left)), Content: left, Turn: h.Turn.Turn}}
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "RecordEnvelope.Op harness_remove":
 		subject, op, scope = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessRemove, seatScope(id)

@@ -3195,12 +3195,11 @@ func boundTake(take sandbox.MemoryTake, given map[string]string) sandbox.MemoryT
 
 // withinSet parts changes into those a set may hold, in their own order, and
 // the written files past it: the stores first, which name what the other files
-// are of, then the files their harness loads, those it writes again as together
-// says last of them, then those it only keeps, each in path order, as the log's
-// writer ranks them, up to [executorkeep.HarnessSetMaxBytes] of text and
-// [executorkeep.HarnessSetMaxFiles] files. A removal frees room, so every one is
-// kept and none counted; a store's bytes are bounded as it is rebuilt
-// ([storeTake.keep]).
+// are of, then the files their harness loads, its configuration and those it
+// writes again as together says last of them, then those it only keeps, each in
+// path order, as the log's writer ranks them, up to a set's bounds
+// ([executorkeep.SetRoom]). A removal frees room, so every one is kept and none
+// counted; a store's bytes are bounded as it is rebuilt ([storeTake.keep]).
 func withinSet(changes []executorkeep.FileChange, together []executorkeep.Together) (kept,
 	over []executorkeep.FileChange) {
 
@@ -3211,21 +3210,22 @@ func withinSet(changes []executorkeep.FileChange, together []executorkeep.Togeth
 		}
 	}
 	slices.SortFunc(written, func(a, b executorkeep.FileChange) int {
-		return cmp.Or(executorkeep.FileRank(a.Binary, executorkeep.WrittenAgain(together, a.Path), a.Unloaded)-
-			executorkeep.FileRank(b.Binary, executorkeep.WrittenAgain(together, b.Path), b.Unloaded), strings.Compare(a.Path, b.Path))
+		return cmp.Or(executorkeep.FileRank(a.Kind, a.Binary, executorkeep.WrittenAgain(together, a.Path), a.Unloaded)-
+			executorkeep.FileRank(b.Kind, b.Binary, executorkeep.WrittenAgain(together, b.Path), b.Unloaded),
+			strings.Compare(a.Path, b.Path))
 	})
 	past := map[string]bool{}
-	size, files := int64(0), 0
+	var set executorkeep.SetRoom
 	for _, c := range written {
-		cost := c.Size
+		of := executorkeep.Room{Files: 1, Bytes: c.Size}
 		if c.Binary {
-			cost = 0
+			of.Bytes = 0
 		}
-		if files == executorkeep.HarnessSetMaxFiles || size+cost > executorkeep.HarnessSetMaxBytes {
+		if !set.Fits(c.Kind, of) {
 			past[c.Path], over = true, append(over, c)
 			continue
 		}
-		size, files = size+cost, files+1
+		set.Add(c.Kind, of, 1)
 	}
 	for _, c := range changes {
 		if !past[c.Path] {

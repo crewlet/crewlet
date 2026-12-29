@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/jsoncarry"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -32,6 +33,8 @@ const (
 	fieldHarnessLeftSize   = "HarnessFiles.LeftOut.Files.Size"
 	fieldHarnessAsOf       = "HarnessFiles.AsOf"
 	fieldHarnessWide       = "HarnessFiles.Wide"
+	fieldHarnessConfig     = "HarnessFiles.Put.Kind config"
+	fieldUnmergedConfig    = "HarnessFiles.Unmerged.Kind config"
 	fieldUnmerged          = "HarnessFiles.Unmerged"
 	fieldUnmergedAgain     = "HarnessFiles.UnmergedAgain"
 	fieldUnmergedGone      = "HarnessFiles.UnmergedGone"
@@ -71,8 +74,8 @@ func WorkedForEndNeeds() []string { return []string{fieldEndItem, fieldWorkedFor
 func HarnessRecordNeeds() []string {
 	return []string{opHarnessApplyField, opHarnessRemoveField, opHarnessRemoveEntry,
 		fieldHarnessExecutable, fieldHarnessUnloaded, fieldHarnessBinary, fieldHarnessLeftSize,
-		fieldHarnessWide, fieldUnmerged, fieldUnmergedAgain, fieldUnmergedGone,
-		fieldUnmergedYielded, fieldSaved, fieldByPerson}
+		fieldHarnessWide, fieldHarnessConfig, fieldUnmerged, fieldUnmergedAgain, fieldUnmergedGone,
+		fieldUnmergedYielded, fieldUnmergedConfig, fieldSaved, fieldByPerson}
 }
 
 // HarnessLateRecordNeeds is what a late apply's record may need: any other's, since
@@ -176,6 +179,10 @@ var versionedFields = statelog.RecordFields{
 	{Name: fieldHarnessAsOf, Op: string(OpHarnessApply),
 		Path: []string{"mutation", "as_of"}},
 	{Name: fieldHarnessWide, Path: []string{"mutation", "wide"}},
+	{Name: fieldHarnessConfig, Path: []string{"mutation", "put", "kind"},
+		Equals: string(executorkeep.FileConfig)},
+	{Name: fieldUnmergedConfig, Path: []string{"mutation", "unmerged", "kind"},
+		Equals: string(executorkeep.FileConfig)},
 	{Name: fieldUnmerged, Path: []string{"mutation", "unmerged"}},
 	{Name: fieldUnmergedAgain, Path: []string{"mutation", "unmerged_again"}},
 	{Name: fieldUnmergedGone, Path: []string{"mutation", "unmerged_gone"}},
