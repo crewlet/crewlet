@@ -84,7 +84,7 @@ func letter(t testing.TB, key func(string) string) book.Row {
 			For:     &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "dana", Grants: &[]iam.Grant{iam.GrantWorklet}},
 			Return:  address(t, "maya+k7f3@agents.example.com"),
 			Subject: "Invoice 4711", MessageID: "msg-1@customer.example", Refers: []string{"msg-0@customer.example"},
-			ForAccount: "dana's account", SPF: true, Tries: 1, Rewrites: 2, Size: 4096, At: monday, Due: monday.Add(time.Minute), AnswerBy: monday.Add(24 * time.Hour)},
+			ForAccount: "dana's account", SPF: true, Stray: true, Tries: 1, Rewrites: 2, Size: 4096, At: monday, Due: monday.Add(time.Minute), AnswerBy: monday.Add(24 * time.Hour)},
 		Keys: book.Keys{Agent: "maya", Same: key("same/" + id.String()), Word: key("word"), Message: key("msg-1"),
 			Return: key("return/" + id.String()), Address: key("address:" + theirAddress), Writer: key("writer/" + theirAddress),
 			Domain: key("domain/customer.example"), Ref: email.Ref(id)},

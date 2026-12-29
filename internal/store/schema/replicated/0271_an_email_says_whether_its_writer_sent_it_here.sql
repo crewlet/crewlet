@@ -1,0 +1,13 @@
+-- An email keeps whether nothing shows that its writer sent it to the company: it may be a
+-- copy that somebody else sent on. Its writer gets no word of the engine's own, its agent is
+-- told what it may be, and all of them together have one share of a day (internal/email/book).
+--
+-- WHO HAS TO AGREE ON IT: every data node, identically, derived from the
+-- CREWLET_EMAIL_LOG stream by its one applier, as 0267 states for the row.
+--
+-- 1 for such an email, and 0 for one that was sent here, where nobody asked, and where an
+-- agent wrote it. In the clear beside `spf`, which says as little of the other side. No index:
+-- `domain_key` finds them together.
+--
+-- NO BACKFILL: no released build has written an email.
+ALTER TABLE email_messages ADD COLUMN stray INTEGER NOT NULL DEFAULT 0;

@@ -318,6 +318,10 @@ type Arrival struct {
 	// answers it, and it is from the last week. Any other can be one that such a server sends on. WHAT
 	// CAN BE SENT ON SAYS NOTHING AGAINST WHAT IS SURER TO COME FROM HIM (internal/email/book).
 	Own bool
+	// Stray is an email of which nothing shows that its writer sent it to the company, whoever in it:
+	// it may be a copy that somebody else sent on (internal/email/door). IT IS THE EXCEPTION, so what
+	// doesn't say so was sent here.
+	Stray bool
 	// To is whom it was written to. The first of them answers.
 	To   []Target
 	Kind Kind
@@ -444,6 +448,9 @@ type Message struct {
 	// SPF is whether the writer's own domain lists the address that brought it. Whoever
 	// brought it then reached the company from outside, at the address the world is given.
 	SPF bool
+	// Stray is one of which nothing shows that its writer sent it to the company ([Arrival.Stray]). So
+	// nobody promises him an answer, and its agent hears what it may be.
+	Stray bool
 	// Tries is how often it was tried to deliver it, and Rewrites how often its agent
 	// was asked for other words.
 	Tries, Rewrites int
@@ -455,7 +462,7 @@ type Message struct {
 	// heard something, and zero once nobody waits for that.
 	At, Due, AnswerBy time.Time
 	// Late is one whose AnswerBy has passed, by the clock of the book. What is to be done
-	// for it is the fixed sentence, and no longer a wake.
+	// for it is the fixed sentence, which no stray gets, and no longer a wake.
 	Late bool
 }
 

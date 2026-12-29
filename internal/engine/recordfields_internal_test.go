@@ -137,6 +137,7 @@ var fieldsRead = map[string][]string{
 	"email": {
 		"Generation.Gates: (generation) mutation.gates gate",
 		"Generation.Rows: (generation) mutation.rows gate",
+		"Row.Stray: (change) mutation.rows.stray",
 		"Row.WorkingFor: (change) mutation.rows.working_for",
 		"Row.WorkingForAccount: (change) mutation.rows.working_for_account",
 	},

@@ -226,6 +226,8 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		change.Rows[0].WorkingFor = &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "dana", Grants: &[]iam.Grant{iam.GrantWorklet}}
 	case "Row.WorkingForAccount":
 		change.Rows[0].WorkingForAccount = "0198f2a4-6c1e-7d3a-9b52-4f8e0c7a1d63"
+	case "Row.Stray":
+		change.Rows[0].Stray = true
 	default:
 		return nil, fmt.Errorf("no suite record carries %s: add one here with its row", field.Name)
 	}
