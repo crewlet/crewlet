@@ -518,6 +518,50 @@ func TestNothingGoesThatCannotBeKept(t *testing.T) {
 	}
 }
 
+// A LOOK THAT HAS NO ROOM TO WRITE COSTS NOBODY A CHANGE. Without its note what it takes out is named and the change is
+// taken up; without its answer nothing is, which it says, and the next look does it.
+//
+// Mutations, each red: answer as for a helper that failed, for the note or for the answer; leave the note's beginning
+// there; say what was taken up though it was not.
+func TestALookThatCannotWriteLosesNoChange(t *testing.T) {
+	const own = "a = 1\n"
+	const now = own + "b = 2\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/mcp/crewlet_rt1.one\"\n"
+	const named = "crewlet: FILE was saved with what a run had written there, which is taken out: mcp_servers.crewlet\n"
+	for blocked, c := range map[string]struct {
+		code int
+		said string
+	}{settingsTold + ".new": {exitSettingsOut, named}, ".out": {exitSettingsHeld, "crewlet: FILE was not put back: "}} {
+		t.Run(blocked, func(t *testing.T) {
+			dir := t.TempDir()
+			base := dir + "/copy"
+			writeSettings(t, base, own)
+			writeSettings(t, base+".now", now)
+			if err := os.Mkdir(base+blocked, 0o700); err != nil { // no file can be written there
+				t.Fatal(err)
+			}
+			look := func() (int, string) {
+				var stderr bytes.Buffer
+				code, _ := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", dir, "-base", base, "-kept", base,
+					"-none", base + ".none", "-now", base + ".now", "-file", dir + "/file", "-say", "FILE", "-out", base + ".out"}, nil, nil, nil, &stderr)
+				return code, stderr.String()
+			}
+			code, said := look()
+			if code != c.code || !strings.HasPrefix(said, c.said) || strings.Contains(said, named) != (c.said == named) {
+				t.Errorf("settings-back = %d, want %d, saying %q, want %q", code, c.code, said, c.said)
+			}
+			if _, err := os.Stat(base + settingsTold + ".new"); c.said == named && !os.IsNotExist(err) {
+				t.Errorf("what could not be noted is there: %v", err)
+			}
+			if err := os.RemoveAll(base + blocked); err != nil {
+				t.Fatal(err)
+			}
+			if code, said := look(); code != exitSettingsOut || said != named || readSettings(base+".out") != own+"b = 2\n" {
+				t.Errorf("the next look = %d, saying %q, -out holding %q", code, said, readSettings(base+".out"))
+			}
+		})
+	}
+}
+
 // WHAT A RUN HAD WRITTEN GOES NEVER UNSAID, where no launch has written the file since the hold: one said as the hold began is
 // said no more while the file has it as it had it then, and one that came since is, until a look that said so is through.
 //

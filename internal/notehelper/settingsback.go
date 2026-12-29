@@ -25,7 +25,7 @@ const (
 	exitSettingsGone  = 11 // it is to be none
 	exitSettingsStood = 12 // it stands, the file saying nothing for sure, which is said
 	exitSettingsOver  = 13 // as exitSettingsOut, by a file saved over a link alone: -now said nothing for sure
-	exitSettingsHeld  = 14 // a record does not read, so nothing is to change, and the next look tries again
+	exitSettingsHeld  = 14 // a record does not read, or -out can not be written: nothing is to change, and the next look tries again
 )
 
 // The records of a held settings file beside its copy at -base, which the executor's script writes
@@ -371,13 +371,14 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	if len(back.Dropped) > 0 && !ran.there {
 		// NO LAUNCH WROTE THE FILE SINCE THE HOLD, which named what it held then (settings-left) and noted that text: what
 		// was saved there after the hold nobody has named yet. The script moves the new note into place once the look is through.
+		// WITH NO ROOM FOR A NOTE the next look names it again; the change it came with counts all the same.
 		told, toldErr := settingsText(f.base + settingsTold)
 		if toldErr != nil {
 			told = homesettings.Text{}
 		}
 		if back.Dropped = run.Untold(back.Dropped, now, told); len(back.Dropped) > 0 {
-			if err = os.WriteFile(f.base+settingsTold+".new", now.Bytes, 0o600); err != nil {
-				return exitError, nil, err
+			if os.WriteFile(f.base+settingsTold+".new", now.Bytes, 0o600) != nil {
+				_ = os.Remove(f.base + settingsTold + ".new")
 			}
 			said = append(said, fmt.Sprintf("%s was saved with what a run had written there, which is taken out: %s", f.say, entriesNamed(back.Dropped)))
 		}
@@ -406,7 +407,8 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		said = append(said, f.say+" keeps what was changed in it during the run, but not its comments, which had no place beside that change")
 	}
 	if err = os.WriteFile(f.out, back.Bytes, 0o600); err != nil {
-		return exitError, nil, err
+		// NOTHING OF WHAT WAS SAID ABOVE IS DONE, and answered as a helper that failed the change would go.
+		return exitSettingsHeld, []string{fmt.Sprintf("%s was not put back: %s, the text it is to have, could not be written, so it stays as it is and is looked at again. Look whether the disk is full", f.say, f.out)}, err
 	}
 	return out, said, nil
 }

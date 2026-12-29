@@ -1269,6 +1269,84 @@ func TestWhatARunLeftIsNamedWhereverTheLookIsKilled(t *testing.T) {
 	}
 }
 
+// A LOOK THAT CANNOT WRITE COSTS NOBODY THEIR CHANGE. Without its note it takes the change up all the same. Without its
+// answer the file stays as it was saved, what a run had written in it too, which is said, until a look that can write: the
+// same run's next, or that of another box's run, which finds it as after a killed one. The note helper is the real one.
+//
+// Mutations, each red: answer as for a helper that failed, for the note or for the answer.
+func TestAChangeOutlastsALookThatCannotWrite(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own, mine = "model = \"own\"\n", "model = \"own\"\nsandbox_mode = \"mine\"\n"
+	server := func(token string) string {
+		return "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1." + token + ".c2VhdA\"\n"
+	}
+	for name, c := range map[string]struct {
+		blocked string // what the look can't write
+		// old and first save mine with what another run or the first had written, block and free begin and end what is in
+		// the look's way, launch! and end! fail, and next is another box's hold and end once the first is long dead.
+		does  string
+		names int
+	}{
+		"no note at the end":                    {heldTold + ".new", "old block end", 1},
+		"no note at the launch":                 {heldTold + ".new", "old block launch end", 1},
+		"no answer at the end":                  {heldOut, "old block end! free end", 1},
+		"no answer at the launch":               {heldOut, "old block launch! free end", 1},
+		"no answer after a launch":              {heldOut, "launch first block end! free end", 0},
+		"no answer after a launch, another box": {heldOut, "launch first block end! free next", 0},
+		"no answer, another box":                {heldOut, "old block end! free next", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h, s, launch := heldCodex(t, argv, helper, true, own, own+server("first"))
+				end := "che=1 chl=1; " + s.putBack()
+				at, saved, all := h.target+heldShared+c.blocked, "", ""
+				for _, step := range strings.Fields(c.does) {
+					cmds := []string{map[string]string{"launch": launch, "end": end}[strings.TrimSuffix(step, "!")]}
+					switch step {
+					case "old", "first":
+						saved, cmds = mine+server(step), nil
+						putAt(t, h.target, saved)
+					case "block":
+						cmds = nil
+						h.do(os.Mkdir(at, 0o700)) // no file can be written there
+					case "free":
+						cmds = nil
+						h.do(os.RemoveAll(at))
+					case "next":
+						h.do(os.RemoveAll(s.held + heldToken))
+						lapse(t, h.target+heldShared+".d/*")
+						other := h.settingsOf("other", h.root+"/other/held.toml")
+						other.harness, other.helper = s.harness, s.helper
+						cmds = []string{holdHomeShell(other.live, other.held, other.box, other.settle()), "che=1 chl=1; " + other.putBack()}
+					}
+					for _, cmd := range cmds {
+						code, said := h.runs(cmd)
+						if !strings.HasSuffix(step, "!") {
+							if all += said; code != 0 {
+								t.Fatalf("%s exited %d saying %q", step, code, said)
+							}
+						} else if code == 0 || readAt(h.target) != saved || !strings.Contains(said, c.blocked+", the text it is to have, could not be written") ||
+							strings.Contains(said, "taken out") || strings.Contains(said, "note helper") {
+							t.Errorf("%s exited %d saying %q, the file reading %q", step, code, said, readAt(h.target))
+						}
+					}
+				}
+				if got := readAt(h.live); got != mine || strings.Count(all, "mcp_servers.crewlet") != c.names {
+					t.Errorf("the file reads %q, want %q, and the entry is to be named %d times: %q", got, mine, c.names, all)
+				}
+				if left, _ := filepath.Glob(h.target + heldShared + "*"); len(left) != 0 {
+					t.Errorf("still there: %q", left)
+				}
+			})
+		})
+	}
+}
+
 // heldCodex is a home whose Codex settings, own, a run holds, kept as a link or not, and the shell of its launch, which
 // has them read as wrote. helper is the box's note helper.
 func heldCodex(t *testing.T, argv []string, helper []byte, linked bool, own, wrote string) (h *placedHome, s homeSettings, launch string) {
