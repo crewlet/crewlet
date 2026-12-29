@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // grace is another administrator than ada.
@@ -221,6 +223,48 @@ func TestARemovalUnderWayGoesPastALossOnceSomebodySaysSo(t *testing.T) {
 	said, err = removals.Remove(t.Context(), NodeRemovalAsk{Node: goes, WithoutCopies: true, By: ada})
 	if now := removalOf(t, records, goes); err != nil || len(said.Warnings) != 0 || now.Version != is.Version {
 		t.Errorf("asked for what was given up already it says %q (%v), and the record %+v", said.Warnings, err, now)
+	}
+}
+
+// ONCE SOMEBODY GAVE UP WHAT A DEAD NODE HAS, THE ANSWER SAYS WHAT HOLDS IT UP NOW, and nothing of what did while the node ran: that every node
+// which could see to it asks about a log. Of one that is out there is nothing left to see to.
+//
+// Mutations: leave it unsaid; say it of one that is out; leave it waiting for what the record says from before.
+func TestOnceWhatADeadNodeHasIsGivenUpTheAnswerSaysWhatHoldsItUpNow(t *testing.T) {
+	t.Parallel()
+	const goes = "node-c"
+	for step, asks := range map[coord.RemovalStep]bool{coord.RemovalMoves: true, coord.RemovalLeaves: true, coord.RemovalStops: false, coord.RemovalOut: true} {
+		t.Run(fmt.Sprintf("%s, the others ask: %v", step, asks), func(t *testing.T) {
+			t.Parallel()
+			e, records := askedFleetBut(t, goes, keptOn("A", 10, goes))
+			var others []words.Said
+			for _, node := range fleetServers {
+				if node == goes {
+					continue
+				}
+				others = append(others, words.Said(node))
+				if err := records.PutPositions(t.Context(), coord.NodePositions{NodeID: node, At: time.Now().UTC(),
+					Domains: map[string]coord.DomainPosition{"kb": {Asks: &asks}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			asksFor(t, records, func(is *coord.NodeRemoval) {
+				is.Step, is.Waits = step, "it had read KB up to record 90, which the log doesn't hold: re-anchor that log on it, or stop it"
+			}, goes)
+			said, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: goes, WithoutCopies: true, By: grace})
+			if err != nil {
+				t.Fatal(err)
+			}
+			unseen := slices.ContainsFunc(said.Warnings, func(warning string) bool {
+				return strings.HasPrefix(warning, "Nobody sees to it yet: "+words.And(others)+" had read more")
+			})
+			if want := asks && step != coord.RemovalOut; unseen != want {
+				t.Errorf("it says %q, so that nobody sees to it: %v, want %v", said.Warnings, unseen, want)
+			}
+			if is := removalOf(t, records, goes); !is.WithoutCopies || is.Waits != "" || said.Removal.Waits != "" {
+				t.Errorf("then the record says %+v, and the answer %+v", is, said.Removal)
+			}
+		})
 	}
 }
 

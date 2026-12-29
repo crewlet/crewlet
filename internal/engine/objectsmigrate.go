@@ -104,7 +104,7 @@ func (e *Engine) MigrateObjects(ctx context.Context, req ObjectMigration) (Objec
 			"backend; the files move to an S3-compatible bucket (backend: s3)",
 			objects.BackendOrDefault())
 	}
-	report := ObjectMigrationReport{From: e.backends.objectsIdentity, To: objects.Identity(), Final: req.Final}
+	report := ObjectMigrationReport{From: e.backends.objectsIn(), To: objects.Identity(), Final: req.Final}
 	if report.From == report.To {
 		return report, migrationRefused("the fleet's files are already in %s", report.To)
 	}
@@ -211,7 +211,7 @@ func (e *Engine) closeStore(ctx context.Context, report *ObjectMigrationReport) 
 	if err := e.stillStoring(ctx); err != nil {
 		return err
 	}
-	if s, ok := e.backends.Objects.(sealer); ok {
+	if s, ok := e.backends.Objects.Kept().In.Backend.(sealer); ok {
 		if err := s.Seal(ctx); err != nil {
 			return fmt.Errorf("engine: seal the fleet's object bucket before the move: %w", err)
 		}

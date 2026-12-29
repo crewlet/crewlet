@@ -11,9 +11,9 @@ paths:
 cmd/crewlet/          # Its commands: run / engine / caretaker / validate / schema /
                       #   migrate / budgets / backup / restore / retention / worklet / objects /
                       #   fleet / feeds / email / doctor / seats / artifacts / chatlet / secrets /
-                      #   config / module / knowledge / iam / llm / assistant / gitlet, the three
-                      #   vendor CLIs (jira, slack, confluence) and mcp-relay and job-supervisor (started by a seat's coding
-                      #   harness and by a direct box, not by a person)
+                      #   config / module / knowledge / iam / llm / assistant / gitlet, and
+                      #   mcp-relay and job-supervisor (started by a seat's coding harness and by a
+                      #   direct box, not by a person)
 ```
 
 **`crewlet run` starts `crewlet engine` and stays beside it** (`internal/engineparent`). The parent reads no configuration, opens nothing and says nothing: what a node does is the engine's. A test that runs a node in its own process calls `engine`. While the engine can't run or is stopped, the parent has `crewlet caretaker` answer at the node's addresses: it opens no store and no broker.

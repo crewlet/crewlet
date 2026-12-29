@@ -616,7 +616,8 @@ func TestAClosedHostRunsNothing(t *testing.T) {
 }
 
 // A caller that goes away leaves nothing behind, whether its run waited for its turn, for
-// its worker or for its vendor.
+// its worker or for its vendor. A run that had not begun by then is told apart from one that
+// had: it is NOT READY, which is no fault of the program's.
 func TestACallerGoesAway(t *testing.T) {
 	h, v := node(t, func(l *limits) { l.each = 1 }), newVendor()
 	p := shipped("tracker", asks)
@@ -634,11 +635,11 @@ func TestACallerGoesAway(t *testing.T) {
 	goes, second := comes(h)
 	h.queued(t, 1)
 	goes()
-	if err := <-second; !errors.Is(err, context.Canceled) {
+	if err := <-second; !errors.Is(wantReason(t, err, NotReady, whyBusy), context.Canceled) {
 		t.Errorf("the run that waited for its turn ended with %v, want %v", err, context.Canceled)
 	}
 	leaves()
-	if err := <-first; !errors.Is(err, context.Canceled) {
+	if err := <-first; !errors.Is(err, context.Canceled) || errors.As(err, new(*RunError)) {
 		t.Errorf("the run that waited for its vendor ended with %v, want %v", err, context.Canceled)
 	}
 	// Another node's, since this worker never loads.
@@ -647,7 +648,7 @@ func TestACallerGoesAway(t *testing.T) {
 	leaves, third := comes(other)
 	eventually(t, "its worker to start", func() bool { return started.Load() == 1 })
 	leaves()
-	if err := <-third; !errors.Is(err, context.Canceled) {
+	if err := <-third; !errors.Is(wantReason(t, err, NotReady, whyCompiling), context.Canceled) {
 		t.Errorf("the run that waited for its worker ended with %v, want %v", err, context.Canceled)
 	}
 	close(v.pass)

@@ -282,7 +282,7 @@ them:
    `linearizable` establishes a position past it and still cannot show what it
    would have written.
 3. **What another company's system did.** A level is a statement about this
-   log. A Jira issue that changed a second ago is not in it.
+   log. An issue at a connected tracker that changed a second ago is not in it.
 
 ## Read-your-trigger is a floor, not the mechanism
 
@@ -317,7 +317,7 @@ yet, and finds it by listing or by its id. `search_messages` is half of each:
 which rooms it may rank over is a chat read and carries the chat log's floor,
 while its ranking index is the node's own and carries none, so a seat woken by a
 message may not find it by search yet and finds it by reading the room. A
-vendor's wake (a chat message, a Jira issue) carries no position, because what
+vendor's wake (a chat message, an issue) carries no position, because what
 changed is in another company's system.
 
 So a seat's `linearizable` reads do not make it see its own trigger. They buy

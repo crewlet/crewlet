@@ -27,11 +27,10 @@ import { Button, Callout, HeadingLevelProvider, Section, Tabs } from "@crewlethq
 import { RotateCwGlyph } from "@crewlethq/icons/glyphs";
 import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 import { QueryState } from "~/components/common.tsx";
-import { SetupForm, heldReason } from "../SetupForm.tsx";
+import { SetupForm } from "../SetupForm.tsx";
 import { agentSection, agentSetupFor } from "./AgentSetup.tsx";
-import { listed } from "~/lib/format.ts";
 import { andList } from "~/lib/words.ts";
-import { href, useNavigator, useRoute } from "~/app/router.tsx";
+import { useNavigator, useRoute } from "~/app/router.tsx";
 import type { IntegrationTab } from "~/app/routes.ts";
 import { agentArrivalOf, formOf, isAgentForm, tabOf, type IntegrationForm } from "./address.ts";
 import { WATCH_MS } from "../recheck.ts";
@@ -73,8 +72,6 @@ function PrimaryAction({
   onOpen: (intent: Intent) => void;
 }) {
   if (tool.action.kind === "manage" || tool.action.kind === "learn") return null;
-  // NOTHING TO CONNECT where Crewlet's own services hold every product.
-  if (tool.held.length > 0 && !tool.configured) return null;
   const intent: Intent =
     tool.action.kind === "rotate"
       ? "rotate"
@@ -98,27 +95,6 @@ function PrimaryAction({
     >
       {label}
     </Button>
-  );
-}
-
-/**
- * What holds each product of a tool whose every product something else holds,
- * and where that is changed, in place of a form that could connect nothing.
- */
-function HeldNotice({ tool }: { tool: Tool }) {
-  return (
-    <Callout
-      variant="neutral"
-      title={`${listed(tool.held.map((h) => h.by))} ${tool.held.length > 1 ? "have" : "has"} ${tool.entry.name}'s place here`}
-      action={
-        <a className="t-link" href={href(["settings", "config"])}>
-          Open Configuration
-        </a>
-      }
-    >
-      {tool.held.map(heldReason).join(" ")} To use {listed(tool.held.map((h) => h.name))} instead,
-      change it in Configuration.
-    </Callout>
   );
 }
 
@@ -388,15 +364,14 @@ export function AppPane({
     return (
       <>
         {header}
-        {form ||
-          (tool.held.length > 0 ? <HeldNotice tool={tool} /> : <BeforeYouStart tool={tool} />)}
+        {form || <BeforeYouStart tool={tool} />}
         {!form && <DocsLink tool={tool} />}
       </>
     );
   }
 
   // WHICH SURFACES A PASS CAN EVEN RUN AGAINST: the setup listing's kinds,
-  // which the runs route is keyed on. `forge` is a surface and not a kind.
+  // which the runs route is keyed on.
   const kinds = tool.entry.surfaces
     .filter((s) => tool.sections.some((x) => x.tool.key === s.key))
     .map((s) => s.key);
@@ -555,13 +530,9 @@ export function AppPane({
               {kinds.length > 0 && (
                 <SetupPasses key={`passes:${tool.entry.key}`} entry={tool.entry} kinds={kinds} />
               )}
-              {/* `forge` is a relay rather than a source: its events are filed
-              under the product they belong to. */}
-              {tool.entry.surfaces
-                .filter((s) => s.key !== "forge")
-                .map((s) => (
-                  <SurfaceDeliveries key={s.key} surface={s.key} name={s.name} />
-                ))}
+              {tool.entry.surfaces.map((s) => (
+                <SurfaceDeliveries key={s.key} surface={s.key} name={s.name} />
+              ))}
             </div>
           )}
           {tab === "settings" && (

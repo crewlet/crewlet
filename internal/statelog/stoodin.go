@@ -150,7 +150,7 @@ func (in ReanchorInputs) losing(refusal error) error {
 	if in.served() {
 		return joined(refusal, fmt.Sprintf("by %s this node had read %s up to %s, and neither the log nor the rows it has "+
 			"now hold that. %s.%s Otherwise re-run with the discard flag", cmp.Or(in.ReadBy, WitnessRegister).said(),
-			in.Stream, *in.ReadBefore, takenBack(in.Stream, in.servedBy()), in.lostAsWell()))
+			in.Stream, *in.ReadBefore, takenBack(in.Stream, in.servedBy(), in.AsksEvicted), in.lostAsWell()))
 	}
 	which, gone := "this log", fmt.Sprintf("Neither %s nor the rows it has now hold that", in.Stream)
 	if !SameRecord(in.ReadBefore.StreamCreatedAt, in.StreamCreatedAt) {

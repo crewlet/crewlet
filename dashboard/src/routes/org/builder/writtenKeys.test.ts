@@ -36,7 +36,6 @@ import { keyedState, run } from "./testState.ts";
 const base = (): CompanyDocument => ({
   name: "Acme",
   integrations: {
-    jira: {},
     ssh: { provisioning: {} },
     desk: { settings: { triage: "seat" } },
   },
@@ -98,9 +97,6 @@ const CHANGED_SEAT: SeatForm = {
   responsibilities: ["Build"],
   guidelines: ["Be kind"],
   manages: ["unit"],
-  contact: {
-    atlassian_account_id: "account",
-  },
   accounts: { desk: "d-1" },
   availability: "Weekdays",
   avatar: { character: "octlet", color: "blue" },

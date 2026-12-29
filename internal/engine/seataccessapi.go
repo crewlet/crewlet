@@ -103,7 +103,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	draft *seataccess.Draft) (seataccess.Answer, seataccess.PlanAnswer, error) {
 
 	answer := seataccess.Answer{Kind: q.Kind, Name: seataccess.KindNameIn(q.Company, q.Kind),
-		Revision: q.Revision, Seats: []seataccess.SeatAnswer{}}
+		Revision: q.Revision, Unconnected: seataccess.Unconnected(q.Company, q.Kind), Seats: []seataccess.SeatAnswer{}}
 	plan := seataccess.PlanAnswer{Kind: q.Kind, Revision: q.Revision, Plans: []seataccess.SeatPlan{}}
 	ledger, err := a.engine.SeatAccessLedger()
 	if err != nil {
@@ -117,12 +117,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		return answer, plan, err
 	}
 	vendor, registered := seataccess.VendorOf(q.Company, q.Kind)
-	provisioned := q.Company.SeatCredentialMode(string(q.Kind)) == config.SeatCredentialEngine
 	answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision)
-	// A PLAN IS DRAWN ONLY WHERE THE SYNC TAKES STEPS (engine-provisioned,
-	// registered vendor); elsewhere it would promise steps that
-	// never run and hold the tab at "Next sync" for ever.
-	planned := registered && provisioned
 	offers := map[seataccess.Lane]seataccess.Options{}
 	for _, o := range answer.Options {
 		offers[o.Lane] = o
@@ -144,12 +139,9 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		for _, lane := range lanes {
 			want[lane], _ = seataccess.DesiredOf(q.Company, seat.Role, lane)
 		}
-		sa, err := a.seatAnswer(q, vendor, planned, seat.SeatRef, want, rec, held, offers, fleet)
+		sa, err := a.seatAnswer(q, vendor, registered, seat.SeatRef, want, rec, held, offers, fleet)
 		if err != nil {
 			return answer, plan, err
-		}
-		if !provisioned {
-			handedIn(&sa, seat.Role, q.Kind)
 		}
 		answer.Seats = append(answer.Seats, sa)
 		if draft == nil {
@@ -166,16 +158,11 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		for lane, d := range edits {
 			next[lane] = d.Normalized()
 		}
-		// A LANE MANAGED OUTSIDE CREWLET HAS NO PLAN and no step-up: the
-		// engine grants nothing on it.
-		if !provisioned {
-			continue
-		}
 		// ONE WAITING ON ITS MIGRATION HAS NO STEPS YET but still asks a
 		// raise's step-up: the sync applies the saved setting afterwards
 		// without asking anybody again.
 		steps := map[seataccess.Lane][]seataccess.Step{}
-		if planned {
+		if registered {
 			if steps, err = seataccess.Plan(vendor, seatInput(seat.SeatRef, next, rec, held,
 				offers, fleet)); err != nil {
 				return answer, plan, err
@@ -198,7 +185,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 			continue
 		}
 		rec := records[handle]
-		sa, err := a.seatAnswer(q, vendor, planned,
+		sa, err := a.seatAnswer(q, vendor, registered,
 			seataccess.SeatRef{Handle: handle, Name: rec.Name},
 			map[seataccess.Lane]seataccess.Desired{}, rec, true, offers, fleet)
 		if err != nil {
@@ -228,17 +215,17 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	return answer, plan, nil
 }
 
-// seatAnswer is one seat on the tab. planned is whether the kind's sync takes
-// steps (see compose), the only case a plan is drawn for.
+// seatAnswer is one seat on the tab. registered is whether the company still has the
+// kind: one it disconnected has no vendor to plan by.
 func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Vendor,
-	planned bool, ref seataccess.SeatRef, want map[seataccess.Lane]seataccess.Desired,
+	registered bool, ref seataccess.SeatRef, want map[seataccess.Lane]seataccess.Desired,
 	rec seataccess.Record, held bool, offers map[seataccess.Lane]seataccess.Options,
 	fleet fleettime.Clock) (seataccess.SeatAnswer, error) {
 
 	sa := seataccess.SeatAnswer{Handle: ref.Handle, Name: ref.Name,
 		Lanes: map[seataccess.Lane]seataccess.LaneAnswer{}}
 	steps := map[seataccess.Lane][]seataccess.Step{}
-	if planned {
+	if registered {
 		var err error
 		if steps, err = seataccess.Plan(vendor, seatInput(ref, want, rec, held, offers,
 			fleet)); err != nil {
@@ -268,22 +255,6 @@ func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Ven
 		}
 	}
 	return sa, nil
-}
-
-// handedIn reports, on an external lane, the credential the seat was handed
-// from outside Crewlet: the variable it names, never its value.
-func handedIn(sa *seataccess.SeatAnswer, role *config.Role, kind integration.Kind) {
-	variable := seataccess.HandedInName(role, kind)
-	if variable == "" {
-		return
-	}
-	for lane, la := range sa.Lanes {
-		if la.Observed.Credential == nil {
-			la.Observed.Credential = &seataccess.Credential{Variable: variable,
-				Source: seataccess.CredentialExternal}
-			sa.Lanes[lane] = la
-		}
-	}
 }
 
 // seatInput is one seat's plan input from its document and ledger record, with
@@ -350,8 +321,8 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 		}
 	}
 	vendor, registered := seataccess.VendorOf(company, kind)
-	provisioned := company.SeatCredentialMode(string(kind)) == config.SeatCredentialEngine
-	base := seataccess.UnreadOffers(company, kind, !provisioned)
+	provisioned := company.SeatAccessProvisioned(string(kind))
+	base := seataccess.UnreadOffers(company, kind)
 	whole := !provisioned
 	var session seataccess.Session
 	openCtx, cancel := context.WithTimeout(ctx, optionsDeadline)
@@ -395,14 +366,13 @@ func (e *Engine) seatOffers(ctx context.Context, kind integration.Kind,
 			}
 		}
 		o.Lane = lane
-		o.ToolServer = seataccess.ToolServerOf(company, lane)
 		if registered && !read {
 			// THE DOCUMENT'S REACH WITHOUT THE VENDOR: an offer read live
 			// carries it already ([seataccess.ReadOptions]).
 			o = seataccess.WithReach(o, vendor, company, roster)
 		}
 		if !provisioned {
-			o.Managed, o.Rotatable = seataccess.ManagedExternal, false
+			o.Rotatable = false
 		}
 		out = append(out, o)
 	}
@@ -445,8 +415,7 @@ func (e *Engine) SeatAccessRaises(ctx context.Context, prior *config.Company,
 	return seataccess.RaisesBetween(prior, next, func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
 		roster, err := company.Organization()
 		if err != nil {
-			return seataccess.UnreadOffers(company, kind,
-				company.SeatCredentialMode(string(kind)) != config.SeatCredentialEngine)
+			return seataccess.UnreadOffers(company, kind)
 		}
 		out := map[seataccess.Lane]seataccess.Options{}
 		for _, o := range e.seatOffers(ctx, kind, company, roster, revision) {

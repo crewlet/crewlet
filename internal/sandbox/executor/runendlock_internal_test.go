@@ -48,7 +48,7 @@ func TestAPutBackInAnExitTrapLetsItsLockGo(t *testing.T) {
 					}
 				}
 				_, _, stderr := saidUnder(t, argv, "", room+"put() { "+putBackHome(s.paths[0].CopilotSettings(),
-					s.paths[0].CopilotHeldSettings(), s.paths[0].Box)+"; }; trap put EXIT; exit 0")
+					s.paths[0].CopilotHeldSettings(), s.paths[0].Box, "")+"; }; trap put EXIT; exit 0")
 				if (c.said == "") != (stderr == "") || !strings.Contains(stderr, c.said) {
 					t.Fatalf("the put-back said %q, want %q", stderr, c.said)
 				}
@@ -67,7 +67,7 @@ func TestAPutBackInAnExitTrapLetsItsLockGo(t *testing.T) {
 				}
 				bin := newLockRig(t, "").stand(map[string]string{"sleep": "exit 1"}, "sleep")
 				if code, _, stderr := saidUnder(t, argv, bin, holdHomeShell(s.paths[1].CopilotSettings(),
-					s.paths[1].CopilotHeldSettings(), s.paths[1].Box)); code != 0 {
+					s.paths[1].CopilotHeldSettings(), s.paths[1].Box, "")); code != 0 {
 					t.Errorf("the next hold exited %d: %s", code, stderr)
 				}
 			})
@@ -137,7 +137,7 @@ func TestAStopAtAnyStepOfAPutBackLeavesNoLock(t *testing.T) {
 					script.WriteString(program + "() { step; command " + program + ` "$@"; }` + "\n")
 				}
 				script.WriteString("put() { " + putBackHome(s.paths[0].CopilotSettings(), s.paths[0].CopilotHeldSettings(),
-					s.paths[0].Box) + "; }\nquit() { trap - EXIT TERM; put; exit 143; }\n" +
+					s.paths[0].Box, "") + "; }\nquit() { trap - EXIT TERM; put; exit 143; }\n" +
 					"trap put EXIT; trap quit TERM\n" + end + "\n")
 				dir := t.TempDir()
 				cmd := exec.Command(argv[0], append(argv[1:len(argv):len(argv)], "-c", script.String())...) //nolint:gosec // the case's own shell

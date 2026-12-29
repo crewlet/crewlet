@@ -12,8 +12,10 @@
 //
 // WHAT IS CHECKED IS WHAT EVERY RUNNER PROMISES, whatever its harness: a run
 // that is handed its standing instructions as they are written, its repository's
-// and its skill, with nothing kept beside that skill, and those of one it clones,
-// reaches its shell and the seat's tools, takes a person's note, tells in its
+// and its skill, with nothing kept beside that skill, and those of one it clones, is told of no
+// skill of its home whose text was set aside, leaves a person's settings as they were, a field
+// their harness does not know among them, reaches its shell and the seat's tools, takes
+// a person's note, tells in its
 // transcript what a colleague said to it in a meet, is charged what it spent, says
 // where a request of its was lost, a reply broken off here once, and a sub-agent's too
 // where the harness's stream says nothing of that one ([rig.delegates]), answers in its

@@ -30,8 +30,7 @@ import (
 func installed(t *testing.T, rest string) *surface {
 	t.Helper()
 	s := newSurface(t)
-	s.seedDocument(t, strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme", `+rest+`
-	"modules": {"desk": {"source": "ghcr.io/acme/crewlet-desk", "version": "1.0.0", "digest": "`+moduletest.Digest+`"}},`, 1))
+	s.seedDocument(t, strings.Replace(deskDoc, `"name": "Acme",`, `"name": "Acme", `+rest, 1))
 	return s
 }
 
@@ -170,7 +169,7 @@ func TestASecondConnectionsNameIsJudgedFirst(t *testing.T) {
 	t.Parallel()
 	s := installed(t, `"integrations": {"desk": {}},`)
 	for name, says := range map[string]string{
-		"desk": "taken already", "jira": "taken already", "desk-eu": "small letters",
+		"desk": "taken already", "ssh": "taken already", "desk-eu": "small letters",
 	} {
 		for _, res := range []*httptest.ResponseRecorder{
 			s.do(t, http.MethodGet, "/setup/integrations/"+name+"?module=desk", "", nil),
@@ -262,6 +261,48 @@ func (s *surface) programmedBy(t *testing.T, asked asktest.Program) {
 	})
 	s.mux = http.NewServeMux()
 	mount(t, s.mux, s.setup, s.config)
+}
+
+// A FORM IS TOLD THAT THE MODULE IS NOT READY, and when to ask again, while this node still
+// compiles the program that would answer: for a test, for what a save judges first and for a
+// text to run. NOTHING IS SAVED, and nothing typed is called wrong.
+func TestAFormIsToldThatTheModuleIsNotReady(t *testing.T) {
+	t.Parallel()
+	pasted := strings.Replace(robotsCompany, robotsDigest, pastedDigest, 1)
+	for name, c := range map[string]struct{ document, asks, route, body string }{
+		"a test": {pasted, "accounts", "robots/verify", `{"seat": "sre-lead", "field": "token", "value": "typed"}`},
+		"a save": {pasted, "accounts", "robots/inputs", `{"seat": "sre-lead", "values": {"token": "typed"}}`},
+		"a text": {strings.Replace(companyDoc, `"name": "Acme",`, `"name": "Acme",
+	"modules": {"cloud": {"source": "ghcr.io/acme/crewlet-cloud", "version": "1.0.0", "digest": "`+cloudDigest+`"}},`, 1),
+			"draw", "cloud/draw", `{"field": "authority", "values": {"slug": "acme", "region": "us-1"}}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSurface(t)
+			s.seedDocument(t, c.document)
+			s.vault.values = map[string]string{"MODULE_ROBOTS__KEY": "sk-1"}
+			if c.asks == "draw" {
+				if res := s.do(t, http.MethodPost, "/setup/integrations/cloud/inputs", `{"generate": ["authority"]}`, nil); res.Code != http.StatusCreated {
+					t.Fatalf("making the key answered %d: %s", res.Code, res.Body)
+				}
+			}
+			began := len(s.access.syncs)
+			for why, question := range map[string]string{"it is still getting ready": asktest.Preparing, "this server is busy": c.asks} {
+				s.programmedBy(t, asktest.Program{question: func(context.Context, asktest.Question) (any, error) {
+					return nil, &host.RunError{Reason: host.NotReady, Why: why, Err: context.DeadlineExceeded}
+				}})
+				res := s.do(t, http.MethodPost, "/setup/integrations/"+c.route, c.body, nil)
+				body := decode(t, res)
+				if res.Code != http.StatusServiceUnavailable || res.Header().Get("Retry-After") != "1" ||
+					body["error"] != string(httpjson.CodeModuleNotReady) || body["reason"] != why {
+					t.Errorf("where %s it answered %d (Retry-After %q): %s", why, res.Code, res.Header().Get("Retry-After"), res.Body)
+				}
+			}
+			if _, there := s.vault.get("MODULE_ROBOTS__TOKEN__SRE_LEAD"); there || len(s.access.syncs) != began {
+				t.Errorf("the token is saved: %v, and it started %+v", there, s.access.syncs[began:])
+			}
+		})
+	}
 }
 
 // A MODULE'S OWN PROGRAM ANSWERS THE TEST where the module says so, from what is typed.
@@ -504,6 +545,7 @@ var (
 	shelfDigest        = strings.ReplaceAll(moduletest.Digest, "11", "13")
 	sharedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "14")
 	clubDigest         = strings.ReplaceAll(moduletest.Digest, "11", "15")
+	pastedDigest       = strings.ReplaceAll(moduletest.Digest, "11", "16")
 )
 
 // A CHAT FROM A MODULE ASKS WHEN AN AGENT SHOWS THAT IT WORKS, beside what the module asks

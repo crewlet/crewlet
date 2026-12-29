@@ -39,7 +39,7 @@ func TestALaneViewSaysWhatTheGrantLeavesUnused(t *testing.T) {
 						"workflows": "write"}},
 				ObservedAt: checked,
 				Sync:       &seataccess.SyncResult{At: applied, Outcome: seataccess.OutcomeOK},
-				Tool:       seataccess.ToolLive, Plan: []seataccess.Step{}}}}}}
+				Tool:       seataccess.ToolBuiltin, Plan: []seataccess.Step{}}}}}}
 
 	view, ok := seataccess.ViewOf(answer, "sre", robots, seataccess.ViewQuery{})
 	if !ok {
@@ -52,7 +52,7 @@ func TestALaneViewSaysWhatTheGrantLeavesUnused(t *testing.T) {
 		Holds:    "Contents Read and write, Pull requests Read and write",
 		AppHolds: "Contents Read and write, Pull requests Read and write, Workflows Read and write",
 		Unused:   "Workflows Read and write", Scope: "acme/api", Account: "acme-sre[bot]",
-		Tool: seataccess.ToolLive, CheckedAt: checked, AppliedAt: applied, Outcome: "Applied",
+		Tool: seataccess.ToolBuiltin, CheckedAt: checked, AppliedAt: applied, Outcome: "Applied",
 		Plan: []seataccess.Step{}}
 	if view.Grant != want.Grant || view.Holds != want.Holds || view.AppHolds != want.AppHolds ||
 		view.Unused != want.Unused || view.Scope != want.Scope || view.StatusLabel != want.StatusLabel ||

@@ -147,13 +147,9 @@ func (s Settings) derive(at time.Time) *builder {
 }
 
 // integrationRows derives each integration's claims from its settings. Every
-// integration kind has a row: an integration the engine connects is an
-// account the company holds, or for SSH the servers it declares.
+// integration kind has a row.
 var integrationRows = map[integration.Kind]func(b *builder, c *config.Company){
-	integration.KindJira:       jira,
-	integration.KindConfluence: confluence,
-	integration.KindSSH:        sshHosts,
-	integration.KindAtlassian:  atlassian,
+	integration.KindSSH: sshHosts,
 }
 
 var errNoHost = errors.New("not an address with a host")
@@ -162,14 +158,14 @@ var errNoHost = errors.New("not an address with a host")
 // specific identifier the settings carry, or by the vendor alone where they
 // carry none; id is the vendor's own account id, where the settings carry one.
 func (b *builder) account(where string, vendor atlas.Vendor, name, id, label string,
-	capabilities ...atlas.Capability) (atlas.Ref, bool) {
+	capabilities ...atlas.Capability) {
 	key := string(vendor)
 	if name = strings.TrimSpace(name); name != "" && !b.reference(where, name) {
 		key += "/" + name
 	}
 	r, ok := b.ref(where, atlas.KindAccount, key)
 	if !ok {
-		return r, false
+		return
 	}
 	if b.kind != "" {
 		b.accounts[b.kind] = r
@@ -181,7 +177,6 @@ func (b *builder) account(where string, vendor atlas.Vendor, name, id, label str
 	for _, capability := range capabilities {
 		b.says(where, r, atlas.FactCapability, string(capability))
 	}
-	return r, true
 }
 
 // connection claims the account a connection to an installed module is.
@@ -219,44 +214,6 @@ func hostOf(raw string) string {
 		return ""
 	}
 	return strings.ToLower(u.Hostname())
-}
-
-// atlassianSite claims an Atlassian site the tracker or the knowledge base
-// works in: keyed by its host, and carrying its cloud id, which is what makes
-// Jira and Confluence on one site one account.
-func atlassianSite(b *builder, where, site, cloudID, label string, capability atlas.Capability) {
-	host := hostOf(site)
-	if host == "" {
-		host = strings.ToLower(strings.TrimSpace(cloudID))
-	}
-	if r, ok := b.account(where, atlas.VendorAtlassian, host, cloudID, label, capability); ok {
-		b.says(where, r, atlas.FactSite, site)
-	}
-}
-
-func jira(b *builder, c *config.Company) {
-	if j := c.Integrations.Jira; j != nil {
-		atlassianSite(b, "integrations.jira", j.ShareableBaseURL(), j.CloudID, "Jira", atlas.CapabilityTracker)
-	}
-}
-
-func confluence(b *builder, c *config.Company) {
-	f := c.Integrations.Confluence
-	if f == nil {
-		return
-	}
-	site := f.SiteURL
-	if site == "" {
-		site = f.URL
-	}
-	atlassianSite(b, "integrations.confluence", site, f.CloudID, "Confluence", atlas.CapabilityKnowledge)
-}
-
-func atlassian(b *builder, c *config.Company) {
-	if a := c.Integrations.Atlassian; a != nil {
-		b.account("integrations.atlassian.org_id", atlas.VendorAtlassian, a.OrgID, a.OrgID, "Atlassian",
-			atlas.CapabilityIdentity)
-	}
 }
 
 func sshHosts(b *builder, c *config.Company) {

@@ -3,14 +3,14 @@
 //
 // # What it is for
 //
-// A company running Crewlet needs somewhere to write things down, and until
-// now that somewhere had to be Confluence. This is the first-party
-// alternative, on exactly the terms [internal/worklet] is Worklet's: every
-// change is ONE RECORD on an ordered stream, arbitrated at the broker on the
-// subject of the object it changes and applied into N identical SQL copies
-// with the checkpoint in the same transaction as the rows. It is refused by
-// the config beside an `integrations.confluence` block — pages in two places with nothing keeping
-// them in step is the cache-with-no-invalidation the whole design is against.
+// A company running Crewlet needs somewhere to write things down without having
+// to connect a wiki. This is the engine's own, on exactly the terms
+// [internal/worklet] is Worklet's: every change is ONE RECORD on an ordered
+// stream, arbitrated at the broker on the subject of the object it changes and
+// applied into N identical SQL copies with the checkpoint in the same
+// transaction as the rows. A company has ONE knowledge base (`knowledge.backend`):
+// pages in two places with nothing keeping them in step is the
+// cache-with-no-invalidation the whole design is against.
 //
 // That shape is ADR-0002 — the stream is the write-ahead log, these SQL tables
 // are derived from it — and [internal/statelog] is the record's authority. What
@@ -28,9 +28,9 @@
 //     address and claimed another.
 //   - A BODY HAS A HISTORY. Every save writes an immutable revision, and the
 //     last [RevisionsKept] survive. The head carries a monotonic version, and
-//     a save must state the version it edited — the same rule Confluence's
-//     version+1 and this repo's own /config 409 enforce, because a wiki's
-//     worst failure is silently overwriting somebody's paragraph.
+//     a save must state the version it edited, the rule this repo's own
+//     /config 409 enforces, because a wiki's worst failure is silently
+//     overwriting somebody's paragraph.
 //   - A PAGE IS SEARCHED, not filtered. The applied rows feed the lexical
 //     index in [internal/search], and a published page is what an agent's
 //     "what do we already know about this" reads.

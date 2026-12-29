@@ -44,7 +44,7 @@ func newEngineIn(ctx context.Context, t *testing.T, opts engine.Options) *engine
 		})
 	}
 	if opts.Company == nil {
-		opts.Company = parsedCompany(t, companyDoc)
+		opts.Company = parsedCompany(t, companyDoc) //nolint:contextcheck // read under the test's own context, whatever the engine boots under
 	}
 	e, err := engine.New(ctx, opts)
 	if err != nil {

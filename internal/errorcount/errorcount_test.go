@@ -200,7 +200,7 @@ func TestWhatKeepsComingBackIsFirst(t *testing.T) {
 func TestWhatIsToldAnotherWayIsNotCounted(t *testing.T) {
 	t.Parallel()
 	c, _, logs := on(t)
-	for _, event := range []string{"jira_unavailable", "mcp_server_failed", "turn_abandoned", "dead_lettered",
+	for _, event := range []string{"webhook_no_secret_configured", "mcp_server_failed", "turn_abandoned", "dead_lettered",
 		"tool_panicked", "code_hook_panic", "http: TLS handshake error from 192.0.2.7", "", strings.Repeat("a", 65)} {
 		logs(event, "any", "")
 	}

@@ -1,6 +1,6 @@
 # Tool Skills
 
-Tool Skills are prompt fragments that teach an agent *how to use* a tool or MCP server. Each skill is one page in a dedicated container of the knowledge backend (a Confluence **space**, or a Doclet container), loaded into every node's in-memory `skills.Registry` and kept current by that node's skill sync: a walk of the container at boot and whenever the applied configuration moves it, a read of the one page that changed, and a periodic walk behind both (see [Keeping every node current](#keeping-every-node-current)).
+Tool Skills are prompt fragments that teach an agent *how to use* a tool or MCP server. Each skill is one page in a dedicated container of the knowledge backend (a Doclet container, or a **space** of a module's wiki), loaded into every node's in-memory `skills.Registry` and kept current by that node's skill sync: a walk of the container at boot and whenever the applied configuration moves it, a read of the one page that changed, and a periodic walk behind both (see [Keeping every node current](#keeping-every-node-current)).
 
 **Two tiers:**
 
@@ -26,7 +26,7 @@ The structural half of tool decoupling (phase contracts and builtins not naming 
 ```mermaid
 flowchart TD
     OP["(operator authors / edits)"]
-    KB["Knowledge backend: the Tool Skills container<br/>(Confluence space TS)"]
+    KB["Knowledge backend: the Tool Skills container<br/>(TS)"]
     SYNC["skill sync<br/>(one loop per node)"]
     PEER["every other node's skill sync"]
     REG["skills.Registry<br/>(in-memory, one per node)"]
@@ -46,11 +46,11 @@ flowchart TD
 
 **No code defaults.** The engine ships no skill prose; an empty container gives an empty registry and just the tool catalogue. Operators seed it by publishing markdown: with their own assistant over [`/operator/mcp`](../reference/api-endpoints.md#operatormcp--your-own-assistant) on Doclet, or with `crewlet knowledge import` in any other app (see [below](#operator-workflow)).
 
-**On Doclet the container is a person's to write, never an agent's.** The skills container is one of the two [reserved containers](knowledge-system.md#who-may-write-where), and Doclet's store refuses a seat every write into it (creating, saving or renaming a page, adding, editing or removing a comment), whichever tool asked. A page a seat wrote would be excluded from every search and, declaring a `trigger:`, injected into every seat's phase as an instruction. A person publishing through their own assistant is not refused by that rule, but writing a skill is a configuration change, so it takes **`admin`**, not the `doclet` app: creating, saving, renaming, trashing, restoring or purging a skill page is decided as `pages.skill.write` ([who may write where](knowledge-system.md#who-may-write-where)). On Confluence the question is Confluence's own page permissions.
+**On Doclet the container is a person's to write, never an agent's.** The skills container is one of the two [reserved containers](knowledge-system.md#who-may-write-where), and Doclet's store refuses a seat every write into it (creating, saving or renaming a page, adding, editing or removing a comment), whichever tool asked. A page a seat wrote would be excluded from every search and, declaring a `trigger:`, injected into every seat's phase as an instruction. A person publishing through their own assistant is not refused by that rule, but writing a skill is a configuration change, so it takes **`admin`**, not the `doclet` app: creating, saving, renaming, trashing, restoring or purging a skill page is decided as `pages.skill.write` ([who may write where](knowledge-system.md#who-may-write-where)). In a module's app the question is the app's own page permissions.
 
 **One skill sync per node, reading the single-homed knowledge backend** (see [Knowledge System](knowledge-system.md#the-knowledgesearcher-seam)). A walk and a single-page read apply the same **admission test** (`skills.AdmitPage`): the page lives in the configured container *and* its leading YAML frontmatter declares a `trigger:`. A page with no frontmatter or no trigger is an ordinary page and is skipped quietly; a page that declares a trigger and does not parse is reported (`skill_page_undecodable`) and skipped. A previously admitted page that stops passing (deleted, moved out, or edited into a non-skill) is **dropped**, never left serving its last-good body.
 
-**A page is the registry's identity; a key is what a model asks for.** The registry records what each page holds and derives the key-addressed catalogue from that, so a page whose key was edited leaves nothing behind under the old key, and reading one changed page ends where a walk of the whole container would. Two pages declaring one key are an authoring error: the page with the lower id (on Confluence, the older page) is served on every node, the other is logged as `skill_key_duplicated`, and it takes the key the moment the first page gives it up.
+**A page is the registry's identity; a key is what a model asks for.** The registry records what each page holds and derives the key-addressed catalogue from that, so a page whose key was edited leaves nothing behind under the old key, and reading one changed page ends where a walk of the whole container would. Two pages declaring one key are an authoring error: the page with the lower id is served on every node, the other is logged as `skill_key_duplicated`, and it takes the key the moment the first page gives it up.
 
 ---
 
@@ -61,16 +61,16 @@ Each node runs one sync loop that owns its registry. Everything that can change 
 | What happened | What the node's sync does |
 |---|---|
 | The node boots | Walks the container. On Doclet it first waits until this node's copy of the knowledge base has caught up with its log, because a walk over a lagging copy is a partial set and the registry replaces wholesale. |
-| An apply moves the skills source: a different knowledge backend (connecting or disconnecting Confluence), a different skills container, or a different Confluence instance | **Retires the previous source's skills at once** (`tool_skills_retired`) and walks the new one: the old container's pages are ordinary pages now, and a disconnected wiki's skills describe a stack the company stopped running. A company moved onto Doclet by a revision serves its Doclet skills after the node restarts, because Doclet starts with the node; until then the node logs `tool_skill_source_unreadable`, beside the activation's own [`native_backend_needs_restart`](control-plane.md#a-native-backend-changes-at-a-restart). |
+| An apply moves the skills source: a different knowledge backend, a different skills container, or a connection that reaches another site | **Retires the previous source's skills at once** (`tool_skills_retired`) and walks the new one: the old container's pages are ordinary pages now, and a disconnected wiki's skills describe a stack the company stopped running. A company moved onto Doclet by a revision serves its Doclet skills after the node restarts, because Doclet starts with the node; until then the node logs `tool_skill_source_unreadable`, beside the activation's own [`native_backend_needs_restart`](control-plane.md#a-native-backend-changes-at-a-restart). |
 | An apply turns tool skills off (`knowledge.backend: none`, or `skills_container: ""`) | Retires every skill and walks nothing (`tool_skills_off`). |
-| An apply that leaves the source as it was | Nothing, unless the last walk failed or this node could not read the source until now (a token put back, a Confluence integration that starts this time): an apply is the gesture that fixes a credential, so it walks again. A previously unreadable source is walked even after a walk that succeeded, because page changes that arrived while it was unreadable were dropped. |
-| A Confluence page webhook, on the node that won the delivery | Reads **that page only**, updates it in the registry (`tool_skill_page_synced`), then publishes `tool_skill_page_changed` on the event stream. A page event in any other space costs nothing unless the page currently holds a skill (a page that just moved out of the skills space is announced from the space it moved to). |
+| An apply that leaves the source as it was | Nothing, unless the last walk failed or this node could not read the source until now (a token put back, a connection that works this time): an apply is the gesture that fixes a credential, so it walks again. A previously unreadable source is walked even after a walk that succeeded, because page changes that arrived while it was unreadable were dropped. |
+| A module's event for a page, on the node that won the delivery | Reads **that page only**, updates it in the registry (`tool_skill_page_synced`), then publishes `tool_skill_page_changed` on the event stream. A page event in any other space costs nothing unless the page currently holds a skill (a page that just moved out of the skills space is announced from the space it moved to). |
 | `tool_skill_page_changed` from a peer | Reads that page itself and updates it. Webhook deliveries are a fleet-wide consumer group, so exactly one node parses each one; this broadcast is how every other node hears. A node whose applied company names a different container ignores it. |
-| A Confluence page trashed or deleted | Reads it back like any other change, on the hearing node and every peer, and drops it only on the wiki's answer that the page is gone. A removal is never acted on without that read: a page restored from the trash announces nothing, and a late trash delivery would otherwise drop a skill the wiki still serves until the next periodic walk. |
+| A page trashed or deleted at a module's app | Reads it back like any other change, on the hearing node and every peer, and drops it only on the wiki's answer that the page is gone. A removal is never acted on without that read: a page restored from the trash announces nothing, and a late trash delivery would otherwise drop a skill the wiki still serves until the next periodic walk. |
 | A single-page read fails | Walks the whole container instead (`tool_skill_page_read_failed`), the path that knows how to back off. |
-| On Doclet, this node's pages applier commits a change to a skill page (created, edited into or out of a skill, trashed, restored or purged) | Walks the container (a read of the node's own store) and **announces** it: `tool_skill_page_changed` with `walk: true`, since the applier knows the container moved but not which page. Every node that holds data applies the page log itself; the announcement is for a node that [holds no data](../guides/fleet.md#nodes-that-hold-no-data), which runs no applier and would otherwise hear only on its periodic walk. Several data nodes announce one edit; a hearer coalesces them into one walk. A node whose company moved its skills to Confluence keeps its pages applier running, and a Doclet commit there walks nothing. |
+| On Doclet, this node's pages applier commits a change to a skill page (created, edited into or out of a skill, trashed, restored or purged) | Walks the container (a read of the node's own store) and **announces** it: `tool_skill_page_changed` with `walk: true`, since the applier knows the container moved but not which page. Every node that holds data applies the page log itself; the announcement is for a node that [holds no data](../guides/fleet.md#nodes-that-hold-no-data), which runs no applier and would otherwise hear only on its periodic walk. Several data nodes announce one edit; a hearer coalesces them into one walk. A node whose company moved its skills to a module's wiki keeps its pages applier running, and a Doclet commit there walks nothing. |
 | `tool_skill_page_changed` with `walk: true`, on a node that holds no data | Walks the container through a data node, which answers only once its own copy answers requests: level with its logs, or drained and close to their ends. |
-| Every 10 minutes, with a fifth of that as jitter either way | Walks the container. This bounds everything the event path misses (a broadcast not heard, a webhook never delivered, and changes no subscribed Confluence event names: a page moved into or out of the space, a page restored from the trash) at 12 minutes, the longest a jittered interval can be. |
+| Every 10 minutes, with a fifth of that as jitter either way | Walks the container. This bounds everything the event path misses (a broadcast not heard, a webhook never delivered, and changes no event of the module names, such as a page moved into or out of the space or restored from the trash) at 12 minutes, the longest a jittered interval can be. |
 | A walk fails | Keeps what the registry held, logs `tool_skill_sync_failed` (with `attempt` and `retry_in`), and retries after 5 seconds, doubling per consecutive failure up to the 10-minute interval. A source that stays broken costs one walk per interval, like a healthy one. |
 
 A single-page update and a walk cannot disagree about a page, so the periodic walk never moves guidance under a seat that already read it; it only catches up what the event path missed.
@@ -134,12 +134,12 @@ trigger:
 trigger:
   any_of:
     - tool: search_knowledge
-    - tool: confluence_search
+    - tool: get_page
 
-# Composite: only when an agent has both atlassian AND github
+# Composite: only when an agent has both sentry AND github
 trigger:
   all_of:
-    - mcp_server: atlassian
+    - mcp_server: sentry
     - mcp_server: github
 ```
 
@@ -154,24 +154,22 @@ Both caps are enforced at file-parse and registry-load time, a small defence aga
 
 ## Skill variables
 
-A skill body is the same text for every company, but some guidance needs a per-org *fact*, canonically the org's tracker/knowledge-base base URL, so an agent shares a human-clickable link instead of what its tools hand back (`mcp-atlassian` under `cloud_id` auth returns `api.atlassian.com/ex/…` gateway URLs colleagues can't open, and a tool result's `self` link is a REST endpoint).
+A skill body is the same text for every company, but some guidance needs a per-org *fact*, canonically the org's tracker/knowledge-base base URL, so an agent shares a human-clickable link instead of what its tools hand back (a tool's result often links to the app's REST API, which a colleague can't open).
 
 A skill writes `${name}` where it needs an operator-supplied value, and the founder sets the value once in `company.yaml`:
 
 ```yaml
 skill_variables:
-  jira_base_url: "https://nimbus.atlassian.net"          # values support ${ENV}
-  confluence_base_url: "https://nimbus.atlassian.net/wiki"
+  tracker_base_url: "https://tracker.example.com"          # values support ${ENV}
+  wiki_base_url: "https://wiki.example.com"
 ```
 
-A link rule for a company on Jira and Confluence (the bundled `platform_mentions` skill links to Worklet, Doclet and Chatlet's rooms instead, through `${crewlet_base_url}`, described below):
+A link rule for a company whose tracker and wiki are connected apps (the bundled `platform_mentions` skill links to Worklet, Doclet and Chatlet's rooms instead, through `${crewlet_base_url}`, described below):
 
 ```markdown
-- **Work item:** `${jira_base_url}/browse/{ISSUE-KEY}`
-- **Page:** `${confluence_base_url}/spaces/{SPACE}/pages/{page-id}`
+- **Work item:** `${tracker_base_url}/browse/{ISSUE-KEY}`
+- **Page:** `${wiki_base_url}/spaces/{SPACE}/pages/{page-id}`
 ```
-
-(See [Confluence](../integrations/confluence.md#mcp-server-agents-control-confluence) / [Jira](../integrations/jira.md) for where each base comes from.)
 
 The engine substitutes variables at **render time**, wherever a skill's `summary` / `title` / `body` reaches the LLM: the per-phase catalogue, the `load_tool_skill` result, and the required-skill block message. The rule lives in the skill page; only the *value* comes from config. `skill_variables` is generic: the same mechanism serves a repo base URL, a support email, a runbook root, or any per-org fact.
 
@@ -182,9 +180,9 @@ The engine substitutes variables at **render time**, wherever a skill's `summary
 - A variable that resolves to empty (unset `${ENV}`) is dropped, so its `${name}` renders literally: visibly broken, never a silently malformed value.
 - Since no operator reads a prompt, the registry also emits a `skill_variable_unresolved` **warning** whenever a registered skill references a `${name}` missing from the map, checked when a walk or single-page update registers a skill and re-checked for every skill on each config apply.
 
-**What this is and is not.** Skill variables are *enforced-reading* guidance: the required-skill guard guarantees the rule and the correct base URL are in context before the agent can post, but the engine does **not** rewrite MCP tool results (content-mangling middleware around a tool stack it stays agnostic to). If your MCP server itself returns unshareable links (e.g. `mcp-atlassian` under `cloud_id` auth builds every result link from the gateway `CONFLUENCE_URL`), fix that in the server; the prompt-layer rule remains as defense-in-depth and covers links the agent *composes* itself (Jira `browse` links are always composed: Jira tool results only carry REST self-links).
+**What this is and is not.** Skill variables are *enforced-reading* guidance: the required-skill guard guarantees the rule and the correct base URL are in context before the agent can post, but the engine does **not** rewrite MCP tool results (content-mangling middleware around a tool stack it stays agnostic to). If your MCP server itself returns unshareable links, fix that in the server; the prompt-layer rule remains as defense-in-depth and covers links the agent *composes* itself.
 
-**Trust + secrets.** Values are set by the Tier-B config operator; a Confluence skill author (lower trust) can only *reference* keys, and an undeclared reference renders inert. Resolved values render into prompts, the durable event store and the dashboard, so treat a `skill_variables` value like a `policies` or `backstory` string: **do not reference secrets.** The map is an explicit allowlist of values the operator deliberately exposes.
+**Trust + secrets.** Values are set by the Tier-B config operator; a skill's author in a wiki (lower trust) can only *reference* keys, and an undeclared reference renders inert. Resolved values render into prompts, the durable event store and the dashboard, so treat a `skill_variables` value like a `policies` or `backstory` string: **do not reference secrets.** The map is an explicit allowlist of values the operator deliberately exposes.
 
 `skill_variables` is **company-wide** and hot-reloadable: changing a value on `PUT /config` re-renders every skill on the next turn.
 
@@ -316,7 +314,7 @@ An enforced skill costs one extra tool round plus the body tokens, only in sessi
 
 ### Publish
 
-In Doclet your own assistant writes the pages ([Publishing knowledge docs](knowledge-system.md#on-doclet-your-own-assistant)). In Confluence or a module's app a running node does:
+In Doclet your own assistant writes the pages ([Publishing knowledge docs](knowledge-system.md#on-doclet-your-own-assistant)). In a module's app a running node does:
 
 ```
 crewlet knowledge import ./skills
@@ -354,11 +352,7 @@ It prints the skills in the container and names each page that has a `trigger:` 
 
 A page is YAML frontmatter (edit to change `key`, `trigger`, `phases`, `title`) followed by the guidance body (edit to change prose). The skill sync parses the YAML and flattens the body HTML to plain text for the LLM; bullets and headings lose formatting. For exact source fidelity keep the `.md` files in version control and re-run the import; an existing page is updated in place.
 
-Each synced skill records its page in `skills.Skill.SourcePageID` (the registry's identity for the skill) and `SourcePageVersion` (provenance; a text that an edit changes, Confluence's page version for one, and empty on a backend without one).
-
-### Confluence
-
-A skill page is a leading YAML frontmatter `code` **macro** plus the markdown body as Confluence storage XHTML. A walk lists every page in the space (`Client.PagesIn`, which pages to exhaustion and refuses a space too large to be a skills container) and decodes the macro back into frontmatter (`confluence.DecodeSkillPage`); a single-page read does the same for one page id and reports the space the page lives in now. The auto-generated space home page and other non-skill content declare no trigger, so admission skips them. The `crewlet-skill` label is the importer's provenance marker, read only by `-prune`; a hand-written skill page loads without it.
+Each synced skill records its page in `skills.Skill.SourcePageID` (the registry's identity for the skill) and `SourcePageVersion` (provenance; a text that an edit changes, empty on a backend without one).
 
 ### A module's wiki
 
@@ -377,7 +371,7 @@ Tag the release, then wait for the checks.
 
 - A walk lists the space and reads only the pages whose version is another than before. A space of more than 1,000 pages, or one that the program can't list, is a walk that failed.
 - A page longer than 64 KiB is not handed over, and is logged as `skill_page_too_long`.
-- Where the module's file has an event for a page that was written, moved or removed, the page is read back at once, as after a Confluence webhook. Without one the periodic walk finds it.
+- Where the module's file has an event for a page that was written, moved or removed, the page is read back at once. Without one the periodic walk finds it.
 - Events in that space wake nobody.
 
 ---
@@ -403,10 +397,10 @@ The container is also **excluded from notification routing**. Its webhooks still
 | Knowledge backend unreachable | A walk that cannot enumerate the container completely replaces nothing (a partial walk must not delete skills): the registry keeps what it holds (empty at boot) and the node logs `tool_skill_sync_failed` with the attempt number and retry time. Retries start at 5 seconds (a wiki's API may come up seconds after the engine; also covers rate limits) and double to the 10-minute walk interval. Applying the configuration again retries at once. |
 | Webhook lost, or a page moved or restored (events the engine does not subscribe to) | Every node's periodic walk catches up within 12 minutes. `crewlet knowledge resync` is **a read-only diagnostic**; see [Drift recovery](#drift-recovery). |
 | A node misses a peer's `tool_skill_page_changed` (a broker reconnect, or `tool_skill_nudge_unavailable` at boot) | It converges on its periodic walk; the nodes that heard the webhook or broadcast already have the change. |
-| This node cannot read the skills source | Logged as `tool_skill_source_unreadable` with the reason: no `integrations.confluence.token` (the skills space is read with the organization's credential), a Confluence integration that did not start, or a revision that moved the company onto Doclet after this node's native runtime started without it (the runtime starts at the node's first company, so the change needs a restart, which the activation said with [`native_backend_needs_restart`](control-plane.md#a-native-backend-changes-at-a-restart)). The node keeps serving what it last read (nothing, if never read) and walks nothing until an apply or restart fixes the reason; that apply walks at once. |
+| This node cannot read the skills source | Logged as `tool_skill_source_unreadable` with the reason: the connection that `knowledge.backend` names can't be read (the skills space is read with the company's credential), or a revision that moved the company onto Doclet after this node's native runtime started without it (the runtime starts at the node's first company, so the change needs a restart, which the activation said with [`native_backend_needs_restart`](control-plane.md#a-native-backend-changes-at-a-restart)). The node keeps serving what it last read (nothing, if never read) and walks nothing until an apply or restart fixes the reason; that apply walks at once. |
 | Skill body over the 32 KB cap | The page is skipped with `skill_page_undecodable`, naming the page and the cap; other skills load normally. |
 | Page is missing the leading YAML frontmatter block, or its frontmatter names no trigger | Not a skill: skipped without a warning as an ordinary page, and a page that was a skill is dropped from the registry. A page that declares a trigger and does not parse is logged as `skill_page_undecodable` and dropped the same way. |
-| Two pages declare the same key | The lower id (on Confluence, the older page) is served on every node, and `skill_key_duplicated` names both. Give the shadowed page its own key or remove it. |
+| Two pages declare the same key | The lower id is served on every node, and `skill_key_duplicated` names both. Give the shadowed page its own key or remove it. |
 | Misauthored skill body | Degrades every agent on the matching tool/MCP surface on the next webhook tick. Roll back with the app's page history, or publish the source again with `crewlet knowledge import`. |
 | Chronic `phase.tool_skill_blocked` events on one skill | The model keeps trying the tool before loading the required skill. Recovery works (the block message names the key) but each block wastes a round: rewrite the catalogue `summary` so the load happens proactively, or narrow the `trigger` if over-scoped. |
 | Required skill on a surface without `load_tool_skill` | The guard is not armed for that session, rather than soft-locking it. Execute always carries the loader, so this affects the reviewer (no domain tools to gate). |

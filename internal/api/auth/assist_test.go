@@ -431,7 +431,7 @@ func TestAnAssistGrantIsRefusedTheGuardedEdges(t *testing.T) {
 	for _, path := range []string{
 		"/auth/session", "/auth/login", "/auth/logout", "/auth/invite/x", "/auth/token",
 		auth.SocketPath, "/ws/", operator.MCPPath, "/operator/mcp/x", "/mcp/token/x",
-		"/otlp/v1/traces", "/webhooks/jira", "/assistant/conversations",
+		"/otlp/v1/traces", "/webhooks/desk", "/assistant/conversations",
 		"/assistant/proposals/x/approve", "/assistant",
 	} {
 		resp := rig.do(g, get(path))
@@ -673,7 +673,7 @@ func TestAnAssistGrantOverTheWireIsRefused(t *testing.T) {
 	if !strings.HasPrefix(bearer, "Bearer "+iam.AssistBearerPrefix) {
 		t.Fatalf("the dispatched request carried %q", bearer)
 	}
-	for _, path := range []string{"/agents", "/health", "/webhooks/jira", "/assistant/conversations"} {
+	for _, path := range []string{"/agents", "/health", "/webhooks/desk", "/assistant/conversations"} {
 		r := httptest.NewRequest(http.MethodGet, path, nil)
 		r.Header.Set("Authorization", bearer)
 		rec := httptest.NewRecorder()

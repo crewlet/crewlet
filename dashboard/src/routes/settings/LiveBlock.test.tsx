@@ -3,7 +3,7 @@
  * is made once when the form opens.
  */
 
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { LiveBlock, mintsFirst, useMintFirst } from "./LiveBlock.tsx";
 import type { SetupRequirement } from "~/contract/setup.ts";
@@ -22,6 +22,7 @@ function stubFetch(handler: (path: string, body: Record<string, unknown>) => Res
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -169,4 +170,33 @@ test("a module's text is listed empty and shown once its program wrote it", asyn
   expect(screen.getByText("Writing this block…")).toBeTruthy();
   await eventually(() => expect(document.body.textContent).toContain("trust acme"));
   expect(screen.queryByText("Writing this block…")).toBeNull();
+});
+
+// WHAT A MODULE'S PROGRAM WRITES waits for the program, which a node readies once. Mutation:
+// say that the block cannot be drawn.
+test("a block is asked for again until its program is ready", async () => {
+  vi.useFakeTimers();
+  let asked = 0;
+  stubFetch(() =>
+    ++asked < 2
+      ? engineJson({ error: "module_not_ready" }, 503, { "Retry-After": "1" })
+      : new Response(
+          JSON.stringify({ public: { text: "IDENTITY=acme", language: "sh", live: true } }),
+          { status: 200 },
+        ),
+  );
+  render(
+    <LiveBlock
+      kind="cloud"
+      field="federation_key"
+      view={{ text: "", language: "sh", live: true }}
+      typed={{}}
+    />,
+  );
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(asked).toBe(1);
+  expect(screen.getByText("Writing this block…")).toBeTruthy();
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(asked).toBe(2);
+  expect(document.body.textContent).toContain("IDENTITY=acme");
 });

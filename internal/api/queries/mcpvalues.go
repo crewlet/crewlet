@@ -23,19 +23,17 @@ type MCPValueState struct {
 	// As is `header` for a remote server, `env` for a local one.
 	Key string            `json:"key"`
 	As  config.MCPValueAs `json:"as"`
-	// Variable is the one variable the value reads, "" for a literal,
-	// several, or a per-agent binding at the server's level.
+	// Variable is the one variable the value reads, "" for a literal or
+	// several.
 	Variable string `json:"variable"`
 	// Set is whether the store holds every variable it reads (a literal
-	// is set; a per-agent binding is not, at the server's level).
+	// is set).
 	Set bool `json:"set"`
 	// StoredAt and StoredBy are the variable's row's, null for none.
 	StoredAt *time.Time `json:"stored_at"`
 	StoredBy *string    `json:"stored_by"`
 	// Optional is whether `optional_keys` names it.
 	Optional bool `json:"optional"`
-	// BoundBy is the integration handing it to each agent, or null.
-	BoundBy *string `json:"bound_by"`
 }
 
 // MCPValuesOf is keys against the store's rows (never opened). Always a list.
@@ -47,13 +45,7 @@ func MCPValuesOf(keys []config.MCPValueKey, rows []secrets.Record) []MCPValueSta
 	out := make([]MCPValueState, 0, len(keys))
 	for _, key := range keys {
 		state := MCPValueState{Key: key.Key, As: key.As, Variable: key.Variable, Optional: key.Optional}
-		if key.BoundBy != "" {
-			bound := key.BoundBy
-			state.BoundBy = &bound
-		}
-		boundHere := key.BoundBy != "" && len(key.Reads) == 0
-		state.Set = !boundHere &&
-			!slices.ContainsFunc(key.Reads, func(name string) bool { _, ok := held[name]; return !ok })
+		state.Set = !slices.ContainsFunc(key.Reads, func(name string) bool { _, ok := held[name]; return !ok })
 		if row, ok := held[key.Variable]; ok && key.Variable != "" {
 			at, by := row.UpdatedAt.UTC(), row.UpdatedBy
 			state.StoredAt, state.StoredBy = &at, &by

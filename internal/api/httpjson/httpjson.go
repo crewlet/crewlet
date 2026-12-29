@@ -286,6 +286,12 @@ const (
 	// work" is an answer a person acts on.
 	CodeUnavailable Code = "unavailable"
 
+	// CodeModuleNotReady is a question for an installed module's program that has not begun
+	// on this node: the program is still being compiled, which each node does once, or others
+	// have what the node keeps for programs. The Retry-After is there, since waiting is all it
+	// takes. DISTINCT FROM CodeUnavailable, for a form that asks again by itself and says so.
+	CodeModuleNotReady Code = "module_not_ready"
+
 	// CodeIdentityUnavailable is a request this node could not decide WHO made,
 	// because the identity estate could not be read.
 	//
@@ -374,20 +380,13 @@ const (
 	CodeSurfaceBusy Code = "surface_busy"
 
 	// CodeNoSeatAccess is an integration with no per-agent access to set: one this
-	// build manages no per-agent account on, or Jira and Confluence by their own
-	// names (agents hold one Atlassian account each, set on `atlassian`).
+	// build manages no per-agent account on.
 	CodeNoSeatAccess Code = "no_seat_access"
 	// CodeAccessNotOffered is an agent's access the vendor does not offer on that
 	// integration; the detail names the lane, the value and what is offered.
 	CodeAccessNotOffered Code = "access_not_offered"
 	// CodeSeatStillOn is an account removal asked while the agent is still on there.
 	CodeSeatStillOn Code = "seat_still_on"
-	// CodeCredentialExternal is a rotation asked of a credential handed in from
-	// outside Crewlet, which the engine binds and never writes.
-	CodeCredentialExternal Code = "credential_external"
-	// CodeAccessExternal is a remove or turn back on asked of an agent's account
-	// managed outside Crewlet.
-	CodeAccessExternal Code = "access_external"
 )
 
 // The configuration set: `/config`'s refusals, and those `/setup` shares with it
@@ -746,10 +745,6 @@ const (
 	// alone does not clear it, so no Retry-After.
 	CodeStoreFull Code = "store_full"
 
-	// CodeVendorForbidden is a vendor refusing the credential the engine
-	// minted for the seat, which lacks the permission the tool needs.
-	CodeVendorForbidden Code = "vendor_forbidden"
-
 	// THE ACT ROUTE'S OWN (`POST /operator/act/{tool}`, the dashboard's write
 	// transport), about the request rather than the tool.
 
@@ -782,6 +777,10 @@ const (
 	// did not answer for. 503 with a Retry-After: it clears when the store answers.
 	// The objects are the log's, never the body's.
 	CodeObjectsUnreachable Code = "objects_unreachable"
+	// CodeObjectsMoved is a backup that ran on as the company's files began to move
+	// to another object store. 503 with a Retry-After: the next one copies each file
+	// by itself.
+	CodeObjectsMoved Code = "objects_moved"
 	// CodeBackupRunning is a backup asked for while another runs here. 409.
 	CodeBackupRunning Code = "backup_running"
 	// CodeLimitReached is a write refused at a limit whatever runs the engine
@@ -1071,10 +1070,10 @@ const (
 	// [CodeUnavailable], as elsewhere.
 
 	// CodeInvalidSignature is a delivery whose credential did not verify (an HMAC
-	// signature, a shared token, a Forge invocation token), or one to a per-seat
-	// route naming a seat with no app here: the same answer, since a code of its own
-	// would be a roster of which handles have one. 401. The log says which check
-	// failed; the body never does, as somebody probing would read it.
+	// signature, a shared token), or one to a per-seat route naming a seat with
+	// no app here: the same answer, since a code of its own would be a roster of
+	// which handles have one. 401. The log says which check failed; the body
+	// never does, as somebody probing would read it.
 	CodeInvalidSignature Code = "invalid_signature"
 	// CodeNoWebhookSecret is a route with no secret to verify against. 503 with a
 	// Retry-After sized to a person editing the configuration, so the sender holds
@@ -1550,8 +1549,6 @@ var codes = map[Code]string{
 	CodeStoreFull: "The company's file store has no room left, so nothing was " +
 		"stored. An operator has to make room for it; sending it again changes " +
 		"nothing until then.",
-	CodeVendorForbidden: "The service refused: the access the engine holds for it " +
-		"does not include this. An administrator can grant it in the agent's access.",
 	CodeUnknownTool: "This engine does not support that change. It may be " +
 		"running a different version. Reload the page.",
 	CodeReadOnlyTool: "That is a read, and this route only makes changes. Ask " +
@@ -1572,6 +1569,10 @@ var codes = map[Code]string{
 		"store did not answer for some of the company's files, so nothing in " +
 		"that directory counts as a backup. The hint says where to look; take " +
 		"the backup again once the store answers.",
+	CodeObjectsMoved: "The backup did not finish because the company's files " +
+		"began to move to another object store while it was taken, so nothing in " +
+		"that directory counts as a backup. Take it again: the next one copies " +
+		"each file by itself.",
 	CodeBackupRunning: "A backup is already running on this node. Take this " +
 		"one once it finishes.",
 	CodeLimitReached: "This would go past a limit set for this company. Make room " +
@@ -1775,6 +1776,7 @@ var codes = map[Code]string{
 		"The detail names the field.",
 	CodeInvalidInput: "One of the values was not accepted, and nothing was " +
 		"saved. The detail names the value and what it may be.",
+	CodeModuleNotReady: "This integration is still getting ready on this server. Try again in a moment.",
 	CodeSurfaceBusy: "Something else is writing to this integration right now. " +
 		"Try again in a moment; nothing was changed.",
 	CodeNoSeatAccess: "This integration has no access to set per agent. The " +
@@ -1783,10 +1785,6 @@ var codes = map[Code]string{
 		"integration, so nothing was saved. The detail names what it offers.",
 	CodeSeatStillOn: "Turn the agent off on this integration before removing " +
 		"its account. Nothing was removed.",
-	CodeCredentialExternal: "This credential was provided from outside Crewlet, so " +
-		"Crewlet does not rotate it. Rotate it where it was issued.",
-	CodeAccessExternal: "This agent's account is managed outside Crewlet, so Crewlet " +
-		"does not remove it or turn it back on. Change it at the vendor.",
 
 	CodeNoActiveRevision: "No company is active on this node yet. Import one " +
 		"first. The detail says how.",

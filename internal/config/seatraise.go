@@ -60,12 +60,6 @@ type OrgRaise struct {
 // `integrations.<lane>.<field>`.
 func (r OrgRaise) Field() string { return "integrations." + r.Lane + "." + r.Name }
 
-// seatLevelFields is every field of a seat block that says its level. A lane's
-// are read together: Confluence holds a space role or space permissions.
-var seatLevelFields = []string{
-	"level", "project_role", "space_role", "operations",
-}
-
 // absence is what an empty list of a seat block reaches.
 type absence int
 
@@ -80,12 +74,6 @@ const (
 // what its absence reaches. A list missing here is a raise whatever changes in
 // it, and TestEveryListOfASeatBlockSaysWhatItsAbsenceReaches fails.
 var seatListAbsence = map[string]absence{
-	// Every project or space the company names, once a role is held there.
-	"jira.projects":     reachesEverything,
-	"confluence.spaces": reachesEverything,
-	// Product access only, the least the lane gives.
-	"confluence.operations": reachesNothing,
-
 	"ssh.hosts": reachesNothing,
 }
 
@@ -155,7 +143,6 @@ func raisedAt(c *Company, was, is *Role, lane string) []OrgRaise {
 		then = reflect.Zero(now.Type())
 	}
 	var out []OrgRaise
-	level := false
 	for i := range now.NumField() {
 		field := now.Type().Field(i)
 		name := jsonName(field)
@@ -163,12 +150,10 @@ func raisedAt(c *Company, was, is *Role, lane string) []OrgRaise {
 			bytes.Equal(encodeFields(then.Field(i).Interface()), encodeFields(now.Field(i).Interface())) {
 			continue
 		}
-		kind, more := raisedField(was, is, lane, name, then.Field(i), now.Field(i))
-		if !more || kind == RaiseLevel && level {
-			continue
+		kind, more := raisedField(was, is, lane, name)
+		if more {
+			out = append(out, OrgRaise{Kind: kind, Name: name})
 		}
-		level = level || kind == RaiseLevel
-		out = append(out, OrgRaise{Kind: kind, Name: name})
 	}
 	return out
 }
@@ -212,7 +197,7 @@ func raisedPart(d *module.Definition, was, is RoleConnection) []OrgRaise {
 	}
 	// WHAT AN EMPTY SCOPE REACHES is the module's to say, so of one that was not read
 	// every other scope is more.
-	if !slices.Equal(was.Scope, is.Scope) && (d == nil || widens("", empty, was.Scope, is.Scope)) {
+	if !slices.Equal(was.Scope, is.Scope) && (d == nil || widens(empty, was.Scope, is.Scope)) {
 		out = append(out, OrgRaise{Kind: RaiseScope, Name: "scope"})
 	}
 	if grantsMore(was.Grants, is.Grants) {
@@ -241,33 +226,15 @@ func saysNothing(block reflect.Value) bool {
 	return true
 }
 
-// raisedField is what kind of setting the field name is, and whether then
-// becoming now, which differ, raises it.
-func raisedField(was, is *Role, lane, name string, then, now reflect.Value) (OrgRaiseKind, bool) {
-	if slices.Contains(seatLevelFields, name) {
+// raisedField is what kind of setting the field name is, and whether what is says
+// of it, which differs from what was said, raises it.
+func raisedField(was, is *Role, lane, name string) (OrgRaiseKind, bool) {
+	if name == "level" {
 		return RaiseLevel, levelRaised(was, is, lane)
 	}
 	if key, scope := is.SeatScope(lane); key == name {
 		_, held := was.SeatScope(lane)
-		// NO ROLE IS HELD ANYWHERE, so an empty list there reaches nothing: a
-		// Jira or Confluence seat lowered to product access only.
-		if len(scope) == 0 && is.productAccessOnly(lane) {
-			return RaiseScope, false
-		}
-		return RaiseScope, scopeRaised(lane, name, held, scope)
-	}
-	switch now := now.Interface().(type) {
-	case map[string]PermissionLevel:
-		held, _ := then.Interface().(map[string]PermissionLevel)
-		return RaisePermission, permissionsMore(held, now)
-	case []SeatGrant:
-		held, _ := then.Interface().([]SeatGrant)
-		return RaiseGrant, grantsMore(held, now)
-	case bool:
-		// WHAT A SEAT REACHES BESIDE ITS LIST, given when true.
-		if name == "business_resources" || name == "team_resources" {
-			return RaiseScope, now
-		}
+		return RaiseScope, widens(seatListAbsence[lane+"."+name], held, scope)
 	}
 	return RaiseSetting, true
 }
@@ -295,14 +262,9 @@ func grantsMore(held, now []SeatGrant) bool {
 	})
 }
 
-// scopeRaised reports whether a scope of held becoming now reaches more, each
-// entry spelled as the lane's vendor matches it.
-func scopeRaised(lane, name string, held, now []string) bool {
-	return widens(lane, seatListAbsence[lane+"."+name], held, now)
-}
-
-// widens is [scopeRaised] for a list whose absence reaches what empty says.
-func widens(lane string, empty absence, held, now []string) bool {
+// widens reports whether a scope of held becoming now reaches more, for a list
+// whose absence reaches what empty says.
+func widens(empty absence, held, now []string) bool {
 	switch empty {
 	case reachesNothing:
 	case reachesEverything:
@@ -317,28 +279,18 @@ func widens(lane string, empty absence, held, now []string) bool {
 	}
 	return slices.ContainsFunc(now, func(entry string) bool {
 		return !slices.ContainsFunc(held, func(h string) bool {
-			return SeatScopeKey(lane, h) == SeatScopeKey(lane, entry)
+			return SeatScopeKey(h) == SeatScopeKey(entry)
 		})
 	})
 }
 
+// SeatScopeKey is one entry of a seat's scope as two are compared: trimmed, and
+// otherwise as written, since what else a vendor takes for one is not known.
+func SeatScopeKey(entry string) string { return strings.TrimSpace(entry) }
+
 // levelRaised reports whether the level is holds at lane, which differs from
 // the one was holds, cannot be shown to be lower.
 func levelRaised(was, is *Role, lane string) bool {
-	switch lane {
-	case "jira":
-		// A PROJECT ROLE is what each project's permission scheme makes of it,
-		// so only holding none is less than holding another.
-		return !is.productAccessOnly(lane)
-	case "confluence":
-		w, i := orZero(was.Integrations.Confluence), orZero(is.Integrations.Confluence)
-		if role := strings.TrimSpace(i.SpaceRole); role != "" {
-			return role != strings.TrimSpace(w.SpaceRole)
-		}
-		return slices.ContainsFunc(i.Operations, func(op string) bool {
-			return !slices.Contains(w.Operations, op)
-		})
-	}
 	order := seatLevels(lane)
 	held, now := slices.Index(order, was.seatLevel(lane)), slices.Index(order, is.seatLevel(lane))
 	return held < 0 || now < 0 || now > held
@@ -368,19 +320,6 @@ func (r *Role) seatLevel(lane string) string {
 	return level
 }
 
-// productAccessOnly reports a Jira or Confluence seat that holds no role and no
-// permission of its own, the least either lane gives.
-func (r *Role) productAccessOnly(lane string) bool {
-	switch lane {
-	case "jira":
-		return strings.TrimSpace(orZero(r.Integrations.Jira).ProjectRole) == ""
-	case "confluence":
-		b := orZero(r.Integrations.Confluence)
-		return strings.TrimSpace(b.SpaceRole) == "" && len(b.Operations) == 0
-	}
-	return false
-}
-
 // seatBlock is r's block for lane, found by its key so a lane adds no row here,
 // and the zero Value where r holds none.
 func (r *Role) seatBlock(lane string) reflect.Value {
@@ -402,13 +341,4 @@ func emptyField(v reflect.Value) bool {
 	default:
 		return v.IsZero()
 	}
-}
-
-// orZero is what p points at, or nothing said where it is nil.
-func orZero[T any](p *T) T {
-	if p == nil {
-		var zero T
-		return zero
-	}
-	return *p
 }

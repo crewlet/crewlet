@@ -9,10 +9,7 @@
  * two servers offer counted once) and whether it is over `tool_budget`. The
  * page adds nothing up and compares nothing with the budget.
  *
- * A SERVER AN INTEGRATION SIGNS IN FOR IS READ, NOT WRITTEN, here: its agents
- * are the ones turned on at the integration, decided on that integration's
- * Agents tab. Every other server's grant is edited on its own Access tab, one
- * press away.
+ * A server's grant is edited on its own Access tab, one press away.
  */
 
 import { useMemo } from "react";
@@ -76,20 +73,9 @@ function Cell({ agent, server }: { agent: McpAgentTools; server: McpMemberServer
   );
 }
 
-/** Who is over the tool budget, and where an integration's agents are chosen. */
-function AgentsNotes({
-  agents,
-  budget,
-  servers,
-}: {
-  agents: readonly McpAgentTools[];
-  budget: number;
-  servers: readonly McpMemberServerStatus[];
-}) {
+/** Who is over the tool budget. */
+function AgentsNotes({ agents, budget }: { agents: readonly McpAgentTools[]; budget: number }) {
   const over = agents.filter((a) => a.over_budget);
-  const managed = servers.filter((s) =>
-    agents.some((a) => a.servers.some((x) => x.server === s.name && x.reason === "integration")),
-  );
   return (
     <>
       {over.length > 0 ? (
@@ -101,22 +87,6 @@ function AgentsNotes({
           {over.length === 1 ? "it does" : "they do"} not need on the servers below, or narrow who
           reaches the busiest servers. Built-in tools are not counted.
         </Callout>
-      ) : null}
-      {managed.length > 0 ? (
-        <Text as="p" variant="caption" tone="secondary">
-          The agents of{" "}
-          {managed.map((s, i) => (
-            <span key={s.name}>
-              {i > 0 ? (i === managed.length - 1 ? " and " : ", ") : ""}
-              <a className="t-link" href={accessHref(s.name)}>
-                {s.title}
-              </a>
-            </span>
-          ))}{" "}
-          are the ones turned on at{" "}
-          {managed.length === 1 ? "its integration" : "their integrations"}. Every other server's
-          grant is on its own Access tab.
-        </Text>
       ) : null}
     </>
   );
@@ -215,7 +185,7 @@ export function AgentsView({ data }: { data: McpData }) {
   const agent = answer.agents.find((a) => a.seat === chosen) ?? null;
   return (
     <div className="mcp-page">
-      <AgentsNotes agents={answer.agents} budget={answer.tool_budget} servers={data.servers} />
+      <AgentsNotes agents={answer.agents} budget={answer.tool_budget} />
       <Card padding="none">
         <Card.Header count={answer.agents.length || undefined}>
           <Card.Title>Agents by server</Card.Title>

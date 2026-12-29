@@ -68,6 +68,7 @@ import {
 } from "@crewlethq/ui";
 import { marked, paths, Problems, withProblems } from "~/ui/Problems.tsx";
 import { VerdictResult } from "./VerdictResult.tsx";
+import { untilReady } from "./untilReady.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupConsentSignIn } from "~/contract/setup.ts";
 import { isWholeReference } from "~/lib/references.ts";
@@ -75,7 +76,6 @@ import { asSentence, listed } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { useSecretNames } from "~/lib/useSecretNames.ts";
 import type {
-  SetupCaution,
   SetupRequirement,
   SetupRequirementKind,
   SetupSeatState,
@@ -113,8 +113,6 @@ interface Submitted {
   wrote_secrets?: string[];
   reloaded?: boolean;
   state?: SetupToolState;
-  /** The Forge relay refuses this product's events until a field changes. */
-  forge_held?: string;
 }
 
 /**
@@ -252,14 +250,6 @@ export function exampleIn(r: SetupRequirement): string | undefined {
 /** The root font size in px, which the layout's rem split is read in. */
 function remPx(): number {
   return Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-}
-
-/** The risks a form's tools warn of, once each (two surfaces of one tool may say the same). */
-export function cautionsOf(sections: SetupSection[]): SetupCaution[] {
-  const seen = new Set<string>();
-  return sections
-    .map((section) => section.tool.caution)
-    .filter((c): c is SetupCaution => !!c && !seen.has(c.title) && !!seen.add(c.title));
 }
 
 /**
@@ -436,56 +426,12 @@ export const HELD = "••••••••••••••••";
 /** What an empty needed answer says under its field. */
 const NEEDED = "Fill this in to continue.";
 
-/** A surface whose place the company document gives to something else (`held_by`). */
-export interface HeldSurface {
-  /** What a person calls the surface. */
-  name: string;
-  as: SetupToolState["held_as"];
-  /** What a person calls the service or the app that has its place. */
-  by: string;
-}
-
-export function heldSurface(section: { name: string; tool: SetupToolState }): HeldSurface {
-  const { held_as, held_by, held_by_title } = section.tool;
-  return { name: section.name, as: held_as, by: held_by_title ?? held_by ?? "Another app" };
-}
-
-/** What each surface that can be held is to the company, and what two of them would split. */
-const HELD_AS: Readonly<Record<NonNullable<SetupToolState["held_as"]>, readonly [string, string]>> =
-  {
-    knowledge: ["knowledge base", "pages"],
-    tracker: ["work tracker", "work"],
-  };
-
-/** What holds a surface's place, which the engine refuses to run beside it. */
-export function heldReason({ name, as, by }: HeldSurface): string {
-  if (!as) return `${by} has ${name}'s place in this company.`;
-  const [what, split] = HELD_AS[as];
-  return (
-    `${by} is this company's ${what}, so ${name} cannot run beside it: ` +
-    `the two would split its ${split} between them.`
-  );
-}
-
-/** Why a surface is not on the form, said above the fields that are. */
-export function heldWords(surface: HeldSurface): string {
-  return `${surface.name} is left out. ${heldReason(surface)} Configuration changes this.`;
-}
-
 /**
- * How a field's value is addressed in this form.
- *
- * SCOPED TO ITS SECTION, because a field NAME is not unique across a tool:
- * Jira and Confluence both declare `url`, and they are different addresses.
- * Keyed on the name alone, the second section's value overwrote the first's,
- * so the Jira site input showed the Confluence address and saving would have
- * written it into Jira's block.
- *
- * A shared value is the exception and keeps the bare name, which is exactly
- * what makes one input feed every section that declares it.
+ * How a field's value is addressed in this form: scoped to its section, because
+ * a field NAME is not unique across a tool and its agents.
  */
 function valueKey(section: SetupSection, r: SetupRequirement): string {
-  return r.shared ? r.field : `${sectionKey(section)}:${r.field}`;
+  return `${sectionKey(section)}:${r.field}`;
 }
 
 /** A section's identity: the vendor, plus the seat when there is one. */
@@ -524,7 +470,7 @@ function requirementsOf(
 
 /** One engine surface inside a tool's dialog. */
 export interface SetupSection {
-  /** The surface's own name: Jira, Confluence, the Forge relay. */
+  /** The surface's own name, or the agent's in its section. */
   name: string;
   tool: SetupToolState;
   /**
@@ -536,7 +482,7 @@ export interface SetupSection {
 }
 
 export function SetupForm({
-  sections: offered,
+  sections,
   title,
   head,
   stepsOpen,
@@ -549,11 +495,9 @@ export function SetupForm({
   onKeyMade = onDone,
 }: {
   /**
-   * The surfaces this tool is made of. Usually one; Atlassian is three,
-   * because a company thinks in Atlassian and the engine reaches it over
-   * Jira, Confluence and the Forge relay. Each section submits to its own
-   * vendor block, which is what keeps every write atomic on the thing it
-   * changes.
+   * The surfaces this tool is made of, usually one. Each section submits to
+   * its own vendor block, which is what keeps every write atomic on the thing
+   * it changes.
    */
   sections: SetupSection[];
   /** The tool's own name, which the catalogue has and the API does not. */
@@ -601,11 +545,6 @@ export function SetupForm({
   const waiting = useWaiting();
   const toast = useToast();
   const headingId = useId();
-  // A SURFACE THE DOCUMENT GIVES TO A CREWLET SERVICE IS NOT ON THE FORM: its
-  // block cannot be written beside that service, so it is said once instead
-  // of drawn, submitted and refused (`held_by`).
-  const held = useMemo(() => offered.filter((s) => s.tool.held_by), [offered]);
-  const sections = useMemo(() => offered.filter((s) => !s.tool.held_by), [offered]);
   // THE NAMES THIS COMPANY HOLDS, so typing `$` in any box offers them.
   const { names: secretNames, refresh: refreshSecrets } = useSecretNames();
   // CONNECTING is "no section here is configured yet". It no longer decides
@@ -632,8 +571,7 @@ export function SetupForm({
   // WHOSE THE FORM IS, in its heading and in what a save says.
   const called = alone ? `${alone.name} on ${title}` : title;
 
-  // What each section OWNS, before a shared value is folded into the first
-  // section that asks for it.
+  // What each section asks.
   const ownBy = useMemo(() => {
     const out = new Map<string, SetupRequirement[]>();
     for (const section of sections) {
@@ -646,43 +584,7 @@ export function SetupForm({
     return out;
   }, [sections]);
 
-  // ASKED ONCE. A shared value belongs to the tool rather than to one of its
-  // surfaces, so it is rendered by ONE section and dropped from the rest, and
-  // it is SUBMITTED to all of them, which is what payloadFor reads ownBy for.
-  //
-  // THE LAST SECTION THAT DECLARES IT, not the first, which is what decides
-  // where it lands on the form. Claimed by the first, Atlassian's account
-  // email and API token rendered inside Jira and pushed the Confluence site
-  // below them, so the two site addresses (one question, asked twice) were
-  // split by two fields belonging to neither. A value several surfaces share
-  // reads as the tool's own once it follows the surfaces rather than
-  // interrupting the first of them.
-  //
-  // Atlassian asked for the account email, the API token, the cloud id and
-  // the link address twice, under two headings, in one dialog. That is one
-  // question with two inputs, and two inputs eventually hold two answers.
-  const shownBy = useMemo(() => {
-    const out = new Map<string, SetupRequirement[]>();
-    const claimed = new Set<string>();
-    // BACKWARDS to claim, forwards to render: the map keeps the sections'
-    // own order, so only which section owns a shared field changes.
-    for (const section of [...sections].reverse()) {
-      const key = sectionKey(section);
-      out.set(
-        key,
-        (ownBy.get(key) ?? []).filter((r) => {
-          if (!r.shared) return true;
-          if (claimed.has(r.field)) return false;
-          claimed.add(r.field);
-          return true;
-        }),
-      );
-    }
-    return new Map(
-      sections.map((section) => [sectionKey(section), out.get(sectionKey(section)) ?? []]),
-    );
-  }, [sections, ownBy]);
-  const shown = useMemo(() => [...shownBy.values()].flat(), [shownBy]);
+  const shown = useMemo(() => [...ownBy.values()].flat(), [ownBy]);
 
   // ONE INTRO PER DISTINCT SENTENCE: two surfaces of one tool each carry
   // their own summary.
@@ -695,7 +597,6 @@ export function SetupForm({
   // THE ONE RISK EACH TOOL'S CREDENTIAL CARRIES, said above the first field
   // rather than under the field it is about, where it was one more sentence
   // in a paragraph nobody finished.
-  const cautions = useMemo(() => (alone ? [] : cautionsOf(sections)), [sections, alone]);
   // WHAT TO DO AT THE APP FIRST, from the one surface that says it.
   const steps = useMemo(() => {
     const all = agent
@@ -786,11 +687,11 @@ export function SetupForm({
     () =>
       sections
         .map((section) => {
-          const own = shownBy.get(sectionKey(section)) ?? [];
+          const own = ownBy.get(sectionKey(section)) ?? [];
           return { section, ...splitFields(own, answeredIn(section, own)) };
         })
         .filter((g) => g.connect.length > 0 || g.more.length > 0),
-    [sections, shownBy, answeredIn],
+    [sections, ownBy, answeredIn],
   );
   const folded = useMemo(
     () => grouped.flatMap(({ section, more }) => more.map((r) => ({ section, r }))),
@@ -870,7 +771,23 @@ export function SetupForm({
   };
   const [error, setError] = useState("");
   // WHAT THE APP SAID about the value in each credential box, by value key.
-  const [verdicts, setVerdicts] = useState<Record<string, SetupVerdict | "checking">>({});
+  const [verdicts, setVerdicts] = useState<Record<string, SetupVerdict | Testing>>({});
+  // THE CHECK EACH ANSWER IS WAITED FOR FROM, by value key: typing over what one was
+  // sent with, or closing the form, lets go of it.
+  const checking = useRef(new Map<string, symbol>());
+  useEffect(() => {
+    const all = checking.current;
+    return () => all.clear();
+  }, []);
+  // Whether a save waits for the module's program, which is getting ready ([untilReady]).
+  const [savesLater, setSavesLater] = useState(false);
+  const closed = useRef(false);
+  useEffect(() => {
+    closed.current = false;
+    return () => {
+      closed.current = true;
+    };
+  }, []);
   // AN ANSWER IS BROUGHT IN VIEW WITH THE BUTTONS under it, which it moves down.
   const [tested, setTested] = useState(0);
   const footRef = useRef<HTMLDivElement>(null);
@@ -943,12 +860,12 @@ export function SetupForm({
   // cheap version to reach for.
   const editable = useCallback(
     (section: SetupSection, r: SetupRequirement) => {
-      const own = shownBy.get(sectionKey(section)) ?? [];
+      const own = ownBy.get(sectionKey(section)) ?? [];
       // A STEP AT THE VENDOR: the form shows it and holds no value for it.
       if (atVendor(r.kind)) return false;
       return publicView(r) === undefined && shownField(r, answeredIn(section, own));
     },
-    [shownBy, answeredIn],
+    [ownBy, answeredIn],
   );
 
   // WHAT IS OPEN, for the assistant: every field the form shows, a
@@ -961,7 +878,7 @@ export function SetupForm({
     value: values,
     fields: setupDraftFields(
       sections.flatMap((section) =>
-        (shownBy.get(sectionKey(section)) ?? [])
+        (ownBy.get(sectionKey(section)) ?? [])
           .filter((r) => editable(section, r))
           .map((r) => ({ key: valueKey(section, r), r })),
       ),
@@ -1023,6 +940,7 @@ export function SetupForm({
     // in its section: typing over any of it makes the verdict one about something
     // no longer in the box.
     const stale = (ownBy.get(sectionKey(section)) ?? []).map((o) => valueKey(section, o));
+    for (const k of stale) checking.current.delete(k);
     setVerdicts((was) => {
       if (!stale.some((k) => k in was)) return was;
       const next = { ...was };
@@ -1034,7 +952,7 @@ export function SetupForm({
   /** Every requirement on the form, with the section it is answered in and its value key. */
   function onForm(): { section: SetupSection; r: SetupRequirement; key: string }[] {
     return sections.flatMap((section) =>
-      (shownBy.get(sectionKey(section)) ?? [])
+      (ownBy.get(sectionKey(section)) ?? [])
         .filter((r) => editable(section, r))
         .map((r) => ({ section, r, key: valueKey(section, r) })),
     );
@@ -1223,20 +1141,22 @@ export function SetupForm({
     }
     try {
       let rotated = false;
-      const held: string[] = [];
       const answers: { section: SetupSection; state?: SetupToolState }[] = [];
       for (const { section, body } of work) {
-        const saved = await rest.request(
-          "POST",
-          `/setup/integrations/${pathSegment(section.tool.key)}/inputs`,
-          {
-            ...(to ? { query: to } : {}),
-            body: { ...body, ...(section.seat ? { seat: section.seat } : {}) },
+        const saved = await untilReady(
+          () =>
+            rest.request("POST", `/setup/integrations/${pathSegment(section.tool.key)}/inputs`, {
+              ...(to ? { query: to } : {}),
+              body: { ...body, ...(section.seat ? { seat: section.seat } : {}) },
+            }),
+          () => {
+            setSavesLater(!closed.current);
+            return !closed.current;
           },
         );
+        setSavesLater(false);
         const answer = saved.body as Submitted;
         rotated = rotated || answer.reloaded === true;
-        if (answer.forge_held) held.push(answer.forge_held);
         answers.push({ section, state: answer.state });
       }
       // A SAVE ENDS WHAT ASK CREWLET POINTED AT on this form, and lets go of
@@ -1273,8 +1193,8 @@ export function SetupForm({
       const connected = next === null && (connecting || finished);
       // WHAT THE BUTTON SAID. The title and the button already branch on
       // `connecting` — "a title reading Connect over a Save button is the
-      // wrong promise" — and the toast did not, so a dialog headed "Atlassian
-      // settings", submitted with Save, confirmed with "Atlassian connected".
+      // wrong promise" — and the toast did not, so a dialog headed "SSH
+      // settings", submitted with Save, confirmed with "SSH connected".
       toast.ok(
         rotated
           ? `${title} credentials rotated and republished`
@@ -1286,17 +1206,6 @@ export function SetupForm({
               ? `Settings saved for ${called}`
               : `${title} settings saved`,
       );
-      // A SAVE THAT LEAVES THE FORGE RELAY REFUSING says so while the form is
-      // still in view, naming the field, and stays until dismissed: every
-      // event refused meanwhile is lost.
-      if (held.length > 0) {
-        toast.show({
-          variant: "warning",
-          title: "Forge events are refused",
-          message: held.map((sentence) => `${sentence}.`).join(" "),
-          duration: 0,
-        });
-      }
       if (next === null) {
         onClose();
         return;
@@ -1353,6 +1262,7 @@ export function SetupForm({
         revealNamedBy(placed.rest);
       }
     } finally {
+      setSavesLater(false);
       setBusy(false);
     }
   }
@@ -1409,14 +1319,6 @@ export function SetupForm({
               <SetupStepsSheet steps={steps} fill={stepFill} resolveUrl={stepUrl} />
             )}
           </div>
-          {/* ONE FORM OVER THE WHOLE TOOL.
-          Atlassian is Jira and Confluence, and it rendered as two blocks
-          under two headings, each with its own intro and its own "More
-          settings" fold — which is the config's shape, not the product's. A
-          person connecting Atlassian is connecting one thing, and this is
-          one form: the surfaces are what the ENGINE talks to, and a reader
-          filling in a site address does not need to know which of the two
-          config blocks it lands in. */}
           <div className="int-form">
             {rotate !== undefined && !connecting && (
               <Callout variant="warning">
@@ -1434,16 +1336,6 @@ export function SetupForm({
               </p>
             ))}
             <NeedsFirst steps={steps} />
-            {cautions.map((caution) => (
-              <Callout key={caution.title} variant="warning" title={caution.title}>
-                {caution.body}
-              </Callout>
-            ))}
-            {held.map((section) => (
-              <Callout key={sectionKey(section) + ":held"} variant="neutral">
-                <span>{heldWords(heldSurface(section))}</span>
-              </Callout>
-            ))}
             {manual.map((section) => (
               // THE LINK MARK RATHER THAN THE NEUTRAL TONE'S INFO GLYPH: what this
               // strip carries IS an address, and the glyph is the half of the
@@ -1526,13 +1418,22 @@ export function SetupForm({
       <div ref={footRef} className="int-setup-foot">
         {checks.map(({ section, key }) => {
           const verdict = verdicts[key];
-          return verdict === undefined || verdict === "checking" ? null : (
+          return verdict === undefined || isTesting(verdict) ? null : (
             <div key={key} className="int-setup-tested">
               {checks.length > 1 && <h4 className="t-label">{section.name}</h4>}
               <VerdictResult verdict={verdict} />
             </div>
           );
         })}
+        {(savesLater || checks.some(({ key }) => verdicts[key] === "getting ready")) && (
+          <Callout
+            variant="neutral"
+            title={`${title} is still getting ready on this server`}
+            live="polite"
+          >
+            {savesLater ? "It is saved" : "The test goes on"} by itself as soon as it is ready.
+          </Callout>
+        )}
         <div className="int-setup-actions">
           {checks.length > 0 && (
             <div className="int-setup-test">
@@ -1542,7 +1443,7 @@ export function SetupForm({
                   blocked: checkBlocked(r, missingFor(section, r)),
                   run: () => void check(section, r),
                 }))}
-                testing={checks.some(({ key }) => verdicts[key] === "checking")}
+                testing={checks.some(({ key }) => isTesting(verdicts[key]))}
               />
             </div>
           )}
@@ -1569,50 +1470,19 @@ export function SetupForm({
     </form>
   );
 
-  /**
-   * The value key a `{field}` reference in one requirement's text resolves
-   * through.
-   *
-   * IT FOLLOWS THE REFERENCED FIELD, not the referring one. This used to
-   * build the key from the section plus the name with `shared` forced off,
-   * which is right only while a template names a field in its own section:
-   * Jira's site address cites `{org_id}`, and that value is asked once for
-   * the whole of Atlassian and lives under the bare name, so the forced key
-   * looked up `jira:org_id`, found nothing, and dropped the link every time.
-   *
-   * The section is still tried FIRST, because a field name is not unique
-   * across a tool: Jira and Confluence both declare `url` and they are
-   * different addresses.
-   */
+  /** The requirement a `{field}` reference in a section's words names. */
   function siblingOf(section: SetupSection, field: string): SetupRequirement | undefined {
-    const here = (ownBy.get(sectionKey(section)) ?? []).find((r) => r.field === field);
-    if (here) return here;
-    for (const [, reqs] of ownBy) {
-      const shared = reqs.find((r) => r.field === field && r.shared);
-      if (shared) return shared;
-    }
-    return undefined;
+    return (ownBy.get(sectionKey(section)) ?? []).find((r) => r.field === field);
   }
 
+  /** The value key that reference resolves through. */
   function refKey(section: SetupSection, field: string): string {
-    const here = (ownBy.get(sectionKey(section)) ?? []).find((r) => r.field === field);
-    if (here) return valueKey(section, here);
-    for (const [, reqs] of ownBy) {
-      const shared = reqs.find((r) => r.field === field && r.shared);
-      if (shared) return shared.field;
-    }
     return `${sectionKey(section)}:${field}`;
   }
 
   /** What the engine reads for a field this company has left blank. */
   function defaultOf(section: SetupSection, field: string): string {
-    for (const [key, reqs] of ownBy) {
-      const found = reqs.find(
-        (r) => r.field === field && (key === sectionKey(section) || r.shared),
-      );
-      if (found) return found.default ?? "";
-    }
-    return "";
+    return siblingOf(section, field)?.default ?? "";
   }
 
   /** What a place in a section's words is filled with: what the box holds, else the field's default. */
@@ -1623,8 +1493,8 @@ export function SetupForm({
 
   /**
    * What a place in an address is filled with. WHAT IS TYPED WINS, so the link
-   * follows the box. But a reference is not an address: `${ATLASSIAN_ORG_ID}`
-   * names the organization rather than being it, so the path takes what the
+   * follows the box. But a reference is not an address: `${ACCOUNT_ID}`
+   * names the account rather than being it, so the path takes what the
    * engine reads for it.
    */
   function addressed(section: SetupSection, field: string, settled?: string): string {
@@ -1896,24 +1766,34 @@ export function SetupForm({
       const v = (values[valueKey(section, other)] ?? "").trim();
       if (v !== "") typed[other.field] = v;
     }
+    const mine = Symbol(key);
+    const wanted = () => checking.current.get(key) === mine;
+    checking.current.set(key, mine);
     setVerdicts((was) => ({ ...was, [key]: "checking" }));
     try {
-      const checked = await rest.request(
-        "POST",
-        `/setup/integrations/${pathSegment(section.tool.key)}/verify`,
-        {
-          ...(to ? { query: to } : {}),
-          body: {
-            field: r.field,
-            value,
-            ...(section.seat ? { seat: section.seat } : {}),
-            ...(Object.keys(typed).length > 0 ? { values: typed } : {}),
-          },
+      const checked = await untilReady(
+        () =>
+          rest.request("POST", `/setup/integrations/${pathSegment(section.tool.key)}/verify`, {
+            ...(to ? { query: to } : {}),
+            body: {
+              field: r.field,
+              value,
+              ...(section.seat ? { seat: section.seat } : {}),
+              ...(Object.keys(typed).length > 0 ? { values: typed } : {}),
+            },
+          }),
+        () => {
+          if (!wanted()) return false;
+          setVerdicts((was) => ({ ...was, [key]: "getting ready" }));
+          setTested((n) => n + 1);
+          return true;
         },
       );
+      if (!wanted()) return;
       const answer = checked.body as SetupVerdict;
       setVerdicts((was) => ({ ...was, [key]: answer }));
     } catch (err) {
+      if (!wanted()) return;
       // THE CHECK DID NOT RUN, which is not the app refusing the key: a
       // request the engine turned away (a ${NAME} that names no secret, a
       // field the check needs left empty) says why and claims nothing, and
@@ -1941,6 +1821,13 @@ export function SetupForm({
     }
     setTested((n) => n + 1);
   }
+}
+
+/** A check that has no answer yet: it is asked, or waits for the module's program ([untilReady]). */
+type Testing = "checking" | "getting ready";
+
+function isTesting(v: SetupVerdict | Testing | undefined): v is Testing {
+  return typeof v === "string";
 }
 
 /**

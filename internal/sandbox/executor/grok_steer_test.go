@@ -75,7 +75,7 @@ func grokReachesTheBridgesTool(t *testing.T) {
 	}, executor.Session{ID: "s"}, p); err != nil {
 		t.Fatalf("WriteConfig: %v", err)
 	}
-	settings, _ := box.ReadFile(t.Context(), p.GrokConfig())
+	settings, _ := box.ReadFile(t.Context(), p.LaunchedSettings())
 	raw, _ := box.ReadFile(t.Context(), p.GrokTakeConfig())
 	var take struct{ Endpoint, Tool, Notes string }
 	if err := json.Unmarshal(raw, &take); err != nil || take.Endpoint != endpoint || take.Tool != mcpbridge.SteerTool ||

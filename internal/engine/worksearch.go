@@ -89,7 +89,7 @@ func WorkSearcher(e *Engine) builtin.WorkSearcher {
 // what the startup builds the index over: a function so
 // TestTheIndexFollowsEitherNativeBackend reaches it without a whole company.
 // It follows the tracker's backend as well as the wiki's, and no further: a
-// company on Jira has no `tracker_tasks` worth walking, and a walk over a
+// company on a connected tracker has no `tracker_tasks` worth walking, and a walk over a
 // table its backend never fills cycles a cursor over nothing on every tick.
 //
 // CHAT IS NEVER ONE OF THEM: a conversation has an index of its own

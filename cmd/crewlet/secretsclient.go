@@ -176,7 +176,7 @@ func (c *secretsClient) Set(ctx context.Context, name, value string, _ secrets.A
 // node stamps the author, as on [secretsClient.Set], and its answer for a
 // batch names none, since it is the caller's own credential.
 func (c *secretsClient) SetMany(ctx context.Context, values map[string]string, _ secrets.Author,
-	_ secrets.Source, _ time.Time, deferReload bool) (storedSecret, error) {
+	_ secrets.Source, _ time.Time) (storedSecret, error) {
 
 	if len(values) > secretsapi.MaxRevealNames {
 		return storedSecret{}, fmt.Errorf("%d values, and one write stores at most %d",
@@ -187,11 +187,7 @@ func (c *secretsClient) SetMany(ctx context.Context, values map[string]string, _
 			return storedSecret{}, fmt.Errorf("%s: %w", name, err)
 		}
 	}
-	body := map[string]any{"values": values}
-	if deferReload {
-		body["defer_reload"] = true
-	}
-	raw, err := json.Marshal(body)
+	raw, err := json.Marshal(map[string]any{"values": values})
 	if err != nil {
 		return storedSecret{}, err
 	}
@@ -436,8 +432,7 @@ func (c *secretsClient) refusal(status int, path string, header http.Header, raw
 	case status == http.StatusNotFound && body.Error == "not_found":
 		// THE SENTINEL, so a caller can tell "no such secret" from
 		// "the node refused". `secrets get` prints one and reports the
-		// other, and the provisioning sink treats absence as a value to
-		// mint rather than as a failure to abort on.
+		// other.
 		return fmt.Errorf("%w: %s", secrets.ErrNotFound,
 			strings.TrimPrefix(strings.SplitN(path, "?", 2)[0], "/secrets/"))
 	case status == http.StatusNotFound:
@@ -476,21 +471,4 @@ func refusedTheToken(err error) bool {
 	var refusal *nodeRefusal
 	return errors.As(err, &refusal) && refusal.Code != string(httpjson.CodeWriteOnly) &&
 		(refusal.Status == http.StatusUnauthorized || refusal.Status == http.StatusForbidden)
-}
-
-// Reload re-activates the company the node runs, unchanged (`POST
-// /config/reload`): what a provisioning run that sealed its values with the
-// re-activation deferred sends once at its end, so the running company reads
-// them. It seals nothing, so a value rotated meanwhile is never overwritten.
-func (c *secretsClient) Reload(ctx context.Context, summary string) (*configapi.Reloaded, error) {
-	var answer struct {
-		RevisionID string `json:"revision_id"`
-		Epoch      int64  `json:"epoch"`
-	}
-	if err := c.callWith(ctx, http.MethodPost, "/config/reload", "",
-		http.Header{"X-Summary": {summary}}, nil, &answer, maxRowAnswerBytes,
-		"no answer about one re-activation is this long"); err != nil {
-		return nil, err
-	}
-	return &configapi.Reloaded{RevisionID: answer.RevisionID, Epoch: answer.Epoch}, nil
 }

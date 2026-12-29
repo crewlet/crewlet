@@ -195,6 +195,36 @@ func TestAPassEndsWithTheRecordItBeganAt(t *testing.T) {
 	})
 }
 
+// NO PASS BEGINS WHILE THIS NODE DOESN'T REACH EACH STORE: it would fail, and the next one come only minutes later. The look says which one it is and
+// why, and the first after it opens begins one.
+//
+// Mutations: begin it all the same; look at the one that the files go into alone; say nothing of it.
+func TestNoPassBeginsWithAStoreOutOfReach(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		m, mover := newMoving(t, "b, a (closed)", 1)
+		reached := m.kept
+		out := objstore.Place{Name: "it", Backend: m.from, Shut: errors.New("access denied")}
+		for at, kept := range map[string]objstore.Kept{
+			"where they go":        {In: out, Also: reached.Also, Version: reached.Version},
+			"where they come from": {In: reached.In, Also: []objstore.Place{out}, Version: reached.Version},
+		} {
+			m.kept = kept
+			is, err := mover.Look(t.Context(), entry("b"))
+			synctest.Wait()
+			if err != nil || !strings.Contains(is.Waits, "(it): access denied") || is.Report != nil || m.to.waits.Load() != 0 || m.changed != 0 {
+				t.Errorf("without the store %s: %+v, %v, and %d copies are under way", at, is, err, m.to.waits.Load())
+			}
+		}
+		m.kept = reached
+		is, err := mover.Look(t.Context(), entry("b"))
+		if synctest.Wait(); err != nil || is.Waits != "" || m.to.waits.Load() != 1 {
+			t.Errorf("with each in reach: %+v, %v, and %d copies are under way", is, err, m.to.waits.Load())
+		}
+		mover.End()
+	})
+}
+
 // outrun is a record that somebody else always writes first.
 type outrun struct{ move.Records }
 
