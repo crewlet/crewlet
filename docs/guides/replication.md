@@ -125,7 +125,8 @@ Whether that record is this very write's or an earlier try's is told by what it
 says. Only where it says exactly what this write decided does the answer carry
 what was decided, an item's key for instance, and does the write's own caller go
 on with it, a question's run for instance. An earlier try's is read back from
-the rows once they hold it, and `pending` until then.
+the rows once they hold it, and `pending` until then. A record that the broker
+itself calls a duplicate is taken for an earlier try's without that comparison.
 
 A gesture made of **several** records in order (a cross-project move, a merge of
 duplicates, a dependency with its mirror, a subtree's removal or restore) treats

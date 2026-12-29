@@ -1215,7 +1215,8 @@ const (
 
 // stored is whether the record that the ledger holds the operation at is the one THIS CALL decided
 // ([Result.Collapsed]), payload being what it appended: the acknowledged one, or after a lost acknowledgement
-// one that says exactly that. Two tries that say the same decided the same. One that can't be read isn't known to.
+// one that says exactly that. One that can't be read isn't known to. TWO TRIES THAT SAY THE SAME would both be told
+// so. In practice none do: a record carries created_at, its own call's clock in nanoseconds.
 func (p *Publisher) stored(ctx context.Context, held, at Position, landed landing, payload []byte) bool {
 	switch landed {
 	case landedOwn:
