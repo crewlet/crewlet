@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -165,19 +166,20 @@ func TestARecordAtTheTransportsCeilingIsReadThroughALeafItsLinkUp(t *testing.T) 
 	}
 }
 
-// trimmedBetween is a client on which a log's records below upTo are trimmed as
-// its leader is asked for one: between a probe of it and the read the probe led to.
+// trimmedBetween is a client that has a log's records trimmed as one is read by its
+// position: between a probe of it and the read the probe led to.
 type trimmedBetween struct {
 	jetstream.JetStream
-	log  jetstream.Stream
-	upTo uint64
+	trim func(context.Context) error
 }
 
-func (s trimmedBetween) RequestWithContext(ctx context.Context, subject string, data []byte) (*nats.Msg, error) {
-	if err := s.log.Purge(ctx, jetstream.WithPurgeSequence(s.upTo)); err != nil {
-		return nil, err
+func (c trimmedBetween) RequestWithContext(ctx context.Context, subject string, req []byte) (*nats.Msg, error) {
+	if strings.Contains(subject, ".STREAM.MSG.GET.") {
+		if err := c.trim(ctx); err != nil {
+			return nil, err
+		}
 	}
-	return s.Conn().RequestWithContext(ctx, subject, data)
+	return c.Conn().RequestWithContext(ctx, subject, req)
 }
 
 // A RECORD GONE SINCE ITS PROBE IS PROBED AGAIN, NEVER LOOKED PAST: what follows it
@@ -211,7 +213,9 @@ func TestARecordGoneSinceItsProbeBringsNoLargerOneAcrossALeafsLink(t *testing.T)
 	if err != nil {
 		t.Fatalf("append the large one: %v", err)
 	}
-	if log.leader, err = jsapi.NewLeader(trimmedBetween{JetStream: q.js, log: log.stream, upTo: large}, spec.Name); err != nil {
+	log.leader, err = jsapi.NewLeader(trimmedBetween{JetStream: q.js,
+		trim: func(ctx context.Context) error { return log.Purge(ctx, large) }}, spec.Name)
+	if err != nil {
 		t.Fatal(err)
 	}
 	before := leafLink(t, member)

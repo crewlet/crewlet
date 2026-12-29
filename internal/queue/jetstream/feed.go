@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/backoff"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -296,16 +297,13 @@ func (f *feed) create(ctx context.Context, start uint64) (jetstream.Consumer, er
 
 // streamBorn is the stream's identity, ADR-0083's one reading of it
 // ([statelog.StreamCreatedAt]): fixed for the stream's life, a snapshot
-// restore included, and new when it is deleted and created again. A read
-// ([askRead]).
+// restore included, and new when it is deleted and created again.
 func (f *feed) streamBorn(ctx context.Context) (time.Time, error) {
-	stream, err := askRead(ctx, f.q, func(ctx context.Context) (jetstream.Stream, error) {
-		return f.q.js.Stream(ctx, f.stream)
-	})
+	set, err := jsapi.SettingsOf(ctx, f.q.provisioning(), f.q.js, f.stream)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("read stream %s: %w", f.stream, f.q.brokerFailed(ctx, err))
 	}
-	return statelog.StreamCreatedAt(stream.CachedInfo())
+	return statelog.StreamCreatedAt(&jetstream.StreamInfo{Config: set.Config, Created: set.Created})
 }
 
 // take hands one delivery of generation gen to the handler, after the Gap

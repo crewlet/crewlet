@@ -4,7 +4,7 @@ package statelog_test
 // TestTheStreamInstantWalkJudgesAKnownTree: paths relative to the tree's root,
 // read as this module's own packages, against the real NATS packages.
 var streamInstantFixture = map[string]string{
-	// THE TWO READERS, recognised and allowed by their functions: another one of the same file isn't.
+	// THE THREE READERS, recognised and allowed by their functions: another one of the same file isn't.
 	"internal/statelog/identity.go": `package statelog
 
 import (
@@ -34,6 +34,28 @@ import (
 func copiesIn(s server.StreamDetail) time.Time { return s.Created }
 
 func besideTheCopies(s server.StreamDetail) time.Time { return s.Created }
+`,
+
+	"internal/queue/jetstream/feed.go": `package jetstream
+
+import (
+	"time"
+
+	"github.com/crewlet/crewlet/internal/jsapi"
+)
+
+type feed struct{}
+
+func (f *feed) streamBorn(set jsapi.Settings) time.Time { return set.Created }
+
+func (f *feed) besideTheFeed(set jsapi.Settings) time.Time { return set.Created }
+`,
+
+	"internal/jsapi/settings.go": `package jsapi
+
+import "time"
+
+type Settings struct{ Created time.Time }
 `,
 
 	// EVERY SHAPE A READER TAKES, the three this rule was written after first,
@@ -272,10 +294,11 @@ func inTestdata(info *jetstream.StreamInfo) { _ = info.Created }
 }
 
 // streamInstantFixtureHits is every read of a stream's instant the fixture
-// holds outside the two readers, as "package.declaration: owner".
+// holds outside the three readers, as "package.declaration: owner".
 var streamInstantFixtureHits = []string{
 	"internal/statelog.besideTheReader: jetstream.StreamInfo",
 	"internal/shortcopy.besideTheCopies: server.StreamDetail",
+	"internal/queue/jetstream.feed.besideTheFeed: jsapi.Settings",
 	"internal/readers.domainLog.stats: jetstream.StreamInfo",
 	"internal/readers.syncer.checkIdentity: jetstream.StreamInfo",
 	"internal/readers.readLog: jetstream.StreamInfo",

@@ -3,10 +3,12 @@ package kv
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -247,10 +249,12 @@ type readSignals struct {
 	read chan<- struct{}
 }
 
-func (r readSignals) Stream(ctx context.Context, name string) (jetstream.Stream, error) {
-	stream, err := r.JetStream.Stream(ctx, name)
-	r.read <- struct{}{}
-	return stream, err
+func (r readSignals) RequestWithContext(ctx context.Context, subject string, req []byte) (*nats.Msg, error) {
+	reply, err := r.Conn().RequestWithContext(ctx, subject, req)
+	if strings.Contains(subject, ".STREAM.INFO.") {
+		r.read <- struct{}{}
+	}
+	return reply, err
 }
 
 // THE VIEW STOPS WHEN NOTHING JUDGES A GATE, AND STARTS AGAIN WHEN SOMETHING

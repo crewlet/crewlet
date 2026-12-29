@@ -195,7 +195,7 @@ func (c *Connection) tried(answer *ask.CompanyAnswer, err error) (setup.Verdict,
 	}
 	partly := false
 	for _, f := range answer.Found {
-		details = append(details, setup.Warning{Title: unstopped(f.Said) + ".", Action: c.todo(f.Remedy) + "."})
+		details = append(details, setup.Warning{Title: unstopped(f.Said) + ".", Action: c.todo(f.Remedy) + ".", ActionURL: f.URL})
 		// WHAT THE PASS WOULD NOT CALL READY IS NOT "WORKS" HERE: a key that is refused
 		// beside one that is taken, or a right that is short.
 		phase, _ := f.Kind.Verdict()
@@ -257,7 +257,7 @@ func (c *Connection) undecided(why string) setup.Verdict {
 // no is a program's word that the vendor won't.
 func (c *Connection) no(r *ask.Refused) setup.Verdict {
 	return setup.Refused(c.Module.Title+" does not work with this.",
-		setup.Warning{Title: unstopped(r.Said) + ".", Action: c.fix(r.Remedy) + "."})
+		setup.Warning{Title: unstopped(r.Said) + ".", Action: c.fix(r.Remedy) + ".", ActionURL: r.URL})
 }
 
 // triedAs is [Connection.tried] for the form of an agent, of whose account the program
