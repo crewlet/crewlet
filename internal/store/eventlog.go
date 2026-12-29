@@ -275,9 +275,11 @@ type ListQuery struct {
 	TraceID  string
 	Actor    string
 
-	// HideEmailActors leaves the rows of turns that held emails out of a list
-	// that Actor narrows. Whoever may not read those emails is not told who
-	// wrote them, and a filter that answered would tell them.
+	// HideEmailActors has Actor find the rows of turns that held emails by who
+	// they are shown as without their words, which is their source
+	// ([EventRecord.WithoutEmailWords]): the agent's own are found by its role,
+	// and none by who wrote an email, which a reader who may not read those
+	// emails is not told by a filter either.
 	HideEmailActors bool
 
 	// MeetID selects the events of one meet, by the meet id every meet event
@@ -955,7 +957,14 @@ func (q ListQuery) predicate(floorAt time.Time) (from string, where []string, ar
 	addEq("source", q.Source)
 	addEq("category", q.Category)
 	addEq("trace_id", q.TraceID)
-	addEq("actor", q.Actor)
+	if q.Actor != "" && q.HideEmailActors {
+		// TWO HALVES, each naming the column it goes by, so that each seeks its index.
+		emails := emailsExpr(col)
+		where = append(where, "("+col("actor")+" = ? AND NOT "+emails+" OR "+col("source")+" = ? AND "+emails+")")
+		args = append(args, q.Actor, q.Actor)
+	} else {
+		addEq("actor", q.Actor)
+	}
 	addEq("agent_id", q.AgentID)
 	addEq("turn_id", q.TurnID)
 	addIndexed("work_key", q.WorkKey)
@@ -978,9 +987,6 @@ func (q ListQuery) predicate(floorAt time.Time) (from string, where []string, ar
 		}
 		where = append(where, expr)
 		args = append(args, failedArgs...)
-	}
-	if q.Actor != "" && q.HideEmailActors {
-		where = append(where, "NOT "+emailsExpr(col))
 	}
 	if q.Marked {
 		// A LITERAL, which is its partial index's own predicate: see addIndexed.

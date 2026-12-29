@@ -89,6 +89,8 @@ func emailedTrail(t *testing.T) queries.Sources {
 				AgentID: id.String(), Emails: held, Tags: store.ExtractTags(raw), Payload: raw}
 			if kind == (types.ExternalNotification{}).EventType() {
 				rec.Actor, rec.Summary = janes, zebra
+			} else {
+				rec.Source, rec.Actor = "Engineer", "Engineer" // As a turn's own events say.
 			}
 			if err := log.Append(t.Context(), rec); err != nil {
 				t.Fatal(err)
@@ -142,24 +144,33 @@ func TestAnAnswerSaysWhyAnEmailsWordsAreMissing(t *testing.T) {
 }
 
 // NOBODY FINDS OUT WHO WROTE TO AN AGENT BY NARROWING THE LOG TO THEM who isn't shown it on the rows: neither the list
-// nor the chart over it has the email's row then. What else its writer did is found as ever.
+// nor the chart over it has the email's row then. What else its writer did is found as ever, and so is what the agent
+// did in such a turn, with its words missing and the answer saying why.
 //
-// Mutation: narrow the list, or the chart, by the actor alone.
+// Mutation: narrow the list, or the chart, by the actor alone, or leave every row of such a turn out of them.
 func TestNarrowingTheLogToAWriterFindsNoEmail(t *testing.T) {
 	t.Parallel()
 	s := emailedTrail(t)
 	for name, tc := range map[string]struct {
 		assisted bool
+		actor    string
 		want     int
-	}{"an administrator": {false, 2}, "the assistant": {true, 1}} {
+		says     bool
+	}{
+		"an administrator, of Jane": {false, janes, 2, false}, "the assistant, of Jane": {true, janes, 1, false},
+		"an administrator, of the agents": {false, "Engineer", 2, false}, "the assistant, of the agents": {true, "Engineer", 2, true},
+	} {
 		ctx := asked(t, "ana", tc.assisted, iam.GrantAdmin)
-		list, _ := sentTo(t, ctx, s, "events", map[string]any{"actor": janes})
+		list, _ := sentTo(t, ctx, s, "events", map[string]any{"actor": tc.actor})
 		if got := len(rowsOf(t, list["events"])); got != tc.want {
-			t.Errorf("%s finds %d messages of Jane's in the log, want %d", name, got, tc.want)
+			t.Errorf("%s: %d events are in the log, want %d", name, got, tc.want)
 		}
-		chart, _ := sentTo(t, ctx, s, "event_series", map[string]any{"actor": janes, "bucket": "hour"})
+		if _, said := list["emails_withheld"]; said != tc.says {
+			t.Errorf("%s: that words are missing is said %t, want %t", name, said, tc.says)
+		}
+		chart, _ := sentTo(t, ctx, s, "event_series", map[string]any{"actor": tc.actor, "bucket": "hour"})
 		if got := chart["total"]; got != float64(tc.want) {
-			t.Errorf("%s has %v messages of Jane's counted, want %d", name, got, tc.want)
+			t.Errorf("%s: %v events are counted, want %d", name, got, tc.want)
 		}
 	}
 }

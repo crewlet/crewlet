@@ -20,9 +20,11 @@ const (
 
 // A TURN THAT HELD EMAILS IS KNOWN AS ONE WHEREVER IT IS LISTED, by one row of it that says so or by the conversation
 // it was in, whichever node keeps that row. A list or a chart narrowed to an address says nothing of such turns where
-// whoever asks may not read them: that somebody wrote is theirs no more than what.
+// whoever asks may not read them, that somebody wrote being theirs no more than what. Narrowed to who such a row is
+// shown as then, both have it.
 //
-// Mutations, each red: read the mark alone, drop it as parts are combined, or leave the bound out of the shared filter.
+// Mutations, each red: read the mark alone, drop it as parts are combined, leave the bound out of the shared filter, or
+// have it leave out every row of such a turn.
 func TestATurnThatHeldEmailsIsKnownWhereverItIsListed(t *testing.T) {
 	t.Parallel()
 	log := open(t).Events()
@@ -63,6 +65,8 @@ func TestATurnThatHeldEmailsIsKnownWhereverItIsListed(t *testing.T) {
 	}{
 		{store.ListQuery{Actor: janeAddress}, []string{"a2", "b1", "c1"}},
 		{store.ListQuery{Actor: janeAddress, HideEmailActors: true}, []string{"c1"}},
+		{store.ListQuery{Actor: "agent", HideEmailActors: true}, []string{"a2", "b1"}},
+		{store.ListQuery{Actor: "agent"}, nil},
 		{store.ListQuery{HideEmailActors: true}, []string{"a1", "a2", "b1", "c1"}},
 	} {
 		tc.q.FloorAt, tc.q.At, tc.q.Limit = now, now, 10
