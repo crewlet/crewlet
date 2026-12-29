@@ -44,6 +44,7 @@
 | `objstore/collect` | The object store's one fleet duty (`object-collector`): an hourly lock-free collection of unreferenced objects and a daily audit that counts the objects the store has lost |
 | `objstore/migrate` | Copies every object the estate names (Required and Derived, never Retired) from the fleet's object store into another backend, verified, for `crewlet objects migrate --to s3`; resumable, moves no record. |
 | `objstore/move` | Copies whatever some object stores list into another, held to the rows that name it; its doc has the order in which a company's files go to another store while its nodes work. |
+| `objstore/whereabouts` | Where a company's files are as one node goes by it: it follows the fleet's record, holds each store that this names open, and has each put and each read ask whether the record still stands. |
 | `objstore/references` | The one list of replicated tables whose rows name object-store objects, read by the collector, audit, backup and store move, and held against the schema both ways by a gate |
 | `artifacts` | The artifacts vocabulary, values only: ids, kinds, capabilities, roles, shares, manifests, limits, authority stamps, upload intents, view tickets and datastore shapes; a leaf `authz` and `config` import |
 | `artifacts/manifest` | The grammar of an artifact version's file list: paths, reserved paths, whole and patch publishes, carries and the canonical manifest encoding. |
