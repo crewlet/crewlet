@@ -755,12 +755,14 @@ in the notice of every later change, whoever makes that one. A notice says it of
 the colleague wrote or did is still their order.
 
 **In an app of somebody else's the engine looks it up.** A notice from there names the agent that
-wrote and no work. As it is delivered, the engine asks which runs that agent had when it wrote, and
-the turn takes the words of any of them (`notify.Options.WordsAt`): which of several runs wrote, no
-app says. Where it cannot be told, because no run of then is kept, the read failed or two runs had two
-outsiders' words, the turn starts and says so (`types.WordsUntold`), and writes to nobody first. An
-agent's own act there whose outcome comes later, such as a failed check of what it pushed, takes the
-words of a run that is still kept.
+wrote and no work. As it is delivered, the engine asks which runs that agent had that may have written
+it, begun by then and not stopped before, and the turn takes the words of any of them
+(`notify.Options.WordsBetween`): which of several runs wrote, no app says. Who wrote is the one account
+that the notice names, never the name beside it, which anybody gives themselves there
+(`notify.CausedBy`). Where it cannot be told, because no run of then is kept, the read failed or two
+runs had two outsiders' words, the turn starts and says so (`types.WordsUntold`), and writes to nobody
+first. An agent's own act there whose outcome comes later, such as a failed check of what it pushed,
+takes the words of a run that is still kept, however long ago that began or stopped.
 
 **What is not tracked** is what an agent reads: a page, a repository, a file, its own notes, and the
 outcome of its act in an app of somebody else's once the run that acted is gone. That is something it

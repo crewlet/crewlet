@@ -3,6 +3,7 @@ package sandbox
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/events/types"
 )
@@ -59,5 +60,37 @@ func TestAReplyNeverAnswersARunWaitingOnAnotherRun(t *testing.T) {
 	waiting.WaitsFor = &RunWait{Turn: "t2", Seat: "swe", Reason: "its branch first"}
 	if reply.putTo(waiting) {
 		t.Error("the requester's reply was taken as the answer to a wait on another run")
+	}
+}
+
+// A RUN ACTS NO MORE FROM ITS QUESTION ON, waiting for a person or for another run, nor with an answer whose
+// resume has not come; nor from its ending on. It may act at every other time: in a job that holds its
+// question, as a resume, as its harness works, while a call of its own that it parked on goes on, and once a
+// resume made the call that a person approved, though the run waits for its next one.
+//
+// Mutations, each red: leave out one of the four; or take a run for stopped in one of the others.
+func TestARunSaysSinceWhenItActsNoMore(t *testing.T) {
+	t.Parallel()
+	asked, ended := time.Date(2031, 4, 7, 9, 0, 0, 0, time.UTC), time.Date(2031, 4, 7, 12, 0, 0, 0, time.UTC)
+	call := []CallWait{{Tool: "ci__run"}}
+	for name, tc := range map[string]struct {
+		run  PendingRun
+		want time.Time
+	}{
+		"waiting for a person":                {PendingRun{Status: StatusAwaiting}, asked},
+		"waiting without its box":             {PendingRun{Status: StatusReseed}, asked},
+		"answered, its resume to come":        {PendingRun{Status: StatusAnswered}, asked},
+		"waiting for an approval":             {PendingRun{Status: StatusAwaiting, HeldCall: &HeldCall{}}, asked},
+		"ended, whatever it had asked":        {PendingRun{Status: StatusFinishing, Ending: &RecordedEnding{At: ended}}, ended},
+		"its box being made":                  {PendingRun{Status: StatusLaunching}, time.Time{}},
+		"at work, its question held":          {PendingRun{Status: StatusRunning}, time.Time{}},
+		"resumed":                             {PendingRun{Status: StatusResumed}, time.Time{}},
+		"parked on a call of its own":         {PendingRun{Status: StatusAwaiting, ParkedCalls: call}, time.Time{}},
+		"its approved call made, resume lost": {PendingRun{Status: StatusAnswered, HeldCall: &HeldCall{CallingAt: ended}}, time.Time{}},
+	} {
+		tc.run.AskedAt = asked
+		if got := Stopped(tc.run); !got.Equal(tc.want) {
+			t.Errorf("%s: it acts no more from %s on, want %s", name, got, tc.want)
+		}
 	}
 }

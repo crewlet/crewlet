@@ -189,15 +189,16 @@ type Options struct {
 	Valve     Valve
 	RateLimit func() int
 
-	// WordsAt is whose words from outside the company the work of the agent handle had at
-	// the instant at, as [types.WorkingFor.WordsOf] spells them: "" for none, and
-	// [types.WordsUntold] where that can't be told, which a nil one answers.
+	// WordsBetween is whose words from outside the company were in the work that the agent
+	// handle did between from and to, as [types.WorkingFor.WordsOf] spells them: "" for none,
+	// and [types.WordsUntold] where that can't be told, which a nil one answers. kept is false
+	// where no run of then is left to go by, and of what is said of that.
 	//
 	// ASKED OF EVERY VENDOR'S NOTICE THAT AN AGENT CAUSED (ADR-0109): the app that sends it
 	// doesn't know whom the agent worked for, and the engine's own runs do. AS IT IS
 	// DELIVERED, since the run that wrote is then most often still there, and ONCE, so the
 	// turn, the run it may join and the partition go by one answer.
-	WordsAt func(ctx context.Context, handle string, at time.Time) string
+	WordsBetween func(ctx context.Context, handle string, from, to time.Time) (of string, kept bool)
 
 	// Admits gates the tick on the config posture. Nil is always.
 	Admits Admitter
@@ -254,7 +255,7 @@ type Service struct {
 	parsers  map[string]Parser
 	valve    Valve
 	limit    func() int
-	wordsAt  func(ctx context.Context, handle string, at time.Time) string
+	words    func(ctx context.Context, handle string, from, to time.Time) (string, bool)
 	admits   Admitter
 	now      func() time.Time
 	observe  func(ctx context.Context, source string, w types.RawWebhook)
@@ -318,7 +319,7 @@ func New(opts Options) (*Service, error) {
 		parsers:  make(map[string]Parser, len(opts.Parsers)),
 		valve:    opts.Valve,
 		limit:    opts.RateLimit,
-		wordsAt:  opts.WordsAt,
+		words:    opts.WordsBetween,
 		admits:   opts.Admits,
 		now:      opts.Now,
 		observe:  opts.Observe,
@@ -944,22 +945,30 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	return nil
 }
 
+// writtenWithin is how long before the instant a vendor's notice is dated at ([Routed.WakeAt]) an agent may have
+// written what it tells of: TWO MINUTES. An app that names no instant has its notice dated as it arrives, seconds
+// after it was written, and many where the app's edge is slow. Longer would take in runs that had stopped before.
+const writtenWithin = 2 * time.Minute
+
 // sentFor is the work of the company's own agent that a vendor's notice r came out of, where an
 // outsider's words were in that ([types.ExternalNotification.SentFor]).
 //
-// WHAT AN AGENT'S OWN ACT CAME TO (a check that failed on its push) wakes that agent, often once the
-// run that acted is gone: its turn has the words of a run that is still told, and starts as its own work
-// where none is.
+// WHAT AN AGENT'S OWN ACT CAME TO (a check that failed on its push) wakes that agent, and doesn't say when it
+// acted: any run it had until then may have. Often that run is gone, and then its turn starts as its own work.
 func (s *Service) sentFor(ctx context.Context, reg *Registry, r Routed, to Party) *types.WorkingFor {
 	wrote := agentBehind(reg, r.Inbound)
 	if wrote == "" {
 		return nil
 	}
-	words := types.WordsUntold
-	if s.wordsAt != nil {
-		words = s.wordsAt(ctx, wrote, r.WakeAt)
+	var from time.Time
+	if wrote != to.Handle {
+		from = r.WakeAt.Add(-writtenWithin)
 	}
-	if wrote == to.Handle && words == types.WordsUntold {
+	words, kept := types.WordsUntold, true
+	if s.words != nil {
+		words, kept = s.words(ctx, wrote, from, r.WakeAt)
+	}
+	if !kept && wrote == to.Handle {
 		return nil
 	}
 	return types.WithWords(nil, wrote, words)

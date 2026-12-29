@@ -163,7 +163,7 @@ type Inbound struct {
 	Writer *types.NotificationWriter
 
 	// SentFor is [types.ExternalNotification.SentFor], which the service finds out as it
-	// delivers ([Options.WordsAt]). A parser never sets it: its payload doesn't say.
+	// delivers ([Options.WordsBetween]). A parser never sets it: its payload doesn't say.
 	SentFor *types.WorkingFor
 
 	Subject string
