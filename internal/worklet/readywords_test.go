@@ -36,11 +36,10 @@ func (r *roundTrip) remark(w *worklet.Writer, op, id, author string, kind workle
 // AN ITEM SAYS WHOSE WORDS ARE ON IT (ADR-0109). ada, one of the company's people, filed it
 // and gave it to swe, so swe's pickup of it works for ada. An agent at work for an outsider
 // then writes on it: its title, its body, the reason it waits, a comment, anything but a mark.
-// The pickup still works for ada, and says that an outsider's words are in it, whoever of the
-// agents wrote them and whatever an agent, the engine or a token does with the item after, an
-// assignment included. Once one of the company's people writes on it, it says so no more, but
-// not for what she does to another item. What a turn writes that is no word says nothing, and
-// neither does work of the company's own.
+// The pickup still works for ada, and says that an outsider's words are in it, whatever an
+// agent, the engine or a token does with the item after. Once one of the company's people
+// writes on it, it says so no more, but not for what she does to another item. What a turn
+// writes that is no word says nothing, and neither does work of the company's own.
 //
 // Mutations, each red: carry nobody on a write that wakes nobody; let an agent's write clear
 // the words; let a person's watching clear them, or one of the changes that come with another
