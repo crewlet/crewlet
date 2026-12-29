@@ -20,10 +20,11 @@ import (
 // The edges matter only where the mention begins or ends in a name. One that
 // brings its own, such as `<@U123>`, is found wherever it stands.
 
-// mentionsOf is each way g is mentioned where as is written: one, or one for each
+// MentionsOf is each way g is mentioned where as is written: one, or one for each
 // id of its account where as holds the id. None for an agent that cannot be:
-// without that refusal an agent with no name there would be mentioned by every `@`.
-func mentionsOf(as module.Template, g Agent, value func(place string) (string, bool)) []string {
+// without that refusal an agent with no name there would be mentioned by every `@`. In
+// small letters, as they are compared.
+func MentionsOf(as module.Template, g Agent, value func(place string) (string, bool)) []string {
 	ids := g.IDs
 	if !slices.Contains(as.Places(), "id") {
 		ids = []string{""}

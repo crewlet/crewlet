@@ -125,6 +125,21 @@ func (d Do) Valid() bool { return slices.Contains(Dos, d) }
 // Runner runs a program: a [host.Host], or a test's own.
 type Runner interface {
 	Run(ctx context.Context, p host.Program, question json.RawMessage, calls protocol.Calls) (json.RawMessage, error)
+
+	// Prepare waits until p can be run, or ctx ends.
+	Prepare(ctx context.Context, p host.Program) error
+}
+
+// Sender sends what a program asks for: a [call.Caller], or what answers from a recording.
+type Sender interface {
+	// Pass sends r, and answers whatever the vendor said ([call.Caller.Pass]).
+	Pass(ctx context.Context, r call.Passed) (*call.Answer, error)
+
+	// SignsForAgent reports whether what is called as signs with an agent's own.
+	SignsForAgent(as string) bool
+
+	// SignedIn is how the sign-in stands that fills a place, nil for none.
+	SignedIn(ctx context.Context, place string) (*call.SignIn, error)
 }
 
 // Keeper seals a value the program brought, under the definition's name for it:
@@ -145,7 +160,7 @@ type Options struct {
 
 	// Sender sends the program's requests, and Stored gives what stands in a
 	// place, both as for a definition's own ([call.Options]).
-	Sender *call.Caller
+	Sender Sender
 	Stored func(ctx context.Context, agent, place string) (any, bool, error)
 
 	// Addresses are this deployment's for an agent, nil where there are none.
@@ -185,6 +200,10 @@ type Asker struct {
 func New(o Options) (*Asker, error) {
 	if o.Definition == nil || o.Definition.Program == nil {
 		return nil, errors.New("ask: the module has no program")
+	}
+	// A nil caller is a sender that is there, and none all the same.
+	if caller, is := o.Sender.(*call.Caller); is && caller == nil {
+		o.Sender = nil
 	}
 	if o.Connection == "" || o.Runner == nil || o.Sender == nil || o.Stored == nil {
 		return nil, errors.New("ask: an asker needs the connection's name, what runs its program, what sends its requests " +
@@ -318,12 +337,18 @@ func (a *Asker) ask(ctx context.Context, do Do, may allowed, question asks, answ
 	return nil
 }
 
+// Ready waits until the program can be asked something on this node, which is once it has
+// been compiled here. Where ctx ends before that it is a [host.RunError] for [host.NotReady].
+func (a *Asker) Ready(ctx context.Context) error { return a.Runner.Prepare(ctx, a.Program) }
+
 func (a *Asker) run(ctx context.Context, do Do, calls *calls, asked json.RawMessage, answer answers) error {
 	bounded, cancel := context.WithTimeout(ctx, calls.may.within)
 	defer cancel()
 	calls.silence.over = bounded.Done()
 	said, err := a.Runner.Run(bounded, a.Program, asked, calls)
 	switch {
+	case host.Unready(err):
+		return err // It has not been asked, and this node says why.
 	case err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
 		slow := a.fault(host.TooSlow, "it had no answer to %q after %s", do, calls.may.within)
 		if no := calls.silence.atEnd(); no != nil {

@@ -8,10 +8,31 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/skillsync"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/knowledge/publish"
 	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/connection"
 )
+
+// Knowledge is the company's knowledge-base searcher, or nil.
+//
+// EXACTLY ONE per company (`knowledge.backend` picks it), so trying Doclet first is
+// a nil check, not a preference. Nil means none is wired, which consumers treat as
+// "search nothing", never an error.
+func (e *Engine) Knowledge() knowledge.Searcher {
+	// Doclet is the router's on every node running it: a node with the
+	// index answers from it, one without searches through one that has it.
+	// A data node's runtime builds its searcher, so run.wiki implies one.
+	if run := e.nativeHalves(); run.wiki && e.router != nil {
+		return e.router.Knowledge()
+	}
+	// A NIL INTERFACE, never a typed nil: consumers check `searcher == nil`,
+	// and a typed nil would answer like a search that found nothing.
+	if wiki := e.moduleWiki(); wiki != nil {
+		return wiki
+	}
+	return nil
+}
 
 // KnowledgeBase is where this company's pages are, as an administrator's import writes into
 // it from this node.
@@ -37,9 +58,6 @@ func (e *Engine) KnowledgeBase() publish.Base {
 		out.Closed = "This company's pages are in Doclet, where your own assistant publishes a folder: connect it to /operator/mcp, " +
 			"and have it write each file with " + doclet.WritePageTool + "."
 	default:
-		if e.builtInWiki(backend, &out) {
-			break
-		}
 		wiki := e.moduleWiki()
 		if wiki == nil || wiki.Backend() != out.Backend {
 			out.Closed = "The connection " + out.Backend + " isn't ready on this node: finish connecting it."

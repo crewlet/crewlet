@@ -15,7 +15,7 @@ func no() *bool  { b := false; return &b }
 // reported is a surface whose loop concluded report, with findings.
 func reported(key string, report Report, findings ...Finding) SurfaceStatus {
 	return SurfaceStatus{
-		Key: key, Enabled: true, Known: true, Converges: yes(),
+		Key: key, Enabled: true, Known: true,
 		State: &State{Report: report, Findings: findings},
 	}
 }
@@ -28,9 +28,12 @@ func unreadWithExpiry(s SurfaceStatus) SurfaceStatus {
 	return s
 }
 
+// suite is a tool of two surfaces.
+var suite = Tool{Key: "suite", Name: "Acme Suite", Surfaces: []ToolSurface{{Key: "desk", Name: "Desk"}, {Key: "wiki", Name: "Wiki"}}}
+
 func toolNamed(t *testing.T, key string) Tool {
 	t.Helper()
-	for _, tool := range Tools {
+	for _, tool := range append(slices.Clone(Tools), suite) {
 		if tool.Key == key {
 			return tool
 		}
@@ -44,7 +47,7 @@ func toolNamed(t *testing.T, key string) Tool {
 func TestTheRollupTable(t *testing.T) {
 	t.Parallel()
 	ready := Report{Phase: PhaseReady}
-	degraded := Report{Phase: PhaseDegraded, Actor: ActorAdmin, Detail: "swe has no Jira account"}
+	degraded := Report{Phase: PhaseDegraded, Actor: ActorAdmin, Detail: "swe has no account at the desk"}
 	activating := Report{Phase: PhaseActivating, Actor: ActorEngine, Detail: "coming up"}
 	expiry := Finding{
 		Kind: FindingCredentialExpiring, Subject: "integrations.ssh.key",
@@ -67,19 +70,19 @@ func TestTheRollupTable(t *testing.T) {
 		state: ToolNotInUse, label: "Not in use",
 	}, {
 		name: "a block switched off is paused, not broken", tool: "ssh",
-		present: []SurfaceStatus{{Key: "ssh", Enabled: false, Known: true, Converges: yes()}},
+		present: []SurfaceStatus{{Key: "ssh", Enabled: false, Known: true}},
 		state:   ToolNotInUse, label: "Paused", surface: "ssh",
 	}, {
 		// Configured with no report behind it is NOT connected: that is
 		// the window of one interval after connecting, and it says so.
 		name: "configured and unreported is connecting", tool: "ssh",
-		present: []SurfaceStatus{{Key: "ssh", Enabled: true, Known: true, Converges: yes()}},
+		present: []SurfaceStatus{{Key: "ssh", Enabled: true, Known: true}},
 		state:   ToolNotConnected, label: "Connecting", surface: "ssh",
 	}, {
 		// A coordination store that did not answer is not evidence about
 		// anybody's integration, so it is neither connecting nor broken.
 		name: "an unreadable status is unavailable, not connecting", tool: "ssh",
-		present: []SurfaceStatus{{Key: "ssh", Enabled: true, Known: false, Converges: yes()}},
+		present: []SurfaceStatus{{Key: "ssh", Enabled: true, Known: false}},
 		state:   ToolNotConnected, label: "Status unavailable", surface: "ssh",
 	}, {
 		name: "a ready surface is connected", tool: "ssh",
@@ -125,69 +128,56 @@ func TestTheRollupTable(t *testing.T) {
 		state: ToolNotConnected, label: PhaseActivating.Label(), reasonHas: "coming up",
 	}, {
 		// A tool is the worst of its surfaces, and names which.
-		name: "a tool reports its least ready surface", tool: "atlassian",
-		present: []SurfaceStatus{reported("confluence", ready), reported("jira", degraded)},
-		state:   ToolAttention, label: PhaseDegraded.Label(), surface: "jira",
-		reasonHas: "swe has no Jira account",
+		name: "a tool reports its least ready surface", tool: "suite",
+		present: []SurfaceStatus{reported("wiki", ready), reported("desk", degraded)},
+		state:   ToolAttention, label: PhaseDegraded.Label(), surface: "desk",
+		reasonHas: "swe has no account at the desk",
 	}, {
 		// What a person owes outranks what the engine is still doing:
 		// the state answers "is anybody waiting on me", and burying a
 		// person's work behind the engine's hides it from the count.
-		name: "a surface a person owes outranks one coming up", tool: "atlassian",
-		present: []SurfaceStatus{reported("confluence", activating), reported("jira", degraded)},
-		state:   ToolAttention, surface: "jira",
+		name: "a surface a person owes outranks one coming up", tool: "suite",
+		present: []SurfaceStatus{reported("wiki", activating), reported("desk", degraded)},
+		state:   ToolAttention, surface: "desk",
 	}, {
 		// A teardown wins over everything, a broken surface included: a
 		// tool being removed is not one anybody should be sent to fix.
-		name: "a teardown outranks a failing surface", tool: "atlassian",
+		name: "a teardown outranks a failing surface", tool: "suite",
 		present: []SurfaceStatus{
-			reported("jira", Report{Phase: PhaseUnconfigured, Actor: ActorOperator}),
+			reported("desk", Report{Phase: PhaseUnconfigured, Actor: ActorOperator}),
 			func() SurfaceStatus {
-				s := reported("confluence", ready)
+				s := reported("wiki", ready)
 				s.State.Disconnecting = true
 				return s
 			}(),
 		},
-		state: ToolNotConnected, label: "Disconnecting", surface: "confluence",
+		state: ToolNotConnected, label: "Disconnecting", surface: "wiki",
 	}, {
 		// A phase a newer node wrote is never ready and never hides a
 		// phase this build knows is broken.
-		name: "an unknown phase is not connected", tool: "atlassian",
+		name: "an unknown phase is not connected", tool: "suite",
 		present: []SurfaceStatus{
-			reported("jira", ready),
-			reported("confluence", Report{Phase: "something_new"}),
+			reported("desk", ready),
+			reported("wiki", Report{Phase: "something_new"}),
 		},
-		state: ToolNotConnected, label: "something new", surface: "confluence",
+		state: ToolNotConnected, label: "something new", surface: "wiki",
 	}, {
-		name: "an unknown phase does not mask a known fault", tool: "atlassian",
+		name: "an unknown phase does not mask a known fault", tool: "suite",
 		present: []SurfaceStatus{
-			reported("confluence", Report{Phase: "something_new"}),
-			reported("jira", degraded),
+			reported("wiki", Report{Phase: "something_new"}),
+			reported("desk", degraded),
 		},
-		state: ToolAttention, surface: "jira",
+		state: ToolAttention, surface: "desk",
 	}, {
-		// No pass ever reports on it, so "connecting" would be permanent.
-		// Judged from what can be seen.
-		name: "a surface no pass converges is connected on working ingress", tool: "atlassian",
-		present: []SurfaceStatus{{Key: "confluence", Enabled: true, Known: true, Converges: no()}},
-		state:   ToolConnected, label: "Connected",
-	}, {
-		name: "a surface no pass converges needs action on broken ingress", tool: "atlassian",
+		// A ROW IS NOT A REPORT: the setup write stamps an address before
+		// any pass ran, and that row carries no phase. Read as a report it
+		// drew a card with no state at all.
+		name: "a row carrying only an address is not a report", tool: "suite",
 		present: []SurfaceStatus{{
-			Key: "confluence", Enabled: true, Known: true, Converges: no(), EndpointCurrent: no(),
-		}},
-		state: ToolAttention, label: "Action needed", reasonHas: "Confluence is registered",
-	}, {
-		// A ROW IS NOT A REPORT: the setup write stamps an address on a
-		// surface no pass converges, and that row carries no phase. Read
-		// as a report it drew a card with no state at all, on the one
-		// surface whose moved address only a person can put right.
-		name: "a row carrying only an address is not a report", tool: "atlassian",
-		present: []SurfaceStatus{{
-			Key: "confluence", Enabled: true, Known: true, Converges: no(),
+			Key: "wiki", Enabled: true, Known: true,
 			State: &State{Endpoint: "https://old.example.com"}, EndpointCurrent: no(),
 		}},
-		state: ToolAttention, label: "Action needed",
+		state: ToolNotConnected, label: "Connecting",
 	}, {
 		// The one ready note with a date on it: it becomes an outage on
 		// its own, so it needs a person although the phase says ready.
@@ -211,12 +201,12 @@ func TestTheRollupTable(t *testing.T) {
 		present: []SurfaceStatus{reported("ssh", ready, Finding{Kind: FindingGrantExcess})},
 		state:   ToolConnected, label: "Connected",
 	}, {
-		name: "one working surface beside a paused one is connected", tool: "atlassian",
+		name: "one working surface beside a paused one is connected", tool: "suite",
 		present: []SurfaceStatus{
-			reported("jira", ready),
-			{Key: "forge", Enabled: false, Known: true, Converges: no()},
+			reported("desk", ready),
+			{Key: "wiki", Enabled: false, Known: true},
 		},
-		state: ToolConnected, surface: "jira",
+		state: ToolConnected, surface: "desk",
 	}}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -270,31 +260,6 @@ func TestConnectedNeverSitsOverABrokenDeliveryPath(t *testing.T) {
 	}
 }
 
-// A HELD SURFACE NEEDS A PERSON, and its card says why in the route's words,
-// whatever the loop reported, whether it converges the surface, and whether
-// its status could be read. Mutation: read Held only after the report, or
-// only on a ready one, and a case goes red.
-func TestAHeldSurfaceNamesWhatHoldsIt(t *testing.T) {
-	t.Parallel()
-	const why = "Forge relay events for Jira are refused until integrations.jira.cloud_id (with site_url) is set"
-	ready := reported("forge", Report{Phase: PhaseReady})
-	unreported := SurfaceStatus{Key: "forge", Enabled: true, Known: true}
-	unconverged := SurfaceStatus{Key: "forge", Enabled: true, Known: true, Converges: no()}
-	degraded := reported("forge", Report{Phase: PhaseDegraded, Actor: ActorAdmin, Detail: "something else"})
-	activating := reported("forge", Report{Phase: PhaseActivating, Actor: ActorEngine, Detail: "coming up"})
-	unreadable := SurfaceStatus{Key: "forge", Enabled: true, Known: false}
-	for name, s := range map[string]SurfaceStatus{
-		"reported ready": ready, "reported degraded": degraded, "reported activating": activating,
-		"unreported": unreported, "converged by nothing": unconverged, "status unreadable": unreadable,
-	} {
-		s.Held = why
-		got := Rollup(toolNamed(t, "atlassian"), []SurfaceStatus{s})
-		if got.State != ToolAttention || got.Reason != why || got.Surface != "forge" {
-			t.Errorf("%s: %+v, want attention for the hold", name, got)
-		}
-	}
-}
-
 func show(b *bool) string {
 	switch {
 	case b == nil:
@@ -328,9 +293,6 @@ func TestEverySurfaceBelongsToOneTool(t *testing.T) {
 		if _, ok := owner[string(kind)]; !ok {
 			t.Errorf("kind %s belongs to no tool, so no card reports it", kind)
 		}
-	}
-	if _, ok := owner["forge"]; !ok {
-		t.Error("the Forge relay belongs to no tool")
 	}
 }
 

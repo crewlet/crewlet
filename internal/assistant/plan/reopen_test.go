@@ -197,7 +197,7 @@ func TestAPlanKeepsAClaimOnlyForAStepStillToDo(t *testing.T) {
 func TestThePlanTheModelReadsCarriesEachVerify(t *testing.T) {
 	t.Parallel()
 	card := wire.PlanCard{Title: "Fix the key", Mode: wire.PlanAuto, Steps: []wire.PlanStep{
-		{ID: "make-key", Title: "Generate a key at Atlassian", Where: "Atlassian",
+		{ID: "make-key", Title: "Generate a key at Acme Cloud", Where: "Acme Cloud",
 			Kind: wire.PlanOutside, State: wire.PlanNext, Verify: "The row no longer reads Refused."}}}
 	if said := plan.Said(card, provenance.NewBoundary()); !strings.Contains(said, "verified when: The row no longer reads Refused.") {
 		t.Errorf("the plan reads %q, want the step's recorded verify", said)
@@ -228,7 +228,7 @@ func TestAHeldChangeStepWaitsForThePersonsPrepare(t *testing.T) {
 	}
 	// A SETUP FORM'S HELD CHANGE waits for its own press, Do it; a seat
 	// goal's change on a setup plan is prepared as a goal plan's is.
-	card.Source, card.Kind = wire.PlanFromSetup, "atlassian"
+	card.Source, card.Kind = wire.PlanFromSetup, "acme_cloud"
 	if next := plan.Next(card, at); !strings.Contains(next, "press “"+wire.PlanLabelPrepare+"” on it") {
 		t.Errorf("a held seat change on a setup plan reads %q, want the person's Prepare", next)
 	}
@@ -248,13 +248,13 @@ func TestAHeldChangeStepWaitsForThePersonsPrepare(t *testing.T) {
 func TestWhereTheChatMovesThePlanItsWordsNameTheMove(t *testing.T) {
 	t.Parallel()
 	const move = "plan_move"
-	step := wire.PlanStep{ID: "invite", Title: "Invite SRE's account", Where: "Atlassian",
+	step := wire.PlanStep{ID: "invite", Title: "Invite SRE's account", Where: "Acme Cloud",
 		Kind: wire.PlanOutside, State: wire.PlanNext,
-		Browser: &wire.PlanBrowser{Sites: []string{"admin.atlassian.com"}}}
+		Browser: &wire.PlanBrowser{Sites: []string{"console.cloud.example"}}}
 	with := func(mode wire.PlanMode, edit func(*wire.PlanStep)) wire.PlanCard {
 		s := step
 		edit(&s)
-		return wire.PlanCard{Title: "Connect Atlassian", Mode: mode, Steps: []wire.PlanStep{s}}
+		return wire.PlanCard{Title: "Connect Acme Cloud", Mode: mode, Steps: []wire.PlanStep{s}}
 	}
 	refuted := func(s *wire.PlanStep) {
 		s.State = wire.PlanFailed

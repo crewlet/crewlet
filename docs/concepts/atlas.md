@@ -80,7 +80,7 @@ The settings are read only through the same redacting copy the configuration sur
 
 | From | Entries |
 |---|---|
-| Each connected integration | its account, keyed by the account's own id where the settings carry one, with its capabilities and whether the integration is on. Jira and Confluence on one site are one account |
+| Each connected integration | its account, keyed by the account's own id where the settings carry one, with its capabilities and whether the integration is on. |
 | SSH | each declared server, with its address (marked internal where no public network routes to it), port and whether it runs containers |
 | `api.external_url` and `api.public.external_url` | the host name the deployment answers at |
 | `providers.llm` | each model entry, its vendor, harness, model, sign-in mode and place in the fallback chain |
@@ -122,9 +122,7 @@ Every read says which sources it read in full and why not where it did not. A fa
 
 Beyond the settings and the engine's records, the engine reads each connected integration's vendor **whole** for the atlas, under the access the company's own credential already holds, and records what it found on the atlas's own log in that integration's voice. A fact read this way is **confirmed**, and its entry is **discovered** until a person stands behind it.
 
-| Integration | What its read adds |
-|---|---|
-| Atlassian | every site of the company's organization as an account, with cloud id, and what each product makes of its account: Jira is `tracker`, Confluence `knowledge`, Bitbucket `code_hosting`, Opsgenie `alerting`. A product on no site is said of the organization's account; a product's own name is never recorded. A site the settings do not name is named by its host and placed at its address. One listing under the organization API key ([what the atlas reads](../integrations/jira.md#what-the-atlas-reads-of-the-organization)). Never decoded: who created or owns a workspace, names, labels, avatars |
+What a connection to a module adds is [what its program reads](#what-a-modules-program-reads).
 
 The read is the `atlas-collect` duty, one node of the fleet at a time ([singleton duties](seat-ownership.md#singleton-duties)), on the company's `atlas.refresh_interval_seconds`: an hour by default, never under five minutes, since a read shares the credential's rate-limit window with the [integration reconcile loop](integration-reconcile.md). It is separate from that loop, whose contract forbids a write on a converged pass and whose cadence is tuned to catching revoked access.
 

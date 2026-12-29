@@ -13,7 +13,6 @@ import { SCREEN_SCROLL_ID } from "~/lib/scroller.ts";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { SeatScreen } from "./Seat.tsx";
-import { contactLabel } from "./seat/Settings.tsx";
 import { TIMED_OUT_PAGE, TIMED_OUT_TITLE } from "./seat/Sessions.tsx";
 import { Shell } from "~/app/Shell.tsx";
 import { Router } from "~/app/router.tsx";
@@ -150,7 +149,7 @@ const DOCUMENT: CompanyDocument = {
       handle: "jane",
       kind: "human",
       email: "jane@example.com",
-      contact: { atlassian_account_id: "acc-founder" },
+      contact: { accounts: { desk: "acc-founder" } },
     },
   ],
   // EVERY STORED UNIT CARRIES ITS KEY — the engine mints one from the name for
@@ -1601,7 +1600,7 @@ test("a turn on a task whose key another claimed names and opens that task, not 
 // Mutation: address it by its key, and this fails.
 test("a turn on another tracker's item names it, and opens and asks for no task", async () => {
   const elsewhere = structuredClone(WORKING);
-  const ref = { backend: "jira", id: "10042", key: "ENG-412", project: "ENG" };
+  const ref = { backend: "desk", id: "10042", key: "ENG-412", project: "ENG" };
   elsewhere.turns![0]!.work_item = ref;
   elsewhere.live_calls![0]!.work_item = ref;
   mount("#/company/org/seats/swe", {
@@ -3295,10 +3294,6 @@ test("a person's settings carry their contacts and no model, budget or credentia
   await waitFor(() => expect(screen.getByText("acc-founder")).toBeTruthy());
   expect(screen.queryByText("Tool credentials")).toBeNull();
   expect(screen.queryByText("Model and budget")).toBeNull();
-  // A CONTACT IS NAMED AS A PERSON NAMES IT, never its config key with the
-  // underscores swapped for spaces.
-  expect(screen.getByText("Atlassian account id")).toBeTruthy();
-  expect(screen.queryByText("atlassian account id")).toBeNull();
 });
 
 // AN ACCOUNT AT A CONNECTED APP IS A CONTACT LIKE ANY OTHER, called what the app calls
@@ -3334,11 +3329,6 @@ test("a person with no contact identity is said to be reached through the dashbo
       "Reached only through the dashboard: their activity in other apps is not attributed to them. Add a contact identity in Structure.",
     ),
   ).toBeTruthy();
-});
-
-test("a contact key is labelled by the table, and one a newer engine added in sentence case", () => {
-  expect(contactLabel("atlassian_account_id")).toBe("Atlassian account id");
-  expect(contactLabel("teams_user_id")).toBe("Teams user id");
 });
 
 // A WINDOW THE SEAT LEAVES UNCAPPED IS THE COMPANY'S, where the company caps it.
@@ -3397,7 +3387,7 @@ test.each([
       agents: [WORKING],
       org: {
         ...ORG,
-        services: { tracker: "jira", knowledge: "doclet", chat, code: "none" },
+        services: { tracker: "vendor", knowledge: "doclet", chat, code: "none" },
       } as OrgProjection,
     });
     await settle();

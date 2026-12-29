@@ -18,7 +18,7 @@ import (
 // consults both. The companion holds what a surface gives an agent as a BOT
 // (a chat bot's user id, an app's bot login); the transport's own
 // namespace holds the rest: people's ids and an agent's account where there
-// is no bot (Jira account id), never an address a message is
+// is no bot, never an address a message is
 // written with. Kept apart because different owners write them on different
 // schedules, each withdrawing only what it wrote. DERIVED, since a per-backend
 // table misses the backend nobody added. TWO UNDERSCORES, as no connection's
@@ -40,7 +40,7 @@ func BotNamespace(transport string) string { return transport + botSuffix }
 // both seats in a boot log line.
 func (r *Registry) Register(namespace, externalID, handle string) error {
 	namespace = strings.TrimSpace(namespace)
-	externalID = r.account(namespace, strings.TrimSpace(externalID))
+	externalID = r.AccountID(namespace, strings.TrimSpace(externalID))
 	if namespace == "" {
 		return fmt.Errorf("notify: cannot register %q under an empty namespace", externalID)
 	}
@@ -106,7 +106,7 @@ func (r *Registry) Unregister(namespace, externalID, expected string) bool {
 	if namespace == "" || externalID == "" || expected == "" {
 		return false
 	}
-	externalID = r.account(namespace, externalID)
+	externalID = r.AccountID(namespace, externalID)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.external[namespace][externalID] != expected {
@@ -150,7 +150,7 @@ func (r *Registry) SetAccounts(all Accounts) {
 			}
 			account := Account{Name: agents[handle].Name}
 			for _, id := range agents[handle].IDs {
-				id = r.account(connection, id)
+				id = r.AccountID(connection, id)
 				if _, taken := owners[connection][id]; taken {
 					continue
 				}
@@ -214,9 +214,9 @@ func (r *Registry) PeopleOn(connection string) []string {
 	return out
 }
 
-// account is the one spelling an id has in this registry: two that differ in case
+// AccountID is the one spelling an id has in this registry: two that differ in case
 // are one account where the app's module says so ([org.PeopleApp]).
-func (r *Registry) account(namespace, externalID string) string {
+func (r *Registry) AccountID(namespace, externalID string) string {
 	return r.apps[namespace].Fold(externalID)
 }
 
@@ -236,7 +236,7 @@ func (r *Registry) ByExternalID(transport, externalID string) (Party, bool) {
 	if r.handles[transport] {
 		return r.ByHandle(externalID)
 	}
-	externalID = r.account(transport, externalID)
+	externalID = r.AccountID(transport, externalID)
 	r.mu.RLock()
 	handle, ok := r.accountIDs[transport][externalID]
 	if !ok {
@@ -285,7 +285,7 @@ func (r *Registry) Knows(namespace, externalID string) bool {
 		_, ok := r.ByHandle(externalID)
 		return ok
 	}
-	externalID = r.account(namespace, externalID)
+	externalID = r.AccountID(namespace, externalID)
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	if _, ok := r.external[namespace][externalID]; ok {

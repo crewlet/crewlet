@@ -1,6 +1,6 @@
 # Secret Store
 
-The **secret store** is the company's encrypted credential store: one sealed value per `${VAR}` name, held on the coordination KV where **every node reads the same rows**, and consulted ahead of the process environment. A provisioner that mints a credential can hand it straight to the engine instead of writing a file a human must source, and a rotation reaches the whole fleet.
+The **secret store** is the company's encrypted credential store: one sealed value per `${VAR}` name, held on the coordination KV where **every node reads the same rows**, and consulted ahead of the process environment. What an integration mints is sealed here with no file for a person to source, and a rotation reaches the whole fleet.
 
 It is optional and inert until used. With nothing stored, `${VAR}` resolution is the process environment alone.
 
@@ -10,12 +10,12 @@ It is optional and inert until used. With nothing stored, `${VAR}` resolution is
 
 ## The problem
 
-`${VAR}` substitution has one choke point, and only `os.Getenv` answered it (the stored config keeps the *reference*, `"${GITLAB_TOKEN_SWE}"`). So provisioning CLIs write `.env` files, leaving a manual seam:
+`${VAR}` substitution has one choke point, and only `os.Getenv` answered it (the stored config keeps the *reference*, `"${GITLAB_TOKEN_SWE}"`). From a file, a new credential leaves a manual seam:
 
 ```
-crewlet jira provision company.yaml    # mints the webhook secret → .env.jira
-source .env.jira                       # ← a human, in the right shell
-crewlet run                              # ← restarted, in that same shell
+echo 'GITLAB_TOKEN_SWE=...' >> .env    # a credential made at the app
+source .env                            # ← a human, in the right shell
+crewlet run                            # ← restarted, in that same shell
 ```
 
 The failure is silent: a `${VAR}` nothing answers resolves to `""`, an empty Bearer token that looks live until the provider rejects it.
@@ -54,9 +54,9 @@ _secrets (a coordination KV bucket, no TTL)
 
 | Word | Stamped by |
 |---|---|
-| `api` | `PUT /secrets/{name}`, whoever calls it: the dashboard, `crewlet secrets set` and every provisioning command against a running node, any other client. It refuses a write carrying a query string at all (`400 invalid_query`). |
+| `api` | `PUT /secrets/{name}`, whoever calls it: the dashboard, `crewlet secrets set` against a running node, any other client. It refuses a write carrying a query string at all (`400 invalid_query`). |
 | `setup` | an integration's setup in the dashboard |
-| `provision` | an integration's provisioning pass; also a vendor's `provision -secret-store` run with the engine stopped |
+| `provision` | an integration's provisioning pass |
 | `iam` | the engine's mint of one of its own keys |
 | `cli` | `crewlet secrets set` run with the engine stopped ([Which store the CLI writes](#which-store-the-cli-writes)) |
 | `llm-login` | the headless token `crewlet llm login` stores and the bundle `crewlet llm export -secret-store` packs, engine stopped |
@@ -102,7 +102,7 @@ When a name exists in both with **different** values, its first read logs `secre
 
 ### A keyring is required
 
-There is **no plaintext mode**: every node's Tier A carries a keyring (`crewlet validate` refuses a file without one, and a node refuses to start), and a company document stored unsealed is refused by every reader. The one exception is a provisioning run given no Tier A file at all, which opens no store, resolves from the environment alone, and says so.
+There is **no plaintext mode**: every node's Tier A carries a keyring (`crewlet validate` refuses a file without one, and a node refuses to start), and a company document stored unsealed is refused by every reader. The one exception is a command given no Tier A file at all, which opens no store, resolves from the environment alone, and says so.
 
 Each value is sealed with AES-256-GCM with the record's own `name` bound in as associated data, so a ciphertext moved to another name fails to decrypt. **A read fails closed**: skipping an unopenable record would let the environment answer for it (the stale-`.env` shadowing), so it refuses the whole snapshot, loudly, and the previous one keeps serving.
 
@@ -268,7 +268,7 @@ The value is read from **stdin** by default rather than from `-value`, because a
 
 Reading a value back is **break-glass on both sides**. `crewlet secrets get` refuses without `-reveal`, and the route behind it (`GET /secrets/{name}`) serves only metadata unless the request carries an explicit `?reveal=true`, a spelling a crawl or link cannot reach by accident. Both log the access by name (the command as `secret_revealed` in its own log, the node against the operator its API guard authenticated), and the answer is marked `Cache-Control: no-store` so no shared proxy keeps it. The refusal points at `list`, since the common need, "is X set and when did it last change", is answered without putting a credential into a terminal, scrollback and screen-share.
 
-`get -reveal` is that route's only CLI caller. The other value route, `POST /secrets/reveal`, is a POST no link or crawl can make; its one CLI caller prints nothing it reads: a command that resolves the company beside a running engine (`crewlet llm`, the provisioning commands), because the rows are inside the engine's process. Such a run lists the node's names first (revealing nothing), then asks only for the variables its command reads, at most 64 to a request: one entry's sign-in for `crewlet llm login`, a Jira provision's token and webhook secret, none of the rest. A provisioning run's `-secret-store` sink also reads back each planned seat's token to decide whether to mint, in the same batch. The node logs every name asked as it logs a `get -reveal`, and both routes take `admin` with a person present, so the token such a run carries is one of Tier A's ([CLI reference](../reference/cli.md#where-a-command-reads-the-companys-values)).
+`get -reveal` is that route's only CLI caller. The other value route, `POST /secrets/reveal`, is a POST no link or crawl can make; its one CLI caller prints nothing it reads: a command that resolves the company beside a running engine (`crewlet llm`), because the rows are inside the engine's process. Such a run lists the node's names first (revealing nothing), then asks only for the variables its command reads, at most 64 to a request: one entry's sign-in for `crewlet llm login`, none of the rest. The node logs every name asked as it logs a `get -reveal`, and both routes take `admin` with a person present, so the token such a run carries is one of Tier A's ([CLI reference](../reference/cli.md#where-a-command-reads-the-companys-values)).
 
 With this node's engine **stopped**, the same commands read the same values from the fleet's store itself ([below](#which-store-the-cli-writes)), and **no node logs those reads**; `crewlet secrets get -reveal` is logged as `secret_revealed` on the command's own log alone. That is deliberate: whoever reaches the store directly holds the node's Tier A, which opens every value without any API, so an audit line would record nothing they could not have done unrecorded. What is guarded is who holds Tier A.
 
@@ -288,7 +288,7 @@ There is one store, the fleet's, whether or not this node's engine runs; the eng
 - **A member of a cluster** (`stream.cluster` set) is **refused**: alone it never reaches quorum, beside peers it would rejoin and leave the cluster. Name a running member with `-api` (below), or start this node's engine and re-run.
 - **A node that holds no data** (`store.scratch`: a seats node, a leaf) has no store to start, and is refused, whether or not its own engine runs, unless `-api` names a node that does.
 
-One invocation starts **one** broker, deciding its route once for everything it reads and writes (a provisioning run's reads and `-secret-store` sink; `crewlet llm` reading the company then storing a token). While that broker holds the store directory, an engine started there is refused at the lock, naming the command's pid, and a second command is told to re-run once the first has finished. So is a command started part way through an engine's start with `-import-company`, the one start that takes the store directory before the database; it is told to re-run once the engine is up. On an external broker the command starts no broker and holds nothing.
+One invocation starts **one** broker, deciding its route once for everything it reads and writes (`crewlet llm` reading the company then storing a token). While that broker holds the store directory, an engine started there is refused at the lock, naming the command's pid, and a second command is told to re-run once the first has finished. So is a command started part way through an engine's start with `-import-company`, the one start that takes the store directory before the database; it is told to re-run once the engine is up. On an external broker the command starts no broker and holds nothing.
 
 The CLI says which way it went after every write, and who reads the value when, with the engine stopped:
 
@@ -302,7 +302,7 @@ or `the external broker at <host:port>` in place of the node's own. Through a ru
 
 Several values are stored as **one** write with `crewlet secrets set NAME NAME...`, which reads one `NAME=value` line per name from stdin (never from arguments, which land in shell history) and refuses the whole set if a name it was given is missing, repeated or joined by one it was not. Through a running node it is one `PUT /secrets`, so a rotation of every credential one model reads lands as one activation.
 
-Every other command that touches the store (each command that reads the company document, a provisioner's `-secret-store` sink, `crewlet llm login` and `export`) decides its way in the same way, **once per run**, and everything the run reads and writes goes there: its values, what its sink records and reads back, what it stores ([CLI reference](../reference/cli.md#where-a-command-reads-the-companys-values)).
+Every other command that touches the store (each command that reads the company document, `crewlet llm login` and `export`) decides its way in the same way, **once per run**, and everything the run reads and writes goes there: its values and what it stores ([CLI reference](../reference/cli.md#where-a-command-reads-the-companys-values)).
 
 `-api URL` writes through a named node instead: from a machine that is not the node at all, from a node that holds no data, and from a cluster member whose engine is stopped. It authenticates with `CREWLET_API_TOKEN`, and nothing else: `api.auth.tokens` is what a node **accepts**, not a wallet the CLI picks from. Export the variable: one of the Tier A values, or a machine token minted with `crewlet iam token`. The credential's own identity is recorded as the author, and the source is the route's `api`. A write made directly records the shell's user instead (`$CREWLET_OPERATOR`, else `$USER`, else `$LOGNAME`), of the `operator` kind and with no credential (none made it), under the command's own source word ([above](#the-design)).
 
@@ -327,21 +327,9 @@ company document, through a node or with the engine stopped. The listing marks t
 
 The mark belongs to the row: storing the same name again, from the page or through `PUT /secrets/{name}`, keeps it, and a rekey re-seals the row with it. Only removing the row clears it.
 
-### From a provisioner
+### From an integration
 
-Every provisioning CLI takes `-secret-store` in place of `-env-file`:
-
-```bash
-crewlet jira provision company.yaml \
-  -public-url https://engine.example.com \
-  -secret-store
-```
-
-What it mints, the webhook's secret here, goes straight into the encrypted store under the `${VAR}` name the config already references: no file to source, one command.
-
-`-secret-store` records through the route the run's reads take, decided once per run, with the same routing and the same `-api URL` flag as `crewlet secrets`. Against a running node it writes through that node's API. Against a stopped one it writes the fleet's store itself, through the node's own broker or the external one. Either way it is the store every node reads. The values the run reads (the signing secret it must not mint over, each seat's token it checks before minting) come from that same store, and a node that holds no data, or a cluster member whose engine is stopped, is refused as `crewlet secrets` is, before it reads, plans or mints anything ([CLI reference](../reference/cli.md#where-a-command-reads-the-companys-values)). The row's `source` follows the route: the node's `api`, or the command's own `provision` written directly. The row's author and credential say who ran the command.
-
-It pays off most for a credential the third-party app shows **once**: the recorded copy *is* the credential.
+What an integration mints (an agent's token at the app, a webhook's signing secret) its provisioning pass seals here itself, under the `${VAR}` name the config references: no file to source, no command. It matters most for a credential the third-party app shows **once**: the recorded copy *is* the credential.
 
 ### Propagation
 
@@ -353,7 +341,7 @@ It pays off most for a credential the third-party app shows **once**: the record
 | A write through a running node's `/secrets` (the dashboard, `crewlet secrets set`, crewlet-operator, a model's credential route) of a name the active revision reads | That node **re-activates the current revision** in the same request, once per write however many values it carried ([below](#a-write-through-a-node-re-activates-what-reads-it)) |
 | Otherwise | The running process keeps its snapshot |
 
-**A pass that mints a credential re-activates itself.** Sealing makes a value *resolvable*, but seat identities, parsers, transports, provider clients and MCP children were built at the last apply and still hold the old one. So the provisioning pass re-activates the current revision unchanged, as an operator would. A node with **no config surface** (a worker-only one) seals and logs the outstanding rebuild instead, naming `POST /config/reload`.
+**A pass that mints a credential re-activates itself.** Sealing makes a value *resolvable*, but parsers, transports, provider clients and MCP children were built at the last apply and still hold the old one. So the provisioning pass re-activates the current revision unchanged, as an operator would. A node with **no config surface** (a worker-only one) seals and logs the outstanding rebuild instead, naming `POST /config/reload`.
 
 Re-activations are **coalesced**: the first in a quiet period runs at once, and any within 15 seconds of it fold into one apply at the end of that window, instead of each costing a whole-company rebuild and a permanent revision. It also bounds a vendor pass that can never converge (its own minted credential is refused), which would otherwise seal on every tick. See [Integration Reconcile](integration-reconcile.md#what-the-loop-does-and-what-it-leaves-alone).
 
@@ -373,8 +361,6 @@ A value sealed and left there changes nothing running, so every write through a 
 2. When any does, it asks `config.write` of the caller **before** sealing anything, on top of `secrets.write`. Both are an administrator's with a recent proof, so nobody who could write a secret before is refused now.
 3. It seals, then re-activates the active revision once, **synchronously**, and answers `read_by` (the paths) and `reload` (`{"revision_id", "epoch"}`) in the same response.
 4. **The answer stays 200 whatever the re-activation did.** The value is already sealed, so a re-activation that lost a race with another configuration write, found the company unrunnable or went unanswered is said in `reload.error` and `reload.detail`, and `POST /config/reload` re-activates once that is fixed. A name nothing reads answers `"reload": null` and moves nothing.
-
-A provisioning run through a running node seals each credential as it mints it, with the re-activation deferred (`"defer_reload": true`). Its end re-activates once for every value it sealed, with `POST /config/reload` and no second seal (a value rotated meanwhile is not written back over), retrying a moment's failure (a node failing over, the coordination store electing a leader). A re-activation that still fails never rolls the run back, since its values are sealed and its accounts good: its `Next:` line names the reload left to make. A run that dies before its end leaves its values sealed and inactive until the company is next re-activated by anyone: `POST /config/reload`, or any apply.
 
 `PUT /secrets` takes up to 64 values at once and re-activates **once** for all of them, so rotating every credential one model or integration reads moves the fleet through one epoch, not a mix of old and new values. `crewlet secrets set NAME NAME...` and crewlet-operator's secret sync use it.
 
@@ -398,14 +384,14 @@ Two mechanisms share the Tier A keyring and are easy to confuse:
 | **Keyed by** | Revision | Environment-variable name |
 | **Where the secret lives** | Inline in the config document | In the `_secrets` coordination bucket, referenced by `${VAR}` |
 | **Rotation** | New revision (a full immutable copy) | One write to one record |
-| **Written by** | `PUT /config`, `crewlet config import` | `PUT /secrets/{name}`, `crewlet secrets set`, provisioners |
+| **Written by** | `PUT /config`, `crewlet config import` | `PUT /secrets/{name}`, `crewlet secrets set`, an integration's provisioning pass |
 
 They compose: encrypt the config document *and* keep credentials in the store. That is the recommended shape for any provisioned deployment, on one node or twenty; both travel the same replicated path, sealed with the same keyring.
 
 **Why credentials belong in the store rather than inlined in the config**, even though the config is encrypted:
 
 - **Rotation would archive the old secret forever.** Every revision is an immutable full copy and never scrubbed, so each rotation leaves the superseded credential readable in history.
-- **One credential, several pointers.** A Jira webhook secret and a server in `mcp_env` can reference the *same* variable. Inlined literals would have to update atomically across pointers or the identity split-brains; keying by variable name keeps it one row.
+- **One credential, several pointers.** A model's entry and a server in `mcp_env` can reference the *same* variable. Inlined literals would have to update atomically across pointers or the identity split-brains; keying by variable name keeps it one row.
 - **Blast radius.** Losing the keyring with inlined literals loses your credentials, not just your config.
 
 ---
@@ -433,8 +419,7 @@ So a node with an empty store resolves everything from the environment and runs 
 
 The **environment stays the bootstrap path** and is a fine place to keep credentials if your platform already does: a Kubernetes `Secret` projected as env, systemd's `EnvironmentFile=`, Compose's `env_file:`. What is no longer true is that a fleet *has* to work that way.
 
-> **Provisioner-minted credentials work fleet-wide too.** `crewlet jira provision` and the rest MINT credentials, and `-secret-store` records them where every node reads them: through a running node's API, or, with the node **stopped**, in the fleet's store itself through the node's own broker or the external one. So a first provisioning run before the first `crewlet run` works on a solo node. A stopped cluster member cannot reach the store alone, so the run goes through a running member with `-api`, or waits for this node's engine. `-env-file
-> PATH` and `-print` remain for feeding a secret manager, for names the store does not hold, since the store outranks them (below).
+> **Credentials that an integration mints work fleet-wide too**: the pass seals them where every node reads them.
 
 ---
 
@@ -445,19 +430,13 @@ Most `${VAR}` resolution funnels through one function, so the store covers it. A
 | Site | Source | Why |
 |---|---|---|
 | A `providers.llm` entry's conventional credentials — its harness's token variable (`CLAUDE_CODE_OAUTH_TOKEN`), under `auth.mode: api-key` its key variable (`ANTHROPIC_API_KEY` for Claude Code, `CODEX_API_KEY` for Codex; never a shared one such as Qwen Code's `OPENAI_API_KEY`), its bundle's `CREWLET_LLM_CLI_<KEY>_CREDENTIALS` | **Store, then env** | Otherwise `crewlet secrets set ANTHROPIC_API_KEY` would work through a config reference but not the fallback, and the token `crewlet llm login -capture-token` writes into this store would sign nothing in |
-| Everything a provisioning command reads out of the company document (`integrations.*.url`, `.workspace`, `.token`, `.signing_secret`), and everything `crewlet llm` reads | **Store, then env** | The engine's own chain. Env alone reads empty for every rotated value, and for a webhook secret empty means *mint*, replacing a working webhook secret. Each command takes `-config` for this. Beside a running engine it lists the node's names through the API, then reveals the variables it reads that the node holds, at most 64 to a request. With the engine stopped it reads them from the fleet's store itself, through the node's own broker or the external one, and no node logs those reads |
+| Everything `crewlet llm` reads out of the company document | **Store, then env** | The engine's own chain. Env alone reads empty for every rotated value. Each command takes `-config` for this. Beside a running engine it lists the node's names through the API, then reveals the variables it reads that the node holds, at most 64 to a request. With the engine stopped it reads them from the fleet's store itself, through the node's own broker or the external one, and no node logs those reads |
 | Sandbox launch credential check | **Store, then env** | A seat whose token lives only in the store must not read as unresolved |
 | Tier A bootstrap (`secrets.keys[].material`, an external broker's `stream.token`) | **Env/file only**, or the keyring from Vault ([Keeping the keyring in Vault](#keeping-the-keyring-in-vault)) | Root of trust: this is what reaches and decrypts the store |
 | OTLP endpoint / protocol / headers, `CREWLET_SANDBOX_OTEL_RECEIVER_URL` | **Env only** | Deployment-environment settings that belong to the host, not the company; several are read before the store loads |
 | MCP stdio subprocess environment | **Declared only, over an allowlist** | A child gets the host allowlist (`PATH`, locale, TLS trust, proxy), the engine user's `HOME`, `TMPDIR` and XDG directories, and exactly what its `env:` and the seat's `mcp_env` declare, already resolved; **never** the engine's own environment, where Tier A's keyring, token values and client secret resolve from. A server that reads an undeclared variable names it in `env:` with a `${VAR}` reference (store, then environment). Store values are **not** poured in either: that would hand every seat's token to every subprocess. See [What a stdio server's environment is](../guides/tools-and-mcp.md#what-a-stdio-servers-environment-is) |
 
-Nothing writes a minted value back into the process environment. **The sink is the only durability path** and a value minted this run is read back through it, so a run must name one before it touches the third-party app, and `-print` reports itself as holding nothing.
-
-A `-print` run that ROLLS BACK emits `unset VAR` for every value it printed, then a comment saying why. The stream is meant to be sourced (it emits `export` lines) and a comment is a no-op to a shell, so without the `unset` lines an operator who sourced it would keep a revoked token exported. Sourcing the stream to its end leaves the environment as it started.
-
-**No sink feeds the engine directly.** `-env-file` writes a file to `source` before the engine starts; the engine reads `${VAR}` from this store, then the process environment, and nowhere else. `-secret-store` needs no file and no restart: the values land in the fleet's store, and a run through a running node ends by re-activating the revision that reads them once. Recorded with this node's engine stopped, [`POST /config/reload`](../reference/api-endpoints.md#post-configreload-after-a-secret-changes) to a node that is up makes a running fleet re-read them, as a run that recorded something says, in the note naming the minted secret. They are also in the store this node's engine reads when it starts ([where a command reads the company's values](../reference/cli.md#where-a-command-reads-the-companys-values)). [`crewlet config activate`](../reference/cli.md#crewlet-config-activate) opens the node's own store, so it runs only while that engine is stopped and is never what a running fleet needs.
-
-**And the store outranks the other two.** A value an `-env-file` or `-print` run mints for a name this store already holds is never read: the third-party app holds the new value, the engine goes on with the stored one, and a seat's earlier token or a hook's earlier key is retired under it. So such a run is refused before it reaches the third-party app, naming the names, wherever its store (through a running node, or directly with this node's engine stopped) holds a name it can mint into: record with `-secret-store`, or remove the stored value first ([a sink the store outranks](../reference/cli.md#a-sink-the-store-outranks)).
+Nothing writes a stored value back into the process environment. A value stored with this node's engine stopped is read by a fleet that is up once [`POST /config/reload`](../reference/api-endpoints.md#post-configreload-after-a-secret-changes) goes to one of its nodes, and by this node's engine when it starts. [`crewlet config activate`](../reference/cli.md#crewlet-config-activate) opens the node's own store, so it runs only while that engine is stopped and is never what a running fleet needs.
 
 ---
 
@@ -467,7 +446,7 @@ A `-print` run that ROLLS BACK emits `unset VAR` for every value it printed, the
 - **Backups.** The bucket holds only ciphertext; the keyring is the sole root of trust and lives in Tier A. Back them up separately: a coordination backup alone is unrecoverable, which is the point. With the keyring, a backup opens everything it held when taken: the bucket's values, and the identity estate's sealed names and addresses in its rows and log, those of every person removed since included. Removing somebody cannot reach an existing backup, so an erasure is finished only once every backup taken before the identity log's trim passed their records is gone ([what a removal reaches](identity-and-access.md#removing-somebody-erases-what-is-theirs-from-every-data-nodes-rows)).
 - **Key rotation.** Follow [the rotation runbook](#rotating-the-keyring-with-nothing-in-flight-lost): add the new key on every node and restart, flip `active_key_id` and restart again, re-seal both halves (`crewlet secrets rekey`, and the company document with `POST /config/reload` or, on a stopped node, `crewlet config rekey`, which a node booting on another revision than the fleet's needs either way), and only then drop the old key. Flipping `active_key_id` in the same restart that adds the key is safe on a single node, not on a fleet: a node that flips first signs records, cookies and requests under a key its peers do not hold yet. Each record's envelope names the key that sealed it, so mixed-key states stay readable. The store is shared, so run `crewlet secrets rekey` **once** for the fleet; it refuses if the node it reaches seals under a different `active_key_id` than the config it was given. Run with this node's engine stopped it reaches the store itself and re-seals every row under the keyring in the Tier A it was given. It aborts rather than half-completing if any record cannot be opened with the keyring in hand. Each record is re-sealed only at the version the pass read, so a rotation or deletion that lands meanwhile is never undone (a deleted credential stays deleted). Through a running node the same command moves every person's sealed values in the identity estate, one record per person; a run that cannot confirm one says so and is run again. A run made directly cannot reach them, says so, and is run again through a running node.
 - **The `_secrets` bucket is created on demand** by the first process to open the fleet's store (a node at first boot, or a command that reached a solo node's store or an external broker first, through the same constructor, so the engine adopts it). It is durable: on the embedded topology it lives under `stream.store_dir` like every other bucket. Back that directory up alongside the keyring.
-- **A command holding the store keeps the engine out.** While `crewlet secrets`, `crewlet llm` or a provisioner works on a stopped node's store through the node's own broker, that broker holds `crewlet-broker.lock`, so a `crewlet run` started then is refused, naming the command's pid: start it again once the command has finished. The command never holds the node's database, only asks its lock whether the engine runs, so nothing it does reads as a running engine to a second command. A command started while the engine is still starting goes through its API, since the start holds the node's database, and is answered `503 starting` until the node serves; only a start with `-import-company`, which reads no store first, refuses it at the directory's lock instead. Either way, re-run it once the engine is up. The directory's lock holds any two brokers apart: two engines on one host given one `stream.store_dir`, by a copied Tier A, are refused at the second one's start.
+- **A command holding the store keeps the engine out.** While `crewlet secrets` or `crewlet llm` works on a stopped node's store through the node's own broker, that broker holds `crewlet-broker.lock`, so a `crewlet run` started then is refused, naming the command's pid: start it again once the command has finished. The command never holds the node's database, only asks its lock whether the engine runs, so nothing it does reads as a running engine to a second command. A command started while the engine is still starting goes through its API, since the start holds the node's database, and is answered `503 starting` until the node serves; only a start with `-import-company`, which reads no store first, refuses it at the directory's lock instead. Either way, re-run it once the engine is up. The directory's lock holds any two brokers apart: two engines on one host given one `stream.store_dir`, by a copied Tier A, are refused at the second one's start.
 
 ---
 
@@ -476,4 +455,3 @@ A `-print` run that ROLLS BACK emits `unset VAR` for every value it printed, the
 - [Configuration](configuration.md) — the two-tier split and whole-config encryption
 - [CLI reference](../reference/cli.md#crewlet-secrets) — every `crewlet secrets` subcommand
 - [Environment variables](../reference/environment-variables.md) — what still has to be in the environment
-- [CLI reference](../reference/cli.md#crewlet-jira-provision) — a provisioning command and its sinks

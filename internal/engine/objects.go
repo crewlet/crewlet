@@ -14,21 +14,23 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
+	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/iamdomain"
 	"github.com/crewlet/crewlet/internal/module/modulekeep"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/collect"
+	"github.com/crewlet/crewlet/internal/objstore/natsobj"
 	"github.com/crewlet/crewlet/internal/objstore/references"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
 // The object store, wired (ADR-0026). Every node reads and writes through the
-// [objstore.Store] over its Tier A's backend ([Backends.Objects]); only the
-// COLLECTOR — deleting what no row names, auditing what the backend lost —
-// needs the replicated estate, so it runs on a data node as a fleet duty
+// [objstore.Store] over the stores the fleet's record names ([Backends.Objects]);
+// only the COLLECTOR — deleting what no row names, auditing what the backend
+// lost — needs the replicated estate, so it runs on a data node as a fleet duty
 // ([objectCollectorDuty]).
 //
 // A turn (the resume's read and the pass) runs on a KEPT duty
@@ -41,6 +43,9 @@ import (
 // objectStore is this node's part in the object store.
 type objectStore struct {
 	store *objstore.Store
+
+	// follows has the node go by the fleet's record of where the files are, from its start to its end.
+	follows *loop
 
 	// collector is the duty's loop, nil until the native runtime starts it
 	// on a data node; collectorStopped is set under collectorMu once
@@ -63,29 +68,36 @@ type objectStore struct {
 	duty atomic.Pointer[collectorDuty]
 }
 
-// startObjects builds this node's object store over the backend its Tier A
-// named, which [OpenBackends] opened and agreed with the fleet.
+// startObjects builds this node's object store over the stores that the fleet's
+// record names, which [OpenBackends] opened, and follows that record from now on.
 //
 // THE MODULES' PACKAGES ARE BUILT HERE because the store is where the company
 // keeps them; an engine with none reads its own folder and the registry.
-func (e *Engine) startObjects(storePath string) error {
+func (e *Engine) startObjects(ctx context.Context, storePath string) error {
 	e.modules = &modulekeep.Packages{Dir: modulekeep.Dir(storePath), Registry: registry.New(), Log: log}
 	e.programs = sync.OnceValue(newProgramHost)
 	if e.backends == nil || e.backends.Objects == nil {
 		return nil
 	}
-	store, err := objstore.NewStore(e.backends.Objects)
+	store, err := objstore.NewStoreKept(e.backends.Objects, time.Now)
 	if err != nil {
 		return fmt.Errorf("engine: the object store: %w", err)
 	}
 	if e.backends.Fleet != nil {
 		store.LimitRoom(&storageRoom{records: e.backends.Fleet, now: time.Now, clock: e.FleetTime()})
 	}
-	e.objects = &objectStore{store: store}
+	e.objects = &objectStore{store: store, follows: startRunning(ctx, e.backends.Objects.Run)}
 	if e.router != nil {
 		e.modules.Rows, e.modules.Objects = e.router.Artifacts(), store
 	}
 	return nil
+}
+
+// stopFollowingObjects has the node go by the last record it heard from now on. Nil-safe.
+func (e *Engine) stopFollowingObjects() {
+	if e.objects != nil && e.objects.follows != nil {
+		e.objects.follows.stop()
+	}
 }
 
 // objectCollectorDuty is the fleet singleton that collects and audits.
@@ -127,6 +139,8 @@ type collectorDuty struct {
 	// resumed is whether the schedule has been read back from the fleet's
 	// record since this node took the duty.
 	resumed bool
+	// in is the object store that all of the above is about ([collectorDuty.about]).
+	in string
 
 	// usage is the bucket's last-read usage against its reservation,
 	// zero until the holder has read one and on a backend with no
@@ -349,6 +363,7 @@ func (e *Engine) collectorTurn(ctx context.Context, claim func(context.Context) 
 	if claim != nil {
 		held, err = claim(ctx)
 	}
+	duty.about(e.backends.objectsIn())
 	mine, resume := e.settleCollector(duty, held, err)
 	if err != nil && ctx.Err() == nil {
 		log.WarnContext(ctx, "object_collector_duty_unclaimed", "error", err)
@@ -459,10 +474,7 @@ func (e *Engine) collectorPass(ctx context.Context, duty *collectorDuty, resume 
 // the last one, since unknown is not empty, and says so.
 func (e *Engine) sampleObjectsUsage(ctx context.Context, duty *collectorDuty) {
 	usage, held, err := e.objects.store.Usage(ctx)
-	switch {
-	case !held:
-		return
-	case err != nil:
+	if err != nil {
 		if ctx.Err() == nil {
 			log.WarnContext(ctx, "objects_usage_unread", "error", err,
 				"detail", "the bucket's gauges and its near-ceiling alarm keep the last reading")
@@ -470,16 +482,20 @@ func (e *Engine) sampleObjectsUsage(ctx context.Context, duty *collectorDuty) {
 		return
 	}
 	duty.mu.Lock()
-	duty.usage = usage
+	duty.usage = usage // None once the last files have left the bucket, which would else be near its ceiling for good.
 	duty.mu.Unlock()
-	if e.metrics != nil {
+	switch {
+	case !held:
+		e.unsetObjectsUsage()
+	case e.metrics != nil:
 		e.metrics.Set(metrics.ObjectsBucketBytes, float64(usage.Bytes), nil)
 		e.metrics.Set(metrics.ObjectsBucketMaxBytes, float64(usage.MaxBytes), nil)
 	}
 }
 
-// unsetObjectsUsage withdraws the bucket's gauges from a node that no longer
-// holds the duty, so two nodes never report the one bucket.
+// unsetObjectsUsage withdraws the bucket's gauges: from a node that no longer
+// holds the duty, so two nodes never report the one bucket, and once the files
+// have left it.
 func (e *Engine) unsetObjectsUsage() {
 	if e.metrics != nil {
 		e.metrics.Unset(metrics.ObjectsBucketBytes, nil)
@@ -536,7 +552,7 @@ func (e *Engine) resumeCollector(ctx context.Context, duty *collectorDuty) bool 
 		return false
 	case !found:
 		log.InfoContext(ctx, "object_collector_nothing_to_resume",
-			"store", e.backends.objectsIdentity,
+			"store", e.backends.objectsIn(),
 			"detail", "the fleet holds no report of this store's passes — a new fleet, "+
 				"or one whose files moved here — so it is collected and audited now")
 	}
@@ -557,9 +573,30 @@ func (e *Engine) resumeCollector(ctx context.Context, duty *collectorDuty) bool 
 	return true
 }
 
-// recordCollection writes the collector's status where every node reads it.
+// about has the duty be about the object store called in, and forget what it knows of another: that one's schedule would put the
+// first audit of this one off, and its findings would be taken for this one's. It reports whether it was about in already.
+func (d *collectorDuty) about(in string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.in == in {
+		return true
+	}
+	if d.in != "" {
+		d.collector.Forget()
+		d.collected, d.audited, d.resumed = time.Time{}, time.Time{}, false
+	}
+	d.in = in
+	return false
+}
+
+// recordCollection writes the collector's status where every node reads it, unless the company's new files go into another object
+// store since the pass began: what it found is none of that one's.
 func (e *Engine) recordCollection(ctx context.Context, duty *collectorDuty) {
-	raw, err := encodeCollection(e.id, e.backends.objectsIdentity, duty.collector.Status())
+	in := e.backends.objectsIn()
+	if !duty.about(in) {
+		return
+	}
+	raw, err := encodeCollection(e.id, in, duty.collector.Status())
 	if err == nil {
 		err = e.backends.Fleet.RecordObjectCollection(ctx, raw)
 	}
@@ -712,9 +749,9 @@ func (e *Engine) Objects() *objstore.Store {
 func (e *Engine) Modules() *modulekeep.Packages { return e.modules }
 
 // DirectUploadStatus is what health reports as `objects.direct_upload`:
-// "available" where the object store can hand a client a presigned put,
-// "unavailable (<reason>)" where it cannot, and "" on a node running no
-// object store. Fixed at boot: the s3 backend's probe decides it once
+// "available" where the object store that new files go into can hand a client a
+// presigned put, "unavailable (<reason>)" where it cannot, and "" on a node
+// running no object store. The s3 backend's probe decides it once as it opens
 // (internal/objstore/s3obj), and the broker's own bucket never offers one.
 func (e *Engine) DirectUploadStatus() string {
 	if e.objects == nil {
@@ -726,14 +763,24 @@ func (e *Engine) DirectUploadStatus() string {
 	return "available"
 }
 
-// ObjectsStream is the broker stream the company's objects live in, for the
-// backup — empty where they live outside the broker (an S3 bucket), which the
-// backup then copies object by object.
-func (e *Engine) ObjectsStream() string {
-	if e.backends == nil || e.backends.objectsStream == "" {
-		return ""
+// objectsRide is which of the broker's streams every one of the company's objects
+// is in, for the backup ([backup.Objects.Stream]): the broker's own bucket, while
+// the fleet's record names no other store beside it.
+func (e *Engine) objectsRide() (stream string, still func(context.Context) error) {
+	if e.backends == nil || e.backends.Objects == nil {
+		return "", nil
 	}
-	return e.backends.objectsStream
+	kept := e.backends.Objects.Kept()
+	if kept.In.Name != objectsOnBroker || len(kept.Also) > 0 {
+		return "", nil
+	}
+	return natsobj.Stream, func(ctx context.Context) error {
+		moved, err := e.backends.Objects.Moved(ctx, kept)
+		if err == nil && moved {
+			err = backup.ErrObjectsMoved
+		}
+		return err
+	}
 }
 
 // errCollectionUnreadable is a record of the collector that the store gave up
@@ -742,8 +789,8 @@ func (e *Engine) ObjectsStream() string {
 // ([Engine.resumeCollector]).
 var errCollectionUnreadable = errors.New("engine: the object collection record is unreadable")
 
-// ObjectCollection is the collector's last report on store, the object store
-// identity a node agreed with the fleet at boot ([openObjects]); false when no
+// ObjectCollection is the collector's last report on store, the identity of an
+// object store ([config.StoreObjects.Identity]); false when no
 // pass on it has recorded one. It is the record's ONE reader, for the duty's
 // resume ([Engine.resumeCollector]) and the status surfaces alike.
 //
@@ -769,11 +816,11 @@ func ObjectCollection(ctx context.Context, records CollectionRecords, store stri
 	return CollectionReport{Node: r.Node, Backend: store, Status: r.Status}, true, nil
 }
 
-// ObjectCollection is the collector's last report on the object store this
-// node agreed with the fleet at boot — [ObjectCollection] over this node's
-// fleet store and its identity, which only [OpenBackends] knows.
+// ObjectCollection is the collector's last report on the object store that the
+// company's new files go into — [ObjectCollection] over this node's fleet store
+// and what it goes by.
 func (b *Backends) ObjectCollection(ctx context.Context) (CollectionReport, bool, error) {
-	return ObjectCollection(ctx, b.Fleet, b.objectsIdentity)
+	return ObjectCollection(ctx, b.Fleet, b.objectsIn())
 }
 
 // CollectionRecords is where the collector's reports are recorded — the

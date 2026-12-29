@@ -76,7 +76,7 @@ func TransferWindows(e *Engine) (link, objects *jsapi.Window) {
 	if q, ok := e.backends.Queue.(*jetstream.Queue); ok {
 		link = q.LinkWindow()
 	}
-	if b, ok := e.backends.Objects.(*natsobj.Backend); ok {
+	if b, ok := e.backends.Objects.Kept().In.Backend.(*natsobj.Backend); ok {
 		objects = b.Window()
 	}
 	return link, objects

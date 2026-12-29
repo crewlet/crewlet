@@ -8,7 +8,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
-	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
@@ -49,21 +48,15 @@ func (h *harness) syncOn(t *testing.T, c *config.Company, n node, at time.Time) 
 	}
 }
 
-// settlingCompany is sre on the robots at level, with a server that reads Jira's credential bound, as
-// whose lane the cases read the tool: a module's is always the engine's own,
-// so its tool reads live once nothing settles.
+// settlingCompany is sre on the robots at level.
 func settlingCompany(level string) *config.Company {
-	c := company(&config.RoleConnection{Enabled: yes(), Level: level})
-	c.MCPServers = []config.MCPServer{{Name: "tracker", Transport: config.TransportHTTP,
-		URL: "https://mcp.example.com/", Shared: org.Off(),
-		SeatCredentials: []config.SeatCredential{{Kind: "atlassian", Key: "Authorization"}}}}
-	return c
+	return company(&config.RoleConnection{Enabled: yes(), Level: level})
 }
 
 // A SETTLING IS NEVER CLEARED EARLY ON ANOTHER NODE, AND LATE BY AT MOST FOUR
 // CAPS: the syncing node converts its vendor's guess at receipt, whichever of
 // two nodes an hour apart syncs and judges, so the lane's tool waits through
-// the vendor's whole window after the write and reads live within
+// the vendor's whole window after the write and can be used within
 // 4·fleettime.WindowClockErr of its end.
 //
 // Mutation: judge ToolOf on the judging node's raw clock, or mint the
@@ -87,9 +80,9 @@ func TestASettlingIsNeverClearedEarlyOnAnotherNode(t *testing.T) {
 				reason string
 			}{
 				"a nanosecond before the window ends": {at.Add(window - time.Nanosecond), seataccess.ToolWaiting, why},
-				"four caps past it":                   {at.Add(window + late), seataccess.ToolLive, ""},
+				"four caps past it":                   {at.Add(window + late), seataccess.ToolBuiltin, ""},
 			} {
-				tool, reason := seataccess.ToolOf(c, seataccess.LaneJira, want, lane.Observed, lane.Settling, judge.clock(tc.at))
+				tool, reason := seataccess.ToolOf(c, robots, want, lane.Observed, lane.Settling, judge.clock(tc.at))
 				if tool != tc.tool || reason != tc.reason {
 					t.Errorf("synced on %+v, judged on %+v %s: tool %q (%q), want %q (%q)",
 						stamp, judge, name, tool, reason, tc.tool, tc.reason)
@@ -173,7 +166,7 @@ func TestALaneTurnedOffRecordsItsSettling(t *testing.T) {
 		t.Fatalf("the lane turned off recorded %+v, want its disable's settling", lane.Settling)
 	}
 	want, _ := seataccess.DesiredOf(off, &off.Roles[0], robots)
-	if tool, _ := seataccess.ToolOf(off, seataccess.LaneJira, want, lane.Observed, lane.Settling,
+	if tool, _ := seataccess.ToolOf(off, robots, want, lane.Observed, lane.Settling,
 		fleetAt(at.Add(time.Minute))); tool != seataccess.ToolOff {
 		t.Errorf("the tool of a lane turned off reads %q, want off", tool)
 	}

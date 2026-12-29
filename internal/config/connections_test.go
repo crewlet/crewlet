@@ -230,15 +230,15 @@ func TestAnAgentIsOnWhereAModuleHasSomethingForIt(t *testing.T) {
 func TestAnIntegrationOfTheEnginesOwnIsNoConnection(t *testing.T) {
 	t.Parallel()
 	var c config.Integrations
-	if err := json.Unmarshal([]byte(`{"jira": {}, "Confluence": {}, "stripe": {}}`), &c); err != nil {
+	if err := json.Unmarshal([]byte(`{"Ssh": {}, "stripe": {}}`), &c); err != nil {
 		t.Fatal(err)
 	}
-	if len(c.Connections) != 1 || c.Jira == nil || c.Confluence == nil {
+	if len(c.Connections) != 1 || c.SSH == nil {
 		t.Errorf("it reads as %+v", c)
 	}
-	c.Connections["confluence"] = config.Connection{}
-	if out, err := json.Marshal(c); err == nil || !strings.Contains(err.Error(), "confluence") {
-		t.Errorf("a connection is written over Confluence: %s (%v)", out, err)
+	c.Connections["ssh"] = config.Connection{}
+	if out, err := json.Marshal(c); err == nil || !strings.Contains(err.Error(), "ssh") {
+		t.Errorf("a connection is written over SSH: %s (%v)", out, err)
 	}
 }
 
@@ -957,7 +957,7 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 		{long[1:], "stripe", "", ""},
 		{"stripe", "stripe", "", ""},
 		{"stripe_eu", "stripe", "integrations.stripe_eu", "taken already"},
-		{"jira", "stripe", "integrations.jira", "taken already"},
+		{"ssh", "stripe", "integrations.ssh", "taken already"},
 		{"check_interval_seconds", "stripe", "integrations.check_interval_seconds", "taken already"},
 		{"linear", "stripe", "integrations.linear", "is an installed module"},
 		{"stripe-us", "stripe", "integrations.stripe-us", "small letters, digits and single underscores"},
@@ -980,7 +980,7 @@ func TestAConnectionsNameIsJudgedBeforeItsForm(t *testing.T) {
 func TestAConnectionsNameIsNoOtherPages(t *testing.T) {
 	t.Parallel()
 	c := connected(t, "", true)
-	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "jira": false, "ssh": false, "google_cloud": true,
+	for name, want := range map[string]bool{"stripe": true, "stripe_eu": true, "ssh": false, "atlassian": true, "google_cloud": true,
 		"check_interval_seconds": false, "google": true, "store": false, "stripe-eu": false, "Stripe": false, "../secrets": false, "": false,
 		"work": false, "native": false, "email": false, "worklet": false, "doclet": false, "none": false, "work_eu": true, "email_eu": true} {
 		if got := config.IsConnectionName(name); got != want {
@@ -1081,12 +1081,33 @@ roles:
 	}
 
 	for _, kind := range []string{"stripe", "stripe_eu"} {
-		if !c.SeatAccessConnected(kind) || c.SeatCredentialMode(kind) != config.SeatCredentialEngine {
-			t.Errorf("%s is connected %v and %s", kind, c.SeatAccessConnected(kind), c.SeatCredentialMode(kind))
+		if !c.SeatAccessConnected(kind) || !c.SeatAccessProvisioned(kind) {
+			t.Errorf("%s is connected %v and set up by the engine %v", kind, c.SeatAccessConnected(kind), c.SeatAccessProvisioned(kind))
 		}
 	}
 	if c.SeatAccessConnected("stripe_us") {
 		t.Error("a connection nobody made is one")
+	}
+}
+
+// THE CONNECTION WHOSE CREDENTIAL AN AGENT'S SERVER READS IS NAMED, so that a wait for
+// it sends a person there: for the agent's own instance alone.
+//
+// Mutation: answer for a shared server, or for whichever agent holds the credential.
+func TestAServersCredentialIsItsConnections(t *testing.T) {
+	t.Parallel()
+	c := connected(t, strings.Replace(twoConnections, "  - name: Ada\n",
+		"  - name: Ada\n    mcp_env: {ledger: {TOKEN: \"${MODULE_STRIPE__TOKEN__ADA}\"}}\n", 1)+`mcp_servers:
+  - {name: ledger, shared: false, command: ledger-mcp}
+  - {name: books, shared: false, command: books-mcp}
+  - {name: prices, command: prices-mcp, env: {TOKEN: "${MODULE_STRIPE__TOKEN__ADA}"}}
+`, true)
+	for _, of := range []struct{ server, seat, want string }{
+		{"ledger", "ada", "stripe"}, {"ledger", "bob", ""}, {"books", "ada", ""}, {"prices", "ada", ""}, {"gone", "ada", ""},
+	} {
+		if got := c.MCPCredentialIssuer(of.server, of.seat); got != of.want {
+			t.Errorf("what %s reads for %s is %q's, want %q", of.server, of.seat, got, of.want)
+		}
 	}
 }
 

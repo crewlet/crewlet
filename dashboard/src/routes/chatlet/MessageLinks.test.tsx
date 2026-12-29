@@ -82,9 +82,7 @@ test("an artifact's preview is marked with its own kind's glyph", () => {
 // drawn as GitHub's.
 test("a pull request's preview carries the name and mark of its own code host", () => {
   const hosts: LinkHost[] = [
-    { kind: "jira", url: "https://jira.example.com" },
     {
-      kind: "module",
       url: "https://forge.example.com",
       owners: ["acme"],
       app: {

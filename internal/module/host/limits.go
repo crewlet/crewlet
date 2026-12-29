@@ -65,9 +65,10 @@ var standard = limits{
 	// processor for it.
 	own: 10 * time.Second, grace: 2 * time.Second,
 
-	// Two processors compile in three fifths of the time of one and take an eighth
-	// more memory. Four would save a second or two, and take them from the engine.
-	compilers: 2,
+	// Four processors compile in a third of the time of one and two in a half, and need up
+	// to 130 MiB more (the package doc, "Measured"). They are the engine's where it wants
+	// them: a compile gives way to it ([walled.Niceness]).
+	compilers: 4,
 
 	// A start takes up to 0.7 s, which a module that hears something every few minutes
 	// is not to pay each time.

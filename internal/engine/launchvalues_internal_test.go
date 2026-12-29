@@ -427,29 +427,29 @@ func (f boundedFleet) IntegrationStatus(ctx context.Context, kind string) ([]byt
 // Mutation: read what is told under the tokens' deadline, and it goes red.
 func TestAnUnansweredVendorLeavesTheOthersTheirStory(t *testing.T) {
 	logs := captureEngineLogs(t)
-	c := specCompany(t, provisioningDoc(true))
+	c := specCompany(t, issuedDoc)
 	seat := c.Org.AgentSeatByHandle("swe")
 	seat.Sandbox = &org.RoleSandbox{Env: map[string]string{
-		"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_SWE}", "VENDOR_TOKEN": "${VENDOR}"}}
+		"CLOUD_TOKEN": "${FAKECLOUD_TOKEN_SWE}", "VENDOR_TOKEN": "${VENDOR}"}}
 	agent := launchable(t, c, seat)
 	synctest.Test(t, func(t *testing.T) {
 		e := &Engine{backends: &Backends{Fleet: boundedFleet{coordmem.NewFleet()}},
-			issuers: []seatIssuer{&vendorIssuer{name: "VENDOR", takes: 10 * launchReadBound}}}
+			issuers: []seatIssuer{&vendorIssuer{name: "VENDOR", takes: 10 * launchReadBound}, newFakeIssuer()}}
 		e.epoch.current.Store(c)
 		store, err := e.IntegrationStore()
 		if err != nil {
 			t.Fatalf("store: %v", err)
 		}
-		if err := store.RecordPass(t.Context(), statedAs(integration.KindAtlassian, integration.Finding{
-			Kind: integration.FindingCredentialMissing, Detail: "the Atlassian organization's API key did not resolve"})); err != nil {
+		if err := store.RecordPass(t.Context(), statedAs(fakeCloud, integration.Finding{
+			Kind: integration.FindingCredentialMissing, Detail: "the cloud's organization key did not resolve"})); err != nil {
 			t.Fatalf("record the pass: %v", err)
 		}
 		givenNow(t, e, c, seat, agent)
 	})
 	lines := logs.records("sandbox_env_unresolved", "swe")
-	if len(lines) != 1 || !strings.Contains(fmt.Sprint(lines[0]), "the atlassian integration will not mint") ||
+	if len(lines) != 1 || !strings.Contains(fmt.Sprint(lines[0]), "the fakecloud integration will not issue") ||
 		!strings.Contains(fmt.Sprint(lines[0]), "no answer came in time") {
-		t.Errorf("the withheld credentials are told as %v, want the unanswered one and what atlassian needs of a person", lines)
+		t.Errorf("the withheld credentials are told as %v, want the unanswered one and what the fakecloud integration needs of a person", lines)
 	}
 }
 

@@ -214,7 +214,7 @@ func (c *Connection) untold(err error) (setup.Verdict, error) {
 		return c.outOfReach(away.No, away.Said()), nil
 	}
 	run, ok := errors.AsType[*host.RunError](err)
-	if !ok {
+	if !ok || host.Unready(err) {
 		return setup.Verdict{}, err
 	}
 	return c.undecided(run.Why), nil

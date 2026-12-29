@@ -29,7 +29,7 @@ func TestTheAPIReportsAPanicByWhetherItsRouteIsGuarded(t *testing.T) {
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, path, nil))
 		return nil
 	}
-	for path, before := range map[string]bool{"/webhooks/jira": true, "/auth/login": true, "/agents": false} {
+	for path, before := range map[string]bool{"/webhooks/desk": true, "/auth/login": true, "/agents": false} {
 		mu.Lock()
 		heard = nil
 		mu.Unlock()

@@ -120,7 +120,7 @@ func TestAnErasedEmailLeavesNoFile(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { back.Close(context.WithoutCancel(t.Context())) })
-		back.Objects = memobj.NewAt(clock)
+		back.Objects = filesIn(t, back.Fleet, aStore{Backend: memobj.NewAt(clock)})
 		o.Backends = back
 	})
 	b := emailBook(t, e)
@@ -182,7 +182,7 @@ func TestAnErasedEmailLeavesNoFile(t *testing.T) {
 // files are the names of everything in e's object store.
 func files(t *testing.T, e *Engine) (names []string) {
 	t.Helper()
-	if err := e.backends.Objects.List(t.Context(), func(o objstore.Info) error {
+	if err := e.Objects().List(t.Context(), func(o objstore.Info) error {
 		names = append(names, o.Name)
 		return nil
 	}); err != nil {

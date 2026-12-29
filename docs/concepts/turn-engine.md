@@ -103,7 +103,7 @@ The surface check **narrows only where it can**; the two fallbacks are the desig
 - An obligation with **no named surface** is one the engine could not place. An assignment is the honest case: moving the item, commenting on the ticket and replying in the originating thread are all real answers. Only a notification names a surface.
 - A surface **this seat holds no tool for** leaves nothing to enforce: insisting would turn an operator's missing integration into a seat that never finishes a turn.
 
-The second fallback is the weak point: a vendor's surface is its **MCP server's name**, which holds only while one server serves one source. The shipped `atlassian` server serves Jira and Confluence while events carry `jira` or `confluence`, so those take the fallback ("any delivery counts"); narrowing needs the server to declare its sources, a config change.
+The second fallback is the weak point: a vendor's surface is its **MCP server's name**, which holds only while one server serves one source. A server that serves two apps, whose events each carry their own app's name, takes the fallback ("any delivery counts"); narrowing needs the server to declare its sources, a config change.
 
 So the check is strictly stricter than the one it replaced, and never stricter than the seat can satisfy. The decode-time refusal uses the same rule and fallbacks, so a model is not told one thing at submission and judged by another.
 
@@ -173,7 +173,7 @@ A mark never touches the decision ([ADR-2982](../../adr/2982-a-reviews-marks-are
 
 When a turn cannot finish without a manager or peer (a capability gap needing someone else's identity or credentials, or a decision above the agent's authority), the reviewer asks **whether they have been told**. The tool log settles that, not the agent's prose:
 
-- **Not asked yet** → `self_iterate`, naming who to reach in `notes`. The next round reaches them with its own colleague-surface tools (a mention in the chat, a Jira comment), as it would a [human seat](humans-in-the-org.md).
+- **Not asked yet** → `self_iterate`, naming who to reach in `notes`. The next round reaches them with its own colleague-surface tools (a mention in the chat, a comment on the work item), as it would a [human seat](humans-in-the-org.md).
 - **Already asked** → `done`. The colleague replies asynchronously and that reply re-triggers the agent, so no further round of *this* turn can produce it; another round would burn iterations and repost the question.
 - **Nothing anyone replies would finish it** → `failed`.
 
@@ -202,7 +202,7 @@ The block rides the **user** message for the executor, never its system prompt: 
 
 **A delivery the ledger records still counts.** The delivery checks read the whole turn's record, closed rounds included (see [Three checks](#three-checks-in-increasing-cost)), so a round told not to repeat an earlier comment may, and should, name it in `submit_work`'s `deliveries`; the executor's header says so.
 
-**Reads are marked, not merged with writes.** Tool *results* are not carried across rounds, so a read the next round needs must be re-run; telling it "do not repeat" a `jira_get_issue` would push it to invent the data. Each record carries the positively-known read names the delivery check resolves from [MCP annotations](tool-capabilities.md), reads render as `→ success (read)`, and the prompt permits re-running exactly those. A relaunched executor that starts a session of its own, which remembers none of its round, is also told what each successful write of the round returned, `→ success: <answer>`, the answer whole within 200 characters, or its size and digest past them, as a payload's (below): the key of the item a write created, the id of a message it posted. Never a read's answer, which a read run again returns. Only reads the round actually CALLED are recorded, not the surface's whole annotation set, because the row is persisted across the executor's park and would otherwise grow with the catalogue. Failed calls are marked `→ error`: they did not take effect and may be retried. The exception is a call whose line says its outcome is unknown, one still in flight as its round was read ([The tool bridge](code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)): it is listed failed so no delivery check takes it for a delivery, but it may have taken effect, so every rule a failed call is read by (the executor's `## Already done earlier in this turn`, with or without the list, and the reviewer's) excepts it in those terms, the executor's adding that it is checked before it is made again. Told that every failed call did not take effect, a reviewer would send the round back to repeat it, and a run would repeat it (a second post or delegation).
+**Reads are marked, not merged with writes.** Tool *results* are not carried across rounds, so a read the next round needs must be re-run; telling it "do not repeat" a `get_work_item` would push it to invent the data. Each record carries the positively-known read names the delivery check resolves from [MCP annotations](tool-capabilities.md), reads render as `→ success (read)`, and the prompt permits re-running exactly those. A relaunched executor that starts a session of its own, which remembers none of its round, is also told what each successful write of the round returned, `→ success: <answer>`, the answer whole within 200 characters, or its size and digest past them, as a payload's (below): the key of the item a write created, the id of a message it posted. Never a read's answer, which a read run again returns. Only reads the round actually CALLED are recorded, not the surface's whole annotation set, because the row is persisted across the executor's park and would otherwise grow with the catalogue. Failed calls are marked `→ error`: they did not take effect and may be retried. The exception is a call whose line says its outcome is unknown, one still in flight as its round was read ([The tool bridge](code-sandbox.md#the-tool-bridge--a-seats-own-tools-from-inside-a-box)): it is listed failed so no delivery check takes it for a delivery, but it may have taken effect, so every rule a failed call is read by (the executor's `## Already done earlier in this turn`, with or without the list, and the reviewer's) excepts it in those terms, the executor's adding that it is checked before it is made again. Told that every failed call did not take effect, a reviewer would send the round back to repeat it, and a run would repeat it (a second post or delegation).
 
 **A park too large for its row drops whole rounds, never their calls.** A turn parks on every executor launch, carrying the ledger in the run's record, which holds it to a share ([what a run's record and its log keep](code-sandbox.md#what-a-runs-record-and-its-log-keep)). Past that share, once every round's payloads are cut to their openings, the park folds whole rounds from the middle into one entry (`ledger.Iteration.Through`), keeping the first round (what the turn set out to do) and as many of the newest as fit, and past that folds every round into one. The entry keeps the rounds' calls counted by tool with their outcomes (an unknown outcome apart), which is what the delivery checks read and what the next round is shown, so a reply a dropped round posted still answers the turn and is not posted again; and the artifact hash of its last round, so the stall guard still compares each round with the one before. It renders as `### Iterations 2–40`, saying those rounds' aims, output and instructions are not kept, never as a round that did nothing.
 
@@ -220,7 +220,7 @@ A *payload* is a tool **argument** (a message body, page HTML, a diff) or a fail
 
 | Budget | Value | Anchored on |
 |---|---|---|
-| `ValueLimit` | 200 | A Confluence/GitHub URL with query params runs ~180 chars, so an identifier is always carried as itself; only a body, a document or an error page is past it |
+| `ValueLimit` | 200 | A wiki's or GitHub's URL with query params runs ~180 chars, so an identifier is always carried as itself; only a body, a document or an error page is past it |
 | `MaxReadCalls` | 12 | The recon a normal round does; only reads are ever omitted (they are re-runnable by construction) and the line says how many |
 
 A value's budget is judged in **characters**, so an identifier in a multi-byte script (a channel name, a page title) is always carried as itself. A call's serialised argument object is judged as a whole too, by its own JSON, so an object argument past the budget is shown by size and digest.
@@ -279,15 +279,15 @@ A seat that wants separable work done side by side (several independent reads, a
 
 ## Colleague-surface tools
 
-Agents collaborate per surface through the upstream MCP tools directly, not a generic `ask_colleague` tool or engine-side wrappers (thin `jira_comment`-style 1:1 forwards would only accumulate maintenance debt). Each tool description encodes when to use that surface; workplace manners live in tool descriptions, not a routing layer. Agents call these tools during Execute for every kind of collaboration: questions, status updates, handoffs, and manager escalation.
+Agents collaborate per surface through the upstream MCP tools directly, not a generic `ask_colleague` tool or engine-side wrappers (thin 1:1 forwards would only accumulate maintenance debt). Each tool description encodes when to use that surface; workplace manners live in tool descriptions, not a routing layer. Agents call these tools during Execute for every kind of collaboration: questions, status updates, handoffs, and manager escalation.
 
-The engine prompts never name these tools (see [Tool Capabilities](tool-capabilities.md)); they describe the *capability* ("the reply tool for the channel the trigger arrived on") and the LLM picks the matching tool. The table is an example for a company on Jira, Confluence, GitHub and Slack's [module](https://github.com/crewlet/integrations/tree/main/modules/slack); one on Linear, Teams or GitLab behaves the same with its own tools.
+The engine prompts never name these tools (see [Tool Capabilities](tool-capabilities.md)); they describe the *capability* ("the reply tool for the channel the trigger arrived on") and the LLM picks the matching tool. The table is an example for a company on Worklet, Doclet, GitHub and Slack's [module](https://github.com/crewlet/integrations/tree/main/modules/slack); one on Linear, Teams or GitLab behaves the same with its own tools.
 
 | Tool (example) | Surface | Purpose |
 |------|---------|---------|
 | `slack_send_message` | Slack | DM or channel post; conversational updates, questions, handoffs |
-| `jira_add_comment` / `jira_update_issue` | Jira | In-ticket collaboration and reassignment |
-| `confluence_add_comment` / `confluence_reply_to_comment` | Confluence | Page discussion; an `@mention` is Atlassian user markup in the comment's body (see [Confluence](../integrations/confluence.md#mentioning-other-agents-in-confluence-comments)) |
+| `comment_on_work_item` / `update_work_item` | Worklet | In-ticket collaboration and reassignment |
+| `comment_on_page` | Doclet | Page discussion |
 | `request_copilot_review` | GitHub | Request an automated review on an existing PR (an un-promoted lightweight option; code authoring goes through the [code sandbox](code-sandbox.md), not here) |
 | `call_meet` and the meet tools | A live meet | An executor's run settling a question with colleagues live where it needs their answer to go on or settling it may take more than one round trip, each in its own session, ending with one outcome its writer posts on the work ([Meets](meets.md)) |
 
@@ -297,7 +297,7 @@ Delegation bookkeeping rides on the event envelope (`events.Event`, `internal/ev
 
 `call_meet` is the only colleague call the engine mediates, so it alone records the *edge*: the call is a `meet_called` row naming the caller and the seats it called, and each called seat's turn starts from a `meet_start` carrying `delegation_depth + 1`, the caller appended to the chain and the caller's turn as `parent_turn_id`. Each row a turn wrote carries its `turn_id` and `work_key`, which puts the meet on that turn's page ([Event System](event-system.md#meets-internalmeet)).
 
-A delegation graph drawn from this is a **meet graph, not a company-wide one**. Every other row above is an upstream MCP tool called like any other: the engine records that `jira_update_issue` ran, not who now holds the ticket, so a handoff across a shared surface is observed at neither end. It returns as an inbound webhook, and no shipped integration round-trips the delegation metadata, so that trigger arrives at depth 0 with an empty chain: a cross-surface hop breaks the chain.
+A delegation graph drawn from this is a **meet graph, not a company-wide one**. Every other row above is a tool called like any other, recorded as a call and not as an edge. A handoff at a connected app returns as an inbound webhook, and no app round-trips the delegation metadata, so that trigger arrives at depth 0 with an empty chain: a cross-surface hop breaks the chain.
 
 ---
 
@@ -915,7 +915,7 @@ Where that shows on the screens:
 A turn is charged to **one work item or to none**, never split, and every
 turn-level record says which, as `work_item{backend, id, key,
 project}` beside `work_item_basis`, the rule that named it. `backend` is
-`native` (Worklet), `jira` or the name of a connection to an
+`native` (Worklet) or the name of a connection to an
 installed module; `id` is the identity (`key` is
 the label a person reads, an installed module's after the connection's name, as
 in `desk/ENG-12`; a rename or move changes it); `<backend>:<id>` is
@@ -924,15 +924,15 @@ an item wins:
 
 | Basis | When | Where the item comes from |
 |---|---|---|
-| `trigger` | the wake is about one item | a Worklet wake and a [work pickup](scheduling.md#the-work-pickup) name their task; a [follow-up](scheduling.md#a-seats-follow-ups) the item of the turn that scheduled it; a Jira webhook its issue by **issue id**; an [installed module's](event-system.md#a-modules-event-wakes-agents) event the item its file names by id |
+| `trigger` | the wake is about one item | a Worklet wake and a [work pickup](scheduling.md#the-work-pickup) name their task; a [follow-up](scheduling.md#a-seats-follow-ups) the item of the turn that scheduled it; an [installed module's](event-system.md#a-modules-event-wakes-agents) event the item its file names by id |
 | `called_by` | the turn hears a meet's message | the item the meet is about, the **calling** turn's, carried on the `meet_message` wake: work in a meet on a task is work on it |
 | `resume` | the turn resumes after its executor parked it | the item the executor's row recorded at launch (the resuming event, a box's completion or a person's chat answer, names none) |
 | `sole_write` | nothing above named an item, and the turn's own writes committed to **exactly one** task | resolved at completion only, because only then is "exactly one" a fact |
 
 Otherwise the turn is on nothing (the ordinary case for a chat wake), and the
 keys are **absent**, not null. A wake that names no item (a person's priority
-list changing, a branch build, a Jira delivery that carried an issue key and no
-issue id) names nothing rather than an item keyed on a label.
+list changing, a branch build, a module's event that carried an item's key and no
+id) names nothing rather than an item keyed on a label.
 
 The first three are known before the turn runs, so `agent_turn_started`, every
 phase record and the live frames carry them from the start. The fourth appears
@@ -1089,7 +1089,7 @@ Every one of these is **additive and optional**: a figure nothing measured is ab
 
 ### Turn source (the triggering event)
 
-Every per-phase telemetry event (`AgentPhaseStarted`, `AgentPhaseCompleted`, `AgentTurnProgress`) and the `AgentTurnCompleted` aggregate carries a compact `trigger` descriptor, built by `types.DescribeTrigger` from the turn's trigger event. It records the `{id, type, summary, actor, timestamp}` of the event that *caused* the turn (a task assignment, notification, meet's start, schedule tick, or [work pickup](scheduling.md#the-work-pickup), whose `work_pickup` names the work item under the origin reason `pickup`, so the turn is filed on the item). An external notification additionally carries the originating `integration` (jira, a connection's name and so on), the human `sender`, and the `source_event_type`, so the dashboard shows a branded badge with the sender instead of a generic "external notification". **Turns** renders this as the turn's header line and the seat's transcript carries the same, linking to the full event when the trigger was persisted (`#/live/events/{id}`). The descriptor is empty for engine-internal turns with no trigger.
+Every per-phase telemetry event (`AgentPhaseStarted`, `AgentPhaseCompleted`, `AgentTurnProgress`) and the `AgentTurnCompleted` aggregate carries a compact `trigger` descriptor, built by `types.DescribeTrigger` from the turn's trigger event. It records the `{id, type, summary, actor, timestamp}` of the event that *caused* the turn (a task assignment, notification, meet's start, schedule tick, or [work pickup](scheduling.md#the-work-pickup), whose `work_pickup` names the work item under the origin reason `pickup`, so the turn is filed on the item). An external notification additionally carries the originating `integration` (a connection's name), the human `sender`, and the `source_event_type`, so the dashboard shows a branded badge with the sender instead of a generic "external notification". **Turns** renders this as the turn's header line and the seat's transcript carries the same, linking to the full event when the trigger was persisted (`#/live/events/{id}`). The descriptor is empty for engine-internal turns with no trigger.
 
 Each phase row leads with its **phase word** on the neutral pill (execute / review / auxiliary): the dashboard spends colour only on state, so a FAILED row alone carries a hue (the danger rail). The standalone per-phase detail card is drawn the same way. Inside a chart a phase takes the series of the band the engine counts it in (see the [dashboard design](../reference/dashboard-design.md#the-one-rule)).
 

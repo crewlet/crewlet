@@ -122,9 +122,14 @@ func TestAProgramIsCompiledAsTheModules(t *testing.T) {
 		t.Errorf("a node was given %+v", had)
 	}
 	// WHAT IS WRONG WITH THIS MACHINE is no word on the module.
-	_, err := storeindex.Build(t.Context(), folder, s, programs{says: errors.New("no space left")}, monday)
-	if refused := (*storeindex.Refusal)(nil); err == nil || errors.As(err, &refused) || !strings.Contains(err.Error(), "this machine could not compile") {
-		t.Errorf("a full disk says %v", err)
+	for name, says := range map[string]error{
+		"a full disk":              errors.New("no space left"),
+		"a build that was cut off": &host.RunError{Reason: host.NotReady, Why: "it is still getting ready", Err: context.Canceled},
+	} {
+		_, err := storeindex.Build(t.Context(), folder, s, programs{says: says}, monday)
+		if refused := (*storeindex.Refusal)(nil); err == nil || errors.As(err, &refused) || !strings.Contains(err.Error(), "this machine could not compile") {
+			t.Errorf("%s says %v", name, err)
+		}
 	}
 }
 

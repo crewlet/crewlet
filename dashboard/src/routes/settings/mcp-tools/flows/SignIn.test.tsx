@@ -43,7 +43,6 @@ const WITH_SECRET: McpServerAnswer = {
       stored_at: null,
       stored_by: null,
       optional: false,
-      bound_by: null,
     },
   ],
 };

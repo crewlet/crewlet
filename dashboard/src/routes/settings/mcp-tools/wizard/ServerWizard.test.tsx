@@ -20,7 +20,6 @@ import {
 } from "~/protocol/configWrite.ts";
 import { engineJson } from "~/test/engineAnswer.ts";
 import { readCatalogue, storeValue, testDraft } from "../api.ts";
-import type { AccessAnswer } from "~/contract/access.ts";
 import { MCP_ORG, mcpData } from "../fixtures.ts";
 import { ServerWizard, type Saved } from "./ServerWizard.tsx";
 
@@ -42,7 +41,6 @@ const LINEAR: McpCatalogueEntry = {
       secret: true,
       value: "",
       format: "Bearer <API key>",
-      from_integration: false,
     },
   ],
   env: [],
@@ -50,7 +48,6 @@ const LINEAR: McpCatalogueEntry = {
   tool_annotations: {},
   auth: ["oauth", "headers"],
   oauth_client: "cimd",
-  integration: "",
   prerequisite: "",
   docs: "",
   read_at: "2026-11-01",
@@ -61,44 +58,6 @@ const LINEAR: McpCatalogueEntry = {
   version: "",
   updated_at: null,
 };
-
-/** Acme Cloud, which its integration signs in for each agent it has turned on. */
-const CLOUD: McpCatalogueEntry = {
-  ...LINEAR,
-  id: "cloud",
-  name: "cloud",
-  title: "Acme Cloud",
-  vendor: "cloud",
-  description: "The Acme Cloud API.",
-  url: "https://cloud-mcp.example.com/mcp",
-  headers: [{ ...LINEAR.headers[0]!, from_integration: true, format: "Bearer <token>" }],
-  auth: ["integration", "oauth", "headers"],
-  integration: "cloud",
-};
-
-/** Acme Cloud's Agents tab with the given seats on, the rest off. */
-function cloudAccess(on: readonly string[]): AccessAnswer {
-  const lane = (enabled: boolean) => ({
-    desired: { enabled, level: "read" },
-    observed: { exists: enabled, enabled },
-    status: enabled ? ("in_sync" as const) : ("off" as const),
-    status_label: enabled ? "In sync" : "Off",
-    plan: [],
-    tool: enabled ? ("live" as const) : ("off" as const),
-  });
-  return {
-    kind: "cloud",
-    name: "Acme Cloud",
-    revision: "rev-1",
-    syncing: false,
-    options: [{ lane: "cloud", live: false, levels: [{ id: "read", name: "Read" }] }],
-    seats: ["backend-engineer", "pm"].map((handle) => ({
-      handle,
-      name: handle,
-      lanes: { cloud: lane(on.includes(handle)) },
-    })),
-  };
-}
 
 /** Sentry, which the company does not run yet: what the add tests pick. */
 const SENTRY: McpCatalogueEntry = {
@@ -421,7 +380,6 @@ test("Review changes on an edit stops at a negative timeout under its field", as
     {
       server: mcpData("admin").server("linear")!,
       entity,
-      values: [],
       entry: LINEAR,
       signIn: "none",
     },
@@ -474,18 +432,6 @@ test("an edit writes the entry back, every field it does not draw kept", async (
     {
       server: mcpData("admin").server("linear")!,
       entity,
-      values: [
-        {
-          key: "Authorization",
-          as: "header",
-          variable: "LINEAR_KEY",
-          set: true,
-          stored_at: null,
-          stored_by: null,
-          optional: false,
-          bound_by: null,
-        },
-      ],
       entry: LINEAR,
       signIn: "headers",
     },
@@ -544,7 +490,6 @@ test("an edit's review reads its entry again after the wait the engine named", a
     {
       server: mcpData("admin").server("linear")!,
       entity,
-      values: [],
       entry: LINEAR,
       signIn: "none",
     },
@@ -581,7 +526,6 @@ test("an edit the engine finds already so is saved, not refused", async () => {
     {
       server: mcpData("admin").server("linear")!,
       entity: { name: "linear", transport: "http", url: "https://mcp.linear.app/mcp" },
-      values: [],
       entry: LINEAR,
       signIn: "none",
     },
@@ -611,7 +555,6 @@ test("an edit of a server signed in to with OAuth draws its sign-in and writes i
     {
       server: mcpData("admin").server("linear")!,
       entity,
-      values: [],
       entry: LINEAR,
       signIn: "oauth",
     },
@@ -830,72 +773,6 @@ test("a service identity is tested with its secret, written without it, then its
   expect(onSaved).toHaveBeenCalledWith("sentry", false);
 });
 
-/** Acme Cloud from the catalogue, on its own sign-in, walked to the Test step. */
-async function walkCloud() {
-  vi.mocked(readCatalogue).mockResolvedValue({
-    reading: "admin",
-    curated: [LINEAR, SENTRY, CLOUD],
-    community: [],
-    registry: "",
-    reason: "",
-    left_out: 0,
-  });
-  mount();
-  await settle();
-  fireEvent.click(screen.getByRole("radio", { name: /Acme Cloud/ }));
-  await press("Continue"); // Name
-  await press("Continue"); // Connection
-  await press("Continue"); // Sign-in, the integration's own
-  await press("Continue"); // Who gets it, which the integration decides
-  await press("Continue"); // Tool approvals
-  await press("Continue"); // Test
-  await settle();
-}
-
-/** Answers the integration's access read, which the Test step lists its agents from. */
-function serveAccess(answer: AccessAnswer) {
-  const fetched = vi.fn(async (input: RequestInfo | URL) => {
-    const path = new URL(String(input), "http://engine.test").pathname;
-    return path.endsWith("/setup/integrations/cloud/access")
-      ? new Response(JSON.stringify(answer), { status: 200 })
-      : new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
-  });
-  vi.stubGlobal("fetch", fetched);
-  return fetched;
-}
-
-// A SERVER AN INTEGRATION SIGNS IN IS TESTED AS AN AGENT IT HAS ON. The test
-// defaulted to the chart's first agent, which had Acme Cloud off, and failed
-// with a refusal that named nothing. Mutation: default to the chart's first
-// agent again and the test runs as backend-engineer.
-test("a server an integration signs in is tested as an agent the integration has on", async () => {
-  const fetched = serveAccess(cloudAccess(["pm"]));
-  await walkCloud();
-  expect(fetched.mock.calls.map(([input]) => String(input))).toContainEqual(
-    expect.stringContaining("/setup/integrations/cloud/access"),
-  );
-  expect(testDraft).toHaveBeenCalled();
-  for (const [, , seat] of vi.mocked(testDraft).mock.calls) expect(seat).toBe("pm");
-  expect(screen.getByRole("combobox", { name: "Test as" }).textContent).toBe("Product Manager");
-});
-
-// AND NOT AT ALL WHILE IT HAS NONE ON: the test could only fail, so the step
-// says where the fix is instead of running it. Mutation: drop the gate and a
-// test runs as an agent with Acme Cloud off.
-test("with no agent on at the integration, the test says to turn one on and runs nothing", async () => {
-  serveAccess(cloudAccess([]));
-  await walkCloud();
-  expect(testDraft).not.toHaveBeenCalled();
-  expect(screen.getByText("No agent has Acme Cloud on")).toBeDefined();
-  expect(screen.getByRole("link", { name: "Open its Agents tab" }).getAttribute("href")).toBe(
-    "#/company/integrations/cloud?tab=agents",
-  );
-  expect(screen.queryByRole("combobox", { name: "Test as" })).toBeNull();
-});
-
-// NO SILENT SAVE PAST A FAILED TEST: Save asks first, naming the failure, and
-// saves only on the person's word. Mutation: save without asking, and the
-// entry is written behind a 401.
 test("a save past a failed test asks first, naming the failure", async () => {
   vi.mocked(testDraft).mockResolvedValue({ kind: "ok", status: 200, value: FAILED });
   await walkSentry();
@@ -922,7 +799,6 @@ test("Review changes past a failed test asks first, and the save asks no more", 
     {
       server: mcpData("admin").server("linear")!,
       entity,
-      values: [],
       entry: LINEAR,
       signIn: "none",
     },

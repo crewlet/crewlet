@@ -348,7 +348,7 @@ func TestAnAnswerIsFencedAtTheTrustItsTextEarns(t *testing.T) {
 			`"question":"Merge it?"}}]}`, nil, provenance.TrustExternal},
 		{"GET /worklet/decisions", `{"items":[{"kind":"ask","ask":{"key":"ENG-1",` +
 			`"body":"Which day?"}}]}`, nil, provenance.TrustColleague},
-		{"GET /worklet/{id}", `{"backend":"confluence","hits":[{"title":"Runbook"}]}`, nil,
+		{"GET /worklet/{id}", `{"backend":"stripe","hits":[{"title":"Runbook"}]}`, nil,
 			provenance.TrustExternal},
 		{"GET /worklet/{id}", `{"task":{"key":"ENG-1","title":"Ship it"}}`, nil,
 			provenance.TrustColleague},

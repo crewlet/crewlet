@@ -401,8 +401,7 @@ clocks within 0.1 to 1 ms.
 
 **So a wake takes the instant its change's sequencer gave it**, and a
 thread's order does not rest on the band. A vendor's delivery wakes under the
-vendor's own instant (Jira's and Confluence's `timestamp`,
-the instant a module's file names, and on GitHub and GitLab a comment's, a
+vendor's own instant (the instant a module's file names, and on GitHub and GitLab a comment's, a
 note's or a review's creation, the events that add to a thread), held to [receipt − the vendor's
 retry window, receipt] at receipt (`notify.Sequenced`): a retry keeps its
 instant, one ahead of the receipt is the receipt, and a payload with none is

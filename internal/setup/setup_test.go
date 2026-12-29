@@ -864,8 +864,8 @@ func TestACompositeIsSealedRatherThanPointedAt(t *testing.T) {
 func TestOnlyAReferenceLeavesOnTheWire(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct{ stored, want string }{
-		"a reference": {stored: "${JIRA_TOKEN}", want: "${JIRA_TOKEN}"},
-		"padded":      {stored: "  ${JIRA_TOKEN}  ", want: "${JIRA_TOKEN}"},
+		"a reference": {stored: "${DESK_TOKEN}", want: "${DESK_TOKEN}"},
+		"padded":      {stored: "  ${DESK_TOKEN}  ", want: "${DESK_TOKEN}"},
 		"a literal":   {stored: "ATATT-real-credential", want: ""},
 		"a composite": {stored: "https://${HOST}/x", want: ""},
 		"nothing yet": {stored: "", want: ""},
@@ -874,7 +874,7 @@ func TestOnlyAReferenceLeavesOnTheWire(t *testing.T) {
 			t.Parallel()
 			body, err := json.Marshal(setup.Requirement{
 				Field: "token", Kind: setup.KindSecret,
-				ConfigPath: "integrations.jira.token", Stored: tc.stored,
+				ConfigPath: "integrations.desk.token", Stored: tc.stored,
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -949,27 +949,27 @@ func TestOnlyANonCredentialSaysWhatItsReferenceReads(t *testing.T) {
 func TestASubmissionIsTrimmedAndRefusesASpaceInsideAToken(t *testing.T) {
 	t.Parallel()
 	reqs := []setup.Requirement{
-		{Field: "url", Kind: setup.KindURL, ConfigPath: "integrations.jira.url"},
-		{Field: "email", Kind: setup.KindEmail, ConfigPath: "integrations.jira.email"},
+		{Field: "url", Kind: setup.KindURL, ConfigPath: "integrations.desk.url"},
+		{Field: "email", Kind: setup.KindEmail, ConfigPath: "integrations.desk.email"},
 		{Field: "role", Kind: setup.KindText, ConfigPath: "integrations.desk.provisioning.role"},
 	}
 
 	rec := &recorder{}
 	if _, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
-		Kind: integration.KindJira,
+		Kind: "desk",
 		Values: map[string]string{
-			"url":   "  https://acme.atlassian.net  ",
+			"url":   "  https://acme.example.com  ",
 			"email": "\tops@acme.example.com\n",
 			// FREE TEXT KEEPS ITS SPACES. A role is several words.
 			"role": "  Read only role  ",
 		},
-		Summary: "connect jira", By: founder,
+		Summary: "connect the desk", By: founder,
 	}); err != nil {
 		t.Fatal(err)
 	}
 	patch := rec.events[0]
 	for _, want := range []string{
-		`"url":"https://acme.atlassian.net"`,
+		`"url":"https://acme.example.com"`,
 		`"email":"ops@acme.example.com"`,
 		`"role":"Read only role"`,
 	} {
@@ -979,14 +979,14 @@ func TestASubmissionIsTrimmedAndRefusesASpaceInsideAToken(t *testing.T) {
 	}
 
 	_, err := writer(&recorder{}).Write(context.Background(), reqs, setup.Submission{
-		Kind:    integration.KindJira,
+		Kind:    "desk",
 		Values:  map[string]string{"email": "ops@acme example.com"},
-		Summary: "connect jira", By: founder,
+		Summary: "connect the desk", By: founder,
 	})
 	if err == nil {
 		t.Fatal("a space inside an email was accepted")
 	}
-	if !strings.Contains(err.Error(), "integrations.jira.email") {
+	if !strings.Contains(err.Error(), "integrations.desk.email") {
 		t.Errorf("the refusal does not name the field: %v", err)
 	}
 }
@@ -1003,18 +1003,18 @@ func TestAnInteriorSpaceIsRefusedNamingTheValue(t *testing.T) {
 	t.Parallel()
 	reqs := []setup.Requirement{{
 		Field: "url", Kind: setup.KindURL, Required: true,
-		ConfigPath: "integrations.jira.url",
+		ConfigPath: "integrations.desk.url",
 	}}
 	rec := &recorder{}
 	_, err := writer(rec).Write(context.Background(), reqs, setup.Submission{
-		Kind:    integration.KindJira,
-		Values:  map[string]string{"url": "https://jira example.com"},
-		Summary: "connect jira", By: founder,
+		Kind:    "desk",
+		Values:  map[string]string{"url": "https://desk example.com"},
+		Summary: "connect the desk", By: founder,
 	})
 	if err == nil {
 		t.Fatal("a url with a space in the middle was accepted")
 	}
-	if !strings.Contains(err.Error(), "https://jira example.com") {
+	if !strings.Contains(err.Error(), "https://desk example.com") {
 		t.Errorf("the refusal is %q; it does not show the value that has the "+
 			"space in it, which is the only thing an operator can act on",
 			err.Error())

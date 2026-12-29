@@ -305,8 +305,8 @@ export type McpAlarmKind =
 /**
  * The one gesture that fixes a server's alarm. `retry`: try its down instances
  * now (`POST /mcp-servers/{name}/retry`), those that serve left alone.
- * `integration`: the integration that mints the named
- * agent's credential, which the server's binding names. `edit`: the server's
+ * `integration`: the integration that issues what the named agent's instance
+ * waits for (`McpFix.integration`). `edit`: the server's
  * configuration, its `tool_prefix`. `sign_in`: sign the company in to the
  * server again (`POST /mcp-servers/{name}/oauth`). `approve`: the calls the
  * named agent's run holds for approval on the server, each in `approvals`.
@@ -320,6 +320,8 @@ interface McpFix {
   server: string;
   /** The one agent's instance it acts on, by handle; "" acts on every instance. */
   seat: string;
+  /** The connection that issues what the waiting instance needs, "" where none is known. */
+  integration: string;
 }
 
 /** One server an MCP alarm stands on. */
@@ -363,7 +365,7 @@ export interface McpServersStatusAnswer {
   nodes: McpStatusNode[];
   /**
    * The engine's built-ins, shelf by shelf in the catalogue's order. A shelf
-   * the company offers no tool of (Worklet's on a company running Jira) is
+   * the company offers no tool of (Worklet's on a company with another tracker) is
    * left out.
    */
   builtin: BuiltinGroup[];
@@ -501,12 +503,10 @@ export type McpInstanceState = "running" | "failed" | "waiting";
 /**
  * How the engine proves who it is to a server. `none`: it sends no
  * credential. `headers`: values the configuration sets, as HTTP headers to a
- * remote server and as environment variables to a local one. `integration`:
- * each agent's own credential from one of the company's integrations.
- * `oauth`: an OAuth access token, issued under a person's sign-in or to the
+ * remote server and as environment variables to a local one. `oauth`: an OAuth access token, issued under a person's sign-in or to the
  * company's service identity (`oauth.grant` on the administrator's reading).
  */
-export type McpAuth = "none" | "headers" | "integration" | "oauth";
+export type McpAuth = "none" | "headers" | "oauth";
 
 /**
  * How a call to a server's tool ended. `answered`: it ran and the server
@@ -639,25 +639,6 @@ interface McpTimeouts {
   request_default: boolean;
 }
 
-/** The integration a per-agent server reads each agent's credential from. */
-interface McpMemberBinding {
-  /** The integration (`atlassian`, ...). */
-  vendor: string;
-  /** `declared` by the server's `seat_credentials`, or `recognised` from its address or command. */
-  by: string;
-}
-
-/** One credential a per-agent server is started with, and where it goes. */
-interface McpBoundKey {
-  field: string;
-  /** The header or variable it reaches the server under. */
-  key: string;
-}
-
-interface McpBinding extends McpMemberBinding {
-  keys: McpBoundKey[];
-}
-
 /** One seat whose executor box is given the server, and the cell the box runs in. */
 interface McpBoxSeat {
   seat: string;
@@ -680,12 +661,10 @@ interface McpMemberResolved {
   /** `engine_host` for a local server, "" for a remote one. */
   runs_on: string;
   timeouts: McpTimeouts;
-  binding: McpMemberBinding | null;
 }
 
 /** What the engine decides about a server, with the boxes and warnings an administrator reads. */
 interface McpResolved extends McpMemberResolved {
-  binding: McpBinding | null;
   box_seats: McpBoxSeat[];
   warnings: McpPlacementWarning[];
 }
@@ -887,17 +866,17 @@ export interface McpChangeView {
 }
 
 /**
- * Why a server reaches an agent: no `access` (every agent), a unit or the seat
- * it names, or the integration lane a vendor-bound server's agents are on at.
+ * Why a server reaches an agent: no `access` (every agent), or a unit or the
+ * seat it names.
  */
-export type McpReachReason = "every_agent" | "unit" | "seat" | "integration";
+export type McpReachReason = "every_agent" | "unit" | "seat";
 
 /** One agent seat a server reaches. */
 export interface McpReach {
   /** The seat's handle. */
   seat: string;
   reason: McpReachReason;
-  /** The granting unit's key for `unit`, the lane for `integration`, null otherwise. */
+  /** The granting unit's key for `unit`, null otherwise. */
   via: string | null;
   /** What the seat's own and its units' `mcp_limits` hold the server to; null where none does. */
   limited: McpReachLimit | null;
@@ -943,15 +922,13 @@ type McpValueAs = "header" | "env" | "oauth";
 export interface McpValueState {
   key: string;
   as: McpValueAs;
-  /** The one variable it reads, "" for a literal, several, or a per-agent binding. */
+  /** The one variable it reads, "" for a literal or several. */
   variable: string;
   set: boolean;
   stored_at: string | null;
   stored_by: string | null;
   /** The server starts without it when it resolves to nothing. */
   optional: boolean;
-  /** The integration that hands each agent its own value under the key, or null. */
-  bound_by: string | null;
 }
 
 /** A stage a test of a server walks, in order (`mcp.TestStages`). */
@@ -1104,12 +1081,10 @@ export interface McpRestartAnswer {
 }
 
 /**
- * How a server is signed in to, as the add flow offers it. `integration`: the
- * company's integration for the vendor hands each agent its own credential.
- * `oauth`: the company signs in once at the vendor. `headers`: a static
+ * How a server is signed in to, as the add flow offers it. `oauth`: the company signs in once at the vendor. `headers`: a static
  * credential in a request header. `none`: no sign-in.
  */
-export type McpAuthMethod = "integration" | "oauth" | "headers" | "none";
+export type McpAuthMethod = "oauth" | "headers" | "none";
 
 /**
  * How the engine registers as an OAuth client at a vendor. `cimd`: it
@@ -1130,8 +1105,6 @@ interface McpCatalogueInput {
   value: string;
   /** How a value is spelled ("Bearer <API key>"), or "". */
   format: string;
-  /** Whether the entry's integration hands each agent its own value under it. */
-  from_integration: boolean;
 }
 
 /** A tool's hints as an entry corrects them; an absent hint is left as the server says it. */
@@ -1171,8 +1144,6 @@ export interface McpCatalogueEntry {
   /** The sign-ins the vendor offers, the add flow's first first; empty where a listing declares none. */
   auth: McpAuthMethod[];
   oauth_client: McpOAuthClient | "";
-  /** The company integration that hands each agent its own credential, or "". */
-  integration: string;
   /** What an administrator must do at the vendor before the server works, or "". */
   prerequisite: string;
   /** The vendor's page for the server, always https, or "". */

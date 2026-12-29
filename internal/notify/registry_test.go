@@ -132,17 +132,17 @@ func TestAPlusAddressNamesTheSeatItSpells(t *testing.T) {
 
 // A PERSON'S OWN SUB-ADDRESS IS THEIR ADDRESS.
 //
-// Somebody who signed a vendor up as dana+jira@example.com is the seat
+// Somebody who signed an app up as dana+desk@example.com is the seat
 // declaring dana@example.com: a tag that spells nobody's handle is the
 // person's own filter, and the declared-address arm matches in the form
 // iam.NormalizeEmail folds to — the one the identity estate blinds a person's
 // address under. Keyed on the lower-cased address alone, the registry told the
-// Jira parser this assignee was an outsider and the notification was dropped,
+// app's parser this assignee was an outsider and the notification was dropped,
 // while the same address signed in as Dana.
 func TestASubAddressReachesTheSeatDeclaringItsBase(t *testing.T) {
 	r := registry(t)
 
-	p, ok := r.ByEmail(" Dana+Jira@Example.COM ")
+	p, ok := r.ByEmail(" Dana+Desk@Example.COM ")
 	if !ok {
 		t.Fatal("a sub-address of a declared address resolved to nobody")
 	}
