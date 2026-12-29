@@ -74,6 +74,7 @@ import {
   useNewFolderForm,
   useVisibilityWords,
 } from "./FolderDialogs.tsx";
+import { Refusal } from "./parts.tsx";
 // THE FOLDERS' OWN SHEET, imported here because every surface that draws a
 // folder imports this dialog: the gallery, a folder's page, the Details panel
 // and a create page's Save in. It arrives with them rather than in the first
@@ -411,6 +412,7 @@ export function MoveDialog({
             </Button>
           </>
         }
+        outcome={<Refusal said={creating.refusal} />}
       >
         <NewFolderFields form={creating} parent={makeIn} onSubmit={() => void createTop()} />
       </Modal>
@@ -442,15 +444,13 @@ export function MoveDialog({
             </Button>
           </>
         }
+        outcome={<Refusal said={folderGesture.answer} />}
       >
         <p>
           In {chosen.name}, {who === "More people" ? "more people" : who} will see “
           {subject.folder.name}” and the folders in it. A folder never shares what is in it: each
           artifact keeps its own access.
         </p>
-        {folderGesture.answer && folderGesture.answer.kind !== "done" && (
-          <p className="artifact-refusal">{folderGesture.answer.text}</p>
-        )}
       </Modal>
     );
   }
@@ -489,6 +489,7 @@ export function MoveDialog({
           </Button>
         </>
       }
+      outcome={<Refusal said={refusal} />}
     >
       <form
         className="artifacts-move"
@@ -536,7 +537,6 @@ export function MoveDialog({
             There are no folders yet. New folder makes the first one.
           </p>
         )}
-        {refusal && <p className="artifact-refusal">{refusal}</p>}
       </form>
     </Modal>
   );

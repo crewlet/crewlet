@@ -1,9 +1,9 @@
 /**
  * What the Artifacts screens share: copying an artifact's link or a folder's
  * address, opening an artifact on a page of its own in a new tab, a listed
- * artifact as the design system's card and who can open it, the card an
- * artifact's place shows when the reader may not open it, and the state a
- * refusal maps to.
+ * artifact as the design system's card and who can open it, what a dialog's
+ * press was refused with, the card an artifact's place shows when the reader
+ * may not open it, and the state a refusal maps to.
  */
 
 import type { ReactNode } from "react";
@@ -22,6 +22,7 @@ import { queryErrorCode, type ArtifactListItem, type ArtifactRow } from "~/proto
 import { useViewer } from "~/lib/viewer.ts";
 import { artifactPath, artifactStandalonePath } from "~/app/routes.ts";
 import type { ArtifactPeople } from "~/lib/artifacts/people.ts";
+import type { KeyedAnswer } from "~/lib/keyedWrite.ts";
 import { GalleryPreview } from "./GalleryPreview.tsx";
 
 /**
@@ -116,6 +117,16 @@ export function ListedArtifactCard({
         : {})}
     />
   );
+}
+
+/** What refused the press of a dialog, in the engine's words: nothing while none was refused. */
+export function Refusal({ said }: { said: KeyedAnswer | string | null }) {
+  const words = typeof said === "string" ? said : said && said.kind !== "done" ? said.text : "";
+  return words ? (
+    <p className="artifact-refusal" role="alert">
+      {words}
+    </p>
+  ) : null;
 }
 
 /** A dashboard address, absolute: what a new tab opens and a folder's Copy link copies. */

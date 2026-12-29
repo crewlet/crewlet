@@ -59,6 +59,7 @@ import {
   roleIncludes,
 } from "~/lib/artifacts/words.ts";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
+import { Refusal } from "./parts.tsx";
 
 /** A text field against its bound, as the sentence under it says. */
 function overBy(text: string, max: number): string | undefined {
@@ -500,14 +501,12 @@ export function TrashDialog({
           </Button>
         </>
       }
+      outcome={<Refusal said={gesture.answer} />}
     >
       <p>
         It stops opening for everybody it is shared with, at once.{" "}
         {purgeSentence(new Date().toISOString())} After that every version and its data are gone.
       </p>
-      {gesture.answer && gesture.answer.kind !== "done" && (
-        <p className="artifact-refusal">{gesture.answer.text}</p>
-      )}
     </Modal>
   );
 }
@@ -560,12 +559,10 @@ export function PurgeControl({ detail }: { detail: ArtifactDetail }) {
             </Button>
           </>
         }
+        outcome={<Refusal said={gesture.answer} />}
       >
         <p>This deletes every version and its data for everyone. It cannot be undone.</p>
         <ConfirmField phrase={detail.title} value={typed} onValueChange={setTyped} autoFocus />
-        {gesture.answer && gesture.answer.kind !== "done" && (
-          <p className="artifact-refusal">{gesture.answer.text}</p>
-        )}
       </Modal>
     </>
   );

@@ -47,6 +47,7 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useArtifactAccess } from "~/lib/artifacts/access.ts";
 import { addAsset, removeAsset, uploadFiles } from "~/lib/artifacts/api.ts";
 import { newActOpID, type ArtifactAsset, type ArtifactDetail } from "~/protocol/index.ts";
+import { Refusal } from "./parts.tsx";
 
 /** Why adding a file is held, or null when the reader may add one now. */
 export function addHold(
@@ -247,16 +248,13 @@ export function AssetsPanel({ detail }: { detail: ArtifactDetail }) {
           open
           destructive
           title={`Remove ${removing.name}?`}
-          message={
-            removal.answer && removal.answer.kind !== "done"
-              ? removal.answer.text
-              : "Its page stops showing it at once. No version changes."
-          }
+          message="Its page stops showing it at once. No version changes."
           cancelLabel="Keep it"
           confirmLabel="Remove"
           onClose={() => setRemoving(null)}
           onConfirm={() => remove(removing)}
           submitting={removal.busy}
+          outcome={<Refusal said={removal.answer} />}
         />
       ) : null}
     </div>

@@ -12,6 +12,7 @@ import { useState } from "react";
 import { Button, FormField, Input, useToast } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
 import { useKeyedGesture, type KeyedRequest } from "~/lib/keyedWrite.ts";
+import { Refusal } from "./parts.tsx";
 
 export function RenameDialog({
   label,
@@ -68,6 +69,7 @@ export function RenameDialog({
           </Button>
         </>
       }
+      outcome={<Refusal said={gesture.answer} />}
     >
       <form
         onSubmit={(e) => {
@@ -89,9 +91,6 @@ export function RenameDialog({
           )}
         </FormField>
       </form>
-      {gesture.answer && gesture.answer.kind !== "done" && (
-        <p className="artifact-refusal">{gesture.answer.text}</p>
-      )}
     </Modal>
   );
 }

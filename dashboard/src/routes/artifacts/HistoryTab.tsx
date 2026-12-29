@@ -67,6 +67,7 @@ import {
   drawnSideBySide,
   type CompareLens,
 } from "./ArtifactCompare.tsx";
+import { Refusal } from "./parts.tsx";
 
 export function HistoryTab({
   detail,
@@ -476,14 +477,12 @@ function RestoreDialog({
           </Button>
         </>
       }
+      outcome={<Refusal said={gesture.answer} />}
     >
       <p>
         Every file of version {version} is published as a new version. Nothing is deleted: version{" "}
         {detail.head_number} stays in the history.
       </p>
-      {gesture.answer && gesture.answer.kind !== "done" && (
-        <p className="artifact-refusal">{gesture.answer.text}</p>
-      )}
     </Modal>
   );
 }

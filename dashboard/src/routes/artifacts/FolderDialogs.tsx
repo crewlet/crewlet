@@ -41,6 +41,7 @@ import {
   type VisibilityWords,
 } from "~/lib/artifacts/folders.ts";
 import type { ArtifactFolder, ArtifactFolderItem } from "~/protocol/index.ts";
+import { Refusal } from "./parts.tsx";
 
 /** The sentence every folder gesture ends on: what a folder is not. */
 export const FOLDER_GRANTS_NOTHING =
@@ -227,7 +228,6 @@ export function NewFolderFields({
         </p>
       ) : null}
       <p className="artifacts-folder-note">{FOLDER_GRANTS_NOTHING}</p>
-      {form.refusal && <p className="artifact-refusal">{form.refusal}</p>}
     </form>
   );
 }
@@ -279,6 +279,7 @@ export function NewFolderDialog({
           </Button>
         </>
       }
+      outcome={<Refusal said={form.refusal} />}
     >
       <NewFolderFields form={form} parent={parent} onSubmit={() => void create()} />
     </Modal>
@@ -335,11 +336,9 @@ export function RemoveFolderDialog({
           </Button>
         </>
       }
+      outcome={<Refusal said={gesture.answer} />}
     >
       <p>Everything in it moves up to {where}. Nothing is deleted, and nobody loses access.</p>
-      {gesture.answer && gesture.answer.kind !== "done" && (
-        <p className="artifact-refusal">{gesture.answer.text}</p>
-      )}
     </Modal>
   );
 }
