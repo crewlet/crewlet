@@ -63,9 +63,9 @@ email:
 
 ## 2. Try the two models
 
-Do this on the server that will take the email, as the user the engine runs as. The checks run there, with the programs and the sign-ins of that user.
+Do this on the server that will take the email, as the user the engine runs as: the checks run there, with that user's programs and sign-ins.
 
-1. **Install what runs the two models, and [sign it in](../concepts/llm-backends.md#authentication).** `crewlet llm doctor big` says whether one works there, and what it lacks. Best take an account that your agents don't use: everything on one account [pauses together](../concepts/llm-backends.md#a-limit-is-the-sign-ins), so once your agents have used up its limit, every email waits.
+1. **Install what runs the two models, and [sign it in](../concepts/llm-backends.md#authentication).** `crewlet llm doctor big` says whether one works there, and what it lacks. Best use an account that your agents don't: everything on one account [pauses together](../concepts/llm-backends.md#a-limit-is-the-sign-ins), so once your agents have used up its limit, every email waits.
 2. **Show them some 120 invented emails.**
 
    ```bash
@@ -90,7 +90,7 @@ Do this on the server that will take the email, as the user the engine runs as. 
 
 ## 4. Keep the agents' containers from port 25
 
-An agent has a shell in its container. What it sent from there at port 25 would go past every check, and count as your company's all the same. So run this as root on every server where agents work:
+An agent has a shell in its container. What it sent from there at port 25 would go past every check, and still count as your company's. So run this as root on every server where agents work:
 
 ```bash
 iptables -I DOCKER-USER -p tcp --dport 25 -j REJECT
@@ -139,7 +139,7 @@ Write to one of your agents, such as `maya@agents.example.com`, **from a mailbox
 
 - It answers whoever wrote, and at that address only.
 - In your company's own work it also [writes first](../concepts/email.md#writing-first), such as when you ask it to in chat. It never does so to win somebody over as a customer.
-- Whoever waits for an answer has a word within 24 hours, as long as [emails can leave](../concepts/email.md#what-holds-email-up): the agent's, or [one fixed sentence](../concepts/email.md#until-it-may-leave) with your `contact`. An email that needs none, such as a thank you, gets none, and the writer of [a copy that somebody else sent on](../concepts/email.md#who-wrote) gets no fixed sentence.
+- Whoever waits for an answer has a word within 24 hours, as long as [emails can leave](../concepts/email.md#what-holds-email-up): the agent's, or [one fixed sentence](../concepts/email.md#until-it-may-leave) with your `contact`. That sentence doesn't go to the writer of [a copy that somebody else sent on](../concepts/email.md#who-wrote). An email that needs no answer, such as a thank you, gets none.
 - It knows [one of your own people](../concepts/email.md#who-wrote) only by the exact address of their account, and only where they sent the email to it themselves: not in `Bcc`, and not through a list or a forwarding address. Everybody else is an outsider, who gets what is public and what is their own.
 - It takes emails of a program, such as bills or the code of a site it signs up at, only from [those that you listed](../concepts/email.md#systems-and-sign-ups).
 
@@ -149,7 +149,7 @@ Without a figure of yours the company receives 200 emails a day and sends 1000, 
 
 A quarter of each budget is kept for your own people and for what you listed. The people of one firm get a fifth of a day's emails together, and ten more from those no agent has answered yet. What a firm writes beyond that [waits until the next day](../concepts/email.md#limits-that-always-hold).
 
-That fifth is 40 of 200, but not from the start: it begins at ten a day while your domain is new. After 12 days on which your agents sent something it is the whole 40. A larger `budget` raises it for a customer who writes a lot, and counts in full after 24 such days.
+That fifth is 40 of 200, but begins at ten a day while your domain is new. After 12 days on which your agents sent something it is the whole 40. A larger `budget` raises it for a customer who writes a lot, and counts in full after 24 such days.
 
 `crewlet email status` says what is left, and an administrator finds a notice in the Inbox when nothing is. [Email budgets](../concepts/email.md#email-budgets) says how to raise one, for the company or for one agent, and which limits are no settings. `checks.token_budget` limits what the checks themselves may spend.
 
