@@ -352,7 +352,7 @@ func (h *history) letter(a, b int) *letter {
 		word: []email.Word{email.WordFine, email.WordFine, email.WordFine, email.WordFine, email.WordSpam, email.WordAttack, ""}[b%7]}
 	l.arrival.Postmaster = b/7%6 == 5
 	if from.Who == email.WhoOutsider && b/42%3 == 1 { // somebody else brings a copy
-		l.arrival.SPF, l.arrival.Own, l.arrival.Stray = false, false, true
+		l.arrival.SPF, l.arrival.Own, l.arrival.Stray, l.arrival.Postmaster = false, false, true, false
 	}
 	if from.Who.Program() { // which has the address of one agent, and none of the others
 		to = to[:1]

@@ -253,7 +253,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		switch sentHere(proof, t.from, own, m.Header) {
 		case mailproof.Yes:
 		case mailproof.No:
-			a.Stray = true
+			a.Stray, a.Postmaster = true, false // nothing shows that he wrote to them either
 		default:
 			return verdict{Outcome: LaterDNS}
 		}

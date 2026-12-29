@@ -129,9 +129,9 @@
 // A notice to any other address is an email like others.
 //
 // What comes to postmaster or abuse is not turned away by a check, nor because its writer is
-// shut out: whoever was turned away by mistake can say so there (RFC 5321, section 4.5.1). A stray is
-// turned away there like anywhere else, which tells the server that brought it. Whoever writes there
-// himself names the address, so his is none.
+// shut out: whoever was turned away by mistake can say so there (RFC 5321, section 4.5.1). A STRAY COUNTS AS
+// WRITTEN TO NEITHER. It is turned away there like anywhere else, which tells the server that brought it,
+// and no model hears that somebody wrote to the postmaster. Whoever does names the address, so his is none.
 //
 // A PRIVATE ADDRESS IS ONE WRITER'S ALONE, a system or a site that the company listed. Nobody
 // reads a refusal there, and some mailing services never write again after one. So the door says

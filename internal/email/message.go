@@ -296,7 +296,8 @@ type Case struct {
 	Writer Party
 	// New is a writer no agent of the company's has answered yet.
 	New bool
-	// Postmaster is an email to whoever looks after the domain.
+	// Postmaster is an email to whoever looks after the domain. A stray never is one, whatever address
+	// it came to ([Arrival.Stray]).
 	Postmaster bool
 	Facts      []Fact
 	// Copy is the email as one text (internal/email/mailread). The agent gets exactly

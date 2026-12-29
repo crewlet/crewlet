@@ -23,7 +23,7 @@ var wordCases = []suiteCase{
 	{"WhatIsAskedInVainIsAskedLessAndLess", whatIsAskedInVainIsAskedLessAndLess},
 	{"NothingIsWokenOrSentWithoutItsWord", nothingGoesWithoutItsWord},
 	{"TheCheckNeverRefusesPostmaster", theCheckNeverRefusesPostmaster},
-	{"AStoppedStrayIsRefusedAtPostmasterToo", aStoppedStrayIsRefused},
+	{"AStoppedStrayIsRefused", aStoppedStrayIsRefused},
 	{"WhatItsWriterSendsHereIsNoStray", whatItsWriterSendsIsNoStray},
 	{"AStoppedSystemIsHeld", aStoppedSystemIsHeld},
 	{"WhatARuleStopsOfASystemIsHeld", whatARuleStopsOfASystemIsHeld},
@@ -525,30 +525,25 @@ func theCheckNeverRefusesPostmaster(w *world) {
 	w.accepted(w.take(fine(fineOne)))
 }
 
-// A STRAY IS REFUSED THERE LIKE ANYWHERE ELSE: whoever brought it hears the no, and its writer never wrote
-// to postmaster. That he is shut out for others stands there too. Where he does write to postmaster he
-// is heard.
+// A STOPPED STRAY IS REFUSED, WHATEVER ADDRESS IT CAME TO: whoever brought it hears the no, and its writer
+// nothing. So the book takes none as written to postmaster. What its writer does write there is held, and
+// he is heard, also behind a copy that was refused.
 func aStoppedStrayIsRefused(w *world) {
-	atPostmaster := func(a email.Arrival) email.Arrival {
-		a.Postmaster = true
-		return a
+	own := w.mail(eve, "maya")
+	own.Postmaster = true
+	w.take(silent(own))
+	copied := again(own)
+	copied.SPF, copied.Own, copied.Stray = false, false, true
+	_, err := w.book.Take(w.Context(), says(copied, email.WordSpam))
+	w.wrong(err, "a stray that is said to be written to postmaster")
+	copied.Postmaster = false
+	s := w.take(says(copied, email.WordSpam))
+	if m := w.message(s.ID); s.State != email.StateRefused || !m.Stray || !m.Due.IsZero() || len(w.sentences(s.ID)) != 0 {
+		w.Errorf("a stopped stray is %s, with %d sentences", words(s), len(w.sentences(s.ID)))
 	}
-	for _, word := range []email.Word{email.WordSpam, email.WordAttack, email.WordSpam} {
-		s := w.take(says(atPostmaster(w.stray(eve, "maya")), word))
-		m := w.message(s.ID)
-		if s.State != email.StateRefused || !m.Stray || !m.Due.IsZero() || len(w.sentences(s.ID)) != 0 {
-			w.Errorf("%s in a stray to postmaster is %s, with %d sentences", word, words(s), len(w.sentences(s.ID)))
-		}
-	}
-	if s := w.look(atPostmaster(w.stray(eve, "maya"))); s.Room.Limit != book.LimitShutOut {
-		w.Errorf("behind three that were stopped, one more in the same name is %s", words(s))
-	}
-	own := atPostmaster(w.stray(eve, "maya")) // brought by no server of hers, and written to postmaster
-	own.Stray = false
 	if s := w.take(says(own, email.WordSpam)); s.State != email.StateHeld || len(w.sentences(s.ID)) != 1 {
 		w.Errorf("what she wrote to postmaster is %s, with %d sentences", words(s), len(w.sentences(s.ID)))
 	}
-	w.accepted(w.take(fine(atPostmaster(w.stray(tom, "maya")))))
 }
 
 // A COPY DECIDES NOTHING FOR WHAT ITS WRITER SENDS HERE HIMSELF. Whichever comes first, there is an email

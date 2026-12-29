@@ -182,6 +182,8 @@ func arrive(v View, l Limits, a email.Arrival) (*arriving, error) {
 		return nil, errors.New("book: the email has no writer, and no rule refused it for that")
 	case a.Kind == email.KindMail && a.Rule == "" && a.With == "":
 		return nil, errors.New("book: Arrival.With is not set: a word holds only for the prompt and the models it is from")
+	case a.Stray && a.Postmaster:
+		return nil, errors.New("book: nothing shows that the writer of a stray wrote to anybody here, so not to postmaster")
 	}
 	t := &arriving{decision: d, a: a, about: map[string]Row{}, known: map[string]Row{}}
 	same, word := Prints(a)
@@ -447,11 +449,7 @@ func (t *arriving) take() (email.Standing, error) {
 
 // neverRefused is whether nobody hears a no from the check: whoever writes to postmaster, and
 // a listed system or site, where nobody reads it.
-func (t *arriving) neverRefused() bool { return t.toPostmaster() || t.a.Writer.Who.Program() }
-
-// toPostmaster is whether somebody writes to postmaster. NOT WHERE NOTHING SHOWS THAT HE DOES: the no to
-// a copy goes to whoever brought it, and its writer, who has nothing to complain of, hears none.
-func (t *arriving) toPostmaster() bool { return t.a.Postmaster && !t.a.Stray }
+func (t *arriving) neverRefused() bool { return t.a.Postmaster || t.a.Writer.Who.Program() }
 
 // refuse keeps a line of an email that the check stopped for each agent it was written to,
 // so that whoever brings it again hears of the same one. One that no model had to be asked
@@ -944,7 +942,7 @@ func (t *arriving) stop(r *Row) error {
 // has to take those (RFC 5321 section 4.5.1), and nobody can say there that he was shut
 // out by mistake if that is shut too.
 func (t *arriving) shutOut() (email.Room, error) {
-	if t.toPostmaster() {
+	if t.a.Postmaster {
 		return roomy, nil
 	}
 	since := t.l.Now.Add(-ShutOutFor)

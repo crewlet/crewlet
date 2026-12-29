@@ -545,6 +545,9 @@ func TestNobodyIsAnsweredForWhatTheyNeverSentHere(t *testing.T) {
 				t.Errorf("the book is told that nothing shows it was sent here: %v, want %v, and the doubt %q, want %q",
 					a.Stray, c.stray, a.Writer.Doubt, c.doubt)
 			}
+			if told, wants := w.checked[0].Postmaster, !c.stray && (c.at == "postmaster" || c.at == "abuse"); told != wants {
+				t.Errorf("the models are told that it was written to the postmaster: %v, want %v", told, wants)
+			}
 			var states []email.State
 			for _, m := range w.has() {
 				if states = append(states, m.State); m.Stray != c.stray {
@@ -631,6 +634,31 @@ func TestAnAlteredCopyDecidesNothingForTheEmail(t *testing.T) {
 		if n := w.times("in"); n != 1 {
 			t.Errorf("behind a copy with %s the models were asked %d times", c.what, n)
 		}
+	}
+}
+
+// TestACopyDecidesNothingForWhoWritesToPostmaster: Tom writes to Ann with postmaster on Bcc, and his server
+// hears "later". Somebody at his domain sends the same email on, and that one is stopped. Tom's own is held
+// all the same, and he hears a word.
+func TestACopyDecidesNothingForWhoWritesToPostmaster(t *testing.T) {
+	t.Parallel()
+	const toms = "tom@customer.example"
+	w := realWorld(t)
+	d, text := w.door(), w.signs("From", "To", "Subject", "Date", "Message-ID")(strings.Join([]string{"From: " + toms, "To: ann@customer.example",
+		"Subject: Re: The contract", "Date: " + time.Now().Format(time.RFC1123Z), "Message-ID: <1@customer.example>", "", "Yes, please cancel it.", ""}, "\r\n"))
+	for _, c := range []struct {
+		from string
+		word email.Word
+		want Outcome
+	}{{toms, "", LaterWord}, {"eve@customer.example", email.WordSpam, Stopped}, {toms, email.WordSpam, Held}} {
+		w.word(c.word)
+		result := deliver(t, d, tom, smtptalk.Delivery{
+			Name: "mail.customer.example", From: address(c.from), To: address("postmaster@" + domain), Message: strings.NewReader(text),
+		})
+		w.hears(smtptalk.Answer{Code: result.Code, Text: result.Text}, c.want)
+	}
+	if !slices.ContainsFunc(w.has(), func(m email.Message) bool { return m.Kind == email.KindSentence }) {
+		t.Error("whoever wrote to postmaster hears nothing")
 	}
 }
 
