@@ -835,7 +835,8 @@ a.int-product-name:hover {
   list-style: none;
 }
 /* WHAT A MODULE ASKS FOR: a line each, as the text it is in and wrapped, since what it
-   says is agreed to and a cut line says less. */
+   says is agreed to and a cut line says less. The lines that open are the kit's, and their
+   rules are in screens.css: this sheet comes with a chunk and may name no part of the kit. */
 .int-asks,
 .int-asks-all,
 .int-asks-names {
@@ -862,15 +863,6 @@ a.int-product-name:hover {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__trigger {
-  align-items: flex-start;
-  color: var(--color-text-primary);
-  font-size: var(--font-size-sm);
-}
-.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__title {
-  white-space: normal;
-}
-.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__chevron,
 .int-asks-line > svg {
   flex: none;
   margin-top: 0.2em;
@@ -882,10 +874,6 @@ a.int-product-name:hover {
 .int-asks-line > svg,
 .int-asks-brief {
   color: var(--color-text-secondary);
-}
-/* What a line opens to stands under its words. */
-.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__panel {
-  padding-inline-start: calc(var(--spacing-2) * 2 + var(--spacing-1) + 2rem);
 }
 .int-found-name {
   font-size: inherit;

@@ -3625,6 +3625,25 @@ a.knowledge-reader-how:hover {
   gap: var(--spacing-2);
 }
 
+/* A line of what a module asks for (.int-asks, integrations.css) that opens: its text wraps
+   whole, in the page's own size and colour, since it is what somebody agrees to. */
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__trigger {
+  align-items: flex-start;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
+}
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__title {
+  white-space: normal;
+}
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__chevron {
+  flex: none;
+  margin-top: 0.2em;
+}
+/* What a line opens to stands under its words. */
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__panel {
+  padding-inline-start: calc(var(--spacing-2) * 2 + var(--spacing-1) + 2rem);
+}
+
 /* A phase whose text is arriving right now. The ring is what the seat page
    needed: a running turn that looks different from a finished one at a
    glance, rather than only by reading its badge. In the WORKING hue, like the

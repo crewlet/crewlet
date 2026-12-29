@@ -575,7 +575,7 @@ const ALLOWED: Allowed[] = [
   },
   {
     name: "crewlet-disclosure",
-    why: "uilet's Disclosure writes it on its root. The question before an install is a list of them (`.int-asks`), each a sentence that can take two lines where the kit's title is one, and styles/integrations.css lets the sentence wrap, keeps its chevron and glyph on its first line and stands what it opens to under its words. Named with its children (`>`), so that what is folded inside keeps the kit's own look. Another rule about OUR composition of the package's component.",
+    why: "uilet's Disclosure writes it on its root. The question before an install is a list of them (`.int-asks`), each a sentence that can take two lines where the kit's title is one, and styles/screens.css lets the sentence wrap, keeps its chevron and glyph on its first line and stands what it opens to under its words. Named with its children (`>`), so that what is folded inside keeps the kit's own look. Another rule about OUR composition of the package's component.",
     pkg: "@crewlethq/ui/styles.css",
   },
   {
