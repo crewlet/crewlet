@@ -357,9 +357,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				f.broke("no request took what the run taught its harness's memory")
 			case slices.ContainsFunc(asked, func(a wiretest.Asked) bool { return a.Gone }):
 				f.broke("the run ended while its harness's memory was asking what to keep of it")
-			case !asked[0].Request.Holds(extractorAgent) && len(asked) < 2:
-				f.broke("its harness's memory was given a misquoted fact and did not ask again, so an extraction answered " +
-					"once is over, and a run need not wait for another")
+			case !asked[0].Request.Holds(extractorAgent) && !asked[len(asked)-1].Request.Holds(extractorAgain):
+				f.broke("its harness's memory was given a misquoted fact and did not ask again as the last of its %d requests, "+
+					"so a run no longer waits for all an extraction may ask", len(asked))
 			}
 		})
 		c.fact(t, "memory-refused", func(f *fact) { c.saysWhoRefusedItsMemory(t, f) })
