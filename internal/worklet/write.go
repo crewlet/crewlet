@@ -426,7 +426,7 @@ func (w *Writer) As(actor string, kind AuthorKind, provenance Provenance) *Write
 	// AND WHOM THE PARTY WRITES FOR, as stated: refused at the write
 	// ([Writer.decide]) where an agent states nobody, never mended here into
 	// a carrier nobody composed.
-	clone.writtenFor, clone.watchedFor = provenance.WrittenFor, nil
+	clone.writtenFor = provenance.WrittenFor
 	clone.OperatorID = provenance.OperatorID
 	clone.TurnID = provenance.TurnID
 	clone.Chain = provenance.Chain
@@ -2101,21 +2101,19 @@ func collided(ctx context.Context, tx *sql.Tx, subject Subject, notify *Notify) 
 }
 
 // titleWriterStatement is the newest change that wrote one item's title, its creation included.
-const titleWriterStatement = `SELECT h.actor_kind, h.working_for FROM tracker_history h
+const titleWriterStatement = `SELECT h.working_for FROM tracker_history h
 	WHERE h.subject_id = ? AND (h.kind = '` + string(ChangeCreated) + `'
 		OR json_extract(h.fields_json, '$.title') IS NOT NULL)
 	ORDER BY h.log_seq DESC LIMIT 1`
 
 // titled sets [Snapshot.TitleFromOutside] on notify, the copy [collided] made, in the decide's snapshot: by
-// what this writer writes with where this very change writes the title, and else by whoever did last. A
-// change that names more fields than its card has room for may be one, and is read as one.
+// what this writer writes with where this very change writes the title, and else by whoever did last.
 func (w *Writer) titled(ctx context.Context, tx *sql.Tx, subject Subject, notify *Notify) error {
 	if notify == nil {
 		return nil
 	}
 	notify.Snapshot.TitleFromOutside = false
-	_, writes := notify.Fields["title"]
-	if writes || notify.Kind == ChangeCreated || notify.FieldsOmitted > 0 && w.withWords() {
+	if _, writes := notify.Fields["title"]; writes || notify.Kind == ChangeCreated {
 		notify.Snapshot.TitleFromOutside = w.withWords()
 		return nil
 	}
@@ -2123,16 +2121,14 @@ func (w *Writer) titled(ctx context.Context, tx *sql.Tx, subject Subject, notify
 	if task == "" {
 		return nil
 	}
-	var kind string
 	var workingFor sql.NullString
-	switch err := tx.QueryRowContext(ctx, titleWriterStatement, task).Scan(&kind, &workingFor); {
+	switch err := tx.QueryRowContext(ctx, titleWriterStatement, task).Scan(&workingFor); {
 	case errors.Is(err, sql.ErrNoRows):
 		return nil
 	case err != nil:
 		return fmt.Errorf("worklet: read who wrote task %s's title for the wake on %s: %w", task, subject, err)
 	}
-	_, came := storedCarrier(workingFor).OutsidersWords()
-	notify.Snapshot.TitleFromOutside = came && AuthorKind(kind) != AuthorHuman
+	_, notify.Snapshot.TitleFromOutside = storedCarrier(workingFor).OutsidersWords()
 	return nil
 }
 
