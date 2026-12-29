@@ -3,7 +3,9 @@ package kv
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -92,6 +94,41 @@ func TestALaterBuildsRecordOfWhatItReadsIsReadPastThisBuildsBounds(t *testing.T)
 		if got, said, err := store.RecordReadsOf(ctx, later.Log, later.NodeID); err == nil || said {
 			t.Errorf("a record %s reads %+v, %v, want it refused", what, got, said)
 		}
+	}
+}
+
+// A POSITIONS ROW THAT DOESN'T DECODE IS NAMED WITH WHEN IT WAS STORED to a reader that asks for it, beside every other
+// record, and fails one that doesn't: it would take that node for one that never had a row.
+//
+// Mutations: name it to every reader; fail for every reader; leave its instant out; end the pass at it.
+func TestARowThatDoesntDecodeIsNamedToAReaderThatAsks(t *testing.T) {
+	t.Parallel()
+	ctx, store := t.Context(), openFleet(t, embeddedNATS(t))
+	for _, node := range []string{"node-a", "node-c"} {
+		if err := errors.Join(store.PutPositions(ctx, coord.NodePositions{NodeID: node}),
+			store.PutClock(ctx, coord.NodeClock{NodeID: node, At: time.Now().UTC()})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.positions.Put(ctx, coord.PositionKey("node-b"), []byte("{")); err != nil {
+		t.Fatal(err)
+	}
+	entry, err := store.positions.Get(ctx, coord.PositionKey("node-b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	read := coord.NodeRecordsRead{Positions: true, Clocks: true}
+	if got, err := store.NodeRecords(ctx, read); !errors.Is(err, coord.ErrPositionsUnreadable) {
+		t.Errorf("a reader that doesn't ask for it reads %+v (%v), want the row's fault", got, err)
+	}
+	read.Unread = true
+	got, err := store.NodeRecords(ctx, read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []coord.NodePositions{{NodeID: "node-b", StoredAt: stampOf[coord.InPositions](entry)}}
+	if !reflect.DeepEqual(got.Unread, want) || len(got.Positions) != 2 || len(got.Clocks) != 2 {
+		t.Errorf("a reader that asks for it reads %+v, want %+v unread and two nodes' rows and clocks", got, want)
 	}
 }
 
