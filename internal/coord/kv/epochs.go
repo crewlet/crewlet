@@ -141,12 +141,10 @@ func (e *Epochs) Next(ctx context.Context, resource string) (int64, error) {
 // Floor raises resource's counter to at least floor, so the next token it
 // mints is above it, and reports whether it moved. It never lowers one.
 //
-// FOR A TOKEN THE COUNTER DID NOT MINT, or minted and lost: a deployment whose
-// counter lived in its process left executor rows stamped with tokens this
-// bucket never held, and deleting a bucket while the fleet is down (the remedy
-// every retention mismatch names) empties this one under rows that keep theirs.
-// Either way the seat's next holder would be older than its own rows, and
-// refused on every one.
+// FOR A TOKEN THE COUNTER MINTED AND LOST, as where a bucket is deleted while the
+// fleet is down (the remedy every retention mismatch names), out of a clock that
+// ran ahead: the time alone gives none above it until that time has come
+// ([Epochs.advance]), so the seat's next holder would be older than its own rows.
 func (e *Epochs) Floor(ctx context.Context, resource string, floor int64) (bool, error) {
 	key := encodeResource(resource)
 
@@ -197,9 +195,11 @@ func (e *Epochs) Floor(ctx context.Context, resource string, floor int64) (bool,
 // that now stands. Its caller already holds the resource in the claiming state; the CAS loop is for
 // a claiming record that lapsed while a peer took over.
 //
-// A TOKEN IS THE TIME IN MILLISECONDS, or one above the last where that isn't later, so it never
-// goes back even where the record was lost. stamped is the broker's instant on the claim this is
-// for, which holds a clock that nobody measured yet ([fleettime.Clock.NumberPast]).
+// A TOKEN IS THE TIME IN MILLISECONDS, or one above the last where that isn't later, so a lost
+// record doesn't reset it. Where the clocks had run ahead as well, the next is below the last until
+// that time has come, and [Epochs.Floor] is what raises it for a seat's runs. stamped is the
+// broker's instant on the claim this is for, which holds a clock that nobody measured yet
+// ([fleettime.Clock.NumberPast]).
 //
 // A claim that names no node leaves the hint alone: it records the last DELIBERATE placement, not
 // the holder, and outlives the lease key it was set through because this record has no TTL.
