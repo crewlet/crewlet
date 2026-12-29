@@ -16,15 +16,12 @@ import (
 )
 
 // movesOff has the broker give every copy that the member goes keeps to another, asked through q, and waits until it has none.
-// Each is asked for twice: a second ask finds the move under way or done, and changes nothing about it. NONE IS ASKED FOR BEFORE THE
-// LEADERS HEAR THE MEMBER, as a removal does, which they all do of one that runs.
+// Each is asked for twice: a second ask finds the move under way or done, and changes nothing about it.
 func movesOff(t *testing.T, c *Cluster, q *js.Queue, goes int) (moved []string) {
 	t.Helper()
 	peer := raftpeer.IDOf(c.Configs[goes].ServerName)
 	for _, s := range awaitStreams(t, q, "every stream where it is to be", func(all []js.FleetStream) bool {
-		return !slices.ContainsFunc(all, func(s js.FleetStream) bool {
-			return s.Moving || s.Unread != nil || slices.Contains(s.Unheard, peer)
-		})
+		return !slices.ContainsFunc(all, func(s js.FleetStream) bool { return s.Moving || s.Unread != nil })
 	}) {
 		if !slices.Contains(s.On, peer) {
 			continue

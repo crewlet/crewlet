@@ -1022,22 +1022,14 @@ until you are sure. Within a minute after it was taken out, the others may tell 
 so once more as it joins: it starts over by itself, for up to three minutes.
 
 **A removal that waits for something** says what, at each step: a server without room, a
-node that may hang, a broker that couldn't spare the node because another went down since,
-or that no other node has all of the company's data yet, as in the middle of an upgrade that
-adds a state log ([Who can donate to whom](#who-can-donate-to-whom)), or while the others wait
-for a log to be re-anchored on them. Where all of them do, and the node is down, nobody sees
-to its removal, and nothing but the answer to your request says so: re-anchor what one of them
-asks about, and it goes on. After half an hour without a step forward,
-[`node_removal_waits`](../reference/alarms.md#every-alarm) is raised.
-
-**A node that hangs has to be ended on its machine.** Where only its engine hangs, its copies
-move first. Where its broker hangs too, as with a disk that no longer answers, no copy leaves
-it, since it could go on answering from that: the removal waits until the node answers again
-and the server that leads the stream hears it. Once its process has ended, the removal goes on
-by itself, as for a node that is down. After a few minutes without a word the others take it
-for that anyway, so end it before. A disk that fails, rather than hangs, keeps no copy back.
-Where the removal names something else too, such as data that no other node has, it waits for that
-once the process has ended: start the node again, or remove it without that.
+broker that couldn't spare the node because another went down since, or that no other node
+has all of the company's data yet, as in the middle of an upgrade that adds a state log
+([Who can donate to whom](#who-can-donate-to-whom)), or while the others wait for a log to
+be re-anchored on them. Where all of them do, and the node is down, nobody sees to its
+removal, and nothing but the answer to your request says so: re-anchor what one of them asks
+about, and it goes on. After half an hour without a step forward,
+[`node_removal_waits`](../reference/alarms.md#every-alarm) is raised. A node that hangs gives its
+copies away as long as its broker runs, and then has to be ended on its machine.
 
 **What only its own file holds goes with a data node.** Its event store holds the events
 that it published and those it keeps in custody for a node without `data`, and the

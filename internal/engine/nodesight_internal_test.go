@@ -179,8 +179,7 @@ func finishes(node, waits string) map[string]coord.NodeAway {
 // not heard, or say nothing of it, or say it of one that is down; leave out the logs; let one that runs again stay, or go as it did before,
 // whatever it has since, or as one that judged that itself; ask what the others need as it is asked for alone; let either loss go past the
 // other, past a role that nobody was told of, or past what one that runs has; have one that is out start again as it is; have one that went by
-// itself wait; pass what it had read that no log holds, or go past that by the word for its roles; take one whose engine can't run for one that runs, or say nothing as that starts once more; know roles only while it takes work;
-// move a copy off a server that may hang, or keep one that failed or that nobody else could take; say nothing of that, or let it hide what else is needed.
+// itself wait; pass what it had read that no log holds, or go past that by the word for its roles; take one whose engine can't run for one that runs, or say nothing as that starts once more; know roles only while it takes work.
 func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
@@ -198,12 +197,6 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 	oneLog := readOn("CREWLET_KB_LOG up to record 90 of generation 1")
 	chosen := keptOn("CHOSEN", 10, goes, "node-a") // Its servers choose a leader now, and it was read before.
 	chosen.Unread = errors.New("no leader")
-	twoOn := func(leads, other string, unheard ...string) jetstream.FleetStream {
-		s := keptOn("TWO", 20, leads, other)
-		s.Unheard = peersOf(unheard...)
-		return s
-	}
-	const deaf = "TWO can't leave it yet: the server that leads it doesn't hear node-c. If it hangs, it goes on with the copy it loses, so end it on its machine; if it is down, this goes on within minutes"
 	onlyIngress := seenFleet{needed: []placement.NodeRole{placement.RoleIngress}, roles: map[string][]placement.NodeRole{
 		"node-a": {placement.RoleData, placement.RoleWorkers}, "node-b": {placement.RoleData, placement.RoleSeats}}}
 	finishing := onlyIngress
@@ -343,47 +336,6 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 		"its broker alone runs, with a copy that can't go": {fleet: seenFleet{hangs: []string{goes},
 			streams: []jetstream.FleetStream{small}, servers: map[string]shortcopy.Member{"node-b": {Limit: 10, Stored: 9}}},
 			step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, copies: 1, waits: hangs}},
-		"one whose leader doesn't hear it": {fleet: seenFleet{streams: []jetstream.FleetStream{twoOn("node-a", goes, goes)}}, step: coord.RemovalMoves,
-			want: removalNext{step: coord.RemovalMoves, copies: 1, waits: deaf}},
-		"the same, and nobody has the room": {fleet: seenFleet{streams: []jetstream.FleetStream{twoOn("node-a", goes, goes)},
-			servers: map[string]shortcopy.Member{"node-b": {Limit: 10, Stored: 9}}}, step: coord.RemovalMoves,
-			want: removalNext{step: coord.RemovalMoves, copies: 1, waits: deaf}},
-		"the same, and another can go": {fleet: seenFleet{streams: []jetstream.FleetStream{twoOn("node-a", goes, goes), small}}, step: coord.RemovalMoves,
-			want: removalNext{step: coord.RemovalMoves, copies: 2, deed: removalMoves, streams: []string{"SMALL"}, peer: raftpeer.IDOf(goes)}},
-		"the same, and it had read more than the logs hold": {fleet: seenFleet{more: oneLog, streams: []jetstream.FleetStream{twoOn("node-a", goes, goes)}},
-			step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, copies: 1, waits: deaf + "; " + read +
-				": re-anchor that log on it, as `crewlet retention status` there says, or stop it and remove it without that"}},
-		"the same, and nobody else has all of the data": {fleet: seenFleet{lacks: map[string][]string{"kb": {"node-a", "node-b"}},
-			streams: []jetstream.FleetStream{twoOn("node-a", goes, goes)}}, step: coord.RemovalMoves,
-			want: removalNext{step: coord.RemovalMoves, copies: 1, waits: deaf + "; " + alone}},
-		"the same, and its engine says nothing": {fleet: seenFleet{hangs: []string{goes}, streams: []jetstream.FleetStream{twoOn("node-a", goes, goes)}},
-			step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, copies: 1, waits: hangs}},
-		"the same, and it says nothing at all": {fleet: seenFleet{silent: []string{goes}, unseen: []string{goes},
-			streams: []jetstream.FleetStream{twoOn("node-a", goes, goes)}}, step: coord.RemovalMoves,
-			want: removalNext{step: coord.RemovalMoves, copies: 1, waits: deaf}},
-		"the same, once it was stopped": {fleet: seenFleet{stopped: []string{goes}, unseen: []string{goes},
-			streams: []jetstream.FleetStream{twoOn("node-a", goes, goes)}}, step: coord.RemovalStops, told: true,
-			want: removalNext{step: coord.RemovalStops, copies: 1}},
-		"the same, once the broker has seen that it is down": {fleet: seenFleet{silent: []string{goes},
-			streams: []jetstream.FleetStream{twoOn("node-a", goes, goes)}}, step: coord.RemovalMoves,
-			want: removalNext{step: coord.RemovalLeaves, deed: removalLeaves}},
-		"one whose leader heard it before it went silent": {fleet: seenFleet{silent: []string{goes}, unseen: []string{goes},
-			streams: []jetstream.FleetStream{twoOn("node-a", goes)}}, step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, copies: 1,
-			waits: "TWO can't leave it yet: node-c doesn't answer. If it hangs, it goes on with the copy it loses, so end it on its machine; if it is down, this goes on within minutes"}},
-		"one that it no longer writes, since its disk failed": {fleet: seenFleet{streams: []jetstream.FleetStream{twoOn("node-a", goes, goes)},
-			copies: map[string]map[string]shortcopy.Copy{"TWO": {goes: {Last: 90, Stopped: true}}}}, step: coord.RemovalMoves,
-			want: removalNext{step: coord.RemovalMoves, copies: 1, deed: removalMoves, streams: []string{"TWO"}, peer: raftpeer.IDOf(goes)}},
-		"one that it leads itself, and it doesn't hear the other": {fleet: seenFleet{streams: []jetstream.FleetStream{twoOn(goes, "node-a", "node-a")}},
-			step: coord.RemovalMoves,
-			want: removalNext{step: coord.RemovalMoves, copies: 1, deed: removalMoves, streams: []string{"TWO"}, peer: raftpeer.IDOf(goes)}},
-		"one that is on its way, whose leader doesn't hear it": {fleet: seenFleet{streams: []jetstream.FleetStream{
-			goesFrom(goes, "node-b", twoOn("node-a", goes, goes))}}, step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, copies: 1}},
-		"one that every other server has, whose leader doesn't hear it": {fleet: seenFleet{streams: []jetstream.FleetStream{
-			func() jetstream.FleetStream {
-				s := keptOn("ALL", 10, fleetServers...)
-				s.Unheard = peersOf(goes)
-				return s
-			}()}}, step: coord.RemovalMoves, want: removalNext{step: coord.RemovalStops, deed: removalStops}},
 		"down":                         {fleet: seenFleet{stopped: []string{goes}}, step: coord.RemovalStops, want: removalNext{step: coord.RemovalLeaves, deed: removalLeaves}},
 		"down without anybody's order": {fleet: seenFleet{silent: []string{goes}}, step: coord.RemovalMoves, want: removalNext{step: coord.RemovalLeaves, deed: removalLeaves}},
 		"down with the only copy": {fleet: seenFleet{silent: []string{goes}, streams: []jetstream.FleetStream{small}}, step: coord.RemovalStops,

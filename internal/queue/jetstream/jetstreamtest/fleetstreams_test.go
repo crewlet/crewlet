@@ -14,7 +14,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
-	"github.com/crewlet/crewlet/internal/raftpeer"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 )
 
@@ -177,12 +176,12 @@ func TestAStreamsCopiesChangeWhileItIsWritten(t *testing.T) {
 }
 
 // A MEMBER THAT IS AWAY HOLDS NOTHING UP. A stream whose only copy it has is named with why it can't be read, every other one
-// is read, and those with a copy there say whose is missing, and that their leader doesn't hear it until it is back. More copies
-// asked for meanwhile are made: the broker is done once the others have theirs, and that member gets its own once it is back. What
-// is asked for as the member goes that leads the cluster's metadata, with which a request that is out goes too, the next one does.
+// is read, and those with a copy there say whose is missing. More copies asked for meanwhile are made: the broker is done once
+// the others have theirs, and that member gets its own once it is back. What is asked for as the member goes that leads the
+// cluster's metadata, with which a request that is out goes too, the next one does.
 //
 // Mutations: fail the look for the one stream; leave out what can't be read; take a copy that isn't running for one behind,
-// or for one that holds everything; ask for a change once; name nobody as unheard, or every other member.
+// or for one that holds everything; ask for a change once.
 func TestAMemberThatIsAwayHoldsNoStreamUp(t *testing.T) {
 	t.Parallel()
 	c := StartCluster(t, 3, js.Config{Replicas: 3})
@@ -215,9 +214,7 @@ func TestAMemberThatIsAwayHoldsNoStreamUp(t *testing.T) {
 				told++
 				return s.Unread == nil
 			}
-			// The one that has grown gives that member a copy only once it is back.
-			return s.Unread != nil || s.Copies == 3 && (s.Moving || s.Full != 2 || !slices.Equal(s.Away, []string{member}) ||
-				s.Name != grown && !slices.Equal(s.Unheard, []string{raftpeer.IDOf(member)}))
+			return s.Unread != nil || s.Copies == 3 && (s.Moving || s.Full != 2 || !slices.Equal(s.Away, []string{member}))
 		}) && told == len(lost)
 	}) {
 		if s.Name == grown && s.Copies != 3 || s.Unread == nil && s.Copies == 1 && (s.Has != 1 || len(s.Away) != 0) {
@@ -227,7 +224,7 @@ func TestAMemberThatIsAwayHoldsNoStreamUp(t *testing.T) {
 	c.RestartMember(t, away)
 	awaitStreams(t, q, "the copies aren't all there with the member back", func(all []js.FleetStream) bool {
 		return !slices.ContainsFunc(all, func(s js.FleetStream) bool {
-			return s.Unread != nil || s.Moving || s.Full != s.Copies || len(s.Behind)+len(s.Away)+len(s.Unheard) > 0
+			return s.Unread != nil || s.Moving || s.Full != s.Copies || len(s.Behind)+len(s.Away) > 0
 		})
 	})
 

@@ -98,15 +98,6 @@ lasts. So while a member is away, a pass is taken only once its copy reaches the
 index ended at, which an older leader's doesn't, and no key is read by itself unless its
 answer is newer than that. Such a pass takes up to a tenth of a second longer.
 
-A member that was taken out of the stream is awaited no more. So no copy is taken off a server
-that doesn't answer, or that the stream's leader doesn't hear, until it does again or has ended,
-whether [its node is removed](../guides/fleet.md#removing-a-node) or [the streams are to have
-fewer copies](../guides/node-settings.md#settings-of-the-whole-fleet). What is left is a server
-whose process runs on with a disk that hangs after it was taken for gone, or lost its copy by
-force, as by a forced removal or a forced [restore](../guides/backup.md#restoring) on an external
-broker, or whose disk began to hang as a copy was already going: a listing that it answers names
-what held before that.
-
 **Up to about two seconds are left.** Where only the link between the leader and the member elected
 in its place is cut, the old leader still hears from a majority, and leads on until a member
 that reaches both refuses its next heartbeat. One whose machine was paused leads on for its
@@ -477,8 +468,8 @@ A leader cut off from its quorum does not know it at once. Until nats-server's
 lost-quorum check notices (ten seconds without a quorum, checked every ten
 seconds) it goes on answering reads by key from its own copy, while the other members
 have elected a successor. One whose disk hangs does so for as long as it hangs. A listing is
-held to more ([The three-valued answer](#the-three-valued-answer)), which leaves what is
-named there.
+held to more ([The three-valued answer](#the-three-valued-answer)), which leaves the
+moment named there.
 Every **write** through a leader cut off fails for that whole time, since it has
 nothing to commit against. This is the isolated former
 leader the state logs' `linearizable` level is built around

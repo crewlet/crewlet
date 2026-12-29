@@ -664,8 +664,7 @@ func (f *fleetSettingsDuty) counts(ctx context.Context) error {
 // ONE THAT ASKS FOR MORE TAKES NO NEW READER: the broker keeps what a reader has read in as many copies, and refuses it. So it would be
 // after a server is gone for good, until the broker counts another one, which takes five minutes at least and may be never. NOTHING IS
 // LOST BY IT: the same servers have the stream, and as many of them have to confirm a write. A node that goes by more copies
-// ([CopiesRestedOn]) couldn't start again, though, so the streams stay as they are for it. A SERVER THAT JOINS BETWEEN THE LOOK AND THE WRITE is
-// given a copy at once, and then this takes one off, so it goes by what any copy does that is taken back ([brokerMembers.keeps]).
+// ([CopiesRestedOn]) couldn't start again, though, so the streams stay as they are for it.
 func (f *fleetSettingsDuty) fits(ctx context.Context, set int) (err error) {
 	fewest := math.MaxInt
 	for _, stream := range f.seen {
@@ -679,7 +678,7 @@ func (f *fleetSettingsDuty) fits(ctx context.Context, set int) (err error) {
 	if f.resting, _, err = f.rests(ctx, fewest); err != nil || f.resting != nil {
 		return err
 	}
-	return f.settle(ctx, func(s seenStream) bool { return s.short() && f.unfit(s) == "" }, func(ctx context.Context, s *seenStream) error {
+	return f.settle(ctx, seenStream.short, func(ctx context.Context, s *seenStream) error {
 		if err := f.streams.SetStreamCopies(ctx, s.Name, s.Placed, s.left(f.now())); err != nil {
 			return err
 		}
@@ -687,17 +686,6 @@ func (f *fleetSettingsDuty) fits(ctx context.Context, set int) (err error) {
 		s.Copies, s.Sure, s.Moving, s.nearer = s.Placed, min(s.Sure, s.Placed), true, f.now()
 		return nil
 	})
-}
-
-// unfit is why stream, which is short of a server, can't ask for as many copies as it has servers yet, "" where it can.
-func (f *fleetSettingsDuty) unfit(stream seenStream) string {
-	switch {
-	case f.unsaid == nil:
-		return f.said.keeps(stream.FleetStream, "", true)
-	case len(stream.Unheard) == 0:
-		return ""
-	}
-	return unheard(f.unsaid)
 }
 
 // settle has write change each stream that is due, which then says what the stream has. One that the broker refuses to change is passed
@@ -828,12 +816,12 @@ func cantKeep(why map[string]string, asked string) string {
 }
 
 // hinders is why stream can't have to of s yet by what the broker's servers hold, "" where nothing keeps it from that. Where none
-// of them says, copies that were only asked for are taken back all the same, by the word of the stream's leader that it hears each server.
+// of them says, copies that were only asked for are taken back all the same.
 func (f *fleetSettingsDuty) hinders(s fleetSetting, stream seenStream, to int64) string {
 	switch {
 	case f.unsaid == nil:
 		return s.hinders(f.said, stream.FleetStream, to)
-	case s.byCopy && to <= s.asks(stream) && !givesUp(stream.FleetStream, int(to)) && len(stream.Unheard) == 0:
+	case s.byCopy && to <= s.asks(stream) && !givesUp(stream.FleetStream, int(to)):
 		return ""
 	}
 	return unheard(f.unsaid)
@@ -899,7 +887,7 @@ func (f *fleetSettingsDuty) waitsFor(s fleetSetting, to int64) (waits string, ho
 		return "", false
 	}
 	var silent, short, full []string
-	owed, refused, unfit, placed := map[string]int{}, map[string]string{}, map[string]string{}, 0
+	owed, refused := map[string]int{}, map[string]string{}
 	type lackingOn struct {
 		streams []string
 		help    string
@@ -940,9 +928,6 @@ func (f *fleetSettingsDuty) waitsFor(s fleetSetting, to int64) (waits string, ho
 			if stream.Placed < stream.Copies {
 				short = append(short, name)
 			}
-			if stream.short() && f.unfit(stream) != "" {
-				unfit[name], placed = f.unfit(stream), cmp.Or(placed, stream.Placed)
-			}
 		case !overfull:
 			for server, own := range stream.own {
 				if own.open && s.own(own.Copy) != to {
@@ -979,7 +964,7 @@ func (f *fleetSettingsDuty) waitsFor(s fleetSetting, to int64) (waits string, ho
 			unplaced += ", and " + f.resting.need()
 		}
 	}
-	waits = cmp.Or(first(copyBehind), cantKeep(unfit, words.Count(placed, "copy", "copies")), unplaced, first(copyUnsaid), cantKeep(refused, s.said(to)), unheard(f.unsaid), first(copyApart))
+	waits = cmp.Or(first(copyBehind), unplaced, first(copyUnsaid), cantKeep(refused, s.said(to)), unheard(f.unsaid), first(copyApart))
 	if waits != "" || len(full) == 0 {
 		return waits, false
 	}

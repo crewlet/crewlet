@@ -332,9 +332,7 @@ type Index struct {
 	// goes on answering as one, for as long as that lasts.
 	//
 	// It can't see a member taken OUT of the group while it hangs, which no answer names any
-	// more. So the engine takes no copy off a server that the leader doesn't hear, or that
-	// doesn't answer. What is left is one that was taken for gone, or lost its copy by force,
-	// while its process ran on, and one whose disk began to hang as a copy was already going.
+	// more. The engine refuses to remove one that holds a live presence, unless it is forced.
 	Settled bool
 }
 
@@ -467,12 +465,8 @@ func settled(cluster *server.ClusterInfo) bool {
 // a peer heard from as it answered, and one never heard from, a member PENDING to join
 // among them. That one holds nothing as far as the leader knows, and so is not current; of
 // a majority each is, or nothing was stored.
-func heard(peer *server.PeerInfo) bool { return Heard(peer.Active, peer.Current) }
-
-// Heard is that by what the leader says of the peer: how long ago it was active, and whether
-// it is current.
-func Heard(active time.Duration, current bool) bool {
-	return active < heardWithin && (active > 0 || current)
+func heard(peer *server.PeerInfo) bool {
+	return peer.Active < heardWithin && (peer.Active > 0 || peer.Current)
 }
 
 // heardWithin is how lately a leader must have heard from a member. Three seconds rest on

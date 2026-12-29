@@ -352,46 +352,6 @@ func TestACopyBeingMadeIsNoneYet(t *testing.T) {
 	}
 }
 
-// WHOM A STREAM'S LEADER DOESN'T HEAR IS TOLD, whether or not that member runs: one that it heard long ago, or not since it was elected. One
-// that is only behind is heard, and one whose copy is still being made has never been in the stream, which is told as well.
-//
-// Mutations: name whoever is behind, or away, in their place; name one that is still to join, or say nothing of that; go by how long ago
-// it was alone.
-func TestAMemberThatItsLeaderDoesNotHearIsNamed(t *testing.T) {
-	t.Parallel()
-	for name, tc := range map[string]struct {
-		member jetstream.PeerInfo
-		heard  bool
-	}{
-		"heard a moment ago":              {jetstream.PeerInfo{Active: time.Second, Current: true}, true},
-		"heard as the leader answers":     {jetstream.PeerInfo{Current: true}, true},
-		"heard, and behind":               {jetstream.PeerInfo{Active: time.Second, Lag: 7}, true},
-		"heard, and taken for away":       {jetstream.PeerInfo{Active: time.Second, Current: true, Offline: true}, true},
-		"heard long ago":                  {jetstream.PeerInfo{Active: 5 * time.Second, Current: true}, false},
-		"not heard since the election":    {jetstream.PeerInfo{}, false},
-		"away, and heard long ago":        {jetstream.PeerInfo{Active: time.Minute, Offline: true}, false},
-		"still to join, and never heard":  {jetstream.PeerInfo{Pending: true}, true},
-		"still to join, and heard before": {jetstream.PeerInfo{Pending: true, Active: time.Minute}, true},
-	} {
-		tc.member.Name, tc.member.Peer = "c", raftpeer.IDOf("c")
-		other := &jetstream.PeerInfo{Name: "b", Peer: raftpeer.IDOf("b"), Active: time.Second, Current: true}
-		var want []string
-		if !tc.heard {
-			want = []string{tc.member.Peer}
-		}
-		is := fleetStreamOf(&jetstream.StreamInfo{Config: jetstream.StreamConfig{Name: "CREWLET_DLQ", Replicas: 3},
-			Cluster: &jetstream.ClusterInfo{Leader: "a", Replicas: []*jetstream.PeerInfo{other, &tc.member}}})
-		if !slices.Equal(is.Unheard, want) || slices.Contains(is.Joins, tc.member.Peer) != tc.member.Pending || len(is.Joins) > 1 {
-			t.Errorf("%s: its leader doesn't hear %q, and %q are still to join, want %q", name, is.Unheard, is.Joins, want)
-		}
-	}
-	is := fleetStreamOf(&jetstream.StreamInfo{Config: jetstream.StreamConfig{Name: "CREWLET_DLQ", Replicas: 3}, Cluster: &jetstream.ClusterInfo{Leader: "a",
-		Desired: &jetstream.DesiredClusterInfo{Replicas: []*jetstream.DesiredPeerInfo{{Name: "a", Peer: raftpeer.IDOf("a")}, {Name: "d", Peer: raftpeer.IDOf("d")}}}}})
-	if want := []string{raftpeer.IDOf("d")}; !slices.Equal(is.Joins, want) || len(is.Unheard) > 0 {
-		t.Errorf("one that it was only just decided for: %q are still to join, and its leader doesn't hear %q, want %q and nobody", is.Joins, is.Unheard, want)
-	}
-}
-
 // COPIES THAT AREN'T THERE YET ARE MARKED as none until somebody has seen that they hold everything, whoever asks for them and
 // however often: asked for more again, or for fewer than were being made, a stream has as many as it had. One that lost a copy for good
 // has one fewer than it promises. One that has them all carries no mark, and another mark on it stays.
