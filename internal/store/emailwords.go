@@ -46,14 +46,15 @@ func emailsExpr(col func(string) string) string {
 		"COALESCE(json_extract(" + tags + ", '$.conversation_key'), '') LIKE '" + string(provenance.SourceEmail) + ":%')"
 }
 
-// wordless are the tags that hold no word of anybody's: every one that [ExtractTags] writes, but the sender.
-var wordless = func() map[string]bool {
-	out := map[string]bool{
-		"failed": true, WillRetryTagKey: true, "work_item": true, "trigger_origin": true, "trigger_reason": true,
-		mcpServersTagKey: true, OutsideUnlinkedTagKey: true, stepMarksTagKey: true,
-	}
-	for _, tag := range tagKeys {
-		out[tag] = tag != "sender"
-	}
-	return out
-}()
+// wordless are the tags that stay: each an id, a kind, a flag or a name that the company gave. One that is not here
+// goes with the words, so nobody is shown a new tag of such a row before somebody has said that it holds none.
+var wordless = map[string]bool{
+	"agent_id": true, "agent_role": true, "task_id": true, "meet_id": true, "turn_id": true, "work_key": true,
+	"conversation_key": true, "partition_key": true, "conversation_id": true, "work_item": true, "trigger_origin": true,
+	"trigger_reason": true, EmailsTagKey: true, "answered_by": true, "requester": true, "target": true,
+	"recipient": true, "closed_by": true, "delivery_key": true, "route": true, "notification_source": true,
+	"node": true, "ordered_node": true, "actor_kind": true, "operator_id": true, "tool": true, "repo": true,
+	"dir": true, "revision_id": true, "action": true, "provider_key": true, "mcp_server": true,
+	mcpServersTagKey: true, OutsideUnlinkedTagKey: true, stepMarksTagKey: true, "failed": true,
+	WillRetryTagKey: true, "error_kind": true,
+}
