@@ -93,6 +93,11 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		founder.Grants = &none
 		field.Name = name + ".WorkingFor"
 	}
+	if name, words := strings.CutSuffix(field.Name, ".WorkingFor.WordsOf"); words {
+		// THE SAME WRITE, its work come with an outsider's words.
+		founder.WordsOf = "email:7d9f2c1e-0b34-4a55-9c11-6f3b2ad01e77"
+		field.Name = name + ".WorkingFor"
+	}
 	switch field.Name {
 	case "ChangeRouting.WorkingFor":
 		r := routing(founder)

@@ -36,6 +36,8 @@ var versionedFields = statelog.RecordFields{
 	{Name: "RecordEnvelope.Op inbox_marks", Path: []string{"op"}, Equals: string(OpInboxMarks)},
 	{Name: "CommentNotify.WorkingFor.Grants",
 		Path: []string{"mutation", "notify", "working_for", "grants"}},
+	{Name: "CommentNotify.WorkingFor.WordsOf",
+		Path: []string{"mutation", "notify", "working_for", "words_of"}},
 	statelog.GatesField(string(OpGeneration)),
 	statelog.RowsField(string(OpGeneration)),
 }

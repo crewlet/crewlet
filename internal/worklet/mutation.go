@@ -62,6 +62,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "TaskPatch.Verified", Path: []string{"mutation", "verified"}},
 	{Name: "TurnSpend.Gapped", Path: []string{"mutation", "spend", "gapped"}},
 	{Name: "WorkingFor.Grants", Path: []string{"working_for", "grants"}},
+	{Name: "WorkingFor.WordsOf", Path: []string{"working_for", "words_of"}},
 	statelog.GatesField(string(OpGeneration)),
 	statelog.RowsField(string(OpGeneration)),
 }

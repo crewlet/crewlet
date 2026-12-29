@@ -28,6 +28,7 @@ var versionedFields = statelog.RecordFields{
 	{Name: "CommentPatch.Closes", Path: []string{"mutation", "comment", "closes"}},
 	{Name: "MutationRecord.WorkingFor", Path: []string{"working_for"}},
 	{Name: "WorkingFor.Grants", Path: []string{"working_for", "grants"}},
+	{Name: "WorkingFor.WordsOf", Path: []string{"working_for", "words_of"}},
 	statelog.GatesField(string(OpGeneration)),
 	statelog.RowsField(string(OpGeneration)),
 }

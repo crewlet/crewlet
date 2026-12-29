@@ -166,7 +166,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		// A CREDENTIAL'S WRITE, whose apps ride beside its login.
 		rec.Actor, rec.ActorKind, rec.OperatorID = "token:ci", doclet.AuthorOperator, "token:ci"
 		rec.ActorApps = []iam.Grant{iam.GrantDoclet}
-	case "MutationRecord.WorkingFor", "WorkingFor.Grants":
+	case "MutationRecord.WorkingFor", "WorkingFor.Grants", "WorkingFor.WordsOf":
 		// AN AGENT'S WRITE MADE IN A TURN A PERSON WOKE: whom it was
 		// written for rides beside the agent, pinned to the grants that
 		// turn held for them.
@@ -175,6 +175,9 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		if field.Name == "WorkingFor.Grants" {
 			none := []iam.Grant{} // AN EMPTY PIN, which must still be carried
 			rec.WorkingFor.Grants = &none
+		}
+		if field.Name == "WorkingFor.WordsOf" {
+			rec.WorkingFor.WordsOf = "email:7d9f2c1e-0b34-4a55-9c11-6f3b2ad01e77"
 		}
 	case "Notify.Asks":
 		// AN AGENT'S COMMENT STATING IT ASKS NOTHING, which every build must
