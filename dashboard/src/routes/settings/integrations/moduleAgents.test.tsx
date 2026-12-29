@@ -96,6 +96,8 @@ test("the Agents tab names the module and has no access to choose", async () => 
 // A MODULE WITH LEVELS HAS THEM TO CHOOSE, in the module's own words.
 test("an agent's level at a module is chosen on its row and named in the review", async () => {
   const calls = await open(TAB, false, LEVELS);
+  const row = { name: "Show QA's Acme Desk access and details" };
+  fireEvent.click(await screen.findByRole("button", row));
   const level = await screen.findByRole("combobox", { name: "QA's Acme Desk access" });
   expect(level.textContent).toContain("Read");
   expect(screen.queryByRole("combobox", { name: "CTO's Acme Desk access" })).toBeNull();
@@ -126,7 +128,7 @@ test("a module that makes the accounts has its own words for them and for its sc
   expect(table.textContent).toContain("Every queue");
   fireEvent.click(screen.getByRole("button", { name: "Show CTO's Acme Desk details" }));
   expect(document.body.textContent).toContain("Turning it on has Crewlet make its account here.");
-  fireEvent.click(screen.getByRole("button", { name: "Show QA's Acme Desk details" }));
+  fireEvent.click(screen.getByRole("button", { name: "Show QA's Acme Desk access and details" }));
   const facts = await screen.findByLabelText("QA on Acme Desk", { selector: "dl" });
   expect(facts.textContent).toContain("Accountqa@acme-desk");
   fireEvent.click(screen.getByRole("switch", { name: "QA on Acme Desk" }));
