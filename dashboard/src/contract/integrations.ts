@@ -346,7 +346,7 @@ export interface LinkHost {
 }
 
 /** The app of an installed module that the company connects (`queries.ModuleApp`). */
-export interface ModuleApp {
+interface ModuleApp {
   title: string;
   /** An SVG file somebody else wrote: drawn as an image alone (`ModuleLogo`).
    *  Empty where the serving node could not read it. */

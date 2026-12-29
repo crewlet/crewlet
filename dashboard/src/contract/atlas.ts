@@ -261,7 +261,7 @@ export interface AtlasRead {
 }
 
 /** A connection to an installed module, as a source is shown (`derive.Connection`). */
-export interface AtlasConnection {
+interface AtlasConnection {
   title: string;
   vendor: AtlasVendorWord;
 }
