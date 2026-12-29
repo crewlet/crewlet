@@ -306,6 +306,7 @@ type fleetNode struct {
 	// drained is told as the applier has read the log to its end.
 	drained chan struct{}
 	gate    *chatlet.GateWriter
+	pub     *statelog.Publisher
 	// astray is whether the rows hold what a restored log lost ([fleetWorld.shorten]), and shared
 	// the last sequence up to which they are still this log's.
 	astray bool
@@ -546,7 +547,7 @@ func (n *fleetNode) build() {
 	fence.Committed = n.runner.Committed
 	reserve, err := statelog.NewReserve(spec, func(context.Context) (statelog.Usage, error) { return statelog.Usage{}, nil })
 	w.must(err)
-	pub, err := statelog.NewPublisher(statelog.Deps{
+	n.pub, err = statelog.NewPublisher(statelog.Deps{
 		Domain: chatlet.Domain{}, Spec: spec, Log: w.log, Standings: w.log, Peers: w.standsOn,
 		Records: statelog.VerifiedLog{Log: w.log, Verifier: w.verifier}, Rows: rows, Fence: fence, Signer: w.signer,
 		Gates: chatlet.NewGates(n.estate.Reader()), Waiter: fleetWaiter{n}, Voids: n.runner, Identity: n.runner,
@@ -554,7 +555,7 @@ func (n *fleetNode) build() {
 		ResolveBudget: 300 * time.Millisecond,
 	})
 	w.must(err)
-	n.gate, err = chatlet.NewGateWriter(chatlet.GateOptions{Publisher: pub})
+	n.gate, err = chatlet.NewGateWriter(chatlet.GateOptions{Publisher: n.pub})
 	w.must(err)
 	n.publish()
 }
