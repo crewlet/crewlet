@@ -583,28 +583,46 @@ func TestAReadmissionTakesNothingBackThatStillHolds(t *testing.T) {
 			p.starts()
 		}
 	})
-	t.Run("it read on after it", func(t *testing.T) {
-		t.Parallel()
-		p := startsBesideAPeer(t, rowRefusals[0])
-		p.says("node-x", false)
-		p.beats()
-		evictsX(t, p.e)
-		readmitsX(t, p.e)
-		at := p.level
-		at.Seq, at.CheckpointStoredAt = at.Seq+10, time.Now().UTC().Add(time.Second)
-		row := coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): at}}
-		if err := p.back.Fleet.PutPositions(t.Context(), row); err != nil {
-			t.Fatal(err)
-		}
-		p.beats()
-		p.refuses("once it read past the log's end", true)
-		unreadRow(t, p.back, "node-x", true)
-		for _, when := range []string{"as that row goes bad", "and started again"} {
+	// What it did since is later than the readmission, which places nothing then: a record it read, or the generation it opened,
+	// though its rows end where they did.
+	for name, since := range map[string]struct {
+		refusal rowRefusal
+		at      func(at *coord.DomainPosition, end uint64)
+	}{
+		"it read on after it": {rowRefusals[0], func(at *coord.DomainPosition, end uint64) {
+			at.Seq, at.CheckpointStoredAt = end+10, time.Now().UTC().Add(time.Second)
+		}},
+		"it re-anchored the log after it": {rowRefusals[1], func(at *coord.DomainPosition, end uint64) {
+			at.Generation, at.OpenerSeq, at.OpenerStoredAt = at.Generation+1, end+1, time.Now().UTC().Add(time.Second)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := startsBesideAPeer(t, since.refusal)
+			p.says("node-x", false)
 			p.beats()
-			p.refuses(when, true)
-			p.starts()
-		}
-	})
+			evictsX(t, p.e)
+			readmitsX(t, p.e)
+			stats, err := p.e.core.Load().log.Domain(worklet.Domain{}.Name()).log.Stats(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			at := p.level
+			since.at(&at, stats.LastSeq)
+			row := coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(), Domains: map[string]coord.DomainPosition{worklet.Domain{}.Name(): at}}
+			if err := p.back.Fleet.PutPositions(t.Context(), row); err != nil {
+				t.Fatal(err)
+			}
+			p.beats()
+			p.refuses("beside the row that says so", true)
+			unreadRow(t, p.back, "node-x", true)
+			for _, when := range []string{"as that row goes bad", "and started again", "and once more"} {
+				p.beats()
+				p.refuses(when, true)
+				p.starts()
+			}
+		})
+	}
 }
 
 // A ROW IS KEPT WHOLE AS IT GOES BAD, though nothing is refused over it: a log may lose what it alone names after the next start.
