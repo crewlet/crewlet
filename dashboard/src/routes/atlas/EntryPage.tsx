@@ -421,8 +421,8 @@ function sameSource(a: AtlasSource, b: AtlasSource): boolean {
 }
 
 function Sources({ answer, names, now }: { answer: AtlasEntryAnswer; names: Names; now: number }) {
-  const { entry, source_titles: titles } = answer;
-  const namer = useSourceNamer(titles);
+  const { entry } = answer;
+  const namer = useSourceNamer(answer);
   const disputed = disagreements(entry);
   const says = (source: AtlasSource) =>
     entry.facts.flatMap((fact) => {
@@ -486,7 +486,7 @@ function Sources({ answer, names, now }: { answer: AtlasEntryAnswer; names: Name
             const values = says(source);
             const named =
               source.kind === "settings" || source.kind === "records" || source.kind === "code";
-            const name = namer(source);
+            const name = namer.name(source);
             return (
               <Card
                 key={`${source.kind}:${source.name ?? ""}:${source.turn ?? ""}:${source.revision ?? ""}`}

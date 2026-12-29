@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -507,13 +508,9 @@ func ObserveTeardown(state State, kind Kind, err error, now time.Time) (next Sta
 // failed keeps the fault a pass ended on, with what it comes to where somebody
 // said that, or takes the last one away.
 func (s *State) failed(err error) {
-	s.LastError, s.LastProblem = "", ""
-	if err == nil {
-		return
-	}
-	s.LastError = truncateError(err.Error())
-	if plain, ok := errors.AsType[*Plain](err); ok {
-		s.LastProblem = truncateError(plain.Says)
+	s.LastError, s.LastProblem = "", Problem(err)
+	if err != nil {
+		s.LastError = truncateError(err.Error())
 	}
 }
 
@@ -524,12 +521,35 @@ type Plain struct {
 	// Says is a sentence: "Acme could not be reached: the address does not resolve."
 	Says string
 	Err  error
+
+	// Unreached says that the third-party app gave no answer, so it refused nothing.
+	Unreached bool
 }
 
 func (p *Plain) Error() string { return p.Err.Error() }
 
 // Unwrap is the fault.
 func (p *Plain) Unwrap() error { return p.Err }
+
+// Problem is what err comes to in a person's words, empty where nobody said that
+// ([Plain]). A status and a pass's own record both take it from here, so one fault
+// reads the same in both.
+func Problem(err error) string {
+	if plain, ok := errors.AsType[*Plain](err); ok {
+		return truncateError(plain.Says)
+	}
+	return ""
+}
+
+// Because is err as the cause of what, a clause: "Acme's webhook is still there". Where err
+// says what it comes to ([Plain]), so does this.
+func Because(what string, err error) error {
+	chain := fmt.Errorf("%s: %w", what, err)
+	if plain, ok := errors.AsType[*Plain](err); ok {
+		return &Plain{Says: what + ": " + plain.Says, Err: chain, Unreached: plain.Unreached}
+	}
+	return chain
+}
 
 // TeardownHold is what a failed teardown pass was held by.
 type TeardownHold string

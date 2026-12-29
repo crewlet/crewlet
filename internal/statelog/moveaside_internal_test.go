@@ -1,6 +1,7 @@
 package statelog
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -22,6 +23,9 @@ func TestEveryTextThatMovesADatabaseNamesItsWAL(t *testing.T) {
 	}
 	for _, r := range table {
 		texts["the alarm "+string(r.kind)] = r.remedy
+	}
+	for _, first := range []uint64{1, 5} {
+		texts[fmt.Sprintf("the question about records left out, on a log from %d on", first)] = ReanchorInputs{FirstSeq: first}.orKeep("a backup")
 	}
 	named := 0
 	for where, text := range texts {

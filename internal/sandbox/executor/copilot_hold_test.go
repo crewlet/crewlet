@@ -41,11 +41,12 @@ export const joinSession = async (config) => {
 // its first request starts the shells $HOME/plan.json names, each turn's last
 // answers and calls nothing but, in the first it is woken to, `later`'s. It waits at rest for its background shells and for
 // a client task, never for a detached shell; tells its agent of a shell's end by
-// a turn, but nobody of a sub-agent's (`sub`); opens a turn for each message
-// sent at rest, unless the run's extension refuses it; and puts what its agent
-// was handed in $HOME/handed. Once its agent was asked, `busy` has it call a tool
+// a turn, or a sub-agent's (`agent`, its work a command), but nobody of the end of a
+// sub-agent's shell (`sub`); opens a turn for each message sent at rest, unless the
+// run's extension refuses it; and puts what its agent was handed in $HOME/handed. Once its agent was asked, `busy` has it call a tool
 // in every request. ITS ABORT IS NEVER ANSWERED while a client task runs. A
-// SIGTERM has it wait 4 s for one.
+// SIGTERM has it wait 4 s for one. With `stays` prompts refused it stays with nothing
+// running, until a SIGINT. A shell that is `early` ends before the turn that started it.
 const copilotHoldStandIn = `import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { fork, spawn } from "node:child_process"
 import { join } from "node:path"
@@ -59,13 +60,13 @@ mkdirSync(sdk, { recursive: true })
 writeFileSync(join(sdk, "package.json"), '{"name":"@microsoft/copilot-sdk","type":"module","exports":{"./extension":"./extension.mjs"}}')
 writeFileSync(join(sdk, "extension.mjs"), plan.sdk)
 const tasks = new Map(), queue = [], ended = [], hooked = new Map()
-let wake = () => {}, asked = 0, joined, requests = 0, later = plan.later ?? []
+let wake = () => {}, asked = 0, joined, requests = 0, later = plan.later ?? [], refused = 0
 const ready = new Promise((done) => (joined = done))
 const ext = fork(join(process.env.COPILOT_HOME, "extensions", process.env.CREWLET_COPILOT_EXTENSION, "extension.mjs"), { stdio: ["ignore", "ignore", "inherit", "ipc"],
   env: { ...process.env, SESSION_ID: args[args.indexOf("--session-id") + 1] } })
 const tell = (m) => ext.connected && ext.send(m, () => {})
-const out = (type, data = {}) => {
-  const event = { type, data, timestamp: new Date().toISOString() }
+const out = (type, data = {}, agentId = undefined) => {
+  const event = { type, data, timestamp: new Date().toISOString(), agentId }
   process.stdout.write(JSON.stringify(event) + "\n")
   tell({ event })
 }
@@ -92,29 +93,44 @@ process.on("SIGTERM", () => {
   const by = Date.now() + 4000
   setInterval(() => { if (!running("client") || Date.now() > by) process.exit(143) }, 20)
 })
-const shell = ({ command, detach, sub }) => {
-  const id = String(tasks.size), startedAt = new Date().toISOString()
+process.on("SIGINT", () => { aborted(); process.exit(130) })
+const start = ({ command, detach, sub, early, agent }) => {
+  const id = (agent ? "agent-" : "") + tasks.size, startedAt = new Date().toISOString()
   const proc = spawn("/bin/sh", ["-c", command], { detached: true, stdio: "ignore" })
-  const task = { id, type: "shell", status: "running", command, startedAt, executionMode: detach ? "detached" : "background", pid: proc.pid }
+  const task = { id, type: agent ? "agent" : "shell", status: "running", command, startedAt, executionMode: detach ? "detached" : "background", pid: proc.pid, early }
   tasks.set(id, task)
   proc.on("exit", () => {
-    if (task.status === "running") { task.status = "completed"; if (!sub) ended.push(task) }
+    if (task.status === "running") {
+      task.status = "completed"
+      if (agent) out("subagent.completed", { toolCallId: "c" + id }, id)
+      if (!sub) ended.push(task)
+    }
     wake()
   })
+  if (agent) {
+    out("tool.execution_start", { toolCallId: "c" + id, toolName: "task", arguments: { mode: "background" } })
+    out("subagent.started", { toolCallId: "c" + id }, id)
+    out("tool.execution_complete", { toolCallId: "c" + id, success: true, result: { content: "Agent started in background with agent_id: " + id } })
+    return
+  }
   out("tool.execution_start", { toolCallId: "c" + id, toolName: "bash", arguments: { command, mode: "async" } })
   out("tool.execution_complete", { toolCallId: "c" + id, success: true, result: { content: "<command started in background with shellId: " + id + ">", structuredContent: { shellId: id } } })
 }
 const request = (calls, content) => {
-  out("assistant.turn_start", { turnId: String(requests++) })
-  out("assistant.message", { content, toolRequests: calls.map(() => ({ name: "bash" })) })
-  calls.forEach(shell)
+  const turnId = String(requests++)
+  out("assistant.turn_start", { turnId })
+  out("model.call_start", { turnId })
+  out("model.call_finished", { turnId, outcome: "success" })
+  out("assistant.message", { turnId, content, toolRequests: calls.map(() => ({ name: "bash" })) })
+  calls.forEach(start)
 }
 const handed = (words) => appendFileSync(join(home, "handed"), words.replace(/\s+/g, " ") + "\n")
 await ready
 await hook("onSessionStart", { source: "new" })
-await hook("onUserPromptSubmitted")
+await hook("onUserPromptSubmitted", { prompt: "begin" })
 if (plan.calls.length > 0) {
   request(plan.calls, "")
+  while ([...tasks.values()].some((t) => t.early && t.status === "running")) await new Promise((done) => (wake = done))
   await hook("onPostToolUse", { toolName: "bash" })
   out("assistant.turn_end")
 }
@@ -131,10 +147,17 @@ for (let woken = false; ; woken = true) {
     out("assistant.idle")
     delivery = "idle"
     for (;;) {
-      while (queue.length === 0 && ended.length === 0 && (running("shell") || running("client"))) await new Promise((done) => (wake = done))
+      while (queue.length === 0 && ended.length === 0 && ["shell", "agent", "client"].some(running)) await new Promise((done) => (wake = done))
       if (queue.length === 0 && ended.length === 0) break
-      if ((await hook("onUserPromptSubmitted"))?.decision !== "block") break
+      const what = (t) => t.type === "agent" ? "Agent \"" + t.id + "\" (general-purpose) has finished processing and is now idle." :
+        "Shell command \"" + t.command + "\" (shellId: " + t.id + ") has completed successfully."
+      const told = (t) => "<system_notification>\n" + what(t) + "\n</system_notification>"
+      const answer = await hook("onUserPromptSubmitted", { prompt: ended.length > 0 ? told(ended[0]) : queue[0].prompt })
+      if (answer?.decision !== "block") break
+      out("session.warning", { warningType: "policy_blocked", message: answer.reason })
+      out("assistant.idle")
       if (ended.shift() === undefined) queue.shift()
+      refused++
     }
   }
   if (ended.length > 0) {
@@ -147,7 +170,8 @@ for (let woken = false; ; woken = true) {
     out("user.message", { content: m.prompt, clientTurnId: m.clientTurnId, delivery })
   } else break
 }
-over(0)
+if (plan.stays > 0 && refused >= plan.stays) await new Promise(() => {})
+over(refused > 0 ? 1 : 0)
 `
 
 // A COPILOT RUN'S AGENT IS ASKED WHAT BECOMES OF THE WORK IT LEFT RUNNING, in a
@@ -160,7 +184,8 @@ over(0)
 // Mutations, each red: register no client task; leave the sub-agent's shell
 // untold; close the notes at rest; abort before the client task is completed;
 // complete it with the shells still running; write nothing of what was stopped,
-// or print it nowhere; name a command with a variable's value.
+// or print it nowhere; name a command with a variable's value; end no Copilot that
+// stays, or name what had ended as stopped with it.
 func TestACopilotRunAsksWhatBecomesOfTheWorkItsAgentLeft(t *testing.T) {
 	t.Parallel()
 	node := prereqtest.OnPath(t, "node", "the Copilot stand-in runs the run's extension under it",
@@ -172,7 +197,11 @@ func TestACopilotRunAsksWhatBecomesOfTheWorkItsAgentLeft(t *testing.T) {
 		Command string `json:"command"`
 		Detach  bool   `json:"detach,omitempty"`
 		Sub     bool   `json:"sub,omitempty"`
+		Early   bool   `json:"early,omitempty"`
+		Agent   bool   `json:"agent,omitempty"`
 	}
+	// untilHanded ends once the run's agent was handed something past its brief.
+	const untilHanded = `until [ -s "$HOME/handed" ]; do sleep 0.2; done`
 	const asked = "crewlet-hold asked: unchosen"
 	for name, c := range map[string]struct {
 		calls  []call
@@ -181,6 +210,7 @@ func TestACopilotRunAsksWhatBecomesOfTheWorkItsAgentLeft(t *testing.T) {
 		silent bool // the engine never answers
 		note   bool // a person's note comes once the run is held on
 		cap    int  // the run's turn cap
+		stays  int  // the prompts refused after which Copilot stays, 0 for never
 		busy   bool // once asked, the agent works until it is stopped
 		end    bool // ask the job to end once it has asked the engine
 		capped bool // the run is stopped at its cap
@@ -200,8 +230,17 @@ func TestACopilotRunAsksWhatBecomesOfTheWorkItsAgentLeft(t *testing.T) {
 			handed: []string{asked, "crewlet-note " + piHoldNote, "told sleep 6"}, why: sandbox.WhyFinished},
 		"a cap spent as its agent stops": {calls: []call{{Command: "sleep 302", Detach: true}}, cap: 2,
 			stopped: []string{"sleep 302"}, why: sandbox.WhyDefault},
-		"a cap spent while it is held": {calls: []call{{Command: "sleep 3"}, {Command: "sleep 6"}}, choose: keep, cap: 4,
+		"a cap spent while it is held": {calls: []call{{Command: "sleep 3"}, {Command: "sleep 6"}}, choose: keep, cap: 5,
 			handed: []string{asked, "told sleep 3"}, why: sandbox.WhyFinished},
+		"one request left as what it kept ends": {calls: []call{{Command: "sleep 4"}}, choose: keep, cap: 4,
+			handed: []string{asked}, why: sandbox.WhyFinished},
+		"one request left as a sub-agent's shell ends": {calls: []call{{Command: "sleep 4", Sub: true}}, choose: keep, cap: 4,
+			handed: []string{asked}, why: sandbox.WhyFinished},
+		// COPILOT MAY STAY THOUGH NOTHING RUNS, as 1.0.129 once did past its refused
+		// prompts: its script ends it, which stopped nothing.
+		"a sub-agent, then a shell, ended with one request left, and Copilot stays": {calls: []call{{Command: untilHanded, Agent: true},
+			{Command: untilHanded + "; sleep 1"}}, choose: keep, cap: 4, stays: 2, handed: []string{asked}, why: sandbox.WhyFinished},
+		"one ended as its agent answered at a spent cap, and Copilot stays": {calls: []call{{Command: "true", Early: true}}, cap: 2, stays: 1},
 		"a cap met at work while it is held": {calls: []call{{Command: "sleep 303", Detach: true}}, choose: keep, cap: 4, busy: true,
 			capped: true, handed: []string{asked}, stopped: []string{"sleep 303"}},
 		// WHAT ENDED IS NAMED AS THE AGENT TYPED IT, off its call in the
@@ -231,7 +270,7 @@ func TestACopilotRunAsksWhatBecomesOfTheWorkItsAgentLeft(t *testing.T) {
 			writeBoxStandIn(t, box, p.BinDir()+"/copilot-standin.mjs", copilotHoldStandIn)
 			writeBoxStandIn(t, box, p.BinDir()+"/copilot", "#!/bin/sh\nexec "+shellword.Quote(node)+" "+
 				shellword.Quote(p.BinDir()+"/copilot-standin.mjs")+" \"$@\"\n")
-			plan, _ := json.Marshal(map[string]any{"calls": c.calls, "later": c.later, "busy": c.busy, "sdk": copilotHoldSDK})
+			plan, _ := json.Marshal(map[string]any{"calls": c.calls, "later": c.later, "busy": c.busy, "stays": c.stays, "sdk": copilotHoldSDK})
 			if err := box.WriteFile(t.Context(), box.Home()+"/plan.json", plan); err != nil {
 				t.Fatal(err)
 			}
@@ -282,8 +321,10 @@ func TestACopilotRunAsksWhatBecomesOfTheWorkItsAgentLeft(t *testing.T) {
 				if slices.ContainsFunc(report.Work, func(w sandbox.HeldWork) bool { return strings.Contains(w.Name, "planted-306-word") }) {
 					t.Errorf("the run reported %+v, a variable's value in a name", report)
 				}
-				if !report.Tells || slices.ContainsFunc(report.Work, func(w sandbox.HeldWork) bool { return w.Kind != sandbox.WorkShell }) {
-					t.Errorf("the run reported %+v, want shells, whose ends the run tells its agent of", report)
+				if !report.Tells || slices.ContainsFunc(report.Work, func(w sandbox.HeldWork) bool {
+					return w.Kind != sandbox.WorkShell && (w.Kind != sandbox.WorkSubagent || !slices.ContainsFunc(c.calls, func(k call) bool { return k.Agent }))
+				}) {
+					t.Errorf("the run reported %+v, want what its agent left, whose ends the run tells it of", report)
 				}
 			}
 			if len(c.calls) == 0 && len(engine.reports) > 0 {

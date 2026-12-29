@@ -5,9 +5,15 @@ If a skill seems relevant to your current task, you MUST read its `SKILL.md` ins
 When viewing these skill files, always use the exact path provided in the "Available skills" list below.
 
 Available skills:
-- dup (/tmp/p7/h1/.gemini/config/skills/alpha/SKILL.md): DESC-ALPHA
-- gamma (/tmp/p7/h1/.gemini/config/skills/gamma/SKILL.md): DESC-GAMMA no name
-- quoted-delta (/tmp/p7/h1/.gemini/config/skills/delta/SKILL.md): DESC-DELTA
+- agy-customizations (/box/.gemini/antigravity-cli/builtin/skills/agy-customizations/SKILL.md): Comprehensive guide and reference for the Antigravity Customization System. Use to explain how customizations work, their loading priority, discovery mechanisms, and to guide the creation of skills, rules, plugins, hooks, and MCP servers.
+- antigravity-guide (/box/.gemini/antigravity-cli/builtin/skills/antigravity_guide/SKILL.md): Provides a comprehensive guide, quick reference, and sitemap for Google Antigravity (AGY), including the Antigravity CLI (agy), Antigravity 2.0, Antigravity IDE, Python SDK, slash commands, keybindings, and customizations (skills, rules, MCP, sidecars). Activate this skill when the user asks questions about how to use, configure, or customize Antigravity, AGY, the agy CLI, the Antigravity IDE, or Antigravity 2.0.
+- conversations (/box/.gemini/antigravity-cli/builtin/skills/conversations/SKILL.md): Manage local Antigravity conversations programmatically over HTTP+JSON: create a new conversation (with an optional initial prompt), list conversations, read conversation metadata and run state, rename, archive, pin, star, tag, or group conversations, and delete conversations. Use when the user asks to list, rename, pin, star, archive, delete, or start conversations, including the current one, or when a script, plugin, or automation needs to manage conversations outside of subagent tool calls.
+- dup (/box/.gemini/config/skills/alpha/SKILL.md): DESC-ALPHA
+- gamma (/box/.gemini/config/skills/gamma/SKILL.md): DESC-GAMMA no name
+- quoted-delta (/box/.gemini/config/skills/delta/SKILL.md): DESC-DELTA
+- run-workflow (/box/.gemini/antigravity-cli/builtin/skills/run-workflow/SKILL.md): How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that orchestrates many agents with `agent`, `parallel`, `pipeline`, and `phase`. Use when a task splits into many independent or staged pieces of agent work (fan out over files, modules, bugs, or review angles, then aggregate), or when the user asks for a workflow. Don't use for a single delegated task (use a subagent) or for legacy workflow files (see migrate-workflows).
+- swarm_monitor (/box/.gemini/antigravity-cli/builtin/skills/swarm_monitor/SKILL.md): ONLY for the native-swarm worker whose brief says it is the monitor. On a timer, it checks whether the whole swarm has stalled and calls on the one member who can unstick it. Coordinators and other workers: do not load this.
+- swarm_pane (/box/.gemini/antigravity-cli/builtin/skills/swarm_pane/SKILL.md): ONLY for the coordinator of an active /swarm session. What the coordinator writes so the Swarm UI's Overview can show the swarm's goal, its groups of work and a screenshot timeline; load it before you brief and add the first workers. Outside /swarm, do not load this.
 
 
 </skills>
@@ -18,7 +24,13 @@ If a skill seems relevant to your current task, you MUST read its `SKILL.md` ins
 When viewing these skill files, always use the exact path provided in the "Available skills" list below.
 
 Available skills:
-- dup2 (/tmp/p7/h2/.gemini/config/skills/beta2/SKILL.md): DESC-BETA2
+- agy-customizations (/box/.gemini/antigravity-cli/builtin/skills/agy-customizations/SKILL.md): Comprehensive guide and reference for the Antigravity Customization System. Use to explain how customizations work, their loading priority, discovery mechanisms, and to guide the creation of skills, rules, plugins, hooks, and MCP servers.
+- antigravity-guide (/box/.gemini/antigravity-cli/builtin/skills/antigravity_guide/SKILL.md): Provides a comprehensive guide, quick reference, and sitemap for Google Antigravity (AGY), including the Antigravity CLI (agy), Antigravity 2.0, Antigravity IDE, Python SDK, slash commands, keybindings, and customizations (skills, rules, MCP, sidecars). Activate this skill when the user asks questions about how to use, configure, or customize Antigravity, AGY, the agy CLI, the Antigravity IDE, or Antigravity 2.0.
+- conversations (/box/.gemini/antigravity-cli/builtin/skills/conversations/SKILL.md): Manage local Antigravity conversations programmatically over HTTP+JSON: create a new conversation (with an optional initial prompt), list conversations, read conversation metadata and run state, rename, archive, pin, star, tag, or group conversations, and delete conversations. Use when the user asks to list, rename, pin, star, archive, delete, or start conversations, including the current one, or when a script, plugin, or automation needs to manage conversations outside of subagent tool calls.
+- dup2 (/box/.gemini/config/skills/beta2/SKILL.md): DESC-BETA2
+- run-workflow (/box/.gemini/antigravity-cli/builtin/skills/run-workflow/SKILL.md): How to write and run a dynamic workflow script with the `run_workflow` tool: a Python script that orchestrates many agents with `agent`, `parallel`, `pipeline`, and `phase`. Use when a task splits into many independent or staged pieces of agent work (fan out over files, modules, bugs, or review angles, then aggregate), or when the user asks for a workflow. Don't use for a single delegated task (use a subagent) or for legacy workflow files (see migrate-workflows).
+- swarm_monitor (/box/.gemini/antigravity-cli/builtin/skills/swarm_monitor/SKILL.md): ONLY for the native-swarm worker whose brief says it is the monitor. On a timer, it checks whether the whole swarm has stalled and calls on the one member who can unstick it. Coordinators and other workers: do not load this.
+- swarm_pane (/box/.gemini/antigravity-cli/builtin/skills/swarm_pane/SKILL.md): ONLY for the coordinator of an active /swarm session. What the coordinator writes so the Swarm UI's Overview can show the swarm's goal, its groups of work and a screenshot timeline; load it before you brief and add the first workers. Outside /swarm, do not load this.
 
 
 </skills>

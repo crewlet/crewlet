@@ -31,6 +31,7 @@ import type {
   AtlasWord,
 } from "~/contract/atlas.ts";
 import { plural } from "~/lib/format.ts";
+import { useModuleApps } from "~/lib/linkHosts.ts";
 import { useQuiet } from "~/lib/useQuiet.ts";
 import {
   FILTER_KEYS,
@@ -39,7 +40,7 @@ import {
   type ClosedFilterKey,
   type IgnoredFilter,
 } from "./filters.ts";
-import { VendorLead } from "./parts.tsx";
+import { vendorIcon } from "./parts.tsx";
 import {
   HEALTH,
   KINDS,
@@ -49,6 +50,7 @@ import {
   WORDS,
   entries,
   vendorFace,
+  type VendorApps,
   type VendorWord,
 } from "./words.ts";
 
@@ -60,7 +62,7 @@ const HELD = FILTER_KEYS.filter((key) => key !== "q");
 /** The filters in force, as a chip says each: its field and the value chosen. */
 export function chipsOf(
   filters: AtlasFilters,
-  titles?: AtlasFacetsAnswer["vendor_titles"],
+  apps: VendorApps,
 ): { key: FilterKey; field: string; value?: string }[] {
   const out: { key: FilterKey; field: string; value?: string }[] = [];
   if (filters.kind !== "")
@@ -68,7 +70,7 @@ export function chipsOf(
   if (filters.lane !== "")
     out.push({ key: "lane", field: "Lane", value: LANES[filters.lane].label });
   if (filters.vendor !== "") {
-    out.push({ key: "vendor", field: "Vendor", value: vendorFace(filters.vendor, titles).name });
+    out.push({ key: "vendor", field: "Vendor", value: vendorFace(filters.vendor, apps).name });
   }
   if (filters.health !== "") {
     out.push({ key: "health", field: "Health", value: HEALTH[filters.health].label });
@@ -151,7 +153,8 @@ export function FilterControl({
   facets: AtlasFacetsAnswer | null;
 }) {
   const { set, clearKeys } = useSetFilter();
-  const active = chipsOf(filters).length;
+  const apps = useModuleApps();
+  const active = chipsOf(filters, apps).length;
   const hidden = facets?.words.unconfirmed ?? 0;
   return (
     <Popover
@@ -228,10 +231,8 @@ export function FilterControl({
               vendorOrder(facets, filters.vendor),
               facets?.vendors,
               filters.vendor,
-              (vendor) => vendorFace(vendor, facets?.vendor_titles).name,
-              (vendor) => (
-                <VendorLead vendor={vendor} />
-              ),
+              (vendor) => vendorFace(vendor, apps).name,
+              (vendor) => vendorIcon(vendor, apps),
             )}
           />
         </FilterRow>
@@ -358,15 +359,10 @@ export function IgnoredFilters({ ignored }: { ignored: readonly IgnoredFilter[] 
  * The filters in force, each a chip removed on its own, with the way to
  * clear them all. Nothing is drawn while none is set.
  */
-export function ActiveFilters({
-  filters,
-  titles,
-}: {
-  filters: AtlasFilters;
-  titles?: AtlasFacetsAnswer["vendor_titles"];
-}) {
+export function ActiveFilters({ filters }: { filters: AtlasFilters }) {
+  const apps = useModuleApps();
   const { set, clearKeys } = useSetFilter();
-  const chips = chipsOf(filters, titles);
+  const chips = chipsOf(filters, apps);
   if (chips.length === 0) return null;
   return (
     <div className="atlas-chosen" role="group" aria-label="Filters in force">

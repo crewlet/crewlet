@@ -30,6 +30,11 @@ export const boundedName = (name) => {
   return cut.slice(0, Math.max(cut.search(/\s\S*$/), 0)).trimEnd()
 }
 
+// toldSteps is the fewest requests a turn that tells a run's agent of ended work takes,
+// a call and the answer after it: as many as the engine asks a capped run with
+// (internal/sandbox's holdAskSteps).
+export const toldSteps = 2
+
 // oneLine is text on one line, its words a space apart: a command line's
 // arguments, or a value as a shell splits it into some.
 const oneLine = (text) => text.replace(/[\0\s]+/g, " ").trim()
@@ -121,6 +126,10 @@ export function unheardClock({ unheardMs, waiting, over, lost }) {
 // started again. tells is whether the harness itself tells its main agent of
 // the end of what it left running; where it does not, the engine does. stop ends
 // the asking from the run's side.
+//
+// WHAT ITS CAP LEAVES IS NEWS ONLY AS TOO LITTLE IS LEFT, to be told with or at all: a
+// sub-agent the agent rests beside spends it request by request, and each report is
+// written to the run's record.
 export function holdThrough({ helper, url, tries, report, say, end, gone = () => false, tells = true }) {
   let child
   let sent
@@ -138,10 +147,11 @@ export function holdThrough({ helper, url, tries, report, say, end, gone = () =>
   }
   const changed = () => {
     if (over || child === undefined) return
-    const now = JSON.stringify(report())
-    if (now === sent) return
-    sent = now
-    write(child, { report: JSON.parse(now) })
+    const now = report()
+    const key = JSON.stringify(now, (name, value) => (name === "steps_left" ? Math.min(value, toldSteps) : value))
+    if (key === sent) return
+    sent = key
+    write(child, { report: now })
   }
   const start = () => {
     if (over || gone()) return

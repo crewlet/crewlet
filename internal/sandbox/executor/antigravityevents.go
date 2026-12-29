@@ -28,13 +28,22 @@ type agyEvent struct {
 	Result *agyResult `json:"result"`
 	// Tool is [agyDeniedEvent]'s: the refused tool the run's watch saw run.
 	Tool string `json:"tool"`
-	// Error is [agyOverEvent]'s: the failure the agent had come to rest on.
-	Error string `json:"error"`
-	// Shells is [agyOverEvent]'s: the background commands the script stopped.
-	Shells []struct {
+	// Agents is [agyAgentsEvent]'s: the sub-agents whose end the main agent never read of,
+	// and whether each was at work still.
+	Agents []struct {
+		ID      string `json:"id"`
+		Working bool   `json:"working"`
+	} `json:"agents"`
+	// The rest is [agyOverEvent]'s: whether the script's stop ended the run; the failure its
+	// main agent had come to rest on, or its cap's words; the commands left running; and the
+	// jobs the agent set that were still to come.
+	Stopped bool   `json:"stopped"`
+	Error   string `json:"error"`
+	Shells  []struct {
 		ID      string `json:"id"`
 		Command string `json:"command"`
 	} `json:"shells"`
+	Scheduled []string `json:"scheduled"`
 }
 
 // agyDeniedEvent is the line the run's script appends to the stream once
@@ -42,7 +51,8 @@ type agyEvent struct {
 // that ran ([agyWatch]).
 const agyDeniedEvent = "crewlet_denied"
 
-// agyStep is one `step_update`: a model response (`agent_response`, ACTIVE for
+// agyStep is one `step_update` of the conversation it names, the main agent's in agy's own
+// stream and any agent's in [agyStepEvent]: a model response (`agent_response`, ACTIVE for
 // each piece of its words as agy reads them, then DONE with the last piece and
 // that request's own usage, all under one index: [agyReply]), a checkpoint
 // (written once, DONE, with the summed usage of the summary requests that
@@ -102,10 +112,6 @@ const (
 	agyInterrupted = "interrupted"
 )
 
-// agyUnknownAgent opens the error of a run whose --agent agy found no
-// definition for, before any request (measured on 1.5.30).
-const agyUnknownAgent = "unknown agent"
-
 // agyLimitWords are the words of a spent daily quota in a failed `result`: the
 // API's QuotaFailure, whose quota ids name the day ("…PerDay…"), failed at
 // once with exit 3 (measured on 1.5.30). A per-minute 429 is retried and,
@@ -146,12 +152,16 @@ func (r *agyReply) take() string {
 // agyEvents decodes an Antigravity CLI run's stream ([Decoder]): its answer,
 // the words of the last response that made no call, never the `result` line's
 // `response`, which runs the words of every response of the turn together
-// (measured); how it ended, off its last `result`; the calls for its
+// (measured); how it ended, off its last `result`, or what the script's stop found
+// ([agyOverEvent]); the calls for its
 // transcript; its spend, off every response's and checkpoint's own usage,
 // never a result's, which sums the whole conversation a resumed run continues.
+// A SUB-AGENT'S STEPS ARE COUNTED AND CHARGED, whatever [agyRecords] adds of them, and
+// never the run's words or calls.
 type agyEvents struct {
 	undecidedLines
 	backgroundShells
+	subagentLedger
 
 	sawLine, sawEvent bool
 	sessionID         string
@@ -164,10 +174,18 @@ type agyEvents struct {
 	results int
 	status  string
 	failure string
-	finish  string
 	limit   string
+	// unsaid is whether failure is only how the run was stopped, which what the stop found
+	// may put another end in place of: it goes in the transcript once nothing does.
+	unsaid bool
+	// scheduled is the jobs its agent set that were still to come as the run ended.
+	scheduled []string
 
-	// denied is the first of [agyDenied] that ran: one whose step went on
+	// of is the conversation of the newest step: what the steps say of one another holds
+	// within one alone.
+	of string
+
+	// denied is the first of [agyRefused] that ran: one whose step went on
 	// past its start other than to the hook's refusal, the step right after
 	// it ([agyEvents.refused]); the hook that refuses each failed open, so
 	// the run is failed, never collected. A run denied the web has its search
@@ -194,6 +212,8 @@ type agyEvents struct {
 	// searched is whether the run searched the web, whose own model request
 	// nothing records ([agyWebSearch]).
 	searched bool
+	// delegated is whether the main agent gave a sub-agent work.
+	delegated bool
 
 	transcript transcriptLines
 	following  bool
@@ -209,7 +229,7 @@ var (
 func (d *agyEvents) Entries(end bool) []string {
 	d.following = true
 	if end {
-		d.transcript.said(d.reply.take())
+		d.closes()
 	}
 	return d.transcript.take(end)
 }
@@ -269,32 +289,59 @@ func (d *agyEvents) Line(line []byte) {
 	case e.Event == "init" && e.ConversationID != "":
 		d.sessionID = e.ConversationID
 	case e.Event == "step_update" && e.Step != nil:
-		d.step(e.Step)
+		d.step(e.Step, false)
+	case e.Event == agyStepEvent && e.Step != nil:
+		d.step(e.Step, true)
 	case e.Event == "result" && e.Result != nil:
-		if d.starting != "" {
-			d.denied = firstNonBlank(d.denied, d.starting)
-		}
 		d.result(e.Result, line)
 	case e.Event == agyDeniedEvent:
 		d.denied = firstNonBlank(d.denied, e.Tool, "a refused tool")
+	case e.Event == agyAgentsEvent:
+		for _, agent := range e.Agents {
+			if d.subagentStarted(agent.ID); !agent.Working {
+				d.subagentEnds(agent.ID, false)
+			}
+		}
 	case e.Event == agyOverEvent:
-		for _, sh := range e.Shells {
-			d.shellStopped(sh.ID, sh.Command)
-		}
-		// THE STOP'S END, not the run's: how the script had agy leave, which agy
-		// writes over a failure the agent had come to rest on.
-		if d.failure != agyOverWords && (d.finish != agyInterrupted || d.failure != agyInterrupted) {
-			return
-		}
-		if d.failure = e.Error; d.failure == "" {
-			d.status = agySucceeded
-			return
-		}
-		d.transcript.add(activityline.Words(activityline.TagError, d.failure))
-		if agyQuotaSpent(d.failure) {
-			d.limit = boundedEvent(line)
-		}
+		d.over(&e, line)
 	}
+}
+
+// over reads what was left as the run ended, and how it had come to an end where the
+// script's stop is what ended it: agy writes the stop over that ([agyOver]).
+func (d *agyEvents) over(e *agyEvent, line []byte) {
+	for _, sh := range e.Shells {
+		d.shellStopped(sh.ID, sh.Command)
+	}
+	d.scheduled = e.Scheduled
+	if !e.Stopped || d.results > 0 && !d.unsaid {
+		return
+	}
+	d.results, d.unsaid = max(d.results, 1), false
+	d.status, d.failure, d.limit = agySucceeded, "", ""
+	if e.Error != "" {
+		d.status = agyFailed
+		d.fails(e.Error, line)
+	}
+}
+
+// fails has the run end on why, which line says.
+func (d *agyEvents) fails(why string, line []byte) {
+	d.failure = why
+	d.transcript.add(activityline.Words(activityline.TagError, why))
+	if agyQuotaSpent(why) {
+		d.limit = boundedEvent(line)
+	}
+}
+
+// closes puts in the transcript what the stream ended in: a reply never finished, and a
+// stop nothing told more of.
+func (d *agyEvents) closes() {
+	d.transcript.said(d.reply.take())
+	if d.unsaid && d.failure != "" {
+		d.transcript.add(activityline.Words(activityline.TagError, d.failure))
+	}
+	d.unsaid = false
 }
 
 // refused follows a refused tool's start to the next step: the hook's
@@ -306,7 +353,7 @@ func (d *agyEvents) refused(s *agyStep) {
 		d.denied = d.starting
 	}
 	d.starting = ""
-	if (s.Type == agyToolStep || s.Type == agySubagent) && slices.Contains(agyDenied, name) {
+	if (s.Type == agyToolStep || s.Type == agySubagent) && slices.Contains(agyRefused(false), name) {
 		switch s.State {
 		case agyActive:
 			d.starting, d.startedAt = name, s.Index
@@ -317,23 +364,29 @@ func (d *agyEvents) refused(s *agyStep) {
 	}
 }
 
-// step reads one step_update.
-func (d *agyEvents) step(s *agyStep) {
+// step reads one step of an agent of the run, whole where it says a response's words all
+// at once and not in pieces ([agyStepEvent]).
+func (d *agyEvents) step(s *agyStep, whole bool) {
+	of := firstNonBlank(s.ConversationID, d.sessionID)
+	if of != d.of {
+		d.of, d.starting, d.bare, d.said, d.broke = of, "", false, false, false
+	}
 	d.refused(s)
 	d.failed(s)
+	main := d.sessionID == "" || of == d.sessionID
+	if main && whole && s.Type == agyResponse {
+		d.reply.begin(s.Index)
+	}
 	switch {
 	case s.Type == agyResponse && s.State == agyActive:
-		d.reply.add(s.Index, s.Text)
+		if main {
+			d.reply.add(s.Index, s.Text)
+		}
 	case s.Type == agyResponse && s.State == agyDone:
 		d.requests++
 		d.spend(s.Usage)
-		d.reply.add(s.Index, s.Text)
-		text := d.reply.take()
-		if text != "" {
-			d.transcript.said(text)
-		}
-		if !d.following {
-			d.answer = text
+		if main {
+			d.replied(s)
 		}
 	case s.Type == agyResponse && s.State == agyFailed && s.Usage != (agyUsage{}):
 		// A REPLY CUT OFF: 1.5.30 states the prompt it sent and no output, then asks
@@ -349,9 +402,26 @@ func (d *agyEvents) step(s *agyStep) {
 		d.checkpoints++
 		d.spend(s.Usage)
 	case s.Type == agyUserInput:
-		d.answer = ""
+		if main {
+			d.answer = ""
+		}
 	case s.Type == agyToolStep || s.Type == agySubagent:
-		d.tool(s)
+		d.searched = d.searched || agySearched(s)
+		if main {
+			d.tool(s)
+		}
+	}
+}
+
+// replied takes the words of a whole response of the main agent's.
+func (d *agyEvents) replied(s *agyStep) {
+	d.reply.add(s.Index, s.Text)
+	text := d.reply.take()
+	if text != "" {
+		d.transcript.said(text)
+	}
+	if !d.following {
+		d.answer = text
 	}
 }
 
@@ -388,14 +458,14 @@ func (d *agyEvents) tool(s *agyStep) {
 		d.started(s.Index, name, s.Tool.Parameters)
 	case agyDone, agyFailed:
 		d.answer = ""
-		d.searched = d.searched || name == agyWebSearch && agySearched(s)
 		call, ok := d.calls.take(s.Index)
 		if !ok {
 			call = d.started(s.Index, name, s.Tool.Parameters)
 			d.calls.take(s.Index)
 		}
 		if s.State == agyDone {
-			code, printed := agyExit(name, s.Tool.Output)
+			d.delegated = d.delegated || slices.Contains(agyAgentTools, call.tool)
+			code, printed := agyExit(call.tool, s.Tool.Output)
 			d.transcript.exited(call.seq, code, printed, activityline.Took{})
 			if meetToolOf(call.tool).hears {
 				d.transcript.answeredInMeet(s.Tool.Output)
@@ -410,14 +480,21 @@ func (d *agyEvents) tool(s *agyStep) {
 	}
 }
 
+// agyAgentTools are the tools that give a sub-agent work: a new one's, and more for one
+// that ended.
+var agyAgentTools = []string{agySpawnTool, "send_message"}
+
 // agyUnspent matches the error of a search that cost nothing: one a hook refused,
-// one of a run whose agent does not list the tool, and one whose request the API
+// one of an agent that does not have the tool, and one whose request the API
 // refused with a status (measured on 1.5.30 and 1.6.4).
 var agyUnspent = regexp.MustCompile(`^(tool call denied by pre-tool hook|unknown tool|GenerateContent failed: Error [0-9])`)
 
-// agySearched reports whether the ended search_web step s made a request that was
+// agySearched reports whether s is a web search that ended, and made a request that was
 // answered, or may have been.
 func agySearched(s *agyStep) bool {
+	if s.State == agyActive || firstNonBlank(s.Tool.Name, s.ToolName) != agyWebSearch {
+		return false
+	}
 	return s.State == agyDone || s.Tool.Error == nil || !agyUnspent.MatchString(s.Tool.Error.Message)
 }
 
@@ -488,21 +565,29 @@ func (d *agyEvents) started(index int, name string, params json.RawMessage) muse
 	return call
 }
 
-// result reads a `result`: the last one is how the run ended.
+// result reads a `result`: the last one is how the run ended, unless the script's stop is
+// ([agyEvents.over]). A TURN THE RUN'S OWN HOOK REFUSED ON [overWords] IS NO END OF ITS
+// OWN: the answer before it stands. A refused tool's start with no step after it ran, but
+// where the stop came between the two.
 func (d *agyEvents) result(r *agyResult, line []byte) {
 	d.results++
 	if r.ConversationID != "" {
 		d.sessionID = r.ConversationID
 	}
-	d.status, d.finish = r.Status, r.Finished
-	d.failure, d.limit = "", ""
-	if r.Status == agySucceeded {
-		return
+	d.status, d.failure, d.limit = r.Status, "", ""
+	d.unsaid = r.Finished == agyInterrupted || r.Error == overWords
+	if !d.unsaid {
+		d.denied = firstNonBlank(d.denied, d.starting)
 	}
-	d.failure = firstNonBlank(r.Error, "the run failed")
-	d.transcript.add(activityline.Words(activityline.TagError, d.failure))
-	if agyQuotaSpent(r.Error) {
-		d.limit = boundedEvent(line)
+	switch {
+	case r.Status == agySucceeded:
+		d.unsaid = false
+	case r.Error == overWords:
+		d.status = agySucceeded
+	case d.unsaid:
+		d.failure = firstNonBlank(r.Error, "the run was stopped")
+	default:
+		d.fails(firstNonBlank(r.Error, "the run failed"), line)
 	}
 }
 
@@ -539,12 +624,11 @@ func (d *agyEvents) runSpend() (runSpend, bool) {
 
 // spendGap implements [spendGapper]: unknown where the stream holds no event,
 // so nothing states what the run spent; a figure short by a skipped line's
-// tokens ([usageSkips]); and one short by whatever was in flight where the
-// stream ended with no result, a run killed inside a checkpoint or a response,
-// whose step agy writes only once it is done, or with one that says it was
-// interrupted, which leaves such a request out too (measured on 1.5.30); and one
+// tokens ([usageSkips]); one short by whatever was in flight where the
+// stream ended with no result; and one
 // short by what the run's web searches asked a model ([agyWebSearch]): cut, or
-// unknown where the rest stated nothing.
+// unknown where the rest stated nothing. A request out as the run was stopped is its
+// records' to say ([unansweredMark]).
 func (d *agyEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 	spent, _ := d.runSpend()
 	switch {
@@ -554,8 +638,6 @@ func (d *agyEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 		return d.skips.gap(spent)
 	case d.results == 0:
 		return shortBy(spent, types.SpendWhyEndedUnsaid)
-	case d.finish == agyInterrupted:
-		return shortBy(spent, types.SpendWhyInterrupted)
 	case d.searched:
 		return shortBy(spent, types.SpendWhySearchUncounted)
 	}
@@ -564,6 +646,10 @@ func (d *agyEvents) spendGap() (types.SpendGap, types.SpendGapWhy) {
 
 // lostRequest implements [requestLoser] ([agyEvents.step]).
 func (d *agyEvents) lostRequest() bool { return d.lost }
+
+// subagentsOnRecord implements [subagentsOnRecord]: its stream shows a sub-agent's start and
+// nothing of its end, and shows nothing past a call still running.
+func (d *agyEvents) subagentsOnRecord() bool { return d.delegated || d.calls.len() > 0 }
 
 // resent implements [resender] ([agyEvents.failed]).
 func (d *agyEvents) resent() bool { return d.again }
@@ -575,10 +661,9 @@ func (d *agyEvents) limitReport() string { return d.limit }
 func (d *agyEvents) Ended() bool { return d.results > 0 }
 
 // Requests implements [Decoder]: the run's agent steps, one for each
-// `agent_response` step; never a checkpoint's summary requests, which are
-// spend, charged off the checkpoint's usage, nor a web search's, which nothing
-// states ([agyWebSearch]). A subagent's are in its own conversation, not this
-// stream, and every subagent tool is refused ([agyDenied]).
+// `agent_response` step, its sub-agents' among them ([agyRecords]); never a checkpoint's
+// summary requests, which are spend, charged off the checkpoint's usage, nor a web
+// search's, which nothing states ([agyWebSearch]).
 func (d *agyEvents) Requests() int { return d.requests - d.checkpoints }
 
 // InFlight implements [Decoder]: none, as the cap's hook stops the run before
@@ -595,7 +680,7 @@ func (d *agyEvents) Result() sandbox.Result {
 		return sandbox.Result{Error: "the harness's output is not its event stream, so it never reported how its run ended"}
 	}
 	// WORDS OF A RESPONSE THE RUN ENDED IN are the transcript's, never the answer.
-	d.transcript.said(d.reply.take())
+	d.closes()
 	text := d.answer
 	res := sandbox.Result{Text: text, SessionID: d.sessionID, DeliveredRefs: deliveredRefs(text), Turns: d.requests}
 	d.transcript.hand(&res)
@@ -604,20 +689,14 @@ func (d *agyEvents) Result() sandbox.Result {
 	}
 	switch {
 	case d.denied == agyWebSearch:
-		res.Error = "the run used " + d.denied + ", though its model's entry denies the web, as neither the run's " +
-			"agent, which does not list it, nor the hook that refuses it held"
+		res.Error = "the run used " + d.denied + ", though its model's entry denies the web, as the hook that refuses " +
+			"it did not hold"
 	case d.denied != "":
 		res.Error = "the run used " + d.denied + ", a tool every run is refused, as the hook that refuses it " +
-			"did not hold: its work may outlive the run, and the spend recorded may miss its model calls, " +
-			"which a subagent's are in no stream"
+			"did not hold: its work may outlive the run, and the spend recorded may miss its model calls"
 	case d.failure == agyCapWords:
 		res.Error = "the run reached its turn cap before it answered"
 		res.StoppedAtCap = true
-	case strings.HasPrefix(d.failure, agyUnknownAgent):
-		res.Error = "Antigravity CLI found no agent to start the run as: the run writes it to " +
-			".agents/agents/<its agent>.md in its run directory (" + agyRunName + " under the box's " +
-			"temporary directory), and agy drops a definition that does not parse or that an agents.json " +
-			"excludes (" + d.failure + ")"
 	case d.failure != "":
 		res.Error = d.failure
 	case d.results == 0:
@@ -630,5 +709,6 @@ func (d *agyEvents) Result() sandbox.Result {
 		res.Success = true
 	}
 	res.Limits = d.limit
+	res.Scheduled, res.ScheduledMore = sandbox.BoundShells(d.scheduled)
 	return res
 }

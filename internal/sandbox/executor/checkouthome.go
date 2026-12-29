@@ -125,9 +125,9 @@ type checkoutSpec struct {
 // checkoutRepoConfig is the helper's launchRepoConfig: the seat's trusts for
 // Harness as the launch handed them (sandbox.RepoConfigLaunch), Unread where
 // it handed none; RuleMax, the most bytes of a rule file the harness keeps;
-// Servers, Hooks and Agent, the MCP server, hook and agent names Crewlet
-// keeps for its own and the run's, which no added checkout may declare; Home,
-// the box home, whose config naming the run's own refuses the start.
+// Servers and Hooks, the MCP server and hook names Crewlet keeps for its own
+// and the run's, which no added checkout may declare; Home, the box home,
+// whose config naming the run's own refuses the start.
 type checkoutRepoConfig struct {
 	Harness repoconfig.Harness `json:"harness"`
 	Unread  bool               `json:"unread,omitempty"`
@@ -136,10 +136,9 @@ type checkoutRepoConfig struct {
 	RuleMax int                `json:"ruleMax"`
 	Servers []string           `json:"servers"`
 	Hooks   []string           `json:"hooks"`
-	Agent   string             `json:"agent"`
 	Home    *checkoutRepoHome  `json:"home"`
 	// Trusts is, for a harness that starts in a checkout, the folders it
-	// trusts, in place of Servers, Hooks, Agent and Home.
+	// trusts, in place of Servers, Hooks and Home.
 	Trusts *checkoutRepoTrusts `json:"trusts,omitempty"`
 	// OwnServers, Plugin, SignIn and TrustAdded are for a harness that starts in
 	// a checkout only where the seat trusts it ([claudeRepoConfig]).
@@ -201,7 +200,6 @@ type checkoutRepoHome struct {
 	Dir     string   `json:"dir"`
 	Roots   []string `json:"roots"`
 	Plugins []string `json:"plugins,omitempty"`
-	Agents  []string `json:"agents,omitempty"`
 	Servers []string `json:"servers,omitempty"`
 }
 

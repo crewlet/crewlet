@@ -17,7 +17,7 @@ import (
 func honest() setuptest.Vendor {
 	return vendor(func(srv *httptest.Server) setup.Probe {
 		return func(ctx context.Context, check setup.Check) (setup.Verdict, error) {
-			if check.Field != "token" {
+			if check.Field != "token" && check.Field != "plan" {
 				return setup.Verdict{}, setup.NotCheckable("Acme", check.Field)
 			}
 			req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL+"/me", nil)
@@ -61,6 +61,18 @@ func vendor(probe func(*httptest.Server) setup.Probe) setuptest.Vendor {
 func TestAnHonestProbePassesTheSuite(t *testing.T) {
 	t.Parallel()
 	setuptest.Run(t, honest())
+	setuptest.Run(t, choosing("free"))
+}
+
+// choosing is a vendor that takes a token under the plan pro alone, whose plan has the
+// form's Test under these.
+func choosing(alone ...string) setuptest.Vendor {
+	v := honest()
+	v.Requirements[1].AskedWhen = &setup.Gate{Field: "plan", In: []string{"pro"}}
+	v.Requirements[1].CheckWith = []string{"url", "plan"}
+	v.Requirements = append(v.Requirements, setup.Requirement{Field: "plan", Kind: setup.KindChoice, Checkable: true,
+		CheckWhen: &setup.Gate{Field: "plan", In: alone}, CheckWith: []string{"url"}})
+	return v
 }
 
 // AND EVERY WAY OF LYING IS CAUGHT by the clause it breaks. A suite that
@@ -178,6 +190,8 @@ func TestTheSuiteCatchesEveryLie(t *testing.T) {
 						CheckWith: []string{"url", "token"}})
 				return v
 			}()},
+		{"a check made with a field that has its own test under the same answer",
+			"a check made with other fields names them on a checkable field", choosing("free", "pro")},
 		{"a group on a field that is not checkable",
 			"a check made with other fields names them on a checkable field",
 			func() setuptest.Vendor {

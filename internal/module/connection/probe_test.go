@@ -162,7 +162,7 @@ func TestATestDoesNotWaitLongForAProgram(t *testing.T) {
 					},
 				})(ctx, setup.Check{Field: "key", Value: func(field string) string { return typed[field] }})
 				if c.ready {
-					if err != nil || verdict.Outcome != setup.VerifyWorks || asked != 1 {
+					if err != nil || verdict.Outcome != setup.VerifyUnchecked || asked != 1 {
 						t.Errorf("it says %+v, %v, and was asked %d times", verdict, err, asked)
 					}
 					return

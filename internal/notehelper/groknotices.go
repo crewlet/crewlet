@@ -51,8 +51,24 @@ func newGrokNotices(f flags, session string) *grokNotices {
 // WHOLE DOES: a hook that lets go for a turn Grok never opens leaves its agent at rest
 // with nobody holding it, so a piece the stream does not name, and a record that cannot
 // be read, say nothing.
-func (n *grokNotices) wait() bool {
-	return n != nil && n.stream.read(n.streamed) == nil && n.log.read(n.logged) == nil && slices.ContainsFunc(n.untold, n.waits)
+func (n *grokNotices) wait() bool { return n.read() && slices.ContainsFunc(n.untold, n.waits) }
+
+// ends is the pieces whose end waits so, oldest first.
+func (n *grokNotices) ends() []string {
+	var pieces []string
+	if n.read() {
+		for _, one := range n.untold {
+			if !one.match && n.waits(one) && !slices.Contains(pieces, one.piece) {
+				pieces = append(pieces, one.piece)
+			}
+		}
+	}
+	return pieces
+}
+
+// read reads both records on, and reports whether they were read whole.
+func (n *grokNotices) read() bool {
+	return n != nil && n.stream.read(n.streamed) == nil && n.log.read(n.logged) == nil
 }
 
 // waits reports whether Grok is to tell one: any but of a piece whose end its agent saw.
