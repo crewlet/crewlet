@@ -61,7 +61,7 @@ type ModuleLinks struct {
 
 // ModuleLinks are the company's, for each connection whose module says how its addresses
 // are written, by name. One whose settings have no answers yet has none. AN APP THAT KEEPS
-// WORK OR PAGES IS ONE whether or not it is the company's tracker or its knowledge base:
+// WORK OR PAGES, OR IS TALKED ON, IS ONE whether or not the company named it for that:
 // people write its links either way.
 func (e *Engine) ModuleLinks(ctx context.Context) []ModuleLinks {
 	c := e.Company()
@@ -76,7 +76,7 @@ func (e *Engine) ModuleLinks(ctx context.Context) []ModuleLinks {
 			links.Owners = h.Owners()
 			links.Base, links.Forms = h.Forms()
 		}
-		for _, of := range []func(connection.Lookup) (string, []module.Form){conn.Items, conn.Pages} {
+		for _, of := range []func(connection.Lookup) (string, []module.Form){conn.Items, conn.Pages, conn.Messages} {
 			if base, forms := of(e.LookupSecret); len(forms) > 0 {
 				links.Base, links.Forms = cmp.Or(links.Base, base), append(links.Forms, forms...)
 			}

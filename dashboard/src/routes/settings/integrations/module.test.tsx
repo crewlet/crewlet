@@ -191,6 +191,48 @@ test("a module without a webhook has no deliveries to speak of", async () => {
   }
 });
 
+// WHY NOTHING ARRIVES IS SAID WHERE IT IS LOOKED FOR: an engine at a loopback address, as the
+// quickstart's is, gets no event from an app outside its machine. Mutations: drop the callout
+// from Activity, show it for a public address, or for an app that sends no events.
+test("an app's deliveries say when only this machine can reach the engine", async () => {
+  const at = (inbound_path: string | null, value: string, loopback: boolean) => ({
+    answers: {
+      integrations: connectedAs(["desk"], () => ({
+        module: "desk",
+        title: "Acme Desk",
+        inbound_path,
+      })),
+      events: { events: [] },
+    },
+    engine: ({ path, method }: EngineCall) =>
+      method === "GET" && path === "/setup/integrations"
+        ? engineAnswer(
+            {
+              tools: [deskSetup("desk", true)],
+              external_url: { value, config_path: "api.external_url", loopback },
+            },
+            200,
+          )
+        : undefined,
+  });
+  const home = "http://localhost:8000";
+  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at("/webhooks/desk", home, true));
+  const said = await screen.findByText(`Only this machine can reach ${home}`);
+  const list = await screen.findByText("Nothing has arrived on Acme Desk");
+  expect(said.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  cleanup();
+
+  const away = "https://crew.example.com";
+  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at("/webhooks/desk", away, false));
+  await screen.findByText("Nothing has arrived on Acme Desk");
+  expect(screen.queryByText(/Only this machine can reach/)).toBeNull();
+  cleanup();
+
+  await open(`${PAGE}?tab=activity`, ["desk"], undefined, at(null, home, true));
+  await screen.findByText("Last check");
+  expect(screen.queryByText(/Only this machine can reach/)).toBeNull();
+});
+
 // A SECRET IS READ ON A PRESS AND NEVER BEFORE, since each reading is logged.
 test("a made secret is asked for on a press alone, and hidden again on the next", async () => {
   const calls = await open(SETTINGS, ["desk"]);
@@ -301,6 +343,7 @@ test("disconnecting one of two accounts asks for that one, and names what it lea
   expect(asked.textContent).not.toContain("webhooks are removed");
   expect(asked.textContent).toContain("until you remove Crewlet’s address there");
   expect(within(asked).queryByRole("checkbox")).toBeNull();
+  await waitFor(() => expect(within(asked).queryByText(/Looking at/)).toBeNull());
   fireEvent.click(within(asked).getByRole("button", { name: /^Disconnect/ }));
   expect(await screen.findByText(/DESK_API_KEY/)).toBeTruthy();
   expect(calls.filter((c) => c.method === "DELETE").map((c) => c.path)).toEqual([
