@@ -1,5 +1,5 @@
 // Package objstore is the fleet's object store: bytes too large to carry in a
-// replicated row, kept in ONE store every node reaches, one object per upload.
+// replicated row, kept in a store every node reaches, one object per upload.
 //
 // # What is replicated, and where the bytes go
 //
@@ -12,6 +12,10 @@
 // is, or an S3-compatible bucket (s3obj) where the deployment has one. Either
 // is one store the whole fleet shares, so no node decides on its own what to
 // hold, fetch or repair — the backend does the copies.
+//
+// THERE ARE SEVERAL WHILE THE FILES ARE MOVED ([Keeping]): a put goes into one
+// of them, a read asks each that may hold the object, a delete removes it from
+// all, and only whoever moves the files copies any (internal/objstore/move).
 //
 // # One object per upload, under a key minted for it
 //
@@ -341,7 +345,7 @@ func (k *Key) UnmarshalText(text []byte) error {
 	return nil
 }
 
-// namespace is what every object's name begins with in a backend: the engine's
+// Namespace is what every object's name begins with in a backend: the engine's
 // own corner of the store.
 //
 // A NAMESPACE RATHER THAN THE BARE KEY, so the collector claims only names the
@@ -349,17 +353,17 @@ func (k *Key) UnmarshalText(text []byte) error {
 // prefix may hold objects named by UUIDs of its own, and a bare key would make
 // every one of them look like the engine's. The backup's copy of an S3 store
 // keeps the same layout, so it restores with one sync.
-const namespace = "files/"
+const Namespace = "files/"
 
 // Name is the name k's object is stored under in a backend.
-func (k Key) Name() string { return namespace + k.String() }
+func (k Key) Name() string { return Namespace + k.String() }
 
 // KeyOfName reads a backend name back as a key, refusing a name that is not
 // one the store would have written — which is what the collector judges by.
 func KeyOfName(name string) (Key, error) {
-	rest, ok := strings.CutPrefix(name, namespace)
+	rest, ok := strings.CutPrefix(name, Namespace)
 	if !ok {
-		return Key{}, fmt.Errorf("%w: %q is not under %q", ErrBadKey, name, namespace)
+		return Key{}, fmt.Errorf("%w: %q is not under %q", ErrBadKey, name, Namespace)
 	}
 	return ParseKey(rest)
 }
@@ -740,12 +744,12 @@ func (t ReferenceTable) ReferencesAfter(n int) (string, error) {
 // [ReferenceTable.ReferencesAfter]'s columns — so [ReferenceTable.ScanReferences]
 // decodes it. A backup asks it of the keys the records past its copy name, to
 // learn which the copy names too and as what, with n seeks of the key column's
-// index rather than a read of the bytes it carried.
+// index rather than a read of the bytes it carried; a move of the objects to
+// another backend, of what each one it copies has to be (internal/objstore/move).
 //
-// ONLY FOR A TABLE A BACKUP CARRIES ([PassBackup] — a Required one), since a
-// backup is the one pass that asks it, and refused for any other, whose
-// objects no backup carries: a consumer that asked it of one has
-// forgotten to leave the table out, and fails here.
+// ONLY FOR A TABLE A BACKUP CARRIES ([PassBackup] — a Required one), since both
+// ask what the company is owed, and refused for any other: a consumer that
+// asked it of one has forgotten to leave the table out, and fails here.
 func (t ReferenceTable) ReferencesAmong(n int) (string, error) {
 	if n <= 0 {
 		return "", fmt.Errorf("objstore: a question about %d references", n)
