@@ -100,20 +100,17 @@ func answersAnEmail(t *testing.T, rig *coordRig, run PendingRun, call BridgeCall
 }
 
 // EVERY COLLECTION WAITS FOR A CALL IN FLIGHT BEFORE IT READS THE LOG. A call
-// the harness left running (its run ended around it, or its host was lost) is
-// on the log by the entry written before it ran, and its update lands when it
-// returns, from whichever node runs it. So a collection ends the job's session
-// to new calls, waits until the entry is gone, then reads, and the resume
-// settles the turn's outcome by what the call committed — here a work item. The
-// update goes through the store, so nothing of the bridge's own memory is read.
-//
-// AND THE ROW IS READ AGAIN AFTER IT, where the call has said meanwhile that it hands
-// out an email: by the claim's copy, the collected launch and the turn that gets the
-// email's words would say that they hold none.
+// the harness left running (its run ended around it, or its host was lost) is on
+// the log by the entry written before it ran, and its update lands through the
+// store when it returns, from whichever node runs it. So a collection ends the
+// job's session to new calls, waits until the entry is gone, then reads, and the
+// resume settles the turn's outcome by what the call committed, here a work item.
+// AND THE ROW IS READ AGAIN AFTER IT, where the call has said meanwhile that it
+// hands out an email: by the claim's copy nothing that has its words says so.
 //
 // Mutation: read the log without waiting (collection-reads-without-the-drain),
-// and the resume reads the call as still in flight, its commit in no outcome. Or go
-// by the claim's copy, in the launch's record or in the resume.
+// and the call's commit is in no outcome, or go by the claim's copy, in the
+// launch's record or in the resume.
 func TestEveryCollectionWaitsForACallInFlightBeforeItReadsTheLog(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

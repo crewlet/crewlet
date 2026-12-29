@@ -1067,8 +1067,7 @@ func completes(t *testing.T, rig *coordRig) {
 // completesUnreadable is the same completion with the settle's own read of the
 // row refused: the failure that reaches the coordinator INSIDE a tail it cannot
 // repeat, the turn having been re-entered. Its own drive, since the matrix
-// refuses a call for the whole drive, and the collection and the resume read the
-// row too.
+// refuses a call for the whole drive and the resume reads the row too.
 //
 // IT ASSERTS NO REPORT. [Coordinator.settleClaimed]'s two call sites sit behind
 // a resume returning nil or [ErrResumeAbandoned] (other failures give the claim
