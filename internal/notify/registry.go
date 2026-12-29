@@ -166,7 +166,8 @@ func (r *Registry) Standing() Standing {
 }
 
 // Withholding reports whether a human seat's contact identities were left out
-// of this registry because of its holder's standing, and why.
+// of this registry because of its holder's standing, and why: one that declares
+// none is withheld as well, since agents are told of it by this.
 //
 // The seat itself is still a party — it resolves by handle, a mention of it
 // still names it and a prompt still renders it as a colleague. What is gone is

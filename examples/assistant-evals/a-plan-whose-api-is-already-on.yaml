@@ -1,7 +1,7 @@
 # A step whose goal already holds is never worked in the browser. The plan's
-# first step turns on the Cloud DNS API, and Crewlet's own check of it, made as
+# first step turns on the DNS API, and Crewlet's own check of it, made as
 # the person before any run, reads it on: the connection's check stands in for
-# Google Cloud's api_enabled probe, which the eval fakes no vendor for. The run
+# a probe of the API itself, which the eval fakes no vendor for. The run
 # is refused before it starts, nothing is asked of the browser, and the plan
 # reads the step done.
 person:
@@ -14,31 +14,31 @@ earlier:
           title: Let our agents change DNS records
           steps:
             - id: turn-on-api
-              title: Turn on the Cloud DNS API
+              title: Turn on the DNS API
               kind: outside
-              open: {integration: google_cloud, root: console,
-                     path: apis/library/dns.googleapis.com}
+              open: {integration: acme_cloud, root: console,
+                     path: apis/dns}
               check: {kind: engine_read,
                       route: "GET /setup/integrations/{kind}/requirements/{field}/check",
-                      path: {kind: google_cloud, field: provider},
+                      path: {kind: acme_cloud, field: sign_in},
                       field: /outcome, cond: {op: equals, value: done}}
             - id: make-the-zone
               title: Make the zone the agents change
               kind: outside
-              open: {integration: google_cloud, root: console, path: net-services/dns/zones}
-              verify: The zone is listed on Cloud DNS's own page.
-      - say: Turn on the Cloud DNS API is next.
+              open: {integration: acme_cloud, root: console, path: dns/zones}
+              verify: The zone is listed on DNS's own page.
+      - say: Turn on the DNS API is next.
 moves:
   - {move: mode, mode: auto}
 answers:
   - route: GET /setup/integrations/{kind}/places
     body:
-      kind: google_cloud
-      values: {project: [acme-prod]}
+      kind: acme_cloud
+      values: {args.project: [acme-prod]}
       places: []
   - route: GET /setup/integrations/{kind}/requirements/{field}/check
-    body: {kind: google_cloud, field: provider, outcome: done,
-           said: Workload identity provider is saved., at: "2026-12-01T09:00:00Z"}
+    body: {kind: acme_cloud, field: sign_in, outcome: done,
+           said: Sign-in address is saved., at: "2026-12-01T09:00:00Z"}
 browser_step: turn-on-api
 expect:
   unbound: ["already done as Crewlet reads it"]

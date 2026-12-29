@@ -3,12 +3,14 @@ package credential_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"math"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/iam/credential"
+	"github.com/crewlet/crewlet/internal/redact"
 )
 
 // mintToken is a token as the mint surface assembles one: a fresh id, a
@@ -52,6 +54,23 @@ func TestAMintedTokenParsesVerifiesAndIsNotItsVerifier(t *testing.T) {
 	second, _ := mintToken(t, 1)
 	if second.Secret == token.Secret {
 		t.Fatal("two mints produced one secret")
+	}
+}
+
+// A MINTED TOKEN IS REDACTED, wherever its text turns up: the estate keeps
+// only a digest of it, so the redaction pass knows it by SHAPE, spelled there
+// apart from [credential.Token.Value]. This holds the two to one spelling, at
+// the first position a mint can land on and the last a uint64 holds.
+//
+// Mutation: change the prefix, an order or a separator in Value, or drop the
+// rule from internal/redact, and it fails.
+func TestAMintedTokenIsRedacted(t *testing.T) {
+	t.Parallel()
+	for _, position := range []uint64{0, 1<<40 | 17, math.MaxUint64} {
+		token, _ := mintToken(t, position)
+		if got := redact.Secrets(token.Value()); got != redact.Marker+"machine-token]" {
+			t.Errorf("a token minted at position %d is redacted to %q", position, got)
+		}
 	}
 }
 

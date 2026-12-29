@@ -340,6 +340,7 @@ func TestAnAnswerNamesAnotherToolOnlyToACallerOfferedIt(t *testing.T) {
 		oversized.Assigned = append(oversized.Assigned, worklet.TaskRow{ID: fmt.Sprintf("t%d", i),
 			Key: fmt.Sprintf("ENG-%d", i), Title: strings.Repeat("a long title ", 24)})
 	}
+	ceosTurn, ctosTurn := turnFor(t, "agent-ceo"), turnFor(t, "agent-cto")
 	mail := newMails(t)
 	unread := mail.turnOf(mail.comes(email.WhoOutsider, "Where is my order?")) // a turn that goes on with work for its writer
 	unread.ConversationKey, unread.WakeIDs = "worklet:ENG-1", nil
@@ -395,7 +396,7 @@ func TestAnAnswerNamesAnotherToolOnlyToACallerOfferedIt(t *testing.T) {
 			r := newArtifactRig(t, artifactChart{}, requesters{}, nil)
 			h := r.f.seed("agent-cto", iam.ActorAgent, cto, nil, [2]string{"index.html", "x"})
 			entry, _ := r.reg.Lookup(builtin.ShareArtifactTool)
-			got, err := entry.Tool.(tools.SeatCallable).CallForTurn(ctx, turnFor(t, "agent-cto"),
+			got, err := entry.Tool.(tools.SeatCallable).CallForTurn(ctx, ctosTurn,
 				map[string]any{"artifact": h.ID.String(), "to": "nobody-here", "role": "viewer"})
 			if err != nil {
 				t.Fatal(err)
@@ -410,7 +411,7 @@ func TestAnAnswerNamesAnotherToolOnlyToACallerOfferedIt(t *testing.T) {
 		}},
 		"a person looked up": {builtin.CallMeetTool, func(t *testing.T, ctx context.Context) tools.Result {
 			tool := registered(t, builtin.Deps{}, builtin.LookupColleagueTool)
-			got, err := tool.(tools.SeatCallable).CallForTurn(ctx, turnFor(t, "agent-ceo"),
+			got, err := tool.(tools.SeatCallable).CallForTurn(ctx, ceosTurn,
 				map[string]any{"query": "acc-founder"})
 			if err != nil {
 				t.Fatal(err)

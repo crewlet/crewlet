@@ -2611,8 +2611,9 @@ var table = []rule{
 		remedy: "Crewlet goes on trying by itself, and the streams work with what they have. Where the alarm names " +
 			"a server that is away, start it, or take it out of the fleet for good. Where it names one that has too " +
 			"little room, give the volume under that server's stream.store_dir more, or raise its " +
-			"stream.store_max_bytes. To take the change back, set what the streams had before, " +
-			"such as `crewlet fleet set stream.replicas=1`. `crewlet fleet settings` shows how far each setting " +
+			"stream.store_max_bytes. Where the broker has fewer servers than each stream is to have copies, add one, " +
+			"or have as many copies as there are servers, such as `crewlet fleet set stream.replicas=2`. To take a " +
+			"change back, set what the streams had before. `crewlet fleet settings` shows how far each setting " +
 			"has come. See docs/guides/node-settings.md, Settings of the whole fleet.",
 	},
 	{

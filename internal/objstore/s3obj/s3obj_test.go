@@ -201,6 +201,19 @@ func TestAnUndatedEntryIsNeverHandedOn(t *testing.T) {
 	if !slices.Equal(listed, []string{"files/b"}) {
 		t.Errorf("List handed on %q, want only the dated object", listed)
 	}
+
+	// A RANGE SAYS IT TOO, one that its visitor ends early among them, which would otherwise never know of the entry.
+	for _, end := range []error{nil, objstore.ErrEnough} {
+		listed = nil
+		err = b.ListRange(t.Context(), "", "files/z", func(info objstore.Info) error {
+			listed = append(listed, info.Name)
+			return end
+		})
+		if !errors.Is(err, objstore.ErrUndated) || !slices.Equal(listed, []string{"files/b"}) {
+			t.Errorf("ListRange over an undated object, its visitor answering %v, = %q, %v; want the dated one and ErrUndated",
+				end, listed, err)
+		}
+	}
 }
 
 // A BUCKET THAT CANNOT BE REACHED FAILS THE BOOT, not the first upload.

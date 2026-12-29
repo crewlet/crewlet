@@ -549,6 +549,21 @@ const ALLOWED: Allowed[] = [
     pkg: "@crewlethq/ui/styles.css",
   },
   {
+    name: "crewlet-modal__body--sheet",
+    why: "uilet's Modal writes it on the body of a dialog that is a sheet, whose inset is wider. The dashboard's Modal keeps what its press came to on the foot, over the body's inset, and styles/screens.css says there which inset that is (`.modal-outcome`), since the kit has no variable for it. Another rule about OUR composition of the package's component.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-modal__body--flush",
+    why: "uilet's Modal writes it on a body without an inset. Paired with the sheet's rule above.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-modal--prompt",
+    why: "uilet's Modal writes it on a dialog that asks one thing, whose inset is a sheet's. Paired with the sheet's rule above.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
     name: "crewlet-fact-list__row",
     why: "uilet's FactList writes it on each row, and shares the row by content with a value that can shrink to a word, so in the node editor a long value squeezed its label into a narrow wrapped column. styles/screens.css lets the row wrap, so a long value takes the next line. Another rule about OUR composition of the package's component.",
     pkg: "@crewlethq/ui/styles.css",
@@ -556,6 +571,31 @@ const ALLOWED: Allowed[] = [
   {
     name: "crewlet-fact-list__value",
     why: "uilet's FactList writes it on each value, right-aligned, which left a value wrapped onto its own line with a ragged left edge. styles/screens.css keeps a short value at the row's end by its margin and starts a long one at the line's start. Paired with the row's rule above.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-disclosure",
+    why: "uilet's Disclosure writes it on its root. The question before an install is a list of them (`.int-asks`), each a sentence that can take two lines where the kit's title is one, and styles/screens.css lets the sentence wrap, keeps its chevron and glyph on its first line and stands what it opens to under its words. Named with its children (`>`), so that what is folded inside keeps the kit's own look. Another rule about OUR composition of the package's component.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-disclosure__bar",
+    why: "uilet's Disclosure writes it inside its root. Paired with the root's rule above.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-disclosure__title",
+    why: "uilet's Disclosure writes it inside its root. Paired with the root's rule above.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-disclosure__chevron",
+    why: "uilet's Disclosure writes it inside its root. Paired with the root's rule above.",
+    pkg: "@crewlethq/ui/styles.css",
+  },
+  {
+    name: "crewlet-disclosure__panel",
+    why: "uilet's Disclosure writes it inside its root. Paired with the root's rule above.",
     pkg: "@crewlethq/ui/styles.css",
   },
   {

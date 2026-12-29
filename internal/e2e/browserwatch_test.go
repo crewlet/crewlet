@@ -88,8 +88,6 @@ providers:
   - name: Founder
     kind: human
     manages: [swe]
-    contact:
-      atlassian_account_id: acc-founder
 sign_in:
   require_second_factor: false
 turn_engine:

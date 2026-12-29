@@ -13,11 +13,12 @@ import (
 
 // human returns a minimal valid human seat, with mutators applied.
 func human(mutate ...func(*Role)) *Role {
+	contact := atHub("acc-human", "")
 	r := &Role{
 		Name:    "Sarah Chen",
 		Kind:    KindHuman,
 		Email:   "sarah@example.com",
-		Contact: &HumanContact{AtlassianAccountID: "acc-human"},
+		Contact: &contact,
 	}
 	for _, m := range mutate {
 		m(r)
@@ -217,7 +218,7 @@ func TestAHumanSeatNeedsNoContactIdentity(t *testing.T) {
 	}{
 		{"absent", nil},
 		{"empty block", &HumanContact{}},
-		{"whitespace only", &HumanContact{AtlassianAccountID: "   "}},
+		{"whitespace only", &HumanContact{Accounts: map[string]string{"hub": "   "}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -254,7 +255,7 @@ func TestAgentSeatRejectsHumanOnlyFields(t *testing.T) {
 		field string
 		set   func(*Role)
 	}{
-		{"contact", func(r *Role) { r.Contact = &HumanContact{AtlassianAccountID: "acc-1"} }},
+		{"contact", func(r *Role) { r.Contact = &HumanContact{Accounts: map[string]string{"hub": "acc-1"}} }},
 		{"availability", func(r *Role) { r.Availability = "9-5 CET" }},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
@@ -321,7 +322,7 @@ func TestRoleValidateReportsEveryProblemAtOnce(t *testing.T) {
 	r := human(func(r *Role) {
 		r.DeclaredHandle = "Sarah_Chen"
 		r.TokenBudget = TokenCeilings{period.Week: 10}
-		r.Contact = &HumanContact{AtlassianAccountID: "acc-${SUFFIX}"}
+		r.Contact = &HumanContact{Accounts: map[string]string{"hub": "acc-${SUFFIX}"}}
 	})
 	err := r.Validate()
 	for _, want := range []error{ErrInvalidHandle, ErrHumanSeatField, ErrEmbeddedEnvRef} {
@@ -341,10 +342,10 @@ func TestNamelessSeatIsRejected(t *testing.T) {
 }
 
 // atHub is a contact with an account at a connected app whose module says that a
-// login has no case, beside an Atlassian one.
-func atHub(atlassian, login string) HumanContact {
-	return HumanContact{AtlassianAccountID: atlassian, Accounts: map[string]string{"hub": login},
-		apps: map[string]PeopleApp{"hub": {Title: "Hub", IgnoreCase: true}}}
+// login has no case, beside one at an app that knows people by an id.
+func atHub(id, login string) HumanContact {
+	return HumanContact{Accounts: map[string]string{"desk": id, "hub": login},
+		apps: map[string]PeopleApp{"desk": {Title: "Desk"}, "hub": {Title: "Hub", IgnoreCase: true}}}
 }
 
 func TestContactNormalization(t *testing.T) {
@@ -363,8 +364,8 @@ func TestContactNormalization(t *testing.T) {
 		},
 		{
 			name: "opaque ids keep their case",
-			in:   HumanContact{AtlassianAccountID: "5b10AC8d"},
-			want: HumanContact{AtlassianAccountID: "5b10AC8d"},
+			in:   atHub("5b10AC8d", ""),
+			want: atHub("5b10AC8d", ""),
 		},
 		{
 			name: "whitespace is never part of an identity",
@@ -403,6 +404,7 @@ func TestContactRejectsEmbeddedEnvRefs(t *testing.T) {
 		in    HumanContact
 	}{
 		{"accounts.hub", atHub("", "acme-${HUB_SUFFIX}")},
+		{"accounts.desk", atHub("acc-${SUFFIX}", "")},
 		{"atlassian_account_id", HumanContact{AtlassianAccountID: "acc-${SUFFIX}"}},
 		// Two adjacent whole references still resolve to a concatenation,
 		// which is not an identity.
@@ -437,7 +439,8 @@ func reached(ids []Identity) []string {
 // registration and rendering walk.
 func TestResolvedIdentitiesEnumeration(t *testing.T) {
 	t.Parallel()
-	c := atHub("abc", "jane")
+	c := atHub("", "jane")
+	c.AtlassianAccountID = "abc"
 	got := reached(c.ResolvedIdentities(lookupFrom(nil)))
 	want := []string{"jira abc", "confluence abc", "hub jane"}
 	if !slices.Equal(got, want) {
@@ -451,7 +454,7 @@ func TestResolvedIdentitiesEnumeration(t *testing.T) {
 func TestIdentitiesAreConfigVerbatim(t *testing.T) {
 	t.Parallel()
 	c := atHub("U1", "${HUB_FOUNDER_LOGIN}")
-	want := []string{"jira U1", "confluence U1", "hub ${HUB_FOUNDER_LOGIN}"}
+	want := []string{"desk U1", "hub ${HUB_FOUNDER_LOGIN}"}
 	if got := reached(c.Identities()); !slices.Equal(got, want) {
 		t.Errorf("Identities() = %v, want %v", got, want)
 	}
@@ -465,7 +468,7 @@ func TestResolvedIdentitiesResolveThenNormalize(t *testing.T) {
 	c := atHub("U1", "${HUB_FOUNDER_LOGIN}")
 	env := lookupFrom(map[string]string{"HUB_FOUNDER_LOGIN": " Jane.Doe-0000 "})
 	got := reached(c.ResolvedIdentities(env))
-	want := []string{"jira U1", "confluence U1", "hub jane.doe-0000"}
+	want := []string{"desk U1", "hub jane.doe-0000"}
 	if !slices.Equal(got, want) {
 		t.Errorf("ResolvedIdentities() = %v, want %v", got, want)
 	}
@@ -488,8 +491,8 @@ func TestResolvedIdentitiesOmitUnresolved(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			got := reached(c.ResolvedIdentities(tc.env))
-			if !slices.Equal(got, []string{"jira U1", "confluence U1"}) {
-				t.Errorf("ResolvedIdentities() = %v, want only the Atlassian account's", got)
+			if !slices.Equal(got, []string{"desk U1"}) {
+				t.Errorf("ResolvedIdentities() = %v, want only the account whose id is written", got)
 			}
 		})
 	}

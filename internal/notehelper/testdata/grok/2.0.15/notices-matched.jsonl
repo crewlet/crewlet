@@ -1,0 +1,1 @@
+{"type":"tool_call_update","toolCallId":"call_000019","status":"completed","content":[{"type":"content","content":{"type":"text","text":"still running after 6141ms"}}],"rawOutput":null,"locations":[]}

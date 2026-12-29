@@ -25,7 +25,7 @@ import (
 // at its field, so the person sees the whole of what goes with it.
 //
 // A FIELD IS CLEARED WHOLE, never repointed. One the engine also reads by the
-// server's name (a seat's `mcp_env.google_cloud`, its access token) stays
+// server's name (a seat's `mcp_env.atlassian`, its own token) stays
 // ([config.Company.MCPServerDependants]).
 
 // MCPRemovalRequest is the body `DELETE /config/mcp-servers/{id}` reads.

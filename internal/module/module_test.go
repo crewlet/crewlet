@@ -107,6 +107,14 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	if failed, page := w.Events[2].Commit, w.Events[4].Commit; failed.String() != "build.commit" || !page.IsZero() {
 		t.Errorf("a failed build is of the commit %q, and a changed page of %q", failed, page)
 	}
+	if c := w.Events[0].Comment; c == nil || c.Part.String() != "{comment.file}:{comment.line}" || len(c.Unnamed) != 1 || w.Events[1].Comment != nil {
+		t.Errorf("a comment is on %+v, and a changed issue is one: %+v", c, w.Events[1].Comment)
+	}
+	const wrote = "      writer: comment.user.id\n      comment: {part: \"{comment.file}:{comment.line}\", unnamed: {comment.on_a_line: true}}\n"
+	if e := mustParse(t, tracker(t, wrote, "      comment: true\n")).Webhook.Events[0]; e.Comment == nil || !e.Comment.Part.IsZero() ||
+		len(e.Comment.Unnamed) > 0 || e.Writer.String() != e.By.String() {
+		t.Errorf("a comment that says no more is on %+v, by %q and written by %q", e.Comment, e.By, e.Writer)
+	}
 	if a := w.Events[1].For; len(a) != 3 || a[0].Except.IsZero() || !a[0].Waits || !a[1].Otherwise || a[2].Project.String() != "project.key" {
 		t.Errorf("a changed issue wakes %+v", a)
 	}
@@ -345,7 +353,7 @@ func TestAWayToSignIsNotRefused(t *testing.T) {
 	}
 }
 
-// TestAVendorMayRunAServerForEachService holds that an agent can have all of Google Cloud's
+// TestAVendorMayRunAServerForEachService holds that an agent can have all of one cloud's
 // tool servers through one module, and that a file can't add them without end.
 func TestAVendorMayRunAServerForEachService(t *testing.T) {
 	const first = "    tracker: {url: https://mcp.tracker.example.com/v1}\n"

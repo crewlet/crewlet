@@ -75,23 +75,23 @@ func TestEachLaneReadsAsOneStatus(t *testing.T) {
 // know the status draws instead.
 func TestAnAnswerSetsEveryLanesStatus(t *testing.T) {
 	t.Parallel()
-	jira := seataccess.LaneJira
+	ssh := seataccess.LaneSSH
 	answer := seataccess.Answer{Syncing: true, Seats: []seataccess.SeatAnswer{
-		{Handle: "sre", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{jira: {
+		{Handle: "sre", Lanes: map[seataccess.Lane]seataccess.LaneAnswer{ssh: {
 			Desired: seataccess.Desired{Enabled: true},
 			Plan:    []seataccess.Step{{Op: seataccess.OpLevel}}}}},
-		{Handle: "qa", Departed: true, Lanes: map[seataccess.Lane]seataccess.LaneAnswer{jira: {}}},
+		{Handle: "qa", Departed: true, Lanes: map[seataccess.Lane]seataccess.LaneAnswer{ssh: {}}},
 	}}
 	answer.SetStatuses()
-	if got := answer.Seats[0].Lanes[jira].Status; got != seataccess.StatusSyncing {
+	if got := answer.Seats[0].Lanes[ssh].Status; got != seataccess.StatusSyncing {
 		t.Errorf("a lane with steps while its sync runs reads %q", got)
 	}
-	if got := answer.Seats[1].Lanes[jira].Status; got != seataccess.StatusDeparted {
+	if got := answer.Seats[1].Lanes[ssh].Status; got != seataccess.StatusDeparted {
 		t.Errorf("a departed seat's lane reads %q", got)
 	}
 	for _, seat := range answer.Seats {
-		la := seat.Lanes[jira]
-		if want := la.Status.Label("Jira"); la.StatusLabel != want {
+		la := seat.Lanes[ssh]
+		if want := la.Status.Label("SSH"); la.StatusLabel != want {
 			t.Errorf("%s's lane is labelled %q, want %q", seat.Handle, la.StatusLabel, want)
 		}
 	}

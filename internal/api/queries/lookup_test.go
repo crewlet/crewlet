@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // handedOnly is a lookup that answers one variable, set in no process, and
@@ -40,11 +40,8 @@ func handedOnly(t *testing.T, variable, value string) func(string) (string, bool
 func TestAColleagueIsFoundThroughTheLookupTheNodeHandsIn(t *testing.T) {
 	t.Parallel()
 	const variable = "CREWLET_QUERIES_TEST_HANDED_ACCOUNT"
-	cfg, err := config.ParseCompany([]byte(strings.Replace(colleagueCompany,
-		"atlassian_account_id: U07XK2PQ", "atlassian_account_id: ${"+variable+"}", 1)))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+	cfg := moduletest.CompanyAtDesk(t, strings.Replace(colleagueCompany,
+		"desk: U07XK2PQ", "desk: ${"+variable+"}", 1))
 	r := queries.NewRegistry()
 	queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil),
 		Company: companySource(t, cfg),

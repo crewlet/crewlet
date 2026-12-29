@@ -4,8 +4,8 @@
  * off), its Harbor module (QA on, with permissions and a scope), its code
  * host's module (Dev a Developer, its projects unlisted), its robots module
  * (SRE able to build, the rest off), its cloud module (SRE operating the
- * production project, PM off) and its Google Cloud (SRE an Operator on
- * production, the rest off), built from the fields a case names.
+ * production project, PM off) and its SSH (SRE operating the web server, the
+ * rest off), built from the fields a case names.
  *
  * Times are relative to the moment the fixture is built, so "1d ago" reads
  * the same on every run.
@@ -173,33 +173,22 @@ const CLOUD_OPTIONS: AccessOptions = {
   scope_names: { [CLOUD_PROD]: "acme-prod", [CLOUD_STAGING]: "acme-staging" },
 };
 
-/** Google Cloud's three fixed levels, each a set of Google's predefined roles, over the projects set up for Crewlet. */
-const GOOGLE_CLOUD_OPTIONS: AccessOptions = {
-  lane: "google_cloud",
-  tool_server: "google-cloud-monitoring",
+/** SSH's two fixed levels, over the servers the company registered. */
+const SSH_OPTIONS: AccessOptions = {
+  lane: "ssh",
   live: false,
   levels: [
+    { id: "read", name: "Read", note: "Runs each server's allowlisted read commands." },
     {
-      id: "viewer",
-      name: "Viewer",
-      note: "Browser, Cloud SQL Viewer, Compute Viewer, Kubernetes Engine Viewer, DNS Reader, Logs Viewer, MCP Tool User, Monitoring Viewer, Cloud Run Viewer and Storage Bucket Viewer on each chosen project.",
-    },
-    {
-      id: "operator",
-      name: "Operator",
+      id: "operate",
+      name: "Operate",
       administers: true,
-      note: "Viewer's roles, plus Monitoring Editor, Cloud Run Jobs Executor, Storage Object User and Crewlet Operator (restart and scale only).",
-    },
-    {
-      id: "administer",
-      name: "Administer",
-      administers: true,
-      note: "Operator's roles, plus Cloud SQL Admin, Compute Instance Admin (v1), Compute Network Admin, Compute Security Admin, Kubernetes Engine Cluster Admin, DNS Administrator and Storage Admin. It can create access that outlives the agent's token: SSH keys or startup scripts on VMs, database users and certificates, and bucket or DNS zone policies.",
+      note: "Read, plus any one command a person approves, exactly as approved.",
     },
   ],
   scoped: true,
-  scope: ["acme-prod", "acme-staging"],
-  scope_names: { "acme-prod": "Acme Production", "acme-staging": "Acme Staging" },
+  scope: ["web-1", "db-1"],
+  scope_names: { "web-1": "web-1 (Storefront)" },
   scope_live: true,
   scope_required: true,
 };
@@ -263,7 +252,7 @@ export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
 export const HARBOR_LANE = laneOf(HARBOR_OPTIONS);
 export const DEPOT_LANE = laneOf(DEPOT_OPTIONS);
 export const CLOUD_LANE = laneOf(CLOUD_OPTIONS);
-export const GOOGLE_CLOUD_LANE = laneOf(GOOGLE_CLOUD_OPTIONS);
+export const SSH_LANE = laneOf(SSH_OPTIONS);
 
 /** A lane that is on and in sync, holding what `over` says. */
 export function onLane(over: Partial<AccessSeatLane> & { variable: string }): AccessSeatLane {
@@ -783,58 +772,33 @@ export function cloudAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
   };
 }
 
-/** The lines Crewlet puts in a Google Cloud seat's box for gcloud, as the engine sends them. */
-const googleCloudBox = (handle: string): AccessBox => ({
-  env: [
-    {
-      name: "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE",
-      value: "~/.config/crewlet/gcloud-token",
-    },
-    { name: "CLOUDSDK_CORE_PROJECT", value: "acme-web" },
-  ],
-  files: [
-    {
-      path: ".config/crewlet/gcloud-token",
-      value: `\${GOOGLE_CLOUD_ACCESS_TOKEN_${handle}}`,
-      rewritten: true,
-    },
-  ],
-});
-
 /**
- * Google Cloud with SRE's service account an Operator on production, its token
- * issued at use and its MCP server bound, and PM off at the default level.
- * `options` replaces the lane's offer, for the cases about the project list.
+ * SSH with SRE operating the web server, its certificates signed for each
+ * session, and PM off at the default level. `options` replaces the lane's
+ * offer, for the cases about the server list.
  */
-export function googleCloudAnswer(
-  sre?: Partial<AccessSeatLane>,
-  options?: Partial<AccessOptions>,
-): AccessAnswer {
+export function sshAnswer(options?: Partial<AccessOptions>): AccessAnswer {
   return {
-    kind: "google_cloud",
-    name: "Google Cloud",
+    kind: "ssh",
+    name: "SSH",
     revision: "rev-7",
     syncing: false,
     last_sync_at: ago(4 * MIN),
-    options: [{ ...GOOGLE_CLOUD_OPTIONS, ...options }],
+    options: [{ ...SSH_OPTIONS, ...options }],
     seats: [
-      seat("pm", "PM", { google_cloud: offLane("viewer") }),
+      seat("pm", "PM", { ssh: offLane("read") }),
       seat("sre", "SRE", {
-        google_cloud: onLane({
-          variable: "GOOGLE_CLOUD_ACCESS_TOKEN_SRE",
-          desired: { enabled: true, level: "operator", scope: ["acme-prod"] },
+        ssh: onLane({
+          variable: "",
+          desired: { enabled: true, level: "operate", scope: ["web-1"] },
           observed: {
             exists: true,
             enabled: true,
-            account: "crewlet-sre-3f9a@acme-crewlet-id.iam.gserviceaccount.com",
-            account_id: "104829377165514428863",
-            level: "operator",
-            scope: ["acme-prod"],
-            credential: { variable: "GOOGLE_CLOUD_ACCESS_TOKEN_SRE", source: "issued" },
-            created_at: ago(DAY),
+            account: "crewlet/sre",
+            account_id: "crewlet/sre",
+            level: "operate",
+            scope: ["web-1"],
           },
-          box: googleCloudBox("SRE"),
-          ...sre,
         }),
       }),
     ],

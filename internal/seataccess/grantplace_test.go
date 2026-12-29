@@ -13,7 +13,7 @@ func TestEveryLanesGrantIsPlacedOnItsIntegrationsCard(t *testing.T) {
 	t.Parallel()
 	card := map[seataccess.Lane]string{
 		seataccess.LaneJira: "Atlassian", seataccess.LaneConfluence: "Atlassian",
-		seataccess.LaneGoogleCloud: "Google Cloud", seataccess.LaneSSH: "SSH",
+		seataccess.LaneSSH: "SSH",
 	}
 	for _, lane := range seataccess.Lanes() {
 		name, ok := card[lane]

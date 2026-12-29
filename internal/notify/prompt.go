@@ -194,6 +194,11 @@ type Inbound struct {
 	// and what the source's prompt opens on. Never beside Comment.
 	Happened *types.NotificationEvent
 
+	// Beside is what the source states beside a Comment, such as its link, for the
+	// turn it begins: its prompt shows it, and the notification does not keep it, as
+	// a run at work is told of a comment by its item, its place and its words.
+	Beside *types.NotificationEvent
+
 	// Fence is the token a prompt fences the foreign text it weaves into the
 	// trigger under ([provenance.Fence]): minted by the delivery for this
 	// wake alone and recorded on the notification it publishes, so the turn

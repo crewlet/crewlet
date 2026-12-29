@@ -64,7 +64,7 @@ async function mount(width: number, theme: "light" | "dark") {
   document.body.append(host);
   root = createRoot(host);
   const groups = directoryGroups(DIRECTORY, {
-    kind: "google_cloud",
+    kind: "ssh",
     model: ATTENTION,
     services: SERVICES,
   });
@@ -95,7 +95,7 @@ describe.each(["light", "dark"] as const)("on a %s document", (theme) => {
     "every group under its heading at %ipx, each name whole beside its mark and its state",
     async (width) => {
       await mount(width, theme);
-      expect(drawn().at(-1)).toEqual(["Cloud and Infrastructure", ["Google Cloud", "SSH"]]);
+      expect(drawn().at(-1)).toEqual(["Cloud and Infrastructure", ["SSH"]]);
       const apps = new Set(
         DIRECTORY.flatMap((g) => g.lines).flatMap((line) => {
           const app = entryOf(line);

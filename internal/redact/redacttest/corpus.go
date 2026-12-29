@@ -75,6 +75,7 @@ const keyLine = "MIIEowIBAAKCAQEAu1SU1LfVLPHCozMxH2Mo4lgOEePzNm0tRgeLezV6ffAt0gu
 func Shapes() []Shape {
 	return []Shape{
 		{"run-token", "crewlet_rt1." + body(8) + ".seat-1." + "1700000000" + "." + body(43)},
+		{"machine-token", "cwl_pat_019948a2-7c1e-7000-8000-0123456789ab_1099511627793_" + hex(64)},
 		{"google-token", "ya29." + body(30)},
 		{"jwt", "eyJ" + body(12) + ".eyJ" + body(12) + "." + body(16)},
 		{"google-client-secret", "GOCSPX-" + body(28)},

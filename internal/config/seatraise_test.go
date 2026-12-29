@@ -206,15 +206,10 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 	confluence := func(role string, ops []string, spaces ...string) RoleIntegrations {
 		return RoleIntegrations{Confluence: &RoleConfluence{Enabled: yes(), SpaceRole: role, Operations: ops, Spaces: spaces}}
 	}
-	googleCloud := func(level string, grants ...SeatGrant) RoleIntegrations {
-		return RoleIntegrations{GoogleCloud: &RoleGoogleCloud{Enabled: yes(), Level: level, Grants: grants}}
-	}
 	sshAt := func(on *bool, level string, hosts ...string) RoleIntegrations {
 		return RoleIntegrations{SSH: &RoleSSH{Enabled: on, Level: level, Hosts: hosts}}
 	}
 	ssh := func(level string, hosts ...string) RoleIntegrations { return sshAt(yes(), level, hosts...) }
-	dns := SeatGrant{ID: "g1", Permission: "DNS Write", Scope: []string{"a.example.com"}}
-	wider := SeatGrant{ID: "g1", Permission: "DNS Write"}
 
 	for _, tc := range []struct {
 		name          string
@@ -244,14 +239,6 @@ func TestAnAgentsAccessIsRaisedWhereItGivesMore(t *testing.T) {
 			confluence("", []string{"read:space", "create:page"}), "confluence.operations level"},
 		{"confluence neither", confluence("role", nil, "ENG"), confluence("", nil), ""},
 		{"confluence another role", confluence("role", nil), confluence("other", nil), "confluence.space_role level"},
-
-		{"google_cloud raised", googleCloud("operator"), googleCloud("administer"), "google_cloud.level level"},
-		{"google_cloud its default written out", googleCloud(""), googleCloud("viewer"), ""},
-		{"google_cloud lowered to its default", googleCloud("operator"), googleCloud(""), ""},
-		{"google_cloud an unknown level", googleCloud("viewer"), googleCloud("root"), "google_cloud.level level"},
-		{"google_cloud a grant", googleCloud("viewer"), googleCloud("viewer", dns), "google_cloud.grants grant"},
-		{"google_cloud a grant taken out", googleCloud("viewer", dns), googleCloud("viewer"), ""},
-		{"google_cloud a grant widened", googleCloud("viewer", dns), googleCloud("viewer", wider), "google_cloud.grants grant"},
 
 		{"ssh raised", ssh("read", "a"), ssh("operate", "a"), "ssh.level level"},
 		{"ssh raised while off", sshAt(no(), "read", "a"), sshAt(no(), "operate", "a"), "ssh.level level"},

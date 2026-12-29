@@ -4,19 +4,9 @@
  */
 
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import {
-  Button,
-  Callout,
-  Disclosure,
-  IconButton,
-  Link,
-  List,
-  Tag,
-  VendorUI,
-  VisuallyHidden,
-} from "@crewlethq/ui";
+import { Button, Callout, IconButton, Link, List, Tag, VisuallyHidden } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
-import { CircleCheckGlyph, ListOrderedGlyph, XGlyph } from "@crewlethq/icons/glyphs";
+import { ListOrderedGlyph, XGlyph } from "@crewlethq/icons/glyphs";
 import type { SetupStep } from "~/protocol/index.ts";
 import { VendorWords } from "~/ui/VendorWords.tsx";
 import { href } from "~/app/router.tsx";
@@ -77,9 +67,8 @@ export function NeedsFirst({ steps }: { steps: SetupStep[] }) {
 }
 
 /**
- * One step: its title and where it is taken, its words, the permissions it
- * grants, the state of what it connects first, what shows it worked, and
- * what people hit there, folded.
+ * One step: its title and where it is taken, its words, and the state of what
+ * it connects first.
  */
 function stepWords(step: SetupStep, { fill, resolveUrl }: Omit<StepsProps, "steps">): ReactNode {
   return (
@@ -98,47 +87,7 @@ function stepWords(step: SetupStep, { fill, resolveUrl }: Omit<StepsProps, "step
       <span>
         <VendorWords text={step.text} fill={fill} resolveUrl={resolveUrl} />
       </span>
-      {step.grants && step.grants.length > 0 && (
-        <span className="int-step-grants">
-          {step.grants.map((grant) => (
-            <VendorUI key={grant} path={grant} />
-          ))}
-        </span>
-      )}
       {step.needs && <NeedsState step={step} />}
-      {step.result && step.result.length > 0 && (
-        <span className="int-step-result">
-          <span className="int-step-result-mark">
-            <CircleCheckGlyph size="sm" aria-hidden />
-          </span>
-          <span>
-            <VisuallyHidden>When it worked: </VisuallyHidden>
-            <VendorWords text={step.result} fill={fill} resolveUrl={resolveUrl} />
-          </span>
-        </span>
-      )}
-      {step.trouble && step.trouble.length > 0 && (
-        <Disclosure
-          title="If it goes wrong"
-          size="compact"
-          variant="aside"
-          flush
-          headingLevel="none"
-        >
-          <ul className="int-step-trouble">
-            {step.trouble.map((trouble, i) => (
-              <li key={i}>
-                <span className="int-step-sign">
-                  <VendorWords text={trouble.sign} fill={fill} resolveUrl={resolveUrl} />
-                </span>
-                <span>
-                  <VendorWords text={trouble.fix} fill={fill} resolveUrl={resolveUrl} />
-                </span>
-              </li>
-            ))}
-          </ul>
-        </Disclosure>
-      )}
     </div>
   );
 }

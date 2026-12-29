@@ -64,6 +64,7 @@ import type {
   MachineMemory,
   MachinePressure,
   MachineShare,
+  NodeRemoval,
   OBJECT_FINDINGS,
   OBJECTS_STATES,
 } from "../contract/fleet.ts";
@@ -2929,6 +2930,9 @@ export interface RetentionNode {
   /** What it does where it takes no work and still runs or comes back, or that
    *  somebody stopped it, ABSENT otherwise. It has the last word over `live`. */
   away?: RetentionNodeAway;
+  /** How far somebody's removal of it is, ABSENT for a node that nobody removed.
+   *  The engine refuses to readmit it by itself: it is had back whole. */
+  removal?: NodeRemoval["step"];
   /** ABSENT for a node that is live and has never reported, which renders as
    *  "counted, no position yet" rather than as a node at position zero. */
   at?: string;
@@ -3188,6 +3192,8 @@ export interface FleetAnswer {
   unmanned_roles: string[];
   /** The nodes that take no work now, in the order they were told. */
   away: AwayNode[];
+  /** Those that somebody removed, and hasn't had back all the way, in the order of that. */
+  removals: NodeRemoval[];
   this_node: string;
   /**
    * The epoch every node is meant to converge on. A number, not an id: which
@@ -4738,7 +4744,6 @@ export type {
   SetupSeatState,
   SetupStep,
   SetupToolState,
-  SetupTrouble,
   SetupVerdict,
   SetupVerdictFact,
   SetupVerdictWarning,

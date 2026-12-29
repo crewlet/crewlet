@@ -168,6 +168,25 @@ func TestARemovalIsKeptAsItWasAskedFor(t *testing.T) {
 	}
 }
 
+// NO NODE GOES BY WHOSE COPY ANOTHER THAT RUNS GOES, as that one says of itself: the streams come down to as many copies as there are servers.
+//
+// Mutation: judge a removal without what the nodes say of themselves.
+func TestNoNodeGoesByWhoseCopyAnotherGoes(t *testing.T) {
+	t.Parallel()
+	e, records := askedFleet(t)
+	fleet := &brokerFleet{leases: e.backends.Coord.(*coordmem.Backend), record: records.fleetStore}
+	fleet.restsOn(t, "node-b", 3)
+	_, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: "node-c", WithoutRoles: true, WithoutCopies: true, By: ada})
+	if refused, is := errors.AsType[*RemovalRefused](err); !is || refused.Unless != "" || len(refused.Whys) != 1 ||
+		!strings.HasPrefix(refused.Whys[0], `Each stream would be kept in 2 copies, and "node-b" acknowledges a write`) {
+		t.Errorf("it is refused with %+v (%v)", refused, err)
+	}
+	fleet.restsOn(t, "node-b", 0)
+	if _, err = e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: "node-c", By: ada}); err != nil {
+		t.Errorf("once node-b goes by none it is refused: %v", err)
+	}
+}
+
 // ONE UNDER WAY GOES PAST WHAT ONLY THE NODE HAS ONCE SOMEBODY SAYS SO, who is told by name what that is, before it is kept and as it is. It
 // waits for nothing from then on that anybody knows of, and the word for its roles is none for its copies.
 //

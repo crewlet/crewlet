@@ -814,6 +814,24 @@ func WidestPositionsRecords() []PositionsWidest {
 		},
 	})
 
+	// THE FILES IN AS MANY STORES AS THERE MAY BE, each with its settings at their most, and what a put asks of that.
+	store := coord.ObjectBackend{Settings: storedJSON(coord.MaxObjectBackendBytes)}
+	files := coord.ObjectBackends{In: store, Also: slices.Repeat([]coord.ObjectBackend{store}, coord.MaxObjectBackends-2),
+		Next: &store, Closed: true}
+	add(PositionsWidest{Class: coord.ObjectBackendsClass, Key: coord.ObjectBackendsKey(),
+		Bound: coord.SmallValueBytes, Record: files,
+		Write: func(ctx context.Context, f coord.Fleet) error {
+			_, _, err := f.SetObjectBackends(ctx, files)
+			return err
+		},
+		Past: func(ctx context.Context, f coord.Fleet) error {
+			past := files
+			past.In.Settings = storedJSON(coord.MaxObjectBackendBytes + 1)
+			_, _, err := f.SetObjectBackends(ctx, past)
+			return err
+		},
+	})
+
 	series := coord.UsageTotalsSeries{
 		Source: coord.UsageTotalsMark{Value: escaped(coord.MaxUsageTotalsSource), MintedAt: widestAt},
 		Epoch:  coord.UsageTotalsMark{Value: plain(coord.MaxUsageTotalsEpoch), MintedAt: widestAt},

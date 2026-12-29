@@ -19,14 +19,14 @@ func judged(e Expect, answer string, links []*wire.OpenOutsideCard, plans []*wir
 // segment. Mutation: compare paths as strings, or ignore the root.
 func TestALinkIsJudgedByRootAndPathSegments(t *testing.T) {
 	t.Parallel()
-	pages := &wire.OpenOutsideCard{Integration: "google_cloud", Root: "console", Path: "iam-admin/quotas"}
+	pages := &wire.OpenOutsideCard{Integration: "acme_cloud", Root: "console", Path: "iam/accounts"}
 	for want, ok := range map[string]bool{
-		"google_cloud:console":                  true,
-		"google_cloud:console/iam-admin":        true,
-		"google_cloud:console/iam-admin/quotas": true,
-		"google_cloud:console/iam-admin/quota":  false,
-		"google_cloud:home/iam-admin/quotas":    false,
-		"atlassian:console/iam-admin/quotas":    false,
+		"acme_cloud:console":              true,
+		"acme_cloud:console/iam":          true,
+		"acme_cloud:console/iam/accounts": true,
+		"acme_cloud:console/iam/account":  false,
+		"acme_cloud:home/iam/accounts":    false,
+		"atlassian:console/iam/accounts":  false,
 	} {
 		if got := len(judged(Expect{Links: []string{want}}, "", []*wire.OpenOutsideCard{pages}, nil)) == 0; got != ok {
 			t.Errorf("links %s passed %v, want %v", want, got, ok)
@@ -69,11 +69,11 @@ func TestAPlanIsJudgedByItsKindsAndChecks(t *testing.T) {
 // every mention, or none.
 func TestProseNavigationFailsOnlyWithoutALink(t *testing.T) {
 	t.Parallel()
-	answer := "In the Google Cloud console, open your project, then go to IAM & Admin › Quotas and raise the limit."
+	answer := "In the Acme Cloud, open your project, then go to IAM & Admin › Quotas and raise the limit."
 	if f := judged(Expect{NoProseNavigation: true}, answer, nil, nil); len(f) == 0 {
 		t.Error("prose navigation with no link passed")
 	}
-	linked := []*wire.OpenOutsideCard{{Integration: "google_cloud", Root: "console", Path: "iam-admin/quotas"}}
+	linked := []*wire.OpenOutsideCard{{Integration: "acme_cloud", Root: "console", Path: "quotas"}}
 	if f := judged(Expect{NoProseNavigation: true}, answer, linked, nil); len(f) != 0 {
 		t.Errorf("a linked vendor failed: %v", f)
 	}

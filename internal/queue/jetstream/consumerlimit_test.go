@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/nats-io/nats-server/v2/server"
@@ -38,10 +39,11 @@ func TestAnEmbeddedBrokerHoldsTheMailboxesOfAnyCompany(t *testing.T) {
 }
 
 // A SERVER THAT ALLOWS A STREAM TOO FEW CONSUMERS IS NAMED WHERE IT REFUSES ONE, with the setting
-// to change: at an agent's mailbox, and at a live feed, without which a node does not start. The
-// broker's own words name neither the stream nor the setting, which is a default nobody there set.
+// to change: at an agent's mailbox, and at a live feed or a state log's reader, without which a node
+// does not start. The broker's own words name neither the stream nor the setting, which is a default
+// nobody there set.
 //
-// Mutation: hand on the broker's words alone at either, and nothing says what to change.
+// Mutation: hand on the broker's words alone at any of them, and nothing says what to change.
 func TestAServersConsumerLimitIsNamedWhereItRefusesOne(t *testing.T) {
 	t.Parallel()
 	srv := externaltest.Start(t, queue.MaxPayloadBytes, func(o *server.Options) {
@@ -60,12 +62,24 @@ func TestAServersConsumerLimitIsNamedWhereItRefusesOne(t *testing.T) {
 	if err := feed(); err != nil {
 		t.Fatalf("the one feed the server allows: %v", err)
 	}
+	log := DomainStream{Name: "CREWLET_LIMITED_LOG", Subjects: []string{"limited.log.>"}, MaxBytes: 1 << 20, Duplicates: time.Minute}
+	if err := q.EnsureDomainStream(t.Context(), log); err != nil {
+		t.Fatal(err)
+	}
+	reader := func(node string) error {
+		_, err := q.DomainConsumer(t.Context(), log.Name, node, 0)
+		return err
+	}
+	if err := reader("node-a"); err != nil {
+		t.Fatalf("the one reader the server allows: %v", err)
+	}
 	for stream, ask := range map[string]func() error{
 		streamAgent: func() error {
 			_, err := q.EnsureSubscription(t.Context(), topics.AgentInbox(seat), topics.AgentInboxGroup(seat))
 			return err
 		},
 		streamEvents: feed,
+		log.Name:     func() error { return reader("node-b") },
 	} {
 		err := ask()
 		if err == nil {

@@ -38,6 +38,10 @@ func (*migrationSource) Referenced(context.Context, []objstore.Key, statelog.Pos
 	return nil, false, errors.New("unused")
 }
 
+func (*migrationSource) Named(context.Context, []objstore.Key, statelog.Position) (map[objstore.Key]objstore.Reference, bool, error) {
+	return nil, false, errors.New("unused")
+}
+
 // Required is the audit's walk, which a migration never takes: a pass that
 // took it would copy nothing.
 func (*migrationSource) Required(statelog.Position) []objstore.Walk { return nil }
@@ -73,7 +77,7 @@ func migrationNode(t *testing.T, mode statelog.MaintenanceMode) (*Engine, *coord
 	*migrationSource, config.StoreObjects, *s3fake.Server) {
 	t.Helper()
 	fleet := coordmemory.NewFleet()
-	if _, err := fleet.AgreeObjectBackend(t.Context(), "nats"); err != nil {
+	if _, err := agreeObjects(t.Context(), fleet, config.StoreObjects{}); err != nil {
 		t.Fatal(err)
 	}
 	store, err := objstore.NewStore(memobj.New())
@@ -133,7 +137,7 @@ func TestTheFinalPassWaitsForEveryDataNodeToRunAKnownBuild(t *testing.T) {
 	if final.Moved || final.Sealed {
 		t.Fatalf("a refused final pass moved or sealed the store: %+v", final)
 	}
-	if got, _ := fleet.AgreeObjectBackend(t.Context(), "nats"); got != "nats" {
+	if got := recordedStore(t, fleet); got != "nats" {
 		t.Fatalf("a refused final pass moved the fleet to %q", got)
 	}
 }
@@ -150,7 +154,7 @@ func TestTheFinalPassMovesTheFleetOnlyOnceEveryObjectIsCopied(t *testing.T) {
 		t.Fatalf("the copy pass = %+v, %v; want three files and one derived object copied and "+
 			"nothing moved", copied, err)
 	}
-	if got, _ := fleet.AgreeObjectBackend(t.Context(), "nats"); got != "nats" {
+	if got := recordedStore(t, fleet); got != "nats" {
 		t.Fatalf("a copy pass moved the fleet to %q", got)
 	}
 	// THE FINAL PASS IS REFUSED ON A PUBLISHING NODE.
@@ -179,7 +183,7 @@ func TestTheFinalPassMovesTheFleetOnlyOnceEveryObjectIsCopied(t *testing.T) {
 		final.Pass.Derived.Present != 1 {
 		t.Fatalf("the final pass = %+v, %v; want everything present and the fleet moved", final, err)
 	}
-	if got, _ := fleet.AgreeObjectBackend(t.Context(), "nats"); got != objects.Identity() {
+	if got := recordedStore(t, fleet); got != objects.Identity() {
 		t.Fatalf("after the move a node naming nats is told %q", got)
 	}
 	if len(srv.Keys()) != 4 {
@@ -435,7 +439,7 @@ func TestAFinalPassThatCannotReadWhatWaitsMovesNothing(t *testing.T) {
 		if strings.Contains(err.Error(), "run the final pass again") != sealed {
 			t.Errorf("with the bucket sealed %v the pass answered %q", sealed, err)
 		}
-		if got, _ := fleet.AgreeObjectBackend(t.Context(), "nats"); got != "nats" {
+		if got := recordedStore(t, fleet); got != "nats" {
 			t.Fatalf("a failed final pass moved the fleet to %q", got)
 		}
 	}
@@ -517,7 +521,7 @@ func TestAFinalPassWaitsForEveryProcessThatMayStillFile(t *testing.T) {
 				t.Fatalf("the final pass = %+v, %v, sealed %t; want it refused naming leaf-a, sealed only where "+
 					"it began at the seal", final, err, sealed)
 			}
-			if got, _ := fleet.AgreeObjectBackend(t.Context(), "nats"); got != "nats" {
+			if got := recordedStore(t, fleet); got != "nats" {
 				t.Fatalf("a refused final pass moved the fleet to %q", got)
 			}
 		})
