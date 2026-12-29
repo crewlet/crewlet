@@ -141,63 +141,96 @@ func (e *Engine) putsBack(ctx context.Context, s *stateLog, conn *nats.Conn, own
 	return err
 }
 
-// goesBackAlone puts this node's newest snapshot back without anybody's word, where a join found none to take and no other
-// data node is counted: nobody else's is on its way, and until then the node lacks what its logs no longer hold. NOTHING IS
-// LOST BY IT ([statelog.OwnSnapshotFits]), and nothing decided: each log that ends before the snapshot still waits for its
-// reanchor. It reports whether it did, every applier halted.
+// goesBackAlone puts this node's newest snapshot back without anybody's word, where a join ended as found with none to take
+// and no other data node runs: nobody else's is on its way, and until then the node lacks what its logs no longer hold.
+// NOTHING IS LOST BY IT ([statelog.OwnSnapshotFits]), and nothing decided: each log that ends before the snapshot still
+// waits for its reanchor. It answers what the join came to, every applier halted.
 //
-// WHERE ANOTHER NODE IS COUNTED IT IS THE OPERATOR'S TO SAY ([Engine.AdoptOwnSnapshot]): rows that hold more than a log
-// make the others refuse to write to it, and one of them can have a snapshot that the logs go on from. A count that can't
-// be read is not nobody.
+// WHERE ANOTHER ONE RUNS IT IS THE OPERATOR'S TO SAY ([Engine.AdoptOwnSnapshot]): rows that hold more than a log make the
+// others refuse to write to it, and one of them can have a snapshot that the logs go on from. So that is asked again under
+// the hold, as the fit is.
 //
 // ONCE, by what asks for it: from the snapshot on, every log can be read again, so no beat asks for a join.
-func (e *Engine) goesBackAlone(ctx context.Context, s *stateLog) (bool, error) {
+func (e *Engine) goesBackAlone(ctx context.Context, s *stateLog, found joinOutcome) (joinOutcome, error) {
 	conn, ok := e.backends.Queue.(interface{ Conn() *nats.Conn })
 	taken, have := newestSnapshot(s.snapshotDir)
 	if !ok || conn.Conn() == nil || !have {
-		return false, nil
+		return found, nil
 	}
-	kept := func(why string) {
-		log.WarnContext(ctx, "statelog_own_snapshot_not_put_back", "node", s.nodeID, "taken_at", taken.TakenAt, "reason", why,
+	kept := func(why error) (joinOutcome, error) {
+		log.WarnContext(ctx, "statelog_own_snapshot_not_put_back", "node", s.nodeID, "taken_at", taken.TakenAt, "reason", why.Error(),
 			"detail", "no node offered a snapshot that this node could take, and its own one stays where it is")
+		return found, nil
 	}
 	logs, created, err := s.ownLogs(ctx)
 	if err != nil {
-		kept(err.Error())
-		return false, nil
+		return kept(err)
 	}
 	fits := func(ctx context.Context, logs map[string]statelog.OwnLog) (map[string]statelog.Placement, error) {
-		return statelog.OwnSnapshotFits(ctx, s.estate().Reader(), taken, logs)
+		from, unfit := statelog.OwnSnapshotFits(ctx, s.estate().Reader(), taken, logs)
+		if why, told := statelog.Tell(unfit); told {
+			return nil, &statelog.Telling{Say: why + ". `crewlet retention status` names what each log waits for. What neither its " +
+				"log, this snapshot nor another node holds is only in a backup from before it was trimmed", Err: unfit}
+		}
+		if unfit != nil {
+			return nil, unfit
+		}
+		return from, e.runsAlone(ctx, s.nodeID)
 	}
 	places, err := fits(ctx, logs)
 	if err != nil {
-		kept(err.Error())
-		return false, nil
-	}
-	others, unread := e.recipients(ctx, s)
-	switch {
-	case unread != nil:
-		kept(fmt.Sprintf("whether another data node is counted couldn't be read, so this node asks again: %v", unread))
-		return false, nil
-	case others > 0:
-		kept("another data node is counted, so whether to go back to it is an operator's to say. Either wait until another " +
-			"node has a snapshot that the logs go on from, which this node then takes by itself, or put its own one back with " +
-			"`crewlet retention adopt-snapshot`")
-		return false, nil
+		return kept(err)
 	}
 	own, err := s.weighedOn(ctx, taken, logs, created, places)
 	if err != nil {
-		kept(err.Error())
-		return false, nil
+		return kept(err)
 	}
 	if err = e.putsBack(ctx, s, conn.Conn(), own, fits); err != nil {
-		return false, fmt.Errorf("engine: put this node's own snapshot of %s back: %w", taken.TakenAt.UTC().Format(time.RFC3339), err)
+		if ended := found.afterOwn(err); ended != found || ctx.Err() != nil {
+			return ended, fmt.Errorf("engine: put this node's own snapshot of %s back: %w", taken.TakenAt.UTC().Format(time.RFC3339), err)
+		}
+		return kept(err)
 	}
 	log.WarnContext(ctx, "statelog_own_snapshot_put_back", "node", s.nodeID, "taken_at", taken.TakenAt, "decide", own.said.Decide,
-		"detail", "this node lacked records that its logs no longer hold, and no other data node is counted that could have "+
+		"detail", "this node lacked records that its logs no longer hold, and no other data node runs that could have "+
 			"them, so its rows are those of its own snapshot again; each log in `decide` ends before them or lost what this "+
 			"node had read, and is followed once it is re-anchored: crewlet retention reanchor")
-	return true, nil
+	return joinAdopted, nil
+}
+
+// afterOwn is what a join that ended as o came to where putting this node's own snapshot back failed with err: a fault of
+// this node's own is one as it is over a peer's, and any other failure left the rows and the join's answer as they were.
+func (o joinOutcome) afterOwn(err error) joinOutcome {
+	switch {
+	case errors.Is(err, statelog.ErrEstateNotRestored):
+		return ""
+	case errors.Is(err, statelog.ErrJoinerFault):
+		return joinUnable
+	}
+	return o
+}
+
+// runsAlone refuses where another data node than self runs, listed now, or whether one does can't be told.
+//
+// NOT THE COUNTED SET: a node's row stays in the register until it is evicted, so one that was stopped for good would
+// keep a node that nobody can help from its own snapshot for good.
+func (e *Engine) runsAlone(ctx context.Context, self string) error {
+	live, err := e.holdersOf().LiveData(ctx)
+	if err != nil {
+		return fmt.Errorf("whether another data node runs couldn't be read, so this node asks again: %w", err)
+	}
+	var others []string
+	for _, node := range live {
+		if node.NodeID != self {
+			others = append(others, node.NodeID)
+		}
+	}
+	if len(others) == 0 {
+		return nil
+	}
+	return &statelog.Telling{Say: "another data node runs (" + words.And(others) + "), so whether to go back to it is an " +
+		"operator's to say. Either wait until another node has a snapshot that the logs go on from, which this node then takes " +
+		"by itself, or put its own one back with `crewlet retention adopt-snapshot`"}
 }
 
 // ownSnapshotFits is [statelog.OwnSnapshotFits], its refusal with the way on: a peer whose rows reach as far as the

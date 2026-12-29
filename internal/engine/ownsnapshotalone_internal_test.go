@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -17,35 +18,66 @@ import (
 	"github.com/crewlet/crewlet/internal/worklet"
 )
 
-// aloneFleet is a register that names no node but only while alone, and doesn't answer while dark.
-type aloneFleet struct {
+// besideFleet runs onHold, once it is set, as a hold is put.
+type besideFleet struct {
 	wrappedFleet
-	only        string
-	alone, dark atomic.Bool
+	onHold atomic.Pointer[func()]
 }
 
-func (f *aloneFleet) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
-	if f.dark.Load() {
-		return nil, nil, errors.New("the register doesn't answer")
+func (f *besideFleet) PutHold(ctx context.Context, h coord.TrimHold) error {
+	err := f.wrappedFleet.PutHold(ctx, h)
+	if then := f.onHold.Swap(nil); then != nil {
+		(*then)()
 	}
-	rows, unread, err := f.wrappedFleet.ReadablePositions(ctx)
-	if f.alone.Load() {
-		rows = slices.DeleteFunc(rows, func(row coord.NodePositions) bool { return row.NodeID != f.only })
+	return err
+}
+
+// besideNodes is the other data node of these cases, "node-beside", by its presence alone, and dark a store that can't list
+// who runs.
+type besideNodes struct {
+	coord.Backend
+	dark atomic.Bool
+}
+
+func (b *besideNodes) ListLive(ctx context.Context, class coord.Class) ([]coord.Lease, error) {
+	if b.dark.Load() {
+		return nil, errors.New("the presence leases can't be listed")
 	}
-	return rows, unread, err
+	return b.Backend.ListLive(ctx, class)
+}
+
+func (b *besideNodes) starts(t *testing.T) {
+	t.Helper()
+	claimPresences(t, b.Backend, map[string][]string{"node-beside": {"data"}})
+}
+
+func (b *besideNodes) stops(t *testing.T) {
+	t.Helper()
+	released := askStore(t, "end the other node's presence", func(ctx context.Context) (bool, error) {
+		lease, err := b.Backend.Get(ctx, coord.NodeResource("node-beside"))
+		if err != nil || lease == nil {
+			return false, err
+		}
+		return b.Backend.Release(ctx, lease.Resource, lease.Owner, lease.Epoch)
+	})
+	if !released {
+		t.Fatal("the other node held no presence to end")
+	}
 }
 
 // withoutItsRows starts n's node on a broker restored from the older copy, without its rows, or without both of its databases:
 // its own snapshot, from before the restore, ends past the tracker's log. Trimmed, that log was cut to its newest record
-// since, so the node can't read it from its start. Nothing asks for a join but the case.
-func withoutItsRows(t *testing.T, n *lostRead, both, trimmed bool) (*Engine, *Backends, *aloneFleet) {
+// since, so the node can't read it from its start. Another data node runs from before it starts. Nothing asks for a join but
+// the case.
+func withoutItsRows(t *testing.T, n *lostRead, both, trimmed bool) (*Engine, *Backends, *besideNodes) {
 	t.Helper()
 	n.brokerBack(t)
 	n.drops(t, both)
-	register := &aloneFleet{only: n.node.Node.ID}
+	beside := &besideNodes{}
 	e, back := bootNodeWith(t, &n.node, n.cfg, func(b *Backends) {
-		register.wrappedFleet = b.Fleet
-		b.Fleet = register
+		beside.Backend = b.Coord
+		b.Coord, b.Fleet = beside, &besideFleet{wrappedFleet: b.Fleet}
+		beside.starts(t)
 		if !trimmed {
 			return
 		}
@@ -75,22 +107,23 @@ func withoutItsRows(t *testing.T, n *lostRead, both, trimmed bool) (*Engine, *Ba
 			stats.FirstSeq, stats.LastSeq, at, trimmed)
 	}
 	if got := adoptions(t, back); got != 0 {
-		t.Fatalf("the premise: the node took %d snapshot(s) while another one was counted", got)
+		t.Fatalf("the premise: the node took %d snapshot(s) while another one ran", got)
 	}
-	return e, back, register
+	return e, back, beside
 }
 
 // A NODE THAT NOBODY ELSE CAN HELP GOES BACK TO ITS OWN SNAPSHOT BY ITSELF, once, and says which logs wait for a reanchor
-// then; no write is taken over the rows that hold more than the log. While another data node is counted, or whether one is
-// can't be read, it leaves that to an operator, and the line names both ways on. By then the logs that still begin at their
-// first record were read, so its database isn't empty.
+// then; no write is taken over the rows that hold more than the log. While another data node runs, one that started as the
+// snapshot was copied too, or whether one does can't be read, it leaves that to an operator, and the line names both ways
+// on. NODES THAT STOPPED LONG AGO DON'T KEEP IT, though the register has their rows until they are evicted. By then the logs
+// that still begin at their first record were read, so its database isn't empty.
 //
-// Mutations: go back beside another node; take a register that can't be read for one that names nobody; never go back;
-// go back where nothing is missing either.
+// Mutations: go back beside another node; take a listing that fails for one that names nobody; look for others only before
+// the copy; count the register's rows; never go back; go back where nothing is missing either.
 func TestANodeWithNobodyElseGoesBackToItsOwnSnapshot(t *testing.T) {
 	logs := captureLogs(t)
 	n := readsPastACopy(t, "beside")
-	e, back, register := withoutItsRows(t, n, false, true)
+	e, back, beside := withoutItsRows(t, n, false, true)
 	s, stream, tracker := e.core.Load().log, worklet.Domain{}.Stream().Name, worklet.Domain{}.Name()
 	waitUntil(t, 20*time.Second, "a log to be read from its first record", func() bool {
 		return slices.ContainsFunc(s.running(), func(r *runningLog) bool { return r.runner.Drained() && r.runner.Committed().Seq > 0 })
@@ -105,7 +138,7 @@ func TestANodeWithNobodyElseGoesBackToItsOwnSnapshot(t *testing.T) {
 		return out
 	}
 
-	// ANOTHER NODE IS COUNTED: the one that wrote what the copy holds.
+	// ANOTHER NODE RUNS.
 	if err := e.rejoin(t.Context(), s); !errors.Is(err, errNoDonor) || adoptions(t, back) != 0 {
 		t.Fatalf("beside another node it answers %v and adopted %d, want no donor and nothing", err, adoptions(t, back))
 	}
@@ -113,26 +146,56 @@ func TestANodeWithNobodyElseGoesBackToItsOwnSnapshot(t *testing.T) {
 	if len(kept) == 0 {
 		t.Fatal("beside another node nothing says why its own snapshot stays")
 	}
-	for _, way := range []string{"another node has a snapshot", "crewlet retention adopt-snapshot"} {
+	for _, way := range []string{"node-beside", "another node has a snapshot", "crewlet retention adopt-snapshot"} {
 		if why, _ := kept[len(kept)-1]["reason"].(string); !strings.Contains(why, way) {
 			t.Errorf("beside another node it says %q, want %q named", why, way)
 		}
 	}
 
-	// WHO IS COUNTED CAN'T BE READ, right as it asks.
-	register.alone.Store(true)
-	register.dark.Store(true)
-	s.recovering.Lock()
-	s.haltAppliers()
-	alone, err := e.goesBackAlone(t.Context(), s)
-	s.launchAppliers(s.run)
-	s.recovering.Unlock()
-	register.dark.Store(false)
-	if alone || err != nil || adoptions(t, back) != 0 {
-		t.Fatalf("with a register that can't be read it went back: %v (%v)", alone, err)
+	// WHO RUNS CAN'T BE LISTED, or a node starts while the snapshot is copied.
+	beside.stops(t)
+	starts := func() { beside.starts(t) }
+	for name, c := range map[string]struct {
+		before, after func()
+		says          string
+	}{
+		"no listing": {func() { beside.dark.Store(true) }, func() { beside.dark.Store(false) }, "couldn't be read"},
+		"one starts": {func() { back.Fleet.(*besideFleet).onHold.Store(&starts) }, func() { beside.stops(t) }, "node-beside"},
+	} {
+		c.before()
+		s.recovering.Lock()
+		s.haltAppliers()
+		outcome, err := e.goesBackAlone(t.Context(), s, joinNoDonor)
+		s.launchAppliers(s.run)
+		s.recovering.Unlock()
+		c.after()
+		if outcome != joinNoDonor || err != nil || adoptions(t, back) != 0 {
+			t.Fatalf("%s: it ends as %q (%v) and adopted %d, want no donor and nothing", name, outcome, err, adoptions(t, back))
+		}
+		if kept = said("statelog_own_snapshot_not_put_back"); !strings.Contains(kept[len(kept)-1]["reason"].(string), c.says) {
+			t.Errorf("%s: it says %q, want %q in it", name, kept[len(kept)-1]["reason"], c.says)
+		}
 	}
 
-	// NOBODY ELSE IS, and somebody writes all the while, first over rows that lack what the log removed.
+	// THE ROWS OF TWO NODES THAT STOPPED ARE STILL THERE.
+	rows, err := s.fleet.Positions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone := slices.IndexFunc(rows, func(row coord.NodePositions) bool { return row.NodeID != s.nodeID })
+	if gone < 0 {
+		t.Fatal("the premise: the register names no node but this one")
+	}
+	another := rows[gone]
+	another.NodeID = "node-longer-gone"
+	if err = s.fleet.PutPositions(t.Context(), another); err != nil {
+		t.Fatal(err)
+	}
+	if others, err := e.recipients(t.Context(), s); err != nil || others < 2 {
+		t.Fatalf("the premise: %d other node(s) counted (%v), want the two that stopped", others, err)
+	}
+
+	// NOBODY ELSE RUNS, and somebody writes all the while, first over rows that lack what the log removed.
 	s.publishPositions(t.Context())
 	health, err := s.health(t.Context(), s.Domain(tracker), s.readFloors(t.Context()))
 	if err != nil || health.Refusal(time.Now()) != statelog.RefuseBelowFloor {
@@ -243,5 +306,22 @@ func TestASnapshotItsLogLeftIsNotReplacedByAnEmptyNodes(t *testing.T) {
 	}
 	if now, have := newestSnapshot(s.snapshotDir); !have || !now.TakenAt.Equal(before.TakenAt) {
 		t.Errorf("the node holds the snapshot of %s, want the one of %s kept", now.TakenAt, before.TakenAt)
+	}
+}
+
+// A FAULT OF THE NODE'S OWN IN GOING BACK IS SAID AS ONE, as over a peer's snapshot: told that no donor is there, a person
+// looks for another node. Any other failure leaves what the join came to.
+//
+// Mutation: leave every failure at the join's own answer.
+func TestAFaultInGoingBackIsTheNodesOwn(t *testing.T) {
+	t.Parallel()
+	for err, want := range map[error]joinOutcome{
+		statelog.ErrEstateNotRestored:                 "",
+		statelog.ErrJoinerFault:                       joinUnable,
+		errors.New("the artefact hashes differently"): joinUnfit,
+	} {
+		if got := joinUnfit.afterOwn(fmt.Errorf("put back: %w", err)); got != want {
+			t.Errorf("a join left unfit whose way back fails by %v ends as %q, want %q", err, got, want)
+		}
 	}
 }

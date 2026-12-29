@@ -590,7 +590,7 @@ var errNoDonor = errors.New("engine: no peer could donate a usable snapshot")
 // errJoinUnable reports a runtime join that ended on a fault of this node's own
 // before anything was installed ([statelog.ErrJoinerFault]), which it wraps.
 // Retried like [errNoDonor]; separate so the retry's line says whose fault it was.
-var errJoinUnable = errors.New("engine: this node could not adopt a peer's " +
+var errJoinUnable = errors.New("engine: this node could not adopt a " +
 	"snapshot, for a fault of its own")
 
 // errKeptOut reports a runtime join that left this node its rows for what only they are
@@ -2769,10 +2769,7 @@ func (e *Engine) rejoin(ctx context.Context, s *stateLog) error {
 
 	outcome, need, err := e.join(ctx, s, s.openLogs())
 	if outcome == joinNoDonor || outcome == joinUnfit { // a donor that isn't ready yet will be, with nobody acting
-		var alone bool
-		if alone, err = e.goesBackAlone(ctx, s); alone {
-			outcome = joinAdopted
-		}
+		outcome, err = e.goesBackAlone(ctx, s, outcome)
 	}
 	switch {
 	case outcome != "":
