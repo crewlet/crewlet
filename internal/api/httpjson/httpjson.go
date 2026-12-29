@@ -788,6 +788,10 @@ const (
 	// did not answer for. 503 with a Retry-After: it clears when the store answers.
 	// The objects are the log's, never the body's.
 	CodeObjectsUnreachable Code = "objects_unreachable"
+	// CodeObjectsMoved is a backup that ran on as the company's files began to move
+	// to another object store. 503 with a Retry-After: the next one copies each file
+	// by itself.
+	CodeObjectsMoved Code = "objects_moved"
 	// CodeBackupRunning is a backup asked for while another runs here. 409.
 	CodeBackupRunning Code = "backup_running"
 	// CodeLimitReached is a write refused at a limit whatever runs the engine
@@ -1578,6 +1582,10 @@ var codes = map[Code]string{
 		"store did not answer for some of the company's files, so nothing in " +
 		"that directory counts as a backup. The hint says where to look; take " +
 		"the backup again once the store answers.",
+	CodeObjectsMoved: "The backup did not finish because the company's files " +
+		"began to move to another object store while it was taken, so nothing in " +
+		"that directory counts as a backup. Take it again: the next one copies " +
+		"each file by itself.",
 	CodeBackupRunning: "A backup is already running on this node. Take this " +
 		"one once it finishes.",
 	CodeLimitReached: "This would go past a limit set for this company. Make room " +

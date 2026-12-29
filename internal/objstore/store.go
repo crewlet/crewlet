@@ -588,12 +588,12 @@ func (s *Store) ReadAt(ctx context.Context, o Object, off, n int64) ([]byte, err
 // Stat answers what is held under k — for the collector's audit and the
 // backup, each of which checks that an object a required table names is
 // there.
-func (s *Store) Stat(ctx context.Context, k Key) (info Info, err error) {
-	err = s.wherever(ctx, func(p Place) (err error) { info, err = p.Backend.Stat(ctx, k.Name()); return err })
+func (s *Store) Stat(ctx context.Context, k Key) (Info, error) {
+	found, err := s.looks(ctx, k.Name())
 	if err != nil {
 		return Info{}, fmt.Errorf("objstore: stat %s: %w", k, err)
 	}
-	return info, nil
+	return found.info, nil
 }
 
 // Ranged reports whether the objects are in one backend, which can list a range

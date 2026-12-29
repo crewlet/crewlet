@@ -274,15 +274,15 @@ func TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads(t *testing.T) {
 	sealed, stamp := executordomain.BoxArchiveNeeds(), sandbox.MediaStampVersion
 	data := placement.Roles(placement.RoleData, placement.RoleSeats)
 	for name, tc := range map[string]struct {
-		stream  string
-		noStore bool
-		reader  []string
-		fleet   func(f *fleetAnswers)
-		sealed  bool
-		unknown bool
+		onBroker bool
+		noStore  bool
+		reader   []string
+		fleet    func(f *fleetAnswers)
+		sealed   bool
+		unknown  bool
 	}{
 		"in a bucket, every reader reading it": {reader: sealed, sealed: true},
-		"on the broker":                        {stream: "crewlet-objects", reader: sealed},
+		"on the broker":                        {onBroker: true, reader: sealed},
 		"with no object store":                 {noStore: true, reader: sealed},
 		"a reader that does not read it":       {reader: readsWithout(sealed...), unknown: true},
 		"the nodes' registers unread": {reader: sealed, unknown: true,
@@ -303,7 +303,11 @@ func TestABoxIsSealedOnlyIntoABucketEveryLogReaderReads(t *testing.T) {
 				tc.fleet(&answers)
 			}
 			e.backends.Fleet = answers
-			e.backends.objectsStream = tc.stream
+			in := aStore{bucketNamed("files"), memobj.New()}
+			if tc.onBroker {
+				in.is = config.StoreObjects{}
+			}
+			e.backends.Objects = filesIn(t, fleet, in)
 			e.router = &estate.Router{}
 			if tc.noStore {
 				e.objects = nil

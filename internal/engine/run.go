@@ -2362,7 +2362,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	// And the object store, over the opened backend: every node reads and
 	// writes files through it from boot, in any mode.
 	//nolint:govet // shadow: scoped to this block; see .golangci.yml
-	if err := e.startObjects(opts.Bootstrap.Store.Path); err != nil {
+	if err := e.startObjects(ctx, opts.Bootstrap.Store.Path); err != nil {
 		return nil, err
 	}
 	if opts.programs != nil {
@@ -3762,6 +3762,8 @@ func (e *Engine) teardown(ctx context.Context) {
 	// store a copy reads and whose broker a snapshot counts the fleet over and a
 	// backup lets its trim hold go on.
 	e.waitCopies(ctx)
+	// Once nothing reads or writes a file any more, as a backup's copy does.
+	e.stopFollowingObjects()
 	if e.ownsBackends {
 		e.backends.Close(ctx)
 	}
