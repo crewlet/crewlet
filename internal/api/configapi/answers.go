@@ -234,23 +234,10 @@ func (s *Service) References(ctx context.Context) ([]config.Reference, store.Rev
 // answer one question.
 func (s *Service) Reads(ctx context.Context, names []string) (map[string][]string, error) {
 	refs, _, err := s.References(ctx)
-	if errors.Is(err, ErrNoActiveRevision) {
-		return map[string][]string{}, nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, ErrNoActiveRevision) {
 		return nil, err
 	}
-	asked := make(map[string]bool, len(names))
-	for _, name := range names {
-		asked[name] = true
-	}
-	out := map[string][]string{}
-	for _, ref := range refs {
-		if asked[ref.Name] {
-			out[ref.Name] = append(out[ref.Name], ref.Path)
-		}
-	}
-	return out, nil
+	return config.ReadBy(refs, names), nil
 }
 
 // SetupKeys is each of names that is a key made for the setup of an integration

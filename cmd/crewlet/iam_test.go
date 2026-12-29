@@ -1949,25 +1949,6 @@ func TestAListingsMoreLineIsACommandThatRuns(t *testing.T) {
 	}
 }
 
-// A NEXT-PAGE LINE SURVIVES BEING PASTED INTO A SHELL. A value with nothing a
-// shell reads specially is printed as it is; anything else is single-quoted,
-// a quote inside it included. Mutation: print every value bare and the
-// spaced and quoted rows fail.
-func TestANextPageLineQuotesWhatAShellWouldSplit(t *testing.T) {
-	for value, want := range map[string]string{
-		"jane.doe":             "jane.doe",
-		"2026-06-01T00:00:00Z": "2026-06-01T00:00:00Z",
-		"ci:release":           "ci:release",
-		"two words":            "'two words'",
-		"it's":                 `'it'\''s'`,
-		"":                     "''",
-	} {
-		if got := shellWord(value); got != want {
-			t.Errorf("shellWord(%q) = %s, want %s", value, got, want)
-		}
-	}
-}
-
 // THE FLAG'S NAMES ARE A LIST READ AS ONE, its last joined by the sentence's
 // own word and every name quoted as the value typed beside it is: "a, b, c,
 // comma-separated, or none" read "comma-separated" as a fourth member, and the

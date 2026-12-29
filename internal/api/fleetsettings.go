@@ -25,7 +25,8 @@ import (
 // THE SETTINGS THERE ARE, AND WHAT THE WHOLE FLEET HAS ONE VALUE OF, changed through whichever node takes the request:
 // PATCH /fleet/settings with `{"settings": {…}}`, a JSON merge patch (RFC 7396) shaped like a node's settings file. No file
 // changes and nothing restarts: the change is one record, which the running streams are brought to
-// ([engine.FleetSettings]), and GET says how far they are. So nobody confirms a node, and there is nothing to force.
+// ([engine.FleetSettings]), and GET says how far they are. So nobody confirms a node, and there is nothing to force. WHERE THE
+// COMPANY'S FILES ARE is a person's to say ([App.trusts]), as what a node trusts is.
 // `dry_run=true` judges it and makes nothing of it, and If-Match names the `fleet.tag` that it was made from; `crewlet
 // fleet set` without a node is a client.
 
@@ -43,6 +44,8 @@ type FleetSettings struct {
 	// couldn't be read; the settings there are don't wait for it.
 	Fleet      *FleetSettingsSet `json:"fleet"`
 	FleetError string            `json:"fleet_error,omitempty"`
+	// Files is where the company's files are, which some of the settings say, and how far they have come. Null as Fleet is.
+	Files *engine.FilesSaid `json:"files"`
 }
 
 // FleetSetting is one of them, with what the fleet has where it has one value of it.
@@ -80,7 +83,7 @@ func (a *App) serveSettingsThereAre(w http.ResponseWriter, r *http.Request) {
 		answer.FleetError = httpjson.Sentence(fleetSettingsUnread)
 	} else {
 		w.Header().Set("ETag", strconv.Quote(said.Tag))
-		answer.Fleet = &FleetSettingsSet{Tag: said.Tag, By: said.By}
+		answer.Fleet, answer.Files = &FleetSettingsSet{Tag: said.Tag, By: said.By}, &said.Files
 		if !said.At.IsZero() {
 			answer.Fleet.At = &said.At
 		}
@@ -110,8 +113,9 @@ type FleetSettingsChanged struct {
 	// Changed is whether a setting comes to hold something else. Without one nothing is written.
 	Changed bool                 `json:"changed"`
 	Moves   []config.SettingMove `json:"moves"`
-	// Deletes is what goes for good by it, in a sentence, "" for nothing.
+	// Deletes is what goes for good by it, in a sentence, and Files what becomes of the company's files, "" for nothing.
 	Deletes  string                  `json:"deletes"`
+	Files    string                  `json:"files"`
 	Warnings []config.CheckedWarning `json:"warnings"`
 	// Tag names what the fleet has set from then on, as GET's `fleet.tag` does.
 	Tag string `json:"tag"`
@@ -127,10 +131,11 @@ func (a *App) changeFleetSettings(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	change.By = iam.ActorFor(caller)
+	trusted := a.trusts(r.Context(), caller)
+	change.By, change.Trusted = iam.ActorFor(caller), trusted.Allowed
 	// WithoutCancel: what became of a write that nobody waits for any more is told by the record alone.
 	out, err := a.fleetSettings.Change(context.WithoutCancel(r.Context()), change)
-	refusal := renderFleetSettingsRefusal(err)
+	refusal := renderFleetSettingsRefusal(err, trusted)
 	if !change.Check && (err != nil || len(out.Moves) > 0) {
 		a.auditFleetSettings(r, change.By, settings, out.Moves, err, refusal)
 	}
@@ -147,7 +152,7 @@ func (a *App) changeFleetSettings(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusAccepted
 	}
 	writeJSON(w, status, FleetSettingsChanged{Changed: len(out.Moves) > 0, Moves: out.Moves, Deletes: out.Deletes,
-		Warnings: out.Warnings, Tag: out.Tag})
+		Files: out.Files, Warnings: out.Warnings, Tag: out.Tag})
 }
 
 // fleetSettingsAskedOf is what r asks to change in what the whole fleet has, less who asks, and the path of each setting it
@@ -168,10 +173,12 @@ func fleetSettingsAskedOf(w http.ResponseWriter, r *http.Request) (change engine
 	return change, config.SettingsNamed(patch), true
 }
 
-// renderFleetSettingsRefusal renders err, for which the fleet's settings weren't changed.
-func renderFleetSettingsRefusal(err error) FleetRefusal {
+// renderFleetSettingsRefusal renders err, for which the fleet's settings weren't changed. trusted is what was decided of whoever asks
+// about what only a person changes.
+func renderFleetSettingsRefusal(err error, trusted authz.Decision) FleetRefusal {
 	var invalid *engine.SettingsInvalid
 	var own *config.NodeSettingError
+	var persons *engine.PersonOnly
 	var rests *engine.CopiesRestedOn
 	switch {
 	case err == nil:
@@ -186,6 +193,11 @@ func renderFleetSettingsRefusal(err error) FleetRefusal {
 			"leave that out, or change it on one node after another, each by its own PATCH /fleet/settings/{node}")
 		out.Fields["settings"] = own.Paths
 		return out
+	case errors.As(err, &persons):
+		return renderPersonOnly(persons, trusted, func(settings string) string {
+			return "only an administrator signed in as themselves says where the company's files are, and this would change " + settings +
+				"; confirm who you are and send it again, or leave that out"
+		})
 	case errors.As(err, &rests):
 		out := refusedFor(http.StatusConflict, httpjson.CodeFleetSettingsNeeded, rests.Why(),
 			"set `stream.sync: always` on each of them first, or keep that many copies")
