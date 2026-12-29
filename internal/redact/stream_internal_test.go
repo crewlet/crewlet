@@ -393,6 +393,7 @@ func ruleSample(t *testing.T, rule rule) string {
 	t.Helper()
 	for _, s := range []string{
 		"crewlet_rt1.Tq0d_8-x.subj.1792927401." + strings.Repeat("S", 43),
+		"cwl_pat_019948a2-7c1e-7000-8000-0123456789ab_17_" + strings.Repeat("a", 100),
 		"ya29." + strings.Repeat("a", 100),
 		"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0." + strings.Repeat("a", 100),
 		"1//0g" + strings.Repeat("a", 100), "GOCSPX-" + strings.Repeat("a", 100),

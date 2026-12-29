@@ -119,8 +119,9 @@ func TestARunOfAWSKeyIDsIsCopiedWhole(t *testing.T) {
 	}, false}.heldInItsRoom(t)
 }
 
-// pastTheCopy is a run's length 4 MiB past the most a copy holds.
-func pastTheCopy() int { return int(textCopyMaxBytes()) + 4<<20 }
+// pastTheCopy is a run's length 4 MiB past the most a copy holds, in the groups of four that
+// base64 comes in: one letter more, and no run is a payload to list.
+func pastTheCopy() int { return (int(textCopyMaxBytes()) + 4<<20) &^ 3 }
 
 // copiedRun is a run of a unit kept as text, and whether a stage stalls on it.
 type copiedRun struct {
