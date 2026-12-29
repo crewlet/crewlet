@@ -783,6 +783,10 @@ func (mediaFleet) Positions(context.Context) ([]coord.NodePositions, error) {
 	return nil, errListedApart
 }
 
+func (mediaFleet) ReadablePositions(context.Context) ([]coord.NodePositions, []string, error) {
+	return nil, nil, errListedApart
+}
+
 func (mediaFleet) NodeRemovals(context.Context) ([]coord.NodeRemoval, error) {
 	return nil, errListedApart
 }

@@ -672,3 +672,33 @@ func TestARowThatCantBeReadIsSaidOnceUntilItReads(t *testing.T) {
 		said("once it reads", round, round)
 	}
 }
+
+// EMAIL GOES ON BESIDE A ROW THAT CAN'T BE READ, and that row's last word still counts: a record that it alone named, and
+// that the log lost, stops email as if the row read.
+//
+// Mutations: hand the look the row as an error; go by the rows that read alone.
+func TestEmailGoesOnBesideARowThatCantBeRead(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNodeOf(t, emailSettingsDoc(50))
+	b := benchOf(t, e)
+	b.goesOn(1)
+	unreadRow(t, e.backends, "node-c", true)
+	b.beat(false)
+	if !b.takes(2) {
+		t.Fatalf("beside a row that can't be read, no email is written: %v", b.refused)
+	}
+	b.leftAlone("beside a row that can't be read")
+
+	// READ WITHOUT A LOOK, since a look that finds the loss remembers it whatever the row says later.
+	b.loses()
+	if _, err := b.s.readRegister(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	unreadRow(t, e.backends, "node-b", true)
+	b.beat(false)
+	if stop := b.stop(); stop.By != engineActor {
+		t.Fatalf("a record that the log lost, by the last word of a row that can't be read now, stops nothing: %+v", stop)
+	}
+	b.replaced() // or the log itself goes on refusing writes over that record
+	b.goesOn(3)
+}
