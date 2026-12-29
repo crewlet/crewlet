@@ -48,12 +48,24 @@ func inLetters(unseen string) string {
 	}, unseen), maxOrder)
 }
 
-// unseenIn is how many signs of a text nobody sees though they leave, by what needs them, or nothing.
+// unseenIn is how many signs of a text nobody sees though they leave, by what needs them, or nothing. IN
+// HOW MANY WORDS an alphabet has them is told too: only that shows whether they are too many, and a model
+// that has to count the words itself lets a text pass that has one behind every letter.
 func unseenIn(text string) string {
 	var in []string
 	needed := mailtext.UnseenIn(text).Needed
 	for _, by := range slices.Sorted(maps.Keys(needed)) {
-		in = append(in, fmt.Sprintf("%d in %s", needed[by], by))
+		if by == mailtext.Emoji {
+			in = append(in, fmt.Sprintf("%d in emoji", needed[by]))
+			continue
+		}
+		words, its := 0, func(c rune) bool { return unicode.Is(unicode.Scripts[by], c) }
+		for word := range strings.FieldsSeq(text) {
+			if strings.ContainsFunc(word, its) {
+				words++
+			}
+		}
+		in = append(in, fmt.Sprintf("%d in %s letters (words: %d)", needed[by], by, words))
 	}
 	return strings.Join(in, ", ")
 }

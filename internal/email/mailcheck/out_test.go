@@ -644,6 +644,32 @@ func TestSignsThatNobodySeesHideNothing(t *testing.T) {
 	}
 }
 
+// WHAT LEAVES UNSEEN IS TOLD WITH THE WORDS THAT IT STANDS IN, by the letters that need it: a few of
+// those signs are how Persian is written, and one behind every letter is a message to somebody. Of a text
+// without them nothing is said, and what was taken out is told above the email and not here.
+//
+// Mutation: leave the subject out, count the words of all letters, or tell the number alone.
+func TestTheCheckIsToldOfEverySignThatLeavesUnseen(t *testing.T) {
+	t.Parallel()
+	const persian = "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645" // I want, with one sign in it
+	hidden := strings.Join(strings.Split("\u0686\u0634\u0645", ""), "\u200c")
+	for _, c := range []struct{ subject, text, want string }{
+		{"", "Hello Tom,\n\nyes.", ""},
+		{"", "He\u200bllo", ""},
+		{"", persian + " Tom \u0633\u0644\u0627\u0645\n" + persian, "2 in Arabic letters (words: 3)"},
+		{persian, "Hello", "1 in Arabic letters (words: 1)"},
+		{"", hidden + " " + hidden, "4 in Arabic letters (words: 2)"},
+		{"", "\u2764\ufe0f \U0001f469\u200d\U0001f467 " + persian, "1 in Arabic letters (words: 1), 2 in emoji"},
+	} {
+		l := written(t, email.WhoOutsider, c.text)
+		l.Subject = c.subject
+		_, told, _ := strings.Cut(mailcheck.QuestionOut(token, l, "").User, "- Signs that nobody sees leave with it: ")
+		if told, _, _ = strings.Cut(told, ".\n"); told != c.want {
+			t.Errorf("of %+q and %+q the check is told %q, want %q", c.subject, c.text, told, c.want)
+		}
+	}
+}
+
 // ONLY THE ENGINE WRITES A REMARK. The agent has seen some in the email it answers, and a
 // page can have one, and none of theirs says that a number has a source.
 func TestNobodyElseWritesARemark(t *testing.T) {

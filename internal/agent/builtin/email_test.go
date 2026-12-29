@@ -1144,7 +1144,7 @@ func TestTheTextThatIsCheckedIsTheTextThatLeaves(t *testing.T) {
 		"blanks of other kinds":            {"Plan\u00a0B costs\u20091\u202f299 euros", "Plan B costs 1 299 euros", "", ""},
 		"blanks at the end of a line":      {"one \t \ntwo\u00a0\n\n", "one\ntwo", "", ""},
 		"signs that nobody sees":           {"It costs 5\u200b0 euros.\U000e0068\U000e0069 =\ufe0f=\u200d=", "It costs 50 euros. ===", "\u200b\U000e0068\U000e0069\ufe0f\u200d", ""},
-		"signs that an alphabet needs":     {"می\u200cخواهم 👩\u200d👧 ❤\ufe0f", "می\u200cخواهم 👩\u200d👧 ❤\ufe0f", "", "leave with it: 1 in Arabic, 2 in emoji."},
+		"signs that an alphabet needs":     {"می\u200cخواهم 👩\u200d👧 ❤\ufe0f", "می\u200cخواهم 👩\u200d👧 ❤\ufe0f", "", "leave with it: 1 in Arabic letters (words: 1), 2 in emoji."},
 		"a tab, and blanks before a word":  {"a:\n\t1\n  2", "a:\n\t1\n  2", "", ""},
 		"what is no character of any text": {"a\xffb", "a\ufffdb", "", ""},
 	} {

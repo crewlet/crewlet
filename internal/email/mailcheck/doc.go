@@ -87,7 +87,8 @@
 // marks and for nobody who opens the email, so all of a question is without them. The check is told of
 // all that the agent wrote: how many were taken out of its text and what they say ([email.Body]), since
 // they can carry a list of customers past everybody's eyes, and how many leave with it because an
-// alphabet or an emoji needs them. A choice of the agent's is in those too, and only their number shows it.
+// alphabet or an emoji needs them. A choice of the agent's is in those too, and only their number beside
+// that of the words shows it. A model doesn't count the words, so the engine does.
 //
 // A question holds 30 KB of what the agent read ([Passages]), a piece of each text before a
 // second one of any: a page can be made to look like the email, and would crowd out the one
