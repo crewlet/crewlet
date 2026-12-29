@@ -25,6 +25,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/providers/llm"
+	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
@@ -205,10 +206,11 @@ func TestAnOperatorHearsWhatHoldsEmailUpBehindAShutDoor(t *testing.T) {
 
 // WHERE NO SERVER WORKS ON EMAILS ONE THAT SHOULD SAYS THAT THEY WAIT, and what keeps it from them. It is
 // silent beside a server that works, which says itself what waits there, and where the name of email leads
-// to another one, which says this of itself. What it said stands while the others can't be read.
+// to another one and not here, which says this of itself. What it said stands while the others can't be
+// read. A node without the role is meant to do nothing, and doesn't even ask.
 //
-// Mutation: say it beside a server at work, or though another one is meant to; fall silent or begin anew
-// where the others can't be read.
+// Mutation: say it beside a server at work, though another one is meant to, or without the role; have two
+// that are meant to each leave it to the other; fall silent or begin anew where the others can't be read.
 func TestWhatNoServerWorksOnIsHeard(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -248,10 +250,19 @@ func TestWhatNoServerWorksOnIsHeard(t *testing.T) {
 		hears("once they can be", 1, nil, "37m")
 		hears("beside a server that works", 2, &coord.MailStatus{Carries: 1, State: coord.MailShut, Works: true}, "")
 		hears("half an hour after that one was seen last", 34, nil, "33m")
+		meant := &coord.MailStatus{Carries: 1, State: coord.MailShut, Tests: []coord.MailTest{{Name: emailAddressTest, Answer: coord.MailYes}}}
+		hears("beside a server that the name leads to as well", 2, meant, "35m")
 		address.says(coord.MailNo)
-		hears("beside a server that the name leads to", 2, &coord.MailStatus{Carries: 1, State: coord.MailShut,
-			Tests: []coord.MailTest{{Name: emailAddressTest, Answer: coord.MailYes}}}, "")
+		hears("beside the one server that the name leads to", 2, meant, "")
 		hears("with no server that it leads to", 34, nil, "33m")
+
+		others.fail.Store(true)
+		seats := readyEmailNode(t, s.fleet, "node-c", s.e.Company())
+		seats.profile = placement.NodeProfile{Roles: placement.RoleSet{placement.RoleSeats: {}}}
+		seats.email.book, seats.backends.Coord = s.book, others
+		if err := seats.emailIdleWorker(seats.emailLanes).run(t.Context(), t.Context()); err != nil || len(seats.email.backlog.lanes) != 0 {
+			t.Errorf("a node without the role asks for the others (%v), and says %+v", err, seats.email.backlog.lanes)
+		}
 	})
 }
 

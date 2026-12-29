@@ -165,11 +165,11 @@ type emailIdle struct {
 	idle   []*emailLaneAtWork
 }
 
-// run measures what waits, unless a loop says it: its own, or another server's.
+// run measures what waits, unless that is said by a loop, this server's or another's, or not for this node
+// to say.
 func (w *emailIdle) run(ctx, _ context.Context) error {
 	e := w.engine
-	if e.emailWorks() {
-		w.idle = nil
+	if !e.mailServer() || e.emailWorks() {
 		return nil
 	}
 	own := e.mailStatus()
@@ -177,7 +177,7 @@ func (w *emailIdle) run(ctx, _ context.Context) error {
 	switch {
 	case err != nil: // Nothing is known that wasn't, so what was said stands.
 		return fmt.Errorf("whether another server works on the company's emails can't be read: %w", err)
-	case !e.mailServer(), others.work, others.sayFor(own):
+	case others.work, others.sayFor(own):
 		w.hush()
 		return nil
 	}

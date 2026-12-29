@@ -110,12 +110,7 @@ func (e *Engine) emailLanes(book allEmails) []emailLane {
 // emailLoopWorker is the worker that walks lanes.
 func (e *Engine) emailLoopWorker(lanes func(book allEmails) []emailLane) emailWorker {
 	w := &emailWalk{engine: e, lanes: lanes}
-	return emailWorker{name: "loop", need: emailNeedsSafe, run: w.run, stop: func(ctx context.Context) {
-		if e.emailWorks() { // so email is off, as in [Engine.emailDoorWorker]
-			e.forgetEmailTests(ctx)
-		}
-		w.stop(ctx)
-	}}
+	return emailWorker{name: "loop", need: emailNeedsSafe, run: w.run, stop: w.stop}
 }
 
 // emailWalk is the loop at work. Its lanes begin with the first run and end with the stop.

@@ -1285,10 +1285,12 @@ func TestAnEmailThatComesDuringALookIsSeenAtOnce(t *testing.T) {
 // A NODE'S OWN WORKERS HAND AN EMAIL OVER, as they stand in its list: no test of the loop alone
 // says that a node runs it. They do so once the work on emails is safe there (ADR-0012), though a
 // model that can't be asked keeps the door shut. Until then the email waits, and an operator hears
-// after half an hour that it does, with what the test says that keeps the loop from running.
+// after half an hour that it does, with what the test says that keeps the loop from running. From then
+// on the loop says itself what waits, and nothing else does.
 //
 // Mutation: leave the loop, or what speaks while there is none, out of the list of workers, have
-// the loop need an open door, or email alone, or name the test that keeps the door shut.
+// the loop need an open door, or email alone, name the test that keeps the door shut, or have what
+// speaks while there is no loop go by the door.
 func TestANodesOwnWorkersHandAnEmailOverOnceThatIsSafe(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1322,6 +1324,16 @@ func TestANodesOwnWorkersHandAnEmailOverOnceThatIsSafe(t *testing.T) {
 		time.Sleep(emailEvery)
 		if _, detail := s.reads(); detail != "" {
 			t.Errorf("a minute later an operator hears %q", detail)
+		}
+
+		s.handed.refuse(true)
+		s.takes(email.WhoPerson, "ben")
+		time.Sleep(32 * time.Minute)
+		if err := s.e.emailIdleWorker(s.e.emailLanes).run(t.Context(), t.Context()); err != nil {
+			t.Error(err)
+		}
+		if _, detail := s.reads(); !strings.Contains(detail, "the broker is away") {
+			t.Errorf("behind the shut door the loop fails, and an operator hears %q", detail)
 		}
 	})
 }
