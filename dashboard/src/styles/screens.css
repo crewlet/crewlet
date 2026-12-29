@@ -6490,6 +6490,10 @@ ul.md-tasks > li > input[type="checkbox"] {
   bottom: 0;
   margin: 0;
 }
+/* A prompt's foot has no band: over the place, or its focused button's ring is cut. */
+.crewlet-modal--prompt .crewlet-modal__footer {
+  position: relative;
+}
 /* No band on the foot while nothing is said, whatever would say it. */
 .modal-outcome:not(:has(> :not(:empty))) {
   display: none;

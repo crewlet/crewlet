@@ -191,6 +191,38 @@ test.each([
   }
 });
 
+/** The colour that the window shows at each point. */
+async function shownAt(...points: [x: number, y: number][]): Promise<string[]> {
+  const image = new Image();
+  image.src = `data:image/png;base64,${await page.screenshot({ save: false })}`;
+  await image.decode();
+  const canvas = Object.assign(document.createElement("canvas"), {
+    width: innerWidth,
+    height: innerHeight,
+  });
+  const drawn = canvas.getContext("2d")!;
+  drawn.drawImage(image, 0, 0, innerWidth, innerHeight);
+  return points.map(([x, y]) => String(drawn.getImageData(x, y, 1, 1).data));
+}
+
+// A PROMPT'S FOOT HAS NO BAND, so the place ends where its buttons begin. Mutation: leave the
+// foot under the place, and the ring of the focused button is cut along its top.
+test("the place covers nothing of the ring of a confirmation's focused button", async () => {
+  await page.viewport(390, 740);
+  const { foot } = draw(confirmation("prompt"));
+  // IT RISES AS IT OPENS, the button with it.
+  await Promise.all(document.getAnimations().map((opening) => opening.finished));
+  const focused = foot.querySelector(":focus-visible")!.getBoundingClientRect();
+  const x = focused.left + focused.width / 2;
+  const [over, under, beyond] = await shownAt(
+    [x, focused.top - 3],
+    [x, focused.bottom + 3],
+    [x, focused.bottom + 12],
+  );
+  expect(over).toBe(under);
+  expect(over).not.toBe(beyond);
+});
+
 test("a dialog keeps no place for what its press came to while that says nothing", () => {
   expect(draw(dialog({ stackBody: true }, <div role="status" />)).place.offsetHeight).toBe(0);
   flushSync(() => root!.unmount());
