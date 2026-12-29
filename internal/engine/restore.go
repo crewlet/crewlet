@@ -767,7 +767,7 @@ func streamsToReplace(ctx context.Context, broker *jetstream.Coordination, m bac
 func logsRestored(ctx context.Context, broker *jetstream.Coordination, m backup.Manifest) error {
 	var missing []string
 	for log := range m.Domains {
-		_, err := jsprovision.LookupStream(ctx, broker.JetStream(), log)
+		_, err := jsapi.SettingsOf(ctx, jsprovision.Clustered(true).Timing(), broker.JetStream(), log)
 		switch {
 		case errors.Is(err, natsjs.ErrStreamNotFound):
 			missing = append(missing, log)
