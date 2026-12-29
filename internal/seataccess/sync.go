@@ -699,10 +699,10 @@ func (s *syncer) looked(rec *Record, lane Lane, want Desired, have Observed, ste
 		f, kind = s.offByHand(lane, want, have, steps), integration.FindingIdentityFailed
 	}
 	failed := lr.Sync != nil && lr.Sync.Error != nil
-	if failed && f == nil && len(steps) == 0 && !lr.Settling.active(s.fleet) &&
-		(want.Enabled && have.Enabled || lr.Sync.Error.Step == VerbObserve) {
+	if failed && f == nil && len(steps) == 0 && !lr.Settling.active(s.fleet) && lr.Sync.Error.visible() {
 		// MENDED AT THE VENDOR, which is what somebody who asks for a look wants to
-		// know: the lane is as the document asks, so nothing of the failure is left.
+		// know: the lane is as the document asks, on or off, so nothing of the failure
+		// is left. While a step is, the sync that stopped has not been made good.
 		lr.Sync, failed = &SyncResult{At: lr.Sync.At, Outcome: OutcomeOK, Steps: []StepOutcome{}}, false
 	}
 	rec.Lanes[lane] = lr
@@ -717,6 +717,12 @@ func (s *syncer) looked(rec *Record, lane Lane, want Desired, have Observed, ste
 		s.report.Findings = append(s.report.Findings, s.seatFinding(kind, rec.Handle, lane, f, false))
 	}
 }
+
+// visible reports a failure whose end the vendor shows. Taking a credential back is
+// over only once its sealed value is cleared too, which nothing the vendor shows tells:
+// silence there would call done what may not be, so it stays until a writing sync has
+// cleared the value.
+func (f *Failure) visible() bool { return f.Step != VerbRevoke && f.Step != VerbRemove }
 
 // offByHand is the failure of a lane that is on and whose account somebody else turned
 // off (D3), which the plan leaves off for a person to decide, or nil.

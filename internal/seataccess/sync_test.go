@@ -550,6 +550,69 @@ func TestALookSeesWhatWasMendedAtTheVendor(t *testing.T) {
 	}
 }
 
+// AN AGENT THAT IS OFF is mended at the vendor as one that is on is: what was refused is
+// over once nothing is left to do there. What stays is a credential that could not be
+// taken back, whose sealed value no vendor shows, until a writing sync has cleared it.
+//
+// Mutation: ask that the lane is on, and the first two stay refused; count every failure as
+// one the vendor shows, and the last two are called done with the key still sealed.
+func TestALookSeesWhatWasMendedForAnAgentThatIsOff(t *testing.T) {
+	t.Parallel()
+	on := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
+	off := company(&config.RoleConnection{Enabled: no(), Level: "a"})
+	refusal := &seataccess.Refusal{Said: "Only an owner may", Remedy: "Do it there", Actor: seataccess.ByYou}
+	for name, tc := range map[string]struct {
+		breaks func(t *testing.T, h *harness)
+		stays  bool
+	}{
+		"an account that was not turned off is deleted there": {func(t *testing.T, h *harness) {
+			h.sync(t, on, nil)
+			h.v.Refuse[seataccess.OpDisable] = refusal
+			h.sync(t, off, nil)
+			h.v.Delete("sre")
+		}, false},
+		"an account that was never made is not wanted now": {func(t *testing.T, h *harness) {
+			h.v.Refuse[seataccess.OpCreate] = refusal
+			h.sync(t, on, nil)
+		}, false},
+		"a key that was not taken back, its account deleted there": {func(t *testing.T, h *harness) {
+			h.sync(t, on, nil)
+			h.v.Refuse[seataccess.OpRevoke] = refusal
+			h.sync(t, off, nil)
+			h.v.Delete("sre")
+		}, true},
+		"a sealed key that was not cleared": {func(t *testing.T, h *harness) {
+			h.sync(t, on, nil)
+			h.v.Delete("sre")
+			h.sink.FailForget = errors.New("store unavailable")
+			h.sync(t, off, nil)
+			h.sink.FailForget = nil
+		}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness()
+			tc.breaks(t, h)
+			if got := h.record(t).Lanes[robots].Sync; got.Outcome != seataccess.OutcomeFailed {
+				t.Fatalf("the writing sync ended as %+v, want a failure", got)
+			}
+			if got := h.look(t, off); (len(got) != 0) != tc.stays {
+				t.Errorf("a look says %+v, want something: %t", got, tc.stays)
+			}
+			if got := h.record(t).Lanes[robots].Sync.Outcome == seataccess.OutcomeFailed; got != tc.stays {
+				t.Errorf("the row reads refused: %t, want %t", got, tc.stays)
+			}
+			h.sync(t, off, nil)
+			if _, sealed := h.sink.Held("ROBOTS_APP_KEY_SRE"); sealed {
+				t.Error("the sync after the look left the key sealed")
+			}
+			if got := h.look(t, off); len(got) != 0 {
+				t.Errorf("a look says %+v once the key is cleared", got)
+			}
+		})
+	}
+}
+
 // A LOOK CLOSES NO RECORD, since it clears no sealed value: the next writing sync still
 // finds the dead key of an account that is gone, whether its agent is off or has left.
 //
@@ -574,6 +637,50 @@ func TestALookLeavesADeadKeyToTheNextSync(t *testing.T) {
 			h.sync(t, c, nil)
 			if !slices.Contains(h.sink.Forgotten, "ROBOTS_APP_KEY_SRE") {
 				t.Errorf("forgotten = %v, want the dead key cleared by the sync after the look", h.sink.Forgotten)
+			}
+		})
+	}
+}
+
+// A LOOK BETWEEN TWO SYNCS IS ONE MORE PASS OF THE SAME WAIT: the integration's phase, who
+// it waits for and when it is asked next are what a writing sync in the look's place leaves.
+//
+// Mutation: have a look say nothing of the agent, and it reads as ready until the next sync,
+// whose wait then begins anew.
+func TestALookBetweenTwoSyncsKeepsTheIntegrationsWait(t *testing.T) {
+	t.Parallel()
+	on := company(&config.RoleConnection{Enabled: yes(), Level: "a"})
+	for name, set := range map[string]func(*harness){
+		"it waits for a person": func(h *harness) {
+			h.v.Wait[seataccess.OpCreate] = &seataccess.Waiting{Detail: "Fill in its key"}
+		},
+		"the vendor refused it": func(h *harness) {
+			h.v.Refuse[seataccess.OpCreate] = &seataccess.Refusal{Said: "No seats left", Actor: seataccess.ByYou}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			passes := func(second func(h *harness) []integration.Finding) (states []integration.State, waits []time.Duration) {
+				h := newHarness()
+				set(h)
+				write := func(h *harness) []integration.Finding { return h.sync(t, on, nil).Findings }
+				var state integration.State
+				for _, pass := range []func(*harness) []integration.Finding{write, second, write} {
+					state, _ = integration.Observe(state, robotsKind, pass(h), nil, at)
+					states = append(states, state)
+					waits = append(waits, integration.DefaultSchedule.Next(state.Report, state.Attempts))
+				}
+				return states, waits
+			}
+			looked, waits := passes(func(h *harness) []integration.Finding { return h.look(t, on) })
+			synced, want := passes(func(h *harness) []integration.Finding { return h.sync(t, on, nil).Findings })
+			for i, state := range looked {
+				if state.Report.Phase == integration.PhaseReady {
+					t.Errorf("after pass %d the integration is ready while its agent waits", i+1)
+				}
+			}
+			if !reflect.DeepEqual(looked, synced) || !slices.Equal(waits, want) {
+				t.Errorf("with a look between: %+v, waits %v\nwith syncs alone: %+v, waits %v", looked, waits, synced, want)
 			}
 		})
 	}
