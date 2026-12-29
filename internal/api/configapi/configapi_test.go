@@ -30,6 +30,7 @@ import (
 	"github.com/crewlet/crewlet/internal/fleetsecrets"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/queue/topics"
 	"github.com/crewlet/crewlet/internal/secrets"
 	"github.com/crewlet/crewlet/internal/store"
@@ -42,7 +43,8 @@ var pinned = time.Date(2026, 8, 23, 15, 0, 0, 0, time.UTC)
 // outcome names as holding the revision it stored.
 const thisNode = "core-1"
 
-// The webhook signing secrets the fixture company carries.
+// The keys of the desk that the fixture company is connected to: the one it carries, and
+// the one that follows it.
 const (
 	signingSecret        = "whsec_YS1maXh0dXJlLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="
 	rotatedSigningSecret = "whsec_YS1yb3RhdGVkLXNpZ25pbmcta2V5LW9mLTMyYnl0ZXM="
@@ -66,10 +68,13 @@ providers:
         token: sk-literal
         credential_bundle: "${ROTATED}"
 integrations:
-  jira:
-    url: https://acme.atlassian.net
-    token: ` + signingSecret + `
-`
+  desk:
+    settings:
+      url: https://desk.acme.example
+      key: ` + signingSecret + "\n" + moduletest.Installed
+
+// deskPackage is what the nodes of these tests have of the modules a company names.
+var deskPackage = moduletest.Packages{moduletest.Digest: moduletest.Desk}
 
 // surface is the service plus everything a test needs to look at.
 type surface struct {
@@ -174,7 +179,7 @@ func newSurfaceWith(t *testing.T, mutate func(*configapi.Options)) *surface {
 		plane: fleet, grants: iam.AllGrants, secrets: fleetsecrets.New(fleet, cipher),
 		oauth: &fakeGrants{},
 	}
-	opts := configapi.Options{Clock: fleettime.New(nil, nil),
+	opts := configapi.Options{Clock: fleettime.New(nil, nil), Modules: deskPackage,
 		Store: db, Plane: s.plane, Cipher: cipher, Secrets: s.secrets, Grants: s.oauth,
 		Holders: s.holders, Node: thisNode,
 		Now: func() time.Time { return pinned },
@@ -290,11 +295,7 @@ func (s *surface) seedUnsealed(t *testing.T, doc string) string {
 // companyJSON is an authored document as the bytes a revision stores.
 func companyJSON(t *testing.T, doc string) []byte {
 	t.Helper()
-	cfg, err := config.ParseCompany([]byte(doc))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	document, err := json.Marshal(cfg)
+	document, err := json.Marshal(companyFrom(t, doc))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -768,8 +769,8 @@ func TestAMaskedDocumentCanBeSentBack(t *testing.T) {
 	if got := stored.Providers.LLM["zulu"].Auth.Token; got != "sk-literal" {
 		t.Errorf("token = %q, want the one the previous revision held", got)
 	}
-	if got := stored.Integrations.Jira.Token; got != signingSecret {
-		t.Errorf("signing secret = %q", got)
+	if got := stored.Integrations.Connections["desk"].Settings["key"]; got != signingSecret {
+		t.Errorf("the desk's key = %q", got)
 	}
 }
 
@@ -1958,7 +1959,8 @@ func TestAReloadIsHeldToTheRevisionItWasDecidedOn(t *testing.T) {
 // GET /config/references answers which fields name a ${VAR}, which is what an
 // operator needs before they remove a credential. The fixture's `${ROTATED}`
 // sits in the same auth block as a literal token, so the route has to report
-// the reference and only the reference.
+// the reference and only the reference, beside the variable that the desk reads
+// with no field naming it.
 func TestReferencesReportsEveryPathThatNamesAVariable(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t, companyDoc)
@@ -1974,7 +1976,8 @@ func TestReferencesReportsEveryPathThatNamesAVariable(t *testing.T) {
 		row, _ := entry.(map[string]any)
 		got[fmt.Sprint(row["path"])] = fmt.Sprint(row["name"])
 	}
-	want := map[string]string{"providers.llm.zulu.auth.credential_bundle": "ROTATED"}
+	want := map[string]string{"providers.llm.zulu.auth.credential_bundle": "ROTATED",
+		"integrations.desk": "MODULE_DESK__TEAM"}
 	if len(got) != len(want) {
 		t.Fatalf("references = %v, want %v", got, want)
 	}

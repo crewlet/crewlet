@@ -241,7 +241,7 @@ func TestOnlyAVisitReadsItsSourcesMissesByItsKey(t *testing.T) {
 	src := &fakeSource{}
 	src.set(world(t, t0, originA), nil)
 	company := &config.Company{Name: "acme"}
-	company.Integrations.Jira = &config.Jira{URL: "https://acme.atlassian.net"}
+	company.Integrations.Connections = map[string]config.Connection{"tickets": {}}
 	clock := t0
 	w, err := collect.New(collect.Options{Sources: []collect.Source{src}, Store: store, Log: newFakeLog(),
 		Input:    func(context.Context) (collect.Input, bool) { return collect.Input{Config: company}, true },
@@ -259,7 +259,7 @@ func TestOnlyAVisitReadsItsSourcesMissesByItsKey(t *testing.T) {
 		t.Errorf("a tick with nothing due read the source %d times and the misses %d, want no read of either",
 			src.reads-1, n-1)
 	}
-	if _, recorded := fleet.misses["jira"]; !recorded {
+	if _, recorded := fleet.misses["tickets"]; !recorded {
 		t.Error("the visit recorded no misses beside its standing")
 	}
 }

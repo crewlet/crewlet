@@ -29,6 +29,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iam/authevents"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -574,13 +575,14 @@ roles:
     handle: founder
     email: jane.founder@example.com
     contact:
-      atlassian_account_id: acc-janefounder
+      accounts: {desk: acc-janefounder}
 integrations:
-  jira:
-    url: https://acme-example.atlassian.net
-    token: ${JIRA_TOKEN}
-    email: ops-bot@example.com
-`)
+  desk:
+    settings:
+      url: https://acme-example.desk.example.com
+      key: ${DESK_KEY}
+      owner: ops-bot@example.com
+`+moduletest.Installed)
 	opts := api.Options{}
 	world.mount(&opts)
 	opts.Operate.Document = world.config
@@ -598,7 +600,7 @@ integrations:
 		}
 		for _, secret := range []string{operateCredential, digestOf(operateCredential),
 			fixtureToken, literal, "jane.doe", "Jane Founder", "jane.founder@example.com",
-			"acc-janefounder", "ops-bot@example.com", "acme-example.atlassian.net"} {
+			"acc-janefounder", "ops-bot@example.com", "acme-example.desk.example.com"} {
 			if strings.Contains(got.body, secret) {
 				t.Errorf("GET %s carries %q: %s", route.path, secret, got.body)
 			}
