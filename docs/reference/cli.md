@@ -1493,7 +1493,8 @@ beside a running node. `-node` reads that node's part of the bucket alone, which
 is all a credential scoped to it reaches.
 
 **`-from` an address fetches that copy first**, to `restoring/` beside
-`store.path`, once its manifest fits the node and the disk has room for it. What
+`store.path`, once its manifest fits the node and the disk and the broker have
+room for it. What
 was fetched is removed once the restore completes; after a dry run or a failure it
 stays, and the command says where. See [Restoring from a
 bucket](../guides/backup.md#restoring-from-a-bucket).
@@ -1503,9 +1504,11 @@ manifest must be present; every store copy, stream snapshot and (on `s3`)
 object must match the size and SHA-256 the backup recorded, read inside the
 backup directory only; the backup must be one this build can restore (a schema
 version, state log or manifest field it does not know is refused, naming the
-engine version that took it); the node's object store must be the backup's
-kind; its keyring must hold every key the backed-up node held, compared by id
-and a non-secret fingerprint; and its node id must be the backed-up node's,
+engine version that took it); files that came from the broker's own bucket need
+one to go back into (`store.objects.backend: nats`); the broker must have [room
+for what it takes](../guides/backup.md#how-much-room-the-broker-needs); the
+keyring must hold every key the backed-up node held, compared by id
+and a non-secret fingerprint; and the node id must be the backed-up node's,
 unless `-rename-node`. A refusal exits non-zero and says which file, field or
 setting.
 
@@ -1523,9 +1526,9 @@ restore would.
 
 Once it has reached the object store and the broker it writes a marker beside
 the store (`crewlet run` refuses to start the node while it exists), then
-restores the objects into an `s3` bucket, the
-streams, the object store's record (pointed at the configured store when the
-backup came from another) and the store files, and stops the agents'
+restores the objects into the configured object store, the
+streams, the object store's record (pointed at that store when the backup came
+from another) and the store files, and stops the agents'
 [email](../concepts/email.md#stopping-it-at-once) where the backup holds any,
 printing a line per step, and removes the marker. A failure or an interrupt after the marker leaves the node
 partly restored: run it again with `-force`. Refused on a node without the

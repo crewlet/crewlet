@@ -248,22 +248,20 @@ func (c entryClass[T]) remove(ctx context.Context, f *FleetStore, entry string, 
 func watchEntries[T, U any](ctx context.Context, f *FleetStore, c entryClass[T],
 	deliver func(v *T, entry string, current bool) U) (<-chan U, error) {
 
-	current, w, err := watchUnder(ctx, f.js, f.positions, c.filter, c.name)
+	on, err := watchUnder(ctx, f.js, f.positions, c.filter, c.name)
 	if err != nil {
 		return nil, err
 	}
-	held := make(map[string]uint64, len(current))
-	answer := make([]U, 0, len(current)+1)
-	for _, key := range slices.Sorted(maps.Keys(current)) {
-		kve := current[key]
-		held[key] = kve.Revision()
+	answer := make([]U, 0, len(on.latest)+1)
+	for _, key := range slices.Sorted(maps.Keys(on.latest)) {
+		kve := on.latest[key]
 		entry, ok := c.entry(key)
 		if !ok || kve.Operation() != jetstream.KeyValuePut {
 			continue
 		}
 		v, err := c.decode(entry, kve)
 		if err != nil {
-			_ = w.Stop()
+			_ = on.w.Stop()
 			return nil, err
 		}
 		answer = append(answer, deliver(&v, entry, false))
@@ -273,7 +271,7 @@ func watchEntries[T, U any](ctx context.Context, f *FleetStore, c entryClass[T],
 	out := make(chan U)
 	go func() {
 		defer close(out)
-		defer func() { _ = w.Stop() }()
+		defer func() { _ = on.w.Stop() }()
 		send := func(u U) bool {
 			select {
 			case out <- u:
@@ -291,21 +289,17 @@ func watchEntries[T, U any](ctx context.Context, f *FleetStore, c entryClass[T],
 			select {
 			case <-ctx.Done():
 				return
-			case kve, ok := <-w.Updates():
+			case kve, ok := <-on.w.Updates():
 				if !ok {
 					return
 				}
-				if kve == nil {
+				if !on.news(kve) {
 					continue
 				}
 				entry, ok := c.entry(kve.Key())
 				if !ok {
 					continue
 				}
-				if r, seen := held[kve.Key()]; seen && kve.Revision() <= r {
-					continue
-				}
-				held[kve.Key()] = kve.Revision()
 				var record *T
 				if op := kve.Operation(); op != jetstream.KeyValueDelete && op != jetstream.KeyValuePurge {
 					v, err := c.decode(entry, kve)

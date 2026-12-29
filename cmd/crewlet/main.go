@@ -1871,7 +1871,7 @@ func companySurface(e *engine.Engine, boot *config.Bootstrap,
 		// ([config.TierWarnings]), as `crewlet validate` compares; what the
 		// node resolved is the apply's log line ([config.NodeTierWarnings]).
 		TierWarnings: func(c *config.Company) []config.Warning {
-			return append(config.TierWarnings(boot, c), engine.BoxCredentialWarnings(c)...)
+			return append(config.TierWarnings(e.Backends().Over(boot), c), engine.BoxCredentialWarnings(c)...)
 		},
 		// The operator's sign-in limits, refused at this node's door (ADR-0152).
 		SignInLimits: boot.API.Auth.SignInLimits(),

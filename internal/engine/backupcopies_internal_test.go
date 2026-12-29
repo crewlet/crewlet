@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/backupschedule"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
 	"github.com/crewlet/crewlet/internal/store"
@@ -127,9 +129,40 @@ func TestABucketThatCannotBeReachedStopsNoNode(t *testing.T) {
 	}
 }
 
+// NO BACKUP IS COPIED TO WHERE THE COMPANY'S FILES ARE OR ARE TO BE, whichever store of the record's that is: its copier would take them for what a
+// stop left of its own, and remove them. One that this build can't tell from there holds the copies up too.
+//
+// Mutations: copy whatever the record names; look at the store that new files go into alone; pass over one that can't be read.
+func TestNoBackupIsCopiedToWhereTheFilesAre(t *testing.T) {
+	t.Parallel()
+	srv := s3fake.Start(t, "acme-files")
+	e := copyingNode(t, srv)
+	apart := e.backupCopies(e.ownBackups.Load(), time.Now).Apart
+	if err := apart(); err != nil {
+		t.Fatalf("with no file there its copies are held up over %v", err)
+	}
+	for _, tc := range []struct{ next, says string }{
+		{string(toldEntry(t, config.StoreObjects{Backend: config.ObjectBackendS3, S3: offsiteIn(srv).S3}).Settings), "backup.offsite.s3"},
+		{`{"backend":"tape"}`, "can't read"},
+	} {
+		kept, record := e.backends.Objects.Kept(), e.backends.Objects.Record()
+		record.Next = &coord.ObjectBackend{Settings: json.RawMessage(tc.next)}
+		if _, ok, err := e.backends.Fleet.SetObjectBackends(t.Context(), record); err != nil || !ok {
+			t.Fatalf("SetObjectBackends = (%v, %v)", ok, err)
+		}
+		if moved, err := e.backends.Objects.Moved(t.Context(), kept); err != nil || !moved {
+			t.Fatalf("the node hears of it: (%v, %v)", moved, err)
+		}
+		if err := apart(); err == nil || !strings.Contains(err.Error(), tc.says) {
+			t.Errorf("with the files to go to %s its copies are held up over %v, want %s", tc.next, err, tc.says)
+		}
+	}
+}
+
 // WHAT A COPY'S MANIFEST AND THE NODE CAN REFUSE IS REFUSED BEFORE THE FETCH, which may be
 // hours: another node's backup, a key the node has not, files of another kind of object
-// store, a company there already, and an address in no bucket this node names.
+// store, streams that the broker hasn't the room for, by its own limit or by the disk's, a
+// company there already, and an address in no bucket this node names.
 //
 // Mutation: check any of them after the fetch.
 func TestACopyThatCannotBeRestoredIsNotFetched(t *testing.T) {
@@ -149,17 +182,37 @@ func TestACopyThatCannotBeRestoredIsNotFetched(t *testing.T) {
 		t.Fatalf("the bucket lists %+v (%v)", copies, err)
 	}
 	address := copies[0].Address
+	another := func(name string, edit func(m map[string]any)) string {
+		t.Helper()
+		as := copyBackup(t, dir)
+		editManifest(t, as, edit)
+		body, readErr := os.ReadFile(filepath.Join(as, backup.ManifestName))
+		if readErr != nil {
+			t.Fatal(readErr)
+		}
+		srv.Put("crewlet/"+coverageNodeID+"/"+name+"/"+backup.ManifestName, body)
+		return strings.TrimSuffix(address, filepath.Base(address)) + name
+	}
 	// ONE WITH FILES OF THE COMPANY'S, on the broker's own store.
-	withFiles := copyBackup(t, dir)
-	editManifest(t, withFiles, func(m map[string]any) {
+	onNATS := another("with-files", func(m map[string]any) {
 		m["objects"] = map[string]any{"stream": "OBJ_crewlet_files", "objects": 1, "bytes": 1}
 	})
-	body, err := os.ReadFile(filepath.Join(withFiles, backup.ManifestName))
+	// ONE THAT LEAVES THE BROKER TOO LITTLE of the disk once it is there: its databases take 40 % of what is free, a log wants
+	// 60 %, and the broker may have three quarters of what is free as it starts.
+	free, err := machine.FreeBytes(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv.Put("crewlet/"+coverageNodeID+"/with-files/"+backup.ManifestName, body)
-	onNATS := strings.TrimSuffix(address, filepath.Base(address)) + "with-files"
+	fills := another("fills-the-disk", func(m map[string]any) {
+		m["stores"].([]any)[0].(map[string]any)["bytes"] = free / 10 * 4
+		for i, s := range m["streams"].([]any) {
+			most := int64(0)
+			if i == 0 {
+				most = free / 10 * 6
+			}
+			s.(map[string]any)["config"].(map[string]any)["max_bytes"] = most
+		}
+	})
 	for name, tc := range map[string]struct {
 		amend func(b *config.Bootstrap)
 		from  string
@@ -173,6 +226,8 @@ func TestACopyThatCannotBeRestoredIsNotFetched(t *testing.T) {
 		"another object store": {func(b *config.Bootstrap) {
 			b.Store.Objects = config.StoreObjects{Backend: config.ObjectBackendS3, S3: offsiteIn(srv).S3}
 		}, onNATS, ErrRestoreTarget},
+		"a broker too small":   {func(b *config.Bootstrap) { b.Stream.StoreMaxBytes = 1 << 20 }, address, ErrRestoreTarget},
+		"a disk that it fills": {func(b *config.Bootstrap) { b.Stream.StoreMaxBytes = 0 }, fills, ErrRestoreTarget},
 		"a company there": {func(b *config.Bootstrap) {
 			if err := os.WriteFile(b.Store.Path, []byte("rows"), 0o600); err != nil {
 				t.Fatal(err)
@@ -268,6 +323,15 @@ func TestACopyTheDiskCannotRestoreIsRefused(t *testing.T) {
 	}
 	if err := roomToRestore(&b, sized(1), into); err != nil {
 		t.Errorf("a byte answers %v", err)
+	}
+	// THE COMPANY'S FILES are written again where they go into the broker, and not where they go into a bucket.
+	files := backup.Manifest{Objects: &backup.ObjectArtifact{Dir: "objects", Bytes: exbibyte}}
+	inBucket := b
+	inBucket.Store.Objects.Backend = config.ObjectBackendS3
+	for want, on := range map[int64]*config.Bootstrap{2 * exbibyte: &b, exbibyte: &inBucket} {
+		if err := roomToRestore(on, files, into); !errors.Is(err, ErrNoRestoreRoom) || !strings.Contains(err.Error(), objstore.SizeWords(want)) {
+			t.Errorf("an exbibyte of files onto %s answers %v, want room for %s", on.Store.Objects.Identity(), err, objstore.SizeWords(want))
+		}
 	}
 	if err := os.MkdirAll(into, 0o700); err != nil {
 		t.Fatal(err)

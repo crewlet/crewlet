@@ -1440,8 +1440,8 @@ func ofAnotherStream(floor coord.TrimFloor, created time.Time) bool {
 // publishedFloors is one read of the fleet's published trim floors for every
 // domain a caller judges at one instant ([stateLog.judgeCopy], ADR-0079): per
 // domain, its row, no row, or why it could not be read. Each domain by its key
-// ([readFloorsOf]), never a listing of the register, whose ordered consumer is
-// two metadata-group proposals on a clustered broker and timed out under load
+// ([readFloorsOf]), never a listing of the register, which is an index and a pass
+// over every row beside one request a key, and fails whole where one part of it does
 // (`BenchmarkAFloorRead`, internal/coord/kv). A bad row or a timed-out request
 // fails that key alone ([publishedFloors.row]); only a reader needing every
 // domain at once (the join) refuses on any unread.

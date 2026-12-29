@@ -45,19 +45,17 @@ func listed(ctx context.Context, f *FleetStore, bucket jetstream.KeyValue) ([]st
 }
 
 // A LISTING WHOSE CONSUMER WAS LOST WITH A MEMBER ASKS FOR ANOTHER: the create
-// is a request to the metadata leader, and one it had when it left is answered
-// by nobody. The listing has less time than a create's term, as a question
-// about the fleet does, and is answered inside it. And the lost one is given up
-// beside the one it read: its member makes it once it is back, for nobody.
+// is a request to the stream's leader, and one it had when it left is answered
+// by nobody. The listing has less time than a metadata write's term, as a question
+// about the fleet does, and is answered inside it.
 //
-// Mutation: ask once and wait a metadata write's term, and the listing fails at
-// its deadline; give up only a watcher that was made, and the lost one is not.
+// Mutation: give a pass that term ([settledBucket.passOf]), and the listing fails at
+// its deadline.
 func TestAListingWhoseConsumerWasLostAsksForAnother(t *testing.T) {
 	t.Parallel()
 	f, hold := openClusteredFleet(t)
 	putBudget(t.Context(), t, f.meets, "org", 1)
 	creates := hold(jsapitest.ConsumerCreate(bucketStream(f.meets)))
-	removals := hold(jsapitest.ConsumerDelete(bucketStream(f.meets)))
 
 	ctx, cancel := context.WithTimeout(t.Context(), jsprovision.AskTerm(true)-jsprovision.ReadTerm)
 	defer cancel()
@@ -87,9 +85,6 @@ func TestAListingWhoseConsumerWasLostAsksForAnother(t *testing.T) {
 	}
 	if got := <-done; got.err != nil || len(got.keys) != 1 {
 		t.Errorf("the listing handed over %v, %v, want its one key", got.keys, got.err)
-	}
-	if err := removals.GivenUp(ctx, lost, again); err != nil {
-		t.Errorf("the listing is over: %v", err)
 	}
 }
 
@@ -191,14 +186,13 @@ func TestAWatchAcrossALinkGivesItsConsumersReplyItsCrossing(t *testing.T) {
 	}
 }
 
-// A LISTING IS OVER ONCE IT HAS ITS ANSWER, not once the broker has said its
-// consumer is gone: a removal is a proposal to the metadata leader too, and one
-// lost with a member that left held a listing that had read everything for a
-// write's whole term.
+// A SWEEP'S WALK IS OVER ONCE IT HAS ITS ANSWER, not once the broker has said its
+// consumer is gone: a removal is a proposal to the metadata leader, and one lost with a
+// member that left held a walk that had read everything for a write's whole term.
 //
-// Mutation: have [bucketWatcher.Stop] unsubscribe and wait, and the listing is
-// still running when its removal has been asked for and not answered.
-func TestAListingDoesNotWaitForItsConsumersRemoval(t *testing.T) {
+// Mutation: have [bucketWatcher.Stop] unsubscribe and wait, and the walk is still
+// running when its removal has been asked for and not answered.
+func TestAWalkDoesNotWaitForItsConsumersRemoval(t *testing.T) {
 	t.Parallel()
 	f, hold := openClusteredFleet(t)
 	putBudget(t.Context(), t, f.meets, "org", 1)
@@ -208,19 +202,19 @@ func TestAListingDoesNotWaitForItsConsumersRemoval(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := listed(ctx, f, f.meets)
+		_, err := walkForSweep(ctx, f.js, f.meets)
 		done <- err
 	}()
 	if _, err := removals.Next(ctx); err != nil {
-		t.Fatalf("the listing never had its consumer removed: %v", err)
+		t.Fatalf("the walk never had its consumer removed: %v", err)
 	}
 	select {
 	case err := <-done:
 		if err != nil {
-			t.Fatalf("the listing = %v", err)
+			t.Fatalf("the walk = %v", err)
 		}
 	case <-time.After(jsprovision.ReadTerm * 5): //fixedwait:liveness
-		t.Fatal("the listing had its answer and still waits for its consumer's removal")
+		t.Fatal("the walk had its answer and still waits for its consumer's removal")
 	}
 }
 

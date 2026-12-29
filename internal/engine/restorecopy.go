@@ -165,6 +165,13 @@ func restoreCopy(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) 
 	if err = roomToRestore(b, m, into); err != nil {
 		return report, err
 	}
+	coming := int64(0)
+	if machine.SameVolume(into, b.Stream.StoreDir) {
+		coming = stillToCome(m, into)
+	}
+	if _, err = bucketFor(b, m, roomOnceStarted(ctx, b, coming)); err != nil {
+		return report, err
+	}
 	opts.Progress.Say("fetching %s to %s", opts.From, into)
 	report.Fetched = into
 	if err = os.MkdirAll(into, 0o700); err != nil {
@@ -240,28 +247,24 @@ func readsFurther(b *config.Bootstrap, m backup.Manifest) string {
 // databases and the streams restored from it where those go to the same one: a disk
 // that fills after the first of them leaves the node partly restored.
 func roomToRestore(b *config.Bootstrap, m backup.Manifest, into string) error {
-	needs := -fetchedAlready(into)
-	// add counts bytes of the copy, and again where they are restored to its own disk.
-	add := func(bytes int64, again bool) {
-		needs += bytes
-		if again {
-			needs += bytes
-		}
-	}
+	needs := stillToCome(m, into)
 	paths := storePaths(b)
 	for _, st := range m.Stores {
 		live := paths[0]
 		if st.Estate == store.EstateReplicated {
 			live = paths[1]
 		}
-		add(st.Bytes, machine.SameVolume(into, filepath.Dir(live)))
+		if machine.SameVolume(into, filepath.Dir(live)) {
+			needs += st.Bytes
+		}
 	}
-	broker := b.Stream.URL == "" && machine.SameVolume(into, b.Stream.StoreDir)
-	for _, s := range m.Streams {
-		add(s.Bytes, broker)
-	}
-	if o := m.Objects; o != nil && o.Dir != "" {
-		add(o.Bytes, false)
+	if b.Stream.URL == "" && machine.SameVolume(into, b.Stream.StoreDir) {
+		for _, s := range m.Streams {
+			needs += s.Bytes
+		}
+		if intoBroker(b, m) {
+			needs += m.Objects.Bytes
+		}
 	}
 	// A DISK THAT DOES NOT SAY is tried: one too small says so as the copy is fetched.
 	if free, err := machine.FreeBytes(into); err == nil && needs > free {
@@ -271,6 +274,21 @@ func roomToRestore(b *config.Bootstrap, m backup.Manifest, into string) error {
 			"(docs/guides/backup.md, \"Restoring from a bucket\")", ErrNoRestoreRoom, into, wants, has)
 	}
 	return nil
+}
+
+// stillToCome is how much of the copy that m is of isn't in dir yet.
+func stillToCome(m backup.Manifest, dir string) int64 {
+	var bytes int64
+	for _, st := range m.Stores {
+		bytes += st.Bytes
+	}
+	for _, s := range m.Streams {
+		bytes += s.Bytes
+	}
+	if o := m.Objects; o != nil && o.Dir != "" {
+		bytes += o.Bytes
+	}
+	return max(bytes-fetchedAlready(dir), 0)
 }
 
 // fetchedAlready is how much of a copy an earlier try left in dir.
