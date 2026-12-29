@@ -299,6 +299,7 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		// NO LAUNCH HAS WRITTEN THE FILE: whatever stands there is the person's.
 		ran.launched, ran.from = home, home
 	}
+	overs = heldToReadable(run, ran, overs)
 	// EVERY LOOK STARTS AT THE COPY THE LAUNCH LEFT, not at what an earlier look made of it: a save that
 	// takes a change back would read as the launch's own text, and the change stay.
 	copied := home
@@ -807,6 +808,27 @@ func readOvers(dir string) ([]overText, error) {
 		overs = append(overs, o)
 	}
 	return overs, nil
+}
+
+// heldToReadable is overs, each that was saved where one stood that doesn't read held to what that one was: SOMEBODY'S SLIP TELLS NOTHING
+// of what they changed since. A LAUNCH'S RECORD HAS NO [settingsSeen], and is waited for where it doesn't read. The slip is the nearest before,
+// as the same one may stand there twice; where its record is gone, the last launch it is.
+func heldToReadable(run homesettings.Run, ran ranTexts, overs []overText) []overText {
+	for i := range overs {
+		o := &overs[i]
+		if !o.texts.Seen || run.Reads(o.texts.Launched) {
+			continue
+		}
+		slip := overText{texts: homesettings.Texts{Launched: ran.launched, From: ran.from}}
+		for _, p := range slices.Backward(overs[:i]) { // each held to what reads by now
+			if p.path == o.path && p.texts.Now.Exists && bytes.Equal(p.texts.Now.Bytes, o.texts.Launched.Bytes) {
+				slip = p
+				break
+			}
+		}
+		o.texts.Launched, o.texts.From, o.texts.Seen, o.after = slip.texts.Launched, slip.texts.From, slip.texts.Seen, slip.after
+	}
+	return overs
 }
 
 // readWrites is every launch dir, a [settingsWrites], has a record of, the oldest first; none where

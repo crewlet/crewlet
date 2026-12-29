@@ -234,6 +234,9 @@ func (r Run) Changed(t Texts) (Change, error) {
 	return change, nil
 }
 
+// Reads reports whether t reads as settings.
+func (r Run) Reads(t Text) bool { _, err := r.Form.values(t.Bytes); return err == nil }
+
 // Unfinished is how t reads as a save cut short of a file that read whole before: [ErrUnread], [ErrEmpty], or, of a beginning of it
 // that breaks off inside an entry, a server being one, [ErrCut]. Nil where it does not: one that lacks whole entries alone may be
 // somebody's removal, so it counts as it is ([Run.Gone]).

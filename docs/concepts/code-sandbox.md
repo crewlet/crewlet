@@ -661,7 +661,7 @@ A runner that writes into a file of the box home (Copilot's `settings.json`, Cod
 
 **So is a change saved over a link** (`sed -i` on a linked file makes it a plain one): it goes into the file the link led to, beside what was changed there, and the path is made the link again. A file with a change that doesn't count is kept whole beside the linked file, or beside the path where that stays a file, as `<file>.crewlet-kept-<8 hex digits>`, and named: what the run wrote in it is starred out, so take over your own entries rather than the file, and remove it once you have looked. One whose every change is in the result leaves none.
 
-- **Several texts saved over the link**: the last counts.
+- **Several texts saved over the link**: the last counts, compared with the last one before it that reads as settings. One that doesn't is kept and named.
 - **The linked file itself moved over its link**: it stays at the path, a plain file.
 - **One entry changed in two of those files**, the linked file being one of them: what was saved later counts. Where the files' times don't show which that is, the one nearer the home's own path does.
 - **An entry changed in one of the two and set back in the other**: it stays changed, since a save from an older text looks the same. Where the linked file has the change, that is said.

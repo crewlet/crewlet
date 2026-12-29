@@ -1122,3 +1122,85 @@ func TestAPathGivenOnTakesTheLaterOfItsFileAndItself(t *testing.T) {
 		}
 	}
 }
+
+// A SLIP IN A FILE SAVED OVER THE LINK STOPS NO END, however often one was taken up before it was put right: the text put right counts
+// against what stood there before them all, with what somebody changed and took out of what a launch had written. The file is said not to
+// read, and nothing of a launch. A launch's own record that doesn't read is still waited for beside one, and named. The note helper is the real one.
+//
+// Mutations, each red: hold the text put right to the slip; to what the same slip was held to before; take a launch's record for a slip.
+func TestASlipSavedOverALinkStopsNoEnd(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own, ours = "a = 1\nb = 1\nc = 1\n", "a = 1\nb = 5\nc = 5\nmodel = \"m\"\n"
+	const table = "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.%d123456789abcdef.c2VhdA\"\n"
+	const launchs = "a record of what a run's launch wrote there"
+	for name, c := range map[string]struct {
+		saves  []string // each saved, "@" for what the launches left there, and an end after it; one with "d = " doesn't read
+		right  string   // saved before the last end, "@" too
+		want   string
+		broken bool // the last launch's record doesn't read by then
+	}{
+		"one, the first save there":   {[]string{"d = [\n@"}, "z = 1\n@", "z = 1\n" + own, false},
+		"two, one after the other":    {[]string{"d = [\n@", "d = {\n@"}, "z = 1\n@", "z = 1\n" + own, false},
+		"one twice, a save between":   {[]string{"d = [\n@", "y = 1\n@", "d = [\n@"}, "z = 1\n@", "z = 1\n" + own, false},
+		"nothing changed besides":     {[]string{"d = [\n@"}, "@", own, false},
+		"what a launch wrote changed": {[]string{"d = [\n@"}, "a = 1\nb = 7\nmodel = \"m\"\n" + fmt.Sprintf(table, 1), "a = 1\nb = 7\n", false},
+		"a launch's record broken":    {[]string{"d = [\n@"}, "z = 1\n@", "z = 1\n" + own, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				root, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				h := &placedHome{t: t, argv: argv, root: root, own: own, live: root + "/.tool/config.toml", target: root + "/dotfiles/config.toml", holds: root + "/dotfiles/config.toml"}
+				putAt(t, h.target, own)
+				linkTo(t, "../dotfiles/config.toml", h.live)
+				program := t.TempDir() + "/helper"
+				writeHostProgram(t, program, helper, 0o700)
+				var backs []string
+				for i := range len(c.saves) + 1 {
+					box := fmt.Sprintf("box%d", i)
+					s := h.settingsOf(box, root+"/holds/"+box+"/config.toml")
+					s.harness, s.helper = "codex", program
+					h.runsWhole(holdHomeShell(s.live, s.held, s.box, s.settle()))
+					p := Paths{Home: root + "/" + box, Box: box}
+					putAt(t, p.LaunchedSettings(), ours+fmt.Sprintf(table, i))
+					h.runsWhole(launchedStands(s, p) + "ownhome")
+					backs = append(backs, s.putBack())
+				}
+				launched := readAt(h.live)
+				for i, save := range c.saves {
+					h.savedOver(h.live, strings.Replace(save, "@", launched, 1))
+					slip := strings.Contains(save, "d = ")
+					if code, said := h.runs(backs[i]); code != 0 || strings.Contains(said, h.live+" no longer reads as settings") != slip || strings.Contains(said, launchs) {
+						t.Fatalf("the end after save %d exited %d saying %q", i, code, said)
+					}
+				}
+				h.savedOver(h.live, strings.Replace(c.right, "@", launched, 1))
+				last := backs[len(backs)-1]
+				if c.broken {
+					records := h.writes()
+					record := records[len(records)-1] + "/launched"
+					was, stood := readAt(record), readAt(h.target)
+					putAt(t, record, "d = [\n")
+					if code, said := h.runs(last); code == 0 || readAt(h.target) != stood || !strings.Contains(said, launchs) || !strings.Contains(said, filepath.Dir(record)) {
+						t.Errorf("with a launch's record broken it exited %d, the file reading %q, saying %q", code, readAt(h.target), said)
+					}
+					putAt(t, record, was)
+				}
+				code, said := h.runs(last)
+				if to, _ := os.Readlink(h.live); code != 0 || to != "../dotfiles/config.toml" || linesOf(readAt(h.target)) != linesOf(c.want) || strings.Contains(said, launchs) {
+					t.Errorf("the last end exited %d, the path leading to %q, the file reading %q, want %q; said %q", code, to, readAt(h.target), c.want, said)
+				}
+				if again, more := h.runs(last); again != 0 || linesOf(readAt(h.target)) != linesOf(c.want) || strings.Contains(more, launchs) {
+					t.Errorf("a clear after it exited %d, the file reading %q, saying %q", again, readAt(h.target), more)
+				}
+			})
+		})
+	}
+}

@@ -915,6 +915,54 @@ func TestWhatStoodAtAPathBeforeASaveIsKept(t *testing.T) {
 	}
 }
 
+// A SAVE MADE WHERE ONE STOOD THAT DOES NOT READ is held to what that one was, and the run's end isn't stopped by somebody's slip. A
+// launch's own record that does not read still stops it.
+//
+// Mutations, each red: hold it to the slip; go one step back alone; have none to hold it to where the slip's record is gone; take a launch's
+// for a slip; take the first such slip, not the nearest before.
+func TestASaveOverOneThatDoesNotReadCounts(t *testing.T) {
+	const own, slip, other = "a = 1\nc = 1\n", "a = 1\nc = 1\nb = [\n", "a = 1\nc = 1\nb = {\n"
+	const ours = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.x\"\n"
+	const first, last = settingsOver + "0.7", settingsOver + "7"
+	type save struct{ text, launched, from, seen string }
+	for name, c := range map[string]struct {
+		saves map[string]save
+		out   string // "-", none, for held
+	}{
+		"after a slip":                        {map[string]save{first: {slip + ours, own + ours, own, ""}, last: {"a = 2\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\n"},
+		"after two":                           {map[string]save{settingsOver + "0.7": {slip + ours, own + ours, own, ""}, settingsOver + "0z.7": {other + ours, slip + ours, slip + ours, slip + ours}, last: {"a = 2\n" + ours, other + ours, other + ours, other + ours}}, "a = 2\n"},
+		"after a change and a slip":           {map[string]save{first: {"a = 1\nc = 3\n" + ours, own + ours, own, ""}, settingsOver + "0z.7": {slip + ours, "a = 1\nc = 3\n" + ours, "a = 1\nc = 3\n" + ours, "a = 1\nc = 3\n" + ours}, last: {"a = 2\nc = 3\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\nc = 3\n"},
+		"after the same slip twice":           {map[string]save{first: {slip + ours, own + ours, own, ""}, settingsOver + "0z.7": {"z = 1\n" + own + ours, slip + ours, slip + ours, slip + ours}, settingsOver + "0zz.7": {slip + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours}, last: {"a = 2\nc = 1\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\nc = 1\n"},
+		"before the same slip again":          {map[string]save{first: {"z = 1\n" + own + ours, slip + ours, slip + ours, slip + ours}, last: {slip + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours, "z = 1\n" + own + ours}}, own + "z = 1\n"},
+		"after a slip with no record":         {map[string]save{last: {"a = 2\n" + ours, slip + ours, slip + ours, slip + ours}}, "a = 2\n"},
+		"after a launch's that does not read": {map[string]save{last: {"a = 2\n" + ours, slip + ours, own, ""}}, "-"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			base, path := dir+"/base", dir+"/path.toml"
+			at := base + settingsRan + "/"
+			records := map[string]string{base: own, base + ".now": own + ours, at + "launched": own + ours, at + "from": own, at + "whole": ""}
+			for over, s := range c.saves {
+				over = at + over + "/"
+				records[over+"path"], records[over+"text"], records[over+"launched"], records[over+"from"] = path+"\n", s.text, s.launched, s.from
+				if s.seen != "" {
+					records[over+settingsSeen] = s.seen
+				}
+			}
+			for name, text := range records {
+				writeSettings(t, name, text)
+			}
+			var stderr bytes.Buffer
+			code, _ := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", dir, "-base", base, "-kept", base,
+				"-none", base + settingsNone, "-now", base + ".now", "-out", dir + "/out", "-file", dir + "/config.toml", "-say", "config.toml"}, nil, nil, nil, &stderr)
+			if out := readSettings(dir + "/out"); (code == exitSettingsHeld) != (c.out == "-") || code == exitError || out != c.out ||
+				strings.Contains(stderr.String(), "a record of what a run's launch wrote there") != (c.out == "-") {
+				t.Errorf("settings-back = %d, -out %q, want %q, saying %q", code, out, c.out, stderr.String())
+			}
+		})
+	}
+}
+
 // WHAT CAN'T BE KEPT BESIDE THE FILE IS NOT TAKEN OUT OF IT, by a file saved over a link that may have been made anew.
 //
 // Mutation, red: take it out all the same.
