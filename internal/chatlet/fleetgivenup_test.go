@@ -214,12 +214,61 @@ func TestWhatAReanchorOnTheLogLeftOutIsNotAskedAbout(t *testing.T) {
 	}
 }
 
+// asksOnceMore is n, whose rows hold b evicted by another history than the log's, stopped before it read on from a reanchor
+// that the log then loses. That one was made on a copy from record from to record to, and a copy from record back to 9 is on
+// the log since: b's records on it are 7 and 9, the second room-5.
+func (n *fleetNode) asksOnceMore(b *fleetNode, to int, from, back uint64) {
+	w := n.w
+	w.t.Helper()
+	n.opensRoom(9) // at 6
+	n.sync()
+	w.restored(5)
+	n.build()
+	n.sync()
+	w.nodes = []*fleetNode{n, b}
+	delete(w.register, "c")
+	n.goesOn(false) // its record is at 6 now
+	b.beat(true, map[string]bool{n.id: true})
+	b.opensRoom(8)
+	n.opensRoom(6)
+	b.opensRoom(5)
+	n.sync()
+	whole := w.logCopy()
+	w.nodes = []*fleetNode{n}
+	delete(w.register, b.id)
+	w.again(1)
+	n.goesOn(false)
+	n.gone(b, false)
+	n.replaced(nil)
+	n.goesOn(true)
+	w.comesBack(whole, to, from)
+	if plan, err := n.reanchorsAs(true, false, true); err != nil || plan.Case != statelog.ReanchorPassed {
+		w.fails("%s re-anchors as %q (%v), want it past what it hasn't read", n.id, plan.Case, err)
+	}
+	w.nodes = nil
+	w.comesBack(whole, 9, back)
+	w.nodes = []*fleetNode{n}
+	n.build()
+}
+
+// goesOnFrom is n's reanchor of case which without a flag, from rows that end at seq.
+func (n *fleetNode) goesOnFrom(seq int, which statelog.ReanchorCase) {
+	n.w.t.Helper()
+	if at := n.stands().seq; at != uint64(seq) {
+		n.w.fails("%s stands at %d, want %d", n.id, at, seq)
+	}
+	if plan, err := n.reanchorsAs(false, false, false); err != nil || plan.Case != which {
+		n.w.fails("%s re-anchors as %q without a flag (%v), want %q", n.id, plan.Case, err, which)
+	}
+}
+
 // WHAT A NODE WROTE THAT THESE ROWS HOLD EVICTED IS ASKED ABOUT where they lack it and nothing on the log proves that it was
 // refused: before an eviction of another history, after a readmission that they never read, or right after an eviction that a
 // trim took. A node that was taken back on this log wrote what these rows apply, so nobody is asked about that.
 //
 // Mutations: name no evicted writer's; name what the log proves was refused; go by the instant of the eviction; leave a
-// readmission on the log out; name what an evicted node wrote behind a reanchor that a trim took, or that is over.
+// readmission on the log out; name what an evicted node wrote behind a reanchor that a trim took, or that is over; ask again
+// where a repeated reanchor had asked nothing.
 func TestWhatAnEvictedNodeWroteIsAskedAbout(t *testing.T) {
 	t.Parallel()
 	for name, tc := range map[string]struct{ takenBack, damaged bool }{
@@ -360,6 +409,64 @@ func TestWhatAnEvictedNodeWroteIsAskedAbout(t *testing.T) {
 			w.fails("a holds %v, with the room that b opened once it was evicted", a.rooms())
 		}
 	})
+	t.Run("a repeated reanchor names it once, though these rows went on without it", func(t *testing.T) {
+		t.Parallel()
+		w := newFleetWorld(t, "a", "b")
+		a, b := w.nodes[0], w.nodes[1]
+		for z := range 5 {
+			a.opensRoom(z)
+		}
+		b.sync()
+		a.asksOnceMore(b, 9, 8, 1)
+		a.staysOutUnasked("again that a trim had removed", "at sequence 9,")
+		in, err := a.inputs(t.Context())
+		if w.must(err); in.Behind.Evicted.Records != 1 || in.Behind.Evicted.Newest.Seq != 9 {
+			w.fails("a's rows end at %d, and it asks about %+v as an evicted node's, want 9 alone", in.Position, in.Behind.Evicted)
+		}
+	})
+	for name, stands := range map[string]int{"which these rows had read": 6, "which these rows go on to": 4} {
+		// NOBODY IS ASKED OF A LOG THAT THESE ROWS READ ALL OF, though the reanchor of an abandoned generation is repeated.
+		t.Run("a reanchor that asked nothing is repeated, over a record "+name, func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a", "b", "c")
+			a, b, c := w.nodes[0], w.nodes[1], w.nodes[2]
+			for z := range 3 {
+				a.opensRoom(z)
+			}
+			b.sync()
+			c.sync()
+			_, _ = a.gates("b", false, w.op()) // at 4
+			c.sync()
+			b.writesUnread(5) // at 5, not having read that
+			a.sync()
+			a.opensRoom(6) // at 6
+			a.sync()
+			if stands == 6 {
+				c.sync()
+			}
+			a.opensRoom(7) // at 7
+			a.sync()
+			w.nodes = []*fleetNode{a}
+			w.restored(6)
+			a.build()
+			a.sync()
+			a.goesOn(false) // its record is at 7
+			w.trimmedTo(5)
+			w.nodes = []*fleetNode{c}
+			_, _ = c.gates("a", false, w.op())
+			whole := w.logCopy()
+			c.goesOnFrom(stands, statelog.ReanchorAbandoned)
+			w.nodes = nil // c stopped before it read on
+			w.comesBack(whole, len(whole.recs), 5)
+			w.nodes = []*fleetNode{c}
+			c.build()
+			c.goesOnFrom(stands, statelog.ReanchorRepeated)
+			c.sync()
+			if !c.up() || slices.Contains(c.rooms(), "room-5") {
+				w.fails("c goes on: %v, holding %v, want it to without the room that b opened once it was evicted", c.up(), c.rooms())
+			}
+		})
+	}
 	t.Run("it was taken back while these rows were away", func(t *testing.T) {
 		t.Parallel()
 		w := newFleetWorld(t, "a", "b", "c")
@@ -469,35 +576,7 @@ func TestNoRoomOfAnEvictedNodeGoesUnnamed(t *testing.T) {
 			w.a.build()
 			w.a.sync()
 		}, 6},
-		"a longer copy brought it back once a had been asked": {func(w world) {
-			w.a.opensRoom(9) // at 6
-			w.a.sync()
-			w.restored(5)
-			w.a.build()
-			w.a.sync()
-			leaves(w, w.a, w.b)
-			w.a.goesOn(false) // its record is at 6 now
-			w.b.beat(true, map[string]bool{"a": true})
-			w.b.opensRoom(8)
-			w.a.opensRoom(6)
-			w.b.opensRoom(5) // at 9
-			w.a.sync()
-			whole := w.logCopy()
-			leaves(w, w.a)
-			w.again(1)
-			w.a.goesOn(false)
-			w.a.gone(w.b, false)
-			w.a.replaced(nil)
-			w.a.goesOn(true)
-			w.comesBack(whole, 7, 6)
-			if plan, err := w.a.reanchorsAs(true, false, true); err != nil || plan.Case != statelog.ReanchorPassed {
-				w.fails("a re-anchors as %q over the first seven (%v), want it past them", plan.Case, err)
-			}
-			w.nodes = nil // a stopped before it read on
-			w.comesBack(whole, 9, 6)
-			w.nodes = []*fleetNode{w.a}
-			w.a.build()
-		}, 9},
+		"a longer copy brought it back once a had been asked": {func(w world) { w.a.asksOnceMore(w.b, 7, 6, 6) }, 9},
 		"evicted in a generation that a went past": {func(w world) {
 			w.c.opensRoom(9) // at 6, which nobody else reads
 			w.c.sync()
