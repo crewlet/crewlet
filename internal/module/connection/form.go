@@ -451,11 +451,11 @@ func (c *Connection) signs(place string) bool {
 	})
 }
 
-// Guide is the module's introduction and what a person does before the company's form: at the
-// vendor, and for a product first the setup of what it rests on, without which nothing of
-// this works.
+// Guide is what a person does before the company's form: at the vendor, and for a product
+// first the setup of what it rests on, without which nothing of this works. It has no
+// summary: the module's own is on the page that the form is part of.
 func (c *Connection) Guide(read Lookup) setup.Guide {
-	g := setup.Guide{Summary: c.Module.Summary}
+	var g setup.Guide
 	if c.Base != nil {
 		title := c.Base.Module.Title
 		g.Prepare = []setup.Step{{ID: "base", Title: "Set up " + title + " first", Where: setup.Here,
