@@ -471,13 +471,15 @@ export function ReviewDialog({
           </Button>
         </>
       }
-    >
-      <div className="agent-access-review agent-access-review-cards">
-        {error && (
+      outcome={
+        error && (
           <Callout variant="danger" live="polite">
             {error}
           </Callout>
-        )}
+        )
+      }
+    >
+      <div className="agent-access-review agent-access-review-cards">
         {plan?.step_up && (
           <Callout variant="warning" title="Administration access">
             {raises.length > 0

@@ -160,6 +160,13 @@ export function SignInDialog({
           </>
         )
       }
+      outcome={
+        stage.kind === "failed" && (
+          <Callout variant="danger" role="alert" title="The sign-in did not finish">
+            {stage.detail || `${server.title} did not confirm it.`}
+          </Callout>
+        )
+      }
     >
       <div className="mcp-stack">
         {stage.kind === "approved" ? (
@@ -191,11 +198,6 @@ export function SignInDialog({
           </>
         ) : (
           <>
-            {stage.kind === "failed" ? (
-              <Callout variant="danger" title="The sign-in did not finish">
-                {stage.detail || `${server.title} did not confirm it.`}
-              </Callout>
-            ) : null}
             <Text as="p">
               You sign in at {server.title} and approve the access it asks for. The engine keeps the
               grant, sealed, and the agents use it for the company: what they do there is done as

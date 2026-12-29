@@ -163,6 +163,17 @@ export function ValueDialog({
           </Button>
         </>
       }
+      outcome={
+        outcome.kind === "unanswered" ? (
+          <Callout variant="warning" role="alert" title="No node answered the test">
+            {outcome.message} Nothing was stored. Save it untested to store it anyway.
+          </Callout>
+        ) : outcome.kind === "unconfirmed" ? (
+          <Callout variant="warning" role="alert" title="Couldn’t confirm the value was stored">
+            {outcome.message} Save it again to be sure: the same value is stored.
+          </Callout>
+        ) : null
+      }
     >
       <div className="mcp-stack">
         {/* The title names the header or variable, so the label need not, and
@@ -197,16 +208,6 @@ export function ValueDialog({
           <Disclosure title="What the test found" size="compact" headingLevel="none" flush>
             <TestResult answer={outcome.check} />
           </Disclosure>
-        ) : null}
-        {outcome.kind === "unanswered" ? (
-          <Callout variant="warning" title="No node answered the test">
-            {outcome.message} Nothing was stored. Save it untested to store it anyway.
-          </Callout>
-        ) : null}
-        {outcome.kind === "unconfirmed" ? (
-          <Callout variant="warning" title="Couldn’t confirm the value was stored">
-            {outcome.message} Save it again to be sure: the same value is stored.
-          </Callout>
         ) : null}
       </div>
     </Modal>
