@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/machine"
+	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/tracing"
@@ -138,16 +139,35 @@ func backupsOn(ctx context.Context, b *config.Bootstrap, dir string) int64 {
 	return bytes
 }
 
-// freeBesideBackups is the free space a start sizes this node from: what dir's
-// disk has, and what the node's own scheduled backups there give back as it
-// fills. Counted as used, every one of them would shrink the broker, the logs and
-// the git cache at the next restart (backupschedule's package doc).
-func freeBesideBackups(ctx context.Context, b *config.Bootstrap, dir string) (int64, error) {
+// givesWayOn is what this node removes from dir's disk as it fills: its scheduled
+// backups ([backupsOn]), and the blocks its broker keeps of whole copies beside its own
+// ([shortcopy.KeptBeside]).
+func givesWayOn(ctx context.Context, b *config.Bootstrap, dir string) (backups, kept int64) {
+	backups = backupsOn(ctx, b, dir)
+	at := b.Stream.StoreDir
+	if b.Stream.URL != "" || at == "" || !machine.SameVolume(dir, at) {
+		return backups, 0
+	}
+	kept, err := shortcopy.KeptBeside(at)
+	if err != nil {
+		log.WarnContext(ctx, "whole_copies_unmeasured", "dir", at, "error", err,
+			"detail", "what can't be read of the blocks that the broker keeps of whole copies counts as used rather "+
+				"than as free, so what this start sizes from free space may come out smaller than at the last")
+	}
+	return backups, kept
+}
+
+// freeBesideWhatGivesWay is the free space a start sizes this node from: what dir's
+// disk has, and what the node itself removes there as it fills ([givesWayOn]). Counted
+// as used, every backup would shrink the broker, the logs and the git cache at the next
+// restart (backupschedule's package doc).
+func freeBesideWhatGivesWay(ctx context.Context, b *config.Bootstrap, dir string) (int64, error) {
 	free, err := machine.FreeBytes(dir)
 	if err != nil {
 		return 0, err
 	}
-	return free + backupsOn(ctx, b, dir), nil
+	backups, kept := givesWayOn(ctx, b, dir)
+	return free + backups + kept, nil
 }
 
 // boxRoom is where this node makes its own boxes and what a new one wants free

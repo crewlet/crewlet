@@ -637,8 +637,8 @@ stream:
                                     #   cannot back it. UNSET, the broker sizes
                                     #   itself: three quarters of that volume's
                                     #   free space when its JetStream came up,
-                                    #   plus what it and this node's own backups
-                                    #   already occupy there,
+                                    #   plus what it, this node's own backups and
+                                    #   the last whole copies occupy there,
                                     #   which is what a single-engine host should
                                     #   have. MEASURED ONCE, AT BOOT, on either
                                     #   path — a disk that later grows or shrinks
@@ -1371,8 +1371,9 @@ store:
                                     #   recently used first; at least 1 GiB when
                                     #   set. UNSET is derived at every boot from
                                     #   the ROOM the cache can use: the volume's
-                                    #   free space PLUS what the cache and this
-                                    #   node's own backups already hold (so a
+                                    #   free space PLUS what the cache, this
+                                    #   node's own backups and its broker's last
+                                    #   whole copies already hold (so a
                                     #   warm restart derives what its first
                                     #   boot did), LESS what a broker
                                     #   storing its streams on that volume may

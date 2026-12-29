@@ -2672,6 +2672,7 @@ func New(ctx context.Context, opts Options) (_ *Engine, err error) {
 	if err = e.buildBackups(); err != nil {
 		return nil, fmt.Errorf("engine: backups: %w", err)
 	}
+	e.limitLastWholeCopies()
 
 	// Everything below this line publishes, and a maintenance-mode node starts
 	// none of it (duties, scheduler, change feeds, notifications, retention).

@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/backupschedule"
+	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -14,6 +16,8 @@ type brokerCopies interface {
 	ShortCopies() []shortcopy.Short
 	CopiesSetAside() []shortcopy.SetAside
 	UncomparedCopies() []shortcopy.Uncompared
+	LastWholeCopies() shortcopy.Kept
+	LeaveFree(bytes func() (int64, error))
 	RefillShortCopies(ctx context.Context)
 }
 
@@ -40,22 +44,57 @@ func (e *Engine) shortCopiesReading(now time.Time, out *statelog.Reading) {
 }
 
 // brokerCopiesReport is what the retention report says of this node's embedded broker's copies beside its
-// alarm: the old blocks it keeps, and the copies nobody could compare.
-func (e *Engine) brokerCopiesReport() (kept []statelog.SetAsideReport, uncompared []statelog.UncomparedReport) {
+// alarm: the old blocks it keeps, the copies nobody could compare, and the blocks of the last whole ones.
+func (e *Engine) brokerCopiesReport() (says statelog.BrokerCopies) {
 	if e.backends == nil {
-		return nil, nil
+		return says
 	}
 	b, ok := e.backends.Queue.(brokerCopies)
 	if !ok {
-		return nil, nil
+		return says
 	}
 	for _, s := range b.CopiesSetAside() {
-		kept = append(kept, statelog.SetAsideReport{Stream: s.Stream, Dir: s.Dir, KeptUntil: s.Goes.UTC()})
+		says.SetAside = append(says.SetAside, statelog.SetAsideReport{Stream: s.Stream, Dir: s.Dir, KeptUntil: s.Goes.UTC()})
 	}
 	for _, u := range b.UncomparedCopies() {
-		uncompared = append(uncompared, statelog.UncomparedReport{Stream: u.Stream, Beside: u.Beside, Since: u.Since.UTC(), Why: u.Why})
+		says.Uncompared = append(says.Uncompared, statelog.UncomparedReport{Stream: u.Stream, Beside: u.Beside, Since: u.Since.UTC(), Why: u.Why})
 	}
-	return kept, uncompared
+	if of := b.LastWholeCopies(); of.Streams > 0 || of.GivenUp > 0 {
+		says.LastWhole = &statelog.LastWholeReport{Streams: of.Streams, Bytes: of.Bytes, Dirs: of.Dirs, GivenUp: of.GivenUp}
+		if !of.Goes.IsZero() {
+			goes := of.Goes.UTC()
+			says.LastWhole.KeptUntil = &goes
+		}
+	}
+	return says
+}
+
+// limitLastWholeCopies has what the embedded broker keeps of whole copies give way before anything else of this node
+// lacks room for it.
+func (e *Engine) limitLastWholeCopies() {
+	if b, ok := e.backends.Queue.(brokerCopies); ok && e.boot != nil {
+		b.LeaveFree(e.brokerVolumeNeeds)
+	}
+}
+
+// brokerVolumeNeeds is how much of the volume under stream.store_dir has to be free for the others that write there:
+// what `volume_low` ends at or a new box wants, and where this node's scheduled backups go there too, the next one. BY
+// THE FIGURES THOSE GO BY, and by what the last one was refused for, so none of them ever lacks what blocks take that
+// the broker has done with.
+func (e *Engine) brokerVolumeNeeds() (int64, error) {
+	dir := e.boot.Stream.StoreDir
+	if schedule := e.ownBackups.Load(); schedule != nil {
+		stands := schedule.Status()
+		if machine.SameVolume(dir, stands.Dir) {
+			wants, err := e.backups.Wants(stands.Dir)
+			if stands.Owed == backupschedule.SkipNoRoom {
+				wants = max(wants, stands.Needs)
+			}
+			return wants, err
+		}
+	}
+	room, err := e.backups.Room(dir)
+	return room.Leaves, err
 }
 
 // shortCopies fills out with short at now, naming the stream that lacks the most, or

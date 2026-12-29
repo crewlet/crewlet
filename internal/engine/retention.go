@@ -176,7 +176,7 @@ type retention struct {
 
 	// brokerCopies is what the report says of that broker's copies beside the alarm
 	// ([Engine.brokerCopiesReport]). Nil has nothing to say.
-	brokerCopies func() ([]statelog.SetAsideReport, []statelog.UncomparedReport)
+	brokerCopies func() statelog.BrokerCopies
 
 	// stoppedWrites fills what this node's embedded broker no longer writes
 	// ([Engine.stoppedWritesReading]). Nil reads as nothing to report.

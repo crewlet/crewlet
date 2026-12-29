@@ -80,6 +80,21 @@ type Report struct {
 	// compare for ten minutes; each absent when there is none.
 	SetAside   []SetAsideReport   `json:"set_aside,omitempty"`
 	Uncompared []UncomparedReport `json:"uncompared,omitempty"`
+
+	// LastWhole is the blocks that broker keeps of copies as they were when all were last whole. Absent
+	// while it has every one of them itself.
+	LastWhole *LastWholeReport `json:"last_whole,omitempty"`
+}
+
+// LastWholeReport is blocks that the broker no longer has, all of them in one sum: of how many streams, how much
+// room they take and where they are. KeptUntil is the earliest the last of those set aside is removed, absent where
+// none is, and GivenUp of how many streams some went for want of room.
+type LastWholeReport struct {
+	Streams   int        `json:"streams"`
+	Bytes     int64      `json:"bytes"`
+	Dirs      []string   `json:"dirs"`
+	KeptUntil *time.Time `json:"kept_until,omitempty"`
+	GivenUp   int        `json:"given_up,omitempty"`
 }
 
 // SetAsideReport is the old blocks of one copy: where they are, and the earliest they are
@@ -765,9 +780,15 @@ type ReportInputs struct {
 
 	Replica ReplicaReport
 
-	// SetAside and Uncompared are [Report.SetAside] and [Report.Uncompared].
+	// Copies is what the node's embedded broker says of its copies beside its alarms.
+	Copies BrokerCopies
+}
+
+// BrokerCopies is [Report.SetAside], [Report.Uncompared] and [Report.LastWhole].
+type BrokerCopies struct {
 	SetAside   []SetAsideReport
 	Uncompared []UncomparedReport
+	LastWhole  *LastWholeReport
 }
 
 // NewReport assembles the answer.
@@ -778,8 +799,9 @@ func NewReport(in ReportInputs) Report {
 		At:               in.At.UTC(),
 		BackupOwner:      in.BackupOwner,
 		Replica:          in.Replica,
-		SetAside:         in.SetAside,
-		Uncompared:       in.Uncompared,
+		SetAside:         in.Copies.SetAside,
+		Uncompared:       in.Copies.Uncompared,
+		LastWhole:        in.Copies.LastWhole,
 		RegisterReadable: in.RegisterReadable,
 		PresenceReadable: in.PresenceReadable,
 	}
