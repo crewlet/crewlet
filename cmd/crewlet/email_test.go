@@ -95,7 +95,8 @@ func newEmailNode(t *testing.T) *emailNode {
 			if n.unread {
 				stop = coord.EmailStop{Version: stop.Version}
 			}
-			answer.Stop = &queries.EmailStop{EmailStop: stop, Version: stop.Version}
+			said := queries.NewEmailStop(stop)
+			answer.Stop = &said
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(answer)

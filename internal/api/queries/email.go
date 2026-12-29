@@ -51,17 +51,21 @@ type EmailStatus struct {
 	Nodes []EmailNode `json:"nodes"`
 }
 
-// EmailStop is the stop of the company's email as an answer carries it: with its version,
-// which whoever lifts it names.
+// EmailStop is the stop of the company's email as an answer carries it: who stopped it, why and
+// when, with its version, which whoever lifts it names. What only the engine reads of a
+// [coord.EmailStop] has no field here, so that no reader is promised one that never comes.
 type EmailStop struct {
-	coord.EmailStop
-	Version uint64 `json:"version"`
+	By         string        `json:"by"`
+	ByKind     iam.ActorKind `json:"by_kind"`
+	OperatorID string        `json:"operator_id,omitempty"`
+	Reason     string        `json:"reason" untrusted:"fence"`
+	At         time.Time     `json:"at"`
+	Version    uint64        `json:"version"`
 }
 
-// NewEmailStop is s as an answer carries it, without what only the engine reads of it.
+// NewEmailStop is s as an answer carries it.
 func NewEmailStop(s coord.EmailStop) EmailStop {
-	s.Lost = coord.EmailLoss{}
-	return EmailStop{EmailStop: s, Version: s.Version}
+	return EmailStop{By: s.By, ByKind: s.ByKind, OperatorID: s.OperatorID, Reason: s.Reason, At: s.At, Version: s.Version}
 }
 
 // EmailNode is one node's part in the company's email, as it says it on its status record.
