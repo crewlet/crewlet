@@ -93,6 +93,7 @@ import { href as hrefOf, useIsShowing } from "../../router.tsx";
 import { openInApp, type InAppTarget } from "./openInApp.ts";
 import { pageActionPreview, usePageSnapshot, type PageActionPreview } from "../context.ts";
 import { changedNothing, type ActionLocal, type ActionLocalState } from "./pageActions.ts";
+import { stepUpAhead } from "~/lib/stepUpWords.ts";
 import { DraftFile } from "./DraftFile.tsx";
 import { drawPhrase, drawValue } from "./changeValue.tsx";
 import { phraseText } from "./phrase.ts";
@@ -747,9 +748,10 @@ function Proposal({
       approveBlocked={screen?.blocked ?? undefined}
       approveLabel={proposal.approve_label}
       // WHAT APPROVING INVOLVES, said before the press: the engine's own
-      // step-up flag (the identity check the approval will ask for) and the
+      // step-up flag (the identity check the approval may ask for) and the
       // proposal's expiry, after which the engine refuses the approval.
       stepUp={proposal.step_up === true}
+      labels={{ stepUpAhead: stepUpAhead("Approving") }}
       expiresAt={proposal.expires_at}
       onApprove={() => on.approve(proposal)}
       onDecline={() => on.decline(proposal)}
