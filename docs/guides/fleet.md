@@ -274,8 +274,10 @@ five minutes after it was taken out.
 **A fleet left without a leader this way** has most of its nodes running, and
 each start ends saying that the node's embedded server `is not ready to serve`
 its streams. Start the stopped node again, with the data it had: the group
-counts it, so it has its majority back and takes the others in. No other node
-can stand in for it.
+counts it, so it has its majority back and takes the others in. Start no other
+node in its place, and not this one without its data: in a fleet of three, either
+makes a group with the node that was never counted, and the node that ran on
+can't join that one with the store it has.
 
 ### A member that is gone for good
 
