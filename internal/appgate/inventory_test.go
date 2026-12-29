@@ -102,12 +102,6 @@ var named = map[string]string{
 	"dashboard/src/routes/atlas/words.ts": "atlassian",
 	"internal/atlas/vendor.go":            "atlassian",
 
-	// The changes at a code host.
-	"dashboard/src/routes/advisor/rows.tsx":   "github",
-	"dashboard/src/routes/chatlet/Attach.tsx": "github",
-	"internal/advisor/stalls.go":              "github",
-	"internal/api/queries/advisorstalls.go":   "github",
-
 	// The links in a text.
 	"dashboard/src/lib/codeHosts.ts":    "github",
 	"dashboard/src/lib/inlineTokens.ts": "atlassian confluence jira slack",

@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"maps"
 	"math"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/codehost"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/org"
@@ -67,8 +67,10 @@ type BudgetStop struct {
 // address or reference, and the repository on its code host.
 type UncheckedMerge struct {
 	Request, Change, Repo string
-	// GitHub says the repository is on GitHub, else on Gitlet.
-	GitHub bool
+	// Host is the code host it is at, and Page the repository's page there. Both are
+	// zero at Gitlet.
+	Host codehost.Host
+	Page string
 }
 
 // documentedDetector raises a class whose fix or words read the company document.
@@ -576,61 +578,50 @@ func workHeldByPerson(ev Evidence, kind func(string) SeatKind) []Finding {
 // more into which a delegate allowed and the engine put to people because the
 // branch requires no check.
 func mergeNoChecks(ev Evidence, _ func(string) SeatKind) []Finding {
+	// Two hosts may each have an acme/web, and neither tells two by case.
+	type place struct{ path, host string }
 	type repo struct {
-		github  bool
+		of      UncheckedMerge
 		changes []string
 	}
-	byRepo := map[string]*repo{}
+	byRepo := map[place]*repo{}
 	seen := map[string]bool{}
 	for _, m := range ev.Merges {
 		if seen[m.Request] || m.Repo == "" {
 			continue
 		}
 		seen[m.Request] = true
-		r := byRepo[m.Repo]
+		at := place{strings.ToLower(m.Repo), m.Host.Connection}
+		r := byRepo[at]
 		if r == nil {
-			r = &repo{github: m.GitHub}
-			byRepo[m.Repo] = r
+			r = &repo{of: m}
+			byRepo[at] = r
 		}
 		r.changes = append(r.changes, m.Change)
 	}
 	var out []Finding
-	for _, name := range slices.Sorted(maps.Keys(byRepo)) {
-		r := byRepo[name]
+	for _, at := range slices.SortedFunc(maps.Keys(byRepo), func(a, b place) int {
+		return cmp.Or(cmp.Compare(a.path, b.path), cmp.Compare(a.host, b.host))
+	}) {
+		r := byRepo[at]
 		if len(r.changes) < minUncheckedMerges {
 			continue
 		}
 		fix := Fix{Kind: FixOpenSetting, Setting: "code.repos", Options: []Option{},
 			Sentence: "Require a check on the repository's protected branch, so a merge that passed it can stand."}
-		if r.github {
-			fix = Fix{Kind: FixExternalStep, Setting: "github", Options: []Option{},
-				URL: (&url.URL{Scheme: "https", Host: "github.com", Path: "/" + name + "/settings/branches"}).String(),
-				Sentence: "Run CI on its pull requests and require that check on the branch, or name the " +
-					"check in the delegation rule's required_checks.",
+		if host := r.of.Host; host.Connection != "" {
+			fix = Fix{Kind: FixExternalStep, Setting: host.Connection, Options: []Option{}, URL: r.of.Page,
+				Sentence: "Run CI on each " + host.Noun + ", and require that check on the branch at " + host.Title +
+					" or name it in the delegation rule's required_checks.",
 				Unchanged: "Until then every merge into it waits on a person."}
 		}
-		out = append(out, stallFinding(ClassMergeNoChecks, AreaApprovals,
-			Subject{Kind: SubjectRepository, Name: name},
+		f := stallFinding(ClassMergeNoChecks, AreaApprovals,
+			Subject{Kind: SubjectRepository, Name: r.of.Repo},
 			words.Count(len(r.changes), "merge", "merges"),
 			[]Fact{{Key: "merges", Value: int64(len(r.changes))}},
-			recordsOf(RecordChange, r.changes), fix))
+			recordsOf(RecordChange, r.changes), fix)
+		f.Focus = at.host
+		out = append(out, f)
 	}
 	return out
-}
-
-// ChangeRepo is the repository a merge's change names: a GitHub pull
-// request's owner/name, or a Gitlet change reference's repository (web!42).
-func ChangeRepo(change string) (repo string, github bool, ok bool) {
-	change = strings.TrimSpace(change)
-	if u, err := url.Parse(change); err == nil && u.Scheme != "" {
-		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-		if strings.EqualFold(u.Host, "github.com") && len(parts) >= 4 && parts[2] == "pull" {
-			return parts[0] + "/" + parts[1], true, true
-		}
-		return "", false, false
-	}
-	if name, _, found := strings.Cut(change, "!"); found && name != "" {
-		return name, false, true
-	}
-	return "", false, false
 }
