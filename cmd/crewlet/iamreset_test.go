@@ -75,8 +75,10 @@ func TestTheInvitationAndResetCommandsReachTheirRoutes(t *testing.T) {
 	if want := "POST /iam/people/" + person + "/password-reset?"; asked[len(asked)-1] != want {
 		t.Errorf("reset-password by login asked %v, want %s", asked, want)
 	}
-	if !strings.Contains(printed, "#/reset/c-1.s3cr3t") {
-		t.Errorf("the link was not printed:\n%s", printed)
+	for _, want := range []string{"#/reset/c-1.s3cr3t", "Send it to them yourself (Crewlet doesn't email this link)."} {
+		if !strings.Contains(printed, want) {
+			t.Errorf("reset-password printed no %q:\n%s", want, printed)
+		}
 	}
 	before := len(asked)
 	if _, err = cli("reset-password", person); err != nil || len(asked) != before+1 {

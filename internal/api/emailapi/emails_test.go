@@ -155,7 +155,8 @@ func TestAnErasedAddressIsNowhere(t *testing.T) {
 	}
 	got := erase(t, h, "?confirm=4", toms)
 	stays, _ := got.body["stays"].([]any)
-	if got.status != http.StatusOK || got.body["erased"] != 4.0 || got.body["more"] != false || len(stays) != len(emailapi.Stays) {
+	if got.status != http.StatusOK || got.body["erased"] != 4.0 || got.body["more"] != false || len(stays) != len(emailapi.Stays) ||
+		!strings.Contains(fmt.Sprint(stays...), "so that no agent writes there first any more") {
 		t.Errorf("the erase is answered %+v", got)
 	}
 	if ids := left(t, shelf); !slices.Equal(ids, []uuid.UUID{other.ID}) {
