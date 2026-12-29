@@ -64,11 +64,7 @@ func (s *stateLog) readRegister(ctx context.Context) (registerRows, error) {
 		known[row.NodeID] = row
 	}
 	for _, node := range unread {
-		row, was := s.lastRows[node]
-		if !was {
-			row, was = s.shownRow(node)
-		}
-		if was {
+		if row, was := s.lastRow(node); was {
 			known[node] = row
 			out.last = append(out.last, row)
 		}
@@ -91,6 +87,26 @@ func (s *stateLog) readRegister(ctx context.Context) (registerRows, error) {
 		}
 	}
 	return out, nil
+}
+
+// lastRow is node's row as this node last read it, or else as far as it keeps it. Under rowsRead.
+func (s *stateLog) lastRow(node string) (coord.NodePositions, bool) {
+	if row, was := s.lastRows[node]; was {
+		return row, true
+	}
+	return s.shownRow(node)
+}
+
+// lastSaid is [stateLog.lastRow] of each of unread that has one.
+func (s *stateLog) lastSaid(unread []string) (out []coord.NodePositions) {
+	s.rowsRead.Lock()
+	defer s.rowsRead.Unlock()
+	for _, node := range unread {
+		if row, was := s.lastRow(node); was {
+			out = append(out, row)
+		}
+	}
+	return out
 }
 
 // said is who of the rows that can't be read said where it stands, and when.
@@ -138,10 +154,7 @@ func (s *stateLog) shownRow(node string) (row coord.NodePositions, kept bool) {
 func (s *stateLog) wentOn(node string) map[string]statelog.PeerShown {
 	s.rowsRead.Lock()
 	defer s.rowsRead.Unlock()
-	row, was := s.lastRows[node]
-	if !was {
-		row, _ = s.shownRow(node)
-	}
+	row, _ := s.lastRow(node)
 	out := map[string]statelog.PeerShown{}
 	for _, domain := range registeredDomains() {
 		name, stream := domain.Name(), domain.Stream().Name

@@ -146,11 +146,12 @@ func (s *stateLog) gatedOn(ctx context.Context, running *runningLog) ([]string, 
 	return standings.Gated(ctx)
 }
 
-// gonePeer is [stateLog.goneOn] of one node, as a reanchor asks it ([statelog.ReanchorDeps.PeerGone]).
+// gonePeer is [stateLog.goneOn] of one node, as a reanchor asks it ([statelog.ReanchorDeps.PeerGone]) of a node it was let past
+// already: whether that one came back meanwhile, which a row that can't be read doesn't say.
 func (d *runningLog) gonePeer(s *stateLog) statelog.PeerGone {
 	return func(ctx context.Context, node string, over uint32, below uint64) (bool, error) {
 		out, err := s.goneOver(ctx, d.domain, d.spec, d.standing(), []string{node},
-			statelog.Register{Passing: true, Over: over}, below)
+			statelog.Register{Passing: true, Over: over, Unread: true}, below)
 		return out[node], err
 	}
 }

@@ -439,6 +439,7 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 	// give up what they hold without a word.
 	rows, unread, readErr := c.log.fleet.ReadablePositions(ctx)
 	in.UnreadRows = slices.DeleteFunc(slices.Clone(unread), func(node string) bool { return node == self })
+	last := c.log.lastSaid(unread)
 	// A FLOOR SHOWS A GENERATION WHOSE RECORD THE TRIM REMOVED, so one that can't be read
 	// leaves open whether the next number is free.
 	floor, published, floorErr := readFloorsOf(ctx, c.log.fleet, []string{domain}).row(domain)
@@ -661,6 +662,10 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			}
 		}
 	}
+	if err = c.log.abandonUnread(ctx, running, &in, last, past, openers, evicted); err != nil {
+		return statelog.ReanchorInputs{}, reanchorUnread(err, "whether the nodes whose rows can't be read are evicted "+
+			"from %s couldn't be read", stream)
+	}
 	in.ReanchoredPeers, in.FurtherOnDeleted = reanchoredPeers(rows, domain, past, openers, self, evicted)
 	if err = c.log.weighEvictions(ctx, running, &in, rows, past, openers, evicted); err != nil {
 		return statelog.ReanchorInputs{}, reanchorUnread(err, "which peers of %s were evicted couldn't be read", stream)
@@ -703,6 +708,33 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			"through couldn't be read, and a node of one it leaves out would wait for a decision made here", stream)
 	}
 	return in, nil
+}
+
+// abandonUnread abandons each generation that an evicted node stood in as this node last read its row, one of last, which can't be
+// read now. AS THE BEAT JUDGES IT: it refuses this log over that generation, and its refusal sends to this reanchor. A node that
+// isn't evicted counts by its row alone, which the permission asks about.
+func (s *stateLog) abandonUnread(ctx context.Context, running *runningLog, in *statelog.ReanchorInputs, last []coord.NodePositions,
+	past pastRows, openers map[uint32]string, evicted map[string]bool) error {
+
+	ahead := map[string]uint32{}
+	for _, row := range last {
+		if at, runs := row.Domains[running.domain.Name()]; runs && row.NodeID != in.Node && past.passed(at) {
+			ahead[row.NodeID] = at.Generation
+		}
+	}
+	gone, err := s.goneOver(ctx, running.domain, running.spec, running.standing(), slices.Sorted(maps.Keys(ahead)),
+		statelog.Register{Passing: true, Unread: true}, 0)
+	if err != nil {
+		return err
+	}
+	maps.Copy(gone, evicted)
+	for node, generation := range ahead {
+		if gone[node] {
+			in.AbandonStood(generation, openers, gone)
+			in.GonePeers = append(in.GonePeers, node)
+		}
+	}
+	return nil
 }
 
 // ownRow is node's last row in the register, of rows, or asked for alone where its isn't known to be among them: unlisted.

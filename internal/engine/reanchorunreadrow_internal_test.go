@@ -117,3 +117,147 @@ func TestAReanchorBesideAnUnreadRowSeesWhoServesTheLog(t *testing.T) {
 		t.Fatalf("forced it answers %+v (%v), want case %s, no new generation and node-x's row named", plan, err, statelog.ReanchorServed)
 	}
 }
+
+// nothingToDo holds e to answering that its tracker's log needs no reanchor, whatever the flags.
+func nothingToDo(t *testing.T, when string, e *Engine) {
+	t.Helper()
+	view, err := e.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name)
+	if err != nil || view.Case != "" || !strings.Contains(view.Refusal, "nothing to re-anchor") {
+		t.Errorf("%s the status says %+v (%v), want that there is nothing to re-anchor", when, view, err)
+	}
+	for _, force := range []bool{false, true} {
+		_, err := e.Reanchor(t.Context(), ReanchorRequest{Stream: worklet.Domain{}.Stream().Name, By: reanchorOperator,
+			Confirm: statelog.ConfirmationOf(view.CreatedAt), Force: force, Discard: force})
+		if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(err.Error(), "nothing to re-anchor") {
+			t.Errorf("%s the reanchor, forced %v, says %v, want that there is nothing to re-anchor", when, force, err)
+		}
+	}
+}
+
+// goesPastX re-anchors e's tracker's log past the generation that only node-x stood in, whose row can't be read.
+func goesPastX(t *testing.T, when string, e *Engine) {
+	t.Helper()
+	view, err := e.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name)
+	if err != nil || view.Case != statelog.ReanchorAbandoned {
+		t.Fatalf("%s the status says %+v (%v), want case %s", when, view, err, statelog.ReanchorAbandoned)
+	}
+	ask := ReanchorRequest{Stream: worklet.Domain{}.Stream().Name, By: reanchorOperator, Confirm: statelog.ConfirmationOf(view.CreatedAt), Discard: true}
+	_, err = e.Reanchor(t.Context(), ask)
+	if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, "node-x's row in the positions register can't be read") ||
+		!strings.Contains(said, "Start node-x") || !strings.Contains(said, "force flag") {
+		t.Fatalf("%s the reanchor says %v without the force flag, want node-x's row and what helps", when, err)
+	}
+	ask.Force = true
+	plan, err := e.Reanchor(t.Context(), ask)
+	if err != nil || plan.Case != statelog.ReanchorAbandoned || plan.Generation != 2 || !slices.Equal(plan.Unread, []string{"node-x"}) {
+		t.Fatalf("%s the forced reanchor answers %+v (%v), want case %s, generation 2 and node-x named", when, plan, err, statelog.ReanchorAbandoned)
+	}
+}
+
+// A LOG REFUSED OVER A GENERATION ONLY AN EVICTED NODE HELD IS RE-ANCHORED PAST IT, also once that node's row can't be read: the
+// refusal sends to that command, and both go by what this node last read of the row, or kept of it. A row that reads again decides
+// alone, and an evicted node that was never ahead leaves nothing to do.
+//
+// Mutations: go by the rows that read alone; go by that row whether or not its node is evicted; go by what was read before though the
+// row reads.
+func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
+	t.Parallel()
+	const only = "only nodes the fleet has evicted hold"
+	for name, tc := range map[string]struct {
+		restarts bool // before the eviction, so that this node goes by what it kept
+		then     func(t *testing.T, p *besidePeer)
+	}{
+		"as it was last read": {false, func(t *testing.T, p *besidePeer) { goesPastX(t, "as last read", p.e) }},
+		"as it was kept":      {true, func(t *testing.T, p *besidePeer) { goesPastX(t, "as kept", p.e) }},
+		"its row reads again": {false, func(t *testing.T, p *besidePeer) {
+			p.says("node-x", false)
+			nothingToDo(t, "once node-x's row reads again and is level", p.e)
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := startsOnARecord(t)
+			p.says("node-x", true)
+			p.beats()
+			p.refuses("beside the row", true)
+			unreadRow(t, p.back, "node-x", false)
+			if tc.restarts {
+				p.starts()
+			}
+			p.beats()
+			if view, err := p.e.ReanchorStatus(t.Context(), worklet.Domain{}.Stream().Name); err != nil || view.Case != "" {
+				t.Errorf("before node-x is evicted the status says %+v (%v), want no case: its generation is the fleet's", view, err)
+			}
+			evictsX(t, p.e)
+			p.beats()
+			if words := p.refuses("once node-x is evicted", true); !strings.Contains(words, only) || !strings.Contains(words, "re-anchors this stream on this node") {
+				t.Errorf("once node-x is evicted the refusal says %q, want %q and which node re-anchors", words, only)
+			}
+			tc.then(t, p)
+			p.beats()
+			p.refuses("decided", false)
+			p.keeps("decided")
+			p.starts()
+			p.refuses("decided, and started again", false)
+			asksNothing(t, p.e)
+			nothingToDo(t, "decided, and started again", p.e)
+		})
+	}
+	t.Run("it was never ahead", func(t *testing.T) {
+		t.Parallel()
+		p := startsOnARecord(t)
+		p.says("node-x", false)
+		p.beats()
+		unreadRow(t, p.back, "node-x", false)
+		evictsX(t, p.e)
+		p.beats()
+		p.refuses("beside a level peer that is evicted", false)
+		nothingToDo(t, "beside a level peer that is evicted", p.e)
+	})
+}
+
+// THE REANCHOR IS THIS NODE'S, NOT THE FLEET'S: a node that never read that row serves the log and rightly says that there is nothing
+// to re-anchor. Once this one opened its generation the other takes its rows by itself.
+//
+// Mutation: go by the rows that read alone.
+func TestTheOtherNodesFollowAReanchorPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
+	t.Parallel()
+	tracker := worklet.Domain{}.Name()
+	n := readsPastACopy(t)
+	n.together(t)
+	b, back := bootPresent(t, &n.node, n.cfg)
+	quietRetention(t, b)
+	servesEveryLog(t, "the node", b)
+	own, _, err := back.Fleet.PositionsOf(t.Context(), b.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := own.Domains[tracker]
+	at.Generation++
+	if err := back.Fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-x", At: time.Now().UTC(),
+		Domains: map[string]coord.DomainPosition{tracker: at}}); err != nil {
+		t.Fatal(err)
+	}
+	b.core.Load().log.publishPositions(t.Context())
+	unreadRow(t, back, "node-x", false)
+	evictsX(t, b)
+	b.core.Load().log.publishPositions(t.Context())
+	if err := b.core.Load().log.Domain(tracker).runner.StreamIdentity(); !errors.Is(err, statelog.ErrGenerationPassed) {
+		t.Fatalf("the premise: the node that read node-x's row refuses the log: %v", err)
+	}
+
+	c, _ := bootPresent(t, &n.aged, n.cfg)
+	quietRetention(t, c)
+	servesEveryLog(t, "the node that never read the row", c)
+	nothingToDo(t, "on the node that never read the row", c)
+
+	goesPastX(t, "on the node that refuses", b)
+	servesEveryLog(t, "the node that re-anchored", b)
+	offersItsRows(t, b)
+	takesTheRowsOf(t, c, b)
+	servesEveryLog(t, "the other node, on the rows of the first,", c)
+	stopNode(b, back)
+	b, _ = bootPresent(t, &n.node, n.cfg)
+	asksNothing(t, b)
+	servesEveryLog(t, "the node that re-anchored, started again,", b)
+}

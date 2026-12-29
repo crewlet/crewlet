@@ -59,6 +59,10 @@ type Register struct {
 	// evictions this node made since would count for nothing.
 	Passing bool
 	Over    uint32
+
+	// Unread is that who passes takes a row that can't be read as this node last read it, and names its node for the operator to
+	// accept. Without it such a row keeps a reanchor from saying who is gone, since it would go past what that row may hold.
+	Unread bool
 }
 
 // PeerGone is [Standings.Gone] of one node, as a reanchor over an open generation asks it
@@ -103,8 +107,7 @@ func (s *Standings) Gone(ctx context.Context, node string, reg Register, below u
 		return false, nil
 	}
 	row, err := reg.Stands(ctx, node)
-	// NOT FOR A REANCHOR, which would go past what that row may hold.
-	unread := errors.Is(err, coord.ErrPositionsUnreadable) && !reg.Passing
+	unread := errors.Is(err, coord.ErrPositionsUnreadable) && (!reg.Passing || reg.Unread)
 	if err != nil && !unread {
 		return false, fmt.Errorf("statelog: read where %s stands on %s: %w", node, s.gates.stream, err)
 	}

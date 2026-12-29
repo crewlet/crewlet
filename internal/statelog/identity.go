@@ -514,7 +514,7 @@ func (p passedGeneration) err(domain, stream string, rebuilt bool) error {
 		return fmt.Errorf("%w: %s and the log continues in generation %d, which %s "+
 			"opened and only nodes the fleet has evicted hold — there is no snapshot "+
 			"at that generation to adopt, so neither a read nor a write can be answered "+
-			"from these rows until an operator re-anchors this stream (`crewlet "+
+			"from these rows until an operator re-anchors this stream on this node (`crewlet "+
 			"retention reanchor -stream %s`), which goes on in that generation where these "+
 			"rows hold all it was opened over, and past it from their own checkpoint otherwise",
 			ErrGenerationPassed, lead, p.fleet, who, stream)
