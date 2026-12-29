@@ -116,7 +116,8 @@ type emailWhere string
 const (
 	// emailWhereChosen: a mail server that `email.server_name` points to, as the test
 	// `address` says, or may point to. The others wait for that test alone while their door is
-	// shut. Nobody meant them to take email, so nothing else about them is anybody's trouble.
+	// shut. Nobody meant them to take email, so nothing else about them is anybody's trouble but
+	// a lock that didn't hold ([Engine.emailTriesOn]).
 	emailWhereChosen emailWhere = ""
 	// emailWhereServer: every node that can be a mail server.
 	emailWhereServer emailWhere = "server"
