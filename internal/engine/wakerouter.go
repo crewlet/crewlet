@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/provenance"
@@ -821,6 +822,7 @@ func (e *Engine) composeWake(handle string, ev *events.Event, o wakeOrigin, what
 		OwesAnswer: asks || owes != "", At: ev.Timestamp, Owes: owes, Seen: seen,
 		Title: nameCut(title), On: provenance.Shortened(on, provenance.MaxPlaceRunes), Unplaced: unplaced,
 		Text: text, Message: message, Happened: what, Brief: brief,
+		Emails: executorkeep.EmailOf(o.conversation).With(emailsBrought([]*events.Event{ev})),
 	}, true
 }
 

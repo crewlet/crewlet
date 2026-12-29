@@ -238,7 +238,7 @@ func (s *runSteers) fileWake(ctx context.Context, turnID, job string, w steer.Wa
 	if err != nil {
 		return err
 	}
-	_, err = s.store.FileWake(ctx, turnID, sandbox.WakeFiling{Launch: job, Wake: sealed, Room: roomOfWake(w)})
+	_, err = s.store.FileWake(ctx, turnID, sandbox.WakeFiling{Launch: job, Wake: sealed, Room: roomOfWake(w), Emails: w.Emails})
 	return err
 }
 

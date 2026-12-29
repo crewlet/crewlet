@@ -1713,8 +1713,9 @@ type PendingRun struct {
 	// Emails is what the turn holds of its agent's emails beyond those of its own
 	// conversation ([executorkeep.EmailHeld]), which its kept session then has word for
 	// word, and by which that session is shown. Said BEFORE they reach the run: by its
-	// launch for what it begins with ([LaunchRequest.Emails]), and by the tool that hands
-	// them over ([PendingStore.HoldEmails]). It only grows, across the turn's launches too.
+	// launch for what it begins with ([LaunchRequest.Emails]), with a wake that brings
+	// them ([WakeFiling.Emails]), and by the tool that hands them over
+	// ([PendingStore.HoldEmails]). It only grows, across the turn's launches too.
 	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
 
 	// MemoryLeftOut is what the newest take of the turn's harness memory left out,
@@ -3357,8 +3358,9 @@ type PendingStore interface {
 	// [MaxItemWakes], [MaxWakeItemBytes] and [MaxWakeItemUnits], else opens one,
 	// past what its [WakeRoom] may fill [ErrWakesSpent]; one past
 	// [MaxWakeItemBytes] or [MaxWakeItemUnits] by itself is [ErrWakeTooLarge]. Its [MeetMove] moves [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
-	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
-	// item. No fence. See the package doc, "A wake joins a running run".
+	// [ErrRunMeetsFull] with nothing filed, and what the wake brings of emails
+	// ([WakeFiling.Emails]) is on the row in that write. A retry of a wake held answers
+	// its item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
 
 	// HandBackWakes marks each wake ids names handed back by the job launch
