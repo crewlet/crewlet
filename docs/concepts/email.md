@@ -87,9 +87,9 @@ The server checks 12 emails at once, two of one network. A writer no agent has a
 
 **Strangers never have all of it.** Until it is proven who wrote, the network stands for the writer. So 20 connections and four places are kept for networks from which one of your people, or a system or a site that you listed, has written since the server opened its door. That an agent has answered an outsider there doesn't count, since anybody can bring that about.
 
-**Somebody with enough networks can still fill the rest.** Every other stranger is told to try again later then. So is one who is connected and for ten seconds has neither begun an email nor sent more of one, since it is to take more than to connect and wait. One who sends slowly keeps his connection, for half an hour at most.
+**Somebody with enough networks can still fill the rest.** Every other stranger is told to try again later then. So is one who is connected and for ten seconds has neither begun an email nor sent more of one. One who sends slowly keeps the connection, for half an hour at most.
 
-Once there was no room for a minute `crewlet email status` says which networks have the most of it, and after five minutes the alarm [`email_not_taken`](../reference/alarms.md) does, unless another of your servers takes email. Shut out those that you expect no email from, in a firewall or at your load balancer, or wait until they are gone. A place that is free for a moment ends nothing: it takes as long with room as without, or two and a half minutes. Networks that the server knows can fill it too. That is more email than it can take, so give another one the role `mail`.
+Once there was no room for a minute `crewlet email status` says which networks have the most of it, and after five minutes the alarm [`email_not_taken`](../reference/alarms.md) does, unless another of your servers takes email. Shut out those that you expect no email from, in a firewall or at your load balancer, or wait until they are gone. A place that is free for a moment ends nothing: there has to be room for as long as there was none, or for two and a half minutes. Networks that the server knows can fill it too. That is more email than it can take, so give another one the role `mail`.
 
 ## The checks
 
