@@ -12,6 +12,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/module/ask/asktest"
 	"github.com/crewlet/crewlet/internal/module/host"
+	"github.com/crewlet/crewlet/internal/module/host/protocol"
 )
 
 // TestAVendorOutOfReachIsKnownByWhatTheProgramGaveUpWith holds that a question which came to
@@ -50,16 +51,18 @@ func TestAVendorOutOfReachIsKnownByWhatTheProgramGaveUpWith(t *testing.T) {
 // the requests that are on their way.
 func TestAVendorThatNeverAnswersIsNotASlowProgram(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		b := newBench(t)
+		b, asked := newBench(t), make(chan struct{})
 		b.now = time.Now
-		b.answer = func(_ http.ResponseWriter, r *http.Request) { <-r.Context().Done() }
+		b.answer = func(http.ResponseWriter, *http.Request) { <-asked }
 		_, err := b.company(t, nil, func(ctx context.Context, q asktest.Question) (any, error) {
 			return nil, second(q.Get(ctx, api+"/v1/limits", "company"))
 		})
 		if away, ok := errors.AsType[*Unreached](err); !ok || !errors.Is(away.No, context.DeadlineExceeded) || failed(t, err).Reason != host.TooSlow {
 			t.Errorf("one that waits for the vendor says %#v", err)
 		}
-		b.answer = nil
+		close(asked)
+		b = newBench(t)
+		b.now = time.Now
 		_, err = b.company(t, nil, func(ctx context.Context, q asktest.Question) (any, error) {
 			if err := second(q.Get(ctx, api+"/v1/limits", "company")); err != nil {
 				t.Error(err)
@@ -71,4 +74,31 @@ func TestAVendorThatNeverAnswersIsNotASlowProgram(t *testing.T) {
 			t.Errorf("one that takes its time says %#v", err)
 		}
 	})
+}
+
+// TestARequestCutShortByTheRunsEndWasStillWaitedFor holds that a run's time and its requests
+// may be heard to end in either order, and that an answer in the last moment is one.
+// Mutation: forget every request that has ended.
+func TestARequestCutShortByTheRunsEndWasStillWaitedFor(t *testing.T) {
+	for _, c := range []struct {
+		end  error
+		over bool
+		away bool
+	}{
+		{end: context.DeadlineExceeded, over: true, away: true},
+		{end: context.Canceled, over: true, away: true},
+		{end: nil, over: true},
+		{end: context.Canceled},
+	} {
+		over := make(chan struct{})
+		s := silence{over: over}
+		ended := s.asking(protocol.Request{Method: http.MethodGet, URL: api + "/v1/limits"})
+		if c.over {
+			close(over)
+		}
+		ended(c.end)
+		if no := s.atEnd(); (no != nil) != c.away {
+			t.Errorf("a request that ended with %v, the run over %v: %v", c.end, c.over, no)
+		}
+	}
 }

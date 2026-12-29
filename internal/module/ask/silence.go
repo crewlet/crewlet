@@ -34,8 +34,11 @@ func (u *Unreached) Said() string { return u.Err.Why }
 // goes on past so many gives up with one of the first, or for another reason.
 const maxSilent = 32
 
-// silence is what a run asked of the vendor that nobody answered, or not yet.
+// silence is what a run asked of the vendor that nobody answered, or not yet. over is
+// closed as the run's time ends.
 type silence struct {
+	over <-chan struct{}
+
 	mu   sync.Mutex
 	open map[*call.Error]bool
 	none []*call.Error
@@ -54,6 +57,14 @@ func (s *silence) asking(r protocol.Request) (ended func(error)) {
 	return func(err error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
+		select {
+		case <-s.over:
+			// The end of the run's time ends its requests too, and either is heard first.
+			if err != nil {
+				return
+			}
+		default:
+		}
 		delete(s.open, waiting)
 		if no, ok := errors.AsType[*call.Error](err); ok && no.Unanswered() && len(s.none) < maxSilent {
 			s.none = append(s.none, no)
@@ -82,11 +93,6 @@ func (s *silence) atEnd() *call.Error {
 	defer s.mu.Unlock()
 	for waiting := range s.open {
 		return waiting
-	}
-	for _, no := range s.none {
-		if errors.Is(no.Err, context.DeadlineExceeded) {
-			return no
-		}
 	}
 	return nil
 }

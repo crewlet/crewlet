@@ -321,6 +321,7 @@ func (a *Asker) ask(ctx context.Context, do Do, may allowed, question asks, answ
 func (a *Asker) run(ctx context.Context, do Do, calls *calls, asked json.RawMessage, answer answers) error {
 	bounded, cancel := context.WithTimeout(ctx, calls.may.within)
 	defer cancel()
+	calls.silence.over = bounded.Done()
 	said, err := a.Runner.Run(bounded, a.Program, asked, calls)
 	switch {
 	case err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
