@@ -196,7 +196,7 @@ func TestAChatMessageBelongsToItsThread(t *testing.T) {
 }
 
 // TestADeliverySaysWhenAtAPlaceOfItsOwn holds that each kind of event may say it at
-// another place, and that one which says none, or something else, takes its arrival.
+// another place, and that one which says none, a day alone or something else says no instant.
 func TestADeliverySaysWhenAtAPlaceOfItsOwn(t *testing.T) {
 	t.Parallel()
 	w := tracker(t).Webhook
@@ -207,6 +207,7 @@ func TestADeliverySaysWhenAtAPlaceOfItsOwn(t *testing.T) {
 		`"created_at": "2026-12-26T20:00:00Z", "comment": {"edited_at": null}`:                   sent,
 		`"comment": {"body": "hello"}`:                                                           {},
 		`"comment": {"edited_at": "soon"}`:                                                       {},
+		`"created_at": "2026-12-26"`:                                                             {},
 	} {
 		if got := read(t, w, `{"type": "comment", "action": "created", `+body+`}`).At; !got.Equal(want) {
 			t.Errorf("%s happened at %s, want %s", body, got, want)
