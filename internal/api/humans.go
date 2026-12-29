@@ -631,15 +631,14 @@ func workSurface(e *engine.Engine, operators *operator.Server,
 // nativeHalves are the tracker, knowledge-base and chat halves this engine
 // serves now, and false where it has not been handed a company yet.
 //
-// [engine.Engine.NativeStarted] FIRST, and the halves after: it is monotonic,
-// so a half read as absent after it said "started" is one this company does
-// not run rather than one not published yet — see native.go.
+// [engine.Engine.ServesCompany] FIRST, and the halves after, so a half read as
+// absent is one this company does not use: see native.go.
 //
 // THROUGH THE NODE'S ESTATE ROUTER, every half, for [NativeToolDeps]' reason —
 // the two writers the tools never reach and the object store the file bytes
 // stream through included.
 func nativeHalves(e *engine.Engine) (workapi.Halves, bool) {
-	if !e.NativeStarted() {
+	if !e.ServesCompany() {
 		return workapi.Halves{}, false
 	}
 	work, kb := NativeToolDeps(e)

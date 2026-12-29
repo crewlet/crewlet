@@ -19,10 +19,9 @@ import (
 )
 
 // EVERY READER OF WHICH SERVICES A COMPANY USES AGREES, though a data node holds all
-// three: each asks [Engine.halvesAtStart] or [Engine.usedHalves], never whether a
-// reader is there. Readers that disagree hand tools for a service that seat admission
-// does not wait on. So this walks every company a runtime is started for, on a data
-// node and on one without `data`, and asks each reader: the operator's seams and
+// three: each asks [Engine.usedHalves], never whether a reader is there. Readers that disagree hand tools for a service that seat admission
+// does not wait on. So this walks every company, on a data node, on one
+// without `data` and on one that has met none yet, and asks each reader: the operator's seams and
 // writers, the seats' tools, the duties, the indexes, the knowledge searcher and the
 // skill source.
 //
@@ -30,60 +29,52 @@ import (
 func TestEveryReaderOfTheNativeHalvesAgrees(t *testing.T) {
 	t.Parallel()
 	router := halvesRouter(t)
-	own := ownRuntime
-	company := &Company{Org: &org.Organization{}, Config: &config.Company{
-		Knowledge: config.Knowledge{Backend: config.KnowledgeDoclet},
-	}}
 	for _, tc := range []struct {
-		name          string
-		native        *native
-		remote        *remoteNative
-		tracker, wiki bool
-		// chat is the company running Chatlet, whose seams the seats are
-		// handed.
-		chat bool
-		// code is the company hosting its repositories in the engine.
+		name                string
+		tracker, wiki, chat bool
+		// code is the company hosting its repositories in the engine, which its node
+		// was started with.
 		code bool
-		// walk is the skill walk the node takes, by the method's name, or
-		// "" where it reads no Doclet skills at all.
-		walk string
+		// node is what the node runs: its own copies ("data"), a data node's ("remote"),
+		// or nothing yet ("").
+		node string
 	}{
-		{name: "a data node hosting code beside both halves", native: codeRuntime(own(true, true)),
-			tracker: true, wiki: true, code: true, walk: "walkDocletSkills"},
-		{name: "a data node hosting code alone", native: codeRuntime(own(false, false)), code: true},
-		{name: "a node without data hosting code alone",
-			remote: &remoteNative{built: builtWith{code: config.CodeGitlet}}, code: true},
-		{name: "a node running no native runtime"},
-		{name: "a data node running both halves", native: own(true, true),
-			tracker: true, wiki: true, walk: "walkDocletSkills"},
-		{name: "a data node running the tracker alone", native: own(true, false),
-			tracker: true},
-		{name: "a data node running the knowledge base alone", native: own(false, true),
-			wiki: true, walk: "walkDocletSkills"},
-		{name: "a data node on vendors for both", native: own(false, false)},
-		{name: "a data node running chat beside both halves", native: chatRuntime(own(true, true)),
-			tracker: true, wiki: true, chat: true, walk: "walkDocletSkills"},
-		{name: "a data node running chat alone", native: chatRuntime(own(false, false)), chat: true},
-		{name: "a node without data running both halves",
-			remote:  &remoteNative{built: onOurs(true, true, false)},
-			tracker: true, wiki: true, walk: "walkRemoteSkills"},
-		{name: "a node without data running the tracker alone",
-			remote: &remoteNative{built: onOurs(true, false, false)}, tracker: true},
-		{name: "a node without data running the knowledge base alone",
-			remote: &remoteNative{built: onOurs(false, true, false)}, wiki: true, walk: "walkRemoteSkills"},
-		{name: "a node without data on vendors for both", remote: &remoteNative{}},
-		{name: "a node without data running chat alone",
-			remote: &remoteNative{built: onOurs(false, false, true)}, chat: true},
+		{name: "all of it", tracker: true, wiki: true, chat: true, code: true, node: "data"},
+		{name: "all of it through a data node", tracker: true, wiki: true, chat: true, code: true, node: "remote"},
+		{name: "all of it on a node that has yet to start its runtime", tracker: true, wiki: true, chat: true, code: true},
+		{name: "code alone", code: true, node: "data"},
+		{name: "code alone through a data node", code: true, node: "remote"},
+		{name: "the tracker alone", tracker: true, node: "data"},
+		{name: "the tracker alone through a data node", tracker: true, node: "remote"},
+		{name: "the knowledge base alone", wiki: true, node: "data"},
+		{name: "the knowledge base alone through a data node", wiki: true, node: "remote"},
+		{name: "chat alone", chat: true, node: "data"},
+		{name: "chat alone through a data node", chat: true, node: "remote"},
+		{name: "none of it", node: "data"},
+		{name: "none of it through a data node", node: "remote"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
+			company := onOurs(tc.tracker, tc.wiki, tc.chat)
+			host := config.CodeNone
+			if tc.code {
+				host = config.CodeGitlet
+			}
 			e := &Engine{router: router, mode: statelog.ModeNormal}
 			e.epoch.current.Store(company)
-			if tc.native != nil {
-				e.native.Store(tc.native)
+			own, walk, keepsPages := tc.node == "data", "", tc.wiki
+			switch tc.node {
+			case "data":
+				e.native.Store(ownRuntime(host))
+				walk = "walkDocletSkills"
+			case "remote":
+				e.remote.Store(&remoteNative{built: host})
+				walk = "walkRemoteSkills"
+			default:
+				tc.tracker, tc.wiki, tc.chat, tc.code = false, false, false, false
 			}
-			if tc.remote != nil {
-				e.remote.Store(tc.remote)
+			if !tc.wiki {
+				walk = ""
 			}
 
 			reads := OperatorNative(e)
@@ -99,7 +90,7 @@ func TestEveryReaderOfTheNativeHalvesAgrees(t *testing.T) {
 					"searches the tracker = %v, want %v, %v, %v and %v", tasks, pages, rooms, WorkSearcher(e) != nil,
 					tc.tracker, tc.wiki, tc.chat, tc.tracker)
 			}
-			if reader, writer := e.usedTracker(); reader != nil != (tc.tracker && tc.native != nil) || writer != nil != (reader != nil) {
+			if reader, writer := e.usedTracker(); reader != nil != (tc.tracker && own) || writer != nil != (reader != nil) {
 				t.Errorf("the engine's duties work in the tracker = %v and write there = %v", reader != nil, writer != nil)
 			}
 			if _, ok := OperatorCode(e); ok != tc.code {
@@ -116,14 +107,14 @@ func TestEveryReaderOfTheNativeHalvesAgrees(t *testing.T) {
 			}
 			src := e.skillSource(company)
 			switch {
-			case tc.walk == "" && (src.Walk != nil || src.Unreadable == ""):
+			case walk == "" && (src.Walk != nil || keepsPages && src.Unreadable == ""):
 				t.Errorf("the skills are walked (%v) with no reason given (%q), "+
-					"on a node that runs no Doclet",
+					"on a node that serves no Doclet",
 					src.Walk != nil, src.Unreadable)
-			case tc.walk != "" && (src.Walk == nil || !strings.Contains(
-				runtime.FuncForPC(reflect.ValueOf(src.Walk).Pointer()).Name(), tc.walk)):
+			case walk != "" && (src.Walk == nil || !strings.Contains(
+				runtime.FuncForPC(reflect.ValueOf(src.Walk).Pointer()).Name(), walk)):
 
-				t.Errorf("the skills are walked by %v, want %s", walkName(src.Walk), tc.walk)
+				t.Errorf("the skills are walked by %v, want %s", walkName(src.Walk), walk)
 			}
 		})
 	}
@@ -156,41 +147,31 @@ func halvesRouter(t *testing.T) *estate.Router {
 	return router
 }
 
-// onOurs is what a runtime keeps of a company that uses these of Worklet, Doclet and
-// Chatlet when it starts ([native.built]).
-func onOurs(tracker, wiki, chat bool) (b builtWith) {
+// onOurs is a company that uses these of Worklet, Doclet and Chatlet, and nothing in the
+// place of another.
+func onOurs(tracker, wiki, chat bool) *Company {
+	c := &config.Company{Tracker: config.Tracker{Backend: config.TrackerNone},
+		Knowledge: config.Knowledge{Backend: config.KnowledgeNone}, Chat: config.Chat{Backend: config.ChatNone}}
 	if tracker {
-		b.tracker = config.TrackerWorklet
+		c.Tracker.Backend = config.TrackerWorklet
 	}
 	if wiki {
-		b.knowledge = config.KnowledgeDoclet
+		c.Knowledge.Backend = config.KnowledgeDoclet
 	}
 	if chat {
-		b.chat = config.ChatChatlet
+		c.Chat.Backend = config.ChatChatlet
 	}
-	return b
+	return &Company{Org: &org.Organization{}, Config: c}
 }
 
 // ownRuntime is a data node's runtime as its build makes it ([Engine.startNative]):
-// every service's reader and writer, whatever the company that starts it uses.
-func ownRuntime(tracker, wiki bool) *native {
-	return &native{built: onOurs(tracker, wiki, false), itemSearch: &worklet.Searcher{},
+// every service's reader and writer, whatever the company uses, and Gitlet where the one
+// that started it hosts its code there.
+func ownRuntime(code config.CodeBackend) *native {
+	return &native{built: code, itemSearch: &worklet.Searcher{},
 		trackerReader: &worklet.Reader{}, writer: &worklet.Writer{},
 		pageReader: &doclet.Reader{}, pages: &doclet.Store{}, searcher: &doclet.Searcher{},
 		chatReader: &chatlet.Reader{}, chat: &chatlet.Store{}}
-}
-
-// chatRuntime is n started for a company that uses Chatlet too.
-func chatRuntime(n *native) *native {
-	n.built.chat = config.ChatChatlet
-	return n
-}
-
-// codeRuntime is n built for a company that hosts its repositories in the
-// engine (`code.backend: gitlet`).
-func codeRuntime(n *native) *native {
-	n.built.code = config.CodeGitlet
-	return n
 }
 
 // A NODE IN A MODE THAT PUBLISHES NOTHING HANDS OUT NO WRITER, WHATEVER IT
@@ -211,12 +192,13 @@ func TestANodeInAMaintenanceModeHandsOutNoWriterWhateverItHolds(t *testing.T) {
 			own    *native
 			remote *remoteNative
 		}{
-			{name: "a data node", own: ownRuntime(true, true)},
-			{name: "a node without data", remote: &remoteNative{built: onOurs(true, true, false)}},
+			{name: "a data node", own: ownRuntime(config.CodeNone)},
+			{name: "a node without data", remote: &remoteNative{}},
 		} {
 			t.Run(string(mode)+"/"+shape.name, func(t *testing.T) {
 				t.Parallel()
 				e := &Engine{router: router, mode: mode}
+				e.epoch.current.Store(onOurs(true, true, false))
 				if shape.own != nil {
 					e.native.Store(shape.own)
 				}
@@ -237,7 +219,7 @@ func TestANodeInAMaintenanceModeHandsOutNoWriterWhateverItHolds(t *testing.T) {
 					t.Errorf("a record of Worklet's is written = %v and one of Chatlet's = %v, want %v",
 						tasks, rooms, writes)
 				}
-				if tracker, wiki, _ := e.writers(e.halvesAtStart()); tracker != writes || wiki != writes {
+				if tracker, wiki, _ := e.writers(e.inUse()); tracker != writes || wiki != writes {
 					t.Errorf("the seats are handed tracker tools = %v and knowledge-base tools = %v, want %v",
 						tracker, wiki, writes)
 				}
