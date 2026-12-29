@@ -35,23 +35,22 @@ func TestTheRankedWorkSearchFollowsTheTracker(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name   string
-		native *native
-		remote *remoteNative
-		want   bool
+		name    string
+		company *Company
+		native  *native
+		remote  *remoteNative
+		want    bool
 	}{
-		{"a data node on Worklet",
-			&native{built: onOurs(true, false, false)}, nil, true},
-		{"a data node on Jira with Doclet",
-			&native{built: onOurs(false, true, false)}, nil, false},
-		{"a node without data on Worklet", nil, &remoteNative{built: onOurs(true, false, false)}, true},
-		{"a node without data on Jira with Doclet",
-			nil, &remoteNative{built: onOurs(false, true, false)}, false},
-		{"a node running no native runtime", nil, nil, false},
+		{"a data node on Worklet", onOurs(true, false, false), &native{}, nil, true},
+		{"a data node on Doclet alone", onOurs(false, true, false), &native{}, nil, false},
+		{"a node without data on Worklet", onOurs(true, false, false), nil, &remoteNative{}, true},
+		{"a node without data on Doclet alone", onOurs(false, true, false), nil, &remoteNative{}, false},
+		{"a node running no native runtime", onOurs(true, false, false), nil, nil, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			e := &Engine{router: router}
+			e.epoch.current.Store(tc.company)
 			if tc.native != nil {
 				e.native.Store(tc.native)
 			}

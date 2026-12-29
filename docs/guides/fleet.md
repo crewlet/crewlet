@@ -1230,6 +1230,10 @@ nodes.
   names them. Check the store's health. On `nats` another member may still
   [hold them whole](../concepts/object-store.md#unfinished-uploads); otherwise
   restore them from a backup, or upload them again.
+- **`object_store_shared`**: another company, or a copy of this one, keeps its
+  files in the same bucket and prefix, so [neither's collector deletes
+  anything](../concepts/object-store.md#another-company-in-the-same-place). Give
+  one of them a place of its own.
 - **`history_partial`**: history reads are coming back without a node that did
   not answer inside the fleet read budget. Every such answer names the node in
   its `coverage`.

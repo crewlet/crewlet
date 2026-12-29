@@ -76,11 +76,13 @@ test("a change is worked out against the document as it is now", () => {
   expect(limitPlan(cap, "Review rounds per turn", null, "Limits")(writes)).toEqual({
     patch: { turn_engine: { max_iterations: null } },
     summary: "Limits: Review rounds per turn back to the default (turn_engine.max_iterations)",
+    done: "Review rounds per turn back to the default",
   });
   const scratch = row({ key: "code.scratch.max_per_seat", group: "code" });
   expect(limitPlan(scratch, "Scratch repositories per seat", 4, "Code")({ name: "Acme" })).toEqual({
     patch: { code: { scratch: { max_per_seat: 4 } } },
     summary: "Code: Scratch repositories per seat set to 4 (code.scratch.max_per_seat)",
+    done: "Scratch repositories per seat set to 4",
   });
 });
 
