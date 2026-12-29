@@ -81,7 +81,7 @@ func (n *noted) note(ctx context.Context, by book.Verb, call func() (uuid.UUID, 
 	n.steps.mu.Lock()
 	defer n.steps.mu.Unlock()
 	for id, m := range now {
-		if old := n.before[id]; old.State != m.State || !old.Due.Equal(m.Due) || id == at && err == nil {
+		if old := n.before[id]; old.State != m.State || !old.Due.Equal(m.Due) || old.Reason != m.Reason || id == at && err == nil {
 			n.steps.taken[book.Arrow{From: old.State, To: m.State, By: by}] = true
 		}
 	}

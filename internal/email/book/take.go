@@ -845,10 +845,11 @@ func (t *arriving) early() bool {
 	})
 }
 
-// cameBack ends the email of ours that a mail server took and then sent back, has its agent
-// told, and keeps the notice as a line. A FORGED ONE ENDS NO OTHER EMAIL than the one at whose
-// return address it comes, and that one once. An email that never left is not ended by one, nor
-// is one that waits for its next try: its next copy arrives, or comes back as well.
+// cameBack takes back one copy of the email of ours that a mail server took and then sent back: the one that
+// a server said it took, or else one that nobody heard of again. Where no other may have arrived the email did
+// not, and its agent is told. The notice is kept as a line. A FORGED ONE ENDS NO OTHER EMAIL than the one at
+// whose return address it comes. An email that never left is not ended by one, nor is one that waits for its
+// next try: its next copy arrives, or comes back as well.
 func (t *arriving) cameBack() (email.Standing, error) {
 	for _, agent := range t.agents {
 		r := t.about[agent]
@@ -862,7 +863,13 @@ func (t *arriving) cameBack() (email.Standing, error) {
 		if r.Reason = t.why(r); r.Reason == ReasonGone {
 			t.block = append(t.block, Block{Address: r.Keys.Address, Why: ReasonGone})
 		}
-		if err := t.over(&r, email.StateUndelivered); err != nil {
+		r.Copies = max(0, r.Copies-1)
+		if to := r.orUnsure(email.StateUndelivered); to != r.State {
+			err = t.over(&r, to)
+		} else { // Its agent is told once that nobody can tell, and that is still so.
+			err = t.step(&r, to)
+		}
+		if err != nil {
 			return email.Standing{}, err
 		}
 	}

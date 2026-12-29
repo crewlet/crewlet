@@ -53,8 +53,8 @@ type Row struct {
 	// row nobody ended.
 	By     string
 	Claims int
-	// Copies is how many copies may have arrived without anybody saying so. Leaving is
-	// whether the claim that runs has let one of them go.
+	// Copies is how many copies may have arrived, the one that a mail server said it took among
+	// them, less those that came back. Leaving is whether the claim that runs has let one go.
 	Copies  int
 	Leaving bool
 }

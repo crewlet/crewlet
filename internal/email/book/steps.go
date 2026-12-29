@@ -930,21 +930,20 @@ func (l Limits) forward(due, sooner time.Time) time.Time {
 
 func (d *decision) endTry(r *Row, by string, o email.Outcome) (err error) {
 	arrived := o.State == email.StateDelivered && r.Tries > 0
-	switch {
-	case arrived:
-	case by == "" || r.By != by:
-		return email.ErrLost
-	default: // one that nobody said had arrived, and an earlier copy did
-		if arrived, err = d.theyHave(*r); err != nil {
+	if !arrived {
+		if by == "" || r.By != by {
+			return email.ErrLost
+		}
+		if r.Leaving && !o.Unsure {
+			r.Copies-- // they answered, so this one did not arrive
+		}
+		if arrived, err = d.theyHave(*r); err != nil { // but an earlier copy may have
 			return err
 		}
 	}
 	if arrived {
 		r.Reason, r.By, r.Leaving, r.Due = "", "", false, time.Time{}
 		return d.step(r, email.StateDelivered)
-	}
-	if r.Leaving && !o.Unsure {
-		r.Copies-- // they answered, so this one did not arrive
 	}
 	r.By, r.Leaving, r.Reason = "", false, textcut.Within(o.Reason, maxReason)
 	switch {

@@ -186,6 +186,7 @@ type sent struct {
 	given  []uuid.UUID // the emails that the run which wrote it had, and that had no sentence
 	handed []uuid.UUID // those of its thread that its agent had, by the book, when it was written
 	copies int         // how many of it arrived
+	may    int         // how many may have, for all that the company knows
 	over   bool        // nobody can do more for it
 }
 
@@ -493,8 +494,8 @@ func (h *history) there(id uuid.UUID) bool {
 }
 
 // sendsBack has a mail server that a copy of an email of ours arrived at say that it could not
-// deliver it. Nobody hears yes and has the email stand as one that arrived, unless whoever it went to has
-// written in the thread that it began.
+// deliver it, which takes back one copy. Where another one may have arrived nobody can tell, and else the email
+// did not, unless whoever it went to has written in the thread that it began.
 func (h *history) sendsBack(which int) {
 	all := slices.DeleteFunc(h.list(email.Filter{}), func(m email.Message) bool { return !m.Out || h.sentRow(m.ID).copies == 0 })
 	if !h.on || len(all) == 0 {
@@ -505,17 +506,23 @@ func (h *history) sendsBack(which int) {
 	s, err := h.book.Take(h.Context(), h.notice(m.ID, email.Notice{Why: mailtext.Unsaid}))
 	h.mine(err, "take a notice")
 	h.tell("a %s that is %s comes back: %s", kindOf(m), m.State, words(s))
-	after, there := h.find(m.ID)
+	if s.State != email.StateClosed && m.State != email.StateWaiting {
+		h.breaks("the notice of a %s that is %s is %s", kindOf(m), m.State, words(s))
+	}
 	has := m.ID == m.Thread && slices.ContainsFunc(h.list(email.Filter{Thread: m.Thread}), func(in email.Message) bool {
 		return in.Kind == email.KindMail
 	})
-	switch arrived := there && (after.State == email.StateDelivered || after.State == email.StateUnsure); {
-	case has && after.State != m.State:
-		h.breaks("whoever a %s went to has written since, and it came back and is %s", kindOf(m), after.State)
-	case s.State == email.StateClosed && arrived && !has:
-		h.breaks("a %s came back, and is %s", kindOf(m), after.State)
-	case s.State != email.StateClosed && m.State != email.StateWaiting:
-		h.breaks("the notice of a %s that is %s is %s", kindOf(m), m.State, words(s))
+	want, ours := m.State, h.sentRow(m.ID)
+	if !has && (m.State == email.StateDelivered || m.State == email.StateUnsure) {
+		if ours.may--; ours.may > 0 {
+			want = email.StateUnsure
+		} else {
+			want = email.StateUndelivered
+		}
+	}
+	if after, there := h.find(m.ID); there && after.State != want {
+		h.breaks("a %s that was %s came back, and is %s where %d more may have arrived (they wrote since: %v)", kindOf(m), m.State,
+			after.State, ours.may, has)
 	}
 }
 
@@ -749,12 +756,15 @@ func (h *history) isOver(m email.Message) {
 // deliver has an email of ours delivered. Whether a copy arrives is settled when its last
 // bytes go, whatever becomes of the server afterwards.
 func (h *history) deliver(server int, m email.Message) *job {
-	by, to := h.by(server), m.Party.Address.Domain()
+	by, to, left := h.by(server), m.Party.Address.Domain(), false
 	end := func(o email.Outcome) *job {
 		return &job{id: m.ID, to: to, run: func(int) *job {
 			h.call(book.VerbEnd, m.ID)
 			went := h.mine(h.book.End(h.Context(), m.ID, by, o), "end")
 			h.tell("a delivery of a %s ends (%q, unsure %v): %v", kindOf(m), o.State, o.Unsure, went)
+			if went && left && !o.Unsure && o.State != email.StateDelivered {
+				h.sentRow(m.ID).may--
+			}
 			h.isOver(m)
 			return nil
 		}}
@@ -786,6 +796,8 @@ func (h *history) deliver(server int, m email.Message) *job {
 				return end(email.Outcome{})
 			}
 			h.walk(email.StateWaiting, email.StateWaiting, m)
+			left = true
+			h.sentRow(m.ID).may++
 			if h.tell("its last bytes go"); how < 6 {
 				h.arrives(m, words)
 			}

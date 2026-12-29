@@ -267,8 +267,8 @@ type Why string
 // email, WhyTwice one whose server took it twice and gave no answer, WhyLeft one that was a
 // colleague's and is none's any more, WhyUnfit an email that Crewlet itself could not send, and
 // WhyUnread one that it could not read. WhyFull, WhySpam and
-// WhyUnsaid are of one that a mail server took and sent back. Every other reason is a word of
-// the check ([email.Rewrites]), or one of the book's own.
+// WhyUnsaid are of one of which a mail server took a copy and sent it back. Every other reason is
+// a word of the check ([email.Rewrites]), or one of the book's own.
 const (
 	WhyAddress Why = book.ReasonGone
 	WhyFull    Why = book.ReasonFull

@@ -105,7 +105,10 @@
 //
 // A mail server that took an email can send it back later, with a notice that says why in a
 // code. The email is undelivered then and its agent is told, as if the server had said no at
-// once. NOBODY HAS TO PROVE A NOTICE. So it counts for the one email at whose return address it
+// once. BUT A NOTICE TAKES BACK ONE COPY. Where another one may have arrived nobody can tell, so
+// the email is unsure, and its agent hears that once.
+//
+// NOBODY HAS TO PROVE A NOTICE. So it counts for the one email at whose return address it
 // comes ([Returned]), only where a copy of that one may have arrived, and once. No address is
 // given up but the one that the notice names.
 //
