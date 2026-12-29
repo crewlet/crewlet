@@ -419,6 +419,25 @@ func (b *brokerMembers) holdsBack(s jetstream.FleetStream, id string) string {
 	return cmp.Or(b.refuses(s, false, id), b.unsure(s, id), b.roomFor(s, 1))
 }
 
+// hangs is what is to be done before the copy of s that the server with the id keeps can move, since that may hang, "" for nothing.
+//
+// ONE THAT LED THE STREAM AND WHOSE DISK HANGS NEVER LEARNS THAT ANOTHER WAS ELECTED, nor that it was taken out: it would go on answering
+// as the leader, and the others' answers name it no more then. So its copy stays while the leader doesn't hear it
+// ([jetstream.FleetStream.Unheard]), or it doesn't answer, as in the moment before the others elect one. A DISK THAT FAILED IS ANOTHER
+// MATTER: such a server says that it no longer writes the copy, or has none open, and its part in the stream's group has ended.
+func (b *brokerMembers) hangs(s jetstream.FleetStream, id string) string {
+	node, _, lacks := b.copyOn(s, id)
+	end := "; if " + node + " hangs, end it on its machine"
+	switch {
+	case lacks == copyStopped, lacks == copyClosed:
+	case slices.Contains(s.Unheard, id):
+		return "the server that leads it doesn't hear " + node + end
+	case lacks == copyUnsaid:
+		return node + " doesn't answer" + end
+	}
+	return ""
+}
+
 // ownCopy is a server's own copy of a stream, by its own word. Open is whether it has opened the one that it is to have.
 type ownCopy struct {
 	shortcopy.Copy

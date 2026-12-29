@@ -337,6 +337,47 @@ func TestWhatARemovalWaitsForIsOnItsRecord(t *testing.T) {
 	}
 }
 
+// A COPY STAYS ON A SERVER THAT ITS STREAM'S LEADER DOESN'T HEAR, and the record says so. The removal goes on by itself: the copy moves
+// once the server is heard, and once it has ended the removal goes on as for any that is down.
+//
+// Mutations: move it all the same; wait on once it is heard; ask for anything more once its process has ended.
+func TestACopyStaysWhileItsServerIsNotHeard(t *testing.T) {
+	t.Parallel()
+	const goes = "node-c"
+	for name, tc := range map[string]struct {
+		then func(*removalFleet)
+		did  string
+		step coord.RemovalStep
+	}{
+		"it is heard again": {func(f *removalFleet) { f.streams[0].Unheard = nil }, "move TWO", coord.RemovalMoves},
+		"it is ended":       {func(f *removalFleet) { f.silent = []string{goes} }, "leave node-c", coord.RemovalLeaves},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			two := keptOn("TWO", 10, "node-a", goes)
+			two.Unheard = peersOf(goes)
+			f := &removalFleet{seenFleet: seenFleet{streams: []jetstream.FleetStream{two}}}
+			d, records := f.duty()
+			asksFor(t, records, func(is *coord.NodeRemoval) { is.Copies = 1 }, goes)
+			for range 2 {
+				if _, err := d.look(t.Context()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if is := removalOf(t, records, goes); len(f.did) != 0 || is.Step != coord.RemovalMoves || !strings.HasSuffix(is.Waits, "end it on its machine") {
+				t.Fatalf("while it isn't heard %q was done, and it is on record as %q, waiting for %q", f.did, is.Step, is.Waits)
+			}
+			tc.then(f)
+			if _, err := d.look(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if is := removalOf(t, records, goes); strings.Join(f.did, ", ") != tc.did || is.Step != tc.step || is.Waits != "" {
+				t.Errorf("then %q was done, and it is on record as %q, waiting for %q, want %q and %q", f.did, is.Step, is.Waits, tc.did, tc.step)
+			}
+		})
+	}
+}
+
 // WHEN IT LAST CAME FURTHER IS WHEN IT DID: a step, a copy less or an end to what it waited for, and never that it now waits for something
 // else, which would keep it from ever being said to be stuck.
 //
@@ -626,7 +667,7 @@ func givenUpUntilItRuns(t *testing.T, hangs []string) {
 	if _, err := d.look(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if is := removalOf(t, records, goes); !is.WithoutCopies || is.Waits != "" {
+	if is := removalOf(t, records, goes); !is.WithoutCopies || !strings.HasSuffix(is.Waits, "node-c doesn't answer; if node-c hangs, end it on its machine") {
 		t.Errorf("while the broker's servers take it for one that runs the record says %+v", is)
 	}
 	f.unseen = nil

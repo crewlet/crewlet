@@ -362,6 +362,48 @@ func TestNothingIsChangedThatAServerWouldRefuse(t *testing.T) {
 	}
 }
 
+// A SERVER THAT ITS STREAM'S LEADER DOESN'T HEAR MAY HANG, by all that anybody knows, and so may one that doesn't answer; but not one that
+// says itself that it has no part in the stream any more, since its disk failed.
+//
+// Mutations: go by the leader alone, or by the server's own word alone; take one that says nothing for one that has no part.
+func TestWhoMayHangWithItsCopy(t *testing.T) {
+	t.Parallel()
+	const (
+		it      = "node-b"
+		unheard = "the server that leads it doesn't hear node-b; if node-b hangs, end it on its machine"
+		silent  = "node-b doesn't answer; if node-b hangs, end it on its machine"
+	)
+	says := func(of map[string]shortcopy.Copy) []shortcopy.Member {
+		return []shortcopy.Member{{Node: it, Copies: of}}
+	}
+	writes, behind := map[string]shortcopy.Copy{"A": {Last: 100}}, map[string]shortcopy.Copy{"A": {Last: 10}}
+	stopped := map[string]shortcopy.Copy{"A": {Last: 10, Stopped: true}}
+	for name, tc := range map[string]struct {
+		says  []shortcopy.Member
+		heard bool
+		want  string
+	}{
+		"neither heard nor answering":          {want: unheard},
+		"it says that it writes its copy":      {says: says(writes), want: unheard},
+		"it says that it is behind":            {says: says(behind), want: unheard},
+		"it says that it writes it no longer":  {says: says(stopped)},
+		"it says that it hasn't opened it":     {says: says(nil)},
+		"it says that its streams are off":     {says: []shortcopy.Member{{Node: it, Off: true}}},
+		"it is heard, and doesn't answer":      {heard: true, want: silent},
+		"it is heard, and writes its copy":     {says: says(writes), heard: true},
+		"it is heard, and is behind":           {says: says(behind), heard: true},
+		"it is heard, and writes it no longer": {says: says(stopped), heard: true},
+	} {
+		s := jetstream.FleetStream{Name: "A", Last: 100, On: peersOf("node-a", it, "node-c"), Unheard: peersOf("node-c")}
+		if !tc.heard {
+			s.Unheard = peersOf("node-c", it)
+		}
+		if got := membersOf(groupOf("node-a", it, "node-c").Peers, tc.says, nil).hangs(s, raftpeer.IDOf(it)); got != tc.want {
+			t.Errorf("%s: its copy stays as %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 // WHAT A SERVER'S OWN COPY HAS IS ITS OWN TO SAY, and is as it was where it says nothing: one that refused a change hasn't taken it by
 // missing a look. One that is away has no say in what the stream has.
 //

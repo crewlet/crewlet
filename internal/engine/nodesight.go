@@ -201,11 +201,14 @@ func (n *nodeSight) answers() bool {
 }
 
 // unheard is what is to be said of the node while its broker is counted as running and its engine isn't heard, "" where that needs nobody.
-func (n *nodeSight) unheard() string {
+// One that doesn't answer at all may be down, which the others see by themselves, or hang with a copy that stays for that (at).
+func (n *nodeSight) unheard(at copiesThere) string {
 	_, stopped := n.where.stopped[n.id]
 	switch {
-	case stopped || !n.answers():
+	case stopped:
 		return ""
+	case !n.answers():
+		return at.hangs
 	case n.where.nodes[n.id].fails():
 		return n.id + " is starting once more after its engine failed, and goes once it has started or failed again"
 	}
@@ -283,6 +286,7 @@ type copiesThere struct {
 	ready      []string // the streams whose copy can go now, in the order they are to
 	onItsWay   bool     // whether one is
 	waits      string   // why one of them can't go yet, "" for none
+	hangs      string   // that of one which stays since the node's server may hang
 }
 
 // copies is that at now.
@@ -294,13 +298,14 @@ func (n *nodeSight) copies(now time.Time) (out copiesThere) {
 		}
 		moves := slices.Contains(s.Leave, n.peer)
 		stays := !moves && len(s.On) > 1 && n.servers.takers(s.FleetStream) == 0
-		var why string
+		var why, hangs string
 		if stays {
 			out.stay++
 			why = n.servers.unsure(s.FleetStream, n.peer)
 		} else {
 			out.left++
 			out.bytes += s.Bytes
+			hangs = n.servers.hangs(s.FleetStream, n.peer)
 			why = n.servers.holdsBack(s.FleetStream, n.peer)
 		}
 		switch {
@@ -309,6 +314,9 @@ func (n *nodeSight) copies(now time.Time) (out copiesThere) {
 		case moves:
 			out.waits = cmp.Or(out.waits, fmt.Sprintf("another server is being given %s, and came no nearer for %s", s.Name,
 				statelog.SpokenSpan(fleetSettingsQuiet)))
+		case hangs != "":
+			out.hangs = cmp.Or(out.hangs, s.Name+" can't leave it yet: "+hangs)
+			out.waits = cmp.Or(out.waits, out.hangs)
 		case why != "":
 			out.waits = cmp.Or(out.waits, s.Name+" can't leave it yet: "+why)
 		case !stays:
@@ -546,7 +554,7 @@ func (n *nodeSight) goes(is coord.NodeRemoval, told NodeOrder, went map[string]b
 	case len(at.ready) > 0:
 		out.deed, out.streams, out.peer = removalMoves, at.ready, n.peer // Of what lands on it while it finishes its work too.
 	case !n.heard():
-		out.waits = n.unheard()
+		out.waits = n.unheard(at)
 	case at.waits != "":
 		out.waits = at.waits
 	case alone != "":
