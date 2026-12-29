@@ -49,6 +49,8 @@
   - `internal/email/mailread.TestAReturnedEmailSaysWhy`
   - `internal/engine.TestAGuessedAddressDoesNotExist`
   - `internal/engine.TestASignUpAddressTakesItsSiteAlone`
+  - `internal/email/door.TestAColleaguesEmailIsTheirsOnlyAsTheySentIt`
+  - `internal/engine.TestAColleagueWhoseEmailCanBeACopyIsAnOutsider`
   - `internal/api/queries.TestAnAdminReadsASystemsAddress`
   - `internal/engine.TestTheDoorAsksEveryTest`
   - `internal/engine.TestAStrangersEmailIsAnswered`
@@ -74,6 +76,12 @@ process logs in there behind a good certificate, since nothing that speaks with
 strangers may hold a password. It keeps that connection, and passes on what the
 relay and the process that carries the email say to each other. It opens no email
 for that.
+
+An email is one of the company's people's only as they sent it to the agent
+themselves, and lately. SPF and a signature prove whose words it holds, and both
+hold on a copy that somebody sends on too, so the return address, the receivers
+and a signed date have to agree. Otherwise it counts as an outsider's, and the
+agent hears why.
 
 A program that the company listed, a system or a site that an agent signs up at,
 writes to an address of its own. The engine makes that address with a secret of

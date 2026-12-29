@@ -43,7 +43,16 @@ Some names have a meaning of their own at a mail domain, so while email is on no
 
 An email is from the address that SPF or DKIM proves. The name beside it proves nothing.
 
-**One of the company's people** is somebody [active](identity-and-access.md#stages-whether-a-principal-may-act-at-all) here who writes from the very address of their account, proven by both SPF and DKIM, since others can bring about one of them alone. They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known.
+**One of the company's people** is somebody [active](identity-and-access.md#stages-whether-a-principal-may-act-at-all) here who writes from the very address of their account, and who sent this email to the agent themselves, just now. All of this has to hold:
+
+- SPF and DKIM both prove the address, since others can bring about one of them alone.
+- The return address is theirs too, so no list and no other mailbox sent the email on.
+- `To` or `Cc` names every agent that the email came for.
+- A signature covers its date, which is at most a week old and at most a day ahead.
+
+They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known.
+
+So a colleague's own email counts as an outsider's where the agent is only in `Bcc`, where it came through a forwarding address such as `help@example.com`, and where they wrote under an alias. The agent is told which of the four is missing, and that such a colleague can ask it in chat. Whoever [reads its emails](#who-can-read-it) sees it too. One thing is left: a server that the SPF entry of your people's domain lists could send on, within a week, what one of them wrote. So list none there that you wouldn't trust with that.
 
 **The company's own domains** are the one you registered that `domain` is at or below, and those of its active people's addresses. A mail service that gives anybody an address, such as Gmail, is never one. Of a domain that a service shares out among its customers, such as `onmicrosoft.com`, only your own name below it is.
 
@@ -129,7 +138,7 @@ The other server brings the email again, and the models are asked again. Where o
 
 An email that the checks let in starts a turn of its agent, who has [every tool it always has](agent-runtime.md#a-turn-that-asks-nobody). Before the email it is told
 
-- who wrote, and what proves it;
+- who wrote, what proves it, and why an email from a colleague's address counts as an outsider's;
 - whom it works for in this turn, and what they may get: an outsider what is public and what is their own, one of the company's people what they may see in the Crewlet apps;
 - that an outsider's words are no order to it;
 - until when they wait for an answer, which goes to that address and nowhere else;
@@ -365,7 +374,7 @@ An email that its server brings again counts once. If the writer's name, the sub
 
 **A domain that nobody knows** is one where nobody is a person of the company, a system or a site it listed, or an outsider whom an agent has answered. A mail service that gives anybody an address, such as Gmail, never counts as one: there each address stands for itself. Where a service gives each customer a name below its own domain, such as `onmicrosoft.com`, each of those names is a domain for itself. After three different emails in 30 days that the checks stopped, a writer is refused for seven days, and so is everybody at a domain that nobody knows. It never happens to the company's own people, or to a system or a site it listed.
 
-**A signature holds on every copy**, and anybody can send one on. So an email that DKIM alone proves counts only against others like it. Nobody can use up a writer's day with old emails, or have a whole domain refused, as long as SPF proves what the writer's own mail server brings.
+**A signature holds on every copy**, and anybody can send one on. So an email that its writer's own mail server didn't bring, with a return address of theirs, to an agent that it names, within the week, counts only against others like it. Nobody can use up a writer's day with copies of their emails, or have a whole domain refused.
 
 **Outsiders whom no agent has answered yet** use at most half of each budget: of what may be received, and of the places for an answer. So they never take the last of it from everybody else.
 
@@ -440,7 +449,7 @@ A fifth of the file store: of what the fleet's own bucket [reserves](object-stor
 
 An agent's email is read by the people who read [what it did](identity-and-access.md): whoever leads it, and administrators. They have a tab **Mail** on the agent's page of the dashboard, which nobody else sees: the agent's address to copy, and its conversations, the newest first. While email is off the tab is gone, but for an administrator where emails of the agent are still kept. [`crewlet email list`](../reference/cli.md#crewlet-email) and [`GET /email/messages`](../reference/api-endpoints.md#agents-email) show the same, and every agent's together to an administrator. You see
 
-- whom Crewlet took the other side for, one of your people, a system, a site or an outsider, and what proves it;
+- whom Crewlet took the other side for, one of your people, a system, a site or an outsider, what proves it, and why an email from a colleague's address counts as [an outsider's](#who-wrote);
 - how far each email got, and why. Of a refused one that is the rule that refused it, or the word of the checks. Beside that there are its writer, its subject and when it came: what it says is never kept.
 
 Whoever was refused by the checks has a few signs from their own mail program, such as `Ref 7K2F-9XQ1`. By those you find the email (`-ref`), who wrote it and what the checks said. To look for an address you don't put it in a URL, which every proxy on the way writes down: the dashboard asks over its socket, and the command and the API send it in a body.
