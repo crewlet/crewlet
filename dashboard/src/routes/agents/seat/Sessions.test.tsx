@@ -128,6 +128,27 @@ test("a session's row reads what it was asked as words, how it ended and its har
   expect(when.getAttribute("title")).toMatch(/2026/);
 });
 
+// WITHHELD IS NOT MISSING: what a turn that held an email was asked is not sent
+// to who may not read it, and the row says so rather than that nobody recorded
+// it. Mutation: say the same of both.
+test("a session out of an email says that what it was asked is not shown", () => {
+  for (const [emails, said] of [
+    ["email", "What it was asked is not shown."],
+    [undefined, "Nothing it was asked was recorded."],
+  ] as const) {
+    render(
+      <Router>
+        <SessionSummary
+          row={session({ ask_excerpt: "", ...(emails ? { emails } : {}) })}
+          now={NOW}
+        />
+      </Router>,
+    );
+    expect(screen.getByText(said)).toBeTruthy();
+    cleanup();
+  }
+});
+
 // A TURN WITH NO ENDING HAS NOT ENDED — it runs, or its end was lost and the
 // engine has yet to say so — and an outcome drawn for it would be one nobody
 // recorded.

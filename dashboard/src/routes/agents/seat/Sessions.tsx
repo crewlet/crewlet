@@ -66,6 +66,8 @@
 import { Button, Callout, Card, CodeBlock, EmptyState, Skeleton, Tag } from "@crewlethq/ui";
 import { FileTextGlyph, SquareTerminalGlyph } from "@crewlethq/icons/glyphs";
 import { useLayoutEffect, useRef, useState } from "react";
+import { EmailsWithheld } from "~/components/EmailsWithheld.tsx";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { href, useParam, useRoute } from "~/app/router.tsx";
 import { PageFailed, QueryState, TryAgain } from "~/components/common.tsx";
 import { conversationLabel } from "~/lib/conversationKey.ts";
@@ -274,6 +276,7 @@ export function Sessions({ seat, now }: { seat: Seat; now: number }) {
             refusal={sessions.refusal}
             loading={sessions.loading && !first}
           >
+            <EmailsWithheld said={[first?.emails_withheld]} />
             {rows.length ? (
               <div className="list thread-list" ref={list}>
                 {rows.map((row) => (
@@ -378,8 +381,9 @@ export function SessionSummary({ row, now }: { row: ExecutorSessionRow; now: num
   const at = row.ended_at ?? row.captured_at;
   return (
     <>
-      <span className="t-body clamp" title={asked || undefined}>
-        {asked || "Nothing it was asked was recorded."}
+      <span className="t-body clamp" title={asked || undefined} {...emailWords(row.emails)}>
+        {asked ||
+          (row.emails ? "What it was asked is not shown." : "Nothing it was asked was recorded.")}
       </span>
       <span className="row gap-1 wrap t-caption">
         {row.ending ? (
@@ -483,6 +487,7 @@ function Transcript({
       >
         {first && latest && (
           <>
+            <EmailsWithheld said={[first.emails_withheld]} />
             <SessionAccount row={latest} />
             {newer && (
               <div className="row gap-2 wrap">
@@ -504,7 +509,7 @@ function Transcript({
                 <strong>{STATE_TITLES[first.state]}.</strong> {first.why}
               </Callout>
             ) : pages.items.length ? (
-              <div className="list">
+              <div className="list" {...emailWords(latest.emails)}>
                 {pages.items.map((entry) => (
                   <TranscriptEntryView key={entryId(entry)} entry={entry} />
                 ))}

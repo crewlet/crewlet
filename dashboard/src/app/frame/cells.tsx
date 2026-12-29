@@ -24,6 +24,7 @@
 
 import type { AvatarStatus, TableEntityCellProps } from "@crewlethq/ui";
 import { EmptyValue } from "@crewlethq/ui";
+import { emailWords } from "../assistant/fields.ts";
 import { href } from "../router.tsx";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import type { AgentAvatar } from "~/lib/avatar.ts";
@@ -127,8 +128,11 @@ export function TurnWhatCell({
   summary,
   item,
   doing,
+  emails,
 }: {
   summary?: string | undefined;
+  /** The turn held emails, which its summary and what it is doing can repeat. */
+  emails?: boolean | undefined;
   item?: WorkItemRef | null | undefined;
   /** What the turn is doing now, for one still running (`runningNow`): said
    *  where a settled turn's summary goes, since a running turn has none yet. */
@@ -144,11 +148,11 @@ export function TurnWhatCell({
         {/* AN AGENT'S OWN ACCOUNT, which the engine cannot structure: the
             prose fallback reads what it names (`lib/inlineTokens.ts`). */}
         {summary ? (
-          <EngineLine text={summary} refs={undefined} />
+          <EngineLine text={summary} refs={undefined} emails={emails} />
         ) : doing ? (
-          doing
+          <span {...emailWords(emails)}>{doing}</span>
         ) : (
-          <span className="muted">no summary recorded</span>
+          <span className="muted">{emails ? "summary not shown" : "no summary recorded"}</span>
         )}
       </span>
       {label && (

@@ -50,6 +50,7 @@
  */
 
 import { useMemo } from "react";
+import { EmailsWithheld } from "~/components/EmailsWithheld.tsx";
 import { useNavigator, useParam } from "~/app/router.tsx";
 import { useAssistantContext } from "~/app/assistant/useAssistantContext.ts";
 import {
@@ -353,6 +354,7 @@ export function Turns() {
         coverage={[series.data?.coverage, ...paged.answers.map((p) => p.coverage)]}
         what="this list"
       />
+      <EmailsWithheld said={paged.answers.map((p) => p.emails_withheld)} />
 
       <PageToolbar>
         <Select
@@ -477,6 +479,7 @@ export function Turns() {
                 return (
                   <TurnWhatCell
                     summary={t.summary}
+                    emails={t.emails}
                     item={t.work_item ?? live?.item}
                     doing={live?.words}
                   />

@@ -878,7 +878,7 @@ function Notices({
   const failureFacts = failure && (
     <>
       {facts && ` (${facts})`}
-      <TechnicalDetails text={failure.detail} />
+      <TechnicalDetails text={failure.detail} emails={failure.emails} />
     </>
   );
   const eventLink = failure?.event_id ? (
@@ -976,7 +976,11 @@ function Notices({
           ) : (
             <>
               This seat's executor is waiting on a question:{" "}
-              <RunQuestionNotice question={sandbox.question} empty="(no question recorded)" />
+              <RunQuestionNotice
+                question={sandbox.question}
+                empty="(no question recorded)"
+                emails={sandbox.emails}
+              />
             </>
           )}
         </Callout>

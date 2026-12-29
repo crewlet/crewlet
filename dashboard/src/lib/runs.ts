@@ -103,6 +103,7 @@ function fromLiveBox(box: ExecutorEntry): ExecutorRow {
     ...(box.decision ? { decision: box.decision } : {}),
     ...(box.questions ? { questions: box.questions } : {}),
     ...(box.body_withheld ? { body_withheld: true } : {}),
+    ...(box.emails ? { emails: box.emails } : {}),
     audience: box.audience ?? "",
     // THE PROJECTION HOLDS NO RESOLUTION: who the question is put to is on
     // the durable row alone, which replaces this entry once it is read.

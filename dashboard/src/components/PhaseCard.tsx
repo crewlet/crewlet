@@ -118,6 +118,7 @@ import { MODEL_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import { failureWords, indexOrg, seatPath, staleness } from "~/lib/seats.ts";
 import { useAgents, useOrg } from "~/lib/store-hooks.ts";
 import { useNow } from "~/lib/clock.ts";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { href, useIsCurrent } from "~/app/router.tsx";
 import { pathOf } from "~/app/frame/objects.ts";
 import { PromptRecord } from "~/components/PromptDoc.tsx";
@@ -1155,7 +1156,9 @@ export function PhaseCard({
       </header>
 
       {open && (
-        <div className="phase-body">
+        // ALL OF ITS BODY where the turn held an email: the prompt, the rounds
+        // and why it failed can each repeat it.
+        <div className="phase-body" {...emailWords(record.emails)}>
           {record.failed && record.error && <Callout variant="danger">{record.error}</Callout>}
           {record.notes && <Callout variant="neutral">{record.notes}</Callout>}
           {record.stepMarks.length > 0 && <StepMarks record={record} drafts={!!issueDrafts} />}

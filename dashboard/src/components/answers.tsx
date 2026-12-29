@@ -11,6 +11,7 @@
  * app reaches of it (`routes/home/board/registry.test.ts`).
  */
 
+import { emailWords } from "~/app/assistant/fields.ts";
 import { usePresentedDialog } from "./dialogPresenter.tsx";
 import { useMemo, useState, type ReactNode } from "react";
 import {
@@ -751,6 +752,7 @@ type AnsweredRun = Pick<
   | "decision"
   | "questions"
   | "held_call"
+  | "emails"
 >;
 
 /**
@@ -851,7 +853,9 @@ function AnswerRunDialog({
       }
     >
       <TokenScope texts={runAskTexts(shown)}>
-        <div className="col gap-3">
+        {/* THE WHOLE FORM where the question can repeat an email: its options are
+            the run's words too. */}
+        <div className="col gap-3" {...emailWords(shown.emails)}>
           {question && <RunQuestion question={question} as="dialog" />}
           {context && (
             <Prose as="div" measure="none" className="prose md">

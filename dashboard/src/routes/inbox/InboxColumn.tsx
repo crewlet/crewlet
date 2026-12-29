@@ -39,6 +39,7 @@ import {
   peekClickHandler,
 } from "@crewlethq/ui";
 import { CheckGlyph, MessageSquareGlyph } from "@crewlethq/icons/glyphs";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { KIND_WORDS } from "~/lib/artifacts/words.ts";
 import type { RunAnswer } from "~/components/answers.tsx";
 import { accessNote } from "~/lib/decisions.ts";
@@ -62,6 +63,7 @@ import {
   noticeText,
   noticeTitle,
   questionsWords,
+  rowEmails,
   rowItem,
   rowKey,
   rowName,
@@ -400,6 +402,8 @@ function LaterRows({
  */
 export function rowSpoken(row: InboxRow, index: OrgIndex): string {
   const name = rowName(row, rowWho(row, index));
+  // A QUESTION THAT CAN REPEAT AN EMAIL is read in the pane the row opens.
+  if (rowEmails(row)) return name;
   // A NAME AND WHAT THEY DID are one run of words, as the row draws them.
   if (row.kind === "artifact") return `${name} ${artifactWords(row.notice).did}`;
   // THE LABEL'S COLON is for the eye, before the excerpt; spoken alone it ends the sentence.
@@ -600,7 +604,7 @@ const InboxItem = memo(function InboxItem({
         ) : undefined
       }
     >
-      {renderTokens(words.text, "words", "text", true)}
+      <span {...emailWords(rowEmails(row))}>{renderTokens(words.text, "words", "text", true)}</span>
     </Row>
   );
   // A ROW'S WORDS ARE ITS QUESTION'S: a bare `#11` in it is placed by what

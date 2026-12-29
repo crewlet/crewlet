@@ -30,12 +30,15 @@ import {
   type DataGridColumn,
 } from "@crewlethq/ui";
 import { CalendarGlyph } from "@crewlethq/icons/glyphs";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { QueryState } from "~/components/common.tsx";
+import { EmailsWithheld } from "~/components/EmailsWithheld.tsx";
 import { Modal } from "~/components/Modal.tsx";
 import { RefusalNote, WriteButton, pressable } from "~/components/WriteButton.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { linkedSeat } from "~/app/frame/cells.tsx";
 import { href } from "~/app/router.tsx";
+import { WITHHELD_WORDS } from "~/lib/access.ts";
 import { conversationLabel } from "~/lib/conversationKey.ts";
 import { inTime, tsKey } from "~/lib/format.ts";
 import { plainText } from "~/lib/markdownText.ts";
@@ -112,9 +115,20 @@ export function followUpColumns({
       sortValue: (r) => r.task,
       cell: (r) => {
         const said = plainText(r.task);
+        // WITHHELD: its turn held emails that this reader may not read, as the
+        // list says above it.
+        if (said === "") {
+          return (
+            <TableTextCell>
+              <span className="muted">{WITHHELD_WORDS}</span>
+            </TableTextCell>
+          );
+        }
         return (
           <TableTextCell>
-            <span title={said}>“{said}”</span>
+            <span title={said} {...emailWords(r.emails)}>
+              “{said}”
+            </span>
           </TableTextCell>
         );
       },
@@ -203,7 +217,12 @@ export function followUpColumns({
       header: "",
       action: true,
       shrink: true,
-      cell: (r) => <CancelFollowUp row={r} write={write} />,
+      // ITS BUTTON'S NAME QUOTES THE TASK.
+      cell: (r) => (
+        <span {...emailWords(r.emails)}>
+          <CancelFollowUp row={r} write={write} />
+        </span>
+      ),
     },
   ];
   if (!withSeat) return columns;
@@ -248,7 +267,11 @@ export function CancelFollowUp({
         variant="ghost"
         showRefusal={false}
         onPress={() => setOpen(true)}
-        aria-label={`Cancel the follow-up “${plainText(row.task)}”`}
+        aria-label={
+          row.task === ""
+            ? "Cancel this follow-up"
+            : `Cancel the follow-up “${plainText(row.task)}”`
+        }
       >
         Cancel
       </WriteButton>
@@ -277,7 +300,7 @@ export function CancelFollowUp({
           }
         >
           <div className="col gap-3">
-            <p>“{plainText(row.task)}”</p>
+            {row.task !== "" && <p {...emailWords(row.emails)}>“{plainText(row.task)}”</p>}
             <p>{FOLLOWUP_CANCEL_WORDS}</p>
             <RefusalNote write={write} />
           </div>
@@ -368,6 +391,9 @@ export function SeatFollowUps({
       {trail && asked.loading && !asked.data && (
         <Skeleton variant="text" rows={2} label="Loading this seat's follow-ups" />
       )}
+      <EmailsWithheld
+        said={trail ? [asked.data?.emails_withheld] : mine.answers.map((a) => a.emails_withheld)}
+      />
       <QueryState
         error={trail ? asked.error : null}
         refusal={trail ? asked.refusal : null}
@@ -397,6 +423,8 @@ export function SeatFollowUps({
 interface SeatAnswer {
   rows: FollowUpRow[];
   failed: boolean;
+  /** Why a task of it is missing, where one is. */
+  withheld: string | undefined;
 }
 
 /** Asks one seat's follow-ups and hands each answer up; draws nothing itself. */
@@ -410,9 +438,10 @@ function SeatFollowUpsReader({
   const { asked, rows } = useSeatFollowUps(handle, true);
   const failed = Boolean(asked.error || asked.refusal);
   const answered = Boolean(asked.data) || failed;
+  const withheld = asked.data?.emails_withheld;
   useEffect(() => {
-    if (answered) onAnswer(handle, { rows, failed });
-  }, [answered, failed, handle, rows, onAnswer]);
+    if (answered) onAnswer(handle, { rows, failed, withheld });
+  }, [answered, failed, handle, rows, withheld, onAnswer]);
   return null;
 }
 
@@ -470,6 +499,12 @@ export function CompanyFollowUps({ index, who, now }: { index: OrgIndex; who: Wh
           {failed.join(", ")}
         </Callout>
       )}
+      <EmailsWithheld
+        said={[
+          ...read.map(({ answer }) => answer.withheld),
+          ...mine.answers.map((a) => a.emails_withheld),
+        ]}
+      />
       {waiting && rows.length === 0 ? (
         <Skeleton variant="text" rows={2} label="Loading the agents' follow-ups" />
       ) : (

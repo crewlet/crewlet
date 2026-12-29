@@ -604,7 +604,7 @@ function RunRow({ run, index, now }: { run: ExecutorRow; index: OrgIndex; now: n
     // THE QUESTION, never its context: the pane and the answer dialog read
     // that.
     question ? (
-      <RunQuestionLine question={question} quoted />
+      <RunQuestionLine question={question} quoted emails={run.emails} />
     ) : questionWithheld(run) ? (
       QUESTION_WITHHELD
     ) : (

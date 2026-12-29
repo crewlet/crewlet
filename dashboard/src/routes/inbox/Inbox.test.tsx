@@ -28,6 +28,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Announcer, AppShell, LayerHost, ToastProvider } from "@crewlethq/ui";
 
 import { Inbox } from "./Inbox.tsx";
+import { buildPageView } from "~/app/assistant/view.ts";
 import { Router } from "~/app/router.tsx";
 import { ClientContext } from "~/lib/store-hooks.ts";
 import { WRITE_REASONS } from "~/lib/useWriteAccess.ts";
@@ -3245,6 +3246,32 @@ describe("the pane", () => {
     });
     const pane = () => document.querySelector(".crewlet-reading-pane") as HTMLElement;
     const lead = () => document.querySelector(".crewlet-reading-pane__lead");
+
+    // ASK CREWLET READS NO EMAIL, and a question of a run that holds one can
+    // repeat it: the row and the pane keep its words out of what goes along
+    // with a question to the assistant, and any other run's stay in it.
+    // Mutation: drop the mark from the row or from the pane.
+    test("out of an email is told to its person and not to Ask Crewlet", async () => {
+      for (const emails of ["written", undefined]) {
+        const run = parkedRun({
+          question: "May I refund the zebra?",
+          question_context: "- [the zebra](https://example.com/zebra)",
+          decision: {
+            question: "May I refund the zebra?",
+            options: [{ id: "refund", label: "Refund the zebra" }],
+          },
+          ...(emails ? { emails } : {}),
+        });
+        location.hash = "#/inbox/run/turn-7";
+        mount({ answers: { decisions: decisionsOf(run), executors: { runs: [run.run] } } });
+        await settle();
+        expect(pane().textContent).toContain("Refund the zebra");
+        const told = JSON.stringify(buildPageView(document.body));
+        expect(told.includes("zebra"), `a run that holds ${emails ?? "none"}`).toBe(!emails);
+        expect(told).toContain("Needs you");
+        cleanup();
+      }
+    });
 
     test("that asks to choose reads as an ask and is answered by an option's press", async () => {
       const run = parkedRun({
