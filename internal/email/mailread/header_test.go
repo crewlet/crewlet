@@ -62,7 +62,7 @@ func TestTheHeaderLinesThatTheEngineNeeds(t *testing.T) {
 }
 
 // TestHeaderLinesThatCannotBeRead holds that a line which is none is left out and counted,
-// and that nothing of it is guessed.
+// and that nothing of it is guessed: one of receivers has nobody then but whom it ends in.
 func TestHeaderLinesThatCannotBeRead(t *testing.T) {
 	t.Parallel()
 	cases := []struct {
@@ -72,7 +72,9 @@ func TestHeaderLinesThatCannotBeRead(t *testing.T) {
 	}{
 		{"a date that is none", "Date: yesterday", mailread.Header{}, true},
 		{"a date that JSON has no form for", "Date: Fri, 31 Dec 9999 23:59:59 -0100", mailread.Header{}, true},
-		{"an address that is none", "To: a@example.com, b@", mailread.Header{More: true}, true},
+		{"an address that is none", "To: a@example.com, b@", mailread.Header{ToUnread: true}, true},
+		{"a name that lacks its quotes", "Cc: a@example.com <B@example.com>",
+			mailread.Header{Cc: []mailread.Recipient{{Address: address(t, "B@example.com")}}, CcUnread: true}, true},
 		{"nobody", "Cc: ", mailread.Header{}, false},
 		{"nobody whom it names", "To: undisclosed-recipients:;", mailread.Header{}, false},
 		{"an ID without brackets", "Message-ID: a@example.com", mailread.Header{MessageID: "a@example.com"}, false},

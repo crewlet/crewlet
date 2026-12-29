@@ -85,6 +85,8 @@ func facts(p mailproof.Result, fromOwn bool, helo string, m mailread.Message, ow
 	// Or the company may be among more names than are read, on a line that can be somebody else's.
 	case to || cc, m.Header.More && (open(mailproof.LineTo) || open(mailproof.LineCc)):
 		say(openTo, "")
+	case m.Header.ToUnread || m.Header.CcUnread: // and whoever got it may have brought that about
+		say(notToUs+", as far as they can be read", "")
 	case !m.Header.More: // or one of the others may be
 		say(notToUs, "")
 	}

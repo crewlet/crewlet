@@ -406,6 +406,7 @@ func TestAColleagueWritesToMoreThanOne(t *testing.T) {
 		{"behind as many as can be read", behind(len(others) - 1), []string{maya}, ""},
 		{"behind more than can be read", behind(len(others)), []string{maya}, email.DoubtUnread},
 		{"beside an address that is none", "scanner@fileserver, " + maya, []string{maya}, email.DoubtUnread},
+		{"by a program that forgets the quotes", maya + " <" + maya + ">", []string{maya}, ""},
 	} {
 		w := realWorld(t)
 		w.txt["example.com."] = "v=spf1 ip4:" + tom.String() + " -all"
@@ -554,6 +555,32 @@ func TestNobodyIsAnsweredForWhatTheyNeverSentHere(t *testing.T) {
 				t.Errorf("the book has emails that are %v, want %v", states, c.states)
 			}
 		})
+	}
+}
+
+// TestWhoeverGetsAnEmailDoesNotChooseWhomItNames: Eve chooses the name and the address that Tom's program puts into
+// To, and has him answer her. What no program can read there doesn't say that he wrote to the company, and
+// neither does a name of hers. An address of the company's does that such a line ends in.
+func TestWhoeverGetsAnEmailDoesNotChooseWhomItNames(t *testing.T) {
+	t.Parallel()
+	for line, stray := range map[string]bool{
+		"eve@evil.example <eve@evil.example>": true, "Eve, Adam <eve@evil.example>": true, "eve.@evil.example": true,
+		`"eve x"@evil.example`: true, "eve@mail_1.evil.example": true, "eve@[94.1.2.3]": true, "eve@localhost": true,
+		"Eve <eve@evil.example>; Ann <ann@customer.example>": true, "<Undisclosed-Recipient:;>": true, "undisclosed recipients": true,
+		"help@example.com <eve@evil.example>": true, "<help@example.com> <eve@evil.example>": true,
+
+		"help@example.com <help@example.com>": false, "Help, Desk <help@example.com>": false,
+	} {
+		w := realWorld(t)
+		text := w.signs("From", "To", "Subject", "Date", "Message-ID")(strings.Join([]string{"From: tom@customer.example", "To: " + line,
+			"Subject: Re: The contract", "Date: " + time.Now().Format(time.RFC1123Z), "Message-ID: <1@customer.example>", "", "Yes, please cancel it.", ""}, "\r\n"))
+		result := deliver(t, w.door(), eve, smtptalk.Delivery{
+			Name: "mail.evil.example", From: address("eve@evil.example"), To: address("maya@" + domain), Message: strings.NewReader(text),
+		})
+		w.hears(smtptalk.Answer{Code: result.Code, Text: result.Text}, Accepted)
+		if got := w.taken()[0].Stray; got != stray {
+			t.Errorf("to %s: that nothing shows it was sent here is %v, want %v", line, got, stray)
+		}
 	}
 }
 

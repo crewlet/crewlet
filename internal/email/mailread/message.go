@@ -92,12 +92,14 @@ type Header struct {
 	// or none that can be read.
 	Date    time.Time `json:"date,omitzero"`
 	Subject string    `json:"subject,omitempty" untrusted:"name"`
-	// To and Cc are who the writer says it was sent to, as many as there is room for. A
-	// line that can't be read has nobody in it, and is counted as a [SignBrokenLine]. With
-	// More they are not all whom the lines name.
-	To   []Recipient `json:"to,omitempty"`
-	Cc   []Recipient `json:"cc,omitempty"`
-	More bool        `json:"more,omitempty"`
+	// To and Cc are who the writer says it was sent to, as many as there is room for: with
+	// More the lines name others too. A line that can't be read is ToUnread or CcUnread, is
+	// counted as a [SignBrokenLine], and has nobody in it but whom it ends in ([mailtext.LastAddress]).
+	To       []Recipient `json:"to,omitempty"`
+	Cc       []Recipient `json:"cc,omitempty"`
+	More     bool        `json:"more,omitempty"`
+	ToUnread bool        `json:"to_unread,omitempty"`
+	CcUnread bool        `json:"cc_unread,omitempty"`
 	// The lines that programs write when no person sent the message, as they stand.
 	AutoSubmitted   string `json:"auto_submitted,omitempty" untrusted:"name"`
 	Precedence      string `json:"precedence,omitempty" untrusted:"name"`
@@ -330,8 +332,8 @@ func (m Message) Validate() error {
 
 func (h Header) isZero() bool {
 	return h.MessageID == "" && len(h.InReplyTo) == 0 && len(h.References) == 0 && h.Date.IsZero() && h.Subject == "" &&
-		len(h.To) == 0 && len(h.Cc) == 0 && !h.More && h.AutoSubmitted == "" && h.Precedence == "" && h.ListID == "" &&
-		h.ListUnsubscribe == ""
+		len(h.To) == 0 && len(h.Cc) == 0 && !h.More && !h.ToUnread && !h.CcUnread && h.AutoSubmitted == "" && h.Precedence == "" &&
+		h.ListID == "" && h.ListUnsubscribe == ""
 }
 
 func (h Header) validate() error {

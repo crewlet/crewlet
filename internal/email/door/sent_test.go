@@ -76,6 +76,11 @@ func TestOnlyWhatIsSentHereNowIsSentHereNow(t *testing.T) {
 			t.Errorf("%s: what speaks against it is %q, want %q", c.what, got, c.want)
 		}
 	}
+	for what, h := range map[string]mailread.Header{"To": {ToUnread: true, Date: now}, "Cc": {CcUnread: true, Date: now}} {
+		if got := doubt(mailproof.Result{Writer: address(dana)}, address(dana), address(maya), h); got != email.DoubtUnread {
+			t.Errorf("where nobody can read %s what speaks against it is %q, want %q", what, got, email.DoubtUnread)
+		}
+	}
 }
 
 // TestAStrayIsWhatNothingShowsWasSentHere: two things show that Tom sent an email to the company, his own
@@ -97,45 +102,55 @@ func TestAStrayIsWhatNothingShowsWasSentHere(t *testing.T) {
 	his := holds("customer.example")
 	unlisted := mailproof.Proof{Domain: "customer.example", Verdict: mailproof.VerdictSoftFail, Aligned: mailproof.Yes}
 	silent := mailproof.Proof{Domain: "customer.example", Verdict: mailproof.VerdictTempError, Aligned: mailproof.Yes}
+	cut, noTo, noCc := func(h *mailread.Header) { h.More = true }, func(h *mailread.Header) { h.ToUnread = true }, func(h *mailread.Header) { h.CcUnread = true }
 	for _, c := range []struct {
 		what     string
 		spf      mailproof.Proof
 		returns  string
 		to, cc   []mailread.Recipient
-		more     bool // there are others on those lines
+		rest     func(*mailread.Header) // what of the two lines isn't read, where any isn't
 		unproven []mailproof.Line
 		want     bool
 	}{
-		{"his own server brings it for him", his, tom, to(help), nil, false, nil, false},
-		{"and he has the agent on Bcc", his, tom, to(eve), nil, false, nil, false},
-		{"and he names nobody", his, "prvs=0123abcdef=Tom@customer.example", nil, nil, false, nil, false},
-		{"a server of his domain sends it on for somebody else", his, "eve@customer.example", to(eve), nil, false, nil, true},
-		{"or without a return address", his, "", to(eve), nil, false, nil, true},
-		{"a server that his domain doesn't list says it is his", unlisted, tom, to(eve), nil, false, nil, true},
-		{"nobody can tell whether his domain lists it", silent, tom, to(eve), nil, false, nil, true},
+		{"his own server brings it for him", his, tom, to(help), nil, nil, nil, false},
+		{"and he has the agent on Bcc", his, tom, to(eve), nil, nil, nil, false},
+		{"and he names nobody", his, "prvs=0123abcdef=Tom@customer.example", nil, nil, nil, nil, false},
+		{"a server of his domain sends it on for somebody else", his, "eve@customer.example", to(eve), nil, nil, nil, true},
+		{"or without a return address", his, "", to(eve), nil, nil, nil, true},
+		{"a server that his domain doesn't list says it is his", unlisted, tom, to(eve), nil, nil, nil, true},
+		{"nobody can tell whether his domain lists it", silent, tom, to(eve), nil, nil, nil, true},
 
-		{"to the company's own domain, which sends it on", unlisted, eve, to(help), nil, false, nil, false},
-		{"to an agent", unlisted, eve, to("Maya@Agents.Example.Com"), nil, false, nil, false},
-		{"with the company on Cc", unlisted, eve, to(eve), to(help), false, nil, false},
-		{"to the company among others", unlisted, eve, to(eve, help), nil, false, nil, false},
-		{"to nobody at the company", unlisted, eve, to(eve), to("ann@customer.example"), false, nil, true},
-		{"to nobody", unlisted, eve, nil, nil, false, nil, true},
-		{"to a domain that ends as the company's does", unlisted, eve, to("help@notexample.com"), nil, false, nil, true},
-		{"to more than can be read", unlisted, eve, to(eve), nil, true, nil, false},
+		{"to the company's own domain, which sends it on", unlisted, eve, to(help), nil, nil, nil, false},
+		{"to an agent", unlisted, eve, to("Maya@Agents.Example.Com"), nil, nil, nil, false},
+		{"with the company on Cc", unlisted, eve, to(eve), to(help), nil, nil, false},
+		{"to the company among others", unlisted, eve, to(eve, help), nil, nil, nil, false},
+		{"to nobody at the company", unlisted, eve, to(eve), to("ann@customer.example"), nil, nil, true},
+		{"to nobody", unlisted, eve, nil, nil, nil, nil, true},
+		{"to a domain that ends as the company's does", unlisted, eve, to("help@notexample.com"), nil, nil, nil, true},
+		{"to more than can be read", unlisted, eve, to(eve), nil, cut, nil, false},
 
 		// By a service that signs neither line, as Microsoft 365, and one that signs To alone, as iCloud.
-		{"on To, where neither is signed", unlisted, eve, to(help), nil, false, open(inTo, inCc), false},
-		{"on Cc, where neither is signed", unlisted, eve, to(eve), to(help), false, open(inTo, inCc), false},
-		{"among more than can be read, where neither is signed", unlisted, eve, to(eve), nil, true, open(inTo, inCc), false},
-		{"on a To line that isn't signed, without a Cc line", unlisted, eve, to(help), nil, false, open(inTo), false},
-		{"on a To line that is signed, beside a Cc line that isn't", unlisted, eve, to(help), to(eve), false, open(inCc), false},
-		{"on a Cc line put on top of what he wrote to Eve", unlisted, eve, to(eve), to(help), false, open(inCc), true},
-		{"on one too long to be read", unlisted, eve, to(eve), to(eve), true, open(inCc), true},
-		{"on another To line, beside a Cc line that is signed", unlisted, eve, to(help), to(eve), false, open(inTo), true},
-		{"on one too long to be read, beside that", unlisted, eve, to(eve), to(eve), true, open(inTo), true},
+		{"on To, where neither is signed", unlisted, eve, to(help), nil, nil, open(inTo, inCc), false},
+		{"on Cc, where neither is signed", unlisted, eve, to(eve), to(help), nil, open(inTo, inCc), false},
+		{"among more than can be read, where neither is signed", unlisted, eve, to(eve), nil, cut, open(inTo, inCc), false},
+		{"on a To line that isn't signed, without a Cc line", unlisted, eve, to(help), nil, nil, open(inTo), false},
+		{"on a To line that is signed, beside a Cc line that isn't", unlisted, eve, to(help), to(eve), nil, open(inCc), false},
+		{"on a Cc line put on top of what he wrote to Eve", unlisted, eve, to(eve), to(help), nil, open(inCc), true},
+		{"on one too long to be read", unlisted, eve, to(eve), to(eve), cut, open(inCc), true},
+		{"on another To line, beside a Cc line that is signed", unlisted, eve, to(help), to(eve), nil, open(inTo), true},
+		{"on one too long to be read, beside that", unlisted, eve, to(eve), to(eve), cut, open(inTo), true},
+
+		// Whoever gets an email can have a name or an address that no program reads.
+		{"to whom, nobody can read", unlisted, eve, nil, nil, noTo, nil, true},
+		{"to whom, nobody can read, where neither line is signed", unlisted, eve, nil, to(eve), noTo, open(inTo, inCc), true},
+		{"to the company, by a program that forgets quotes", unlisted, eve, to(help), nil, noTo, nil, false},
+		{"on another To line, beside a Cc line that is signed and that nobody can read", unlisted, eve, to(help), nil, noCc, open(inTo), true},
 	} {
-		proof := mailproof.Result{Writer: address(tom), SPF: c.spf, Unproven: c.unproven}
-		if got := isStray(proof, address(c.returns), []string{"example.com"}, mailread.Header{To: c.to, Cc: c.cc, More: c.more}); got != c.want {
+		proof, h := mailproof.Result{Writer: address(tom), SPF: c.spf, Unproven: c.unproven}, mailread.Header{To: c.to, Cc: c.cc}
+		if c.rest != nil {
+			c.rest(&h)
+		}
+		if got := isStray(proof, address(c.returns), []string{"example.com"}, h); got != c.want {
 			t.Errorf("%s: that nothing shows it was sent here is %v, want %v", c.what, got, c.want)
 		}
 	}

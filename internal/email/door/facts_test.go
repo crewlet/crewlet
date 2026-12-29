@@ -144,6 +144,13 @@ func TestWhatGivesACopyAwayIsTold(t *testing.T) {
 			t.Errorf("%s: the check is told %q, want %q", c.what, got, c.want)
 		}
 	}
+	// To whom, nobody can read, and what can be read names nobody here.
+	const unread = notToUs + ", as far as they can be read"
+	for what, h := range map[string]mailread.Header{"To": {ToUnread: true, Date: now}, "Cc": {To: to("eve@evil.example"), CcUnread: true, Date: now}} {
+		if got := facts(signed, false, "mail.customer.example", mailread.Message{Header: h}, []string{"example.com"}, false); len(got) != 1 || got[0].Name != unread {
+			t.Errorf("where nobody can read %s the check is told %+v", what, got)
+		}
+	}
 	// WHERE NOBODY SIGNED ANYTHING no signature leaves anything open.
 	unsigned := mailproof.Result{Writer: address("tom@customer.example"), Proven: mailproof.Yes, SPF: holds("customer.example")}
 	if got := facts(unsigned, false, "mail.customer.example", mailread.Message{Header: mailread.Header{To: to(maya)}},

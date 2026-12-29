@@ -33,7 +33,7 @@ func doubt(p mailproof.Result, from, to mailtext.Address, h mailread.Header) ema
 	switch age := time.Since(h.Date); {
 	case !isHis(from, p.Writer):
 		return email.DoubtReturn
-	case !named && h.More:
+	case !named && (h.More || h.ToUnread || h.CcUnread):
 		return email.DoubtUnread
 	case !named:
 		return email.DoubtReceiver
@@ -70,12 +70,15 @@ type lines struct {
 // neither, as at Microsoft 365, both count. Of a To line that isn't there nobody can tell, so an open Cc
 // line counts only beside an open To line. Which of the two holds more than was read nobody can tell
 // either, so that counts only where both do.
+//
+// A LINE THAT CAN'T BE READ ISN'T ONE THAT HOLDS MORE. Whoever gets an email chooses the name and the
+// address that stand there for him, and can choose ones that no program reads.
 func linesOf(p mailproof.Result, h mailread.Header) lines {
 	openTo, openCc := slices.Contains(p.Unproven, mailproof.LineTo), slices.Contains(p.Unproven, mailproof.LineCc)
 	switch {
 	case openCc && !openTo:
 		return lines{names: h.To}
-	case openTo && !openCc && len(h.Cc) > 0:
+	case openTo && !openCc && (len(h.Cc) > 0 || h.CcUnread):
 		return lines{names: h.Cc}
 	}
 	return lines{names: slices.Concat(h.To, h.Cc), more: h.More}
