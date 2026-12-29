@@ -111,17 +111,19 @@
 //
 // # What it takes
 //
-// Measured on 27 and 28 December 2026 with the heaviest of the ninety emails that mailproof and
+// Measured from 27 to 29 December 2026 with the heaviest of the ninety emails that mailproof and
 // mailread were measured with, each of 25 MB, on a server of twelve processors that others kept
 // busy (linux/amd64, Go 1.27.5). It is the most of forty runs, and BenchmarkRoom does them again.
-// The talks are encrypted, each behind the longest hello that is taken. They bring a megabyte, or
-// stop in the middle of the handshake, which takes the most memory.
+// The talks are encrypted, each behind the longest hello that is taken, and bring a megabyte each.
+// Those that stop in the middle of it take no more, and those that stop in the middle of the
+// handshake take the most memory.
 //
-//	            beside the start   of the machine's memory   of one processor
-//	a proof     321 MiB            316 MiB                   2.6 s
-//	a reading   257 MiB            298 MiB                   4.1 s
-//	a delivery  8 MiB              39 MiB                    0.4 s
-//	200 talks   130 MiB            143 MiB                   3.1 s
+//	                      beside the start   of the machine's memory   of one processor
+//	a proof               321 MiB            316 MiB                   2.6 s
+//	a reading             257 MiB            298 MiB                   4.1 s
+//	a delivery            8 MiB              39 MiB                    0.4 s
+//	200 talks             90 MiB             83 MiB                    3.1 s
+//	200 in the handshake  130 MiB            143 MiB                   1.4 s
 //
 // The process of the talks takes 38 MiB of the machine's memory while nobody talks, and 177 where
 // strangers make each of 200 hellos as heavy to keep as TLS lets them (internal/email/smtptalk).
