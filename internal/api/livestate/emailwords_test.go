@@ -82,6 +82,27 @@ func TestTheLiveWordsOfATurnThatHoldsEmailsAskTheRightToThem(t *testing.T) {
 	}
 }
 
+// A CALL HOLDS WHAT ITS FAILURE SAYS TOO: of an email that a tool handed over since the call's last round, the phase that
+// died is the only event that tells.
+//
+// Mutation: leave the failure's mark off the call it freezes.
+func TestACallThatFailedHoldsWhatItsFailureSays(t *testing.T) {
+	t.Parallel()
+	s := livestate.New()
+	call := map[string]any{"agent_id": "Lead", "turn_id": "tn-1", "phase": "execute", "iteration": 0}
+	s.Apply(env("agent_phase_started", with(call, map[string]any{"user_prompt": "Read your mail."}),
+		at("2026-10-27T23:16:00Z"), id("ps")))
+	s.Apply(env("agent_phase_completed", with(call, map[string]any{"failed": true, "response": "zebra", "error": "it stopped"}),
+		at("2026-10-27T23:16:02Z"), id("pc"), holding(janesThread)))
+	failed := soleCall(t, s.AgentOverlay("Lead").LiveCalls)
+	if failed == nil || !failed.Failed || failed.Response != "zebra" {
+		t.Fatalf("the call stands as %+v, so this asserts nothing", failed)
+	}
+	if sent := wireOf(t, livestate.MaskCall(failed, livestate.Reach{Body: true, Tracker: true, Config: true})); strings.Contains(sent, "zebra") {
+		t.Errorf("who may not read the email is shown its words: %s", sent)
+	}
+}
+
 // THE PERSON A QUESTION IS PUT TO is shown it whatever they may read, since it can't be answered unread, and nothing else
 // of the run. Whoever reads in their place, for whom no email's words are their own, is shown it only of a run that
 // holds none.
