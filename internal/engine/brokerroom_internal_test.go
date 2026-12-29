@@ -32,7 +32,7 @@ func peersOf(servers ...string) (ids []string) {
 //
 // Mutations: go by the servers that have the stream already; let one through that hasn't said; go by the ceilings that a server has promised in
 // place of what it holds, or by what it holds in place of both where the stream has a ceiling; leave a server that is passed over
-// among those that may be given one; hold a server to a limit that it hasn't; give one a copy that it refuses.
+// among those that may be given one; hold a server to a limit that it hasn't; give one a copy that it refuses, or two of them.
 func TestAServerKeepsATenthOfWhatItMayStoreFree(t *testing.T) {
 	t.Parallel()
 	const (
@@ -69,7 +69,8 @@ func TestAServerKeepsATenthOfWhatItMayStoreFree(t *testing.T) {
 		"a ceiling that neither has room for": {stream: stream(1, 6), copies: 2,
 			stores: []shortcopy.Member{holds("node-b", 10, 5, 1), holds("node-c", 10, 1, 5)},
 			want:   "node-b and node-c have too little room for the 6.0 GiB that it may come to hold"},
-		"fewer servers than copies": {stream: stream(1, 0), copies: 5, stores: []shortcopy.Member{holds("node-b", 10, 1, 1), free}},
+		"fewer servers than copies": {stream: stream(1, 0), copies: 5, stores: []shortcopy.Member{holds("node-b", 10, 1, 1), free},
+			want: "the broker has 3 servers, and each copy takes one of its own"},
 		"one that has promised too much": {stream: stream(1, 0), copies: 2, stores: []shortcopy.Member{holds("node-b", 10, 1, 11), free},
 			want: "node-b may store 10.0 GiB, less than the 11.0 GiB that its streams may take together" + more},
 		"a ceiling, and one that has promised too much": {stream: stream(1, 6), copies: 2, stores: []shortcopy.Member{holds("node-b", 10, 1, 11), free}},

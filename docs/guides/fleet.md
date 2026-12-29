@@ -956,7 +956,8 @@ node's page and `crewlet fleet removals` say how far it is:
    to another server, one after the other, the smallest first. A server takes one only
    while a tenth of what it may store stays free, and none leaves the node that may be
    the only whole one. Where every other server has a copy already, as with three servers and
-   three copies, the stream goes on with one less.
+   three copies, the stream goes on with one less
+   [until there is another](node-settings.md#settings-of-the-whole-fleet).
 2. **The node [goes down](#stopping-a-node-and-starting-it-again)** once its turns are
    done, or at once with `-now`.
 3. **Nothing counts it any more.** It leaves the broker's group, is
@@ -968,8 +969,10 @@ A node that is down already goes on with the third step, and so does one whose
 second.
 
 **It is refused where the others could not go on:** fewer than two nodes that hold data
-would be left, too few of the broker's servers would run to decide anything, or no other
-node has `workers`, to see to it.
+would be left, or fewer than three where one of them needs
+[three copies of each stream](deployment.md#what-an-acknowledged-publish-has-reached), too few
+of the broker's servers would run to decide anything, or no other node has `workers`, to see
+to it.
 
 **It is refused, too, where the company would lose something with it.** You say which loss
 you accept, and the check names each thing that is lost:
