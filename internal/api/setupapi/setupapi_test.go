@@ -729,15 +729,9 @@ func TestAnUnconfiguredVendorSaysWhatItNeeds(t *testing.T) {
 			state["configured"], state["satisfied"])
 	}
 	reqs := requirements(t, state)
-	for _, field := range []string{"url", "key", "signing_secret"} {
-		if _, ok := reqs[field]; !ok {
-			t.Errorf("the list omits %q", field)
-		}
-	}
-	// THE SIGNING SECRET IS MINTABLE, so a person is never asked to invent a
-	// password.
-	if reqs["signing_secret"]["mintable"] != true {
-		t.Error("the signing secret is not mintable")
+	// A PERSON IS NEVER ASKED TO INVENT A PASSWORD: the engine makes this one.
+	if asked, ok := reqs["signing_secret"]; ok {
+		t.Errorf("the form asks for the signing secret: %v", asked)
 	}
 	for _, field := range []string{"url", "key"} {
 		if reqs[field]["required"] != true {
@@ -861,8 +855,7 @@ func TestASubmissionSealsTheSecretAndPointsTheConfigAtIt(t *testing.T) {
 	s.seed(t)
 
 	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{
-		"values": {"connection.module": "desk", "url": "https://desk.example.com", "key": "EXAMPLEDESKKEY0000"},
-		"generate": ["signing_secret"]
+		"values": {"connection.module": "desk", "url": "https://desk.example.com", "key": "EXAMPLEDESKKEY0000"}
 	}`, nil)
 	if res.Code != http.StatusCreated {
 		t.Fatalf("status = %d, want 201: %s", res.Code, res.Body)
@@ -872,28 +865,15 @@ func TestASubmissionSealsTheSecretAndPointsTheConfigAtIt(t *testing.T) {
 	// The secret is sealed, under the name the third-party app declared, and the
 	// answer names it without carrying it.
 	names, _ := body["wrote_secrets"].([]any)
-	// Every credential the submission carried, named and not carried. The key
-	// is typed and the signing secret made, so this one seals two.
-	if len(names) != 2 || !slices.Contains(names, any("MODULE_DESK__KEY")) ||
-		!slices.Contains(names, any("MODULE_DESK__SIGNING_SECRET")) {
+	if !slices.Equal(names, []any{"MODULE_DESK__KEY"}) {
 		t.Fatalf("wrote_secrets = %v", names)
 	}
 	if key, _ := s.vault.get("MODULE_DESK__KEY"); key != "EXAMPLEDESKKEY0000" {
 		t.Fatalf("the key is sealed as %q", key)
 	}
-	minted, ok := s.vault.get("MODULE_DESK__SIGNING_SECRET")
-	if !ok || minted == "" {
-		t.Fatal("nothing was sealed for the signing secret")
-	}
-	// A PLAIN TOKEN, which is what an app comparing or signing with a shared
-	// secret wants: a shape nobody asked for would be this engine inventing a
-	// contract.
-	if strings.HasPrefix(minted, "whsec_") {
-		t.Errorf("a shared token was minted in a signing shape: %q", minted)
-	}
 	carries := func(what, answer string) {
-		if strings.Contains(answer, minted) || strings.Contains(answer, "EXAMPLEDESKKEY0000") {
-			t.Fatalf("the %s holds a credential itself", what)
+		if strings.Contains(answer, "EXAMPLEDESKKEY0000") {
+			t.Fatalf("the %s holds the credential itself", what)
 		}
 	}
 	carries("answer", res.Body.String())
@@ -924,14 +904,13 @@ func TestAFieldCannotBeBothSuppliedAndGenerated(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{
-		"values": {"connection.module": "desk", "url": "https://desk.example.com", "key": "sk-1", "signing_secret": "mine"},
-		"generate": ["signing_secret"]
+	res := s.do(t, http.MethodPost, "/setup/integrations/ssh/inputs", `{
+		"values": {"enabled": "true", "certificate_authority": "mine"}, "generate": ["certificate_authority"]
 	}`, nil)
 	if res.Code != http.StatusBadRequest || !strings.Contains(res.Body.String(), "both supplied and asked to be generated") {
 		t.Fatalf("status = %d, want 400 saying so: %s", res.Code, res.Body)
 	}
-	if _, sealed := s.vault.get("MODULE_DESK__SIGNING_SECRET"); sealed {
+	if _, sealed := s.vault.get("SSH_CERTIFICATE_AUTHORITY"); sealed {
 		t.Error("a refused submission sealed a value")
 	}
 }
@@ -949,7 +928,7 @@ func TestOnlyAMintableFieldCanBeGenerated(t *testing.T) {
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", res.Code, res.Body)
 	}
-	if !strings.Contains(res.Body.String(), "key is not something") {
+	if !strings.Contains(res.Body.String(), "Key is not something") {
 		t.Errorf("the refusal does not name the field: %s", res.Body)
 	}
 }

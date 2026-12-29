@@ -87,6 +87,11 @@ func (s *Service) moduleSeats(roster *org.Organization, c *connection.Connection
 				Steps: c.Steps(handle, s.resolve), Announce: c.Announce(handle, s.resolve), Kept: c.Kept(handle, s.resolve),
 			},
 		}
+		if !c.Made {
+			// Nothing reads what an agent holds for an app the company is not
+			// connected to.
+			state.Satisfied, state.Detail = false, "Waiting for "+c.Module.Title+" to be connected"
+		}
 		if s.webhookBase != "" && state.InboundPath != "" {
 			state.PublicURL = s.webhookBase + state.InboundPath
 		}

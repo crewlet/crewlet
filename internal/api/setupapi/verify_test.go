@@ -144,7 +144,7 @@ func TestAVerifyWritesNothing(t *testing.T) {
 
 	for _, body := range []string{
 		verifyBody("key", "a-new-key", ""),
-		verifyBody("signing_secret", "a-typed-secret", ""),
+		verifyBody("key", "a-new-key", `"values": {"audit_key": "a-typed-secret"}`),
 	} {
 		res := s.do(t, http.MethodPost, "/setup/integrations/desk/verify", body, nil)
 		if res.Code != http.StatusOK {
@@ -228,18 +228,22 @@ func TestAVerifyResolvesAReferenceAndRefusesOneNamingNothing(t *testing.T) {
 }
 
 // A FIELD NOTHING CAN CHECK AHEAD answers its own sentence, and no vendor is
-// asked: a signing secret is proved by the first delivery the vendor signs.
+// asked: SSH's authority is proved by each server that trusts it.
 func TestAnUncheckableFieldAnswersItsNoteAndAsksNoVendor(t *testing.T) {
 	t.Parallel()
+	typed, err := setup.ShapeSSHCertificateAuthority.Mint()
+	if err != nil {
+		t.Fatal(err)
+	}
 	vendor := newDeskVendor(t, http.StatusOK, `{}`)
-	res := deskAt(t, vendor).do(t, http.MethodPost, "/setup/integrations/desk/verify",
-		verifyBody("signing_secret", "a-typed-secret", ""), nil)
+	res := deskAt(t, vendor).do(t, http.MethodPost, "/setup/integrations/ssh/verify",
+		verifyBody("certificate_authority", strings.ReplaceAll(typed, "\n", `\n`), ""), nil)
 	if res.Code != http.StatusOK {
 		t.Fatalf("status = %d: %s", res.Code, res.Body)
 	}
 	got := decode(t, res)
 	if got["outcome"] != string(setup.VerifyUnchecked) ||
-		got["summary"] != "Acme Desk proves it with the first event it sends." {
+		got["summary"] != "Each server proves it with Test connection." {
 		t.Errorf("answered %v", got)
 	}
 	if asked := vendor.keys(); len(asked) != 0 {

@@ -2846,7 +2846,7 @@ A `secret`'s **credential** is never echoed. Its `value` carries the field's `${
 
 `present` and `resolved` are `secret_present` and `secret_usable` asked per field: written down, and usable in this process. `resolved` is `null` for a field the document leaves empty. `blocks` names the [reconcile finding](../concepts/integration-reconcile.md) that this input being absent produces, so a row reporting `credential_missing` can offer exactly the fields that clear it.
 
-`mintable` means the engine can generate the value, so nobody is asked to invent it. **No route here ever returns a credential.** Most minted values are a random token; a field that signs takes an ES256 key, an ECDSA P-256 private key in PKCS#8 PEM, sealed whole and never shown. Where a person must hand the vendor something made from a minted value, the field carries `public`: `{"text": ..., "language": "sh"}`, text rendered from the public half alone (a key set, or a command block holding it), drawn as code to copy, with `drawn_from`: the fields whose saved answers the text is drawn from, so a form puts the block away while one of them holds an unsaved change. A `live` view is instead redrawn from what the form holds through `POST /setup/integrations/{kind}/draw`, so it never waits on a save; a `mint_first` value is generated when the form opens (an `inputs` call carrying only `generate`), so its block shows before anything is typed. A requirement whose public view would hold the value itself or any private key is never sent.
+`mintable` means the engine can generate the value, so nobody is asked to invent it. **No route here ever returns a credential.** A minted value is a key the engine signs with: an ES256 key (an ECDSA P-256 private key in PKCS#8 PEM) or a certificate authority, sealed whole and never shown. Where a person must hand the vendor something made from a minted value, the field carries `public`: `{"text": ..., "language": "sh"}`, text rendered from the public half alone (a key set, or a command block holding it), drawn as code to copy, with `drawn_from`: the fields whose saved answers the text is drawn from, so a form puts the block away while one of them holds an unsaved change. A `live` view is instead redrawn from what the form holds through `POST /setup/integrations/{kind}/draw`, so it never waits on a save; a `mint_first` value is generated when the form opens (an `inputs` call carrying only `generate`), so its block shows before anything is typed. A requirement whose public view would hold the value itself or any private key is never sent.
 
 `printed_by` names the field whose `public` block, run at the vendor, prints this value. Such a field is `required`, so the integration stays unfinished until it is pasted, and it never holds a save of the answers before it: the block is drawn from what is saved, so the Save that mints its key, or changes an answer it is drawn from, leaves the printed field as it is.
 
@@ -2918,11 +2918,11 @@ curl -X POST https://engine.example.com/setup/integrations/acme_tracker/inputs \
   -d '{
         "if_match": "<revision_id>",
         "values": {"site": "nimbus.example.com", "email": "crewlet@example.com"},
-        "generate": ["signing_secret"]
+        "generate": ["signing_key"]
       }'
 ```
 
-`generate` is separate from `values` on purpose, so a client can't send a weak token by accident; a field is one or the other, never both.
+`generate` is separate from `values` on purpose, so a client can't send a weak key by accident; a field is one or the other, never both.
 
 **Any field the engine reads through the resolver may hold a `${VAR}`**, not only credentials: an organization id, a site address and an account email all are, so a company can keep them in the sealed store and name them here. `present` and `resolved` then report separately, and a reference naming a missing entry reports `resolved: false`.
 

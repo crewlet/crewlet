@@ -2,6 +2,7 @@ package setupapi_test
 
 import (
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -102,12 +103,16 @@ func TestAManagedDocumentRefusesADisconnect(t *testing.T) {
 		deskConnect, nil); res.Code != http.StatusCreated {
 		t.Fatalf("the writer's connect = %d: %s", res.Code, res.Body)
 	}
+	before, _, err := s.status.LoadIntegration(t.Context(), "desk")
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, body := range []string{``, `{"force": true}`} {
 		res := s.doAs(t, tierA("alice"), http.MethodDelete, "/setup/integrations/desk", body, nil)
 		refusedAsManaged(t, res, res.Body.String())
 	}
-	if row, found, err := s.status.LoadIntegration(t.Context(), "desk"); err != nil || found {
-		t.Errorf("a refused disconnect recorded a status row: %+v, %v", row, err)
+	if row, _, err := s.status.LoadIntegration(t.Context(), "desk"); err != nil || !reflect.DeepEqual(row, before) {
+		t.Errorf("a refused disconnect changed the status row to %+v, %v; it was %+v", row, err, before)
 	}
 	res := s.doAs(t, tierA("operator"), http.MethodDelete, "/setup/integrations/desk", `{"force": true}`, nil)
 	if res.Code != http.StatusOK {

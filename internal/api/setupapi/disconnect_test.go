@@ -99,7 +99,7 @@ func TestASeatIsNotSatisfiedOnASurfaceTheCompanyDoesNotDeclare(t *testing.T) {
 			"no longer declares, so nothing reads what it holds")
 	}
 	detail, _ := seat["detail"].(string)
-	if !strings.Contains(detail, "connected") {
+	if detail != "Waiting for Acme Desk to be connected" {
 		t.Errorf("detail = %q, want the sentence to be about the integration "+
 			"rather than about a variable", detail)
 	}

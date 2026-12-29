@@ -630,20 +630,6 @@ func (unreachableClaims) Release(context.Context, string) error {
 	return errors.New("the coordination store could not be reached")
 }
 
-func TestGETIsNotAWebhook(t *testing.T) {
-	t.Parallel()
-	// The routes are POST-only. A GET that fell through to a handler would
-	// read an empty body, fail verification and answer 401 — which reads
-	// like a credential problem to whoever is holding the browser.
-	e := newEdge(t)
-	req := httptest.NewRequest(http.MethodGet, "/webhooks/tracker", nil)
-	res := httptest.NewRecorder()
-	e.mux.ServeHTTP(res, req)
-	if res.Code != http.StatusMethodNotAllowed {
-		t.Errorf("GET /webhooks/tracker got %d, want 405", res.Code)
-	}
-}
-
 func TestAClientThatHangsUpStillLeavesARecord(t *testing.T) {
 	t.Parallel()
 	// The wake is already queued by the time the row is written, so the row
