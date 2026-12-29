@@ -118,11 +118,10 @@ func (b *electingBucket) Usage(ctx context.Context) (objstore.Usage, error) {
 	})
 }
 
-// A STORE WITHOUT A LEADER HOLDS UP NO EMAIL. Every step of every email asks how much room there
-// is, and a bucket answers nothing before it has a leader again: each step would then wait for as
-// long as its caller can, and fail, also the one that says that an answer has arrived, which would
-// be sent once more. One of them waits for two seconds, once a minute, and all go by the room that
-// was read last. Where none ever was, each waits as long as it can.
+// A STORE WITHOUT A LEADER HOLDS UP NO EMAIL. Nearly every decision about one asks how much room there
+// is, and a bucket answers nothing before it has a leader again: each would then wait for as long as
+// its caller can, and fail. One of them waits for two seconds, once a minute, and all go by the room
+// that was read last. Where none ever was, each waits as long as it can.
 //
 // Mutation: ask without a time of its own in Engine.roomForEmail, ask again at every call after one
 // that failed, or have the others wait for the one that asks.

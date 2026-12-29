@@ -117,15 +117,19 @@ func (e *Engine) emailRows() (*emaildomain.Log, error) {
 	}
 	b.rows, err = emaildomain.NewLog(emaildomain.Options{
 		Publisher: running.publisher, Reader: running.reader, Keys: e.emailKeys,
-		Limits: func(ctx context.Context) (book.Limits, error) { return e.emailLimits(ctx, running) },
+		Limits: func(ctx context.Context, by book.Verb) (book.Limits, error) { return e.emailLimits(ctx, running, by) },
 	})
 	return b.rows, err
 }
 
-// emailLimits are the limits one decision about an email is held to, read anew for each:
-// the budgets as the settings have them now, and the log's own clock, which every server
-// decides by whatever its own says.
-func (e *Engine) emailLimits(ctx context.Context, running *runningLog) (book.Limits, error) {
+// emailLimits are the limits one decision by that verb is held to, read anew for each: the
+// budgets as the settings have them now, and the log's own clock, which every server decides by
+// whatever its own says.
+//
+// THE END OF A STEP DOESN'T ASK FOR THE ROOM, which it takes none of ([book.Limits.Space]). A file
+// store that says nothing can take all the time that the end has, and an email that arrived would
+// leave once more.
+func (e *Engine) emailLimits(ctx context.Context, running *runningLog, by book.Verb) (book.Limits, error) {
 	company := e.Company()
 	if company == nil {
 		return book.Limits{}, errors.New("engine: there is no company whose limits an email could be held to")
@@ -143,12 +147,8 @@ func (e *Engine) emailLimits(ctx context.Context, running *runningLog) (book.Lim
 	if err != nil {
 		return book.Limits{}, err
 	}
-	room, err := e.roomForEmail(ctx)
-	if err != nil {
-		return book.Limits{}, err
-	}
 	caps := func(c config.EmailCeilings) (received, sent coord.Caps) { return c.Received, c.Sent }
-	limits := book.Limits{Now: now, Space: room, Domain: string(company.Config.Email.Domain),
+	limits := book.Limits{Now: now, Domain: string(company.Config.Email.Domain),
 		Agent: func(handle string) (coord.Caps, coord.Caps) {
 			return caps(company.Config.SeatEmailCeilings(handle))
 		},
@@ -157,6 +157,11 @@ func (e *Engine) emailLimits(ctx context.Context, running *runningLog) (book.Lim
 	limits.Received, limits.Sent = caps(company.Config.EmailCeilings())
 	for i, p := range period.Periods {
 		limits.Windows[i] = period.At(p, now, company.Config.Location())
+	}
+	if by != book.VerbEnd {
+		if limits.Space, err = e.roomForEmail(ctx); err != nil {
+			return book.Limits{}, err
+		}
 	}
 	return limits, nil
 }

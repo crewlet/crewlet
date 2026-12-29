@@ -242,7 +242,7 @@ func (l *Log) read(ctx context.Context, fresh statelog.Query, fn func(v *view) e
 // judge is [Log.read] for an answer that depends on the limits, over the rows as they
 // stand. What an email says does not, so it is read where nobody can say what they are.
 func (l *Log) judge(ctx context.Context, fn func(v *view, limits book.Limits) error) error {
-	limits, err := l.limits(ctx)
+	limits, err := l.limits(ctx, "")
 	if err != nil {
 		return err
 	}

@@ -21,9 +21,10 @@ type Options struct {
 	Publisher *statelog.Publisher
 	Reader    *statelog.Reader
 	Keys      KeySource
-	// Limits are what one decision is held to, asked for each anew. Their clock is the
-	// log's own ([book.Limits.Now]), so that no server's clock decides what is due.
-	Limits func(ctx context.Context) (book.Limits, error)
+	// Limits are what one decision by that verb is held to, asked for each anew, and for a question
+	// by none. Their clock is the log's own ([book.Limits.Now]), so that no server's clock decides
+	// what is due. A [book.VerbEnd] needs no [book.Limits.Space].
+	Limits func(ctx context.Context, by book.Verb) (book.Limits, error)
 }
 
 // Log is the book of all emails over a data node's own rows: internal/email/book's decisions,
@@ -35,7 +36,7 @@ type Log struct {
 	publisher *statelog.Publisher
 	log       *statelog.Reader
 	keys      KeySource
-	limits    func(ctx context.Context) (book.Limits, error)
+	limits    func(ctx context.Context, by book.Verb) (book.Limits, error)
 
 	// turn is held by the decision that is being made.
 	turn chan struct{}
@@ -110,7 +111,7 @@ func (l *Log) decide(ctx context.Context, by book.Verb, file *objstore.Object, m
 	}
 	var limits book.Limits
 	if by != book.VerbDelete { // which is held to none ([book.Delete])
-		if limits, err = l.limits(ctx); err != nil {
+		if limits, err = l.limits(ctx, by); err != nil {
 			return at, err
 		}
 	}

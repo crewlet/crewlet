@@ -289,7 +289,7 @@ func newNode(t testing.TB, q *js.Queue, id string, files emaildomain.Files, limi
 	n.rows, err = emaildomain.NewLog(emaildomain.Options{
 		Publisher: publisher, Reader: reader,
 		Keys: func(context.Context) (*emaildomain.Keys, error) { return keys, nil },
-		Limits: func(context.Context) (book.Limits, error) {
+		Limits: func(context.Context, book.Verb) (book.Limits, error) {
 			if n.noLimits.Load() {
 				return book.Limits{}, errNoLimits
 			}
