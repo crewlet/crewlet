@@ -89,12 +89,18 @@ func (l *ledgerCommit) Record(_ context.Context, result sandbox.HeldResult,
 // heldSurface is an executor's surface holding tool, filed at Needs approval.
 func heldSurface(t *testing.T, tool *closeIssue) *tools.Surface {
 	t.Helper()
+	return heldSurfaceOf(t, tool, nil)
+}
+
+// heldSurfaceOf is [heldSurface] for any tool, in turn.
+func heldSurfaceOf(t *testing.T, tool tools.Callable, turn *turnctx.Turn) *tools.Surface {
+	t.Helper()
 	reg := tools.NewRegistry()
 	if err := reg.RegisterWith(tool, tools.Origin("tracker"), tools.Annotations{},
 		func(e *tools.Entry) { e.NeedsApproval = true }); err != nil {
 		t.Fatal(err)
 	}
-	return tools.NewSurface("execute", reg.Snapshot(), nil)
+	return tools.NewSurface("execute", reg.Snapshot(), nil).ForTurn(turn)
 }
 
 // A HELD CALL RUNS ONCE AFTER ONCE, AND NEVER AFTER DENY. The approved call is
