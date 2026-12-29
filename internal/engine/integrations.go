@@ -9,6 +9,8 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 
 	"github.com/crewlet/crewlet/internal/setup"
+
+	"github.com/google/uuid"
 )
 
 // integrationDutyName is the fleet singleton the reconcile loop claims.
@@ -208,12 +210,12 @@ func (c *passConverger) Reconcile(ctx context.Context) ([]integration.Finding, e
 	// claim is NOT reentrant, so it would answer not-held on every tick, while
 	// the coord lease IS reentrant for its owner, which makes the mistake easy.
 	// ctx is the guard's, bounded by [setup.PassDeadline] inside the lease.
-	return c.pass.Run(ctx, setup.PassInput{
+	return c.engine.SetupRunner().Converge(ctx, c.pass, setup.PassInput{
 		Sink:           sink,
 		By:             loopActor(),
 		WebhookBase:    c.engine.webhookBase,
 		WebhookBaseKey: c.engine.webhookBaseKey,
-	})
+	}, uuid.NewString())
 }
 
 // loopActor is who the loop's writes are attributed to, so an audit row says a

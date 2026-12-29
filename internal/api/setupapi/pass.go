@@ -102,8 +102,9 @@ func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool)
 		}
 	}
 
-	in := s.readOnlyInput()
+	in := s.readOnlyInput(setup.CauseCheck, attributionOf(r))
 	if !readOnly {
+		in.Cause = setup.CauseProvision
 		if in.WebhookBase == "" {
 			// A WRITING PASS WITH NO ADDRESS IS REFUSED BY NAME, rather
 			// than run to register nothing and report success.
@@ -131,7 +132,6 @@ func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool)
 			return
 		}
 		in.Sink = sink
-		in.By = attributionOf(r)
 	}
 
 	run, err := s.runHeld(r.Context(), kind, in)
@@ -192,9 +192,12 @@ func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool)
 }
 
 // readOnlyInput is the input every pass starts from, and all a read-only one
-// gets: the address and the key it is read from, and nothing that writes.
-func (s *Service) readOnlyInput() setup.PassInput {
+// gets: who started it and by what, the address and the key it is read from, and
+// nothing that writes.
+func (s *Service) readOnlyInput(cause setup.Cause, by iam.Actor) setup.PassInput {
 	return setup.PassInput{
+		Cause: cause,
+		By:    by,
 		// THE ADDRESS EVERY RUN GETS, INCLUDING A READ-ONLY ONE. A vendor
 		// reads an empty base as "no public base URL" and reports
 		// ingress_blocked, and `check` persists its findings through the
@@ -284,8 +287,12 @@ func (s *Service) runHeld(ctx context.Context, kind integration.Kind, in setup.P
 }
 
 // recheckAfter is the follow-up every access sync carries ([AccessSync.Then]).
-func (s *Service) recheckAfter(kind integration.Kind) func(context.Context) {
-	return func(ctx context.Context) { s.recheck(ctx, kind) }
+func (s *Service) recheckAfter(req AccessSync) func(context.Context) {
+	cause := setup.CauseAccess
+	if req.AfterSave && len(req.Asks) == 0 { // with one, somebody is back from the vendor
+		cause = setup.CauseSave
+	}
+	return func(ctx context.Context) { s.recheck(ctx, req.Kind, s.readOnlyInput(cause, req.By)) }
 }
 
 // recheck is what pressing Check now does, done by the engine once a sync of
@@ -297,11 +304,11 @@ func (s *Service) recheckAfter(kind integration.Kind) func(context.Context) {
 // answered when the sync started, and the tab reads the record this writes.
 // A surface another writer holds is left to that writer, whose own pass
 // records; a kind this build runs no pass for has nothing to look at.
-func (s *Service) recheck(ctx context.Context, kind integration.Kind) {
+func (s *Service) recheck(ctx context.Context, kind integration.Kind, in setup.PassInput) {
 	if !s.passes.Serves(kind) {
 		return
 	}
-	run, err := s.runHeld(ctx, kind, s.readOnlyInput())
+	run, err := s.runHeld(ctx, kind, in)
 	switch {
 	case errors.Is(err, errSurfaceHeld):
 		log.InfoContext(ctx, "setup_access_recheck_deferred", "integration", kind,
@@ -359,23 +366,15 @@ func (s *Service) recordEndpoint(ctx context.Context, kind integration.Kind, mod
 	}
 }
 
-// MaxRunsListed bounds the run listing.
-//
-// TEN, against the runner's own 32-run memory: this is a "what happened
-// recently here" list beside a Findings tab, and a pass is a heavy record —
-// every finding it observed, each with its own remedy. Ten is more history
-// than an operator scrolls and small enough that the list is one screen.
-const MaxRunsListed = 10
-
 // runs serves GET /setup/integrations/{kind}/runs.
 //
 // THE ROUTE THAT MADE THE OTHER ONE REACHABLE. `runs/{id}` could answer one
 // pass and nothing could name an id, so it was reachable only by a caller that
 // had just started a pass itself — an operator opening a Findings tab had no
-// way in. The listing is deliberately THIS NODE's: a pass is executed by
-// whichever node held the surface's lease and remembered in that node's own
-// process, so the answer says so rather than implying a fleet history it does
-// not have.
+// way in. The loop's passes are in it as well as those a person started. The
+// listing is deliberately THIS NODE's: a pass is executed by whichever node held
+// the surface's lease and remembered in that node's own process, so the answer
+// says so rather than implying a fleet history it does not have.
 func (s *Service) runs(w http.ResponseWriter, r *http.Request) {
 	kind := integration.Kind(r.PathValue("kind"))
 	if !kind.Valid() && !s.passes.Serves(kind) {
@@ -384,11 +383,11 @@ func (s *Service) runs(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	recent := s.passes.Recent(kind, MaxRunsListed)
+	recent := s.passes.Recent(kind)
 	if recent == nil {
 		// AN EMPTY LIST, never null: a client rendering `runs.length`
 		// should not have to guard the field as well.
-		recent = []*setup.Run{}
+		recent = []setup.Run{}
 	}
 	httpjson.Write(w, http.StatusOK, map[string]any{
 		"runs": recent,
@@ -401,8 +400,8 @@ func (s *Service) runs(w http.ResponseWriter, r *http.Request) {
 
 // runByID serves GET /setup/integrations/{kind}/runs/{id}.
 func (s *Service) runByID(w http.ResponseWriter, r *http.Request) {
-	run, ok := s.passes.Get(r.PathValue("id"))
-	if !ok || run.Kind != integration.Kind(r.PathValue("kind")) {
+	run, ok := s.passes.Get(integration.Kind(r.PathValue("kind")), r.PathValue("id"))
+	if !ok {
 		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeRunNotFound, map[string]string{
 			"hint": "a run is remembered by the node that executed it, and only " +
 				"for the last few passes",

@@ -584,9 +584,10 @@ func (s *Service) accessAct(w http.ResponseWriter, r *http.Request) {
 		ask.Lane = lane
 		asks = []SeatAsk{{Handle: seat.Handle, Lane: lane, Ask: ask}}
 	}
-	err := s.access.Sync(r.Context(), AccessSync{Kind: kind, Revision: q.Revision,
-		Asks: asks, Handles: []string{seat.Handle}, By: attributionOf(r),
-		Then: s.recheckAfter(kind)})
+	sync := AccessSync{Kind: kind, Revision: q.Revision,
+		Asks: asks, Handles: []string{seat.Handle}, By: attributionOf(r)}
+	sync.Then = s.recheckAfter(sync)
+	err := s.access.Sync(r.Context(), sync)
 	if errors.Is(err, seataccess.ErrStillOn) {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeSeatStillOn, map[string]string{
 			"detail": seataccess.ErrStillOn.Error(),
@@ -685,7 +686,7 @@ func offerOf(c *config.Company, answer seataccess.Answer, lane seataccess.Lane) 
 // reconcile loop takes it on its next pass. The sync ends in the check, as every
 // access sync does ([AccessSync.Then]).
 func (s *Service) startSync(ctx context.Context, req AccessSync) {
-	req.Then = s.recheckAfter(req.Kind)
+	req.Then = s.recheckAfter(req)
 	if err := s.access.Sync(context.WithoutCancel(ctx), req); err != nil {
 		log.WarnContext(ctx, "setup_access_sync_deferred",
 			"kind", req.Kind, "revision", req.Revision, "error", err.Error(),
