@@ -220,6 +220,42 @@ func TestAMuseEndWithNoNoticeIsLeftToTheEngine(t *testing.T) {
 	}
 }
 
+// A COMMAND ITS AGENT LOOKED AT, STOPPED OR WAITED FOR IS LISTED AS THAT ONE COMMAND, while it
+// runs and no longer: each such call answers under a task of its own, and one taken for a
+// command holds the run for something that never ends. Recorded on both releases: of three
+// commands left the agent looked at the first, stopped the second and waited for the third,
+// so nobody has that one's end to tell it, though its own record of it came past its agent's
+// next request.
+//
+// Mutations, each red: take each task for a command; have an end the agent waited for to tell.
+func TestAMuseCommandItsAgentLookedAtIsListedOnce(t *testing.T) {
+	t.Parallel()
+	// The lines of the record (notices-looked.jsonl) of the third's own end and the request
+	// that follows it, and the first of the run's end.
+	const thirdEnds, asks, over = 14, 16, 18
+	for _, release := range museReleases {
+		lines := museLines(t, release, "looked")
+		late := slices.Clone(lines[:over])
+		copy(late[thirdEnds:], lines[thirdEnds+1:asks+1])
+		late[asks] = lines[thirdEnds]
+		for name, read := range map[string][]string{"as recorded": lines[:over], "an end written late": late} {
+			dir := t.TempDir()
+			main, pointer := filepath.Join(dir, "session.jsonl"), filepath.Join(dir, "count-record")
+			write(t, pointer, main+"\n0\n")
+			write(t, main, strings.Join(read, ""))
+			w := newMuseWatch(pointer)
+			got, err := w.asked(t.Context())
+			if err != nil || len(got) != 1 || !strings.Contains(lines[0], got[0].ID) || !strings.HasPrefix(got[0].Name, "sh -c 'echo $PPID' > ") {
+				t.Errorf("%s, %s: at rest the look is %+v (%v), want the first command alone", release, name, got, err)
+			}
+			grow(t, main, lines[over:]...)
+			if got, err := w.look(t.Context()); err != nil || len(got) != 0 {
+				t.Errorf("%s, %s: past its end the look is %+v (%v), want nothing", release, name, got, err)
+			}
+		}
+	}
+}
+
 // A NOTICE MUSE STARTS NO RUN ON LETS NO HOOK GO: its agent would be told of nothing, and
 // the run end beside what still works.
 //

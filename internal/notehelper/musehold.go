@@ -18,9 +18,9 @@ import (
 // records, which its Stop input does not list (measured): the file -pointer names on its
 // first line, past the lines its second says were there at the launch, an earlier run's.
 // A sub-agent is its `subagent_control` records' `subagent_id`, ended at its `result_ready`
-// or once its own records end on a terminal, which it writes whatever its parent waits on
-// (internal/sandbox/executor's museHeldJudge); a shell is a background task whose `exec-`
-// chunks say `background_running`, ended at its `terminal_status` (its museShellsJudge).
+// or once its own records end on a terminal, whatever its parent waits on
+// (internal/sandbox/executor's museHeldJudge); a shell, the task of its first `exec-` chunk,
+// says `background_running` and at last its `terminal_status` (its museShellsJudge).
 //
 // MUSE TELLS THE AGENT OF AN END ITSELF: it queues a notice of it in the session's inbox,
 // while its agent rests in the hook too, and hands over all that wait with the next request,
@@ -32,6 +32,7 @@ type museWatch struct {
 	order   []string
 	subs    map[string]*museSub
 	shells  map[string]*museShell
+	execs   map[string]string // the task of each shell, by its number
 	names   map[string]string
 	inbox   []museNotice
 	// unheard is what ended since the main agent's newest request, oldest first, but
@@ -119,11 +120,13 @@ type museChunk struct {
 	State    string `json:"execution_state"`
 	Terminal string `json:"terminal_status"`
 	Command  string `json:"command"`
+	// Told is that the agent waited for the end, so Muse has none to tell it.
+	Told bool `json:"terminal_already_reported"`
 }
 
 func newMuseWatch(pointer string) *museWatch {
 	return &museWatch{pointer: pointer, subs: map[string]*museSub{}, shells: map[string]*museShell{},
-		names: map[string]string{}}
+		execs: map[string]string{}, names: map[string]string{}}
 }
 
 // errRecordUnnamed is a pointer that names no record yet.
@@ -269,6 +272,11 @@ func (m *museWatch) line(raw []byte) {
 		if json.Unmarshal([]byte(ev.Chunk), &c) != nil || !strings.HasPrefix(c.ID, "exec-") {
 			return
 		}
+		shell := c.ID[:strings.LastIndex(c.ID, "-")] // exec-<shell>-<chunk>
+		if task, known := m.execs[shell]; known && task != ev.Task {
+			return // a look at it, or a stop of it, answers with its next chunk
+		}
+		m.execs[shell] = ev.Task
 		s, ok := m.shells[ev.Task]
 		if !ok {
 			s = &museShell{}
@@ -280,7 +288,7 @@ func (m *museWatch) line(raw []byte) {
 		}
 		switch {
 		case c.Terminal != "":
-			if s.running {
+			if s.running && !c.Told {
 				m.ended(ev.Task)
 			}
 			s.running = false
