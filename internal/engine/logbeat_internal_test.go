@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -189,9 +190,9 @@ func TestNoLogCostsAnotherItsTurnInABeat(t *testing.T) {
 }
 
 // EVERY LOG CAN START TO ASK IN ONE BEAT, as after a swap whose donor stands behind this node on all of them: each keeps its
-// question, in this node's own database and in its row. A beat judges them at once, so what two of them write is guarded.
+// question, in this node's own database and in its row, since a beat judges them at once.
 //
-// Mutation: write what the row says of a log without a lock.
+// Mutation: judge a log only while no other is judged.
 func TestEveryLogCanStartToAskInOneBeat(t *testing.T) {
 	t.Parallel()
 	e, _ := engineWithRecords(t)
@@ -230,6 +231,30 @@ func TestEveryLogCanStartToAskInOneBeat(t *testing.T) {
 		}
 		if at := row.Domains[name]; at.Asks == nil || !*at.Asks || at.Stood.Seq != read.Seq {
 			t.Errorf("this node's row says of %s %+v, want that it asks, and had read up to %d", name, at, read.Seq)
+		}
+	}
+}
+
+// WHAT IS WRITTEN DOWN OF SEVERAL LOGS AT ONCE IS ALL KEPT: how far this node read each, and where it stood, as the judgements
+// of one beat write them. APART FROM A BEAT, where what the judgements do before and after mostly puts these writes in an order:
+// the race detector sees one that nothing guards only where nothing else does that.
+//
+// Mutations: write where the node stood without a lock, or how far it read.
+func TestWhatIsWrittenOfSeveralLogsAtOnceIsAllKept(t *testing.T) {
+	t.Parallel()
+	s, want := &stateLog{stood: map[string]coord.StoodIn{}}, map[string]coord.StoodIn{}
+	for _, name := range registeredNames() {
+		want[name] = coord.StoodIn{Seq: uint64(len(want)) + 1}
+	}
+	var all sync.WaitGroup
+	for name, at := range want {
+		all.Go(func() { s.setStoodIn(name, at) })
+		all.Go(func() { s.setOwnRead(name, statelog.KnownRead{Stood: at}) })
+	}
+	all.Wait()
+	for name, at := range want {
+		if stood, _ := s.stoodIn(name); stood != at || s.ownRead(name).Stood != at {
+			t.Errorf("of %s it keeps that it stood at %+v and read up to %+v, want %+v of both", name, stood, s.ownRead(name).Stood, at)
 		}
 	}
 }
