@@ -38,7 +38,6 @@ import type {
   CompanyDocument,
   ConfigRole,
   ConfigUnit,
-  HumanContactKey,
   PhaseLLM,
   ScheduleSpec,
   TokenBudget,
@@ -47,7 +46,6 @@ import { fleetOfRef } from "~/lib/fleets.ts";
 import type { NodeKey } from "./model/keys.ts";
 import { getPath, isRecord, jsonEqual } from "./model/json.ts";
 import type { EditPartIntent, FieldSet, Intent } from "./model/operations.ts";
-import { CONTACT_IDENTITIES } from "./model/templates.ts";
 import { PHASE_MODEL_FIELDS } from "./nodeFacts.ts";
 
 // ---------------------------------------------------------------------------
@@ -95,7 +93,6 @@ export interface SeatForm {
   readonly guidelines: readonly string[];
   /** The explicit `manages` list: seat handles and unit keys. */
   readonly manages: readonly string[];
-  readonly contact: Readonly<Record<HumanContactKey, string>>;
   /** The person's account at each connected app that holds one, by the connection. */
   readonly accounts: Readonly<Record<string, string>>;
   readonly availability: string;
@@ -226,7 +223,6 @@ export function budgetForm(budget: unknown): BudgetForm {
 
 /** A seat's form; `served` is the running seat's look, for a part its author left out. */
 export function seatForm(data: ConfigRole, served: AgentAvatar | null | undefined): SeatForm {
-  const contact = isRecord(data.contact) ? data.contact : {};
   return {
     name: text(data.name),
     title: text(data.title),
@@ -237,9 +233,6 @@ export function seatForm(data: ConfigRole, served: AgentAvatar | null | undefine
     responsibilities: strings(data.responsibilities),
     guidelines: strings(data.behavioral_guidelines),
     manages: strings(data.manages),
-    contact: Object.fromEntries(
-      CONTACT_IDENTITIES.map(({ key }) => [key, text(contact[key])]),
-    ) as Record<HumanContactKey, string>,
     accounts: accountsOf(data.contact),
     availability: text(data.availability),
     avatar: data.kind === "human" ? null : lookOf(data.avatar, served),
@@ -506,9 +499,6 @@ export function seatParts(
       ["behavioral_guidelines"],
       listValue(initial.guidelines),
       listValue(form.guidelines),
-    ),
-    ...CONTACT_IDENTITIES.flatMap(({ key: identity }) =>
-      textPart(["contact", identity], initial.contact[identity], form.contact[identity], line),
     ),
     ...Object.entries(form.accounts).flatMap(([connection, account]) =>
       textPart(

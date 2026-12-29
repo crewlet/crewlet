@@ -4,8 +4,7 @@
  * # Only what is active
  *
  * The store is the catalogue, every integration by category; this home and
- * the list beside it are the company's own: the connected apps (Jira and Confluence each
- * as its own product of the one Atlassian connection) and the Crewlet services
+ * the list beside it are the company's own: the connected apps and the Crewlet services
  * it runs, each a compact card in one header line with its state, its figure
  * and its one action. Services not in use and apps nobody connected are the store's: a
  * home with nothing active says so and points there. The heading's sentence and the count beside In use
@@ -85,18 +84,14 @@ function lastDelivery(tool: Tool, rows: Map<string, IntegrationRow>): string | n
   return best;
 }
 
-/** Whether a line is in use: a service the company runs, or a connected app or product. */
+/** Whether a line is in use: a service the company runs, or a connected app. */
 export function active(
   line: Line,
   model: Model | null,
   services: readonly BuiltInService[],
 ): boolean {
   if (line.kind === "service") return services.some((s) => s.key === line.key && s.known && s.on);
-  const tool = model?.byKey.get(entryOf(line)!.key);
-  if (!tool) return false;
-  return line.kind === "product"
-    ? tool.sections.some((s) => s.tool.key === line.key && s.tool.configured)
-    : tool.configured;
+  return model?.byKey.get(entryOf(line)!.key)?.configured ?? false;
 }
 
 export function Landing({
@@ -116,9 +111,7 @@ export function Landing({
     ...moduleLines(model?.tools.map((t) => t.entry) ?? []),
   ].filter((l) => active(l, model, services));
   const facts = homeFacts(
-    lines.map((l): InUse =>
-      l.kind === "service" ? "service" : l.kind === "product" ? "product" : "app",
-    ),
+    lines.map((l): InUse => (l.kind === "service" ? "service" : "app")),
     model !== null,
   );
   return (
@@ -239,7 +232,7 @@ function Card({
   const words = BUCKET_WORDS[tool.bucket];
   const figure = figureOf(tool, model!, now);
   const fix = tool.issues.find((i) => i.owner === "you" && i.fix)?.fix;
-  const name = line.kind === "product" ? line.name : entry.name;
+  const { name } = entry;
   return (
     <CatalogTile
       as="li"

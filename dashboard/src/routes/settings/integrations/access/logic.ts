@@ -104,32 +104,11 @@ export function samePermissions(
   return (lane.permissions ?? []).every((p) => (a?.[p.key] ?? "none") === (b?.[p.key] ?? "none"));
 }
 
-/** The ids a level holds: one, or for a lane of sets, each chosen one. */
-export function levelIds(level: string | undefined): string[] {
-  return (level ?? "").split(" ").filter((id) => id !== "");
-}
-
-/**
- * The level a lane of sets stores for the ids chosen: sorted and
- * space-separated, and holding the level the engine says every other one
- * needs (`required_level`, Confluence's View) whenever it holds any.
- */
-export function joinLevels(lane: Lane, ids: string[]): string {
-  const set = new Set(ids.filter((id) => id !== ""));
-  if (lane.required_level && set.size > 0) set.add(lane.required_level);
-  return [...set].sort().join(" ");
-}
-
-const sameLevel = (lane: Lane, a: string | undefined, b: string | undefined) =>
-  lane.multiple
-    ? [...levelIds(a)].sort().join(" ") === [...levelIds(b)].sort().join(" ")
-    : (a ?? "") === (b ?? "");
-
 /** Whether two desired states ask for the same thing. */
 export function sameDesired(lane: Lane, a: AccessDesired, b: AccessDesired): boolean {
   return (
     a.enabled === b.enabled &&
-    sameLevel(lane, a.level, b.level) &&
+    (a.level ?? "") === (b.level ?? "") &&
     samePermissions(lane, a.permissions, b.permissions) &&
     sameScope(a.scope, b.scope) &&
     sameGrants(a.grants, b.grants) &&
@@ -262,17 +241,14 @@ export function withEnabled(
   return drafted(draft, seat, lane, only ? { enabled: true, scope: only } : { enabled: on });
 }
 
-/**
- * The level picker: one level, or a lane of sets' chosen ones joined
- * ([joinLevels]). Product access only takes no scope, so choosing it clears one.
- */
+/** The level picker: one level. */
 export function withLevel(
   draft: AccessDraft,
   seat: AccessSeat,
   lane: Lane,
   level: string,
 ): AccessDraft {
-  return drafted(draft, seat, lane, productOnly(lane, level) ? { level, scope: [] } : { level });
+  return drafted(draft, seat, lane, { level });
 }
 
 /** The permissions dialog: one permission at one level, No access dropping it. */
@@ -315,10 +291,10 @@ export function changeSummary(lane: Lane, from: AccessDesired, to: AccessDesired
   if (from.enabled && !to.enabled) return { label: "Turned off", tone: "danger" };
   const parts = [
     identityIn(lane, from) !== identityIn(lane, to) && "Account",
-    !sameLevel(lane, from.level, to.level) && "Level",
+    (from.level ?? "") !== (to.level ?? "") && "Level",
     !samePermissions(lane, from.permissions, to.permissions) && "Permissions",
     !sameGrants(from.grants, to.grants) && "Grants",
-    scopeApplies(lane, to) &&
+    scopeApplies(lane) &&
       !sameScope(from.scope, to.scope) &&
       (laneWords(lane).scope?.noun ?? "Scope"),
   ].filter((part) => part !== false);
@@ -338,82 +314,20 @@ export function takesAccessAway(step: AccessStep): boolean {
   return TAKING_OPS.has(step.op) && TAKING_VERBS.has(step.verb);
 }
 
-/**
- * The vendor's exact name for a level; for a lane of sets, the names chosen
- * in the vendor's order ("View, Add pages"), or "No permissions".
- */
+/** The vendor's exact name for a level, or its id where the vendor no longer lists it. */
 export function levelName(lane: Lane, id: string | undefined): string {
-  const only = productOnly(lane, id);
-  if (only) return only;
-  if (lane.multiple) {
-    const ids = new Set(levelIds(id));
-    if (ids.size === 0) return "No permissions";
-    const known = lane.levels.filter((l) => ids.has(l.id));
-    const unknown = [...ids].filter((x) => !lane.levels.some((l) => l.id === x));
-    return [...known.map((l) => l.name), ...unknown].join(", ");
-  }
   return lane.levels.find((l) => l.id === id)?.name ?? id ?? "None";
 }
 
-/** A level as its picker's menu names it: one the company defined marked as its own. */
-export function menuName(level: Lane["levels"][number]): string {
-  return level.custom ? `${level.name} (custom)` : level.name;
+/** Whether a seat's scope is offered: only on a lane that narrows by scope, never on one managed outside Crewlet. */
+export function scopeApplies(lane: Lane): boolean {
+  return Boolean(lane.scoped) && !managedOutside(lane);
 }
 
-/** The empty level, where the vendor offers one: the product with no role (Jira, Confluence). */
-export function emptyLevel(lane: Lane) {
-  return lane.levels.find((l) => l.id === "");
-}
-
-/**
- * The empty level's name ("Product access only") where a seat holds it, or
- * null. On a lane of sets it is the empty set.
- */
-export function productOnly(lane: Lane, id: string | undefined): string | null {
-  const empty = emptyLevel(lane);
-  return empty && levelIds(id).length === 0 ? empty.name : null;
-}
-
-/**
- * Whether a seat's scope is offered: only on a lane that narrows by scope,
- * never on one managed outside Crewlet, and not with product access only,
- * unless a list is already held there (which the document refuses), so it
- * can be cleared.
- */
-export function scopeApplies(lane: Lane, want: AccessDesired): boolean {
-  if (!lane.scoped || managedOutside(lane)) return false;
-  return productOnly(lane, want.level) === null || (want.scope ?? []).length > 0;
-}
-
-/** A set of levels for a table cell: two names in the vendor's order, then a count. */
-export function levelSummary(lane: Lane, level: string | undefined): string {
-  const names = levelName(lane, level).split(", ");
-  return names.length <= 2
-    ? names.join(", ")
-    : `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`;
-}
-
-/**
- * Why a seat's draft cannot be saved, or null, as the engine would refuse it:
- * a set without the level the engine requires of it (Confluence's View);
- * product access only together with a project or space list, which needs a
- * role; or, where the vendor has no empty level, a seat turned on with no
- * role or permission chosen.
- */
+/** Why a seat's draft cannot be saved, or null, as the engine would refuse it: a seat turned on with no level chosen. */
 export function refusedLevel(lane: Lane, want: AccessDesired): string | null {
-  if (!want.enabled) return null;
-  const ids = levelIds(want.level);
-  const required = lane.multiple ? lane.required_level : undefined;
-  if (required && ids.length > 0 && !ids.includes(required))
-    return `${lane.name} grants nothing else without ${levelName(lane, required)}. Add it to the set.`;
-  const noun = laneWords(lane).scope?.noun.toLowerCase() ?? "scope";
-  if (productOnly(lane, want.level) && (want.scope ?? []).length > 0)
-    return `Product access only on ${lane.name} takes no ${noun}. Choose a role, or clear its ${noun}.`;
-  if (levelIds(want.level).length === 0 && lane.levels.length > 0 && !emptyLevel(lane))
-    return lane.multiple
-      ? `Choose at least one ${lane.name} permission for every agent that is on.`
-      : `Choose a role at ${lane.name} for every agent that is on.`;
-  return null;
+  if (!want.enabled || want.level || lane.levels.length === 0) return null;
+  return `Choose a role at ${lane.name} for every agent that is on.`;
 }
 
 /**
@@ -437,15 +351,6 @@ export function refusedScope(lane: Lane, want: AccessDesired, who: string): stri
   if ((want.scope ?? []).length > 0) return null;
   const singular = laneWords(lane).scope?.singular ?? "entry";
   return `Choose at least one ${singular} for ${who}: an agent in no ${singular} can reach nothing.`;
-}
-
-/**
- * The empty level's note under a seat on a lane of sets that holds it, where
- * the multi-select has no menu row to carry it, or null.
- */
-export function productOnlyNote(lane: Lane, want: AccessDesired): string | null {
-  if (!lane.multiple || !want.enabled || !productOnly(lane, want.level)) return null;
-  return emptyLevel(lane)?.note ?? null;
 }
 
 /** "Contents: Read and write, Issues: Read-only", for the permissions held, by the vendor's names. */

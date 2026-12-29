@@ -9,11 +9,8 @@
  * the unions by `TestTheDashboardKnowsExactlyTheAccessValues`.
  *
  * IN THE VENDOR'S OWN TERMS. A level is the identifier the vendor's API takes
- * (a Jira project role id; a Confluence space role id, or
- * sorted "<op>:<target>" permissions) and is drawn under the vendor's exact
- * name, which `options` carries. Jira's and
- * Confluence's lists are read live from the vendor, so no list of them lives
- * here. A lane with no levels has permissions, one at a time.
+ * and is drawn under the vendor's exact name, which `options` carries. A list
+ * may be read live from the vendor, so none lives here. A lane with no levels has permissions, one at a time.
  */
 
 import type { GrowthBilledAccount } from "./growth.ts";
@@ -49,11 +46,9 @@ interface AccessLevel {
   id: string;
   /** The vendor's exact name. */
   name: string;
-  /** A role the company defined at the vendor rather than one the vendor ships. */
-  custom?: boolean;
   /** An administration grant: raising a seat to it asks for a fresh step-up (D10). */
   administers?: boolean;
-  /** What a seat on it then sees, where the name alone does not say (product access only). */
+  /** What a seat on it then sees, where the name alone does not say. */
   note?: string;
   /** Why no seat can be given it yet: offered disabled, with this as the reason. */
   unavailable?: string;
@@ -119,7 +114,7 @@ export const GRANT_REQUEST_OPTION_PREFIX = "grant-r";
 export interface AccessGrantRequest {
   id: string;
   kind: string;
-  /** The product: an integration's kind, `jira` or `confluence`, or a module's connection. */
+  /** The product: an integration's kind, or a module's connection. */
   lane: string;
   handle: string;
   permission: string;
@@ -162,7 +157,7 @@ export interface AccessOptions {
   scope?: string[];
   /**
    * A person's name for each `scope` entry, keyed by the identifier stored,
-   * where the two differ (a Jira project's key). Absent where the
+   * where the two differ (a project's key). Absent where the
    * identifier is the name.
    */
   scope_names?: Record<string, string>;
@@ -217,18 +212,6 @@ export interface AccessOptions {
    */
   tool_server?: string;
   /**
-   * The lane's access is a SET of levels rather than one (Confluence's space
-   * permissions by operation, on a site without space roles): a seat's level
-   * is the chosen ids, sorted and space-separated.
-   */
-  multiple?: boolean;
-  /**
-   * On a `multiple` lane, the level every other level in a set needs, so a set
-   * naming any level holds this one too: Confluence's View (`read:space`).
-   * The engine refuses a set without it. Absent where no level is required.
-   */
-  required_level?: string;
-  /**
    * "external" where the engine does not provision this lane for the company:
    * a seat's switch still binds its tool to the credential, and its access is
    * managed outside Crewlet.
@@ -271,7 +254,7 @@ export interface AccessDesired {
 /** A seat's credential: the engine-owned variable it is sealed in, and when. Never the value. */
 interface AccessCredential {
   variable: string;
-  /** Further variables the same credential seals (an Atlassian account address). */
+  /** Further variables the same credential seals. */
   others?: string[];
   /** The vendor's own id for it, where a later change deletes it by that. */
   id?: string;

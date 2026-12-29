@@ -139,16 +139,14 @@ function Elsewhere({ service, model }: { service: BuiltInService; model: Model |
   const by = service.replacedBy;
   const what = HOLDS[service.key];
   const connection = by?.connection === undefined ? undefined : model?.byKey.get(by.connection);
-  // THE SENTENCE NAMES THE CONNECTION THE APP RIDES: Jira and Confluence
-  // through the one Atlassian integration, a chat vendor as itself. A vendor
-  // nobody named (the `viewer` answer tells it to a holder of Chatlet) is
-  // still a vendor's chat, said in words.
+  // A VENDOR NOBODY NAMED (the `viewer` answer tells it to a holder of the
+  // service it stands in for) is still a vendor's, said in words.
   // GITLET OFF NAMES NOTHING IN ITS PLACE (see the file's doc).
   if (service.key === "gitlet") return <GitletOff service={service} />;
   const how =
     service.key === "chat"
       ? `Your agents talk on ${by?.name}`
-      : `Your agents work in ${by?.name} through the Atlassian integration`;
+      : `Your agents work in ${by?.name}`;
   return (
     <div className="int-service-off">
       <Callout
@@ -169,12 +167,12 @@ function Elsewhere({ service, model }: { service: BuiltInService; model: Model |
         The company document decides which system holds the company&apos;s {what}, so this page
         offers no switch: moving them is a change to plan, not a toggle.
       </p>
-      {by?.line !== undefined && (
+      {by?.connection !== undefined && (
         <div className="int-row-start">
           <ButtonLink
             size="small"
             variant="secondary"
-            href={href(["company", "integrations", by.line])}
+            href={href(["company", "integrations", by.connection])}
           >
             Open {by.name}
           </ButtonLink>

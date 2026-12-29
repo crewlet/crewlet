@@ -142,9 +142,8 @@ export function DisconnectDialog({
   /**
    * Every surface this card covers, in the order they are taken away.
    *
-   * A CARD IS THE UNIT, not a surface: Atlassian is an organization and two
-   * products, and taking only the first left the other two connected under a
-   * card still reading Connected.
+   * A CARD IS THE UNIT, not a surface: taking only the first would leave the
+   * others connected under a card still reading Connected.
    */
   kinds: string[];
   /**
@@ -226,12 +225,8 @@ export function DisconnectDialog({
     try {
       // ONE AT A TIME, in order, and the first refusal stops the rest.
       //
-      // The organization goes LAST on Atlassian because the two products are
-      // reached with their own credentials and the organization's is what
-      // removes the accounts: taking it first would strand whatever the
-      // products still hold. Which is also why a surface refused for now is
-      // RETRIED rather than skipped: carrying on past it would take the
-      // organization away from a product that still needs it.
+      // A surface refused for now is RETRIED rather than skipped: carrying on
+      // past it could take away what it still needs.
       const left = new Set<string>();
       // ANY surface, not all of them. A card is several requests, and one
       // still owing a teardown is enough to make revoking now unsafe: the

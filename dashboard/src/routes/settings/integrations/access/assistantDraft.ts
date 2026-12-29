@@ -26,7 +26,7 @@
  * A handle cannot be a path: it may start with a digit, holds dashes, runs to
  * 64 characters by itself, and may hold a word the engine reads as a
  * credential (`token-bot`), whose field would be sent redacted and never set.
- * So a path names the agent by its place on the tab (`agent_3.jira.level`) and
+ * So a path names the agent by its place on the tab (`agent_3.ssh.level`) and
  * the product by its key, and the label names the agent by name and handle, as
  * the tab's row does, the name shortened before the handle is. A change is
  * bound to the draft it was prepared on, and that draft says which agent each
@@ -92,16 +92,11 @@ import { andList, orList } from "~/lib/words.ts";
 import type { AccessDraft } from "~/lib/seatAccess/api.ts";
 import {
   closedTo,
-  emptyLevel,
   grantWords,
   identityIn,
-  joinLevels,
-  levelIds,
   managedOutside,
-  menuName,
-  productOnly,
+  levelName,
   sameDesired,
-  scopeApplies,
   scopeChoices,
   scopeLabel,
   scopeUnavailable,
@@ -225,25 +220,6 @@ function offWords(seat: AccessSeat, lane: Lane, what: string): string {
   return said`${seat.name} is off on ${lane.name}, and its ${what} is chosen once it is on. Turn it on in the same change.`;
 }
 
-/** A level's value as its picker shows it: its menu's name, or the stored id of one the vendor no longer lists. */
-function levelValue(lane: Lane, id: string): string {
-  const level = lane.levels.find((l) => l.id === id);
-  return level ? menuName(level) : id;
-}
-
-/** The levels a lane of sets holds, by id and as its menu names each: the vendor's order, then any it no longer lists. */
-function heldLevels(lane: Lane, level: string | undefined): [id: string, name: string][] {
-  const ids = levelIds(level);
-  return [
-    ...lane.levels
-      .filter((l) => ids.includes(l.id))
-      .map((l): [string, string] => [l.id, menuName(l)]),
-    ...ids
-      .filter((id) => !lane.levels.some((l) => l.id === id))
-      .map((id): [string, string] => [id, id]),
-  ];
-}
-
 /** The switch: On or Off, as the row's switch is. */
 function switchField(seat: AccessSeat, lane: Lane, path: string): Field {
   return {
@@ -296,12 +272,12 @@ function identityField(seat: AccessSeat, lane: Lane, path: string): Field {
 
 /** The level picker of a lane that holds one level: one of the lane's own. */
 function levelField(seat: AccessSeat, lane: Lane, path: string): Field {
-  const offered = lane.levels.filter((l) => !l.unavailable).map(menuName);
+  const offered = lane.levels.filter((l) => !l.unavailable).map((l) => l.name);
   return {
     path: `${path}.level`,
     label: named(seat, (name) => `${name}'s ${lane.name} access`),
     hint: hinted("One of: ", offered),
-    read: (d) => levelValue(lane, wantOf(d, seat, lane.key).level ?? ""),
+    read: (d) => levelName(lane, wantOf(d, seat, lane.key).level ?? ""),
     // NONE CHOSEN reads as the tab's word for it, never as an empty row.
     summary: (value) => (typeof value === "string" && value !== "" ? value : "None"),
     write: (d, value) => {
@@ -309,9 +285,9 @@ function levelField(seat: AccessSeat, lane: Lane, path: string): Field {
       if (!want.enabled) return refuse(offWords(seat, lane, "access"));
       const typed = typedText(value);
       // WHAT IT HOLDS NOW is kept as it reads, a level the vendor dropped included.
-      if (typed === levelValue(lane, want.level ?? "")) return d;
+      if (typed === levelName(lane, want.level ?? "")) return d;
       const found = pick(
-        lane.levels.map((l) => ({ names: [menuName(l)], value: l })),
+        lane.levels.map((l) => ({ names: [l.name], value: l })),
         typed,
       );
       if (found === "none") {
@@ -327,59 +303,6 @@ function levelField(seat: AccessSeat, lane: Lane, path: string): Field {
       // A LEVEL OFFERED DISABLED is refused in the sentence the menu shows under it.
       if (found.value.unavailable) return refuse(said`${found.value.unavailable}`);
       return withLevel(d, seat, lane, found.value.id);
-    },
-  };
-}
-
-/** The level picker of a lane of sets: any of the lane's own, the level the others need joined to them. */
-function levelsField(seat: AccessSeat, lane: Lane, path: string): Field {
-  // THE PICKER HAS NO EMPTY ROW: choosing none is the empty level.
-  const options = lane.levels.filter((l) => l.id !== "");
-  const offered = options.filter((l) => !l.unavailable).map(menuName);
-  const none = emptyLevel(lane)?.name ?? "No permissions";
-  const required = lane.required_level ? levelValue(lane, lane.required_level) : undefined;
-  const tail = `. None is ${none}${required ? `; ${required} comes with any other` : ""}.`;
-  return {
-    path: `${path}.levels`,
-    label: named(seat, (name) => `${name}'s ${lane.name} permissions`),
-    hint: hinted("Any of: ", offered, tail),
-    read: (d) => heldLevels(lane, wantOf(d, seat, lane.key).level).map(([, name]) => name),
-    summary: (value) => {
-      const items = typeof value === "string" ? [value] : value;
-      return items.length > 0 ? items.join(", ") : none;
-    },
-    write: (d, value) => {
-      const want = wantOf(d, seat, lane.key);
-      if (!want.enabled) return refuse(offWords(seat, lane, "permissions"));
-      const holds = heldLevels(lane, want.level);
-      const ids: string[] = [];
-      for (const typed of typedItems(value)) {
-        // WHAT IT HOLDS NOW is kept as it reads, a level the vendor dropped included.
-        const kept = holds.find(([, name]) => name === typed);
-        if (kept) {
-          ids.push(kept[0]);
-          continue;
-        }
-        const found = pick(
-          options.map((l) => ({ names: [menuName(l)], value: l })),
-          typed,
-        );
-        if (found === "none") {
-          return refuse(
-            said`${lane.name} offers ${seat.name} no permission called “${typed}”. It offers ${listing(offered, orList)}.`,
-          );
-        }
-        if (found === "several") {
-          return refuse(
-            said`More than one ${lane.name} permission is called “${typed}”: choose it on ${seat.name}'s row.`,
-          );
-        }
-        if (found.value.unavailable && !holds.some(([id]) => id === found.value.id)) {
-          return refuse(said`${found.value.unavailable}`);
-        }
-        ids.push(found.value.id);
-      }
-      return withLevel(d, seat, lane, joinLevels(lane, ids));
     },
   };
 }
@@ -448,11 +371,6 @@ function scopeField(seat: AccessSeat, lane: Lane, path: string): Field | null {
     write: (d, value) => {
       const want = wantOf(d, seat, lane.key);
       if (!want.enabled) return refuse(offWords(seat, lane, noun));
-      if (!scopeApplies(lane, want)) {
-        return refuse(
-          said`${productOnly(lane, want.level) ?? ""} on ${lane.name} takes no ${noun}. Choose ${seat.name}'s access first, in the same change.`,
-        );
-      }
       const unavailable = scopeUnavailable(lane, want.scope);
       if (unavailable) return refuse(said`${unavailable.words}.`);
       // WHAT THE DIALOG OFFERS: what the connection reaches, and what the
@@ -544,7 +462,7 @@ function rowFields(seat: AccessSeat, at: number, lane: Lane): Field[] {
   if (managedOutside(lane)) return fields;
   if (lane.identity) fields.push(identityField(seat, lane, path));
   if (lane.levels.length > 0) {
-    fields.push(lane.multiple ? levelsField(seat, lane, path) : levelField(seat, lane, path));
+    fields.push(levelField(seat, lane, path));
   } else {
     for (const perm of lane.permissions ?? []) fields.push(permissionField(seat, lane, path, perm));
   }

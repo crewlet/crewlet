@@ -415,7 +415,7 @@ export function duplicate(board: Board, id: string): { board: Board; id: string 
  * The board's grid places each block in order, spanning its own columns, and
  * starts a new row when the next block does not fit (`ArrangeGrid`, columns
  * only, so the rows are exactly these). A block the company's services hide
- * draws nothing, and its row closed up short: on a company running Jira,
+ * draws nothing, and its row closed up short: on a company with another tracker,
  * Tokens by team stood alone in a third of the row with two thirds of the
  * board empty beside it. So each row is packed as saved, and the columns its
  * hidden blocks held are shared out over the ones left in that row, in

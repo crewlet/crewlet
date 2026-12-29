@@ -97,20 +97,15 @@ import {
   emptyScopeHint,
   FORGETS,
   identityIn,
-  joinLevels,
   lanesOf,
-  levelIds,
   levelName,
   managedOutside,
   MANAGED_OUTSIDE,
-  menuName,
   levelsHeading,
-  levelSummary,
   noToolRemedy,
   offSentence,
   permissionCount,
   permissionWords,
-  productOnlyNote,
   providedExternally,
   refusedLevel,
   refusedScope,
@@ -226,23 +221,19 @@ const UNSAVED_WORDS = {
 };
 
 function levelOptions(lane: Lane): SelectOption[] {
-  // WHERE THE LIST COMES FROM is the menu's own heading; the empty level
-  // (product access only) carries the vendor's note on what it then sees. A
-  // multi-select has no empty row: choosing nothing is that level. A level the
+  // WHERE THE LIST COMES FROM is the menu's own heading. A level the
   // connection cannot grant yet is offered disabled, saying why.
   const group = levelsHeading(lane);
-  return lane.levels
-    .filter((l) => !(lane.multiple && l.id === ""))
-    .map((l) => ({
-      value: l.id,
-      label: menuName(l),
-      ...(l.unavailable
-        ? { description: l.unavailable, disabled: true }
-        : l.note
-          ? { description: l.note }
-          : {}),
-      group,
-    }));
+  return lane.levels.map((l) => ({
+    value: l.id,
+    label: l.name,
+    ...(l.unavailable
+      ? { description: l.unavailable, disabled: true }
+      : l.note
+        ? { description: l.note }
+        : {}),
+    group,
+  }));
 }
 
 /**
@@ -420,8 +411,8 @@ export const AgentsAccess = memo(function AgentsAccess({
     }
   };
 
-  // ONE ROW PER AGENT AND PRODUCT: Atlassian's agents have two, every other
-  // integration's one. The agent is named on its first.
+  // ONE ROW PER AGENT AND PRODUCT, where an integration has several. The agent
+  // is named on its first.
   const rows: AccessRow[] = seats.flatMap((seat) =>
     lanes.flatMap((lane, i) => {
       const saved = seat.lanes[lane.key];
@@ -467,7 +458,7 @@ export const AgentsAccess = memo(function AgentsAccess({
     Boolean(lane.scoped) &&
     !managedOutside(lane) &&
     !offRow(seat, want) &&
-    scopeApplies(lane, want) &&
+    scopeApplies(lane) &&
     !readOnly &&
     !scopeUnavailable(lane, want.scope);
   const grantsShown = ({ seat, lane, want }: AccessRow) =>
@@ -586,7 +577,7 @@ export const AgentsAccess = memo(function AgentsAccess({
   const marked = (row: AccessRow) => arrived?.key === row.key && wantSeat === row.seat.handle;
 
   // ONE ORDER OVER WHAT THE CLIENT HOLDS WHOLE: every agent is in the answer,
-  // so Agent and Status sort here. Not across two products (Atlassian), whose
+  // so Agent and Status sort here. Not across two products, whose
   // rows for one agent must stay together under its name.
   const sortable = lanes.length === 1 && !only;
   const whoWord = only ? "Product" : "Agent";
@@ -680,25 +671,6 @@ export const AgentsAccess = memo(function AgentsAccess({
                   ? permissionCount(lane, want.permissions)
                   : levelName(lane, want.level)}
               </span>
-            ) : lane.multiple && lane.levels.length > 0 ? (
-              <Select
-                size="sm"
-                width="full"
-                multiple
-                ariaLabel={`${seat.name}'s ${lane.name} permissions`}
-                {...refusedProps(seat, lane, "level")}
-                value={levelIds(want.level)}
-                options={levelOptions(lane)}
-                disabled={locked || seat.departed}
-                placeholder={levelName(lane, "")}
-                onChange={(v) => {
-                  const level = joinLevels(lane, (Array.isArray(v) ? v : [v]).map(String));
-                  change(seat, lane, (d) => withLevel(d, seat, lane, level));
-                }}
-                renderMultiLabel={(sel) =>
-                  levelSummary(lane, sel.map((x) => String(x.value)).join(" "))
-                }
-              />
             ) : lane.levels.length > 0 ? (
               <Select
                 size="sm"
@@ -729,7 +701,6 @@ export const AgentsAccess = memo(function AgentsAccess({
         const words = laneWords(lane).scope;
         if (!words || !lane.scoped || managedOutside(lane)) return null;
         if (offRow(seat, want)) return <EmptyValue label={OFF_WORDS} />;
-        if (!scopeApplies(lane, want)) return null;
         const label = `${seat.name}'s ${lane.name} ${words.noun.toLowerCase()}`;
         const held = want.scope ?? [];
         // THE CHOICE, READ-ONLY, ON ONE LINE: the first entry as a chip and
@@ -961,7 +932,7 @@ export const AgentsAccess = memo(function AgentsAccess({
                 onFollow: () => dropLink(row.key),
                 onRemove: () => setRemoving({ seat: row.seat, lane: row.lane }),
               });
-          const hint = emptyScopeHint(row.lane, row.want) ?? productOnlyNote(row.lane, row.want);
+          const hint = emptyScopeHint(row.lane, row.want);
           const placed = refusalAt(row.seat, row.lane, "level", "permissions", "scope");
           const ceiling = row.seat.departed
             ? null

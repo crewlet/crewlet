@@ -79,8 +79,6 @@ export interface SetupRequirement {
   asked_when?: { field: string; in: string[] };
   /** A field that establishes the connection: these lead the form. */
   connect?: boolean;
-  /** One value across every surface of the tool, asked once (Atlassian's account). */
-  shared?: boolean;
   /** A suggestion the form offers where the company has no value, never stored by itself. */
   default?: string;
   /** What a non-credential `${VAR}` here reads as, for the links built from it. */
@@ -249,7 +247,7 @@ export interface SetupToolState {
   requirements: SetupRequirement[];
   /** The SSH integration's servers, on its own answer alone. */
   ssh?: SetupSSHServers;
-  /** What connecting does; Atlassian's organization says it for Jira and Confluence. */
+  /** What connecting does. */
   summary?: string;
   /** What to do at the app, in order. */
   prepare?: SetupStep[];
@@ -261,12 +259,6 @@ export interface SetupToolState {
   inbound_path?: string;
   public_url?: string;
   can_provision?: boolean;
-  /** What the document declares in this surface's place, a Crewlet service or a connection, so its block cannot be written beside it. */
-  held_by?: "doclet" | "worklet" | (string & {});
-  /** What a person calls it. */
-  held_by_title?: string;
-  /** What this surface would be to the company, whose place that is. */
-  held_as?: "tracker" | "knowledge";
   needs_operator?: SetupRequirement | null;
   /** The installed module this is a connection to; absent for what this build has itself. */
   module?: SetupModule;

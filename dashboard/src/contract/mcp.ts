@@ -363,7 +363,7 @@ export interface McpServersStatusAnswer {
   nodes: McpStatusNode[];
   /**
    * The engine's built-ins, shelf by shelf in the catalogue's order. A shelf
-   * the company offers no tool of (Worklet's on a company running Jira) is
+   * the company offers no tool of (Worklet's on a company with another tracker) is
    * left out.
    */
   builtin: BuiltinGroup[];
@@ -641,7 +641,7 @@ interface McpTimeouts {
 
 /** The integration a per-agent server reads each agent's credential from. */
 interface McpMemberBinding {
-  /** The integration (`atlassian`, ...). */
+  /** The integration (`slack`, ...). */
   vendor: string;
   /** `declared` by the server's `seat_credentials`, or `recognised` from its address or command. */
   by: string;

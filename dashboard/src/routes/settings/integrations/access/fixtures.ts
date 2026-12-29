@@ -41,7 +41,7 @@ const PAGER_OPTIONS: AccessOptions = {
     { id: "r-ro", name: "Read Only" },
     { id: "r-std", name: "Standard" },
     { id: "r-admin", name: "Admin", administers: true },
-    { id: "r-sre", name: "SRE Responder", custom: true },
+    { id: "r-sre", name: "SRE Responder" },
   ],
 };
 
@@ -204,51 +204,7 @@ const laneOf = (options: AccessOptions, name = ""): Lane =>
     seats: [],
   })[0]!;
 
-/** Confluence on a site without space roles: space permissions by operation, a set per seat. */
-const CONFLUENCE_OPTIONS: AccessOptions = {
-  lane: "confluence",
-  live: false,
-  multiple: true,
-  required_level: "read:space",
-  levels: [
-    {
-      id: "",
-      name: "Product access only",
-      note: "The account has Confluence and no space role or permission of its own: the site's and each space's permissions decide what it sees.",
-    },
-    { id: "read:space", name: "View" },
-    { id: "create:page", name: "Add pages" },
-    { id: "create:blogpost", name: "Add blog posts" },
-    { id: "create:comment", name: "Add comments" },
-    { id: "administer:space", name: "Admin", administers: true },
-  ],
-  scoped: true,
-  scope_live: true,
-  scope: ["ENG", "OPS"],
-};
-
-/** Jira's project roles, read live; a seat may also hold Jira with no role. */
-const JIRA_OPTIONS: AccessOptions = {
-  lane: "jira",
-  live: true,
-  levels: [
-    {
-      id: "",
-      name: "Product access only",
-      note: "The account has Jira and no project role: each project's permission scheme decides what it sees.",
-    },
-    { id: "10002", name: "Viewer" },
-    { id: "10003", name: "Member" },
-    { id: "10004", name: "Administrator", administers: true },
-  ],
-  scoped: true,
-  scope_live: true,
-  scope: ["ENG", "OPS"],
-};
-
 export const PAGER_LANE = laneOf(PAGER_OPTIONS, "Pager");
-export const JIRA_LANE = laneOf(JIRA_OPTIONS);
-export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
 export const HARBOR_LANE = laneOf(HARBOR_OPTIONS);
 export const DEPOT_LANE = laneOf(DEPOT_OPTIONS);
 export const CLOUD_LANE = laneOf(CLOUD_OPTIONS);
@@ -456,56 +412,6 @@ export function kioskAnswer(): AccessAnswer {
             said: "Kiosk sees the company's account for every agent.",
           },
         },
-      }),
-    ],
-  };
-}
-
-/** Atlassian's Confluence lane of sets: PM on with View and Add pages, QA off with product access only. */
-export function confluenceAnswer(): AccessAnswer {
-  const held = "create:page read:space";
-  return {
-    kind: "atlassian",
-    name: "Atlassian",
-    revision: "rev-7",
-    syncing: false,
-    options: [CONFLUENCE_OPTIONS],
-    seats: [
-      seat("pm", "PM", {
-        confluence: onLane({
-          variable: "ATLASSIAN_TOKEN_PM",
-          desired: { enabled: true, level: held, scope: ["ENG"] },
-          observed: {
-            exists: true,
-            enabled: true,
-            level: held,
-            scope: ["ENG"],
-            credential: { variable: "ATLASSIAN_TOKEN_PM", minted_at: ago(DAY) },
-          },
-        }),
-      }),
-      seat("qa", "QA", { confluence: offLane() }),
-    ],
-  };
-}
-
-/** Atlassian's Jira lane: PM on with product access only, QA a Member on ENG. */
-export function jiraAnswer(): AccessAnswer {
-  return {
-    kind: "atlassian",
-    name: "Atlassian",
-    revision: "rev-7",
-    syncing: false,
-    options: [JIRA_OPTIONS],
-    seats: [
-      seat("pm", "PM", {
-        jira: onLane({ variable: "ATLASSIAN_TOKEN_PM", desired: { enabled: true, level: "" } }),
-      }),
-      seat("qa", "QA", {
-        jira: onLane({
-          variable: "ATLASSIAN_TOKEN_QA",
-          desired: { enabled: true, level: "10003", scope: ["ENG"] },
-        }),
       }),
     ],
   };
