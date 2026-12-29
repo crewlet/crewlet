@@ -324,6 +324,11 @@ func (*namedNothing) Referenced(context.Context, []objstore.Key,
 	return map[objstore.Key]struct{}{}, true, nil
 }
 
+func (*namedNothing) Named(context.Context, []objstore.Key,
+	statelog.Position) (map[objstore.Key]objstore.Reference, bool, error) {
+	return nil, true, nil
+}
+
 func (*namedNothing) Required(statelog.Position) []objstore.Walk { return nil }
 
 func (*namedNothing) Moved(statelog.Position) []objstore.Walk { return nil }
@@ -340,8 +345,10 @@ func (*namedNothing) StoredBytes(context.Context) (int64, bool, error) { return 
 func TestANodeNamingAnotherObjectStoreIsRefusedNamingBoth(t *testing.T) {
 	t.Parallel()
 	fleet := coordmemory.NewFleet()
+	old := config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{
+		Endpoint: "http://old.example.com", Region: "us-east-1", Bucket: "gitlet", Prefix: "nimbus/"}}
 	const recorded = "s3:http://old.example.com/gitlet/nimbus/"
-	if _, err := fleet.AgreeObjectBackend(t.Context(), recorded); err != nil {
+	if _, err := agreeObjects(t.Context(), fleet, old); err != nil {
 		t.Fatal(err)
 	}
 	boot := config.DefaultBootstrap()
