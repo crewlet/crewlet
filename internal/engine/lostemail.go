@@ -171,7 +171,7 @@ func (s *stateLog) lookAt(ctx context.Context, running *runningLog, rows []coord
 			read[r] = recordReader{node: was.node}
 		}
 	}
-	lost := map[readRecord]foundLost{}
+	lost, heldAll := map[readRecord]foundLost{}, l.said
 	for r, by := range read {
 		verdict, err := judgeRead(ctx, running, stats, own, r, by)
 		if err != nil {
@@ -185,15 +185,15 @@ func (s *stateLog) lookAt(ctx context.Context, running *runningLog, rows []coord
 			is.since = time.Now()
 		}
 		is.recordReader, is.sure = by, is.sure || verdict == lossSure
-		lost[r] = is
+		lost[r], heldAll = is, heldAll && !before
+	}
+	if heldAll {
+		l.said = false
+		log.WarnContext(ctx, "email_log_lost_records_cleared", "node", s.nodeID, "domain", running.domain.Name(), "last_seq", stats.LastSeq,
+			"detail", "the log of the agents' emails holds the records after all that it seemed to have lost: a member of the "+
+				"broker's cluster had not caught up. Email isn't stopped for it")
 	}
 	if len(lost) == 0 {
-		if l.said {
-			log.WarnContext(ctx, "email_log_lost_records_cleared", "node", s.nodeID, "domain", running.domain.Name(),
-				"last_seq", stats.LastSeq,
-				"detail", "the log of the agents' emails holds the records after all that it seemed to have lost: a member of the "+
-					"broker's cluster had not caught up. This node writes emails again")
-		}
 		l.set(true, nil)
 		return nil
 	}

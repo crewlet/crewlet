@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -167,6 +169,28 @@ func (b *lossBench) beat(later bool) {
 	b.s.publishing.Lock()
 }
 
+// here is where this node's rows stand.
+func (b *lossBench) here() coord.DomainPosition {
+	at := b.running.runner.Stance()
+	return coord.DomainPosition{Seq: at.At.Seq, Generation: at.At.Generation, StreamCreatedAt: at.KeyedTo, CheckpointStoredAt: at.StoredAt}
+}
+
+// loses has node-b have read another record than the log holds where this node's rows stand: one lost for sure.
+func (b *lossBench) loses() {
+	b.Helper()
+	lost := b.here()
+	lost.CheckpointStoredAt = time.Now()
+	b.reads("node-b", lost)
+}
+
+// replaced has node-b go on with this node's rows, and say that it had read such a record before.
+func (b *lossBench) replaced() {
+	b.Helper()
+	kept := b.here()
+	kept.Stood = coord.StoodIn{StreamCreatedAt: kept.StreamCreatedAt, Generation: kept.Generation, Seq: kept.Seq, StoredAt: time.Now()}
+	b.reads("node-b", kept)
+}
+
 // goesOn beats until the n-th email is written, which it is under whatever stop stands.
 func (b *lossBench) goesOn(n int) {
 	b.Helper()
@@ -207,7 +231,8 @@ func (b *lossBench) takes(n int) bool {
 	b.Helper()
 	s, err := emailBook(b.T, b.e).Take(b.Context(), emailToSWE(b.T, n))
 	var refused *statelog.Unavailable
-	if errors.As(err, &refused) && refused.Reason == statelog.ReasonLogTruncated && errors.Is(err, statelog.ErrLogTruncated) {
+	if errors.As(err, &refused) && (refused.Reason == statelog.ReasonLogTruncated && errors.Is(err, statelog.ErrLogTruncated) ||
+		refused.Reason == statelog.ReasonWrongStream) {
 		return false
 	}
 	if err != nil || s.State != email.StateAccepted {
@@ -437,4 +462,304 @@ func TestAShorterEmailLogStopsEmailWhicheverWayTheFleetGoesOn(t *testing.T) {
 	a.goesOn(5)
 	a.lift()
 	a.leftAlone("once the second is lifted too")
+}
+
+// failingStops is a coordination store that fails the one question about the stop of email that a case names.
+type failingStops struct {
+	sharedFleet
+	fails atomic.Value
+}
+
+var errNoStore = errors.New("the store can't be reached")
+
+func (f *failingStops) failed(what string) error {
+	if f.fails.Load() == what {
+		return errNoStore
+	}
+	return nil
+}
+
+func (f *failingStops) EmailStop(ctx context.Context) (coord.EmailStop, bool, error) {
+	if err := f.failed("read the stop"); err != nil {
+		return coord.EmailStop{}, false, err
+	}
+	return f.sharedFleet.EmailStop(ctx)
+}
+
+func (f *failingStops) CreateEmailStop(ctx context.Context, s coord.EmailStop) (coord.EmailStop, bool, error) {
+	if err := f.failed("write the stop"); err != nil {
+		return coord.EmailStop{}, false, err
+	}
+	return f.sharedFleet.CreateEmailStop(ctx, s)
+}
+
+func (f *failingStops) EmailLoss(ctx context.Context) (coord.EmailLoss, error) {
+	if err := f.failed("read what was told"); err != nil {
+		return coord.EmailLoss{}, err
+	}
+	return f.sharedFleet.EmailLoss(ctx)
+}
+
+func (f *failingStops) SetEmailLoss(ctx context.Context, l coord.EmailLoss) (bool, error) {
+	if err := f.failed("write what was told"); err != nil {
+		return false, err
+	}
+	return f.sharedFleet.SetEmailLoss(ctx, l)
+}
+
+// EMAILS WAIT FOR THE STOP, and not for longer than it takes. Whatever of the store can't be reached keeps them out, which
+// is said once, and the stop comes with the first look that reaches it. So does a copy of the stop that this node hasn't
+// got yet. A log that a lagging member showed too short, and that holds the record after all, stops nothing. A write that
+// comes before the first heartbeat looks itself.
+//
+// Mutations: serve where a look failed; end the refusal as the stop is written; end a finding by a look that says nothing;
+// refuse a write until the heartbeat has looked.
+func TestEmailsWaitForTheStopOfWhatTheirLogLost(t *testing.T) {
+	logs := captureLogs(t)
+	store := &failingStops{}
+	store.fails.Store("nothing")
+	e, _ := aRunningNodeOver(t, emailSettingsDoc(50), Options{}, func(back *Backends) { store.sharedFleet, back.Fleet = back.Fleet, store })
+	b := benchOf(t, e)
+	b.goesOn(1)
+	said := func(line string) (n int) {
+		t.Helper()
+		for _, record := range logs.records(t) {
+			if record["msg"] == line {
+				n++
+			}
+		}
+		return n
+	}
+	n := 1
+
+	for _, what := range []string{"read what was told", "read the stop", "write the stop", "write what was told"} {
+		lines, findings := said("email_log_unjudged"), said("email_log_lost_records")
+		store.fails.Store(what)
+		b.loses()
+		for look := range 3 {
+			b.beat(look > 0)
+			if look == 1 {
+				b.replaced() // so that the log's own verdict refuses nothing any more
+			}
+			if n++; b.takes(n) {
+				t.Fatalf("while nobody can %s, an email was written at look %d", what, look)
+			}
+		}
+		if got := said("email_log_unjudged") - lines; got != 1 {
+			t.Errorf("while nobody can %s, the log says so %d times in three looks", what, got)
+		}
+		if got := said("email_log_lost_records") - findings; got != 1 && what != "read what was told" {
+			t.Errorf("while nobody can %s, the log names the finding %d times in three looks", what, got)
+		}
+		store.fails.Store("nothing")
+		stood := b.stop()
+		b.beat(false)
+		if stop := b.stop(); stop.By != engineActor || stood.By != "" && stop.Version != stood.Version {
+			t.Fatalf("once somebody can %s, email is stopped by %+v, after %+v", what, stop, stood)
+		}
+		n++
+		b.goesOn(n)
+		b.lift()
+		b.leftAlone("once somebody could " + what)
+	}
+
+	// THIS NODE'S OWN COPY of the stop hasn't got it yet, and an email goes by the copy.
+	copied := b.s.emailStopped
+	b.s.emailStopped = func() (*coord.EmailStop, bool) { return nil, true }
+	b.loses()
+	b.beat(false)
+	b.replaced()
+	b.beat(true)
+	if n++; b.stop().By == "" || b.takes(n) {
+		t.Fatalf("under the stop %+v that this node hasn't heard of, it writes an email", b.stop())
+	}
+	b.s.emailStopped = copied
+	b.goesOn(n)
+	b.lift()
+
+	// A NODE THAT HAS JUST STARTED, and is asked to write an email before it beats.
+	starts := func() {
+		b.s.lostEmail.looking.Lock()
+		defer b.s.lostEmail.looking.Unlock()
+		b.s.lostEmail.set(false, nil)
+	}
+	starts()
+	if n++; !b.takes(n) {
+		t.Fatal("a node that has just started refuses an email over nothing")
+	}
+	b.loses()
+	starts()
+	if n++; b.takes(n) {
+		t.Fatal("a node that has just started writes an email on a log that lost records")
+	}
+	b.replaced()
+	b.goesOn(n)
+	b.lift()
+
+	// A MEMBER THAT LAGS, and has caught up at the next look.
+	short := saveLog(t, e)
+	n++
+	b.goesOn(n)
+	full, cleared := saveLog(t, e), said("email_log_lost_records_cleared")
+	putLogBack(t, e, short)
+	b.beat(false)
+	if n++; b.takes(n) || b.stop().By != "" {
+		t.Fatalf("on a log that ends too early, an email was written or stopped at once: %+v", b.stop())
+	}
+	putLogBack(t, e, full)
+	b.leftAlone("the log holds the record after all")
+	b.goesOn(n)
+	if got := said("email_log_lost_records_cleared") - cleared; got != 1 {
+		t.Errorf("the log says %d times that nothing was lost after all", got)
+	}
+}
+
+// WHOEVER HAD STOPPED EMAIL BEFORE IS NOT LOST BY IT. A person's stop gives way and they are named, and the engine's own
+// keeps its reason and its date and gains one sentence, however much is lost after it. The rows that show a loss are kept
+// from a peer's snapshot until somebody was told of it. And a log that is made anew has lost only what this node's rows
+// lack, unless another node's went on in their place.
+//
+// Mutations: put the engine's own stop anew; give a passed node's rows up first; count every record of a deleted log, or
+// one that a reanchor of further rows brings.
+func TestWhatALossOfEmailsSaysAndToWhom(t *testing.T) {
+	t.Parallel()
+	e, js := aRunningNodeOf(t, emailSettingsDoc(50))
+	b := benchOf(t, e)
+	b.goesOn(1)
+
+	// ITS OWN ROWS SHOW THE LOSS, and a peer has re-anchored past them, so a rejoin would take the peer's.
+	short := saveLog(t, e)
+	b.goesOn(2)
+	full := saveLog(t, e)
+	putLogBack(t, e, short)
+	keeps := func() (joinNeed, bool) {
+		t.Helper()
+		need := joinNeed{want: statelog.OfferRequest{Holding: map[string]statelog.AskedRecord{}, Lost: map[string]uint64{},
+			Need: map[string]uint64{}}, lost: map[string]statelog.LostRows{}}
+		logs, stats, passed := b.s.openLogs(), map[string]jetstream.LogStats{}, map[string]uint32{}
+		for name, log := range logs {
+			var err error
+			if stats[name], err = log.Stats(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		passed[b.running.domain.Name()] = b.here().Generation + 1
+		if err := b.s.undecided(t.Context(), &need, logs, stats, passed); err != nil {
+			t.Fatal(err)
+		}
+		return need, slices.ContainsFunc(need.kept, func(l statelog.LostRows) bool { return l.Stream == b.running.spec.Name })
+	}
+	if need, kept := keeps(); !kept {
+		t.Errorf("a peer's snapshot may replace the only rows that show a loss nobody was told of: %+v", need)
+	}
+	b.beat(false)
+	b.beat(true)
+	if stop := b.stop(); stop.By != engineActor {
+		t.Fatalf("a loss that this node's own rows show stops nothing: %+v", stop)
+	}
+	if need, kept := keeps(); kept || need.want.Holding[b.running.domain.Name()].Seq != b.here().Seq {
+		t.Errorf("once somebody was told, a rejoin goes on waiting: %+v", need)
+	}
+	putLogBack(t, e, full)
+	b.goesOn(3)
+	b.lift()
+
+	// A PERSON'S STOP, and then the engine's own.
+	if _, stopped, err := b.fleet.CreateEmailStop(t.Context(), omarsStop); err != nil || !stopped {
+		t.Fatalf("stop email: %v, %v", stopped, err)
+	}
+	b.loses()
+	b.beat(false)
+	first := b.stop()
+	if first.By != engineActor || !strings.Contains(first.Reason, "Ask "+omarsStop.By+" too") || strings.Contains(first.Reason, omarsStop.Reason) ||
+		!first.At.After(omarsStop.At) {
+		t.Errorf("over a person's stop stands %+v", first)
+	}
+	for range 2 {
+		b.loses()
+		b.beat(false)
+		again := b.stop()
+		said, since, _ := strings.Cut(again.Reason, lookAnew)
+		if again.Version == first.Version || said != first.Reason || !again.At.Equal(first.At) || strings.Count(again.Reason, lookAnew) != 1 ||
+			!strings.HasPrefix(since, string(byBroker)) {
+			t.Errorf("over the engine's own stop stands %+v", again)
+		}
+	}
+	b.replaced()
+	b.goesOn(4)
+	b.lift()
+
+	// A LOG MADE ANEW, on which nobody goes on before a reanchor.
+	node := func(name string, pos coord.DomainPosition) coord.DomainPosition {
+		t.Helper()
+		b.reads(name, pos)
+		return pos
+	}
+	was := node("node-b", b.here())
+	rebuildLog(t, js, b.running.spec)
+	b.leftAlone("the log was made anew, and every node stands where this one does")
+	made, err := b.running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	was.Seq, was.CheckpointStoredAt = was.Seq+1, time.Now()
+	node("node-b", was)
+	node("node-c", coord.DomainPosition{Seq: 1, Generation: was.Generation + 1, StreamCreatedAt: made.CreatedAt, CheckpointStoredAt: time.Now()})
+	b.beat(false)
+	b.s.lostEmail.looking.Lock()
+	for r := range b.s.lostEmail.found {
+		if r.log != made.CreatedAt.UnixMicro() {
+			t.Errorf("another node's rows went on in the place of this one's, which still says what they lack: %+v", r)
+		}
+	}
+	b.s.lostEmail.looking.Unlock()
+	node("node-c", was)
+	b.beat(false)
+	if stop := b.stop(); stop.By != engineActor || !strings.Contains(stop.Reason, "without the agents' email log") {
+		t.Errorf("the log was made anew, and one node had read further than this one: %+v", stop)
+	}
+}
+
+// A LOSS OF WHAT NOBODY HAS STOPS NOTHING, then or for an email that comes later. So says a node without an email, which can't
+// say it for one whose own rows hold what was lost, nor before it has what a trim took from the log.
+//
+// Mutations: stop a company that has no email; write nothing down of it; let it speak for every node, or before it can know.
+func TestALossOfEmailsThatNobodyHasStopsNothing(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNodeOf(t, emailSettingsDoc(50))
+	b := benchOf(t, e)
+	empty := saveLog(t, e)
+	node := b.here()
+	node.Stood = coord.StoodIn{StreamCreatedAt: node.StreamCreatedAt, Seq: 2, StoredAt: time.Now()}
+	r := readRecord{log: node.StreamCreatedAt.UnixMicro(), seq: 2, stored: node.Stood.StoredAt.UnixMicro()}
+
+	b.s.lostEmail.looking.Lock()
+	err := b.s.answerLostEmail(t.Context(), b.running, statelog.Stance{}, jetstream.LogStats{FirstSeq: 5, LastSeq: 9}, map[readRecord]foundLost{r: {sure: true}})
+	b.s.lostEmail.looking.Unlock()
+	if told, readErr := b.fleet.EmailLoss(t.Context()); err == nil || readErr != nil || told.Version != 0 {
+		t.Fatalf("a node that lacks what a trim took says that nobody has an email: %+v, %v, %v", told, err, readErr)
+	}
+
+	b.reads("node-b", node)
+	b.beat(false)
+	if stop := b.stop(); stop.By != "" || !b.takes(1) {
+		t.Fatalf("a company without an email is stopped by %+v, or its first one refused", stop)
+	}
+	b.leftAlone("an email that came after the loss")
+
+	// THIS NODE'S OWN ROWS hold an email from what the other said nobody has.
+	told, err := b.fleet.EmailLoss(t.Context())
+	if err != nil || told.Stopped || !told.Covers(r.storedAt()) {
+		t.Fatalf("it is written down that %+v is answered, %v", told, err)
+	}
+	told.Upto = time.Now()
+	if written, err := b.fleet.SetEmailLoss(t.Context(), told); err != nil || !written {
+		t.Fatalf("write down what was told: %v, %v", written, err)
+	}
+	putLogBack(t, e, empty)
+	b.beat(false)
+	b.beat(true)
+	if stop := b.stop(); stop.By != engineActor {
+		t.Errorf("a loss of an email that this node has stops nothing: %+v", stop)
+	}
 }
