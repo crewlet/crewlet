@@ -196,7 +196,8 @@ func (p Paths) HermesSystem() string { return p.WorkDir() + "/hermes-system.md" 
 // (hermes_plugin.py's _Held), a lock beside it, `.lock`, held while its gateway
 // lives; HermesOwn, the lines of each turn Hermes opened of its own, as the
 // client streams a turn; and HermesPrompt names the file of the prompt the
-// script has open, until the turn it opened takes it.
+// script has open, until the turn it opened takes it, and then says that the
+// client that gave it has left ([hermesClientLeft]).
 func (p Paths) HermesHeld() string { return p.WorkDir() + "/hermes-held.json" }
 
 // HermesOwn is [Paths.HermesHeld]'s own turns.
