@@ -405,13 +405,16 @@ func TestAnAdoptionIsHeldToWhatTheNodeHadRead(t *testing.T) {
 	defer s.publishing.Unlock()
 	running.runner.GivesUpRead()
 	running.unjudged.Store(true)
-	starts := func() {
+	starts := func(ctx context.Context) {
+		if ctx.Value(readsAs{}) != theJudgement {
+			return
+		}
 		if err := running.runner.Rejoined(running.runner.Committed(), keyed, keyed); err != nil {
 			t.Error(err)
 		}
 	}
 	between.happens.Store(&starts)
-	s.judgesReadAgain(ctx, running)
+	s.judgesReadAgain(context.WithValue(ctx, readsAs{}, theJudgement), running)
 	between.happens.Store(nil)
 	if !running.unjudged.Load() || running.runner.LostRead() != nil {
 		t.Fatalf("a judgement that the applier's start overtook counts: the node asks %+v", running.runner.LostRead())
@@ -481,7 +484,7 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 					case <-ctx.Done():
 						return
 					}
-					s.judgesReadAgain(ctx, running)
+					s.judgesReadAgain(context.WithValue(ctx, readsAs{}, theJudgement), running)
 				})
 			}()
 			defer func() { stop(); <-ended }()
@@ -499,8 +502,8 @@ func TestAnOpenQuestionIsJudgedAsSoonAsTheRowsAreReplaced(t *testing.T) {
 			refuses("on the new rows, before a beat has judged them,")
 			waitUntil(t, 20*time.Second, "the loop to have started", func() bool { return !running.runner.Stance().StoredAt.IsZero() })
 			var overtaken atomic.Bool
-			starts := func() { // as the loop that starts beside the beat does, once
-				if !overtaken.Swap(true) {
+			starts := func(ctx context.Context) { // as the loop that starts beside the beat does, once
+				if ctx.Value(readsAs{}) == theJudgement && !overtaken.Swap(true) {
 					if err := running.runner.Rejoined(running.runner.Committed(), keyed, keyed); err != nil {
 						t.Error(err)
 					}
@@ -563,14 +566,20 @@ func TestASwapWithinAJudgementLeavesItsRowsToBeJudged(t *testing.T) {
 	// The judgement reads the register once it has judged the rows. There the swap begins, and is held as it reads that too.
 	joins, goesOn, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	held := sync.OnceFunc(func() { close(joins); <-goesOn })
-	swaps := func() {
-		between.happens.Store(&held)
-		go func() { done <- e.rejoin(s.run, s) }()
+	swaps := sync.OnceFunc(func() {
+		go func() { done <- e.rejoin(context.WithValue(s.run, readsAs{}, theSwap), s) }()
 		<-joins
+	})
+	reads := func(ctx context.Context) {
+		switch ctx.Value(readsAs{}) {
+		case theJudgement:
+			swaps()
+		case theSwap:
+			held()
+		}
 	}
-	between.happens.Store(&swaps)
-	s.judgesReadAgain(ctx, running)
-	between.happens.Store(nil)
+	between.happens.Store(&reads)
+	s.judgesReadAgain(context.WithValue(ctx, readsAs{}, theJudgement), running)
 	began := running.unjudged.Load()
 	running.runner.GivesUpRead() // as where the rows before held it after all
 	close(goesOn)
@@ -734,15 +743,24 @@ func standsStill(t *testing.T, s *stateLog) {
 	waitUntil(t, 20*time.Second, "the heartbeat to stand", func() bool { return len(s.heartbeatNudge) == 0 })
 }
 
-// readBetween is a register on whose reads something else happens first, once it is told what.
+// readsAs marks a context by who reads with it ([readBetween]).
+type readsAs struct{}
+
+const (
+	theJudgement = "the judgement"
+	theSwap      = "the swap"
+)
+
+// readBetween is a register on whose reads something else happens first, once it is told what. THAT GOES BY THE READER'S
+// CONTEXT ([readsAs]): the snapshot loop and the seat directory read this register as well.
 type readBetween struct {
 	fleetRegister
-	happens atomic.Pointer[func()]
+	happens atomic.Pointer[func(context.Context)]
 }
 
 func (r *readBetween) Positions(ctx context.Context) ([]coord.NodePositions, error) {
 	if happens := r.happens.Load(); happens != nil {
-		(*happens)()
+		(*happens)(ctx)
 	}
 	return r.fleetRegister.Positions(ctx)
 }
