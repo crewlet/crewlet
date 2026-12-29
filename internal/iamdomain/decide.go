@@ -1253,7 +1253,7 @@ func (w *Writer) revoke(ctx context.Context, personID, opID, reason string) (End
 		if current, err = epochOf(ctx, tx, personID); err != nil {
 			return err
 		}
-		if epoch, err = w.numberPast(ctx, tx, current); err != nil {
+		if epoch, _, err = w.numberPast(ctx, tx, current); err != nil {
 			return err
 		}
 		rec.Mutation, err = EncodeRevocation(Revocation{
@@ -1315,14 +1315,13 @@ func (w *Writer) InvalidateAll(ctx context.Context, opID, reason string) (Ended,
 		return Ended{}, err
 	}
 	var current, generation uint64
-	var unmeasured bool
+	var measured bool
 	decide := func(tx *sql.Tx) (err error) {
-		unmeasured = !w.Fleet.MeasuresNumbers()
 		// NEVER BUMPED IS ZERO, which every bump lands above.
 		if current, err = generationOf(ctx, tx); err != nil {
 			return err
 		}
-		if generation, err = w.numberPast(ctx, tx, current); err != nil {
+		if generation, measured, err = w.numberPast(ctx, tx, current); err != nil {
 			return err
 		}
 		rec.Mutation, err = EncodeInvalidation(Invalidation{
@@ -1336,7 +1335,7 @@ func (w *Writer) InvalidateAll(ctx context.Context, opID, reason string) (Ended,
 		Generation: generation, By: w.Actor, OperatorID: w.OperatorID,
 		Reason: reason,
 	})
-	ended := Ended{Result: result, Generation: generation, Unmeasured: unmeasured && !result.Collapsed}
+	ended := Ended{Result: result, Generation: generation, Unmeasured: !measured && !result.Collapsed}
 	if result.Collapsed {
 		ended.Generation = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return generationOf(ctx, tx) })
 	}
@@ -1378,7 +1377,7 @@ func (w *Writer) setStage(ctx context.Context, personID string, stage iam.Stage,
 			if current, err = epochOf(ctx, tx, personID); err != nil {
 				return err
 			}
-			if change.Epoch, err = w.numberPast(ctx, tx, current); err != nil {
+			if change.Epoch, _, err = w.numberPast(ctx, tx, current); err != nil {
 				return err
 			}
 		}
@@ -1602,12 +1601,13 @@ func generationOf(ctx context.Context, tx *sql.Tx) (uint64, error) {
 // numberPast is the next number of an epoch or the generation, read inside a
 // decide. A node that has not measured its clock is held to the newest record
 // these rows applied ([fleettime.Clock.NumberPast]).
-func (w *Writer) numberPast(ctx context.Context, tx *sql.Tx, last uint64) (uint64, error) {
+func (w *Writer) numberPast(ctx context.Context, tx *sql.Tx, last uint64) (next uint64, measured bool, err error) {
 	applied, err := statelog.NewestIn(ctx, tx, Domain{}.Stream().Name)
 	if err != nil {
-		return 0, err
+		return 0, false, err
 	}
-	return w.Fleet.NumberPast(last, applied), nil
+	next, measured = w.Fleet.NumberPast(last, applied)
+	return next, measured, nil
 }
 
 // countersOf is a person's [Counters], read inside a decide.
@@ -2908,7 +2908,7 @@ func (w *Writer) setPassword(ctx context.Context, in PasswordSet) (Ended, error)
 			}
 		}
 		current = counters.Epoch
-		if epoch, err = w.numberPast(ctx, tx, current); err != nil {
+		if epoch, _, err = w.numberPast(ctx, tx, current); err != nil {
 			return err
 		}
 		now := w.Now()

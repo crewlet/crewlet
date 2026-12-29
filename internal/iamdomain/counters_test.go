@@ -218,7 +218,10 @@ func TestTheNumbersAnswerAsACountDoes(t *testing.T) {
 		var node int
 		rules := []*numbering{
 			{next: func(last uint64) uint64 { return last + 1 }},
-			{next: func(last uint64) uint64 { return clocks[node].NumberPast(last, time.Time{}) }},
+			{next: func(last uint64) uint64 {
+				next, _ := clocks[node].NumberPast(last, time.Time{})
+				return next
+			}},
 		}
 		for _, n := range rules {
 			n.epochs, n.generations, n.endedAt = []uint64{0}, []uint64{0}, map[int]uint64{}

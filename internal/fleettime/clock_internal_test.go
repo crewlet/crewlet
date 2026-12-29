@@ -202,8 +202,10 @@ func TestACountersNumberIsTheFleetsTimeOrOneMore(t *testing.T) {
 		{"a stamp behind the last one", ahead(time.Second, false), fleet, fleet + 1, at.Add(-time.Minute)},
 		{"measured, and a stamp years behind", ahead(time.Second, true), 7, fleet, at.Add(-years)},
 	} {
-		if got := tc.clock.NumberPast(tc.last, tc.stamped); got != tc.want {
-			t.Errorf("%s: the number past %d is %d, want %d", tc.name, tc.last, got, tc.want)
+		got, measured := tc.clock.NumberPast(tc.last, tc.stamped)
+		if got != tc.want || measured != tc.clock.MeasuresNumbers() {
+			t.Errorf("%s: the number past %d is %d, measured %v, want %d, %v", tc.name, tc.last, got, measured,
+				tc.want, tc.clock.MeasuresNumbers())
 		}
 	}
 }
