@@ -17,6 +17,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/machine"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj"
+	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
 )
@@ -156,7 +157,7 @@ func restoreCopy(ctx context.Context, b *config.Bootstrap, opts RestoreOptions) 
 	if err = locks.holdExisting(true, storePaths(b)...); err != nil {
 		return report, err
 	}
-	if report.Held = storesHeld(b); len(report.Held) > 0 && !opts.Force && !opts.DryRun {
+	if report.Held = storesHeld(b, m); len(report.Held) > 0 && !opts.Force && !opts.DryRun {
 		return report, fmt.Errorf("%w: it holds %s. Restore onto a fresh node, or pass -force to "+
 			"replace what it holds with the backup", ErrNotEmpty, words.And(report.Held))
 	}
@@ -195,18 +196,44 @@ func storePaths(b *config.Bootstrap) []string {
 }
 
 // storesHeld names each file the node already holds that a restore would replace: its
-// databases, and an unfinished restore's marker.
-func storesHeld(b *config.Bootstrap) []string {
+// databases, its own snapshots, which read further than an older backup, and an unfinished restore's marker.
+func storesHeld(b *config.Bootstrap, m backup.Manifest) []string {
 	var out []string
 	for _, path := range storePaths(b) {
 		if databaseAt(path) {
 			out = append(out, "the store file "+path)
 		}
 	}
+	// ONE THAT CAN'T BE READ counts: the restore fails on it before it has placed a database.
+	if files, err := statelog.SnapshotFiles(b.Store.SnapshotDirFor()); err != nil || len(files) > 0 {
+		out = append(out, "this node's snapshots in "+b.Store.SnapshotDirFor()+readsFurther(b, m))
+	}
 	if _, err := os.Stat(RestoreMarker(b)); err == nil {
 		out = append(out, "an unfinished restore ("+RestoreMarker(b)+")")
 	}
 	return out
+}
+
+// readsFurther is what this node's newest snapshot holds that m doesn't, as a clause, empty for nothing: what whoever
+// forces the restore gives up.
+func readsFurther(b *config.Bootstrap, m backup.Manifest) string {
+	taken, have := newestSnapshot(b.Store.SnapshotDirFor())
+	if !have {
+		return ""
+	}
+	var further []words.Said
+	for _, domain := range registeredDomains() {
+		at := taken.Domains[domain.Name()]
+		read, held := readBySnapshot(domain, at).Stood, m.Domains[at.Stream]
+		if read.Generation > held.Generation || read.Generation == held.Generation && read.Seq > held.Seq {
+			further = append(further, words.Said(fmt.Sprintf("%s up to %d where the backup's database ends at %d", at.Stream, read.Seq, held.Seq)))
+		}
+	}
+	if len(further) == 0 {
+		return ""
+	}
+	slices.Sort(further)
+	return fmt.Sprintf(" (the newest, of %s, reads %s)", taken.TakenAt.UTC().Format(time.RFC3339), words.And(further))
 }
 
 // roomToRestore refuses a fetch into a disk that has not the room for it, with the

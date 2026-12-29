@@ -82,8 +82,7 @@
 // The second exists for one reader: a CLI run resolving a company document's
 // `${VAR}` references through a running node, which reads the variables its
 // command reads that the node lists, and asks for them together rather than
-// one request per credential (the planned seats' tokens its `-secret-store`
-// sink reads back included), at most [MaxRevealNames], so `GET ?reveal=true` is
+// one request per credential, at most [MaxRevealNames], so `GET ?reveal=true` is
 // left to `crewlet secrets get -reveal`. A name outside the
 // `${VAR}` grammar is refused by [secrets.CheckName] rather than answered
 // missing, which is what bounds the answer. It is handed exactly the names it asks for —
@@ -104,7 +103,7 @@
 // the page that made the write can show the epoch its change lands at.
 //
 // Synchronous rather than through the engine's coalescing republisher, which
-// exists to bound a provisioning loop that might never converge: a person's
+// exists to bound a pass that might never converge: a person's
 // write is bounded by the person and by step-up, and the answer has to name
 // what it produced.
 //
@@ -639,7 +638,7 @@ type revealRequest struct {
 // revealMany serves POST /secrets/reveal — `values` for each name held,
 // `missing` for each nothing holds. IT IS THE BREAK-GLASS READ, AND NOTHING
 // LESS. A CLI run resolving a company document through a running node
-// (`crewlet jira provision`, `crewlet llm`) reads the variables its command
+// (`crewlet llm`) reads the variables its command
 // reads; one `GET /secrets/{name}?reveal=true` each would be a decision, a log
 // line and a round trip per credential. So it is mounted on `secrets.reveal`
 // itself (admin, a person present, a recent proof), decided before the body is
@@ -825,9 +824,8 @@ type batchRequest struct {
 	Values map[string]string `json:"values"`
 	// DeferReload seals the values and re-activates nothing, for a writer
 	// that seals several values one at a time and re-activates once at its
-	// end: a provisioning run, whose every minted credential has to be
-	// durable the moment it exists (provision.TokenSink) and whose last
-	// write re-activates for all of them. The answer's `reload` is
+	// end, as crewlet-operator does before it activates the revision that
+	// reads them. The answer's `reload` is
 	// `{"deferred": true}`, and `read_by` says what the later re-activation
 	// will reach. A writer that never re-activates (a process that died)
 	// leaves the values sealed and inactive until the next re-activation.

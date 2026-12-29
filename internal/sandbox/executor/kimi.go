@@ -161,7 +161,7 @@ func kimiScript(req sandbox.RunRequest, session Session, paths Paths, settings s
 	watched, unwatched := threadsWatch()
 	b.WriteString(kimiThreads(paths) + watched)
 	b.WriteString(recordsDue())
-	b.WriteString(launchedStands(paths.KimiMCPConfig(), paths.KimiHomeMCPConfig(), paths))
+	b.WriteString(launchedStands(paths.kimiSettings(), paths))
 	line(`ownhome`)
 	b.WriteString(launchHarness("node "+q(paths.KimiDriver())+" "+q(settings)+` "$@"`, paths))
 	b.WriteString(unwatched)
@@ -505,11 +505,22 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err != nil {
 		return "", err
 	}
-	// THE HOME'S OWN mcp.json HELD FIRST, before any other write, and the
+	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
+	// the checkouts in the workspace theirs ([Kimi.checkoutHome]); a
+	// box with none starts without them, its gate saying so, unless the run
+	// asks how it ends, which it asks through the helper. BEFORE THE HOLD, which may give
+	// a dead run's back by it ([homeSettings.settle]).
+	helperErr := writeNoteHelper(ctx, box, paths.KimiNoteHelper())
+	if errors.Is(helperErr, errNoHelperBuild) && kimiHeld(req) {
+		return "", fmt.Errorf("executor: a Kimi Code run that asks how it ends asks through the note helper: %w", helperErr)
+	} else if helperErr != nil && !errors.Is(helperErr, errNoHelperBuild) {
+		return "", helperErr
+	}
+	// THE HOME'S OWN mcp.json HELD FIRST, before any other write to the home, and the
 	// run's servers merged into the held bytes, the person's own however
 	// another run holding the file left it ([holdHomeAt]); the launch puts it
 	// back where the run does not start ([Runner.putBackUnstarted]).
-	held, err := holdHomeBytes(ctx, box, paths.KimiMCPConfig(), paths.KimiHomeMCPConfig())
+	held, err := holdHomeBytes(ctx, box, paths.kimiSettings())
 	if err != nil {
 		return "", err
 	}
@@ -544,10 +555,7 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 	if err != nil {
 		return "", err
 	}
-	if err = box.WriteFile(ctx, paths.KimiMCPConfig(), merged); err != nil {
-		return "", fmt.Errorf("executor: writing Kimi's MCP servers: %w", err)
-	}
-	if err = recordLaunched(ctx, box, paths, merged); err != nil {
+	if err = installLaunched(ctx, box, paths.kimiSettings(), paths, merged); err != nil {
 		return "", err
 	}
 	if err := box.WriteFile(ctx, paths.KimiDriver(), []byte(kimiDriverSource)); err != nil {
@@ -561,17 +569,8 @@ func (k Kimi) WriteConfig(ctx context.Context, box sandbox.Sandbox, req sandbox.
 		Servers: slices.Sorted(maps.Keys(req.MCPServers)), MCPConfig: paths.KimiMCPConfig(), DisabledTools: denied,
 		TurnCap:       max(req.Limits.MaxTurns, 0),
 		ServerStartMs: kimiServerStartMs}
-	// THE NOTE HELPER IN EVERY BOX ITS MACHINE HAS A BUILD FOR, which hands
-	// the checkouts in the workspace theirs ([Kimi.checkoutHome]); a
-	// box with none starts without them, its gate saying so, unless the run
-	// asks how it ends, which it asks through the helper.
-	switch err := writeNoteHelper(ctx, box, paths.KimiNoteHelper()); {
-	case err == nil:
+	if helperErr == nil {
 		settings.Checkouts = kimiNested(paths)
-	case errors.Is(err, errNoHelperBuild) && kimiHeld(req):
-		return "", fmt.Errorf("executor: a Kimi Code run that asks how it ends asks through the note helper: %w", err)
-	case !errors.Is(err, errNoHelperBuild):
-		return "", err
 	}
 	launch := k.checkoutHome(paths).launchConfig(paths, kimiCheckouts(paths), req.ReportedRepos)
 	if err := box.WriteFile(ctx, paths.KimiCheckoutLaunch(), launch); err != nil {
@@ -614,7 +613,7 @@ var _ homeLeaver = Kimi{}
 // run's once Kimi has stopped, by its script or the next run's clear
 // ([putBackHome]).
 func kimiPutBackMCP(p Paths) string {
-	return putBackHome(p.KimiMCPConfig(), p.KimiHomeMCPConfig(), p.Box)
+	return p.kimiSettings().putBack()
 }
 
 // homeLeft places what a Kimi Code clear can leave: the home's `mcp.json`.

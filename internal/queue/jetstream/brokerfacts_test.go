@@ -392,6 +392,7 @@ func TestTheRefusalsNotReadBackAreThePinnedServersCodes(t *testing.T) {
 	}
 	for name, id := range map[string]server.ErrorIdentifier{
 		"no suitable peers":    server.JSClusterNoPeersErrF,
+		"none for a consumer":  server.JSInsufficientResourcesErr,
 		"no room in the file":  server.JSStorageResourcesExceededErr,
 		"no room in memory":    server.JSMemoryResourcesExceededErr,
 		"no applicable limit":  server.JSNoLimitsErr,

@@ -132,8 +132,8 @@ func (a *App) drainGate(next http.Handler) http.Handler {
 // THE ONE WRITER of it, the gate's and a take's ([takeDrain]).
 func refuseForDrain(w http.ResponseWriter, r *http.Request, git auth.GitOp) {
 	// INFO, not a warning: this is the drain doing its job. The path only,
-	// never the query, which is where a Confluence Cloud delivery carries
-	// its shared token.
+	// never the query, which is where an app that signs nothing carries its
+	// shared token.
 	log.InfoContext(r.Context(), "api_refused_while_draining", "method", r.Method, "route", r.URL.Path)
 	retryAfter := strconv.Itoa(int(DrainRetryAfter / time.Second))
 	w.Header().Set("Retry-After", retryAfter)

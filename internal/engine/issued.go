@@ -19,10 +19,9 @@ import (
 )
 
 // A seat's credential issued at use (package doc, "Seat credentials issued at
-// use"; ADR-0058): a Google account's access token (googlecloudtoken.go), what a connected
-// module's vendor issues (moduletoken.go) and the like, named as a `${VAR}`
-// in a seat's `role.mcp_env`, `role.sandbox.env` and setup steps, or
-// `role.sandbox.mcp`. ONE CONTRACT, [seatIssuer]: the shared paths ask the
+// use"; ADR-0058): what a connected module's vendor issues (moduletoken.go),
+// named as a `${VAR}` in a seat's `role.mcp_env`, `role.sandbox.env` and setup
+// steps, or `role.sandbox.mcp`. ONE CONTRACT, [seatIssuer]: the shared paths ask the
 // registry ([Engine.seatIssuers]), never a kind. Every read goes through
 // [Engine.seatResolver], which answers this seat's variable and no other, so
 // an agent's identity stays with its agent by construction. Issued at the
@@ -33,7 +32,7 @@ import (
 
 // seatIssuer is an integration that issues each of its agents a credential at
 // the moment one of the seat's values names it, rather than sealing one. The
-// engine's wiring for the integration implements it (googlecloudtoken.go), and
+// engine's wiring for the integration implements it (moduletoken.go), and
 // [Engine.seatIssuers] lists every implementation.
 type seatIssuer interface {
 	// kind is the integration that issues: what a waiting value is told it
@@ -76,7 +75,7 @@ type seatIssuer interface {
 
 // issuedLives is how long an issuer's credential lasts and how long before its
 // end the holder asks again. An issuer declares its own ([lifeDeclarer]); the
-// rest take [defaultLives], the hour Google's tokens last.
+// rest take [defaultLives].
 type issuedLives struct {
 	lifetime, renewBefore time.Duration
 }
@@ -169,16 +168,14 @@ const (
 	refreshTokenLife = toolTokenLife
 )
 
-// seatIssuers are the integrations c's seats are issued credentials at use through,
-// this build's own and those of its connected modules, in the order a seat's
-// resolution chains them; [Engine.issuers] replaces them in a test.
+// seatIssuers are what c's seats are issued credentials at use through: its
+// connected modules, in the order a seat's resolution chains them;
+// [Engine.issuers] replaces them in a test.
 func (e *Engine) seatIssuers(c *Company) []seatIssuer {
 	if e.issuers != nil {
 		return e.issuers
 	}
-	return append([]seatIssuer{
-		googleCloudSeatIssuer{engine: e, tokens: &e.googleIssuer},
-	}, e.moduleIssuers(c)...)
+	return e.moduleIssuers(c)
 }
 
 // seatToken answers one variable an integration issues one seat, issued at

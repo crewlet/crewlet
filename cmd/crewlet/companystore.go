@@ -18,16 +18,12 @@ import (
 
 // The company's secret store, as one CLI run reads and writes it.
 //
-// Reads of the company's values, a provisioning run recording what it mints and
-// reading a seat's token back, and `crewlet llm login` and `export` storing
-// what they capture all use the store the engine resolves every `${VAR}`
-// through, so all go the one way [routeSecretStore] decides, once per run
-// ([companyStore.route]). Two decisions (reads, then the sink) had different
-// edges: `-api` from a machine with no Tier A read the node and could not
-// record, and an engine starting between them split one run across two ways in.
-// A provisioning run whose sink is an env file asks the same route which names
-// the store holds, since the store outranks that sink
-// ([sinkFlags.refuseOutranked]).
+// Reads of the company's values, and `crewlet llm login` and `export` storing what
+// they capture, use the store the engine resolves every `${VAR}` through, so all go
+// the one way [routeSecretStore] decides, once per run ([companyStore.route]). Two
+// decisions (reads, then writes) would have different edges: `-api` from a machine
+// with no Tier A would read the node and could not record, and an engine starting
+// between them would split one run across two ways in.
 
 // storeFlags is the `-config` / `-api` pair every command that reads the
 // company's stored values takes.
@@ -63,14 +59,14 @@ func addStoreFlags(fs *flag.FlagSet) storeFlags {
 // most once and shared by every read and write the run makes.
 //
 // Through a node, the run lists names (`GET /secrets`, revealing nothing), then
-// asks `POST /secrets/reveal` for the listed variables the command reads, plus
-// a `-secret-store` sink's read-back names, at most [secretsapi.MaxRevealNames]
-// a request. Only listed names are sent: the route refuses a whole request over
-// one name outside the reference grammar, an unheld name costs no request, and
-// the node logs every name asked. A listed name answered missing falls to this
-// shell's environment. A read the node refuses, or a node that does not
-// answer, FAILS THE RUN before it acts: filling in from the environment would
-// be the stale export the store exists to outrank.
+// asks `POST /secrets/reveal` for the listed variables the command reads, at
+// most [secretsapi.MaxRevealNames] a request. Only listed names are sent: the
+// route refuses a whole request over one name outside the reference grammar, an
+// unheld name costs no request, and the node logs every name asked. A listed
+// name answered missing falls to this shell's environment. A read the node
+// refuses, or a node that does not answer, FAILS THE RUN before it acts:
+// filling in from the environment would be the stale export the store exists to
+// outrank.
 type companyStore struct {
 	environ       config.Source
 	bootstrapPath string
@@ -78,9 +74,7 @@ type companyStore struct {
 	command       string
 
 	// boot is the Tier A document at bootstrapPath, nil where there is no
-	// file there. Where a vendor reaches this deployment is Tier A's
-	// ([webhookBase]), so a command building a webhook URL reads it from
-	// here rather than loading the file a second time.
+	// file there.
 	boot *config.Bootstrap
 
 	routed      bool
@@ -144,8 +138,8 @@ func (s *companyStore) route(ctx context.Context) (*secretTarget, error) {
 	if s.boot == nil && s.apiURL == "" {
 		return nil, nil
 	}
-	// A RUN HERE REVEALS: the values a command resolves, and a seat
-	// credential its sink reads back, are the node's break-glass read.
+	// A RUN HERE REVEALS: the values a command resolves are the node's
+	// break-glass read.
 	target, closeTarget, err := routeSecretStore(ctx, s.environ, s.boot,
 		s.bootstrapPath, s.apiURL,
 		storeRun{command: s.command, reveals: true})
@@ -292,69 +286,23 @@ func requests(n int) string {
 	return fmt.Sprintf("%d requests", count)
 }
 
-// recordInto is the store a `-secret-store` sink records into and reads back
-// from: the run's route, and its stored values, so a seat's token the sink
-// reads back is answered from what the run read up front.
-func (s *companyStore) recordInto(ctx context.Context) (sinkStore, error) {
-	target, err := s.route(ctx)
-	if err != nil {
-		return sinkStore{}, err
-	}
-	if target == nil {
-		return sinkStore{}, fmt.Errorf("-secret-store has no store to record into: "+
-			"there is no Tier A file at %s naming this node's store and keyring. "+
-			"Point -config at it, or pass -api URL naming a running node", s.bootstrapPath)
-	}
-	values, err := s.stored(ctx, nil, io.Discard)
-	if err != nil {
-		return sinkStore{}, err
-	}
-	return sinkStore{target: target, values: values}, nil
-}
-
-// holding is which of names the run's store holds, by its listing alone — no
-// value is read — each once and sorted, and that store as a refusal names it;
-// nil where the run has no store (no Tier A file and no -api: the
-// environment-only run), which then holds nothing. A store the run cannot
-// reach is the route's refusal, and the answer: a miss nobody could look for
-// says nothing of what the fleet holds.
-func (s *companyStore) holding(ctx context.Context, names []string, notes io.Writer) (
-	held []string, store string, err error) {
-
-	target, err := s.route(ctx)
-	if err != nil || target == nil {
-		return nil, "", err
-	}
-	values, err := s.stored(ctx, nil, notes)
-	if err != nil {
-		return nil, "", err
-	}
-	store = target.where
-	if target.throughNode {
-		store = "the fleet's, read through the running node at " + target.node
-	}
-	return values.holding(names), store, nil
-}
-
 // storedValues is the stored values one run reads, through the store its route
 // reached: a [config.Source] over that store's rows that reads only what is
-// asked of it, and the cache a `-secret-store` sink reads back from.
+// asked of it.
 //
 // The command's scope is read BEFORE it runs. A [config.Source] lookup has no
 // error to return, so a failed read (a reveal the node refuses a machine
-// token, a row sealed under a retired key) could only come back "unset", which
-// tells a provisioning run to MINT: a Jira provision would replace the key a
-// working hook signs with. Read up front, the failure stops the command before
-// it acts. A read outside the scope is answered from the store one name per
+// token, a row sealed under a retired key) could only come back "unset", and the
+// command would act on a sign-in the engine does not use. Read up front, the
+// failure stops the command before it acts. A read outside the scope is answered from the store one name per
 // request, said on notes, and a failed one PANICS rather than act on a value
 // it does not have.
 type storedValues struct {
-	// mu guards values and held: a provisioner may read from more than one
+	// mu guards values and held: a command may read from more than one
 	// goroutine, and a read is a request the lock holds across.
 	mu sync.Mutex
 
-	// values is every stored value read so far, and every value the run's
-	// sink has recorded since, by name.
+	// values is every stored value read so far, by name.
 	values map[string]string
 
 	// held is every name the store listed, less those found gone since.
@@ -464,21 +412,6 @@ func (v *storedValues) readLocked(names []string) (int, error) {
 	return len(ask), nil
 }
 
-// holding is which of names the store holds — listed, or recorded by the
-// run's sink since — each once, sorted.
-func (v *storedValues) holding(names []string) []string {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	var held []string
-	for _, name := range names {
-		if v.held[name] {
-			held = append(held, name)
-		}
-	}
-	slices.Sort(held)
-	return slices.Compact(held)
-}
-
 // revealed is how many values the run has read.
 func (v *storedValues) revealed() int {
 	v.mu.Lock()
@@ -486,48 +419,10 @@ func (v *storedValues) revealed() int {
 	return len(v.values)
 }
 
-// get is the value the store holds under name, for a sink reading one back:
-// what the run read or recorded, a one-name read where the store listed it
-// and nothing has read it yet, and [secrets.ErrNotFound] with no request where
-// it did not.
-func (v *storedValues) get(name string) (string, error) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if value, ok := v.values[name]; ok {
-		return value, nil
-	}
-	if v.held[name] {
-		if _, err := v.readLocked([]string{name}); err != nil {
-			return "", err
-		}
-		if value, ok := v.values[name]; ok {
-			return value, nil
-		}
-	}
-	return "", fmt.Errorf("%w: %s", secrets.ErrNotFound, name)
-}
-
-// recorded notes a value the run's sink wrote, which a read of it answers from
-// then on: a value recorded a moment ago is held.
-func (v *storedValues) recorded(name, value string) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.values[name], v.held[name] = value, true
-}
-
-// forgot notes a value the run's sink removed.
-func (v *storedValues) forgot(name string) {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	delete(v.values, name)
-	delete(v.held, name)
-}
-
 // readFailed is a read of the run's store that failed part way through a
 // command, carried by a panic out of the [storedValues.Lookup] that has no
 // error to return, and answered at the command's top as the error it is
-// ([runIn]). A panic, because the alternative answer — unset — is the one that
-// mints.
+// ([runIn]). A panic, because the alternative answer, unset, is untrue.
 type readFailed struct{ err error }
 
 func (r readFailed) Error() string { return r.err.Error() }

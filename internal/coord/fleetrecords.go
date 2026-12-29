@@ -16,8 +16,8 @@ import (
 // naming nothing, so it is refused, never cut.
 
 // MaxLedgerDetailBytes is the most a completion's detail holds
-// ([Ledger.Record]): the turn's id that did the work, a UUID, or a short tag a
-// watcher names its touches by ("confluence_touch").
+// ([Ledger.Record]): the turn's id that did the work, a UUID, or a short tag that
+// says what became of it.
 const MaxLedgerDetailBytes = 128
 
 // MaxSeenMarkBytes is the most a seen-through mark holds ([SeenMarks]): a

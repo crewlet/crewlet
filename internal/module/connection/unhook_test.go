@@ -264,7 +264,7 @@ func TestAWebhookThatStaysIsToldOf(t *testing.T) {
 }
 
 // stopped is a node that runs no program any more.
-type stopped struct{}
+type stopped struct{ asktest.Program }
 
 func (stopped) Run(context.Context, host.Program, json.RawMessage, protocol.Calls) (json.RawMessage, error) {
 	return nil, errors.New("the node stops")

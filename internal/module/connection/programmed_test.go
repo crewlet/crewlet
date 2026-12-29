@@ -550,7 +550,7 @@ func TestTheModuleSaysWhoAnAgentWorksAs(t *testing.T) {
 				t.Fatal(err)
 			}
 			offer, err := session.Options(t.Context(), "desk")
-			if err != nil || seataccess.UnreadOffers(c, "desk", false)["desk"].Identity != seataccess.IdentityMode(want) ||
+			if err != nil || seataccess.UnreadOffers(c, "desk")["desk"].Identity != seataccess.IdentityMode(want) ||
 				offer.OwnUnavailable != "Acme has no seat left" {
 				t.Errorf("%s: the tab is offered %+v, %v", use, offer, err)
 			}
@@ -1093,6 +1093,12 @@ func TestAGrantThatWaitsNamesTheVendor(t *testing.T) {
 	if !slices.ContainsFunc(found, func(f integration.Finding) bool { return f.Kind == integration.FindingGrantShort && f.Remedy == remedy }) {
 		t.Errorf("it says %+v", found)
 	}
+	// SO DOES A PASS THAT ONLY LOOKS, which is recorded as this one is.
+	in := w.input(w.company(strings.Replace(robotAda, "dns.write", "billing", 1)))
+	in.Sink, in.Open.Sink = nil, nil
+	if again := w.run(in); !reflect.DeepEqual(again, found) {
+		t.Errorf("a look says %+v, where the sync said %+v", again, found)
+	}
 }
 
 // THE FIRST AGENT'S PAGE IS OPEN WITH NOBODY ON, at a vendor that only the agents can look
@@ -1226,12 +1232,12 @@ func TestAProgramTestsAnAgentsForm(t *testing.T) {
 		"none":    {seen: &ask.Seen{}, want: "refused: Acme Robots has no account for this."},
 		"one off": {seen: &ask.Seen{There: true, ID: "rob-7"}, want: "refused: Acme Robots has turned this account off. | ! Turn it on there, then test again."},
 		"refused": {seen: &ask.Seen{Refused: &ask.Refused{Said: "It is a person's.", Remedy: "Paste a robot's."}},
-			want: "refused: Acme Robots does not work with this. | The module said: It is a person's | ! Paste a robot's."},
+			want: "refused: Acme Robots does not work with this. | ! It is a person's. Paste a robot's."},
 		"none of them": {err: &ask.Refused{Said: "The key is read-only.", Remedy: "Paste an owner's."},
-			want: "refused: Acme Robots does not work with this. | The module said: The key is read-only | ! Paste an owner's."},
-		"unread":   {seen: &ask.Seen{Failed: "It answered 500."}, want: "unreachable: The Acme Robots module could not say whether this works. | The module said: It answered 500 | Stored: Nothing"},
-		"unasked":  {want: "unreachable: The Acme Robots module could not say whether this works. | The module said: the integration's program said nothing about its account | Stored: Nothing"},
-		"a broken": {err: errors.New("no such host"), want: "unreachable: The Acme Robots module could not say whether this works. | The module said: no such host | Stored: Nothing"},
+			want: "refused: Acme Robots does not work with this. | ! The key is read-only. Paste an owner's."},
+		"unread":   {seen: &ask.Seen{Failed: "It answered 500."}, want: "unreachable: The Acme Robots module could not say whether this works. | Stored: Nothing | said: It answered 500."},
+		"unasked":  {want: "unreachable: The Acme Robots module could not say whether this works. | Stored: Nothing | said: the integration's program said nothing about its account"},
+		"a broken": {err: errors.New("no such host"), want: "unreachable: The Acme Robots module could not say whether this works. | Stored: Nothing | said: no such host"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

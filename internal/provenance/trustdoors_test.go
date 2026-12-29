@@ -103,9 +103,6 @@ var trustDoors = map[string]trustDoor{
 	"internal/doclet/search.go:HitLabel": {hosted, []string{
 		"internal/doclet.TestANativeHitIsAColleaguesPageWithNobodyNamed",
 	}},
-	"internal/confluence/search.go:HitLabel": {vendor, []string{
-		"internal/confluence.TestASeatWithItsOwnCredentialSearchesUnscoped",
-	}},
 	"internal/module/connection/knowledge.go:Search": {vendor, []string{
 		"internal/module/connection.TestASearchShowsNoSkillAndNothingOutsideTheScope",
 	}},

@@ -2,12 +2,9 @@ package engine
 
 import (
 	"context"
-	"net/http"
 
-	"github.com/crewlet/crewlet/internal/agent/skills"
 	"github.com/crewlet/crewlet/internal/agent/skillsync"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/doclet"
 )
 
@@ -36,8 +33,9 @@ func (e *Engine) newSkillSync(nodeID string) error {
 }
 
 // startSkillSync runs the loop and attaches the fleet nudge. Before the
-// notification service, whose Confluence parser hands this loop every page
-// change: started after it, the changes in between would be dropped.
+// notification service, whose deliveries hand this loop every page change
+// ([Engine.observeWritten]): started after it, the changes in between would be
+// dropped.
 func (e *Engine) startSkillSync(ctx context.Context) { e.skillSync.Start(ctx) }
 
 // stopSkillSync ends the loop. Nil-safe, for an engine whose boot failed
@@ -47,8 +45,8 @@ func (e *Engine) stopSkillSync(ctx context.Context) { e.skillSync.Stop(ctx) }
 // reconcileSkills points the sync loop at the skills source an epoch names,
 // on every apply and at boot; the loop decides the cost (a moved source is
 // walked and the old one's skills retired, a failed one walked again, an
-// unchanged healthy one costs nothing). After the knowledge base's own
-// reconcile, since the Confluence source reads the wiring it left running.
+// unchanged healthy one costs nothing). After [Engine.wireModuleWiki], since a
+// connected knowledge base's source reads the wiring it left running.
 func (e *Engine) reconcileSkills(c *Company) {
 	e.skillSync.SetSource(e.skillSource(c))
 }
@@ -64,8 +62,6 @@ func (e *Engine) skillSource(c *Company) skillsync.Source {
 		return src
 	}
 	switch backend {
-	case config.KnowledgeConfluence:
-		return e.confluenceSkillSource(src)
 	case config.KnowledgeDoclet:
 		run := e.nativeHalves()
 		switch {
@@ -95,47 +91,4 @@ func skillBackend(backend config.KnowledgeBackend) string {
 		return doclet.Backend
 	}
 	return string(backend)
-}
-
-// confluenceSkillSource is the Confluence half of [Engine.skillSource]. It
-// reads the RUNNING wiring, not the epoch's block: a revision whose block is
-// broken keeps the previous parser and client, and skills follow them rather
-// than go dark.
-func (e *Engine) confluenceSkillSource(src skillsync.Source) skillsync.Source {
-	e.notify.mu.Lock()
-	parts := e.notify.confluence
-	e.notify.mu.Unlock()
-	if parts.parser == nil {
-		src.Unreadable = "the Confluence integration is not wired on this node " +
-			"(see confluence_unavailable or confluence_reconcile_failed in the log " +
-			"for why it did not start)"
-		return src
-	}
-	src.Container, src.Location = parts.skillsSpace, parts.base
-	if src.Container == "" {
-		return src
-	}
-	client := parts.pages
-	if client == nil {
-		src.Unreadable = "integrations.confluence has no token, and the " +
-			"skills space is read with the organization's credential: set " +
-			"integrations.confluence.token"
-		return src
-	}
-	src.Walk = func(ctx context.Context, space string) ([]skills.Page, error) {
-		return confluence.SkillPages(ctx, client, space)
-	}
-	src.Page = func(ctx context.Context, id string) (skillsync.PageRead, error) {
-		page, space, err := confluence.SkillPage(ctx, client, id)
-		switch {
-		case confluence.Status(err) == http.StatusNotFound:
-			// GONE (deleted or trashed) is an answer, not a failure,
-			// which would walk the whole space to learn the same.
-			return skillsync.PageRead{}, nil
-		case err != nil:
-			return skillsync.PageRead{}, err
-		}
-		return skillsync.PageRead{Page: page, Container: space, Exists: true}, nil
-	}
-	return src
 }

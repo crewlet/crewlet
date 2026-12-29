@@ -323,6 +323,36 @@ func (t Truncation) err(stream string) error {
 		ErrLogTruncated, t.Peer, what, stream)
 }
 
+// RowsPast asks log, which ends at last, which record it holds where a peer's rows at stand, whose row says itself whether
+// the log diverged there: past is what the log lost of them, nil for no finding, and on whether it holds their very record.
+// ONE RULE for whose rows a node refuses its writes over and for whom a reanchor names as holding them up.
+//
+// ONLY ANOTHER RECORD THERE IS A DIVERGENCE. The peer's own says that an end below it was a lagging member's. NONE there
+// says nothing below the end: the record was trimmed, or the member asked has not caught up. Read as a divergence, a peer
+// down for longer than the log keeps would stop every write.
+func RowsPast(ctx context.Context, log LogReader, last uint64, at GivenUp, diverged bool) (past *Truncation, on bool, err error) {
+	lost := &Truncation{Peer: at.Node, Seq: at.Seq, Last: last, Diverged: diverged}
+	switch {
+	case diverged:
+		return lost, false, nil
+	case at.Seq == 0:
+		return nil, true, nil
+	}
+	_, _, stored, held, err := log.At(ctx, at.Seq)
+	switch {
+	case err != nil:
+		return nil, false, fmt.Errorf("statelog: read the record at peer %s's checkpoint %d: %w", at.Node, at.Seq, err)
+	case held && !at.StoredAt.IsZero() && !SameRecord(stored, at.StoredAt):
+		lost.Diverged = true
+		return lost, false, nil
+	case held:
+		return nil, true, nil
+	case at.Seq > last:
+		return lost, false, nil
+	}
+	return nil, false, nil
+}
+
 // HoldsRecord reports whether log holds, at seq, the record the broker stored at
 // storedAt — a checkpoint's record, named by its sequence and its instant.
 //
@@ -509,6 +539,7 @@ const (
 	foundRecreated
 	foundPassed
 	foundDiverged
+	foundLostRead
 )
 
 // findingOf is the verdict that speaks where several hold: ONE ORDER for the
@@ -518,7 +549,11 @@ const (
 // A live peer's generation before every other: its snapshot answers them all,
 // while the reanchor a recreation asks for is refused here ([PermitReanchor]).
 // Otherwise the recreation, which that reanchor ends whoever opened a generation.
-func findingOf(foreign *foreignStream, passed *passedGeneration, diverged *divergedLog) finding {
+//
+// What this node had read and lost speaks last: it asks about a log whose rows are its own.
+func findingOf(foreign *foreignStream, passed *passedGeneration, diverged *divergedLog, lost *LostRead,
+	ahead *aheadOfLog) finding {
+
 	switch {
 	case passed != nil && passed.holder == passedByPeer:
 		return foundPassed
@@ -528,6 +563,8 @@ func findingOf(foreign *foreignStream, passed *passedGeneration, diverged *diver
 		return foundPassed
 	case diverged != nil:
 		return foundDiverged
+	case lost != nil && ahead == nil: // rows past the log's end are re-anchored, which asks about both
+		return foundLostRead
 	}
 	return foundNothing
 }

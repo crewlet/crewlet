@@ -368,7 +368,7 @@ func TestAKeyChangeIsListedApart(t *testing.T) {
 		{"a project cleared", "    project: DSN\n", "", []string{"project"}},
 		{"a seat's address", sre, sre + "            email: sre@example.com\n",
 			[]string{"email"}},
-		{"a seat's contact id", sre, sre + "            contact: {atlassian_account_id: 5b10}\n",
+		{"a seat's contact id", sre, sre + "            contact: {accounts: {desk: d-10}}\n",
 			[]string{"contact"}},
 		{"a seat added with an address", "          - name: SRE\n",
 			"          - name: Intern\n            handle: intern\n            llm: zulu\n" +

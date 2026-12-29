@@ -417,7 +417,7 @@ func startedHook(t *testing.T, p Paths) (exited <-chan leftEnd, asks <-chan stru
 		}
 	}
 	hook := exec.Command(helper, append([]string{"-adapter", "grok-hook", "-config", config, "-thread-file", thread}, //nolint:gosec // the build above
-		hookHoldArgs(p, true)...)...)
+		hookHoldArgs(p)...)...)
 	hook.Stdin = strings.NewReader(`{"hook_event_name":"Stop","session_id":"s","reason":"end_turn","backgroundTasks":[]}`)
 	exited = started(t, hook)
 	<-asked

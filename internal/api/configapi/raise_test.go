@@ -16,16 +16,18 @@ import (
 	"github.com/crewlet/crewlet/internal/seataccess"
 )
 
-// raiseDoc is a company with Google Cloud connected and the SRE on it at
-// Operator.
+// raiseDoc is a company with SSH connected and the SRE on it at Read.
 const raiseDoc = `{
   "name": "Acme",
   "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "integrations": {"google_cloud": {"enabled": true, "provisioning": {
-    "identity_project": "acme-crewlet-id", "federation_key": "${CREWLET_GOOGLE_CLOUD_KEY}"}}},
+  "integrations": {"ssh": {"enabled": true,
+    "provisioning": {"certificate_authority": "${SSH_CERTIFICATE_AUTHORITY}"},
+    "hosts": [{"id": "web-1", "address": "web-1.example.com",
+      "host_keys": ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIDtqJ7zOtqQtYqOo0CpvDXNlMhV3HeJDpjrASKGLWdop"],
+      "users": {"read": "crewlet-read", "operate": "crewlet-ops"}}]}},
   "roles": [
     {"name": "SRE", "handle": "sre", "llm": "zulu",
-     "integrations": {"google_cloud": {"enabled": true, "level": "operator", "projects": ["acme-web"]}}},
+     "integrations": {"ssh": {"enabled": true, "level": "read", "hosts": ["web-1"]}}},
     {"name": "Owner", "handle": "owner", "kind": "human"}
   ]
 }`
@@ -45,18 +47,18 @@ func adminPerson() iam.Principal {
 		ReauthAt: fleettime.New(nil, nil).LapseIn(time.Hour)}
 }
 
-// toLevel sets the SRE's Google Cloud level on a seat entity.
+// toLevel sets the SRE's SSH level on a seat entity.
 func toLevel(level string) func(map[string]any) {
 	return func(entity map[string]any) {
 		in, _ := entity["integrations"].(map[string]any)
-		at, _ := in["google_cloud"].(map[string]any)
+		at, _ := in["ssh"].(map[string]any)
 		at["level"] = level
 	}
 }
 
 // A RAISE WRITTEN THROUGH THE DOCUMENT IS A PERSON'S, AS IT IS ON THE TAB (D10).
 //
-// The SRE moved to another Google Cloud level through its seat's own write: with no
+// The SRE moved to another SSH level through its seat's own write: with no
 // vendor to say the role does not administer, the write is judged a raise, so
 // an administrator's machine token is refused it (naming the seat's lane) and
 // nothing is written, while the same write from a person at a keyboard lands.
@@ -69,18 +71,18 @@ func TestARaiseThroughTheDocumentNeedsAPerson(t *testing.T) {
 	s := newSurface(t)
 	base := s.seed(t, raiseDoc)
 
-	res := putEntityAs(t, s, adminToken(), "roles", "sre", toLevel("administer"), "")
+	res := putEntityAs(t, s, adminToken(), "roles", "sre", toLevel("operate"), "")
 	body := decode(t, res)
 	if res.Code != http.StatusForbidden || body["error"] != string(httpjson.CodeTokenRefused) {
 		t.Fatalf("a token's raise = %d %v, want 403 token_refused", res.Code, body)
 	}
 	if raises, _ := body["raises"].([]any); len(raises) != 1 {
-		t.Errorf("the refusal names %v, want the SRE's Google Cloud", body["raises"])
+		t.Errorf("the refusal names %v, want the SRE's SSH", body["raises"])
 	}
 	if rev, _, _ := s.active(t.Context()); rev.ID != base {
 		t.Fatal("a refused raise wrote a revision")
 	}
-	if res := putEntityAs(t, s, adminToken(), "roles", "sre", toLevel("administer"),
+	if res := putEntityAs(t, s, adminToken(), "roles", "sre", toLevel("operate"),
 		"?dry_run=true"); res.Code/100 != 2 {
 		t.Errorf("a token's check of a raise = %d %s, want it answered", res.Code, res.Body)
 	}
@@ -89,7 +91,7 @@ func TestARaiseThroughTheDocumentNeedsAPerson(t *testing.T) {
 	}, ""); res.Code/100 != 2 {
 		t.Errorf("a token's write that raises nobody = %d %s", res.Code, res.Body)
 	}
-	if res := putEntityAs(t, s, adminPerson(), "roles", "sre", toLevel("administer"),
+	if res := putEntityAs(t, s, adminPerson(), "roles", "sre", toLevel("operate"),
 		""); res.Code/100 != 2 {
 		t.Errorf("a person's raise = %d %s, want it written", res.Code, res.Body)
 	}
@@ -111,7 +113,7 @@ func TestTheSurfaceAsksTheDeciderItIsGiven(t *testing.T) {
 	}
 	s := newSurfaceWith(t, func(o *configapi.Options) { o.Raises = ordinary })
 	s.seed(t, raiseDoc)
-	if res := putEntityAs(t, s, adminToken(), "roles", "sre", toLevel("viewer"),
+	if res := putEntityAs(t, s, adminToken(), "roles", "sre", toLevel("operate"),
 		""); res.Code/100 != 2 {
 		t.Fatalf("a move the decider finds ordinary = %d %s", res.Code, res.Body)
 	}

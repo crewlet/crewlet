@@ -295,7 +295,7 @@ func TestAReloadFailureStillAnswers200WithTheSealedValue(t *testing.T) {
 }
 
 // A DEFERRED BATCH SEALS AND RE-ACTIVATES NOTHING, so a writer that seals one
-// value at a time and has each durable at once (a provisioning run) moves the
+// value at a time and has each durable at once moves the
 // fleet onto one epoch, with its last write.
 func TestADeferredBatchSealsAndReactivatesNothing(t *testing.T) {
 	t.Parallel()

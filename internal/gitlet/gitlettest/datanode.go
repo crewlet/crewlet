@@ -983,6 +983,7 @@ func (p *dataIncarnation) health(ctx context.Context) (statelog.Health, error) {
 	h.StreamRecreated = errors.Is(identity.Err, statelog.ErrStreamRecreated)
 	h.GenerationPassed = errors.Is(identity.Err, statelog.ErrGenerationPassed)
 	h.LogDiverged = identity.Diverged
+	h.ReadBefore = errors.Is(identity.Err, statelog.ErrReadBefore)
 	return h, nil
 }
 

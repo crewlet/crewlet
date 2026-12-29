@@ -772,7 +772,6 @@ roles:
     token_budget: {day: 500, month: 12000}
   - name: Founder
     kind: human
-    contact: {atlassian_account_id: acc-f}
 token_budget: {week: 10000, month: 40000}
 `)
 	organization, err := cfg.Organization()

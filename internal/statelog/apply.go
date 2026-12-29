@@ -415,6 +415,12 @@ type Runner struct {
 	diverged       *divergedLog
 	divergedStored bool
 
+	// lostRead is what this node had read that neither its rows nor the log hold
+	// ([ErrReadBefore]), nil for nothing. The loop goes on under it: reads, writes and
+	// snapshots refuse. JUDGED AGAIN BY EACH BEAT while it holds, off witnesses that
+	// outlive a restart ([Runner.ObserveRead]).
+	lostRead *LostRead
+
 	// truncated is the verdict that the log lost records a PEER's rows hold
 	// ([ErrLogTruncated]), nil while no reading of the positions register finds
 	// one ([Runner.ObserveTruncation]). NOT part of [Runner.StreamIdentity]: only
@@ -768,6 +774,8 @@ func (r *Runner) Reanchored(cp Checkpoint) error {
 	// The divergence's node-estate record is about the checkpoint this left;
 	// [Runner.recallDiverged] removes it on its next read.
 	r.foreign, r.ahead, r.diverged, r.divergedStored = nil, nil, nil, false
+	// What the replaced database had read was asked about by the reanchor.
+	r.lostRead = nil
 	// A peer's truncation was about the generation this left.
 	r.truncated = nil
 	if r.passed != nil && at.Generation >= r.passed.fleet {
@@ -928,25 +936,27 @@ type IdentityReading struct {
 // Identity reads [Runner.StreamIdentity] and what stands behind it together.
 func (r *Runner) Identity() IdentityReading {
 	r.mu.Lock()
-	foreign, passed, diverged, ahead := r.foreign, r.passed, r.diverged, r.ahead
+	foreign, passed, diverged, lost, ahead := r.foreign, r.passed, r.diverged, r.lostRead, r.ahead
 	r.mu.Unlock()
 	return IdentityReading{
-		Err:      identityOf(r.domain.Name(), r.spec.Name, foreign, passed, diverged, ahead),
+		Err:      identityOf(r.domain.Name(), r.spec.Name, foreign, passed, diverged, lost, ahead),
 		Diverged: diverged != nil, OpenerLost: ahead != nil && ahead.opener > ahead.at.Seq,
 	}
 }
 
 // identityOf is [Runner.StreamIdentity]'s order over one reading.
 func identityOf(domain, stream string, foreign *foreignStream, passed *passedGeneration,
-	diverged *divergedLog, ahead *aheadOfLog) error {
+	diverged *divergedLog, lost *LostRead, ahead *aheadOfLog) error {
 
-	switch findingOf(foreign, passed, diverged) {
+	switch findingOf(foreign, passed, diverged, lost, ahead) {
 	case foundRecreated:
 		return foreign.err(domain, stream)
 	case foundPassed:
 		return passed.err(domain, stream, foreign != nil)
 	case foundDiverged:
 		return diverged.err(stream)
+	case foundLostRead:
+		return lost.err(stream)
 	}
 	// Last: a divergence is definitive, a checkpoint past the end may be one
 	// member's stale answer, and both can hold at once.
@@ -1180,7 +1190,7 @@ func (r *Runner) sayUntold(ctx context.Context, at Position) {
 			"restored from an older copy while this node was away, its rows may lack records that were "+
 			"written and trimmed since. It goes on. If another data node was up throughout, take its "+
 			"snapshot to be sure: stop this node, "+MoveAside+" and start it again, which gives up what "+
-			"only its rows hold")
+			"only its rows hold. "+AsksOnce)
 }
 
 // CheckpointDiverged reports whether log is, at checkpoint cp, ANOTHER history than
@@ -1530,6 +1540,17 @@ func (r *Runner) StopLifted() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.passed == nil && errors.Is(r.stopped, ErrGenerationPassed)
+}
+
+// GoesOnIn is the newest generation that this node knows the fleet to go on in on this log: its rows', or one that a peer
+// opened past them ([ErrGenerationPassed]).
+func (r *Runner) GoesOnIn() uint32 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.passed != nil {
+		return max(r.cursor.Generation, r.passed.fleet)
+	}
+	return r.cursor.Generation
 }
 
 // PassedUnread records a heartbeat that could not read who holds the generation a

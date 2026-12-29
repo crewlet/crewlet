@@ -234,7 +234,7 @@ func TestAReadIsNeverRefusedForItsOrigin(t *testing.T) {
 func TestTheWebhookEdgeIsNotRefusedForItsOrigin(t *testing.T) {
 	t.Parallel()
 	c := csrfFixture(t)
-	for _, path := range []string{"/webhooks/jira", "/otlp/tok/v1/traces", "/mcp/tok"} {
+	for _, path := range []string{"/webhooks/desk", "/otlp/tok/v1/traces", "/mcp/tok"} {
 		status, ran := send(t, c, http.MethodPost, path, nil,
 			&http.Cookie{Name: session.CookieBaseName, Value: "a-session"})
 		if status != http.StatusOK || !ran {

@@ -150,6 +150,32 @@ func TestTheObjectsIdentityNamesWhereTheFilesAre(t *testing.T) {
 	}
 }
 
+// THE FLEET'S RECORD SAYS WHICH STORE IT IS AND NOTHING ELSE: no credential, nor the room the store takes on the
+// broker. Read back, it names the same store.
+//
+// Mutations: record the keys; record the reservation; record the default as nothing.
+func TestTheRecordSaysWhichStoreItIsAndNothingElse(t *testing.T) {
+	t.Parallel()
+	bucket := config.S3Bucket{Endpoint: "https://s3.example.com", Region: "us-east-1", Bucket: "files",
+		Prefix: "acme/", PathStyle: true}
+	keyed := bucket
+	keyed.AccessKeyID, keyed.SecretAccessKey = "${KEY_ID}", "${KEY}"
+	for name, tc := range map[string]struct{ of, want config.StoreObjects }{
+		"a bucket": {config.StoreObjects{Backend: config.ObjectBackendS3, S3: keyed},
+			config.StoreObjects{Backend: config.ObjectBackendS3, S3: bucket}},
+		"the broker's own": {config.StoreObjects{NatsMaxBytes: 2 << 30},
+			config.StoreObjects{Backend: config.ObjectBackendNATS}},
+	} {
+		recorded, err := tc.of.Recorded()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := config.RecordedStoreObjects(recorded); err != nil || got != tc.want {
+			t.Errorf("%s is recorded as %s, which reads (%+v, %v); want %+v", name, recorded, got, err, tc.want)
+		}
+	}
+}
+
 // STREAM REPLICAS ARE BOUNDED BY WHAT THE BROKER CAN KEEP: JetStream's ceiling
 // of five everywhere, and on an embedded cluster the members it names — past
 // either, every stream and bucket the node provisions is refused at boot.

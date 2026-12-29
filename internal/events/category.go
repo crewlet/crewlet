@@ -186,7 +186,7 @@ var categories = map[string]placement{
 	"code_repair_requested": {"lifecycle", RateAuthenticated},
 	// A node a person told to restart, to drain or to start.
 	"node_ordered": {"lifecycle", RateAuthenticated},
-	// What the whole fleet has one value of, changed by a person. NOT FED: see [unfed].
+	// What the whole fleet has one value of, changed by a person, or by the engine once a server is gone. NOT FED: see [unfed].
 	"fleet_settings_changed": {"lifecycle", RateAuthenticated},
 	// A backup a node took by itself, or failed to, and its test restore of one:
 	// the ENGINE's, on its own schedule, and NOT FED: see [unfed].
@@ -316,12 +316,11 @@ var categories = map[string]placement{
 	// wake. Stored for the turn ledger's held count, and never fed.
 	"wake_held": {"notification", RateAuthenticated},
 
-	// Webhook: one inbound delivery presented to one seat by a webhook route
-	// or the Forge relay. Its own category rather than `notification`,
-	// because it records what ARRIVED, before anything was decided about
-	// it, and the integration counts read exactly this set.
-	// The row is filed under the delivery's own label rather than this
-	// type (internal/observe), so this is the one type whose rows never
+	// Webhook: one inbound delivery presented to one seat by a webhook route. Its
+	// own category rather than `notification`, because it records what ARRIVED,
+	// before anything was decided about it, and the integration counts read
+	// exactly this set. The row is filed under the delivery's own label rather
+	// than this type (internal/observe), so this is the one type whose rows never
 	// carry its name.
 	"inbound_delivery": {WebhookCategory, RateAuthenticated},
 
@@ -733,9 +732,9 @@ func Excluded(eventType string) string { return excluded[eventType].Reason }
 // and the one inbound_delivery alone carries.
 //
 // Its rows are the one family whose type column is not the event's type: an
-// inbound_delivery is filed under the delivery's own label (`webhook:push`,
-// `forge:avi:jira:created:issue`) with the provider's bytes as its payload —
-// see internal/observe — because that is what an operator matches against
+// inbound_delivery is filed under the delivery's own label
+// (`webhook:desk`) with the provider's bytes as its payload — see
+// internal/observe — because that is what an operator matches against
 // their provider's console. Named rather than spelled in the map, since
 // the integration counts (internal/api/queries) and the dashboard's delivery
 // panels select on this value.

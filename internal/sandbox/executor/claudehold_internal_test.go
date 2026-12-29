@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"bufio"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -341,6 +342,71 @@ func TestAClaudeTurnAHookEndedForGoodKeepsItsLastWords(t *testing.T) {
 			if res.Text != tc.text || (tc.said != "" && !res.Success) {
 				t.Errorf("the run reads as text %q, success %v (%s); want %q and a success", res.Text, res.Success, res.Error, tc.text)
 			}
+		})
+	}
+}
+
+// A TURN THAT ASKED ITS MODEL NOTHING TAKES NO ANSWER WITH IT: Claude Code goes on to one
+// on the end of a sub-agent whose report it has handed over already, a success of no words
+// (recorded on 2.1.358), and the run's result is the one before it: on the line the script
+// ends the stream with, whatever awk its box runs, and where the stream stands in for a
+// result file nobody wrote. A turn that failed, that asked, or that has words of Claude
+// Code's own is how the run ended.
+//
+// Mutations, each red: the stream's last result taken by either; a turn passed over that
+// failed, asked or said something, or that is the run's only one; the words a hook kept
+// left out for one; the script's own line not taken past one.
+func TestAClaudeTurnThatAskedNothingTakesNoAnswerWithIt(t *testing.T) {
+	t.Parallel()
+	told := subagentLines(t, ClaudeCode{}, "2.1.358", "handback")
+	begun, idle := told[len(told)-2], told[len(told)-1]
+	but := func(old, now string) []string {
+		if !strings.Contains(idle, old) {
+			t.Fatalf("the recorded turn holds no %s", old)
+		}
+		return append(slices.Clone(told[:len(told)-1]), strings.Replace(idle, old, now, 1))
+	}
+	prevented := `{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"","terminal_reason":"` +
+		claudePreventedReason + `"}`
+	for name, tc := range map[string]struct {
+		lines          []string
+		said           string
+		text, standsIn string
+		success        bool
+	}{
+		"on a report handed over":        {told, "", "check-answer-woken", "check-answer-woken", true},
+		"on two":                         {append(slices.Clone(told), begun, idle), "", "check-answer-woken", "check-answer-woken", true},
+		"past one a hook ended for good": {[]string{claudeAsked, prevented, begun, idle}, `"kept"`, "kept", "", true},
+		"the run's only one":             {[]string{begun, idle}, "", "", "", true},
+		"one that failed":                {but(`"is_error":false`, `"is_error":true`), "", "", "", false},
+		"one that asked":                 {but(`"num_turns":0`, `"num_turns":10`), "", "", "", true},
+		"one with words of its own":      {but(`"result":""`, `"result":"Unknown command"`), "", "Unknown command", "Unknown command", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			stream := strings.Join(tc.lines, "\n") + "\n"
+			ends := func(t *testing.T, how, line, want string) {
+				t.Helper()
+				if res := (ClaudeCode{}).Parse([]byte(line)); res.Text != want || res.Success != tc.success {
+					t.Errorf("%s, the run reads as text %q, success %v (%s); want %q, %v", how, res.Text, res.Success, res.Error, want, tc.success)
+				}
+			}
+			reading := (&Runner{harness: ClaudeCode{}, lineBound: maxLineBytes}).newEventReading(true)
+			if err := reading.feed(bufio.NewReader(strings.NewReader(stream)), true); err != nil {
+				t.Fatal(err)
+			}
+			ends(t, "the stream standing in", stream[reading.last.off:reading.last.off+reading.last.n], tc.standsIn)
+			forEachBoxAwk(t, func(t *testing.T, awk boxAwk) {
+				p := museScriptHome(t, nil)
+				for file, text := range map[string]string{p.Stream(): stream, p.ClaudeSaid(): tc.said} {
+					if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}
+				// The run's wrapper copies the stream's last line into the result file.
+				lines := strings.Split(strings.TrimSpace(stream+string(runSh(t, awk.with("over=\n"+claudeOverLine(p))))), "\n")
+				ends(t, "under "+awk.name, lines[len(lines)-1], tc.text)
+			})
 		})
 	}
 }

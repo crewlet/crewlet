@@ -1,16 +1,8 @@
 # ADR-0137: Google Cloud and Scaleway are read as the provisioner, and a project is an account
 
 - **Status:** accepted
-- **Authority:** `internal/googlecloud`
-- **Enforced-by:**
-  - `internal/googlecloud.TestTheAtlasReadsProjectsAndWhatTheirServicesSay`
-  - `internal/googlecloud.TestTheGoogleCloudReadAndTheSettingsNameOneIdentityProject`
-  - `internal/googlecloud.TestAProjectsServicesGoogleRefusesAreAFindingAndWithdrawNothing`
-  - `internal/googlecloud.TestAGoogleCloudProjectTwoReadsMissIsRetired`
-  - `internal/googlecloud.TestNoCredentialShapeReachesTheAtlasFromGoogleCloud`
-  - `internal/googlecloud.TestAListingThatFailsOrIsRateLimitedFailsTheGoogleCloudRead`
-  - `internal/googlecloud.TestAReadWaitsOutGooglesRateLimitAndAWriteDoesNot`
-  - `internal/googlecloud.TestTheGoogleCloudProjectsAreWalkedToTheirBounds`
+- **Authority:** `internal/atlas/collect`
+- **Enforced-by:** nothing
 - **Cost-when-tried:** not tried. GitHub, GitLab, a DNS vendor and a monitoring vendor each hold things the vocabulary already had a kind for. A cloud is the first vendor whose first layer is a container of everything else, and the first whose existing credential reads that layer and nothing inside it.
 - **Tag-status:** unreleased
 

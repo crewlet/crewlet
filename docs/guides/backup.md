@@ -79,7 +79,7 @@ One directory, and the **manifest is the claim**: a directory holding `manifest.
 - **`VACUUM INTO` needs a writable temporary directory**: a new directory under `TURSO_TMPDIR`, `SQLITE_TMPDIR` or `TMPDIR` (the first one set, else `/tmp`), and another under `TMPDIR` for sorting a large index. Both are removed when the copy ends; a process killed mid-copy leaves only those. A backup and the [snapshot](retention.md#snapshots) every data node takes for its peers are the only things the store writes there (every other connection keeps temporary storage in memory; see [Deployment](deployment.md#the-store)). A node whose temporary directory is missing or read-only fails every backup and snapshot, and the error names the variable and the directory.
 - **A node is two databases, and a backup carries both.** The node estate holds the audit log, config revisions and the secret bootstrap; the replicated estate holds everything a state log's applier writes. They are separate because a snapshot for a joining node copies the second alone and must not carry the donor's audit log or bootstrap half of its secret store. Restoring one without the other gives halves from different moments. Every node with the `data` role **holds** the replicated estate from start, whatever the company runs, and the backup copies what the node holds. An estate it holds that is closed at that instant (an adoption replacing its file, or a failed reopen) **refuses the backup, naming it**; retry once the node reports the estate serving. A node without `data` holds none and is never asked: the route is `ingress`'s, which requires `data`.
 - **The objects come from the object store, not this node's disk.** The rows naming them are the declared live references: a Worklet project's files (`tracker_files`), an artifact's objects, assets and brand files (`artifact_objects`, `artifact_assets`, `artifact_brand_files`), the packages of the [modules](../getting-started/configuration.md#modules) the company installed (`module_packages`), the files attached to an Ask Crewlet conversation (`assistant_files`), the pack bundles the company's [git repositories'](../concepts/gitlet.md) pushes stored (`code_packs`), the logs of their checks (`code_check_logs`) and what the agents' emails say (`email_messages`). A repository's other rows (refs, settings) are in the replicated store copy, and its packs ride the backup as these objects.
-  - On `nats` they are already a stream, `OBJ_crewlet_files`, and the stream snapshot carries them; no object is copied on its own, and the manifest's `objects.stream` names the stream. After the snapshot, the backup asks the stream's leader about every object a live row of the replicated copy names, **thirty-two at a time** (the collector's audit asks at the same depth), and `objects.objects` and `objects.bytes` count the ones it holds. A key is never reused, so an object the store holds after the snapshot finished is one the snapshot holds too.
+  - On `nats` they are already a stream, `OBJ_crewlet_files`, and the stream snapshot carries them; no object is copied on its own, and the manifest's `objects.stream` names the stream. After the snapshot, the backup asks the stream's leader about every object a live row of the replicated copy names, **thirty-two at a time** (the collector's audit asks at the same depth), and `objects.objects` and `objects.bytes` count the ones it holds. A key is never reused, so an object the store holds after the snapshot finished is one the snapshot holds too. If the files began to [move to another store](../concepts/object-store.md#moving-the-files-to-a-bucket) before it finished, it may lack one uploaded since, and the backup is refused (`503 objects_moved`): the next one copies each file by itself.
   - On `s3` the backup reads every object a **live** row of the replicated copy names (read from the copy itself, for the position's reason below) from the bucket, **thirty-two at a time**. A first copy is bound by each request's wait for its first byte (S3 answers in about 100 to 200 ms), not the link: thirty-two out keep a 1 Gbit/s link busy (sixteen left it a third idle; the large model's first copy, about 2.1 million objects and 1.15 TB, took about three hours against five), and stay under a twentieth of what S3 serves one prefix, so the company's own downloads keep the rest. Each is streamed to disk and checked against its row's size and SHA-256 as written, and lands under `objects/files/<key>`, first under a temporary name, renamed once it checks out.
   - Either way the copy's rows are read **a page at a time**, in key order across every table, while the previous page's objects are fetched: the backup never holds the company's whole inventory. An object only a [retired, derived or expendable](../concepts/object-store.md#live-retired-derived-and-expendable-references) row names is neither copied nor asked after: a restore brings the row back without it, and nothing is owed it (a retired object was let go; the engine rebuilds a derived one; a sealed box's next turn starts in a new box).
 - **The files written while the backup ran come too.** A restore brings the store copy back and replays each log from the copy's position to the last record its snapshot captured (a copy of the stream as it stood when asked for, however much is appended during transfer), so a file uploaded after the copy was taken is in the restored company. Once the streams are snapshotted, the backup reads each log that writes a table of files from the copy's position to that last record, plus the records the copy's applier held back, and carries every object those records name: on `s3` copied like the rest, thirty-two at a time; on `nats` asked after like the rest, since `OBJ_crewlet_files` is snapshotted **after every other stream**. `objects.replayed` counts the ones only those records name. Refusals:
@@ -369,7 +369,8 @@ The usage it published under the old id stays there and counts once: what the no
 from then on counts under the new one.
 
 **It refuses a node that already holds a company**, naming what it holds: a
-store file at `store.path` or the replicated path, a stream it would replace,
+store file at `store.path` or the replicated path, a [snapshot](retention.md#snapshots)
+of its own in `store.snapshot_dir`, a stream it would replace,
 or the marker of an unfinished restore. `-force` replaces them. Which streams a
 forced restore replaces depends on whose broker it is:
 
@@ -430,7 +431,7 @@ It restores, a line of progress for each step:
    external cluster whose servers set `sync_always` can end a restore the
    same way.
 4. **The object store's record**: a backup restored into another bucket than
-   it was taken from carries the old one's record in `KV_crewlet_objects`, and
+   it was taken from carries the old one's record of where the files are, and
    every node would refuse to boot against the new one. The restore points the
    record at the configured store and says so, whether the record came back
    with the backup's streams or with the cluster's own restore.
@@ -451,9 +452,13 @@ It restores, a line of progress for each step:
    administrator has [looked at them](#before-email-goes-on) and run `crewlet
    email resume`. `crewlet email status` and the log line `email_stopped` of
    every node say so. This stop takes the place of one that the backup holds,
-   and names whose that was, who has to agree as well.
+   and names whose that was, who has to agree as well. It counts for all that
+   was written since the backup, so a data node that comes back with newer rows
+   stops email no second time.
 
-Then the marker is removed.
+Then the node's own snapshots are removed, since they are of the database that
+was replaced, and then the marker. Without `-force` the refusal says where the
+newest of them reads a log further than the backup does.
 
 A backup taken on a node of an external NATS cluster holds no streams: restore
 those at the cluster from the same moment (`nats account restore`) first, then
@@ -510,7 +515,10 @@ too.
 `store-replicated.db` at its `store.replicated_path` (default
 `crewlet-replicated.db` beside `store.path`), with no `-wal` beside either: a
 stale sidecar from the old database would corrupt it. **Both, from the same
-backup set**, or the audit log and tracker come from different moments.
+backup set**, or the audit log and tracker come from different moments. Remove
+the `snapshot-*` files in `store.snapshot_dir` too: they are of the old database,
+and where one reads further than the backup the node
+[asks about it](retention.md#a-log-that-ends-before-what-this-node-had-read).
 
 **Object half:**
 
@@ -579,8 +587,9 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
   the answers hold at the old largest totals, meter by meter, until the usage
   since passes them.
 - **Stop the agents' email** before any node starts, where the company has
-  any and also where whole machines come back from a disk image, for the reason [a restore does](#restoring): what went out since the
-  backup would go out again. It takes the place of a stop that stands, so ask
+  any and also where only the broker, or whole machines, come back from an
+  older copy, for the reason [a restore does](#restoring): what went out since
+  the backup would go out again. It takes the place of a stop that stands, so ask
   whoever set that one too (`nats kv get` on the same key). An administrator
   lifts it with `crewlet email resume`, once somebody has
   [looked](#before-email-goes-on):
@@ -718,31 +727,22 @@ bucket](#restoring-into-a-new-bucket) leaves out. Then:
 
 ### Restoring into a new bucket
 
-`crewlet restore` does this itself (step 4 above). By hand, a restore whose
-`store.objects.s3` names another store than the backed-up fleet (another
-endpoint, bucket or prefix) restores every stream **except**
-`KV_crewlet_objects` (`streams/KV_crewlet_objects.snapshot`). That
-coordination bucket records which store holds the files; restored, it names
-the old one, and every node refuses to boot against the new one, naming both
-(see [One store per fleet](../concepts/object-store.md#one-store-per-fleet)).
-Left out, the first node to boot records the new store. The object collector's
-last report, which described the old store, goes with it, so its first two
-passes are a collection and an
-[audit](../concepts/object-store.md#collection-and-audit) of the new one, and
+`crewlet restore` does this itself (step 4 above). By hand, where
+`store.objects.s3` names another store than the backed-up fleet's (another
+endpoint, bucket or prefix), delete the fleet's record of where the files are
+once the streams are restored and before any node starts:
+`nats kv del crewlet_statelog_positions object_backends.fleet`. Restored, it
+names the old store, and every node refuses to boot against the new one, naming
+both (see [One store per fleet](../concepts/object-store.md#one-store-per-fleet)).
+With it gone, the first node to boot records the new store. The object
+collector's last report describes the old one too: the collector sets it aside,
+so its first two passes are a collection and an
+[audit](../concepts/object-store.md#collection-and-audit) of the new store, and
 an object the sync missed is reported as `objects_missing`.
 
-Restoring into the **same** bucket restores everything, the record included.
-
-Two ways of restoring put every stream back at once:
-
-- **An external cluster restored whole** (`nats account restore`): delete the
-  record after the restore and before any node starts:
-  `nats kv del crewlet_objects backend`, the gesture a
-  [move](../concepts/object-store.md#one-store-per-fleet) makes. The
-  collector sets aside the report beside it, which names the old store.
-- **A cold copy** of an embedded member's `stream.store_dir` carries the bucket
-  in the broker's own files, so for a restore into a new bucket use a
-  `crewlet backup` instead.
+A restore into the **same** bucket keeps the record. A **cold copy** of an
+embedded member's `stream.store_dir` carries it in the broker's own files, so for
+a restore into a new bucket use a `crewlet backup` instead.
 
 ### The last step is `crewlet iam invalidate-all`
 

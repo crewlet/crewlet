@@ -316,7 +316,7 @@ func (r *reader) settleAtlas(d *Definition) {
 			r.account.fail("names {%s}, which the vendor's answer brings: the account is named by a setting", place)
 		}
 	}
-	if d.Name != "" && !d.AtlasVendor().Connectable() && d.Atlas.Vendor == "" {
+	if IsName(d.Name) && !d.AtlasVendor().Connectable() && d.Atlas.Vendor == "" {
 		r.root.fail("is named %s, a name of the atlas's own: say whose account it is, as atlas.vendor", d.Name)
 	}
 }

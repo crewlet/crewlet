@@ -37,6 +37,9 @@ func TestMain(m *testing.M) {
 		case "breaks":
 			fmt.Fprintln(os.Stderr, "panic: index out of range")
 			os.Exit(2)
+		case "swells":
+			fmt.Fprintln(os.Stderr, "fatal error: runtime: out of memory")
+			os.Exit(2)
 		case "babbles":
 			_, _ = os.Stdout.Write(frame{frameFailed, 0, babble}.bytes())
 			os.Exit(1)

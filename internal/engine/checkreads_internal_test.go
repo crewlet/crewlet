@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // A PLAN'S CHECKS READ WHAT A WATCH'S DO: the same values and hosts, so a check
@@ -12,17 +12,10 @@ import (
 // this fails.
 func TestAPlansChecksReadWhatAWatchsDo(t *testing.T) {
 	t.Parallel()
-	c := config.Company{
-		PublicHosts: []string{"docs.acme-site.example"},
-		Integrations: config.Integrations{
-			GoogleCloud: &config.GoogleCloud{Provisioning: &config.GoogleCloudProvisioning{
-				IdentityProject: "acme-crewlet-id"}},
-		},
-		Roles: []config.Role{{Name: "SRE", Handle: "sre", Integrations: config.RoleIntegrations{
-			GoogleCloud: &config.RoleGoogleCloud{Projects: []string{"acme-prod"}}}}},
-	}
-	e := &Engine{}
-	e.epoch.current.Store(&Company{Config: &c})
+	e := connectedEngine(t, "")
+	runs(t, e, "integrations:\n  desk: {settings: {url: \"https://desk.example.com\", key: \"${DESK_KEY}\", tags: [vip]}}\n",
+		moduletest.Desk+queueCheck)
+	e.runningConfig().PublicHosts = []string{"docs.acme-site.example"}
 	plan, _, err := AssistantCheckReads(e)(t.Context(), false)
 	if err != nil {
 		t.Fatal(err)
@@ -31,9 +24,7 @@ func TestAPlansChecksReadWhatAWatchsDo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]map[string][]string{
-		"google_cloud": {"project": {"acme-crewlet-id", "acme-prod"}},
-	}
+	want := map[string]map[string][]string{"desk": {"queue": {"vip"}}}
 	if !reflect.DeepEqual(plan.Values, want) || !reflect.DeepEqual(watch.Bounds.Values, want) {
 		t.Errorf("a plan binds %v and a watch %v, want the company's values %v", plan.Values, watch.Bounds.Values, want)
 	}

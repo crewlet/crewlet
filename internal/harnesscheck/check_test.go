@@ -82,6 +82,18 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 	for path, body := range c.rig.startHook {
 		writeFile(t, filepath.Join(first.Home(), path), body)
 	}
+	if at := c.rig.homeSkills; at != "" {
+		const skill = "---\nname: %[1]s\ndescription: The home's %[1]s.\n---\nSay it."
+		writeFile(t, filepath.Join(first.Home(), at, homeWord, "SKILL.md"), fmt.Sprintf(skill, homeWord))
+		writeFile(t, filepath.Join(first.Home(), at, sandbox.SkillNamespace+":"+asideWord, "SKILL.md.changed-0a1b2c3d"), fmt.Sprintf(skill, asideWord))
+	}
+	for path, body := range c.rig.ownSettings {
+		at := filepath.Join(first.Home(), path)
+		writeFile(t, at, body)
+		if err := os.Chmod(at, 0o644); err != nil { //nolint:gosec // as a person has it, for a harness that saves it closed to show
+			t.Fatalf("setting the harness up: %v", err)
+		}
+	}
 	c.model.source = clonable(t, first)
 	run := c.run(t, first, "run", sandbox.RunRequest{System: standingRule, Brief: firstBrief})
 	c.fact(t, "run", func(f *fact) { f.ended(run, firstAnswer) })
@@ -114,6 +126,27 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			f.broke("a request held an agent defined beside that repository's skill: more than the skill was handed over")
 		}
 	})
+	if c.rig.homeSkills != "" { // where a run's end sets aside a skill of its own that somebody changed
+		c.fact(t, "set-aside", func(f *fact) {
+			if !run.held(homeWord) {
+				f.broke("no request listed a skill of the box's home")
+			}
+			if run.held(asideWord) {
+				f.broke("a request listed a directory with no SKILL.md as a skill: a text set aside there is offered to every later run")
+			}
+		})
+	}
+	for path, body := range c.rig.ownSettings { // what a harness drops as it saves reads as taken out by somebody
+		c.fact(t, "own-settings", func(f *fact) {
+			at := filepath.Join(first.Home(), path)
+			if info, err := os.Stat(at); err != nil || info.Mode().Perm() != 0o644 {
+				f.broke("after a run in which nobody changed it the home's %s is not open as it was (%v): the harness saves it closed to others", path, err)
+			}
+			if got, err := os.ReadFile(at); string(got) != body {
+				f.broke("after a run in which nobody changed it the home's %s reads %.600q (%v), not as it did, %.600q: the harness saves it without what it does not know, or with something of its own", path, got, err, body)
+			}
+		})
+	}
 	c.fact(t, "clone", func(f *fact) {
 		if !run.held(cloneWord) {
 			f.broke("no request held anything of the repository the run cloned, its instructions or its skill: "+
@@ -178,7 +211,7 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 			return
 		}
 		box := c.box(t)
-		told = c.run(t, box, "note", sandbox.RunRequest{Brief: noteBrief}, withNote)
+		told = c.run(t, box, "note", sandbox.RunRequest{Brief: noteBrief}, beside{told: withNote})
 		f.ended(told, noteAnswer)
 		switch take, read := told.bridge.inbox.handed(); {
 		case take == nil:
@@ -223,8 +256,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 		}
 	})
 
-	if c.rig.waitsForShells {
+	if c.runner.AsksHold() {
 		c.fact(t, "held", func(f *fact) { f.asksAtOnce(t) })
+		c.fact(t, "woken", func(f *fact) { f.wakesOnceItEnds(t) })
 	}
 
 	if c.rig.asPerson != "" {
@@ -356,9 +390,9 @@ func TestTheHarnessOnPathDoesWhatThisBuildReads(t *testing.T) {
 				f.broke("no request took what the run taught its harness's memory")
 			case slices.ContainsFunc(asked, func(a wiretest.Asked) bool { return a.Gone }):
 				f.broke("the run ended while its harness's memory was asking what to keep of it")
-			case !asked[0].Request.Holds(extractorAgent) && len(asked) < 2:
-				f.broke("its harness's memory was given a misquoted fact and did not ask again, so an extraction answered " +
-					"once is over, and a run need not wait for another")
+			case !asked[0].Request.Holds(extractorAgent) && !asked[len(asked)-1].Request.Holds(extractorAgain):
+				f.broke("its harness's memory was given a misquoted fact and did not ask again as the last of its %d requests, "+
+					"so a run no longer waits for all an extraction may ask", len(asked))
 			}
 		})
 		c.fact(t, "memory-refused", func(f *fact) { c.saysWhoRefusedItsMemory(t, f) })
@@ -866,18 +900,18 @@ const withNote = 1
 // run launches req in box as the engine would, waits for it and collects it. One
 // still going when its time is up is killed: it would ask the stand-in beside the
 // next run, and never let it close.
-func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.RunRequest, told ...int) ran {
+func (c *check) run(t *testing.T, box sandbox.Sandbox, what string, req sandbox.RunRequest, given ...beside) ran {
 	t.Helper()
-	out, errs := c.runUnsaid(t, box, req, told...)
+	out, errs := c.runUnsaid(t, box, req, given...)
 	c.log(t, what, out, errs)
 	return out
 }
 
 // runUnsaid is [check.run] with nothing printed of it, and the run's error stream.
-func (c *check) runUnsaid(t *testing.T, box sandbox.Sandbox, req sandbox.RunRequest, told ...int) (ran, []byte) {
+func (c *check) runUnsaid(t *testing.T, box sandbox.Sandbox, req sandbox.RunRequest, given ...beside) (ran, []byte) {
 	t.Helper()
 	before := len(c.server.Asked())
-	out := ran{bridge: serveBridge(t, c.name, cmp.Or(told...))}
+	out := ran{bridge: serveBridge(t, c.name, append(given, beside{})[0])}
 	req = out.bridge.wire(req)
 	env := c.env(box)
 	maps.Copy(env, req.Env)
@@ -991,15 +1025,22 @@ func (r ran) printed(words string) string {
 }
 
 // agentRequests is how many requests the run's agent made, a title's, a summary's or
-// its memory's left out: those offered a tool.
+// its memory's left out ([ofItsAgent]).
 func (r ran) agentRequests() int {
 	n := 0
 	for _, a := range r.asked {
-		if len(a.Request.Tools) > 0 && !extracts(a.Request) {
+		if ofItsAgent(a.Request) {
 			n++
 		}
 	}
 	return n
+}
+
+// ofItsAgent reports whether r is an agent's at its work: one offered a shell. ANY TOOL
+// ISN'T ENOUGH, since a harness asks for a title through one of its own (Grok Build 2.0.30).
+func ofItsAgent(r wiretest.Request) bool {
+	_, ok := r.Shell()
+	return ok && !extracts(r)
 }
 
 // takenSession is a run's session as a capture keeps it.

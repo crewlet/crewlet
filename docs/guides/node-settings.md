@@ -180,6 +180,11 @@ back, and the streams stay as they are.
 
 - **More copies than the broker has servers** are made once there are that many. A stream gets all of
   its copies or none. A node that is away gets its own once it is back, and holds up nobody else's.
+- **After a server is gone for good, its streams go on with as many copies as there are others**, since
+  the broker makes no new reader, such as the mailbox of an agent you hire, for a stream that asks for
+  more. They get their copies back with the next server. Where nobody had set `stream.replicas`, Crewlet
+  first sets it, in its own name, to what the streams had. For a fleet that stays smaller, set it to as
+  many as it has.
 - **A copy waits for room.** Each server that could get it has to keep a tenth of [what its broker may
   store](deployment.md#the-room-the-streams-volume-needs) free with it.
 - **No copy is given up that may be the last whole one.** The broker keeps some without comparing

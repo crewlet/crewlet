@@ -130,9 +130,9 @@ export function replacePath<T>(value: T, path: readonly Step[], to: unknown): T 
  * is `undefined`.
  *
  * Setting creates the objects on the way. Removing PRUNES the objects the
- * removal emptied: clearing the only key of a seat's `integrations.jira`
- * leaves no `integrations: { jira: {} }` behind, because an empty block is
- * not "the same document minus one field" to the engine (an empty Jira block
+ * removal emptied: clearing the only key of a seat's `integrations.ssh`
+ * leaves no `integrations: { ssh: {} }` behind, because an empty block is
+ * not "the same document minus one field" to the engine (an empty SSH block
  * still decodes as a block) and it would show up as an edit nobody made.
  */
 export function setPath(record: JsonRecord, path: readonly string[], value: unknown): JsonRecord {

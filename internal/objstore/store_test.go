@@ -326,6 +326,45 @@ func TestAnEmptyObjectIsCheckedAgainstItsRow(t *testing.T) {
 	}
 }
 
+// WHAT A LISTING NAMED IS HELD TO WHAT IT SAID OF IT: its size, and its digest where the store keeps one. Its name may be
+// one that this build can't read, which no row here names.
+func TestAnObjectIsReadByWhatWasListed(t *testing.T) {
+	t.Parallel()
+	const name = "files/v2/part-1"
+	body := patterned(4000, 3)
+	for what, c := range map[string]struct {
+		holds   []byte
+		digest  objstore.Hash
+		size    int64
+		damaged bool
+	}{
+		"as it was listed":             {holds: body, digest: objstore.HashOf(body), size: 4000},
+		"without a digest":             {holds: body, size: 4000},
+		"other bytes":                  {holds: patterned(4000, 5), digest: objstore.HashOf(body), size: 4000, damaged: true},
+		"other bytes without a digest": {holds: patterned(4000, 5), size: 4000},
+		"fewer bytes without a digest": {holds: body[:3999], size: 4000, damaged: true},
+		"more bytes without a digest":  {holds: body, size: 3999, damaged: true},
+	} {
+		backend := memobj.New()
+		if err := backend.Put(t.Context(), name, bytes.NewReader(c.holds), objstore.PutMeta{}); err != nil {
+			t.Fatal(err)
+		}
+		r, err := newStore(t, backend).OpenListed(t.Context(), objstore.Info{Name: name, Size: c.size, Digest: c.digest})
+		if err != nil {
+			t.Fatalf("%s: %v", what, err)
+		}
+		n, err := readsBefore(r)
+		_ = r.Close()
+		if c.damaged && (!errors.Is(err, objstore.ErrCorrupt) || int64(n) >= c.size || !strings.Contains(err.Error(), "v2/part-1")) ||
+			!c.damaged && (!errors.Is(err, io.EOF) || int64(n) != c.size) {
+			t.Errorf("%s: %d bytes and %v; want it damaged: %t", what, n, err, c.damaged)
+		}
+	}
+	if _, err := newStore(t, memobj.New()).OpenListed(t.Context(), objstore.Info{Name: name}); !errors.Is(err, objstore.ErrNotFound) {
+		t.Errorf("what isn't there = %v, want ErrNotFound", err)
+	}
+}
+
 // broken is a backend whose stream hands over some bytes and then fails, as a
 // connection that drops does.
 type broken struct {

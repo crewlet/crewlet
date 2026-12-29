@@ -60,6 +60,33 @@ func TestAWithheldSeatRegistersNoContactIdentity(t *testing.T) {
 	}
 }
 
+// A SEAT THAT DECLARES NO ACCOUNT IS WITHHELD AS ANY OTHER IS: agents are told by it that
+// its holder can't be reached, where they would hear that the person reads their work.
+//
+// Mutation: pass over a seat with no contact before its holder's standing is looked at.
+func TestASuspendedHolderWithNoAccountIsWithheldToo(t *testing.T) {
+	t.Parallel()
+	for name, contact := range map[string]*org.HumanContact{"no contact": nil, "an empty one": {}} {
+		o := company()
+		o.Roles[2].Contact = contact
+		o.Normalize()
+		r := notify.NewRegistry(o, nil)
+		rec := r.ReconcileHumanContacts(o, env(nil), notify.StandingOf([]notify.Holder{
+			{Seat: "dana-founder", Stage: iam.StageSuspended},
+		}))
+		if why, ok := r.Withholding("dana-founder"); !ok || why != notify.WithheldSuspended {
+			t.Errorf("%s: the founder's seat is reported as %q/%v, want suspended", name, why, ok)
+		}
+		if rec.Withheld != 0 || rec.Unresolved != 0 {
+			t.Errorf("%s: reconciled %+v, want no identity counted", name, rec)
+		}
+		r.ReconcileHumanContacts(o, env(nil), notify.StandingOf(nil))
+		if _, ok := r.Withholding("dana-founder"); ok {
+			t.Errorf("%s: a reinstated founder still reports as withheld", name)
+		}
+	}
+}
+
 // REINSTATING SOMEBODY RESTORES THEIR IDENTITIES, and reconciling the SAME
 // registry against a moved reading withdraws and restores exactly as a contact
 // edit does — so the rule does not depend on the engine always building fresh.
@@ -217,7 +244,7 @@ func TestABindingWithholdsTheSeatItNames(t *testing.T) {
 	o := company()
 	o.Roles = append(o.Roles, &org.Role{
 		Name: "Sam Second", Kind: org.KindHuman, DeclaredHandle: "sam",
-		Contact: &org.HumanContact{AtlassianAccountID: "acc-second"},
+		Contact: &org.HumanContact{Accounts: map[string]string{"lounge": "U-Sam"}},
 	})
 	o.Normalize()
 

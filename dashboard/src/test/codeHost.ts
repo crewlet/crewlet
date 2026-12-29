@@ -8,7 +8,6 @@ import type { LinkHost } from "~/contract/integrations.ts";
 /** GitHub at `url`, with the company's `owners` there, or naming none. */
 export function githubHost(owners?: string[], url = "https://github.com"): LinkHost {
   return {
-    kind: "module",
     url,
     ...(owners ? { owners } : {}),
     app: {

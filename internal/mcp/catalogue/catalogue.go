@@ -17,18 +17,14 @@
 // that launch one of these packages are held to the same release by
 // internal/config's toolservers_test.go, which reads its pins from here.
 //
-// # Recognition, one rule for three readers
+// # Recognition, one rule for every reader
 //
 // A configured server is recognised as an entry by its address or its command
-// ([Recognise]), and three readers ask the same question: the status answer
-// names the entry and the vendor mark it draws, a community listing is drawn
-// with the vetted mark of the server it points at, and internal/config binds
-// a seat's own credential to a per-seat server it recognises (D15, see
-// toolbinding.go there). The binding is the security-bearing one: whatever a
-// recognition matches is handed a seat's credential. So an address is
-// matched by whole host labels, never a substring, and the matchers are the
-// ones the binding table had before it moved here, held to it case by case by
-// this package's suite.
+// ([Recognise]): the status answer names the entry and the vendor mark it
+// draws, a community listing is drawn with the vetted mark of the server it
+// points at, and internal/config names the variables a recognised server cannot
+// work without. A mark is a claim about who runs a server, so an address is
+// matched by whole host labels, never a substring.
 //
 // # A community registry is untrusted remote content
 //
@@ -46,8 +42,8 @@
 // an address typed by hand goes through, so nothing it says starts a process
 // or skips a test. The registry's own address must be https
 // ([CheckRegistryAddress]), no redirect is followed, a listing that cannot be
-// offered whole is left out and counted, and a result never carries an
-// integration, a fixed value or a vendor mark its address did not earn.
+// offered whole is left out and counted, and a result never carries
+// a fixed value or a vendor mark its address did not earn.
 //
 // # Who has to agree on it
 //
@@ -84,13 +80,10 @@ const (
 	AuthHeaders AuthMethod = "headers"
 	// AuthOAuth signs the company in at the vendor with OAuth.
 	AuthOAuth AuthMethod = "oauth"
-	// AuthIntegration has the company's integration for the vendor hand
-	// each agent its own credential (a per-agent server).
-	AuthIntegration AuthMethod = "integration"
 )
 
 // AuthMethods is every method, in the order a person is offered them.
-var AuthMethods = []AuthMethod{AuthIntegration, AuthOAuth, AuthHeaders, AuthNone}
+var AuthMethods = []AuthMethod{AuthOAuth, AuthHeaders, AuthNone}
 
 // Valid reports whether a is a method this build names.
 func (a AuthMethod) Valid() bool { return slices.Contains(AuthMethods, a) }
@@ -130,10 +123,6 @@ type Input struct {
 	// Format is how a value is spelled, for a person typing one ("Bearer
 	// <API key>"), or "".
 	Format string `json:"format"`
-	// FromIntegration is whether the entry's integration hands each agent
-	// the value under this key, its own or the integration's, so nobody
-	// types it.
-	FromIntegration bool `json:"from_integration"`
 }
 
 // Hints is a tool's behavioural hints as an entry corrects them, for a server
@@ -184,9 +173,6 @@ type Entry struct {
 	// OAuthClient is how the engine registers at the vendor, "" where the
 	// vendor offers no OAuth.
 	OAuthClient OAuthClient `json:"oauth_client"`
-	// Integration is the company integration that hands each agent its own
-	// credential for this server, or "".
-	Integration string `json:"integration"`
 	// Prerequisite is what an admin must do at the vendor before the
 	// server works, or "".
 	Prerequisite string `json:"prerequisite"`
@@ -213,8 +199,9 @@ type Entry struct {
 	// a curated entry or a listing that does not say.
 	UpdatedAt *time.Time `json:"updated_at"`
 
-	// recognise are how a configured server is recognised as this entry.
-	recognise []recognition
+	// recognise is whether a configured server is this entry, nil for a
+	// listing.
+	recognise func(Launch) bool
 }
 
 // clone is a deep copy, so a caller holding an entry cannot change the table,
@@ -230,7 +217,6 @@ func (e Entry) clone() Entry {
 			Idempotent: copied(h.Idempotent), OpenWorld: copied(h.OpenWorld)}
 	}
 	e.ToolAnnotations = hints
-	e.recognise = slices.Clone(e.recognise)
 	if e.UpdatedAt != nil {
 		at := *e.UpdatedAt
 		e.UpdatedAt = &at

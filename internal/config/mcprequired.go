@@ -39,16 +39,11 @@ func (c *Company) validateMCPRequiredKeys(o *org.Organization) error {
 }
 
 // suppliesKey reports whether something hands server's instances key: its own
-// values, its integration, or the block of an agent seat it reaches. A
-// per-seat server reaching no seat connects nowhere, so it lacks nothing.
+// values, or the block of an agent seat it reaches. A per-seat server reaching
+// no seat connects nowhere, so it lacks nothing.
 func (c *Company) suppliesKey(server *MCPServer, key string, o *org.Organization) bool {
 	if server.writesKey(server.ownValues(), key) {
 		return true
-	}
-	for _, k := range server.SeatBindings() {
-		if server.ValueKey(k.Key) == server.ValueKey(key) {
-			return true
-		}
 	}
 	if server.IsShared() || o == nil {
 		return false
@@ -64,4 +59,15 @@ func (c *Company) suppliesKey(server *MCPServer, key string, o *org.Organization
 		}
 	}
 	return !reached
+}
+
+// writesKey reports whether block names key, in whatever case the server
+// tells keys apart by ([MCPServer.ValueKey]).
+func (m *MCPServer) writesKey(block map[string]string, key string) bool {
+	for written := range block {
+		if m.ValueKey(written) == m.ValueKey(key) {
+			return true
+		}
+	}
+	return false
 }

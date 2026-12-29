@@ -330,7 +330,7 @@ func TestTheApplyThatStartsTheRuntimeSaysNothing(t *testing.T) {
 func TestOnlyAServiceTurnedOnAwaitsARestart(t *testing.T) {
 	t.Parallel()
 	vendors := builtWith{tracker: "desk", knowledge: "shelf",
-		chat: config.ChatVendor, code: config.CodeNone}
+		chat: "lounge", code: config.CodeNone}
 	native := builtWith{tracker: config.TrackerWorklet, knowledge: config.KnowledgeDoclet,
 		chat: config.ChatChatlet, code: config.CodeGitlet}
 	for _, tc := range []struct {
@@ -345,7 +345,7 @@ func TestOnlyAServiceTurnedOnAwaitsARestart(t *testing.T) {
 	}, {
 		name: "chat alone moved to Chatlet",
 		built: builtWith{tracker: config.TrackerWorklet, knowledge: config.KnowledgeDoclet,
-			chat: config.ChatVendor},
+			chat: "lounge"},
 		activated: &config.Company{},
 		want:      []string{"chat"},
 	}, {

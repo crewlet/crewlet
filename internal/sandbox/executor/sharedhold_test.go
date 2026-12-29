@@ -40,8 +40,7 @@ var sharedHolders = []sharedHolder{
 		"'grok 2.0.15 (f5c6f2a85b5a, public 1.0.106) [unified]'; exit 0;; inspect) exit 1;; esac\n" + cutOnce + waitGo},
 		".grok/config.toml", "model = \"grok-4.6\"\n", executor.Paths.GrokConfigBox},
 	{"muse", executor.NewMuse, map[string]string{"muse": "#!/bin/sh\ncase \"$1\" in --version) echo " +
-		"'Muse Code 1.4.25 (1.4.25-R9361.1)'; exit 0;; exec) ;; mcp) printf '\\n%s' \"$4\" >> " +
-		"\"$HOME/.config/muse/settings.json\"; exit 0;; *) exit 0;; esac\n" + cutOnce + waitGo},
+		"'Muse Code 1.4.25 (1.4.25-R9361.1)'; exit 0;; exec) ;; *) exit 0;; esac\n" + cutOnce + waitGo},
 		".config/muse/settings.json", `{"schema_version":1}`, executor.Paths.MuseHeldSettings},
 }
 
@@ -72,7 +71,8 @@ func (r sharedHolder) linked(t *testing.T) (string, [2]*executor.Runner, [2]sand
 // first, a run killed before its script put anything back (its box's next
 // launch does), or a run whose held copy was lost (released without a
 // restore), the file is the person's own once the last holder is gone, each
-// link kept, nothing held or left beside it.
+// link kept, nothing held or left beside it but what the runs had left there,
+// which reads as no settings.
 //
 // Mutations, each red: drop a runner's put-back from its clear; restore on a
 // lost record; restore on every end, not the last.
@@ -167,8 +167,9 @@ func TestTwoRunsOfOneHarnessHoldingOneLinkedFileKeepThePersonsOwn(t *testing.T) 
 				for _, e := range entries {
 					names = append(names, e.Name())
 				}
-				if !slices.Equal(names, []string{filepath.Base(target)}) {
-					t.Errorf("beside the file once every holder ended: %q", names)
+				if len(names) != 2 || names[0] != filepath.Base(target) || !strings.HasPrefix(names[1], names[0]+".crewlet-kept-") ||
+					hostFile(t, filepath.Join(filepath.Dir(target), names[1])) != runs {
+					t.Errorf("beside the file once every holder ended: %q, want what the runs left kept, once", names)
 				}
 			})
 		}

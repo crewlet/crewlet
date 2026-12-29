@@ -35,7 +35,7 @@ async function change(
   return answer.body as FleetSettingsChanged;
 }
 
-/** What to do where no answer came at all. */
+/** What to do where no answer came to the change. */
 const LOST = "The change may have been made all the same: look at the setting before asking again.";
 
 export function FleetSettingReview({
@@ -57,7 +57,7 @@ export function FleetSettingReview({
 }) {
   const toast = useToast();
   const [opened] = useState(tag);
-  const { checked, checking, busy, err, make } = useCheckedChange({
+  const { checked, checking, busy, err, tried, make } = useCheckedChange({
     tag,
     ask: (check, signal) => change(setting.path, value, tag, check, signal),
     reread,
@@ -73,7 +73,7 @@ export function FleetSettingReview({
     onMade();
   }
 
-  const why = err ? refusedChange(err, LOST) : null;
+  const why = err ? refusedChange(err, tried ? LOST : "") : null;
   const answer = checked?.changed ? checked : null;
   // ONE THAT NOBODY SET moves from what the fleet has of it.
   const has = () => setting.fleet?.is ?? undefined;

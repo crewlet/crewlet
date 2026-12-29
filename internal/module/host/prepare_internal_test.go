@@ -8,7 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/iotest"
@@ -198,6 +201,102 @@ func TestAProgramIsCompiledOnce(t *testing.T) {
 	}
 }
 
+// A COMPILE THAT TAKES TOO MUCH MEMORY ON SEVERAL PROCESSORS HAS ONE, and only that one says
+// that the node can't: what it needs grows with how many work on it. Any other fault would
+// be the same on one.
+func TestACompileThatTakesTooMuchHasOneProcessor(t *testing.T) {
+	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(8))
+	for name, c := range map[string]struct {
+		fails, fits string // how it ends, but on so many processors
+		want        []string
+		says        string
+	}{
+		"it fits":       {"swells", "-cpus=4", []string{"-cpus=4"}, ""},
+		"on one":        {"swells", "-cpus=1", []string{"-cpus=4", "-cpus=1"}, ""},
+		"never":         {"swells", "", []string{"-cpus=4", "-cpus=1"}, "compiling it takes more than the 640 MiB a node has for that"},
+		"another fault": {"breaks", "-cpus=1", []string{"-cpus=4"}, "compiling it ended with exit status 2"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := alone(t)
+			var had []string
+			h.command = func(args []string) *exec.Cmd {
+				if !compiles(args) {
+					return workerProcess(args)
+				}
+				had = append(had, args[len(args)-1])
+				if args[len(args)-1] != c.fits {
+					return exec.Command(os.Args[0], c.fails)
+				}
+				return workerProcess(args)
+			}
+			err := h.Prepare(t.Context(), shipped("tracker", answers))
+			if c.says != "" {
+				wantReason(t, err, Unloadable, c.says)
+			} else if err != nil {
+				t.Error(err)
+			}
+			if !slices.Equal(had, c.want) {
+				t.Errorf("it was compiled with %v, want %v", had, c.want)
+			}
+		})
+	}
+}
+
+// WHOEVER WAITS FOR A PROGRAM HAS IT COMPILED NEXT, whatever a start of the node had begun to
+// prepare before, and the rest goes on after it.
+func TestAProgramSomebodyWaitsForIsCompiledNext(t *testing.T) {
+	h := alone(t)
+	h.limits.line = h.limits.compile // one at a time
+	began, goOn := make(chan string, 5), make(chan struct{})
+	release := sync.OnceFunc(func() { close(goOn) })
+	defer release()
+	h.command = func(args []string) *exec.Cmd {
+		if compiles(args) {
+			for _, arg := range args {
+				if digest, ok := strings.CutPrefix(arg, "-digest="); ok {
+					began <- digest
+				}
+			}
+			<-goOn
+		}
+		return workerProcess(args)
+	}
+	programs := map[string]Program{}
+	ahead := make(chan error, 4)
+	for i, name := range []string{"first", "second", "third", "fourth"} {
+		p := shipped(name, built(hear(1), say(`{"answer":"`+name+`"}`)))
+		programs[p.SHA256] = p
+		go func() { ahead <- h.PrepareAhead(t.Context(), p) }()
+		if i == 0 {
+			<-began
+		} else {
+			h.queued(t, i)
+		}
+	}
+	answer, wanted := make(chan outcome, 1), shipped("third", built(hear(1), say(`{"answer":"third"}`)))
+	go func() {
+		said, err := h.Run(t.Context(), wanted, json.RawMessage(`{}`), newVendor())
+		answer <- outcome{said, err}
+	}()
+	eventually(t, "the third to be at the front", func() bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.waiting[0].compiles == h.programs[programID{"third", wanted.SHA256}].prepared
+	})
+	release()
+	for _, name := range []string{"third", "second", "fourth"} {
+		if next := programs[<-began].Module; next != name {
+			t.Errorf("%s was compiled where %s was to be", next, name)
+		}
+	}
+	wantAnswer(t, <-answer, `"third"`)
+	for range 4 {
+		if err := <-ahead; err != nil {
+			t.Error(err)
+		}
+	}
+}
+
 // A CALLER THAT LEAVES DURING A COMPILE leaves it to go on, for whoever comes next.
 func TestACompileOutlivesItsCaller(t *testing.T) {
 	h := alone(t)
@@ -214,10 +313,11 @@ func TestACompileOutlivesItsCaller(t *testing.T) {
 	go func() { left <- h.Prepare(ctx, shipped("tracker", answers)) }()
 	<-began
 	leave()
-	if err := <-left; !errors.Is(err, context.Canceled) {
+	err := <-left
+	close(goOn)
+	if !errors.Is(wantReason(t, err, NotReady, whyCompiling), context.Canceled) {
 		t.Errorf("the caller that left was told %v, want %v", err, context.Canceled)
 	}
-	close(goOn)
 	serves(t, h, "tracker")
 	if len(began) != 0 {
 		t.Error("it was compiled again for the next")
