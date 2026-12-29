@@ -29,6 +29,8 @@ func TestTheAssistantDomainIsACertifiedDomain(t *testing.T) {
 			Applier: assistantdomain.NewApplier(),
 			Record:  assistantdomain.MutationRecord{},
 			Payload: recordPayload,
+			// WHAT A RECORD DOES WHERE ONE BEFORE IT WAS LOST.
+			Lost: lostRows(),
 			// Migrate is nil: these tables ship in the replicated estate's
 			// own migration (0048), so a fresh store already has them.
 			Encode:     encodeSuiteRecord,

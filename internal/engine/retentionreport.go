@@ -323,7 +323,8 @@ func (r *retention) presentGenerations(ctx context.Context, held []*runningLog,
 
 // remembered fills what this process's own memory holds of one log: its run of
 // refused reads ([statelog.Reader.RefusedRun]), and the oldest record its applier
-// retains and cannot decode, with how long it has been held.
+// retains and cannot decode, with how long it has been held, and the records it
+// left out for what a reanchor gave up.
 //
 // THE RECORD'S MEASURED AGE, from the two facts the copy's judgement reads
 // (what the applier holds NOW, the heartbeat's first sighting of it) through
@@ -338,6 +339,7 @@ func (r *retention) remembered(d *statelog.DomainInputs, running *runningLog,
 		d.Refused = running.reader.RefusedRun(now)
 	}
 
+	d.LeftOut = running.runner.LeftOut()
 	record, holding := running.runner.Deferred()
 	if !holding {
 		return
