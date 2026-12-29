@@ -26,8 +26,8 @@ import type {
 } from "~/contract/mcp.ts";
 import type { ToolAnnotations, ToolRow } from "~/contract/tools.ts";
 import { indexOrg } from "~/lib/seats.ts";
-import { withDerived } from "./org.ts";
-import { mcpViewOf, type McpData } from "~/routes/settings/mcp-tools/data.ts";
+import { withDerived } from "~/test/org.ts";
+import { mcpViewOf, type McpData } from "./data.ts";
 
 /** The instant every reading here is taken at. */
 export const MCP_NOW = Date.parse("2026-11-01T12:00:00Z");

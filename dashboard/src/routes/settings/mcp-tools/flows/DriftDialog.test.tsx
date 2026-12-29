@@ -17,7 +17,7 @@ import {
   longDescription,
   mcpData,
   wordingChange,
-} from "~/test/mcpServers.ts";
+} from "../testkit.ts";
 import { DriftDialog } from "./DriftDialog.tsx";
 
 let detail: ServerDetail = { ...LINEAR_DETAIL, changes: LINEAR_CHANGES };

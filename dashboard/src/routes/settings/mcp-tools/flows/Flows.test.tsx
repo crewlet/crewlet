@@ -14,7 +14,7 @@ import { readEntity } from "~/protocol/configWrite.ts";
 import type { McpCheckAnswer, McpServerAnswer } from "~/contract/mcp.ts";
 import { removeServer, restartServer, setEnabled, storeValue, testServer } from "../api.ts";
 import type { McpData } from "../data.ts";
-import { LINEAR_APPROVAL, LINEAR_DETAIL, mcpData } from "~/test/mcpServers.ts";
+import { LINEAR_APPROVAL, LINEAR_DETAIL, mcpData } from "../testkit.ts";
 import { FAILURE } from "../words.ts";
 import { useFlow } from "../parts.tsx";
 import { Flows } from "./Flows.tsx";
