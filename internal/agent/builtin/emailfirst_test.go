@@ -422,12 +422,14 @@ func TestAPersonsWordGoesAlongWithAFollowUpThatFiresOnce(t *testing.T) {
 				if res := m.call(monday, builtin.ReadEmailTool, map[string]any{"conversation": other.Thread.String()}); !c.clean && !res.Failed {
 					t.Errorf("its turn reads somebody else's email: %+v", res)
 				}
-				if res := m.call(monday, builtin.ScheduleFollowUpTool, map[string]any{"task": "And to Ann.", "after": "2h"}); res.Failed {
-					t.Fatalf("premise: %+v", res)
-				}
-				next := m.plans.written()[1]
-				if of, _ := next.WorkingFor.OutsidersWords(); next.Asked.Freed || !c.clean && of != words {
-					t.Errorf("what its turn hands on says %v of a person's word and has the words of %q, want none and %q", next.Asked.Freed, of, words)
+				for i, plan := range []map[string]any{weekly, once} {
+					if res := m.call(monday, builtin.ScheduleFollowUpTool, plan); res.Failed {
+						t.Fatalf("premise: %+v", res)
+					}
+					next := m.plans.written()[1+i]
+					if of, _ := next.WorkingFor.OutsidersWords(); next.Asked.Freed || !c.clean && of != words {
+						t.Errorf("what its turn hands on says %v of a person's word and has the words of %q, want none and %q", next.Asked.Freed, of, words)
+					}
 				}
 				if !c.clean {
 					if res := m.call(woken(m), builtin.SendEmailTool, firstTo(tom, "We need forty rungs.")); tools.RefusalOf(res) != tools.RefusalForbidden {
