@@ -528,10 +528,13 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 			// THE CHART, READ PER CALL: who a message wakes is resolved at WRITE
 			// time, and a captured chart would go on waking a seat that left.
 			Roster: liveRoster{engine: e},
-			// THE VISIBILITY A CREATE NAMING NONE GETS: founder policy, converted
-			// here so the domain needs no config dependency. A nil block answers
-			// false (public).
-			DefaultPrivate: c.Config.Chat.Chatlet.DefaultPrivate(),
+			// THE VISIBILITY A CREATE NAMING NONE GETS: founder policy, LIVE off the
+			// epoch, as Doclet's Reserved: captured, a company that made its rooms
+			// private would go on getting public ones until a restart.
+			DefaultPrivate: func() bool {
+				current := e.Company()
+				return current != nil && current.Config != nil && current.Config.Chat.Chatlet.DefaultPrivate()
+			},
 		}); err != nil {
 			return fmt.Errorf("engine: chat store: %w", err)
 		}
