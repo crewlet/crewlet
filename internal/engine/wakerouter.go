@@ -35,8 +35,8 @@ import (
 
 // routeBackstop is how long a router waits for a nudge before it reads the
 // held inbox again. The nudge rides a best-effort stream subscription, so a
-// missed one only delays a join by this much; each read costs one throwaway
-// consumer's proposal on JetStream, so the figure is that cost per busy seat:
+// missed one only delays a join by this much; each read costs one pass of the
+// leader's copy on JetStream, so the figure is that cost per busy seat:
 // two minutes keeps a seat's runs of an hour to thirty reads.
 const routeBackstop = 2 * time.Minute
 

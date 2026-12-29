@@ -223,33 +223,18 @@ func (b standingMailbox) look(ctx context.Context, owed uint64) ([]returnedMail,
 }
 
 // placesOf is where the messages of subject lie in stream from from on, limit of them at
-// most: their headers alone, so none is too large for the link it is read over.
+// most, by their headers alone from the leader's own copy ([Queue.fromLeader]): on another
+// member's, one behind, a delivery that was lost would look as if it had never been stored.
 func (q *Queue) placesOf(ctx context.Context, stream, subject string, from uint64, limit int) ([]uint64, error) {
-	cons, drop, err := q.throwaway(ctx, stream, jetstream.ConsumerConfig{
-		FilterSubjects: []string{subject},
-		DeliverPolicy:  jetstream.DeliverByStartSequencePolicy,
-		OptStartSeq:    from,
-		HeadersOnly:    true,
-	})
+	held, err := q.fromLeader(ctx, stream, []string{subject}, from, limit, true)
 	if err != nil {
 		return nil, err
 	}
-	defer drop()
-	pending := cons.CachedInfo().NumPending
-	if pending == 0 {
-		return nil, nil
+	places := make([]uint64, len(held))
+	for i, d := range held {
+		places[i] = d.Sequence
 	}
-	p, err := q.pulls(stream, cons)
-	if err != nil {
-		return nil, err
-	}
-	defer p.Stop()
-	var out []uint64
-	err = walk(ctx, p, pending, peekPage, limit, func(d jsapi.Event) error {
-		out = append(out, d.Meta.Sequence.Stream)
-		return nil
-	})
-	return out, err
+	return places, nil
 }
 
 // overdue is how many messages a handed back to box and misses: each may be a delivery

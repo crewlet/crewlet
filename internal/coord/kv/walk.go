@@ -110,11 +110,9 @@ type answer struct {
 // deliver. The index first, and never beside the pass: a key it names has a message as the
 // listing begins, and its reply would wait behind whatever the pass delivers.
 //
-// A PASS THAT DID NOT COME TO ITS END IS THROWN AWAY and another made, on an index of its
-// own, which waits an election out. After [passesMost] every key is read by itself, said
-// once in the log. BUT NOT WHILE A LEADER BEFORE THIS ONE MAY STILL ANSWER ([jsapi.Index]):
-// an answer for one key does not say whose copy it is, and a pass held to the index's end
-// does. More of them are made then ([passesFor]), and past that the listing is unavailable.
+// Passes are made until one comes to its end ([jsapi.Leader.Passes]). Where none does and this
+// leader alone can answer, every key is read by itself, said once in the log; so is each where
+// a server makes no such pass, whoever may answer.
 func answerUnder(ctx context.Context, js jetstream.JetStream, read *leaderReader, kv jetstream.KeyValue,
 	keys []string, what string, headers bool) (answer, error) {
 
@@ -126,62 +124,35 @@ func answerUnder(ctx context.Context, js jetstream.JetStream, read *leaderReader
 		return answer{}, fmt.Errorf("coord/kv: read %s: %s is not a bucket settled where it was opened, "+
 			"so nothing passes over its leader's copy", what, kv.Bucket())
 	}
-	// It bounds the making of passes and no pass: one that delivers is never cut by it.
-	making, cancel := context.WithTimeout(ctx, passesFor(ctx, js))
-	defer cancel()
-	var last error // why the pass before is not the answer
-	for made := 1; ; made++ {
-		if made > passesMost {
-			if err := jsapi.BetweenPasses(making); err != nil {
-				return answer{}, unavailable("read "+what, fmt.Errorf("%w after %d passes, the last: %w", err, made-1, last))
-			}
+	var (
+		names  []string
+		index  jsapi.Index
+		latest map[string]jetstream.KeyValueEntry
+	)
+	if err := read.leader.Passes(ctx, func() (_ bool, err error) {
+		if names, index, err = indexUnder(ctx, js, kv, keys); err != nil {
+			return false, err
 		}
-		names, index, err := indexUnder(ctx, js, kv, keys, what)
-		if err != nil {
-			return answer{}, err
-		}
-		latest, err := p.passUnder(ctx, keys, headers, index)
-		lost, other := errors.Is(err, jsapi.ErrPassLost), errors.Is(err, jsapi.ErrOtherCopy)
-		switch {
-		case lost && (made < passesMost || !index.Settled), other && made < passesMost && !index.Settled:
-			last = err
-			continue
-		case lost, other:
-			// A SERVER THAT MAKES NO SUCH PASS ([jsapi.ErrOtherCopy]) has its keys read here
-			// whoever may answer, at once or after [passesMost]: held to a pass, it would
-			// list nothing for as long as a member is away.
-			read.of.said.wholly.Do(func() {
-				slog.WarnContext(ctx, "coordination_listing_read_key_by_key", "bucket", kv.Bucket(), "listing", what,
-					"passes", made, "error", err)
-			})
-			latest, index.Settled = map[string]jetstream.KeyValueEntry{}, true
-		case err != nil:
-			return answer{}, unavailable("read "+what, err)
-		}
-		one := read.led
-		if !index.Settled {
-			one = read.anew
-		}
-		if err := certify(ctx, read, what, latest, names, one); err != nil {
-			return answer{}, err
-		}
-		return answer{latest: latest, upTo: index.Last}, nil
+		latest, err = p.passUnder(ctx, keys, headers, index)
+		return index.Settled, err
+	}, func(made int, last error) error {
+		read.of.said.wholly.Do(func() {
+			slog.WarnContext(ctx, "coordination_listing_read_key_by_key", "bucket", kv.Bucket(), "listing", what,
+				"passes", made, "error", last)
+		})
+		latest, index.Settled = map[string]jetstream.KeyValueEntry{}, true
+		return nil
+	}); err != nil {
+		return answer{}, unavailable("read "+what, err)
 	}
-}
-
-// passesMost is how many passes a listing makes before it reads every key from the
-// leader by itself. Three: a pass is lost to a leader that moves or a connection that
-// drops, once each time, and a third one lost says that passes do not get through here.
-const passesMost = 3
-
-// passesFor is how long after a listing began it still begins a pass past [passesMost]: as
-// long as a read of the leader is asked ([jsprovision.ReadBounded]), which is the client's
-// own bound for a caller without a deadline, and [jsprovision.LookupBudget] at most.
-func passesFor(ctx context.Context, js jetstream.JetStream) time.Duration {
-	if _, set := ctx.Deadline(); set {
-		return jsprovision.LookupBudget
+	one := read.led
+	if !index.Settled {
+		one = read.anew
 	}
-	return min(js.Options().DefaultTimeout, jsprovision.LookupBudget)
+	if err := certify(ctx, read, what, latest, names, one); err != nil {
+		return answer{}, err
+	}
+	return answer{latest: latest, upTo: index.Last}, nil
 }
 
 // watchWalk is a pass NOTHING certifies — the marker sweep's — over a watcher
@@ -197,12 +168,12 @@ func watchWalk(ctx context.Context, kv jetstream.KeyValue, keys, what string) (m
 			"so nothing watches its headers alone", what, kv.Bucket())
 	}
 	// Markers included: the sweep is after them.
-	w, err := h.watchHeaders(ctx, []string{keys}, passIdle)
+	w, err := h.watchHeaders(ctx, []string{keys}, jsapi.PassIdle)
 	if err != nil {
 		return nil, unavailable("read "+what, err)
 	}
 	defer func() { _ = w.Stop() }()
-	return passOver(ctx, w, what, passIdle)
+	return passOver(ctx, w, what, jsapi.PassIdle)
 }
 
 // passOver is one walk over an ordered ephemeral consumer, which any member's copy may
@@ -241,16 +212,6 @@ func passOver(ctx context.Context, w jetstream.KeyWatcher, what string,
 	}
 }
 
-// passIdle is how long a pass may go without a word from its consumer in process before
-// it is ended; across a link it grows by the crossing of the largest value the pass may
-// deliver ([settledBucket.quiet]).
-//
-// Five seconds is the client's own idleness interval for an ordered consumer
-// (nats.go js.go orderedHeartbeatsInterval), where the broker calls it idle. Shorter, a
-// busy server's pause throws a listing's pass away; longer, a lost one holds its caller
-// longer. A cost bound, never a correctness one.
-const passIdle = 5 * time.Second
-
 // keep records kve unless the listing already holds a newer revision of its
 // key. A pass delivers in stream order, so its later delivery IS the newer one;
 // the comparison keeps the rule from depending on that.
@@ -266,7 +227,7 @@ func keep(latest map[string]jetstream.KeyValueEntry, kve jetstream.KeyValueEntry
 // matches. The index carries names, never values, so the wider read costs the other
 // classes' names alone, where a read per filter would cost a request each.
 func indexUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyValue,
-	keys []string, what string) (names []string, index jsapi.Index, err error) {
+	keys []string) (names []string, index jsapi.Index, err error) {
 
 	under := jetstream.AllKeys
 	if len(keys) == 1 {
@@ -274,7 +235,7 @@ func indexUnder(ctx context.Context, js jetstream.JetStream, kv jetstream.KeyVal
 	}
 	names, index, err = keysUnder(ctx, js, kv, under)
 	if err != nil {
-		return nil, jsapi.Index{}, unavailable("read "+what, fmt.Errorf("read its key index to certify the pass: %w", err))
+		return nil, jsapi.Index{}, fmt.Errorf("read its key index to certify the pass: %w", err)
 	}
 	if len(keys) > 1 {
 		names = slices.DeleteFunc(names, func(name string) bool {

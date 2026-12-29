@@ -422,7 +422,7 @@ func nodeStatusKeys() []keyClass {
 }
 
 // quiet is how long a pass or a watch over keys may go without a delivery
-// before it is presumed stalled: [passIdle], and the RAW crossing of the
+// before it is presumed stalled: [jsapi.PassIdle], and the RAW crossing of the
 // largest value a key under keys may hold at the bucket's pace (a delivery
 // carries a value as stored, never base64), behind the protocol line
 // [jsapi.Sending] counts. 185 s for a run's value across a link; 5 s in
@@ -430,9 +430,9 @@ func nodeStatusKeys() []keyClass {
 func (b settledBucket) quiet(keys string) time.Duration {
 	sized := b.holding.most(keys).sized()
 	if sized == 0 {
-		return passIdle
+		return jsapi.PassIdle
 	}
-	return passIdle + jsapi.Sending(sized+kvHeaderBytes, b.pace)
+	return jsapi.PassQuiet(sized+kvHeaderBytes, b.pace)
 }
 
 // quietUnder is [settledBucket.quiet] of a pass over several filters: the

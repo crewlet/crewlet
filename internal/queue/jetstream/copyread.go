@@ -37,22 +37,43 @@ func (q *Queue) discard(stream, name string) {
 	}
 }
 
+// throwawayBackstop reaps a throwaway consumer whose reader never returned.
+//
+// A BACKSTOP, NOT A LIFETIME: every reader deletes its own, so this covers only one
+// that died half way; a live one pulls again every [copyQuiet]. Kept short because a
+// leaked ack-none consumer holds INTEREST, and on an interest-retention stream keeps
+// messages the real subscription acked: an inspection that changes what the stream
+// retains.
+const throwawayBackstop = 30 * time.Second
+
+// copyQuiet is how long a reader of a throwaway consumer hears nothing from its pull
+// before it asks the consumer about itself ([jsapi.Pulls.Quiet]); a pull the consumer
+// says it is answering, a whole message crossing a link among them, is waited on past
+// it.
+//
+// One second, for internal/objstore/natsobj's quietWait reason: a cluster
+// routinely drops a new consumer's first pull (sent before the reader's member
+// hears who serves it), and a read that waited out a long pull would wait
+// for every such drop. Asked after a quiet second, the consumer says it
+// delivered nothing, and the next pull reaches it.
+const copyQuiet = time.Second
+
 // throwaway makes a consumer of stream, as cfg says, for its reader to read and
 // drop, and answers it with the drop the reader defers. It acknowledges
 // nothing, since a read must never change what the stream retains, and the
-// broker reaps it [peekBackstop] after its reader stops pulling should the
+// broker reaps it [throwawayBackstop] after its reader stops pulling should the
 // reader die first, or its removal be lost.
 func (q *Queue) throwaway(ctx context.Context, stream string,
 	cfg jetstream.ConsumerConfig) (jetstream.Consumer, func(), error) {
 
 	cfg.AckPolicy = jetstream.AckNonePolicy
-	cfg.InactiveThreshold = peekBackstop
+	cfg.InactiveThreshold = throwawayBackstop
 	cons, err := jsprovision.MakeOwn(ctx, q.provisioning(), func(ctx context.Context, id string) (jetstream.Consumer, error) {
 		q.noteConsumerProposal()
 		own := cfg
-		own.Name = q.ownConsumer("peek", id)
+		own.Name = q.ownConsumer("copy", id)
 		return q.js.CreateConsumer(ctx, stream, own)
-	}, func(id string, _ jetstream.Consumer) { q.discard(stream, q.ownConsumer("peek", id)) })
+	}, func(id string, _ jetstream.Consumer) { q.discard(stream, q.ownConsumer("copy", id)) })
 	if err != nil {
 		return nil, nil, err
 	}
@@ -73,6 +94,11 @@ var errExpired = errors.New("the consumer's pull expired")
 // errPastMaxBytes is a pull the broker ended in place of a delivery larger
 // than its byte bound ([jsapi.PastMaxBytes]).
 var errPastMaxBytes = errors.New("the consumer's next message is larger than its pull's byte bound")
+
+// nexter is the next word on a reader's inbox ([jsapi.Pulls.Next]).
+type nexter interface {
+	Next(ctx context.Context) (jsapi.Event, error)
+}
 
 // pulled is the next delivery on p's inbox before ctx ends, or what the broker
 // said of the pull instead: expired ([errExpired]), past its byte bound
@@ -529,7 +555,7 @@ func (c *copyRead) first(ctx context.Context, cons jetstream.Consumer, crossing 
 	if err = c.ask(p, deadline, maxBytes); err != nil {
 		return nil, err
 	}
-	got, err := within(ctx, p, letterQuiet)
+	got, err := within(ctx, p, copyQuiet)
 	if errors.Is(err, errQuiet) {
 		// ITS ANSWER BEHIND THE MESSAGE: what the consumer delivered
 		// before the probe crosses the link ahead of the probe's answer.

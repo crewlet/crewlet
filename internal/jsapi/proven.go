@@ -11,8 +11,6 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
-
-	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // Proof is a stream leader's word that every other member follows it ([Index.Settled]), kept
@@ -88,11 +86,7 @@ var ErrHeaders = errors.New("jsapi: the message's headers do not decode")
 // ErrOtherCopy is a broker of somebody else's while a member of its group is away, which has
 // no way to say whose copy it reads.
 func (l *Leader) Proven(ctx context.Context, subject string, r Reading) (Delivery, error) {
-	bound := l.timeout
-	if _, set := ctx.Deadline(); set || bound <= 0 {
-		bound = jsprovision.LookupBudget
-	}
-	ctx, cancel := context.WithTimeout(ctx, bound+l.arrival())
+	ctx, cancel := context.WithTimeout(ctx, l.asked(ctx)+l.arrival())
 	defer cancel()
 	if !r.Anew {
 		if d, ok := l.atOnce(ctx, subject, r); ok {

@@ -489,7 +489,7 @@ func TestWhileAMemberIsAwayAListingIsProvenByItsPass(t *testing.T) {
 	}
 
 	// A PASS OVER THE OLDER COPY is lost, and the first that is not one is the answer.
-	kv := &olderPasses{settledBucket: f.budgets.(settledBucket), older: older.budgets.(settledBucket), answers: passesMost + 2}
+	kv := &olderPasses{settledBucket: f.budgets.(settledBucket), older: older.budgets.(settledBucket), answers: jsapi.PassesMost + 2}
 	found, err := listed(ctx, kv)
 	if err != nil {
 		t.Fatalf("a listing whose first passes read an older copy: %v", err)
@@ -508,8 +508,8 @@ func TestWhileAMemberIsAwayAListingIsProvenByItsPass(t *testing.T) {
 	}
 	never := failing(f.budgets, 1<<30, lost)
 	_, err = listed(ctx, never)
-	if made := never.passes.Load(); !errors.Is(err, coord.ErrUnavailable) || !errors.Is(err, lost) || ctx.Err() != nil || made <= passesMost {
-		t.Errorf("the listing = %v after %d passes, want it unavailable after more than %d, by itself: %v", err, made, passesMost, lost)
+	if made := never.passes.Load(); !errors.Is(err, coord.ErrUnavailable) || !errors.Is(err, lost) || ctx.Err() != nil || made <= jsapi.PassesMost {
+		t.Errorf("the listing = %v after %d passes, want it unavailable after more than %d, by itself: %v", err, made, jsapi.PassesMost, lost)
 	}
 	if keyByKey() {
 		t.Error("every key was read by itself, whose answers prove nothing while a member is away")
@@ -520,8 +520,8 @@ func TestWhileAMemberIsAwayAListingIsProvenByItsPass(t *testing.T) {
 	refused := failing(f.budgets, 1<<30, jsapi.ErrOtherCopy)
 	if found, err = listed(ctx, refused); err != nil {
 		t.Errorf("no pass is the leader's: %v", err)
-	} else if got := scopesOf(t, found.latest); !maps.Equal(got, want) || refused.passes.Load() != passesMost {
-		t.Errorf("no pass is the leader's: listed %v after %d, want %v after %d", got, refused.passes.Load(), want, passesMost)
+	} else if got := scopesOf(t, found.latest); !maps.Equal(got, want) || refused.passes.Load() != jsapi.PassesMost {
+		t.Errorf("no pass is the leader's: listed %v after %d, want %v after %d", got, refused.passes.Load(), want, jsapi.PassesMost)
 	}
 
 	// WHAT A PASS MISSED was written over since, and is read as the group holds it: from a copy
@@ -532,39 +532,6 @@ func TestWhileAMemberIsAwayAListingIsProvenByItsPass(t *testing.T) {
 		t.Errorf("a pass that missed b: %v", err)
 	} else if got := scopesOf(t, found.latest); got["b"] != 2 || got["a"] != 1 || missing.passes.Load() != 1 {
 		t.Errorf("a pass that missed b: listed %v after %d, want a at 1 and b at 2 after one", got, missing.passes.Load())
-	}
-}
-
-// A LISTING IS TRIED FOR AS LONG AS A READ OF THE LEADER IS ASKED: a caller without a deadline
-// was sized against the client's own bound, and no other waits past the longest silence the
-// broker keeps.
-//
-// Mutation: answer one bound for both.
-func TestAListingIsTriedForAsLongAsALeadersReadIsAsked(t *testing.T) {
-	t.Parallel()
-	nc := embeddedNATS(t)
-	for _, tc := range []struct {
-		name      string
-		deadline  bool
-		own, want time.Duration
-	}{
-		{"no deadline", false, 7 * time.Second, 7 * time.Second},
-		{"no deadline, a client that waits longer", false, time.Hour, jsprovision.LookupBudget},
-		{"a deadline", true, 7 * time.Second, jsprovision.LookupBudget},
-	} {
-		client, err := jetstream.New(nc, jetstream.WithDefaultTimeout(tc.own))
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := t.Context(), func() {}
-		if tc.deadline {
-			ctx, cancel = context.WithTimeout(ctx, time.Hour)
-		}
-		got := passesFor(ctx, client)
-		cancel()
-		if got != tc.want {
-			t.Errorf("%s: tried for %v, want %v", tc.name, got, tc.want)
-		}
 	}
 }
 

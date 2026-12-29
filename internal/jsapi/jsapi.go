@@ -107,6 +107,9 @@
 //
 // A CALLER'S OWN WRITE needs neither: a copy that holds it holds all before it ([Reading.From]).
 //
+// A stream's messages from a sequence on ([Leader.Messages]) are a pass held to the same: after
+// an index, and up to that index's end while a member is away.
+//
 // WHAT IS LEFT is what [heardWithin] leaves: a leader cut off from its successor alone, or
 // whose machine was paused, is believed for about two seconds.
 //

@@ -188,7 +188,7 @@
 // that only the stream's LEADER makes, over its own copy ([jsapi.Leader.Newest]): what
 // it delivers, a removal's marker too, the leader held while the listing ran. Nothing is
 // mended in a pass: one that did not come to its end is thrown away for another, and
-// after [passesMost] every key the index names is read by itself ([answerUnder]).
+// after [jsapi.PassesMost] every key the index names is read by itself ([answerUnder]).
 //
 // A LEADER THAT WAS REPLACED goes on answering as one: for up to twenty seconds where it was
 // cut off, and the others elect another after four; for as long as its disk hangs where

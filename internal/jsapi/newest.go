@@ -13,14 +13,15 @@ import (
 	"github.com/nats-io/nuid"
 )
 
-// THE NEWEST MESSAGE OF EVERY SUBJECT, FROM THE LEADER'S OWN COPY.
+// A STREAM'S MESSAGES IN ONE PASS, FROM THE LEADER'S OWN COPY: the newest of every subject
+// ([Leader.Newest]), or all from a sequence on ([Leader.Messages]).
 //
 // The broker puts an ordinary consumer on any member's copy, one that stopped being
 // written among them. A DIRECT one ([server.ConsumerConfig.Direct]) only the stream's
 // leader makes, from its own copy and by the check a message read passes
 // (JetStreamIsStreamLeader). Nothing is proposed to the metadata group and nothing is
 // stored, so none is removed either: the leader drops it once nobody has listened to it for
-// five seconds.
+// [passLinger].
 
 // ErrPassLost is a pass that did not come to its end: its consumer refused, not answered
 // for, silent, or a delivery short. Nothing of it is used, and another may be made.
@@ -30,8 +31,7 @@ var ErrPassLost = errors.New("jsapi: a pass of the leader's copy did not come to
 // copy may serve. Another pass would be no better.
 var ErrOtherCopy = errors.New("jsapi: the server does not read a pass from the stream leader's own copy")
 
-// Pass is one reading of the newest message of every subject under its filters
-// ([Leader.Newest]).
+// Pass is one reading of the messages under its filters ([Leader.Newest], [Leader.Messages]).
 type Pass struct {
 	Filters []string
 	// HeadersOnly delivers each message's headers and none of its data.
@@ -49,6 +49,11 @@ type Pass struct {
 	// Quiet is how long nothing may arrive, not even a heartbeat ([passBeat]), before the
 	// consumer is taken for lost: across a link, the crossing of the largest message too.
 	Quiet time.Duration
+
+	// from has the pass deliver every message from that sequence on, and 0 the newest of every
+	// subject. most ends it after that many, whatever its copy may still hold; 0 is no limit.
+	from uint64
+	most int
 }
 
 // Delivery is one message a pass delivered.
@@ -70,6 +75,14 @@ type Delivery struct {
 // One that is delivering beats too, now and then, and is not cut by it ([deliveries]).
 const passBeat = 100 * time.Millisecond
 
+// passLinger is how long the leader keeps a pass's consumer once nobody listens to it. A QUARTER
+// OF A SECOND, where the server's own is five: one that is left before its end still counts as a
+// reader that wants the rest, so a stream that keeps what somebody wants holds on to messages
+// everybody else is done with. Nothing ends it sooner: in a cluster a request to delete it finds
+// no such consumer (measured on v2.15.4). None is dropped before it began, since the server hears
+// of its inbox before it is asked for the consumer, on one connection.
+const passLinger = 250 * time.Millisecond
+
 // Newest hands visit the newest message of every subject under p's filters as the leader
 // holds them, in stream order.
 //
@@ -80,6 +93,11 @@ const passBeat = 100 * time.Millisecond
 // NOTHING IS MENDED UNDER WAY: a delivery missing, or silence for p.Quiet, is [ErrPassLost],
 // and what visit was handed until then is nothing to go by.
 func (l *Leader) Newest(ctx context.Context, p Pass, visit func(Delivery)) error {
+	return l.over(ctx, p, visit)
+}
+
+// over makes the one pass p and hands visit what it delivers.
+func (l *Leader) over(ctx context.Context, p Pass, visit func(Delivery)) error {
 	inbox, next, stop, err := openInbox(l.nc())
 	if err != nil {
 		return l.lost(ctx, fmt.Errorf("listen for it: %w", err))
@@ -139,7 +157,7 @@ func deliveries(ctx context.Context, pending uint64, p Pass, next func(context.C
 		visit(Delivery{Subject: msg.Subject, Sequence: meta.Sequence.Stream, Header: msg.Header,
 			Data: msg.Data, Time: meta.Timestamp, Garbled: garbled(msg)})
 		reached = reached || meta.Sequence.Stream >= p.UpTo
-		if meta.NumPending == 0 && reached {
+		if meta.NumPending == 0 && reached || p.most > 0 && read == uint64(p.most) {
 			return nil
 		}
 	}
@@ -185,7 +203,11 @@ func (l *Leader) pass(ctx context.Context, inbox string, p Pass) (pending uint64
 	}
 	config := server.ConsumerConfig{Name: name, Direct: true, DeliverSubject: inbox,
 		DeliverPolicy: server.DeliverLastPerSubject, AckPolicy: server.AckNone, MaxDeliver: 1,
-		HeadersOnly: p.HeadersOnly, FlowControl: true, Heartbeat: passBeat, MemoryStorage: true, Replicas: 1}
+		HeadersOnly: p.HeadersOnly, FlowControl: true, Heartbeat: passBeat, InactiveThreshold: passLinger,
+		MemoryStorage: true}
+	if p.from > 0 {
+		config.DeliverPolicy, config.OptStartSeq = server.DeliverByStartSequence, p.from
+	}
 	if len(p.Filters) == 1 {
 		config.FilterSubject = p.Filters[0]
 	} else {

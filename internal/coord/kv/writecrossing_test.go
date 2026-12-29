@@ -423,7 +423,7 @@ func TestARunsValueIsGivenItsCrossingOnlyAcrossALink(t *testing.T) {
 //
 // Mutation: let leaderFor or most ignore a class, undeclare any class above,
 // read bodies or an integration's findings at the term, declare a class past
-// one key, or give a headers pass passIdle.
+// one key, or give a headers pass jsapi.PassIdle.
 func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 	t.Parallel()
 	// THE FIGURES STATED, not derived again: a full value with the most header,
@@ -433,7 +433,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 	if reply := jsapi.ReplyBytes(coord.MaxValueBytes + kvHeaderBytes); reply != 8<<20 {
 		t.Fatalf("the reply to a read of a run's value at its bound is %d bytes, want eight mebibytes", reply)
 	}
-	runQuiet := passIdle + jsapi.Sending(coord.MaxValueBytes+kvHeaderBytes, objstore.MiBPace)
+	runQuiet := jsapi.PassIdle + jsapi.Sending(coord.MaxValueBytes+kvHeaderBytes, objstore.MiBPace)
 	if runQuiet < 185*time.Second || runQuiet > 185*time.Second+10*time.Millisecond {
 		t.Fatalf("a run's value at its bound crosses raw in %v beside the pass's idle, want 185.0 s", runQuiet)
 	}
@@ -442,7 +442,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 	nc := embeddedNATS(t)
 	for _, reach := range []Reach{InProcess, AcrossLink} {
 		store := openFleetVia(t, jsOf(nc), reach, fmt.Sprintf("x%d", bucketSeq.Add(1)))
-		runTerm, quiet := jsprovision.ReadTerm, passIdle
+		runTerm, quiet := jsprovision.ReadTerm, jsapi.PassIdle
 		if reach == AcrossLink {
 			runTerm, quiet = jsprovision.ReadTerm+240*time.Second, runQuiet
 		}
@@ -456,17 +456,17 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			{store.runs, partKeys(turnID)[0], partKeys(turnID)[0], runTerm, quiet},
 			{store.runs, "", runRecordKeys, 0, quiet},
 			{store.runs, "", jetstream.AllKeys, 0, quiet},
-			{store.config, activationKey, activationKey, jsprovision.ReadTerm, passIdle},
+			{store.config, activationKey, activationKey, jsprovision.ReadTerm, jsapi.PassIdle},
 			{store.config, body, body, jsprovision.ReadTerm +
-				jsapi.Arrival(coord.MaxValueBytes+kvHeaderBytes, reach.pace()), passIdle +
+				jsapi.Arrival(coord.MaxValueBytes+kvHeaderBytes, reach.pace()), jsapi.PassIdle +
 				jsapi.Sending(coord.MaxValueBytes+kvHeaderBytes, reach.pace())},
 			// A SESSION'S CLAIM beside the runs is a small value, never timed
 			// as a run's.
 			{store.runs, coord.SessionClaimKey("session-1"), coord.SessionClaimKey("session-1"),
-				jsprovision.ReadTerm, passIdle},
-			{store.claims, "delivery", jetstream.AllKeys, jsprovision.ReadTerm, passIdle},
-			{store.objects, collectionKey, jetstream.AllKeys, jsprovision.ReadTerm, passIdle},
-			{store.status, encodeKey("node-a"), jetstream.AllKeys, jsprovision.ReadTerm, passIdle},
+				jsprovision.ReadTerm, jsapi.PassIdle},
+			{store.claims, "delivery", jetstream.AllKeys, jsprovision.ReadTerm, jsapi.PassIdle},
+			{store.objects, collectionKey, jetstream.AllKeys, jsprovision.ReadTerm, jsapi.PassIdle},
+			{store.status, encodeKey("node-a"), jetstream.AllKeys, jsprovision.ReadTerm, jsapi.PassIdle},
 		} {
 			if c.key != "" {
 				read, err := newLeaderReader(store.js, c.bucket)
@@ -494,7 +494,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 		carrying := func(bound int) time.Duration {
 			return jsprovision.ReadTerm + jsapi.Arrival(bound+kvHeaderBytes, pace)
 		}
-		raw := func(bound int) time.Duration { return passIdle + jsapi.Sending(bound+kvHeaderBytes, pace) }
+		raw := func(bound int) time.Duration { return jsapi.PassIdle + jsapi.Sending(bound+kvHeaderBytes, pace) }
 		digest := strings.Repeat("a", 64)
 		for _, c := range []struct {
 			key, keys  string // key "" for a filter no read names
@@ -514,20 +514,20 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 				deciding(coord.MaxHomeBoardRecordBytes), raw(coord.MaxHomeBoardRecordBytes)},
 			{coord.AssistantInstructionsKey("founder"), coord.AssistantInstructionsFilter(),
 				deciding(coord.MaxAssistantInstructionsRecordBytes), raw(coord.MaxAssistantInstructionsRecordBytes)},
-			{coord.AtlasWakeKey("sre", "entry"), coord.AtlasWakeFilter(), jsprovision.ReadTerm, passIdle},
+			{coord.AtlasWakeKey("sre", "entry"), coord.AtlasWakeFilter(), jsprovision.ReadTerm, jsapi.PassIdle},
 			{coord.DeviceSignInKey("codex"), coord.DocumentFilter(coord.DeviceSignInClass),
-				jsprovision.ReadTerm, passIdle},
+				jsprovision.ReadTerm, jsapi.PassIdle},
 			{coord.ModelCheckKey("anthropic"), coord.DocumentFilter(coord.ModelCheckClass),
 				deciding(coord.MaxModelCheckBytes), raw(coord.MaxModelCheckBytes)},
 			{coord.MCPGrantFamily.GrantKey("search"), coord.DocumentFilter(coord.MCPGrantClass),
 				deciding(coord.MaxOAuthGrantBytes), raw(coord.MaxOAuthGrantBytes)},
 			{coord.IntegrationGrantFamily.SignInKey("gitlab"), coord.DocumentFilter(coord.IntegrationSignInClass),
 				deciding(coord.MaxOAuthSignInBytes), raw(coord.MaxOAuthSignInBytes)},
-			{coord.GrantRequestKey("abcdefghij"), coord.GrantRequestFilter(), jsprovision.ReadTerm, passIdle},
+			{coord.GrantRequestKey("abcdefghij"), coord.GrantRequestFilter(), jsprovision.ReadTerm, jsapi.PassIdle},
 			// A BOOT'S READS AND LISTINGS keep the term and the pass's idle.
-			{coord.PositionKey("node-a"), coord.DocumentFilter(coord.PositionClass), jsprovision.ReadTerm, passIdle},
-			{coord.FloorKey("tracker"), coord.DocumentFilter(coord.FloorClass), jsprovision.ReadTerm, passIdle},
-			{coord.AdmissionKey("node-a"), coord.DocumentFilter(coord.AdmissionClass), jsprovision.ReadTerm, passIdle},
+			{coord.PositionKey("node-a"), coord.DocumentFilter(coord.PositionClass), jsprovision.ReadTerm, jsapi.PassIdle},
+			{coord.FloorKey("tracker"), coord.DocumentFilter(coord.FloorClass), jsprovision.ReadTerm, jsapi.PassIdle},
+			{coord.AdmissionKey("node-a"), coord.DocumentFilter(coord.AdmissionClass), jsprovision.ReadTerm, jsapi.PassIdle},
 			{"", jetstream.AllKeys, 0, raw(coord.MaxMCPListingBytes)},
 		} {
 			if c.key != "" {
@@ -629,11 +629,11 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			{store.atlasSources, coord.AtlasSourceMissesKey("acme"), coord.AtlasSourceMissesKey("acme"),
 				carrying(coord.MaxAtlasSourceMissesBytes), raw(coord.MaxAtlasSourceMissesBytes)},
 			{store.atlasSources, "", jetstream.AllKeys, 0, raw(coord.MaxAtlasSourceMissesBytes)},
-			{store.atlasRefresh, encodeKey("acme"), jetstream.AllKeys, jsprovision.ReadTerm, passIdle},
+			{store.atlasRefresh, encodeKey("acme"), jetstream.AllKeys, jsprovision.ReadTerm, jsapi.PassIdle},
 			{store.atlasCode, coord.AtlasCodeScanKey("github", ""), coord.AtlasCodeScanFilter("github"),
-				jsprovision.ReadTerm, passIdle},
+				jsprovision.ReadTerm, jsapi.PassIdle},
 			{store.atlasCode, coord.AtlasCodeScanKey(coord.AtlasCodeGitlet, turnID), jetstream.AllKeys,
-				jsprovision.ReadTerm, passIdle},
+				jsprovision.ReadTerm, jsapi.PassIdle},
 		} {
 			if c.key != "" {
 				read, err := newLeaderReader(store.js, c.bucket)
@@ -659,7 +659,7 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			term, idle time.Duration
 		}{
 			{coord.IntegrationStatusKey("gitlab"), coord.DocumentFilter(coord.IntegrationStatusClass),
-				jsprovision.ReadTerm, passIdle},
+				jsprovision.ReadTerm, jsapi.PassIdle},
 			{coord.IntegrationFindingsKey("gitlab"), coord.DocumentFilter(coord.IntegrationFindingsClass),
 				carrying(coord.MaxIntegrationFindingsBytes), raw(coord.MaxIntegrationFindingsBytes)},
 			{"", jetstream.AllKeys, 0, raw(coord.MaxIntegrationFindingsBytes)},
@@ -697,9 +697,9 @@ func TestEveryReadIsGivenTheCrossingOfItsClassBound(t *testing.T) {
 			}
 			for _, keys := range []string{coord.DocumentFilter(string(class)),
 				coord.DocumentFilter(string(class), "n1"), jetstream.AllKeys} {
-				if got := store.nodeStatus.(settledBucket).quiet(keys); got != passIdle {
+				if got := store.nodeStatus.(settledBucket).quiet(keys); got != jsapi.PassIdle {
 					t.Errorf("a pass over the node status bucket's %q %s is quiet after %v, want %v", keys,
-						reach, got, passIdle)
+						reach, got, jsapi.PassIdle)
 				}
 			}
 		}

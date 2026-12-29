@@ -225,8 +225,8 @@
 // ceiling across a link at the floor waits; on JetStream it is CREWLET_DLQ's
 // duplicate window, which stream.event_retention_hours must cover. DropDeadLetter
 // leaves the identity in the window on a running broker, so a keep inside it
-// keeps nothing, which is what a discard means. A listing reads headers only
-// from a replica; marks and bodies come from the leader. Across a leaf's link
+// keeps nothing, which is what a discard means. A listing reads headers only;
+// it, the marks and the bodies all come from the leader. Across a leaf's link
 // an entry may be too large for a read's JSON reply to cross (a leaf's server
 // closes its whole link on one past the transport, crewlet/crewlet#1031), so
 // it is found from its headers and read raw.
@@ -1186,11 +1186,11 @@ type EventQueue interface {
 	// it, each with its DropDeadLetter sequence, keep time, expiry and header:
 	// NEVER ITS BODY, which moves for no listing. Empty is a subject holding none.
 	//
-	// A COPY'S ANSWER, which may be BEHIND the broker's: it can miss an entry
-	// kept a moment ago or show one just dropped, never hide one the copy holds.
-	// A reader that must know its listing is current holds it to
-	// DeadLetterMarks (the broker's own): equal counts mean the subject as the
-	// broker holds it.
+	// NONE KEPT BEFORE THE CALL IS MISSING. One just dropped can still be shown,
+	// while a member of the broker is away, and the retention lets go of others
+	// as they are listed: a reader that must know its listing is current holds it
+	// to DeadLetterMarks, where equal counts mean the subject as the broker
+	// holds it.
 	DeadLettersOn(ctx context.Context, subject string) ([]Kept, error)
 
 	// DeadLetterFrame is the body the entry seq of subject was kept with,
