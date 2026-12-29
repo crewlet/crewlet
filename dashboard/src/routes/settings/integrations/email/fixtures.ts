@@ -76,6 +76,7 @@ export const server = (node: string, with_: Partial<EmailNode> = {}): EmailNode 
   state: "open",
   since: "2026-12-20T08:00:00Z",
   takes: true,
+  works: true,
   sends: true,
   address: ADDRESS,
   tests: tests(),
@@ -90,6 +91,7 @@ export const worker = (node: string, with_: Partial<EmailNode> = {}): EmailNode 
   carries: 1,
   state: "off",
   takes: false,
+  works: false,
   sends: false,
   tests: [test("boxes_25")],
   ...with_,
@@ -256,6 +258,7 @@ export const UNSET: EmailStatusAnswer = {
     server("node-a", {
       state: "off",
       takes: false,
+      works: false,
       sends: false,
       tests: [test("boxes_25")],
     }),
@@ -310,7 +313,13 @@ export const STOPPED: EmailStatusAnswer = {
   off: [{ why: "stopped", said: "Ana Ito stopped email." }],
   stop: STOP,
   nodes: [
-    server("node-a", { state: "off", takes: false, sends: false, tests: [test("boxes_25")] }),
+    server("node-a", {
+      state: "off",
+      takes: false,
+      works: false,
+      sends: false,
+      tests: [test("boxes_25")],
+    }),
     worker("node-b"),
   ],
 };

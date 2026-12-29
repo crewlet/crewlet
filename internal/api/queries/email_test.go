@@ -59,8 +59,8 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 		"node-a": {Carries: 1, State: coord.MailShut, Since: at, Address: "203.0.113.7", Tests: []coord.MailTest{
 			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry.", Asked: at}, {Name: "builds", Answer: coord.MailYes}}},
 		"node-b": nil,
-		"node-c": {Carries: 2, State: coord.MailOpen, Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo}}},
-		"node-d": {Carries: 2, State: coord.MailOpen, Sends: true, Tests: []coord.MailTest{{Name: "check_second_model", Answer: coord.MailNo}}},
+		"node-c": {Carries: 2, State: coord.MailOpen, Works: true, Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo}}},
+		"node-d": {Carries: 2, State: coord.MailShut, Works: true, Sends: true, Tests: []coord.MailTest{{Name: "check_second_model", Answer: coord.MailNo}}},
 	} {
 		roles := []string{"data", "mail"}
 		if mail == nil {
@@ -111,9 +111,9 @@ func TestTheStatusOfEmailSaysWhyThereIsNoneAndHowEachServerStands(t *testing.T) 
 		{Node: "node-a", Server: true, Said: true, Carries: 1, State: coord.MailShut, Since: at, Address: "203.0.113.7", Tests: []coord.MailTest{
 			{Name: "dns", Answer: coord.MailNo, Said: "Add the MX entry.", Asked: at}, {Name: "builds", Answer: coord.MailYes}}},
 		{Node: "node-b", State: coord.MailOff, Tests: []coord.MailTest{}},
-		{Node: "node-c", Server: true, Said: true, Carries: 2, State: coord.MailOpen, Takes: true,
+		{Node: "node-c", Server: true, Said: true, Carries: 2, State: coord.MailOpen, Takes: true, Works: true,
 			Tests: []coord.MailTest{{Name: "dns", Answer: coord.MailNo}}},
-		{Node: "node-d", Server: true, Said: true, Carries: 2, State: coord.MailOpen, Sends: true,
+		{Node: "node-d", Server: true, Said: true, Carries: 2, State: coord.MailShut, Works: true, Sends: true,
 			Tests: []coord.MailTest{{Name: "check_second_model", Answer: coord.MailNo}}},
 	}
 	if !reflect.DeepEqual(got.Nodes, want) {

@@ -262,7 +262,7 @@ export function serverLines(nodes: readonly EmailNode[]): ServerLine[] {
     .filter((n) => n.server && n.said)
     .map((n) => {
       const past = led.length > 0 && answerOf(n, EMAIL_ADDRESS_TEST) === "no";
-      const aside = past && !n.takes && !n.sends;
+      const aside = past && !n.works;
       const door = Object.hasOwn(DOOR_WORDS, n.state)
         ? DOOR_WORDS[n.state]
         : ({ label: humanize(n.state), tone: "neutral" } as const);

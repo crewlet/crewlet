@@ -3,6 +3,7 @@ package executordomain
 import (
 	"slices"
 
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/redact"
 )
 
@@ -42,6 +43,30 @@ func (s Session) Redacted() Session {
 	// THE ROW SAYS WHETHER IT KEEPS A SUMMARY ([Session.Summary]), never the
 	// end's name of one, which a release outlives.
 	ending.Summary = nil
+	s.Ending = &ending
+	return s
+}
+
+// WithoutEmailWords is the row for a reader who may not read the emails its turn held ([Session.Emails]): what it
+// was asked and all that its model, its box and people said of it are left out, and of why it failed the first line
+// stays ([types.ReasonLine]). How it ended, when, and what is kept of it stay too.
+func (s Session) WithoutEmailWords() Session {
+	s.AskExcerpt, s.HarnessVersion, s.ShedPlans = "", "", nil
+	if s.Ending == nil {
+		return s
+	}
+	ending := *s.Ending
+	ending.CompletedWork, ending.BlockedOn, ending.StopReason = "", "", ""
+	ending.Failure = types.ReasonLine(ending.Failure)
+	if ending.Unkept != nil {
+		unkept := *ending.Unkept
+		unkept.Reason = types.ReasonLine(unkept.Reason)
+		ending.Unkept = &unkept
+	}
+	ending.NotContinued = slices.Clone(ending.NotContinued)
+	for i := range ending.NotContinued {
+		ending.NotContinued[i].Detail = types.ReasonLine(ending.NotContinued[i].Detail)
+	}
 	s.Ending = &ending
 	return s
 }

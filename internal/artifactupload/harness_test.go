@@ -312,6 +312,7 @@ func newHarness(t *testing.T, o options) *harness {
 		h.backend = h.fillable
 	case o.s3:
 		h.bucket = s3fake.Start(t, "files")
+		h.bucket.IgnoreChecksums() // so that each file comes through the engine, whose own put is what these cases are about
 		b, err := s3obj.Open(t.Context(), s3obj.Config{
 			Endpoint: h.bucket.URL, Region: "us-east-1", Bucket: "files", PathStyle: true,
 			AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret",
@@ -323,7 +324,7 @@ func newHarness(t *testing.T, o options) *harness {
 	}
 	store, err := objstore.NewStoreAt(h.backend, h.clock.Now)
 	if o.left != nil {
-		store, err = objstore.NewStoreKept(leaving{h.backend, o.left}, h.clock.Now)
+		store, err = objstore.NewStoreKept(leaving{Backend: h.backend, left: o.left}, h.clock.Now)
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -360,9 +361,6 @@ func newHarness(t *testing.T, o options) *harness {
 		Hosts: lint.DefaultAllowlist(), Runtimes: runtimes, Kits: kits, Meter: h.meter, Objectives: h.judged,
 		Now: h.clock.Now, Clock: fleettime.New(h.clock.Now, nil),
 	}
-	if o.presign {
-		deps.Presign = store
-	}
 	if o.loseAnswer || o.loseRequest || o.loseCreate || o.loseAsset {
 		deps.Writes = &losingWrites{Writes: h.domain.writer, publishes: o.loseAnswer || o.loseRequest,
 			lands: o.loseAnswer, creates: o.loseCreate, assets: o.loseAsset}
@@ -388,9 +386,6 @@ func (h *harness) node(objects *objstore.Store, res artifactupload.Reservations)
 	h.t.Helper()
 	deps := h.deps
 	deps.Objects, deps.Reservations = objects, res
-	if deps.Presign != nil {
-		deps.Presign = objects
-	}
 	svc, err := artifactupload.New(deps)
 	if err != nil {
 		h.t.Fatal(err)
@@ -965,13 +960,16 @@ func (f *fillableBackend) Put(ctx context.Context, name string, r io.Reader, m o
 }
 
 // leaving is an object store's backend that the company's files may have been
-// moved out of ([options.left]).
+// moved out of ([options.left]), or that this node doesn't reach.
 type leaving struct {
 	objstore.Backend
 	left func() error
+	shut error
 }
 
-func (l leaving) Kept() objstore.Kept { return objstore.Kept{In: objstore.Place{Backend: l.Backend}} }
+func (l leaving) Kept() objstore.Kept {
+	return objstore.Kept{In: objstore.Place{Backend: l.Backend, Shut: l.shut}}
+}
 
 func (l leaving) Putting() (objstore.Place, func()) { return l.Kept().In, func() {} }
 

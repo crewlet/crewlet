@@ -276,10 +276,14 @@ func TestCopiesThatAStrangerSendsOnHoldUpNobody(t *testing.T) {
 // TestAnotherReturnAddressMakesNoCopy: a listed system or a help desk has each email go back to
 // an address of its own if it can't be delivered, as one does that somebody sends on, and signs few
 // lines. A server that its domain lists brought it all the same. So two notices with the same words
-// on one day are two, the check hears of nothing odd, and their network is known from the first on.
+// on one day are two, the check hears of nothing odd, and the network of the listed one is known from
+// the first on.
 func TestAnotherReturnAddressMakesNoCopy(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ at, to string }{{listed, bills}, {"customer.example", "maya"}} {
+	for _, c := range []struct {
+		at, to string
+		known  bool
+	}{{listed, bills, true}, {"customer.example", "maya", false}} {
 		w := realWorld(t)
 		w.txt[listed+"."] = "v=spf1 ip4:" + tom.String() + " -all"
 		w.standing(func(s *email.Standing) { s.New = false }) // an agent has answered the help desk
@@ -293,8 +297,8 @@ func TestAnotherReturnAddressMakesNoCopy(t *testing.T) {
 					"MIME-Version: 1.0", "Content-Type: text/plain", "", "The backup failed.", ""}, "\r\n"))),
 			})
 			w.hears(smtptalk.Answer{Code: result.Code, Text: result.Text}, Accepted)
-			if !d.places.known[email.NetworkOf(tom).Near] {
-				t.Errorf("%s has written, and its network isn't known", c.at)
+			if known := d.places.known[email.NetworkOf(tom).Near]; known != c.known {
+				t.Errorf("%s has written, and its network is known: %v", c.at, known)
 			}
 		}
 		if n := len(w.has()); n != 2 {
@@ -406,6 +410,7 @@ func TestAColleagueWritesToMoreThanOne(t *testing.T) {
 		{"behind as many as can be read", behind(len(others) - 1), []string{maya}, ""},
 		{"behind more than can be read", behind(len(others)), []string{maya}, email.DoubtUnread},
 		{"beside an address that is none", "scanner@fileserver, " + maya, []string{maya}, email.DoubtUnread},
+		{"by a program that forgets the quotes", maya + " <" + maya + ">", []string{maya}, ""},
 	} {
 		w := realWorld(t)
 		w.txt["example.com."] = "v=spf1 ip4:" + tom.String() + " -all"
@@ -450,6 +455,143 @@ func TestTheCheckHearsOfACopy(t *testing.T) {
 		w.hears(smtptalk.Answer{Code: result.Code, Text: result.Text}, Accepted)
 		if got := w.checked[0].Facts; !slices.Equal(got, []email.Fact{{Name: c.want}}) {
 			t.Errorf("%s: the check is told %q, want %q", c.what, got, c.want)
+		}
+	}
+}
+
+// TestNobodyIsAnsweredForWhatTheyNeverSentHere: whoever has an email of somebody's can bring it here, and
+// its signature holds. The book is told where nothing shows that its writer sent it, and then he hears
+// nothing of it. At postmaster too one that the check stops is refused, so that the server that brought
+// it says so to whoever sent it on. Who writes to postmaster by name is heard as ever.
+func TestNobodyIsAnsweredForWhatTheyNeverSentHere(t *testing.T) {
+	t.Parallel()
+	const toms, danas, eves, help = "tom@customer.example", "dana@example.com", "eve@evil.example", "help@example.com"
+	hers := []string{"From: " + danas, "To: " + eves}
+	list := make([]string, mailread.MaxRecipients+1)
+	for i := range list {
+		list[i] = fmt.Sprintf("n%d@example.org", i)
+	}
+	all := strings.Join(list, ",\r\n ")
+	onTop := func(line string) func(string) string {
+		return func(signed string) string { return line + "\r\n" + signed }
+	}
+	signed := []string{"From", "To", "Subject", "Date", "Message-ID"}
+	noTo := []string{"From", "Subject", "Date", "Message-ID"}
+	for _, c := range []struct {
+		what    string
+		client  netip.Addr
+		returns string
+		at      string // the address here that it is brought to
+		lines   []string
+		over    []string
+		change  func(signed string) string
+		word    email.Word
+		want    Outcome
+		stray   bool
+		doubt   email.Doubt
+		states  []email.State // of what the book has then
+	}{
+		{"to Eve, who brings it", eve, eves, "maya", []string{"From: " + toms, "To: " + eves}, signed, nil,
+			email.WordFine, Accepted, true, "", []email.State{email.StateAccepted}},
+		{"to Eve, sent on by a server that his domain lists", tom, "eve@customer.example", "maya", []string{"From: " + toms, "To: " + eves}, signed, nil,
+			email.WordFine, Accepted, true, "", []email.State{email.StateAccepted}},
+		{"to Ann, with an agent on Bcc", tom, toms, "maya", []string{"From: " + toms, "To: ann@customer.example"}, signed, nil,
+			email.WordFine, Accepted, false, "", []email.State{email.StateAccepted}},
+		{"to an address of the company's that sends it on, by a service that doesn't sign that", eve, eves, "maya",
+			[]string{"From: " + toms, "To: " + help}, noTo, nil, email.WordFine, Accepted, false, "", []email.State{email.StateAccepted}},
+		{"to more than anybody reads here", eve, eves, "maya", []string{"From: " + toms, "To: " + all}, signed, nil,
+			email.WordFine, Accepted, false, "", []email.State{email.StateAccepted}},
+		{"to Eve, who put as many on top of it", eve, eves, "maya", []string{"From: " + toms, "To: " + eves}, signed, onTop("Cc: " + all),
+			email.WordFine, Accepted, true, "", []email.State{email.StateAccepted}},
+
+		{"to Eve, with a program", eve, eves, "maya",
+			[]string{"From: " + toms, "To: " + eves, "Content-Disposition: attachment; filename=invoice.exe"}, signed, nil,
+			"", Program, true, "", []email.State{email.StateRefused}},
+		{"to Eve, stopped at postmaster", eve, eves, "postmaster", []string{"From: " + toms, "To: " + eves}, signed, nil,
+			email.WordSpam, Stopped, true, "", []email.State{email.StateRefused}},
+		{"to Eve, stopped at abuse", tom, "eve@customer.example", "abuse", []string{"From: " + toms, "To: " + eves}, signed, nil,
+			email.WordSpam, Stopped, true, "", []email.State{email.StateRefused}},
+		{"to postmaster, stopped", tom, toms, "postmaster", []string{"From: " + toms, "To: postmaster@" + domain}, signed, nil,
+			email.WordSpam, Held, false, "", []email.State{email.StateHeld, email.StateWaiting}},
+		{"to postmaster, sent on and stopped", eve, eves, "postmaster", []string{"From: " + toms, "To: postmaster@" + domain}, signed, nil,
+			email.WordSpam, Held, false, "", []email.State{email.StateHeld, email.StateWaiting}},
+
+		// Why it isn't a colleague's for this agent now is another question than whether they sent it here.
+		{"of a colleague to a colleague, sent on", tom, "omar@example.com", "maya", []string{"From: " + danas, "To: omar@example.com"}, signed, nil,
+			email.WordFine, Accepted, false, email.DoubtReturn, []email.State{email.StateAccepted}},
+		{"of a colleague to Eve, sent on", tom, "omar@example.com", "maya", hers, signed, nil,
+			email.WordFine, Accepted, true, email.DoubtReturn, []email.State{email.StateAccepted}},
+		{"of a colleague to Eve, with an agent on Bcc", tom, danas, "maya", hers, signed, nil,
+			email.WordFine, Accepted, false, email.DoubtReceiver, []email.State{email.StateAccepted}},
+		// Nobody answers a system, and its notices have a day of their own.
+		{"of a system to its customers", tom, "bounces+1@" + listed, bills, []string{"From: noreply@" + listed, "To: customers@" + listed}, signed, nil,
+			email.WordFine, Accepted, false, "", []email.State{email.StateAccepted}},
+	} {
+		t.Run(c.what, func(t *testing.T) {
+			t.Parallel()
+			w := realWorld(t)
+			w.word(c.word)
+			at := address(strings.TrimPrefix(c.lines[0], "From: ")).Domain()
+			w.txt[at+"."] = "v=spf1 ip4:" + tom.String() + " -all"
+			if at == "example.com" {
+				w.person = email.Party{Who: email.WhoPerson, Address: address(danas), Seat: "dana"}
+			}
+			text := w.signsFor(at, c.over...)(strings.Join(append(slices.Clone(c.lines), "Subject: Re: The contract",
+				"Date: "+time.Now().Format(time.RFC1123Z), "Message-ID: <1@"+at+">", "", "Yes, please cancel it.", ""), "\r\n"))
+			if c.change != nil {
+				text = c.change(text)
+			}
+			result := deliver(t, w.door(), c.client, smtptalk.Delivery{
+				Name: "mail." + at, From: address(c.returns), To: address(c.at + "@" + domain), Message: strings.NewReader(text),
+			})
+			w.hears(smtptalk.Answer{Code: result.Code, Text: result.Text}, c.want)
+			if c.want == Stopped && !strings.Contains(result.Text, contact) {
+				t.Errorf("whoever brought it hears %q, which doesn't say where to turn", result.Text)
+			}
+			if a := w.taken()[0]; a.Stray != c.stray || a.Writer.Doubt != c.doubt {
+				t.Errorf("the book is told that nothing shows it was sent here: %v, want %v, and the doubt %q, want %q",
+					a.Stray, c.stray, a.Writer.Doubt, c.doubt)
+			}
+			for _, asked := range w.checked { // which none is about what a rule turns away
+				if wants := !c.stray && (c.at == "postmaster" || c.at == "abuse"); asked.Postmaster != wants {
+					t.Errorf("the models are told that it was written to the postmaster: %v, want %v", asked.Postmaster, wants)
+				}
+			}
+			var states []email.State
+			for _, m := range w.has() {
+				if states = append(states, m.State); m.Stray != c.stray {
+					t.Errorf("the book has %+v", m)
+				}
+			}
+			if slices.Sort(states); !slices.Equal(states, c.states) { // two that came to be at one moment have no order
+				t.Errorf("the book has emails that are %v, want %v", states, c.states)
+			}
+		})
+	}
+}
+
+// TestWhoeverGetsAnEmailDoesNotChooseWhomItNames: Eve has Tom answer her, so she chooses the name and the
+// address that his program puts into To. What no program can read there doesn't say that he wrote to the
+// company, and neither does a name of hers. An address of the company's that such a line ends in does.
+func TestWhoeverGetsAnEmailDoesNotChooseWhomItNames(t *testing.T) {
+	t.Parallel()
+	for line, stray := range map[string]bool{
+		"eve@evil.example <eve@evil.example>": true, "Eve, Adam <eve@evil.example>": true, "eve.@evil.example": true,
+		`"eve x"@evil.example`: true, "eve@mail_1.evil.example": true, "eve@[94.1.2.3]": true, "eve@localhost": true,
+		"Eve <eve@evil.example>; Ann <ann@customer.example>": true, "<Undisclosed-Recipient:;>": true, "undisclosed recipients": true,
+		"help@example.com <eve@evil.example>": true, "<help@example.com> <eve@evil.example>": true,
+
+		"help@example.com <help@example.com>": false, "Help, Desk <help@example.com>": false,
+	} {
+		w := realWorld(t)
+		text := w.signs("From", "To", "Subject", "Date", "Message-ID")(strings.Join([]string{"From: tom@customer.example", "To: " + line,
+			"Subject: Re: The contract", "Date: " + time.Now().Format(time.RFC1123Z), "Message-ID: <1@customer.example>", "", "Yes, please cancel it.", ""}, "\r\n"))
+		result := deliver(t, w.door(), eve, smtptalk.Delivery{
+			Name: "mail.evil.example", From: address("eve@evil.example"), To: address("maya@" + domain), Message: strings.NewReader(text),
+		})
+		w.hears(smtptalk.Answer{Code: result.Code, Text: result.Text}, Accepted)
+		if got := w.taken()[0].Stray; got != stray {
+			t.Errorf("to %s: that nothing shows it was sent here is %v, want %v", line, got, stray)
 		}
 	}
 }
@@ -501,6 +643,31 @@ func TestAnAlteredCopyDecidesNothingForTheEmail(t *testing.T) {
 		if n := w.times("in"); n != 1 {
 			t.Errorf("behind a copy with %s the models were asked %d times", c.what, n)
 		}
+	}
+}
+
+// TestACopyDecidesNothingForWhoWritesToPostmaster: Tom writes to Ann with postmaster on Bcc, and his server
+// hears "later". Somebody at his domain sends the same email on, and that one is stopped. Tom's own is held
+// all the same, and he hears a word.
+func TestACopyDecidesNothingForWhoWritesToPostmaster(t *testing.T) {
+	t.Parallel()
+	const toms = "tom@customer.example"
+	w := realWorld(t)
+	d, text := w.door(), w.signs("From", "To", "Subject", "Date", "Message-ID")(strings.Join([]string{"From: " + toms, "To: ann@customer.example",
+		"Subject: Re: The contract", "Date: " + time.Now().Format(time.RFC1123Z), "Message-ID: <1@customer.example>", "", "Yes, please cancel it.", ""}, "\r\n"))
+	for _, c := range []struct {
+		from string
+		word email.Word
+		want Outcome
+	}{{toms, "", LaterWord}, {"eve@customer.example", email.WordSpam, Stopped}, {toms, email.WordSpam, Held}} {
+		w.word(c.word)
+		result := deliver(t, d, tom, smtptalk.Delivery{
+			Name: "mail.customer.example", From: address(c.from), To: address("postmaster@" + domain), Message: strings.NewReader(text),
+		})
+		w.hears(smtptalk.Answer{Code: result.Code, Text: result.Text}, c.want)
+	}
+	if !slices.ContainsFunc(w.has(), func(m email.Message) bool { return m.Kind == email.KindSentence }) {
+		t.Error("whoever wrote to postmaster hears nothing")
 	}
 }
 

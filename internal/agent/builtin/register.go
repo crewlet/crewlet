@@ -1,7 +1,6 @@
 package builtin
 
 import (
-	"context"
 	"fmt"
 	"slices"
 
@@ -47,18 +46,14 @@ type Deps struct {
 	// reads, so none disagrees about scope, exclusions or credentials.
 	Knowledge KnowledgeSearcher
 
-	// GrantHeld reads whether the engine's grant to a seat on an access lane
-	// is in place, as the seat access ledger observed it; known is false where
-	// the ledger cannot be read. Nil knows nothing.
-	GrantHeld func(ctx context.Context, handle, lane string) (held, known bool)
-
 	// Pages is Doclet. Both halves nil omits all five tools, as a company
-	// running Confluence has.
+	// whose wiki is a connected app has.
 	Pages PageDeps
 
 	// Work is Worklet. Both halves nil omits every one of its tools, as a
-	// company running Jira has: a seat offered a tracker tool for a tracker
-	// the company does not run would reach for it and fail at the call.
+	// company whose tracker is a connected app has: a seat offered a tracker
+	// tool for a tracker the company does not run would reach for it and fail
+	// at the call.
 	Work WorkDeps
 
 	// Artifacts are the artifacts tools' dependencies; ArtifactData are the
@@ -126,6 +121,10 @@ type Deps struct {
 	// omits its tools.
 	Email EmailDeps
 
+	// Emails is what every tool that reads the seat's past asks about the emails in it, and where a
+	// run says that it holds some (emailsight.go). [Register] sets its requesters.
+	Emails EmailPast
+
 	// Withdraw is withdraw_ask's resolver and run desk (ADR-0111); its tracker
 	// reads and writes are [Deps.Work]'s, set by [Register].
 	Withdraw WithdrawDeps
@@ -176,10 +175,11 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 	// else than the gate did.
 	if deps.Requesters != nil {
 		deps.Artifacts.Requesters, deps.Code.Requesters = deps.Requesters, deps.Requesters
-		deps.Health.Requesters, deps.Email.Requesters = deps.Requesters, deps.Requesters
+		deps.Health.Requesters = deps.Requesters
 	}
 
-	deps.Email.SaidSince = deps.SaidSince
+	deps.Emails.Requesters, deps.Emails.Said = deps.Requesters, deps.SaidSince
+	deps.Email.Past = deps.Emails
 	deps.Work.entries = atlasReader{deps: deps.Atlas, code: deps.Code, authorize: deps.Authorize}
 
 	withdraw := deps.Withdraw
@@ -191,14 +191,15 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 		{&lookupColleague{env: deps.Env}, true},
 		// THE SEAT'S OWN SESSIONS, all three parts or neither: missing any one,
 		// neither tool can answer a call. See sessions.go.
-		{&listSessions{deps: deps.Sessions}, deps.Sessions.serves()},
-		{&readSession{deps: deps.Sessions, within: SessionReadWithin}, deps.Sessions.serves()},
+		{&listSessions{deps: deps.Sessions, past: deps.Emails}, deps.Sessions.serves()},
+		{&readSession{deps: deps.Sessions, past: deps.Emails, within: SessionReadWithin}, deps.Sessions.serves()},
 		// AND ITS OWN FOLLOW-UPS (ADR-0212), the cancel a person's tool too.
-		{&scheduleFollowUp{deps: deps.FollowUps, requesters: deps.Requesters, said: deps.SaidSince}, deps.FollowUps.serves()},
-		{&listFollowUps{deps: deps.FollowUps}, deps.FollowUps.serves()},
+		{&scheduleFollowUp{deps: deps.FollowUps, requesters: deps.Requesters, said: deps.SaidSince, past: deps.Emails},
+			deps.FollowUps.serves()},
+		{&listFollowUps{deps: deps.FollowUps, past: deps.Emails}, deps.FollowUps.serves()},
 		{&cancelFollowUp{deps: deps.FollowUps.cancelDeps(), authorize: deps.Authorize}, deps.FollowUps.serves()},
 		{&loadToolSkill{skills: deps.ToolSkills, events: deps.Events}, deps.ToolSkills != nil},
-		{&searchKnowledge{search: deps.Knowledge, events: deps.Events, granted: deps.GrantHeld},
+		{&searchKnowledge{search: deps.Knowledge, events: deps.Events},
 			deps.Knowledge != nil},
 		{&listWorkItems{deps: deps.Work}, deps.Work.Reader != nil},
 		{&getWorkItem{deps: deps.Work}, deps.Work.Reader != nil},

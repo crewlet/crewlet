@@ -24,17 +24,16 @@ import (
 )
 
 // THE SESSION TOOLS: a seat's executor lists and reads its own seat's other
-// executor sessions (ADR-0073, "A seat reads its own sessions").
+// executor sessions (ADR-0073, "A seat reads its own sessions"), whoever the
+// reading turn acts for. Neither takes a seat: both read the bound turn's
+// ([turnctx.Turn.Handle]), so another seat's turn id is answered as one nobody has.
 //
-// Neither takes a seat: both read the bound turn's ([turnctx.Turn.Handle]),
-// which the tool bridge sets whatever the request carried, so another seat's
-// turn id reads a row that does not exist and is answered as one nobody has.
-// The seat reads them whoever the reading turn acts for.
-// Each call is one linearizable read of the executor log at the seat's level,
-// which executordomain.LinearizableReadsPerSeatDay counts. A read writes no
-// record and no hold: a hold would be a write a model originates, and would keep
-// the seat's budget from releasing for its own next capture. A session released
-// while read is said as released (internal/executorread).
+// SO IS ONE THAT HOLDS EMAILS THE TURN MAY NOT SEE ([EmailSightOf]): a session has
+// them word for word. What a tool hands out of one the run then holds too
+// ([EmailPast.hold]), or one detour would undo that. Each call is one linearizable
+// read, which executordomain.LinearizableReadsPerSeatDay counts. It writes no hold: a
+// model would originate that write, and it would keep the seat's budget from releasing
+// for its own next capture. A session released while read is said as released.
 
 // The tool wire names.
 const (
@@ -75,13 +74,29 @@ func switchedOff(tool string) tools.Result {
 // SessionRows is the executor log's reads the session tools make, each at the
 // level asked (estate.ExecutorReads). Over the domain's own types, so the row
 // stays one shape.
+//
+// EACH NAMES WHICH EMAILS THE TURN SEES: the reads that name none are a person's, and
+// aren't here to be called by mistake.
 type SessionRows interface {
-	Sessions(ctx context.Context, handle, cursor string, limit int,
+	SeenSessions(ctx context.Context, handle, cursor string, limit int, sight executorkeep.EmailSight,
 		fresh statelog.Freshness) (executordomain.Page, error)
 	Search(ctx context.Context, handle string, ask executordomain.SessionSearch,
 		fresh statelog.Freshness) (executordomain.SearchPage, error)
-	Session(ctx context.Context, handle, turn string,
+	SeenSession(ctx context.Context, handle, turn string, sight executorkeep.EmailSight,
 		fresh statelog.Freshness) (executordomain.SessionRead, error)
+}
+
+// seenRows is the seat's rows as sight shows them, for the one reader of a kept session.
+type seenRows struct {
+	rows  SessionRows
+	sight executorkeep.EmailSight
+}
+
+var _ executorread.Rows = seenRows{}
+
+func (r seenRows) Session(ctx context.Context, handle, turn string,
+	fresh statelog.Freshness) (executordomain.SessionRead, error) {
+	return r.rows.SeenSession(ctx, handle, turn, r.sight, fresh)
 }
 
 // SessionReadWithin bounds one `read_session` call: the wait for a slot of the
@@ -315,7 +330,10 @@ func sizeWords(n int64) string {
 
 // listSessions lists the calling seat's own sessions, a page at a time, or
 // searches their words.
-type listSessions struct{ deps SessionDeps }
+type listSessions struct {
+	deps SessionDeps
+	past EmailPast
+}
 
 var _ tools.SeatCallable = (*listSessions)(nil)
 
@@ -362,6 +380,15 @@ type sessionsAnswer struct {
 	// Incomplete says the answering copy could not decode a record that may
 	// hold rows missing from the page.
 	Incomplete bool `json:"incomplete,omitempty"`
+
+	// emails is what the rows hold of the seat's emails, whose words a listed row has: what its run was
+	// asked, and how it ended.
+	emails executorkeep.EmailHeld
+}
+
+// show adds s to the page, as row.
+func (a *sessionsAnswer) show(row sessionRow, s executordomain.Session) {
+	a.Sessions, a.emails = append(a.Sessions, row), a.emails.With(s.Emails)
 }
 
 // What an incomplete page says, IN WORDS beside the flag: what a model is to do
@@ -396,17 +423,21 @@ func (t *listSessions) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if !t.deps.Keeps() {
 		return switchedOff(ListSessionsTool), nil
 	}
+	sight, refusal := t.past.sees(ctx, turn, ListSessionsTool)
+	if refusal != nil {
+		return *refusal, nil
+	}
 	limit := clampInt(argInt(args, "limit", listedSessionsDefault), 1, listedSessionsMax)
 	cursor := strings.TrimSpace(argString(args, "cursor"))
 	query := strings.TrimSpace(argString(args, "query"))
 	answer := sessionsAnswer{Sessions: []sessionRow{}}
 	if query == "" {
-		page, err := t.deps.Rows.Sessions(ctx, seat, cursor, limit, seatRead)
+		page, err := t.deps.Rows.SeenSessions(ctx, seat, cursor, limit, sight, seatRead)
 		if err != nil {
 			return sessionsFailure(ctx, err, false), nil
 		}
 		for _, s := range page.Sessions {
-			answer.Sessions = append(answer.Sessions, shownRow(s, turn, listedProseBytes))
+			answer.show(shownRow(s, turn, listedProseBytes), s)
 		}
 		answer.Next, answer.Incomplete = page.Next, !page.Complete
 		if answer.Incomplete {
@@ -419,14 +450,14 @@ func (t *listSessions) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 			"letters or digits."), nil
 	}
 	found, err := t.deps.Rows.Search(ctx, seat,
-		executordomain.SessionSearch{Query: query, Cursor: cursor, Limit: limit}, seatRead)
+		executordomain.SessionSearch{Query: query, Cursor: cursor, Limit: limit, Sight: sight}, seatRead)
 	if err != nil {
 		return sessionsFailure(ctx, err, true), nil
 	}
 	for _, hit := range found.Hits {
 		row := shownRow(hit.Session, turn, listedProseBytes)
 		row.Matched, row.Snippet = hit.Matched, hit.Snippet
-		answer.Sessions = append(answer.Sessions, row)
+		answer.show(row, hit.Session)
 	}
 	answer.Next, answer.Incomplete = found.Next, !found.Complete
 	answer.Searched = &sessionsSearched{Sessions: found.Scanned, ToTheEnd: found.Exhausted}
@@ -437,6 +468,9 @@ func (t *listSessions) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 // render answers a page with every row's words fenced, compact: the encoding
 // listedSessionsMax was sized by.
 func (t *listSessions) render(ctx context.Context, turn *turnctx.Turn, answer sessionsAnswer) (tools.Result, error) {
+	if refusal := t.past.hold(ctx, turn, answer.emails, ListSessionsTool); refusal != nil {
+		return *refusal, nil
+	}
 	read := newForeignRead(turn, turn.Handle())
 	for i, row := range answer.Sessions {
 		fenceRow(read, fieldPath{}.key("sessions").index(i), row)
@@ -522,6 +556,7 @@ func sessionsFailure(ctx context.Context, err error, searching bool) tools.Resul
 // transcript reads.
 type readSession struct {
 	deps SessionDeps
+	past EmailPast
 
 	// within bounds one call ([SessionReadWithin]).
 	within time.Duration
@@ -639,16 +674,23 @@ func (t *readSession) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return failed(ReadSessionTool + ": `plans` reads a session's plans whole: leave out `cursor`, " +
 			"`match` and `kinds`."), nil
 	}
+	sight, refusal := t.past.sees(ctx, turn, ReadSessionTool)
+	if refusal != nil {
+		return *refusal, nil
+	}
 	within, cancel := context.WithTimeout(ctx, t.within)
 	defer cancel()
 	page, err := executorread.Read(within, executorread.Ask{
 		Handle: seat, Turn: turnID, Cursor: cursor, Fresh: seatRead,
 		By: executor.ReadBySeat, Filter: filter, Plans: plans,
-	}, executorread.Source{Rows: t.deps.Rows, Objects: t.deps.Objects})
+	}, executorread.Source{Rows: seenRows{rows: t.deps.Rows, sight: sight}, Objects: t.deps.Objects})
 	if err != nil {
 		// THIS CALL'S OWN BOUND, with its caller still waiting.
 		bounded := within.Err() != nil && ctx.Err() == nil
 		return t.failure(ctx, turnID, page, err, bounded), nil
+	}
+	if refusal := t.past.hold(ctx, turn, page.Read.Session.Emails, ReadSessionTool); refusal != nil {
+		return *refusal, nil
 	}
 	if plans {
 		return t.renderPlans(ctx, turn, turnID, page)

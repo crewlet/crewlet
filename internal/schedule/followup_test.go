@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -145,6 +146,7 @@ func TestAOneShotFollowUpFiresOnceIntoItsSeatsInbox(t *testing.T) {
 	t.Parallel()
 	book := &followUpBook{}
 	f := followUpOf("qa", tickAt(9, 0, 0), "chat:C1/1700000000.000100")
+	f.Emails = executorkeep.EmailOfMany
 	book.put(f)
 	h := build(t, seatOnlyOrg(), withBook(book))
 	if got := h.tick(tickAt(8, 59, 30)); got != 0 {
@@ -163,6 +165,11 @@ func TestAOneShotFollowUpFiresOnceIntoItsSeatsInbox(t *testing.T) {
 		fu.WorkItem == nil || *fu.WorkItem != *f.WorkItem || fu.Asked != f.Asked ||
 		wake.Schedule != "" || wake.Description != "" || !wake.ScheduledAt.Equal(f.At) {
 		t.Errorf("the wake carries %+v (follow-up %+v)", wake, wake.FollowUp)
+	}
+	// ITS TASK CAN REPEAT AN EMAIL: the event says so to whoever reads it, and the fire to the turn that it wakes.
+	if ev := tasks[0].ev; ev.Emails != f.Emails || wake.FollowUp == nil || wake.FollowUp.Emails != f.Emails {
+		t.Errorf("the wake says that it holds %q of the seat's emails, and its fire %+v; want %q of both",
+			ev.Emails, wake.FollowUp, f.Emails)
 	}
 	if got := notify.KeyOf(tasks[0].ev); got != notify.FollowUpPartition(f.ID.String()) {
 		t.Errorf("the wake's partition is %q, want the follow-up's own", got)

@@ -37,11 +37,12 @@ var contentKeys = []string{
 
 // contentFields are struct fields holding content or a credential, flagged
 // when a collected line's value ends in one (`msg.Body`, not `msg.Body.Len`).
+// `words` is what a model said beside a closed decision (internal/engine).
 var contentFields = []string{
 	"AccessToken", "APIKey", "AdminToken", "Body", "BotToken", "ClientSecret", "Content",
 	"Contents", "Excerpt", "Password", "PrivateKey", "Prompt", "Prompts", "RefreshToken",
 	"Reply", "Secret", "SigningSecret", "Snippet", "Stderr", "Stdout", "Summary", "Text",
-	"Token", "Transcript", "WebhookSecret",
+	"Token", "Transcript", "WebhookSecret", "words",
 }
 
 // recordKeys are what a record writes itself, once.
@@ -68,6 +69,7 @@ func TestNoCollectedLineCarriesCompanyContent(t *testing.T) {
 		`package p; func f() { l := log.With("token", c.Token); _ = l }`:             {"content field"},
 		`package p; func f() { log.Error("x", slog.Group("g", "output", out)) }`:     {"content key"},
 		`package p; func f() { log.Info("x", "content", string(file.Contents)) }`:    {"content field", "content key"},
+		`package p; func f() { log.Info("x", "reason", got.words) }`:                 {"content field"},
 		`package p; func f() { log.Debug("x", "body", m.Body, "prompt", p) }`:        nil,
 		`package p; func f() { log.DebugContext(ctx, "x", "response", text) }`:       nil,
 		`package p; func f() { log.Log(ctx, slog.LevelDebug, "x", "text", t) }`:      nil,

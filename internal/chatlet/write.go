@@ -75,7 +75,7 @@ type Store struct {
 
 	// defaultPrivate resolves a create that states no visibility. See
 	// [Options.DefaultPrivate].
-	defaultPrivate bool
+	defaultPrivate func() bool
 }
 
 // Roster is what the write path asks about the company the rooms belong to.
@@ -135,10 +135,10 @@ type Options struct {
 	Now func() time.Time
 
 	// DefaultPrivate is what a create that states NO visibility resolves
-	// to: true makes such a room private, false public. A plain bool so
-	// this package needs no config dependency; its zero value is the
-	// documented default (public).
-	DefaultPrivate bool
+	// to: true makes such a room private, false public. READ PER CREATE, since
+	// a store outlives the revision it was built under. Nil is the documented
+	// default (public).
+	DefaultPrivate func() bool
 }
 
 // NewStore builds the company's chat over its own log.
@@ -533,7 +533,7 @@ func (s *Store) CreateChannel(ctx context.Context, actor Actor, in NewChannel) (
 	kind := in.Kind
 	if kind == "" {
 		kind = KindPublic
-		if s.defaultPrivate {
+		if s.defaultPrivate != nil && s.defaultPrivate() {
 			kind = KindPrivate
 		}
 	}

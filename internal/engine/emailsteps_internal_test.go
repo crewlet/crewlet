@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -34,6 +35,7 @@ import (
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/providers/llm"
 	"github.com/crewlet/crewlet/internal/providers/llm/fleet"
 	"github.com/crewlet/crewlet/internal/providers/llm/llmtest"
@@ -259,6 +261,9 @@ func (o *otherServers) arrives(d smtptalk.Delivery, message string) {
 	o.messages, o.envelopes = append(o.messages, message), append(o.envelopes, d)
 	if words == "" || words != theSentence && !let {
 		o.unlooked = append(o.unlooked, words)
+	}
+	if words == theSentence && !strings.Contains(message, "\r\nSubject: Your email to Acme\r\n") {
+		o.unlooked = append(o.unlooked, "a sentence under somebody else's subject")
 	}
 }
 
@@ -939,8 +944,13 @@ func deathCases() map[string]deathCase {
 			})},
 	}
 	// ONE STEP AFTER THE OTHER, or the two lanes would race for it, and each run would be another.
-	all["the sentence is faster than its delivery"] = deathCase{ends: email.StateDropped, sentence: 1, held: true,
-		each: bothOf(once(stands(false, email.StateWaiting), aDayLater), once(stands(true, email.StateWaiting), fits))}
+	putOff := func(w *wayOut) bool {
+		return slices.ContainsFunc(slices.Collect(maps.Values(w.changes.rows(w.Context()))), func(m email.Message) bool {
+			return !m.Out && m.Late && m.Due.After(w.shared.now()) //fixedwait:stated against the book's own clock, which a test sets
+		})
+	}
+	all["its day is over before it can go"] = deathCase{ends: email.StateDelivered, ours: 1, held: true,
+		each: bothOf(once(stands(false, email.StateWaiting), aDayLater), once(putOff, fits))}
 	for name, c := range map[string]struct {
 		deathCase
 		then func(w *wayOut)
@@ -1430,8 +1440,8 @@ func TestNoStepOutlastsItsClaim(t *testing.T) {
 // two programs would answer each other without end. Nobody wrote it, so it is made as it leaves:
 // after a change of the domain it is from the new one.
 //
-// Mutation: sign it for the domain that was written to, give it a return address, or leave a
-// part of the company out.
+// Mutation: sign it for the domain that was written to, give it a return address or the subject that it
+// answers, or leave a part of the company out.
 func TestTheFixedSentenceIsMadeAsItLeaves(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1458,7 +1468,8 @@ func TestTheFixedSentenceIsMadeAsItLeaves(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, line := range []string{"DKIM-Signature: ", "d=agents.example.net;", fmt.Sprintf("From: %q <%s>", name, from), "Auto-Submitted: auto-replied"} {
+			for _, line := range []string{"DKIM-Signature: ", "d=agents.example.net;", fmt.Sprintf("From: %q <%s>", name, from), "Auto-Submitted: auto-replied",
+				"\nSubject: Your email to Acme\r\n", "\nIn-Reply-To: <"} {
 				if !strings.Contains(head, line) {
 					t.Errorf("the sentence of %s has no %q: %s", from, line, head)
 				}
@@ -1546,21 +1557,27 @@ func TestWhoHasLeftGetsNothingMore(t *testing.T) {
 
 // WHAT NOBODY CAN READ IS CLAIMED BY NOBODY, since no server gets further than a claim of it, and
 // the first one of an answer ends the promise to whoever wrote. Once its file is back it leaves.
-// Where it stays away for a day it goes no further, whoever wrote has the fixed sentence by then, and
-// an agent whose email nobody waits for hears why. THE DAY BEGINS WITH THE SERVER: one that starts,
-// or whose email was off, gives up nothing at once. A store that is only away ends no email.
 //
-// Mutation: claim before the reading, count from when it was due, or give up for whatever fails.
+// WHOEVER WROTE HAS WAITED LONG ENOUGH AFTER HIS DAY: as soon as a server has failed at his answer for
+// an hour he gets the fixed sentence, whatever fails, also from a server that has started since. What
+// nobody waits for goes no further after a day, and its agent hears why. THAT DAY BEGINS WITH THE SERVER:
+// one that starts, or whose email was off, gives up nothing at once. A store or accounts that are only
+// away end no such email.
+//
+// Mutation: claim before the reading, count from when it was due, give up what nobody waits for though a
+// store is only away, or have whoever wrote wait for as long, for what is away to come back, or not at all.
 func TestWhatNobodyCanReadIsGivenUpAfterADay(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		checked, back, away bool
+		checked, back  bool
+		away, accounts bool // whether it is the store or the accounts that can't be read, and only for now
 	}{
 		"before its check":            {},
 		"after its check":             {checked: true},
 		"it is back within the day":   {checked: true, back: true},
 		"the store is away, unlooked": {away: true},
 		"the store is away":           {checked: true, away: true},
+		"the accounts are away":       {checked: true, away: true, accounts: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1573,17 +1590,24 @@ func TestWhatNobodyCanReadIsGivenUpAfterADay(t *testing.T) {
 					}
 					return fmt.Errorf("its file is gone: %w", emaildomain.ErrUnreadable)
 				}
+				loses := func(e *Engine) {
+					if c.accounts {
+						e.email.people.(*scriptedAccounts).says("", "", errors.New("the accounts are away"))
+					} else {
+						w.changes.readsAs(lost)
+					}
+				}
 				if c.checked {
 					w.address.says(coord.MailNo)
 					w.sleeps(emailAgain)
 				} else {
-					w.changes.readsAs(lost)
+					loses(s.e)
 				}
-				s.takes(email.WhoOutsider, "maya")
+				wrote := s.takes(map[bool]email.Who{false: email.WhoOutsider, true: email.WhoPerson}[c.accounts], "maya")
 				w.turns()
 				asked, words := w.toDana("client-9.example")
 				if c.checked {
-					w.changes.readsAs(lost)
+					loses(s.e)
 					w.address.says(coord.MailYes)
 				}
 				w.changes.since()
@@ -1605,6 +1629,28 @@ func TestWhatNobodyCanReadIsGivenUpAfterADay(t *testing.T) {
 					}
 					return
 				}
+
+				// hears lets d pass, and holds how often whoever wrote has heard the sentence by then.
+				hears := func(d time.Duration, sentences int) {
+					t.Helper()
+					w.bookPasses(d)
+					if m, got := s.message(wrote), w.outside.has(theSentence); got != sentences || m.AnswerBy.IsZero() != (sentences > 0) {
+						t.Errorf("after %s whoever wrote has heard the sentence %d times, want %d, and the email is %q",
+							w.shared.now().Sub(m.At), got, sentences, m.State)
+					}
+				}
+				hears(90*time.Minute, 0)
+				s.e.stopEmail()
+				s = w.starts("node-b", func(e *Engine) {
+					e.clock = w.shared.now
+					loses(e)
+				})
+				if c.checked {
+					hears(40*time.Minute, 0) // His day is over, and this server has failed for less than an hour.
+				}
+				hears(30*time.Minute+emailEvery, 1)
+				w.changes.since()
+
 				stop := stopEmailOf(t, w.fleet)
 				w.bookPasses(3 * 24 * time.Hour)
 				liftEmailStop(t, w.fleet, stop)
@@ -1616,7 +1662,7 @@ func TestWhatNobodyCanReadIsGivenUpAfterADay(t *testing.T) {
 				m := s.message(asked)
 				if c.away {
 					if waits("days later"); m.State == email.StateStopped {
-						t.Errorf("because the store was away it is %q for %q", m.State, m.Reason)
+						t.Errorf("because what it needs was away it is %q for %q", m.State, m.Reason)
 					}
 					return
 				}
@@ -1636,6 +1682,55 @@ func TestWhatNobodyCanReadIsGivenUpAfterADay(t *testing.T) {
 			})
 		})
 	}
+}
+
+// AN OUTAGE THAT IS OVER GIVES UP NO ANSWER. The store often goes away together with the way out, and is
+// back later. So an answer counts as unread only while the sentence could leave, and an hour in which
+// nobody tried is no hour of failures. Here whoever wrote has waited for a day before the first one.
+//
+// Mutation: count a failure while the way out is shut, or from the first one however long ago the last is.
+func TestAnOutageThatIsOverGivesUpNoAnswer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t)
+		s := w.starts("node-a", func(e *Engine) { e.clock = w.shared.now })
+		wayOutIs := func(answer coord.MailAnswer) { // and the server hears of it now
+			w.address.says(answer)
+			s.e.askEmailTest(w.Context(), s.e.email.tests[1])
+		}
+		wayOutIs(coord.MailNo)
+		wrote := s.takes(email.WhoOutsider, "maya")
+		w.turns()
+		w.bookPasses(book.AnswerWithin)
+
+		var goes atomic.Bool // whether the way out goes away while the store is asked
+		w.changes.readsAs(func(context.Context, string) error {
+			if goes.Load() {
+				wayOutIs(coord.MailNo)
+			}
+			return errors.New("the store is away")
+		})
+		wayOutIs(coord.MailYes)
+		w.bookPasses(50 * time.Minute)
+		goes.Store(true)
+		w.bookPasses(20 * time.Minute)
+		if s.e.emailSendingShut() == nil {
+			t.Fatal("premise: the way out went away")
+		}
+		w.bookPasses(45 * time.Minute)
+		goes.Store(false)
+		wayOutIs(coord.MailYes)
+		w.sleeps(2 * emailEvery)
+		if m := s.message(wrote); m.State != email.StateHanded || !m.Late || w.outside.has(theSentence) != 0 {
+			t.Errorf("while the store is still away the email is %q for %q, and the sentence arrived %d times", m.State, m.Reason, w.outside.has(theSentence))
+		}
+		w.changes.readsAs(nil)
+		w.sleeps(2 * emailEvery)
+		if got := w.outside.arrived; !maps.Equal(got, map[string]int{answerNo(1): 1}) {
+			t.Errorf("once all is back %v arrived, want the answer", got)
+		}
+		w.holds()
+	})
 }
 
 // WHAT CHANGES WHILE A SERVER READS FOR A STEP COUNTS, since the claim that comes next can end the
@@ -1774,10 +1869,12 @@ func TestAWordOlderThanADayIsAskedAgain(t *testing.T) {
 }
 
 // NOBODY WAITS LONGER THAN A DAY FOR A WORD, whatever keeps the answer: whoever wrote gets the
-// fixed sentence within minutes of the day's end and not before, and nothing after it. Email
-// that was off at that moment sends it as soon as it is on.
+// fixed sentence within minutes of the day's end and not before, and nothing after it. WHERE NOTHING
+// CAN LEAVE AT THAT MOMENT they hear as soon as something can: an answer that was let leave before
+// the way out was shut, or email went off, and the sentence where there is none.
 //
-// Mutation: have the sentence wait for the check, for the agent, or behind what can't go.
+// Mutation: have the sentence wait for the check, for the agent, or behind what can't go, or have
+// it stand in for an answer that only waits for the way out.
 func TestNobodyWaitsLongerThanADay(t *testing.T) {
 	t.Parallel()
 	const day = book.AnswerWithin
@@ -1787,6 +1884,7 @@ func TestNobodyWaitsLongerThanADay(t *testing.T) {
 		before, after, mends func(w *wayOut)
 		held                 bool // whether the address of the server has changed before
 		plays                bool // whether its agent answers
+		answered             bool // whether that answer is what they hear
 	}{
 		"its agent writes nothing": {},
 		"nobody can ask the model": {plays: true, before: func(w *wayOut) { w.judge.goes(errors.New("signed out")) }},
@@ -1794,11 +1892,24 @@ func TestNobodyWaitsLongerThanADay(t *testing.T) {
 			before: func(w *wayOut) { w.judge.answers(func(string, int) string { return string(email.WordRewriteSecret) }) },
 			after:  (*wayOut).turns,
 		},
-		"the address of the server changed": {held: true, plays: true,
+		"the address of the server changed": {held: true, plays: true, answered: true,
 			mends: func(w *wayOut) { w.address.says(coord.MailYes) },
 		},
-		"email goes off": {plays: true,
-			after: func(w *wayOut) { w.stop = stopEmailOf(w.T, w.fleet) },
+		"the address changed, and email goes off after the check": {held: true, plays: true, answered: true,
+			after: func(w *wayOut) {
+				w.turns()
+				w.stop = stopEmailOf(w.T, w.fleet)
+			},
+			mends: func(w *wayOut) {
+				w.address.says(coord.MailYes)
+				liftEmailStop(w.T, w.fleet, w.stop)
+			},
+		},
+		"email goes off before the check": {plays: true,
+			after: func(w *wayOut) {
+				w.stop = stopEmailOf(w.T, w.fleet)
+				w.judge.goes(errors.New("signed out")) // or the check would race for it as email is on again
+			},
 			mends: func(w *wayOut) { liftEmailStop(w.T, w.fleet, w.stop) },
 		},
 	} {
@@ -1820,7 +1931,11 @@ func TestNobodyWaitsLongerThanADay(t *testing.T) {
 				if c.after != nil {
 					c.after(w)
 				}
-				for w.outside.has(theSentence) == 0 && took < 3*day {
+				hears := theSentence
+				if c.answered {
+					hears = answerNo(1)
+				}
+				for w.outside.has(hears) == 0 && took < 3*day {
 					if !mended && took >= 2*day {
 						c.mends(w)
 						mended, soonest = true, took
@@ -1838,12 +1953,128 @@ func TestNobodyWaitsLongerThanADay(t *testing.T) {
 				w.judge.answers(nil)
 				w.comesToRest(nil)
 				w.holds()
-				if got := w.outside.arrived; !maps.Equal(got, map[string]int{theSentence: 1}) {
-					t.Errorf("%v arrived, want the sentence alone", got)
+				if got := w.outside.arrived; !maps.Equal(got, map[string]int{hears: 1}) {
+					t.Errorf("%v arrived, want %q alone", got, hears)
 				}
 			})
 		})
 	}
+}
+
+// WHAT WAS TAKEN GOES ON BEHIND A SHUT DOOR. A server starts while a test keeps its door shut, so it
+// takes no email. Where that test is about new emails alone, an agent is still woken with the one that
+// came before, an answer that their mail server put off leaves, and whoever has waited for a day gets the
+// fixed sentence. What still has to be checked waits until the model's test says yes, and nothing counts
+// against it. WHERE THE WORK ITSELF ISN'T SAFE, as while a box can send past the checks, nothing goes.
+//
+// Mutation: have the loop need an open door, or email alone, or check what agents write while the test
+// of the model says no.
+func TestWhatWasTakenGoesOnBehindAShutDoor(t *testing.T) {
+	t.Parallel()
+	for no, goes := range map[string]int{emailModelTest: 1, emailBoxesTest: 0} {
+		t.Run(no, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				model, boxes := &scriptedTest{answer: coord.MailYes}, &scriptedTest{answer: coord.MailYes}
+				asks := func(e *Engine) {
+					for _, test := range []emailTest{model.test(emailModelTest, true, false), boxes.test(emailBoxesTest, true, true)} {
+						e.email.tests = append(e.email.tests, test)
+						e.email.workers = append(e.email.workers, e.emailAsker(test))
+					}
+				}
+				w := wayOutOf(t)
+				w.outside.answers(func(domain string, n int) smtptalk.Result {
+					if domain == "client-1.example" && n == 1 {
+						return saidLater
+					}
+					return saidYes
+				})
+				before := w.starts("node-a", asks)
+				before.takes(email.WhoOutsider, "maya")
+				w.turns()
+				before.takes(email.WhoOutsider, "ben") // who is woken with it, and writes nothing
+				if woken, _ := before.since(); len(woken) != 1 || w.outside.talks["client-1.example"] != 1 {
+					t.Fatalf("premise: %d agents are woken, and %v was tried", len(woken), w.outside.talks)
+				}
+				before.e.stopEmail()
+				came := before.takes(email.WhoOutsider, "maya")
+				draft, words := w.toDana("colleague.example")
+				w.judge.since()
+
+				map[string]*scriptedTest{emailModelTest: model, emailBoxesTest: boxes}[no].says(coord.MailNo)
+				s := w.starts("node-b", asks)
+				w.sleeps(emailEvery)
+				if woken, _ := s.since(); len(woken) != goes || goes == 1 && woken[0].Email != came {
+					t.Errorf("%d agents are woken, want %d", len(woken), goes)
+				}
+				w.bookPasses(10 * time.Minute)
+				if n := w.outside.has(answerNo(1)); n != goes {
+					t.Errorf("the answer that was put off arrived %d times, want %d", n, goes)
+				}
+				w.bookPasses(24 * time.Hour)
+				if n := w.outside.has(theSentence); n != 2*goes {
+					t.Errorf("after a day the fixed sentence arrived %d times, want %d", n, 2*goes)
+				}
+				if err := newEmailWho(s.e).Now(t.Context()); err == nil || s.e.emailDoorOpen() {
+					t.Errorf("a new email is taken: %v, and the door is open: %t", err, s.e.emailDoorOpen())
+				}
+				if m, shown := s.message(draft), w.judge.since(); m.State != email.StateChecking || len(shown) != 0 {
+					t.Errorf("what has to be checked is %q, and the model was shown %q", m.State, shown)
+				}
+
+				model.says(coord.MailYes)
+				boxes.says(coord.MailYes)
+				w.sleeps(3 * emailEvery)
+				if want := map[string]int{answerNo(1): 1, theSentence: 2, words: 1}; !maps.Equal(w.outside.arrived, want) || !s.e.emailDoorOpen() {
+					t.Errorf("with every yes %v arrived, want %v, and the door is open: %t", w.outside.arrived, want, s.e.emailDoorOpen())
+				}
+				w.holds()
+			})
+		})
+	}
+}
+
+// NOTHING IS CHECKED BY A MODEL THAT NOBODY KNOWS TO ANSWER: a server that starts, or whose settings
+// changed, waits for the next answer of its test, which may take a minute. A model that works and says
+// nothing of any email would end each of them after three checks. A test that can't tell holds nothing up.
+//
+// Mutation: ask the model before its test has answered, or on an answer under other settings, or hold up
+// what waits where it can't tell.
+func TestNothingIsCheckedBeforeTheModelHasAnswered(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t)
+		slow := &slowTest{takes: 30 * time.Second, answer: func() coord.MailAnswer { return coord.MailCantTell }}
+		s := w.starts("node-a", func(e *Engine) {
+			test := emailTest{name: emailModelTest, always: true, run: slow.run}
+			e.email.tests = append(e.email.tests, test)
+			e.email.workers = append(e.email.workers, e.emailAsker(test))
+		})
+		s.takes(email.WhoPerson, "ben")
+		w.toDana("client-1.example")
+		w.sleeps(29 * time.Second)
+		woken, _ := s.since()
+		if shown := w.judge.since(); len(woken) != 1 || len(shown) != 0 {
+			t.Errorf("before the test of the model has answered %d agents are woken and the model is shown %q", len(woken), shown)
+		}
+		w.sleeps(emailEvery)
+		if shown := w.judge.since(); len(shown) != 1 {
+			t.Errorf("once it has the model is shown %q", shown)
+		}
+
+		// The test is under way as the settings change, so its answer is of the ones before.
+		changed := *s.e.Company()
+		s.e.epoch.current.Store(&changed)
+		w.toDana("client-2.example")
+		w.sleeps(emailEvery)
+		if shown := w.judge.since(); len(shown) != 0 {
+			t.Errorf("before it has answered under the new settings the model is shown %q", shown)
+		}
+		w.sleeps(emailEvery)
+		if shown := w.judge.since(); len(shown) != 1 {
+			t.Errorf("once it has answered under them the model is shown %q", shown)
+		}
+	})
 }
 
 // ONCE EMAIL IS OFF NO STEP BEGINS, AND ON AGAIN WHAT WAITED MOVES ON, whoever turned it off: an
@@ -1951,6 +2182,86 @@ func endsOf(made []change) string {
 	}
 	slices.Sort(states)
 	return strings.Join(states, " ")
+}
+
+// WHAT ARRIVED WHILE EMAIL WAS TAKEN OUT OF THE SETTINGS IS NOT SENT AGAIN once it is back: that it
+// arrived is written down, though the company has no mail domain at that moment.
+//
+// Mutation: ask for the domain in book.End.
+func TestWhatArrivedAsEmailWasTakenOutIsNotSentAgain(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t, "node-a")
+		answers := w.outside.hangs(w.outside.behind, "taken.example")
+		id, words := w.toDana("taken.example")
+		synctest.Wait()
+		var had config.Email
+		hasEmail(w.servers[0].e, func(m *config.Email) { had, *m = *m, config.Email{} })
+		w.shared.moves("")
+		answers()
+		w.sleeps(2 * emailEvery)
+		if m := w.servers[0].message(id); m.State != email.StateDelivered {
+			t.Errorf("an email that arrived without a mail domain in the settings is %q", m.State)
+		}
+		hasEmail(w.servers[0].e, func(m *config.Email) { *m = had })
+		w.shared.moves(string(had.Domain))
+		w.bookPasses(time.Hour)
+		if n := w.outside.has(words); n != 1 {
+			t.Errorf("it arrived %d times", n)
+		}
+		w.holds()
+	})
+}
+
+// THE COMPANY'S MAIL DOMAIN IS ONE NAME, HOWEVER ITS SETTINGS WRITE IT. After three days on which it sent
+// somebody writes it in capitals. Then an email of an agent's arrives as before, whoever writes back goes
+// on in its thread, and the days go on counting, where another domain begins with fifty emails a day.
+//
+// Mutation: have config.DomainName keep the capitals.
+func TestAMailDomainInCapitalsIsNoOtherOne(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t, "node-a")
+		s := w.servers[0]
+		arrives := func() uuid.UUID {
+			t.Helper()
+			id, words := w.toDana("client.example")
+			w.comesToRest(nil)
+			if n := w.outside.has(words); n != 1 {
+				t.Errorf("%q arrived %d times", words, n)
+			}
+			return id
+		}
+		aDay := func() int {
+			t.Helper()
+			used, err := w.shared.Used(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, u := range used {
+				if u.Agent == "" && u.Counter == book.CounterSent && u.Period == string(period.Day) {
+					return u.Ceiling
+				}
+			}
+			return 0
+		}
+		for range 3 {
+			arrives()
+			w.shared.passes(24 * time.Hour)
+		}
+		before := aDay()
+
+		capitals := emailCompany(t, strings.Replace(twoAgentsDoc, "agents.example.com", "Agents.Example.com", 1)).Config.Email.Domain
+		hasEmail(s.e, func(m *config.Email) { m.Domain = capitals })
+		w.shared.moves(string(capitals))
+		if after := aDay(); before != 75 || after != before {
+			t.Errorf("after three days the domain may send %d, and written in capitals %d, want 75 both times", before, after)
+		}
+		ours := arrives()
+		if theirs := s.answersThat(ours); s.message(theirs).Thread != s.message(ours).Thread {
+			t.Error("whoever writes back begins a thread of their own")
+		}
+	})
 }
 
 // A CHANGED ADDRESS HOLDS BACK SENDING ALONE. A server that the SPF entry doesn't list sends

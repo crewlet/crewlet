@@ -16,6 +16,7 @@
  */
 
 import { useMemo, type CSSProperties } from "react";
+import { emailWords } from "~/app/assistant/fields.ts";
 import { href, useNavigator } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { CoverageNote } from "~/components/CoverageNote.tsx";
@@ -49,6 +50,7 @@ import { eventLogOf } from "~/lib/eventLog.ts";
 import type { EventRecord } from "~/protocol/index.ts";
 import { EngineLine } from "~/components/InlineToken.tsx";
 import { PageActions } from "~/app/frame/PageActions.tsx";
+import { emailsKey } from "~/app/crumbs.ts";
 import { usePageLabels } from "~/app/Shell.tsx";
 import { ObjectHeader, type Fact } from "~/app/frame/ObjectHeader.tsx";
 
@@ -211,7 +213,9 @@ function Trace({ traceId }: { traceId: string }) {
   // "Trace" in the trail names no particular trace, and two of them in the
   // recents are two identical rows going to different places.
   const name = opening?.summary || opening?.type || "";
-  usePageLabels(name ? { [traceId]: name } : {});
+  usePageLabels(
+    name ? { [traceId]: name, ...(opening?.emails ? { [emailsKey(traceId)]: "1" } : {}) } : {},
+  );
   // ABSENT RATHER THAN ZERO until the answer lands. `FactLine` drops an empty
   // value, and "0 spans · 0 failures" over a trace still loading is a claim
   // that the trace is empty — which is the one thing a reader must not
@@ -316,7 +320,7 @@ function Trace({ traceId }: { traceId: string }) {
         kind="Trace"
         icon="split"
         identifier={traceId}
-        title={name || "Trace"}
+        title={<span {...emailWords(opening?.emails)}>{name || "Trace"}</span>}
         facts={facts}
       />
       {/* THE SKELETON STANDS WHERE THE BODY WILL BE, under a header the id
@@ -371,7 +375,7 @@ function Trace({ traceId }: { traceId: string }) {
                         />
                       )}
                       <span className="truncate">
-                        <EngineLine text={what} refs={event.refs} cut />
+                        <EngineLine text={what} refs={event.refs} cut emails={event.emails} />
                       </span>
                     </span>
                   );

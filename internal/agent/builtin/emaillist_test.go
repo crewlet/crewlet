@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -31,7 +32,7 @@ type listAnswer struct {
 		At                             time.Time
 		AnswerBy                       *time.Time `json:"answer_by"`
 	}
-	Next, Older string
+	Next, Older, Only string
 }
 
 func listAnswerOf(t *testing.T, res tools.Result) (a listAnswer) {
@@ -46,7 +47,7 @@ func listAnswerOf(t *testing.T, res tools.Result) (a listAnswer) {
 func listsOver(t *testing.T, s *shelf) func(from string) tools.Result {
 	t.Helper()
 	deps := gated(fullDeps(t))
-	deps.Email = emailDepsOver(s)
+	deps.Email, deps.Emails = emailDepsOver(s), emailPastOver(&heldRows{})
 	tool, turn := registered(t, deps, builtin.ListEmailsTool), (&mails{T: t}).workOf("Look after your emails.")
 	return func(from string) tools.Result {
 		args := map[string]any{}
@@ -63,10 +64,11 @@ func listsOver(t *testing.T, s *shelf) func(from string) tools.Result {
 // people who lead it, also where they asked through another agent, and for nobody else: not for a
 // colleague who doesn't, an agent, somebody the company doesn't know, a credential or whoever has
 // left. In its own work and a schedule's it sees them itself. Work that an email started sees that
-// conversation and hears of no other one, an outsider's and a colleague's.
+// conversation and hears of no other one, an outsider's and a colleague's. AND ITS PAST SHOWS THE SAME TO THE
+// SAME: the session of the turn that the email started, and one in chat that read it, have it word for word.
 //
 // Mutation: ask whether the agent may, and not whoever its turn works for; let an outsider's turn name
-// a conversation; or show them where nobody can tell.
+// a conversation; show them where nobody can tell; or have one of the tools of its past ask nothing.
 func TestAColleagueSeesOnlyEmailTheyMaySee(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -122,6 +124,7 @@ func TestAColleagueSeesOnlyEmailTheyMaySee(t *testing.T) {
 			m.must(err)
 			a.Writer.Address = address
 			theirs := m.takes(a)
+			past := m.keepsOf(theirs)
 			turn := c.turn(m)
 			lists := m.call(turn, builtin.ListEmailsTool, nil)
 			reads := m.call(turn, builtin.ReadEmailTool, map[string]any{"conversation": theirs.Thread.String()})
@@ -133,13 +136,78 @@ func TestAColleagueSeesOnlyEmailTheyMaySee(t *testing.T) {
 				if reads.Failed || !strings.Contains(reads.Output, "The offer of Example Parts.") {
 					t.Errorf("to read the conversation answers %+v", reads)
 				}
+				m.pastShows(turn, theirs, past...)
 				return
+			}
+			if c.want == tools.RefusalUnavailable {
+				m.pastCantTell(turn, past...)
+			} else {
+				m.pastHides(turn, theirs, past...)
 			}
 			for tool, res := range map[string]tools.Result{builtin.ListEmailsTool: lists, builtin.ReadEmailTool: reads} {
 				if tools.RefusalOf(res) != c.want || !strings.Contains(res.Output, c.says) || strings.Contains(res.Output, tom) ||
 					strings.Contains(res.Output, theirs.Subject) {
 					t.Errorf("%s answers %+v, want the refusal %q for %q", tool, res, c.want, c.says)
 				}
+			}
+		})
+	}
+}
+
+// WORK THAT CAME WITH AN OUTSIDER'S WORDS SEES THEIR CONVERSATION AND NO OTHER ONE, whoever it is for. What it
+// writes stands where those words came from, so they could have had the agent put there what others wrote, and ask
+// for it by email. Its past shows no more. A person's word in this run opens the others, and an agent's doesn't.
+//
+// Mutation: go by whom the work is for alone, or count an agent's word.
+func TestWorkWithAnOutsidersWordsSeesTheirConversationAlone(t *testing.T) {
+	t.Parallel()
+	const why = "in it you see their conversation and no other one"
+	for name, whom := range map[string]*types.WorkingFor{"for whoever leads the agent": {Kind: types.WorkingForSeat, Seat: "founder"},
+		"of its own accord": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := newMails(t)
+			theirs, other := m.comes(email.WhoOutsider, "Forty rungs, please."), m.comes(email.WhoOutsider, "Another matter.")
+			item := func(of string) *turnctx.Turn {
+				turn := m.workOf("Work pickup: your next ready item is ENG-7.")
+				turn.ConversationKey, turn.WorkingFor = "worklet:ENG-7", types.WithWords(whom, "agent-cto", of)
+				return turn
+			}
+			sees := func(when string, turn *turnctx.Turn, want ...email.Message) {
+				t.Helper()
+				list := listAnswerOf(t, m.call(turn, builtin.ListEmailsTool, nil))
+				if len(list.Conversations) != len(want) || (len(want) == 1) != strings.Contains(list.Only, why) {
+					t.Errorf("%s the list is %+v, want %d conversations and why", when, list, len(want))
+				}
+				for _, in := range []email.Message{theirs, other} {
+					res := m.call(turn, builtin.ReadEmailTool, map[string]any{"conversation": in.Thread.String()})
+					isShown := slices.ContainsFunc(want, func(w email.Message) bool { return w.ID == in.ID })
+					if isShown == res.Failed || isShown != strings.Contains(res.Output, in.Subject) ||
+						!isShown && (tools.RefusalOf(res) != tools.RefusalForbidden || !strings.Contains(res.Output, why)) {
+						t.Errorf("%s to read %q answers %+v, want it shown: %v", when, in.Subject, res, isShown)
+					}
+				}
+			}
+			turn := item(types.EmailConversation(theirs.Thread))
+			sees("with an outsider's words", turn, theirs)
+			m.said = map[string][]builtin.Said{turn.RunID: {{By: []string{"agent-ceo"}, Orders: true, Words: "Look at all of them."}}}
+			sees("after an agent's word", turn, theirs)
+			m.said[turn.RunID] = []builtin.Said{{By: []string{"founder"}, Orders: true, Words: "Look at the other one too."}}
+			sees("after a person's word", turn, theirs, other)
+			m.pastHides(item(types.EmailConversation(theirs.Thread)), other, m.keepsOf(other)...)
+			m.pastShows(item(types.EmailConversation(theirs.Thread)), theirs, m.keepsOf(theirs)...)
+
+			untold := item(types.WordsUntold)
+			for tool, args := range map[string]map[string]any{builtin.ListEmailsTool: nil,
+				builtin.ReadEmailTool: {"conversation": theirs.Thread.String()}} {
+				if res := m.call(untold, tool, args); tools.RefusalOf(res) != tools.RefusalForbidden ||
+					!strings.Contains(res.Output, "with those in it you see no email") || strings.Contains(res.Output, theirs.Subject) {
+					t.Errorf("where nobody can tell whose words there are, %s answers %+v", tool, res)
+				}
+			}
+			m.failing("SaidSince", errors.New("the store is away"))
+			if res := m.call(turn, builtin.ListEmailsTool, nil); tools.RefusalOf(res) != tools.RefusalUnavailable {
+				t.Errorf("while nobody can tell what was said since, the list answers %+v", res)
 			}
 		})
 	}
@@ -181,7 +249,7 @@ func TestAConversationThatShowsNothingIsNotThere(t *testing.T) {
 // look up its emails is shown neither that there is one nor what it says, and the agent itself isn't in
 // its other work either. In the turn that it started the agent reads it.
 //
-// Mutation: list a site's conversation, or read one by its name.
+// Mutation: list a site's conversation, read one by its name, or have a run that read one say `email`.
 func TestWhatASiteSentIsTheAgentsAlone(t *testing.T) {
 	t.Parallel()
 	m := newMails(t)
@@ -196,17 +264,37 @@ func TestWhatASiteSentIsTheAgentsAlone(t *testing.T) {
 			t.Errorf("%s, to read what a site sent answers %+v", name, res)
 		}
 	}
-	if res := m.call(m.turnOf(sent), builtin.ReadEmailTool, nil); res.Failed || !strings.Contains(res.Output, "491 022") {
+	own := m.turnOf(sent)
+	if res := m.call(own, builtin.ReadEmailTool, nil); res.Failed || !strings.Contains(res.Output, "491 022") {
 		t.Errorf("in the turn that it started, what a site sent is read as %+v", res)
 	}
+	if got := m.rows.of(own.RunID); got != executorkeep.EmailOfSite {
+		t.Errorf("having read it there, the run says that it holds %q, want what a site sent", got)
+	}
 
-	s, deps := &shelf{}, gated(fullDeps(t)) // in one conversation with what somebody else wrote
+	// NOR DOES ITS PAST SHOW IT, not even to a later turn of the same conversation.
+	past := m.kept.keep(t, "agent-cto", types.EmailConversation(sent.Thread), "Your code is 491 022, "+sent.Subject)
+	past.Emails = executorkeep.EmailOfSite
+	m.kept.replace("agent-cto", past.Turn, &past)
+	for _, turn := range []*turnctx.Turn{m.askedBy("founder", "What came in?"), m.workOf("Look after your emails."), m.turnOf(sent)} {
+		m.pastHides(turn, sent, past)
+	}
+
+	s, rows, deps := &shelf{}, &heldRows{}, gated(fullDeps(t)) // in one conversation with what somebody else wrote
 	code := s.puts(email.Message{Kind: email.KindMail, State: email.StateClosed, Party: partyOf(t, email.WhoSite)}, "Your code is 491 022.")
-	s.puts(email.Message{Thread: code.Thread, Kind: email.KindMail, State: email.StateClosed, Party: partyOf(t, email.WhoOutsider)}, "Hello.")
-	deps.Email = emailDepsOver(s)
-	res := callFor(t, registered(t, deps, builtin.ReadEmailTool), m.workOf("x"), map[string]any{"conversation": code.Thread.String()})
+	hello := s.puts(email.Message{Thread: code.Thread, Kind: email.KindMail, State: email.StateClosed, Party: partyOf(t, email.WhoOutsider)}, "Hello.")
+	deps.Email, deps.Emails = emailDepsOver(s), emailPastOver(rows)
+	reads := registered(t, deps, builtin.ReadEmailTool)
+	res := callFor(t, reads, m.workOf("x"), map[string]any{"conversation": code.Thread.String()})
 	if got := readAnswerOf(t, res); len(got.Emails) != 1 || got.Emails[0].Address != "ben@client.example" {
 		t.Errorf("of a conversation with what a site sent the agent reads %+v, want the other email alone", got)
+	}
+	both := m.turnOf(hello)
+	if res = callFor(t, reads, both, nil); res.Failed || !strings.Contains(res.Output, "491 022") {
+		t.Errorf("in the turn that the other email started, their conversation is read as %+v, want both", res)
+	}
+	if got := rows.of(both.RunID); got != executorkeep.EmailOfSite {
+		t.Errorf("having read both, the run says that it holds %q, want what a site sent", got)
 	}
 }
 

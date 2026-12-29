@@ -166,7 +166,7 @@ func meetRunIsParticipant(m meet.Meet, run sandbox.PendingRun) bool {
 
 // meetRuleNote is rule 4: a note into s's run in m, or into its run on m's
 // work, which joins m with it (#2823: "a seat already on that work joins in
-// that run") where m's work may join it ([mayJoinFor]). A run in m that waits
+// that run") where the two may talk ([mayMeet]). A run in m that waits
 // on its own calls takes it in its next job, for which it waits ([meetWaits]);
 // any other run of s in m or on its work that reads no note now leaves the seat
 // busy on the work, since a turn of its own beside that run would duplicate it.
@@ -187,7 +187,7 @@ func meetRuleNote(m meet.Meet, s meetSeat, from string) (meetVerdict, bool) {
 		return meetLastNote(m, s, from, live)
 	}
 	for _, run := range live {
-		if onMeetWork(run, m) && s.takes(run) && mayJoinFor(whomOf(m.WorkingFor), runsFor(run)) {
+		if onMeetWork(run, m) && s.takes(run) && mayMeet(whomOf(m.WorkingFor), runsFor(run)) {
 			return meetVerdict{act: meetNote, run: run, joins: true}, true
 		}
 	}

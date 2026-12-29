@@ -58,6 +58,7 @@ import {
   peekClickHandler,
 } from "@crewlethq/ui";
 import { BrainGlyph, SquareTerminalGlyph } from "@crewlethq/icons/glyphs";
+import { EmailsWithheld } from "~/components/EmailsWithheld.tsx";
 import { PageFailed, QueryState } from "~/components/common.tsx";
 import { CoverageNote } from "~/components/CoverageNote.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
@@ -339,6 +340,7 @@ export function RecentPhases({
         <Card.Title>Recent phases</Card.Title>
       </Card.Header>
       <CoverageNote coverage={paged.answers.map((p) => p.coverage)} what="this list" />
+      <EmailsWithheld said={paged.answers.map((p) => p.emails_withheld)} />
       {settled.pending > 0 && (
         <button type="button" className="new-rows" onClick={settled.flush}>
           {plural(settled.pending, "new phase")}. Show

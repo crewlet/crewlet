@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -406,6 +407,32 @@ func TestATurnRecordSaysWhatTheSegmentDid(t *testing.T) {
 	if !slices.Equal(got.Tools, want) {
 		t.Errorf("tools = %+v, want each tool once in first-call order with its "+
 			"count, and not the phase's own answer %+v", got.Tools, want)
+	}
+}
+
+// A TASK IS NOT TOLD WHAT A TURN OF EMAILS SAID. Everybody with Worklet reads a task's turns, and so does
+// Ask Crewlet: the account of a turn that held an email is for whoever may read its agent's emails. How it
+// ended, its phases, its tools and its cost stay.
+//
+// Mutation: ask only for the conversation, and a chat's turn that read an email leaves its account.
+func TestATaskIsNotToldWhatATurnOfEmailsSaid(t *testing.T) {
+	t.Parallel()
+	spend := segmentSpend(1)
+	spend.Review, spend.AllTools = "say when it ships", []string{"read_email"}
+	res := turn.Result{Decision: phase.Done,
+		LastReview: &turn.Review{Decision: phase.Done, CompletedWork: "told Dana the date"}}
+	brought, own := dispatchTel(&workletItem), dispatchTel(&workletItem)
+	brought.convKey, brought.emails = "chatlet:C1", executorkeep.EmailWritten
+	own.convKey = "email:018bcfe5-6800-7000-8000-0000000000aa"
+
+	for name, tel := range map[string]turnTelemetry{"a chat's that read one": brought, "an email's own": own} {
+		got := tel.chargeFor(spend, res, nil, time.Unix(1_700_000_060, 0).UTC()).record
+		if got.Summary != "" || got.Review != "" {
+			t.Errorf("%s: the task is told %q and %q, want neither", name, got.Summary, got.Review)
+		}
+		if got.Outcome != string(phase.Done) || len(got.Phases) != 2 || len(got.Tools) != 1 || got.Spend.Input == 0 {
+			t.Errorf("%s: the task is told %+v, want its ending, phases, tools and cost", name, got)
+		}
 	}
 }
 

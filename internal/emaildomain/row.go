@@ -105,6 +105,11 @@ type Row struct {
 	// word.
 	WorkingFor        *types.WorkingFor `json:"working_for,omitempty"`
 	WorkingForAccount string            `json:"working_for_account,omitempty"`
+
+	// Stray is an email of which nothing shows that its writer sent it to the company
+	// ([email.Message.Stray]). In the clear for the same reason: a build that dropped it would answer
+	// somebody who never wrote.
+	Stray bool `json:"stray,omitempty"`
 }
 
 // Count is one number of the book ([book.Count]).
@@ -211,7 +216,7 @@ func split(r book.Row) (Row, private) {
 		Who: r.Party.Who, At: micros(r.At), New: r.New, SPF: r.SPF,
 		SameKey: r.Keys.Same, WordKey: r.Keys.Word, MessageKey: r.Keys.Message, ReturnKey: r.Keys.Return,
 		AddressKey: r.Keys.Address, WriterKey: r.Keys.Writer, DomainKey: r.Keys.Domain, Ref: r.Keys.Ref,
-		Size: r.Size, WorkingFor: r.For, WorkingForAccount: r.ForAccount,
+		Size: r.Size, WorkingFor: r.For, WorkingForAccount: r.ForAccount, Stray: r.Stray,
 	}, private{Address: r.Party.Address, Name: r.Party.Name, Seat: r.Party.Seat, Proof: r.Party.Proof,
 		Doubt: r.Party.Doubt, Own: r.Own,
 		Return: r.Return, Subject: r.Subject, MessageID: r.MessageID, Refers: r.Refers,
@@ -226,6 +231,7 @@ func joined(r Row, p private) (book.Row, error) {
 			Party:  email.Party{Who: r.Who, Address: p.Address, Name: p.Name, Seat: p.Seat, Proof: p.Proof, Doubt: p.Doubt},
 			For:    r.WorkingFor,
 			SPF:    r.SPF,
+			Stray:  r.Stray,
 			Return: p.Return, Subject: p.Subject, MessageID: p.MessageID, Refers: p.Refers,
 			Tries: r.Tries, Rewrites: r.Rewrites, Size: r.Size, ForAccount: r.WorkingForAccount,
 			At: instant(r.At), Due: instant(r.DueAt), AnswerBy: instant(r.AnswerBy),

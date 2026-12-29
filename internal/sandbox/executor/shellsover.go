@@ -75,14 +75,29 @@ func claudeOver(paths Paths) string {
 		shellword.Quote(ClaudeCode{}.Output(paths).Stdout), claudeResultLine)
 }
 
-// claudeOverLine prints the [claudeOverEvent] line, and for a run whose last turn
-// a hook ended for good, whose result has no text, that line with the turn's last
-// words as `said` ([claudeSaid]).
+// claudeOverLine prints the [claudeOverEvent] line where the script ended the run, or
+// where the stream's last line is not how it ended: its last turn asked its model
+// nothing ([claudeResults]), or a hook ended that for good, whose result has no text and
+// whose last words the line carries as `said` ([claudeSaid]).
 func claudeOverLine(paths Paths) string {
 	return fmt.Sprintf(`said=; if %s; then said=1; fi
-if [ -n "$over$said" ]; then printf '{"type":"%s","result":'; grep %s %s | sed -n '$p' | tr -d '\n'; [ -z "$said" ] || { printf ',"said":'; cat %s; }; printf '}\n'; fi
-`, claudeSaid(paths), claudeOverEvent, claudeResultLine, shellword.Quote(ClaudeCode{}.Output(paths).Stdout),
-		shellword.Quote(paths.ClaudeSaid()))
+idled=; if %s; then idled=1; fi
+if [ -n "$over$said$idled" ]; then printf '{"type":"%s","result":'; %s | tr -d '\n'; [ -z "$said" ] || { printf ',"said":'; cat %s; }; printf '}\n'; fi
+`, claudeSaid(paths), claudeResults(paths, "exit !(at < newest)"), claudeOverEvent,
+		claudeResults(paths, `if (at) print last`), shellword.Quote(paths.ClaudeSaid()))
+}
+
+// claudeResults is an awk program over the stream's results that ends in end: last is the
+// run's own, at its line, and newest the line of the stream's last. They differ where
+// Claude Code went on to A TURN THAT ASKED ITS MODEL NOTHING, a success of no turns and no
+// words: one it takes on the end of a sub-agent whose report it has handed over already
+// (measured on 2.1.345, 2.1.352 and 2.1.358; none on 2.1.330 or before), and read as the
+// run's result, it took the answer with it.
+func claudeResults(paths Paths, end string) string {
+	return fmt.Sprintf(`awk '/^\{"type":"result"/ || /^\{"[^t].*"type":"result"/ { newest = NR
+      if (at && /"num_turns":0[,}]/ && /"result":""/ && !/"is_error":true/) next
+      at = NR; last = $0 }
+    END { %s }' %s`, end, shellword.Quote(ClaudeCode{}.Output(paths).Stdout))
 }
 
 // copilotOverEvent is the type of the line the script adds where it ended the

@@ -1,7 +1,7 @@
 
 # Conversation Sessions
 
-A seat that answered a Jira comment on Monday and is woken by a follow-up on
+A seat that answered a comment on Monday and is woken by a follow-up on
 Wednesday **continues the session Monday's turn left**: its executor's harness
 picks up the transcript where that turn's run stopped and is told only what no
 transcript can say: how the conversation's earlier turns ended, that a new turn
@@ -104,6 +104,16 @@ the siblings that ended beside the head with a session of their own. No launch o
 the turn reads it again. A read that fails, or that the read ladder refuses, fails
 open: the turn runs with no endings and continues nothing, logged as
 `executor_conversation_unread`.
+
+**A turn that held an email counts only where this one may see it.** The read
+leaves out every other ended turn that held an [email](email.md#in-chat): this
+turn is neither told of it nor handed its session, and doesn't absorb it, so it
+is there for a turn that may. One that only wrote emails also counts for a turn
+that works for the same requester. Where nobody can tell what this turn may
+see, it may see none. The turns a hidden one was told are gone with it, since its
+end absorbed them (below). So in a chat that several people write in, the next
+turn for somebody who may not see the email goes on with none of those either,
+and where no other is left it begins anew, as the chat's first turn did.
 
 **Bounded by whole endings.** The block tells the head, then the others newest
 first while they fit **24 000 bytes** (about six thousand tokens), and counts the
@@ -479,7 +489,7 @@ in it restores the same kept session into it, over the box's own copy.
 **Keyed by the seat and the conversation.** A row is the seat's, under its handle,
 and its conversation's: `conversation_key` is the **conversation identity** the
 trigger was stamped with, the `{source}:{local}` grammar of
-[the event system](event-system.md#inbox-batching--coalescing): `jira:POC-7`,
+[the event system](event-system.md#inbox-batching--coalescing): `acme_tracker:POC-7`,
 `lounge:C9:1718.001`, `github:acme/api#42`, `work:task:<id>`, or a schedule's own,
 `schedule/unit/backend/daily-standup`. It is never the partition key the seat's
 inbox coalesces on. The two are the same string for every source but chat: **a

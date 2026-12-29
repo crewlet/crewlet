@@ -175,10 +175,10 @@ func TestAnErasedAddressIsNowhere(t *testing.T) {
 // Somebody may still wait for an answer in it, and then gets neither that nor a word that there is
 // none. So the look says of how many that is, whether or not an answer is on its way already: one
 // that another server put off has not arrived, although the book promises nothing any more, and
-// neither has the sentence that there is none.
+// neither has the sentence that there is none. The writer of a stray waits for nothing.
 //
 // Mutation: erase the emails of the conversation's address, or that one email of it alone; or count
-// as waiting whatever is not at rest, or those alone who were promised an answer.
+// as waiting whatever is not at rest, or those alone who were promised an answer, or a stray.
 func TestAnErasedConversationLeavesTheOthers(t *testing.T) {
 	t.Parallel()
 	shelf, audit := booktest.NewShelf(t), &audits{}
@@ -194,6 +194,9 @@ func TestAnErasedConversationLeavesTheOthers(t *testing.T) {
 	putOff, answer := answered("bert", email.WordSend)
 	shelf.Tried(answer, email.Outcome{Reason: "451 4.7.1 try later"})
 	stopped, _ := answered("cleo", email.WordStop)
+	copied := letter(booktest.Outsider("dora@dora.example", "dora"), "ben")
+	copied.Stray = true
+	stray := shelf.Bring(copied)
 	shelf.Pass(time.Hour)
 	other := letter(tom, "maya")
 	other.Subject = "Another order"
@@ -215,6 +218,7 @@ func TestAnErasedConversationLeavesTheOthers(t *testing.T) {
 		{thread(arrived), emailapi.AuditEraseThread, arrived, 2, 0},
 		{thread(putOff), emailapi.AuditEraseThread, putOff, 2, 1},
 		{thread(stopped), emailapi.AuditEraseThread, stopped, 3, 1},
+		{thread(stray), emailapi.AuditEraseThread, stray, 1, 0},
 		{`{"id": "` + refused.ID.String() + `"}`, emailapi.AuditEraseOne, refused, 1, 0},
 	} {
 		want := slices.DeleteFunc(left(t, shelf), func(id uuid.UUID) bool {

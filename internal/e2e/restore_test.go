@@ -205,18 +205,22 @@ func TestARestoredNodeServesEveryRefWhole(t *testing.T) {
 	restoreGets, restoreHeads := fakeB.RequestsOf("GetObject"), fakeB.RequestsOf("HeadObject")
 	b := startNode(t, nodeSpec{company: withCode(repo), boot: restoreBoot(fakeB.URL, restored, ring)})
 
-	for _, v := range []int{0, 2} {
-		if got := dev.LsRemote(gitURL(b, repo), v); !maps.Equal(got, want[v]) {
-			t.Errorf("the restored node advertises %v under protocol %d, and the node backed "+
-				"up advertised %v", got, v, want[v])
+	serves := func(n *node) {
+		t.Helper()
+		for _, v := range []int{0, 2} {
+			if got := dev.LsRemote(gitURL(n, repo), v); !maps.Equal(got, want[v]) {
+				t.Errorf("the restored node advertises %v under protocol %d, and the node backed "+
+					"up advertised %v", got, v, want[v])
+			}
+		}
+		clone := dev.Clone(gitURL(n, repo))
+		dev.Git().Run(t, clone, "fsck", "--full", "--strict")
+		size := strings.TrimSpace(dev.Git().Run(t, clone, "cat-file", "-s", blob))
+		if size != strconv.Itoa(len(big)) {
+			t.Errorf("the clone's large file is %s bytes, want %d", size, len(big))
 		}
 	}
-	clone := dev.Clone(gitURL(b, repo))
-	dev.Git().Run(t, clone, "fsck", "--full", "--strict")
-	size := strings.TrimSpace(dev.Git().Run(t, clone, "cat-file", "-s", blob))
-	if size != strconv.Itoa(len(big)) {
-		t.Errorf("the clone's large file is %s bytes, want %d", size, len(big))
-	}
+	serves(b)
 	// EVERY BYTE FROM THE NEW BUCKET, EACH ONCE: the restored node's cache
 	// began empty, so it read each pack the clone holds from the bucket it
 	// was pointed at — ONE GET A BUNDLE, with no HEAD before it, and none of
@@ -235,5 +239,26 @@ func TestARestoredNodeServesEveryRefWhole(t *testing.T) {
 	}
 	if asked := fakeA.Requests() - oldBucket; asked != 0 {
 		t.Errorf("the old bucket was sent %d requests after its node stopped", asked)
+	}
+	b.stop()
+
+	// AND ONTO A NODE THAT KEEPS ITS FILES ON ITS OWN BROKER, as one does whose
+	// file says nothing of a store: the restore puts them there, and neither
+	// bucket is asked for one again.
+	buckets, again := fakeA.Requests()+fakeB.Requests(), brokertest.TempDir(t)
+	onBroker := func(b *config.Bootstrap) {
+		restoreBoot("", again, ring)(b)
+		b.Store.Objects = config.StoreObjects{}
+	}
+	target = config.DefaultBootstrap()
+	onBroker(&target)
+	report, err = engine.Restore(t.Context(), &target, engine.RestoreOptions{From: backupDir})
+	if err != nil || report.Objects.Put != manifest.Objects.Objects || report.MovedObjectStore != s3Objects(fakeA.URL).Identity() {
+		t.Fatalf("a restore onto the node's own broker = %v, with %+v of the backup's %d objects from %q", err,
+			report.Objects, manifest.Objects.Objects, report.MovedObjectStore)
+	}
+	serves(startNode(t, nodeSpec{company: withCode(repo), boot: onBroker}))
+	if asked := fakeA.Requests() + fakeB.Requests() - buckets; asked != 0 {
+		t.Errorf("the buckets were sent %d requests once the files were on the node's own broker", asked)
 	}
 }

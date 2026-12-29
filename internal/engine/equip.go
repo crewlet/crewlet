@@ -38,7 +38,6 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 		// handed an environment of its own reads nowhere else.
 		Env:       e.LookupSecret,
 		Knowledge: knowledgeSearch(e, c),
-		GrantHeld: e.grantHeld,
 		Events:    e.telemetry(),
 	}
 	// THE REGISTRY, NOT ITS CONTENT: load_tool_skill is registered whenever
@@ -57,6 +56,9 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// somebody woke: each app verb is held to the apps that somebody uses
 	// (ADR-0109). Left out, a seat would use every app for anybody.
 	deps.Requesters = turnRequesters{engine: e}
+	// AND WHICH EMAILS EACH TURN SEES IN ITS AGENT'S PAST, whether the company has email now
+	// or not: a session holds what was read while it had (emailpast.go).
+	deps.Emails = e.emailPast()
 	deps.Work = e.workDeps(c)
 	deps.Pages = e.pageDeps(c)
 	// AND WITHDRAWING A SEAT'S OWN QUESTION (ADR-0111): resolved as its
@@ -102,13 +104,12 @@ func (e *Engine) equip(ctx context.Context, c *Company) error {
 	// leaving a `chat.backend: chatlet` company's seats woken about messages
 	// they have no tool to answer.
 	deps.Chat = e.chatDeps(c)
+	_, _, c.chatlet = e.agentHalves(c)
 	// AND THE SEAT'S OWN SESSIONS, which its executor lists and reads back,
 	// where this epoch keeps them — see [Engine.sessionDeps].
 	deps.Sessions = e.sessionDeps(c)
 	// AND WHAT WAS WRITTEN TO A RUN SINCE IT BEGAN, off its record.
-	deps.SaidSince = func(ctx context.Context, turn string) ([]builtin.Said, error) {
-		return e.runSteers.said(ctx, turn, e.leads)
-	}
+	deps.SaidSince = e.saidSince
 	// AND ITS OWN FOLLOW-UPS, on the company's clock (ADR-0212).
 	deps.FollowUps = FollowUpToolDeps(e)
 	// AND ITS OWN EMAIL, where this epoch has email on: see [Engine.emailToolDeps].
@@ -225,7 +226,7 @@ func (e *Engine) telemetry() builtin.Telemetry {
 	if e.backends == nil || e.backends.Queue == nil {
 		return nil
 	}
-	return e.backends.Queue
+	return toolEvents{e}
 }
 
 // tuneBatching writes the company's inbox coalescing knobs into the value
@@ -247,16 +248,14 @@ func (e *Engine) tuneBatching(c *Company) {
 // knowledge base at all.
 //
 // The GATE reads the company's config; the SEARCHER is resolved per call.
-// This runs before an apply reconciles the knowledge base
-// ([Engine.reconcileConfluence]), so a searcher captured here is the PREVIOUS
-// epoch's — old lead map, pre-rotation credential — and a stale-credential
-// search returns an empty result exactly like a real one.
+// This runs before an apply wires the knowledge base ([Engine.wireModuleWiki]),
+// so a searcher captured here is the PREVIOUS epoch's, with its agents and its
+// pre-rotation credential.
 func knowledgeSearch(e *Engine, c *Company) builtin.KnowledgeSearcher {
 	if c.Config.KnowledgeBackendFor() == config.KnowledgeNone {
 		// A NIL INTERFACE, not a live adapter over a nil searcher: a seat is
 		// never offered a search its company cannot serve. Gated on THE
-		// BACKEND, not an `integrations.confluence` block, which a company
-		// on Doclet does not have.
+		// BACKEND, not a connection, which a company on Doclet does not have.
 		return nil
 	}
 	return liveKnowledge{engine: e}

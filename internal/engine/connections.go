@@ -211,9 +211,6 @@ func (p *modulePass) Ingress() integration.Ingress {
 	return c.Ingress()
 }
 
-// Needs is nil: what a module signs in with is among its settings.
-func (*modulePass) Needs() *setup.Requirement { return nil }
-
 func (p *modulePass) Run(ctx context.Context, in setup.PassInput) ([]integration.Finding, error) {
 	return p.engine.withSeatAccessReads(ctx, p.Kind(), in, p.run)
 }

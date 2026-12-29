@@ -42,6 +42,9 @@ var callFamily = map[string]class{
 	"cache_write_tokens": status, "node": status, "in_progress": status,
 	"failed": status, "error": status, "updated_at": status, "started_at": status,
 	"versions": status, "body_withheld": status,
+	// WHICH EMAILS ITS TURN HOLDS, a word or a conversation's id, is why the
+	// body is withheld from who may not read those ([Reach.Reads]).
+	"emails": status,
 	// A harness RUN IS STATUS: when it ran, on whose entry, how it ended and
 	// what it spent are what the seat is doing, like a round's timing.
 	"invocations": status,
@@ -83,7 +86,7 @@ var sandboxFields = map[string]class{
 	"harness": status, "provider_key": config, "model": status,
 	"sandbox_id": status, "status": status,
 	"started_at": status, "audience": status, "owner": status, "paused_at": status,
-	"body_withheld": status, "launch_id": status, "question_waits": status,
+	"body_withheld": status, "launch_id": status, "question_waits": status, "emails": status,
 	"task": body, "question": body, "question_context": body, "decision": body, "questions": body,
 	"held_call": body,
 	"work_item": tracker,
@@ -95,7 +98,7 @@ var sandboxFields = map[string]class{
 // message and a pause's reason are what a reader is told about the seat.
 var nested = map[reflect.Type]map[string]class{
 	reflect.TypeFor[ErrorInfo](): {"kind": status, "detail": config,
-		"phase": status, "turn_id": status, "at": status, "event_id": status},
+		"phase": status, "turn_id": status, "at": status, "event_id": status, "emails": status},
 	reflect.TypeFor[CallVersions](): {"prompt": status, "response": status,
 		"narration": status, "executions": status, "rounds": status,
 		"invocations": status},

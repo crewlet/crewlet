@@ -78,7 +78,7 @@ import { workloadWords } from "~/lib/flow.ts";
 import { SeatAvatar } from "~/ui/SeatAvatar.tsx";
 import type { CompanyDocument } from "~/protocol/types.ts";
 import { FeedRow, ServiceMark, ServiceState } from "./parts.tsx";
-import type { BuiltInService, Model } from "./model.ts";
+import type { BuiltInService } from "./model.ts";
 
 /** What a service gives the company: what running it here would give, or what Chatlet gives. */
 const GIVES: Record<BuiltInService["key"], string[]> = {
@@ -140,20 +140,15 @@ const HOLDS: Record<BuiltInService["key"], string> = {
 const JOB_OF = { worklet: "tracker", doclet: "knowledge", chat: "chat" } as const;
 
 /** What replaces a service the company does not run here. */
-function Elsewhere({ service, model }: { service: BuiltInService; model: Model | null }) {
+function Elsewhere({ service }: { service: BuiltInService }) {
   const by = service.replacedBy;
   const what = HOLDS[service.key];
-  const connection = by?.connection === undefined ? undefined : model?.byKey.get(by.connection);
-  // THE SENTENCE NAMES THE CONNECTION THE APP RIDES: Jira and Confluence
-  // through the one Atlassian integration, a chat vendor as itself. A vendor
-  // nobody named (the `viewer` answer tells it to a holder of Chatlet) is
-  // still a vendor's chat, said in words.
+  // A VENDOR NOBODY NAMED (the `viewer` answer tells it to a holder of the
+  // service it stands in for) is still a vendor's, said in words.
   // GITLET OFF NAMES NOTHING IN ITS PLACE (see the file's doc).
   if (service.key === "gitlet") return <GitletOff service={service} />;
   const how =
-    service.key === "chat"
-      ? `Your agents talk on ${by?.name}`
-      : `Your agents work in ${by?.name} through the Atlassian integration`;
+    service.key === "chat" ? `Your agents talk on ${by?.name}` : `Your agents work in ${by?.name}`;
   return (
     <div className="int-service-off">
       <Callout
@@ -173,18 +168,15 @@ function Elsewhere({ service, model }: { service: BuiltInService; model: Model |
       <SettingsTable aria-label={`${service.name} settings`}>
         <JobSetting job={JOB_OF[service.key]} area={service.name} />
       </SettingsTable>
-      {by?.line !== undefined && (
+      {by?.connection !== undefined && (
         <div className="int-row-start">
           <ButtonLink
             size="small"
             variant="secondary"
-            href={href(["company", "integrations", by.line])}
+            href={href(["company", "integrations", by.connection])}
           >
             Open {by.name}
           </ButtonLink>
-          {connection && !connection.configured ? (
-            <span className="t-caption">{connection.entry.name} is not connected.</span>
-          ) : null}
         </div>
       )}
     </div>
@@ -369,7 +361,7 @@ function ServiceTabs({
   );
 }
 
-export function ServicePane({ service, model }: { service: BuiltInService; model: Model | null }) {
+export function ServicePane({ service }: { service: BuiltInService }) {
   const head: Head = (line, actions, facts) => (
     <ObjectHeader
       kind="Built into Crewlet"
@@ -387,7 +379,7 @@ export function ServicePane({ service, model }: { service: BuiltInService; model
     return (
       <div className="int-detail">
         {head(service.sentence)}
-        <Elsewhere service={service} model={model} />
+        <Elsewhere service={service} />
       </div>
     );
   }

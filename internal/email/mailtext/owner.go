@@ -38,7 +38,7 @@ onmicrosoft.com mail.onmicrosoft.com onmicrosoft.us mail.onmicrosoft.us onmicros
 zendesk.com freshdesk.com zohodesk.com intercom-mail.com atlassian.net
 `
 
-// IsWithin is whether domain is of, or a name below it.
+// IsWithin is whether domain is of, or a name below it. Both are in lower case.
 func IsWithin(domain, of string) bool {
-	return of != "" && strings.HasSuffix("."+strings.ToLower(domain), "."+strings.ToLower(of))
+	return of != "" && strings.HasSuffix("."+domain, "."+of)
 }

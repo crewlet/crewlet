@@ -48,7 +48,14 @@
 // Both end in one change with what ends them: the first claim of an answer, the word of its
 // agent that none is needed ([Close]), or the sentence. AN ANSWER OR THE SENTENCE, NEVER
 // BOTH, whichever the book has first: the claim ends the promise that the sentence is for,
-// and the sentence ends every answer that nobody has claimed yet.
+// and the sentence ends every answer that no check has let leave.
+//
+// AN ANSWER THAT MAY LEAVE IS NOT GIVEN UP FOR THE SENTENCE. What keeps it after a day is a way
+// out that is shut, or email that is off, and the sentence would leave no sooner. So the email
+// stays open, and keeps its place, until that answer goes or can't go any more. One whose word
+// grew old by then is checked once more as it is claimed, and has twelve hours to be let leave
+// again before the sentence goes after all. WHETHER A SERVER CAN READ IT THE BOOK DOESN'T KNOW:
+// one that can't has to give it up ([ReasonUnread]), or the email would stay open for good.
 //
 // One answer is for the email it was written to and for the earlier ones of its thread that
 // the agent had when it wrote, whether an email woke the run that wrote it or work that came
@@ -58,11 +65,21 @@
 // A place is good for one answer. An agent may write more, and each of those needs room of its
 // own.
 //
+// THE WRITER OF A STRAY IS PROMISED NOTHING ([email.Message.Stray]). A signature holds on every copy, so
+// whoever has one can bring it here, and the sentence would go to somebody who never wrote to the
+// company. Its agent may answer, since some companies have their email sent on from an address that
+// Crewlet doesn't know, and for that it has its place and its day like any other. But it ends without a
+// word wherever another one gets the sentence. The price: where no agent answers, whoever wrote to such
+// an address hears nothing.
+//
 // # The word
 //
 // NOTHING IS WOKEN OR SENT WITHOUT THE WORD OF ITS CHECK, and none is never a yes. A word is
 // about exactly what the models were asked ([Prints]), and the first one stands: an email
-// that is brought again costs no second check, and neither do the copies of one.
+// that is brought again costs no second check, and neither do the copies of one. The models read
+// it with what its writer wrote before in every conversation that it goes on with ([email.Joined]). So
+// where another email of his is let in there while they read, their word is about half of what he says
+// and counts for nothing, and the email has to be brought once more.
 //
 // An email that no word came of is brought again, and asked about again LESS AND LESS OFTEN, or
 // one that no model can read would cost a check each time. A model that works and said nothing
@@ -73,13 +90,16 @@
 // A CHECK IS NEVER FREE. It costs the company money and a stranger nothing, so an email counts
 // as received once for each question that is asked about it, and none is asked where the
 // budgets or the day of its writer have no room. Whoever changes a name, or hangs up before
-// he hears no, only uses up what is his.
+// he hears no, only uses up what is his. That another email was let in meanwhile is not his doing, and
+// counts nothing again on the same day.
 //
 // # Copies
 //
 // A connection that breaks behind the last byte leaves open whether the email arrived. It
 // goes once more then, since a lost answer is worse than one that comes twice, and never a
-// third time. [Ahead] counts a copy before it goes, so that is so whatever dies.
+// third time. [Ahead] counts a copy before it goes, so that is so whatever dies. WHERE ONE MAY
+// HAVE ARRIVED, NOBODY SAYS THAT NONE DID: whatever ends the email then leaves it unsure, their
+// server's no to the next copy too, and its agent hears why no other one goes.
 //
 // # What comes back
 //
@@ -112,16 +132,27 @@
 // through a server of its writer's domain too. So what is less sure to come from the writer himself has only a
 // part of that day, uses up nothing of his own, and shuts out nobody whose emails are surer.
 //
+// ALL STRAYS TOGETHER HAVE THE DAY OF THE NEW WRITERS AT ONE DOMAIN, and wake an agent three at a time,
+// whoever wrote them: that says nothing of who brought them, and there are as many copies as there are
+// domains that sign. One counts against nothing that its writer sent here himself, so three that are
+// stopped shut out more strays in the same name, and nothing else.
+//
 // # Threads
 //
 // A thread belongs to one agent and to one address as one kind of writer, since the agent's
 // session goes on by it. Naming an email of a thread is not enough to join it: whoever was
 // forwarded one has its id too.
 //
+// A STRAY IS A THREAD OF ITS OWN: it joins none, and nobody joins one by naming a stray. What an agent
+// answers, closes or leaves is a thread's, and nothing shows that a stray is part of what its writer
+// sent here. He goes on in it with his answer to ours, which he has read.
+//
 // An email of one of the company's people that comes in twice, sent by them and sent on by
 // somebody, is one of theirs and one of an outsider's ([email.Party.Doubt]). Where theirs is
 // first the copy is the same email again. Where the copy is first theirs is another one, with a
-// thread and an answer of its own: twice is better than an order that nobody works on.
+// thread and an answer of its own: twice is better than an order that nobody works on. So it is with an
+// outsider's whose copy came as a stray before his own was taken, or he would hear nothing of what he did
+// send here.
 //
 // # Clocks
 //

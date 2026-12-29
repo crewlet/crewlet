@@ -303,9 +303,10 @@ func (s *Service) count(ctx context.Context, f email.Filter) (EraseCheck, error)
 
 // isWaitedFor is whether somebody waits for an answer to m, or for m itself, where that is the
 // answer or the sentence that there is none. THE FIRST TRY ENDS THE BOOK'S PROMISE, and an email
-// that another server put off, as many do with a sender they don't know, has not arrived.
+// that another server put off, as many do with a sender they don't know, has not arrived. The
+// writer of a stray waits for nothing.
 func isWaitedFor(m email.Message) bool {
-	return !m.AnswerBy.IsZero() ||
+	return !m.AnswerBy.IsZero() && !m.Stray ||
 		m.State == email.StateWaiting && (m.Kind == email.KindSentence || m.Kind == email.KindAnswer && m.Tries > 0)
 }
 

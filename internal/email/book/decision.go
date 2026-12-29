@@ -29,13 +29,19 @@ type decision struct {
 	gone  []uuid.UUID
 }
 
+// decide begins a decision, once l says all that it needs. AN END NEEDS THE CLOCK ALONE, whatever is
+// wrong with the settings by then: one that was refused would have an email that arrived sent a second
+// time. What the fixed sentence needs besides, [decision.sentence] asks for.
 func decide(v View, l Limits, by Verb) (*decision, error) {
-	if err := l.Validate(); err != nil {
+	err := l.Validate()
+	switch {
+	case by == VerbEnd && !l.Now.IsZero():
+	case err != nil:
 		return nil, err
-	}
-	if l.Domain == "" && slices.Contains([]Verb{VerbTake, VerbWrite, VerbClaim, VerbEnd}, by) {
-		// Each of them can write or try an email of ours, which has it in its addresses.
-		return nil, errors.New("book: Limits.Domain is not set: an email of ours needs what stands behind the @")
+	case l.Domain == "" && slices.Contains([]Verb{VerbTake, VerbWrite, VerbClaim}, by):
+		return nil, l.hasDomain()
+	case l.Space <= 0:
+		return nil, errors.New("book: Limits.Space is not set: how many bytes the files of all emails may take")
 	}
 	return begin(v, l, by), nil
 }

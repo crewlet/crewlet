@@ -97,15 +97,10 @@ var tagKeys = map[string]string{
 	"target":    "target",
 	"recipient": "recipient",
 	"closed_by": "closed_by",
-	// An INBOUND DELIVERY's two identities beside its recipient: the
-	// provider's own id for it (what an operator has in front of them in
-	// the provider's console, its delivery header), and the ROUTE that
-	// authenticated it, which is not always the integration it belongs to:
-	// a Forge-relayed Jira event is source `jira`, route `forge`. Tags because a deliveries listing never
-	// selects the payload, and the integration counts read the route to
-	// say what arrived through the relay.
+	// An INBOUND DELIVERY's identity beside its recipient: the provider's own
+	// id for it, what an operator has in front of them in the provider's
+	// console. A tag because a deliveries listing never selects the payload.
 	"delivery_key": "delivery_key",
-	"route":        "route",
 	// Which THIRD-PARTY APP a notification event concerns. A tag rather than a
 	// payload read for the same reason as `failed` below: a listing
 	// deliberately never selects the payload column, so the Integrations
@@ -124,6 +119,9 @@ var tagKeys = map[string]string{
 	// the ONLY record of which host's disk holds the copy, and the backup
 	// record deliberately leaves the node to the envelope.
 	"node": "node",
+	// WHAT ITS TURN HELD OF ITS AGENT'S EMAILS (events.Event.Emails), so that a
+	// listing, which has no payload, can say whose right the row's words ask.
+	EmailsTagKey: EmailsTagKey,
 	// The RUNTIME AUDIT's dimensions (types.OperatorActed and
 	// types.BackupRequested): the operator tool a call ran, the repository a
 	// git push named, the directory a backup was written to, and beside the
@@ -454,6 +452,10 @@ func ExtractTags(payload []byte) map[string]string {
 // WillRetryTagKey is the tag [ExtractTags] marks a failed turn under whose
 // messages went back to its seat's inbox.
 const WillRetryTagKey = "will_retry"
+
+// EmailsTagKey is the tag that says what the turn an event is about held of its
+// agent's emails ([events.Event.Emails]), absent where it held none.
+const EmailsTagKey = "emails"
 
 // OutsideUnlinkedTagKey is the tag [ExtractTags] writes an answer's unlinked
 // vendors under.

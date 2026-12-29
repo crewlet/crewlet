@@ -30,22 +30,22 @@ var heldWriters = map[string]struct {
 			_, err := codexHomeConfig(ctx, box, p)
 			return err
 		}},
-	"paths.GrokConfig()": {"the launch; Grok Build by a rename, which fails there", Paths.GrokConfig,
+	"paths.grokSettings()": {"the launch and the run's script; Grok Build by a rename, which fails there", Paths.GrokConfig,
 		func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
-			_, err := holdHomeBytes(ctx, box, p.GrokConfig(), p.GrokConfigBox())
+			_, err := holdHomeBytes(ctx, box, p.grokSettings())
 			return err
 		}},
-	"paths.KimiMCPConfig()": {"the launch; Kimi Code has no command that writes it", Paths.KimiMCPConfig,
+	"paths.kimiSettings()": {"the launch and the run's script; Kimi Code has no command that writes it", Paths.KimiMCPConfig,
 		func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
-			_, err := holdHomeBytes(ctx, box, p.KimiMCPConfig(), p.KimiHomeMCPConfig())
+			_, err := holdHomeBytes(ctx, box, p.kimiSettings())
 			return err
 		}},
-	"paths.MuseSettings()": {"the launch and the run's script; Muse Code by a rename, which fails there", Paths.MuseSettings,
+	"paths.museSettings()": {"the run's script; Muse Code by a rename, which fails there", Paths.MuseSettings,
 		func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
-			_, err := holdHomeBytes(ctx, box, p.MuseSettings(), p.MuseHeldSettings())
+			_, err := holdHomeBytes(ctx, box, p.museSettings())
 			return err
 		}},
-	"paths.CopilotSettings()": {"Copilot, in place where an earlier run's lock stands, else not at all", Paths.CopilotSettings,
+	"paths.copilotSettings()": {"Copilot, in place where an earlier run's lock stands, else not at all", Paths.CopilotSettings,
 		func(ctx context.Context, box sandbox.Sandbox, p Paths) error {
 			dir, locked, err := copilotShut(ctx, box, p)
 			if err == nil && locked {

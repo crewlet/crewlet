@@ -25,7 +25,7 @@ func TestAQuestionTakesTimeByTheLengthOfItsTexts(t *testing.T) {
 				t.Errorf("of %d bytes %d are shown", len(long), len(shown))
 			}
 			c := arrived(t, email.WhoOutsider)
-			c.Copy = long
+			c.Copy, c.Earlier = long, long
 			mailcheck.QuestionIn(token, c, true, long[:300]+"b")
 		})
 	}

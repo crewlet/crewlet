@@ -31,8 +31,5 @@ func (s *sealingTestSink) Value(_ context.Context, name string) (string, bool, e
 	return v, ok, nil
 }
 
-func (*sealingTestSink) Discard(context.Context) error           { return nil }
 func (*sealingTestSink) Forget(context.Context, ...string) error { return nil }
 func (*sealingTestSink) Flush(context.Context) error             { return nil }
-func (*sealingTestSink) Describe() string                        { return "a test keyring" }
-func (*sealingTestSink) NextStep() string                        { return "nothing" }

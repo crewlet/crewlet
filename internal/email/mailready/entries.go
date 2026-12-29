@@ -25,7 +25,8 @@ const (
 	TestReverse = "reverse_name"
 )
 
-// Want is what the entries are made of.
+// Want is what the entries are made of. Each name in it is in small letters, as the company's settings
+// hand it on.
 type Want struct {
 	// Domain is what stands behind the @ of every agent's address.
 	Domain string
@@ -48,11 +49,10 @@ type Want struct {
 	Key crypto.Signer
 }
 
-// whole is w with every name in it, in lower case.
+// whole is w with every name in it.
 func (w Want) whole() Want {
-	w.Domain = strings.ToLower(w.Domain)
-	w.Server = cmp.Or(strings.ToLower(w.Server), "mx."+w.Domain)
-	w.Outgoing = cmp.Or(strings.ToLower(w.Outgoing), w.Server)
+	w.Server = cmp.Or(w.Server, "mx."+w.Domain)
+	w.Outgoing = cmp.Or(w.Outgoing, w.Server)
 	return w
 }
 

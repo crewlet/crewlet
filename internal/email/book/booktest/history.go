@@ -174,6 +174,7 @@ type taken struct {
 	woken  bool      // its agent was told of it
 	word   uuid.UUID // the email of ours that ended the promise to answer it
 	closed bool      // its agent said that it needs no answer
+	unsaid bool      // it is a stray whose place went back
 	gone   bool      // somebody erased it
 	// answered is whether an answer of a run that had it was on its way, and sentence whether
 	// whoever wrote it got the fixed sentence.
@@ -353,6 +354,9 @@ func (h *history) letter(a, b int) *letter {
 	l := &letter{n: len(h.letters) + 1, arrival: h.mail(from, to...), heard: map[string]string{}, refused: map[string]uuid.UUID{},
 		word: []email.Word{email.WordFine, email.WordFine, email.WordFine, email.WordFine, email.WordSpam, email.WordAttack, ""}[b%7]}
 	l.arrival.Postmaster = b/7%6 == 5
+	if from.Who == email.WhoOutsider && b/42%3 == 1 { // somebody else brings a copy
+		l.arrival.SPF, l.arrival.Own, l.arrival.Stray, l.arrival.Postmaster = false, false, true, false
+	}
 	if from.Who.Program() { // which has the address of one agent, and none of the others
 		to = to[:1]
 		l.arrival.To, l.arrival.Postmaster = privately(from, to[0]), false
@@ -371,7 +375,8 @@ func (h *history) letter(a, b int) *letter {
 		l.arrival.Writer.Name = orders
 	}
 	h.letters = append(h.letters, l)
-	h.tell("a %s writes email %d to %s, and the models will say %q", l.arrival.Writer.Who, l.n, strings.Join(to, " and "), l.word)
+	h.tell("a %s writes email %d to %s (a stray: %v), and the models will say %q", l.arrival.Writer.Who, l.n, strings.Join(to, " and "),
+		l.arrival.Stray, l.word)
 	return l
 }
 
@@ -438,6 +443,7 @@ func (h *history) bring(l *letter, to []email.Target, server int) bool {
 		case s.Room.May != email.MayYes || !s.Rest.IsZero():
 			return answer(email.Standing{})
 		}
+		a.Joins = s.Joins // which another server's email can have changed by the time the word is there
 		return &job{run: func(choice int) *job {
 			switch {
 			case choice%7 == 6:
@@ -885,8 +891,7 @@ func (h *history) begin(name string) {
 }
 
 // given gives a run what waits for it, and is whether that is anything to work on. The book
-// is asked for each email before that: one that has got the sentence, or was erased, is
-// none.
+// is asked for each email before that: one whose day is over, or that was erased, is none.
 func (h *history) given(r *run) bool {
 	anything := false
 	h.inbox = slices.DeleteFunc(h.inbox, func(k wake) bool {
@@ -896,7 +901,7 @@ func (h *history) given(r *run) bool {
 		h.worked[k.about] = true
 		if m, there := h.find(k.email); k.email == uuid.Nil {
 			anything = true
-		} else if there && m.Reason != book.ReasonSentence {
+		} else if there && m.Reason != book.ReasonSentence && m.Reason != book.ReasonStray {
 			anything = true
 			r.woke = append(r.woke, k.email)
 		}

@@ -101,7 +101,7 @@ const WhatCell: CellOf = memo(function WhatCell({ event }) {
         />
       )}
       <span className="truncate">
-        <EngineLine text={eventWhat(event)} refs={event.refs} cut />
+        <EngineLine text={eventWhat(event)} refs={event.refs} cut emails={event.emails} />
       </span>
       {/* AN ANSWER A DELEGATE GAVE says so, with its rule (ADR-0125). */}
       {rule !== null && <DelegatedMark rule={rule} />}

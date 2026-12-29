@@ -137,7 +137,9 @@ export function problemsOf(row: AgentRow | undefined, now: number): SeatProblem[
     out.push({
       key: "failed",
       tag: words.tag,
-      sentence: row.last_error.detail || words.sentence,
+      // THE KIND ALONE where the failure's own text can repeat an email: the
+      // sentence stands in tooltips and in names.
+      sentence: (row.last_error.emails ? "" : row.last_error.detail) || words.sentence,
       tone: "danger",
     });
   }
@@ -404,7 +406,9 @@ export function withWord(word: string, line: string): string {
 export function doingLine(s: SeatLive): string {
   const held = s.ask?.held_call;
   if (held) return `Asks to call ${held.tool} on ${held.server}`;
-  if (s.ask?.question) return `Asks: ${s.ask.question}`;
+  // A QUESTION THAT CAN REPEAT AN EMAIL is read where it is answered, a press
+  // away: a seat's line is drawn in many places, and in the names of some.
+  if (s.ask?.question) return s.ask.emails ? "Asks a question" : `Asks: ${s.ask.question}`;
   let line = s.line;
   if (s.seat.kind === "agent") {
     for (const lead of [`${s.word} · `, `${s.word}: `]) {

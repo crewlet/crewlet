@@ -17,8 +17,8 @@ import "~/styles/integrations.css";
 export function AtTheApp({ tool }: { tool: Tool }) {
   const state = tool.sections.find((s) => s.tool.module && s.tool.configured)?.tool;
   if (!state?.module) return null;
-  const { announce = [], kept = [] } = state.module;
-  if (announce.length === 0 && kept.length === 0 && !state.public_url) return null;
+  const { announce = [], kept } = state.module;
+  if (announce.length === 0 && shownOf(kept).length === 0 && !state.public_url) return null;
   return (
     <Section spacing="tight" title={`At ${tool.entry.name}`}>
       <AtApp
@@ -31,10 +31,16 @@ export function AtTheApp({ tool }: { tool: Tool }) {
   );
 }
 
+/**
+ * The kept values there is something to say of. One Crewlet makes is for a person to paste, so
+ * it is said to be missing; one it only reads at the app may never have anything to hold.
+ */
+const shownOf = (kept: readonly SetupKept[] = []) => kept.filter((k) => k.present || k.made);
+
 /** What is left at the app for the company's connection, or for one agent of it. */
 export function AtApp({
   announce = [],
-  kept = [],
+  kept,
   address,
   asked,
 }: {
@@ -49,7 +55,7 @@ export function AtApp({
   if (address) {
     rows.push(["Address for events", <Value label="the address for events" value={address} />]);
   }
-  for (const k of kept) rows.push([k.label, <Kept kept={k} />]);
+  for (const k of shownOf(kept)) rows.push([k.label, <Kept kept={k} />]);
   if (announce.length === 0 && rows.length === 0) return null;
   return (
     <div className="int-at-app">

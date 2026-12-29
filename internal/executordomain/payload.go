@@ -115,6 +115,11 @@ type Capture struct {
 	ReadThrough int64    `json:"read_through,omitempty"`
 	Absorbs     []string `json:"absorbs,omitempty"`
 
+	// Emails is what the turn holds of its agent's emails beside those of its own conversation
+	// (internal/executorkeep's EmailHeld), and so the session does. An older build that dropped it
+	// would show the session to every turn of the seat, so it retains the record ([versionedFields]).
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
+
 	// SeenRemoval is the position of the seat's last removal this capture's
 	// decide saw ([SeatDelete]), zero where none. A capture landing after a
 	// removal it did not see writes nothing: a turn with no row at the
@@ -172,6 +177,10 @@ type Begin struct {
 	BaseObject string `json:"base_object,omitempty"`
 	BaseHash   string `json:"base_hash,omitempty"`
 
+	// Emails is what the turn holds of its agent's emails as it begins, beyond its own
+	// conversation's ([Capture.Emails]).
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
+
 	// SeenRemoval is [Capture.SeenRemoval] for the begin: one decided before a
 	// removal of its seat it did not see writes nothing once it lands after.
 	SeenRemoval int64 `json:"seen_removal,omitempty"`
@@ -203,6 +212,9 @@ type End struct {
 	// read it as this end applied (package doc, "A turn serves every
 	// conversation its run read").
 	Served []string `json:"served,omitempty"`
+
+	// Emails is what the turn held of its agent's emails in the end ([Capture.Emails]).
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
 
 	// SeenRemoval is [Capture.SeenRemoval] for the end, except that the end
 	// still applies to a row the removal did not take (one a capture of the
@@ -449,8 +461,9 @@ type PlansReset struct {
 
 // FollowUpSet is a follow-up a seat scheduled of its own seat (package doc, "A
 // seat's follow-ups"), on the seat's subject, written once every reader reads
-// [FollowUpNeeds], and naming its work item and its order once every one reads
-// [FollowUpItemNeeds] and [FollowUpAskedNeeds]. The seat is the record's actor.
+// [FollowUpNeeds], and naming its work item, its order and whose words it came
+// with once every one reads [FollowUpItemNeeds], [FollowUpAskedNeeds] and
+// [FollowUpWordsNeeds]. The seat is the record's actor.
 // Next is the first fire as the writer computed it from At or the cron in Timezone
 // ("" is UTC), since the applier reads no zone database; Until ends a recurrence.
 type FollowUpSet struct {
@@ -471,7 +484,10 @@ type FollowUpSet struct {
 	// Asked is who asked for the scheduling turn's work, zero where that is
 	// not kept ([NewFollowUp.Asked]).
 	Asked types.Asked `json:"asked,omitzero"`
-	Next  time.Time   `json:"next"`
+	// Emails is what the scheduling turn held of its agent's emails, which Task may say
+	// ([Capture.Emails]).
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
+	Next   time.Time              `json:"next"`
 }
 
 // FollowUpCancel takes one of a seat's pending follow-ups off, on the seat's

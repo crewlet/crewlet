@@ -216,7 +216,7 @@ func emailStatements(t *testing.T) []planStatement {
 		// One id has one row, so an order of them costs nothing.
 		sorted := c == book.ColumnID
 		out = append(out,
-			planStatement{name: "rows by " + string(c), sql: selectRows + at(c) + pickedRows, args: make([]any, 7), index: index,
+			planStatement{name: "rows by " + string(c), sql: selectRows + at(c) + pickedRows, args: make([]any, 9), index: index,
 				seeks: true, sorts: sorted},
 			planStatement{name: "a list by " + string(c), sql: selectRows + at(c) + restOfFilter + newestFirst,
 				args: append(rest, nil), index: index, seeks: true, sorts: sorted},
@@ -263,7 +263,7 @@ func seedEmails(t *testing.T, db store.ReplicatedHandle) {
 		"address_key": `'address-' || i`, "writer_key": `'writer-' || i`, "domain_key": `'domain-' || i`,
 	}
 	integers := []string{"asked_at", "silent", "tries", "rewrites", "counted_at", "sent_at", "handed_at", "told", "claims",
-		"copies", "leaving", "out", "new", "spf", "object_size"}
+		"copies", "leaving", "out", "new", "spf", "object_size", "stray"}
 	values := make([]string, len(columns))
 	for i, c := range columns {
 		fallback := `''`

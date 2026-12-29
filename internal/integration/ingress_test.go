@@ -1,53 +1,10 @@
 package integration_test
 
 import (
-	"slices"
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/integration"
 )
-
-// EVERY SURFACE SAYS WHO KEEPS ITS ADDRESS CURRENT.
-//
-// The value decides whether a moved public base URL repairs itself on the
-// next tick or sits there as the only warning an operator gets, so a new
-// surface that falls through to a default nobody chose is the failure this
-// pins: an operator-owned address classified as engine-owned reports a
-// healthy integration over deliveries that go nowhere.
-func TestEverySurfaceDeclaresWhoOwnsItsAddress(t *testing.T) {
-	want := map[integration.Kind]integration.Ingress{
-		integration.KindJira:       integration.IngressEngine,
-		integration.KindConfluence: integration.IngressEngine,
-		integration.KindAtlassian:  integration.IngressNone,
-		integration.KindSSH:        integration.IngressNone,
-	}
-	for _, kind := range integration.Kinds {
-		expect, listed := want[kind]
-		if !listed {
-			t.Errorf("%s: a new surface has no declared ingress owner; decide "+
-				"whether a pass registers its address, a person does, or it "+
-				"has none, and say so here", kind)
-			continue
-		}
-		if got := kind.Ingress(); got != expect {
-			t.Errorf("%s: ingress is %q, want %q", kind, got, expect)
-		}
-	}
-}
-
-// ONLY A SURFACE WHOSE DELIVERIES BECOME WORK IS ASKED FOR A PARSER: one that
-// only takes credentials sends nothing, and judged as ingesting it would read
-// as broken for ever on its integration's page.
-//
-// Mutation: take a kind out of Ingests' list, and it is asked for a parser.
-func TestOnlyASurfaceThatSendsWorkIngests(t *testing.T) {
-	sends := []integration.Kind{integration.KindJira, integration.KindConfluence}
-	for _, kind := range integration.Kinds {
-		if got, want := kind.Ingests(), slices.Contains(sends, kind); got != want {
-			t.Errorf("%s: ingests is %v, want %v", kind, got, want)
-		}
-	}
-}
 
 // A ROW WITHOUT A PHASE IS NOT A REPORT.
 //

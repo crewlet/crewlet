@@ -24,7 +24,7 @@ func proofs(from string, proven, both mailproof.Answer, reason mailproof.Reason)
 func TestAWriterIsProvenOrNobodyIsAsked(t *testing.T) {
 	t.Parallel()
 	const yes, no, unknown = mailproof.Yes, mailproof.No, mailproof.Unknown
-	own := []string{"example.com", "Example.ORG", ""} // one that is none is nobody's
+	own := []string{"example.com", "example.org", ""} // one that is none is nobody's
 	for _, c := range []struct {
 		what  string
 		proof mailproof.Result
@@ -58,7 +58,7 @@ func TestAWriterIsProvenOrNobodyIsAsked(t *testing.T) {
 		{"an agent, while the DNS is silent", proofs("maya@"+domain, unknown, unknown, mailproof.ReasonNoAnswer), FromHere},
 		{"below the agents' domain", proofs("maya@x."+domain, yes, yes, ""), FromHere},
 	} {
-		if got := writer(c.proof, "Agents.Example.com", own); got != c.want {
+		if got := writer(c.proof, domain, own); got != c.want {
 			t.Errorf("%s: %q, want %q", c.what, got, c.want)
 		}
 	}

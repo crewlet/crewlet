@@ -118,11 +118,10 @@ func (b *electingBucket) Usage(ctx context.Context) (objstore.Usage, error) {
 	})
 }
 
-// A STORE WITHOUT A LEADER HOLDS UP NO EMAIL. Every step of every email asks how much room there
-// is, and a bucket answers nothing before it has a leader again: each step would then wait for as
-// long as its caller can, and fail, also the one that says that an answer has arrived, which would
-// be sent once more. One of them waits for two seconds, once a minute, and all go by the room that
-// was read last. Where none ever was, each waits as long as it can.
+// A STORE WITHOUT A LEADER HOLDS UP NO EMAIL. Nearly every decision about one asks how much room there
+// is, and a bucket answers nothing before it has a leader again: each would then wait for as long as
+// its caller can, and fail. One of them waits for two seconds, once a minute, and all go by the room
+// that was read last. Where none ever was, each waits as long as it can.
 //
 // Mutation: ask without a time of its own in Engine.roomForEmail, ask again at every call after one
 // that failed, or have the others wait for the one that asks.
@@ -231,7 +230,7 @@ func TestAFullSpaceSaysLaterAndDeletesNothing(t *testing.T) {
 	holdStorageTo(t, e, &most)
 	take := func(n int, state email.State, limit string) {
 		t.Helper()
-		if s, err := b.Take(t.Context(), sized(t, n)); err != nil || s.State != state || s.Room.Limit != limit {
+		if s, err := takeEmail(t, b, sized(t, n)); err != nil || s.State != state || s.Room.Limit != limit {
 			t.Errorf("email %d stands %q for %q, %v; want %q for %q", n, s.State, s.Room.Limit, err, state, limit)
 		}
 	}
@@ -276,7 +275,7 @@ func TestNothingOfAnEmailLiesInTheClear(t *testing.T) {
 	a.Subject, a.MessageID, a.Copy = "My numbat", "echidna@wombat.example", "The cassowary is late."
 	raw := "Received: from koala\r\n\r\nThe cassowary is late."
 	a.Original, a.Size = strings.NewReader(raw), int64(len(raw))
-	in, err := b.Take(t.Context(), a)
+	in, err := takeEmail(t, b, a)
 	if err != nil || in.State != email.StateAccepted {
 		t.Fatalf("take it: %+v, %v", in, err)
 	}

@@ -665,11 +665,12 @@ type Reading struct {
 	// server, and on which Linux, empty where every one is locked in.
 	EmailLockOpen string
 
-	// EmailShutFor is for how long none of the company's servers has taken email,
-	// though it is on, and EmailShutWhy what this one's tests say of that, or that no
-	// live node is a mail server, in whole sentences. EmailHiddenFor is for how long
-	// this server has turned away whoever came, since nobody can tell who that is,
-	// EmailHidden how many that were and EmailHiddenWhy what hides them.
+	// EmailShutFor is for how long none of the company's servers has taken email, or
+	// had room for a stranger's, though it is on, and EmailShutWhy what this one's
+	// tests say of that, or that no live node is a mail server, in whole sentences.
+	// EmailHiddenFor is for how long this server has turned away whoever came, since
+	// nobody can tell who that is, EmailHidden how many that were and EmailHiddenWhy
+	// what hides them.
 	// EmailShutFor is zero on a node that is no mail server while a live one is, and on
 	// a mail server that nobody meant to be one while a live one was meant.
 	EmailShutFor   time.Duration
@@ -679,12 +680,14 @@ type Reading struct {
 	EmailHiddenWhy string
 
 	// EmailHeldBack is why this mail server sends none of the agents' emails
-	// though it takes what comes in, in whole sentences, and empty where it
-	// sends. EmailLateStep is the step that an email has waited longest for of
-	// those that this server could take: "agents", "checks" or "deliveries".
+	// though it works on them, in whole sentences, and empty where it sends.
+	// EmailLateStep is the step that an email has waited longest for of those
+	// that this server could take: "agents", "checks" or "deliveries".
 	// EmailLateFor is how long, EmailLateCount how many wait for that step and
 	// EmailLateWhy what keeps the server from it, empty where it knows nothing.
-	// All of them are zero on a node that is no mail server at work.
+	// Where no server works on emails, the mail servers that are meant to say
+	// what is late, and which of their tests keeps them from it. All of them
+	// are zero on every other node.
 	EmailHeldBack               string
 	EmailLateStep, EmailLateWhy string
 	EmailLateFor                time.Duration
@@ -2069,12 +2072,12 @@ var table = []rule{
 	{
 		// NOT WHERE THE LOCK IS OPEN: that shuts the door too, and says more.
 		kind:  KindEmailNotTaken,
-		title: "Your agents get no email",
-		person: "People who write to your agents get no answer, because no server takes their emails. " +
+		title: "Emails to your agents are turned away",
+		person: "People who write to your agents get no answer for now, because their emails are turned away. " +
 			"Do what the details say.",
 		fires: func(r Reading) (string, bool) {
 			if r.EmailShutFor > EmailNotTakenAlarm {
-				return fmt.Sprintf("no server has taken an email for the agents for %s, though email is on. %s",
+				return fmt.Sprintf("emails to the agents have been turned away for %s, though email is on. %s",
 					spoken(r.EmailShutFor), r.EmailShutWhy), r.EmailLockOpen == ""
 			}
 			return fmt.Sprintf("this mail server has turned %d connection(s) away for %s, since nobody can tell whose they are. %s",
@@ -2129,9 +2132,10 @@ var table = []rule{
 			return fmt.Sprintf("%d email(s) of the company wait %s, the first of them for %s. %s",
 				r.EmailLateCount, step, spoken(r.EmailLateFor), why), r.EmailLateFor > EmailLateAlarm
 		},
-		remedy: "Nothing is lost meanwhile: what waits goes on by itself once what is named is mended, and " +
-			"whoever has no answer a day after they wrote gets a fixed sentence, as soon as one of the " +
-			"company's mail servers may send. A server whose address or DNS " +
+		remedy: "Nothing is lost meanwhile: what waits goes on by itself once what is named is mended. An " +
+			"answer that a check has let leave is kept however long that takes, and after more than a day " +
+			"it is checked once more before it goes. Whoever has none a day after they wrote, or one that " +
+			"nobody can read, gets a fixed sentence. A server whose address or DNS " +
 			"entries don't fit sends nothing, and the company's other mail servers go on: `crewlet email " +
 			"status` says what each test found and what to do. A checking model that can't be asked holds up " +
 			"every email that an agent wrote: `crewlet llm doctor` tries it, and `email.checks.model` names " +

@@ -10,9 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
-	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -101,17 +99,6 @@ type notifications struct {
 	// attached live hub ([Engine.SetChatLive]). See [Engine.applyChatStatus].
 	chats        []*connection.Chat
 	chatStatuses map[string]chatStatus
-
-	// confluence is the knowledge base's parser, searcher and skills-space
-	// reader. No lifecycle: it is inbound-only, so an unreachable instance
-	// degrades a turn's enrichment without taking a surface down.
-	confluence confluenceParts
-
-	// jira remembers which account each seat credential authenticates as,
-	// Outside mu (it has its own lock), and it OUTLIVES an epoch: identity is a
-	// function of the credential, so an unrelated revision must not re-spend a
-	// request per seat to re-learn it.
-	jira jiraIdentities
 }
 
 // Registry is the live party registry.
@@ -123,22 +110,6 @@ type notifications struct {
 func (e *Engine) Registry() *notify.Registry {
 	e.notify.mu.Lock()
 	defer e.notify.mu.Unlock()
-	return e.notify.registry
-}
-
-// registryOf is the live registry, but only if it was built from c
-// ([notifications.registryFor]). A caller that resolved against a company an
-// apply has since replaced gets nil and writes nothing.
-//
-// NIL IS NOT A FAILURE, hence one value rather than a three-valued shape: the
-// work was superseded, and the apply that replaced it has already registered
-// its own revision's identities.
-func (e *Engine) registryOf(c *Company) *notify.Registry {
-	e.notify.mu.Lock()
-	defer e.notify.mu.Unlock()
-	if c == nil || e.notify.registryFor != c {
-		return nil
-	}
 	return e.notify.registry
 }
 
@@ -392,14 +363,6 @@ func (e *Engine) rebuildPartiesLocked(c *Company, standing notify.Standing) {
 	reg := partyRegistry(c.Org, lookup)
 	rec := reg.ReconcileHumanContacts(c.Org, lookup, standing)
 
-	// The tracker's seat identities are config-derived, so they are rebuilt here,
-	// before the publish, leaving no window where a webhook resolves to nobody: a
-	// Jira account id is what a webhook names a seat by, derived from the seat's
-	// own credential.
-	if j := c.Config.Integrations.Jira; j != nil {
-		e.notify.jira.register(reg, c, e.resolver())
-	}
-
 	// Who each agent is at the apps the company connected is CARRIED ACROSS, not
 	// rebuilt: it is a fact of the ledger, not of this revision, and losing it
 	// would annotate every agent's own message as a stranger's. BEFORE THE SWAP, so
@@ -453,49 +416,15 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 		return fmt.Errorf("engine: %w", err)
 	}
 
-	var (
-		parsers []notify.Parser
-		prompts []notify.Prompt
-	)
-	if j := c.Config.Integrations.Jira; j != nil {
-		parser, err := e.startJira(ctx, c, j)
-		if err != nil {
-			// Same posture: the company runs without its Atlassian tracker.
-			log.ErrorContext(ctx, "jira_unavailable", "error", err.Error(),
-				"detail", "the company is running without its Atlassian tracker")
-		}
-		if parser != nil {
-			parsers = append(parsers, parser)
-			prompts = append(prompts, jiraPrompt())
-		}
-	}
-	if cf := c.Config.Integrations.Confluence; cf != nil {
-		parts, err := e.startConfluence(c, cf)
-		if err != nil {
-			// Same posture: the company runs without its knowledge base.
-			log.ErrorContext(ctx, "confluence_unavailable", "error", err.Error(),
-				"detail", "the company is running without its knowledge base, "+
-					"so no seat can search it")
-		}
-		if parts.parser != nil {
-			e.notify.mu.Lock()
-			e.notify.confluence = parts
-			e.notify.mu.Unlock()
-			parsers = append(parsers, parts.parser)
-			prompts = append(prompts, confluencePrompt())
-		}
-	}
-
 	e.wireModuleCode(ctx, c)
 	e.wireModuleWiki(ctx, c)
-	moduleParsers, modulePrompts := e.moduleParsers(ctx, c)
-	parsers, prompts = append(parsers, moduleParsers...), append(prompts, modulePrompts...)
-	e.routeModules(moduleParsers)
+	parsers, prompts := e.moduleParsers(ctx, c)
+	e.routeModules(parsers)
 
 	// And the working indicators ([Engine.applyChatStatus]).
 	e.applyChatStatus(ctx, c)
 
-	// The native backends' edge last, so a vendor parser stays first. The order
+	// The native backends' edge last, so an app's parser stays first. The order
 	// is cosmetic (each answers its own source) but stable, so two boots of one
 	// config log the same thing.
 	nativeParsers, nativePrompts := e.nativeParsers(c)
@@ -542,6 +471,8 @@ func (e *Engine) inboundService(c *Company, parsers []notify.Parser,
 		Parsers:   parsers,
 		Valve:     e.notifyValve(),
 		RateLimit: e.notificationRateLimit(c),
+		// Whose words an agent's work had as it wrote in a vendor's app (wordsbetween.go).
+		WordsBetween: e.wordsBetween,
 		// The config posture: a shedding node PARKS inbound deliveries rather
 		// than routing against a company it is unsure of. Nil admits everything
 		// (a single node, or no control plane yet).
@@ -630,19 +561,6 @@ func (e *Engine) RouteInbound(_ context.Context, parsers []notify.Parser, prompt
 	return nil
 }
 
-// WebhookSecrets is the verification material the inbound edge checks a
-// delivery against, resolved through this node's own chain. Resolving it
-// here, not at the call site, keeps the security property in the engine:
-// passing the config through unresolved verifies against the literal
-// "${JIRA_WEBHOOK_SECRET}".
-func (e *Engine) WebhookSecrets() webhooks.Secrets {
-	company := e.Company()
-	if company == nil {
-		return webhooks.Secrets{}
-	}
-	return webhooks.SecretsOf(company.Config, e.Resolve)
-}
-
 // VerifiableSources lists the integrations whose RESOLVED material can
 // actually verify an inbound delivery on this node, sorted: the companion to
 // [Engine.RoutedSources], which answers whether a verified delivery would
@@ -654,25 +572,10 @@ func (e *Engine) VerifiableSources() []string {
 	}
 	// NEVER NIL from here: collapsing a real empty answer into it would report
 	// the most alarming state as unknown.
-	sources := append([]string{}, e.WebhookSecrets().Verifiable()...)
-	sources = append(sources, e.verifiableConnections(company)...)
+	sources := append([]string{}, e.verifiableConnections(company)...)
 	slices.Sort(sources)
 	return sources
 }
-
-// IngressHolds names, by surface, why a route refuses every delivery of a
-// kind although its material resolved ([webhooks.Secrets.IngressHolds]). Nil
-// when there is no company yet ("cannot say").
-func (e *Engine) IngressHolds() map[string]string {
-	if e.Company() == nil {
-		return nil
-	}
-	return e.WebhookSecrets().IngressHolds()
-}
-
-// AtlassianCloudIDs is the process's one reader of a url-named Cloud site's
-// cloud id, for the Forge route and setup to share with the engine.
-func (e *Engine) AtlassianCloudIDs() *atlassian.CloudIDs { return e.cloudIDs }
 
 // notifyValve is the shared per-seat notification cap, or nil with no
 // coordination store.
@@ -759,14 +662,4 @@ func (e *Engine) stopNotifications(ctx context.Context) {
 		// about to stop running.
 		status.driver.Stop(ctx)
 	}
-}
-
-// errorText renders a third-party app reconcile failure for a log line,
-// including "it built but produced nothing", which carries no error. Shared
-// by every integration reconciler so the wording cannot drift.
-func errorText(err error) string {
-	if err == nil {
-		return "the wiring produced no parser"
-	}
-	return err.Error()
 }

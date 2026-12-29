@@ -13,6 +13,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/cron"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/period"
@@ -110,6 +111,8 @@ type NewFollowUp struct {
 	WorkingFor      *types.WorkingFor
 	WorkItem        *types.WorkItem
 	Asked           types.Asked
+	// Emails is what that turn held of its agent's emails, which Task may say.
+	Emails executorkeep.EmailHeld
 }
 
 // plan is n checked at now: every fault at once (ADR-0059), or the record's
@@ -138,7 +141,7 @@ func (n NewFollowUp) plan(now time.Time) (FollowUpSet, []error) {
 	}
 	p := FollowUpSet{Handle: n.Handle, ID: n.ID.String(), Turn: n.Turn,
 		ConversationKey: n.ConversationKey, Task: redact.Secrets(n.Task), Cron: n.Cron, Timezone: n.Timezone,
-		WorkingFor: n.WorkingFor, WorkItem: n.WorkItem, Asked: n.Asked}
+		WorkingFor: n.WorkingFor, WorkItem: n.WorkItem, Asked: n.Asked, Emails: holding(n.ConversationKey, n.Emails)}
 	horizon := now.Add(MaxFollowUpHorizon)
 	switch {
 	case n.At.IsZero() && n.Cron == "":

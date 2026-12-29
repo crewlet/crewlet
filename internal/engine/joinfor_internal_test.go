@@ -31,6 +31,11 @@ var (
 	mia = types.OutsiderOf(uuid.MustParse("0c5a7d42-5a0e-4f0b-8f3d-2b9d6b1c4e90"))
 )
 
+// withWordsOf is work for the seat whom that the words of outsider came with.
+func withWordsOf(whom string, outsider *types.WorkingFor) *types.WorkingFor {
+	return types.WithWords(nil, whom, outsider.Login)
+}
+
 // emailFrom is the wake of an email that outsider, somebody outside the company, wrote
 // to swe: the engine states it, for them, under their address.
 func emailFrom(outsider *types.WorkingFor, words string) *events.Event {
@@ -49,9 +54,12 @@ func emailFrom(outsider *types.WorkingFor, words string) *events.Event {
 // another run of the seat, and a later message of that meet. A colleague may carry
 // either: it is whom the work is for that decides, never who wrote it. What is nobody's
 // work, an outcome of the run's own or the end of its task, joins whomever it works for.
+// And work that came with an outsider's words brings them into no run without them, whoever
+// it is for; work that came with none joins a run that has them.
 //
 // Mutations, each red in its own door's case: answer yes in [mayJoinFor] whatever the
-// two are, or for two outsiders alike; and leave the rule out at any one of the doors.
+// two are, for two outsiders alike or for whosever words; and leave the rule out at any
+// one of the doors.
 func TestAnOutsidersWakeJoinsNoOtherRun(t *testing.T) {
 	t.Parallel()
 	t.Run("the rule", func(t *testing.T) {
@@ -59,11 +67,16 @@ func TestAnOutsidersWakeJoinsNoOtherRun(t *testing.T) {
 		whom := map[string]*types.WorkingFor{"bob": bob, "mia": mia, "a person": forSeat("lead"),
 			"a credential": {Kind: types.WorkingForCredential, Login: "token:ci", Apps: []iam.Grant{iam.GrantWorklet}},
 			"a stranger":   {Kind: types.WorkingForStranger}, "nobody": {Kind: types.WorkingForNobody},
-			"an outsider of no thread": {Kind: types.WorkingForOutsider}}
+			"an outsider of no thread": {Kind: types.WorkingForOutsider}, "a person, bob's words": withWordsOf("lead", bob),
+			"the agent, bob's words": withWordsOf("swe", bob), "a person, mia's words": withWordsOf("lead", mia),
+			"a person, nobody can tell whose": types.WithWords(nil, "lead", types.WordsUntold)}
 		outsiders := []string{"bob", "mia", "an outsider of no thread"}
+		words := map[string]string{"a person, bob's words": "bob", "the agent, bob's words": "bob", "a person, mia's words": "mia",
+			"a person, nobody can tell whose": "untold"}
 		for wake, w := range whom {
 			for run, r := range whom {
-				want := wake == run && w.IsOutsiders() || !slices.Contains(outsiders, wake) && !slices.Contains(outsiders, run)
+				want := wake == run && w.IsOutsiders() || !slices.Contains(outsiders, wake) && !slices.Contains(outsiders, run) &&
+					(words[wake] == "" || words[wake] == words[run])
 				if got := mayJoinFor(*w, *r); got != want {
 					t.Errorf("work for %s may join a run for %s: %v, want %v", wake, run, got, want)
 				}
@@ -85,8 +98,8 @@ func TestAnOutsidersWakeJoinsNoOtherRun(t *testing.T) {
 func messagesJoinTheirOwn(t *testing.T) {
 	item := &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1"}
 	change := gitlet.ChangeConversation("c-1")
-	said := events.New(types.ExternalNotification{Addressed: true, Comment: &types.NotificationComment{}},
-		events.TraceContext{})
+	said := events.New(types.ExternalNotification{Addressed: true, Comment: &types.NotificationComment{},
+		Writer: notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil)}, events.TraceContext{})
 	runs := map[string]sandbox.PendingRun{}
 	for name, whom := range map[string]*types.WorkingFor{"bob's": bob, "lead's": nil} {
 		runs[name] = sandbox.PendingRun{TurnID: "run-1", AgentHandle: "swe", ConversationKey: "chat:C1", WorkItem: item,
@@ -101,18 +114,21 @@ func messagesJoinTheirOwn(t *testing.T) {
 		o     wakeOrigin
 		joins []string
 	}{
-		"a colleague writing for bob": {wakeOrigin{requester: "ops", workingFor: bob}, []string{"bob's"}},
-		"bob himself":                 {wakeOrigin{sender: types.CanonicalIdentity{Platform: types.EmailSource, ExternalID: "bob@example.com"}, workingFor: bob}, []string{"bob's"}},
-		"a colleague writing for mia": {wakeOrigin{requester: "ops", workingFor: mia}, nil},
-		"a person":                    {wakeOrigin{requester: "lead"}, []string{"lead's"}},
-		"a colleague for the lead":    {wakeOrigin{requester: "ops", workingFor: forSeat("lead")}, []string{"lead's"}},
-		"a colleague for nobody":      {wakeOrigin{requester: "ops"}, []string{"lead's"}},
-		"a credential":                {wakeOrigin{login: "token:ci"}, []string{"lead's"}},
-		"an account nobody holds":     {wakeOrigin{sender: types.CanonicalIdentity{Platform: "slack", ExternalID: "U0X"}}, []string{"lead's"}},
-		"the engine for the lead":     {wakeOrigin{engine: true, workingFor: forSeat("lead")}, []string{"lead's"}},
-		"the engine for bob":          {wakeOrigin{engine: true, workingFor: bob}, []string{"bob's"}},
-		"the engine's own record":     {wakeOrigin{engine: true}, []string{"bob's", "lead's"}},
-		"the seat's own check":        {wakeOrigin{requester: "swe", self: true}, []string{"bob's", "lead's"}},
+		"a colleague writing for bob":                    {wakeOrigin{requester: "ops", workingFor: bob}, []string{"bob's"}},
+		"bob himself":                                    {wakeOrigin{sender: types.CanonicalIdentity{Platform: types.EmailSource, ExternalID: "bob@example.com"}, workingFor: bob}, []string{"bob's"}},
+		"a colleague writing for mia":                    {wakeOrigin{requester: "ops", workingFor: mia}, nil},
+		"a person":                                       {wakeOrigin{requester: "lead"}, []string{"lead's"}},
+		"a colleague for the lead":                       {wakeOrigin{requester: "ops", workingFor: forSeat("lead")}, []string{"lead's"}},
+		"a colleague for nobody":                         {wakeOrigin{requester: "ops"}, []string{"lead's"}},
+		"a credential":                                   {wakeOrigin{login: "token:ci"}, []string{"lead's"}},
+		"an account nobody holds":                        {wakeOrigin{sender: types.CanonicalIdentity{Platform: "slack", ExternalID: "U0X"}}, []string{"lead's"}},
+		"the engine for the lead":                        {wakeOrigin{engine: true, workingFor: forSeat("lead")}, []string{"lead's"}},
+		"the engine for bob":                             {wakeOrigin{engine: true, workingFor: bob}, []string{"bob's"}},
+		"the engine's own record":                        {wakeOrigin{engine: true}, []string{"bob's", "lead's"}},
+		"the seat's own check":                           {wakeOrigin{requester: "swe", self: true}, []string{"bob's", "lead's"}},
+		"a colleague for the lead, with bob's words":     {wakeOrigin{requester: "ops", workingFor: withWordsOf("lead", bob)}, nil},
+		"the seat's own act in a run with bob's words":   {wakeOrigin{requester: "swe", self: true, workingFor: withWordsOf("swe", bob)}, nil},
+		"the engine for the lead's item with bob's word": {wakeOrigin{engine: true, workingFor: withWordsOf("lead", bob)}, nil},
 	} {
 		// WHAT THE RUN WORKS ON waits for it where it may not join; what it only wrote in,
 		// or its seat gave it, is other work, beside which it starts a turn.
@@ -139,6 +155,21 @@ func messagesJoinTheirOwn(t *testing.T) {
 					t.Errorf("%s about %s joins %s run (%q), want none, %q", writer, about, name, why, stays)
 				}
 			}
+		}
+	}
+
+	// WHAT BECAME OF THE SEAT'S OWN ACT AT A VENDOR'S joins the run it is about, whosever words the seat's runs
+	// have as it is told; what a colleague wrote there at such work does not.
+	vendors := events.New(types.ExternalNotification{Addressed: true, Comment: &types.NotificationComment{}},
+		events.TraceContext{})
+	for name, run := range runs {
+		own := wakeOrigin{requester: "swe", self: true, workingFor: withWordsOf("swe", bob), conversation: "chat:C1"}
+		if to, why := routeOf([]sandbox.PendingRun{run}, vendors, own, false, false, work, aLead); len(to) != 1 {
+			t.Errorf("the seat's own check at a vendor's about %s run joins none (%q), want it", name, why)
+		}
+		ops := wakeOrigin{requester: "ops", workingFor: withWordsOf("ops", bob), conversation: "chat:C1"}
+		if to, why := routeOf([]sandbox.PendingRun{run}, vendors, ops, false, false, work, aLead); len(to) != 0 || why != stayOtherWhom {
+			t.Errorf("a colleague's comment at a vendor's with bob's words joins %s run (%q), want none", name, why)
 		}
 	}
 
@@ -315,6 +346,9 @@ func callsJoinTheirOwn(t *testing.T) {
 		{"for bob, a person's run", bob, forSeat("boss"), false},
 		{"for a person, bob's run", forSeat("boss"), bob, false},
 		{"for the caller itself, bob's run", nil, bob, false},
+		{"for a person, a run with bob's words", forSeat("boss"), withWordsOf("boss", bob), false},
+		{"with bob's words, a run with none", withWordsOf("boss", bob), forSeat("boss"), false},
+		{"with bob's words, a run with them", withWordsOf("boss", bob), withWordsOf("swe", bob), true},
 	} {
 		n := strconv.Itoa(i)
 		for seat, by := range map[string]*types.WorkingFor{"lead": tc.caller, "swe": tc.run} {
@@ -362,7 +396,7 @@ func callsJoinTheirOwn(t *testing.T) {
 func runsMeetTheirOwn(t *testing.T) {
 	r := newMeetRig(t)
 	for turnID, whom := range map[string]*types.WorkingFor{"bobs": bob, "bobs-too": bob, "mias": mia,
-		"ours": forSeat("boss")} {
+		"ours": forSeat("boss"), "ours-with-words": withWordsOf("boss", bob)} {
 		if _, err := r.rt.pending.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: turnID, AgentHandle: "lead",
 			Role: "Lead", Harness: "claude-code", ConversationKey: "chatlet:" + turnID, WorkingFor: whom,
 			CreatedAt: time.Now().UTC()}, sandbox.Fence{}); err != nil {
@@ -372,7 +406,8 @@ func runsMeetTheirOwn(t *testing.T) {
 	for _, tc := range []struct {
 		caller, run string
 		joins       bool
-	}{{"bobs", "bobs-too", true}, {"bobs", "mias", false}, {"bobs", "ours", false}, {"ours", "bobs", false}} {
+	}{{"bobs", "bobs-too", true}, {"bobs", "mias", false}, {"bobs", "ours", false}, {"ours", "bobs", false},
+		{"ours", "ours-with-words", false}, {"ours-with-words", "ours", false}} {
 		got, err := r.e.callMeet(t.Context(), meetCalling{Turn: tc.caller, Summary: "the branch",
 			Message: "Which of us pushes?", Seats: []meetInvite{{Seat: "lead", Run: tc.run}}})
 		var refused *meetRunRefused
@@ -391,10 +426,12 @@ func callsAreGivenToTheirOwn(t *testing.T) {
 	model := &llmtest.Script{Runs: []llmtest.Run{intakeRun("run_1")}}
 	r := newDecidingMeetRig(t, model)
 	r.works(t, "swe", "ours", "boss")
-	if _, err := r.rt.pending.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: "theirs", AgentHandle: "swe",
-		Role: "swe", Harness: "claude-code", ConversationKey: types.EmailConversation(uuid.New()), WorkingFor: bob,
-		TaskDescription: "an email", CreatedAt: time.Now().UTC().Add(time.Second)}, sandbox.Fence{}); err != nil {
-		t.Fatalf("BeginLaunch theirs: %v", err)
+	for turnID, whom := range map[string]*types.WorkingFor{"theirs": bob, "with-words": withWordsOf("boss", bob)} {
+		if _, err := r.rt.pending.BeginLaunch(t.Context(), sandbox.PendingRun{TurnID: turnID, AgentHandle: "swe",
+			Role: "swe", Harness: "claude-code", ConversationKey: types.EmailConversation(uuid.New()), WorkingFor: whom,
+			TaskDescription: "an email", CreatedAt: time.Now().UTC().Add(time.Second)}, sandbox.Fence{}); err != nil {
+			t.Fatalf("BeginLaunch %s: %v", turnID, err)
+		}
 	}
 	got := r.answers(t, nil, "swe")["swe"]
 	asked := intakesAsked(model)
@@ -429,6 +466,12 @@ func meetMessagesJoinTheirOwn(t *testing.T) {
 		"a meet for a person, bob's run":    {forSeat("boss"), bob, meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}},
 		"a meet for nobody, bob's run":      {nil, bob, meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}},
 		"a meet for nobody, a person's run": {nil, forSeat("boss"), meetVerdict{act: meetNote, joins: true}},
+		"a meet for a person, a run with bob's words": {forSeat("boss"), withWordsOf("boss", bob),
+			meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}},
+		"a meet with bob's words, a run with none": {withWordsOf("boss", bob), forSeat("boss"),
+			meetVerdict{act: meetLeave, why: meet.ReasonBusyOnWork}},
+		"a meet with bob's words, a run with them": {withWordsOf("boss", bob), withWordsOf("swe", bob),
+			meetVerdict{act: meetNote, joins: true}},
 	} {
 		m := meet.Meet{ID: uuid.New(), Conversation: "chatlet:c1", Budget: meet.MessageBudget, WorkingFor: tc.meet,
 			Participants: []meet.Participant{{Seat: "lead", State: meet.StateJoined}, {Seat: "swe", State: meet.StateJoined}}}

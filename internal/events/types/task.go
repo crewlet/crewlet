@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -120,6 +121,9 @@ type FollowUpFire struct {
 	// Asked is who asked for the work of the scheduling turn and for what, as
 	// the engine had it then: Task is the seat's word, and nobody's order.
 	Asked Asked `json:"asked,omitzero"`
+	// Emails is what the scheduling turn held of the seat's emails, which Task may
+	// say: the woken turn holds it from its start.
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
 }
 
 // Asked is who asked for a turn's work and for what, as the engine wrote it down
@@ -194,6 +198,9 @@ type WorkPickup struct {
 	Waited     *time.Time         `json:"waited,omitempty"`
 	WaitReason string             `json:"wait_reason,omitempty" untrusted:"name"`
 	WaitBy     *provenance.Author `json:"wait_by,omitempty"`
+	// WaitFromOutside says those words were set in work that came with an
+	// outsider's ([WorkingFor.OutsidersWords]), so they are nobody's order.
+	WaitFromOutside bool `json:"wait_from_outside,omitempty"` //wiregate:absent-is-false a mark read only when set
 
 	// CheckBack says the wait was a person's "not yet" to the seat's question
 	// on the item: the brief asks for the question again.
@@ -552,7 +559,7 @@ func (p WorkPickup) FencedBrief(b provenance.Boundary) string {
 // Quoted is the brief as its parts: the engine's own words, a due item's
 // wait reason, and the label that reason is fenced under.
 func (p WorkPickup) Quoted() (lead, words string, label provenance.Label) {
-	lead = p.brief()
+	lead = p.Lead()
 	if p.WaitReason == "" {
 		return lead, "", label
 	}
@@ -570,8 +577,8 @@ func (p WorkPickup) waitLabel() provenance.Label {
 	return provenance.LabelForHosted("", provenance.SourceChangeNote, writers, p.WaitBy != nil)
 }
 
-// brief is the engine's own words of the brief.
-func (p WorkPickup) brief() string {
+// Lead is the engine's own words of the brief, without the reason of a due item's wait.
+func (p WorkPickup) Lead() string {
 	var b strings.Builder
 	b.WriteString("Work pickup: your next ready item is " + p.Key + " (" + p.Status + ").")
 	if why := p.Why.sentence(); why != "" {

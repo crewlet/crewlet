@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailread"
+	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -72,7 +73,8 @@ type emailRead struct {
 	To        string `json:"to,omitempty" untrusted:"name"`
 	Name      string `json:"name,omitempty" untrusted:"name"`
 	Colleague string `json:"colleague,omitempty"`
-	// Doubt is why an outsider with a colleague's address is one ([email.Party.Doubt]).
+	// Doubt is what nothing shows of an outsider's email: that it is from the colleague whose address
+	// it has ([email.Party.Doubt]), and that its writer sent it to the company ([email.Message.Stray]).
 	Doubt    string    `json:"doubt,omitempty"`
 	At       time.Time `json:"at"`
 	Subject  string    `json:"subject,omitempty" untrusted:"name"`
@@ -150,12 +152,16 @@ func (t *readEmail) talk(ctx context.Context, turn *turnctx.Turn, named string) 
 		}
 		return t.deps.talk(ctx, turn, tool)
 	}
-	if refusal := t.deps.maySee(ctx, turn, tool); refusal != nil {
+	one, refusal := t.deps.maySee(ctx, turn, tool)
+	if refusal != nil {
 		return mailTalk{}, refusal
 	}
 	talk := mailTalk{agent: turn.Handle()}
 	var err error
-	if talk.thread, err = uuid.Parse(named); err == nil {
+	if talk.thread, err = uuid.Parse(named); err == nil && one.thread != uuid.Nil && talk.thread != one.thread {
+		return no(refused(tools.RefusalForbidden, tool+" shows nothing here: "+one.only))
+	}
+	if err == nil {
 		filter := email.Filter{Thread: talk.thread, Agent: talk.agent, Kinds: shownKinds, UpToDate: true}
 		if talk.emails, talk.more, err = t.deps.Book.List(ctx, filter); err != nil {
 			return no(nodeFailure(ctx, tool, err, "Could not look up the conversation", ""))
@@ -164,6 +170,9 @@ func (t *readEmail) talk(ctx context.Context, turn *turnctx.Turn, named string) 
 	talk.emails = slices.DeleteFunc(talk.emails, func(m email.Message) bool { return !isLookedUp(m) })
 	if len(talk.emails) == 0 {
 		return no(failedArg("conversation", sentence(tool+": you have no such conversation.", lists)))
+	}
+	if refusal := t.deps.Past.hold(ctx, turn, heldOf(talk.emails), tool); refusal != nil {
+		return mailTalk{}, refusal
 	}
 	return talk, nil
 }
@@ -244,6 +253,21 @@ func emailsRead(turn *turnctx.Turn, talk mailTalk, shown []email.Message, texts 
 	return read, page
 }
 
+// notShown is what nothing shows of an email that came, and empty where there is no such thing.
+func notShown(m email.Message) string {
+	said := ""
+	if m.Party.Doubt != "" {
+		said = "the address is a colleague's, but nothing shows that they sent it to you then" + m.Party.Doubt.Because()
+	}
+	if !m.Stray {
+		return said
+	}
+	if said != "" {
+		said += ", and "
+	}
+	return said + "nothing shows that they sent it to the company: it may be a copy that somebody else sent on"
+}
+
 // asRead is what is said of an email beside its text.
 func asRead(m email.Message) emailRead {
 	e := emailRead{ID: m.ID, From: "they", At: m.At, Stands: "answered"}
@@ -257,15 +281,20 @@ func asRead(m email.Message) emailRead {
 	case email.StateUndelivered:
 		e.Stands = "it did not arrive"
 	case email.StateUnsure:
-		e.Stands = "it may have arrived, and nobody can tell"
+		e.Stands = "it may have arrived, and nobody can tell: " + emailwake.Taken(email.Standing{Reason: m.Reason})
 	case email.StateAccepted, email.StateHanded:
-		if e.Stands = "it needs no answer"; !m.Party.Who.Program() {
-			e.Stands, e.AnswerBy = "they wait for your answer", m.AnswerBy
+		if e.Stands = "it needs no answer"; m.Party.Who.Program() {
+			break
+		}
+		if e.Stands, e.AnswerBy = "they wait for your answer", m.AnswerBy; m.Stray {
+			e.Stands = "you can answer it, but nobody was promised an answer"
 		}
 	case email.StateClosed:
 		switch e.Stands = "it needs no answer"; m.Reason {
 		case book.ReasonSentence:
 			e.Stands = "they got a fixed sentence of the company's instead of an answer"
+		case book.ReasonStray:
+			e.Stands = "nobody answered it, and they were told nothing"
 		case book.ReasonCopy:
 			e.Stands = "another agent got it too and answers it"
 		}
@@ -273,11 +302,8 @@ func asRead(m email.Message) emailRead {
 	switch {
 	case !m.Out:
 		e.Address, e.Name, e.Subject = m.Party.Address.String(), m.Party.Name, m.Subject
-		switch {
-		case m.Party.Who == email.WhoPerson:
+		if e.Doubt = notShown(m); m.Party.Who == email.WhoPerson {
 			e.Colleague = m.Party.Seat
-		case m.Party.Doubt != "":
-			e.Doubt = "the address is a colleague's, but nothing shows that they sent it to you then" + m.Party.Doubt.Because()
 		}
 	case m.Kind == email.KindSentence:
 		e.From = "the company"

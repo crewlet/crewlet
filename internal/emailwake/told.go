@@ -6,6 +6,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/toolname"
 )
 
@@ -72,11 +73,7 @@ var fates = map[email.State]fate{
 		next: func(why Why, kind email.Kind) string {
 			switch why {
 			case WhyAddress:
-				if kind == email.KindAnswer {
-					return "nobody writes to this address again. If the work needs it, find another way to reach them."
-				}
-				return "nobody writes to this address again. Look for the right one, and write there with `to`. If you find " +
-					"none, tell whoever asked for it."
+				return nobodyThere(kind)
 			case WhySpam:
 				return "do not write the same again in other words, which makes it worse. If the work needs it, find another way." +
 					tellAsker(kind)
@@ -86,9 +83,15 @@ var fates = map[email.State]fate{
 	},
 	email.StateUnsure: {
 		became:  "may have arrived, and nobody can tell.",
-		because: func(Why) string { return "the mail server it went to took all of it twice, and gave no answer." },
-		next: func(_ Why, kind email.Kind) string {
-			return "it is not sent a third time. Do not write the same again, since they may have it twice." + tellAsker(kind)
+		because: taken,
+		next: func(why Why, kind email.Kind) string {
+			switch why {
+			case WhyTwice:
+				return "it is not sent a third time. Do not write the same again, since they may have it twice." + tellAsker(kind)
+			case WhyAddress:
+				return nobodyThere(kind)
+			}
+			return "it is not sent again. Do not write the same again, since they may have it." + tellAsker(kind)
 		},
 	},
 	email.StateDropped: {
@@ -98,6 +101,47 @@ var fates = map[email.State]fate{
 			return "write it again if it is still needed. If not, there is nothing to do."
 		},
 	},
+}
+
+// nobodyThere is what to do about an address that does not exist.
+func nobodyThere(kind email.Kind) string {
+	if kind == email.KindAnswer {
+		return "nobody writes to this address again. If the work needs it, find another way to reach them."
+	}
+	return "nobody writes to this address again. Look for the right one, and write there with `to`. If you find " +
+		"none, tell whoever asked for it."
+}
+
+// taken is why an email may have arrived and no other copy of it goes. That none does is said beside it.
+func taken(why Why) string {
+	const once = "a mail server took all of it once, and gave no answer. "
+	switch why {
+	case WhyTwice:
+		return "the mail server it went to took all of it twice, and gave no answer."
+	case WhyTried:
+		return once + "It was tried for days beside that, and no mail server took it."
+	case WhyAddress:
+		return once + "At the next try the answer was that the address does not exist."
+	case WhyUnfit:
+		return once + "Crewlet could not send it once more as it was written."
+	case WhyLeft:
+		return once + "Nobody active in the company has this address any more."
+	case WhyUnread:
+		return once + "After that Crewlet could not read it."
+	case WhyDomain:
+		return once + "The company's mail domain was changed since."
+	}
+	return once + "At the next try the answer was no."
+}
+
+// Taken is why an email of an agent's may have arrived, as its agent is told it wherever it asks.
+// WHERE THE BOOK DOESN'T SAY WHY, since s is of an answer that stands there, it says no more than
+// what is so of each.
+func Taken(s email.Standing) string {
+	if s.Reason == book.ReasonStands {
+		return "a mail server took all of it, and gave no answer."
+	}
+	return taken(whyOf(email.Message{Reason: s.Reason}))
 }
 
 // tellAsker ends what to do about an email that nobody waits for an answer to.
@@ -157,7 +201,7 @@ func checked(why Why) string {
 	case WhyLeft:
 		return "it is for a colleague, and nobody active in the company has this address any more."
 	case WhyUnread:
-		return "what it says, or what it answers, can't be read any more."
+		return "Crewlet could not read what it says, what it answers or who gets it."
 	}
 	return "it holds something that must not leave."
 }

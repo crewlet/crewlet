@@ -536,6 +536,8 @@ func TestValidateRefusesWhatReadNeverGives(t *testing.T) {
 		"a broken message to somebody":    broken(mailread.Header{To: []mailread.Recipient{person}}),
 		"a broken message with a copy":    broken(mailread.Header{Cc: []mailread.Recipient{person}}),
 		"a broken message to more":        broken(mailread.Header{More: true}),
+		"one that lost whom it was to":    broken(mailread.Header{ToUnread: true}),
+		"one that lost who has a copy":    broken(mailread.Header{CcUnread: true}),
 		"a broken automatic message":      broken(mailread.Header{AutoSubmitted: "x"}),
 		"a broken message in bulk":        broken(mailread.Header{Precedence: "x"}),
 		"a broken message of a list":      broken(mailread.Header{ListID: "x"}),

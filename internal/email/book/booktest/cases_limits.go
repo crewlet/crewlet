@@ -26,6 +26,8 @@ var limitCases = []suiteCase{
 	{"AMailServiceIsNeverCountedOrShutOutWhole", aMailServiceIsNeverCountedWhole},
 	{"TheTenantsOfOneDomainCountEachForItself", theTenantsOfOneDomain},
 	{"ACopySpeaksAgainstNobodysServer", aCopySpeaksAgainstNobodysServer},
+	{"AllStraysShareOneDay", allStraysShareOneDay},
+	{"AStrayCountsAgainstStraysAlone", aStrayCountsAgainstStraysAlone},
 	{"YourOwnPeopleAndSystemsAreNeverShutOut", yourOwnAreNeverShutOut},
 	{"OnlyWhoWeWroteToAnswersOurEmail", onlyWhoWeWroteToAnswers},
 	{"AnAddressThatDoesNotExistIsNotUsedAgain", anAddressThatDoesNotExist},
@@ -549,6 +551,88 @@ func aCopySpeaksAgainstNobodysServer(w *world) {
 	}
 }
 
+// WHOSE NAME IS ON A STRAY SAYS NOTHING OF WHO BROUGHT IT. So all of them together have the ten emails
+// a day that the new writers at one domain have, whatever names they are in and whoever's server brings
+// them. Those domains lose nothing by it, and learn nothing: none is shut out, and none is known since one
+// was answered.
+func allStraysShareOneDay(w *world) {
+	w.answered(w.taken(outsider("ann@known.example"), "maya"))
+	answered := w.accepted(w.take(fine(w.stray(outsider("n0@once.example"), "maya"))))
+	id := w.written(w.draft(answered))
+	w.check(id, email.WordSend)
+	if due := w.due(email.Ripe{States: []email.State{email.StateWaiting}, Domains: []string{"once.example"}}); len(due) != 0 {
+		w.Error("while the domain of its writer rests, the answer to a stray is due")
+	}
+	w.deliver(id)
+	for i := 1; i < 10; i++ {
+		name := fmt.Sprintf("n%d@%s", i, []string{"known.example", "gmail.com", fmt.Sprintf("d%d.example", i)}[i%3])
+		if i == 4 {
+			name = "ann@known.example" // whom an agent has answered
+		}
+		a := w.stray(outsider(name), "maya")
+		a.SPF = i > 5
+		w.accepted(w.take(fine(a)))
+	}
+	for _, at := range []string{"n10@known.example", "n10@gmail.com", "n10@once.example", "n10@new.example", "ann@known.example"} {
+		a := w.stray(outsider(at), "maya")
+		if a.SPF = true; w.look(a).Room.Limit != book.LimitDomain || w.take(fine(a)).State == email.StateAccepted {
+			w.Errorf("the eleventh stray of a day, in the name of %s, has room", at)
+		}
+		if s := w.look(w.mail(outsider(at), "maya")); s.Room.May != email.MayYes {
+			w.Errorf("behind ten strays, what %s sends here has no room: %s", at, words(s))
+		}
+	}
+	for i := range 10 {
+		w.accepted(w.take(fine(w.mail(outsider(fmt.Sprintf("m%d@once.example", i)), "maya"))))
+	}
+	if s := w.look(w.mail(outsider("m10@once.example"), "maya")); s.Room.Limit != book.LimitDomain {
+		w.Errorf("a stray was answered, and anybody at its domain is known: %s", words(s))
+	}
+
+	w.newDay()
+	for i := range 3 {
+		w.take(says(w.stray(outsider(fmt.Sprintf("n%d@bad.example", i)), "maya"), email.WordAttack))
+		w.take(says(w.stray(eve, "maya"), email.WordAttack))
+	}
+	for what, a := range map[string]email.Arrival{"a stray in the name of the last of them": w.stray(outsider("n2@bad.example"), "maya"),
+		"a stray in another name there": w.stray(outsider("n9@bad.example"), "maya"),
+		"what is sent from there":       w.mail(outsider("n9@bad.example"), "maya"), "what the writer of three sends": w.mail(eve, "maya"),
+		"a stray in any other name": w.stray(tom, "maya")} {
+		if s := w.look(a); s.Room.May != email.MayYes {
+			w.Errorf("behind the strays that were stopped, %s has no room: %s", what, words(s))
+		}
+	}
+	if s := w.look(w.stray(eve, "maya")); s.Room.Limit != book.LimitShutOut {
+		w.Errorf("behind three stopped strays in one name, a fourth is %s", words(s))
+	}
+}
+
+// THE WRITER OF A STRAY MAY HAVE WRITTEN IT TO ANYBODY. So it takes nothing of his day here and shuts him
+// out of nothing but strays, also where what he sends the company comes without SPF, as through an
+// address of its own that sends it on.
+func aStrayCountsAgainstStraysAlone(w *world) {
+	sentOn := func(from email.Party) email.Arrival {
+		a := w.mail(from, "maya")
+		a.SPF, a.Own = false, false
+		return a
+	}
+	for range 5 { // as many as one writer has in a day
+		w.accepted(w.take(fine(w.stray(tom, "maya"))))
+	}
+	for range 3 { // and as many as shut one out
+		w.take(says(w.stray(eve, "maya"), email.WordSpam))
+	}
+	w.take(says(sentOn(eve), email.WordSpam)) // which is the first of hers
+	for from, limit := range map[email.Party]string{tom: book.LimitWriter, eve: book.LimitShutOut} {
+		if s := w.look(w.stray(from, "maya")); s.Room.Limit != limit {
+			w.Errorf("behind as many as reach the limit %s, one more stray is %s", limit, words(s))
+		}
+		if s := w.look(sentOn(from)); s.Room.May != email.MayYes {
+			w.Errorf("strays count against what their writer sent here: %s", words(s))
+		}
+	}
+}
+
 func yourOwnAreNeverShutOut(w *world) {
 	for _, from := range []email.Party{person("ada"), system("bills")} {
 		for range 6 {
@@ -907,8 +991,8 @@ func anAgentsBudgetIsItsOwn(w *world) {
 }
 
 // NOBODY GETS TWO EMAILS THAT HE DID NOT ASK FOR, whichever agents write them: one that still
-// waits for other words stands there too, and what the check stopped is no answer of his. That one
-// has not left, so its limit is another: whoever asked is not told to wait for an answer to it.
+// waits for other words stands there too, and what the check stopped is no answer of his, nor is a stray.
+// That one has not left, so its limit is another: whoever asked is not told to wait for an answer to it.
 func oneFirstEmailUntilTheyAnswer(w *world) {
 	to := outsider("new@fresh.example")
 	bens := func(what string, want email.May, limit ...string) {
@@ -930,6 +1014,8 @@ func oneFirstEmailUntilTheyAnswer(w *world) {
 	w.pass(time.Minute)
 	w.take(says(answers(w.mail(to, "maya"), w.message(id)), email.WordSpam))
 	bens("after a spam from there", email.MayNo)
+	w.accepted(w.take(fine(w.stray(to, "maya"))))
+	bens("after a stray", email.MayNo)
 	gone := fine(answers(w.mail(to, "maya"), w.message(id)))
 	gone.Gone = true
 	w.take(gone)

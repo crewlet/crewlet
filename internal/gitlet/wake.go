@@ -229,8 +229,11 @@ func inboundOf(record MutationRecord, payload any, recordID string, c Concern) n
 		Happened:    did,
 		Subject:     subject.Text,
 		SubjectRefs: subject.Refs,
-		Body:        body,
-		Metadata:    meta,
+		// The title by whoever wrote that, never by who makes this record.
+		SubjectFromOutside: r.TitleFromOutside,
+
+		Body:     body,
+		Metadata: meta,
 		// By the routing's actor, never the record's, which is the deciding
 		// node for every code record ([writerOf]).
 		Writer: writerOf(record.Op, r),

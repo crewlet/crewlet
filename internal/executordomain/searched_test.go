@@ -48,6 +48,10 @@ func (n *writeNode) ran(handle, conversation, harness string, absorbs, running b
 	return turn
 }
 
+// allEmails is the sight of a turn that sees every conversation of its agent's emails: what a read of its
+// past is asked with where the emails are not what the case is about.
+var allEmails = executorkeep.EmailSight{Scope: executorkeep.EmailsAll}
+
 // searched is [executordomain.Reader.Searched]'s answer for a launch of
 // conversation: the turns it hands, in its order, and what it cut.
 func (n *writeNode) searched(handle, conversation, harness string) ([]string, executordomain.SearchedHeads) {
@@ -59,7 +63,7 @@ func (n *writeNode) searched(handle, conversation, harness string) ([]string, ex
 func (n *writeNode) searchedWithin(handle, conversation, harness string,
 	kept executorkeep.SearchedKept) ([]string, executordomain.SearchedHeads) {
 	n.t.Helper()
-	got, err := n.reader().Searched(n.t.Context(), handle, conversation, harness, kept, executordomain.SearchedRead())
+	got, err := n.reader().Searched(n.t.Context(), handle, conversation, harness, kept, allEmails, executordomain.SearchedRead())
 	if err != nil {
 		n.t.Fatalf("searched: %v", err)
 	}
@@ -179,7 +183,7 @@ func TestAHarnessSearchesOnlyTheSessionsKeptAfterAnInstant(t *testing.T) {
 		t.Fatalf("the log ends a turn at %v, its session captured at %v: want them apart", last.EndedAt, last.CapturedAt)
 	}
 	ended, err := n.reader().Searched(t.Context(), "ana", "chat:launching", "qwen-code",
-		executorkeep.SearchedKept{After: last.CapturedAt},
+		executorkeep.SearchedKept{After: last.CapturedAt}, allEmails,
 		executordomain.SearchedRead())
 	if err != nil || len(ended.Sessions) != 1 || ended.Sessions[0].Turn != last.Turn {
 		t.Errorf("after the capture of a session whose turn ended since, the read answers %+v (%v), want that session",
@@ -191,7 +195,7 @@ func TestAHarnessSearchesOnlyTheSessionsKeptAfterAnInstant(t *testing.T) {
 		kept = append([]string{n.ranOn("ana", "chat:new-"+strconv.Itoa(i), "qwen-code", false)}, kept...)
 	}
 	got, err := n.reader().Searched(t.Context(), "ana", "chat:launching", "qwen-code",
-		executorkeep.SearchedKept{After: after}, executordomain.SearchedRead())
+		executorkeep.SearchedKept{After: after}, allEmails, executordomain.SearchedRead())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +209,7 @@ func TestAHarnessSearchesOnlyTheSessionsKeptAfterAnInstant(t *testing.T) {
 	}
 	late := got.Sessions[0].EndedAt
 	if got, err = n.reader().Searched(t.Context(), "ana", "chat:launching", "qwen-code",
-		executorkeep.SearchedKept{After: late},
+		executorkeep.SearchedKept{After: late}, allEmails,
 		executordomain.SearchedRead()); err != nil || len(got.Sessions) != 0 || got.CutUnread != 0 {
 		t.Errorf("after the newest session the read answers %+v (%v), want none", got, err)
 	}

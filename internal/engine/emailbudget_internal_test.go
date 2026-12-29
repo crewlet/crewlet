@@ -45,7 +45,7 @@ type askedBook struct {
 func newAskedBook(c *Company) *askedBook {
 	return &askedBook{Book: booktest.New(func() book.Limits {
 		all := c.Config.EmailCeilings()
-		l := book.Limits{Now: time.Now().UTC(), Domain: c.Config.Email.Domain, Space: 1 << 30,
+		l := book.Limits{Now: time.Now().UTC(), Domain: string(c.Config.Email.Domain), Space: 1 << 30,
 			Received: all.Received, Sent: all.Sent,
 			Agent: func(handle string) (received, sent coord.Caps) {
 				its := c.Config.SeatEmailCeilings(handle)

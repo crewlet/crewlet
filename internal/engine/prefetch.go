@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
@@ -167,7 +168,7 @@ func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 	blocks := e.prefetcher(company).Fetch(ctx, r)
 	took := time.Since(began)
 	e.countPrefetch(blocks)
-	e.publishPrefetchSummary(ctx, seat, agentID.String(), req.RunID, req.WorkKey, blocks,
+	e.publishPrefetchSummary(ctx, seat, agentID.String(), req.RunID, req.WorkKey, emailsWoken(req.Events), blocks,
 		began.UTC(), took)
 	return blocks
 }
@@ -188,7 +189,7 @@ func (e *Engine) countPrefetch(b prefetch.Blocks) {
 //
 // Best effort: a turn must not fail because its telemetry could not publish.
 func (e *Engine) publishPrefetchSummary(ctx context.Context, seat *org.Role,
-	agentID, runID, workKey string, b prefetch.Blocks,
+	agentID, runID, workKey string, held executorkeep.EmailHeld, b prefetch.Blocks,
 	startedAt time.Time, took time.Duration,
 ) {
 	if e.backends == nil || e.backends.Queue == nil {
@@ -218,7 +219,7 @@ func (e *Engine) publishPrefetchSummary(ctx context.Context, seat *org.Role,
 	if ev == nil {
 		return
 	}
-	e.publishEvent(ctx, ev, seat.Name)
+	e.publishEvent(ctx, ev, seat.Name, held)
 }
 
 // turnAsk is what a turn was ASKED ([prefetch.Request.Ask]), the text alone of
@@ -403,12 +404,7 @@ func subjectsOf(registry *notify.Registry, ev *types.ExternalNotification) []pre
 func subjectOf(registry *notify.Registry, source, sender string, metadata map[string]string,
 	writer *types.NotificationWriter) prefetch.Subject {
 
-	external := strings.TrimSpace(metadata[notify.ActorField])
-	if external == "" {
-		// Every parser stamps the actor, but an engine-authored
-		// notification has none — the sender field is then all there is.
-		external = strings.TrimSpace(sender)
-	}
+	external := notify.CausedBy(sender, metadata)
 	if writer != nil {
 		return writerSubject(registry, source, sender, external, *writer)
 	}

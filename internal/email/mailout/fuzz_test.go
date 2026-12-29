@@ -26,8 +26,14 @@ func FuzzCompose(f *testing.F) {
 		h, m := house, letter(email.KindAnswer)
 		h.Company, h.Agent, h.Footer = company, func(string) string { return name }, company
 		m.Subject, m.Refers = subject, []string{id, "good@customer.example"}
+		if plain := mailtext.PlainText(text); plain != text {
+			if _, err := mailout.Compose(h, m, text); err == nil {
+				t.Errorf("%+q leaves in another form", text)
+			}
+			text = plain
+		}
 		if _, err := mailout.Compose(h, m, text); err != nil {
-			if strings.TrimSpace(strings.Trim(text, "\x00\r\n")) != "" && len(text) < mailout.MaxText && strings.ContainsAny(text, "abc") && strings.ContainsAny(company, "abc") {
+			if len(text) < mailout.MaxText && strings.ContainsAny(text, "abc") && strings.ContainsAny(company, "abc") {
 				t.Fatalf("Compose: %v", err)
 			}
 			return
@@ -55,8 +61,8 @@ func FuzzCompose(f *testing.F) {
 		if got := mailread.Read(message); got.Broken != "" || len(got.Files) > 0 || len(got.Header.To) != 1 || len(got.Header.Cc) > 0 {
 			t.Errorf("our own reader has %+v", got)
 		}
-		if _, got := read(t, message); !strings.HasPrefix(got, "I am an AI agent of ") {
-			t.Errorf("the text begins with %.60q", got)
+		if _, got := read(t, message); !strings.HasPrefix(got, "I am an AI agent of ") || !strings.Contains(got, ".\n\n"+text+"\n") {
+			t.Errorf("the text %+q arrives as %+q", text, got)
 		}
 	})
 }

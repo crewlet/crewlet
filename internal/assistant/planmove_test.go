@@ -329,7 +329,7 @@ func TestAfterOutsideTextTheChatMovesOnlyThePlanThePersonStarted(t *testing.T) {
 func TestAfterOutsideTextAStepARevisionAddedWaitsForThePersonsPress(t *testing.T) {
 	t.Parallel()
 	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second project",
-		"kind": "outside", "open": map[string]any{"integration": "atlassian", "place": "api_keys"},
+		"kind": "outside", "open": map[string]any{"integration": "acme_cloud", "root": "console", "which": "acme-prod", "path": "api-keys"},
 		"verify": "Only the new key is active in the second project."}
 	f, card := goalBrowserRig(t, revokePlan,
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
@@ -376,7 +376,7 @@ func TestAfterOutsideTextAStepARevisionAddedWaitsForThePersonsPress(t *testing.T
 func TestARevisionWhoseHoldDidNotRecordWaitsForThePersonsPress(t *testing.T) {
 	t.Parallel()
 	second := map[string]any{"id": "revoke-second", "title": "Revoke the old key in the second project",
-		"kind": "outside", "open": map[string]any{"integration": "atlassian", "place": "api_keys"},
+		"kind": "outside", "open": map[string]any{"integration": "acme_cloud", "root": "console", "which": "acme-prod", "path": "api-keys"},
 		"verify": "Only the new key is active in the second project."}
 	f, card := goalBrowserRig(t, revokePlan,
 		evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),

@@ -28,6 +28,7 @@ var shareCases = []suiteCase{
 	{"AServiceThatHandsOutAddressesCountsWhole", aServiceThatHandsOutAddresses},
 	{"OneDomainWakesAnAgentThreeAtATime", oneDomainWakesThreeAtATime},
 	{"AnEmailOnItsWayTakesItsPlaceInEachCrowd", onItsWayInEachCrowd},
+	{"AllStraysWakeAnAgentThreeAtATime", straysWakeThreeAtATime},
 	{"AWholeDayLeavesRoomForItsEvening", aWholeDay},
 }
 
@@ -523,6 +524,29 @@ func onItsWayInEachCrowd(w *world) {
 	}
 	if !slices.Equal(got, hers[:2]) {
 		w.Errorf("beside one of the firm's that is on its way %d of its emails can be handed, want the first two of three", len(got))
+	}
+}
+
+// ALL STRAYS ARE ONE CROWD, whomever they name, also at a mail service: whoever sends them on chooses whose
+// they are. And none takes a place of what its writer sent here himself.
+func straysWakeThreeAtATime(w *world) {
+	names := []email.Party{outsider("ann@firm.example"), outsider("cid@gmail.com"), outsider("dan@gmail.com"), tom}
+	w.allAnswered(names...)
+	var strays, sent []uuid.UUID
+	for i := range 5 {
+		strays = append(strays, w.accepted(w.take(fine(w.stray(names[i%len(names)], "maya")))).ID)
+		w.pass(time.Second)
+	}
+	for range 3 {
+		sent = append(sent, w.taken(names[0], "maya").ID)
+		w.pass(time.Second)
+	}
+	var got []uuid.UUID
+	for _, m := range w.due(email.Ripe{States: []email.State{email.StateAccepted}}) {
+		got = append(got, m.ID)
+	}
+	if want := slices.Concat(strays[:3], sent); !slices.Equal(got, want) {
+		w.Errorf("of five strays and three emails of one writer %d can be handed, want three strays and those: %v and not %v", len(got), got, want)
 	}
 }
 

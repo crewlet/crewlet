@@ -348,14 +348,15 @@ func TestEveryFaultOfAFollowUpComesBackAtOnce(t *testing.T) {
 		}
 	}
 	// THE SEAT'S CAP is the writer's, decided in its snapshot: refused as a
-	// conflict a cancel clears, naming the list.
+	// conflict a cancel clears, naming the list and that it can leave one out,
+	// or an agent would look there for ten that it is not shown.
 	ledger := &followUpLedger{err: fmt.Errorf("%w: agent-cto holds 10 pending", executordomain.ErrFollowUpCap)}
 	tool := registered(t, builtin.Deps{FollowUps: ledger.deps()}, builtin.ScheduleFollowUpTool)
 	got := callAsTurn(t, tool, followUpTurn(t, "agent-cto"), map[string]any{"task": "x", "after": "2h"})
 	if !got.Failed || !errors.Is(got.Cause, tools.RefusalConflict) ||
-		!strings.Contains(got.Output, builtin.ListFollowUpsTool) {
-		t.Errorf("a seat at its cap was answered %q (%v), want a conflict naming %s", got.Output, got.Cause,
-			builtin.ListFollowUpsTool)
+		!strings.Contains(got.Output, builtin.ListFollowUpsTool) || !strings.Contains(got.Output, "may not see: that counts too") {
+		t.Errorf("a seat at its cap was answered %q (%v), want a conflict naming %s and what that leaves out", got.Output,
+			got.Cause, builtin.ListFollowUpsTool)
 	}
 }
 

@@ -17,7 +17,7 @@ var (
 		email.StateChecked:  {book.VerbTake},                                               // no room, no word, or nobody waits
 		email.StateAccepted: {book.VerbTake, book.VerbEnd},                                 // the word "fine", or its wake was let go
 		email.StateHeld:     {book.VerbTake, book.VerbEnd},                                 // to postmaster, from a system, or of one no longer listed
-		email.StateHanded:   {book.VerbEnd, book.VerbWrite},                                // its agent was woken, or answers
+		email.StateHanded:   {book.VerbEnd, book.VerbWrite, book.VerbClaim},                // its agent was woken, or answers; or its answer is checked once more
 		email.StateAnswered: {book.VerbClaim},                                              // the first try to deliver an answer
 		email.StateClosed:   {book.VerbTake, book.VerbEnd, book.VerbClaim, book.VerbClose}, // born so, the sentence, or none needed
 	}

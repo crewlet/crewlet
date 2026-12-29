@@ -28,9 +28,9 @@ import (
 	"github.com/crewlet/crewlet/internal/providers/llm"
 )
 
-const apiKeysURL = "https://admin.atlassian.com/o/acme-org/api-keys"
+const apiKeysURL = "https://console.cloud.example/acme-prod/api-keys"
 
-// keyRig is a setup on Atlassian's pages whose first step, at the
+// keyRig is a setup on Acme Cloud's pages whose first step, at the
 // vendor, downloads a key a later step hands over (a shape no shipped setup has
 // yet, which holds the routing a downloaded file takes to its form field), and
 // the requests the API saw.
@@ -44,8 +44,8 @@ func (a *keyRig) handle(r exec.Request) exec.Response {
 	a.seen = append(a.seen, r.Method+" "+r.Path)
 	a.mu.Unlock()
 	switch r.Method + " " + r.Path {
-	case "GET /setup/integrations/atlassian":
-		return evals.JSON(map[string]any{"key": "atlassian", "configured": false,
+	case "GET /setup/integrations/acme_cloud":
+		return evals.JSON(map[string]any{"key": "acme_cloud", "configured": false,
 			"requirements": []any{
 				map[string]any{"field": "issuer_id", "label": "Issuer ID", "kind": "id",
 					"required": true, "present": false},
@@ -54,14 +54,14 @@ func (a *keyRig) handle(r exec.Request) exec.Response {
 			},
 			"prepare": []any{
 				map[string]any{"id": "generate-an-api-key", "title": "Generate an API key",
-					"where": "Atlassian", "yields": "private_key",
+					"where": "Acme Cloud", "yields": "private_key",
 					"text": []any{map[string]any{"ui": []any{"API keys"}, "url": apiKeysURL}}},
 				map[string]any{"id": "paste-the-key", "title": "Paste the key", "where": "Crewlet",
 					"asks": []any{"issuer_id", "private_key"},
 					"text": []any{map[string]any{"text": "Paste the issuer ID and the key."}}},
 			}})
-	case "GET /setup/integrations/atlassian/places":
-		return evals.JSON(map[string]any{"kind": "atlassian", "values": map[string]any{"org_id": []string{"acme-org"}},
+	case "GET /setup/integrations/acme_cloud/places":
+		return evals.JSON(map[string]any{"kind": "acme_cloud", "values": map[string]any{"args.project": []string{"acme-prod"}},
 			"places": []any{}})
 	}
 	return assistanttest.Routes(nil)(r)
@@ -74,7 +74,7 @@ func (a *keyRig) writes() []string {
 	return slices.DeleteFunc(slices.Clone(a.seen), func(s string) bool { return strings.HasPrefix(s, "GET ") })
 }
 
-// browserRig is a person with a setup plan for Atlassian already
+// browserRig is a person with a setup plan for Acme Cloud already
 // drawn, whose next rounds are rounds, and the plan card's id.
 func browserRig(t *testing.T, rounds ...evals.Round) (*assistanttest.Rig, *keyRig, uuid.UUID) {
 	t.Helper()
@@ -94,9 +94,9 @@ func browserRigWith(t *testing.T, extra []string, rounds ...evals.Round) (*assis
 	f := assistanttest.NewRig(t, evals.RigOptions{Tools: tools, Handler: rig.handle, Person: &admin,
 		Acts: []string{catalog.CreateTaskTool},
 		Rounds: append([]evals.Round{evals.Call("p1", catalog.StartSetupPlanTool,
-			map[string]any{"integration": "atlassian"}), evals.Say("First, generate a key.")},
+			map[string]any{"integration": "acme_cloud"}), evals.Say("First, generate a key.")},
 			rounds...)})
-	accepted, err := f.Ask("plan", "Help me connect Atlassian", nil)
+	accepted, err := f.Ask("plan", "Help me connect Acme Cloud", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,8 +219,9 @@ func TestABrowserStepsSitesComeOnlyFromTheVendorsAllowlist(t *testing.T) {
 		t.Fatal(err)
 	}
 	step := stepOf(plan, "guide-generate-an-api-key")
-	vendor, _ := outside.BuiltIn().Vendor("atlassian")
-	want := vendor.Sites("admin.atlassian.com", wire.BrowserMaxSites)
+	company, _ := assistanttest.Company(t, true)()
+	vendor, _ := outside.Of(company).Vendor("acme_cloud")
+	want := vendor.Sites("console.cloud.example", wire.BrowserMaxSites)
 	switch {
 	case step.Browser == nil:
 		t.Fatalf("the step at the vendor carries no browser binding: %+v", step)
@@ -657,7 +658,7 @@ func TestABoundTurnKeepsItsStepAcrossResumesUpToItsCallBudget(t *testing.T) {
 func TestAStopEndsATurnWaitingOnAHandOffAndItsLateReportResumesNothing(t *testing.T) {
 	t.Parallel()
 	f, _, card := browserRig(t, evals.Call("h1", catalog.BrowserHandoffTool, map[string]any{
-		"kind": "sign-in", "message": "Sign in to Atlassian, then press Continue."}))
+		"kind": "sign-in", "message": "Sign in to Acme Cloud, then press Continue."}))
 	accepted, _ := browse(t, f, card, "handoff")
 	asked := len(f.Model.Requests())
 	ctx := iam.WithPrincipal(context.Background(), f.Person)

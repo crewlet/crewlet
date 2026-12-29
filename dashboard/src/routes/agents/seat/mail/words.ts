@@ -139,8 +139,9 @@ export function conversationCameTo(talk: Talk, now: number): CameTo {
 export const whyOf = (row: EmailRow): string => row.said ?? row.reason ?? "";
 
 /**
- * What proves who wrote an email that came in, and why one from a colleague's address counts as an
- * outsider's. The agent's own needs no proof, and of an automatic reply and a notice the engine keeps
+ * What proves who wrote an email that came in, and what nothing shows of it, in the engine's words: why
+ * one from a colleague's address counts as an outsider's, and that one may be a copy that somebody else
+ * sent on. The agent's own needs no proof, and of an automatic reply and a notice the engine keeps
  * nothing about that.
  */
 export function proofOf(row: EmailRow): string {

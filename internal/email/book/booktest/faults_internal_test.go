@@ -2,7 +2,9 @@ package booktest
 
 import (
 	"errors"
+	"reflect"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -80,6 +82,7 @@ func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 	other := w.taken(eve, "ben")
 	closing, writes := w.taken(tom, "maya"), w.draft(w.taken(tom, "maya"))
 	coming := answers(w.mail(tom, "maya", "ben"), first)
+	coming.Joins = w.look(coming).Joins
 	postmaster := says(w.mail(eve, "ben"), email.WordSpam)
 	postmaster.Postmaster = true
 	judged := w.mail(outsider("new@fresh.example"), "ben") // of a new writer, and its word is in the book
@@ -146,6 +149,23 @@ func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 			change, _, err = book.Claim(v, l, w.message(ready), "me")
 			return err
 		},
+		"claim a try with a word of yesterday": func(v book.View, l book.Limits) (err error) {
+			l.Now = l.Now.Add(25 * time.Hour)
+			if change, _, err = book.Claim(v, l, w.message(ready), "me"); errors.Is(err, email.ErrLost) {
+				return nil // It goes back to its check, which the change says.
+			}
+			return err
+		},
+		"end a day": func(v book.View, l book.Limits) (err error) {
+			l.Now = l.Now.Add(25 * time.Hour)
+			change, err = book.End(v, l, in.ID, "", email.Outcome{State: email.StateClosed})
+			return err
+		},
+		"end a day with an answer that may leave": func(v book.View, l book.Limits) (err error) {
+			l.Now = l.Now.Add(25 * time.Hour)
+			change, err = book.End(v, l, w.message(ready).Answers, "", email.Outcome{State: email.StateClosed})
+			return err
+		},
 		"ahead": func(v book.View, l book.Limits) (err error) {
 			change, err = book.Ahead(v, l, tried, by)
 			return err
@@ -185,7 +205,7 @@ func TestABookThatCantBeReadDecidesNothing(t *testing.T) {
 			if !errors.Is(err, errDown) {
 				t.Errorf("%s: with %d answers the error is %v", name, given, err)
 			}
-			if !change.Empty() || stands != (email.Standing{}) {
+			if !change.Empty() || !reflect.DeepEqual(stands, email.Standing{}) {
 				t.Errorf("%s: with %d answers something is decided: %s, %d rows", name, given, words(stands), len(change.Rows))
 			}
 		}

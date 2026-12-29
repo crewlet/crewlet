@@ -42,7 +42,7 @@ const expiring = "The Acme Ads key expires in 3 days.";
 
 /**
  * Acme Ads connected with its admin token about to lapse, SSH connected and
- * working, Confluence connected without Jira, and everything else not in use.
+ * working, and everything else not in use.
  */
 const answer: IntegrationsAnswer = {
   integrations: [
@@ -66,7 +66,6 @@ const answer: IntegrationsAnswer = {
       },
     },
     { key: "ssh", configured: true, inbound: 0, reconcile: { phase: "ready" } },
-    { key: "confluence", configured: true, inbound: 2, reconcile: { phase: "ready" } },
   ],
   tools: [
     {
@@ -80,13 +79,6 @@ const answer: IntegrationsAnswer = {
     {
       key: "ssh",
       surfaces: ["ssh"],
-      state: "connected",
-      label: "Connected",
-      reason: "",
-    },
-    {
-      key: "atlassian",
-      surfaces: ["confluence"],
       state: "connected",
       label: "Connected",
       reason: "",
@@ -125,8 +117,6 @@ const listing = {
       module: { name: "acme_ads", version: "1.0.0", title: "Acme Ads", category: "advertising" },
     },
     tool("ssh", true),
-    tool("confluence", true),
-    ...["atlassian", "jira"].map((k) => tool(k)),
   ],
   external_url: { value: "https://engine.example.com", config_path: "api.external_url" },
 } as unknown as SetupListing;
@@ -210,6 +200,7 @@ function mount(
             extra.access?.(access[1]!) ?? {
               kind: access[1],
               revision: "rev-1",
+              unconnected: false,
               syncing: false,
               options: [],
               seats: [],
@@ -305,12 +296,8 @@ afterEach(() => {
 });
 
 // GROUPED BY NEED, CREWLET'S OWN FIRST: the built-in answer to a need opens
-// its group, beside the apps that answer it. ATLASSIAN IS LISTED BY PRODUCT,
-// one line under work tracking and one under docs, because it is one
-// connection that serves two needs. A PRODUCT NAMES ITS MAKER beside it:
-// Chatlet, Worklet, Doclet and Gitlet name Crewlet as Jira and Confluence
-// name Atlassian. Mutation: drop the services' vendor and the four lines lose
-// "Crewlet".
+// its group, beside the apps that answer it. A PRODUCT NAMES ITS MAKER beside
+// it. Mutation: drop the services' vendor and the four lines lose "Crewlet".
 test("the directory groups by need, with Crewlet's own service first in each", async () => {
   mount(MEMBER);
   const nav = await screen.findByRole("navigation", { name: "Integrations" });
@@ -331,38 +318,31 @@ test("the directory groups by need, with Crewlet's own service first in each", a
     });
   expect(groups).toEqual([
     ["Chat", ["Chatlet (Crewlet)", "Email (Crewlet)"]],
-    ["Work tracking", ["Worklet (Crewlet)", "Jira (Atlassian)"]],
-    ["Docs and knowledge", ["Doclet (Crewlet)", "Confluence (Atlassian)"]],
+    ["Work tracking", ["Worklet (Crewlet)"]],
+    ["Docs and knowledge", ["Doclet (Crewlet)"]],
     ["Code", ["Gitlet (Crewlet)"]],
     ["Cloud and Infrastructure", ["SSH"]],
   ]);
 });
 
-// A PRODUCT'S STATE IS ITS OWN: Confluence is connected and Jira is not, so
-// the list has no line for Jira, nor for an app nobody connected: those are in
-// the store. Mutation: draw every line for an Admin and SSH is back.
-test("each line carries its own state, and a product only its own", async () => {
+// AN APP NOBODY CONNECTED HAS NO LINE: those are in the store. Mutation: draw
+// every line for an Admin and SSH is back.
+test("each line carries its own state, and an app not in use has none", async () => {
   mount(ADMIN, undefined, BUILT_IN, { status: 200, body: noSSHListing }, undefined, noSSH);
-  expect((await line(/Confluence/)).textContent).toContain("Connected");
+  expect((await line(/Acme Ads/)).textContent).toContain("Needs attention");
   const nav = screen.getByRole("navigation", { name: "Integrations" });
-  expect(within(nav).queryByRole("link", { name: /^Jira/ })).toBeNull();
   expect(within(nav).queryByRole("link", { name: /SSH/ })).toBeNull();
   expect(screen.getByRole("link", { name: "Add integration" }).getAttribute("href")).toBe(
     "#/company/integrations/store",
   );
-  expect((await line(/Acme Ads/)).textContent).toContain("Needs attention");
   expect((await line(/Worklet/)).textContent).toContain("In use");
   expect((await line(/Chatlet/)).textContent).toContain("In use");
 });
 
-// THE OLD ADDRESSES STILL WORK, AS THE SELECTION: an app's key, a surface
-// (the relay and Atlassian select Jira's line) or a service.
-test("an address selects its line, Atlassian and its relay on Jira's", async () => {
+// AN ADDRESS IS A SELECTION: an app's key or a service.
+test("an address selects its line", async () => {
   for (const [kind, name] of [
     ["ssh", /SSH/],
-    ["atlassian", /^Jira/],
-    ["forge", /^Jira/],
-    ["confluence", /Confluence/],
     ["worklet", /^Worklet/],
     ["gitlet", /^Gitlet/],
   ] as const) {
@@ -425,43 +405,6 @@ test("a service's agents are a sortable grid whose rows open each agent", async 
   expect(open).toBeTruthy();
 });
 
-// A TOOL WHOSE EVERY PRODUCT IS HELD BY A CREWLET SERVICE HAS NOTHING TO
-// CONNECT: the page says what holds each and where that is changed, in place
-// of the form, and offers no Connect. Mutation: drop the check and the page
-// offers Connect over an organization that would serve nothing.
-test("an integration whose every product a Crewlet service holds says so and offers no Connect", async () => {
-  const held = {
-    ...listing,
-    tools: listing.tools.map((t) =>
-      t.key === "jira"
-        ? { ...t, held_by: "acme_tracker", held_by_title: "Acme Tracker", held_as: "tracker" }
-        : t.key === "confluence"
-          ? {
-              ...t,
-              configured: false,
-              held_by: "doclet",
-              held_by_title: "Doclet",
-              held_as: "knowledge",
-            }
-          : t,
-    ),
-  } as unknown as SetupListing;
-  mount(ADMIN, "atlassian", BUILT_IN, { status: 200, body: held }, undefined, {
-    integrations: {
-      ...answer,
-      integrations: answer.integrations.filter((r) => r.key !== "confluence"),
-      tools: (answer.tools ?? []).filter((t) => t.key !== "atlassian"),
-    },
-  });
-  expect(await screen.findByText(/Doclet is this company.s knowledge base/)).toBeTruthy();
-  expect(screen.getByText(/Acme Tracker is this company.s work tracker/)).toBeTruthy();
-  expect(screen.getByText(/^(Doclet and Acme Tracker|Acme Tracker and Doclet) have /)).toBeTruthy();
-  expect(screen.queryByRole("button", { name: /Connect/ })).toBeNull();
-  expect(
-    screen.getAllByRole("link").some((a) => a.getAttribute("href") === "#/settings/config"),
-  ).toBe(true);
-});
-
 // A RE-READ THAT SAYS THE SAME THING DRAWS NO ROW AGAIN: the readings keep
 // their identity while unchanged and the table is `memo` on stable props, so
 // an idle Agents tab writes nothing into its inputs. Mutation: drop `memo` on
@@ -486,23 +429,13 @@ test("a re-read of an unchanged reading draws no row of the agents again", async
   expect(writes.filter((r) => (r.target as Element).tagName === "INPUT").length).toBe(0);
 });
 
-// THE HOME IS WHAT IS IN USE: the connected apps (Confluence as its own
-// product) and the services the company runs, each a compact card with its
-// state and one action; an app nobody connected is the list's alone.
-// Mutation: list every catalogue entry and Jira appears.
+// THE HOME IS WHAT IS IN USE: the connected apps and the services
+// the company runs, each a compact card with its state and one action.
 test("the home shows only what is in use, each a compact card with one action", async () => {
   mount(ADMIN);
   const inUse = await screen.findByRole("region", { name: /^In use/ });
   const names = [...inUse.querySelectorAll(".int-tile-link")].map((a) => a.textContent);
-  expect(names).toEqual([
-    "Chatlet",
-    "Worklet",
-    "Doclet",
-    "Confluence",
-    "Gitlet",
-    "SSH",
-    "Acme Ads",
-  ]);
+  expect(names).toEqual(["Chatlet", "Worklet", "Doclet", "Gitlet", "SSH", "Acme Ads"]);
   for (const card of inUse.querySelectorAll(".crewlet-catalog-tile")) {
     expect(card.className).toContain("crewlet-catalog-tile--compact");
   }
@@ -511,7 +444,7 @@ test("the home shows only what is in use, each a compact card with one action", 
     "#/company/integrations/acme_ads?edit=key",
   );
   // THE COUNT BESIDE IN USE is of every card under it, the services included.
-  expect(within(inUse).getAllByRole("heading")[0]!.textContent).toBe("In use 7");
+  expect(within(inUse).getAllByRole("heading")[0]!.textContent).toBe("In use 6");
 });
 
 // EVERY STATE IS DRAWN ONE WAY: a service's "In use" and an app's
@@ -1102,44 +1035,18 @@ test.each([
   },
 );
 
-// WHAT RUNS INSTEAD, IN THE ENGINE'S WORD, with the way to it, and nothing
-// asked of a service the company does not run. Mutations: ask the counts
-// whatever runs, and the list names `work_projects`; say the connection is
-// missing whether or not it is, and Atlassian's is denied.
-test("a service run elsewhere says what replaces it and asks nothing of it", async () => {
-  const { asked } = mount(ADMIN, "worklet", {
-    tracker: "jira",
-    knowledge: "doclet",
-    chat: "chatlet",
-    code: "none",
-  });
-  expect(await screen.findByText("Jira does this for your company")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Open Jira" }).getAttribute("href")).toBe(
-    "#/company/integrations/jira",
+// NOTHING IS ASKED OF A SERVICE THE COMPANY DOES NOT RUN. Mutation: ask the
+// counts whatever runs, and the list names `work_projects`.
+test("a service run elsewhere asks nothing of it", async () => {
+  const { asked } = mount(
+    { ...ADMIN, tracker_vendor: { name: "acme_tracker", title: "Acme Tracker" } },
+    "worklet",
+    { tracker: "vendor", knowledge: "doclet", chat: "chatlet", code: "none" },
   );
+  expect(await screen.findByText("Acme Tracker does this for your company")).toBeTruthy();
   // The connections are known once the directory says how one of them is.
   expect((await line(/Acme Ads/)).textContent).toContain("Needs attention");
-  expect(screen.queryByText(/is not connected\.$/)).toBeNull();
   expect(asked).not.toContain("work_projects");
-});
-
-// THE CONNECTION AN APP RIDES, named where it is missing: Jira is connected by
-// the one Atlassian integration. Mutation: look for a connection of Jira's own,
-// and nothing says that the company's tracker is not connected.
-test("an app that replaces a service names the connection it is missing", async () => {
-  mount(ADMIN, "worklet", { ...BUILT_IN, tracker: "jira" }, undefined, undefined, {
-    integrations: {
-      ...answer,
-      integrations: answer.integrations.filter((row) => row.key !== "confluence"),
-      tools: (answer.tools ?? []).map((tool) =>
-        tool.key === "atlassian"
-          ? { ...tool, state: "not_in_use" as const, label: "Not in use" }
-          : tool,
-      ),
-    },
-  });
-  expect(await screen.findByText("Jira does this for your company")).toBeTruthy();
-  expect(await screen.findByText("Atlassian is not connected.")).toBeTruthy();
 });
 
 // THE INBOX HORIZON IS THE COMPANY'S, read where its document keeps it — at the
@@ -1344,7 +1251,7 @@ test("a service the company runs none of says so, with the row that brings it ba
     mount(ADMIN, page, none, undefined, undefined, { settings: { settings: [row] } });
     expect(await screen.findByText("Nothing does this for your company"), page).toBeTruthy();
     expect(await screen.findByRole("button", { name: `Change ${label}` }), page).toBeTruthy();
-    expect(screen.queryByRole("link", { name: /Open Confluence/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: /^Open / })).toBeNull();
     cleanup();
   }
 });

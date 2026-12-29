@@ -48,26 +48,29 @@
 //     or DKIM proves, and both for a domain of the company's? At a private address this is
 //     the company's answer to the next question.
 //  14. person: who is that to the company? One of its people only where nothing speaks against
-//     it that they sent it here now (see below). Whoever is not the one that a private address
-//     was given hears yes there, and the email is dropped.
+//     it that they sent it here now, and an outsider's email is a stray where nothing shows that
+//     he sent it here at all (see below). Whoever is not the one that a private address was given
+//     hears yes there, and the email is dropped.
 //  15. form: could the message be read, and in one way?
 //  16. files: does it carry one that nobody should open?
 //  17. reply: did a program write it, for somebody who is away? It is taken then, and no
-//     agent reads it. A listed system or site is not asked this, nor question 20.
-//  18. known: does the book have it, with an answer? Its sender hears that again. A yes is for
+//     agent reads it. A listed system or site is not asked this, nor question 21.
+//  18. turn: is another email of its writer's in the same conversation at the check? Then it waits
+//     until that one is in the book. It is read with it, so each costs one check.
+//  19. known: does the book have it, with an answer? Its sender hears that again. A yes is for
 //     the email. A no is for what was asked: one that a stranger altered on its way has nobody
 //     turned away who brings the email itself.
-//  19. shut out: has the check stopped several of its writer's?
-//  20. bulk: is it a newsletter, mass mail or an automatic notice, and no answer to an email
+//  20. shut out: has the check stopped several of its writer's?
+//  21. bulk: is it a newsletter, mass mail or an automatic notice, and no answer to an email
 //     of the company's own?
-//  21. limits: is there room for one more of this writer's?
-//  22. in vain: were the models asked about it without a word, and so lately that it rests?
-//  23. last place: a writer whom no agent has answered yet never has the last free one.
-//  24. check: what do the models say?
-//  25. open at the end: as before. Who turns email off hears no more yes.
-//  26. book: is it entered? Only then does its sender hear that it is accepted.
+//  22. limits: is there room for one more of this writer's?
+//  23. in vain: were the models asked about it without a word, and so lately that it rests?
+//  24. last place: a writer whom no agent has answered yet never has the last free one.
+//  25. check: what do the models say?
+//  26. open at the end: as before. Who turns email off hears no more yes.
+//  27. book: is it entered? Only then does its sender hear that it is accepted.
 //
-// Where the book has the models' word already, 22 to 24 are left out.
+// Where the book has the models' word already, 23 to 25 are left out.
 //
 // # Later, no and yes
 //
@@ -104,6 +107,13 @@
 // return address and sends on, within the week, what they wrote to that agent, or to anybody where
 // no signature is over the lines that say to whom.
 //
+// Of an outsider's email the door asks less: whether anything shows that he sent it to the company at all.
+// Two things do. A server that his domain lists brought it under his own return address, which holds for
+// a blind copy too. Or To or Cc, where it can be his, names an address at one of the company's domains.
+// SPF alone doesn't, since a mail service sends the email of one customer on for another. An email with
+// neither is a STRAY ([email.Arrival.Stray]), a copy that somebody else may have sent on. Its writer is
+// not to hear of it, so the book promises him nothing, and its agent is told.
+//
 // Of an email that isn't seen to be sent here by its writer the book is told so, and counts it apart
 // from those that are. The check is told why a colleague counts as an outsider, and what speaks for a
 // copy (facts.go). And where a signature proves the writer and his own server didn't bring the email
@@ -121,7 +131,9 @@
 // A notice to any other address is an email like others.
 //
 // What comes to postmaster or abuse is not turned away by a check, nor because its writer is
-// shut out: whoever was turned away by mistake can say so there (RFC 5321, section 4.5.1).
+// shut out: whoever was turned away by mistake can say so there (RFC 5321, section 4.5.1). A STRAY COUNTS AS
+// WRITTEN TO NEITHER. It is turned away there like anywhere else, which tells the server that brought it,
+// and no model hears that somebody wrote to the postmaster. Whoever does names the address, so his is none.
 //
 // A PRIVATE ADDRESS IS ONE WRITER'S ALONE, a system or a site that the company listed. Nobody
 // reads a refusal there, and some mailing services never write again after one. So the door says
@@ -144,8 +156,19 @@
 // connections, and its places at the check. They are counted by network, since whoever has
 // one address of a block has them all.
 //
-// UNTIL AN EMAIL IS PROVEN ITS NETWORK STANDS FOR WHOEVER WROTE IT. So a few places are kept for
-// the networks from which somebody known has written since this server began. And a network
-// pays for the time in which its emails held a place and no model was asked: a stranger
-// chooses the DNS servers that a proof waits for, and none of those emails counts in the book.
+// UNTIL AN EMAIL IS PROVEN ITS NETWORK STANDS FOR WHOEVER WROTE IT. So a part of both is kept for the
+// networks from which one of the company's people, or a system or a site that it listed, has written
+// since the door was opened. AN OUTSIDER'S NETWORK IS NOT KEPT ROOM FOR, even where an agent has answered
+// him: somebody who means to fill a server could get an answer to each of his networks first. And a
+// network pays for the time in which its emails held a place and no model was asked: a stranger chooses
+// the DNS servers that a proof waits for, and none of those emails counts in the book.
+//
+// Somebody with enough networks can still fill the strangers' part, and only the operator can shut him
+// out. So the door knows since when strangers have found no room, and which networks have it
+// ([Door.Full]). By itself it ends the cheapest way to fill it, which is to connect and wait: while
+// strangers find no room, one hears goodbye who for ten seconds has neither begun an email nor sent more
+// of one. His server comes again, and no email is lost, since it was not taken yet. It is no way to have
+// others thrown out either: one network has ten connections, so it fills nothing alone, and nobody goes
+// who begins an email within ten seconds of the greeting, and goes on within ten of each answer and of
+// each piece of his text.
 package door

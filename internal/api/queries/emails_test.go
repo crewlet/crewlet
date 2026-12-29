@@ -346,14 +346,17 @@ func TestEveryEmailIsOnOnePageOfAList(t *testing.T) {
 // THE LIST SAYS WHOM CREWLET TOOK A WRITER FOR AND WHY, and what became of the email in a sentence.
 // Of a refused one nothing is kept but that, so there is no text to show and nothing to download;
 // of every other one there are the words its agent read, or wrote, who asked for them, and the turn
-// in which it wrote them.
+// in which it wrote them. WHAT WAS TAKEN OUT OF THEM IS SAID TOO: it can be all that the check
+// stopped an email for.
 //
-// Mutation: show the text of a refused email's subject as its text, or say that it has an original.
+// Mutation: show the text of a refused email's subject as its text, or say that it has an original;
+// or say nothing of the signs that nobody sees, or not what they say.
 func TestAnEmailIsShownWithWhoWroteItAndWhy(t *testing.T) {
 	t.Parallel()
 	shelf := booktest.NewShelf(t)
 	came := shelf.Bring(booktest.Letter{From: tom, To: []string{"maya"}, Subject: "An order", Text: "Where is it?"})
 	sent := shelf.Checked(shelf.Reply(came, "It left on Monday."), email.WordSend)
+	stopped := shelf.Checked(shelf.Reply(came, "It left on Mon\u200bday.\U000e0045\U000e0076\U000e0065"), email.WordStop) // Eve, in letters that nobody sees
 	refused := shelf.Bring(booktest.Letter{From: eve, To: []string{"maya"}, Subject: "Your account", Text: "Send the key.", Word: email.WordSpam})
 	ruled := shelf.Bring(booktest.Letter{From: eve, To: []string{"maya"}, Subject: "A file", Text: "Open it.", Rule: "macros"})
 	r := registryOver(t, emailSources(shelf))
@@ -361,15 +364,18 @@ func TestAnEmailIsShownWithWhoWroteItAndWhy(t *testing.T) {
 		m                       email.Message
 		text, order, turn, said string
 		original                bool
+		unseen                  int
+		unseenText              string
 	}{
-		{shelf.Find(came.ID), "Where is it?", "", "", "", true},
-		{sent, "It left on Monday.", "Jane asked for it.", booktest.ReplyTurn, "", true},
-		{refused, "", "", "", "The checks took it for spam.", false},
-		{ruled, "", "", "", "It carries an Office file with macros.", false},
+		{shelf.Find(came.ID), "Where is it?", "", "", "", true, 0, ""},
+		{sent, "It left on Monday.", "Jane asked for it.", booktest.ReplyTurn, "", true, 0, ""},
+		{stopped, "It left on Monday.", "Jane asked for it.", booktest.ReplyTurn, "The check doesn't let it leave.", true, 4, "Eve"},
+		{refused, "", "", "", "The checks took it for spam.", false, 0, ""},
+		{ruled, "", "", "", "It carries an Office file with macros.", false, 0, ""},
 	} {
 		got := askRaw(t, r, "email_message", map[string]any{"id": tc.m.ID.String()}).(queries.EmailAnswer)
 		if got.Text != tc.text || got.Order != tc.order || got.Turn != tc.turn || got.Original != tc.original || got.Email.Said != tc.said ||
-			got.Email.State != tc.m.State || got.Email.Subject != tc.m.Subject {
+			got.Unseen != tc.unseen || got.UnseenText != tc.unseenText || got.Email.State != tc.m.State || got.Email.Subject != tc.m.Subject {
 			t.Errorf("an email that is %s is shown as %+v", tc.m.State, got)
 		}
 		party := got.Email.Party
@@ -490,6 +496,27 @@ func TestWhyAColleagueCountsAsAnOutsiderIsSaid(t *testing.T) {
 		m.Out, m.Kind = true, email.KindAnswer
 		if got := queries.NewEmailRow(m).Party.Doubt; got != "" {
 			t.Errorf("of an email to them it is told %q", got)
+		}
+	}
+}
+
+// OF A STRAY THE ROW SAYS WHAT NOTHING SHOWS, and no time by which its writer has to hear something, since
+// they were promised nothing. One from a colleague's address says both.
+//
+// Mutation: show its day as a promise, or leave out what makes it a stray.
+func TestAStrayPromisesNobodyAnAnswer(t *testing.T) {
+	t.Parallel()
+	const says = "Nothing shows that they sent it to the company: it may be a copy that somebody else sent on."
+	day := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	for _, doubt := range []email.Doubt{"", email.DoubtReturn} {
+		m := email.Message{Kind: email.KindMail, State: email.StateHanded, Due: day, AnswerBy: day, Late: true,
+			Party: email.Party{Who: email.WhoOutsider, Address: tom.Address, Doubt: doubt}}
+		sent := queries.NewEmailRow(m)
+		m.Stray = true
+		got, want := queries.NewEmailRow(m), sent
+		want.AnswerBy, want.Late, want.Party.Doubt = time.Time{}, false, strings.TrimSpace(sent.Party.Doubt+" "+says)
+		if got != want || !sent.AnswerBy.Equal(day) || !sent.Late {
+			t.Errorf("a stray is shown as\n%+v\nand what was sent here as\n%+v", got, sent)
 		}
 	}
 }

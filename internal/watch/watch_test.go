@@ -165,8 +165,8 @@ func (f *fakeTracker) RecordWatch(_ context.Context, opID string, rec worklet.Wa
 	return nil
 }
 
-func (f *fakeTracker) Wake(_ context.Context, _, item, said string) error {
-	f.woken = append(f.woken, item+": "+said)
+func (f *fakeTracker) Wake(_ context.Context, _ string, w worklet.Watch, said string) error {
+	f.woken = append(f.woken, w.Task+": "+said)
 	return nil
 }
 

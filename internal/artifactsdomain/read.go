@@ -80,6 +80,12 @@ type Head struct {
 	// reads the raw value.
 	Folder string `json:"folder,omitempty"`
 
+	// TitleFromOutside says an agent wrote Title at work that came with an
+	// outsider's words ([types.WorkingFor.OutsidersWords]), so in the notice of
+	// a later remark it is no word of whoever makes that
+	// ([CommentAbout.TitleFromOutside]).
+	TitleFromOutside bool `json:"title_from_outside,omitempty"` //wiregate:absent-is-false an older build says of no title that it is
+
 	HeadNumber   int                    `json:"head_number"`
 	Contract     string                 `json:"contract,omitempty"`
 	Capabilities []artifacts.Capability `json:"capabilities"`
@@ -470,7 +476,7 @@ const headColumns = `a.id, a.label, a.kind, a.title, a.description, a.icon, a.ow
 	a.owner_kind, a.source_key, a.head_number, a.contract, a.capabilities, a.status,
 	a.trashed_by, a.trashed_by_kind, a.trashed_at, a.purge_begun_at, a.access_epoch, a.bytes_held,
 	a.created_by, a.created_by_kind, a.created_at, a.updated_by, a.updated_by_kind,
-	a.updated_at, a.version, a.folder_id`
+	a.updated_at, a.version, a.folder_id, a.title_from_outside`
 
 // rowScanner is a row or a cursor over rows.
 type rowScanner interface{ Scan(dest ...any) error }
@@ -491,7 +497,7 @@ func scanHead(row rowScanner, extra ...any) (Head, error) {
 		&ownerKind, &h.SourceKey, &h.HeadNumber, &h.Contract, &caps, &status,
 		&trashedBy, &trashedKind, &trashedAt, &purgeBegunAt, &h.AccessEpoch, &h.BytesHeld,
 		&createdBy, &createdKind, &createdAt, &updatedBy, &updatedKind, &updatedAt,
-		&h.Version, &h.Folder}
+		&h.Version, &h.Folder, &h.TitleFromOutside}
 	if err := row.Scan(append(dest, extra...)...); err != nil {
 		return Head{}, err
 	}

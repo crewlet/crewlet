@@ -375,8 +375,9 @@ var classified = map[string]struct {
 		"in a room is its membership rows', never the chart's"},
 	"chatlet.Options.Now": {seamNone, "the clock an authored instant is stamped from"},
 	"chatlet.Options.DefaultPrivate": {seamValue, "the visibility a create that states none " +
-		"resolves to, from the epoch's chat.chatlet.default_private: a room created under a " +
-		"default a revision then flipped is one its creator could have made by stating it"},
+		"resolves to, read live from the epoch's chat.chatlet.default_channel_private: a room " +
+		"created under a default a revision then flipped is one its creator could have made by " +
+		"stating it"},
 
 	"chatlet.ReaderOptions.Log":       {seamNone, "the chat log's read authority"},
 	"chatlet.ReaderOptions.Committed": {seamNone, "the applier's position"},
@@ -388,6 +389,8 @@ var classified = map[string]struct {
 	"emaildomain.Options.Limits": {seamValue, "the budgets, the domain, the time zone and the agents' " +
 		"handles of the epoch: an email that a stale one lets in or out is one that, decided a " +
 		"moment before the revision, would have been too"},
+	"emaildomain.Options.Room": {seamNone, "how large the file store is and the operator's limit on " +
+		"it, which the store and the coordination store say"},
 
 	"search.ChatIndexer.db":          {seamNone, "the node's own file the index is kept in"},
 	"search.ChatIndexer.estate":      {seamNone, "the replicated rows the index walks"},

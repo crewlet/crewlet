@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/panics"
 	"github.com/crewlet/crewlet/internal/providers/llm"
@@ -77,6 +78,10 @@ type Turn struct {
 	// so a direct message's phases are one thread; it is the only way to
 	// ask the store for one thread's phases.
 	ConversationKey string
+
+	// Emails is what the turn holds of its agent's emails as this segment works, on
+	// every event below ([events.Event.Emails]).
+	Emails executorkeep.EmailHeld
 
 	// Trace is the span context stamped on every event this turn emits.
 	Trace events.TraceContext
@@ -958,7 +963,7 @@ func ErrorKind(err error) string {
 // role name: an actor-less consumer attributes by the envelope, and would
 // otherwise render every phase as "system".
 func (e emitter) publish(ctx context.Context, ev *events.Event) {
-	ev.Source = e.role
+	ev.Source, ev.Emails = e.role, e.turn.Emails
 	if err := e.pub.Publish(ctx, topics.Event(ev.Type), ev); err != nil {
 		log.WarnContext(ctx, "phase_telemetry_publish_failed", "type", ev.Type,
 			"role", e.role, "turn_id", e.turn.RunID, "error", err)

@@ -121,7 +121,7 @@ func (d AnswerDesk) Deliver(ctx context.Context, given types.ExecutorAnswerGiven
 		given.AgentHandle = run.AgentHandle
 	}
 	ev := events.New(given, events.TraceContext{})
-	ev.Source = types.OperatorSource
+	ev.Source, ev.Emails = types.OperatorSource, run.EmailsHeld()
 	if err := d.Queue.Publish(ctx, control, ev); err != nil {
 		// It may have landed, so the id goes back with the error. Answering again
 		// is harmless (the second is spent not_awaiting, as each names its

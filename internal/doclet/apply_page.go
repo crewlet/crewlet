@@ -62,6 +62,7 @@ func (a *Applier) applyCreate(ctx context.Context, tx *sql.Tx, at applyContext,
 		Status: p.Status, Labels: sorted(p.Labels), Watchers: sorted(p.Watchers),
 		Version: 1, Author: p.Author,
 		CreatedAt: at.brokerAt, UpdatedAt: at.brokerAt,
+		TitleFromOutside: p.TitleFromOutside,
 	}
 	written, err := a.writeHead(ctx, tx, at, head)
 	if err != nil {
@@ -152,7 +153,7 @@ func (a *Applier) applyRename(ctx context.Context, tx *sql.Tx, at applyContext,
 		return 0, err
 	}
 	if found {
-		head.Title = p.Title
+		head.Title, head.TitleFromOutside = p.Title, p.TitleFromOutside
 		head.Container = container
 		head.UpdatedAt = at.brokerAt
 		var document []byte
@@ -253,7 +254,7 @@ func (a *Applier) applyRetitle(ctx context.Context, tx *sql.Tx, at applyContext,
 		// to take one.
 		return 0, nil
 	}
-	head.Title = p.Title
+	head.Title, head.TitleFromOutside = p.Title, p.TitleFromOutside
 	head.UpdatedAt = at.brokerAt
 	rows, err := a.writeHead(ctx, tx, at, head)
 	if err != nil {

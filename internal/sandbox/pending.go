@@ -14,6 +14,7 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/decision"
+	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -1710,6 +1711,14 @@ type PendingRun struct {
 	// a later job's memory may hold what an earlier one read.
 	MemoryAuthors executorkeep.AuthorLedger `json:"memory_authors,omitzero"`
 
+	// Emails is what the turn holds of its agent's emails beyond those of its own
+	// conversation ([executorkeep.EmailHeld]), which its kept session then has word for
+	// word, and by which that session is shown. Said BEFORE they reach the run: by its
+	// launch for what it begins with ([TurnRef.Emails]), with a wake that brings
+	// them ([WakeFiling.Emails]), and by the tool that hands them over
+	// ([PendingStore.HoldEmails]). It only grows, across the turn's launches too.
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
+
 	// MemoryLeftOut is what the newest take of the turn's harness memory left out,
 	// each file named by why ([PendingStore.RecordMemoryTake]): past a
 	// bound, a path its launch delivered, a box whose record of its launch
@@ -2056,6 +2065,20 @@ func (r PendingRun) Paused() bool { return !r.PausedAt.IsZero() }
 
 // HasBox reports whether a box exists for this run at all.
 func (r PendingRun) HasBox() bool { return r.SandboxID != "" }
+
+// EmailsHeld is all that r's turn holds of its agent's emails: those of its own conversation, and what its
+// row says beyond them ([PendingRun.Emails]).
+func (r PendingRun) EmailsHeld() executorkeep.EmailHeld {
+	return executorkeep.EmailOf(r.ConversationKey).With(r.Emails)
+}
+
+// event is payload as an event about r's turn: under its trace, from its seat, and saying what the turn
+// holds of its agent's emails ([events.Event.Emails]).
+func (r PendingRun) event(payload events.Payload) *events.Event {
+	ev := events.NewFrom(payload, events.TraceContext{TraceID: r.TraceID, ParentSpanID: r.SpanID})
+	ev.Source, ev.Emails = r.Role, r.EmailsHeld()
+	return ev
+}
 
 // BridgeLog is what a run made through the MCP bridge: its bridged tool log,
 // kept in the coordination store BESIDE the run's record ([coord.SandboxRuns]).
@@ -3042,6 +3065,13 @@ type PendingStore interface {
 	// code hold: what the turn read is a fact whoever holds the seat.
 	AddMemoryAuthors(ctx context.Context, turnID string, authors []provenance.Author) (bool, error)
 
+	// HoldEmails says on a live run's row that the turn holds held too ([PendingRun.Emails]),
+	// and answers all that it holds then; with none it only reads. WHOEVER ASKS HANDS NOTHING
+	// OVER ON AN ERROR, which a row that is gone ([ErrRunGone]) or whose ending is decided
+	// ([ErrRunEnding]) answers too: what a run got and nobody noted, its kept session shows to
+	// everybody. Unfenced, as a code hold: a fact whoever holds the seat.
+	HoldEmails(ctx context.Context, turnID string, held executorkeep.EmailHeld) (executorkeep.EmailHeld, error)
+
 	// RecordMemoryTake puts what came of a take of launch's harness memory on
 	// the run: what it left out on [PendingRun.MemoryLeftOut], in place of what
 	// an earlier take said (a take made again of the same box names the same
@@ -3104,6 +3134,16 @@ type PendingStore interface {
 	// IS THE GRANT: Gitlet's box admission reads it on every request. Unfenced, like a
 	// floor raise: what the box was given is true whoever holds the seat.
 	GrantRepo(ctx context.Context, turnID, launchID string, g RepoGrant) (RunRepo, GrantOutcome, error)
+
+	// KeepOver keeps, before [PendingStore.Finish] deletes the record of a run whose ending is
+	// decided, whose words from outside the company the run had and between when it may have
+	// written, for what an app tells late of it: nothing for a run without such words, and once
+	// however often it is kept.
+	KeepOver(ctx context.Context, run PendingRun) error
+
+	// RunsOver are the runs of the seat handle that KeepOver kept. READ AFTER THE SEAT'S RUNS
+	// ([PendingStore.ListActiveForSeat]), a run is in one of the two, whenever it ends.
+	RunsOver(ctx context.Context, handle string) (coord.RunsOver, error)
 
 	// ListRuns returns EVERY run the store holds, whatever its status (a newer
 	// build's included), oldest first, raising rather than answering short. A run is
@@ -3343,8 +3383,9 @@ type PendingStore interface {
 	// [MaxItemWakes], [MaxWakeItemBytes] and [MaxWakeItemUnits], else opens one,
 	// past what its [WakeRoom] may fill [ErrWakesSpent]; one past
 	// [MaxWakeItemBytes] or [MaxWakeItemUnits] by itself is [ErrWakeTooLarge]. Its [MeetMove] moves [PendingRun.Meets] in the same write, a join past [MaxRunMeets]
-	// [ErrRunMeetsFull] with nothing filed. A retry of a wake held answers its
-	// item. No fence. See the package doc, "A wake joins a running run".
+	// [ErrRunMeetsFull] with nothing filed, and what the wake brings of emails
+	// ([WakeFiling.Emails]) is on the row in that write. A retry of a wake held answers
+	// its item. No fence. See the package doc, "A wake joins a running run".
 	FileWake(ctx context.Context, turnID string, filing WakeFiling) (RunNote, error)
 
 	// HandBackWakes marks each wake ids names handed back by the job launch

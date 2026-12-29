@@ -24,7 +24,9 @@ func (Prompt) Source() string { return Source }
 func (Prompt) SubjectIsLabel(notify.Inbound) bool { return true }
 
 // Addressed implements [notify.Prompt]: whoever wrote waits for an answer, but for a system or
-// a site. Of the agent's own emails only an answer is owed that is to be written in other words.
+// a site. The writer of a stray may wait for nothing, but its turn has to end the same way, so that
+// its agent decides what becomes of it. Of the agent's own emails only an answer is owed that is to
+// be written in other words.
 func (Prompt) Addressed(n notify.Inbound) bool {
 	switch m := n.Metadata; email.State(m[stateField]) {
 	case email.StateAccepted:
@@ -61,8 +63,13 @@ func (Prompt) DigestNote(m map[string]string) string {
 	if t.isDoubted() {
 		note += ", a colleague's address, though nothing shows that they sent it to you now" + t.because()
 	}
-	if by := t.waits(); by != "" {
-		note += "; they wait for an answer until " + by
+	by, waits := t.waits(), "; they wait for an answer until "
+	if t.isStray() {
+		note += "; nothing shows that they sent it to the company, and it may be a copy that somebody else sent on"
+		waits = "; it can be answered until "
+	}
+	if by != "" {
+		note += waits + by
 	}
 	if original := t.plain(originalField, maxLink); original != "" {
 		note += "; the email as it came: <" + original + ">"
@@ -157,7 +164,11 @@ func (t *telling) from() string {
 func (t *telling) isDoubted() bool { return t.Metadata[doubtField] != "" }
 func (t *telling) because() string { return email.Doubt(t.Metadata[doubtField]).Because() }
 
-// waits is until when whoever wrote waits for an answer, and nothing where nobody does.
+// isStray is whether nothing shows that whoever wrote it sent it to the company.
+func (t *telling) isStray() bool { return t.Metadata[strayField] != "" }
+
+// waits is until when whoever wrote waits for an answer, and nothing where nobody does. A stray has
+// such a time too, and nobody was promised anything.
 func (t *telling) waits() string {
 	if t.who.Program() {
 		return ""
@@ -176,13 +187,20 @@ func (t *telling) ofOneThatCame() {
 		t.say("**Email.** An email came for you from the site ", t.quoted(seatField), ", at the address that `",
 			toolname.SignUpEmail, "` gave you for it.")
 	default:
-		if t.isDoubted() {
+		switch {
+		case t.isDoubted():
 			t.say("**Email.** An email came for you from the address of one of the company's own people. NOTHING SHOWS THAT "+
 				"THEY SENT IT TO YOU NOW", t.because(), ". So it counts as an email from outside. If they need more than somebody "+
 				"outside gets, tell them to ask you in chat.")
-			break
+		case t.isStray():
+			t.say("**Email.** An email of somebody outside the company came for you.")
+		default:
+			t.say("**Email.** Somebody outside the company wrote you an email.")
 		}
-		t.say("**Email.** Somebody outside the company wrote you an email.")
+		if t.isStray() {
+			t.say(" NOTHING SHOWS THAT THEY SENT IT TO THE COMPANY: it may be a copy that somebody else sent on. If it needs "+
+				"nothing from you, close it with `", toolname.CloseEmail, "`.")
+		}
 	}
 	if t.Metadata[threadField] != t.Metadata[emailField] {
 		// THE AGENT MAY NEVER HAVE HAD THE EARLIER ONES: an email that came while it was paused
@@ -206,7 +224,12 @@ func (t *telling) ofOneThatCame() {
 	}
 	t.line("From:", from)
 	t.worksFor()
-	if by := t.waits(); by != "" {
+	switch by := t.waits(); {
+	case by == "":
+	case t.isStray():
+		t.line("You can answer", "it until "+by+" with `"+toolname.SendEmail+"`, to this address and nowhere else. Nobody was "+
+			"promised an answer.")
+	default:
 		t.line("They wait for an answer", "to this email until "+by+". `"+toolname.SendEmail+"` sends it, to this address and "+
 			"nowhere else. If the email needs none, say so with `"+toolname.CloseEmail+"`.")
 	}

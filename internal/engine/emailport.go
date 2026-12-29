@@ -330,7 +330,7 @@ func (e *Engine) emailProcesses() *mailserver.Server {
 // has one: a mail server holds that.
 func (e *Engine) emailProcessOptions() mailserver.Options {
 	return mailserver.Options{Metrics: e.metrics, Names: e.emailOutside().names, Folder: filepath.Dir(e.boot.Store.Path),
-		Name: func() string { return e.emailSettings().ServerName }, NotHeld: e.emailNotHeld}
+		Name: func() string { return string(e.emailSettings().ServerName) }, NotHeld: e.emailNotHeld}
 }
 
 // closeEmailProcesses ends them, and has whoever asks later find none.
@@ -413,7 +413,7 @@ func (e *Engine) testEmailBoxes(ctx context.Context) coord.MailTest {
 	if !e.startsContainers() || !containers && !pods || c.Config.Providers.Sandbox.Fake {
 		return coord.MailTest{Answer: coord.MailYes, Said: "This server starts no container for an agent."}
 	}
-	domain, names := c.Config.Email.Domain, e.emailOutside().names
+	domain, names := string(c.Config.Email.Domain), e.emailOutside().names
 	witnesses := e.greetWitnesses(ctx, c)
 	own := e.emailAddresses()
 	here := !c.Config.Email.Relay.On() &&

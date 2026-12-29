@@ -31,7 +31,9 @@ var WorkedForKinds = []WorkedForKind{WorkedForOwn, WorkedForSeat, WorkedForCrede
 func (k WorkedForKind) Valid() bool { return slices.Contains(WorkedForKinds, k) }
 
 // WorkedFor is whom a turn worked for, as its end records it: said to the
-// seat's other runs, never what decides what they are shown.
+// seat's other runs, and what decides nothing that they are shown but that a
+// conversation goes on after an email that the same had written there
+// (executordomain.HeadSight).
 type WorkedFor struct {
 	Kind WorkedForKind `json:"kind"`
 

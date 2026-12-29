@@ -7,6 +7,5 @@ import type { Vendor } from "@crewlethq/icons";
 import type { INTEGRATION_TOOLS } from "~/contract/integrations.ts";
 
 export const INTEGRATION_VENDORS: Record<keyof typeof INTEGRATION_TOOLS, Vendor> = {
-  atlassian: "atlassian",
   ssh: "ssh",
 };

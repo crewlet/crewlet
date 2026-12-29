@@ -16,18 +16,20 @@ import (
 
 // A HARNESS THAT SEARCHES ITS OWN STORE (Hermes Agent's session_search, Qwen
 // Code's dream) finds there the seat's other sessions beside the one its run
-// continues, whoever each turn worked for: internal/executorkeep's "A harness
-// searches the seat's other sessions" has why.
+// continues, whoever each turn worked for, but for those that hold an email its
+// turn may not see: internal/executorkeep's "A harness searches the seat's
+// other sessions" has why.
 
 // SessionSearches answers the seat's other sessions a harness searching its
 // own store is handed beside the one a launch of conversationKey continues:
 // the heads of its other conversations harness kept within kept
 // (executordomain.Reader.Searched, through the estate router's reads, at
 // executordomain.SearchedRead's level), newest end first, each the sandbox's
-// view of its row, with the turns its bound cut.
+// view of its row, with the turns its bound cut. NONE THAT HOLDS AN EMAIL sight
+// does not see, nor a word of one: neither among the rows nor the cut.
 type SessionSearches interface {
 	Searched(ctx context.Context, handle, conversationKey, harness string,
-		kept executorkeep.SearchedKept) (SearchedRows, error)
+		kept executorkeep.SearchedKept, sight executorkeep.EmailSight) (SearchedRows, error)
 }
 
 // SearchedRows is [SessionSearches]' answer: the rows, the turns of the heads
@@ -64,19 +66,22 @@ const searchedReadWait = relaunchAskWait
 type searchedSet struct {
 	sessions []SearchedSession
 	record   *executorkeep.SessionsSearched
+
+	// emails is what the sessions hold of the agent's emails.
+	emails executorkeep.EmailHeld
 }
 
 // searchedSessions is the seat's other sessions a launch on runner hands its
 // run, started on memory: those its harness searches now ([SessionSearcher]),
-// and none, said, where the company keeps no session
-// ([Coordinator.continuesNoKept]), it searches none or too few, or the log
-// cannot be read. Each row is taken newest first while its plaintext fits
-// [executorkeep.SearchedPlainMaxBytes] (one stating none counted at
-// [executorkeep.SessionPlainMaxBytes]), never the session continuing names;
-// each read whole once, within [searchedReadWait] for them all, and opened
-// again as the runner writes it, held to that read ([Coordinator.fetchSession]).
-// One left out, the read's cut included, is named with why; the launch never
-// fails on one.
+// and none, said, where the company keeps no session ([Coordinator.continuesNoKept]),
+// it searches none or too few, or the log cannot be read. Each row is taken newest
+// first while its plaintext fits [executorkeep.SearchedPlainMaxBytes] (one stating none
+// counted at [executorkeep.SessionPlainMaxBytes]), never the session continuing names;
+// each read whole once, within [searchedReadWait] for them all, and opened again as the
+// runner writes it, held to that read ([Coordinator.fetchSession]). One left out, the
+// read's cut included, is named with why; the launch never fails on one. One that holds
+// an email the turn does not see is no session of the seat's here, and what the others
+// hold the run's row says before its harness starts ([Coordinator.holdSearched]).
 func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, runner Runner,
 	memory *HarnessMemory, continuing string) searchedSet {
 
@@ -98,7 +103,11 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 		set.record.Unsearched = why
 		return set
 	}
-	first, err := c.searches.Searched(ctx, req.Turn.AgentHandle, req.Turn.ConversationKey, runner.Name(), search.Kept)
+	sight := req.searchedSight(search)
+	list := func(ctx context.Context, kept executorkeep.SearchedKept) (SearchedRows, error) {
+		return c.searches.Searched(ctx, req.Turn.AgentHandle, req.Turn.ConversationKey, runner.Name(), kept, sight)
+	}
+	first, err := list(ctx, search.Kept)
 	if err != nil {
 		set.record.Unsearched = unkeptReason("the executor log could not be read: " +
 			redact.Secrets(err.Error()))
@@ -106,7 +115,7 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 	}
 	waiting, stop := context.WithTimeout(ctx, searchedReadWait)
 	defer stop()
-	read := c.unusedSessions(ctx, waiting, req.Turn, searcher, runner.Name(), search.Kept, first, memory, continuing)
+	read := c.unusedSessions(ctx, waiting, req.Turn, searcher, list, search.Kept, first, memory, continuing)
 	rows := read.Rows
 	if n := searchable(searcher, rows); n < search.Fewest {
 		set.record.Unsearched = tooFew(runner, search, n)
@@ -147,6 +156,7 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 		}
 		set.sessions = append(set.sessions, SearchedSession{Archive: archive, Turn: row.Turn, Kept: keptAt(row),
 			Open: func(ctx context.Context) (io.ReadCloser, error) { return fetched.open(ctx, c.restore) }})
+		set.emails = set.emails.With(row.Emails)
 		left -= plain
 	}
 	// JUDGED AGAIN on what was read: handed fewer, the harness searches none.
@@ -157,8 +167,36 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 		set.sessions = nil
 		set.record.Unsearched = tooFew(runner, search, n)
 	}
+	c.holdSearched(ctx, req.Turn, &set)
 	set.record.Handed = len(set.sessions)
 	return set
+}
+
+// searchedSight is which of the agent's emails its launch's harness may find in
+// the sessions it searches: none where it writes notes for later turns out of
+// them ([SessionSearch.ForLater]), nor where the launch does not say.
+func (r LaunchRequest) searchedSight(search SessionSearch) executorkeep.EmailSight {
+	if search.ForLater || r.Turn.EmailSight.IsZero() {
+		return executorkeep.EmailSight{Scope: executorkeep.EmailsNone}
+	}
+	return r.Turn.EmailSight
+}
+
+// holdSearched says on turn's row what set's sessions hold of the agent's emails,
+// BEFORE ITS HARNESS CAN READ ONE: the session this run leaves has their words
+// too, and without the mark a later turn that may not see them would be shown
+// it. Where the row cannot say so none is handed.
+func (c *Coordinator) holdSearched(ctx context.Context, turn TurnRef, set *searchedSet) {
+	if len(set.sessions) == 0 || set.emails == executorkeep.EmailNone {
+		return
+	}
+	if _, err := c.pending.HoldEmails(ctx, turn.TurnID, set.emails); err != nil {
+		log.WarnContext(ctx, "executor_searched_emails_unheld", "turn_id", turn.TurnID, "agent", turn.AgentHandle,
+			"error", redact.Secrets(err.Error()),
+			"detail", "the run's row could not say that the sessions to search hold emails, so it is handed none")
+		set.sessions, set.emails = nil, executorkeep.EmailNone
+		set.record.Unsearched = unkeptReason("the run's row could not say that they hold emails: " + redact.Secrets(err.Error()))
+	}
 }
 
 // unusedSessions is the seat's other sessions the log holds within kept, the
@@ -166,11 +204,12 @@ func (c *Coordinator) searchedSessions(ctx context.Context, req LaunchRequest, r
 // names and ONES THEIR HARNESS HAS USED as they were kept
 // ([SessionSearcher].LearnedSessions): it would skip each, and the launch would
 // wait on its read. The log bounds what it answers before it knows of those, so
-// where a read cut some it is asked again for what was kept before, as far as
-// waiting lasts: else a seat with that many used would be handed none older.
-// Where the used cannot be told each is handed.
-func (c *Coordinator) unusedSessions(ctx, waiting context.Context, turn TurnRef, searcher SessionSearcher, harness string,
-	kept executorkeep.SearchedKept, read SearchedRows, memory *HarnessMemory, continuing string) SearchedRows {
+// where a read cut some it is asked again for what was kept before, by list, as
+// far as waiting lasts: else a seat with that many used would be handed none
+// older. Where the used cannot be told each is handed.
+func (c *Coordinator) unusedSessions(ctx, waiting context.Context, turn TurnRef, searcher SessionSearcher,
+	list func(context.Context, executorkeep.SearchedKept) (SearchedRows, error), kept executorkeep.SearchedKept,
+	read SearchedRows, memory *HarnessMemory, continuing string) SearchedRows {
 
 	room := memorySpool{c: c}
 	learned, err := searcher.LearnedSessions(waiting, memory, room.spool, kept.After)
@@ -216,7 +255,7 @@ func (c *Coordinator) unusedSessions(ctx, waiting context.Context, turn TurnRef,
 			return out.bounded()
 		}
 		older := executorkeep.SearchedKept{After: kept.After, Before: oldest}
-		if read, err = c.searches.Searched(waiting, turn.AgentHandle, turn.ConversationKey, harness, older); err != nil {
+		if read, err = list(waiting, older); err != nil {
 			log.InfoContext(ctx, "executor_older_sessions_unread", "turn_id", turn.TurnID,
 				"agent", turn.AgentHandle, "error", redact.Secrets(err.Error()))
 			return out.bounded()

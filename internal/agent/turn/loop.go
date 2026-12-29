@@ -12,6 +12,7 @@ import (
 	"github.com/crewlet/crewlet/internal/browser"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/origin"
@@ -482,6 +483,10 @@ type Result struct {
 	// thread block showed the turn, filled and recorded as WorkedThrough is. One
 	// drops only a wake that asks the seat for nothing (ADR-0120).
 	ShownThrough []string
+
+	// Emails is what the turn held of its agent's emails when it returned, filled
+	// by the engine too, for the records the dispatch makes of how it ended.
+	Emails executorkeep.EmailHeld
 }
 
 // Run drives the turn.

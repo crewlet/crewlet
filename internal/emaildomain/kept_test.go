@@ -28,6 +28,7 @@ func TestWhatIsOverIsFoundWithoutAKey(t *testing.T) {
 	n := newNode(t, broker(t), "node-a", &memFiles{}, func() book.Limits { return limitsAt(now) })
 	log, err := emaildomain.NewLog(emaildomain.Options{Publisher: n.publisher, Reader: n.reader,
 		Limits: func(context.Context) (book.Limits, error) { return limitsAt(now), nil },
+		Room:   func(context.Context) (int64, error) { return 1 << 30, nil },
 		Keys: func(context.Context) (*emaildomain.Keys, error) {
 			t.Error("it asks for the company's keys")
 			return nil, errors.New("there are none")

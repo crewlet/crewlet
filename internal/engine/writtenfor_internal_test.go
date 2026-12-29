@@ -594,7 +594,7 @@ func TestOneSeatsWritesForTwoRequestersWakeItsColleagueTwice(t *testing.T) {
 			if part.Items[0] == inbox[1] {
 				want = omar
 			}
-			if got := workingForIn(part.Items); !reflect.DeepEqual(got, want) {
+			if got := workingForIn(part.Items, "swe"); !reflect.DeepEqual(got, want) {
 				t.Errorf("%s: a turn of cto's writes works for %+v, want %+v", family.name, got, want)
 			}
 		}
@@ -637,7 +637,7 @@ func TestAWriteWakesATurnWorkingForWhoeverItWasWrittenFor(t *testing.T) {
 		"a vendor's notification": {wake(types.ExternalNotification{NotificationSource: "slack",
 			Sender: "U0ADA"}), nil},
 	} {
-		if got := workingForIn(c.evs); !reflect.DeepEqual(got, c.want) {
+		if got := workingForIn(c.evs, "swe"); !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%s: the turn works for %+v, want %+v", name, got, c.want)
 		}
 	}
@@ -860,7 +860,7 @@ func TestAnEngineRecordAboutAnAgentsActIsWorkedForWhomTheActWasMadeFor(t *testin
 		if part.Items[0] == inbox[1] {
 			want = omar
 		}
-		if got := workingForIn(part.Items); !reflect.DeepEqual(got, want) {
+		if got := workingForIn(part.Items, "swe"); !reflect.DeepEqual(got, want) {
 			t.Errorf("a turn of the engine's ejections works for %+v, want %+v", got, want)
 		}
 	}

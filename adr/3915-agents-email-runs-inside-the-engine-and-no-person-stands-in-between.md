@@ -54,6 +54,11 @@
   - `internal/engine.TestAStrangersEmailIsAnswered`
   - `internal/email/door.TestAColleaguesEmailIsTheirsOnlyAsTheySentIt`
   - `internal/engine.TestAColleagueWhoseEmailCanBeACopyIsAnOutsider`
+  - `internal/email/door.TestNobodyIsAnsweredForWhatTheyNeverSentHere`
+  - `internal/agent/builtin.TestWhatASiteSentIsTheAgentsAlone`
+  - `internal/agent/builtin.TestADetourThroughAChatsSessionShowsNoEmail`
+  - `internal/api.TestAgentsEmailIsNeverReadThroughTheAssistant`
+  - `internal/api.TestEveryReadOfATrailAsksTheRightToItsEmails`
 - **Tag-status:** unreleased
 
 ## The decision
@@ -83,6 +88,11 @@ hold on a copy that somebody sends on too, so the return address, the receivers
 and a signed date have to agree. Otherwise it counts as an outsider's, and the
 agent hears why.
 
+For the same reason an outsider gets no word of the engine's own where nothing
+shows that they sent the email to the company, only what an agent answers them,
+and the agent hears that it may be a copy. The price is that an email which
+reached the company through an address it doesn't own can end without any.
+
 A program that the company listed, a system or a site that an agent signs up at,
 writes to an address of its own. The engine makes that address with a secret of
 the company's, takes there only what is proven to come from that one writer, and
@@ -93,19 +103,30 @@ agent's emails.
 An agent writes to somebody who has not written only in work of the company's
 own: for one of its people, an agent or a schedule, or by itself. Work for
 somebody outside says so through every hand it is passed on to, and writes to
-nobody but them. The check reads who asked for such an email and for what as the
-engine has it, and never as the agent says it: what the agent had said to them
-before, and what it noted for a turn it planned itself, stand apart from the
-order as the agent's own words. What a colleague only quotes or forwards is no
-order either, since somebody else wrote it, and the check doesn't get to read it.
-A ticket of another app's that a colleague hands on may be anybody's: it counts as
-something the agent read.
+nobody but them. The company's own work that came with an outsider's words says
+that too, and begins no email until one of its people writes on it
+([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)). The
+check reads who asked for such an email and for what as the engine has it, and
+never as the agent says it: what the agent had said to them before, and what it
+noted for a turn it planned itself, stand apart from the order as the agent's own
+words. What a colleague only quotes or forwards is no order either, since somebody
+else wrote it, and the check doesn't get to read it. A ticket of another app's that
+a colleague hands on may be anybody's: it counts as something the agent read, and
+so does a title or a reason that an agent wrote at work with an outsider's words.
 
 What no agent reads or wrote needs no model: a fixed sentence of the engine's
 own, such as the one for whoever waited in vain, and an automatic reply or a
 notice of failed delivery. Of a notice an agent learns why its email came back, as
 one of a few reasons that the engine has words for. Nobody reads what either of
 the two says.
+
+Who may see an agent's emails is one decision for each kind of reader, and every
+way to what a turn did with one asks it. A turn of the agent asks whom it works for,
+for the emails as for its kept sessions, what a harness searches and what it planned
+([ADR-0073](0073-a-seats-executor-session-is-a-sealed-object-its-turns-row-names.md)).
+A person asks `email.read`, for the emails as for the words of the trail, and the
+assistant never has it
+([ADR-0052](0052-every-authority-row-says-what-the-assistant-may-do-with-it.md)).
 
 One switch in the company document, `email.enabled`, covers all of it. The right
 that every change of the settings needs turns it, and no right of its own does.
@@ -119,8 +140,9 @@ company's hold has no email.
 What this forbids: a way to an agent for a stranger's words, or out for an
 agent's, that skips the rules or the checks, an email to somebody new by the work
 of somebody outside, a setting that turns off one of them alone, code of the
-engine's own process that opens a message, and a check that has a tool or whose
-silence counts as a yes.
+engine's own process that opens a message, a check that has a tool or whose
+silence counts as a yes, and a read of an agent's past that shows a turn's words and
+doesn't ask whether they are an email's.
 
 ## Why the obvious alternative is wrong
 

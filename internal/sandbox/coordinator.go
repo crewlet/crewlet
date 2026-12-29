@@ -160,6 +160,9 @@ var ErrSeatNotHeld = errors.New("sandbox: this node does not hold the seat")
 // later one is refused.
 var ErrRunEnding = errors.New("sandbox: the run's ending is decided, so it takes no other write")
 
+// ErrRunGone is a store's refusal of a write that has to land on a run whose record is gone.
+var ErrRunGone = errors.New("sandbox: the run's record is gone")
+
 // Resumer re-enters a turn parked on its executor's run: the one seam between
 // the sandbox and agent layers, handed the run's opaque state and the answer
 // text, so this package imports nothing of the agent. It returns an error
@@ -3000,14 +3003,14 @@ func endedAtDeadline(result Result, deadline time.Time, asked string) Result {
 
 // cutShort is result as a run the engine ended reports it: never a success, why
 // it was ended said first, then the question it had asked and the failure it
-// had reported, where it had any.
+// had reported, where it had any, each on a line of its own ([launchFailure]).
 func cutShort(result Result, why, asked string) Result {
 	if asked != "" {
-		why += ". It had asked: " + asked
+		why += ".\nIt had asked: " + asked
 	}
 	result.Success = false
 	if result.Error != "" {
-		why += ". It had reported: " + result.Error
+		why += ".\nIt had reported: " + result.Error
 	}
 	result.Error = why
 	return result
@@ -3265,8 +3268,15 @@ func (c *Coordinator) publishLaunch(ctx context.Context, run PendingRun, result 
 	}
 	rec := collectedRecord(run, facts, result, c.now())
 	rec.SpendDays = launchDays(c.spendDay(run), result)
-	ev := events.New(rec, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
-	ev.Source = run.Role
+	// WHAT THE TURN HOLDS OF EMAILS IS THE ROW'S WORD AS OF NOW ([Coordinator.heldNow]):
+	// what the record tells was read off the box after the claim that run is. It holds
+	// some where the row can't be read: nobody can tell, and the record goes out once.
+	held, err := c.heldNow(ctx, run)
+	if err != nil {
+		held = executorkeep.EmailOfMany
+	}
+	run.Emails = run.Emails.With(held)
+	ev := run.event(rec)
 	if err := c.queue.Publish(ctx, topics.Event(ev.Type), ev); err != nil {
 		log.WarnContext(ctx, "sandbox_collected_publish_failed",
 			"turn_id", run.TurnID, "launch_id", run.LaunchID, "error", err.Error())
@@ -3453,10 +3463,20 @@ func collectedRecord(run PendingRun, facts LaunchRecord, result Result, collecte
 
 // launchFailure is why a launch that did not succeed failed, redacted, and the
 // kind of that failure, as its record states both ([types.ExecutorCollected]).
+//
+// ITS FIRST LINE HAS NO WORD THAT THE RUN WROTE, since that line is shown to
+// whoever may not read them ([types.ReasonLine]): it is the engine's sentence, or
+// the error of the harness or its vendor. A harness that ends in an error can
+// give the run's last text for its error.
 func launchFailure(run PendingRun, result Result) (why, kind string) {
 	why, kind = redact.Secrets(result.Error), types.ExecutorErrorLaunchFailed
-	if why == "" {
+	line, _, _ := strings.Cut(why, "\n")
+	said, _, _ := strings.Cut(strings.TrimSpace(redact.Secrets(result.Text)), "\n")
+	switch {
+	case why == "":
 		why = "the executor's launch did not succeed and gave no reason"
+	case said != "" && strings.Contains(line, said):
+		why = "the run ended in an error, and this was its last text:\n" + why
 	}
 	switch {
 	case result.TurnCapExceeded:
@@ -3505,10 +3525,7 @@ func (c *Coordinator) park(ctx context.Context, run PendingRun, result Result) e
 		asked = run.AskedAt
 	}
 	announcement := askedAnnouncement(run)
-	ev := events.New(announcement, events.TraceContext{
-		TraceID: run.TraceID, ParentSpanID: run.SpanID,
-	})
-	ev.Source = run.Role
+	ev := run.event(announcement)
 	if !announced && h.putClaimed() {
 		// A PUT CLAIMED AND NEVER MARKED, its announcement perhaps out: finished
 		// here under the put's own id, which collapses with any copy, and
@@ -4189,14 +4206,13 @@ func (c *Coordinator) publishAnswered(ctx context.Context, run PendingRun,
 	if !run.AskedAt.IsZero() {
 		payload.AskedAt = run.AskedAt.UTC()
 	}
-	ev := events.New(payload, events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID})
+	ev := run.event(payload)
 	if as.id != uuid.Nil {
 		ev.ID = as.id
 	}
 	if !as.at.IsZero() {
 		ev.Timestamp = as.at.UTC()
 	}
-	ev.Source = run.Role
 	return c.queue.Publish(ctx, topics.Event(payload.EventType()), ev)
 }
 
@@ -4345,6 +4361,12 @@ func (c *Coordinator) resumeAndSettle(adm admitted, run PendingRun,
 	// a later attempt finds on the row alone.
 	c.frameBegins(run.TurnID)
 	calls, err := c.pending.BridgeLog(ctx, run)
+	if err == nil {
+		// AND THE ROW'S WORD OF THE EMAILS IN THEM, after the log: run was read as it
+		// was claimed, and a call still in flight then may have answered since.
+		run.Emails, err = c.heldNow(ctx, run)
+		err = storeSilent(ctx, err)
+	}
 	if err == nil {
 		// WHAT THE READ SAW, before the held call is added
 		// ([ResumeRequest.BridgedRead]).
@@ -5058,18 +5080,17 @@ func (c *Coordinator) FailRun(ctx context.Context, handle, turnID, launch, reaso
 // STOP IS ANNOUNCED AS ONE ([types.ExecutorStopped]), never a loss ([PendingRun.Stop]).
 func (c *Coordinator) announceEnding(ctx context.Context, run PendingRun) error {
 	ending := run.Ending
-	trace := events.TraceContext{TraceID: run.TraceID, ParentSpanID: run.SpanID}
 	var ev *events.Event
 	what := ending.Reason
 	if stop := run.Stop; stop != nil {
 		what = "stopped by " + stop.By
-		ev = events.New(types.ExecutorStopped{
+		ev = run.event(types.ExecutorStopped{
 			Agent: run.AgentID, AgentHandle: run.AgentHandle, RoleName: run.Role,
 			TurnID: run.TurnID, WorkKey: run.WorkKey, SandboxID: run.SandboxID,
 			Harness: run.Harness, LaunchID: run.LaunchID,
 			StoppedBy: stop.By, StoppedByKind: stop.ByKind,
 			OperatorID: stop.OperatorID, Reason: stop.Reason,
-		}, trace)
+		})
 	} else {
 		detail := ending.Detail
 		switch {
@@ -5078,15 +5099,14 @@ func (c *Coordinator) announceEnding(ctx context.Context, run PendingRun) error 
 		case ending.Returned:
 			detail += replyReturnedDetail
 		}
-		ev = events.New(types.ExecutorFailed{
+		ev = run.event(types.ExecutorFailed{
 			Agent: run.AgentID, AgentHandle: run.AgentHandle, RoleName: run.Role,
 			TurnID: run.TurnID, WorkKey: run.WorkKey, SandboxID: run.SandboxID,
 			Harness: run.Harness, LaunchID: run.LaunchID,
 			Reason: ending.Reason, Detail: redact.Secrets(detail), ErrorKind: ending.ErrorKind,
-		}, trace)
+		})
 	}
 	ev.ID, ev.Timestamp = endingEventID(run), ending.At.UTC()
-	ev.Source = run.Role
 	if err := c.queue.Publish(ctx, topics.Event(ev.Type), ev); err != nil {
 		return fmt.Errorf("sandbox: announcing the end of run %s (%s): %w", run.TurnID, what, err)
 	}
@@ -5733,13 +5753,20 @@ func (c *Coordinator) finishEnding(ctx context.Context, run PendingRun, fence Fe
 }
 
 // deleteRecord is an ending's delete of run's record ([PendingStore.Finish]) as
-// an ending's store call ([Coordinator.endingCall]). For a run this node counts
-// ([ending.counted]) it moves the run out of the seat's sets as its answer is
-// taken: recorded before sending so a recount meanwhile counts the run where it
-// is, row listed or not, and settled on every way out (a panic included) so an
-// untaken answer moves nothing (countwrite.go).
+// an ending's store call ([Coordinator.endingCall]), once whose words the run had
+// is kept ([PendingStore.KeepOver]): refused, the record stays for the ending's
+// retry. For a run this node counts ([ending.counted]) it moves the run out of the
+// seat's sets as its answer is taken: recorded before sending so a recount
+// meanwhile counts the run where it is, row listed or not, and settled on every
+// way out (a panic included) so an untaken answer moves nothing (countwrite.go).
 func (c *Coordinator) deleteRecord(ctx context.Context, run PendingRun, counted bool,
 ) (PendingRun, bool, error) {
+	keepCtx, keepDone := c.endingCall(ctx)
+	err := c.pending.KeepOver(keepCtx, run)
+	keepDone()
+	if err != nil {
+		return PendingRun{}, false, err
+	}
 	if !counted {
 		finishCtx, finishDone := c.endingCall(ctx)
 		defer finishDone()

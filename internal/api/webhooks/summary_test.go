@@ -4,13 +4,11 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"unicode/utf8"
 )
 
 // The summary is the line the activity feed shows, and it is the only part of
-// a delivery an operator reads without opening it. What these assert is not
-// the exact wording — it is that the fields a reader scans for survive: who did
-// it, what they did, and where.
+// a delivery an operator reads without opening it: what happened, in the module's
+// words, and the thing's own title.
 
 func summaryOf(t *testing.T, e *edge) string {
 	t.Helper()
@@ -21,60 +19,40 @@ func summaryOf(t *testing.T, e *edge) string {
 	return rows[0].Summary
 }
 
-func TestSummariesNameWhoWhatAndWhere(t *testing.T) {
+func TestASummarySaysWhatHappenedAndToWhat(t *testing.T) {
 	t.Parallel()
-	cases := []struct {
-		name    string
-		path    string
-		body    string
-		headers func(body []byte) map[string]string
-		want    []string
-	}{
-		{
-			name: "a Jira issue",
-			path: "/webhooks/jira",
-			body: `{"webhookEvent":"jira:issue_created","user":{"displayName":"Sam"},
-			        "issue":{"key":"OPS-4","fields":{"summary":"Disk full"}}}`,
-			headers: func(b []byte) map[string]string { return atlassianDelivery(b, "jira-secret") },
-			want:    []string{"Jira", "Sam", "issue created", "OPS-4", "Disk full"},
-		},
-		{
-			name: "a Confluence page",
-			path: "/webhooks/confluence",
-			body: `{"event":"page_updated","user":{"displayName":"Ada"},
-			        "page":{"title":"Runbook","space":{"key":"OPS"}}}`,
-			headers: func(b []byte) map[string]string { return atlassianDelivery(b, "conf-secret") },
-			want:    []string{"Confluence", "Ada", "page updated", "[OPS]", "Runbook"},
-		},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+	for body, want := range map[string]string{
+		trackerComment: "Somebody commented: Fix the login",
+		// A webhook body is the one input here with no schema: a provider adds
+		// a field, or leaves half of them out. That shortens the line, with no
+		// gap and no artefact in it, and never fails the delivery.
+		`{"type": "comment", "action": "created"}`:                                            "Somebody commented",
+		`{"type": "comment", "action": "created", "issue": "a string where an object was"}`:   "Somebody commented",
+		`{"type": "comment", "action": "created", "issue": {"title": null, "number": 7}}`:     "Somebody commented: Issue 7",
+		`{"type": "comment", "action": "created", "issue": {"title": " Fix \n the  login "}}`: "Somebody commented: Fix the login",
+		`{}`: "None of the events this module reads",
+		`{"type": null, "action": ["an", "array"]}`: "None of the events this module reads",
+	} {
+		t.Run(body, func(t *testing.T) {
 			t.Parallel()
 			e := newEdge(t)
-			body := []byte(tc.body)
-			if got := e.post(t, tc.path, body, tc.headers(body)).Code; got != http.StatusOK {
-				t.Fatalf("got %d", got)
+			if got := e.post(t, "/webhooks/tracker", []byte(body), signed([]byte(body))).Code; got != http.StatusOK {
+				t.Fatalf("got %d, want 200", got)
 			}
-			summary := summaryOf(t, e)
-			for _, want := range tc.want {
-				if !strings.Contains(summary, want) {
-					t.Errorf("summary %q does not mention %q", summary, want)
-				}
+			if got := summaryOf(t, e); got != want {
+				t.Errorf("the feed says %q, want %q", got, want)
 			}
 		})
 	}
 }
 
-func TestALongTitleIsQuotedWholeOnOneLine(t *testing.T) {
+// A TITLE IS A STRANGER'S WORDS, so a paragraph of them is cut to a line, and at a
+// character rather than inside one.
+func TestALongTitleIsCutToALine(t *testing.T) {
 	t.Parallel()
-	// WHOLE: the feed row elides a long line and shows all of it on hover,
-	// so a cut to sixty characters only ever shortened the hover text. And
-	// on ONE line, because a title's own newlines would break the row.
 	e := newEdge(t)
-	title := "x" + strings.Repeat("é", 100) + " the end"
-	body := []byte(`{"webhookEvent":"jira:issue_created","issue":{"key":"OPS-1",
-	  "fields":{"summary":"` + title + `\nsecond line"}}}`)
-	if got := e.post(t, "/webhooks/jira", body, atlassianDelivery(body, "jira-secret")).Code; got != http.StatusOK {
+	body := []byte(`{"type": "comment", "action": "created", "issue": {"title": "x` + strings.Repeat("é", 400) + `"}}`)
+	if got := e.post(t, "/webhooks/tracker", body, signed(body)).Code; got != http.StatusOK {
 		t.Fatalf("got %d", got)
 	}
 	// Read off the LIVE envelope rather than the stored row: whether a
@@ -84,60 +62,7 @@ func TestALongTitleIsQuotedWholeOnOneLine(t *testing.T) {
 	summary := e.stream.seen[0].Summary
 	e.stream.mu.Unlock()
 
-	if !strings.Contains(summary, `"`+title+` second line"`) {
-		t.Errorf("a long title was not quoted whole on one line: %q", summary)
-	}
-	if !utf8.ValidString(summary) {
-		t.Errorf("the summary broke a character: %q", summary)
-	}
-}
-
-func TestASummaryOfAnUnfamiliarPayloadIsShortNotBroken(t *testing.T) {
-	t.Parallel()
-	// A webhook body is the one input here with no schema: a provider adds
-	// a field, a self-hosted fork renames one. That must shorten the line,
-	// never fail the delivery.
-	e := newEdge(t)
-	for _, body := range []string{
-		`{}`,
-		`{"webhookEvent":null,"user":"a string where an object was"}`,
-		`{"issue":{"key":12},"user":[]}`,
-		`{"issue":{"key":"OPS-1","fields":{"summary":3.5}}}`,
-	} {
-		raw := []byte(body)
-		res := e.post(t, "/webhooks/jira", raw, jiraDelivery(raw, "jira-secret"))
-		if res.Code != http.StatusOK {
-			t.Errorf("body %s got %d, want 200", body, res.Code)
-		}
-	}
-	rows := e.rows(t)
-	for _, row := range rows {
-		if row.Summary == "" {
-			t.Errorf("row %s has no summary at all", row.ID)
-		}
-		if strings.Contains(row.Summary, "%!") || strings.Contains(row.Summary, "<nil>") {
-			t.Errorf("summary leaked a formatting artefact: %q", row.Summary)
-		}
-	}
-}
-
-func TestASummaryHasNoGapsWhereAFieldWasAbsent(t *testing.T) {
-	t.Parallel()
-	// A webhook body routinely omits half of what a summary would like.
-	// Joining blindly produces "Jira  issue created OPS-4" with a doubled
-	// space, or a line that starts or ends with one — the reader sees it
-	// on every row.
-	e := newEdge(t)
-	// Nobody did it and it has no title: two of the five parts absent.
-	body := []byte(`{"webhookEvent":"jira:issue_created","issue":{"key":"OPS-3"}}`)
-	if got := e.post(t, "/webhooks/jira", body, jiraDelivery(body, "jira-secret")).Code; got != http.StatusOK {
-		t.Fatalf("got %d", got)
-	}
-	summary := summaryOf(t, e)
-	if strings.Contains(summary, "  ") {
-		t.Errorf("summary %q has a gap where an absent field was", summary)
-	}
-	if summary != strings.TrimSpace(summary) {
-		t.Errorf("summary %q is padded at one end", summary)
+	if want := "Somebody commented: x" + strings.Repeat("é", 118) + "…"; summary != want {
+		t.Errorf("a long title reads %q, want %q", summary, want)
 	}
 }

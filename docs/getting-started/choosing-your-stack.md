@@ -7,8 +7,8 @@ sandbox](#code-sandbox-where-every-executor-runs)).
 
 Each integration usually has:
 
-1. **Something only you can create**: an Atlassian site, a workspace of your chat, a GitHub organization. Crewlet never creates top-level tenancy.
-2. **Per-agent identities inside it**: service accounts, bot apps, tokens. For Atlassian you create them by hand, because it issues no credential on a provisioner's behalf, and a command reports which account each seat's credential turned out to be and registers the webhooks. An installed module says what it makes itself.
+1. **Something only you can create**: the site of your tracker, a workspace of your chat, a GitHub organization. Crewlet never creates top-level tenancy.
+2. **Per-agent identities inside it**: service accounts, bot apps, tokens. An installed module says before you install it which of them it makes itself and which it asks you for.
 3. **A webhook back to the engine**, so external activity wakes the right agent: self-registered where the API allows, manual otherwise.
 
 ---
@@ -71,49 +71,36 @@ them (twenty over the tracker and five over the pages), and your own AI assistan
 
 ### Which to choose
 
-| | Worklet and Doclet | Atlassian |
+| | Worklet and Doclet | A module's app, such as Jira and Confluence |
 |---|---|---|
-| Setup | none | a site, a project, a space, a per-seat account each, webhooks |
-| Where the record lives | your own deployment | Atlassian's |
-| People can use it | through the Crewlet dashboard | through Jira and Confluence, which they may already live in |
+| Setup | none | a site, a project, a space, an account per agent |
+| Where the record lives | your own deployment | the app's |
+| People can use it | through the Crewlet dashboard | through the app, which they may already live in |
 | Workflows, custom fields, sprints, permission schemes | no | yes |
 | Existing tickets | none — it starts empty | whatever you already have |
 
-**Take Worklet and Doclet unless you have a reason not to.** The reasons concern people, not agents: a team already in Jira should not watch a second board, and an existing backlog does not migrate (no migration path, below). Otherwise the vendor path costs a provisioning afternoon and buys nothing the agents use.
+**Take Worklet and Doclet unless you have a reason not to.** The reasons concern people, not agents: a team already in another tracker should not watch a second board, and an existing backlog does not migrate (no migration path, below). Otherwise the vendor path costs its setup and buys nothing the agents use.
 
-A unit's `project` and `space` name its project and container on whichever backend runs, which is why the fields are not called `jira_project` and `confluence_space`.
+A unit's `project` and `space` name its project and container on whichever backend runs.
 
 > **No migration between them.** Switching `tracker.backend` moves nothing, either way, and the engine does not offer to: a half-migrated tracker is worse than either and undetectable from outside. Choose once, per company.
 
-**A tracker or a wiki from a module.** An installed module can keep the company's work or its pages in another app; the question before its install says so. See [Configuration § Tracker](configuration.md#tracker) and [§ Knowledge](configuration.md#knowledge).
+### A tracker or a wiki from a module
 
-### Atlassian (Jira + Confluence Cloud or Data Center)
+An installed module can keep the company's work or its pages in another app; the question before its install says so. Connect it, then name the connection:
 
-Atlassian runs the tracker and wiki; agents work them through per-agent Atlassian identities. Setup is manual: Atlassian has no service-account-provisioning API a CLI can drive.
+```yaml
+tracker:
+  backend: atlassian_jira
+knowledge:
+  backend: atlassian_confluence
+```
 
-What **you** do, by hand:
+**[Atlassian](https://github.com/crewlet/integrations/tree/main/modules/atlassian)** is such a module, for Jira and Confluence on Atlassian Cloud. You bring the site and the keys its form asks for, and it makes one service account per agent, with the role you choose, and the webhooks. You create the projects and spaces your units name (`project` / `space`), and an `Onboarding` page per space.
 
-1. **Create the Atlassian site** (or use yours); Crewlet never creates the tenancy.
-2. **Create per-agent identities**: an Atlassian account (or API token identity) per agent seat, so issues can be assigned to agents and comments attribute correctly. Mint one API token per agent and reference it from
-   `role.mcp_env`, beside the account's address (`JIRA_USERNAME` and
-   `JIRA_API_TOKEN`, `CONFLUENCE_USERNAME` and `CONFLUENCE_API_TOKEN` for the
-   `atlassian` MCP server, which refuses a token without its address), plus
-   one admin/service token for the engine's org-level lookups
-   (`integrations.jira.token`).
-3. **Webhooks**:
-   - **Cloud**: install the [Crewlet Forge app](https://github.com/crewlet/forge) in your site; it forwards Jira + Confluence events to
-     `POST /webhooks/forge` (signature-verified; needs the `forge` install
-     extra).
-   - **Data Center**: register webhooks directly against
-     `POST /webhooks/jira` / `POST /webhooks/confluence` with an HMAC secret.
-4. **Create the spaces/projects** your units use (`project` / `space` per unit) and an `Onboarding` page per space.
+The two are separate: another app's tracker beside Doclet, or Worklet beside another app's wiki, is an ordinary arrangement. A connection is never the tracker or the knowledge base until you name it, so an app may be connected for its tools alone. What changes once you do is in [Configuration § Tracker](configuration.md#tracker) and [§ Knowledge](configuration.md#knowledge).
 
-Details: [Jira](../integrations/jira.md) ·
-[Confluence](../integrations/confluence.md).
-
-> **One knowledge backend per company**, enforced by validation: `knowledge.backend: doclet` *and* `integrations.confluence` is refused, so "What do we already know about this" never depends on which searcher was asked. See [Knowledge System](../concepts/knowledge-system.md).
->
-> An empty `backend` **derives**: declare `integrations.confluence` and you get `confluence`; declare nothing and you get `doclet`. So an Atlassian company that never read this page still searches Confluence.
+> **One knowledge backend per company**: `knowledge.backend` holds one name, so "What do we already know about this" never depends on which searcher was asked. See [Knowledge System](../concepts/knowledge-system.md).
 
 ---
 
@@ -239,6 +226,6 @@ crewlet run -config examples/nimbus.config.yaml \
             -company examples/nimbus.company.yaml
 ```
 
-**Every vendor row is additive; each page shows the blocks to add to a copy of the example.** A code host from [a module](../guides/delegated-decisions.md#a-code-host-from-a-module) runs beside Gitlet. Chat, the tracker and the wiki are each one axis, so a vendor there *replaces* the engine's own in the same edit: [a chat from a module](configuration.md#a-chat-from-a-module) is its connection's name in `chat.backend`; [Jira](../integrations/jira.md) / [Confluence](../integrations/confluence.md) mean `tracker.backend: jira` / `knowledge.backend: confluence`.
+**Every vendor row is additive; each page shows the blocks to add to a copy of the example.** A code host from [a module](../guides/delegated-decisions.md#a-code-host-from-a-module) runs beside Gitlet. Chat, the tracker and the wiki are each one axis, so a vendor there *replaces* the engine's own in the same edit: write the connection's name in `chat.backend` for [a chat from a module](configuration.md#a-chat-from-a-module), and in `tracker.backend` or `knowledge.backend` for [a tracker or a wiki](#a-tracker-or-a-wiki-from-a-module).
 
 Each example block carries its rationale in comments, including the choices it did *not* make and what adding them takes. Add the other rows one at a time from the integration pages; nothing in the example has to be undone first.

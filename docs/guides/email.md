@@ -65,7 +65,7 @@ email:
 Do this on the server that will take the email, as the user the engine runs as. The checks run there, with the programs and the sign-ins of that user.
 
 1. **Install what runs the two models, and [sign it in](../concepts/llm-backends.md#authentication).** `crewlet llm doctor big` says whether one works there, and what it lacks. Best take an account that your agents don't use: everything on one account [pauses together](../concepts/llm-backends.md#a-limit-is-the-sign-ins), so once your agents have used up its limit, every email waits.
-2. **Show them some 90 invented emails.**
+2. **Show them some 120 invented emails.**
 
    ```bash
    crewlet email eval -paid -company company.yaml
@@ -138,7 +138,7 @@ Write to one of your agents, such as `maya@agents.example.com`, **from a mailbox
 
 - It answers whoever wrote, and at that address only.
 - In your company's own work it also [writes first](../concepts/email.md#writing-first), such as when you ask it to in chat. It never does so to win somebody over as a customer.
-- Whoever waits for an answer has a word within 24 hours: the agent's, or [one fixed sentence](../concepts/email.md#until-it-may-leave) with your `contact`. An email that needs none, such as a thank you, gets none.
+- Whoever waits for an answer has a word within 24 hours, as long as [emails can leave](../concepts/email.md#what-holds-email-up): the agent's, or [one fixed sentence](../concepts/email.md#until-it-may-leave) with your `contact`. An email that needs none, such as a thank you, gets none, and the writer of [a copy that somebody else sent on](../concepts/email.md#who-wrote) gets no fixed sentence.
 - It knows [one of your own people](../concepts/email.md#who-wrote) only by the exact address of their account, and only where they sent the email to it themselves: not in `Bcc`, and not through a list or a forwarding address. Everybody else is an outsider, who gets what is public and what is their own.
 - It takes emails of a program, such as bills or the code of a site it signs up at, only from [those that you listed](../concepts/email.md#systems-and-sign-ups).
 

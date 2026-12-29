@@ -148,6 +148,16 @@ type TurnRef struct {
 	// written onto the row so the poll can end a run that outlasts it. See
 	// [PendingRun.Deadline].
 	Deadline fleettime.Deadline
+
+	// Emails is what the turn holds of its agent's emails from its start, beyond those of
+	// its own conversation: in what its brief tells of earlier turns, and in the session it
+	// goes on with ([PendingRun.Emails]).
+	Emails executorkeep.EmailHeld
+
+	// EmailSight is which of its agent's emails the turn sees, and so which of the agent's other
+	// sessions a harness that searches its own store is handed (searched.go). THE ZERO ONE SEES
+	// NONE HERE: a launch that names none is no turn that sees them all.
+	EmailSight executorkeep.EmailSight
 }
 
 // LaunchRequest is everything one executor run needs.
@@ -1251,6 +1261,8 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 		// any box exists: once the turn parks, the row is the only place
 		// the expiry can read it from.
 		CodeHolds: req.CodeHolds,
+		// WHAT IT BEGINS WITH OF ITS AGENT'S EMAILS, before the box holds any.
+		Emails: req.Turn.Emails,
 		// THE JOB'S GRANTS AND ITS FIRST FLOOR, on the row before any box
 		// exists for the same reason: a box's first request to Gitlet
 		// is admitted against the row, and it can come before this
@@ -1935,6 +1947,7 @@ func (c *Coordinator) Launch(ctx context.Context, m *Manager, req LaunchRequest)
 	})
 	// SEALED for both copies below, one row in the store ([instant]).
 	ev.Source, ev.Timestamp = req.Turn.Role, instant(c.mint)
+	ev.Emails = executorkeep.EmailOf(req.Turn.ConversationKey).With(req.Turn.Emails)
 
 	// TWO PUBLISHES, as for a completion. The events copy is the
 	// announcement the dashboard's running-sandboxes panel reads; the

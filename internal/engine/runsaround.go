@@ -336,9 +336,11 @@ func (d *runsDesk) Around(ctx context.Context, turnID string) ([]prompts.RunArou
 // Meanwhile is the turns of turnID's seat that ended since that turn first read
 // its conversation, in it or on its work item: WHOEVER ASKED FOR EACH, since a
 // seat's own work is never withheld from it, with whom it worked for as its end
-// recorded it. None for a run with no row, nor where the company keeps no session,
-// whose turns are told of no other's end. A run whose first launch read no
-// conversation asks from when its work began ([takenUpAt]).
+// recorded it. BUT NONE THAT HOLDS AN EMAIL THIS RUN'S TURN MAY NOT SEE, and
+// what the others hold is on the run's row before it is told. None for a run
+// with no row, nor where the company keeps no session, whose turns are told of
+// no other's end. A run whose first launch read no conversation asks from when
+// its work began ([takenUpAt]).
 func (d *runsDesk) Meanwhile(ctx context.Context, turnID string, briefed int64) (prompts.Meanwhile, error) {
 
 	rt := d.engine.sandbox.Load()
@@ -350,7 +352,7 @@ func (d *runsDesk) Meanwhile(ctx context.Context, turnID string, briefed int64) 
 		return prompts.Meanwhile{}, err
 	}
 	ask := executordomain.EndedSinceAsk{Handle: run.AgentHandle, ConversationKey: run.ConversationKey,
-		At: takenUpAt(run), Briefed: briefed}
+		At: takenUpAt(run), Briefed: briefed, Sight: d.engine.emailSightOfRun(ctx, run)}
 	ask.WorkItem, _ = sandbox.WorkedOn(run)
 	if run.Base != nil {
 		ask.After = run.Base.ReadThrough
@@ -369,16 +371,26 @@ func (d *runsDesk) Meanwhile(ctx context.Context, turnID string, briefed int64) 
 	}
 	out := prompts.Meanwhile{Total: read.Total, Unbriefed: read.Unbriefed, Briefed: briefed,
 		Through: read.Position.Packed()}
+	holds := run.EmailsHeld()
+	held := holds
 	for _, s := range read.Turns {
+		held = held.With(s.Emails)
 		out.Turns = append(out.Turns, seatTurnOf(s, ask))
 	}
 	for _, s := range owed {
 		if slices.ContainsFunc(read.Turns, func(t executordomain.Session) bool { return t.Turn == s.Turn }) {
 			continue
 		}
+		held = held.With(s.Emails)
 		out.Turns = append(out.Turns, seatTurnOf(s, ask))
 		out.Total++
 		out.Unbriefed++
+	}
+	if held != holds {
+		if _, err := rt.pending.HoldEmails(ctx, turnID, held); err != nil {
+			return prompts.Meanwhile{}, fmt.Errorf("engine: run %s is told of turns that hold emails, which its row could "+
+				"not say: %w", turnID, err)
+		}
 	}
 	out.Turns = out.Turns[max(0, len(out.Turns)-executordomain.MaxEndedSince):]
 	return out, nil
@@ -398,12 +410,12 @@ func (d *runsDesk) endedUnlogged(ctx context.Context, pending sandbox.PendingSto
 	}
 	var out []executordomain.Session
 	for _, other := range runs {
-		ending := owedEnding(other)
-		if other.TurnID == run.TurnID || !ending.Outcome.Valid() {
+		ending, held := owedEnding(other), other.EmailsHeld()
+		if other.TurnID == run.TurnID || !ending.Outcome.Valid() || !ask.Sight.Shows(other.TurnID, held) {
 			continue
 		}
 		s := executordomain.Session{Handle: other.AgentHandle, Turn: other.TurnID,
-			ConversationKey: other.ConversationKey, Ending: &ending,
+			ConversationKey: other.ConversationKey, Ending: &ending, Emails: held,
 			AskExcerpt: executorkeep.Excerpt(other.TaskDescription, executordomain.AskExcerptMaxBytes)}
 		s.WorkItem, s.WorkedFor = sandbox.WorkedOn(other)
 		if s.WorkItem != "" && s.WorkItem == ask.WorkItem || ask.ConversationKey != "" &&
@@ -448,7 +460,9 @@ func seatTurnOf(s executordomain.Session, ask executordomain.EndedSinceAsk) prom
 // requester ([prompts.RunAround.Whole]), whom it works for, its conversation's
 // kind, branch, start and title, the title under what its turn was asked's label
 // ([provenance.ExecutorSession]). Another seat's run for another requester
-// carries their data (ADR-0109).
+// carries their data (ADR-0109). NO TITLE OF ONE THAT HOLDS AN EMAIL, to anybody:
+// an email's wake opens with who wrote it, and what the caller needs is where the
+// other run stands.
 func (d *runsDesk) aroundOf(caller, run sandbox.PendingRun) prompts.RunAround {
 	out := prompts.RunAround{
 		Turn: run.TurnID, Seat: run.AgentHandle, OwnSeat: run.AgentHandle == caller.AgentHandle,
@@ -465,7 +479,9 @@ func (d *runsDesk) aroundOf(caller, run sandbox.PendingRun) prompts.RunAround {
 	}
 	out.Started, out.Branch = run.CreatedAt, run.Branch
 	out.Conversation = conversationKind(run.ConversationKey)
-	out.Title, out.Label = titleOf(run.TaskDescription), provenance.ExecutorSession(run.AgentHandle)
+	if run.EmailsHeld() == executorkeep.EmailNone {
+		out.Title, out.Label = titleOf(run.TaskDescription), provenance.ExecutorSession(run.AgentHandle)
+	}
 	return out
 }
 

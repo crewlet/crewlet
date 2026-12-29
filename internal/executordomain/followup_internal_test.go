@@ -45,8 +45,8 @@ func TestAFollowUpRecordThatNamesNobodyItWorksForWritesNothing(t *testing.T) {
 	}
 }
 
-// A FOLLOW-UP NAMING ITS WORK ITEM OR ITS ORDER IS RETAINED BY A BUILD THAT WOULD
-// APPLY IT WITHOUT, and one naming neither is read by the first build that reads
+// A FOLLOW-UP NAMING ITS WORK ITEM, ITS ORDER OR WHOSE WORDS IT CAME WITH IS RETAINED BY A BUILD
+// THAT WOULD APPLY IT WITHOUT, and one naming none is read by the first build that reads
 // a follow-up at all, which is what an engine sets beside an older node.
 //
 // Mutation: drop either's row from versionedFields, and its case goes red.
@@ -56,20 +56,24 @@ func TestAFollowUpNamingItsItemIsRetainedByAnOlderReader(t *testing.T) {
 	for name, tc := range map[string]struct {
 		item  *types.WorkItem
 		asked types.Asked
+		words string
 		needs []string
 	}{
 		"on a task": {item: &types.WorkItem{Backend: types.WorkWorklet, ID: "t-1", Key: "ENG-1", Project: "ENG"},
 			needs: []string{opFollowUpSetField, fieldFollowUpItem}},
 		"with its order": {asked: types.Asked{Order: "jane, in chat: Check it."},
 			needs: []string{opFollowUpSetField, fieldFollowUpAsked}},
-		"with neither": {needs: []string{opFollowUpSetField}},
+		"with an outsider's words": {words: types.WordsUntold,
+			needs: []string{opFollowUpSetField, fieldFollowUpWords}},
+		"with none of them": {needs: []string{opFollowUpSetField}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			encoded := newEstate(t).encode(SeatSubject("ana"), OpFollowUpSet, seatScope("ana"),
 				FollowUpSet{Handle: "ana", ID: uuid.NewString(),
 					Turn: "0192f3c4-1d2e-7a8b-9c0d-1e2f3a4b5c6d", Task: "Check the deploy.", At: due, Until: due,
-					Next: due, WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody}, WorkItem: tc.item, Asked: tc.asked})
+					Next: due, WorkingFor: &types.WorkingFor{Kind: types.WorkingForNobody, WordsOf: tc.words},
+					WorkItem: tc.item, Asked: tc.asked})
 			env, err := Domain{}.Envelope(encoded)
 			if err != nil {
 				t.Fatalf("envelope the set: %v", err)

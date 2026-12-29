@@ -190,7 +190,7 @@ func TestAServerWithARelayNeedsNoPort25(t *testing.T) {
 					}
 					time.Sleep(time.Minute)
 				}
-				if said := emailSays(e, emailOutTest).Said + emailSays(e, "reverse_name").Said; strings.Count(said, theRelay.Host) != 2 {
+				if said := emailSays(e, emailOutTest).Said + emailSays(e, "reverse_name").Said; strings.Count(said, string(theRelay.Host)) != 2 {
 					t.Errorf("the tests say %q", said)
 				}
 				o.is(func(o *mailWorld) {
@@ -291,7 +291,7 @@ func TestEveryFaultOfARelaySaysWhatToDo(t *testing.T) {
 				t.Errorf("%s: %d bytes, the same as of %q: %s", why, len(said), other, said)
 			}
 			heard[said] = why
-			if !strings.Contains(said, theRelay.Host) && !strings.Contains(said, "`email.relay`") {
+			if !strings.Contains(said, string(theRelay.Host)) && !strings.Contains(said, "`email.relay`") {
 				t.Errorf("%s doesn't say what it is about: %s", why, said)
 			}
 			r.answers(nil)

@@ -16,8 +16,6 @@
 // is gone: the inventory only shrinks, and is empty once the last app has moved.
 // A file that is split or renamed takes its entry along.
 //
-// An app's own packages may name it and are not read (own). They go with it.
-//
 // # What counts as a name
 //
 // The words of the code: identifiers and texts, in Go and in the dashboard's

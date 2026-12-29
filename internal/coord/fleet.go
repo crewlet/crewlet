@@ -1179,8 +1179,8 @@ type SandboxRuns interface {
 
 	// SandboxRunStandings returns every RECORD's standing as its last write
 	// stated it, by turn id, certified as [SandboxRuns.SandboxRuns] is and
-	// raising rather than answering short. No value is read but a record's the
-	// listing missed in its pass; a record stating none is listed with a nil
+	// raising rather than answering short. No value is read but that of a record
+	// the store had to read by itself. A record stating none is listed with a nil
 	// [StoodRun.Standing], for its reader to read whole.
 	SandboxRunStandings(ctx context.Context) ([]StoodRun, error)
 
@@ -1256,6 +1256,9 @@ type SandboxRuns interface {
 	// ([SessionClaim]), kept beside the runs' records and carrying their
 	// lifetime.
 	SessionClaims
+
+	// OutsidersRuns is what stays of a run that came with an outsider's words.
+	OutsidersRuns
 
 	// ValueCrossing is how long a change of a run's value at what one key
 	// holds ([MaxValueBytes]) takes to cross this store's connection, for the

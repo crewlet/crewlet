@@ -9,7 +9,6 @@ import (
 
 	"github.com/crewlet/crewlet/internal/assistant"
 	"github.com/crewlet/crewlet/internal/atlas"
-	"github.com/crewlet/crewlet/internal/atlas/collect"
 	"github.com/crewlet/crewlet/internal/atlasdomain"
 	"github.com/crewlet/crewlet/internal/check"
 	"github.com/crewlet/crewlet/internal/check/reads"
@@ -83,7 +82,7 @@ func (e *Engine) connectionChecks(on map[string]connection.OnAtlas) map[string]c
 }
 
 // checkAtlas is what this node's atlas copy holds of the company's targets,
-// from each integration's own live claims (an agent's report binds nothing),
+// from each connection's own live claims (an agent's report binds nothing),
 // read stale: a value a pass behind binds nothing new.
 func (e *Engine) checkAtlas(ctx context.Context) (reads.AtlasValues, error) {
 	reader := e.AtlasReader()
@@ -91,18 +90,6 @@ func (e *Engine) checkAtlas(ctx context.Context) (reads.AtlasValues, error) {
 		return reads.AtlasValues{}, nil
 	}
 	var out reads.AtlasValues
-	for _, src := range collect.Registered() {
-		live, err := reader.LiveOf(ctx, atlas.IntegrationSource(string(src.Kind())),
-			statelog.Freshness{Level: statelog.ReadStale})
-		if err != nil {
-			return reads.AtlasValues{}, fmt.Errorf("engine: read %s's atlas claims: %w", src.Kind(), err)
-		}
-		for _, c := range live.Claims {
-			if !c.Denied && c.Facet.Kind == atlas.FacetExists {
-				atlasTarget(&out, c.Subject)
-			}
-		}
-	}
 	return out, e.connectionTargets(ctx, reader, &out)
 }
 
@@ -168,12 +155,4 @@ func (e *Engine) OnAtlas(ctx context.Context, c *connection.Connection) (connect
 // atlasLive reads one voice's live claims off this node's copy of the atlas.
 type atlasLive interface {
 	LiveOf(ctx context.Context, src atlas.Source, fresh statelog.Freshness) (atlasdomain.Live, error)
-}
-
-// atlasTarget adds what one entry an integration holds binds: a host name any
-// vendor serves the company at.
-func atlasTarget(out *reads.AtlasValues, r atlas.Ref) {
-	if r.Kind == atlas.KindHostname {
-		out.Addresses = append(out.Addresses, r.Key)
-	}
 }

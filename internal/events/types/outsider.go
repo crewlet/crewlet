@@ -51,11 +51,87 @@ func EmailThread(conversation string) (thread uuid.UUID, ok bool) {
 // the company's people, a system or an outsider.
 func InEmail(conversation string) bool { return strings.HasPrefix(conversation, EmailSource+":") }
 
+// WHOSE WORDS WORK CAME WITH IS A SECOND FACT BESIDE WHOM IT IS FOR (ADR-0109). An agent at work
+// for an outsider writes on what is somebody else's: the reason an item waits, a title, a comment
+// in another app. The next turn on that is still for whom the item is, with their bound, and she
+// can be asked in it. But the sentence it reads there was made of an outsider's, so the work says
+// so wherever it goes ([WorkingFor.WordsOf]), until one of the company's people writes on it. While
+// it does it writes first to nobody outside, it joins no run without it, and what it says is no order.
+
+// WordsUntold is a [WorkingFor.WordsOf] where it can't be told whether an outsider's words are
+// in the work: read as if they were, the closed end.
+const WordsUntold = "untold"
+
+// OutsidersWords reports whether an outsider's words are in the work that w is carried on, and
+// whose: THE ONE ANSWER for work that is the outsider's own and for work that came with their
+// words. Whose is the email thread they wrote in, or [WordsUntold], as an outsider of no thread's
+// are. Whatever else a carrier has where a thread should stand is words too.
+func (w *WorkingFor) OutsidersWords() (of string, came bool) {
+	switch {
+	case w == nil:
+		return "", false
+	case w.IsOutsiders():
+		return w.Login, true
+	case w.Kind == WorkingForOutsider:
+		return WordsUntold, true
+	}
+	return w.WordsOf, w.WordsOf != ""
+}
+
+// BringsWordsTo reports whether work that w is carried on would bring an outsider's words into a
+// run that works for run and has none of them: it is told apart from there, since what it says would
+// stand in the run beside what one of the company's people ordered. One outsider's words are not
+// another's; words of which it can't be told whose they are count as the same.
+func (w *WorkingFor) BringsWordsTo(run *WorkingFor) bool {
+	of, came := w.OutsidersWords()
+	in, _ := run.OutsidersWords()
+	return came && of != in
+}
+
+// SpellsWords reports whether [WorkingFor.WordsOf] says something a build writes: nothing, an email
+// thread, or [WordsUntold], and never beside an outsider, whose work the words are anyway.
+func (w *WorkingFor) SpellsWords() bool {
+	_, thread := EmailThread(w.WordsOf)
+	return w.WordsOf == "" || w.Kind != WorkingForOutsider && (thread || w.WordsOf == WordsUntold)
+}
+
+// WithWords is the carrier of the work that w is carried on, seat's own for nil, where the words of
+// the outsider that of names came with it: w's own where of is "" or the work is the outsider's.
+func WithWords(w *WorkingFor, seat, of string) *WorkingFor {
+	if of == "" || w != nil && w.Kind == WorkingForOutsider {
+		return w
+	}
+	if w == nil {
+		return &WorkingFor{Kind: WorkingForSeat, Seat: seat, WordsOf: of}
+	}
+	with := w.Clone()
+	with.WordsOf = of
+	return with
+}
+
+// WithoutWords is w as it names whom work is for, whoever's words came with that: nil for nil.
+func (w *WorkingFor) WithoutWords() *WorkingFor {
+	without := w.Clone()
+	if without != nil {
+		without.WordsOf = ""
+	}
+	return without
+}
+
+// wordsSaid is whose words work came with, as a follow-up's brief tells it.
+func wordsSaid(of string) string {
+	if of == WordsUntold {
+		return "It can't be told whether the words of " + OutsiderSaid + " are in this work."
+	}
+	return "The words of " + OutsiderSaid + " are in this work."
+}
+
 // AsksNobody reports whether work in conversation, for whom w names, puts no question to a
 // person, an approval and a request for access among them: work an email started, WHOEVER
 // WROTE IT, and any for an outsider, however far it was handed on, one its carrier does not
 // name included. Nothing in an email may have the company's people answer, and a run that
-// waits for one would hold its machine, for days perhaps, for somebody outside.
+// waits for one would hold its machine, for days perhaps, for somebody outside. Work for one
+// of them that only came with an outsider's words asks as any does: her answer is what helps.
 func AsksNobody(conversation string, w *WorkingFor) bool {
 	return InEmail(conversation) || w != nil && w.Kind == WorkingForOutsider
 }

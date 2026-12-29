@@ -67,21 +67,21 @@ func placeOfSchedule(c *config.Company, k scheduleKey) (place, bool) {
 }
 
 // writesUnseen reports a seat granted a vendor home for work, where the engine
-// keeps no record of what each turn wrote: a connected code host it may write to,
-// Jira or Confluence.
+// keeps no record of what each turn wrote: a connected app that hosts code, or
+// keeps work or pages, and that it may write to.
 func writesUnseen(c *config.Company, in config.RoleIntegrations) bool {
 	on := func(enabled *bool) bool { return enabled == nil || *enabled }
 	for name, part := range in.Connections {
 		d, read := c.Connected(name)
-		if !read || d.Jobs.CodeHost == nil || !on(part.Enabled) {
+		if !read || !on(part.Enabled) ||
+			d.Jobs.CodeHost == nil && d.Jobs.Tracker == nil && d.Jobs.Knowledge == nil {
 			continue
 		}
 		if len(d.Permissions()) == 0 || slices.Contains(slices.Collect(maps.Values(part.Permissions)), config.PermissionWrite) {
 			return true
 		}
 	}
-	return in.Jira != nil && on(in.Jira.Enabled) ||
-		in.Confluence != nil && on(in.Confluence.Enabled)
+	return false
 }
 
 // unseenWriters is the handle of every seat of c that [writesUnseen].

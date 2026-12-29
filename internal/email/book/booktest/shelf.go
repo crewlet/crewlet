@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
+	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/period"
 )
 
@@ -46,6 +47,8 @@ type Letter struct {
 	// where neither is set.
 	Rule string
 	Word email.Word
+	// Stray is one that somebody else brings, of which nothing shows that it was sent here.
+	Stray bool
 }
 
 // NewShelf is an empty one, on a Monday morning.
@@ -93,7 +96,8 @@ func (s *Shelf) Bring(l Letter) email.Message {
 	s.count++
 	n := s.count
 	s.mu.Unlock()
-	a := email.Arrival{Case: email.Case{Writer: l.From, Copy: l.Text}, With: "a prompt and two models", SPF: true, Own: true,
+	a := email.Arrival{Case: email.Case{Writer: l.From, Copy: l.Text}, With: "a prompt and two models",
+		SPF: !l.Stray, Own: !l.Stray, Stray: l.Stray,
 		Kind: cmp.Or(l.Kind, email.KindMail), Subject: l.Subject, MessageID: fmt.Sprintf("%d@mail.example", n), Date: s.Now().Add(time.Duration(n) * time.Second),
 		Original: strings.NewReader(l.Raw()), Size: int64(len(l.Raw())), Rule: l.Rule}
 	for _, agent := range l.To {
@@ -118,12 +122,13 @@ func (s *Shelf) Bring(l Letter) email.Message {
 // ReplyTurn is the turn in which every [Shelf.Reply] is written.
 const ReplyTurn = "019b5f7e-6c00-7abc-8def-0123456789ab"
 
-// Reply is the agent's answer to an email, which waits for its check.
-func (s *Shelf) Reply(to email.Message, text string) email.Message {
+// Reply is the agent's answer to an email as its tool writes it, which waits for its check.
+func (s *Shelf) Reply(to email.Message, written string) email.Message {
 	s.t.Helper()
+	text := mailtext.PlainText(written)
 	stands, err := s.Write(context.Background(), email.Draft{ID: uuid.New(), Thread: to.Thread, Answers: to.ID, Agent: to.Agent,
-		Given: []uuid.UUID{to.ID}, Another: true, Body: email.Body{Text: text, Order: "Jane asked for it.", Turn: ReplyTurn,
-			Bytes: []byte("Finished: " + text)}})
+		Given: []uuid.UUID{to.ID}, Another: true, Body: email.Body{Text: text, Unseen: mailtext.UnseenIn(written).Needless,
+			Order: "Jane asked for it.", Turn: ReplyTurn, Bytes: []byte("Finished: " + text)}})
 	if err != nil || stands.State != email.StateChecking {
 		s.t.Fatalf("write an answer: %+v, %v", stands, err)
 	}

@@ -69,6 +69,12 @@ type soloBroker struct {
 // broker was restored for that purpose.
 func brokerIn(t *testing.T, name, dir string) soloBroker {
 	t.Helper()
+	return brokerFor(t, name, dir, brokertest.StoreMaxBytes)
+}
+
+// brokerFor is [brokerIn] whose streams may reserve no more than most between them.
+func brokerFor(t *testing.T, name, dir string, most int64) soloBroker {
+	t.Helper()
 	ns, err := server.NewServer(&server.Options{
 		ServerName:        name,
 		JetStream:         true,
@@ -76,7 +82,7 @@ func brokerIn(t *testing.T, name, dir string) soloBroker {
 		Port:              -1,
 		DontListen:        true,
 		StoreDir:          dir,
-		JetStreamMaxStore: brokertest.StoreMaxBytes,
+		JetStreamMaxStore: most,
 	})
 	if err != nil {
 		t.Fatalf("configure the broker %s: %v", name, err)
@@ -374,6 +380,97 @@ func sameRecords(ctx context.Context, t *testing.T, a, b jetstream.JetStream, la
 			t.Fatalf("restored record %d carries headers %v, the snapshotted one %v",
 				seq, got.Header, want.Header)
 		}
+	}
+}
+
+// A BROKER TAKES EVERY STREAM OF A BACKUP WHERE IT MAY RESERVE ALL THAT EACH MAY HOLD, and besides what one without a ceiling
+// holds: to the byte, so that a restore that asks first refuses none that would take them and tries none that wouldn't. How
+// full a stream is counts for nothing beside its ceiling.
+//
+// Mutations: count what a stream holds beside its ceiling; leave out the one without one, or reserve for it.
+func TestTheRoomThatStreamsNeedIsWhatABrokerWants(t *testing.T) {
+	t.Parallel()
+	const ceiling, piece = int64(8 << 20), 128 << 10
+	src := broker(t, "source")
+	js := backup.SetupClient(t, src)
+	for _, s := range []struct {
+		name         string
+		most, pieces int64
+	}{{"CREWLET_EMPTY", ceiling, 0}, {"OBJ_crewlet_full", ceiling, 56}, {"OBJ_crewlet_open", -1, 8}} {
+		if _, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: s.name, Subjects: []string{s.name + ".>"},
+			Storage: jetstream.FileStorage, MaxBytes: s.most}); err != nil {
+			t.Fatal(err)
+		}
+		for i := range s.pieces {
+			if _, err := js.Publish(t.Context(), s.name+".piece", bytes.Repeat([]byte{byte(i)}, piece)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	dir, m := backUp(t, src)
+	needs, takes, err := m.StreamsRoom(1)
+	if open := needs - takes; err != nil || takes != 2*ceiling || open < 8*piece || open > 9*piece {
+		t.Fatalf("StreamsRoom = (%d, %d, %v), want the %d that two may hold, and beside that what the third does", needs, takes, err, 2*ceiling)
+	}
+	onto := func(most int64) (soloBroker, error) {
+		dst := brokerFor(t, "restored", brokertest.TempDir(t), most)
+		return dst, backup.Unverified(dir, m).RestoreStreams(t.Context(), dst.conn, jsapi.Embedded(), nil)
+	}
+	if _, refused := onto(needs - 1); refused == nil {
+		t.Errorf("a broker with less than the %d bytes took them all", needs)
+	}
+	dst, err := onto(needs)
+	if err != nil {
+		t.Fatalf("onto a broker with the %d bytes: %v", needs, err)
+	}
+	if is, err := dst.ns.Jsz(&server.JSzOptions{}); err != nil || is.ReservedStore != uint64(takes) {
+		t.Errorf("the broker has reserved %+v (%v) for them, want %d bytes", is, err, takes)
+	}
+}
+
+// A BROKER THAT IS ONE SERVER TAKES NO STREAM THAT WAS KEPT IN SEVERAL COPIES, so how many there were is read from the
+// backup, and what those take isn't counted among the ones that are kept in another number.
+//
+// Mutations: say how many the first has; count every stream whatever its copies.
+func TestAStreamKeptInSeveralCopiesIsNoneForOneServer(t *testing.T) {
+	t.Parallel()
+	const ceiling = int64(8 << 20)
+	src := broker(t, "source")
+	js := backup.SetupClient(t, src)
+	for _, name := range []string{"CREWLET_ONE", "CREWLET_TWO"} {
+		if _, err := js.CreateStream(t.Context(), jetstream.StreamConfig{Name: name, Subjects: []string{name + ".>"},
+			Storage: jetstream.FileStorage, MaxBytes: ceiling}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	dir, m := backUp(t, src)
+	if copies, err := m.StreamsCopies(); err != nil || copies != 1 {
+		t.Fatalf("StreamsCopies = (%d, %v), want 1", copies, err)
+	}
+	var config map[string]any
+	if err := json.Unmarshal(m.Streams[1].Config, &config); err != nil {
+		t.Fatal(err)
+	}
+	config["num_replicas"] = 3
+	three, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Streams[1].Config = three
+
+	if copies, err := m.StreamsCopies(); err != nil || copies != 3 {
+		t.Errorf("StreamsCopies = (%d, %v) with one that is kept in 3", copies, err)
+	}
+	for _, copies := range []int{1, 3} {
+		if needs, takes, err := m.StreamsRoom(copies); err != nil || needs != ceiling || takes != ceiling {
+			t.Errorf("StreamsRoom(%d) = (%d, %d, %v), want what the one kept in as many may hold", copies, needs, takes, err)
+		}
+	}
+	if backup.Unverified(dir, m).RestoreStreams(t.Context(), broker(t, "restored"), jsapi.Embedded(), nil) == nil {
+		t.Error("one server took a stream of three copies")
+	}
+	if copies, err := (backup.Manifest{}).StreamsCopies(); err != nil || copies != 0 {
+		t.Errorf("StreamsCopies = (%d, %v) of a backup without streams", copies, err)
 	}
 }
 

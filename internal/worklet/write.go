@@ -314,6 +314,10 @@ type Writer struct {
 	// acting as an agent that states nobody writes nothing.
 	writtenFor types.WrittenFor
 
+	// watchedFor is whom the watch was set for that the engine writes for
+	// ([Writer.WakeFromWatch]), nil for every other write.
+	watchedFor *types.WorkingFor
+
 	// Origin is where the turn behind this writer was woken — see
 	// [Provenance.Origin] — and what every task it creates states.
 	Origin *Origin
@@ -445,8 +449,9 @@ func (w *Writer) recordedApps(carries bool) []iam.Grant {
 // recordedFor is whom a record was written for ([MutationRecord.WorkingFor]),
 // or why this writer may write none: on a record a later turn reads
 // ([Writer.carries]) an agent's carrier, or whom the item the engine tells of is
-// for ([toldFor]); nobody on any other; and a refusal for an agent's writer that
-// states nobody or any other writer carrying somebody ([types.WrittenFor.For]).
+// for ([toldFor]), or whom its watch was set for ([Writer.WakeFromWatch]); nobody
+// on any other; and a refusal for an agent's writer that states nobody or any
+// other writer carrying somebody ([types.WrittenFor.For]).
 //
 // ASKED OF EVERY RECORD, carrying or not: the rule is the actor's, and refused
 // only where a record carried it would pass every test that wakes nobody.
@@ -459,6 +464,8 @@ func (w *Writer) recordedFor(ctx context.Context, tx *sql.Tx, carries bool, subj
 		return nil, fmt.Errorf("worklet: a writer acting as %q: %w", w.Actor, err)
 	case !carries:
 		return nil, nil
+	case w.ActorKind == AuthorSystem && w.watchedFor != nil:
+		return w.watchedFor.Clone(), nil
 	case w.ActorKind == AuthorSystem:
 		return toldFor(ctx, tx, subject, notify)
 	}
@@ -491,11 +498,11 @@ func toldFor(ctx context.Context, tx *sql.Tx, subject Subject, notify *Notify) (
 //
 //   - AN ITEM'S CREATION ([ChangeCreated], never a move's alias for its old
 //     key) AND EVERY MOVE OF ITS ASSIGNEE, whatever they wake now: the work
-//     pickup reads those rows (ADR-0112). A move is a patch whose assignee
-//     differs from the current row, whatever its kind (assigns, which only the
-//     decide holding that row can tell); a reassertion is none;
-//   - ANY OTHER RECORD only where its Notify may wake an agent other than the
-//     actor ([mayWakeAnAgent]).
+//     pickup reads those rows (ADR-0112). A move differs from the current row,
+//     whatever the patch's kind (assigns); a reassertion is none;
+//   - WHAT IS WRITTEN ON AN ITEM WITH AN OUTSIDER'S WORDS, or as a watch
+//     ([Writer.withWords]): the item's next pickup reads it ([readyWordsArm]);
+//   - any other record where its Notify may wake another agent ([mayWakeAnAgent]).
 //
 // NEVER A RECORD EVERY BUILD MUST READ ([RecordEnvelope.readByEveryBuild]).
 func (w *Writer) carries(subject Subject, op OpKind, kind ChangeKind, assigns bool,
@@ -504,10 +511,23 @@ func (w *Writer) carries(subject Subject, op OpKind, kind ChangeKind, assigns bo
 	switch {
 	case RecordEnvelope{Subject: subject, Op: op}.readByEveryBuild():
 		return false
-	case op == OpCreate && kind == ChangeCreated, assigns:
+	case op == OpCreate && kind == ChangeCreated, assigns,
+		(subject.Kind == KindTask || subject.Kind == KindWatch) && w.withWords():
 		return true
 	}
 	return mayWakeAnAgent(notify, w.Actor)
+}
+
+// withWords reports whether what this writer writes came with an outsider's words
+// ([types.WorkingFor.OutsidersWords]): an agent's at such work, and the engine's for
+// a watch set at such work.
+func (w *Writer) withWords() bool {
+	carrier := w.watchedFor
+	if w.ActorKind == AuthorAgent {
+		carrier = w.writtenFor.Carrier()
+	}
+	_, came := carrier.OutsidersWords()
+	return came
 }
 
 // origin is the origin a create states: the writer's own, and none where the
@@ -1968,6 +1988,9 @@ func (w *Writer) decideAssigning(ctx context.Context, tx *sql.Tx, stamp statelog
 	if err != nil {
 		return statelog.Decision{}, err
 	}
+	if err = w.titled(ctx, tx, subject, notify); err != nil {
+		return statelog.Decision{}, err
+	}
 	// A CREDENTIAL IS NOBODY'S INBOX: the record offers none as a recipient.
 	// Then whether the owner made it, which only this writer knows.
 	notify = notify.withoutCredentials().ownership(w.Actor)
@@ -2075,6 +2098,38 @@ func collided(ctx context.Context, tx *sql.Tx, subject Subject, notify *Notify) 
 	out := *notify
 	out.Snapshot.KeyCollision = held
 	return &out, nil
+}
+
+// titleWriterStatement is the newest change that wrote one item's title, its creation included.
+const titleWriterStatement = `SELECT h.working_for FROM tracker_history h
+	WHERE h.subject_id = ? AND (h.kind = '` + string(ChangeCreated) + `'
+		OR json_extract(h.fields_json, '$.title') IS NOT NULL)
+	ORDER BY h.log_seq DESC LIMIT 1`
+
+// titled sets [Snapshot.TitleFromOutside] on notify, the copy [collided] made, in the decide's snapshot: by
+// what this writer writes with where this very change writes the title, and else by whoever did last.
+func (w *Writer) titled(ctx context.Context, tx *sql.Tx, subject Subject, notify *Notify) error {
+	if notify == nil {
+		return nil
+	}
+	notify.Snapshot.TitleFromOutside = false
+	if _, writes := notify.Fields["title"]; writes || notify.Kind == ChangeCreated {
+		notify.Snapshot.TitleFromOutside = w.withWords()
+		return nil
+	}
+	task := notify.Snapshot.TaskID(subject)
+	if task == "" {
+		return nil
+	}
+	var workingFor sql.NullString
+	switch err := tx.QueryRowContext(ctx, titleWriterStatement, task).Scan(&workingFor); {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("worklet: read who wrote task %s's title for the wake on %s: %w", task, subject, err)
+	}
+	_, notify.Snapshot.TitleFromOutside = storedCarrier(workingFor).OutsidersWords()
+	return nil
 }
 
 // wire is the framework's subject for one of this domain's.

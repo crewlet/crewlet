@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/coord"
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
@@ -63,6 +64,7 @@ type headLog struct {
 	headErr error
 
 	heads  int
+	asked  []executordomain.HeadSight // what each next turn's read was to see
 	begins []executordomain.NewBegin
 }
 
@@ -139,6 +141,25 @@ func (l *headLog) Head(_ context.Context, handle, conversationKey string,
 
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	return l.headLocked(handle, conversationKey, fresh, func(executordomain.Session) bool { return true })
+}
+
+// SeenHead is Head of the turns that seen shows, by the rule the domain's statements hold.
+func (l *headLog) SeenHead(_ context.Context, handle, conversationKey string, seen executordomain.HeadSight,
+	fresh statelog.Freshness) (executordomain.Head, error) {
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.asked = append(l.asked, seen)
+	return l.headLocked(handle, conversationKey, fresh, func(row executordomain.Session) bool {
+		return seen.Emails.Shows(row.Turn, row.Emails) || row.Emails == executorkeep.EmailWritten && seen.WorksFor.Name != "" &&
+			row.WorkedFor != nil && *row.WorkedFor == seen.WorksFor
+	})
+}
+
+func (l *headLog) headLocked(handle, conversationKey string, fresh statelog.Freshness,
+	shown func(executordomain.Session) bool) (executordomain.Head, error) {
+
 	l.heads++
 	if l.headErr != nil {
 		return executordomain.Head{}, l.headErr
@@ -148,7 +169,7 @@ func (l *headLog) Head(_ context.Context, handle, conversationKey string,
 	}
 	var ended []executordomain.Session
 	for _, row := range l.rows {
-		if row.Handle == handle && row.ConversationKey == conversationKey && row.Ended() {
+		if row.Handle == handle && row.ConversationKey == conversationKey && row.Ended() && shown(row) {
 			ended = append(ended, row)
 		}
 	}
@@ -482,8 +503,13 @@ func newConversingLaunch(t *testing.T, ceiling, spent int,
 
 // read is what turnID's dispatch reads of the conversation it serves.
 func (k conversingLaunch) read(turnID string) *conversationRead {
-	return k.e.readConversation(k.ctx, k.c, Request{Handle: k.seat.Handle(), RunID: turnID,
-		ConversationKey: k.key}, provenance.NewBoundary())
+	return k.readFor(&turnctx.Turn{RunID: turnID, Seat: k.seat, Org: k.c.Org, ConversationKey: k.key})
+}
+
+// readFor is what turn's dispatch reads of the conversation it serves.
+func (k conversingLaunch) readFor(turn *turnctx.Turn) *conversationRead {
+	return k.e.readConversation(k.ctx, k.c, Request{Handle: turn.Handle(), RunID: turn.RunID,
+		ConversationKey: turn.ConversationKey}, turn, provenance.NewBoundary())
 }
 
 // launcher is turnID's launcher: a dispatched segment's, handed what its
@@ -883,7 +909,7 @@ func TestAScheduledFireContinuesThePreviousFiresSession(t *testing.T) {
 	}
 
 	other := k.e.readConversation(k.ctx, k.c, Request{Handle: "qa", RunID: "g1", ConversationKey: k.key},
-		provenance.NewBoundary())
+		&turnctx.Turn{RunID: "g1", Seat: k.seat, Org: k.c.Org, ConversationKey: k.key}, provenance.NewBoundary())
 	if other.why != "" || other.lost != nil || (other.frozen() != nil && other.frozen().Session != nil) ||
 		other.endingsBlock() != "" {
 		t.Errorf("another seat running the schedule read %+v, want none of this seat's fires", other)

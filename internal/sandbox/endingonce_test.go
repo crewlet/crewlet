@@ -291,7 +291,7 @@ func TestAResumeBrokenBeforeItsTurnIsAnnouncedOnce(t *testing.T) {
 		rig.launch("t1")
 		rig.runner.Finish(Result{Success: true, Text: "done"})
 		brokenBeforeTurn(rig)
-		rig.coordinator.pending = &refusingStore{inner: rig.pending, refuse: []string{"Get"}}
+		rig.unreadOnceResumed()
 		payload, ev := rig.completion("t1")
 		if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); err != nil {
 			t.Fatalf("OnCompleted: %v", err)

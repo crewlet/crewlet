@@ -18,8 +18,8 @@ import (
 
 // BEFORE THE TURN OF AN EMAIL STARTS it is asked once more whether it still may, for its wake
 // can have waited in the inbox for hours, behind other work or a pause. By then
-//   - THE EMAIL CAN BE OVER: whoever wrote has got the fixed sentence or gets it next, or
-//     somebody erased it. No turn starts, since its answer would go nowhere.
+//   - THE EMAIL CAN BE OVER: whoever wrote has got the fixed sentence or gets it next, the day of a stray
+//     has gone by, or somebody erased it. No turn starts, since nobody waits for its answer any more.
 //   - WHOM THE TURN WORKS FOR CAN HAVE LEFT THE COMPANY: a colleague who wrote, or whoever asked for the
 //     email it tells of. No turn starts, and who wrote gets the fixed sentence once their day is over.
 //   - A SYSTEM OR A SITE CAN BE LISTED NO MORE, and with the entry its job is gone. No turn starts.
@@ -35,7 +35,7 @@ import (
 const emailAskedFor = 2 * estate.ReadAttempt
 
 // emailIsOver is said in the log of a wake whose turn is not to start any more.
-const emailIsOver = "the email got the fixed sentence or gets it next, was erased, needs nothing more, is work for a " +
+const emailIsOver = "the email got the fixed sentence or gets it next, ended without it, was erased, needs nothing more, is work for a " +
 	"colleague who has left since, or came from a system or a site that the company lists no more, so no turn runs for it"
 
 // emailWaitsLine is why the wake of an email waits aside.

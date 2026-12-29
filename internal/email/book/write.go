@@ -158,9 +158,10 @@ func (w *writing) answer() (email.Standing, error) {
 		s.Reason = ReasonStands
 		return s, err
 	}
-	return w.saveAnswer(in, Row{Message: email.Message{ID: w.d.ID, Thread: in.Thread, Answers: in.ID, Kind: email.KindAnswer,
-		Party: in.Party, Subject: in.Subject, Refers: in.Answering()},
-		Keys: Keys{Address: in.Keys.Address, Writer: in.Keys.Writer, Domain: in.Keys.Domain}})
+	r := Row{Message: email.Message{ID: w.d.ID, Thread: in.Thread, Answers: in.ID, Kind: email.KindAnswer,
+		Subject: in.Subject, Refers: in.Answering()}}
+	w.party(&r, in.Party) // by where it goes, which a stray itself is not found by ([strays])
+	return w.saveAnswer(in, r)
 }
 
 // saveAnswer saves r, an answer to in and to the earlier emails of the thread that its agent
@@ -196,7 +197,7 @@ func (w *writing) saveAnswer(in, r Row) (email.Standing, error) {
 // and somebody reads the answer.
 func answerable(in Row) bool {
 	return !in.Out && in.Kind == email.KindMail && !in.Party.Who.Program() && in.Reason != ReasonCopy &&
-		slices.Contains([]email.State{email.StateAccepted, email.StateHanded, email.StateAnswered, email.StateClosed}, in.State)
+		slices.Contains(email.LetIn, in.State)
 }
 
 // standsThere is whether r is an email of ours that is on its way, or has arrived, or may
@@ -224,7 +225,7 @@ func (w *writing) unasked() (email.Standing, error) {
 			return s, err
 		}
 	}
-	r := Row{Message: email.Message{ID: w.d.ID, Thread: w.d.ID, Kind: email.KindColleague, Subject: w.d.Subject,
+	r := Row{Message: email.Message{ID: w.d.ID, Thread: w.d.ID, Agent: w.d.Agent, Kind: email.KindColleague, Subject: w.d.Subject,
 		For: w.d.For, ForAccount: w.d.ForAccount}}
 	w.party(&r, to)
 	before := Pick{Column: ColumnWriter, Key: r.Keys.Writer, States: []email.State{email.StateRewrite}}
@@ -236,7 +237,7 @@ func (w *writing) unasked() (email.Standing, error) {
 		return email.Standing{}, err
 	}
 	for _, o := range rows {
-		if o.State == email.StateRewrite && o.Keys.Agent == w.d.Agent && replaces(r, o) {
+		if Replaces(r.Message, o.Message) {
 			w.party(&o, to)
 			o.For, o.ForAccount = w.d.For, w.d.ForAccount // who asked for these words, and maybe not for the first ones
 			return w.save(o)
@@ -251,21 +252,23 @@ func (w *writing) unasked() (email.Standing, error) {
 	return w.first(r)
 }
 
-// replaces is whether r is the new words of o, an email that nobody asked for either and whose
-// check wants other ones. It is to the same address, which a plus tag or the next holder of a
-// seat makes another one. To an outsider there is only one such email. To a colleague there can
-// be many, and one with another subject is about something else.
-func replaces(r, o Row) bool {
-	return o.Kind == r.Kind && o.Keys.Address == r.Keys.Address && (r.Kind == email.KindFirst || o.Subject == r.Subject)
+// Replaces is whether m, an email that answers nobody, takes the place of o, whose check wants other words. To
+// an outsider an agent has only one such email, also where its check objects to what stands in the address and
+// the new one leaves that out. To a colleague there can be many, and one about something else, or to the next
+// holder of the seat, is another. No draft in that state outlives its agent ([Delete]), so its handle says whose
+// it is.
+func Replaces(m, o email.Message) bool {
+	return o.State == email.StateRewrite && o.Agent == m.Agent && o.Kind == m.Kind && writer(o.Party) == writer(m.Party) &&
+		(m.Kind == email.KindFirst || o.Party.Address.Key() == m.Party.Address.Key() && o.Subject == m.Subject)
 }
 
 // unanswered is the limit that the last first email to somebody holds another one to, while it
 // waits for their answer or for other words of its agent, and empty where neither is so. rows are
-// all emails to and from him, the newest first. What the check stopped is no answer.
+// all emails to and from him, the newest first. What the check stopped is no answer, nor is a stray.
 func unanswered(rows []Row) string {
 	for _, r := range rows {
 		switch {
-		case !r.Out && r.Kind == email.KindMail && r.Word == email.WordFine && r.State != email.StateChecked:
+		case !r.Out && r.Kind == email.KindMail && !r.Stray && r.Word == email.WordFine && r.State != email.StateChecked:
 			return ""
 		case r.Kind != email.KindFirst:
 		case r.State == email.StateRewrite:
@@ -385,7 +388,8 @@ func (w *writing) isToGo(but uuid.UUID) func(r Row) (bool, error) {
 
 // Close ends the promise to answer an email, and those of the earlier ones of its thread
 // that its agent has: it says that they need no answer. noMail notes that nobody writes
-// first to that address any more.
+// first to that address any more. Of a stray that is not noted, since its writer may have said so to
+// somebody else.
 //
 // AN ANSWER THAT IS UNDER WAY IS NOT LOST BY IT: the email it answers then stays as it is,
 // and only noMail is noted. A draft whose check wants other words is not under way. Its
@@ -402,7 +406,7 @@ func Close(v View, l Limits, id uuid.UUID, noMail bool) (Change, error) {
 	if !found || r.Out || r.Kind != email.KindMail {
 		return Change{}, email.ErrLost
 	}
-	if noMail {
+	if noMail && !r.Stray {
 		d.block = append(d.block, Block{Address: d.key(ColumnAddress, untagged(r.Party.Address)), Why: ReasonNoMail})
 	}
 	owed, err := d.owed(r)

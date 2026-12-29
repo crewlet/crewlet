@@ -16,10 +16,10 @@ import (
 // guesses it (internal/engine/emailprivate.go). An email there counts only where it is proven
 // to come from the system's domain.
 type EmailSystem struct {
-	Name  string `yaml:"name" json:"name" js:"required;maxlen=64" desc:"What the system is called, such as Bills: the agent and an alarm read it. One line of at most 64 characters, and no other system's name. Its address is made of the name, so another name is another address."`
-	From  string `yaml:"from" json:"from" js:"required;maxlen=253" desc:"The domain the system writes from, such as billing.example.net: what stands behind the @ of its emails' From line. An email counts only where SPF or DKIM proves that domain, or a name below it. A mail service such as gmail.com is refused, since anybody can write from there, and so is a domain that a service shares out, such as zendesk.com: name the one customer's part of it, such as acme.zendesk.com."`
-	Agent string `yaml:"agent" json:"agent" js:"required" desc:"The agent, by handle, that each of its emails wakes."`
-	Task  string `yaml:"task" json:"task" js:"required;maxlen=4000" desc:"The job that each of its emails starts, in your own words, such as: File this bill and tell Jane. The agent reads it above the email. At most 4000 characters. A credential is refused, and so is a ${VAR}, since nothing looks one up here."`
+	Name  string     `yaml:"name" json:"name" js:"required;maxlen=64" desc:"What the system is called, such as Bills: the agent and an alarm read it. One line of at most 64 characters, and no other system's name. Its address is made of the name, so another name is another address."`
+	From  DomainName `yaml:"from" json:"from" js:"required;maxlen=253" desc:"The domain the system writes from, such as billing.example.net: what stands behind the @ of its emails' From line. An email counts only where SPF or DKIM proves that domain, or a name below it. A mail service such as gmail.com is refused, since anybody can write from there, and so is a domain that a service shares out, such as zendesk.com: name the one customer's part of it, such as acme.zendesk.com."`
+	Agent string     `yaml:"agent" json:"agent" js:"required" desc:"The agent, by handle, that each of its emails wakes."`
+	Task  string     `yaml:"task" json:"task" js:"required;maxlen=4000" desc:"The job that each of its emails starts, in your own words, such as: File this bill and tell Jane. The agent reads it above the email. At most 4000 characters. A credential is refused, and so is a ${VAR}, since nothing looks one up here."`
 }
 
 // The most there may be of what `email.systems` and `email.signups` hold.
@@ -44,7 +44,7 @@ func (c *Company) validateEmailSystems(path Path) error {
 		entry := idx(path, i)
 		for _, need := range []struct{ at, value, what string }{
 			{"name", s.Name, "what the system is called, such as Bills"},
-			{"from", s.From, "the domain it writes from, such as billing.example.net"},
+			{"from", string(s.From), "the domain it writes from, such as billing.example.net"},
 			{"agent", s.Agent, "the agent, by its handle, that its emails wake"},
 			{"task", s.Task, "the job that each of its emails starts, in your own words"},
 		} {
@@ -112,14 +112,13 @@ func (e Email) validateSignups(path Path) error {
 	var p problems
 	p.wrap(notTooManyListed(path, len(e.Signups)))
 	for i, site := range e.Signups {
-		if strings.TrimSpace(site) == "" {
+		if strings.TrimSpace(string(site)) == "" {
 			p.add(idx(path, i), ErrMissing, "names no site: write the domain its emails come from, such "+
 				"as tool.example.com, or take the entry out")
 			continue
 		}
 		p.wrap(e.validateListed(idx(path, i), site))
-		same := func(o string) bool { return strings.EqualFold(o, site) }
-		if was := slices.IndexFunc(e.Signups[:i], same); was >= 0 {
+		if was := slices.Index(e.Signups[:i], site); was >= 0 {
 			p.add(idx(path, i), ErrConflict, "%q is listed twice (first at signups[%d])", site, was)
 		}
 	}
@@ -128,10 +127,9 @@ func (e Email) validateSignups(path Path) error {
 
 // validateListed holds the domain of a system or of a site to being one whose proof says who
 // wrote: somebody's own, and not the agents'.
-func (e Email) validateListed(path Path, name string) error {
+func (e Email) validateListed(path Path, name DomainName) error {
 	var p problems
 	domain := mailName(&p, path, name)
-	agents := strings.ToLower(e.Domain)
 	switch {
 	case domain == "":
 	case book.MailService(mailtext.Owner(domain)):
@@ -141,7 +139,7 @@ func (e Email) validateListed(path Path, name string) error {
 		p.add(path, ErrUnknownValue, "each customer of a service writes from a name of their own below "+
 			"%q, so an email from there doesn't say whose it is: name the one customer's, such as acme.%s",
 			name, domain)
-	case mailtext.IsWithin(domain, agents):
+	case mailtext.IsWithin(domain, string(e.Domain)):
 		p.add(path, ErrConflict, "%q is at the agents' own mail domain, and nothing outside writes "+
 			"from there: name the domain that the emails come from", name)
 	}

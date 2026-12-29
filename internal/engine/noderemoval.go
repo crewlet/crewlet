@@ -218,16 +218,21 @@ func (r *NodeRemovals) again(ctx context.Context, all []coord.NodeRemoval, was c
 			return NodeRemovalSaid{}, err
 		}
 		var said []string
-		is, said, _ = n.givesUp(is, ask, goesWith(all, ask.Node))
+		goes := goesWith(all, ask.Node)
+		is, said, _ = n.givesUp(is, ask, goes)
 		out.Warnings = append(out.Warnings, said...)
+		if unseen := n.unseen(goes); unseen != "" && was.Step != coord.RemovalOut {
+			out.Warnings = append(out.Warnings, unseen)
+		}
 	}
 	roles, copies := is.WithoutRoles != was.WithoutRoles, is.WithoutCopies != was.WithoutCopies
 	if is.Now == was.Now && !roles && !copies {
 		return out, nil
 	}
 	is.By, is.ByKind, is.OperatorID = ask.By.Name, ask.By.Kind, ask.By.OperatorID
-	if roles && is.Unless == coord.LosesRoles || copies && is.Unless == coord.LosesCopies {
-		// It goes on from here, and has nothing to wait for that anybody knows of.
+	if roles && is.Unless == coord.LosesRoles || copies {
+		// It goes on from here, and has nothing to wait for that anybody knows of. ONLY OF A NODE THAT IS DOWN are copies given up, so
+		// what else the record says may be from while it ran, as that somebody has to stop it.
 		is.Waits, is.Unless, is.Since = "", "", r.e.FleetTime().Started()
 	}
 	var err error
@@ -454,9 +459,8 @@ func (n *nodeSight) foreseen(goes map[string]bool, seats []placement.Seat, now t
 				"has a copy already.", words.Count(at.stay, "stream goes on", "streams go on")))
 		}
 	}
-	if asking := n.unseenTo(goes); len(asking) > 0 {
-		out.Warnings = append(out.Warnings, fmt.Sprintf("Nobody sees to it yet: %s had read more of a log than that holds. Re-anchor what %s about, as "+
-			"`crewlet retention status` there says, and it goes on.", words.And(asking), oneOf(len(asking), "it asks", "one of them asks")))
+	if unseen := n.unseen(goes); unseen != "" {
+		out.Warnings = append(out.Warnings, unseen)
 	}
 	if _, member := n.voter(); member {
 		stay, _, _ := n.stay(goes)

@@ -9,14 +9,13 @@ import type { BuiltInService } from "./model.ts";
 import { CATALOG, type Entry } from "./entries.ts";
 
 /**
- * One line of the directory: a built-in service, agents' email, an app, one
- * product of an app, or a connection to an installed module.
+ * One line of the directory: a built-in service, agents' email, an app, or a
+ * connection to an installed module.
  */
 export type Line =
   | { kind: "service"; key: BuiltInService["key"] }
   | { kind: "email"; key: "email" }
   | { kind: "app"; key: string }
-  | { kind: "product"; key: string; name: string; app: string }
   | { kind: "module"; key: string; entry: Entry };
 
 /** One group of the directory: what a company does with the apps under it. */
@@ -39,18 +38,12 @@ export const DIRECTORY: Group[] = [
   {
     key: "work",
     label: "Work tracking",
-    lines: [
-      { kind: "service", key: "worklet" },
-      { kind: "product", key: "jira", name: "Jira", app: "atlassian" },
-    ],
+    lines: [{ kind: "service", key: "worklet" }],
   },
   {
     key: "docs",
     label: "Docs and knowledge",
-    lines: [
-      { kind: "service", key: "doclet" },
-      { kind: "product", key: "confluence", name: "Confluence", app: "atlassian" },
-    ],
+    lines: [{ kind: "service", key: "doclet" }],
   },
   {
     key: "code",
@@ -71,9 +64,9 @@ export function moduleLines(entries: readonly Entry[]): Line[] {
     .map((entry) => ({ kind: "module", key: entry.key, entry }));
 }
 
-/** The catalogue entry an app line or a product line stands for. */
+/** The catalogue entry an app line stands for. */
 export function entryOf(line: Line): Entry | undefined {
   if (line.kind === "service" || line.kind === "email") return undefined;
   if (line.kind === "module") return line.entry;
-  return CATALOG.find((e) => e.key === (line.kind === "product" ? line.app : line.key));
+  return CATALOG.find((e) => e.key === line.key);
 }

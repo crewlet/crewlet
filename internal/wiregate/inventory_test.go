@@ -242,8 +242,8 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/seataccess": {
 		"GrantEntry.max_hours", "GrantEntry.write", "LaneAnswer.administers",
-		"LaneView.lookup_more", "Level.administers", "Level.custom",
-		"Observed.credential_gone", "Options.levelled", "Options.multiple", "Options.rotatable",
+		"LaneView.lookup_more", "Level.administers",
+		"Observed.credential_gone", "Options.levelled", "Options.rotatable",
 		"Options.scope_live", "Options.scope_open", "Options.scope_required", "Options.scoped",
 		"Options.signed_in",
 		"PermissionSpec.administers_on_write", "PermissionSpec.write_only", "PlanAnswer.step_up",
@@ -251,7 +251,6 @@ var omittedInventory = map[string][]string{
 	},
 	"internal/setup": {
 		"Requirement.checkable", "Requirement.connect", "Requirement.hidden", "Requirement.mintable",
-		"Requirement.shared",
 	},
 	"internal/statelog": {
 		"DomainReport.evictions_unreadable", "DomainReport.max_bytes", "DomainReport.reserve_bytes",

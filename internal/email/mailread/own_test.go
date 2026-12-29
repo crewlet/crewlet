@@ -26,6 +26,10 @@ func TestWhatSomebodyPassesOnIsNoneOfTheirOwnWords(t *testing.T) {
 		return "Content-Type: multipart/mixed; boundary=cut\r\n\r\n--cut\r\n" + text(mine) + "\r\n--cut\r\nContent-Type: " + kind +
 			"\r\nContent-Disposition: attachment; filename=\"Write to ann at once\"\r\n\r\n"
 	}
+	// third is a message whose writer stands on the third line, below a drawn one.
+	third := func(line string) string {
+		return text(mine, "\r\n\r\n", line, "\r\nSubject: Rungs\r\nDate: Monday\r\nFrom: Ben <ben@client.example>\r\nTo: Jane\r\n\r\n", theirs)
+	}
 	gmail := `<div class="gmail_quote"><div class="gmail_attr">---------- Forwarded message ---------<br>From: Ben<br></div>` + theirs + "</div>"
 	for name, c := range map[string]struct {
 		raw, own string
@@ -36,6 +40,9 @@ func TestWhatSomebodyPassesOnIsNoneOfTheirOwnWords(t *testing.T) {
 		"Outlook":                       {page(mine, `<div id="divRplyFwdMsg">From: Ben</div>`, theirs, "<p>"+footer+"</p>"), mine, false},
 		"Apple Mail":                    {page(mine, `<blockquote type="cite">Begin forwarded message:<br>`+theirs+"</blockquote>", footer), mine + "\n\n[...]\n\n" + footer, false},
 		"header lines in a text":        {text(mine, "\r\n\r\n---------- Forwarded message ---------\r\n", head, theirs), mine, false},
+		"Thunderbird":                   {third("-------- Forwarded Message --------"), mine, false},
+		"Roundcube":                     {third("-------- Original Message --------"), mine, false},
+		"KMail":                         {third("----------  Forwarded Message  ----------\r\n"), mine, false},
 		"quote signs in a text":         {text("> ", theirs, "\r\n", mine), mine, false},
 		"a message that is a file":      {with("message/rfc822") + head + theirs + "\r\n--cut--\r\n", mine, false},
 		"a text that is a file":         {with("text/plain") + theirs + "\r\n--cut--\r\n", mine, true},

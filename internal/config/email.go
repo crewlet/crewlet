@@ -23,12 +23,12 @@ import (
 // prepare the block first. What only running email needs is asked of a block that is on
 // ([Company.validateEmail]).
 type Email struct {
-	Enabled    bool   `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"The one switch of agents' email. Absent or false: no agent has an address, and nothing takes or sends an email. This version of Crewlet can't run email yet, so true is refused."`
-	Domain     string `yaml:"domain,omitempty" json:"domain,omitempty" js:"maxlen=189" desc:"What stands behind the @ of every agent's address, handle@domain: a domain of the company's own, best a subdomain that carries no other mail, such as agents.example.com. At most 189 characters, which leaves room for the longest handle."`
-	ServerName string `yaml:"server_name,omitempty" json:"server_name,omitempty" js:"maxlen=253" desc:"The mail server's own name, such as mx.agents.example.com: the one the domain's MX entry names, that it greets other mail servers with, and that its certificate is for. Not the domain itself."`
+	Enabled    bool       `yaml:"enabled,omitempty" json:"enabled,omitempty" desc:"The one switch of agents' email. Absent or false: no agent has an address, and nothing takes or sends an email. This version of Crewlet can't run email yet, so true is refused."`
+	Domain     DomainName `yaml:"domain,omitempty" json:"domain,omitempty" js:"maxlen=189" desc:"What stands behind the @ of every agent's address, handle@domain: a domain of the company's own, best a subdomain that carries no other mail, such as agents.example.com. At most 189 characters, which leaves room for the longest handle."`
+	ServerName DomainName `yaml:"server_name,omitempty" json:"server_name,omitempty" js:"maxlen=253" desc:"The mail server's own name, such as mx.agents.example.com: the one the domain's MX entry names, that it greets other mail servers with, and that its certificate is for. Not the domain itself."`
 	// OutgoingName is for a mail server that sends from another address than email comes in at,
 	// as a pod in a cluster does. See [Email.SendsAs].
-	OutgoingName string `yaml:"outgoing_name,omitempty" json:"outgoing_name,omitempty" js:"maxlen=253" desc:"The name the mail server says when it sends, such as out.agents.example.com, where its connections leave from another address than email comes in at. That is so in most clusters: a pod leaves by the address of its node or of a gateway. The reverse entry of that address names it, and it leads back there. Absent: server_name, for a server that sends from the address it takes email at."`
+	OutgoingName DomainName `yaml:"outgoing_name,omitempty" json:"outgoing_name,omitempty" js:"maxlen=253" desc:"The name the mail server says when it sends, such as out.agents.example.com, where its connections leave from another address than email comes in at. That is so in most clusters: a pod leaves by the address of its node or of a gateway. The reverse entry of that address names it, and it leads back there. Absent: server_name, for a server that sends from the address it takes email at."`
 
 	Contact    string `yaml:"contact,omitempty" json:"contact,omitempty" js:"maxlen=254" desc:"Where somebody who wrote to an agent can turn when that went wrong: an https address, such as https://example.com/contact, or an email address outside the agents' domain. Every refusal names it. At most 254 characters."`
 	Footer     string `yaml:"footer,omitempty" json:"footer,omitempty" js:"maxlen=1000" desc:"The company's details, which stand below every email an agent sends, over as many lines as you write: what the law asks of a business letter where you are, such as the registered name, the address and the register number, and a link to your privacy notice. At most 1000 characters. A credential is refused, and so is a ${VAR}, since nothing looks one up here."`
@@ -40,7 +40,7 @@ type Email struct {
 	// Systems are the programs whose emails start a job of one agent's, and Signups the sites
 	// that agents may sign up at. Each has an address of its own (emailsystems.go).
 	Systems []EmailSystem `yaml:"systems,omitempty" json:"systems,omitempty" desc:"The systems whose emails start a job: each writes to an address of its own that nobody can guess, which crewlet email status shows an administrator. At most 100. One that is taken out ends its address at once."`
-	Signups []string      `yaml:"signups,omitempty" json:"signups,omitempty" desc:"The sites an agent may sign up at with an email address: each by the domain its emails come from, such as tool.example.com. The agent has a tool that gives it an address for each, and only emails proven to come from that domain, or a name below it, reach the agent there. At most 100. One that is taken out ends its addresses at once."`
+	Signups []DomainName  `yaml:"signups,omitempty" json:"signups,omitempty" desc:"The sites an agent may sign up at with an email address: each by the domain its emails come from, such as tool.example.com. The agent has a tool that gives it an address for each, and only emails proven to come from that domain, or a name below it, reach the agent there. At most 100. One that is taken out ends its addresses at once."`
 
 	// Budget is how many emails the whole company may receive and send, and SeatBudget
 	// how many each agent may, unless its role's `email_budget` says. See [EmailBudget].
@@ -61,9 +61,27 @@ const maxContact = 254
 // business letter has to show anywhere, and they go out with every email.
 const maxFooter = 1000
 
+// DomainName is a name in the DNS, as the settings of agents' email have one: the company's mail
+// domain, a mail server, the domain that a system or a site writes from.
+//
+// IT HAS ONE SPELLING HOWEVER SOMEBODY WROTE IT, the small letters that the domain of every address
+// is read in ([mailtext.ParseDomain]). It takes them as it is read itself, from YAML as from JSON, so
+// nobody who compares one, or writes it into an email, has to think of it. A text that is no such name
+// stays as it is, for the refusal to quote.
+type DomainName string
+
+// UnmarshalText reads the name out of a company's document or of its stored form.
+func (n *DomainName) UnmarshalText(text []byte) error {
+	*n = DomainName(text)
+	if name, err := mailtext.ParseDomain(string(text)); err == nil {
+		*n = DomainName(name)
+	}
+	return nil
+}
+
 // SendsAs is the name a mail server says when it connects to another one, and the reverse name that
 // the address it sends from has to have.
-func (e Email) SendsAs() string { return cmp.Or(e.OutgoingName, e.ServerName) }
+func (e Email) SendsAs() string { return string(cmp.Or(e.OutgoingName, e.ServerName)) }
 
 // EmailOn reports whether the company's settings have its agents' email on.
 func (c *Company) EmailOn() bool { return EmailRuns() && c.Email.Enabled }
@@ -140,13 +158,13 @@ func (e Email) validateNames(path Path) error {
 	return p.err()
 }
 
-// mailName is name in lower case, or "" where it is unset or no name a company can have
-// at a mail server, which it adds to p at path.
-func mailName(p *problems, path Path, name string) string {
+// mailName is name, or "" where it is unset or no name a company can have at a mail server,
+// which it adds to p at path.
+func mailName(p *problems, path Path, name DomainName) string {
 	if name == "" {
 		return ""
 	}
-	parsed, err := mailtext.ParseDomain(name)
+	parsed, err := mailtext.ParseDomain(string(name))
 	if err != nil {
 		p.add(path, ErrShape,
 			"%q is not a name on the internet: write letters, digits and hyphens with dots "+
@@ -204,11 +222,10 @@ func (e Email) validateContact(path Path) error {
 	return p.err()
 }
 
-// isOurs reports whether host is one of the names that the agents' own mail server has.
+// isOurs reports whether host, in small letters, is one of the names that the agents' own mail
+// server has.
 func (e Email) isOurs(host string) bool {
-	return slices.ContainsFunc([]string{e.Domain, e.ServerName, e.OutgoingName}, func(name string) bool {
-		return name != "" && strings.EqualFold(host, name)
-	})
+	return slices.Contains([]DomainName{e.Domain, e.ServerName, e.OutgoingName}, DomainName(host))
 }
 
 // validateFooter holds the footer to being words that anybody may read as they stand: every
@@ -286,8 +303,8 @@ func (c *Company) validateEmailComplete(path Path) error {
 	e := c.Email
 	var p problems
 	for _, need := range []struct{ at, value, what string }{
-		{"domain", e.Domain, "what stands behind the @ of every agent's address, such as agents.example.com"},
-		{"server_name", e.ServerName, "the mail server's own name, such as mx.agents.example.com"},
+		{"domain", string(e.Domain), "what stands behind the @ of every agent's address, such as agents.example.com"},
+		{"server_name", string(e.ServerName), "the mail server's own name, such as mx.agents.example.com"},
 		{"contact", e.Contact, "where somebody turns when an email went wrong, such as https://example.com/contact"},
 		{"postmaster", e.Postmaster, "the agent who reads what is written to postmaster and abuse, by its handle"},
 	} {

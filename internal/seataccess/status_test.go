@@ -21,34 +21,38 @@ func TestEachLaneReadsAsOneStatus(t *testing.T) {
 		la                seataccess.LaneAnswer
 		syncing, departed bool
 		want              seataccess.LaneStatus
+		unconnected       bool
 	}{
-		{"departed", seataccess.LaneAnswer{Desired: on, Sync: failed}, true, true, seataccess.StatusDeparted},
+		{"departed", seataccess.LaneAnswer{Desired: on, Sync: failed}, true, true, seataccess.StatusDeparted, true},
+		{"on where the integration is not", seataccess.LaneAnswer{Desired: on, Sync: failed,
+			Observed: seataccess.Observed{Exists: true, Enabled: true}}, true, false, seataccess.StatusUnconnected, true},
+		{"off where the integration is not", seataccess.LaneAnswer{}, false, false, seataccess.StatusOff, true},
 		{"syncing", seataccess.LaneAnswer{Desired: on, Sync: failed, Plan: []seataccess.Step{step}},
-			true, false, seataccess.StatusSyncing},
+			true, false, seataccess.StatusSyncing, false},
 		{"a sync running with nothing to take", seataccess.LaneAnswer{Desired: on}, true, false,
-			seataccess.StatusInSync},
+			seataccess.StatusInSync, false},
 		{"refused", seataccess.LaneAnswer{Desired: on, Sync: failed, Plan: []seataccess.Step{step}},
-			false, false, seataccess.StatusRefused},
+			false, false, seataccess.StatusRefused, false},
 		{"changed at the vendor", seataccess.LaneAnswer{Desired: on, Plan: []seataccess.Step{yours},
 			Observed: seataccess.Observed{ChangedByHandAt: time.Unix(1, 0)}}, false, false,
-			seataccess.StatusChangedAtVendor},
+			seataccess.StatusChangedAtVendor, false},
 		{"changed and restored already", seataccess.LaneAnswer{Desired: on,
 			Observed: seataccess.Observed{ChangedByHandAt: time.Unix(1, 0)}}, false, false,
-			seataccess.StatusInSync},
+			seataccess.StatusInSync, false},
 		{"a step only a person takes", seataccess.LaneAnswer{Desired: on, Plan: []seataccess.Step{step, yours}},
-			false, false, seataccess.StatusNeedsYou},
+			false, false, seataccess.StatusNeedsYou, false},
 		{"a sync waiting on a person", seataccess.LaneAnswer{Desired: on, Sync: waiting}, false, false,
-			seataccess.StatusNeedsYou},
+			seataccess.StatusNeedsYou, false},
 		{"next sync", seataccess.LaneAnswer{Desired: on, Plan: []seataccess.Step{step}}, false, false,
-			seataccess.StatusNextSync},
-		{"in sync", seataccess.LaneAnswer{Desired: on}, false, false, seataccess.StatusInSync},
+			seataccess.StatusNextSync, false},
+		{"in sync", seataccess.LaneAnswer{Desired: on}, false, false, seataccess.StatusInSync, false},
 		{"off, account kept", seataccess.LaneAnswer{Observed: seataccess.Observed{Exists: true}}, false, false,
-			seataccess.StatusOffAccountKept},
-		{"off", seataccess.LaneAnswer{}, false, false, seataccess.StatusOff},
+			seataccess.StatusOffAccountKept, false},
+		{"off", seataccess.LaneAnswer{}, false, false, seataccess.StatusOff, false},
 	}
 	reached := map[seataccess.LaneStatus]bool{}
 	for _, c := range cases {
-		got := seataccess.StatusOf(c.la, c.syncing, c.departed)
+		got := seataccess.StatusOf(seataccess.Answer{Syncing: c.syncing, Unconnected: c.unconnected}, c.la, c.departed)
 		if got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
 		}
@@ -64,6 +68,9 @@ func TestEachLaneReadsAsOneStatus(t *testing.T) {
 	}
 	if got := seataccess.StatusChangedAtVendor.Label("Robots"); got != "Changed at Robots" {
 		t.Errorf("changed at the vendor reads %q", got)
+	}
+	if got := seataccess.StatusUnconnected.Label("SSH"); got != "Waiting for SSH to be connected" {
+		t.Errorf("an agent on where the integration is not reads %q", got)
 	}
 	if seataccess.LaneStatus("drafted").Valid() {
 		t.Error("a status the engine never sends is valid")

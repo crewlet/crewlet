@@ -29,8 +29,8 @@ func (r *reader) headerOf(h mailtext.Header) (head Header, subjects []string) {
 		head.MessageID = ids[0]
 	}
 	room := maxPeople
-	head.To = r.recipients(h, "To", MaxRecipients, &room, &head.More)
-	head.Cc = r.recipients(h, "Cc", MaxRecipients-len(head.To), &room, &head.More)
+	head.To, head.ToUnread = r.recipients(h, "To", MaxRecipients, &room, &head.More)
+	head.Cc, head.CcUnread = r.recipients(h, "Cc", MaxRecipients-len(head.To), &room, &head.More)
 	return head, subjects
 }
 
@@ -60,24 +60,28 @@ func (r *reader) date(h mailtext.Header) time.Time {
 }
 
 // recipients are the first addresses of the lines called name: at most most of them, and no
-// more than room holds in JSON. more is set where the lines name others too.
-func (r *reader) recipients(h mailtext.Header, name string, most int, room *int, more *bool) (list []Recipient) {
+// more than room holds in JSON. more is set where the lines name others too, and unread is whether
+// one of them can't be read.
+func (r *reader) recipients(h mailtext.Header, name string, most int, room *int, more *bool) (list []Recipient, unread bool) {
 	for _, line := range h.All(name) {
 		named, err := mailtext.ParseAddresses(line)
 		if err != nil {
 			r.sign(SignBrokenLine, 1, name)
-			*more = true
+			unread = true
+			if last := mailtext.LastAddress(line); !last.IsZero() {
+				named = []mailtext.Named{{Address: last}}
+			}
 		}
 		for _, n := range named {
 			one := Recipient{Name: r.name(n.Name, maxName), Address: n.Address}
 			if *room -= one.weight(); *room < 0 || len(list) == most {
 				*more = true
-				return list
+				return list, unread
 			}
 			list = append(list, one)
 		}
 	}
-	return list
+	return list, unread
 }
 
 // ids are the message IDs in the lines called name. Of too many the first stays, which

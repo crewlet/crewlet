@@ -170,6 +170,101 @@ func TestTheRegisteredDomainIsItsOwners(t *testing.T) {
 	}
 }
 
+// AN ADDRESS STANDS IN A TEXT WHOLE OR NOT AT ALL, and letter for letter: whoever reads o'neil@example.org has
+// not read neil@example.org, nor tOm@example.org where tom's stands. A domain has no case, and may stand in
+// its own alphabet.
+//
+// Mutation: look for it as a part of the text, or compare it without its case.
+func TestAnAddressStandsInATextWhole(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		address, text string
+		stands        bool
+	}{
+		{"tom@parts.example", "tom@parts.example", true},
+		{"tom@parts.example", "Ask tom@parts.example for forty rungs.", true},
+		{"tom@parts.example", "See tom@parts.example.\nThen call.", true},
+		{"tom@parts.example", "Write to Tom <tom@parts.example>, or (tom@parts.example).", true},
+		{"tom@parts.example", "'tom@parts.example'", true},
+		{"tom@parts.example", "_tom@parts.example_", true},
+		{"tom@parts.example", "mailto:tom@parts.example?subject=x", true},
+		{"tom@parts.example", "请写信给tom@parts.example谢谢", true},
+		{"tom@parts.example", "x-tom@parts.example, tom@parts.example", true},
+		{"tom@parts.example", "Tom@Parts.Example", true},
+		{"Tom@parts.example", "Tom@Parts.Example", true},
+		{"o'neil@parts.example", "o'neil@parts.example", true},
+		{"tom+rungs@parts.example", "tom+rungs@parts.example", true},
+		{"tom@xn--mller-kva.example", "tom@müller.example", true},
+		{"tom@xn--mller-kva.example", "TOM@MÜLLER.example.", true},
+		{"tom@xn--mller-kva.example", "tom@xn--mller-kva.example", true},
+
+		{"tom@parts.example", "", false},
+		{"tom@parts.example", "@", false},
+		{"tom@parts.example", "tom@parts.exampl", false},
+		{"tom@parts.example", "tom of parts.example, and tom at parts.example", false},
+		{"tom@parts.example", "big.tom@parts.example", false},
+		{"tom@parts.example", "big-tom@parts.example", false},
+		{"tom@parts.example", "big_tom@parts.example", false},
+		{"tom@parts.example", "big+tom@parts.example", false},
+		{"tom@parts.example", "7tom@parts.example", false},
+		{"neil@parts.example", "o'neil@parts.example", false},
+		{"tom@parts.example", "tom@parts.example.com", false},
+		{"tom@parts.example", "tom@parts.example-shop.com", false},
+		{"tom@parts.example", "tom@parts.examples", false},
+		{"tom@parts.example", "tom@shop.parts.example", false},
+		{"tOm@parts.example", "tom@parts.example", false},
+		{"tOm@parts.example", "Tom@parts.example", false},
+		{"tom+rungs@parts.example", "tom@parts.example", false},
+		{"tom@parts.example", "tom+rungs@parts.example", false},
+		{"o'neil@parts.example", "neil@parts.example", false},
+		{"tom@xn--mller-kva.example", "tom@muller.example", false},
+		{"rgen@parts.example", "jürgen@parts.example", false},
+		{"rgen@parts.example", "jürgen@parts.example", false},
+		{"tom@parts.example", "big%tom@parts.example", false},
+		{"tom@parts.example", "tom@parts.exampleü.evil.example", false},
+		{"tom@parts.example", "tom@parts.example_.evil.example", false},
+		{"tom@parts.example.com", "tom@parts.example.com.evil.example", false},
+
+		// What a list, a table or another language puts right beside one is no part of it.
+		{"tom@parts.example", "7|tom@parts.example|Berlin", true},
+		{"tom@parts.example", "user.email=tom@parts.example", true},
+		{"tom@parts.example", "{tom@parts.example}, `tom@parts.example`", true},
+		{"tom@parts.example", "tom@parts.example에게 보내세요", true},
+		{"tom@parts.example", "שלח ל-tom@parts.example", true},
+	} {
+		a, err := mailtext.ParseAddress(c.address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if a.StandsIn(c.text) != c.stands {
+			t.Errorf("%s stands in %q: %t", c.address, c.text, !c.stands)
+		}
+	}
+	if (mailtext.Address{}).StandsIn("@") {
+		t.Error("no address stands in a text")
+	}
+}
+
+// Whoever takes an address out of a text takes it out wherever it stands there, and nothing else: none of it
+// is read there afterwards.
+//
+// Mutation: take the first one alone, or a part of a longer one.
+func TestAnAddressIsTakenOutWhereverItStands(t *testing.T) {
+	t.Parallel()
+	a, err := mailtext.ParseAddress("tom@parts.example")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const text = "<tom@parts.example>, big.tom@parts.example, mailto:tom@parts.example?subject=x and Tom@Parts.Example."
+	const want = "<[..]>, big.tom@parts.example, mailto:[..]?subject=x and [..]."
+	if got := a.Without(text, "[..]"); got != want || a.StandsIn(got) {
+		t.Errorf("%q, want %q", got, want)
+	}
+	if got := (mailtext.Address{}).Without(text, "[..]"); got != text {
+		t.Errorf("no address was taken out of it: %q", got)
+	}
+}
+
 func TestAnAddressSurvivesBeingHandedOn(t *testing.T) {
 	type envelope struct{ From, None mailtext.Address }
 	a, err := mailtext.ParseAddress("Ada@example.com")
@@ -222,6 +317,34 @@ func TestTheAddressesOfALine(t *testing.T) {
 	} {
 		if list, err := mailtext.ParseAddresses(line); !errors.Is(err, mailtext.ErrAddress) || list != nil {
 			t.Errorf("%q was read as %v, %v", line, list, err)
+		}
+	}
+}
+
+// TestABrokenLineEndsInOneAddress holds that whoever is written to can choose his name, and none of the
+// addresses that a broken line is taken to name.
+func TestABrokenLineEndsInOneAddress(t *testing.T) {
+	for line, want := range map[string]string{
+		"help@example.com <help@example.com>": "help@example.com",
+		"Doe, Kim <Kim@Example.com>":          "Kim@example.com",
+		"Caf\xe9 (Kim) <kim@example.com>":     "kim@example.com",
+		"help@example.com <eve@evil.example>": "eve@evil.example",
+
+		"<help@example.com> <eve@evil.example>":           "",
+		"<help@example.com>, x <eve@evil.example>":        "",
+		"Eve <eve@evil.example>; Help <help@example.com>": "",
+		`"a <help@example.com" <eve@evil.example>`:        "",
+		"eve@evil_1.example (<help@example.com>)":         "",
+		"eve@evil_1.example <help@example.com> x":         "",
+		"help@example.com, scanner@fileserver":            "",
+		"<Undisclosed-Recipient:;>":                       "",
+		"<@help.example.com:eve@evil.example>":            "",
+		"Help <help@example.com":                          "",
+		"Help help@example.com>":                          "",
+		"":                                                "",
+	} {
+		if a := mailtext.LastAddress(line); a.String() != want {
+			t.Errorf("%q ends in %q, want %q", line, a, want)
 		}
 	}
 }

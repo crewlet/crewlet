@@ -21,6 +21,17 @@ import {
  */
 export const PRIVATE_ATTRIBUTE = "data-assistant-private";
 
+/**
+ * What marks an element that draws words of a turn: private where `emails`, the engine's mark on
+ * the row they came from, says that the turn held one. Such words can repeat the email, which Ask
+ * Crewlet never reads, so the outline of an open screen may not carry them to it either.
+ */
+export function emailWords(emails: string | boolean | undefined): {
+  [PRIVATE_ATTRIBUTE]?: "";
+} {
+  return emails ? { [PRIVATE_ATTRIBUTE]: "" } : {};
+}
+
 const SECRET = new RegExp(ASSISTANT_PAGE_DRAFT_SECRET_PATH);
 const SECRET_AUTOCOMPLETE = new Set(["current-password", "new-password", "one-time-code"]);
 const CONTROL = /[\u0000-\u001f\u007f-\u009f]/g;

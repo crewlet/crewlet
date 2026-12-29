@@ -620,6 +620,8 @@ const (
 	// (`GET /email/messages`). Its trail's class and not its verb: a trail is the agent's own
 	// words, which it reads itself, and an email is a stranger's, which it gets only once the
 	// checks let it through. So no agent and no assistant ever takes it ([assistantNever]).
+	// THE TRAIL ASKS IT TOO, beside [ActionSeatTrailRead], for the words of a turn that held an
+	// email: that turn repeats it. Whoever may read the trail alone is shown it without them.
 	ActionEmailRead Action = "email.read"
 	// ActionBrowserControl is a person TAKING ONE SEAT'S BROWSER, which holds
 	// its agent off it, and acting in it while they hold it

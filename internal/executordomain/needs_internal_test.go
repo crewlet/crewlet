@@ -83,7 +83,11 @@ func TestAWaitAsksForEveryFieldItsWriterMayPutOnARecord(t *testing.T) {
 	late := everyFieldOf[HarnessFiles](t)
 	harness := late
 	harness.AsOf = time.Time{}
-	asked := everyFieldOf[FollowUpSet](t)
+	emailed := everyFieldOf[FollowUpSet](t)
+	withWords := emailed
+	withWords.Emails = executorkeep.EmailNone
+	asked := withWords
+	asked.WorkingFor = asked.WorkingFor.WithoutWords()
 	onWork := asked
 	onWork.Asked = types.Asked{}
 	onNone := onWork
@@ -131,6 +135,16 @@ func TestAWaitAsksForEveryFieldItsWriterMayPutOnARecord(t *testing.T) {
 		}},
 		"a follow-up naming its order": {FollowUpAskedNeeds(), [][]string{
 			whole(SeatSubject(seat), OpFollowUpSet, asked),
+			whole(SeatSubject(seat), OpFollowUpCancel, everyFieldOf[FollowUpCancel](t)),
+			whole(SeatSubject(seat), OpFollowUpFired, everyFieldOf[FollowUpFired](t)),
+		}},
+		"a follow-up naming whose words it came with": {FollowUpWordsNeeds(), [][]string{
+			whole(SeatSubject(seat), OpFollowUpSet, withWords),
+			whole(SeatSubject(seat), OpFollowUpCancel, everyFieldOf[FollowUpCancel](t)),
+			whole(SeatSubject(seat), OpFollowUpFired, everyFieldOf[FollowUpFired](t)),
+		}},
+		"a follow-up planned out of an email": {FollowUpEmailsNeeds(), [][]string{
+			whole(SeatSubject(seat), OpFollowUpSet, emailed),
 			whole(SeatSubject(seat), OpFollowUpCancel, everyFieldOf[FollowUpCancel](t)),
 			whole(SeatSubject(seat), OpFollowUpFired, everyFieldOf[FollowUpFired](t)),
 		}},

@@ -158,6 +158,10 @@ type Session struct {
 	WorkItem  string
 	WorkedFor *executorkeep.WorkedFor
 
+	// Emails is what the turn holds of its agent's emails, its own conversation's among them: what
+	// decides which other turns are shown the row ([executorkeep.EmailSight]).
+	Emails executorkeep.EmailHeld `json:",omitempty"`
+
 	// Summary is the newest compaction summary a box read of the turn kept,
 	// as its end named it, which the row keeps until it goes ([nameSummary]):
 	// nil where none is. Its words are in its object alone
@@ -357,7 +361,7 @@ func (s Session) Kept() executorkeep.TurnRow {
 		WentOn:  s.HasObject() && s.endWentPast(),
 		Lost:    s.Ending != nil && s.Ending.Outcome == executorkeep.OutcomeLost,
 		EndedAt: s.EndedAt, BaseTurn: s.BaseTurn, KeptOn: s.keptOn(),
-		PlansReset: s.PlansResetBeforeRead(),
+		PlansReset: s.PlansResetBeforeRead(), Emails: s.Emails,
 	}
 }
 
@@ -489,7 +493,7 @@ const sessionColumns = `agent_handle, turn_id, conversation_key, work_key, harne
 	archive_format, launch_seq, capture_seq, home, workspace, captured_at,
 	read_through, absorbs, ended_at, end_seq, outcome, delivered, ending, ask_excerpt,
 	base_turn, context_tokens, interrupted, retired_by, retired_loss, entry, trimmed,
-	archive_bytes, plain_bytes, shed_plans, work_item, worked_for_kind, worked_for`
+	archive_bytes, plain_bytes, shed_plans, work_item, worked_for_kind, worked_for, emails`
 
 // scanSession reads one row.
 func scanSession(row rowScanner) (Session, error) {
@@ -512,7 +516,7 @@ func scanSession(row rowScanner) (Session, error) {
 		&readThrough, &absorbs, &endedAt, &endSeq, &outcome, &delivered, &ending,
 		&s.AskExcerpt, &s.BaseTurn, &s.ContextTokens, &interrupted, &s.RetiredBy, &s.RetiredLoss,
 		&s.Entry, &trimmed, &s.ArchiveBytes, &s.PlainBytes, &shed, &s.WorkItem,
-		&worked.Kind, &worked.Name); err != nil {
+		&worked.Kind, &worked.Name, &s.Emails); err != nil {
 		return Session{}, err
 	}
 	if worked.Kind != "" {
@@ -673,8 +677,30 @@ func (h Head) Absorbs() []string {
 	return out
 }
 
-// The statements a launch's reads run.
-const (
+// HeadSight is which turns of a conversation its next one goes on with, or is told of: those that hold
+// no email it may not see, AND THOSE THAT WROTE EMAILS FOR THE VERY SAME and have read none
+// ([executorkeep.EmailWritten]). What such a turn holds of them is what whoever the next one works for
+// asked for right here, and without that a chat would begin anew after each email it asks for.
+type HeadSight struct {
+	Emails executorkeep.EmailSight `json:"emails,omitzero"`
+
+	// WorksFor is whom the next turn works for, where that has a name.
+	WorksFor executorkeep.WorkedFor `json:"works_for,omitzero"`
+}
+
+// goesOnSQL is a [HeadSight] over a turn's row whose columns are named under table, "" for a statement of
+// one table, and [HeadSight.args] what it is asked with.
+func goesOnSQL(table string) string {
+	return "(" + executorkeep.SeenSQL(table+"turn_id", table+"emails") + " OR (? <> '' AND " + table + "emails = '" +
+		string(executorkeep.EmailWritten) + "' AND " + table + "worked_for_kind = ? AND " + table + "worked_for = ?))"
+}
+
+func (s HeadSight) args() []any {
+	return append(s.Emails.SeenArgs(), s.WorksFor.Name, string(s.WorksFor.Kind), s.WorksFor.Name)
+}
+
+// The statements a launch's reads run. Each but the point reads takes a [HeadSight] last, or before its limit.
+var (
 	// headStatement is a conversation's HEAD ([Head.Session]) among its own
 	// rows, which [headOf] weighs beside the turns it reads as served; a turn
 	// that read none sorts after every turn that did. An end's position is unique
@@ -683,7 +709,7 @@ const (
 	headStatement = `SELECT ` + sessionColumns + `
 		FROM executor_sessions INDEXED BY ` + lineIdx + `
 		WHERE agent_handle = ? AND conversation_key = ? AND end_seq IS NOT NULL
-		  AND object IS NOT NULL
+		  AND object IS NOT NULL AND ` + goesOnSQL("") + `
 		ORDER BY read_through DESC, end_seq DESC LIMIT 1`
 
 	// endingsStatement is a conversation's other ended turns of its own, the
@@ -692,19 +718,19 @@ const (
 	endingsStatement = `SELECT ` + sessionColumns + `
 		FROM executor_sessions INDEXED BY ` + conversationIdx + `
 		WHERE agent_handle = ? AND conversation_key = ? AND end_seq IS NOT NULL
-		  AND turn_id <> ?
+		  AND turn_id <> ? AND ` + goesOnSQL("") + `
 		ORDER BY end_seq DESC LIMIT ?`
 	endingsCountStatement = `
 		SELECT COUNT(*) FROM executor_sessions
 		WHERE agent_handle = ? AND conversation_key = ? AND end_seq IS NOT NULL
-		  AND turn_id <> ?`
+		  AND turn_id <> ? AND ` + goesOnSQL("")
 
 	// siblingsCountStatement is how many of a conversation's other ended
 	// turns still name a session.
 	siblingsCountStatement = `
 		SELECT COUNT(*) FROM executor_sessions
 		WHERE agent_handle = ? AND conversation_key = ? AND end_seq IS NOT NULL
-		  AND object IS NOT NULL AND turn_id <> ?`
+		  AND object IS NOT NULL AND turn_id <> ? AND ` + goesOnSQL("")
 
 	// turnConversationStatement is the conversation one turn's row is in,
 	// which a relaunch's read resolves its scope by.
@@ -735,16 +761,16 @@ var (
 		  AND s.agent_handle = v.agent_handle AND s.turn_id = v.turn_id AND s.end_seq IS NOT NULL`
 
 	// servedHeadStatement is the newest of them that names a session.
-	servedHeadStatement = servedSelect + ` AND s.object IS NOT NULL
+	servedHeadStatement = servedSelect + ` AND s.object IS NOT NULL AND ` + goesOnSQL("s.") + `
 		ORDER BY v.end_seq DESC LIMIT 1`
 
 	// servedEndingsStatement is the others but the head, the newest first,
 	// and servedEndingsCountStatement how many; servedSiblingsCountStatement
 	// how many of those name a session.
-	servedEndingsStatement = servedSelect + ` AND v.turn_id <> ?
+	servedEndingsStatement = servedSelect + ` AND v.turn_id <> ? AND ` + goesOnSQL("s.") + `
 		ORDER BY v.end_seq DESC LIMIT ?`
-	servedEndingsCountStatement  = servedCount + ` AND v.turn_id <> ?`
-	servedSiblingsCountStatement = servedCount + ` AND s.object IS NOT NULL AND v.turn_id <> ?`
+	servedEndingsCountStatement  = servedCount + ` AND v.turn_id <> ? AND ` + goesOnSQL("s.")
+	servedSiblingsCountStatement = servedCount + ` AND s.object IS NOT NULL AND v.turn_id <> ? AND ` + goesOnSQL("s.")
 )
 
 // servedColumns is [sessionColumns] named under the served reads' alias for
@@ -758,17 +784,18 @@ func servedColumns() string {
 }
 
 // headOf is a conversation's head: of its own ended turns and those it reads
-// as served that name a session, the one that read it last. THE ONE RULE OF
+// as served that name a session and that seen shows, the one that read it last. THE ONE RULE OF
 // THE LINE, as [headStatement] orders a conversation's own rows: the newest
 // read, then the newest end. A served turn read the conversation where its end
 // applied, so it outranks every turn of the conversation that read before that,
 // and one that read at or after it outranks it by its later end.
-func headOf(ctx context.Context, tx *sql.Tx, handle, conversationKey string) (*Session, error) {
-	own, err := oneSession(ctx, tx, headStatement, handle, conversationKey)
+func headOf(ctx context.Context, tx *sql.Tx, handle, conversationKey string, seen HeadSight) (*Session, error) {
+	args := append([]any{handle, conversationKey}, seen.args()...)
+	own, err := oneSession(ctx, tx, headStatement, args...)
 	if err != nil {
 		return nil, err
 	}
-	srv, err := oneSession(ctx, tx, servedHeadStatement, handle, conversationKey)
+	srv, err := oneSession(ctx, tx, servedHeadStatement, args...)
 	switch {
 	case err != nil:
 		return nil, err
@@ -784,17 +811,17 @@ func headOf(ctx context.Context, tx *sql.Tx, handle, conversationKey string) (*S
 	return srv, nil
 }
 
-// endingsOf is a conversation's ended turns but the head, its own and those it
-// reads as served, the newest end first, at most [MaxEndings], and how many
-// there are.
-func endingsOf(ctx context.Context, tx *sql.Tx, handle, conversationKey, head string) ([]Session, int, error) {
-	own, ownTotal, err := boundedSessions(ctx, tx, endingsStatement, endingsCountStatement, MaxEndings,
-		handle, conversationKey, head)
+// endingsOf is a conversation's ended turns but the head that seen shows, its
+// own and those it reads as served, the newest end first, at most [MaxEndings],
+// and how many there are.
+func endingsOf(ctx context.Context, tx *sql.Tx, handle, conversationKey, head string, seen HeadSight) ([]Session, int, error) {
+	args := append([]any{handle, conversationKey, head}, seen.args()...)
+	own, ownTotal, err := boundedSessions(ctx, tx, endingsStatement, endingsCountStatement, MaxEndings, args...)
 	if err != nil {
 		return nil, 0, err
 	}
 	srv, srvTotal, err := boundedSessions(ctx, tx, servedEndingsStatement, servedEndingsCountStatement,
-		MaxEndings, handle, conversationKey, head)
+		MaxEndings, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -806,11 +833,27 @@ func endingsOf(ctx context.Context, tx *sql.Tx, handle, conversationKey, head st
 }
 
 // Head reads a conversation's head, its other ended turns and its siblings, in
-// one transaction, at the level fresh asks for.
+// one transaction, at the level fresh asks for: whole, for the engine's own
+// weighing of its line. What a next turn is handed is [Reader.SeenHead]'s.
 //
 // A conversation of no key is no conversation: a turn with none continues
 // nothing, and is refused [ErrInvalid] rather than answered as an empty one.
 func (r *Reader) Head(ctx context.Context, handle, conversationKey string,
+	fresh statelog.Freshness) (Head, error) {
+	return r.head(ctx, handle, conversationKey, HeadSight{}, fresh)
+}
+
+// SeenHead is [Reader.Head] for a next turn of the conversation, which goes on with, and is told of, the
+// turns that seen shows. One it may not see stays as it is, untold and not taken up, for a turn that may.
+func (r *Reader) SeenHead(ctx context.Context, handle, conversationKey string, seen HeadSight,
+	fresh statelog.Freshness) (Head, error) {
+	if err := checkSight(seen.Emails); err != nil {
+		return Head{}, err
+	}
+	return r.head(ctx, handle, conversationKey, seen, fresh)
+}
+
+func (r *Reader) head(ctx context.Context, handle, conversationKey string, seen HeadSight,
 	fresh statelog.Freshness) (Head, error) {
 
 	if conversationKey == "" {
@@ -823,7 +866,7 @@ func (r *Reader) Head(ctx context.Context, handle, conversationKey string,
 	answer, err := r.log.Read(ctx, fresh.Query(ConversationScope(handle, conversationKey, ""), false),
 		func(tx *sql.Tx) error {
 			out = Head{}
-			head, headErr := headOf(ctx, tx, handle, conversationKey)
+			head, headErr := headOf(ctx, tx, handle, conversationKey, seen)
 			if headErr != nil {
 				return headErr
 			}
@@ -836,7 +879,7 @@ func (r *Reader) Head(ctx context.Context, handle, conversationKey string,
 				}
 				out.Session, headTurn = &one[0], head.Turn
 			}
-			endings, total, endingsErr := endingsOf(ctx, tx, handle, conversationKey, headTurn)
+			endings, total, endingsErr := endingsOf(ctx, tx, handle, conversationKey, headTurn, seen)
 			if endingsErr == nil {
 				endingsErr = withJoined(ctx, tx, endings)
 			}
@@ -848,12 +891,12 @@ func (r *Reader) Head(ctx context.Context, handle, conversationKey string,
 			slices.Reverse(endings)
 			out.Endings, out.EndingsOmitted = endings, total-len(endings)
 			var withSessions, servedSessions int
-			if countErr := tx.QueryRowContext(ctx, siblingsCountStatement,
-				handle, conversationKey, headTurn).Scan(&withSessions); countErr != nil {
+			others := append([]any{handle, conversationKey, headTurn}, seen.args()...)
+			if countErr := tx.QueryRowContext(ctx, siblingsCountStatement, others...).Scan(&withSessions); countErr != nil {
 				return countErr
 			}
 			if countErr := tx.QueryRowContext(ctx, servedSiblingsCountStatement,
-				handle, conversationKey, headTurn).Scan(&servedSessions); countErr != nil {
+				others...).Scan(&servedSessions); countErr != nil {
 				return countErr
 			}
 			withSessions += servedSessions
@@ -1006,6 +1049,31 @@ type SessionRead struct {
 // whole seat, since an undecodable capture is exactly a row this node lacks.
 func (r *Reader) Session(ctx context.Context, handle, turn string,
 	fresh statelog.Freshness) (SessionRead, error) {
+	return r.session(ctx, handle, turn, executorkeep.EmailSight{}, fresh)
+}
+
+// SeenSession is [Reader.Session] for a turn of the seat, which sees what sight says of its agent's
+// emails: a turn that holds one it may not see is answered as a turn that the seat never had, in the
+// same words, whether its row stands or a later turn's end took it.
+func (r *Reader) SeenSession(ctx context.Context, handle, turn string, sight executorkeep.EmailSight,
+	fresh statelog.Freshness) (SessionRead, error) {
+	if err := checkSight(sight); err != nil {
+		return SessionRead{}, err
+	}
+	return r.session(ctx, handle, turn, sight, fresh)
+}
+
+// checkSight refuses a turn's read of its seat's past that doesn't say which emails the turn sees:
+// answered whole, it would show it all of them.
+func checkSight(sight executorkeep.EmailSight) error {
+	if !sight.Valid() {
+		return invalid("a turn's read of its seat's sessions says which emails the turn may see, and this one names none")
+	}
+	return nil
+}
+
+func (r *Reader) session(ctx context.Context, handle, turn string, sight executorkeep.EmailSight,
+	fresh statelog.Freshness) (SessionRead, error) {
 
 	if err := checkSeat(handle, ""); err != nil {
 		return SessionRead{}, err
@@ -1035,15 +1103,19 @@ func (r *Reader) Session(ctx context.Context, handle, turn string,
 			return readErr
 		}
 		if out == nil {
-			taken, readErr = takenOf(ctx, tx, handle, turn)
+			taken, readErr = takenOf(ctx, tx, handle, turn, sight)
 			return readErr
+		}
+		if !sight.Shows(out.Turn, out.Emails) {
+			out = nil
+			return nil
 		}
 		one := []Session{*out}
 		if readErr = withJoined(ctx, tx, one); readErr != nil {
 			return readErr
 		}
 		out = &one[0]
-		heads, readErr := headsOf(ctx, tx, handle, one)
+		heads, readErr := headsOf(ctx, tx, handle, one, sight)
 		head = heads[out.ConversationKey]
 		return readErr
 	})
@@ -1065,8 +1137,10 @@ func (r *Reader) Session(ctx context.Context, handle, turn string,
 // conversation names none, and is not keyed.
 //
 // One seek per conversation, in the caller's transaction: never a head chosen
-// among the rows in hand, since a conversation's head may be on no page.
-func headsOf(ctx context.Context, tx *sql.Tx, handle string, sessions []Session) (map[string]string, error) {
+// among the rows in hand, since a conversation's head may be on no page. ONE THAT
+// SIGHT DOES NOT SHOW is named by nobody, as a head there is none of.
+func headsOf(ctx context.Context, tx *sql.Tx, handle string, sessions []Session,
+	sight executorkeep.EmailSight) (map[string]string, error) {
 	var out map[string]string
 	for _, s := range sessions {
 		if s.ConversationKey == "" {
@@ -1075,7 +1149,7 @@ func headsOf(ctx context.Context, tx *sql.Tx, handle string, sessions []Session)
 		if _, read := out[s.ConversationKey]; read {
 			continue
 		}
-		head, err := headOf(ctx, tx, handle, s.ConversationKey)
+		head, err := headOf(ctx, tx, handle, s.ConversationKey, HeadSight{})
 		if err != nil {
 			return nil, err
 		}
@@ -1083,7 +1157,7 @@ func headsOf(ctx context.Context, tx *sql.Tx, handle string, sessions []Session)
 			out = map[string]string{}
 		}
 		out[s.ConversationKey] = ""
-		if head != nil {
+		if head != nil && sight.Shows(head.Turn, head.Emails) {
 			out[s.ConversationKey] = head.Turn
 		}
 	}
@@ -1108,11 +1182,17 @@ type Page struct {
 	Complete bool
 }
 
-// pageStatement is a seat's rows after a cursor, the latest begun first.
-const pageStatement = `SELECT ` + sessionColumns + `, first_seq
+// pageStatement is a seat's rows after a cursor, the latest begun first, those alone that a sight shows
+// ([pageArgs]).
+var pageStatement = `SELECT ` + sessionColumns + `, first_seq
 	FROM executor_sessions INDEXED BY ` + seatIdx + `
-	WHERE agent_handle = ? AND first_seq < ?
+	WHERE agent_handle = ? AND first_seq < ? AND ` + executorkeep.SeenSQL("turn_id", "emails") + `
 	ORDER BY first_seq DESC LIMIT ?`
+
+// pageArgs is what [pageStatement] is asked with.
+func pageArgs(handle string, after int64, sight executorkeep.EmailSight, limit int) []any {
+	return slices.Concat([]any{handle, after}, sight.SeenArgs(), []any{limit})
+}
 
 // Sessions is one page of a seat's rows, the latest begun first, after cursor
 // (empty for the first page), at the level fresh asks for: the seat's sessions
@@ -1124,6 +1204,22 @@ const pageStatement = `SELECT ` + sessionColumns + `, first_seq
 // row moves with a capture, its end or a release, and a cursor over one would
 // skip or repeat a row that moved between two pages.
 func (r *Reader) Sessions(ctx context.Context, handle, cursor string, limit int,
+	fresh statelog.Freshness) (Page, error) {
+	return r.sessions(ctx, handle, cursor, limit, executorkeep.EmailSight{}, fresh)
+}
+
+// SeenSessions is [Reader.Sessions] for a turn of the seat, which sees what sight says of its agent's
+// emails. The rows it doesn't show are LEFT OUT WHERE THEY ARE READ, so that neither a page's length
+// nor its cursor says that there is one.
+func (r *Reader) SeenSessions(ctx context.Context, handle, cursor string, limit int,
+	sight executorkeep.EmailSight, fresh statelog.Freshness) (Page, error) {
+	if err := checkSight(sight); err != nil {
+		return Page{}, err
+	}
+	return r.sessions(ctx, handle, cursor, limit, sight, fresh)
+}
+
+func (r *Reader) sessions(ctx context.Context, handle, cursor string, limit int, sight executorkeep.EmailSight,
 	fresh statelog.Freshness) (Page, error) {
 
 	if err := checkSeat(handle, ""); err != nil {
@@ -1142,7 +1238,7 @@ func (r *Reader) Sessions(ctx context.Context, handle, cursor string, limit int,
 	var out Page
 	answer, err := r.log.Read(ctx, fresh.Query(SeatScope(handle), true), func(tx *sql.Tx) error {
 		out = Page{}
-		rows, queryErr := tx.QueryContext(ctx, pageStatement, handle, after, limit+1)
+		rows, queryErr := tx.QueryContext(ctx, pageStatement, pageArgs(handle, after, sight, limit+1)...)
 		if queryErr != nil {
 			return queryErr
 		}
@@ -1188,7 +1284,7 @@ func (r *Reader) Sessions(ctx context.Context, handle, cursor string, limit int,
 			out.Next = strconv.FormatInt(begun[len(out.Sessions)-1], 10)
 		}
 		var headErr error
-		out.Heads, headErr = headsOf(ctx, tx, handle, out.Sessions)
+		out.Heads, headErr = headsOf(ctx, tx, handle, out.Sessions, sight)
 		return headErr
 	})
 	if err != nil {
