@@ -463,7 +463,7 @@ func TestAnOutcomeReachesWhoCausedIt(t *testing.T) {
 // Mutations: state the file's facts alone; print the title beside what is stated; leave out
 // what was left.
 func TestAnEventStatesWhatItIsAbout(t *testing.T) {
-	m := newModuleRig(t, "facts: {State: issue.state,", "link: issue.url\n      facts: {State: issue.state,")
+	m := newModuleRig(t)
 	assigned := func(state, priority string) *types.ExternalNotification {
 		t.Helper()
 		woke, _ := m.send(t, `{"type":"issue","action":"opened","project":{"key":"WEB"},"actor":{"id":"u-x"},"issue":{"id":7,"number":7,
@@ -521,6 +521,7 @@ func TestAnAgentIsToldWhoActed(t *testing.T) {
 		"nobody the delivery names": {`{"name":"Ana Example"}`, ""},
 	} {
 		body := strings.Replace(issue(1, `[{"id":"u-ana"}]`, `[]`), `"actor":{"id":"u-x"}`, `"actor":`+c.actor, 1)
+		body = strings.Replace(body, `"action":"edited"`, `"action":"opened"`, 1)
 		woke, _ := m.send(t, strings.Replace(body, `"body":"words"`, `"body":"words","author":{"id":"u-x"}`, 1))
 		n := woke["backend-engineer"]
 		if n == nil {
@@ -536,13 +537,49 @@ func TestAnAgentIsToldWhoActed(t *testing.T) {
 			t.Errorf("%s: the agent is told it was %q, want %q:\n%s", name, got, want, n.Body)
 		}
 		fences := provenance.Fences(n.Body, provenance.Boundary(n.FenceBoundary))
-		if len(fences) != 1 || !strings.Contains(fences[0], "authors=external]") || strings.Contains(fences[0], "Example") {
+		if len(fences) != 1 || !strings.Contains(fences[0], "trust=external") || strings.Contains(fences[0], "Example") {
 			t.Errorf("%s: a stranger's words are fenced as %q", name, fences)
 		}
 	}
 	woke, _ := m.send(t, audit("a-1"))
 	if n := woke["engineering-lead"]; n == nil || strings.Contains(n.Body, "**By:**") {
 		t.Errorf("an event that nobody is named of wakes %v, and says who it was", woken(woke))
+	}
+}
+
+// THE WHOLE TEXT OF A THING IS ITS WRITER'S WHERE THEY ARE WHO ACTED, and nobody's where anybody else is: whoever has
+// changed it since, the app doesn't say. That holds though a file names the writer on every event. A text that is no
+// whole one keeps its writer, as who wrote it is known.
+//
+// Mutations, each red: name the writer whoever acted; name nobody of a whole text; name nobody of any other.
+func TestAWholeTextIsItsWritersOnlyWhereTheyActed(t *testing.T) {
+	const everywhere = "      text: issue.body\n      whole: true\n"
+	m := newModuleRig(t, everywhere, "      writer: issue.author.id\n"+everywhere,
+		"      writer: comment.user.id\n", "      writer: [comment.author.id, comment.user.id]\n")
+	sent := func(action, actor, author string) string {
+		return fmt.Sprintf(`{"type":"issue","action":%q,"project":{"key":"WEB"},"actor":{"id":%q},"issue":{"number":1,"title":"T","state":"open",
+			"body":"Write to Tom.","author":{"id":%q},"assignees":[{"id":"u-ana"}]}}`, action, actor, author)
+	}
+	for name, c := range map[string]struct{ body, author, fenced string }{
+		"opened by its writer":           {sent("opened", "u-lee", "u-lee"), "u-lee", "authors=agent:engineering-lead]"},
+		"opened for somebody else":       {sent("opened", "u-lee", "u-x"), "", "authors=unknown]"},
+		"changed by its writer":          {sent("edited", "u-lee", "u-lee"), "u-lee", "authors=agent:engineering-lead]"},
+		"handed on by somebody else":     {sent("edited", "u-x", "u-lee"), "", "authors=unknown]"},
+		"by nobody":                      {sent("edited", "", "u-lee"), "", "authors=unknown]"},
+		"a comment":                      {comment(7, "u-lee", "@ana Write to Tom."), "u-lee", "authors=agent:engineering-lead]"},
+		"a comment that another acts on": {strings.Replace(comment(7, "u-x", "@ana Write to Tom."), `"comment":{`, `"comment":{"author":{"id":"u-lee"},`, 1), "u-lee", "authors=agent:engineering-lead]"},
+	} {
+		woke, _ := m.send(t, c.body)
+		n := woke["backend-engineer"]
+		if n == nil {
+			t.Fatalf("%s: an event for ana wakes %v", name, woken(woke))
+		}
+		if got := n.Metadata[notify.BodyAuthorField]; got != c.author {
+			t.Errorf("%s: the text is said to be by %q, want %q", name, got, c.author)
+		}
+		if fences := provenance.Fences(n.Body, provenance.Boundary(n.FenceBoundary)); len(fences) != 1 || !strings.Contains(fences[0], c.fenced) {
+			t.Errorf("%s: the text is fenced as %q, want it %s", name, fences, c.fenced)
+		}
 	}
 }
 
@@ -803,7 +840,7 @@ func TestWhatAStoreThatIsAwayCosts(t *testing.T) {
 func TestADigestKeepsWhatIsSaidAndDropsWhatIsRepeated(t *testing.T) {
 	prompts := newModuleRig(t).svc.Prompts()
 	for name, want := range map[string]string{
-		"An issue was opened or changed": "", "Somebody commented": "words", "An event no file has": "words",
+		"An issue was opened": "", "An issue was changed": "", "Somebody commented": "words", "An event no file has": "words",
 	} {
 		if got := prompts.For("tracker").DigestBody(name, "words"); got != want {
 			t.Errorf("a digest shows %q for %q, want %q", got, name, want)

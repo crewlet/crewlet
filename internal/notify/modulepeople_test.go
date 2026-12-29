@@ -130,6 +130,16 @@ func TestAnAccountIsKnownAtItsConnectionAlone(t *testing.T) {
 	}
 }
 
+// noTriage is the file where nobody is chosen for an issue that is changed and that nobody owns.
+var noTriage = []string{`because: You were assigned, waits: true}
+        - {agent: "{company.triage}", because: Nobody owns it, otherwise: true}
+        - {project: project.key, because: It is in your unit's project, otherwise: true}
+      by: actor.id
+`, `because: You were assigned, waits: true}
+        - {project: project.key, because: It is in your unit's project, otherwise: true}
+      by: actor.id
+`}
+
 // AN EVENT IN A UNIT'S SPACE OR PROJECT REACHES ITS LEAD, by the key in any case, and
 // nobody where no unit has it, two leads could be meant, or a person leads it.
 func TestAnEventReachesWhoLeadsWhereItHappened(t *testing.T) {
@@ -138,7 +148,6 @@ func TestAnEventReachesWhoLeadsWhereItHappened(t *testing.T) {
 		return &org.Unit{Name: name, Lead: lead, Space: "docs", Project: "web"}
 	}
 	page := `{"type":"page","page":{"id":"p-1","title":"Plan","space":{"key":"Docs"}},"actor":{"id":"u-x"}}`
-	noTriage := []string{"        - {agent: \"{company.triage}\", because: Nobody owns it, otherwise: true}\n", ""}
 	for name, tc := range map[string]struct {
 		units []*org.Unit
 		body  string
@@ -172,7 +181,7 @@ func TestALeadDoesNotFollowWhatItIsToldOf(t *testing.T) {
 	o := company()
 	o.Units = []*org.Unit{{Name: "Web", Lead: "backend-engineer", Project: "web"}}
 	m := newModuleRigIn(t, o, append(commentFollows("false"),
-		"        - {agent: \"{company.triage}\", because: Nobody owns it, otherwise: true}\n", "")...)
+		noTriage...)...)
 	woke, _ := m.send(t, issue(7, `[]`, `[]`))
 	wantWoken(t, "an issue nobody has", woke, "backend-engineer")
 	m.send(t, comment(7, "u-ana", "@lee, yours"))

@@ -54,11 +54,17 @@ const (
 // or meta names no author who is also the actor. WHO CAUSED AN EVENT IS NOT
 // ALWAYS WHO WROTE ITS WORDS, and a run is told its actor wrote them.
 func Commented(meta map[string]string, body, on string) *types.NotificationComment {
-	author := strings.TrimSpace(meta[BodyAuthorField])
-	if strings.TrimSpace(body) == "" || author == "" || author != strings.TrimSpace(meta[ActorField]) {
+	if strings.TrimSpace(body) == "" || !actorWrote("", meta) {
 		return nil
 	}
 	return &types.NotificationComment{On: on}
+}
+
+// actorWrote reports whether whoever caused the notice of sender and meta ([CausedBy])
+// is the one party who wrote its body ([BodyAuthorField]).
+func actorWrote(sender string, meta map[string]string) bool {
+	author := strings.TrimSpace(meta[BodyAuthorField])
+	return author != "" && author == CausedBy(sender, meta)
 }
 
 // Happening is a parser's statement ([Inbound.Happened]) of an event that is more

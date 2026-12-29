@@ -573,6 +573,12 @@ func itemWord(s string) string {
 func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 	title := oneLine(r.Title, maxModuleTitle)
 	item := p.workItem(r.Work)
+	author := r.Writer
+	if r.Event.Whole && author != r.By {
+		// THE THING'S WHOLE TEXT AGAIN, whose writer began it: whoever has changed it
+		// since is not named, and may be the one who acts here.
+		author = ""
+	}
 	meta := map[string]string{
 		moduleBecauseField: wake.Because,
 		moduleWaitsField:   strconv.FormatBool(wake.Waits),
@@ -583,7 +589,7 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 		moduleAnswerField:  p.answer(r.Answer),
 		ActorField:         r.By,
 		ActorNameField:     oneLine(r.ByName, maxModuleName),
-		BodyAuthorField:    r.Writer,
+		BodyAuthorField:    author,
 
 		moduleWorkIDField:      item.ID,
 		moduleWorkKeyField:     item.Key,

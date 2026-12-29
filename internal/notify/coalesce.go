@@ -295,6 +295,10 @@ func mergedSalient(prompt Prompt, ordered []constituent, superseded map[int]bool
 type SalientMessage struct {
 	Text  string
 	Label provenance.Label
+
+	// ByActor says that whoever caused its event is who wrote it, which a vendor's
+	// notice names apart: who hands a ticket on needn't have written what is in it.
+	ByActor bool
 }
 
 // SalientMessages are the messages whose words the salient body of a delivered
@@ -320,7 +324,8 @@ func SalientMessages(prompts Prompts, n types.ExternalNotification, parties Part
 			text = effectiveBody(prompt, c.event)
 		}
 		if text = strings.TrimSpace(text); text != "" && !superseded[i] {
-			said = append(said, SalientMessage{Text: text, Label: labels[i]})
+			said = append(said, SalientMessage{Text: text, Label: labels[i],
+				ByActor: actorWrote(c.event.Sender, c.event.Metadata)})
 		}
 	}
 	return said
