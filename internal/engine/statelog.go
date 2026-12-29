@@ -2206,6 +2206,11 @@ func (s *stateLog) observeWith(ctx context.Context, running *runningLog,
 	// recreation half only: a checkpoint past the end is decided above from
 	// this health's own end, or a broker back from an older copy would be
 	// named a rebuild.
+	//
+	// THE MARK BEFORE THE QUESTION. A beat opens the question of what this node had read, and takes the mark back
+	// after that ([stateLog.judgesReadAgain]). Read the other way round, both can look settled in between, and a
+	// snapshot of the new rows would replace the one copy of what the question is about.
+	health.Unjudged = running.unjudged.Load()
 	identity := running.runner.Identity()
 	health.Identity = identity.Err
 	health.StreamRecreated = errors.Is(identity.Err, statelog.ErrStreamRecreated)
@@ -2602,7 +2607,7 @@ func takesOne(row coord.NodePositions) bool {
 	// Empty is a node that has not concluded since its reanchor
 	// ([stateLog.forgetSkip]).
 	switch statelog.SkipReason(row.SnapshotSkip) {
-	case "", statelog.SkipRecent, statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging,
+	case "", statelog.SkipRecent, statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging, statelog.SkipUnjudged,
 		// Of a later reanchor, which this node is about to learn of: it adopts too.
 		statelog.SkipGenerationPassed:
 		return true
@@ -3653,8 +3658,11 @@ func (s *stateLog) registered() map[string]statelog.Registered {
 			if err != nil {
 				// An unreadable health is not a healthy one: the zero value
 				// (Drained false, unread floor, no first sequence) reads at
-				// every gate as "cannot vouch for this".
-				return statelog.Health{}
+				// every gate as "cannot vouch for this". What this process
+				// knows by itself stays, for a take's second look: the mark
+				// first, for [stateLog.observeWith]'s reason.
+				unjudged := running.unjudged.Load()
+				return statelog.Health{Unjudged: unjudged, ReadBefore: running.runner.LostRead() != nil}
 			}
 			return health
 		}
@@ -3924,8 +3932,8 @@ func snapshotWaitsFor(interval time.Duration) snapshotWaits {
 //   - A taken snapshot waits the interval.
 //   - `recent` waits until its artefact ages past the interval, when the
 //     gate's answer next changes; a nudge covers a generation moving.
-//   - `unhydrated`, `sole_node` and `lagging` clear as a boot settles, so
-//     they double from [snapshotSkipFirstRetry] to [snapshotSkipRetry].
+//   - `unhydrated`, `sole_node` and `lagging` clear as a boot settles, and
+//     `unjudged` with the next heartbeat, so they double from [snapshotSkipFirstRetry] to [snapshotSkipRetry].
 //   - Every other skip, and a failed take, waits flat at the ceiling: each
 //     waits on something outside the boot.
 func (w snapshotWaits) after(err error, held snapshotHeld, streak int,
@@ -3949,11 +3957,11 @@ func (w snapshotWaits) after(err error, held snapshotHeld, streak int,
 	}
 }
 
-// clearsAtBoot reports a skip that ends by itself as a node's boot settles
+// clearsAtBoot reports a skip that ends by itself as a node's boot settles, or its next beat
 // ([snapshotWaits.after]).
 func clearsAtBoot(reason statelog.SkipReason) bool {
 	switch reason {
-	case statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging:
+	case statelog.SkipUnhydrated, statelog.SkipSoleNode, statelog.SkipLagging, statelog.SkipUnjudged:
 		return true
 	}
 	return false
@@ -4313,11 +4321,12 @@ func (s *stateLog) standsIn(ctx context.Context, running *runningLog, live time.
 	read map[string]coord.StoodIn) coord.StoodIn {
 
 	name := running.domain.Name()
-	if s.stood == nil || unread != nil || running.unjudged.Load() || running.runner.LostRead() != nil {
-		return s.stood[name] // what it had read is asked about by this alone
+	if s.stood == nil || unread != nil {
+		return s.stood[name]
 	}
-	now, err := statelog.StoodIn(ctx, s.estate().Reader(), running.domain)
+	now, own, err := s.readsNow(ctx, running)
 	switch {
+	case err == nil && !own: // what it had read is asked about by this alone
 	case err == nil:
 		s.stood[name] = statelog.StoodSince(s.stood[name], now, live)
 		read[running.spec.Name] = s.stood[name]

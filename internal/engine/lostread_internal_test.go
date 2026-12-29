@@ -86,17 +86,8 @@ func (n *lostRead) readsOn(t *testing.T, beside ...string) {
 		endsInABarrier(t, running)
 	}
 	s.publishPositions(t.Context())
-	domains := make([]statelog.Registered, 0)
-	for _, r := range s.registered() {
-		domains = append(domains, r)
-	}
-	snap, err := statelog.NewSnapshotter(statelog.SnapshotDeps{Domains: domains, File: s.estate(),
-		Dir:    n.node.Store.SnapshotDirFor(),
-		NodeID: n.node.Node.ID, EngineVersion: "v0.0.0-test", Interval: 24 * time.Hour,
-		Recipients: func(context.Context) (int, error) { return 1, nil }})
-	if err != nil {
-		t.Fatal(err)
-	}
+	snap := donatesTo(t, s, n.node.Store.SnapshotDirFor())
+	var err error
 	defer func() {
 		if t.Failed() {
 			t.Logf("its snapshot: %v", err)
@@ -112,6 +103,22 @@ func (n *lostRead) readsOn(t *testing.T, beside ...string) {
 	}
 	s.publishPositions(t.Context())
 	stopNode(e, back)
+}
+
+// donatesTo is a snapshotter of s's rows into dir that counts one other node.
+func donatesTo(t *testing.T, s *stateLog, dir string) *statelog.Snapshotter {
+	t.Helper()
+	domains := make([]statelog.Registered, 0)
+	for _, r := range s.registered() {
+		domains = append(domains, r)
+	}
+	snap, err := statelog.NewSnapshotter(statelog.SnapshotDeps{Domains: domains, File: s.estate(), Dir: dir, NodeID: s.nodeID,
+		EngineVersion: "v0.0.0-test", Interval: 24 * time.Hour,
+		Recipients: func(context.Context) (int, error) { return 1, nil }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return snap
 }
 
 // endsInABarrier is one linearizable read of a log, whose barrier is then the last record there: so ends every log that
