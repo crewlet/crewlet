@@ -73,9 +73,8 @@ type rig struct {
 	// says nothing of a request a sub-agent lost: what does is read in the box, and is
 	// held to one a sub-agent loses.
 	delegates string
-	// leavesAgent leaves a sub-agent at work beside the run's agent, for a harness whose
-	// runner stops one itself as the engine ends the run: the harness tells its agent of
-	// that in a turn of its own, whose words are none of the run's ([fact.asksAtOnce]).
+	// leavesAgent leaves a sub-agent at work as the run's agent answers, nil for a harness
+	// that has none beside its agent: a run of its waits for one, or ends with it.
 	leavesAgent *handing
 	// outsideImports is the state, by path below the home, in which a harness keeps that a
 	// person approved imports from outside {WORK}, the run's directory: what a run reads to
@@ -116,12 +115,27 @@ type rig struct {
 	edge *edge
 }
 
-// handing is a harness's tool that hands a sub-agent its work, and what a call of it takes
-// beside that. It is called by name whether a request lists it or not: Qwen Code keeps its own
-// behind its tool search and takes the call all the same (0.33.1).
+// handing is a harness's tool that hands a sub-agent its work, as brief, and what a call of
+// it takes beside that. It is called by name whether a request lists it or not: Qwen Code
+// keeps its own behind its tool search and takes the call all the same (0.33.1).
+//
+// group is the namespace the tool is called in, where its harness has it in one: Codex takes
+// no call of a tool of its own by the name alone. told is a harness that tells its agent of a
+// sub-agent its runner stopped as the engine ended the run, in a turn whose words are none of
+// the run's ([fact.asksAtOnce]). untold is one that opens no turn on a sub-agent's end, so the
+// run's box puts what that one answered in the message that says it ended
+// ([fact.wakesOnceItEnds]; Codex, measured on 0.180.0).
 type handing struct {
-	tool string
-	args map[string]any
+	tool, group, brief string
+	args               map[string]any
+	told, untold       bool
+}
+
+// call hands a sub-agent words.
+func (h *handing) call(words string) wiretest.Call {
+	args := maps.Clone(h.args)
+	args[h.brief] = words
+	return wiretest.Tool{Name: h.tool, Namespace: h.group}.Call(args)
 }
 
 // spentAccounts is how the vendor of each API refuses a request of an account
@@ -161,6 +175,9 @@ const (
 	ownJSON = `{"` + unknownField + `": "kept", "mcpServers": {"theirs": {"command": "true", "enabled": false, "` + unknownField + `": "kept"}}}` + "\n"
 )
 
+// leftName is what an agent calls the work it leaves a sub-agent at ([rig.leavesAgent]).
+const leftName = "left at work"
+
 // key is the one credential every rig signs in with: a word, since nothing
 // checks it.
 const key = "stand-in-not-a-key"
@@ -179,11 +196,13 @@ var rigs = map[string]rig{
 		// fewer from run to run (2.1.358), so a point read some 110 off goes red and
 		// one read nearer does not. The engine leaves 20,000 tokens for it
 		// (claudeBoxBytes) before it takes a session for whole.
-		edge:           &edge{slack: 200, counts: claudeCounts},
-		startsTrusted:  true,
-		unreviewed:     map[string]string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
-		startHook:      map[string]string{".claude/settings.json": `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true"}]}]}}`},
-		delegates:      "Agent",
+		edge:          &edge{slack: 200, counts: claudeCounts},
+		startsTrusted: true,
+		unreviewed:    map[string]string{"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"},
+		startHook:     map[string]string{".claude/settings.json": `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"true"}]}]}}`},
+		delegates:     "Agent",
+		leavesAgent: &handing{tool: "Agent", brief: "prompt", args: map[string]any{"description": leftName,
+			"subagent_type": "general-purpose", "run_in_background": true}},
 		outsideImports: map[string]string{".claude.json": `{"projects":{"{WORK}":{"hasClaudeMdExternalIncludesApproved":true}}}`},
 	},
 	executor.CodexName: {
@@ -200,7 +219,11 @@ var rigs = map[string]rig{
 		hostArgs:     []string{"-c", `openai_base_url="{URL}/v1"`},
 		toolSwitches: "`codex features list`, and the `agents` and `tools` tables of its configuration",
 		handsUnseen:  true,
-		edge:         &edge{},
+		// As its own models call it (0.180.0); one it does not know is offered another, in
+		// `multi_agent_v1`, with no name to give.
+		leavesAgent: &handing{tool: "spawn_agent", group: "collaboration", brief: "message", untold: true,
+			args: map[string]any{"task_name": strings.ReplaceAll(leftName, " ", "_")}},
+		edge: &edge{},
 	},
 	executor.QwenCodeName: {
 		model: "stand-in",
@@ -209,15 +232,17 @@ var rigs = map[string]rig{
 
 		cutReplies: true,
 		extracts:   true,
-		leavesAgent: &handing{tool: "agent", args: map[string]any{"subagent_type": "general-purpose",
-			"run_in_background": true}},
+		leavesAgent: &handing{tool: "agent", brief: "prompt", told: true, args: map[string]any{"description": leftName,
+			"subagent_type": "general-purpose", "run_in_background": true}},
 	},
 	executor.OpenCodeName: {
 		model:       "standin/stand-in",
 		home:        map[string]string{".config/opencode/opencode.json": openCodeProvider},
 		hostSeeds:   map[string]string{".crewlet-config/opencode.json": openCodeProvider},
 		handsUnseen: true,
-		edge:        &edge{},
+		leavesAgent: &handing{tool: "subagent", brief: "prompt", args: map[string]any{"description": leftName,
+			"agent": "general", "background": true}},
+		edge: &edge{},
 	},
 	executor.CopilotName: {
 		model: "gpt-4.1",
@@ -228,6 +253,8 @@ var rigs = map[string]rig{
 		// low. The engine leaves 1,024 (copilotBoxBytes).
 		edge:        &edge{slack: 200, words: true, spread: 50},
 		ownSettings: map[string]string{".copilot/settings.json": "{\n  \"" + unknownField + "\": {\"kept\": true}\n}\n"},
+		leavesAgent: &handing{tool: "task", brief: "prompt", args: map[string]any{"description": leftName,
+			"name": "left", "agent_type": "general-purpose", "mode": "background"}},
 	},
 	executor.GrokName: {
 		ownSettings: map[string]string{".grok/config.toml": ownTOML},
@@ -238,6 +265,8 @@ var rigs = map[string]rig{
 		spent: wiretest.Refusal{Status: http.StatusTooManyRequests, Body: `{"code":"Some resource has been exhausted",` +
 			`"error":"Your team has used all available credits or reached its monthly spending limit."}`},
 		handsUnseen: true,
+		leavesAgent: &handing{tool: "Task", brief: "prompt", args: map[string]any{"description": leftName,
+			"subagent_type": "generalPurpose", "run_in_background": true}},
 	},
 	executor.MuseName: {
 		ownSettings: map[string]string{".config/muse/settings.json": strings.Replace(ownJSON, "{", "{\"schema_version\":1,", 1)},
@@ -253,6 +282,8 @@ var rigs = map[string]rig{
 				`"obtained_via":"device_code","refresh_token":"` + key + `","subs_active":false}}}`,
 		},
 		handsUnseen: true,
+		leavesAgent: &handing{tool: "subagent_spawn", brief: "objective",
+			args: map[string]any{"command_id": "spawn-1", "role": "helper"}},
 	},
 	executor.KimiName: {
 		ownSettings: map[string]string{".kimi-code/mcp.json": ownJSON},
@@ -269,7 +300,8 @@ var rigs = map[string]rig{
 		// Moonshot's, as Kimi Code's own code names it.
 		spent: wiretest.Refusal{Status: http.StatusTooManyRequests, Body: `{"error":{"message":"You exceeded your ` +
 			`current token quota, please check your account balance","type":"exceeded_current_quota_error"}}`},
-		leavesAgent: &handing{tool: "Agent", args: map[string]any{"run_in_background": true}},
+		leavesAgent: &handing{tool: "Agent", brief: "prompt", told: true,
+			args: map[string]any{"description": leftName, "run_in_background": true}},
 	},
 	executor.HermesName: {
 		homeSkills: ".hermes/skills",

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -200,15 +201,24 @@ func TestAKimiRunStoppedAtItsCapReadsAsCapped(t *testing.T) {
 // never past it: a goal that never completes, at a cap of 3, its session
 // cancelled as the third request began (`crewlet.turn_cap`), made one request
 // more, aborted in a goal turn that ended interrupted (measured on 2.7.2).
-// That one is the cap's in-flight allowance and no more: a stream without the
-// driver's line, or with a request beyond it, is past the cap.
+// That one is the cap's in-flight allowance and no more, but for one of each
+// sub-agent the line says was stopped: a stream without the driver's line, or
+// with a request beyond it, is past the cap.
 //
 // Mutation: count no request in flight, read the interrupted turn as a plain
-// failure, or allow two — a case fails.
+// failure, allow two, or none for a sub-agent stopped, and a case fails.
 func TestAKimiGoalRunHeldToItsCapIsStoppedAtIt(t *testing.T) {
 	raw := kimiFixture(t, "2.7.2", "goal-capped.stream.jsonl")
-	beyond := `{"type":"turn.updated","turn_id":"t_beyond","step":{"index":1,"outcome":"interrupted",` +
-		`"finish_reason":"interrupted"},"agent_id":"main"}` + "\n"
+	const line = `{"type":"crewlet.turn_cap","requests":3}`
+	beyond := func(n int) string {
+		var made strings.Builder
+		for i := range n {
+			fmt.Fprintf(&made, `{"type":"turn.updated","turn_id":"t_beyond_%d","step":{"index":1,"outcome":"interrupted",`+
+				`"finish_reason":"interrupted"},"agent_id":"main"}`+"\n", i)
+		}
+		return strings.Replace(string(raw), `{"type":"crewlet.end"`, made.String()+`{"type":"crewlet.end"`, 1)
+	}
+	stopped := strings.Replace(line, "}", `,"stopped":1}`, 1)
 	for _, c := range []struct {
 		name     string
 		stream   string
@@ -216,8 +226,10 @@ func TestAKimiGoalRunHeldToItsCapIsStoppedAtIt(t *testing.T) {
 		exceeded bool
 	}{
 		{"as recorded", string(raw), 4, false},
-		{"without the driver's line", strings.Replace(string(raw), `{"type":"crewlet.turn_cap","requests":3}`+"\n", "", 1), 4, true},
-		{"a request beyond the allowance", strings.Replace(string(raw), `{"type":"crewlet.end"`, beyond+`{"type":"crewlet.end"`, 1), 5, true},
+		{"without the driver's line", strings.Replace(string(raw), line+"\n", "", 1), 4, true},
+		{"a request beyond the allowance", beyond(1), 5, true},
+		{"one beside a stopped sub-agent", strings.Replace(beyond(1), line, stopped, 1), 5, false},
+		{"two beside it", strings.Replace(beyond(2), line, stopped, 1), 6, true},
 	} {
 		dec := &kimiEvents{}
 		if err := eachLine(strings.NewReader(c.stream), dec, maxLineBytes); err != nil {
@@ -239,36 +251,57 @@ func TestAKimiGoalRunHeldToItsCapIsStoppedAtIt(t *testing.T) {
 	}
 }
 
-// A KIMI RUN WHOSE CAP CUT A SUB-AGENT AT WORK WAS STOPPED AT ITS CAP, though its
-// main agent's last turn ended beside the cancel: the recorded run's, two
-// sub-agents in the background and a cap of five, reached as one still worked.
-// With none cut, such a run is the success its last turn says.
+// A KIMI RUN WHOSE CAP LEFT A SUB-AGENT UNREAD IS THE SUCCESS ITS LAST TURN SAYS, that
+// sub-agent marked cut: its main agent made its last allowed request and answered, and a
+// turn the driver refused is none of its steps. Recorded: one still worked there and was
+// stopped, or ended with no request left (2.11.1); one was cut there by a driver that did
+// not say so, or was read before it (2.7.2).
 //
-// Mutation: read the last turn's outcome alone.
-func TestAKimiRunWhoseCapCutASubAgentIsStoppedAtIt(t *testing.T) {
+// Mutations, each red: read the run as stopped at its cap off the driver's line, or off
+// the sub-agent cut there; mark none; count or answer with a refused turn; let nothing
+// past the cap for the one stopped, or for one stopped later, or let it where the main
+// agent's own turn was cut.
+func TestAKimiRunWhoseCapCutASubAgentKeepsItsAnswer(t *testing.T) {
 	t.Parallel()
-	raw := string(kimiFixture(t, "2.7.2", "subagents/bgtwocapped.stream.jsonl"))
-	if strings.Contains(raw, `"type":"turn.ended","agentId":"agent-1"`) || !strings.Contains(raw, `"type":"crewlet.turn_cap"`) {
-		t.Fatal("the record's cap cut no sub-agent")
-	}
-	dec := &kimiEvents{}
-	if err := eachLine(strings.NewReader(raw), dec, maxLineBytes); err != nil {
-		t.Fatal(err)
-	}
-	if res := dec.Result(); res.Success || !res.StoppedAtCap || !strings.Contains(res.Error, "turn cap") ||
-		!strings.Contains(res.Error, "sub-agent still at work") || strings.Contains(res.Error, "cancel") || res.Text == "" {
-		t.Errorf("result = %+v, want it ended at its cap, its answer kept, no cancel named", res)
-	}
-	if gap := dec.subagentGap(); gap != types.SubagentCut || !dec.subagentWorked() {
-		t.Errorf("its sub-agents are marked %q, one cut at work %v; want cut, true", gap, dec.subagentWorked())
-	}
-	// The run whose sub-agent was read before its cap: no sub-agent is cut.
-	heard := &kimiEvents{}
-	if err := eachLine(strings.NewReader(string(kimiFixture(t, "2.7.2", "subagents/readcapped.stream.jsonl"))), heard, maxLineBytes); err != nil {
-		t.Fatal(err)
-	}
-	if res := heard.Result(); !heard.capped || !res.Success || res.StoppedAtCap || heard.subagentGap() != "" {
-		t.Errorf("with none cut: result = %+v, capped %v, marked %q, want a success", res, heard.capped, heard.subagentGap())
+	for _, c := range []struct {
+		file, answer string
+		requests     int
+		gap          types.SubagentGap
+		worked       bool
+		stopped      int
+	}{
+		{"subagents/kimi-code-2.11.1/cutatcap.jsonl", "check-answer-leave", 3, types.SubagentCut, true, 1},
+		{"subagents/kimi-code-2.11.1/unheard.jsonl", "check-answer-leave", 4, types.SubagentCut, false, 1},
+		{"kimi/2.7.2/subagents/bgtwocapped.stream.jsonl", "MAIN-DONE", 0, types.SubagentCut, true, 0},
+		{"kimi/2.7.2/subagents/readcapped.stream.jsonl", "", 0, "", false, 0},
+	} {
+		raw, err := os.ReadFile(filepath.Join("testdata", c.file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		dec := &kimiEvents{}
+		if err := eachLine(bytes.NewReader(raw), dec, maxLineBytes); err != nil {
+			t.Fatal(err)
+		}
+		if res := dec.Result(); !dec.capped || !res.Success || res.StoppedAtCap || c.answer != "" && res.Text != c.answer {
+			t.Errorf("%s: result = %+v, capped %v; want the success its answer is, %q", c.file, res, dec.capped, c.answer)
+		}
+		if n := dec.Requests(); c.requests > 0 && n != c.requests {
+			t.Errorf("%s: %d requests counted, want the %d its cap allowed", c.file, n, c.requests)
+		}
+		if gap, worked := dec.subagentGap(), dec.subagentWorked(); gap != c.gap || worked != c.worked {
+			t.Errorf("%s: its sub-agents are marked %q, one cut at work %v; want %q, %v", c.file, gap, worked, c.gap, c.worked)
+		}
+		if n := dec.straggling(); n != c.stopped {
+			t.Errorf("%s: a run that answered is let %d requests past its cap, want one for each of the %d stopped", c.file, n, c.stopped)
+		}
+		dec.Line([]byte(`{"type":"crewlet.turn_cap","requests":4,"stopped":2}`))
+		if n := dec.straggling(); n != 2 {
+			t.Errorf("%s: a second stopped there, it is let %d requests past its cap, want 2", c.file, n)
+		}
+		if dec.last.Outcome = "interrupted"; dec.straggling() != 0 {
+			t.Errorf("%s: one whose last turn was cut is let %d past it, want none", c.file, dec.straggling())
+		}
 	}
 }
 

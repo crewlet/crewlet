@@ -170,6 +170,7 @@ func TestAnAntigravityRestNamesWhatRanAndWhatFailed(t *testing.T) {
 	t.Parallel()
 	const failure = "generating and executing: Error 400, Message: STANDIN-REFUSED the request, Status: INVALID_ARGUMENT, Details: []"
 	const said, hooked = `"terminationReason":"NO_TOOL_CALL"`, `"terminationReason":"TERMINAL_CUSTOM_HOOK"`
+	const refused = "crewlet: the run is over, with only background shells left" // the words it was recorded on
 	first, second := "2 while :; do date +%s >> $HOME/beat; sleep 1; done",
 		`4 trap '' TERM; echo "quoted"; while :; do date +%s >> $HOME/beat; sleep 1; done`
 	for name, tc := range map[string]struct {
@@ -184,7 +185,7 @@ func TestAnAntigravityRestNamesWhatRanAndWhatFailed(t *testing.T) {
 		"one's end waiting":        {"background.stop.json", agyStepsAtRest, said, []string{"4"}, "", []string{first}},
 		"once they ended":          {"background.stop.json", -1, said, nil, "", nil},
 		"a rest that failed":       {"background-failed.stop.json", -1, said, nil, failure, nil},
-		"a turn a hook ended":      {"background.stop.json", -1, hooked, nil, executor.AgyOverWords, nil},
+		"a turn a hook ended":      {"background.stop.json", -1, hooked, nil, refused, nil},
 		"a hook's, saying nothing": {"background.stop.json", agyStepsAtRest, hooked, nil, "", []string{first, second}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -311,20 +312,21 @@ func TestAnAntigravityRestPastTheEndTakesNothing(t *testing.T) {
 }
 
 // agyStandIn is a harness that does as 1.5.30 does over the commands it is given:
-// each in a process group of its own, a step of its transcript for each, its
-// Stop run as its agent comes to rest, its next request asked for once a command
-// that handled its signal ends, and its own end once none runs. One that wakes has a
-// message waiting for its agent as its Stop returns, which it opens a turn on; one that
-// stays had a turn fail with one waiting, and leaves on a signal alone.
+// each in a process group of its own, and so its hooks, a step of its transcript for
+// each, its Stop run as its agent comes to rest, its next request asked for once a
+// command that handled its signal ends, and made where that hook did not end by itself,
+// and its own end once none runs. One that wakes has a message waiting for its agent as
+// its Stop returns, which it opens a turn on; one that stays had a turn fail with one
+// waiting, and leaves on a signal alone.
 const agyStandIn = `
 const { spawn, spawnSync } = require("child_process"), fs = require("fs")
 const c = JSON.parse(fs.readFileSync(process.argv[2], "utf8")), step = (o) => fs.appendFileSync(c.transcript, JSON.stringify(o) + "\n")
 let left = 0, asked
 const leave = () => { if (left === 0 && !asked && !c.stays) process.exit(0) }
 const ask = () => {
-  asked = spawn("sh", ["-c", c.asks], { stdio: ["ignore", "pipe", "inherit"] })
+  asked = spawn("sh", ["-c", c.asks], { detached: true, stdio: ["ignore", "pipe", "inherit"] })
   asked.stdout.on("data", (d) => console.log("answered " + d + " with " + left + " left"))
-  asked.on("close", () => { asked = undefined; leave() })
+  asked.on("close", (code) => { if (code !== 0) console.log("made a request"); asked = undefined; leave() })
 }
 if (c.stays) {
   process.on("SIGINT", () => { console.log("interrupted"); process.exit(1) })
@@ -383,7 +385,8 @@ type agyEnd struct {
 // open a turn as its Stop hook returns: it is refused once the script has ended the run,
 // which so ends on its answer, agy leaving by itself.
 //
-// Mutations, each red: end the run over a command left alone; answer before the stop.
+// Mutations, each red: end the run over a command left alone; answer before the stop; end
+// the hook that waits for the stop as one of the agent's commands.
 func TestAnEndedAntigravityRunGetsNoFurtherRequest(t *testing.T) {
 	t.Parallel()
 	forEachShell(t, func(t *testing.T, sh boxShell) {

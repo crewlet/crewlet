@@ -30,11 +30,14 @@ func agyOverStream(result string, over bool, failed string) string {
 // A RUN ENDED OVER ITS SHELLS SUCCEEDS WITH ITS ANSWER AND ALL IT SPENT, and
 // names them, however agy was had to leave; one interrupted, which may leave a
 // request out, says its spend is short. The same end unasked is a failure, and so is
-// that of a run its cap had stopped, by the words the script names.
+// that of a run its cap had stopped, by the words the script names. A turn the run's own
+// hook refused, its agent having answered, says nothing of how it went, on its stream or
+// by the script's word.
 //
 // Mutations, each red: read the stop's words, or an interrupt, as the run's own;
 // clear a failure of the run's own with them, or take them for it where the
-// script names it; name no shell; drop the gap.
+// script names it; name no shell; drop the gap; read a refused turn as a failure, or
+// write its words into the transcript.
 func TestAnAntigravityRunEndedOverItsShellsKeepsItsAnswer(t *testing.T) {
 	t.Parallel()
 	result := func(status, err, finished string) string {
@@ -49,15 +52,17 @@ func TestAnAntigravityRunEndedOverItsShellsKeepsItsAnswer(t *testing.T) {
 		gap     types.SpendGap
 	}{
 		"left by itself":                    {result("SUCCESS", "", ""), "", true, true, "", ""},
-		"stopped at a request":              {result("ERROR", agyOverWords, ""), "", true, true, "", ""},
+		"stopped at a request":              {result("ERROR", overWords, ""), "", true, true, "", ""},
 		"interrupted":                       {result("ERROR", "interrupted", agyInterrupted), "", true, true, "", types.SpendCut},
 		"failed, then interrupted":          {result("ERROR", "interrupted", agyInterrupted), "Error 400", true, false, "Error 400", types.SpendCut},
-		"failed, then stopped at a request": {result("ERROR", agyOverWords, ""), "Error 400", true, false, "Error 400", ""},
+		"failed, then stopped at a request": {result("ERROR", overWords, ""), "Error 400", true, false, "Error 400", ""},
 		"its own failure, interrupted":      {result("ERROR", "Error 500", agyInterrupted), "", true, false, "Error 500", types.SpendCut},
 		"a failure of its own":              {result("ERROR", "Error 500", ""), "Error 500", true, false, "Error 500", ""},
-		"at its cap, stopped at a request":  {result("ERROR", agyOverWords, ""), agyCapWords, true, false, "turn cap", ""},
+		"at its cap, stopped at a request":  {result("ERROR", overWords, ""), agyCapWords, true, false, "turn cap", ""},
 		"at its cap, then interrupted":      {result("ERROR", "interrupted", agyInterrupted), agyCapWords, true, false, "turn cap", types.SpendCut},
 		"not ended by us":                   {result("ERROR", "interrupted", agyInterrupted), "", false, false, "interrupted", types.SpendCut},
+		"its last turn refused":             {result("ERROR", overWords, ""), "", false, true, "", ""},
+		"refused, then interrupted":         {result("ERROR", "interrupted", agyInterrupted), overWords, true, true, "", types.SpendCut},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -66,6 +71,9 @@ func TestAnAntigravityRunEndedOverItsShellsKeepsItsAnswer(t *testing.T) {
 			if res.Success != tc.success || res.Text != "MAIN-DONE" || res.Turns != 2 || res.InputTokens != 69711+300+70710+301 {
 				t.Errorf("success %v (%s), answer %q, %d requests, %d input tokens; want success %v, MAIN-DONE, both requests whole",
 					res.Success, res.Error, res.Text, res.Turns, res.InputTokens, tc.success)
+			}
+			if strings.Contains(res.Transcript, overWords) {
+				t.Errorf("the run's transcript holds the stop's words:\n%s", res.Transcript)
 			}
 			if tc.failure != "" && !strings.Contains(res.Error, tc.failure) || res.StoppedAtCap != (tc.failed == agyCapWords) {
 				t.Errorf("the run failed with %q, at its cap %v, want %q", res.Error, res.StoppedAtCap, tc.failure)
@@ -98,7 +106,7 @@ func TestAntigravitysOverAnswerCarriesTheWordsItsReaderKnows(t *testing.T) {
 		Behavior string `json:"terminationBehavior"`
 	}
 	if err := json.Unmarshal([]byte(agyOverAnswer), &got); err != nil || got.Behavior != "terminate" ||
-		len(got.Steps) != 1 || got.Steps[0].Error.Message != agyOverWords {
+		len(got.Steps) != 1 || got.Steps[0].Error.Message != overWords {
 		t.Errorf("the answer is %s (%v)", agyOverAnswer, err)
 	}
 }

@@ -113,8 +113,14 @@ func each(n int, format string) string {
 // clean exit, from a job its launch handed turnCap.
 func collectCapped(t *testing.T, h executor.Harness, stream string, turnCap int) sandbox.Result {
 	t.Helper()
+	return collectHanded(t, h, stream, sandbox.RunHandle{TurnCap: turnCap})
+}
+
+// collectHanded is [collectCapped] of the job handle names.
+func collectHanded(t *testing.T, h executor.Harness, stream string, handle sandbox.RunHandle) sandbox.Result {
+	t.Helper()
 	runner, b := reportedRun(t, h, stream)
-	res, err := runner.Collect(t.Context(), b, sandbox.RunHandle{TurnCap: turnCap}, queue.NewAnswerBudget(nil))
+	res, err := runner.Collect(t.Context(), b, handle, queue.NewAnswerBudget(nil))
 	if err != nil {
 		t.Fatalf("Collect: %v", err)
 	}
@@ -249,6 +255,72 @@ func TestARunPastItsTurnCapNeverCollectsAsASuccess(t *testing.T) {
 					made, made-1, res.Success, res.TurnCapExceeded, res.RoundCapped, res.Error, want)
 			}
 		})
+	}
+}
+
+// WHAT A RUN ASKED AS IT WAS STOPPED COSTS IT NO ANSWER, for every runner: its box was
+// told to end once its agent had answered within the cap, a sub-agent still at work.
+// A request more than that end lets through is past the cap, as any run's is.
+//
+// Mutations, each red: judge it on its cap alone; let any number through; say it was
+// stopped at its cap.
+func TestARunToldToEndKeepsItsAnswerPastItsCap(t *testing.T) {
+	t.Parallel()
+	const made = 5
+	for _, h := range executor.Registered() {
+		t.Run(h.Name(), func(t *testing.T) {
+			t.Parallel()
+			stream := requestStreams[h.Name()](made)
+			res := collectHanded(t, h, stream, sandbox.RunHandle{TurnCap: made - 2, Straggling: 2})
+			if !res.Success || res.TurnCapExceeded || res.RoundCapped || res.StoppedAtCap {
+				t.Errorf("%d requests, two past its cap: success %v, exceeded %v, capped %v, stopped %v (%s); want the "+
+					"success it reported", made, res.Success, res.TurnCapExceeded, res.RoundCapped, res.StoppedAtCap, res.Error)
+			}
+			res = collectHanded(t, h, stream, sandbox.RunHandle{TurnCap: made - 3, Straggling: 2})
+			if res.Success || !res.TurnCapExceeded {
+				t.Errorf("%d requests, three past its cap: success %v, exceeded %v; want it past its cap", made, res.Success,
+					res.TurnCapExceeded)
+			}
+		})
+	}
+}
+
+// A KIMI RUN KEEPS ITS ANSWER WHERE A SUB-AGENT ITS DRIVER STOPPED AT THE CAP HAD BEGUN
+// ONE REQUEST MORE: the main agent's last allowed one was still being answered as the
+// stop went out. The recorded run, two sub-agents in the background and one at work at
+// the end, held to a cap one short of its count, its driver's line naming that one.
+//
+// Mutations, each red: drop what the line says of it; let two through; let one through
+// where the main agent's last turn was cut.
+func TestAKimiRunKeepsItsAnswerPastItsStoppedSubAgentsRequest(t *testing.T) {
+	t.Parallel()
+	raw := capFixture(t, "kimi", "2.7.2", "subagents/bgtwocapped.stream.jsonl")
+	line := regexp.MustCompile(`(?m)^\{"type":"crewlet\.turn_cap"[^\n]*$`)
+	made := decoded(executor.Kimi{}, raw).Requests()
+	named := line.ReplaceAllString(raw, fmt.Sprintf(`{"type":"crewlet.turn_cap","requests":%d,"stopped":1}`, made-1))
+	if named == raw {
+		t.Fatal("the premise: the recorded run holds no driver's line")
+	}
+	const ends = `},"outcome":"completed","ended_at"`
+	last := strings.LastIndex(named, ends)
+	cut := named[:last] + `},"outcome":"interrupted","ended_at"` + named[last+len(ends):]
+	for _, c := range []struct {
+		name     string
+		stream   string
+		cap      int
+		success  bool
+		exceeded bool
+	}{
+		{"one past its cap", named, made - 1, true, false},
+		{"two past it", named, made - 2, false, true},
+		{"its line naming none", raw, made - 1, false, true},
+		{"its last turn cut", cut, made - 1, false, false},
+	} {
+		res := collectCapped(t, executor.Kimi{}, c.stream, c.cap)
+		if res.Success != c.success || res.TurnCapExceeded != c.exceeded {
+			t.Errorf("%s: success %v, exceeded %v (%s); want %v, %v", c.name, res.Success, res.TurnCapExceeded, res.Error,
+				c.success, c.exceeded)
+		}
 	}
 }
 
@@ -484,7 +556,7 @@ var capStopSites = []capStopSite{
 			`"error":{"code":"loop.max_steps_exceeded","message":"maxSteps=4"},"steps":[]}`, 1)
 	}},
 	{"Kimi's driver", executor.Kimi{}, func(t *testing.T) string {
-		return capFixture(t, "kimi", "2.7.2", "subagents/bgtwocapped.stream.jsonl")
+		return capFixture(t, "kimi", "2.7.2", "goal-capped.stream.jsonl")
 	}},
 }
 
@@ -547,18 +619,21 @@ func TestEveryRunItsEnforcerStoppedStaysStoppedPastItsCap(t *testing.T) {
 }
 
 // A KIMI RUN IS STOPPED AT ITS CAP BY ITS DRIVER'S OWN LINE ALONE: the recorded
-// run's, two sub-agents in the background and a cap of five, held to a cap two
-// short of its count, collected before the engine's watch ends it, fails as
-// past its cap with its stop said and its cut sub-agent marked. Without the
-// driver's `crewlet.turn_cap` line the old verdict stands, and that line's
-// words inside the model's output (an answer, a tool's result, a delta) are no
-// stop.
+// run's, two sub-agents in the background and a cap of five, its last turn made to
+// end cut, held to a cap two short of its count, collected before the engine's
+// watch ends it, fails as past its cap with its stop said and its cut sub-agent
+// marked. Without the driver's `crewlet.turn_cap` line the old verdict stands, and
+// that line's words inside the model's output (an answer, a tool's result, a delta)
+// are no stop.
 //
 // Mutation: read the stop off the words wherever they appear, or keep it off a
 // run without the line, and a case goes red.
 func TestAKimiRunIsStoppedAtItsCapByItsDriversLineAlone(t *testing.T) {
 	t.Parallel()
 	raw := capFixture(t, "kimi", "2.7.2", "subagents/bgtwocapped.stream.jsonl")
+	const ends = `},"outcome":"completed","ended_at"`
+	last := strings.LastIndex(raw, ends)
+	raw = raw[:last] + `},"outcome":"interrupted","ended_at"` + raw[last+len(ends):]
 	line := regexp.MustCompile(`(?m)^\{"type":"crewlet\.turn_cap"[^\n]*\n`)
 	if len(line.FindAllString(raw, -1)) != 1 {
 		t.Fatal("the premise: the recorded run holds no driver's line, or several")

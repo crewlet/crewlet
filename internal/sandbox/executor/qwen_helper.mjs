@@ -84,7 +84,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import { boundedName, dated, holdThrough, turnOpenings, unheardClock } from "./hold_client.mjs"
+import { boundedName, dated, holdThrough, toldSteps, turnOpenings, unheardClock } from "./hold_client.mjs"
 
 // framing is what Qwen Code puts before a drained message, in the request and
 // in its record (measured on 0.28.4).
@@ -136,9 +136,11 @@ const holdKinds = new Map([["agent", "subagent"], ["shell", "shell"], ["monitor"
 // change as well, so the interval bounds only how long a missed change keeps a
 // note at the gate: 0.28.4 clamps it to 5-60 s, and its floor costs a line
 // each 5 s. heartbeatCategories is what the beat holds, as measured; the gate
-// reads its notification and session holds.
+// reads its notification and session holds. A wakeup merely PENDING is a session
+// hold too, pendingWakeup, on 0.33.1 and 0.34.0 and not on 0.28.4 (measured).
 const heartbeatMs = 5_000
 const heartbeatCategories = ["agent", "notification", "shell", "session", "workflow", "tool"]
+const pendingWakeup = "loop-wakeup"
 
 // holdEndBoundMs bounds how long a run the engine ended waits for the turns
 // Qwen Code opens to tell of each sub-agent it stopped to START; a turn begun runs
@@ -375,8 +377,8 @@ class Host {
     // the newest note of the engine's whose turn ended; sending is the note
     // under way, until its turn ends; beat the newest heartbeat; cronTurn
     // whether a cron fire's turn began since the last beat at rest; gated
-    // wakes a note waiting at the gate; requests counts the run's requests
-    // as the runner does.
+    // wakes a note waiting at the gate; requests counts the requests of every
+    // agent of the run's as each ends (counted).
     this.hold = null
     this.holdOver = null
     this.holdAsked = false
@@ -392,6 +394,10 @@ class Host {
     this.cronTurn = false
     this.gated = () => {}
     this.requests = 0
+    // answered resolves once Qwen Code answered the newest prompt of the run's (fires);
+    // over is whether the run is, but for what memory still saves of it.
+    this.answered = Promise.resolve()
+    this.over = false
     // blocked is the prompt of the run's a hook kept from the model, once one
     // did (hooked); shown whether a request of the brief's turn has started,
     // and briefOver whether a fire's turn began after it (hooked); hookEnded
@@ -480,6 +486,7 @@ class Host {
     const briefed = ended?.result?.stopReason
     const goes = briefed === "end_turn" && this.blocked === null
     const shells = this.config.hold && goes ? await this.holdSettle(session) : await this.settle(session, goes)
+    this.over = true
     if (briefed === "end_turn") {
       if (this.stopping) ended = { result: { stopReason: "cancelled" } }
       else if (this.outputClosed) ended = { error: { message: "Qwen Code closed its output with subagents at work" } }
@@ -704,7 +711,8 @@ class Host {
   // settle waits, where wait is set, for every subagent the turn left in the
   // background, and answers the shells and monitors still running as the run
   // ends, which end with it. Each is done once its task is and the main agent was told of it
-  // (told); one the main agent stopped is told of nowhere (measured on 0.28.4).
+  // (told); one the main agent stopped is told of nowhere (measured on 0.28.4),
+  // nor is one that ended with too few steps left to hear it in (takesTurns).
   // A shell may never end, so none is waited for.
   async settle(session, wait) {
     this.settling = wait
@@ -720,8 +728,7 @@ class Host {
         break
       }
       shells = endsWithRunOf(tasks)
-      const held = tasks.some((t) => t?.kind === "agent" && t.isBackgrounded === true && (!taskOver.has(t.status) ||
-        (taskTold.has(t.status) && (this.untold.has(t.toolUseId) || this.untold.has(t.id)))))
+      const held = tasks.some((t) => t?.kind === "agent" && t.isBackgrounded === true && !taskOver.has(t.status)) || this.owes(tasks)
       if (!wait || (reply && !held && this.turns.size === 0 && asked === this.turned)) break
       await this.pause(taskPollMs)
     }
@@ -761,15 +768,14 @@ class Host {
       const tasks = Array.isArray(reply?.result?.tasks) ? reply.result.tasks : []
       shells = endsWithRunOf(tasks)
       this.listed = tasks.filter((t) => holdKinds.has(t?.kind) && !taskOver.has(t.status) && String(t.id ?? "") !== "")
-      this.owed = tasks.some((t) => t?.kind === "agent" && t.isBackgrounded === true && taskTold.has(t.status) &&
-        (this.untold.has(t.toolUseId) || this.untold.has(t.id)))
-      if (this.inbox.held.length > 0 && this.sending === null && this.holdOver === null) this.personSay(session)
+      this.owed = this.owes(tasks)
+      if (this.inbox.held.length > 0 && this.sending === null && this.holdOver === null && this.stepsLeft() > 0) this.personSay(session)
       this.holdTell()
       if (this.holdOver !== null) {
         // WHAT FOLLOWS IS TEARDOWN: the turn telling of a sub-agent the stop
         // ends carries none of the run's work on, nor its answer (afterEnd).
         this.endedIn = String(this.turnPrompt ?? "")
-        this.out({ type: "crewlet_qwen_engine_end" })
+        this.out({ type: "crewlet_qwen_stands" })
         await this.holdStop(session)
         break
       }
@@ -784,6 +790,29 @@ class Host {
     return this.stopping ? [] : shells
   }
 
+  // owes is whether a sub-agent of tasks' ended that its main agent is still to be told
+  // of, in a turn of Qwen Code's own: none where the run takes none.
+  owes(tasks) {
+    return this.takesTurns() && tasks.some((t) => t?.kind === "agent" && t.isBackgrounded === true && taskTold.has(t.status) &&
+      (this.untold.has(t.toolUseId) || this.untold.has(t.id)))
+  }
+
+  // stepsLeft is what the run's cap leaves for every agent of its, Infinity with no cap.
+  stepsLeft() {
+    const cap = this.config.turnCap ?? 0
+    return cap > 0 ? Math.max(0, cap - this.requests) : Infinity
+  }
+
+  // takesTurns is whether the run takes a turn Qwen Code opens itself, on work that ended
+  // or a scheduled prompt: not once it is over, nor, for good, once its cap leaves fewer
+  // than toldSteps. SUCH A TURN WOULD REPLACE WHAT THE AGENT ANSWERED, or end the run at
+  // its cap, so none is let begin and none waited for: a notice's is refused (message)
+  // and a scheduled prompt's cancelled (fires). The stream's reader marks the sub-agent
+  // whose end went unheard so (qwenstream.go).
+  takesTurns() {
+    return !this.over && this.stepsLeft() >= toldSteps
+  }
+
   // holdReport is what a held run tells the engine, as kimi_driver.js's: at
   // work once asked; at rest, what runs, with the steps its cap leaves;
   // null with nothing to ask.
@@ -793,16 +822,17 @@ class Host {
     if (!this.holdResting()) return this.holdAsked ? { work, said: this.heard, working: true } : null
     if (work.length === 0) return null
     this.holdAsked = true
-    const cap = this.config.turnCap ?? 0
-    return { work, said: this.heard, ...(cap > 0 ? { steps_left: Math.max(0, cap - this.requests) } : {}) }
+    const left = this.stepsLeft()
+    return { work, said: this.heard, ...(Number.isFinite(left) ? { steps_left: left } : {}) }
   }
 
   // holdTell tells the hold client anew as the main agent comes to rest or
-  // goes to work, or what it rests beside or the note heard changes: a note
-  // heard after it counted as lost ends a turn the agent may seem to rest in.
+  // goes to work, or what it rests beside, the note heard or the steps its cap
+  // leaves change: a note heard after it counted as lost ends a turn the agent may
+  // seem to rest in, and a sub-agent it rests beside spends the steps.
   holdTell() {
     if (this.hold === null) return
-    const now = this.holdResting() ? JSON.stringify([this.heard, this.listed.map((t) => t.id)]) : ""
+    const now = this.holdResting() ? JSON.stringify([this.stepsLeft(), this.heard, this.listed.map((t) => t.id)]) : ""
     if (now === this.holdKey) return
     this.holdKey = now
     this.hold.changed()
@@ -819,8 +849,17 @@ class Host {
   // session's own, and no cron fire began a turn since the last beat at rest.
   // A run Qwen Code beats nothing for is gated on its turns alone.
   quiet() {
-    return this.turns.size === 0 && !this.cronTurn &&
-      !this.beat.holds.some((h) => h?.category === "notification" || h?.category === "session")
+    return this.turns.size === 0 && !this.cronTurn && !this.turnHeld()
+  }
+
+  // turnHeld is whether the newest beat holds a turn of Qwen Code's own, under way or
+  // due. NOT A WAKEUP YET TO COME (pendingWakeup), up to an hour off and maybe set anew
+  // each time: it ends with the run, which names it (Schedule). A NOTICE REFUSED IS HELD
+  // FOR GOOD, its turn never to come (measured on 0.28.4 and 0.34.0), so none counts
+  // where the run takes none.
+  turnHeld() {
+    return this.beat.holds.some((h) => (h?.category === "session" && h.id !== pendingWakeup) ||
+      (h?.category === "notification" && this.takesTurns()))
   }
 
   // gate wakes the note waiting at the gate, if any, to look again.
@@ -839,34 +878,58 @@ class Host {
     const mine = (Array.isArray(params?.sessions) ? params.sessions : []).find((x) => x?.sessionId === this.config.session)
     const holds = Array.isArray(mine?.holds) ? mine.holds : []
     this.beat = { seq, holds }
-    if (!holds.some((h) => h?.category === "notification" || h?.category === "session")) this.cronTurn = false
+    if (!this.turnHeld()) this.cronTurn = false
     this.gate()
     this.holdTell()
   }
 
-  // updated reads one of the session's updates for a held run: a request's
-  // usage counted, as the runner counts it; a scheduled fire's prompt (a cron
-  // job's or a loop wakeup's), which begins a turn no start_turn asks for and
-  // crosses a note of the engine's written and not yet in front of the agent,
-  // what was due then read at once; the start of a request for a client's
-  // prompt (clientRequest) puts a note written in front of the agent, and
-  // nothing else does. A FIRE AFTER THAT START is a turn of its own:
+  // counted counts one request of the run's as it ends: the main agent's by its usage,
+  // a sub-agent's by its lifecycle, which for one in the background is all Qwen Code
+  // says of it (measured on 0.28.4 and 0.34.0). MEMORY'S OWN ARE NO STEPS of the run's.
+  counted(update, life) {
+    const meta = update?._meta
+    if (update?.sessionUpdate === "agent_message_chunk" && meta?.usage && !meta.parentToolCallId) this.requests++
+    const answered = life?.kind === "request" && life.phase === "ended" && life.outcome === "success"
+    if (answered && life.subagentId !== undefined && !String(life.subagentId).startsWith(memoryAgentPrefix)) this.requests++
+  }
+
+  // updated reads one of the session's updates, once written: a scheduled fire's
+  // prompt (a cron job's or a loop wakeup's), which begins a turn no start_turn
+  // asks for (fires) and crosses a note of the engine's written and not yet in
+  // front of the agent, what was due then read at once; the start of a request
+  // for a client's prompt (clientRequest) puts a note written in front of the
+  // agent, and nothing else does. A FIRE AFTER THAT START is a turn of its own:
   // Qwen Code starts the one queued behind a prompt before it answers that
   // prompt (measured on 0.28.4).
   updated(update, fired) {
-    if (update?.sessionUpdate === "agent_message_chunk" && update._meta?.usage) this.requests++
     const mine = this.sending
     if (update?.sessionUpdate === "user_message_chunk" && scheduledSources.has(update._meta?.source)) {
       this.cronTurn = true
       if (mine?.written && !mine.delivered && !mine.shut) {
         mine.crossed.push({ job: fired, ...this.schedule.dueAt(this.schedule.now(), fired === undefined || this.config.load) })
       }
+      this.fires(fired)
       return
     }
     // NOT ON ANY OTHER UPDATE: a hook's word comes before the prompt reaches
     // the model, or not, and a sub-agent's request, a notice's display chunk
     // or a session's bookkeeping can land as the note waits (measured).
     if (this.blocked === null && mine?.written && clientRequest(update)) this.holdDelivered(mine)
+  }
+
+  // fires ends the turn a scheduled prompt, job's, opens where the run takes none
+  // (takesTurns): by session/cancel, after which Qwen Code opens no turn itself until the
+  // next prompt, while a sub-agent or a command at work goes on (measured on 0.28.4 and
+  // 0.34.0). What the agent answered stands (crewlet_qwen_stands): nothing the turn says by
+  // then is the run's. ONCE THE PROMPT UNDER WAY IS ANSWERED, if any, which the cancel would
+  // end with it: Qwen Code shows the fire queued behind a prompt before it answers that
+  // prompt, up to 0.1 s (both), and one a note crossed is in that note's turn.
+  async fires(job) {
+    if (this.takesTurns()) return
+    this.out({ type: "crewlet_qwen_stands" })
+    this.schedule.stop(job)
+    await this.answered
+    this.notify("session/cancel", { sessionId: this.config.session })
   }
 
   // holdSay takes the engine's note number, text, for the session: given at
@@ -890,11 +953,12 @@ class Host {
 
   // holdSend writes mine as a session/prompt of its own once the gate opens,
   // never once the run stops, the engine ends it, a hook kept the run's own
-  // prompt, or the note is heard or given up. Its turn's end has it heard,
+  // prompt, or the note is heard or given up, nor where a sub-agent at work left too few
+  // steps for it meanwhile, which the next report tells. Its turn's end has it heard,
   // unless a person's note drained into it and kept cut it (block).
   async holdSend(session, text, mine) {
     const off = () => this.stopping || this.outputClosed || this.holdOver !== null || this.blocked !== null || mine.lost ||
-      mine.number <= this.heard
+      mine.number <= this.heard || !this.takesTurns()
     while (!off() && !this.quiet()) await new Promise((resolve) => (this.gated = resolve))
     if (off()) {
       if (this.sending === mine) this.sending = null
@@ -927,12 +991,13 @@ class Host {
   // only to a turn under way (craft/drainMidTurnQueue), and a run at rest may
   // have no turn again, as kimi_driver.js and opencode_steer.js find. It is
   // taken from the inbox once the gate opens, and confirmed by its record as
-  // a drained note is (Inbox.record).
+  // a drained note is (Inbox.record). ONE NEEDS A STEP: with none left it stays
+  // unread, for the run's review, since its turn would only end the run at its cap.
   async personSay(session) {
     const mine = { person: true, written: false, taken: false, delivered: false, lost: false, crossed: [] }
     this.sending = mine
     this.holdTell()
-    const off = () => this.stopping || this.outputClosed || this.holdOver !== null || this.blocked !== null
+    const off = () => this.stopping || this.outputClosed || this.holdOver !== null || this.blocked !== null || this.stepsLeft() === 0
     while (!off() && !this.quiet()) await new Promise((resolve) => (this.gated = resolve))
     const note = off() ? undefined : this.inbox.take()
     if (note !== undefined) {
@@ -1201,7 +1266,8 @@ class Host {
   async prompt(session, text) {
     this.saved = false
     this.failedAt = 0
-    const ended = await this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text }] }, true)
+    this.answered = this.call("session/prompt", { sessionId: session, prompt: [{ type: "text", text }] }, true)
+    const ended = await this.answered
     const learns = ended?.result?.stopReason === "end_turn" && !this.saved
     if (learns) {
       this.learnt = this.asked
@@ -1598,6 +1664,7 @@ class Host {
       this.told(update)
       this.memory(life)
       this.requested(life)
+      this.counted(update, life)
       this.savedNote(update)
       // EACH TURN HAS A PROMPT ID OF ITS OWN, whoever opened it (0.33.1).
       if (mainRequest(update) && life.promptId !== this.turnPrompt) {
@@ -1627,7 +1694,9 @@ class Host {
         // AT THE GATE: Qwen Code asks again at 1, 2 and 4 s, then retains the
         // notice until a prompt's turn ends, its notification hold beaten on,
         // so the gate never opens and the note never goes (measured on 0.28.4).
-        if (this.sending?.written && !this.sending.delivered) {
+        // AND WHERE THE RUN TAKES NONE (takesTurns): Qwen Code asks only between
+        // the agent's turns, so what it answered last is the run's answer.
+        if (!this.takesTurns() || (this.sending?.written && !this.sending.delivered)) {
           this.answer(m.id, { accepted: false })
           return
         }
@@ -1707,6 +1776,7 @@ class Schedule {
     this.calls = new Map()
     this.jobs = new Map()
     this.blind = durableJobs(qwenHome)
+    this.stopped = false
   }
 
   // update reads one session/update; the job a fire is of where its text
@@ -1767,14 +1837,21 @@ class Schedule {
     return job
   }
 
+  // stop says that the run lets no scheduled prompt run any more (Host.fires), job's
+  // the newest it stopped, undefined for one of no job seen made.
+  stop(job) {
+    this.stopped = true
+    if (job !== undefined) this.jobs.set(job.id, job)
+  }
+
   // pending is each job left, named for the run's report by its schedule, its
   // kind and its prompt: a session-only job ends as Qwen Code exits, a durable
   // one is kept with the project, which a later run may fire. A one-time job
   // whose time has passed is not left: Qwen Code fired it, or dropped it as
-  // the note's turn crossed it.
+  // the note's turn crossed it. ONCE STOPPED, EACH IS: no fire of one ran.
   pending() {
     const now = this.now()
-    return [...this.jobs.values()].filter((job) => job.recurring || !onceDue(job, now)).map(jobName)
+    return [...this.jobs.values()].filter((job) => job.recurring || this.stopped || !onceDue(job, now)).map(jobName)
   }
 
   // dueAt is the jobs whose fires Qwen Code may have dropped as a fire at at

@@ -27,10 +27,14 @@
 // another box, remembered there, sent whole just short of the point its box says
 // it compacts at and compacted first at that point; where its session is what shows a
 // note was read, one it compacts right after the note came is read by what the next
-// request held; a run that leaves a command running asks the engine of it at once, ends
-// where it is told to with what its agent had said, whatever its harness tells its agent
-// of a sub-agent that end stopped ([rig.leavesAgent]), and else gives its agent one more
-// turn once the command ended; an account its provider says is spent, read as one; and,
+// request held; a run that leaves work running, a command, or a sub-agent where its harness
+// has one ([rig.leavesAgent]), asks the engine of it at once, ends where it is told to with
+// what its agent had said, whatever its harness tells its agent of a sub-agent that end
+// stopped, and else gives its agent one more turn once the work ended, told of it once; one
+// with fewer than two of its steps left by then keeps the answer it gave, and says so where
+// that sub-agent's never reached its agent, and one that spent them all ends there beside a
+// sub-agent still at work, and waits for its agent's own command though a sub-agent that was
+// done is asked again meanwhile; an account its provider says is spent, read as one; and,
 // on the engine's host, the doctor's own probes and every kind of call a phase makes,
 // offered only the tools of its harness's own that its profile states
 // (harnessprofile.HostTools), whose web fetch reaches nothing of that host, by its

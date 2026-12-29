@@ -139,6 +139,46 @@ func TestAResultMarkedAnErrorIsCounted(t *testing.T) {
 	}
 }
 
+// A CALL THAT BROUGHT NOTHING WAS ANSWERED, over every API: a script tells its place by the
+// calls answered, and one passed over is made for ever.
+//
+// Mutation: keep only a result that says something.
+func TestAResultThatSaysNothingIsCounted(t *testing.T) {
+	t.Parallel()
+	for api, s := range spokenAPIs {
+		server := wiretest.Serve(t, "m", func(wiretest.Request) wiretest.Reply { return wiretest.Reply{Text: "ok"} })
+		post(t, server.URL+s.path, strings.Replace(s.ask("false"), "the output", "", 1))
+		if r := server.Asked()[0].Request; len(r.Results) != 1 || r.Brought("the output") {
+			t.Errorf("%s: its one call brought %q, want one result that says nothing", api, r.Results)
+		}
+	}
+}
+
+// ANOTHER AGENT'S MESSAGE IS WHAT IT WAS TOLD, sealed or not, and an agent whose conversation
+// goes on from its caller's has made only the calls answered since its own brief.
+//
+// Mutation: pass over `agent_message`, or a sealed part, or count every result it holds.
+func TestAnAgentsStepsAreThoseSinceItsBrief(t *testing.T) {
+	t.Parallel()
+	server := wiretest.Serve(t, "m", func(wiretest.Request) wiretest.Reply { return wiretest.Reply{Text: "ok"} })
+	post(t, server.URL+"/v1/responses", `{"model":"m","input":[
+		{"type":"message","role":"user","content":[{"type":"input_text","text":"the brief"}]},
+		{"type":"function_call_output","call_id":"t1","output":"one"},
+		{"type":"custom_tool_call_output","call_id":"t2","output":"two"},
+		{"type":"agent_message","author":"/root","recipient":"/root/kid","content":[{"type":"input_text","text":"Payload:\n"},
+			{"type":"encrypted_content","encrypted_content":"its own brief"}]},
+		{"type":"function_call_output","call_id":"t3","output":"three"}]}`)
+	r := server.Asked()[0].Request
+	if want := []string{"the brief", "Payload:\nits own brief"}; !slices.Equal(r.Prompts, want) {
+		t.Errorf("it was told %q, want %q", r.Prompts, want)
+	}
+	for words, want := range map[string]int{"the brief": 3, "its own brief": 1, "unsaid": 3} {
+		if got := r.Since(words); got != want {
+			t.Errorf("%d of its calls were answered since it was told %q, want %d", got, words, want)
+		}
+	}
+}
+
 // A SERVER'S TOOL IS CALLED THE WAY THE REQUEST OFFERS IT: a tool of its own, or
 // one that calls any server's by name, whatever its harness spells the
 // arguments.
@@ -381,15 +421,28 @@ func TestACutReplySaysItEndedAtItsLimit(t *testing.T) {
 // A LATE REPLY HOLDS UP NO OTHER, AND SAYS WHERE ITS CLIENT WENT FIRST: a harness that
 // ends with a request out is told by that alone.
 //
-// Mutations, each red: hold the server's lock over the wait; keep one gone as answered.
+// Mutations, each red: hold the server's lock over the wait; keep one gone as answered;
+// call what holds a reply back under that lock, or not at all.
 func TestALateReplyHoldsUpNoOtherAndSaysItsClientWent(t *testing.T) {
-	t.Parallel()
+	for name, late := range map[string]wiretest.Reply{
+		"by its time": {Text: "late", Late: time.Hour},
+		"held back":   {Text: "late", Until: func(ctx context.Context) { <-ctx.Done() }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			aLateReplyHoldsUpNoOther(t, late)
+		})
+	}
+}
+
+func aLateReplyHoldsUpNoOther(t *testing.T, late wiretest.Reply) {
+	t.Helper()
 	s := spokenAPIs[wiretest.Completions]
 	asked := make(chan struct{}, 1)
-	server := wiretest.Serve(t, "m", func(r wiretest.Request) wiretest.Reply {
+	server := wiretest.Serve(t, "m", func(wiretest.Request) wiretest.Reply {
 		if len(asked) == 0 {
 			asked <- struct{}{}
-			return wiretest.Reply{Text: "late", Late: time.Hour}
+			return late
 		}
 		return wiretest.Reply{Text: "whole"}
 	})

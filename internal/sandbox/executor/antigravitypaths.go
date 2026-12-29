@@ -126,7 +126,11 @@ func (p Paths) AgyDenied() string { return p.WorkDir() + "/agy-denied" }
 // AgyAtRest is the record that the run's agent ended its turn with work still
 // running, kept until its next request; AgyEnding the same one taken by the
 // script that is ending the run, until the shells are gone ([agyOver]).
-func (p Paths) AgyAtRest() string { return p.WorkDir() + "/agy-at-rest" }
+func (p Paths) AgyAtRest() string { return p.WorkDir() + "/" + agyRestName }
+
+// agyRestName is that record's name, by which the script knows the run's own hooks
+// among what agy runs ([agyShells]).
+const agyRestName = "agy-at-rest"
 
 // AgyTranscriptStart names a continued conversation's transcript and its lines
 // at the launch, an earlier job's, which a Stop that asks passes over.

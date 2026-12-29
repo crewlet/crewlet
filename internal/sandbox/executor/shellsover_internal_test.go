@@ -8,21 +8,36 @@ import (
 
 // A RUN NAMES THE SHELLS ITS END STOPPED, off its harness's own records, so the
 // next turn is told: each by its command, or by the harness's id for it where
-// the record holds no command.
+// the record holds no command. A Claude Code run ended in its Stop hook says so before
+// its result; one a shell's own limit ended (`sleep 601`), of which the agent was told in
+// its next turn, is not the end's.
 //
-// Mutation: drop any runner's line for it, and its row names nothing.
+// Mutations, each red: drop any runner's line for it, and its row names nothing; take
+// a Claude Code run's Stop hook for its agent at work; keep one stopped before a turn.
 func TestARunNamesTheShellsItsEndStopped(t *testing.T) {
 	t.Parallel()
 	for _, run := range []struct {
-		harness Harness
-		release string
-	}{{ClaudeCode{}, "2.1.310"}, {Copilot{}, "1.0.129"}, {Kimi{}, "2.7.2"}, {OpenCode{}, "2.3.2"}, {Grok{}, "2.0.15"},
-		{QwenCode{}, "0.28.4"}} {
-		t.Run(run.harness.Name(), func(t *testing.T) {
+		harness       Harness
+		release, name string
+		stopped       []string
+	}{
+		{ClaudeCode{}, "2.1.310", "shell", []string{"sleep 100000"}},
+		{ClaudeCode{}, "2.1.310", "hookended", []string{"sleep 60", "sleep 600"}},
+		{ClaudeCode{}, "2.1.358", "hookended", []string{"sleep 60", "sleep 600"}},
+		{ClaudeCode{}, "2.1.310", "hooklimit", []string{"sleep 600"}},
+		{ClaudeCode{}, "2.1.358", "hooklimit", []string{"sleep 600"}},
+		{Copilot{}, "1.0.129", "shell", []string{"sleep 100000"}},
+		{Kimi{}, "2.7.2", "shell", []string{"sleep 100000"}},
+		{OpenCode{}, "2.3.2", "shell", []string{"sleep 100000"}},
+		{Grok{}, "2.0.15", "shell", []string{"sleep 100000"}},
+		{QwenCode{}, "0.28.4", "shell", []string{"sleep 100000"}},
+	} {
+		t.Run(run.harness.Name()+"/"+run.release+"/"+run.name, func(t *testing.T) {
 			t.Parallel()
-			lines := subagentLines(t, run.harness, run.release, "shell")
-			if got := shellsOf(run.harness, lines); !slices.Equal(got, []string{"sleep 100000"}) {
-				t.Errorf("the run's end stopped %q, want the shell its main agent left running", got)
+			got := shellsOf(run.harness, subagentLines(t, run.harness, run.release, run.name))
+			slices.Sort(got)
+			if !slices.Equal(got, run.stopped) {
+				t.Errorf("the run's end stopped %q, want %q", got, run.stopped)
 			}
 		})
 	}
@@ -32,7 +47,8 @@ func TestARunNamesTheShellsItsEndStopped(t *testing.T) {
 // the next turn is told only what it may have been counting on.
 //
 // Mutations, each red: take every stop as the run's end; drop a runner's line
-// for a shell that finished.
+// for a shell that finished; take a Claude Code sub-agent's finish for its main agent's;
+// name one a call stopped as the main agent rested.
 func TestARunNamesNoShellThatEndedBeforeIt(t *testing.T) {
 	t.Parallel()
 	claude := []string{
@@ -52,6 +68,13 @@ func TestARunNamesNoShellThatEndedBeforeIt(t *testing.T) {
 		"claude-code, finished": {ClaudeCode{}, claude, []string{`{"type":"system","subtype":"task_notification","task_id":"b1","status":"completed"}`}, claudeEnd},
 		"claude-code, stopped by the model": {ClaudeCode{}, claude,
 			[]string{`{"type":"system","subtype":"task_updated","task_id":"b1","patch":{"status":"killed"}}`}, claudeEnd},
+		"claude-code, stopped by a sub-agent as the main agent rests": {ClaudeCode{}, claude, []string{
+			`{"type":"system","subtype":"hook_started","hook_event":"Stop"}`,
+			`{"type":"assistant","message":{"id":"m2","content":[{"type":"tool_use","id":"t2","name":"TaskStop","input":{"task_id":"b1"}}]},"parent_tool_use_id":"t0"}`,
+			`{"type":"system","subtype":"task_updated","task_id":"b1","patch":{"status":"killed"}}`}, claudeEnd},
+		"claude-code, out of time as a sub-agent finishes and the main agent works": {ClaudeCode{}, claude, []string{
+			`{"type":"system","subtype":"hook_started","hook_event":"SubagentStop"}`,
+			`{"type":"system","subtype":"task_updated","task_id":"b1","patch":{"status":"killed"}}`}, claudeEnd},
 		"copilot, finished": {Copilot{}, copilot,
 			[]string{`{"type":"system.notification","data":{"kind":{"type":"shell_completed","shellId":"0"}}}`}, []string{`{"type":"crewlet.over"}`}},
 		"copilot, read as finished": {Copilot{}, copilot, []string{
