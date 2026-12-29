@@ -171,6 +171,7 @@
   - `internal/engine.TestAnAnswerThatCameWhileARunWasOutStandsInWhatFollows`
   - `internal/agent/builtin.TestAnAnswerComesWithTheWorkThatIsShownIt`
   - `internal/engine.TestAMeetHearsNoWordsThatCameToARunSinceItJoined`
+  - `internal/engine.TestAnAgentInAnotherOnesConversationHasTheWordsThatItWasHanded`
   - `internal/engine.TestAChoiceOfAnApprovalOpensNoOtherEmails`
   - `internal/agent/builtin.TestAnOutsidersWorkWritesFirstToNobodyOutside`
   - `internal/agent/builtin.TestAPersonsWordGoesAlongWithAFollowUpThatFiresOnce`
@@ -758,22 +759,31 @@ whether an outsider's words are in a piece of work, for the outsider's own and f
 It rides wherever the carrier does. An agent's own work with such words, which carried nobody, carries
 that agent's seat. Such work joins no run without them, and is no order there, as an outsider's isn't.
 In a run that has them only the company's people order, whichever of them it is: what one writes to it
-lets it write first, and what an agent writes there is something it read. What somebody chooses of an
-approval is no word (`sandbox.LeadAnswer.Chosen`): it lets one call, step or plan go on, or stops it.
+lets it write first, and what an agent writes there is something it read. In the outsider's own
+conversation it writes to nobody else, whatever anybody writes to it. What somebody chooses of an
+approval is no word (`sandbox.LeadAnswer.Chosen`): it lets one call, step or plan go on, or stops it. Nor
+is what a delegate or the engine says with their choice.
 
 **In an email's conversation the book of emails says it.** A turn there that works for a colleague, or
 for the agent itself, goes on with what stands in it. So its own carrier takes the words of the outsider
 on the other side once the book holds an email of theirs (`builtin.OutsiderWrote`): as the turn begins,
 as it goes on after a wait, and for an answer that comes while it works before a tool shows it
 (`sandbox.PendingStore.HoldWords`). All that it hands on follows from that one carrier, and a meet that
-its run joined without them hears it no more (`builtin.MeetRefusedApart`). Where the book can't be read,
-a turn that doesn't have them yet doesn't begin, and what woke it comes again: each of its hand-ons would
-have to be refused. Before anybody has answered there are no such words, or the news of a wrong address
-could not be acted on.
+its run joined without them hears it no more (`builtin.MeetRefusedApart`). Before anybody has answered
+there are no such words, or the news of a wrong address could not be acted on.
+
+Where the book can't be read, a turn that doesn't have them yet doesn't begin, since each of its hand-ons
+would have to be refused. That is the node's failure whatever its cause: what woke the turn comes again as
+often as after any other one, and is then kept for a replay. A seat that a meet started leaves the meet.
+
+Another agent works in that conversation where a meet brought it in. No tool shows it the emails, so it has
+the words that it was handed and no others: those that its wake's carrier says, and those that a run of its
+own had which is over (`sandbox.PendingStore.RunsOver`), whose session it may go on with.
 
 **A person's word goes along with a follow-up that fires once** (`types.Asked.Freed`), since nobody can
 write to its turn before that runs. It counts for that turn alone, for the emails that it begins and not
-for what it may see. By one that recurs a single word would hold for weeks.
+for what it may see. By one that recurs a single word would hold for weeks, and from the outsider's own
+conversation none goes along, since there it frees nobody.
 
 **One of the company's people ends it, and nobody else.** Words are on an item from whatever an agent
 wrote on it with them, but a mark, such as its status or the day it is due, until a person writes on
