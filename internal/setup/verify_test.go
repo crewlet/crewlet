@@ -45,7 +45,7 @@ func TestAVendorThatGaveNoAnswerRefusedNothing(t *testing.T) {
 			"the connection was refused or timed out"},
 		"a name that does not resolve": {&net.DNSError{Err: "no such host", Name: "x.example", IsNotFound: true},
 			"the address does not resolve"},
-		"a timeout":         {context.DeadlineExceeded, "did not answer within 10s"},
+		"a timeout":         {context.DeadlineExceeded, "Acme did not answer within 10s. Nothing was saved. Try again."},
 		"a connection lost": {io.ErrUnexpectedEOF, "the connection failed"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -58,11 +58,12 @@ func TestAVendorThatGaveNoAnswerRefusedNothing(t *testing.T) {
 			if !strings.Contains(said, c.says) {
 				t.Errorf("verdict %q does not say %q", said, c.says)
 			}
-			if !slices.Contains(got.Facts, setup.NothingStored) {
-				t.Errorf("an unreachable vendor does not say nothing was stored: %q", said)
+			answer, saved := strings.CutSuffix(got.Summary, setup.NothingSaved)
+			if !saved {
+				t.Errorf("a person is not told that nothing was saved: %q", said)
 			}
 			// THE ANSWER FIRST, in one sentence, and everything else after it.
-			if strings.Count(got.Summary, ". ") > 0 || !strings.HasSuffix(got.Summary, ".") {
+			if strings.Count(answer, ". ") > 0 || !strings.HasSuffix(answer, ".") {
 				t.Errorf("the summary is not one sentence: %q", got.Summary)
 			}
 			if strings.Contains(said, "\u2014") {
@@ -76,8 +77,8 @@ func TestAVendorThatGaveNoAnswerRefusedNothing(t *testing.T) {
 func spoken(v setup.Verdict) string { return setuptest.Spoken(v) }
 
 // A VERDICT SORTS WHAT IT SAYS INTO FACTS AND WARNINGS, keeps only what has
-// something to say, and an unreachable one always ends on what a check never
-// does: store anything.
+// something to say, and an unreachable one's summary always ends on what a check
+// never does, save anything, and on what to do.
 func TestAVerdictSortsItsDetailsAndKeepsOnlyWhatItHas(t *testing.T) {
 	t.Parallel()
 	fact := setup.Fact{Label: "Account", Value: "acme"}
@@ -91,8 +92,8 @@ func TestAVerdictSortsItsDetailsAndKeepsOnlyWhatItHas(t *testing.T) {
 		t.Errorf("Refused = %#v", got)
 	}
 	got = setup.Unreachable("Acme did not answer.", fact)
-	if want := []setup.Fact{fact, setup.NothingStored}; !slices.Equal(got.Facts, want) {
-		t.Errorf("Unreachable facts = %v, want %v", got.Facts, want)
+	if got.Summary != "Acme did not answer. Nothing was saved. Try again." || !slices.Equal(got.Facts, []setup.Fact{fact}) {
+		t.Errorf("Unreachable = %#v", got)
 	}
 	if got := setup.Unchecked("Proved later."); got.Outcome != setup.VerifyUnchecked || got.Facts != nil || got.Warnings != nil {
 		t.Errorf("Unchecked = %#v", got)
