@@ -7,6 +7,9 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleetsecrets"
+	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/secrets"
 )
 
 // WHERE THE COMPANY'S FILES ARE, as the fleet's record says it ([coord.ObjectBackends]) and as a node's `store.objects`
@@ -43,6 +46,77 @@ func storeObjectsOf(b coord.ObjectBackend) (config.StoreObjects, error) {
 func objectStoreNamed(b coord.ObjectBackend) (string, error) {
 	o, err := storeObjectsOf(b)
 	return o.Identity(), err
+}
+
+// reachedBy is the settings by which a node whose own file says own reaches store: what every node is told of it
+// ([coord.ObjectBackend.Told]), or else what the file says, which has to name the same store, since the record leaves the credentials out.
+func reachedBy(store coord.ObjectBackend, own config.StoreObjects) (config.StoreObjects, error) {
+	is, err := storeObjectsOf(store)
+	switch configured, fleet := own.Identity(), is.Identity(); {
+	case err != nil:
+		return config.StoreObjects{}, err
+	case !store.Told && configured != fleet:
+		return config.StoreObjects{}, &ObjectStoreMismatchError{Configured: configured, Fleet: fleet}
+	case !store.Told:
+		return own, nil
+	case is.BackendOrDefault() == config.ObjectBackendNATS:
+		is.NatsMaxBytes = own.NatsMaxBytes // How much it may hold there is a setting of its own.
+	}
+	return is, nil
+}
+
+// bucketKeys is a bucket's credentials by the names that they are kept under, both empty for one that names none.
+type bucketKeys struct {
+	id, secret string
+	kept       *fleetsecrets.Store
+}
+
+// bucketKeysOf is the credentials that is, a store that every node is told of, names ([config.StoreObjects.KeyNames]), of which rows are the
+// company's own.
+func bucketKeysOf(b *config.Bootstrap, is config.StoreObjects, rows coord.Secrets) (bucketKeys, error) {
+	id, secret, err := is.KeyNames()
+	if err != nil || id == "" {
+		return bucketKeys{}, err
+	}
+	cipher, err := openCipher(b)
+	if err != nil {
+		return bucketKeys{}, err
+	}
+	return bucketKeys{id: id, secret: secret, kept: fleetsecrets.New(rows, cipher)}, nil
+}
+
+// read is what they are now.
+func (k bucketKeys) read(ctx context.Context) (id, secret string, err error) {
+	if k.id == "" {
+		return "", "", nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, jsprovision.LookupBudget)
+	defer cancel()
+	if id, err = k.value(ctx, k.id); err != nil {
+		return "", "", err
+	}
+	if secret, err = k.value(ctx, k.secret); err != nil {
+		return "", "", err
+	}
+	return id, secret, nil
+}
+
+// value is what is kept under name: the company's own, or this node's environment's where that has none, as for every `${NAME}`
+// ([config.WithStore]). A SECRET STORE THAT DOESN'T ANSWER HAS NONE THAT IS KNOWN OF, so that what the environment has isn't used for it.
+func (k bucketKeys) value(ctx context.Context, name string) (string, error) {
+	value, err := k.kept.Resolve(ctx, name)
+	if errors.Is(err, secrets.ErrNotFound) {
+		value, _ = config.EnvSource{}.Lookup(name)
+		err = nil
+	}
+	switch {
+	case err != nil:
+		return "", fmt.Errorf("read the secret %s, which the company's files are reached with: %w", name, err)
+	case value == "":
+		return "", fmt.Errorf("the company's files are reached with the secret %s, which neither the company's secret store nor this "+
+			"node's environment holds: set it with `crewlet secrets set %s`", name, name)
+	}
+	return value, nil
 }
 
 // objectsOnBroker is what the broker's own bucket is called where the company's files are in it.

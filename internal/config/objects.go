@@ -10,6 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/crewlet/crewlet/internal/envref"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -119,7 +120,9 @@ func (o StoreObjects) Recorded() (json.RawMessage, error) {
 
 // RecordedStoreObjects reads back what [StoreObjects.Recorded] wrote.
 //
-// A SETTING THIS BUILD DOESN'T KNOW IS REFUSED: it is a later build's, and may be the one that says which store it is.
+// A SETTING THIS BUILD DOESN'T KNOW IS REFUSED: it is a later build's, and may be the one that says which store it is. So what
+// one adds that doesn't goes into a field of [coord.ObjectBackend] beside these, which an older build keeps and passes over: among
+// them it would take the store from each node that isn't upgraded yet.
 func RecordedStoreObjects(raw json.RawMessage) (StoreObjects, error) {
 	var o StoreObjects
 	read := json.NewDecoder(bytes.NewReader(raw))
@@ -128,6 +131,27 @@ func RecordedStoreObjects(raw json.RawMessage) (StoreObjects, error) {
 		return StoreObjects{}, err
 	}
 	return o, o.validate(nil)
+}
+
+// KeyNames is under which name each of the bucket's credentials is kept, for a store that every node is told of, both empty where it
+// names none and a node takes its own.
+//
+// A CREDENTIAL ITSELF IS REFUSED, unquoted: whoever may read the fleet's settings would read it.
+func (o StoreObjects) KeyNames() (id, secret string, err error) {
+	var p problems
+	name := func(of, written string) string {
+		if written == "" {
+			return ""
+		}
+		name, is := envref.Whole(written)
+		if !is {
+			p.add(field("store.objects.s3."+of), ErrShape, "is read by every node, so it can only name a secret, as one ${NAME}: keep "+
+				"the credential with `crewlet secrets set NAME`")
+		}
+		return name
+	}
+	id, secret = name("access_key_id", o.S3.AccessKeyID), name("secret_access_key", o.S3.SecretAccessKey)
+	return id, secret, p.err()
 }
 
 func (o StoreObjects) validate(path Path) error {

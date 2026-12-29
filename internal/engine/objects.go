@@ -86,7 +86,9 @@ func (e *Engine) startObjects(ctx context.Context, storePath string) error {
 	if e.backends.Fleet != nil {
 		store.LimitRoom(&storageRoom{records: e.backends.Fleet, now: time.Now, clock: e.FleetTime()})
 	}
-	e.objects = &objectStore{store: store, follows: startRunning(ctx, e.backends.Objects.Run)}
+	e.objects = &objectStore{store: store, follows: startRunning(ctx, func(ctx context.Context) {
+		e.backends.Objects.Run(ctx, func() {})
+	})}
 	if e.router != nil {
 		e.modules.Rows, e.modules.Objects = e.router.Artifacts(), store
 	}
