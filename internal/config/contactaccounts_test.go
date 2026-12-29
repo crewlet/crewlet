@@ -178,21 +178,23 @@ func TestAPersonsAccountsAreStoredAndCompared(t *testing.T) {
 // is, and one without it is told of, with what to fill in. An account at any other app is
 // nothing to go by.
 //
-// Mutation: judge a person by the first chat a company declares, though it is on none.
+// Mutation: judge a person by the first chat a company is connected to, though it talks on none.
 func TestAPersonIsReachedOnTheCompanysChat(t *testing.T) {
 	t.Parallel()
 	const connectedTo = "integrations: {lounge: {}}\n"
+	const talksOn = connectedTo + "chat: {backend: lounge}\n"
 	lounge := []string{"Acme Lounge", "`accounts.lounge`"}
 	for name, tc := range map[string]struct {
 		file, rest string
 		contact    string
 		says       []string
 	}{
-		"an account there":              {moduletest.Lounge, connectedTo, "{accounts: {lounge: u-jane}}", nil},
-		"one by reference":              {moduletest.Lounge, connectedTo, `{accounts: {lounge: "${JANE}"}}`, nil},
-		"none anywhere":                 {moduletest.Lounge, connectedTo, "{}", lounge},
-		"one at another app":            {moduletest.Lounge, connectedTo, "{accounts: {desk: jane}}", lounge},
-		"a chat that names nobody":      {strings.Replace(moduletest.Lounge, `  mention: "<@{id}>"`+"\n", "", 1), connectedTo, "{}", nil},
+		"an account there":              {moduletest.Lounge, talksOn, "{accounts: {lounge: u-jane}}", nil},
+		"one by reference":              {moduletest.Lounge, talksOn, `{accounts: {lounge: "${JANE}"}}`, nil},
+		"none anywhere":                 {moduletest.Lounge, talksOn, "{}", lounge},
+		"one at another app":            {moduletest.Lounge, talksOn, "{accounts: {desk: jane}}", lounge},
+		"a chat that names nobody":      {strings.Replace(moduletest.Lounge, `  mention: "<@{id}>"`+"\n", "", 1), talksOn, "{}", nil},
+		"a company on Chatlet":          {moduletest.Lounge, connectedTo, "{}", nil},
 		"a company that is on no chat":  {moduletest.Lounge, "chat: {backend: none}\n" + connectedTo, "{}", nil},
 		"a chat that nobody connected":  {moduletest.Lounge, "", "{}", nil},
 		"an app that people are not on": {moduletest.Desk, connectedTo, "{}", nil},

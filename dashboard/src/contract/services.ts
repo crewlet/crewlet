@@ -18,11 +18,10 @@ type TrackerBackend = "worklet" | "vendor" | "none";
 type KnowledgeBackend = "doclet" | "vendor" | "none";
 
 /**
- * The chat a company runs: Chatlet (`chatlet`), a vendor's (`vendor`, through
- * a connection to a module that is a chat), or none. COPIES of
- * `config.ChatBackends`, held by the same gate. A POSTURE rather than a
- * product: which vendor's, a reader holding Chatlet is told on the `viewer`
- * answer (`chat_vendor`).
+ * The chat a company runs: Chatlet (`chatlet`), an app that an installed
+ * module connects (`vendor`), or none. COPIES of `config.ChatBackends` and
+ * `api.VendorService`, held by the same gate. Which app a `vendor` is, a reader
+ * holding Chatlet is told on the `viewer` answer (`chat_vendor`).
  */
 type ChatBackend = "chatlet" | "vendor" | "none";
 

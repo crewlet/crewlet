@@ -327,7 +327,7 @@ test("an install says in a line each what it asks for", async () => {
     "Connects agents to the tool server stripe-docs",
     "Lets agents ask to spend money",
     "Wakes agents for 1 kind of event",
-    "Becomes your company's chat",
+    "Can be your company's chat",
     "Reads threads for your agents",
     "Answers for your company's code",
     "Can keep your company's work",
@@ -398,7 +398,7 @@ test("an install says all it asks for, then writes the one entry", async () => {
     "within the two caps you set for each account",
     "Stripe may pay out more on a Monday.",
     "What it says decides whether a merge or a deployment they ask for can go ahead",
-    "in place of Crewlet's own chat",
+    "in place of Chatlet",
     "It takes the program's word for what that was",
     "in place of Worklet",
     "in place of Doclet",
@@ -467,7 +467,7 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain("Also runs a program that sees no files");
   expect(asked.textContent).toContain("Also makes accounts for your agents");
   expect(asked.textContent).toContain("You choose for each: Contents, Issues.");
-  expect(asked.textContent).toContain("Also becomes your company's chat");
+  expect(asked.textContent).toContain("Also can be your company's chat");
   expect(asked.textContent).toContain("Also reads threads for your agents");
   expect(asked.textContent).toContain("Also answers for your company's code");
   expect(asked.textContent).toContain("Also can keep your company's work");

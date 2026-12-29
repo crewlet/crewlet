@@ -1008,6 +1008,16 @@ func (c *Company) KnowledgeChoices() []VendorApp {
 	return append(out, VendorApp{Name: string(KnowledgeNone), Title: "None"})
 }
 
+// ChatChoices is each value chat.backend can have here, as [Company.TrackerChoices] is of
+// the tracker's.
+func (c *Company) ChatChoices() []VendorApp {
+	out := []VendorApp{{Name: string(ChatChatlet), Title: "Chatlet"}}
+	for _, name := range c.ableTo(talks) {
+		out = append(out, c.vendorApp(name))
+	}
+	return append(out, VendorApp{Name: string(ChatNone), Title: "None"})
+}
+
 // TrackerBackendFor is the tracker the company runs, the default for an empty one.
 func (c *Company) TrackerBackendFor() TrackerBackend {
 	return cmp.Or(c.Tracker.Backend, TrackerWorklet)

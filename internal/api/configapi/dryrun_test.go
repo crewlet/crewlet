@@ -606,7 +606,7 @@ func TestADryRunMarksTheWarningsItIntroduces(t *testing.T) {
 	s := newCountedSurface(t, func(o *configapi.Options) {
 		o.Modules = moduletest.Packages{moduletest.Digest: moduletest.Lounge}
 	})
-	s.seedStored(t, heldDoc+strings.ReplaceAll(moduletest.Installed, "desk", "lounge")+"integrations: {lounge: {}}\n",
+	s.seedStored(t, heldDoc+strings.ReplaceAll(moduletest.Installed, "desk", "lounge")+"integrations: {lounge: {}}\nchat: {backend: lounge}\n",
 		func(map[string]any) {})
 	introduced := func(body string) map[string]bool {
 		t.Helper()
