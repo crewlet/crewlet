@@ -34,6 +34,17 @@ const conversationKinds = `('` + string(ChangeComment) + `', '` + string(ChangeC
 const movedBeyondWatch = `json_remove(h.fields_json, '$.` + watchersField + `', '$.` +
 	mutedField + `') <> '{}'`
 
+// putsWords is whether a history row `h` put words on its item: its creation, a
+// remark, a wait, or a change of a field that holds prose. Who holds the item, where
+// it stands and when it is due say nothing.
+const putsWords = `(h.kind = '` + string(ChangeCreated) + `' OR h.kind IN ` + conversationKinds + `
+	OR json_extract(h.fields_json, '$.title') IS NOT NULL
+	OR json_extract(h.fields_json, '$.body') IS NOT NULL
+	OR json_extract(h.fields_json, '$.start.to') IS NOT NULL
+	OR json_extract(h.fields_json, '$.wait_reason') IS NOT NULL
+	OR json_extract(h.fields_json, '$.checklists') IS NOT NULL
+	OR json_extract(h.fields_json, '$.fields') IS NOT NULL)`
+
 // typedWrite is whether a history row `h` is a typed answer to its item, an
 // ask found by the record that wrote it (the row's id): the ONE EXPRESSION
 // that decides a pickup's answer ([Reader.PickupAnswer]), for the delivery

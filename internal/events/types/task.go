@@ -194,6 +194,9 @@ type WorkPickup struct {
 	Waited     *time.Time         `json:"waited,omitempty"`
 	WaitReason string             `json:"wait_reason,omitempty" untrusted:"name"`
 	WaitBy     *provenance.Author `json:"wait_by,omitempty"`
+	// WaitFromOutside says those words were set in work that came with an
+	// outsider's ([WorkingFor.OutsidersWords]), so they are nobody's order.
+	WaitFromOutside bool `json:"wait_from_outside,omitempty"` //wiregate:absent-is-false a mark read only when set
 
 	// CheckBack says the wait was a person's "not yet" to the seat's question
 	// on the item: the brief asks for the question again.

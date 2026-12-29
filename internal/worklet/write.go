@@ -314,6 +314,10 @@ type Writer struct {
 	// acting as an agent that states nobody writes nothing.
 	writtenFor types.WrittenFor
 
+	// watchedFor is whom the watch was set for that the engine writes for
+	// ([Writer.WakeFromWatch]), nil for every other write.
+	watchedFor *types.WorkingFor
+
 	// Origin is where the turn behind this writer was woken — see
 	// [Provenance.Origin] — and what every task it creates states.
 	Origin *Origin
@@ -422,7 +426,7 @@ func (w *Writer) As(actor string, kind AuthorKind, provenance Provenance) *Write
 	// AND WHOM THE PARTY WRITES FOR, as stated: refused at the write
 	// ([Writer.decide]) where an agent states nobody, never mended here into
 	// a carrier nobody composed.
-	clone.writtenFor = provenance.WrittenFor
+	clone.writtenFor, clone.watchedFor = provenance.WrittenFor, nil
 	clone.OperatorID = provenance.OperatorID
 	clone.TurnID = provenance.TurnID
 	clone.Chain = provenance.Chain
@@ -445,8 +449,9 @@ func (w *Writer) recordedApps(carries bool) []iam.Grant {
 // recordedFor is whom a record was written for ([MutationRecord.WorkingFor]),
 // or why this writer may write none: on a record a later turn reads
 // ([Writer.carries]) an agent's carrier, or whom the item the engine tells of is
-// for ([toldFor]); nobody on any other; and a refusal for an agent's writer that
-// states nobody or any other writer carrying somebody ([types.WrittenFor.For]).
+// for ([toldFor]), or whom its watch was set for ([Writer.WakeFromWatch]); nobody
+// on any other; and a refusal for an agent's writer that states nobody or any
+// other writer carrying somebody ([types.WrittenFor.For]).
 //
 // ASKED OF EVERY RECORD, carrying or not: the rule is the actor's, and refused
 // only where a record carried it would pass every test that wakes nobody.
@@ -459,6 +464,8 @@ func (w *Writer) recordedFor(ctx context.Context, tx *sql.Tx, carries bool, subj
 		return nil, fmt.Errorf("worklet: a writer acting as %q: %w", w.Actor, err)
 	case !carries:
 		return nil, nil
+	case w.ActorKind == AuthorSystem && w.watchedFor != nil:
+		return w.watchedFor.Clone(), nil
 	case w.ActorKind == AuthorSystem:
 		return toldFor(ctx, tx, subject, notify)
 	}
@@ -491,11 +498,11 @@ func toldFor(ctx context.Context, tx *sql.Tx, subject Subject, notify *Notify) (
 //
 //   - AN ITEM'S CREATION ([ChangeCreated], never a move's alias for its old
 //     key) AND EVERY MOVE OF ITS ASSIGNEE, whatever they wake now: the work
-//     pickup reads those rows (ADR-0112). A move is a patch whose assignee
-//     differs from the current row, whatever its kind (assigns, which only the
-//     decide holding that row can tell); a reassertion is none;
-//   - ANY OTHER RECORD only where its Notify may wake an agent other than the
-//     actor ([mayWakeAnAgent]).
+//     pickup reads those rows (ADR-0112). A move differs from the current row,
+//     whatever the patch's kind (assigns); a reassertion is none;
+//   - WHAT IS WRITTEN ON AN ITEM WITH AN OUTSIDER'S WORDS, or as a watch
+//     ([Writer.withWords]): the item's next pickup reads it ([readyWordsArm]);
+//   - any other record where its Notify may wake another agent ([mayWakeAnAgent]).
 //
 // NEVER A RECORD EVERY BUILD MUST READ ([RecordEnvelope.readByEveryBuild]).
 func (w *Writer) carries(subject Subject, op OpKind, kind ChangeKind, assigns bool,
@@ -504,10 +511,23 @@ func (w *Writer) carries(subject Subject, op OpKind, kind ChangeKind, assigns bo
 	switch {
 	case RecordEnvelope{Subject: subject, Op: op}.readByEveryBuild():
 		return false
-	case op == OpCreate && kind == ChangeCreated, assigns:
+	case op == OpCreate && kind == ChangeCreated, assigns,
+		(subject.Kind == KindTask || subject.Kind == KindWatch) && w.withWords():
 		return true
 	}
 	return mayWakeAnAgent(notify, w.Actor)
+}
+
+// withWords reports whether what this writer writes came with an outsider's words
+// ([types.WorkingFor.OutsidersWords]): an agent's at such work, and the engine's for
+// a watch set at such work.
+func (w *Writer) withWords() bool {
+	carrier := w.watchedFor
+	if w.ActorKind == AuthorAgent {
+		carrier = w.writtenFor.Carrier()
+	}
+	_, came := carrier.OutsidersWords()
+	return came
 }
 
 // origin is the origin a create states: the writer's own, and none where the
