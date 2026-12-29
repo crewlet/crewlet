@@ -164,7 +164,7 @@ func TestAServerWithoutTheMemoryTakesNoEmail(t *testing.T) {
 			doc += "code: {backend: gitlet}\n"
 		}
 		c := emailCompany(t, doc)
-		if e := sizedNode(2<<10, c, roles...); e.hostsGit(builtFrom(c.Config)) != (name == "beside Gitlet") {
+		if e := sizedNode(2<<10, c, roles...); e.hostsGit(c.Config.CodeBackendFor()) != (name == "beside Gitlet") {
 			t.Fatalf("%s: the premise, that this server hosts the company's code or not", name)
 		}
 		short := sizedNode(2<<10, c, roles...).testEmailMemory(t.Context())

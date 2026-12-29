@@ -4236,7 +4236,7 @@ Server → client kinds:
   - `not_found`: a login names no record; only `admin` is ever told.
 - Query codes: `unknown_query`, `unauthorized`, `not_found`, `bad_params`, `unavailable`, `artifact_trashed`, the five revision codes (`unreadable_revision`, `unsealed_revision`, `unreadable_fleet_revision`, `unsealed_fleet_revision`, `unknown_seal_revision`, each with a `detail` naming what fixes it, as [`/config`](#a-revision-this-node-cannot-open-is-refused-whichever-route-reads-it) answers them), or `query_failed` for every other failure (the reason goes to the log, never the socket).
 - **`artifact_trashed` is not `not_found`**: it answers a question about the content of a trashed artifact (its datastore) asked by somebody it is disclosed to, the state its owner's restore ends. REST twin: the artifacts routes' `409 artifact_trashed`. A reader with no relation gets `not_found`.
-- **`unknown_query` covers a surface this process does not have now**: a question whose source is not wired here is never registered, and a Worklet or Doclet question on a node whose runtime does not run them answers the same. It is unknown rather than empty and never carries a `Retry-After`, because waiting cannot give the node a store it was not configured with. REST twin: `404`. Only a node's FIRST revision on a native backend needs no restart: it builds Worklet and Doclet on a node that ran neither and is answered from then on (see [Worklet and Doclet](#worklet-and-doclet)); a revision that switches a backend after that waits for restart, as [A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart) says.
+- **`unknown_query` covers a surface this process does not have now**: a question whose source is not wired here is never registered, and a Worklet, Doclet or Chatlet question answers the same where the company does not use that service, with a `detail` saying that it is off and that what is in it is kept (see [Worklet and Doclet](#worklet-and-doclet)). It is unknown rather than empty and never carries a `Retry-After`, because waiting brings nothing. REST twin: `404`.
 - **`unavailable` is not `query_failed`**: the node understood the question and cannot answer it *here* (a projection still catching up after a restart or fresh join, an unreachable coordination store, no copy of the estate to answer from, or a state-log refusal). Worklet, Doclet and Chatlet are read through the [estate router](../concepts/scaling.md#how-a-request-reaches-the-estate), so a copy out of service or a restarting data node is a holder to ask again, not a fault. The frame carries `retry_after` (whole seconds before asking this node again), `detail` (a sentence for the reader: what happened and what to do, agreeing with `retry_after`, for every condition including an unanswering coordination store and no data node serving, in the words the act route and work surface use; the refusal's own detail, which names positions and settings, goes to the answering node's log) and, behind a state-log refusal, `refusal` (its code: `behind`, `log_full`, `deferred`, `broker_refused`, ...). **A `retry_after` of `0` is the answer, never an omission**: waiting will not change it (a log at its byte ceiling, a record this node cannot decode, a barrier its broker refused), so ask another node or wait for an operator; see [Read consistency](../guides/consistency.md#the-refusals). REST twin: `503` with the same `detail` and `refusal` in the body and `Retry-After` carrying the hint, absent where it is zero.
 - **A work, page, chat or search question on a node not yet handed a company** is `unavailable` with `refusal: "no_active_revision"`, Worklet's, Doclet's and Chatlet's one sentence as `detail`, and `retry_after: 15` (the reconcile poll that brings the company). REST twin: `503 no_active_revision` with the same detail and `Retry-After: 15`, as every surface over those halves answers such a node.
 - **`bad_params` is not `query_failed` either**, in the opposite direction: the node understood and *refused* the question (a parameter missing, malformed or outside the accepted set), so the fault is the caller's and a retry repeats it. REST twin: `400`. It carries **`detail`**, the refusal's own sentence naming the parameter to change and what it accepts (`days is 91, and a spend window is 1 to 90 company days. Ask for at most 90`), with no class name (not the engine's, nor a finer one such as `tokens.ErrWindowLength`, which a Go caller tests with `errors.Is`) and no echo of the query's name. The REST `400` body carries the same `detail` beside its `error`.
@@ -4740,7 +4740,7 @@ The fields outside `derived` stay as WRITTEN, so a reader can tell a declared le
 
 A `backend` the document leaves empty resolves as the engine resolves it: `worklet`, `doclet` and `chatlet` respectively. `services` decides which dashboard surfaces exist: a company not running Worklet has no Worklet section and no My work, one not running Chatlet has no Chatlet, and every question about such a service is refused there; one hosting no code has no Gitlet workspace. It names the backend and nothing else of the `tracker:`, `knowledge:`, `chat:` and `code:` blocks, and of `email:` the domain alone; the rest stays guarded: no project or space key, site, URL, room policy, credential, repository, budget, listed system or limit. Absent only from `{}`, so "no company yet" is never mistaken for `none`.
 
-**`services.restart` is which of the four THE ANSWERING NODE serves only once it restarts**, each by its key (`tracker`, `knowledge`, `chat`, `code`): one of Crewlet's own services the company turned on while this node's runtime was already running without it ([A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)). Until the restart, every question about it is refused there `unavailable` under `native_backend_needs_restart` with no `Retry-After`, so a client treats it as a service it cannot reach on this node, not one the company does not run. Absent where the node serves everything the company runs.
+**`services.restart` is what THE ANSWERING NODE serves only once it restarts**, by its key: `code`, where the company turned Gitlet on while this node was already running without it ([Gitlet changes at a restart](../concepts/control-plane.md#gitlet-changes-at-a-restart)). Until the restart, every question about it is refused there `unavailable` under `native_backend_needs_restart` with no `Retry-After`, so a client treats it as a service it cannot reach on this node, not one the company does not run. Absent where the node serves everything the company runs.
 
 **`token_budget` is the ceilings as written**, on the company and on each seat that names its own: one number per calendar window it caps (`day`, `week`, `month`, on the company clock), nothing for a window left open, so an absent key is "no ceiling", never zero. How much is spent, and when each window resets, is [`GET /budgets`](#get-budgets).
 
@@ -5257,18 +5257,16 @@ request builds it from what the node serves then. It follows:
 
 - the revision that hands a node that booted with no company its first one (the
   [live bootstrap](../getting-started/quickstart.md));
-- a revision that adds or removes a vendor's knowledge backend, rebuilt live;
+- a revision that turns Worklet, Doclet or Chatlet on or off, or that adds or
+  removes a vendor's knowledge backend;
 - a rename of the company, which titles the MCP server.
 
 A revision that reconfigures the knowledge backend it has (another
 space, a rotated credential) changes no tool: `search_knowledge`
-reaches the backend the node holds at each call. A revision
-that turns a native half on or off on a node that has run a company (its first
-native half included), or switches one to a vendor or back, changes nothing
-until the node restarts, as
-[A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)
-says for every surface, except that `search_knowledge` leaves Doclet with the
-company, at once. Nothing is held for a client between requests, so a
+reaches the backend the company uses at each call. The tools over Gitlet
+alone wait for the node's restart, as
+[Gitlet changes at a restart](../concepts/control-plane.md#gitlet-changes-at-a-restart)
+says. Nothing is held for a client between requests, so a
 change ends nobody's connection; a listing is answered by whichever node it
 reaches, which in a fleet may not have applied the revision yet.
 
@@ -5920,25 +5918,16 @@ Doclet **through this node's estate router**: from this node's copy while it
 serves, else a data node's. A seat's tools read through the same facade, so an
 operator and an agent see one item.
 
-**They are answered only where the company runs that backend.** A company whose
+**They are answered only where the company uses that service.** A company whose
 tracker is a connected app has no `work_items` question to answer: asking gets
-`unknown_query` / `404`, because an empty board would claim a Worklet record
-exists that no node holds.
-Whether the backend runs is asked **at every request**: a node that booted with
-no company builds Worklet and Doclet at the first revision it applies, so a
-company bootstrapped live is served from then on with no restart. After that,
-the halves a node serves are those its company used at the start until it
-restarts: a revision that moves the company onto a connected app (or turns
-on a half that the node started without) activates, logs
-`native_backend_needs_restart`, and changes these answers only at the next
-restart (see
-[A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)).
-Until then a question about a half the revision turned ON is refused
-`unavailable` (`503`) under `native_backend_needs_restart`, with no
-`Retry-After` and a detail naming the half ("this node was already running when
-the company turned Chatlet on, and it starts Chatlet when it restarts: restart
-this node, or ask another one"), never `unknown_query`; the org answer names it
-in [`services.restart`](#get-org).
+`unknown_query` / `404`, because an empty board would say that there is no work.
+The `detail` says that it is off, not that something is missing: "Worklet is off
+in this company. Anything in it is kept, and opens again once the company turns
+Worklet on." Chatlet's questions answer the same.
+Which services the company uses is asked **at every request**, of the revision
+that the node has applied, so a revision that turns one on or off holds from the
+apply with no restart (see
+[A service turns on and off with the revision](../concepts/control-plane.md#a-service-turns-on-and-off-with-the-revision)).
 
 **A copy that has not caught up refuses.** Where the answering copy is behind
 what the read needs, the answer is `unavailable` (`503`, with a `Retry-After`),
@@ -9403,6 +9392,7 @@ a cluster that does not answer.
       "aged": 1702,
       "deleted": 12,
       "referenced": 1690,
+      "kept": 0,
       "abandoned": 1
     },
     "audit": {
@@ -9451,7 +9441,7 @@ which describes the old store and is never shown as the new one's) or
 |---|---|
 | `backend` | The store every node agreed on at boot: `nats` (the data nodes' replicated bucket) or `s3:<endpoint>/<bucket>/<prefix>` |
 | `node` | The data node holding the collector's duty when it ran the passes below |
-| `collect` | The last **collection**: when it ended (`at`), whether it listed the whole store and judged every object past the day's grace (`completed`), and counts: `listed` (objects under the engine's namespace), `aged` (past the grace by both the store's clock and the key's, so judged), `deleted` (no row named them), `referenced` (a row, live, retired or derived, still did), `abandoned` (uploads begun over a day ago and never finished, which no listing shows). `skipped` says why it stopped judging (an estate this node could not fully read; the counts are what it did before); `sweep_error` what kept it from abandoning unfinished uploads, which does not fail the collection (on S3, an identity without `s3:ListBucketMultipartUploads` or `s3:AbortMultipartUpload`; on `nats`, uploads whose objects are still named, the first five by object and upload, and those whose object this build cannot read the name of, the first five by upload); `error` what stopped it. Absent before the first one ends |
+| `collect` | The last **collection**: when it ended (`at`), whether it listed the whole store and judged every object past the day's grace (`completed`), and counts: `listed` (objects under the engine's namespace), `aged` (past the grace by both the store's clock and the key's, so judged), `deleted` (no row named them), `referenced` (a row, live, retired or derived, still did), `kept` (no row named them, and they stayed for the sake of `held`), `abandoned` (uploads begun over a day ago and never finished, which no listing shows). `held` says that [another company's collector](../concepts/object-store.md#another-company-in-the-same-place) works in the same store or did in the last thirty days, for whose files' sake nothing is deleted or abandoned: when it was last there (`left`), when this one deletes again unless it comes back (`until`), and whether both are at work there now (`beside`), which raises [`object_store_shared`](alarms.md). Absent where nobody else is. `skipped` says why it stopped judging (an estate this node could not fully read; the counts are what it did before); `sweep_error` what kept it from abandoning unfinished uploads, which does not fail the collection (on S3, an identity without `s3:ListBucketMultipartUploads` or `s3:AbortMultipartUpload`; on `nats`, uploads whose objects are still named, the first five by object and upload, and those whose object this build cannot read the name of, the first five by upload); `error` what stopped it. Absent before the first one ends |
 | `audit` | The last **audit attempt**, which asks the store about every object a live row names, never one a [retired, derived or expendable](../concepts/object-store.md#live-retired-derived-and-expendable-references) row keeps: `at`, `referenced`, `missing` (answered twice as not held), `damaged` (held at another size, or under another digest where it keeps one, or as no readable object), `unanswered` (failed to answer about twice while it answered for the rest), `completed` (false over an incomplete estate, when the counts are floors) and `error` (an estate it could not read, or a store failing rather than refusing particular objects). Absent before the first one ends |
 | `audit.found` | What the last audit to **run to its end** found (the attempt above, or the one before when that failed, so a failed attempt never hides it): `at`, `completed`, `referenced`, `missing`, `damaged`, `unanswered` and `missing_files`, the first hundred files by `named_by` that cannot be read, or as many of them as the fleet's record of the pass holds (the counts stay whole), each `{"object", "named_by", "finding"}`: the object's key, the file as `PROJECT/path` (cut past 512 bytes), and `missing`, `damaged` or `unanswered` (absent when none). A non-zero `missing`, `damaged` or `unanswered` here raises [`objects_missing`](alarms.md). Absent before any audit has run to its end |
 

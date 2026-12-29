@@ -41,10 +41,10 @@ type (
 // router answers first whatever the router could refuse.
 var GitRefusal = gitRefusal
 
-// NativeAbsent is [halfAbsent] (why a native half is not here, by the node's
+// NativeAbsent is [nativeAbsent] (why a native half is not here, by the node's
 // posture) for the external suite, which holds both transports to one answer
 // about it without an engine to put in each posture.
-var NativeAbsent = halfAbsent
+var NativeAbsent = nativeAbsent
 
 // Routes is every pattern the app mounted, in mount order, for the listener
 // cases to walk whole. See [routeTable].

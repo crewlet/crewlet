@@ -2698,6 +2698,19 @@ export interface FleetCompanyAlarm {
 /** One of [OBJECTS_STATES]. */
 export type ObjectsState = (typeof OBJECTS_STATES)[number];
 
+/**
+ * Another company's collector in the place where this company's works, which deletes nothing there
+ * for as long: what it doesn't know may be the other's file.
+ */
+export interface ObjectsHeld {
+  /** When it was last there. */
+  left: string;
+  /** When this company's deletes again, unless it comes back. */
+  until: string;
+  /** Whether both work there now, rather than one after the other. */
+  beside: boolean;
+}
+
 /** One collection pass: what the store held, and what no row named any more. */
 export interface ObjectCollect {
   at: string;
@@ -2708,6 +2721,10 @@ export interface ObjectCollect {
   aged: number;
   deleted: number;
   referenced: number;
+  /** Objects that no row names, which it left there for the sake of `held`. */
+  kept: number;
+  /** Another company's collector that works in the same place; absent where none does. */
+  held?: ObjectsHeld;
   /** Uploads begun more than a day ago and never finished, abandoned. */
   abandoned: number;
   /** Why the pass stopped judging; absent when it ran in full. Its counts stand either way. */

@@ -109,7 +109,7 @@ At most 10 000 repositories a document: a typo guard two orders of magnitude pas
 | Change nothing | **Nothing** but one fleet-wide record, the activation's fence (below), never a record a repository. |
 | Remove a repository | **Deleted**: it takes no push; rows and packs are kept. Declaring it again under its name within `code.deleted_retention_days` **restores** it: refs and packs as they were, settings as now declared. |
 | Leave it removed past `code.deleted_retention_days` | **Purged** by the `code-retention` duty, in bounded steps; its name is free again (see [Deletion and purge](#deletion-and-purge)). |
-| Turn Gitlet off | **Nothing is deleted.** A node whose native runtime is running keeps serving Gitlet until its restart (see [A native backend changes at a restart](control-plane.md#a-native-backend-changes-at-a-restart)); a revision without Gitlet reconciles no repository. |
+| Turn Gitlet off | **Nothing is deleted.** A node whose native runtime is running keeps serving Gitlet until its restart (see [Gitlet changes at a restart](control-plane.md#gitlet-changes-at-a-restart)); a revision without Gitlet reconciles no repository. |
 
 Only repositories the **configuration** manages are reconciled: one somebody else created is never deleted for being absent from `code.repos`.
 
@@ -554,7 +554,7 @@ each a week apart on the schedule and back to back for a purge.
 **What still holds a purged object.** The commit takes it out of the repository: no row names it live, no Gitlet node serves it once synced, and no clone or fetch receives it again. It is still held:
 
 - by **every Gitlet node's cache that has not synced the repository since** (a node syncs it at the next request it serves for it, or drops it with the repository when its budget evicts it); a request already reading the old copy finishes on it. The purge's answer names the nodes that may hold a copy;
-- by **the object store, for a day** after the commit (the retired packs' grace, so a clone already reading one finishes), then until the `code-retention` duty's next quarter-hour removes their rows and the collector's next hourly pass deletes the bytes ([Live, retired, derived and expendable references](object-store.md#live-retired-derived-and-expendable-references)), and on a **versioned** S3 bucket for as long as the bucket's own rules keep a deleted object's old version ([Choosing a backend](object-store.md#choosing-a-backend));
+- by **the object store, for a day** after the commit (the retired packs' grace, so a clone already reading one finishes), then until the `code-retention` duty's next quarter-hour removes their rows and the collector's next hourly pass deletes the bytes ([Live, retired, derived and expendable references](object-store.md#live-retired-derived-and-expendable-references)), unless it finds [another company in the same bucket](object-store.md#another-company-in-the-same-place), and on a **versioned** S3 bucket for as long as the bucket's own rules keep a deleted object's old version ([Choosing a backend](object-store.md#choosing-a-backend));
 - by **every backup taken before the commit**, for as long as the backup is kept, and on the `nats` object store every backup taken before the store deletes the bytes ([A purge and the backups before it](../guides/backup.md#a-purge-and-the-backups-before-it));
 - by **every clone and fetch that already took it** (a person's clone, a coding box's, a push mirror's target, a CI runner's checkout), which nothing on the server reaches.
 
