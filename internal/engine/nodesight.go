@@ -366,8 +366,8 @@ func (n *nodeSight) lost(went map[string]bool, itself bool, shown int) (what []w
 func (n *nodeSight) answersFirst() string {
 	more := n.more[n.id]
 	why := more.clause(lossesOnRecord)
-	if len(more.logs) > 0 {
-		why += ": re-anchor " + oneOf(len(more.logs), "that log", "those logs") + " on it, as `crewlet retention status` there says, or stop it " +
+	if logs := len(more.logs) + len(more.asks); logs > 0 {
+		why += ": re-anchor " + oneOf(logs, "that log", "those logs") + " on it, as `crewlet retention status` there says, or stop it " +
 			"and remove it without that"
 	}
 	return why

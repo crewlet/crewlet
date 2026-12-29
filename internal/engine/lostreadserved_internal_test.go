@@ -735,6 +735,25 @@ func TestWhatAReanchorDecidedIsNamedToNobodyAgain(t *testing.T) {
 	s := a.core.Load().log
 	tracker := s.Domain(worklet.Domain{}.Name())
 	live, end := tracker.runner.KeyedTo(), tracker.runner.Committed().Seq
+	// IT ASKS, and its row names no record that is missing: that it asks is enough.
+	//
+	// Mutations: go by what the row names alone; take one that asks nothing for one that does.
+	for name, stood := range map[string]coord.StoodIn{
+		"nobody can say how far":            {},
+		"a record that the log still holds": {StreamCreatedAt: live, Generation: 1, Seq: end, StoredAt: tracker.runner.Stance().StoredAt},
+	} {
+		for _, asks := range []bool{true, false} {
+			more := s.ReadMore(t.Context(), []coord.NodePositions{{NodeID: "node-asks", Domains: map[string]coord.DomainPosition{tracker.domain.Name(): {
+				StreamCreatedAt: live, Generation: 1, Seq: end, Stood: stood, Asks: &asks}}}}, logEvictions{}, []string{"node-asks"})["node-asks"]
+			want := ""
+			if asks {
+				want = "it asks what becomes of what it had read of " + tracker.spec.Name
+			}
+			if said := more.clause(1); more.unread != nil || said != want {
+				t.Errorf("%s, asking %v: its removal says %q (%v), want %q", name, asks, said, more.unread, want)
+			}
+		}
+	}
 	for name, c := range map[string]struct {
 		created    time.Time
 		generation uint32

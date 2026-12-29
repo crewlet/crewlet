@@ -385,6 +385,15 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 		"the same of two logs": {fleet: seenFleet{more: readOn("A up to record 1 of generation 0", "B up to record 2 of generation 0")}, step: coord.RemovalMoves,
 			want: removalNext{step: coord.RemovalMoves, waits: "it had read A up to record 1 of generation 0 and B up to record 2 of generation 0, which those " +
 				"logs don't hold: re-anchor those logs on it, as `crewlet retention status` there says, or stop it and remove it without that"}},
+		"it asks, and names no record": {fleet: seenFleet{more: map[string]readMore{goes: {asks: []words.Said{"A"}}}}, step: coord.RemovalMoves,
+			gives: coord.RemovalLosses, want: removalNext{step: coord.RemovalMoves, waits: "it asks what becomes of what it had read of A: re-anchor that " +
+				"log on it, as `crewlet retention status` there says, or stop it and remove it without that"}},
+		"it names one, and asks about others": {fleet: seenFleet{more: map[string]readMore{goes: {logs: oneLog[goes].logs, asks: []words.Said{"A", "B"}}}},
+			step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, waits: read + ", and it asks what becomes of what it had read of A and B: " +
+				"re-anchor those logs on it, as `crewlet retention status` there says, or stop it and remove it without that"}},
+		"down, and it asked, and named no record": {fleet: seenFleet{silent: []string{goes}, more: map[string]readMore{goes: {asks: []words.Said{"A"}}}},
+			step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, unless: coord.LosesCopies,
+				waits: "node-c is down, and it asks what becomes of what it had read of A" + start}},
 		"nobody can tell whether it had read more": {fleet: seenFleet{more: map[string]readMore{goes: {unread: errors.New("engine: no answer")}}}, step: coord.RemovalMoves,
 			want: removalNext{step: coord.RemovalMoves, waits: "whether it had read more of a log than that holds can't be told: no answer"}},
 		"another had read more than the logs hold": {fleet: seenFleet{more: map[string]readMore{"node-a": oneLog[goes]}}, step: coord.RemovalMoves,
