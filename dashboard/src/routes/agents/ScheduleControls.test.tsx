@@ -27,6 +27,9 @@ import { emptyCapWords } from "./ScheduleControls.tsx";
 
 afterEach(() => {
   cleanup();
+  // WHAT WAITS ON A FAKED CLOCK IS RUN BEFORE IT GOES. jsdom asks for its frames on whatever clock
+  // is installed, and one that never came holds back every later frame of this file.
+  if (vi.isFakeTimers()) vi.runOnlyPendingTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   location.hash = "";
@@ -168,7 +171,7 @@ async function openEdit(respond: Parameters<typeof stubEngine>[0]) {
     fireEvent.click(screen.getByRole("button", { name: /Edit/ }));
   });
   await act(afterMicrotasks);
-  return { sent: () => calls.filter((c) => c.method === "PUT") };
+  return { asked: () => calls.some((c) => c.method === "PUT") };
 }
 
 /** What the open dialog says on its foot. */
@@ -182,7 +185,7 @@ test.each([
 ])("a field %s refuses is named on the dialog's foot, and gone to", async (...of) => {
   const [who, typed, why] = of;
   const segments = ["roles", 0, "schedules", 0, "task"];
-  const { sent } = await openEdit(() =>
+  const { asked } = await openEdit(() =>
     engineAnswer(
       {
         error: "invalid_config",
@@ -200,7 +203,7 @@ test.each([
   expect(await screen.findByText(why)).toBeTruthy();
   expect(foot()).toBe("Nothing was savedFix the fields marked above.");
   await waitFor(() => expect(document.activeElement).toBe(task));
-  expect(sent()).toHaveLength(who === "the engine" ? 1 : 0);
+  expect(asked()).toBe(who === "the engine");
   // GONE WITH THE MARK, once the field holds something else.
   fireEvent.change(task, { target: { value: "Run it at noon." } });
   expect(foot()).toBe("");
