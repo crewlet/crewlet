@@ -1944,11 +1944,12 @@ func TestWhatWasTakenGoesOnBehindAShutDoor(t *testing.T) {
 	}
 }
 
-// NOTHING IS CHECKED BY A MODEL THAT NOBODY KNOWS TO ANSWER: a server that starts waits for the first
-// answer of its test, which may take a minute. A model that works and says nothing of any email would
-// end each of them after three checks. A test that can't tell holds nothing up.
+// NOTHING IS CHECKED BY A MODEL THAT NOBODY KNOWS TO ANSWER: a server that starts, or whose settings
+// changed, waits for the next answer of its test, which may take a minute. A model that works and says
+// nothing of any email would end each of them after three checks. A test that can't tell holds nothing up.
 //
-// Mutation: ask the model before its test has answered, or hold up what waits where it can't tell.
+// Mutation: ask the model before its test has answered, or on an answer under other settings, or hold up
+// what waits where it can't tell.
 func TestNothingIsCheckedBeforeTheModelHasAnswered(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -2055,6 +2056,19 @@ func TestOnAgainWhatWaitedMovesOn(t *testing.T) {
 						t.Errorf("a minute after email is on again the one to %s is %q for %q, want %q", domain, m.State, m.Reason, want)
 					}
 				}
+
+		// The test is under way as the settings change, so its answer is of the ones before.
+		changed := *s.e.Company()
+		s.e.epoch.current.Store(&changed)
+		w.toDana("client-2.example")
+		w.sleeps(emailEvery)
+		if shown := w.judge.since(); len(shown) != 0 {
+			t.Errorf("before it has answered under the new settings the model is shown %q", shown)
+		}
+		w.sleeps(emailEvery)
+		if shown := w.judge.since(); len(shown) != 1 {
+			t.Errorf("once it has answered under them the model is shown %q", shown)
+		}
 				w.bookPasses(time.Hour)
 				if m := last.message(ids["silent.example"]); m.State != email.StateDelivered {
 					t.Errorf("one that may have arrived is %q an hour later", m.State)
