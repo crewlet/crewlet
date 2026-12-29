@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -63,11 +64,11 @@ func engineWithRecords(t *testing.T) (*Engine, *externaltest.Server) {
 // the node says of itself goes out in time, and so does a no to whoever asks whether it may claim seats, whom its logs
 // evicted, or for a join that could not begin. What only an unheard log can tell is left as it stands, or unread.
 //
-// Mutations: read one log after another in a beat, or each to a lookup's end; ask a log again for its gauge, its row in
-// the report, whom it evicted, the fleet's generation or who opened a later one; ask one after another whom they
-// evicted; have the node say nothing of itself where none is ready, or give it the whole budget to read them; wait for
-// a leader to answer about seats or evictions, or for all of a peer's time; begin a join with the logs unheard; have
-// the report say nothing of the figures it couldn't read.
+// Mutations: read one log after another in a beat, or each to a lookup's end; ask a log again for its gauge, whom it
+// evicted, the fleet's generation or who opened a later one; ask one after another whom they evicted; have the node say
+// nothing of itself where none is ready, or 0 where none was read, or give it the whole budget; wait for a leader to
+// answer about seats or evictions, or for all of a peer's time; begin a join with the logs unheard, or tell nobody that
+// it didn't; have the report take a figure it couldn't read for read, or say nothing of it.
 func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	t.Parallel()
 	e, srv := engineWithRecords(t)
@@ -104,6 +105,11 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 		t.Errorf("a peer that asks for seats got no refusal in the time it has (%v)", asker.Err())
 	}
 	unled(logs[last:])
+	budget, cancel = context.WithTimeout(t.Context(), seat.HeartbeatInterval/seat.StatusBudgetRatio)
+	defer cancel()
+	if status, unsaid := e.nodeStatus(budget); unsaid == nil {
+		t.Errorf("with no log that says how it stands the node says of itself %+v, want nothing: that none is ready would be made up", status)
+	}
 	// ONE LOG THAT A PEER STANDS PAST THIS NODE ON, and the others held as passed by somebody who is gone:
 	// a beat asks the log about both. BETWEEN TWO BEATS, or one that heard the last log asks it as well.
 	func() {
@@ -143,6 +149,11 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 			t.Errorf("%s is judged by logs that have no leader, want what stood to stand; left alone are %v", kind, rep.Unjudged)
 		}
 	}
+	for _, running := range logs {
+		if ref := (statelog.AlarmRef{Kind: statelog.KindLogHeadroom, Domain: running.domain.Name()}); !slices.Contains(rep.Unjudged, ref) {
+			t.Errorf("%s is judged for how full it is with nobody who leads it, want what stood to stand", running.domain.Name())
+		}
+	}
 	passed := map[string]bool{} // Of those that can evict.
 	for _, running := range logs[1:] {
 		passed[running.domain.Name()] = running.domain.ClaimsIdentity()
@@ -166,15 +177,23 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	if nodes, err := e.answersEvicted(peer); err == nil || peer.Err() != nil {
 		t.Errorf("a peer that asks whom the executor log evicted is told %v, %v (%v); want a refusal in the time it has", nodes, err, peer.Err())
 	}
-	join, cancel := context.WithTimeout(t.Context(), statelog.PositionHeartbeat)
-	defer cancel()
-	if err := e.rejoin(join, s); err == nil || join.Err() != nil {
-		t.Errorf("a join with %d logs that have no leader says %v (%v), want a refusal while the appliers run", len(logs), err, join.Err())
+	// NO BEAT FROM HERE ON, and the first log is held as passed too: what it says is what the joins below leave.
+	s.publishing.Lock()
+	defer s.publishing.Unlock()
+	logs[0].runner.ObserveFleetGeneration(logs[0].runner.Committed().Generation + 1)
+	for range 2 { // One that failed says nothing of the next.
+		join, cancel := context.WithTimeout(t.Context(), statelog.PositionHeartbeat)
+		if err := e.rejoin(join, s); !errors.Is(err, errFleetUnasked) || join.Err() != nil {
+			t.Errorf("a join with %d logs that have no leader says %v (%v), want a refusal while the appliers run", len(logs), err, join.Err())
+		}
+		cancel()
+	}
+	if halt, stands := logs[0].runner.Halted(time.Now().Add(2 * statelog.StallGrace)); !stands || halt.Cause != statelog.StopNotAsked {
+		t.Errorf("a log that a peer went past, and for which nobody could be asked twice, stands still over %q (%v) a minute later, want %q",
+			halt.Cause, stands, statelog.StopNotAsked)
 	}
 	// ALL ANSWER AGAIN BUT THE ONE THAT NOBODY CAN BE PASSED ON, and none is ready: the others are held as passed until a
 	// beat asks them about that.
-	s.publishing.Lock()
-	defer s.publishing.Unlock()
 	unread := 0
 	for i, running := range logs {
 		if !running.domain.ClaimsIdentity() {
