@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,10 +19,9 @@ import (
 // WHAT A RESTING RUN HAS LEFT UNDER ITS CAP: a Stop hook that asks reports it
 // (-limit, or agy's -step-cap), so the engine never says a note to an agent
 // too short of steps to act on it. Each harness's are counted off the record
-// its run is counted by, by the same rule: agy's off its job's stream (-stream)
-// and its PreInvocation firings (-fired), Grok's off its daemon logs and
-// Muse's off its sessions' records, as internal/sandbox/executor's live count
-// reads each.
+// its run is counted by, by the same rule: agy's off its hooks' own ([agyState.fired]),
+// Grok's off its daemon logs and Muse's off its sessions' records, as
+// internal/sandbox/executor's live count reads each.
 
 // capSteps is what a run capped at limit has left, in agent steps, once made says how
 // many its agents made and whether one is still being answered (open): nil for a run
@@ -71,106 +69,10 @@ func (c *capSteps) count() (left *int, last bool, err error) {
 	return new(max(c.limit-n, 0)), open && n == c.limit, nil
 }
 
-// agyStreamCount is an Antigravity CLI run's agent steps off its job's stream,
-// by internal/sandbox/executor's agyEvents.Requests: one for each
-// agent_response step done, never a checkpoint's summary requests, which are
-// spend; a line past [engineLineBytes] is counted by the type its head or tail
-// names, as that count counts a line it skips. Where fired names the run's
-// firings ([agyFired]) it is the larger of that and the firings, as the
-// engine's count of a capped run is, live and at its collection.
-type agyStreamCount struct {
-	tail      *recordTail
-	fired     string
-	responses int
-}
-
-func newAgyStreamCount(stream, fired string) *agyStreamCount {
-	a := &agyStreamCount{fired: fired}
-	a.tail = &recordTail{path: stream, bound: engineLineBytes, long: a.long}
-	return a
-}
-
-// made is [capSteps]'s count: no request is under way while the hook that asks runs, as
-// a run's main agent is its only one.
-func (a *agyStreamCount) made() (int, bool, error) {
-	if err := a.tail.read(a.line); err != nil {
-		return 0, false, err
-	}
-	if a.fired == "" {
-		return a.responses, false, nil
-	}
-	fired, err := agyFirings(a.fired)
-	if err != nil {
-		return 0, false, err
-	}
-	return max(a.responses, fired), false, nil
-}
-
-// line counts one stream line's request.
-func (a *agyStreamCount) line(raw []byte) {
-	var e struct {
-		Event string `json:"event"`
-		Step  *struct {
-			State string `json:"state"`
-			Type  string `json:"step_type"`
-		} `json:"step_update"`
-	}
-	if json.Unmarshal(raw, &e) != nil || e.Event != "step_update" || e.Step == nil || e.Step.State != "DONE" {
-		return
-	}
-	if e.Step.Type == "agent_response" {
-		a.responses++
-	}
-}
-
 // engineLineBytes is the longest stream or record line a count reads whole:
 // the engine's count's bound (internal/sandbox's MaxFileBytes), so the two
 // judge every line alike and the hook reports what the cap will be held to.
 const engineLineBytes = 32 << 20
-
-// long counts the request of a line past the bound, off its ends; a piece of a
-// response still being written is none.
-func (a *agyStreamCount) long(head, tail []byte) {
-	names := func(step string) bool {
-		return bytes.Contains(head, []byte(step)) || bytes.Contains(tail, []byte(step))
-	}
-	if names(`"step_type":"agent_response"`) && !names(`"state":"ACTIVE"`) {
-		a.responses++
-	}
-}
-
-// agyFired records in path one PreInvocation firing whose request is sent, a
-// newline a firing, so the file's size is the run's main-loop requests: while
-// a background command runs, agy writes its stream nothing past that
-// command's start until it ends, so a Stop, which asks only then, finds every
-// response since missing from it (measured on 1.5.30); a firing is recorded
-// as its request is made, and the count runs over the run's turns. A cut-off
-// reply's re-ask fires none, nor does agy's own retry of a 429 or a 503, so
-// the firings and the stream's count agree; a 500, never retried, ends the
-// turn fired with no step written, each of several in a row its own firing,
-// which the firings count as agy's own invocationNum and the engine's count
-// do (measured on 1.5.30: one firing per invocationNum in 6 of 6 runs).
-func agyFired(path string) error {
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o600) //nolint:gosec // the run's own record
-	if err != nil {
-		return err
-	}
-	_, err = f.Write([]byte{'\n'})
-	return errors.Join(err, f.Close())
-}
-
-// agyFirings is how many firings path records ([agyFired]), none for a file no
-// firing wrote yet.
-func agyFirings(path string) (int, error) {
-	fired, err := os.Stat(path)
-	if os.IsNotExist(err) {
-		return 0, nil
-	}
-	if err != nil {
-		return 0, err
-	}
-	return int(min(fired.Size(), math.MaxInt32)), nil
-}
 
 // errCountUnknown is a count its record could not tell: the run's cap is
 // held by its harness alone, and no steps left are reported.

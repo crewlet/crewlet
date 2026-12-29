@@ -76,17 +76,11 @@ func turnRigs(t *testing.T) map[string]func(t *testing.T) turnRig {
 				}, grows: func() { write(t, main, cut(t, session, 0, 8)) }}
 		},
 		"agy": func(t *testing.T) turnRig {
-			dir, record := t.TempDir(), "agy/1.5.30/hold-transcript.jsonl"
-			f, transcript := hookFlags(t, dir), filepath.Join(dir, "transcript.jsonl")
-			write(t, f.config, "{}")
-			write(t, transcript, cut(t, record, 0, 3))
-			stop := strings.Replace(readFixture(t, "agy/1.5.30/hold-stop.json"), "@TRANSCRIPT@", transcript, 1)
-			task := "d44c3fee-e20f-4880-95a7-df51d2f7a3e6/task-"
-			return turnRig{f: f, first: task + "2", second: task + "4", fire: func(ctx context.Context, ask stopAsk) string {
-				var out bytes.Buffer
-				agyHook(ctx, f, strings.NewReader(stop), &out, io.Discard, hookEnv, ask)
-				return out.String()
-			}, grows: func() { write(t, transcript, cut(t, record, 0, 8)) }}
+			b := newAgyBox(t)
+			b.steps(t, 3)
+			return turnRig{f: b.f, first: agyCommandNo("2"), second: agyCommandNo("4"),
+				fire:  func(ctx context.Context, ask stopAsk) string { return b.fire(ctx, ask, b.stop) },
+				grows: func() { b.steps(t, 8) }}
 		},
 	}
 }

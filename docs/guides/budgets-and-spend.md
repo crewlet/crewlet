@@ -171,6 +171,7 @@ A sub-agent still working as its run ended (at its deadline, its turn cap or on 
 
 A run is marked so, cut or unknown by whether the rest stated any spend, where a record its runner's script reads for its spend or its count is there and cannot be read: a pipe, a directory or a link in its place, one closed to the box's user, or one whose read fails or runs out of time. So is one a link leads to, anywhere from the harness's own directory of records down, and one whose length as the run began could not be counted, since an earlier run's spend would be charged with it. So is a run whose script ended, however it did, after its harness started and before it had read every record. A run under a turn cap fails with the cap unheld then, unless its runner counts its steps off a store of its harness's (Grok Build, Hermes Agent) and that store read whole: that count holds the cap. The records, by harness:
 
+- **Antigravity CLI**: a conversation's transcript, its main agent's or a sub-agent's, what agy keeps of the sub-agents beside it, or what the run's launch and hooks kept of them.
 - **Codex**: its rollout, each rollout of its sub-agents, and one that does not say whose session it is.
 - **Copilot**: its session's `events.jsonl`, rotated files included.
 - **Grok Build**: a daemon log, their directory, or the sizes its launch recorded of them; and, where `~/.grok` leads out of the box's home, a daemon log that shows a request and [not whose it is](../concepts/code-sandbox.md#records-in-a-directory-two-homes-share).
@@ -234,7 +235,7 @@ A run stopped while a model request is out, its own or a subagent's, is charged 
 
 | Harness | What says a request was out |
 |---|---|
-| Antigravity CLI | its stream's result, interrupted while it worked |
+| Antigravity CLI | its hooks, which say a request was sent, a sub-agent's too, with no whole reply to it in that agent's transcript |
 | Claude Code | its session's and each subagent's record: an `api-request` with no answer after it |
 | Codex | its rollout and each subagent's: a turn, a message or a tool's last result with no `token_usage_record` after it |
 | Copilot | its stream: a `model.call_finished` whose `outcome` is `cancelled`, or a `model.call_start` never finished |

@@ -356,7 +356,7 @@ var spendGapRows = map[string]spendGapRow{
 	HermesName: {Cases: append(slices.Clone(usageLines), types.SpendWhySummaryUnstated)},
 	PiName:     {Cases: usageLines},
 	AntigravityCLIName: {Cases: []types.SpendGapWhy{types.SpendWhyStreamMissing, types.SpendWhyUsageLineUnread,
-		types.SpendWhyEndedUnsaid, types.SpendWhyInterrupted, types.SpendWhySearchUncounted}},
+		types.SpendWhyEndedUnsaid, types.SpendWhySearchUncounted}},
 }
 
 // EVERY REGISTERED RUNNER DECLARES WHAT ITS SPEND READ CAN MISS: the reasons
@@ -476,14 +476,15 @@ func TestASkippedUsageLineMarksItsRun(t *testing.T) {
 
 // AN ANTIGRAVITY CLI RUN'S SPEND IS MARKED WHERE ITS STREAM FALLS SHORT: unknown with
 // no event at all; cut, or unknown where nothing was stated, with no result, as a run
-// killed inside a response or a checkpoint, and interrupted at work; and cut by a web
-// search's own request, unless a hook or the API refused it or the agent has no such tool
-// (each error as 1.5.30 and 1.6.4 write it), where nothing else falls short. A skipped
-// checkpoint whose tail shows its usage is charged, never a step.
+// killed inside a response or a checkpoint; and cut by a web search's own request, unless a
+// hook or the API refused it or the agent has no such tool (each error as 1.5.30 and 1.6.4
+// write it), where nothing else falls short. One interrupted states all its stream shows,
+// its records saying whether a request was out. A skipped checkpoint whose tail shows its
+// usage is charged, never a step.
 //
 // Mutation: drop a case of agyEvents.spendGap, stop charging a skipped checkpoint, count
-// one as a step, mark a run whose search was refused, take another tool for a search or a
-// search's word before an interruption's, and a row here goes red.
+// one as a step, mark a run whose search was refused or one interrupted at rest, or take
+// another tool for a search, and a row here goes red.
 func TestEveryAntigravitySpendGapIsMarked(t *testing.T) {
 	t.Parallel()
 	response := `{"event":"step_update","step_update":{"step_index":1,"state":"DONE",` +
@@ -512,7 +513,7 @@ func TestEveryAntigravitySpendGapIsMarked(t *testing.T) {
 		{"killed after a response", []string{response}, types.SpendCut, types.SpendWhyEndedUnsaid},
 		{"killed before any", []string{`{"event":"init","conversation_id":"c1"}`}, types.SpendUnknown,
 			types.SpendWhyEndedUnsaid},
-		{"interrupted", []string{response, interrupted}, types.SpendCut, types.SpendWhyInterrupted},
+		{"interrupted", []string{response, interrupted}, "", ""},
 		{"a web search", []string{response, search("ACTIVE", ""), search("DONE", ""), result}, types.SpendCut,
 			types.SpendWhySearchUncounted},
 		{"a search that lost its connection", []string{response, search("ERROR",
@@ -524,7 +525,7 @@ func TestEveryAntigravitySpendGapIsMarked(t *testing.T) {
 		{"a search the agent has no tool for", []string{response, search("ERROR",
 			`unknown tool: "search_web" — check spelling`), result}, "", ""},
 		{"a web search, then interrupted", []string{response, search("DONE", ""), interrupted}, types.SpendCut,
-			types.SpendWhyInterrupted},
+			types.SpendWhySearchUncounted},
 		{"a command", []string{response, strings.ReplaceAll(search("DONE", ""), agyWebSearch, agyRunCommand), result}, "", ""},
 	} {
 		got, why := gapOf(&agyEvents{}, strings.Join(c.lines, "\n"))

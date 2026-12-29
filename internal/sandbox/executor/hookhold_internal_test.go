@@ -147,7 +147,7 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 
 	t.Run("agy", func(t *testing.T) {
 		t.Parallel()
-		raw, err := agyHooks(paths, "crewlet_ab12", false, 0, true, true)
+		raw, err := agyHooks(paths, "crewlet_ab12", false, 0, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -259,42 +259,6 @@ func TestAGrokRunThatOnlyAsksNamesItsSessionToItsStopHook(t *testing.T) {
 		if !strings.Contains(script, want) {
 			t.Errorf("a run that only asks lacks %q", want)
 		}
-	}
-}
-
-// AN ANTIGRAVITY RUN NAMES ITS CONTINUED TRANSCRIPT'S START to its Stop hook:
-// the transcript of the conversation the run continues, with its lines as the
-// run began; and nothing for a new conversation, an earlier job's start gone.
-//
-// Mutations: no start named, or not to the Stop; an earlier job's left.
-func TestAnAntigravityRunNamesItsContinuedTranscriptsStart(t *testing.T) {
-	t.Parallel()
-	paths := PathsFor(sandbox.NewFakeSandbox("b"))
-	script := agyScript(sandbox.RunRequest{Brief: "Do it.", Hold: "https://engine.example.com/hold"}, Session{ID: "s"},
-		paths)
-	if !strings.Contains(script, agyTranscriptStart(paths)) {
-		t.Error("an Antigravity run that asks never names its transcript's start")
-	}
-	raw, err := agyHooks(paths, "crewlet_ab12", false, 0, false, true)
-	if err != nil || !strings.Contains(strings.ReplaceAll(string(raw), "'", ""), "-pointer "+paths.AgyTranscriptStart()) {
-		t.Errorf("the Stop hook %s (%v) is not handed the transcript's start", raw, err)
-	}
-	p := museScriptHome(t, nil)
-	transcript := p.AgyBrain() + "/c1/.system_generated/logs/transcript.jsonl"
-	if err := os.MkdirAll(filepath.Dir(transcript), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(transcript, []byte("{}\n{}\n{}\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	runSh(t, "s=c1\n"+agyTranscriptStart(p))
-	if raw, err := os.ReadFile(p.AgyTranscriptStart()); err != nil || strings.Fields(string(raw))[0] != transcript ||
-		strings.Fields(string(raw))[1] != "3" {
-		t.Errorf("the start reads %q (%v), want %s and its 3 lines", raw, err, transcript)
-	}
-	runSh(t, "s=\n"+agyTranscriptStart(p))
-	if _, err := os.Stat(p.AgyTranscriptStart()); !os.IsNotExist(err) {
-		t.Errorf("a new conversation's run names a start: %v", err)
 	}
 }
 
@@ -500,13 +464,11 @@ func TestATurnGrokOpensPastTheEnginesEndIsEndedAtOnce(t *testing.T) {
 }
 
 // A CAPPED RUN THAT ASKS REPORTS ITS STEPS LEFT, off what its count reads:
-// Grok's daemon logs past their size at the launch, Muse's main and sub-agents'
-// records, and agy's job's stream with the firings its PreInvocation records,
-// what its run's requests are counted off; an uncapped run reports none.
+// Grok's daemon logs past their size at the launch, and Muse's main and
+// sub-agents' records; an uncapped run reports none. Antigravity CLI's hooks
+// count its own ([TestEveryAntigravityRunsHooksKeepWhatItsAgentsDo]).
 //
-// Mutations: the cap left out of any harness's hook; agy's Stop counting off
-// no stream, or off another file than the one the run is counted by, or
-// without the firings.
+// Mutation: the cap left out of either harness's hook.
 func TestACappedRunThatAsksReportsItsStepsLeft(t *testing.T) {
 	t.Parallel()
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
@@ -533,25 +495,6 @@ func TestACappedRunThatAsksReportsItsStepsLeft(t *testing.T) {
 	req.Limits.MaxTurns = 0
 	if strings.Contains(strings.Join(museAsks(req, paths), " "), "-limit") {
 		t.Error("an uncapped Muse run's hook reports a cap")
-	}
-	raw, err := agyHooks(paths, "crewlet_ab12", false, 30, false, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var hooks map[string]map[string][]struct {
-		Command string `json:"command"`
-	}
-	if err := json.Unmarshal(raw, &hooks); err != nil {
-		t.Fatal(err)
-	}
-	events := hooks["crewlet_ab12"]
-	has(t, "Antigravity's Stop", events["Stop"][0].Command, "-step-cap 30",
-		"-stream "+AntigravityCLI{}.Output(paths).Stdout, "-fired "+paths.AgyFired())
-	if raw, err = agyHooks(paths, "crewlet_ab12", false, 0, false, true); err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(raw), "-stream") {
-		t.Error("an uncapped Antigravity run's hook counts its requests")
 	}
 }
 

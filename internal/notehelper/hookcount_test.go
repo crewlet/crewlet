@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"math"
@@ -24,14 +23,14 @@ import (
 const museAnswered = `{"payload_type":"runtime.session","payload":{"event":{"kind":"model_completed"}}}` + "\n"
 
 // EACH HARNESS REPORTS WHAT ITS RUN HAS LEFT UNDER ITS CAP, off the record it is
-// counted by: agy's stream's responses done, never a checkpoint; Muse's traces, never
-// its summaries, past each record's lines at the launch, its sub-agents' and theirs
-// too, unknown where a session event's show none; Grok's agents' steps past each daemon
-// log's size at the launch, never a request, an unlisted log whole, one gone passed over;
-// none uncapped. THE LAST REQUEST ALLOWED leaves one until it is answered.
+// counted by: agy's requests, its hooks' own count of them; Muse's traces, never its
+// summaries, past each record's lines at the launch, its sub-agents' and theirs too,
+// unknown where a session event's show none; Grok's agents' steps past each daemon log's
+// size at the launch, never a request, an unlisted log whole, one gone passed over; none
+// uncapped. THE LAST REQUEST ALLOWED leaves one until it is answered.
 //
 // Mutations: a line past the bound uncounted, one within it skipped, or read off its
-// head; agy's checkpoints counted, or a step not done; Grok's requests counted, a
+// head; agy's count unknown before its first request; Grok's requests counted, a
 // subagent's not, a log read whole or one gone failing; Muse's earlier lines or summaries
 // counted, its child not, or whole where nothing counted its lines, or no trace as none;
 // none left as the last is asked, one past the cap, or as another agent is answered.
@@ -72,6 +71,23 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 			fireOn(t.Context(), museHook, f, ask, museStop, museHoldEnv)
 		}
 	}
+	// An Antigravity CLI run of three requests, the last of them id's, whose transcript is
+	// own, the sub-agents in killed killed since.
+	agyOf := func(limit int, id, own string, killed ...string) func(t *testing.T, ask stopAsk) {
+		return func(t *testing.T, ask stopAsk) {
+			b := newAgyBox(t)
+			b.capped(t, limit, 3)
+			b.starts(t, b.kept, agySub, "helper", 1, 0)
+			b.starts(t, agyKept(b.f.dir, agySub), agyNested, "its own", 1, 0)
+			b.said(t, id, agyTurn{Asking: true, From: 1}, 0)
+			write(t, agyKept(b.f.dir, id).transcript(), own)
+			for _, sub := range killed {
+				b.kills(t, b.kept, sub)
+			}
+			b.fire(t.Context(), ask, b.stop)
+		}
+	}
+	agyReply := `{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":"words"}` + "\n"
 	usage := `xai-grok-agent-host usage {"usage":{"invocationId":"t","usage":{"inputTokens":9,"outputTokens":1}}}` + "\n"
 	compacting := `summarization-handler: [summarization-handler] Attempt started {"loop":"local_loop"}` + "\n"
 	for _, tc := range []struct {
@@ -80,24 +96,14 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 		want *int
 	}{
 		{name: "agy", want: new(6), fire: func(t *testing.T, ask stopAsk) {
-			if engineLineBytes != sandbox.MaxFileBytes {
-				t.Errorf("agy's count reads a line whole within %d bytes, the engine's within %d",
-					engineLineBytes, sandbox.MaxFileBytes)
-			}
-			f, stop, _ := agyStopBox(t, 7)
-			f.stepCap, f.stream = 10, filepath.Join(t.TempDir(), "result.json")
-			write(t, f.stream, strings.Join([]string{agyStreamLine("user_input", "DONE", ""),
-				agyStreamLine("agent_response", "DONE", ""), agyStreamLine("tool", "ACTIVE", ""),
-				agyStreamLine("tool", "DONE", ""), agyStreamLine("agent_response", "ERROR", ""),
-				agyStreamLine("agent_response", "DONE", ""), agyStreamLine("checkpoint", "DONE", ""),
-				agyStreamLine("checkpoint", "DONE", strings.Repeat("x", engineLineBytes)),
-				agyStreamLine("agent_response", "ACTIVE", strings.Repeat("x", engineLineBytes*2/3)),
-				agyStreamLine("agent_response", "ACTIVE", strings.Repeat("x", engineLineBytes)),
-				`{"event":"step_update","step_update":{"text_delta":"` + strings.Repeat("x", engineLineBytes) +
-					`","step_type":"agent_response"}}` + "\n",
-				agyStreamLine("agent_response", "DONE", ""), `{"event":"result","result":{"status":"SUCCESS"}}` + "\n"},
-				""))
-			fireOn(t.Context(), agyHook, f, ask, stop, hookEnv)
+			b := newAgyBox(t)
+			b.capped(t, 10, 4)
+			b.fire(t.Context(), ask, b.stop)
+		}},
+		{name: "agy, before any request", want: new(10), fire: func(t *testing.T, ask stopAsk) {
+			b := newAgyBox(t)
+			b.f.stepCap = 10
+			b.fire(t.Context(), ask, b.stop)
 		}},
 		{name: "grok", want: new(7), fire: func(t *testing.T, ask stopAsk) {
 			b := newGrokBox(t)
@@ -145,6 +151,11 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 			b := newGrokBox(t)
 			b.fire(t.Context(), ask, b.stop)
 		}},
+		{name: "agy, its last request being answered", want: new(1), fire: agyOf(3, agySub, "")},
+		{name: "agy, its last request answered", want: new(0), fire: agyOf(3, agySub, agyReply)},
+		{name: "agy, one past its cap being answered", want: new(0), fire: agyOf(2, agySub, "")},
+		{name: "agy, its last request a sub-agent's sub-agent's", want: new(1), fire: agyOf(3, agyNested, "")},
+		{name: "agy, its last request a killed sub-agent's", want: new(0), fire: agyOf(3, agySub, "", agySub)},
 		{name: "grok, its last request being answered", want: new(1), fire: grokOf(2, both)},
 		{name: "grok, its last request answered", want: new(0), fire: grokOf(2, both+answered("sub"))},
 		{name: "grok, one past its cap being answered", want: new(0), fire: grokOf(1, both)},
@@ -153,6 +164,9 @@ func TestEachHarnessReportsWhatItsRunHasLeftUnderItsCap(t *testing.T) {
 		{name: "muse, one past its cap being answered", want: new(0), fire: museOf(1, trace, true)},
 		{name: "muse, its sub-agents' lines not counted", want: new(9), fire: museOf(10, trace, false)},
 		{name: "muse", want: new(5), fire: func(t *testing.T, ask stopAsk) {
+			if engineLineBytes != sandbox.MaxFileBytes {
+				t.Errorf("a count reads a line whole within %d bytes, the engine's within %d", engineLineBytes, sandbox.MaxFileBytes)
+			}
 			f := museStopBox(t)
 			dir := t.TempDir()
 			main := filepath.Join(dir, "session.jsonl")
@@ -311,56 +325,6 @@ func TestEveryRecordedStepIsBeingAnsweredUntilItsAnswer(t *testing.T) {
 	}
 }
 
-// AN AGY STOP COUNTS THE REQUESTS ITS STREAM HAS NOT WRITTEN YET: while a
-// background command runs, agy's stream stops at the command's `tool ACTIVE`
-// step (measured on 1.5.30), so the Stop counts the PreInvocation firings
-// whose requests were sent, over the run's turns (invocationNum runs on), or
-// the stream's own steps where that is larger, a checkpoint counted by
-// neither; a firing the cap stops is no request.
-//
-// Mutations: the stream alone counted; the firings alone; a capped firing
-// recorded, or none; the checkpoints counted beside the firings.
-func TestAnAgyStopCountsTheRequestsItsStreamHasNotWrittenYet(t *testing.T) {
-	t.Parallel()
-	frozen := agyStreamLine("user_input", "DONE", "") + agyStreamLine("checkpoint", "DONE", "") +
-		agyStreamLine("agent_response", "DONE", "") + agyStreamLine("tool", "ACTIVE", "")
-	for _, tc := range []struct {
-		name    string
-		stream  string
-		invoked []int // each PreInvocation's invocationNum, in turn
-		want    int
-	}{
-		{name: "three sent, one stopped at the cap, the stream frozen", stream: frozen,
-			invoked: []int{0, 1, 2, 10}, want: 10 - 3},
-		{name: "fewer recorded than the stream shows", stream: frozen + agyStreamLine("agent_response", "DONE", ""),
-			invoked: []int{0}, want: 10 - 2},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"end","why":"chosen"}`)}}
-				ask := (&stopRig{}).ask(e)
-				f, stop, _ := agyStopBox(t, 7)
-				f.stepCap, f.stream = 10, filepath.Join(t.TempDir(), "result.json")
-				f.fired = filepath.Join(t.TempDir(), "agy-fired")
-				write(t, f.stream, tc.stream)
-				for _, n := range tc.invoked {
-					fireOn(t.Context(), agyHook, f, ask,
-						`{"hookEventName":"PreInvocation","invocationNum":`+strconv.Itoa(n)+`}`, hookEnv)
-				}
-				fireOn(t.Context(), agyHook, f, ask, stop, hookEnv)
-				tries := e.all()
-				if len(tries) != 1 {
-					t.Fatalf("the Stop reported %d times, want once", len(tries))
-				}
-				if got := tries[0].report.StepsLeft; leftOf(got) != tc.want {
-					t.Errorf("the report has %v steps left, want %d", leftOf(got), tc.want)
-				}
-			})
-		})
-	}
-}
-
 // leftOf is what n points at, for a message.
 func leftOf(n *int) any {
 	if n == nil {
@@ -442,14 +406,6 @@ func TestACountThatNeverReadsGivesTheAskUp(t *testing.T) {
 			})
 		})
 	}
-}
-
-// agyStreamLine is one line of an agy job's stream: a step of type and state, its
-// text delta text.
-func agyStreamLine(typ, state, text string) string {
-	line, _ := json.Marshal(map[string]any{"event": "step_update", "step_update": map[string]any{
-		"conversation_id": "c0ffee00", "state": state, "step_type": typ, "text_delta": text}})
-	return string(line) + "\n"
 }
 
 // THE HOOK COUNTS THE GROK LOGS THE ENGINE CHARGES, where ~/.grok leads out of the
