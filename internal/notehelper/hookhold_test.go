@@ -118,6 +118,15 @@ func write(t *testing.T, path, text string) {
 	}
 }
 
+// input is b's Stop as its hook reads it.
+func (b grokBox) input(t *testing.T) (in grokHookInput) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(b.stop), &in); err != nil {
+		t.Fatal(err)
+	}
+	return in
+}
+
 // fire runs one firing of b's Stop hook on stop, and is its stdout.
 func (b grokBox) fire(ctx context.Context, ask stopAsk, stop string) string {
 	var out bytes.Buffer
@@ -131,47 +140,33 @@ var grokBoth = []heldWork{{ID: grokSub, Kind: "subagent", Name: "SUBTASKMARK-1 r
 
 // A RUN WHOSE AGENT RESTS IN ITS STOP HOOK IS ASKED FROM THE HOOK: the hook
 // reports what the Stop lists, its sub-agent and its shell by Grok's own ids,
-// holds while the engine holds, reports again at once as the sub-agent's own
-// record says it ended, hands the engine's note back as Grok's block and starts
-// the turn's beat; the next Stop ends that beat first, reports the note heard,
-// and an `end` marks the run for its script, the hook answering nothing.
+// holds while the engine holds, reports again as the engine asked, hands the
+// engine's note back as Grok's block and starts the turn's beat; the next Stop
+// ends that beat first, reports the note heard, and an `end` marks the run for
+// its script, the hook answering nothing.
 //
-// Mutations: a hook that hands nothing back on `say`; a sub-agent's end not read
-// off its transcript; the note's number not kept; tells reported true; the end
-// not marked.
+// Mutations: a hook that hands nothing back on `say`; the note's number not kept;
+// tells reported false; the end not marked.
 func TestAHookHeldRunIsAskedHeldAskedAgainAndEnded(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		b := newGrokBox(t)
-		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":3600}`),
-			told(`{"do":"say","say":"Your sub-agent finished.","said":1,"wait_seconds":7200}`)}}
+		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":120}`),
+			told(`{"do":"say","say":"Wait for them, or end?","said":1,"wait_seconds":7200}`)}}
 		rig := &stopRig{}
 		start := time.Now()
-		done := make(chan string, 1)
-		go func() { done <- b.fire(t.Context(), rig.ask(e), b.stop) }()
-		time.Sleep(10 * time.Second)
-		f, err := os.OpenFile(b.sub, os.O_APPEND|os.O_WRONLY, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, _ = f.WriteString(`{"type":"turn_ended","status":"success"}` + "\n")
-		_ = f.Close()
-		out := <-done
-		if want := `{"decision":"block","reason":"Your sub-agent finished."}`; out != want {
+		out := b.fire(t.Context(), rig.ask(e), b.stop)
+		if want := `{"decision":"block","reason":"Wait for them, or end?"}`; out != want {
 			t.Fatalf("the hook answered %q, want Grok's block %q", out, want)
 		}
-		tries := e.all()
-		if len(tries) != 2 {
-			t.Fatalf("the hook reported %d times, want 2: at rest, and once the sub-agent ended", len(tries))
+		if got := e.since(start); !reflect.DeepEqual(got, at(0, 120)) {
+			t.Errorf("the hook reported at %v, want at rest and once the engine's wait was over", got)
 		}
-		if got := tries[0].report; !reflect.DeepEqual(got, holdReport{Work: grokBoth}) {
-			t.Errorf("the first report is %+v, want both pieces by Grok's ids, said 0, at rest, and nothing else", got)
-		}
-		if got, want := tries[1].report.Work, grokBoth[1:]; !reflect.DeepEqual(got, want) {
-			t.Errorf("the report after the sub-agent ended lists %+v, want %+v", got, want)
-		}
-		if at := tries[1].at.Sub(start); at < 10*time.Second || at > 12*time.Second {
-			t.Errorf("the sub-agent's end was reported at %v, want within the second its record said it", at)
+		for _, try := range e.all() {
+			if want := (holdReport{Work: grokBoth, Tells: true}); !reflect.DeepEqual(try.report, want) {
+				t.Errorf("the hook reported %+v, want both pieces by Grok's ids, said 0, at rest, by a harness that tells "+
+					"its agent itself, and nothing else", try.report)
+			}
 		}
 		if readSaid(b.f.say) != 1 || !reflect.DeepEqual(rig.beats, []int{0}) || rig.stopped != 1 {
 			t.Errorf("said %d, beats %v, beats ended %d: want the note's number kept, one beat started on "+
@@ -481,8 +476,9 @@ func TestNoAnswerLeavesTheFinishToTheDefault(t *testing.T) {
 }
 
 // EACH PIECE OF WORK KEEPS ITS ID FROM ONE LOOK TO THE NEXT, as the harness's
-// record grows: what ended is dropped, what runs is listed under the same id,
-// from each harness's own source, recorded and cut in two.
+// record grows: what ended is dropped, or marked untold where its agent has yet to
+// hear of it, what runs is listed under the same id, from each harness's own
+// source, recorded and cut in two.
 //
 // Mutations: a Muse sub-agent's result not read; an agy command's end not read;
 // a Grok shell's status not read.
@@ -503,15 +499,11 @@ func TestWorkKeepsItsIDAcrossLooks(t *testing.T) {
 	}{
 		{name: "grok", look: func(t *testing.T) (hookLook, func()) {
 			b := newGrokBox(t)
-			var in grokHookInput
-			if err := json.Unmarshal([]byte(b.stop), &in); err != nil {
-				t.Fatal(err)
-			}
-			return grokLook(in.Tasks, in.Transcript), func() {
+			return newGrokWatch(b.input(t), b.f).look, func() {
 				raw, _ := os.ReadFile(b.terminal)
 				write(t, b.terminal, strings.Replace(string(raw), "status: running", "status: completed", 1))
 			}
-		}, first: grokBoth, after: grokBoth[:1]},
+		}, first: grokBoth, after: []heldWork{grokBoth[0], {ID: grokShellID, Kind: "shell", Name: grokBoth[1].Name, untold: true}}},
 		{name: "muse", look: func(t *testing.T) (hookLook, func()) {
 			dir := t.TempDir()
 			main := filepath.Join(dir, "session.jsonl")

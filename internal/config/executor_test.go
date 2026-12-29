@@ -42,7 +42,7 @@ func TestTheExecutorChainIsTheOneALaunchWalks(t *testing.T) {
 	} {
 		cfg, err := ParseCompanyDocument([]byte("name: Acme\nproviders:\n  llm:\n" + providers +
 			"roles:\n" +
-			"  - name: Founder\n    kind: human\n    contact: {atlassian_account_id: acc-founder}\n" +
+			"  - name: Founder\n    kind: human\n" +
 			"  - name: Silent\n" +
 			"  - name: Chain\n    llm: [named, nowhere, first, named]\n" +
 			"  - name: Unknown\n    llm: nowhere\n" +
@@ -153,7 +153,7 @@ func TestAnExecutorChainWithNoRunnerIsRefused(t *testing.T) {
 		{
 			name: "a unit's seat, at its own path",
 			llm:  ccEntry + customEntry,
-			roles: "  - name: Founder\n    kind: human\n    contact: {atlassian_account_id: acc-founder}\n" +
+			roles: "  - name: Founder\n    kind: human\n" +
 				"units:\n  - name: Platform\n    roles:\n      - name: SWE\n        llm: house\n",
 			path: "units[0].roles[0].llm",
 		},
@@ -187,7 +187,7 @@ func TestAnExecutorChainWithNoRunnerIsRefused(t *testing.T) {
 		},
 		{
 			name: "a person reaches no executor at all",
-			llm:  customEntry, roles: "  - name: Founder\n    kind: human\n    contact: {atlassian_account_id: acc-founder}\n",
+			llm:  customEntry, roles: "  - name: Founder\n    kind: human\n",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -290,7 +290,7 @@ func TestAMixedExecutorChainIsAdvisedAbout(t *testing.T) {
 // And a block that is present and empty is refused once, by its own rule.
 func TestAnAgentSeatNeedsTheCatalogue(t *testing.T) {
 	t.Parallel()
-	const person = "  - name: Founder\n    kind: human\n    contact: {atlassian_account_id: acc-founder}\n"
+	const person = "  - name: Founder\n    kind: human\n"
 	doc := "name: Acme\nproviders:\n  llm:\n" + ccEntry +
 		"roles:\n" + person + "  - name: CEO\n  - name: PM\n"
 	err := rejects(t, doc, "providers.sandbox")
@@ -420,7 +420,7 @@ func TestAHumanSeatReachesNoExecutorEntry(t *testing.T) {
 	const providers = "name: Acme\nproviders:\n  sandbox:\n    local: {}\n    default_run_in: direct\n" +
 		"  llm:\n    coder:\n      model: sonnet\n      run_in: container\n" +
 		"    main:\n      model: claude-golden\n"
-	const founder = "  - name: Founder\n    kind: human\n    contact: {atlassian_account_id: acc-founder}\n"
+	const founder = "  - name: Founder\n    kind: human\n"
 
 	cfg := mustCompany(t, providers+"roles:\n"+founder+"  - name: SWE\n    llm: main\n")
 	if _, reached := cfg.SandboxPlacements()[PlacementContainer]; reached {
@@ -443,7 +443,7 @@ func TestTheSeatsLaunchingOnAnEntryAreTheAgentSeatsWhoseChainHoldsIt(t *testing.
 	t.Parallel()
 	cfg := mustCompany(t, "name: Acme\nproviders:\n  sandbox:\n    local: {}\n    default_run_in: direct\n"+
 		"  llm:\n    coder: {model: sonnet}\n    main: {model: claude-golden}\n"+
-		"roles:\n  - name: Founder\n    kind: human\n    contact: {atlassian_account_id: acc-founder}\n"+
+		"roles:\n  - name: Founder\n    kind: human\n"+
 		"  - name: SWE\n    llm: main\n  - name: QA\n  - name: Lead\n    llm: [main, coder]\n")
 	for key, want := range map[string][]string{
 		"coder": {"qa", "lead"},

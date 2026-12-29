@@ -83,14 +83,6 @@ func (c *Company) validateMCPNames() error {
 		case TransportStdio:
 			server.validateKeys(&p, at(path, "env"), server.Env)
 		}
-		for j, credential := range server.SeatCredentials {
-			if credential.Key == "" {
-				continue
-			}
-			if problem := server.keyProblem(credential.Key); problem != "" {
-				p.add(at(idx(at(path, "seat_credentials"), j), "key"), ErrUnknownValue, "%s", problem)
-			}
-		}
 		if server.Name == "" {
 			continue
 		}

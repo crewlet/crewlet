@@ -442,7 +442,7 @@ func (e *Engine) startNative(ctx context.Context, boot *config.Bootstrap, c *Com
 	}
 	// THE LEXICAL INDEX COVERS BOTH CORPORA, so it is built under EITHER backend,
 	// BEFORE the wiki block whose searcher takes it: gated on the wiki, a
-	// Worklet-and-Confluence company would index none of its work items. It
+	// company on Worklet with a connected wiki would index none of its work items. It
 	// derives backlinks from the same bodies ([search.Backlinks]).
 	n.indexer = search.NewIndexerOver(e.backends.Store, e.domainEstate(),
 		lexicalSources(runTracker, wiki)).WithLinks(doclet.Links)
@@ -785,9 +785,9 @@ func (h halves) any() bool { return h.tracker || h.wiki || h.chat }
 
 // nativeHalves is [halves] for e at this instant: THE ONE DERIVATION of which
 // halves a node runs, read by seat admission ([Engine.StateLogHydrated]),
-// [Engine.serviceable], the operator's and seats' read seams, the inbound
-// parsers ([Engine.nativeParsers]), [Engine.Knowledge] and
-// [Engine.skillSource]. A change to what counts as running a half is made here
+// [Engine.serviceable], the operator's read seams, [Engine.skillSource] and, held
+// to what the company uses ([Engine.usedHalves]), the seats' tools and
+// [Engine.Knowledge]. A change to what counts as running a half is made here
 // once; each counts a data node's halves by its READERS, never its writers.
 //
 // The two pointers are never both set: a node builds one runtime or the other
@@ -801,6 +801,33 @@ func (e *Engine) nativeHalves() halves {
 			chat: n.chatReader != nil, code: n.built.runsCode(), own: n}
 	}
 	return halves{}
+}
+
+// usedHalves is [Engine.nativeHalves] without the halves that c's settings do not use. The
+// two differ from the apply that moves the tracker, the knowledge base or the chat until the
+// node's restart (backendswitch.go).
+func (e *Engine) usedHalves(c *Company) halves {
+	if c == nil || c.Config == nil {
+		return halves{}
+	}
+	run, uses := e.nativeHalves(), builtFrom(c.Config)
+	run.tracker = run.tracker && uses.runsTracker()
+	run.wiki = run.wiki && uses.runsWiki()
+	run.chat = run.chat && uses.runsChat()
+	run.code = run.code && uses.runsCode()
+	return run
+}
+
+// agentHalves is which of Worklet, Doclet and Chatlet an agent of c works in on this node:
+// what the node can write AND c uses. THE ONE DERIVATION of its tools ([Engine.workDeps],
+// [Engine.pageDeps], [Engine.chatDeps]), of what its prompt says of the chat
+// ([Company.RunnerFor]) and of the post a decision of its may promise
+// ([liveChannels.ChatOf]).
+//
+// NOT WHAT THE NODE HOLDS ALONE, which people read and seat admission waits on until the
+// restart: an agent of a company that left Chatlet would go on writing where nobody looks.
+func (e *Engine) agentHalves(c *Company) (tracker, wiki, chat bool) {
+	return e.writers(e.usedHalves(c))
 }
 
 // Tracker is this node's OWN copy's tracker read side, or nil: what its router
@@ -972,9 +999,8 @@ func (n *native) feedsReading(now time.Time, out *statelog.Reading) {
 // declaredInboundSources is every source this BUILD's producers write an
 // inbound delivery under, marked first-party (types.RawWebhook.FirstParty),
 // whether or not the company uses it. [Engine.nativeParsers] routes exactly
-// these where their half runs; the notification service defers a first-party
-// delivery from any OTHER source to a newer peer (notify.DeferNewerSource) and
-// acknowledges a declared one this company does not run.
+// these on every node; the notification service defers a first-party delivery
+// from any OTHER source to a newer peer (notify.DeferNewerSource).
 func declaredInboundSources() []string {
 	return []string{alarmwake.Source, accessreview.Source, atlaswake.Source, worklet.Source,
 		doclet.Source, chatlet.Source, gitlet.Source, artifactsdomain.Source, emailwake.Source}
@@ -983,6 +1009,12 @@ func declaredInboundSources() []string {
 // nativeParsers is what the engine's own sources contribute to the inbound
 // edge: the native backends' parsers, the alarms', the access reviews', the
 // atlas's drift wakes' and the emails'.
+//
+// EVERY ONE ON EVERY NODE, whatever its runtime was built with: one group takes the
+// fleet's deliveries, so what a peer's Chatlet says comes to a node that was built
+// without it, which would acknowledge it unparsed and wake nobody. A parser reads the
+// record's routing snapshot and the chart, never a row. A service nobody uses writes no
+// record.
 //
 // PER EPOCH, unlike the rest of this file: a parser's one company-derived input
 // is the org chart, which an apply changes ([Engine.reconcileNative]).
@@ -1011,38 +1043,30 @@ func (e *Engine) nativeParsers(c *Company) ([]notify.Parser, []notify.Prompt) {
 	// handed over right before a stop is still read.
 	parsers = append(parsers, emailwake.Parser{})
 	prompts = append(prompts, emailwake.Prompt{})
-	// THE HALVES THIS COMPANY RUNS NATIVELY, wherever held: a parser reads a
-	// record's routing snapshot and the chart, never a row.
-	run := e.nativeHalves()
-	if run.tracker {
-		// NO LEAD MAP AND NO BASE URL: the WRITER resolved the routing at commit;
-		// resolving at read time would name whoever holds the role later.
-		parsers = append(parsers, worklet.NewParser(worklet.ParserOptions{}))
-		prompts = append(prompts, worklet.Prompt{})
+	// WORKLET'S: no lead map and no base URL. The WRITER resolved the routing at
+	// commit; resolving at read time would name whoever holds the role later.
+	parsers = append(parsers, worklet.NewParser(worklet.ParserOptions{}))
+	prompts = append(prompts, worklet.Prompt{})
+	// DOCLET'S: the base its links use, `api.external_url` ([Engine.publicBase]), and
+	// the lead map where the company's spaces are Doclet's: elsewhere they are an
+	// app's, whose own parser warns of one without a lead.
+	pages := doclet.ParserOptions{BaseURL: e.publicBase(c)}
+	if c.Config == nil || builtFrom(c.Config).runsWiki() {
+		pages.Leads = containerLeads(c.Org)
 	}
-	if run.wiki {
-		// THE LEAD MAP, and the base its links use: `api.external_url`
-		// ([Engine.publicBase]).
-		parsers = append(parsers, doclet.NewParser(doclet.ParserOptions{
-			Leads: containerLeads(c.Org), BaseURL: e.publicBase(c),
-		}))
-		prompts = append(prompts, doclet.Prompt{})
-	}
-	if run.chat {
-		// NOTHING TO CONFIGURE, as the tracker arm: the `answerer` seat is
-		// resolved at WRITE time and rides the record.
-		parsers = append(parsers, chatlet.NewParser())
-		// A CONSTRUCTOR, not `chatlet.Prompt{}`: this [notify.ChatPrompt] has
-		// fields, and a zero value reads a DM as an ordinary room, landing a
-		// person's consecutive messages in as many turns, silently.
-		prompts = append(prompts, chatlet.NewPrompt())
-	}
-	if run.code {
-		// NO LEAD MAP AND NO BASE URL, as the tracker's: the woken seat reads the
-		// change with its code tools rather than a link.
-		parsers = append(parsers, gitlet.NewParser(gitlet.ParserOptions{}))
-		prompts = append(prompts, gitlet.Prompt{})
-	}
+	parsers = append(parsers, doclet.NewParser(pages))
+	prompts = append(prompts, doclet.Prompt{})
+	// CHATLET'S: nothing to configure, as Worklet's: the `answerer` seat is resolved
+	// at WRITE time and rides the record.
+	parsers = append(parsers, chatlet.NewParser())
+	// A CONSTRUCTOR, not `chatlet.Prompt{}`: this [notify.ChatPrompt] has
+	// fields, and a zero value reads a DM as an ordinary room, landing a
+	// person's consecutive messages in as many turns, silently.
+	prompts = append(prompts, chatlet.NewPrompt())
+	// GITLET'S: no lead map and no base URL, as Worklet's: the woken seat reads the
+	// change with its code tools rather than a link.
+	parsers = append(parsers, gitlet.NewParser(gitlet.ParserOptions{}))
+	prompts = append(prompts, gitlet.Prompt{})
 	return parsers, prompts
 }
 
@@ -1050,9 +1074,8 @@ func (e *Engine) nativeParsers(c *Company) ([]notify.Parser, []notify.Prompt) {
 // which of the epoch's choices wait for a restart, and swaps the native
 // parsers. NOT the appliers, index, stores or feeds: they follow a LOG.
 //
-// No retirement branch: the runtime is built once per process, so switching
-// `tracker.backend` away from native takes effect on restart, and the parser
-// staying registered until then is honest ([Engine.sayBackendSwitches]).
+// No retirement branch: a native parser is registered whatever the company uses
+// ([Engine.nativeParsers]).
 //
 // The chart's projects, knowledge containers and code.repos run in
 // [Engine.followCompany] after the publish; running them here too would write
@@ -1494,11 +1517,11 @@ func (skillDetector) IsSkill(body string) bool { return skills.IsSkill(body) }
 
 // workDeps is the tracker half of a seat's builtin surface, per epoch.
 //
-// Both halves nil omits every tracker tool, as on a company on Jira: a tool
+// Both halves nil omits every tracker tool, as on a company with a connected tracker: a tool
 // against a tracker the company does not run would fail at the call.
 func (e *Engine) workDeps(c *Company) builtin.WorkDeps {
 	halves, ok := e.trackerHalves()
-	if !ok {
+	if tracker, _, _ := e.agentHalves(c); !ok || !tracker {
 		return builtin.WorkDeps{}
 	}
 	return builtin.WorkDeps{
@@ -1702,7 +1725,8 @@ var _ builtin.ChannelDirectory = liveChannels{}
 // was found to have there.
 //
 // THE ENGINE'S OWN CHAT NEEDS NO BOT: an agent seat of a Chatlet company posts
-// as itself, under Chatlet's feed source, into a public unit room.
+// as itself, under Chatlet's feed source, into a public unit room, on a node that
+// writes there ([Engine.agentHalves]).
 func (c liveChannels) ChatOf(handle string) string {
 	company := c.engine.Company()
 	if company == nil || company.Org == nil || company.Config == nil {
@@ -1713,6 +1737,9 @@ func (c liveChannels) ChatOf(handle string) string {
 		return ""
 	}
 	if company.Config.ChatBackendFor() == config.ChatChatlet {
+		if _, _, chat := c.engine.agentHalves(company); !chat {
+			return ""
+		}
 		return chatlet.Source
 	}
 	on, _ := company.Config.VendorChat()
@@ -1917,7 +1944,7 @@ func (e *Engine) seatCorpus() []colleague.Seat {
 // pageDeps is the knowledge half, on the same terms.
 func (e *Engine) pageDeps(c *Company) builtin.PageDeps {
 	reader, writer, await, ok := e.pageHalves()
-	if !ok {
+	if _, wiki, _ := e.agentHalves(c); !ok || !wiki {
 		return builtin.PageDeps{}
 	}
 	return builtin.PageDeps{
@@ -1984,7 +2011,7 @@ func (e *Engine) writers(run halves) (tracker, wiki, chat bool) {
 // cursor is a PERSON's attention ([builtin.ChatDeps.ReadState]).
 func (e *Engine) chatDeps(c *Company) builtin.ChatDeps {
 	rooms, ok := e.chatHalves()
-	if !ok {
+	if _, _, chat := e.agentHalves(c); !ok || !chat {
 		return builtin.ChatDeps{}
 	}
 	return builtin.ChatDeps{
@@ -2278,7 +2305,7 @@ func (m seatMentions) Mentions(text string) []string {
 // page walk; the node's one sync loop coalesces nudges.
 //
 // NAMED AS DOCLET'S, because the pages applier outlives an apply that moves the
-// skills to Confluence, and the loop ignores a refresh from a backend its
+// skills to a connected wiki, and the loop ignores a refresh from a backend its
 // source is not on.
 func (e *Engine) nudgeSkills() { e.skillSync.Announce(skillBackend(config.KnowledgeDoclet)) }
 

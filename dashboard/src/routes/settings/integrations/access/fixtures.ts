@@ -4,8 +4,8 @@
  * off), its Harbor module (QA on, with permissions and a scope), its code
  * host's module (Dev a Developer, its projects unlisted), its robots module
  * (SRE able to build, the rest off), its cloud module (SRE operating the
- * production project, PM off) and its Google Cloud (SRE an Operator on
- * production, the rest off), built from the fields a case names.
+ * production project, PM off) and its SSH (SRE operating the web server, the
+ * rest off), built from the fields a case names.
  *
  * Times are relative to the moment the fixture is built, so "1d ago" reads
  * the same on every run.
@@ -33,7 +33,6 @@ export const PAGER = "pager";
 
 const PAGER_OPTIONS: AccessOptions = {
   lane: PAGER,
-  tool_server: "pager",
   live: true,
   levelled: true,
   rotatable: true,
@@ -41,13 +40,12 @@ const PAGER_OPTIONS: AccessOptions = {
     { id: "r-ro", name: "Read Only" },
     { id: "r-std", name: "Standard" },
     { id: "r-admin", name: "Admin", administers: true },
-    { id: "r-sre", name: "SRE Responder", custom: true },
+    { id: "r-sre", name: "SRE Responder" },
   ],
 };
 
 const HARBOR_OPTIONS: AccessOptions = {
   lane: "harbor",
-  tool_server: "harbor",
   live: false,
   permissions: [
     { key: "contents", name: "Contents", administers_on_write: true },
@@ -66,7 +64,6 @@ const HARBOR_OPTIONS: AccessOptions = {
 
 const DEPOT_OPTIONS: AccessOptions = {
   lane: "depot",
-  tool_server: "depot",
   live: true,
   rotatable: true,
   levels: [
@@ -87,7 +84,6 @@ const DEPOT_OPTIONS: AccessOptions = {
  */
 const ROBOTS_OPTIONS: AccessOptions = {
   lane: "robots",
-  tool_server: "robots",
   live: false,
   rotatable: true,
   levelled: true,
@@ -121,7 +117,6 @@ const ROBOTS_OPTIONS: AccessOptions = {
 /** A module that gives its agents permissions one by one; the plan has no Workflows yet. */
 const HUB_OPTIONS: AccessOptions = {
   lane: "hub",
-  tool_server: "hub",
   live: false,
   rotatable: true,
   permissions: [
@@ -173,33 +168,22 @@ const CLOUD_OPTIONS: AccessOptions = {
   scope_names: { [CLOUD_PROD]: "acme-prod", [CLOUD_STAGING]: "acme-staging" },
 };
 
-/** Google Cloud's three fixed levels, each a set of Google's predefined roles, over the projects set up for Crewlet. */
-const GOOGLE_CLOUD_OPTIONS: AccessOptions = {
-  lane: "google_cloud",
-  tool_server: "google-cloud-monitoring",
+/** SSH's two fixed levels, over the servers the company registered. */
+const SSH_OPTIONS: AccessOptions = {
+  lane: "ssh",
   live: false,
   levels: [
+    { id: "read", name: "Read", note: "Runs each server's allowlisted read commands." },
     {
-      id: "viewer",
-      name: "Viewer",
-      note: "Browser, Cloud SQL Viewer, Compute Viewer, Kubernetes Engine Viewer, DNS Reader, Logs Viewer, MCP Tool User, Monitoring Viewer, Cloud Run Viewer and Storage Bucket Viewer on each chosen project.",
-    },
-    {
-      id: "operator",
-      name: "Operator",
+      id: "operate",
+      name: "Operate",
       administers: true,
-      note: "Viewer's roles, plus Monitoring Editor, Cloud Run Jobs Executor, Storage Object User and Crewlet Operator (restart and scale only).",
-    },
-    {
-      id: "administer",
-      name: "Administer",
-      administers: true,
-      note: "Operator's roles, plus Cloud SQL Admin, Compute Instance Admin (v1), Compute Network Admin, Compute Security Admin, Kubernetes Engine Cluster Admin, DNS Administrator and Storage Admin. It can create access that outlives the agent's token: SSH keys or startup scripts on VMs, database users and certificates, and bucket or DNS zone policies.",
+      note: "Read, plus any one command a person approves, exactly as approved.",
     },
   ],
   scoped: true,
-  scope: ["acme-prod", "acme-staging"],
-  scope_names: { "acme-prod": "Acme Production", "acme-staging": "Acme Staging" },
+  scope: ["web-1", "db-1"],
+  scope_names: { "web-1": "web-1 (Storefront)" },
   scope_live: true,
   scope_required: true,
 };
@@ -210,60 +194,17 @@ const laneOf = (options: AccessOptions, name = ""): Lane =>
     kind: options.lane,
     name,
     revision: "",
+    unconnected: false,
     syncing: false,
     options: [options],
     seats: [],
   })[0]!;
 
-/** Confluence on a site without space roles: space permissions by operation, a set per seat. */
-const CONFLUENCE_OPTIONS: AccessOptions = {
-  lane: "confluence",
-  live: false,
-  multiple: true,
-  required_level: "read:space",
-  levels: [
-    {
-      id: "",
-      name: "Product access only",
-      note: "The account has Confluence and no space role or permission of its own: the site's and each space's permissions decide what it sees.",
-    },
-    { id: "read:space", name: "View" },
-    { id: "create:page", name: "Add pages" },
-    { id: "create:blogpost", name: "Add blog posts" },
-    { id: "create:comment", name: "Add comments" },
-    { id: "administer:space", name: "Admin", administers: true },
-  ],
-  scoped: true,
-  scope_live: true,
-  scope: ["ENG", "OPS"],
-};
-
-/** Jira's project roles, read live; a seat may also hold Jira with no role. */
-const JIRA_OPTIONS: AccessOptions = {
-  lane: "jira",
-  live: true,
-  levels: [
-    {
-      id: "",
-      name: "Product access only",
-      note: "The account has Jira and no project role: each project's permission scheme decides what it sees.",
-    },
-    { id: "10002", name: "Viewer" },
-    { id: "10003", name: "Member" },
-    { id: "10004", name: "Administrator", administers: true },
-  ],
-  scoped: true,
-  scope_live: true,
-  scope: ["ENG", "OPS"],
-};
-
 export const PAGER_LANE = laneOf(PAGER_OPTIONS, "Pager");
-export const JIRA_LANE = laneOf(JIRA_OPTIONS);
-export const CONFLUENCE_LANE = laneOf(CONFLUENCE_OPTIONS);
 export const HARBOR_LANE = laneOf(HARBOR_OPTIONS);
 export const DEPOT_LANE = laneOf(DEPOT_OPTIONS);
 export const CLOUD_LANE = laneOf(CLOUD_OPTIONS);
-export const GOOGLE_CLOUD_LANE = laneOf(GOOGLE_CLOUD_OPTIONS);
+export const SSH_LANE = laneOf(SSH_OPTIONS);
 
 /** A lane that is on and in sync, holding what `over` says. */
 export function onLane(over: Partial<AccessSeatLane> & { variable: string }): AccessSeatLane {
@@ -281,7 +222,7 @@ export function onLane(over: Partial<AccessSeatLane> & { variable: string }): Ac
     status: "in_sync",
     status_label: "In sync",
     plan: [],
-    tool: "live",
+    tool: "builtin",
     ...rest,
   };
 }
@@ -309,6 +250,7 @@ export function pagerAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
     kind: "pager",
     name: "Pager",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [PAGER_OPTIONS],
@@ -347,6 +289,7 @@ export function harborAnswer(): AccessAnswer {
     kind: "harbor",
     name: "Harbor",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     options: [HARBOR_OPTIONS],
     seats: [
@@ -375,6 +318,7 @@ export function depotAnswer(): AccessAnswer {
     kind: "depot",
     name: "Depot",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     options: [DEPOT_OPTIONS],
     seats: [
@@ -406,6 +350,7 @@ export function storefrontAnswer(): AccessAnswer {
     kind: "storefront",
     name: "Acme Storefront",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     options: [
       {
@@ -453,6 +398,7 @@ export function kioskAnswer(): AccessAnswer {
     kind: "kiosk",
     name: "Kiosk",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     options: [{ lane: "kiosk", live: false, levels: [{ id: "read", name: "View" }] }],
     seats: [
@@ -472,62 +418,13 @@ export function kioskAnswer(): AccessAnswer {
   };
 }
 
-/** Atlassian's Confluence lane of sets: PM on with View and Add pages, QA off with product access only. */
-export function confluenceAnswer(): AccessAnswer {
-  const held = "create:page read:space";
-  return {
-    kind: "atlassian",
-    name: "Atlassian",
-    revision: "rev-7",
-    syncing: false,
-    options: [CONFLUENCE_OPTIONS],
-    seats: [
-      seat("pm", "PM", {
-        confluence: onLane({
-          variable: "ATLASSIAN_TOKEN_PM",
-          desired: { enabled: true, level: held, scope: ["ENG"] },
-          observed: {
-            exists: true,
-            enabled: true,
-            level: held,
-            scope: ["ENG"],
-            credential: { variable: "ATLASSIAN_TOKEN_PM", minted_at: ago(DAY) },
-          },
-        }),
-      }),
-      seat("qa", "QA", { confluence: offLane() }),
-    ],
-  };
-}
-
-/** Atlassian's Jira lane: PM on with product access only, QA a Member on ENG. */
-export function jiraAnswer(): AccessAnswer {
-  return {
-    kind: "atlassian",
-    name: "Atlassian",
-    revision: "rev-7",
-    syncing: false,
-    options: [JIRA_OPTIONS],
-    seats: [
-      seat("pm", "PM", {
-        jira: onLane({ variable: "ATLASSIAN_TOKEN_PM", desired: { enabled: true, level: "" } }),
-      }),
-      seat("qa", "QA", {
-        jira: onLane({
-          variable: "ATLASSIAN_TOKEN_QA",
-          desired: { enabled: true, level: "10003", scope: ["ENG"] },
-        }),
-      }),
-    ],
-  };
-}
-
 /** A module that makes the accounts: SRE on at Operate and its tool live, PM off at the default level. */
 export function robotsAnswer(): AccessAnswer {
   return {
     kind: "robots",
     name: "Acme Robots",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [ROBOTS_OPTIONS],
@@ -557,6 +454,7 @@ export function hubAnswer(): AccessAnswer {
     kind: "hub",
     name: "Acme Hub",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [HUB_OPTIONS],
@@ -722,6 +620,7 @@ export function neutralAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
     kind: "neutral",
     name: "neutral",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [NEUTRAL_OPTIONS],
@@ -753,6 +652,7 @@ export function cloudAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
     kind: "cloud",
     name: "Acme Cloud",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
     options: [CLOUD_OPTIONS],
@@ -783,58 +683,34 @@ export function cloudAnswer(sre?: Partial<AccessSeatLane>): AccessAnswer {
   };
 }
 
-/** The lines Crewlet puts in a Google Cloud seat's box for gcloud, as the engine sends them. */
-const googleCloudBox = (handle: string): AccessBox => ({
-  env: [
-    {
-      name: "CLOUDSDK_AUTH_ACCESS_TOKEN_FILE",
-      value: "~/.config/crewlet/gcloud-token",
-    },
-    { name: "CLOUDSDK_CORE_PROJECT", value: "acme-web" },
-  ],
-  files: [
-    {
-      path: ".config/crewlet/gcloud-token",
-      value: `\${GOOGLE_CLOUD_ACCESS_TOKEN_${handle}}`,
-      rewritten: true,
-    },
-  ],
-});
-
 /**
- * Google Cloud with SRE's service account an Operator on production, its token
- * issued at use and its MCP server bound, and PM off at the default level.
- * `options` replaces the lane's offer, for the cases about the project list.
+ * SSH with SRE operating the web server, its certificates signed for each
+ * session, and PM off at the default level. `options` replaces the lane's
+ * offer, for the cases about the server list.
  */
-export function googleCloudAnswer(
-  sre?: Partial<AccessSeatLane>,
-  options?: Partial<AccessOptions>,
-): AccessAnswer {
+export function sshAnswer(options?: Partial<AccessOptions>): AccessAnswer {
   return {
-    kind: "google_cloud",
-    name: "Google Cloud",
+    kind: "ssh",
+    name: "SSH",
     revision: "rev-7",
+    unconnected: false,
     syncing: false,
     last_sync_at: ago(4 * MIN),
-    options: [{ ...GOOGLE_CLOUD_OPTIONS, ...options }],
+    options: [{ ...SSH_OPTIONS, ...options }],
     seats: [
-      seat("pm", "PM", { google_cloud: offLane("viewer") }),
+      seat("pm", "PM", { ssh: offLane("read") }),
       seat("sre", "SRE", {
-        google_cloud: onLane({
-          variable: "GOOGLE_CLOUD_ACCESS_TOKEN_SRE",
-          desired: { enabled: true, level: "operator", scope: ["acme-prod"] },
+        ssh: onLane({
+          variable: "",
+          desired: { enabled: true, level: "operate", scope: ["web-1"] },
           observed: {
             exists: true,
             enabled: true,
-            account: "crewlet-sre-3f9a@acme-crewlet-id.iam.gserviceaccount.com",
-            account_id: "104829377165514428863",
-            level: "operator",
-            scope: ["acme-prod"],
-            credential: { variable: "GOOGLE_CLOUD_ACCESS_TOKEN_SRE", source: "issued" },
-            created_at: ago(DAY),
+            account: "crewlet/sre",
+            account_id: "crewlet/sre",
+            level: "operate",
+            scope: ["web-1"],
           },
-          box: googleCloudBox("SRE"),
-          ...sre,
         }),
       }),
     ],

@@ -22,7 +22,7 @@
  *
  * EVERY CARD IS THE ENGINE'S: built from tool results and its own route
  * table, never from the model's words. Only prose is the model's, and no
- * address it writes is opened (`ASSISTANT_WORDS` in `lib/markdown.ts`): a link
+ * address it writes is opened (`MODEL_WORDS` in `lib/markdown.ts`): a link
  * is live only where the dashboard built it, and no picture is fetched. A card
  * this build cannot draw is a sentence saying so.
  */
@@ -84,7 +84,7 @@ import {
   type RunPending,
 } from "./plan.tsx";
 import { statusLabel } from "~/lib/work.ts";
-import { ASSISTANT_WORDS, renderMarkdown } from "~/lib/markdown.ts";
+import { MODEL_WORDS, renderMarkdown } from "~/lib/markdown.ts";
 import { fmtCount, fmtDateTime, fmtDuration, fmtElapsed, fmtExact, fmtTime } from "~/lib/format.ts";
 import { accessNames, youNeedWords } from "~/lib/access.ts";
 import { remedyFor } from "~/lib/authorityRemedy.ts";
@@ -455,7 +455,7 @@ export function ReplyProse({ text, dimmed = false }: { text: string; dimmed?: bo
   // A SILENT ROUND IS STORED as an empty message its cards hang from, and
   // draws nothing of its own, streaming or not.
   if (text.trim() === "") return null;
-  return <ProseBlock dimmed={dimmed}>{renderMarkdown(text, ASSISTANT_WORDS)}</ProseBlock>;
+  return <ProseBlock dimmed={dimmed}>{renderMarkdown(text, MODEL_WORDS)}</ProseBlock>;
 }
 
 /**

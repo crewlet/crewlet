@@ -1786,51 +1786,6 @@ type Fleet interface {
 	StoreClocks
 }
 
-// ErrObjectBackendMoved is a move of the fleet's object backend from a store
-// that is not the recorded one: another migration moved it, or the caller
-// read a record that changed. The answer is to read the record again, never
-// to retry the write.
-var ErrObjectBackendMoved = errors.New("coord: the fleet's object backend is not the one the move names")
-
-// ObjectStores is what the whole fleet has to agree on about the object store
-// (ADR-0026): which backend its files are in, and what its collector last
-// found.
-//
-// Two nodes naming different backends in Tier A would split the company's
-// files with nothing failing, and each side's collector would delete nothing
-// the other wrote. So the first node to open the store records its backend,
-// create-only and with no age, and every later node compares its own against
-// it and refuses to boot on a mismatch.
-//
-// No lock (ADR-0027): an object's key is minted for its one upload, so no
-// writer re-uses an object the collector could be deleting.
-type ObjectStores interface {
-	// AgreeObjectBackend records identity as the fleet's object backend
-	// unless one is recorded, and answers the recorded one: identity
-	// itself, or what the first node recorded. An error is UNKNOWN — the
-	// caller must not open a backend it could not check.
-	AgreeObjectBackend(ctx context.Context, identity string) (string, error)
-
-	// MoveObjectBackend replaces the recorded backend `from` with `to`,
-	// conditional on `from` being what is recorded: the one write that
-	// moves the fleet's files to another store, made by `crewlet objects
-	// migrate --to s3` once every object is copied, inside a maintenance
-	// window. It answers [ErrObjectBackendMoved] where another backend is
-	// recorded, and nil where `to` already is (the move was made, and a
-	// retry of it is the same move). An error is UNKNOWN.
-	MoveObjectBackend(ctx context.Context, from, to string) error
-
-	// RecordObjectCollection stores what the collector last found, an
-	// opaque value its owner (internal/engine) encodes, replacing the last
-	// one: the duty moves between nodes, and every node's status surface
-	// reads the latest report whoever wrote it.
-	RecordObjectCollection(ctx context.Context, value []byte) error
-
-	// ObjectCollection reads the last report, false when none was ever
-	// written.
-	ObjectCollection(ctx context.Context) ([]byte, bool, error)
-}
-
 // TrashReaps is where the trash reaper's last report is kept (internal/
 // trashreap): which node ran the latest pass, against which cutoff, what each
 // domain's trash gave up, and when the next pass is due.

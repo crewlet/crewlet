@@ -105,21 +105,21 @@ func TestAnExecutorRunCarriesWhatItsEnvironmentResolves(t *testing.T) {
 	}
 }
 
-// A RUN WAITING FOR A CREDENTIAL A PASS IS MINTING SAYS WHAT IT WAITS FOR, and
+// A RUN WAITING FOR A CREDENTIAL AN INTEGRATION ISSUES SAYS WHAT IT WAITS FOR, and
 // is logged at info, as a seat's child waiting for one is — a warning only for
 // a value nothing will ever supply.
-func TestARunWaitingForAMintedCredentialSaysWhatItWaitsFor(t *testing.T) {
+func TestARunWaitingForAnIssuedCredentialSaysWhatItWaitsFor(t *testing.T) {
 	logs := captureEngineLogs(t)
-	c := specCompany(t, provisioningDoc(true))
+	c := specCompany(t, issuedDoc)
 	seat := c.Org.AgentSeatByHandle("swe")
-	e := &Engine{}
+	e := waitingOn()
 
 	run := launchEnvironment(t.Context(), e, c, seat, &org.RoleSandbox{
-		Env: map[string]string{"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_SWE}"}}, nil, nil)
+		Env: map[string]string{"CLOUD_TOKEN": "${FAKECLOUD_TOKEN_SWE}"}}, nil, nil)
 	if run.gap == nil || !run.gap.waiting() {
-		t.Fatalf("gap = %+v: want a run waiting for the atlassian integration", run.gap)
+		t.Fatalf("gap = %+v: want a run waiting for the fakecloud integration", run.gap)
 	}
-	if said := "waiting for the atlassian integration to mint ${ATLASSIAN_TOKEN_SWE}"; !strings.Contains(run.gap.reason(), said) {
+	if said := "waiting for the fakecloud integration to issue ${FAKECLOUD_TOKEN_SWE}"; !strings.Contains(run.gap.reason(), said) {
 		t.Errorf("the gap %q does not say %q", run.gap.reason(), said)
 	}
 	run.logGap(t.Context(), seat.Handle(), "the run starts without them")
@@ -138,26 +138,27 @@ func TestARunWaitingForAMintedCredentialSaysWhatItWaitsFor(t *testing.T) {
 			"variable", lines)
 	}
 
-	// THE PASS THAT MINTS IT WAITING ON A PERSON is no wait at all: the gap
+	// AN INTEGRATION THAT ITSELF WAITS ON A PERSON is no wait at all: the gap
 	// says what the integration needs.
-	blocked := &Engine{backends: &Backends{Fleet: coordmem.NewFleet()}}
+	blocked := waitingOn()
+	blocked.backends = &Backends{Fleet: coordmem.NewFleet()}
 	store, err := blocked.IntegrationStore()
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
-	if err := store.RecordPass(t.Context(), statedAs(integration.KindAtlassian,
+	if err := store.RecordPass(t.Context(), statedAs(fakeCloud,
 		integration.Finding{Kind: integration.FindingCredentialMissing,
-			Detail: "the Atlassian organization's API key did not resolve"})); err != nil {
+			Detail: "the cloud's organization key did not resolve"})); err != nil {
 		t.Fatalf("save: %v", err)
 	}
 	stopped := launchEnvironment(t.Context(), blocked, c, seat, &org.RoleSandbox{
-		Env: map[string]string{"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_SWE}"}}, nil, nil)
+		Env: map[string]string{"CLOUD_TOKEN": "${FAKECLOUD_TOKEN_SWE}"}}, nil, nil)
 	if stopped.gap == nil || stopped.gap.waiting() {
-		t.Fatalf("gap = %+v: want a run the blocked atlassian pass will not mint for", stopped.gap)
+		t.Fatalf("gap = %+v: want a run the blocked integration will not issue for", stopped.gap)
 	}
 	reason := stopped.gap.reason()
-	for _, said := range []string{"the atlassian integration will not mint", "until a person acts",
-		"API key"} {
+	for _, said := range []string{"the fakecloud integration will not issue", "until a person acts",
+		"organization key"} {
 		if !strings.Contains(reason, said) {
 			t.Errorf("the gap %q does not say %q", reason, said)
 		}
@@ -167,10 +168,10 @@ func TestARunWaitingForAMintedCredentialSaysWhatItWaitsFor(t *testing.T) {
 	// value nothing will supply, and started without its tracker identity
 	// the run would spend its box reading nothing.
 	declared := launchEnvironment(t.Context(), e, c, seat, &org.RoleSandbox{
-		Env:          map[string]string{"JIRA_API_TOKEN": "${ATLASSIAN_TOKEN_SWE}"},
-		OptionalKeys: []string{"JIRA_API_TOKEN"}}, nil, nil)
+		Env:          map[string]string{"CLOUD_TOKEN": "${FAKECLOUD_TOKEN_SWE}"},
+		OptionalKeys: []string{"CLOUD_TOKEN"}}, nil, nil)
 	if declared.gap == nil || !declared.gap.waiting() {
-		t.Errorf("gap = %+v: a key a pass mints, declared optional, must still wait for it",
+		t.Errorf("gap = %+v: a key an integration issues, declared optional, must still wait for it",
 			declared.gap)
 	}
 }

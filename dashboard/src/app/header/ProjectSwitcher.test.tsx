@@ -398,12 +398,12 @@ describe("in the frame", () => {
 });
 
 // A HIDDEN WORK ADDRESS STILL NAMES A SCOPE, and the switcher asked the
-// company's projects on it where the company runs Jira, and was refused.
+// company's projects on it where the company keeps its work in another app, and was refused.
 // Mutation: gate the read on the reader's grant alone and it is asked.
-test("on a company running Jira the switcher asks no projects, even on a Work address", async () => {
+test("on a company with another tracker the switcher asks no projects, even on a Work address", async () => {
   location.hash = "#/worklet/tasks";
   const asked: string[] = [];
-  mount({}, { tracker: "jira", knowledge: "doclet", chat: "chatlet", code: "none" }, asked);
+  mount({}, { tracker: "vendor", knowledge: "doclet", chat: "chatlet", code: "none" }, asked);
   await settle();
   expect(asked.filter((w) => w === "work_projects")).toEqual([]);
   location.hash = "#/";

@@ -342,7 +342,7 @@ test("an alarm a sign-in fixes opens the Sign in dialog", () => {
             detail: "nobody has signed in",
             since: null,
             seat: "",
-            fix: { kind: "sign_in", server: "linear", seat: "" },
+            fix: { kind: "sign_in", server: "linear", seat: "", integration: "" },
           },
         ],
       },
@@ -459,7 +459,7 @@ test("a waiting call's alarm opens the calls held on its server", async () => {
             detail: "a call to linear_delete_issue has waited 12 minutes",
             since: LINEAR_APPROVAL.at,
             seat: "backend-engineer",
-            fix: { kind: "approve", server: "linear", seat: "backend-engineer" },
+            fix: { kind: "approve", server: "linear", seat: "backend-engineer", integration: "" },
           },
         ],
       },
@@ -475,6 +475,49 @@ test("a waiting call's alarm opens the calls held on its server", async () => {
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByText("A call is waiting")).toBeDefined();
   expect(within(dialog).getByRole("button", { name: "Allow once" })).toBeDefined();
+});
+
+// AN AGENT WAITING ON A VALUE AN APP ISSUES is turned on at that app, so the
+// alarm opens its Agents tab; where the engine knows no app, the server's own
+// connection says which value is missing. Mutation: read the server's name in
+// place of the fix's `integration`, and this is red.
+test("an agent waiting on an app's value is sent to that app's agents, or to the server's values", () => {
+  const waiting = (integration: string) =>
+    mcpData("admin", () => {}, {
+      alarms: [
+        {
+          kind: "mcp_server_waiting_long",
+          title: "An agent's server is waiting",
+          person: "",
+          detail: "linear waits for a value",
+          remedy: "",
+          entries: [
+            {
+              key: "linear/backend-engineer",
+              detail: "linear waits for a value",
+              since: LINEAR_APPROVAL.at,
+              seat: "backend-engineer",
+              fix: { kind: "integration", server: "linear", seat: "backend-engineer", integration },
+            },
+          ],
+        },
+      ],
+    });
+  current = waiting("acme_eu");
+  detail = LINEAR_DETAIL;
+  mountAt({ hash: "#/settings/mcp-tools" });
+  expect(screen.getByRole("link", { name: "Open its Agents tab" }).getAttribute("href")).toBe(
+    "#/company/integrations/acme_eu?tab=agents",
+  );
+  cleanup();
+  current = waiting("");
+  mountAt({ hash: "#/settings/mcp-tools" });
+  expect(screen.queryByRole("link", { name: "Open its Agents tab" })).toBeNull();
+  expect(
+    screen
+      .getAllByRole("link")
+      .some((a) => a.getAttribute("href") === "#/settings/mcp-tools/servers/linear?tab=connection"),
+  ).toBe(true);
 });
 
 // A SERVER'S CHANGED TOOLS raise its alarm, whose fix opens their review, and
@@ -494,7 +537,7 @@ test("a changed-tools alarm opens their review, and counts as waiting", async ()
             detail: "linear changed delete_issue",
             since: null,
             seat: "",
-            fix: { kind: "review", server: "linear", seat: "" },
+            fix: { kind: "review", server: "linear", seat: "", integration: "" },
           },
         ],
       },

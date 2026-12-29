@@ -245,6 +245,13 @@ func (a *applier) passedBy() {
 		statelog.ErrGenerationPassed)
 }
 
+// asks is the node's open question about what it had read of the log ([statelog.LostRead]).
+func (a *applier) asks() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.foreign = fmt.Errorf("%w: the probe log lost it", statelog.ErrReadBefore)
+}
+
 // rebuiltAndPassed is both findings, led by the peer's generation as
 // [statelog.Runner.StreamIdentity] leads them.
 func (a *applier) rebuiltAndPassed() {

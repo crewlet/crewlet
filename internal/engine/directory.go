@@ -264,32 +264,6 @@ func (e *Engine) refreshDirectory(ctx context.Context, force bool) {
 	e.rebuildPartiesLocked(c, standing)
 }
 
-// intoLiveRegistry runs register against the live registry, serialised with
-// every whole rebuild, and answers what it registered. Unserialised, a rebuild
-// that read the vendor cache before a start path resolved a seat's account and
-// swapped after its write would publish a registry without that account.
-func (e *Engine) intoLiveRegistry(register func(*notify.Registry) int) int {
-	e.notify.rebuilding.Lock()
-	defer e.notify.rebuilding.Unlock()
-	reg := e.Registry()
-	if reg == nil {
-		return 0
-	}
-	return register(reg)
-}
-
-// intoRegistryOf is [Engine.intoLiveRegistry] for a registry built from c and
-// no other, reporting whether it was — see [Engine.registryOf].
-func (e *Engine) intoRegistryOf(c *Company, register func(*notify.Registry) int) (int, bool) {
-	e.notify.rebuilding.Lock()
-	defer e.notify.rebuilding.Unlock()
-	reg := e.registryOf(c)
-	if reg == nil {
-		return 0, false
-	}
-	return register(reg), true
-}
-
 // nudgeDirectory is what the identity applier calls after a committed batch
 // that moved a seat's standing: a NON-BLOCKING signal into one slot, never the
 // rebuild, since it runs on the apply loop with the next batch waiting; a burst

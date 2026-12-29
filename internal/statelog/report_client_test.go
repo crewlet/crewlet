@@ -85,23 +85,19 @@ func TestTheDashboardSaysTheAlarmsOwnSpans(t *testing.T) {
 	}
 }
 
-// THE DASHBOARD SAYS MORE BESIDE TWO ALARMS, WHICH IT KNOWS BY THEIR KIND: how a node is removed
-// beside the one that may ask for it, and whose file it is beside the one over a node's file.
+// THE DASHBOARD SAYS MORE BESIDE ONE ALARM, WHICH IT KNOWS BY ITS KIND: whose file it is, beside the one over a node's
+// file.
 //
-// Mutation: rename either kind on one side.
-func TestTheDashboardKnowsTheAlarmsItActsOn(t *testing.T) {
+// Mutation: rename the kind on one side.
+func TestTheDashboardKnowsTheAlarmItActsOn(t *testing.T) {
 	t.Parallel()
-	source := clientsource.Tree(t)
-	for name, kind := range map[string]statelog.Kind{
-		"NODE_GONE_ALARM":             statelog.KindNodeGone,
-		"FLEET_SETTING_NOT_SET_ALARM": statelog.KindFleetSettingNotSet,
-	} {
-		if client, err := clientsource.Scalar(source, name); err != nil {
-			t.Error(err)
-		} else if statelog.Kind(client) != kind {
-			t.Errorf("%s is %q in dashboard/src/contract/alarms.ts and %q in the engine, whose kind it is",
-				name, client, kind)
-		}
+	client, err := clientsource.Scalar(clientsource.Tree(t), "FLEET_SETTING_NOT_SET_ALARM")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if statelog.Kind(client) != statelog.KindFleetSettingNotSet {
+		t.Errorf("it is %q in dashboard/src/contract/alarms.ts and %q in the engine, whose kind it is",
+			client, statelog.KindFleetSettingNotSet)
 	}
 }
 

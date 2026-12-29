@@ -277,7 +277,7 @@ var opsPlan = map[string]any{"title": "Bring in the ops account", "steps": []any
 // copyPlan is a goal plan that copies an address at the vendor, which only
 // opsPlan's step title holds.
 var copyPlan = map[string]any{"title": "Invite at example.com", "steps": []any{
-	map[string]any{"id": "invite-there", "title": "Invite the account at Google Cloud", "kind": "outside",
+	map[string]any{"id": "invite-there", "title": "Invite the account at Acme Cloud", "kind": "outside",
 		"open": home, "copy": []any{map[string]any{"label": "Site", "value": "example.com"}}},
 }}
 

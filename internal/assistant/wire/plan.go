@@ -399,7 +399,7 @@ type PlanCheck struct {
 type PlanStepKind string
 
 const (
-	// PlanFirst is another setup that comes first (Google Cloud).
+	// PlanFirst is another setup that comes first (the account an integration rests on).
 	PlanFirst PlanStepKind = "first"
 	// PlanChangeStep is a change the engine proposes, approved by the
 	// person: a setup's form setting, or a goal plan's write.
@@ -509,8 +509,8 @@ const PlanRunsByItself = 2
 
 // PlanWatchAskAfter is how long the dashboard watches a step done in the
 // browser, or a change applied, that no check confirms, before it asks the
-// person, still watching: the engine's own wait on Google applying a grant
-// (googlecloud.GrantSettle; Google documents 2 and up to 7 minutes).
+// person, still watching: past the longest wait for a vendor to apply a grant that
+// its own page states (Google's: 2 minutes, and up to 7).
 const PlanWatchAskAfter = 10 * time.Minute
 
 // PlanCheckGap is the least time between two runs of one step's check by one

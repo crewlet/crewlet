@@ -561,7 +561,9 @@ func TestWhatOnlyLooksChangesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := answer.Text(); !strings.HasPrefix(got, `the question "tool" only looks, and this request may change something.`) ||
+	// Where a change goes comes first: a write that is listed as a read asks nobody.
+	if got := answer.Text(); !strings.HasPrefix(got, `the question "tool" only looks, and this request may change something at the app. `+
+		`A change belongs in a tool that says writes: true, `) ||
 		!strings.HasSuffix(got, `| {"ok":true} <nil>`) {
 		t.Errorf("a tool that only reads hears %s", got)
 	}
@@ -1140,6 +1142,7 @@ func TestAnAskerNeedsItsParts(t *testing.T) {
 		"no connection": func(o *Options) { o.Connection = "" },
 		"no runner":     func(o *Options) { o.Runner = nil },
 		"no sender":     func(o *Options) { o.Sender = nil },
+		"a nil caller":  func(o *Options) { o.Sender = (*call.Caller)(nil) },
 		"no store":      func(o *Options) { o.Stored = nil },
 		"nobody to look as": func(o *Options) {
 			d, p := *o.Definition, *o.Definition.Program

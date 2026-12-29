@@ -95,8 +95,6 @@ const REFUSALS: Record<string, string> = {
     "Somebody changed these agents since you opened the tab. Read the latest settings and save again.",
   pass_in_flight: "A sync is running. Try again when it finishes.",
   seat_still_on: "Turn this agent off and save before removing its account.",
-  credential_external:
-    "This credential was provided outside Crewlet. Rotate it where it was issued.",
   config_managed: OPERATOR_MANAGED,
 };
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -22,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/store/storetest"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // grace is another administrator than ada.
@@ -168,6 +170,25 @@ func TestARemovalIsKeptAsItWasAskedFor(t *testing.T) {
 	}
 }
 
+// NO NODE GOES BY WHOSE COPY ANOTHER THAT RUNS GOES, as that one says of itself: the streams come down to as many copies as there are servers.
+//
+// Mutation: judge a removal without what the nodes say of themselves.
+func TestNoNodeGoesByWhoseCopyAnotherGoes(t *testing.T) {
+	t.Parallel()
+	e, records := askedFleet(t)
+	fleet := &brokerFleet{leases: e.backends.Coord.(*coordmem.Backend), record: records.fleetStore}
+	fleet.restsOn(t, "node-b", 3)
+	_, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: "node-c", WithoutRoles: true, WithoutCopies: true, By: ada})
+	if refused, is := errors.AsType[*RemovalRefused](err); !is || refused.Unless != "" || len(refused.Whys) != 1 ||
+		!strings.HasPrefix(refused.Whys[0], `Each stream would be kept in 2 copies, and "node-b" acknowledges a write`) {
+		t.Errorf("it is refused with %+v (%v)", refused, err)
+	}
+	fleet.restsOn(t, "node-b", 0)
+	if _, err = e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: "node-c", By: ada}); err != nil {
+		t.Errorf("once node-b goes by none it is refused: %v", err)
+	}
+}
+
 // ONE UNDER WAY GOES PAST WHAT ONLY THE NODE HAS ONCE SOMEBODY SAYS SO, who is told by name what that is, before it is kept and as it is. It
 // waits for nothing from then on that anybody knows of, and the word for its roles is none for its copies.
 //
@@ -202,6 +223,48 @@ func TestARemovalUnderWayGoesPastALossOnceSomebodySaysSo(t *testing.T) {
 	said, err = removals.Remove(t.Context(), NodeRemovalAsk{Node: goes, WithoutCopies: true, By: ada})
 	if now := removalOf(t, records, goes); err != nil || len(said.Warnings) != 0 || now.Version != is.Version {
 		t.Errorf("asked for what was given up already it says %q (%v), and the record %+v", said.Warnings, err, now)
+	}
+}
+
+// ONCE SOMEBODY GAVE UP WHAT A DEAD NODE HAS, THE ANSWER SAYS WHAT HOLDS IT UP NOW, and nothing of what did while the node ran: that every node
+// which could see to it asks about a log. Of one that is out there is nothing left to see to.
+//
+// Mutations: leave it unsaid; say it of one that is out; leave it waiting for what the record says from before.
+func TestOnceWhatADeadNodeHasIsGivenUpTheAnswerSaysWhatHoldsItUpNow(t *testing.T) {
+	t.Parallel()
+	const goes = "node-c"
+	for step, asks := range map[coord.RemovalStep]bool{coord.RemovalMoves: true, coord.RemovalLeaves: true, coord.RemovalStops: false, coord.RemovalOut: true} {
+		t.Run(fmt.Sprintf("%s, the others ask: %v", step, asks), func(t *testing.T) {
+			t.Parallel()
+			e, records := askedFleetBut(t, goes, keptOn("A", 10, goes))
+			var others []words.Said
+			for _, node := range fleetServers {
+				if node == goes {
+					continue
+				}
+				others = append(others, words.Said(node))
+				if err := records.PutPositions(t.Context(), coord.NodePositions{NodeID: node, At: time.Now().UTC(),
+					Domains: map[string]coord.DomainPosition{"kb": {Asks: &asks}}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			asksFor(t, records, func(is *coord.NodeRemoval) {
+				is.Step, is.Waits = step, "it had read KB up to record 90, which the log doesn't hold: re-anchor that log on it, or stop it"
+			}, goes)
+			said, err := e.NodeRemovals().Remove(t.Context(), NodeRemovalAsk{Node: goes, WithoutCopies: true, By: grace})
+			if err != nil {
+				t.Fatal(err)
+			}
+			unseen := slices.ContainsFunc(said.Warnings, func(warning string) bool {
+				return strings.HasPrefix(warning, "Nobody sees to it yet: "+words.And(others)+" had read more")
+			})
+			if want := asks && step != coord.RemovalOut; unseen != want {
+				t.Errorf("it says %q, so that nobody sees to it: %v, want %v", said.Warnings, unseen, want)
+			}
+			if is := removalOf(t, records, goes); !is.WithoutCopies || is.Waits != "" || said.Removal.Waits != "" {
+				t.Errorf("then the record says %+v, and the answer %+v", is, said.Removal)
+			}
+		})
 	}
 }
 

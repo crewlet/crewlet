@@ -44,9 +44,9 @@ function acmeClub(
   const prepare: SetupStep[] = [
     {
       id: "step-1",
-      text: [{ text: "Connect Google Cloud first; no project needs preparing." }],
-      needs: "google_cloud",
-      needs_name: "Google Cloud",
+      text: [{ text: "Connect Acme Cloud first; no project needs preparing." }],
+      needs: "acme_cloud",
+      needs_name: "Acme Cloud",
       connected: over.connected ?? false,
       done: false,
     },
@@ -238,21 +238,21 @@ test("an optional field is marked optional once, a required one not at all", () 
   expect(document.body.textContent).not.toContain("(optional)");
 });
 
-test("a step's Google Cloud not connected is said above the fields and beside the step", () => {
+test("a step's Acme Cloud not connected is said above the fields and beside the step", () => {
   form(acmeClub({ connected: false }));
-  expect(screen.getByText("Connect Google Cloud first")).toBeTruthy();
+  expect(screen.getByText("Connect Acme Cloud first")).toBeTruthy();
   openSteps();
-  expect(screen.getByText("Google Cloud not connected")).toBeTruthy();
-  const links = screen.getAllByRole("link", { name: "Open Google Cloud" });
+  expect(screen.getByText("Acme Cloud not connected")).toBeTruthy();
+  const links = screen.getAllByRole("link", { name: "Open Acme Cloud" });
   expect(links.length).toBe(2);
   for (const link of links)
-    expect(link.getAttribute("href")).toBe("#/company/integrations/google_cloud");
+    expect(link.getAttribute("href")).toBe("#/company/integrations/acme_cloud");
 });
 
-test("a connected Google Cloud is said beside the step and nowhere above the fields", () => {
+test("a connected Acme Cloud is said beside the step and nowhere above the fields", () => {
   form(acmeClub({ connected: true }));
-  expect(screen.queryByText("Connect Google Cloud first")).toBeNull();
+  expect(screen.queryByText("Connect Acme Cloud first")).toBeNull();
   openSteps();
-  expect(screen.getByText("Google Cloud connected")).toBeTruthy();
-  expect(screen.queryByRole("link", { name: "Open Google Cloud" })).toBeNull();
+  expect(screen.getByText("Acme Cloud connected")).toBeTruthy();
+  expect(screen.queryByRole("link", { name: "Open Acme Cloud" })).toBeNull();
 });

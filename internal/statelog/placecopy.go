@@ -3,10 +3,12 @@ package statelog
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/store"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // Placement is where an adopted copy's rows follow one log from, when that is not the
@@ -14,7 +16,8 @@ import (
 // record it was given since stands at or below that checkpoint.
 //
 // In the generation AFTER the copy's, as a reanchor's checkpoint is, so what the log
-// was given since outranks every row of the tail it lost. No row is rewritten.
+// was given since outranks every row of the tail it lost. No row is rewritten. IN THE COPY'S OWN where it is this node's
+// and lost no record, only reads' barriers after the last one it holds ([lastHeld]).
 type Placement struct {
 	// At is the new checkpoint, one below the first record to read.
 	At Position
@@ -25,6 +28,12 @@ type Placement struct {
 
 	// From is the generation the copy stated.
 	From uint32
+}
+
+// Of is at as p places its rows.
+func (p Placement) Of(at DomainPosition) DomainPosition {
+	at.Generation, at.Seq, at.StreamCreatedAt, at.CheckpointStoredAt = p.At.Generation, p.At.Seq, p.KeyedTo, p.Names
+	return at
 }
 
 // PlaceCopy is where a copy at `at` follows log from, nil where that is its own
@@ -125,9 +134,14 @@ func placeCopy(ctx context.Context, path string, domains map[string]Registered,
 			if tableErr != nil {
 				return tableErr
 			}
-			if placeErr := t.reanchorCursor(ctx, tx,
-				Checkpoint{At: place.At, KeyedTo: place.KeyedTo, StoredAt: place.Names},
-				reanchorRow{from: place.From}, 0, now); placeErr != nil {
+			cp := Checkpoint{At: place.At, KeyedTo: place.KeyedTo, StoredAt: place.Names}
+			if place.From == place.At.Generation {
+				if restErr := t.restCursor(ctx, tx, cp, now); restErr != nil {
+					return restErr
+				}
+				continue
+			}
+			if placeErr := t.reanchorCursor(ctx, tx, cp, reanchorRow{from: place.From}, 0, now); placeErr != nil {
 				return placeErr
 			}
 		}
@@ -137,4 +151,21 @@ func placeCopy(ctx context.Context, path string, domains map[string]Registered,
 		return ownFault(fmt.Errorf("statelog: place the checkpoints of %s: %w", path, err))
 	}
 	return nil
+}
+
+// restCursor writes the checkpoint cp back over a later one of its generation, past which the rows consumed records of the
+// framework's alone. NOT WHERE THEY ALSO CONSUMED ONE that a reanchor made void: its subject's anchor names a record the
+// log lost, and every write there would be refused for good.
+func (t tables) restCursor(ctx context.Context, tx *sql.Tx, cp Checkpoint, now time.Time) error {
+	var subject string
+	err := tx.QueryRowContext(ctx, `SELECT subject FROM statelog_anchor WHERE stream = ? AND anchor > ? ORDER BY anchor LIMIT 1`,
+		t.stream, cp.At.Packed()).Scan(&subject)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return t.placeCursor(ctx, tx, cp, now)
+	case err != nil:
+		return fmt.Errorf("read which subjects of %s were written past %s: %w", t.stream, cp.At, err)
+	}
+	return fmt.Errorf("the rows consumed a record of %s past %s that the log lost, which an earlier reanchor had made void",
+		words.Said(subject), cp.At)
 }

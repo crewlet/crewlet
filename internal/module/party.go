@@ -451,7 +451,7 @@ func (a at) setting(name string, half half) Setting {
 	switch {
 	case s.Kind == SettingChoice && len(s.Options) == 0:
 		a.fail("is a choice and needs options")
-	case s.Kind != SettingChoice && s.Options != nil:
+	case s.Kind != "" && s.Kind != SettingChoice && s.Options != nil:
 		a.fail("has options, which only a choice has")
 	case s.Kind == SettingSecret && (s.Default != "" || s.Example != ""):
 		a.fail("is a secret, which has no default and no example")
@@ -565,6 +565,9 @@ func (a at) keep(name string, half half) Keep {
 			v.fail("is the company's: a person is sent there for an agent by a trip of the program's, under access")
 		}
 	} else {
+		known["once"] = func(v at) {
+			v.fail("is for an agent's secret, which a revoke would end: the company's stays kept without it, so leave it out")
+		}
 		known["sign_in"] = func(v at) { k.SignIn = v.signIn() }
 	}
 	a.object(known)

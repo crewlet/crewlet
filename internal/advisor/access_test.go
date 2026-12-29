@@ -18,7 +18,7 @@ import (
 )
 
 const accessDoc = "integrations: {hub: {}}\nroles:\n" +
-	"  - {name: Founder, kind: human, contact: {atlassian_account_id: acc-founder}}\n" +
+	"  - {name: Founder, kind: human}\n" +
 	"  - {name: PM, handle: pm, integrations: {hub: {enabled: true, permissions: {contents: write, issues: read}}}}\n" +
 	"  - {name: Dev, handle: dev, integrations: {hub: {enabled: true, permissions: {contents: read}}}}\n" +
 	"  - {name: SRE, handle: sre, health_tools: true}\n"

@@ -65,7 +65,6 @@ func drainingAppOn(t *testing.T, rt api.NodeRuntime) *api.App {
 		Bootstrap: &b,
 		Runtime:   rt,
 		Inbound: api.Inbound{
-			Secrets:   func() webhooks.Secrets { return webhooks.Secrets{Jira: "jira-secret"} },
 			Publisher: memory.New(),
 			Modules: webhooks.Modules{
 				Definition: func(connection string) (*module.Definition, bool) { return desk, connection == "desk" },
@@ -141,7 +140,6 @@ var startsWork = []struct {
 	{http.MethodPost, "/setup/integrations/github/provision", false},
 	{http.MethodPost, "/backup", true},
 	{http.MethodPost, "/worklet/retention/ack", true},
-	{http.MethodPost, "/fleet/broker/remove/node-c", true},
 	{http.MethodPost, "/fleet/broker/remove-peer/abcdefgh", true},
 	{http.MethodPatch, "/fleet/settings", true},
 	// UNCONFIRMED, so a serving node's handler answers it 400 rather than the

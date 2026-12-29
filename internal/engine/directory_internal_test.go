@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/iamdomain"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -26,7 +27,7 @@ import (
 // A SUSPENSION WITHDRAWS A SEAT'S CONTACT IDENTITIES WITHIN ONE APPLY, with no
 // configuration change: one status record committed through the applier the
 // register builds signals the directory trigger, and the registry it rebuilds,
-// for the SAME company, no longer attributes the founder's Atlassian account to
+// for the SAME company, no longer attributes the founder's account at the desk to
 // their seat. THE CONTROL, the org view alone built from that same company,
 // still routes to the suspended founder.
 func TestASuspensionWithdrawsContactIdentitiesWithinOneApply(t *testing.T) {
@@ -52,7 +53,7 @@ func TestASuspensionWithdrawsContactIdentitiesWithinOneApply(t *testing.T) {
 	chartOnly := notify.NewRegistry(rig.company.Org, nil)
 	chartOnly.ReconcileHumanContacts(rig.company.Org, rig.engine.resolver().LookupOK,
 		notify.Standing{})
-	if p, ok := chartOnly.ByExternalID("jira", founderAccount); !ok || p.Handle != founderSeat {
+	if p, ok := chartOnly.ByExternalID("desk", founderAccount); !ok || p.Handle != founderSeat {
 		t.Fatalf("the org-view-only registry does not route the founder (%+v), "+
 			"so the withdrawal above proves nothing", p)
 	}
@@ -76,7 +77,7 @@ func TestUnsuspendingRestoresThem(t *testing.T) {
 	}
 	// AND THE OTHER HUMAN SEAT WAS NEVER TOUCHED, which a WHOLE rebuild buys
 	// and a diff against a fresh registry would not.
-	if _, ok := rig.engine.Registry().ByExternalID("jira", colleagueAccount); !ok {
+	if _, ok := rig.engine.Registry().ByExternalID("desk", colleagueAccount); !ok {
 		t.Error("a rebuild lost the colleague's identity it had nothing to do with")
 	}
 }
@@ -149,9 +150,9 @@ func TestAnEngineHandedNoDirectoryIsChartOnly(t *testing.T) {
 	}
 	chartOnly := notify.NewRegistry(company.Org, nil)
 	chartOnly.ReconcileHumanContacts(company.Org, e.resolver().LookupOK, notify.Standing{})
-	want, got := chartOnly.Identities("jira"), reg.Identities("jira")
+	want, got := chartOnly.Identities("desk"), reg.Identities("desk")
 	if len(want) == 0 || fmt.Sprint(want) != fmt.Sprint(got) {
-		t.Errorf("jira identities = %v, want the chart-only set %v", got, want)
+		t.Errorf("the identities at the desk = %v, want the chart-only set %v", got, want)
 	}
 	e.nudgeDirectory()
 	e.refreshDirectory(t.Context(), true)
@@ -193,7 +194,7 @@ func TestTheTwoRebuildTriggersSwapWholeRegistries(t *testing.T) {
 				return
 			default:
 			}
-			if _, ok := e.Registry().ByExternalID("jira", colleagueAccount); !ok {
+			if _, ok := e.Registry().ByExternalID("desk", colleagueAccount); !ok {
 				t.Error("a registry was published without the colleague's " +
 					"identity: half-built, or patched rather than rebuilt")
 				return
@@ -228,12 +229,12 @@ func TestTheTwoRebuildTriggersSwapWholeRegistries(t *testing.T) {
 	if !e.indexes(companies[rounds-1]) {
 		t.Error("the registry does not answer for the last company published")
 	}
-	if _, ok := e.Registry().ByExternalID("jira", founderAccount); ok {
+	if _, ok := e.Registry().ByExternalID("desk", founderAccount); ok {
 		t.Error("the registry routes a founder the last reading suspended")
 	}
 	suspended.Store(false)
 	e.refreshDirectory(t.Context(), true)
-	if _, ok := e.Registry().ByExternalID("jira", founderAccount); !ok {
+	if _, ok := e.Registry().ByExternalID("desk", founderAccount); !ok {
 		t.Error("the registry withholds a founder the last reading reinstated")
 	}
 }
@@ -253,17 +254,17 @@ func TestAnUnreadableDirectoryCarriesTheLastReadingForward(t *testing.T) {
 	}), nil)
 
 	e.refreshParties(t.Context(), directoryCompany(t, e))
-	if _, ok := e.Registry().ByExternalID("jira", founderAccount); ok {
+	if _, ok := e.Registry().ByExternalID("desk", founderAccount); ok {
 		t.Fatal("precondition: a suspended founder routes")
 	}
 
 	failing.Store(true)
 	e.refreshParties(t.Context(), directoryCompany(t, e))
-	if _, ok := e.Registry().ByExternalID("jira", founderAccount); ok {
+	if _, ok := e.Registry().ByExternalID("desk", founderAccount); ok {
 		t.Error("a directory that could not be read handed the suspended " +
 			"founder's seat back to the chart")
 	}
-	if _, ok := e.Registry().ByExternalID("jira", colleagueAccount); !ok {
+	if _, ok := e.Registry().ByExternalID("desk", colleagueAccount); !ok {
 		t.Error("a directory that could not be read withheld a seat nobody suspended")
 	}
 	// AND THE NET IS OWED A RETRY, however still the applier's position is.
@@ -295,7 +296,7 @@ func TestAnUnreadableFirstReadingWithholdsEveryHumanSeat(t *testing.T) {
 	e.refreshParties(t.Context(), company)
 	reg := e.Registry()
 	for _, id := range []string{founderAccount, colleagueAccount} {
-		if p, ok := reg.ByExternalID("jira", id); ok {
+		if p, ok := reg.ByExternalID("desk", id); ok {
 			t.Errorf("a node that never read its directory routes %s to %q — the "+
 				"chart-only answer, which hands a suspended holder their seat", id,
 				p.Handle)
@@ -312,7 +313,7 @@ func TestAnUnreadableFirstReadingWithholdsEveryHumanSeat(t *testing.T) {
 	// A SECOND UNREADABLE PASS keeps it closed, even for a newly published
 	// company: an unread reading carried forward is still unread.
 	e.refreshParties(t.Context(), directoryCompany(t, e))
-	if _, ok := e.Registry().ByExternalID("jira", colleagueAccount); ok {
+	if _, ok := e.Registry().ByExternalID("desk", colleagueAccount); ok {
 		t.Error("a second unreadable pass reopened contact routing")
 	}
 
@@ -320,10 +321,10 @@ func TestAnUnreadableFirstReadingWithholdsEveryHumanSeat(t *testing.T) {
 	// does not withhold, and withholds what it does.
 	failing.Store(false)
 	e.refreshDirectory(t.Context(), false)
-	if _, ok := e.Registry().ByExternalID("jira", colleagueAccount); !ok {
+	if _, ok := e.Registry().ByExternalID("desk", colleagueAccount); !ok {
 		t.Error("the first successful reading did not route the colleague")
 	}
-	if _, ok := e.Registry().ByExternalID("jira", founderAccount); ok {
+	if _, ok := e.Registry().ByExternalID("desk", founderAccount); ok {
 		t.Error("the first successful reading routed a suspended founder")
 	}
 }
@@ -338,8 +339,8 @@ const (
 	colleagueAccount = "acc-priya"
 )
 
-// directoryCompany is a fresh company with two human seats, each declaring a
-// Atlassian account.
+// directoryCompany is a fresh company with two human seats, each declaring an
+// account at the made-up desk.
 func directoryCompany(t *testing.T, e *Engine) *Company {
 	t.Helper()
 	company, err := NewCompanyWith(directoryConfig(t), e.resolver())
@@ -387,7 +388,7 @@ func bootDirectoryNodeWith(t *testing.T, roles []string,
 // directoryConfig is the company document behind [directoryCompany].
 func directoryConfig(t *testing.T) *config.Company {
 	t.Helper()
-	cfg, err := config.ParseCompany([]byte(`
+	return moduletest.CompanyAtDesk(t, `
 name: Acme
 providers:
   sandbox: {fake: true}
@@ -399,18 +400,14 @@ roles:
     handle: ceo
     llm: zulu
   - name: Dana Founder
-    handle: ` + founderSeat + `
+    handle: `+founderSeat+`
     kind: human
-    contact: {atlassian_account_id: ` + founderAccount + `}
+    contact: {accounts: {desk: `+founderAccount+`}}
   - name: Priya Shah
-    handle: ` + colleagueSeat + `
+    handle: `+colleagueSeat+`
     kind: human
-    contact: {atlassian_account_id: ` + colleagueAccount + `}
-`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	return cfg
+    contact: {accounts: {desk: `+colleagueAccount+`}}
+`)
 }
 
 // directoryFunc adapts a function to the notify seam.
@@ -544,12 +541,12 @@ func (r *directoryRig) apply(t *testing.T, subject iamdomain.Subject,
 }
 
 // awaitRouting waits for this node's registry to route, or stop routing, the
-// founder's Atlassian account: the trigger rebuilds on its own goroutine.
+// founder's account at the desk: the trigger rebuilds on its own goroutine.
 func (r *directoryRig) awaitRouting(t *testing.T, routes bool, what string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		_, ok := r.engine.Registry().ByExternalID("jira", founderAccount)
+		_, ok := r.engine.Registry().ByExternalID("desk", founderAccount)
 		if ok == routes {
 			return
 		}

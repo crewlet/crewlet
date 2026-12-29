@@ -86,7 +86,7 @@ func writeClaudeHold(ctx context.Context, box sandbox.Sandbox, req sandbox.RunRe
 	}
 	stream := ClaudeCode{}.Output(paths).Stdout
 	words := append([]string{paths.ClaudeNoteHelper(), "-adapter", "claude-hook", "-config", paths.ClaudeTakeConfig(),
-		"-stream", stream, "-report", stream, "-out", paths.ClaudeSaid()}, hookHoldArgs(paths, true)...)
+		"-stream", stream, "-report", stream, "-out", paths.ClaudeSaid()}, hookHoldArgs(paths)...)
 	words = append(words, hookCapArgs(req.Limits.MaxTurns)...)
 	quoted := make([]string, len(words))
 	for i, w := range words {
@@ -204,12 +204,11 @@ func claudeAnswered(paths Paths) string {
 // a success with no text (2.1.310 and 2.1.358).
 const claudePreventedReason = "stop_hook_prevented"
 
-// claudeSaid is the shell's word for whether the run's last result is one such,
-// whose text the hook kept ([Paths.ClaudeSaid]).
+// claudeSaid is the shell's word for whether the run's result is one such, whose text
+// the hook kept ([Paths.ClaudeSaid]).
 func claudeSaid(paths Paths) string {
-	return fmt.Sprintf(`[ -s %s ] && grep %s %s | sed -n '$p' | grep -q '"terminal_reason":"%s"'`,
-		shellword.Quote(paths.ClaudeSaid()), claudeResultLine,
-		shellword.Quote(ClaudeCode{}.Output(paths).Stdout), claudePreventedReason)
+	return fmt.Sprintf(`[ -s %s ] && %s`, shellword.Quote(paths.ClaudeSaid()),
+		claudeResults(paths, `exit !(last ~ /"terminal_reason":"`+claudePreventedReason+`"/)`))
 }
 
 // shellLimiter is a harness that ends a background shell on a bound of its own:

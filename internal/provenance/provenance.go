@@ -826,8 +826,8 @@ func TrustForPartial(self string, named []Author) Trust {
 // nobody named, because the SURFACE vouches: every write is authenticated as
 // a seat, a person, an operator credential or the engine. A named writer who
 // is no company principal (neither handle nor kind) is one the record could
-// not name, not an outsider: it is dropped. A VENDOR's surface (Confluence,
-// Jira, a module's) takes [TrustFor], where nobody named is `external`.
+// not name, not an outsider: it is dropped. A VENDOR's surface (a
+// connection's) takes [TrustFor], where nobody named is `external`.
 func TrustForHosted(self string, named []Author, complete bool) Trust {
 	known, unnamed := hostedWriters(named)
 	if !complete || unnamed || len(known) == 0 {

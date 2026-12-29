@@ -107,6 +107,14 @@ func TestADefinitionSaysWhatItsFileSays(t *testing.T) {
 	if failed, page := w.Events[2].Commit, w.Events[4].Commit; failed.String() != "build.commit" || !page.IsZero() {
 		t.Errorf("a failed build is of the commit %q, and a changed page of %q", failed, page)
 	}
+	if c := w.Events[0].Comment; c == nil || c.Part.String() != "{comment.file}:{comment.line}" || len(c.Unnamed) != 1 || w.Events[1].Comment != nil {
+		t.Errorf("a comment is on %+v, and a changed issue is one: %+v", c, w.Events[1].Comment)
+	}
+	const wrote = "      writer: comment.user.id\n      comment: {part: \"{comment.file}:{comment.line}\", unnamed: {comment.on_a_line: true}}\n"
+	if e := mustParse(t, tracker(t, wrote, "      comment: true\n")).Webhook.Events[0]; e.Comment == nil || !e.Comment.Part.IsZero() ||
+		len(e.Comment.Unnamed) > 0 || e.Writer.String() != e.By.String() {
+		t.Errorf("a comment that says no more is on %+v, by %q and written by %q", e.Comment, e.By, e.Writer)
+	}
 	if a := w.Events[1].For; len(a) != 3 || a[0].Except.IsZero() || !a[0].Waits || !a[1].Otherwise || a[2].Project.String() != "project.key" {
 		t.Errorf("a changed issue wakes %+v", a)
 	}
@@ -257,11 +265,11 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		"git at anybody's host":     {[]string{`host: "git.{company.region.files}.example.com"`, `host: "{company.workspace}"`}, "agent.box.git.host may hold a choice"},
 		"a host through an option":  {[]string{"with: {files: files-eu,", `with: {files: "evil.test/x#",`}, `may hold "evil.test/x#", which is no part of a host`},
 		"a port through an option":  {[]string{"with: {files: files-eu,", `with: {files: "evil.test:443",`}, "which is no part of a host"},
-		"a value only some have":    {[]string{"{company.region.files}.example.com/issues", "{company.region.mcp}.example.com/issues"}, "names {company.region.mcp}, which nothing here fills"},
+		"a value only some have":    {[]string{"{company.region.files}.example.com/issues", "{company.region.mcp}.example.com/issues"}, `company.settings.region has no mcp under with for "us", and the other options do`},
 		"a value of no choice":      {[]string{`X-Region: "{company.region}"`, `X-Region: "{company.workspace.name}"`}, "names {company.workspace.name}, which nothing here fills"},
 
 		// What one part names, another has.
-		"a place nothing fills":      {[]string{`X-Region: "{company.region}"`, `X-Region: "{company.regoin}"`}, `names {company.regoin}, which nothing here fills: "company.plan"`},
+		"a place nothing fills":      {[]string{`X-Region: "{company.region}"`, `X-Region: "{company.regoin}"`}, `names {company.regoin}, which nothing here fills. What it may name is "company.plan"`},
 		"an agent's in a webhook":    {[]string{"add the address with this secret", "add the address for {agent.name}"}, "names {agent.name}, which nothing here fills"},
 		"an agent's in the company":  {[]string{`X-Region: "{company.region}"`, `X-Region: "{agent.nickname}"`}, "which nothing here fills"},
 		"an argument not there":      {[]string{"issues/{args.issue}/comments", "issues/{args.number}/comments"}, "which is none of its arguments"},
@@ -304,7 +312,7 @@ func TestAWrongDefinitionIsRefusedWithItsLine(t *testing.T) {
 		// People.
 		"an account with no name":  {[]string{"  label: Tracker user ID\n", ""}, `people needs "label"`},
 		"a mention of no person":   {[]string{`mention: "@[{id}]"`, `mention: "@everyone"`}, "names nobody: it needs {id}"},
-		"a mention of an agent":    {[]string{`mention: "@[{id}]"`, `mention: "@{account}"`}, `names {account}, which nothing here fills: "id"`},
+		"a mention of an agent":    {[]string{`mention: "@[{id}]"`, `mention: "@{account}"`}, `names {account}, which nothing here fills. What it may name is "id"`},
 		"a mention over two lines": {[]string{`mention: "@[{id}]"`, `mention: "@[{id}]\n"`}, "holds a character nobody can see"},
 		"a hint of one company's":  {[]string{"Open **Profile** in the tracker", "Open **Profile** in {company.workspace}"}, "names {company.workspace}, which nothing here fills"},
 	} {
@@ -345,7 +353,7 @@ func TestAWayToSignIsNotRefused(t *testing.T) {
 	}
 }
 
-// TestAVendorMayRunAServerForEachService holds that an agent can have all of Google Cloud's
+// TestAVendorMayRunAServerForEachService holds that an agent can have all of one cloud's
 // tool servers through one module, and that a file can't add them without end.
 func TestAVendorMayRunAServerForEachService(t *testing.T) {
 	const first = "    tracker: {url: https://mcp.tracker.example.com/v1}\n"
@@ -409,7 +417,7 @@ func TestEveryProblemIsReportedAtOnce(t *testing.T) {
 func TestAFileThatIsNoDefinitionIsRefused(t *testing.T) {
 	for name, c := range map[string]struct{ file, want string }{
 		"nothing":       {"", "the file is empty"},
-		"no YAML":       {"a: [b", "is no YAML"},
+		"no YAML":       {"a: [b", "line 1: is no YAML"},
 		"two documents": {"format: 1\n---\nformat: 1\n", "holds more than one document"},
 		"a list":        {"- format: 1\n", "must be a mapping"},
 		"too large":     {strings.Repeat("#\n", maxFile), "is the most"},

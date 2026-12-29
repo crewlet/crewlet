@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/es256"
 	"github.com/crewlet/crewlet/internal/setup"
 )
 
@@ -21,14 +22,10 @@ var signingKey = setup.Requirement{
 	Shape: setup.ShapeES256Key,
 }
 
-// mintES256 is a key as Save mints one, failing the test where the mint asks
-// for a token instead.
+// mintES256 is a key as Save mints one.
 func mintES256(t *testing.T) (string, *ecdsa.PrivateKey) {
 	t.Helper()
-	value, err := setup.ShapeES256Key.Mint(func() string {
-		t.Fatal("an ES256 key was minted as a token")
-		return ""
-	})
+	value, err := setup.ShapeES256Key.Mint()
 	if err != nil {
 		t.Fatalf("Mint: %v", err)
 	}
@@ -42,6 +39,27 @@ func mintES256(t *testing.T) (string, *ecdsa.PrivateKey) {
 		t.Fatalf("the mint is not a P-256 key: %T, %v", parsed, err)
 	}
 	return value, key
+}
+
+// WHAT ONLY A PERSON HAS IS NEVER MADE UP: a field that takes any string, and a file a
+// vendor hands out, would be sealed with a value no vendor knows and read as filled in.
+func TestOnlyAKeyOfTheEnginesOwnIsMinted(t *testing.T) {
+	t.Parallel()
+	for _, shape := range []setup.Shape{setup.ShapeToken, setup.ShapeLines, setup.ShapePEM} {
+		if value, err := shape.Mint(); err == nil {
+			t.Errorf("a value of the shape %q was made: %q", shape, value)
+		}
+	}
+}
+
+// keySet is the set that holds key's public half, as a vendor is shown it.
+func keySet(t *testing.T, key *ecdsa.PrivateKey) string {
+	t.Helper()
+	set, err := es256.KeySet(&key.PublicKey)
+	if err != nil {
+		t.Fatalf("KeySet: %v", err)
+	}
+	return string(set)
 }
 
 // AN ES256 KEY IS MINTED ON SAVE AND SEALED WHOLE: a fresh P-256 key, PKCS#8 in
@@ -83,13 +101,14 @@ func TestAnES256KeyIsMintedOnSaveAndSealed(t *testing.T) {
 func TestThePublicViewOfAKeyHoldsNothingPrivate(t *testing.T) {
 	t.Parallel()
 	value, key := mintES256(t)
-	jwks, err := setup.ES256JWKS(value)
+	jwks := keySet(t, key)
+	public, err := es256.PublicJWK(&key.PublicKey)
 	if err != nil {
-		t.Fatalf("ES256JWKS: %v", err)
+		t.Fatalf("PublicJWK: %v", err)
 	}
-	kid, err := setup.ES256KeyID(value)
+	kid, err := public.Thumbprint()
 	if err != nil || kid == "" {
-		t.Fatalf("ES256KeyID = %q, %v", kid, err)
+		t.Fatalf("Thumbprint = %q, %v", kid, err)
 	}
 	var set struct {
 		Keys []map[string]string `json:"keys"`
@@ -147,11 +166,8 @@ func TestThePublicViewOfAKeyHoldsNothingPrivate(t *testing.T) {
 // never sent either.
 func TestAPublicViewIsBuiltFromPublicMaterialOnly(t *testing.T) {
 	t.Parallel()
-	value, _ := mintES256(t)
-	jwks, err := setup.ES256JWKS(value)
-	if err != nil {
-		t.Fatalf("ES256JWKS: %v", err)
-	}
+	value, key := mintES256(t)
+	jwks := keySet(t, key)
 	view, err := setup.PublicOf(value, jwks, "json")
 	if err != nil || view.Text != jwks || view.Language != "json" {
 		t.Fatalf("PublicOf(the key set) = %+v, %v", view, err)

@@ -38,9 +38,10 @@ func (h Held) Valid() bool { return h == HeldUntold || h == HeldThere || h == He
 //
 // ANOTHER LINE SHOWS IN THE INSTANTS. What a line got after a restore is stored after all that the other had,
 // so rows that went through that very record hold none of its generation that is no higher and later, nor one
-// no lower and earlier. The ledger names what writes rows, the checkpoint and the generation records the rest:
-// between two of those a gate or a read's barrier leaves no trace. A peer at 0 of generation 0 has read nothing yet,
-// so there is no record to ask about.
+// no lower and earlier. The ledger names what wrote rows, [NewestConsumed]'s table what a gate dropped too, and the
+// checkpoint the record they stand at: a read's barrier below that leaves no trace. A peer at 0 of generation 0 has read
+// nothing yet, and a row that says nothing of what its node had read names that place too ([PeerReadBefore]): THAT COUNTS
+// AS HELD, since there is no record to ask about.
 func RowsHold(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, at GivenUp) (Held, error) {
 	if at.Generation == 0 && at.Seq == 0 {
 		return HeldThere, nil
@@ -65,7 +66,7 @@ func RowsHold(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, at 
 		see(r.opened, r.openerSeq, r.openerAt)
 	}
 	if err := db.Read(ctx, func(tx *sql.Tx) error {
-		for _, table := range []string{t.ops, t.deferred} {
+		for table, where := range map[string][]any{t.ops: nil, t.deferred: nil, "statelog_consumed WHERE stream = ?": {t.stream}} {
 			if table == "" {
 				continue
 			}
@@ -74,9 +75,9 @@ func RowsHold(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, at 
 				SELECT MAX(position % ? = ? AND stored_at = ?),
 					MAX(position / ? = ? AND stored_at > 0 AND
 						(position % ? <= ? AND stored_at > ? OR position % ? >= ? AND stored_at < ?))
-				FROM `+table, int64(GenerationStride), int64(at.Seq), stored,
+				FROM `+table, append([]any{int64(GenerationStride), int64(at.Seq), stored,
 				int64(GenerationStride), int64(at.Generation), int64(GenerationStride), int64(at.Seq), stored,
-				int64(GenerationStride), int64(at.Seq), stored).Scan(&there, &other)
+				int64(GenerationStride), int64(at.Seq), stored}, where...)...).Scan(&there, &other)
 			if err != nil {
 				return fmt.Errorf("statelog: read whether %s's rows hold record %d of generation %d: %w", spec.Name,
 					at.Seq, at.Generation, err)

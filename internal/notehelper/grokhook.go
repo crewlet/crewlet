@@ -110,7 +110,7 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	case finish:
 		boundary = boundaryFinish
 		defer ask.rest(f)()
-		defer ask.leaves(ctx, f, func() hookLook { return grokLook(in.Tasks, in.Transcript) })
+		defer ask.leaves(ctx, f, func() hookLook { return newGrokWatch(in, f).look })
 	default:
 		return exitDone
 	}
@@ -139,10 +139,20 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	if !finish || !hookHoldWired(f) {
 		return exitDone
 	}
-	// TELLS IS FALSE: Grok opens a turn of its own as a sub-agent ends (measured),
-	// but not while its agent rests in this hook, so the engine says it.
-	word, said := ask.ask(ctx, f, cfg, stderr, "grok-hook", grokLook(in.Tasks, in.Transcript), left)
+	// GROK TELLS ITS AGENT ITSELF, in a turn it opens, but only once this hook returns
+	// ([grokNotices]), so the hook answers nothing and lets it. Where that turn would have
+	// no steps to act in, an end is reported untold, for the engine to judge.
+	watch := newGrokWatch(in, f)
+	look := watch.look
+	if !fewerSteps(ctx, left, toldSteps) {
+		look = watch.asked
+	}
+	g := f
+	g.tells = true
+	word, said := ask.ask(ctx, g, cfg, stderr, "grok-hook", look, left)
 	switch {
+	case word.Do == doLet:
+		ask.given(ctx, f, said, stderr)
 	case word.Do == doNote && word.note.write(stdout, stderr):
 		ask.given(ctx, f, said, stderr)
 	case word.Do == "say" && writeBlock(stdout, "block", word.Say, 0):

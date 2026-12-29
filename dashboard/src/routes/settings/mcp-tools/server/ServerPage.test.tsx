@@ -158,10 +158,9 @@ test("the last test says who ran it, the Advisor by its name", () => {
 
 // THE CONNECTION: an administrator reads the address the engine answers (its
 // credentials withheld) and every header by name from the engine's `values`,
-// whether it is stored and a way to replace it, never a value; a key an
-// integration fills has no Replace; a member reads how it connects and
-// signs in, and no name. Mutation: read the headers off the entry again, or
-// offer Replace on a bound key, and this is red.
+// whether it is stored and a way to replace it, never a value; a
+// member reads how it connects and signs in, and no name. Mutation: read the
+// headers off the entry again, and this is red.
 test("the connection names the address and the headers to an administrator alone, never a value", async () => {
   const value = {
     as: "header" as const,
@@ -177,13 +176,11 @@ test("the connection names the address and the headers to an administrator alone
         key: "Authorization",
         variable: "LINEAR_TOKEN",
         set: true,
-        bound_by: null,
         stored_at: "2026-11-01T11:00:00Z",
         stored_by: "jane.doe",
       },
-      { ...value, key: "X-Team", variable: "", set: true, bound_by: null },
-      { ...value, key: "X-Agent", variable: "", set: true, bound_by: "github" },
-      { ...value, key: "X-Region", variable: "MCP_LINEAR_X_REGION", set: false, bound_by: null },
+      { ...value, key: "X-Team", variable: "", set: true },
+      { ...value, key: "X-Region", variable: "MCP_LINEAR_X_REGION", set: false },
     ],
   };
   entry = { name: "linear", url: "https://mcp.linear.app/mcp", tool_prefix: "lin_" };
@@ -193,11 +190,9 @@ test("the connection names the address and the headers to an administrator alone
   expect(screen.getByText("Authorization")).toBeDefined();
   expect(screen.getByText("Reads ${LINEAR_TOKEN}")).toBeDefined();
   expect(screen.getByText("Set in the configuration")).toBeDefined();
-  expect(screen.getByText("Each agent's own, from github")).toBeDefined();
   expect(screen.getByRole("button", { name: "Replace Authorization" })).toBeDefined();
   expect(screen.getByText("by jane.doe")).toBeDefined();
   expect(screen.getByRole("button", { name: "Set X-Region" })).toBeDefined();
-  expect(screen.queryByRole("button", { name: /X-Agent/ })).toBeNull();
   expect(screen.getByText("120 s (the default)")).toBeDefined();
   cleanup();
 
@@ -251,7 +246,6 @@ test("the connection's sign-in card says where an OAuth sign-in is and offers wh
         stored_at: "2026-11-01T11:00:00Z",
         stored_by: "jane.doe",
         optional: false,
-        bound_by: null,
       },
     ],
   };
@@ -685,7 +679,7 @@ function changedAlarm(): McpData {
             detail: "linear: 2 tools changed",
             since: new Date(MCP_NOW).toISOString(),
             seat: "",
-            fix: { kind: "review", server: "linear", seat: "" },
+            fix: { kind: "review", server: "linear", seat: "", integration: "" },
           },
         ],
       },

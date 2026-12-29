@@ -188,7 +188,7 @@ describe("outside the chart", () => {
       integrations: { desk: { settings: { triage: "only" } } },
       roles: [
         { name: "Only" },
-        { name: "Pat", kind: "human", contact: { atlassian_account_id: "acc-pat" } },
+        { name: "Pat", kind: "human", contact: { accounts: { desk: "acc-pat" } } },
       ],
     };
     open(keyedState(doc), "seat:only");
@@ -277,32 +277,18 @@ describe("outside the chart", () => {
     expect(rule(view.state())).toEqual({ delegates: ["ada", "bob"], escalate_to: [] });
   });
 
-  test("what the engine made at the vendors and the entries the seat references are named, never a credential", () => {
+  test("the entries the seat references are named, never a credential", () => {
     const doc = fixtureCompany();
-    doc.integrations = {
-      ...doc.integrations,
-      atlassian: { org_id: "acme" },
-      google_cloud: {
-        provisioning: {
-          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
-        },
-      },
-    };
     doc.units![0]!.roles![1] = {
       name: "Dev",
-      integrations: {
-        google_cloud: { enabled: true, level: "operator" },
-        jira: { enabled: true },
-      },
       mcp_env: {
-        jira: { JIRA_API_TOKEN: "__redacted__" },
+        crm: { CRM_API_TOKEN: "__redacted__" },
         wiki: { WIKI_TOKEN: "${DEV_WIKI_TOKEN}", WIKI_KEY: "${DEV_WIKI_KEY}" },
       },
     };
     const view = open(keyedState(doc), "seat:dev");
     expect(screen.getByText(/These stay until you decommission them./)).toBeDefined();
-    const entry = screen.getByText(/its Google Cloud service account/);
-    expect(entry.textContent).toContain("its Atlassian account");
+    const entry = screen.getByText(/secret store entries/);
     expect(entry.textContent).toContain("DEV_WIKI_KEY");
     expect(entry.textContent).toContain("DEV_WIKI_TOKEN");
     // Named as the kit's code chips, which cut with the whole name on hover.
@@ -314,66 +300,6 @@ describe("outside the chart", () => {
     expect(screen.getByRole("link", { name: "Open Secrets" }).getAttribute("href")).toBe(
       "#/settings/secrets",
     );
-  });
-
-  // The engine makes an account only for a seat that is on at the vendor in
-  // its own `roles[].integrations` block, so a connected tool is not an
-  // account for every seat, a unit's mcp_env credential enrols nobody, and
-  // nothing was ever made for a seat this draft created.
-  test("an account is named only where the seat is enrolled for it, and never for a new seat", () => {
-    const doc = fixtureCompany();
-    doc.integrations = {
-      ...doc.integrations,
-      atlassian: { org_id: "acme" },
-      google_cloud: {
-        provisioning: {
-          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
-        },
-      },
-    };
-    // Dev holds only the unit's tracker credential; Google Cloud and Atlassian are
-    // connected in this company all the same.
-    open(keyedState(doc), "seat:dev");
-    expect(screen.queryByText(/service account|Atlassian account/)).toBeNull();
-    cleanup();
-
-    const unitDoc = fixtureCompany();
-    unitDoc.integrations = {
-      ...unitDoc.integrations,
-      google_cloud: {
-        provisioning: {
-          provisioner: "crewlet-provisioner@acme-crewlet-id.iam.gserviceaccount.com",
-        },
-      },
-    };
-    unitDoc.units![1]!.mcp_env = { google_cloud: { CLOUDSDK_CORE_PROJECT: "${SALES_PROJECT}" } };
-    open(keyedState(unitDoc), "seat:account-executive");
-    expect(screen.queryByText(/its Google Cloud service account/)).toBeNull();
-    cleanup();
-
-    unitDoc.units![1]!.roles![0]!.integrations = {
-      google_cloud: { enabled: true, level: "operator" },
-    };
-    open(keyedState(unitDoc), "seat:account-executive");
-    expect(screen.getByText(/its Google Cloud service account/)).toBeDefined();
-    cleanup();
-
-    const added = builderReducer(keyedState(unitDoc), {
-      type: "record",
-      intent: {
-        type: "addSeat",
-        key: "new:closer",
-        placement: { parent: "unit:sales", after: "seat:account-executive" },
-        data: {
-          name: "Closer",
-          handle: "closer",
-          integrations: { google_cloud: { enabled: true, level: "operator" } },
-        },
-      },
-    });
-    open(added, "new:closer");
-    expect(screen.getByText(/Deletes the agent seat Closer./)).toBeDefined();
-    expect(screen.queryByText(/These stay until you decommission them/)).toBeNull();
   });
 
   // AT AN INSTALLED MODULE an account a person made is theirs to delete, and one
@@ -472,7 +398,7 @@ describe("before the seats go", () => {
           schedules: [{ name: "sweep", cron: "0 * * * *", task: "Sweep" }],
           roles: [
             { name: "Runner" },
-            { name: "Pat", kind: "human", contact: { atlassian_account_id: "acc-pat" } },
+            { name: "Pat", kind: "human", contact: { accounts: { desk: "acc-pat" } } },
           ],
         },
       ],

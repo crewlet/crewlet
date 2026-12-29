@@ -178,7 +178,7 @@ func TestABackupAsksTheStreamStoreAtMostItsBoundAtOnce(t *testing.T) {
 	manyFiles(t, db, files, 3*backup.StreamCheckConcurrency)
 	g := newGate()
 	defer g.release()
-	svc := boundedService(t, db, &backup.Objects{Stream: "OBJ_crewlet_files",
+	svc := boundedService(t, db, &backup.Objects{Stream: rides("OBJ_crewlet_files"),
 		Stat: func(ctx context.Context, k objstore.Key) (objstore.Info, error) {
 			if err := g.pass(ctx); err != nil {
 				return objstore.Info{}, err
@@ -295,7 +295,7 @@ func TestABackupStopsAtTheFirstObjectTheStoreDoesNotAnswerFor(t *testing.T) {
 		g := newGate()
 		defer g.release()
 		var calls, asked atomic.Int32
-		svc := boundedService(t, db, &backup.Objects{Stream: "OBJ_crewlet_files",
+		svc := boundedService(t, db, &backup.Objects{Stream: rides("OBJ_crewlet_files"),
 			Stat: func(ctx context.Context, k objstore.Key) (objstore.Info, error) {
 				if k == unanswered {
 					return objstore.Info{}, refused(g, &asked)
@@ -410,7 +410,7 @@ func TestABackupAsksAgainAboutAnObjectTheStoreFailedOnce(t *testing.T) {
 		bucket, _ := filesStore(t)
 		held := manyFiles(t, db, bucket, files)
 		f := newFlaky(held)
-		svc := boundedService(t, db, &backup.Objects{Stream: "OBJ_crewlet_files",
+		svc := boundedService(t, db, &backup.Objects{Stream: rides("OBJ_crewlet_files"),
 			Stat: func(ctx context.Context, k objstore.Key) (objstore.Info, error) {
 				if err := answer(f, k); err != nil {
 					return objstore.Info{}, err

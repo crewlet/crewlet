@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -18,10 +19,9 @@ import (
 
 // THE GOLDEN COMPANY'S FOUNDER, as a company employs a person.
 //
-// The company document declares the founder's human seat and an Atlassian account
-// for it, and nobody on it. Inside a turn somebody woke an agent uses only the
+// The company document declares the founder's human seat, and nobody on it. Inside a turn somebody woke an agent uses only the
 // apps that somebody uses (ADR-0109), and a human seat nobody holds in the
-// identity directory is somebody the company knows by their contacts alone,
+// identity directory is somebody the company knows by their seat alone,
 // who uses none — so a case whose subject is what a seat does for the
 // founder's word (answers in a room, files a task, searches the pages) employs
 // them first, as an administrator does with Settings › People › Add person or
@@ -81,20 +81,24 @@ func employFounder(t *testing.T, on *node, also ...*node) {
 	}
 }
 
+// byFounder is the founder as a message in the company's own chat names who wrote it.
+func byFounder() *types.NotificationWriter {
+	return &types.NotificationWriter{Kind: iam.ActorHuman, Seat: janeSeat}
+}
+
 // wakeAsFounder is [wakeWithMessage] from the founder rather than from a
-// stranger: a direct message from the Atlassian account the company document
-// gives her seat (`acc-founder`), which the party registry resolves to it, so the turn
-// it wakes is worked for her — with the apps she uses once employed
-// ([employFounder]), where a stranger's uses none.
+// stranger: a direct message in the company's own chat, which names the seat that
+// wrote it, so the turn it wakes is worked for her — with the apps she uses once
+// employed ([employFounder]), where a stranger's uses none.
 func wakeAsFounder(t *testing.T, n *node, handle string) {
 	t.Helper()
 	body := "can you send the weekly numbers, plainly, no preamble"
 	ev := events.New(types.ExternalNotification{
-		NotificationSource: "jira", SourceEventType: "message",
-		Sender: "Jane Doe", Subject: "weekly numbers",
+		NotificationSource: chatlet.Source, SourceEventType: "message",
+		Sender: "Jane Doe", Writer: byFounder(), Subject: "weekly numbers",
 		Body: body, SalientBody: &body,
 		Metadata: map[string]string{
-			notify.ActorField:       "acc-founder",
+			notify.ActorField:       janeSeat,
 			notify.ChannelKindField: string(types.ChannelDM),
 		},
 	}, events.TraceContext{})

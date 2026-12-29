@@ -17,7 +17,7 @@ import (
 )
 
 // refreshDesk is the atlas's sources over the memory coordination store, for
-// a company that connects Jira and SSH.
+// a company that connects a desk and SSH.
 type refreshDesk struct {
 	store *collect.CoordStore
 	asks  int
@@ -32,7 +32,7 @@ func (d *refreshDesk) AtlasSourceReport(ctx context.Context, now time.Time) (col
 	if err != nil {
 		return collect.Report{}, false, err
 	}
-	return collect.Describe([]integration.Kind{integration.KindJira, integration.KindSSH},
+	return collect.Describe([]integration.Kind{"desk", integration.KindSSH},
 		standings, asked, time.Hour, now), true, nil
 }
 
@@ -41,12 +41,12 @@ func (d *refreshDesk) AskAtlasRefresh(ctx context.Context, kind integration.Kind
 	return d.store.Ask(ctx, kind, req)
 }
 
-// stillSources is a company connecting Jira, never read nor asked for,
+// stillSources is a company connecting a desk, never read nor asked for,
 // for a catalogue that only has to serve the tool: an ask is kept nowhere.
 type stillSources struct{}
 
 func (stillSources) AtlasSourceReport(_ context.Context, now time.Time) (collect.Report, bool, error) {
-	return collect.Describe([]integration.Kind{integration.KindJira}, nil, nil, time.Hour, now), true, nil
+	return collect.Describe([]integration.Kind{"desk"}, nil, nil, time.Hour, now), true, nil
 }
 
 func (stillSources) AskAtlasRefresh(context.Context, integration.Kind, collect.Request) error {
@@ -105,7 +105,7 @@ func TestARefreshIsAskedOnceInTheAskersName(t *testing.T) {
 	t.Parallel()
 	desk, tool := refreshRig(t)
 	ada := refreshAs(boundTo("ada", iam.GrantAtlas))
-	res, out := callRefresh(ada, t, tool, "Jira")
+	res, out := callRefresh(ada, t, tool, "Desk")
 	if res.Failed || out["changed"] != true || out["requested_by"] != "ada" {
 		t.Fatalf("the first ask answered %q", res.Output)
 	}
@@ -113,10 +113,10 @@ func TestARefreshIsAskedOnceInTheAskersName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := asked[integration.KindJira]; !got.RequestedAt.Equal(refreshNow) || got.By != "ada" {
+	if got := asked["desk"]; !got.RequestedAt.Equal(refreshNow) || got.By != "ada" {
 		t.Fatalf("the ask on record is %+v", got)
 	}
-	res, out = callRefresh(refreshAs(boundTo("jane", iam.GrantAtlas)), t, tool, "jira")
+	res, out = callRefresh(refreshAs(boundTo("jane", iam.GrantAtlas)), t, tool, "desk")
 	if res.Failed || out["changed"] != false || out["requested_by"] != "ada" || desk.asks != 1 {
 		t.Errorf("a second ask answered %q after %d writes, want the first ask and one write", res.Output, desk.asks)
 	}
@@ -132,7 +132,7 @@ func TestARefreshInsideTheFloorIsRefusedWithItsInstant(t *testing.T) {
 	desk, tool := refreshRig(t)
 	read := refreshNow.Add(-time.Minute)
 	for kind, at := range map[integration.Kind]time.Time{
-		integration.KindJira: read, integration.KindSSH: refreshNow.Add(-collect.RefreshFloor),
+		"desk": read, integration.KindSSH: refreshNow.Add(-collect.RefreshFloor),
 	} {
 		if err := desk.store.Save(t.Context(), collect.Status{Kind: kind, LastAttemptAt: at, Completed: true,
 			LastCompleteAt: at}); err != nil {
@@ -140,7 +140,7 @@ func TestARefreshInsideTheFloorIsRefusedWithItsInstant(t *testing.T) {
 		}
 	}
 	ada := refreshAs(boundTo("ada", iam.GrantAtlas))
-	res, _ := callRefresh(ada, t, tool, "jira")
+	res, _ := callRefresh(ada, t, tool, "desk")
 	want := read.Add(collect.RefreshFloor).Format(time.RFC3339)
 	if !res.Failed || !strings.Contains(res.Output, want) || desk.asks != 0 {
 		t.Errorf("an ask inside the floor answered %q after %d writes, want a refusal naming %s", res.Output,
@@ -158,15 +158,15 @@ func TestARefreshNamesAConnectedSourceAndIsAHoldersAndAPersons(t *testing.T) {
 	t.Parallel()
 	desk, tool := refreshRig(t)
 	res, _ := callRefresh(refreshAs(boundTo("ada", iam.GrantAtlas)), t, tool, "github")
-	if !res.Failed || !strings.Contains(res.Output, `"jira" and "ssh"`) {
+	if !res.Failed || !strings.Contains(res.Output, `"desk" and "ssh"`) {
 		t.Errorf("a source the company does not connect answered %q", res.Output)
 	}
-	if res, _ := callRefresh(refreshAs(boundTo("eve")), t, tool, "jira"); !res.Failed {
+	if res, _ := callRefresh(refreshAs(boundTo("eve")), t, tool, "desk"); !res.Failed {
 		t.Errorf("somebody without the atlas asked for a read: %q", res.Output)
 	}
 	agent := iam.Principal{ID: boundTo("x").ID, Kind: iam.KindSeat, Seat: "agent-cto", Stage: iam.StageActive,
 		Grants: []iam.Grant{iam.GrantAtlas}}
-	if res, _ := callRefresh(refreshAs(agent), t, tool, "jira"); !res.Failed {
+	if res, _ := callRefresh(refreshAs(agent), t, tool, "desk"); !res.Failed {
 		t.Errorf("an agent asked for a read: %q", res.Output)
 	}
 	if desk.asks != 0 {

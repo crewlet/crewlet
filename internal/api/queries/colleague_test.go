@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/crewlet/crewlet/internal/api/queries"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 )
 
 // colleagueCompany has a handle that is also the start of another seat's
@@ -31,16 +31,14 @@ roles:
     handle: ana
     kind: human
     contact:
-      atlassian_account_id: U07XK2PQ
+      accounts:
+        desk: U07XK2PQ
 `
 
 func colleagueSources(t *testing.T) queries.Sources {
 	t.Helper()
-	cfg, err := config.ParseCompany([]byte(colleagueCompany))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	return queries.Sources{FleetTime: fleettime.New(nil, nil), Company: companySource(t, cfg)}
+	return queries.Sources{FleetTime: fleettime.New(nil, nil),
+		Company: companySource(t, moduletest.CompanyAtDesk(t, colleagueCompany))}
 }
 
 // resolveAs asks `colleague` as a caller holding exactly these grants.

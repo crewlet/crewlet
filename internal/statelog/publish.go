@@ -109,6 +109,9 @@ type Voids interface {
 // gesture that ends it ([Request.NodeGate]).
 type Identity interface {
 	StreamIdentity() error
+
+	// Truncated answers on the log of emails too until email is stopped for what
+	// it lost, and while this node can't tell whether it lost any ([TruncatedReason]).
 	Truncated() error
 }
 
@@ -202,8 +205,8 @@ type Request struct {
 	// NodeGate marks an eviction or a readmission of a node: a statement
 	// about a MACHINE, arbitrated on its own subject, decided from nothing
 	// in this node's rows. So it alone passes the fences between an
-	// operator and the gesture that ends a fault: a passed generation
-	// ([Publisher.checkIdentity]), a log built again under these rows
+	// operator and the gesture that ends a fault: a passed generation or an
+	// open question ([Publisher.checkIdentity]), a log built again under these rows
 	// ([Publisher.gateRebuilt]), a peer's truncated rows
 	// ([Publisher.checkTruncated]) and the gate reserve every other write
 	// is refused `log_full` short of ([Reservation.Bytes]). The publisher
@@ -1659,11 +1662,21 @@ func (p *Publisher) checkTruncated(req Request) error {
 		return nil
 	}
 	return &Unavailable{
-		Reason: ReasonLogTruncated,
+		Reason: TruncatedReason(err),
 		Detail: fmt.Sprintf("%v, so %s was not published", err, req.Subject),
 		OpID:   req.OpID,
 		Cause:  err,
 	}
+}
+
+// TruncatedReason is why a write is refused over what [Identity.Truncated] answers:
+// the log lost records ([ErrLogTruncated]), or this node can't tell yet whether it
+// did, which clears by itself.
+func TruncatedReason(err error) Reason {
+	if errors.Is(err, ErrLogTruncated) {
+		return ReasonLogTruncated
+	}
+	return ReasonFloorUnknown
 }
 
 // clearForZero is the fence on an expectation of zero ([Fence.ClearForZero])
@@ -1700,7 +1713,8 @@ func (p *Publisher) clearForZero(ctx context.Context, req Request, cursor Positi
 // checkIdentity is fence 0's identity half: a node whose log is not the one
 // its positions are on refuses every write ([Identity]).
 //
-// Except a node gate over a passed generation ([ErrGenerationPassed]): it is
+// Except a node gate over a passed generation ([ErrGenerationPassed]), or of a
+// node that asks what it had read ([ErrReadBefore]): it is
 // decided from nothing in this node's rows, arbitrated on the gated node's own
 // subject, and applied at its own position in the new generation, and it is
 // the one gesture that releases a fleet stranded by a decommissioned peer. Over a
@@ -1768,8 +1782,8 @@ func (p *Publisher) waitSession(ctx context.Context, req Request) error {
 // The same budget and refusal as the session wait, the same situation from
 // the other side: `behind` with the position, which a caller can retry
 // against, instead of a conflict after every round. A node gate of a node left
-// behind, which may learn that here, waits for nothing: its rows never get there
-// ([Publisher.expectOnLog]).
+// behind, which may learn that here, waits for nothing: its rows may never get
+// there ([Publisher.expectOnLog]).
 func (p *Publisher) waitBehind(ctx context.Context, req Request, at Position) error {
 	if p.leftBehind(req) {
 		return nil

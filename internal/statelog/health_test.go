@@ -541,8 +541,8 @@ func TestEstablishedRefusesEachSideForItsOwnReason(t *testing.T) {
 func TestHealthCarriesEveryFieldItsContractsCite(t *testing.T) {
 	t.Parallel()
 	typ := reflect.TypeFor[statelog.Health]()
-	if got := typ.NumField(); got != 21 {
-		t.Fatalf("Health has %d fields, want 21 — this struct is cited from the "+
+	if got := typ.NumField(); got != 22 {
+		t.Fatalf("Health has %d fields, want 22 — this struct is cited from the "+
 			"framework's contracts, the readiness gate, the operator surface and "+
 			"the register's heartbeat, and a field added here without a reason "+
 			"is a field one of them will not know about", got)
