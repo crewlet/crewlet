@@ -282,13 +282,14 @@ export function RemoveMemberConfirm({
         });
       }}
       onClose={onClose}
-    >
-      {refused ? (
-        <Callout variant="danger" title="Not removed" live="polite">
-          {refused}
-        </Callout>
-      ) : null}
-    </ConfirmModal>
+      outcome={
+        refused ? (
+          <Callout variant="danger" title="Not removed" live="polite">
+            {refused}
+          </Callout>
+        ) : null
+      }
+    />
   );
 }
 
@@ -400,12 +401,13 @@ export function DeleteFleetConfirm({
       destructive
       onConfirm={remove}
       onClose={onClose}
-    >
-      {refused ? (
-        <Callout variant="danger" title="Not deleted" live="polite">
-          {refused}
-        </Callout>
-      ) : null}
-    </ConfirmModal>
+      outcome={
+        refused ? (
+          <Callout variant="danger" title="Not deleted" live="polite">
+            {refused}
+          </Callout>
+        ) : null
+      }
+    />
   );
 }

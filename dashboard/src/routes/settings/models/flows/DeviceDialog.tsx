@@ -218,6 +218,13 @@ export function DeviceDialog({
           </>
         )
       }
+      outcome={
+        live && problem?.kind === "cancel" ? (
+          <Callout variant="danger" title="The sign-in could not be cancelled" live="polite">
+            {problem.sentence} It is still running, and still signs the model in if approved.
+          </Callout>
+        ) : null
+      }
     >
       {problem?.kind === "start" ? (
         <Callout variant="danger" title="The sign-in could not start" live="polite">
@@ -246,11 +253,6 @@ export function DeviceDialog({
         </Callout>
       ) : (
         <div className="models-device">
-          {problem?.kind === "cancel" ? (
-            <Callout variant="danger" title="The sign-in could not be cancelled" live="polite">
-              {problem.sentence} It is still running, and still signs the model in if approved.
-            </Callout>
-          ) : null}
           {lost ? (
             <Callout variant="danger" title="This sign-in can no longer be followed" live="polite">
               {lost} Start again for a new code.

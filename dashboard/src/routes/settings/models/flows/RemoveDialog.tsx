@@ -715,6 +715,21 @@ export function RemoveDialog({
           </Button>
         </>
       }
+      // WHAT THE LAST CHECK OF THE MOVES SAID, and what a removal came to.
+      outcome={
+        <div className="models-stack">
+          {load.kind === "ready" && check.kind === "refused" ? (
+            <Callout variant="danger" title="This cannot be removed as it stands" live="polite">
+              {check.message}
+            </Callout>
+          ) : null}
+          {notice ? (
+            <Callout variant="danger" title={notice.title} live="polite">
+              {notice.words}
+            </Callout>
+          ) : null}
+        </div>
+      }
     >
       {load.kind === "loading" ? (
         <Skeleton variant="text" rows={2} label={`Finding what uses ${key}`} />
@@ -795,16 +810,6 @@ export function RemoveDialog({
               divided={refs.length > 0}
               items={consequences}
             />
-          ) : null}
-          {check.kind === "refused" ? (
-            <Callout variant="danger" title="This cannot be removed as it stands" live="polite">
-              {check.message}
-            </Callout>
-          ) : null}
-          {notice ? (
-            <Callout variant="danger" title={notice.title} live="polite">
-              {notice.words}
-            </Callout>
           ) : null}
         </div>
       )}

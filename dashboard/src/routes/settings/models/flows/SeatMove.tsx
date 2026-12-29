@@ -125,12 +125,13 @@ export function SeatMoveDialog({
         tone: "warning" as const,
         text: droppedWords(d, (h) => seatName(data.seats, h)),
       }))}
-    >
-      {refused ? (
-        <Callout variant="danger" title="Not moved" live="polite">
-          {refused}
-        </Callout>
-      ) : null}
-    </ConfirmModal>
+      outcome={
+        refused ? (
+          <Callout variant="danger" title="Not moved" live="polite">
+            {refused}
+          </Callout>
+        ) : null
+      }
+    />
   );
 }
