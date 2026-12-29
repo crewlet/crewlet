@@ -4290,9 +4290,11 @@ credential and somebody outside the company all reach the run the same way,
 whoever the run works for and a run nobody woke included. The one exception is
 [an outsider who wrote an email](identity-and-access.md#an-agent-uses-only-the-apps-of-the-person-it-works-for):
 only what is written for them, beside what became of the run's own acts, reaches
-a run that works for them, and it reaches no other run. Which comments are about
-its work is decided by identity (a conversation it works, the work item, a
-record the run wrote), never by how alike the words are, and no model is asked.
+a run that works for them, and it reaches no other run. What only [came with their
+words](email.md#whose-words-came-with-the-work) reaches no run without them.
+Which comments are about its work is decided by identity (a conversation it works,
+the work item, a record the run wrote), never by how alike the words are, and no
+model is asked.
 What identity ties to none of its runs, [a seat that decides for
 itself](#a-seat-can-decide-what-it-takes-on) may give to one of them.
 The run is told what the comment is on, its item and the line of a diff or the
@@ -4396,7 +4398,7 @@ authority of their own then runs as their turn.
 | `wakes_spent` | The job or the turn holds as many wakes as it takes; part of that room is kept for the words of the run's requester and the seat's leads, never for an event. A meet's message is held to its meets' own room alone | A turn of its own; a meet's message is [said not delivered, or waits](event-system.md#a-meets-message-reaches-a-run) |
 | `wake_too_large` | The wake is past what the run's record takes | A turn of its own |
 | `paused` | The seat is [paused](agent-runtime.md#pausing-a-seat), the [company is held](../guides/operate.md#holding-the-company), or the node has not read which yet (`reason` `mail_held`) | It waits on the inbox, in order, and is read again at the lift: by the run where it still works, else as a turn |
-| `other_whom` | The run works for an outsider who wrote an email and the message isn't for them, or the other way round; and it is about a conversation the run works, its work item, or a commit its box made | It waits for the run and then is a turn of its own: two at once would collide on that work. Where the run only wrote something, it is a message about other work |
+| `other_whom` | The run works for an outsider who wrote an email and the message isn't for them, or the other way round, or the message came with an outsider's words that the run hasn't got; and it is about a conversation the run works, its work item, or a commit its box made | It waits for the run and then is a turn of its own: two at once would collide on that work. Where the run only wrote something, it is a message about other work |
 
 A comment on or event about the work of a run that takes nothing now, and of no other, reaches the run's next job, or runs as a turn once the run
 ends.
@@ -5197,7 +5199,7 @@ A seat runs several runs at once ([up to its cap](#how-a-coding-task-runs)), and
 
 **A run can give its work to another run of its seat** ([ADR-3065](../../adr/3065-every-message-about-a-running-runs-work-joins-it.md#a-run-that-ends-by-giving-its-work-to-another-run-of-its-seat)). `submit_work` with `handed_over`, naming the other run's turn id in `handed_to`, ends the run at once, with no review, and the run named owes the answer from there. It is handed what started the run that gave it, and each message that run read and had not answered, as [wake items](#notes-to-a-running-run) in the words they came in, each saying which run gave it and that it may already have acted. What the giving run found or did is not passed on: two runs with that to settle [meet](meets.md) first.
 
-- **A run that cannot give its work away is told so while it can still do it.** The run named has to be one of the seat's, at work, and waiting for no person's answer, and where either works for an outsider who wrote an email, both have to work for the same one. What started the giving run has to be something another run can answer (a meet's call, a delegated review and an access review are answered by their own turn alone) and to fit one item whole. The refusal says which it is, and which of the seat's runs can take the work.
+- **A run that cannot give its work away is told so while it can still do it.** The run named has to be one of the seat's, at work, and waiting for no person's answer, and where either works for an outsider who wrote an email, both have to work for the same one, and work that came with one's words goes to no run without them. What started the giving run has to be something another run can answer (a meet's call, a delegated review and an access review are answered by their own turn alone) and to fit one item whole. The refusal says which it is, and which of the seat's runs can take the work.
 - **Nothing given is lost.** As a turn parks, what started it is copied beside its run's record, sealed as a dropped delivery is ([Notes to a running run](#notes-to-a-running-run)), in up to a quarter of the copies' room (`run_start_not_kept` says one was not). The ending gives each message back as one left unanswered, its ledger mark naming the run that takes it, and the node holding the seat hands it to that run alone, whatever it is about. If that run hands it back, ends without answering it, or is gone by then, it runs as a turn of its own, told of both runs.
 - **What is written in its conversations from then on goes to that run too**, as in one the seat [gave it](#a-seat-can-decide-what-it-takes-on).
 

@@ -708,7 +708,8 @@ outlives the node and the turn that set it
   and never with more apps than that turn held for them, or nobody but the seat
   where that turn worked for nobody. Nothing the task says widens it. One set in
   work for an outsider who wrote an [email](email.md) stays theirs, and [asks
-  nobody](agent-runtime.md#a-turn-that-asks-nobody).
+  nobody](agent-runtime.md#a-turn-that-asks-nobody); one set in work that came
+  with their words [keeps that](email.md#whose-words-came-with-the-work).
 - **It continues its turn's conversation.** A fire continues the conversation of
   the turn that set it, so it picks up where that turn left off; one set from a
   turn of no conversation keys one of its own, `followup/<seat>/<id>`
@@ -804,6 +805,7 @@ Every other wake comes from a change, so a turn that did not start the work (sea
   - A seat the organisation no longer holds is worked for as a stranger; a write whose record carries no apps has none.
   - An agent's assignment or filing in a turn somebody woke is worked for that somebody; the history row keeps whom (`working_for`).
   - Work the seat filed for itself is its own, unless filed in a turn for somebody; its own take of an item counts only when made for somebody, so a take-back on its own initiative still works for whoever assigned it before.
+  - An item that an agent wrote on at work with an outsider's words is still worked for whom it is for, but the turn [writes to nobody first](email.md#whose-words-came-with-the-work) until one of the company's people writes on it.
 
 The wake is a `work_pickup` naming the item, its status and why it was chosen, stamped with the instant of the change its key names and filed under the item's Worklet conversation (`work:task:<id>`, the key every wake about the item carries), so the turn continues the item's session; the turn is [charged to the item](turn-engine.md#which-work-a-turn-is-on). It carries that change's log position (`trigger_position`), so the turn reads the item no older, and its completion moves the seat's
 [seen-through mark](event-system.md#inbox-batching--coalescing) on the item, so queued state notices the turn read past start no turn

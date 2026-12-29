@@ -173,7 +173,7 @@ While the company has email, its agents have three [tools](../guides/tools-and-m
 
 ## Writing first
 
-With an address and a subject, `send_email` also writes to a colleague, or to somebody outside who has not written. **Only the company's own work can do it**: what one of your people or an agent asked for, what a schedule says, and what the agent does by itself. The work of somebody outside writes to nobody but them, however many agents it is handed on through. An email of a [system or a site](#systems-and-sign-ups) is nobody's order either, so the turn that it starts writes to nobody first. Work that this turn hands on to a colleague counts as the agent's own.
+With an address and a subject, `send_email` also writes to a colleague, or to somebody outside who has not written. **Only the company's own work can do it**: what one of your people or an agent asked for, what a schedule says, and what the agent does by itself. The work of somebody outside writes to nobody but them, however many agents it is handed on through, and any other work that came with [their words](#whose-words-came-with-the-work) writes to nobody first. An email of a [system or a site](#systems-and-sign-ups) is nobody's order either, so the turn that it starts writes to nobody first. Work that this turn hands on to a colleague counts as the agent's own.
 
 **The check reads the email with the order that led to it**: the message, the task or the schedule in its own words, and whose it was. Crewlet writes that down and not the agent, so the check can tell an email that nobody asked for. One that is to win somebody over as a customer never leaves, whoever ordered it.
 
@@ -186,7 +186,19 @@ What the agent itself had said there stands beside the order as its own words. S
 
 **What a colleague quotes or forwards is no order**, since somebody else wrote it. The check doesn't get to read it: it hears that there is something of the kind, and which number, link or address of the email stands nowhere else. That counts only where the order agrees to it, as to an offer that they forward. What a colleague copies into their own text by hand counts as theirs.
 
-**Neither is a ticket that a colleague hands to an agent** in an app of somebody else's, since the app doesn't say who wrote its title and its description. The check reads them as something that the agent read, and a comment of somebody outside too. What the colleague writes there as a comment is an order, and so is an item of the company's own tracker.
+**Neither is a ticket that a colleague hands to an agent** in an app of somebody else's, since the app doesn't say who wrote its title and its description. The check reads them as something that the agent read, and a comment of somebody outside too. What the colleague writes there as a comment is an order, and so is an item of the company's own tracker, but not a title or a reason that an agent wrote with an outsider's words.
+
+### Whose words came with the work
+
+An agent that answers an outsider also writes on the company's own work: it sets a colleague's item aside and says why, gives it another title, or comments on it. The item stays the colleague's, and its next turn is for them, with their apps. But what stands there may be the outsider's words, so **the work says whose words it came with, and writes to nobody first**. The agent hears that, and asks one of your people: what they write to it themselves is then the order.
+
+- **It lasts until one of your people writes on the item**, whatever they write. An agent's write doesn't end it.
+- **It goes along** with what the turn hands on: an item, a message, a meet, a follow-up, a run.
+- **In an app of somebody else's**, such as Jira or an installed module's, Crewlet looks up what the agent was working on when it wrote. The agent that hears of it may then write first only where that was clean work. Where Crewlet can't tell, as after the run is gone, it may not, and hears why.
+
+What an agent only reads isn't tracked: a page, a repository, a file, its own notes, or a check that failed on what it pushed once that run is gone. The check of each email is told what the agent read, and that it is no order.
+
+### When a first email doesn't leave
 
 | Nothing is sent | The agent hears |
 |---|---|
