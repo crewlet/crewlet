@@ -91,8 +91,9 @@ type emailTest struct {
 	// one that is out.
 	shuts bool
 	// safe is one that says whether the work on emails is safe here, whichever way they came: an agent
-	// runs beside others, a process opens or carries one. The loop goes by these alone
-	// ([emailNeedsSafe]), and the others are about taking an email or sending one.
+	// runs beside others, a process opens or carries one. The loop goes by these ([emailNeedsSafe]), and
+	// behind a shut door by the address too: where the name doesn't lead, hardly anything is asked
+	// ([emailServer.leaveOut]). The others are about taking an email, checking one or sending one.
 	safe bool
 	// sends is one whose no holds back sending, also where it shuts nothing
 	// ([Engine.emailSendingHeld]), and out one that is about the way out alone: it keeps no door

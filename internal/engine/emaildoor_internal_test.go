@@ -435,8 +435,10 @@ func TestEachTestDoesWhatThePageSaysOfIt(t *testing.T) {
 		if want := asked == "every minute" || slices.Contains(keep, test.name); test.always != want {
 			t.Errorf("`%s` is asked every minute while the door is open: %v, and the page says %q", test.name, test.always, asked)
 		}
-		ends, begins := no == "stops all email here", no == "ends nothing, and lets nothing begin"
-		if test.shuts != (ends || no == "shuts the door") || test.safe != (ends || begins) || test.sends != (no == "holds back sending") {
+		does, behind, _ := strings.Cut(no, ", and behind a shut door ")
+		ends, begins := does == "stops all email here", does == "ends nothing, and lets nothing begin"
+		if test.shuts != (ends || does == "shuts the door") || test.safe != (ends || begins) || test.sends != (does == "holds back sending") ||
+			(behind == "stops all email here") != (test.name == emailAddressTest) { // by [emailServer.leaveOut]
 			t.Errorf("a no of `%s` shuts the door %v, is about the work itself %v and holds back sending %v, and the page says %q",
 				test.name, test.shuts, test.safe, test.sends, no)
 		}
