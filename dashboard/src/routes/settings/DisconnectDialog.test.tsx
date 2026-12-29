@@ -130,7 +130,7 @@ test("a disconnect stuck at the app offers the way out immediately", async () =>
   expect(screen.getByText("Disconnecting Acme CRM hasn’t finished yet")).toBeTruthy();
   expect(
     screen.getByText(
-      /authenticated\. Disconnecting anyway leaves anything still there for you to remove\.$/,
+      /then disconnect again\. Disconnecting anyway leaves anything still there for you to remove\.$/,
     ),
   ).toBeTruthy();
 
