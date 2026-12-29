@@ -20,7 +20,6 @@ import (
 //
 // Mutation: have the donor offer that snapshot, and the joiner install one past the log's end.
 func TestWhatANodeGaveUpReachesNoNodeThatJoins(t *testing.T) {
-	ctx := t.Context()
 	n := beforeACopy(t)
 
 	// The node reads on past the copy: a room, a title, and a tail that no start-up record reaches. Then its snapshot.
@@ -29,7 +28,7 @@ func TestWhatANodeGaveUpReachesNoNodeThatJoins(t *testing.T) {
 	e, back := bootNode(t, &first, n.cfg)
 	waitUntil(t, 20*time.Second, "the node to admit seats", hydrated(t, e))
 	ceo := chatlet.Actor{Handle: "ceo", Kind: chatlet.AuthorAgent, WrittenFor: types.ForTurn(nil)}
-	room, err := e.native.Load().chat.CreateChannel(ctx, ceo, chatlet.NewChannel{Name: "given-up", Kind: chatlet.KindPublic})
+	room, err := e.native.Load().chat.CreateChannel(t.Context(), ceo, chatlet.NewChannel{Name: "given-up", Kind: chatlet.KindPublic})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -47,8 +46,8 @@ func TestWhatANodeGaveUpReachesNoNodeThatJoins(t *testing.T) {
 	donor := donatesTo(t, s, n.node.Store.SnapshotDirFor())
 	var old statelog.Manifest
 	waitUntil(t, 30*time.Second, "its snapshot", func() bool {
-		s.publishPositions(ctx)
-		old, err = donor.Take(ctx)
+		s.publishPositions(t.Context())
+		old, err = donor.Take(t.Context())
 		return err == nil
 	})
 	stopNode(e, back)
@@ -88,7 +87,7 @@ func TestWhatANodeGaveUpReachesNoNodeThatJoins(t *testing.T) {
 		publishAll(t, []*Engine{a, b, c})
 		for _, healthy := range []*Engine{a, b} {
 			title := what + " " + healthy.id
-			if _, err := healthy.native.Load().writer.UpdateTask(ctx, "op-"+title, "t-1", "ENG", worklet.NoIfMatch,
+			if _, err := healthy.native.Load().writer.UpdateTask(t.Context(), "op-"+title, "t-1", "ENG", worklet.NoIfMatch,
 				worklet.TaskPatch{Title: &title}, worklet.ChangeFields, nil); err != nil {
 				t.Errorf("%s, %s takes no write: %v", what, healthy.id, err)
 			}
@@ -101,7 +100,7 @@ func TestWhatANodeGaveUpReachesNoNodeThatJoins(t *testing.T) {
 	_, _, log, last := appendPastTheNode(t, c, cback.Queue.(*jetstream.Queue))
 	waitApplied(t, a.core.Load().log.Domain(worklet.Domain{}.Name()))
 	waitApplied(t, b.core.Load().log.Domain(worklet.Domain{}.Name()))
-	if err = log.Purge(ctx, last); err != nil {
+	if err = log.Purge(t.Context(), last); err != nil {
 		t.Fatal(err)
 	}
 	cs := c.core.Load().log
@@ -113,7 +112,7 @@ func TestWhatANodeGaveUpReachesNoNodeThatJoins(t *testing.T) {
 		if !joining && adoptions(t, cback) > 0 {
 			return true
 		}
-		cs.publishPositions(ctx)
+		cs.publishPositions(t.Context())
 		return false
 	})
 	standsLevel("having joined", c)

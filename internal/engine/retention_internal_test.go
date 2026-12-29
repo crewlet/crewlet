@@ -782,14 +782,14 @@ func TestATickThatCannotFindWhatItRemovesIsBlocked(t *testing.T) {
 	}
 }
 
-// THE NEWEST RECORD STAYS, also right after a restore from an older copy, when every
-// position on the register stands past the log's end and every record there is older than the age.
+// THE NEWEST RECORD STAYS, whatever the terms permit. Judged by the end the purge goes by, they never permit it: every
+// position past that end blocks. Judged by an end the log no longer has, as from before a restore, they do.
 //
 // Mutation: remove what the terms permit.
 func TestATrimLeavesTheNewestRecord(t *testing.T) {
 	t.Parallel()
 	in := statelog.TrimInputs{CountedReadable: true, HoldsReadable: true, AgeFloor: 6, HasBackupFloor: true, BackupFloor: 90,
-		Counted: []statelog.NodePosition{{NodeID: "node-a", Seq: 90}}, LogEnd: 5}
+		Counted: []statelog.NodePosition{{NodeID: "node-a", Seq: 90}}, LogEnd: 90}
 	if permitted := statelog.Trim(in.Terms()); permitted.Blocked() || permitted.To != 6 {
 		t.Fatalf("the premise: the terms permit removing below %d (%s: %s), want 6, which is all of it",
 			permitted.To, permitted.BlockedBy, permitted.Detail)
@@ -800,6 +800,31 @@ func TestATrimLeavesTheNewestRecord(t *testing.T) {
 	}
 	if d, _ := decideTrim(in, statelog.LogEnds{First: 5, Last: 5}, at); removes(d, statelog.LogEnds{First: 5, Last: 5}) {
 		t.Errorf("it removes below %d of a log that holds one record at 5", d.To)
+	}
+}
+
+// AFTER A RESTORE A TICK REMOVES NOTHING by a position or a backup from before it, says whose it is, and looks for no
+// record to name: neither says anything of what was written since.
+//
+// Mutation: judge no log by its end but the usage log.
+func TestATickRemovesNothingByWhatStandsPastTheLogsEnd(t *testing.T) {
+	t.Parallel()
+	ends := statelog.LogEnds{First: 1, Last: 5}
+	for term, c := range map[statelog.TermName]struct {
+		node, backup uint64
+		says         string
+	}{
+		statelog.TermApplied:     {90, 5, "node-a's last reported position is at 90, past this log's end at 5"},
+		statelog.TermBackupFloor: {5, 90, "is at 90, past this log's end at 5, so it counts records the log lost; take a new backup"},
+	} {
+		in := statelog.TrimInputs{CountedReadable: true, HoldsReadable: true, AgeFloor: 6, HasBackupFloor: true, BackupFloor: c.backup,
+			Counted: []statelog.NodePosition{{NodeID: "node-a", Seq: c.node}}, LogEnd: ends.Last}
+		asked := false
+		d, _ := decideTrim(in, ends, func(uint64) (trimEdge, error) { asked = true; return trimEdge{}, nil })
+		if d.BlockedBy != term || !strings.Contains(d.Detail, c.says) || asked {
+			t.Errorf("by %s past the end it removes below %d, blocked by %q: %q, and looked for a record: %v; want it blocked by "+
+				"that, which says %q", term, d.To, d.BlockedBy, d.Detail, asked, c.says)
+		}
 	}
 }
 
