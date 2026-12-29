@@ -1037,7 +1037,7 @@ test("an app's page names it once, and keeps what to do apart from what to have"
 test("a loopback address apps are given is said to be unreachable from outside", async () => {
   mount(ADMIN);
   await waitFor(() => expect(document.querySelector(".int-landing-foot")).not.toBeNull());
-  expect(screen.queryByText("Only this machine can reach this address")).toBeNull();
+  expect(screen.queryByText(/Only this machine can reach/)).toBeNull();
   cleanup();
   const loopback = {
     ...listing,
@@ -1048,7 +1048,7 @@ test("a loopback address apps are given is said to be unreachable from outside",
     },
   };
   mount(ADMIN, undefined, BUILT_IN, { status: 200, body: loopback });
-  expect(await screen.findByText("Only this machine can reach this address")).toBeTruthy();
+  expect(await screen.findByText("Only this machine can reach http://127.0.0.1:8080")).toBeTruthy();
 });
 
 // A MANAGED DOCUMENT HOLDS WHAT WRITES IT and keeps a key's rotation, which

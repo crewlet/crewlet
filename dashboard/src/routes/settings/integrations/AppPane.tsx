@@ -60,6 +60,7 @@ import {
   BucketTag,
   DocsLink,
   IssueRow,
+  OnlyThisMachine,
   Notes,
   SettingsSummary,
 } from "./parts.tsx";
@@ -386,6 +387,7 @@ export function AppPane({
   const kinds = tool.entry.surfaces
     .filter((s) => tool.sections.some((x) => x.tool.key === s.key))
     .map((s) => s.key);
+  const delivering = tool.entry.surfaces.filter((s) => takesEvents(model.rows.get(s.key)));
   // AN AGENT'S OWN WAIT IS SAID ON ITS ROW, with the step's own control, so the
   // list above the agents holds what is wrong with the integration itself.
   const issues = tool.issues.filter((i) => !i.seat);
@@ -552,11 +554,10 @@ export function AppPane({
               {kinds.length > 0 && (
                 <SetupPasses key={`passes:${tool.entry.key}`} entry={tool.entry} kinds={kinds} />
               )}
-              {tool.entry.surfaces
-                .filter((s) => takesEvents(model.rows.get(s.key)))
-                .map((s) => (
-                  <SurfaceDeliveries key={s.key} surface={s.key} name={s.name} />
-                ))}
+              {delivering.length > 0 && <OnlyThisMachine base={model.base} />}
+              {delivering.map((s) => (
+                <SurfaceDeliveries key={s.key} surface={s.key} name={s.name} />
+              ))}
             </div>
           )}
           {tab === "settings" && (

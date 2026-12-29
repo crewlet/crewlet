@@ -413,11 +413,6 @@ export function DocsLink({ tool }: { tool: Tool }) {
  * The address apps deliver to, said once, at the foot of the directory: a
  * small label over the address, cut to fit with the whole of it in its title,
  * copied with a press.
- *
- * A LOOPBACK ADDRESS SAYS WHAT IT MEANS. Only this machine reaches one, so no
- * app can deliver to it, and drawn bare it read as the address every app was
- * set up on. Whether it is one is the engine's answer, by the rule its
- * configuration judges the person's address with.
  */
 export function EngineAddress({ value, loopback }: { value: string; loopback: boolean }) {
   return (
@@ -431,13 +426,27 @@ export function EngineAddress({ value, loopback }: { value: string; loopback: bo
         title={value}
         ariaLabel={`Copy the engine's address, ${value}`}
       />
-      {loopback && (
-        <Callout variant="warning" title="Only this machine can reach this address">
-          Apps outside it cannot deliver to it. Give the engine the address the internet reaches it
-          on before you connect an app that sends it events.
-        </Callout>
-      )}
+      <OnlyThisMachine base={{ value, loopback }} />
     </div>
+  );
+}
+
+/**
+ * What a loopback address means for the apps that deliver to it, or nothing.
+ *
+ * Only this machine reaches one, so an app outside it can deliver nothing, and
+ * the quickstart's own address is one. Said under the address and above an
+ * app's deliveries, where a person looks for why none arrive. Whether it is one
+ * is the engine's answer, by the rule its configuration judges the person's
+ * address with. No fault of the app's: its tools work without events.
+ */
+export function OnlyThisMachine({ base }: { base: Model["base"] }) {
+  if (!base?.loopback) return null;
+  return (
+    <Callout variant="warning" title={`Only this machine can reach ${base.value}`}>
+      Apps outside it cannot deliver events there. Give the engine the address the internet reaches
+      it on.
+    </Callout>
   );
 }
 
