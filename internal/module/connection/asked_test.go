@@ -324,6 +324,19 @@ func TestAProgramsTestSaysWhatItFound(t *testing.T) {
 	}
 }
 
+// A PASS THAT MET A PROGRAM STILL GETTING READY says so, and not that the vendor or the
+// module is at fault. Mutation: hand a person the run's own line.
+func TestAPassSaysThatTheProgramIsNotReady(t *testing.T) {
+	notReady := program(func(context.Context, asktest.Question) (any, error) {
+		return nil, &host.RunError{Module: "desk", Reason: host.NotReady, Why: "it is still getting ready", Err: context.DeadlineExceeded}
+	})
+	l := lookWith(t, ready, variables{"KEY": "k"}, nil, notReady)
+	_, err := l.Converge(t.Context(), l.pass)
+	if plain, ok := errors.AsType[*integration.Plain](err); !ok || plain.Says != "Acme Desk is still getting ready on this server." {
+		t.Errorf("the pass says %#v", err)
+	}
+}
+
 // shut is a way to a vendor that nobody is at.
 type shut struct{}
 

@@ -64,7 +64,8 @@ func (p Program) check() error {
 // Reason says why a run has no answer.
 type Reason string
 
-// The reasons. All but [Lost] are the program's doing, and it would do the same again.
+// The reasons. All but [Lost] and [NotReady] are the program's doing, and it would do the
+// same again.
 const (
 	// Failed is a program that said it has no answer.
 	Failed Reason = "failed"
@@ -79,10 +80,13 @@ const (
 	// Lost is a run whose process ended under it: another run's doing, or
 	// something outside.
 	Lost Reason = "lost"
+	// NotReady is one that had not begun as its caller stopped waiting for it: it was
+	// still being compiled, or others had what this node keeps for programs.
+	NotReady Reason = "not_ready"
 )
 
 // Reasons are all of them.
-var Reasons = []Reason{Failed, Crashed, TooSlow, Broke, Unloadable, Lost}
+var Reasons = []Reason{Failed, Crashed, TooSlow, Broke, Unloadable, Lost, NotReady}
 
 // Valid is whether r is one of them.
 func (r Reason) Valid() bool { return slices.Contains(Reasons, r) }
@@ -96,7 +100,13 @@ type RunError struct {
 	// error. The program's own words may be in both.
 	Why  string `untrusted:"fence"`
 	Said string `untrusted:"fence"`
+
+	// Err is why the caller of one that is [NotReady] waits no longer, its context's.
+	Err error
 }
+
+// Unwrap is why the caller waits no longer, where it doesn't.
+func (e *RunError) Unwrap() error { return e.Err }
 
 func (e *RunError) Error() string {
 	text := fmt.Sprintf("the program of the module %s has no answer (%s): %s", e.Module, e.Reason, e.Why)
@@ -105,6 +115,24 @@ func (e *RunError) Error() string {
 	}
 	return text
 }
+
+// Unready is whether err is a program's that this node had not begun with as its caller
+// stopped waiting. Nothing asked is at fault, and the same works in a moment.
+func Unready(err error) bool {
+	run, ok := errors.AsType[*RunError](err)
+	return ok && run.Reason == NotReady
+}
+
+// notReady is a program that a caller stopped waiting for as err says, and why it had to.
+func notReady(p Program, err error, why string) *RunError {
+	return &RunError{Module: p.Module, Reason: NotReady, Why: why, Err: err}
+}
+
+// Why a program is [NotReady], in words that may be shown.
+const (
+	whyCompiling = "it is still getting ready on this server"
+	whyBusy      = "this server is busy with what other integrations asked, and has not begun with it"
+)
 
 // ErrClosed is a host that was closed.
 var ErrClosed = errors.New("host: the engine is stopping")
@@ -138,7 +166,7 @@ type Host struct {
 	of       map[string]int // how many of them each module has
 	charged  int64          // what of the line is taken
 	leaving  int64          // how much of that is a worker's that was told to end
-	waiting  []*ticket      // in the order they came
+	waiting  []*ticket      // in the order that they have their turn ([Host.join])
 	unlocked sync.Once      // says once that a worker runs without a wall
 }
 
@@ -209,13 +237,16 @@ func (h *Host) Run(ctx context.Context, p Program, question json.RawMessage, cal
 		}
 		t := &ticket{program: h.installed(p), turn: make(chan struct{})}
 		if err := h.take(ctx, t); err != nil {
-			return nil, err
+			if errors.Is(err, ErrClosed) {
+				return nil, err
+			}
+			return nil, notReady(p, err, whyBusy)
 		}
 		select {
 		case <-t.worker.ready:
 		case <-ctx.Done():
 			h.leave(t)
-			return nil, ctx.Err()
+			return nil, notReady(p, ctx.Err(), whyCompiling)
 		}
 		if err := t.worker.failed; err != nil {
 			h.leave(t)
