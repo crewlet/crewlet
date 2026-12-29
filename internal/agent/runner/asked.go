@@ -6,6 +6,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/agent/ledger"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/kept"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -27,6 +28,9 @@ type Asked struct {
 	// Question is what the run asked and Answer the reply; By is who
 	// answered, "" where the route that carried the reply does not say.
 	Question, Answer, By string
+
+	// ByKind is what By is ([sandbox.AskedRun.ByKind]).
+	ByKind iam.ActorKind
 
 	// Chosen is what a person chose of an approval, in the engine's words, Answer then what they said
 	// themselves ([sandbox.AskedRun.Chosen]): "" for a question the run asked itself.

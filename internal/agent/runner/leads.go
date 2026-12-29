@@ -531,7 +531,7 @@ func keptWords(words string) (string, int) {
 func (a *Asked) lead() *sandbox.Lead {
 	words, cut := keptWords(a.Answer)
 	answer := &sandbox.LeadAnswer{Question: a.Question, Words: words, Cut: cut, Chosen: a.Chosen, By: a.By,
-		Label: a.Label, Withdrawn: a.Withdrawn, Waited: a.Waited, Called: a.Called}
+		ByKind: a.ByKind, Label: a.Label, Withdrawn: a.Withdrawn, Waited: a.Waited, Called: a.Called}
 	kind := sandbox.LeadKindAnswer
 	switch {
 	case a.Meet != nil:

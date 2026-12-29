@@ -7134,6 +7134,10 @@ type AskedRun struct {
 	// sender is already in the conversation), else "".
 	Question, Answer, By string
 
+	// ByKind is what By is, "" with it: a person or a credential of theirs, and for a held call also a
+	// delegate or the engine, whose words are no person's.
+	ByKind iam.ActorKind
+
 	// Chosen is what they chose of an approval ([PendingRun.AsksApproval]), Answer then their own words
 	// alone, "" for none. "" for a question the run asked itself, whose Answer says the choice.
 	Chosen string
@@ -7225,9 +7229,10 @@ func askedRun(run PendingRun, answer AnswerWords) *AskedRun {
 			"launch_id", run.LaunchID, "choice", answer.Choice, "error", err.Error())
 		text = answer.Text
 	}
+	by, kind := answer.attribution()
 	return &AskedRun{
 		Question: redact.Secrets(run.AskedText()), Answer: redact.Secrets(text), Chosen: chosen,
-		By: answer.attribution(), Branch: run.Branch, SessionID: run.SessionRan(),
+		By: by, ByKind: kind, Branch: run.Branch, SessionID: run.SessionRan(),
 		BoxKept:   run.SandboxID != "",
 		Label:     answer.Label,
 		Withdrawn: WithdrawnBy(run, answer.By, answer.ByKind),

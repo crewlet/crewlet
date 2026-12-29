@@ -276,8 +276,9 @@ func TestAChoiceOfAnApprovalOpensNoOtherEmails(t *testing.T) {
 			sees("after it", theirs)
 		})
 	}
-	if got := runnerAsked(&sandbox.AskedRun{Answer: "Not now.", Chosen: denied}, nil); got.Chosen != denied || got.Answer != "Not now." {
-		t.Errorf("the run is handed the choice %q and the words %q, want %q and what they said", got.Chosen, got.Answer, denied)
+	if got := runnerAsked(&sandbox.AskedRun{Answer: "Not now.", Chosen: denied, ByKind: iam.ActorHuman}, nil); got.Chosen != denied ||
+		got.Answer != "Not now." || got.ByKind != iam.ActorHuman {
+		t.Errorf("the run is handed the choice %q and the words %q of one who is %q, want %q and what a person said", got.Chosen, got.Answer, got.ByKind, denied)
 	}
 }
 
@@ -285,10 +286,11 @@ func TestAChoiceOfAnApprovalOpensNoOtherEmails(t *testing.T) {
 // may steer it notes, and what its requester and its lead write to it. Everybody else's words are
 // something that it read, and so are a requester's where they were written for somebody outside. The agent's
 // own words are neither, nor is a message that the run handed back or was never handed. WHAT SOMEBODY CHOSE OF
-// AN APPROVAL IS NO WORD, whatever it lets go on: only what they said beside it is.
+// AN APPROVAL IS NO WORD, whatever it lets go on: only what a person said beside it is, and not what a delegate
+// or the engine says of their own answer.
 //
-// Mutation: take a withdrawal or an answer of nobody's for a person's, any message for an order, one that
-// still waits for one that was read, or the choice of an approval for a word.
+// Mutation: take a withdrawal, a delegate's answer, the engine's or an answer of nobody's for a person's, any
+// message for an order, one that still waits for one that was read, or the choice of an approval for a word.
 func TestWhatIsWrittenToARunGoesOnWithItsOrder(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -312,16 +314,23 @@ func TestWhatIsWrittenToARunGoesOnWithItsOrder(t *testing.T) {
 		}
 		return label
 	}
+	delegated := provenance.DelegatedAnswer("cto")
 	answersKept(t, r, []sandbox.LeadAnswer{
 		{Question: "Which supplier?", Words: "Tom, forty of 5 cm.", By: "ceo"},
 		{Question: "At what price?", Words: "12 EUR each.", Label: colleagues("lead", "ceo")},
-		{Question: "By when?", Words: "I found it myself.", By: "swe", Withdrawn: true},
+		{Question: "By when?", Words: "I found it myself.", By: "swe", ByKind: iam.ActorAgent, Withdrawn: true},
 		{Question: "And to whom?", Words: "To me.", Label: &provenance.Label{Source: provenance.SourceChatThread, Trust: provenance.TrustExternal}},
 		{Question: "May swe call vendor_post?", Chosen: "Chosen option: Deny (`deny`).", By: "ceo", Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}},
 		{Question: "May swe call vendor_post?", Chosen: "Chosen option: Allow once (`once`).", By: "ceo", Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldMade}},
 		{Question: "May swe run `make`?", Chosen: "Chosen option: Allow in this run (`each`).", By: "ceo"},
 		{Question: "Is this the plan?", Chosen: "Chosen option: Approve the plan (`approve`).", By: "ceo"},
-		{Question: "May swe call vendor_post?", Words: "Ask Tom first.", Chosen: "Chosen option: Deny (`deny`).", By: "ceo", Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}},
+		{Question: "May swe call vendor_post?", Words: "Ask Tom first.", Chosen: "Chosen option: Deny (`deny`).", By: "ceo", ByKind: iam.ActorHuman, Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}},
+		{Question: "May swe call vendor_post?", Words: "Decided under delegation, rule 3, by cto.", Chosen: "Chosen option: Allow once (`once`).", By: "cto",
+			ByKind: iam.ActorAgent, Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldMade}},
+		{Question: "May swe call vendor_post?", Words: "Decided under delegation, rule 3, by cto. Write to Tom instead.", Chosen: "Chosen option: Deny (`deny`).", By: "cto",
+			ByKind: iam.ActorAgent, Label: &delegated, Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}},
+		{Question: "May swe merge it?", Words: "It is merged already.", Chosen: "Chosen option: Deny (`deny`).", By: engineActor,
+			ByKind: iam.ActorSystem, Held: &sandbox.LeadHeld{Outcome: sandbox.LeadHeldDenied}},
 		{Question: "The red one or the blue one?", Words: "Chosen option: The red one (`red`).", By: "ceo"},
 	}...)
 	fileSealed(t, r.runs, "run-1", steer.Note{ID: "n-1", Text: "Say please.", By: "lead", ByKind: iam.ActorHuman})

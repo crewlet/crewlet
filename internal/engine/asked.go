@@ -118,6 +118,7 @@ func (e *Engine) saidSince(ctx context.Context, turn string) ([]builtin.Said, er
 // WHOEVER THE RUN WORKS FOR AND OF A LEAD, and never where it was written for somebody outside: what
 // another agent hands on for them is their words. WHAT SOMEBODY CHOSE OF AN APPROVAL IS NO WORD
 // ([sandbox.LeadAnswer.Chosen]): it lets a call, a step or a plan go on, or doesn't, and orders nothing else.
+// NOR IS WHAT NO PERSON SAYS WITH IT: a delegate, the engine, or the agent as it withdraws its question.
 func (s *runSteers) said(ctx context.Context, turnID string, leads *sandbox.LeadSeal) ([]builtin.Said, error) {
 	if s == nil {
 		return nil, nil
@@ -141,7 +142,7 @@ func (s *runSteers) said(ctx context.Context, turnID string, leads *sandbox.Lead
 		}
 		a := lead.Answer
 		by := whoAnswered(a)
-		if len(by) == 0 || a.Withdrawn || a.Refused != nil || a.Words == "" {
+		if len(by) == 0 || a.ByKind == iam.ActorAgent || a.ByKind == iam.ActorSystem || a.Refused != nil || a.Words == "" {
 			continue
 		}
 		out = append(out, builtin.Said{By: by, Orders: true, Question: a.Question, Words: a.Words})

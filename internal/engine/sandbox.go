@@ -2111,7 +2111,7 @@ func runnerAsked(asked *sandbox.AskedRun, seal *sandbox.CallSeal) *runner.Asked 
 	}
 	out := &runner.Asked{
 		Question: asked.Question, Answer: asked.Answer, Chosen: asked.Chosen, By: asked.By,
-		Branch: asked.Branch, SessionID: asked.SessionID, BoxKept: asked.BoxKept,
+		ByKind: asked.ByKind, Branch: asked.Branch, SessionID: asked.SessionID, BoxKept: asked.BoxKept,
 		Label: asked.Label, Withdrawn: asked.Withdrawn, Waited: asked.Waited, Called: asked.Called,
 		CallsReturned: asked.CallsReturned, Prompt: asked.Prompt,
 	}
