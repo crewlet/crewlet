@@ -506,7 +506,11 @@ func (e *Engine) estateBackend(c *core, n *native) estate.Backend {
 		Usage: usage.Reader{Estate: e.usageEstate()}, Current: e.admits,
 		Reached: e.WaitReached, Beyond: e.beyondEnd,
 		Admits: func(ctx context.Context) bool {
-			ok, refusal := c.log.Established(ctx, true)
+			// IN HALF THE ASKER'S TIME, so that a no reaches it, and leaves time to ask the next
+			// node: one that says nothing is taken for gone, and asked last by every read.
+			asked, cancel := halfOf(ctx)
+			defer cancel()
+			ok, refusal := c.log.Established(asked, true)
 			if !ok && refusal != "" {
 				log.DebugContext(ctx, "seat_admission_withheld", "reason", string(refusal))
 			}

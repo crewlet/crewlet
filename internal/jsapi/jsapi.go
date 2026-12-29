@@ -70,7 +70,11 @@
 // and says nothing, so no read is asked once for its caller's deadline or the
 // client's five seconds: it is hedged ([jsprovision.ReadBoundedWith]), and
 // each page of a listing is its own hedged read, never the whole listing,
-// which would restart from its first page every two seconds.
+// which would restart from its first page every two seconds. NOR IS A MEMBER'S
+// REFUSAL THE LEADER'S WORD: on the embedded fleet a question that was refused
+// for want of a leader is put once more where each member's answer comes back,
+// and read past every refusal there ([ServeEveryAnswer]). Only a reader with
+// another way to ask ends at the first ([Leader.Heeding]).
 //
 // How long a read waits is ONE rule per direction, so callers do not size it
 // apiece. A reply that may be a whole large message is given the time it takes
@@ -301,8 +305,9 @@ const accountPrefix = "$JS.API."
 //   - `STREAM.MSG.GET` from a stream's LEADER ([Leader]): on a stream allowing
 //     direct gets the client sends only `DIRECT.GET`, which a lagging replica
 //     answers too;
-//   - coord/kv's marker sweep, a `STREAM.PURGE` bounded at a marker's revision,
-//     whose answer carries how many messages went, which the client drops.
+//   - `STREAM.PURGE` and `STREAM.MSG.DELETE` ([Leader.Purge], [Leader.Delete]):
+//     the client takes the first answer, a member's refusal too, and drops how
+//     many messages a purge removed.
 func (a API) Subject(subject string) (string, error) {
 	switch {
 	case !a.named:

@@ -2,6 +2,7 @@ package natsobj
 
 import (
 	"context"
+	"testing"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -30,15 +31,31 @@ const (
 	FirstPullRemakes = jsapi.FirstPullRemakes
 )
 
-// SwapStream puts what wrap makes of b's stream between b and the broker, so
-// a case can stand where the broker's consumers are made.
-func SwapStream(b *Backend, wrap func(jetstream.Stream) jetstream.Stream) {
-	b.stream = wrap(b.stream)
+// SwapStream has b make its consumers through what wrap makes of the bucket's
+// stream, so a case can stand where the broker makes them.
+func SwapStream(t testing.TB, b *Backend, wrap func(jetstream.Stream) jetstream.Stream) {
+	t.Helper()
+	stream, err := b.js.Stream(t.Context(), Stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.readers = wrap(stream)
 }
 
 // SwapClient puts what wrap makes of b's client between b and the broker, so a
 // case can state who leads the stream.
 func SwapClient(b *Backend, wrap func(jetstream.JetStream) jetstream.JetStream) { b.js = wrap(b.js) }
+
+// SwapLeader has b ask the stream's leader through what wrap makes of b's client,
+// so a case can stand between the two, or state what the leader answers.
+func SwapLeader(t testing.TB, b *Backend, wrap func(jetstream.JetStream) jetstream.JetStream) {
+	t.Helper()
+	leader, err := jsapi.NewLeader(wrap(b.js), Stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.leader = leader
+}
 
 // SetExpiry sets how long one of b's pulls across a link is served.
 func SetExpiry(b *Backend, d time.Duration) { b.expiry = d }

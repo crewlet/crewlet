@@ -37,6 +37,7 @@ func TestEveryCodeLogRefusalIsDecided(t *testing.T) {
 		statelog.ReasonDeleted:        {},
 		statelog.ReasonAbandoned:      {},
 		statelog.ReasonOvertaken:      {},
+		statelog.ReasonRowLost:        {},
 		statelog.ReasonRecordTooLarge: {},
 		statelog.ReasonBrokerRefused:  {},
 		statelog.ReasonOpReused:       {},

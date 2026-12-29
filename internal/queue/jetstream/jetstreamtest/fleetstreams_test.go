@@ -12,6 +12,7 @@ import (
 
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/shortcopy"
@@ -85,7 +86,7 @@ func TestAStreamsCopiesChangeWhileItIsWritten(t *testing.T) {
 	}
 	read := func(name string) *jetstream.StreamInfo {
 		t.Helper()
-		info, err := jsprovision.LookupStream(t.Context(), api, name)
+		info, err := jsapi.LookupStream(t.Context(), api, name)
 		if err != nil {
 			t.Fatalf("read %s: %v", name, err)
 		}
