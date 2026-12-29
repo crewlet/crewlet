@@ -194,7 +194,7 @@ An agent that answers an outsider also writes on the company's own work: it sets
 
 - **It lasts until one of your people writes on the item**, whatever they write. Moving it doesn't count, as to another project or under another item, since that happens to an item with others too. An agent's write doesn't end it either.
 - **It goes along** with what the turn hands on: an item, a message, a meet, a follow-up, a run.
-- **In an app of somebody else's**, such as Jira or an installed module's, Crewlet looks up what the agent was working on when it wrote. The agent that hears of it may write first only where that was clean work. Crewlet knows of work with an outsider's words for a week after it is over, and of clean work only until then. Where it finds none of that time it can't tell, so the agent may not write first, and hears why.
+- **In an app of somebody else's**, such as Jira or an installed module's, Crewlet looks up what the agent was working on when it wrote. The agent that hears of it may write first only where that was clean work. Crewlet knows of work with an outsider's words for a week after it is over, and of clean work only until it is over. Where it finds none of that time it can't tell, so the agent may not write first, and hears why.
 
 What an agent only reads isn't tracked: a page, a repository, a file, its own notes, or a check that failed on what it pushed, once that work is over. The check of each email is told what the agent read, and that it is no order.
 
