@@ -95,6 +95,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	// reads a round trip apart could put one figure on the row and judge another.
 	held := r.state.running()
 	var applyLag time.Duration
+	lagUnread := false
 	// EACH LOG'S CENSUS, read off the recorder once for every log, as the
 	// reading's other windowed figures are ([retention.census]) — and sized,
 	// for a log whose census counts readers of its own, by the ceiling the
@@ -223,6 +224,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		if !judged {
 			applyLag = max(applyLag, applyLagOf(health,
 				running.runner.Drain(), running.progress.frozenFor(now)))
+			lagUnread = lagUnread || healthErr != nil
 		}
 		r.remembered(&d, running, now)
 		// THE HEARTBEAT'S OBSERVATION OF THIS LOG'S FLOOR, read back rather
@@ -268,7 +270,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	}
 	in.Tombstones = fleetTombstones(perLog)
 
-	in.Reading = r.reading(ctx, now, applyLag, nodes)
+	in.Reading = r.reading(ctx, now, applyLag, lagUnread, nodes)
 	return statelog.NewReport(in)
 }
 
@@ -456,9 +458,9 @@ func (r *retention) replica() statelog.ReplicaReport {
 // [statelog.Reading]. That is what lets a node with no recorder and no search
 // backend evaluate the same table as one with both.
 func (r *retention) reading(ctx context.Context, now time.Time,
-	applyLag time.Duration, nodes nodesRead) statelog.Reading {
+	applyLag time.Duration, lagUnread bool, nodes nodesRead) statelog.Reading {
 
-	out := statelog.Reading{ApplyLag: applyLag}
+	out := statelog.Reading{ApplyLag: applyLag, ApplyLagUnread: lagUnread}
 	// WHAT IS UP NOW, so an alarm that clears past its raise is judged against
 	// the wider bound while it stands ([statelog.Reading.Up]).
 	if r.alarms != nil {
