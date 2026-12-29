@@ -280,7 +280,7 @@ func (s *stateLog) fleetGenerations(ctx context.Context, rows registerRows,
 			continue
 		}
 		standing := statelog.StandingOf(log, verifier)
-		opened, err := openedBy(ctx, domain, standing, stats, above[name], rows.unread)
+		opened, err := s.openedBy(ctx, domain, standing, stats, above[name], rows.unread)
 		if err != nil {
 			unread[name] = err
 			continue

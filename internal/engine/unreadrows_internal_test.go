@@ -354,3 +354,92 @@ func TestAStartWhoseRegisterReadsAsksNothingMore(t *testing.T) {
 		t.Errorf("the premise: beside a row that can't be read a start asks the logs %d things and lists the register %d times", sent, lists)
 	}
 }
+
+// openersAsked counts how often a log is asked for its next record of a kind, which is how its openers are read.
+type openersAsked struct {
+	statelog.StandingLog
+	asked int
+}
+
+func (o *openersAsked) Next(ctx context.Context, filter string, from uint64) (uint64, bool, error) {
+	o.asked++
+	return o.StandingLog.Next(ctx, filter, from)
+}
+
+// WHO OPENED A LOG'S GENERATIONS IS READ AGAIN WHEN THE LOG CHANGED, AND ONLY THEN: a row can stay unreadable for good, and every
+// heartbeat goes by it. A beat beside such a row asks each log that claims identity where it ends and nothing more, and what a peer
+// opens between two beats counts at the second.
+//
+// Mutations: read it on every beat; never again; go by the log's end alone.
+func TestAHeartbeatBesideAnUnreadRowReadsALogsOpenersOnceUntilItChanges(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	e := n.start(t)
+	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	quietRetention(t, e)
+	running := s.Domain(worklet.Domain{}.Name())
+	readsOne(t, running)
+	conn := n.back.Queue.(interface{ Conn() *nats.Conn }).Conn()
+	// THE LEAST OF MANY, since the engine around it talks on the same connection.
+	least := func() uint64 {
+		sent := uint64(1 << 62)
+		for range 100 {
+			before := conn.Stats().OutMsgs
+			s.publishPositions(t.Context())
+			sent = min(sent, conn.Stats().OutMsgs-before)
+		}
+		return sent
+	}
+	claim := 0
+	for _, domain := range registeredDomains() {
+		if domain.ClaimsIdentity() {
+			claim++
+		}
+	}
+	reads := least()
+	unreadRow(t, n.back, "node-x", false)
+	if beside := least(); beside != reads+uint64(claim) {
+		t.Errorf("a heartbeat asks %d things where every row reads and %d beside one that doesn't, want one more for each of %d logs",
+			reads, beside, claim)
+	}
+
+	log := &openersAsked{StandingLog: running.standing()}
+	stats, err := running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	asks := func(what string, want bool) {
+		t.Helper()
+		before := log.asked
+		if _, err := s.openedBy(t.Context(), running.domain, log, stats, 0, []string{"node-x"}); err != nil {
+			t.Fatal(err)
+		}
+		if again := log.asked > before; again != want {
+			t.Errorf("%s the log's openers are read again: %v", what, again)
+		}
+	}
+	asks("with the log as it was", false)
+	for what, change := range map[string]func(){
+		"once it is another stream,":               func() { stats.CreatedAt = stats.CreatedAt.Add(time.Second) },
+		"once its first record is another,":        func() { stats.FirstSeq++ },
+		"once it ends elsewhere,":                  func() { stats.LastSeq++ },
+		"once it holds another number of records,": func() { stats.Messages++ },
+		"once it holds other bytes,":               func() { stats.Bytes++ },
+		"once its last record is another,":         func() { stats.LastStoredAt = stats.LastStoredAt.Add(time.Second) },
+	} {
+		change()
+		asks(what, true)
+	}
+
+	s.publishPositions(t.Context())
+	if err := running.runner.StreamIdentity(); err != nil {
+		t.Fatalf("the premise: before node-x opened anything the log is refused: %v", err)
+	}
+	opensNext(t, running)
+	s.publishPositions(t.Context())
+	if err := running.runner.StreamIdentity(); !errors.Is(err, statelog.ErrGenerationPassed) {
+		t.Errorf("node-x opened a generation between two heartbeats, and the log's refusal is %v, want one", err)
+	}
+}

@@ -4,10 +4,12 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A PEER'S ROW THAT CAN'T BE READ KEEPS NO NODE FROM STARTING. The register holds a row of every node that ever ran, so
@@ -182,26 +184,58 @@ func (s *stateLog) shownUnwritten(ctx context.Context, name string, err error) {
 	}
 }
 
+// openersRead is who opened a log's generations, by the log as it stood when that was read.
+type openersRead struct {
+	stood logStood
+	by    map[uint32]string
+}
+
+// logStood is what of a log's state says that nothing was written to it or taken from it since.
+type logStood struct {
+	created, stored              time.Time
+	first, last, messages, bytes uint64
+}
+
+func stoodAs(stats jetstream.LogStats) logStood {
+	return logStood{stats.CreatedAt.UTC(), stats.LastStoredAt.UTC(), stats.FirstSeq, stats.LastSeq, stats.Messages, stats.Bytes}
+}
+
 // openedBy is where nodes stand on domain's log by the generations past above that they opened, for nodes whose row can't
 // be read. ASKED OF THE LOG FOR THOSE ALONE: a register that reads costs a start nothing here.
-func openedBy(ctx context.Context, domain statelog.Domain, on statelog.StandingLog, stats jetstream.LogStats, above uint32,
+//
+// AND AGAIN ONLY ONCE THE LOG CHANGED, by stats: such a row may stay unreadable for good, and each heartbeat goes by it, on
+// every node. The beat reads that state once more for its verdicts, since a log's end counts there only as read after the
+// node's checkpoint: before it, a record landing between the two looks like one that the log lost.
+func (s *stateLog) openedBy(ctx context.Context, domain statelog.Domain, on statelog.StandingLog, stats jetstream.LogStats, above uint32,
 	nodes []string) ([]standsAt, error) {
 
 	if len(nodes) == 0 || !domain.ClaimsIdentity() {
 		return nil, nil
 	}
-	enc, err := generationEncoder(domain)
-	if err != nil {
-		return nil, err
-	}
-	openers, err := statelog.GenerationOpeners(ctx, domain, domain.Stream(), enc, on, above)
-	if err != nil {
-		return nil, fmt.Errorf("engine: read who opened the generations of %s, since the positions of %v can't be read: %w",
-			domain.Name(), nodes, err)
+	s.rowsRead.Lock()
+	read, was := s.openers[domain.Name()]
+	s.rowsRead.Unlock()
+	if stood := stoodAs(stats); !was || read.stood != stood {
+		enc, err := generationEncoder(domain)
+		if err != nil {
+			return nil, err
+		}
+		by, err := statelog.GenerationOpeners(ctx, domain, domain.Stream(), enc, on, 0)
+		if err != nil {
+			return nil, fmt.Errorf("engine: read who opened the generations of %s, since the positions row of %s can't be read: %w",
+				domain.Name(), words.Or(nodes), err)
+		}
+		read = openersRead{stood, by}
+		s.rowsRead.Lock()
+		if s.openers == nil {
+			s.openers = map[string]openersRead{}
+		}
+		s.openers[domain.Name()] = read
+		s.rowsRead.Unlock()
 	}
 	var out []standsAt
-	for generation, writer := range openers {
-		if slices.Contains(nodes, writer) {
+	for generation, writer := range read.by {
+		if generation > above && slices.Contains(nodes, writer) {
 			out = append(out, standsAt{writer, coord.DomainPosition{Generation: generation, StreamCreatedAt: stats.CreatedAt}, byRecord})
 		}
 	}

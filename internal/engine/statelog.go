@@ -262,11 +262,13 @@ type stateLog struct {
 
 	// lastRows is what each node's row last said, and unreadRows whose can't be read now, both as
 	// [stateLog.readRegister] last read them, and shown what the node's own database keeps of them
-	// ([stateLog.keepShown]), under rowsRead.
+	// ([stateLog.keepShown]), under rowsRead. openers is who opened each log's generations, as last
+	// read beside such a row ([stateLog.openedBy]), under it too.
 	rowsRead   sync.Mutex
 	lastRows   map[string]coord.NodePositions
 	unreadRows []string
 	shown      map[shownOn]statelog.PeerShown
+	openers    map[string]openersRead
 
 	// readKept is whether either database still said, as this node started, that it had read any log
 	// ([stateLog.keptRead]). Written once, before the logs start.
