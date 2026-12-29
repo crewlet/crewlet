@@ -17,6 +17,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/jsapi"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // passOver is one pass over LOG's subjects under filters, each delivery as
@@ -263,8 +264,8 @@ func TestAPassTwoServersAnswerIsTheLeadersOrLost(t *testing.T) {
 // that was removed, one of a stream that holds nothing and one whose answer does not come leave
 // the index as it is, with no subject.
 //
-// Mutation: in IndexAndNewest wait for it as long as the caller has; in newestSubject ask for its
-// value too, or from the stream's beginning.
+// Mutation: in IndexAndNewest wait for it until its own term runs out; in newestSubject ask for
+// its value too, or from the stream's beginning.
 func TestTheNewestMessageIsAskedForBesideTheIndex(t *testing.T) {
 	t.Parallel()
 	srv, js := leaderServerFor(t)
@@ -290,7 +291,20 @@ func TestTheNewestMessageIsAskedForBesideTheIndex(t *testing.T) {
 		}
 	}
 	held := jsapitest.Hold(t, srv, jsapitest.ConsumerCreate("LOG"))
-	index("no answer for it", "")
+	// Waited out, a request nobody answers takes its whole term every time, whatever the machine.
+	// So one index that comes sooner shows that none waits for it.
+	sooner := false
+	for range 10 {
+		began := time.Now()
+		index("no answer for it", "")
+		//fixedwait:measure a slow machine only makes one more attempt
+		if sooner = time.Since(began) < jsprovision.ReadTerm; sooner {
+			break
+		}
+	}
+	if !sooner {
+		t.Errorf("the index came each time only once the request beside it had run out of its %v", jsprovision.ReadTerm)
+	}
 	asked, err := held.Next(t.Context())
 	if err != nil {
 		t.Fatal(err)
