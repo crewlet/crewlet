@@ -224,7 +224,7 @@ func (w *writing) unasked() (email.Standing, error) {
 			return s, err
 		}
 	}
-	r := Row{Message: email.Message{ID: w.d.ID, Thread: w.d.ID, Kind: email.KindColleague, Subject: w.d.Subject}}
+	r := Row{Message: email.Message{ID: w.d.ID, Thread: w.d.ID, Kind: email.KindColleague, Subject: w.d.Subject, For: w.d.For}}
 	w.party(&r, to)
 	before := Pick{Column: ColumnWriter, Key: r.Keys.Writer, States: []email.State{email.StateRewrite}}
 	if to.Who == email.WhoOutsider {
@@ -237,6 +237,7 @@ func (w *writing) unasked() (email.Standing, error) {
 	for _, o := range rows {
 		if o.State == email.StateRewrite && o.Keys.Agent == w.d.Agent && replaces(r, o) {
 			w.party(&o, to)
+			o.For = w.d.For // who asked for these words, and maybe not for the first ones
 			return w.save(o)
 		}
 	}
