@@ -25,7 +25,7 @@ integrations:
   ssh:
     enabled: ON
     provisioning: {certificate_authority: "${SSH_CERTIFICATE_AUTHORITY}"}
-    hosts: [{id: web-1, address: web-1.example.com, host_keys: ["HOSTKEY"]}]
+    hosts: [{id: web-1, address: web-1.example.com, host_keys: ["HOSTKEY"], users: {read: crewlet-read}}]
 roles:
   - {name: CTO, handle: cto, llm: zulu}
 `)))

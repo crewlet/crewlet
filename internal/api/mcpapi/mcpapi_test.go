@@ -323,7 +323,7 @@ func detailSurface(t *testing.T) *mcpapi.Service {
 
 // ONE SERVER'S DETAIL IS EVERYBODY'S IN TWO READINGS, AND SAYS WHY IT CANNOT
 // ANSWER: an admin reads it whole, a member holding every app reads a member's
-// reading with no launch line, failure sentence, bound key, box or warning, a
+// reading with no launch line, failure sentence, box or warning, a
 // server nobody configures, reports or lists is 404, and a node that could not
 // read the fleet's listings answers 503 with the wait to retry after, never an
 // empty server. The catalogue lives outside the servers' namespace, so a
@@ -353,12 +353,9 @@ func TestAServersDetailIsEverybodysInTwoReadingsAndSaysWhyItCannotAnswer(t *test
 	holdKeys(t, "a node asked", body["instance_nodes"].([]any)[0].(map[string]any),
 		"node", "answered", "reason", "count")
 	resolved := body["resolved"].(map[string]any)
-	holdKeys(t, "the resolved facts", resolved, "auth", "runs_on", "timeouts", "binding", "box_seats", "warnings")
+	holdKeys(t, "the resolved facts", resolved, "auth", "runs_on", "timeouts", "box_seats", "warnings")
 	holdKeys(t, "the timeouts", resolved["timeouts"].(map[string]any),
 		"startup_seconds", "request_seconds", "startup_default", "request_default")
-	binding := resolved["binding"].(map[string]any)
-	holdKeys(t, "the binding", binding, "vendor", "by", "keys")
-	holdKeys(t, "a bound key", binding["keys"].([]any)[0].(map[string]any), "field", "key")
 	holdKeys(t, "a box seat", resolved["box_seats"].([]any)[0].(map[string]any), "seat", "cell")
 	holdKeys(t, "a warning", resolved["warnings"].([]any)[0].(map[string]any), "seat", "message")
 	tool := body["tools"].([]any)[0].(map[string]any)
@@ -418,8 +415,7 @@ func TestAServersDetailIsEverybodysInTwoReadingsAndSaysWhyItCannotAnswer(t *test
 	holdKeys(t, "a member's node asked", member["instance_nodes"].([]any)[0].(map[string]any),
 		"node", "answered", "count")
 	held = member["resolved"].(map[string]any)
-	holdKeys(t, "a member's resolved facts", held, "auth", "runs_on", "timeouts", "binding")
-	holdKeys(t, "a member's binding", held["binding"].(map[string]any), "vendor", "by")
+	holdKeys(t, "a member's resolved facts", held, "auth", "runs_on", "timeouts")
 	if code, body := get(t, svc, caller(iam.GrantAdmin), "/mcp-servers/nothing"); code != http.StatusNotFound ||
 		body["error"] != "not_found" {
 		t.Errorf("an unknown server answered %d %v", code, body)
