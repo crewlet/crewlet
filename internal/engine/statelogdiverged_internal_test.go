@@ -477,3 +477,154 @@ func TestAWriteAtZeroComparesTheRecordAtTheCheckpoint(t *testing.T) {
 		})
 	}
 }
+
+// answersAt is a log whose broker gives the next record seq, a copy of an earlier one where duplicate is set.
+type answersAt struct {
+	statelog.Appender
+	seq       uint64
+	duplicate bool
+}
+
+func (a answersAt) Append(context.Context, string, string, *uint64, []byte) (uint64, bool, error) {
+	return a.seq, a.duplicate, nil
+}
+
+// WHERE THE BROKER PUTS THIS NODE'S OWN RECORD SAYS WHERE THE LOG ENDED. At or below what its rows had read, they aren't this
+// log's, and the next write is refused with no heartbeat in between.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutations: ask only for a place below the checkpoint; take a collapsed copy's place for the log's end.
+func TestAnAppendAtOrBelowTheCheckpointStopsTheNextWrite(t *testing.T) {
+	logs := captureLogs(t)
+	entry, ok := registrationFor(worklet.Domain{}.Name())
+	if !ok {
+		t.Fatal("the register has no tracker domain")
+	}
+	const checkpoint = 7
+	for name, c := range map[string]struct {
+		seq       uint64
+		duplicate bool
+		refused   bool
+	}{
+		"right past it":               {seq: checkpoint + 1},
+		"exactly at it":               {seq: checkpoint, refused: true},
+		"below it":                    {seq: checkpoint - 3, refused: true},
+		"a copy of an earlier record": {seq: checkpoint - 3, duplicate: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := seamsStateLog(t)
+			s.nodeID = "node-" + strings.ReplaceAll(name, " ", "-")
+			deps := seamsRunnerDeps(t, s, entry)
+			deps.Checkpoint = statelog.Position{Stream: seamsSpec(entry).Name, Generation: 1, Seq: checkpoint}
+			runner, err := statelog.NewRunner(deps)
+			if err != nil {
+				t.Fatalf("build the runner: %v", err)
+			}
+			watched := s.watchesEnd(answersAt{seq: c.seq, duplicate: c.duplicate}, entry.Domain.Name(), runner)
+			if err := runner.StreamIdentity(); err != nil {
+				t.Fatalf("before the append the runner refuses: %v", err)
+			}
+			if seq, duplicate, err := watched.Append(t.Context(), "subject", "op", nil, nil); seq != c.seq || duplicate != c.duplicate || err != nil {
+				t.Fatalf("the append is answered %d, %v, %v, want the broker's own %d, %v", seq, duplicate, err, c.seq, c.duplicate)
+			}
+			if got := runner.StreamIdentity(); errors.Is(got, statelog.ErrAheadOfLog) != c.refused || (got != nil) != c.refused {
+				t.Errorf("the next write is told %v, want it refused: %v", got, c.refused)
+			}
+			said := false
+			for _, line := range logs.records(t) {
+				said = said || line["msg"] == "statelog_ahead_of_log" && line["node"] == s.nodeID
+			}
+			if said != c.refused {
+				t.Errorf("statelog_ahead_of_log was logged: %v, want %v", said, c.refused)
+			}
+		})
+	}
+}
+
+// appliesMeanwhile is a log on which applied runs between the append and its answer.
+type appliesMeanwhile struct {
+	statelog.Appender
+	applied func()
+}
+
+func (a appliesMeanwhile) Append(ctx context.Context, subject, msgID string, expect *uint64, body []byte) (uint64, bool, error) {
+	seq, duplicate, err := a.Appender.Append(ctx, subject, msgID, expect, body)
+	a.applied()
+	return seq, duplicate, err
+}
+
+// THE ROWS ARE READ BEFORE THE APPEND. This node's own applier can have the new record before the broker's answer is here, and
+// a healthy node would take its log for one that went back. What stood before a reanchor says nothing of the rows since.
+//
+// Mutation: read where the rows stand once the answer is here.
+func TestAnAppendAppliedBeforeItsAnswerStopsNothing(t *testing.T) {
+	t.Parallel()
+	entry, ok := registrationFor(worklet.Domain{}.Name())
+	if !ok {
+		t.Fatal("the register has no tracker domain")
+	}
+	at := func(generation uint32, seq uint64) statelog.Position {
+		return statelog.Position{Stream: seamsSpec(entry).Name, Generation: generation, Seq: seq}
+	}
+	for name, c := range map[string]struct{ before, after statelog.Position }{
+		"applied meanwhile":     {before: at(1, 7), after: at(1, 8)},
+		"re-anchored meanwhile": {before: at(1, 9), after: at(2, 8)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := seamsStateLog(t)
+			deps := seamsRunnerDeps(t, s, entry)
+			deps.Checkpoint = c.after
+			runner, err := statelog.NewRunner(deps)
+			if err != nil {
+				t.Fatalf("build the runner: %v", err)
+			}
+			stands := statelog.Stance{At: c.before}
+			watched := endWatcher{
+				Appender: appliesMeanwhile{Appender: answersAt{seq: 8}, applied: func() { stands = runner.Stance() }},
+				stands:   func() statelog.Stance { return stands },
+				past:     func(_ context.Context, at statelog.Stance, last uint64) { runner.ObserveEnd(at, last) },
+			}
+			if _, _, err := watched.Append(t.Context(), "subject", "op", nil, nil); err != nil {
+				t.Fatalf("append: %v", err)
+			}
+			if err := runner.StreamIdentity(); err != nil {
+				t.Errorf("the next write is refused: %v", err)
+			}
+		})
+	}
+}
+
+// EVERY WRITE OF THE ENGINE'S PUBLISHER IS WATCHED THAT WAY: an eviction that the broker puts at the first place of a log these
+// rows have read past is logged as the log's end going back. By the line, since the next heartbeat reads the real end again.
+//
+// NOT PARALLEL: it swaps the process-wide logger.
+//
+// Mutation: hand the publisher the log itself.
+func TestTheEnginesPublisherWatchesWhereItsRecordsLand(t *testing.T) {
+	logs := captureLogs(t)
+	e, _ := aRunningNode(t)
+	s := e.core.Load().log
+	running := s.Domain(worklet.Domain{}.Name())
+	mustEvict(t, e, "one that these rows have read", "op-evict-x", "node-x")
+	if at := running.runner.Committed(); at.Seq < 2 {
+		t.Fatalf("the rows stand at %s, want them past the first record", at)
+	}
+	pub, _, err := s.publisherOver(running.domain, running.spec, answersAt{Appender: running.log, seq: 1}, running.log,
+		running.runner, running.reserve)
+	if err != nil {
+		t.Fatalf("a publisher over a log that went back: %v", err)
+	}
+	gate, err := gateLogFor(s, running, pub)
+	if err != nil {
+		t.Fatalf("the gate's writer: %v", err)
+	}
+	res, err := gate.write(t.Context(), gateOperator, statelog.NewOpID(time.Now(), "evict-y"), "node-y", false)
+	for _, line := range logs.records(t) {
+		if line["msg"] == "statelog_ahead_of_log" && line["domain"] == running.domain.Name() && line["last_seq"] == float64(0) {
+			return
+		}
+	}
+	t.Errorf("a record put at 1 below rows past it was answered %+v, %v, and nothing says that the log went back", res, err)
+}

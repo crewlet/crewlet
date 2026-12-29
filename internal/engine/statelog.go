@@ -1322,7 +1322,8 @@ func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
 	deps := statelog.Deps{
 		// Every append is signed (ADR-0031): every applier refuses a record
 		// that is not a frame this deployment's keyring opens.
-		Domain: domain, Spec: spec, Log: publishTo, Signer: signer,
+		Domain: domain, Spec: spec, Signer: signer,
+		Log:    s.watchesEnd(publishTo, domain.Name(), runner),
 		Waiter: runner, NodeID: s.nodeID,
 		// The same log read by position through its verifier: decoding the
 		// raw frame would read every record as nobody's.
@@ -1355,6 +1356,33 @@ func (s *stateLog) publisherFrom(entry registration, spec statelog.StreamSpec,
 		return nil, nil, fmt.Errorf("engine: build %s's write authority: %w", domain.Name(), err)
 	}
 	return publisher, seams.Evicted, nil
+}
+
+// endWatcher takes the broker's answer to this node's own append for a reading of the log's end. A NEW record's sequence is one
+// past where the log ended, so one at or below what these rows had read before shows that they aren't this log's, without
+// another read. Every later write is refused then, until a heartbeat has looked: whether the log was restored or built again
+// this can't tell. It shows nothing once others wrote the log past these rows ([statelog.Runner.VerifyCheckpoint] does).
+type endWatcher struct {
+	statelog.Appender
+	stands func() statelog.Stance
+	past   func(ctx context.Context, at statelog.Stance, last uint64)
+}
+
+// watchesEnd is domain's log for its publisher, whose answers runner is told of.
+func (s *stateLog) watchesEnd(log statelog.Appender, domain string, runner *statelog.Runner) statelog.Appender {
+	return endWatcher{Appender: log, stands: runner.Stance, past: func(ctx context.Context, at statelog.Stance, last uint64) {
+		s.observeEnd(ctx, domain, runner, at, last)
+	}}
+}
+
+// Append is the log's own. A collapsed duplicate says where an EARLIER record stands, so it is no reading.
+func (w endWatcher) Append(ctx context.Context, subject, msgID string, expect *uint64, body []byte) (uint64, bool, error) {
+	before := w.stands()
+	seq, duplicate, err := w.Appender.Append(ctx, subject, msgID, expect, body)
+	if err == nil && !duplicate && seq > 0 && seq <= max(before.At.Seq, before.Opener.Seq) {
+		w.past(context.WithoutCancel(ctx), before, seq-1)
+	}
+	return seq, duplicate, err
 }
 
 // barrierEncoder is how a domain writes the framework's barrier as a record on
