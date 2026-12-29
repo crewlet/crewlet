@@ -136,17 +136,20 @@ var rowRefusals = []rowRefusal{
 // besidePeer is a node with a peer whose row shows what a case says.
 type besidePeer struct {
 	*rejoinNode
-	t       *testing.T
-	refusal rowRefusal
-	table   *shownTable
-	e       *Engine
-	level   coord.DomainPosition
+	t        *testing.T
+	refusal  rowRefusal
+	table    *shownTable
+	register *awayRegister
+	e        *Engine
+	level    coord.DomainPosition
 }
 
 func startsBesideAPeer(t *testing.T, r rowRefusal) *besidePeer {
 	t.Helper()
 	p := &besidePeer{t: t, refusal: r, table: &shownTable{}}
 	p.rejoinNode = openRejoinNodeOver(t, p.table.wrap)
+	p.register = &awayRegister{sharedFleet: p.back.Fleet}
+	p.back.Fleet = p.register // before the start: the node's own loops read the field from then on
 	p.starts()
 	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, p.e))
 	row, _, err := p.back.Fleet.PositionsOf(t.Context(), p.e.id)
@@ -502,10 +505,17 @@ func TestAReadmissionOutdatesWhatARowSaidBeforeIt(t *testing.T) {
 	}
 }
 
-// awayRegister doesn't answer for node-x alone while it is away.
+// awayRegister doesn't answer for node-x alone while it is away, and lists nobody's rows while it is unlisted.
 type awayRegister struct {
 	sharedFleet
-	away atomic.Bool
+	away, unlisted atomic.Bool
+}
+
+func (r *awayRegister) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
+	if r.unlisted.Load() {
+		return nil, nil, errors.New("the register can't be listed")
+	}
+	return r.sharedFleet.ReadablePositions(ctx)
 }
 
 func (r *awayRegister) PositionsOf(ctx context.Context, node string) (coord.NodePositions, bool, error) {
@@ -564,8 +574,6 @@ func TestAReadmissionTakesNothingBackThatStillHolds(t *testing.T) {
 	t.Run("the register was away at the readmission", func(t *testing.T) {
 		t.Parallel()
 		p := startsBesideAPeer(t, rowRefusals[0])
-		register := &awayRegister{sharedFleet: p.back.Fleet}
-		p.back.Fleet = register
 		p.says("node-x", true)
 		p.beats()
 		evictsX(t, p.e)
@@ -573,9 +581,9 @@ func TestAReadmissionTakesNothingBackThatStillHolds(t *testing.T) {
 		p.refuses("started once it is evicted", false)
 		p.readsOn()
 		p.says("node-x", false)
-		register.away.Store(true)
+		p.register.away.Store(true)
 		readmitsX(t, p.e)
-		register.away.Store(false)
+		p.register.away.Store(false)
 		unreadRow(t, p.back, "node-x", true)
 		for _, when := range []string{"by a readmission that doesn't say where it stood", "and started again"} {
 			p.beats()

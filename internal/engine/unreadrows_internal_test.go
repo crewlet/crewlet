@@ -420,9 +420,6 @@ func TestALogThatSaysNoReadmissionIsSaidOnceUntilThatChanges(t *testing.T) {
 func TestABeatWithoutTheRegisterForgetsNoSilentLog(t *testing.T) {
 	t.Parallel()
 	p := startsBesideAPeer(t, rowRefusals[0])
-	register := &refusingPositions{fleetRegister: p.back.Fleet}
-	p.back.Fleet = register
-	p.starts()
 	unreadRow(t, p.back, "node-x", false)
 	s := p.e.core.Load().log
 	silent := func() int {
@@ -431,7 +428,7 @@ func TestABeatWithoutTheRegisterForgetsNoSilentLog(t *testing.T) {
 		return len(s.silentOn)
 	}
 	s.publishing.Lock() // no beat of the node's own is under way, which had read the register before
-	register.armed.Store(true)
+	p.register.unlisted.Store(true)
 	s.rowsRead.Lock()
 	s.silentOn = map[string][]string{worklet.Domain{}.Name(): {"node-x"}}
 	s.rowsRead.Unlock()
@@ -440,7 +437,7 @@ func TestABeatWithoutTheRegisterForgetsNoSilentLog(t *testing.T) {
 	if silent() != 1 {
 		t.Error("a beat that couldn't read the register forgot that a log was silent")
 	}
-	register.armed.Store(false)
+	p.register.unlisted.Store(false)
 	p.beats()
 	if silent() != 0 {
 		t.Error("every log answers, and the node still takes one for silent")
