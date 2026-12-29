@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/crewlet/crewlet/internal/gitlet/gitproc/gittest"
 	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness/harnessprofile"
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -110,16 +111,16 @@ func TestAnAntigravityCheckpointIsChargedOnceAndIsNoStep(t *testing.T) {
 	}
 }
 
-// A REFUSED TOOL THAT RAN FAILS THE RUN AT ITS FIRST STEP PAST ITS START: the
-// hook's refusal is the ERROR written right after the start (measured), so a
-// DONE, another step, or the result in its place means the hook failed open,
-// and the watch's own line says the same. The script's watch reads the same
-// lines and stops the harness on each (TestTheWatchStopsARefusedToolThatRan).
-// A web search, and a command the agent manages itself, fail no run: only the
-// watch says that a run denied the web made one.
+// A REFUSED TOOL THAT RAN FAILS THE RUN AT ITS FIRST STEP PAST ITS START: the hook's refusal
+// is the ERROR written right after the start (measured), so a DONE, another step, or the
+// result in its place means the hook failed open, and the watch's own line says the same
+// (TestTheWatchStopsARefusedToolThatRan). The run's stop and a sub-agent's step are neither.
+// A web search, a sub-agent, a timer and a command the agent manages itself fail no run:
+// only the watch says that a run denied the web made a search.
 //
-// Mutations, each red: count only a DONE; take any ERROR as the refusal; refuse
-// search_web or manage_task in every run.
+// Mutations, each red: count only a DONE; take any ERROR as the refusal, or the stop, or a
+// sub-agent's step, as the next one; refuse search_web, invoke_subagent, schedule or
+// manage_task in every run.
 func TestARefusedToolThatRanFailsTheRun(t *testing.T) {
 	t.Parallel()
 	const init = `{"event":"init","conversation_id":"c1","init":{"tools":[]}}`
@@ -130,7 +131,10 @@ func TestARefusedToolThatRanFailsTheRun(t *testing.T) {
 	}
 	const response = `{"event":"step_update","step_update":{"step_index":9,"state":"DONE","step_type":"agent_response","text_delta":"done"}}`
 	const result = `{"event":"result","result":{"conversation_id":"c1","status":"SUCCESS","response":"done"}}`
-	const every, web = "a tool every run is refused", "its model's entry denies the web"
+	const stopped = `{"event":"result","result":{"conversation_id":"c1","status":"ERROR","error":"interrupted","finished_reason":"interrupted"}}`
+	const subs = `{"event":"crewlet.step","step_update":{"conversation_id":"s1","step_index":1,"state":"DONE","step_type":"agent_response"}}`
+	const over = `{"event":"crewlet.over","stopped":true}`
+	const every, web, silent = "a tool every run is refused", "its model's entry denies the web", "produced no answer"
 	ran := func(kind, tool string) []string {
 		return []string{step(2, "ACTIVE", kind, tool), step(2, "DONE", kind, tool), response, result}
 	}
@@ -138,17 +142,23 @@ func TestARefusedToolThatRanFailsTheRun(t *testing.T) {
 		lines []string
 		says  string
 	}{
-		"refused": {[]string{step(2, "ACTIVE", "tool", "schedule"), step(2, "ERROR", "tool", "schedule"),
+		"refused": {[]string{step(2, "ACTIVE", "tool", "run_workflow"), step(2, "ERROR", "tool", "run_workflow"),
 			response, result}, ""},
-		"another tool's error": {[]string{step(2, "ACTIVE", "tool", "schedule"), step(3, "ERROR", "tool", "read_file"),
+		"another tool's error": {[]string{step(2, "ACTIVE", "tool", "run_workflow"), step(3, "ERROR", "tool", "read_file"),
 			response, result}, every},
-		"done":                 {ran("subagent", "invoke_subagent"), every},
-		"never ending":         {[]string{step(2, "ACTIVE", "tool", "schedule"), response, result}, every},
-		"to the result":        {[]string{step(2, "ACTIVE", "tool", "swarm"), result}, every},
-		"the watch":            {[]string{response, `{"event":"crewlet_denied","tool":"schedule"}`}, every},
+		"done":                {ran("subagent", "swarm"), every},
+		"never ending":        {[]string{step(2, "ACTIVE", "tool", "run_workflow"), response, result}, every},
+		"to the result":       {[]string{step(2, "ACTIVE", "tool", "swarm"), result}, every},
+		"stopped as it began": {[]string{step(2, "ACTIVE", "tool", "swarm"), stopped, over}, silent},
+		"a sub-agent's next":  {[]string{step(2, "ACTIVE", "tool", "swarm"), stopped, subs, over}, silent},
+		"its own next, late": {[]string{step(2, "ACTIVE", "tool", "run_workflow"), stopped,
+			strings.Replace(step(3, "DONE", "agent_response", ""), "step_update", agyStepEvent, 1), over}, every},
+		"the watch":            {[]string{response, `{"event":"crewlet_denied","tool":"run_workflow"}`}, every},
 		"a web search":         {ran("tool", "search_web"), ""},
 		"one its entry denies": {[]string{response, `{"event":"crewlet_denied","tool":"search_web"}`}, web},
 		"its own command":      {ran("tool", "manage_task"), ""},
+		"a sub-agent":          {ran("subagent", "invoke_subagent"), ""},
+		"a timer":              {ran("tool", "schedule"), ""},
 		"an allowed one":       {ran("tool", "read_file"), ""},
 	} {
 		res := AntigravityCLI{}.Parse([]byte(init + "\n" + strings.Join(tc.lines, "\n") + "\n"))
@@ -159,9 +169,9 @@ func TestARefusedToolThatRanFailsTheRun(t *testing.T) {
 }
 
 // THE WATCH STOPS A REFUSED TOOL THAT RAN, as the decoder reads one, and
-// leaves a refusal and an allowed tool alone, a web search among them but in a
-// run denied the web: the box's own sed and awk read the stream the harness is
-// writing, its last line held back as maybe partial.
+// leaves a refusal and an allowed tool alone, a sub-agent among them, and a web
+// search but in a run denied the web: the box's own sed and awk read the stream
+// the harness is writing, its last line held back as maybe partial.
 //
 // Mutations, each red: read the last line; take any next line as the refusal;
 // watch for a search in every run, or in none.
@@ -170,8 +180,8 @@ func TestTheWatchStopsARefusedToolThatRan(t *testing.T) {
 	for _, tool := range []string{"sed", "awk", "sleep"} {
 		prereqtest.OnPath(t, tool, "the case runs the run's watch", "install "+tool)
 	}
-	const active = `{"event":"step_update","step_update":{"conversation_id":"c1","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"schedule"}}`
-	searched := []string{strings.NewReplacer("schedule", "search_web", "ACTIVE", "DONE").Replace(active), "{}"}
+	const active = `{"event":"step_update","step_update":{"conversation_id":"c1","step_index":2,"state":"ACTIVE","step_type":"tool","tool_name":"run_workflow"}}`
+	searched := []string{strings.NewReplacer("run_workflow", "search_web", "ACTIVE", "DONE").Replace(active), "{}"}
 	for name, tc := range map[string]struct {
 		lines     []string
 		webDenied bool
@@ -179,12 +189,14 @@ func TestTheWatchStopsARefusedToolThatRan(t *testing.T) {
 	}{
 		"refused": {lines: []string{active, strings.Replace(active, "ACTIVE", "ERROR", 1), "{}"}},
 		"ran on": {lines: []string{active, `{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response"}}`, "{}"},
-			denied: "schedule"},
-		"done": {lines: []string{strings.NewReplacer("schedule", "invoke_subagent", "ACTIVE", "DONE", `"tool"`, `"subagent"`).Replace(active),
-			"{}"}, denied: "invoke_subagent"},
+			denied: "run_workflow"},
+		"done": {lines: []string{strings.NewReplacer("run_workflow", "swarm", "ACTIVE", "DONE", `"tool"`, `"subagent"`).Replace(active),
+			"{}"}, denied: "swarm"},
+		"a sub-agent": {lines: []string{strings.NewReplacer("run_workflow", "invoke_subagent", "ACTIVE", "DONE", `"tool"`, `"subagent"`).Replace(active),
+			"{}"}},
 		"a web search":         {lines: searched},
 		"one its entry denies": {lines: searched, webDenied: true, denied: "search_web"},
-		"allowed":              {lines: []string{strings.Replace(active, "schedule", "read_file", 1), "{}", "{}"}},
+		"allowed":              {lines: []string{strings.Replace(active, "run_workflow", "read_file", 1), "{}", "{}"}},
 		"partial last":         {lines: []string{active, `{"event":"step_upd`}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -266,28 +278,21 @@ func TestAnAntigravityTakeIsHeldOnceAResponseFollowsIt(t *testing.T) {
 	}
 }
 
-// THE HOOKS DENY EXACTLY THE REFUSED TOOLS, search_web among them only where
-// the run's entry denies the web, under the run's own hook name, and run the
-// note helper: the cap's and the notes' hook where the run has either, the clone
-// hook always; a capped run's records each request it sends where its live
-// count reads them ([Paths.AgyFired]).
+// agyBuiltins is every tool agy's own agent has (measured on 1.5.30 and 1.6.4).
+var agyBuiltins = []string{"ask_question", "call_mcp_tool", "define_subagent", "edit_file", "invoke_subagent", "list_resources",
+	"manage_subagents", "manage_task", "read_file", "read_resource", "run_command", "run_workflow", "schedule", agyWebSearch,
+	"send_message", "swarm", "update_steps", "write_file"}
+
+// A RUN HAS EVERY TOOL OF ITS HARNESS'S BUT THE FEW REFUSED BY NAME: what waits on a person
+// at its terminal, what starts a workflow, and its web search where its entry denies the
+// web. One no list of ours knows is the run's, as a later release's would be.
 //
-// Mutations, each red: an unanchored matcher; a search refused in every run, or
-// in none; the cap hook without a cap; no record of requests sent, or one on an
-// uncapped run.
-func TestAntigravityHooksDenyTheRefusedToolsAlone(t *testing.T) {
+// Mutations, each red: an unanchored matcher; a sub-agent's tool, a timer or an unknown one
+// refused; a search refused in every run, or in none.
+func TestAnAntigravityRunIsRefusedAFewToolsByName(t *testing.T) {
 	t.Parallel()
-	paths := Paths{Home: "/home/agent"}
-	for name, tc := range map[string]struct {
-		req   sandbox.RunRequest
-		notes bool
-	}{
-		"bare":       {},
-		"capped":     {req: sandbox.RunRequest{Limits: sandbox.Limits{MaxTurns: 7}}},
-		"notes":      {notes: true},
-		"web denied": {req: sandbox.RunRequest{WebDenied: true}},
-	} {
-		raw, err := agyHooks(paths, "crewlet_ab12", tc.req.WebDenied, tc.req.Limits.MaxTurns, tc.notes, false)
+	for _, webDenied := range []bool{false, true} {
+		raw, err := agyHooks(Paths{Home: "/home/agent"}, "crewlet_ab12", webDenied, 0, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -295,44 +300,66 @@ func TestAntigravityHooksDenyTheRefusedToolsAlone(t *testing.T) {
 			PreToolUse []struct {
 				Matcher string `json:"matcher"`
 			}
-			PreInvocation []struct {
-				Command string `json:"command"`
+		}
+		if err = json.Unmarshal(raw, &hooks); err != nil {
+			t.Fatal(err)
+		}
+		refused := []string{"ask_question", "run_workflow", "swarm"}
+		if webDenied {
+			refused = append(refused, agyWebSearch)
+		}
+		for _, tool := range append(slices.Clone(agyBuiltins), "a_later_releases", "xswarm", "swarms") {
+			denies := 0
+			for _, g := range hooks["crewlet_ab12"].PreToolUse {
+				if regexp.MustCompile(g.Matcher).MatchString(tool) {
+					denies++
+				}
 			}
-			Stop []struct {
-				Command string `json:"command"`
+			if want := map[bool]int{true: 1}[slices.Contains(refused, tool)]; denies != want {
+				t.Errorf("web denied %v: %d hooks deny %s, want %d", webDenied, denies, tool, want)
 			}
+		}
+	}
+}
+
+// EVERY RUN'S HOOKS KEEP WHAT ITS AGENTS DO, capped, held or neither, since its script ends
+// it by that: the note helper's at each request and at each rest, told the run's cap, its
+// config and state, and the engine's end. A checkout made meanwhile is looked for at each
+// request.
+//
+// Mutations, each red: leave the hooks to a run that is capped or held; hold requests to
+// another cap; hand either hook no state.
+func TestEveryAntigravityRunsHooksKeepWhatItsAgentsDo(t *testing.T) {
+	t.Parallel()
+	paths := Paths{Home: "/home/agent"}
+	for name, tc := range map[string]struct {
+		cap  int
+		hold bool
+	}{"bare": {}, "capped": {cap: 7}, "held": {hold: true}, "both": {7, true}} {
+		raw, err := agyHooks(paths, "crewlet_ab12", false, tc.cap, tc.hold)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var hooks map[string]struct {
+			PreInvocation, Stop []struct{ Command string }
 		}
 		if err = json.Unmarshal(raw, &hooks); err != nil || len(hooks) != 1 {
 			t.Fatalf("%s: %s (%v)", name, raw, err)
 		}
 		h := hooks["crewlet_ab12"]
-		for _, tool := range append(slices.Clone(agyDenied), "search_web", "manage_task", "read_file", "call_mcp_tool", "xschedule") {
-			denies := 0
-			for _, g := range h.PreToolUse {
-				if regexp.MustCompile(g.Matcher).MatchString(tool) {
-					denies++
-				}
-			}
-			want := 0
-			if slices.Contains(agyDenied, tool) || tool == "search_web" && tc.req.WebDenied {
-				want = 1
-			}
-			if denies != want {
-				t.Errorf("%s: %d hooks deny %s, want %d", name, denies, tool, want)
-			}
+		if len(h.PreInvocation) != 2 || len(h.Stop) != 1 || !strings.Contains(h.PreInvocation[1].Command, "'agy-nested'") {
+			t.Fatalf("%s: PreInvocation %v, Stop %v", name, h.PreInvocation, h.Stop)
 		}
-		capHook := 0
-		for _, c := range h.PreInvocation {
-			if strings.Contains(c.Command, "agy-hook") {
-				capHook++
-				if fired := strings.Contains(c.Command, " -fired '"+paths.AgyFired()+"'"); fired != (tc.req.Limits.MaxTurns > 0) {
-					t.Errorf("%s: the cap hook records the requests sent: %v", name, fired)
+		for what, command := range map[string]string{"request": h.PreInvocation[0].Command, "rest": h.Stop[0].Command} {
+			for _, want := range []string{"'-adapter' 'agy-hook' ", "'-config' '" + paths.AgyTakeConfig() + "'",
+				"'-state' '" + paths.AgyState() + "'", "'-step-cap' '" + strconv.Itoa(tc.cap) + "'", "'-ended' '" + paths.HoldEnded() + "'"} {
+				if !strings.Contains(command+" ", want) {
+					t.Errorf("%s: the hook of a %s lacks %s: %s", name, what, want, command)
 				}
 			}
 		}
-		if len(h.PreInvocation) == 0 || len(h.Stop) != 1 || strings.Contains(h.Stop[0].Command, "agy-hook") != tc.notes ||
-			(capHook > 0) != (tc.notes || tc.req.Limits.MaxTurns > 0) {
-			t.Errorf("%s: PreInvocation %v, Stop %v", name, h.PreInvocation, h.Stop)
+		if asks := strings.Contains(h.Stop[0].Command, paths.HoldURL()); asks != tc.hold {
+			t.Errorf("%s: the hook of a rest asks the engine: %v", name, asks)
 		}
 	}
 }
@@ -363,7 +390,7 @@ func TestEveryAntigravityStartRunsInTheSameDirectoryStagedAfresh(t *testing.T) {
 	start := func() string {
 		t.Helper()
 		cmd := exec.CommandContext(t.Context(), "sh", "-c",
-			"st="+shellword.Quote(st)+"\n"+agyRunDir()+`trap - EXIT; printf '%s' "$rd"`)
+			"st="+shellword.Quote(st)+"\n"+agyRunDir(Paths{Home: tmp})+`trap - EXIT; printf '%s' "$rd"`)
 		cmd.Env = append(os.Environ(), "TMPDIR="+tmp)
 		out, err := cmd.Output()
 		if err != nil {
@@ -387,15 +414,76 @@ func TestEveryAntigravityStartRunsInTheSameDirectoryStagedAfresh(t *testing.T) {
 	}
 }
 
+// A RUN DIRECTORY IS A REPOSITORY OF ITS OWN WHOSE EVERY FILE A WORKTREE TAKES ALONG: one
+// commit, nothing ignored, whatever the box's git ignores and whichever repository its
+// environment names, so a sub-agent in a branched workspace works under the run's hooks.
+// A box with no git, or one that fails, takes the `.git` file that ends agy's walk.
+//
+// Mutations, each red: ignore what the home's git does; commit where the environment points;
+// commit nothing; refuse a box with no git its run, or leave it no `.git`.
+func TestAnAntigravityRunDirectoryIsARepositoryOfItsOwn(t *testing.T) {
+	t.Parallel()
+	git := gittest.Require(t)
+	home, st, other := t.TempDir(), t.TempDir(), t.TempDir()
+	staged := []string{".agents/hooks.json", "AGENTS.md"}
+	for file, body := range map[string]string{filepath.Join(st, staged[0]): "{}\n", filepath.Join(st, staged[1]): "rules\n",
+		filepath.Join(home, ".config/git/ignore"): ".agents\nAGENTS.md\n"} {
+		if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	env := append(os.Environ(), "HOME="+home, "XDG_CONFIG_HOME=", "PATH="+filepath.Dir(git)+":"+os.Getenv("PATH"))
+	run := func(env []string, script string) string {
+		t.Helper()
+		cmd := exec.CommandContext(t.Context(), "sh", "-c", script)
+		cmd.Env = env
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", script, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	run(env, "git init -q "+shellword.Quote(other))
+	start := func(name, before string) string {
+		tmp := filepath.Join(t.TempDir(), name)
+		if err := os.Mkdir(tmp, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return run(append(env, "TMPDIR="+tmp, "GIT_DIR="+other+"/.git", "GIT_WORK_TREE="+other),
+			before+"st="+shellword.Quote(st)+"\n"+agyRunDir(Paths{Home: home})+`trap - EXIT; printf '%s' "$rd"`)
+	}
+	rd := start("git", "")
+	in := "git -C " + shellword.Quote(rd) + " "
+	if got := run(env, in+"ls-files --others --exclude-standard"); got != strings.Join(staged, "\n") {
+		t.Errorf("a worktree of the run directory takes along %q, want %q", got, staged)
+	}
+	if got := run(env, in+"rev-list --count HEAD"); got != "1" {
+		t.Errorf("the run directory's repository has %s commits, want one", got)
+	}
+	if got := run(env, "git -C "+shellword.Quote(other)+" rev-parse --verify -q HEAD || echo none"); got != "none" {
+		t.Errorf("the repository the environment names was committed to: %s", got)
+	}
+	for name, stand := range map[string]string{"no git": "git() { return 127; }\n",
+		"a git that commits nothing": `git() { case " $* " in *" commit "*) return 1;; esac; command git "$@"; }` + "\n"} {
+		rd := start(strings.ReplaceAll(name, " ", "-"), stand)
+		if raw, err := os.ReadFile(filepath.Join(rd, ".git")); err != nil || string(raw) != harnessprofile.ProjectRootGitdir {
+			t.Errorf("%s: the run directory's .git is %q (%v), want %q", name, raw, err, harnessprofile.ProjectRootGitdir)
+		}
+	}
+}
+
 // THE BOX'S REFUSAL IS PRINTED WHOLE: each deny hook, run as Antigravity CLI
-// runs one (`sh -c`, measured on 1.5.30), prints the refusal and its reason, a
-// search's of a run denied the web the web's own.
+// runs one (`sh -c`, measured on 1.5.30), prints the refusal and why that tool
+// is refused.
 //
 // Mutations, each red: write a hook's printf by hand with a quote in its reason;
-// answer a search with the reason of a tool no run has.
+// answer one tool with the reason of another.
 func TestAntigravitysBoxRefusalIsPrintedWhole(t *testing.T) {
 	t.Parallel()
-	raw, err := agyHooks(Paths{Home: "/home/agent"}, "crewlet_ab12", true, 0, false, false)
+	raw, err := agyHooks(Paths{Home: "/home/agent"}, "crewlet_ab12", true, 0, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -410,7 +498,8 @@ func TestAntigravitysBoxRefusalIsPrintedWhole(t *testing.T) {
 	if err = json.Unmarshal(raw, &hooks); err != nil {
 		t.Fatalf("%s (%v)", raw, err)
 	}
-	for tool, why := range map[string]string{"schedule": agyDeniedWhy, "search_web": agyWebDeniedWhy} {
+	for tool, why := range map[string]string{"ask_question": "Nobody is at this run's prompt to answer: a question for a person goes through your seat's tools",
+		"swarm": "Workflows are off in every Crewlet run", agyWebSearch: "This run has its harness's web tools turned off"} {
 		said := 0
 		for _, g := range hooks["crewlet_ab12"].PreToolUse {
 			if !regexp.MustCompile(g.Matcher).MatchString(tool) {
@@ -445,109 +534,43 @@ func agyBox() *sandbox.FakeSandbox {
 	return box
 }
 
-// EVERY START IS AN AGENT OF ITS OWN, a resumed one's included: each start's
-// stage, and a continued run's fresh stage beside it, holds the agent its
-// agent file names, its file named for it, and two starts never share one.
+// A RUN STARTS AS ITS HARNESS'S OWN AGENT, which alone has every tool: the command names no
+// agent, and the stage defines none, whose list could only take tools away (measured on
+// 1.5.30 and 1.6.4).
 //
-// Mutation: draw the agent's name once for the process.
-func TestEveryAntigravityStartIsAnAgentOfItsOwn(t *testing.T) {
+// Mutations, each red: name an agent; stage a definition of one.
+func TestAnAntigravityRunStartsAsItsHarnesssOwnAgent(t *testing.T) {
 	t.Parallel()
+	if cmd := agyCommand(sandbox.RunRequest{Model: "m", Effort: "high"}); strings.Contains(cmd, "--agent") {
+		t.Errorf("the command names an agent: %s", cmd)
+	}
 	box := agyBox()
 	paths := PathsFor(box)
-	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://bridge.example.com/mcp"}}
-	seen := map[string]bool{}
-	for i, start := range []struct {
-		req     sandbox.RunRequest
-		session Session
-	}{
-		{sandbox.RunRequest{Brief: "one", MCPServers: bridge}, Session{}},
-		{sandbox.RunRequest{Brief: "two", MCPServers: bridge, Resume: "c1"}, Session{Continues: true}},
-	} {
-		if _, err := (AntigravityCLI{}).WriteConfig(t.Context(), box, start.req, start.session, paths); err != nil {
-			t.Fatalf("start %d: %v", i+1, err)
+	req := sandbox.RunRequest{Brief: "x", MCPServers: map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://bridge.example.com/mcp"}}}
+	if _, err := (AntigravityCLI{}).WriteConfig(t.Context(), box, req, Session{}, paths); err != nil {
+		t.Fatal(err)
+	}
+	staged := 0
+	for _, file := range box.Files() {
+		rel, in := strings.CutPrefix(file, paths.AgyStage()+"/")
+		if !in {
+			continue
 		}
-		agent := strings.TrimSuffix(readBox(t, box, paths.AgyAgent()), "\n")
-		if agent == "" || seen[agent] {
-			t.Fatalf("start %d runs as the agent %q, after %v", i+1, agent, seen)
-		}
-		seen[agent] = true
-		stages := []string{paths.AgyStage()}
-		if start.session.Continues {
-			stages = append(stages, paths.AgyStageFresh())
-		}
-		for _, stage := range stages {
-			if def := readBox(t, box, stage+"/.agents/agents/"+agent+".md"); def != string(agyAgent(agent, agyDenied)) {
-				t.Errorf("start %d's %s holds the agent:\n%s", i+1, stage, def)
-			}
+		staged++
+		if strings.Contains(rel, "/agents/") {
+			t.Errorf("the run directory is staged with an agent of its own, %s", rel)
 		}
 	}
-}
-
-// THE RUN'S AGENT LISTS THE BUILTINS A RUN USES, its web search among them but
-// where its entry denies the web, and agy adds four to every agent (measured on
-// 1.5.30 and 1.6.4): its model is declared none the run is refused.
-//
-// Mutations, each red: list send_message, or any refused tool; leave the search
-// out of every run, or in one denied the web.
-func TestTheAntigravityRunsAgentListsNoToolItsRunIsRefused(t *testing.T) {
-	t.Parallel()
-	box := agyBox()
-	paths := PathsFor(box)
-	bridge := map[string]sandbox.MCPServer{"crewlet": {Transport: sandbox.TransportHTTP, URL: "http://bridge.example.com/mcp"}}
-	for _, webDenied := range []bool{false, true} {
-		req := sandbox.RunRequest{Brief: "x", MCPServers: bridge, WebDenied: webDenied}
-		if _, err := (AntigravityCLI{}).WriteConfig(t.Context(), box, req, Session{}, paths); err != nil {
-			t.Fatal(err)
-		}
-		agent := strings.TrimSpace(readBox(t, box, paths.AgyAgent()))
-		var tools []string
-		inTools := false
-		for l := range strings.Lines(readBox(t, box, paths.AgyStage()+"/.agents/agents/"+agent+".md")) {
-			switch tool, item := strings.CutPrefix(strings.TrimRight(l, "\n"), "  - "); {
-			case strings.TrimSpace(l) == "tools:":
-				inTools = true
-			case inTools && item:
-				tools = append(tools, tool)
-			default:
-				inTools = false
-			}
-		}
-		want := []string{"edit_file", "read_file", "run_command", "search_web", "update_steps", "write_file"}
-		if webDenied {
-			want = []string{"edit_file", "read_file", "run_command", "update_steps", "write_file"}
-		}
-		if !slices.Equal(tools, want) {
-			t.Errorf("web denied %v: the run's agent lists %q, want %q", webDenied, tools, want)
-		}
-		adds := []string{"call_mcp_tool", "list_resources", "manage_task", "read_resource"}
-		for _, tool := range slices.Concat(tools, adds) {
-			if slices.Contains(agyRefused(webDenied), tool) {
-				t.Errorf("web denied %v: the run's model is declared %s, which the run is refused", webDenied, tool)
-			}
-		}
-	}
-}
-
-// AN UNKNOWN AGENT NAMES THE FILE THE RUN WRITES: agy's own words (measured
-// on 1.5.30) name only the agent, which nobody can look for.
-//
-// Mutation: report agy's words alone.
-func TestAnAntigravityRunWhoseAgentIsUnknownNamesItsFile(t *testing.T) {
-	t.Parallel()
-	res := AntigravityCLI{}.Parse([]byte(`{"event":"result","result":{"status":"ERROR",` +
-		`"error":"unknown agent \"crewlet-ab12cd\" (no custom agents are available)"}}` + "\n"))
-	for _, want := range []string{".agents/agents/<its agent>.md", agyRunName, `unknown agent "crewlet-ab12cd"`} {
-		if res.Success || !strings.Contains(res.Error, want) {
-			t.Errorf("error %q, success %v; want one naming %q", res.Error, res.Success, want)
-		}
+	if staged == 0 {
+		t.Error("the premise: nothing was staged")
 	}
 }
 
 // A RUN'S STAGE IS WRITTEN WHOLE FOR EACH START: a later run's hooks.json holds
-// its own hooks alone, never an earlier run's take or cap, and its names are
-// new, so nothing an earlier run left loads.
+// its own hooks alone, never an earlier run's cap, and its names are new, so
+// nothing an earlier run left loads.
 //
-// Mutation: write the hooks file only where the run takes notes.
+// Mutation: write the hooks file only where the run is capped.
 func TestAnAntigravityRunsStageHoldsNoEarlierRunsHooks(t *testing.T) {
 	t.Parallel()
 	box := agyBox()
@@ -556,7 +579,7 @@ func TestAnAntigravityRunsStageHoldsNoEarlierRunsHooks(t *testing.T) {
 		Headers: map[string]string{"Authorization": "Bearer t"}}}
 	var first string
 	for i, req := range []sandbox.RunRequest{
-		{Brief: "one", MCPServers: bridge, Steer: sandbox.SteerWiring{Server: "crewlet", Tool: "steer_take"}},
+		{Brief: "one", MCPServers: bridge, Limits: sandbox.Limits{MaxTurns: 7}},
 		{Brief: "two", MCPServers: bridge},
 	} {
 		if _, err := (AntigravityCLI{}).WriteConfig(t.Context(), box, req, Session{}, paths); err != nil {
@@ -567,7 +590,8 @@ func TestAnAntigravityRunsStageHoldsNoEarlierRunsHooks(t *testing.T) {
 			first = hooks
 			continue
 		}
-		if strings.Contains(hooks, "agy-hook") || hooks == first {
+		name, _, _ := strings.Cut(hooks, ":")
+		if !strings.Contains(first, "'-step-cap' '7'") || !strings.Contains(hooks, "'-step-cap' '0'") || strings.HasPrefix(first, name) {
 			t.Errorf("the second run's hooks hold the first's:\n%s\n%s", first, hooks)
 		}
 		mcp := readBox(t, box, paths.AgyStage()+"/.agents/mcp_config.json")

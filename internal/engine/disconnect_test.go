@@ -95,10 +95,14 @@ func TestATeardownThatCannotReachTheAccountsItMustRemoveRefuses(t *testing.T) {
 	}
 	by := iam.Actor{Name: "founder", Kind: iam.ActorOperator}
 
-	if err := e.tearDownSeatAccess(t.Context(), integration.KindSSH, by, true); err == nil ||
-		!strings.Contains(err.Error(), "1 agent account(s) to remove") {
+	err = e.tearDownSeatAccess(t.Context(), integration.KindSSH, by, true)
+	if err == nil || !strings.Contains(err.Error(), "1 agent account(s) to remove") {
 		t.Fatalf("tearDownSeatAccess with remove_seats = %v; want a refusal naming the "+
 			"account it cannot reach", err)
+	}
+	if plain, ok := errors.AsType[*integration.Plain](err); !ok || !strings.HasPrefix(plain.Says,
+		"SSH is not connected, so Crewlet can't remove the agents' accounts there. ") {
+		t.Errorf("a person is told %#v", err)
 	}
 	if err := e.tearDownSeatAccess(t.Context(), integration.KindSSH, by, false); err != nil {
 		t.Errorf("a disconnect that keeps the accounts refused: %v", err)
@@ -116,7 +120,7 @@ func TestARemovalStillWaitingHoldsTheDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := accountsLeft(t.Context(), ledger, "desk", true, nil); err != nil {
+	if err := accountsLeft(t.Context(), ledger, "desk", "Acme Desk", true, nil); err != nil {
 		t.Errorf("an empty ledger held the disconnect: %v", err)
 	}
 	off := seataccess.LaneRecord{Applied: &seataccess.Desired{}, Sync: &seataccess.SyncResult{Outcome: seataccess.OutcomeOK}}
@@ -127,11 +131,11 @@ func TestARemovalStillWaitingHoldsTheDisconnect(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := accountsLeft(t.Context(), ledger, "desk", true, nil); err == nil ||
+	if err := accountsLeft(t.Context(), ledger, "desk", "Acme Desk", true, nil); err == nil ||
 		!strings.Contains(err.Error(), "swe") {
 		t.Errorf("an account still held answered %v, want a refusal naming it", err)
 	}
-	if err := accountsLeft(t.Context(), ledger, "desk", false, nil); err != nil {
+	if err := accountsLeft(t.Context(), ledger, "desk", "Acme Desk", false, nil); err != nil {
 		t.Errorf("one that is off held a disconnect that removes nothing: %v", err)
 	}
 }
@@ -225,8 +229,8 @@ func TestATeardownWithNoSecretStoreFailsRatherThanDroppingTheBlock(t *testing.T)
 		t.Fatal("forgetRemoved = nil over credentials it could not delete, so the " +
 			"block would drop with them still sealed and nothing would retry")
 	}
-	if !strings.Contains(err.Error(), "desk teardown") {
-		t.Errorf("the failure does not name the teardown it failed: %v", err)
+	if !strings.Contains(err.Error(), "secret store") {
+		t.Errorf("the failure does not say what this engine lacks: %v", err)
 	}
 }
 

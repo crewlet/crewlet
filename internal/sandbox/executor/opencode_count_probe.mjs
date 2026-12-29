@@ -25,6 +25,7 @@ for (const [i, events] of streams.entries()) {
   })
   await plugin.setup({
     options,
+    session: { hook: async () => {} },
     event: {
       subscribe() {
         if (served) return (async function* () {})()

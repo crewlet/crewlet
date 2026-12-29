@@ -509,7 +509,7 @@ const killsItself = "kill -s KILL $$"
 // before the harness is over, and its row goes red.
 func TestAScriptThatReadsRecordsSaysWhenItHas(t *testing.T) {
 	t.Parallel()
-	reads := []string{executor.CodexName, executor.CopilotName, executor.GrokName,
+	reads := []string{executor.AntigravityCLIName, executor.CodexName, executor.CopilotName, executor.GrokName,
 		executor.HermesName, executor.KimiName, executor.MuseName}
 	for _, name := range executor.Names() {
 		t.Run(name, func(t *testing.T) {

@@ -42,6 +42,7 @@ type grokHookInput struct {
 	Cwd        string     `json:"cwd"`
 	Session    string     `json:"session_id"`
 	Reason     string     `json:"reason"`
+	Said       string     `json:"last_assistant_message"`
 	Tasks      []grokTask `json:"backgroundTasks"`
 	Transcript string     `json:"transcriptPath"`
 }
@@ -101,7 +102,8 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 		return exitDone
 	}
 	// THE FINISH IS THE STOP THAT ENDED A TURN: the one 2.0.15 fires as it exits
-	// ([grokShutdown]) is followed by no request, so it takes and asks nothing.
+	// ([grokShutdown]) is followed by no request, so it takes and asks nothing. A turn that
+	// failed or was capped fires none (measured on 2.0.15 and 2.0.31).
 	finish := in.Event == "Stop" && in.Reason != grokShutdown
 	var boundary string
 	switch {
@@ -111,12 +113,15 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 		boundary = boundaryFinish
 		defer ask.rest(f)()
 		defer ask.leaves(ctx, f, func() hookLook { return newGrokWatch(in, f).look })
+		if err = keepSaid(f, in.Said); err != nil {
+			logger.Printf("the turn's last words could not be kept: %v", err)
+		}
 	default:
 		return exitDone
 	}
-	left := hookLeft(f.limit, newGrokDaemonCount(f.daemonStart, f.daemonLogs, f.home, main).count)
+	steps := &capSteps{limit: f.limit, made: newGrokDaemonCount(f.daemonStart, f.daemonLogs, f.home, main).count}
 	answer, token := "", ""
-	if cfg.Endpoint != "" && (!finish || !stepsSpent(took, left)) {
+	if cfg.Endpoint != "" && (!finish || !stepsSpent(took, steps.left)) {
 		if answer, token, err = ask.take(took, cfg, boundary); err != nil {
 			logger.Printf("no note was taken: %v", err)
 		}
@@ -142,14 +147,9 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 	// GROK TELLS ITS AGENT ITSELF, in a turn it opens, but only once this hook returns
 	// ([grokNotices]), so the hook answers nothing and lets it. Where that turn would have
 	// no steps to act in, an end is reported untold, for the engine to judge.
-	watch := newGrokWatch(in, f)
-	look := watch.look
-	if !fewerSteps(ctx, left, toldSteps) {
-		look = watch.asked
-	}
-	g := f
+	watch, g := newGrokWatch(in, f), f
 	g.tells = true
-	word, said := ask.ask(ctx, g, cfg, stderr, "grok-hook", look, left)
+	word, said := ask.ask(ctx, g, cfg, stderr, "grok-hook", byStepsLeft(steps.left, watch.asked, watch.short), steps)
 	switch {
 	case word.Do == doLet:
 		ask.given(ctx, f, said, stderr)
@@ -157,6 +157,11 @@ func grokHook(ctx context.Context, f flags, stdin io.Reader, stdout, stderr io.W
 		ask.given(ctx, f, said, stderr)
 	case word.Do == "say" && writeBlock(stdout, "block", word.Say, 0):
 		ask.handed(ctx, f, word, said, stderr)
+	// NO TURN PAST THE END: one Grok would open at once, or with no steps to act in, never
+	// comes while this hook stays. Any other end lets it go, as Grok saves the turn's memory
+	// only once the turn is over (measured on 2.0.15 and 2.0.30).
+	case word.Do == "end" && (fewerSteps(ctx, steps.left, toldSteps) || watch.notices.wait()):
+		ask.stays(ctx, f)
 	}
 	return exitDone
 }

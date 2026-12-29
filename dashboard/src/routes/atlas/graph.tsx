@@ -5,19 +5,18 @@
  * draw one entry two ways.
  */
 
-import { VendorMark } from "@crewlethq/icons";
 import type { GraphAttentionTone, GraphCanvasLabels, GraphEdge, GraphNode } from "@crewlethq/ui";
 import type { AtlasMapEdge, AtlasSummary } from "~/contract/atlas.ts";
-import { KindGlyph } from "./parts.tsx";
+import { KindGlyph, vendorIcon } from "./parts.tsx";
 import {
   FAMILIES,
   HEALTH,
   KINDS,
   RELATIONS,
-  vendorFace,
   WORKED_ON,
   entries,
   openTasks,
+  type VendorApps,
 } from "./words.ts";
 import { ago } from "~/lib/ago.ts";
 
@@ -48,9 +47,13 @@ export const MAP_TONES: Partial<Record<GraphAttentionTone, string>> = {
  * quiet. A quiet entry that `open` tasks name carries the notch of open work
  * instead. Its key, or how long since it was seen, is read after the name.
  */
-export function cardOf(summary: AtlasSummary, now: number, open = 0): Omit<GraphNode, "lane"> {
+export function cardOf(
+  summary: AtlasSummary,
+  now: number,
+  apps: VendorApps,
+  open = 0,
+): Omit<GraphNode, "lane"> {
   const dot = HEALTH[summary.health].dot;
-  const mark = summary.vendor ? vendorFace(summary.vendor).mark : undefined;
   return {
     id: summary.id,
     name: summary.name,
@@ -66,7 +69,7 @@ export function cardOf(summary: AtlasSummary, now: number, open = 0): Omit<Graph
           : summary.key,
     kind: KINDS[summary.kind].word,
     glyph: <KindGlyph kind={summary.kind} />,
-    mark: mark ? <VendorMark vendor={mark} size="xs" /> : undefined,
+    mark: vendorIcon(summary.vendor, apps, { size: "xs" }),
     // A CARD HAS ONE NOTCH, and health keeps it: what is wrong with an entry
     // outranks that somebody is working on it, which its hover card still says.
     attention: dot

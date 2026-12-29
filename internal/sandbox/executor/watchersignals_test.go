@@ -29,8 +29,7 @@ func aloneIn(t *testing.T, home string, standIns map[string]string) string {
 func agyAlone(t *testing.T, run func(p executor.Paths) string) (p executor.Paths, script string) {
 	t.Helper()
 	p = executor.Paths{Home: t.TempDir()}
-	for file, body := range map[string]string{p.AgyStage() + "/AGENTS.md": "x\n", p.AgyAgent(): "crewlet-0123\n",
-		p.AgyBrief(): "{}\n", p.JobScript(): ""} {
+	for file, body := range map[string]string{p.AgyStage() + "/AGENTS.md": "x\n", p.AgyBrief(): "{}\n", p.JobScript(): ""} {
 		plantFile(t, file, body)
 	}
 	executor.WriteHostProgram(t, p.AgyNoteHelper(), "#!/bin/sh\necho /srv/web > "+shellword.Quote(p.AgyCheckouts())+"/roots\n")
@@ -129,7 +128,7 @@ func TestAScriptSignalsNoLoopItHasReaped(t *testing.T) {
 				_, script := agyAlone(t, func(p executor.Paths) string {
 					return "trap '' TERM\ncat > /dev/null\n" +
 						`printf '{"event":"init","conversation_id":"` + session + `"}\n'` + "\n" +
-						`printf '{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"schedule"}}\n{}\n'` + "\n" +
+						`printf '{"event":"step_update","step_update":{"step_index":2,"state":"DONE","step_type":"tool","tool_name":"swarm"}}\n{}\n'` + "\n" +
 						untilLoopsSettle(p.SessionReport(), p.AgyDenied())
 				})
 				return script

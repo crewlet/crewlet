@@ -135,6 +135,33 @@ func TestAReportSaysHowLongAgoTheTurnOfItsWorkOpened(t *testing.T) {
 	}
 }
 
+// A SHELL WHOSE END WAKES A SUB-AGENT IS TOLD FROM ONE THAT WAKES NOBODY, under the id
+// the work is: its box alone knows whose command it is.
+//
+// Mutations: read none; read each shell as one; keep one under the id the box gave it.
+func TestAReportSaysWhichShellsWakeASubAgent(t *testing.T) {
+	t.Parallel()
+	var got sandbox.HoldReport
+	endpoint := openHold(t, func(s *mcpbridge.Session) {
+		s.Hold = func(_ context.Context, r sandbox.HoldReport) (mcpbridge.HoldWord, error) {
+			got = r
+			return mcpbridge.HoldWord{Do: sandbox.HoldWait, WaitSeconds: 1}, nil
+		}
+	})
+	postHold(t, endpoint, http.MethodPost, `{"work":[{"id":"a1","kind":"subagent"},{"id":"a2","kind":"shell","wakes":true},`+
+		`{"id":"a3","kind":"shell","wakes":false},{"id":"a 4","kind":"shell","wakes":true}]}`)
+	if len(got.Work) != 4 {
+		t.Fatalf("the session was told of %+v, want all four pieces", got.Work)
+	}
+	if want := map[string]bool{"a2": true, got.Work[3].ID: true}; !maps.Equal(got.Wakes, want) {
+		t.Errorf("the shells that wake a sub-agent are read as %v, want %v", got.Wakes, want)
+	}
+	postHold(t, endpoint, http.MethodPost, `{"work":[{"id":"a2","kind":"shell"}]}`)
+	if len(got.Wakes) != 0 {
+		t.Errorf("a box that says it of none is read as %v", got.Wakes)
+	}
+}
+
 // ONE ID NOBODY COULD REPEAT COSTS NO REPORT: it would be refused each time, and
 // its run held with nobody asked. The work is kept under a plain stand-in, its own
 // and the same from report to report whatever it is called by then, derived under a

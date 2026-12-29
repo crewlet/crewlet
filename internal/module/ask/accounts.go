@@ -62,6 +62,10 @@ type Seen struct {
 	// and Failed what went wrong otherwise.
 	Refused *Refused `json:"refused,omitempty"`
 	Failed  string   `json:"failed,omitempty" untrusted:"fence"`
+
+	// Heard is what the run that said so heard of the vendor, of any agent, and empty where
+	// it says of none that it is there.
+	Heard Heard `json:"-"`
 }
 
 // Retired is one credential that is no longer in use.
@@ -96,6 +100,7 @@ func (a *Asker) Accounts(ctx context.Context, members []Member) (map[string]*See
 		q.Agents, may.agents = append(q.Agents, known), append(may.agents, m.Handle)
 	}
 	var answer AccountsAnswer
+	may.heard = new(Heard)
 	if err := a.ask(ctx, DoAccounts, may, q, &answer); err != nil {
 		return nil, err
 	}
@@ -106,6 +111,9 @@ func (a *Asker) Accounts(ctx context.Context, members []Member) (map[string]*See
 	for _, m := range members {
 		if out[m.Handle] = answer.Agents[m.Handle]; out[m.Handle] == nil {
 			out[m.Handle] = &Seen{Failed: "the integration's program said nothing about its account"}
+		}
+		if out[m.Handle].There {
+			out[m.Handle].Heard = *may.heard
 		}
 	}
 	return out, nil
