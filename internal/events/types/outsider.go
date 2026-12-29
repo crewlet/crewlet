@@ -78,6 +78,23 @@ func (w *WorkingFor) OutsidersWords() (of string, came bool) {
 	return w.WordsOf, w.WordsOf != ""
 }
 
+// BringsWordsTo reports whether work that w is carried on would bring an outsider's words into a
+// run that works for run and has none of them: it is told apart from there, since what it says would
+// stand in the run beside what one of the company's people ordered. One outsider's words are not
+// another's; words of which it can't be told whose they are count as the same.
+func (w *WorkingFor) BringsWordsTo(run *WorkingFor) bool {
+	of, came := w.OutsidersWords()
+	in, _ := run.OutsidersWords()
+	return came && of != in
+}
+
+// SpellsWords reports whether [WorkingFor.WordsOf] says something a build writes: nothing, an email
+// thread, or [WordsUntold], and never beside an outsider, whose work the words are anyway.
+func (w *WorkingFor) SpellsWords() bool {
+	_, thread := EmailThread(w.WordsOf)
+	return w.WordsOf == "" || w.Kind != WorkingForOutsider && (thread || w.WordsOf == WordsUntold)
+}
+
 // WithWords is the carrier of the work that w is carried on, seat's own for nil, where the words of
 // the outsider that of names came with it: w's own where of is "" or the work is the outsider's.
 func WithWords(w *WorkingFor, seat, of string) *WorkingFor {

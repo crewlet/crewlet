@@ -221,10 +221,9 @@ func TestTheCommandsBoundHoldsWhateverAPushsWorkAdds(t *testing.T) {
 }
 
 // A PUSH MEASURED FOR ITS RECORD COUNTS WHOM IT WAS MADE FOR (ADR-0109): with
-// the widest carrier (an iam.MaxLogin seat pinned to every grant, wider than an
-// iam.MaxLogin credential with every app, each with an outsider's words and within
-// MaxCarrierBytes), the most commands ValidateCommands admits complete to an
-// entry that carries it, fits its measure and passes Validate; measured
+// the widest carrier (an iam.MaxLogin seat pinned to every grant, with an outsider's
+// words, within MaxCarrierBytes), the most commands ValidateCommands admits complete
+// to an entry that carries it, fits its measure and passes Validate; measured
 // without it the push is short. A landing's push rows keep their entries'
 // carriers, read from the entries' rows since the land record carries none: at
 // MaxLandEntries of the widest, costliest-named, they keep at most

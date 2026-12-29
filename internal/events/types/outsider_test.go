@@ -200,3 +200,64 @@ func TestWordsStandBesideWhomTheWorkIsFor(t *testing.T) {
 		t.Error("work for ada that came with an outsider's words asks nobody, or the outsider's own asks")
 	}
 }
+
+// WORK THAT AN OUTSIDER'S WORDS CAME WITH IS TOLD APART FROM A RUN WITHOUT THEM: in that run they
+// would stand beside what one of the company's people ordered. The outsider's own work is as much
+// that as work that came with their words, one outsider's are not another's, and work with nobody's
+// brings none to any run.
+//
+// Mutations, each red: let words into a run that has none; take any words for the run's own.
+func TestAnOutsidersWordsAreBroughtOnlyWhereTheyAre(t *testing.T) {
+	t.Parallel()
+	one, two := uuid.New(), uuid.New()
+	ada := &types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}
+	with := func(of string) *types.WorkingFor { return types.WithWords(ada, "maya", of) }
+	ones, untold := types.EmailConversation(one), types.WordsUntold
+	for name, tc := range map[string]struct {
+		wake, run *types.WorkingFor
+		brings    bool
+	}{
+		"nobody's to nobody's":              {nil, nil, false},
+		"ada's to ada's":                    {ada, ada, false},
+		"ada's to one with words":           {ada, with(ones), false},
+		"words to ada's":                    {with(ones), ada, true},
+		"words to nobody's":                 {with(ones), nil, true},
+		"words to their own":                {with(ones), with(ones), false},
+		"words to the outsider's own":       {with(ones), types.OutsiderOf(one), false},
+		"another's words":                   {with(types.EmailConversation(two)), with(ones), true},
+		"an outsider's work to ada's":       {types.OutsiderOf(one), ada, true},
+		"what can't be told to ada's":       {with(untold), ada, true},
+		"what can't be told to a known one": {with(untold), with(ones), true},
+		"what can't be told to the same":    {with(untold), with(untold), false},
+	} {
+		if got := tc.wake.BringsWordsTo(tc.run); got != tc.brings {
+			t.Errorf("%s: brings words %v, want %v", name, got, tc.brings)
+		}
+	}
+}
+
+// A CARRIER SAYS WHOSE WORDS IN ONE SPELLING: an email thread's, or that it can't be told, beside
+// whom the work is for and never beside an outsider. A surface that bounds what a carrier takes
+// asks this, so nobody writes a sentence into it.
+//
+// Mutation: admit any text, and the address passes.
+func TestACarrierSaysWhoseWordsInOneSpelling(t *testing.T) {
+	t.Parallel()
+	thread := uuid.New()
+	for name, tc := range map[string]struct {
+		w    types.WorkingFor
+		fine bool
+	}{
+		"nobody's":              {types.WorkingFor{Kind: types.WorkingForSeat, Seat: "ada"}, true},
+		"a thread's":            {types.WorkingFor{Kind: types.WorkingForSeat, WordsOf: types.EmailConversation(thread)}, true},
+		"untold":                {types.WorkingFor{Kind: types.WorkingForCredential, WordsOf: types.WordsUntold}, true},
+		"an address":            {types.WorkingFor{Kind: types.WorkingForSeat, WordsOf: "email:bob@example.com"}, false},
+		"an outsider's":         {*types.OutsiderOf(thread), true},
+		"an outsider's, twice":  {types.WorkingFor{Kind: types.WorkingForOutsider, WordsOf: types.EmailConversation(thread)}, false},
+		"an outsider's, untold": {types.WorkingFor{Kind: types.WorkingForOutsider, WordsOf: types.WordsUntold}, false},
+	} {
+		if got := tc.w.SpellsWords(); got != tc.fine {
+			t.Errorf("a carrier with %s words is spelled right %v, want %v", name, got, tc.fine)
+		}
+	}
+}
