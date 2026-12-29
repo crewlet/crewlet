@@ -3078,6 +3078,13 @@ func (r *Runner) applyOne(ctx context.Context, tx *sql.Tx, rec Record, opts Appl
 	if gated {
 		return applyResult{gated: true, reason: reason}, nil
 	}
+	opened, lacks, err := r.lacks(ctx, tx, rec)
+	if err != nil {
+		return applyResult{}, err
+	}
+	if lacks {
+		return applyResult{gated: true, reason: ReasonRowLost}, r.tables.countLeftOut(ctx, tx, opened, rec)
+	}
 	var out applyResult
 	opts.Malformed = out.malformed.say
 	n, err := r.applier.Apply(ctx, tx, rec, opts)
@@ -3202,6 +3209,9 @@ func (r *Runner) gatedRecord(ctx context.Context, rec Record, reason Reason) {
 	r.countWith(metrics.StatelogRecordsGated, metrics.Attrs{
 		"gate": string(reason), "subject_kind": rec.Subject.Kind,
 	})
+	if reason == ReasonRowLost {
+		r.noteLeftOut(rec)
+	}
 }
 
 // malformedWhyMaxBytes bounds what a malformed record's line says is wrong with it.

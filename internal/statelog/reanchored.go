@@ -53,6 +53,9 @@ type reanchorRow struct {
 	ended     rowEnds
 	end       uint64
 	unsettled bool
+
+	// leftOut is the records that were left out for what it went on without ([ReasonRowLost]).
+	leftOut LeftOut
 }
 
 // ends is whether r says nothing of the record at seq any more.
@@ -197,7 +200,7 @@ func LostWith(ctx context.Context, log CheckpointLog, cp Checkpoint, earlier []O
 func readReanchors(ctx context.Context, tx *sql.Tx, stream string) (reanchorRows, error) {
 	rows, err := tx.QueryContext(ctx, `
 		SELECT generation, from_generation, stale_after, opener_seq, opener_stored_at, taken_over,
-		       held, lacked_from, missed, evicted, ended
+		       held, lacked_from, missed, evicted, ended, left_out
 		FROM statelog_reanchored WHERE stream = ? ORDER BY generation DESC`, stream)
 	if err != nil {
 		return nil, fmt.Errorf("statelog: read %s's reanchors: %w", stream, err)
@@ -206,9 +209,9 @@ func readReanchors(ctx context.Context, tx *sql.Tx, stream string) (reanchorRows
 	var out reanchorRows
 	for rows.Next() {
 		var opened, from, staleAfter, openerSeq, openerAt, lacked int64
-		var takenOver, held, missed, evicted, ended string
+		var takenOver, held, missed, evicted, ended, leftOut string
 		if err := rows.Scan(&opened, &from, &staleAfter, &openerSeq, &openerAt, &takenOver, &held, &lacked,
-			&missed, &evicted, &ended); err != nil {
+			&missed, &evicted, &ended, &leftOut); err != nil {
 			return nil, fmt.Errorf("statelog: read %s's reanchors: %w", stream, err)
 		}
 		row := reanchorRow{opened: uint32(opened), from: uint32(from), staleAfter: uint64(staleAfter),
@@ -216,7 +219,8 @@ func readReanchors(ctx context.Context, tx *sql.Tx, stream string) (reanchorRows
 		for _, column := range []struct {
 			text string
 			into any
-		}{{takenOver, &row.takenOver}, {held, &row.held}, {missed, &row.missed}, {evicted, &row.evicted}, {ended, &row.ended}} {
+		}{{takenOver, &row.takenOver}, {held, &row.held}, {missed, &row.missed}, {evicted, &row.evicted}, {ended, &row.ended},
+			{leftOut, &row.leftOut}} {
 			if err := json.Unmarshal([]byte(column.text), column.into); err != nil {
 				return nil, fmt.Errorf("statelog: decode what %s's reanchor into generation %d says of its rows: %w",
 					stream, opened, err)

@@ -1,0 +1,17 @@
+-- A reanchor's row counts the records that were left out because they build on what it gave up.
+--
+-- # What was missing
+--
+-- Rows that went on without a record can meet a later one on the log that builds on it: a post in a room whose
+-- creation was lost. It is left out, on every node. A line in the log of each node was its only trace, so nobody who
+-- asked later could tell how much the decision had taken along.
+--
+-- # The shape
+--
+-- left_out is one object: "count" is how many, and "newest" the last of them, as the answers about a log's tail name
+-- a record: its "seq", "kind", "subject", "writer", "op_id" and "stored_at". An empty object is none.
+--
+-- WHAT BOUNDS IT: one record, whatever the count.
+--
+-- A snapshot copies this table with the checkpoint it belongs to, and the count goes on from there.
+ALTER TABLE statelog_reanchored ADD COLUMN left_out TEXT NOT NULL DEFAULT '{}';

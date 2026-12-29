@@ -93,6 +93,12 @@ type Voids interface {
 	// they dropped wrote no ledger row, and a resolution that asked only
 	// the domain reported it as a ledger contract violation.
 	Voided(gen uint32, seq uint64, nodeGate bool) (Reason, bool)
+
+	// MayLeaveOut reports whether this node's applier leaves out a record
+	// stamped with generation gen where what it builds on was given up
+	// ([ReasonRowLost]). THE LEDGER SAYS WHETHER IT DID: the rows can hold
+	// what was missing again by the time anybody asks.
+	MayLeaveOut(gen uint32) bool
 }
 
 // Identity is whether this node's positions are sequences on the stream the
@@ -1286,6 +1292,9 @@ func (p *Publisher) copyStands(ctx context.Context, req Request, at Position,
 	if gated {
 		return false, fmt.Sprintf("this node's rows hold the copy under the %s gate", reason), nil
 	}
+	if p.voids.MayLeaveOut(env.Gen) {
+		return false, "a reanchor gave records up since the copy was written, and it is left out where it builds on one", nil
+	}
 	if !evictions(p.domain) {
 		return true, "", nil
 	}
@@ -1432,6 +1441,18 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 	reason, gated, err := p.voided(ctx, req, at, ours, writer, gen, body)
 	if err != nil {
 		return unread(err)
+	}
+	if !gated && ours && p.voids.MayLeaveOut(gen) {
+		// PASSED, UNDER NO GATE, AND NO ROW IN THE LEDGER: it was left out for
+		// what it builds on. Without a ledger that can answer nobody knows.
+		vouched, err := p.vouches(ctx, req)
+		if err != nil {
+			return unread(err)
+		}
+		if !vouched || p.domain.OpsTable() == "" {
+			return Result{Outcome: OutcomeUnknown, OpID: req.OpID, Unvouched: !vouched, Waited: true}, nil
+		}
+		reason, gated = ReasonRowLost, true
 	}
 	if gated && !ours {
 		// THE GATE HOLDS THIS NODE AT ANOTHER OPERATION'S RECORD, so a refusal
