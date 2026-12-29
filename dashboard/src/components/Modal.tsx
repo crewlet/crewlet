@@ -20,7 +20,7 @@
  * in its foot would break the foot again.
  */
 
-import type { ReactNode } from "react";
+import type { ReactNode, RefCallback } from "react";
 import { createPortal } from "react-dom";
 import {
   ConfirmModal as KitConfirmModal,
@@ -60,6 +60,29 @@ function OnItsLayer({ children }: { children: ReactNode }) {
     : children;
 }
 
+/**
+ * THE PLACE COVERS THE BODY'S LAST LINES, and a browser takes a field under it for one in view.
+ * So the body keeps the place's own height clear, measured as it changes: a share of the window
+ * would throw the form up at the first letter typed into a field that nothing covers. And a
+ * field that has the focus as an answer comes over it is brought up from under it.
+ */
+const keepClear: RefCallback<HTMLElement> = (place) => {
+  const body = place?.parentElement;
+  if (!place || !body) return undefined;
+  const watch = new ResizeObserver(() => {
+    body.style.scrollPaddingBottom = `${place.offsetHeight}px`;
+    const held = document.activeElement;
+    if (!held || !body.contains(held) || place.contains(held)) return;
+    const over = place.getBoundingClientRect();
+    const under = held.getBoundingClientRect();
+    if (under.bottom > over.top && under.top < over.bottom) {
+      held.scrollIntoView({ block: "nearest" });
+    }
+  });
+  watch.observe(place);
+  return () => watch.disconnect();
+};
+
 export function Modal({
   children,
   footer,
@@ -92,7 +115,7 @@ export function Modal({
         headerActions={routed(headerActions)}
       >
         {children}
-        <div className="modal-outcome">
+        <div ref={keepClear} className="modal-outcome">
           {outcome}
           {refusals.place}
         </div>
@@ -109,7 +132,9 @@ export function ConfirmModal({ busyReason, children, outcome, ...rest }: Confirm
     <OnItsLayer>
       <KitConfirmModal {...rest} busyReason={busyReason ?? waiting.reason}>
         {children}
-        <div className="modal-outcome">{outcome}</div>
+        <div ref={keepClear} className="modal-outcome">
+          {outcome}
+        </div>
       </KitConfirmModal>
     </OnItsLayer>
   );

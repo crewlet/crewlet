@@ -13,14 +13,15 @@
  */
 import "~/test/layout.tsx";
 import { afterEach, expect, test, vi } from "vitest";
-import { page } from "vitest/browser";
+import { page, userEvent } from "vitest/browser";
 import type { ReactElement, ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import { AppShell, Button, Callout, Select } from "@crewlethq/ui";
+import { AppShell, Button, Callout, FormField, Input, Select } from "@crewlethq/ui";
 import { ConfirmModal, Modal, type ConfirmModalProps, type ModalProps } from "./Modal.tsx";
 import { WriteButton } from "./WriteButton.tsx";
 import type { Act } from "~/lib/useAct.ts";
+import { laidOut } from "~/test/laidOut.ts";
 
 let root: Root | null = null;
 
@@ -113,7 +114,18 @@ const REFUSED = (
 /** More lines than any window here holds. */
 const LINES = Array.from({ length: 40 }, (_, line) => <p key={line}>Line {line + 1}</p>);
 
-const dialog = (shape: Partial<ModalProps>, outcome: ReactNode = REFUSED) => (
+/** More fields than any window here holds, each with something on its label's line. */
+const FIELDS = Array.from({ length: 16 }, (_, field) => (
+  <FormField key={field} label={`Field ${field + 1}`} labelAction={<span>Choose</span>}>
+    {({ id }) => <Input id={id} />}
+  </FormField>
+));
+
+const dialog = (
+  shape: Partial<ModalProps>,
+  outcome: ReactNode = REFUSED,
+  holds: ReactElement[] = LINES,
+) => (
   <Modal
     {...shape}
     open
@@ -122,20 +134,24 @@ const dialog = (shape: Partial<ModalProps>, outcome: ReactNode = REFUSED) => (
     outcome={outcome}
     footer={<Button variant="primary">Save</Button>}
   >
-    {shape.fill ? <div style={{ overflowY: "auto" }}>{LINES}</div> : LINES}
+    {shape.fill ? <div style={{ overflowY: "auto" }}>{holds}</div> : holds}
   </Modal>
 );
 
-const confirmation = (shape: ConfirmModalProps["shape"]) => (
+const confirmation = (
+  shape: ConfirmModalProps["shape"],
+  outcome: ReactNode = REFUSED,
+  holds: ReactElement[] = LINES,
+) => (
   <ConfirmModal
     open
     shape={shape}
     title="Stop it?"
     onClose={() => {}}
     onConfirm={() => {}}
-    outcome={REFUSED}
+    outcome={outcome}
   >
-    {LINES}
+    {holds}
   </ConfirmModal>
 );
 
@@ -187,6 +203,122 @@ test.each([
       // Within a pixel: a centred dialog stands on half of one, and a scroll on a whole one.
       expect(Math.abs(band.bottom - foot.getBoundingClientRect().top)).toBeLessThan(1);
     }
+    flushSync(() => root!.unmount());
+  }
+});
+
+/** What a reader sees at the middle of `el`. */
+function seenAt(el: Element): Element | null {
+  const { left, top, width, height } = el.getBoundingClientRect();
+  return document.elementFromPoint(left + width / 2, top + height / 2);
+}
+
+/** Every kind of body that scrolls under the place, holding a form. */
+const FORMS: [string, (outcome?: ReactNode) => ReactElement][] = [
+  ["a dialog", (said) => dialog({ stackBody: true }, said, FIELDS)],
+  ["a sheet", (said) => dialog({ stackBody: true, variant: "sheet" }, said, FIELDS)],
+  ["a flush sheet", (said) => dialog({ flush: true, variant: "sheet" }, said, FIELDS)],
+  ["a confirmation", (said) => confirmation("prompt", said, FIELDS)],
+];
+
+// THE PLACE COVERS THE BODY'S LAST LINES, and a browser takes what is under it for in view.
+// Mutation: tell the body nothing of the place's height, and the focus goes to fields that
+// nobody sees, in every one of these windows.
+test.each(FORMS)("no field of %s has the focus under what a press came to", async (_, form) => {
+  for (const [width, height] of [
+    [1440, 780],
+    [1366, 625],
+    [390, 740],
+    [844, 390],
+  ] as const) {
+    await page.viewport(width, height);
+    const { body } = draw(form());
+    await laidOut();
+    const fields = [...body.querySelectorAll("input")];
+    fields[0]!.focus();
+    for (const field of fields) {
+      expect(document.activeElement).toBe(field);
+      expect(seenAt(field), `${field.id} at ${width}x${height}`).toBe(field);
+      await userEvent.tab();
+    }
+    flushSync(() => root!.unmount());
+  }
+});
+
+/** The last field that stands whole above `edge`. */
+const lastAbove = (body: Element, edge: number): HTMLInputElement =>
+  [...body.querySelectorAll("input")]
+    .filter((field) => field.getBoundingClientRect().bottom <= edge)
+    .at(-1)!;
+
+// ENTER IN A FIELD SENDS THE FORM, so the focus is in the body when the answer comes. Mutation:
+// leave the focused field where it is as the place grows, and what is typed next can't be read.
+test.each(FORMS)(
+  "the field of %s that has the focus is seen as an answer comes",
+  async (_, form) => {
+    await page.viewport(1366, 625);
+    const { body, foot } = draw(form(null));
+    await laidOut();
+    const field = lastAbove(body, foot.getBoundingClientRect().top);
+    field.focus();
+    flushSync(() => root!.render(form()));
+    expect(seenAt(field)).not.toBe(field);
+    await expect.poll(() => seenAt(field)).toBe(field);
+  },
+);
+
+// Mutation: keep a share of the window clear instead of the place's own height, and the first
+// letter typed into a field in full view throws the whole form up.
+test.each(FORMS)("typing into a field of %s that is in view moves nothing", async (_, form) => {
+  await page.viewport(1440, 780);
+  const { body, place } = draw(form());
+  await laidOut();
+  const field = lastAbove(body, place.getBoundingClientRect().top);
+  field.focus({ preventScroll: true });
+  const { top } = field.getBoundingClientRect();
+  await userEvent.keyboard("a");
+  expect(field.value).toBe("a");
+  expect(field.getBoundingClientRect().top).toBe(top);
+});
+
+// THE KIT RAISES PARTS OF A FORM over what stands beside them. Mutation: leave the place on the
+// body's own step, and a label's control is painted over the reason.
+test.each(FORMS)("nothing of %s is drawn over what a press came to", async (_, form) => {
+  await page.viewport(1440, 780);
+  const { body, place } = draw(form());
+  await laidOut();
+  const raised = [...body.querySelectorAll(".crewlet-label__action")];
+  expect(raised).toHaveLength(FIELDS.length);
+  for (const action of raised.slice(8)) {
+    const band = place.getBoundingClientRect();
+    const { top, height } = action.getBoundingClientRect();
+    body.scrollTop += top + height / 2 - (band.top + band.height / 2);
+    const under = action.getBoundingClientRect();
+    // Only where the scroll took it under the place: the last ones stop above it.
+    if (under.top < band.top || under.bottom > band.bottom) continue;
+    expect(place.contains(seenAt(action))).toBe(true);
+  }
+});
+
+// A REASON LONGER THAN THE WINDOW is read by scrolling it, and leaves a label and its field their
+// room. Mutation: let the place grow with its words, and the foot is pushed out or the form is
+// gone; bound it by half of the window alone, and the form is gone in the lower one.
+test.each(FORMS)("a long answer in %s scrolls and leaves the form its room", async (_, form) => {
+  for (const [width, height] of [
+    [1440, 780],
+    [844, 390],
+  ] as const) {
+    await page.viewport(width, height);
+    const { body, place, foot } = draw(form(<Callout variant="danger">{LINES}</Callout>));
+    await laidOut();
+    const [asks, says] = [body.getBoundingClientRect(), place.getBoundingClientRect()];
+    const field = body.querySelector("input")!.closest(".crewlet-form-field")!;
+    expect(says.height).toBeLessThanOrEqual(height / 2);
+    expect(says.top - asks.top).toBeGreaterThan(field.getBoundingClientRect().height);
+    expect(foot.getBoundingClientRect().bottom).toBeLessThanOrEqual(height);
+    place.scrollTop = place.scrollHeight;
+    const last = [...place.querySelectorAll("p")].at(-1)!;
+    expect(seenAt(last)).toBe(last);
     flushSync(() => root!.unmount());
   }
 });

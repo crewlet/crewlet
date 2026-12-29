@@ -6466,14 +6466,19 @@ ul.md-tasks > li > input[type="checkbox"] {
    over the body's own inset (the kit's `.crewlet-modal__body`), which a sticky
    edge is measured from. IT IS ITS OWN HEIGHT, never a share of the body's: a
    stacked body squeezes a child that scrolls by itself down to a line, and a
-   filled one stretches every child. */
+   filled one stretches every child. IT STANDS ON THE STICKY STEP, as a table's
+   head does: the kit raises parts of a form, and they were painted over it.
+   PAST HALF OF THE WINDOW IT SCROLLS BY ITSELF, and sooner in a low one: a
+   dialog's edges, head and foot take 12rem, so half of a phone held sideways
+   would be the whole body, and 6rem stay for the field the reader is at. */
 .modal-outcome {
   --modal-inset: var(--spacing-4);
 
   flex: none;
   position: sticky;
+  z-index: var(--z-index-sticky);
   bottom: calc(-1 * var(--modal-inset));
-  max-height: 50dvh;
+  max-height: clamp(4rem, 100dvh - 18rem, 50dvh);
   margin: 0 calc(-1 * var(--modal-inset)) calc(-1 * var(--modal-inset));
   padding: var(--spacing-3) var(--modal-inset) var(--modal-inset);
   overflow-y: auto;
@@ -6497,6 +6502,7 @@ ul.md-tasks > li > input[type="checkbox"] {
 /* A prompt's foot has no band: over the place, or its focused button's ring is cut. */
 .crewlet-modal--prompt .crewlet-modal__footer {
   position: relative;
+  z-index: var(--z-index-sticky);
 }
 /* No band on the foot while nothing is said, whatever would say it. */
 .modal-outcome:not(:has(> :not(:empty))) {
