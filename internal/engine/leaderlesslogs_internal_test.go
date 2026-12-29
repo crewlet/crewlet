@@ -4,6 +4,7 @@ import (
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -20,19 +21,10 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
-// A NODE GOES ON WHILE NONE OF ITS LOGS HAS A LEADER, as can be with two members of five down: its row in the
-// positions register is written within a beat or two, or the fleet takes it for silent, and its alarms are judged as
-// soon, by the report that a person's command waits for too. A log that has a leader is read beside those without. What
-// the node says of itself goes out in time, and so does a no to whoever asks whether it may claim seats, whom its logs
-// evicted, or for a join that could not begin. What only an unheard log can tell is left as it stands, or unread.
-//
-// Mutations: read one log after another in a beat, or each to a lookup's end; ask a log again for its gauge, its row in
-// the report, whom it evicted, the fleet's generation or who opened a later one; ask one after another whom they
-// evicted; have the node say nothing of itself where none is ready, or give it the whole budget to read them; wait for
-// a leader to answer about seats or evictions, or for all of a peer's time; begin a join with the logs unheard; have
-// the report say nothing of the figures it couldn't read.
-func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
-	t.Parallel()
+// engineWithRecords is a node that is ready, on an external broker, with A RECORD ON EVERY LOG THAT CAN EVICT: without
+// one it has read nothing there that a beat could verify, or that a peer could have gone past.
+func engineWithRecords(t *testing.T) (*Engine, *externaltest.Server) {
+	t.Helper()
 	srv := externaltest.Start(t, queue.MaxPayloadBytes)
 	rec, err := metrics.New() // A beat reads a log's lag for its gauge too.
 	if err != nil {
@@ -57,12 +49,28 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(func() { e.Stop(context.WithoutCancel(t.Context())) })
-	// A RECORD ON EVERY LOG THAT CAN EVICT, without which nobody has read anything there to be left behind on.
 	if res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: "gone", OpID: statelog.NewOpID(time.Now(), "evict-gone"),
 		By: gateOperator}); err != nil || !res.Complete() {
 		t.Fatalf("evict a node from every log: %+v, %v", res, err)
 	}
 	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+	return e, srv
+}
+
+// A NODE GOES ON WHILE NONE OF ITS LOGS HAS A LEADER, as can be with two members of five down: its row in the
+// positions register is written within a beat or two, or the fleet takes it for silent, and its alarms are judged as
+// soon, by the report that a person's command waits for too. A log that has a leader is read beside those without. What
+// the node says of itself goes out in time, and so does a no to whoever asks whether it may claim seats, whom its logs
+// evicted, or for a join that could not begin. What only an unheard log can tell is left as it stands, or unread.
+//
+// Mutations: read one log after another in a beat, or each to a lookup's end; ask a log again for its gauge, its row in
+// the report, whom it evicted, the fleet's generation or who opened a later one; ask one after another whom they
+// evicted; have the node say nothing of itself where none is ready, or give it the whole budget to read them; wait for
+// a leader to answer about seats or evictions, or for all of a peer's time; begin a join with the logs unheard; have
+// the report say nothing of the figures it couldn't read.
+func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
+	t.Parallel()
+	e, srv := engineWithRecords(t)
 	s := e.core.Load().log
 	logs := s.running()
 	last := len(logs) - 1
@@ -116,6 +124,12 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	s.publishPositions(beats)
 	if beats.Err() != nil {
 		t.Errorf("a beat with %d logs that have no leader took two beats' time", len(logs))
+	}
+	s.publishing.Lock()
+	unjudged := s.unjudged
+	s.publishing.Unlock()
+	if got := strings.Split(unjudged, ", "); len(got) != len(logs) {
+		t.Errorf("a beat with no log that says how it stands names %q as not judged, want all %d", unjudged, len(logs))
 	}
 	// SEVEN SECONDS, a look and one read of the queued checks, and the rest for a loaded box.
 	judged, cancel := context.WithTimeout(t.Context(), 2*statelog.PositionHeartbeat)

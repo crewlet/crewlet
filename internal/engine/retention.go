@@ -656,7 +656,7 @@ func (r *retention) evictions(ctx context.Context) []statelog.LogEvictions {
 		if running == nil {
 			return nil
 		}
-		held = append(held, heldLog{domain, running})
+		held = append(held, heldLog{domain: domain, running: running})
 	}
 	return evictionsOn(ctx, r.db, held, func(asking context.Context, on heldLog) coord.LogReading {
 		clock, err := readLog(asking, r.logClockOf(on.running))
@@ -669,10 +669,12 @@ func (r *retention) evictions(ctx context.Context) []statelog.LogEvictions {
 	})
 }
 
-// heldLog is a domain's log as this node runs it, running nil where it runs none.
+// heldLog is a domain's log as this node runs it, running nil where it runs none, and unheard why the
+// caller's look got no word of it, nil for one that it heard or didn't ask.
 type heldLog struct {
 	domain  statelog.Domain
 	running *runningLog
+	unheard error
 }
 
 // evictionsOn is whom each of held's logs has evicted ([logTombstones]), in held's order, with its clock, as
@@ -689,7 +691,11 @@ func evictionsOn(ctx context.Context, db *store.DB, held []heldLog,
 	var all sync.WaitGroup
 	for i, on := range held {
 		all.Go(func() {
-			out[i].Tombstones, out[i].Read = logTombstones(ctx, db, on.domain, on.running, 0, nil)
+			generation := uint32(0)
+			if on.running != nil {
+				generation = on.running.runner.Committed().Generation
+			}
+			out[i].Tombstones, out[i].Read = logTombstones(ctx, db, on.domain, on.running, generation, on.unheard)
 			if clockOf != nil && len(out[i].Tombstones) > 0 {
 				out[i].Clock = clockOf(ctx, on)
 			}
@@ -987,7 +993,7 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 	// AN UNREAD LOG'S TOMBSTONES ARE NONE HERE, which is the conservative
 	// direction for the trim: a node it could not establish was gone stays
 	// counted. The report is the one reader that has to say so as well.
-	tombs, _ := r.tombstones(ctx, running, generation, nil)
+	tombs, _ := r.tombstones(ctx, running, generation)
 	in.Counted = shared.counted(running, clock, tombs)
 	in.Holds = holdsFor(shared.holds, shared.silent, running.spec.Name)
 	in.BackupFloor, in.BackupAt, in.BackupFloorGen, in.HasBackupFloor =
@@ -1660,12 +1666,11 @@ var (
 // pins the floor), AND SAYS SO: read is false wherever the rows were not read,
 // so no tombstone is no answer about any node (a reader that took it for a
 // readmission released an eviction it had just made). A domain claiming no
-// identity carries no evictions and was read in full. unheard is
-// [logTombstones]'.
+// identity carries no evictions and was read in full.
 func (r *retention) tombstones(ctx context.Context, running *runningLog,
-	generation uint32, unheard error) (tombs []statelog.Tombstone, read bool) {
+	generation uint32) (tombs []statelog.Tombstone, read bool) {
 
-	return logTombstones(ctx, r.db, running.domain, running, generation, unheard)
+	return logTombstones(ctx, r.db, running.domain, running, generation, nil)
 }
 
 // evictionsInForce is [statelog.Standings.InForce] of running's log over rows, FOR NO LONGER THAN [lookTerm]:

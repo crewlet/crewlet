@@ -118,7 +118,7 @@ func (e *Engine) countedOn(ctx context.Context, rows []coord.NodePositions,
 	var none []statelog.Domain
 	for _, domain := range registeredDomains() {
 		if domain.ClaimsIdentity() {
-			carry = append(carry, heldLog{domain, e.runningOf(domain)})
+			carry = append(carry, heldLog{domain: domain, running: e.runningOf(domain)})
 		} else {
 			none = append(none, domain)
 		}

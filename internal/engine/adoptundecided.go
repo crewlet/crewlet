@@ -38,7 +38,7 @@ import (
 // From the stats just read, every log at once ([askEveryLog]). Kept is what those that
 // answered in time say, enough to keep the node out; unread names the others.
 func (s *stateLog) undecided(ctx context.Context, need *joinNeed, logs map[string]*jetstream.DomainLog,
-	stats map[string]jetstream.LogStats, fleet map[string]uint32) error {
+	stats map[string]jetstream.LogStats, fleet map[string]fleetGeneration) error {
 
 	domains := slices.DeleteFunc(registeredDomains(), func(d statelog.Domain) bool { return !d.ClaimsIdentity() })
 	lost, inside := make([]*statelog.LostRows, len(domains)), make([]*statelog.LostRows, len(domains))
@@ -49,8 +49,8 @@ func (s *stateLog) undecided(ctx context.Context, need *joinNeed, logs map[strin
 		if askErr != nil || !found {
 			return false, askErr
 		}
-		if passedByAReanchor(domain, cp.At, found, fleet[name]) {
-			asks[i], askErr = s.asksFor(ctx, domain, logs[name], cp, fleet[name])
+		if passedByAReanchor(domain, cp.At, found, fleet[name].newest) {
+			asks[i], askErr = s.asksFor(ctx, domain, logs[name], cp, fleet[name].newest)
 			return false, askErr
 		}
 		if lost[i], askErr = s.lostRows(ctx, domain, logs[name], stats[name], cp); askErr != nil || lost[i] != nil {

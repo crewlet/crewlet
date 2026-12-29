@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -110,7 +111,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 	feedLetters := r.feedLetters.read(ctx, r.feedSources, now)
 	// ONE LOOK FOR THE WHOLE REPORT, after the register's rows ([stateLog.publishPositions]).
 	looks := looksAt(ctx, held, r.logClockOf)
-	present, upTo := r.presentGenerations(ctx, held, statsSeen(held, looks), in.Register, read)
+	present, upTo, evicted := r.askedAgain(ctx, held, looks, in.Register, read)
 	for i, running := range held {
 		name := running.domain.Name()
 		d := statelog.DomainInputs{
@@ -195,7 +196,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// ITS TOMBSTONES ARE AGED ON ITS OWN CLOCK, as the trim ages them;
 		// unread, no eviction there is effective ([statelog.DomainInputs.Clock]).
 		if running.domain.ClaimsIdentity() {
-			tombs, read := r.tombstones(ctx, running, d.Generation, looks[i].err)
+			tombs, read := evicted[i].Tombstones, evicted[i].Read
 			perLog = append(perLog, tombs)
 			d.EvictionsUnreadable = !read
 			d.Tombstones = tombs
@@ -302,6 +303,29 @@ func (e *Engine) LogGenerations(ctx context.Context) map[string]uint32 {
 	return out
 }
 
+// askedAgain is what a report asks the logs after its look: which generation each is at ([retention.presentGenerations])
+// and whom it evicted, both in held's order or by its domain.
+//
+// AT ONCE, and for as long as another look: a log that says how it stands can leave a read of its records unanswered,
+// and the alarms and whoever asked for the report wait for this.
+func (r *retention) askedAgain(ctx context.Context, held []*runningLog, looks []logLook, rows []coord.NodePositions,
+	floors publishedFloors) (present, upTo map[string]uint32, evicted []statelog.LogEvictions) {
+
+	var both sync.WaitGroup
+	both.Go(func() {
+		asking, asked := context.WithTimeout(ctx, lookTerm)
+		defer asked()
+		present, upTo = r.presentGenerations(asking, held, statsSeen(held, looks), rows, floors)
+	})
+	logs := make([]heldLog, len(held))
+	for i, running := range held {
+		logs[i] = heldLog{domain: running.domain, running: running, unheard: looks[i].err}
+	}
+	evicted = evictionsOn(ctx, r.db, logs, nil)
+	both.Wait()
+	return present, upTo, evicted
+}
+
 // presentGenerations is the generation each log is at now: the fleet's, since a peer's
 // reanchor can have passed this node, or this node's own where the fleet's is unread. upTo
 // is the latest one a backup of it can be of: the same, and any where that is unread, since
@@ -316,12 +340,12 @@ func (r *retention) presentGenerations(ctx context.Context, held []*runningLog, 
 	if len(own) == 0 {
 		return own, own
 	}
-	fleet, _, unread := r.state.fleetGenerations(ctx, rows, floors, r.state.openLogs(), stats, own)
+	fleet := r.state.fleetGenerations(ctx, rows, floors, r.state.openLogs(), stats, own)
 	present, upTo = make(map[string]uint32, len(own)), make(map[string]uint32, len(own))
 	for name, generation := range own {
-		present[name] = max(generation, fleet[name])
+		present[name] = max(generation, fleet[name].newest)
 		upTo[name] = present[name]
-		if unread[name] != nil {
+		if fleet[name].err != nil {
 			upTo[name] = statelog.MaxGeneration
 		}
 	}

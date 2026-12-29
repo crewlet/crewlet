@@ -90,7 +90,7 @@ func (e *Engine) waitingLogs(ctx context.Context, rows []coord.NodePositions) (m
 func (e *Engine) readEvictions(ctx context.Context) logEvictions {
 	var held []heldLog
 	for _, domain := range registeredDomains() {
-		held = append(held, heldLog{domain, e.runningOf(domain)})
+		held = append(held, heldLog{domain: domain, running: e.runningOf(domain)})
 	}
 	evicted := logEvictions{}
 	for i, on := range evictionsOn(ctx, e.backends.Store, held, nil) {
