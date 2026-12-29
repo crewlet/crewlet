@@ -40,7 +40,7 @@ func (r *revertingRunner) RevertSetup(_ context.Context, box Sandbox, from strin
 	}
 	r.froms = append(r.froms, from)
 	if from == "" || from == r.unknown {
-		return SetupReverted{}, fmt.Errorf("%w; rules: a link", ErrSetupUnknown)
+		return SetupReverted{}, fmt.Errorf("%w: rules was not listed whole", ErrSetupUnknown)
 	}
 	return r.answers, nil
 }
@@ -259,8 +259,8 @@ func TestASealedBoxIsBroughtBackToItsLastLaunchsSetup(t *testing.T) {
 	}
 }
 
-// A BOX NOT TAKEN FOR ITS UNKNOWN SETUP SAYS WHAT MADE IT SO, kept or sealed: a link the
-// setup makes in every box costs every turn's, and the log is where a person finds it.
+// A BOX NOT TAKEN FOR ITS UNKNOWN SETUP SAYS WHAT MADE IT SO, kept or sealed: a directory the
+// setup fills past a listing costs every turn its box, and the log is where a person finds it.
 //
 // Mutations, each red: log either refusal without the revert's error.
 func TestABoxNotTakenForItsUnknownSetupSaysWhy(t *testing.T) {
@@ -288,7 +288,7 @@ func TestABoxNotTakenForItsUnknownSetupSaysWhy(t *testing.T) {
 			})
 			said := false
 			for line := range strings.Lines(logs.String()) {
-				said = said || strings.Contains(line, "sandbox_"+name+"_setup_unknown") && strings.Contains(line, "rules: a link")
+				said = said || strings.Contains(line, "sandbox_"+name+"_setup_unknown") && strings.Contains(line, "rules was not listed whole")
 			}
 			if !said {
 				t.Errorf("no sandbox_%s_setup_unknown names what made the setup unknown:\n%s", name, logs.String())

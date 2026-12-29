@@ -170,6 +170,8 @@ var writeConditions = map[Reason]conditionWords{
 		"kept, so it didn't take effect", remake},
 	ReasonOvertaken: {"this change was made from an older copy of the " +
 		"records, so it didn't take effect", remake},
+	ReasonRowLost: {"this change builds on records that are no longer kept, " +
+		"so it didn't take effect", remake},
 	ReasonLogFull: {"there's no room left to save this kind of change",
 		makeRoom},
 	ReasonRecordTooLarge: {"this change is too large to save in one go",
