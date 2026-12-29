@@ -78,7 +78,7 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 		for _, seat := range answer.Seats {
 			la := seat.Lanes[lane]
 			// THE STATUS IS THE ENGINE'S, read off the lane as answered.
-			if want := seataccess.StatusOf(la, answer.Syncing, seat.Departed); la.Status != want {
+			if want := seataccess.StatusOf(answer, la, seat.Departed); la.Status != want {
 				t.Errorf("%s: %s reads %q, want %q", lane, seat.Handle, la.Status, want)
 			}
 		}
@@ -127,6 +127,60 @@ roles: [{name: Ada}]
 	off := sshQuery(t, false)
 	if offers := e.seatOffers(t.Context(), off.Kind, off.Company, off.Roster, off.Revision); len(offers) != 1 || !kept(off) {
 		t.Errorf("SSH switched off offers %+v (kept %t), want it kept", offers, kept(off))
+	}
+}
+
+// AN AGENT THAT IS ON AT SSH HAS NO ACCESS WHILE THE COMPANY HAS SSH OFF, or without the key
+// the engine signs with: its row says what it waits for and offers no tool, whatever the
+// last sync recorded of it. Connected again, it reads as working with nothing to sync.
+//
+// Mutation: leave the integration out of the status or of the tool, and a case fails.
+func TestAnAgentWaitsForSSHToBeConnected(t *testing.T) {
+	t.Parallel()
+	e, _ := sealingEngine(t, "https://desk.example.com")
+	on := seataccess.Desired{Enabled: true, Level: config.SSHLevelRead, Scope: []string{"web-1"}}
+	query := func(ssh func(*config.Company)) setupapi.AccessQuery {
+		q := sshQuery(t, true)
+		if err := seataccess.SetDesired(&q.Company.Roles[0], seataccess.LaneSSH, on); err != nil {
+			t.Fatal(err)
+		}
+		ssh(q.Company)
+		return q
+	}
+	ledger, err := e.SeatAccessLedger()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.Put(t.Context(), seataccess.Record{Kind: integration.KindSSH, Handle: "cto", Name: "CTO",
+		Lanes: map[seataccess.Lane]seataccess.LaneRecord{seataccess.LaneSSH: {
+			Observed: seataccess.Observed{Exists: true, Enabled: true, Level: on.Level, Scope: on.Scope},
+			Sync:     &seataccess.SyncResult{Outcome: seataccess.OutcomeOK}}}}); err != nil {
+		t.Fatal(err)
+	}
+	const waits = "Waiting for SSH to be connected"
+	for name, c := range map[string]struct {
+		ssh   func(*config.Company)
+		label string
+		tool  seataccess.ToolState
+	}{
+		"connected":     {func(*config.Company) {}, "In sync", seataccess.ToolBuiltin},
+		"switched off":  {func(c *config.Company) { c.Integrations.SSH.Enabled = false }, waits, seataccess.ToolOff},
+		"without a key": {func(c *config.Company) { c.Integrations.SSH.Provisioning = nil }, waits, seataccess.ToolOff},
+		"never set up":  {func(c *config.Company) { c.Integrations.SSH = nil }, waits, seataccess.ToolOff},
+	} {
+		answer, err := e.SeatAccessAPI(nil).Answer(t.Context(), query(c.ssh))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		row := answer.Seats[0].Lanes[seataccess.LaneSSH]
+		if row.StatusLabel != c.label || row.Tool != c.tool || len(row.Plan) != 0 {
+			t.Errorf("%s: the row reads %q with its tools %s and steps %v, want %q, %s and none",
+				name, row.StatusLabel, row.Tool, row.Plan, c.label, c.tool)
+		}
+		// AS THE ASSISTANT READS IT, from the same answer.
+		if view, _ := seataccess.RowOf(answer, "cto", seataccess.LaneSSH); view.StatusLabel != c.label {
+			t.Errorf("%s: the assistant reads %q, want %q", name, view.StatusLabel, c.label)
+		}
 	}
 }
 

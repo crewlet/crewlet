@@ -474,6 +474,7 @@ const STATUS_WORDS: Record<AccessLaneStatus, (lane: Lane) => Status> = {
   in_sync: () => ({ label: "In sync", tone: "success" }),
   off_account_kept: () => ({ label: "Off, account kept", tone: "neutral" }),
   off: () => ({ label: "Off", tone: "neutral", outline: true }),
+  unconnected: (lane) => ({ label: `Waiting for ${lane.name} to be connected`, tone: "neutral" }),
 };
 
 /** Whether a lane's status needs a person's attention. */
@@ -521,7 +522,9 @@ export function toolWords(lane: Lane, saved: AccessSeatLane): string {
         ? `Waiting: ${saved.tool_reason}, ${through}`
         : `Waiting for the credential, ${through}`;
     case "off":
-      return "None while off";
+      return saved.status === "unconnected"
+        ? `None until ${lane.name} is connected`
+        : "None while off";
   }
 }
 

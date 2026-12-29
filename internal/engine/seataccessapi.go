@@ -103,7 +103,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	draft *seataccess.Draft) (seataccess.Answer, seataccess.PlanAnswer, error) {
 
 	answer := seataccess.Answer{Kind: q.Kind, Name: seataccess.KindNameIn(q.Company, q.Kind),
-		Revision: q.Revision, Seats: []seataccess.SeatAnswer{}}
+		Revision: q.Revision, Unconnected: seataccess.Unconnected(q.Company, q.Kind), Seats: []seataccess.SeatAnswer{}}
 	plan := seataccess.PlanAnswer{Kind: q.Kind, Revision: q.Revision, Plans: []seataccess.SeatPlan{}}
 	ledger, err := a.engine.SeatAccessLedger()
 	if err != nil {

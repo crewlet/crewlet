@@ -11,14 +11,22 @@ import (
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
+// Unconnected reports an integration of the engine's own that c has no use of:
+// absent, switched off, or without what the engine signs with. A module has a
+// lane only while the company is connected to it, so none is.
+func Unconnected(c *config.Company, kind integration.Kind) bool {
+	return kind.Valid() && !c.SeatAccessProvisioned(string(kind))
+}
+
 // ToolStateOf is whether an agent can use lane through its tools right now: off
-// while the seat or its account is off, else builtin, since every lane's tools
-// are the engine's own (`ssh_read`, `ssh_operate`) or its module's.
+// while the seat, its account or the integration is off, else builtin, since
+// every lane's tools are the engine's own (`ssh_read`, `ssh_operate`) or its
+// module's.
 func ToolStateOf(c *config.Company, lane Lane, want Desired, have Observed) ToolState {
 	if laneSpecOf(c, lane).SharesAccount(want) {
 		return ToolBuiltin // the company's account, whatever became of the seat's own
 	}
-	if !want.Enabled || !have.Exists || !have.Enabled {
+	if !want.Enabled || !have.Exists || !have.Enabled || Unconnected(c, lane.Kind()) {
 		return ToolOff
 	}
 	return ToolBuiltin

@@ -904,7 +904,8 @@ type Level struct {
 type ToolState string
 
 const (
-	// ToolOff is a seat that is off, or whose account is not active.
+	// ToolOff is a seat that is off, whose account is not active, or whose
+	// integration is not connected ([Unconnected]).
 	ToolOff ToolState = "off"
 
 	// ToolBuiltin is a lane whose tools are the engine's own, or its module's,

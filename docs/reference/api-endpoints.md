@@ -3205,6 +3205,7 @@ Where a lane gives permissions one by one, its option has `permissions` in place
 Each seat lane's `status` is the lane as one word, computed by the engine so the tab and Ask Crewlet read a lane alike. It is the first of these that holds:
 
 - `departed`: the seat left the document.
+- `unconnected`: the agent is on, and SSH is absent, off or without its certificate authority, which the answer's own `unconnected` says too. The agent has no access until it is connected.
 - `syncing`: steps to take while a sync of the integration runs.
 - `refused`: the last sync failed.
 - `changed_at_vendor`: somebody changed the account at the vendor; the next sync restores it.
@@ -3212,7 +3213,7 @@ Each seat lane's `status` is the lane as one word, computed by the engine so the
 - `next_sync`: steps the next sync takes.
 - `in_sync`, `off_account_kept` and `off`.
 
-`status_label` is it in the tab's words ("Changed at Acme Tracker"), which a reader that does not know the status draws instead.
+`status_label` is it in the tab's words ("Changed at Acme Tracker", "Waiting for SSH to be connected"), which a reader that does not know the status draws instead.
 
 A lane carries two clocks. `observed_at` is when a pass last read the vendor for it, every pass including the check's dry run (`POST /setup/integrations/{kind}/check`). `sync.at` is when a writing sync last ended, which a dry run leaves alone: a refusal a dry run finds (a sealing step the sync would refuse) is reported on the integration and leaves the lane's last sync as it was. The tab draws them as one value ("Checked 1 minute ago, last applied 10 minutes ago"); its header's "Last check" is the integration's own pass. Where an agent has an app with permissions of its own, `observed.ceiling` is what the app is registered with: a permission there that `desired` leaves out or holds lower is one the agent does not use, never drift, and the tab says so under the row.
 
@@ -3222,7 +3223,7 @@ Each seat lane's `tool` says whether the agent can use its credential through a 
 
 - `builtin`: it can. SSH's tools are the engine's own `ssh_read` and `ssh_operate`, and a connection's are its module's, which the engine offers.
 - `waiting`: the vendor is still applying a grant the last sync wrote.
-- `off`: the seat or its account is off.
+- `off`: the seat, its account or the integration is off.
 
 A `waiting` tool also carries `tool_reason`, a sentence in the engine's words (a new account not yet grantable, a grant not yet in effect): that sync ended `ok`, since nobody owes a step, and the tool reads as it otherwise would once the vendor's stated wait ends.
 

@@ -144,7 +144,7 @@ func rowOf(answer Answer, handle string, lane Lane) (LaneView, Options, LaneAnsw
 	want, have := la.Desired, la.Observed
 	out := LaneView{Kind: answer.Kind, Lane: lane, Integration: title, Handle: seat.Handle,
 		Name:   SeatRef{Handle: seat.Handle, Name: seat.Name}.Label(),
-		Status: StatusOf(la, answer.Syncing, false), Account: have.Account, Tool: la.Tool,
+		Status: StatusOf(answer, la, false), Account: have.Account, Tool: la.Tool,
 		CheckedAt: la.ObservedAt, Plan: append([]Step{}, la.Plan...)}
 	out.StatusLabel = out.Status.Label(title)
 	switch {

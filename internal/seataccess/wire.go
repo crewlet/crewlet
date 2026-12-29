@@ -111,6 +111,10 @@ type Answer struct {
 	// Name is what the integration is called ([KindNameIn]).
 	Name string `json:"name"`
 
+	// Unconnected is an integration that the company has no use of
+	// ([Unconnected]): an agent that is on waits for it.
+	Unconnected bool `json:"unconnected,omitempty"`
+
 	// Syncing is a sync in flight for this kind, started at StartedAt.
 	Syncing   bool      `json:"syncing"`
 	StartedAt time.Time `json:"started_at,omitzero"`

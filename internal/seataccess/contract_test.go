@@ -136,10 +136,11 @@ func TestTheStepUpFailsClosedOnALevelTheOfferCannotVouchFor(t *testing.T) {
 }
 
 // THE TOOL STATE THE TAB REPORTS PER SEAT: the engine's own tools reach every lane,
-// whether or not a credential was sealed, and none for a seat or an account that is off.
+// whether or not a credential was sealed, and none for a seat, an account or an
+// integration that is off.
 func TestToolStateOf(t *testing.T) {
 	t.Parallel()
-	c := &config.Company{}
+	c := &config.Company{Integrations: config.Integrations{SSH: &config.SSH{Enabled: true, Provisioning: &config.SSHProvisioning{}}}}
 	unsealed, disabled := held("a"), held("a")
 	unsealed.Credential, disabled.Enabled = nil, false
 	for name, tc := range map[string]struct {
@@ -158,6 +159,9 @@ func TestToolStateOf(t *testing.T) {
 				t.Errorf("%s at %s: %q, want %q", name, lane, got, tc.tool)
 			}
 		}
+	}
+	if got := seataccess.ToolStateOf(&config.Company{}, seataccess.LaneSSH, on("a"), held("a")); got != seataccess.ToolOff {
+		t.Errorf("on at SSH that the company does not have: %q, want %q", got, seataccess.ToolOff)
 	}
 }
 

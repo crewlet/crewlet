@@ -76,6 +76,7 @@ describe("a row's status", () => {
       ["in_sync", "In sync", "success"],
       ["off_account_kept", "Off, account kept", "neutral"],
       ["off", "Off", "neutral"],
+      ["unconnected", "Waiting for Pager to be connected", "neutral"],
       ["departed", "Agent left", "warning"],
     ];
     for (const [status, label, tone] of cases) {
@@ -216,6 +217,11 @@ test("an off seat reads as one sentence about what turning it on does", () => {
 
 test("the tool reads as one value", () => {
   expect(toolWords(PAGER_LANE, sre())).toBe("Called by Crewlet itself");
+  const off = { ...sre(), tool: "off" as const };
+  expect(toolWords(PAGER_LANE, off)).toBe("None while off");
+  expect(toolWords(PAGER_LANE, { ...off, status: "unconnected" })).toBe(
+    "None until Pager is connected",
+  );
 });
 
 test("what the vendor holds is said in the vendor's words", () => {
