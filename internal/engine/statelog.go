@@ -4402,6 +4402,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 	var before coord.NodePositions
 	var peers []clockRow
 	if rowsErr == nil {
+		s.keepUnread(ctx, register)
 		s.observeUsageGenerations(rows)
 		fleet = s.fleetGenerations(ctx, register, floors, s.openLogs(), above)
 		for _, row := range register.read {
@@ -4577,7 +4578,7 @@ func (s *stateLog) publishPositions(ctx context.Context) {
 				case truncErr == nil:
 					s.keepShown(ctx, running, register, over)
 					s.observeTruncation(ctx, name, running.runner, stance, truncation)
-					s.dropShown(ctx, running, register, at.Generation, slices.Concat(refusedOver, over))
+					s.dropShown(ctx, running, register, slices.Concat(refusedOver, over))
 				case ctx.Err() == nil:
 					log.WarnContext(ctx, "statelog_truncation_unread",
 						"node", s.nodeID, "domain", name, "error", truncErr.Error(),

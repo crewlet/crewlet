@@ -17,6 +17,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
+	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -653,6 +654,10 @@ func TestARowThatCantBeReadIsSaidOnceUntilItReads(t *testing.T) {
 		for _, record := range logs.records(t) {
 			if record["peer"] == "node-x" {
 				got[record["msg"]]++
+				if detail, _ := record["detail"].(string); record["msg"] == "statelog_peer_row_unreadable" &&
+					strings.Contains(detail, "it never read that row") != (got[record["msg"]] == 1) {
+					t.Errorf("the node had read the row before every time but the first, and says the %d. time: %s", got[record["msg"]], detail)
+				}
 			}
 		}
 		if got["statelog_peer_row_unreadable"] != unread || got["statelog_peer_row_readable"] != reads {
@@ -701,4 +706,46 @@ func TestEmailGoesOnBesideARowThatCantBeRead(t *testing.T) {
 	}
 	b.replaced() // or the log itself goes on refusing writes over that record
 	b.goesOn(3)
+}
+
+// A START BESIDE SUCH A ROW KNOWS WHAT IT HAD SAID OF THE EMAIL LOG, though nothing was lost when it went bad: a node that was
+// started again stops email for a loss that this row alone names.
+//
+// Mutations: keep only what a refusal rests on; leave out the furthest that the peer ever read.
+func TestAStartBesideARowThatCantBeReadStillStopsEmailForWhatItNamed(t *testing.T) {
+	t.Parallel()
+	base, cfg := brokertest.TempDir(t), parseCompany(t, emailSettingsDoc(50))
+	node := testBootstrap(t)
+	node.Node.ID = "node-a"
+	node.Store.Path = filepath.Join(base, "a", "crewlet.db")
+	brokertest.StoreIn(&node.Stream, filepath.Join(base, "stream"))
+	brokertest.GitletCacheIn(&node.Gitlet)
+	SeedStore(t, &node)
+	e, back := bootNode(t, &node, cfg)
+	a := benchOf(t, e)
+	a.goesOn(1)
+
+	// A LOG THAT ENDS TOO EARLY is looked at twice, so the first look, which this process ends on, stops nothing.
+	had := a.here()
+	had.Stood = coord.StoodIn{StreamCreatedAt: had.StreamCreatedAt, Generation: had.Generation, Seq: had.Seq + 1000, StoredAt: time.Now()}
+	a.reads("node-b", had)
+	a.beat(false)
+	unreadRow(t, back, "node-b", true)
+	a.beat(false)
+	if stop := a.stop(); stop.By != "" {
+		t.Fatalf("the premise: email is stopped before the node starts again: %+v", stop)
+	}
+	a.s.lostEmail.looking.Lock()
+	a.s.lostEmail.found = nil // so that no beat of the node's own, as it stops, is the second
+	a.s.lostEmail.looking.Unlock()
+	a.letGo()
+	stopNode(e, back)
+
+	e, _ = bootNode(t, &node, cfg)
+	a = benchOf(t, e)
+	a.beat(false)
+	a.beat(true)
+	if stop := a.stop(); stop.By != engineActor {
+		t.Fatalf("started again beside a row that can't be read, the node stops nothing for a record that it had named: %+v", stop)
+	}
 }

@@ -166,13 +166,14 @@ func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
 	for name, tc := range map[string]struct {
 		restarts bool // before the eviction, so that this node goes by what it kept
 		then     func(t *testing.T, p *besidePeer)
+		keeps    []string // once decided: a row that still can't be read stays kept, and refuses nothing
 	}{
-		"as it was last read": {false, func(t *testing.T, p *besidePeer) { goesPastX(t, "as last read", p.e) }},
-		"as it was kept":      {true, func(t *testing.T, p *besidePeer) { goesPastX(t, "as kept", p.e) }},
+		"as it was last read": {false, func(t *testing.T, p *besidePeer) { goesPastX(t, "as last read", p.e) }, []string{"node-x"}},
+		"as it was kept":      {true, func(t *testing.T, p *besidePeer) { goesPastX(t, "as kept", p.e) }, []string{"node-x"}},
 		"its row reads again": {false, func(t *testing.T, p *besidePeer) {
 			p.says("node-x", false)
 			nothingToDo(t, "once node-x's row reads again and is level", p.e)
-		}},
+		}, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -196,7 +197,7 @@ func TestAReanchorGoesPastAnEvictedNodeWhoseRowCantBeRead(t *testing.T) {
 			tc.then(t, p)
 			p.beats()
 			p.refuses("decided", false)
-			p.keeps("decided")
+			p.keeps("decided", tc.keeps...)
 			p.starts()
 			p.refuses("decided, and started again", false)
 			asksNothing(t, p.e)

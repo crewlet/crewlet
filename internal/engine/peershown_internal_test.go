@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -221,7 +222,7 @@ func eachRefusal(t *testing.T, f func(t *testing.T, p *besidePeer)) {
 }
 
 // A REFUSAL OUTLIVES A RESTART BESIDE THE ROW IT RESTS ON, unreadable by then, and says that it goes by what that row said, and
-// when. It ends once the row says otherwise, or its node is evicted, and nothing of it is kept.
+// when. It ends once the row says otherwise, with which nothing of it is kept, or once its node is evicted.
 //
 // Mutations: keep nothing; don't read it at a start; keep it once the row says otherwise; leave out of the refusal what it goes by.
 func TestARefusalOverAPeersRowOutlivesARestartBesideItUnreadable(t *testing.T) {
@@ -253,7 +254,7 @@ func TestARefusalOverAPeersRowOutlivesARestartBesideItUnreadable(t *testing.T) {
 		p.starts()
 		evictsX(t, p.e)
 		p.beats()
-		p.keeps("with its node evicted")
+		p.keeps("with its node evicted, beside its row unreadable", "node-x")
 		p.starts()
 		if err := p.refusal.of(p.e.core.Load().log.Domain(worklet.Domain{}.Name()).runner); errors.Is(err, statelog.ErrLogTruncated) {
 			t.Errorf("started again after the eviction the node still refuses its writes: %v", err)
@@ -358,7 +359,7 @@ func TestAnEvictedPeerThatWentOnStaysAheadOnceItsRowCantBeRead(t *testing.T) {
 	if words := p.refuses("evicted again", true); !strings.Contains(words, "only nodes the fleet has evicted") {
 		t.Errorf("evicted again the refusal says %q, want that only evicted nodes hold that generation", words)
 	}
-	p.keeps("evicted again")
+	p.keeps("evicted again, beside its row unreadable", "node-x")
 	p.starts()
 	p.refuses("evicted again and started", false)
 
@@ -371,16 +372,18 @@ func TestAnEvictedPeerThatWentOnStaysAheadOnceItsRowCantBeRead(t *testing.T) {
 	p.says("node-x", false)
 	p.beats()
 	p.refuses("once its row reads again and is level", false)
+	p.table.refuses.Store(false)
+	p.beats()
 	p.keeps("once its row reads again and is level")
 	if remembered() {
 		t.Error("once its row reads again and is level the node remembers that it spoke against its eviction")
 	}
 }
 
-// WHAT IS KEPT REFUSES NOTHING BY ITSELF: a row that reads counts alone, and so does one that is gone. The latter said nothing
-// otherwise, so what was kept of it stays, for the next start beside a row that can't be read.
+// WHAT IS KEPT REFUSES NOTHING BY ITSELF: a row that reads counts alone. One that is gone, as with its node, takes what was kept of
+// it along, so a row under that name that can't be read later is judged by nothing that the one before had said.
 //
-// Mutations: go by what is kept where the row reads; go by it where there is none; forget it with the row.
+// Mutations: go by what is kept where the row reads; go by it where there is none; keep it once the row is gone.
 func TestWhatIsKeptOfAPeersRowRefusesNothingByItself(t *testing.T) {
 	t.Parallel()
 	eachRefusal(t, func(t *testing.T, p *besidePeer) {
@@ -394,10 +397,15 @@ func TestWhatIsKeptOfAPeersRowRefusesNothingByItself(t *testing.T) {
 		}
 		p.starts()
 		p.refuses("started again with the row gone", false)
-		p.keeps("with the row gone", "node-x")
+		p.keeps("with the row gone")
 		unreadRow(t, p.back, "node-x", true)
 		p.starts()
-		p.refuses("started again with a row that can't be read in its place", true)
+		p.refuses("started again with a row that can't be read in its place", false)
+
+		p.says("node-x", true)
+		p.beats()
+		p.refuses("once that row reads and is ahead", true)
+		p.keeps("once that row reads and is ahead", "node-x")
 		p.e.Stop(context.Background())
 		p.e = nil
 		p.says("node-x", false)
@@ -407,22 +415,65 @@ func TestWhatIsKeptOfAPeersRowRefusesNothingByItself(t *testing.T) {
 	})
 }
 
-// A LATER GENERATION OF THIS NODE'S OWN ENDS IT, whatever became of the row: somebody decided there.
+// A ROW IS KEPT WHOLE AS IT GOES BAD, though nothing is refused over it: a log may lose what it alone names after the next start.
+// Once, not with every beat, and until it reads again or is gone.
 //
-// Mutation: go by the row alone.
-func TestALaterGenerationOfThisNodesOwnEndsWhatIsKept(t *testing.T) {
+// Mutations: keep only what a refusal rests on; leave out the furthest that the peer ever read; write it on every beat; drop it
+// while the row can't be read; keep it once the row is gone.
+func TestARowThatRefusedNothingIsKeptWholeAsItGoesBad(t *testing.T) {
 	t.Parallel()
-	eachRefusal(t, func(t *testing.T, p *besidePeer) {
-		p.says("node-x", true)
-		p.beats()
-		s := p.e.core.Load().log
-		running, showed := s.Domain(worklet.Domain{}.Name()), p.level
-		p.refusal.ahead(&showed)
-		s.dropShown(t.Context(), running, registerRows{}, showed.Generation, nil)
-		p.keeps("in the generation it showed, with its row gone", "node-x")
-		s.dropShown(t.Context(), running, registerRows{}, showed.Generation+1, nil)
-		p.keeps("in a later one")
-	})
+	p := startsBesideAPeer(t, rowRefusals[0])
+	at := time.Now().UTC().Truncate(time.Second)
+	level := p.level // to the microsecond, as the database keeps an instant
+	level.StreamCreatedAt = level.StreamCreatedAt.Truncate(time.Microsecond)
+	level.CheckpointStoredAt = level.CheckpointStoredAt.Truncate(time.Microsecond)
+	tracker, pages := level, level
+	tracker.Stood = coord.StoodIn{StreamCreatedAt: at.Add(-time.Hour), Generation: 3, Seq: 7, StoredAt: at.Add(-time.Minute)}
+	pages.Seq = 0
+	row := coord.NodePositions{NodeID: "node-x", At: at, Domains: map[string]coord.DomainPosition{
+		worklet.Domain{}.Name(): tracker, doclet.Domain{}.Name(): pages}}
+	if err := p.back.Fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	p.beats()
+	p.keeps("beside the row, which refuses nothing")
+	unreadRow(t, p.back, "node-x", true)
+	p.beats()
+	written := p.table.writes.Load()
+	for _, when := range []string{"as the row goes bad", "started again", "and once more"} {
+		kept, err := statelog.PeersShown(t.Context(), p.e.core.Load().log.db)
+		if err != nil || len(kept) != len(row.Domains) {
+			t.Fatalf("%s the node keeps %+v (%v), want one of each of its %d logs", when, kept, err, len(row.Domains))
+		}
+		for _, k := range kept {
+			want := pages
+			if k.Stream == (worklet.Domain{}).Stream().Name {
+				want = tracker
+			}
+			if !k.Same(statelog.ShownBy(k.Stream, "node-x", want, at)) || !k.Said.Equal(at) {
+				t.Errorf("%s the node keeps %+v, want %+v as of %s", when, k, want, at)
+			}
+		}
+		for range 3 {
+			p.beats()
+		}
+		if now := p.table.writes.Load(); now != written {
+			t.Errorf("%s three beats wrote it %d times more", when, now-written)
+		}
+		p.starts()
+	}
+	p.says("node-x", false)
+	p.beats()
+	p.keeps("once the row reads again")
+
+	unreadRow(t, p.back, "node-x", true)
+	p.beats()
+	p.keeps("as it goes bad once more", "node-x")
+	if err := rowsBucket(t, p.back).Purge(t.Context(), coord.PositionKey("node-x")); err != nil {
+		t.Fatal(err)
+	}
+	p.beats()
+	p.keeps("once the row is gone")
 }
 
 // OF TWO PEERS THE REFUSAL NAMES ONE AND RESTS ON BOTH, so evicting that one doesn't lose what the other showed.

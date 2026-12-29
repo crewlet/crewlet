@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -19,10 +20,10 @@ import (
 // the row says so, and where the trim removed it, the published floor names that generation or a later one. A log that was
 // put back below the record says nothing of it, and then this node serves until the row reads again.
 //
-// WHAT THE ROW ONCE SAID ISN'T TAKEN BACK BY ITS BECOMING UNREADABLE. A process goes on judging by what it last read of it,
-// so a log that was refused over that row stays refused until the row reads again and says otherwise, or its node is evicted.
-// The node's own database keeps what such a refusal rests on ([statelog.PeerShown]), so a restart doesn't take it back either.
-// WHAT IS KEPT REFUSES NOTHING BY ITSELF: it stands in for a row that is there and can't be read, never for one that reads or is gone.
+// WHAT THE ROW ONCE SAID ISN'T TAKEN BACK BY ITS BECOMING UNREADABLE: a log refused over it stays so until it says otherwise, or
+// its node is evicted. The node's own database keeps the row as it goes bad ([statelog.PeerShown]), so a start goes by what the
+// process before it went by, and before that what a refusal rests on, for a row that goes bad while this node is down.
+// WHAT IS KEPT REFUSES NOTHING BY ITSELF: it stands in for a row that is there and can't be read, never for any other.
 
 // registerRows is the positions register as one start or one beat read it.
 type registerRows struct {
@@ -74,10 +75,15 @@ func (s *stateLog) readRegister(ctx context.Context) (registerRows, error) {
 	for _, node := range unread {
 		// Its own it writes over, and says so itself ([stateLog.readStood]).
 		if node != s.nodeID && !slices.Contains(was, node) {
+			by := "what that row last said and what the logs say of " + node
+			if _, was := known[node]; !was {
+				by = "what the logs say of " + node + " alone: it never read that row, so it can't tell when a log loses a record " +
+					"that only " + node + " had read, an email that was answered among them"
+			}
 			log.WarnContext(ctx, "statelog_peer_row_unreadable", "node", s.nodeID, "peer", node,
-				"detail", fmt.Sprintf("%s's row in the positions register can't be read. This node goes on without it, by what "+
-					"that row last said and what the logs say of %[1]s. The row reads again once %[1]s runs and writes it. If "+
-					"%[1]s runs already, it is a newer build than this node: upgrade this one", node))
+				"detail", fmt.Sprintf("%s's row in the positions register can't be read. This node goes on without it, by %s. The row "+
+					"reads again once %[1]s runs and writes it. If %[1]s runs already, it is a newer build than this node: upgrade "+
+					"this one", node, by))
 		}
 	}
 	for _, node := range was {
@@ -165,10 +171,39 @@ func (s *stateLog) wentOn(node string) map[string]statelog.PeerShown {
 	return out
 }
 
+// keepUnread keeps the whole of what each row last said that can't be read now, once as it goes bad: every beat that finds it so
+// tries, and writes nothing over the same.
+func (s *stateLog) keepUnread(ctx context.Context, register registerRows) {
+	s.rowsRead.Lock()
+	defer s.rowsRead.Unlock()
+	var fresh []statelog.PeerShown
+	for _, row := range register.last {
+		if row.NodeID == s.nodeID {
+			continue // it knows its own by its own database
+		}
+		for _, domain := range registeredDomains() {
+			at, runs := row.Domains[domain.Name()]
+			if !runs {
+				continue
+			}
+			p := s.shows(domain.Stream().Name, row, at)
+			if was, kept := s.shown[peerOnLog{p.Stream, p.Peer}]; !kept || !was.Same(p) || p.Said.After(was.Said) {
+				fresh = append(fresh, p)
+			}
+		}
+	}
+	s.keep(ctx, fresh)
+}
+
+// shows is what row's at, on stream, shows of its node, with the eviction that it spoke against. Under rowsRead.
+func (s *stateLog) shows(stream string, row coord.NodePositions, at coord.DomainPosition) statelog.PeerShown {
+	p := statelog.ShownBy(stream, row.NodeID, at, row.At)
+	p.Evicted = s.against.Eviction(stream, row.NodeID)
+	return p
+}
+
 // keepShown keeps what the rows of peers show of running's log, BEFORE THIS NODE REFUSES IT OVER THEM, and only where that
-// isn't what it keeps already. Never a condition: unwritten, the refusal stands all the same.
-//
-// WHEN THE ROW SAID SO IS WRITTEN AGAIN AS THE ROW GOES BAD, not with every beat that finds it saying the same.
+// isn't what it keeps already, whenever it was said. Never a condition: unwritten, the refusal stands all the same.
 func (s *stateLog) keepShown(ctx context.Context, running *runningLog, register registerRows, peers []string) {
 	name, stream := running.domain.Name(), running.spec.Name
 	s.rowsRead.Lock()
@@ -176,19 +211,22 @@ func (s *stateLog) keepShown(ctx context.Context, running *runningLog, register 
 	var fresh []statelog.PeerShown
 	for _, row := range register.judged() {
 		if slices.Contains(peers, row.NodeID) {
-			p := statelog.ShownBy(stream, row.NodeID, row.Domains[name], row.At)
-			p.Evicted = s.against.Eviction(stream, row.NodeID)
-			if was, kept := s.shown[peerOnLog{stream, row.NodeID}]; !kept || !was.Same(p) ||
-				slices.Contains(register.unread, row.NodeID) && p.Said.After(was.Said) {
+			p := s.shows(stream, row, row.Domains[name])
+			if was, kept := s.shown[peerOnLog{stream, row.NodeID}]; !kept || !was.Same(p) {
 				fresh = append(fresh, p)
 			}
 		}
 	}
+	s.keep(ctx, fresh)
+}
+
+// keep writes fresh into this node's own database, and goes by it from then on. Under rowsRead.
+func (s *stateLog) keep(ctx context.Context, fresh []statelog.PeerShown) {
 	if len(fresh) == 0 {
 		return
 	}
 	if err := statelog.KeepPeersShown(ctx, s.db, fresh); err != nil {
-		s.shownUnwritten(ctx, name, err)
+		s.shownUnwritten(ctx, fresh, err)
 		return
 	}
 	if s.shown == nil {
@@ -199,11 +237,14 @@ func (s *stateLog) keepShown(ctx context.Context, running *runningLog, register 
 	}
 }
 
-// dropShown forgets what is kept of each peer that running's log, at own, is refused over no longer: standing is who it is.
-// A PEER WHOSE ROW IS GONE SAID NOTHING OTHERWISE, so what is kept of it stays, until these rows are in a later generation.
+// dropShown forgets what is kept of each peer that running's log is refused over no longer, standing being who it is, unless
+// that peer's row is there and can't be read: that says nothing otherwise, so all that is kept of it stays ([stateLog.keepUnread]).
+//
+// NOT OF ONE THAT IS GONE, with its node or with the register's own older copy. Nobody judges by it any more, and a machine that
+// joins under that name later is another, whose row may be the one that can't be read.
 //
 // WHICH EVICTION A ROW SPOKE AGAINST GOES WITH IT, and once a row that reads refuses nothing.
-func (s *stateLog) dropShown(ctx context.Context, running *runningLog, register registerRows, own uint32, standing []string) {
+func (s *stateLog) dropShown(ctx context.Context, running *runningLog, register registerRows, standing []string) {
 	s.rowsRead.Lock()
 	defer s.rowsRead.Unlock()
 	for _, row := range register.read {
@@ -213,8 +254,7 @@ func (s *stateLog) dropShown(ctx context.Context, running *runningLog, register 
 	}
 	var over []statelog.PeerShown
 	for on, p := range s.shown {
-		says := slices.ContainsFunc(register.judged(), func(row coord.NodePositions) bool { return row.NodeID == on.peer })
-		if on.stream == running.spec.Name && !slices.Contains(standing, on.peer) && (says || p.At.Generation < own) {
+		if on.stream == running.spec.Name && !slices.Contains(standing, on.peer) && !slices.Contains(register.unread, on.peer) {
 			over = append(over, p)
 		}
 	}
@@ -222,7 +262,7 @@ func (s *stateLog) dropShown(ctx context.Context, running *runningLog, register 
 		return
 	}
 	if err := statelog.ForgetPeersShown(ctx, s.db, over); err != nil {
-		s.shownUnwritten(ctx, running.domain.Name(), err)
+		s.shownUnwritten(ctx, over, err)
 		return
 	}
 	for _, p := range over {
@@ -231,11 +271,15 @@ func (s *stateLog) dropShown(ctx context.Context, running *runningLog, register 
 	}
 }
 
-// shownUnwritten says that what a refusal rests on, or its end, isn't in this node's own database.
-func (s *stateLog) shownUnwritten(ctx context.Context, name string, err error) {
+// shownUnwritten says that what is kept of a peer's row, or that it ended, isn't in this node's own database.
+func (s *stateLog) shownUnwritten(ctx context.Context, shown []statelog.PeerShown, err error) {
 	if ctx.Err() == nil {
-		log.WarnContext(ctx, "statelog_peer_shown_unwritten", "node", s.nodeID, "domain", name, "error", err.Error(),
-			"detail", "what a peer's row shows of this log couldn't be written to this node's own database. What the node refuses "+
+		peers := map[string]bool{}
+		for _, p := range shown {
+			peers[p.Peer] = true
+		}
+		log.WarnContext(ctx, "statelog_peer_shown_unwritten", "node", s.nodeID, "peers", slices.Sorted(maps.Keys(peers)), "error", err.Error(),
+			"detail", "what these peers' rows show couldn't be written to this node's own database. What the node refuses "+
 				"now isn't changed by that, but started again beside that row unreadable, it goes by what was written before. The "+
 				"next heartbeat tries again")
 	}

@@ -9,14 +9,15 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 )
 
-// PeerShown is what a peer's row in the positions register showed of one log that this node refuses over it. Kept in the
-// node's own database, it stands in for that row at a start that can't read it, and for nothing else.
+// PeerShown is what a peer's row in the positions register showed of one log: one that this node refuses over it, or each once
+// that row can't be read. Kept in the node's own database, it stands in for that row at a start that can't read it, and for
+// nothing else.
 type PeerShown struct {
 	Stream, Peer string
 
-	// At is where the peer stood by its row ([coord.DomainPosition.Judged]), by its log, generation, sequence and stored
-	// instant and whether the log diverged from its rows, and Said an instant at which the row said so: the newest this node
-	// read where it ran as the row went bad.
+	// At is where the peer stood by its row ([coord.DomainPosition.Judged]): its log, generation, sequence and stored instant,
+	// whether the log diverged from its rows, and the furthest that it ever read ([coord.StoodIn]). Said is an instant at which
+	// the row said so: the newest this node read where it ran as the row went bad.
 	At   coord.DomainPosition
 	Said time.Time
 
@@ -28,7 +29,9 @@ type PeerShown struct {
 func ShownBy(stream, peer string, at coord.DomainPosition, said time.Time) PeerShown {
 	at = at.Judged()
 	return PeerShown{Stream: stream, Peer: peer, Said: said.UTC(), At: coord.DomainPosition{StreamCreatedAt: at.StreamCreatedAt.UTC(),
-		Generation: at.Generation, Seq: at.Seq, CheckpointStoredAt: at.CheckpointStoredAt.UTC(), LogDiverged: at.LogDiverged}}
+		Generation: at.Generation, Seq: at.Seq, CheckpointStoredAt: at.CheckpointStoredAt.UTC(), LogDiverged: at.LogDiverged,
+		Stood: coord.StoodIn{StreamCreatedAt: at.Stood.StreamCreatedAt.UTC(), Generation: at.Stood.Generation, Seq: at.Stood.Seq,
+			StoredAt: at.Stood.StoredAt.UTC()}}}
 }
 
 // Same is whether both show the same, whenever either said it.
@@ -36,6 +39,8 @@ func (p PeerShown) Same(other PeerShown) bool {
 	a, b := p.At, other.At
 	return p.Stream == other.Stream && p.Peer == other.Peer && a.Generation == b.Generation && a.Seq == b.Seq &&
 		a.LogDiverged == b.LogDiverged && a.StreamCreatedAt.Equal(b.StreamCreatedAt) && a.CheckpointStoredAt.Equal(b.CheckpointStoredAt) &&
+		a.Stood.Generation == b.Stood.Generation && a.Stood.Seq == b.Stood.Seq &&
+		a.Stood.StreamCreatedAt.Equal(b.Stood.StreamCreatedAt) && a.Stood.StoredAt.Equal(b.Stood.StoredAt) &&
 		(p.Evicted.IsZero() && other.Evicted.IsZero() || sameEviction(p.Evicted, other.Evicted))
 }
 
@@ -43,7 +48,8 @@ func (p PeerShown) Same(other PeerShown) bool {
 func PeersShown(ctx context.Context, db NodeEstate) ([]PeerShown, error) {
 	var out []PeerShown
 	err := db.Read(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT stream, peer, said_at, stream_created_at, generation, seq, stored_at, diverged, evicted_at
+		rows, err := tx.QueryContext(ctx, `SELECT stream, peer, said_at, stream_created_at, generation, seq, stored_at, diverged, evicted_at,
+				stood_stream_created_at, stood_generation, stood_seq, stood_stored_at
 			FROM statelog_peer_shown ORDER BY stream, peer`)
 		if err != nil {
 			return err
@@ -52,12 +58,15 @@ func PeersShown(ctx context.Context, db NodeEstate) ([]PeerShown, error) {
 		for rows.Next() {
 			var p PeerShown
 			var said, created, generation, seq, stored, diverged, evicted int64
-			if err := rows.Scan(&p.Stream, &p.Peer, &said, &created, &generation, &seq, &stored, &diverged, &evicted); err != nil {
+			var stoodCreated, stoodGeneration, stoodSeq, stoodStored int64
+			if err := rows.Scan(&p.Stream, &p.Peer, &said, &created, &generation, &seq, &stored, &diverged, &evicted,
+				&stoodCreated, &stoodGeneration, &stoodSeq, &stoodStored); err != nil {
 				return err
 			}
 			p.Said, p.Evicted = decodeInstant(said), decodeInstant(evicted)
 			p.At = coord.DomainPosition{StreamCreatedAt: decodeInstant(created), Generation: uint32(generation), Seq: uint64(seq),
-				CheckpointStoredAt: decodeInstant(stored), LogDiverged: diverged != 0}
+				CheckpointStoredAt: decodeInstant(stored), LogDiverged: diverged != 0, Stood: coord.StoodIn{StreamCreatedAt: decodeInstant(stoodCreated),
+					Generation: uint32(stoodGeneration), Seq: uint64(stoodSeq), StoredAt: decodeInstant(stoodStored)}}
 			out = append(out, p)
 		}
 		return rows.Err()
@@ -78,8 +87,8 @@ func KeepPeersShown(ctx context.Context, db NodeEstate, shown []PeerShown) error
 			}
 			if _, err := tx.ExecContext(ctx, `
 				INSERT INTO statelog_peer_shown (stream, peer, said_at, stream_created_at, generation, seq, stored_at, diverged,
-					evicted_at)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+					evicted_at, stood_stream_created_at, stood_generation, stood_seq, stood_stored_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 				ON CONFLICT (stream, peer) DO UPDATE SET
 					said_at           = excluded.said_at,
 					stream_created_at = excluded.stream_created_at,
@@ -87,9 +96,14 @@ func KeepPeersShown(ctx context.Context, db NodeEstate, shown []PeerShown) error
 					seq               = excluded.seq,
 					stored_at         = excluded.stored_at,
 					diverged          = excluded.diverged,
-					evicted_at        = excluded.evicted_at`,
+					evicted_at        = excluded.evicted_at,
+					stood_stream_created_at = excluded.stood_stream_created_at,
+					stood_generation        = excluded.stood_generation,
+					stood_seq               = excluded.stood_seq,
+					stood_stored_at         = excluded.stood_stored_at`,
 				p.Stream, p.Peer, encodeInstant(p.Said), encodeInstant(p.At.StreamCreatedAt), int64(p.At.Generation), int64(p.At.Seq),
-				encodeInstant(p.At.CheckpointStoredAt), diverged, encodeInstant(p.Evicted)); err != nil {
+				encodeInstant(p.At.CheckpointStoredAt), diverged, encodeInstant(p.Evicted), encodeInstant(p.At.Stood.StreamCreatedAt),
+				int64(p.At.Stood.Generation), int64(p.At.Stood.Seq), encodeInstant(p.At.Stood.StoredAt)); err != nil {
 				return fmt.Errorf("%s on %s: %w", p.Peer, p.Stream, err)
 			}
 		}
