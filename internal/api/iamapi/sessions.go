@@ -103,21 +103,24 @@ func (s *Service) DeleteSessions(w http.ResponseWriter, r *http.Request) {
 }
 
 // MeasureWait is the longest [Service.PostInvalidateAll] waits for this node to
-// measure its clock against the fleet's: three beats, since a node measures first
-// at its second (statelog.PositionHeartbeat apart) and one may be missed.
+// measure its clock against the fleet's: three beats (statelog.PositionHeartbeat
+// apart), since a data node measures first at its third, two after it started, and
+// one may be missed.
 const MeasureWait = 3 * statelog.PositionHeartbeat
 
 // unmeasuredEnd is what an administrator is told about an end by a server that had
-// not measured its clock ([iamdomain.Ended.Unmeasured]).
-const unmeasuredEnd = "This server couldn't measure its clock yet. If it was just " +
-	"restored from a backup, sessions and tokens from after that backup may still " +
-	"work. Do this once more in a minute."
+// not measured its clock ([iamdomain.Ended.Unmeasured]), this one or the one that made
+// it for this one. ONLY SESSIONS: a token from after the backup has no row left.
+const unmeasuredEnd = "The server that made this change hadn't measured its clock yet. " +
+	"If the company was just restored from a backup, sessions from after that backup " +
+	"may still work. Do this once more in a minute."
 
-// unknownEnd is what an administrator is told about an end that had landed before: its
-// record doesn't say whether whoever made it had measured its clock.
-const unknownEnd = "This had been done before under the same operation id, and " +
-	"whether the server had measured its clock then isn't known. If it was just " +
-	"restored from a backup, do this once more under a new operation id."
+// unknownEnd is what an administrator is told about an end that some try under this
+// operation made, maybe this one ([statelog.Result.Collapsed]): its record doesn't say
+// whether whoever made it had measured its clock.
+const unknownEnd = "A try under this operation id made this change, and whether the server " +
+	"had measured its clock then isn't known. If the company was just restored from a " +
+	"backup, do this once more under a new operation id."
 
 // PostInvalidateAll is `POST /iam/invalidate-all`, the restore runbook's last step: admin's, with a
 // person present and a recent proof, stated on the authority table's row and again on the record
@@ -129,7 +132,8 @@ const unknownEnd = "This had been done before under the same operation id, and "
 //
 // IT WAITS FOR THIS NODE'S CLOCK first, which that number comes from: right after a restore the node
 // has just started, and its rows and its log hold nothing newer than the backup. Without a measure it
-// ends everything too, and says so, as it says of a repeat that it can't tell.
+// ends everything too, and says so, as it says of a repeat that it can't tell. A CALLER THAT LEAVES
+// COSTS NOTHING: the wait can outlast a proxy or somebody's patience, and they asked for the end.
 func (s *Service) PostInvalidateAll(w http.ResponseWriter, r *http.Request) {
 	writer, ok := s.writerFor(r.Context())
 	if !ok {
@@ -144,10 +148,13 @@ func (s *Service) PostInvalidateAll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opID := op.key
-	waiting, stop := context.WithTimeout(r.Context(), MeasureWait)
+	ctx := context.WithoutCancel(r.Context())
+	waiting, stop := context.WithTimeout(ctx, MeasureWait)
 	s.fleet.AwaitNumbers(waiting)
 	stop()
-	ended, err := writer.InvalidateAll(r.Context(), op.id, reason)
+	ending, stop := context.WithTimeout(ctx, MeasureWait)
+	defer stop()
+	ended, err := writer.InvalidateAll(ending, op.id, reason)
 	bumped := ended.Result
 	if err == nil && ownLanding(bumped) {
 		log.WarnContext(r.Context(), "iam_generation_bumped",

@@ -321,7 +321,7 @@ func runIAM(environ config.Source, args []string, stdin io.Reader, stdout, stder
 			strings.TrimSpace(*login), iamTokenBody(granted, *label, *days),
 			stdin, stderr))
 	}
-	client, err := newIAMClient(environ, boot, *apiURL)
+	client, err := newIAMClient(environ, boot, *apiURL, sub)
 	if err != nil {
 		return err
 	}
@@ -455,8 +455,8 @@ func runIAM(environ config.Source, args []string, stdin io.Reader, stdout, stder
 		return out.written(client.post(ctx,
 			"/iam/people/"+subject+"/mfa/reset", nil))
 	case "invalidate-all":
-		// THE NODE MAY WAIT for its clock first ([iamapi.MeasureWait]).
-		client.http = httpx.Client(iamapi.MeasureWait + apiTimeout)
+		fmt.Fprintf(stderr, "Signing everyone out. A server that just started measures its clock first, "+
+			"which can take up to %s.\n", statelog.Spoken(iamapi.MeasureWait))
 		return out.written(client.post(ctx, "/iam/invalidate-all", nil))
 	case "check":
 		return out.check(client.get(ctx, "/iam/check", nil))
@@ -787,7 +787,8 @@ type iamClient struct {
 	keyed bool
 }
 
-func newIAMClient(environ config.Source, boot *config.Bootstrap, override string) (*iamClient, error) {
+// newIAMClient is the client that sub calls the node with.
+func newIAMClient(environ config.Source, boot *config.Bootstrap, override, sub string) (*iamClient, error) {
 	base, err := nodeBaseURL(boot, override, "the company's identity directory")
 	if err != nil {
 		return nil, err
@@ -796,8 +797,12 @@ func newIAMClient(environ config.Source, boot *config.Bootstrap, override string
 	if err != nil {
 		return nil, err
 	}
-	return &iamClient{base: base, token: token,
-		http: httpx.Client(apiTimeout)}, nil
+	limit := apiTimeout
+	if sub == "invalidate-all" {
+		// THE NODE MAY WAIT for its clock first.
+		limit += iamapi.MeasureWait
+	}
+	return &iamClient{base: base, token: token, http: httpx.Client(limit)}, nil
 }
 
 func (c *iamClient) get(ctx context.Context, path string, query url.Values) (

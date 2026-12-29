@@ -742,9 +742,12 @@ func (w *fakeWriter) Revoke(_ context.Context, _, opID, reason string) (
 	return w.did("revoke")
 }
 
-func (w *fakeWriter) InvalidateAll(_ context.Context, opID, _ string) (
+func (w *fakeWriter) InvalidateAll(ctx context.Context, opID, _ string) (
 	iamdomain.Ended, error) {
 
+	if err := ctx.Err(); err != nil {
+		return iamdomain.Ended{}, err
+	}
 	w.op("invalidate", opID)
 	result, err := w.did("invalidate")
 	return iamdomain.Ended{Result: result, Unmeasured: !w.fleet.MeasuresNumbers()}, err
