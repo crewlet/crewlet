@@ -153,8 +153,21 @@ func TestOneRestartHealsTwoShortCopies(t *testing.T) {
 func TestACopyThatLostAFileWhileStoppedIsFilledAtTheStart(t *testing.T) {
 	const bucket, stream, claims, whole, lost, third = "listed_claims", "KV_listed_claims", 50, 0, 1, 2
 	c := StartCluster(t, 3, js.Config{SyncAlways: true})
-	_, api := memberAPI(t, c, whole)
+	conn, api := memberAPI(t, c, whole)
 	bucketOfClaims(t, api, bucket, claims)
+	look := time.NewTicker(200 * time.Millisecond) //fixedwait:liveness
+	defer look.Stop()
+	// ANOTHER MEMBER LEADS: with the one that is stopped leading, the others would elect a new leader first,
+	// which can outlast the start's question who leads.
+	elected := time.After(time.Minute) //fixedwait:liveness
+	for !c.Servers[whole].LeadsStream(stream) {
+		askToLead(t, conn, stream, c.Configs[whole].ServerName)
+		select {
+		case <-look.C:
+		case <-elected:
+			t.Fatalf("a minute later member %d doesn't lead", whole)
+		}
+	}
 	restart := func(says string) (kept []string) {
 		t.Helper()
 		c.StopMember(lost)
@@ -172,9 +185,7 @@ func TestACopyThatLostAFileWhileStoppedIsFilledAtTheStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	deadline := time.After(time.Minute)            //fixedwait:liveness
-	look := time.NewTicker(200 * time.Millisecond) //fixedwait:liveness
-	defer look.Stop()
+	deadline := time.After(time.Minute) //fixedwait:liveness
 	for filled := uint64(0); filled < end; {
 		select {
 		case <-look.C:
