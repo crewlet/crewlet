@@ -275,7 +275,7 @@ func TestNoEmailIsTriedWithoutADNSServer(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				w, o := wayOutOf(t), aWorld(mailOne)
-				o.answers = time.Second / 10
+				o.answers, o.has["MX agents.example.com"] = time.Second/10, []string{"10 mx.agents.example.com."}
 				s := w.starts("node-a", func(e *Engine) { asksNames(t, e, o) })
 				silent := func(is bool) { o.is(func(o *mailWorld) { outage(o, is) }) }
 				w.outside.answers(func(string, int) (said smtptalk.Result) { // as [mailout.Road] has it

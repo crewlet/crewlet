@@ -29,7 +29,6 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 	"github.com/crewlet/crewlet/internal/walled"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // A COMPANY WITHOUT EMAIL MISSES NO MAIL SERVER, and one with it does: the fleet's check for a
@@ -455,14 +454,16 @@ func TestEachTestDoesWhatThePageSaysOfIt(t *testing.T) {
 			elsewhere = append(elsewhere, test.name)
 		}
 		if test.out {
-			out = append(out, "`"+test.name+"`")
+			out = append(out, test.name)
 		}
 	}
 	if !slices.Equal(elsewhere, []string{emailAddressTest, emailBoxesTest}) {
 		t.Errorf("a server that the name doesn't lead to is asked %q", elsewhere)
 	}
-	if want := "but for the three about the way out: " + words.And(out) + " decide about sending alone."; !strings.Contains(string(page), want) {
-		t.Errorf("a door opens without a yes of %s alone, and the page doesn't say %q", out, want)
+	_, alone, _ := strings.Cut(string(page), "but for the three about the way out: ")
+	alone, _, _ = strings.Cut(alone, " decide about sending alone.")
+	if alone = strings.NewReplacer("`", "", " and ", ", ").Replace(alone); alone != strings.Join(out, ", ") {
+		t.Errorf("no yes is needed of %q for a door to open, and the page says so of %q", out, alone)
 	}
 }
 
