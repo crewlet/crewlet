@@ -128,7 +128,9 @@ type readmissionAsk func(ctx context.Context, domain statelog.Domain, from *jets
 // goByReadmissions is register with each row that can't be read standing where a readmission had its node, on each of logs where what
 // this node knows of that row is from before the readmission ([statelog.Readmission.Outdates]), and has this node go by that from then on.
 // The gate read the row a moment before it wrote the record, so this is what the row said then, of whichever machine has the id
-// now. A log that doesn't answer changes nothing until it does, and keeps no other waiting: all are asked at once.
+// now. ALSO OF A ROW THAT THIS NODE KNOWS NOTHING OF: it never read that one, or forgot it over a restart, as one that refused
+// nothing while its node was evicted. A log that doesn't answer changes nothing until it does, and keeps no other waiting: all
+// are asked at once.
 //
 // ONLY BESIDE A ROW THAT CAN'T BE READ: two requests for each log that keeps evictions and each such node.
 func (s *stateLog) goByReadmissions(ctx context.Context, logs map[string]*jetstream.DomainLog, register registerRows,
@@ -140,6 +142,11 @@ func (s *stateLog) goByReadmissions(ctx context.Context, logs map[string]*jetstr
 		err  error
 	}
 	domains, last := registeredDomains(), slices.Clone(register.last)
+	for _, node := range register.unread {
+		if !slices.ContainsFunc(last, func(row coord.NodePositions) bool { return row.NodeID == node }) {
+			last = append(last, coord.NodePositions{NodeID: node}) // it says nothing, unless a log does
+		}
+	}
 	answers := make([][]answer, len(domains))
 	asking, cancel := context.WithTimeout(ctx, readmissionWait)
 	defer cancel()
@@ -152,9 +159,9 @@ func (s *stateLog) goByReadmissions(ctx context.Context, logs map[string]*jetstr
 		}
 		asked.Go(func() {
 			for i, row := range last {
-				if at, runs := row.Domains[domain.Name()]; runs && row.NodeID != s.nodeID {
+				if row.NodeID != s.nodeID {
 					a := &answers[d][i]
-					a.at, a.back, a.err = ask(asking, domain, from, row.NodeID, at)
+					a.at, a.back, a.err = ask(asking, domain, from, row.NodeID, row.Domains[domain.Name()])
 				}
 			}
 		})
@@ -162,14 +169,16 @@ func (s *stateLog) goByReadmissions(ctx context.Context, logs map[string]*jetstr
 	asked.Wait()
 	for i, row := range last {
 		moved := row
-		moved.Domains = maps.Clone(row.Domains)
+		if moved.Domains = maps.Clone(row.Domains); moved.Domains == nil {
+			moved.Domains = map[string]coord.DomainPosition{}
+		}
 		var on []string
 		for d, domain := range domains {
 			name, a := domain.Name(), answers[d][i]
 			if a.err != nil {
 				log.WarnContext(ctx, "statelog_readmission_unread", "node", s.nodeID, "domain", name, "peer", row.NodeID, "error", a.err.Error(),
 					"detail", fmt.Sprintf("%s's row can't be read, and whether it was readmitted since it last said something couldn't "+
-						"be read off this log. This node goes by what the row last said until the log answers", row.NodeID))
+						"be read off this log. This node goes by what it knew of the row before until the log answers", row.NodeID))
 			} else if a.back != nil {
 				s.against.Forget(domain.Stream().Name, row.NodeID)
 				moved.Domains[name], moved.At, on = a.at, a.back.When, append(on, name)
@@ -180,15 +189,15 @@ func (s *stateLog) goByReadmissions(ctx context.Context, logs map[string]*jetstr
 		}
 		last[i] = moved
 		s.rowsRead.Lock()
-		if known, is := s.lastRows[row.NodeID]; is && known.At.Equal(row.At) { // or it was read anew while the logs were asked
+		if s.lastRows[row.NodeID].At.Equal(row.At) { // or it was read anew while the logs were asked
 			s.lastRows[row.NodeID] = moved
 		}
 		s.rowsRead.Unlock()
 		log.InfoContext(ctx, "statelog_peer_row_outdated", "node", s.nodeID, "peer", row.NodeID, "domains", on,
-			"detail", fmt.Sprintf("%s was readmitted since this node last read its row, which can't be read now. This node goes by where "+
-				"the readmission found %[1]s", row.NodeID))
+			"detail", fmt.Sprintf("%s's row can't be read, and %[1]s was readmitted since this node last read it, if it ever did. This "+
+				"node goes by where the readmission found %[1]s", row.NodeID))
 	}
-	register.last = last
+	register.last = slices.DeleteFunc(last, func(row coord.NodePositions) bool { return row.Domains == nil })
 	return register
 }
 

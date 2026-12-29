@@ -516,10 +516,10 @@ func (r *awayRegister) PositionsOf(ctx context.Context, node string) (coord.Node
 }
 
 // THE SAME MACHINE READMITTED STANDS WHERE IT DID, and what a row said after the readmission counts as ever: neither is taken back by the
-// row's going bad.
+// row's going bad. Nor by a restart that left this node without a word of that row's: the log says where the readmission found it.
 //
 // Mutations: drop the old word at a readmission; let one outdate what was read after it, or that the row said the log diverged; go
-// by one that doesn't say where the node stood.
+// by one that doesn't say where the node stood; ask the logs only of a row that this node knows.
 func TestAReadmissionTakesNothingBackThatStillHolds(t *testing.T) {
 	t.Parallel()
 	for _, r := range rowRefusals {
@@ -543,6 +543,24 @@ func TestAReadmissionTakesNothingBackThatStillHolds(t *testing.T) {
 			}
 		})
 	}
+	t.Run("this node forgot the row while its node was evicted", func(t *testing.T) {
+		t.Parallel()
+		p := startsBesideAPeer(t, rowRefusals[0])
+		p.says("node-x", true)
+		p.beats()
+		p.refuses("beside its row", true)
+		evictsX(t, p.e)
+		p.beats()
+		p.refuses("once it is evicted", false)
+		p.keeps("once it is evicted")
+		readmitsX(t, p.e)
+		unreadRow(t, p.back, "node-x", true)
+		for _, when := range []string{"started beside a row it knows nothing of", "and once more"} {
+			p.starts()
+			p.refuses(when, true)
+			p.keeps(when, "node-x")
+		}
+	})
 	t.Run("the register was away at the readmission", func(t *testing.T) {
 		t.Parallel()
 		p := startsBesideAPeer(t, rowRefusals[0])
