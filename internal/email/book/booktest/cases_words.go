@@ -186,6 +186,12 @@ func aWordIsAboutWhatStoodBefore(w *world) {
 	if s := w.look(w.goesOn(jane, line)); s.Word != email.WordFine || len(s.Joins.Emails) > 0 {
 		w.Fatalf("the same text alone has no word, so this shows nothing: %s, behind %v", words(s), readWith(s))
 	}
+	began := w.written(w.unasked("maya", jane))
+	w.check(began, email.WordSend)
+	w.deliver(began)
+	if s := w.look(answers(w.goesOn(jane, line), w.message(began))); s.Word != email.WordFine || len(s.Joins.Emails) > 0 {
+		w.Errorf("in answer to an email of ours, with none of hers before it, it is asked about once more: %s", words(s))
+	}
 	called := jane
 	called.Name = "Jane, who asks for the list"
 	first := w.accepted(w.take(fine(w.mail(called, "maya"))))
@@ -417,6 +423,7 @@ func askedAnewSinceAnotherWasLetIn(w *world) {
 
 	w.pass(24 * time.Hour)
 	bad := w.taken(eve, "maya")
+	left(w.goesOn(eve, "Buy more pills.", bad), email.WordSpam) // a third one would shut her out
 	for i := range 4 {
 		if s := left(w.goesOn(eve, "Buy pills.", bad), email.WordSpam); s.Word != email.WordSpam || s.Room.Limit == book.LimitShutOut {
 			w.Fatalf("the same words, stopped %d times, stand %s", i+1, words(s))
