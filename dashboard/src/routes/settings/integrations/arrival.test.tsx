@@ -152,7 +152,8 @@ const openHere = (query: Record<string, string>) =>
 
 const SCOPE = { tab: "agents", seat: "growth", do: "scope" };
 
-const details = () => screen.findByRole("button", { name: /Growth's Acme Storefront details/ });
+const details = () =>
+  screen.findByRole("button", { name: /Growth's Acme Storefront access and details/ });
 
 beforeEach(() => {
   Object.defineProperty(globalThis, "WebSocket", { writable: true, value: InertWebSocket });
