@@ -92,3 +92,11 @@ as a presigned `GET`, is not offered.
 an object may be state the engine derives (a datastore checkpoint, a history
 segment) as well as a file somebody uploaded, under the same rules: a random
 key per upload, a row carrying its SHA-256 and size, and every read verified.
+
+## Amendment: which store it is the whole fleet says, and it changes while the company works
+
+[ADR-4272](4272-where-the-files-are-is-a-record-and-one-node-copies-them-while-the-others-work.md):
+a node's own `store.objects` says where a new company's files go. Once the whole fleet has been told
+(`crewlet fleet set store.objects.…`), every node goes by that, and one whose file names another store
+starts all the same. While the files are moved more than one store holds some. A row still names an
+object by its key alone, never the store: a reader asks each that may hold some.

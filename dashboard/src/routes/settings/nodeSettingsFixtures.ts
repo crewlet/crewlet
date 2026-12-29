@@ -17,6 +17,7 @@ export const NODE = "core-1";
 export const setting = (path: string, over: Partial<NodeSetting> = {}): NodeSetting => ({
   path,
   class: "open",
+  person: over.class === "person",
   type: "string",
   minimum: null,
   maximum: null,
@@ -131,7 +132,7 @@ export function taken(over: Partial<NodeSettingsChanged> = {}): NodeSettingsChan
   return {
     node: NODE,
     changed: true,
-    moves: [{ path: "node.max_concurrent", class: "open", before: 4, after: 8 }],
+    moves: [{ path: "node.max_concurrent", class: "open", person: false, before: 4, after: 8 }],
     warnings: [],
     needs_keeping: false,
     tried_by: "restart",

@@ -327,9 +327,12 @@ func TestAReservationCountsOnANodeAheadUntilItsHoldPasses(t *testing.T) {
 }
 
 // A COUNT IS THE BYTES THE ROWS NAME AND EACH NODE'S NEWEST BACKUP, recorded
-// for every node's store to read.
+// for every node's store to read. What else the rows keep in the store is
+// counted apart, but for a box that a reader goes on without.
 //
-// Mutation: leave the backups out of the count, and this names it.
+// Mutations: leave the backups out of the count; hold the company to what is
+// kept beside its files; leave out what was replaced, or what the engine can
+// build again; count the boxes.
 func TestACountRecordsTheFilesAndTheBackups(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -342,17 +345,27 @@ func TestACountRecordsTheFilesAndTheBackups(t *testing.T) {
 		}
 	}
 	e := &Engine{id: "node-a", backends: &Backends{Fleet: fleet}}
-	e.countStorage(ctx, collect.References{&storedSource{bytes: 1234}, &storedSource{bytes: 66}})
+	e.countStorage(ctx, collect.References{
+		&storedSource{takes: map[objstore.Standing]int64{objstore.Required: 1234, objstore.Retired: 5, objstore.Expendable: 900}},
+		&storedSource{takes: map[objstore.Standing]int64{objstore.Required: 66, objstore.Derived: 7}}})
 	got, found, err := fleet.StorageCount(ctx)
-	if err != nil || !found || got.Bytes != 1300 || got.BackupBytes != 100 || got.Node != "node-a" {
-		t.Errorf("the count recorded = %+v (found %v, %v), want 1300 bytes and 100 of backups", got, found, err)
+	got.CountedAt = time.Time{}
+	if want := (coord.StorageCount{Node: "node-a", Files: 2, Bytes: 1300, OtherFiles: 2, OtherBytes: 12, BackupBytes: 100}); err != nil || !found || got != want {
+		t.Errorf("the count recorded = %+v (found %v, %v), want %+v", got, found, err, want)
 	}
 }
 
-// storedSource is a domain whose required tables name bytes, and nothing else.
+// storedSource is a domain whose tables of each standing here name one object, which takes so many bytes.
 type storedSource struct {
 	namedNothing
-	bytes int64
+	takes map[objstore.Standing]int64
 }
 
-func (s *storedSource) StoredBytes(context.Context) (int64, bool, error) { return s.bytes, true, nil }
+func (s *storedSource) Stored(_ context.Context, of ...objstore.Standing) (n objstore.Amount, complete bool, _ error) {
+	for _, standing := range of {
+		if bytes, has := s.takes[standing]; has {
+			n.Add(1, bytes)
+		}
+	}
+	return n, true, nil
+}
