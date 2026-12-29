@@ -2,6 +2,7 @@ package jsapi_test
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -52,6 +53,12 @@ type provenReads struct {
 // stream lets every member answer.
 func provenBy(t *testing.T, anyMember bool, info, get, direct answer) provenReads {
 	t.Helper()
+	return provenByPasses(t, anyMember, info, get, direct, truly)
+}
+
+// provenByPasses is [provenBy] with the question for a pass answered as a case says too.
+func provenByPasses(t *testing.T, anyMember bool, info, get, direct, pass answer) provenReads {
+	t.Helper()
 	srv, js := leaderServerFor(t)
 	if _, err := js.UpdateStream(t.Context(), jetstream.StreamConfig{Name: "LOG", Subjects: []string{"log.>"},
 		AllowDirect: anyMember}); err != nil {
@@ -83,7 +90,7 @@ func provenBy(t *testing.T, anyMember bool, info, get, direct answer) provenRead
 	return provenReads{srv: srv, js: js, leader: leader,
 		info: answered(jsapitest.StreamInfo("LOG"), info), get: answered(jsapitest.MsgGet("LOG"), get),
 		direct: answered(fmt.Sprintf(server.JSDirectMsgGetT, "LOG"), direct),
-		passes: answered(jsapitest.ConsumerCreate("LOG"), truly)}
+		passes: answered(jsapitest.ConsumerCreate("LOG"), pass)}
 }
 
 // read is log.a as r reads it, with waits that no loaded box runs out.
@@ -342,5 +349,42 @@ func storeRaw(t *testing.T, srv *server.Server, subject, header, payload string)
 		if strings.Contains(line, `"seq":`) {
 			return
 		}
+	}
+}
+
+// ONE BOUND HOLDS ALL THAT A READ ASKS, its last resort too, where nothing can say whose copy it hears:
+// a caller without a deadline waits for a leader that takes long for its word and then says nothing no
+// longer than for one that says nothing at all.
+//
+// Mutation: in [jsapi.Leader.Proven] give the last resort a bound of its own.
+func TestTheLastResortIsInTheReadsOwnBound(t *testing.T) {
+	t.Parallel()
+	const bound, late = 6 * time.Second, 5 * time.Second
+	p := provenByPasses(t, false, func(_ *nats.Conn, asked *jsapitest.Read) error {
+		time.Sleep(late) //fixedwait:simulated a leader that takes almost the whole bound for its word
+		return oneAway(nil, asked)
+	}, func(*nats.Conn, *jsapitest.Read) error { return nil }, truly,
+		func(nc *nats.Conn, asked *jsapitest.Read) error { return asked.Say([]byte(`{"config":{}}`)) })
+	js, err := jetstream.New(p.js.Conn(), jetstream.WithDefaultTimeout(bound))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leader, err := jsapi.NewLeader(js, "LOG")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// HALFWAY between the two bounds, both of which run from the same moment here.
+	between, cancel := context.WithTimeout(t.Context(), late+bound-late/2)
+	defer cancel()
+	unproven := 0
+	if d, err := leader.Proven(t.Context(), "log.a", jsapi.Reading{Proof: new(jsapi.Proof), Term: time.Minute, Quiet: time.Minute,
+		Unproven: func(error) { unproven++ }}); err == nil {
+		t.Errorf("read %q@%d though nobody answered for the message", d.Data, d.Sequence)
+	}
+	if unproven != 1 || p.get.Count() == 0 {
+		t.Fatalf("the last resort was taken %d times and asked %d times, so the case says nothing", unproven, p.get.Count())
+	}
+	if between.Err() != nil {
+		t.Errorf("the read was not over after its bound, %v, and half of what its first question took on top", bound)
 	}
 }

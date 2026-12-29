@@ -73,6 +73,10 @@ type Reading struct {
 	From uint64
 	// Term and Quiet are the [Pass]'s that a read ends in while a member is away.
 	Term, Quiet time.Duration
+	// Unproven is told why nothing can say whose copy a read hears, and has the read take the word
+	// of whoever takes itself for the leader, as a broker of somebody else's has no other while a
+	// member of its group is away. nil has it fail with [ErrOtherCopy].
+	Unproven func(error)
 }
 
 // ErrHeaders is a message whose headers do not decode, so nothing can say what it is.
@@ -85,8 +89,7 @@ var ErrHeaders = errors.New("jsapi: the message's headers do not decode")
 // at most [provenFor] before, or [ErrNoMessage]: the package doc has why, under "A read that a
 // replaced leader can't answer". Never subject as a filter: one read names one subject.
 //
-// ErrOtherCopy is a broker of somebody else's while a member of its group is away, which has
-// no way to say whose copy it reads.
+// ONE BOUND FOR ALL IT ASKS: the read's own, and its last resort's ([Reading.Unproven]).
 func (l *Leader) Proven(ctx context.Context, subject string, r Reading) (Delivery, error) {
 	bound := l.timeout
 	if _, set := ctx.Deadline(); set || bound <= 0 {
@@ -118,6 +121,10 @@ func (l *Leader) Proven(ctx context.Context, subject string, r Reading) (Deliver
 			d, err = l.last(ctx, subject)
 		default:
 			d, err = l.reaching(ctx, subject, index, r)
+		}
+		if errors.Is(err, ErrOtherCopy) && r.Unproven != nil {
+			r.Unproven(err)
+			d, err = l.last(ctx, subject)
 		}
 		if err == nil && d.Sequence < r.From {
 			err = fmt.Errorf("%w: the message at %d, before %d", errBehind, d.Sequence, r.From)

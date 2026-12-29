@@ -220,22 +220,34 @@ func (r *Read) Unled() error {
 	return r.Changed(func(info *server.StreamInfo) { info.Cluster = &server.ClusterInfo{Name: "jsapitest"} })
 }
 
-// Changed answers a [StreamInfo] read with the true info as change leaves it.
-func (r *Read) Changed(change func(*server.StreamInfo)) error {
+// Truth is what the stream's leader says to the read, told to the case and not to the reader.
+func (r *Read) Truth() ([]byte, error) {
 	reply, err := r.h.nc.RequestWithContext(r.h.done, r.past, r.msg.Data)
 	if err != nil {
-		return fmt.Errorf("jsapitest: read the true info: %w", err)
+		return nil, fmt.Errorf("jsapitest: ask what is true: %w", err)
+	}
+	return reply.Data, nil
+}
+
+// Say answers the read with body, whatever is true.
+func (r *Read) Say(body []byte) error { return r.h.nc.Publish(r.msg.Reply, body) }
+
+// Changed answers a [StreamInfo] read with the true info as change leaves it.
+func (r *Read) Changed(change func(*server.StreamInfo)) error {
+	reply, err := r.Truth()
+	if err != nil {
+		return err
 	}
 	var resp server.JSApiStreamInfoResponse
-	if err = json.Unmarshal(reply.Data, &resp); err != nil || resp.StreamInfo == nil {
-		return fmt.Errorf("jsapitest: decode the true info %q: %w", reply.Data, err)
+	if err = json.Unmarshal(reply, &resp); err != nil || resp.StreamInfo == nil {
+		return fmt.Errorf("jsapitest: decode the true info %q: %w", reply, err)
 	}
 	change(resp.StreamInfo)
 	body, err := json.Marshal(resp)
 	if err != nil {
 		return fmt.Errorf("jsapitest: encode the info: %w", err)
 	}
-	return r.h.nc.Publish(r.msg.Reply, body)
+	return r.Say(body)
 }
 
 // UnledAll has every [StreamInfo] read asked on subject answered by [Read.Unled], until

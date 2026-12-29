@@ -503,15 +503,16 @@ func (r *leaderReader) since(ctx context.Context, key string, revision uint64) (
 
 func (r *leaderReader) proven(ctx context.Context, key string, how jsapi.Reading) (jetstream.KeyValueEntry, error) {
 	how.Proof, how.Term, how.Quiet = r.of.proof, r.of.timing.OwnTerm, r.of.quiet(key)
-	d, err := r.leaderFor(key).Proven(ctx, r.pre+key, how)
-	if errors.Is(err, jsapi.ErrOtherCopy) && how.From == 0 {
+	if how.From == 0 {
 		// A BROKER OF SOMEBODY ELSE'S has no other word for it ([answerUnder]). After the
 		// caller's own write it has: whoever leads was asked, and did not hold it.
-		r.of.said.unproven.Do(func() {
-			slog.WarnContext(ctx, "coordination_key_read_unproven", "bucket", r.bucket, "error", err)
-		})
-		return r.led(ctx, key)
+		how.Unproven = func(err error) {
+			r.of.said.unproven.Do(func() {
+				slog.WarnContext(ctx, "coordination_key_read_unproven", "bucket", r.bucket, "error", err)
+			})
+		}
 	}
+	d, err := r.leaderFor(key).Proven(ctx, r.pre+key, how)
 	return r.entry(key, d, err)
 }
 
