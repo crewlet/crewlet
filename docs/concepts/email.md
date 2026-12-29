@@ -46,13 +46,13 @@ An email is from the address that SPF or DKIM proves. The name beside it proves 
 **One of the company's people** is somebody [active](identity-and-access.md#stages-whether-a-principal-may-act-at-all) here who writes from the very address of their account, and who sent this email to the agent themselves, just now. All of this has to hold:
 
 - SPF and DKIM both prove the address, since others can bring about one of them alone.
-- The return address is theirs too, so no list and no other mailbox sent the email on.
+- The return address is theirs too. Most lists and other mailboxes put their own there when they send an email on.
 - `To` or `Cc` names the agent, or the first of several, who alone is woken. Where a signature covers one of the two lines, the other doesn't count, nor does an unsigned `Cc` without a `To`: anybody could have added it.
 - A signature covers its date, which is at most a week old and at most a day ahead.
 
 They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known.
 
-So a colleague's own email counts as an outsider's where the agent is only in `Bcc`, where it came through a forwarding address such as `help@example.com`, and where they wrote under an alias. The agent is told which of the four is missing, and that such a colleague can ask it in chat. Whoever [reads its emails](#who-can-read-it) sees it too. One thing is left: a server that the SPF entry of your people's domain lists could send on, within a week, what one of them wrote to that agent, or to anybody where their mail service signs no `To`, as at Microsoft 365. So list none there that you wouldn't trust with that.
+So a colleague's own email counts as an outsider's where the agent is only in `Bcc`, and where it came through a forwarding address such as `help@example.com`. The agent is told which of the four is missing, and that such a colleague can ask it in chat. Whoever [reads its emails](#who-can-read-it) sees it too. An email from an alias is anybody's, and nobody is told that it is a colleague's. One thing is left: a server that the SPF entry of your people's domain lists could send on, within a week, what one of them wrote to that agent, or to anybody where their mail service signs no `To`, as at Microsoft 365. So list none there that you wouldn't trust with that.
 
 **The company's own domains** are the one you registered that `domain` is at or below, and those of its active people's addresses. A mail service that gives anybody an address, such as Gmail, is never one. Of a domain that a service shares out among its customers, such as `onmicrosoft.com`, only your own name below it is.
 
@@ -374,7 +374,7 @@ An email that its server brings again counts once. If the writer's name, the sub
 
 **A domain that nobody knows** is one where nobody is a person of the company, a system or a site it listed, or an outsider whom an agent has answered. A mail service that gives anybody an address, such as Gmail, never counts as one: there each address stands for itself. Where a service gives each customer a name below its own domain, such as `onmicrosoft.com`, each of those names is a domain for itself. After three different emails in 30 days that the checks stopped, a writer is refused for seven days, and so is everybody at a domain that nobody knows. It never happens to the company's own people, or to a system or a site it listed.
 
-**A signature holds on every copy**, and anybody can send one on. So an email that its writer's own mail server didn't bring, with a return address of theirs, to an agent that it names, within the week, counts only against others like it. Nobody can use up a writer's day with copies of their emails, or have a whole domain refused.
+**A signature holds on every copy**, and anybody can send one on. So what no server of the writer's domain brought never counts against what one of them brings: no stranger can use up a writer's day with copies of their emails, or have a whole domain refused. Nor does what such a server may have sent on count against what the writer was [seen to send here](#who-wrote) themselves. Where a domain's SPF entry doesn't list its own servers, nobody can tell a copy from the email, and both count alike.
 
 **Outsiders whom no agent has answered yet** use at most half of each budget: of what may be received, and of the places for an answer. So they never take the last of it from everybody else.
 

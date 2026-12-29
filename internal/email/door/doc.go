@@ -105,9 +105,10 @@
 // no signature is over the lines that say to whom.
 //
 // Of an email that isn't seen to be sent here by its writer the book is told so, and counts it apart
-// from those that are. The check is told what speaks for a copy (facts.go). And where his own server
-// didn't bring it for him, the book knows it by its text, and by its Message-ID and date only as far
-// as those are signed, or it would be a new one with each other ID or date.
+// from those that are. The check is told why a colleague counts as an outsider, and what speaks for a
+// copy (facts.go). And where a signature proves the writer and his own server didn't bring the email
+// for him, the book knows it by its text, and by its Message-ID and date only as far as those are
+// signed, or it would be a new one with each other ID or date.
 //
 // # One message, one set of rules
 //

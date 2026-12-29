@@ -49,11 +49,11 @@
   - `internal/email/mailread.TestAReturnedEmailSaysWhy`
   - `internal/engine.TestAGuessedAddressDoesNotExist`
   - `internal/engine.TestASignUpAddressTakesItsSiteAlone`
-  - `internal/email/door.TestAColleaguesEmailIsTheirsOnlyAsTheySentIt`
-  - `internal/engine.TestAColleagueWhoseEmailCanBeACopyIsAnOutsider`
   - `internal/api/queries.TestAnAdminReadsASystemsAddress`
   - `internal/engine.TestTheDoorAsksEveryTest`
   - `internal/engine.TestAStrangersEmailIsAnswered`
+  - `internal/email/door.TestAColleaguesEmailIsTheirsOnlyAsTheySentIt`
+  - `internal/engine.TestAColleagueWhoseEmailCanBeACopyIsAnOutsider`
 - **Tag-status:** unreleased
 
 ## The decision
