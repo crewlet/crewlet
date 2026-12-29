@@ -475,7 +475,7 @@ Then start the node and, before anybody is told the restore is finished, run
 | | Goes out |
 |---|---|
 | `-state checking,rewrite,waiting` | what your agents had written |
-| `-state accepted,handed` | Crewlet's fixed sentence that there is no answer, to each of these writers whose day is over by then, also to one who got an answer after the backup |
+| `-state accepted,handed` | Crewlet's fixed sentence that there is no answer, to each of these writers whose day is over by then, also to one who got an answer after the backup. One who has a finished answer under `waiting` gets that instead |
 
 [`crewlet email erase`](../concepts/email.md#erasing) takes out what must not go, and what has to be erased once more: `-address` one writer with everything to and from them, `-waiting` all that is written, `-all` everything. Without `-address` or `-all` the fixed sentence goes out, since `-waiting` doesn't hold it back.
 

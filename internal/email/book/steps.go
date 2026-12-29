@@ -194,7 +194,7 @@ func (r *ripe) wakes(row Row) (bool, error) {
 	agent := row.Keys.Agent
 	n, asked := r.inHand[agent]
 	if !asked {
-		// One that is still handed has come within a day, and an hour is for the clocks.
+		// One that was handed over within the hour has come within a day, and an hour is for the clocks.
 		rows, err := r.pick(Pick{Column: ColumnAgent, Key: agent, Since: r.l.Now.Add(-aheadOfTime),
 			States: []email.State{email.StateHanded}})
 		if err != nil {

@@ -146,7 +146,7 @@ An email that the checks let in starts a turn of its agent, who has [every tool 
 
 Then follows exactly the text that the checks read, [in a fence](agent-runtime.md#text-somebody-else-wrote). A thread is one [conversation](conversation-sessions.md), so of an email that goes on in one the agent gets only what is new.
 
-**One email is one turn**, also where two mail servers hand it over at once. If no turn has worked it, it is handed over again after 1, 4 and 12 hours. After 24 hours whoever wrote gets the fixed sentence.
+**One email is one turn**, also where two mail servers hand it over at once. If no turn has worked it, it is handed over again after 1, 4 and 12 hours. After 24 hours whoever wrote gets the fixed sentence, unless there is an answer that only [can't leave yet](#what-holds-email-up).
 
 **Crewlet looks once more right before the turn**, since an email can have waited for hours behind other work. No turn starts for one whose writer has got the fixed sentence, for one that somebody erased, for one of a [system or a site](#systems-and-sign-ups) that you list no more, or for one that is work for a colleague who has left the company or their seat since. While email is off the turn waits, and so does a colleague's while nobody can tell whether they still are one. The agent's other work goes on meanwhile.
 
@@ -350,7 +350,7 @@ A direction with no figure keeps its default, which for a role's `email_budget` 
 
 ### Room for the answer
 
-An email is taken only while the budgets for sending, the company's and the agent's, still have room for its answer. That place is kept until an answer goes out, the agent says that none is needed, or whoever wrote gets a fixed sentence after a day. So an answer goes out on the fullest day, and what nobody waits for goes after it. One answer can be for several emails of a thread, and so can the sentence.
+An email is taken only while the budgets for sending, the company's and the agent's, still have room for its answer. That place is kept until an answer goes out, the agent says that none is needed, or whoever wrote gets the fixed sentence: after a day, or later where an answer only [can't leave yet](#what-holds-email-up). So an answer goes out on the fullest day, and what nobody waits for goes after it. One answer can be for several emails of a thread, and so can the sentence.
 
 ### When a budget is used up
 
@@ -481,7 +481,7 @@ An administrator erases emails for good, with a recent proof, as with messages o
 
 **A date leaves what somebody still waits for**, however old it is: after a stop of a week a writer has had no word yet, and Crewlet tries for days to deliver an answer. Both go with their address, or with everything.
 
-**What waits to go out is what is written by now.** Crewlet's fixed sentence for somebody who still waits isn't, until their day is over: `crewlet email list -state accepted,handed` shows whom it would go to.
+**What waits to go out is what is written by now.** Crewlet's fixed sentence for somebody who still waits isn't, until their day is over: `crewlet email list -state accepted,handed` shows whom it would go to once no finished answer for them is left.
 
 Off means switched off, [stopped](#stopping-it-at-once) or on hold, for the whole company and at this moment. While nobody can tell, neither of the two goes.
 
