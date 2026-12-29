@@ -290,7 +290,7 @@ export function Sessions({ seat, now }: { seat: Seat; now: number }) {
                       setTurn(row.turn_id === turn ? "" : row.turn_id);
                     }}
                   >
-                    <SessionSummary row={row} now={now} />
+                    <SessionSummary row={row} withheld={!!first?.emails_withheld} now={now} />
                   </button>
                 ))}
               </div>
@@ -375,15 +375,29 @@ function sessionSubtitle(row: ExecutorSessionRow | undefined): string | undefine
  * A TURN WITH NO ENDING IS STILL RUNNING, or its end was lost and the engine
  * has yet to record that — either way it has not ended, and is not drawn as
  * having an outcome.
+ *
+ * `withheld` is that the answer leaves out what a turn that held emails was told
+ * (`emails_withheld`), so that a missing ask of one was not shown to this reader,
+ * where it otherwise was never recorded.
  */
-export function SessionSummary({ row, now }: { row: ExecutorSessionRow; now: number }) {
+export function SessionSummary({
+  row,
+  withheld,
+  now,
+}: {
+  row: ExecutorSessionRow;
+  withheld?: boolean | undefined;
+  now: number;
+}) {
   const asked = row.ask_excerpt ? plainText(row.ask_excerpt) : "";
   const at = row.ended_at ?? row.captured_at;
   return (
     <>
       <span className="t-body clamp" title={asked || undefined} {...emailWords(row.emails)}>
         {asked ||
-          (row.emails ? "What it was asked is not shown." : "Nothing it was asked was recorded.")}
+          (row.emails && withheld
+            ? "What it was asked is not shown."
+            : "Nothing it was asked was recorded.")}
       </span>
       <span className="row gap-1 wrap t-caption">
         {row.ending ? (

@@ -130,21 +130,24 @@ test("a session's row reads what it was asked as words, how it ended and its har
 
 // WITHHELD IS NOT MISSING: what a turn that held an email was asked is not sent
 // to who may not read it, and the row says so rather than that nobody recorded
-// it. Mutation: say the same of both.
+// it. To who may read it, a turn that nobody recorded an ask of says just that.
+// Mutation: say the same of all, or go by the turn's emails alone.
 test("a session out of an email says that what it was asked is not shown", () => {
-  for (const [emails, said] of [
-    ["email", "What it was asked is not shown."],
-    [undefined, "Nothing it was asked was recorded."],
+  for (const [emails, withheld, said] of [
+    ["email", true, "What it was asked is not shown."],
+    ["email", false, "Nothing it was asked was recorded."],
+    [undefined, true, "Nothing it was asked was recorded."],
   ] as const) {
     render(
       <Router>
         <SessionSummary
           row={session({ ask_excerpt: "", ...(emails ? { emails } : {}) })}
+          withheld={withheld}
           now={NOW}
         />
       </Router>,
     );
-    expect(screen.getByText(said)).toBeTruthy();
+    expect(screen.getByText(said), `${emails}, ${withheld}`).toBeTruthy();
     cleanup();
   }
 });

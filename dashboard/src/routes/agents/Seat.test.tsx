@@ -2130,6 +2130,25 @@ test("the turns list keeps the engine's order, with no head that sorts the pages
   expect(within(card).getByRole("button", { name: "Load older turns" })).toBeTruthy();
 });
 
+// WITHHELD IS NOT MISSING here either (`~/routes/live/Turns.test.tsx`): a turn out
+// of an email that comes without its summary says which of the two it is.
+//
+// Mutation: don't tell the row what was withheld.
+test("a seat's turn out of an email says whether its summary was withheld", async () => {
+  for (const [withheld, said] of [
+    [{ emails_withheld: "You may not read those emails." }, "summary not shown"],
+    [{}, "no summary recorded"],
+  ] as const) {
+    mount("#/company/org/seats/swe?tab=turns", {
+      answers: {
+        turns: { turns: [turnRow(1, { summary: "", emails: true })], next: null, ...withheld },
+      },
+    });
+    expect(await screen.findByText(said)).toBeTruthy();
+    cleanup();
+  }
+});
+
 // A TURN STILL RUNNING HAS NOTHING SETTLED: no summary, no iteration count and
 // no final tokens. The list said "no summary recorded · 0 · 0 · running" for a
 // turn the Overview's card named, in the same second, as round 7 on ENG-412 —

@@ -480,6 +480,7 @@ export function Turns() {
                   <TurnWhatCell
                     summary={t.summary}
                     emails={t.emails}
+                    withheld={paged.answers.some((p) => p.emails_withheld)}
                     item={t.work_item ?? live?.item}
                     doing={live?.words}
                   />

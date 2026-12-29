@@ -129,10 +129,14 @@ export function TurnWhatCell({
   item,
   doing,
   emails,
+  withheld,
 }: {
   summary?: string | undefined;
   /** The turn held emails, which its summary and what it is doing can repeat. */
   emails?: boolean | undefined;
+  /** The answer leaves out what such turns say (`emails_withheld`), so a missing
+   *  summary of one was not shown, where it otherwise was never written. */
+  withheld?: boolean | undefined;
   item?: WorkItemRef | null | undefined;
   /** What the turn is doing now, for one still running (`runningNow`): said
    *  where a settled turn's summary goes, since a running turn has none yet. */
@@ -152,7 +156,9 @@ export function TurnWhatCell({
         ) : doing ? (
           <span {...emailWords(emails)}>{doing}</span>
         ) : (
-          <span className="muted">{emails ? "summary not shown" : "no summary recorded"}</span>
+          <span className="muted">
+            {emails && withheld ? "summary not shown" : "no summary recorded"}
+          </span>
         )}
       </span>
       {label && (
