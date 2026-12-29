@@ -41,7 +41,7 @@ func asked(t *testing.T, seat string, assisted bool, grants ...iam.Grant) contex
 }
 
 // sentTo is what s answers what in ctx, as it goes over the wire.
-func sentTo(t *testing.T, ctx context.Context, s queries.Sources, what string, params map[string]any) (map[string]any, string) {
+func sentTo(ctx context.Context, t *testing.T, s queries.Sources, what string, params map[string]any) (map[string]any, string) {
 	t.Helper()
 	r := queries.NewRegistry()
 	queries.Register(r, s)
@@ -127,7 +127,7 @@ func TestAnAnswerSaysWhyAnEmailsWordsAreMissing(t *testing.T) {
 		"who sits there while no chart is read":   {asked(t, "eng-payments", false), blind, "eng-payments", unknown},
 		"the assistant, of a turn without emails": {asked(t, "ana", true, iam.GrantAdmin), s, "eng-search", ""},
 	} {
-		got, raw := sentTo(t, tc.ctx, tc.s, "phases", map[string]any{"seat": tc.seat})
+		got, raw := sentTo(tc.ctx, t, tc.s, "phases", map[string]any{"seat": tc.seat})
 		said, _ := got["emails_withheld"].(string)
 		if (said == "") != (tc.says == "") || !strings.Contains(said, tc.says) {
 			t.Errorf("%s is told %q, want %q", name, said, tc.says)
@@ -161,14 +161,14 @@ func TestNarrowingTheLogToAWriterFindsNoEmail(t *testing.T) {
 		"an administrator, of the agents": {false, "Engineer", 2, false}, "the assistant, of the agents": {true, "Engineer", 2, true},
 	} {
 		ctx := asked(t, "ana", tc.assisted, iam.GrantAdmin)
-		list, _ := sentTo(t, ctx, s, "events", map[string]any{"actor": tc.actor})
+		list, _ := sentTo(ctx, t, s, "events", map[string]any{"actor": tc.actor})
 		if got := len(rowsOf(t, list["events"])); got != tc.want {
 			t.Errorf("%s: %d events are in the log, want %d", name, got, tc.want)
 		}
 		if _, said := list["emails_withheld"]; said != tc.says {
 			t.Errorf("%s: that words are missing is said %t, want %t", name, said, tc.says)
 		}
-		chart, _ := sentTo(t, ctx, s, "event_series", map[string]any{"actor": tc.actor, "bucket": "hour"})
+		chart, _ := sentTo(ctx, t, s, "event_series", map[string]any{"actor": tc.actor, "bucket": "hour"})
 		if got := chart["total"]; got != float64(tc.want) {
 			t.Errorf("%s: %v events are counted, want %d", name, got, tc.want)
 		}
@@ -264,7 +264,7 @@ func TestAQuestionOutOfAnEmailIsReadByWhoIsAsked(t *testing.T) {
 	}{"who is asked": {false, true}, "the assistant for them": {true, false}} {
 		ctx := asked(t, "ana", tc.assisted, iam.GrantWorklet)
 		for _, what := range []string{"executors", "decisions", "answered_decisions"} {
-			_, raw := sentTo(t, ctx, s, what, nil)
+			_, raw := sentTo(ctx, t, s, what, nil)
 			if got := strings.Contains(raw, zebra+" of t-email"); got != tc.email {
 				t.Errorf("%s reads the question out of an email in %s %v, want %v: %s", name, what, got, tc.email, raw)
 			}
@@ -292,7 +292,7 @@ func TestAHeldCallOutOfAnEmailIsListedWithoutWhatItWouldSend(t *testing.T) {
 	s := mcpSources(t, mcpFleet(t))
 	s.Sandbox, s.HeldCalls, s.Chart = fixedRuns{emailed, plain}, seal, leadsChart{lead: "lead", report: "backend-dev"}
 	for name, assisted := range map[string]bool{"an administrator": false, "the assistant for one": true} {
-		got, raw := sentTo(t, asked(t, "ana", assisted, iam.GrantAdmin), s, "mcp_servers_status", nil)
+		got, raw := sentTo(asked(t, "ana", assisted, iam.GrantAdmin), t, s, "mcp_servers_status", nil)
 		if strings.Contains(raw, zebra) == assisted || !strings.Contains(raw, "a chat's word") {
 			t.Errorf("%s reads what the calls would send as %s", name, raw)
 		}
