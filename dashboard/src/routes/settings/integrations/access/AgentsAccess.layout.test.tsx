@@ -110,6 +110,30 @@ test.each([684, 390])(
   },
 );
 
+// THE ROW IS PRESSED WHERE ITS LEVEL IS READ, and its switch is the switch's
+// alone. What takes a press is whatever is drawn on top there, so it is asked
+// of the browser. Mutation: give the grid no `onRowActivate`.
+test("a press on an agent's level opens its row, and one on its switch doesn't", async () => {
+  await mount(684, cloudGrantsAnswer());
+  const press = async (el: Element) => {
+    const box = el.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    (hit as HTMLElement).click();
+    await laidOut();
+  };
+  const isOpen = () => document.querySelector(`[aria-label^="Hide SRE's Acme Cloud"]`) !== null;
+  const cells = [...document.querySelectorAll('[role="cell"][data-label="Access"] span')];
+  const level = cells.find((cell) => cell.textContent === "Operate")!;
+  await press(level);
+  expect(isOpen()).toBe(true);
+  await press(level);
+  expect(isOpen()).toBe(false);
+  const track = document.querySelector('[role="switch"]:checked')!.parentElement!;
+  await press(track);
+  expect(document.querySelector('[role="switch"]:checked')).toBeNull();
+  expect(isOpen()).toBe(false);
+});
+
 // THE BAR DOCKS OVER THE FOOT ON A PHONE, and the choice that is led to stood behind
 // it: focused, and out of sight.
 test("a choice led to on a phone stands clear of the docked bar", async () => {

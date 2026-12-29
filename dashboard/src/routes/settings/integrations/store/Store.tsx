@@ -253,7 +253,13 @@ export function Store({
         />
       )}
       {asking?.kind === "remove" && (
-        <RemoveDialog module={asking.module} write={write} onClose={close} onReload={reload} />
+        <RemoveDialog
+          module={asking.module}
+          nameOf={(connection) => model.byKey.get(connection)?.entry.name ?? connection}
+          write={write}
+          onClose={close}
+          onReload={reload}
+        />
       )}
     </>
   );

@@ -1293,12 +1293,13 @@ test("an off agent's access and apps read a dash until it is turned on", () => {
   expect(within(row).getAllByText("None while off")).toHaveLength(2);
   expect(within(row).queryByText("View")).toBeNull();
   expect(within(row).queryByText("Field Notes")).toBeNull();
-  // THE ROW'S DETAILS STILL OPEN (whose account the agent works with is there); nothing edits.
+  // THE ROW'S DETAILS STILL OPEN (whose account the agent works with is there), by
+  // a press on the row, which its own words name, and by its arrow; nothing edits.
   expect(
     within(row)
       .getAllByRole("button")
       .map((b) => b.getAttribute("aria-label")),
-  ).toEqual(["Show PM's Acme Storefront details"]);
+  ).toEqual([null, "Show PM's Acme Storefront details"]);
   fireEvent.click(screen.getByRole("switch", { name: "PM on Acme Storefront" }));
   expect(within(row).queryByText("None while off")).toBeNull();
   expect(within(row).getByText("View")).toBeTruthy();
@@ -2075,7 +2076,7 @@ test("an address naming an agent opens its row, marks it and focuses it", async 
   draw(pagerAnswer(), { arrive: agentArrivalOf("sre", null) });
   const toggle = await screen.findByRole("button", { name: "Hide SRE's Pager access and details" });
   await waitFor(() => expect(document.activeElement).toBe(toggle));
-  expect(toggle.closest('[role="row"]')?.getAttribute("aria-current")).toBe("true");
+  expect(toggle.closest('[role="row"]')?.querySelector('[aria-current="true"]')).toBeTruthy();
   expect(document.querySelector('dl[aria-label="SRE on Pager"]')).toBeTruthy();
   expect(screen.getByRole("button", { name: "Show QA's Pager details" })).toBeTruthy();
   expect(screen.queryByRole("dialog")).toBeNull();
