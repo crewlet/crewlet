@@ -10294,8 +10294,9 @@ POST   /email/erase?confirm=14     {"address": "tom@customer.example"}
 | `used`, `held`, `limit`, `left` | the emails counted so far, the places kept for answers still to come, how many there may be, and what is left for every other email |
 | `state` | `ok`, `near` once nine tenths are taken, and `refusing` with nothing left |
 | `may`, `until` | what one more email hears: `yes`, `later` for one that [waits](../concepts/email.md#when-a-budget-is-used-up) or `no` for one that is refused, and when there is room again. `until` is left out while there is, and where only the places kept for answers fill the budget |
-| `shares` | [the parts of it](../concepts/email.md#limits-that-always-hold) that some of those who write have together, the largest first. `of` is `outsiders` for all outsiders and `new` for writers no agent has answered yet, and the other fields are those from `used` to `until`. What is gone from the whole or from a larger part is gone from this one too, whoever used it up: with nothing left there, nothing is left here |
+| `shares` | [the parts of it](../concepts/email.md#limits-that-always-hold) that some of those who write have together, the largest first. `of` is `outsiders` for all outsiders and `new` for writers no agent has answered yet, `percent` how much of the `limit` that is, and the other fields are those from `used` to `until`. What is gone from the whole or from a larger part is gone from this one too, whoever used it up: with nothing left there, nothing is left here |
 | `setting` | where the limit is raised, such as `email.budget.received.day`, or `email_budget.sent.week` of the agent's own role. Left out where a mail domain that has only begun to send [holds the company back](../concepts/email.md#limits-that-always-hold), which no setting raises |
+| `low` | why the limit is lower than the settings have it, there alone |
 
 **`PUT /email/stop`** [stops email](../concepts/email.md#stopping-it-at-once) for the whole company and answers `{"stop": ..., "already": false}`, the version as its `ETag`. A `reason` of at most 500 characters is required (`400 invalid_body`). Where a stop stands already it changes nothing and answers that one with `already: true`, so asking again after a lost answer does no harm. `409 conflict` says that the stop which stood was lifted at this very moment and nothing was changed: ask again. A [draining](#during-a-drain) node takes it as well.
 
@@ -11089,7 +11090,7 @@ Where the counter is already on a **later** window than the moment of the answer
 
 **`assistant`** is the ceiling every person's Ask Crewlet questions are held to (`assistant.token_budget`): its three windows, each with the `limit` every person is held to where one is set. `used`, `refused_at` and `state` in it are the CALLER's own spend against that ceiling, and **`counted`** says whether they are real: a person's Ask Crewlet spend is counted on a scope of their own only while the company caps it, and a caller who is not a person spends nothing through Ask Crewlet. Where `counted` is `false` every `used` is a zero nobody measured and a client draws no figure. It is here because it is what refuses a person's question, and the Budgets screen is where that refusal's remedy sends whoever may raise it.
 
-**`email_checks`** is what the two [checks of agents' email](../concepts/email.md#the-checks) spend against `email.checks.token_budget`, in the same three windows. `shares` is what of it was spent on some of those who write, the largest first: `of` is `outsiders` for all outsiders and `new` for writers no agent has answered yet, and a `limit` there is the three quarters or the half of that ceiling they may have. Where one is `refusing` and `windows` is not, their emails wait and nobody else's. What the checks spend is in `org` as well. Both lists are empty while email is off.
+**`email_checks`** is what the two [checks of agents' email](../concepts/email.md#the-checks) spend against `email.checks.token_budget`, in the same three windows. `shares` is what of it was spent on some of those who write, the largest first: `of` is `outsiders` for all outsiders and `new` for writers no agent has answered yet, `percent` how much of each ceiling they may have together, and a `limit` there is that part of it. Where one is `refusing` and `windows` is not, their emails wait and nobody else's. What the checks spend is in `org` as well. Both lists are empty while email is off.
 
 What a seat *spent over a window you choose* is not here: that is the per-agent row of the [spend breakdown](#get-tokensbreakdown), a different span that must not be divided into a ceiling. The ceiling and the durable counter are the pair that can be.
 
@@ -11143,7 +11144,7 @@ What a seat *spent over a window you choose* is not here: that is the per-agent 
        "resets_at": "2026-06-30T22:00:00Z", "used": 1904000, "state": "ok"}
     ],
     "shares": [
-      {"of": "outsiders", "windows": [
+      {"of": "outsiders", "percent": 75, "windows": [
         {"period": "day", "window": "2026-06-08", "starts_at": "2026-06-07T22:00:00Z",
          "resets_at": "2026-06-08T22:00:00Z", "used": 588000, "limit": 750000, "state": "ok"},
         {"period": "week", "window": "2026-W24", "starts_at": "2026-06-07T22:00:00Z",
@@ -11151,7 +11152,7 @@ What a seat *spent over a window you choose* is not here: that is the per-agent 
         {"period": "month", "window": "2026-06", "starts_at": "2026-05-31T22:00:00Z",
          "resets_at": "2026-06-30T22:00:00Z", "used": 1802000, "state": "ok"}
       ]},
-      {"of": "new", "windows": [
+      {"of": "new", "percent": 50, "windows": [
         {"period": "day", "window": "2026-06-08", "starts_at": "2026-06-07T22:00:00Z",
          "resets_at": "2026-06-08T22:00:00Z", "used": 502300, "limit": 500000,
          "refused_at": "2026-06-08T14:02:10Z", "state": "refusing"},

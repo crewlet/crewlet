@@ -63,6 +63,10 @@ func TestAShareIsAPartOfALimit(t *testing.T) {
 			}
 		}
 	}
+	// What a reader is told is what the limit does.
+	if all, outsiders, isNew := book.ShareAll.Percent(), book.ShareOutsiders.Percent(), book.ShareNew.Percent(); all != 100 || outsiders != 75 || isNew != 50 {
+		t.Errorf("the shares are said to be %d, %d and %d hundredths of a limit", all, outsiders, isNew)
+	}
 	caps := book.ShareOutsiders.Caps(coord.Caps{period.Day: 200, period.Month: 1})
 	if len(caps) != 2 || caps[period.Day] != 150 || caps[period.Month] != 1 {
 		t.Errorf("of 200 a day and one a month outsiders have %v", caps)

@@ -113,8 +113,8 @@ function answer(extra: Partial<BudgetsAnswer> = {}): BudgetsAnswer {
     email_checks: {
       windows: [win("day"), win("week"), win("month")],
       shares: [
-        { of: "outsiders", windows: [win("day"), win("week"), win("month")] },
-        { of: "new", windows: [win("day"), win("week"), win("month")] },
+        { of: "outsiders", percent: 75, windows: [win("day"), win("week"), win("month")] },
+        { of: "new", percent: 50, windows: [win("day"), win("week"), win("month")] },
       ],
     },
     ...extra,
@@ -727,8 +727,8 @@ test("what checking emails spends has its card once there is something of it", a
         email_checks: {
           windows: [win("day", { used: 235_000, limit: 300_000 }), win("week"), win("month")],
           shares: [
-            { of: "outsiders", windows: day(outsiders, 225_000) },
-            { of: "new", windows: day(byNew, 150_000) },
+            { of: "outsiders", percent: 75, windows: day(outsiders, 225_000) },
+            { of: "new", percent: 50, windows: day(byNew, 150_000) },
           ],
         },
       }),
@@ -738,20 +738,20 @@ test("what checking emails spends has its card once there is something of it", a
   };
   const card = await spent(180_000, 150_000);
   expect(within(card).getByText("235k")).toBeDefined();
-  expect(within(card).getByText(/used up their half today, so their emails wait/)).toBeDefined();
+  expect(within(card).getByText(/used up their 50% today, so their emails wait/)).toBeDefined();
   expect(
     within(card).getByRole("button", { name: /the email checks' daily token ceiling/ }),
   ).toBeDefined();
   cleanup();
   expect(
     within(await spent(225_000, 150_000)).getByText(
-      /People outside the company have used up their three quarters today, so their emails wait/,
+      /People outside the company have used up their 75% today, so their emails wait/,
     ),
   ).toBeDefined();
   cleanup();
   expect(
     within(await spent(100_000, 90_000)).getByText(
-      /have three quarters of each ceiling, and those no agent has answered yet half\.$/,
+      /have 75% of each ceiling\. Writers no agent has answered yet have 50% of each ceiling\.$/,
     ),
   ).toBeDefined();
 });

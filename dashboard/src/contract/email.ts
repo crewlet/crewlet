@@ -144,6 +144,8 @@ export type EmailShareOf = "outsiders" | "new";
 /** What some of those who write may use of a limit together. */
 interface EmailShare extends EmailRoom {
   of: EmailShareOf;
+  /** Its part of the limit. */
+  percent: number;
 }
 
 /** One window of a budget: the company's, or an agent's. */
@@ -154,8 +156,9 @@ export interface EmailBudget extends EmailRoom {
   resets_at: string;
   /** The largest first. */
   shares: EmailShare[];
-  /** Absent for the limit of a young mail domain, which no setting raises. */
+  /** Absent for a limit that no setting raises, and then `low` says why it is as low as it is. */
   setting?: string;
+  low?: string;
 }
 
 /** One node's part in the company's email, as it says it. */

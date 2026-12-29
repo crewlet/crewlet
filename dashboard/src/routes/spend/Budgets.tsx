@@ -90,7 +90,7 @@ import {
 } from "./assistantActions.ts";
 import { QueryState } from "~/components/common.tsx";
 import { BUDGET_WINDOWS } from "~/contract/config.ts";
-import { PERIOD_ADJECTIVE, PERIOD_WORDS, windowOf } from "~/lib/budget.ts";
+import { EMAIL_WRITERS, PERIOD_ADJECTIVE, PERIOD_WORDS, windowOf } from "~/lib/budget.ts";
 import { PERIOD_HEADING, refusedWords, resetWords, windowName } from "~/lib/budgetWords.ts";
 import {
   scopeName,
@@ -312,21 +312,20 @@ function emailChecked(answer: BudgetsAnswer): boolean {
  * What the email checks' row says first: what is counted there, and whose emails wait. The larger
  * part that is used up says it, since nobody in the smaller one gets in then either.
  */
-function emailChecksLine(answer: BudgetsAnswer): string {
+function emailChecksLine({ email_checks: { shares } }: BudgetsAnswer): string {
   const line = "What the models spend that check emails.";
-  for (const share of answer.email_checks.shares) {
-    const spent = share.windows.find((w) => w.state === "refusing");
-    if (!spent) continue;
-    const whose =
-      share.of === "new"
-        ? "Writers no agent has answered yet have used up their half"
-        : "People outside the company have used up their three quarters";
-    return `${line} ${whose} ${PERIOD_WORDS[spent.period]}, so their emails wait.`;
+  for (const { of, percent, windows } of shares) {
+    const spent = windows.find((w) => w.state === "refusing");
+    if (spent)
+      return (
+        `${line} ${EMAIL_WRITERS[of]} have used up their ${percent}% ${PERIOD_WORDS[spent.period]}, ` +
+        "so their emails wait."
+      );
   }
-  return (
-    `${line} People outside the company have three quarters of each ceiling, and those no agent ` +
-    "has answered yet half."
+  const each = shares.map(
+    ({ of, percent }) => `${EMAIL_WRITERS[of]} have ${percent}% of each ceiling.`,
   );
+  return [line, ...each].join(" ");
 }
 
 /** "the company's" as a sentence starts it. */

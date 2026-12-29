@@ -151,10 +151,11 @@ type emailBudget struct {
 	Limit    int       `json:"limit"`
 	Left     int       `json:"left"`
 	Shares   []struct {
-		Of   book.Share `json:"of"`
-		Left int        `json:"left"`
+		Of      book.Share `json:"of"`
+		Percent int        `json:"percent"`
+		Left    int        `json:"left"`
 	} `json:"shares"`
-	Setting string `json:"setting"`
+	Low string `json:"low"`
 }
 
 // emailSystem is a system of the company's settings, with the address it is to write to.
@@ -384,23 +385,25 @@ func renderBudgets(w io.Writer, s emailStanding) {
 		fmt.Fprintln(w, "The email budgets can't be read at the moment.")
 		return
 	}
-	table, slow := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0), false
+	table := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
+	percent, low := map[book.Share]int{}, ""
 	fmt.Fprintln(table, "BUDGET\tUSED\tKEPT\tLIMIT\tLEFT\tFOR OUTSIDERS\tFOR NEW WRITERS\tSTARTS ANEW")
 	for _, b := range s.Budgets {
 		left := map[book.Share]int{}
 		for _, share := range b.Shares {
-			left[share.Of] = share.Left
+			left[share.Of], percent[share.Of] = share.Left, share.Percent
 		}
 		fmt.Fprintf(table, "%s, %s a %s\t%d\t%d\t%d\t%d\t%d\t%d\t%s\n", cmp.Or(printed(b.Agent), "the company"), printed(b.Counts),
 			printed(b.Period), b.Used, b.Held, b.Limit, b.Left, left[book.ShareOutsiders], left[book.ShareNew], stampOrDash(b.ResetsAt))
-		slow = slow || b.Setting == ""
+		low = cmp.Or(low, printed(b.Low))
 	}
 	_ = table.Flush()
-	fmt.Fprintln(w, "KEPT is for answers still to come. Outsiders have three quarters of each budget together, and those of them "+
-		"whom no agent has answered yet half.")
-	if slow {
-		fmt.Fprintln(w, "The company's limit for a day is low because its mail domain is new. It rises by itself after every "+
-			"three days on which it sends, and no setting raises it.")
+	if len(percent) > 0 {
+		fmt.Fprintf(w, "KEPT is for answers still to come. Outsiders have %d%% of each budget together, and those of them whom no "+
+			"agent has answered yet %d%%.\n", percent[book.ShareOutsiders], percent[book.ShareNew])
+	}
+	if low != "" {
+		fmt.Fprintln(w, low)
 	}
 }
 

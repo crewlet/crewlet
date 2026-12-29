@@ -980,33 +980,32 @@ describe("what came and went", () => {
     [
       "received, the half of new writers for a day",
       budget("received", 120, 200, { byNew: 100 }),
-      `The half for writers no agent has answered yet is used up. Their emails wait until ${TODAY}.`,
+      `Writers no agent has answered yet have used up their 50%. Their emails wait until ${TODAY}.`,
     ],
     [
       "received, the half of new writers for a month",
       budget("received", 500, 900, { ...MONTH, byNew: 450 }),
-      `The half for writers no agent has answered yet is used up. Their emails are refused until ${NEXT}.`,
+      `Writers no agent has answered yet have used up their 50%. Their emails are refused until ${NEXT}.`,
     ],
     [
       "received, the part of outsiders for a day",
       budget("received", 160, 200, { byOutsiders: 150 }),
-      `The three quarters for people outside the company are used up. Their emails wait until ${TODAY}.`,
+      `People outside the company have used up their 75%. Their emails wait until ${TODAY}.`,
     ],
     [
       "received, both parts for a day, of which the larger says it",
       budget("received", 160, 200, { byOutsiders: 150, byNew: 100 }),
-      `The three quarters for people outside the company are used up. Their emails wait until ${TODAY}.`,
+      `People outside the company have used up their 75%. Their emails wait until ${TODAY}.`,
     ],
     [
       "sent by one agent, the part of outsiders for a month",
       budget("sent", 230, 300, { ...MONTH, ...MAYA, byOutsiders: 225 }),
-      `The three quarters for people outside the company are used up. Their emails to Maya are refused until ${NEXT}.`,
+      `People outside the company have used up their 75%. Their emails to Maya are refused until ${NEXT}.`,
     ],
     [
       "sent, by the limit of a new domain",
-      budget("sent", 10, 50, { setting: "" }),
-      "This limit is low because the mail domain is new. It rises by itself after every three days " +
-        "on which email leaves, and no setting raises it.",
+      budget("sent", 10, 50, { setting: "", low: "The company's limit for a day is low." }),
+      "The company's limit for a day is low.",
     ],
   ])("says what a budget does to one more email: %s", async (_, one, words) => {
     // THE OTHER WAY'S BUDGET stands beside it, with room: the top reads both.

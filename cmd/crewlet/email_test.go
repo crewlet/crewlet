@@ -250,9 +250,10 @@ func TestEmailStatusSaysWhatIsLeftAndWhetherAnybodyGetsIn(t *testing.T) {
 	seen := &engine.EmailWayIn{Answer: coord.MailYes, Last: at.Add(-time.Hour), Said: "Others get in."}
 	n.status = queries.EmailStatus{Enabled: true, On: true, WayIn: seen, Budgets: []engine.EmailBudget{
 		{Counts: "sent", Period: period.Day, ResetsAt: at, EmailRoom: engine.EmailRoom{Used: 40, Held: 4, Limit: 50, Left: 6},
-			Shares: []engine.EmailShare{{Of: "outsiders", EmailRoom: engine.EmailRoom{Limit: 38, Left: 5}}, {Of: "new", EmailRoom: engine.EmailRoom{Limit: 25, Left: 3}}}},
+			Shares: []engine.EmailShare{{Of: "outsiders", Percent: 75, EmailRoom: engine.EmailRoom{Limit: 38, Left: 5}}, {Of: "new", Percent: 50, EmailRoom: engine.EmailRoom{Limit: 25, Left: 3}}},
+			Low:    "It is low, and rises by itself."},
 		{Agent: "maya", Counts: "received", Period: period.Month, ResetsAt: at, EmailRoom: engine.EmailRoom{Used: 9, Limit: 1000, Left: 991},
-			Shares:  []engine.EmailShare{{Of: "outsiders", EmailRoom: engine.EmailRoom{Limit: 750, Left: 741}}, {Of: "new", EmailRoom: engine.EmailRoom{Limit: 500, Left: 491}}},
+			Shares:  []engine.EmailShare{{Of: "outsiders", Percent: 75, EmailRoom: engine.EmailRoom{Limit: 750, Left: 741}}, {Of: "new", Percent: 50, EmailRoom: engine.EmailRoom{Limit: 500, Left: 491}}},
 			Setting: "email_budget.received.month"}}}
 	out, err := n.run(t, "", "status")
 	const want = `
@@ -263,8 +264,8 @@ FROM OUTSIDE
 BUDGET                   USED  KEPT  LIMIT  LEFT  FOR OUTSIDERS  FOR NEW WRITERS  STARTS ANEW
 the company, sent a day  40    4     50     6     5              3                2026-12-29T00:00:00Z
 maya, received a month   9     0     1000   991   741            491              2026-12-29T00:00:00Z
-KEPT is for answers still to come. Outsiders have three quarters of each budget together, and those of them whom no agent has answered yet half.
-The company's limit for a day is low because its mail domain is new. It rises by itself after every three days on which it sends, and no setting raises it.
+KEPT is for answers still to come. Outsiders have 75% of each budget together, and those of them whom no agent has answered yet 50%.
+It is low, and rises by itself.
 `
 	if err != nil || !strings.HasSuffix(out, want) {
 		t.Errorf("the status ends with\n%s\n(%v), want\n%s", out, err, want)

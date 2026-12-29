@@ -1718,7 +1718,7 @@ export interface BudgetsAnswer {
    */
   email_checks: {
     windows: BudgetWindow[];
-    shares: { of: EmailShareOf; windows: BudgetWindow[] }[];
+    shares: { of: EmailShareOf; percent: number; windows: BudgetWindow[] }[];
   };
 }
 

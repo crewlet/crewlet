@@ -157,11 +157,11 @@ var sureQuarters = [...]int64{signed: 2, listed: 3, himself: 4}
 // a thousand emails on its first day looks taken over: Google says to begin low and that
 // "immediately doubling" may be held back (support.google.com/mail/answer/81126), and senders
 // of newsletters raise by at most a half at a time. It starts with slowStart a day and may send
-// half as many more after every slowDays days on which it sent, until that is slowTop. From
+// half as many more after every SlowDays days on which it sent, until that is slowTop. From
 // then on the company's own budget counts alone. Nobody has measured the three.
 const (
 	slowStart = 50
-	slowDays  = 3
+	SlowDays  = 3
 	slowTop   = 1000
 )
 

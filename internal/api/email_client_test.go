@@ -31,9 +31,9 @@ func TestTheDashboardReadsExactlyHowEmailStands(t *testing.T) {
 	heldBothWays(t, "EmailSystem", reflect.TypeFor[engine.EmailSystem](), 4)
 	heldBothWays(t, "EmailWayIn", reflect.TypeFor[engine.EmailWayIn](), 4)
 	heldBothWays(t, "EmailRoom", reflect.TypeFor[engine.EmailRoom](), 7)
-	heldBothWays(t, "EmailShare", reflect.TypeFor[engine.EmailShare](), 8)
+	heldBothWays(t, "EmailShare", reflect.TypeFor[engine.EmailShare](), 9)
 	sameUnion(t, "EmailShareOf", namesOf(book.Parts()))
-	heldBothWays(t, "EmailBudget", reflect.TypeFor[engine.EmailBudget](), 13)
+	heldBothWays(t, "EmailBudget", reflect.TypeFor[engine.EmailBudget](), 14)
 	heldBothWays(t, "EmailNode", reflect.TypeFor[queries.EmailNode](), 10)
 	heldBothWays(t, "EmailTest", reflect.TypeFor[coord.MailTest](), 4)
 

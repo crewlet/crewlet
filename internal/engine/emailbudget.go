@@ -10,6 +10,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/period"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // WHAT THE BOOK OF ALL EMAILS SAYS TO WHOEVER RUNS THE COMPANY, beside the emails: how much of each
@@ -55,14 +56,17 @@ type EmailBudget struct {
 	Shares []EmailShare `json:"shares"`
 	// Setting is where the limit stands: below `email` in the settings, or `email_budget` in the
 	// agent's own role. It is empty for a mail domain that has only begun to send, whose limit
-	// rises by itself and is no setting.
+	// rises by itself and is no setting, and Low says so then.
 	Setting string `json:"setting,omitempty"`
+	Low     string `json:"low,omitempty"`
 }
 
 // EmailShare is one of those parts: that of all outsiders, or of those of them whom no agent has
 // answered yet. What is gone from the larger ones is gone from it too ([EmailRoom.within]).
 type EmailShare struct {
 	Of book.Share `json:"of"`
+	// Percent is its part of the limit.
+	Percent int `json:"percent"`
 	EmailRoom
 }
 
@@ -149,13 +153,14 @@ func emailBudgets(c *config.Company, used []email.Used) []EmailBudget {
 		smallest := b.EmailRoom
 		for _, share := range book.Parts() {
 			smallest = newEmailRoom(of[window{u.Agent, share.Named(u.Counter), u.Period}]).within(smallest)
-			b.Shares = append(b.Shares, EmailShare{Of: share, EmailRoom: smallest})
+			b.Shares = append(b.Shares, EmailShare{Of: share, Percent: share.Percent(), EmailRoom: smallest})
 		}
 		if !own && smallest.State == types.BudgetOK {
 			continue
 		}
 		if u.Slow {
-			b.Setting = ""
+			b.Setting, b.Low = "", "The company's limit for a day is low because its mail domain is new. It rises by itself after every "+
+				words.Count(book.SlowDays, "day", "days")+" on which it sends, and no setting raises it."
 		}
 		out = append(out, b)
 	}

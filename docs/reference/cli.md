@@ -1362,8 +1362,9 @@ process derives the same numbers. Only usage is shared.
 company's day, week and month, then each seat's. Where the
 [checks of agents' email](../concepts/email.md#the-checks) spent something or
 have a ceiling, `email_checks` is what both spent, `email_checks_outsiders` the
-part of it spent on outsiders, against the three quarters they may have, and
-`email_checks_new` that on writers no agent has answered yet, against their half.
+part of it spent on outsiders, and `email_checks_new` that on writers no agent has
+answered yet, each against [what they may have](../concepts/email.md#limits-that-always-hold)
+of the ceiling.
 
 ```
 Windows on the company clock: Europe/Berlin

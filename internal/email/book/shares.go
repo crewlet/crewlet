@@ -119,6 +119,9 @@ func (s Share) Of(n int64) int64 {
 	return 0
 }
 
+// Percent is the share's part of a limit in hundredths, for whoever is told of it.
+func (s Share) Percent() int { return int(s.Of(100)) }
+
 // partOf is so many parts of n, of the of parts that it has, rounded up. Any n that a setting can have
 // has its part: whoever wants a limit out of the way writes the largest number there is.
 func partOf(n, parts, of int64) int64 { return n/of*parts + (n%of*parts+of-1)/of }

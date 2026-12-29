@@ -215,8 +215,12 @@ export const budget = (
     resets_at,
     ...room(used, held, limit, period, resets_at),
     shares: [
-      { of: "outsiders", ...room(byOutsiders, 0, Math.ceil((limit * 3) / 4), period, resets_at) },
-      { of: "new", ...room(byNew, 0, Math.ceil(limit / 2), period, resets_at) },
+      {
+        of: "outsiders",
+        percent: 75,
+        ...room(byOutsiders, 0, Math.ceil((limit * 3) / 4), period, resets_at),
+      },
+      { of: "new", percent: 50, ...room(byNew, 0, Math.ceil(limit / 2), period, resets_at) },
     ],
     setting: `email.budget.${counts}.${period}`,
     ...rest,

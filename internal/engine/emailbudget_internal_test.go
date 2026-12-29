@@ -149,8 +149,11 @@ func TestTheStatusSaysWhatIsLeftOfEachEmailBudget(t *testing.T) {
 			said := fmt.Sprintf("%s %s a %s: %s", cmp.Or(b.Agent, "all"), b.Counts, b.Period, room(b.EmailRoom))
 			for _, its := range b.Shares {
 				said += fmt.Sprintf("; %s %s", its.Of, room(its.EmailRoom))
+				if its.Percent == 0 || its.Percent != its.Of.Percent() {
+					t.Errorf("%s: %s are said to have %d hundredths of it, want %d", said, its.Of.Whose(), its.Percent, its.Of.Percent())
+				}
 			}
-			got = append(got, said+"; at "+cmp.Or(b.Setting, "none"))
+			got = append(got, said+"; at "+b.Setting+b.Low)
 			if want := period.At(b.Period, time.Now().UTC(), time.UTC).End; !b.ResetsAt.Equal(want) {
 				t.Errorf("%s starts anew at %s, want %s", got[len(got)-1], b.ResetsAt, want)
 			}
@@ -160,7 +163,9 @@ func TestTheStatusSaysWhatIsLeftOfEachEmailBudget(t *testing.T) {
 				"new 2+0 of 2, 0 left, refusing, later until 2000-01-02; at email.budget.received.day",
 			"all received a month: 2+0 of 100, 98 left, ok, yes; outsiders 2+0 of 75, 73 left, ok, yes; " +
 				"new 2+0 of 50, 48 left, ok, yes; at email.budget.received.month",
-			"all sent a day: 0+2 of 50, 48 left, ok, yes; outsiders 0+2 of 38, 36 left, ok, yes; new 0+2 of 25, 23 left, ok, yes; at none",
+			"all sent a day: 0+2 of 50, 48 left, ok, yes; outsiders 0+2 of 38, 36 left, ok, yes; new 0+2 of 25, 23 left, ok, yes; at " +
+				"The company's limit for a day is low because its mail domain is new. It rises by itself after every 3 days on which it sends, " +
+				"and no setting raises it.",
 			"all sent a week: 0+2 of 4, 2 left, ok, yes; outsiders 0+2 of 3, 1 left, ok, yes; " +
 				"new 0+2 of 2, 0 left, refusing, later; at email.budget.sent.week",
 			"maya sent a day: 0+1 of 5, 4 left, ok, yes; outsiders 0+1 of 4, 3 left, ok, yes; " +

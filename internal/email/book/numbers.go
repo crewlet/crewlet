@@ -260,7 +260,7 @@ func (n *numbers) sentCaps() (caps coord.Caps, slow bool, err error) {
 // slow start is over.
 func slowly(days int64) (ceiling int, over bool) {
 	ceiling = slowStart
-	for range days / slowDays {
+	for range days / SlowDays {
 		if ceiling = ceiling * 3 / 2; ceiling >= slowTop {
 			return slowTop, true
 		}

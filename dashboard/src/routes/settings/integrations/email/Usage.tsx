@@ -6,8 +6,8 @@
 
 import { useMemo } from "react";
 import { Meter, Section } from "@crewlethq/ui";
-import type { EmailBudget, EmailRoom, EmailShareOf } from "~/contract/email.ts";
-import { PERIOD_WORDS } from "~/lib/budget.ts";
+import type { EmailBudget, EmailRoom } from "~/contract/email.ts";
+import { EMAIL_WRITERS, PERIOD_WORDS } from "~/lib/budget.ts";
 import { useNow } from "~/lib/clock.ts";
 import { fmtAt } from "~/lib/format.ts";
 import { useOrgIndex } from "~/lib/seats.ts";
@@ -37,7 +37,7 @@ export function Usage({ budgets }: { budgets: readonly EmailBudget[] | null }) {
                   state={b.state}
                   valueText={roomWords(b)}
                 />
-                {[spentWords(b, agent, now), b.setting ? "" : YOUNG].filter(Boolean).map((line) => (
+                {[spentWords(b, agent, now), b.low].filter(Boolean).map((line) => (
                   <p key={line} className="t-caption">
                     {line}
                   </p>
@@ -51,26 +51,17 @@ export function Usage({ budgets }: { budgets: readonly EmailBudget[] | null }) {
   );
 }
 
-const YOUNG =
-  "This limit is low because the mail domain is new. It rises by itself after every three days " +
-  "on which email leaves, and no setting raises it.";
-
 /** "Sent today", or "Maya, sent today" for an agent's own. */
 function titleOf(b: EmailBudget, agent: string | undefined): string {
   const what = `${b.counts} ${PERIOD_WORDS[b.period]}`;
   const title = agent ? `${agent}, ${what}` : what.charAt(0).toUpperCase() + what.slice(1);
-  return b.setting ? title : `${title}, from a new mail domain`;
+  return b.low ? `${title}, from a new mail domain` : title;
 }
 
 function roomWords(b: EmailRoom): string {
   const used = `${b.used.toLocaleString()} of ${b.limit.toLocaleString()}`;
   return b.held > 0 ? `${used}, and ${b.held.toLocaleString()} kept for answers` : used;
 }
-
-const PART_USED_UP: Record<EmailShareOf, string> = {
-  outsiders: "The three quarters for people outside the company are used up.",
-  new: "The half for writers no agent has answered yet is used up.",
-};
 
 /**
  * What a window without room does to one more email, as the engine says it (`may`, `until`): to
@@ -83,7 +74,7 @@ function spentWords(b: EmailBudget, agent: string | undefined, now: number): str
   if (b.may === "yes") {
     const part = b.shares.find((share) => share.may !== "yes");
     return part
-      ? `${PART_USED_UP[part.of]} Their emails${to} ` +
+      ? `${EMAIL_WRITERS[part.of]} have used up their ${part.percent}%. Their emails${to} ` +
           `${part.may === "no" ? "are refused" : "wait"} until ` +
           `${until(part) || "there is room again"}.`
       : "";

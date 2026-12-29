@@ -127,16 +127,18 @@ func (s Sources) budgets(ctx context.Context, _ Params) (any, error) {
 		}
 		shares := []emailChecksShare{}
 		for _, of := range book.Parts() {
-			shares = append(shares, emailChecksShare{of, spent(of)})
+			shares = append(shares, emailChecksShare{of, of.Percent(), spent(of)})
 		}
 		out["email_checks"] = map[string]any{"windows": spent(book.ShareAll), "shares": shares}
 	}
 	return out, nil
 }
 
-// emailChecksShare is what the checks of email spent on one share of those who write.
+// emailChecksShare is what the checks of email spent on one share of those who write, and how much
+// of each ceiling it may have.
 type emailChecksShare struct {
 	Of      book.Share           `json:"of"`
+	Percent int                  `json:"percent"`
 	Windows []types.BudgetWindow `json:"windows"`
 }
 

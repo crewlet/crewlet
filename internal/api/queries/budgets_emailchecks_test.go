@@ -51,6 +51,7 @@ func TestBudgetsStateWhatTheChecksOfEmailSpent(t *testing.T) {
 				Windows []types.BudgetWindow `json:"windows"`
 				Shares  []struct {
 					Of      string               `json:"of"`
+					Percent int                  `json:"percent"`
 					Windows []types.BudgetWindow `json:"windows"`
 				} `json:"shares"`
 			} `json:"email_checks"`
@@ -62,8 +63,8 @@ func TestBudgetsStateWhatTheChecksOfEmailSpent(t *testing.T) {
 		switch shares := answer.EmailChecks.Shares; {
 		case len(shares) == 0:
 			return answer.EmailChecks.Windows, nil, nil
-		case len(shares) != 2 || shares[0].Of != "outsiders" || shares[1].Of != "new":
-			t.Fatalf("the shares are not those of outsiders and of new writers, in this order: %s", raw)
+		case len(shares) != 2 || shares[0].Of != "outsiders" || shares[0].Percent != 75 || shares[1].Of != "new" || shares[1].Percent != 50:
+			t.Fatalf("the shares are not the 75%% of outsiders and the 50%% of new writers, in this order: %s", raw)
 			return nil, nil, nil
 		default:
 			return answer.EmailChecks.Windows, shares[0].Windows, shares[1].Windows
