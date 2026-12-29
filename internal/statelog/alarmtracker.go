@@ -295,7 +295,7 @@ func (t *Tracker) Observe(ctx context.Context, alarms []Alarm, unjudged ...Alarm
 // judge.
 func judgedNot(key instance, unjudged []AlarmRef) bool {
 	return slices.ContainsFunc(unjudged, func(r AlarmRef) bool {
-		return r.Kind == key.kind && (r.Entry == "" || r.Entry == key.entry)
+		return r.Kind == key.kind && (r.Entry == "" || r.Entry == key.entry) && (r.Domain == "" || r.Domain == key.domain)
 	})
 }
 

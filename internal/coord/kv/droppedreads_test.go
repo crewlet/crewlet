@@ -2,10 +2,12 @@ package kv
 
 import (
 	"context"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/jsprovision"
@@ -76,12 +78,12 @@ type droppingStreamReads struct {
 	reads atomic.Int64
 }
 
-func (d *droppingStreamReads) Stream(ctx context.Context, name string) (jetstream.Stream, error) {
-	if d.reads.Add(1) == 1 {
+func (d *droppingStreamReads) RequestWithContext(ctx context.Context, subject string, req []byte) (*nats.Msg, error) {
+	if strings.Contains(subject, ".STREAM.INFO.") && d.reads.Add(1) == 1 {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}
-	return d.JetStream.Stream(ctx, name)
+	return d.Conn().RequestWithContext(ctx, subject, req)
 }
 
 // A STATUS READ NOBODY ANSWERED IS ASKED AGAIN RATHER THAN FAILING THE BOOT.

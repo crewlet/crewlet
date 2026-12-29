@@ -139,7 +139,7 @@ func (l *Leader) newestSubject(ctx context.Context) (subject string) {
 
 // over is a pass that begins as policy says ([Leader.Newest]).
 func (l *Leader) over(ctx context.Context, policy server.DeliverPolicy, p Pass, visit func(Delivery)) error {
-	inbox, next, stop, err := l.listen()
+	inbox, next, stop, err := openInbox(l.nc())
 	if err != nil {
 		return l.lost(ctx, fmt.Errorf("listen for it: %w", err))
 	}
@@ -148,51 +148,11 @@ func (l *Leader) over(ctx context.Context, policy server.DeliverPolicy, p Pass, 
 	if err != nil {
 		return err
 	}
-	resume := func(subject string) error { return l.nc.Publish(subject, nil) }
+	resume := func(subject string) error { return l.nc().Publish(subject, nil) }
 	if err := deliveries(ctx, pending, p, next, resume, visit); err != nil {
 		return l.lost(ctx, err)
 	}
 	return nil
-}
-
-// listen is an inbox, the next message that came there, and how to stop listening.
-//
-// NOBODY ELSE LISTENS ON IT, so it is none under the client's shared one
-// (Conn.NewRespInbox): every message would cross the connection for that one too.
-//
-// AND NO ROOM IS MADE AHEAD, as Conn.SubscribeSync does for 64 Ki messages, half a MiB of
-// heap a pass: what came and was not taken waits in the client's own list, which the
-// server's flow control bounds.
-func (l *Leader) listen() (inbox string, next func(context.Context) (*nats.Msg, error), stop func(), err error) {
-	came, over, closed := make(chan *nats.Msg), make(chan struct{}), make(chan struct{})
-	sub, err := l.nc.Subscribe(l.nc.NewInbox(), func(msg *nats.Msg) {
-		select {
-		case came <- msg:
-		case <-over:
-		}
-	})
-	if err != nil {
-		return "", nil, nil, err
-	}
-	sub.SetClosedHandler(func(string) { close(closed) })
-	next = func(ctx context.Context) (*nats.Msg, error) {
-		if err := ctx.Err(); err != nil { // Before what has come: the caller left.
-			return nil, err
-		}
-		select {
-		case msg := <-came:
-			return msg, nil
-		case <-closed:
-			return nil, nats.ErrConnectionClosed
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	stop = func() {
-		close(over)
-		_ = sub.Unsubscribe() // Fails only on a connection that is gone.
-	}
-	return sub.Subject, next, stop, nil
 }
 
 // deliveries hands visit the pending messages of p as next gives them, and answers
@@ -303,7 +263,7 @@ func (l *Leader) pass(ctx context.Context, inbox string, policy server.DeliverPo
 		return 0, fmt.Errorf("jsapi: encode a pass over %s: %w", l.stream, err)
 	}
 	reply, err := waited(ctx, p.Term, func(ctx context.Context) (*nats.Msg, error) {
-		return l.nc.RequestWithContext(ctx, subject, req)
+		return l.nc().RequestWithContext(ctx, subject, req)
 	})
 	if err != nil {
 		return 0, l.lost(ctx, fmt.Errorf("ask for its consumer: %w", err))
@@ -316,7 +276,7 @@ func (l *Leader) pass(ctx context.Context, inbox string, policy server.DeliverPo
 	case made.Error != nil:
 		return 0, l.lost(ctx, made.Error)
 	case made.ConsumerInfo == nil || made.Config == nil || !made.Config.Direct:
-		l.api.DiscardNamed(l.nc, l.stream, name)
+		l.api.DiscardNamed(l.nc(), l.stream, name)
 		return 0, fmt.Errorf("%w: %s", ErrOtherCopy, l.stream)
 	}
 	return made.NumPending, nil

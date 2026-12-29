@@ -400,21 +400,16 @@ func (p *objectPass) readLog(ctx context.Context, js jetstream.JetStream, api js
 	// against a stream recreated since, its sequence numbers name other
 	// records, and the window would be somebody else's.
 	//
-	// THE LOOKUP IS ASKED AS A METADATA READ IS ([jsprovision.ReadBounded]):
-	// it is the stream's info, which only the stream's leader answers, and a
-	// member that still believes in a leader its group has just lost drops
-	// the request without a word — sent once, it waited out the backup's
-	// deadline, or the client's five-second default for a backup with none,
-	// and refused the backup over a reply nobody would send. A backup with
-	// no deadline keeps those five seconds, asked again inside them.
-	info, err := jsprovision.ReadBounded(ctx, js.Options().DefaultTimeout,
-		func(ctx context.Context) (*jetstream.StreamInfo, error) {
-			stream, lookErr := js.Stream(ctx, l.stream)
-			if lookErr != nil {
-				return nil, lookErr
-			}
-			return stream.CachedInfo(), nil
-		}, nil)
+	// THE LOOKUP IS THE LEADER'S WORD, asked as a metadata read is: a member
+	// that still believes in a leader its group has just lost drops the
+	// request, and one whose copy stopped while it led answers that there is
+	// none. A backup with no deadline waits the client's five-second default,
+	// asked again inside it.
+	leader, err := jsapi.NewLeader(js, l.stream)
+	if err != nil {
+		return fmt.Errorf("backup: address %s's leader to read past the copy: %w", l.stream, err)
+	}
+	info, err := leader.Info(ctx)
 	if err != nil {
 		return fmt.Errorf("backup: look up %s to read past the copy: %w", l.stream, err)
 	}
