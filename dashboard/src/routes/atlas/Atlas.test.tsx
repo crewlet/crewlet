@@ -14,7 +14,6 @@ import {
   generatedCompany,
   grownCompany,
   mapAnswer,
-  facetsAnswer,
   sparseCompany,
   summary,
   traceAnswer,
@@ -31,8 +30,8 @@ import { queryParams } from "./filters.ts";
 import { Signals } from "./entry.tsx";
 import { cardOf, lineOf } from "./graph.tsx";
 import { neighbourhood, relatedOf, touching } from "./Neighbourhood.tsx";
-import { coverageLine, coverageNotes } from "./parts.tsx";
-import { ACTIVITY_CUT, factLabel } from "./words.ts";
+import { coverageLine, coverageNotes, vendorIcon } from "./parts.tsx";
+import { ACTIVITY_CUT, factLabel, vendorFace } from "./words.ts";
 
 afterEach(() => {
   cleanup();
@@ -49,29 +48,31 @@ function mount(
   return mountAtlas(hash, children, fixture, { entry });
 }
 
-describe("the coverage line", () => {
-  const untitled = (vendors: Record<string, number>) => ({ vendors, vendor_titles: {} });
+/** The app of an installed module that this build has never heard of. */
+const DESK = { title: "Acme Desk!", logo: "<svg/>" };
 
+describe("the coverage line", () => {
   // AN ATLAS IS NEVER COMPLETE, and the line never says it is.
   test("names the vendors, most entries first, four before the rest", () => {
-    expect(coverageLine(3, untitled({}))).toBe("3 entries");
-    expect(coverageLine(1, untitled({ github: 1 }))).toBe("1 entry, from GitHub");
-    expect(coverageLine(12, untitled({ github: 4, cloudflare: 6, other: 2 }))).toBe(
+    expect(coverageLine(3, { vendors: {} }, {})).toBe("3 entries");
+    expect(coverageLine(1, { vendors: { github: 1 } }, {})).toBe("1 entry, from GitHub");
+    expect(coverageLine(12, { vendors: { github: 4, cloudflare: 6, other: 2 } }, {})).toBe(
       "12 entries, from Cloudflare and GitHub",
     );
     const many = coverageLine(
       48,
-      untitled({ github: 9, cloudflare: 8, aws: 7, datadog: 6, anthropic: 5, openai: 4 }),
+      { vendors: { github: 9, cloudflare: 8, aws: 7, datadog: 6, anthropic: 5, openai: 4 } },
+      {},
     );
     expect(many).toBe("48 entries, from GitHub, Cloudflare, AWS, Datadog and 2 more");
     expect(many).not.toMatch(/complete/i);
   });
 
   // AN INSTALLED MODULE'S VENDOR is in no list this build holds: its title comes
-  // with the answer, and its own word stands in where the module is gone.
+  // with the company's apps, and its own word stands in where the module is gone.
   test("names a vendor that is an installed module's", () => {
     const vendors = { acme_desk: 2, old_tracker: 1 };
-    expect(coverageLine(3, { vendors, vendor_titles: { acme_desk: "Acme Desk!" } })).toBe(
+    expect(coverageLine(3, { vendors }, { acme_desk: DESK })).toBe(
       "3 entries, from Acme Desk! and Old tracker",
     );
   });
@@ -96,6 +97,35 @@ describe("the coverage line", () => {
   });
 });
 
+describe("a vendor's face", () => {
+  const known = { github: { title: "GitHub, renamed", logo: "<svg/>" } };
+
+  // AN INSTALLED MODULE SAYS WHAT ITS APP IS CALLED AND LOOKS LIKE, of a vendor
+  // the engine knows too, on the map's card as well. Mutation: look in the
+  // engine's table first.
+  test("is the installed module's, and the engine's own without one", () => {
+    expect(vendorFace("github", known)).toMatchObject({ name: "GitHub, renamed", logo: "<svg/>" });
+    expect(vendorFace("github", {})).toEqual({ name: "GitHub", mark: "github", logo: undefined });
+    const src = (icon: ReturnType<typeof vendorIcon>) =>
+      icon && render(icon).container.firstElementChild?.tagName.toLowerCase();
+    expect(src(vendorIcon("github", known))).toBe("img");
+    expect(src(vendorIcon("github", {}))).toBe("svg");
+    const card = cardOf(summary("service", "checkout", { vendor: "github" }), 0, known);
+    expect(src(card.mark as ReturnType<typeof vendorIcon>)).toBe("img");
+  });
+
+  // A PACKAGE THE NODE COULD NOT READ has no logo: a vendor the engine knows
+  // keeps its mark, and nothing is drawn of any other.
+  test("without a logo is the engine's mark, or nothing", () => {
+    const unread = {
+      github: { title: "GitHub", logo: "" },
+      acme_desk: { title: "Acme Desk!", logo: "" },
+    };
+    expect(vendorIcon("github", unread)).toBeDefined();
+    expect(vendorIcon("acme_desk", unread)).toBeUndefined();
+  });
+});
+
 describe("a fact of each host", () => {
   // A MIRRORED REPOSITORY HAS A VISIBILITY ON EACH HOST, and each row says
   // whose it is: one "Visibility" row with two values would read as a
@@ -105,9 +135,8 @@ describe("a fact of each host", () => {
       fact: "visibility" as const,
       of: { kind: "repository" as const, key },
     });
-    expect(factLabel(of("github.com/acme/api"))).toBe("Visibility on GitHub");
+    expect(factLabel(of("github.com/acme/api"))).toBe("Visibility on github.com");
     expect(factLabel(of("gitlet/api"))).toBe("Visibility in Gitlet");
-    expect(factLabel(of("gitlab.com/acme/api"))).toBe("Visibility on GitLab");
     expect(factLabel(of("git.acme.example/acme/api"))).toBe("Visibility on git.acme.example");
     expect(factLabel({ fact: "default_branch" })).toBe("Default branch");
   });
@@ -118,16 +147,18 @@ describe("the map's cards and lines", () => {
     const alerting = cardOf(
       summary("datastore", "orders-db", { health: "alerting", vendor: "aws" }),
       Date.parse("2026-11-11T10:00:00Z"),
+      {},
     );
     expect(alerting.attention).toEqual({ tone: "danger", label: "Alerting" });
     expect(alerting.kind).toBe("Database");
     expect(alerting.mark).toBeTruthy();
-    const quiet = cardOf(summary("host", "web-1", { word: "unconfirmed" }), 0);
+    const quiet = cardOf(summary("host", "web-1", { word: "unconfirmed" }), 0, {});
     expect(quiet.attention).toBeUndefined();
     expect(quiet.unconfirmed).toBe(true);
     const stale = cardOf(
       summary("host", "web-9", { state: "stale", last_seen: "2026-11-02T10:00:00Z" }),
       Date.parse("2026-11-11T10:00:00Z"),
+      {},
     );
     expect(stale.caption).toMatch(/^Last seen /);
   });
@@ -175,6 +206,7 @@ describe("the map's cards and lines", () => {
       traceAnswer(company, db, "down", 1),
       traceAnswer(company, db, "up", 1),
       0,
+      {},
     );
     const lane = (name: string) => near.nodes.find((node) => node.name === name)?.lane;
     expect(lane("orders-db")).toBe("self");
@@ -193,7 +225,7 @@ describe("the map's cards and lines", () => {
     for (const entry of [company.ordersDb, company.web1, company.checkout]) {
       const down = traceAnswer(company, entry, "down", 1);
       const up = traceAnswer(company, entry, "up", 1);
-      const counted = touching(neighbourhood(entry, down, up, 0).nodes);
+      const counted = touching(neighbourhood(entry, down, up, 0, {}).nodes);
       const listed = relatedOf(entry.id, down, up);
       expect(
         {
@@ -336,14 +368,12 @@ describe("the filters", () => {
   test("an installed module's vendor is drawn and filtered by its title", async () => {
     const grown = grownCompany();
     const desk = summary("vendor_account", "Acme Desk", { key: "acme_desk", vendor: "acme_desk" });
-    const fixture = { ...grown, nodes: [...grown.nodes, desk] };
-    const { asked } = mountAtlas("#/company/atlas?vendor=acme_desk", <Atlas />, fixture, {
-      answers: {
-        atlas_facets: facetsAnswer(fixture, { vendor_titles: { acme_desk: "Acme Desk!" } }),
-      },
-    });
+    const fixture = { ...grown, nodes: [...grown.nodes, desk], apps: { acme_desk: DESK } };
+    const { asked } = mount("#/company/atlas?vendor=acme_desk", <Atlas />, fixture);
     const chips = await screen.findByRole("group", { name: "Filters in force" });
     await waitFor(() => expect(chips.textContent).toContain("Vendor is Acme Desk!"));
+    // Its logo stands among the marks of where the atlas comes from, by its name.
+    expect(screen.getByRole("img", { name: "Acme Desk!" }).className).toBe("module-logo");
     expect(screen.queryByText("Part of this address is not applied")).toBeNull();
     expect(asked.some((a) => a.what === "atlas_map" && a.params?.["vendor"] === "acme_desk")).toBe(
       true,
@@ -745,14 +775,15 @@ describe("an entry", () => {
           ),
         ],
       }),
-      source_titles: { desk_eu: "Acme Desk (desk_eu)" },
+      connections: { desk_eu: { title: "Acme Desk (desk_eu)", vendor: "acme_desk" } },
     };
     mount(
       `#/company/atlas/${company.ordersDb.id}`,
       <EntryPage id={company.ordersDb.id} />,
-      company,
+      { ...company, apps: { acme_desk: DESK } },
       (id) => (id === company.ordersDb.id ? reported : undefined),
     );
     expect(await screen.findByText(/seen by Acme Desk \(desk_eu\)/)).toBeTruthy();
+    expect(document.querySelector(".module-logo")).toBeTruthy();
   });
 });

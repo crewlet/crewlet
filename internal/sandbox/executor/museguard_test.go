@@ -45,6 +45,9 @@ func TestAMuseRunsPluginAndSkillsCannotBeSwitchedOffUnseen(t *testing.T) {
 			fails: []string{`installed.json sets plugins.crewlet-notes.enabled to false`, "muse plugins disable"}},
 		"the settings record a hook of it rejected": {settings: rejected, installed: stale,
 			fails: []string{`runtime_capabilities."plugin:crewlet-notes:hook:stop".enabled to false`, "muse plugins reject"}},
+		"the settings record its hook before a request rejected": {
+			settings: strings.Replace(rejected, ":hook:stop", ":hook:prellmcall", 1), installed: stale,
+			fails: []string{`runtime_capabilities."plugin:crewlet-notes:hook:prellmcall".enabled to false`, "muse plugins reject"}},
 		"the plugin store does not read": {settings: `{"schema_version":1}`, installed: `{"version":1,`,
 			fails: []string{"installed.json does not read as JSON"}},
 		"the plugin store is no file": {settings: `{"schema_version":1}`, dir: true,

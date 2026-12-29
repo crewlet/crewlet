@@ -6507,6 +6507,8 @@ export interface SetupRun {
   ended_at?: string;
   findings?: ReconcileFinding[];
   error?: string;
+  /** What `error` comes to in a person's words, where the engine knows. */
+  problem?: string;
   report?: ReconcileStatus;
   /** Since when each pass of the loop's found the same, where several share this row. */
   since?: string;

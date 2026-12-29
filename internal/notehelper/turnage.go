@@ -33,7 +33,7 @@ func (o *openedMS) UnmarshalJSON(raw []byte) error { //nolint:unparam // json.Un
 func sentWork(work []heldWork, now time.Time) []postedWork {
 	sent := make([]postedWork, len(work))
 	for i, w := range work {
-		sent[i] = postedWork{ID: w.ID, Kind: w.Kind, Name: w.Name}
+		sent[i] = postedWork{ID: w.ID, Kind: w.Kind, Name: w.Name, Wakes: w.Wakes}
 		if w.TurnOpened != 0 {
 			sent[i].TurnAge = new(max(now.UnixMilli()-int64(w.TurnOpened), 0))
 		}
@@ -47,6 +47,7 @@ type postedWork struct {
 	Kind    string `json:"kind"`
 	Name    string `json:"name"`
 	TurnAge *int64 `json:"turn_age_ms,omitempty"`
+	Wakes   bool   `json:"wakes,omitempty"`
 }
 
 // hookTurns is what a run's Stop hooks keep of its turns from one firing to the next,

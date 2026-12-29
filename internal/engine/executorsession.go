@@ -422,7 +422,7 @@ type mediaReads struct {
 
 // mediaNodeRecords is what the media gate goes by of the nodes' records, and nothing beside: each takes of the
 // one room that all its reads have.
-var mediaNodeRecords = coord.NodeRecordsRead{Positions: true, CaptureStamps: true, Removals: true}
+var mediaNodeRecords = coord.NodeRecordsRead{Positions: true, Unread: true, CaptureStamps: true, Removals: true}
 
 // readMediaReaders reads [mediaReads] on room, or names what could not be read.
 func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, error) {
@@ -446,7 +446,10 @@ func (e *Engine) readMediaReaders(room context.Context) (mediaReads, string, err
 	if err = room.Err(); err != nil {
 		return read, "the executor log's evictions could not be read", err
 	}
-	read.counted = statelog.CountedSet(clock, reportedPositions(nodes.Positions, executordomain.Domain{}.Name()),
+	// A NODE WHOSE ROW CAN'T BE READ COUNTS ON THE LOG until it is evicted there, and is judged as every other: by its
+	// own record of what it reads, which stands apart from that row.
+	rows := slices.Concat(nodes.Positions, mayHoldEveryLog(idsOf(nodes.Unread)))
+	read.counted = statelog.CountedSet(clock, reportedPositions(rows, executordomain.Domain{}.Name()),
 		presencesOf(dataNodesOf(read.held)), tombs)
 	if read.says, err = e.saidReads(room, executordomain.Domain{}.Name(), read.counted); err != nil {
 		return read, "what each node reads on the executor log could not be read", err

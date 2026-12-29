@@ -39,6 +39,14 @@ type runMaps struct {
 	idle idleRuns
 }
 
+// mapping tells the suite a file of an index is about to be mapped
+// (knobs.mapping).
+func (c *Cache) mapping(path string) {
+	if c.knobs != nil && c.knobs.mapping != nil {
+		c.knobs.mapping(path)
+	}
+}
+
 // newRunMaps is a node's mapped runs, bounded at most.
 func newRunMaps(most int) *runMaps { return &runMaps{most: max(most, 1)} }
 
