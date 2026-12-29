@@ -32,6 +32,7 @@ import {
   UsersGlyph,
   WrenchGlyph,
 } from "@crewlethq/icons/glyphs";
+import { ASK_LINES } from "~/contract/moduleAsks.ts";
 import type { ModuleAsks, ModuleJob, ModuleTool } from "~/contract/modules.ts";
 import { listed, plural } from "~/lib/format.ts";
 
@@ -44,6 +45,21 @@ const OWNED: Readonly<Record<string, string>> = { domain: "domains", hostname: "
 export const said = (words: readonly string[]) => words.map((w) => `“${w}”`).join(" ");
 
 const kinds = (n: number) => plural(n, "kind of event", "kinds of event");
+
+/** The secrets each agent has one of. */
+const ownSecrets = (asks: ModuleAsks) => asks.secrets.filter((s) => s.agents);
+
+/** What an agent signs in with, by its own label where there is one of it, as it stands inside a sentence. */
+function tokenOf(asks: ModuleAsks): string {
+  const own = ownSecrets(asks);
+  if (own.length !== 1) return "token";
+  const { label } = own[0]!;
+  return /^.\p{Ll}/u.test(label) ? label.charAt(0).toLowerCase() + label.slice(1) : label;
+}
+
+/** One of the sentences the command asks in too, of the app at hand. */
+const saying = (key: keyof typeof ASK_LINES, asks: ModuleAsks, app: string) =>
+  ASK_LINES[key].replaceAll("{app}", app).replaceAll("{token}", tokenOf(asks));
 
 export function asksNothing(asks: ModuleAsks): boolean {
   return Object.values(asks).every((asked) => (Array.isArray(asked) ? asked.length === 0 : !asked));
@@ -147,35 +163,30 @@ interface Line {
 
 /** What the engine takes its word on, and what the company may then use it as. */
 const JOBS: Readonly<
-  Record<Exclude<ModuleJob, "code_files">, { glyph: ReactNode; says: string; opened: string }>
+  Record<Exclude<ModuleJob, "code_files">, { glyph: ReactNode; opened: string }>
 > = {
   chat: {
     glyph: <MessagesSquareGlyph size="sm" aria-hidden />,
-    says: "Can be your company's chat",
     opened:
       "You choose it as your company's chat, in place of Chatlet. Until you do, an agent named in a message there answers there, and nothing else changes.",
   },
   chat_thread: {
     glyph: <ScrollTextGlyph size="sm" aria-hidden />,
-    says: "Reads threads for your agents",
     opened:
       "An agent is shown what was said before in a thread it answers in. It takes the program's word for what that was, and who said it.",
   },
   code_host: {
     glyph: <GitMergeGlyph size="sm" aria-hidden />,
-    says: "Can be where your company's code lives",
     opened:
       "Once you connect it, Crewlet reads your repositories, changes and checks through it, as your agents. What it says decides whether a merge or a deployment they ask for can go ahead, and the merge is made through it.",
   },
   tracker: {
     glyph: <SquareKanbanGlyph size="sm" aria-hidden />,
-    says: "Can keep your company's work",
     opened:
       "You choose it as your work tracker, in place of Worklet. Until you do, your agents have its tools and nothing else changes.",
   },
   knowledge: {
     glyph: <BookOpenGlyph size="sm" aria-hidden />,
-    says: "Can hold your company's pages",
     opened:
       "You choose it as your knowledge base, in place of Doclet. Your agents then search it through its program, and can get tool skills from a space there. Until you do, they have its tools and nothing else changes.",
   },
@@ -189,13 +200,13 @@ function toolsLine(tools: readonly ModuleTool[]): string {
   return `${all}, ${writing} of which ${writing === 1 ? "makes" : "make"} changes`;
 }
 
-function secretsLine(secrets: ModuleAsks["secrets"]): string {
-  const own = secrets.filter((s) => s.agents).length;
-  const shared = secrets.length - own;
+function secretsLine(asks: ModuleAsks): string {
+  const own = ownSecrets(asks).length;
+  const shared = asks.secrets.length - own;
   const whose = [];
   if (shared > 0) whose.push(`${plural(shared, "secret")} of your company`);
   if (own > 0) whose.push(`${shared > 0 ? own : plural(own, "secret")} of each agent`);
-  return `Keeps ${whose.join(" and ")}`;
+  return `Signs in with ${whose.join(" and ")}, which Crewlet keeps`;
 }
 
 /**
@@ -204,19 +215,20 @@ function secretsLine(secrets: ModuleAsks["secrets"]): string {
  */
 function linesOf(asks: ModuleAsks, title: string): Line[] {
   const lines: Line[] = [];
+  const says = (key: keyof typeof ASK_LINES) => saying(key, asks, title);
   const line = (
     key: string,
     glyph: ReactNode,
-    says: string,
+    words: string,
     opened: ReactNode,
     names?: ReactNode,
-  ) => lines.push({ key, glyph, says, opened, names });
+  ) => lines.push({ key, glyph, says: words, opened, names });
 
   if (asks.hosts.length > 0) {
     line(
       "hosts",
       <GlobeGlyph size="sm" aria-hidden />,
-      "Talks to",
+      says("hosts"),
       <>
         <All of={asks.hosts} draw={host} />
         <p>It sends requests nowhere else.</p>
@@ -228,7 +240,7 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     line(
       "secrets",
       <KeyGlyph size="sm" aria-hidden />,
-      secretsLine(asks.secrets),
+      secretsLine(asks),
       asks.secrets.map((s) => (
         <p key={`${s.agents}:${s.name}`}>
           {s.label}, {s.agents ? "one for each agent" : "one for the company"}
@@ -240,8 +252,11 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     line(
       "program",
       <CodeGlyph size="sm" aria-hidden />,
-      "Runs a program that sees no files and none of your secrets",
-      <p>It runs on your machines, and reaches nothing but the hosts this integration talks to.</p>,
+      says("program"),
+      <p>
+        It reaches nothing but the addresses this integration sends requests to. Crewlet sends each
+        request for it, and signs in there itself.
+      </p>,
     );
   }
   if (asks.tools.length > 0) {
@@ -256,7 +271,7 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     line(
       "servers",
       <ServerGlyph size="sm" aria-hidden />,
-      `Connects agents to the tool ${asks.servers.length === 1 ? "server" : "servers"}`,
+      `Gives agents the tool ${asks.servers.length === 1 ? "set" : "sets"}`,
       <>
         <All of={asks.servers} draw={code} />
         <p>The tools there are their maker&apos;s, who can change them.</p>
@@ -268,7 +283,7 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     line(
       "spend",
       <CoinsGlyph size="sm" aria-hidden />,
-      "Lets agents ask to spend money",
+      says("spend"),
       <>
         <p>
           An administrator allows each call that does, within the two caps you set for each account:
@@ -282,7 +297,9 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     line(
       "events",
       <MessageSquareGlyph size="sm" aria-hidden />,
-      `Wakes agents for ${kinds(asks.events.length)}`,
+      asks.events.length === 1
+        ? `Wakes agents when 1 kind of event happens at ${title}`
+        : `Wakes agents when one of ${kinds(asks.events.length)} happens at ${title}`,
       <>
         {asks.events.map((e) => (
           <p key={e.wakes.join()}>{e.did}</p>
@@ -297,18 +314,18 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
   }
   for (const job of asks.jobs) {
     if (job === "code_files") continue; // The atlas's line has it.
-    const { glyph, says, opened } = JOBS[job];
-    line(job, glyph, says, <p>{opened}</p>);
+    const { glyph, opened } = JOBS[job];
+    line(job, glyph, says(job), <p>{opened}</p>);
   }
   if (asks.accounts) {
     line(
       "accounts",
       <UsersGlyph size="sm" aria-hidden />,
-      "Makes accounts for your agents",
+      says("accounts"),
       <>
         <p>
-          One for each agent you turn on. It changes what an account may do as you choose here, and
-          turns it off or deletes it with the agent.
+          It changes what an account may do as you choose here, and turns it off or deletes it with
+          the agent.
         </p>
         {asks.permissions.length > 0 && <p>{chosen(asks)}</p>}
       </>,
@@ -326,7 +343,7 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     line(
       "ends",
       <KeyGlyph size="sm" aria-hidden />,
-      "Ends what an agent signs in with",
+      says("ends"),
       <p>
         When you turn the agent off or paste another, it stops working everywhere. Give each agent
         one of its own.
@@ -337,19 +354,21 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     line(
       "box",
       <PlugGlyph size="sm" aria-hidden />,
-      "Puts in each agent's box",
-      <All of={asks.box} draw={code} />,
-      <Some of={asks.box} draw={code} />,
+      says("box"),
+      <>
+        <p>These are set where the agent runs its commands:</p>
+        <All of={asks.box} draw={code} />
+      </>,
     );
   }
   if (asks.git.length > 0) {
     line(
       "git",
       <GitBranchGlyph size="sm" aria-hidden />,
-      "Signs each agent's git in to",
+      says("git"),
       <>
         <All of={asks.git} draw={host} />
-        <p>In the agent&apos;s box, with its own credential.</p>
+        <p>Where the agent runs its commands, as itself.</p>
       </>,
       <Some of={asks.git} draw={host} />,
     );
@@ -358,9 +377,7 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     line(
       "atlas",
       <MapGlyph size="sm" aria-hidden />,
-      asks.atlas.length > 0
-        ? `Adds ${plural(asks.atlas.length, "kind of entry", "kinds of entry")} to your atlas`
-        : "Adds to your atlas",
+      says("atlas"),
       <>
         {asks.atlas.map((part) => (
           <p key={part.name}>
@@ -383,15 +400,21 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     line(
       "checks",
       <ListChecksGlyph size="sm" aria-hidden />,
-      `Lets plans and watches check ${plural(asks.checks.length, "thing")}`,
-      <Named of={asks.checks} draw={(c) => <InlineCode>{c.name}</InlineCode>} />,
+      `Lets Crewlet look up ${plural(asks.checks.length, "thing")} at ${title} without an agent`,
+      <>
+        <p>
+          For a step of a plan Ask Crewlet makes, or for an agent that waits for something there. It
+          only reads.
+        </p>
+        <Named of={asks.checks} draw={(c) => <InlineCode>{c.name}</InlineCode>} />
+      </>,
     );
   }
   if (asks.links.length > 0) {
     line(
       "links",
       <ExternalLinkGlyph size="sm" aria-hidden />,
-      "Links you to pages at",
+      says("links"),
       <>
         <All of={asks.links} draw={host} />
         <p>Ask Crewlet may work on these sites in your browser, once you start it.</p>
@@ -403,7 +426,7 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     line(
       "sign_in",
       <LogInGlyph size="sm" aria-hidden />,
-      "Has one of you sign in for the company",
+      says("sign_in"),
       <>
         <p>{asks.sign_in.label}</p>
         {asks.sign_in.scopes.length > 0 && (
@@ -420,7 +443,7 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     line(
       "trips",
       <BadgeCheckGlyph size="sm" aria-hidden />,
-      `Sends you to ${title} to approve each agent`,
+      says("trips"),
       asks.trips.map((t) => <p key={t.name}>{t.label}</p>),
     );
   }
@@ -428,7 +451,7 @@ function linesOf(asks: ModuleAsks, title: string): Line[] {
     line(
       "runs",
       <SquareTerminalGlyph size="sm" aria-hidden />,
-      `Gives you something to run at ${title}`,
+      says("runs"),
       <>
         {asks.runs.map((r) => (
           <p key={r.name}>{r.label}</p>
@@ -471,7 +494,7 @@ function brief(asks: ModuleAsks): string {
     ...(asks.spend ? ["spending"] : []),
     ...(asks.accounts ? ["accounts for agents"] : []),
     ...(asks.secrets.length > 0 ? [plural(asks.secrets.length, "secret")] : []),
-    ...(asks.hosts.length > 0 ? [plural(asks.hosts.length, "more host")] : []),
+    ...(asks.hosts.length > 0 ? [plural(asks.hosts.length, "more address", "more addresses")] : []),
   ]);
 }
 
@@ -525,7 +548,7 @@ export function Asks({
                 <span className="int-asks-line">
                   <PlugGlyph size="sm" aria-hidden />
                   <span>
-                    Once you connect {p.title}
+                    If you also connect {p.title}
                     {more && <span className="int-asks-brief">: {more}</span>}
                   </span>
                 </span>
