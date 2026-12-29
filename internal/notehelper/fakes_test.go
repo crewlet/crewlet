@@ -263,10 +263,10 @@ type fakeAppServer struct {
 	hello record[json.RawMessage]
 }
 
-// heldThread is a thread as fakeAppServer.held lists it.
+// heldThread is a thread as fakeAppServer.held lists it, path its rollout.
 type heldThread struct {
-	parent, preview string
-	active          bool
+	parent, preview, path string
+	active                bool
 }
 
 // refuseJoins refuses the next n thread/resumes.
@@ -396,7 +396,7 @@ func (s *fakeAppServer) serve(ws *websocket.Conn) {
 					status = "active"
 				}
 				answer["result"] = map[string]any{"thread": map[string]any{"parentThreadId": t.parent,
-					"preview": t.preview, "status": map[string]any{"type": status}}}
+					"path": t.path, "preview": t.preview, "status": map[string]any{"type": status}}}
 			}
 		case "thread/turns/list":
 			s.mu.Lock()

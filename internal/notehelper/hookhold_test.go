@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -56,7 +57,7 @@ func (r *stopRig) ask(e *bubbleEngine) stopAsk {
 			defer r.mu.Unlock()
 			r.stopped++
 		},
-		due: noteDue, take: take,
+		due: noteDue, take: take, endWait: hookEndWait,
 	}
 }
 
@@ -99,7 +100,7 @@ func newGrokBox(t *testing.T) grokBox {
 	b := grokBox{f: hookFlags(t, dir), stop: read("hold-stop.json"), home: home, subID: grokSub, shellID: grokShellID,
 		sub:      filepath.Join(project, "agent-transcripts", grokSession, "subagents", grokSub+".jsonl"),
 		terminal: filepath.Join(project, "terminals", grokShellID+".txt")}
-	b.f.threadFile = filepath.Join(dir, "thread")
+	b.f.threadFile, b.f.out = filepath.Join(dir, "thread"), filepath.Join(dir, "said")
 	write(t, b.f.threadFile, grokSession+"\n")
 	write(t, b.f.config, "{}")
 	write(t, b.sub, read("hold-subagent.jsonl"))
@@ -613,6 +614,79 @@ func TestANoteIsCutToTheHarnesssCeiling(t *testing.T) {
 				t.Errorf("the note reads as cut %v (%d bytes), want %v, the rest the note's own start", got,
 					len(reason), c.cut)
 			}
+		})
+	}
+}
+
+// A RUN HELD FOR A SUB-AGENT IS REPORTED AS THE LAST STEP UNDER ITS CAP IS SPENT, since
+// the engine waits for none past it: once, and at none of the steps before it, since each
+// report is written to the run's record. A shell asks no model anything, so beside one
+// alone no step is counted, unless its end wakes a sub-agent.
+//
+// Mutations, each red: say it never, or at each step; count beside a shell alone; leave
+// out one that wakes a sub-agent; take a count that cannot be read for none left.
+func TestARunHeldForASubAgentIsReportedAsItsLastStepIsSpent(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		work  []heldWork
+		tells bool
+	}{
+		"a sub-agent":                {work: []heldWork{sub}, tells: true},
+		"a sub-agent beside a shell": {work: []heldWork{shell, sub}, tells: true},
+		"a shell that wakes one":     {work: []heldWork{{ID: "b1", Kind: "shell", Name: "make", Wakes: true}}, tells: true},
+		"a shell":                    {work: []heldWork{shell}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var mu sync.Mutex
+				count, reads := func() (*int, error) { return new(3), nil }, 0
+				left := func(context.Context) (*int, error) {
+					mu.Lock()
+					defer mu.Unlock()
+					reads++
+					return count()
+				}
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				src := newHoldSource()
+				_, _, changed, _ := src.now()
+				go watchHook(ctx, func(context.Context) ([]heldWork, error) { return c.work, nil }, 2, left, src, defaultPacing)
+				for _, stage := range []struct {
+					name  string
+					count func() (*int, error)
+					says  bool
+					want  *holdReport
+				}{
+					{"at first", func() (*int, error) { return new(3), nil }, true, &holdReport{Work: c.work, Said: 2}},
+					{"with one left", func() (*int, error) { return new(1), nil }, false, &holdReport{Work: c.work, Said: 2}},
+					{"with no count", func() (*int, error) { return nil, errors.New("half a line") }, false,
+						&holdReport{Work: c.work, Said: 2}},
+					{"with none left", func() (*int, error) { return new(0), nil }, c.tells, &holdReport{Work: c.work, Said: 2,
+						StepsLeft: map[bool]*int{true: new(0)}[c.tells]}},
+				} {
+					mu.Lock()
+					count = stage.count
+					mu.Unlock()
+					time.Sleep(10 * time.Second)
+					said := false
+					select {
+					case <-changed:
+						said = true
+					default:
+					}
+					var got *holdReport
+					got, _, changed, _ = src.now()
+					if said != stage.says || !reflect.DeepEqual(got, stage.want) {
+						t.Errorf("%s: a report to make %v, %+v; want %v, %+v", stage.name, said, got, stage.says, stage.want)
+					}
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if (reads != 0) != c.tells {
+					t.Errorf("its steps were counted %d times, want any: %v", reads, c.tells)
+				}
+			})
 		})
 	}
 }

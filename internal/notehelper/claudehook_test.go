@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -65,6 +66,21 @@ func (b *claudeBox) works(pieces ...string) {
 	b.say(`{"type":"system","subtype":"background_tasks_changed","tasks":[` + strings.Join(tasks, ",") + `]}`)
 }
 
+// claudeCalls is the call that started each piece of work, both the main agent's.
+var claudeCalls = map[string]string{claudeSub: "toolu_1", claudeShell: "toolu_2"}
+
+// ends is the piece known by id ending, as the stream tells it: its notice, then what
+// runs on.
+func (b *claudeBox) ends(id string, runs ...string) {
+	b.say(claudeEndOf(id, claudeCalls[id]))
+	b.works(runs...)
+}
+
+// claudeEndOf is the stream's notice that the piece known by id ended, started by call.
+func claudeEndOf(id, call string) string {
+	return fmt.Sprintf(`{"type":"system","subtype":"task_notification","task_id":%q,"tool_use_id":%q,"status":"completed"}`, id, call)
+}
+
 // rests is the agent's last step and the Stop's hooks starting: this one, and
 // those of others.
 func (b *claudeBox) rests(others ...string) {
@@ -109,7 +125,7 @@ func claudeStopInputOf(pieces ...string) string {
 // fire runs one Stop on in, and is what the hook answered.
 func (b *claudeBox) fire(ctx context.Context, ask stopAsk, in string) string {
 	var out, errs bytes.Buffer
-	claudeHook(ctx, b.f, strings.NewReader(in), &out, &errs, ask, claudeOthersWait, claudeEndWait)
+	claudeHook(ctx, b.f, strings.NewReader(in), &out, &errs, ask, claudeOthersWait)
 	b.errs = errs.String()
 	return out.String()
 }
@@ -170,7 +186,7 @@ func TestAJobsEndLetsClaudeTellItsAgent(t *testing.T) {
 		e := &bubbleEngine{answers: []engineAnswer{told(claudeHoldOn)}}
 		rig := &stopRig{}
 		start := time.Now()
-		time.AfterFunc(20*time.Second, func() { b.works("shell") })
+		time.AfterFunc(20*time.Second, func() { b.ends(claudeSub, "shell") })
 		out := b.fire(t.Context(), rig.ask(e), claudeStopInputOf("sub", "shell"))
 		if took := time.Since(start); out != "" || took < 20*time.Second || took > 22*time.Second {
 			t.Errorf("the hook answered %q after %v, want nothing within a second or so of the end at 20 s", out, took)
@@ -183,8 +199,8 @@ func TestAJobsEndLetsClaudeTellItsAgent(t *testing.T) {
 
 // WORK THE STREAM NEVER NAMED STANDS AS THE STOP'S INPUT HAS IT: a monitor handed to
 // the hook and on no list holds the run beside a sub-agent, as the shell it is, and
-// the log says so once. The stream's word on it, a list it joined and left or the
-// notice of its end, lets the harness go on.
+// the log says so once. The stream's notice of its end lets the harness go on, on a
+// list by then or on none.
 //
 // Mutations: one never named taken as ended; not reported; a monitor taken for a
 // sub-agent; said at every look; the notice of its end not read.
@@ -195,9 +211,9 @@ func TestWorkTheStreamNeverNamedHoldsTheRun(t *testing.T) {
 		return `{"type":"system","subtype":"background_tasks_changed","tasks":[` + tasks + `]}`
 	}
 	sub := `{"task_id":"` + claudeSub + `","task_type":"local_agent","description":"read the logs"}`
-	for name, says := range map[string]struct{ first, last string }{ // at 5 s and at 20 s
-		"its line comes late": {list(sub + "," + watch), list(sub)},
-		"on no list":          {list(sub), `{"type":"system","subtype":"task_notification","task_id":"m1","status":"completed"}`},
+	for name, first := range map[string]string{ // at 5 s
+		"its line comes late": list(sub + "," + watch),
+		"on no list":          list(sub),
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -205,8 +221,8 @@ func TestWorkTheStreamNeverNamedHoldsTheRun(t *testing.T) {
 				b := newClaudeBox(t)
 				b.works("sub")
 				b.rests()
-				time.AfterFunc(5*time.Second, func() { b.say(says.first) })
-				time.AfterFunc(20*time.Second, func() { b.say(says.last) })
+				time.AfterFunc(5*time.Second, func() { b.say(first) })
+				time.AfterFunc(20*time.Second, func() { b.say(claudeEndOf("m1", "toolu_3"), list(sub)) })
 				e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":2}`)}}
 				start := time.Now()
 				out := b.fire(t.Context(), (&stopRig{}).ask(e), strings.Replace(claudeStopInputOf("sub"), `"background_tasks":[`,
@@ -259,8 +275,10 @@ func TestClaudesOwnHousekeepingHoldsNoRun(t *testing.T) {
 		shell := `{"task_id":"` + claudeShell + `","task_type":"local_bash","description":"the build"}`
 		b.say(list(dream + "," + shell))
 		b.rests()
-		time.AfterFunc(10*time.Second, func() { b.say(list(shell)) })
-		time.AfterFunc(30*time.Second, func() { b.say(list("")) })
+		time.AfterFunc(10*time.Second, func() {
+			b.say(`{"type":"system","subtype":"task_notification","task_id":"d1","status":"completed","ambient":true}`, list(shell))
+		})
+		time.AfterFunc(30*time.Second, func() { b.ends(claudeShell) })
 		e := &bubbleEngine{answers: []engineAnswer{told(`{"do":"hold","wait_seconds":2}`)}}
 		start := time.Now()
 		b.fire(t.Context(), (&stopRig{}).ask(e), input("shell"))
@@ -292,7 +310,7 @@ func TestANoteBesideAJobsEndIsHandedToClaude(t *testing.T) {
 			notes.mu.Lock()
 			notes.waiting = "Use the release branch."
 			notes.mu.Unlock()
-			b.works()
+			b.ends(claudeShell)
 		})
 		rig := &stopRig{}
 		out := b.fire(t.Context(), notes.on(rig.ask(&bubbleEngine{answers: []engineAnswer{told(claudeHoldOn)}})),
@@ -303,44 +321,305 @@ func TestANoteBesideAJobsEndIsHandedToClaude(t *testing.T) {
 	})
 }
 
-// THE RUN'S END IS MARKED ONLY WHERE A SUB-AGENT STILL RUNS, and the hook then
-// waits to be ended with its harness; with shells alone it leaves at once, no
-// mark, and the run's script ends the harness by its own rule.
+// THE RUN'S END IS MARKED, AND ITS HOOK THEN WAITS TO BE ENDED WITH ITS HARNESS,
+// whatever still runs: left, the harness would tell its agent of a job that ends
+// before the run's script stops it, in a turn whose words stand for the answer.
 //
-// Mutations: shells alone marked; a sub-agent's end unmarked; a marked hook that
-// leaves at once.
-func TestTheEndOfAClaudeRunIsMarkedForItsSubAgentsAlone(t *testing.T) {
+// Mutations: an end unmarked with shells alone; a marked hook that leaves at once.
+func TestTheEndOfAClaudeRunIsMarkedInItsHook(t *testing.T) {
 	t.Parallel()
-	for name, c := range map[string]struct {
-		work []string
-		mark string
-	}{"a sub-agent": {[]string{"sub", "shell"}, "-\nchosen\n"}, "shells alone": {[]string{"shell"}, ""}} {
-		t.Run(name, func(t *testing.T) {
+	for _, work := range [][]string{{"sub", "shell"}, {"shell"}} {
+		t.Run(strings.Join(work, " and "), func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				b := newClaudeBox(t)
-				b.works(c.work...)
+				b.works(work...)
 				b.rests()
 				start := time.Now()
 				out := b.fire(t.Context(), (&stopRig{}).ask(&bubbleEngine{answers: []engineAnswer{told(claudeOver)}}),
-					claudeStopInputOf(c.work...))
-				raw, _ := os.ReadFile(b.f.ended)
-				waited := time.Since(start) >= claudeEndWait
-				if out != "" || string(raw) != c.mark || waited != (c.mark != "") {
-					t.Errorf("answered %q, marked %q, waited for its end %v; want nothing, %q and %v", out, raw, waited,
-						c.mark, c.mark != "")
+					claudeStopInputOf(work...))
+				if raw, _ := os.ReadFile(b.f.ended); out != "" || string(raw) != "-\nchosen\n" || time.Since(start) < hookEndWait {
+					t.Errorf("answered %q, marked %q and left after %v; want nothing, the engine's end marked, and the hook "+
+						"still there", out, raw, time.Since(start))
 				}
 			})
 		})
 	}
 }
 
+// A RUN THAT ANSWERED AT ITS TURN CAP KEEPS ITS ANSWER: Claude Code opens a turn on a
+// job's end once the hook returns, and one with fewer steps left than such a turn
+// takes would go past the cap. So the end is told to the engine, with nobody to hear of
+// it, the run is ended, and the hook stays until its harness is stopped. An end that
+// came while the answer was still being written is one, with nothing left to hold.
+// With the steps for it the agent gets its turn, and nobody is asked.
+//
+// Mutations: the hook let go whatever is left; the end not told as untold; a run with
+// nothing running not looked at; an end with nothing running not marked.
+func TestAClaudeRunThatAnsweredAtItsCapGetsNoFurtherTurn(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		limit int
+		early bool
+		keeps bool
+	}{
+		"none left":                      {limit: 2, keeps: true},
+		"one left":                       {limit: 3, keeps: true},
+		"a turn's worth left":            {limit: 4},
+		"none left, as it answered":      {limit: 2, early: true, keeps: true},
+		"one left, as it answered":       {limit: 3, early: true, keeps: true},
+		"a turn's worth, as it answered": {limit: 4, early: true},
+		"no cap, as it answered":         {early: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				b := newClaudeBox(t)
+				b.f.limit = c.limit
+				b.rests() // its first request
+				b.works("shell")
+				b.say(`{"type":"user","message":{"content":[{"type":"tool_result","content":"x"}]},"parent_tool_use_id":null}`)
+				input := claudeStopInputOf()
+				if c.early {
+					b.ends(claudeShell)
+				} else {
+					input = claudeStopInputOf("shell")
+					time.AfterFunc(20*time.Second, func() { b.ends(claudeShell) })
+				}
+				b.rests()
+				e := &bubbleEngine{answers: []engineAnswer{told(claudeHoldOn), told(`{"do":"end","why":"finished"}`)}}
+				if c.early {
+					e.answers = e.answers[1:]
+				}
+				rig := &stopRig{}
+				start := time.Now()
+				out := b.fire(t.Context(), rig.ask(e), input)
+				raw, _ := os.ReadFile(b.f.ended)
+				stayed := time.Since(start) >= hookEndWait
+				if out != "" || (string(raw) == "-\nfinished\n") != c.keeps || stayed != c.keeps {
+					t.Errorf("answered %q, marked %q, left after %v; want nothing, the run ended in its hook: %v", out, raw,
+						time.Since(start), c.keeps)
+				}
+				tries, want := e.all(), 0
+				if !c.early {
+					want++
+				}
+				if c.keeps {
+					want++
+				}
+				if len(tries) != want {
+					t.Fatalf("%d reports, want %d", len(tries), want)
+				}
+				if last := want - 1; c.keeps {
+					if r := tries[last].report; len(r.Work) != 0 || !reflect.DeepEqual(r.Untold, []string{claudeShell}) ||
+						r.StepsLeft == nil || *r.StepsLeft != c.limit-2 {
+						t.Errorf("reported %+v, want nothing running, the shell untold and %d steps left", r, c.limit-2)
+					}
+				}
+			})
+		})
+	}
+}
+
+// A CAPPED RUN'S NOTE IS TAKEN AT ITS FINISH WHILE A STEP IS LEFT TO READ IT WITH, by
+// this hook, which counts, whether anything runs or not; with none left it waits for the
+// run's review, since a block at Claude Code's own cap ends the run with its answer lost.
+// With no cap the bridge's own hook takes it, and this one takes nothing.
+//
+// Mutations: a note taken whatever is left; one taken only beside work; one taken with
+// no cap, as the bridge's hook does too; no beat for the turn of a run held.
+func TestACappedClaudeRunsNoteIsTakenWhileAStepIsLeft(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		limit int
+		runs  []string
+		taken bool
+	}{
+		"one left":                  {limit: 2, taken: true},
+		"none left":                 {limit: 1},
+		"no cap":                    {},
+		"one left, a job running":   {limit: 2, runs: []string{"sub"}, taken: true},
+		"none left, a job running":  {limit: 1, runs: []string{"sub"}},
+		"one left, another hook on": {limit: 2, runs: []string{"async"}, taken: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				b, notes, rig := newClaudeBox(t), newBubbleNotes(), &stopRig{}
+				b.f.limit = c.limit
+				write(t, b.f.config, heldTake)
+				notes.file("Use the release branch.")
+				beats, input := 0, claudeStopInputOf()
+				if slices.Contains(c.runs, "sub") {
+					b.works("sub")
+					beats, input = 1, claudeStopInputOf("sub")
+				}
+				if slices.Contains(c.runs, "async") {
+					b.rests("async")
+				} else {
+					b.rests()
+				}
+				e := &bubbleEngine{answers: []engineAnswer{told(claudeOver)}}
+				start := time.Now()
+				out := b.fire(t.Context(), notes.on(rig.ask(e)), input)
+				if got := strings.Contains(out, "Use the release branch."); got != c.taken || !c.taken && out != "" {
+					t.Errorf("the hook answered %q, want the note: %v", out, c.taken)
+				}
+				if c.taken && (time.Since(start) != 0 || len(e.all()) != 0 || len(rig.beats) != beats) {
+					t.Errorf("handed over after %v, the engine asked %d times and %d beats; want at once, never, and %d",
+						time.Since(start), len(e.all()), len(rig.beats), beats)
+				}
+				if !c.taken && notes.takes != 0 {
+					t.Errorf("asked for a note %d times, want never", notes.takes)
+				}
+			})
+		})
+	}
+}
+
+// WHAT ENDED BEFORE THE AGENT'S LAST WORDS IS TOLD AT ONCE, beside other work it left
+// running: its harness holds the notice until the hook returns, so the hook leaves with
+// nobody asked and the turn beaten.
+//
+// Mutation: only an end that comes while the hook holds lets it go.
+func TestAnEndThatCameAsClaudeAnsweredIsToldAtOnce(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newClaudeBox(t)
+		b.works("sub", "shell")
+		b.ends(claudeSub, "shell")
+		b.rests()
+		e, rig := &bubbleEngine{answers: []engineAnswer{told(claudeHoldOn)}}, &stopRig{}
+		start := time.Now()
+		out := b.fire(t.Context(), rig.ask(e), claudeStopInputOf("shell"))
+		if took := time.Since(start); out != "" || took > time.Second || len(e.all()) != 0 || !reflect.DeepEqual(rig.beats, []int{0}) {
+			t.Errorf("answered %q after %v with %d reports and beats %v; want nothing at once, nobody asked, the turn beaten",
+				out, took, len(e.all()), rig.beats)
+		}
+	})
+}
+
+// WHOSE END IT IS, AND WHEN IT WAS HEARD, IS READ OFF THE STREAM. A sub-agent's own
+// shell is told of to that sub-agent. What ended before the main agent's request went
+// out went with it: with its tool's results, while the hooks after them ran, or as the
+// turn on it opened. A Stop hook's block hands nothing over, and nor does the request
+// that hooks beside a working sub-agent may stand before.
+//
+// Mutations: whose call it was not read; a result, a hook or a turn that clears nothing;
+// a block that clears; the hooks after a sub-agent's step taken for the main agent's.
+func TestAClaudeStreamSaysWhichEndsItsAgentIsStillToHear(t *testing.T) {
+	t.Parallel()
+	const (
+		theirs = `{"type":"assistant","message":{"id":"s1","content":[{"type":"text","text":"x"},{"type":"tool_use","id":"toolu_9","name":"Bash"}]},` +
+			`"parent_tool_use_id":"toolu_1"}`
+		result = `{"type":"user","message":{"content":[{"type":"tool_result","content":"x"}]},"parent_tool_use_id":null}`
+		inner  = `{"type":"user","message":{"content":[{"type":"tool_result","content":"x"}]},"parent_tool_use_id":"toolu_1"}`
+		hooks  = `{"type":"system","subtype":"hook_response","hook_id":"h","hook_event":"PostToolBatch","stdout":"","exit_code":0}`
+		block  = `{"type":"user","message":{"content":[{"type":"text","text":"Stop hook feedback:\nlint"}]},"parent_tool_use_id":null}`
+		turn   = `{"type":"system","subtype":"init"}`
+		works  = `{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"` + claudeSub + `","task_type":"local_agent"}]}`
+	)
+	end := claudeEndOf(claudeShell, claudeCalls[claudeShell])
+	for name, c := range map[string]struct {
+		lines []string
+		waits bool
+	}{
+		"ended since the last request":       {lines: []string{result, hooks, end}, waits: true},
+		"a sub-agent's own shell":            {lines: []string{theirs, claudeEndOf("b9", "toolu_9")}},
+		"with the tool's results":            {lines: []string{end, result}},
+		"while the hooks after them ran":     {lines: []string{result, end, hooks}},
+		"as the turn on it opened":           {lines: []string{end, turn}},
+		"with a sub-agent's results":         {lines: []string{end, inner}, waits: true},
+		"with a block of a Stop hook":        {lines: []string{end, block}, waits: true},
+		"hooks, a sub-agent working as well": {lines: []string{works, end, hooks}, waits: true},
+		"a result past the bound":            {lines: []string{end, strings.Replace(result, `"content":"x"`, `"content":"`+strings.Repeat("x", 64<<10)+`"`, 1)}},
+	} {
+		b := newClaudeBox(t)
+		b.say(c.lines...)
+		s := newClaudeStream(b.f.stream)
+		s.tail.bound = 8 << 10
+		if err := s.read(); err != nil {
+			t.Fatal(err)
+		}
+		if waits := len(s.waits()) != 0; waits != c.waits {
+			t.Errorf("%s: %v still to be told, want any: %v", name, s.waits(), c.waits)
+		}
+	}
+}
+
+// A SUB-AGENT'S OWN SHELL IS TOLD FROM THE MAIN AGENT'S by the call that started it:
+// Claude Code wakes that sub-agent on its end, one that has finished too, for a request
+// of its own (measured on 2.1.310 and 2.1.358).
+//
+// Mutations, each red: take every shell for a sub-agent's, or none; take the sub-agent a
+// sub-agent started for one of its shells.
+func TestAClaudeSubAgentsOwnShellWakesIt(t *testing.T) {
+	t.Parallel()
+	b := newClaudeBox(t)
+	started := func(id, call, kind string) string {
+		return fmt.Sprintf(`{"type":"system","subtype":"task_started","task_id":%q,"tool_use_id":%q,"task_type":%q}`, id, call, kind)
+	}
+	b.say(`{"type":"assistant","message":{"id":"m1","content":[{"type":"tool_use","id":"toolu_2","name":"Bash"}]},"parent_tool_use_id":null}`,
+		started(claudeShell, "toolu_2", "local_bash"),
+		`{"type":"assistant","message":{"id":"s1","content":[{"type":"tool_use","id":"toolu_9","name":"Bash"},`+
+			`{"type":"tool_use","id":"toolu_8","name":"Agent"}]},"parent_tool_use_id":"toolu_1"}`,
+		started("b9", "toolu_9", "local_bash"), started("a8", "toolu_8", "local_agent"),
+		`{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"`+claudeShell+`","task_type":"local_bash",`+
+			`"description":"the build"},{"task_id":"b9","task_type":"local_bash","description":"its server"},`+
+			`{"task_id":"a8","task_type":"local_agent","description":"its own"}]}`)
+	s := newClaudeStream(b.f.stream)
+	if err := s.read(); err != nil {
+		t.Fatal(err)
+	}
+	want := []heldWork{{ID: claudeShell, Kind: "shell", Name: "the build"}, {ID: "b9", Kind: "shell", Name: "its server", Wakes: true},
+		{ID: "a8", Kind: "subagent", Name: "its own"}}
+	if got := s.work(nil); !reflect.DeepEqual(got, want) {
+		t.Errorf("the run's work is %+v, want %+v", got, want)
+	}
+}
+
+// A RUN HELD FOR A SUB-AGENT IS ENDED AS THAT ONE SPENDS THE LAST STEP: its agent
+// answered within the cap, and the sub-agent's next request would have passed it. The
+// engine is told then, not at the step before, nor once its own wait is out.
+//
+// Mutation: watch the run's work and count none of its steps.
+func TestAClaudeRunIsReportedAsItsSubAgentSpendsTheLastStep(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		b := newClaudeBox(t)
+		b.f.limit = 3
+		b.works("sub")
+		b.rests() // its first request, and its answer
+		for i, at := range []time.Duration{20 * time.Second, 40 * time.Second} {
+			time.AfterFunc(at, func() {
+				b.say(fmt.Sprintf(`{"type":"assistant","message":{"id":"s%d","content":[]},"parent_tool_use_id":"toolu_1"}`, i))
+			})
+		}
+		e := &bubbleEngine{answers: []engineAnswer{told(claudeHoldOn), told(`{"do":"end","why":"spent"}`)}}
+		rig := &stopRig{}
+		start := time.Now()
+		out := b.fire(t.Context(), rig.ask(e), claudeStopInputOf("sub"))
+		raw, _ := os.ReadFile(b.f.ended)
+		var left []int
+		for _, try := range e.all() {
+			left = append(left, *try.report.StepsLeft)
+		}
+		when := e.since(start)
+		if out != "" || string(raw) != "-\nspent\n" || !reflect.DeepEqual(left, []int{2, 0}) ||
+			when[1] < 40*time.Second || when[1] > 42*time.Second {
+			t.Errorf("answered %q, marked %q, reported %v left at %v; want 2 left at once, none as the second request came, "+
+				"and the engine's end marked", out, raw, left, when)
+		}
+	})
+}
+
 // AN ORDINARY RUN'S FINISH WAITS FOR NOBODY: with nothing running and nothing
 // ever held the hook leaves at once, though another hook of the Stop runs on, and
-// asks nothing. A run held before asks again, its other hooks first.
+// asks nothing. A run held before asks again, its other hooks first, and ended then
+// with nothing running it ends as an ordinary one.
 //
 // Mutations: the wait for the others before the look at what runs; an ask with
-// nothing held; a run held before not asked again.
+// nothing held; a run held before not asked again; its end marked.
 func TestAnOrdinaryClaudeRunsFinishWaitsForNobody(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -356,16 +635,19 @@ func TestAnOrdinaryClaudeRunsFinishWaitsForNobody(t *testing.T) {
 		}
 		write(t, b.f.tries, "100 - 200 100 0\n")
 		b.rests()
+		start = time.Now()
 		b.fire(t.Context(), rig.ask(e), claudeStopInputOf())
-		if len(e.all()) != 1 {
-			t.Errorf("a run held before reported %d times with nothing running, want once", len(e.all()))
+		if len(e.all()) != 1 || endMarked(b.f) || time.Since(start) >= hookEndWait {
+			t.Errorf("a run held before reported %d times with nothing running, its end marked %v, and left after %v; want one "+
+				"report, and its harness left to end by itself", len(e.all()), endMarked(b.f), time.Since(start))
 		}
 	})
 }
 
 // THE STOP'S OTHER HOOKS ANSWER FIRST. One that hands its agent anything makes it
 // a turn: the hook asks nothing, leaves within a second and beats the turn. One
-// that hands nothing lets the hook ask, the run said to be working meanwhile. One
+// that hands nothing lets the hook ask, the run said to be working meanwhile, and
+// the engine's end is acted on within a second of its answer. One
 // that never answers is waited for ten minutes, and its late answer lets the
 // harness go on.
 //
@@ -398,7 +680,11 @@ func TestTheStopsOtherHooksAnswerFirst(t *testing.T) {
 				e, rig := &bubbleEngine{answers: []engineAnswer{told(claudeOver)}}, &stopRig{}
 				start := time.Now()
 				out := b.fire(t.Context(), rig.ask(e), claudeStopInputOf("shell"))
-				if took := time.Since(start); out != "" || took < 30*time.Second || took > 32*time.Second {
+				took := time.Since(start)
+				if c.reports > 0 {
+					took -= hookEndWait // for the script to end the harness, as the engine's answer has it
+				}
+				if out != "" || took < 30*time.Second || took > 32*time.Second {
 					t.Errorf("answered %q after %v, want nothing once the other hook answered at 30 s", out, took)
 				}
 				if len(e.all()) != c.reports || len(rig.beats) != c.beats {
@@ -543,26 +829,31 @@ func TestALineOfAnyLengthIsStillAnAnswer(t *testing.T) {
 		if running != 0 || did.handed != (exit == 2) || did.foreign != (exit == 2) {
 			t.Errorf("status %d: %d hooks still run and they did %+v, want none, handed over only on 2", exit, running, did)
 		}
-		if n, err := s.made(); err != nil || n != 2 {
+		if n, _, err := s.made(); err != nil || n != 2 {
 			t.Errorf("counted %d requests (%v), want 2", n, err)
 		}
 	}
 }
 
-// THE STEPS LEFT ARE THE MAIN AGENT'S REQUESTS UNDER THE CAP, a message of several
-// blocks one, a sub-agent's none, over all the run's turns.
+// THE STEPS LEFT ARE EVERY AGENT'S REQUESTS UNDER THE CAP, as the engine counts the run:
+// a sub-agent's too, a message of several blocks one, another agent's between them or
+// not, over all the run's turns, one that names no id by itself, and never what Claude
+// Code wrote itself.
 //
-// Mutations: a line a request; a sub-agent's counted.
-func TestAClaudeRunsStepsAreItsMainAgentsRequests(t *testing.T) {
+// Mutations: a line a request; the last message's id alone kept; a sub-agent's left out;
+// one with no id left out; the harness's own message counted.
+func TestAClaudeRunsStepsAreEveryAgentsRequests(t *testing.T) {
 	t.Parallel()
 	b := newClaudeBox(t)
 	b.say(`{"type":"assistant","message":{"id":"m1"},"parent_tool_use_id":null}`,
-		`{"type":"assistant","message":{"id":"m1"},"parent_tool_use_id":null}`,
 		`{"type":"assistant","message":{"id":"s1"},"parent_tool_use_id":"toolu_1"}`,
+		`{"type":"assistant","message":{"id":"m1"},"parent_tool_use_id":null}`,
 		`{"type":"result","subtype":"success"}`,
-		`{"type":"assistant","message":{"id":"m2"},"parent_tool_use_id":null}`)
-	if n, err := newClaudeStream(b.f.stream).made(); err != nil || n != 2 {
-		t.Errorf("counted %d (%v), want 2", n, err)
+		`{"type":"assistant","message":{"id":"x1","model":"<synthetic>"},"parent_tool_use_id":null}`,
+		`{"type":"assistant","message":{"id":"m2"},"parent_tool_use_id":null}`,
+		`{"type":"assistant","message":{},"parent_tool_use_id":null}`)
+	if n, open, err := newClaudeStream(b.f.stream).made(); err != nil || n != 4 || open {
+		t.Errorf("counted %d, one being answered %v (%v), want 4, each shown as it is answered", n, open, err)
 	}
 }
 

@@ -76,7 +76,7 @@ func runCodexHold(ctx context.Context, f flags, _ io.Reader, stdout, stderr io.W
 	looks, stop := context.WithCancel(ctx)
 	defer stop()
 	src := newHoldSource()
-	go watchCodex(looks, a, thread, f.said, src, h.pace)
+	go watchCodex(looks, a, thread, f.said, h.stepsLeft, src, h.pace)
 	word, err := h.hold(ctx, src, true, nil)
 	if err != nil {
 		return fail(exitError, err)
@@ -116,7 +116,9 @@ func whileParent(ctx context.Context, cancel func(), parent func() int, look tim
 // it is, and a box whose looks never come back reports the same work until the
 // engine's check ends it. The server's connection ending, however a look failed
 // or none was being made, ends src ([errHoldSourceGone]).
-func watchCodex(ctx context.Context, a *appServer, thread string, said int, src *holdSource, pace pacing) {
+func watchCodex(ctx context.Context, a *appServer, thread string, said int, left func(context.Context) (*int, error),
+	src *holdSource, pace pacing) {
+
 	var look, failed time.Duration
 	for {
 		work, err := codexWork(ctx, a, thread)
@@ -133,7 +135,7 @@ func watchCodex(ctx context.Context, a *appServer, thread string, said int, src 
 		default:
 			failed, look = 0, next(look, pace.waitFirst, pace.waitMost)
 			pause = look
-			src.set(&holdReport{Work: work, Said: said})
+			src.set((&holdReport{Work: work, Said: said}).spent(ctx, left))
 		}
 		t := time.NewTimer(pause)
 		select {
@@ -184,9 +186,10 @@ func codexWork(ctx context.Context, a *appServer, thread string) ([]heldWork, er
 }
 
 // codexStepsLeft is what the run on thread has left under its cap, -limit:
-// read as a report at rest goes out, since it reads the run's rollout. THE
-// SAME COUNT THE SCRIPT STOPS ITS TURNS BY: the run's steps, or the turns, each
-// at least one step, where that is more.
+// read as a report at rest goes out, and at each look while a sub-agent works
+// ([holdReport.spent]), since it reads the run's rollouts. THE SAME COUNT THE
+// SCRIPT STOPS ITS TURNS BY: the run's steps, or the turns, each at least one
+// step, where that is more.
 func codexStepsLeft(ctx context.Context, a *appServer, thread string, f flags) (*int, error) {
 	threads, err := loadedThreads(ctx, a)
 	if err != nil {

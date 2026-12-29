@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -27,9 +28,9 @@ import (
 // seconds. Muse Code 1.4.25 installs no plugin whose hook command has a word
 // with a `/` past its start (measured), so no Muse hook's word has one.
 //
-// Mutations: the Stop hook kept at ten seconds; the limit at the check alone;
-// Muse's limit in seconds; the route's file left out; Muse's Stop through a
-// shell.
+// Mutations: the Stop hook kept at ten seconds; the limit at the check alone; Muse's in
+// seconds; the route's file, or the one Grok's keeps its words in, left out; Muse's Stop
+// through a shell; its hook before a request left out, or there for a run that asks nobody.
 func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 	t.Parallel()
 	if want := config.MaxHoldCheckSeconds + int(2*sandbox.HoldBeat/time.Second); hookHoldSeconds < want {
@@ -66,6 +67,9 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 		if !strings.Contains(stop, "-ended") {
 			t.Errorf("the Stop hook %q marks no end, which Grok waiting on a sub-agent needs", stop)
 		}
+		if !strings.Contains(strings.ReplaceAll(stop, "'", ""), "-out "+paths.GrokSaid()) {
+			t.Errorf("the Stop hook %q keeps nowhere the words the engine ends the run on", stop)
+		}
 		if only := grokHooks(paths, false, false, true, 0, nil); strings.Count(only, "[[hooks.") != 1 ||
 			strings.Contains(only, "-loads-only") {
 			t.Errorf("a run that asks and takes no notes hooks %q, want its Stop alone, asking", only)
@@ -80,19 +84,47 @@ func TestAStopHookThatAsksOutlastsTheLongestHold(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var manifest struct {
-			Capabilities struct {
-				Hooks []struct {
-					Event   string   `json:"event"`
-					Command []string `json:"command"`
-					Timeout int64    `json:"timeoutMs"`
-				} `json:"hooks"`
-			} `json:"capabilities"`
+		type hook struct {
+			ID      string   `json:"id"`
+			Event   string   `json:"event"`
+			Command []string `json:"command"`
+			Timeout int64    `json:"timeoutMs"`
 		}
-		if err := json.Unmarshal(raw, &manifest); err != nil {
+		hooks := func(raw []byte) []hook {
+			t.Helper()
+			var manifest struct {
+				Capabilities struct {
+					Hooks []hook `json:"hooks"`
+				} `json:"capabilities"`
+			}
+			if err := json.Unmarshal(raw, &manifest); err != nil {
+				t.Fatal(err)
+			}
+			return manifest.Capabilities.Hooks
+		}
+		refuses := func(hooks []hook) (all []hook) {
+			for _, h := range hooks {
+				if h.Event == "PreLLMCall" {
+					all = append(all, h)
+				}
+			}
+			return all
+		}
+		// WHAT REFUSES A REQUEST PAST THE RUN'S END reads its mark and asks nobody.
+		if got, want := refuses(hooks(raw)), []string{paths.MuseNoteHelper(), "-adapter", "muse-hook", "-config",
+			paths.MuseTakeConfig(), "-ended", paths.HoldEnded()}; len(got) != 1 || got[0].ID != museEndHookID ||
+			!slices.Equal(got[0].Command, want) {
+			t.Errorf("the hooks before a request are %+v, want %s alone, running %q", got, museEndHookID, want)
+		}
+		unasked, err := musePluginManifest(museNotesPlugin, nil, paths.MuseNoteHelper(), paths.MuseTakeConfig(), true, true,
+			museNestedCommand(paths), nil)
+		if err != nil {
 			t.Fatal(err)
 		}
-		for _, h := range manifest.Capabilities.Hooks {
+		if got := refuses(hooks(unasked)); len(got) != 0 {
+			t.Errorf("a run that asks nobody hooks %+v before a request, want nothing: it has no end to mark", got)
+		}
+		for _, h := range hooks(raw) {
 			for _, word := range h.Command {
 				if strings.Contains(word, "/") && !strings.HasPrefix(word, "/") {
 					t.Errorf("a %s hook's word %q holds a `/` past its start, which Muse reads as the plugin's "+
@@ -157,7 +189,7 @@ func TestAnEndTheEngineGaveEndsAHarnessThatWouldWait(t *testing.T) {
 	t.Parallel()
 	paths := PathsFor(sandbox.NewFakeSandbox("b"))
 	mark := "[ -s '" + paths.HoldEnded() + "' ]"
-	if over := grokOver(paths); !strings.HasPrefix(over, "{ "+mark+" || ") {
+	if over := grokOver(paths); !strings.HasPrefix(over, "{ "+mark+" && grokreopened; } || { { "+mark+" || ") {
 		t.Errorf("Grok's over-watch %q is not ended by the mark %s", over, mark)
 	}
 	if held := museHeldOpen(paths); !strings.Contains(held, "if "+mark+"; then ") {
@@ -342,7 +374,7 @@ func TestGrokIsNeverEndedUnderItsStopHooksAsk(t *testing.T) {
 			}
 			got := strings.TrimSpace(string(runSh(t, "GROK_AGENT_HOST_RUNTIME_DIR="+shellword.Quote(runtime)+
 				"; GROK_ANSWERED="+answered+"; GROK_CAPTURING="+capturing+"; export GROK_ANSWERED GROK_CAPTURING; s=s\n"+
-				sinceShell(openCodeClock)+"grokagents() { :; }; grokidle() { false; }; grokturn() { echo "+
+				sinceShell(openCodeClock)+"grokagents() { :; }; grokidle() { false; }; grokreopened() { false; }; grokturn() { echo "+
 				shellword.Quote(tc.turn)+"; }\nif "+grokOver(p)+"; then echo over; else echo held; fi")))
 			if got != tc.want {
 				t.Errorf("the run is %s, want %s", got, tc.want)
@@ -414,6 +446,59 @@ func TestAnAnsweredGrokRunIsOverOnceTheTurnItWasLetGoForNeverCame(t *testing.T) 
 	}
 }
 
+// A TURN GROK OPENS PAST THE ENGINE'S END IS ENDED AT ONCE, whatever its memory still saves:
+// one it opened on work that ended meanwhile, which nobody asked for and whose requests the
+// run pays for. The engine's mark names the size of Grok's log as it was given, so a turn
+// before it, the one that ended there among them, is none, nor is one of another session's;
+// and a mark that names no size, or a log that is gone, ends the run as any end does.
+//
+// Mutations, each red: wait on the capture past such a turn; take a turn before the mark for
+// one; another session's; the ended turn's own end; a mark with no size for one.
+func TestATurnGrokOpensPastTheEnginesEndIsEndedAtOnce(t *testing.T) {
+	t.Parallel()
+	line := func(session, turn, word string) string {
+		return fmt.Sprintf(`{"sid":%q,"msg":"agent-host live turn %s","ctx":{"turn_id":%q}}`+"\n", session, word, turn)
+	}
+	before := line("s", "one", "started") + line("s", "one", "settled") + line("s", "two", "started")
+	for name, tc := range map[string]struct {
+		mark, since string // the mark's first line, "" for the log's size as it was given
+		log         bool   // whether Grok keeps a log
+		want        string
+	}{
+		"no turn since":                 {log: true, want: "held"},
+		"the turn it was given in ends": {log: true, since: line("s", "two", "settled"), want: "held"},
+		"another session's turn":        {log: true, since: line("s", "two", "settled") + line("other", "x", "started"), want: "held"},
+		"a turn since":                  {log: true, since: line("s", "two", "settled") + line("s", "three", "started"), want: "over"},
+		"a turn since, ended":           {log: true, since: line("s", "three", "started") + line("s", "three", "settled"), want: "over"},
+		"a mark that names no size":     {log: true, mark: "-", since: line("s", "three", "started"), want: "held"},
+		"no log":                        {want: "held"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p, runtime := grokLeftAShell(t)
+			mark := tc.mark
+			if mark == "" {
+				mark = strconv.Itoa(len(before))
+			}
+			if err := os.WriteFile(p.HoldEnded(), []byte(mark+"\nchosen\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			script := "GROK_AGENT_HOST_RUNTIME_DIR=" + shellword.Quote(runtime) + "; GROK_CAPTURING=yes; export GROK_CAPTURING; s=s\n" +
+				sinceShell(openCodeClock) + "grokagents() { :; }\n" + grokTurns(p)
+			if tc.log {
+				if err := os.MkdirAll(filepath.Dir(p.GrokLog()), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				script += "printf '%s' " + shellword.Quote(before+tc.since) + " > " + shellword.Quote(p.GrokLog()) + "\n"
+			}
+			script += "if " + grokOver(p) + "; then echo over; else echo held; fi"
+			if got := strings.TrimSpace(string(runSh(t, script))); got != tc.want {
+				t.Errorf("the run is %s, want %s", got, tc.want)
+			}
+		})
+	}
+}
+
 // A CAPPED RUN THAT ASKS REPORTS ITS STEPS LEFT, off what its count reads:
 // Grok's daemon logs past their size at the launch, Muse's main and sub-agents'
 // records, and agy's job's stream with the firings its PreInvocation records,
@@ -443,7 +528,7 @@ func TestACappedRunThatAsksReportsItsStepsLeft(t *testing.T) {
 	has(t, "an uncapped Grok", uncapped, "-log "+paths.GrokLog(), "-daemon-start "+paths.GrokDaemonStart(),
 		"-stream "+Grok{}.Output(paths).Stdout)
 	req := sandbox.RunRequest{Hold: "https://engine.example.com/hold", Limits: sandbox.Limits{MaxTurns: 30}}
-	has(t, "Muse", strings.Join(museAsks(req, paths), " "), "-limit 30", "-children "+paths.MuseChildRecords(),
+	has(t, "Muse", strings.Join(museAsks(req, paths), " "), "-limit 30", "-child-lines "+paths.MuseChildLines(),
 		"-pointer "+paths.CountRecord())
 	req.Limits.MaxTurns = 0
 	if strings.Contains(strings.Join(museAsks(req, paths), " "), "-limit") {

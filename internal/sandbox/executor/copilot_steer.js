@@ -31,15 +31,23 @@
 // (onAgentStop) the route is asked once more, briefly (stopAskMs), so a note
 // waiting then is answered by this run rather than left for its review.
 //
-// THE TURN CAP. Every main-agent `assistant.turn_start` is one model request.
+// THE TURN CAP. Every agent's `assistant.turn_start` is one model request, and
+// every agent's spends the cap, as the engine counts them.
 // Once the cap's last request is made, the run is aborted (`session.abort()`)
-// as that turn's tools answer, so the main agent sends no request past the
+// as a turn's tools answer, so the main agent sends no request past the
 // cap; a turn that starts past it all the same (a note answered at the stop) is
 // aborted as it starts. A log line the run's stream carries (capMessage) comes
 // first. The line labels an ending and never makes one: the runner reads a
 // capped run only where the stream also shows the abort (copilotevents.go). A
-// workflow's agents are not counted here: the engine's watch holds them to the
-// cap (copilot.go, copilotWorkflowTools).
+// sub-agent's or a workflow's agent is not stopped here: the engine's watch
+// holds them to the cap (copilot.go, copilotWorkflowTools).
+//
+// NO TURN ON WORK THAT ENDED with fewer than two requests left (toldSteps, in
+// hold_client.mjs): the agent has answered, and a turn that reads what ended
+// takes a call and an answer, so it could only end the run at its cap. Copilot
+// tells its main agent of an end in a prompt of its own (ownPrompt), refused
+// there and once the engine has ended the run. Nothing else on the stream says
+// what had ended, so a refusal does (copilot_hold.mjs, sayStopped).
 //
 // STOPPED IS STOPPED. A workflow outlives the abort, and as it settles Copilot
 // wakes the main agent with a prompt of its own, then a request (measured on
@@ -139,6 +147,7 @@ import { joinSession } from "@microsoft/copilot-sdk/extension"
 
 import { holding } from "./copilot_hold.mjs"
 import { holdingServers } from "./copilot_servers.mjs"
+import { toldSteps } from "./hold_client.mjs"
 
 // config is the run's: {url, cap, state, run}, written over the placeholder by
 // the runner. null in the file as embedded, where the extension does nothing.
@@ -179,6 +188,12 @@ const spentMessage = "crewlet: this run has made every model request its turn ca
 // endingMessage is the reason a main prompt is refused with once the engine
 // has ended the run.
 const endingMessage = "crewlet: this run was ended"
+
+// ownPrompt opens each prompt Copilot gives its main agent itself, to tell it of
+// a shell, a sub-agent or a workflow that ended (measured on 1.0.129), and
+// shortMessage is the reason one is refused with (NO TURN ON WORK THAT ENDED).
+const ownPrompt = "<system_notification>"
+const shortMessage = "crewlet: this run's turn cap leaves no turn to tell its agent of work that ended"
 
 // unheldMessage is the reason the first prompt is refused with where Copilot
 // holds nothing of the session the run continues, and heldAskMs what it has to
@@ -330,18 +345,27 @@ async function arm({
     gate = null
   }
 
+  // left is what every agent's requests leave of the cap, undefined with none.
+  const left = () => (capped ? (unkept ? 0 : Math.max(cap - turns, 0)) : undefined)
+
+  // asking holds each agent ("" for the main one) whose request is being answered, and
+  // stepsLeft is left as the engine is told it: ONE UNTIL THE LAST ALLOWED IS ANSWERED,
+  // since at none it ends the run over a sub-agent at work, that request cut with it.
+  const asking = new Set()
+  const stepsLeft = () => (!unkept && turns === cap && asking.size > 0 ? 1 : left())
+
   // hold holds the run open for the work its agent leaves running, null for a run
   // that asks nothing; end aborts the run, through it where there is one.
   const hold = holds
     ? holding({
         hold: holdConfig,
         session: () => session,
-        stepsLeft: () => (capped ? Math.max(cap - turns, 0) : undefined),
+        stepsLeft,
         warn: (line) => quietly(session.log(line, { level: "warning" })),
         ending: close,
       })
     : null
-  const end = () => (hold === null ? session.abort() : hold.leave(true))
+  const end = () => (hold === null ? session.abort() : hold.leave({ abort: true }))
 
   // ask asks the route once for the notes past the cursor, bounded by ms, and
   // sends those it answers: true where it answered, false otherwise.
@@ -435,7 +459,7 @@ async function arm({
 
   // spent is whether the run has made every model request its cap allows,
   // or can no longer be held to it.
-  const spent = () => capped && (unkept || turns >= cap)
+  const spent = () => left() === 0
 
   // capNow stops the main agent at the cap, and again each time it goes on
   // past it (a turn or a tool call; STOPPED IS STOPPED, above): the line
@@ -614,6 +638,15 @@ async function arm({
     }
   }
 
+  // turnsAway is why a prompt of the main agent's is refused, "" for one that is not.
+  const turnsAway = (input) => {
+    if (ended || marked()) return endingMessage
+    if (spent()) return spentMessage
+    if (!String(input?.prompt ?? "").startsWith(ownPrompt)) return ""
+    if (hold?.over()) return endingMessage
+    return left() < toldSteps ? shortMessage : ""
+  }
+
   // JOINED LAST, every function it can call defined: the hook may fire as
   // soon as the session is joined.
   let rested = false // the main agent has been idle
@@ -635,8 +668,11 @@ async function arm({
         // REFUSED, NOT ABORTED (STOPPED IS STOPPED, above): an abort awaited
         // here held the session until Copilot gave the hook up, 136 s later.
         if (mainAgent(input) === false) return
-        if (ended || marked()) return { decision: "block", reason: endingMessage }
-        if (spent()) return { decision: "block", reason: spentMessage }
+        const reason = turnsAway(input)
+        if (reason !== "") {
+          if (reason !== endingMessage) await hold?.refused()
+          return { decision: "block", reason }
+        }
         if (await holdsNothing()) return { decision: "block", reason: unheldMessage }
       },
       onPreToolUse: async (input) => {
@@ -693,6 +729,16 @@ async function arm({
     }
     if (event.type === "session.mcp_server_removed") servers?.stopped()
     if (event.type === "system.notification") hold?.notified(event.data?.kind)
+    if (event.type === "assistant.turn_start") {
+      turns++
+      asking.add(event.agentId ?? "")
+      if (capped && !save()) unkept = true
+    }
+    if (event.type === "assistant.turn_end") asking.delete(event.agentId ?? "")
+    // ANSWERED WITH A CALL, its agent asks again once that is done: told at once.
+    if (event.type === "assistant.message" && event.data?.toolRequests?.length > 0 && asking.delete(event.agentId ?? "")) {
+      hold?.counted()
+    }
     if (mainAgent(event) === false) return
     switch (event.type) {
       case "user.message":
@@ -700,13 +746,11 @@ async function arm({
         return
       case "abort":
         // COPILOT ENDS THE RUN ITSELF, on a signal: it waits for what holds it.
-        if (hold?.held()) quietly(hold.leave())
+        if (hold?.held()) quietly(hold.leave({ signalled: true }))
         return
       case "assistant.turn_start":
         servers?.wake()
         hold?.turn(Date.parse(event.timestamp))
-        turns++
-        if (!save()) unkept = capped
         if (unkept || (capped && turns > cap)) {
           quietly(capNow())
           return

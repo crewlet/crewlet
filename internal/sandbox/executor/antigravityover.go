@@ -7,13 +7,11 @@ import (
 	"github.com/crewlet/crewlet/internal/shellword"
 )
 
-// agyOverWords is the error a run the script ended over its shells alone is
-// stopped with, which 1.5.30 writes as its result's error.
-const agyOverWords = "crewlet: the run is over, with only background shells left"
-
-// agyOverAnswer ends a turn before its request is sent, on [agyOverWords]: the
-// answer the run's cap gives (internal/notehelper's agy-hook).
-const agyOverAnswer = `{"injectSteps":[{"errorMessage":{"userMessage":"` + agyOverWords + `"}}],"terminationBehavior":"terminate"}`
+// agyOverAnswer ends a turn before its request is sent, on [overWords], once the run is
+// over ([agyAsks]), or its agent has answered and its cap leaves no steps for another
+// (internal/notehelper's agy-hook): the answer the run's cap gives. 1.5.30 writes the
+// words as its result's error.
+const agyOverAnswer = `{"injectSteps":[{"errorMessage":{"userMessage":"` + overWords + `"}}],"terminationBehavior":"terminate"}`
 
 // agyOverEvent is the line the script ends a run's stream with where it ended
 // the run ([agyOver]), naming the background commands it stopped and the failure

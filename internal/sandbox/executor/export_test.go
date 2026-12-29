@@ -850,11 +850,10 @@ func OverScript(p Paths, harness, over string) string {
 		`echo "code $code over ${over:-no}"` + "\n"
 }
 
-// AgyOverAnswer is what a request past an Antigravity CLI run's end gets, AgyOverWords
-// its words, and AgyHookTimeout the seconds agy waits on the hook that gives it.
+// AgyOverAnswer is what a request past an Antigravity CLI run's end gets, and
+// AgyHookTimeout the seconds agy waits on the hook that gives it.
 const (
 	AgyOverAnswer  = agyOverAnswer
-	AgyOverWords   = agyOverWords
 	AgyHookTimeout = agyHookTimeout
 )
 

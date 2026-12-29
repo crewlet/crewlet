@@ -263,32 +263,55 @@ func TestACodexRunWaitsAgainForWhatItsFurtherTurnSpawned(t *testing.T) {
 	}
 }
 
-// A CODEX RUN AT ITS CAP TAKES NO FURTHER TURN: its responses already at the
-// cap, another request would pass it, so the run ends on its own turn's answer,
-// marked cut, its sub-agent's result having reached no request; the charge is
-// whole, every request it made answered.
+// A CODEX RUN SHORT OF STEPS TAKES NO FURTHER TURN: such a turn may read a result
+// before it answers, so with one step left the cap could end it, and the run's answer
+// with it. The run is a success with its own turn's answer, marked cut, its sub-agent's
+// result having reached no request, held by the engine or not; the charge is whole,
+// every request it made answered.
 //
-// Mutation: take the further turn whatever the cap, or mark nothing, and the
-// run turns again or reads whole.
-func TestACodexRunAtItsCapTakesNoFurtherTurn(t *testing.T) {
+// Mutations, each red: take the further turn with one step left, or none with two; mark
+// nothing.
+func TestACodexRunShortOfStepsTakesNoFurtherTurn(t *testing.T) {
 	t.Parallel()
-	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
-	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Limits: sandbox.Limits{MaxTurns: 1}})
-	if execs := recorded(t, record, "execs"); len(execs) != 1 {
-		t.Errorf("execs %q; want the run's own turn alone", execs)
-	}
-	if res.SubagentGap != types.SubagentCut || res.SpendGap != "" {
-		t.Errorf("the run is marked %q, spend %q; want cut, its charge whole", res.SubagentGap, res.SpendGap)
-	}
-	if got := subagentsLine(t, box); got != subagentsWant(1, 0, 1) {
-		t.Errorf("the stream's sub-agent count is %q", got)
+	for turnCap, c := range map[int]struct {
+		execs, undelivered int
+		text               string
+		gap                types.SubagentGap
+	}{1: {1, 1, "done", types.SubagentCut}, 2: {1, 1, "done", types.SubagentCut}, 3: {2, 0, "after-subagents", ""}} {
+		for _, held := range []bool{false, true} {
+			t.Run(fmt.Sprintf("a cap of %d, held %v", turnCap, held), func(t *testing.T) {
+				t.Parallel()
+				runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
+				if c.gap == "" {
+					plantFile(t, filepath.Join(record, "notify-after"), codexNotification(codexStandInSub)+"\n")
+				}
+				req := sandbox.RunRequest{Brief: "fan out", Limits: sandbox.Limits{MaxTurns: turnCap}}
+				if held {
+					req.Hold = newHoldRoute(t, `{"do":"end","why":"finished"}`).url
+				}
+				_, res := runToEnd(t, runner, box, req)
+				if execs := recorded(t, record, "execs"); len(execs) != c.execs {
+					t.Errorf("execs %q; want %d", execs, c.execs)
+				}
+				if !res.Success || res.Text != c.text {
+					t.Errorf("the run collects success %v, %q (%q); want %q", res.Success, res.Text, res.Error, c.text)
+				}
+				if res.SubagentGap != c.gap || res.SpendGap != "" {
+					t.Errorf("the run is marked %q, spend %q (%q); want %q, its charge whole", res.SubagentGap, res.SpendGap,
+						res.SpendGapWhy, c.gap)
+				}
+				if got := subagentsLine(t, box); got != subagentsWant(1, 0, c.undelivered) {
+					t.Errorf("the stream's sub-agent count is %q", got)
+				}
+			})
+		}
 	}
 }
 
 // A CODEX RUN WHOSE PROVIDER STATES NO USAGE STILL HOLDS ITS CAP: its rollout
 // records no response (measured on 0.171.0, a provider whose responses state
 // no usage), so the cap counts the run's own turns, each at least one
-// request: at a cap of one, its own turn leaves room for no further one, and
+// request: at a cap of two, its own turn leaves one, too few for a further one, and
 // the result it left undelivered is marked.
 //
 // Mutation: count the cap by the stated responses alone, and the run turns again.
@@ -296,7 +319,7 @@ func TestACodexRunWhoseProviderStatesNoUsageStillHoldsItsCap(t *testing.T) {
 	t.Parallel()
 	runner, box, record := codexSubAgentBox(t, []string{codexStandInSub + " " + codexStandInThread})
 	plantFile(t, filepath.Join(record, "no-usage"), "")
-	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Limits: sandbox.Limits{MaxTurns: 1}})
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Limits: sandbox.Limits{MaxTurns: 2}})
 	if execs := recorded(t, record, "execs"); len(execs) != 1 {
 		t.Errorf("execs %q; want the run's own turn alone", execs)
 	}

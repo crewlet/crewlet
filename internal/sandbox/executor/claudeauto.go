@@ -166,7 +166,7 @@ const claudePersonsTools = "^(?!(?:" + claudeToolPlan + "|" + claudeToolQuestion
 func claudeAutoHooks(req sandbox.RunRequest, paths Paths) map[string][]any {
 	hooks := map[string][]any{}
 	if req.Steer.Set() {
-		for event, matchers := range claudeSteerSettings(req.Steer, claudeSettings{}).Hooks {
+		for event, matchers := range claudeSteerSettings(req, claudeSettings{}).Hooks {
 			for _, matcher := range matchers {
 				hooks[event] = append(hooks[event], matcher)
 			}

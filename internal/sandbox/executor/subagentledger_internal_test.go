@@ -51,6 +51,9 @@ var subagentRuns = []struct {
 	{Copilot{}, "1.0.129", "again", "", false, "one was given more work, and that answer reached the main agent too"},
 	{Copilot{}, "1.0.129", "recovered", "", false, "the main agent was refused once, and went on when one ended"},
 	{Copilot{}, "1.0.129", "againcut", types.SubagentCut, true, "the run was ended as one did the more work it was given"},
+	{Copilot{}, "1.0.129", "unheard", types.SubagentCut, false, "one ended with a turn left under the cap, too few to tell of it"},
+	{Copilot{}, "1.0.129", "unheardspent", types.SubagentCut, false, "one ended with none left"},
+	{Copilot{}, "1.0.129", "unheardboth", types.SubagentCut, false, "one did, then its caller's own shell, and Copilot stayed"},
 	{Kimi{}, "2.7.2", "two", "", false, "two foreground ones answered"},
 	{Kimi{}, "2.7.2", "bgtwo", "", false, "two background ones were read"},
 	{Kimi{}, "2.7.2", "read", "", false, "the main agent read the file its notice named"},
@@ -63,6 +66,8 @@ var subagentRuns = []struct {
 	{Kimi{}, "2.7.2", "cut", types.SubagentCut, true, "the run's end stopped one, and the main agent replied since"},
 	{Kimi{}, "2.7.2", "refused", types.SubagentCut, false, "it ended, and the model refused the turn that carried its answer"},
 	{Kimi{}, "2.7.2", "shell", "", false, "one was read, and the run's end stopped a background shell"},
+	{Kimi{}, "2.11.1", "cutatcap", types.SubagentCut, true, "the driver stopped one at work at the run's cap, and refused the turn that told of it"},
+	{Kimi{}, "2.11.1", "unheard", types.SubagentCut, false, "one ended with no request left, and the driver refused the turn that told of it"},
 	{Hermes{}, "0.23.3", "two", "", false, "two delegated ones answered"},
 	{Hermes{}, "0.23.3", "capped", "", false, "two answered, and the main agent then met the run's cap"},
 	{Hermes{}, "0.23.3", "childcapped", "", false, "two stopped at their own step limit and said so"},
@@ -79,6 +84,8 @@ var subagentRuns = []struct {
 	{OpenCode{}, "2.3.2", "shell", "", false, "one was read, and a background shell still ran at the run's end"},
 	{OpenCode{}, "2.3.2", "again", "", false, "one was given more work, and that answer was read too"},
 	{OpenCode{}, "2.3.2", "againcut", types.SubagentCut, true, "the run was ended as one did the more work it was given"},
+	{OpenCode{}, "2.3.2", "unheard", types.SubagentCut, false, "one ended with too few requests left to tell of it"},
+	{OpenCode{}, "2.6.7", "unheard", types.SubagentCut, false, "one did, on a release that says it waits before its step"},
 	{Grok{}, "2.0.15", "default", "", false, "a foreground one answered"},
 	{Grok{}, "2.0.15", "bg", "", false, "a background one's notice was answered"},
 	{Grok{}, "2.0.15", "interrupted", "", false, "the main agent interrupted one to resume it, and heard it"},
@@ -288,10 +295,12 @@ func TestAnUnreadRecordLeavesSubAgentsUnknown(t *testing.T) {
 
 // AN OPENCODE SUB-AGENT GIVEN MORE WORK IS AT WORK AGAIN THOUGH NO WAIT LINE
 // SAYS SO, OpenCode printing none that repeats its last: the run's sessions say
-// whether it still was as the run ended, and where they went unread it is unknown.
+// whether it still was as the run ended, and where they went unread it is unknown. An
+// end the plugin kept from the main agent went unheard, whatever is known of the rest.
 //
 // Mutations, each red: take the stop with no wait line as hearing it; take it as
-// cut whatever the sessions say; take unread sessions for its being heard.
+// cut whatever the sessions say; take unread sessions for its being heard; say what
+// is unknown ahead of an end kept.
 func TestAnOpenCodeSubAgentGivenMoreWorkIsJudgedByItsSession(t *testing.T) {
 	t.Parallel()
 	const cut = `"outcome":"interrupted","time":{`
@@ -310,6 +319,8 @@ func TestAnOpenCodeSubAgentGivenMoreWorkIsJudgedByItsSession(t *testing.T) {
 		"at work as the run ended": {lines, types.SubagentCut, true},
 		"over as the run ended":    {append(slices.Clone(lines[:last]), ended), "", false},
 		"its sessions unread":      {lines[:last], types.SubagentUnknown, true},
+		"its sessions unread, another's end kept": {append(slices.Clone(lines[:last]),
+			`{"type":"`+openCodeUnheardEvent+`","session":"ses_other"}`), types.SubagentCut, true},
 	} {
 		gap, worked := subagentsOf(OpenCode{}, tc.lines)
 		if gap != tc.want || worked != tc.worked {

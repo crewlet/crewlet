@@ -170,6 +170,7 @@ func TestAnAntigravityRestNamesWhatRanAndWhatFailed(t *testing.T) {
 	t.Parallel()
 	const failure = "generating and executing: Error 400, Message: STANDIN-REFUSED the request, Status: INVALID_ARGUMENT, Details: []"
 	const said, hooked = `"terminationReason":"NO_TOOL_CALL"`, `"terminationReason":"TERMINAL_CUSTOM_HOOK"`
+	const refused = "crewlet: the run is over, with only background shells left" // the words it was recorded on
 	first, second := "2 while :; do date +%s >> $HOME/beat; sleep 1; done",
 		`4 trap '' TERM; echo "quoted"; while :; do date +%s >> $HOME/beat; sleep 1; done`
 	for name, tc := range map[string]struct {
@@ -184,7 +185,7 @@ func TestAnAntigravityRestNamesWhatRanAndWhatFailed(t *testing.T) {
 		"one's end waiting":        {"background.stop.json", agyStepsAtRest, said, []string{"4"}, "", []string{first}},
 		"once they ended":          {"background.stop.json", -1, said, nil, "", nil},
 		"a rest that failed":       {"background-failed.stop.json", -1, said, nil, failure, nil},
-		"a turn a hook ended":      {"background.stop.json", -1, hooked, nil, executor.AgyOverWords, nil},
+		"a turn a hook ended":      {"background.stop.json", -1, hooked, nil, refused, nil},
 		"a hook's, saying nothing": {"background.stop.json", agyStepsAtRest, hooked, nil, "", []string{first, second}},
 	} {
 		t.Run(name, func(t *testing.T) {

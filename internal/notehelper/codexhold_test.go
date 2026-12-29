@@ -3,9 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -78,7 +81,7 @@ func TestALookRefusedIsMadeAgainAndAServerGoneIsLost(t *testing.T) {
 	_, _, changed, _ := src.now()
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	go watchCodex(ctx, a, "run", 3, src, quickPacing)
+	go watchCodex(ctx, a, "run", 3, nil, src, quickPacing)
 	changedWithin(t, changed)
 	r, _, changed, err := src.now()
 	if want := (&holdReport{Work: []heldWork{{ID: "call_1", Kind: "shell", Name: "make watch"}}, Said: 3}); err != nil ||
@@ -139,6 +142,54 @@ func TestACappedCodexRunHasLeftItsCapLessTheMoreOfItsResponsesAndTurns(t *testin
 			t.Errorf("a cap of %d after %d turns and three responses left %v (%v), want %d",
 				c.limit, c.turns, left, err, c.want)
 		}
+	}
+}
+
+// A CODEX RUN HELD FOR A SUB-AGENT IS REPORTED AS THAT ONE SPENDS THE LAST STEP, off the
+// sub-agent's own rollout, and ended by the engine then: its watch counts as its reports
+// do, since nothing else of the run changes.
+//
+// Mutation: watch the run's work and count none of its steps.
+func TestACodexRunIsReportedAsItsSubAgentSpendsTheLastStep(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	run, busy, thread := filepath.Join(dir, "run.jsonl"), filepath.Join(dir, "busy.jsonl"), filepath.Join(dir, "thread")
+	write(t, run, settleResponse()+"\n")
+	write(t, busy, settleSubResponse()+"\n")
+	writeThread(t, thread, "run")
+	app := newFakeAppServer(t, "", 0)
+	app.held = map[string]heldThread{"run": {path: run}, "busy": {parent: "run", path: busy, active: true, preview: "survey"}}
+	left := make(chan *int, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var report holdReport
+		_ = json.NewDecoder(r.Body).Decode(&report)
+		left <- report.StepsLeft
+		word := `{"do":"end","why":"spent"}`
+		if report.StepsLeft == nil || *report.StepsLeft > 0 {
+			word = `{"do":"hold","wait_seconds":3600}`
+			write(t, busy, settleSubResponse()+"\n"+settleSubResponse()+"\n")
+		}
+		w.Header().Set("X-Crewlet-Engine", "1")
+		_, _ = io.WriteString(w, word)
+	}))
+	defer srv.Close()
+	f := flags{holdEnv: "CREWLET_HOLD_URL", tries: filepath.Join(dir, "tries"), say: filepath.Join(dir, "say"),
+		limit: 3, turns: 1, rollout: run}
+	f.socket, f.threadFile = app.path, thread
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	status := runCodexHold(ctx, f, nil, &stdout, &stderr, func(string) string { return srv.URL })
+	if status != exitDone || !strings.HasPrefix(stdout.String(), "end ") {
+		t.Fatalf("it exited %d saying %q (%s), want the engine's end once its last step was spent", status, &stdout, &stderr)
+	}
+	close(left)
+	var told []int
+	for n := range left {
+		told = append(told, *n)
+	}
+	if want := []int{1, 0}; !reflect.DeepEqual(told, want) {
+		t.Errorf("it reported %v left, want %v", told, want)
 	}
 }
 

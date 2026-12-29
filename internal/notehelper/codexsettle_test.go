@@ -334,6 +334,11 @@ func settleResponse() string {
 	return `{"timestamp":"t","ordinal":1,"type":"token_usage_record","payload":{"turn_id":"t1","root_turn_id":"t1"}}`
 }
 
+// settleSubResponse is a sub-agent's, in a turn of its own under [settleResponse]'s.
+func settleSubResponse() string {
+	return `{"timestamp":"t","ordinal":1,"type":"token_usage_record","payload":{"turn_id":"c1","root_turn_id":"t1"}}`
+}
+
 func settleDone(t *testing.T, text string) string {
 	return `{"timestamp":"t","ordinal":2,"type":"event_msg","payload":{"type":"task_complete","turn_id":"c1",` +
 		`"last_agent_message":` + settleJSON(t, text) + `}}`
@@ -377,7 +382,7 @@ func TestACompactionsSummaryIsNoStepOfTheRuns(t *testing.T) {
 	const tokens = `{"timestamp":"t","ordinal":5,"type":"event_msg","payload":{"type":"token_count","info":null}}`
 	const compacted = `{"timestamp":"t","ordinal":6,"type":"compacted","payload":{"message":"","replacement_history":[` +
 		`{"type":"function_call_output"},{"type":"token_usage_record"}],"compaction_response_id":"r"}}`
-	sub := strings.ReplaceAll(settleResponse(), `"turn_id":"t1","root`, `"turn_id":"c1","root`)
+	sub := settleSubResponse()
 	run, spawned := settleRollouts(t, []settleRollout{
 		{thread: "run", lines: []string{settleResponse(), settleResponse(), tokens, compacted, compacted, settleResponse()}},
 		{thread: "child", parent: "run", lines: []string{sub, sub, tokens, compacted}},

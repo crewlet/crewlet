@@ -43,9 +43,10 @@ const (
 	// (qwen_helper.mjs, block). It comes before Qwen Code's notice of the
 	// block, which starts with qwenBlockedNotice.
 	qwenKeptEvent = "crewlet_qwen_kept"
-	// qwenEngineEndEvent is the engine's end of a held run, as the helper
-	// starts to stop what the run left running (qwen_helper.mjs, holdSettle).
-	qwenEngineEndEvent = "crewlet_qwen_engine_end"
+	// qwenStandsEvent says that what the agent has answered stands: the engine
+	// ended the run, or a scheduled prompt opened a turn the run does not take,
+	// which the helper cancels (qwen_helper.mjs, holdSettle and fires).
+	qwenStandsEvent = "crewlet_qwen_stands"
 )
 
 // qwenBlockedNotice starts the chunk, with no _meta, in which Qwen Code says a
@@ -279,15 +280,15 @@ type qwenEvents struct {
 	// cut is the newest hook to keep a note drained into the brief's turn,
 	// which the block ended there before its agent finished, while no reply of
 	// the main agent's has followed to carry the work on: the run is no
-	// success. A reply after the engine's end (engineEnded) is teardown, the
-	// turn telling of a sub-agent that end stopped, and carries nothing on.
-	cut         string
-	engineEnded bool
-	// afterEnd is whether the turn under way is one Qwen Code opened itself once the
-	// engine had ended a run that had answered ([qwenEvents.replyAsked]): the run was
-	// over, so none of the turn's words or calls touches its answer, and the helper
-	// leaves out how it ended (qwen_helper.mjs, afterEnd).
-	afterEnd bool
+	// success. Once the answer stands, only a reply to a prompt of the run's
+	// own does: a turn Qwen Code opens itself carries nothing on.
+	cut string
+	// stands is whether what the agent answered stands: the helper said so
+	// ([qwenStandsEvent]) or ended the run. past is whether the turn under way is
+	// one Qwen Code opened itself since, of a run that had answered
+	// ([qwenEvents.replyAsked]): none of the turn's words or calls touches that
+	// answer, and the helper leaves out how it ended (qwen_helper.mjs, afterEnd).
+	stands, past bool
 
 	// requests is the steps the stream shows, spawned those of them a subagent made.
 	requests, spawned int
@@ -348,7 +349,7 @@ func (d *qwenEvents) Line(line []byte) {
 			d.noted = &qwenNoted{answer: d.answer.String(), dropped: d.dropped}
 		}
 		d.resetAnswer()
-		d.afterEnd = false // a turn a person's note joins answers that
+		d.past = false // a turn a person's note joins answers that
 		d.transcript.handed(looseString(ev.Message))
 	case qwenWindowEvent:
 		if n := looseInt(ev.ContextWindow); n > 0 && (d.window == 0 || n < d.window) {
@@ -375,8 +376,8 @@ func (d *qwenEvents) Line(line []byte) {
 	case qwenScheduledEvent:
 		d.scheduled = nil
 		_ = json.Unmarshal(ev.Jobs, &d.scheduled)
-	case qwenEngineEndEvent:
-		d.engineEnded = true
+	case qwenStandsEvent:
+		d.stands = true
 	case qwenKeptEvent:
 		if d.noted != nil {
 			d.resetAnswer()
@@ -397,7 +398,7 @@ func (d *qwenEvents) Line(line []byte) {
 			d.limit = bytes.Clone(line)
 		}
 	case qwenEndEvent:
-		d.endSaid = true
+		d.endSaid, d.stands = true, true
 		d.stop, d.briefed = looseString(ev.StopReason), looseString(ev.BriefReason)
 		d.errText = qwenErrorText(ev.Error)
 		if !d.following {
@@ -433,7 +434,7 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 	if chunk && wireObject(meta.Usage) {
 		d.mainReplied()
 		d.noted = nil
-		if !d.engineEnded {
+		if !d.stands || qwenAsked(d.prompt) {
 			d.cut = ""
 		}
 	}
@@ -468,7 +469,7 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 				return
 			}
 			d.said.WriteString(chunk)
-			if !d.following && !d.afterEnd {
+			if !d.following && !d.past {
 				if d.fresh && strings.TrimSpace(chunk) != "" {
 					d.resetAnswer()
 					d.fresh = false
@@ -478,7 +479,7 @@ func (d *qwenEvents) update(raw json.RawMessage) {
 		}
 	case "tool_call":
 		d.flushSaid()
-		if !d.afterEnd {
+		if !d.past {
 			d.resetAnswer()
 		}
 		id := looseString(u.ToolCallID)
@@ -715,10 +716,10 @@ func (d *qwenEvents) replyAsked(prompt string) {
 	at, opens := d.answer.Len(), prompt != d.prompt
 	if opens {
 		d.prompt = prompt
-		d.afterEnd = d.engineEnded && !qwenAsked(prompt) && strings.TrimSpace(d.answer.String()) != ""
+		d.past = d.stands && !qwenAsked(prompt) && strings.TrimSpace(d.answer.String()) != ""
 	}
 	switch {
-	case d.afterEnd:
+	case d.past:
 	case opens:
 		d.replies, d.from = nil, at
 	case at > d.from:

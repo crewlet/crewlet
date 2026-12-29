@@ -135,7 +135,7 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.StringVar(&f.askingNonce, "asking-nonce", "", "")
 	set.StringVar(&f.stream, "stream", "", "")
 	set.StringVar(&f.fired, "fired", "", "")
-	set.StringVar(&f.children, "children", "", "")
+	set.StringVar(&f.childLines, "child-lines", "", "")
 	set.StringVar(&f.daemonStart, "daemon-start", "", "")
 	set.StringVar(&f.daemonLogs, "daemon-logs", "", "")
 	set.StringVar(&f.log, "log", "", "")

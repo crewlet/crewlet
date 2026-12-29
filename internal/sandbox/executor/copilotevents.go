@@ -187,6 +187,17 @@ const (
 	copilotPastBudget = "Request exceeds the model's prompt budget"
 )
 
+// copilotPromptBlocked is the warningType of a prompt a hook refused, its message the
+// hook's reason. COPILOT EXITS 1 FOR ONE, whatever its agent answered before it and
+// its own word on ended work included (measured on 1.0.129).
+const copilotPromptBlocked = "policy_blocked"
+
+// copilotTurnedAway is whether message is the run's own refusal of a prompt
+// (copilot_steer.js), never another hook's.
+func copilotTurnedAway(message string) bool {
+	return message == copilotSpentMessage || message == copilotShortMessage || message == copilotEndingMessage
+}
+
 // decodeCopilotEvent decodes one line, false where it is no JSON object of a
 // type.
 func decodeCopilotEvent(line []byte) (copilotEvent, bool) {
@@ -230,9 +241,11 @@ type copilotEvents struct {
 	// failure is the last session error's words, its line and kind; limit the
 	// last line of a rate limit or a spent quota ([limitReporter]).
 	failure, failureLine, failureType string
-	// recovered is whether the main agent replied after its last one.
-	recovered bool
-	limit     string
+	// recovered is whether the main agent replied after its last one, and
+	// turnedAway whether the extension refused it a prompt ([copilotTurnedAway]):
+	// neither says how the run ended, and Copilot exits 1 for both.
+	recovered, turnedAway bool
+	limit                 string
 
 	// aborted is an `abort` line, idleAborted an `assistant.idle` whose turn
 	// was aborted, and capped the extension's line saying the cap stopped the
@@ -499,6 +512,7 @@ func (d *copilotEvents) Line(line []byte) {
 			for _, sh := range ended.Shells {
 				d.shellStopped(sh.ID, sh.Command)
 			}
+			d.shellsNamed()
 		}
 	case copilotOverEvent:
 		d.over = true
@@ -519,6 +533,7 @@ func (d *copilotEvents) Line(line []byte) {
 		if data.WarningType == copilotStaticBlocked {
 			d.blocked, d.blockedLate = true, d.answered
 		}
+		d.turnedAway = d.turnedAway || data.WarningType == copilotPromptBlocked && copilotTurnedAway(data.Message)
 		switch {
 		case strings.HasPrefix(data.Message, copilotCapMessage):
 			d.capped = strings.TrimPrefix(data.Message, "crewlet: ")
@@ -590,7 +605,7 @@ func (d *copilotEvents) charge(u copilotUsageRecord) {
 // the script's [copilotRelaunchMark] being the next attempt's.
 func (d *copilotEvents) nextAttempt() {
 	d.answer, d.result, d.exit = "", false, 0
-	d.failure, d.failureLine, d.failureType, d.limit, d.recovered = "", "", "", "", false
+	d.failure, d.failureLine, d.failureType, d.limit, d.recovered, d.turnedAway = "", "", "", "", false, false
 	d.aborted, d.idleAborted, d.capped, d.unkept, d.armed, d.denied, d.capDenied = false, false, "", "", false, "", ""
 	d.idled, d.stopped = false, false
 	d.blocked, d.blockedLate, d.answered = false, false, false
@@ -925,9 +940,9 @@ func (d *copilotEvents) unheld() string {
 // Copilot's static budget before any answer, is said first, as its cause.
 //
 // A CAPPED RUN is one the extension aborted ([copilotCapMessage]): its line, an
-// `abort`, an aborted idle and exit 1 with no session error, all four. The line
-// alone labels nothing, so a run that logged it and went on is read by how it
-// ended.
+// `abort`, an aborted idle and exit 1 with no session error; or, where the script
+// ended one that stayed ([copilotOver]), the line and a latest turn aborted before
+// that. The line alone labels nothing: a run that went on is read by how it ended.
 func (d *copilotEvents) Result() sandbox.Result {
 	if !d.sawLine {
 		return sandbox.Result{Error: "the harness produced no output"}
@@ -941,7 +956,8 @@ func (d *copilotEvents) Result() sandbox.Result {
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}
-	capped := d.capped != "" && d.aborted && d.idleAborted && d.result && (d.exit == 1 || d.over) && d.failure == ""
+	capped := d.capped != "" && d.failure == "" && (d.aborted && d.idleAborted && d.result && (d.exit == 1 || d.over) ||
+		d.over && d.idled && d.stopped)
 	done := d.done()
 	switch {
 	case d.refused != "":
@@ -984,7 +1000,7 @@ func (d *copilotEvents) Result() sandbox.Result {
 		res.Error = "the run was aborted before it finished"
 	case d.aborted && !done:
 		res.Error = fmt.Sprintf("the run was aborted before it finished, and exited with status %d", d.exit)
-	case d.exit != 0 && !done && (!d.recovered || d.exit != 1):
+	case d.exit != 0 && !done && (d.exit != 1 || !d.recovered && !d.turnedAway):
 		res.Error = fmt.Sprintf("the harness exited with status %d", d.exit)
 	case text == "":
 		res.Error = "the harness produced no answer"

@@ -16,7 +16,8 @@ import (
 // result reached no request, one more turn on the run's thread, whose first
 // request carries it (measured), its answer the run's; again while each turn
 // delivers one of them (one that delivered none would again: the run ends
-// there, marked). A cap, an end, the deadline or the cap's watch ends it.
+// there, marked) and [codexDeliverySteps] are left. A cap, an end, the deadline
+// or the cap's watch ends it.
 
 // CodexSettled is where a run's script keeps codex-settle's count, `spawned
 // <n> active <m> undelivered <u> steps <s>`, once it has read the run's
@@ -54,6 +55,11 @@ const (
 		"one of these agents is not, call wait_agent on it to read it: "
 	codexFollowUpTail = ". Then give your final answer to the task, including what they found."
 )
+
+// codexDeliverySteps is the steps a further turn needs left under the run's cap: a
+// wait_agent, which its brief asks for, and the answer. ONE THE CAP ENDED WOULD TAKE
+// THE RUN'S ANSWER WITH IT, so with fewer the run is over with the answer it has.
+const codexDeliverySteps = 2
 
 // codexFurtherEvent and codexFurtherFailedEvent are the lines a run's script
 // adds to its stream before each further turn ([codexRun]) and after one that
@@ -97,9 +103,9 @@ const codexSubagentsEvent = "crewlet.subagents"
 
 // codexRun defines the script's `codexrun`, the run's harness under the end
 // protocol ([launchHarness]): `exec --remote` on the run's thread, its brief on
-// stdin; then, while its last turn completed, no cap fired, and its steps
-// and turns (nt) are under its cap (limit, 0 none), codex-settle until its
-// sub-agents are idle and, where a result reached no request (after a further
+// stdin; then, while its last turn completed, no cap fired, and its steps and
+// turns (nt) leave [codexDeliverySteps] of its cap (limit, 0 none), codex-settle until
+// its sub-agents are idle and, where a result reached no request (after a further
 // turn, ft, only where it delivered one, sd), `exec --remote resume` on it
 // ([codexFollowUpHead], [codexFurtherEvent]). With hold, codex-hold asks first:
 // `end` leaves the loop (a server stopped takes the rest, measured), `say` is
@@ -154,8 +160,8 @@ func codexRun(paths Paths, limit int, hold bool, wait codexMemoryWait) string {
 	line(`%s -rollout "$(sed -n 1p %[2]s)" -after "$(sed -n 2p %[2]s)" -undelivered %[3]s > %[4]s.next & cp=$!`,
 		codexSettle(paths), pointer, owed, settled)
 	line(`wait "$cp" && mv -f %[1]s.next %[1]s && read -r _ _ _ _ _ su _ sr _ sd < %[1]s || break`, settled)
-	line(`{ %s && [ "$su" -gt 0 ]; } && { [ -z "$ft" ] || { %s && [ "$sd" -gt 0 ]; }; } && { [ %[3]d = 0 ] || { %[4]s && [ "$sr" -lt %[3]d ] && %[5]s && [ "$nt" -lt %[3]d ]; }; } || break`,
-		countHeld("su"), countHeld("sd"), limit, countHeld("sr"), countHeld("nt"))
+	line(`{ %s && [ "$su" -gt 0 ]; } && { [ -z "$ft" ] || { %s && [ "$sd" -gt 0 ]; }; } && { [ %[3]d = 0 ] || { %[4]s && [ "$sr" -lt %[6]d ] && %[5]s && [ "$nt" -lt %[6]d ]; }; } || break`,
+		countHeld("su"), countHeld("sd"), limit, countHeld("sr"), countHeld("nt"), max(limit-codexDeliverySteps+1, 0))
 	line(`ft=1`)
 	line(`{ printf '%%s' %s; tr '\n' ' ' < %s | sed 's/ *$//'; printf '%%s\n' %s; } > %s || break`,
 		q(codexFollowUpHead), owed, q(codexFollowUpTail), follow)

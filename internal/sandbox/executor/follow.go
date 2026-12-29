@@ -746,6 +746,9 @@ func (e *eventReading) decodedOf(whole bool) decodedStream {
 	if gapper, ok := events.(spendGapper); ok {
 		out.gap, out.gapWhy = gapper.spendGap()
 	}
+	if s, ok := events.(straggler); ok {
+		out.straggling = s.straggling()
+	}
 	if spender, ok := events.(unheardSpender); ok {
 		out.unheard, out.unheardSpent, out.storeBehind = spender.unheardSpend()
 	}

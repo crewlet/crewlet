@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -115,10 +116,12 @@ func TestAKimiRunHeldByASubAgentEndsOnRequest(t *testing.T) {
 // ends no sub-agent while a shell of its own runs (measured on 2.7.2), so one
 // that never ends would hold the run for good. A shell of a sub-agent still in
 // its turn runs on, as does one of a sub-agent with another of its own at work, and
-// one beside another sub-agent in its turn.
+// one beside another sub-agent in its turn, or whose end the main agent has yet to
+// be told of, while its cap leaves it the turn.
 //
 // Mutations, each red: end no shell; end one whose sub-agent is in its turn; end
-// one whose sub-agent waits on another, or with another in its turn; leave the
+// one whose sub-agent waits on another, or with another in its turn; end none
+// beside an end no turn will tell of, or one beside an end one will; leave the
 // stream without its name.
 func TestAKimiShellThatKeepsASubAgentsAnswerBackIsEnded(t *testing.T) {
 	t.Parallel()
@@ -132,12 +135,17 @@ func TestAKimiShellThatKeepsASubAgentsAnswerBackIsEnded(t *testing.T) {
 		sub    string
 		other  string
 		beside bool
-		ends   bool
+		// over has another sub-agent end unheard, the run's turn cap leaving over more
+		// requests, 0 for none that ended.
+		over int
+		ends bool
 	}{
 		"its turn over":                      {sub: fmt.Sprintf(ended, "agent-0"), ends: true},
 		"its turn under way":                 {},
 		"its turn over, its own at work":     {sub: fmt.Sprintf(ended, "agent-0"), other: fmt.Sprintf(agent, "agent-0", "agent-1", "started")},
 		"its turn over, another's under way": {sub: fmt.Sprintf(ended, "agent-0"), beside: true},
+		"beside an end no turn will tell of": {sub: fmt.Sprintf(ended, "agent-0"), over: 1, ends: true},
+		"beside an end a turn will tell of":  {sub: fmt.Sprintf(ended, "agent-0"), over: 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -158,8 +166,15 @@ func TestAKimiShellThatKeepsASubAgentsAnswerBackIsEnded(t *testing.T) {
 				agents += fmt.Sprintf(agent, "main", "agent-2", "started")
 				began["agent-2"] = fmt.Sprintf(prompt, "agent-2")
 			}
-			began["main"] = fmt.Sprintf(prompt, "main") + agents + fmt.Sprintf(ended, "main")
-			probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), grows: []map[string]string{
+			answers, unheard, turnCap := "", "", 0
+			if tc.over > 0 {
+				agents += fmt.Sprintf(agent, "main", "agent-2", "started")
+				unheard = fmt.Sprintf(agent, "main", "agent-2", "terminated")
+				began["agent-2"] = fmt.Sprintf(prompt, "agent-2") + fmt.Sprintf(ended, "agent-2")
+				answers, turnCap = kimiWholeStep(kimiMain, 0, 1, "end_turn"), 1+tc.over
+			}
+			began["main"] = fmt.Sprintf(prompt, "main") + agents + answers + fmt.Sprintf(ended, "main") + unheard
+			probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), turnCap: turnCap, grows: []map[string]string{
 				began,
 				nil,
 				{kimiGone: ""},
@@ -217,14 +232,14 @@ func TestAKimiNoticeUnreadIsNotHeard(t *testing.T) {
 }
 
 // NO SUB-AGENT HOLDS A KIMI RUN PAST ITS TURN CAP: Kimi's own cap, or the answer,
-// ended the main agent's turn at its cap-th request with one still at work, and
-// the turn its end opens would be past the cap. The run ends, says so, and has no
-// turn to cancel. Short of the cap the same sub-agent holds it until it ended.
-// The session goes idle only once the driver has read every step: a frame naming
-// a sub-agent comes last, and the socket sends that agent's frame, then the
-// idle, only once the driver subscribed to it ([kimiProbe.subscribed]).
+// ended the main agent's turn at its cap-th request with one still at work, which
+// its record shows only once that request was made, and whatever either asked next
+// would be past the cap. The driver stops it, says so, and ends the run once Kimi has
+// taken the stop, however slow. Short of the cap the same sub-agent holds it until it
+// ended. The session goes idle only once the driver has read every step ([kimiAllRead]).
 //
-// Mutation: hold the run for it, or end one short of its cap — a case fails.
+// Mutations, each red: hold the run for it; look for one only as the cap is reached;
+// stop one short of the cap; end the run with the stop still on its way.
 func TestAKimiSubAgentHoldsNoRunPastItsTurnCap(t *testing.T) {
 	t.Parallel()
 	var events []string
@@ -233,9 +248,7 @@ func TestAKimiSubAgentHoldsNoRunPastItsTurnCap(t *testing.T) {
 			events = append(events, line)
 		}
 	}
-	events = append(events, `{"type":"item.started","turn_id":"t_gate","item":{"type":"tool_call","item_id":"call_gate",`+
-		`"agent_refs":[{"agent_id":"agent-gate","role":"child"}]},"agent_id":"main"}`,
-		`{"type":"context","agent_id":"agent-gate"}`)
+	events = append(events, kimiAllRead("agent-gate")...)
 	const atWork = `{"type":"turn.prompt","agentId":"main"}
 {"type":"task.started","agentId":"main","info":{"taskId":"task-0","agentId":"agent-0","detached":true,"kind":"agent"}}
 {"type":"turn.ended","agentId":"main","reason":"completed"}
@@ -245,6 +258,16 @@ func TestAKimiSubAgentHoldsNoRunPastItsTurnCap(t *testing.T) {
 			t.Parallel()
 			probe := &kimiProbe{t: t, idle: make(chan struct{}, 64), turnCap: turnCap, idleWhenSent: true, events: events,
 				grows: []map[string]string{{"main": atWork}, nil, {kimiGone: ""}}}
+			var taken atomic.Bool
+			probe.onCancel = func(string) {
+				<-time.After(200 * time.Millisecond) //fixedwait:simulated the time Kimi takes over a stop
+				taken.Store(true)
+			}
+			probe.onTurns = func() {
+				if taken.Load() != capped {
+					t.Errorf("as the run ended Kimi had taken a stop: %v, want %v", !capped, capped)
+				}
+			}
 			cmd, stdout := kimiDriverRun(t, probe, "")
 			if code := kimiDriverEnds(t, cmd); code != 0 {
 				t.Fatalf("the driver exited %d, want 0:\n%s", code, stdout)
@@ -257,10 +280,14 @@ func TestAKimiSubAgentHoldsNoRunPastItsTurnCap(t *testing.T) {
 					waits++
 				}
 			}
-			if want := map[bool]int{true: 1, false: 3}[capped]; waits != want || len(probe.cancels) != 0 {
-				t.Errorf("the run ended after %d waits and %d cancels, want %d and none", waits, len(probe.cancels), want)
+			want, stops := 3, []string(nil)
+			if capped {
+				want, stops = 1, []string{kimiCancelsSub}
 			}
-			if said := strings.Contains(stdout.String(), `{"type":"crewlet.turn_cap","requests":3}`); said != capped {
+			if waits != want || !slices.Equal(probe.cancels, stops) {
+				t.Errorf("the run ended after %d waits with the cancels %q, want %d and %q", waits, probe.cancels, want, stops)
+			}
+			if said := strings.Contains(stdout.String(), `{"type":"crewlet.turn_cap","requests":3,"stopped":1}`); said != capped {
 				t.Errorf("the stream says its cap ended it: %v, want %v:\n%s", said, capped, stdout)
 			}
 		})
