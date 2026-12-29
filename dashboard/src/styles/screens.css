@@ -6483,8 +6483,12 @@ ul.md-tasks > li > input[type="checkbox"] {
 .crewlet-modal--prompt .modal-outcome {
   --modal-inset: var(--spacing-6);
 }
+/* A flush body has no inset to stand over: the place has its own. */
 .crewlet-modal__body--flush > .modal-outcome {
-  --modal-inset: 0px;
+  --modal-inset: var(--spacing-4);
+
+  bottom: 0;
+  margin: 0;
 }
 /* No band on the foot while nothing is said, whatever would say it. */
 .modal-outcome:not(:has(> :not(:empty))) {

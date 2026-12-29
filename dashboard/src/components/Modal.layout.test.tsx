@@ -158,6 +158,7 @@ test.each([
   ["a dialog", dialog({})],
   ["a dialog with a stacked body", dialog({ stackBody: true })],
   ["a sheet", dialog({ stackBody: true, variant: "sheet" })],
+  ["a flush sheet", dialog({ flush: true, variant: "sheet" })],
   ["a dialog whose body one child fills", dialog({ fill: true })],
   ["a confirmation", confirmation("prompt")],
   ["a confirmation with a form", confirmation("framed")],
@@ -180,6 +181,9 @@ test.each([
       // ITS OWN HEIGHT, neither a share of the body's nor cut to one.
       expect(band.height).toBeCloseTo(said.height + inset, 1);
       expect(said.top).toBeGreaterThan(body.getBoundingClientRect().top);
+      // OFF THE EDGES, in a flush body too, which has no inset of its own.
+      expect(said.left).toBeGreaterThan(body.getBoundingClientRect().left);
+      expect(band.bottom - said.bottom).toBeGreaterThan(0);
       // Within a pixel: a centred dialog stands on half of one, and a scroll on a whole one.
       expect(Math.abs(band.bottom - foot.getBoundingClientRect().top)).toBeLessThan(1);
     }

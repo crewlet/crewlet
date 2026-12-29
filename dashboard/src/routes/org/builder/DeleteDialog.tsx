@@ -293,9 +293,10 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
           </Button>
         </>
       }
+      outcome={<Refusal message={refusal} />}
     >
       {api.readOnly && <ReadOnlyNote />}
-      <Refusal message={refusal ?? (preview.ok ? null : preview.message)} />
+      <Refusal message={preview.ok ? null : preview.message} />
       <p className="t-body">
         {found.kind === "unit"
           ? units.length === 0 && seats.length === 0

@@ -170,9 +170,9 @@ export function MoveDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: ()
           </Button>
         </>
       }
+      outcome={<Refusal message={refusal} />}
     >
       {api.readOnly && <ReadOnlyNote />}
-      <Refusal message={refusal} />
       <ConfigField
         label="Move to"
         kind="choice"

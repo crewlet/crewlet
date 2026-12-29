@@ -527,6 +527,7 @@ function EditorShell({
           </>
         }
         footerStart={disabled ? reason : undefined}
+        outcome={<Refusal message={refusal} />}
       >
         <HelperOnFocus.Provider value>
           <div className="node-editor">
@@ -556,7 +557,6 @@ function EditorShell({
                 : {})}
             >
               {readOnly && <Callout variant="neutral">Read-only right now.</Callout>}
-              <Refusal message={refusal} />
               <NodeProblems problems={problems} />
               {active ? active.content : children}
             </div>

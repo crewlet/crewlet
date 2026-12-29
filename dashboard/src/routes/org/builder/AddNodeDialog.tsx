@@ -288,7 +288,8 @@ function useAddNode({ parent, kind: initialKind = "agent", onClose }: AddProps):
  * DRAWN THE SAME IN BOTH SHELLS. The ghost is a card of the chart rather than
  * a dialog, but what it asks is the same question with the same helps and the
  * same refusals: a form that shed a field or a warning when it moved into the
- * chart would be a second, quieter add.
+ * chart would be a second, quieter add. What the press was refused with is on
+ * each shell's own foot, above the button.
  */
 function AddNodeFields({ form }: { form: AddForm }) {
   const noun = form.kind === "unit" ? "unit" : "seat";
@@ -299,7 +300,7 @@ function AddNodeFields({ form }: { form: AddForm }) {
         message={
           form.missingParent
             ? "That unit is no longer in the draft, so nothing can be added to it."
-            : form.refusal
+            : null
         }
       />
       <SegmentedControl<AddKind>
@@ -457,14 +458,17 @@ export function AddNodeGhost({ parent, kind, onClose }: AddProps) {
           {label}
         </p>
         <AddNodeFields form={form} />
-        <div className="row bchart-add-foot">
-          <span className="spacer" />
-          <Button variant="ghost" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="primary" type="submit" disabled={form.blocked}>
-            {form.action}
-          </Button>
+        <div className="col gap-3 bchart-add-foot">
+          <Refusal message={form.refusal} />
+          <div className="row">
+            <span className="spacer" />
+            <Button variant="ghost" onClick={onClose}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" disabled={form.blocked}>
+              {form.action}
+            </Button>
+          </div>
         </div>
       </form>
     </Popover>
@@ -509,6 +513,7 @@ export function AddNodeDialog({ parent, kind, onClose }: AddProps) {
           </Button>
         </>
       }
+      outcome={<Refusal message={form.refusal} />}
     >
       <AddNodeFields form={form} />
     </Modal>
