@@ -113,17 +113,10 @@ type Routed struct {
 	Bounded bool
 }
 
-// Recipient is an addressee, in any of the forms a third-party app can name one.
-//
-// SEVERAL forms rather than one, because a producer must not have to invent
-// what it does not know. [Service] tries them in order. An app's own account id
-// is none of them: whose account it is, its parser says, by the seat's handle.
+// Recipient is an addressee: a seat, by its handle. An app's own account id or an
+// address is none: whose it is, the parser says, and it knows by the seat's handle.
 type Recipient struct {
-	// Handle is the seat's own identity, when the producer knew it.
 	Handle string
-
-	// Email is a plus-address or a declared address.
-	Email string
 }
 
 // Valve is the shared per-seat notification rate limiter.
@@ -703,10 +696,12 @@ func nodeFault(ctx context.Context, errs []error) bool {
 // deliver resolves one recipient and wakes them, or records why not.
 func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, ev *events.Event,
 	trigger string, r Routed, paced bool) error {
-	party, ok := s.resolve(reg, r)
+	party, ok := Party{}, false
+	if reg != nil { // nil on a node that holds no company
+		party, ok = reg.ByHandle(r.To.Handle)
+	}
 	if !ok {
-		log.WarnContext(ctx, "notification_undeliverable", "source", r.Source,
-			"handle", r.To.Handle, "email", r.To.Email)
+		log.WarnContext(ctx, "notification_undeliverable", "source", r.Source, "handle", r.To.Handle)
 		s.skip(ctx, r.Source, r.To.Handle, ReasonNoSeat, nil)
 		return nil
 	}
@@ -814,7 +809,6 @@ func (s *Service) deliver(ctx context.Context, prompts Prompts, reg *Registry, e
 	out := types.ExternalNotification{
 		NotificationSource: r.Source,
 		SourceEventType:    r.EventType,
-		RecipientEmail:     r.To.Email,
 		Agent:              party.AgentID.String(),
 		Sender:             r.Sender,
 		SenderName:         senderName(reg, r.Inbound),
@@ -957,27 +951,6 @@ func (s *Service) held(ctx context.Context, ev *events.Event, r Routed, party Pa
 		return fmt.Errorf("notify: record %s's held wake: %w", party.Handle, err)
 	}
 	return nil
-}
-
-// resolve runs the recipient cascade.
-//
-// Handle, then email: a handle names a seat exactly, and an address is a guess
-// the handle did not need to make.
-func (s *Service) resolve(reg *Registry, r Routed) (Party, bool) {
-	if reg == nil {
-		return Party{}, false
-	}
-	if h := r.To.Handle; h != "" {
-		if p, ok := reg.ByHandle(h); ok {
-			return p, true
-		}
-	}
-	if e := r.To.Email; e != "" {
-		if p, ok := reg.ByEmail(e); ok {
-			return p, true
-		}
-	}
-	return Party{}, false
 }
 
 // errValveRefused is a paced wake the rate valve refused even once its window

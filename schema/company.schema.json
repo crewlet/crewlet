@@ -2961,7 +2961,7 @@
           "description": "Human seats: external account ids per surface."
         },
         "email": {
-          "description": "Seat email; plus-addressing derives from the handle.",
+          "description": "The address the seat's commits name as their author, and an agent's CREWLET_AGENT_EMAIL. Several seats may share one. Unset, or a ${VAR} reference, a commit names the seat's handle at code.identity_domain.",
           "type": [
             "string",
             "number",
