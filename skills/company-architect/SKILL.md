@@ -394,13 +394,11 @@ backend switched off is refused, because it reads as a working narrowing
 and narrows nothing.
 
 **Chat is a third axis on the same terms, and it is `chat.backend`.**
-`chatlet` (the engine is the chat system), `vendor` (a connection to an
-installed module that is a chat, such as Slack's), or `none`. Unset derives
-`vendor` when the company has such a connection and `chatlet` otherwise.
-Two of them are refused, and so is `chatlet` beside one: a person would
-reply in one place while the agents read the other, and no rule could say
-which thread was real. The value is `vendor` rather than a product name: it names a posture,
-a vendor's chat, whichever it is. On `chatlet`, the founder's
+`chatlet` (the default: the engine is the chat system), `none`, or the name of
+a connection to an installed module that people talk on, such as Slack's.
+Connecting one never makes it the company's chat: until it is named, an agent
+named in a message there answers there, and the units' rooms and everything
+an agent writes unasked stay on Chatlet. On `chatlet`, the founder's
 own policy lives in `chat.chatlet` — and `message_retention_days` is
 three-valued: leave it out for a year, write `0` to keep messages **for
 ever**, or 30..3650 for a horizon. (`inbox.retention_days`

@@ -1284,6 +1284,24 @@ test("Chatlet's settings say how long the company keeps messages, and change it"
           },
         ],
       },
+      settings: {
+        settings: [
+          {
+            key: "chat.backend",
+            group: "chat",
+            kind: "choice",
+            value: "chatlet",
+            default: "chatlet",
+            set: false,
+            off: false,
+            has_off: false,
+            choices: [
+              { value: "chatlet", title: "Chatlet" },
+              { value: "none", title: "None" },
+            ],
+          },
+        ],
+      },
     },
   );
   // THE ROW IS DRAWN AGAIN once the engine's answer lands, so it is found then.
@@ -1295,12 +1313,40 @@ test("Chatlet's settings say how long the company keeps messages, and change it"
   const row = screen.getByRole("row", { name: /Messages are kept for/ });
   expect(within(row).getByText("Changed from 365 days")).toBeTruthy();
   expect(within(row).getByRole("button", { name: "Change Messages are kept for" })).toBeTruthy();
+  const chat = screen.getByRole("row", { name: /Company chat/ });
+  expect(chat.textContent).toContain("Chatlet");
+  expect(within(chat).getByRole("button", { name: "Change Company chat" })).toBeTruthy();
 });
 
-test("a service the company runs none of says so, with no product to open", async () => {
-  mount(ADMIN, "doclet", { tracker: "worklet", knowledge: "none", chat: "chatlet", code: "none" });
-  expect(await screen.findByText("Nothing does this for your company")).toBeTruthy();
-  expect(screen.queryByRole("link", { name: /Open Confluence/ })).toBeNull();
+// NONE IS NO WAY OUT: whoever chose it finds the same row on the page of the service that
+// went. Mutation: draw the row only where the service is in use.
+test("a service the company runs none of says so, with the row that brings it back", async () => {
+  const none = { tracker: "none", knowledge: "none", chat: "none", code: "none" } as const;
+  for (const [page, key, label] of [
+    ["worklet", "tracker.backend", "Work tracker"],
+    ["doclet", "knowledge.backend", "Knowledge base"],
+    ["chat", "chat.backend", "Company chat"],
+  ] as const) {
+    const row = {
+      key,
+      group: key.split(".")[0],
+      kind: "choice",
+      value: "none",
+      default: "own",
+      set: true,
+      off: false,
+      has_off: false,
+      choices: [
+        { value: "own", title: "Its own" },
+        { value: "none", title: "None" },
+      ],
+    };
+    mount(ADMIN, page, none, undefined, undefined, { settings: { settings: [row] } });
+    expect(await screen.findByText("Nothing does this for your company"), page).toBeTruthy();
+    expect(await screen.findByRole("button", { name: `Change ${label}` }), page).toBeTruthy();
+    expect(screen.queryByRole("link", { name: /Open Confluence/ })).toBeNull();
+    cleanup();
+  }
 });
 
 // UNTIL THE ENGINE HAS SAID, nothing is guessed: a node running no company
