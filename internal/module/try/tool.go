@@ -172,7 +172,7 @@ func (a *app) Send(ctx context.Context, _ string, r *module.Request, to call.For
 	if err != nil {
 		return nil, err
 	}
-	return a.caller.Recorded(ctx, r, to, &http.Response{StatusCode: said.status, Header: said.header, Body: io.NopCloser(bytes.NewReader(said.body))})
+	return a.caller.SendRecorded(ctx, r, to, &http.Response{StatusCode: said.status, Header: said.header, Body: io.NopCloser(bytes.NewReader(said.body))})
 }
 
 // Plan is what a node plans of the tool, but for the company's caps of money.

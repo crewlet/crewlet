@@ -305,7 +305,7 @@ func TestOnlyTheCommandAnswersFromARecording(t *testing.T) {
 	root := sourcetree.Root(t)
 	of := map[*regexp.Regexp]string{
 		regexp.MustCompile(`"github\.com/crewlet/crewlet/internal/module/try"`): "cmd/crewlet/",
-		regexp.MustCompile(`\.(Pass|Make)?Recorded\(ctx, r, `):                  "internal/module/try/",
+		regexp.MustCompile(`\.(Send|Pass|Make)Recorded\b`):                      "internal/module/try/",
 	}
 	seen := map[string]bool{}
 	err := sourcetree.Walk(root, func(path string, d fs.DirEntry, err error) error {
