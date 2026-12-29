@@ -12,8 +12,15 @@ import { renderMarkdown } from "~/lib/markdown.ts";
 import { fmtCivilDay, listed as joined } from "~/lib/format.ts";
 import type { ActivatedRevision } from "~/lib/nodeStanding.ts";
 import { newer } from "./modules.ts";
-import { Asks, asksNothing, Managed } from "./parts.tsx";
+import { Asks, asksNothing } from "./Asks.tsx";
+import { Managed } from "./parts.tsx";
 import { Nodes } from "./Nodes.tsx";
+
+/** An install made here: the version, and the change that named it. */
+export interface Saved {
+  digest: string;
+  write: ActivatedRevision;
+}
 
 export function ModulePage({
   installed,
@@ -22,6 +29,7 @@ export function ModulePage({
   held,
   managedBy,
   saved,
+  onReady,
   onInstall,
   onRemove,
 }: {
@@ -34,7 +42,9 @@ export function ModulePage({
   /** Who manages the settings instead, or null. */
   managedBy: readonly string[] | null;
   /** The install made on this page, until it is left. */
-  saved: ActivatedRevision | null;
+  saved: Saved | null;
+  /** A node has it now. */
+  onReady: () => void;
   onInstall: () => void;
   onRemove: () => void;
 }) {
@@ -44,7 +54,9 @@ export function ModulePage({
   const version = installed ?? newest;
   const listed = offered && newest && newest.digest === version?.digest ? newest : null;
   const tooNew = !installed && offered && !newest;
-  const next = installed ? update : newest;
+  // ON ITS WAY ALREADY, whatever this node still has: it is not offered again.
+  const arriving = saved !== null && saved.digest !== installed?.digest;
+  const next = arriving ? null : installed ? update : newest;
   const facts: [string, React.ReactNode][] = [];
   if (version) {
     facts.push([
@@ -112,7 +124,7 @@ export function ModulePage({
           update={installed !== undefined}
         />
       )}
-      {saved && <Nodes write={saved} />}
+      {saved && <Nodes write={saved.write} onReady={onReady} />}
       <div className="int-module">
         <div className="prose md">{renderMarkdown(shown.readme, { headingsFrom: 3 })}</div>
         <DescriptionList className="int-module-facts" items={facts} />

@@ -1958,7 +1958,7 @@ modules:
 
 Two ways write an entry for you, each after showing what the module asks for:
 
-- **In the dashboard**, an administrator opens **Company › Integrations › Add integration**, picks a module from the store and confirms. **Add one from an address or a file**, below the list, is for a module the store doesn't have. The module's page shows its README, what it may do and which nodes have it, and is where it is updated or removed. An update asks again only for something the module can newly do or reach.
+- **In the dashboard**, an administrator opens **Company › Integrations › Add integration**, picks a module from the store and confirms. The question has a line for each kind of thing the module asks for, and each opens to all of it. **Add one from an address or a file**, below the list, is for a module the store doesn't have. The module's page shows its README, what it may do and which nodes have it, and is where it is updated or removed. An update asks again only for something the module can newly do or reach.
 - **On the command line**, [`crewlet module add`](../reference/cli.md#crewlet-module-add).
 
 What there is to install comes from a signed list, the store, which each node reads from a container registry when somebody opens it and keeps for an hour. The list names every package by its digest, so a changed list or package is refused. [`modules.store`](#tier-a) in a node's own configuration names a copy of the list, or `none`.

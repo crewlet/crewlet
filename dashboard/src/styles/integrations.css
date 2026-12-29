@@ -802,6 +802,7 @@ a.int-product-name:hover {
 .int-module {
   display: flex;
   flex-wrap: wrap-reverse;
+  align-items: start;
   gap: var(--spacing-5) var(--spacing-7);
 }
 .int-module > .prose {
@@ -821,11 +822,9 @@ a.int-product-name:hover {
 .int-dialog > button {
   align-self: flex-start;
 }
-:where(.int-dialog, .int-asks, .int-asks-product, .int-found, .int-reworded, .int-nodes)
-  :where(p, h3, h4) {
+:where(.int-dialog, .int-asks, .int-found, .int-reworded, .int-nodes) :where(p, h3, h4) {
   margin: 0;
 }
-.int-asks,
 .int-reworded,
 .int-nodes {
   display: flex;
@@ -835,29 +834,59 @@ a.int-product-name:hover {
   padding: 0;
   list-style: none;
 }
-.int-asks-row {
-  display: flex;
-  gap: var(--spacing-3);
+/* WHAT A MODULE ASKS FOR: a line each, as the text it is in and wrapped, since what it
+   says is agreed to and a cut line says less. */
+.int-asks,
+.int-asks-all,
+.int-asks-names {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
-.int-asks-row > svg {
-  flex: none;
-  margin-top: var(--spacing-1);
-  color: var(--color-text-secondary);
-}
-.int-asks-row > div {
+.int-asks,
+.int-asks-names {
   display: flex;
   flex-direction: column;
+}
+.int-asks-names {
   gap: var(--spacing-1);
+}
+.int-asks-all {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr));
+  gap: var(--spacing-1) var(--spacing-3);
+}
+.int-asks,
+.int-asks-all > li,
+.int-asks-names > li {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.int-asks-all,
-.int-asks-product {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-4);
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__trigger {
+  align-items: flex-start;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-sm);
 }
-.int-asks-title,
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__title {
+  white-space: normal;
+}
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__bar .crewlet-disclosure__chevron,
+.int-asks-line > svg {
+  flex: none;
+  margin-top: 0.2em;
+}
+.int-asks-line {
+  display: flex;
+  gap: var(--spacing-2);
+}
+.int-asks-line > svg,
+.int-asks-brief {
+  color: var(--color-text-secondary);
+}
+/* What a line opens to stands under its words. */
+.int-asks > li > .crewlet-disclosure > .crewlet-disclosure__panel {
+  padding-inline-start: calc(var(--spacing-2) * 2 + var(--spacing-1) + 2rem);
+}
 .int-found-name {
   font-size: inherit;
   font-weight: var(--font-weight-semibold);
