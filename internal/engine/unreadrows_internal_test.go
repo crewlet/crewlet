@@ -749,3 +749,32 @@ func TestAStartBesideARowThatCantBeReadStillStopsEmailForWhatItNamed(t *testing.
 		t.Fatalf("started again beside a row that can't be read, the node stops nothing for a record that it had named: %+v", stop)
 	}
 }
+
+// WHAT A NODE READ AFTER ITS ROW WENT BAD NOBODY ELSE KNOWS, so a loss of that alone stops no email until its row reads again, and
+// then within two beats. Decided so: held until then, the whole company's email would wait on that one row, for good where its
+// node is gone. A row that reads leaves the same open for a heartbeat.
+//
+// Mutation: hand the look the row as an error, which holds every email.
+func TestEmailGoesOnOverALossThatNoRowNamesUntilOneDoes(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNodeOf(t, emailSettingsDoc(50))
+	b := benchOf(t, e)
+	b.goesOn(1)
+	b.reads("node-b", b.here())
+	b.beat(true)
+	b.loses()
+	unreadRow(t, e.backends, "node-b", true)
+	for n := 2; n <= 4; n++ {
+		b.beat(true)
+		if !b.takes(n) || b.stop().By != "" {
+			t.Fatalf("over a loss that no row names, email %d is refused over %v, stopped by %+v", n, b.refused, b.stop())
+		}
+	}
+	b.reads("node-b", coord.DomainPosition{Seq: b.lost.Seq, Generation: b.lost.Generation, StreamCreatedAt: b.lost.StreamCreatedAt,
+		CheckpointStoredAt: b.lost.StoredAt})
+	b.beat(true)
+	b.beat(true)
+	if stop := b.stop(); stop.By != engineActor {
+		t.Fatalf("two beats after the row that names the loss reads again email is stopped by %+v", stop)
+	}
+}
