@@ -2063,7 +2063,7 @@ var table = []rule{
 			"Do what the details say.",
 		fires: func(r Reading) (string, bool) {
 			if r.EmailShutFor > EmailNotTakenAlarm {
-				return fmt.Sprintf("for %s no server has taken everybody's email for the agents, though email is on. %s",
+				return fmt.Sprintf("emails to the agents have been turned away for %s, though email is on. %s",
 					spoken(r.EmailShutFor), r.EmailShutWhy), r.EmailLockOpen == ""
 			}
 			return fmt.Sprintf("this mail server has turned %d connection(s) away for %s, since nobody can tell whose they are. %s",
@@ -2071,12 +2071,11 @@ var table = []rule{
 		},
 		remedy: "Nobody has lost an email yet: other mail servers keep it and come again, for a day or more, " +
 			"before they tell its writer that it didn't arrive. `crewlet email status` says what each test of " +
-			"each server found and what to do about it. Where strangers have all the room that a server has " +
-			"for them, `ss -tn 'sport = :25'` on it lists the addresses that they come from. Where it is " +
-			"hidden who connects nobody can tell who sent an email, so none is taken: have the load balancer " +
-			"or the router hand connections on with the address they came from. One that can't do that has to " +
-			"say it in the PROXY protocol, and its address has to stand in the server's " +
-			"`mail.trusted_proxies`: turn on whichever of the two is missing (see docs/concepts/email.md).",
+			"each server found and what to do about it. Where it is hidden who connects nobody can tell who " +
+			"sent an email, so none is taken: have the load balancer or the router hand connections on with " +
+			"the address they came from. One that can't do that has to say it in the PROXY protocol, and " +
+			"its address has to stand in the server's `mail.trusted_proxies`: turn on whichever of the two " +
+			"is missing (see docs/concepts/email.md).",
 	},
 	{
 		// What got past is the kernel's fault or somebody's who changed this machine, and
