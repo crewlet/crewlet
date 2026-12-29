@@ -79,6 +79,7 @@ import { EntryMark } from "./EntryMark.tsx";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import { heldSurface, type HeldSurface } from "../SetupForm.tsx";
 import { SUBJECT_NOUN } from "~/lib/listNouns.ts";
+import { marked } from "~/ui/Problems.tsx";
 import "~/styles/integrations.css";
 
 // THE TONE VOCABULARY IS uilet's NOW. This screen used to declare its own
@@ -1536,11 +1537,15 @@ function PassDetail({
             {findings.map((finding, at) => (
               <li key={`${finding.kind}:${finding.subject ?? ""}:${at}`} className="col gap-1">
                 <span className="int-note-problem">
-                  {finding.detail ||
-                    `${finding.kind.replace(/_/g, " ")}${finding.subject ? `: ${finding.subject}` : ""}`}
+                  {marked(
+                    finding.detail ||
+                      `${finding.kind.replace(/_/g, " ")}${finding.subject ? `: ${finding.subject}` : ""}`,
+                  )}
                 </span>
                 <FindingSubjects subjects={finding.subjects ?? []} />
-                {finding.remedy && <span className="int-note-remedy">{finding.remedy}</span>}
+                {finding.remedy && (
+                  <span className="int-note-remedy">{marked(finding.remedy)}</span>
+                )}
               </li>
             ))}
           </ul>
@@ -1784,15 +1789,17 @@ export function IntegrationPeek({ kind }: { kind: string }) {
                           {present.length > 1 && <span className="t-caption">{surface}</span>}
                         </span>
                         <span className="int-note-problem">
-                          {finding.detail ||
-                            `${finding.kind.replace(/_/g, " ")}${finding.subject ? `: ${finding.subject}` : ""}`}
+                          {marked(
+                            finding.detail ||
+                              `${finding.kind.replace(/_/g, " ")}${finding.subject ? `: ${finding.subject}` : ""}`,
+                          )}
                         </span>
                         <FindingSubjects
                           subjects={finding.subjects ?? []}
                           omitted={finding.subjects_omitted}
                         />
                         {finding.remedy && (
-                          <span className="int-note-remedy">{finding.remedy}</span>
+                          <span className="int-note-remedy">{marked(finding.remedy)}</span>
                         )}
                       </li>
                     ))}

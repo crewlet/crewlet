@@ -981,11 +981,13 @@ you accept, and the check names each thing that is lost:
 |---|---|
 | A role that the company needs | `-without-roles` |
 | A copy of a stream, or all of the company's data, and it is down | `-without-copies` |
+| Records of a state log that [it had read and the log doesn't hold](retention.md#a-log-that-ends-before-what-this-node-had-read), and it is down | `-without-copies` |
 
 A role is given up by its name: another that only this node has later is asked for again.
-Copies are given up only for as long as the node is down. Of one that runs none is ever
-lost, since whatever only it has is given to others first. What can't be, such as a stream
-that no other server has room for, holds the removal up. To go without it,
+Copies and records are given up only for as long as the node is down. Of one that runs none
+is ever lost, since whatever only it has is given to others first. What can't be, such as a
+stream that no other server has room for, holds the removal up, and so do records that the
+node had read and a log doesn't hold, until you re-anchor that log on it. To go without it,
 [stop the node](#stopping-a-node-and-starting-it-again) with `-force`, and then remove it
 `-without-copies`.
 
@@ -1022,7 +1024,10 @@ so once more as it joins: it starts over by itself, for up to three minutes.
 **A removal that waits for something** says what, at each step: a server without room, a
 broker that couldn't spare the node because another went down since, or that no other node
 has all of the company's data yet, as in the middle of an upgrade that adds a state log
-([Who can donate to whom](#who-can-donate-to-whom)). After half an hour without a step forward,
+([Who can donate to whom](#who-can-donate-to-whom)), or while the others wait for a log to
+be re-anchored on them. Where all of them do, and the node is down, nobody sees to its
+removal, and nothing but the answer to your request says so: re-anchor what one of them asks
+about, and it goes on. After half an hour without a step forward,
 [`node_removal_waits`](../reference/alarms.md#every-alarm) is raised. A node that hangs gives its
 copies away as long as its broker runs, and then has to be ended on its machine.
 

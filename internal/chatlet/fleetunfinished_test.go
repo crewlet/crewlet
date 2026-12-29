@@ -1,6 +1,8 @@
 package chatlet_test
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
@@ -473,4 +475,105 @@ func TestAnOwnGenerationIsNotOpenedAgainOverOtherRows(t *testing.T) {
 		w.fails("a holds %v, want room-3 still in it", a.rooms())
 	}
 	w.agrees()
+}
+
+// refusesTx is rows that take no transaction.
+type refusesTx struct{ statelog.Estate }
+
+func (refusesTx) Tx(context.Context, func(*sql.Tx) error) error { return errDied }
+
+// AN ANSWER ABOUT LOST RECORDS THAT STOPPED HALFWAY IS FINISHED BY THE SAME ANSWER, under the number its record has. Its
+// rows are the very ones that the record names and the log goes on from them, so nothing about them says that a database
+// was replaced. ONE THAT WENT ON IN AN OPEN GENERATION and opened the next over it is finished the same way. What the loss
+// needs is done each time, since nobody knows here whether it still stands.
+//
+// Mutations: finish it and leave out what the loss needs; refuse rows below this node's own record before asking what they had read; finish it over any rows; finish it
+// with no flag.
+func TestAnAnswerThatStoppedHalfwayIsFinished(t *testing.T) {
+	t.Parallel()
+	faults := map[string]func(*statelog.ReanchorDeps){
+		"its consumer isn't moved":     func(d *statelog.ReanchorDeps) { d.Consumer = fleetReset{dies: true} },
+		"its transaction doesn't land": func(d *statelog.ReanchorDeps) { d.DB = refusesTx{d.DB} },
+	}
+	for fault, faulty := range faults {
+		for name, open := range map[string]bool{"on a log nobody re-anchored": false, "in an open generation": true} {
+			t.Run(name+", "+fault, func(t *testing.T) {
+				t.Parallel()
+				w := newFleetWorld(t, "a")
+				a := w.nodes[0]
+				a.opensRoom(1)
+				a.sync()
+				want, gen := statelog.ReanchorLost, uint32(1)
+				if open {
+					a.opensRoom(2)
+					a.sync()
+				}
+				kept := a.copied()
+				if ends := len(w.log.recs); open {
+					w.again(1)
+					a.goesOn(false)
+					want, gen, ends = statelog.ReanchorReplaced, 2, len(w.log.recs)
+					a.opensRoom(3)
+					a.sync()
+					w.again(ends)
+				} else {
+					a.opensRoom(2)
+					a.sync()
+					w.again(ends)
+				}
+				a.replaced(kept)
+				a.staysOutUnasked("discard flag")
+
+				losses := 0
+				needs := func(d *statelog.ReanchorDeps) {
+					d.BeforeLoss = func(context.Context) error { losses++; return nil }
+				}
+				a.faulty = func(d *statelog.ReanchorDeps) { needs(d); faulty(d) }
+				if _, err := a.reanchorsAs(false, false, true); !errors.Is(err, errDied) {
+					w.fails("a's answer ends in %v, want it stopped after its record", err)
+				}
+				a.faulty = needs
+				opened := len(w.opened)
+				a.build()
+				a.sync()
+				a.staysOutUnasked("discard flag")
+				plan, err := a.reanchorsAs(false, false, true)
+				if err != nil || plan.Case != want || plan.Generation != gen || len(w.opened) != opened || plan.ReadBefore == nil {
+					w.fails("given again it is %+v (%v) and opens %d generations more, want case %s in %d", plan, err,
+						len(w.opened)-opened, want, gen)
+				}
+				if losses != 2 {
+					w.fails("what the loss needs was done %d times, want it at each of the two", losses)
+				}
+				if a.sync(); !a.up() || a.stands().gen != gen || a.opensAgain() {
+					w.fails("a is up %v at %+v, want it in generation %d for good", a.up(), a.stands(), gen)
+				}
+			})
+		}
+	}
+}
+
+// OTHER ROWS THAN THE RECORD NAMES are another database's: where an older copy came in between, they go on into the generation
+// the record opened, as those of any replaced database do, and nothing is finished as the answer it was.
+func TestAnOlderCopyGoesOnIntoWhatTheAnswerOpened(t *testing.T) {
+	t.Parallel()
+	w := newFleetWorld(t, "a")
+	a := w.nodes[0]
+	a.opensRoom(1)
+	a.sync()
+	older := a.copied()
+	a.opensRoom(2)
+	a.sync()
+	kept, ends := a.copied(), len(w.log.recs)
+	a.opensRoom(3)
+	a.sync()
+	w.again(ends)
+	a.replaced(kept)
+	if _, err := a.reanchorsAs(false, true, true); !errors.Is(err, errDied) {
+		w.fails("a's answer ends in %v, want it stopped after its record", err)
+	}
+	a.replaced(older)
+	if plan, err := a.reanchorsAs(false, false, true); err != nil || plan.Case != statelog.ReanchorReplaced || plan.Generation != 1 || plan.Opens {
+		w.fails("over older rows a goes on as %+v (%v), want case %s in generation 1", plan, err, statelog.ReanchorReplaced)
+	}
 }

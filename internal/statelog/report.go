@@ -245,6 +245,10 @@ const (
 	// ([ErrLogDiverged]).
 	CauseLogDiverged IdentityCause = "log_diverged"
 
+	// CauseReadBefore — this node had read more of the log than its rows and the log now
+	// hold ([ErrReadBefore]).
+	CauseReadBefore IdentityCause = "read_before"
+
 	// CauseGenerationPassed — a peer re-anchored the log past this node's
 	// generation ([ErrGenerationPassed]).
 	CauseGenerationPassed IdentityCause = "generation_passed"
@@ -253,7 +257,7 @@ const (
 // IdentityCauses is every [IdentityCause] this build names.
 func IdentityCauses() []IdentityCause {
 	return []IdentityCause{CauseRecreated, CauseAheadOfLog, CauseLogDiverged,
-		CauseGenerationPassed}
+		CauseReadBefore, CauseGenerationPassed}
 }
 
 // Valid reports whether c is a cause this build names.
@@ -322,6 +326,9 @@ func (h Health) NotReady(now time.Time, stream string) *DomainRefusal {
 		}
 		if h.LogDiverged {
 			out.Causes = append(out.Causes, CauseLogDiverged)
+		}
+		if h.ReadBefore {
+			out.Causes = append(out.Causes, CauseReadBefore)
 		}
 		if h.GenerationPassed {
 			out.Causes = append(out.Causes, CauseGenerationPassed)

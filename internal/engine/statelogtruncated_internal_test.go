@@ -473,16 +473,19 @@ func (f *heldFleet) last() (uint32, int) {
 	return f.written[len(f.written)-1], len(f.written)
 }
 
-// A HEARTBEAT IN FLIGHT CANNOT PUT A REANCHORED NODE'S OLD GENERATION BACK.
-//
-// A beat reads the runners then writes this node's row, a reanchor publishes
-// the row once its transition commits, and the register keeps the LAST write.
-// A beat that read before the re-key and wrote after the reanchor's publish
-// would restore the old generation, which re-anchored peers would serve until
-// the next beat; so the publishes are serialized, and the last row written is
-// read after the reanchor.
-func TestAHeartbeatInFlightCannotPutAReanchoredNodesOldGenerationBack(t *testing.T) {
-	t.Parallel()
+// heldBeat is a node whose tracker log was built again, with a heartbeat that has read the old generation and is held at
+// the coordination store's write of its row, until fleet's release.
+type heldBeat struct {
+	e       *Engine
+	fleet   *heldFleet
+	running *runningLog
+	view    ReanchorView
+	gen     uint32
+	beat    chan struct{}
+}
+
+func holdsABeat(t *testing.T) heldBeat {
+	t.Helper()
 	b := testBootstrap(t)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))
@@ -524,9 +527,67 @@ func TestAHeartbeatInFlightCannotPutAReanchoredNodesOldGenerationBack(t *testing
 	go func() { defer close(beat); s.publishPositions(context.WithoutCancel(t.Context())) }()
 	select {
 	case <-fleet.blocked:
-	case <-time.After(20 * time.Second):
-		t.Fatal("no beat reached its write")
+	case <-beat:
+		t.Fatal("the beat ended and never reached its write")
 	}
+	return heldBeat{e: e, fleet: fleet, running: running, view: view, gen: gen, beat: beat}
+}
+
+// WHAT A NODE HAD READ IS KNOWN WITHOUT THE HEARTBEAT, which waits for as long as the store takes over its row: the
+// status, the report and the reanchor's own reading are answered meanwhile. Each asks for it, and an operator runs them
+// when the store is the thing that is slow.
+//
+// Mutation: read it under the lock that a beat holds.
+func TestAReanchorAndItsStatusDontWaitForAHeartbeatsWrite(t *testing.T) {
+	t.Parallel()
+	h := holdsABeat(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	answers := func(what string, ask func() error) {
+		t.Helper()
+		done := make(chan error, 1)
+		go func() { done <- ask() }()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("%s: %v", what, err)
+			}
+		case <-ctx.Done():
+			close(h.fleet.release)
+			t.Fatalf("%s waited for the heartbeat's write", what)
+		}
+	}
+	answers("the reanchor's status", func() error {
+		_, err := h.e.ReanchorStatus(ctx, h.running.spec.Name)
+		return err
+	})
+	answers("the retention report", func() error {
+		if _, runs := h.e.RetentionReport(ctx); !runs {
+			return errors.New("the node has no report on its logs")
+		}
+		return nil
+	})
+	answers("what the reanchor is decided from", func() error {
+		_, err := h.e.reanchorInputs(ctx, h.running)
+		return err
+	})
+	close(h.fleet.release)
+	<-h.beat
+}
+
+// A HEARTBEAT IN FLIGHT CANNOT PUT A REANCHORED NODE'S OLD GENERATION BACK.
+//
+// A beat reads the runners then writes this node's row, a reanchor publishes
+// the row once its transition commits, and the register keeps the LAST write.
+// A beat that read before the re-key and wrote after the reanchor's publish
+// would restore the old generation, which re-anchored peers would serve until
+// the next beat; so the publishes are serialized, and the last row written is
+// read after the reanchor.
+func TestAHeartbeatInFlightCannotPutAReanchoredNodesOldGenerationBack(t *testing.T) {
+	t.Parallel()
+	h := holdsABeat(t)
+	e, fleet, running, view, gen, beat := h.e, h.fleet, h.running, h.view, h.gen, h.beat
+	spec := running.spec
 
 	// THE REANCHOR, beside it.
 	done := make(chan error, 1)

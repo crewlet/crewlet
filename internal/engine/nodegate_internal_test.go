@@ -142,6 +142,7 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 				Seq:        targets[running.domain.Name()]}
 		}
 		shared.backups = []coord.BackupPoint{point}
+		s.publishPositions(t.Context()) // the register has this node's row too, as where a tick reads it
 		for _, running := range identity {
 			if err := trimLog(t.Context(), r, running, shared); err != nil {
 				t.Fatalf("the tick on %s: %v", running.domain.Name(), err)

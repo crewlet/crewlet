@@ -120,6 +120,8 @@ func (e *Engine) keepsNothing(ctx context.Context) error {
 		return &stillKeeps{what: "another server is still to be given its copy of " + words.Count(at.left, "stream", "streams")}
 	case alone != "":
 		return &stillKeeps{what: alone}
+	case n.answersFirst() != "":
+		return &stillKeeps{what: n.answersFirst()}
 	}
 	return nil
 }

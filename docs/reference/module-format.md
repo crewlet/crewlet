@@ -4,6 +4,8 @@ Every key of a module's file, `module.yaml`: what it holds, and what it is held 
 
 This is version 1 of the format. The engine reads the whole file when a module is packed, installed or loaded, and refuses one with anything wrong in it. It names each problem with its line, and a key it doesn't know is a problem.
 
+**Every version [Crewlet's store](https://github.com/crewlet/integrations/tree/main/store) lists is held to each change of the engine**: before the change is merged, its checks read the version and compile its program. No release of Crewlet reads modules yet, so the format can still change on purpose. A version that both engines read is then listed first, and the old one leaves the list.
+
 ## How the file is written
 
 - **One YAML document**, at most 256 KiB, without anchors or aliases.
@@ -77,7 +79,7 @@ A test of one path takes one of `not`, `has` and `present`, and no two.
 
 ### Words for people
 
-Where a table says *words*, the text may name what is on the vendor's screen as `**API keys**` or `**Settings > API keys**`, and link with `[words](https://…)`. Nothing else is markup. It may name an open answer of the form, such as `{company.account}`. A *sentence* is plain text on one line.
+Where a table says *words*, the text may name what is on the vendor's screen as `**API keys**` or `**Settings > API keys**`, and link with `[words](https://…)`. Nothing else is markup. It may name an open answer of the form, such as `{company.account}`, inside a name in bold too; until that is answered, a person reads the setting's `example`, or what the setting is called. What a program says of the company or an agent, and what to do about it, may name what is on the screen in bold and nothing else. A *sentence* is plain text on one line.
 
 ## The definition
 

@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -137,6 +139,11 @@ func TestANodeThatWroteOnAnEmptyBrokerKeepsItsRows(t *testing.T) {
 	fresh := d.b
 	fresh.Stream.StoreDir = filepath.Join(brokertest.TempDir(t), "empty")
 	losesItsRows(t, &d.b)
+	for _, file := range []string{"", "-wal"} { // AND WHAT IT KNOWS ITSELF, or it asks for the records that it had read
+		if err := os.Remove(d.b.Store.Path + file); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("lose B's own database: %v", err)
+		}
+	}
 	eb, backB := bootNode(t, &fresh, d.cfg)
 	waitUntil(t, 20*time.Second, "B to admit seats", hydrated(t, eb))
 	at := time.Now().UTC()

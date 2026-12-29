@@ -21,6 +21,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/module"
 	moduleasks "github.com/crewlet/crewlet/internal/module/asks"
+	modulehost "github.com/crewlet/crewlet/internal/module/host"
 	"github.com/crewlet/crewlet/internal/module/pack"
 	"github.com/crewlet/crewlet/internal/module/registry"
 	"github.com/crewlet/crewlet/internal/module/storeindex"
@@ -655,6 +656,17 @@ func fetchable(ctx context.Context, from publisher, r registry.Reference) error 
 	return nil
 }
 
+// uncheckedNote tells a registry that is away from an engine that refuses a module.
+const uncheckedNote = "A version that could not be fetched was not checked, which says nothing of this engine: run it again."
+
+// refusedOrder is what to do about a listed version this engine refuses. A company
+// may run it today, and its nodes would refuse it once they run this engine.
+const refusedOrder = `A company that runs a refused version could not run it on this engine.
+If a change to the engine is why, and it is meant to be, land it in this order:
+  1. publish a version of the module that the engine reads before and after the change, and list it
+  2. take the refused version off the store's list
+  3. merge the engine's change`
+
 // moduleStore builds the signed list of modules a store's folder names. Without
 // an address it only checks the folder, which needs no key: a pull request to a
 // store is checked by somebody who doesn't hold it.
@@ -669,8 +681,23 @@ func moduleStore(environ config.Source, args []string, stdout, stderr io.Writer)
 	if dir == "" || fs.NArg() > 0 {
 		return errors.New("name the folder with one file for each module, and the address to publish the list at")
 	}
+	// Programs are compiled in a folder of this run's own, never the one a node on
+	// this machine keeps its modules' in.
+	compiled, err := os.MkdirTemp("", "crewlet-store-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(compiled) }()
+	programs := modulehost.New(modulehost.Config{Dir: compiled})
+	defer programs.Close()
 	client := registry.New()
-	index, err := storeindex.Build(context.Background(), os.DirFS(dir), client, time.Now())
+	index, err := storeindex.Build(context.Background(), os.DirFS(dir), client, programs, time.Now())
+	if unfetched := (*storeindex.Unfetched)(nil); errors.As(err, &unfetched) {
+		err = fmt.Errorf("%w\n\n%s", err, uncheckedNote)
+	}
+	if refused := (*storeindex.Refusal)(nil); errors.As(err, &refused) {
+		err = fmt.Errorf("%w\n\n%s", err, refusedOrder)
+	}
 	if err != nil {
 		return err
 	}

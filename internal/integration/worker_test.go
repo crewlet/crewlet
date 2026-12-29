@@ -1014,35 +1014,42 @@ func TestAKindThisBuildDoesNotKnowIsLeftAlone(t *testing.T) {
 
 // THE DUTY IS RE-CLAIMED BEFORE EACH SURFACE, not sampled once per tick.
 //
-// The claim's TTL is a small multiple of the tick interval, and the sweep
-// makes network calls to every configured surface in turn — so a tick across
-// eight vendors outlives it easily, and a duty that lapsed mid-tick means a
-// second node is already reconciling the surfaces this one has not reached.
+// The claim's TTL covers one pass, and a sweep of more surfaces than are
+// visited at once waits for a place, so it outlives that easily: a duty that
+// lapsed mid-sweep means a second node is already reconciling the surfaces
+// this one has not reached.
 //
 // The re-claim sits past the not-due check, so a tick with nothing to do
 // makes none of them.
 func TestTheDutyIsReclaimedBeforeEachSurface(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	var claims int
-	// Held for the first two asks — the tick's own, and the first
-	// surface's — then lost, as a lapsed TTL looks from here.
-	claim := func(context.Context) (bool, error) {
-		claims++
-		return claims <= 2, nil
-	}
-	first := &fakeReconciler{kind: KindSSH}
-	second := &fakeReconciler{kind: "desk"}
+	// A CONNECTION IS A VISIT OF ITS OWN, and this build's own surfaces are one after another in
+	// one: each is a place the duty is claimed again.
+	for _, after := range []Kind{"desk", KindSSH} {
+		var claims int
+		// Held for the first two asks — the tick's own, and the first
+		// surface's — then lost, as a lapsed TTL looks from here.
+		claim := func(context.Context) (bool, error) {
+			claims++
+			return claims <= 2, nil
+		}
+		first, second := &fakeReconciler{kind: KindAtlassian}, &fakeReconciler{kind: after}
+		regs := []Registration{{Reconciler: first}}
+		if after.Valid() {
+			regs = append(regs, Registration{Reconciler: second})
+		}
+		w := at(t, now, newStore(), claim, regs...)
+		if !after.Valid() {
+			w.connections = func([]State) []Registration { return []Registration{{Reconciler: second, Module: "desk"}} }
+		}
+		w.Tick(context.Background())
 
-	w := at(t, now, newStore(), claim, Registration{Reconciler: first})
-	w.connections = func([]State) []Registration { return []Registration{{Reconciler: second, Module: "desk"}} }
-	w.Tick(context.Background())
-
-	if first.count() != 1 {
-		t.Errorf("the first surface ran %d times, want 1", first.count())
-	}
-	if second.count() != 0 {
-		t.Errorf("the second surface ran after the duty was lost: %d passes",
-			second.count())
+		if first.count() != 1 {
+			t.Errorf("before %s the first surface ran %d times, want 1", after, first.count())
+		}
+		if second.count() != 0 {
+			t.Errorf("%s ran after the duty was lost: %d passes", after, second.count())
+		}
 	}
 }
 

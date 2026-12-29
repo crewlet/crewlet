@@ -234,10 +234,11 @@ the rest.
 
 Every target runs the command [`ci.yml`](.github/workflows/ci.yml) runs, with
 the same flags, `make bench` excepted, which has no CI job (see
-[Benchmarks](#benchmarks)). The two test jobs call `make` directly. For every
-other job nothing asserts the two have not drifted, so a convenience target that
-quietly loses `-race` would report a pass CI does not honour. Change a target
-and its `ci.yml` step together, and read both. `make check` is:
+[Benchmarks](#benchmarks)). The two test jobs and `listed modules` call `make`
+directly. For every other job nothing asserts the two have not drifted, so a
+convenience target that quietly loses `-race` would report a pass CI does not
+honour. Change a target and its `ci.yml` step together, and read both.
+`make check` is:
 
 ```bash
 files="$(go run ./internal/sourcetree/gofiles)" && gofmt -l $files  # formatting — prints the files that need it
@@ -256,6 +257,7 @@ scripts/playwright-tree_test.sh  # the Playwright tree's recipe's own suite (pla
 go vet ./...
 golangci-lint run        # what CI's lint job runs
 go build ./...
+make listed-modules  # this engine still runs every module version Crewlet's store lists (the one gate that needs the network each time: without it, it fails and says that nothing was checked)
 make git         # the pinned gits, built once a machine (both test targets need it)
 make chromium    # the pinned Chromiums, fetched once a machine (both test targets and test-gates need them)
 make node        # the floor Node with its npm, fetched once a machine (both test targets need it)
