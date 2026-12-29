@@ -22,10 +22,10 @@ const (
 	ShareNew Share = "new"
 )
 
-// shares is how much of a limit each one is, the largest first, and which emails use it up: those from
-// or to such a writer, of such a kind, and whether he was new. EVERYBODY WHO ASKS CAN SAY THESE THREE,
-// also of a place that is held and of an email that isn't in the book yet, so ONE MORE IS ONE MORE LINE:
-// what is received, sent, stored and held for an answer counts in every share it has and is held to each.
+// shares is how much of a limit each one is, the largest first, and which emails use it up: by who writes
+// or gets them, by their kind, and by whether he was new. A place that is held and an email that isn't in
+// the book yet say no more of themselves, so ONE MORE THAT GOES BY THESE THREE IS ONE MORE LINE: what is
+// received, sent, stored and held for an answer counts in every share it has and is held to each.
 //
 // Strangers write from as many addresses as they like, so half is out of their reach. An agent answers
 // by itself, and nobody at the company knows whom it has answered: so a quarter is out of every
