@@ -105,7 +105,7 @@ func TestTheInvitationAndResetCommandsReachTheirRoutes(t *testing.T) {
 
 // THE CLI SAYS WHO SENDS AN INVITATION'S LINK, from the answer: the node's
 // mail hook where it took the mail, else the issuer, told why a hook could
-// not take it; never "Crewlet doesn't send email" beside a link it mailed.
+// not take it; never "Crewlet doesn't email this link" beside a link it mailed.
 func TestAnInvitationsNoteSaysWhoSendsTheLink(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -113,11 +113,11 @@ func TestAnInvitationsNoteSaysWhoSendsTheLink(t *testing.T) {
 		says   []string
 		never  string
 	}{
-		"mailed": {map[string]any{"mail": "queued"}, []string{"by mail"}, "doesn't send email"},
+		"mailed": {map[string]any{"mail": "queued"}, []string{"by mail"}, "doesn't email this link"},
 		"not mailed": {map[string]any{"mail": "not_queued", "mail_detail": "Too many mails are waiting to be sent."},
 			[]string{"could not be mailed (Too many mails are waiting to be sent)", "send it to them yourself"},
-			"doesn't send email"},
-		"platform mail off": {map[string]any{}, []string{"Crewlet doesn't send email"}, "by mail"},
+			"doesn't email this link"},
+		"platform mail off": {map[string]any{}, []string{"Crewlet doesn't email this link"}, "by mail"},
 	} {
 		got := inviteMailNote(c.answer)
 		for _, want := range c.says {

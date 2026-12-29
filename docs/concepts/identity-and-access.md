@@ -828,9 +828,10 @@ invitation takes the sealed copy with it.
 An invitation with no verifier is **redeemable by nobody**: admitting it on its
 id would admit exactly what the secret closes.
 
-**The engine never sends mail.** `crewlet iam invite` and `POST
-/iam/invitations` hand the inviter the URL; delivery is theirs. A person whose
-seat has a contact identity can also be sent it over the company's chat
+**The engine doesn't email the link itself.** `crewlet iam invite` and `POST
+/iam/invitations` hand the inviter the URL; delivery is theirs, or that of the
+[mail hook](../guides/platform-mail.md) where the deployment runs one. A person
+whose seat has a contact identity can also be sent it over the company's chat
 surface.
 
 **It stays redeemable for one week**, the security horizon: the link is a bearer

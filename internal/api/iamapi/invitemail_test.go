@@ -70,7 +70,7 @@ func TestAnIssuedInvitationIsHandedToTheMailHook(t *testing.T) {
 	if got.body["mail"] != "queued" || got.body["mail_detail"] != nil {
 		t.Errorf("the answer says mail %v (%v), want queued", got.body["mail"], got.body["mail_detail"])
 	}
-	if detail, _ := got.body["detail"].(string); strings.Contains(detail, "doesn't send email") {
+	if detail, _ := got.body["detail"].(string); strings.Contains(detail, "doesn't email this link") {
 		t.Errorf("the answer says %q while the link was mailed", detail)
 	}
 }
@@ -147,7 +147,7 @@ func TestWithPlatformMailOffTheLinkIsTheIssuersToSend(t *testing.T) {
 	if _, said := got.body["mail"]; said {
 		t.Errorf("an answer with platform mail off speaks of mail: %v", got.body)
 	}
-	if detail, _ := got.body["detail"].(string); !strings.Contains(detail, "doesn't send email") {
+	if detail, _ := got.body["detail"].(string); !strings.Contains(detail, "doesn't email this link") {
 		t.Errorf("detail = %q, want the issuer told to send the link", detail)
 	}
 }

@@ -1667,7 +1667,7 @@ platform_mail:            # optional: the mail hook an invitation's link is
                           #   mailed through. See the Platform Mail guide
   url: http://mail-hook.example.internal/v1/mail
                           # the hook's mail route, http or https. Unset, the
-                          #   engine sends no mail
+                          #   engine mails no such link
   key_id: 6f1c0a9e2b7d4c3a8e5f1b2c3d4e5f60
                           # the id the hook knows key by (16..64 of a-z 0-9)
   key: "${CREWLET_MAIL_HOOK_KEY}"

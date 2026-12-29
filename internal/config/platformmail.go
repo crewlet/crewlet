@@ -12,9 +12,9 @@ import (
 
 // PlatformMail is the mail hook this node hands the engine's own mail to
 // (ADR-0189, internal/platformmail): an invitation's link, sent to the person
-// invited, by a service the operator runs. Unset is off: the engine sends no
-// mail, and every link is shown to the person who made it. Tier A because the
-// key is the node's credential at the hook.
+// invited, by a service the operator runs. Unset is off: the engine mails nobody
+// a link, and each is shown to the person who made it. Tier A because the key is
+// the node's credential at the hook.
 type PlatformMail struct {
 	// URL is the hook's mail route.
 	URL string `yaml:"url,omitempty" json:"url,omitempty" js:"maxlen=2048" desc:"The mail hook's mail route, an http or https URL (http://mail-hook.example.internal/v1/mail). Each request carries a link that signs a person in, so plain http belongs only on a network nobody else can read. Unset turns platform mail off."`
