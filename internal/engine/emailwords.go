@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -18,10 +19,10 @@ import (
 //   - AS IT BEGINS, and as its run goes on after a wait, the book is asked ([Engine.wordsThere]).
 //   - WHILE IT WORKS, the tool that shows it their email has its row say so first ([Engine.holdWords]).
 //
-// WHERE THE BOOK CAN'T BE READ THE TURN DOESN'T BEGIN, and what woke it comes again. Nearly all that such a turn does
-// hands something on, the news it has for a colleague first of all: run now, each of those would be refused, for the
-// price of a turn. And to say that nobody can tell whose words it has ([types.WordsUntold]) would stay with clean
-// work for good.
+// WHERE THE BOOK CAN'T BE READ THE TURN DOESN'T BEGIN: what woke it comes again as anything does that a node failed, and
+// a seat that a meet's call started leaves the meet, since that start is spent. Nearly all that such a turn does hands
+// something on, the news for a colleague first of all, so run now it would be refused each of those, for the price of a
+// turn. And to say that nobody can tell whose words it has ([types.WordsUntold]) would stay with clean work for good.
 
 // wordsThere puts the words of the outsider who has written in run's conversation with run's work
 // ([sandbox.PendingRun.AddWords]). came is false where run has them already, works for that outsider, or is about no
@@ -34,24 +35,28 @@ func (e *Engine) wordsThere(ctx context.Context, run sandbox.PendingRun) (_ sand
 	}
 	book, err := e.allEmails()
 	if err != nil {
-		return run, false, theirsUnread(run, err)
+		return run, false, wordsUnread(run, err)
 	}
 	// AS THE WHOLE LOG HAS IT, since another server may have taken their email a moment ago. The newest page
 	// answers it: a conversation has one other side, so where one of these is an outsider's all are.
 	those, _, err := book.List(ctx, email.Filter{Thread: thread, Kinds: []email.Kind{email.KindMail}, States: email.LetIn, UpToDate: true})
 	switch {
 	case err != nil:
-		return run, false, theirsUnread(run, err)
+		return run, false, wordsUnread(run, err)
 	case !builtin.OutsiderWrote(those):
 		return run, false, nil
 	}
 	return with, true, nil
 }
 
-// theirsUnread is that nobody can tell now whether run has the words of somebody outside the company.
-func theirsUnread(run sandbox.PendingRun, err error) error {
-	return fmt.Errorf("engine: whether somebody outside the company has written in the email conversation that a turn of %s "+
-		"is about can't be read, and it doesn't work without that: %w", run.AgentHandle, err)
+// errWordsUnread marks a turn that waits because nobody can tell now whose words it has. IT IS THE NODE'S FAILURE
+// WHATEVER KEPT THEM FROM BEING READ ([nodesFailure]), a key of the emails that is gone among them: what woke the turn
+// had no part in it, so it is kept for a replay once its tries are spent.
+var errWordsUnread = errors.New("whether its work has the words of somebody outside the company can't be told")
+
+// wordsUnread is [errWordsUnread] of a turn of run's agent, for err.
+func wordsUnread(run sandbox.PendingRun, err error) error {
+	return fmt.Errorf("engine: a turn of %s waits, since %w: %w", run.AgentHandle, errWordsUnread, err)
 }
 
 // wordsSince is [Engine.wordsThere] for a run that goes on after a wait, in which another one can have worked its
