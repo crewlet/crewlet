@@ -278,8 +278,14 @@ func (s *served) pageGesture(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	page := written.Page
-	if page.ID == "" {
+	switch {
+	case page.ID == "":
 		page = detail.Page
+	case page.Version == 0:
+		// THE ID ALONE: another copy of this gesture landed and is not applied
+		// here yet. The container is the page's for good; its title may be what
+		// the gesture changes.
+		page.Container = detail.Page.Container
 	}
 	answerPage(w, key, page, written)
 }
@@ -322,11 +328,15 @@ func pageReceipt(page doclet.Page, written doclet.Written) map[string]any {
 		// nothing for this node to be behind on.
 		outcome = "applied"
 	}
-	return map[string]any{
-		"id": page.ID, "title": page.Title, "container": page.Container,
+	out := map[string]any{
+		"id": page.ID, "container": page.Container,
 		"revision": written.Revision, "outcome": string(outcome),
 		"position": positionOf(written.Outcome.Position),
 	}
+	if page.Title != "" {
+		out["title"] = page.Title
+	}
+	return out
 }
 
 // readPage is a page read before a decision is taken on it.
