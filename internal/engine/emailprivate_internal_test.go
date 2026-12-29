@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/emaildomain"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/statelog"
 )
 
@@ -441,7 +442,7 @@ func TestASystemsEmailIsAnsweredToNobody(t *testing.T) {
 
 // nobodyAnswers has the system called system, or where that is empty the site of maya's sign-up,
 // write from an address, and wants its email over once it was handed over, after so long, and
-// nothing written to it in three days.
+// nothing written to it in three days. What a site sent is handed over as that, which no other turn may see.
 //
 //fixedwait:bubble
 func nobodyAnswers(t *testing.T, system, address string, after time.Duration) {
@@ -454,6 +455,10 @@ func nobodyAnswers(t *testing.T, system, address string, after time.Duration) {
 		to = signUpAt(t, s.e, "maya", "tool.example.com")
 	}
 	id := s.writes(to, from(t, address), "Your code is 481516.")
+	holds := executorkeep.EmailOf(types.EmailConversation(id))
+	if system == "" {
+		holds = executorkeep.EmailOfSite
+	}
 	if after > 0 {
 		time.Sleep(after - time.Minute)
 		if woken, _ := s.since(); len(woken) > 0 {
@@ -461,9 +466,12 @@ func nobodyAnswers(t *testing.T, system, address string, after time.Duration) {
 		}
 		time.Sleep(time.Minute + emailEvery)
 	}
-	woken, _ := s.since()
+	woken, sent := s.since()
 	if len(woken) != 1 || woken[0].Email != id || !woken[0].AnswerBy.IsZero() || !woken[0].Who.Program() {
 		t.Fatalf("the email wakes %+v, want maya once, with nobody who waits", woken)
+	}
+	if sent[0].Emails != holds {
+		t.Errorf("its wake says that it holds %q, want %q", sent[0].Emails, holds)
 	}
 	time.Sleep(72 * time.Hour)
 	if again, _ := s.since(); len(again) > 0 {

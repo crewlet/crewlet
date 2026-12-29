@@ -26,6 +26,7 @@ import (
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -449,9 +450,11 @@ func oneByOne(evs []*events.Event) (batches [][]*events.Event) {
 
 // AN EMAIL WAKES ITS AGENT ONCE, however many servers look at it and however often it is
 // handed over: the wake's id is the email's, so one email is one turn. It is handed over
-// again after one, four and twelve hours, in case it got lost.
+// again after one, four and twelve hours, in case it got lost. Each says in which conversation it is, so that
+// whoever may not read that has none of its words from the record of the wake.
 //
-// Mutation: give each wake an id of its own, or forget to tell the book that it was handed.
+// Mutation: give each wake an id of its own, forget to tell the book that it was handed, or hand it over without
+// what it holds.
 func TestAnEmailWakesItsAgentOnce(t *testing.T) {
 	t.Parallel()
 	var wakes []*events.Event
@@ -493,6 +496,11 @@ func TestAnEmailWakesItsAgentOnce(t *testing.T) {
 		time.Sleep(11*time.Hour + 50*time.Minute)
 		handed("until the day is over", 0, 0)
 	})
+	for _, ev := range wakes {
+		if want := executorkeep.EmailOf(types.EmailConversation(id)); ev.Emails != want {
+			t.Errorf("a wake says that it holds %q, want %q", ev.Emails, want)
+		}
+	}
 	reached := delivered(t, seatedEmailCompany(t, twoAgentsDoc), wakes...)
 	if started := turnsOn(t, nil, oneByOne(reached)...); !slices.Equal(started, []uuid.UUID{id}) {
 		t.Errorf("%d copies of one wake started turns on %v, want one on %s", len(wakes), started, id)
