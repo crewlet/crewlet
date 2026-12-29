@@ -25,7 +25,7 @@ func forgeLinks(context.Context) []queries.LinkHost {
 		// Two groups, and a repository of one that the company named by itself.
 		Owners: []string{"other/tools/REPOMARK", "acme/GROUPBELOWMARK", "acme"},
 		App: queries.LinkApp{Title: "Acme Forge", Logo: "<svg/>", Forms: []queries.LinkForm{
-			{Address: "https://forge.example.com/code/{repository}/changes/{number}", Shown: "{repository}!{number}"},
+			{Address: "https://forge.example.com/code/{repository}/changes/{number}", Shown: "{repository}!{number}", Change: true},
 			{Address: "https://forge.example.com/code/{repository}", Shown: "{repository}"},
 		}},
 	}}

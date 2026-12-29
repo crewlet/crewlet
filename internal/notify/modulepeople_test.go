@@ -91,22 +91,23 @@ func TestAnAppSaysWhetherCaseTellsAccountsApart(t *testing.T) {
 		r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 		r.SetAccounts(notify.Accounts{"tracker": {"backend-engineer": {IDs: []string{"U-Ana"}}}})
 		for id, want := range map[string]string{"U-Dana": "dana-founder", "U-Ana": "backend-engineer"} {
-			if party, _ := r.ByExternalID("tracker", id); party.Handle != want || !r.Knows("tracker", id) {
+			if party, _ := r.ByExternalID("tracker", id); party.Handle != want {
 				t.Errorf("%s: %s is %q", name, id, party.Handle)
 			}
-			if _, other := r.ByExternalID("tracker", strings.ToUpper(id)); other != ignore || r.Knows("tracker", strings.ToUpper(id)) != ignore {
+			if _, other := r.ByExternalID("tracker", strings.ToUpper(id)); other != ignore {
 				t.Errorf("%s: %s is known in another case: %v", name, id, other)
 			}
 		}
 		o.Roles[2].Contact.Accounts = nil
-		if rec := r.ReconcileHumanContacts(o, env(nil), notify.Standing{}); rec.Withdrawn != 1 || r.Knows("tracker", "U-Dana") {
+		known := func(id string) bool { _, ok := r.ByExternalID("tracker", id); return ok }
+		if rec := r.ReconcileHumanContacts(o, env(nil), notify.Standing{}); rec.Withdrawn != 1 || known("U-Dana") {
 			t.Errorf("%s: with the account gone from the seat, Dana is known by it: %+v", name, rec)
 		}
 		// Whoever keeps an account here writes it as the app does, and takes it back so.
-		if err := r.Register("tracker", "U-Lee", "dana-founder"); err != nil || !r.Knows("tracker", "U-Lee") {
+		if err := r.Register("tracker", "U-Lee", "dana-founder"); err != nil || !known("U-Lee") {
 			t.Errorf("%s: an account registered as the app writes it is not known by that: %v", name, err)
 		}
-		if !r.Unregister("tracker", "U-Lee", "dana-founder") || r.Knows("tracker", "U-Lee") {
+		if !r.Unregister("tracker", "U-Lee", "dana-founder") || known("U-Lee") {
 			t.Errorf("%s: an account taken back as the app writes it stays", name)
 		}
 	}

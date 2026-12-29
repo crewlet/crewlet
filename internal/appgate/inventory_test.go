@@ -97,12 +97,6 @@ var stays = map[string]map[string]string{
 // named are the apps that each file named when the gate arrived, and still does. It only
 // shrinks.
 var named = map[string]string{
-	// The changes at a code host.
-	"dashboard/src/routes/advisor/rows.tsx":   "github",
-	"dashboard/src/routes/chatlet/Attach.tsx": "github",
-	"internal/advisor/stalls.go":              "github",
-	"internal/api/queries/advisorstalls.go":   "github",
-
 	// The links in a text.
 	"dashboard/src/lib/codeHosts.ts":    "github",
 	"dashboard/src/lib/inlineTokens.ts": "atlassian confluence jira slack",
