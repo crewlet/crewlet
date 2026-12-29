@@ -537,15 +537,15 @@ func TestTheCopilotExtensionBacksOffAndStopsOnAMissingRoute(t *testing.T) {
 	route.none(300*time.Millisecond, "the route is gone")
 }
 
-// The turn cap: once the cap's last request is made, the run is stopped as
-// that turn's tools answer — its line first, then the abort — and no ask is
-// made at a stop past it.
+// The turn cap, which every agent's request spends: once its last is made, the
+// run is stopped as the main agent's tools answer — its line first, then the
+// abort — and no ask is made at a stop past it.
 //
-// Mutation: abort only at the turn past the cap (the event path alone), or
-// skip the line — the case fails.
+// Mutation: count the main agent's requests alone, abort only at the turn past
+// the cap (the event path alone), or skip the line — the case fails.
 func TestTheCopilotExtensionStopsTheRunAtItsCap(t *testing.T) {
 	route := newCopilotRoute(t)
-	p := startCopilotProbe(t, copilotExtensionSettings{URL: route.url, Cap: 2})
+	p := startCopilotProbe(t, copilotExtensionSettings{URL: route.url, Cap: 3})
 	p.expect("joined")
 	p.expectArmed()
 	p.event("assistant.turn_start", "", nil)
@@ -553,12 +553,13 @@ func TestTheCopilotExtensionStopsTheRunAtItsCap(t *testing.T) {
 	p.hook("onPostToolUse", map[string]any{"toolName": "crewlet-echo"})
 	p.expect("hooked")
 	p.event("assistant.turn_start", "", nil)
-	// A SUBAGENT'S TOOL is no turn of the main agent's.
+	p.event("assistant.turn_start", "sub-1", nil)
+	// A SUBAGENT IS NOT STOPPED HERE, at its own tool: the engine's watch does it.
 	p.hook("onPostToolUse", map[string]any{"agentId": "sub-1"})
 	p.expect("hooked")
 	p.hook("onPostToolUse", map[string]any{"toolName": "crewlet-echo"})
 	logged := p.expect("log")
-	if !strings.HasPrefix(logged.Message, copilotCapMessage+"2 ") || logged.Level != "warning" {
+	if !strings.HasPrefix(logged.Message, copilotCapMessage+"3 ") || logged.Level != "warning" {
 		t.Fatalf("logged %+v", logged)
 	}
 	p.expect("abort")
@@ -675,7 +676,7 @@ func TestAnEndingCopilotExtensionOutlivesCopilotsTeardown(t *testing.T) {
 	ended.expectArmed()
 	ended.event("assistant.turn_start", "", nil)
 	ended.terminate()
-	refused(ended, "crewlet: this run was ended")
+	refused(ended, copilotEndingMessage)
 	ended.expectGone()
 
 	// A GRACE PAST THE LIVENESS BOUND, so only an exit at SIGTERM ends it in time.
@@ -721,11 +722,68 @@ func TestAMarkedCopilotRunRefusesTheMainPromptBeforeAnySIGTERM(t *testing.T) {
 	if err := os.WriteFile(mark, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if out := prompt(""); out["decision"] != "block" || out["reason"] != "crewlet: this run was ended" {
+	if out := prompt(""); out["decision"] != "block" || out["reason"] != copilotEndingMessage {
 		t.Fatalf("a marked run's main prompt: answered %v, want it blocked as ended", out)
 	}
 	if out := prompt("sub-1"); out != nil {
 		t.Fatalf("a marked run's subagent prompt: answered %v, want it let be", out)
+	}
+}
+
+// AN AGENT THAT ANSWERED IS NOT WOKEN BY WORK THAT ENDED WHILE FEWER THAN TWO
+// REQUESTS ARE LEFT UNDER ITS CAP: its turn would take a call and an answer, so
+// it could only end the run at the cap, or on words that are no answer. Copilot
+// tells of an end in a prompt of its own, in the frames 1.0.129 was recorded
+// writing, and that prompt alone is refused: a note still is answered on the
+// last request, and a subagent's prompts are its own.
+//
+// Mutation: let Copilot's prompt through with one request left, or refuse it
+// with two; count the main agent's requests alone; refuse a note or a subagent.
+func TestACopilotRunShortOfRequestsIsNotWokenByWorkThatEnded(t *testing.T) {
+	for name, c := range map[string]struct {
+		cap      int
+		requests []string // the agent each request is of
+		woken    bool
+	}{
+		"two requests left": {cap: 4, requests: []string{"", ""}, woken: true},
+		"one left":          {cap: 3, requests: []string{"", ""}},
+		"one left, a subagent having spent a turn": {cap: 4, requests: []string{"", "sub-1", ""}},
+		"no cap": {requests: []string{"", ""}, woken: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			route := newCopilotRoute(t)
+			p := startCopilotProbe(t, copilotExtensionSettings{URL: route.url, Cap: c.cap})
+			p.expect("joined")
+			p.expectArmed()
+			for _, agent := range c.requests {
+				p.event("assistant.turn_start", agent, nil)
+			}
+			prompted := func(prompt, agent string) map[string]any {
+				t.Helper()
+				input := map[string]any{"prompt": prompt}
+				if agent != "" {
+					input["agentId"] = agent
+				}
+				p.hook("onUserPromptSubmitted", input)
+				return p.expect("hooked").Output
+			}
+			for _, ended := range []string{
+				"Shell command \"run it\" (shellId: 0) has completed successfully.",
+				"Agent \"side\" (general-purpose) has finished processing and is now idle.",
+				"Workflow \"fanout\" run r1 reached terminal status completed.",
+			} {
+				own := "<system_notification>\n" + ended + "\n</system_notification>"
+				if out := prompted(own, ""); (out == nil) != c.woken || (!c.woken && out["reason"] != copilotShortMessage) {
+					t.Errorf("%q: answered %v, want its agent woken: %v", own, out, c.woken)
+				}
+				if out := prompted(own, "sub-1"); out != nil {
+					t.Errorf("%q to a subagent: answered %v, want it let be", own, out)
+				}
+			}
+			if out := prompted("## A note from ada, sent while this turn was running\n\none more thing", ""); out != nil {
+				t.Errorf("a note: answered %v, want it let through", out)
+			}
+		})
 	}
 }
 
@@ -750,19 +808,19 @@ func TestTheCopilotExtensionStopsOnARefusedRoute(t *testing.T) {
 // the extension's process and starts another in the same session, which knows
 // nothing the first did (measured on 1.0.129). The second process,
 // reading the run's state, stops the run at the cap's last request all the
-// same; a state another run left counts nothing.
+// same, a subagent's counted; a state another run left counts nothing.
 //
-// Mutation: count turns in memory alone, or honour another run's state: the
-// restarted extension lets the third request through, or stops the other
-// run's at its first.
+// Mutation: count turns in memory alone, keep the main agent's alone, or honour
+// another run's state: the restarted extension lets the third request through,
+// or stops the other run's at its first.
 func TestARestartedCopilotExtensionKeepsItsRunsCap(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "copilot-notes-state.json")
 	settings := copilotExtensionSettings{Cap: 3, State: state, Run: "session-1"}
 	first := startCopilotProbe(t, settings)
 	first.expect("joined")
 	first.expectArmed()
-	for range 2 {
-		first.event("assistant.turn_start", "", nil)
+	for _, agent := range []string{"", "sub-1"} {
+		first.event("assistant.turn_start", agent, nil)
 		first.hook("onPostToolUse", map[string]any{"toolName": "crewlet-echo"})
 		first.expect("hooked")
 	}

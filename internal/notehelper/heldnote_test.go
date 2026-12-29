@@ -359,37 +359,85 @@ func TestTheWatchForANoteOutlastsAFailureAndNeverSpins(t *testing.T) {
 	})
 }
 
+// A HARNESS IS LET TELL ITS AGENT ONLY BY A COUNT READ PAST THE END IT TELLS OF: a
+// sub-agent's last request is made before it ends, so a count read before the look that
+// finds it ended may miss that one, and the turn the harness opens then goes past the cap.
+// With steps enough it is let, and a look that finds nothing to tell is the look asked.
+//
+// Mutations: count before the look; let it whatever is left; look as with too few steps
+// where nothing ended.
+func TestAHarnessIsLetTellItsAgentByStepsCountedPastTheEnd(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		before, after int  // the steps left as the look begins, and once it is over
+		lets          bool // the look finds the harness has something to tell
+		short         bool // the look of an agent with too few steps is given
+	}{
+		"its last request made as it looked": {before: 2, after: 1, lets: true, short: true},
+		"steps enough":                       {before: 2, after: 2, lets: true},
+		"nothing to tell, too few steps":     {before: 1, after: 1},
+		"too few steps":                      {before: 1, after: 1, lets: true, short: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			left, short := c.before, false
+			look := byStepsLeft(func(context.Context) (*int, error) {
+				return new(left), nil
+			}, func(context.Context) ([]heldWork, error) {
+				left = c.after
+				if c.lets {
+					return nil, errHookLets
+				}
+				return grokBoth, nil
+			}, func(context.Context) ([]heldWork, error) {
+				short = true
+				return []heldWork{{ID: "1", untold: true}}, nil
+			})
+			work, err := look(t.Context())
+			if let := errors.Is(err, errHookLets); short != c.short || let != (c.lets && !c.short) ||
+				!c.lets && !reflect.DeepEqual(work, grokBoth) {
+				t.Errorf("told as an agent with too few steps: %v, let: %v, the look %+v; want %v, %v", short, let, work,
+					c.short, c.lets && !c.short)
+			}
+		})
+	}
+}
+
 // A RUN WITH NO STEP LEFT UNDER ITS CAP IS HANDED NO NOTE: its agent could not
 // act on it, and taken it would count as read. The note is not taken, at the
 // Stop, while the hook holds or at its end, so it waits for the run's review;
 // with a step left it is handed over at once, and so is one whose count is
-// unknown.
+// unknown. THE LAST STEP IS SPENT AS IT IS ASKED, though a report says one is left
+// until it is answered.
 //
-// Mutations: the cap unasked at the Stop; while the hook holds; at its end.
+// Mutations: the cap unasked at the Stop; while the hook holds; at its end; a note
+// handed over by what a report says is left.
 func TestARunWithNoStepLeftIsHandedNoNote(t *testing.T) {
 	t.Parallel()
 	hold, end := told(`{"do":"hold","wait_seconds":300}`), told(`{"do":"end","why":"chosen"}`)
 	for name, c := range map[string]struct {
 		made  int
+		open  bool // the newest is still being answered
 		takes int
 		note  bool
-	}{"spent": {10, 0, false}, "one left": {9, 1, true}, "unknown": {-1, 1, true}} {
+	}{"spent": {made: 10}, "spent, its last being answered": {made: 10, open: true},
+		"one left": {made: 9, takes: 1, note: true}, "unknown": {made: -1, takes: 1, note: true}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				b := newGrokBox(t)
 				notes := newBubbleNotes()
 				look := func(context.Context) ([]heldWork, error) { return grokBoth, nil }
-				left := hookLeft(10, func() (int, error) {
+				steps := &capSteps{limit: 10, made: func() (int, bool, error) {
 					if c.made < 0 {
-						return 0, errCountUnknown
+						return 0, false, errCountUnknown
 					}
-					return c.made, nil
-				})
+					return c.made, c.open, nil
+				}}
 				time.AfterFunc(time.Minute, func() { notes.file("Use the release branch.") })
 				cfg := takeConfig{Endpoint: "http://bridge/mcp/t", Tool: "steer_take", Notes: "http://bridge/mcp/t/steer"}
 				word, _ := notes.on((&stopRig{}).ask(&bubbleEngine{answers: []engineAnswer{hold, hold, end}})).ask(t.Context(),
-					b.f, cfg, io.Discard, "grok-hook", look, left)
+					b.f, cfg, io.Discard, "grok-hook", look, steps)
 				if (word.Do == doNote) != c.note || notes.takes != c.takes {
 					t.Errorf("made %d of 10, the ask is %q after %d takes, want a note %v and %d takes", c.made, word.Do,
 						notes.takes, c.note, c.takes)

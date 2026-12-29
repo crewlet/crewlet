@@ -283,11 +283,11 @@ func (d *agyEvents) Line(line []byte) {
 		}
 		// THE STOP'S END, not the run's: how the script had agy leave, which agy
 		// writes over a failure the agent had come to rest on.
-		if d.failure != agyOverWords && (d.finish != agyInterrupted || d.failure != agyInterrupted) {
+		if d.failure != overWords && (d.finish != agyInterrupted || d.failure != agyInterrupted) {
 			return
 		}
-		if d.failure = e.Error; d.failure == "" {
-			d.status = agySucceeded
+		if d.failure = e.Error; d.failure == "" || d.failure == overWords {
+			d.failure, d.status = "", agySucceeded
 			return
 		}
 		d.transcript.add(activityline.Words(activityline.TagError, d.failure))
@@ -499,7 +499,9 @@ func (d *agyEvents) result(r *agyResult, line []byte) {
 	if r.Status == agySucceeded {
 		return
 	}
-	d.failure = firstNonBlank(r.Error, "the run failed")
+	if d.failure = firstNonBlank(r.Error, "the run failed"); d.failure == overWords {
+		return
+	}
 	d.transcript.add(activityline.Words(activityline.TagError, d.failure))
 	if agyQuotaSpent(r.Error) {
 		d.limit = boundedEvent(line)
@@ -602,6 +604,7 @@ func (d *agyEvents) Result() sandbox.Result {
 	if spent, stated := d.runSpend(); stated {
 		res = spent.on(res)
 	}
+	refused := d.failure == overWords // a turn the run's own hook ended: how the one before did stands
 	switch {
 	case d.denied == agyWebSearch:
 		res.Error = "the run used " + d.denied + ", though its model's entry denies the web, as neither the run's " +
@@ -618,11 +621,11 @@ func (d *agyEvents) Result() sandbox.Result {
 			".agents/agents/<its agent>.md in its run directory (" + agyRunName + " under the box's " +
 			"temporary directory), and agy drops a definition that does not parse or that an agents.json " +
 			"excludes (" + d.failure + ")"
-	case d.failure != "":
+	case d.failure != "" && !refused:
 		res.Error = d.failure
 	case d.results == 0:
 		res.Error = "the harness stopped before it reported how its run ended"
-	case d.status != agySucceeded:
+	case d.status != agySucceeded && !refused:
 		res.Error = "the harness ended its run on " + firstNonBlank(d.status, "no status")
 	case text == "":
 		res.Error = "the harness produced no answer"

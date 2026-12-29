@@ -13,7 +13,8 @@
 //   {"rest": true}      the agent comes to rest; its answer is printed as it comes
 //   {"word": {do…}}     a line the helper writes
 //   {"exit": CODE}      the helper exiting
-//   {"note": BOOL}      whether a person's note waits, saying so where it does
+//   {"note": BOOL}      whether a person's note waits that the run can answer, saying so where it does
+//   {"came": true}      a person's note comes in, whatever waits
 //   {"noted": true}     a person's note opens the next turn, nothing asked
 //   {"turn": true}      the agent takes a turn
 //   {"term": true}      a SIGTERM
@@ -100,6 +101,7 @@ async function asks() {
       waits = step.note
       if (waits) held.person()
     }
+    if (step.came) held.person()
     if (step.noted) held.noted()
     if (step.turn) held.turned()
     if (step.term) process.emit("SIGTERM")
