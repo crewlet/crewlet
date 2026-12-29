@@ -694,8 +694,8 @@ func TestALaunchsRecordThatCannotBeReadChangesNothing(t *testing.T) {
 // WHAT A RUN THAT IS OVER LEFT IN A FILE GOES, by what is recorded or by its form, and each outcome has an answer of its own:
 // the scripts write, or say, by that alone. Nothing it wrote is ever said, nor any word of a file that doesn't read.
 //
-// Mutations, each red: leave out the box's own launches; answer a file that doesn't read as one with nothing in it; say
-// the entry's value; say it where nobody asked.
+// Mutations, each red: leave out the box's own launches, or those over a path it held before; answer a file that doesn't
+// read as one with nothing in it; say the entry's value; say it where nobody asked.
 func TestASettingsFileLeftBehindIsAnsweredFor(t *testing.T) {
 	const home, own, token = "a = 1\n", "b = 2\n", "0123456789abcdef"
 	const old = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1/b/" + token + "\"\n"
@@ -708,7 +708,8 @@ func TestASettingsFileLeftBehindIsAnsweredFor(t *testing.T) {
 	}{
 		"nothing of a run's":        {home + own, "wrote", "FILE", "-", exitDone, ""},
 		"by the file's records":     {home + own + old, "wrote", "FILE", home + own, exitSettingsOut, ""}, // as its launch wrote it
-		"by the box's own":          {home + own + old, "mine", "FILE", home + own, exitSettingsOut, ""},
+		"by the box's own":          {home + own + old, "of.mine", "FILE", home + own, exitSettingsOut, ""},
+		"by those it held before":   {home + own + old, "of.turned/wrote", "FILE", home + own, exitSettingsOut, ""},
 		"by its form":               {home + own + formed, "", "FILE", home + own, exitSettingsOut, "crewlet: FILE held what a run that is over had written there, which is taken out: mcp_servers.crewlet\n"},
 		"nobody asked":              {home + own + formed, "", "", home + own, exitSettingsOut, ""},
 		"a server nobody can place": {home + own + other, "wrote", "FILE", "-", exitSettingsStood, ""},
@@ -725,7 +726,7 @@ func TestASettingsFileLeftBehindIsAnsweredFor(t *testing.T) {
 			}
 			var stderr bytes.Buffer
 			code, once := runOnce(t.Context(), []string{"-adapter", "settings-left", "-harness", "codex", "-home", dir, "-now", dir + "/now", "-out", dir + "/out",
-				"-kept", dir + "/own", "-say", c.say, "-mine", dir + "/mine", "-wrote", dir + "/wrote"}, nil, nil, nil, &stderr)
+				"-kept", dir + "/own", "-say", c.say, "-mine", dir + "/of.mine", "-wrote", dir + "/wrote"}, nil, nil, nil, &stderr)
 			if out := readSettings(dir + "/out"); !once || code != c.code || out != c.out || stderr.String() != c.said {
 				t.Errorf("settings-left = %d (%v), want %d, -out %q, want %q, saying %q, want %q", code, once, c.code, out, c.out, stderr.String(), c.said)
 			}

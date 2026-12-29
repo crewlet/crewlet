@@ -94,8 +94,8 @@ const (
 	// heldAlong, a directory beside it, is each file on the way to the settings file that was a link, by its path's checksum, as the look
 	// at the home's own path took it up (`hzway`): its own turn only makes it the link again.
 	heldAlong = ".along"
-	// heldTurned, a directory beside it, is the text and the times (heldWhen) of a path the run held as a file, as its hold became
-	// one of the link that path was (`hzturn`).
+	// heldTurned, a directory beside it, is of a path the run held as a file, as its hold became one of the link that path was
+	// (`hzturn`): its text and times (heldWhen), and what every launch wrote there (heldWrites), which a file saved there later may have.
 	heldTurned = ".turned"
 	// heldLinked, beside it, is what the file read as that link was made again: what is saved over the link next was read there.
 	heldLinked = ".linked"
@@ -188,19 +188,25 @@ const settleOver = `hzplace() { hzname "$1" || return 1; hze=$hzbRAN hzj=0; for 
 	// what it had said is in the copy by now and no record of it. WITH NO LAUNCH'S RECORD, what it is held to is what an earlier look read there, the records gone
 	// since, or the copy, as if a launch had written nothing.
 	// A launch since leaves what was taken up on record (hztook), for whoever looks there next.
+	// IT IS READ ONCE, and that copy compared and noted: one saved between two reads would take the place of the text before it.
 	// IT IS NOTED WHOLE OR NOT AT ALL: held to a beginning of it, the rest would be somebody's change.
-	`hzover() { hzovers "$@" && hzway "$@"; }; hzovers() { hzp= hzanew= hzr=$hzbRAN; hzwhole || return 1; [ -z "${crh-}" ] || rm -f "$crhLED"; hzwants && hzplace "$hwa" || return 0; hzt1= hzt2=$hzr/over.$hzg hzaf=; if [ -n "${crh-}" ] && [ -f "$crhSEEN" ]; then ` +
-	`if hsame "$hwa" "$crhSEEN" && { [ ! -d "$hzt2" ] || hsame "$hwa" "$hzt2/text"; }; then rm -f "$crhLINKED"; ( umask 077; cat < "$hwa" > "$hzbOVER" ) && hzp=$hwa; return "$?"; fi; [ -d "$hzt2" ] || hzt1=$crhSEEN; fi; ` +
+	`hzover() { hzovers "$@" && hzway "$@"; }; hzovers() { hzp= hzanew= hzr=$hzbRAN; hzwhole || return 1; [ -z "${crh-}" ] || rm -f "$crhLED"; hzwants && hzplace "$hwa" || return 0; ( umask 077; cat < "$hwa" > "$hzbOVER" ) || { echo "crewlet: $hwa could not be looked at, so nothing was put back there" >&2; return 1; }; hzt1= hzt2=$hzr/over.$hzg hzaf=; if [ -n "${crh-}" ] && [ -f "$crhSEEN" ]; then ` +
+	`if hsame "$hzbOVER" "$crhSEEN" && { [ ! -d "$hzt2" ] || hsame "$hzbOVER" "$hzt2/text"; }; then rm -f "$crhLINKED"; hzp=$hwa; return 0; fi; [ -d "$hzt2" ] || hzt1=$crhSEEN; fi; ` +
 	// ONE SAVED AFTER ANOTHER THAT WAS TAKEN UP goes on top of it (`after`), that one's record staying beside it, read first: it is held to what
 	// stood there before, the other's text, or, once the link was made again, the file. None can go while looks start at `first`: there is one
 	// for each look since the last launch that found another text, so a put-back's or a killed one's.
-	`if [ -d "$hzt2" ] && ! hsame "$hwa" "$hzt2/text"; then hzf=over.0; while [ -e "$hzr/$hzf.$hzg" ]; do hzf=${hzf}z; done; mv -f "$hzt2" "$hzr/$hzf.$hzg" || return 1; fi; ` +
+	`hzprior "$@" || return 1; if [ -d "$hzt2" ] && ! hsame "$hzbOVER" "$hzt2/text"; then hzolder || return 1; fi; ` +
 	`if [ -d "$hzt2" ]; then hzt1=$hzt2/seen; [ ! -e "$hzt2/after" ] || hzaf=1; else for hzf in "$hzr"/over.0*".$hzg"; do [ ! -f "$hzf/text" ] || hzt1=$hzf/text hzaf=1; done; ` +
 	`[ -z "${crh-}" ] || [ ! -f "$crhLINKED" ] || hzt1=$crhLINKED hzaf=1; fi; [ -f "$hzt1" ] || hzt1=; ` +
 	// One saved where the last save still stood was read from that, never from the file.
 	`hzha=; if [ -d "$hzt2" ]; then [ ! -e "$hzt2/half" ] || hzha=1; elif [ -z "$hzt1" ] || [ "$hzt1" = "${crh-}LINKED" ]; then hzhalf "$hwt" "$1"; [ ! -e "$hzbHALVES/$hzg" ] || hzha=1; fi; ` +
-	`hzfar; ( umask 077; cat < "$hwa" > "$hzbOVER" && hzrec "$hwa" "$hzbOVER" "$@" && ` +
+	`hzfar; ( umask 077; hzrec "$hwa" "$hzbOVER" "$@" && ` +
 	`{ [ -z "${crh-}" ] || { cat < "$hzbOVER" > "$crhSEEN" && rm -f "$crhLINKED"; }; } ) || { echo "crewlet: $hwa could not be looked at, so nothing was put back there" >&2; return 1; }; hzp=$hwa hzanew=1; }; ` +
+	`hzolder() { hzf=over.0; while [ -e "$hzr/$hzf.$hzg" ]; do hzf=${hzf}z; done; mv -f "$hzt2" "$hzr/$hzf.$hzg"; }; ` +
+	// WHAT STOOD AT A PATH AS ITS HOLD BECAME ONE OF THE LINK (heldTurned) is taken up before one saved over it since: that one was
+	// made from it, or from what a launch wrote there, and says nothing of what it has in common with those.
+	`hzprior() { [ -n "${crh-}" ] && [ -f "$crhTURNED/text" ] && ! hsame "$hzbOVER" "$crhTURNED/text" || return 0; for hzf in "$hzr"/over.0*".$hzg" "$hzt2"; do ! hsame "$hzf/text" "$crhTURNED/text" || return 0; done; ` +
+	`if [ -d "$hzt2" ]; then hzolder || return 1; hzt1=$hzr/$hzf.$hzg/text hzaf=1; fi; hzha=; hzfar; ( umask 077; hzrec "$hwa" "$crhTURNED/text" "$@" ) || return 1; hzt1= hzaf=; }; ` +
 	// ONE RECORD, of the text $2 saved at $1. ITS TIMES ARE READ BEFORE ANY STEP OF OURS moves them, and kept with that text.
 	`hzrec() { hzwn=; [ ! -f "$hzr/over.$hzg/when" ] || ! hsame "$hzr/over.$hzg/text" "$2" || hzwn=$(cat "$hzr/over.$hzg/when"); [ -n "$hzwn" ] || [ -z "${crh-}" ] || [ ! -f "$crhTURNED/when" ] || ! hsame "$2" "$crhTURNED/text" || hzwn=$(printf '%s\n' "$hzwy"; cat "$crhTURNED/when"); [ -n "$hzwn" ] || hzwn=$(printf '%s\n' "$hzwy"; hztimes "$1"); ` +
 	`{ [ -d "$hzr" ] || { rm -rf "$hzr.new"; mkdir "$hzr.new" && { hzf=; [ -e "$4" ] || hzf=$3; [ -z "$hzf" ] || { cat < "$hzf" > "$hzr.new/launched" && cat < "$hzf" > "$hzr.new/from"; }; } && : > "$hzr.new/whole" && mv -f "$hzr.new" "$hzr"; }; } && ` +
@@ -216,11 +222,12 @@ const settleOver = `hzplace() { hzname "$1" || return 1; hze=$hzbRAN hzj=0; for 
 	`hzway() { [ -n "${crh-}" ] && [ -n "${hwk-}" ] && [ -z "${hqa-}" ] && [ "$hwa" != "$hwt" ] && [ -f "$crhPLACE" ] || return 0; hzfar; { IFS= read -r hzwx; IFS= read -r hzwx; IFS= read -r hzwx; while IFS= read -r hzwq && IFS= read -r hzwx; do hzwy=$((hzwy-1)); ` +
 	`[ -f "$hzwq" ] && [ ! -L "$hzwq" ] && [ "$hzwq" != "$hwa" ] && [ "$hzwq" != "$hwt" ] && hstill "$hzwq" && { [ -n "${hzany-}" ] || ! hheld "$hzwq"; } || continue; ` +
 	`hzone "$hzwq" "$@" || { echo "crewlet: $hzwq could not be looked at, so nothing was put back there" >&2; return 1; }; hzp=$hzwq; done; } < "$crhPLACE"; }; ` +
-	`hzone() { hzplace "$1" || return 1; hzt1= hzaf= hzha= hzt2=$hzr/over.$hzg hzwt=$crhALONG/$hzg; if [ -d "$hzt2" ]; then ! hsame "$1" "$hzt2/text" || { hzalong "$1"; return "$?"; }; ` +
-	`hzf=over.0; while [ -e "$hzr/$hzf.$hzg" ]; do hzf=${hzf}z; done; mv -f "$hzt2" "$hzr/$hzf.$hzg" || return 1; hzt1=$hzr/$hzf.$hzg/text hzaf=1; ` +
-	`elif [ -f "$hzwt" ]; then ! hsame "$1" "$hzwt" || return 0; hzt1=$hzwt; else hzhalf "$hwt" "$2"; [ ! -e "$hzbHALVES/$hzg" ] || hzha=1; fi; ` +
-	`hzanew=1; ( umask 077; cat < "$1" > "$crhALONG.new" && hzrec "$1" "$crhALONG.new" "$2" "$3" ) && hzalong "$crhALONG.new" && rm -f "$crhALONG.new"; }; ` +
-	`hzalong() { ( umask 077; mkdir -p "$crhALONG" && cat < "$1" > "$hzwt.new" && mv -f "$hzwt.new" "$hzwt" ); }; ` +
+	`hzone() { hzwr=0; ( umask 077; cat < "$1" > "$crhALONG.new" ) && hzfurther "$@" || hzwr=1; rm -f "$crhALONG.new"; return "$hzwr"; }; ` +
+	`hzfurther() { hzplace "$1" || return 1; hzt1= hzaf= hzha= hzt2=$hzr/over.$hzg hzwt=$crhALONG/$hzg; if [ -d "$hzt2" ]; then ! hsame "$crhALONG.new" "$hzt2/text" || { hzalong; return "$?"; }; ` +
+	`hzolder || return 1; hzt1=$hzr/$hzf.$hzg/text hzaf=1; ` +
+	`elif [ -f "$hzwt" ]; then ! hsame "$crhALONG.new" "$hzwt" || return 0; hzt1=$hzwt; else hzhalf "$hwt" "$2"; [ ! -e "$hzbHALVES/$hzg" ] || hzha=1; fi; ` +
+	`hzanew=1; ( umask 077; hzrec "$1" "$crhALONG.new" "$2" "$3" ) && hzalong; }; ` +
+	`hzalong() { ( umask 077; mkdir -p "$crhALONG" ) && mv -f "$crhALONG.new" "$hzwt"; }; ` +
 	// ASKED ONCE BY ONE END (hzst), unless its later look finds more: the same answer would only be said again.
 	`hzleave() { hzb=$2 hzv= hzm=1 hzbes=$1; hzover "$2" "$3" || return 1; hzbes=; [ -z "$hzp" ] || { [ -n "${hzst-}" ] && [ -z "$hzanew" ]; } || { hzask "$@" && hzbar "$1" "$2" "$3"; }; }; ` +
 	// NOTED ONCE THE PATH IS EMPTY: a file saved over one still there was read from that one, never from the file the link leads to.
@@ -283,9 +290,9 @@ const settleLent = `hzmid() { [ -z "${hzgo-}" ] && [ -n "${crh-}" ] && [ -n "${h
 	`hheld "$t" || [ -d "$kRAN" ] || [ ! -f "$k" ] || { ( umask 077; rm -rf "$kRAN.new"; mkdir "$kRAN.new" && for hzf in launched from; do cat < "$k" > "$kRAN.new/$hzf" || exit 1; done && cat < "$hwtSHAREDLENT/own" > "$kRAN.new/word" && ` +
 	`{ if [ -f "$hwtSHAREDLENT/left" ] && hsame "$t" "$hwtSHAREDLENT/left"; then [ ! -f "$hwtSHAREDLENT/when" ] || cat < "$hwtSHAREDLENT/when"; else hztimes "$t"; fi; } > "$kWHEN" && : > "$kRAN.new/whole" ) && hours && mv -f "$kRAN.new" "$kRAN"; } || exit 1; ` +
 	`[ -f "$k" ] && [ ! -L "$k" ] && mkdir -p "$k.d" && { printf '%s\n%s\n%s\n\n%s\n' "$hn" "$crh" "$crb" "$hwt"; ( hvia "$hwt" "$hzto" ); } > "$k.lockn.$hln" && hours && mv -f "$k.lockn.$hln" "$k.d/$o" || exit 1; hzruns ) || hly=$?; hlfree; exit "$hly" ) || { hzlet; return 1; }; ` +
-	// ANOTHER RUN AT THE PATH BY NOW, or a file saved since it was given back, is for one more look.
-	`( hlock "$hwt" "was not put back"; hly=0; ( for hzf in "$k.d"/*; do [ "${hzf##*/}" = "$o" ] || ! hhas "$hzf" || exit 8; done; hsame "$k" "$hwt" || { [ -e "$kNONE" ] && ! hhas "$hwt"; } || exit 8; ` +
-	`( umask 077; rm -rf "$crhTURNED"; [ ! -f "$k" ] || { mkdir "$crhTURNED" && cat < "$k" > "$crhTURNED/text" && { [ ! -f "$kWHEN" ] || cat < "$kWHEN"; } > "$crhTURNED/when"; } && cat < "$kLENT/own" > "$crhSEEN" ) && rm -f "$crhLINKED" && hcopy "$hzatSHARED" "$crp" && mv -f "$crp" "$crh" && rm -f "$crn" && { printf '%s\n%s\n%s\n' "$hwt" "$hzto" "$hzat"; ( hvia "$hwt" "$hzto" ); } > "$crhPLACE.new" && hours && mv -f "$crhPLACE.new" "$crhPLACE" || exit 1; ` +
+	// ANOTHER RUN AT THE PATH BY NOW is for one more look. A file saved there since it was given back is the next one's (`hzprior`).
+	`( hlock "$hwt" "was not put back"; hly=0; ( for hzf in "$k.d"/*; do [ "${hzf##*/}" = "$o" ] || ! hhas "$hzf" || exit 8; done; ` +
+	`( umask 077; rm -rf "$crhTURNED" "$crhTURNED.new"; mkdir "$crhTURNED.new" && { [ ! -d "$kWRITES" ] || cp -R "$kWRITES" "$crhTURNED.new/wrote"; } && { [ ! -f "$k" ] || { cat < "$k" > "$crhTURNED.new/text" && { [ ! -f "$kWHEN" ] || cat < "$kWHEN"; } > "$crhTURNED.new/when"; }; } && mv -f "$crhTURNED.new" "$crhTURNED" && cat < "$kLENT/own" > "$crhSEEN" ) && rm -f "$crhLINKED" && hcopy "$hzatSHARED" "$crp" && mv -f "$crp" "$crh" && rm -f "$crn" && { printf '%s\n%s\n%s\n' "$hwt" "$hzto" "$hzat"; ( hvia "$hwt" "$hzto" ); } > "$crhPLACE.new" && hours && mv -f "$crhPLACE.new" "$crhPLACE" || exit 1; ` +
 	`printf '%s' "$hzat" > "$crt"; rm -f "$k.d/$o"; rmdir "$k.d" 2> /dev/null || exit 0; hours || exit 0; hzgone; rm -f "$k" "$kNONE" ) || hly=$?; hlfree; exit "$hly" ) || hly=$?; ` +
 	`case $hly in 0) hwa=$hwt hwk=$hzto hwt=$hzat t=$hzat hqa=; hzlet;; 8) hzlet;; *) hzlet; return 1;; esac; return "$?"; }; `
 

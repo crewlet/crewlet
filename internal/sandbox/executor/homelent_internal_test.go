@@ -274,61 +274,88 @@ func TestAnEndKilledAsItWentOnToTheLinksFileKeepsWhatThatHeld(t *testing.T) {
 	})
 }
 
-// A SAVE AT THE PATH WHILE ITS HOLD BECOMES ONE OF THE LINK STAYS, at whichever program it comes: in the link's file, at the path, or
-// set aside and named, once the next look is over.
+// A SAVE AT THE PATH WHILE ITS HOLD BECOMES ONE OF THE LINK COUNTS, at whichever program it comes, and what a run wrote is
+// taken out of it, also one's at that path that has ended by now: an editor open since then saves its text. Once the next
+// look is over what was changed is in the link's file, or kept beside it and named.
 //
-// Mutation, red: let go of the path's hold though the path reads otherwise than it was given back.
+// Mutations, each red: let what the launches wrote at the path go as its hold does; take the save up without what stood
+// there before it; read the path again once it was compared.
 func TestASaveAtThePathAsItsHoldGoesToTheLinkStays(t *testing.T) {
 	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own, ours = "a = 1\nc = 1\n", "model = \"of %s\"\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.%s123456789abcdef.c2VhdA\"\n"
 	for i, argv := range [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}} {
 		t.Run(argv[0], func(t *testing.T) {
 			t.Parallel()
-			s := newSharedLink(t, argv, false)
-			s.starts(0)
-			s.changes("before the second\n")
-			s.starts(1)
-			s.must(s.back[0])
-			s.changes("after the first\n")
-			s.holds = s.path
-			anew := s.startsAnew()
-			programs := s.programs(s.back[1])
-			from := slices.IndexFunc(programs, func(p string) bool { return strings.Contains(p, s.end+heldShared) }) + 1
-			made := len(programs) // the one that makes the link
-			for made > from && (!strings.HasPrefix(programs[made-1], "ln ") || !strings.Contains(programs[made-1], s.path)) {
-				made--
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
 			}
-			met := 0
-			for n := from + i; n <= made+4; n += 4 { // each shell at every fourth
-				anew()
-				text, saved, at := "as it went on\n"+s.mine, t.TempDir()+"/saved", strconv.Itoa(n)
-				code, said := s.runs(numberedPrograms(t, homePrograms, t.TempDir(), "[ $_sn = "+at+" ]", "if [ $n = "+at+" ]; then "+
-					"printf '%s' "+shellword.Quote(text)+" > "+s.path+".mine && mv -f "+s.path+".mine "+s.path+"; : > "+saved+"; fi") + s.back[1])
-				if _, err := os.Stat(saved); err != nil {
-					continue // that end started fewer
+			path, program := root+"/dotfiles/config.toml", t.TempDir()+"/helper"
+			h := &placedHome{t: t, argv: argv, root: root, own: own, target: root + "/elsewhere/tool.toml", holds: path}
+			putAt(t, h.target, own)
+			linkTo(t, "../elsewhere/tool.toml", path)
+			writeHostProgram(t, program, helper, 0o700)
+			var backs []string
+			starts := func(home, from string) {
+				linkTo(t, "../dotfiles", root+"/"+home+"/.tool")
+				s := h.settingsOf(home, root+"/holds/"+home+"/config.toml")
+				s.harness, s.helper, s.live = "codex", program, root+"/"+home+"/.tool/config.toml"
+				h.runsWhole(holdHomeShell(s.live, s.held, s.box, s.settle()))
+				p := Paths{Home: root + "/" + home, Box: home}
+				putAt(t, p.LaunchedSettings(), from+fmt.Sprintf(ours, home, home))
+				h.runsWhole(launchedStands(s, p) + "ownhome")
+				backs = append(backs, s.putBack())
+			}
+			starts("one", own)
+			h.savedOver(path, strings.Replace(readAt(path), own, own+"z = 1\n", 1))
+			starts("two", own+"z = 1\n")
+			h.savedOver(path, strings.Replace(readAt(path), "z = 1\n", "z = 1\nw = 1\n", 1))
+			starts("three", own+"z = 1\nw = 1\n")
+			old := strings.Replace(readAt(path), "a = 1\n", "a = 10\n", 1) // what an editor open since then saves
+			h.runsWhole(backs[0])
+			h.runsWhole(backs[2])
+			anew := h.startsAnew()
+			programs := h.programs(backs[1])
+			at := func(name, of string) int { // the last such program, by its number
+				for n := len(programs); n > 0; n-- {
+					if strings.HasPrefix(programs[n-1], name) && strings.Contains(programs[n-1], of) {
+						return n
+					}
 				}
-				met++
+				t.Fatalf("no %s of %s among %q", name, of, programs)
+				return 0
+			}
+			from, made := at("rmdir ", path+heldShared+".d")-40, at("ln ", path)
+			for n := max(1, from) + i; n <= made; n += 4 { // each shell at every fourth
+				anew()
+				number, saved := strconv.Itoa(n), t.TempDir()+"/saved"
+				code, said := h.runs(numberedPrograms(t, homePrograms, t.TempDir(), "[ $_sn = "+number+" ]", "if [ $n = "+number+" ]; then "+
+					"printf '%s' "+shellword.Quote(old)+" > "+path+".mine && mv -f "+path+".mine "+path+"; : > "+saved+"; fi") + backs[1])
+				if _, err := os.Stat(saved); err != nil {
+					t.Fatalf("that end started fewer than %d programs", n)
+				}
 				// Saved just as the path is made the link, it is left to the next launch, which is said.
 				if code != 0 && !strings.Contains(said, "is looked at again at the next launch") {
 					t.Errorf("saved as it started %q: it exited %d saying %q", programs[n-1], code, said)
 				}
-				said += s.must("che=1 chl=1; " + s.back[1])
-				all := readAt(s.end) + readAt(s.path)
-				for text, kept := range s.kept() {
+				_, more := h.runs("che=1 chl=1; " + backs[1])
+				said += more
+				all, stands := readAt(h.target), readAt(h.target)+readAt(path)
+				for text, kept := range h.kept() {
 					if strings.Contains(said, kept) {
 						all += text
 					}
 				}
-				for _, line := range strings.SplitAfter(text, "\n") {
-					if !strings.Contains(all, line) {
-						t.Errorf("saved as it started %q: %q is lost, the link's file reading %q, the path %q; said %q", programs[n-1], line, readAt(s.end), readAt(s.path), said)
-					}
+				if !strings.Contains(all, "a = 10\n") || !strings.Contains(all, "z = 1\n") || !strings.Contains(all, "w = 1\n") || !strings.Contains(all, "c = 1\n") {
+					t.Errorf("saved as it started %q: a change is lost, the link's file reading %q, kept %q; said %q", programs[n-1], readAt(h.target), h.kept(), said)
 				}
-				if strings.Contains(readAt(s.end), "run ") {
-					t.Errorf("saved as it started %q: the link's file reads %q; said %q", programs[n-1], readAt(s.end), said)
+				if strings.Contains(stands, "model") || strings.Contains(stands, "crewlet_rt") {
+					t.Errorf("saved as it started %q: a run's is left, the link's file reading %q, the path %q; said %q", programs[n-1], readAt(h.target), readAt(path), said)
 				}
-			}
-			if from == 0 || made == from || met < 5 {
-				t.Errorf("%d saves came, from program %d to %d of %d, want five at least", met, from, made, len(programs))
 			}
 		})
 	}

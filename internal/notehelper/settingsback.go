@@ -41,6 +41,8 @@ const (
 // settingsWrites is every launch's since the hold began, a directory for each by its number: what it
 // wrote and the copy it wrote that over, by the names settingsRan has, or a mark that there was none.
 const (
+	settingsMine    = ".mine"         // as settingsWrites, at -mine: the box's own launches
+	settingsTurned  = ".turned/wrote" // beside that: every launch's over a path the run held as a file before it held this one
 	settingsWrites  = ".wrote"
 	settingsNone    = ".none"
 	settingsRan     = ".ran"
@@ -189,11 +191,17 @@ func runSettingsLeft(_ context.Context, f flags, _ io.Reader, _, stderr io.Write
 	return exitDone
 }
 
-// launchesOf is what every launch recorded at -mine, the box's own, and -wrote, the file's, wrote there.
+// launchesOf is what every launch recorded at -mine, the box's own, beside it ([settingsTurned]), and at -wrote, the file's, wrote there.
 func launchesOf(f flags) ([]homesettings.Launch, error) {
 	mine, err := readWrites(f.mine)
+	var turned []homesettings.Launch
+	if copied, ok := strings.CutSuffix(f.mine, settingsMine); ok {
+		var turnedErr error
+		turned, turnedErr = readWrites(copied + settingsTurned)
+		err = errors.Join(err, turnedErr)
+	}
 	wrote, wroteErr := readWrites(f.wrote)
-	return append(mine, wrote...), errors.Join(err, wroteErr)
+	return slices.Concat(mine, turned, wrote), errors.Join(err, wroteErr)
 }
 
 // ranTexts is the record of a run's launch: the file as it wrote it, the home's own it wrote it
