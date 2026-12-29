@@ -49,6 +49,7 @@ function nameOf(account: CapAccount, among: readonly CapAccount[]): string {
   const twin = among.some((other) => other.id !== account.id && other.name === account.name);
   return twin ? `${account.name} (${account.id})` : account.name;
 }
+import { stepUpAhead } from "~/lib/stepUpWords.ts";
 import { useSettingWrite } from "~/lib/useSettingWrite.ts";
 import { useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
 import { VendorWords } from "~/ui/VendorWords.tsx";
@@ -307,7 +308,7 @@ function CapsForm({
     >
       <Stack gap={4}>
         <Text as="p" tone="secondary">
-          {spendCapsNote(note)} Raising a cap asks you to confirm it is you.
+          {spendCapsNote(note)} {stepUpAhead("Raising a cap")}.
         </Text>
         {rows.map((row) => {
           const problem = problems[rows.indexOf(row)] ?? {};
