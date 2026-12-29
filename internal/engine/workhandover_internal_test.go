@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/atlaswake"
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
@@ -95,7 +97,16 @@ func newGaveRig(t *testing.T, limit int) *gaveRig {
 	r.runs.telling(r.e.tookOver)
 	r.runs.giving(r.e.gaveOver)
 	r.runs.weighedIn(&r.e.intakes)
-	g.ran = subscribeBeside(t, r, func(r *routerRig, d *Dispatcher) {
+	g.attaches(t)
+	// THE CAP AFTER THE SUBSCRIPTION, which the hold run-1 may take is on.
+	besideRigOf(t, r, limit)
+	return g
+}
+
+// attaches has swe's dispatcher read its inbox, and g.ran tell the turns it starts.
+func (g *gaveRig) attaches(t *testing.T) {
+	t.Helper()
+	g.ran = subscribeBeside(t, g.routerRig, func(r *routerRig, d *Dispatcher) {
 		d.Dropped, d.SeenThrough, d.Observe = r.runs, r.seen, g.observe
 		run := d.Turn
 		d.Turn = func(ctx context.Context, req Request) (turn.Result, error) {
@@ -107,9 +118,22 @@ func newGaveRig(t *testing.T, limit int) *gaveRig {
 			return run(ctx, req)
 		}
 	})
-	// THE CAP AFTER THE SUBSCRIPTION, which the hold run-1 may take is on.
-	besideRigOf(t, r, limit)
-	return g
+}
+
+// takes has node, an incarnation, take swe's seat at epoch: a coordinator whose endings
+// give back as the engine's do, and whose retries a case fires, recovers its runs.
+func (g *gaveRig) takes(t *testing.T, node string, epoch int64, retries *capturedRetries) {
+	t.Helper()
+	coordinator := coordinatorOn(t, g.routerRig, 4, func(r *routerRig, opts *sandbox.CoordinatorOptions) {
+		opts.SteersEnded, opts.After = r.runs.ended, retries.after
+	})
+	at, err := g.q.Attachment(t.Context(), g.subject, g.group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := coordinator.RecoverSeat(t.Context(), "swe", node, epoch, at, nil); err != nil {
+		t.Fatalf("%s recovering the seat: %v", node, err)
+	}
 }
 
 func (g *gaveRig) observe(_ context.Context, ev *events.Event) {
@@ -974,6 +998,96 @@ func TestAnEndingTriedAgainGivesItsWorkOnce(t *testing.T) {
 	g.givenTo(t, "run-1", []steer.EarlierRun{{Turn: "giver", Outcome: executorkeep.OutcomeCompleted,
 		GaveTo: "run-1"}}, want...)
 	g.ranOnce(t, "given by an ending tried twice", nil)
+}
+
+// narrowLedger is a ledger that, until widened, refuses a detail past the 128 bytes an
+// older build's held, as [coord.CheckLedgerDetail] refuses one past its bound.
+type narrowLedger struct {
+	ledgerstore.Completions
+	wide atomic.Bool
+}
+
+func (n *narrowLedger) Record(ctx context.Context, handle, key, turnID string, at time.Time) error {
+	if size := coord.TextBytes(turnID); size > 128 && !n.wide.Load() {
+		return fmt.Errorf("%w: a detail of %d bytes", coord.ErrValueTooLarge, size)
+	}
+	return n.Completions.Record(ctx, handle, key, turnID, at)
+}
+
+// AN ENDING THE LEDGER REFUSED FINISHES ONCE IT TAKES THE RECORD, though the run it
+// gave its work to is over by then: by the retry of the node that kept it, or by the
+// recovery pass of the seat's next holder. Until then the seat takes no message; after,
+// what started the giver runs as a turn of its own, once, told who had it, and so does
+// what waited.
+//
+// Mutations: hold a completion's detail to 128 bytes, and neither attempt finishes; give
+// the work to a run that is gone, and what started the giver never runs.
+func TestAnEndingTheLedgerRefusedFinishesOnceItTakesTheRecord(t *testing.T) {
+	t.Parallel()
+	for name, again := range map[string]func(*testing.T, *gaveRig, *capturedRetries){
+		"by the retry of the node that kept it": func(_ *testing.T, _ *gaveRig, retries *capturedRetries) {
+			retries.fire()
+		},
+		"by the seat's next holder": func(t *testing.T, g *gaveRig, _ *capturedRetries) {
+			g.e.sandbox.Load().coordinator.Stop()
+			if _, err := g.q.Detach(t.Context(), g.subject, g.group); err != nil {
+				t.Fatal(err)
+			}
+			g.moves()
+			g.takes(t, "node-b:boot-1", 2, &capturedRetries{})
+			g.attaches(t)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			g, retries := newGaveRig(t, 4), &capturedRetries{}
+			ledger := &narrowLedger{Completions: g.ledger}
+			g.runs.claimingIn(ledger)
+			// AS THE ENGINE NAMES THEM, whose width is the case's subject.
+			giver, taker := uuid.Must(uuid.NewV7()).String(), uuid.Must(uuid.NewV7()).String()
+			start := messageIn("ceo", "chat:C2", "fix the export", 7, true)
+			g.starts(t, taker, "ceo", "chat:C3", messageIn("ceo", "chat:C3", "fix the import", 6, true))
+			g.starts(t, giver, "ceo", "chat:C2", start)
+			g.owes(t, giver, gaveTo(taker))
+
+			// REFUSED: the ending is kept, and the seat's messages wait behind it.
+			g.takes(t, "node-a:boot-1", 1, retries)
+			waited := g.publish(t, "ceo", "chat:C4", "what is the build status", 8, true)
+			retries.fire()
+			if _, found, err := g.store.Get(ctx, giver); err != nil || !found {
+				t.Fatalf("premise: the giver's run is found %v (%v), want its ending kept", found, err)
+			}
+			if got := g.ran(); len(got) != 0 {
+				t.Fatalf("premise: turns ran on %v while the ending was kept, want the seat's messages waiting", got)
+			}
+
+			// THE RUN IT GAVE ITS WORK TO ENDS MEANWHILE.
+			g.goes(t, g.owes(t, taker, `{"outcome":"completed"}`))
+
+			ledger.wide.Store(true)
+			again(t, g, retries)
+			if _, found, err := g.store.Get(ctx, giver); err != nil || found {
+				t.Fatalf("the giver's run is found %v (%v) once the ledger takes its record, want it over", found, err)
+			}
+			landed := g.out.landed()
+			if len(landed) != 1 || landed[0].ID != givenBackID(giver, start.ID.String()) {
+				t.Fatalf("the ending published %v, want what started the giver once", wakeIDsOf(landed))
+			}
+			given := landed[0].ID.String()
+			want := slices.Sorted(slices.Values([]string{waited.ID.String(), given}))
+			eventually(t, "a turn on what waited and one on what started the giver", func() bool {
+				return slices.Equal(slices.Sorted(slices.Values(slices.Concat(g.ran()...))), want)
+			})
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			had := []prompts.EarlierRun{{Turn: giver, Outcome: executorkeep.OutcomeCompleted, GaveTo: taker,
+				Messages: 1, Of: 1}}
+			if told := g.told[given]; !slices.Equal(told, had) {
+				t.Errorf("the turn on what started the giver was told of %+v, want %+v", told, had)
+			}
+		})
+	}
 }
 
 // WORK NO COPY WAS KEPT OF IS SAID TO BE LOST, once, naming the message: nothing else
