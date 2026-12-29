@@ -2063,17 +2063,16 @@ func TestReferencesAnswersNotFoundBeforeAnythingIsActive(t *testing.T) {
 	}
 }
 
-// The index changes exactly when the document does, so it carries the
-// document's own validator and a caller that already has this revision is
-// told so rather than sent the list again.
+// Where the document alone makes the index, it changes exactly when that does,
+// so it carries the document's own validator and a caller that already has this
+// revision is told so rather than sent the list again.
 func TestReferencesCarriesTheDocumentsOwnValidator(t *testing.T) {
 	s := newSurface(t)
 	s.seed(t, companyDoc)
 
-	first := s.do(t, http.MethodGet, "/config/references", "", nil)
-	tag := first.Header().Get("ETag")
-	if tag == "" {
-		t.Fatal("no ETag on the reference index")
+	tag := s.do(t, http.MethodGet, "/config", "", nil).Header().Get("ETag")
+	if own := s.do(t, http.MethodGet, "/config/references", "", nil).Header().Get("ETag"); tag == "" || own != tag {
+		t.Fatalf("the reference index has the ETag %q, want the document's %q", own, tag)
 	}
 	again := s.do(t, http.MethodGet, "/config/references", "",
 		map[string]string{"If-None-Match": tag})

@@ -876,6 +876,25 @@ func TestThePageTrashIsTheContainersLeads(t *testing.T) {
 	}
 }
 
+// A RENAME THAT LANDED AS ANOTHER COPY, NOT APPLIED HERE YET, IS ANSWERED WITHOUT A TITLE: an empty
+// one would read as the page's, and the one read before the rename as its new one.
+//
+// Mutations: state the title the answer holds; or the one read before.
+func TestARenameOfAnotherCopyStatesNoTitle(t *testing.T) {
+	t.Parallel()
+	for _, elsewhere := range []bool{true, false} {
+		r := newRig(t, chart{})
+		r.kb.elsewhere = elsewhere
+		got := r.do(as(colleague("cto")), http.MethodPost, "/doclet/pages/p-1/rename", map[string]any{"title": "Runbook v2"})
+		if got.body["id"] != "p-1" || got.body["container"] != "ENG" {
+			t.Errorf("landed as another copy %v, it answered %d: %v, want the page and its container", elsewhere, got.status, got.body)
+		}
+		if title, stated := got.body["title"]; stated == elsewhere {
+			t.Errorf("landed as another copy %v, it states the title %v: %v", elsewhere, stated, title)
+		}
+	}
+}
+
 // A TOOL SKILL'S PAGE TAKES ADMIN ON EVERY ROUTE THAT CHANGES IT.
 //
 // The skills container's pages are injected into every seat's turn, so taking

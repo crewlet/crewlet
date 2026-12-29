@@ -437,6 +437,12 @@ func (a *App) serveReanchorStatus(w http.ResponseWriter, r *http.Request) {
 	if view.ReadElsewhere != "" {
 		answer["read_elsewhere"] = view.ReadElsewhere
 	}
+	if view.LeavesOut != "" {
+		answer["leaves_out"] = view.LeavesOut
+	}
+	if view.GivesBack != "" {
+		answer["gives_back"] = view.GivesBack
+	}
 	if view.OwnCopy {
 		answer["own_copy"] = true
 	}

@@ -140,13 +140,20 @@ func (*paged) Named(context.Context, []objstore.Key, statelog.Position) (map[obj
 	return nil, false, errors.New("unused")
 }
 
+// Expendable is asked by no pass that is measured here.
+func (*paged) Expendable(context.Context, []objstore.Key) (map[objstore.Key]struct{}, error) {
+	return nil, errors.New("unused")
+}
+
 func (p *paged) Required(statelog.Position) []objstore.Walk { return []objstore.Walk{&pagedWalk{p: p}} }
 
 // Moved is the audit's walk too: every reference is a required table's.
 func (p *paged) Moved(at statelog.Position) []objstore.Walk { return p.Required(at) }
 
-// StoredBytes counts nothing: no case here is about the storage limit.
-func (p *paged) StoredBytes(context.Context) (int64, bool, error) { return 0, true, nil }
+// Stored counts nothing: no case here is about the storage limit.
+func (p *paged) Stored(context.Context, ...objstore.Standing) (objstore.Amount, bool, error) {
+	return objstore.Amount{}, true, nil
+}
 
 type pagedWalk struct {
 	p    *paged

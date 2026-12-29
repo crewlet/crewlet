@@ -96,6 +96,8 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 		Splitting  string                `json:"splitting"`
 		Lacking    string                `json:"lacking"`
 		Elsewhere  string                `json:"read_elsewhere"`
+		LeavesOut  string                `json:"leaves_out"`
+		GivesBack  string                `json:"gives_back"`
 		OwnCopy    bool                  `json:"own_copy"`
 		Snapshot   *engine.OwnSnapshot   `json:"own_snapshot"`
 	}
@@ -160,6 +162,12 @@ func reanchor(ctx context.Context, client *nodeClient, ask reanchorAsk, stdout i
 			if status.Lacking == "" {
 				flags += " -force"
 			}
+		}
+		if status.LeavesOut != "" {
+			fmt.Fprintf(stdout, "%s.\n\n", status.LeavesOut)
+		}
+		if status.GivesBack != "" {
+			fmt.Fprintf(stdout, "%s.\n\n", status.GivesBack)
 		}
 		fmt.Fprintf(stdout, "%s\n\n%s:\n  crewlet retention reanchor "+
 			"-stream %s -confirm %s%s\n", reanchorCaseText(status.Case, status.Cursor, status.OwnCopy), run,

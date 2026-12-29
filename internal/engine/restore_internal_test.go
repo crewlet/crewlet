@@ -22,6 +22,7 @@ import (
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/coord/kv"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/objstore/s3obj/s3fake"
 	"github.com/crewlet/crewlet/internal/procgroup/procgrouptest"
 	"github.com/crewlet/crewlet/internal/queue"
@@ -713,8 +714,9 @@ func TestARestoreThatCannotReachItsObjectStoreLeavesNoMarker(t *testing.T) {
 // A BACKUP WITHOUT STREAMS STILL POINTS THE OBJECT STORE RECORD: a node on an
 // external broker backs up its store files alone, the cluster's streams are
 // restored there (here, they never left), and a restore onto a node whose
-// bucket is another points the record the cluster holds at it. While a node
-// still holds a presence lease on that broker, the restore is refused.
+// bucket is another points the record the cluster holds at it, and takes the
+// old one out of the settings of the whole fleet. While a node still holds a
+// presence lease on that broker, the restore is refused.
 func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
@@ -807,13 +809,26 @@ func TestARestoreOfABackupWithoutStreamsPointsTheObjectStoreRecord(t *testing.T)
 			"naming the logs", err)
 	}
 
+	fleet, err := kv.OpenFleet(ctx, js, coordinationStoresOf(target).fleet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	told, err := json.Marshal(map[string]any{"store": map[string]any{"objects": config.StoreObjects{Backend: config.ObjectBackendS3,
+		S3: config.S3Bucket{Endpoint: bucketA.URL, Region: "us-east-1", Bucket: "acme-files", PathStyle: true}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, setErr := fleet.SetFleetSettings(ctx, coord.FleetSettings{Settings: told, By: "alice", ByKind: iam.ActorHuman,
+		At: time.Now().UTC()}); setErr != nil || !ok {
+		t.Fatalf("SetFleetSettings = (%v, %v)", ok, setErr)
+	}
 	report, err := Restore(ctx, target, RestoreOptions{From: dir})
 	if err != nil {
 		t.Fatalf("restore a backup without streams: %v", err)
 	}
-	if old := boot.Store.Objects.Identity(); report.MovedObjectStore != old {
-		t.Fatalf("the restore moved the object store record from %q, want the backed-up node's %q",
-			report.MovedObjectStore, old)
+	if old := boot.Store.Objects.Identity(); report.MovedObjectStore != old || report.UntoldObjectStore != old {
+		t.Fatalf("the restore moved the object store record from %q and took %q out of the settings, want the backed-up node's %q for both",
+			report.MovedObjectStore, report.UntoldObjectStore, old)
 	}
 }
 

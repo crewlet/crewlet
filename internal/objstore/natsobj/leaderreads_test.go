@@ -393,3 +393,56 @@ func TestAStreamInfoNobodyAnswersEndsAtTheClientsDefault(t *testing.T) {
 			"two seconds", asked, bound)
 	}
 }
+
+// A BUCKET IS BOUNDED ONLY ON ITS LEADER'S WORD: an update writes the stream's whole configuration
+// back, and a member that names no leader may know an older one. A start that has nothing to write
+// takes the member's.
+//
+// Mutation: in boundBucket write back what the open read.
+func TestABucketIsBoundedOnlyOnItsLeadersWord(t *testing.T) {
+	t.Parallel()
+	srv, _, _ := accountBucket(t)
+	nc, err := nats.Connect("", nats.InProcessServer(srv))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func(within time.Duration) error {
+		ctx, cancel := context.WithTimeout(t.Context(), within)
+		defer cancel()
+		_, err := natsobj.Open(ctx, js, natsobj.Config{MaxBytes: testCeiling, Explicit: true, Replicas: 1})
+		return err
+	}
+	nobody := jsapitest.UnledAll(t, srv, jsapitest.StreamInfo(natsobj.Stream))
+	if err := open(time.Minute); err != nil {
+		t.Fatalf("a start with nothing to write: %v", err)
+	}
+	nobody.Release()
+	info, err := jsapi.LookupStream(t.Context(), js, natsobj.Stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unbounded := info.Config
+	unbounded.MaxBytes = -1
+	if _, err := js.UpdateStream(t.Context(), unbounded); err != nil {
+		t.Fatalf("take the ceiling off: %v", err)
+	}
+	nobody = jsapitest.UnledAll(t, srv, jsapitest.StreamInfo(natsobj.Stream))
+	err = open(5 * time.Second) // which ends the wait for a leader
+	if err == nil {
+		t.Fatal("the bucket was bounded on the word of a member that names no leader")
+	}
+	for _, want := range []string{natsobj.Bucket, "store.objects.nats_max_bytes", "no leader at the moment"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal %q does not say %q", err, want)
+		}
+	}
+	nobody.Release()
+	if info, err = jsapi.LookupStream(t.Context(), js, natsobj.Stream); err != nil || info.Config.MaxBytes > 0 {
+		t.Errorf("the bucket holds %+v, %v; want no ceiling, as it had", info, err)
+	}
+}

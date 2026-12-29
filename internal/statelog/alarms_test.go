@@ -449,6 +449,20 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 				Streams: 1, For: 40 * time.Minute, Waits: "the broker has no room"}}},
 			"stream.chat_log_max_bytes asks for 8 GiB, and for 40m its stream hasn't come to it: the broker has no room",
 		},
+		"the company's files that come no nearer to where they are to be": {
+			statelog.KindFleetSettingWaits,
+			statelog.Reading{FleetSettingsWaiting: []statelog.FleetSettingWaits{{Path: "store.objects.backend", Want: "the bucket acme",
+				Files: true, For: 40 * time.Minute, Waits: "node-c can't use s3:/acme/: no such bucket"}}},
+			"the company's files are to be in the bucket acme, and for 40m they haven't come any nearer: node-c can't use s3:/acme/: " +
+				"no such bucket",
+		},
+		"a file that names another store than the one the company's files are in": {
+			statelog.KindFleetSettingNotSet,
+			statelog.Reading{FleetSettingsNotSet: []statelog.FleetSettingNotSet{{Path: "store.objects.backend", File: "the bucket acme",
+				Has: "the broker's own bucket", Files: true, Set: "store.objects.backend=s3 store.objects.s3.bucket=acme"}}},
+			"names the bucket acme for the company's files, and they are in the broker's own bucket: `crewlet fleet set " +
+				"store.objects.backend=s3 store.objects.s3.bucket=acme` moves them there",
+		},
 		"a file that asks for what the one stream doesn't have": {
 			statelog.KindFleetSettingNotSet,
 			statelog.Reading{FleetSettingsNotSet: []statelog.FleetSettingNotSet{{Path: "stream.chat_log_max_bytes", File: "8 GiB",

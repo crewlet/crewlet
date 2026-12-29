@@ -1209,13 +1209,20 @@ func (d ReanchorDeps) goOnIn(ctx context.Context, t tables, spec StreamSpec, in 
 			placed.StoredAt = AppliedInstant(storedAt)
 		}
 	}
+	past := uint64(0) // of a deleted log, all of it
+	if !f.Anew {
+		if past, err = d.leftOutPast(ctx, t, in, plan.Cursor, reanchorRows(rows).parted(in.Generation)); err != nil {
+			return stoppedReanchor(err, "what this node's rows left out couldn't be held against %s. Nothing is committed, "+
+				"so re-running the reanchor repeats it", spec.Name)
+		}
+	}
 	if err = d.DB.Tx(ctx, func(tx *sql.Tx) error {
 		if probe, gated := d.Domain.(EvictionProbe); gated && (f.Off || f.Anew || back) {
 			if setErr := probe.SetEvictions(ctx, tx, spec.Name, evicted); setErr != nil {
 				return setErr
 			}
 		}
-		return t.followCursor(ctx, tx, placed, rows, d.Now())
+		return t.followCursor(ctx, tx, placed, rows, past, d.Now())
 	}); err != nil {
 		return fmt.Errorf("statelog: move %s's checkpoint into generation %d: %w", d.Domain.Name(), f.Generation, err)
 	}

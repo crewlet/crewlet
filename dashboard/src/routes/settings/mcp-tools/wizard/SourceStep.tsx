@@ -56,6 +56,7 @@ import { refusalText } from "~/lib/refusal.ts";
 import { useRest } from "~/lib/useRest.ts";
 import type { RestError } from "~/protocol/rest.ts";
 import { storeHref, useShelf } from "../../integrations/store/modules.ts";
+import { says, searched, type Hit } from "../../integrations/store/search.ts";
 import { probeAddress, readCatalogue } from "../api.ts";
 import { ServerMark } from "../parts.tsx";
 import { failureWords, SIGN_IN, STATE } from "../words.ts";
@@ -105,29 +106,9 @@ function entryCard(e: McpCatalogueEntry): ChoiceCardOption {
   };
 }
 
-/** Whether every word of `asked` is in `said`; an empty search is in everything. */
-function names(said: string, asked: string): boolean {
-  const text = said.toLowerCase();
-  return asked
-    .toLowerCase()
-    .split(/\s+/)
-    .every((word) => text.includes(word));
-}
-
-/** The store's integrations that a search is of, by what the store says of them. */
-function integrationsNamed(shelf: readonly StoreModule[], asked: string): StoreModule[] {
-  if (!asked.trim()) return [];
-  return shelf.filter((m) =>
-    names(
-      [m, ...(m.newest?.asks.products ?? [])].map((p) => `${p.title} ${p.summary}`).join(" "),
-      asked,
-    ),
-  );
-}
-
-/** The integrations a search names, each leading to its page in the store. */
-function InTheStore({ modules }: { modules: readonly StoreModule[] }) {
-  if (modules.length === 0) return null;
+/** The integrations a search found, each leading to its page in the store. */
+function InTheStore({ found }: { found: readonly Hit<StoreModule>[] }) {
+  if (found.length === 0) return null;
   return (
     <section className="mcp-field-group" aria-label="Integrations">
       <Text as="p" variant="label">
@@ -135,12 +116,13 @@ function InTheStore({ modules }: { modules: readonly StoreModule[] }) {
       </Text>
       <EntityList
         label="Integrations"
-        items={modules.map((m) => ({
+        items={found.map(({ it: m, by }) => ({
           id: m.name,
           name: `${m.title} has an integration`,
           avatar: <ModuleLogo logo={m.logo} size="lg" />,
-          // The app's own words, since not every one brings tools.
-          fact: m.summary,
+          // The app's own words, since not every one brings tools; and the
+          // product it was found by, as the store says it.
+          fact: by ? `With ${by}. ${m.summary}` : m.summary,
           action: (
             <ButtonLink
               size="small"
@@ -256,11 +238,18 @@ function Curated({
   const [asked, setAsked] = useState("");
   const running = servers.filter((s) => s.configured && s.catalogue);
   const addedIds = new Set(running.map((s) => s.catalogue));
-  const added = running.filter((s) => names(s.title, asked));
-  const offered = curated.filter(
-    (e) => !addedIds.has(e.id) && names(`${e.title} ${e.description}`, asked),
-  );
-  const integrations = integrationsNamed(shelf, asked);
+  // ONE RULE FOR ALL THREE, the store's own ([searched]).
+  const added = running.filter((s) => says(s.title, asked));
+  const offered = searched(
+    curated.filter((e) => !addedIds.has(e.id)).map((e) => ({ ...e, summary: e.description })),
+    asked,
+  ).map(({ it }) => it);
+  const integrations = asked.trim()
+    ? searched(
+        shelf.map((m) => ({ ...m, products: m.newest?.asks.products })),
+        asked,
+      )
+    : [];
   return (
     <div className="mcp-stack">
       <Input
@@ -319,7 +308,7 @@ function Curated({
           />
         </section>
       ) : null}
-      <InTheStore modules={integrations} />
+      <InTheStore found={integrations} />
       {asked.trim() && added.length + offered.length + integrations.length === 0 ? (
         <Text as="p" tone="secondary">
           Nothing in the catalogue or the store matches {asked.trim()}. Add the server by its

@@ -50,17 +50,19 @@ func objectStoreNamed(b coord.ObjectBackend) (string, error) {
 
 // reachedBy is the settings by which a node whose own file says own reaches store: what every node is told of it
 // ([coord.ObjectBackend.Told]), or else what the file says, which has to name the same store, since the record leaves the credentials out.
+//
+// THE BROKER'S OWN BUCKET EACH NODE REACHES, whatever its file says: it needs nothing but the broker that the node runs on.
 func reachedBy(store coord.ObjectBackend, own config.StoreObjects) (config.StoreObjects, error) {
 	is, err := storeObjectsOf(store)
 	switch configured, fleet := own.Identity(), is.Identity(); {
 	case err != nil:
 		return config.StoreObjects{}, err
+	case is.BackendOrDefault() == config.ObjectBackendNATS:
+		is.NatsMaxBytes = own.NatsMaxBytes // How much it may hold there is a setting of its own.
 	case !store.Told && configured != fleet:
 		return config.StoreObjects{}, &ObjectStoreMismatchError{Configured: configured, Fleet: fleet}
 	case !store.Told:
 		return own, nil
-	case is.BackendOrDefault() == config.ObjectBackendNATS:
-		is.NatsMaxBytes = own.NatsMaxBytes // How much it may hold there is a setting of its own.
 	}
 	return is, nil
 }

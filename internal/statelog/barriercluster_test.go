@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/jsprovision"
+	"github.com/crewlet/crewlet/internal/jsapi"
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/jetstreamtest"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -158,7 +158,7 @@ func TestABarrierIsServedAcrossAnElectionOfItsLogsLeader(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("provision the log: %v", err)
 	}
-	info, err := jsprovision.LookupStream(t.Context(), queues[0].JetStream(), spec.Name)
+	info, err := jsapi.LookupStream(t.Context(), queues[0].JetStream(), spec.Name)
 	if err != nil {
 		t.Fatalf("read who leads the log: %v", err)
 	}
