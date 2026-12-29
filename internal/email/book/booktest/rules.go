@@ -277,7 +277,7 @@ func (h *history) rest() {
 			h.tell("nobody is paused any more")
 		case !isOver:
 			h.passTo(day, next)
-		case stuck: // too many new writers for an agent, for an hour
+		case stuck: // too many new writers for an agent, or outsiders of one domain, for an hour
 			h.passTo(h.time().Add(time.Hour), next)
 		case !next.IsZero():
 			h.passTo(next, next)

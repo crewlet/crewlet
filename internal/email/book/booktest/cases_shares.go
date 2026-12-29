@@ -6,6 +6,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
@@ -16,12 +18,16 @@ import (
 var shareCases = []suiteCase{
 	{"OutsidersLeaveAQuarter", outsidersLeaveAQuarter},
 	{"OutsidersLeaveAQuarterOfTheSpace", outsidersLeaveAQuarterOfTheSpace},
+	{"PlacesOfColleaguesAreNoOutsiders", placesOfColleagues},
+	{"ASecondAnswerIsHeldToTheOutsidersPart", aSecondAnswer},
 	{"OneDomainHasAFifthOfTheDay", oneDomainHasAFifthOfTheDay},
 	{"ADayIsOneHoweverItsEmailsAreProven", aDayIsOneHoweverProven},
+	{"WhatACompanyListedTakesNothingFromItsFirm", listedAtTheFirm},
 	{"AnAnswerMakesKnownWhoeverGotIt", anAnswerMakesKnownWhoeverGotIt},
 	{"OneMailboxAtGmailIsOneWriter", oneMailboxAtGmailIsOneWriter},
 	{"AServiceThatHandsOutAddressesCountsWhole", aServiceThatHandsOutAddresses},
 	{"OneDomainWakesAnAgentThreeAtATime", oneDomainWakesThreeAtATime},
+	{"AnEmailOnItsWayTakesItsPlaceInEachCrowd", onItsWayInEachCrowd},
 	{"AWholeDayLeavesRoomForItsEvening", aWholeDay},
 }
 
@@ -140,11 +146,22 @@ func outsidersLeaveAQuarterOfTheSpace(w *world) {
 		a.Size, a.Original = 30_000, strings.NewReader(strings.Repeat("x", 30_000))
 		return a
 	}
-	for _, from := range known[:2] {
-		w.accepted(w.take(fine(large(from))))
-	}
+	in := w.accepted(w.take(fine(large(known[0]))))
+	w.accepted(w.take(fine(large(known[1]))))
 	if r := w.look(large(known[2])).Room; r.May != email.MayLater || r.Limit != ofOutsiders(book.LimitSpace) {
 		w.Errorf("outsiders would fill more than three quarters: %+v", r)
+	}
+	// An answer that nobody kept a place for needs room among theirs too, and one to a colleague doesn't.
+	w.answered(in)
+	d := w.draft(in)
+	d.Another, d.Body.Bytes = true, make([]byte, 20_000)
+	if s := w.write(d); s.State != "" || s.Room.May != email.MayLater || s.Room.Limit != ofOutsiders(book.LimitSpace) {
+		w.Errorf("a second answer whose file goes beyond three quarters: %s", words(s))
+	}
+	own := w.unasked("maya", person("bob"))
+	own.Body.Bytes = d.Body.Bytes
+	if _, err := w.book.Delete(w.Context(), email.Filter{ID: w.written(own)}); err != nil {
+		w.Fatal(err)
 	}
 	w.accepted(w.take(fine(large(person("ada")))))
 	if u := w.used("", ofOutsiders(book.CounterBytes), ""); u.Used < before+60_000 || u.Used > before+61_000 || u.Ceiling != 75_000 {
@@ -161,6 +178,42 @@ func outsidersLeaveAQuarterOfTheSpace(w *world) {
 	if u := w.used("", book.CounterBytes, ""); u.Used < 30_000 || u.Used > 31_000 {
 		w.Errorf("with one of a colleague's left: %+v", u)
 	}
+}
+
+// A PLACE THAT IS HELD COUNTS WITH THOSE OF WHOEVER WROTE. The company's people whose emails wait for an
+// answer use up nothing of what outsiders have together, only of the whole.
+func placesOfColleagues(w *world) {
+	known := w.customers(6)
+	w.set(func(l *book.Limits) { l.Received, l.Sent = nil, day(8) }) // of which outsiders have six
+	for range 3 {
+		w.taken(person("ada"), "maya")
+	}
+	for _, from := range known[:5] {
+		w.hears(from, "maya", "")
+		w.taken(from, "maya")
+	}
+	w.hears(known[5], "maya", book.LimitSent) // since all eight are held
+}
+
+// AN ANSWER THAT NOBODY KEPT A PLACE FOR LEAVES ONLY WHERE OUTSIDERS HAVE ROOM, also where there was some
+// as it was saved. Or an agent that writes several to each of them uses up the company's quarter.
+func aSecondAnswer(w *world) {
+	known := w.customers(6)
+	w.set(func(l *book.Limits) { l.Received, l.Sent = nil, day(8) })
+	in := w.taken(known[0], "maya")
+	w.answered(in)
+	s := w.another(in)
+	if s.State != email.StateChecking || s.Room.May != email.MayYes {
+		w.Fatalf("a second answer while there is room: %s", words(s))
+	}
+	w.check(s.ID, email.WordSend)
+	for _, from := range known[1:] {
+		w.taken(from, "maya")
+	}
+	w.lost(errOf(w.book.Claim(w.Context(), w.message(s.ID), "a claim")), "a second answer once outsiders have used up their part")
+	own := w.written(w.unasked("maya", person("bob")))
+	w.check(own, email.WordSend)
+	w.deliver(own)
 }
 
 // ONE FIRM DOES NOT FILL THE DAY OF ALL THE OTHERS. Those at one domain whom an agent has answered
@@ -266,6 +319,21 @@ func aDayIsOneHoweverProven(w *world) {
 			w.newDayKeeping()
 		}
 	}
+}
+
+// A PROGRAM THAT THE COMPANY LISTED IS NO OUTSIDER, and neither is a colleague who writes from there: what
+// they send uses up nothing of the day that the outsiders at the same domain have.
+func listedAtTheFirm(w *world) {
+	ann := outsider("ann@firm.example")
+	w.allAnswered(ann)
+	bills, ada := system("bills"), person("ada")
+	bills.Address, ada.Address = address("bills@firm.example"), address("ada@firm.example")
+	for range 12 { // in the slow start of the company's domain a fifth is ten
+		w.accepted(w.take(fine(w.private(bills, "ben"))))
+		w.must(w.book.Close(w.Context(), w.taken(ada, "ben").ID, false), "close")
+	}
+	w.hears(ann, "maya", "")
+	w.hears(outsider("new@firm.example"), "maya", "")
 }
 
 // AN ANSWER MAKES KNOWN WHOEVER GOT IT, AND NOBODY ELSE: an agent gives it by itself, so it says
@@ -447,6 +515,32 @@ func oneDomainWakesThreeAtATime(w *world) {
 	wakes(e[0])
 	w.pass(time.Hour)
 	wakes(e[0], late[0], late[1])
+}
+
+// AN EMAIL THAT IS ON ITS WAY TO ITS AGENT HAS ITS PLACE IN EACH CROWD, also where one of them is full by
+// now: this server has begun with a new writer's as another one handed three of other new writers. Or
+// his firm would wake the agent four at a time.
+func onItsWayInEachCrowd(w *world) {
+	ann := outsider("ann@firm.example")
+	w.allAnswered(ann)
+	come := func(from email.Party) email.Message {
+		m := w.taken(from, "maya")
+		w.pass(time.Second)
+		return m
+	}
+	begun := come(outsider("new@firm.example"))
+	for range 3 {
+		w.hand(come(outsider(fmt.Sprintf("s@domain%d.example", w.next()))).ID)
+	}
+	hers := []uuid.UUID{come(ann).ID, come(ann).ID, come(ann).ID}
+	var got []uuid.UUID
+	for _, m := range w.due(email.Ripe{States: []email.State{email.StateAccepted},
+		Begun: []email.Begun{{ID: begun.ID, State: begun.State, Due: begun.Due}}}) {
+		got = append(got, m.ID)
+	}
+	if !slices.Equal(got, hers[:2]) {
+		w.Errorf("beside one of the firm's that is on its way %d of its emails can be handed, want the first two of three", len(got))
+	}
 }
 
 // A DAY ON WHICH OUTSIDERS WRITE AS MUCH AS THEY CAN HAS AN EVENING FOR THE OTHERS, by the figures
