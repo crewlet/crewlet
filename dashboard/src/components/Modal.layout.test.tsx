@@ -14,7 +14,7 @@
 import "~/test/layout.tsx";
 import { afterEach, expect, test, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import type { ReactElement, ReactNode } from "react";
+import type { ReactElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { AppShell, Button, Callout, FormField, Input, Select } from "@crewlethq/ui";
@@ -123,7 +123,7 @@ const FIELDS = Array.from({ length: 16 }, (_, field) => (
 
 const dialog = (
   shape: Partial<ModalProps>,
-  outcome: ReactNode = REFUSED,
+  outcome: ModalProps["outcome"] = REFUSED,
   holds: ReactElement[] = LINES,
 ) => (
   <Modal
@@ -140,7 +140,7 @@ const dialog = (
 
 const confirmation = (
   shape: ConfirmModalProps["shape"],
-  outcome: ReactNode = REFUSED,
+  outcome: ModalProps["outcome"] = REFUSED,
   holds: ReactElement[] = LINES,
 ) => (
   <ConfirmModal
@@ -214,7 +214,7 @@ function seenAt(el: Element): Element | null {
 }
 
 /** Every kind of body that scrolls under the place, holding a form. */
-const FORMS: [string, (outcome?: ReactNode) => ReactElement][] = [
+const FORMS: [string, (outcome?: ModalProps["outcome"]) => ReactElement][] = [
   ["a dialog", (said) => dialog({ stackBody: true }, said, FIELDS)],
   ["a sheet", (said) => dialog({ stackBody: true, variant: "sheet" }, said, FIELDS)],
   ["a flush sheet", (said) => dialog({ flush: true, variant: "sheet" }, said, FIELDS)],

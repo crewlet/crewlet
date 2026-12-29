@@ -13,14 +13,14 @@
  *
  * WHAT A PRESS CAME TO STAYS IN VIEW, whatever the body has been scrolled to: a
  * refusal at the end of a long body is a press that seems to have done nothing.
- * A dialog that says it by itself hands it over as `outcome`.
+ * A dialog that says it by itself hands it over as `outcome` (`Refused.tsx`).
  *
  * EVERY DIALOG OPENS THROUGH HERE (`app/source.test.ts`): one opened on the
  * kit's `Modal` itself has no such place, and the first refusal of a control
  * in its foot would break the foot again.
  */
 
-import type { ReactNode, RefCallback } from "react";
+import type { ReactElement, ReactNode, RefCallback } from "react";
 import { createPortal } from "react-dom";
 import {
   ConfirmModal as KitConfirmModal,
@@ -35,15 +35,16 @@ import { RefusalsTo, useRefusalPlace } from "./WriteButton.tsx";
 
 export interface ModalProps extends KitModalProps {
   /**
-   * What the foot's button came to, such as a `SettingWriteStatus`: an element that is empty
-   * while it has nothing to say. The place is drawn once one in it is not.
+   * What the foot's button came to: a `Refused`, or another element that draws nothing while it
+   * has nothing to say. NEVER A TEXT BY ITSELF: the place is drawn once an element in it is not
+   * empty, so a text would stand there unseen.
    */
-  outcome?: ReactNode;
+  outcome?: ReactElement | false | null;
 }
 
 export interface ConfirmModalProps extends KitConfirmModalProps {
   /** What confirming came to, as a `Modal`'s. */
-  outcome?: ReactNode;
+  outcome?: ModalProps["outcome"];
 }
 
 /**
