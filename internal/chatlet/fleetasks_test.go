@@ -178,7 +178,7 @@ func (n *fleetNode) onLog() bool {
 	if !sameLog(cp.KeyedTo, log.created) || cp.At.Seq > uint64(len(log.recs)) || cp.At.Seq > 0 && cp.At.Seq < log.first {
 		return false
 	}
-	return cp.At.Seq == 0 && log.first <= 1 || cp.At.Seq > 0 && log.recs[cp.At.Seq-1].at.Equal(cp.StoredAt)
+	return cp.At.Seq == 0 && log.first <= 1 || cp.At.Seq > 0 && statelog.SameRecord(log.recs[cp.At.Seq-1].at, cp.StoredAt)
 }
 
 // openedPast is whether a record that n wrote opened a generation past gen on the log.

@@ -260,7 +260,7 @@ func (p *fleetCopies) finds(format string, args ...any) {
 
 func (p *fleetCopies) on(s fleetSpot) bool {
 	l := p.w.log
-	return s.created.Equal(l.created) && uint64(len(l.recs)) >= s.seq && l.recs[s.seq-1].at.Equal(s.at)
+	return statelog.SameRecord(s.created, l.created) && uint64(len(l.recs)) >= s.seq && statelog.SameRecord(l.recs[s.seq-1].at, s.at)
 }
 
 func (p *fleetCopies) holds(n *fleetNode) map[string]bool {
@@ -708,7 +708,7 @@ func (p *fleetCopies) passedLost(n *fleetNode) bool {
 		return false
 	}
 	for _, o := range slices.Backward(p.openers) {
-		if o.gen == cp.At.Generation && o.created.Equal(p.w.log.created) &&
+		if o.gen == cp.At.Generation && statelog.SameRecord(o.created, p.w.log.created) &&
 			!statelog.AppliedInstant(o.at).After(statelog.AppliedInstant(cp.StoredAt)) { //fixedwait:stated instants of the model's clock
 			return !p.on(o.fleetSpot)
 		}
@@ -1046,7 +1046,7 @@ func (p *fleetCopies) end() (at fleetSpot) {
 func (p *fleetCopies) restoresLonger() bool {
 	w := p.w
 	fits := slices.DeleteFunc(slices.Clone(p.past), func(c fleetLogCopy) bool {
-		return !c.created.Equal(w.log.created) || alikeUpTo(c.recs, w.log.recs) == len(c.recs)
+		return !statelog.SameRecord(c.created, w.log.created) || alikeUpTo(c.recs, w.log.recs) == len(c.recs)
 	})
 	if len(fits) == 0 {
 		return false
@@ -1080,7 +1080,8 @@ func (p *fleetCopies) restoresLonger() bool {
 // (issue 3918): that record is gone, and where no row of a trim's says which it was, m goes on as if it were its own.
 func (p *fleetCopies) cantTell(m *fleetNode, recs []fleetRecord, first uint64) bool {
 	at, now := m.stands(), p.w.log.recs
-	return at.live && at.seq > 0 && at.seq+1 == first && at.seq <= uint64(len(now)) && !recs[at.seq-1].at.Equal(now[at.seq-1].at)
+	return at.live && at.seq > 0 && at.seq+1 == first && at.seq <= uint64(len(now)) &&
+		!statelog.SameRecord(recs[at.seq-1].at, now[at.seq-1].at)
 }
 
 // undecided has given up what was, the last time the log ended where it does again: what lies on the one that is back
@@ -1134,7 +1135,7 @@ func (p *fleetCopies) trimsTo(first uint64) {
 			continue
 		}
 		for name := range p.holds(n) {
-			if spot, told := p.told[name]; told && spot.created.Equal(p.w.log.created) && spot.seq < first && !p.on(spot) {
+			if spot, told := p.told[name]; told && statelog.SameRecord(spot.created, p.w.log.created) && spot.seq < first && !p.on(spot) {
 				if p.passed[n.id] == nil {
 					p.passed[n.id] = map[string]bool{}
 				}

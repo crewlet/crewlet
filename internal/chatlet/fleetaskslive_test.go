@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/statelog"
 )
@@ -134,7 +135,8 @@ func (p *fleetCopies) unasked(n *fleetNode) {
 // nobody is asked.
 //
 // ONLY WHERE A TRIM PASSED THAT PLACE WHILE a WAS AWAY IS NOBODY ASKED, as docs/guides/retention.md says. Right before it,
-// a is, and once it is back it stays asked. b never had the record, so no trim excuses it.
+// a is, and once it is back it stays asked. b never had the record, so no trim excuses it. The broker's instants are finer
+// than a checkpoint keeps them, and the record that a names is still the lost one.
 //
 // Mutations: in the engine take rows stored later for ones that hold it; in the model go by when they were stored; let it
 // miss what a trim passed.
@@ -155,6 +157,7 @@ func TestRowsThatWentOnPastALostRecordDontHoldIt(t *testing.T) {
 			p := newFleetCopies(t, 1, "a", "b")
 			p.w.asksAs(1)
 			w, a, b := p.w, p.w.nodes[0], p.w.nodes[1]
+			w.log.skew = time.Nanosecond
 			p.writes(a)
 			p.writes(a)
 			b.sync()
@@ -188,6 +191,75 @@ func TestRowsThatWentOnPastALostRecordDontHoldIt(t *testing.T) {
 			}
 			if owed := slices.Contains(p.owes(a), lost); owed != tc.asks || p.passed[b.id][lost] {
 				w.fails("the model says that a misses %s: %v, want %v; and it excuses b: %v", lost, owed, tc.asks, p.passed[b.id][lost])
+			}
+			if asks := a.runner.LostRead(); asks != nil && !p.saysRead(&asks.Read, lost) {
+				w.fails("a asks about %s, and the model says that this doesn't name %s", asks.Read, lost)
+			}
+		})
+	}
+}
+
+// A TRIM EXCUSES NO NODE THAT IS UP: a holds a room that the log lost, in a generation it opened itself, as a trim passes
+// that room's place. Then the broker comes back from an older copy, and a's database too, so a has to ask about the room.
+//
+// WHATEVER THE BROKER'S CLOCK COUNTS IN: a checkpoint keeps the record it stands on to a microsecond, and a is on the log all
+// the same.
+//
+// Mutation: compare the two to the nanosecond.
+func TestATrimExcusesNoNodeThatIsUp(t *testing.T) {
+	t.Parallel()
+	for name, skew := range map[string]time.Duration{"in milliseconds": 0, "in nanoseconds": time.Nanosecond} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			p := newFleetCopies(t, 1, "a", "b")
+			p.w.asksAs(1)
+			w, a, b := p.w, p.w.nodes[0], p.w.nodes[1]
+			w.log.skew = skew
+			p.writes(a)
+			p.writes(a)
+			b.sync()
+			p.keepsAs(b, 0)
+			older := w.logCopy()
+			p.writes(a)
+			room := "room-" + strconv.Itoa(p.next)
+			p.keepsLog()
+			w.restored(2)
+			p.goneAgain()
+			for _, n := range w.nodes {
+				n.build()
+				n.sync()
+			}
+			if _, err := p.verb(a, false, false); err != nil {
+				w.fails("a re-anchors the restored log: %v", err)
+			}
+			p.judges(a, nil, true, nil)
+			p.takes(b)
+			p.writes(b)
+			if !a.up() || !p.holds(a)[room] {
+				w.fails("a is up %v and holds %v, want %s in it", a.up(), p.holds(a), room)
+			}
+			p.trimsTo(4)
+			if len(p.passed[a.id])+len(p.passed[b.id]) > 0 {
+				w.fails("both are up, and the trim excuses %v", p.passed)
+			}
+
+			p.keepsLog()
+			w.comesBack(older, 2, 1)
+			p.undecided()
+			p.replacesWith(b, 0) // b stands for one that is new, and the register came back empty
+			delete(p.before, b.id)
+			delete(w.asks.known, b.id)
+			clear(w.register)
+			b.build()
+			b.sync()
+			p.writes(b)
+			p.writes(b)
+			p.replacesWith(a, 0)
+			a.sync()
+			p.silent()
+			if !a.asking() || !slices.Contains(p.owes(a), room) || len(p.found) > 0 {
+				w.fails("a asks %v, the model says that it misses %v and finds %q; want it to ask, and %s missed", a.asking(),
+					p.owes(a), p.found, room)
 			}
 		})
 	}

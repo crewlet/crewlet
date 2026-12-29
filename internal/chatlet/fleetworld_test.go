@@ -35,8 +35,10 @@ type fleetRecord struct {
 }
 
 type fleetLog struct {
-	mu      sync.Mutex
-	reads   int // how many records were asked for by their number
+	mu    sync.Mutex
+	reads int // how many records were asked for by their number
+	// created and each record's instant are compared by [statelog.SameRecord] alone: rows, the register and a node's answer
+	// keep them to a microsecond, the log to a nanosecond.
 	created time.Time
 	first   uint64
 	recs    []fleetRecord
@@ -664,7 +666,7 @@ func (n *fleetNode) wentWithout(created time.Time) {
 	if went == nil || !n.up() {
 		return
 	}
-	if n.went = nil; !went.created.Equal(created) {
+	if n.went = nil; !statelog.SameRecord(went.created, created) {
 		return
 	}
 	var writers []string
@@ -688,7 +690,7 @@ func (n *fleetNode) wentWithout(created time.Time) {
 		held := sameLog(room.created, created) && on(func(rec fleetRecord) bool { return rec.id == room.op })
 		// AN EVICTED NODE'S RECORD shows nothing that its eviction didn't give up.
 		shows := func(by fleetShown) bool {
-			return on(func(rec fleetRecord) bool { return rec.id == by.id && rec.at.Equal(by.at) }) &&
+			return on(func(rec fleetRecord) bool { return rec.id == by.id && statelog.SameRecord(rec.at, by.at) }) &&
 				(by.by == n.id || !evicted[by.by])
 		}
 		switch {
@@ -713,7 +715,7 @@ func (n *fleetNode) dropsUnsaid(created time.Time) {
 	if u == nil || n.runner.Stopped() != nil {
 		return
 	}
-	if n.unsaid = nil; !u.created.Equal(created) || len(w.log.recs) < u.last {
+	if n.unsaid = nil; !statelog.SameRecord(u.created, created) || len(w.log.recs) < u.last {
 		return
 	}
 	var gone []string
@@ -1464,7 +1466,7 @@ func (n *fleetNode) reanchorsAs(force, dies, discard bool) (statelog.ReanchorPla
 	if n.unsaid = nil; in.Followed != nil && in.Followed.Another && plan.Discarded == nil {
 		n.unsaid = &fleetUnsaid{in.StreamCreatedAt, int(in.Followed.Seq), landed, plan.VoidOfEvicted}
 	}
-	if n.went == nil || !n.went.created.Equal(in.StreamCreatedAt) {
+	if n.went == nil || !statelog.SameRecord(n.went.created, in.StreamCreatedAt) {
 		n.went = &fleetWent{created: in.StreamCreatedAt}
 	}
 	n.went.gone, n.went.void = append(n.went.gone, in.GonePeers...), n.went.void+plan.VoidOfEvicted
@@ -1761,7 +1763,7 @@ func (w *fleetWorld) truths() []*fleetNode {
 // alikeUpTo is how many records two logs begin with alike.
 func alikeUpTo(a, b []fleetRecord) int {
 	for i := range min(len(a), len(b)) {
-		if !a[i].at.Equal(b[i].at) {
+		if !statelog.SameRecord(a[i].at, b[i].at) {
 			return i
 		}
 	}
