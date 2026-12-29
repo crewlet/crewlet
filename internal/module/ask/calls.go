@@ -214,8 +214,11 @@ func (b *brought) add(agent, place, value string) {
 func (c *calls) writing(as string) error {
 	switch {
 	case !c.may.writes:
-		return protocol.Refusal(fmt.Sprintf("the question %q only looks, and this request may change something. "+
-			"If it only reads, list it under program.reads in the module's definition", c.do))
+		// The advice is on a change first: a write listed as a read is one that nobody is
+		// asked about and nothing counts.
+		return protocol.Refusal(fmt.Sprintf("the question %q only looks, and this request may change something at the app. "+
+			"A change belongs in a tool that says writes: true, in the writes of a plan, or in a question that asks for one. "+
+			"Only a request that changes nothing there goes under program.reads in the module's definition", c.do))
 	case c.may.own && !c.asker.Sender.SignsForAgent(as):
 		return protocol.Refusal(fmt.Sprintf("the question %q changes something in the agent's own name, and %q does not "+
 			"sign with anything of the agent's", c.do, as))
