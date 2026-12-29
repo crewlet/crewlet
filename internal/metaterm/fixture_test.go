@@ -110,3 +110,37 @@ func TestAMarkerCoversOneLineWithAReasonAndARequest(t *testing.T) {
 			strings.Join(want, "\n\t"))
 	}
 }
+
+// A REQUEST THAT TAKES THE FIRST ANSWER IS FOUND WHEREVER IT STANDS: bare, in a
+// literal handed to a term's helper, and on a line a marker names, which each
+// settle how long it waits and not whose word it takes.
+//
+// Mutation: count none a helper or a marker covers.
+func TestTheScanFindsEveryRequestThatTakesTheFirstAnswer(t *testing.T) {
+	t.Parallel()
+	r, err := fixtureScan()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range r.FirstAnswers {
+		got = append(got, s.String())
+	}
+	for _, want := range []string{
+		"internal/cases/bare/bare.go:16: jetstream.StreamManager.Stream",
+		"internal/cases/bare/bare.go:17: jetstream.Stream.Info",
+		"internal/cases/bare/bare.go:26: jetstream.KeyValue.Status",
+		"internal/cases/helped/helped.go:15: jetstream.StreamManager.Stream",
+		"internal/cases/marked/marked.go:14: jetstream.StreamManager.Stream",
+	} {
+		if !slices.Contains(got, want) {
+			t.Errorf("the scan missed %s; it found\n\t%s", want, strings.Join(got, "\n\t"))
+		}
+	}
+	if stray := slices.IndexFunc(got, func(site string) bool {
+		return !strings.Contains(site, ".go:") ||
+			strings.Contains(site, "_test.go") || strings.Contains(site, "casestest") || strings.Contains(site, "AccountInfo")
+	}); stray >= 0 {
+		t.Errorf("the scan took %s for one", got[stray])
+	}
+}

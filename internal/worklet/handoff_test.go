@@ -556,7 +556,7 @@ func TestAHandOffReachesTheQueueOfTheSeatItLeft(t *testing.T) {
 			}
 			o.Normalize()
 			routed, err := worklet.NewParser(worklet.ParserOptions{}).Parse(t.Context(), delivery(t, record),
-				notify.NewRegistry(o, nil))
+				notify.NewRegistry(o))
 			if err != nil {
 				t.Fatalf("Parse: %v", err)
 			}
@@ -707,7 +707,7 @@ func TestASeatsOwnEndIsForItsOtherRuns(t *testing.T) {
 				o := &org.Organization{Name: "nimbus",
 					Roles: []*org.Role{{Name: "CY", DeclaredHandle: "cy", Kind: org.KindHuman}}}
 				o.Normalize()
-				reg = notify.NewRegistry(o, nil)
+				reg = notify.NewRegistry(o)
 			}
 			routed, err := worklet.NewParser(worklet.ParserOptions{}).Parse(t.Context(), delivery(t, record), reg)
 			if err != nil {

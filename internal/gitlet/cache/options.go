@@ -264,6 +264,10 @@ type knobs struct {
 	// folded is told what each round's fold of its delta's pushes took
 	// (foldPushes): a benchmark weighs the fold against its round.
 	folded func(took time.Duration)
+	// mapping runs as a reader is about to open an index's file at path to map
+	// it, the index's record read and no lock held: a case moves the record
+	// there, as a merge or a drop does from under a reader.
+	mapping func(path string)
 	// mappedRuns, above zero, replaces the node's bound on mapped runs (the
 	// process map count's share, runmaps.go), so a handful of copies reach it.
 	mappedRuns int

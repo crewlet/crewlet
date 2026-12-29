@@ -197,8 +197,9 @@ const (
 )
 
 // kimiRecordLines is the awk program that takes a wire.jsonl's lines past the
-// first n as [kimiUsage] adds them: those the engine reads whole, and, of the
-// calls, the ones that started a sub-agent or name a task, by their ids alone.
+// first n as [kimiUsage] adds them: those the engine reads whole, and, by their ids
+// alone, each turn's prompt ([kimiTurnPrompt]) and the calls that started a sub-agent
+// or name a task.
 // A quote inside a string is escaped, so a needle with bare ones is a key's.
 const kimiRecordLines = `function val(s, k,  i) { i = index(s, "\"" k "\":\""); if (!i) return ""
   s = substr(s, i + length(k) + 4); return substr(s, 1, index(s, "\"") - 1) }
@@ -207,6 +208,7 @@ NR <= n { next }
 opens("subagent.spawned\"") { call[val($0, "parentToolCallId")] = 1; task[val($0, "taskId")] = 1 }
 opens("usage.record\"") || opens("turn.ended\"") || opens("subagent.") || opens("task.terminated\"") ||
   opens("cron.add\"") || opens("cron.delete\"") { print; next }
+opens("turn.prompt\"") { printf "{\"type\":\"` + kimiTurnPrompt + `\",\"agentId\":\"%s\",\"prompt_id\":\"%s\"}\n", val($0, "agentId"), val($0, "promptId"); next }
 !opens("context.append_loop_event\"") { next }
 index($0, "\"event\":{\"type\":\"step.begin\"") { print; next }
 index($0, "\"event\":{\"type\":\"tool.call\"") {
@@ -222,8 +224,8 @@ index($0, "\"event\":{\"type\":\"tool.result\"") && (id = val($0, "toolCallId"))
 
 // kimiUsage is the part of a run's script that adds to its stream the run's own
 // record of its spend, its requests and its turns' ends, once its driver has
-// exited: the mark ([kimiUsageMark]), then every `usage.record`, `turn.ended`,
-// step's beginning ([kimiStepNeedle]), line of a sub-agent's or a task's life
+// exited: the mark ([kimiUsageMark]), then every `usage.record`, turn's prompt and
+// end, step's beginning ([kimiStepNeedle]), line of a sub-agent's or a task's life
 // and cron job's add or delete ([kimiRecordLines]) of every agent's wire.jsonl in the
 // run's session ([kimiSessionOf]) past the lines it held before the run
 // ([kimiLinesBefore]) — the main agent's, its compactions' and each subagent's,

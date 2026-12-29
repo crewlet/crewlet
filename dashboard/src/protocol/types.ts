@@ -2655,6 +2655,19 @@ export interface FleetCompanyAlarm {
 /** One of [OBJECTS_STATES]. */
 export type ObjectsState = (typeof OBJECTS_STATES)[number];
 
+/**
+ * Another company's collector in the place where this company's works, which deletes nothing there
+ * for as long: what it doesn't know may be the other's file.
+ */
+export interface ObjectsHeld {
+  /** When it was last there. */
+  left: string;
+  /** When this company's deletes again, unless it comes back. */
+  until: string;
+  /** Whether both work there now, rather than one after the other. */
+  beside: boolean;
+}
+
 /** One collection pass: what the store held, and what no row named any more. */
 export interface ObjectCollect {
   at: string;
@@ -2665,6 +2678,10 @@ export interface ObjectCollect {
   aged: number;
   deleted: number;
   referenced: number;
+  /** Objects that no row names, which it left there for the sake of `held`. */
+  kept: number;
+  /** Another company's collector that works in the same place; absent where none does. */
+  held?: ObjectsHeld;
   /** Uploads begun more than a day ago and never finished, abandoned. */
   abandoned: number;
   /** Why the pass stopped judging; absent when it ran in full. Its counts stand either way. */
@@ -2841,6 +2858,10 @@ export interface RetentionDomain {
   /** While the answering node finds that the log lost records some node's rows
    *  hold: how far each node's rows reach on it. ABSENT otherwise. */
   lost_records?: RetentionRowsReach[];
+  /** What the answering node left out because it builds on what a re-anchor gave
+   *  up, by the generation that was opened after it was written, the newest
+   *  first. ABSENT where nothing was. */
+  left_out?: RetentionLeftOut[];
   /** The sentence a blocked trim leads with. */
   prose?: string;
   /** The snapshot loop's OWN skip reason — a different problem from a blocked
@@ -2862,6 +2883,20 @@ export interface RetentionDomain {
    * `backup_age` names, per log.
    */
   backup_at?: string;
+}
+
+/** The changes left out that were made before one generation was opened, and the newest of them. */
+export interface RetentionLeftOut {
+  generation: number;
+  count: number;
+  newest: {
+    seq: number;
+    kind: string;
+    subject: string;
+    writer?: string;
+    op_id?: string;
+    stored_at: string;
+  };
 }
 
 /** How far one node's rows reach on a log that lost records. */
@@ -6466,6 +6501,8 @@ export interface SetupRun {
   ended_at?: string;
   findings?: ReconcileFinding[];
   error?: string;
+  /** What `error` comes to in a person's words, where the engine knows. */
+  problem?: string;
   report?: ReconcileStatus;
   /** Since when each pass of the loop's found the same, where several share this row. */
   since?: string;

@@ -19,6 +19,7 @@ import type {
 } from "~/contract/atlas.ts";
 import { useNow } from "~/lib/clock.ts";
 import { relTime } from "~/lib/format.ts";
+import { useModuleApps } from "~/lib/linkHosts.ts";
 import { useQuery, type QueryResult } from "~/lib/useQuery.ts";
 import { ATLAS_POLL_MS } from "./filters.ts";
 import {
@@ -118,7 +119,7 @@ export function EntryHead({
       ? [
           {
             label: "Vendor",
-            value: <VendorName vendor={answer.vendor} titles={answer.vendor_titles} />,
+            value: <VendorName vendor={answer.vendor} />,
           },
         ]
       : []),
@@ -193,11 +194,12 @@ export function Touches({
 }) {
   const settled = !reads.next.loading && !reads.prev.loading;
   const now = useNow();
+  const apps = useModuleApps();
   const down = reads.next.data;
   const up = reads.prev.data;
   const near = useMemo(
-    () => (self ? neighbourhood(self, down, up, now) : null),
-    [self, down, up, now],
+    () => (self ? neighbourhood(self, down, up, now, apps) : null),
+    [self, down, up, now, apps],
   );
   return (
     <Section spacing="tight" headingLevel={headingLevel} title="What it touches">
@@ -338,8 +340,8 @@ function factProperty(
 
 /** The entry's facts, grouped, each with its source, when it was seen and its confidence word. */
 export function Facts({ answer, now }: { answer: AtlasEntryAnswer; now: number }) {
-  const { entry, source_titles: titles } = answer;
-  const namer = useSourceNamer(titles);
+  const { entry } = answer;
+  const namer = useSourceNamer(answer);
   const facts = entry.facts.filter((fact) => fact.fact !== "name");
   const group = (name: string, pick: (fact: AtlasFactView) => boolean): PropertyGroup => ({
     name,

@@ -96,7 +96,7 @@ type companyWork struct {
 // for its line takes none ([Engine.testEmailMemory]), while the other two run all the same.
 func (e *Engine) holdCompanyWork(boot *config.Bootstrap, c *config.Company) {
 	m, err := e.readMemory()
-	n, gitlet := e.budgetNode(boot), e.hostsGit(builtFrom(c))
+	n, gitlet := e.budgetNode(boot), e.hostsGit(c.CodeBackendFor())
 	n.Runs = c.HostRuns()
 	// A memory that can't be read sizes no line at all ([Engine.limitMemory]).
 	fits := func() bool { return err != nil || e.floorsOn(boot, n, m, gitlet) == nil }

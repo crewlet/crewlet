@@ -56,6 +56,11 @@ type fakeReanchorNode struct {
 
 	// reanchorElsewhere is why it says that another node comes first.
 	reanchorElsewhere string
+
+	// reanchorLeavesOut is what it says of later records that build on a loss.
+	reanchorLeavesOut string
+	// reanchorGivesBack is what it says a loss gives back.
+	reanchorGivesBack string
 	reanchorOwnCopy   bool
 
 	// reanchorSnapshot is the node's own snapshot that holds more, where the status names one.
@@ -116,6 +121,12 @@ func newFakeReanchorNode(t *testing.T) *fakeReanchorNode {
 		if n.reanchorElsewhere != "" {
 			body["read_elsewhere"] = n.reanchorElsewhere
 		}
+		if n.reanchorLeavesOut != "" {
+			body["leaves_out"] = n.reanchorLeavesOut
+		}
+		if n.reanchorGivesBack != "" {
+			body["gives_back"] = n.reanchorGivesBack
+		}
 		if n.reanchorOwnCopy {
 			body["own_copy"] = true
 		}
@@ -144,6 +155,7 @@ func newFakeReanchorNode(t *testing.T) *fakeReanchorNode {
 		}
 		if n.reanchorEvicted > 0 {
 			answer["void_of_evicted"], answer["newest_void"] = n.reanchorEvicted, discardedRecord()
+			answer["void_writers"] = []string{"node-c", "node-d"}
 		}
 		maps.Copy(answer, n.reanchorMore)
 		if n.reanchorOver > 0 {
@@ -300,9 +312,12 @@ func TestAReanchorShowsEveryLogThatLostRecords(t *testing.T) {
 	// ONE THAT HAD READ FURTHER COMES FIRST, in the table and before the command, which then says what it is for.
 	node.report.Domains[0].LostRecords[1].Read, node.report.Domains[0].LostRecords[0].Furthest = 112, false
 	node.reanchorElsewhere = "node-b had read CREWLET_TRACKER_LOG up to 112."
+	node.reanchorLeavesOut = "Records that build on what is given up may be left out too"
+	node.reanchorGivesBack = "Go through who lost access lately"
 	said = prompt()
 	at := -1
 	for _, want := range []string{"within the log, had read 112\n", "says what it can put back", node.reanchorElsewhere,
+		node.reanchorLeavesOut + ".\n", node.reanchorGivesBack + ".\n",
 		"Only to give that up, re-run with:\n", "-confirm 2031-04-02T03:00:00Z -force\n"} {
 		next := strings.Index(said, want)
 		if next <= at {
@@ -517,7 +532,7 @@ func TestAReanchorBesideAServedLogSaysThatNothingIsOpened(t *testing.T) {
 // A REANCHOR THAT SKIPS A GENERATION SAYS WHAT WENT WITH IT: what the operator gave up, in no
 // words of a restore, and how much the evicted nodes had written there.
 //
-// Mutations: call it written after the restore; leave the evicted ones' count out, or their newest.
+// Mutations: call it written after the restore; leave the evicted ones' count out, their names, or their newest.
 func TestAReanchorSaysWhatItSkipped(t *testing.T) {
 	t.Parallel()
 	for _, which := range []string{"abandoned", "recreated"} {
@@ -531,7 +546,9 @@ func TestAReanchorSaysWhatItSkipped(t *testing.T) {
 		stdout, _, err = cli(t, "retention", "reanchor", base,
 			"-stream", "CREWLET_TRACKER_LOG", "-confirm", "2031-04-02T03:00:00Z", "-discard")
 		if err != nil || !strings.Contains(stdout, "in the generations it skips are applied on no node, as you accepted") ||
-			!strings.Contains(stdout, "op-b-1") || !strings.Contains(stdout, "It also skips 3 records by evicted nodes, which evicting them gave up; the newest was ") ||
+			!strings.Contains(stdout, "op-b-1") ||
+			!strings.Contains(stdout, `It also skips 3 records by evicted nodes ("node-c" and "node-d"). Evicting them gave up all `+
+				"that only they had, what they wrote before the eviction too; the newest was ") ||
 			strings.Contains(stdout, "after the restore") {
 			t.Errorf("%s: the reanchor answered %v:\n%s", which, err, stdout)
 		}

@@ -116,7 +116,7 @@ func moduleRigOf(t *testing.T, o *org.Organization, name string, file []byte) *m
 	m.harness = newService(t, func(o *notify.Options, _ *harness) {
 		o.Parsers, o.Prompts = []notify.Parser{parser}, notify.NewPrompts(prompt)
 	})
-	m.reg = notify.NewRegistry(o, nil)
+	m.reg = notify.NewRegistry(o)
 	m.reg.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 	m.reg.SetAccounts(notify.Accounts{name: moduleAccounts})
 	return m
@@ -929,7 +929,7 @@ func TestAPageOfTheSkillsSpaceWakesNobody(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		reg := notify.NewRegistry(o, nil)
+		reg := notify.NewRegistry(o)
 		reg.SetAccounts(notify.Accounts{"shelf": moduleAccounts})
 		routed, err := parser.Parse(t.Context(), types.RawWebhook{BodyRaw: []byte(`{"id": "1", "type": "` + c.kind +
 			`", "by": "u-x", "page": {"id": 7, "title": "Deploy", "space": "` + c.space + `"}}`)}, reg)

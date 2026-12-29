@@ -304,7 +304,8 @@ export interface IntegrationsAnswer {
  * two or more, or both of those where the address has them; `{number}` is an
  * issue's or a change's, and `{commit}` a commit's whole id. An item of an app
  * that keeps work is `{key}` in both, one part of the path, and a page of one
- * that keeps pages is `{id}`, with `{space}` where its address has the space.
+ * that keeps pages is `{id}`, with `{space}` where its address has the space. A
+ * message in a chat is `{message}`, with `{channel}`, in `address` alone.
  */
 export interface LinkForm {
   address: string;
@@ -345,7 +346,18 @@ export interface LinkHost {
   app: LinkApp;
 }
 
+/** The app of an installed module that the company connects (`queries.ModuleApp`). */
+interface ModuleApp {
+  title: string;
+  /** An SVG file somebody else wrote: drawn as an image alone (`ModuleLogo`).
+   *  Empty where the serving node could not read it. */
+  logo: string;
+}
+
 /** The `link_hosts` answer. */
 export interface LinkHostsAnswer {
   hosts: LinkHost[];
+  /** Every connected module's app, with links or without, by the word it goes
+   *  by: its name, or its product's. The atlas's vendors are these words. */
+  apps: Readonly<Record<string, ModuleApp>>;
 }

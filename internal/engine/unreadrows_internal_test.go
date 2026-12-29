@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -353,6 +354,93 @@ func TestASilentLogHoldsUpNoOthersReadmission(t *testing.T) {
 					known.At, newer.At)
 			}
 		})
+	}
+}
+
+// A SILENT LOG IS SAID AS IT FALLS SILENT, not with every beat for as long as it is, and once more as all answer again. An asking
+// that was cut off says nothing of any, nor does a beat that asks about nobody.
+//
+// Mutations: say it with every beat; only the first time ever; not which logs or whose rows it is about; take an asking that was cut
+// off for silence; count this node's own row as one that is asked about.
+func TestALogThatSaysNoReadmissionIsSaidOnceUntilThatChanges(t *testing.T) {
+	logs := captureLogs(t)
+	s, all, at := &stateLog{nodeID: "node-0"}, map[string]*jetstream.DomainLog{}, coord.DomainPosition{Seq: 3}
+	for _, d := range registeredDomains() {
+		all[d.Name()] = nil
+	}
+	tracker, pages := worklet.Domain{}.Name(), doclet.Domain{}.Name()
+	both := []string{tracker, pages}
+	slices.Sort(both)
+	cut, cancel := context.WithCancel(t.Context())
+	cancel()
+	const unread, reads = "statelog_readmission_unread", "statelog_readmission_readable"
+	x, xy := []string{"node-x"}, []string{"node-x", "node-y"}
+	for i, step := range []struct {
+		ctx          context.Context
+		rows, silent []string
+		beats        int
+		says         string
+	}{
+		{t.Context(), x, []string{tracker}, 3, fmt.Sprint(unread, []string{tracker}, x)},
+		{t.Context(), xy, []string{tracker}, 2, fmt.Sprint(unread, []string{tracker}, xy)},
+		{t.Context(), xy, both, 2, fmt.Sprint(unread, both, xy)},
+		{cut, xy, []string{tracker}, 1, ""},
+		{t.Context(), xy, both, 1, ""},
+		{t.Context(), xy, nil, 2, fmt.Sprint(reads, both, nil)},
+		{t.Context(), x, []string{tracker}, 2, fmt.Sprint(unread, []string{tracker}, x)},
+		{t.Context(), []string{s.nodeID}, []string{tracker}, 2, ""},
+		{t.Context(), x, []string{tracker}, 2, fmt.Sprint(unread, []string{tracker}, x)},
+	} {
+		before := len(logs.records(t))
+		for range step.beats {
+			s.goByReadmissions(step.ctx, all, registerRows{unread: step.rows}, func(_ context.Context, d statelog.Domain, _ *jetstream.DomainLog,
+				_ string, _ coord.DomainPosition) (coord.DomainPosition, *statelog.Readmission, error) {
+				if slices.Contains(step.silent, d.Name()) {
+					return at, nil, errors.New("no answer")
+				}
+				return at, nil, nil
+			})
+		}
+		var said []string
+		for _, record := range logs.records(t)[before:] {
+			if msg, _ := record["msg"].(string); msg == unread || msg == reads {
+				said = append(said, fmt.Sprint(msg, record["domains"], record["peers"]))
+			}
+		}
+		if got := strings.Join(said, ", "); got != step.says {
+			t.Errorf("step %d, %d beats beside the rows of %v with %v silent, says %q, want %q", i, step.beats, step.rows, step.silent, got, step.says)
+		}
+	}
+}
+
+// A BEAT THAT CAN'T READ THE REGISTER FORGETS NO SILENT LOG: a broker in trouble brings both, and the warning would come again after
+// each such beat.
+//
+// Mutation: ask the logs whatever became of the register.
+func TestABeatWithoutTheRegisterForgetsNoSilentLog(t *testing.T) {
+	t.Parallel()
+	p := startsBesideAPeer(t, rowRefusals[0])
+	unreadRow(t, p.back, "node-x", false)
+	s := p.e.core.Load().log
+	silent := func() int {
+		s.rowsRead.Lock()
+		defer s.rowsRead.Unlock()
+		return len(s.silentOn)
+	}
+	s.publishing.Lock() // no beat of the node's own is under way, which had read the register before
+	p.register.unlisted.Store(true)
+	s.rowsRead.Lock()
+	s.silentOn = map[string][]string{worklet.Domain{}.Name(): {"node-x"}}
+	s.rowsRead.Unlock()
+	s.publishing.Unlock()
+	p.beats()
+	if silent() != 1 {
+		t.Error("a beat that couldn't read the register forgot that a log was silent")
+	}
+	p.register.unlisted.Store(false)
+	p.beats()
+	if silent() != 0 {
+		t.Error("every log answers, and the node still takes one for silent")
 	}
 }
 

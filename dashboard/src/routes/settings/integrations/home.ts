@@ -16,6 +16,11 @@
  * app is said under Needs a look, never folded into this number.
  */
 
+import { plural } from "~/lib/format.ts";
+import { andList } from "~/lib/words.ts";
+import type { Tone } from "@crewlethq/ui";
+import type { Tool } from "./model.ts";
+
 /** The hint an Admin reads under the cards while no app is connected. */
 export const CONNECT_HINT = "Apps you add and connect will show here too.";
 
@@ -44,4 +49,63 @@ export function homeFacts(items: readonly InUse[], admin: boolean): HomeFacts {
     hint: admin && inUse > 0 && !anyApp ? CONNECT_HINT : null,
     empty: inUse === 0,
   };
+}
+
+/** The agents of an app that are on: one that is off is the company's choice, and waits for nothing. */
+const onAt = (tool: Tool) => tool.seats.filter((s) => s.seat?.enrolled);
+
+/** Whether the app gives each agent an account and none has one: connected, and used by nobody. */
+const unused = (tool: Tool) => tool.seats.length > 0 && onAt(tool).length === 0;
+
+/** An app's agents in a card's words, or nothing for an app that gives them no account. */
+export function agentsFigure(tool: Tool): string {
+  if (tool.seats.length === 0) return "";
+  if (unused(tool)) return "No agent on it yet";
+  const on = onAt(tool);
+  const ready = on.filter((s) => s.status === "ready").length;
+  return `${ready} of ${plural(on.length, "agent")} ready`;
+}
+
+/** One line of how the connected apps stand. */
+export interface Standing {
+  tone: Tone;
+  words: string;
+}
+
+/**
+ * How the connected apps stand once nothing is left for a person to fix. THAT ALL
+ * OF THEM WORK IS SAID OF ALL OF THEM: not over one being set up or taken away, nor over
+ * one that no agent is on, which is connected and does nothing yet.
+ */
+export function standing(tools: readonly Tool[]): Standing[] {
+  const connected = tools.filter((t) => t.configured);
+  if (connected.length === 0) return [];
+  const names = (of: readonly Tool[]) => andList(of.map((t) => t.entry.name));
+  const attention = connected.filter((t) => t.bucket === "attention");
+  const working = connected.filter((t) => t.bucket === "working");
+  const leaving = connected.filter((t) => t.bucket === "leaving");
+  const idle = connected.filter((t) => t.bucket === "ready" && unused(t));
+  const lines: Standing[] = [];
+  if (attention.length > 0)
+    lines.push({
+      tone: "warning",
+      words: `${names(attention)} ${attention.length === 1 ? "needs" : "need"} attention.`,
+    });
+  if (working.length > 0)
+    lines.push({ tone: "info", words: `Crewlet is still setting up ${names(working)}.` });
+  if (leaving.length > 0)
+    lines.push({ tone: "info", words: `Crewlet is disconnecting ${names(leaving)}.` });
+  if (idle.length > 0)
+    lines.push({
+      tone: "neutral",
+      words: `No agent is on ${names(idle)} yet. Turn one on under Agents on its page.`,
+    });
+  return lines.length > 0
+    ? lines
+    : [
+        {
+          tone: "success",
+          words: "All good. Every connected app is working, and nothing is waiting on you.",
+        },
+      ];
 }

@@ -226,7 +226,7 @@ func TestEveryWakeSurfaceFencesWhatSomebodyWrote(t *testing.T) {
 	}
 
 	o := firstPartyChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	for source, s := range surfaces {
 		t.Run(source, func(t *testing.T) {
 			t.Parallel()
@@ -283,7 +283,7 @@ func TestEveryWakeSurfaceFencesWhatSomebodyWrote(t *testing.T) {
 func TestEveryWakeSurfaceReadsAnUnnamedWriterByWhoHostsIt(t *testing.T) {
 	t.Parallel()
 	o := firstPartyChart(t)
-	reg := partyRegistry(o, nil)
+	reg := partyRegistry(o)
 	for source, s := range wakeSurfaces() {
 		t.Run(source, func(t *testing.T) {
 			t.Parallel()

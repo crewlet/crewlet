@@ -30,6 +30,8 @@ func TestTheAccessDomainIsACertifiedDomain(t *testing.T) {
 			Applier: accessdomain.NewApplier(),
 			Record:  accessdomain.MutationRecord{},
 			Payload: recordPayload,
+			// WHAT A RECORD DOES WHERE ONE BEFORE IT WAS LOST.
+			Lost: lostRows(),
 			// Migrate is nil: the tables ship in the replicated estate's own
 			// migrations (0151, 0161 for the verdicts, 0203 for growth).
 			Encode:        encodeSuiteRecord,

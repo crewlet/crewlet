@@ -70,6 +70,48 @@ func TestAConnectionIsTheChatOnlyWhereTheCompanySaysSo(t *testing.T) {
 	}
 }
 
+// A JOB GIVEN TO AN APP AT WHICH NO AGENT IS ON is done by nobody, and is said before it is saved:
+// of the chat, the tasks and the pages alike, and of a second connection by its own name.
+//
+// Mutations: count a person who is on; look at the app whatever it is used for; look at another
+// connection to the same module; say it of a company that has no agent to turn on.
+func TestAJobAtAnAppWhereNoAgentIsOnIsWarnedOf(t *testing.T) {
+	t.Parallel()
+	const (
+		two    = "integrations: {lounge: {}, team_talk: {module: lounge}}\n"
+		on     = two + "chat: {backend: lounge}\n"
+		agents = "roles:\n  - {name: CEO, handle: ceo%s}\n  - {name: Founder, handle: founder, kind: human}\n"
+	)
+	with := func(ceo string) string { return strings.Replace(agents, "%s", ceo, 1) }
+	for name, c := range map[string]struct{ file, rest, at, says, item string }{
+		"the chat":            {moduletest.Lounge, on + with(""), "chat.backend", "the company talks on Acme Lounge, ", "Acme Lounge"},
+		"turned off":          {moduletest.Lounge, on + with(", integrations: {lounge: {enabled: false}}"), "chat.backend", "nobody answers", "Acme Lounge"},
+		"on at the other one": {moduletest.Lounge, on + with(", integrations: {team_talk: {enabled: true}}"), "chat.backend", "`integrations.lounge`", "Acme Lounge"},
+		"on":                  {moduletest.Lounge, on + with(", integrations: {lounge: {enabled: true}}"), "", "", ""},
+		"no job of the app's": {moduletest.Lounge, two + with(""), "", "", ""},
+		"people alone":        {moduletest.Lounge, on + "roles:\n  - {name: Founder, handle: founder, kind: human}\n", "", "", ""},
+		"nobody read it":      {"", on + with(""), "chat.backend", "the company talks on lounge, ", "lounge"},
+		"the tasks":           {moduletest.Backlog(), "integrations: {lounge: {}}\ntracker: {backend: lounge}\n" + with(""), "tracker.backend", "no agent takes one up", "Acme Desk"},
+		"the pages":           {moduletest.Shelf, "integrations: {lounge: {}}\nknowledge: {backend: lounge}\n" + with(""), "knowledge.backend", "no agent reads or writes one", "Acme Shelf"},
+	} {
+		var said []config.Warning
+		for _, w := range lounging(t, c.file, c.rest).Warnings() {
+			if strings.HasSuffix(w.Path, ".backend") {
+				said = append(said, w)
+			}
+		}
+		if c.at == "" {
+			if len(said) != 0 {
+				t.Errorf("%s: it is warned of %+v", name, said)
+			}
+			continue
+		}
+		if len(said) != 1 || said[0].Path != c.at || said[0].Item != c.item || said[0].Kind != config.WarningAdvisory || !strings.Contains(said[0].Message, c.says) {
+			t.Errorf("%s: it is warned of %+v; want one at %s about %s that says %q", name, said, c.at, c.item, c.says)
+		}
+	}
+}
+
 // WHAT IS NAMED IS A CHAT, as what a tracker names keeps work, and a connection can't take one
 // of the setting's own words for its name.
 //

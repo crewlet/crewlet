@@ -2,6 +2,7 @@ package ask
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -46,6 +47,48 @@ func TestAVendorOutOfReachIsKnownByWhatTheProgramGaveUpWith(t *testing.T) {
 	}
 }
 
+// TestAnAnswerComesWithWhatWasHeardOfTheVendor holds that a program's answer says whether the
+// vendor said anything in its run, a no too, to the request or to what it is signed with,
+// and what it left unanswered: a program may be content with any. Mutation: count what the
+// vendor accepted alone.
+func TestAnAnswerComesWithWhatWasHeardOfTheVendor(t *testing.T) {
+	for name, c := range map[string]struct {
+		asks             string // as whom
+		status           int
+		cut              error // what ends the request without an answer
+		anything, silent bool
+	}{
+		"nothing asked": {},
+		"accepted":      {asks: "company", status: http.StatusOK, anything: true},
+		"refused":       {asks: "company", status: http.StatusForbidden, anything: true},
+		"not issued":    {asks: "passed", status: http.StatusForbidden, anything: true},
+		"no answer":     {asks: "company", cut: io.ErrUnexpectedEOF, silent: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBench(t, "    session: {secret: true, by: program}\n", "    session: {secret: true, by: program}\n"+
+				"    pass: {secret: true, issued: {post: \""+api+"/v1/pass\", as: company, value: pass, expires: ends_in}}\n",
+				"\nauth:\n", "\nauth:\n  passed: {headers: {X-Pass: \"{company.pass}\"}}\n")
+			b.cut = c.cut
+			b.answer = func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(c.status)
+				fmt.Fprint(w, `{}`)
+			}
+			answer, err := b.company(t, nil, func(ctx context.Context, q asktest.Question) (any, error) {
+				if c.asks != "" {
+					_, _ = q.Get(ctx, api+"/v1/limits", c.asks)
+				}
+				return CompanyAnswer{}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if heard := answer.Heard; heard.Anything != c.anything || (heard.Silent != nil) != c.silent {
+				t.Errorf("it heard %+v", heard)
+			}
+		})
+	}
+}
+
 // TestAVendorThatNeverAnswersIsNotASlowProgram holds that a run whose time ends while it waits
 // for the vendor tells that, and one that takes the time itself does not. Mutation: forget
 // the requests that are on their way.
@@ -76,29 +119,128 @@ func TestAVendorThatNeverAnswersIsNotASlowProgram(t *testing.T) {
 	})
 }
 
+// TestAVendorIsWaitedForAsLongAsWhoeverAsksHas holds the same where the asker's time ends before
+// the question's own, and for a program that gives up a moment before that, as the SDK has it
+// do, in words of its own. One that gives up earlier, or has its answer, failed by itself.
+// Mutation: look at the question's own bound alone.
+func TestAVendorIsWaitedForAsLongAsWhoeverAsksHas(t *testing.T) {
+	const has, own = 10 * time.Second, "the time is over"
+	for name, c := range map[string]struct {
+		gives  time.Duration // when the program gives up, or never
+		quick  bool          // the vendor answers at once
+		leaves bool          // the program leaves its request open
+		why    string
+		away   bool
+	}{
+		"to the end":              {why: `it had no answer to "company" after 10s`, away: true},
+		"a moment before the end": {gives: 9 * time.Second, why: own, away: true},
+		"not that long":           {gives: 3 * time.Second, why: own},
+		"with a request left":     {gives: 3 * time.Second, leaves: true, why: own},
+		"with its answer":         {gives: 9 * time.Second, quick: true, why: own},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b, over := newBench(t), make(chan struct{})
+				defer close(over)
+				b.now = time.Now
+				b.answer = func(http.ResponseWriter, *http.Request) {
+					if !c.quick {
+						<-over
+					}
+				}
+				ctx, cancel := context.WithTimeout(t.Context(), has)
+				defer cancel()
+				asked := make(chan struct{})
+				b.program["company"] = func(run context.Context, q asktest.Question) (any, error) {
+					waits, stop := context.WithCancel(run)
+					defer stop()
+					if c.gives > 0 {
+						time.AfterFunc(c.gives, stop)
+					}
+					from := waits
+					if c.leaves {
+						from = run
+					}
+					go func() {
+						defer close(asked)
+						_, _ = q.Get(from, api+"/v1/limits", "company")
+					}()
+					if !c.leaves {
+						<-asked
+					}
+					<-waits.Done()
+					return nil, errors.New(own)
+				}
+				_, err := b.Company(ctx, nil)
+				<-asked // a request the program left is over before the bench is cleaned up
+				away, silent := errors.AsType[*Unreached](err)
+				if run := failed(t, err); run.Why != c.why || silent != c.away {
+					t.Errorf("it says %#v", err)
+				}
+				if silent && !errors.Is(away.No, context.DeadlineExceeded) {
+					t.Errorf("the request came to %v", away.No)
+				}
+			})
+		})
+	}
+}
+
+// stopped is a program whose asker goes away while it waits for the vendor, and that has the
+// last word all the same.
+type stopped struct{ asktest.Program }
+
+func (stopped) Run(ctx context.Context, _ host.Program, _ json.RawMessage, calls protocol.Calls) (json.RawMessage, error) {
+	_, err := calls.Send(ctx, protocol.Request{Method: http.MethodGet, URL: api + "/v1/limits", As: "company"})
+	return nil, &host.RunError{Reason: host.Failed, Why: fmt.Sprint("it stops: ", err != nil)}
+}
+
+// TestAnAskerThatGoesAwayIsNoSilentVendor holds that an engine which stops in the middle of a
+// question says nothing of the vendor. Mutation: take the end of the run for the end of its time.
+func TestAnAskerThatGoesAwayIsNoSilentVendor(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, over := newBench(t), make(chan struct{})
+		defer close(over)
+		b.now = time.Now
+		ctx, leave := context.WithCancel(t.Context())
+		defer leave()
+		b.answer = func(http.ResponseWriter, *http.Request) {
+			leave()
+			<-over
+		}
+		b.Runner = stopped{}
+		if _, err := b.Company(ctx, nil); errors.As(err, new(*Unreached)) || failed(t, err).Why != "it stops: true" {
+			t.Errorf("it says %#v", err)
+		}
+	})
+}
+
 // TestARequestCutShortByTheRunsEndWasStillWaitedFor holds that a run's time and its requests
 // may be heard to end in either order, and that an answer in the last moment is one.
 // Mutation: forget every request that has ended.
 func TestARequestCutShortByTheRunsEndWasStillWaitedFor(t *testing.T) {
 	for _, c := range []struct {
-		end  error
-		over bool
-		away bool
+		end    error
+		over   bool
+		ending bool
+		away   bool
 	}{
 		{end: context.DeadlineExceeded, over: true, away: true},
 		{end: context.Canceled, over: true, away: true},
 		{end: nil, over: true},
 		{end: context.Canceled},
+		{end: context.Canceled, ending: true, away: true},
+		{end: io.ErrUnexpectedEOF, ending: true},
+		{end: nil, ending: true},
 	} {
 		over := make(chan struct{})
-		s := silence{over: over}
+		s := silence{ended: over, ending: func() bool { return c.ending }}
 		ended := s.asking(protocol.Request{Method: http.MethodGet, URL: api + "/v1/limits"})
 		if c.over {
 			close(over)
 		}
 		ended(c.end)
 		if no := s.atEnd(); (no != nil) != c.away {
-			t.Errorf("a request that ended with %v, the run over %v: %v", c.end, c.over, no)
+			t.Errorf("a request that ended with %v, the run over %v or about to be %v: %v", c.end, c.over, c.ending, no)
 		}
 	}
 }

@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 )
 
 // productionSeatTTL is the seat lease TTL a fleet runs on unless
@@ -214,6 +217,54 @@ func TestEveryLeaseOutsideSeatsAndPresenceLivesInTheDutyBucketAlone(t *testing.T
 			}
 			if owned, err := s.ListOwned(ctx, "node-a:1"); err != nil || len(owned) != 1 {
 				t.Fatalf("ListOwned = (%v, %v), want the one lease", owned, err)
+			}
+		})
+	}
+}
+
+// A BUCKET'S AGE IS RAISED ONLY ON ITS LEADER'S WORD: an update writes the stream's whole
+// configuration back, and a member that names no leader may know an older one. So a start that has
+// nothing to raise takes the member's, and one that has says which bucket, what it wanted to raise,
+// and that nobody leads; the bucket stays as it was.
+//
+// Mutation: in [raiseAge] write back the facts it is given.
+func TestABucketsAgeIsRaisedOnlyOnItsLeadersWord(t *testing.T) {
+	t.Parallel()
+	ns, nc := embeddedServer(t)
+	js := jsOf(nc)
+	for _, tc := range []struct {
+		name   string
+		age    time.Duration
+		raised bool
+	}{
+		{"nothing to raise", coord.MaxDutyTTL, false},
+		{"younger than the ceiling", time.Hour, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			prefix := fmt.Sprintf("t%d", bucketSeq.Add(1))
+			bucket := prefix + dutiesSuffix
+			if _, err := js.CreateKeyValue(t.Context(), jetstream.KeyValueConfig{Bucket: bucket, TTL: tc.age}); err != nil {
+				t.Fatalf("make the duty bucket: %v", err)
+			}
+			nobody := jsapitest.UnledAll(t, ns, jsapitest.StreamInfo("KV_"+bucket))
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second) // which ends the wait for a leader
+			defer cancel()
+			_, err := Open(ctx, js, js, Config{TTL: productionSeatTTL, BucketPrefix: prefix, Reach: InProcess})
+			switch {
+			case !tc.raised && err != nil:
+				t.Fatalf("a start with nothing to raise: %v", err)
+			case tc.raised && err == nil:
+				t.Fatal("the age was raised on the word of a member that names no leader")
+			}
+			for _, want := range []string{bucket, "1h0m0s", coord.MaxDutyTTL.String(), "no leader at the moment"} {
+				if tc.raised && !strings.Contains(err.Error(), want) {
+					t.Errorf("the refusal %q does not say %q", err, want)
+				}
+			}
+			nobody.Release()
+			if set, err := jsapi.LookupStream(t.Context(), js, "KV_"+bucket); err != nil || set.Config.MaxAge != tc.age {
+				t.Errorf("the bucket keeps its records for %+v, %v; want the %v it had", set, err, tc.age)
 			}
 		})
 	}

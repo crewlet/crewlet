@@ -49,6 +49,9 @@ func TestThePagesDomainIsACertifiedDomain(t *testing.T) {
 			Write:    suiteWrite,
 			// THE PRODUCTION ENCODER the engine hands the trim.
 			EncodeTrimmed: doclet.EncodeTrimmed,
+			// WHAT A RECORD DOES WHERE ONE BEFORE IT WAS LOST.
+			Lost:    lostRows(),
+			History: lostHistory,
 			// AND OF ITS READ INDEX'S BARRIER, which the engine registers
 			// for this log: certified to write no row.
 			EncodeBarrier: doclet.EncodeBarrier,

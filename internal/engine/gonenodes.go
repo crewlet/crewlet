@@ -88,10 +88,14 @@ func (e *Engine) waitingLogs(ctx context.Context, rows []coord.NodePositions) (m
 
 // readEvictions is whom each state log has evicted, as this node has it now.
 func (e *Engine) readEvictions(ctx context.Context) logEvictions {
-	evicted := logEvictions{}
+	var held []heldLog
 	for _, domain := range registeredDomains() {
-		if tombs, read := logTombstones(ctx, e.backends.Store, domain, e.runningOf(domain), 0); read {
-			evicted.landed(domain.Name(), tombs)
+		held = append(held, heldLog{domain: domain, running: e.runningOf(domain)})
+	}
+	evicted := logEvictions{}
+	for i, on := range evictionsOn(ctx, e.backends.Store, held, nil) {
+		if on.Read {
+			evicted.landed(held[i].domain.Name(), on.Tombstones)
 		}
 	}
 	return evicted
