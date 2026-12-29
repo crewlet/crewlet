@@ -221,7 +221,7 @@ func TestAStrangersEmailIsAnswered(t *testing.T) {
 		}
 	}
 	proof, err := mailproof.Check(t.Context(), s.world, mailproof.Envelope{Client: mailOne, Helo: got.Helo, From: got.From}, got.words)
-	if err != nil || proof.Both != mailproof.Yes || proof.Domain != "agents.example.com" {
+	if err != nil || proof.Both != mailproof.Yes || proof.Writer.Domain() != "agents.example.com" {
 		t.Errorf("at Ada's side it is proven so: %+v, %v; want by SPF and by a signature", proof, err)
 	}
 	state, err := s.EmailState(t.Context())

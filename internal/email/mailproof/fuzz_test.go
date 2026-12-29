@@ -95,8 +95,8 @@ func FuzzCheck(f *testing.F) {
 		if held && !slices.ContainsFunc(signed, func(s []byte) bool { return asRead(s, open) == asRead(message, open) }) {
 			t.Fatalf("a signature holds over what was not signed, and only %q is said to be unproven: %q", r.Unproven, message)
 		}
-		if of := "." + r.Domain; r.Proven == mailproof.Yes && (!listed || !strings.HasSuffix(of, ".lister.example")) && (!held || !strings.HasSuffix(of, ".signer.example")) {
-			t.Fatalf("%q is proven, and it signed and listed nothing: %+v", r.Domain, r)
+		if of := "." + r.Writer.Domain(); r.Proven == mailproof.Yes && (!listed || !strings.HasSuffix(of, ".lister.example")) && (!held || !strings.HasSuffix(of, ".signer.example")) {
+			t.Fatalf("%q is proven, and it signed and listed nothing: %+v", r.Writer.Domain(), r)
 		}
 		if r.Proven == mailproof.Unknown || r.Both == mailproof.Unknown {
 			t.Fatalf("nobody can tell, with a DNS that always answers: %+v", r)
@@ -122,7 +122,7 @@ func FuzzWritersName(f *testing.F) {
 // A result comes from a process that has read what a stranger wrote. Whatever it says,
 // asking whether that can be so ends, and what passes has a sum that its parts come to.
 func FuzzValid(f *testing.F) {
-	f.Add([]byte(`{"writer":"ada@example.com","proven":"yes","domain":"example.com","both":"no","spf":{"verdict":"none","aligned":"no"},` +
+	f.Add([]byte(`{"writer":"ada@example.com","proven":"yes","both":"no","spf":{"verdict":"none","aligned":"no"},` +
 		`"signatures":[{"domain":"mail.example.com","verdict":"pass","aligned":"yes"}],"dmarc":{"domain":"example.com","policy":"reject"}}`))
 	f.Add([]byte(`{"proven":"unknown","reason":"private_client","both":"unknown"}`))
 	f.Fuzz(func(t *testing.T, text []byte) {
@@ -132,7 +132,7 @@ func FuzzValid(f *testing.F) {
 		}
 		proofs := append(slices.Clone(r.Signatures), r.SPF)
 		proven := slices.ContainsFunc(proofs, func(p mailproof.Proof) bool { return p.Verdict == mailproof.VerdictPass && p.Aligned == mailproof.Yes })
-		if (r.Proven == mailproof.Yes) != proven || proven != (r.Domain != "") || proven && r.Domain != r.Writer.Domain() {
+		if (r.Proven == mailproof.Yes) != proven || proven && r.Writer.IsZero() {
 			t.Fatalf("%s passes", text)
 		}
 	})

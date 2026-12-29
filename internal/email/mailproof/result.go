@@ -232,8 +232,6 @@ type Result struct {
 	// why that is not a yes.
 	Proven Answer `json:"proven"`
 	Reason Reason `json:"reason,omitempty"`
-	// Domain is the writer's domain where Proven is a yes, and empty where it is not.
-	Domain string `json:"domain,omitempty"`
 	// Both is whether SPF and a signature each prove the writer without the other.
 	Both Answer `json:"both"`
 	// Unproven is which of the [Lines] in the message may be somebody else's, though a
@@ -277,10 +275,9 @@ func (r Result) sum(spent bool) Result {
 	signed := r.Signed()
 	elsewhere := slices.ContainsFunc(append([]Proof{r.SPF}, r.Signatures...), func(p Proof) bool { return p.Verdict == VerdictPass })
 	r.Proven, r.Both = r.SPF.Proves().or(signed), r.SPF.Proves().and(signed)
-	r.Reason, r.Domain = "", ""
+	r.Reason = ""
 	switch {
 	case r.Proven == Yes:
-		r.Domain = r.Writer.Domain()
 	case r.Proven == Unknown && spent:
 		r.Reason = ReasonTooManyQuestions
 	case r.Proven == Unknown:

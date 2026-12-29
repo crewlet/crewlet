@@ -45,8 +45,7 @@ func TestEveryLieEndsTheProcess(t *testing.T) {
 	}
 	for job, lies := range map[Job]map[string]string{
 		JobProof: {
-			"a proof that proves too much": `say {"result":{"writer":"ada@example.com","proven":"yes","domain":"example.com","both":"no","spf":{"verdict":"none","aligned":"no"}}}`,
-			"a proof of another domain":    `say {"result":{"writer":"ada@example.com","proven":"yes","domain":"example.org","both":"no","spf":{"domain":"example.com","verdict":"pass","aligned":"yes"}}}`,
+			"a proof that proves too much": `say {"result":{"writer":"ada@example.com","proven":"yes","both":"no","spf":{"verdict":"none","aligned":"no"}}}`,
 			"a reading":                    "say " + aReading,
 			"a proof with a word too many": `say {"result":{"writer":"ada@example.com","proven":"no","reason":"unproven","both":"no","spf":{"verdict":"none","aligned":"no","why":"` + theirs + `"}}}`,
 			"fewer lines than none":        strings.Replace("say "+aProof, `}}}`, `}},"received":-1}`, 1),

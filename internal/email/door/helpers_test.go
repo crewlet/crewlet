@@ -100,7 +100,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{
 		t: t, book: books(200), returned: returned,
 		proof: mailproof.Result{
-			Writer: address("tom@customer.example"), Name: "Tom", Proven: mailproof.Yes, Domain: "customer.example", Both: mailproof.Yes,
+			Writer: address("tom@customer.example"), Name: "Tom", Proven: mailproof.Yes, Both: mailproof.Yes,
 			SPF: mailproof.Proof{Domain: "customer.example", Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes},
 		},
 		message: mailread.Message{
@@ -200,7 +200,7 @@ func (w *world) Writer(ctx context.Context, to email.Target, p mailproof.Result,
 		}
 		return party, err
 	}
-	outsider := email.Party{Who: email.WhoOutsider, Address: p.Writer, Name: p.Name, Proof: "SPF for " + p.Domain}
+	outsider := email.Party{Who: email.WhoOutsider, Address: p.Writer, Name: p.Name, Proof: "SPF for " + p.Writer.Domain()}
 	if w.person.Who != "" {
 		if outsider.Doubt = doubt; doubt == "" {
 			return w.person, err
@@ -295,7 +295,7 @@ func (w *world) Look(ctx context.Context, a email.Arrival) (email.Standing, erro
 
 // isFrom has the email come from a domain, and be proven to.
 func (w *world) isFrom(domain string) {
-	w.proof.Writer, w.proof.Domain = address("noreply@"+domain), domain
+	w.proof.Writer = address("noreply@" + domain)
 	w.proof.SPF.Domain = domain
 }
 

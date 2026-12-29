@@ -117,7 +117,7 @@ func TestASignatureThatHoldsProvesItsDomain(t *testing.T) {
 			z := dns(map[string][]string{"TXT s1._domainkey.example.com": {k.record}})
 			r := check(t, z, from(""), s.on(letter))
 			if want := (mailproof.Proof{Domain: "example.com", Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes}); len(r.Signatures) != 1 ||
-				r.Signatures[0] != want || r.Proven != mailproof.Yes || r.Domain != "example.com" {
+				r.Signatures[0] != want || r.Proven != mailproof.Yes || r.Writer.Domain() != "example.com" {
 				t.Errorf("%s, %s: %+v", name, form, r)
 			}
 		}
@@ -810,7 +810,7 @@ func TestAResultThatCheckCannotGiveIsRefused(t *testing.T) {
 	below := mailproof.Proof{Domain: "mail.example.com", Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes}
 	signedBelow, sentBelow := proven, unproven
 	signedBelow.Signatures = []mailproof.Proof{below}
-	sentBelow.SPF, sentBelow.Proven, sentBelow.Reason, sentBelow.Domain = below, mailproof.Yes, "", "example.com"
+	sentBelow.SPF, sentBelow.Proven, sentBelow.Reason = below, mailproof.Yes, ""
 	if !signedBelow.Valid() || !sentBelow.Valid() {
 		t.Fatalf("the cases are none: %+v, %+v", signedBelow, sentBelow)
 	}
@@ -820,7 +820,6 @@ func TestAResultThatCheckCannotGiveIsRefused(t *testing.T) {
 	}{
 		"nothing at all":                        {mailproof.Result{}, func(*mailproof.Result) {}},
 		"another writer":                        {proven, func(r *mailproof.Result) { r.Writer = other }},
-		"another domain":                        {proven, func(r *mailproof.Result) { r.Domain = "example.org" }},
 		"no writer":                             {proven, func(r *mailproof.Result) { r.Writer = mailtext.Address{} }},
 		"both proofs":                           {proven, func(r *mailproof.Result) { r.Both = mailproof.Yes }},
 		"proven for a reason":                   {proven, func(r *mailproof.Result) { r.Reason = mailproof.ReasonNoAnswer }},
@@ -885,7 +884,7 @@ func TestAResultTravelsAsItsNamesSay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `{"writer":"ada@example.com","name":"Ada","reply_to":"eve@example.net","proven":"yes","domain":"example.com","both":"no","unproven":["message-id","reply-to"],` +
+	if want := `{"writer":"ada@example.com","name":"Ada","reply_to":"eve@example.net","proven":"yes","both":"no","unproven":["message-id","reply-to"],` +
 		`"spf":{"domain":"example.net","verdict":"none","aligned":"no"},"signatures":[{"domain":"example.com","verdict":"pass","aligned":"yes"}],` +
 		`"dmarc":{"domain":"example.com","policy":"reject","strict_dkim":true}}`; string(text) != want {
 		t.Errorf("written as\n%s, want\n%s", text, want)

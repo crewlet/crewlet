@@ -40,7 +40,7 @@ func TestTheFullestIsNoLie(t *testing.T) {
 	}
 	proof := proving{Received: mostReceived, Result: &mailproof.Result{
 		Writer: writer, Name: strings.Repeat(`"`, 254), Shown: longAddress(t, "shown"), Sender: longAddress(t, "sender"), ReplyTo: longAddress(t, "reply"),
-		Proven: mailproof.Yes, Domain: writer.Domain(), Both: mailproof.No, Unproven: mailproof.Lines,
+		Proven: mailproof.Yes, Both: mailproof.No, Unproven: mailproof.Lines,
 		SPF: mailproof.Proof{Domain: longName("c"), Verdict: mailproof.VerdictSoftFail, Aligned: mailproof.No},
 		Signatures: []mailproof.Proof{{Domain: writer.Domain(), Verdict: mailproof.VerdictPass, Aligned: mailproof.Yes},
 			fails("d"), fails("e"), fails("f"), fails("g")},

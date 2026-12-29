@@ -174,7 +174,7 @@ func strictly(text []byte, v any) error {
 func FuzzWhatAProofSays(f *testing.F) {
 	f.Add([]byte(`{"ask":{"kind":"txt","name":"example.com."}}` + "\n" + `{"ask":{"kind":"ip4","name":"db.internal."}}` + "\n" + `{"result":{"proven":"no","both":"no","reason":"no_from"},"received":3}`))
 	f.Add([]byte(`{"ask":{"kind":"ptr","name":"93.184.215.14"}}` + "\n" + `{"ask":{"kind":"mx","name":"example.com."},"received":1}`))
-	f.Add([]byte(`{"result":{"writer":"ada@example.com","proven":"yes","domain":"example.com","both":"no","spf":{"domain":"example.com","verdict":"pass","aligned":"yes"}},"received":101}`))
+	f.Add([]byte(`{"result":{"writer":"ada@example.com","proven":"yes","both":"no","spf":{"domain":"example.com","verdict":"pass","aligned":"yes"}},"received":101}`))
 	f.Add([]byte(`{"ask":{"kind":"ptr","name":"10.0.0.1"}}`))
 	f.Fuzz(func(t *testing.T, text []byte) {
 		n := &noted{}

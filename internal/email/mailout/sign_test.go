@@ -109,7 +109,7 @@ func TestOurOwnProofAcceptsWhatWeSign(t *testing.T) {
 			t.Errorf("%s: signing changed the email", name)
 		}
 		result := proof(t, listed, signed)
-		if result.Proven != mailproof.Yes || result.Both != mailproof.Yes || result.Domain != "agents.example.com" {
+		if result.Proven != mailproof.Yes || result.Both != mailproof.Yes || result.Writer.Domain() != "agents.example.com" {
 			t.Errorf("%s: %+v", name, result)
 		}
 		// From an address that the domain doesn't list, the signature alone proves it, and it
