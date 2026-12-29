@@ -951,15 +951,13 @@ func TestClearingARequiredFieldIsRefused(t *testing.T) {
 }
 
 // THE WHOLE DOCUMENT IS VALIDATED, so a field that is fine on its own is
-// still refused when it leaves the company invalid: a setting that names an
-// agent needs the company to have that agent.
+// still refused when it leaves the company invalid: an agent could not tell a
+// connection's tools from those of a tool server with its name.
 func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 	t.Parallel()
-	s := newSurface(t)
-	s.seed(t)
+	s := installed(t, `"mcp_servers": [{"name": "desk", "command": "desk-mcp"}],`)
 
-	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", `{"values": {"connection.module": "desk",
-		"url": "https://desk.example.com", "key": "sk-1", "triage": "ghost"}}`, nil)
+	res := s.do(t, http.MethodPost, "/setup/integrations/desk/inputs", deskConnect, nil)
 	if res.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", res.Code, res.Body)
 	}
@@ -976,8 +974,8 @@ func TestASubmissionIsValidatedAsTheWholeCompany(t *testing.T) {
 		path, _ := problem["path"].(string)
 		paths = append(paths, path)
 	}
-	if !slices.Contains(paths, "integrations.desk.settings.triage") {
-		t.Errorf("problems name %v, want the setting that names the agent: %s", paths, res.Body)
+	if !slices.Contains(paths, "integrations.desk") {
+		t.Errorf("problems name %v, want the connection: %s", paths, res.Body)
 	}
 	// AND THE HIERARCHY THE REFUSED DOCUMENT DERIVES, so the screen can
 	// place the problems on the company it would have produced.
