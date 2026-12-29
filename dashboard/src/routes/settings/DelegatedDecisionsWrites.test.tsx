@@ -298,6 +298,33 @@ test("a rule is removed after asking, and the later rules move up", async () => 
   });
 });
 
+// THE QUESTION NAMES THE RULE AS IT WAS. Mutation: read the page again alone, and the question
+// stands there under the refusal that every other press of Remove rule meets again.
+test("a removal of a rule that has changed reloads into the page", async () => {
+  const moved = { ...DOC, delegated_decisions: { enabled: true, rules: [RELEASE] } };
+  const calls = stubEngine((call) =>
+    call.method === "GET" ? engineAnswer(moved, 200, { ETag: '"r2"' }) : engine(call),
+  );
+  const { asked } = await show();
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Remove rule 1" }));
+  });
+  const ask = screen.getByRole("alertdialog", { name: "Remove rule 1?" });
+  await act(async () => {
+    fireEvent.click(within(ask).getByRole("button", { name: "Remove rule" }));
+  });
+  await act(afterMicrotasks);
+  expect(within(ask).getByText(/Reload to see the rules as they are now\.$/)).toBeTruthy();
+  const reads = () => asked.filter((question) => question === "delegated_decisions").length;
+  const before = reads();
+  await act(async () => {
+    fireEvent.click(within(ask).getByRole("button", { name: "Reload" }));
+  });
+  expect(screen.queryByRole("alertdialog")).toBeNull();
+  expect(reads()).toBeGreaterThan(before);
+  expect(writes(calls)).toEqual([]);
+});
+
 // NEVER HIDDEN: every control is drawn for a reader who cannot write the
 // document, disabled with the reason.
 test("a reader without the grant sees every control disabled with the reason", async () => {
