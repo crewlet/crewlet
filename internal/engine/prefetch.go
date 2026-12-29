@@ -403,12 +403,7 @@ func subjectsOf(registry *notify.Registry, ev *types.ExternalNotification) []pre
 func subjectOf(registry *notify.Registry, source, sender string, metadata map[string]string,
 	writer *types.NotificationWriter) prefetch.Subject {
 
-	external := strings.TrimSpace(metadata[notify.ActorField])
-	if external == "" {
-		// Every parser stamps the actor, but an engine-authored
-		// notification has none — the sender field is then all there is.
-		external = strings.TrimSpace(sender)
-	}
+	external := notify.CausedBy(sender, metadata)
 	if writer != nil {
 		return writerSubject(registry, source, sender, external, *writer)
 	}

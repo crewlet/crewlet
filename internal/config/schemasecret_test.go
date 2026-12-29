@@ -37,7 +37,7 @@ func TestSchemaMarksExactlyWhatRedactionMasks(t *testing.T) {
 			"roles[].mcp_env{}{}",
 			"units[].mcp_env{}{}",
 			"providers.sandbox.setup[].files{}",
-			"integrations.confluence.token",
+			"integrations.ssh.provisioning.certificate_authority",
 		}},
 		{TierBootstrap, reflect.TypeFor[Bootstrap](), []string{
 			"api.auth.tokens[].token",

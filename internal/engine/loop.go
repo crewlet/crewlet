@@ -29,6 +29,17 @@ func startLoop(ctx context.Context, wait func(context.Context, time.Duration),
 	return l
 }
 
+// startRunning runs run, which goes on until its context ends, and has the loop's end wait for it.
+func startRunning(ctx context.Context, run func(context.Context)) *loop {
+	ctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	l := &loop{cancel: cancel, done: make(chan struct{})}
+	go func() {
+		defer close(l.done)
+		run(ctx)
+	}()
+	return l
+}
+
 // startRetry runs run every so often, the first time once every has passed,
 // until it answers that there is nothing left to retry or the loop is stopped.
 func startRetry(ctx context.Context, every time.Duration, run func(context.Context) bool) *loop {

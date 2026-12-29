@@ -50,9 +50,9 @@ type realMailServer struct {
 	at    atomic.Pointer[net.TCPListener] // its port, as it was opened last
 }
 
-// aRealMailServer is one that does nothing else, whose emails model checks, in both looks, and whose door
-// is open. Whoever connects is the server at mailTwo, unless one of change names a load balancer that has
-// to say so.
+// aRealMailServer is one that does nothing else, whose emails model checks, in both looks, whose door is open and
+// whose node writes what comes. Whoever connects is the server at mailTwo, unless one of change names a load balancer
+// that has to say so.
 func aRealMailServer(t *testing.T, model llm.Provider, change ...func(*Options)) *realMailServer {
 	t.Helper()
 	return aRealMailServerOf(t, emailDoc, model, change...)
@@ -113,6 +113,7 @@ func aRealMailServerOf(t *testing.T, doc string, model llm.Provider, change ...f
 		defer s.email.entrance.mu.Unlock()
 		return s.email.entrance.at != nil
 	})
+	waitUntil(t, emailsWithin, "the node to write emails", func() bool { return s.core.Load().log.lostEmail.refusal() == nil })
 	return s
 }
 

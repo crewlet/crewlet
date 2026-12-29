@@ -38,7 +38,7 @@ func emailInstruments() []Instrument {
 				"get it), `dropped` (somebody else than the listed system or site wrote to its address, " +
 				"and nothing is kept), `automatic`, `returned` and `again` are a yes. `alone`, " +
 				"`unfinished` and what begins with `later_` are \"try again later\", by who had no " +
-				"answer: `later_dns`, `later_word` (no word from the check in time), `later_checks`, " +
+				"answer: `later_dns`, `later_word` (the check needs more time), `later_checks`, " +
 				"`later_book`, `later_directory`, `later_server`, `later_place` (others had every place " +
 				"at the check that it could have), `later_room`, `later_closed` (this server stopped " +
 				"taking email while it was brought) or " +
@@ -118,8 +118,9 @@ func emailInstruments() []Instrument {
 				"why, and that email waits: `silent` (the model works and gave none of the words), " +
 				"`late`, `crowded` (every slot of its entry was taken), `limited` (its usage limit), " +
 				"`signed_out`, `missing` (its program can't be started on this node), `failed`, " +
-				"`over_budget`, `budget_unread` (the coordination store did not answer) or `off`. A " +
-				"run of any of these is email that stands still: `crewlet email status` says what to do.",
+				"`over_budget`, `budget_unread` (the coordination store did not answer), `unread` (what " +
+				"was written before in the conversation can't be read) or `off`. A run of any of these is " +
+				"email that stands still: `crewlet email status` says what to do.",
 		},
 		{
 			Name: EmailCheckDuration, Kind: KindHistogram, Unit: UnitMilliseconds,

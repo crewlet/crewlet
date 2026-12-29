@@ -2,6 +2,7 @@ package webhooks
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"io"
 	"net/http"
@@ -61,6 +62,17 @@ func moduleDecoy(p module.Proof) string {
 	return decoy()
 }
 
+// decoy is the key a delivery to a seat with no secret of its own is checked
+// against, so the refusal costs what a wrong signature on a real seat costs.
+//
+// RANDOM PER PROCESS, and never a constant in the source, although the answer
+// it produces is discarded either way: this repository is public, and a
+// published key that a refactor one day stopped discarding would be a key
+// anybody could sign an accepted delivery with.
+//
+//nolint:gochecknoglobals // a value computed once, not state
+var decoy = sync.OnceValue(rand.Text)
+
 //nolint:gochecknoglobals // a value computed once, not state
 var standardDecoy = sync.OnceValue(func() string {
 	s, err := whsec.Mint()
@@ -71,8 +83,8 @@ var standardDecoy = sync.OnceValue(func() string {
 })
 
 // module is the one route of every module, for the company's address and for
-// one agent's. It names no app: what its neighbours each write out, the
-// module's file says.
+// one agent's. It names no app: the module's file says what an app does its own
+// way.
 //
 // A delivery is decoded before it is proven only where the file has a handshake
 // that is answered unsigned, and nothing of it is kept or shown unless it is
@@ -148,12 +160,9 @@ func (r *Receiver) module(w http.ResponseWriter, req *http.Request) {
 	body, _ := doc.Body.(map[string]any) // nil for a list, which travels as its bytes
 	public := d.Public(hook.Proof)
 	r.accept(w, req, v, delivery{
-		source:  connection,
-		label:   "webhook:" + connection,
 		summary: moduleSummary(hook, doc),
 		body:    body,
 		raw:     raw,
-		handle:  agent,
 		key:     key,
 		headers: safeHeaders(public.Header),
 		query:   firstOfEach(public.Query),
@@ -163,9 +172,9 @@ func (r *Receiver) module(w http.ResponseWriter, req *http.Request) {
 	})
 }
 
-// prove is [Receiver.authenticate] by a module's file, with the same three
-// answers: 503 with nothing to check against or something that cannot check,
-// 401 for a delivery that is not proven.
+// prove is the gate the whole package rests on, by a module's file, with three
+// answers: 503 with nothing to check against or something that cannot check, 401
+// for a delivery that is not proven.
 func (r *Receiver) prove(w http.ResponseWriter, req *http.Request, hook *module.Webhook, d deliver.Delivery) (verified, bool) {
 	ctx := req.Context()
 	connection, agent := req.PathValue("connection"), req.PathValue("agent")
@@ -192,7 +201,7 @@ func (r *Receiver) prove(w http.ResponseWriter, req *http.Request, hook *module.
 	}
 	switch err := deliver.Verify(hook.Proof, d, secret, r.now()); {
 	case err == nil:
-		return verified{source: connection}, true
+		return verified{source: connection, handle: agent}, true
 	case errors.Is(err, deliver.ErrUnusableSecret):
 		log.ErrorContext(ctx, "webhook_secret_unusable", "source", connection, "handle", agent, "error", err,
 			"detail", "answering 503 so the sender retries until a secret that can check a delivery is set")

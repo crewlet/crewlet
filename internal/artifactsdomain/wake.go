@@ -207,8 +207,11 @@ func inboundOf(record MutationRecord, payload any, n CommentNotify, recordID str
 		Happened:    did,
 		Subject:     line.Text,
 		SubjectRefs: line.Refs,
-		Body:        body,
-		Metadata:    meta,
+		// The title by whoever wrote that, never by who makes this record.
+		SubjectFromOutside: n.About != nil && n.About.TitleFromOutside,
+
+		Body:     body,
+		Metadata: meta,
 		// WHO WROTE THE RECORD, by its own kind, and whom an agent wrote it
 		// for, which the turn this wakes works for (ADR-0109).
 		Writer: notify.FirstPartyWriter(record.ActorKind, record.Actor, nil, n.WorkingFor),

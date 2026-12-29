@@ -52,9 +52,9 @@ func TestTheWatchDutyIsHeldOnlyWhereTheFlowDutyWouldBeWhilePickupRuns(t *testing
 		t.Fatalf("a worker node with no live projection held the duty %v (%v), the lease is %q",
 			held, err, holder())
 	}
-	var off, jira config.Company
+	var off, elsewhere config.Company
 	off.Scheduling.WorkPickup.Enabled = org.Off()
-	jira.Tracker.Backend = config.TrackerJira
+	elsewhere.Tracker.Backend = "desk"
 	for _, step := range []struct {
 		what    string
 		company config.Company
@@ -64,7 +64,7 @@ func TestTheWatchDutyIsHeldOnlyWhereTheFlowDutyWouldBeWhilePickupRuns(t *testing
 		{"a live node serving the API, pickup on", config.Company{}, true, "owner-i"},
 		{"the same node once pickup is off", off, true, ""},
 		{"the same node, pickup on again", config.Company{}, true, "owner-i"},
-		{"the same node once the tracker is Jira", jira, true, ""},
+		{"the same node once the tracker is an app's", elsewhere, true, ""},
 		{"the same node, Worklet again", config.Company{}, true, "owner-i"},
 		{"the same node once its projection is not live", config.Company{}, false, ""},
 	} {
@@ -86,14 +86,15 @@ type fakeWatchTracker struct {
 	tasks   map[string]worklet.Task
 
 	records []worklet.WatchRecord
-	updates []fakeUpdate
+	wakes   []fakeWatchWake
 }
 
-// fakeUpdate is one UpdateTask the duty made.
-type fakeUpdate struct {
-	id, project string
-	patch       worklet.TaskPatch
-	kind        worklet.ChangeKind
+// fakeWatchWake is one wake of an item that the duty wrote.
+type fakeWatchWake struct {
+	item worklet.Task
+	by   worklet.Watch
+	said string
+	at   time.Time
 }
 
 func (f *fakeWatchTracker) ActiveWatches(_ context.Context, after string, limit int,
@@ -122,9 +123,9 @@ func (f *fakeWatchTracker) RecordWatch(_ context.Context, _ string, rec worklet.
 	return worklet.WriteResult{Result: statelog.Result{Outcome: statelog.OutcomeApplied}}, nil
 }
 
-func (f *fakeWatchTracker) UpdateTask(_ context.Context, _, id, project string, _ uint64, patch worklet.TaskPatch,
-	kind worklet.ChangeKind, _ *worklet.Notify) (worklet.WriteResult, error) {
-	f.updates = append(f.updates, fakeUpdate{id: id, project: project, patch: patch, kind: kind})
+func (f *fakeWatchTracker) WakeFromWatch(_ context.Context, _ string, item worklet.Task, by worklet.Watch, said string,
+	at time.Time) (worklet.WriteResult, error) {
+	f.wakes = append(f.wakes, fakeWatchWake{item, by, said, at})
 	return worklet.WriteResult{Result: statelog.Result{Outcome: statelog.OutcomeApplied}}, nil
 }
 
@@ -196,14 +197,12 @@ func TestATickRunsTheDueWatchesOverTheTracker(t *testing.T) {
 		t.Fatalf("the tick ran %+v, swept %d, probed %d times (%v), want one run, change, wake and end "+
 			"unread, one swept and one probe", tally, swept, prober.runs, err)
 	}
-	if len(tracker.updates) != 1 {
-		t.Fatalf("the tick made %d updates, want the one wake", len(tracker.updates))
+	if len(tracker.wakes) != 1 {
+		t.Fatalf("the tick woke %d items, want one", len(tracker.wakes))
 	}
-	woke := tracker.updates[0]
-	if woke.id != "item-a" || woke.project != "WEB" || woke.kind != worklet.ChangeFields ||
-		woke.patch.StartAt == nil || !woke.patch.StartAt.Equal(now) || woke.patch.WaitReason == nil ||
-		!strings.HasPrefix(*woke.patch.WaitReason, "Watch: ") {
-		t.Errorf("the wake was %+v, want item-a's start moved to now with the watch's words", woke)
+	if woke := tracker.wakes[0]; woke.item.ID != "item-a" || woke.item.Project != "WEB" || !woke.at.Equal(now) ||
+		woke.by.ID != "w-a" || !strings.HasPrefix(woke.said, "Watch: ") {
+		t.Errorf("the wake was %+v, want item-a's by its watch, now and with what that saw", woke)
 	}
 	var said []string
 	for _, r := range tracker.records {

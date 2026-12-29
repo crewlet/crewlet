@@ -155,17 +155,17 @@ test("a turn that ends with no proposal puts the fill back", () => {
 
 test("stopping the plan puts its fill back", () => {
   const undo = doIt();
-  stopFill("jira");
+  stopFill("robots");
   expect(undo).not.toHaveBeenCalled();
   stopFill("pager");
   expect(undo).toHaveBeenCalledOnce();
 });
 
 test("a ring is taken off only for its own integration's field", () => {
-  ring("jira", "url");
-  clearSpotlight("confluence", "url");
-  expect(rung()).toBe("jira.url");
-  clearSpotlight("jira");
+  ring("robots", "url");
+  clearSpotlight("ssh", "url");
+  expect(rung()).toBe("robots.url");
+  clearSpotlight("robots");
   expect(rung()).toBeNull();
 });
 

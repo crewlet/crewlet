@@ -53,21 +53,23 @@
 //  15. form: could the message be read, and in one way?
 //  16. files: does it carry one that nobody should open?
 //  17. reply: did a program write it, for somebody who is away? It is taken then, and no
-//     agent reads it. A listed system or site is not asked this, nor question 20.
-//  18. known: does the book have it, with an answer? Its sender hears that again. A yes is for
+//     agent reads it. A listed system or site is not asked this, nor question 21.
+//  18. turn: is another email of its writer's in the same conversation at the check? Then it waits
+//     until that one is in the book. It is read with it, so each costs one check.
+//  19. known: does the book have it, with an answer? Its sender hears that again. A yes is for
 //     the email. A no is for what was asked: one that a stranger altered on its way has nobody
 //     turned away who brings the email itself.
-//  19. shut out: has the check stopped several of its writer's?
-//  20. bulk: is it a newsletter, mass mail or an automatic notice, and no answer to an email
+//  20. shut out: has the check stopped several of its writer's?
+//  21. bulk: is it a newsletter, mass mail or an automatic notice, and no answer to an email
 //     of the company's own?
-//  21. limits: is there room for one more of this writer's?
-//  22. in vain: were the models asked about it without a word, and so lately that it rests?
-//  23. last place: a writer whom no agent has answered yet never has the last free one.
-//  24. check: what do the models say?
-//  25. open at the end: as before. Who turns email off hears no more yes.
-//  26. book: is it entered? Only then does its sender hear that it is accepted.
+//  22. limits: is there room for one more of this writer's?
+//  23. in vain: were the models asked about it without a word, and so lately that it rests?
+//  24. last place: a writer whom no agent has answered yet never has the last free one.
+//  25. check: what do the models say?
+//  26. open at the end: as before. Who turns email off hears no more yes.
+//  27. book: is it entered? Only then does its sender hear that it is accepted.
 //
-// Where the book has the models' word already, 22 to 24 are left out.
+// Where the book has the models' word already, 23 to 25 are left out.
 //
 // # Later, no and yes
 //

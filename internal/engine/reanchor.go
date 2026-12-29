@@ -568,8 +568,11 @@ func (e *Engine) reanchorFacts(ctx context.Context, running *runningLog, by time
 			c.log.ownRead(running.spec.Name).Asked)
 		in.ReadBy = furthest.By
 	}
-	if lost := running.runner.LostRead(); err == nil && in.ReadBefore == nil && lost != nil && lost.Unread != "" {
-		in.ReadBy, in.ReadUnread = lost.By, lost.Unread
+	if lost := running.runner.LostRead(); err == nil && lost != nil {
+		in.AsksEvicted = lost.Evicted != ""
+		if in.ReadBefore == nil && lost.Unread != "" {
+			in.ReadBy, in.ReadUnread = lost.By, lost.Unread
+		}
 	}
 	if err == nil && in.Followed != nil {
 		// NOTHING UP TO THERE BECOMES VOID, so an eviction this node wrote once that generation

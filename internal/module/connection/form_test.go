@@ -329,12 +329,24 @@ func TestTheFormHasOneTest(t *testing.T) {
 	}
 }
 
+// THE FORM DOESN'T REPEAT WHAT THE MODULE IS, which stands above it on the module's page.
+func TestAModulesGuideDoesNotRepeatItsSummary(t *testing.T) {
+	t.Parallel()
+	c := connected(t, moduletest.Desk, "integrations:\n  desk: {}\n")
+	if c.Module.Summary == "" {
+		t.Fatal("the premise: the module says what it is")
+	}
+	if got := c.Guide(nil).Summary; got != "" {
+		t.Errorf("the form begins with %q, which the page says already", got)
+	}
+}
+
 // THE STEPS NAME WHAT THE FORM ASKS, for the form to fill as it is typed.
 func TestTheStepsAreFilledByTheForm(t *testing.T) {
 	t.Parallel()
 	c := connected(t, moduletest.Desk, "integrations:\n  desk: {settings: {url: \"https://desk.example.com\"}}\n")
 	guide := c.Guide(nil)
-	if guide.Summary != "A support desk nobody runs." || len(guide.Prepare) != 1 || len(c.Announce("", nil)) != 1 {
+	if len(guide.Prepare) != 1 || len(c.Announce("", nil)) != 1 {
 		t.Fatalf("the form begins with %+v and ends with %+v", guide, c.Announce("", nil))
 	}
 	var links []string

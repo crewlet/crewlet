@@ -4,7 +4,7 @@
  * what stands when the store, a package or a node is out of reach.
  */
 
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type {
   ModuleAsks,
@@ -25,6 +25,7 @@ import {
 import { eventually } from "~/test/settle.ts";
 import { ADMIN_VIEWER } from "~/test/viewer.ts";
 import { Integrations } from "../Directory.tsx";
+import { Asks } from "./Asks.tsx";
 import { newer } from "./modules.ts";
 import { found } from "./StorePage.tsx";
 
@@ -247,11 +248,11 @@ test("the store lists the engine's own and other people's, who made them named",
   await open(STORE);
   const stripe = (await screen.findByRole("link", { name: "Stripe" })).closest("li")!;
   expect(stripe.textContent).toContain("by acme");
-  expect(screen.getByRole("link", { name: "Jira" }).getAttribute("href")).toBe(
-    "#/company/integrations/jira",
+  expect(screen.getByRole("link", { name: "SSH" }).getAttribute("href")).toBe(
+    "#/company/integrations/ssh",
   );
   fireEvent.click(screen.getByRole("radio", { name: "Payments" }));
-  expect(screen.queryByRole("link", { name: "Jira" })).toBeNull();
+  expect(screen.queryByRole("link", { name: "SSH" })).toBeNull();
   expect(screen.getByRole("link", { name: "Stripe" })).toBeTruthy();
 });
 
@@ -329,7 +330,7 @@ test("an install says in a line each what it asks for", async () => {
     "Wakes agents for 1 kind of event",
     "Can be your company's chat",
     "Reads threads for your agents",
-    "Answers for your company's code",
+    "Can be where your company's code lives",
     "Can keep your company's work",
     "Can hold your company's pages",
     "Makes accounts for your agents",
@@ -340,8 +341,8 @@ test("an install says in a line each what it asks for", async () => {
     "Lets plans and watches check 1 thing",
     "Links you to pages at dashboard.stripe.com",
     "Has one of you sign in for the company",
-    "Sends you there to approve",
-    "Gives you something to run there",
+    "Sends you to Stripe to approve each agent",
+    "Gives you something to run at Stripe",
     "Asks each of your people for their Stripe user ID",
     "Once you connect Stripe Tax: 1 tool and 1 more host",
   ]);
@@ -357,6 +358,27 @@ test("an install says in a line each what it asks for", async () => {
   expect(shown(asked)).not.toContain("Give a payment back.");
   fireEvent.click(within(asked).getAllByRole("button", { name: "What agents are told" })[0]!);
   expect(shown(asked)).toContain("Give a payment back.");
+});
+
+// "THERE" NAMES NO PLACE in a line that is read by itself.
+test("a line names the app it is about, and a product's its own", () => {
+  const asks: ModuleAsks = {
+    ...NOTHING,
+    permissions: [{ name: "issues", label: "Issues" }],
+    runs: ASKS.runs,
+    trips: ASKS.trips,
+  };
+  const tax = { ...ASKS.products[0]!, asks };
+  render(<Asks title="Stripe" asks={{ ...asks, products: [tax] }} />);
+  const lines = (app: string) => [
+    `Can give agents 1 permission at ${app}`,
+    `Sends you to ${app} to approve each agent`,
+    `Gives you something to run at ${app}`,
+  ];
+  const buttons = () => screen.getAllByRole("button").map((b) => b.textContent);
+  expect(buttons().slice(0, 3)).toEqual(lines("Stripe"));
+  fireEvent.click(screen.getByRole("button", { name: /^Once you connect Stripe Tax/ }));
+  expect(buttons()).toEqual(expect.arrayContaining(lines("Stripe Tax")));
 });
 
 // NOTHING IS SAVED BEFORE IT IS AGREED TO, and everything it asks for is in the
@@ -469,7 +491,7 @@ test("an update asks only for what the installed version didn't", async () => {
   expect(asked.textContent).toContain("You choose for each: Contents, Issues.");
   expect(asked.textContent).toContain("Also can be your company's chat");
   expect(asked.textContent).toContain("Also reads threads for your agents");
-  expect(asked.textContent).toContain("Also answers for your company's code");
+  expect(asked.textContent).toContain("Also can be where your company's code lives");
   expect(asked.textContent).toContain("Also can keep your company's work");
   expect(asked.textContent).toContain(
     "Also adds to your atlasWhat your repositories' deploy and dependency files say",
@@ -695,7 +717,7 @@ test("without the store, what is installed and what comes with Crewlet stand", a
   });
   expect(await screen.findByText("The store can't be reached")).toBeTruthy();
   expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Jira" })).toBeTruthy();
+  expect(screen.getByRole("link", { name: "SSH" })).toBeTruthy();
   const list = screen.getByRole("navigation", { name: "Integrations" });
   expect(
     within(list)

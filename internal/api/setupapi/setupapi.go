@@ -127,15 +127,12 @@ import (
 	"github.com/crewlet/crewlet/internal/api/httpjson"
 	"github.com/crewlet/crewlet/internal/api/operator"
 	"github.com/crewlet/crewlet/internal/api/trips"
-	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/config"
-	"github.com/crewlet/crewlet/internal/confluence"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/jira"
 	"github.com/crewlet/crewlet/internal/logging"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/plainjson"
@@ -185,13 +182,6 @@ type Options struct {
 	// engine's own chain.
 	Resolve func(string) (string, bool)
 
-	// CloudIDs reads the cloud id of a Cloud site a Jira or Confluence block
-	// names by url: the engine's one reader, so a write's lookup is the one
-	// the node's Forge route then reuses.
-	CloudIDs interface {
-		Resolve(ctx context.Context, site string) (string, error)
-	}
-
 	// WebhookBase is where a third-party app reaches this deployment, without
 	// its trailing slash: [config.API.WebhookBase] (`api.public.external_url`
 	// where configured, else `api.external_url`).
@@ -219,13 +209,6 @@ type Options struct {
 
 	// Passes are the third-party apps this build can provision over the API.
 	Passes *setup.Runner
-
-	// Probes check a typed credential at its vendor before anything stores it,
-	// one per integration kind: what answers
-	// POST /setup/integrations/{kind}/verify. [New] refuses a set missing any
-	// kind in [integration.Kinds], since a missing probe is a Test button that
-	// fails on that form.
-	Probes map[integration.Kind]setup.Probe
 
 	// Means are what a look at the values typed into a module's form is made with: what
 	// asks its program, for one whose check that makes, and who signed in at its vendor.
@@ -302,12 +285,9 @@ type StateClaims interface {
 
 // Service serves /setup.
 type Service struct {
-	config   *configapi.Service
-	writer   setup.Writer
-	resolve  func(string) (string, bool)
-	cloudIDs interface {
-		Resolve(ctx context.Context, site string) (string, error)
-	}
+	config  *configapi.Service
+	writer  setup.Writer
+	resolve func(string) (string, bool)
 	// webhookBase and webhookBaseKey are the vendor's address and the Tier
 	// A key it is read from. See [Options.WebhookBase].
 	webhookBase, webhookBaseKey string
@@ -316,7 +296,6 @@ type Service struct {
 	passes                      *setup.Runner
 	// access is the engine's per-seat access. See [Options.Access].
 	access  Access
-	probes  map[integration.Kind]setup.Probe
 	means   connection.Means
 	onAtlas func(context.Context, *connection.Connection) (connection.OnAtlas, error)
 	sink    sinkFactory
@@ -344,9 +323,7 @@ func New(opts Options) (*Service, error) {
 		{"Config", opts.Config == nil},
 		{"Secrets", opts.Secrets == nil},
 		{"Resolve", opts.Resolve == nil},
-		{"CloudIDs", opts.CloudIDs == nil},
 		{"Passes", opts.Passes == nil},
-		{"Probes", opts.Probes == nil},
 		{"Means.Asker", opts.Means.Asker == nil},
 		{"Means.SignedIn", opts.Means.SignedIn == nil},
 		{"Sink", opts.Sink == nil},
@@ -368,11 +345,6 @@ func New(opts Options) (*Service, error) {
 			"built beside the engine, which supplies every one of them",
 			strings.Join(missing, ", "))
 	}
-	if gaps := probesComplete(opts.Probes); len(gaps) > 0 {
-		return nil, fmt.Errorf("setupapi: Options.Probes has no probe for %s: "+
-			"every integration this build sets up takes a credential a person "+
-			"types, and its Test button needs one", strings.Join(gaps, ", "))
-	}
 	// Defaulted here, not at each use: an unguarded call as a person comes back
 	// from an app would panic before what they brought was sealed.
 	now := opts.Now
@@ -382,7 +354,6 @@ func New(opts Options) (*Service, error) {
 	s := &Service{
 		config:         opts.Config,
 		resolve:        opts.Resolve,
-		cloudIDs:       opts.CloudIDs,
 		webhookBase:    opts.WebhookBase,
 		webhookBaseKey: opts.WebhookBaseKey,
 		secrets:        opts.Secrets,
@@ -390,7 +361,6 @@ func New(opts Options) (*Service, error) {
 		access:         opts.Access,
 		sshTests:       opts.SSHTests,
 		ssh:            opts.SSH,
-		probes:         maps.Clone(opts.Probes),
 		means:          opts.Means,
 		onAtlas:        opts.OnAtlas,
 		sink:           opts.Sink,
@@ -637,20 +607,6 @@ type ToolState struct {
 	// app, so the screen offers the button only where something is behind it.
 	CanProvision bool `json:"can_provision"`
 
-	// HeldBy is the Crewlet service the document declares in this surface's
-	// place ("doclet" for Confluence, "worklet" for Jira), or the connection it
-	// names there, so its block cannot be written beside it; empty where it can.
-	// The connect form leaves such a surface out and says why, by HeldByTitle and
-	// by what the place is, HeldAs (`tracker`, `knowledge`), rather than meeting
-	// the validator's conflict.
-	HeldBy      string `json:"held_by,omitempty"`
-	HeldByTitle string `json:"held_by_title,omitempty"`
-	HeldAs      string `json:"held_as,omitempty"`
-
-	// NeedsOperator is the transient administrator credential the pass asks for
-	// on every run, or null. Never stored.
-	NeedsOperator *setup.Requirement `json:"needs_operator,omitempty"`
-
 	// Seats are the agents of an app each has credentials of its own at. At a
 	// connected module each has a form, and a submission names its seat.
 	Seats []SeatState `json:"seats,omitempty"`
@@ -668,12 +624,6 @@ type SeatState struct {
 	// deployment at.
 	InboundPath string `json:"inbound_path,omitempty"`
 	PublicURL   string `json:"public_url,omitempty"`
-
-	// Secrets names, sorted, the variables this seat's own credentials live in.
-	// Names, never values, as [setup.Requirement.SecretName]. It is what a
-	// disconnect leaves behind: walking only company-level requirements never
-	// named a seat's own minted token.
-	Secrets []string `json:"secrets,omitempty"`
 
 	// Present is whether this seat has started: something is written for it,
 	// working or not.
@@ -844,41 +794,9 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 	var seats []SeatState
 	var configured, enabled bool
 	var guide setup.Guide
-	var heldBy, heldByTitle, heldAs string
 	var of *ModuleState
-	inbound := inboundPath(kind)
+	var inbound string
 	switch kind {
-	case integration.KindJira:
-		block := company.Integrations.Jira
-		reqs = jira.Requirements(block, company.Integrations.Atlassian.IsCloud(), s.resolve)
-		// No Forge app id is asked for: webhook administration
-		// (/rest/webhooks/1.0/webhook) takes an API token on both
-		// deployments; only the dynamic webhook API needs a Connect or OAuth
-		// app. The route and config field stay as the fallback if Atlassian
-		// retires the admin API.
-		seats = atlassianSeats(roster, s.resolve, atlassian.ProductJira, "Jira", block != nil, false)
-		if heldBy, heldByTitle = string(company.JiraHeldBy()), company.JiraHeldByTitle(); heldBy != "" {
-			heldAs = "tracker"
-		}
-		// The Atlassian blocks have no `enabled` field: presence is the
-		// switch, so a disconnect removes the block and enabled tracks
-		// configured.
-		configured, enabled = block != nil, block != nil
-	case integration.KindConfluence:
-		block := company.Integrations.Confluence
-		reqs = confluence.Requirements(block, company.Integrations.Atlassian.IsCloud(), s.resolve)
-		seats = atlassianSeats(roster, s.resolve, atlassian.ProductConfluence, "Confluence", block != nil, false)
-		if heldBy, heldByTitle = string(company.ConfluenceHeldBy()), company.ConfluenceHeldByTitle(); heldBy != "" {
-			heldAs = "knowledge"
-		}
-		configured, enabled = block != nil, block != nil
-	case integration.KindAtlassian:
-		block := company.Integrations.Atlassian
-		guide = atlassian.Guide(block)
-		reqs = atlassian.Requirements(block, s.resolve)
-		seats = atlassianSeats(roster, s.resolve, atlassian.ProductAny, "Atlassian",
-			block != nil, s.passes.Serves(kind))
-		configured, enabled = block != nil, block != nil
 	case integration.KindSSH:
 		// No roster; certificates are issued at use, never named in the
 		// document.
@@ -930,10 +848,6 @@ func (s *Service) stateOf(company *config.Company, roster *org.Organization, kin
 		AgentsWaiting: agentsWaiting(seats, of != nil, nil),
 		InboundPath:   inbound,
 		CanProvision:  s.passes.Serves(kind),
-		HeldBy:        heldBy,
-		HeldByTitle:   heldByTitle,
-		HeldAs:        heldAs,
-		NeedsOperator: s.passes.Needs(kind),
 	}
 	if base := s.webhookBase; base != "" && state.InboundPath != "" {
 		state.PublicURL = base + state.InboundPath
@@ -957,85 +871,10 @@ func (s *Service) connected(company *config.Company, roster *org.Organization, k
 	return ok && state.Enabled && state.Satisfied
 }
 
-// atlassianSeats is the roster of agents on one of Atlassian's three surfaces,
-// whose seats each hold a credential. Configured says whether the company
-// declares the surface at all: without it a seat whose `${VAR}` resolved was
-// satisfied on a surface the company does not have.
-func atlassianSeats(roster *org.Organization, resolve func(string) (string, bool),
-	product atlassian.Product, app string, configured, provisions bool,
-) []SeatState {
-	out := []SeatState{}
-	for role := range roster.AllRoles() {
-		// Through the seat: the handle defaults from the name and "is this a
-		// person" is the org model's question.
-		seat := role
-		if !seat.IsAgent() {
-			continue
-		}
-		state := SeatState{Handle: seat.Handle(), Name: role.Name, Requirements: []setup.Requirement{}}
-		stored, where := atlassianCredential(product, role)
-		state.Present = stored != ""
-		state.Secrets = atlassianSecretNames(product, role)
-		switch {
-		case !configured:
-			// No integration, so nothing is satisfied: nothing reads what the
-			// seat holds. Said first as the larger fact; the operator needs a
-			// sentence about the integration, not a variable.
-			state.Detail = "waiting for " + app + " to be connected: this " +
-				"company declares no " + app + " integration, so nothing " +
-				"reads what this agent holds for it"
-		case stored == "":
-			// What happens next: the reconcile loop creates the account where
-			// this build has a pass; where the app issues no credential on a
-			// provisioner's behalf the next step is a person's. A seat opts in
-			// by being turned on (D9), which the pass cannot do: the plan is
-			// built from seats whose `integrations.<lane>` says `enabled: true`,
-			// so "created on the next sync" is promised only to a seat a sync
-			// will look at.
-			if provisions {
-				state.Detail = "not on " + app + " yet: turn this agent on at " +
-					app + " on the integration's Agents tab, and the next sync " +
-					"creates its account"
-				break
-			}
-			state.Detail = "no " + app + " credential yet, and " + app +
-				" issues none on request: add one to this seat's mcp_env.atlassian"
-		default:
-			// Resolved, not merely written down: a ${VAR} naming a secret the
-			// store lacks reads as configured elsewhere while the agent
-			// authenticates with nothing.
-			if _, ok := setup.Resolution(stored, resolve); ok != nil && !*ok {
-				// Unless the engine is about to fill it: on a provisioned app a
-				// named variable with nothing behind it is a seat that opted in
-				// and is waiting (it puts the seat in the plan; the pass seals
-				// the credential under that name). Reporting a fault would read
-				// doing the right thing as a mistake.
-				if provisions {
-					state.Detail = "waiting for the next sync to create the account " +
-						"and seal " + where
-					break
-				}
-				state.Detail = where + " did not resolve, so this agent authenticates with nothing"
-				break
-			}
-			state.Satisfied = true
-			state.Detail = where
-			// Who this agent is at Atlassian says more than where its credential
-			// is kept, which is the same for every agent. Recorded, not derived:
-			// Atlassian assigns the address, and the pass writes it on the seat.
-			if who := setup.Deref(atlassian.SeatEmail(role.MCPEnv), resolve); who != "" {
-				state.Detail = who
-			}
-		}
-		out = append(out, state)
-	}
-	return out
-}
-
-// withLoopFindings un-satisfies the seats the reconcile loop has a finding
-// about: [atlassianSeats] only knows a credential is sealed where the app
-// looks, so a key deleted at the vendor leaves the pointer resolving while
-// every call is refused, and only the loop has asked the vendor.
+// withLoopFindings un-satisfies the seats the reconcile loop has a finding about:
+// the roster only knows that a credential is there, so a key deleted at the
+// vendor leaves the pointer resolving while every call is refused, and only the
+// loop has asked the vendor.
 //
 // Advisories are skipped on the finding's own verdict (phase-ready), not a list
 // of kinds. A kind this build cannot name is not skipped: a newer peer can
@@ -1059,7 +898,7 @@ func withLoopFindings(state ToolState, loop loopFound) ToolState {
 	// From the seats as configured: an unconfirmed seat is nobody's step.
 	named := map[string]bool{}
 	for handle, f := range faults {
-		if _, actor := f.Kind.Verdict(); actor != integration.ActorEngine && actor != integration.ActorProvider {
+		if _, actor := f.Kind.Verdict(); actor != integration.ActorEngine {
 			named[handle] = true
 		}
 	}
@@ -1139,226 +978,24 @@ func (s *Service) loopFindings(ctx context.Context, kind integration.Kind) loopF
 	return found
 }
 
-// stillUsedBySibling reports the credential names this disconnect must not call
-// orphaned because a surface that is staying still reads them: Jira and
-// Confluence share the `mcp_env.atlassian` token and address.
-//
-// A card disconnects jira, confluence, then the organization, and each request
-// only asks (the block leaves the document when the loop finishes), so "still
-// in the document" holds for all three and none would name the shared
-// credential. A sibling itself disconnecting is therefore not a user (the fleet
-// row's phase). A row this node cannot read is a live sibling: over-naming
-// costs a question, under-naming costs the product.
-func (s *Service) stillUsedBySibling(
-	ctx context.Context, kind integration.Kind, company *config.Company,
-	roster *org.Organization,
-) func(string) bool {
-	keep := map[string]bool{}
-	for _, sibling := range atlassianSiblings[kind] {
-		if !s.surfaceStaying(ctx, sibling, company) {
-			continue
-		}
-		for _, name := range atlassianSeatVars(roster, sibling) {
-			keep[name] = true
-		}
-	}
-	if len(keep) == 0 {
-		return func(string) bool { return false }
-	}
-	return func(name string) bool { return keep[name] }
-}
-
-// atlassianSiblings is which other surfaces read a credential this one would
-// otherwise report orphaned. The organization is listed against the products,
-// not the reverse: `integrations.atlassian` provisions a seat's account, and a
-// company removing it while keeping Jira leaves every seat authenticating with
-// the token it has.
-var atlassianSiblings = map[integration.Kind][]integration.Kind{
-	integration.KindJira:       {integration.KindConfluence},
-	integration.KindConfluence: {integration.KindJira},
-	integration.KindAtlassian:  {integration.KindJira, integration.KindConfluence},
-}
-
-// surfaceStaying reports a surface this company still declares and has not
-// asked to disconnect.
-func (s *Service) surfaceStaying(
-	ctx context.Context, kind integration.Kind, company *config.Company,
-) bool {
-	if company == nil {
-		return false
-	}
-	var declared bool
-	switch kind {
-	case integration.KindJira:
-		declared = company.Integrations.Jira != nil
-	case integration.KindConfluence:
-		declared = company.Integrations.Confluence != nil
-	case integration.KindAtlassian:
-		declared = company.Integrations.Atlassian != nil
-	}
-	if !declared {
-		return false
-	}
-	state, err := s.currentState(ctx, kind)
-	if err != nil {
-		// Unreadable is a live sibling ([Service.stillUsedBySibling]).
-		log.WarnContext(ctx, "setup_sibling_phase_unreadable",
-			"integration", kind.String(), "error", err.Error(),
-			"detail", "a shared Atlassian credential is treated as still in "+
-				"use, so it is not reported orphaned")
-		return true
-	}
-	// The intent, not the phase ([integration.State.TearingDown]): the flag is
-	// written on Disconnect and the phase follows only after a pass, so the phase
-	// would read the gap as a staying sibling.
-	return !state.TearingDown()
-}
-
-// atlassianSeatVars is every `${VAR}` one Atlassian surface reads a seat's
-// credential out of, across every seat.
-func atlassianSeatVars(roster *org.Organization, kind integration.Kind) []string {
-	product := atlassian.ProductAny
-	switch kind {
-	case integration.KindJira:
-		product = atlassian.ProductJira
-	case integration.KindConfluence:
-		product = atlassian.ProductConfluence
-	}
-	var out []string
-	for role := range roster.AllRoles() {
-		out = append(out, atlassianSecretNames(product, role)...)
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
-}
-
 // orphanedSecrets is every credential this company would still hold in its
 // secret store after this integration is disconnected. Named, never deleted:
 // the store is the company's and a value may be shared with another deployment.
 //
-// Seats' own credentials count (a pass's minted token, Atlassian's address
-// slot), not only company-level requirements. Only what is stored is named: a
-// requirement nobody set is a list nobody can act on.
+// Only what is stored is named: a requirement nobody set is a list nobody can act
+// on. An agent's own go with its connection ([ToolState.left]).
 func orphanedSecrets(kind integration.Kind, state ToolState) []string {
 	out := []string{}
-	add := func(reqs []setup.Requirement) {
-		for _, req := range reqs {
-			if req.Kind != setup.KindSecret || !req.Present {
-				continue
-			}
-			if name, _, err := setup.PointerFor(kind, req, req.Stored); err == nil {
-				out = append(out, name)
-			}
+	for _, req := range state.Requirements {
+		if req.Kind != setup.KindSecret || !req.Present {
+			continue
 		}
-	}
-	add(state.Requirements)
-	for _, seat := range state.Seats {
-		if seat.Module != nil {
-			continue // deleted with the connection ([ToolState.left])
-		}
-		// The mcp_env slots an app seals into.
-		out = append(out, seat.Secrets...)
-	}
-	slices.Sort(out)
-	return slices.Compact(out)
-}
-
-// atlassianSecretNames is the variables one seat's Atlassian credential lives
-// in, through provision.SoleVar: a literal rather than a whole `${VAR}` names
-// nothing, having no store row to orphan. Two per seat, since the pass seals the
-// address Atlassian assigns beside the token, and a disconnect orphans both.
-func atlassianSecretNames(product atlassian.Product, role *org.Role) []string {
-	token := atlassian.CredentialOf(product, role, verbatim).Token
-	var out []string
-	for _, value := range []string{token, atlassian.SeatEmail(role.MCPEnv)} {
-		if name, ok := provision.SoleVar(value); ok {
+		if name, _, err := setup.PointerFor(kind, req, req.Stored); err == nil {
 			out = append(out, name)
 		}
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
-}
-
-// atlassianCredential is the credential a seat holds and where, both empty when
-// it holds none, through the one reader all three surfaces share
-// ([atlassian.CredentialOf]: the engine's sealed names first, then `mcp_env`);
-// per-surface lists drifted (a seat with `mcp_env.atlassian.JIRA_API_TOKEN` was
-// configured under Jira and credential-less under Confluence). Unresolved: the
-// roster reports where a credential is declared and resolves it separately.
-func atlassianCredential(product atlassian.Product, role *org.Role) (stored, where string) {
-	cred := atlassian.CredentialOf(product, role, verbatim)
-	if cred.Token == "" {
-		return "", ""
-	}
-	if _, at := atlassian.CredentialAt(product, role.MCPEnv, verbatim); at != "" {
-		return cred.Token, "mcp_env." + at
-	}
-	return cred.Token, "the engine's sealed credential"
-}
-
-// verbatim is the resolver [atlassian.CredentialAt] takes when the caller
-// wants the reference rather than the value.
-func verbatim(v string) string { return v }
-
-// discoverSite fills in the Atlassian address a submission left blank, only when
-// the surface is Jira or Confluence, neither submission nor document names an
-// address, and the company has an organization key to ask with. A typed site is
-// a decision, never overridden.
-//
-// It returns a sentence when the organization could not be read, since writing
-// the block anyway would be refused as a validation error against a field the
-// operator deliberately left empty.
-func (s *Service) discoverSite(
-	ctx context.Context, company *config.Company, kind integration.Kind,
-	reqs []setup.Requirement, values map[string]string,
-) string {
-	if kind != integration.KindJira && kind != integration.KindConfluence {
-		return ""
-	}
-	if named(values, reqs) {
-		return ""
-	}
-	org := company.Integrations.Atlassian
-	if org == nil {
-		return ""
-	}
-	// Both through the resolver, which takes the variable's name (the store is
-	// keyed on what is inside the braces): the whole reference resolves nothing,
-	// silently, and an unresolved org id asked Atlassian about an organization
-	// literally named "${ATLASSIAN_ORG_ID}".
-	key := setup.Deref(org.APIKey, s.resolve)
-	orgID := setup.Deref(org.OrgID, s.resolve)
-	if orgID == "" || key == "" {
-		return ""
-	}
-	site, err := atlassian.NewClient(atlassian.ClientOptions{}).
-		DiscoverSite(ctx, key, orgID)
-	if err != nil {
-		return "the Atlassian organization could not be read, so the site this " +
-			"integration works in is not known and none was given: " + err.Error()
-	}
-	values["cloud_id"] = site.CloudID
-	values["site_url"] = site.HostURL
-	if kind == integration.KindConfluence {
-		values["site_url"] = site.HostURL + "/wiki"
-	}
-	return ""
-}
-
-// named reports whether an address is already known, from the submission or
-// from what the company already holds.
-func named(values map[string]string, reqs []setup.Requirement) bool {
-	for _, field := range []string{"url", "cloud_id"} {
-		if strings.TrimSpace(values[field]) != "" {
-			return true
-		}
-		for _, r := range reqs {
-			if r.Field == field && strings.TrimSpace(r.Stored) != "" {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // seatChoices fills every handle requirement, in place, with the company's
@@ -1387,21 +1024,6 @@ func seatChoices(roster *org.Organization, reqs []setup.Requirement) {
 		if reqs[i].Kind == setup.KindHandle {
 			reqs[i].Choices = append(slices.Clone(reqs[i].Choices), choices...)
 		}
-	}
-}
-
-// inboundPath is where a third-party app's deliveries arrive, for the surfaces
-// this build serves setup for; a test holds it to the integrations answer's.
-func inboundPath(kind integration.Kind) string {
-	switch kind {
-	case integration.KindJira:
-		return "/webhooks/jira"
-	case integration.KindConfluence:
-		// The Data Center route; Cloud registers one hook per event under
-		// this prefix, so the surface shows the base.
-		return "/webhooks/confluence"
-	default:
-		return ""
 	}
 }
 
@@ -1448,7 +1070,7 @@ type inputsRequest struct {
 // the inputs and the settings routes send.
 func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCompany, state ToolState,
 	req inputsRequest) {
-	kind, company := state.Kind, fc.company
+	kind := state.Kind
 	// A submission is for a seat or the company, each with its own requirement
 	// list (an agent at a connected module has a form of its own).
 	against := state.Requirements
@@ -1520,18 +1142,6 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 		return
 	}
 
-	// The site, where the organization knows it and the submission does not.
-	// Config refuses Jira and Confluence with neither url nor cloud_id, and the
-	// discovering pass only fills an existing block, so a blank connect would be
-	// rejected first. Asking here lands the address in the same write as the
-	// credentials, valid the moment the block exists.
-	if note := s.discoverSite(r.Context(), company, kind, against, values); note != "" {
-		httpjson.FailWith(w, http.StatusBadGateway, httpjson.CodeInvalidInput, map[string]string{
-			"detail": note,
-		})
-		return
-	}
-
 	summary := auditSummary(kind, req.Summary)
 	// On the revision the requirements were read from where the caller named
 	// none: the write lands on that document or is refused as stale.
@@ -1571,8 +1181,8 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 	// only a person can move. A pass-registered hook is re-stamped every tick;
 	// a hand-made registration keeps the old address while the surface reports
 	// ready, and the first symptom is an agent that stopped replying. Keyed on
-	// the ingress, not on a pass running ([ingress]).
-	if ingress(kind, state) == integration.IngressOperator {
+	// the ingress, not on a pass running ([ToolState.ingress]).
+	if state.ingress() == integration.IngressOperator {
 		s.recordEndpoint(r.Context(), kind, state.installed(), s.webhookBase)
 	}
 	// The state the write left, read back; if that fails the write still
@@ -1587,44 +1197,11 @@ func (s *Service) writeInputs(w http.ResponseWriter, r *http.Request, fc fleetCo
 			"revision", result.RevisionID, "error", afterErr.Error(),
 			"detail", "the write landed; its answer carries the state read before it")
 	}
-	answer := map[string]any{
+	httpjson.Write(w, http.StatusCreated, map[string]any{
 		"revision_id": result.RevisionID, "epoch": result.Epoch,
 		"wrote_secrets": result.Secrets, "reloaded": result.Reloaded,
 		"state": fresh,
-	}
-	if afterErr == nil {
-		if held := s.forgeHeld(r.Context(), after.company, kind); held != "" {
-			answer["forge_held"] = held
-		}
-	}
-	httpjson.Write(w, http.StatusCreated, answer)
-}
-
-// forgeHeld is the sentence for a Jira or Confluence write that leaves the
-// Forge relay refusing that product's events while an app id is set: a block
-// with no address yet, or a url-named site whose cloud id cannot be read now.
-// Reading it here is the lookup a new connection starts with. Empty otherwise.
-func (s *Service) forgeHeld(ctx context.Context, company *config.Company, kind integration.Kind) string {
-	if company == nil || (kind != integration.KindJira && kind != integration.KindConfluence) {
-		return ""
-	}
-	value := func(v string) string { return setup.Deref(v, s.resolve) }
-	if strings.TrimSpace(value(company.Integrations.ForgeAppID)) == "" {
-		return ""
-	}
-	product := string(kind)
-	relay := company.Integrations.ForgeRelay(value)
-	for _, hold := range relay.Held {
-		if hold.Product == product {
-			return hold.Reason
-		}
-	}
-	if site, ok := relay.Lookups[product]; ok {
-		if _, err := s.cloudIDs.Resolve(ctx, site); err != nil {
-			return config.ForgeLookupHold(product, err).Reason
-		}
-	}
-	return ""
+	})
 }
 
 // disconnect serves DELETE /setup/integrations/{kind}.
@@ -1696,7 +1273,6 @@ func (s *Service) disconnect(w http.ResponseWriter, r *http.Request) {
 	// from a `${VAR}` in the document, and both paths end with that block gone
 	// (force within this request, the 202 path when teardown finishes).
 	orphaned := orphanedSecrets(kind, state)
-	orphaned = slices.DeleteFunc(orphaned, s.stillUsedBySibling(r.Context(), kind, company, fc.roster))
 	if req.Force {
 		orphaned = append(orphaned, state.left()...) // no teardown runs
 	}

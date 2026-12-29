@@ -16,7 +16,7 @@ import (
 )
 
 // verify serves POST /setup/integrations/{kind}/verify: a typed value checked
-// at its vendor, through the integration's own probe, and nothing stored (no
+// at its vendor, through its module's own check, and nothing stored (no
 // value, pointer, revision or finding: one from a value nobody saved would
 // describe a company that does not exist). The value is any field its
 // requirement declares Checkable, a credential or a connection a block printed.
@@ -33,7 +33,6 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	company := fc.company
 	state, ok := s.asked(w, r, fc)
 	if !ok {
 		return
@@ -123,41 +122,27 @@ func (s *Service) verify(w http.ResponseWriter, r *http.Request) {
 		}
 		typed[field] = resolved
 	}
-	// THE SITE, where only the Atlassian organization knows it. The same
-	// discovery a submission makes, so a token is checked at the site it
-	// would be saved for. It reads the organization and writes nothing.
-	if note := s.discoverSite(r.Context(), company, kind, against, typed); note != "" {
-		s.answerVerdict(w, r, kind, req.Seat, target.Field, setup.Unreachable(
-			"The Atlassian organization could not be read, so there is no site to check this against."))
-		return
-	}
 
-	probe := s.probes[kind]
-	if state.Module != nil {
-		probe = state.Module.of.Probe(req.Seat, s.resolve, s.means)
-	}
-	if probe == nil {
-		// [New] refuses a probe set missing a kind, so this is unreachable
-		// short of a kind added to the switch in [Service.state] and not to
-		// [integration.Kinds].
+	if state.Module == nil {
+		// UNREACHABLE while no integration of the engine's own has a field
+		// that is [setup.Requirement.Checkable]: only a module checks one.
 		log.ErrorContext(r.Context(), "setup_probe_missing", "kind", kind)
 		httpjson.Fail(w, http.StatusInternalServerError, httpjson.CodeInternalError)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), setup.VerifyBudget)
 	defer cancel()
-	verdict, err := probe(ctx, setup.Check{
+	verdict, err := state.Module.of.Probe(req.Seat, s.resolve, s.means)(ctx, setup.Check{
 		Field: target.Field,
 		Value: s.formValues(typed, against),
-		// Nil-safe on a company with no Atlassian block, which declared
-		// nothing.
-		Declared: company.Integrations.Atlassian.Declared(),
 	})
 	switch {
 	case errors.Is(err, setup.ErrUnusableInput):
 		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidInput, map[string]string{
 			"detail": err.Error(),
 		})
+		return
+	case refuseUnready(w, err):
 		return
 	case err != nil:
 		log.ErrorContext(r.Context(), "setup_probe_failed",
@@ -295,18 +280,4 @@ func (s *Service) formValues(typed map[string]string, against []setup.Requiremen
 		}
 		return ""
 	}
-}
-
-// probesComplete reports the integration kinds a probe set leaves out.
-//
-// EVERY KIND THIS BUILD SETS UP HAS A CREDENTIAL A PERSON TYPES, so a set
-// missing one is a Test button that answers 500 on that integration's form.
-func probesComplete(probes map[integration.Kind]setup.Probe) []string {
-	var missing []string
-	for _, kind := range integration.Kinds {
-		if probes[kind] == nil {
-			missing = append(missing, string(kind))
-		}
-	}
-	return missing
 }

@@ -163,7 +163,7 @@ func TestAPlanStepsRunsLeaveThePersonsExchangesInTheWindow(t *testing.T) {
 // run, or hand it the earlier run's words, and this fails.
 func TestARetryReadsTheLedgerAndNeverTheEarlierRunsWords(t *testing.T) {
 	t.Parallel()
-	const line = "Atlassian showed the old key as compromised."
+	const line = "Acme Cloud showed the old key as compromised."
 	f, card := goalBrowserRig(t, revokePlan,
 		evals.Call("r0", "browser_read", map[string]any{}),
 		end("e0", wire.PlanRunNotDone, line), evals.Say(guessed),

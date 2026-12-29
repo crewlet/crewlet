@@ -278,6 +278,7 @@ func TestABackupTheFleetsStateRefusesSaysWhatToDo(t *testing.T) {
 			statelog.ErrRecordUnverified), http.StatusConflict, "record_unverified", ""},
 		{fmt.Errorf("backup: the copy's checkpoint on CREWLET_TRACKER_LOG: %w",
 			statelog.ErrStreamRecreated), http.StatusConflict, "log_recreated", ""},
+		{fmt.Errorf("%w (at version 7)", backup.ErrObjectsMoved), http.StatusServiceUnavailable, "objects_moved", ""},
 		{fmt.Errorf("%w: CREWLET_TRACKER_LOG holds no record 5", backup.ErrLogGap),
 			http.StatusServiceUnavailable, "log_gap", statelog.HoldNotRenewedEvent},
 	} {

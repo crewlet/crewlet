@@ -611,12 +611,8 @@ func (e *Engine) testHere(ctx context.Context, ask mcpCheckAsk) *mcp.TestReport 
 		if role == nil {
 			return nil
 		}
-		// THE SEAT'S BLOCK FOR THE ENTRY UNDER TEST, a draft's included: its
-		// save binds the seat's own credential to it, and a draft is decided
-		// as that save, so it is tested with what the save will hand the seat.
-		block := c.Config.SeatToolEnv(server, role.Handle())
 		env, token := e.seatResolver(ctx, c, role, toolTokenLife)
-		report = e.testServer(ctx, server, role, block, env,
+		report = e.testServer(ctx, server, role, role.MCPEnv[server.Name], env,
 			&seatMint{kinds: e.mintedFor(c, role.Handle()), token: token}, tried, nil)
 	}
 	report = boundedReport(report, e.epochTools())

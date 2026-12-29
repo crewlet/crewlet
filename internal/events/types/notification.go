@@ -130,6 +130,8 @@ type CoalescedMessage struct {
 	// ([NotificationWriter]): five comments merged into one trigger can be
 	// five people, and the merged event's flat Writer is the latest's alone.
 	Writer *NotificationWriter `json:"writer,omitempty"`
+	// SentFor is this constituent's own ([ExternalNotification.SentFor]).
+	SentFor *WorkingFor `json:"sent_for,omitempty"`
 	// Origin is this constituent's OWN origin ([ExternalNotification.Origin]):
 	// the message it was, under the reason it reached the seat. The merged
 	// event's flat Origin is the latest constituent's, so without this copy
@@ -186,6 +188,11 @@ type ExternalNotification struct {
 	// Absent is a subject that is content, so a source that never sets it
 	// keeps every subject in the turn's ask.
 	SubjectIsLabel bool `json:"subject_is_label,omitempty"`
+	// SubjectFromOutside is true, on a surface of the engine's own, when Subject is a title
+	// that an agent wrote last at work that came with an outsider's words
+	// ([WorkingFor.OutsidersWords]), whoever's change this announces: as a colleague assigns
+	// it, it is not theirs. A vendor's title is nobody's in particular without it.
+	SubjectFromOutside bool `json:"subject_from_outside,omitempty"` //wiregate:absent-is-false an older build says of no title that it is
 
 	// Addressed is true when somebody is waiting on this seat for an
 	// answer — a direct message, a personal mention, an assignment —
@@ -229,6 +236,12 @@ type ExternalNotification struct {
 	// is the latest constituent's, as Sender is, and each constituent keeps
 	// its own in Messages.
 	Writer *NotificationWriter `json:"writer,omitempty"`
+	// SentFor is, on a VENDOR's notification that an agent of the company caused at work
+	// that came with an outsider's words, that agent's work with them ([WithWords]): the
+	// vendor says nothing of it, so the delivery asked which runs the agent had
+	// (internal/notify's Options.WordsBetween). Nil for an agent's work without such words,
+	// and for whatever anybody else caused.
+	SentFor *WorkingFor `json:"sent_for,omitempty"`
 	// Origin is what this notification is about and why it reached its
 	// seat ([TriggerOrigin]): a first-party source states it (a chat
 	// message and its routing reason, a work item and the tracker's
@@ -336,7 +349,7 @@ func (e ExternalNotification) IntegrationEventType() string { return e.SourceEve
 // Actor is the person who sent it.
 //
 // The event carries no role, so without this the chain would report the actor
-// of an inbound Jira comment as "notification_service.jira" — a machine name
+// of an inbound comment as "notification_service.desk" — a machine name
 // sitting in a column of human ones, directly beside the branded badge already
 // built from the same string. Empty when the integration named no sender, which
 // defers to the rest of the chain rather than replacing a value with nothing.

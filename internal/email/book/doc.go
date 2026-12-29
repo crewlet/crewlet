@@ -62,7 +62,10 @@
 //
 // NOTHING IS WOKEN OR SENT WITHOUT THE WORD OF ITS CHECK, and none is never a yes. A word is
 // about exactly what the models were asked ([Prints]), and the first one stands: an email
-// that is brought again costs no second check, and neither do the copies of one.
+// that is brought again costs no second check, and neither do the copies of one. The models read
+// it with what its writer wrote before in every conversation that it goes on with ([email.Joined]). So
+// where another email of his is let in there while they read, their word is about half of what he says
+// and counts for nothing, and the email has to be brought once more.
 //
 // An email that no word came of is brought again, and asked about again LESS AND LESS OFTEN, or
 // one that no model can read would cost a check each time. A model that works and said nothing
@@ -73,7 +76,8 @@
 // A CHECK IS NEVER FREE. It costs the company money and a stranger nothing, so an email counts
 // as received once for each question that is asked about it, and none is asked where the
 // budgets or the day of its writer have no room. Whoever changes a name, or hangs up before
-// he hears no, only uses up what is his.
+// he hears no, only uses up what is his. That another email was let in meanwhile is not his doing, and
+// counts nothing again on the same day.
 //
 // # Copies
 //

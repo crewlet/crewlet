@@ -75,7 +75,7 @@ func TestACodexSessionItsHomeCompressedContinues(t *testing.T) {
 			t.Parallel()
 			p := codexCompressedBox(t, whole, c.helper)
 			out, errText, code := codexShell(t, p.Home, codexPrinted("codex-cli "+codexCarryRelease)+
-				codexSessionGate(Session{ID: codexThread, Continues: true}.by(codexCarryRelease), p, false)+"before=0\n"+
+				codexGateScript(Session{ID: codexThread, Continues: true}.by(codexCarryRelease), p, false)+"before=0\n"+
 				codexRunStart(p, codexThread)+`printf '%s\n%s\n%s\n' "$k" "$w" "$before"`)
 			if code != 0 {
 				t.Fatalf("the gate exited %d: %s", code, errText)

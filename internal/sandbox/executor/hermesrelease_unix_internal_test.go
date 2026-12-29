@@ -68,7 +68,9 @@ func hermesInstalledIn(t *testing.T, argv []string, offline string) (paths Paths
 		script = "PATH=" + shellword.Quote(paths.BinDir()) + ":\"$PATH\"; export PATH\n" +
 			strings.Replace(script, hermesAccountPackages, "hvu="+shellword.Quote(account+"/.hermes/cache/uv")+"\n", 1)
 		_ = os.Remove(log)
-		cmd := exec.CommandContext(t.Context(), argv[0], append(slices.Clone(argv[1:]), "-c", script)...) //nolint:gosec // the script under test
+		at := filepath.Join(t.TempDir(), "script") // as a box runs a run's, which is past one argument's length
+		putAt(t, at, script)
+		cmd := exec.CommandContext(t.Context(), argv[0], append(slices.Clone(argv[1:]), at)...) //nolint:gosec // the script under test
 		cmd.Env = append(os.Environ(), "HOME="+paths.Home, "HERMES_HOME="+paths.HermesHome(), "LOG="+log, "OFFLINE="+words)
 		var said strings.Builder
 		cmd.Stderr = &said

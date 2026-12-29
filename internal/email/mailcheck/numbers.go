@@ -178,6 +178,7 @@ type known struct {
 	// among are the only ones that are kept, where it is set: those of the email, which is
 	// short, and not all that somebody wrote for months.
 	among map[string]bool
+	to    mailtext.Address // [known.and]
 }
 
 // knownIn are the numbers and links of some texts.
@@ -189,8 +190,16 @@ func knownIn(texts ...string) known {
 	return k
 }
 
+// and is k with the address that the email goes to, which stands in a text whole or not at all: as a link it
+// may be less than that ([mailtext.Address.StandsIn]).
+func (k known) and(to mailtext.Address) known {
+	k.keys[to.Key()] = true
+	k.to, _ = mailtext.ParseAddress(to.Key()) // in small letters, which finds it in any case
+	return k
+}
+
 // within is a set that is empty yet, and takes up no others than those of k.
-func (k known) within() known { return known{keys: map[string]bool{}, among: k.keys} }
+func (k known) within() known { return known{keys: map[string]bool{}, among: k.keys, to: k.to} }
 
 func (k known) put(key string) {
 	if k.among == nil || k.among[key] {
@@ -201,6 +210,7 @@ func (k known) put(key string) {
 // add takes up what stands in a text that bears something out. Nobody can tell in which way a
 // number of it was meant, so each way counts.
 func (k known) add(text string) {
+	k.addTo(text)
 	for line := range strings.Lines(text) {
 		for n := range numbers(line) {
 			k.addNumber(n)
@@ -216,9 +226,17 @@ func (k known) add(text string) {
 	}
 }
 
+// addTo takes up the address that the email goes to, where a text has it.
+func (k known) addTo(text string) {
+	if k.to.StandsIn(text) {
+		k.put(k.to.Key())
+	}
+}
+
 func (k known) addLinks(links []mailtext.Link) {
 	for _, l := range links {
 		k.put(l.Key)
+		k.addTo(l.Key)
 		// A line of a table goes on behind an address and the comma or quote after it.
 		if end := strings.IndexAny(l.Key, ",;'"); end > 0 {
 			k.put(l.Key[:end])

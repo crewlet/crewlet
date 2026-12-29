@@ -282,7 +282,7 @@ describe("the board's packing", () => {
   });
 });
 
-// A COMPANY RUNNING JIRA HIDES THE TRACKER'S WIDGETS, and each row closes up
+// A COMPANY ON ANOTHER TRACKER HIDES THE TRACKER'S WIDGETS, and each row closes up
 // over them: Tokens by team stood alone in a third of its row with two thirds
 // of the board empty beside it. Every row the board draws is as wide as the
 // row it was saved as. While Home is edited the hidden widget keeps its cell
@@ -292,7 +292,7 @@ describe("where the company runs no Worklet", () => {
   const span = (el: Element) =>
     Number(/span (\d+)/.exec((el as HTMLElement).style.gridColumn)?.[1] ?? "0");
   test("every row of the board is drawn full, the tracker's widgets left out", async () => {
-    mount({ services: { tracker: "jira", knowledge: "doclet", chat: "chatlet" } });
+    mount({ services: { tracker: "desk", knowledge: "doclet", chat: "chatlet" } });
     await settle();
     const drawn = blocks();
     const ids = drawn.map((b) => b.getAttribute("data-widget"));
@@ -316,7 +316,7 @@ describe("where the company runs no Worklet", () => {
   // THE TRAY DESCRIBES WHAT THE READER WILL GET: no task figures, and no
   // finished work or hand-offs, where Worklet is not run.
   test("the tray's lines say what each widget shows here", async () => {
-    mount({ services: { tracker: "jira", knowledge: "doclet", chat: "chatlet" } });
+    mount({ services: { tracker: "desk", knowledge: "doclet", chat: "chatlet" } });
     await settle();
     await editHome();
     await openTray();
@@ -326,7 +326,7 @@ describe("where the company runs no Worklet", () => {
   });
 
   test("in Edit Home a hidden widget keeps its cell, names itself and says why", async () => {
-    mount({ services: { tracker: "jira", knowledge: "doclet", chat: "chatlet" } });
+    mount({ services: { tracker: "desk", knowledge: "doclet", chat: "chatlet" } });
     await settle();
     await editHome();
     const notes = screen.getAllByText(/^Hidden while this company does not run Worklet\./);

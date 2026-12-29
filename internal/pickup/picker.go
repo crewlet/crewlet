@@ -271,7 +271,7 @@ func (p *Picker) decide(ctx context.Context, seat Seat, people []worklet.PersonS
 	}
 	item := pick.item
 	if w := item.For; w != nil && w.Kind == types.WorkingForSeat && p.Holds != nil && !p.Holds(w.Seat) {
-		item.For = &types.WorkingFor{Kind: types.WorkingForStranger}
+		item.For = &types.WorkingFor{Kind: types.WorkingForStranger, WordsOf: w.WordsOf}
 	}
 	ev := Event(seat.ID, seat.Role, item, key, out.Ready, pick.capped, trace)
 	if onLane(item) {

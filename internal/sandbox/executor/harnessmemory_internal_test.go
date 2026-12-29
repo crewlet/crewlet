@@ -29,8 +29,8 @@ import (
 // or why none (Unswitched), an off row's pins; a vendor row's Told, and only a
 // vendor row OffWhen and Kept; its memory's own calls (a counted one its
 // reader); each pin's layer and what is above it; a carried path a Never glob
-// names; an on row's web marks, or why none (NoWebMarks); a file scope never
-// keyed, placed, shared, stated, announced or the root ([memoryScope.File]).
+// names; an on row's web marks, no other row any; a file scope never keyed,
+// placed, shared, stated, announced or the root ([memoryScope.File]).
 // Mutations, each red: drop a row; empty a Why or an on row's Name; name an
 // unkept format; scope a none or vendor row; leave a background unsaid; give an
 // on or vendor row neither pins nor Unswitched, or both, or an off row one; drop
@@ -84,11 +84,9 @@ func TestEveryRegisteredRunnerDeclaresItsMemoryStore(t *testing.T) {
 			t.Errorf("%s's %s row names %v as leaving its vendor's memory off: only a vendor row may", name,
 				row.State, row.OffWhen)
 		}
-		marked, unmarked := len(row.WebMarks) > 0, row.NoWebMarks != ""
-		if (on && marked == unmarked) || (!on && (marked || unmarked)) {
-			t.Errorf("%s's %s row names %d web marks and says %q of having none: an on row names how its "+
-				"stream shows its harness's web tools or says why it cannot, never both, no other row either",
-				name, row.State, len(row.WebMarks), row.NoWebMarks)
+		if on != (len(row.WebMarks) > 0) {
+			t.Errorf("%s's %s row names %d web marks: an on row names how its stream shows its harness's web "+
+				"tools, no other row any", name, row.State, len(row.WebMarks))
 		}
 		switch {
 		case (on || vendor) && (len(row.Pins) > 0) == (row.Unswitched != ""):

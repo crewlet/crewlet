@@ -181,7 +181,7 @@ func (e *Engine) meetRunAnswers(ctx context.Context, caller sandbox.PendingRun, 
 // meetRunAnswer is the answer of the run in names, from its row: joined in that run
 // where it is live and takes a note now, else declined, busy on its work or
 // unavailable where its row could not be read. A run no row names, another seat's,
-// one ending or one the caller's work may not join ([mayJoinFor]) is refused
+// one ending or one the caller's may not talk with ([mayMeet]) is refused
 // ([meetRunRefused]).
 func (e *Engine) meetRunAnswer(ctx context.Context, caller sandbox.PendingRun, in meetInvite) (meetSeatAnswer,
 	error) {
@@ -202,7 +202,7 @@ func (e *Engine) meetRunAnswer(ctx context.Context, caller sandbox.PendingRun, i
 	case run.Ending != nil:
 		return meetSeatAnswer{}, &meetRunRefused{said: "Run " + in.Run + " has ended, so it meets nobody: name a run `" +
 			builtin.ListRunsTool + "` shows still running."}
-	case !mayJoinFor(runsFor(caller), runsFor(run)):
+	case !mayMeet(runsFor(caller), runsFor(run)):
 		return meetSeatAnswer{}, &meetRunRefused{said: "Run " + in.Run + " does not meet this one: " + apartLine +
 			". Go on without it."}
 	case run.LaunchID == "" || !(&runsDesk{engine: e}).takesMessages(run):

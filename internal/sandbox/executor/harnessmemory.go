@@ -306,14 +306,8 @@ type memoryStore struct {
 	// WebMarks are what the run's stream holds where its harness called its
 	// own web tool (the tools [sandbox.RunRequest.WebDenied] takes away),
 	// which a take flags as words read from outside the company that no
-	// fence names ([executorkeep.TurnProvenance.Web]).
+	// fence names ([executorkeep.TurnProvenance.Web]). Every on row has some.
 	WebMarks []string
-
-	// NoWebMarks is why an on row's stream holds no web mark, and how that
-	// was measured or read: a harness offering no web tool of its own, or one
-	// whose stream does not name its tool. An on row names its WebMarks or
-	// this, never both, so a take that cannot see its run's web says so.
-	NoWebMarks string
 
 	// OffWhen names, for a memoryVendor row, the variables any one of which,
 	// set in the run's env (its entry's, with the seat's own layers over it),
@@ -611,8 +605,7 @@ var harnessMemory = map[string]memoryStore{
 			"**/hooks.json", "**/mcp_config.json", "**/rules.json", "**/skills.json", "**/plugins.json", "**/agents.json"}),
 		Unswitched: "1.5.30 loads ~/.gemini/config's always-on rules and its skills at every start, under " +
 			"--agent too, and no setting or flag turns that off (measured, testdata/agy/1.5.30/memory)",
-		NoWebMarks: "a run's agent is declared no web tool (agyBoxTools: its five builtins and the four agy " +
-			"adds to every agent, measured on 1.5.30), and search_web is one every run is refused (agyDenied)",
+		WebMarks:   []string{`"tool_name":"` + agyWebSearch + `"`},
 		Background: backgroundNone,
 		Loader: "always-on rules inlined up to agy's rules budget, 20,000 tokens (14 of 40 rules of 4 KB, " +
 			"the rest named by path; one rule past it loads none of its body); skills listed by name and " +

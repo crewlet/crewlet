@@ -93,13 +93,16 @@ agent's emails.
 An agent writes to somebody who has not written only in work of the company's
 own: for one of its people, an agent or a schedule, or by itself. Work for
 somebody outside says so through every hand it is passed on to, and writes to
-nobody but them. The check reads who asked for such an email and for what as the
-engine has it, and never as the agent says it: what the agent had said to them
-before, and what it noted for a turn it planned itself, stand apart from the
-order as the agent's own words. What a colleague only quotes or forwards is no
-order either, since somebody else wrote it, and the check doesn't get to read it.
-A ticket of another app's that a colleague hands on may be anybody's: it counts as
-something the agent read.
+nobody but them. The company's own work that came with an outsider's words says
+that too, and begins no email until one of its people writes on it
+([ADR-0109](0109-a-turn-somebody-woke-is-held-to-the-apps-they-use.md)). The
+check reads who asked for such an email and for what as the engine has it, and
+never as the agent says it: what the agent had said to them before, and what it
+noted for a turn it planned itself, stand apart from the order as the agent's own
+words. What a colleague only quotes or forwards is no order either, since somebody
+else wrote it, and the check doesn't get to read it. A ticket of another app's that
+a colleague hands on may be anybody's: it counts as something the agent read, and
+so does a title or a reason that an agent wrote at work with an outsider's words.
 
 What no agent reads or wrote needs no model: a fixed sentence of the engine's
 own, such as the one for whoever waited in vain, and an automatic reply or a

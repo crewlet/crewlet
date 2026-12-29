@@ -1414,9 +1414,9 @@ describe("the pane", () => {
     expect(inert.textContent).toBe("GitHub: https://github.com/attacker/x");
   });
 
-  // A REBUILT ADDRESS IS LABELLED FROM WHAT IT WAS REBUILT FROM: a Confluence
+  // A REBUILT ADDRESS IS LABELLED FROM WHAT IT WAS REBUILT FROM: a wiki
   // page's title is the asker's words, which the rebuilt address drops.
-  test("a cited Confluence page's button names its space and id, never its title", async () => {
+  test("a cited wiki page's button names its space and id, never its title", async () => {
     location.hash = "#/inbox/ask/c-12";
     mount({
       answers: {
@@ -1431,7 +1431,23 @@ describe("the pane", () => {
             ],
           }),
         ),
-        link_hosts: { hosts: [{ kind: "confluence", url: "https://acme.atlassian.net/wiki" }] },
+        link_hosts: {
+          hosts: [
+            {
+              url: "https://acme.atlassian.net",
+              app: {
+                title: "Acme Wiki",
+                logo: "<svg/>",
+                forms: [
+                  {
+                    address: "https://acme.atlassian.net/wiki/spaces/{space}/pages/{id}",
+                    shown: "{space} page {id}",
+                  },
+                ],
+              },
+            },
+          ],
+        },
       },
     });
     await settle();
@@ -3315,7 +3331,7 @@ describe("the pane", () => {
     test("on another tracker's item names it and opens no task", async () => {
       const run = parkedRun({
         question: "Which region?",
-        work_item: { backend: "jira", id: "10042", key: "OPS-3", project: "OPS" },
+        work_item: { backend: "acme_crm", id: "10042", key: "OPS-3", project: "OPS" },
       });
       location.hash = "#/inbox/run/turn-7";
       mount({ answers: { decisions: decisionsOf(run) } });
@@ -4119,7 +4135,7 @@ describe("who is looking", () => {
 // marks the comments on the reader's artifacts.
 test("on a company running neither Worklet nor Gitlet the comments on artifacts still arrive", async () => {
   mount({
-    services: { tracker: "jira", knowledge: "doclet", chat: "chatlet", code: "none" },
+    services: { tracker: "vendor", knowledge: "doclet", chat: "chatlet", code: "none" },
     answers: { inbox: inboxes({ unread: [artifactNotice("a-5")] }) },
   });
   await settle();
@@ -4945,7 +4961,7 @@ describe("what was answered", () => {
     // whatever runs the tracker, and so is read back here.
     test("is listed where the company runs another tracker", async () => {
       mount({
-        services: { tracker: "jira", knowledge: "doclet" },
+        services: { tracker: "vendor", knowledge: "doclet" },
         answers: { answered_decisions: { handle: "jane", items: [answeredRun()] } },
       });
       await settle();

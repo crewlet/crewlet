@@ -26,7 +26,7 @@ import (
 //
 // AN ADDRESS IS A CREDENTIAL. A system's stands in the status for an administrator, and a
 // site's in the answer that its agent asked for, and nowhere else: in no log line, no error,
-// no event, and in nothing that another agent reads.
+// no event, in nothing that another agent reads, and in no email that leaves ([Engine.privateLetters]).
 
 // emailSystemName is what every system's address begins with.
 const emailSystemName = "system"
@@ -40,6 +40,38 @@ func systemAddress(keys *emaildomain.Keys, domain, name string) (mailtext.Addres
 // siteAddress is the address that an agent signs up at a listed site with.
 func siteAddress(keys *emaildomain.Keys, domain, agent, site string) (mailtext.Address, error) {
 	return email.Private(agent, keys.Private("site", agent, strings.ToLower(site)), domain)
+}
+
+// privateLetters are the letters that nobody can guess in the private addresses that c lists now: with them
+// anybody has the address, and the names of the agents are no secret. They are small ones, which
+// [mailout.Faults] finds in any case, as a mail server takes them. Where c lists none the key they are made
+// with is not asked for.
+func (e *Engine) privateLetters(ctx context.Context, c *Company) (letters []string, err error) {
+	listed := c.Config.Email
+	if len(listed.Systems)+len(listed.Signups) == 0 {
+		return nil, nil
+	}
+	keys, err := e.emailKeys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	add := func(private mailtext.Address, err error) error {
+		letters = append(letters, private.Local()[strings.LastIndexByte(private.Local(), '.')+1:])
+		return err
+	}
+	for _, s := range listed.Systems {
+		if err := add(systemAddress(keys, listed.Domain, s.Name)); err != nil {
+			return nil, err
+		}
+	}
+	for _, agent := range advisor.AgentHandles(c.Config) {
+		for _, site := range listed.Signups {
+			if err := add(siteAddress(keys, listed.Domain, agent, site)); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return letters, nil
 }
 
 // private is whom a private address stands for by the settings of c, and nobody where it is

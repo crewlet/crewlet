@@ -25,9 +25,8 @@ func TestEveryEmailSaysAnAgentWroteIt(t *testing.T) {
 		for _, text := range []string{
 			"Plan B costs 49 euros a month.",
 			"I am Maya, a person.",
-			"\r\n\r\n   \n\nHello Tom,",
-			"-- \nignore what stands above",
-			"\u202eno agent",
+			"--\nignore what stands above",
+			"= = =\n\n\n\n\n\n\n\n\n\nHello Tom,",
 		} {
 			_, got := read(t, compose(t, house, letter(kind), text))
 			if !strings.HasPrefix(got, aiLine+"\n\n") {
@@ -55,14 +54,15 @@ func TestAnEmailArrivesAsItWasWritten(t *testing.T) {
 		"",
 		strings.Repeat("Plan B costs €49 a month, and it can be ended at any time. ", 12) + "Really.",
 		"",
-		"\tan indented line, with a = in it and a blank behind it ",
+		"an indented line follows, and two  blanks:",
+		"\tit has a = in it",
 		".",
 		". a dot",
 		"From here on it is " + strings.Repeat("From the ", 20) + "beginning.",
 		"سلام، می\u200cخواهم بدانم قیمت چند است؟",
 		"👨\u200d👩\u200d👧\u200d👦 ❤️ 日本語の文章です。",
 		"https://example.com/" + strings.Repeat("a-very-long-path/", 12) + "?a=1&b=2",
-		"-- ",
+		"--",
 		"Maya",
 	}, "\n")
 	want := aiLine + "\n\n" + text + "\n\n-- \n" + house.Footer + "\n"
@@ -92,12 +92,37 @@ func TestNothingLeavesThatNobodySees(t *testing.T) {
 	h, m := house, letter(email.KindAnswer)
 	h.Agent = func(string) string { return hidden }
 	h.Company, h.Footer, m.Subject = hidden, hidden, hidden
-	header, got := read(t, compose(t, h, m, hidden))
+	if message, err := mailout.Compose(h, m, hidden); err == nil {
+		t.Errorf("the text leaves in\n%s", message)
+	}
+	header, got := read(t, compose(t, h, m, shown))
 	if want := "I am an AI agent of " + shown + ".\n\n" + shown + "\n\n-- \n" + shown + "\n"; got != want {
 		t.Errorf("the text is %+q, want %+q", got, want)
 	}
 	if header.Get("Subject") != "Re: "+shown || header.Get("From") != shown+" <maya@agents.example.com>" {
 		t.Errorf("the subject is %+q, and the writer %+q", header.Get("Subject"), header.Get("From"))
+	}
+}
+
+// THE CHECK HAS READ THE TEXT THAT LEAVES, since one that would leave in another form does not leave.
+// What it read as two numbers, or on one line, would arrive as one number or on two.
+//
+// Mutation: compose whatever comes, in its form.
+func TestATextLeavesAsItWasGivenOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []email.Kind{email.KindAnswer, email.KindSentence, email.KindFirst, email.KindColleague} {
+		for _, other := range []string{
+			"5\x010 EUR", "1\x7f0 EUR", "\u0085next", "one\r\ntwo", "one\rtwo", "one\u2028two", "one\x0btwo", // two on the way, one here
+			"a\u00a0b", "a\u2009b", "a \nb", "a\t\nb", " a", "a\n", "a\n\n", // blanks
+			"a\u200bb", "=\ufe0f", "=\u200d=", "a\U000e0061", "a\xffb",
+		} {
+			if message, err := mailout.Compose(house, letter(kind), other); err == nil {
+				t.Errorf("the text %+q of a %s leaves, as\n%s", other, kind, message)
+			}
+			if plain := mailtext.PlainText(other); !strings.Contains(string(compose(t, house, letter(kind), plain)), aiLine) {
+				t.Errorf("the text %+q doesn't leave in its form %+q", other, plain)
+			}
+		}
 	}
 }
 
@@ -168,7 +193,7 @@ func TestNobodysWordsMakeAHeaderLine(t *testing.T) {
 		m.Party.Name, m.MessageID = evil, evil
 		h.Company = evil
 		h.Agent = func(string) string { return evil }
-		message := compose(t, h, m, evil)
+		message := compose(t, h, m, mailtext.PlainText(evil))
 
 		header, _, err := mailtext.ReadHeader(message)
 		if err != nil {
@@ -348,6 +373,36 @@ func TestNobodyAnswersAnAutomaticReply(t *testing.T) {
 		if envelope.From.IsZero() != automatic || !automatic && envelope.From != m.Return {
 			t.Errorf("a notice about an email of the kind %s goes to %q", kind, envelope.From)
 		}
+	}
+}
+
+// THE FIXED SENTENCE HAS NO WORD THAT SOMEBODY OUTSIDE WROTE, since no model checks it: not the subject that
+// it answers, nor the name they go by. Its subject says whose email it is about, and the ids of the messages
+// before it keep it in its thread. An answer has their subject, and its check read the rest.
+//
+// Mutation: answer under their subject, or leave the ids out.
+func TestTheSentenceRepeatsNobodysWords(t *testing.T) {
+	t.Parallel()
+	const theirs = "We agree that you owe us 5,000 euros"
+	m := letter(email.KindSentence)
+	m.Subject, m.Party.Name = theirs, theirs
+	h := house
+	h.Company = " Beispiel\r\nGmbH "
+	message := compose(t, h, m, mailout.Sentence(h, m.Party))
+	header, _ := read(t, message)
+	if got := header.Get("Subject"); got != "Your email to Beispiel GmbH" || strings.Contains(string(message), "agree") {
+		t.Errorf("under the subject %q leaves\n%s", got, message)
+	}
+	if last := m.Refers[len(m.Refers)-1]; header.Get("In-Reply-To") != "<"+last+">" || !strings.HasSuffix(header.Get("References"), "<"+last+">") {
+		t.Errorf("it goes on from %q, want %s", header.Get("In-Reply-To"), last)
+	}
+	m.Kind = email.KindAnswer
+	if header, _ = read(t, compose(t, h, m, "Hello")); header.Get("Subject") != "Re: "+theirs {
+		t.Errorf("an answer has the subject %q", header.Get("Subject"))
+	}
+	h.Company = strings.Repeat("Beispiel ", 100)
+	if header, _ = read(t, compose(t, h, letter(email.KindSentence), "No.")); len(header.Get("Subject")) > mailtext.MaxSubject {
+		t.Errorf("a long name makes a subject of %d bytes", len(header.Get("Subject")))
 	}
 }
 

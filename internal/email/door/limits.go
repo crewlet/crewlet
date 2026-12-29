@@ -98,11 +98,12 @@ type crowd struct {
 	owes  map[netip.Prefix]time.Time // when a network has paid for what it held
 	short *shortage                  // for how long strangers have found no room at the door
 	hurry *time.Timer                // for the next one who gives way ([crowd.giveWay])
+	turns map[*place]topic           // of the places whose message has its turn ([place.turn])
 }
 
 func newCrowd(most, each, kept int) *crowd {
 	return &crowd{most: most, each: each, kept: kept, networks: map[netip.Prefix]int{}, known: map[netip.Prefix]bool{},
-		owes: map[netip.Prefix]time.Time{}, held: map[*place]struct{}{}, short: &shortage{}}
+		owes: map[netip.Prefix]time.Time{}, turns: map[*place]topic{}, held: map[*place]struct{}{}, short: &shortage{}}
 }
 
 // place is one that is in.
@@ -110,9 +111,10 @@ type place struct {
 	crowd   *crowd
 	network email.Network
 	since   time.Time
-	strange bool // its network is not known
-	last    bool // it was the last free one when it was taken
-	holders int  // how many still need it
+	strange bool          // its network is not known
+	last    bool          // it was the last free one when it was taken
+	holders int           // how many still need it
+	left    chan struct{} // closed once nobody does
 	// asked is whether a model was asked about its message, which the book counts. It is the
 	// talk's own.
 	asked bool
@@ -159,7 +161,7 @@ func (c *crowd) enter(n email.Network) (p *place, full bool) {
 	for part := range n.Parts() {
 		c.networks[part]++
 	}
-	p = &place{crowd: c, network: n, since: time.Now(), strange: !c.known[n.Near], holders: 1}
+	p = &place{crowd: c, network: n, since: time.Now(), strange: !c.known[n.Near], holders: 1, left: make(chan struct{})}
 	c.held[p] = struct{}{}
 	p.last = len(c.held) == c.most
 	if p.strange {
@@ -221,6 +223,8 @@ func (p *place) leave() {
 	if p.holders--; p.holders > 0 {
 		return
 	}
+	close(p.left)
+	delete(c.turns, p)
 	delete(c.held, p)
 	if p.strange {
 		c.strange--

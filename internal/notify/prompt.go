@@ -162,11 +162,19 @@ type Inbound struct {
 	// [types.NotificationWriter].
 	Writer *types.NotificationWriter
 
+	// SentFor is [types.ExternalNotification.SentFor], which the service finds out as it
+	// delivers ([Options.WordsBetween]). A parser never sets it: its payload doesn't say.
+	SentFor *types.WorkingFor
+
 	Subject string
 
 	// SubjectRefs is what Subject names, set by a first-party parser that
 	// built the subject as a [named.Line] (package named).
 	SubjectRefs []named.Ref
+
+	// SubjectFromOutside is [types.ExternalNotification.SubjectFromOutside], set by a
+	// first-party parser off the record, which its writer read it into.
+	SubjectFromOutside bool
 
 	// Body is the message as it arrived, raw. The prompt turns it into the
 	// enriched trigger and is handed it fenced ([Render]); every other

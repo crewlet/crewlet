@@ -68,7 +68,7 @@ function builtIn(
   return {
     ...at,
     mark: <EntryMark entry={entry} size={MARK} />,
-    title: line.kind === "product" ? line.name : entry.name,
+    title: entry.name,
     summary: entry.description,
     status: active(line, model, []) ? BUCKET_WORDS[model.byKey.get(entry.key)!.bucket] : undefined,
   };

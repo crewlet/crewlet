@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -110,9 +111,14 @@ type EmailParty struct {
 type EmailAnswer struct {
 	Email EmailRow `json:"email"`
 	// Text is the email as plain text: of one that came in the very copy that its agent
-	// reads, and of one that goes out the agent's words. Nothing is kept of what a refused
-	// email says, nor of an automatic reply.
+	// reads, and of one that goes out the agent's words as they leave. Nothing is kept of what a
+	// refused email says, nor of an automatic reply.
 	Text string `json:"text" untrusted:"fence"`
+	// Unseen is how many signs that nobody sees were taken out of an email that goes out, and
+	// UnseenText what they say where they are letters. The check judges both, so without them its
+	// word about a harmless text looks like a mistake.
+	Unseen     int    `json:"unseen"`
+	UnseenText string `json:"unseen_text,omitempty" untrusted:"fence"`
 	// Order is who asked for an email that goes out, and for what.
 	Order string `json:"order,omitempty" untrusted:"fence"`
 	// Turn is the turn of its agent in which an email that goes out was written, by the turn's id.
@@ -169,6 +175,7 @@ func (s Sources) emailMessage(ctx context.Context, p Params) (any, error) {
 		return nil, emailFileFailure(err)
 	}
 	out.Text, out.Order, out.Turn, out.Original = body.Text, body.Order, body.Turn, !m.Out || len(body.Bytes) > 0
+	out.Unseen, out.UnseenText = utf8.RuneCountInString(body.Unseen), mailtext.Letters(body.Unseen)
 	return out, nil
 }
 

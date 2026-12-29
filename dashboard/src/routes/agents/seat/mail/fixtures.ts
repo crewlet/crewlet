@@ -200,6 +200,7 @@ export const whole = (
 ): EmailMessageAnswer => ({
   email: row,
   text: row.size === 0 ? "" : row.out ? MAYA_WROTE : TOM_WROTE,
+  unseen: 0,
   ...(row.out ? { order: NOBODY_ASKED } : {}),
   original: row.size > 0,
   ...over,

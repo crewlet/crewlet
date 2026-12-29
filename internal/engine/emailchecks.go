@@ -95,9 +95,10 @@ func (c emailChecker) off() error {
 	return nil
 }
 
-// In checks an email that came in ([mailcheck.In]). The looks are those of the models that were
-// asked, also beside an error: one that gave no word is among them, and one that broke off, whose
-// tokens are spent as well. One that nobody could ask is not.
+// In checks an email that came in ([mailcheck.In]), with what its writer wrote before in the same
+// conversation. The looks are those of the models that were asked, also beside an error: one that gave no
+// word is among them, and one that broke off, whose tokens are spent as well. One that nobody could ask is
+// not.
 func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email.Look, error) {
 	rank := checkKnown
 	switch {
@@ -108,6 +109,9 @@ func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email
 	}
 	var looks []email.Look
 	word, err := c.check(ctx, "in", rank, func(ctx context.Context, a checkAsker) (word email.Word, err error) {
+		if m.Earlier, err = c.earlier(ctx, m.Joins.Emails); err != nil {
+			return "", err
+		}
 		word, looks, err = mailcheck.In(ctx, a.ask, m)
 		return word, err
 	})
@@ -115,6 +119,23 @@ func (c emailChecker) In(ctx context.Context, m email.Case) (email.Word, []email
 		looks = looks[:last]
 	}
 	return word, looks, err
+}
+
+// earlier is what those say, as much of it as the check reads. WHERE NOBODY CAN SAY WHAT THAT WAS, NO MODEL IS
+// ASKED: it would find the second half of an order harmless.
+func (c emailChecker) earlier(ctx context.Context, those []email.Earlier) (string, error) {
+	if len(those) == 0 {
+		return "", nil
+	}
+	var words strings.Builder
+	emails, err := c.e.allEmails()
+	if err == nil {
+		err = theirWords(ctx, emails, &words, those, mailcheck.MaxEarlier)
+	}
+	if err != nil {
+		return "", fmt.Errorf("%w: %w", &emailNoWord{Why: whyOver(ctx, noWordUnread)}, err)
+	}
+	return words.String(), nil
 }
 
 // Out checks an email that an agent wrote ([mailcheck.Out]), also against what the company
@@ -409,6 +430,8 @@ const (
 	noWordSpent noWordWhy = "over_budget"
 	// noWordUncounted: nobody can say what is left of one.
 	noWordUncounted noWordWhy = "budget_unread"
+	// noWordUnread: nobody can read what its writer wrote before in the same conversation.
+	noWordUnread noWordWhy = "unread"
 	// noWordOff: the company has no email at this moment, or whoever asked has gone.
 	noWordOff noWordWhy = "off"
 )
@@ -417,7 +440,7 @@ const (
 // stands first: whoever was asked can be asked again at once, a limit ends by itself, and a
 // sign-in or a program is somebody's to mend.
 var noWordWhys = []noWordWhy{noWordSilent, noWordFailed, noWordLate, noWordCrowded, noWordLimited, noWordSignedOut,
-	noWordMissing, noWordSpent, noWordUncounted, noWordOff}
+	noWordMissing, noWordSpent, noWordUncounted, noWordUnread, noWordOff}
 
 // Valid reports one of [noWordWhys].
 func (w noWordWhy) Valid() bool { return slices.Contains(noWordWhys, w) }

@@ -76,6 +76,10 @@ var oneShots = map[string]oneShot{
 	"copilot-nested":    {run: runCopilotNested, config: true},
 	"copilot-untrust":   {run: runCopilotUntrust, config: true},
 	"copilot-held":      {run: runCopilotHeld, config: true},
+	"settings-back":     {run: runSettingsBack},
+	"settings-kept":     {run: runSettingsKept},
+	"settings-left":     {run: runSettingsLeft},
+	"muse-approved":     {run: runMuseApproved},
 	boxrun.Adapter:      {run: runBoxRun},
 	mcprelay.Command:    {run: runMCPRelay},
 }
@@ -148,6 +152,14 @@ func runOnce(ctx context.Context, args []string, getenv func(string) string, std
 	set.StringVar(&f.harness, "harness", "", "")
 	set.StringVar(&f.dir, "dir", "", "")
 	set.StringVar(&f.event, "event", "", "")
+	set.StringVar(&f.base, "base", "", "")
+	set.StringVar(&f.plugin, "plugin", "", "")
+	set.StringVar(&f.none, "none", "", "")
+	set.StringVar(&f.wrote, "wrote", "", "")
+	set.StringVar(&f.mine, "mine", "", "")
+	set.StringVar(&f.half, "half", "", "")
+	set.StringVar(&f.now, "now", "", "")
+	set.StringVar(&f.file, "file", "", "")
 	if set.Parse(args) != nil {
 		return 0, false
 	}

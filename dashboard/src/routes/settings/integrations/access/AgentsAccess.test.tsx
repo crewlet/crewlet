@@ -44,18 +44,17 @@ import {
   robotsAnswer,
   robotsGrantsAnswer,
   cloudGrantsAnswer,
-  confluenceAnswer,
   PAGER,
   pagerAnswer,
   depotAnswer,
   harborAnswer,
   sshAnswer,
-  jiraAnswer,
   kioskAnswer,
   neutralAnswer,
   offLane,
   onLane,
   CLOUD_PROD,
+  CLOUD_STAGING,
   cloudAnswer,
   seat,
 } from "./fixtures.ts";
@@ -226,7 +225,7 @@ test("an on seat's details are five pairs at one size, with only the actions it 
   expect(facts.getByText("crewlet-sre@agents.crewlet.invalid")).toBeTruthy();
   expect(facts.getByText("Access")).toBeTruthy();
   expect(facts.getByText("PAGER_APP_KEY_SRE")).toBeTruthy();
-  expect(facts.getByText("Live, Called by Crewlet itself")).toBeTruthy();
+  expect(facts.getByText("Called by Crewlet itself")).toBeTruthy();
   expect(list.className).toContain("crewlet-description-list--uniform");
   // ONLY WHAT IT CAN DO: an on seat rotates; removing is for a seat that is off.
   expect(screen.getByRole("button", { name: "Rotate credential" })).toBeTruthy();
@@ -512,17 +511,6 @@ test("a level a module cannot give is offered disabled, saying why", () => {
   expect(configure.getAttribute("aria-disabled")).not.toBe("true");
 });
 
-// WHAT CREWLET PUTS IN THE BOX IS ITS OWN TO SET: a seat with no tool on a lane
-// that names no server is told about a tool server alone, never a line to add.
-test("an agent with no tool is never told to add a sandbox env line", () => {
-  draw(neutralAnswer({ tool: "no_server" }));
-  expect(screen.getByText("No neutral tool for its agents")).toBeTruthy();
-  const advice = screen.getByText(/SRE has an account at neutral and nothing to use it with/);
-  expect(advice.textContent).toContain("declares no tool server for it. Add one");
-  expect(advice.textContent).not.toMatch(/sandbox/);
-  expect(advice.textContent).not.toContain("VENDOR_TOKEN");
-});
-
 test("turning a seat off says in the review what that does at the vendor", async () => {
   draw(pagerAnswer());
   fireEvent.click(screen.getByRole("switch", { name: "SRE on Pager" }));
@@ -740,12 +728,6 @@ test("on an agent's own page, the table is that agent's alone", () => {
   expect(screen.getByRole("switch", { name: "SRE on Pager" })).toBeTruthy();
 });
 
-test("an agent with an account and no tool server is said once, above the table", () => {
-  const base = pagerAnswer().seats[2]!.lanes[PAGER]!;
-  draw(pagerAnswer({ tool: "no_server", observed: base.observed }));
-  expect(screen.getByText("No Pager tool for its agents")).toBeTruthy();
-});
-
 test("where the operator writes the document, only what writes a revision is hidden", () => {
   const base = pagerAnswer().seats[2]!.lanes[PAGER]!;
   draw(
@@ -805,27 +787,6 @@ test("a permission the agent's app holds past its grant is said under the row", 
   ).toBeTruthy();
 });
 
-test("a credential provided externally says so, by its variable, and offers no rotation", () => {
-  const base = pagerAnswer().seats[2]!.lanes[PAGER]!;
-  draw(
-    pagerAnswer({
-      observed: {
-        ...base.observed,
-        credential: {
-          variable: "PAGER_APP_KEY_SRE",
-          minted_at: new Date().toISOString(),
-          source: "external",
-        },
-      },
-    }),
-  );
-  details("SRE");
-  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Pager"]')!;
-  expect(within(list).getByText("Credential")).toBeTruthy();
-  expect(list.textContent).toContain("PAGER_APP_KEY_SRE, provided externally");
-  expect(screen.queryByRole("button", { name: "Rotate credential" })).toBeNull();
-});
-
 test("an agent that left the company offers to remove its account", () => {
   const data = pagerAnswer();
   data.seats.push({
@@ -846,62 +807,6 @@ test("an agent that left the company offers to remove its account", () => {
   );
   fireEvent.click(screen.getByRole("button", { name: "Remove account" }));
   expect(screen.getByRole("alertdialog", { name: "Remove Ops's Pager account?" })).toBeTruthy();
-});
-
-test("a lane managed outside Crewlet keeps its switch and says so in place of a level", () => {
-  const data = pagerAnswer();
-  data.options = [{ ...data.options[0]!, managed: "external" }];
-  data.seats[2]!.lanes[PAGER]!.observed.credential = undefined;
-  draw(data);
-  // THE ON AGENT SAYS SO; the two that are off hold no access to say anything of.
-  expect(screen.getAllByText("Managed outside Crewlet").length).toBe(1);
-  expect(screen.getAllByText("None while off").length).toBe(2);
-  expect(screen.queryByRole("combobox")).toBeNull();
-  expect(screen.getByRole("switch", { name: "QA on Pager" })).toBeTruthy();
-  details("SRE");
-  const list = document.querySelector<HTMLElement>('dl[aria-label="SRE on Pager"]')!;
-  expect(within(list).getByText("Provided externally")).toBeTruthy();
-});
-
-test("Confluence's permissions by operation are a set, summarised in the vendor's names", () => {
-  draw(confluenceAnswer());
-  expect(screen.getByText("View, Add pages")).toBeTruthy();
-  details("PM", "Confluence");
-  const list = document.querySelector<HTMLElement>('dl[aria-label="PM on Confluence"]')!;
-  expect(list.textContent).toContain("View, Add pages");
-});
-
-test("an agent turned on in Confluence with nothing chosen holds product access only, with its note", () => {
-  draw(confluenceAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Confluence" }));
-  expect(
-    screen.getByText(
-      "The account has Confluence and no space role or permission of its own: the site's and each space's permissions decide what it sees.",
-    ),
-  ).toBeTruthy();
-  expect(
-    screen.getByRole("button", { name: "Review changes" }).getAttribute("aria-disabled"),
-  ).not.toBe("true");
-});
-
-test("product access only with a project list is held at the review, with the reason", () => {
-  const data = jiraAnswer();
-  data.seats[0]!.lanes.jira!.desired = { enabled: false, level: "", scope: ["ENG"] };
-  draw(data);
-  fireEvent.click(screen.getByRole("switch", { name: "PM on Jira" }));
-  const review = screen.getByRole("button", { name: "Review changes" });
-  expect(review.getAttribute("aria-disabled")).toBe("true");
-  fireEvent.click(review);
-  expect(screen.queryByRole("dialog")).toBeNull();
-});
-
-test("Jira's product access with no project role is a choice of its own, with no projects to pick", () => {
-  draw(jiraAnswer());
-  expect(screen.getByRole("combobox", { name: "PM's Jira access" }).textContent).toContain(
-    "Product access only",
-  );
-  expect(screen.queryByRole("button", { name: /PM's Jira projects$/ })).toBeNull();
-  expect(screen.getByRole("button", { name: "Edit QA's Jira projects" })).toBeTruthy();
 });
 
 test("an account turned off at the vendor by hand offers Turn back on and Keep off, with no plan", () => {
@@ -946,15 +851,6 @@ test("a wait says the one thing to do, and links where the engine says", () => {
   expect(screen.getByRole("link", { name: /Open Pager/ }).getAttribute("href")).toBe(
     "https://example.invalid/approve",
   );
-});
-
-test("an external lane that is on reads as managed outside Crewlet, with nothing to wait on", () => {
-  const data = pagerAnswer({ plan: [], tool: "live" });
-  data.options = [{ ...data.options[0]!, managed: "external" }];
-  draw(data);
-  expect(screen.getAllByText("Managed outside Crewlet").length).toBeGreaterThan(0);
-  expect(screen.queryByText("Next sync")).toBeNull();
-  expect(screen.queryByText("Needs you")).toBeNull();
 });
 
 test("a save refused as stale keeps the draft, reads again and plans again against the new revision", async () => {
@@ -1343,21 +1239,21 @@ test("a cloud agent's projects are the list alone, with no empty choice", async 
 // the identifier stored (a project's ID), the picker labels it by name with the
 // identifier beneath, and the review names it too.
 test("a scope entry is picked by its name, with its identifier beneath, and the review names it", async () => {
-  const data = jiraAnswer();
-  data.options[0]!.scope_names = { ENG: "Engineering", OPS: "Operations" };
-  draw(data);
-  expect(cellWith("Engineering")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Edit QA's Jira projects" }));
-  const dialog = await screen.findByRole("dialog", { name: "QA's Jira projects" });
+  draw(openCloud());
+  expect(cellWith("acme-prod")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit SRE's Acme Cloud projects" }));
+  const dialog = await screen.findByRole("dialog", { name: "SRE's Acme Cloud projects" });
   // THE LANE'S OWN WORDS for an empty list and a chosen one.
   expect(within(dialog).getByRole("radio", { name: "No project" })).toBeTruthy();
   expect(within(dialog).getByRole("radio", { name: /^Chosen projects,\s*1 chosen$/ })).toBeTruthy();
-  fireEvent.click(within(dialog).getByRole("checkbox", { name: "Operations", description: "OPS" }));
+  fireEvent.click(
+    within(dialog).getByRole("checkbox", { name: "acme-staging", description: CLOUD_STAGING }),
+  );
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   const review = await screen.findByRole("dialog");
-  expect(within(review).getByText("Engineering and Operations")).toBeTruthy();
+  expect(within(review).getByText("acme-prod and acme-staging")).toBeTruthy();
 });
 
 // AN OFF AGENT HOLDS NO ACCESS, so its Access and Apps cells read a dash, not
@@ -1548,49 +1444,56 @@ test("an agent turned on where one entry is all there is takes it", async () => 
   );
 });
 
+/** The cloud module with a lane that takes an agent in no project, so the review opens. */
+function openCloud() {
+  const data = cloudAnswer();
+  data.options = [{ ...data.options[0]!, scope_required: false }];
+  return data;
+}
+
 // A REFUSAL ABOUT ONE SEAT'S CONTROL closes the review and is said beside that
 // control, which is marked refused and points at the sentence; a change to the
 // seat clears it. Mutation: keep it in the review's banner and this goes red.
 test("a refusal about one seat's projects closes the review and is said beside that picker", async () => {
   calls.planRefusal = {
     error: "access_not_offered",
-    detail: "Choose at least one project for qa: an agent in no project can reach nothing",
-    seat: "qa",
-    lane: "jira",
+    detail: "Choose at least one project for sre: an agent in no project can reach nothing",
+    seat: "sre",
+    lane: "cloud",
     field: "scope",
   };
-  draw(jiraAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "PM on Jira" }));
+  draw(openCloud());
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Acme Cloud" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   const said = await screen.findByText(
-    "Choose at least one project for qa: an agent in no project can reach nothing.",
+    "Choose at least one project for sre: an agent in no project can reach nothing.",
   );
   expect(said.getAttribute("role")).toBe("alert");
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  const edit = screen.getByRole("button", { name: "Edit QA's Jira projects" });
+  const edit = screen.getByRole("button", { name: "Edit SRE's Acme Cloud projects" });
   expect(edit.getAttribute("aria-describedby")).toBe(said.id);
   // THE DIALOG SAYS IT TOO, over the list it is about.
   fireEvent.click(edit);
-  const dialog = await screen.findByRole("dialog", { name: "QA's Jira projects" });
+  const dialog = await screen.findByRole("dialog", { name: "SRE's Acme Cloud projects" });
   expect(
     within(dialog).getByText(
-      "Choose at least one project for qa: an agent in no project can reach nothing.",
+      "Choose at least one project for sre: an agent in no project can reach nothing.",
     ),
   ).toBeTruthy();
   fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  fireEvent.click(screen.getByRole("switch", { name: "QA on Jira" }));
-  expect(screen.queryByText(/Choose at least one project for qa/)).toBeNull();
+  fireEvent.click(screen.getByRole("switch", { name: "SRE on Acme Cloud" }));
+  expect(screen.queryByText(/Choose at least one project for sre/)).toBeNull();
 });
 
 // A REFUSAL NAMING NO CONTROL stays in the review, where the save was asked for.
 test("a refusal naming no control stays in the review", async () => {
-  calls.planRefusal = { error: "access_not_offered", detail: "atlassian grants no lane forge" };
-  draw(jiraAnswer());
-  fireEvent.click(screen.getByRole("switch", { name: "PM on Jira" }));
+  calls.planRefusal = { error: "access_not_offered", detail: "cloud grants no lane depot" };
+  draw(openCloud());
+  fireEvent.click(screen.getByRole("switch", { name: "PM on Acme Cloud" }));
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
   const review = await screen.findByRole("dialog");
-  expect(await within(review).findByText("Atlassian grants no lane forge.")).toBeTruthy();
+  expect(await within(review).findByText("Cloud grants no lane depot.")).toBeTruthy();
 });
 
 // WHAT CREWLET PUTS IN AN AGENT'S BOX is named in its details, a setting and a

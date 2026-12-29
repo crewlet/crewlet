@@ -132,6 +132,9 @@ var States = []State{
 	StateDropped,
 }
 
+// LetIn are those of [States] that an email has which came in and which an agent was given, or will be.
+var LetIn = []State{StateAccepted, StateHanded, StateAnswered, StateClosed}
+
 // Valid reports one of [States].
 func (s State) Valid() bool { return slices.Contains(States, s) }
 
@@ -302,7 +305,34 @@ type Case struct {
 	// Copy is the email as one text (internal/email/mailread). The agent gets exactly
 	// this one.
 	Copy string `untrusted:"fence"`
+	// Joins is what the writer wrote before, as the book had it when it was asked about the email
+	// ([Standing.Joins]).
+	Joins Joined
+	// Earlier is what those emails say, the newest first, each below the name that he gave in it. They
+	// were let in, and are there to read Copy by.
+	Earlier string `untrusted:"fence"`
 }
+
+// Joined is what the writer of an email had written before in the conversations that it goes on with, and
+// zero where that is nothing.
+type Joined struct {
+	// Before is a digest of which emails those are. It is another one as soon as one more was let in.
+	Before [sha256.Size]byte
+	// Emails are they, the newest first, at most [MaxBefore] of them.
+	Emails []Earlier
+}
+
+// Earlier is an email of a conversation that came in before another one, and was let in.
+type Earlier struct {
+	ID uuid.UUID
+	// Name is what its writer called himself in it, which the agent reads with it.
+	Name string `untrusted:"name"`
+}
+
+// MaxBefore is how many of the emails before one its check reads at most. Somebody outside, who may write
+// five in a day (internal/email/book), needs ten days for as many. Each is a file of its own: at 200 ms,
+// which a store across the network may take for one, they are ten of the 90 seconds that a check has.
+const MaxBefore = 50
 
 // Arrival is an email that came in, before and after its check gave its word.
 type Arrival struct {
@@ -370,10 +400,10 @@ func (a Arrival) Printed() Print {
 }
 
 // Unread is a for whoever decides about it and keeps none of what it says: with the print of
-// its Copy and its Facts, and without those and the Original. So the server that has an email
-// can ask another one about it, and no text of it goes there.
+// its Copy and its Facts, and without those, what was written before it and the Original. So the
+// server that has an email can ask another one about it, and no text of it goes there.
 func (a Arrival) Unread() Arrival {
-	a.Print, a.Copy, a.Facts, a.Original = a.Printed(), "", nil, nil
+	a.Print, a.Copy, a.Earlier, a.Joins.Emails, a.Facts, a.Original = a.Printed(), "", "", nil, nil, nil
 	return a
 }
 
@@ -414,7 +444,9 @@ type Standing struct {
 	// New is a writer no agent has answered yet, and Ours an email that answers one of
 	// ours to this very writer.
 	New, Ours bool
-	Room      Room
+	// Joins is what the writer wrote before in the conversations that it goes on with.
+	Joins Joined
+	Room  Room
 }
 
 // Message is one email of the book.
@@ -438,7 +470,9 @@ type Message struct {
 	For        *types.WorkingFor
 	ForAccount string
 	// Return is the return address of an email of ours.
-	Return             mailtext.Address
+	Return mailtext.Address
+	// Subject is what it is about. Of a fixed sentence it is that of the email it ends, for whoever looks
+	// the conversation up: the sentence leaves with one of the engine's (internal/email/mailout).
 	Subject, MessageID string   `untrusted:"name"`
 	Refers             []string `untrusted:"name"`
 	// SPF is whether the writer's own domain lists the address that brought it. Whoever
@@ -481,8 +515,11 @@ type Source struct {
 // Body is what an email says. The book keeps it beside its row.
 type Body struct {
 	// Text is the copy the agent read of an email that came in, and the agent's own
-	// words in one that goes out.
+	// words in one that goes out, in the one form that everybody has them in ([mailtext.PlainText]).
 	Text string `untrusted:"fence"`
+	// Unseen is the signs that nobody sees which the agent had written among them and nothing needs, one
+	// behind the other ([mailtext.Unseen]). None of them leaves, and the check is told of all.
+	Unseen string `untrusted:"fence"`
 	// Order is who asked for an email that goes out, and for what. NONE OF IT IS AN OUTSIDER'S:
 	// what whoever asked only quoted or forwarded is in Forwarded, which its check compares the
 	// email with and never reads.
@@ -500,7 +537,7 @@ type Body struct {
 
 // Size is how many bytes b has, as room is kept for them.
 func (b Body) Size() int64 {
-	n := len(b.Text) + len(b.Order) + len(b.Forwarded) + len(b.Proposed) + len(b.Bytes) + len(b.Turn)
+	n := len(b.Text) + len(b.Unseen) + len(b.Order) + len(b.Forwarded) + len(b.Proposed) + len(b.Bytes) + len(b.Turn)
 	for _, s := range b.Sources {
 		n += len(s.Tool) + len(s.Text)
 	}

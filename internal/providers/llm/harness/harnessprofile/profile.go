@@ -1506,10 +1506,11 @@ type Profile struct {
 	// WebDenial is how the harness turns its web tools off, or nil where no
 	// measured way exists ([WebDenial]).
 	WebDenial *WebDenial `yaml:"web_denial,omitempty"`
-	// NoWebTools says the harness's runs have no web tool of their own on any
-	// route, by construction, so there is nothing for a [WebDenial] to turn
-	// off: `web_tools: denied` is the run as it stands, and allowed keeps no
-	// web either. WebToolsNote says how that holds.
+	// NoWebTools says the harness's calls on the engine host have no web tool of
+	// their own, by construction, so there is nothing for a [WebDenial] to turn
+	// off: `web_tools: denied` is the call as it stands, and allowed keeps no
+	// web either. WebToolsNote says how that holds. A run in a box has what its
+	// runner gives it.
 	NoWebTools bool `yaml:"no_web_tools,omitempty"`
 	// WebSearch is this harness's search-only run, or nil where it has no
 	// measured one. See [WebSearch].

@@ -281,6 +281,9 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		}
 	}
 	ofItsDay(&a)
+	if !place.turn(ctx, topicOf(a)) {
+		return tooLate(ctx)
+	}
 
 	// What does the book say of it?
 	if a.With, err = d.asks.Checks.Ready(ctx); err != nil {
@@ -304,7 +307,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 	}
 
 	// What do the models say?
-	a.New, a.Word = standing.New, standing.Word
+	a.New, a.Joins, a.Word = standing.New, standing.Joins, standing.Word
 	if a.Word == "" {
 		if standing.Rest.After(time.Now()) {
 			return verdict{Outcome: LaterWord}
@@ -342,6 +345,10 @@ func roomFor(s email.Standing, isProgram bool) verdict {
 		return verdict{}
 	case s.Room.May == email.MayNo && !isProgram:
 		return verdict{Outcome: NoRoom, until: s.Room.Until}
+	case s.Room.Limit == book.LimitWord:
+		return verdict{Outcome: LaterWord}
+	case s.Room.Limit == book.LimitLeaving:
+		return verdict{Outcome: LaterBook}
 	}
 	return verdict{Outcome: LaterRoom}
 }

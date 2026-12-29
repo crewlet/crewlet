@@ -44,9 +44,14 @@ var loungeConnection = sync.OnceValue(func() *connection.Connection {
 // loungeInbound is what it contributes to the inbound edge of o's company, as
 // [Engine.moduleParsers] builds it.
 func loungeInbound(o *org.Organization) (notify.Parser, notify.Prompt) {
+	return moduleInbound(o, lounge, loungeConnection().Module)
+}
+
+// moduleInbound is the same for the module d, connected under name.
+func moduleInbound(o *org.Organization, name string, d *module.Definition) (notify.Parser, notify.Prompt) {
 	fleet := coordmem.NewFleet()
 	parser, prompt, err := notify.NewModule(notify.ModuleOptions{
-		Connection: lounge, Definition: loungeConnection().Module,
+		Connection: name, Definition: d,
 		Follows: fleet, Counter: fleet, Claims: fleet, Org: o,
 		Setting: func(context.Context, string) (string, bool, error) { return "", false, nil },
 	})

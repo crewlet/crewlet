@@ -22,15 +22,22 @@ import (
 // longer one stands in other texts too. A LINK DOES HOWEVER SHORT IT IS, or one that it made up
 // would count as read once any tool has repeated it.
 type Own struct {
+	// To is whom the agent writes to, whose address may be of its own choice. IT IS LOOKED FOR AS THE RULE
+	// ABOUT IT DOES ([mailtext.Address.StandsIn]) and not as a link, which is less than an address may be:
+	// before the @ of secret|a@example.org a link has the a alone.
+	To    mailtext.Address
+	hasTo bool // whether it stood in what the agent read
+
 	read  []string        // the words of all that it read
 	links map[string]bool // and the links in that
 	kept  said            // what it gave to tools that may show it to others again
 }
 
-// said are texts by their words, and links.
+// said are texts by their words, and links, and whether [Own].To is among them.
 type said struct {
 	texts []string
 	links map[string]bool
+	to    bool
 }
 
 // ownMark stands in the place of what the agent wrote itself.
@@ -43,6 +50,7 @@ func (o *Own) note(s spelled) {
 	if o.links == nil {
 		o.links = map[string]bool{}
 	}
+	o.hasTo = o.hasTo || o.To.StandsIn(s.text)
 	o.read = append(o.read, s.keys)
 	for _, l := range slices.Concat(s.links, s.tagged) {
 		o.links[l.Key] = true
@@ -56,6 +64,7 @@ func (o *Own) Answer(given iter.Seq[string], keeps bool, answer string) string {
 	now := said{links: map[string]bool{}}
 	for text := range given {
 		s := spell(text)
+		now.to = now.to || !o.hasTo && (o.To.StandsIn(text) || o.To.StandsIn(s.text))
 		if s.halves >= 2*inARow && !slices.ContainsFunc(o.read, func(r string) bool { return strings.Contains(r, s.keys) }) {
 			now.texts = append(now.texts, s.keys)
 		}
@@ -66,7 +75,11 @@ func (o *Own) Answer(given iter.Seq[string], keeps bool, answer string) string {
 		}
 	}
 	back := spell(answer)
-	if rest, some := back.without(o.kept, now); some {
+	rest, some := back.without(o.kept, now)
+	if (now.to || o.kept.to) && (o.To.StandsIn(answer) || o.To.StandsIn(rest)) {
+		rest, some = o.To.Without(rest, ownMark), true
+	}
+	if some {
 		answer = rest
 		back = spell(rest)
 	}
@@ -78,6 +91,7 @@ func (o *Own) Answer(given iter.Seq[string], keeps bool, answer string) string {
 }
 
 func (s *said) add(more said) {
+	s.to = s.to || more.to
 	for _, words := range more.texts {
 		if !slices.Contains(s.texts, words) {
 			s.texts = append(s.texts, words)

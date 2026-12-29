@@ -72,6 +72,10 @@ var steps = []step{
 		w.message.Files = []mailread.File{{Kind: mailread.KindProgram}}
 	}, Program, "take"},
 	{"reply", func(w *world, _ *Door, _ *visit) { w.message.Header.AutoSubmitted = "auto-replied" }, Automatic, "take"},
+	{"turn", func(w *world, d *Door, _ *visit) {
+		// Another one with the same ID is at the check, and stays there.
+		d.places.turns[&place{}] = topic{writer: w.proof.Writer.Key(), ids: []string{w.message.Header.MessageID}}
+	}, LaterWord, "writer"},
 	{"known", func(w *world, _ *Door, _ *visit) { w.standing(func(s *email.Standing) { s.State = email.StateHanded }) }, Again, "look"},
 	{"shut out", func(w *world, _ *Door, _ *visit) {
 		w.standing(func(s *email.Standing) { s.Room = email.Room{May: email.MayNo, Limit: book.LimitShutOut} })

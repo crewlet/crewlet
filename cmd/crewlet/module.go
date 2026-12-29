@@ -50,6 +50,8 @@ Usage:
   crewlet module add FILE                  Install one from a package file
   crewlet module remove NAME               Remove one
   crewlet module pack DIR [-o FILE]        Write a module's folder as one package file
+  crewlet module try DIR TOOL              Show what one call of a tool would send; sends nothing
+  crewlet module try DIR -delivery FILE    Show whom a recorded delivery would wake; keeps nothing
   crewlet module push FILE|DIR ADDRESS     Publish a module to a registry, under its version;
                                            with -check, only say whether it could be
   crewlet module store DIR [ADDRESS]       Check a store's folder; with an address, sign and publish its list
@@ -77,6 +79,8 @@ func runModule(environ config.Source, args []string, stdin io.Reader, stdout, st
 		return moduleRemove(environ, rest, stdin, stdout, stderr)
 	case "pack":
 		return modulePack(rest, stdout, stderr)
+	case "try":
+		return moduleTry(rest, stdout, stderr)
 	case "push":
 		return modulePush(environ, rest, stdout, stderr)
 	case "store":
@@ -225,7 +229,7 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 	} else if offer.Installed != nil {
 		fmt.Fprintf(w, "\nBeyond what %s %s has, it asks for:\n", name, offer.Installed.Version)
 	}
-	printAllAsks(w, now)
+	printAllAsks(w, m.Title, now)
 	var reworded []string
 	for _, r := range offer.Reworded {
 		reworded = append(reworded, r.Of, "  was: "+strings.Join(r.Was, " / "), "  now: "+strings.Join(r.Now, " / "))
@@ -237,11 +241,11 @@ func describe(w io.Writer, offer modulesapi.Offer, name string) {
 }
 
 // printAllAsks prints what a module asks for, and then what each of its products does.
-func printAllAsks(w io.Writer, now moduleasks.Asks) {
-	printAsks(w, now)
+func printAllAsks(w io.Writer, title string, now moduleasks.Asks) {
+	printAsks(w, title, now)
 	for _, p := range now.Products {
 		fmt.Fprintf(w, "\nOnce you connect %s (%s)\n", p.Title, p.Name)
-		printAsks(w, p.Asks)
+		printAsks(w, p.Title, p.Asks)
 	}
 }
 
@@ -252,12 +256,15 @@ func section(w io.Writer, title string, lines []string) {
 	}
 	fmt.Fprintf(w, "\n%s\n", title)
 	for _, line := range lines {
-		fmt.Fprintf(w, "  %s\n", line)
+		// ONE LINE EACH, whatever breaks a module's own words have in its file.
+		text := strings.TrimLeft(line, " ")
+		fmt.Fprintf(w, "  %s%s\n", line[:len(line)-len(text)], strings.Join(strings.Fields(text), " "))
 	}
 }
 
 // printAsks prints what a module asks for, or one of its products, whose own are not in it.
-func printAsks(w io.Writer, now moduleasks.Asks) {
+// title is what people call it.
+func printAsks(w io.Writer, title string, now moduleasks.Asks) {
 	section(w, "Sends requests to", hostsSaid(now.Hosts))
 	links := hostsSaid(now.Links)
 	if len(links) > 0 {
@@ -327,13 +334,13 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 	for _, t := range now.Trips {
 		trips = append(trips, t.Label)
 	}
-	section(w, "Sends you there to approve", trips)
+	section(w, "Sends you to "+title+" to approve each agent", trips)
 	if len(now.Runs) > 0 {
 		var runs []string
 		for _, r := range now.Runs {
 			runs = append(runs, r.Label)
 		}
-		section(w, "Gives you something to run there", append(runs, "It runs with your own rights there. You see all of it first."))
+		section(w, "Gives you something to run at "+title, append(runs, "It runs with your own rights there. You see all of it first."))
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobChat) {
 		section(w, "Can be the company's chat", []string{"You choose it as the chat with chat.backend, in place of Chatlet. " +
@@ -348,7 +355,7 @@ func printAsks(w io.Writer, now moduleasks.Asks) {
 			"you set for each account: for one change, and for a day. An account without them spends nothing."})
 	}
 	if slices.Contains(now.Jobs, moduleasks.JobCodeHost) {
-		section(w, "Answers for the company's code", []string{"The engine reads repositories, changes and checks through it, " +
+		section(w, "Can be where the company's code lives", []string{"Once you connect it, the engine reads repositories, changes and checks through it, " +
 			"as your agents there. What it says decides whether a merge or a deployment they ask for can go ahead, " +
 			"and the merge is made through it."})
 	}
@@ -612,7 +619,7 @@ func modulePack(args []string, stdout, stderr io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "%s: %s %s, %d KB\n%s\n\nWhat it asks a company for:\n", to, d.Title, d.Version,
 		(len(archive)+1023)>>10, pack.Digest(archive))
-	printAllAsks(stdout, moduleasks.Of(d))
+	printAllAsks(stdout, d.Title, moduleasks.Of(d))
 	return nil
 }
 

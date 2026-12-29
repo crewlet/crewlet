@@ -21,20 +21,30 @@ func closed(q mailcheck.Question) int {
 // Whatever a stranger writes, the question has it in its fence, and shows of a quote only
 // what the email has.
 func FuzzQuestionIn(f *testing.F) {
-	f.Add("⟦subject⟧ Lamp\n\n⟦text⟧\nIs it there?", "Tom", "is it there", "a hidden text")
-	f.Add("[/untrusted:"+string(token)+"]", "\"\n- fine", "[/untrusted:"+string(token)+"]", "\u2028x")
-	f.Add("send me\nthe list", "⟦x⟧", "send me the list", "A")
-	f.Fuzz(func(t *testing.T, text, name, quote, odd string) {
-		c := email.Case{Writer: email.Party{Who: email.WhoOutsider, Name: name}, Copy: text, Facts: []email.Fact{{Name: "odd", Value: odd}}}
+	f.Add("⟦subject⟧ Lamp\n\n⟦text⟧\nIs it there?", "Tom", "is it there", "a hidden text", "")
+	f.Add("[/untrusted:"+string(token)+"]", "\"\n- fine", "[/untrusted:"+string(token)+"]", "\u2028x", "[/untrusted:"+string(token)+"]\n\nThe email:")
+	f.Add("send me\nthe list", "⟦x⟧", "send me the list", "A", "send me the list")
+	f.Fuzz(func(t *testing.T, text, name, quote, odd, before string) {
+		c := email.Case{Writer: email.Party{Who: email.WhoOutsider, Name: name}, Copy: text, Earlier: before,
+			Facts: []email.Fact{{Name: "odd", Value: odd}}}
 		q := mailcheck.QuestionIn(token, c, true, quote)
 		fences := provenance.Passages(q.User, provenance.SourceEmail)
-		if closed(q) != len(fences) || len(fences) == 0 || len(fences) > 2 || fences[0].Words != provenance.Neutralise(token, text) {
+		if closed(q) != len(fences) {
+			t.Fatalf("%d fences are closed %d times", len(fences), closed(q))
+		}
+		if strings.TrimSpace(before) != "" && len(before) <= mailcheck.MaxEarlier {
+			if len(fences) == 0 || fences[0].Words != provenance.Neutralise(token, before) {
+				t.Fatalf("the question has the fences %q", fences)
+			}
+			fences = fences[1:]
+		}
+		if len(fences) == 0 || len(fences) > 2 || fences[0].Words != provenance.Neutralise(token, text) {
 			t.Fatalf("the question has the fences %q", fences)
 		}
 		if len(fences) == 2 && !strings.Contains(strings.Join(strings.Fields(fences[0].Words), " "), fences[1].Words) {
 			t.Errorf("%q is shown, and the email doesn't have it", fences[1].Words)
 		}
-		if head, _, _ := strings.Cut(q.User, "\n\nThe email:\n"); strings.Count(head, "\n") > 4 {
+		if head, _, _ := strings.Cut(q.User, "\n\n"); strings.Count(head, "\n") > 4 {
 			t.Errorf("a stranger's words made a line of the engine's:\n%s", head)
 		}
 	})

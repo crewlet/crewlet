@@ -166,7 +166,7 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		// A CREDENTIAL'S WRITE, whose apps ride beside its login.
 		rec.Actor, rec.ActorKind, rec.OperatorID = "token:ci", doclet.AuthorOperator, "token:ci"
 		rec.ActorApps = []iam.Grant{iam.GrantDoclet}
-	case "MutationRecord.WorkingFor", "WorkingFor.Grants":
+	case "MutationRecord.WorkingFor", "WorkingFor.Grants", "WorkingFor.WordsOf":
 		// AN AGENT'S WRITE MADE IN A TURN A PERSON WOKE: whom it was
 		// written for rides beside the agent, pinned to the grants that
 		// turn held for them.
@@ -176,12 +176,29 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 			none := []iam.Grant{} // AN EMPTY PIN, which must still be carried
 			rec.WorkingFor.Grants = &none
 		}
+		if field.Name == "WorkingFor.WordsOf" {
+			rec.WorkingFor.WordsOf = "email:7d9f2c1e-0b34-4a55-9c11-6f3b2ad01e77"
+		}
 	case "Notify.Asks":
 		// AN AGENT'S COMMENT STATING IT ASKS NOTHING, which every build must
 		// carry: the statement is what makes it wake no agent.
 		asks := false
 		rec.Actor, rec.ActorKind = "ana", doclet.AuthorAgent
 		rec.Notify = &doclet.Notify{Kind: doclet.ChangeComment, PageID: "p-1", Asks: &asks}
+	case "Notify.TitleFromOutside":
+		// A CHANGE OF A PAGE WHOSE TITLE CAME WITH AN OUTSIDER'S WORDS.
+		rec.Notify = &doclet.Notify{Kind: doclet.ChangeSaved, PageID: "p-1", TitleFromOutside: true}
+	case "Page.TitleFromOutside":
+		// A TITLE THAT AN AGENT WRITES AT SUCH WORK, which the page keeps.
+		op, payload, scope := suitePayload(doclet.KindTitle, "carrying")
+		created := payload.(doclet.CreatePayload)
+		created.TitleFromOutside = true
+		body, err := json.Marshal(created)
+		if err != nil {
+			return nil, err
+		}
+		rec.Op, rec.Scope, rec.Mutation = op, scope, body
+		rec.Subject = doclet.TitleSubject(created.Container, created.Title)
 	case "Notify.Awaiting":
 		// A REPLY NAMING THE AGENT THAT ASKED IN ITS THREAD.
 		rec.Notify = &doclet.Notify{Kind: doclet.ChangeComment, PageID: "p-1",
