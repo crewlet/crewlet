@@ -441,11 +441,11 @@ func TestARunIsToldHowAnAgentStandsAtAModule(t *testing.T) {
 	if err := api.Bind([]catalog.Route{{Pattern: row}, {Pattern: "GET /org"}}); err != nil {
 		t.Fatal(err)
 	}
-	rig := &deskRig{connected: true, signedIn: true}
+	rig := &deskRig{connected: true, signedIn: true, says: "Invite the agent."}
 	f := rig.over(t, evals.RigOptions{Handler: rig.handle, Catalogue: api}, nil,
 		evals.Call("p", catalog.StartPlanTool, map[string]any{"title": "Give SRE an account", "steps": []any{
 			map[string]any{"id": "invite", "title": "Invite SRE", "kind": "outside",
-				"open": home,
+				"open": map[string]any{"integration": "desk", "root": "home"},
 				"check": map[string]any{"kind": "engine_read", "route": row, "path": map[string]any{"kind": "desk", "handle": "sre", "lane": "desk"},
 					"field": "/status", "cond": map[string]any{"op": "equals", "value": "in_sync"}}}}}),
 		evals.Say("The invitation is next."), evals.Call("r1", catalog.BrowserReadTool, map[string]any{}),
@@ -456,7 +456,7 @@ func TestARunIsToldHowAnAgentStandsAtAModule(t *testing.T) {
 		t.Fatalf("no plan was drawn: %s", answer.Content)
 	}
 	asked := len(f.Model.Requests())
-	runStep(t, f, card, "run", "invite", &wire.BrowserReport{URL: apiKeysURL, Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
+	runStep(t, f, card, "run", "invite", &wire.BrowserReport{URL: "https://desk.example.com/users", Title: "Users", Outline: "- main"}, &wire.BrowserReport{})
 	if told := requestsText(f.Model.Requests()[asked]); !strings.Contains(told, "What Crewlet reads of SRE's Acme Desk row now: ") {
 		t.Errorf("the run was told\n%s", told)
 	}

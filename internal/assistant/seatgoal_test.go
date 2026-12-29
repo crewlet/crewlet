@@ -81,7 +81,7 @@ func (r *seatRig) answering(access func() seataccess.Answer) {
 // may name, and SRE's lane.
 func cloudAccess() seataccess.Answer {
 	lane := cloudLane
-	return seataccess.Answer{Kind: integration.Kind("acme_cloud"), Revision: "r1",
+	return seataccess.Answer{Kind: integration.Kind("acme_cloud"), Name: "Acme Cloud", Revision: "r1",
 		Options: []seataccess.Options{{Lane: lane, Scoped: true, ScopeRequired: true, ScopeLive: true,
 			Scope: []string{"acme-prod"}, ScopeNames: map[string]string{"acme-prod": "Acme production"},
 			Levels: []seataccess.Level{{ID: "viewer", Name: "Viewer"}, {ID: "operator", Name: "Operator"},
@@ -378,7 +378,7 @@ func withQA() seataccess.Answer {
 	a := cloudAccess()
 	qa := a.Seats[0]
 	qa.Handle, qa.Name = "qa", "QA"
-	return seataccess.Answer{Kind: a.Kind, Revision: a.Revision, Options: a.Options,
+	return seataccess.Answer{Kind: a.Kind, Name: a.Name, Revision: a.Revision, Options: a.Options,
 		Seats: append(a.Seats, qa)}
 }
 
