@@ -639,6 +639,50 @@ func TestAReanchorThatWouldSplitTheFleetIsRefused(t *testing.T) {
 	}
 }
 
+// BESIDE A ROW THAT CAN'T BE READ ONE REFUSAL NAMES EVERYBODY THE FORCE FLAG GOES PAST: the nodes of such rows, and whoever is
+// further on by a row that reads. Forced, the plan names both, and of the former only that nobody can say how far they had read.
+//
+// Mutations: stop at the row that can't be read; stop at the node further on; leave either out of the plan.
+func TestARefusalBesideAnUnreadRowNamesEverybodyTheForceFlagPasses(t *testing.T) {
+	t.Parallel()
+	in := reanchorInputs()
+	in.Position, in.RegisterReadable, in.UnreadRows = 4_000, false, []string{"node-x"}
+	ahead := []statelog.AheadPeer{{GivenUp: statelog.GivenUp{Node: "node-c", Generation: 1, Seq: 9_000}}}
+	const (
+		unread = "node-x's row in the positions register can't be read, so nobody can say how far it had read this log"
+		starts = "Start node-x, which writes it again. If it runs already, it is a newer build than this node: upgrade this one"
+	)
+	for name, tc := range map[string]struct {
+		in   func(in *statelog.ReanchorInputs)
+		want []string
+	}{
+		"nobody is further on": {func(*statelog.ReanchorInputs) {}, []string{unread, starts, "force flag"}},
+		"another node is":      {func(in *statelog.ReanchorInputs) { in.Ahead = ahead }, []string{"node-c reached 9000", unread, starts}},
+		"two rows can't be read": {func(in *statelog.ReanchorInputs) { in.UnreadRows = []string{"node-x", "node-y"} }, []string{"the rows of", "node-y",
+			"how far each of them had read", "Start each of", "what only they hold is lost"}},
+		"the floor can't be read": {func(in *statelog.ReanchorInputs) { in.FloorUnread, in.Ahead = errNoAnswer, ahead }, []string{"node-c reached 9000", "could open that number a second time", unread}},
+	} {
+		in := in
+		tc.in(&in)
+		_, err := statelog.PermitReanchor(in, confirmed())
+		said, _ := statelog.Tell(err)
+		for _, want := range tc.want {
+			if !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, want) {
+				t.Errorf("%s: the refusal says %q (%v), want %q in it", name, said, err, want)
+			}
+		}
+		if strings.Contains(said, "couldn't be read, so whether this is the most caught-up") {
+			t.Errorf("%s: the refusal says %q, as though no row could be read", name, said)
+		}
+		forced := confirmed()
+		forced.Force = true
+		plan, err := statelog.PermitReanchor(in, forced)
+		if err != nil || !slices.Equal(plan.Unread, in.UnreadRows) || len(plan.GivenUp) != len(in.Ahead) {
+			t.Errorf("%s: forced the plan is %+v (%v), want %v unread and %d given up", name, plan, err, in.UnreadRows, len(in.Ahead))
+		}
+	}
+}
+
 // A DOMAIN THAT CLAIMS NO IDENTITY IS NOT HELD TO THE FLEET GUARDS.
 //
 // Both guards protect the claim that two nodes at one checkpoint hold the same

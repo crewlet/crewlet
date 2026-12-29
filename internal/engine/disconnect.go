@@ -22,14 +22,9 @@ type ConfigWriter interface {
 	Disconnect(ctx context.Context, kind integration.Kind, summary string,
 		by iam.Actor) (seatsOff []string, err error)
 
-	// Apply merges patch into the active revision and activates it as by's:
-	// a field a pass discovered, recorded on the company's own block.
-	Apply(ctx context.Context, patch []byte, summary string, by iam.Actor) error
-
 	// Seat reads one seat's whole entity as JSON, and SetSeat writes it
-	// back under the same handle. Separate from Apply because a merge patch
-	// replaces an array wholesale: patching `roles` would delete every other
-	// seat, while the entity route addresses a seat by its handle.
+	// back under the same handle: one seat, never a merge patch, which
+	// replaces an array wholesale and would delete every other seat.
 	Seat(ctx context.Context, handle string) ([]byte, error)
 	SetSeat(ctx context.Context, handle string, body []byte, summary string,
 		by iam.Actor) error

@@ -353,7 +353,7 @@ Marcus Rivera       marcus-rivera
 Alex Kim            alex-kim
 ```
 
-Handles are the canonical identity inside and outside the document: a unit's `lead:` and every `manages:` entry name a seat by handle, as do notification routing and external mappings (an account at a connected app). Nothing references a seat by its `name`. A seat's `email` is matched too, since inbound payloads (a tracker's, a code host's) identify people by address. A plus tag spelling a seat's handle names that seat (`notif+sarah-chen@co.com` is `sarah-chen`, whatever address she declares); otherwise an address matches the seat that declared it, compared lower-cased with any plus tag dropped, so `sarah+work@co.com` reaches the seat declaring `sarah@co.com`. Two seats whose addresses compare equal that way are refused, and a person's own sub-address tag should not be a seat's handle. Set a custom handle:
+Handles are the canonical identity inside and outside the document: a unit's `lead:` and every `manages:` entry name a seat by handle, as do notification routing and external mappings (an account at a connected app). Nothing references a seat by its `name`. Nor by its `email`, which is the address its commits name as their author and an agent's `CREWLET_AGENT_EMAIL`, so several seats may share one. Set a custom handle:
 
 ```yaml
 roles:

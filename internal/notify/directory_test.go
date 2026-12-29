@@ -25,7 +25,7 @@ func TestAWithheldSeatRegistersNoContactIdentity(t *testing.T) {
 	o.Normalize()
 
 	// THE CONTROL: the org view alone routes to the suspended founder.
-	chartOnly := notify.NewRegistry(o, nil)
+	chartOnly := notify.NewRegistry(o)
 	chartOnly.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 	if _, ok := chartOnly.ByExternalID("lounge", "U-Dana"); !ok {
 		t.Fatal("the org-view-only registry does not route the founder at all, " +
@@ -35,7 +35,7 @@ func TestAWithheldSeatRegistersNoContactIdentity(t *testing.T) {
 	suspended := notify.StandingOf([]notify.Holder{
 		{Seat: "dana-founder", Stage: iam.StageSuspended},
 	})
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 	rec := r.ReconcileHumanContacts(o, env(nil), suspended)
 
 	for ns, id := range map[string]string{"lounge": "U-Dana", "github": "danaf"} {
@@ -70,7 +70,7 @@ func TestASuspendedHolderWithNoAccountIsWithheldToo(t *testing.T) {
 		o := company()
 		o.Roles[2].Contact = contact
 		o.Normalize()
-		r := notify.NewRegistry(o, nil)
+		r := notify.NewRegistry(o)
 		rec := r.ReconcileHumanContacts(o, env(nil), notify.StandingOf([]notify.Holder{
 			{Seat: "dana-founder", Stage: iam.StageSuspended},
 		}))
@@ -94,7 +94,7 @@ func TestAMovedStandingWithdrawsAndRestoresOnOneRegistry(t *testing.T) {
 	t.Parallel()
 	o := company()
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 
 	r.ReconcileHumanContacts(o, env(nil), notify.StandingOf([]notify.Holder{
 		{Seat: "dana-founder", Stage: iam.StageActive},

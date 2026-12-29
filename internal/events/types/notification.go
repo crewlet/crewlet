@@ -142,7 +142,6 @@ type CoalescedMessage struct {
 type ExternalNotification struct {
 	NotificationSource string `json:"notification_source"`
 	SourceEventType    string `json:"source_event_type"`
-	RecipientEmail     string `json:"recipient_email"`
 	Agent              string `json:"agent_id"`
 	Sender             string `json:"sender"`
 	// SenderName is the name the company knows Sender by (a seat's name on

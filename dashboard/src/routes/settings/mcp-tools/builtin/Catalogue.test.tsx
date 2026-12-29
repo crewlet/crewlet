@@ -8,7 +8,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { LayerHost } from "@crewlethq/ui";
 import { Router } from "~/app/router.tsx";
 import { TestClient } from "~/test/client.tsx";
-import { ADMIN_STATUS } from "../fixtures.ts";
+import { ADMIN_STATUS } from "../testkit.ts";
 import { argumentsOf } from "./arguments.ts";
 import { BuiltinCatalogue } from "./Catalogue.tsx";
 
