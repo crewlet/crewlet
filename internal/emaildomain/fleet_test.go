@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -523,6 +524,36 @@ func TestWhatAnEmailSaysNeedsNoLimits(t *testing.T) {
 	}
 	if gone, err := n.Delete(t.Context(), email.Filter{ID: in}); err != nil || gone != 1 {
 		t.Errorf("Delete: %d went, %v", gone, err)
+	}
+}
+
+// AN END WAITS FOR NOBODY WHO ASKS HOW MUCH ROOM THERE IS, though a process makes one decision after the
+// other: that an agent was woken is written down while the file store still says nothing to somebody else.
+//
+// Mutation: ask for the room under the turn in Log.decide, or at an end too.
+func TestAnEndWaitsForNobodyWhoAsksForTheRoom(t *testing.T) {
+	t.Parallel()
+	n, _ := open(t)
+	in, keys := n.accepted(t, 1), testKeys(t)
+	var log *emaildomain.Log
+	asked, ended := 0, errors.New("it wasn't tried")
+	log, err := emaildomain.NewLog(emaildomain.Options{Publisher: n.publisher, Reader: n.reader,
+		Keys:   func(context.Context) (*emaildomain.Keys, error) { return keys, nil },
+		Limits: func(context.Context) (book.Limits, error) { return atMonday(), nil },
+		Room: func(ctx context.Context) (int64, error) {
+			if asked++; asked == 1 {
+				_, ended = log.End(ctx, in, "", email.Outcome{State: email.StateHanded})
+			}
+			return 1 << 30, nil
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithTimeout(t.Context(), time.Minute) // or a wait for its turn would have no end
+	defer stop()
+	if _, err := log.Close(ctx, in, false); err != nil || ended != nil || asked != 1 {
+		t.Errorf("an end while somebody asks for the room: %v; the room was asked for %d times, want once; and the other decision: %v",
+			ended, asked, err)
 	}
 }
 

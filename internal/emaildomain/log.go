@@ -21,10 +21,15 @@ type Options struct {
 	Publisher *statelog.Publisher
 	Reader    *statelog.Reader
 	Keys      KeySource
-	// Limits are what one decision by that verb is held to, asked for each anew, and for a question
-	// by none. Their clock is the log's own ([book.Limits.Now]), so that no server's clock decides
-	// what is due. A [book.VerbEnd] needs no [book.Limits.Space].
-	Limits func(ctx context.Context, by book.Verb) (book.Limits, error)
+	// Limits are what one decision is held to, asked for each anew, but for [book.Limits.Space]. Their
+	// clock is the log's own ([book.Limits.Now]), so that no server's clock decides what is due.
+	Limits func(ctx context.Context) (book.Limits, error)
+	// Room is that space: how many bytes the files of all emails may take.
+	//
+	// THE END OF A STEP NEVER WAITS FOR IT, neither for its own answer nor behind a decision that does. A
+	// file store that says nothing holds whoever asks for as long as they can wait, and an email that
+	// arrived would leave once more.
+	Room func(ctx context.Context) (int64, error)
 }
 
 // Log is the book of all emails over a data node's own rows: internal/email/book's decisions,
@@ -36,7 +41,8 @@ type Log struct {
 	publisher *statelog.Publisher
 	log       *statelog.Reader
 	keys      KeySource
-	limits    func(ctx context.Context, by book.Verb) (book.Limits, error)
+	limits    func(ctx context.Context) (book.Limits, error)
+	room      func(ctx context.Context) (int64, error)
 
 	// turn is held by the decision that is being made.
 	turn chan struct{}
@@ -46,13 +52,13 @@ type Log struct {
 func NewLog(o Options) (*Log, error) {
 	for name, missing := range map[string]bool{
 		"the log's write authority": o.Publisher == nil, "the log's read authority": o.Reader == nil,
-		"the company's keys": o.Keys == nil, "the limits": o.Limits == nil,
+		"the company's keys": o.Keys == nil, "the limits": o.Limits == nil, "the room for files": o.Room == nil,
 	} {
 		if missing {
 			return nil, fmt.Errorf("emaildomain: the log of all emails needs %s", name)
 		}
 	}
-	return &Log{publisher: o.Publisher, log: o.Reader, keys: o.Keys, limits: o.Limits, turn: make(chan struct{}, 1)}, nil
+	return &Log{publisher: o.Publisher, log: o.Reader, keys: o.Keys, limits: o.Limits, room: o.Room, turn: make(chan struct{}, 1)}, nil
 }
 
 // Decided is what one decision came to.
@@ -103,6 +109,12 @@ func (l *Log) decide(ctx context.Context, by book.Verb, file *objstore.Object, m
 	if err != nil {
 		return at, fmt.Errorf("emaildomain: get the company's keys for email: %w", err)
 	}
+	var room int64
+	if by != book.VerbEnd && by != book.VerbDelete { // before the turn, which an end may wait for ([Options.Room])
+		if room, err = l.room(ctx); err != nil {
+			return at, err
+		}
+	}
 	select {
 	case l.turn <- struct{}{}:
 		defer func() { <-l.turn }()
@@ -111,9 +123,10 @@ func (l *Log) decide(ctx context.Context, by book.Verb, file *objstore.Object, m
 	}
 	var limits book.Limits
 	if by != book.VerbDelete { // which is held to none ([book.Delete])
-		if limits, err = l.limits(ctx, by); err != nil {
+		if limits, err = l.limits(ctx); err != nil {
 			return at, err
 		}
+		limits.Space = room
 	}
 	// A FRESH ID FOR EACH DECISION. A call that is made again finds its own first one in
 	// the rows, which is what the book's states are for, and not in the ledger.

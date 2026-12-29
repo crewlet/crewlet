@@ -183,7 +183,7 @@ func TestTheBookCountsByTheCompanysDayAndTheLogsClock(t *testing.T) {
 	}
 	left, leave := context.WithCancel(t.Context())
 	leave()
-	if l, err := e.emailLimits(left, running, book.VerbTake); err == nil {
+	if l, err := e.emailLimits(left, running); err == nil {
 		t.Errorf("without the log's clock it is %s", l.Now)
 	}
 	rows, err := e.emailRows()
@@ -252,7 +252,7 @@ func TestARaisedEmailBudgetCountsForTheNextEmail(t *testing.T) {
 // never heard it since it started. It takes no room, and an email that arrived would leave once more.
 // One that comes in waits until there is an answer.
 //
-// Mutation: ask for the room whatever is decided, in Engine.emailLimits.
+// Mutation: ask for the room in Engine.emailLimits.
 func TestAnEndNeedsNoWordOfTheFileStore(t *testing.T) {
 	t.Parallel()
 	e := newSandboxNodeWith(t, parseCompany(t, emailSettingsDoc(9)), func(o *Options) {
