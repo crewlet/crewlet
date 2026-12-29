@@ -37,17 +37,18 @@ type House struct {
 
 // Compose makes the finished email of what an agent wrote, before it is signed: the same
 // bytes each time for the same email. Of m it takes the id ([email.MessageID] says which one
-// that is), the agent, the kind, the receiver, the date, the subject, which in a thread is the
+// that is), the agent, the kind, the receiver, the date, the subject, which in an answer is the
 // other side's and otherwise has the form that it leaves in ([mailtext.OneLine]), and in Refers the
 // messages of the thread before it, the one that it answers last. text has that form too
-// ([mailtext.PlainText]). An error says what of these is missing or can't be used, and repeats nothing
-// that anybody wrote.
+// ([mailtext.PlainText]). Of a fixed sentence's subject it takes nothing. An error says what of these is
+// missing or can't be used, and repeats nothing that anybody wrote.
 func Compose(h House, m email.Message, text string) ([]byte, error) {
 	from, err := email.Address(m.Agent, h.Domain)
 	if err != nil {
 		return nil, fmt.Errorf("mailout: the address of the agent that writes: %w", err)
 	}
-	company, subject := mailtext.OneLine(h.Company), subjectOf(m)
+	company := mailtext.OneLine(h.Company)
+	subject := subjectOf(company, m)
 	switch {
 	case !slices.Contains([]email.Kind{email.KindAnswer, email.KindSentence, email.KindFirst, email.KindColleague}, m.Kind):
 		return nil, errors.New("mailout: this is no kind of email that goes out")
@@ -128,12 +129,15 @@ func Envelope(server string, m email.Message) smtptalk.Delivery {
 	return d
 }
 
-// subjectOf is what the Subject line of m says. One in a thread begins as a mail program
-// begins an answer, since some keep a thread together by its subject too.
-func subjectOf(m email.Message) string {
+// subjectOf is what the Subject line of m says. An answer's begins as a mail program begins one, since
+// some keep a thread together by its subject too. THE FIXED SENTENCE HAS THE ENGINE'S OWN: it leaves
+// without a check, so there is no word in it that somebody outside wrote.
+func subjectOf(company string, m email.Message) string {
 	subject := mailtext.OneLine(m.Subject)
-	inThread := m.Kind == email.KindAnswer || m.Kind == email.KindSentence
-	if inThread && !strings.HasPrefix(strings.ToLower(subject), "re:") {
+	switch {
+	case m.Kind == email.KindSentence:
+		subject = "Your email to " + company
+	case m.Kind == email.KindAnswer && !strings.HasPrefix(strings.ToLower(subject), "re:"):
 		subject = strings.TrimSpace("Re: " + subject)
 	}
 	return textcut.Within(subject, mailtext.MaxSubject)

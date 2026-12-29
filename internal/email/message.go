@@ -374,7 +374,9 @@ type Message struct {
 	State  State
 	Party  Party
 	// Return is the return address of an email of ours.
-	Return             mailtext.Address
+	Return mailtext.Address
+	// Subject is what it is about. Of a fixed sentence it is that of the email it ends, for whoever looks
+	// the conversation up: the sentence leaves with one of the engine's (internal/email/mailout).
 	Subject, MessageID string   `untrusted:"name"`
 	Refers             []string `untrusted:"name"`
 	// SPF is whether the writer's own domain lists the address that brought it. Whoever

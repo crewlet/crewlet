@@ -504,8 +504,8 @@ func theCheckNeverRefusesPostmaster(w *world) {
 		if b, err := w.book.Body(w.Context(), s.ID); err != nil || b.Text != a.Copy {
 			w.Errorf("nobody can look at it: %v", err)
 		}
-		if said := w.sentences(s.ID); len(said) != 1 || said[0].State != email.StateWaiting || said[0].Party != a.Writer {
-			w.Errorf("its writer hears %d sentences", len(said))
+		if said := w.sentences(s.ID); len(said) != 1 || said[0].State != email.StateWaiting || said[0].Party != a.Writer || said[0].Size != 0 {
+			w.Errorf("its writer hears %d sentences, want one that has no words here: they are the engine's", len(said))
 		}
 		if s := w.write(w.draft(m)); s.State != "" {
 			w.Errorf("an agent answers what it must not see: %s", words(s))

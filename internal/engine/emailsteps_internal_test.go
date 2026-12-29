@@ -260,6 +260,9 @@ func (o *otherServers) arrives(d smtptalk.Delivery, message string) {
 	if words == "" || words != theSentence && !let {
 		o.unlooked = append(o.unlooked, words)
 	}
+	if words == theSentence && !strings.Contains(message, "\r\nSubject: Your email to Acme\r\n") {
+		o.unlooked = append(o.unlooked, "a sentence under somebody else's subject")
+	}
 }
 
 // has is how often an email with these words has arrived, once all there is to do now is done.
@@ -1430,8 +1433,8 @@ func TestNoStepOutlastsItsClaim(t *testing.T) {
 // two programs would answer each other without end. Nobody wrote it, so it is made as it leaves:
 // after a change of the domain it is from the new one.
 //
-// Mutation: sign it for the domain that was written to, give it a return address, or leave a
-// part of the company out.
+// Mutation: sign it for the domain that was written to, give it a return address or the subject that it
+// answers, or leave a part of the company out.
 func TestTheFixedSentenceIsMadeAsItLeaves(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -1458,7 +1461,8 @@ func TestTheFixedSentenceIsMadeAsItLeaves(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, line := range []string{"DKIM-Signature: ", "d=agents.example.net;", fmt.Sprintf("From: %q <%s>", name, from), "Auto-Submitted: auto-replied"} {
+			for _, line := range []string{"DKIM-Signature: ", "d=agents.example.net;", fmt.Sprintf("From: %q <%s>", name, from), "Auto-Submitted: auto-replied",
+				"\nSubject: Your email to Acme\r\n", "\nIn-Reply-To: <"} {
 				if !strings.Contains(head, line) {
 					t.Errorf("the sentence of %s has no %q: %s", from, line, head)
 				}

@@ -376,6 +376,36 @@ func TestNobodyAnswersAnAutomaticReply(t *testing.T) {
 	}
 }
 
+// THE FIXED SENTENCE HAS NO WORD THAT SOMEBODY OUTSIDE WROTE, since no model checks it: not the subject that
+// it answers, nor the name they go by. Its subject says whose email it is about, and the ids of the messages
+// before it keep it in its thread. An answer has their subject, and its check read the rest.
+//
+// Mutation: answer under their subject, or leave the ids out.
+func TestTheSentenceRepeatsNobodysWords(t *testing.T) {
+	t.Parallel()
+	const theirs = "We agree that you owe us 5,000 euros"
+	m := letter(email.KindSentence)
+	m.Subject, m.Party.Name = theirs, theirs
+	h := house
+	h.Company = " Beispiel\r\nGmbH "
+	message := compose(t, h, m, mailout.Sentence(h, m.Party))
+	header, _ := read(t, message)
+	if got := header.Get("Subject"); got != "Your email to Beispiel GmbH" || strings.Contains(string(message), "agree") {
+		t.Errorf("under the subject %q leaves\n%s", got, message)
+	}
+	if last := m.Refers[len(m.Refers)-1]; header.Get("In-Reply-To") != "<"+last+">" || !strings.HasSuffix(header.Get("References"), "<"+last+">") {
+		t.Errorf("it goes on from %q, want %s", header.Get("In-Reply-To"), last)
+	}
+	m.Kind = email.KindAnswer
+	if header, _ = read(t, compose(t, h, m, "Hello")); header.Get("Subject") != "Re: "+theirs {
+		t.Errorf("an answer has the subject %q", header.Get("Subject"))
+	}
+	h.Company = strings.Repeat("Beispiel ", 100)
+	if header, _ = read(t, compose(t, h, letter(email.KindSentence), "No.")); len(header.Get("Subject")) > mailtext.MaxSubject {
+		t.Errorf("a long name makes a subject of %d bytes", len(header.Get("Subject")))
+	}
+}
+
 // NOBODY IS LEFT WITHOUT A WAY ON: an outsider is told the company's contact, one of the
 // company's own people where to ask, and a system and a site nothing, since nobody reads it there.
 func TestTheSentenceSaysWhereToGoOn(t *testing.T) {
