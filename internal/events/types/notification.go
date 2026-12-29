@@ -105,8 +105,8 @@ type NotificationWriter struct {
 // When several same-conversation notifications are merged into one trigger, the
 // merged ExternalNotification keeps each original here in chronological order —
 // full fidelity for the turn's interactions (each sender in the order they
-// spoke, each salient body), while the rendering decisions (supersede rules, digest layout) live
-// in the merged Body.
+// spoke, each salient body), while the rendering decisions (which text a later
+// one replaces, digest layout) live in the merged Body.
 type CoalescedMessage struct {
 	Sender string `json:"sender"`
 	// Body is this constituent's SALIENT body: the raw inbound message, with no
