@@ -265,7 +265,8 @@ func TestWhatLandsMeanwhileIsNamedBeforeItIsGivenUp(t *testing.T) {
 				return
 			}
 			if err != nil || plan.Generation != 3 || plan.Discarded != nil || plan.VoidOfEvicted != 2 ||
-				plan.NewestVoid == nil || plan.NewestVoid.Seq != 6 || f.log.seq != 7 {
+				plan.NewestVoid == nil || plan.NewestVoid.Seq != 6 || !slices.Equal(plan.VoidWriters, []string{"node-x"}) ||
+				f.log.seq != 7 {
 				t.Fatalf("Reanchor = %+v (%v) on a log that ends at %d, want it open at 7 over two records of node-x's, the newest at 6",
 					plan, err, f.log.seq)
 			}

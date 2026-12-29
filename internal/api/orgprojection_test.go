@@ -1042,8 +1042,8 @@ func TestTheOrgProjectionCarriesTheCompanysClock(t *testing.T) {
 // EVERY READER IS TOLD WHICH TRACKER, KNOWLEDGE BASE AND CHAT THE COMPANY
 // RUNS, and whether the engine hosts its code, only on a running company. The
 // derivation is the engine's own ([config.Company.TrackerBackendFor] and
-// its siblings): a named backend wins, an empty one follows the connected
-// vendor block, else the engine's own; the git host is Gitlet only where
+// its siblings): a named backend wins, and an empty one is the engine's own but
+// for the chat, which follows a connected app's; the git host is Gitlet only where
 // `code.backend` names it. A node with no company answers `{}`, never a
 // `services` of natives, so "not known yet" is not the engine's own.
 //
@@ -1120,8 +1120,8 @@ func TestTheOrgProjectionNamesTheServicesTheCompanyRuns(t *testing.T) {
 }
 
 // A SERVICE THIS NODE SERVES ONLY ONCE RESTARTED IS NAMED BESIDE THE BACKENDS,
-// to every reader, on the snapshot and on `GET /org`: the company runs
-// Chatlet, and this node, built before it was turned on, has nothing to serve
+// to every reader, on the snapshot and on `GET /org`: the company
+// hosts its code, and this node, started before it did, has no Gitlet to serve
 // it with. Unsaid, a reader was drawn a workspace whose every question this
 // node refused. A node that serves everything names nothing, and the key is
 // absent rather than empty.
@@ -1136,14 +1136,14 @@ func TestTheOrgProjectionNamesTheServicesAwaitingARestart(t *testing.T) {
 		awaiting []string
 		want     string
 	}{
-		{"a node built before Chatlet was turned on", []string{"chat"}, `["chat"]`},
+		{"a node started before Gitlet was turned on", []string{"code"}, `["code"]`},
 		{"a node serving everything", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			b := config.DefaultBootstrap()
 			authorize(&b, config.APIToken{ID: "reader", Token: orgReaderToken, Grants: []iam.Grant{}})
-			company := &config.Company{Name: "Acme"}
+			company := &config.Company{Name: "Acme", Code: config.Code{Backend: config.CodeGitlet}}
 			a := newApp(t, api.Options{Bootstrap: &b, Sources: queries.Sources{FleetTime: fleettime.New(nil, nil),
 				Company: companySource(t, company),
 				AwaitingRestart: func(c *config.Company) []string {
@@ -1166,8 +1166,8 @@ func TestTheOrgProjectionNamesTheServicesAwaitingARestart(t *testing.T) {
 				if err := json.Unmarshal(body, &got); err != nil {
 					t.Fatalf("%s is not JSON: %v", surface, err)
 				}
-				if string(got.Services["chat"]) != `"chatlet"` {
-					t.Errorf("%s names chat %s, want the company's own", surface, got.Services["chat"])
+				if string(got.Services["code"]) != `"gitlet"` {
+					t.Errorf("%s names code %s, want the company's own", surface, got.Services["code"])
 				}
 				if restart := string(got.Services["restart"]); restart != tc.want {
 					t.Errorf("%s names the services awaiting a restart %q, want %q",

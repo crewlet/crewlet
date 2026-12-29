@@ -101,7 +101,8 @@ type RunError struct {
 	Why  string `untrusted:"fence"`
 	Said string `untrusted:"fence"`
 
-	// Err is why the caller of one that is [NotReady] waits no longer, its context's.
+	// Err is why the caller of one that is [NotReady], or is given up as [TooSlow] by its
+	// asker, waits no longer: its context's.
 	Err error
 }
 

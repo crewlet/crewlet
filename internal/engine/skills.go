@@ -84,7 +84,7 @@ func (e *Engine) auditSkills() {
 //
 // Empty means no sync (`knowledge.backend: none`, or
 // `knowledge.skills_container: ""`), and the catalogue stays empty. A
-// container rather than a backend's own word (a Confluence space), because the
+// container rather than a backend's own word (a space), because the
 // walk is backend-neutral: a [skillsync.Source] carries its backend's walk.
 func (e *Engine) SkillsContainer(c *Company) string {
 	return c.Config.SkillsContainerKey()

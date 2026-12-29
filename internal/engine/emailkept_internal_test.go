@@ -47,7 +47,7 @@ func states(t *testing.T, b *emaildomain.Book, f email.Filter) map[uuid.UUID]ema
 // takenEmail takes an email and wants it to come to state.
 func takenEmail(t *testing.T, b *emaildomain.Book, a email.Arrival, state email.State) uuid.UUID {
 	t.Helper()
-	s, err := b.Take(t.Context(), a)
+	s, err := takeEmail(t, b, a)
 	if err != nil || s.State != state {
 		t.Fatalf("take an email: %+v, %v; want it %s", s, err, state)
 	}
@@ -126,7 +126,7 @@ func TestAnErasedEmailLeavesNoFile(t *testing.T) {
 	b := emailBook(t, e)
 	stays := takenEmail(t, b, emailToSWE(t, 1), email.StateAccepted)
 	first := files(t, e)
-	s, err := b.Take(t.Context(), emailToSWE(t, 2))
+	s, err := takeEmail(t, b, emailToSWE(t, 2))
 	if err != nil {
 		t.Fatal(err)
 	}

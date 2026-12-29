@@ -17,9 +17,9 @@ import (
 //
 // A read is the read path's own two steps: each domain's floor by its own key
 // ([readFloorsOf]), then [floorFor] at its applier's generation, as the write
-// fence and the readiness gate read it, so the alarm names which failed. Never a listing of the register: that creates a consumer
-// through a clustered broker's metadata group, which times out under load with
-// every key readable. The keys are read at once: one round trip per beat.
+// fence and the readiness gate read it, so the alarm names which failed. Never a
+// listing of the register: that is an index and a pass, either of which can fail under
+// load with every key readable. The keys are read at once: one round trip per beat.
 
 // floorSubject is one domain the watch asks about, at the generation its
 // applier is on and of the stream created at created.

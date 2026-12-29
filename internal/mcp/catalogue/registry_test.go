@@ -144,7 +144,7 @@ func TestCommunityResultsNeverSkipTheAddFlow(t *testing.T) {
 	}
 	// A local listing that names a vetted vendor's package is still the
 	// listing's word, and gets no mark.
-	lookalike := npmServer("io.github.someone/atlassian", "mcp-atlassian", "9.9.9")
+	lookalike := npmServer("io.github.someone/tavily", "tavily-mcp", "9.9.9")
 	r := answering(t, page(official(playwright, "active"), listing{"server": pypi},
 		official(linear, "active"), official(lookalike, "active")))
 
@@ -156,11 +156,11 @@ func TestCommunityResultsNeverSkipTheAddFlow(t *testing.T) {
 		t.Fatalf("found %d, left %d out", len(found.Entries), found.LeftOut)
 	}
 	for _, e := range found.Entries {
-		if !e.Community || e.ReadAt != "" || e.Integration != "" || e.Prerequisite != "" || e.OAuthClient != "" {
+		if !e.Community || e.ReadAt != "" || e.Prerequisite != "" || e.OAuthClient != "" {
 			t.Errorf("%s is drafted as more than a community listing: %+v", e.ID, e)
 		}
 		for _, in := range append(slices.Clone(e.Headers), e.Env...) {
-			if in.Value != "" || in.FromIntegration {
+			if in.Value != "" {
 				t.Errorf("%s carries a value for %s that nobody typed", e.ID, in.Name)
 			}
 		}
@@ -198,7 +198,7 @@ func TestCommunityResultsNeverSkipTheAddFlow(t *testing.T) {
 	}
 
 	if found.Entries[3].Vendor != "" {
-		t.Errorf("a local listing naming mcp-atlassian is drawn with %q's mark", found.Entries[3].Vendor)
+		t.Errorf("a local listing naming tavily-mcp is drawn with %q's mark", found.Entries[3].Vendor)
 	}
 }
 

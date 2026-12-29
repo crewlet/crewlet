@@ -744,17 +744,10 @@ func TestPrintingATokenToATerminalIsRefusedBeforeTheMint(t *testing.T) {
 // engine stopped, a row records this host's account, and the store refuses one
 // past a login's width; asked only at the write, the vendor had already issued
 // a token nobody then held. So a login asks the store first, as it asks
-// whether the token's name can be stored, and a provisioning run's
-// -secret-store sink asks before the run mints. Mutation: check the author
-// only at the write, and the capture runs and a pasted token is read.
+// whether the token's name can be stored. Mutation: check the author only at
+// the write, and the capture runs and a pasted token is read.
 func TestNothingIsMintedForAStoreThatWouldRefuseItsAuthor(t *testing.T) {
 	t.Setenv("CREWLET_OPERATOR", strings.Repeat("o", iam.MaxLogin+1))
-	refused := func(what string, err error) {
-		t.Helper()
-		if !errors.Is(err, fleetsecrets.ErrInvalidAuthor) || !strings.Contains(err.Error(), "$CREWLET_OPERATOR") {
-			t.Errorf("%s = %v, want it refused naming $CREWLET_OPERATOR", what, err)
-		}
-	}
 	minted := filepath.Join(t.TempDir(), "minted")
 	p, err := harness.New(harness.Config{
 		Key: "claude", Harness: "claude-code", Model: "sonnet", StateDir: t.TempDir(),
@@ -773,7 +766,9 @@ func TestNothingIsMintedForAStoreThatWouldRefuseItsAuthor(t *testing.T) {
 		req.companySecrets = llmStoreAt(t, noEnviron, "login", "-config", cfg)
 		err := loginLLM(t.Context(), req, io.Discard, io.Discard)
 		req.companySecrets.Close()
-		refused(fmt.Sprintf("a login (capture %t)", req.captureToken), err)
+		if !errors.Is(err, fleetsecrets.ErrInvalidAuthor) || !strings.Contains(err.Error(), "$CREWLET_OPERATOR") {
+			t.Errorf("a login (capture %t) = %v, want it refused naming $CREWLET_OPERATOR", req.captureToken, err)
+		}
 		if pasted.Len() == 0 {
 			t.Error("the pasted token was read before the refusal")
 		}
@@ -781,20 +776,6 @@ func TestNothingIsMintedForAStoreThatWouldRefuseItsAuthor(t *testing.T) {
 	if _, err := os.Stat(minted); err == nil {
 		t.Error("the vendor was asked to mint a token the store would refuse")
 	}
-
-	fs := flag.NewFlagSet("provision", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	sinks := addSinkFlags(fs)
-	if err := fs.Parse([]string{"-secret-store", "-config", cfg}); err != nil {
-		t.Fatal(err)
-	}
-	companySecrets, err := openCompanyStore(noEnviron, sinks.store, "crewlet jira provision")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer companySecrets.Close()
-	_, err = sinks.open(t.Context(), companySecrets, io.Discard)
-	refused("a provisioning run's -secret-store sink", err)
 }
 
 // A HEADLESS TOKEN IS STORED ONLY WHERE THE ENTRY'S AUTH MODE READS ONE. Under

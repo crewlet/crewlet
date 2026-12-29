@@ -152,6 +152,7 @@ func TestTheOperatorsSurfacesAreAnsweredThroughTheRouter(t *testing.T) {
 	e := &Engine{backends: &Backends{}, mode: statelog.ModeNormal}
 	// A DATA NODE: its core runs, and the copy it holds is judged.
 	withCore(e)
+	e.epoch.current.Store(onOurs(true, true, true))
 	e.native.Store(&native{trackerReader: &worklet.Reader{}, pageReader: &doclet.Reader{},
 		writer: &worklet.Writer{}, pages: &doclet.Store{},
 		chatReader: &chatlet.Reader{}, chat: &chatlet.Store{}})

@@ -13,16 +13,6 @@ import (
 	"github.com/crewlet/crewlet/internal/module/connection"
 )
 
-// placesCompany connects an Atlassian organization whose id is a reference.
-const placesCompany = `{
-  "name": "Acme",
-  "providers": {"sandbox": {"fake": true}, "llm": {"zulu": {"model": "claude-sonnet-5"}}},
-  "roles": [{"name": "SRE Lead", "handle": "sre-lead", "llm": "zulu"}],
-  "integrations": {
-    "atlassian": {"org_id": "${ORG_ID}", "api_key": "${ORG_KEY}"}
-  }
-}`
-
 // placesOf is the places route's answer for kind.
 func placesOf(t *testing.T, s *surface, kind string) (int, []map[string]any) {
 	t.Helper()
@@ -34,61 +24,11 @@ func placesOf(t *testing.T, s *surface, kind string) (int, []map[string]any) {
 	return res.Code, body.Places
 }
 
-// VENDOR PAGES ARE BUILT FROM THE COMPANY'S CONFIG, references resolved,
-// home first, each shortcut with its root, for a setup reader only. Mutation: skip the resolution,
-// build a value the config lacks, or mount the route under a wider verb.
-func TestAnIntegrationsVendorPagesAreTheCompanysOwn(t *testing.T) {
-	t.Parallel()
-	s := newSurface(t)
-	s.seedDocument(t, placesCompany)
-	s.vault.mu.Lock()
-	s.vault.values = map[string]string{"ORG_ID": "0f3a6c1e-0000-4000-8000-00000000c0de"}
-	s.vault.mu.Unlock()
-
-	code, admin := placesOf(t, s, "atlassian")
-	if code != http.StatusOK || len(admin) == 0 || admin[0]["root"] != "home" || admin[0]["place"] != nil {
-		t.Fatalf("atlassian places = %d %v, want 200 with the home first", code, admin)
-	}
-	keys := 0
-	for _, p := range admin {
-		if _, addressed := p["url"]; addressed {
-			t.Errorf("a place answered its address %v; only a card carries one", p)
-		}
-		if p["place"] == "api_keys" {
-			keys++
-			if p["root"] != "org" {
-				t.Errorf("the API keys shortcut answered %v, want it under its root", p)
-			}
-		}
-	}
-	if keys != 1 {
-		t.Errorf("atlassian places = %v, want the organization's API keys once", admin)
-	}
-	var body struct {
-		Values map[string][]string `json:"values"`
-	}
-	res := s.do(t, http.MethodGet, "/setup/integrations/atlassian/places", "", nil)
-	if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil ||
-		!slices.Equal(body.Values["org_id"], []string{"0f3a6c1e-0000-4000-8000-00000000c0de"}) {
-		t.Errorf("atlassian values = %v (%v), want the resolved organization", body.Values, err)
-	}
-
-	if code, _ := placesOf(t, s, "ssh"); code != http.StatusNotFound {
-		t.Errorf("a kind with no vendor pages = %d, want 404", code)
-	}
-
-	narrow := newSurface(t)
-	narrow.seedDocument(t, placesCompany)
-	narrow.grants = slices.Clone(iam.Apps)
-	if code, _ := placesOf(t, narrow, "atlassian"); code != http.StatusForbidden {
-		t.Errorf("a person holding every app and not admin = %d, want 403", code)
-	}
-}
-
 // A CONNECTION'S PAGES ARE ITS MODULE'S, filled from its settings and from what it has on
 // the atlas, and one page's values are listed to a bound while the answer has them all.
 // An atlas that can't be read is said, never answered as a company that has nothing.
-// Mutation: drop the bound, or answer without the atlas.
+// Mutation: drop the bound, answer without the atlas, or mount the route under a
+// wider verb.
 func TestAConnectionsPagesAreItsModules(t *testing.T) {
 	t.Parallel()
 	s := staffedBy(t, pagedDigest, "true")
@@ -125,9 +65,18 @@ func TestAConnectionsPagesAreItsModules(t *testing.T) {
 		t.Error("a place answered its address; only a card carries one")
 	}
 
+	narrow := staffedBy(t, pagedDigest, "true")
+	narrow.grants = slices.Clone(iam.Apps)
+	if code, _ := placesOf(t, narrow, "desk"); code != http.StatusForbidden {
+		t.Errorf("a person holding every app and not admin = %d, want 403", code)
+	}
+
 	s.atlasDown = true
 	if code, _ := placesOf(t, s, "desk"); code != http.StatusServiceUnavailable {
 		t.Errorf("with the atlas unread the places = %d, want 503", code)
+	}
+	if code, _ := placesOf(t, s, "ssh"); code != http.StatusNotFound {
+		t.Errorf("a kind with no vendor pages = %d, want 404", code)
 	}
 	if code, _ := placesOf(t, staffed(t, "true"), "desk"); code != http.StatusNotFound {
 		t.Errorf("a module that names no page = %d, want 404", code)

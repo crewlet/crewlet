@@ -1,9 +1,6 @@
 package ssh
 
 import (
-	"context"
-	"net/http"
-
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/setup"
@@ -96,14 +93,5 @@ func Guide() setup.Guide {
 			{ID: "add-each-server-compare-its", Text: vendortext.Plain("Add each server, compare its host key with the server's console, and run its setup as root.")},
 			{ID: "press-test-connection-on-each", Text: vendortext.Plain("Press Test connection on each server, then turn agents on from the Agents tab.")},
 		},
-	}
-}
-
-// Probe answers the connect form's Test button, which SSH has nothing for: the
-// form's one credential is minted, and each server is proven by its own Test
-// connection. httpClient is accepted for the shape every probe has.
-func Probe(*http.Client) setup.Probe {
-	return func(_ context.Context, check setup.Check) (setup.Verdict, error) {
-		return setup.Verdict{}, setup.NotCheckable("SSH", check.Field)
 	}
 }

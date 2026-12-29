@@ -17,17 +17,16 @@
   - `Thread.test.tsx`
   - `inert.test.tsx`
   - `components/InlineToken.test.tsx` (`checked links`), `lib/markdown.test.tsx` (`prose`), `routes/chatlet/Room.test.tsx` (`a message's links`) and `routes/live/Executors.test.tsx` (`a parked run's question opens only what the dashboard built`)
-  - for the amendment below, `internal/outside.TestEveryRootAndShortcutIsAClosedAddress`
+  - for the amendment below, `internal/outside.TestAModulesPageIsFilledFromTheCompanysValues`
   - `internal/outside.TestAPagesValuesAreOnlyTheCompanys`
   - `internal/outside.TestAnAddressOffTheVendorsHostsIsRefused`
-  - `internal/api/setupapi.TestAnIntegrationsVendorPagesAreTheCompanysOwn`
+  - `internal/outside.TestAStepsLinkOpensTheCompanysOwnPage`
   - `internal/assistant.TestAPlaceIsBuiltOnlyFromTheValuesThePersonMayRead`
   - `internal/assistant.TestAVendorsHomeIsOfferedAndTheModelNeverReadsItsAddress`
   - `internal/assistant.TestAPlaceOutsideTheClosedSetIsRefused`
   - the dashboard's `outsideCard.test.tsx`
   - for the second amendment, `internal/outside.TestAPathCannotLeaveTheCompanysRoot`
   - `internal/outside.TestEveryVendorRefusesItsSignInAndDownloadPaths`
-  - `internal/outside.TestADocsPageEveryIntegrationLinksIsAShortcut`
   - `internal/outside.TestAModelNeverSuppliesAQuery`
   - `internal/outside.TestAComposedPageIsLabelledFromItsRootAndPath`
   - `internal/outside.TestASelfHostedCodeHostOpensAtItsOwnHost`
@@ -68,7 +67,7 @@ a room the reader may read its room, all app routes the dashboard writes; a
 reference, a commit or a repository opens the code host the company
 configured, and only under an owner that host names (`link_hosts`' `owners`),
 so a host that names none links no reference at all; and an address on a host
-the company configured (a code host, Jira, Confluence) opens as it
+the company configured (a code host, a connected app) opens as it
 is rebuilt from what it names (`<host>/<owner>/<repo>/pull/14`), one at a code
 host only under an owner that host names, as a reference is, with no query, fragment or anything else the model wrote, and is labelled
 only from those rebuilt parts. Every other address, an app route the model
@@ -299,7 +298,7 @@ root's declared query is filled from bound values only (a console's
 `?project=`). Each vendor declares the tails it refuses: sign-in,
 consent, install, download and off-host redirects, refused wherever such a
 run of segments reaches into the path. A host the company configures (a
-self-hosted code host, a Jira or Confluence site)
+self-hosted code host, an app's own site)
 joins that vendor's hosts for that company alone. Places stay as shortcuts
 that give a path its vendor's words. The model reads the label, the host and
 its own path; the label is built only from the root's words, the bound values

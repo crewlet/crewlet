@@ -3,12 +3,9 @@ package main
 import (
 	"bytes"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -16,10 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/engine"
 	"github.com/crewlet/crewlet/internal/providers/llm/harness"
-	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/store"
 )
 
@@ -62,54 +57,6 @@ func fleetRowsOf(t *testing.T, cfg string) map[string]string {
 	}
 	return snapshot.Values
 }
-
-// untouchedVendor is every vendor these cases name, answering nothing: a run
-// that reached it did something before it was refused.
-func untouchedVendor(t *testing.T) string {
-	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Errorf("a refused run reached the vendor: %s %s", r.Method, r.URL.Path)
-		w.WriteHeader(http.StatusInternalServerError)
-	}))
-	t.Cleanup(server.Close)
-	return server.URL
-}
-
-// companyAt writes doc, with every vendor address in it pointed at vendor.
-func companyAt(t *testing.T, doc, vendor string) string {
-	t.Helper()
-	return writeFile(t, t.TempDir(), "company.yaml", strings.ReplaceAll(doc, "VENDOR", vendor))
-}
-
-// readerCompanyDoc is a company every reader of the company has work in: a
-// seat with a Jira token, a Jira and a Confluence block, each signing secret a
-// whole ${VAR}, every vendor at VENDOR.
-const readerCompanyDoc = `
-name: Nimbus
-providers:
-  sandbox: {fake: true}
-  llm:
-    main:
-      model: claude-sonnet-5
-integrations:
-  jira:
-    url: VENDOR
-    email: ops@example.com
-    token: a-jira-token
-    webhook_secret: "${JIRA_WEBHOOK_SECRET}"
-  confluence:
-    url: VENDOR
-    email: ops@example.com
-    token: a-confluence-token
-    webhook_secret: "${CONFLUENCE_WEBHOOK_SECRET}"
-roles:
-  - name: CEO
-    handle: ceo
-    llm: main
-    mcp_env:
-      jira:
-        JIRA_API_TOKEN: "${JIRA_TOKEN_CEO}"
-`
 
 // harnessCompanyFile is a company whose one entry, "sub", names no credential
 // of its own — so it reads its bundle under the conventional name — and whose
@@ -177,51 +124,16 @@ func aBundle(t *testing.T) string {
 	return blob
 }
 
-// readerRun is one command that reads the company's stored values, as a case
-// runs it against the Tier A at cfg and a vendor that must not be reached.
-type readerRun struct {
-	name string
-	// args is the command line; entry, for the llm reports, is the entry
-	// whose credentials directory a restore would write into.
-	args func(t *testing.T, cfg, vendor string) (args []string, entry *harness.Provider)
-}
-
-// readersOfTheCompany is every command that reads the company's stored values:
-// each vendor command that resolves the company, its -dry-run where that dry
-// run resolves values, the command's flag for a fresh value, and the four llm
-// reports.
-func readersOfTheCompany() []readerRun {
-	vendorRun := func(name string, extra ...string) readerRun {
-		fields := strings.Fields(name)
-		return readerRun{name: strings.Join(append(fields, extra...), " "),
-			args: func(t *testing.T, cfg, vendor string) ([]string, *harness.Provider) {
-				company := companyAt(t, readerCompanyDoc, vendor)
-				args := append(slices.Clone(fields), company)
-				args = append(args, extra...)
-				return append(args, "-config", cfg), nil
-			}}
-	}
-	llmRun := func(sub string, extra ...string) readerRun {
-		return readerRun{name: strings.Join(append([]string{"llm", sub}, extra...), " "),
-			args: func(t *testing.T, cfg, _ string) ([]string, *harness.Provider) {
-				company, entry := harnessCompanyFile(t)
-				return append([]string{"llm", sub, "sub", "-company", company, "-config", cfg},
-					extra...), entry
-			}}
-	}
-	const sink, public = "-print", "-public-url=https://crewlet.example.com"
-	return []readerRun{
-		vendorRun("jira provision", sink, public),
-		vendorRun("jira provision", "-dry-run"),
-		vendorRun("jira provision", sink, public, "-recreate-webhook"),
-		vendorRun("confluence provision", sink, public),
-		vendorRun("confluence provision", "-dry-run"),
-		vendorRun("confluence provision", sink, public, "-recreate-webhooks"),
-		llmRun("list"),
-		llmRun("status"),
-		llmRun("export"),
-		llmRun("export", "-secret-store"),
-		llmRun("doctor", "-no-smoke"),
+// readersOfTheCompany is each `crewlet llm` report: a command that reads the
+// company's stored values, and restores an entry's bundle from them into its
+// credentials directory.
+func readersOfTheCompany() [][]string {
+	return [][]string{
+		{"list"},
+		{"status"},
+		{"export"},
+		{"export", "-secret-store"},
+		{"doctor", "-no-smoke"},
 	}
 }
 
@@ -231,21 +143,21 @@ func readersOfTheCompany() []readerRun {
 // Started alone, a member cannot reach the quorum the fleet's store needs, and
 // beside running peers it would rejoin the cluster for one value, so its
 // command is sent to a running member ([engine.ErrNoFleetStoreHere]). Going on
-// would read every value as unset, the signal a provisioner mints on. So each
-// such run is refused, naming `-api` and this node's Tier A: nothing is printed
-// but the error, no vendor is reached, no broker is started on the store
-// directory, and an llm entry's credentials directory is left as it was.
+// would read every value as unset and report on a sign-in the engine does not
+// use. So each such run is refused, naming `-api` and this node's Tier A: nothing
+// is printed but the error, no broker is started on the store directory, and the
+// entry's credentials directory is left as it was.
 // Mutation: let a reader on, past a store it could not reach, and every row
 // goes red.
 func TestAClusterMemberWithItsEngineStoppedRefusesEveryReaderOfTheCompany(t *testing.T) {
 	t.Parallel()
 	cfg := clusterMemberConfig(t)
 	for _, reader := range readersOfTheCompany() {
-		t.Run(reader.name, func(t *testing.T) {
+		t.Run(strings.Join(reader, " "), func(t *testing.T) {
 			t.Parallel()
-			vendor := untouchedVendor(t)
-			args, entry := reader.args(t, cfg, vendor)
-			out, errs, err := cli(t, args...)
+			company, entry := harnessCompanyFile(t)
+			out, errs, err := cli(t, append([]string{"llm", reader[0], "sub", "-company", company,
+				"-config", cfg}, reader[1:]...)...)
 			if !errors.Is(err, engine.ErrNoFleetStoreHere) {
 				t.Fatalf("err = %v, want the cluster member's refusal\n%s%s", err, out, errs)
 			}
@@ -257,11 +169,8 @@ func TestAClusterMemberWithItsEngineStoppedRefusesEveryReaderOfTheCompany(t *tes
 			if out != "" || errs != "" {
 				t.Errorf("a refused run printed:\n%s%s", out, errs)
 			}
-			if entry != nil {
-				if has, _ := entry.Workspace().HasLogin(t.Context()); has {
-					t.Error("a refused report wrote a login into the entry's " +
-						"credentials directory")
-				}
+			if has, _ := entry.Workspace().HasLogin(t.Context()); has {
+				t.Error("a refused report wrote a login into the entry's credentials directory")
 			}
 		})
 	}
@@ -270,83 +179,37 @@ func TestAClusterMemberWithItsEngineStoppedRefusesEveryReaderOfTheCompany(t *tes
 	}
 }
 
-// A STOPPED NODE READS AND RECORDS THE FLEET'S STORE ITSELF.
+// A STOPPED NODE READS THE FLEET'S STORE ITSELF.
 //
 // With the engine stopped there is no node to go through, and the store is
 // still the fleet's: the command reaches it through this node's own broker
-// ([openFleetStore]). A provisioning run reads what the store holds — a value
-// set while the engine was stopped, as here, or through a running node — and
-// says on its first line which store it reached, and how; its -secret-store
-// sink records into that store, where the engine reads it at its next start.
+// ([openFleetStore]). It reads what the store holds, a value set while the
+// engine was stopped, as here, or through a running node, and says on its first
+// line which store it reached, and how.
 //
 // Mutation: answer a stopped node from anywhere but the fleet's store, and the
-// run finds no token and the record lands nowhere the engine reads.
-func TestAStoppedNodeReadsAndRecordsTheFleetsStoreItself(t *testing.T) {
+// run finds no bundle to restore.
+func TestAStoppedNodeReadsTheFleetsStoreItself(t *testing.T) {
 	t.Parallel()
-	t.Run("the store answers, and the run says how it got there", func(t *testing.T) {
-		t.Parallel()
-		cfg := bootstrapWithKeyring(t, "k1")
-		if _, errs, err := secretsCmd(t, cfg, "set", "JIRA_ORG_TOKEN",
-			"-value", storedOrgToken); err != nil {
-			t.Fatalf("seed: %v (%s)", err, errs)
-		}
-		vendor := newJiraStub(t)
-		out, errs, err := provisionCmd(t, jiraCompanyFile(t, vendor.URL), "-dry-run", "-config", cfg,
-			"-public-url", "https://crewlet.example.com")
-		if err != nil {
-			t.Fatalf("a dry run with the engine stopped: %v\n%s", err, errs)
-		}
-		first, _, _ := strings.Cut(out, "\n")
-		for _, want := range []string{"the fleet's store", "engine is stopped",
-			"1 of the stored values"} {
-			if !strings.Contains(first, want) {
-				t.Errorf("the first line does not say %q: %q", want, first)
-			}
-		}
-		if got := vendor.bearers(); !slices.Equal(got, []string{storedOrgToken}) {
-			t.Errorf("Jira was asked with %q, want the stored token alone:\n%s", got, out)
-		}
-	})
-	t.Run("a -secret-store record lands on the fleet's store", func(t *testing.T) {
-		t.Parallel()
-		cfg := bootstrapWithKeyring(t, "k1")
-		sink, closeRun := secretStoreSink(t, noEnviron, "-config", cfg)
-		if err := sink.Record(t.Context(), "JIRA_TOKEN_SWE", "tok-minted"); err != nil {
-			t.Fatalf("record into the fleet's store: %v", err)
-		}
-		closeRun()
-		if got := fleetRowsOf(t, cfg)["JIRA_TOKEN_SWE"]; got != "tok-minted" {
-			t.Errorf("a -secret-store write with the engine stopped did not land on the "+
-				"fleet's store: %q", got)
-		}
-	})
-}
-
-// secretStoreSink is a `-secret-store` sink opened as a provisioning run opens
-// it, under the store flags given, and the run's release, for a case that
-// reads the store once the run is over ([fleetRowsOf]).
-func secretStoreSink(t *testing.T, environ config.Source, flags ...string) (provision.TokenSink, func()) {
-	t.Helper()
-	fs := flag.NewFlagSet("provision", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	sinks := addSinkFlags(fs)
-	if err := fs.Parse(append([]string{"-secret-store"}, flags...)); err != nil {
-		t.Fatal(err)
+	cfg := bootstrapWithKeyring(t, "k1")
+	if _, errs, err := secretsCmd(t, cfg, "set", "CREWLET_LLM_CLI_SUB_CREDENTIALS",
+		"-value", aBundle(t)); err != nil {
+		t.Fatalf("seed: %v (%s)", err, errs)
 	}
-	if !slices.Contains(flags, "-config") {
-		*sinks.store.bootstrap = filepath.Join(t.TempDir(), "absent.yaml")
-	}
-	companySecrets, err := openCompanyStore(environ, sinks.store,
-		"crewlet jira provision")
+	company, entry := harnessCompanyFile(t)
+	out, errs, err := cli(t, "llm", "list", "-company", company, "-config", cfg)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("llm list with the engine stopped: %v\n%s%s", err, out, errs)
 	}
-	t.Cleanup(companySecrets.Close)
-	sink, err := sinks.open(t.Context(), companySecrets, io.Discard)
-	if err != nil {
-		t.Fatal(err)
+	first, _, _ := strings.Cut(errs, "\n")
+	for _, want := range []string{"the fleet's store", "engine is stopped", "1 of the stored values"} {
+		if !strings.Contains(first, want) {
+			t.Errorf("the first line does not say %q: %q", want, first)
+		}
 	}
-	return sink, companySecrets.Close
+	if has, _ := entry.Workspace().HasLogin(t.Context()); !has {
+		t.Error("the stored bundle was not restored into the entry, which the engine would do")
+	}
 }
 
 // A LOGIN WITH THE ENGINE STOPPED STORES ITS TOKEN ON THE FLEET'S STORE, and
@@ -518,78 +381,33 @@ func TestASecretsUsageErrorIsAnsweredBeforeAnyRoute(t *testing.T) {
 	}
 }
 
-// A PROVISIONING RUN'S CHOICE OF SINK IS ANSWERED AS A MISTAKE IN ITS COMMAND
-// LINE, before any route is decided: on a cluster member whose engine is
-// stopped, where every real provisioning run is refused, a run naming no sink,
-// or two, is told to name exactly one — not to name a running member, which
-// would not fix it — and reaches no vendor.
-//
-// Mutation: check the sink only where it is opened, after the route, and both
-// rows get the cluster member's refusal instead.
-func TestAProvisioningRunsChoiceOfSinkIsAnsweredBeforeAnyRoute(t *testing.T) {
-	t.Parallel()
-	cfg := clusterMemberConfig(t)
-	const public = "-public-url=https://crewlet.example.com"
-	for _, command := range [][]string{
-		{"jira", "provision", public},
-		{"confluence", "provision", public},
-	} {
-		for _, tc := range []struct {
-			name  string
-			sinks []string
-			says  string
-		}{
-			{"no sink", nil, "pass -secret-store, -env-file PATH or -print"},
-			{"two sinks", []string{"-secret-store", "-print"},
-				"name exactly one of -secret-store, -env-file and -print"},
-		} {
-			t.Run(strings.Join(command[:2], " ")+", "+tc.name, func(t *testing.T) {
-				t.Parallel()
-				company := companyAt(t, readerCompanyDoc, untouchedVendor(t))
-				args := append(slices.Clone(command[:2]), company)
-				args = append(append(args, command[2:]...), tc.sinks...)
-				out, errs, err := cli(t, append(args, "-config", cfg)...)
-				if err == nil || errors.Is(err, engine.ErrNoFleetStoreHere) ||
-					!strings.Contains(err.Error(), tc.says) {
-					t.Errorf("err = %v, want %q\n%s%s", err, tc.says, out, errs)
-				}
-				if tc.sinks == nil && !errors.Is(err, provision.ErrNoSink) {
-					t.Errorf("err = %v, want provision.ErrNoSink", err)
-				}
-			})
-		}
-	}
-}
-
 // A RUN ON A NODE WHOSE ENGINE IS UP READS THE FLEET THROUGH IT.
 //
 // The engine holds this node's database for as long as it runs, so the lock
-// routes the whole run through the node's API — a dry run included — and the
-// values come from the fleet's store: the listing, then one batch of exactly
-// the names the command reads that the node lists, under the operator's own
-// token.
+// routes the whole run through the node's API and the values come from the
+// fleet's store: the listing, then one batch of exactly the names the command
+// reads that the node lists, the entry's conventional bundle here, under the
+// operator's own token.
 //
 // Mutation: reach the store directly whatever the lock says, and the run is
 // refused a broker on the directory the engine holds — or, here, reads no
 // value the node holds.
 func TestARunOnARunningNodeReadsTheFleetThroughIt(t *testing.T) {
 	t.Parallel()
-	node := newRevealNode(t, map[string]string{"JIRA_ORG_TOKEN": storedOrgToken,
+	node := newRevealNode(t, map[string]string{"CREWLET_LLM_CLI_SUB_CREDENTIALS": aBundle(t),
 		"UNREAD": "x"})
 	cfg := bootstrapForURL(t, node.server.URL)
 	holdTheStore(t, storePathOf(t, cfg), store.EstateNode)
 
-	vendor := newJiraStub(t)
-	out, errs, err := cli(t, "jira", "provision", jiraCompanyFile(t, vendor.URL), "-dry-run",
-		"-config", cfg, "-public-url", "https://crewlet.example.com")
-	if err != nil {
-		t.Fatalf("a dry run on a running node failed: %v\n%s", err, errs)
+	company, entry := harnessCompanyFile(t)
+	if out, errs, err := cli(t, "llm", "list", "-company", company, "-config", cfg); err != nil {
+		t.Fatalf("llm list on a running node: %v\n%s%s", err, out, errs)
 	}
-	if got := vendor.bearers(); !slices.Equal(got, []string{storedOrgToken}) {
-		t.Errorf("Jira was asked with %q, want the fleet's token alone:\n%s", got, out)
+	if has, _ := entry.Workspace().HasLogin(t.Context()); !has {
+		t.Error("the fleet's bundle was not restored into the entry, which the engine would do")
 	}
 	asked, gets := node.batches()
-	if want := []string{"JIRA_ORG_TOKEN"}; len(asked) != 1 ||
+	if want := []string{"CREWLET_LLM_CLI_SUB_CREDENTIALS"}; len(asked) != 1 ||
 		!slices.Equal(asked[0], want) || len(gets) != 0 {
 		t.Errorf("asked %v and %v, want one batch of %v", asked, gets, want)
 	}
@@ -607,17 +425,17 @@ func TestARunOnARunningNodeReadsTheFleetThroughIt(t *testing.T) {
 // and the refusal are both in the error, with the token a reveal takes — and
 // stopping the engine is NOT offered: it would let the command reach the store
 // itself, but a node taken down to read a value is an outage to save a token.
-// Nothing is printed, and no vendor is asked with a credential that is not there.
+// Nothing is printed.
 func TestARefusedReadThroughTheNodeSaysBothWhyAndWhatItTakes(t *testing.T) {
 	t.Parallel()
-	node := newRevealNode(t, map[string]string{"JIRA_ORG_TOKEN": storedOrgToken})
+	node := newRevealNode(t, map[string]string{"CREWLET_LLM_CLI_SUB_CREDENTIALS": aBundle(t)})
 	node.refuse = http.StatusForbidden
 	cfg := bootstrapForURL(t, node.server.URL)
 	holdTheStore(t, storePathOf(t, cfg), store.EstateNode)
 
-	out, _, err := cliIn(t, tokenEnviron("pat-of-a-person"), "jira", "provision",
-		jiraCompanyFile(t, untouchedVendor(t)), "-dry-run", "-config", cfg,
-		"-public-url", "https://crewlet.example.com")
+	company, _ := harnessCompanyFile(t)
+	out, _, err := cliIn(t, tokenEnviron("pat-of-a-person"), "llm", "list", "-company", company,
+		"-config", cfg)
 	if err == nil {
 		t.Fatalf("a refused reveal resolved anyway:\n%s", out)
 	}
@@ -650,7 +468,7 @@ func TestARunReadingTheCompanysValuesIsToldItsOwnWayPast(t *testing.T) {
 	node := newRevealNode(t, nil)
 	cfg := bootstrapForURL(t, node.server.URL)
 	holdTheStore(t, storePathOf(t, cfg), store.EstateNode)
-	company := jiraCompanyFile(t, untouchedVendor(t))
+	company, _ := harnessCompanyFile(t)
 
 	for _, tc := range []struct {
 		name string
@@ -664,12 +482,12 @@ func TestARunReadingTheCompanysValuesIsToldItsOwnWayPast(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			_, _, err := cliIn(t, noEnviron, append([]string{"jira", "provision",
-				company, "-dry-run"}, tc.args...)...)
+			_, _, err := cliIn(t, noEnviron, append([]string{"llm", "list",
+				"-company", company}, tc.args...)...)
 			if err == nil {
 				t.Fatal("a run with no bearer for the node read its values")
 			}
-			for _, want := range append([]string{"crewlet jira provision", apiTokenEnv,
+			for _, want := range append([]string{"crewlet llm list", apiTokenEnv,
 				"Tier A", "machine token"}, tc.also...) {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("the refusal omits %q: %v", want, err)
@@ -689,54 +507,20 @@ func TestARunReadingTheCompanysValuesIsToldItsOwnWayPast(t *testing.T) {
 	}
 }
 
-// COMMANDS ON A RUNNING NODE DO NOT DIE ON ITS LOCK.
-//
-// `llm list` reads the company's values and so reads them through the node, as
-// every provisioning command does, the entry's conventional bundle among them,
-// in one batch.
-func TestCommandsOnARunningNodeDoNotDieOnItsLock(t *testing.T) {
-	t.Parallel()
-	node := newRevealNode(t, map[string]string{"CREWLET_LLM_CLI_SUB_CREDENTIALS": aBundle(t)})
-	cfg := bootstrapForURL(t, node.server.URL)
-	holdTheStore(t, storePathOf(t, cfg), store.EstateNode)
-
-	company, entry := harnessCompanyFile(t)
-	if out, errs, err := cli(t, "llm", "list", "-company", company, "-config", cfg); err != nil {
-		t.Errorf("llm list on a running node: %v\n%s%s", err, out, errs)
-	}
-	asked, gets := node.batches()
-	if len(asked) != 1 || !slices.Equal(asked[0], []string{"CREWLET_LLM_CLI_SUB_CREDENTIALS"}) ||
-		len(gets) != 0 {
-		t.Fatalf("llm list asked %v and %v, want one batch holding the entry's bundle", asked, gets)
-	}
-	if has, _ := entry.Workspace().HasLogin(t.Context()); !has {
-		t.Error("the fleet's bundle was not restored into the entry, which the engine would do")
-	}
-}
-
 // A SCRATCH NODE IS REFUSED BY THE COMMAND THAT WAS RUN.
 //
 // A node without `data` has no store of the company's to reach — the fleet's
-// is its members' — and the refusal used to name `crewlet secrets` whatever
-// the operator ran, sending somebody running a provisioner off to a command
-// they had not typed.
+// is its members' — and the refusal names what the operator ran rather than
+// `crewlet secrets`, a command they had not typed.
 func TestAScratchStoreIsRefusedByTheCommandThatWasRun(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	cfg := seatsNodeTierA(t, dir)
 	company, _ := harnessCompanyFile(t)
-	for _, args := range [][]string{
-		{"jira", "provision", jiraCompanyFile(t, untouchedVendor(t)), "-dry-run", "-config", cfg},
-		{"llm", "list", "-company", company, "-config", cfg},
-	} {
-		command := "crewlet " + args[0] + " " + args[1]
-		_, _, err := cli(t, args...)
-		if err == nil || !strings.Contains(err.Error(), command) ||
-			!strings.Contains(err.Error(), "store.scratch") ||
-			!strings.Contains(err.Error(), "-api") {
-			t.Errorf("%s: err = %v, want a refusal naming the command, "+
-				"store.scratch and -api", command, err)
-		}
+	_, _, err := cli(t, "llm", "list", "-company", company, "-config", cfg)
+	if err == nil || !strings.Contains(err.Error(), "crewlet llm list") ||
+		!strings.Contains(err.Error(), "store.scratch") || !strings.Contains(err.Error(), "-api") {
+		t.Errorf("err = %v, want a refusal naming the command, store.scratch and -api", err)
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -746,102 +530,6 @@ func TestAScratchStoreIsRefusedByTheCommandThatWasRun(t *testing.T) {
 		if entry.Name() != "config.yaml" {
 			t.Errorf("a refused run left %s behind", entry.Name())
 		}
-	}
-}
-
-// A -secret-store SINK READS BACK THROUGH THE RUN'S ROUTE, AND FROM ITS FIRST
-// BATCH.
-//
-// What a provisioning sink reads back — whether a seat holds a token — is
-// answered from the store the run's reads went through, wherever that is:
-// the fleet's store reached directly with this node's engine stopped, a node
-// named with -api from a machine with or without a Tier A. Held means held and
-// a miss means not held.
-// Through a node the names the run read up front are answered from that batch
-// with no request of their own, a held name it did not read is one name in one
-// more batch, and an unheld one costs nothing — never a GET reveal per seat.
-func TestASecretStoreSinkReadsBackThroughTheRunsRoute(t *testing.T) {
-	t.Parallel()
-	held := map[string]string{"JIRA_TOKEN_SWE": "tok-held", "JIRA_TOKEN_CTO": "tok-cto"}
-	readBack := func(t *testing.T, sink provision.TokenSink) {
-		t.Helper()
-		if value, ok, err := sink.Value(t.Context(), "JIRA_TOKEN_SWE"); err != nil ||
-			!ok || value != "tok-held" {
-			t.Errorf("a held token read back as %q, %v, %v", value, ok, err)
-		}
-		if value, ok, err := sink.Value(t.Context(), "JIRA_TOKEN_NEW"); err != nil || ok {
-			t.Errorf("a token nothing holds read back as %q, %v, %v", value, ok, err)
-		}
-	}
-	t.Run("the fleet's store, reached directly", func(t *testing.T) {
-		t.Parallel()
-		cfg := bootstrapWithKeyring(t, "k1")
-		for name, value := range held {
-			if _, errs, err := secretsCmd(t, cfg, "set", name, "-value", value); err != nil {
-				t.Fatalf("seed: %v (%s)", err, errs)
-			}
-		}
-		sink, _ := secretStoreSink(t, noEnviron, "-config", cfg)
-		readBack(t, sink)
-	})
-	for name, withTierA := range map[string]bool{
-		"a named node, with a Tier A here": true,
-		"a named node, with no Tier A":     false,
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			node := newRevealNode(t, maps.Clone(held))
-			fs := flag.NewFlagSet("provision", flag.ContinueOnError)
-			sinks := addSinkFlags(fs)
-			args := []string{"-secret-store", "-api", node.server.URL}
-			if withTierA {
-				args = append(args, "-config", bootstrapWithKeyring(t, "k1"))
-			}
-			if err := fs.Parse(args); err != nil {
-				t.Fatal(err)
-			}
-			if !withTierA {
-				*sinks.store.bootstrap = filepath.Join(t.TempDir(), "absent.yaml")
-			}
-			companySecrets, err := openCompanyStore(tokenEnviron(cliFixtureToken), sinks.store,
-				"crewlet jira provision")
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(companySecrets.Close)
-			if _, err := companySecrets.resolver(t.Context(),
-				[]string{"JIRA_TOKEN_SWE", "JIRA_TOKEN_NEW"}, io.Discard); err != nil {
-				t.Fatal(err)
-			}
-			sink, err := sinks.open(t.Context(), companySecrets, io.Discard)
-			if err != nil {
-				t.Fatal(err)
-			}
-			readBack(t, sink)
-			if asked, gets := node.batches(); len(asked) != 1 || len(gets) != 0 {
-				t.Errorf("the read-backs asked %v and %v, want them answered from the run's "+
-					"one batch", asked, gets)
-			}
-			if value, ok, err := sink.Value(t.Context(), "JIRA_TOKEN_CTO"); err != nil ||
-				!ok || value != "tok-cto" {
-				t.Errorf("a held token the run did not read read back as %q, %v, %v",
-					value, ok, err)
-			}
-			if asked, gets := node.batches(); len(asked) != 2 ||
-				!slices.Equal(asked[1], []string{"JIRA_TOKEN_CTO"}) || len(gets) != 0 {
-				t.Errorf("a read-back beyond the batch asked %v and %v, want one more batch "+
-					"of that name", asked, gets)
-			}
-			if err := sink.Record(t.Context(), "JIRA_TOKEN_NEW", "tok-minted"); err != nil {
-				t.Fatal(err)
-			}
-			if value, ok, _ := sink.Value(t.Context(), "JIRA_TOKEN_NEW"); !ok || value != "tok-minted" {
-				t.Errorf("a token this run recorded read back as %q, %v", value, ok)
-			}
-			if stored, _ := node.holds("JIRA_TOKEN_NEW"); stored != "tok-minted" {
-				t.Errorf("the record did not reach the named node: %q", stored)
-			}
-		})
 	}
 }
 
@@ -864,27 +552,5 @@ func TestAnEnvironmentOnlyRunDecidesNoRoute(t *testing.T) {
 	}
 	if !strings.Contains(out, "PROVIDER") {
 		t.Errorf("the listing did not print:\n%s", out)
-	}
-}
-
-// A -secret-store RUN THROUGH A RUNNING NODE HAS NOTHING LEFT TO DO, AND ONE
-// WITH THE ENGINE STOPPED STILL DOES.
-//
-// A run through the node re-activates the revision that reads the values it
-// sealed once, at its flush (ADR-0070), so a run through it that said
-// "re-activate the current revision" sent an operator to move the fleet onto
-// one more epoch for nothing. With the engine stopped no node re-activated anything, and a peer
-// running on the same store reads the values only at its next apply.
-func TestASecretStoreRunsNextStepFollowsTheRouteItWrote(t *testing.T) {
-	t.Parallel()
-	node := newRevealNode(t, map[string]string{})
-	through, _ := secretStoreSink(t, tokenEnviron(cliFixtureToken), "-api", node.server.URL)
-	if step := through.NextStep(); !strings.Contains(step, "the node re-activates") ||
-		strings.Contains(step, "/config/reload") {
-		t.Errorf("through a node the next step is %q", step)
-	}
-	stopped, _ := secretStoreSink(t, noEnviron, "-config", bootstrapWithKeyring(t, "k1"))
-	if step := stopped.NextStep(); !strings.Contains(step, "POST /config/reload") {
-		t.Errorf("with the engine stopped the next step is %q", step)
 	}
 }

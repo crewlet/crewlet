@@ -76,17 +76,11 @@ func turnRigs(t *testing.T) map[string]func(t *testing.T) turnRig {
 				}, grows: func() { write(t, main, cut(t, session, 0, 8)) }}
 		},
 		"agy": func(t *testing.T) turnRig {
-			dir, record := t.TempDir(), "agy/1.5.30/hold-transcript.jsonl"
-			f, transcript := hookFlags(t, dir), filepath.Join(dir, "transcript.jsonl")
-			write(t, f.config, "{}")
-			write(t, transcript, cut(t, record, 0, 3))
-			stop := strings.Replace(readFixture(t, "agy/1.5.30/hold-stop.json"), "@TRANSCRIPT@", transcript, 1)
-			task := "d44c3fee-e20f-4880-95a7-df51d2f7a3e6/task-"
-			return turnRig{f: f, first: task + "2", second: task + "4", fire: func(ctx context.Context, ask stopAsk) string {
-				var out bytes.Buffer
-				agyHook(ctx, f, strings.NewReader(stop), &out, io.Discard, hookEnv, ask)
-				return out.String()
-			}, grows: func() { write(t, transcript, cut(t, record, 0, 8)) }}
+			b := newAgyBox(t)
+			b.steps(t, 3)
+			return turnRig{f: b.f, first: agyCommandNo("2"), second: agyCommandNo("4"),
+				fire:  func(ctx context.Context, ask stopAsk) string { return b.fire(ctx, ask, b.stop) },
+				grows: func() { b.steps(t, 8) }}
 		},
 	}
 }
@@ -163,7 +157,7 @@ func TestANoteTakenAtARestOpensATurn(t *testing.T) {
 				}
 				e := &bubbleEngine{answers: []engineAnswer{told(claudeHoldOn)}}
 				claudeHook(t.Context(), b.f, strings.NewReader(claudeStopInputOf("sub")), out, io.Discard,
-					notes.on((&stopRig{}).ask(e)), claudeOthersWait, claudeEndWait)
+					notes.on((&stopRig{}).ask(e)), claudeOthersWait)
 				if !strings.Contains(out.out.String(), "Use the release branch.") || (len(e.all()) != 0) != asked {
 					t.Fatalf("the hook answered %q and reported %d times, want the note, the engine asked: %v",
 						out.out.String(), len(e.all()), asked)
@@ -263,6 +257,22 @@ func TestAReportSaysAnAgeAndNeverTheBoxsClock(t *testing.T) {
 		if got, err := json.Marshal(sentWork(work, opened.Add(after))); err != nil || string(got) != want {
 			t.Errorf("%v on, the work goes out as %s (%v), want %s", after, got, err, want)
 		}
+	}
+}
+
+// A SHELL WHOSE END WAKES A SUB-AGENT IS SENT AS ONE, as a harness's script says it, and
+// any other without a word of it.
+//
+// Mutations: drop it as the script's report is read, or as it is posted.
+func TestAReportSaysWhichShellWakesASubAgent(t *testing.T) {
+	t.Parallel()
+	const work = `[{"id":"a","kind":"shell","name":"make","wakes":true},{"id":"b","kind":"shell","name":"top"}]`
+	var said holdReport
+	if err := json.Unmarshal([]byte(`{"work":`+work+`}`), &said); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := json.Marshal(sentWork(said.Work, time.UnixMilli(1))); err != nil || string(got) != work {
+		t.Errorf("the work goes out as %s (%v), want %s", got, err, work)
 	}
 }
 

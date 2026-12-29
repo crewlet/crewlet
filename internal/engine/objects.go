@@ -69,7 +69,8 @@ type objectStore struct {
 }
 
 // startObjects builds this node's object store over the stores that the fleet's
-// record names, which [OpenBackends] opened, and follows that record from now on.
+// record names, which [OpenBackends] opened, and follows that record from now on,
+// telling the fleet how far it is ([Engine.filesStatus]).
 //
 // THE MODULES' PACKAGES ARE BUILT HERE because the store is where the company
 // keeps them; an engine with none reads its own folder and the registry.
@@ -86,7 +87,9 @@ func (e *Engine) startObjects(ctx context.Context, storePath string) error {
 	if e.backends.Fleet != nil {
 		store.LimitRoom(&storageRoom{records: e.backends.Fleet, now: time.Now, clock: e.FleetTime()})
 	}
-	e.objects = &objectStore{store: store, follows: startRunning(ctx, e.backends.Objects.Run)}
+	e.objects = &objectStore{store: store, follows: startRunning(ctx, func(ctx context.Context) {
+		e.backends.Objects.Run(ctx, e.statusRowsMoved)
+	})}
 	if e.router != nil {
 		e.modules.Rows, e.modules.Objects = e.router.Artifacts(), store
 	}
@@ -327,7 +330,7 @@ func (e *Engine) objectRecords() (collect.References, error) {
 // ([Engine.unseen]): a newer build's log, or tables a newer build migrated
 // this node's copy to, may name objects this build's declarations do not.
 func (e *Engine) newCollector(store *objstore.Store, refs collect.References) (*collect.Collector, error) {
-	return collect.New(collect.Options{Store: store, References: refs, Unseen: e.unseen})
+	return collect.New(collect.Options{Store: store, References: refs, Unseen: e.unseen, Marks: e.backends.Fleet})
 }
 
 // collectorTurn is one turn of the duty: claim it, keep it while whichever
@@ -659,7 +662,11 @@ func (e *Engine) objectsReading(now time.Time, out *statelog.Reading) {
 	out.ObjectsBucketBytes, out.ObjectsBucketMaxBytes = usage.Bytes, usage.MaxBytes
 	email.into(out)
 	systems.into(out)
-	if found := duty.collector.Status().Audit.Found; found != nil {
+	last := duty.collector.Status()
+	if held := last.Collect.Held; held != nil && held.Beside {
+		out.ObjectsBeside = held.Left
+	}
+	if found := last.Audit.Found; found != nil {
 		out.ObjectsMissing = found.Lost()
 	}
 }

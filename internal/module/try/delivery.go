@@ -13,6 +13,7 @@ import (
 	coordmemory "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/module"
+	"github.com/crewlet/crewlet/internal/module/ask"
 	"github.com/crewlet/crewlet/internal/module/deliver"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/org"
@@ -34,6 +35,10 @@ type Delivery struct {
 	// To is the agent whose own address it came to, empty for the company's.
 	To  string
 	Set []string // NAME=VALUE
+
+	// Program is what looks up the rest of an event that the module's program has to, nil for
+	// nothing.
+	Program *Program
 }
 
 // Show writes what the engine makes of r. Its error is one of the file, the arguments or
@@ -82,15 +87,65 @@ func (r Delivery) Show(ctx context.Context, w io.Writer, d *module.Definition) e
 		fmt.Fprintf(w, "%s\n\nIt is none of webhook.events, so it wakes nobody.\n\n%s\n", proven, unshownDelivery(d))
 		return nil
 	}
-	if by := hook.Events[event].Fetch; by != "" {
-		return fmt.Errorf("it is webhook.events[%d], %q, of which the module's program looks up the rest, so its file can't say "+
-			"whom it wakes: run it with %s", event, hook.Events[event].Did, Kit)
+	var up looked
+	if hook.Events[event].Fetch != "" {
+		if r.Program == nil {
+			return fmt.Errorf("it is webhook.events[%d], %q, of which the module's program looks up the rest, so its file can't say "+
+				"whom it wakes: build the program, record what the app answers it, and name the folder with -answers DIR. "+
+				"Or run it with %s", event, hook.Events[event].Did, Kit)
+		}
+		if up, err = set.lookUp(ctx, r.Program, event, recorded); err != nil {
+			return err
+		}
+		doc.Fetched = up.fetched
+	} else if r.Program != nil {
+		return fmt.Errorf("it is webhook.events[%d], %q, of which the program looks nothing up: leave -answers out", event, hook.Events[event].Did)
 	}
-	c, err := newCompany(d, set, agents, order)
+	c, err := newCompany(d, set, agents, order, up)
 	if err != nil {
 		return err
 	}
 	return c.show(ctx, w, event, doc, recorded, proven, r.To)
+}
+
+// looked is what the module's program made of an event that leaves something out.
+type looked struct {
+	fetched any
+	refused string
+	player  *player
+}
+
+// lookUp has the program look up what the event leaves out, as a node does.
+func (s *Settings) lookUp(ctx context.Context, of *Program, event int, d deliver.Delivery) (looked, error) {
+	caller, err := s.caller()
+	if err != nil {
+		return looked{}, err
+	}
+	asker, p, err := s.asker(of, caller, "")
+	if err != nil {
+		return looked{}, err
+	}
+	fetched, err := asker.Fetch(ctx, event, d)
+	if wrong := p.wrong(err); wrong != nil {
+		return looked{}, wrong
+	}
+	if no, refused := errors.AsType[*ask.Refused](err); refused {
+		return looked{refused: no.Said, player: p}, nil
+	}
+	return looked{fetched: fetched, player: p}, err
+}
+
+// write says what was looked up, and how that went.
+func (l looked) write(w io.Writer, set *Settings) {
+	if l.player == nil {
+		return
+	}
+	l.player.writeAsked(w)
+	if l.refused != "" {
+		fmt.Fprintf(w, "It refuses, so the event goes by what the delivery says: %s\n", l.refused)
+	}
+	set.writeUntold(w)
+	fmt.Fprintln(w)
 }
 
 func unshownDelivery(d *module.Definition) string {
@@ -219,9 +274,10 @@ type company struct {
 	prompts notify.Prompts
 	order   []string
 	of      map[string]notify.Account
+	up      looked
 }
 
-func newCompany(d *module.Definition, set *Settings, agents map[string]notify.Account, order []string) (*company, error) {
+func newCompany(d *module.Definition, set *Settings, agents map[string]notify.Account, order []string, up looked) (*company, error) {
 	o := &org.Organization{Name: "try", PeopleApps: map[string]org.PeopleApp{
 		d.Name: {Title: d.Title, IgnoreCase: d.People != nil && d.People.IgnoreCase}}}
 	for _, handle := range order {
@@ -232,14 +288,14 @@ func newCompany(d *module.Definition, set *Settings, agents map[string]notify.Ac
 	parser, prompt, err := notify.NewModule(notify.ModuleOptions{
 		Connection: d.Name, Definition: d, Setting: set.text, Follows: fleet, Counter: fleet, Claims: fleet, Org: o,
 		Fetch: func(context.Context, int, deliver.Delivery) (any, string, error) {
-			return nil, "", errors.New("no program runs here")
+			return up.fetched, up.refused, nil
 		},
 	})
 	if err != nil {
 		return nil, err
 	}
-	c := &company{d: d, set: set, reg: notify.NewRegistry(o, func(string) (string, bool) { return "", false }), parser: parser,
-		prompts: notify.NewPrompts(prompt), order: order, of: agents}
+	c := &company{d: d, set: set, reg: notify.NewRegistry(o), parser: parser,
+		prompts: notify.NewPrompts(prompt), order: order, of: agents, up: up}
 	c.reg.SetAccounts(notify.Accounts{d.Name: agents})
 	return c, nil
 }
@@ -272,6 +328,7 @@ func (c *company) show(ctx context.Context, w io.Writer, event int, doc module.D
 		fmt.Fprintf(w, "  at %s\n", reading.At.UTC().Format(time.RFC3339))
 	}
 	fmt.Fprintf(w, "%s\n\n", proven)
+	c.up.write(w, c.set)
 
 	var message string
 	woken := map[string]bool{}
@@ -323,6 +380,9 @@ func (c *company) show(ctx context.Context, w io.Writer, event int, doc module.D
 		fmt.Fprintf(w, "\nThe agent reads:\n%s\n", message)
 	}
 	fmt.Fprintf(w, "\n%s\n", unshownDelivery(c.d))
+	if c.up.player != nil {
+		c.up.player.writeFiles(w)
+	}
 	return nil
 }
 

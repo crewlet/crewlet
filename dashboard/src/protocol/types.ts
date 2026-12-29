@@ -1777,14 +1777,8 @@ export interface ConfigRole {
   [key: string]: unknown;
 }
 
-/**
- * The accounts a human seat's `contact` has a field for, as `org.HumanContact`
- * names them: an Atlassian account ID.
- */
-export type HumanContactKey = "atlassian_account_id";
-
 /** A human seat's accounts elsewhere. A person with none is reached through the dashboard alone. */
-export type HumanContact = { [K in HumanContactKey]?: string } & {
+export type HumanContact = {
   /** The account at each connection to an installed module, by the connection. */
   accounts?: Record<string, string>;
 };
@@ -2661,6 +2655,19 @@ export interface FleetCompanyAlarm {
 /** One of [OBJECTS_STATES]. */
 export type ObjectsState = (typeof OBJECTS_STATES)[number];
 
+/**
+ * Another company's collector in the place where this company's works, which deletes nothing there
+ * for as long: what it doesn't know may be the other's file.
+ */
+export interface ObjectsHeld {
+  /** When it was last there. */
+  left: string;
+  /** When this company's deletes again, unless it comes back. */
+  until: string;
+  /** Whether both work there now, rather than one after the other. */
+  beside: boolean;
+}
+
 /** One collection pass: what the store held, and what no row named any more. */
 export interface ObjectCollect {
   at: string;
@@ -2671,6 +2678,10 @@ export interface ObjectCollect {
   aged: number;
   deleted: number;
   referenced: number;
+  /** Objects that no row names, which it left there for the sake of `held`. */
+  kept: number;
+  /** Another company's collector that works in the same place; absent where none does. */
+  held?: ObjectsHeld;
   /** Uploads begun more than a day ago and never finished, abandoned. */
   abandoned: number;
   /** Why the pass stopped judging; absent when it ran in full. Its counts stand either way. */
@@ -3299,7 +3310,7 @@ export interface KnowledgeAnswer {
 // Worklet and Doclet
 // ---------------------------------------------------------------------------
 //
-// These are the engine's OWN backends. A company on Jira or Confluence has
+// These are the engine's OWN backends. A company on other apps has
 // none of these questions registered at all, and the screens say so rather
 // than drawing an empty board. Every field here is the Go type's own JSON
 // tag; the wire shape is the `worklet` and `doclet` packages' own types (for
@@ -4742,7 +4753,6 @@ export interface PageDetail {
  */
 export type { LogPosition };
 export type {
-  SetupCaution,
   SetupRequirement,
   SetupRequirementKind,
   SetupSeatState,
@@ -6473,7 +6483,14 @@ export interface SetupRun {
   ended_at?: string;
   findings?: ReconcileFinding[];
   error?: string;
+  /** What `error` comes to in a person's words, where the engine knows. */
+  problem?: string;
   report?: ReconcileStatus;
+  /** Since when each pass of the loop's found the same, where several share this row. */
+  since?: string;
+  /** What started it, and the person who did, where one did. */
+  cause?: "provision" | "check" | "save" | "access" | "loop";
+  by?: string;
 }
 
 export interface SetupListing {
@@ -6527,13 +6544,17 @@ export interface SecretRow {
   /** Whether no reveal answers the value: one stored from Settings › MCP &
    *  tools, which the engine reads for its `${VAR}` and never hands back. */
   write_only: boolean;
+  /** The setup of an integration that this key was made for and nobody has finished: the
+   *  connection it would make, what that is to, and what a person reads for it. Null for a
+   *  key of no such setup, and absent where the node could not read the settings. */
+  made_for?: { connection: string; title: string; name: string } | null;
 }
 
 /**
  * One `${VAR}` the active company document names, and the field that names it.
  *
  * `GET /config/references` answers a list of these. `path` is the operator's
- * own spelling of the field — `roles[0].mcp_env.atlassian.JIRA_API_TOKEN` — so it
+ * own spelling of the field — `roles[0].mcp_env.notes.NOTES_API_TOKEN` — so it
  * is something they can find, and a credential with several readers appears
  * once per reader.
  */
@@ -7421,7 +7442,7 @@ export interface TurnOrigin {
  *  spelling every stored record keeps, and no screen shows it
  *  (`lib/work.ts`'s `WORKLET_ITEM_BACKEND`). */
 export interface TurnWorkItem {
-  backend: "native" | "jira" | (string & {});
+  backend: "native" | (string & {});
   id: string;
   key: string;
   project: string;

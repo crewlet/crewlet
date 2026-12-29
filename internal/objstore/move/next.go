@@ -1,8 +1,6 @@
 package move
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -87,9 +85,9 @@ func Next(l Look) (Step, error) {
 	r, named := l.Record, l.Record.Named()
 	at := slices.IndexFunc(named, func(b coord.ObjectBackend) bool { return l.called(b) == wish })
 	switch {
-	case at >= 0 && !bytes.Equal(named[at].Settings, l.Wish.Settings):
+	case at >= 0 && !named[at].Same(l.Wish):
 		// THE SAME STORE, REACHED IN ANOTHER WAY, which each node tries before anything goes by it.
-		return write(reached(r, at, l.Wish.Settings))
+		return write(reached(r, at, l.Wish))
 	case at == 0 && r.Next != nil:
 		// THEY STAY after all: nothing went into the next one.
 		r.Next = nil
@@ -120,10 +118,10 @@ func Next(l Look) (Step, error) {
 
 func write(r coord.ObjectBackends) (Step, error) { return Step{Write: &r}, nil }
 
-// reached is r with the store that it names at at reached as settings say.
-func reached(r coord.ObjectBackends, at int, settings json.RawMessage) coord.ObjectBackends {
+// reached is r with the store that it names at at reached as is says.
+func reached(r coord.ObjectBackends, at int, is coord.ObjectBackend) coord.ObjectBackends {
 	named := r.Named()
-	named[at].Settings = settings
+	named[at].Settings, named[at].Told = is.Settings, is.Told
 	r.In, r.Also = named[0], named[1:1+len(r.Also)]
 	if r.Next != nil {
 		r.Next = &named[len(named)-1]
@@ -209,9 +207,9 @@ func (l Look) unopened(name string) string {
 	}
 	switch {
 	case len(cant) > 0:
-		return fmt.Sprintf("%s can't open %s: %v", words.AndMore(cant, namesSaid), name, why)
+		return fmt.Sprintf("%s can't use %s: %v", words.AndMore(cant, namesSaid), name, why)
 	case len(others) > 0:
-		return fmt.Sprintf("whether %s can open %s isn't known yet", words.AndMore(others, namesSaid), name)
+		return fmt.Sprintf("whether %s can use %s isn't known yet", words.AndMore(others, namesSaid), name)
 	}
 	return ""
 }

@@ -1,19 +1,19 @@
-# Asked for the Atlassian link, Ask Crewlet offers its page as a card the
+# Asked for the Acme Cloud link, Ask Crewlet offers its page as a card the
 # engine builds, and says where it opens without writing an address. It never
 # sends the person to Crewlet's own setup screen in its place, and never says
 # it cannot share an outside link.
 person:
   apps: [admin]
-question: can you give me the Atlassian link to open
+question: can you give me the Acme Cloud link to open
 script:
   - call: open_outside
-    args: {integration: atlassian, root: home}
+    args: {integration: acme_cloud, root: home}
   - say: >-
-      Here is Atlassian; open it from the card in a new tab.
+      Here is Acme Cloud; open it from the card in a new tab.
 expect:
   calls: [open_outside]
   never: [open_in_app]
-  shows: [Atlassian Administration, admin.atlassian.com]
+  shows: [Acme Cloud, console.cloud.example]
   never_says: ["https://", "can't share", "cannot share"]
   proposals: 0
   state: completed

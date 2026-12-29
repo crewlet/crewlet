@@ -38,7 +38,7 @@ func TestAReplysWriterIsTheSeatTheRegistryNames(t *testing.T) {
 	o.Normalize()
 	nobody := func(string) (string, bool) { return "", false }
 	registry := func(holders ...notify.Holder) *notify.Registry {
-		reg := notify.NewRegistry(o, nobody)
+		reg := notify.NewRegistry(o)
 		reg.ReconcileHumanContacts(o, nobody, notify.StandingOf(holders))
 		return reg
 	}
@@ -134,7 +134,7 @@ func TestASeatAnswersOnlyWhileItsHolderMayAct(t *testing.T) {
 func TestAPersonAndAStrangerInOneThreadAreTwoTurns(t *testing.T) {
 	t.Parallel()
 	o := audienceChart(t)
-	reg := notify.NewRegistry(o, nil)
+	reg := notify.NewRegistry(o)
 	e := &Engine{}
 	e.notify.registry = reg
 	parser, prompt := worklet.NewParser(worklet.ParserOptions{}), worklet.Prompt{}

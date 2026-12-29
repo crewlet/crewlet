@@ -2,11 +2,8 @@ package config
 
 import (
 	"errors"
-	"slices"
 	"strings"
 	"testing"
-
-	"github.com/crewlet/crewlet/internal/org"
 )
 
 // THE FIVE RULES ONLY A WHOLE FILE CAN CHECK.
@@ -93,13 +90,11 @@ units:
 	}
 }
 
-// A BOX ENTRY NAMING NO SERVER IS REFUSED, a vendor's name included.
+// A BOX ENTRY NAMING NO SERVER IS REFUSED, an integration's name included.
 //
 // An executor box is given each listed server the company declares, and an
-// entry naming none gives it nothing but a log line on every launch. A vendor's
-// name is no exception: the engine reads a seat's `mcp_env.jira` without a
-// server, but a box is only ever given a declared one. A server turned off is
-// declared, so listing it stays legal.
+// entry naming none gives it nothing but a log line on every launch. A server
+// turned off is declared, so listing it stays legal.
 //
 // Mutation: skip the sandbox field in the rule, and the first two cases pass
 // validation.
@@ -108,7 +103,7 @@ func TestABoxEntryNamingNoServerIsRefused(t *testing.T) {
 
 	for _, tc := range []struct{ name, entry, path string }{
 		{"a misspelt server", "trakcer", "roles[0].sandbox.mcp.servers[1]"},
-		{"a vendor block's name", org.MCPEnvJira, "roles[0].sandbox.mcp.servers[1]"},
+		{"an integration's name", "ssh", "roles[0].sandbox.mcp.servers[1]"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -543,166 +538,20 @@ roles:
 `)
 }
 
-// A VENDOR BLOCK IS READ WITHOUT ANY SERVER AT ALL, so refusing it would
-// refuse a company that works.
-//
-// # Why this is the case that matters most
-//
-// The rule above is a strictness, and a strictness that is one name too wide
-// refuses documents the engine runs perfectly — which is a worse failure than
-// the silence it was written to end, because it happens at boot, to a
-// configuration somebody already deployed. Three blocks are read by the ENGINE
-// directly rather than through `mcp_servers`: a company whose agents work in Jira
-// through the engine's own tools declares no Jira one.
-func TestTheVendorBlocksTheEngineReadsNeedNoServer(t *testing.T) {
+// SEVERAL SEATS MAY SHARE ONE ADDRESS, as agents whose commits are one bot
+// account's do: nothing finds a seat by it. Mutation: refuse the second.
+func TestSeatsMayShareAnEmail(t *testing.T) {
 	t.Parallel()
-
-	for _, block := range org.EngineReadMCPEnv() {
-		t.Run(block, func(t *testing.T) {
-			t.Parallel()
-			// NO `mcp_servers:` AT ALL, which is the shape the rule has to
-			// admit rather than merely tolerate.
-			doc := "name: Acme\nroles:\n  - {name: CEO, handle: ceo, mcp_env: {" +
-				block + ": {TOKEN: \"${T}\"}}}\n"
-			if _, err := ParseCompany([]byte(doc)); err != nil {
-				t.Fatalf("a seat holding its %s credential with no tool server "+
-					"was refused, and the engine reads that block by name: %v",
-					block, err)
-			}
-		})
-	}
-}
-
-// THE VENDOR TABLE IS THE ONE EVERY READER USES.
-//
-// Each vendor package reads its own block through a constant, and this rule
-// admits a block through [org.EngineReadMCPEnv]. If those come apart, the
-// validator refuses a document the reader would have found a credential in —
-// silently, from the operator's side, because the message says the name is
-// not a server and the name is exactly right.
-//
-// THE ASSERTION IS THE TABLE'S CONTENT rather than the constants' equality,
-// because they are now the same identifiers: what can still drift is a
-// vendor adding a block and not adding it here.
-func TestEveryBlockAVendorReadsIsInTheTable(t *testing.T) {
-	t.Parallel()
-
-	table := org.EngineReadMCPEnv()
-	if !slices.IsSorted(table) {
-		t.Errorf("the table is not sorted: %v — the message it feeds lists it "+
-			"verbatim, and an unsorted list reorders between runs", table)
-	}
-	// EVERY BLOCK A READER IN THIS TREE LOOKS UP. Derived by reading the
-	// callers rather than by copying the table, which is the only direction
-	// that catches an omission: grep `MCPEnv[` across internal/ and every
-	// key is one of these.
-	for _, block := range []string{
-		org.MCPEnvAtlassian, org.MCPEnvConfluence, org.MCPEnvJira,
-	} {
-		if !slices.Contains(table, block) {
-			t.Errorf("%q is read by a vendor package and is not in the table, "+
-				"so a seat holding that credential is refused by a rule that "+
-				"says the name is not a server", block)
-		}
-	}
-	// AND NOTHING ELSE IS IN IT. A block in the table that nothing reads is
-	// a hole in the rule: it admits a key that is as inert as any typo.
-	if len(table) != 3 {
-		t.Errorf("the table holds %d blocks, want the three the engine reads: %v",
-			len(table), table)
-	}
-}
-
-// TWO SEATS SHARING AN EMAIL ARE REFUSED, AND BOTH ARE NAMED.
-func TestTwoSeatsMayNotDeclareOneEmail(t *testing.T) {
-	t.Parallel()
-
-	doc := `
+	mustCompany(t, `
 name: Acme
 roles:
-  - {name: CEO, handle: ceo, email: Ada@example.com}
+  - {name: CEO, handle: ceo, email: bot@example.com}
 units:
   - name: Eng
     id: eng
     roles:
-      - {name: Dev, handle: dev, email: ada@example.com}
-`
-	err := rejects(t, doc, "roles[0].email")
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("want ErrConflict, got %v", err)
-	}
-
-	// REPORTED AT EVERY SEAT THAT HOLDS IT, because an operator fixing this
-	// has to choose which seat keeps the address and a message naming one
-	// of the two tells them nothing about the other.
-	if !strings.Contains(err.Error(), "units[0].roles[0].email") {
-		t.Errorf("the second seat is not reported; got:\n%v", err)
-	}
-	for _, name := range []string{"CEO", "Dev"} {
-		if !strings.Contains(err.Error(), name) {
-			t.Errorf("the message does not name the seat %q; got:\n%v", name, err)
-		}
-	}
-
-	// FOLDED EXACTLY AS THE REGISTRY FOLDS IT. `Ada@` and `ada@` are one
-	// address to the index that drops the second seat, so a rule comparing
-	// them as different values would pass a document the registry then
-	// collapses.
-	if !strings.Contains(err.Error(), "ada@example.com") {
-		t.Errorf("the message must name the folded address; got:\n%v", err)
-	}
-}
-
-// A SUB-ADDRESS IS THE SAME MAILBOX, AND TWO SEATS HOLDING IT COLLIDE.
-//
-// The registry matches a declared address in iam.NormalizeEmail's form, so
-// `ada@` and `ada+ops@` are one key and the second seat is dropped from the
-// index. A rule that folded case alone passed the document; the registry then
-// answered every payload for either address with the first seat.
-func TestTwoSeatsDeclaringOneMailboxThroughATagCollide(t *testing.T) {
-	t.Parallel()
-
-	err := rejects(t, `
-name: Acme
-roles:
-  - {name: CEO, handle: ceo, email: ada@example.com}
-  - {name: Dev, handle: dev, email: Ada+Ops@Example.com}
-`, "roles[1].email")
-	if !errors.Is(err, ErrConflict) {
-		t.Fatalf("want ErrConflict, got %v", err)
-	}
-
-	// A REFERENCE IS COMPARED AS WRITTEN: one variable is one address, and
-	// two different variables are nothing validation can judge.
-	if err := rejects(t, `
-name: Acme
-roles:
-  - {name: CEO, handle: ceo, email: "${ADA_EMAIL}"}
-  - {name: Dev, handle: dev, email: "${ADA_EMAIL}"}
-`, "roles[0].email"); !errors.Is(err, ErrConflict) {
-		t.Fatalf("two seats naming one variable: want ErrConflict, got %v", err)
-	}
-	mustCompany(t, `
-name: Acme
-roles:
-  - {name: CEO, handle: ceo, email: "${ADA_EMAIL}"}
-  - {name: Dev, handle: dev, email: "${ada_email}"}
-`)
-}
-
-// AND TWO SEATS WITH NO EMAIL DO NOT COLLIDE.
-//
-// The rule every duplicate check in this tree follows: an identity that is
-// missing is not a shared one. Without it a company where nobody set an
-// address — the ordinary case — would be refused entirely.
-func TestSeatsWithNoEmailDoNotCollide(t *testing.T) {
-	t.Parallel()
-	mustCompany(t, `
-name: Acme
-roles:
-  - {name: CEO, handle: ceo}
-  - {name: CTO, handle: cto, email: "  "}
-  - {name: Dev, handle: dev}
+      - {name: Dev, handle: dev, email: Bot@example.com}
+      - {name: QA, handle: qa, email: "bot+qa@example.com"}
 `)
 }
 

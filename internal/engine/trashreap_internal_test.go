@@ -41,7 +41,8 @@ units:
 // fleet's report.
 //
 // Mutation: drop the pages source from [Engine.trashSources] and the node arms
-// no reaper and the pass purges nothing.
+// no reaper and the pass purges nothing; have [pagesTrash] ask nothing about the
+// company, and the page of one that left Doclet is purged.
 func TestADataNodeReapsAPageOnlyOnceItsTermHasRunOut(t *testing.T) {
 	t.Parallel()
 	e := newSandboxNode(t, parseCompany(t, trashCompanyDoc))
@@ -67,6 +68,8 @@ func TestADataNodeReapsAPageOnlyOnceItsTermHasRunOut(t *testing.T) {
 		t.Fatalf("trash the page: %v", err)
 	}
 
+	r := fleetReconciler(t, e)
+	tickApplies(t, e, r, activateRevision(t, e, trashCompanyDoc))
 	fleet := coordmemory.NewFleet()
 	reap := func(at time.Time) trashreap.SourceReport {
 		t.Helper()
@@ -82,6 +85,16 @@ func TestADataNodeReapsAPageOnlyOnceItsTermHasRunOut(t *testing.T) {
 	}
 
 	later := time.Now().Add(artifacts.TrashRetention + 2*trashreap.PassInterval)
+	// A COMPANY THAT LEFT DOCLET LOSES NOTHING, though every node goes on holding it.
+	left := activateRevision(t, e, trashCompanyDoc+"knowledge: {backend: none}\n")
+	if _, err := (pagesTrash{store: kb, used: e.fleetUsesDoclet}).TrashedBefore(t.Context(), later, 1); err == nil {
+		t.Error("a node behind the fleet's revision answered which pages to purge")
+	}
+	tickApplies(t, e, r, left)
+	if got := reap(later); got.Purged != 0 || got.Failed != 0 {
+		t.Fatalf("after the company left Doclet a pass past the term reports %+v, want nothing purged", got)
+	}
+	tickApplies(t, e, r, activateRevision(t, e, trashCompanyDoc))
 	if got := reap(later); got.Purged != 1 || got.Failed != 0 {
 		t.Fatalf("a pass past the term reports %+v, want the page purged", got)
 	}
@@ -100,9 +113,9 @@ func TestADataNodeReapsAPageOnlyOnceItsTermHasRunOut(t *testing.T) {
 // answers the named source's report, failing when the pass missed a source the
 // node offers or failed the named one.
 //
-// THE NAMED SOURCE'S FAILURE, NOT THE PASS'S: no activation named these nodes'
-// company, so the assistant's and executor sessions' terms are unknown and
-// their parts fail by design ([Engine.assistantRetention],
+// THE NAMED SOURCE'S FAILURE, NOT THE PASS'S: where no activation named a node's
+// company, the assistant's and executor sessions' terms are unknown and their
+// parts fail by design ([Engine.assistantRetention],
 // [Engine.executorRetention]).
 func reapSource(t *testing.T, e *Engine, fleet trashreap.Reports, at time.Time,
 	source string) trashreap.SourceReport {

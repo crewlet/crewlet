@@ -44,10 +44,15 @@ func (p Paths) HoldSaid() string { return p.WorkDir() + "/hold-said" }
 // HoldBeat names the process beating the agent's turn after a Stop hook's note.
 func (p Paths) HoldBeat() string { return p.WorkDir() + "/hold-beat" }
 
-// HoldEnded is marked by a Stop hook the engine told the run is over: the
-// script then ends a harness that would wait on its work. An empty mark is
-// one still being written (internal/notehelper's markEnded), read as none yet.
+// HoldEnded is marked by what the engine told the run is over, a Stop hook or
+// Copilot's extension: the script then ends a harness that would wait on its
+// work, or stays. An empty mark is one still being written
+// (internal/notehelper's markEnded), read as none yet.
 func (p Paths) HoldEnded() string { return p.WorkDir() + "/hold-ended" }
+
+// overWords is what a hook of the run's refuses a turn or a request with once the run is
+// over, in its harness's own report: they say nothing of how the run went.
+const overWords = "crewlet: the run is over"
 
 // HoldAsking is marked by a Stop hook for as long as it runs, so the script's
 // watch never ends its harness under an ask the engine has not answered
@@ -162,13 +167,3 @@ func (Muse) asksHold() {}
 // asksHold implements [holdAsker]: the Stop hook asks, where the run has a hold
 // route. Its answer reached the model after a 7500 s wait (measured on 1.5.30).
 func (AntigravityCLI) asksHold() {}
-
-// agyTranscriptStart is the part of a run's script, its session settled, that
-// names a continued conversation's transcript and its lines then, an earlier
-// job's, in [Paths.AgyTranscriptStart], so a Stop that asks never lists a step
-// a killed job left `RUNNING`; nothing for a conversation new to the box,
-// whose transcript is all the run's own.
-func agyTranscriptStart(paths Paths) string {
-	return fmt.Sprintf(`rm -f %[1]s; at=%[2]s/transcript.jsonl; if [ -n "$s" ] && [ -f "$at" ]; then printf '%%s\n%%s\n' "$at" "$(wc -l < "$at")" > %[1]s.next && mv -f %[1]s.next %[1]s || :; fi
-`, shellword.Quote(paths.AgyTranscriptStart()), agyTranscriptDir(paths))
-}

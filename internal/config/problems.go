@@ -220,9 +220,6 @@ var problemKinds = []struct {
 	// on one identity, a field on the wrong kind of seat, a schedule and a
 	// unit that has nobody to run it.
 	{"conflict", org.ErrDuplicateHandle},
-	// Two seats on one external account, and two units on one key — the
-	// other two "entities on one identity" this group's comment opens with.
-	{"conflict", org.ErrDuplicateIdentity},
 	{"conflict", org.ErrDuplicateUnit},
 	{"conflict", org.ErrHumanSeatField},
 	// A seat's token ceiling below one token is a number outside what the
@@ -717,6 +714,7 @@ func (c *Company) AdvisoryWarnings() []Warning {
 	}
 	out = append(out, c.peoplelessWarnings()...)
 	out = append(out, c.unreachableWarnings()...)
+	out = append(out, c.unattendedWarnings()...)
 	out = append(out, c.executorWarnings()...)
 	out = append(out, c.emptyFleetWarnings()...)
 	out = append(out, c.budgetWarnings()...)
@@ -905,6 +903,52 @@ func (c *Company) unreachableWarnings() []Warning {
 var unreachableAdvice = says("People with no chat account",
 	"Chat messages to this person reach nobody, because their seat has no chat account. "+
 		"Add one, unless they only use the dashboard.")
+
+// unattendedWarnings is each job of the company's that it gave to a connected app at which
+// none of its agents is on: whoever writes there, or gives it a task, waits for nobody. A
+// company of people alone has none to turn on.
+func (c *Company) unattendedWarnings() []Warning {
+	var out []Warning
+	for _, job := range []struct {
+		app   func() (VendorApp, bool)
+		at    string
+		says  advice
+		means string
+	}{
+		{c.VendorChat, "chat", unattendedChat, "the company talks on %s, and none of its agents is on there, so nobody answers"},
+		{c.VendorTracker, "tracker", unattendedTracker, "the company keeps its tasks in %s, and none of its agents is on there, so no agent takes one up or files one"},
+		{c.VendorKnowledge, "knowledge", unattendedKnowledge, "the company keeps its pages in %s, and none of its agents is on there, so no agent reads or writes one"},
+	} {
+		app, named := job.app()
+		if !named {
+			continue
+		}
+		agents, on := false, false
+		for role := range c.EachRole() {
+			agents = agents || role.Kind != org.KindHuman
+			on = on || role.Kind != org.KindHuman && role.SeatAccessEnabled(app.Name)
+		}
+		if !agents || on {
+			continue
+		}
+		w := job.says.raise(at(field(job.at), "backend"), fmt.Sprintf(job.means+". Turn agents on there: "+
+			"`enabled: true` under `integrations.%s` of each one's seat", app.Title, app.Name))
+		w.Item = app.Title
+		out = append(out, w)
+	}
+	return out
+}
+
+// The jobs of the company's that an app does with no agent on there, which the warning's
+// Item names.
+var (
+	unattendedChat = says("No agent is on in the company's chat",
+		"Nobody answers there until agents are turned on for that app.")
+	unattendedTracker = says("No agent is on where tasks are kept",
+		"No agent takes up a task there, or files one, until agents are turned on for that app.")
+	unattendedKnowledge = says("No agent is on where pages are kept",
+		"No agent reads or writes a page there until agents are turned on for that app.")
+)
 
 // Warnings is everything valid about this bootstrap that its author should
 // still know: printed by `crewlet validate`, and logged by `crewlet run` on

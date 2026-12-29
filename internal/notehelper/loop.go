@@ -64,6 +64,10 @@ type pacing struct {
 	// waitFirst and waitMost bound the pause between two looks for the
 	// thread file, and between two dials of a socket not yet answering.
 	waitFirst, waitMost time.Duration
+	// restMost bounds the looks at a rollout that does not say yet how a turn its
+	// harness says is over ended ([readRun]). It says so within milliseconds (20
+	// measured, Codex 0.180.0): one that has not in two seconds never will.
+	restMost time.Duration
 	// dialBudget bounds the dials of the harness's socket, all told, and as
 	// much again the joins of a thread not yet joinable ([appServer.rejoin]).
 	dialBudget time.Duration
@@ -86,7 +90,7 @@ type pacing struct {
 var defaultPacing = pacing{
 	backoffFirst: time.Second, backoffMost: 30 * time.Second,
 	pollFloor: time.Second, pollBound: 20 * time.Second,
-	waitFirst: 50 * time.Millisecond, waitMost: time.Second,
+	waitFirst: 50 * time.Millisecond, waitMost: time.Second, restMost: 2 * time.Second,
 	dialBudget: 10 * time.Second, callBound: 30 * time.Second,
 }
 

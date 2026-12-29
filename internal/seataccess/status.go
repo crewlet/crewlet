@@ -27,16 +27,19 @@ const (
 	StatusOffAccountKept LaneStatus = "off_account_kept"
 	// StatusOff is a lane that is off with no account.
 	StatusOff LaneStatus = "off"
+	// StatusUnconnected is a lane that is on at an integration that is not
+	// ([Unconnected]), so nobody has access there and no sync gives it.
+	StatusUnconnected LaneStatus = "unconnected"
 	// StatusDeparted is a seat that left the company document whose account
 	// the ledger still records.
 	StatusDeparted LaneStatus = "departed"
 )
 
-// LaneStatuses is every status, in the order a person needs to act on them.
+// LaneStatuses is every status, in the order [StatusOf] looks for them.
 func LaneStatuses() []LaneStatus {
 	return []LaneStatus{
-		StatusDeparted, StatusSyncing, StatusRefused, StatusChangedAtVendor, StatusNeedsYou, StatusNextSync,
-		StatusInSync, StatusOffAccountKept, StatusOff,
+		StatusDeparted, StatusUnconnected, StatusSyncing, StatusRefused, StatusChangedAtVendor, StatusNeedsYou,
+		StatusNextSync, StatusInSync, StatusOffAccountKept, StatusOff,
 	}
 }
 
@@ -44,7 +47,7 @@ func LaneStatuses() []LaneStatus {
 func (s LaneStatus) Valid() bool { return slices.Contains(LaneStatuses(), s) }
 
 // Label is the status in the Agents tab's words, vendor naming who changed a
-// lane at the vendor ("Changed at Jira").
+// lane at the vendor ("Changed at SSH").
 func (s LaneStatus) Label(vendor string) string {
 	switch s {
 	case StatusSyncing:
@@ -63,20 +66,27 @@ func (s LaneStatus) Label(vendor string) string {
 		return "Off, account kept"
 	case StatusOff:
 		return "Off"
+	case StatusUnconnected:
+		// THE WORDS OF A MODULE'S AGENT that waits for the same (its setup's
+		// `seats[].detail`).
+		return "Waiting for " + vendor + " to be connected"
 	case StatusDeparted:
 		return "Agent left"
 	}
 	return string(s)
 }
 
-// StatusOf is one saved lane's status: syncing is a sync of its integration
-// running now, and departed a seat that left the document.
-func StatusOf(la LaneAnswer, syncing, departed bool) LaneStatus {
+// StatusOf is one saved lane's status in answer a, whose integration may be
+// unconnected or have a sync running, and departed a seat that left the document.
+func StatusOf(a Answer, la LaneAnswer, departed bool) LaneStatus {
 	pending := len(la.Plan) > 0
 	switch {
 	case departed:
 		return StatusDeparted
-	case syncing && pending:
+	case a.Unconnected && la.Desired.Enabled:
+		// BEFORE WHAT ITS LAST SYNC LEFT, which says nothing of now.
+		return StatusUnconnected
+	case a.Syncing && pending:
 		return StatusSyncing
 	case la.Sync != nil && la.Sync.Outcome == OutcomeFailed:
 		return StatusRefused
@@ -100,7 +110,7 @@ func StatusOf(la LaneAnswer, syncing, departed bool) LaneStatus {
 func (a *Answer) SetStatuses() {
 	for i, seat := range a.Seats {
 		for lane, la := range seat.Lanes {
-			la.Status = StatusOf(la, a.Syncing, seat.Departed)
+			la.Status = StatusOf(*a, la, seat.Departed)
 			la.StatusLabel = la.Status.Label(a.LaneName(lane))
 			a.Seats[i].Lanes[lane] = la
 		}

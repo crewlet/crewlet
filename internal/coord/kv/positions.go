@@ -161,9 +161,7 @@ func (f *FleetStore) RestorePositions(ctx context.Context, rows map[string]coord
 func positionRow(key string, value []byte, stored coord.Stored[coord.InPositions]) (coord.NodePositions, error) {
 	var row coord.NodePositions
 	if err := json.Unmarshal(value, &row); err != nil {
-		return row, fmt.Errorf("%w: %s: the trim takes a minimum across these rows, so a row "+
-			"skipped here raises that minimum and deletes records a node "+
-			"still needs: %w", coord.ErrPositionsUnreadable, key, err)
+		return row, &coord.UnreadableRow{Node: nodeOf(key), Err: err}
 	}
 	row.StoredAt = stored
 	return row, nil
@@ -194,46 +192,24 @@ func (f *FleetStore) PutHold(ctx context.Context, h coord.TrimHold) error {
 // A DECODE FAILURE IS RAISED: a dropped hold raises the trim floor, deleting
 // records its holder is in the middle of copying.
 //
-// EACH HOLD IS READ AGAIN FROM THE LEADER, after the walk names it: the pass
-// reads a random member, whose live Put the listing trusts, and the trim
-// watches each hold's newest write, so a member's older copy would read as a
-// pin left unrenewed. A handful of holds, one leader read each, once a tick.
+// EACH AT ITS NEWEST WRITE, by whose revision the trim tells a hold renewed from one left
+// standing: the listing is the leader's answer, never a member's older copy.
 func (f *FleetStore) Holds(ctx context.Context) ([]coord.TrimHold, error) {
-	var keys []string
-	if err := f.eachPositionKey(ctx, coord.HoldClass, "the trim holds",
-		func(key string, _ []byte, _ coord.Stored[coord.InPositions]) error {
-			keys = append(keys, key)
+	var out []coord.TrimHold
+	err := f.eachUnder(ctx, f.positions, coord.DocumentFilter(coord.HoldClass), "the trim holds",
+		func(kve jetstream.KeyValueEntry) error {
+			var hold coord.TrimHold
+			if err := json.Unmarshal(kve.Value(), &hold); err != nil {
+				return fmt.Errorf("coord: the trim hold at %s does not "+
+					"decode: a hold skipped here raises the trim floor and "+
+					"deletes records its holder is copying: %w", kve.Key(), err)
+			}
+			hold.Revision = kve.Revision()
+			out = append(out, hold)
 			return nil
-		}); err != nil {
-		return nil, err
-	}
-	if len(keys) == 0 {
-		return nil, nil
-	}
-	read, err := newLeaderReader(f.js, f.positions)
+		})
 	if err != nil {
-		return nil, unavailable("read the trim holds", err)
-	}
-	out := make([]coord.TrimHold, 0, len(keys))
-	for _, key := range keys {
-		kve, readErr := read.live(ctx, key)
-		switch {
-		case errors.Is(readErr, jetstream.ErrKeyNotFound):
-			// RELEASED SINCE THE WALK: what replaces it landed first, and
-			// the trim duty reads it after the holds.
-			continue
-		case readErr != nil:
-			return nil, unavailable("read the trim holds",
-				fmt.Errorf("read %q from the leader: %w", key, readErr))
-		}
-		var hold coord.TrimHold
-		if decodeErr := json.Unmarshal(kve.Value(), &hold); decodeErr != nil {
-			return nil, fmt.Errorf("coord: the trim hold at %s does not "+
-				"decode: a hold skipped here raises the trim floor and "+
-				"deletes records its holder is copying: %w", key, decodeErr)
-		}
-		hold.Revision = kve.Revision()
-		out = append(out, hold)
+		return nil, err
 	}
 	return out, nil
 }
@@ -272,7 +248,7 @@ func (f *FleetStore) PutFloor(ctx context.Context, floor coord.TrimFloor) error 
 
 // Floor reads one domain's published floor: one leader read of its key
 // ([FleetStore.get]), never a listing of the class, which would cost every
-// caller a consumer and a metadata-group proposal.
+// caller an index, a consumer and a pass.
 //
 // A DECODE FAILURE IS RAISED, not read as no floor, and so is a row naming
 // another domain than its key: every surface reports a blocked trim from this
@@ -485,8 +461,8 @@ func (f *FleetStore) PutCaptureStamp(ctx context.Context, r coord.CaptureStampRe
 // filtered at the broker.
 //
 // A DECODE FAILURE IS RAISED, for each class's own reason ([positionRow], [admission],
-// [coord.NodeRemovals]); a capture stamp record skipped here is a node
-// the media gate reads at what it says elsewhere, or not at all.
+// [coord.NodeRemovals]), but for a position row where read asks for those by name; a capture stamp
+// record skipped here is a node the media gate reads at what it says elsewhere, or not at all.
 func (f *FleetStore) NodeRecords(ctx context.Context, read coord.NodeRecordsRead) (coord.NodeRecords, error) {
 	var out coord.NodeRecords
 	filters := make([]string, 0, 5)
@@ -518,6 +494,10 @@ func (f *FleetStore) NodeRecords(ctx context.Context, read coord.NodeRecordsRead
 			switch segments[0] {
 			case coord.PositionClass:
 				row, err := positionRow(key, value, stored)
+				if err != nil && read.Unread {
+					out.Unread = append(out.Unread, coord.NodePositions{NodeID: nodeOf(key), StoredAt: stored})
+					return nil
+				}
 				out.Positions = append(out.Positions, row)
 				return err
 			case coord.ClockClass:

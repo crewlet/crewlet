@@ -273,7 +273,7 @@ describe("what a lead's draft refuses", () => {
           name: "Pat",
           handle: "pat",
           kind: "human",
-          contact: { atlassian_account_id: "acc-pat" },
+          contact: { accounts: { desk: "acc-pat" } },
         },
       },
       {

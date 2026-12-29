@@ -2,7 +2,6 @@ package builtin
 
 import (
 	"context"
-	"maps"
 	"slices"
 	"testing"
 
@@ -127,10 +126,9 @@ func TestEveryGateNamesARowAToolHas(t *testing.T) {
 			t.Errorf("gate %q names no row shape", g)
 		}
 		if !slices.ContainsFunc(filed, func(f struct {
-			tool   string
-			group  Group
-			gate   Gate
-			vendor VendorNeed
+			tool  string
+			group Group
+			gate  Gate
 		}) bool {
 			return f.gate == g
 		}) {
@@ -246,30 +244,5 @@ func TestAHealthGateAdmitsASeatWhoseRoleCarriesTheGrantAndNoOther(t *testing.T) 
 	}
 	if decided == 0 {
 		t.Fatal("no tool is filed under the health gate, so this decided nothing")
-	}
-}
-
-// EVERY BUILT-IN DECLARES THE VENDOR PERMISSION IT NEEDS: a closed table,
-// one declaration per catalogued tool, and one that reaches a vendor says
-// which, on which backend, at which level. A row cannot omit it and compile.
-//
-// Mutation: file another tool as needing a vendor's permission, and the
-// reaching set grows.
-func TestEveryBuiltInDeclaresTheVendorPermissionItNeeds(t *testing.T) {
-	t.Parallel()
-	reaching := map[string]VendorNeed{}
-	for _, tool := range Catalogued() {
-		f, _ := FilingOf(tool)
-		if !f.Vendor.Reaches() {
-			continue
-		}
-		if f.Vendor.Backend == "" || f.Vendor.Lane == "" || f.Vendor.Permission == "" || f.Vendor.Level == "" {
-			t.Errorf("%s reaches %s and does not say on which backend and lane, for what, at which level",
-				tool, f.Vendor.Vendor)
-		}
-		reaching[tool] = f.Vendor
-	}
-	if want := map[string]VendorNeed{SearchKnowledgeTool: searchesConfluence}; !maps.Equal(reaching, want) {
-		t.Errorf("the built-ins reaching a vendor are %v, want %v", reaching, want)
 	}
 }

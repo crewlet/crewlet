@@ -23,14 +23,13 @@ const OpenOutsideTool = "open_outside"
 const PlacesRoute = "GET /setup/integrations/{kind}/places"
 
 // outsideTools is the outside link tool. It names no host, value or query:
-// the integration, the root and the shortcut are of a closed set, this build's
-// and the company's modules', which is only ever matched against the values the
-// places route answers, and the path is held to [outside.CheckPath].
+// the integration, the root and the shortcut are of a closed set, the company's
+// modules', which is only ever matched against the values the places route
+// answers, and the path is held to [outside.CheckPath].
 //
-// ITS SCHEMA LISTS THIS BUILD'S ALONE: it is in every round of a turn, and which
-// modules there are is the company's own. A refusal names those ([OutsideCall]).
+// ITS SCHEMA LISTS NONE OF THEM: it is in every round of a turn, and which
+// modules there are is the company's own. A refusal names them ([OutsideCall]).
 func outsideTools() []Tool {
-	builtIn := outside.BuiltIn()
 	return []Tool{{
 		Name: OpenOutsideTool, Kind: KindOutside, Tier: TierRead, Phrase: "open a vendor's page",
 		Description: "Offer the person a page at an integration's vendor, as a card they open in " +
@@ -38,13 +37,10 @@ func outsideTools() []Tool {
 			"(place), or a root and the page's path under it, never an address. A wrong one is " +
 			"refused with the vendor's own list.",
 		schema: object([]string{"integration"}, map[string]*schema{
-			"integration": knownOf("One of these, or the name of a connection to an installed module.",
-				builtIn.Kinds()...),
-			"place": knownOf("A shortcut: one of these, or a module's own page, which "+PlacesRoute+" lists.",
-				builtIn.PlaceIDs()...),
-			"root": knownOf("Where the path starts, or a module's own page; home takes none.",
-				builtIn.RootIDs()...),
-			"path": text("The page's path under root: settings/variables/actions/new.", outside.MaxPathBytes),
+			"integration": text("The name of a connection, or of an installed module.", nameBytes),
+			"place":       text("A shortcut: one of the module's own pages, which "+PlacesRoute+" lists.", nameBytes),
+			"root":        text("The one of those pages where the path starts.", nameBytes),
+			"path":        text("The page's path under root: settings/variables/actions/new.", outside.MaxPathBytes),
 			"which": text("Which repository, account, app, zone or project, where the company "+
 				"has several.", nameBytes),
 		}),
@@ -67,8 +63,12 @@ func OutsideCall(among outside.Set, a Args) (outside.Vendor, outside.Target, str
 		Path: strings.Trim(strings.TrimSpace(a.String("path")), "/")}
 	v, ok := among.Vendor(kind)
 	if !ok {
-		return outside.Vendor{}, outside.Target{}, "", fmt.Errorf("%w: %q names no vendor's pages; "+
-			"the integrations are %s", ErrInvalidArguments, kind, words.Or(among.Kinds()))
+		others := "no integration the company has names any"
+		if len(among) > 0 {
+			others = "the integrations are " + words.Or(among.Kinds())
+		}
+		return outside.Vendor{}, outside.Target{}, "", fmt.Errorf("%w: %q names no vendor's pages; %s",
+			ErrInvalidArguments, kind, others)
 	}
 	switch {
 	case t.Place != "" && (t.Root != "" || t.Path != ""):
@@ -156,7 +156,7 @@ func BuildOutside(v outside.Vendor, t outside.Target, values outside.Values, whi
 	case held && (errors.Is(err, outside.ErrNotOne) || errors.Is(err, outside.ErrAmbiguous)):
 		return outside.Link{}, "", fmt.Errorf("%w: %w", ErrPick, err)
 	default:
-		home, homeErr := v.Resolve(outside.Target{Root: v.Home().ID}, outside.Merged(v.Values(nil, nil), values))
+		home, homeErr := v.Resolve(outside.Target{Root: v.Home().ID}, outside.Merged(v.Defaults, values))
 		if homeErr != nil {
 			return outside.Link{}, "", homeErr
 		}

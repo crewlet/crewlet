@@ -103,9 +103,6 @@ var trustDoors = map[string]trustDoor{
 	"internal/doclet/search.go:HitLabel": {hosted, []string{
 		"internal/doclet.TestANativeHitIsAColleaguesPageWithNobodyNamed",
 	}},
-	"internal/confluence/search.go:HitLabel": {vendor, []string{
-		"internal/confluence.TestASeatWithItsOwnCredentialSearchesUnscoped",
-	}},
 	"internal/module/connection/knowledge.go:Search": {vendor, []string{
 		"internal/module/connection.TestASearchShowsNoSkillAndNothingOutsideTheScope",
 	}},
@@ -210,6 +207,10 @@ var trustDoors = map[string]trustDoor{
 	// for a run whose checkouts' config did not load.
 	"internal/notehelper/checkoutrepoconfig.go:list": {vendor, []string{
 		"internal/notehelper.TestTheListFencesTheRepositoriesWords",
+	}},
+	// What a Codex run's sub-agent answered, as the turn that hears of it is told.
+	"internal/notehelper/codexhanded.go:words": {vendor, []string{
+		"internal/notehelper.TestAMessageHandsOverWhatEachSubAgentAnswered",
 	}},
 	"internal/gitlet/query/page.go:init": {vendor, []string{
 		"internal/agent/builtin.TestAGitAnswerFitsOneToolAnswer",

@@ -223,6 +223,22 @@ func besideRigOf(t *testing.T, r *routerRig, limit int,
 	with ...func(*routerRig, *sandbox.CoordinatorOptions)) *sandbox.Coordinator {
 
 	t.Helper()
+	coordinator := coordinatorOn(t, r, limit, with...)
+	if err := coordinator.OnStarted(t.Context(), types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
+		t.Fatalf("OnStarted: %v", err)
+	}
+	if count := coordinator.SeatCount("swe"); count.Holding != 1 {
+		t.Fatalf("the seat counts %+v, want run-1 holding it", count)
+	}
+	return coordinator
+}
+
+// coordinatorOn is a coordinator over r's store and engine, which r's engine runs its
+// boxes through from here on, with swe's seat capped at limit. It counts no run yet.
+func coordinatorOn(t *testing.T, r *routerRig, limit int,
+	with ...func(*routerRig, *sandbox.CoordinatorOptions)) *sandbox.Coordinator {
+
+	t.Helper()
 	provider, runner := sandbox.NewFakeProvider(), sandbox.NewFakeRunner("claude-code")
 	runner.TakesNotes = true
 	manager, err := sandbox.NewManager(sandbox.ManagerOptions{
@@ -247,12 +263,6 @@ func besideRigOf(t *testing.T, r *routerRig, limit int,
 	}
 	t.Cleanup(coordinator.Stop)
 	r.e.useSandbox(r.store, coordinator)
-	if err := coordinator.OnStarted(t.Context(), types.ExecutorLaunched{AgentHandle: "swe", TurnID: "run-1"}); err != nil {
-		t.Fatalf("OnStarted: %v", err)
-	}
-	if count := coordinator.SeatCount("swe"); count.Holding != 1 {
-		t.Fatalf("the seat counts %+v, want run-1 holding it", count)
-	}
 	return coordinator
 }
 

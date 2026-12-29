@@ -375,8 +375,9 @@ var classified = map[string]struct {
 		"in a room is its membership rows', never the chart's"},
 	"chatlet.Options.Now": {seamNone, "the clock an authored instant is stamped from"},
 	"chatlet.Options.DefaultPrivate": {seamValue, "the visibility a create that states none " +
-		"resolves to, from the epoch's chat.chatlet.default_private: a room created under a " +
-		"default a revision then flipped is one its creator could have made by stating it"},
+		"resolves to, read live from the epoch's chat.chatlet.default_channel_private: a room " +
+		"created under a default a revision then flipped is one its creator could have made by " +
+		"stating it"},
 
 	"chatlet.ReaderOptions.Log":       {seamNone, "the chat log's read authority"},
 	"chatlet.ReaderOptions.Committed": {seamNone, "the applier's position"},
@@ -394,6 +395,7 @@ var classified = map[string]struct {
 	"search.ChatIndexer.pruneCursor": {seamNone, "how far the index's prune has walked"},
 	"search.ChatIndexer.rebuild":     {seamNone, "whether the index must be built again"},
 	"search.ChatIndexer.scan":        {seamNone, "how many of a word's postings one search reads"},
+	"search.ChatIndexer.uses":        {seamNone, "whether the walk goes on, which no search asks"},
 
 	"search.ChangeIndexer.db":         {seamNone, "the node's own file the index is kept in"},
 	"search.ChangeIndexer.estate":     {seamNone, "the replicated rows the index walks"},

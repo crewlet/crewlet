@@ -1,7 +1,6 @@
 package setup
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"slices"
@@ -37,12 +36,6 @@ type Pass interface {
 	// a fault: something the engine or the third-party app could not do at all,
 	// which is a different fact from anything the findings can express.
 	Run(ctx context.Context, in PassInput) ([]integration.Finding, error)
-
-	// Needs reports the transient third-party app credential this pass requires,
-	// or nil. A credential that can create accounts is asked for on every run and never
-	// stored: it can create accounts, and a permanently held one turns a
-	// one-time grant into a standing power.
-	Needs() *Requirement
 }
 
 // Teardowner is a [Pass] that can also remove what it created.
@@ -82,11 +75,6 @@ type TeardownInput struct {
 	// third-party app with history attached, and deleting one because somebody
 	// pressed Disconnect is not a decision a button gets to make.
 	RemoveSeats bool
-
-	// Operator is the transient third-party app credential, for an
-	// integration whose [Pass.Needs] asks for one. Removing an account
-	// usually needs the same authority creating it did.
-	Operator string
 
 	// By is who asked for the teardown, which a step that writes the
 	// company's own document or store records the write under. A step that only
@@ -134,32 +122,46 @@ type PassInput struct {
 	// implementing plan-without-write; they return with the passes that read
 	// them.
 
-	// Recreate re-registers hooks with a fresh secret. DESTRUCTIVE across
-	// deployments: the previous secret stops working everywhere else this
-	// company runs, so a caller must confirm it deliberately.
-	//
-	// SPELLED BY THE CALLER that set it ([provision.FreshSwitch]) — the
-	// setup route's own body field — and handed to the vendor's pass as
-	// it is, so a refusal of it names the field that caller sent rather
-	// than a command-line flag. Empty is not asked, which is what the
-	// reconcile loop hands every pass.
-	Recreate provision.FreshSwitch
-
-	// Operator is the transient third-party app credential, when the pass needs
-	// one. Never persisted, and never logged.
-	Operator string
-
 	// By is who the run is for: the person who pressed the button, or the
 	// reconcile loop. It is what a credential the run seals is recorded as
 	// sealed by, where the Agents tab says who sealed a seat's key and when.
 	// The sink records the same party on every row it writes; this carries
 	// it to the records the sink cannot see.
 	By iam.Actor
+
+	// Cause is what started the run, which a reader of the runs is told.
+	Cause Cause
+}
+
+// Cause is what started a pass.
+type Cause string
+
+// What starts a pass: a person, by one of four acts, or the reconcile loop.
+const (
+	// CauseProvision is a person's asking for the pass that writes.
+	CauseProvision Cause = "provision"
+	// CauseCheck is a person's Check now.
+	CauseCheck Cause = "check"
+	// CauseSave is a save of the integration's settings or of its agents' access.
+	CauseSave Cause = "save"
+	// CauseAccess is a person's act on one agent's access that saved nothing.
+	CauseAccess Cause = "access"
+	// CauseLoop is the reconcile loop: its clock, or a change it was woken for.
+	CauseLoop Cause = "loop"
+)
+
+// Valid reports whether this build knows c.
+func (c Cause) Valid() bool {
+	switch c {
+	case CauseProvision, CauseCheck, CauseSave, CauseAccess, CauseLoop:
+		return true
+	}
+	return false
 }
 
 // BaseKey is the Tier A key a webhook base was read from, as a pass names it
 // when it had no address to register a delivery path at: key as its caller
-// handed it ([PassInput.WebhookBaseKey], or a vendor's Options field), or the
+// handed it ([PassInput.WebhookBaseKey]), or the
 // key a deployment with NO PUBLIC LISTENER reads when key is empty.
 //
 // EMPTY IS THAT DEPLOYMENT, not a guess: it is what the zero [config.API]
@@ -204,14 +206,33 @@ type Run struct {
 	EndedAt   *time.Time            `json:"ended_at,omitempty"`
 	Findings  []integration.Finding `json:"findings,omitempty"`
 
+	// Since is when the first of the loop's passes that share this row started,
+	// each having found the same; nil where one pass has the row alone.
+	Since *time.Time `json:"since,omitempty"`
+
 	// Error is the fault, if the pass could not run. NEVER the third-party app's
 	// raw message when that message can quote a config value: the caller
 	// maps it before it lands here.
 	Error string `json:"error,omitempty"`
 
+	// Problem is what Error comes to in a person's words, empty where nobody
+	// said that ([integration.Problem]).
+	Problem string `json:"problem,omitempty"`
+
 	// Report is what the findings classify to, so a caller renders the
 	// same phase and actor the reconcile status carries.
 	Report *integration.Report `json:"report,omitempty"`
+
+	// Cause is what started it, and By who did ([iam.Actor.Name]), empty for
+	// the loop's.
+	Cause Cause  `json:"cause,omitempty"`
+	By    string `json:"by,omitempty"`
+}
+
+// foundAsBefore reports whether r ended as before did.
+func (r Run) foundAsBefore(before Run) bool {
+	return r.State == before.State && r.Error == before.Error &&
+		slices.EqualFunc(r.Findings, before.Findings, integration.Finding.Same)
 }
 
 // LeaseTTL is how long one writer may hold a surface before the fleet
@@ -286,7 +307,8 @@ type Runner struct {
 	// the guard: the lease stops two NODES, and this stops two goroutines
 	// on one node racing for it.
 	live map[integration.Kind]string
-	runs map[string]*Run
+	// runs is what this node remembers of each surface, oldest first.
+	runs map[integration.Kind][]Run
 }
 
 // NewRunner builds a runner over the passes this build serves.
@@ -301,7 +323,7 @@ func NewRunner(passes []Pass, duty func(integration.Kind) Duty, now func() time.
 	return &Runner{
 		passes: byKind, duty: duty, now: now,
 		live: map[integration.Kind]string{},
-		runs: map[string]*Run{},
+		runs: map[integration.Kind][]Run{},
 	}
 }
 
@@ -339,14 +361,14 @@ func (r *Runner) Module(kind integration.Kind) string {
 // that of itself, and nothing where it can't be read now.
 func (r *Runner) Ingress(kind integration.Kind) integration.Ingress {
 	if r == nil {
-		return kind.Ingress()
+		return integration.IngressNone
 	}
 	if pass, served := r.pass(kind); served {
 		if of, ok := pass.(interface{ Ingress() integration.Ingress }); ok {
 			return of.Ingress()
 		}
 	}
-	return kind.Ingress()
+	return integration.IngressNone
 }
 
 // Serves reports whether this build can provision a third-party app from the
@@ -357,19 +379,6 @@ func (r *Runner) Serves(kind integration.Kind) bool {
 	}
 	_, ok := r.pass(kind)
 	return ok
-}
-
-// Needs is the transient credential this third-party app's pass asks for, or
-// nil.
-func (r *Runner) Needs(kind integration.Kind) *Requirement {
-	if r == nil {
-		return nil
-	}
-	pass, ok := r.pass(kind)
-	if !ok {
-		return nil
-	}
-	return pass.Needs()
 }
 
 // Execute runs a pass, blocking until it finishes.
@@ -403,9 +412,31 @@ func (r *Runner) Execute(ctx context.Context, kind integration.Kind, in PassInpu
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	run, err := r.run(ctx, pass, in, id)
+	return &run, err
+}
 
-	run := &Run{ID: id, Kind: kind, State: RunRunning, StartedAt: r.now()}
-	r.remember(run)
+// Converge runs the reconcile loop's own pass, remembered beside those a person
+// started: a look right after a save says what is still to be made, and only the
+// loop's pass behind it says that it was. pass is handed over, since the loop
+// also visits a connection the company no longer has. The caller holds the
+// surface, as [Runner.Execute]'s does. A nil runner remembers nothing.
+func (r *Runner) Converge(ctx context.Context, pass Pass, in PassInput, id string) ([]integration.Finding, error) {
+	in.Cause = CauseLoop
+	if r == nil {
+		return pass.Run(ctx, in)
+	}
+	run, err := r.run(ctx, pass, in, id)
+	return run.Findings, err
+}
+
+// run is one pass, remembered from its start.
+func (r *Runner) run(ctx context.Context, pass Pass, in PassInput, id string) (Run, error) {
+	run := Run{ID: id, Kind: pass.Kind(), State: RunRunning, StartedAt: r.now(), Cause: in.Cause}
+	if in.Cause != CauseLoop {
+		run.By = in.By.Name
+	}
+	r.begin(run)
 
 	findings, err := pass.Run(ctx, in)
 	ended := r.now()
@@ -413,13 +444,14 @@ func (r *Runner) Execute(ctx context.Context, kind integration.Kind, in PassInpu
 	run.Findings = findings
 	if err != nil {
 		run.State = RunFailed
-		run.Error = err.Error()
-		return run, err
+		run.Error, run.Problem = err.Error(), integration.Problem(err)
+	} else {
+		run.State = RunDone
+		report := integration.Classify(findings)
+		run.Report = &report
 	}
-	run.State = RunDone
-	report := integration.Classify(findings)
-	run.Report = &report
-	return run, nil
+	r.end(run, run.Cause == CauseLoop && errors.Is(err, integration.ErrNotConfigured))
+	return run, err
 }
 
 // Hold is THE GUARD every writer at one surface passes through.
@@ -522,54 +554,32 @@ func (r *Runner) restsOn(kind integration.Kind) integration.Kind {
 	return ""
 }
 
-// Get is one run by id.
-func (r *Runner) Get(id string) (*Run, bool) {
-	if r == nil {
-		return nil, false
+// Get is one run of a surface by its id.
+func (r *Runner) Get(kind integration.Kind, id string) (Run, bool) {
+	for _, run := range r.Recent(kind) {
+		if run.ID == id {
+			return run, true
+		}
 	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	run, ok := r.runs[id]
-	return run, ok
+	return Run{}, false
 }
 
-// Recent is the passes this node remembers for one surface, newest first.
+// Recent is the passes this node remembers for one surface, newest first: the
+// last [maxRuns], and the one that is running. Nil where there is none.
 //
-// PER NODE AND IT SAYS SO. A run is executed by whichever node held the
-// surface's lease and is remembered in that node's own process, bounded by
-// [maxRuns] — so this is "what did THIS node last do here", not the fleet's
-// history. The fleet's own record is the reconcile State, which carries the
-// conclusion rather than the findings.
-//
-// The reason it exists: `GET /setup/integrations/{kind}/runs/{id}` could
-// answer one pass and nothing could name an id, so the route was reachable
-// only by a caller that had just started a pass itself. An operator opening a
-// Findings tab had no way in at all.
-func (r *Runner) Recent(kind integration.Kind, limit int) []*Run {
+// PER NODE, AND THE ROUTE SAYS SO. A run is remembered in the process of the node
+// that held the surface's lease, so this is what THIS node last did here: on a
+// fleet the loop's passes are in the memory of the node whose loop it is. How the
+// surface stands is the fleet's own record ([integration.State]), never the
+// newest row here.
+func (r *Runner) Recent(kind integration.Kind) []Run {
 	if r == nil {
 		return nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// NIL WHEN THERE IS NOTHING, deliberately: the JSON surface above is
-	// the one place that owes a caller an allocated list, and two places
-	// normalising it is how one of them stops. A nil Runner and a runner
-	// that has executed nothing here answer alike, which is what makes the
-	// handler's own guard the single rule rather than a second one.
-	var out []*Run
-	for _, run := range r.runs {
-		if run.Kind == kind {
-			out = append(out, run)
-		}
-	}
-	// NEWEST FIRST, and the id breaks a tie: map order is not
-	// deterministic, and two passes can start inside one clock tick.
-	slices.SortFunc(out, func(a, b *Run) int {
-		return cmp.Or(b.StartedAt.Compare(a.StartedAt), cmp.Compare(a.ID, b.ID))
-	})
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
-	}
+	out := slices.Clone(r.runs[kind])
+	slices.Reverse(out)
 	return out
 }
 
@@ -597,28 +607,54 @@ func (r *Runner) release(kind integration.Kind) {
 	delete(r.live, kind)
 }
 
-// remember keeps a run readable after it ends.
-//
-// BOUNDED, because a process that never restarts would otherwise keep every
-// run it ever executed. What a caller comes back for is the one it just
-// started, so a short history is the whole requirement.
-const maxRuns = 32
+// maxRuns is how many finished passes of ONE surface a node remembers. Each has
+// its own, so a connection whose passes keep changing pushes out no other's. Ten
+// is more history than a person scrolls, and each may hold every finding it made.
+const maxRuns = 10
 
-func (r *Runner) remember(run *Run) {
+// begin remembers a run that starts. Making room here too bounds the runs of a pass
+// that never came back.
+func (r *Runner) begin(run Run) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if len(r.runs) >= maxRuns {
-		// The oldest by start time, which is deterministic where map
-		// order is not.
-		var oldest *Run
-		for _, candidate := range r.runs {
-			if oldest == nil || candidate.StartedAt.Before(oldest.StartedAt) {
-				oldest = candidate
-			}
-		}
-		if oldest != nil {
-			delete(r.runs, oldest.ID)
-		}
+	r.runs[run.Kind] = append(newest(r.runs[run.Kind]), run)
+}
+
+// end remembers how a run ended, or forgets the loop's look at a surface that is gone.
+//
+// THE LOOP'S PASS THAT FOUND WHAT ITS LAST ONE DID TAKES THAT ONE'S ROW: the loop
+// comes round every few minutes for ever, and ten rows of "nothing outstanding"
+// would push out the pass somebody looks for. The row has the later pass's times,
+// and says since when it has been so: without that, what was made at once reads as
+// made hours later. It keeps the id it had, so a reader who has it open keeps it.
+// What a person started has a row of its own, whatever it found.
+func (r *Runner) end(run Run, forget bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	runs := r.runs[run.Kind]
+	at := slices.IndexFunc(runs, func(one Run) bool { return one.ID == run.ID })
+	if at < 0 {
+		return
 	}
-	r.runs[run.ID] = run
+	if forget {
+		r.runs[run.Kind] = slices.Delete(runs, at, at+1)
+		return
+	}
+	// Its own copy: the caller goes on with the findings it was handed.
+	run.Findings = slices.Clone(run.Findings)
+	if at > 0 && run.Cause == CauseLoop && runs[at-1].Cause == CauseLoop && run.foundAsBefore(runs[at-1]) {
+		run.ID, run.Since = runs[at-1].ID, runs[at-1].Since
+		if run.Since == nil {
+			run.Since = new(runs[at-1].StartedAt)
+		}
+		runs = slices.Delete(runs, at-1, at)
+		at--
+	}
+	runs[at] = run
+	r.runs[run.Kind] = newest(runs)
+}
+
+// newest is the last [maxRuns] of runs.
+func newest(runs []Run) []Run {
+	return slices.Delete(runs, 0, max(0, len(runs)-maxRuns))
 }

@@ -1,11 +1,8 @@
 /**
  * The add or edit wizard as the page it stands in place of. An edit opens on
  * the server as it is saved, read whole before the wizard draws: its entry as
- * the configuration writes it (with its own revision's tag), what it is sent
- * (its answer's `values`), how the engine signs in to it (`resolved.auth`)
- * and the catalogue entry the engine recognises it as, which is what offers a
- * vendor's integration as a sign-in. Without the entry an edit of an
- * integration's server showed no method chosen.
+ * the configuration writes it (with its own revision's tag), how the engine signs in to it (`resolved.auth`)
+ * and the catalogue entry the engine recognises it as.
  */
 
 import { Callout, Skeleton } from "@crewlethq/ui";
@@ -90,7 +87,6 @@ function EditWizard({
       saved={{
         server,
         entity: read.entity,
-        values: answer.values,
         entry: catalogue.data?.curated.find((e) => e.id === server.catalogue) ?? null,
         signIn: answer.resolved?.auth ?? "none",
       }}

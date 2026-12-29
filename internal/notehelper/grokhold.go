@@ -56,6 +56,20 @@ func (w *grokWatch) look(context.Context) ([]heldWork, error) {
 	return work, nil
 }
 
+// short is the look of an ask whose agent has too few steps left for a turn Grok opens
+// ([toldSteps]): every end Grok has yet to tell of, off its log too, is reported untold.
+func (w *grokWatch) short(ctx context.Context) ([]heldWork, error) {
+	work, err := w.look(ctx)
+	for _, piece := range w.notices.ends() {
+		at := slices.IndexFunc(work, func(p heldWork) bool { return p.ID == piece })
+		if at < 0 {
+			at, work = len(work), append(work, heldWork{ID: piece})
+		}
+		work[at].untold = true
+	}
+	return work, err
+}
+
 // asked is the look of an ask, over once Grok has something to tell its agent
 // ([errHookLets]): a piece on the list ended, or a notice waits ([grokNotices]).
 func (w *grokWatch) asked(ctx context.Context) ([]heldWork, error) {

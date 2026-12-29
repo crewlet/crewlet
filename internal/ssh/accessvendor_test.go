@@ -146,8 +146,8 @@ func TestTheSSHReachIsTheRegisteredHosts(t *testing.T) {
 	}
 	empty := company("read")
 	empty.Integrations.SSH.Hosts = nil
-	if r := vendor(t).(seataccess.DocumentReach).Reach(empty, nil, seataccess.LaneSSH); r.Open || len(r.Scope) != 0 {
-		t.Errorf("a company with no host reaches %+v", r)
+	if r := vendor(t).(seataccess.DocumentReach).Reach(empty, nil, seataccess.LaneSSH); len(r) != 0 {
+		t.Errorf("a company with no host reaches %q", r)
 	}
 }
 
