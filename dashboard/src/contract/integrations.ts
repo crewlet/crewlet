@@ -307,7 +307,7 @@ export interface LinkForm {
   address: string;
   shown: string;
   /** Whether it is a change's to a repository, which a room previews. */
-  change?: boolean;
+  change: boolean;
 }
 
 /** An app that a module connects, as links to it are drawn (`queries.LinkApp`). */

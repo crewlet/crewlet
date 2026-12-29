@@ -54,7 +54,11 @@ const PUBLIC_GITHUB: CodeHost = {
     ["{owner}/{name}/pull/{number}", "{repository}#{number}"],
     ["{owner}/{name}/commit/{commit}", "{repository}@{commit}"],
     ["{owner}/{name}", "{repository}"],
-  ].map(([path, shown]) => ({ address: `https://github.com/${path}`, shown: shown! })),
+  ].map(([path, shown]) => ({
+    address: `https://github.com/${path}`,
+    shown: shown!,
+    change: path!.includes("/pull/"),
+  })),
 };
 
 /** The hosts anybody may read, which a company need not have connected. */

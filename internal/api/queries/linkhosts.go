@@ -39,7 +39,7 @@ type LinkApp struct {
 type LinkForm struct {
 	Address string `json:"address"`
 	Shown   string `json:"shown"`
-	Change  bool   `json:"change,omitempty"`
+	Change  bool   `json:"change"`
 }
 
 // linkHosts answers where the company's own apps live in a browser: the base
