@@ -1732,6 +1732,9 @@ export function SetupForm({
    * because the form shows that default as the field's answer and the
    * engine checks against exactly that value when the box is blank, so the
    * person can see what the test will use.
+   *
+   * AN OPTIONAL FIELD IS NEVER NEEDED, the checked one included: left out, it is
+   * tested as left out. A stored optional key still is, for the reason above.
    */
   function missingFor(section: SetupSection, r: SetupRequirement): string[] {
     const own = ownBy.get(sectionKey(section)) ?? [];
@@ -1744,7 +1747,8 @@ export function SetupForm({
         // A KEY CREWLET MADE has no box to type in, and the engine reads it from
         // the store, so it counts once it is held.
         if (other.kind === "secret" && other.mintable) return !other.present;
-        return other.kind === "secret" || defaultOf(section, other.field).trim() === "";
+        if (other.kind === "secret") return other.required || other.present;
+        return other.required && defaultOf(section, other.field).trim() === "";
       })
       .map((other) => other.label);
   }
@@ -1753,17 +1757,18 @@ export function SetupForm({
    * Check one typed credential at the app WITHOUT STORING IT
    * (`POST /setup/integrations/{kind}/verify`), with the section's other typed
    * values beside it, since a key is checked against the site or region the
-   * form names. The engine reads anything not typed from what is stored.
+   * form names. The engine reads anything not sent from what is stored.
    */
   async function check(section: SetupSection, r: SetupRequirement): Promise<void> {
     const key = valueKey(section, r);
     const value = (values[key] ?? "").trim();
-    if (value === "") return;
+    if (missingFor(section, r).length > 0) return;
     const typed: Record<string, string> = {};
     for (const other of ownBy.get(sectionKey(section)) ?? []) {
       if (other.field === r.field) continue;
       const v = (values[valueKey(section, other)] ?? "").trim();
-      if (v !== "") typed[other.field] = v;
+      // AN EMPTIED BOX IS SENT EMPTY, or the engine reads what is stored for it.
+      if (v !== "" || (other.kind !== "secret" && other.value)) typed[other.field] = v;
     }
     const mine = Symbol(key);
     const wanted = () => checking.current.get(key) === mine;

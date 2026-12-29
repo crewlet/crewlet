@@ -2858,7 +2858,7 @@ A `secret`'s **credential** is never echoed. Its `value` carries the field's `${
 
 `asked_when` gates a field on another's answer: `{"field", "in"}`, asked only while that field holds one of the values in `in` (or its `default` is one, where it holds nothing), and never behind a field that isn't asked for itself. A form hides it until then and nothing waits for it. `example` is a value as the vendor writes one, which an empty box shows. A choice may carry `with`, what else choosing it settles by name: `{field.name}` in the form's words reads that for the choice the field holds.
 
-`check_with`, on a `checkable` field only, names the other fields of the same list that one check is made with, for a vendor that accepts or refuses several values together. A form offers one Test control after that field, enabled once it and every named field holds a value (a minted key once it is held), and sends them in one request. A credential named there is not `checkable` on its own, and its `check_note` says where it is tested. Absent, a field is checked on its own.
+`check_with`, on a `checkable` field only, names the other fields of the same list that one check is made with, for a vendor that accepts or refuses several values together. A form offers one Test control after that field, enabled once it and every named field holds a value (a minted key once it is held, and an optional answer, that one's own included, without any), and sends them in one request. A credential named there is not `checkable` on its own, and its `check_note` says where it is tested. Absent, a field is checked on its own.
 
 #### An installed module's connection
 
@@ -2958,11 +2958,11 @@ curl -X POST https://engine.example.com/setup/integrations/acme_tracker/verify \
 | Field | Meaning |
 |---|---|
 | `field` | The requirement to check, by its `field`. It must be `checkable`, or carry a `check_note` |
-| `value` | What was typed, or a whole `${NAME}` naming a stored secret |
+| `value` | What was typed, or a whole `${NAME}` naming a stored secret. Empty where the field is optional and left out, which is then what is tested |
 | `seat` | The seat a per-seat credential belongs to, such as an agent's own at a connected module |
-| `values` | The other fields typed in the same form, by `field`. Each may be a whole `${NAME}` too |
+| `values` | The other fields typed in the same form, by `field`. Each may be a whole `${NAME}` too, and one sent empty is one that was emptied, but for a secret |
 
-**Every field the person did not type is read as a submission would read it**: what the company document holds for it (a whole `${VAR}` resolved through this node's chain), else the field's `default`. So a key changed on a working integration is checked against the instance and account already in force.
+**Every field that is not sent is read as a submission would read it**: what the company document holds for it (a whole `${VAR}` resolved through this node's chain), else the field's `default`. So a key changed on a working integration is checked against the instance and account already in force.
 
 Answers `200 {"outcome", "summary", "facts", "warnings", "said"}`, the shape every credential check answers in. None of it repeats the checked value.
 
@@ -2983,7 +2983,7 @@ Answers `200 {"outcome", "summary", "facts", "warnings", "said"}`, the shape eve
 
 What a connection's check calls is its module's to say.
 
-Refusals: `400 invalid_body` for an unknown key; `400 invalid_input` when `field` is not a requirement of that surface (or seat) or is neither `checkable` nor carries a `check_note` (one another field is checked with names that field), when `value` is empty, when a key in `values` is not a field of the surface, when a `${NAME}` names no stored secret ("There is no secret NAME."), when a typed value is one its field refuses as a save would (whitespace or an invisible character inside a credential, a space inside an address or identifier, a character outside the vendor's alphabet where the field declares one), with `field` and `path` and before any vendor is asked, and when the check cannot be made from what was given (a site address, an organization id), each with a sentence saying what is missing; `404 unknown_kind`; `404 invalid_input` for a seat that takes no per-seat setup; `409 no_active_revision`; `409` under one of the five codes for a revision this node [cannot open](#a-revision-this-node-cannot-open-is-refused-whichever-route-reads-it).
+Refusals: `400 invalid_body` for an unknown key; `400 invalid_input` when `field` is not a requirement of that surface (or seat) or is neither `checkable` nor carries a `check_note` (one another field is checked with names that field), when `value` is empty and the field is required or a secret that is stored, when a key in `values` is not a field of the surface, when a `${NAME}` names no stored secret ("There is no secret NAME."), when a typed value is one its field refuses as a save would (whitespace or an invisible character inside a credential, a space inside an address or identifier, a character outside the vendor's alphabet where the field declares one), with `field` and `path` and before any vendor is asked, and when the check cannot be made from what was given (a site address, an organization id), each with a sentence saying what is missing; `404 unknown_kind`; `404 invalid_input` for a seat that takes no per-seat setup; `409 no_active_revision`; `409` under one of the five codes for a revision this node [cannot open](#a-revision-this-node-cannot-open-is-refused-whichever-route-reads-it).
 
 `503 module_not_ready` is a [module's program](../getting-started/configuration.md#a-modules-program) that has not begun on the node that answers: the node is still compiling it, or is busy with what others asked, which `reason` says. Nothing was asked of the vendor and nothing typed is wrong. It comes after two seconds at the most, with a `Retry-After`, and moves that program to the front of what the node compiles. The dashboard asks again until the program is ready. A save that is judged first (`/inputs`, with nothing stored) and `/draw` answer the same.
 
