@@ -74,6 +74,8 @@ type DownNode struct {
 	asked, left said
 	// changing is had while a change of its settings is judged and made.
 	changing orderTurn
+	// unread is whether it has said that its removal can't be read.
+	unread bool
 
 	mu sync.Mutex
 	// fleet is nil while nothing reaches it, and unreached is why, where that is known. Only the
@@ -94,6 +96,7 @@ type fleetReached struct {
 	records interface {
 		coord.NodesAwayRecords
 		coord.StoreClocks
+		NodeRemoval(ctx context.Context, node string) (coord.NodeRemoval, bool, error)
 	}
 	// live is every node that a process holds the presence of, with the lease it does that by.
 	live func(context.Context) (map[string]coord.Lease, error)
@@ -514,7 +517,41 @@ func (n *DownNode) beat(ctx context.Context) error {
 	if errors.Is(err, errAnswered) {
 		n.fleet.takeNone(ctx)
 	}
+	if err == nil && n.Stays() == nil {
+		n.heedsRemoval(ctx)
+	}
 	return err
+}
+
+// heedsRemoval has this node stay down from here on where somebody removed it, as if they had had it
+// stopped. ITS ENGINE ASKS FOR THAT ONLY ONCE IT REACHES THE OTHERS ([asksToJoin]): one that fails before
+// it does would be tried for ever, and none of them could go while it is to come back.
+func (n *DownNode) heedsRemoval(ctx context.Context) {
+	removed := n.staysOut(ctx)
+	if removed == nil {
+		return
+	}
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	order := removalOrder(*removed, NodeStop)
+	if says, err := n.does(ctx, order); err == nil { // Else its engine is about to start, and asks that itself.
+		n.logOrdered(ctx, order, nil, says, n.id)
+	}
+}
+
+// staysOut is this node's removal where it is to stay out of the fleet, nil where it isn't, and where that
+// can't be read: whatever stands in for its engine next asks again.
+func (n *DownNode) staysOut(ctx context.Context) *coord.NodeRemoval {
+	is, _, err := n.fleet.records.NodeRemoval(ctx, n.id)
+	if err != nil && !n.unread {
+		n.unread = true
+		log.WarnContext(ctx, "node_removal_unread", "node", n.id, "error", err.Error(),
+			"detail", "whether somebody removed this node couldn't be read, so its engine is tried again as if nobody had")
+	}
+	if err != nil || !is.StaysOut {
+		return nil
+	}
+	return &is
 }
 
 // takeOrders has the fleet pass this node its orders, over the way to it there is now.
@@ -624,10 +661,16 @@ func (n *DownNode) lastWord(followed bool) func(coord.NodeAway, fleettime.Clock)
 }
 
 // TellOnce has the record say that this node's engine failed and is started again by what runs
-// the node.
+// the node. One that somebody removed owes nobody that, however often it is.
 func (n *DownNode) TellOnce(ctx context.Context) error {
 	defer n.letGo(ctx, nil)
-	err := n.tell(ctx, tellOnceWait, func(ctx context.Context) error { return n.say(ctx, n.startsAgain) })
+	err := n.tell(ctx, tellOnceWait, func(ctx context.Context) error {
+		word := n.startsAgain
+		if n.staysOut(ctx) != nil {
+			word = func(coord.NodeAway, fleettime.Clock) *coord.NodeAway { return nil }
+		}
+		return n.say(ctx, word)
+	})
 	if errors.Is(err, jetstream.ErrNoFleet) {
 		return nil
 	}

@@ -59,6 +59,8 @@ type awayKept struct {
 	// stopped is a node that was stopped by what runs it, which owes no return
 	// whatever it was ordered.
 	stopped bool
+	// roles is what the node does, as each of its entries says it.
+	roles string
 	// owed is until when the process before this one was to be back.
 	owed fleettime.Deadline
 
@@ -341,10 +343,10 @@ func (a *awayKept) claim(ctx context.Context, entry coord.NodeAway, holds awayHo
 	return err
 }
 
-// renewed is entry as it is written now: standing for another ttl, and naming the work
-// a drain still waits for, or how long its engine has been starting.
+// renewed is entry as it is written now: standing for another ttl, and naming what the node
+// does, and the work a drain still waits for, or how long its engine has been starting.
 func (a *awayKept) renewed(entry coord.NodeAway, now fleettime.Clock) coord.NodeAway {
-	entry.Until, entry.InFlight = now.DeadlineIn(a.ttl), 0
+	entry.Until, entry.Roles, entry.InFlight = now.DeadlineIn(a.ttl), a.roles, 0
 	switch entry.State {
 	case coord.AwayDraining:
 		entry.InFlight = a.atWork()
@@ -518,6 +520,7 @@ func writeAway(ctx context.Context, records coord.NodesAwayRecords, clock func()
 func (e *Engine) answerForNode(ctx context.Context) error {
 	e.away = newAwayKept(e.id, e.incarnation, e.backends.Fleet, e.FleetTime, e.leaseTTL,
 		func() int { return e.node.Unfinished() }, e.HoldsPresence)
+	e.away.roles = e.profile.Roles.String()
 	ran, err := e.starts.HasRun()
 	if err != nil {
 		log.WarnContext(ctx, "start_history_unread", "error", err.Error(),

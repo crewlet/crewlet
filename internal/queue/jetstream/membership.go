@@ -160,6 +160,19 @@ func (g MetaGroup) Counts(peer string) bool {
 	return slices.ContainsFunc(g.Peers, func(p MetaPeer) bool { return p.Peer == peer })
 }
 
+// DecidesWithout reports whether the group could still decide anything with the voter of this peer id gone: more than half of what it counts
+// has to run for that, and it goes on counting that one until it has decided not to. One that it doesn't count changes nothing. besides are
+// others that nobody is to go by, since each may be about to go too.
+func (g MetaGroup) DecidesWithout(peer string, besides ...string) bool {
+	run := 0
+	for _, p := range g.Peers {
+		if p.Peer != peer && !p.Offline && !slices.Contains(besides, p.Peer) {
+			run++
+		}
+	}
+	return !g.Counts(peer) || run > len(g.Peers)/2
+}
+
 // MetaGroup reads the metadata group as this member's broker sees it.
 //
 // IN PROCESS, from the server's own monitoring, not over a request: it is the

@@ -582,6 +582,10 @@ type NodeGate struct {
 	seen         func(ctx context.Context, nodeID string) (statelog.NodeSeen, error)
 	readmissible func(ctx context.Context, nodeID string) error
 
+	// staysOut is whether somebody removed a node ([Engine.staysOut]), which then takes having it back, and not only
+	// being counted again.
+	staysOut func(ctx context.Context, nodeID string) error
+
 	// publishing refuses a gesture on a node whose mode appends nothing
 	// ([ErrNotPublishing]) — asked FIRST, before anything is judged, since
 	// no judgement could make the write allowed.
@@ -680,11 +684,12 @@ func domainOpID(gesture string, readmit bool, domain, node string) string {
 // its [registration.NewGate]): an eviction would otherwise lift every pin but
 // that one. BUILT ONCE: a data node runs every log in the register from boot,
 // and none starts or stops while it runs.
-func newNodeGate(s *stateLog,
-	seen func(ctx context.Context, nodeID string) (statelog.NodeSeen, error)) (*NodeGate, error) {
+func newNodeGate(s *stateLog, seen func(ctx context.Context, nodeID string) (statelog.NodeSeen, error),
+	staysOut func(ctx context.Context, nodeID string) error) (*NodeGate, error) {
 
 	g := &NodeGate{
 		seen:         seen,
+		staysOut:     staysOut,
 		readmissible: s.Readmissible,
 		publishing:   s.appends,
 	}
@@ -786,6 +791,9 @@ func (g *NodeGate) Readmit(ctx context.Context, req GateRequest) (GateResult, er
 	}
 	judge, cancel := context.WithTimeout(ctx, g.budgets.orDefault().judge)
 	defer cancel()
+	if err := g.staysOut(judge, req.Node); err != nil {
+		return GateResult{}, fmt.Errorf("engine: readmit node %s: %w", req.Node, err)
+	}
 	if err := g.readmissible(judge, req.Node); err != nil {
 		return GateResult{}, fmt.Errorf("engine: readmit node %s: %w", req.Node, err)
 	}

@@ -50,15 +50,13 @@ func runRetention(environ config.Source, args []string, stdout, stderr io.Writer
 		return retentionGate(environ, rest, stdout, stderr, true)
 	case "readmit":
 		return retentionGate(environ, rest, stdout, stderr, false)
-	case "retire":
-		return retentionRetire(environ, rest, stdout, stderr)
 	case "reanchor":
 		return retentionReanchor(environ, rest, stdout, stderr)
 	case "verify":
 		return retentionVerify(rest, stdout, stderr)
 	case "", "help":
 		fmt.Fprintln(stderr, "usage: crewlet retention "+
-			"status|snapshots|ack|evict|readmit|retire|reanchor|verify "+
+			"status|snapshots|ack|evict|readmit|reanchor|verify "+
 			"[<config.yaml>] [-api URL]")
 		return flag.ErrHelp
 	default:
@@ -985,32 +983,6 @@ func retentionGate(environ config.Source, args []string, stdout, stderr io.Write
 		fmt.Fprintf(stdout, "  %s trim floor %s → %s\n", d.domain, d.floor, after)
 	}
 	return nil
-}
-
-// retentionRetire is `crewlet retention retire`: a node id gone for good, for
-// which nothing waits from then on (the node's own running again voids it).
-// Fleet-wide, so it names no log.
-func retentionRetire(environ config.Source, args []string, stdout, stderr io.Writer) error {
-	node, rest := splitSubject(args)
-	var confirm *string
-	client, err := nodeClientFor(environ, rest, "retention retire", stderr, func(fs *flag.FlagSet) {
-		confirm = fs.String("confirm", "", "repeat the node id")
-	})
-	if err != nil {
-		return err
-	}
-	if node == "" || *confirm != node {
-		fmt.Fprintln(stderr, "usage: crewlet retention retire <node-id> -confirm <node-id>")
-		return errors.New("retiring a node asserts that no process will run under its id again. " +
-			"Repeat the node id")
-	}
-	path := "/worklet/retention/retire?" + url.Values{"node": {node}, "confirm": {node}}.Encode()
-	if err = client.post(context.Background(), path, nil); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(stdout, "%s is retired: nothing waits for what it can read. If it runs again under "+
-		"its id, it counts again.\n", node)
-	return err
 }
 
 // gateAnswer is the gate routes' answer as this command reads it — a shape of

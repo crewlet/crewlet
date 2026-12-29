@@ -27,6 +27,11 @@ const (
 	// a broker that was away or a file somebody was still editing, has passed by then. Held to
 	// that schedule by a test (internal/engineparent).
 	NodeStartTries = 6
+
+	// NodeRemovalGrace is how long a node's removal may wait for something before somebody has to see to it: half an
+	// hour, as long as a setting of the fleet may ([FleetSettingAlarmAfter]). What it waits for is most often another
+	// server that restarts, which is back long before.
+	NodeRemovalGrace = FleetSettingAlarmAfter
 )
 
 // NodeCondition is what the company's stores say of one node that should run and whose engine
@@ -108,4 +113,28 @@ func (n NodeCondition) failingSaid() (string, time.Time) {
 	}
 	return fmt.Sprintf("%s's engine has been starting for %s, and the rejoin window is %s", n.Node,
 		spoken(n.Trying), spoken(n.StartWithin)), n.Since
+}
+
+// NodeRemovalCondition is what the fleet's record says of one node that somebody removed, or took back where Returns.
+type NodeRemovalCondition struct {
+	// Node is its id.
+	Node    string
+	Returns bool
+
+	// Waits is what somebody has to see to first, and For how long it has been that, at the least. Since is when it
+	// began to, shown and never judged.
+	Waits string
+	For   time.Duration
+	Since time.Time
+}
+
+// waits reports whether it has waited for longer than what ends by itself.
+func (n NodeRemovalCondition) waits() bool { return n.Waits != "" && n.For >= NodeRemovalGrace }
+
+// said is it in the alarm's sentence.
+func (n NodeRemovalCondition) said() string {
+	if n.Returns {
+		return fmt.Sprintf("%s was taken back, and has come no further for %s: %s", n.Node, spoken(n.For), n.Waits)
+	}
+	return fmt.Sprintf("%s was removed, and that has come no further for %s: %s", n.Node, spoken(n.For), n.Waits)
 }

@@ -30,7 +30,7 @@ func TestEveryNodeRecordsItsCaptureStampBeforeItClaimsPresence(t *testing.T) {
 	if err := e.Start(t.Context()); err != nil {
 		t.Fatalf("start: %v", err)
 	}
-	nodes, err := e.Backends().Fleet.NodeRecords(t.Context())
+	nodes, err := e.Backends().Fleet.NodeRecords(t.Context(), coord.NodeRecordsRead{CaptureStamps: true})
 	got := nodes.CaptureStamps
 	if err != nil || len(got) != 1 || got[0].CaptureStampVersion != sandbox.CaptureStampVersion {
 		t.Errorf("the started node's records read %+v, %v, want its own at this build's %d", got, err,
@@ -116,7 +116,7 @@ func startsOnceItsStampIsAnswered(t *testing.T, unanswered error) {
 	if err := e.Start(t.Context()); err != nil {
 		t.Fatalf("a start whose capture stamp's first write was not answered = %v, want it asked again", err)
 	}
-	nodes, err := e.Backends().Fleet.NodeRecords(t.Context())
+	nodes, err := e.Backends().Fleet.NodeRecords(t.Context(), coord.NodeRecordsRead{CaptureStamps: true})
 	got := nodes.CaptureStamps
 	if err != nil || len(got) != 1 || got[0].CaptureStampVersion != sandbox.CaptureStampVersion {
 		t.Errorf("the started node's records read %+v, %v, want its own at this build's %d", got, err,
@@ -167,7 +167,7 @@ func TestAStopDuringTheCaptureStampsWriteEndsTheStartAsAStop(t *testing.T) {
 	if err := e.Start(start); err != nil {
 		t.Fatalf("a start stopped during its capture stamp's write = %v, want it ended as a stop", err)
 	}
-	nodes, err := e.Backends().Fleet.NodeRecords(t.Context())
+	nodes, err := e.Backends().Fleet.NodeRecords(t.Context(), coord.NodeRecordsRead{CaptureStamps: true})
 	got := nodes.CaptureStamps
 	if err != nil || len(got) != 1 || got[0].CaptureStampVersion != sandbox.CaptureStampVersion {
 		t.Errorf("the stopped start's records read %+v, %v, want its own at this build's %d", got, err,

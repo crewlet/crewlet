@@ -784,7 +784,7 @@ It is also a term of every data node's **startup probe** in a fleet of more than
 
 ## Eviction
 
-An absent node pins the `applied` term for ever: its position never advances, so nothing above it can be deleted. That is deliberate (a node coming back needs those records); eviction is the operator's gesture for a node that is not. The alarm `node_gone` names one that has said nothing [for ten minutes](fleet.md#a-node-that-should-run-and-doesnt).
+An absent node pins the `applied` term for ever: its position never advances, so nothing above it can be deleted. That is deliberate (a node coming back needs those records); an eviction ends it for a node that is not. [Removing a node](fleet.md#removing-a-node) makes it last of all, so make it by itself only where you are asked to, as in [re-anchoring a log](#re-anchoring-a-recreated-or-restored-log). The alarm `node_gone` names a node that has said nothing [for ten minutes](fleet.md#a-node-that-should-run-and-doesnt).
 
 ```
 crewlet retention evict node-4 -confirm node-4
@@ -792,13 +792,13 @@ crewlet retention evict node-4 -confirm node-4
 
 **It can give up rows only that node holds.** Back with its files, or readmitted, the node takes a peer's snapshot where a [peer re-anchored past it](#a-node-a-peer-re-anchored-past), over records only it holds too, and the snapshot replaces its whole database. Until a peer offers one it keeps every row. The usage days its own event log holds it publishes again afterwards.
 
-It also stops an absent node's position counting anywhere else: an evicted node's row, and any trim floor it published, counts toward neither the generation the fleet is on nor a reanchor's guards, which releases a fleet stranded by a node that re-anchored and then vanished ([a node a peer re-anchored past](#a-node-a-peer-re-anchored-past)). The row itself stays for the life of the deployment: a readmission is judged by it, and a node id can be readmitted whenever it is evicted. The register therefore holds one row per node id ever configured (a machine rebuilt under its old id writes over its old row; only an id retired for good leaves one behind). The node's **backup** does not stay: once the eviction has taken effect on every log that counts nodes, the trim's next tick forgets the node's newest backup point, so under `backup_floor: engine` no log is trimmed against a copy on a host the fleet has let go, and [`GET /backups`](../reference/api-endpoints.md#get-backups) stops listing it. A log that copy alone covered blocks on the `backup_floor` term, and raises `backup_age`, until a live node backs up; a node readmitted later records its next backup afresh.
+It also stops an absent node's position counting anywhere else: an evicted node's row, and any trim floor it published, counts toward neither the generation the fleet is on nor a reanchor's guards, which releases a fleet stranded by a node that re-anchored and then vanished ([a node a peer re-anchored past](#a-node-a-peer-re-anchored-past)). The row itself stays for the life of the deployment: a readmission is judged by it, and a node id can be readmitted whenever it is evicted. The register therefore holds one row per node id ever configured (a machine rebuilt under its old id writes over its old row; only an id that nothing runs under again leaves one behind). The node's **backup** does not stay: once the eviction has taken effect on every log that counts nodes, the trim's next tick forgets the node's newest backup point, so under `backup_floor: engine` no log is trimmed against a copy on a host the fleet has let go, and [`GET /backups`](../reference/api-endpoints.md#get-backups) stops listing it. A log that copy alone covered blocks on the `backup_floor` term, and raises `backup_age`, until a live node backs up; a node readmitted later records its next backup afresh.
 
 The trim counts nodes **per log**, so an eviction is a record on every log but one. The usage log, which claims no identity, carries none of its own: it counts a node until it is evicted on **every** other log, past the fence window on each. A node that one log still counts may come back, with usage days only it holds. A log a newer build adds holds no eviction from before it existed, so a node evicted earlier counts again on the usage log, and the trim can name it: evict it once more. Every node running the state log can make the gesture, whichever backends the company uses: every data node runs every one of those logs, even a company on an external tracker or a vendor's chat.
 
 **The node you run the gesture on writes every log itself**: every data node holds the whole estate, so one gesture on any data node reaches every log. A readmission is **judged** on every log before any is written, against the bound a write fence holds a node to (the published floor and the log's first surviving sequence), at the generation that is open on the log. An input it cannot read (the positions register, a floor, a log's first sequence) refuses the readmission rather than passing it unjudged: `readmission_unjudged`, with nothing written. So does a log the fleet re-anchored where this node hasn't applied that yet and the log no longer shows it. The same gesture, once the read answers or through another node, finishes it.
 
-It is **judged once, before anything is written**: a node that still runs or comes back is refused, because an eviction would drop everything it writes and take its copies of the logs it is evicted from out of service. That is one that holds a live presence lease, and one that is [away](fleet.md#restarting-or-draining-a-node) and wasn't stopped: a drained node runs on without a lease, and one that restarts comes back. [Stop it](fleet.md#stopping-a-node-and-starting-it-again) if it still runs, and wait for its `LIVE` column in `crewlet retention status` to read `stopped`, or `no` for one its machine stopped; `-force` overrides the refusal for a node that won't stop, or that isn't coming back. A refusal writes nothing to any log. If this node can't read which nodes are live or away (a coordination fault), the eviction is refused as one nobody could judge, and says so; `-force` takes it past that too, and the node's log records that the eviction was forced unjudged. A node id no node could run under (the [`node.id`](../concepts/configuration.md#nodeid) rule: alphanumeric first, then letters, digits, `.`, `_` or `-`, at most 64 characters) is refused before anything is judged.
+It is **judged once, before anything is written**: a node that still runs or comes back is refused, because an eviction would drop everything it writes and take its copies of the logs it is evicted from out of service. That is one that holds a live presence lease, and one that is [away](fleet.md#restarting-or-draining-a-node) and wasn't stopped: a drained node runs on without a lease, and one that restarts comes back, as does one that can't run its engine unless it was [removed](fleet.md#removing-a-node). [Stop it](fleet.md#stopping-a-node-and-starting-it-again) if it still runs, and wait for its `LIVE` column in `crewlet retention status` to read `stopped`, or `no` for one its machine stopped; `-force` overrides the refusal for a node that won't stop, or that isn't coming back. A refusal writes nothing to any log. If this node can't read which nodes are live or away (a coordination fault), the eviction is refused as one nobody could judge, and says so; `-force` takes it past that too, and the node's log records that the eviction was forced unjudged. A node id no node could run under (the [`node.id`](../concepts/configuration.md#nodeid) rule: alphanumeric first, then letters, digits, `.`, `_` or `-`, at most 64 characters) is refused before anything is judged.
 
 Past the judgement the record goes to every log at once, and each answers on its own line with the [three-valued outcome](replication.md#a-write-has-three-outcomes) every write has (`applied`, `pending` or `unknown`) or `not written` with the reason that stopped that log. A log that answered holds its record whatever the others did, and the gesture runs to its end **whatever happens to the command**: once the first record is about to be written the node finishes under its own budget (thirty seconds for the logs), so a dropped connection or a client timeout does not leave the node evicted on one log and counted on another.
 
@@ -896,6 +896,9 @@ the whole history survives a replay:
 crewlet retention readmit node-4 -confirm node-4
 ```
 
+A node that was [removed](fleet.md#removing-a-node) is had back with `crewlet fleet
+readmit`, which makes this gesture once the node has caught up. It is refused here.
+
 It is **refused while the node is below a trim floor**, and the refusal prints
 its position beside the floor. Readmitting a node the floor has passed
 (typically a machine still switched off) makes the trim count it again, putting
@@ -925,18 +928,6 @@ others is finished like an eviction, with `-op-id`.
 The refusal is not what keeps the data safe, and is not an emergency: a node
 below the floor is refused every write that assumes a history it does not hold,
 by its own fence, readmitted or not.
-
-### Retiring a node id
-
-An eviction stops a node's records. A retirement says that **no process will run under its id again**, once its machine is scaled away for good or was built anew under another id:
-
-```
-crewlet retention retire node-4 -confirm node-4
-```
-
-From then on nothing waits for what the node's last process left behind: which [kept sessions](../concepts/code-sandbox.md) it said it can read, which holds back a take that needs a later build, and that it may still add to the logs, which holds back [the last pass of moving the files](../concepts/object-store.md#moving-the-files-to-a-bucket). Who retired it is kept with it. A node that runs under the id again counts again, so a retirement made in error undoes itself.
-
-It is refused for a node that runs or comes back: one that is live, one that is [away](fleet.md#restarting-or-draining-a-node) and wasn't stopped, one whose broker the other members still hear, and the node you ask. A member killed without stopping is heard until the broker marks it offline, within four minutes.
 
 ## A full log refuses; it does not shed
 
