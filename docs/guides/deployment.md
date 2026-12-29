@@ -2137,10 +2137,13 @@ holder ends, and clears and re-extracts an entry that will not verify.
   first dictation into `<cache>/sherpa-onnx/` beside `turso-go/` (31 to
   40 MB) when no prepared copy is found, so one variable moves both. See
   [Voice Dictation](dictation.md#where-the-recognizer-comes-from).
+- **So do the programs of the [modules](../getting-started/configuration.md#a-modules-program) you installed**, as
+  each node compiled them, in `<cache>/crewlet-modules/`.
 - **Point `TURSO_GO_CACHE_DIR` at a writable, persistent path** in an ephemeral
-  container. A read-only or per-restart cache costs a 20 MB extraction on every
-  start; a cache root that cannot be created fails the store open with an error
-  naming the directory.
+  container, such as a folder of the data volume. A read-only or per-restart cache costs a 20 MB
+  extraction on every start, and some seconds of two processors for each installed module's
+  program, during which its connection waits; a cache root that cannot be created fails the
+  store open with an error naming the directory.
 - **A cache that cannot be repaired names the way out** (there is no second
   driver to fall back to): delete that directory by hand, or point
   `TURSO_GO_CACHE_DIR` at a writable directory of its own.
