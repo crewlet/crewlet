@@ -34,6 +34,7 @@ var subagentRuns = []struct {
 	{ClaudeCode{}, "2.1.310", "stop", "", false, "the main agent stopped one itself"},
 	{ClaudeCode{}, "2.1.310", "shell", "", false, "one was heard, and the script ended a run only a shell held"},
 	{ClaudeCode{}, "2.1.358", "handback", "", false, "one handed its report over itself, and its end was a turn that asked nothing"},
+	{ClaudeCode{}, "2.1.358", "hookended", types.SubagentCut, false, "one ended as the last answer was written, and the run in its Stop hook"},
 	{Copilot{}, "1.0.129", "shell", "", false, "one was heard, and the script ended a run only a shell held"},
 	{Copilot{}, "1.0.129", "failed", "", false, "the main agent was told of one that failed"},
 	{Copilot{}, "1.0.129", "bg", "", false, "a background one's answer reached the main agent"},
