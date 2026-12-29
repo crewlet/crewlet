@@ -440,9 +440,7 @@ func answerItself(kind sandbox.LeadKind, a sandbox.LeadAnswer, result *sandbox.H
 		}
 		w.WriteString("### A call a person answered" + at.named + "\n" + called + " " + h.what(heldBy(a.By, b)) +
 			"\n\n")
-		if said := strings.TrimSpace(a.Words); said != "" {
-			w.WriteString("They said: " + provenance.Neutralise(b, said) + "\n\n")
-		}
+		w.WriteString(saidWith(a.Words, a.Label, b))
 		listing := heldUnlisted
 		if h.outcome.kind == heldMade || h.outcome.kind == heldUnread {
 			listing = heldIn(at.done, h.Tool)

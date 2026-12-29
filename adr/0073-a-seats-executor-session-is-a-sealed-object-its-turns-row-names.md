@@ -3786,7 +3786,7 @@ or that it is in a new box, it is told what its session never did, or a box it
 is not in. So an answer is one "a run of this work asked" and its answerer
 answered, a chat reply fenced under who wrote it and an answer by turn defused
 under the relaunching segment's token (ADR-0040); a held call is one
-"a run of this work called", with what it returned, and the call a person
+"a run of this work called", with what it returned in a fence, and the call a person
 approved for it is in no list of the round's calls (`runner.withHeld`); a review
 is recomposed from the notes of the round it closed, and said in its place as a
 review that is not kept where a park has since folded that round into a span,
