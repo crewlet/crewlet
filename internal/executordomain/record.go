@@ -31,6 +31,7 @@ const (
 	fieldHarnessUnloaded   = "HarnessFiles.Put.Unloaded"
 	fieldHarnessBinary     = "HarnessFiles.Put.Binary"
 	fieldHarnessLeftSize   = "HarnessFiles.LeftOut.Files.Size"
+	fieldHarnessLeftConfig = "HarnessFiles.LeftOut.Files.Config"
 	fieldHarnessAsOf       = "HarnessFiles.AsOf"
 	fieldHarnessWide       = "HarnessFiles.Wide"
 	fieldHarnessConfig     = "HarnessFiles.Put.Kind config"
@@ -74,7 +75,7 @@ func WorkedForEndNeeds() []string { return []string{fieldEndItem, fieldWorkedFor
 func HarnessRecordNeeds() []string {
 	return []string{opHarnessApplyField, opHarnessRemoveField, opHarnessRemoveEntry,
 		fieldHarnessExecutable, fieldHarnessUnloaded, fieldHarnessBinary, fieldHarnessLeftSize,
-		fieldHarnessWide, fieldHarnessConfig, fieldUnmerged, fieldUnmergedAgain, fieldUnmergedGone,
+		fieldHarnessWide, fieldHarnessConfig, fieldHarnessLeftConfig, fieldUnmerged, fieldUnmergedAgain, fieldUnmergedGone,
 		fieldUnmergedYielded, fieldUnmergedConfig, fieldSaved, fieldByPerson}
 }
 
@@ -176,6 +177,8 @@ var versionedFields = statelog.RecordFields{
 		Path: []string{"mutation", "put", "binary"}},
 	{Name: fieldHarnessLeftSize,
 		Path: []string{"mutation", "left_out", "files", "size"}},
+	{Name: fieldHarnessLeftConfig,
+		Path: []string{"mutation", "left_out", "files", "config"}},
 	{Name: fieldHarnessAsOf, Op: string(OpHarnessApply),
 		Path: []string{"mutation", "as_of"}},
 	{Name: fieldHarnessWide, Path: []string{"mutation", "wide"}},

@@ -70,6 +70,11 @@ func (u HarnessUnmerged) key() HarnessUnmergedText {
 	return HarnessUnmergedText{Path: u.Path, Digest: u.Digest}
 }
 
+// left is u as it is named left out for why.
+func (u HarnessUnmerged) left(why executorkeep.LeftOutReason) executorkeep.LeftOut {
+	return executorkeep.FileChange{Path: u.Path, Kind: u.Kind}.Left(why, u.Size)
+}
+
 // The statements the unmerged texts are read and written by.
 const (
 	harnessUnmergedKey = "sqlite_autoindex_executor_harness_unmerged_1"
@@ -341,7 +346,7 @@ func (p *harnessPlanner) isOvertaken(path string) bool {
 // it, but for the overtaken ones, whose texts [harnessPlanner.keepUnmerged] keeps.
 func (p *harnessPlanner) leavesNowhere(t HarnessTurn) bool {
 	left := func(f executorkeep.LeftOut) bool {
-		return f.Why.HoldsRemovals() && f.Why != executorkeep.LeftChangedMeanwhile
+		return f.Holds() && f.Why != executorkeep.LeftChangedMeanwhile
 	}
 	return t.LeftOut.More > 0 || slices.ContainsFunc(t.LeftOut.Files, left) || len(p.noRoom) > 0 ||
 		slices.ContainsFunc(slices.Collect(maps.Values(p.losses.files)), func(f executorkeep.LeftOut) bool {
@@ -481,13 +486,13 @@ func (p *harnessPlanner) roomForUnmerged(carries []HarnessUnmerged) (gone, yield
 			})
 		}
 		if at >= 0 {
-			left.Files[at] = executorkeep.LeftOut{Path: u.Path, Why: executorkeep.LeftChangedUnkept, Size: u.Size}
+			left.Files[at] = u.left(executorkeep.LeftChangedUnkept)
 		}
 	}
 	for len(stay) > 0 && (len(stay)+len(p.unmergedAgain)+len(carries) > executorkeep.HarnessUnmergedMax ||
 		size > executorkeep.HarnessUnmergedMaxBytes) {
 		yielded = append(yielded, stay[0].key())
-		left.AddSized(stay[0].Path, executorkeep.LeftUnmergedEvicted, stay[0].Size)
+		left.Name(stay[0].left(executorkeep.LeftUnmergedEvicted))
 		size, stay = size-stay[0].Size, stay[1:]
 	}
 	return append(gone, yielded...), yielded, left

@@ -714,7 +714,8 @@ func (w harnessPlans) planHarness(ctx context.Context, c Call, from harnessPlann
 			storedStays[crowded] = true
 		}
 		noRoom[crowded] = true
-		losses.holds = losses.holds || planner.leftFor(planner.changes[crowded], executorkeep.LeftNoRoom).HoldsRemovals()
+		lost := planner.changes[crowded]
+		losses.holds = losses.holds || lost.Left(planner.leftFor(lost, executorkeep.LeftNoRoom), 0).Holds()
 		if len(noRoom)+len(storedStays) == marks {
 			return nil, HarnessFiles{}, fmt.Errorf("executordomain: planning %s's %s files: %q crowds the "+
 				"record again with nothing newly left out, so planning again would loop", from.snap.set.Handle,
@@ -1272,8 +1273,8 @@ func (p *harnessPlanner) loseFor(f executorkeep.FileChange, why executorkeep.Lef
 	if _, known := p.losses.files[f.Path]; known {
 		return
 	}
-	p.losses.files[f.Path] = executorkeep.LeftOut{Path: f.Path, Why: why, Size: size}
-	p.losses.holds = p.losses.holds || !f.Removed() && why.HoldsRemovals()
+	p.losses.files[f.Path] = f.Left(why, size)
+	p.losses.holds = p.losses.holds || !f.Removed() && f.Left(why, size).Holds()
 	p.losses.grew = true
 }
 
@@ -1450,7 +1451,7 @@ func (p *harnessPlanner) together(t HarnessTurn) {
 		for i, f := range p.leftOut.Files {
 			if f.Why == executorkeep.LeftRebuilt && at.Holds(f.Path) {
 				p.leftOut.Files[i].Why = why
-				if why.HoldsRemovals() && !p.losses.holds {
+				if p.leftOut.Files[i].Holds() && !p.losses.holds {
 					p.losses.holds, p.losses.grew = true, true
 				}
 			}
@@ -1628,8 +1629,12 @@ func (p *harnessPlanner) leave(path string, why executorkeep.LeftOutReason) {
 // leaveSized is leave of a file of size bytes, 0 for one not sized
 // ([executorkeep.LeftOut.Size]).
 func (p *harnessPlanner) leaveSized(path string, why executorkeep.LeftOutReason, size int64) {
-	p.leftOut.AddSized(path, why, size)
-	if p.stored(path) == nil {
+	kind, was := p.changes[path].Kind, p.stored(path)
+	if kind == "" && was != nil {
+		kind = was.Kind
+	}
+	p.leftOut.Name(executorkeep.FileChange{Path: path, Kind: kind}.Left(why, size))
+	if was == nil {
 		p.goneMark(path)
 	}
 }
@@ -1838,12 +1843,12 @@ func (p *harnessPlanner) overtaken(f executorkeep.FileChange, m executorkeep.Mer
 	if m.Content == nil {
 		p.leaveSized(f.Path, why, size)
 	} else {
-		p.leftOut.AddSized(f.Path, why, size)
+		p.leftOut.Name(f.Left(why, size))
 	}
 	if _, index := p.format(f.Format).(executorkeep.Index); m.OvertakenText && !index && !f.StateFile {
 		p.lostText[f.Path] = true
 	}
-	if m.OvertakenText && why.HoldsRemovals() && !p.losses.holds {
+	if m.OvertakenText && f.Left(why, size).Holds() && !p.losses.holds {
 		p.losses.holds, p.losses.grew = true, true
 	}
 }

@@ -243,6 +243,12 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		h.LeftOut.AddSized("memory/"+id+".sqlite", executorkeep.LeftStoreRefused, 8<<10)
 		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
 			executordomain.OpHarnessApply, seatScope(id), h
+	case "HarnessFiles.LeftOut.Files.Config":
+		h := harnessOf(id)
+		h.LeftOut.Name(executorkeep.FileChange{Path: ".claude/hooks/" + id + ".bin",
+			Kind: executorkeep.FileConfig}.Left(executorkeep.LeftNotText, 0))
+		subject, op, scope, payload = executordomain.HarnessSubject(id, "claude-code"),
+			executordomain.OpHarnessApply, seatScope(id), h
 	case "HarnessFiles.AsOf":
 		h := harnessOf(id)
 		h.AsOf = suiteStamped

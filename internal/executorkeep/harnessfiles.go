@@ -817,6 +817,11 @@ func (c FileChange) LeftFor(why LeftOutReason, again bool) LeftOutReason {
 	return why
 }
 
+// Left is c as it is named left out for why, of size bytes ([LeftOut.Size]).
+func (c FileChange) Left(why LeftOutReason, size int64) LeftOut {
+	return LeftOut{Path: c.Path, Why: why, Size: size, Config: c.Kind == FileConfig}
+}
+
 // ForWith is why a file kept with a store ([Together]) left out for r is named: a
 // reason that speaks of the store alone holds none of the turn's removals, and the
 // turn may have moved a text into that file.
@@ -864,7 +869,17 @@ type LeftOut struct {
 	// went; and [LeftOtherKey] its directory, the space all in it takes on the
 	// box's disk. 0 is one not sized, or a file the run emptied.
 	Size int64 `json:"size,omitempty"`
+
+	// Config is one of the harness's configuration ([FileConfig]), or the directory it
+	// lies in: NOTHING THE TURN REMOVED WAITS FOR IT ([LeftOut.Holds]).
+	Config bool `json:"config,omitempty"`
 }
+
+// Holds reports whether what the turn removed stands as stored, f having been left out:
+// where its reason says so ([LeftOutReason.HoldsRemovals]), but never for a file of the
+// harness's configuration. A folder a program writes in may hold a picture or a log at
+// every take, and a seat whose take always names one would never delete a note.
+func (f LeftOut) Holds() bool { return !f.Config && f.Why.HoldsRemovals() }
 
 // LeftOuts is what one apply left out: at most [LeftOutNamedMax] named, in
 // the order it met them, a take's stores before the rest, and how many more, past that bound or a reason's
@@ -879,11 +894,11 @@ type LeftOuts struct {
 // first whose reason holds the turn's removals is named in another's place, so
 // a reader of the named ones alone knows they are held. A path that is no path
 // is named by as much of it as is one.
-func (l *LeftOuts) Add(p string, why LeftOutReason) { l.add(LeftOut{Path: p, Why: why}) }
+func (l *LeftOuts) Add(p string, why LeftOutReason) { l.Name(LeftOut{Path: p, Why: why}) }
 
 // AddSized names p left out for why, of size bytes, 0 for not sized ([LeftOut.Size]).
 func (l *LeftOuts) AddSized(p string, why LeftOutReason, size int64) {
-	l.add(LeftOut{Path: p, Why: why, Size: size})
+	l.Name(LeftOut{Path: p, Why: why, Size: size})
 }
 
 // AddStore names the store p left out for why, of size bytes, BEFORE THE REST, so
@@ -896,15 +911,16 @@ func (l *LeftOuts) AddStore(p string, why LeftOutReason, size int64) {
 	if len(l.Files) > LeftOutNamedMax {
 		last := l.Files[LeftOutNamedMax]
 		l.Files = l.Files[:LeftOutNamedMax]
-		l.add(last)
+		l.Name(last)
 	}
 }
 
-func (l *LeftOuts) add(f LeftOut) {
+// Name is [LeftOuts.Add] of f as it stands.
+func (l *LeftOuts) Name(f LeftOut) {
 	f.Path = textcut.Bytes(strings.ToValidUTF8(f.Path, "�"), HarnessPathMaxBytes)
 	if len(l.Files) >= LeftOutNamedMax {
 		l.More++
-		if f.Why.HoldsRemovals() && !l.HoldRemovals() {
+		if f.Holds() && !l.HoldRemovals() {
 			l.Files = slices.Clone(l.Files) // a copy of l shares the array
 			l.Files[len(l.Files)-1] = f
 		}
@@ -920,7 +936,7 @@ func (l *LeftOuts) Count(n int) { l.More += n }
 // Join names every file other names, after l's, as [LeftOuts.Add] would.
 func (l *LeftOuts) Join(other LeftOuts) {
 	for _, f := range other.Files {
-		l.add(f)
+		l.Name(f)
 	}
 	if other.More > 0 {
 		l.More += other.More
@@ -928,10 +944,8 @@ func (l *LeftOuts) Join(other LeftOuts) {
 }
 
 // HoldRemovals reports whether any file named holds the turn's removals
-// ([LeftOutReason.HoldsRemovals]).
-func (l LeftOuts) HoldRemovals() bool {
-	return slices.ContainsFunc(l.Files, func(f LeftOut) bool { return f.Why.HoldsRemovals() })
-}
+// ([LeftOut.Holds]).
+func (l LeftOuts) HoldRemovals() bool { return slices.ContainsFunc(l.Files, LeftOut.Holds) }
 
 // Empty reports an apply that left nothing out.
 func (l LeftOuts) Empty() bool { return len(l.Files) == 0 && l.More == 0 }

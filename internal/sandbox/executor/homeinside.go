@@ -6,6 +6,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/sandbox"
@@ -19,7 +20,7 @@ const (
 	homeInside  homeSide = iota
 	homeOutside          // really elsewhere
 	homeUnknown          // behind a link that leads nowhere the box can enter
-	homeLinked           // at a link the box's setup left (memorysetuplink.go), wherever it leads
+	homeLinked           // at a link the launch leaves standing, wherever it leads (memorysetuplink.go, memoryaround.go)
 )
 
 // homeInsideShell defines crinhome, which answers the [homeSide] of the directory
@@ -103,8 +104,10 @@ func loginLinksSaid(req sandbox.RunRequest, paths Paths, dir, harness string) st
 }
 
 // homeSides is the [homeSide] of each of dirs, a directory of box by a name the
-// caller gives it ([homeInsideShell]); one inside is not named.
-func homeSides(ctx context.Context, box sandbox.Sandbox, home string, dirs map[string]string) (map[string]homeSide, error) {
+// caller gives it ([homeInsideShell]); one inside is not named. One of itself, by those
+// names, is [homeLinked] where it is a link.
+func homeSides(ctx context.Context, box sandbox.Sandbox, home string, dirs map[string]string,
+	itself ...string) (map[string]homeSide, error) {
 	out := map[string]homeSide{}
 	if len(dirs) == 0 {
 		return out, nil
@@ -112,7 +115,11 @@ func homeSides(ctx context.Context, box sandbox.Sandbox, home string, dirs map[s
 	cmd := strings.Builder{}
 	cmd.WriteString(homeInsideShell(home))
 	for _, name := range slices.Sorted(maps.Keys(dirs)) {
-		cmd.WriteString("crinhome " + shellword.Quote(dirs[name]) + ` || printf '%s%s\0' $? ` + shellword.Quote(name) + "\n")
+		dir, side := shellword.Quote(dirs[name]), "crinhome "+shellword.Quote(dirs[name])
+		if slices.Contains(itself, name) {
+			side = "{ [ ! -L " + dir + " ] || (exit " + strconv.Itoa(int(homeLinked)) + "); } && " + side
+		}
+		cmd.WriteString(side + ` || printf '%s%s\0' $? ` + shellword.Quote(name) + "\n")
 	}
 	res, err := box.Exec(ctx, cmd.String()+"exit 0", sandbox.ExecOptions{})
 	if err == nil && res.ExitCode != 0 {
@@ -127,6 +134,8 @@ func homeSides(ctx context.Context, box sandbox.Sandbox, home string, dirs map[s
 			out[said[1:]] = homeOutside
 		case strings.HasPrefix(said, "2"):
 			out[said[1:]] = homeUnknown
+		case strings.HasPrefix(said, "3"):
+			out[said[1:]] = homeLinked
 		}
 	}
 	return out, nil

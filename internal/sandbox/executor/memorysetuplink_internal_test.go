@@ -137,7 +137,7 @@ func TestALinkTheSetupLeftAtAMemoryDirectoryStays(t *testing.T) {
 // setup, which leaves it unknown.
 func TestARunMayChangeWhatStandsWhereTheSetupLeftALink(t *testing.T) {
 	t.Parallel()
-	for name, s := range linkedStores(t) {
+	for name, s := range storesButFolders(t) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			theirs, others := s.person(t), s.person(t)
@@ -205,7 +205,7 @@ func TestARunMayChangeWhatStandsWhereTheSetupLeftALink(t *testing.T) {
 // Mutations, each red: drop no link; drop the noted one.
 func TestATakenBoxKeepsItsSetupsLinkAlone(t *testing.T) {
 	t.Parallel()
-	for name, s := range linkedStores(t) {
+	for name, s := range storesButFolders(t) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			revert := func(box sandbox.Sandbox, from string) sandbox.MemorySetup {
@@ -250,7 +250,7 @@ func TestATakenBoxKeepsItsSetupsLinkAlone(t *testing.T) {
 // of links no record spoke for.
 func TestABoxWhoseLinksNobodyCanVouchForIsNotTaken(t *testing.T) {
 	t.Parallel()
-	for name, s := range linkedStores(t) {
+	for name, s := range storesButFolders(t) {
 		for what, spoil := range map[string]func(t *testing.T, box sandbox.Sandbox, dir, last string) string{
 			"its record gone": func(t *testing.T, box sandbox.Sandbox, dir, last string) string {
 				moveBehindLink(t, dir, leadTarget(t, box, leadsHome))

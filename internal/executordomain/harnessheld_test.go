@@ -53,7 +53,8 @@ func byPath(files []executorkeep.LeftOut) []executorkeep.LeftOut {
 // file's line; write the turn's line over it; judge a skill's files alone; read
 // no file beside the turn's; pass a file another added; split a skill an older
 // build does not say the rest of; hold for a state file; record a skill whose
-// removal is held as archived; hold nothing for a merge past its bound.
+// removal is held as archived; hold nothing for a merge past its bound; hold for a
+// file of the harness's configuration, whether the take or the writer left it out.
 func TestATurnsChangeIsJudgedAsOneWhereItsFilesHangTogether(t *testing.T) {
 	t.Parallel()
 	const (
@@ -79,6 +80,12 @@ func TestATurnsChangeIsJudgedAsOneWhereItsFilesHangTogether(t *testing.T) {
 		c.StateFile = true
 		return c
 	}
+	const agent = ".claude/agents/review.md"
+	config := func(base, captured *string) executorkeep.FileChange {
+		c := memory(agent, base, captured)
+		c.Kind = executorkeep.FileConfig
+		return c
+	}
 	turn := func(files ...executorkeep.FileChange) executordomain.HarnessTurn {
 		t := turnOf(newTurnID(), files...)
 		t.Beside = executorkeep.SkillFilesBeside(nil, files)
@@ -93,6 +100,10 @@ func TestATurnsChangeIsJudgedAsOneWhereItsFilesHangTogether(t *testing.T) {
 	}
 	held := func(path string) executorkeep.LeftOut {
 		return executorkeep.LeftOut{Path: path, Why: executorkeep.LeftRemovalHeld}
+	}
+	unconfigured := func(t executordomain.HarnessTurn, why executorkeep.LeftOutReason) executordomain.HarnessTurn {
+		t.LeftOut.Name(config(nil, some("mine")).Left(why, 0))
+		return t
 	}
 	for _, c := range []struct {
 		name   string
@@ -162,6 +173,26 @@ func TestATurnsChangeIsJudgedAsOneWhereItsFilesHangTogether(t *testing.T) {
 			last: turn(state(some("1"), some("3")), memory(y, some("y"), nil)),
 			want: map[string]string{dream: "2"},
 			left: []executorkeep.LeftOut{{Path: dream, Why: executorkeep.LeftStateFile}}},
+		{name: "a note removed beside configuration the take left out", stored: []executordomain.HarnessTurn{two},
+			last: unconfigured(turn(memory(y, some("y"), nil)), executorkeep.LeftHoldsSecret),
+			want: map[string]string{x: "x", idx: xLine},
+			left: []executorkeep.LeftOut{{Path: agent, Why: executorkeep.LeftHoldsSecret, Config: true}}},
+		{name: "a note removed beside configuration another changed",
+			stored: []executordomain.HarnessTurn{two, turn(config(nil, some("1"))), turn(config(some("1"), some("theirs")))},
+			last:   turn(config(some("1"), some("mine")), memory(y, some("y"), nil)),
+			want:   map[string]string{x: "x", idx: xLine, agent: "theirs"},
+			left: []executorkeep.LeftOut{{Path: agent, Why: executorkeep.LeftChangedMeanwhile, Size: int64(len("mine")),
+				Config: true}}},
+		{name: "a note removed beside configuration that is not text", stored: []executordomain.HarnessTurn{two},
+			last: turn(config(nil, some("mine\xff")), memory(y, some("y"), nil)),
+			want: map[string]string{x: "x", idx: xLine},
+			left: []executorkeep.LeftOut{{Path: agent, Why: executorkeep.LeftNotText, Config: true}}},
+		{name: "configuration removed beside a note left out",
+			stored: []executordomain.HarnessTurn{two, turn(config(nil, some("1")))},
+			last:   leaving(turn(config(some("1"), nil)), "memory/z.md", executorkeep.LeftNotText),
+			want:   map[string]string{x: "x", y: "y", idx: xLine + yLine, agent: "1"},
+			left: []executorkeep.LeftOut{{Path: agent, Why: executorkeep.LeftRemovalHeld, Config: true},
+				{Path: "memory/z.md", Why: executorkeep.LeftNotText}}},
 		{name: "a skill archived, its removal held",
 			stored: []executordomain.HarnessTurn{deploy, turn(records(nil, some(usageOf(1, "deploy", "review"))))},
 			last: leaving(turn(skillFile(page, some("page"), nil), skillFile(script, some("script"), nil),
@@ -275,6 +306,57 @@ func TestARemovalHeldTakesItsRoomBack(t *testing.T) {
 			set.Bytes() > executorkeep.HarnessSetMaxBytes {
 			t.Errorf("unloaded %v: the set holds %v in %d bytes; want %v within %d", unloaded, paths, set.Bytes(), want,
 				int64(executorkeep.HarnessSetMaxBytes))
+		}
+	}
+}
+
+// A HARNESS'S CONFIGURATION LEAVES ITS SEAT'S NOTES HALF OF THE SET: a turn that fills its
+// harness's folder keeps what fits in the other half, the rest named, and the note it removed
+// goes all the same, so the next turn's notes land. In a turn with more than the whole set
+// holds, what is left out is configuration, though its paths come first.
+//
+// Mutations, each red: let configuration fill the set; rank it with the notes; hold the
+// removal for what the bound left out of it.
+func TestAHarnesssConfigurationLeavesItsNotesHalfTheSet(t *testing.T) {
+	t.Parallel()
+	const hooks, gone = ".claude/hooks/", "memory/gone.md"
+	part := func(kib int) *string { return some(strings.Repeat("p", kib<<10)) }
+	hook := func(name string, kib int) executorkeep.FileChange {
+		c := memory(hooks+name, nil, part(kib))
+		c.Kind = executorkeep.FileConfig
+		return c
+	}
+	for name, c := range map[string]struct {
+		turns [][]executorkeep.FileChange // after one that wrote gone
+		left  string                      // what the first leaves out, and the second nothing
+		want  []string
+	}{
+		"a folder filled, then a note": {
+			turns: [][]executorkeep.FileChange{{hook("a.sh", 600), hook("b.sh", 600), hook("c.sh", 400), memory(gone, some("g"), nil)},
+				{memory("memory/new.md", nil, part(1000))}},
+			left: hooks + "b.sh", want: []string{hooks + "a.sh", hooks + "c.sh", "memory/new.md"}},
+		"both past the set in one turn": {
+			turns: [][]executorkeep.FileChange{{hook("a.sh", 900), memory("memory/big.md", nil, part(1000)),
+				memory("memory/other.md", nil, part(200))}, {memory("memory/small.md", nil, part(1))}},
+			left: hooks + "a.sh", want: []string{"memory/big.md", gone, "memory/other.md", "memory/small.md"}},
+	} {
+		n := newWriteNode(t, openExecutorLog(t), "node-a")
+		objects, _ := sessionStore(t, "k1")
+		w := harnessWriter(t, n, objects)
+		applyTurn(t, w, turnOf(newTurnID(), memory(gone, nil, some("g"))))
+		want := []executorkeep.LeftOut{{Path: c.left, Why: executorkeep.LeftOverSet, Config: true}}
+		for _, files := range c.turns {
+			if got := applyTurn(t, w, turnOf(newTurnID(), files...)).LeftOut.Files; !slices.Equal(got, want) {
+				t.Errorf("%s: a turn left out %+v; want %+v", name, got, want)
+			}
+			want = nil
+		}
+		var kept []string
+		for _, f := range harnessSet(t, n).Files {
+			kept = append(kept, f.Path)
+		}
+		if slices.Sort(kept); !slices.Equal(kept, c.want) {
+			t.Errorf("%s: the set holds %v; want %v", name, kept, c.want)
 		}
 	}
 }
