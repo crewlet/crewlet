@@ -47,7 +47,8 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 			code: exitSettingsOut, out: "a = 2\nc = 3\n", kept: none},
 		"a run before it left an entry in a list": {home: "[shell_environment_policy]\nexclude = [\"X\"]\n", from: "[shell_environment_policy]\nexclude = [\"X\", \"E\"]\n",
 			launched: "[shell_environment_policy]\nexclude = [\"X\", \"E\", \"R\"]\n", now: "[shell_environment_policy]\nexclude = [\"E\", \"R\", \"N\"]\n",
-			code: exitSettingsOut, out: "[shell_environment_policy]\nexclude = [\"E\", \"N\"]\n", kept: none},
+			code: exitSettingsOut, out: "[shell_environment_policy]\nexclude = [\"E\", \"N\"]\n",
+			said: "older than another change of the same, and counts: shell_environment_policy.exclude", kept: "[shell_environment_policy]\nexclude = [\"X\"]\n"},
 		"deleted": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: none,
 			code: exitSettingsGone, out: none, kept: none},
 		"the run's server edited": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\n[mcp_servers.crewlet]\nurl = \"http://twelve\"\n", now: "a = 1\n[mcp_servers.crewlet]\nurl = \"http://twelve\"\nenabled = false\n",
@@ -75,13 +76,13 @@ func TestSettingsBackAnswersWhatIsToStand(t *testing.T) {
 		"that, with a line of its own": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 1\nmine = 1\nb = 1\n", over: "a = 1\nd = 4\nb = 1\n",
 			code: exitSettingsOut, out: "a = 1\nd = 4\nmine = 1\n", said: "during the run, or has it as it was before. That change was kept there: mine\n", kept: none},
 		"one entry in both": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 2\nb = 1\n", over: "a = 3\nb = 1\n",
-			code: exitSettingsOut, out: "a = 3\n", said: "whose own counts: a", kept: none},
+			code: exitSettingsOut, out: "a = 3\n", said: "What was saved at DIR/path.toml counts. What DIR/config.toml had is DIR/config.toml.crewlet-kept-", kept: "a = 2\nb = 1\n"},
 		"one server's fields in both": {home: "[mcp_servers.s]\ncommand = \"c\"\n", from: "[mcp_servers.s]\ncommand = \"c\"\n", launched: "[mcp_servers.s]\ncommand = \"c\"\n",
 			now: "[mcp_servers.s]\ncommand = \"c\"\nargs = [\"v\"]\n", over: "[mcp_servers.s]\ncommand = \"c\"\ncwd = \"/d\"\n",
-			code: exitSettingsOut, out: "[mcp_servers.s]\ncommand = \"c\"\ncwd = \"/d\"\n", said: "whose own counts: mcp_servers.s", kept: none},
+			code: exitSettingsOut, out: "[mcp_servers.s]\ncommand = \"c\"\ncwd = \"/d\"\n", said: "which leads there: mcp_servers.s. What was saved at DIR/path.toml counts", kept: "[mcp_servers.s]\ncommand = \"c\"\nargs = [\"v\"]\n"},
 		"a server from a text before its last change": {home: "[mcp_servers.s]\nurl = \"u\"\n", from: "[mcp_servers.s]\ncommand = \"c\"\n", launched: "[mcp_servers.s]\ncommand = \"c\"\n",
 			now: "[mcp_servers.s]\ncommand = \"c\"\nargs = [\"v\"]\n", code: exitSettingsOut, out: "[mcp_servers.s]\nargs = [\"v\"]\ncommand = \"c\"\n",
-			said: "saved from a text older than that change, whose own counts: mcp_servers.s", kept: none},
+			said: "was saved from a text older than another change of the same, and counts: mcp_servers.s. DIR/config.toml with that other change is ", kept: "[mcp_servers.s]\nurl = \"u\"\n"},
 		"the same in both": {home: "a = 1\n", from: "a = 1\n", launched: "a = 1\nb = 1\n", now: "a = 2\nb = 1\n", over: "a = 2\nb = 1\n",
 			code: exitSettingsOut, out: "a = 2\n", kept: none},
 		"removed in one, changed in the other": {home: "a = 1\nc = 1\n", from: "a = 1\nc = 1\n", launched: "a = 1\nc = 1\n", now: "c = 1\n", over: "a = 1\nc = 2\n",
@@ -223,7 +224,7 @@ func TestASaveAfterAnotherGoesOnTopOfIt(t *testing.T) {
 		"nothing of the first's":     {ran, ran, home, ""},
 		"made anew":                  {ran, "m = 1\n", "a = 1\nc = 1\nk = 1\nm = 1\n", "it may never have held that: a, c, k"},
 		"left empty":                 {ran, "\n", "a = 1\nc = 1\nk = 1\n", "was left empty"},
-		"changed where it leads too": {strings.Replace(ran, "a = 1", "a = 2", 1), strings.Replace(first, "a = 1", "a = 3", 1), "a = 3\nc = 1\nk = 1\n", "whose own counts: a"},
+		"changed where it leads too": {strings.Replace(ran, "a = 1", "a = 2", 1), strings.Replace(first, "a = 1", "a = 3", 1), "a = 3\nc = 1\nk = 1\n", "which leads there: a. What was saved at DIR/path.toml counts"},
 		"another entry there":        {strings.Replace(ran, "c = 1", "c = 2", 1), strings.Replace(first, "a = 1", "a = 3", 1), "a = 3\nc = 2\nk = 1\n", "That change was kept there: c"},
 		"that entry so in the last":  {strings.Replace(ran, "c = 1", "c = 2", 1), strings.Replace(first, "c = 1", "c = 2", 1), "a = 1\nc = 2\nk = 1\n", ""},
 	} {
@@ -262,9 +263,6 @@ func TestASaveAfterAnotherGoesOnTopOfIt(t *testing.T) {
 			if out == "-" { // it is as the copy
 				out = home
 			}
-			if both := "the link at DIR/path.toml or DIR/other.toml leads"; strings.Contains(said, "whose own counts") && other == "2" && !strings.Contains(said, both) {
-				t.Errorf("%s, another link's save beside it: it said %q, want it to name %q", name, said, both)
-			}
 			lines := strings.SplitAfter(out, "\n")
 			slices.Sort(lines)
 			if !once || code == exitError || code == exitSettingsHeld || strings.Join(lines, "") != want || (said == "") != (tc.said == "") || !strings.Contains(said, tc.said) {
@@ -272,6 +270,215 @@ func TestASaveAfterAnotherGoesOnTopOfIt(t *testing.T) {
 			}
 		}
 	}
+}
+
+// OF SAVES AT TWO LINKS OF ONE WAY THE LATER COUNTS where both its times say so, and where that can't be told the text at the link
+// nearer the home's path. The other is kept whole, but where it only took out what counts. What was changed further on
+// and that text lacks stays, and is named: it may never have held it.
+//
+// Mutations, each red: go by one of the two times; take them as they lie in the directory; keep nothing; keep what
+// was only taken out; take what the nearer lacks for taken out; say nothing of it.
+func TestOfSavesAtTwoLinksTheLaterCounts(t *testing.T) {
+	const (
+		home   = "a = 1\nc = 1\n"
+		ran    = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.x\"\n"
+		counts = "files were saved over the links at DIR/%s and DIR/%s, both to DIR/config.toml, and each changed: a. What DIR/%s has counts"
+		had    = ". What DIR/%s had is DIR/config.toml.crewlet-kept-"
+	)
+	nearer, further := "1\n200 200\n", "0\n100 100\n"
+	for name, tc := range map[string]struct{ path, middle, pathWhen, middleWhen, out, said, kept string }{
+		"the nearer later":               {"a = 20\nc = 1\n", "a = 10\nc = 1\n", nearer, further, "a = 20\nc = 1\n", fmt.Sprintf(counts, "middle", "path", "path") + fmt.Sprintf(had, "middle"), "a = 10\nc = 1\n"},
+		"the further later":              {"a = 20\nc = 1\n", "a = 10\nc = 1\n", "1\n100 100\n", "0\n200 200\n", "a = 10\nc = 1\n", fmt.Sprintf(counts, "path", "middle", "middle") + fmt.Sprintf(had, "path"), "a = 20\nc = 1\n"},
+		"one second":                     {"a = 20\nc = 1\n", "a = 10\nc = 1\n", "1\n100 100\n", "0\n100 100\n", "a = 20\nc = 1\n", fmt.Sprintf(counts, "middle", "path", "path") + fmt.Sprintf(had, "middle"), "a = 10\nc = 1\n"},
+		"a kept time":                    {"a = 20\nc = 1\n", "a = 10\nc = 1\n", "1\n50 200\n", further, "a = 20\nc = 1\n", fmt.Sprintf(counts, "middle", "path", "path") + fmt.Sprintf(had, "middle"), "a = 10\nc = 1\n"},
+		"a kept time at the further":     {"a = 20\nc = 1\n", "a = 10\nc = 1\n", "1\n100 100\n", "0\n50 200\n", "a = 20\nc = 1\n", fmt.Sprintf(counts, "middle", "path", "path") + fmt.Sprintf(had, "middle"), "a = 10\nc = 1\n"},
+		"no times":                       {"a = 20\nc = 1\n", "a = 10\nc = 1\n", "1\n", "0\n", "a = 20\nc = 1\n", fmt.Sprintf(counts, "middle", "path", "path") + fmt.Sprintf(had, "middle"), "a = 10\nc = 1\n"},
+		"another program's answer":       {"a = 20\nc = 1\n", "a = 10\nc = 1\n", "1\n  File: x\n", further, "a = 20\nc = 1\n", fmt.Sprintf(counts, "middle", "path", "path") + fmt.Sprintf(had, "middle"), "a = 10\nc = 1\n"},
+		"taken out, then written":        {"a = 7\nc = 1\n", "c = 1\n", nearer, further, "a = 7\nc = 1\n", fmt.Sprintf(counts, "middle", "path", "path"), ""},
+		"added, then taken out":          {"a = 1\nc = 1\nz = 1\n", "a = 1\nb = 1\nc = 1\n", nearer, further, "a = 1\nb = 1\nc = 1\nz = 1\n", "LACKS b", ""},
+		"added further, the times alike": {"a = 1\nc = 1\nz = 1\n", "a = 1\nb = 1\nc = 1\n", "1\n100 100\n", "0\n100 100\n", "a = 1\nb = 1\nc = 1\nz = 1\n", "LACKS b", ""},
+		"added further, later":           {"a = 1\nc = 1\nz = 1\n", "a = 1\nb = 1\nc = 1\n", "1\n100 100\n", "0\n200 200\n", "a = 1\nb = 1\nc = 1\nz = 1\n", "", ""},
+		"the same at both":               {"a = 5\nc = 1\n", "a = 5\nc = 1\n", "1\n100 100\n", "0\n100 100\n", "a = 5\nc = 1\n", "", ""},
+	} {
+		for _, first := range []string{"path", "middle"} { // how the two lie in the directory
+			dir := t.TempDir()
+			base, file := filepath.Join(dir, "base"), filepath.Join(dir, "config.toml")
+			at := base + settingsRan + "/"
+			records := map[string]string{base: home, base + ".now": home + ran, at + "launched": home + ran, at + "from": home, at + "whole": ""}
+			for link, texts := range map[string][2]string{"path": {tc.path, tc.pathWhen}, "middle": {tc.middle, tc.middleWhen}} {
+				over := at + settingsOver + "2/"
+				if link == first {
+					over = at + settingsOver + "1/"
+				}
+				records[over+"path"], records[over+"text"] = dir+"/"+link+"\n", texts[0]+ran
+				records[over+"launched"], records[over+"from"], records[over+settingsWhen] = home+ran, home, texts[1]
+			}
+			for path, text := range records {
+				writeSettings(t, path, text)
+			}
+			var stderr bytes.Buffer
+			code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(dir, "home"),
+				"-base", base, "-kept", base, "-none", base + ".none", "-now", base + ".now", "-file", file, "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
+			said, want := strings.ReplaceAll(stderr.String(), dir, "DIR"), tc.said
+			if entry, lacks := strings.CutPrefix(want, "LACKS "); lacks {
+				want = "DIR/path was saved over a link to DIR/middle, and lacks what was changed there, or has it as it was before. That change was kept in DIR/config.toml: " + entry
+			}
+			lines := strings.SplitAfter(readSettings(base+".out"), "\n")
+			slices.Sort(lines)
+			if !once || code != exitSettingsOut || strings.Join(lines, "") != tc.out || (said == "") != (want == "") || !strings.Contains(said, want) {
+				t.Errorf("%s, the %s read first: it answered %d (%v), giving\n%s\nwant\n%s\nit said %q, want it to say %q", name, first, code, once, strings.Join(lines, ""), tc.out, said, want)
+			}
+			kept, _ := filepath.Glob(file + settingsKept + "*")
+			if len(kept) != len(tc.kept)/max(len(tc.kept), 1) || len(kept) == 1 && (!strings.HasPrefix(readSettings(kept[0]), tc.kept) || strings.Contains(readSettings(kept[0]), "crewlet_rt1")) {
+				t.Errorf("%s, the %s read first: kept %q, want %q", name, first, kept, tc.kept)
+			}
+		}
+	}
+}
+
+// THE FILE A LINK LEADS TO IS ONE OF THE TEXTS: what was saved there counts where it was saved later than what was saved over the
+// link. The other is kept beside it, without the run's own entries: a harness may have written the later last, for something else. A text the run's entries can't be taken out of for sure is kept nowhere, said.
+//
+// Mutations, each red: have the path's count whatever came last; go by the file as it stands, not by the times noted; keep nothing
+// of what it outdoes; keep a text as it was saved; keep one with the run's address in it.
+func TestTheFileALinkLeadsToIsOneOfTheTexts(t *testing.T) {
+	const (
+		home  = "a = 1\nc = 1\n"
+		ran   = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.x\"\n"
+		short = ran + "[mcp_servers.crewlet.env]\nTOKEN = \"tiny\"\n" // no text that short is looked for
+		both  = "config.toml was changed during the run, and so was the file saved over the link at DIR/path, which leads there: a. "
+		file  = both + "What DIR/config.toml itself had counts. What DIR/path had is DIR/config.toml.crewlet-kept-"
+		path  = both + "What was saved at DIR/path counts"
+	)
+	for name, tc := range map[string]struct{ now, over, fileWhen, overWhen, out, said, kept string }{
+		"the file later":               {"a = 20\nc = 1\n" + ran, "a = 10\nc = 1\n" + ran, "200 200\n", "0\n100 100\n", "a = 20\nc = 1\n", file, "a = 10\nc = 1\n"},
+		"the file earlier":             {"a = 20\nc = 1\n" + ran, "a = 10\nc = 1\n" + ran, "100 100\n", "0\n200 200\n", "a = 10\nc = 1\n", path + ". What DIR/config.toml had is DIR/config.toml.crewlet-kept-", "a = 20\nc = 1\n"},
+		"one second":                   {"a = 20\nc = 1\n" + ran, "a = 10\nc = 1\n" + ran, "100 100\n", "0\n100 100\n", "a = 10\nc = 1\n", path + ". What DIR/config.toml had is DIR/config.toml.crewlet-kept-", "a = 20\nc = 1\n"},
+		"no times of the file":         {"a = 20\nc = 1\n" + ran, "a = 10\nc = 1\n" + ran, "", "0\n100 100\n", "a = 10\nc = 1\n", path + ". What DIR/config.toml had is DIR/config.toml.crewlet-kept-", "a = 20\nc = 1\n"},
+		"taken out there later":        {"c = 1\n" + ran, "a = 10\nc = 1\n" + ran, "200 200\n", "0\n100 100\n", "c = 1\n", file, "a = 10\nc = 1\n"},
+		"different entries":            {"a = 20\nc = 1\n" + ran, "a = 20\nc = 3\n" + ran, "200 200\n", "0\n100 100\n", "a = 20\nc = 3\n", "", ""},
+		"the run's not to be told":     {"a = 20\nc = 1\n" + short, "a = 10\nc = 1\n" + short, "", "0\n", "a = 10\nc = 1\n", path + ". What DIR/config.toml had is not kept, since the run's own entries", ""},
+		"the path's not to be told so": {"a = 20\nc = 1\n" + short, "a = 10\nc = 1\n" + short, "200 200\n", "0\n100 100\n", "a = 20\nc = 1\n", both + "What DIR/config.toml itself had counts. What DIR/path had is not kept", ""},
+	} {
+		dir := t.TempDir()
+		base, file := filepath.Join(dir, "base"), filepath.Join(dir, "config.toml")
+		at, launched := base+settingsRan+"/", home+ran
+		if strings.HasSuffix(tc.now, short) {
+			launched = home + short
+		}
+		records := map[string]string{base: home, base + ".now": tc.now, base + settingsTimes: tc.fileWhen, at + "launched": launched, at + "from": home, at + "whole": "",
+			at + settingsOver + "1/path": dir + "/path\n", at + settingsOver + "1/text": tc.over, at + settingsOver + "1/launched": launched, at + settingsOver + "1/from": home,
+			at + settingsOver + "1/" + settingsWhen: tc.overWhen}
+		for path, text := range records {
+			writeSettings(t, path, text)
+		}
+		writeSettings(t, file, tc.now) // written just now, which says nothing
+		var stderr bytes.Buffer
+		code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(dir, "home"),
+			"-base", base, "-kept", base, "-none", base + ".none", "-now", base + ".now", "-file", file, "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
+		out, said := readSettings(base+".out"), strings.ReplaceAll(stderr.String(), dir, "DIR")
+		if !once || code != exitSettingsOut || out != tc.out || (said == "") != (tc.said == "") || !strings.Contains(said, tc.said) || strings.Contains(said, "crewlet_rt") || strings.Contains(said, "tiny") {
+			t.Errorf("%s: it answered %d (%v), giving\n%s\nwant\n%s\nit said %q, want it to say %q", name, code, once, out, tc.out, said, tc.said)
+		}
+		kept, _ := filepath.Glob(file + settingsKept + "*")
+		if len(kept) != len(tc.kept)/max(len(tc.kept), 1) {
+			t.Errorf("%s: kept %q, want %q", name, kept, tc.kept)
+			continue
+		}
+		for _, at := range kept {
+			info, err := os.Stat(at)
+			if got := readSettings(at); err != nil || info.Mode().Perm() != 0o600 || !strings.HasPrefix(got, tc.kept) || strings.Contains(got, "crewlet_rt1") {
+				t.Errorf("%s: kept %q (%v, %v), want %q closed to others and nothing of the run's", name, got, info, err, tc.kept)
+			}
+		}
+	}
+}
+
+// WHAT ANY TEXT CHANGED IS IN THE FILE, OR THAT TEXT IS KEPT WHOLE AND NAMED, whatever was saved where and in which order: the file a
+// link leads to, held by a run, changed while none held it, or before another run launched, and what was saved over two links to it. What a text took out is gone,
+// or named.
+//
+// Mutations, each red: ask nothing at the end; ask of the saves over the links alone; ask of the file alone. And WITH ANY ONE STEP OF
+// THE MERGE TAKEN OUT IT STAYS GREEN, since the check goes by the texts: one save's change not applied, the file's own not applied,
+// the last entry of a table given back, or every plain entry.
+func TestWhatAnyTextChangedIsThereOrKept(t *testing.T) {
+	t.Parallel()
+	const (
+		own = "a = 1\n[t]\nx = 1\n"
+		ran = "[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.x\"\n"
+	)
+	texts := []struct{ text, line, path string }{ // what each has that the home's own has not, or, with no line, lacks
+		{own, "", ""},
+		{"a = 10\n[t]\nx = 1\n", "a = 10\n", "a"},
+		{"a = 20\n[t]\nx = 1\n", "a = 20\n", "a"},
+		{"[t]\nx = 1\n", "", "a"},
+		{"a = 1\n[t]\n", "", "t.x"},
+		{"a = 1\n[t]\nx = 1\ny = 1\n", "y = 1\n", "t.y"},
+	}
+	lacks := map[string]string{"a": "a = ", "t.x": "x = "}
+	dir, n := t.TempDir(), 0
+	for _, when := range []string{"during the run", "while none held it", "before another launch"} { // the file was changed
+		for _, times := range [][3]string{{"100 100", "200 200", "300 300"}, {"300 300", "200 200", "100 100"}, {"", "", ""}} {
+			for f := range texts {
+				for p := range texts {
+					for m := range texts {
+						n++
+						root := filepath.Join(dir, strconv.Itoa(n))
+						base, file := filepath.Join(root, "base"), filepath.Join(root, "config.toml")
+						at := base + settingsRan + "/"
+						records := map[string]string{base: own, base + ".now": texts[f].text + ran, at + "launched": own + ran, at + "from": own}
+						now := base + ".now"
+						switch when {
+						case "while none held it":
+							records = map[string]string{base: texts[f].text, base + ".now": texts[f].text, at + "launched": texts[f].text, at + "from": texts[f].text, at + settingsWord: own}
+						case "before another launch":
+							records, now = map[string]string{base: texts[f].text, at + "launched": texts[f].text + ran, at + "from": texts[f].text}, ""
+						}
+						records[at+"whole"], records[base+settingsTimes] = "", times[0]
+						for i, saved := range []int{p, m} {
+							over := at + settingsOver + strconv.Itoa(i+1) + "/"
+							records[over+"path"], records[over+"text"] = root+"/link"+strconv.Itoa(i+1)+"\n", texts[saved].text+ran
+							records[over+"launched"], records[over+"from"], records[over+settingsWhen] = own+ran, own, strconv.Itoa(1-i)+"\n"+times[i+1]
+						}
+						for path, text := range records {
+							writeSettings(t, path, text)
+						}
+						var stderr bytes.Buffer
+						code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", filepath.Join(root, "home"),
+							"-base", base, "-kept", base, "-none", base + ".none", "-now", now, "-file", file, "-say", "config.toml", "-out", base + ".out"}, nil, nil, nil, &stderr)
+						out, said := readSettings(base+".out"), stderr.String()
+						if out == "-" { // it is as the copy
+							out = records[base]
+						}
+						kept := ""
+						for _, at := range keptBy(t, file) {
+							if strings.Contains(said, at) {
+								kept += "|" + readSettings(at)
+							}
+						}
+						for _, i := range []int{f, p, m} {
+							one := texts[i]
+							there := one.path == "" || one.line != "" && (strings.Contains(out, one.line) || strings.Contains(kept, "|"+one.text)) ||
+								one.line == "" && (!strings.Contains(out, lacks[one.path]) || strings.Contains(said, ": "+one.path))
+							if !once || code != exitDone && code != exitSettingsOut || !there {
+								t.Errorf("changed %s, the times %q, the texts %d, %d and %d: it answered %d, giving\n%s\nwithout the change of %q; kept %q; said %q", when, times, f, p, m, code, out, one.text, kept, said)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// keptBy is every text kept beside file.
+func keptBy(t *testing.T, file string) []string {
+	t.Helper()
+	kept, err := filepath.Glob(file + settingsKept + "*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return kept
 }
 
 // A FILE LARGER THAN ANY SETTINGS IS NOT READ IN PART: its beginning would pass for the whole.

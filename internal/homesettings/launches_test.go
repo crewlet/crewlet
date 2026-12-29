@@ -301,6 +301,43 @@ func TestAnEntryTakenOutOfTheFileStaysOutThoughASaveHadIt(t *testing.T) {
 	}
 }
 
+// A LIST THE HARNESS READS BY SEVERAL NAMES IS ONE ENTRY TO THE CHECK, as the launch laid it together: a hook somebody added is
+// found where the merge put it, missed where it is not, and no change where nobody made one.
+//
+// Mutation, red: look a list up by the name the text has it by alone.
+func TestAHookOfSeveralNamesIsOneEntryToTheCheck(t *testing.T) {
+	const (
+		x, y, z = "{ command = \"x\" }", "{ command = \"y\" }", "{ command = \"z\" }"
+		ours    = "{ command = \"/run/crewlet/hook\" }"
+	)
+	for name, home := range map[string]string{
+		"one name":  "[hooks]\nPostToolUse = [" + x + ", " + y + "]\n",
+		"two names": "[hooks]\nPostToolUse = [" + x + "]\npost_tool_use = [" + y + "]\n",
+	} {
+		run := known("grok")
+		launched := "[hooks]\npostToolUse = [" + x + ", " + y + ", " + ours + "]\n"
+		saved := one(home, launched, "[hooks]\npostToolUse = ["+x+", "+y+", "+ours+", "+z+"]\n")
+		change, err := run.Changed(saved)
+		back, aerr := run.Apply(text(home), change)
+		told := run.Tells(saved)
+		if err != nil || aerr != nil || len(told) != 1 || told[0].Out {
+			t.Fatalf("%s: it tells %+v (%v, %v), want one change", name, told, err, aerr)
+		}
+		if missing := run.Missing(told, back.Text); len(missing) != 0 || !strings.Contains(shown(back.Text), "\"z\"") {
+			t.Errorf("%s: missing %+v in %q", name, missing, shown(back.Text))
+		}
+		if missing := run.Missing(told, text(home)); len(missing) != 1 {
+			t.Errorf("%s: missing %+v in the home's own, want the hook", name, missing)
+		}
+		if over := run.Overtaken(told, text(home), back.Text); len(over) != 0 {
+			t.Errorf("%s: it overtook %+v, and nobody had changed the home's", name, over)
+		}
+		if told = run.Tells(one(home, launched, launched+"a = 1\n")); len(told) != 1 || told[0].Path != "hooks.a" {
+			t.Errorf("%s: a setting added tells %+v", name, told)
+		}
+	}
+}
+
 // THE LAST ENTRY OF A TABLE TAKEN OUT IS OUT, whether the save is held to the launch alone or to the file beside it too: the
 // two agree on when an empty table stands. What the file got in that table meanwhile stays.
 //
@@ -563,11 +600,12 @@ func TestAServerChangedInTwoTextsIsOneOfThem(t *testing.T) {
 	const address = "url = \"http://127.0.0.1:5100/mcp/mine\"\n"
 	for _, table := range []string{"[mcp_servers.home]\n", "[profiles.p.mcp_servers.home]\n"} {
 		home, run := table+"command = \"home-mcp\"\n", known("codex")
-		file, fileErr := run.Changed(one(home, home, home+"args = [\"-v\"]\n"))
+		itself := one(home, home, home+"args = [\"-v\"]\n")
+		file, fileErr := run.Changed(itself)
 		over, overErr := run.Changed(one(home, home, table+address))
 		got, err := run.Apply(text(home), file, over)
-		if fileErr != nil || overErr != nil || err != nil || shown(got.Text) != table+address || len(got.Outdone) != 1 {
-			t.Errorf("%s: it is %q, %q changed twice (%v, %v, %v), want %q", table, shown(got.Text), got.Outdone, fileErr, overErr, err, table+address)
+		if missing := run.Missing(run.Tells(itself), got.Text); fileErr != nil || overErr != nil || err != nil || shown(got.Text) != table+address || len(missing) != 1 {
+			t.Errorf("%s: it is %q, without %v (%v, %v, %v), want %q", table, shown(got.Text), missing, fileErr, overErr, err, table+address)
 		}
 	}
 }
@@ -582,10 +620,12 @@ func TestAServerChangedInAnOlderTextIsNotMixedWithTheHomes(t *testing.T) {
 		home, later := "developer_instructions = \"Mine.\"\n\n"+table+command, "developer_instructions = \"Mine.\"\n\n"+table+address
 		first, second := laidOver("codex", home, 1), laidOver("codex", later, 2)
 		now := strings.Replace(first, command, command+"args = [\"-v\"]\n", 1)
-		got, err := Back(Texts{Home: text(later), From: text(later), Launched: text(second), Now: text(now),
-			Launches: []Launch{launched(home, first), launched(later, second)}}, known("codex"))
-		if want := strings.Replace(home, command, "args = [\"-v\"]\n"+command, 1); err != nil || shown(got.Text) != want || len(got.Overtaken) != 1 {
-			t.Errorf("%s: it gives back\n%s\n%v, naming %q, want\n%s", table, shown(got.Text), err, got.Overtaken, want)
+		run, texts := known("codex"), Texts{Home: text(later), From: text(later), Launched: text(second), Now: text(now),
+			Launches: []Launch{launched(home, first), launched(later, second)}}
+		got, err := Back(texts, run)
+		overtaken := run.Overtaken(run.Tells(texts), texts.Home, got.Text)
+		if want := strings.Replace(home, command, "args = [\"-v\"]\n"+command, 1); err != nil || shown(got.Text) != want || len(overtaken) != 1 {
+			t.Errorf("%s: it gives back\n%s\n%v, in place of %v, want\n%s", table, shown(got.Text), err, overtaken, want)
 		}
 	}
 }
@@ -632,9 +672,11 @@ func TestWhatALaunchWroteIntoAServerGoesAndAChangeInItStays(t *testing.T) {
 			"url = \"https://mine.example.com/mcp\"\nenabled = false\n"},
 	} {
 		for _, table := range []string{"[mcp_servers.home]\n", "[profiles.p.mcp_servers.home]\n"} {
-			got, err := Back(one(table+c.home, table+c.launched, table+c.now), known("codex"))
-			if err != nil || !sameTOML(t, shown(got.Text), table+c.want) || len(got.Overtaken) != 0 {
-				t.Errorf("%s, %s: it gives back\n%s\n%v, naming %q, want\n%s", name, table, shown(got.Text), err, got.Overtaken, table+c.want)
+			run, texts := known("codex"), one(table+c.home, table+c.launched, table+c.now)
+			got, err := Back(texts, run)
+			told := run.Tells(texts)
+			if err != nil || !sameTOML(t, shown(got.Text), table+c.want) || len(run.Missing(told, got.Text)) != 0 || len(run.Overtaken(told, texts.Home, got.Text)) != 0 {
+				t.Errorf("%s, %s: it gives back\n%s\n%v, of the changes %v, want\n%s", name, table, shown(got.Text), err, told, table+c.want)
 			}
 		}
 	}
@@ -653,15 +695,17 @@ func sameTOML(t *testing.T, a, b string) bool {
 
 // TWO SAVES THAT CHANGED DIFFERENT FIELDS OF ONE SERVER, neither knowing of the other, are said, by the server's name.
 //
-// Mutation, red: go through a server's own fields.
+// Mutation, red: tell a server's own fields one by one.
 func TestTwoSavesOfDifferentFieldsOfAServerAreSaid(t *testing.T) {
 	const home = "[mcp_servers.home]\ncommand = \"home-mcp\"\n"
 	run := known("codex")
-	file, fileErr := run.Changed(one(home, home, home+"args = [\"-v\"]\n"))
+	itself := one(home, home, home+"args = [\"-v\"]\n")
+	file, fileErr := run.Changed(itself)
 	over, overErr := run.Changed(one(home, home, home+"cwd = \"/srv\"\n"))
 	got, err := run.Apply(text(home), file, over)
-	if fileErr != nil || overErr != nil || err != nil || shown(got.Text) != home+"cwd = \"/srv\"\n" || !slices.Equal(got.Outdone, []string{"mcp_servers.home"}) {
-		t.Errorf("it is\n%s\nsaying %q (%v, %v, %v)", shown(got.Text), got.Outdone, fileErr, overErr, err)
+	missing := run.Missing(run.Tells(itself), got.Text)
+	if fileErr != nil || overErr != nil || err != nil || shown(got.Text) != home+"cwd = \"/srv\"\n" || len(missing) != 1 || missing[0].Path != "mcp_servers.home" {
+		t.Errorf("it is\n%s\nwithout %v (%v, %v, %v)", shown(got.Text), missing, fileErr, overErr, err)
 	}
 }
 
@@ -673,8 +717,10 @@ func TestAServerChangedOnFromALookIsNotSaid(t *testing.T) {
 	home := "developer_instructions = \"Mine.\"\n\n[tui]\n[mcp_servers.home]\n" + command
 	first := laidOver("codex", home, 1)
 	seen, now := strings.Replace(first, command, command+"cwd = \"/a\"\n", 1), strings.Replace(first, command, command+"cwd = \"/b\"\n", 1)
-	got, err := Back(Texts{Home: text(home), From: text(seen), Launched: text(seen), Now: text(now), Launches: []Launch{launched(home, first)}, Seen: true}, known("codex"))
-	if want := strings.Replace(home, command, command+"cwd = \"/b\"\n", 1); err != nil || shown(got.Text) != want || len(got.Overtaken) != 0 {
-		t.Errorf("it gives back\n%s\n%v, naming %q, want\n%s", shown(got.Text), err, got.Overtaken, want)
+	run, texts := known("codex"), Texts{Home: text(home), From: text(seen), Launched: text(seen), Now: text(now), Launches: []Launch{launched(home, first)}, Seen: true}
+	got, err := Back(texts, run)
+	told := run.Tells(texts)
+	if want := strings.Replace(home, command, command+"cwd = \"/b\"\n", 1); err != nil || shown(got.Text) != want || len(told) != 1 || len(run.Missing(told, got.Text)) != 0 {
+		t.Errorf("it gives back\n%s\n%v, of the changes %v, want\n%s", shown(got.Text), err, told, want)
 	}
 }

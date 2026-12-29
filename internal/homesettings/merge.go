@@ -38,14 +38,10 @@ func (e entry) equal(o entry) bool { return e.set == o.set && (!e.set || same(e.
 // merging is one [Back] at work on a run's file.
 type merging struct {
 	Run
-	dropped, outdone []string
+	dropped []string
 	// adds has the text take nothing out, spared is what it lacks, and replaced each server it has another in place of.
 	adds             bool
 	spared, replaced []string
-	// overtaken is each server the text changed that the home has changed since the launch it was made from. Where it
-	// was made from what a look took up (looked), there is none.
-	overtaken []string
-	looked    bool
 	// want is what the home is to hold.
 	want map[string]any
 	// servers is every launch's own servers, as launched and as the home then had them.
@@ -62,10 +58,20 @@ type server struct {
 // merged is the home's settings h with what changed to n since the launch it was made
 // from, all's first, but for what is a run's; and the entries whose change is not kept. Where it adds, what n lacks
 // is nobody's removal.
-func (r Run) merged(h map[string]any, all []laid, n map[string]any, looked, adds bool) *merging {
-	m := &merging{Run: r, all: all, looked: looked, adds: adds}
+func (r Run) merged(h map[string]any, all []laid, n map[string]any, adds bool) *merging {
+	m := r.merging(all, adds)
 	f, l := all[0].f, all[0].l
 	h, spelled := r.asLaid(h, l)
+	m.want, _ = m.merge(nil, entry{h, true}, entry{f, true}, entry{l, true}, entry{n, true}).value.(map[string]any)
+	for _, s := range spelled {
+		s.back(h, m.want)
+	}
+	return m
+}
+
+// merging is the start of one, with every launch's servers.
+func (r Run) merging(all []laid, adds bool) *merging {
+	m := &merging{Run: r, all: all, adds: adds}
 	for _, one := range all {
 		had, _ := at(one.f, r.Servers).table()
 		launched, _ := at(one.l, r.Servers).table()
@@ -74,10 +80,6 @@ func (r Run) merged(h map[string]any, all []laid, n map[string]any, looked, adds
 				m.servers = append(m.servers, server{name, s, had[name]})
 			}
 		}
-	}
-	m.want, _ = m.merge(nil, entry{h, true}, entry{f, true}, entry{l, true}, entry{n, true}).value.(map[string]any)
-	for _, s := range spelled {
-		s.back(h, m.want)
 	}
 	return m
 }
@@ -101,46 +103,8 @@ func (r *merging) back(path []string, h entry) entry {
 // launch wrote l, and n as it stands now. The file's own, at no path, is always a
 // table.
 func (r *merging) merge(path []string, h, f, l, n entry) entry {
-	ours := l.set && !l.equal(f)
-	switch {
-	case n.equal(l), n.equal(h):
-		return h
-	case !n.set && r.adds:
-		if f.set && h.set {
-			r.spared = append(r.spared, strings.Join(path, "."))
-		}
-		return h
-	case !n.set && ours && len(path) > 0 && !l.isTable():
-		// REMOVED, IT WAS THE RUN'S THAT WENT: nobody saw what it had displaced.
-		return r.back(path, h)
-	case n.set && len(path) > 0 && (r.touches(path[len(path)-1]) || r.Harness != nil && r.Harness(path, n.value)):
-		return h
-	case r.Servers != "" && len(path) == 2 && path[0] == r.Servers && n.set && (r.leads(n.value, h.value) || r.runs(path[1], n.value)):
-		return r.home(path, h)
-	case r.Servers != "" && len(path) == 2 && path[0] == r.Servers && ours && !n.set:
-		return r.back(path, h)
-	case r.Servers != "" && len(path) > 1 && path[len(path)-2] == r.Servers && n.set && r.leads(n.value, h.value):
-		// ONE OF THE RUN'S UNDER ANOTHER NAME, or in a profile, leads into the run all the same.
-		return r.home(path, h)
-	case n.set && r.server(path):
-		// A SERVER IS ONE ENTRY: with what this one lacks of the home's, or has unchanged, it would be one that
-		// nobody wrote. What the launch wrote into it goes.
-		switch n = unlaid(f, l, n); {
-		case h.equal(n):
-		case r.adds && h.set:
-			r.replaced = append(r.replaced, strings.Join(path, "."))
-		case !r.looked && !h.equal(f):
-			r.overtaken = append(r.overtaken, strings.Join(path, "."))
-		}
-		return n
-	case r.named(r.Appended, path):
-		if e, ok := r.withoutTexts(path, h, n); ok {
-			return e
-		}
-	case r.named(r.Added, path):
-		if e, ok := r.withoutEntries(path, h, f, l, n); ok {
-			return r.untrusted(path, h, e)
-		}
+	if e, ok := r.rule(path, h, f, l, n); ok {
+		return e
 	}
 	ht, hok := h.table()
 	ft, _ := f.table()
@@ -163,6 +127,49 @@ func (r *merging) merge(path []string, h, f, l, n entry) entry {
 		return tabled(out, h, n, !l.set && len(nt) == 0)
 	}
 	return r.untrusted(path, h, n)
+}
+
+// rule is the entry at path where what is the run's or the harness's own decides it as a whole, and whether it does: a table it says
+// nothing of is judged entry by entry. What [Run.Tells] leaves out goes by it too.
+func (r *merging) rule(path []string, h, f, l, n entry) (entry, bool) {
+	ours := l.set && !l.equal(f)
+	switch {
+	case n.equal(l), n.equal(h):
+		return h, true
+	case !n.set && r.adds:
+		if f.set && h.set {
+			r.spared = append(r.spared, strings.Join(path, "."))
+		}
+		return h, true
+	case !n.set && ours && len(path) > 0 && !l.isTable():
+		// REMOVED, IT WAS THE RUN'S THAT WENT: nobody saw what it had displaced.
+		return r.back(path, h), true
+	case n.set && len(path) > 0 && (r.touches(path[len(path)-1]) || r.Harness != nil && r.Harness(path, n.value)):
+		return h, true
+	case r.Servers != "" && len(path) == 2 && path[0] == r.Servers && n.set && (r.leads(n.value, h.value) || r.runs(path[1], n.value)):
+		return r.home(path, h), true
+	case r.Servers != "" && len(path) == 2 && path[0] == r.Servers && ours && !n.set:
+		return r.back(path, h), true
+	case r.Servers != "" && len(path) > 1 && path[len(path)-2] == r.Servers && n.set && r.leads(n.value, h.value):
+		// ONE OF THE RUN'S UNDER ANOTHER NAME, or in a profile, leads into the run all the same.
+		return r.home(path, h), true
+	case n.set && r.server(path):
+		// A SERVER IS ONE ENTRY: with what this one lacks of the home's, or has unchanged, it would be one that
+		// nobody wrote. What the launch wrote into it goes.
+		if n = unlaid(f, l, n); r.adds && h.set && !h.equal(n) {
+			r.replaced = append(r.replaced, strings.Join(path, "."))
+		}
+		return n, true
+	case r.named(r.Appended, path):
+		if e, ok := r.withoutTexts(path, h, n); ok {
+			return e, true
+		}
+	case r.named(r.Added, path):
+		if e, ok := r.withoutEntries(path, h, f, l, n); ok {
+			return r.untrusted(path, h, e), true
+		}
+	}
+	return entry{}, false
 }
 
 func (e entry) isTable() bool {
@@ -312,8 +319,8 @@ func tabled(out map[string]any, h, n entry, made bool) entry {
 }
 
 // both is the entry at path as two texts have it, a and b, each a change of the home's own h
-// or h itself: b's where both changed it, named. A server is one entry here too.
-func (r *merging) both(path []string, h, a, b entry) entry {
+// or h itself: b's where both changed it. A server is one entry here too.
+func (r Run) both(path []string, h, a, b entry) entry {
 	switch {
 	case b.equal(h), b.equal(a):
 		return a
@@ -324,7 +331,6 @@ func (r *merging) both(path []string, h, a, b entry) entry {
 	at1, aok := a.value.(map[string]any)
 	bt, bok := b.value.(map[string]any)
 	if !hok || !aok || !bok || r.server(path) {
-		r.outdone = append(r.outdone, strings.Join(path, "."))
 		return b
 	}
 	out := map[string]any{}
@@ -335,26 +341,6 @@ func (r *merging) both(path []string, h, a, b entry) entry {
 		}
 	}
 	return entry{out, true}
-}
-
-// unknown is each entry, by path, that m has otherwise than the home's own h, and w otherwise than m, where k, the text w was
-// made from, had not what m has. A server is one entry here too.
-func (r Run) unknown(path []string, h, k, m, w entry) []string {
-	mt, mok := m.value.(map[string]any)
-	wt, wok := w.value.(map[string]any)
-	switch {
-	case m.equal(h), w.equal(m), m.equal(k):
-		return nil
-	case !mok, !wok, r.server(path):
-		return []string{strings.Join(path, ".")}
-	}
-	ht, _ := h.table()
-	kt, _ := k.table()
-	var names []string
-	for _, key := range slices.Compact(slices.Sorted(slices.Values(slices.AppendSeq(slices.Collect(maps.Keys(mt)), maps.Keys(wt))))) {
-		names = append(names, r.unknown(append(slices.Clone(path), key), at(ht, key), at(kt, key), at(mt, key), at(wt, key))...)
-	}
-	return names
 }
 
 // stood is each entry, by path, that m has otherwise than the home's own h, and w otherwise than m, where each of had has it

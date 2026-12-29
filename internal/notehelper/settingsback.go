@@ -16,7 +16,6 @@ import (
 	"strings"
 
 	"github.com/crewlet/crewlet/internal/homesettings"
-	"github.com/crewlet/crewlet/internal/words"
 )
 
 // What settings-back answers beside [exitDone], the held copy standing as it is: the
@@ -52,6 +51,9 @@ const (
 	settingsSeen    = "seen"
 	settingsAfter   = "after"
 	settingsBeside  = "beside"
+	settingsWord    = "word"  // the file's own as a path that led there was last known to have it
+	settingsWhen    = "when"  // of a file saved over a link: how far from the file it is, and its times ([overText])
+	settingsTimes   = ".when" // of the file itself: its times
 	settingsRuns    = ".runs"
 	settingsHalf    = "half"
 	settingsTold    = ".told"
@@ -273,9 +275,13 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	}
 	ran, ranErr := readRan(f.base + settingsRan)
 	overs, oversErr := readOvers(f.base + settingsRan)
+	word, wordErr := settingsText(filepath.Join(f.base+settingsRan, settingsWord))
+	if wordErr != nil {
+		wordErr = &recordUnread{filepath.Join(f.base+settingsRan, settingsWord), wordErr}
+	}
 	f.wrote = f.base + settingsWrites
 	wrote, wroteErr := launchesOf(f)
-	if err = errors.Join(ranErr, oversErr, wroteErr); err != nil {
+	if err = errors.Join(ranErr, oversErr, wordErr, wroteErr); err != nil {
 		return held(err)
 	}
 	if !ran.there {
@@ -290,30 +296,45 @@ func settingsBack(f flags) (code int, said []string, err error) {
 	}
 	stood, out := exitDone, exitSettingsOut // or exitSettingsStood and exitSettingsOver, where a text told nothing for sure
 	var changes []homesettings.Change
-	var itself homesettings.Change // what the file itself tells, of those
-	if f.now != "" {
-		texts := homesettings.Texts{Home: home, From: ran.from, Launched: ran.launched, Now: now, Launches: wrote}
-		change, why, changeErr := settingsChange(run, texts, f.file, f.say, f.half)
-		if _, unread := errors.AsType[*homesettings.RecordError](changeErr); unread {
-			return held(changeErr)
+	// WHERE NO RUN HELD THE FILE for a while, what was changed there meanwhile is in home already: told of the text before.
+	in, itself := home, f.now != ""
+	// One that reads as a save cut short, or not at all, is as whoever wrote it left it: no run of ours was there to cut it.
+	if _, untold := run.Changed(homesettings.Texts{Home: word, From: word, Launched: word, Now: in}); word.Exists && untold == nil {
+		if home, ran.launched, ran.from = word, word, word; !itself {
+			now, itself = in, true
 		}
-		if changeErr != nil {
-			return exitError, nil, changeErr
-		}
-		if why != "" {
-			// WHAT AN EARLIER LOOK TOOK UP STAYS, where this one finds nothing to go by.
-			said, stood, out = append(said, why), exitSettingsStood, exitSettingsOver
-			if texts.Now = copied; ran.last.Exists {
-				texts.Now = ran.last
-			}
-			if change, changeErr = run.Changed(texts); changeErr != nil {
-				change = homesettings.Change{}
-			}
-		}
-		changes, itself = append(changes, change), change
 	}
-	var beside []overText // each path's, to hold to what the file itself tells
-	for _, over := range overs {
+	saves := overs
+	if itself {
+		// THE FILE IS ONE TEXT AMONG THEM, the furthest on: it counts by when it was saved, as each of them does.
+		saves = append([]overText{{path: f.file, file: true, way: -1, times: fileTimes(f)}}, overs...)
+	}
+	saves = inOrder(saves)
+	var heard []overText // the texts that tell something
+	for _, over := range saves {
+		if over.file {
+			over.texts = homesettings.Texts{Home: home, From: ran.from, Launched: ran.launched, Now: now, Launches: wrote}
+			change, why, changeErr := settingsChange(run, over.texts, f.file, f.say, f.half)
+			if _, unread := errors.AsType[*homesettings.RecordError](changeErr); unread {
+				return held(changeErr)
+			}
+			if changeErr != nil {
+				return exitError, nil, changeErr
+			}
+			if why != "" {
+				// WHAT AN EARLIER LOOK TOOK UP STAYS, where this one finds nothing to go by.
+				said, stood, out = append(said, why), exitSettingsStood, exitSettingsOver
+				if over.texts.Now = copied; ran.last.Exists {
+					over.texts.Now = ran.last
+				}
+				if change, changeErr = run.Changed(over.texts); changeErr != nil {
+					change = homesettings.Change{}
+				}
+			}
+			over.change = change
+			changes, heard = append(changes, change), append(heard, over)
+			continue
+		}
 		over.texts.Home, over.texts.Launches = home, wrote
 		made, madeErr := run.Apply(home, changes...)
 		if over.after = over.after && madeErr == nil; over.after {
@@ -353,16 +374,17 @@ func settingsBack(f flags) (code int, said []string, err error) {
 			said = append(said, fmt.Sprintf("%s was saved over a link to %s with another server by the name of one there, which it takes the place of: %s",
 				over.path, f.file, entriesNamed(change.Replaced)))
 		}
+		over.change, over.spared = change, change.Spared
 		if over.after {
-			changes = run.Upon(home, changes, made, over.texts, change)
+			changes = run.Upon(changes, made, change)
 		} else {
 			changes = append(changes, change)
 		}
-		if why == "" { // the last of those saved at one path is the word of whoever saves there
-			beside = append(slices.DeleteFunc(beside, func(o overText) bool { return o.path == over.path }), over)
+		if why == "" {
+			heard = append(heard, over)
 		}
 	}
-	back, err := run.Apply(home, changes...)
+	back, err := run.ApplyIn(in, home, changes...)
 	switch {
 	case errors.Is(err, homesettings.ErrUnread):
 		return exitSettingsStood, append(said, f.say+" does not read as it was before the run, so nothing changed since is put into it"), nil
@@ -397,26 +419,12 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		said = append(said, fmt.Sprintf("%s was changed during the run where the run had its own entries, and there it is as it was before the run: %s",
 			f.say, entriesNamed(back.Dropped)))
 	}
-	for _, over := range beside {
-		if stood := run.Stood(home, itself, back, over.texts); len(stood) > 0 {
-			said = append(said, fmt.Sprintf("%s was saved over a link to %s, and lacks what was changed there during the run, or has it as it was before. That change was kept there: %s",
-				over.path, f.file, entriesNamed(stood)))
-		}
+	said = append(said, lacking(f.file, run, heard, back)...)
+	lost, lostErr := unheard(f.file, run, heard, back.Text)
+	if lostErr != nil {
+		return exitSettingsHeld, lost, lostErr
 	}
-	if len(back.Outdone) > 0 {
-		var paths []words.Said // any of them may be the one
-		for _, over := range overs {
-			if !slices.Contains(paths, words.Said(over.path)) {
-				paths = append(paths, words.Said(over.path))
-			}
-		}
-		said = append(said, fmt.Sprintf("%s was changed during the run both where the link at %s leads and in a file saved over that link, whose own counts: %s",
-			f.say, words.Or(paths), entriesNamed(back.Outdone)))
-	}
-	if len(back.Overtaken) > 0 {
-		said = append(said, fmt.Sprintf("%s was changed during the run, and then saved from a text older than that change, whose own counts: %s",
-			f.say, entriesNamed(back.Overtaken)))
-	}
+	said = append(said, lost...)
 	if back.RemarksLost {
 		said = append(said, f.say+settingsRemark)
 	}
@@ -434,6 +442,112 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		return exitSettingsHeld, []string{fmt.Sprintf("%s was not put back: %s, the text it is to have, could not be written, so it stays as it is and is looked at again. Look whether the disk is full", f.say, f.out)}, err
 	}
 	return out, said, nil
+}
+
+// unheard is what to say of every change one of saves, in their order, makes of the text it was made from and that back, the file as
+// it is to stand, has not: THE CHECK ON ALL THAT WAS DONE BEFORE, whatever case led there. Its text is kept beside the file, without
+// what is the run's, and named, WHERE A LATER ONE CHANGED THE SAME TOO: a file's times may be a harness's save of something else, or a
+// run's end's. One that can't be kept is an error, and nothing is to change. What was only taken out, and is named, takes no file.
+func unheard(file string, run homesettings.Run, saves []overText, back homesettings.Text) (said []string, err error) {
+	tells := make([][]homesettings.Told, len(saves))
+	for i, save := range saves {
+		tells[i] = run.Tells(save.texts)
+	}
+	// A CHANGE THE HOME HAD TAKEN UP BEFORE, as another run launched, is no text's among them any more: the last to change that again is named.
+	var again []homesettings.Told
+	for i, save := range slices.Backward(saves) {
+		var before []string
+		for _, one := range run.Overtaken(tells[i], save.texts.Home, back) {
+			if !slices.ContainsFunc(again, one.Touches) {
+				before = append(before, one.Path)
+			}
+		}
+		if again = append(again, tells[i]...); len(before) == 0 || !save.texts.Home.Exists {
+			continue
+		}
+		at, _, keptErr := setAside(file, save.texts.Home.Bytes)
+		if keptErr != nil {
+			return unkept(file, at, file), keptErr
+		}
+		said = append(said, fmt.Sprintf("%s was saved from a text older than another change of the same, and counts: %s. %s with that other change is %s", save.name(), entriesNamed(before), file, at))
+	}
+	for i, save := range saves {
+		var order []int // the texts that have it otherwise, the last to change each entry
+		by, wrote := map[int][]string{}, map[int]bool{}
+		for _, one := range run.Missing(tells[i], back, save.texts.Beside) {
+			later := -1
+			for j := range saves {
+				if j > i && slices.ContainsFunc(tells[j], one.Touches) {
+					later = j
+				}
+			}
+			if later < 0 && one.Out && slices.Contains(save.spared, one.Path) || later >= 0 && saves[later].path == save.path {
+				continue
+			}
+			wrote[later] = wrote[later] || later < 0 || !one.Out
+			if by[later] = append(by[later], one.Path); !slices.Contains(order, later) {
+				order = append(order, later)
+			}
+		}
+		for _, later := range order {
+			var say string
+			switch entries := entriesNamed(by[later]); {
+			case later < 0:
+				say = fmt.Sprintf("%s was changed where %s has something else now: %s", save.name(), file, entries)
+			case save.file:
+				say = fmt.Sprintf("%s was changed during the run, and so was the file saved over the link at %s, which leads there: %s. What was saved at %s counts", file, saves[later].path, entries, saves[later].path)
+			case saves[later].file:
+				say = fmt.Sprintf("%s was changed during the run, and so was the file saved over the link at %s, which leads there: %s. What %s itself had counts", file, save.path, entries, file)
+			default:
+				say = fmt.Sprintf("files were saved over the links at %s and %s, both to %s, and each changed: %s. What %s has counts", save.path, saves[later].path, file, entries, saves[later].path)
+			}
+			if !wrote[later] {
+				said = append(said, say)
+				continue
+			}
+			text, ok := homesettings.Kept(save.texts, run)
+			if !ok {
+				said = append(said, say+". What "+save.path+" had is not kept, since the run's own entries could not be taken out of it for sure")
+				continue
+			}
+			at, _, keptErr := setAside(file, text)
+			if keptErr != nil {
+				return unkept(file, at, save.path), keptErr
+			}
+			said = append(said, say+". What "+save.path+" had is "+at)
+		}
+	}
+	return said, nil
+}
+
+// unkept is what to say where what was saved at path has no place beside the file.
+func unkept(file, at, path string) []string {
+	return []string{fmt.Sprintf("%s was not put back: %s, where what was saved at %s is to be kept, could not be written, so it stays as it is and is looked at again. Look whether the disk is full", file, at, path)}
+}
+
+// lacking is what to say of what one of saves changed, back has, and one nearer the home's path lacks, or has as it was: SOMEBODY MAY
+// HAVE SET IT BACK THERE, which looks the same as a save from an older text, so it stays.
+func lacking(file string, run homesettings.Run, saves []overText, back homesettings.Result) (said []string) {
+	for _, save := range saves {
+		for i, nearer := range saves {
+			if nearer.file || nearer.path == save.path || nearer.way <= save.way || nearer.before(save) ||
+				slices.ContainsFunc(saves[i+1:], func(o overText) bool { return o.path == nearer.path }) {
+				continue
+			}
+			texts := nearer.texts
+			where, when, kept := save.path, "", "in "+file
+			if save.file {
+				where, when, kept = file, " during the run", "there"
+			} else {
+				texts.Beside = homesettings.Text{}
+			}
+			if stood := run.Stood(save.texts.Home, save.change, back, texts); len(stood) > 0 {
+				said = append(said, fmt.Sprintf("%s was saved over a link to %s, and lacks what was changed there%s, or has it as it was before. That change was kept %s: %s",
+					nearer.path, where, when, kept, entriesNamed(stood)))
+			}
+		}
+	}
+	return said
 }
 
 // settingsChange is what the text t.Now, of the file at path called say, tells of the home's own,
@@ -488,6 +602,75 @@ type overText struct {
 	after bool   // saved after those before it, whose changes it knew
 	half  string // [halfOver], or ""
 	texts homesettings.Texts
+	way   int      // how many links on is the file: more, the nearer the home's own path
+	times [2]int64 // of its last write and of its entry's last change, in seconds; none where they could not be asked
+	file  bool     // the file itself, no link to it
+	// change is what it says, of texts.Home.
+	change homesettings.Change
+	// spared is what it lacks and the file keeps, said ([homesettings.Change.Spared]).
+	spared []string
+}
+
+// before reports that o was saved before p for sure: earlier, or at the same path and taken up before it.
+func (o overText) before(p overText) bool { return o.earlier(p) || o.path == p.path && !p.earlier(o) }
+
+// name is the file saved there, for a sentence to begin with.
+func (o overText) name() string {
+	if o.file {
+		return o.path
+	}
+	return "the file saved over the link at " + o.path
+}
+
+// earlier reports that o was saved before p for sure: BOTH OF ITS TIMES say so. One written by a program that keeps a file's
+// time, or within the same second, can't be told; nor can a clock set back be seen, so what is outdone is named either way.
+func (o overText) earlier(p overText) bool {
+	return o.times[0] < p.times[0] && o.times[1] < p.times[1] && o.times[0] > 0 && o.times[1] > 0
+}
+
+// inOrder is overs with those saved earlier first, each path's own as they are. Where that can't be told, one further on
+// the home's way goes first: who opens the home's own path reads what was saved there.
+func inOrder(overs []overText) []overText {
+	var paths [][]overText
+	for _, o := range overs {
+		if i := slices.IndexFunc(paths, func(p []overText) bool { return p[0].path == o.path }); i >= 0 {
+			paths[i] = append(paths[i], o)
+		} else {
+			paths = append(paths, []overText{o})
+		}
+	}
+	last := func(p []overText) overText { return p[len(p)-1] }
+	slices.SortStableFunc(paths, func(a, b []overText) int { return last(a).way - last(b).way })
+	ordered := make([]overText, 0, len(overs))
+	for len(paths) > 0 {
+		// THE FIRST THAT NONE IS EARLIER THAN: there always is one, the earliest write.
+		i := slices.IndexFunc(paths, func(p []overText) bool {
+			return !slices.ContainsFunc(paths, func(q []overText) bool { return last(q).earlier(last(p)) })
+		})
+		ordered, paths = append(ordered, paths[i]...), slices.Delete(paths, i, i+1)
+	}
+	return ordered
+}
+
+// timesIn is the two times text begins with: none where a program could not say, or answered something else.
+func timesIn(text string) (times [2]int64) {
+	if _, err := fmt.Sscan(text, &times[0], &times[1]); err != nil {
+		return [2]int64{}
+	}
+	return times
+}
+
+// fileTimes is those noted of the file as the text -now names was read of it: the look's own, or the last one's that it goes by.
+func fileTimes(f flags) [2]int64 {
+	at := f.base + settingsTimes
+	if last := filepath.Join(f.base+settingsRan, settingsLast); f.now == last {
+		at = last + settingsTimes
+	}
+	text, err := settingsText(at)
+	if err != nil {
+		return [2]int64{}
+	}
+	return timesIn(string(text.Bytes))
 }
 
 // readOvers is every such file dir, a [settingsRan], has a record of.
@@ -522,6 +705,11 @@ func readOvers(dir string) ([]overText, error) {
 		_, seenErr := os.Stat(filepath.Join(at, settingsSeen))
 		_, afterErr := os.Stat(filepath.Join(at, settingsAfter))
 		o.texts.Seen, o.texts.Over, o.after = seenErr == nil, true, afterErr == nil
+		if when, whenErr := os.ReadFile(filepath.Join(at, settingsWhen)); whenErr == nil { //nolint:gosec // as above
+			way, times, _ := strings.Cut(string(when), "\n")
+			o.way, _ = strconv.Atoi(way)
+			o.times = timesIn(times)
+		}
 		overs = append(overs, o)
 	}
 	return overs, nil

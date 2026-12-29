@@ -250,7 +250,7 @@ var settingsCases = map[string]settingsCase{
 	"a value changed, saved over a link": {over: true,
 		edit:  func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" },
 		stays: func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" }},
-	"a value changed, saved over a link, and another where it leads": {over: true,
+	"a value changed, saved over a link, and another where it leads": {over: true, said: true, // the save lacks the other
 		end:  func(_ settingsHarness, m map[string]any, _ string) { m["added"] = "a" },
 		edit: func(_ settingsHarness, m map[string]any, _ string) { m["model"] = "new-value" },
 		stays: func(_ settingsHarness, m map[string]any, _ string) {

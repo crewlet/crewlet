@@ -108,16 +108,14 @@ type Texts struct {
 
 // Result is what [Back] answers: the file as it is to stand, whether the
 // comments of the text it was made from are lost, whether one written since is
-// (RemarksLost: only values are taken up), the entries somebody changed
-// whose change is not kept, by path, and those changed in two texts, where the
-// later one's counts ([Run.Apply]). Overtaken is each server changed twice, the later time in a text from before
-// the first change: that text's counts, whole.
+// (RemarksLost: only values are taken up), and the entries somebody changed
+// whose change is not kept, by path. What two texts changed is the later one's, which the
+// caller finds by [Run.Missing].
 type Result struct {
 	Text
-	CommentsLost     bool
-	RemarksLost      bool
-	Dropped, Outdone []string
-	Overtaken        []string
+	CommentsLost bool
+	RemarksLost  bool
+	Dropped      []string
 }
 
 // What a text says nothing by, for the caller to give home back whole.
@@ -156,8 +154,6 @@ type Change struct {
 	now     Text
 	dropped []string
 	remarks []string // the comments written since
-	// overtaken is the text's [Result.Overtaken], and outdone what it is known to change in place of an earlier one ([Run.Upon]).
-	overtaken, outdone []string
 	// Spared is each entry, by path, that the text lacks and the home keeps, since nothing shows that it was
 	// taken out ([Texts].Over).
 	Spared []string
@@ -187,9 +183,8 @@ func (r Run) Changed(t Texts) (Change, error) {
 		return Change{}, lerr
 	}
 	n, err := r.Form.values(t.Now.Bytes)
-	looked := t.Seen
 	if made := r.wrote(all, t.Now, n, err == nil); !t.Seen || !r.wrote(all, t.Launched, all[0].l, true)[0].same(made[0].Launch) {
-		all, looked = made, false
+		all = made
 	}
 	t.From, t.Launched = all[0].From, all[0].Launched
 	cut := !t.Now.blank() && bytes.HasPrefix(t.Launched.Bytes, t.Now.Bytes)
@@ -216,15 +211,15 @@ func (r Run) Changed(t Texts) (Change, error) {
 		return Change{}, fmt.Errorf("the home's own %w: %w", ErrUnread, err)
 	}
 	says := func(adds bool) Change {
-		m := r.merged(h, all, n, looked, adds)
+		m := r.merged(h, all, n, adds)
 		if b, berr := r.Form.values(t.Beside.Bytes); t.Beside.Exists && berr == nil {
-			file := r.merged(h, r.wrote(all, t.Beside, b, true), b, false, false)
+			file := r.merged(h, r.wrote(all, t.Beside, b, true), b, false)
 			m.want, _ = r.beyond(nil, entry{h, true}, entry{file.want, true}, entry{m.want, true}).value.(map[string]any)
 		}
 		if same(m.want, h) {
 			m.want = nil
 		}
-		return Change{want: m.want, now: t.Now, dropped: m.dropped, overtaken: m.overtaken, remarks: remarks, Spared: m.spared, Replaced: m.replaced}
+		return Change{want: m.want, now: t.Now, dropped: m.dropped, remarks: remarks, Spared: m.spared, Replaced: m.replaced}
 	}
 	change := says(false)
 	if t.Over && !r.addressed(all[0], n) {
@@ -239,20 +234,16 @@ func (r Run) Changed(t Texts) (Change, error) {
 	return change, nil
 }
 
-// Upon is changes with c, which [Run.Changed] told of t, its Home being made, what [Run.Apply] made of home by them: SAVED
-// AFTER THEM, a text that lacks what one of them added took it out, where beside them it would say nothing of that. What it has in
-// place of a change that the text it was held to did not hold is named as two texts' is ([Result.Outdone]).
-func (r Run) Upon(home Text, changes []Change, made Result, t Texts, c Change) []Change {
-	h, herr := r.Form.values(home.Bytes)
-	m, merr := r.Form.values(made.Bytes)
-	if errors.Join(herr, merr) != nil {
+// Upon is changes with c, which [Run.Changed] told of a text whose Home was made, what [Run.Apply] made of home by them: SAVED
+// AFTER THEM, a text that lacks what one of them added took it out, where beside them it would say nothing of that.
+func (r Run) Upon(changes []Change, made Result, c Change) []Change {
+	m, err := r.Form.values(made.Bytes)
+	if err != nil {
 		return append(changes, c)
 	}
 	if c.want == nil {
 		c.want, c.now = m, made.Text
 	}
-	known, _ := r.Form.values(t.Launched.Bytes) // none it knew, where that doesn't read
-	c.outdone = append(slices.Clone(made.Outdone), r.unknown(nil, entry{h, true}, entry{known, true}, entry{m, true}, entry{c.want, true})...)
 	before := slices.Clone(changes)
 	for i := range before {
 		before[i].want = nil
@@ -278,27 +269,28 @@ func (r Run) Stood(home Text, file Change, back Result, t Texts) []string {
 }
 
 // Apply is home with changes, each of which [Run.Changed] told of that same home: an entry
-// one of them changed is as that one has it, and one that two changed as the later has it, named
-// ([Result.Outdone]). A DELETION COUNTS ONLY WHERE EVERY TEXT IS GONE: one that stands and says
+// one of them changed is as that one has it, and one that two changed as the later has it. A DELETION COUNTS ONLY WHERE EVERY TEXT IS GONE: one that stands and says
 // nothing new still says that the settings are there.
 func (r Run) Apply(home Text, changes ...Change) (Result, error) {
-	back, err := r.apply(home, changes)
+	return r.ApplyIn(home, home, changes...)
+}
+
+// ApplyIn is [Run.Apply], written into the text in, which has its own changes of home among them: its comments stay.
+func (r Run) ApplyIn(in, home Text, changes ...Change) (Result, error) {
+	back, err := r.apply(in, home, changes)
 	for _, c := range changes {
 		back.RemarksLost = back.RemarksLost || slices.ContainsFunc(c.remarks, func(c string) bool { return !bytes.Contains(back.Bytes, []byte(c)) })
 	}
 	return back, err
 }
 
-func (r Run) apply(home Text, changes []Change) (Result, error) {
+func (r Run) apply(in, home Text, changes []Change) (Result, error) {
 	var back Result
 	var want map[string]any
 	deleted := len(changes) > 0
-	m := &merging{Run: r}
 	h, err := r.Form.values(home.Bytes)
 	for _, c := range changes {
 		back.Dropped = append(back.Dropped, c.dropped...)
-		back.Overtaken = append(back.Overtaken, c.overtaken...)
-		m.outdone = append(m.outdone, c.outdone...)
 		deleted = deleted && c.deleted
 		switch {
 		case c.want == nil:
@@ -308,22 +300,23 @@ func (r Run) apply(home Text, changes []Change) (Result, error) {
 		case want == nil:
 			want = c.want
 		default:
-			want, _ = m.both(nil, entry{h, true}, entry{want, true}, entry{c.want, true}).value.(map[string]any)
+			want, _ = r.both(nil, entry{h, true}, entry{want, true}, entry{c.want, true}).value.(map[string]any)
 		}
 		if !home.Exists {
 			// SOMEBODY'S OWN COMMENTS are the only ones, where the home had no file.
 			back.Text = c.now
 		}
 	}
-	back.Outdone = m.outdone
 	switch {
 	case want == nil && deleted:
 		return back, nil
 	case want == nil || same(want, h):
-		back.Text = home
-		return back, nil
+		if back.Text = home; in.equal(home) || err != nil {
+			return back, nil
+		}
+		want, back.Text = h, in
 	case home.Exists:
-		back.Text = home
+		back.Text = in
 	case len(want) == 0:
 		back.Text = Text{}
 		return back, nil
