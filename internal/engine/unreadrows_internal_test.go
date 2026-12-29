@@ -15,6 +15,7 @@ import (
 	"github.com/nats-io/nats.go"
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
+	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/doclet"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -359,6 +360,115 @@ func TestAnEvictionBesideAnUnreadableRowNamesWhatThatRowLastSaid(t *testing.T) {
 			standsX(t, n.back, e.id, tc.turnsOut)
 			gone("once it reads again and says something else", false)
 		})
+	}
+}
+
+// A LAST WORD PAST THE LOG'S END HOLDS NOTHING BACK: the log came back from an older copy, so the evicted node's row had it at a place that
+// the log doesn't reach. The eviction names that place, says what is given up with it, and ends the trim's wait; it stands while the row
+// can't be read, as the log grows past the place, and once the row reads again and says the same.
+//
+// Mutations: name no place past the end; have an evicted node's place count for the trim; let the eviction end once the log holds
+// another record at that place.
+func TestAnEvictionStandsThoughTheRowsLastWordIsPastTheLogsEnd(t *testing.T) {
+	t.Parallel()
+	n := openRejoinNode(t)
+	e := n.start(t)
+	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
+	s := e.core.Load().log
+	quietHeartbeat(s)
+	quietRetention(t, e)
+	running := s.Domain(worklet.Domain{}.Name())
+	name := running.domain.Name()
+	ends := func() uint64 {
+		t.Helper()
+		stats, err := running.log.Stats(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return stats.LastSeq
+	}
+	readsOne(t, running)
+	s.publishPositions(t.Context())
+	standsX(t, n.back, e.id, false)
+	row, _, err := n.back.Fleet.PositionsOf(t.Context(), "node-x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := row.Domains[name]
+	at.Seq, at.CheckpointStoredAt = ends()+4, time.Now().UTC()
+	at.Stood = coord.StoodIn{StreamCreatedAt: at.StreamCreatedAt, Generation: at.Generation, Seq: at.Seq, StoredAt: at.CheckpointStoredAt}
+	row.Domains[name] = at
+	if err := n.back.Fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	s.publishPositions(t.Context()) // reads that row
+	unreadRow(t, n.back, "node-x", false)
+
+	r := onDutysClock(&retention{fleet: n.back.Fleet, state: s, db: n.back.Store, nodeID: s.nodeID,
+		estate: func() statelog.ReadEstate { return s.estate().Reader() }, cfg: config.TrackerRetention{MinAgeRaw: "1ns"}})
+	past := time.Now().UTC().Add(statelog.EvictionFenceWindow + time.Minute)
+	r.logClocks = func(*runningLog) logClock { return logClockAt(past) }
+	trims := func(when string, want bool) {
+		t.Helper()
+		shared, err := r.read(t.Context())
+		if err != nil {
+			t.Fatalf("%s the tick's inputs can't be read: %v", when, err)
+		}
+		if err := trimLog(t.Context(), r, running, shared); err != nil {
+			t.Fatalf("%s the tick: %v", when, err)
+		}
+		floor, published, err := readFloorsOf(t.Context(), n.back.Fleet, []string{name}).row(name)
+		if err != nil || !published {
+			t.Fatalf("%s the log published no floor (%v)", when, err)
+		}
+		i := slices.IndexFunc(floor.Terms, func(term coord.TrimTerm) bool { return term.Name == string(statelog.TermApplied) })
+		if i < 0 || floor.Terms[i].Known != want {
+			t.Errorf("%s the trim goes by %+v, want its applied term known: %v", when, floor.Terms, want)
+		}
+	}
+	gone := func(when string, want bool) {
+		t.Helper()
+		got, err := s.goneOn(t.Context(), running.domain, running.spec, running.standing(), []string{"node-x"}, false)
+		if err != nil || got["node-x"] != want {
+			t.Errorf("%s the eviction lets this node past node-x: %v (%v), want %v", when, got["node-x"], err, want)
+		}
+	}
+	trims("before the eviction", false)
+	res, err := e.NodeGate().Evict(t.Context(), GateRequest{Node: "node-x", OpID: statelog.NewOpID(time.Now(), "evict-x"), By: gateOperator})
+	if err != nil || !res.Complete() {
+		t.Fatalf("the eviction = %+v (%v), want every log to hold it", res, err)
+	}
+	for _, d := range res.Domains {
+		if d.Domain == name && (d.GivesUp == nil || d.GivesUp.Seq != at.Seq) {
+			t.Errorf("the eviction gives up %+v, want record %d, past the log's end", d.GivesUp, at.Seq)
+		}
+	}
+	if last := ends(); last >= at.Seq {
+		t.Fatalf("the premise: the log ends at %d, below node-x's last place at %d", last, at.Seq)
+	}
+	if named, err := s.lastStandsOn(running.domain)(t.Context(), "node-x"); err != nil || named.Seq != at.Seq || named.SaidAt.IsZero() {
+		t.Errorf("the record names %+v (%v), want the row's last word at %d", named, err, at.Seq)
+	}
+	waitApplied(t, running)
+	trims("once it is evicted", true)
+	gone("while the log ends below that place", true)
+	for ends() <= at.Seq {
+		readsOne(t, running)
+	}
+	trims("with the log past that place", true)
+	gone("with the log past that place", true)
+	for _, reads := range []struct {
+		when string
+		more uint64
+		want bool
+	}{{"once the row reads again as it was", 0, true}, {"once the row says that the node went on", 1, false}} {
+		now := row.Domains[name]
+		now.Seq += reads.more
+		row.Domains[name] = now
+		if err := n.back.Fleet.PutPositions(t.Context(), row); err != nil {
+			t.Fatal(err)
+		}
+		gone(reads.when, reads.want)
 	}
 }
 
