@@ -1137,6 +1137,138 @@ func TestMovingAwayWhatAClearNamesEndsItsFailures(t *testing.T) {
 	}
 }
 
+// WHAT A RUN THAT IS OVER HAD WRITTEN IS NAMED ONCE AS IT IS TAKEN OUT, whenever it came into the file: what stood
+// there as the hold began, by the hold, and by no look after it; what was saved there since, by the look that takes it
+// out. A dead run's own, as its launch wrote it, goes unsaid. The note helper is the real one.
+//
+// Mutations, each red: note nothing at the hold; keep the note past a launch; leave the note as the hold ends, or a
+// killed look's for the next to take for its own; note nothing once a look is through.
+func TestWhatARunLeftIsNamedOnceWheneverItCame(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own = "model = \"own\"\n"
+	server := func(token string) string {
+		return "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1." + token + ".c2VhdA\"\n"
+	}
+	for name, c := range map[string]struct {
+		// hold, launch, end and die, by the run's number; old and older save what another run had written, first what the
+		// first did, link a change over the link, mine one in the file.
+		does  string
+		names int
+	}{
+		"nothing left":                                    {"hold1 launch1 end1", 0},
+		"there before the hold":                           {"old hold1 launch1 end1", 1},
+		"there before the hold, no launch":                {"old hold1 end1", 1},
+		"there before two holds, one after the other":     {"old hold1 end1 hold2 end2", 1},
+		"there before two holds side by side":             {"old hold1 hold2 launch1 launch2 end1 end2", 1},
+		"saved after the hold":                            {"hold1 old end1", 1},
+		"saved after the hold, before the launch":         {"hold1 old launch1 end1", 1},
+		"saved after the hold, before another's":          {"hold1 old hold2 launch1 launch2 end2 end1", 1},
+		"there before, and another's saved since":         {"old hold1 older launch1 end1", 2},
+		"saved after what a killed look had noted":        {"hold1 noted mine hold2 old launch1 launch2 end2 end1", 1},
+		"a dead run's":                                    {"hold1 launch1 die1 hold2 launch2 end2", 0},
+		"a dead run's, saved again before the launch":     {"hold1 launch1 die1 hold2 first launch2 end2", 1},
+		"a dead run's, saved again with no launch":        {"hold1 launch1 die1 hold2 first end2", 1},
+		"there before, and again once a look was whole":   {"old hold1 hold2 launch1 launch2 link end1 old end2", 2},
+		"there before, and again behind an end cut short": {"old hold1 launch1 cut old end1", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			underEveryShell(t, func(t *testing.T, argv []string) {
+				h, box, _ := heldCodex(t, argv, helper, true, own, "")
+				all := ""
+				does := func(cmd string) {
+					t.Helper()
+					code, said := h.runs(cmd)
+					if all += said; code != 0 {
+						t.Fatalf("it exited %d saying %q", code, said)
+					}
+				}
+				run := func(n string) (homeSettings, Paths) {
+					s := h.settingsOf("run"+n, h.root+"/run"+n+"/held.toml")
+					s.harness, s.helper = "codex", box.helper
+					return s, Paths{Home: h.root + "/run" + n, Box: "run" + n}
+				}
+				does("che=1 chl=1; " + box.putBack())
+				for _, step := range strings.Fields(c.does) {
+					s, p := run(step[len(step)-1:])
+					switch strings.TrimRight(step, "12") {
+					case "hold":
+						does(holdHomeShell(s.live, s.held, s.box, s.settle()))
+					case "launch":
+						putAt(t, p.LaunchedSettings(), own+server(s.box))
+						does(launchedStands(s, p) + "ownhome")
+					case "end":
+						does("che=1 chl=1; " + s.putBack())
+					case "die":
+						h.do(os.Remove(s.held + heldToken))
+						lapse(t, h.target+heldShared+".d/*")
+					case "old":
+						putAt(t, h.target, own+server("old"))
+					case "noted": // by a look killed before it was through
+						putAt(t, h.target+heldShared+heldTold+".new", own+server("old"))
+					case "cut": // an end, once it had given the file back with what was saved over the link
+						h.do(os.RemoveAll(h.target + heldShared + heldRan))
+						putAt(t, h.target, own)
+					case "mine":
+						putAt(t, h.target, own+"sandbox_mode = \"mine\"\n")
+					case "older":
+						putAt(t, h.target, own+server("older"))
+					case "first":
+						putAt(t, h.target, own+server("run1"))
+					case "link":
+						h.savedOver(h.live, "sandbox_mode = \"mine\"\n"+readAt(h.target))
+					}
+				}
+				if got := readAt(h.live); strings.Contains(got, "crewlet_rt1") || !strings.Contains(got, own) {
+					t.Errorf("the file reads %q, want the person's own", got)
+				}
+				if named := strings.Count(all, "mcp_servers.crewlet"); named != c.names {
+					t.Errorf("a run's entry is named %d times, want %d: %q", named, c.names, all)
+				}
+				if left, _ := filepath.Glob(h.target + heldShared + "*"); len(left) != 0 {
+					t.Errorf("still there: %q", left)
+				}
+			})
+		})
+	}
+}
+
+// A LOOK KILLED BEFORE IT IS THROUGH LEAVES WHAT IT TOOK OUT TO BE NAMED BY THE NEXT, where it had not said it: one of
+// the two does, wherever that was. The note helper is the real one.
+//
+// Mutations, each red: note it as named before it is said; say nothing before a launch.
+func TestWhatARunLeftIsNamedWhereverTheLookIsKilled(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own = "model = \"own\"\n"
+	const old = "\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.0123456789abcdef.c2VhdA\"\n"
+	for _, at := range []string{"the launch", "the end"} {
+		t.Run(at, func(t *testing.T) {
+			t.Parallel()
+			h, s, launch := heldCodex(t, []string{"dash"}, helper, false, own, own+strings.ReplaceAll(old, "0123456789abcdef", "fedcba9876543210"))
+			end := "che=1 chl=1; " + s.putBack()
+			killed := map[string]string{"the launch": launch, "the end": end}[at]
+			putAt(t, h.target, own+old)
+			for _, step := range h.steps(killed) {
+				h.do(os.RemoveAll(h.root))
+				h.do(os.Rename(step.tree, h.root))
+				h.do(os.RemoveAll(h.target + heldShared + ".lock"))
+				code, said := h.runs(end)
+				if code != 0 || readAt(h.target) != own || !strings.Contains(said, "mcp_servers.crewlet") && !strings.Contains(step.said, "mcp_servers.crewlet") {
+					t.Errorf("killed as program %d started, %s, saying %q, the next end exits %d saying %q, the file reading %q", step.n, step.program, step.said, code, said, readAt(h.target))
+				}
+			}
+		})
+	}
+}
+
 // heldCodex is a home whose Codex settings, own, a run holds, kept as a link or not, and the shell of its launch, which
 // has them read as wrote. helper is the box's note helper.
 func heldCodex(t *testing.T, argv []string, helper []byte, linked bool, own, wrote string) (h *placedHome, s homeSettings, launch string) {

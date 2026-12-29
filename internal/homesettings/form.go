@@ -130,9 +130,12 @@ func (r Run) Leave(now, home Text, launches []Launch) (Left, error) {
 			want, left.Dropped = m.want, m.dropped
 		}
 	}
-	cleaned, dropped := r.formless(nil, want)
+	cleaned, gone := r.formless(nil, want)
 	want, _ = cleaned.(map[string]any)
-	if left.Dropped = append(left.Dropped, dropped...); !same(want, n) {
+	for _, one := range gone {
+		left.Dropped = append(left.Dropped, one.at)
+	}
+	if !same(want, n) {
 		edit := editJSON
 		if r.Form == TOML {
 			edit = editTOML
@@ -147,39 +150,72 @@ func (r Run) Leave(now, home Text, launches []Launch) (Left, error) {
 	return left, nil
 }
 
-// formless is v, what stands at path, without what has the form of a run's, and the paths of that; a table or
+// Untold is those of dropped, paths of entries taken out of now, that told, a text whose entries were named before,
+// doesn't have with the same thing of a run's in it. A told that doesn't read has none.
+func (r Run) Untold(dropped []string, now, told Text) []string {
+	of := func(t Text) map[string]any {
+		n, err := r.Form.values(t.Bytes)
+		if err != nil {
+			return nil
+		}
+		_, gone := r.formless(nil, n)
+		by := make(map[string]any, len(gone))
+		for _, one := range gone {
+			by[one.at] = one.was
+		}
+		return by
+	}
+	held, named := of(now), of(told)
+	return slices.DeleteFunc(slices.Clone(dropped), func(at string) bool {
+		is, held := held[at]
+		was, named := named[at]
+		return held && named && same(is, was)
+	})
+}
+
+// taken is a thing of a run's taken out of a text: the path it stood at, and what it was.
+type taken struct {
+	at  string
+	was any
+}
+
+// formless is v, what stands at path, without what has the form of a run's, and each thing of that; a table or
 // list left empty by it goes too.
-func (r Run) formless(path []string, v any) (any, []string) {
+func (r Run) formless(path []string, v any) (any, []taken) {
 	switch t := plain(v).(type) {
 	case string:
-		if r.named(r.Appended, path) {
-			switch rest, parts := unmarked(t); {
-			case len(parts) == 0:
-			case strings.TrimSpace(rest) == "":
-				return nil, []string{strings.Join(path, ".")}
-			default:
-				return rest, []string{strings.Join(path, ".")}
-			}
+		if !r.named(r.Appended, path) {
+			return v, nil
 		}
+		rest, parts := unmarked(t)
+		if len(parts) == 0 {
+			return v, nil
+		}
+		gone := []taken{{strings.Join(path, "."), strings.Join(parts, "\n")}}
+		if strings.TrimSpace(rest) == "" {
+			return nil, gone
+		}
+		return rest, gone
 	case []any:
 		if !r.named(r.Added, path) {
 			return v, nil
 		}
 		rest := slices.DeleteFunc(slices.Clone(t), engines)
-		switch {
-		case len(rest) == len(t):
+		if len(rest) == len(t) {
 			return v, nil
-		case len(rest) == 0:
-			return nil, []string{strings.Join(path, ".")}
 		}
-		return rest, []string{strings.Join(path, ".")}
+		gone := []taken{{strings.Join(path, "."), slices.DeleteFunc(slices.Clone(t), func(e any) bool { return !engines(e) })}}
+		if len(rest) == 0 {
+			return nil, gone
+		}
+		return rest, gone
 	case map[string]any:
-		out, dropped := maps.Clone(t), []string(nil)
+		out, dropped := maps.Clone(t), []taken(nil)
 		for _, key := range slices.Sorted(maps.Keys(t)) {
 			at := append(slices.Clone(path), key)
 			if r.Servers != "" && len(path) == 1 && path[0] == r.Servers && formed(t[key]) {
 				delete(out, key)
-				dropped = append(dropped, strings.Join(at, "."))
+				dropped = append(dropped, taken{strings.Join(at, "."), t[key]})
 				continue
 			}
 			rest, gone := r.formless(at, t[key])

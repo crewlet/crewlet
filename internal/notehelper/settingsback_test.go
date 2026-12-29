@@ -517,3 +517,62 @@ func TestNothingGoesThatCannotBeKept(t *testing.T) {
 		t.Errorf("settings-back = %d with -out %q, saying %q", code, out, stderr.String())
 	}
 }
+
+// WHAT A RUN HAD WRITTEN GOES NEVER UNSAID, where no launch has written the file since the hold: one said as the hold began is
+// said no more while the file has it as it had it then, and one that came since is, until a look that said so is through.
+//
+// Mutations, each red: say none before a launch; say each at every look; go by an entry's name alone; have it said as the look begins.
+func TestARunsEntrySavedAfterTheHoldBeganIsNamed(t *testing.T) {
+	const own = "a = 1\n"
+	server := func(name, token string) string {
+		return "[mcp_servers." + name + "]\nurl = \"http://127.0.0.1/mcp/crewlet_rt1." + token + "\"\n"
+	}
+	const once = "crewlet: FILE was saved with what a run had written there, which is taken out: "
+	for name, c := range map[string]struct{ told, now, out, said string }{
+		"saved since":                    {"", own + server("crewlet", "one"), "-", once + "mcp_servers.crewlet\n"},
+		"saved since, with a change":     {"", own + "b = 2\n" + server("crewlet", "one"), own + "b = 2\n", once + "mcp_servers.crewlet\n"},
+		"as the hold found it":           {own + server("crewlet", "one"), own + server("crewlet", "one"), "-", ""},
+		"as it found it, and a change":   {own + server("crewlet", "one"), own + "b = 2\n" + server("crewlet", "one"), own + "b = 2\n", ""},
+		"another run's by the same name": {own + server("crewlet", "one"), own + server("crewlet", "two"), "-", once + "mcp_servers.crewlet\n"},
+		"another beside it":              {own + server("crewlet", "one"), own + server("crewlet", "one") + server("tools", "two"), "-", once + "mcp_servers.tools\n"},
+		"what was said does not read":    {own + "x = {", own + server("crewlet", "one"), "-", once + "mcp_servers.crewlet\n"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			base := dir + "/copy"
+			writeSettings(t, base, own)
+			writeSettings(t, base+".now", c.now)
+			if c.told != "" {
+				writeSettings(t, base+settingsTold, c.told)
+			}
+			look := func() (int, string) {
+				var stderr bytes.Buffer
+				code, once := runOnce(t.Context(), []string{"-adapter", "settings-back", "-harness", "codex", "-home", dir, "-base", base, "-kept", base,
+					"-none", base + ".none", "-now", base + ".now", "-file", dir + "/file", "-say", "FILE", "-out", base + ".out"}, nil, nil, nil, &stderr)
+				if !once {
+					t.Fatal("settings-back is no adapter")
+				}
+				return code, stderr.String()
+			}
+			want := exitDone
+			if c.out != "-" {
+				want = exitSettingsOut
+			}
+			for range 2 { // a look killed behind the first says it again
+				if code, said := look(); code != want || said != c.said || readSettings(base+".out") != c.out {
+					t.Fatalf("settings-back = %d, want %d, -out %q, want %q, saying %q, want %q", code, want, readSettings(base+".out"), c.out, said, c.said)
+				}
+			}
+			if _, err := os.Stat(base + settingsTold + ".new"); (err == nil) != (c.said != "") {
+				t.Fatalf("what is said by now is noted: %v, want that %v", err == nil, c.said != "")
+			} else if err == nil {
+				if err := os.Rename(base+settingsTold+".new", base+settingsTold); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, said := look(); said != "" {
+				t.Errorf("once that look is through the next says %q", said)
+			}
+		})
+	}
+}

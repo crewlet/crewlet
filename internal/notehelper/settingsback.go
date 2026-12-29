@@ -28,12 +28,15 @@ const (
 	exitSettingsHeld  = 14 // a record does not read, so nothing is to change, and the next look tries again
 )
 
-// The records of a held settings file beside its copy at -base, which the executor's script
-// writes (homeSettings.settle): settingsRan, a directory, what the last run's launch left there,
-// in it settingsFirst, the copy as that launch left it, or settingsNoFirst, that there was none,
-// once a look has changed it, settingsLast, the file as that look read it where it told something, and by settingsOver a
-// directory for each file saved over a link to it: its text, its path, and what the last launch
-// through that link wrote, or, marked by settingsSeen, what an earlier look had taken up there, settingsAfter, that it was saved after those before it, and settingsHalf, that the file may have been half written as it was read there; and settingsRuns, the homes of the runs that held it, a line each.
+// The records of a held settings file beside its copy at -base, which the executor's script writes
+// (homeSettings.settle): settingsRan, a directory, what the last run's launch left there, in it settingsFirst, the
+// copy as that launch left it, or settingsNoFirst, that there was none, once a look has changed it, settingsLast,
+// the file as that look read it where it told something, and by settingsOver a directory for each file saved over a
+// link to it: its text, its path, and what the last launch through that link wrote, or, marked by settingsSeen,
+// what an earlier look had taken up there, settingsAfter, that it was saved after those before it, and
+// settingsHalf, that the file may have been half written as it was read there; settingsRuns, the homes of the runs
+// that held it, a line each; and settingsTold, until a launch writes the file, the text whose entries of a run's
+// have been named.
 //
 // settingsWrites is every launch's since the hold began, a directory for each by its number: what it
 // wrote and the copy it wrote that over, by the names settingsRan has, or a mark that there was none.
@@ -49,6 +52,7 @@ const (
 	settingsAfter   = "after"
 	settingsRuns    = ".runs"
 	settingsHalf    = "half"
+	settingsTold    = ".told"
 )
 
 // halves is, by what -half says stopped as it wrote the file the text at -now was made from (the executor's `hzhalf`), what to
@@ -364,7 +368,20 @@ func settingsBack(f flags) (code int, said []string, err error) {
 		}
 		return stood, said, nil
 	}
-	if len(back.Dropped) > 0 && ran.there { // the hold has said what went before any launch (settings-left)
+	if len(back.Dropped) > 0 && !ran.there {
+		// NO LAUNCH WROTE THE FILE SINCE THE HOLD, which named what it held then (settings-left) and noted that text: what
+		// was saved there after the hold nobody has named yet. The script moves the new note into place once the look is through.
+		told, toldErr := settingsText(f.base + settingsTold)
+		if toldErr != nil {
+			told = homesettings.Text{}
+		}
+		if back.Dropped = run.Untold(back.Dropped, now, told); len(back.Dropped) > 0 {
+			if err = os.WriteFile(f.base+settingsTold+".new", now.Bytes, 0o600); err != nil {
+				return exitError, nil, err
+			}
+			said = append(said, fmt.Sprintf("%s was saved with what a run had written there, which is taken out: %s", f.say, entriesNamed(back.Dropped)))
+		}
+	} else if len(back.Dropped) > 0 {
 		said = append(said, fmt.Sprintf("%s was changed during the run where the run had its own entries, and there it is as it was before the run: %s",
 			f.say, entriesNamed(back.Dropped)))
 	}
