@@ -2114,6 +2114,8 @@ Which **work tracker** this company runs, on the same terms as `knowledge.backen
 
 A name that is no connection, or one to an app that keeps no work, is refused at `tracker.backend`. Its links are drawn with the app's logo and the item's key, whether or not it is the tracker.
 
+**Turn agents on at the app first.** A tracker or a knowledge base at which no agent is on is one that no agent works in, and the change is warned of that before it is saved.
+
 The two axes are **separate**: Worklet beside a connected wiki, or a connected tracker beside Doclet, is an ordinary arrangement, with separate routing and lead maps.
 
 **Moving either one to or from the engine's own backend (`worklet`, `doclet`) holds from the apply**, as moving [`chat.backend`](#chat) to or from `chatlet` does: agents and people work in the new place at once, and no node restarts. What is in the one you turn off is kept as it was, and is there again when you turn it back on (see [A service turns on and off with the revision](../concepts/control-plane.md#a-service-turns-on-and-off-with-the-revision)).
@@ -2251,7 +2253,7 @@ An installed [module](#modules) can connect an app that people talk on. The ques
 **It becomes the company's chat** when you write the name of the connection (`chat: {backend: slack}`), or choose it under **Company chat** on the app's page in **Company › Integrations**. Then, too:
 
 - A unit's `channel` is one of that app's, and a decision can promise to `inform` it.
-- A person with no account there is told of as somebody that messages don't reach.
+- A person with no account there is told of as somebody that messages don't reach, and a chat at which no agent is on as one where nobody answers. Turn agents on there first.
 - Chatlet is [off at once](../concepts/control-plane.md#a-service-turns-on-and-off-with-the-revision), for agents and people. What was said there is kept.
 - The connection can't be disconnected until another chat is chosen.
 

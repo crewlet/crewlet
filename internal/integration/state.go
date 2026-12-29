@@ -524,6 +524,9 @@ type Plain struct {
 	// Says is a sentence: "Acme could not be reached: the address does not resolve."
 	Says string
 	Err  error
+
+	// Unreached says that the third-party app gave no answer, so it refused nothing.
+	Unreached bool
 }
 
 func (p *Plain) Error() string { return p.Err.Error() }

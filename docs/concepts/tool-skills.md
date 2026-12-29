@@ -72,6 +72,7 @@ Each node runs one sync loop that owns its registry. Everything that can change 
 | `tool_skill_page_changed` with `walk: true`, on a node that holds no data | Walks the container through a data node, which answers only once its own copy answers requests: level with its logs, or drained and close to their ends. |
 | Every 10 minutes, with a fifth of that as jitter either way | Walks the container. This bounds everything the event path misses (a broadcast not heard, a webhook never delivered, and changes no event of the module names, such as a page moved into or out of the space or restored from the trash) at 12 minutes, the longest a jittered interval can be. |
 | A walk fails | Keeps what the registry held, logs `tool_skill_sync_failed` (with `attempt` and `retry_in`), and retries after 5 seconds, doubling per consecutive failure up to the 10-minute interval. A source that stays broken costs one walk per interval, like a healthy one. |
+| A module's wiki has no `TS` space, and the company never named one | Nothing is wrong: a company without tool skills needs no space for them. It is logged once as `tool_skills_none`, and the next walk, an interval later, finds a space made since. A space that `knowledge.skills_container` names and the wiki lacks is a problem on the connection's page instead, and so is a failed walk. |
 
 A single-page update and a walk cannot disagree about a page, so the periodic walk never moves guidance under a seat that already read it; it only catches up what the event path missed.
 

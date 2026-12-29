@@ -2858,7 +2858,7 @@ A `secret`'s **credential** is never echoed. Its `value` carries the field's `${
 
 `asked_when` gates a field on another's answer: `{"field", "in"}`, asked only while that field holds one of the values in `in` (or its `default` is one, where it holds nothing), and never behind a field that isn't asked for itself. A form hides it until then and nothing waits for it. `example` is a value as the vendor writes one, which an empty box shows. A choice may carry `with`, what else choosing it settles by name: `{field.name}` in the form's words reads that for the choice the field holds.
 
-`check_with`, on a `checkable` field only, names the other fields of the same list that one check is made with, for a vendor that accepts or refuses several values together. A form offers one Test control after that field, enabled once it and every named field holds a value (a minted key once it is held), and sends them in one request. A credential named there is not `checkable` on its own, and its `check_note` says where it is tested. Absent, a field is checked on its own.
+`check_with`, on a `checkable` field only, names the other fields of the same list that one check is made with, for a vendor that accepts or refuses several values together. A form offers one Test control after that field, enabled once it and every named field holds a value (a minted key once it is held, and an optional answer, that one's own included, without any), and sends them in one request. A credential named there is not `checkable` on its own, and its `check_note` says where it is tested. Absent, a field is checked on its own.
 
 #### An installed module's connection
 
@@ -2958,11 +2958,11 @@ curl -X POST https://engine.example.com/setup/integrations/acme_tracker/verify \
 | Field | Meaning |
 |---|---|
 | `field` | The requirement to check, by its `field`. It must be `checkable`, or carry a `check_note` |
-| `value` | What was typed, or a whole `${NAME}` naming a stored secret |
+| `value` | What was typed, or a whole `${NAME}` naming a stored secret. Empty where the field is optional and left out, which is then what is tested |
 | `seat` | The seat a per-seat credential belongs to, such as an agent's own at a connected module |
-| `values` | The other fields typed in the same form, by `field`. Each may be a whole `${NAME}` too |
+| `values` | The other fields typed in the same form, by `field`. Each may be a whole `${NAME}` too, and one sent empty is one that was emptied, but for a secret |
 
-**Every field the person did not type is read as a submission would read it**: what the company document holds for it (a whole `${VAR}` resolved through this node's chain), else the field's `default`. So a key changed on a working integration is checked against the instance and account already in force.
+**Every field that is not sent is read as a submission would read it**: what the company document holds for it (a whole `${VAR}` resolved through this node's chain), else the field's `default`. So a key changed on a working integration is checked against the instance and account already in force.
 
 Answers `200 {"outcome", "summary", "facts", "warnings", "said"}`, the shape every credential check answers in. None of it repeats the checked value.
 
@@ -2975,15 +2975,15 @@ Answers `200 {"outcome", "summary", "facts", "warnings", "said"}`, the shape eve
 
 | `outcome` | Meaning |
 |---|---|
-| `works` | The vendor accepted it, and `facts` say who or what it authenticates as where the vendor says: "Works. Stripe accepted it.", with the fact `Account` and the account's name. `warnings` carries any risk the credential holds, such as an expiry inside the warning window |
+| `works` | The vendor answered, and accepted it, and `facts` say who or what it authenticates as where the vendor says: "Works. Stripe accepted it.", with the fact `Account` and the account's name. `warnings` carries any risk the credential holds, such as an expiry inside the warning window |
 | `partly` | A module's program could look at the company, and found something that leaves part of it not working, such as one of two keys refused or a right the key lacks: "Not everything works.", with each in `warnings`. A finding that only informs, such as a gap in what is covered or an expiry to come, leaves the answer `works` |
 | `refused` | The vendor answered and refused it: a 401 or 403, or a credential that authenticates without what the integration needs (a key created with too few scopes). The vendor's own reason is a fact, labelled `<vendor> said`, where short, and `warnings` says what to do where the engine knows |
-| `unreachable` | The vendor gave no answer about the credential: no connection, ten seconds without an answer, a `429` or `5xx`, or an answer that is not the vendor's API (often a wrong address). `summary` says which in a person's words, `said` as it was met. The last fact is `Stored` Nothing |
-| `unchecked` | The field cannot be checked ahead without acting on it, and `summary` is its `check_note` |
+| `unreachable` | The vendor gave no answer about the credential: no connection, ten seconds without an answer, a `429` or `5xx`, or an answer that is not the vendor's API (often a wrong address). `summary` says which in a person's words, and that nothing was saved, and `said` as it was met: "Atlassian did not answer within 10s. Nothing was saved. Try again." A module's program that took the time itself, or failed, is told as its own: "The Atlassian module could not say whether this works." |
+| `unchecked` | Neither a yes nor a no: no vendor was asked. Either the field cannot be checked ahead without acting on it, and `summary` is its `check_note`; or a module's program found nothing wrong and sent the vendor nothing, and `summary` says when it is asked: "Nothing to test yet. Crewlet asks Expo once an agent is on." |
 
 What a connection's check calls is its module's to say.
 
-Refusals: `400 invalid_body` for an unknown key; `400 invalid_input` when `field` is not a requirement of that surface (or seat) or is neither `checkable` nor carries a `check_note` (one another field is checked with names that field), when `value` is empty, when a key in `values` is not a field of the surface, when a `${NAME}` names no stored secret ("There is no secret NAME."), when a typed value is one its field refuses as a save would (whitespace or an invisible character inside a credential, a space inside an address or identifier, a character outside the vendor's alphabet where the field declares one), with `field` and `path` and before any vendor is asked, and when the check cannot be made from what was given (a site address, an organization id), each with a sentence saying what is missing; `404 unknown_kind`; `404 invalid_input` for a seat that takes no per-seat setup; `409 no_active_revision`; `409` under one of the five codes for a revision this node [cannot open](#a-revision-this-node-cannot-open-is-refused-whichever-route-reads-it).
+Refusals: `400 invalid_body` for an unknown key; `400 invalid_input` when `field` is not a requirement of that surface (or seat) or is neither `checkable` nor carries a `check_note` (one another field is checked with names that field), when `value` is empty and the field is required or a secret that is stored, when a key in `values` is not a field of the surface, when a `${NAME}` names no stored secret ("There is no secret NAME."), when a typed value is one its field refuses as a save would (whitespace or an invisible character inside a credential, a space inside an address or identifier, a character outside the vendor's alphabet where the field declares one), with `field` and `path` and before any vendor is asked, and when the check cannot be made from what was given (a site address, an organization id), each with a sentence saying what is missing; `404 unknown_kind`; `404 invalid_input` for a seat that takes no per-seat setup; `409 no_active_revision`; `409` under one of the five codes for a revision this node [cannot open](#a-revision-this-node-cannot-open-is-refused-whichever-route-reads-it).
 
 `503 module_not_ready` is a [module's program](../getting-started/configuration.md#a-modules-program) that has not begun on the node that answers: the node is still compiling it, or is busy with what others asked, which `reason` says. Nothing was asked of the vendor and nothing typed is wrong. It comes after two seconds at the most, with a `Retry-After`, and moves that program to the front of what the node compiles. The dashboard asks again until the program is ready. A save that is judged first (`/inputs`, with nothing stored) and `/draw` answer the same.
 
@@ -3095,6 +3095,14 @@ the engine what address third-party apps reach it on, and `409 pass_in_flight`
 when another pass for the same third-party app is already running. That last
 one is a refusal rather than a queue on purpose: a retry should not paper over
 minting twice.
+
+**A pass that failed says what failed**, with the whole `run`: `502
+vendor_unreached` where the app gave no answer (`detail` says it: "Atlassian
+could not be reached: the connection failed. Try again."), `503
+module_not_ready` while a module's program is still getting ready, and `500
+pass_failed` for any other fault. One that writes adds a `hint`, that nothing it
+had already done is undone. A credential the app refused fails no pass: it is
+one of the findings.
 
 `POST /setup/integrations/{kind}/check` runs the **same pass with no sink**,
 which makes it read-only: every vendor gates its registration and minting on
