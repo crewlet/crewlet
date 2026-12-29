@@ -139,7 +139,7 @@ func newFakeRetentionNode(t *testing.T) *fakeRetentionNode {
 				result := engine.GateResult{Node: r.PathValue("node"), OpID: opID,
 					Domains: everyLogApplied(logs, opID, verb, r.PathValue("node"))}
 				if n.gateResult != nil {
-					result.Domains = n.gateResult.Domains
+					result.Domains, result.ReadKnown = n.gateResult.Domains, n.gateResult.ReadKnown
 				}
 				// THE ROUTE'S OWN RENDERER, never a copy of it here: the copy
 				// this replaced claimed it "cannot drift" and already sent a
@@ -787,6 +787,25 @@ func TestAGateGestureThatMissedALogSaysHowToFinishIt(t *testing.T) {
 	if strings.Contains(stdout, "stays COUNTED") {
 		t.Errorf("an incomplete eviction printed the fence window as though it "+
 			"had taken effect:\n%s", stdout)
+	}
+
+	// WHAT AN EVICTION GIVES UP IS SAID to whoever evicts. Mutation: leave the
+	// node's sentence out of what the command prints.
+	node.gateResult = &engine.GateResult{Domains: []engine.DomainGate{{
+		Domain: "tracker", Stream: "CREWLET_TRACKER_LOG", OpID: gesture + ".evict.tracker",
+		Outcome: statelog.OutcomeApplied, Position: applied.Position,
+		GivesUp: &statelog.HeldRecord{StreamCreatedAt: time.Now(), Generation: 1, Seq: 4633}}}}
+	for want, known := range map[string]*engine.ReadKnown{
+		"known by its report of 2026-09-21T12:00:00Z": {Report: time.Date(2026, 9, 21, 12, 0, 0, 0, time.UTC)},
+		"node-4 has no report of what it had read":    {},
+		"What node-4 had read couldn't be looked up":  {Unread: true},
+	} {
+		node.gateResult.ReadKnown = known
+		if stdout, _, err = cli(t, "retention", "evict", "node-4", base,
+			"-confirm", "node-4", "-op-id", gesture); err != nil || !strings.Contains(stdout, want) ||
+			!strings.Contains(stdout, "node-4 had read CREWLET_TRACKER_LOG up to record 4633 of generation 1") {
+			t.Errorf("the eviction doesn't say what is given up with it, %q among it (%v):\n%s", want, err, stdout)
+		}
 	}
 
 	// A FULL LOG IS NOT OFFERED THE SAME COMMAND AGAIN, and says what makes

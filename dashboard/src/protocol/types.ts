@@ -2868,8 +2868,11 @@ export interface RetentionRowsReach {
   seq: number;
   /** Kept open, so a standing a newer node names is shown rather than dropped. */
   rows: RetentionRowsStanding | (string & {});
-  /** The one that reaches furthest of those holding what the log lost. */
+  /** The one that reaches furthest of those holding what the log lost. No node
+   *  is while another had read further than that one's rows reach. */
   furthest: boolean;
+  /** How far the node had read, where its rows hold less now. ABSENT elsewhere. */
+  read?: number;
 }
 
 /** Why the answering node refuses a domain. */
@@ -3046,6 +3049,9 @@ export interface RetentionGateResult {
   op_id: string;
   /** Whether every log holds the record durably (`applied` or `pending`). */
   complete: boolean;
+  /** As of when it is known what the evicted node had read, or that it isn't,
+   *  in a sentence. Absent on a readmission. */
+  gives_up?: string;
   domains: RetentionGateDomain[];
 }
 
@@ -3072,6 +3078,9 @@ export interface RetentionGateDomain {
   /** Where the record is durable — ABSENT for `unknown`, which has none: a
    *  zero position would read as a record at the log's origin. */
   position?: { stream: string; generation: number; seq: number };
+  /** What the evicted node had read of this log that the log doesn't hold,
+   *  and its eviction gives up, in a sentence. Absent where there is none. */
+  gives_up?: string;
   /** Why the log gave no outcome, and the refusal's name (`log_full`,
    *  `evicted`, …) where it was a refusal. */
   error?: string;

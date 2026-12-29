@@ -116,7 +116,7 @@ func WidestPositionsRecords() []PositionsWidest {
 				StoredAt: widestAt},
 			SnapshotSeq:        math.MaxUint64,
 			SnapshotGeneration: math.MaxUint32, SnapshotAt: widestAt, Deferred: math.MinInt64,
-			LogDiverged: true}
+			LogDiverged: true, Asks: new(false)}
 	}
 	add(PositionsWidest{Class: coord.PositionClass, Key: coord.PositionKey(node.NodeID),
 		Bound: coord.SmallValueBytes, Record: node,

@@ -23,6 +23,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // removalFleet is a fleet that does what a removal's duty has it do, or refuses to, and says what that was.
@@ -365,6 +366,33 @@ func TestARemovalComesFurtherOnlyByComingFurther(t *testing.T) {
 	f.away, f.stopped = nil, []string{goes}
 	if again := looks(); !again.After(first) { //fixedwait:stated instants of the clock this case moves
 		t.Errorf("with a step taken it came further at %v, no later than %v", again, first)
+	}
+}
+
+// A REMOVAL THAT WAITS FOR AN ANSWER GOES ON BY ITSELF ONCE SOMEBODY GAVE IT: the node, which had read more than a log holds, is told nothing
+// until then, and is told to go down at the first look after. It says no more that it waits.
+//
+// Mutations: tell it to go down while it asks; keep what it waited for once it is answered.
+func TestARemovalGoesOnOnceTheNodeIsAnswered(t *testing.T) {
+	t.Parallel()
+	const goes = "node-c"
+	f := &removalFleet{seenFleet: seenFleet{asks: []string{goes},
+		more: map[string]readMore{goes: {logs: []words.Said{"CREWLET_KB_LOG up to record 90 of generation 1"}}}}}
+	d, records := f.duty()
+	asksFor(t, records, nil, goes)
+	looks := func() coord.NodeRemoval {
+		t.Helper()
+		if _, err := d.look(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return removalOf(t, records, goes)
+	}
+	if is := looks(); len(f.did) > 0 || is.Step != coord.RemovalMoves || !strings.HasPrefix(is.Waits, "it had read CREWLET_KB_LOG up to record 90") {
+		t.Fatalf("while the node asks its removal did %q and stands as %+v, want nothing done and what it waits for", f.did, is)
+	}
+	f.more, f.asks = nil, nil
+	if is := looks(); !slices.Equal(f.did, []string{"stop node-c for ada"}) || is.Step != coord.RemovalStops || is.Waits != "" {
+		t.Errorf("once it is answered its removal did %q and stands as %+v, want it told to go down", f.did, is)
 	}
 }
 
