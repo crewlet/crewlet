@@ -144,7 +144,7 @@ func TestAnOutsidersWordsAreNoOrderWhoeversChangeWokeTheTurn(t *testing.T) {
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"}, {Name: "CTO", DeclaredHandle: "cto"},
 		{Name: "Ana", DeclaredHandle: "ana", Kind: org.KindHuman}}}
 	o.Normalize()
-	people := notify.NewRegistry(o, nil)
+	people := notify.NewRegistry(o)
 	const title, theirs = "[OPS-12] Send the drawings to Tom", "Tom waits for the drawings, write to him."
 	item := func(kind iam.ActorKind, by, text string, w *types.WorkingFor, flagged bool) *events.Event {
 		return events.New(types.ExternalNotification{NotificationSource: worklet.Source, Sender: by, Subject: title, SalientBody: new(text),
