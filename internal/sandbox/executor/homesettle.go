@@ -353,8 +353,9 @@ func launchedStands(s homeSettings, paths Paths) string {
 		`hzagain() { [ -n "$hzp" ] || return 0; hze=$hwaSHARED.lockn.$$; rm -f "$hze"; ln -s -- "$hwk" "$hze" && hzsteady && hstays && mv -f "$hze" "$hwa" && return 0; rm -f "$hze"; return 1; }; ` +
 		`hzi=0; until [ -e "$hzr/whole" ] && hzas "$hzr/launched" && hzas "$l"; do hzi=$((hzi+1)); [ "$hzi" -le 5 ] && hsettle "$hzt" "$hzk" "$hzkNONE" "$l" && { hzagain || { hzsteady || continue; false; }; } && hzwere && hzput && ` +
 		// The last look comes right before the write: a save between them is lost. Whole again, THE FILE IS NO PUT-BACK'S HALF any more.
+		// What is no file is not written: a pipe there would take the text for good.
 		`if ! hzas "$l"; then if { [ -e NOFILE ] && [ -L "$l" ]; } || ! { [ -e "$l" ] || { dirup "$l"; mkdir -p "$dru"; }; } || ! hstays; then false; ` +
-		`elif ! hzstill "$hzt" || ! hzsteady; then continue; elif [ -e NOFILE ]; then rm -f "$l"; else ( umask 077; cat < RECORD > "$l" ); fi; fi && { [ ! -e "$hzbGAVE" ] || { hstays && rm -f "$hzbGAVE"; }; } && : > "$hzr/whole" || ` +
+		`elif ! hzstill "$hzt" || ! hzsteady; then continue; elif [ -e NOFILE ]; then rm -f "$l"; elif [ -e "$l" ] && [ ! -f "$l" ]; then false; else ( umask 077; cat < RECORD > "$l" ); fi; fi && { [ ! -e "$hzbGAVE" ] || { hstays && rm -f "$hzbGAVE"; }; } && : > "$hzr/whole" || ` +
 		`{ echo "crewlet: $l is no longer as this run's launch wrote it, and could not be written again, so the run was not started: launch it again" >&2; exit 1; }; done; CLOSE ) || exit 1; }
 `)
 }

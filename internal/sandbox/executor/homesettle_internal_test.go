@@ -10,10 +10,12 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/notehelper/helperbuild"
+	"github.com/crewlet/crewlet/internal/prereqtest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/shellword"
 )
@@ -117,6 +119,40 @@ func launchedHome(t *testing.T, argv []string, layout string) (h *placedHome, la
 	s := h.settingsOf("box", h.held)
 	writeHostProgram(t, s.helper, []byte(linesHelper), 0o700)
 	return h, launchedStands(s, p) + "ownhome", s.putBack()
+}
+
+// A PIPE AT THE PATH HOLDS NOTHING UP: a run's end and a clear make it the link to the person's own text
+// again, and a launch is refused, the pipe standing. Nobody may ever write to it, or read it.
+//
+// Mutations, each red: have [sameFile] read whatever stands there; have a launch write to it.
+func TestAPipeWhereTheLinkWasHoldsNothingUp(t *testing.T) {
+	t.Parallel()
+	underEveryShell(t, func(t *testing.T, argv []string) {
+		limited := append([]string{prereqtest.OnPath(t, "timeout", "the case ends a script that waits for good", "install coreutils"), "60"}, argv...)
+		for _, does := range []string{"an end", "a clear", "a launch"} {
+			t.Run(does, func(t *testing.T) {
+				t.Parallel()
+				h, launch, back := launchedHome(t, limited, "a link")
+				if does != "a launch" {
+					h.launches(launch)
+				}
+				h.do(os.Remove(h.live))
+				h.do(syscall.Mkfifo(h.live, 0o600))
+				if does == "a launch" {
+					if code, said := h.runs(launch); code != 1 || !strings.Contains(said, "so the run was not started") {
+						t.Errorf("the launch exited %d (124 is one that waited for good) saying %q, want it refused", code, said)
+					}
+					return
+				}
+				if code, said := h.runs(map[string]string{"a clear": "che=1 chl=1; "}[does] + back); code != 0 {
+					t.Fatalf("the put-back exited %d (124 is one that waited for good) saying %q", code, said)
+				}
+				if to, err := os.Readlink(h.live); err != nil || readAt(h.target) != h.own {
+					t.Errorf("the path leads to %q (%v), the file reading %q, want the link and %q", to, err, readAt(h.target), h.own)
+				}
+			})
+		}
+	})
 }
 
 // settingsOf is the home's settings file as box holds it at held.
