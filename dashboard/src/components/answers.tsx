@@ -657,7 +657,7 @@ function AskAnswer({
         }}
         onGrant={() => void grantRequested()}
         granting={write.busy}
-        refusal={<RefusalNote write={write} />}
+        outcome={<RefusalNote write={write} />}
       />
     ) : (
       <AccessGrantDialog

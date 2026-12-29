@@ -34,6 +34,7 @@ import {
   useToast,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { listed, plural } from "~/lib/format.ts";
 import { removedSecretsWords, SECRETS_PLACE, someFailed } from "~/lib/removedSecrets.ts";
 import { useLifetimeSignal } from "~/lib/useLifetimeSignal.ts";
@@ -718,16 +719,10 @@ export function RemoveDialog({
       // WHAT THE LAST CHECK OF THE MOVES SAID, and what a removal came to.
       outcome={
         <div className="models-stack">
-          {load.kind === "ready" && check.kind === "refused" ? (
-            <Callout variant="danger" title="This cannot be removed as it stands" live="polite">
-              {check.message}
-            </Callout>
-          ) : null}
-          {notice ? (
-            <Callout variant="danger" title={notice.title} live="polite">
-              {notice.words}
-            </Callout>
-          ) : null}
+          <Refused title="This cannot be removed as it stands">
+            {load.kind === "ready" && check.kind === "refused" && check.message}
+          </Refused>
+          <Refused title={notice?.title}>{notice?.words}</Refused>
         </div>
       }
     >

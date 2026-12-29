@@ -13,7 +13,9 @@ import { describe, expect, test } from "vitest";
 
 import {
   type Lang,
+  type Module,
   type Node,
+  declarations,
   isLocalSource,
   lineOf,
   memberName,
@@ -1634,78 +1636,209 @@ test("the confirmation reading sees each hand-built shape, and only in a module 
 
 /*
  * WHAT A DIALOG'S BUTTON CAME TO STANDS ON ITS FOOT, as `Modal`'s and `ConfirmModal`'s `outcome`: a body
- * scrolls, and nobody looks at its end for the reason that nothing was saved. A refusal, an outcome, a
- * write's own line and an alert answer a press, so none is a dialog's child. Mutation: a `<RefusalNote>` or
- * a `<Callout role="alert">` between a dialog's tags.
+ * scrolls, and nobody looks at its end for the reason that nothing was saved. Read are a question's
+ * `message` and what the file draws between its dialogs' tags, its own components followed: an element
+ * named or classed for a refusal or an outcome, an alert, a danger callout, and an answer's words drawn
+ * bare. Mutation: a `<Refused>` or a `<Callout variant="danger">` between a dialog's tags.
  */
 
-/** The names a press's answer has in the tree. */
-const ANSWERS_A_PRESS = /Refus|Outcome|WriteStatus$|^(Keyed|Start)Note$/;
+/** The elements that say what a press came to, by name. */
+const ANSWERS_A_PRESS = /Refus|Outcome|WriteStatus$|^StartNote$/;
 
-/** What stands in a dialog's body under such a name or as an alert, and why it is no press's answer. */
-const NOT_A_PRESS: Record<string, string> = {
-  "routes/agents/ScheduleControls.tsx <Callout>": "the schedule could not be read",
-  "routes/agents/seat/mail/EraseDialog.tsx <Outcome>": "what went, once nothing is left to press",
-  "routes/brand/ReviewAdopt.tsx <p>": "the version could not be read",
-  "routes/org/builder/AfterSaveStrip.tsx <Callout>": "the revision could not be read",
-  "routes/org/builder/DeleteDialog.tsx <Refusal>":
-    "nothing can be deleted while the chart stands as it does",
-  "routes/settings/GateDialog.tsx <GateOutcome>": "each log's answer, in place of the form",
-  "routes/settings/NodeSettingsReview.tsx <OrderRefusal>": "the changes could not be looked at",
-  "routes/settings/RemoveSecretDialog.tsx <Callout>":
-    "a dialog of its own, which holds nothing else",
-  "routes/worklet/NewProject.tsx <Text>":
-    "the reader may not add a project, or the org could not be read",
+/** An expression that hands on such words: `refusal`, `answer.text`, `outcome.message`. */
+const ANSWERED_WORDS = /^[\w.!?]*(refus|outcome|answer)[\w.!?]*$/i;
+
+/**
+ * What stands in a dialog's body and answers no press of its foot, by the file and the title or the first
+ * 48 characters it opens with, and why it is there.
+ */
+const NO_ANSWER: Record<string, Record<string, string>> = {
+  "components/advisorFix.tsx": {
+    "This change can't be made as it is": "found as the dialog opened",
+    "This access can't be granted as asked": "found as the dialog opened",
+  },
+  "components/growth/GrowthDecisionReview.tsx": {
+    "{refusal}": "beside its own buttons, which the body holds",
+  },
+  "components/requestGrant.tsx": {
+    "This request can't be granted now": "found as the dialog opened",
+    "This agent is not on the integration's Agents tab": "found as the dialog opened",
+  },
+  "routes/agents/ScheduleControls.tsx": {
+    "Couldn’t read this schedule": "found as the dialog opened",
+  },
+  "routes/agents/seat/mail/EraseDialog.tsx": {
+    "<Outcome answer={done} />": "what went, once nothing is left to press",
+  },
+  "routes/brand/AdoptDialog.tsx": {
+    '{missing ? "Draft, not ready to publish" : "This': "why it cannot be published yet",
+  },
+  "routes/brand/ReviewAdopt.tsx": {
+    "{refusalText(read.error)}": "the version could not be read",
+  },
+  "routes/gitlet/repo/FileWrites.tsx": {
+    "The file could not be read at this commit. Close": "found as the dialog opened",
+  },
+  "routes/org/builder/AddNodeDialog.tsx": {
+    '{form.missingParent && "That unit is no longer i': "the draft lost it while this stood open",
+  },
+  "routes/org/builder/AfterSaveStrip.tsx": {
+    "{state.detail}": "the revision could not be read",
+  },
+  "routes/org/builder/DeleteDialog.tsx": {
+    "{!preview.ok && preview.message}": "nothing can be deleted while the chart stands as it does",
+    "{`${subject} names ${who}, and no other ${HELD_W":
+      "one of the choices, with nothing to choose",
+  },
+  "routes/org/builder/ReviewSaveDialog.tsx": {
+    '{ status === "problems" && problemCount > 0 ? `T': "what the check of the draft found",
+  },
+  "routes/settings/GateDialog.tsx": {
+    "<GateOutcome result={gesture.answer} evict={evic": "each log's answer, in place of the form",
+  },
+  "routes/settings/NodeSettingsReview.tsx": {
+    "<OrderRefusal refused={why} />": "the changes could not be looked at",
+  },
+  "routes/settings/RemoveSecretDialog.tsx": {
+    '<span className="col" style={{ gap: 4 }}> <span>': "all its dialog holds, once it is removed",
+  },
+  "routes/settings/SettingSheet.tsx": {
+    "{words.unopened}": "found as the sheet opened",
+  },
+  "routes/settings/mcp-tools/flows/RemoveDialog.tsx": {
+    "The removal could not be checked": "found as the dialog opened",
+  },
+  "routes/settings/mcp-tools/flows/TestDialog.tsx": {
+    "No node answered the test": "the test's own result",
+    "{words.title}": "the test's own result",
+    "The test did not run": "the test's own result",
+  },
+  "routes/settings/models/flows/DeviceDialog.tsx": {
+    "The sign-in could not start": "where the sign-in stands",
+    "{DEVICE[session.status].label}": "where the sign-in stands",
+    "This sign-in can no longer be followed": "where the sign-in stands",
+  },
+  "routes/settings/models/flows/RemoveDialog.tsx": {
+    "The removal could not be prepared": "found as the dialog opened",
+  },
+  "routes/settings/models/flows/TestDialog.tsx": {
+    "The test could not run": "the test's own result",
+    '{ reading.answer.ok ? "Every check passed" : hea': "the test's own result",
+  },
+  "routes/signin/SecondFactor.tsx": {
+    "{unread} Nothing was set up.": "the key could not be read, with its own way to try again",
+    "{refusal} Couldn’t create recovery codes.": "in place of the codes",
+  },
+  "routes/worklet/NewProject.tsx": {
+    '{access.block === "no_grant" && <KeyGlyph size="': "why the reader may not add one",
+    "Couldn’t load the org. Close this and try again.": "found as the dialog opened",
+  },
 };
 
-/** Each element between a dialog's tags that says what a press came to, as `path:line <Tag>`. */
-function saidInTheBody(path: string, text: string, lang: Lang): string[] {
-  if (!/<(Confirm)?Modal\b/.test(text)) return [];
-  const line = lineOf(text);
-  const tag = (opening: unknown) => String(((opening as Node).name as Node).name ?? "");
-  // A SET: a dialog inside another's body is read once for each.
-  const found = new Set<string>();
-  walk(parse(text, lang), (dialog) => {
-    if (dialog.type !== "JSXElement" || !/^(Confirm)?Modal$/.test(tag(dialog.openingElement)))
-      return;
-    for (const child of dialog.children as Node[])
-      walk(child, (node) => {
-        if (node.type !== "JSXOpeningElement") return;
-        const announced = (node.attributes as Node[]).some(
-          (a) =>
-            a.type === "JSXAttribute" &&
-            /^(role|live|aria-live)$/.test(String((a.name as Node).name)) &&
-            /\b(alert|assertive)\b/.test(text.slice(a.start, a.end)),
-        );
-        if (announced || ANSWERS_A_PRESS.test(tag(node)))
-          found.add(`${path}:${line(node.start)} <${tag(node)}>`);
+/** What `m`'s dialogs say in their bodies or their question that a press was answered with, by offset. */
+function saidInTheBody(m: Module): Map<number, string> {
+  const found = new Map<number, string>();
+  if (!/<(Confirm)?Modal\b/.test(m.text)) return found;
+  const own = declarations(m).declared;
+  const written = (from: Node, to = from) =>
+    m.text.slice(from.start, to.end).replace(/\s+/g, " ").trim();
+  const tag = (element: Node) => String(((element.openingElement as Node).name as Node).name ?? "");
+  const isDialog = (node: Node) =>
+    node.type === "JSXElement" && /^(Confirm)?Modal$/.test(tag(node));
+  const given = (element: Node, name: RegExp) =>
+    ((element.openingElement as Node).attributes as Node[]).find(
+      (a) => a.type === "JSXAttribute" && name.test(String((a.name as Node).name)),
+    )?.value as Node | undefined;
+  const says = (element: Node, name: RegExp, what: RegExp) => {
+    const value = given(element, name);
+    return value !== undefined && what.test(written(value));
+  };
+  const answers = (element: Node) =>
+    ANSWERS_A_PRESS.test(tag(element)) ||
+    says(element, /^(role|live|aria-live)$/, /\b(alert|assertive)\b/) ||
+    says(element, /^className$/, /refus/i) ||
+    (tag(element) === "Callout" && says(element, /^variant$/, /danger/));
+  const opensWith = (element: Node) => {
+    const title = given(element, /^title$/);
+    const held = (element.children as Node[]).filter((child) => written(child) !== "");
+    const from = title ?? held[0] ?? element;
+    return stringValue(from) ?? written(from, title ?? held.at(-1) ?? element).slice(0, 48);
+  };
+  const read = (root: Node, drawn: readonly string[]): void =>
+    walk(root, (node, parent) => {
+      if (isDialog(node)) return false;
+      if (node.type === "JSXExpressionContainer" && parent?.type !== "JSXAttribute") {
+        if (ANSWERED_WORDS.test(written(node.expression as Node)))
+          found.set(node.start, written(node));
+      }
+      if (node.type !== "JSXElement") return;
+      if (answers(node)) {
+        found.set(node.start, opensWith(node));
+        return false;
+      }
+      if (drawn.includes(tag(node))) return;
+      for (const code of own.get(tag(node))?.nodes ?? []) read(code, [...drawn, tag(node)]);
+    });
+  walk(parse(m.text, m.lang), (dialog) => {
+    if (!isDialog(dialog)) return;
+    for (const child of dialog.children as Node[]) read(child, []);
+    const message = given(dialog, /^message$/);
+    if (message)
+      walk(message, (node, parent) => {
+        // What a call is handed is not what it says.
+        if (parent?.type === "CallExpression" || !/^(Identifier|Member)/.test(node.type)) return;
+        if (ANSWERED_WORDS.test(written(node))) found.set(message.start, written(message));
       });
   });
-  return [...found];
+  return found;
 }
 
 test("what a dialog's button came to is said on its foot, never in its body", () => {
-  const said = modules().flatMap(({ path, text, lang }) => saidInTheBody(path, text, lang));
-  const entry = (at: string) => at.replace(/:\d+ /, " ");
-  const offenders = said.filter((at) => !(entry(at) in NOT_A_PRESS));
+  const offenders: string[] = [];
+  const excused = new Set<string>();
+  for (const m of modules()) {
+    const line = lineOf(m.text);
+    for (const [at, words] of saidInTheBody(m)) {
+      if (NO_ANSWER[m.path]?.[words]) excused.add(`${m.path} ${words}`);
+      else offenders.push(`${m.path}:${line(at)} ${words}`);
+    }
+  }
   expect(offenders, "hand it to the dialog as its `outcome`").toEqual([]);
   // AN ENTRY WITH NOTHING LEFT TO EXCUSE would excuse the next one.
-  const excused = new Set(said.map(entry));
-  const stale = Object.keys(NOT_A_PRESS).filter((one) => !excused.has(one));
-  expect(stale, "remove these from NOT_A_PRESS").toEqual([]);
+  const stale = Object.entries(NO_ANSWER)
+    .flatMap(([path, said]) => Object.keys(said).map((words) => `${path} ${words}`))
+    .filter((one) => !excused.has(one));
+  expect(stale, "remove these from NO_ANSWER").toEqual([]);
 });
 
 test("the reading of a dialog's body sees each way a press is answered, and only there", () => {
-  const read = (jsx: string) => saidInTheBody("x.tsx", `const x = ${jsx};`, "tsx");
-  expect(read(`<Modal><RefusalNote write={w} /></Modal>`)).toEqual(["x.tsx:1 <RefusalNote>"]);
+  const read = (jsx: string, around = "") => [
+    ...saidInTheBody({
+      path: "x.tsx",
+      text: `${around}\nexport const X = () => ${jsx};`,
+      lang: "tsx",
+    }).values(),
+  ];
+  expect(read(`<Modal><RefusalNote write={w} /></Modal>`)).toEqual(["<RefusalNote write={w} />"]);
   expect(read(`<Modal>{bad && <OrderRefusal refused={bad} />}</Modal>`)).toHaveLength(1);
-  expect(read(`<Modal><IamOutcome answer={a} /></Modal>`)).toHaveLength(1);
-  expect(read(`<Modal><KeyedNote answer={a} /></Modal>`)).toHaveLength(1);
+  expect(read(`<Modal><KeyedRefused answer={a} /></Modal>`)).toHaveLength(1);
   expect(read(`<ConfirmModal><div><SettingWriteStatus /></div></ConfirmModal>`)).toHaveLength(1);
-  expect(read(`<Modal>{bad && <Callout role="alert">No</Callout>}</Modal>`)).toHaveLength(1);
+  expect(read(`<Modal>{bad && <Text role="alert">No</Text>}</Modal>`)).toEqual(["No"]);
   expect(read(`<Modal><p role={bad ? "alert" : undefined}>No</p></Modal>`)).toHaveLength(1);
   expect(read(`<Modal><Callout live="assertive">No</Callout></Modal>`)).toHaveLength(1);
+  expect(read(`<Modal><Callout variant="danger" title="Not saved">{e}</Callout></Modal>`)).toEqual([
+    "Not saved",
+  ]);
+  expect(read(`<Modal><p className="artifact-refusal">{e}</p></Modal>`)).toEqual(["{e}"]);
+  expect(read(`<Modal>{refusal}</Modal>`)).toEqual(["{refusal}"]);
+  expect(read(`<Modal><Callout>{outcome.message} Try again.</Callout></Modal>`)).toHaveLength(1);
+  expect(read(`<ConfirmModal message={g.answer ? g.answer.text : "Sure?"} />`)).toHaveLength(1);
+  expect(read(`<Modal><Body /></Modal>`, `const Body = () => <Refused>{e}</Refused>;`)).toEqual([
+    "{e}",
+  ]);
   expect(read(`<Modal outcome={<RefusalNote write={w} />}><p>Ask</p></Modal>`)).toEqual([]);
+  expect(read(`<ConfirmModal message={asked(answer)} />`)).toEqual([]);
+  expect(read(`<Modal><Grid refusal={read.refusal} loading={false} /></Modal>`)).toEqual([]);
   expect(read(`<Modal><p role="status">Reading</p></Modal>`)).toEqual([]);
   expect(read(`<Modal><ReadOnlyNote reason={held} /></Modal>`)).toEqual([]);
   expect(read(`<div role="alert"><RefusalNote write={w} /></div>`)).toEqual([]);

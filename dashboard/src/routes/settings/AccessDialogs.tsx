@@ -31,13 +31,13 @@ import {
   Text,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/Refused.tsx";
 import { PencilGlyph, SendGlyph, UserPlusGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
 import {
   AccessPicker,
   AppReachNote,
-  IamOutcome,
   InviteDialog,
   MintTokenDialog,
   NO_SEAT,
@@ -157,7 +157,7 @@ export function ServiceAccountDialog({
           </>
         )
       }
-      outcome={<IamOutcome answer={write.answer} />}
+      outcome={<KeyedRefused answer={write.answer} />}
     >
       {created ? (
         <Text as="p" variant="body">
@@ -505,7 +505,7 @@ export function EditPersonDialog({
           </>
         )
       }
-      outcome={<IamOutcome answer={write.answer} />}
+      outcome={<KeyedRefused answer={write.answer} />}
     >
       <FormField
         label="Name"

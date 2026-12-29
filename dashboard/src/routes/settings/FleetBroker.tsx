@@ -56,6 +56,7 @@ import {
   useToast,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { NetworkGlyph } from "@crewlethq/icons/glyphs";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 
@@ -480,18 +481,18 @@ export function BrokerRemoveDialog({
       }
       outcome={
         heard?.kind === "refused" ? (
-          <Callout variant="danger" role="alert">
+          <Refused>
             <span className="col" style={{ gap: 6 }}>
               <span>{heard.detail}</span>
               {heard.hint && <span className="t-caption">{heard.hint}</span>}
             </span>
-          </Callout>
+          </Refused>
         ) : heard?.kind === "unanswered" ? (
-          <Callout variant="warning" role="alert">
+          <Refused variant="warning">
             <span>
               <strong>No answer</strong> ({heard.why}). Check the panel before sending again.
             </span>
-          </Callout>
+          </Refused>
         ) : null
       }
     >

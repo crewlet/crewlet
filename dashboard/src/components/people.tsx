@@ -48,6 +48,7 @@ import {
   type DataGridColumn,
 } from "@crewlethq/ui";
 import { Modal } from "./Modal.tsx";
+import { KeyedRefused } from "./Refused.tsx";
 import { BanGlyph, KeyGlyph, SendGlyph, UserPlusGlyph } from "@crewlethq/icons/glyphs";
 
 import { QueryState } from "~/components/common.tsx";
@@ -80,7 +81,7 @@ import { indexOrg } from "~/lib/seats.ts";
 import { directoryMoved } from "~/lib/directory.ts";
 import { useOrg } from "~/lib/store-hooks.ts";
 import { useServicesRun } from "~/lib/services.ts";
-import { useIamGesture, type IamAnswer, type IamGesture } from "~/lib/iamWrite.ts";
+import { useIamGesture, type IamGesture } from "~/lib/iamWrite.ts";
 import { useWaiting } from "~/lib/waiting.ts";
 import { useRest, type RestResult } from "~/lib/useRest.ts";
 import { pathSegment, rest } from "~/protocol/index.ts";
@@ -395,26 +396,6 @@ export function ShownOnce({
       <Callout variant="warning">{children}</Callout>
     </Stack>
   );
-}
-
-/** What a write came to, where the person must act on it; one that landed is its toast's. */
-export function IamOutcome({ answer }: { answer: IamAnswer | null }) {
-  if (!answer) return null;
-  if (answer.kind === "refused") {
-    return (
-      <Callout variant="danger" role="alert">
-        {answer.text}
-      </Callout>
-    );
-  }
-  if (answer.kind === "unknown") {
-    return (
-      <Callout variant="warning" role="alert" title="Not confirmed">
-        {answer.text}
-      </Callout>
-    );
-  }
-  return null;
 }
 
 /** The label a write's button carries: a retry after an unknown answer says so. */
@@ -902,7 +883,7 @@ export function InviteDialog({
           </>
         )
       }
-      outcome={<IamOutcome answer={write.answer} />}
+      outcome={<KeyedRefused answer={write.answer} />}
     >
       {done ? (
         url ? (
@@ -1033,7 +1014,7 @@ export function CreatePersonDialog({
           </>
         )
       }
-      outcome={<IamOutcome answer={write.answer} />}
+      outcome={<KeyedRefused answer={write.answer} />}
     >
       {done ? (
         <>
@@ -1235,7 +1216,7 @@ export function ConfirmDialog({
           </>
         )
       }
-      outcome={<IamOutcome answer={write.answer} />}
+      outcome={<KeyedRefused answer={write.answer} />}
     >
       <Text as="div" variant="body">
         {children}
@@ -1366,7 +1347,7 @@ export function MintTokenDialog({
           </>
         )
       }
-      outcome={<IamOutcome answer={write.answer} />}
+      outcome={<KeyedRefused answer={write.answer} />}
     >
       {minted ? (
         <ShownOnce label="Token" value={token}>

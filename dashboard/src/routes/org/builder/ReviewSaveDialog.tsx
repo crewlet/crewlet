@@ -50,6 +50,7 @@ import {
   type ConsequenceItem,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 
 const place = (ref: EntityRef) => (ref.kind === "company" ? "Top level" : ref.name);
 const who = (ref: EntityRef | null) => (ref ? ref.name : "Nobody");
@@ -296,9 +297,7 @@ export function ReviewSaveDialog({
       // the dialog opens.
       outcome={
         phase.kind === "refused" ? (
-          <Callout variant="danger" role="alert">
-            {phase.message}
-          </Callout>
+          <Refused>{phase.message}</Refused>
         ) : phase.kind === "retry" ? (
           <Callout variant="warning">{phase.message}</Callout>
         ) : phase.kind === "settling" ? (

@@ -23,6 +23,7 @@ import {
   PrincipalAvatar,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/Refused.tsx";
 import { artifactSectionPath } from "~/app/routes.ts";
 import { useNavigator } from "~/app/router.tsx";
 import { QueryState, Section } from "~/components/common.tsx";
@@ -59,7 +60,6 @@ import {
   roleIncludes,
 } from "~/lib/artifacts/words.ts";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
-import { Refusal } from "./parts.tsx";
 
 /** A text field against its bound, as the sentence under it says. */
 function overBy(text: string, max: number): string | undefined {
@@ -501,7 +501,7 @@ export function TrashDialog({
           </Button>
         </>
       }
-      outcome={<Refusal said={gesture.answer} />}
+      outcome={<KeyedRefused answer={gesture.answer} />}
     >
       <p>
         It stops opening for everybody it is shared with, at once.{" "}
@@ -559,7 +559,7 @@ export function PurgeControl({ detail }: { detail: ArtifactDetail }) {
             </Button>
           </>
         }
-        outcome={<Refusal said={gesture.answer} />}
+        outcome={<KeyedRefused answer={gesture.answer} />}
       >
         <p>This deletes every version and its data for everyone. It cannot be undone.</p>
         <ConfirmField phrase={detail.title} value={typed} onValueChange={setTyped} autoFocus />

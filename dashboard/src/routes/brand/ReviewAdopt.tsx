@@ -13,6 +13,7 @@
 import { useMemo } from "react";
 import { Skeleton, useToast } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/Refused.tsx";
 import { useKeyedGesture } from "~/lib/keyedWrite.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { adoptBrand } from "~/lib/brand/api.ts";
@@ -74,7 +75,7 @@ export function ReviewAdopt({
       digests={{ before, after }}
       confirmLabel={`Publish version ${version}`}
       busy={gesture.busy}
-      answer={gesture.answer && gesture.answer.kind !== "done" ? gesture.answer.text : undefined}
+      outcome={<KeyedRefused answer={gesture.answer} />}
       onConfirm={() => void adopt()}
     />
   );

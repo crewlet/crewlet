@@ -22,6 +22,7 @@
 import { useState } from "react";
 import { ArtifactAccessGlyph, Button, ChoiceList, FormField, Input, useToast } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused, Refused } from "~/components/Refused.tsx";
 import { TrashGlyph } from "@crewlethq/icons/glyphs";
 import { useNavigator } from "~/app/router.tsx";
 import { artifactFolderPath } from "~/app/routes.ts";
@@ -41,7 +42,6 @@ import {
   type VisibilityWords,
 } from "~/lib/artifacts/folders.ts";
 import type { ArtifactFolder, ArtifactFolderItem } from "~/protocol/index.ts";
-import { Refusal } from "./parts.tsx";
 
 /** The sentence every folder gesture ends on: what a folder is not. */
 export const FOLDER_GRANTS_NOTHING =
@@ -279,7 +279,7 @@ export function NewFolderDialog({
           </Button>
         </>
       }
-      outcome={<Refusal said={form.refusal} />}
+      outcome={<Refused>{form.refusal}</Refused>}
     >
       <NewFolderFields form={form} parent={parent} onSubmit={() => void create()} />
     </Modal>
@@ -336,7 +336,7 @@ export function RemoveFolderDialog({
           </Button>
         </>
       }
-      outcome={<Refusal said={gesture.answer} />}
+      outcome={<KeyedRefused answer={gesture.answer} />}
     >
       <p>Everything in it moves up to {where}. Nothing is deleted, and nobody loses access.</p>
     </Modal>

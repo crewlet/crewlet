@@ -25,6 +25,7 @@
 import { useState } from "react";
 import { Button, Callout, InlineCode, ValueField } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { KeyGlyph } from "@crewlethq/icons/glyphs";
 import { isReferenceName, isWholeReference } from "~/lib/references.ts";
 import { pathSegment, rest } from "~/protocol/index.ts";
@@ -140,11 +141,7 @@ export function SecretDialog({
             </span>
           </Callout>
         ) : (
-          error && (
-            <Callout variant="danger" role="alert">
-              <span>{error}</span>
-            </Callout>
-          )
+          <Refused>{error}</Refused>
         )
       }
     >

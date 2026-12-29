@@ -70,7 +70,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Button,
-  Callout,
   Combobox,
   ConsequenceList,
   ConfirmField,
@@ -85,6 +84,7 @@ import {
   type MenuItem,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/Refused.tsx";
 import {
   EllipsisGlyph,
   FoldVerticalGlyph,
@@ -1082,13 +1082,7 @@ function PurgeDialog({
           </Button>
         </>
       }
-      outcome={
-        failed && (
-          <Callout variant={failed.kind === "unknown" ? "warning" : "danger"} role="alert">
-            {failed.text}
-          </Callout>
-        )
-      }
+      outcome={<KeyedRefused answer={gesture.answer} />}
     >
       <div className="col gap-3">
         <p>

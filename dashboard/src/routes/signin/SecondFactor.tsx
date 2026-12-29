@@ -51,6 +51,7 @@ import {
   InlineCode,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { KeyGlyph, ShieldUserGlyph } from "@crewlethq/icons/glyphs";
 import { refusalText } from "~/lib/refusal.ts";
 import { goSignIn } from "~/lib/session.ts";
@@ -551,13 +552,7 @@ export function RecoveryCodesDialog({ held, onClose }: { held: boolean; onClose:
           </>
         )
       }
-      outcome={
-        refusal && (
-          <Callout variant="danger" role="alert">
-            {refusal}
-          </Callout>
-        )
-      }
+      outcome={<Refused>{refusal}</Refused>}
     >
       {codes ? (
         <>

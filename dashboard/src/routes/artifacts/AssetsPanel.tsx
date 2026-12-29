@@ -38,6 +38,7 @@ import {
   type PickedFile,
 } from "@crewlethq/ui";
 import { ConfirmModal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/Refused.tsx";
 import { TrashGlyph, UploadGlyph } from "@crewlethq/icons/glyphs";
 import { QueryState, Section } from "~/components/common.tsx";
 import { fmtBytes } from "~/lib/format.ts";
@@ -47,7 +48,6 @@ import { useQuery } from "~/lib/useQuery.ts";
 import { useArtifactAccess } from "~/lib/artifacts/access.ts";
 import { addAsset, removeAsset, uploadFiles } from "~/lib/artifacts/api.ts";
 import { newActOpID, type ArtifactAsset, type ArtifactDetail } from "~/protocol/index.ts";
-import { Refusal } from "./parts.tsx";
 
 /** Why adding a file is held, or null when the reader may add one now. */
 export function addHold(
@@ -254,7 +254,7 @@ export function AssetsPanel({ detail }: { detail: ArtifactDetail }) {
           onClose={() => setRemoving(null)}
           onConfirm={() => remove(removing)}
           submitting={removal.busy}
-          outcome={<Refusal said={removal.answer} />}
+          outcome={<KeyedRefused answer={removal.answer} />}
         />
       ) : null}
     </div>

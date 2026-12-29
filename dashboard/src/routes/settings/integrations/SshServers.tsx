@@ -46,6 +46,7 @@ import {
   Textarea,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { fieldError, holdReason } from "~/lib/formHold.ts";
 import { useConfigWriteAccess } from "~/lib/useWriteAccess.ts";
@@ -356,15 +357,6 @@ export function SshServers({ managed }: { managed: string | null }) {
       )}
     </Section>
   );
-}
-
-/** What refused a dialog's press, in the engine's words. */
-function Refused({ children }: { children: string | null }) {
-  return children ? (
-    <Callout variant="danger" live="assertive">
-      {children}
-    </Callout>
-  ) : null;
 }
 
 /**

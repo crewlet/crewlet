@@ -13,8 +13,9 @@
  */
 
 import { useState } from "react";
-import { Button, Callout, Text } from "@crewlethq/ui";
+import { Button, Text } from "@crewlethq/ui";
 import { Modal } from "./Modal.tsx";
+import { Refused } from "./Refused.tsx";
 import { refusalText } from "~/lib/refusal.ts";
 import { signOutEverywhere } from "~/lib/session.ts";
 import { useClient } from "~/lib/store-hooks.ts";
@@ -58,13 +59,7 @@ export function SignOutEverywhereDialog({ onClose }: { onClose: () => void }) {
           </Button>
         </>
       }
-      outcome={
-        refusal && (
-          <Callout variant="danger" role="alert">
-            {refusal}
-          </Callout>
-        )
-      }
+      outcome={<Refused>{refusal}</Refused>}
     >
       <Text as="p" variant="body">
         Signs you out on every device and stops your tokens.

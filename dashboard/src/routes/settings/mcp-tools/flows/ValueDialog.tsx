@@ -24,8 +24,9 @@
  */
 
 import { useState } from "react";
-import { Button, Callout, Disclosure, FormField, Input, useToast } from "@crewlethq/ui";
+import { Button, Disclosure, FormField, Input, useToast } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import type {
   McpMemberServerStatus,
   McpValueAnswer,
@@ -165,13 +166,13 @@ export function ValueDialog({
       }
       outcome={
         outcome.kind === "unanswered" ? (
-          <Callout variant="warning" role="alert" title="No node answered the test">
+          <Refused variant="warning" title="No node answered the test">
             {outcome.message} Nothing was stored. Save it untested to store it anyway.
-          </Callout>
+          </Refused>
         ) : outcome.kind === "unconfirmed" ? (
-          <Callout variant="warning" role="alert" title="Couldn’t confirm the value was stored">
+          <Refused variant="warning" title="Couldn’t confirm the value was stored">
             {outcome.message} Save it again to be sure: the same value is stored.
-          </Callout>
+          </Refused>
         ) : null
       }
     >

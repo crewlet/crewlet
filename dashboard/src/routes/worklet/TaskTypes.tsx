@@ -24,6 +24,7 @@ import { Button, Callout, FormField, Input, Tag, useToast } from "@crewlethq/ui"
 import { PlusGlyph, SlidersVerticalGlyph } from "@crewlethq/icons/glyphs";
 import { QueryState } from "~/components/common.tsx";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/Refused.tsx";
 import { needsWords } from "~/lib/access.ts";
 import { useKeyedGesture } from "~/lib/keyedWrite.ts";
 import { useConnection } from "~/lib/store-hooks.ts";
@@ -164,14 +165,7 @@ export function TaskTypesDialog({ onClose }: { onClose: () => void }) {
           Done
         </Button>
       }
-      outcome={
-        write.answer &&
-        write.answer.kind !== "done" && (
-          <Callout variant={write.answer.kind === "unknown" ? "warning" : "danger"} role="alert">
-            {write.answer.text}
-          </Callout>
-        )
-      }
+      outcome={<KeyedRefused answer={write.answer} />}
     >
       <div className="col gap-3">
         <p className="t-caption">

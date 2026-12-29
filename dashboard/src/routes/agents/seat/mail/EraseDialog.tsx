@@ -8,10 +8,11 @@
  */
 
 import { useCallback, useEffect, useState } from "react";
-import { Button, Callout, FormField, Input, SegmentedControl, Skeleton } from "@crewlethq/ui";
+import { Button, FormField, Input, SegmentedControl, Skeleton } from "@crewlethq/ui";
 import { TrashGlyph } from "@crewlethq/icons/glyphs";
 import { PRIVATE_ATTRIBUTE } from "~/app/assistant/fields.ts";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import type { EmailEraseAnswer, EmailEraseCheck } from "~/contract/email.ts";
 import { fmtDate, fromWall, listed, plural } from "~/lib/format.ts";
 import { refusalText } from "~/lib/refusal.ts";
@@ -165,13 +166,7 @@ export function EraseDialog({
           )}
         </>
       }
-      outcome={
-        refused && (
-          <Callout variant="danger" role="alert">
-            {refused}
-          </Callout>
-        )
-      }
+      outcome={<Refused>{refused}</Refused>}
     >
       {choosing && (
         <>

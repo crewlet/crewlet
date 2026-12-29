@@ -16,11 +16,12 @@
  */
 
 import { useState } from "react";
-import { Button, Callout, Card, EmptyState, Skeleton, Tag, useToast } from "@crewlethq/ui";
+import { Button, Card, EmptyState, Skeleton, Tag, useToast } from "@crewlethq/ui";
 import { GitBranchGlyph, TrashGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { QueryState } from "~/components/common.tsx";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import type { RepoConfigTrust } from "~/contract/repoConfig.ts";
 import { useNow } from "~/lib/clock.ts";
 import { fmtDateTime, relTime } from "~/lib/format.ts";
@@ -244,13 +245,7 @@ export function RevokeTrustDialog({
           </>
         )
       }
-      outcome={
-        refused && (
-          <Callout variant="danger" role="alert">
-            {refused.words}
-          </Callout>
-        )
-      }
+      outcome={<Refused>{refused?.words}</Refused>}
     >
       <p>{revokeWords(trust, seatName)}</p>
     </Modal>

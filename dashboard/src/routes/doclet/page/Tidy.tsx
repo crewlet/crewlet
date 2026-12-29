@@ -38,6 +38,7 @@ import {
   type ComboboxOption,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/Refused.tsx";
 import {
   FolderInputGlyph,
   HashGlyph,
@@ -77,16 +78,6 @@ function landed(answer: KeyedAnswer): boolean {
   const position = typeof answer.body.position === "string" ? answer.body.position : null;
   session.written("pages", position, ["knowledge"]);
   return true;
-}
-
-/** What a keyed write came to, where it did not land: the engine's words. */
-function KeyedNote({ answer }: { answer: KeyedAnswer | null }) {
-  if (!answer || answer.kind === "done") return null;
-  return (
-    <Callout variant={answer.kind === "unknown" ? "warning" : "danger"} role="alert">
-      {answer.text}
-    </Callout>
-  );
 }
 
 /**
@@ -191,7 +182,7 @@ export function RenameDialog({ page, onClose }: { page: Page; onClose: () => voi
           </Button>
         </>
       }
-      outcome={<KeyedNote answer={write.answer} />}
+      outcome={<KeyedRefused answer={write.answer} />}
     >
       <Text as="p" variant="body">
         Links to the page keep working. No two pages in a space share a title.
@@ -434,7 +425,7 @@ function TrashDialog({ page, onClose }: { page: Page; onClose: () => void }) {
           </Button>
         </>
       }
-      outcome={<KeyedNote answer={write.answer} />}
+      outcome={<KeyedRefused answer={write.answer} />}
     >
       <Text as="p" variant="body">
         It leaves its space and search, and can’t be changed until it is restored, from the page or
@@ -493,7 +484,7 @@ export function TrashedNotice({ page }: { page: Page }) {
       >
         Nobody finds it in its space or in search, and it can’t be changed. Restore puts it back
         where it was filed.
-        <KeyedNote answer={restore.answer} />
+        <KeyedRefused answer={restore.answer} />
       </Callout>
       {purging && <PurgeDialog page={page} onClose={() => setPurging(false)} />}
     </>
@@ -545,7 +536,7 @@ export function PurgeDialog({ page, onClose }: { page: Page; onClose: () => void
           </Button>
         </>
       }
-      outcome={<KeyedNote answer={write.answer} />}
+      outcome={<KeyedRefused answer={write.answer} />}
     >
       <Text as="p" variant="body">
         The page, its revisions and its comments are erased on every node, and nothing undoes it.

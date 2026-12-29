@@ -21,6 +21,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Callout, InlineCode, useToast, ValueField } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { DatabaseGlyph } from "@crewlethq/icons/glyphs";
 import { withProblems } from "~/ui/Problems.tsx";
 import { rest } from "~/protocol/index.ts";
@@ -138,12 +139,7 @@ export function TakeBackupDialog({
             Copying. You can close this; the result appears in the history.
           </Callout>
         ) : (
-          error &&
-          !error.field && (
-            <Callout variant="danger" role="alert">
-              <span>{error.message}</span>
-            </Callout>
-          )
+          <Refused>{error && !error.field && error.message}</Refused>
         )
       }
     >

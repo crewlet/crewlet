@@ -8,8 +8,9 @@
  */
 
 import { useState } from "react";
-import { Callout, FormField, Text, Textarea, useToast } from "@crewlethq/ui";
+import { FormField, Text, Textarea, useToast } from "@crewlethq/ui";
 import { ConfirmModal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { SettingWriteStatus } from "~/components/SettingWriteStatus.tsx";
 import { EMAIL_STOP_REASON_MAX_RUNES, type EmailStop } from "~/contract/email.ts";
 import { textLength } from "~/lib/instructions.ts";
@@ -81,7 +82,7 @@ export function StopDialog({
       submitting={busy}
       onClose={onClose}
       onConfirm={stop}
-      outcome={<Refused words={refused} />}
+      outcome={<Refused>{refused}</Refused>}
     >
       <Text as="p">
         Nothing comes in and nothing leaves until an administrator lets email go on. {STOP_KEEPS}
@@ -157,7 +158,7 @@ export function LiftDialog({
       submitting={busy}
       onClose={onClose}
       onConfirm={lift}
-      outcome={<Refused words={refused} />}
+      outcome={<Refused>{refused}</Refused>}
     >
       <Text as="p">
         <StopWords stop={stop} />
@@ -202,14 +203,5 @@ export function OffDialog({
       </Text>
       <Text as="p">{fileNote(false)}</Text>
     </ConfirmModal>
-  );
-}
-
-function Refused({ words }: { words: string }) {
-  if (!words) return null;
-  return (
-    <Callout variant="danger" live="assertive">
-      {words}
-    </Callout>
   );
 }

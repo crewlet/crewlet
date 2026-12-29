@@ -30,6 +30,7 @@ import {
   PrincipalAvatar,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/Refused.tsx";
 import { DataGrid } from "~/app/frame/DataGrid.tsx";
 import { QueryState, Section } from "~/components/common.tsx";
 import { ledgerColumns } from "~/components/ledgerGrid.tsx";
@@ -67,7 +68,6 @@ import {
   drawnSideBySide,
   type CompareLens,
 } from "./ArtifactCompare.tsx";
-import { Refusal } from "./parts.tsx";
 
 export function HistoryTab({
   detail,
@@ -477,7 +477,7 @@ function RestoreDialog({
           </Button>
         </>
       }
-      outcome={<Refusal said={gesture.answer} />}
+      outcome={<KeyedRefused answer={gesture.answer} />}
     >
       <p>
         Every file of version {version} is published as a new version. Nothing is deleted: version{" "}

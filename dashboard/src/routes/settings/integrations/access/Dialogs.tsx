@@ -48,6 +48,7 @@ import {
   ScopeList,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import {
   BanGlyph,
   CircleStopGlyph,
@@ -471,13 +472,7 @@ export function ReviewDialog({
           </Button>
         </>
       }
-      outcome={
-        error && (
-          <Callout variant="danger" live="polite">
-            {error}
-          </Callout>
-        )
-      }
+      outcome={<Refused>{error}</Refused>}
     >
       <div className="agent-access-review agent-access-review-cards">
         {plan?.step_up && (

@@ -37,7 +37,6 @@ import {
   IDENTITY_HELP,
   NAME_HELP,
   ReadOnlyNote,
-  Refusal,
   UnitTypeField,
 } from "./dialogParts.tsx";
 import { locate, siblingsAt, suggestAvatar } from "./model/draft.ts";
@@ -60,6 +59,7 @@ import {
   type OrgLabelMark,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { NodeGlyph, seatMark } from "~/ui/orgNodes.tsx";
 import { useServedLook } from "../structureLive.tsx";
 
@@ -296,13 +296,10 @@ function AddNodeFields({ form }: { form: AddForm }) {
   return (
     <>
       {form.readOnly && <ReadOnlyNote />}
-      <Refusal
-        message={
-          form.missingParent
-            ? "That unit is no longer in the draft, so nothing can be added to it."
-            : null
-        }
-      />
+      <Refused>
+        {form.missingParent &&
+          "That unit is no longer in the draft, so nothing can be added to it."}
+      </Refused>
       <SegmentedControl<AddKind>
         label="What to add"
         semantics="radio"
@@ -351,7 +348,7 @@ function AddNodeFields({ form }: { form: AddForm }) {
 
 /** What the press was refused with, over the buttons of either shell. */
 function AddNodeRefusal({ form }: { form: AddForm }) {
-  return <Refusal message={form.refusal} />;
+  return <Refused>{form.refusal}</Refused>;
 }
 
 /**

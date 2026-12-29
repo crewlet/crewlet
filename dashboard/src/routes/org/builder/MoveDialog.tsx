@@ -24,7 +24,7 @@ import { useState } from "react";
 import { useAgents, useExecutors } from "~/lib/store-hooks.ts";
 import { ConfigField, type FieldChoice } from "~/components/ConfigField.tsx";
 import { useBuilder } from "./BuilderContext.tsx";
-import { ReadOnlyNote, Refusal, StrandedNotes, WorkingNotes } from "./dialogParts.tsx";
+import { ReadOnlyNote, StrandedNotes, WorkingNotes } from "./dialogParts.tsx";
 import {
   allSeats,
   allUnits,
@@ -49,6 +49,7 @@ import {
   type ChangeListRow,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 
 export function MoveDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: () => void }) {
   const api = useBuilder();
@@ -170,7 +171,7 @@ export function MoveDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: ()
           </Button>
         </>
       }
-      outcome={<Refusal message={refusal} />}
+      outcome={<Refused>{refusal}</Refused>}
     >
       {api.readOnly && <ReadOnlyNote />}
       <ConfigField

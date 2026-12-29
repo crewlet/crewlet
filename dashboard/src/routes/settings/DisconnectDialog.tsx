@@ -38,6 +38,7 @@ import {
   type ConsequenceItem,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { PlugGlyph } from "@crewlethq/icons/glyphs";
 import { href } from "~/app/router.tsx";
 import { marked } from "~/ui/Problems.tsx";
@@ -419,9 +420,8 @@ export function DisconnectDialog({
           )}
 
           {error && bySettings && (
-            <Callout
+            <Refused
               variant="warning"
-              role="alert"
               title="The company’s settings refused it"
               action={
                 <a className="t-link" href={href(["settings", "config"])}>
@@ -431,13 +431,11 @@ export function DisconnectDialog({
             >
               {stuck ? `What ${name} held is removed. ` : ""}Removing {name} breaks this rule:{" "}
               {marked(error)} Change the rule, then disconnect again.
-            </Callout>
+            </Refused>
           )}
 
           {error && !bySettings && (
-            <Callout
-              variant="danger"
-              role="alert"
+            <Refused
               title={stuck ? `${name} hasn’t let the disconnect finish` : undefined}
               action={
                 // The way out of a teardown that can never succeed, offered only after one failed.
@@ -452,25 +450,22 @@ export function DisconnectDialog({
               }
             >
               {error} Disconnecting anyway leaves anything still there for you to remove.
-            </Callout>
+            </Refused>
           )}
 
           {/* NO FORCE OFFERED: a second one stores another revision. The ordinary
               Disconnect stays, since it stores none (every step is idempotent). */}
-          {unconfirmed && (
-            <Callout
-              variant="warning"
-              role="alert"
-              title="Couldn’t confirm the disconnect"
-              action={
-                <a className="t-link" href={href(["settings", "config"])}>
-                  Open Configuration
-                </a>
-              }
-            >
-              {unconfirmed}
-            </Callout>
-          )}
+          <Refused
+            variant="warning"
+            title="Couldn’t confirm the disconnect"
+            action={
+              <a className="t-link" href={href(["settings", "config"])}>
+                Open Configuration
+              </a>
+            }
+          >
+            {unconfirmed}
+          </Refused>
         </>
       }
     />

@@ -27,6 +27,7 @@ import { DEFAULT_FLEET, fleetRef } from "~/lib/fleets.ts";
 import { listed } from "~/lib/format.ts";
 import { seatBadge } from "~/ui/SeatAvatar.tsx";
 import { ConfirmModal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import type { Fleet, FleetAssignment, FleetMember, FleetsAnswer } from "~/protocol/fleets.ts";
 import type { ModelsData } from "../data.ts";
 import { HealthOneLine } from "../parts.tsx";
@@ -282,13 +283,7 @@ export function RemoveMemberConfirm({
         });
       }}
       onClose={onClose}
-      outcome={
-        refused ? (
-          <Callout variant="danger" title="Not removed" live="polite">
-            {refused}
-          </Callout>
-        ) : null
-      }
+      outcome={<Refused>{refused}</Refused>}
     />
   );
 }
@@ -401,13 +396,7 @@ export function DeleteFleetConfirm({
       destructive
       onConfirm={remove}
       onClose={onClose}
-      outcome={
-        refused ? (
-          <Callout variant="danger" title="Not deleted" live="polite">
-            {refused}
-          </Callout>
-        ) : null
-      }
+      outcome={<Refused>{refused}</Refused>}
     />
   );
 }

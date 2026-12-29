@@ -9,9 +9,9 @@
  * draft that lacks a primary logo or colour holds it too, saying which.
  */
 
-import { useId, type ReactNode } from "react";
+import { useId } from "react";
 import { Button, Callout, ChangeList, ContrastHelp, Tag, Text } from "@crewlethq/ui";
-import { Modal } from "~/components/Modal.tsx";
+import { Modal, type ModalProps } from "~/components/Modal.tsx";
 import { TriangleAlertGlyph } from "@crewlethq/icons/glyphs";
 import type { BrandDocument } from "~/protocol/index.ts";
 import {
@@ -23,15 +23,6 @@ import {
 } from "~/lib/brand/brand.ts";
 import { adoptionProblem } from "~/lib/brand/validate.ts";
 import { WhenYouAdopt } from "./WhenYouAdopt.tsx";
-
-/** What refused a dialog's press, in the engine's words: nothing while none was refused. */
-export function Refused({ children }: { children: ReactNode }) {
-  return children ? (
-    <Text as="p" variant="body" className="brand-refusal" role="alert">
-      {children}
-    </Text>
-  ) : null;
-}
 
 export interface AdoptDialogProps {
   open: boolean;
@@ -46,7 +37,7 @@ export interface AdoptDialogProps {
   confirmLabel: string;
   busy: boolean;
   /** What the last attempt answered, where it did not adopt. */
-  answer?: ReactNode;
+  outcome?: ModalProps["outcome"];
   onConfirm: () => void;
 }
 
@@ -59,7 +50,7 @@ export function AdoptDialog({
   digests,
   confirmLabel,
   busy,
-  answer,
+  outcome,
   onConfirm,
 }: AdoptDialogProps) {
   const changes = brandChanges(before, after, digests);
@@ -92,7 +83,7 @@ export function AdoptDialog({
           </Button>
         </>
       }
-      outcome={<Refused>{answer}</Refused>}
+      outcome={outcome}
     >
       <div className="brand-adopt">
         {changes.length > 0 ? (

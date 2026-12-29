@@ -46,6 +46,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Button, Combobox, useToast, type ComboboxOption } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused, Refused } from "~/components/Refused.tsx";
 import {
   FolderGlyph,
   FolderPlusGlyph,
@@ -74,7 +75,6 @@ import {
   useNewFolderForm,
   useVisibilityWords,
 } from "./FolderDialogs.tsx";
-import { Refusal } from "./parts.tsx";
 // THE FOLDERS' OWN SHEET, imported here because every surface that draws a
 // folder imports this dialog: the gallery, a folder's page, the Details panel
 // and a create page's Save in. It arrives with them rather than in the first
@@ -412,7 +412,7 @@ export function MoveDialog({
             </Button>
           </>
         }
-        outcome={<Refusal said={creating.refusal} />}
+        outcome={<Refused>{creating.refusal}</Refused>}
       >
         <NewFolderFields form={creating} parent={makeIn} onSubmit={() => void createTop()} />
       </Modal>
@@ -444,7 +444,7 @@ export function MoveDialog({
             </Button>
           </>
         }
-        outcome={<Refusal said={folderGesture.answer} />}
+        outcome={<KeyedRefused answer={folderGesture.answer} />}
       >
         <p>
           In {chosen.name}, {who === "More people" ? "more people" : who} will see “
@@ -489,7 +489,7 @@ export function MoveDialog({
           </Button>
         </>
       }
-      outcome={<Refusal said={refusal} />}
+      outcome={<Refused>{refusal}</Refused>}
     >
       <form
         className="artifacts-move"

@@ -63,6 +63,7 @@ import {
   useToast,
 } from "@crewlethq/ui";
 import { ConfirmModal } from "~/components/Modal.tsx";
+import { KeyedRefused, Refused } from "~/components/Refused.tsx";
 import {
   EllipsisGlyph,
   ExternalLinkGlyph,
@@ -97,7 +98,7 @@ import { PageActions } from "~/app/frame/PageActions.tsx";
 import { useViewer } from "~/lib/viewer.ts";
 import { refusalText } from "~/lib/refusal.ts";
 import { fmtDate } from "~/lib/format.ts";
-import { useKeyedGesture, type KeyedAnswer } from "~/lib/keyedWrite.ts";
+import { useKeyedGesture } from "~/lib/keyedWrite.ts";
 import { trashArtifact } from "~/lib/artifacts/api.ts";
 import { useArtifactPeople } from "~/lib/artifacts/people.ts";
 import { actorName, purgeSentence, roleIncludes } from "~/lib/artifacts/words.ts";
@@ -124,7 +125,7 @@ import {
   type BrandEditorProps,
 } from "./BrandEditors.tsx";
 import { BrandBoard } from "./BrandBoard.tsx";
-import { AdoptDialog, Refused } from "./AdoptDialog.tsx";
+import { AdoptDialog } from "./AdoptDialog.tsx";
 import { ReviewAdopt } from "./ReviewAdopt.tsx";
 import { useCompanyKit, type CompanyKit } from "./useCompanyKit.ts";
 
@@ -752,6 +753,7 @@ function SaveDialog({
   };
 
   const answer = save.answer;
+  const unmade = answer?.kind === "refused" || answer?.kind === "unknown" ? answer : null;
   return (
     <AdoptDialog
       open
@@ -762,19 +764,11 @@ function SaveDialog({
       digests={{ before: logoDigests(base), after: logoDigests(draft) }}
       confirmLabel="Save and publish"
       busy={save.busy}
-      answer={
-        failed ??
-        (answer && (answer.kind === "refused" || answer.kind === "unknown")
-          ? answer.text
-          : undefined)
-      }
+      outcome={failed ? <Refused>{failed}</Refused> : <KeyedRefused answer={unmade} />}
       onConfirm={() => void confirm()}
     />
   );
 }
-
-const refusalOf = (answer: KeyedAnswer | null) =>
-  answer && answer.kind !== "done" ? answer.text : null;
 
 /** Stopping the adopted brand: artifacts return to Crewlet's look. The kit stays. */
 function ClearDialog({
@@ -806,7 +800,7 @@ function ClearDialog({
       cancelLabel="Keep it"
       destructive
       submitting={gesture.busy}
-      outcome={<Refused>{refusalOf(gesture.answer)}</Refused>}
+      outcome={<KeyedRefused answer={gesture.answer} />}
     />
   );
 }
@@ -850,7 +844,7 @@ function DiscardDialog({
       cancelLabel="Keep draft"
       destructive
       submitting={gesture.busy}
-      outcome={<Refused>{refusalOf(gesture.answer)}</Refused>}
+      outcome={<KeyedRefused answer={gesture.answer} />}
     />
   );
 }

@@ -110,7 +110,6 @@ import {
   settingPlace,
   NodeProblems,
   ReadOnlyFact,
-  Refusal,
   ScreenLink,
   IDENTITY_FIXED,
   IDENTITY_HELP,
@@ -176,6 +175,7 @@ import {
   type TabsMarker,
 } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import type { TagsInputOption } from "@crewlethq/ui";
 import { withProblems } from "~/ui/Problems.tsx";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
@@ -527,7 +527,7 @@ function EditorShell({
           </>
         }
         footerStart={disabled ? reason : undefined}
-        outcome={<Refusal message={refusal} />}
+        outcome={<Refused>{refusal}</Refused>}
       >
         <HelperOnFocus.Provider value>
           <div className="node-editor">
@@ -1750,7 +1750,7 @@ function HandleFact({
           title={`Replace ${handleLabel(handle)}`}
           hint={`This is a new seat: a new mailbox, new memory and a new agent id. ${seat.data.name || "This seat"}'s work, memory and history stay with ${handleLabel(handle)}, which stops running once the change is saved. The new seat takes its place and fields, and every lead, manages entry and integration setting naming ${handleLabel(handle)} moves to it.`}
         >
-          <Refusal message={refusal} />
+          <Refused>{refusal}</Refused>
           {uncarried.length > 0 && (
             <Callout variant="warning">
               These credentials do not carry over: {uncarried.join(", ")}. {handleLabel(handle)}{" "}

@@ -24,6 +24,7 @@
 import { useState } from "react";
 import { Button, Callout, ResourceName, type ConsequenceItem } from "@crewlethq/ui";
 import { ConfirmModal, Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { KeyGlyph } from "@crewlethq/icons/glyphs";
 import { pathSegment, rest, type SecretRow } from "~/protocol/index.ts";
 import { refusalText } from "~/lib/refusal.ts";
@@ -180,13 +181,7 @@ export function RemoveSecretDialog({
       confirmDisabledReason={
         referenced ? "Tick Remove it anyway to remove it." : "Tick the box to remove it."
       }
-      outcome={
-        error && (
-          <Callout variant="danger" role="alert">
-            <span>{error}</span>
-          </Callout>
-        )
-      }
+      outcome={<Refused>{error}</Refused>}
     />
   );
 }

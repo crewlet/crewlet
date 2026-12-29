@@ -18,7 +18,6 @@ import { useState } from "react";
 
 import {
   Button,
-  Callout,
   ChoiceCards,
   ConfirmField,
   FormField,
@@ -28,6 +27,7 @@ import {
   useToast,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/Refused.tsx";
 import {
   CalendarClockGlyph,
   ClockGlyph,
@@ -203,26 +203,6 @@ export function ArchiveDialog({
 
 /* What a keyed write came to ------------------------------------------ */
 
-/** The answer of an administrator's write, in the dialog that made it. */
-function AdminOutcome({ answer }: { answer: KeyedAnswer | null }) {
-  if (!answer) return null;
-  if (answer.kind === "refused") {
-    return (
-      <Callout variant="danger" role="alert">
-        {answer.text}
-      </Callout>
-    );
-  }
-  if (answer.kind === "unknown") {
-    return (
-      <Callout variant="warning" role="alert" title="Not confirmed">
-        {answer.text}
-      </Callout>
-    );
-  }
-  return null;
-}
-
 /** What a done answer tells the reader, as the toast that closes the dialog. */
 function doneWords(answer: Extract<KeyedAnswer, { kind: "done" }>, applied: string): string {
   return answer.pending ? `${applied} This page shows it in a moment.` : applied;
@@ -314,7 +294,7 @@ export function RetentionDialog({ room, onClose }: { room: string; onClose: () =
           </Button>
         </>
       }
-      outcome={<AdminOutcome answer={gesture.answer} />}
+      outcome={<KeyedRefused answer={gesture.answer} />}
     >
       <p className="chat-dialog-note">Now: {keptFor(current)}.</p>
       <ChoiceCards
@@ -438,7 +418,7 @@ export function PruneDialog({ room, onClose }: { room: string; onClose: () => vo
           </Button>
         </>
       }
-      outcome={<AdminOutcome answer={gesture.answer} />}
+      outcome={<KeyedRefused answer={gesture.answer} />}
     >
       <p className="chat-dialog-note">
         Everything posted in {where} before the start of this day is deleted for good, for everyone,
@@ -524,7 +504,7 @@ export function EraseDialog({
           </Button>
         </>
       }
-      outcome={<AdminOutcome answer={gesture.answer} />}
+      outcome={<KeyedRefused answer={gesture.answer} />}
     >
       <div className="chat-delete-preview">
         <ChatFace person={author} size={28} status={false} />

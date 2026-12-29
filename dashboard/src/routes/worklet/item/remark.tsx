@@ -26,8 +26,9 @@
  */
 
 import { useState, type ReactNode } from "react";
-import { Button, Callout, Composer, Text, useToast } from "@crewlethq/ui";
+import { Button, Composer, Text, useToast } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { KeyedRefused } from "~/components/Refused.tsx";
 import { PencilGlyph, TrashGlyph } from "@crewlethq/icons/glyphs";
 import { useKeyedGesture, type KeyedAnswer } from "~/lib/keyedWrite.ts";
 import { ownsRemark, useViewer } from "~/lib/viewer.ts";
@@ -56,16 +57,6 @@ function landed(answer: KeyedAnswer): boolean {
   const position = typeof answer.body.position === "string" ? answer.body.position : null;
   session.written("tracker", position, []);
   return true;
-}
-
-/** What a keyed write came to, where it did not land: the engine's words. */
-function KeyedNote({ answer }: { answer: KeyedAnswer | null }) {
-  if (!answer || answer.kind === "done") return null;
-  return (
-    <Callout variant={answer.kind === "unknown" ? "warning" : "danger"} role="alert">
-      {answer.text}
-    </Callout>
-  );
 }
 
 /** What a remark row draws for its author's own gestures. */
@@ -216,7 +207,7 @@ function RemarkEditor({
           </>
         }
       />
-      <KeyedNote answer={write.answer} />
+      <KeyedRefused answer={write.answer} />
     </div>
   );
 }
@@ -261,7 +252,7 @@ function RemoveRemarkDialog({
           </Button>
         </>
       }
-      outcome={<KeyedNote answer={write.answer} />}
+      outcome={<KeyedRefused answer={write.answer} />}
     >
       <Text as="p" variant="body">
         {`Its words are taken down for everybody, here and in the inbox. The thread keeps its place, so replies to it still read in order.`}

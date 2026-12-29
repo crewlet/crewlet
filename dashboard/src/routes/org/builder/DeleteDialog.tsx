@@ -50,7 +50,6 @@ import {
   acknowledgementChoice,
   EditorSection,
   ReadOnlyNote,
-  Refusal,
   ScreenLink,
   settingPlace,
   StrandedNotes,
@@ -89,6 +88,7 @@ import {
   type ConsequenceItem,
 } from "@crewlethq/ui";
 import { Modal } from "~/components/Modal.tsx";
+import { Refused } from "~/components/Refused.tsx";
 import { useConnectedModules } from "~/routes/settings/integrations/store/modules.ts";
 import { useServedLook } from "../structureLive.tsx";
 import { ChoiceFace } from "~/ui/SeatAvatar.tsx";
@@ -293,10 +293,10 @@ export function DeleteDialog({ nodeKey, onClose }: { nodeKey: NodeKey; onClose: 
           </Button>
         </>
       }
-      outcome={<Refusal message={refusal} />}
+      outcome={<Refused>{refusal}</Refused>}
     >
       {api.readOnly && <ReadOnlyNote />}
-      <Refusal message={preview.ok ? null : preview.message} />
+      <Refused>{!preview.ok && preview.message}</Refused>
       <p className="t-body">
         {found.kind === "unit"
           ? units.length === 0 && seats.length === 0
