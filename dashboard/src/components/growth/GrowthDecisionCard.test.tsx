@@ -233,6 +233,9 @@ test("an irreversible admin act is drawn in danger and held until the person con
   draw(card, { question: "Delete the campaign Old campaign?", onAllow });
   const allow = screen.getByRole("button", { name: "Allow once" });
   expect(allow.getAttribute("aria-disabled")).toBe("true");
+  expect(
+    screen.getByText("Allowing it asks you to confirm it’s you unless you did recently"),
+  ).toBeTruthy();
   fireEvent.click(screen.getByRole("checkbox", { name: /cannot be undone/ }));
   expect(screen.getByRole("button", { name: "Allow once" }).getAttribute("aria-disabled")).not.toBe(
     "true",
