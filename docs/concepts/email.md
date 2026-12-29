@@ -219,11 +219,13 @@ An order is often said in several messages, and all of these count:
 - what whoever asked had said before in that thread, or in the last ten emails of the conversation;
 - their answers to the agent's questions while it works, and what they or the agent's lead write to it meanwhile.
 
+Where whoever asked is another agent, what it had said before in a chat of somebody else's, such as Slack, doesn't count, since the app doesn't say [whose words that agent worked with](#whose-words-came-with-the-work) then.
+
 What the agent itself had said there stands beside the order as its own words. So the check knows what a "Yes, send it" is about, though nothing the agent says bears out a number. The same holds for a turn that the agent [planned for itself](scheduling.md#a-seats-follow-ups): its order is the one of the turn that planned it, and what the agent noted for itself is its own.
 
 **What a colleague quotes or forwards is no order**, since somebody else wrote it. The check doesn't get to read it: it hears that there is something of the kind, and which number, link or address of the email stands nowhere else. That counts only where the order agrees to it, as to an offer that they forward. What a colleague copies into their own text by hand counts as theirs.
 
-**Neither is a ticket that a colleague hands to an agent** in an app of somebody else's, since the app doesn't say who wrote its title and its description. The check reads them as something that the agent read, and a comment of somebody outside too. What the colleague writes there as a comment is an order, and so is an item of the company's own tracker, but not a title or a reason that an agent wrote with an outsider's words.
+**Neither is a ticket that a colleague hands to an agent** in an app of somebody else's, since anybody may have changed its title and its description by then. The check reads them as something that the agent read, and a comment of somebody outside too. What the colleague writes there themselves is an order: a comment, or the description of a ticket that they open for the agent. So is an item of the company's own tracker, but not a title or a reason that an agent wrote with an outsider's words.
 
 ### Whose words came with the work
 
@@ -231,7 +233,7 @@ An agent that answers an outsider also writes on the company's own work: it sets
 
 - **It lasts until one of your people writes on the item**, whatever they write. Moving it doesn't count, as to another project or under another item, since that happens to an item with others too. An agent's write doesn't end it either.
 - **It goes along** with what the turn hands on: an item, a message, a meet, a follow-up, a run.
-- **In an app of somebody else's**, such as Jira, Crewlet looks up what the agent was working on when it wrote. The agent that hears of it may write first only where that was clean work. Crewlet knows of work with an outsider's words for a week after it is over, and of clean work only until it is over. Where it finds none of that time it can't tell, so the agent may not write first, and hears why.
+- **In an app of somebody else's**, such as Jira, Crewlet looks up what the agent was working on when it wrote. The agent that hears of it may write first only where that was clean work. Crewlet knows of work with an outsider's words for a week after it is over, and of clean work only until it is over. Where it finds none of that time it can't tell, so the agent may not write first, and hears why. Nor can it tell where the app names nobody who acted. Where the app doesn't say when, all that the agent worked on in the days before counts, three at least and seven at most, since the app may tell of it that late.
 
 What an agent only reads isn't tracked: a page, a repository, a file, its own notes, or a check that failed on what it pushed, once that work is over. The check of each email is told what the agent read, and that it is no order.
 
