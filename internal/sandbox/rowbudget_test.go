@@ -170,6 +170,11 @@ func (s *crossingWrites) Finish(ctx context.Context, turnID, ending string) (Pen
 	return s.PendingStore.Finish(ctx, turnID, ending)
 }
 
+func (s *crossingWrites) KeepOver(ctx context.Context, run PendingRun) error {
+	s.note(ctx, "KeepOver")
+	return s.PendingStore.KeepOver(ctx, run)
+}
+
 func (s *crossingWrites) ExpirePause(ctx context.Context, turnID string) (bool, error) {
 	s.note(ctx, "ExpirePause")
 	return s.PendingStore.ExpirePause(ctx, turnID)
@@ -390,7 +395,7 @@ func TestEveryCallAnEndingMakesOfItsRowIsGivenItsOwnCrossing(t *testing.T) {
 			t.Fatalf("the ending left the run's record (%v), want it finished", err)
 		}
 		for call, want := range map[string]time.Duration{
-			"DecideEnding": discardGrace + crossing, "Finish": discardGrace + crossing,
+			"DecideEnding": discardGrace + crossing, "KeepOver": discardGrace + crossing, "Finish": discardGrace + crossing,
 			"Get": discardGrace + readCrossing, "TurnLog": discardGrace + readCrossing,
 		} {
 			made := store.writes(call)
