@@ -11,14 +11,17 @@ import (
 	"github.com/crewlet/crewlet/internal/clientsource"
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
+	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/engine"
 )
 
 // THE PAGE OF EMAIL READS EXACTLY WHAT THE ENGINE SAYS OF IT: each interface member for member, both
-// ways, and the longest reason that a stop can have. A field the page doesn't know is one that nobody
-// sees there, and one that the engine leaves out at times must not be declared as always there.
+// ways, each part that a budget has, and the longest reason that a stop can have. A field the page doesn't
+// know is one that nobody sees there, and one that the engine leaves out at times must not be declared as
+// always there.
 //
-// Mutations, each red: rename a field on one side alone; declare one that can be missing as always there.
+// Mutations, each red: rename a field or a part on one side alone; declare a field that can be missing as
+// always there.
 func TestTheDashboardReadsExactlyHowEmailStands(t *testing.T) {
 	t.Parallel()
 	heldBothWays(t, "EmailStatusAnswer", reflect.TypeFor[queries.EmailStatus](), 11)
@@ -28,6 +31,8 @@ func TestTheDashboardReadsExactlyHowEmailStands(t *testing.T) {
 	heldBothWays(t, "EmailSystem", reflect.TypeFor[engine.EmailSystem](), 4)
 	heldBothWays(t, "EmailWayIn", reflect.TypeFor[engine.EmailWayIn](), 4)
 	heldBothWays(t, "EmailRoom", reflect.TypeFor[engine.EmailRoom](), 7)
+	heldBothWays(t, "EmailShare", reflect.TypeFor[engine.EmailShare](), 8)
+	sameUnion(t, "EmailShareOf", namesOf(book.Parts()))
 	heldBothWays(t, "EmailBudget", reflect.TypeFor[engine.EmailBudget](), 13)
 	heldBothWays(t, "EmailNode", reflect.TypeFor[queries.EmailNode](), 10)
 	heldBothWays(t, "EmailTest", reflect.TypeFor[coord.MailTest](), 4)
@@ -52,17 +57,21 @@ func TestTheDashboardReadsExactlyWhatEmailsAre(t *testing.T) {
 	heldBothWays(t, "EmailEraseCheck", reflect.TypeFor[emailapi.EraseCheck](), 6)
 	heldBothWays(t, "EmailEraseAnswer", reflect.TypeFor[emailapi.EraseAnswer](), 3)
 
-	for union, engine := range map[string][]string{
-		"EmailWho": namesOf(email.Whos), "EmailKind": namesOf(email.Kinds), "EmailRowState": namesOf(email.States),
-	} {
-		client, err := clientsource.Union(clientsource.Tree(t), union)
-		if err != nil {
-			t.Fatal(err)
-		}
-		slices.Sort(client)
-		if len(engine) == 0 || !slices.Equal(engine, client) {
-			t.Errorf("the dashboard's %s is %v and the engine's %v", union, client, engine)
-		}
+	sameUnion(t, "EmailWho", namesOf(email.Whos))
+	sameUnion(t, "EmailKind", namesOf(email.Kinds))
+	sameUnion(t, "EmailRowState", namesOf(email.States))
+}
+
+// sameUnion holds a union of the dashboard's to the engine's closed set of the same.
+func sameUnion(t *testing.T, union string, engine []string) {
+	t.Helper()
+	client, err := clientsource.Union(clientsource.Tree(t), union)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(client)
+	if len(engine) == 0 || !slices.Equal(engine, client) {
+		t.Errorf("the dashboard's %s is %v and the engine's %v", union, client, engine)
 	}
 }
 

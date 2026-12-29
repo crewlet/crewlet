@@ -1496,6 +1496,8 @@ var contract = []Entry{
 	{"EmailSystem", ReadInterface, "internal/api.TestTheDashboardReadsExactlyHowEmailStands"},
 	{"EmailWayIn", ReadInterface, "internal/api.TestTheDashboardReadsExactlyHowEmailStands"},
 	{"EmailRoom", ReadInterface, "internal/api.TestTheDashboardReadsExactlyHowEmailStands"},
+	{"EmailShareOf", ReadUnion, "internal/api.TestTheDashboardReadsExactlyHowEmailStands"},
+	{"EmailShare", ReadInterface, "internal/api.TestTheDashboardReadsExactlyHowEmailStands"},
 	{"EmailBudget", ReadInterface, "internal/api.TestTheDashboardReadsExactlyHowEmailStands"},
 	{"EmailNode", ReadInterface, "internal/api.TestTheDashboardReadsExactlyHowEmailStands"},
 	{"EmailTest", ReadInterface, "internal/api.TestTheDashboardReadsExactlyHowEmailStands"},

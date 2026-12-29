@@ -138,7 +138,7 @@ export interface EmailRoom {
 export type EmailShareOf = "outsiders" | "new";
 
 /** What some of those who write may use of a limit together. */
-export interface EmailShare extends EmailRoom {
+interface EmailShare extends EmailRoom {
   of: EmailShareOf;
 }
 

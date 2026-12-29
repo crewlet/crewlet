@@ -156,7 +156,12 @@ import type {
 import type { SetupToolState } from "../contract/setup.ts";
 import type { BackupsAnswer } from "../contract/backups.ts";
 import type { ChangesAnswer } from "../contract/changes.ts";
-import type { EmailMessageAnswer, EmailsAnswer, EmailStatusAnswer } from "../contract/email.ts";
+import type {
+  EmailMessageAnswer,
+  EmailsAnswer,
+  EmailShareOf,
+  EmailStatusAnswer,
+} from "../contract/email.ts";
 import type { EngineErrorsAnswer } from "../contract/engineErrors.ts";
 import type { OperatorNoticesAnswer } from "../contract/operatorNotices.ts";
 import type {
@@ -1685,7 +1690,7 @@ export interface BudgetsAnswer {
    */
   email_checks: {
     windows: BudgetWindow[];
-    shares: { of: "outsiders" | "new"; windows: BudgetWindow[] }[];
+    shares: { of: EmailShareOf; windows: BudgetWindow[] }[];
   };
 }
 
