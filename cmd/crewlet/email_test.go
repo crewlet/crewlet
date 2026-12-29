@@ -148,7 +148,7 @@ func (n *emailNode) run(t *testing.T, said string, args ...string) (string, erro
 //
 // Mutation: print the first reason only, or the reason as it came, or count every open door; say of
 // a node that is no mail server, or of one that is asked everything, that more tests follow; leave out
-// that what was taken goes on.
+// that agents still get what was taken, or say what they write leaves where it waits.
 func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 	t.Parallel()
 	n := newEmailNode(t)
@@ -201,10 +201,14 @@ func TestEmailStatusSaysWhyThereIsNoneAndWhatEachServerFound(t *testing.T) {
 		}
 	}
 	n.status.Nodes[0].Takes = false
-	for _, works := range []bool{true, false} {
-		n.status.Nodes[0].Works = works
-		if out, err := n.run(t, "", "status"); err != nil || strings.Contains(out, "The emails that were taken before go on all the same.") != works {
-			t.Errorf("with a server that works on emails %t, and that takes none, the status says %q (%v)", works, out, err)
+	const still = "What was taken before still reaches your agents, and what they write "
+	for _, c := range []struct {
+		works, leaves bool
+		says          string
+	}{{true, true, still + "leaves all the same.\n"}, {true, false, still + "waits until the tests below let it leave.\n"}, {false, false, ""}} {
+		n.status.Nodes[0].Works, n.status.Leaves = c.works, c.leaves
+		if out, err := n.run(t, "", "status"); err != nil || !strings.Contains(out, c.says) || strings.Contains(out, still) != c.works {
+			t.Errorf("with a server that takes none, works on emails %t, and what agents write leaves %t, the status says %q (%v)", c.works, c.leaves, out, err)
 		}
 	}
 	n.status.Nodes[0].Server = false
