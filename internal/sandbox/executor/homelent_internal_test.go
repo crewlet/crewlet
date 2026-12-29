@@ -517,6 +517,59 @@ func TestASaveOverALinkBeforeALaunchStays(t *testing.T) {
 	}
 }
 
+// WHEREVER SUCH A LAUNCH IS KILLED, the next clear has what was saved over a link on the way in the link's file, that path the link again,
+// and nothing of the hold's left, also where somebody made the path the link again first. Each shell takes the kills at every fourth
+// program so, and at the one after it.
+//
+// Mutations, red: make the link again before its change is on record; leave the copy a look reads that link's file into.
+func TestASaveOverALinkOnTheWayOutlastsAKilledLaunch(t *testing.T) {
+	t.Parallel()
+	helper, err := noteHelperBinary(helperbuild.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	if err != nil {
+		t.Fatal(err)
+	}
+	const own, added = "a = 1\nc = 1\n", "k = 1\n"
+	for i, argv := range [][]string{{"dash"}, {"bash"}, {"busybox", "sh"}, {"mksh"}} {
+		t.Run(argv[0], func(t *testing.T) {
+			t.Parallel()
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			if err != nil {
+				t.Fatal(err)
+			}
+			path, program := root+"/dotfiles/config.toml", t.TempDir()+"/helper"
+			h := &placedHome{t: t, argv: argv, root: root, own: own, target: root + "/elsewhere/tool.toml"}
+			putAt(t, h.target, own)
+			linkTo(t, "../elsewhere/tool.toml", path)
+			writeHostProgram(t, program, helper, 0o700)
+			s, p := h.settingsOf("one", root+"/holds/one/config.toml"), Paths{Home: root + "/one", Box: "one"}
+			s.harness, s.helper, s.live = "codex", program, root+"/one/.tool/config.toml"
+			linkTo(t, "../../dotfiles/config.toml", s.live)
+			h.runsWhole(holdHomeShell(s.live, s.held, s.box, s.settle()))
+			h.savedOver(path, added+own)
+			putAt(t, p.LaunchedSettings(), own+"model = \"of one\"\n[mcp_servers.crewlet]\nurl = \"http://127.0.0.1:4100/mcp/crewlet_rt1.one123456789abcdef.c2VhdA\"\n")
+			for n, step := range h.steps(launchedStands(s, p) + "ownhome") {
+				undone := n%4 == (i+1)%4
+				if n%4 != i && !undone {
+					continue
+				}
+				h.do(os.RemoveAll(h.root))
+				h.do(os.Rename(step.tree, h.root))
+				h.do(os.RemoveAll(h.target + heldShared + ".lock"))
+				if undone {
+					h.do(os.Remove(path))
+					linkTo(t, "../elsewhere/tool.toml", path)
+				}
+				code, said := h.runs("che=1 chl=1; " + s.putBack())
+				to, _ := os.Readlink(path)
+				left, _ := filepath.Glob(s.held + "*")
+				if now := readAt(h.target); code != 0 || !undone && !strings.Contains(now, added) || !strings.Contains(now, own) || strings.Contains(now, "crewlet") || to != "../elsewhere/tool.toml" || len(left) != 0 {
+					t.Errorf("killed as it started %s, the clear exited %d, the file reading %q, the path %q, records left %q; said %q", step.program, code, now, to, left, step.said+said)
+				}
+			}
+		})
+	}
+}
+
 // A LINK THAT WAS DELETED OR POINTED ELSEWHERE IS THERE AGAIN AS THE RUN WHOSE OWN PATH IT IS ENDS, or its clear, though another
 // run has it further on its way: that one sees to a plain file there alone, so the end doesn't leave it to it, nor say so.
 //
