@@ -2158,10 +2158,11 @@ var table = []rule{
 			"answer that a check has let leave is kept however long that takes, and after more than a day " +
 			"it is checked once more before it goes. Whoever has none a day after they wrote, or one that " +
 			"nobody can read, gets a fixed sentence. A server whose address or DNS " +
-			"entries don't fit sends nothing, and the company's other mail servers go on: `crewlet email " +
-			"status` says what each test found and what to do. A checking model that can't be asked holds up " +
-			"every email that an agent wrote: `crewlet llm doctor` tries it, and `email.checks.model` names " +
-			"another one. For anything else the log has `email_worker_failing` (see docs/concepts/email.md).",
+			"entries don't fit sends nothing. Nor does one that no DNS server answers, unless it sends " +
+			"through a relay. The company's other mail servers go on: `crewlet email status` says what each " +
+			"test found and what to do. A checking model that can't be asked holds up every email that an " +
+			"agent wrote: `crewlet llm doctor` tries it, and `email.checks.model` names another one. For " +
+			"anything else the log has `email_worker_failing` (see docs/concepts/email.md).",
 	},
 	{
 		// ONE IS ENOUGH: nobody at a system reads a refusal, so whoever runs the company is the

@@ -13,6 +13,7 @@ How to give your agents an email address each, in the order you do it. [Agents' 
 | Disk | room for a year of emails, which may take [a fifth of the file store](../concepts/email.md#how-much-room-the-files-have). On the smallest disk that Crewlet starts on, with 14 GiB free, that is 0.5 GiB: 200 emails a day of 75 KB each fill it in about 5 weeks, and 10 of the largest, 25 MB each, fill the half that new writers have. While it is full, no email comes in |
 | Memory | 5 GiB for a server that does nothing but email, 12 GiB for one where agents work as well, both with models that run in Claude Code ([Memory lines](../reference/memory.md#every-line) says what the least is) |
 | Port 25 | open in both directions. [Many hosts](../concepts/email.md#port-25) open it only once you ask, and some never do |
+| DNS servers | those that the server is set up with answer Crewlet, which [asks them itself](../concepts/email.md#the-dns-entries) at port 53 |
 | Two models | one that reads every email, and one that has to agree before an email is refused, best from two makers |
 | Agents in containers | email is refused while an agent's commands can run on the engine's own machine (`direct`) |
 

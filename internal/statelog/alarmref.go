@@ -253,7 +253,7 @@ var alarmMeaning = map[Kind]string{
 		"takes no email while it stands. " +
 		"Raised by the mail server that it is about.",
 	KindEmailNotSent: "A mail server of the company sends none of its agents' emails, because a " +
-		"test of its address, its DNS entries or its way out says no, or an email has waited " +
+		"test of its DNS servers, its address, its DNS entries or its way out says no, or an email has waited " +
 		spoken(EmailLateAlarm) + " for a step that the server could take, or could if its tests let it: " +
 		"to be handed to its agent, to be checked, or to be sent. " +
 		"One whose step failed here waits until it goes well. " +

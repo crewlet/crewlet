@@ -100,6 +100,10 @@ type emailTest struct {
 	// shut. A server whose address outwards has changed goes on taking email, and sends again once
 	// the entries fit.
 	sends, out bool
+	// straight is, among those that send, the one about what each try needs on the way straight to a
+	// receiver's own mail server. ANYTHING BUT ITS YES HOLDS BACK SENDING there, since a try without it comes
+	// to nothing. It holds back nothing that a relay takes, whose name the machine's own resolver looks up.
+	straight bool
 	// within ends one that hangs, [emailTestTime] where zero.
 	within time.Duration
 	// run asks. It answers no only where it knows, heeds ctx, and leaves the name out.
@@ -152,6 +156,8 @@ func (e *Engine) emailTests() []emailTest {
 		// has to hear of it ([TakesEmail]). Hardly any test of a model asks the model itself.
 		{name: emailModelTest, always: true, run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, false) }},
 		{name: emailSecondModelTest, always: true, run: func(ctx context.Context) coord.MailTest { return e.testCheckModel(ctx, true) }},
+		// EVERY MINUTE for the same reason, and in front of the three that can't tell while nobody answers it.
+		{name: emailNamesTest, always: true, sends: true, straight: true, run: e.testEmailNames},
 		{name: emailAddressTest, where: emailWhereServer, sends: true, run: e.testEmailAddress},
 		{name: "dns", sends: true, out: true, run: e.testEmailEntries},
 		{name: "reverse_name", sends: true, out: true, run: e.testEmailReverse},

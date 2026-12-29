@@ -14,6 +14,7 @@ export type EmailTestName =
   | "settings"
   | "check_model"
   | "check_second_model"
+  | "dns_answers"
   | "address"
   | "dns"
   | "reverse_name"

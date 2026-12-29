@@ -233,8 +233,7 @@ func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
 // TakesEmail reports whether a mail server that stands so takes email at this moment, and doesn't tell
 // everybody to come again, nor every stranger.
 func TakesEmail(m *coord.MailStatus) bool {
-	return m.State == coord.MailOpen &&
-		!slices.ContainsFunc(emailKeptOutBy(m), func(t coord.MailTest) bool { return t.Answer == coord.MailNo })
+	return m.State == coord.MailOpen && len(emailKeptOutBy(m)) == 0
 }
 
 // EmailLeaves reports whether what agents write leaves at this moment, by how the company's mail servers
@@ -247,16 +246,24 @@ func EmailLeaves(servers []*coord.MailStatus) bool {
 		})
 }
 
-// emailKeptOutBy is the tests of m whose no keeps email from coming in: every one while the door is shut.
-// BEHIND AN OPEN DOOR THOSE OF THE TWO MODELS AND OF THE ROOM: it stays open for what was checked already,
-// and without both models ([emailChecker.Ready]) or without a place no email that comes gets a yes, and
-// no stranger's where others have all that strangers may have ([filledBy]).
+// emailKeptOutBy is the tests of m that can keep email from coming in while the door is shut, which is every
+// one, and those that do behind an open one: THAT STAYS OPEN for what was checked already, and without both
+// models ([emailChecker.Ready]) or without a place no email that comes gets a yes, and no stranger's where
+// others have all that strangers may have ([filledBy]). WHERE NO DNS SERVER ANSWERS none does from the first
+// question on, so that counts before it is a no: of two servers that ask the same ones neither may believe
+// for five minutes that the other takes email.
 func emailKeptOutBy(m *coord.MailStatus) []coord.MailTest {
 	if m.State != coord.MailOpen {
 		return m.Tests
 	}
 	return slices.DeleteFunc(slices.Clone(m.Tests), func(t coord.MailTest) bool {
-		return t.Name != emailModelTest && t.Name != emailSecondModelTest && t.Name != emailRoomTest
+		switch t.Name {
+		case emailModelTest, emailSecondModelTest, emailRoomTest:
+			return t.Answer != coord.MailNo
+		case emailNamesTest:
+			return t.Answer == coord.MailYes
+		}
+		return true
 	})
 }
 

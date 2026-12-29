@@ -24,9 +24,9 @@ import (
 // nothing, however long the door waits for another one, such as a DNS entry that somebody has yet
 // to write.
 //
-// THE EMAILS THAT COME ARE TRIALS AS WELL. A model that was asked about one and broke off, or was too
-// late, may be down or have choked on that email alone, so the next test asks it itself. One that
-// has answered an email since needs no question.
+// THE EMAILS THAT COME ARE TRIALS AS WELL. A model that was asked about one and broke off, was too late, or
+// gave none of the words may do so with every email or have choked on that one alone, so the next test asks
+// it itself. One that has answered an email since needs no question.
 
 // The tests of the two models.
 const (
@@ -55,8 +55,8 @@ type emailChecks struct {
 	line checkLine
 	// first and second are touched by the worker that asks their tests, and by nobody else.
 	first, second emailTrial
-	// heard is how the first and the second did at the last email they were asked about, nil where neither
-	// an answer nor a failure came since the test last looked.
+	// heard is how the first and the second did at the last email they were asked about, nil where none has
+	// shown it since the test last looked.
 	heard [2]atomic.Pointer[emailHeard]
 	// stamped is the minute in which each full budget last heard that it turned an email away, by the
 	// scope that a refusal of a [checkMeter] names.
@@ -79,8 +79,8 @@ func (c *emailChecks) of(second bool) *emailTrial {
 	return &c.first
 }
 
-// emailHeard is whether a model answered an email, and which one that was ([checkModel.identity]): the
-// settings can name another one, or its sign-in change, while it reads.
+// emailHeard is whether a model answered an email with one of the words, and which one that was
+// ([checkModel.identity]): the settings can name another one, or its sign-in change, while it reads.
 type emailHeard struct {
 	of       string
 	answered bool
