@@ -111,15 +111,14 @@ type OrgServices struct {
 	// this audience is told of the `email:` block: an address is there to be written to.
 	Email string `json:"email,omitempty"`
 
-	// Restart is which of the four THIS NODE serves only once it restarts,
-	// each by its key here (`tracker`, `knowledge`, `chat`, `code`): the
-	// engine's own services the company turned on while this node's runtime
-	// was already running without them ([engine.Engine.AwaitingRestart]).
-	// Absent where the node serves everything the company runs.
+	// Restart is what THIS NODE serves only once it restarts, by its key here:
+	// `code`, where the company turned Gitlet on while this node was already
+	// running without it ([engine.Engine.AwaitingRestart]). Absent where the node
+	// serves everything the company runs.
 	//
 	// THE ONE NODE FACT ON A COMPANY'S PROJECTION, here because it decides
 	// which dashboard surfaces exist FOR THIS READER, who reads through the
-	// node that built it: `chatlet` on a node that cannot serve Chatlet yet
+	// node that built it: `gitlet` on a node that cannot serve Gitlet yet
 	// would draw a workspace whose every screen is refused, with nothing saying
 	// a restart brings it. Named by key, not as a second set of backends, so
 	// a reader still learns what the company runs.

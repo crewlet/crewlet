@@ -242,7 +242,7 @@ func TestWhoCanPostAtTheConnectionTheCompanyTalksOn(t *testing.T) {
 		t.Errorf("ada, bo, cy and nobody can post on %q, want %q", got, want)
 	}
 	e.mode = statelog.ModeNormal
-	e.native.Store(chatRuntime(&native{}))
+	e.native.Store(&native{})
 	e.epoch.current.Store(loungeCompany(t, e, connectsLounge, moduletest.Lounge))
 	if got := (liveChannels{engine: e}).ChatOf("ada"); got != chatlet.Source {
 		t.Errorf("with the engine's own chat, beside the connection, ada can post on %q", got)

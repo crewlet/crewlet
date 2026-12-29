@@ -866,8 +866,10 @@ removal reaches](../concepts/identity-and-access.md#removing-somebody-erases-wha
   issuer that sees one asked with twice may end it: take the block out of the
   copy's `crewlet.yaml`.
 - **Do not let a copy of a running company keep its files where that one does.**
-  Each removes from its object store what its own database doesn't name, and so
-  what the other has stored since the backup: give the copy's `store.objects`
+  Each would remove what its own database doesn't name, and so what the other
+  has stored since the backup. Once they notice each other [neither removes
+  anything](../concepts/object-store.md#another-company-in-the-same-place), which
+  a copy can't while the company is stopped: give the copy's `store.objects`
   another bucket or prefix, or none.
 - **Do not let a copy of a running company reach its apps.** The backup holds
   what an MCP server's sign-in and [an app's token that works

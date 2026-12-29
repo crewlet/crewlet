@@ -12,7 +12,9 @@ import { SettingsTable } from "@crewlethq/ui";
 import { AppAnnouncer } from "~/app/announcer.tsx";
 import type { SettingRow } from "~/contract/settings.ts";
 import type { CompanyDocument } from "~/protocol/index.ts";
+import { APPLIED_SENTENCE } from "~/lib/savedToast.ts";
 import { CONFIG_WRITE_REASONS } from "~/lib/useWriteAccess.ts";
+import { healthFrame } from "~/test/health.ts";
 import { afterMicrotasks } from "~/test/settle.ts";
 import {
   engineAnswer,
@@ -23,6 +25,7 @@ import {
   validAnswer,
   type EngineCall,
 } from "~/test/settingsScreen.tsx";
+import { toastText } from "~/testing.tsx";
 import { TextSetting } from "./TextSetting.tsx";
 
 afterEach(() => {
@@ -195,11 +198,13 @@ test("a switch writes On and Off, and removes the key for the default", async ()
   });
 });
 
-// A CHOICE IS SAID BY THE NAME A PERSON KNOWS and written by the document's.
-// Mutation: draw the value, or write the title, and this fails.
+// A CHOICE IS SAID BY THE NAME A PERSON KNOWS and written by the document's, with its default
+// listed once and a value whose name does not say what it does saying so. The save is said by
+// what it does, without the key. Mutation: draw the value, write the title, list Default beside
+// the choice it is, or confirm the save by the revision's summary.
 test("a choice is named by its title and writes its value", async () => {
   const calls = engine(DOC);
-  await show(
+  const { store } = await show(
     row({
       key: "tracker.backend",
       group: "tracker",
@@ -213,7 +218,11 @@ test("a choice is named by its title and writes its value", async () => {
       ],
     }),
     "Work tracker",
-    { area: "Acme Tracker" },
+    {
+      area: "Acme Tracker",
+      applied: "It counts from now on.",
+      choiceHints: { none: "Your company keeps no tasks" },
+    },
   );
   expect(
     within(screen.getByRole("row", { name: /Work tracker/ })).getByText("Worklet"),
@@ -223,7 +232,11 @@ test("a choice is named by its title and writes its value", async () => {
   await act(async () => {
     fireEvent.click(field);
   });
-  expect(screen.getByRole("option", { name: "Default (Worklet)" })).toBeTruthy();
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+    "Worklet (default)",
+    "Acme Tracker",
+    "NoneYour company keeps no tasks",
+  ]);
   await act(async () => {
     fireEvent.mouseDown(screen.getByRole("option", { name: "Acme Tracker" }));
   });
@@ -232,6 +245,14 @@ test("a choice is named by its title and writes its value", async () => {
     tracker: { backend: "acme_tracker" },
     _summary: "Acme Tracker: Work tracker set to Acme Tracker (tracker.backend)",
   });
+  expect(toastText()).toContain("Work tracker set to Acme Tracker");
+  expect(toastText()).not.toContain("tracker.backend");
+  await act(async () => {
+    store.applyHealth(healthFrame({ applied_epoch: 5 }));
+  });
+  await act(afterMicrotasks);
+  expect(toastText()).toContain("It counts from now on.");
+  expect(toastText()).not.toContain(APPLIED_SENTENCE);
 });
 
 // MOVING THE CLOCK IS CONFIRMED: the engine's check warns of it in its own

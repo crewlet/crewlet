@@ -138,7 +138,8 @@ func TestANodeHoldingNoDataReadsTheThreadThroughTheRouter(t *testing.T) {
 		t.Fatal(err)
 	}
 	e := &Engine{router: router}
-	e.remote.Store(&remoteNative{built: onOurs(false, false, true)})
+	e.epoch.current.Store(onOurs(false, false, true))
+	e.remote.Store(&remoteNative{})
 
 	got, ok := e.ChatThreads().ReadThread(t.Context(), "swe", notify.Thread{
 		Backend: chatlet.Source, Channel: "room-1", Root: "root",

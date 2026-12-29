@@ -81,9 +81,6 @@ func ArtifactCommentRouter(e *Engine) builtin.ArtifactCommentRouter {
 type artifactAssignees struct{ engine *Engine }
 
 func (a artifactAssignees) Assignees(ctx context.Context, id artifacts.ID) ([]string, error) {
-	if a.engine.router == nil || !a.engine.NativeStarted() {
-		return nil, nil
-	}
 	work, ok := OperatorWork(a.engine)
 	if !ok {
 		return nil, nil
