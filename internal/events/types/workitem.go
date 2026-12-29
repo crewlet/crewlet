@@ -91,9 +91,9 @@ const (
 	// follow-up its seat scheduled while on one.
 	BasisTrigger WorkItemBasis = "trigger"
 
-	// BasisCalledBy: the turn hears a meet's message, and inherits the item
-	// the meet is about, the CALLING turn's. Work in a meet on a task is work
-	// on it.
+	// BasisCalledBy: the turn hears a meet's message, and inherits the item its
+	// seat is met on: the CALLING turn's, or the one of the session of its own that
+	// the meet is about. Work in a meet on a task is work on it.
 	BasisCalledBy WorkItemBasis = "called_by"
 
 	// BasisResume: the turn re-enters a parked run, which recorded the item

@@ -45,34 +45,42 @@ func (aroundRuns) Tools() []tools.Callable {
 // SOME. A run launched beside its seat's other runs reads them in its brief,
 // one line each, and is offered list_runs and wait_for_run on its surface; a
 // run alone is told nothing of other runs and offered neither, though its
-// surface holds them for a rebuild to find.
+// surface holds them for a rebuild to find. One that may call a colleague into a
+// meet is offered list_runs alone, which lists that colleague's sessions.
 //
-// Mutation: offer the two whatever the read found (always-offered), or list
-// an empty section, and this goes red.
+// Mutation: offer the two whatever the read found (always-offered), list an empty
+// section, offer a wait with nothing to wait for, or leave a run that may call a
+// colleague without list_runs, and this goes red.
 func TestALaunchListsTheRunsAroundItAndOffersTheirToolsOnlyWhenThereAreSome(t *testing.T) {
 	t.Parallel()
 	entries := []phase.Entry{{Key: "default", Provider: &scriptedProvider{}}}
-	names := []string{toolname.ListRuns, toolname.WaitForRun}
 	beside := []prompts.RunAround{{Turn: "t-2", Seat: "cto", OwnSeat: true, Stage: "running", SameRequester: true,
 		Title: "add the logout button", Label: provenance.ExecutorSession("cto"), TakesMessages: true}}
 	for name, tc := range map[string]struct {
-		around  []prompts.RunAround
-		offered bool
+		around      []prompts.RunAround
+		calls       bool
+		lists, wait bool
 	}{
-		"alone":          {offered: false},
-		"beside another": {around: beside, offered: true},
+		"alone":                        {},
+		"alone, free to call":          {calls: true, lists: true},
+		"beside another":               {around: beside, lists: true, wait: true},
+		"beside another, free to call": {around: beside, calls: true, lists: true, wait: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			_, req := launch(t, entries, buildOpts{runs: aroundRuns{around: tc.around}}, 1, "", nil)
-			listed := strings.Contains(req.Brief, "## Other runs in flight around this one")
-			if listed != tc.offered || (tc.offered && !strings.Contains(req.Brief, "add the logout button")) {
-				t.Errorf("the brief lists the runs around it %v, want %v:\n%s", listed, tc.offered, req.Brief)
+			_, req := launch(t, entries, buildOpts{runs: aroundRuns{around: tc.around}, meets: meetsDesk{may: tc.calls}},
+				1, "", nil)
+			listed, some := strings.Contains(req.Brief, "## Other runs in flight around this one"), tc.around != nil
+			if listed != some || some && !strings.Contains(req.Brief, "add the logout button") {
+				t.Errorf("the brief lists the runs around it %v, want %v:\n%s", listed, some, req.Brief)
 			}
 			active := req.Surface.Active()
-			for _, tool := range names {
-				if slices.Contains(active, tool) != tc.offered {
-					t.Errorf("%s is offered %v, want %v: %v", tool, slices.Contains(active, tool), tc.offered, active)
+			for tool, offered := range map[string]bool{toolname.ListRuns: tc.lists, toolname.WaitForRun: tc.wait} {
+				if slices.Contains(active, tool) != offered {
+					t.Errorf("%s is offered %v, want %v: %v", tool, !offered, offered, active)
+				}
+				if _, held := req.Surface.Universe().Lookup(tool); !held {
+					t.Errorf("the surface holds no %s for a rebuild to find", tool)
 				}
 			}
 		})

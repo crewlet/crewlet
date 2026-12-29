@@ -69,15 +69,18 @@ func TestTheRunsAroundARunAreListedByWhomEachWorksFor(t *testing.T) {
 // A RUN AROUND IS MET WHERE `CALL_MEET` REACHES IT, NOT ONLY WAITED FOR: the
 // section offers a meet with the caller's own seat's runs by turn id in `runs`
 // wherever the launch is offered `call_meet`, and with another seat's run by its
-// seat's handle only where its turn may call colleagues, which one at the depth
-// limit may not; a launch not offered the call is told of no meet at all.
+// seat's handle, and its turn id for a meet about that run's work, only where its
+// turn may call colleagues, which one at the depth limit may not; a launch not
+// offered the call is told of no meet at all.
 //
 // Mutation: offer the meet with another seat's run whatever the turn may call,
-// drop it, or offer any meet without the call, and this goes red.
+// drop it, say no way to a meet about its work, or offer any meet without the call,
+// and this goes red.
 func TestTheRunsAroundOfferAMeetWhereCallMeetReachesThem(t *testing.T) {
 	t.Parallel()
 	token := provenance.NewBoundary()
-	byTurn, byHandle := "its turn id in `runs`", "`"+toolname.CallMeet+"` with its seat's handle"
+	byTurn, byHandle := "its turn id in `runs`", "`"+toolname.CallMeet+"` with its seat's handle, with its turn id "+
+		"where the meet is about its work rather than yours"
 	own := RunAround{Turn: "run-b", Seat: "swe", OwnSeat: true, Stage: "running"}
 	other := RunAround{Turn: "run-q", Seat: "qa", Stage: "running", Relation: RelationSameItem}
 	for name, tc := range map[string]struct {

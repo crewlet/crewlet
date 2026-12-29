@@ -286,7 +286,8 @@ type RunsAround interface {
 	// Around is every other run in flight around turnID's run.
 	Around(ctx context.Context, turnID string) ([]prompts.RunAround, error)
 
-	// Tools is the tools the run is offered while Around finds any.
+	// Tools is the tools the run is offered while Around finds any, `list_runs` too
+	// where its turn may call colleagues into a meet ([Meets.MayCall]).
 	Tools() []tools.Callable
 
 	// Meanwhile is every turn of the seat that ended, since turnID's turn
@@ -1472,9 +1473,8 @@ func (r *Runner) surfaceWith(ph phase.Phase, round int,
 		active = append(active, r.cfg.Ask.Name())
 	}
 	// AND THE TOOLS FOR THE RUNS AROUND IT, on every executor surface's
-	// snapshot so a rebuilt one holds what its run called; ACTIVE only where the
-	// launch found runs around it ([Runner.runsAround]), which the run's state
-	// keeps for every rebuild.
+	// snapshot so a rebuilt one holds what its run called; which are ACTIVE is the
+	// launch's ([Runner.runTools]), which the run's state keeps for every rebuild.
 	if ph == phase.Execute && r.cfg.Runs != nil {
 		for _, tool := range r.cfg.Runs.Tools() {
 			if _, held := snapshot.Lookup(tool.Name()); held {

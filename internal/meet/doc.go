@@ -58,8 +58,8 @@
 // the row in the closure, and publish it once the write returns nil. The store
 // publishes nothing. The two wakes are built off the record too
 // ([Meet.Message], [Meet.Start]), so whichever node sends one, a turn it
-// starts continues the caller's conversation and item and works for whom the
-// caller does.
+// starts continues the caller's conversation and item, or its own session's
+// ([Participant.Session]), and works for whom the caller does.
 //
 // A transition that would change nothing answers [ErrNoChange] (leaving a meet
 // already left, closing one already closed): Update writes nothing and the
@@ -122,6 +122,17 @@
 // is never started and never claimed, and says whether it is done as any other. Its
 // turn id, not a launch's, keys it, because a run resumed in its own session is
 // relaunched.
+//
+// # Each seat is met in its session on the work
+//
+// A meet is about one session's work: the caller's, whose conversation and item the
+// record holds, unless the call names a session of the seat it calls. The seat is met
+// in its own session on that work, and where that is in another conversation the record
+// keeps the turn that names it ([Participant.Session]), so a message that finds no run
+// of the seat starts its turn there. THE TURN ALONE, which stands for the session for as
+// long as the seat keeps it: a conversation's name takes up to two kilobytes, and the
+// record is read at a small value's bound. Whoever sends a message finds the session by
+// it (internal/engine).
 //
 // # A person speaks in it and is never in it
 //
