@@ -329,11 +329,11 @@ func TestARefusalSaysWhenTheRowItRestsOnSaidSo(t *testing.T) {
 }
 
 // AN EVICTION THAT A PEER'S ROW SPOKE AGAINST ISN'T TAKEN FOR ONE THAT STANDS once that row goes bad: the node goes on refusing the
-// generation the peer went into after it, over a restart too, and says what evicting it again gives up. A new eviction ends it, and
-// a row that reads again and is level leaves nothing behind.
+// generation the peer went into after it, over a restart too, and says what evicting it again gives up. A new eviction ends it, also
+// where that row says the same once it reads again, until it says more. One that reads again and is level leaves nothing behind.
 //
 // Mutations: ask the log alone beside such a row; keep which eviction it was in memory alone, or not at all; drop what is kept while
-// that is remembered; say nothing of what a new eviction gives up; remember it once the row is gone.
+// that is remembered; say nothing of what a new eviction gives up, or name nothing in it; remember it once the row is gone.
 func TestAnEvictedPeerThatWentOnStaysAheadOnceItsRowCantBeRead(t *testing.T) {
 	t.Parallel()
 	p := startsBesideAPeer(t, rowRefusals[1])
@@ -384,7 +384,11 @@ func TestAnEvictedPeerThatWentOnStaysAheadOnceItsRowCantBeRead(t *testing.T) {
 	p.keeps("evicted again, beside its row unreadable", "node-x")
 	p.starts()
 	p.refuses("evicted again and started", false)
+	p.says("node-x", true)
+	p.beats()
+	p.refuses("once its row reads again and says what it last said, which that eviction names", false)
 
+	p.readsOn()                 // or its row would say the same once more
 	p.table.refuses.Store(true) // so that nothing it keeps ends the memory
 	p.says("node-x", true)
 	p.beats()
