@@ -238,7 +238,7 @@ type AgentTurnStopped struct {
 	StoppedBy     string `json:"stopped_by"`
 	StoppedByKind string `json:"stopped_by_kind"`
 	OperatorID    string `json:"operator_id,omitempty"`
-	Reason        string `json:"reason,omitempty"`
+	Reason        string `json:"reason,omitempty" untrusted:"fence"`
 }
 
 // EventType is the "agent_turn_stopped" wire type.

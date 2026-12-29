@@ -2,6 +2,7 @@ package types
 
 import (
 	"encoding/json"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -15,13 +16,13 @@ import (
 // that is declared somebody's, nor of one that a producer names as it writes, nor of none at all, which would be a slip
 // that a later field makes good. A list a person keeps is only as good as that.
 //
-// Mutations, each red: list `response`, `prompt_sections.text`, `scope` or a name no event has.
+// Mutations, each red: list `response`, `prompt_sections.text`, `scope` or a name no event has, or let a stop keep why.
 func TestNoNameThatStaysOfAnEventIsOfSomebodysWords(t *testing.T) {
 	t.Parallel()
 	// AN ADMINISTRATOR'S OWN ACT, which no turn publishes, says why in their words under a name that a turn's
 	// events say an engine's code under.
 	apart := []string{"repo_config_trust_acted reason"}
-	named := map[string]bool{}
+	named, goes := map[string]bool{}, map[string]string{}
 	for _, name := range events.RegisteredTypes() {
 		payload, _ := events.PayloadFor(name)
 		event := events.NewFrom(filled(reflect.ValueOf(payload).Elem().Interface().(events.Payload)), events.NewTrace())
@@ -36,10 +37,17 @@ func TestNoNameThatStaysOfAnEventIsOfSomebodysWords(t *testing.T) {
 		}
 		everyText("", fields, func(path string) { named[path] = true })
 		somebodys(reflect.TypeOf(payload), "", false, func(path string) {
-			if (emailShown[path] || emailShownLine[path]) && !slices.Contains(apart, name+" "+path) {
+			switch {
+			case !emailShown[path] && !emailShownLine[path] || slices.Contains(apart, name+" "+path):
+			case emailWordsOf[name] == path:
+				goes[name] = path
+			default:
 				t.Errorf("%s of a %s is somebody's words, and it stays for a reader who may not read them", path, name)
 			}
 		})
+	}
+	if !maps.Equal(goes, emailWordsOf) {
+		t.Errorf("%v are taken out by their event's type, and only %v would stay else", emailWordsOf, goes)
 	}
 	for _, list := range []map[string]bool{emailShown, emailShownLine} {
 		for path := range list {
@@ -113,6 +121,37 @@ func TestAnEventWithoutItsEmailsSaysHowItsTurnWent(t *testing.T) {
 	}
 	if long := ReasonLine(strings.Repeat("a", 2*maxReasonLine)); long != strings.Repeat("a", maxReasonLine)+"…" {
 		t.Errorf("a failure's line is shown in %d bytes, want %d and the mark of a cut", len(long), maxReasonLine)
+	}
+}
+
+// WHY SOMEBODY STOPPED A TURN IS IN THEIR OWN WORDS, which can say again what its email said, and a wake that is given up
+// keeps ALL THAT ITS TURN BROKE ON: without the emails the first says who and not why, and of the second the engine's own
+// line stays, as of every failure.
+//
+// Mutations, each red: let either stop keep its reason, or a wake that is given up keep all of its own.
+func TestWhyATurnWasStoppedIsNotSaidWithoutItsEmails(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		event  events.Payload
+		reason any
+	}{
+		{AgentTurnStopped{TurnID: "t1", StoppedBy: "jane", Reason: "it answers zebra"}, nil},
+		{ExecutorStopped{TurnID: "t1", StoppedBy: "jane", Reason: "it answers zebra"}, nil},
+		{TurnTriggerSkipped{TriggerID: "m1", Reason: "the turn had written, so it was not redelivered: status 1:\nzebra"},
+			"the turn had written, so it was not redelivered: status 1"},
+	} {
+		wire, err := json.Marshal(events.NewFrom(tc.event, events.NewTrace()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got map[string]any
+		if err = json.Unmarshal(WithoutEmailWords(wire), &got); err != nil {
+			t.Fatal(err)
+		}
+		if got["reason"] != tc.reason || got["turn_id"] != "t1" && got["trigger_id"] != "m1" ||
+			tc.reason == nil && got["stopped_by"] != "jane" {
+			t.Errorf("without its emails a %s says %v", tc.event.EventType(), got)
+		}
 	}
 }
 

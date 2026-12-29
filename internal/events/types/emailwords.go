@@ -33,6 +33,9 @@ func WithoutEmailWords(event []byte) []byte {
 // what every other reader of the event is shown too.
 func FieldsWithoutEmailWords(fields map[string]any) map[string]any {
 	out, _ := withoutWords("", fields).(map[string]any)
+	if event, ok := fields["type"].(string); ok {
+		delete(out, emailWordsOf[event])
+	}
 	return out
 }
 
@@ -113,7 +116,7 @@ var emailShown = pathSet(
 	spend_days.day spend_gap spend_gap_why subagent_gap purpose stage`,
 	// WHEN, AND HOW IT WENT.
 	`started_at ended_at at resets_at first_at last_at sent_at
-	phase decision outcome review_outcome pickup_answer result ended_by boundary kind reason over via
+	phase decision outcome review_outcome pickup_answer result ended_by boundary kind over via
 	error_kind last_error_kind error_file error_function budget_type period window
 	steers.note_id steers.boundary step_marks.cause step_marks.problem passes.pass passes.outcome
 	browser.state browser.reason browser.cause session_not_continued.loss session_not_continued.instead
@@ -133,8 +136,16 @@ var emailShown = pathSet(
 	turn.refusals.server turn.refusals.tool turn.refusals.class`,
 )
 
-// emailShownLine are the texts of which the engine's own first line stays ([ReasonLine]).
-var emailShownLine = pathSet(`error last_error detail`)
+// emailShownLine are the texts of which the engine's own first line stays ([ReasonLine]). A `reason` is a word of
+// the engine's nearly everywhere, but where a wake is given up ([TurnTriggerSkipped]) it says all that its turn broke on.
+var emailShownLine = pathSet(`error last_error detail reason`)
+
+// emailWordsOf is the field that is a person's words in one type of event, and in the others the engine's by the same
+// name: why somebody stopped the run, as they put it.
+var emailWordsOf = map[string]string{
+	AgentTurnStopped{}.EventType(): "reason",
+	ExecutorStopped{}.EventType():  "reason",
+}
 
 // emailOpenObjects are the objects whose names a producer picks as it writes them ([ToolExecution]), so none
 // of them stays by its kind alone.
