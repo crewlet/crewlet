@@ -31,7 +31,7 @@ import (
 func TestAFirstPartyNoticeIsFromWhoeverWroteIt(t *testing.T) {
 	t.Parallel()
 	o := audienceChart(t)
-	reg := notify.NewRegistry(o, nil)
+	reg := notify.NewRegistry(o)
 	e := &Engine{}
 	e.notify.registry = reg
 

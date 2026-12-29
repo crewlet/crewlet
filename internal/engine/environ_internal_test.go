@@ -33,7 +33,7 @@ func TestTheSecretStoreFrontsTheHandedEnvironment(t *testing.T) {
 		"${PLAIN_URL}":  "https://tracker.example.com",
 		"${PATH}":       "",
 	} {
-		if got := e.Resolve(ref); got != want {
+		if got := e.resolver().Value(ref); got != want {
 			t.Errorf("%s = %q, want %q", ref, got, want)
 		}
 	}

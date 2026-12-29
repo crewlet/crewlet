@@ -63,7 +63,7 @@ func TestAnAlarmWakesExactlyTheSeatsTheHealthToolsAdmit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	routed, err := parser.Parse(t.Context(), w, notify.NewRegistry(c.Org, nil))
+	routed, err := parser.Parse(t.Context(), w, notify.NewRegistry(c.Org))
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
@@ -127,7 +127,7 @@ func TestAnAlarmsWakeIsNobodysErrand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg := notify.NewRegistry(c.Org, nil)
+	reg := notify.NewRegistry(c.Org)
 	e := &Engine{}
 	e.notify.registry = reg
 	evs := []*events.Event{noticeOf(t, reg, parser, alarmwake.Prompt{}, w.BodyRaw, "sre")}

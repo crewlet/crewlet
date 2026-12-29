@@ -2,7 +2,6 @@ package setuptest_test
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,8 +12,8 @@ import (
 	"github.com/crewlet/crewlet/internal/setup/setuptest"
 )
 
-// honest is a vendor whose probe keeps every clause: one GET to /me, its
-// status judged by the shared rule.
+// honest is a vendor whose probe keeps every clause: one GET to /me, and only
+// its 401 told as a refusal.
 func honest() setuptest.Vendor {
 	return vendor(func(srv *httptest.Server) setup.Probe {
 		return func(ctx context.Context, check setup.Check) (setup.Verdict, error) {
@@ -27,13 +26,15 @@ func honest() setuptest.Vendor {
 			}
 			res, err := srv.Client().Do(req)
 			if err != nil {
-				return setup.Judge(setup.Failure{App: "Acme", Err: err}, check.Secret()), nil
+				return setup.Unanswered("Acme", err), nil
 			}
 			defer res.Body.Close()
 			_, _ = io.Copy(io.Discard, res.Body)
-			if res.StatusCode >= 300 {
-				return setup.Judge(setup.Failure{App: "Acme", Err: errors.New("acme: refused"),
-					Status: res.StatusCode}, check.Secret()), nil
+			switch {
+			case res.StatusCode == http.StatusUnauthorized:
+				return setup.Refused("Acme refused it."), nil
+			case res.StatusCode >= 300:
+				return setup.Unreachable("Acme could not say whether this works."), nil
 			}
 			return setup.Works("Works. Acme accepted it."), nil
 		}
@@ -110,7 +111,7 @@ func TestTheSuiteCatchesEveryLie(t *testing.T) {
 			})},
 		{"a summary repeating the credential", "every checkable field works against an accepting vendor",
 			lie(func(check setup.Check) (setup.Verdict, error) {
-				return setup.Works("Works with " + check.Secret() + "."), nil
+				return setup.Works("Works with " + check.Value(check.Field) + "."), nil
 			})},
 		{"a summary that is not a sentence", "every checkable field works against an accepting vendor",
 			lie(func(setup.Check) (setup.Verdict, error) {
@@ -131,7 +132,7 @@ func TestTheSuiteCatchesEveryLie(t *testing.T) {
 			})},
 		{"a fact repeating the credential", "a refusing vendor is a refusal",
 			lie(func(check setup.Check) (setup.Verdict, error) {
-				return setup.Refused("Acme refused it.", setup.Fact{Label: "Acme said", Value: check.Secret() + " is bad"}), nil
+				return setup.Refused("Acme refused it.", setup.Fact{Label: "Acme said", Value: check.Value(check.Field) + " is bad"}), nil
 			})},
 		{"a fact whose label is a sentence", "every checkable field works against an accepting vendor",
 			lie(func(setup.Check) (setup.Verdict, error) {
@@ -159,7 +160,7 @@ func TestTheSuiteCatchesEveryLie(t *testing.T) {
 			})},
 		{"an action repeating the credential", "a refusing vendor is a refusal",
 			lie(func(check setup.Check) (setup.Verdict, error) {
-				return setup.Refused("Acme refused it.", setup.Warning{Action: "Replace " + check.Secret() + "."}), nil
+				return setup.Refused("Acme refused it.", setup.Warning{Action: "Replace " + check.Value(check.Field) + "."}), nil
 			})},
 		{"a check made with a field that is not on the list",
 			"a check made with other fields names them on a checkable field",
