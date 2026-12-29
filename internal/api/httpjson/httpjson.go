@@ -1060,10 +1060,10 @@ const (
 	// [CodeUnavailable], as elsewhere.
 
 	// CodeInvalidSignature is a delivery whose credential did not verify (an HMAC
-	// signature, a shared token, a Forge invocation token), or one to a per-seat
-	// route naming a seat with no app here: the same answer, since a code of its own
-	// would be a roster of which handles have one. 401. The log says which check
-	// failed; the body never does, as somebody probing would read it.
+	// signature, a shared token), or one to a per-seat route naming a seat with
+	// no app here: the same answer, since a code of its own would be a roster of
+	// which handles have one. 401. The log says which check failed; the body
+	// never does, as somebody probing would read it.
 	CodeInvalidSignature Code = "invalid_signature"
 	// CodeNoWebhookSecret is a route with no secret to verify against. 503 with a
 	// Retry-After sized to a person editing the configuration, so the sender holds

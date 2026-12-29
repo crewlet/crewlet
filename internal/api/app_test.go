@@ -650,7 +650,7 @@ func TestNewRefusesEveryMissingDependencyByName(t *testing.T) {
 	for _, field := range []string{
 		"Runtime", "Sources.Company", "Sources.Events", "Sources.NodeID",
 		"Sources.Chart", "Sources.Holders", "Sources.WithheldContacts", "Sources.Coord",
-		"Inbound.Publisher", "Inbound.Claims", "Inbound.Secrets", "Inbound.SettingsAt", "Inbound.CloudIDs",
+		"Inbound.Publisher", "Inbound.Claims", "Inbound.SettingsAt",
 		"Config", "Secrets", "Setup", "Models", "Modules", "Retention", "StateLogs", "FleetBroker", "FleetNodes", "NodeRemovals", "Backup",
 		"AuthEvents", "Inbox", "Credentials", "ChatLive", "Nodes", "Code", "Audit",
 	} {

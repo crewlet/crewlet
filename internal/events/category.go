@@ -316,12 +316,11 @@ var categories = map[string]placement{
 	// wake. Stored for the turn ledger's held count, and never fed.
 	"wake_held": {"notification", RateAuthenticated},
 
-	// Webhook: one inbound delivery presented to one seat by a webhook route
-	// or the Forge relay. Its own category rather than `notification`,
-	// because it records what ARRIVED, before anything was decided about
-	// it, and the integration counts read exactly this set.
-	// The row is filed under the delivery's own label rather than this
-	// type (internal/observe), so this is the one type whose rows never
+	// Webhook: one inbound delivery presented to one seat by a webhook route. Its
+	// own category rather than `notification`, because it records what ARRIVED,
+	// before anything was decided about it, and the integration counts read
+	// exactly this set. The row is filed under the delivery's own label rather
+	// than this type (internal/observe), so this is the one type whose rows never
 	// carry its name.
 	"inbound_delivery": {WebhookCategory, RateAuthenticated},
 
