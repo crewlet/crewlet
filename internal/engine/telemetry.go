@@ -302,7 +302,7 @@ func (e *Engine) describeTurn(ctx context.Context, company *Company, req Request
 	t.requester = requesterIdentity(company, requesterOf(req.Events, t.interactions, req.Handle))
 	t.requesterLogin, t.requesterApps = credentialRequesterOf(req.Events, req.Ask(),
 		t.interactions, req.Handle)
-	t.workingFor = workingForIn(req.Events)
+	t.workingFor = workingForIn(req.Events, req.Handle)
 	// The turn's own span, not the trigger's: the dispatcher restored the
 	// trigger's trace onto ctx before runTurn opened the turn span, so the trace
 	// id is the trigger's and the span id this turn's, parented on the trigger.
@@ -1126,8 +1126,9 @@ func writersIn(evs []*events.Event) []*types.NotificationWriter {
 // whom the turn that scheduled it worked for; an agent's write on Worklet,
 // Doclet, Chatlet or Gitlet, or the engine's Gitlet record about an agent's
 // earlier enqueue, whom that was made for ([writtenForIn]). Nil for any other
-// wake, and for one that carried nobody.
-func workingForIn(evs []*events.Event) *types.WorkingFor {
+// wake, and for one that carried nobody. A follow-up's own work that came with an
+// outsider's words is seat's by name ([types.WithWords]).
+func workingForIn(evs []*events.Event, seat string) *types.WorkingFor {
 	for _, ev := range evs {
 		if ev == nil {
 			continue
@@ -1148,7 +1149,7 @@ func workingForIn(evs []*events.Event) *types.WorkingFor {
 		// A FOLLOW-UP IS WORKED FOR WHOM ITS SCHEDULING TURN WORKED FOR
 		// (ADR-0212), off the engine's carrier alone, never its task's words.
 		if fire, ok := events.DataAs[*types.TaskAssigned](ev); ok && fire != nil && fire.FollowUp != nil {
-			return followUpCarrier(fire.FollowUp.WorkingFor)
+			return followUpCarrier(fire.FollowUp.WorkingFor, seat)
 		}
 		// A WRITE IS WORKED FOR WHOM IT WAS WRITTEN FOR (ADR-0109).
 		if n, ok := events.DataAs[*types.ExternalNotification](ev); ok && n != nil {
@@ -1163,13 +1164,16 @@ func workingForIn(evs []*events.Event) *types.WorkingFor {
 // for the nobody kind, honoured here and on no other carrier; a seat
 // requester within the grants its scheduling turn held, pinned on every
 // follow-up; whom else it names. A follow-up always names whom it works for
-// and pins a seat's grants, so a fire that does neither is a stranger's.
-func followUpCarrier(w *types.WorkingFor) *types.WorkingFor {
+// and pins a seat's grants, so a fire that does neither is a stranger's. The
+// words its scheduling turn's work came with are in it, whomever it is for.
+func followUpCarrier(w *types.WorkingFor, seat string) *types.WorkingFor {
 	switch {
-	case w == nil, w.Kind == types.WorkingForSeat && w.Grants == nil:
+	case w == nil:
 		return &types.WorkingFor{Kind: types.WorkingForStranger}
+	case w.Kind == types.WorkingForSeat && w.Grants == nil:
+		return &types.WorkingFor{Kind: types.WorkingForStranger, WordsOf: w.WordsOf}
 	case w.Kind == types.WorkingForNobody:
-		return nil
+		return types.WithWords(nil, seat, w.WordsOf)
 	}
 	return w
 }

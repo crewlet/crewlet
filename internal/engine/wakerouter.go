@@ -223,7 +223,7 @@ func (e *Engine) originOf(handle string, ev *events.Event) wakeOrigin {
 		engine:       engine,
 		ownRun:       fromOwnRun(handle, ev),
 		sender:       sender,
-		workingFor:   workingForIn(evs),
+		workingFor:   workingForIn(evs, handle),
 		conversation: notify.ConversationIdentityOf(ev),
 		item:         item,
 		room:         roomOf(ev),
