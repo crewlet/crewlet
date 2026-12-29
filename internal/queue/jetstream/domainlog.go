@@ -32,9 +32,13 @@ import (
 // is the object's new version, the applier's checkpoint and the next writer's
 // expectation at once.
 type DomainLog struct {
-	js     jetstream.JetStream
-	stream jetstream.Stream
-	name   string
+	js   jetstream.JetStream
+	name string
+
+	// subjects is the log's subject space, as its stream declared it when the
+	// log was opened: no node changes it on a running stream
+	// ([Queue.observeStream]).
+	subjects []string
 
 	// q is the queue this log was opened on, for the one thing a bare
 	// JetStream context cannot do: ensure a durable consumer that survives a
@@ -47,8 +51,10 @@ type DomainLog struct {
 	// record its own. Fixed at open.
 	largest int
 
-	// leader asks the stream's leader what the client has no call for
-	// ([DomainLog.Since]), each reply given the largest record's arrival.
+	// leader asks the stream's leader, each reply given the largest record's
+	// arrival. EVERY READ OF THE LOG GOES THROUGH IT, never the client's own
+	// calls: the client takes the first answer, which may be the refusal, or the
+	// copy, of a member that wrongly knows no leader ([jsapi.ErrLeaderless]).
 	leader *jsapi.Leader
 
 	// copies reads records ([DomainLog.At], [DomainLog.LastSeq]) through
@@ -57,19 +63,6 @@ type DomainLog struct {
 	// largest record could not cross it ([Queue.leaderCarries]); nil where
 	// every reply reaches this node. Fixed at open.
 	copies *copyRead
-
-	// info reads the stream's info through A HANDLE OF ITS OWN EVERY TIME
-	// ([DomainLog.stateInfo]), for [DomainLog.Stats].
-	//
-	// The vendored handle is not safe for concurrent use: `Info` caches into
-	// `s.info` unlocked (stream.go:498) and `getMsg` (GetMsg,
-	// GetLastMsgForSubject) reads `s.info.Config` (stream.go:577). So nothing
-	// calls `Info` on the shared [DomainLog.stream], and `LastSeq` on the
-	// write path takes no lock. Nor a second shared handle: a hedged state
-	// read ([jsprovision.ReadWith]) has two requests out at once, and a
-	// per-request handle makes no read wait its turn — the reserve's usage
-	// reading admits every append and barrier ([statelog.Reserve.Admit]).
-	info func(ctx context.Context) (*jetstream.StreamInfo, error)
 
 	// members is how many members store the stream, as its open and every
 	// state read ([DomainLog.stateInfo]) last reported it, so a
@@ -89,29 +82,21 @@ type DomainLog struct {
 // It resolves the stream once, at open: a lookup on every rejection would add
 // a round trip to the write authority's slowest path.
 func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error) {
-	s, err := q.openProvisioned(ctx, stream)
+	set, err := q.openProvisioned(ctx, stream)
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: open the log %q: %w", stream, err)
 	}
-	l := &DomainLog{js: q.js, stream: s, name: stream, q: q, largest: q.largestMessage(s),
-		info: func(ctx context.Context) (*jetstream.StreamInfo, error) {
-			// A HANDLE OF THIS REQUEST'S OWN — see [DomainLog.info].
-			//metaterm:bound l.info is asked only through jsprovision.ReadWith (DomainLog.stateInfo)
-			fresh, readErr := q.js.Stream(ctx, stream)
-			if readErr != nil {
-				return nil, readErr
-			}
-			return fresh.CachedInfo(), nil
-		}}
 	leader, err := jsapi.NewLeader(q.js, stream)
 	if err != nil {
 		return nil, fmt.Errorf("jetstream: open the log %q: %w", stream, err)
 	}
-	l.leader = leader.Carrying(q.largestMessage(s), q.link.pace)
-	if !q.leaderCarries(q.largestMessage(s)) {
+	largest := q.largestMessage(set.Config)
+	l := &DomainLog{js: q.js, name: stream, q: q, largest: largest, subjects: set.Config.Subjects,
+		leader: leader.Carrying(largest, q.link.pace)}
+	if !q.leaderCarries(largest) {
 		l.copies = q.copiesOf(stream, leader)
 	}
-	l.noteMembers(s.CachedInfo())
+	l.noteMembers(set.Config)
 	return l, nil
 }
 
@@ -124,48 +109,49 @@ func (q *Queue) DomainLog(ctx context.Context, stream string) (*DomainLog, error
 // running stream needn't have.
 func (l *DomainLog) Members() int { return int(max(l.members.Load(), 1)) }
 
-// noteMembers records the replication factor info states, where it states
+// noteMembers records the replication factor cfg states, where it states
 // one.
-func (l *DomainLog) noteMembers(info *jetstream.StreamInfo) {
-	if info != nil && info.Config.Replicas > 0 {
-		l.members.Store(int32(jsprovision.Copies(info.Config.Replicas, info.Config.Metadata)))
+func (l *DomainLog) noteMembers(cfg jetstream.StreamConfig) {
+	if cfg.Replicas > 0 {
+		l.members.Store(int32(jsprovision.Copies(cfg.Replicas, cfg.Metadata)))
 	}
 }
 
-// largestMessage is the largest message s may store, its header block and
-// its payload: the largest it states, where it states one, and never more
-// than the transport carries. s is a handle just opened, whose info nothing
-// writes.
-func (q *Queue) largestMessage(s jetstream.Stream) int {
+// largestMessage is the largest message a stream set to cfg may store, its
+// header block and its payload: the largest it states, where it states one,
+// and never more than the transport carries.
+func (q *Queue) largestMessage(cfg jetstream.StreamConfig) int {
 	largest := q.nc.MaxPayload()
-	if info := s.CachedInfo(); info != nil && info.Config.MaxMsgSize > 0 {
-		largest = min(largest, int64(info.Config.MaxMsgSize))
+	if cfg.MaxMsgSize > 0 {
+		largest = min(largest, int64(cfg.MaxMsgSize))
 	}
 	return int(largest)
 }
 
-// stateInfo is the stream's info, read through a handle of its own
-// ([DomainLog.info]).
+// stateInfo is the stream's info as its LEADER states it ([jsapi.Leader.Info]),
+// held to the lookup ceiling.
 //
-// ASKED AS A READ ([jsprovision.ReadWith]), each request presumed lost after
-// the read term and another sent: a member still believing in a leader the
-// cluster just lost stays silent, so one request held for the whole context
-// waits out the committer's thirty-second budget where a re-ask is answered
-// by the new leader in seconds. EVERY REQUEST STAYS OUTSTANDING meanwhile: a
-// backlogged leader answers late, not never, and the reserve admitting every
-// append and barrier through this reading must not fail them all for a reply
-// that was only slow.
+// ASKED AS A READ, each request presumed lost after the read term and another
+// sent: a member still believing in a leader the cluster just lost stays
+// silent, so one request held for the whole context waits out the committer's
+// thirty-second budget where a re-ask is answered by the new leader in seconds.
+// EVERY REQUEST STAYS OUTSTANDING meanwhile: a backlogged leader answers late,
+// not never, and the reserve admitting every append and barrier through this
+// reading must not fail them all for a reply that was only slow.
 func (l *DomainLog) stateInfo(ctx context.Context) (*jetstream.StreamInfo, error) {
-	info, err := jsprovision.ReadWith(ctx, l.q.provisioning(), l.info, nil)
+	timing := l.q.provisioning()
+	ctx, cancel := timing.Ceiling(ctx, timing.Lookup)
+	defer cancel()
+	info, err := l.leader.Info(ctx)
 	if err == nil {
-		l.noteMembers(info)
+		l.noteMembers(info.Config)
 	}
 	return info, err
 }
 
-// openProvisioned resolves a stream THIS NODE HAS JUST PROVISIONED, waiting
-// out the window in which its own create has committed but is not yet visible
-// to it.
+// openProvisioned is what a stream THIS NODE HAS JUST PROVISIONED is set to
+// ([jsapi.SettingsOf]), waiting out the window in which its own create has committed
+// but is not yet visible to it.
 //
 // Every caller reaches it right after [Queue.EnsureDomainStream] returned nil.
 // On a cluster the metadata leader commits the create and the asking member
@@ -174,12 +160,11 @@ func (l *DomainLog) stateInfo(ctx context.Context) (*jetstream.StreamInfo, error
 // [jsprovision.ReadBack], not the provisioning budget: what is waited out is
 // propagation, a round trip, so a longer not-found is a stream really gone;
 // and a placement failure is not waited out, since nothing is being placed.
-func (q *Queue) openProvisioned(ctx context.Context, stream string) (jetstream.Stream, error) {
+func (q *Queue) openProvisioned(ctx context.Context, stream string) (jsapi.Settings, error) {
 	// [jsprovision.SettleWith] hands each attempt a context carrying the
 	// window, so a blocked lookup cannot outlive it; ctx goes in
 	// undiminished, so a cancelled boot is answered at once.
-	return jsprovision.SettleWith(ctx, q.provisioning(),
-		func(ctx context.Context) (jetstream.Stream, error) { return q.js.Stream(ctx, stream) })
+	return jsapi.SettledSettings(ctx, q.provisioning(), q.js, stream)
 }
 
 // Append publishes one record.
@@ -514,6 +499,10 @@ type LogStats struct {
 	// OldestAge is how old the first record held is by the leader that answered, the
 	// clock that stamped it; zero where the log holds none.
 	OldestAge time.Duration
+
+	// LastStoredAt is when the last record the log took was stored. A log restored from an older
+	// copy keeps its creation instant and can come to the same ends again, but not at this one.
+	LastStoredAt time.Time
 }
 
 // Lost is how many records are gone from between the log's two ends.
@@ -619,6 +608,8 @@ func (l *DomainLog) Stats(ctx context.Context) (LogStats, error) {
 		Messages:  info.State.Msgs,
 		Bytes:     info.State.Bytes,
 		CreatedAt: created,
+
+		LastStoredAt: info.State.LastTime.UTC(),
 	}
 	if info.Config.MaxBytes > 0 {
 		stats.MaxBytes = uint64(info.Config.MaxBytes)
@@ -635,16 +626,14 @@ func (l *DomainLog) Stats(ctx context.Context) (LogStats, error) {
 // Nothing here re-decides: the gate's minimum is taken where it can be tested
 // without a broker, and the only judgement here is that removing nothing is not
 // worth a round trip. A purge at N leaves N itself, so a caller that
-// established every node committed THROUGH N − 1 passes N as it is. Asked as a
-// metadata write ([jsprovision.Timing.Write]): a purge below N asked twice
+// established every node committed THROUGH N − 1 passes N as it is. Asked again
+// where nobody answered ([jsapi.Leader.Purge]): a purge below N asked twice
 // removes what it removed once.
 func (l *DomainLog) Purge(ctx context.Context, upTo uint64) error {
 	if upTo == 0 {
 		return nil
 	}
-	if err := l.q.provisioning().Write(ctx, func(ctx context.Context) error {
-		return l.stream.Purge(ctx, jetstream.WithPurgeSequence(upTo))
-	}, nil); err != nil {
+	if _, err := l.leader.Purge(ctx, l.q.provisioning(), "", upTo); err != nil {
 		return fmt.Errorf("jetstream: purge %q below %d: %w", l.name, upTo, err)
 	}
 	return nil
@@ -712,7 +701,7 @@ func (l *DomainLog) Watch(ctx context.Context, filter string, h WatchHandler) (*
 	if server.IsValidSubject(filter) && !l.carries(filter) {
 		return nil, fmt.Errorf("jetstream: a watch on %q under %s would hear "+
 			"nothing — the log carries %s, and no subject there matches it; "+
-			"name subjects inside them", l.name, filter, words.And(l.subjects()))
+			"name subjects inside them", l.name, filter, words.And(l.subjects))
 	}
 	// DETACHED, as the live feed's consumer is: ctx bounds the first create,
 	// and the watch lives until Stop.
@@ -783,25 +772,14 @@ type watchTiming struct {
 //
 // OVERLAP, not containment: a filter wider than the log (`crewlet.code.>` on
 // the code log) watches every record, which a caller can mean; one meeting
-// none of its subjects can only be a mistake. The subjects are the handle's,
-// read at open: no node changes them on a running stream ([Queue.observeStream]).
+// none of its subjects can only be a mistake.
 func (l *DomainLog) carries(filter string) bool {
-	for _, subject := range l.subjects() {
+	for _, subject := range l.subjects {
 		if server.SubjectsCollide(filter, subject) {
 			return true
 		}
 	}
 	return false
-}
-
-// subjects is the log's subject space, as its stream declared it when the log
-// was opened.
-func (l *DomainLog) subjects() []string {
-	info := l.stream.CachedInfo()
-	if info == nil {
-		return nil
-	}
-	return info.Config.Subjects
 }
 
 // watching is the timing a watch on this log runs at: production unless this

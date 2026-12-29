@@ -102,7 +102,8 @@ export function jobsOf(pid, proc = "/proc", env = process.env) {
 // the engine's own note ({text, said}) to put to the agent, or null, the run
 // ending as one that asks nothing. hold is the run's holdSettings
 // (holdclient.go), jobs a look (jobsOf), stepsLeft what the turn cap leaves,
-// undefined for none, and note whether a person's note waits.
+// undefined for none, and note whether a person's note waits that the run can
+// answer.
 //
 // THE WAIT NEVER OUTLIVES ITS RUN: it ends on the engine's word, on a SIGTERM,
 // which pi answers only once its handlers have returned (measured), as pi shuts
@@ -215,9 +216,9 @@ export function asking({ hold, jobs, stepsLeft, note, warn }) {
       saw(seen)
       opened = Date.now()
     },
-    // person is that a person's note came in.
+    // person is that a person's note came in: one the run can't answer leaves it at rest.
     person() {
-      wake?.("person")
+      if (note()) wake?.("person")
     },
     // turned is that the agent took a turn: a note of the engine's is in front of it.
     turned() {

@@ -105,6 +105,20 @@ func TestWhereAModulesPagesAreIsAskedFor(t *testing.T) {
 	}
 }
 
+// SO IS WHERE A CHAT'S MESSAGES ARE, with what its program finds out in the place of it.
+func TestWhereAChatsMessagesAreIsAskedFor(t *testing.T) {
+	t.Parallel()
+	for file, want := range map[string][]string{moduletest.Lounge: {}, moduletest.LoungeLinked(): {"<Workspace>.lounge.example.com"}} {
+		d, err := module.Parse([]byte(file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := asks.Of(d).Links; !slices.Equal(got, want) {
+			t.Errorf("links to %q, want %q", got, want)
+		}
+	}
+}
+
 // WHAT GOES ON THE ATLAS IS AGREED TO, with whose it is said to be, and so is a module
 // saying which names there are the company's: an update that does so newly asks again.
 func TestWhatAModulePutsOnTheAtlasIsAskedFor(t *testing.T) {

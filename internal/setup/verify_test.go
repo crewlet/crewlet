@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
-	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -32,61 +32,38 @@ func TestVerifyOutcomesAreAClosedSet(t *testing.T) {
 	}
 }
 
-// A REFUSAL IS A CLAIM ONLY THE VENDOR CAN MAKE. 401 and 403 are the vendor
-// refusing the credential; every other way a call can fail is the vendor not
-// having said anything about it, and reporting that as a refusal sends a
-// person to rotate a key that works.
-func TestJudgeCallsOnlyTheVendorsOwnRefusalARefusal(t *testing.T) {
+// A VENDOR THAT GAVE NO ANSWER REFUSED NOTHING, and the verdict says why none came
+// in words a person can act on: reported as a refusal, it sends them to rotate a
+// key that works.
+func TestAVendorThatGaveNoAnswerRefusedNothing(t *testing.T) {
 	t.Parallel()
-	api := errors.New("vendor: GET /me")
-	dial := &url.Error{Op: "Get", URL: "https://x.example", Err: &net.OpError{
-		Op: "dial", Net: "tcp", Err: errors.New("connection refused")}}
-	dns := &url.Error{Op: "Get", URL: "https://x.example", Err: &net.DNSError{
-		Err: "no such host", Name: "x.example", IsNotFound: true}}
-	timeout := &url.Error{Op: "Get", URL: "https://x.example", Err: context.DeadlineExceeded}
-	for _, c := range []struct {
-		name    string
-		failure setup.Failure
-		want    setup.VerifyOutcome
-		says    string
+	for name, c := range map[string]struct {
+		err  error
+		says string
 	}{
-		{"a 401", setup.Failure{App: "Acme", Err: api, Status: 401, Reason: "Bad credentials"},
-			setup.VerifyRefused, "Acme said: Bad credentials"},
-		{"a 403 with no reason", setup.Failure{App: "Acme", Err: api, Status: 403},
-			setup.VerifyRefused, "Acme refused it."},
-		{"a refusal carried in a 200", setup.Failure{App: "Acme", Err: api, Refused: true,
-			Reason: "invalid_auth"}, setup.VerifyRefused, "Acme said: invalid_auth"},
-		{"a 500", setup.Failure{App: "Acme", Err: api, Status: 500},
-			setup.VerifyUnreachable, "500 Internal Server Error"},
-		{"a 429", setup.Failure{App: "Acme", Err: api, Status: 429},
-			setup.VerifyUnreachable, "429 Too Many Requests"},
-		{"a 404", setup.Failure{App: "Acme", Err: api, Status: 404},
-			setup.VerifyUnreachable, "the address is wrong"},
-		{"a refused connection", setup.Failure{App: "Acme", Err: dial},
-			setup.VerifyUnreachable, "the connection was refused or timed out"},
-		{"a name that does not resolve", setup.Failure{App: "Acme", Err: dns},
-			setup.VerifyUnreachable, "the address does not resolve"},
-		{"a timeout", setup.Failure{App: "Acme", Err: timeout},
-			setup.VerifyUnreachable, "did not answer within 10s"},
-		{"an answer that is not the API", setup.Failure{App: "Acme",
-			Err: errors.New("decode: invalid character '<'")},
-			setup.VerifyUnreachable, "not its API"},
+		"a refused connection": {&net.OpError{Op: "dial", Net: "tcp", Err: errors.New("connection refused")},
+			"the connection was refused or timed out"},
+		"a name that does not resolve": {&net.DNSError{Err: "no such host", Name: "x.example", IsNotFound: true},
+			"the address does not resolve"},
+		"a timeout":         {context.DeadlineExceeded, "Acme did not answer within 10s. Nothing was saved. Try again."},
+		"a connection lost": {io.ErrUnexpectedEOF, "the connection failed"},
 	} {
-		t.Run(c.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got := setup.Judge(c.failure, "s3cret")
+			got := setup.Unanswered("Acme", fmt.Errorf("desk: GET /me: %w", c.err))
 			said := spoken(got)
-			if got.Outcome != c.want {
-				t.Errorf("outcome = %s, want %s (%s)", got.Outcome, c.want, said)
+			if got.Outcome != setup.VerifyUnreachable {
+				t.Errorf("outcome = %s, want %s (%s)", got.Outcome, setup.VerifyUnreachable, said)
 			}
 			if !strings.Contains(said, c.says) {
 				t.Errorf("verdict %q does not say %q", said, c.says)
 			}
-			if c.want == setup.VerifyUnreachable && !slices.Contains(got.Facts, setup.NothingStored) {
-				t.Errorf("an unreachable vendor does not say nothing was stored: %q", said)
+			answer, saved := strings.CutSuffix(got.Summary, setup.NothingSaved)
+			if !saved {
+				t.Errorf("a person is not told that nothing was saved: %q", said)
 			}
 			// THE ANSWER FIRST, in one sentence, and everything else after it.
-			if strings.Count(got.Summary, ". ") > 0 || !strings.HasSuffix(got.Summary, ".") {
+			if strings.Count(answer, ". ") > 0 || !strings.HasSuffix(answer, ".") {
 				t.Errorf("the summary is not one sentence: %q", got.Summary)
 			}
 			if strings.Contains(said, "\u2014") {
@@ -96,32 +73,12 @@ func TestJudgeCallsOnlyTheVendorsOwnRefusalARefusal(t *testing.T) {
 	}
 }
 
-// A REASON IS REPEATED ONLY WHEN IT IS A REASON: short, and never the value
-// that was checked. A vendor echoing a submitted token into its error is rare
-// and the one way a check would put a credential back on a screen.
-func TestJudgeRepeatsOnlyASayableReason(t *testing.T) {
-	t.Parallel()
-	refused := func(reason string) string {
-		return spoken(setup.Judge(setup.Failure{App: "Acme", Err: errors.New("x"), Status: 401,
-			Reason: reason}, "tok-123"))
-	}
-	if got := refused("token tok-123 is not valid"); got != "Acme refused it." {
-		t.Errorf("a reason quoting the credential was repeated: %q", got)
-	}
-	if got := refused(strings.Repeat("word ", 60)); got != "Acme refused it." {
-		t.Errorf("a page of prose was repeated as a reason: %q", got)
-	}
-	if got := refused("  Invalid\n API key. "); got != "Acme refused it. | Acme said: Invalid API key" {
-		t.Errorf("a short reason was not repeated on one line: %q", got)
-	}
-}
-
 // spoken is a verdict as one string, for a case asserting on what is read.
 func spoken(v setup.Verdict) string { return setuptest.Spoken(v) }
 
 // A VERDICT SORTS WHAT IT SAYS INTO FACTS AND WARNINGS, keeps only what has
-// something to say, and an unreachable one always ends on what a check never
-// does: store anything.
+// something to say, and an unreachable one's summary always ends on what a check
+// never does, save anything, and on what to do.
 func TestAVerdictSortsItsDetailsAndKeepsOnlyWhatItHas(t *testing.T) {
 	t.Parallel()
 	fact := setup.Fact{Label: "Account", Value: "acme"}
@@ -135,8 +92,8 @@ func TestAVerdictSortsItsDetailsAndKeepsOnlyWhatItHas(t *testing.T) {
 		t.Errorf("Refused = %#v", got)
 	}
 	got = setup.Unreachable("Acme did not answer.", fact)
-	if want := []setup.Fact{fact, setup.NothingStored}; !slices.Equal(got.Facts, want) {
-		t.Errorf("Unreachable facts = %v, want %v", got.Facts, want)
+	if got.Summary != "Acme did not answer. Nothing was saved. Try again." || !slices.Equal(got.Facts, []setup.Fact{fact}) {
+		t.Errorf("Unreachable = %#v", got)
 	}
 	if got := setup.Unchecked("Proved later."); got.Outcome != setup.VerifyUnchecked || got.Facts != nil || got.Warnings != nil {
 		t.Errorf("Unchecked = %#v", got)
@@ -196,8 +153,10 @@ func TestAnExpiryIsAFactWithAWarningWhenItIsNear(t *testing.T) {
 	}
 }
 
-// A PROBE CHECKING SEVERAL CREDENTIALS holds a reason against every one of
-// them, not only the field under check.
+// A REASON IS REPEATED ONLY WHEN IT IS A REASON: short, on one line, and quoting
+// none of the credentials that were checked, whichever field is under check. A
+// vendor echoing a submitted token into its error is rare and the one way a check
+// would put a credential back on a screen.
 func TestAReasonIsHeldAgainstEveryCredential(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ reason, want string }{
@@ -206,6 +165,7 @@ func TestAReasonIsHeldAgainstEveryCredential(t *testing.T) {
 		{`{"key":"fake\/c\u0026d"} is unknown`, ""},
 		{strings.Repeat("word ", 60), ""},
 		{"  Forbidden\n ", "Forbidden"},
+		{"  Invalid\n API key. ", "Invalid API key"},
 	} {
 		if got := setup.SaidBy("Acme", c.reason, "fake-a", " fake-b ", "fake/c&d", "").Value; got != c.want {
 			t.Errorf("SaidBy(%q) = %q, want %q", c.reason, got, c.want)

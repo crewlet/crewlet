@@ -220,6 +220,7 @@ A **run** sets the vendor up to trust a key of the company's own. The person see
 | `issued` | | A request that fetches it while an agent works |
 | `sign_in` | | A person of the company signs in for it. The company's alone, and one for a connection |
 | `by` | | `program`, where a request of the program's brings it |
+| `pattern` | | What a value that the program brings looks like, for one that is no secret. Each named group of it is a value of its own: with `"https://(?P<workspace>[^/]+)\\.example\\.com/"` for `site`, `{agent.site.workspace}` is the front of the host's name. A value that doesn't fit has none of them |
 | `once` | | The agent's alone: `true` for a secret the program brings and the vendor gives out a single time, so that turning the agent off doesn't forget it |
 
 A value with none of these is filled by a `check` or a handshake. Of a key pair, the halves to show are `{company.<name>.<part>}`.
@@ -634,10 +635,12 @@ At least one of:
 
 | Job | What it holds |
 |---|---|
-| `chat` | The app is the company's [chat](../getting-started/configuration.md#a-chat-from-a-module). `{}` is enough. `status` shows that an agent is at work: `every`, how often it is sent again, `3s` to `5m`, and `set`, a [request](#requests), both *needed*, and `clear`, one that takes it away. They may name `{args.channel}` and `{args.thread}`, and `set` also `{args.text}`. `thread: {by: program}` reads what stands before a message |
+| `chat` | The app is the company's [chat](../getting-started/configuration.md#a-chat-from-a-module). `{}` is enough. `status` shows that an agent is at work: `every`, how often it is sent again, `3s` to `5m`, and `set`, a [request](#requests), both *needed*, and `clear`, one that takes it away. They may name `{args.channel}` and `{args.thread}`, and `set` also `{args.text}`. `thread: {by: program}` reads what stands before a message. `messages` is the address of a message, so that links to it are drawn: [below](#jobs) |
 | `code_host` | The app keeps the company's code |
 | `tracker` | The app can be where the company keeps its [work](../getting-started/configuration.md#tracker), if one of its [events](#events) says which item it is about (`work`) |
 | `knowledge` | The app can be where the company keeps its [pages](../getting-started/configuration.md#knowledge) |
+
+**`messages`** of a `chat` is an address such as `"https://{agent.site.workspace}.example.com/archives/{channel}/{message}"`. `{message}`, and `{channel}` where the address has it, stand alone between two slashes, something before them says which workspace it is, and there is no query. That may be a value that the program keeps for an agent. Of the host's name such a value is only the front, before a dot and an ending of two parts or more that the file writes: a link never leaves `.example.com`, and whoever installs the module is shown it with the hosts of the pages. A link to a message in the workspace of any agent of the connection is drawn as one ("Message in acme.example.com"). Every other address is its host and path, as all are until an agent has the value.
 
 **`code_host`**:
 

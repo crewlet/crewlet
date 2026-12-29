@@ -224,12 +224,11 @@ test("a cap is checked by the engine, then saved as a patch of its one key", asy
     _summary: "Limits: Review rounds per turn set to 5 (turn_engine.max_iterations)",
   });
   // THE SAVED VALUE, drawn while this node applies it, and the save said by
-  // its toast rather than a word beside the value.
+  // its toast rather than a word beside the value. The key is the history's alone.
   const row = screen.getByRole("row", { name: /Review rounds per turn/ });
   expect(within(row).getByText("5")).toBeTruthy();
-  expect(toastText()).toContain(
-    "Limits: Review rounds per turn set to 5 (turn_engine.max_iterations)",
-  );
+  expect(toastText()).toContain("Review rounds per turn set to 5");
+  expect(toastText()).not.toContain("turn_engine");
   expect(toastText()).toContain(APPLYING_SENTENCE);
   expect(within(row).queryByText(/applying/)).toBeNull();
   expect(screen.queryByRole("spinbutton")).toBeNull();

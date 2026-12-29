@@ -178,7 +178,7 @@ The founder's policy (how long messages are kept, whether new channels are priva
 
 ### Option B: another chat, from a module
 
-An installed module can be the company's chat, in the place of Chatlet. The question before its install says whether it can be. Connect it, then name the connection in `chat.backend`: see [Configuration § A chat from a module](configuration.md#a-chat-from-a-module).
+An installed module can be the company's chat, in the place of Chatlet. The question before its install says whether it can be. Connect it, turn agents on there, then name the connection in `chat.backend`: see [Configuration § A chat from a module](configuration.md#a-chat-from-a-module).
 
 **Slack** is such a module. Each agent is an app of its own in your workspace, with its own name, direct messages and mentions. You bring the workspace and one app configuration token, and approve each agent's app with a click. Slack has to reach the engine at a public address. The rest is on [the module's page](https://github.com/crewlet/integrations/tree/main/modules/slack).
 

@@ -347,8 +347,17 @@ const (
 	// the executing node, for the last few passes only.
 	CodeRunNotFound Code = "run_not_found"
 
-	// CodeVendorRefused is a pass the third-party app refused; re-running is safe.
+	// CodeVendorRefused is a sign-in at a third-party app that did not go ahead, there
+	// or before it got there; `detail` says why and what to change.
 	CodeVendorRefused Code = "vendor_refused"
+
+	// CodeVendorUnreached is a pass the third-party app gave no answer to, so it
+	// refused nothing.
+	CodeVendorUnreached Code = "vendor_unreached"
+
+	// CodePassFailed is a pass that ended on a fault which is no word of the
+	// third-party app's: a module's program that failed, or this engine's own.
+	CodePassFailed Code = "pass_failed"
 
 	// CodeNotConnected is an integration route asked of one not connected or switched off.
 	CodeNotConnected Code = "not_connected"
@@ -1380,9 +1389,8 @@ const (
 	// node never read. 503, no Retry-After.
 	CodeCodeUnknown Code = "code_unknown"
 	// CodeNativeBackendNeedsRestart is a node whose native runtime was running
-	// before the configuration turned one of the company's own halves on (Worklet,
-	// Doclet, Chatlet or Gitlet), and which serves it once restarted. 503, no
-	// Retry-After: only a restart clears it; another node serves meanwhile.
+	// before the configuration turned Gitlet on, and which serves it once restarted.
+	// 503, no Retry-After: only a restart clears it; another node serves meanwhile.
 	CodeNativeBackendNeedsRestart Code = "native_backend_needs_restart"
 	// CodeVerifyRunning is a verify of a repository on a node already checking it
 	// with the other repair setting. 409, the running one carried beside it; one
@@ -1467,8 +1475,11 @@ var codes = map[Code]string{
 		"needs. Fill them in before running a pass.",
 	CodeRunNotFound: "That setup run is not held here. A run is remembered by " +
 		"the node that executed it, and only for the last few passes.",
-	CodeVendorRefused: "The third-party app refused this pass. Nothing it had " +
-		"already done is undone, so running it again is safe.",
+	CodeVendorRefused: "The sign-in did not go ahead. Put right what stopped " +
+		"it, then start it again.",
+	CodeVendorUnreached: "The third-party app gave no answer. Try again in a moment.",
+	CodePassFailed: "This pass could not be finished. Try again, or wait for " +
+		"the next one: Crewlet makes it by itself.",
 
 	// The copy is as uniform as the code: "no such user" for one arm would be the
 	// oracle the single code closes.
@@ -1943,7 +1954,7 @@ var codes = map[Code]string{
 		"activated, so it can't say whether this company hosts code. Ask " +
 		"another node.",
 	CodeNativeBackendNeedsRestart: "This node was already running when the " +
-		"configuration turned this on, and serves it once restarted. Ask " +
+		"configuration turned Gitlet on, and serves it once restarted. Ask " +
 		"another node, or restart this one.",
 	CodeVerifyRunning: "A check of this repository with the other repair " +
 		"setting is already running on this node. Wait for it to end, then " +
@@ -2325,17 +2336,21 @@ const NativeHalvesNotUp = "this node isn't running a company yet, so " +
 	"Worklet, Doclet and Chatlet aren't up here. The ones the company uses " +
 	"start as soon as it's set up, with no restart"
 
-// NeedsRestart is the detail a question about one of the company's own halves
-// (Worklet, Doclet, Chatlet or Gitlet, named by half) is answered with beside
+// GitletNeedsRestart is the detail a question about Gitlet is answered with beside
 // [CodeNativeBackendNeedsRestart], on both transports.
 //
-// ONE SENTENCE FOR EVERY HALF, as [NativeHalvesNotUp], IN A PERSON'S WORDS: what
-// happened, what brings it (the restart) and what serves meanwhile (another
-// node), with no "native runtime", which is how the engine describes itself.
-func NeedsRestart(half string) string {
-	return "this node was already running when the company turned " + half +
-		" on, and it starts " + half + " when it restarts: restart this node, or " +
-		"ask another one"
+// IN A PERSON'S WORDS, as [NativeHalvesNotUp]: what happened, what brings it (the
+// restart) and what serves meanwhile (another node), with no "native runtime",
+// which is how the engine describes itself.
+const GitletNeedsRestart = "this node was already running when the company turned Gitlet " +
+	"on, and it starts Gitlet when it restarts: restart this node, or ask another one"
+
+// ServiceOff is the detail a question about Worklet, Doclet or Chatlet, named by half, is
+// answered with where the company does not use it, on both transports: that it is off, and
+// that nothing in it is lost.
+func ServiceOff(half string) string {
+	return half + " is off in this company. Anything in it is kept, and opens again once the " +
+		"company turns " + half + " on"
 }
 
 // Unavailable writes a 503 carrying a Retry-After, the pair a client needs to

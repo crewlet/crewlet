@@ -130,11 +130,25 @@ func sandboxCompany(t *testing.T, model *scriptedModel, stateDir string) string 
 // not fail. A seat's runs beside each other are internal/engine's (ADR-0169).
 func oneRunAtATime(t *testing.T, doc string) string {
 	t.Helper()
-	const turns = "      max_turns: 7\n"
-	if !strings.Contains(doc, turns) {
-		t.Fatal("the coding company's seat names no max_turns to set its run cap beside")
+	return withSeatTurns(t, doc, seatTurns+"      max_concurrent_runs: 1\n")
+}
+
+// uncapped is doc with no turn cap on its coding seat's runs.
+func uncapped(t *testing.T, doc string) string {
+	t.Helper()
+	return withSeatTurns(t, doc, "      max_turns: 0\n")
+}
+
+// seatTurns is the line of [sandboxCompanyDoc] that caps its coding seat's runs.
+const seatTurns = "      max_turns: 7\n"
+
+// withSeatTurns is doc with lines in place of that cap.
+func withSeatTurns(t *testing.T, doc, lines string) string {
+	t.Helper()
+	if !strings.Contains(doc, seatTurns) {
+		t.Fatal("the coding company's seat has no turn cap to replace")
 	}
-	return strings.Replace(doc, turns, turns+"      max_concurrent_runs: 1\n", 1)
+	return strings.Replace(doc, seatTurns, lines, 1)
 }
 
 // codingNode is a running node whose seat can run code.

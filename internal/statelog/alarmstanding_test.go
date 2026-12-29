@@ -1,6 +1,7 @@
 package statelog_test
 
 import (
+	"maps"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -368,4 +369,96 @@ func TestARestartDoesNotReRaiseAStandingAlarm(t *testing.T) {
 			t.Fatalf("handed on %v, want the lost raise raised again", got)
 		}
 	})
+}
+
+// WHAT NOBODY COULD MEASURE IS NOT OVER: the alarm about how far a node is behind, and the one about
+// the checks that wait, stand as they did while the log they are read from has no leader, and no such
+// reading raises them either.
+//
+// Mutation: judge either by the nothing that was read.
+func TestAnAlarmStandsWhileItsFiguresCannotBeRead(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		kind         statelog.Kind
+		unread, over statelog.Reading
+	}{
+		{statelog.KindApplyLag, statelog.Reading{ApplyLagUnread: true}, statelog.Reading{ApplyLag: time.Hour}},
+		{statelog.KindCodeChecksBacklog, statelog.Reading{CodeChecksUnread: true}, statelog.Reading{CodeChecksBacklog: 1}},
+	} {
+		tracker := statelog.NewTracker(nil, func() time.Time { return reportAt })
+		stands := false
+		tracker.OnTransition("node-1", func(tr statelog.AlarmTransition) {
+			if tr.Kind == tc.kind {
+				stands = tr.Change == statelog.TransitionFired
+			}
+		})
+		for _, s := range []struct {
+			when    string
+			reading statelog.Reading
+			want    bool
+		}{
+			{"could not be read", tc.unread, false},
+			{"are past the bound", tc.over, true},
+			{"could not be read any more", tc.unread, true},
+			{"are none", statelog.Reading{}, false},
+		} {
+			rep := statelog.NewReport(statelog.ReportInputs{NodeID: "node-1", At: reportAt, Reading: s.reading})
+			tracker.Observe(t.Context(), rep.Alarms, rep.Unjudged...)
+			if stands != s.want {
+				t.Errorf("once its figures %s, %s stands: %v, want %v", s.when, tc.kind, stands, s.want)
+			}
+		}
+	}
+}
+
+// WHAT STOOD ON A LOG STANDS WHILE NOBODY CAN READ ITS STREAM, as with no leader: it is as full as it
+// was, and its trim no further. A log that is read beside it is judged as ever, and so is this one
+// once it is read again.
+//
+// Mutations, each red: judge a log nobody read by what is left of its row; keep it for every log.
+func TestWhatStoodOnALogStandsWhileItCannotBeRead(t *testing.T) {
+	t.Parallel()
+	full := func(name string) statelog.DomainInputs {
+		d := healthyDomain(name, false)
+		d.Bytes, d.BytesPerDay = d.MaxBytes, statelog.PerDay(d.MaxBytes)
+		d.LinearizableReads, d.LinearizableReadsExpected = 1000, 1
+		d.Decision.BlockedBy, d.BlockedSince = statelog.TermApplied, reportAt.Add(-2*replayWindow)
+		return d
+	}
+	unread := full("tracker")
+	unread.StreamReadable, unread.FirstSeq, unread.LastSeq, unread.Bytes, unread.MaxBytes = false, 0, 0, 0, 0
+	unread.LinearizableReads, unread.LinearizableReadsExpected = 0, 0
+	kinds := []statelog.Kind{statelog.KindCensusDrift, statelog.KindLogCeilingShort, statelog.KindLogHeadroom, statelog.KindTrimBlocked}
+	tracker := statelog.NewTracker(nil, func() time.Time { return reportAt })
+	stands := map[string][]statelog.Kind{}
+	tracker.OnTransition("node-1", func(tr statelog.AlarmTransition) {
+		if !slices.Contains(kinds, tr.Kind) {
+			return
+		}
+		if tr.Change == statelog.TransitionFired {
+			stands[tr.Domain] = append(stands[tr.Domain], tr.Kind)
+			slices.Sort(stands[tr.Domain])
+		} else if stands[tr.Domain] = slices.DeleteFunc(stands[tr.Domain], func(k statelog.Kind) bool { return k == tr.Kind }); len(stands[tr.Domain]) == 0 {
+			delete(stands, tr.Domain)
+		}
+	})
+	for _, s := range []struct {
+		when string
+		logs []statelog.DomainInputs
+		want map[string][]statelog.Kind
+	}{
+		{"both are full", []statelog.DomainInputs{full("tracker"), full("pages")},
+			map[string][]statelog.Kind{"tracker": kinds, "pages": kinds}},
+		{"one can't be read, and the other has room", []statelog.DomainInputs{unread, healthyDomain("pages", false)},
+			map[string][]statelog.Kind{"tracker": kinds}},
+		{"both have room", []statelog.DomainInputs{healthyDomain("tracker", false), healthyDomain("pages", false)},
+			map[string][]statelog.Kind{}},
+	} {
+		rep := statelog.NewReport(statelog.ReportInputs{NodeID: "node-1", At: reportAt, RegisterReadable: true,
+			ReplayWindow: replayWindow, Domains: s.logs})
+		tracker.Observe(t.Context(), rep.Alarms, rep.Unjudged...)
+		if !maps.EqualFunc(stands, s.want, slices.Equal) {
+			t.Errorf("where %s, what stands is %v, want %v", s.when, stands, s.want)
+		}
+	}
 }

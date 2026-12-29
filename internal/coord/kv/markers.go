@@ -15,18 +15,16 @@ package kv
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
 	"time"
 
-	"github.com/nats-io/nats-server/v2/server"
-	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/jsapi"
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // createRounds bounds [createKey]'s loop. A create takes one round, over a marker
@@ -195,20 +193,19 @@ func sweepMarkersIn(ctx context.Context, kv jetstream.KeyValue, walked sweepPass
 	return swept, nil
 }
 
-// leaderPurge removes messages on one key's subject through a revision, with a
-// `$JS.API.STREAM.PURGE` the stream leader performs.
+// leaderPurge removes messages on one key's subject through a revision
+// ([jsapi.Leader.Purge]).
 //
-// ON THE WIRE, not the client's Stream.Purge, which answers only an error:
-// the broker's answer counts what was removed, and a marker the pass saw may
-// already be replaced, so counting what was ASKED would overreport.
+// NOT the client's Stream.Purge, which answers only an error: the broker's
+// answer counts what was removed, and a marker the pass saw may already be
+// replaced, so counting what was ASKED would overreport.
 type leaderPurge struct {
-	conn    *nats.Conn
-	subject string // the PURGE subject of this bucket's stream, in the client's API
-	pre     string // the subject prefix a key is written under
+	leader *jsapi.Leader
+	pre    string // the subject prefix a key is written under
 	// term is how long a purge whose caller set no deadline waits: a purge
 	// is the stream's file-store work, a metadata write, so its bucket's ask
 	// term ([settledBucket.timing]), never the request term a loaded member
-	// outlasts. ONE ask: the sweep's next tick is its re-ask.
+	// outlasts. No longer than one: the sweep's next tick asks again.
 	term time.Duration
 }
 
@@ -226,18 +223,11 @@ func newLeaderPurge(js jetstream.JetStream, kv jetstream.KeyValue) (*leaderPurge
 		return nil, fmt.Errorf("coord/kv: purge %s: it is not a bucket settled where it was "+
 			"opened, so nothing knows its metadata writes' term", kv.Bucket())
 	}
-	api, err := jsapi.Of(js)
+	leader, err := jsapi.NewLeader(js, bucketStream(kv))
 	if err != nil {
 		return nil, err
 	}
-	//metaterm:bound the purge waits its bucket's ask term (leaderPurge.term)
-	subject, err := api.Subject(fmt.Sprintf(server.JSApiStreamPurgeT, bucketStream(kv)))
-	if err != nil {
-		return nil, err
-	}
-	return &leaderPurge{
-		conn: js.Conn(), subject: subject, pre: bucketSubjects(kv), term: b.askTerm(),
-	}, nil
+	return &leaderPurge{leader: leader, pre: bucketSubjects(kv), term: b.askTerm()}, nil
 }
 
 // through removes every message on key's subject at or below revision,
@@ -249,28 +239,10 @@ func (p *leaderPurge) through(ctx context.Context, key string, revision uint64) 
 		ctx, cancel = context.WithTimeout(ctx, p.term)
 		defer cancel()
 	}
+	timing := jsprovision.Clustered(true).Timing()
+	timing.AskTerm = p.term
 	// "Purge up to but not including sequence", so one past the marker.
-	req, err := json.Marshal(server.JSApiStreamPurgeRequest{
-		Subject: p.pre + key, Sequence: revision + 1,
-	})
-	if err != nil {
-		return 0, fmt.Errorf("encode the purge: %w", err)
-	}
-	reply, err := p.conn.RequestWithContext(ctx, p.subject, req)
-	if err != nil {
-		return 0, err
-	}
-	var resp server.JSApiStreamPurgeResponse
-	if err := json.Unmarshal(reply.Data, &resp); err != nil {
-		return 0, fmt.Errorf("decode the leader's answer: %w", err)
-	}
-	switch {
-	case resp.Error != nil:
-		return 0, resp.Error
-	case !resp.Success:
-		return 0, errors.New("the leader answered the purge with neither success nor an error")
-	}
-	return resp.Purged, nil
+	return p.leader.Purge(ctx, timing, p.pre+key, revision+1)
 }
 
 // SweepMarkers removes every marker written before cutoff from each bucket the

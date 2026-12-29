@@ -47,7 +47,7 @@ type beside struct {
 	told int
 	// hold says what becomes of the work the run's agent leaves running, asked as the
 	// engine is ([mcpbridge.Session.Hold]): nil for a run nobody holds.
-	hold func(context.Context, sandbox.HoldReport) (mcpbridge.HoldWord, error)
+	hold *holding
 }
 
 // serveBridge opens a session for a run of harness, with what it is given beside its
@@ -67,7 +67,11 @@ func serveBridge(t *testing.T, harness string, given beside) *bridge {
 	mux.Handle(mcpbridge.HoldPattern, served.HoldHandler())
 	server.Config.Handler = mux
 
-	b := &bridge{tool: &checkTool{}, held: given.hold != nil, inbox: &noteInbox{harness: harness, from: given.told}}
+	var hold func(context.Context, sandbox.HoldReport) (mcpbridge.HoldWord, error)
+	if given.hold != nil {
+		hold = given.hold.answer
+	}
+	b := &bridge{tool: &checkTool{}, held: hold != nil, inbox: &noteInbox{harness: harness, from: given.told}}
 	registry := tools.NewRegistry()
 	if err = registry.Register(b.tool, tools.OriginBuiltin); err != nil {
 		t.Fatalf("Register: %v", err)
@@ -83,7 +87,7 @@ func serveBridge(t *testing.T, harness string, given beside) *bridge {
 	b.endpoint = served.Open(t.Context(), &mcpbridge.Session{
 		RunID: checkRun, Launch: checkLaunch, Handle: "dev", Role: "Engineer",
 		Surface: tools.NewSurface("execute", registry.Snapshot(), checkTools).ForTurn(turn),
-		Ledger:  ledger{}, Steer: b.inbox, Hold: given.hold,
+		Ledger:  ledger{}, Steer: b.inbox, Hold: hold,
 	})
 	if b.endpoint == "" {
 		t.Fatal("the bridge minted no endpoint for the run")

@@ -357,22 +357,55 @@ func kimiAgentPlace(_ Paths, root, p string) bool {
 
 // kimiWireCount counts one agent's wire.jsonl as the collection counts the
 // lines the script appends of it ([kimiRequest]): its steps ([stepTally]),
-// never a compaction's usage, which is spend.
-type kimiWireCount struct{ stepped int }
+// never a compaction's usage, which is spend. A STEP OF A TURN THE DRIVER MAY REFUSE
+// ([kimiTurnRefused]) COUNTS ONLY ONCE THE TURN IS SEEN TO GO ON: the watch keeps the
+// most it ever counted and reads the record after the stream, so one cancelled in its
+// request, counted for a moment, would end a run that had answered as past its cap.
+type kimiWireCount struct {
+	stepped int
+	// unsure is whether the newest turn, each opened by its prompt's line, may be
+	// refused, and held whether its newest step waits to be counted.
+	unsure, held bool
+}
 
-func (k *kimiWireCount) Line(line []byte) {
-	if kimiStepBegun(line) {
-		k.stepped++
+func (k *kimiWireCount) Line(line []byte) { k.read(line, line) }
+
+// Skipped judges a line too long to decode by its opening, where the wire names its
+// type and an event's, and a turn's prompt by its end, past the text it was given.
+func (k *kimiWireCount) Skipped(line LongLine) { k.read(line.Head, line.Tail) }
+
+// read takes a line by its opening and its end.
+func (k *kimiWireCount) read(head, tail []byte) {
+	switch {
+	case kimiStepBegun(head):
+		if k.held || !k.unsure {
+			k.stepped++
+		}
+		k.held = k.unsure
+	case bytes.HasPrefix(head, []byte(`{"type":"turn.prompt"`)):
+		k.unsure = slices.ContainsFunc(kimiRefusable, func(opener string) bool { return bytes.Contains(tail, []byte(opener)) })
+	case bytes.HasPrefix(head, []byte(`{"type":"usage.record"`)) && bytes.Contains(tail, []byte(`"usageScope":"turn"`)):
+		k.settle(true)
+	case bytes.HasPrefix(head, []byte(`{"type":"turn.ended"`)):
+		k.settle(!bytes.Contains(head, []byte(`"reason":"cancelled"`)))
 	}
 }
 
-// Skipped judges a line too long to decode by its opening, where the wire
-// names its type and an event's.
-func (k *kimiWireCount) Skipped(line LongLine) {
-	if kimiStepBegun(line.Head) {
+// settle ends the wait of the newest step's count: it counts, or its turn was cut in
+// its request.
+func (k *kimiWireCount) settle(counts bool) {
+	if k.held && counts {
 		k.stepped++
 	}
+	k.held = false
 }
+
+// kimiRefusable is what the line of a turn's prompt holds where the driver may refuse
+// the turn (kimi_driver.js, opened): Kimi's own on a task's end or a cron job's fire,
+// the engine's note and a checkout's hand. A string's own quotes are escaped, so no
+// prompt's text holds one.
+var kimiRefusable = []string{`"origin":{"kind":"task"`, `"origin":{"kind":"cron_job"`,
+	`"promptId":"crewlet-hold-`, `"promptId":"crewlet-checkouts-`}
 
 func (k *kimiWireCount) requests() int  { return k.stepped }
 func (k *kimiWireCount) undecided() int { return 0 }

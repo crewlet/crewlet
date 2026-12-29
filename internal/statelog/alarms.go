@@ -350,6 +350,7 @@ const (
 	KindPoolStarved         Kind = "pool_starved"
 	KindCensusDrift         Kind = "census_drift"
 	KindObjectsMissing      Kind = "objects_missing"
+	KindObjectStoreShared   Kind = "object_store_shared"
 
 	KindObjectsBucketNearCeiling Kind = "objects_bucket_near_ceiling"
 	KindEmailSpaceNearLimit      Kind = "email_space_near_limit"
@@ -447,6 +448,10 @@ type Reading struct {
 	// long the checkpoint has been frozen while it owed work, whichever is
 	// larger. A log Stopped names is left out of it.
 	ApplyLag time.Duration
+	// ApplyLagUnread is that one of those logs could not be asked how far it goes, as while it has
+	// no leader: this node may be further behind than ApplyLag, so what stood goes on standing
+	// ([Unjudged]).
+	ApplyLagUnread bool
 
 	// Stopped is the stop one log's applier stays at until somebody acts
 	// ([Runner.Halted]), nil while it runs or its stop needs nobody. Per DOMAIN:
@@ -637,6 +642,11 @@ type Reading struct {
 	// the shared store is the fleet's. Any value above zero is an alarm, for the
 	// gated record's reason: no threshold makes an unopenable file acceptable.
 	ObjectsMissing int
+
+	// ObjectsBeside is when another company's collector was last in the object
+	// store that this company's works in too, zero where none does: on the node
+	// that holds the collector's duty alone, as ObjectsMissing is.
+	ObjectsBeside time.Time
 
 	// ObjectsBucketBytes is how many bytes the nats object bucket holds, and
 	// ObjectsBucketMaxBytes the reservation the broker holds it to, as the
@@ -916,6 +926,9 @@ type Reading struct {
 	CodeChecksBacklogMore   bool
 	CodeChecksBacklogOldest time.Duration
 	CodeChecksBacklogCheck  string
+	// CodeChecksUnread is that nobody could count them, as while the code log has no leader: what
+	// stood goes on standing ([Unjudged]).
+	CodeChecksUnread bool
 
 	// CodeMergeRateOver is how many merge queues this node is the home of were
 	// asked to land more changes within CodeMergeRateWindow (internal/gitlet's
@@ -1317,6 +1330,9 @@ type rule struct {
 	// standing: a wider condition than fires, so a reading hovering at the
 	// raise threshold does not flap.
 	stays func(Reading) (string, bool)
+	// unread, where set, reports that what a node-wide condition is judged by could not be read,
+	// so an alarm that is up stands ([Unjudged]).
+	unread func(Reading) bool
 	// remedy is what an operator does about it.
 	remedy string
 	// onNode, where set, ends an alarm's remedy with figures of the node it
@@ -1332,6 +1348,9 @@ type rule struct {
 	// against what the report raises per log by a test in both directions: a
 	// flag nothing checked would be the second opinion the table prevents.
 	perLog bool
+	// ofStream marks one of those judged by what the log's stream says: unread, it says
+	// nothing, and what stood on that log stands ([ReportInputs.unheard]).
+	ofStream bool
 	// each marks a condition about one of a [family], evaluated once for each of
 	// them and listed under the kind's one alarm ([Alarm.Entries]). fires is
 	// unused.
@@ -1384,6 +1403,7 @@ var table = []rule{
 			return fmt.Sprintf("this node is %s behind the log", spoken(r.ApplyLag)),
 				r.ApplyLag > StallGrace
 		},
+		unread: func(r Reading) bool { return r.ApplyLagUnread },
 		remedy: "Check this node's applier: `crewlet retention status` names the " +
 			"domain and its position. A node that is behind keeps the seats it " +
 			"holds and claims no new ones. Only if its position stops moving for " +
@@ -1488,7 +1508,8 @@ var table = []rule{
 		title: "A data log is almost full",
 		person: "A data log is close to its size limit, and once full it refuses new changes. " +
 			"Raise its limit or unblock its cleanup.",
-		perLog: true,
+		perLog:   true,
+		ofStream: true,
 		fires: func(r Reading) (string, bool) {
 			if r.HeadroomFraction == nil {
 				return "", false
@@ -1518,7 +1539,8 @@ var table = []rule{
 		person: "At its current rate a data log fills before its cleanup may remove anything, " +
 			"and then refuses new changes. " +
 			"Raise its size limit.",
-		perLog: true,
+		perLog:   true,
+		ofStream: true,
 		fires: func(r Reading) (string, bool) {
 			if r.LogBytesPerDay == nil || r.LogMaxBytes == 0 || r.ReplayWindow <= 0 {
 				return "", false
@@ -1593,7 +1615,8 @@ var table = []rule{
 		title: "Log cleanup is stuck",
 		person: "A data log's cleanup has stalled, so the log keeps growing toward its size limit. " +
 			"Fix what is holding it.",
-		perLog: true,
+		perLog:   true,
+		ofStream: true,
 		fires: func(r Reading) (string, bool) {
 			if detail, stuck := r.TrimStuck.said(); stuck {
 				return detail, true
@@ -1970,7 +1993,8 @@ var table = []rule{
 		person: "A data log handles more than twice the reads it was sized for, " +
 			"so its size limit may be too small. " +
 			"Resize that log.",
-		perLog: true,
+		perLog:   true,
+		ofStream: true,
 		fires: func(r Reading) (string, bool) {
 			// A declared zero fires on the first barrier: such a log was sized
 			// with no barrier bytes, so any is a reader nobody counted.
@@ -2007,6 +2031,22 @@ var table = []rule{
 			"docs/concepts/object-store.md). Otherwise restore them from a backup, or " +
 			"upload them again (see docs/guides/backup.md). `crewlet objects " +
 			"status` names them, and what was found of each.",
+	},
+	{
+		kind:  KindObjectStoreShared,
+		title: "Another company uses your file storage",
+		person: "Another Crewlet company, or a copy of this one, keeps its files in the same place. " +
+			"Give one of them a place of its own.",
+		fires: func(r Reading) (string, bool) {
+			return fmt.Sprintf("another company's collector works in this company's object store, and was last there at %s",
+				r.ObjectsBeside.UTC().Format(time.RFC3339)), !r.ObjectsBeside.IsZero()
+		},
+		remedy: "Meanwhile neither deletes anything there, since a file that one of them doesn't know may be the other's, and " +
+			"what nothing uses any more is kept. Find out which company it is: one whose `store.objects.s3` names the same " +
+			"bucket and prefix, or one that was started from a copy of this one's disks. Bring one of the two back from its " +
+			"backup with `crewlet restore`, under a configuration whose `store.objects.s3` names a bucket or a prefix of its " +
+			"own (see docs/guides/backup.md). Delete nothing from the old place by hand: thirty days after that one was last " +
+			"there, the other removes what it left (see docs/concepts/object-store.md).",
 	},
 	{
 		kind:  KindObjectsBucketNearCeiling,
@@ -2349,7 +2389,8 @@ var table = []rule{
 		remedy: "Look at the volume under stream.store_dir: whether it is full, read-only or failing. The node's log " +
 			"has the broker's own error, on the broker_writes_stopped line and the lines before it. Once the " +
 			"volume is well, restart the node. The broker refuses the writes until then, even with the disk " +
-			"repaired, and goes on answering reads. One that no longer writes its list of streams switches all of " +
+			"repaired. What is written already can still be read, from the stream's leader on another node, or from " +
+			"this broker where it keeps the only copy. One that no longer writes its list of streams switches all of " +
 			"them off by itself where the others can spare it, and restarting its node is no less urgent: of three " +
 			"members the next one that fails stops the fleet. Where it can't, do first what the alarm says keeps it; " +
 			"with two such nodes, restart either one first. A refused write gets no answer, so what depends on it ends " +
@@ -2817,6 +2858,7 @@ var table = []rule{
 					count, r.CodeChecksBacklogCheck, spoken(r.CodeChecksBacklogOldest)),
 				r.CodeChecksBacklog > 0
 		},
+		unread: func(r Reading) bool { return r.CodeChecksUnread },
 		remedy: "A queued attempt waits for a Gitlet node that runs checks to " +
 			"claim it, so the backlog is no Gitlet node claiming: the fleet's Gitlet " +
 			"nodes gone, stopped or failing their checks' boxes, none setting " +
@@ -3762,21 +3804,27 @@ func (rule rule) alarm(r Reading, detail string) Alarm {
 	return Alarm{Kind: rule.kind, Title: rule.title, Person: rule.person, Detail: detail, Remedy: remedy}
 }
 
-// AlarmRef names the instances of a per-entry kind an evaluation could not
-// judge: one entry's, or every entry's where Entry is empty.
+// AlarmRef names the instances of a kind an evaluation could not judge: of a
+// per-entry one an entry's, or every entry's where Entry is empty; of a per-log
+// one Domain's log's.
 type AlarmRef struct {
-	Kind  Kind
-	Entry string
+	Kind   Kind
+	Entry  string
+	Domain string
 }
 
-// Unjudged is every per-entry instance r cannot judge, which [Tracker.Observe]
-// keeps as it stands rather than clearing: a kind whose rows r did not gather
-// at all, and a row a rule cannot read ([MCPServerCondition.ChangesUnread]) or
-// not judge yet ([NodeCondition.unheard]). A source unread at a boot or a stop
-// is not a condition cleared, so a standing alarm is not raised again after it.
+// Unjudged is every instance r cannot judge, which [Tracker.Observe] keeps as it
+// stands rather than clearing: a kind whose rows r did not gather at all, a row a
+// rule cannot read ([MCPServerCondition.ChangesUnread]) or not judge yet
+// ([NodeCondition.unheard]), and a node-wide condition whose figures nobody could
+// read ([Reading.ApplyLagUnread]). A source unread, at a boot or a stop too, is
+// not a condition cleared, so a standing alarm is not raised again after it.
 func Unjudged(r Reading) []AlarmRef {
 	var out []AlarmRef
 	for _, rule := range table {
+		if rule.unread != nil && rule.unread(r) {
+			out = append(out, AlarmRef{Kind: rule.kind})
+		}
 		if rule.each == nil {
 			continue
 		}

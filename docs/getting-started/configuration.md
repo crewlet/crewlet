@@ -1800,9 +1800,8 @@ units:
                                         #   and NOT vendor-specific — the same keys name a
                                         #   Worklet/Doclet project/space or another app's
         mcp_env:                        # optional: MCP creds shared by the unit's direct agent roles
-          atlassian:                    #   (tool credentials only; mcp-atlassian takes a
-            JIRA_USERNAME: "${BACK_JIRA_USER}"    #   token only beside its account's
-            JIRA_API_TOKEN: "${BACK_JIRA_TOKEN}"  #   address)
+          postgres:                     #   (tool credentials only)
+            DATABASE_URI: "${BACK_DATABASE_URI}"
         roles:
           - name: Tech Lead             # required — unique agent identity
             title: Engineering Lead     # optional — what the seat does, beside its name
@@ -1825,11 +1824,10 @@ units:
               acme_tracker:             #   by the connection's name
                 enabled: true
             mcp_env:                    # optional — per-agent MCP server credentials
-              atlassian:
-                JIRA_USERNAME: "${TL_JIRA_USER}"
-                JIRA_API_TOKEN: "${TL_JIRA_TOKEN}"
-              github:
-                Authorization: "Bearer ${GITHUB_TOKEN_TL}"
+              postgres:
+                DATABASE_URI: "${TL_DATABASE_URI}"
+              linear:
+                Authorization: "Bearer ${TL_LINEAR_KEY}"
 ```
 
 ### Role Fields Summary
@@ -1850,12 +1848,12 @@ units:
 | `token_budget` | dict | no | This seat's own token ceilings per calendar window (`day`, `week`, `month`, each optional), on top of the company's. See [Token budgets](#token-budgets) |
 | `email_budget` | dict | no | **Agent seats only.** How many emails this seat may receive and send (`received`, `sent`), instead of `email.seat_budget`. See [Agents' email](#agents-email) |
 | `handle` | string | no | Custom identity slug (default: auto-derived) |
-| `email` | string | no | Seat email address, never the one [agents' email](#agents-email) gives an agent. **No two seats may declare the same one**: the party registry keys on it and the first seat wins, so the others stop being findable by address and mail resolves to the wrong person. Compared case-insensitively |
+| `email` | string | no | Seat email address, never the one [agents' email](#agents-email) gives an agent. The seat's commits name it as their author, and an agent's box has it as `CREWLET_AGENT_EMAIL`. Several seats may share one. Unset, or a `${VAR}` reference, a commit names the seat's handle at `code.identity_domain` |
 | `unit` | string | no | **Root-level seats only.** The **key** of the unit this seat belongs to; the seat is moved into that unit's members before anything reads the org chart, as if written under the unit. It is what `PUT /config/roles/{handle}` writes, so an API-created seat can land in a team without rewriting the unit's block; a hand-written file normally nests the seat instead. A name matching no unit leaves the seat at the root and `crewlet validate` reports a dangling reference. On a seat already nested in a unit it moves nothing, and one naming a *different* unit is refused |
 | `manages` | list[string] | no | Seat **handles** or unit **keys** this agent manages; a unit key expands to that unit's seats. Never a display name: a name gets renamed, a handle does not |
 | `responsibilities` | list[string] | no | Role responsibilities |
 | `behavioral_guidelines` | list[string] | no | Behavioral rules |
-| `mcp_env` | dict | no | Per-agent MCP server credentials, keyed by server name: env vars for `stdio` servers, HTTP headers for `http` servers (e.g. `atlassian.JIRA_USERNAME` / `atlassian.JIRA_API_TOKEN`, `github.Authorization: "Bearer …"`). Per-agent tool credentials only; scope a server via its own filter, where it has one (mcp-atlassian's `JIRA_PROJECTS_FILTER`). The unit's project / space identity is `project` and `space` (below). **Every key must name a declared [`mcp_servers`](#mcp-servers) entry**: credentials are looked up per *server*, so a block keyed on an undeclared name is never read and looks configured while the server starts with none. |
+| `mcp_env` | dict | no | Per-agent MCP server credentials, keyed by server name: env vars for `stdio` servers, HTTP headers for `http` servers (e.g. `postgres.DATABASE_URI`, `linear.Authorization: "Bearer …"`). Per-agent tool credentials only; scope a server via its own filter, where it has one. The unit's project / space identity is `project` and `space` (below). **Every key must name a declared [`mcp_servers`](#mcp-servers) entry**: credentials are looked up per *server*, so a block keyed on an undeclared name is never read and looks configured while the server starts with none. |
 | `code.access` | string | no | **Agent seats only.** How much of a repository this seat may do on [Gitlet](../concepts/gitlet.md): `read_only` (default when unset), `review` or `full_access`, spelled exactly (no hyphen, capital or space). It caps what the chart grants the seat ([who may read and push](../concepts/gitlet.md#who-may-read-and-push)). A human seat carrying it is refused by an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to): a person acts as their own identity on Gitlet, so a tier would cap nothing; what keeps a person off the company's code is the Gitlet permission (`gitlet`). On an agent seat of a company hosting no code of its own (`code.backend` is not `gitlet`) it caps nothing, and `crewlet validate` **warns**, never fails, at the seat's `code.access`. |
 | `health_tools` | bool | no | **Agent seats only.** Offer this seat the two [health tools](../guides/fleet.md#the-health-tools), `fleet_health` and `code_status` (the administrator's reads of the deployment's health), and wake it each time an alarm fires or clears on a node ([alarm wakes](../concepts/event-system.md#alarm-wakes)). `false` (default) offers neither and wakes it for none: the authority table refuses the seat both tools and leaves them off its surfaces. Setting or clearing it **takes `admin`**, even inside a team the writer leads, because a lead who could set it would read the fleet's health through that seat's trail. It never widens what the seat may read of a repository: `code_status` holds it to its own repository grant. A human seat carrying it is refused by an [admission rule](../concepts/configuration.md#what-a-stored-revision-is-held-to): a person reads health through their own permissions |
 | `mcp_limits` | dict | no | **Agent seats, and units.** Narrows the MCP servers granted to this seat, or to every agent seat beneath the unit at any depth, keyed by server name, or by a [connected module's](#connecting-an-installed-module) connection for its tools: `enabled: false` turns a server off for them (grant and values stay; `true` is refused), and `tools` holds a tool, by the server's own name, at `approve` (each call waits for a person) or `blocked` (never offered). It never widens: a seat is held to the strictest of its own block, every enclosing unit's and the server's entry. A unit's lead writes it for their own teams; lifting or loosening a limit is an administrator's. See [Narrowing a server for a team](../guides/tools-and-mcp.md#narrowing-a-server-for-a-team) |
@@ -2116,9 +2114,11 @@ Which **work tracker** this company runs, on the same terms as `knowledge.backen
 
 A name that is no connection, or one to an app that keeps no work, is refused at `tracker.backend`. Its links are drawn with the app's logo and the item's key, whether or not it is the tracker.
 
+**Turn agents on at the app first.** A tracker or a knowledge base at which no agent is on is one that no agent works in, and the change is warned of that before it is saved.
+
 The two axes are **separate**: Worklet beside a connected wiki, or a connected tracker beside Doclet, is an ordinary arrangement, with separate routing and lead maps.
 
-**Moving either one to or from the engine's own backend (`worklet`, `doclet`) takes effect when each node restarts**, as moving [`chat.backend`](#chat) to or from `chatlet` does. A node builds Worklet and Doclet once, from the company it started with, so a revision switching one activates normally while the node keeps serving what it was built with (to people: agents leave a service that was turned off at once), warning `native_backend_needs_restart` at every activation until it restarts (see [A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)). Moving between two vendors needs no restart, nor does a node's first company; but once a node has run a company that kept every half on a vendor, turning one native waits for its restart too.
+**Moving either one to or from the engine's own backend (`worklet`, `doclet`) holds from the apply**, as moving [`chat.backend`](#chat) to or from `chatlet` does: agents and people work in the new place at once, and no node restarts. What is in the one you turn off is kept as it was, and is there again when you turn it back on (see [A service turns on and off with the revision](../concepts/control-plane.md#a-service-turns-on-and-off-with-the-revision)).
 
 The resolved backend of each axis, and nothing else of either block, is published to every signed-in reader as [`services` on the org answer](../reference/api-endpoints.md#get-org), since it decides which dashboard surfaces exist: no Worklet without Worklet, a My work holding only Gitlet's Reviews (none where it hosts no code either), no Doclet without Doclet.
 
@@ -2253,8 +2253,8 @@ An installed [module](#modules) can connect an app that people talk on. The ques
 **It becomes the company's chat** when you write the name of the connection (`chat: {backend: slack}`), or choose it under **Company chat** on the app's page in **Company › Integrations**. Then, too:
 
 - A unit's `channel` is one of that app's, and a decision can promise to `inform` it.
-- A person with no account there is told of as somebody that messages don't reach.
-- Chatlet is off, at once for agents and on the dashboard. A node that was built with it answers other readers until it [has restarted](../concepts/control-plane.md#a-native-backend-changes-at-a-restart). Moving from one connected app to another needs no restart.
+- A person with no account there is told of as somebody that messages don't reach, and a chat at which no agent is on as one where nobody answers. Turn agents on there first.
+- Chatlet is [off at once](../concepts/control-plane.md#a-service-turns-on-and-off-with-the-revision), for agents and people. What was said there is kept.
 - The connection can't be disconnected until another chat is chosen.
 
 ### Chatlet's own policy
@@ -2356,7 +2356,7 @@ code:
       import: { url: "https://forge.example.com/acme/api.git", credential: "${LEGACY_API_TOKEN}" }   # read at its create
 ```
 
-`code.backend` is `gitlet` or `none`; unset is `none` (no vendor block names a host the engine runs in Gitlet's place). Any other value is refused. `gitlet` turns on **Gitlet**, the engine's own git host. Only that setting is published to every signed-in reader, as [`services.code` on the org answer](../reference/api-endpoints.md#get-org), because it decides whether the dashboard draws its Gitlet workspace. Access is the Gitlet permission (`gitlet`), given to a person, a token or a service account like every [app](../concepts/identity-and-access.md#access-admin-and-one-permission-per-app), and held by every agent seat. Refs and packs are records on the code log; every data node runs a **committer** that decides the pushes asked of it. A push goes to its repository's committer, the first data node in a rendezvous order of the repository's id; if it stops or answers nothing, the runner-up takes over with the same push id. A node in [maintenance mode](../concepts/object-store.md#maintenance-mode) decides none and refuses a push as a node that ran nothing; while the whole fleet is in one, no push is committed. Like `tracker.backend`, it is part of a node's **native runtime**, built once per process from the first company the node runs: a node that has run no company yet starts Gitlet at the activation, no restart; on every other node a revision turning it on or off takes effect at each node's restart, said by a `native_backend_needs_restart` warning naming `code.backend` (see [A native backend changes at a restart](../concepts/control-plane.md#a-native-backend-changes-at-a-restart)). Its log, like every state log, runs on every data node from boot whether or not the company hosts code, on the stream that survives a restart (above).
+`code.backend` is `gitlet` or `none`; unset is `none` (no vendor block names a host the engine runs in Gitlet's place). Any other value is refused. `gitlet` turns on **Gitlet**, the engine's own git host. Only that setting is published to every signed-in reader, as [`services.code` on the org answer](../reference/api-endpoints.md#get-org), because it decides whether the dashboard draws its Gitlet workspace. Access is the Gitlet permission (`gitlet`), given to a person, a token or a service account like every [app](../concepts/identity-and-access.md#access-admin-and-one-permission-per-app), and held by every agent seat. Refs and packs are records on the code log; every data node runs a **committer** that decides the pushes asked of it. A push goes to its repository's committer, the first data node in a rendezvous order of the repository's id; if it stops or answers nothing, the runner-up takes over with the same push id. A node in [maintenance mode](../concepts/object-store.md#maintenance-mode) decides none and refuses a push as a node that ran nothing; while the whole fleet is in one, no push is committed. A node starts and stops Gitlet with itself, since it divides its memory once: a node that has run no company yet starts it at the activation, no restart; on every other node a revision turning it on or off takes effect at each node's restart, said by a `native_backend_needs_restart` warning naming `code.backend` (see [Gitlet changes at a restart](../concepts/control-plane.md#gitlet-changes-at-a-restart)). Its log, like every state log, runs on every data node from boot whether or not the company hosts code, on the stream that survives a restart (above).
 
 **Where git is served is Tier A's.** A node with the `gitlet` [role](../concepts/configuration.md#noderoles) (every node declaring no roles) builds Gitlet when its runtime is built for a company setting `code.backend: gitlet`: a disposable cache of the repositories on its own disk, sized and placed by the node's [`gitlet` block](#tier-a), and git 2.55 or newer on its `PATH` (a client needs 2.40), checked at boot; an older git refuses to start, naming version and path. The role needs `ingress`, since git is served on the API listener.
 
@@ -2467,22 +2467,19 @@ mcp_servers:
       tavily_map:      { read_only: true, open_world: true }
       tavily_research: { read_only: true, open_world: true }
 
-  # per-role stdio server — mcp-atlassian, for Jira and Confluence
-  - name: atlassian
-    shared: false                       # per-role: each agent's own token, from role.mcp_env.atlassian
+  # per-role stdio server — Postgres MCP Pro, reading one database
+  - name: postgres
+    shared: false                       # per-role: each agent's own account, from role.mcp_env.postgres
     command: uvx
-    args: ["mcp-atlassian==0.23.1"]
-    env:                                # each product it is to serve; every ${VAR} must resolve
-      JIRA_URL: "${JIRA_URL}"
-      CONFLUENCE_URL: "${CONFLUENCE_URL}"
+    args: ["postgres-mcp==0.3.0", "--access-mode=restricted"]
     access:
       units: [backend]
 
-  # per-role http server — remote GitHub MCP
-  - name: github
+  # per-role http server — remote Linear MCP
+  - name: linear
     transport: http                     # stdio | http (default: stdio)
-    shared: false                       # per-role: each agent's own token, from role.mcp_env.github
-    url: "https://api.githubcopilot.com/mcp/"
+    shared: false                       # per-role: each agent's own key, from role.mcp_env.linear
+    url: "https://mcp.linear.app/mcp"
     enabled: true                       # optional, default true; false keeps the entry and starts nothing
     tool_prefix: ""                     # optional — prefix tool names
     tool_annotations: {}                # optional — behavioural-hint overrides (see Tool Capabilities)

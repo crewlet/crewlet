@@ -79,6 +79,8 @@ export interface SetupRequirement {
   resolved_value?: string;
   /** The app can check a typed value, a key or not, without storing it, so the form offers Test. */
   checkable?: boolean;
+  /** The answers to a field, this one or another, that the Test is offered under, absent for all. */
+  check_when?: { field: string; in: string[] };
   /** When the app proves a credential no Test can check ahead. */
   check_note?: string;
   /** The other fields one check of this credential is made with. */
@@ -292,6 +294,8 @@ export interface SetupVerdictFact {
 export interface SetupVerdictWarning {
   title?: string;
   action: string;
+  /** Where at the vendor it is done, as a finding's. Absent where nobody said. */
+  action_url?: string;
 }
 
 /** A Test's answer: one sentence, the facts it read and the warnings it raises. */

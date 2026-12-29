@@ -225,6 +225,11 @@ var alarmMeaning = map[Kind]string{
 		"answer for them twice while it answered for the rest. Those files " +
 		"cannot be downloaded or read until they are restored, or the store " +
 		"serves them again.",
+	KindObjectStoreShared: "The collector of another company works in the object store that this company's " +
+		"files are in: one whose settings name the same bucket and prefix, or a copy of this one that was " +
+		"started from its disks. Each finds marks there that it didn't leave, so neither deletes anything: " +
+		"it would take the other's files for its own leftovers. Raised by the node that holds the object " +
+		"collector's duty, and gone a few hours after one of them has left.",
 	KindObjectsBucketNearCeiling: "The fleet's own object bucket on the broker holds " +
 		"more than four fifths of the bytes it reserves. A full bucket refuses every " +
 		"upload, though nothing else on the broker is affected.",
@@ -337,12 +342,12 @@ var alarmMeaning = map[Kind]string{
 		"its operator's, and raise nothing.",
 	KindStreamWritesStopped: "This node's embedded broker no longer writes a stream, or its copy of one. After a " +
 		"file it could not write or make, the broker refuses every later write to that stream until it " +
-		"starts again, and goes on answering reads. The alarm names the stream, says whether other " +
+		"starts again. What is written already can still be read. The alarm names the stream, says whether other " +
 		"members still write it, and also covers a consumer's position, the broker's list of streams, and " +
 		"a broker that switched all its streams off. Meanwhile the node gives up the reading it leads on " +
 		"such a stream to a member that still writes it. Where the list of streams is what stopped, its " +
 		"streams go on, but until its restart every node is refused much of what it asks the broker, such as " +
-		"reading one message or making a stream. It clears after the restart. While the broker can't " +
+		"making a stream or a consumer. It clears after the restart. While the broker can't " +
 		"say, what it last said stands. An external cluster raises nothing: watch its servers' `/healthz`.",
 	KindClockSkew: "A clock stands further from the fleet's than the hour every rule " +
 		"comparing two machines' clocks assumes: this node's own, or the clock of the " +

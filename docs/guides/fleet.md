@@ -255,6 +255,31 @@ the key it presented. Keyring rotation moves the broker with no step of its
 own. Nothing is encrypted: keep the ports on a private network
 ([The fleet's broker admits only its own nodes](deployment.md#the-fleets-broker-admits-only-its-own-nodes)).
 
+### A new member counts once the group has taken it in
+
+A new fleet's metadata group doesn't begin with every member in it. The nodes
+elect a leader among those that found each other, and it takes the rest in one
+by one. Until then a majority is made of the members the group counts, not of
+the nodes that run. So a node's start waits until the group's leader counts it,
+ten seconds at most, and once every node of a new fleet is ready one of them
+may be stopped or restarted.
+
+Where the group hasn't taken a node in by then, the start goes on and the log
+says so: `jetstream_member_uncounted`, or `jetstream_member_count_unread` where
+no leader answered, which doesn't say that the node isn't counted. Stop no other
+node while [`crewlet fleet broker list`](../reference/cli.md#crewlet-fleet-broker-list)
+shows one as **NOT COUNTED**. A node that somebody
+[took out](#a-member-that-is-gone-for-good) and had back is taken in again about
+five minutes after it was taken out.
+
+**A fleet left without a leader this way** has most of its nodes running, and
+each start ends saying that the node's embedded server `is not ready to serve`
+its streams. Start the stopped node again, with the data it had: the group
+counts it, so it has its majority back and takes the others in. Start no other
+node in its place, and not this one without its data: in a fleet of three, either
+can make a group with the node that was never counted, and the node that ran on
+can't join that one with the store it has.
+
 ### A member that is gone for good
 
 Two records say who the members are and can disagree: the presence leases, and
@@ -1205,6 +1230,10 @@ nodes.
   names them. Check the store's health. On `nats` another member may still
   [hold them whole](../concepts/object-store.md#unfinished-uploads); otherwise
   restore them from a backup, or upload them again.
+- **`object_store_shared`**: another company, or a copy of this one, keeps its
+  files in the same bucket and prefix, so [neither's collector deletes
+  anything](../concepts/object-store.md#another-company-in-the-same-place). Give
+  one of them a place of its own.
 - **`history_partial`**: history reads are coming back without a node that did
   not answer inside the fleet read budget. Every such answer names the node in
   its `coverage`.
@@ -1398,7 +1427,7 @@ A node down long enough, or never run, can wake below what the log holds; waitin
 
 Three things make that work, all per data node (a node without `data` holds no copy to fall behind with):
 
-- **Every data node publishes its own position**, every ten seconds and at once when it takes a snapshot. The trim reads it; a node that publishes nothing is invisible, and the log is trimmed past records it still needs.
+- **Every data node publishes its own position**, every ten seconds, also while a log has no leader, and at once when it takes a snapshot. The trim reads it; a node that publishes nothing is invisible, and the log is trimmed past records it still needs.
 - **Every data node takes snapshots**, into `store.snapshot_dir` (default `snapshots/` beside the store file), no more often than `stream.tracker_retention.snapshot_interval` (default 24h). It declines while catching up, holding a record it cannot decode, short of disk, or counting no other data node, and retries shortly rather than waiting out the interval.
 - **Every data node serves them.** There is no designated donor: one that was down would leave nothing to give.
 

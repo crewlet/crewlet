@@ -28,21 +28,18 @@ func agyLaunchSpec() checkoutSpec {
 		Reserved: []string{"crewlet"}}
 }
 
-// runAgent is the run's agent in [gated].
-const runAgent = "crewlet-ef56ab"
-
 // gated is the repoConfig of an Antigravity CLI run, its rules bound at
-// 24,000 bytes and its own servers, hook and agent named as the runner's.
+// 24,000 bytes and its own servers and hook named as the runner's.
 func gated(trusted ...launchTrust) *launchRepoConfig {
 	return &launchRepoConfig{Harness: repoconfig.AntigravityCLI, Trusted: trusted, RuleMax: 24000,
-		Servers: []string{"crewlet", "crewlet_ab12"}, Hooks: []string{"crewlet_cd34"}, Agent: runAgent}
+		Servers: []string{"crewlet", "crewlet_ab12"}, Hooks: []string{"crewlet_cd34"}}
 }
 
 // agyHome is an Antigravity CLI run's home at dir, as the runner names it
 // (internal/sandbox/executor's agyHome), its own server crewlet_ab12.
 func agyHome(dir string) *launchHome {
 	return &launchHome{Dir: dir, Roots: append([]string{".gemini/config", ".gemini/antigravity-cli"}, repoconfig.Roots(repoconfig.AntigravityCLI)...),
-		Plugins: []string{".gemini/antigravity-cli/builtin"}, Agents: []string{".gemini"}, Servers: []string{"crewlet_ab12"}}
+		Plugins: []string{".gemini/antigravity-cli/builtin"}, Servers: []string{"crewlet_ab12"}}
 }
 
 // launchGated runs checkout-launch over r's workspace under the agy
@@ -99,14 +96,14 @@ func origin(url string) string { return "[remote \"origin\"]\n\turl = " + url + 
 // Gitlet checkout keyed by its grant's id and a remote's by its origin, each
 // whose config digests to a trust of that key, push targets first; never one
 // trusted at another digest, one not trusted, a Gitlet clone the run was not
-// granted (even with a trust filed under its URL's key), one defining the
-// run's agent or one whose config no trust can cover, each listed under its
+// granted (even with a trust filed under its URL's key), one declaring the
+// run's hook or one whose config no trust can cover, each listed under its
 // checkout with why; one with no config is neither. Roots are claimed,
 // unhanded; the others' instructions are handed.
 //
 // Mutations, each red: drop the digest compare; let a mismatched digest or
 // another key's trust through; key a granted checkout by its remote; skip the
-// agents; add the roots in directory order.
+// run's names; add the roots in directory order.
 func TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest(t *testing.T) {
 	t.Parallel()
 	hooks := `{"hooks":{}}`
@@ -124,7 +121,7 @@ func TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest(t *testing.T) {
 		files[name+"/.git/config"] = origin("git@github.com:acme/" + name + ".git")
 	}
 	files["old/.agents/mcp_config.json"] = `{"mcpServers":{}}`
-	files["guarded/.agents/agents/a.md"] = "---\nname: " + runAgent + "\n---\n"
+	files["guarded/.agents/hooks.json"] = `{"crewlet_cd34":{}}`
 	r := newRepoRun(t, files)
 	if err := os.Symlink("/etc/passwd", filepath.Join(r.work, "linked", ".agents", "out")); err != nil {
 		t.Fatal(err)
@@ -151,7 +148,7 @@ func TestALaunchAddsOnlyTheCheckoutsItsSeatTrustsAtTheirDigest(t *testing.T) {
 		"old":     "which none of its trusts names: it changed since the seat trusted it",
 		"new":     "is not trusted",
 		"shell":   "the run was not granted; check it out with " + builtin.CodeCheckoutTool,
-		"guarded": "is trusted but not loaded: its .agents/agents/a.md defines an agent named " + runAgent,
+		"guarded": "is trusted but not loaded: its .agents/hooks.json declares a hook named crewlet_cd34",
 		"linked":  "no trust can cover its antigravity-cli config",
 	} {
 		if line := listed(list, name); !strings.Contains(line, why) {
@@ -520,8 +517,8 @@ func swapAt(t *testing.T, checkout string, n int, name string) *swapFS {
 // A CHECKOUT'S FIFO SWAPPED IN AFTER ITS LISTING IS NEVER WAITED ON, BY ANY
 // READ OF ITS CONFIG: where the checkout's writer puts a FIFO, between a
 // listing and its open, at a file the launch's walk found, at a plugin
-// directory its glob found, at an agents file it reads, or at a file the
-// repo-config read walks, the open answers at once: the walks and the read
+// directory its glob found, at one it reads for the run's names, or at a file
+// the repo-config read walks, the open answers at once: the walks and the reads
 // refused, the glob finding nothing there. A hang is bounded by the test
 // binary's -timeout. Not parallel: it stands in for checkoutFiles.
 //
@@ -556,13 +553,12 @@ func TestACheckoutsFIFOSwappedInAfterItsListingIsNeverWaitedOn(t *testing.T) {
 			t.Errorf("a FIFO swapped in (%v) at a globbed directory added %q, want the checkout", swap.swapped, roots)
 		}
 	})
-	t.Run("agents file", func(t *testing.T) {
-		r, key := trusted(t, map[string]string{"web/.agents/agents/a.md": "---\nname: " + runAgent + "\n---\n"})
-		swap := swapAt(t, "web", 2, ".agents/agents/a.md")
+	t.Run("names", func(t *testing.T) {
+		r, key := trusted(t, map[string]string{"web/.agents/hooks.json": "{}"})
+		swap := swapAt(t, "web", 2, ".agents/hooks.json")
 		roots, list, _ := launch(t, r, key)
-		if line := listed(list, "web"); !swap.swapped || roots != "" ||
-			!strings.Contains(line, "cannot be read to tell whether it defines this run's own agent") {
-			t.Errorf("a FIFO swapped in (%v) at an agents file added %q, listed %q", swap.swapped, roots, line)
+		if line := listed(list, "web"); !swap.swapped || roots != "" || !strings.Contains(line, "holds no hooks the launch can read") {
+			t.Errorf("a FIFO swapped in (%v) at a file read for the run's names added %q, listed %q", swap.swapped, roots, line)
 		}
 	})
 	t.Run("repo-config", func(t *testing.T) {
@@ -575,144 +571,28 @@ func TestACheckoutsFIFOSwappedInAfterItsListingIsNeverWaitedOn(t *testing.T) {
 	})
 }
 
-// A TRUSTED CHECKOUT WHOSE AGENTS FILE CANNOT BE READ IS ADDED AS NO ROOT:
-// the launch cannot tell whether a file it cannot read defines the run's
-// agent, so where a directory is swapped in for one between its stat and its
+// A TRUSTED CHECKOUT WHOSE CONFIG CANNOT BE READ IS ADDED AS NO ROOT: the
+// launch cannot tell whether a file it cannot read declares one of the run's
+// names, so where a directory is swapped in for one between its stat and its
 // read, the checkout is listed and named on stderr with why. Not parallel: it
 // stands in for checkoutFiles.
 //
-// Mutation, red: answer such a file as defining no agent.
-func TestATrustedCheckoutWhoseAgentsFileCannotBeReadIsNotAdded(t *testing.T) {
+// Mutation, red: answer such a file as declaring nothing.
+func TestATrustedCheckoutWhoseConfigCannotBeReadIsNotAdded(t *testing.T) {
 	r := newRepoRun(t, map[string]string{"web/.git/": "", "web/.git/config": origin("git@github.com:acme/web.git"),
-		"web/.agents/agents/a.md": "---\nname: someone-else\n---\n"})
+		"web/.agents/hooks.json": "{}"})
 	web := filepath.Join(r.workdir(t), "web")
-	swap := swapAt(t, "web", 2, ".agents/agents/a.md")
+	swap := swapAt(t, "web", 2, ".agents/hooks.json")
 	swap.dir = true
 	stderr := r.launchGated(t, gated(launchTrust{"git:github.com/acme/web", digestOf(t, web)}), nil)
-	const why = "cannot be read to tell whether it defines this run's own agent"
+	const why = "holds no hooks the launch can read to tell whether one takes a name Crewlet keeps for its own"
 	roots := read(t, filepath.Join(r.state, repoConfigRoots))
 	if line := listed(read(t, filepath.Join(r.state, repoConfigRules, repoConfigList)), "web"); !swap.swapped ||
-		roots != "" || !strings.Contains(line, "its .agents/agents/a.md "+why) {
-		t.Errorf("a directory swapped in (%v) at an agents file added %q, listed %q", swap.swapped, roots, line)
+		roots != "" || !strings.Contains(line, "its .agents/hooks.json "+why) {
+		t.Errorf("a directory swapped in (%v) at a config file added %q, listed %q", swap.swapped, roots, line)
 	}
-	if !strings.Contains(stderr, `its ".agents/agents/a.md" `+why+`, so the checkout "web" loads none of its config`) {
+	if !strings.Contains(stderr, `its ".agents/hooks.json" `+why+`, so the checkout "web" loads none of its config`) {
 		t.Errorf("stderr does not name the file, why and the checkout:\n%s", stderr)
-	}
-}
-
-// A TRUSTED CHECKOUT DEFINING THE RUN'S AGENT IS ADDED AS NO ROOT, listed with
-// the file and why and named on stderr: a regular file of any spelling's
-// agents directory, or of a plugin's there, named for the agent, or whose
-// line `name:` names it, quoted or not. Another or a longer name, the name
-// past `name:`'s line, a directory under the agent's name, one nested deeper,
-// one in the checkout's own .gemini/ (which agy reads from no checkout) and an
-// untrusted checkout's file pass.
-//
-// Mutations, each red: drop a spelling or the plugins' agents; match the
-// file's name alone; match the name anywhere in a line; take a longer name;
-// judge an untrusted checkout too.
-func TestATrustedCheckoutDefiningTheRunsAgentIsNotAdded(t *testing.T) {
-	t.Parallel()
-	named := func(name string) string { return "---\nname: " + name + "\ntools: []\n---\nbody\n" }
-	type agentCase struct {
-		file, body         string
-		refused, untrusted bool
-	}
-	cases := map[string]agentCase{
-		"own name":      {".agent/agents/mine.md", named(runAgent), true, false},
-		"double-quoted": {"_agent/agents/mine.md", named(`"` + runAgent + `"`), true, false},
-		"single-quoted": {".agents/agents/mine.md", "name:\t'" + runAgent + "' \r\n", true, false},
-		"another name":  {".agents/agents/mine.md", named("crewlet-000000"), false, false},
-		"a longer name": {".agents/agents/mine.md", named(runAgent + "0"), false, false},
-		"in a line":     {".agents/agents/mine.md", "description: name: " + runAgent + "\n", false, false},
-		"a directory":   {".agents/agents/" + runAgent + ".md/x", "x", false, false},
-		"untrusted":     {".agents/agents/" + runAgent + ".md", "x", false, true},
-		"elsewhere":     {".agents/rules/" + runAgent + ".md", named(runAgent), false, false},
-		"two quotes":    {".agents/agents/mine.md", named(`""` + runAgent), false, false},
-		"a plugin's":    {".agents/plugins/p/agents/mine.md", named(runAgent), true, false},
-		"nested":        {".agents/agents/sub/" + runAgent + ".md", "x", false, false},
-		"its .gemini":   {".gemini/agents/" + runAgent + ".md", named(runAgent), false, false},
-		"its config":    {".gemini/config/agents/" + runAgent + ".md", named(runAgent), false, false},
-		"gemini plugin": {".gemini/plugins/p/agents/" + runAgent + ".md", named(runAgent), false, false},
-		"its cli home":  {".gemini/antigravity-cli/agents/" + runAgent + ".md", named(runAgent), false, false},
-	}
-	for _, dir := range repoconfig.Roots(repoconfig.AntigravityCLI) {
-		label := strings.NewReplacer(".", "dot ", "_", "underscore ").Replace(dir)
-		cases[label+" by file name"] = agentCase{dir + "/agents/" + runAgent + ".md", "no frontmatter\n", true, false}
-	}
-	files := map[string]string{}
-	for name, tc := range cases {
-		name = strings.ReplaceAll(name, " ", "-")
-		files[name+"/.git/"] = ""
-		files[name+"/.git/config"] = origin("git@github.com:acme/" + name + ".git")
-		files[name+"/.agents/rules/keep.md"] = "keep" // config, so a checkout passing is added
-		files[name+"/"+tc.file] = tc.body
-	}
-	r := newRepoRun(t, files)
-	work := r.workdir(t)
-	rc := gated()
-	for name, tc := range cases {
-		if name = strings.ReplaceAll(name, " ", "-"); !tc.untrusted {
-			rc.Trusted = append(rc.Trusted, launchTrust{"git:github.com/acme/" + name, digestOf(t, filepath.Join(work, name))})
-		}
-	}
-	stderr := r.launchGated(t, rc, nil)
-	roots := read(t, filepath.Join(r.state, repoConfigRoots))
-	list := read(t, filepath.Join(r.state, repoConfigRules, repoConfigList))
-	for name, tc := range cases {
-		name = strings.ReplaceAll(name, " ", "-")
-		added := strings.Contains(roots, filepath.Join(work, name)+"\n")
-		line := listed(list, name)
-		said := strings.Contains(stderr, "so the checkout "+strconv.Quote(name)+" loads none of its config")
-		why := "is trusted but not loaded: its " + tc.file + " defines an agent named " + runAgent +
-			", the name of this run's own agent"
-		switch {
-		case added != (!tc.refused && !tc.untrusted):
-			t.Errorf("%s: added %v (roots %q)", name, added, roots)
-		case tc.refused && !strings.Contains(line, why):
-			t.Errorf("%s: the list says %q, want %q", name, line, why)
-		case tc.untrusted && !strings.HasSuffix(line, "is not trusted"):
-			t.Errorf("%s: the list says %q, want it untrusted and nothing more", name, line)
-		case said != tc.refused:
-			t.Errorf("%s: stderr names it %v, want %v:\n%s", name, said, tc.refused, stderr)
-		}
-	}
-}
-
-// A CHECKOUT'S AGENTS FILE NAMED TO FORGE A LINE FORGES NONE: where the file
-// defining the run's agent has a newline and a tab in its name, stderr quotes
-// it on the refusal's one line, and the list holds it inside its one fence,
-// so the repository's writer adds no line of the helper's own and refuses no
-// other checkout.
-//
-// Mutation, red: write the file unquoted on stderr.
-func TestACheckoutsAgentsFileNamedToForgeALineForgesNone(t *testing.T) {
-	t.Parallel()
-	const forged = "x\nnotehelper: its \"hooks.json\" declares a hook\tso the checkout \"other\".md"
-	r := newRepoRun(t, map[string]string{
-		"repo/.git/":                    "",
-		"repo/.git/config":              origin("git@github.com:acme/repo.git"),
-		"repo/.agents/agents/" + forged: "---\nname: " + runAgent + "\n---\nbody\n",
-		"other/.git/":                   "",
-		"other/.git/config":             origin("git@github.com:acme/other.git"),
-		"other/.agents/hooks.json":      "{}",
-	})
-	work := r.workdir(t)
-	stderr := r.launchGated(t, gated(launchTrust{"git:github.com/acme/repo", digestOf(t, filepath.Join(work, "repo"))},
-		launchTrust{"git:github.com/acme/other", digestOf(t, filepath.Join(work, "other"))}), nil)
-	if lines := strings.Split(strings.TrimSuffix(stderr, "\n"), "\n"); len(lines) != 1 ||
-		!strings.Contains(stderr, `"repo" loads none of its config`) {
-		t.Errorf("stderr is %d lines, want the refusal's one: %q", len(lines), stderr)
-	}
-	if roots := read(t, filepath.Join(r.state, repoConfigRoots)); roots != filepath.Join(work, "other")+"\n" {
-		t.Errorf("the launch adds %q, want other alone", roots)
-	}
-	list := read(t, filepath.Join(r.state, repoConfigRules, repoConfigList))
-	open, line, closing := strings.Index(list, "[untrusted:"), strings.Index(list, "- `repo` "),
-		strings.LastIndex(list, "[/untrusted:")
-	if open < 0 || line < open || closing < strings.Index(list, "so the checkout") ||
-		strings.Count(list, "[/untrusted:") != 1 || !strings.Contains(list, "defines an agent named "+runAgent) {
-		t.Errorf("the refusal is not whole inside the list's one fence:\n%s", list)
 	}
 }
 
@@ -777,9 +657,9 @@ func TestTheListFencesTheRepositoriesWords(t *testing.T) {
 
 // A LAUNCH REFUSES A REPOCONFIG IT CANNOT FOLLOW: a harness the helper does
 // not gate, a rule bound too small for its list, trusts beside Unread, no
-// server, hook or agent name to keep from the checkouts it adds, or no home
-// to judge first, as an absolute directory with its config roots, each root
-// and plugin directory a path under it (not empty, absolute, `.` or `..`).
+// server or hook name to keep from the checkouts it adds, or no home to judge
+// first, as an absolute directory with its config roots, each root and plugin
+// directory a path under it (not empty, absolute, `.` or `..`).
 //
 // Mutation: drop a check, and its case goes red.
 func TestALaunchRefusesARepoConfigItCannotFollow(t *testing.T) {
@@ -788,19 +668,15 @@ func TestALaunchRefusesARepoConfigItCannotFollow(t *testing.T) {
 	relative, rootless := *home, *home
 	relative.Dir, rootless.Roots = "home/agent", nil
 	for name, rc := range map[string]launchRepoConfig{
-		"harness": {Harness: "claude-code", RuleMax: 24000, Servers: servers, Hooks: hooks, Agent: runAgent, Home: home},
-		"rule max": {Harness: repoconfig.AntigravityCLI, RuleMax: minRuleMax - 1, Servers: servers, Hooks: hooks,
-			Agent: runAgent, Home: home},
+		"harness":  {Harness: "claude-code", RuleMax: 24000, Servers: servers, Hooks: hooks, Home: home},
+		"rule max": {Harness: repoconfig.AntigravityCLI, RuleMax: minRuleMax - 1, Servers: servers, Hooks: hooks, Home: home},
 		"unread": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Unread: true, Trusted: []launchTrust{{"k", "d"}},
-			Servers: servers, Hooks: hooks, Agent: runAgent, Home: home},
-		"servers": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Hooks: hooks, Agent: runAgent, Home: home},
-		"hooks":   {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Agent: runAgent, Home: home},
-		"agent":   {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks, Home: home},
-		"no home": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks, Agent: runAgent},
-		"relative home": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks,
-			Agent: runAgent, Home: &relative},
-		"no home roots": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks,
-			Agent: runAgent, Home: &rootless},
+			Servers: servers, Hooks: hooks, Home: home},
+		"servers":       {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Hooks: hooks, Home: home},
+		"hooks":         {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Home: home},
+		"no home":       {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks},
+		"relative home": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks, Home: &relative},
+		"no home roots": {Harness: repoconfig.AntigravityCLI, RuleMax: 24000, Servers: servers, Hooks: hooks, Home: &rootless},
 	} {
 		if err := rc.check(); err == nil {
 			t.Errorf("%s: the launch takes %+v", name, rc)
@@ -810,7 +686,6 @@ func TestALaunchRefusesARepoConfigItCannotFollow(t *testing.T) {
 		for list, dirs := range map[string]func(*launchHome) *[]string{
 			"roots":   func(h *launchHome) *[]string { return &h.Roots },
 			"plugins": func(h *launchHome) *[]string { return &h.Plugins },
-			"agents":  func(h *launchHome) *[]string { return &h.Agents },
 		} {
 			rc, bad := gated(), *home
 			*dirs(&bad) = append(slices.Clone(*dirs(&bad)), dir)

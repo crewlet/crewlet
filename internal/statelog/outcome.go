@@ -289,6 +289,12 @@ const (
 	// Never a node gate, which is decided from no rows.
 	ReasonOvertaken Reason = "overtaken"
 
+	// ReasonRowLost — the record builds on a row that a reanchor went on
+	// without ([Builder]): what created it was given up, by an operator who
+	// was asked, and this record was written before that. It is left out
+	// whole, on every node that stands in the generation.
+	ReasonRowLost Reason = "row_lost"
+
 	// ReasonLogFull — the log is at its byte ceiling and refuses
 	// appends rather than dropping records. An operator raises the
 	// ceiling or unblocks the trim. On a log that keeps a gate reserve
@@ -371,7 +377,7 @@ const (
 // is checked against this list ([TestEveryRefusalReasonIsInTheMetricsReference]).
 //
 // A RECORD A GATE DROPPED is refused under the gate that dropped it — evicted,
-// deleted, abandoned or overtaken — rather than under a generic word, because
+// deleted, abandoned, overtaken or its row lost — rather than under a generic word, because
 // the gate is what says why: which is why there is no `gated` here.
 func Reasons() []Reason {
 	return []Reason{
@@ -379,7 +385,7 @@ func Reasons() []Reason {
 		ReasonBelowFloor, ReasonFloorUnknown, ReasonUsageUnknown, ReasonDeleted,
 		ReasonAbandoned, ReasonOvertaken, ReasonLogFull, ReasonRecordTooLarge,
 		ReasonBrokerRefused, ReasonSkew, ReasonOpReused, ReasonLogTruncated,
-		ReasonWrongStream, ReasonSuperseded,
+		ReasonWrongStream, ReasonSuperseded, ReasonRowLost,
 	}
 }
 
@@ -427,9 +433,9 @@ func (r Reason) BlamesWriter() bool {
 }
 
 // FromGate reports whether r is a GATE's: a rule under which a record the
-// broker ACCEPTED applies on no node — evicted, deleted, abandoned or
-// overtaken, the reasons a `statelog_record_gated` line and the records-gated
-// counter carry. Every other reason refuses a write before or instead of an
+// broker ACCEPTED applies on no node — evicted, deleted, abandoned, overtaken
+// or its row lost, the reasons a `statelog_record_gated` line and the
+// records-gated counter carry. Every other reason refuses a write before or instead of an
 // append. evicted and deleted are ALSO refused before an append (this node's
 // own eviction, an object's marker read in the snapshot), and after one where
 // a lost answer found another operation's record, at which the gate holds this
@@ -440,7 +446,7 @@ func (r Reason) BlamesWriter() bool {
 // held by the same table ([TestOnlyAGateThatHoldsAWriterBlamesIt]).
 func (r Reason) FromGate() bool {
 	switch r {
-	case ReasonEvicted, ReasonDeleted, ReasonAbandoned, ReasonOvertaken:
+	case ReasonEvicted, ReasonDeleted, ReasonAbandoned, ReasonOvertaken, ReasonRowLost:
 		return true
 	}
 	return false

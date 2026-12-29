@@ -22,9 +22,7 @@ import {
 import { githubHost } from "~/test/codeHost.ts";
 
 const GITHUB: LinkHost = githubHost(["acme"]);
-const ONGITHUB: LinkedApp = { name: "GitHub", vendor: null, logo: '<svg id="GitHub"/>' };
-/** GitHub in a company that did not connect it. */
-const PUBLIC: LinkedApp = { name: "GitHub", vendor: "github" };
+const ONGITHUB: LinkedApp = { name: "GitHub", logo: '<svg id="GitHub"/>' };
 
 /** A module's code host whose people write its pages so, under its own address. */
 function moduleHost(
@@ -36,6 +34,7 @@ function moduleHost(
   const at = ([path, shown]: readonly [string, string]): LinkForm => ({
     address: `${url}/${path}`,
     shown,
+    change: path.includes("/changes/"),
   });
   return {
     url,
@@ -55,7 +54,7 @@ const FORGE = moduleHost(
     ["{repository}", "{repository}"],
   ],
 );
-const ONFORGE: LinkedApp = { name: "Forge", vendor: null, logo: '<svg id="Forge"/>' };
+const ONFORGE: LinkedApp = { name: "Forge", logo: '<svg id="Forge"/>' };
 
 /** One with owners and names, whose people write a change as no other host's do. */
 const DEPOT = moduleHost(
@@ -66,7 +65,7 @@ const DEPOT = moduleHost(
     ["{owner}/{name}", "{repository}"],
   ],
 );
-const ONDEPOT: LinkedApp = { name: "Depot", vendor: null, logo: '<svg id="Depot"/>' };
+const ONDEPOT: LinkedApp = { name: "Depot", logo: '<svg id="Depot"/>' };
 
 describe("which page an address is", () => {
   /** What a host draws an address as, and where that opens; null for none of its pages. */
@@ -168,8 +167,8 @@ describe("where a bare reference points", () => {
     });
   });
 
-  test("with no code host, a number reads as GitHub's, no other sign names a vendor, and nothing links", () => {
-    expect(referenceTarget("a/b", "#", "1", [])).toEqual({ app: PUBLIC, href: null });
+  test("with no code host, nothing written is a reference", () => {
+    expect(referenceTarget("a/b", "#", "1", [])).toBeNull();
     expect(referenceTarget("a/b", "!", "1", [])).toBeNull();
     expect(referenceTarget("a/b", "@", "b5362d2", [])).toBeNull();
   });
@@ -221,7 +220,7 @@ describe("where a repository points", () => {
       app: {
         title: "Acme Tracker",
         logo: "<svg/>",
-        forms: [{ address: "https://j.example.com/browse/{key}", shown: "{key}" }],
+        forms: [{ address: "https://j.example.com/browse/{key}", shown: "{key}", change: false }],
       },
     };
     expect(codeHostOwners([GITHUB, tracker, FORGE])).toEqual(new Set(["acme", "labs/web"]));

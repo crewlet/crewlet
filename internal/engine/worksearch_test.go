@@ -8,14 +8,13 @@ import (
 
 // A COMPANY THAT DOES NOT RUN WORKLET HAS NO WORK SEARCH, NOT AN EMPTY ONE.
 //
-// The lexical index is built under Worklet or Doclet, but a work search over a
-// vendor's tracker (or none) would search a corpus empty by construction and
-// read as "no item matches" rather than "no tracker here" (`unknown_query`),
-// the confusion the accessor's untyped nil prevents. The control is a company
-// on Worklet, which searches.
+// Every node builds one, but a work search over a vendor's tracker (or none)
+// would search nothing, or what the company left behind, and read as "no item
+// matches" rather than "no tracker here" (`unknown_query`), the confusion the
+// accessor's untyped nil prevents. The control is a company on Worklet, which
+// searches.
 //
-// Mutation: build the searcher whatever the tracker backend and the first
-// case holds one.
+// Mutation: hand the searcher out whatever the tracker backend.
 func TestACompanyWithoutWorkletHasNoWorkSearch(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -35,9 +34,6 @@ tracker:
 			if !e.NativeStarted() {
 				t.Fatal("the premise: this node met its company at boot and " +
 					"brought its native halves up")
-			}
-			if got := e.WorkSearch() != nil; got != tc.search {
-				t.Errorf("WorkSearch held = %v, want %v", got, tc.search)
 			}
 			if got := engine.WorkSearcher(e) != nil; got != tc.search {
 				t.Errorf("WorkSearcher held = %v, want %v — a tool seam over a "+

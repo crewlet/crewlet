@@ -2,7 +2,6 @@ package collect
 
 import (
 	"context"
-	"net/http"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/atlas"
@@ -58,10 +57,6 @@ type Input struct {
 
 	// Now is the instant the read is made at, which every claim is seen at.
 	Now time.Time
-
-	// HTTP overrides the vendor client's transport, for tests; nil is the
-	// vendor package's own.
-	HTTP *http.Client
 }
 
 // Read is what one source saw: every claim, in the integration's voice, the

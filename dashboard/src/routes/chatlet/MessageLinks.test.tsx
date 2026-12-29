@@ -15,6 +15,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import type { LinkHost } from "~/contract/integrations.ts";
 import { MAX_IN_FLIGHT_QUERIES } from "~/contract/wire.ts";
 import { SERVED } from "~/test/chatAccess.ts";
+import { markIn } from "~/test/codeHost.ts";
 import { settled } from "~/test/settle.ts";
 
 import { mountInFrame } from "./frameKit.tsx";
@@ -92,6 +93,7 @@ test("a pull request's preview carries the name and mark of its own code host", 
           {
             address: "https://forge.example.com/{owner}/{name}/changes/{number}",
             shown: "{repository}!{number}",
+            change: true,
           },
         ],
       },
@@ -100,10 +102,9 @@ test("a pull request's preview carries the name and mark of its own code host", 
   const drawn = (href: string, of = hosts) => {
     const { name, mark } = unfurlSource({ kind: "pull_request", href }, of);
     const { container } = render(<>{mark}</>);
-    const vendor = container.querySelector("[data-vendor]")?.getAttribute("data-vendor");
-    return [name, vendor ?? (container.querySelector("img") ? "logo" : "glyph")];
+    return [name, markIn(container) ?? "glyph"];
   };
-  expect(drawn("https://github.com/acme/web/pull/7")).toEqual(["GitHub", "github"]);
+  expect(drawn("https://github.com/acme/web/pull/7")).toEqual(["Pull request", "glyph"]);
   expect(drawn("https://forge.example.com/acme/web/changes/7")).toEqual(["Acme Forge", "logo"]);
   // BEFORE THE FRAME HAS READ THE COMPANY'S HOSTS, nobody's.
   expect(drawn("https://forge.example.com/acme/web/changes/7", [])).toEqual([

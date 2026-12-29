@@ -130,28 +130,21 @@ Keys accept snake_case (`read_only`) or the MCP camelCase (`readOnlyHint`). Over
 
 The **tool-name key** matches the server's raw name or the catalogue name with the entry's `tool_prefix` applied (for a wiki server with `tool_prefix: wiki_`, `save_page` **or** `wiki_save_page`; the raw name wins when both are present). A key matching neither (a tool the server does not list, or lists under another name) overrides nothing.
 
-The server's Tools tab on **Settings › MCP & tools** names the keys no started instance lists (`unlisted_annotations` in [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers)): every one of them, unless an entry's keys outgrow what a node's status row holds, when it names the first by sort and says how many more there may be (`unlisted_annotations_count`), and each instance's `tools_discovered` log line names the keys its own listing does not answer (`annotation_keys_unlisted`). Only the first is a mistake: a per-role child serves what its seat's credentials reach (`mcp-atlassian` lists no Confluence tool to a seat holding only a Jira credential), so a `confluence_*` key is right for one seat and absent from another's, while a key no instance lists is a misspelling or a tool the server no longer serves. Take names from the server's own listing, which its `tools_discovered` line carries.
+The server's Tools tab on **Settings › MCP & tools** names the keys no started instance lists (`unlisted_annotations` in [`GET /mcp-servers`](../reference/api-endpoints.md#get-mcp-servers)): every one of them, unless an entry's keys outgrow what a node's status row holds, when it names the first by sort and says how many more there may be (`unlisted_annotations_count`), and each instance's `tools_discovered` log line names the keys its own listing does not answer (`annotation_keys_unlisted`). Only the first is a mistake: a per-role child serves what its seat's credentials reach (a server for two products may list the second's only to a seat that holds a credential for it), so a key is right for one seat and absent from another's, while a key no instance lists is a misspelling or a tool the server no longer serves. Take names from the server's own listing, which its `tools_discovered` line carries.
 
 `tool_annotations` is declared the same way on every `mcp_servers` entry. A module's tools say what they do in the module's own file.
 
 ```yaml
 mcp_servers:
-  - name: atlassian          # one server for Jira and Confluence
-    shared: false
-    command: uvx
-    args: ["mcp-atlassian==0.23.1"]
-    tool_annotations:
-      jira_add_comment:       { read_only: false, open_world: true }
-      confluence_create_page: { read_only: false, open_world: true }
-  - name: github
+  - name: billing            # a server of the company's own
     transport: http
-    shared: false
-    url: "https://api.githubcopilot.com/mcp/"
+    url: "https://billing-mcp.example.com/mcp"
     tool_annotations:
-      create_pull_request: { destructive: true }
+      get_invoice:    { read_only: true }
+      refund_payment: { destructive: true, open_world: true }
 ```
 
-The official GitHub server and recent `mcp-atlassian` already annotate, so these overrides are usually unnecessary.
+Most vendors' own servers annotate their tools already, so these overrides are usually unnecessary.
 
 If a server under-annotates and no override is supplied: the delivery check counts every one of its tools, reads included, as a possible delivery; and every successful call to one counts as an [act](#did-this-turn-act-outside-the-engine), so a turn nobody asked for that only read through them cannot end as `no_action`, and one that broke after only such reads is given up rather than redelivered.
 

@@ -2,7 +2,6 @@ package notify
 
 import (
 	"hash/fnv"
-	"maps"
 	"strings"
 )
 
@@ -88,10 +87,6 @@ func NewPhrases(overrides map[string][]string) Phrases {
 	}
 	return Phrases{pools: pools}
 }
-
-// Pools exposes a copy, for the operator surface that shows what a company
-// will say.
-func (p Phrases) Pools() map[string][]string { return maps.Clone(p.pools) }
 
 // Pick chooses a phase's line for a session rotation steps in.
 //

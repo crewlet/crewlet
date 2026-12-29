@@ -37,6 +37,7 @@ import type {
   AtlasWord,
   AtlasWorkAnswer,
 } from "~/contract/atlas.ts";
+import type { LinkHostsAnswer } from "~/contract/integrations.ts";
 import type { WorkSummary } from "~/protocol/index.ts";
 
 export const SEEN = "2026-11-11T09:00:00Z";
@@ -122,8 +123,7 @@ export function read(over: Partial<AtlasRead> = {}): AtlasRead {
       { source: "integrations", complete: true },
     ],
     withheld: 0,
-    vendor_titles: {},
-    source_titles: {},
+    connections: {},
     ...over,
   };
 }
@@ -134,6 +134,8 @@ export interface AtlasFixture {
   edges: AtlasMapEdge[];
   /** The activity answers as a count the engine cut at its bytes. */
   activityCut?: boolean;
+  /** The connected modules' apps, which `link_hosts` answers. */
+  apps?: LinkHostsAnswer["apps"];
 }
 
 /** The map answer for a fixture, every group open unless named closed. */

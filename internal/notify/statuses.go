@@ -2,7 +2,6 @@ package notify
 
 import (
 	"context"
-	"slices"
 )
 
 // Statuses is the indicator driver of each chat this node runs, addressed as
@@ -151,21 +150,6 @@ func (s *Statuses) ClearFor(ctx context.Context, handle string) {
 	for _, d := range s.drivers {
 		d.ClearFor(ctx, handle)
 	}
-}
-
-// Backends names the chat surfaces with a live driver, sorted.
-func (s *Statuses) Backends() []string {
-	if s == nil {
-		return nil
-	}
-	out := make([]string, 0, len(s.drivers))
-	for _, d := range s.drivers {
-		if name := d.Backend(); name != "" {
-			out = append(out, name)
-		}
-	}
-	slices.Sort(out)
-	return out
 }
 
 // Stop takes every live indicator down.
