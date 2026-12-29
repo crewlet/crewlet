@@ -7,11 +7,12 @@
 //
 // AN EMAIL THAT CAME for it. The turn gets the reading copy whole and as the check read it,
 // in the engine's fence, and before it what the engine knows: who wrote and what proves it,
-// whom the turn works for and what they may get, until when they wait for an answer, and
-// where the company's people open the email as it came. Of an email that goes on in a thread
-// only that one is given, since its conversation goes on as well. One from a system that the
-// company listed has the job on top that the company gave the agent for it: that is the
-// company's word, and the email below it is nobody's order.
+// whether nothing shows that they sent it here, whom the turn works for and what they may get,
+// until when they wait for an answer, and where the company's people open the email as it
+// came. Of an email that goes on in a thread only that one is given, since its conversation
+// goes on as well. One from a system that the company listed has the job on top that the
+// company gave the agent for it: that is the company's word, and the email below it is nobody's
+// order.
 //
 // AN EMAIL OF ITS OWN that needs it once more ([Told]): the check wants other words, or it
 // will not leave or did not arrive. The reason is one of a closed list and said in the
@@ -100,6 +101,9 @@ type Request struct {
 	Proof   string    `json:"proof,omitempty"`
 	// Doubt is why an outsider with a colleague's address is one ([email.Party.Doubt]).
 	Doubt email.Doubt `json:"doubt,omitempty"`
+	// Stray is one that came of which nothing shows that its writer sent it to the company
+	// ([email.Message.Stray]). It can be answered until AnswerBy, which nobody was promised.
+	Stray bool `json:"stray,omitempty"`
 	// For is whom an email of the agent's was written for that answers none ([email.Message.For]).
 	For *types.WorkingFor `json:"for,omitempty"`
 	// Account is that of the person whom the turn works for, as the wake was asked for. By the
@@ -161,7 +165,7 @@ func Of(m email.Message, text, original string) Request {
 		// nobody sent an original.
 		r.Name, r.Proof, r.Doubt, r.Original = "", "", "", ""
 	} else {
-		r.State = email.StateAccepted
+		r.State, r.Stray = email.StateAccepted, m.Stray
 	}
 	return r
 }

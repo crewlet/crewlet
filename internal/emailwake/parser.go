@@ -37,6 +37,7 @@ const (
 	accountField  = "email_account"
 	proofField    = "email_proof"
 	doubtField    = "email_doubt"
+	strayField    = "email_stray"
 	originalField = "email_original"
 	taskField     = "email_task"
 	unreadField   = "email_unread"
@@ -173,6 +174,9 @@ func (r Request) metadata() map[string]string {
 	if r.Answer {
 		out[answerField] = "true"
 	}
+	if r.Stray {
+		out[strayField] = "true"
+	}
 	if r.Unread {
 		out[unreadField] = "true"
 	}
@@ -222,9 +226,10 @@ func AboutOf(n *types.ExternalNotification) (About, bool) {
 
 // Stands is whether a turn is still to start for the wake, m being the email as the book has
 // it now. There is none for an email whose writer has got the fixed sentence, which nothing
-// goes after, or has waited so long that it is what they get next. There is none for one of a
-// site that a run took while it signed up there, or that the company lists no more. And there is
-// none for one whose other words were written meanwhile or are wanted no longer.
+// goes after, or has waited so long that it is what they get next, nor for a stray whose day is over
+// as well. There is none for one of a site that a run took while it signed up there, or that the
+// company lists no more. And there is none for one whose other words were written meanwhile or are
+// wanted no longer.
 //
 // The rows that m was read from can be a moment behind the wake. They count fewer rewrites
 // then, and the turn starts: one that was thrown away here would be told nobody again.
@@ -232,5 +237,5 @@ func (a About) Stands(m email.Message) bool {
 	if a.State == email.StateRewrite {
 		return m.Rewrites < a.Rewrites || m.Rewrites == a.Rewrites && m.State == a.State
 	}
-	return !m.Late && !slices.Contains([]string{book.ReasonSentence, book.ReasonTaken, book.ReasonUnlisted}, m.Reason)
+	return !m.Late && !slices.Contains([]string{book.ReasonSentence, book.ReasonStray, book.ReasonTaken, book.ReasonUnlisted}, m.Reason)
 }

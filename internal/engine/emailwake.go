@@ -370,8 +370,8 @@ func (u *emailUnread) awaited(id uuid.UUID, now time.Time) bool {
 // dropped where a turn has worked it.
 func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Message) error {
 	if m.Late {
-		// WHOEVER WROTE HAS WAITED A DAY, so nobody is woken any more. They get the fixed
-		// sentence, which the book writes as it closes this one.
+		// WHOEVER WROTE HAS WAITED A DAY, so nobody is woken any more. The book closes this one, and
+		// writes the fixed sentence for them as it does, unless it is a stray.
 		return book.End(ctx, m.ID, "", email.Outcome{State: email.StateClosed})
 	}
 	told := email.Outcome{State: m.State}
