@@ -128,7 +128,6 @@ const (
 	askedMail    asked = "mail"
 	askedRcpt    asked = "rcpt"
 	askedMessage asked = "message" // the text comes next, as a stream
-	askedUnheard asked = "unheard" // which is told and not asked, and has an empty answer
 	// notWaiting is no question: nobody waits for the answer to the last one any more.
 	notWaiting asked = "not_waiting"
 )

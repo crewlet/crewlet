@@ -281,7 +281,3 @@ func (t *Talk) Message(ctx context.Context, _ smtptalk.Envelope, message io.Read
 	defer t.place.waits(t.HangUp)
 	return t.say(t.message(ctx, message))
 }
-
-// Unheard says that the client did not hear the last answer. There is nothing to take
-// back: what is in the book stays there, and whoever brings the message again hears it.
-func (t *Talk) Unheard(context.Context) {}
