@@ -919,8 +919,17 @@ const PlacementRetry = 250 * time.Millisecond
 // JSClusterNoPeersErrF).
 const errCodeNoPeers jetstream.ErrorCode = 10005
 
-// Unplaceable reports the transient "the cluster is still forming" error, and
-// it is the ONLY one worth waiting out.
+// errCodeNoConsumerPeers is what the broker says instead of a CONSUMER that it
+// can place nowhere: "insufficient resources" (server/jetstream_cluster.go,
+// createGroupForConsumer). A stream that asks for more copies than it has
+// servers has too few for a consumer's: so it is once a server is gone for
+// good, until the fleet has the stream ask for as many as are left
+// (internal/engine, fleetSettingsDuty.fits).
+const errCodeNoConsumerPeers jetstream.ErrorCode = 10023
+
+// Unplaceable reports the transient "the cluster is still forming" error, in
+// the broker's words for a stream or in those for a consumer, and it is the
+// ONLY one worth waiting out.
 //
 // Every other create failure clears by nobody waiting; retrying would turn a
 // configuration mistake into a two-minute hang. A STORAGE CLAUSE INSIDE THIS
@@ -932,7 +941,7 @@ const errCodeNoPeers jetstream.ErrorCode = 10005
 // budget runs out rather than at once.
 func Unplaceable(err error) bool {
 	apiErr, ok := apiError(err)
-	return ok && apiErr.ErrorCode == errCodeNoPeers
+	return ok && (apiErr.ErrorCode == errCodeNoPeers || apiErr.ErrorCode == errCodeNoConsumerPeers)
 }
 
 // ConsumerClosing reports a consumer create answered "consumer does not exist":
@@ -1014,20 +1023,28 @@ func NoApplicableLimitDetail(replicas int) string {
 		"operator's", replicas, replicas)
 }
 
-// ConsumerLimitCause is the clause a caller attaches to a consumer's create the
-// broker refused because stream holds as many as it may, and "" for any other
-// error. IT NAMES THE SERVER'S OWN DEFAULT, which nobody on that cluster may
+// ConsumerRefusal is the clause a caller attaches to a consumer's create that
+// the broker refused for want of what somebody can give it, and "" for any
+// other error: stream holds as many consumers as it may, or has too few
+// servers for one more ([errCodeNoConsumerPeers]).
+//
+// THE FIRST NAMES THE SERVER'S OWN DEFAULT, which nobody on that cluster may
 // have set: from v2.15.0 on nats-server holds a stream to 1,000 where neither
 // the stream nor the account states a limit, and an unlimited one counts as
 // none stated (server/consumer.go). No client can read it.
-func ConsumerLimitCause(stream string, err error) string {
-	if apiErr, ok := apiError(err); !ok || apiErr.ErrorCode != errCodeMaxConsumers {
-		return ""
+func ConsumerRefusal(stream string, err error) string {
+	apiErr, ok := apiError(err)
+	switch {
+	case ok && apiErr.ErrorCode == errCodeMaxConsumers:
+		return fmt.Sprintf(" — %s holds as many consumers as its server or the account allows, fewer than "+
+			"this company needs: set jetstream { limits { default_max_consumers: -1 } } in the "+
+			"configuration of every server stream.url reaches (unset, nats-server allows 1000), and "+
+			"leave the account's max_consumers unlimited. An embedded broker never answers this", stream)
+	case ok && apiErr.ErrorCode == errCodeNoConsumerPeers:
+		return fmt.Sprintf(" — %s asks for more copies than servers that run keep it, and a new reader of "+
+			"it needs as many: start the broker's servers that are away, or add one", stream)
 	}
-	return fmt.Sprintf(" — %s holds as many consumers as its server or the account allows, fewer than "+
-		"this company needs: set jetstream { limits { default_max_consumers: -1 } } in the "+
-		"configuration of every server stream.url reaches (unset, nats-server allows 1000), and "+
-		"leave the account's max_consumers unlimited. An embedded broker never answers this", stream)
+	return ""
 }
 
 // OutOfCapacity reports a create the broker refused because the byte ceiling
@@ -1037,11 +1054,10 @@ func ConsumerLimitCause(stream string, err error) string {
 // bucket BEING a stream) both meet it. PLACEMENT is deliberately not one of
 // these codes: [errCodeNoPeers]'s storage clause covers the group's CURRENT
 // members and disks this node cannot read, so read as terminal it would
-// refuse a boot where nothing is wrong. It stays [Unplaceable].
-// `insufficient resources` (10023) is excluded the other way: the server
-// answers a publish, catch-up or consumer placement with it, never a stream
-// create. Like Unplaceable it is TERMINAL, and a caller must not read back
-// afterwards: nothing was placed.
+// refuse a boot where nothing is wrong. It stays [Unplaceable], and so does a
+// consumer's ([errCodeNoConsumerPeers]), whose words name resources and mean
+// servers. This one is TERMINAL, and a caller must not read back afterwards:
+// nothing was placed.
 func OutOfCapacity(err error) bool {
 	apiErr, ok := apiError(err)
 	if !ok {
