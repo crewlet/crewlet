@@ -894,7 +894,8 @@ func (t *arriving) why(r Row) string {
 // or a notice that an email of ours did not arrive. The last two are kept without a word of
 // theirs, so nobody can be shown one. A LINE IS A ROW OF ITS OWN, beside what a model has said
 // about the same email before, which nobody makes the book forget by bringing it another way.
-// After too many in a day nothing is kept: whoever brought it hears the same.
+// After too many in a day nothing is kept: whoever brought it hears the same. But a notice that took back a copy
+// always is, or it would take back another one when it is brought once more.
 func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
 	for _, agent := range t.agents {
 		if _, known := t.known[agent]; known {
@@ -910,7 +911,7 @@ func (t *arriving) line(to email.State, reason string) (email.Standing, error) {
 		if err != nil {
 			return email.Standing{}, err
 		}
-		if kept {
+		if _, tookBack := t.from[t.about[agent].ID]; kept || tookBack {
 			if err := t.step(&r, to); err != nil {
 				return email.Standing{}, err
 			}
