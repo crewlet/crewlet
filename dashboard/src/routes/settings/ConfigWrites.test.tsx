@@ -122,7 +122,10 @@ const request = (c: EngineCall) => `${c.method} ${c.path.replace(/^.*?\/config/,
  * field is gone to. In a low window it is out of sight. Mutation: only mark it.
  */
 async function sendsNothingYet(ask: HTMLElement, name: string) {
-  await press(within(ask).getByRole("button", { name }));
+  const button = within(ask).getByRole("button", { name });
+  // The dialog opens on its one field; whoever presses a button is at that button.
+  button.focus();
+  await press(button);
   expect(within(ask).getByText(/Say why, in one line/)).toBeTruthy();
   expect(ask.querySelector(".modal-outcome")!.textContent).toMatch(/^Nothing was saved/);
   const summary = within(ask).getByLabelText("Summary");

@@ -22,6 +22,7 @@ import { ConfirmModal, Modal, type ConfirmModalProps, type ModalProps } from "./
 import { WriteButton } from "./WriteButton.tsx";
 import type { Act } from "~/lib/useAct.ts";
 import { laidOut } from "~/test/laidOut.ts";
+import { eventually } from "~/test/settle.ts";
 
 let root: Root | null = null;
 
@@ -263,7 +264,7 @@ test.each(FORMS)(
     field.focus();
     flushSync(() => root!.render(form()));
     expect(seenAt(field)).not.toBe(field);
-    await expect.poll(() => seenAt(field)).toBe(field);
+    await eventually(() => expect(seenAt(field)).toBe(field));
   },
 );
 

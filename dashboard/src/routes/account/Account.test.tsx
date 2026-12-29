@@ -430,7 +430,7 @@ describe("changing the password", () => {
 
   // Mutation: only mark the field, which may stand out of sight of the button.
   test("a confirmation that differs posts nothing, says so on the foot, and is gone to", async () => {
-    const engineIs = engine();
+    const engineIs = engine({ credentials: PASSWORD_ONLY });
     mount();
     await fill(
       "the old long passphrase",

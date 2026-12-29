@@ -7,6 +7,7 @@ import { page, userEvent } from "vitest/browser";
 import type { EmailStatusAnswer } from "~/contract/email.ts";
 import { REDACTED } from "~/lib/format.ts";
 import { modelEntry } from "~/routes/settings/models/fixtures.ts";
+import { laidOut } from "~/test/laidOut.ts";
 import { ellipsed, overflowing } from "~/test/layout.tsx";
 import { engineAnswer, mountSettings, stubEngine } from "~/test/settingsScreen.tsx";
 import { Integrations } from "../Directory.tsx";
@@ -184,6 +185,8 @@ async function refuse([name, status, typed, press]: Press) {
   }
   fireEvent.click(within(foot).getByRole("button", { name: press }));
   const said = (await within(dialog).findByText(WHY)).closest(".crewlet-callout")!;
+  // THE SHEET MAY STILL BE COMING IN, and nothing in it stands where it will.
+  await laidOut();
   return { body, foot, said };
 }
 

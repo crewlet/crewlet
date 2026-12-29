@@ -21,7 +21,7 @@ import {
   testServer,
 } from "../api.ts";
 import type { McpData } from "../data.ts";
-import { LINEAR_APPROVAL, LINEAR_DETAIL, mcpData } from "../fixtures.ts";
+import { LINEAR_APPROVAL, LINEAR_DETAIL, LINEAR_OAUTH, mcpData, withOAuth } from "../fixtures.ts";
 import { FAILURE } from "../words.ts";
 import { useFlow } from "../parts.tsx";
 import { Flows } from "./Flows.tsx";
@@ -366,7 +366,10 @@ test.each([
     says: CHANGED,
   },
 ])("a refused $flow says why on its dialog's foot", async ({ flow, press, refuse, says }) => {
-  mountAt(`#/settings/mcp-tools?flow=${flow}&server=linear`);
+  mountAt(
+    `#/settings/mcp-tools?flow=${flow}&server=linear`,
+    withOAuth(mcpData("admin"), "linear", LINEAR_OAUTH),
+  );
   await settle();
   refuse();
   for (const clear of screen.queryAllByRole("checkbox", { name: /^Clear its settings/ })) {
