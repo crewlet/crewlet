@@ -2,7 +2,7 @@
  * What a credential check found, for every form with a Test control. One
  * renderer, so every vendor's answer reads the same way.
  */
-import { Callout, DescriptionList, Disclosure, StatusDot } from "@crewlethq/ui";
+import { ButtonLink, Callout, DescriptionList, Disclosure, StatusDot } from "@crewlethq/ui";
 import type { SetupVerdict, VerifyOutcome } from "~/protocol/index.ts";
 import { marked } from "~/ui/Problems.tsx";
 
@@ -24,7 +24,14 @@ const VERDICT_TONE: Record<VerifyOutcome, "success" | "danger" | "warning" | "ne
  * opened to be read is one that goes unread. What a program or a network said,
  * word for word, does ([WordForWord]): the answer already says what it comes to.
  */
-export function VerdictResult({ verdict }: { verdict: SetupVerdict }) {
+export function VerdictResult({
+  verdict,
+  app,
+}: {
+  verdict: SetupVerdict;
+  /** The app's own name, for the button that goes there. */
+  app: string;
+}) {
   const facts = verdict.facts ?? [];
   const warnings = verdict.warnings ?? [];
   return (
@@ -46,6 +53,10 @@ export function VerdictResult({ verdict }: { verdict: SetupVerdict }) {
               key={i}
               variant={verdict.outcome === "refused" ? "danger" : "warning"}
               title={w.title ? marked(w.title, "inherit") : undefined}
+              // THE FORM KEEPS ITS ONE PRIMARY, Connect or Save, right below.
+              action={
+                w.action_url && <FixAtVendor app={app} href={w.action_url} variant="secondary" />
+              }
               live="polite"
             >
               <span className="int-verdict-action">{marked(w.action, "inherit")}</span>
@@ -55,6 +66,26 @@ export function VerdictResult({ verdict }: { verdict: SetupVerdict }) {
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * A fix that is made at the vendor, at the address of it: a finding's and a Test's
+ * alike. THE BUTTON SAYS THE FIX, where it leads being half of what there is to do.
+ */
+export function FixAtVendor({
+  app,
+  href,
+  variant,
+}: {
+  app: string;
+  href: string;
+  variant: "primary" | "secondary";
+}) {
+  return (
+    <ButtonLink size="small" variant={variant} external href={href}>
+      Fix on {app}
+    </ButtonLink>
   );
 }
 

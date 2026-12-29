@@ -94,6 +94,12 @@ type Voids interface {
 	// they dropped wrote no ledger row, and a resolution that asked only
 	// the domain reported it as a ledger contract violation.
 	Voided(gen uint32, seq uint64, nodeGate bool) (Reason, bool)
+
+	// MayLeaveOut reports whether this node's applier leaves out a record
+	// stamped with generation gen where what it builds on was given up
+	// ([ReasonRowLost]). THE LEDGER SAYS WHETHER IT DID: the rows can hold
+	// what was missing again by the time anybody asks.
+	MayLeaveOut(gen uint32) bool
 }
 
 // Identity is whether this node's positions are sequences on the stream the
@@ -1234,8 +1240,8 @@ func (p *Publisher) stored(ctx context.Context, held, at Position, landed landin
 //
 // PENDING only where the record is THIS operation's AND every node will apply
 // it ([OutcomePending]): this call's own append (fence 0 just cleared it), this
-// node's earlier copy, or another node's copy whose writer still stands there
-// ([Publisher.copyStands]); an evicted writer's copy applies nowhere. Anything
+// node's earlier copy, or another's whose writer still stands there
+// ([Publisher.copyStands]). One from before a loss may be left out. Anything
 // else is UNKNOWN WITH NO POSITION ([Result.Position]), and the same op id
 // retried meets the copy's writer's gate once this node has applied that far.
 // A caller that stopped waiting is not read for: its own append is pending,
@@ -1256,7 +1262,7 @@ func (p *Publisher) unresolved(ctx context.Context, req Request, at Position,
 		return unknown
 	}
 	pending.Collapsed = !bytes.Equal(body, payload)
-	if env.Writer == p.nodeID {
+	if env.Writer == p.nodeID && !p.voids.MayLeaveOut(env.Gen) {
 		return pending
 	}
 	stands, why, err := p.copyStands(ctx, req, at, env, body)
@@ -1302,6 +1308,9 @@ func (p *Publisher) copyStands(ctx context.Context, req Request, at Position,
 	}
 	if gated {
 		return false, fmt.Sprintf("this node's rows hold the copy under the %s gate", reason), nil
+	}
+	if p.voids.MayLeaveOut(env.Gen) {
+		return false, "a reanchor gave records up since the copy was written, and it is left out where it builds on one", nil
 	}
 	if !evictions(p.domain) {
 		return true, "", nil
@@ -1448,6 +1457,18 @@ func (p *Publisher) resolve(ctx context.Context, req Request, at Position, lande
 	reason, gated, err := p.voided(ctx, req, at, ours, writer, gen, body)
 	if err != nil {
 		return unread(err)
+	}
+	if !gated && ours && p.voids.MayLeaveOut(gen) {
+		// PASSED, UNDER NO GATE, AND NO ROW IN THE LEDGER: it was left out for
+		// what it builds on. Without a ledger that can answer nobody knows.
+		vouched, vouchErr := p.vouches(ctx, req)
+		if vouchErr != nil {
+			return unread(vouchErr)
+		}
+		if !vouched || p.domain.OpsTable() == "" {
+			return Result{Outcome: OutcomeUnknown, OpID: req.OpID, Unvouched: !vouched, Waited: true}, nil
+		}
+		reason, gated = ReasonRowLost, true
 	}
 	if gated && !ours {
 		// THE GATE HOLDS THIS NODE AT ANOTHER OPERATION'S RECORD, so a refusal

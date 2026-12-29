@@ -618,6 +618,7 @@ func (w *testWaiter) Truncated() error      { return nil }
 
 // Voided voids nothing: no generation is ever abandoned here.
 func (w *testWaiter) Voided(uint32, uint64, bool) (statelog.Reason, bool) { return "", false }
+func (w *testWaiter) MayLeaveOut(uint32) bool                             { return false }
 
 func (w *testWaiter) WaitReached(ctx context.Context, p statelog.Position) error {
 	for {

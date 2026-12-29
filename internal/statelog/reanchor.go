@@ -1351,6 +1351,15 @@ func (in ReanchorInputs) beginning() *GoneRecords {
 	return &GoneRecords{From: 1, To: in.FirstSeq - 1}
 }
 
+// WithoutBeginning is the records that a trim took off a log built again before these rows could read them: a reanchor
+// goes on without what they wrote, and asks for the force flag only as it is confirmed ([ReanchorInputs.lostBeginning]).
+func (in ReanchorInputs) WithoutBeginning() *GoneRecords {
+	if which, _, err := in.Case(); err != nil || which != ReanchorRecreated || !in.ClaimsIdentity {
+		return nil //nolint:nilerr // Case's refusal is reported by Case
+	}
+	return in.beginning()
+}
+
 // Discarding is the refusal a reanchor of these facts makes unless the operator
 // accepts discarding what it names ([ReanchorGuard.Discard]), and nil when it
 // discards nothing: the restored case over a log holding records these rows do
@@ -2433,7 +2442,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 	// moved leaves nothing committed: the broker never moves a consumer's
 	// start itself, and one left at the old checkpoint on a rebuilt stream
 	// starts past every record the applier waits for.
-	if err := d.Consumer.Reset(post, plan.Cursor); err != nil {
+	if err = d.Consumer.Reset(post, plan.Cursor); err != nil {
 		return ReanchorPlan{}, stoppedReanchor(err, "this node's %s consumer "+
 			"couldn't be moved to sequence %d of the adopted stream. Nothing is "+
 			"committed, so re-running the reanchor repeats it", d.Domain.Name(),
@@ -2468,6 +2477,14 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		placed.NewestAt = AppliedInstant(in.RemovedAt)
 	}
 
+	past := uint64(0) // of a deleted log, all of it
+	if plan.Case != ReanchorRecreated {
+		if past, err = d.leftOutPast(post, t, in, plan.Cursor, lacked); err != nil {
+			return ReanchorPlan{}, stoppedReanchor(err, "what this node's rows left out couldn't be held against %s. Nothing "+
+				"is committed, so re-running the reanchor repeats it", spec.Name)
+		}
+	}
+
 	// THE ONE CHECKPOINT, and with it who is evicted. A log built again is read from its
 	// beginning, so of the deleted one's only those this record carries stay, each from the
 	// record on: a log deleted again before the applier comes to it would lose them. Where
@@ -2496,7 +2513,7 @@ func Reanchor(ctx context.Context, d ReanchorDeps, in ReanchorInputs,
 		}
 		row := reanchorRow{from: plan.From, staleAfter: plan.StaleAfter, takenOver: takenOver, held: sayRows[0].Held,
 			lacked: lacked, missed: missed}
-		if err := t.reanchorCursor(post, tx, placed, row, plan.keeps(), d.Now()); err != nil {
+		if err := t.reanchorCursor(post, tx, placed, row, plan.keeps(), past, d.Now()); err != nil {
 			return err
 		}
 		return t.endReanchors(post, tx, before)

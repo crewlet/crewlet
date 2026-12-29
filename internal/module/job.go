@@ -311,7 +311,7 @@ func (t Template) open(values Values) (string, error) {
 func (t Template) placed(as func(place string) string) Template {
 	out := Template{text: t.text, parts: slices.Clone(t.parts)}
 	for i, p := range out.parts {
-		if slices.Contains([]string{placeOwner, placeName, placeRepository, placeNumber, placeCommit, placeKey, placeSpace, placeID}, p.place) {
+		if slices.Contains([]string{placeOwner, placeName, placeRepository, placeNumber, placeCommit, placeKey, placeSpace, placeID, placeRoom, placeMessage}, p.place) {
 			out.parts[i] = part{words: as(p.place)}
 		}
 	}

@@ -1212,6 +1212,16 @@ If nobody can tell which nodes run, because coordination can't be read, the ques
 
 Records written to a restored log since are another matter. Where this node's rows hold what the restore took and a running node's hold those, no way keeps both, and `-discard` gives up the records that the verb has named. It never gives up more: if that node writes another one before the reanchor's own record lands, the verb commits nothing and names the new one. So stop that node first, as the question says, or each record it writes stops the verb again.
 
+#### What goes with a decided loss
+
+Once you've given records up, later ones that build on them can still be on the log. If the creation of a chat room is lost, a message to that room has no place to go. So every node leaves such a record out, the same one on each, and goes on with the rest. Nobody has to do anything for the log to go on. This holds for chat rooms, Doclet's pages, Worklet's tasks and Gitlet's repositories.
+
+What takes something away counts all the same: a purge or an erasure that the log still holds applies whether or not its object is there. One among the records you gave up is lost like the rest, so look whether something that was removed is back. On the identity log that can be the removal or the suspension of a person, a token's withdrawal, or a permission taken away. The command says so before you confirm, as it does of later records on the other logs: also where the log was built again and lost its first records, which it asks `-force` for only afterwards. Go through who lost access lately, and take it away again.
+
+`crewlet retention status` says how many records a node left out, by the generation that was opened after they were written, and names the newest. A database put back from a backup says the same once it has caught up. **Settings › Backups & retention** says it under the log's checks. Each one also raises [`records_gated`](../reference/alarms.md) and leaves a `statelog_record_gated` line with the `gate` `row_lost`. To repair what is missing, make the room, page, task or repository again. What was written to the lost one doesn't come back with it. A task that waits on a lost one goes on waiting until somebody takes the wait out.
+
+A write that fails as `row_lost` was on its way while the loss was decided. Make its object again first, then send it under a fresh operation id.
+
 #### After this node's database was replaced
 
 If this node's replicated database was lost, or replaced by an older copy, its rows can be from before a reanchor of a log. While another data node still serves the log, there is nothing to do here: this node takes that one's rows. Nor is there where this node still has a [snapshot](#snapshots) of its own from the generation that is open, and the log still holds what it wrote since: it takes its rows from there, and the log brings the rest. What follows is for when neither is left.
