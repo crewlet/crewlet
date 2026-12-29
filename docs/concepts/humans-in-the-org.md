@@ -358,7 +358,7 @@ A seat's kind is its `kind:` in the company document. Making a person's seat an 
 
 ## Identity Resolution (party registry)
 
-`notify.Registry` answers "who is this?" for one epoch of the company. It indexes every **party**, agent and human seats alike, and resolves one by handle (`ByHandle`), email (`ByEmail`: a plus tag naming a handle wins, otherwise the seat whose declared address, `${VAR}` resolved, compares equal lower-cased with any plus tag dropped), or an external ID on a surface (`ByExternalID`). Each `Party` carries a `Human` flag, which the notification spine reads to skip a human recipient rather than wake it.
+`notify.Registry` answers "who is this?" for one epoch of the company. It indexes every **party**, agent and human seats alike, and resolves one by handle (`ByHandle`) or by an external ID on a surface (`ByExternalID`). A seat's `email` finds nobody. Each `Party` carries a `Human` flag, which the notification spine reads to skip a human recipient rather than wake it.
 
 The seat indexes never change: every published company (a boot's and every apply's) builds a new registry rather than editing the one a running turn may be reading. A registry left behind answers "nobody matches" for a seat added this morning, the same answer a stranger gets, so nothing fails and nothing is logged. See [What follows a published company](configuration.md#what-follows-a-published-company).
 

@@ -16,26 +16,29 @@ import { useViewer } from "~/lib/viewer.ts";
 
 /**
  * Each job as its row: the setting's key, what it is called there and in a
- * sentence, and what a change leaves alone.
+ * sentence, what a change leaves alone, and what None does.
  */
 const JOBS = {
   tracker: {
     key: "tracker.backend",
     label: "Work tracker",
     as: "work tracker",
-    hint: "Tasks already filed stay where they are. A move to an app counts at once. Worklet starts once each node restarts, so keep the app connected until then.",
+    hint: "Tasks already filed stay where they are. The change counts at once.",
+    none: "Your company keeps no tasks",
   },
   knowledge: {
     key: "knowledge.backend",
     label: "Knowledge base",
     as: "knowledge base",
-    hint: "Pages already written stay where they are. A move to an app counts at once. Doclet starts once each node restarts, so keep the app connected until then.",
+    hint: "Pages already written stay where they are. The change counts at once.",
+    none: "Your company keeps no pages",
   },
   chat: {
     key: "chat.backend",
     label: "Company chat",
     as: "chat",
-    hint: "Conversations stay where they are. A move to an app counts at once. Chatlet starts once each node restarts, so keep the app connected until then.",
+    hint: "Conversations stay where they are. The change counts at once.",
+    none: "Your company has no chat",
   },
 } as const;
 
@@ -56,7 +59,7 @@ function useJobRows() {
 /** Which app does a job for the company, as a row of a page's own settings. */
 export function JobSetting({ job, area }: { job: Job; area: string }) {
   const { admin, rowOf, refetch } = useJobRows();
-  const { key, label, hint } = JOBS[job];
+  const { key, label, hint, none } = JOBS[job];
   const row = rowOf(job);
   if (!row) {
     return (
@@ -73,6 +76,8 @@ export function JobSetting({ job, area }: { job: Job; area: string }) {
       reread="Reload to see the settings as they are now."
       onApplied={refetch}
       hint={hint}
+      applied="It counts from now on."
+      choiceHints={{ none }}
     />
   );
 }

@@ -321,7 +321,7 @@ func registry(t *testing.T, handles ...string) *notify.Registry {
 		})
 	}
 	o.Normalize()
-	return notify.NewRegistry(o, nil)
+	return notify.NewRegistry(o)
 }
 
 // route runs one committed record through BOTH halves — the feed's translator

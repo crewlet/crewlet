@@ -18,8 +18,8 @@ import (
 // writes and the scratch-repository holds, all over the router's one code seam
 // so a node serving a seat's reads serves its writes on the same terms — or
 // the zero value, serving none, where [OperatorCode] answers none. That is the
-// answer Gitlet's REST reads and [Engine.halvesAtStart] get, so a seat's tools
-// and a person's `/gitlet/` reads are offered alike: none for a company hosting
+// answer Gitlet's REST reads get, so a seat's tools and a person's
+// `/gitlet/` reads are offered alike: none for a company hosting
 // no code, or one that turned Gitlet on until this node restarts into it; still
 // the tools for one that turned it off, until that restart. A node with no copy
 // of the code log and no `gitlet` role reaches both through its router.

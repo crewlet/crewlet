@@ -50,7 +50,7 @@ func TestASuspensionWithdrawsContactIdentitiesWithinOneApply(t *testing.T) {
 	}
 
 	// THE CONTROL: the org view alone still routes to them.
-	chartOnly := notify.NewRegistry(rig.company.Org, nil)
+	chartOnly := notify.NewRegistry(rig.company.Org)
 	chartOnly.ReconcileHumanContacts(rig.company.Org, rig.engine.resolver().LookupOK,
 		notify.Standing{})
 	if p, ok := chartOnly.ByExternalID("desk", founderAccount); !ok || p.Handle != founderSeat {
@@ -148,7 +148,7 @@ func TestAnEngineHandedNoDirectoryIsChartOnly(t *testing.T) {
 	if reg.Standing().Consulted() {
 		t.Error("an engine with no directory built its registry from a reading")
 	}
-	chartOnly := notify.NewRegistry(company.Org, nil)
+	chartOnly := notify.NewRegistry(company.Org)
 	chartOnly.ReconcileHumanContacts(company.Org, e.resolver().LookupOK, notify.Standing{})
 	for _, id := range []string{founderAccount, colleagueAccount} {
 		want, _ := chartOnly.ByExternalID("desk", id)
