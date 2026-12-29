@@ -9,6 +9,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/store"
 	"github.com/crewlet/crewlet/internal/words"
 )
 
@@ -45,11 +46,51 @@ func (r reanchorRow) over(seq uint64) bool { return r.end > 0 && seq >= r.end }
 // overtakes is whether r made a record of generation gen at seq void by where it lies: past its generation record, or
 // below that one where its rows went on without it.
 func (r reanchorRow) overtakes(gen uint32, seq uint64) bool {
-	if r.ends(seq) || r.over(seq) {
-		return false
+	return r.overtook(gen, seq) || r.missed.lacks(gen, seq) && seq < r.openerSeq && !r.ends(seq) && !r.over(seq)
+}
+
+// overtook is [reanchorRow.overtakes] without what a trim had taken of the log ([reanchorRow.missed]).
+func (r reanchorRow) overtook(gen uint32, seq uint64) bool {
+	return (r.staleAfter > 0 && seq > r.staleAfter && gen < r.opened || r.lacks(seq)) && !r.ends(seq) && !r.over(seq)
+}
+
+// gaveUp is whether r gave up the record of generation gen at seq, by either. What a trim had taken is [Regained]'s to ask
+// about, so nobody hears of it twice.
+func (r reanchorRow) gaveUp(gen uint32, seq uint64) bool {
+	return r.abandoned(gen, seq) || r.overtook(gen, seq)
+}
+
+// gaveUp is the generation that the newest of rows opened which gave that record up, 0 for none.
+func (rows reanchorRows) gaveUp(gen uint32, seq uint64) uint32 {
+	for _, r := range rows {
+		if r.gaveUp(gen, seq) {
+			return r.opened
+		}
 	}
-	return r.staleAfter > 0 && seq > r.staleAfter && gen < r.opened || r.lacks(seq) ||
-		r.missed.lacks(gen, seq) && seq < r.openerSeq
+	return 0
+}
+
+// gaveUpWithin is what every record that r gave up ([reanchorRow.gaveUp]) lies past, and the last that can be one: none
+// where that isn't further up.
+func (r reanchorRow) gaveUpWithin() (past, to uint64) {
+	to = math.MaxUint64
+	if r.opened <= r.from+1 { // else a generation's records can lie anywhere
+		switch lacked := r.lacked > 0; {
+		case lacked && (r.staleAfter == 0 || r.lacked <= r.staleAfter):
+			past = r.lacked - 1
+		case r.staleAfter > 0:
+			past = r.staleAfter
+		default:
+			return 0, 0
+		}
+		if r.staleAfter == 0 {
+			to = r.openerSeq - 1
+		}
+		if r.end > 0 {
+			to = min(to, r.end-1)
+		}
+	}
+	return past, to
 }
 
 // standOn is rows with where each ends on the log in describes. THE NEWEST WHOSE RECORD THE LOG HOLDS, or held as the trim's
@@ -128,19 +169,28 @@ type JudgedReanchors struct {
 
 	// stood is as the rows say it, own with where each ends on that log.
 	stood, own reanchorRows
+
+	// evicted is each eviction that the rows hold, readmitted since or not.
+	evicted []EvictionRow
 }
 
 // JudgeReanchors judges those of db's rows by the log in describes, which has to say what a trim took of it. ONCE FOR ALL
 // THAT A STATUS SHOWS ([ReanchorInputs.Reanchors]): it can walk the log, so its caller bounds the time.
-func JudgeReanchors(ctx context.Context, d Domain, spec StreamSpec, db ReadEstate, log VerifiedReader,
+func JudgeReanchors(ctx context.Context, d Domain, spec StreamSpec, db store.ReplicatedReader, log VerifiedReader,
 	in ReanchorInputs) (JudgedReanchors, error) {
 
 	_, stood, _, err := reanchoredCheckpoint(ctx, db, spec.Name)
 	if err != nil {
 		return JudgedReanchors{}, err
 	}
+	var evicted []EvictionRow
+	if lister, lists := d.(evictionLister); lists {
+		if evicted, err = lister.Evictions(ctx, db); err != nil {
+			return JudgedReanchors{}, err
+		}
+	}
 	own, err := stood.standOn(ctx, d, spec, db, log, in)
-	return JudgedReanchors{judged: err == nil, stood: stood, own: own}, err
+	return JudgedReanchors{judged: err == nil, stood: stood, own: own, evicted: evicted}, err
 }
 
 // rows is both, and an error where nobody judged them: taken as standing, they would hide what a restore brought back.
@@ -413,15 +463,19 @@ type VoidBehind struct {
 	// INSTANTS ONLY SAY WHICH IT WAS, and decide nothing: a broker's clock can go back.
 	Before, Since SkippedRecords
 
-	// Abandoned are of generations that a reanchor abandoned which is over on this log ([RowEnd]), and AbandonedBy the
-	// generation it opened, the newest where there are more. That was decided with another log at hand.
-	Abandoned   SkippedRecords
-	AbandonedBy uint32
+	// GivenUp are what a reanchor gave up that is over on this log ([RowEnd]), the generations it abandoned and what its
+	// rows went on without, and GivenUpBy the generation it opened, the newest where there are more. That was decided with
+	// another log at hand.
+	GivenUp   SkippedRecords
+	GivenUpBy uint32
+
+	// Evicted are of writers whom these rows hold evicted, stored before that ([evictedWriters.before]).
+	Evicted SkippedRecords
 }
 
 // Newest is the newest record the operator is asked about, nil for none.
 func (v VoidBehind) Newest() *TailRecord {
-	return newerOf(newerOf(v.Before.Newest, v.Since.Newest), v.Abandoned.Newest)
+	return newerOf(newerOf(v.Before.Newest, v.Since.Newest), newerOf(v.GivenUp.Newest, v.Evicted.Newest))
 }
 
 // RefusedWrites is what [VoidBehind.Refused] says in the answer.
@@ -446,7 +500,9 @@ func (v VoidBehind) refused() *RefusedWrites {
 // Behind reads it of the log in describes, where these rows stand on that or did before a restore. NOR WHERE THE LOG HOLDS
 // THE RECORD of a newer reanchor of these rows: what lies behind an older one was decided there. ONE WHOSE PLACE IS STILL
 // ON THE LOG COUNTS TOO where nothing ends it: it leaves out what it calls void.
-func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log GenerationLog,
+//
+// WHAT ITS WRITER WROTE ONCE IT WAS EVICTED ([evictedWriters]) nobody accepted, so none of it is named.
+func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncoder, log StandingLog,
 	in ReanchorInputs) (VoidBehind, error) {
 
 	which, _, err := in.Case()
@@ -459,6 +515,7 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 		return VoidBehind{}, err
 	}
 	var trimmed, over reanchorRows
+	given, upTo := ends.Last, uint64(0) // all that those which are over gave up lies between: a long log is walked for no more
 	for _, r := range own {
 		onIt, holdsErr := HoldsRecord(ctx, log, r.openerSeq, r.openerAt)
 		if holdsErr != nil {
@@ -469,61 +526,70 @@ func Behind(ctx context.Context, d Domain, spec StreamSpec, enc GenerationEncode
 		}
 		if r.openerSeq > 0 && (r.end == 0 || r.unsettled && r.openerSeq < ends.First) {
 			trimmed = append(trimmed, r)
-		} else if r.end > 0 && r.opened > r.from+1 { // else it abandoned none, and the walk is long
-			over = append(over, r)
+		} else if r.end > 0 {
+			if past, to := r.gaveUpWithin(); to > past {
+				over, given, upTo = append(over, r), min(given, past), max(upTo, to)
+			}
 		}
 	}
-	out := VoidBehind{}
-	count := func(void func(gen uint32, seq uint64, storedAt time.Time) bool) (SkippedRecords, error) {
-		return countSkipped(ctx, log, ends.Last, max(ends.First, 1)-1,
-			func(_ context.Context, seq uint64, read loggedRecord) (*TailRecord, bool, error) {
-				env, readErr := read.envelope(d, spec, seq, "whether it writes rows")
-				if readErr != nil || frameworkRecord(env.Subject.Kind) || d.NodeGate(env) {
-					return nil, false, readErr
-				}
-				if opener, _ := enc.GenerationSubject(env.Gen); read.subject == wireSubject(spec.SubjectPrefix, opener) {
-					return nil, false, nil
-				}
-				if !void(env.Gen, seq, read.storedAt) {
-					return nil, false, nil
-				}
-				return tailRecordOf(env, seq, read), false, nil
-			})
-	}
-	behind := func(gen uint32, seq uint64) bool {
-		_, void := trimmed.voids(gen, seq, false)
-		return void
-	}
-	if len(over) > 0 {
-		out.Abandoned, err = count(func(gen uint32, seq uint64, _ time.Time) bool {
-			by := slices.IndexFunc(over, func(r reanchorRow) bool { return r.abandoned(gen, seq) })
-			if by < 0 || behind(gen, seq) {
-				return false
-			}
-			out.AbandonedBy = max(out.AbandonedBy, over[by].opened)
-			return true
-		})
-	}
-	if len(trimmed) == 0 || err != nil {
-		return out, err
-	}
-	out.Opener = trimmed[0].openerOf()
-	out.Before, err = count(func(gen uint32, seq uint64, _ time.Time) bool { return behind(gen, seq) })
-	if err != nil || out.Before.Newest == nil {
-		return out, err
-	}
-	shown, err := openerWasOn(ctx, log, in, out.Opener)
-	if err != nil {
+	wrote, err := evictedWritersOf(ctx, d, spec, log, in)
+	if err != nil || len(trimmed)+len(over) == 0 && len(wrote.since) == 0 {
 		return VoidBehind{}, err
 	}
-	if shown {
-		out.Before, out.Refused = SkippedRecords{}, out.Before
-		return out, nil
+	var out VoidBehind
+	var kinds []*SkippedRecords
+	shown, past := false, given
+	if len(over) > 0 {
+		kinds = append(kinds, &out.GivenUp)
 	}
-	before := func(stored time.Time) bool { return !stored.After(out.Opener.StoredAt) }
-	out.Before, err = count(func(gen uint32, seq uint64, at time.Time) bool { return behind(gen, seq) && before(at) })
-	if err == nil {
-		out.Since, err = count(func(gen uint32, seq uint64, at time.Time) bool { return behind(gen, seq) && !before(at) })
+	if len(trimmed) > 0 {
+		out.Opener, past, upTo = trimmed[0].openerOf(), 0, ends.Last
+		if shown, err = openerWasOn(ctx, log, in, out.Opener); err != nil {
+			return VoidBehind{}, err
+		}
+		if shown {
+			kinds = append(kinds, &out.Refused)
+		} else {
+			kinds = append(kinds, &out.Before, &out.Since)
+		}
+	}
+	passed := which == ReanchorPassed && len(wrote.since) > 0 // the others follow the log from its end
+	if passed {
+		past, upTo, kinds = 0, ends.Last, append(kinds, &out.Evicted)
+	}
+	// ONE WALK FOR ALL OF THEM: each reads every record back, and a status has no time for more.
+	err = walkBack(ctx, log, min(upTo, ends.Last), max(ends.First, past+1)-1, func(seq uint64, read loggedRecord) (bool, error) {
+		env, readErr := read.envelope(d, spec, seq, "whether it writes rows")
+		if readErr != nil {
+			return true, readErr
+		}
+		opener, _ := enc.GenerationSubject(env.Gen)
+		if frameworkRecord(env.Subject.Kind) || d.NodeGate(env) || read.subject == wireSubject(spec.SubjectPrefix, opener) ||
+			wrote.refused(env, seq, read.storedAt) {
+			return false, nil
+		}
+		var of *SkippedRecords
+		if _, void := trimmed.voids(env.Gen, seq, false); void {
+			switch {
+			case shown:
+				of = &out.Refused
+			case read.storedAt.After(out.Opener.StoredAt):
+				of = &out.Since
+			default:
+				of = &out.Before
+			}
+		} else if by := over.gaveUp(env.Gen, seq); by > 0 {
+			of, out.GivenUpBy = &out.GivenUp, max(out.GivenUpBy, by)
+		} else if passed && env.Gen <= in.Generation && wrote.before(env, seq, read.storedAt) {
+			of = &out.Evicted
+		}
+		if of != nil {
+			of.adds(tailRecordOf(env, seq, read))
+		}
+		return !slices.ContainsFunc(kinds, func(k *SkippedRecords) bool { return !k.enough(seq) }), nil
+	})
+	for _, k := range kinds {
+		k.AtLeast = k.AtLeast || err != nil
 	}
 	return out, err
 }
@@ -561,7 +627,7 @@ func OpenedOn(ctx context.Context, db ReadEstate, log LogReader, stream string) 
 
 // behindSaid is refusal, which may be nil, and what of in.Behind the operator is asked about.
 func (in ReanchorInputs) behindSaid(refusal error) error {
-	refusal = in.abandonedSaid(refusal)
+	refusal = in.evictedSaid(in.givenUpSaid(refusal))
 	before, since := in.Behind.Before, in.Behind.Since
 	newest := newerOf(before.Newest, since.Newest)
 	if newest == nil {
@@ -593,13 +659,27 @@ func (in ReanchorInputs) behindSaid(refusal error) error {
 		words.And(said), *newest, newest.StoredAt.UTC().Format(time.RFC3339Nano)))
 }
 
-// abandonedSaid is refusal, which may be nil, and what a restore brought back of generations that were given up.
-func (in ReanchorInputs) abandonedSaid(refusal error) error {
-	back, by := in.Behind.Abandoned, in.Behind.AbandonedBy
+// evictedSaid is refusal, which may be nil, and what a restore brought back of writers that were evicted in another history.
+func (in ReanchorInputs) evictedSaid(refusal error) error {
+	back := in.Behind.Evicted
 	if back.Newest == nil {
 		return refusal
 	}
-	return joined(refusal, fmt.Sprintf("%s holds %s by %s of generations that were given up when generation %d was opened, and "+
+	return joined(refusal, fmt.Sprintf("%s holds %s by %s that this node's rows lack, stored before the eviction that these rows "+
+		"hold: they had been accepted, and a restore brought them back. No node that goes on from these rows applies what an "+
+		"evicted node wrote, so this reanchor leaves them out. Only a node that had been evicted and readmitted before can have "+
+		"had them refused. The newest is %s, stored at %s. To keep them, this node needs rows that hold them: another data "+
+		"node's snapshot, or a backup. Otherwise re-run with the discard flag, which gives them up for good", in.Stream,
+		back.count(), words.And(back.Writers), *back.Newest, back.Newest.StoredAt.UTC().Format(time.RFC3339Nano)))
+}
+
+// givenUpSaid is refusal, which may be nil, and what a restore brought back of what was given up.
+func (in ReanchorInputs) givenUpSaid(refusal error) error {
+	back, by := in.Behind.GivenUp, in.Behind.GivenUpBy
+	if back.Newest == nil {
+		return refusal
+	}
+	return joined(refusal, fmt.Sprintf("%s holds %s by %s given up when generation %d was opened, and "+
 		"shows no record of that one: a restore took that record, or brought these back. No node that went on over "+
 		"generation %d applies them, so this reanchor leaves them out. The newest is %s, stored at %s. To keep them, this node "+
 		"needs rows that hold them: another data node's snapshot, or a backup from before that reanchor. Otherwise re-run with "+

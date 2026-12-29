@@ -406,6 +406,24 @@ func eachOnce(a, b []string) []string {
 	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(a, b))))
 }
 
+// adds counts rec, which lies below every one that s has, but for one past [skippedCounted].
+func (s *SkippedRecords) adds(rec *TailRecord) {
+	if s.enough(rec.Seq) {
+		return
+	}
+	if s.Newest == nil {
+		s.Newest = rec
+	}
+	s.Records++
+	s.Writers = eachOnce(s.Writers, []string{rec.Writer})
+}
+
+// enough is whether a count that has come down to seq is past [skippedCounted], and says then that it is no more than a least.
+func (s *SkippedRecords) enough(seq uint64) bool {
+	s.AtLeast = s.AtLeast || s.Newest != nil && s.Newest.Seq-seq > skippedCounted
+	return s.AtLeast
+}
+
 // skippedCounted is how many records past the newest one lost a refusal counts: that something is
 // lost is known by then, and the number says no more than "a lot".
 const skippedCounted = 2000

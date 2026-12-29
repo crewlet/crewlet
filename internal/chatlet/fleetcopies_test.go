@@ -510,7 +510,8 @@ func (p *fleetCopies) counted(n *fleetNode) {
 	if !n.up() || in.Unheld != nil || in.Followed != nil || in.Skipped.Newest != nil {
 		return
 	}
-	for _, of := range []statelog.SkippedRecords{in.BroughtBack(), in.Behind.Before, in.Behind.Since, in.Behind.Refused, in.Behind.Abandoned} {
+	for _, of := range []statelog.SkippedRecords{in.BroughtBack(), in.Behind.Before, in.Behind.Since, in.Behind.Refused,
+		in.Behind.GivenUp, in.Behind.Evicted} {
 		if said += of.Records; of.AtLeast {
 			return
 		}
