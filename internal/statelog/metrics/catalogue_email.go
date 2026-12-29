@@ -10,7 +10,8 @@ func emailInstruments() []Instrument {
 				"mail server. A 0 on every node is a company that nobody can write to: other mail servers " +
 				"keep their emails and come again for some days. A 1 is not yet a server that takes " +
 				"email: while a checking model can't be asked, no DNS server answers it, or there is no room " +
-				"for an email, an open door tells everybody to come again. Strangers it tells so too while " +
+				"for an email, an open door tells everybody to come again, and once the mail server's name " +
+				"leads to another address nobody comes to it. Strangers it tells so too while " +
 				"others have all the connections, or all the places at the check, that strangers may have. " +
 				"The alarm `email_not_taken` counts all of it, and `crewlet email status` says which test it " +
 				"is and what to do.",

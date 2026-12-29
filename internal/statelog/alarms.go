@@ -668,11 +668,12 @@ type Reading struct {
 	// EmailShutFor is for how long none of the company's servers has taken email, or
 	// had room for a stranger's, though it is on, and EmailShutWhy what this one's
 	// tests say of that, or that no live node is a mail server, in whole sentences.
+	// A server that the mail server's name has left takes none, whatever its door does.
 	// EmailHiddenFor is for how long this server has turned away whoever came, since
 	// nobody can tell who that is, EmailHidden how many that were and EmailHiddenWhy
 	// what hides them.
 	// EmailShutFor is zero on a node that is no mail server while a live one is, and on
-	// a mail server that nobody meant to be one while a live one was meant.
+	// a mail server that the name doesn't lead to while it leads to another live one.
 	EmailShutFor   time.Duration
 	EmailShutWhy   string
 	EmailHiddenFor time.Duration

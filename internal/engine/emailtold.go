@@ -230,8 +230,8 @@ func (e *Engine) mailPeers(ctx context.Context) (is mailPeers, err error) {
 	return is, nil
 }
 
-// TakesEmail reports whether a mail server that stands so takes email at this moment, and doesn't tell
-// everybody to come again, nor every stranger.
+// TakesEmail reports whether a mail server that stands so takes email at this moment: its door is open, the
+// name leads to it, and it doesn't tell everybody to come again, nor every stranger.
 func TakesEmail(m *coord.MailStatus) bool {
 	return m.State == coord.MailOpen && len(emailKeptOutBy(m)) == 0
 }
@@ -249,7 +249,8 @@ func EmailLeaves(servers []*coord.MailStatus) bool {
 // emailKeptOutBy is the tests of m that can keep email from coming in while the door is shut, which is every
 // one, and those that do behind an open one: THAT STAYS OPEN for what was checked already, and without both
 // models ([emailChecker.Ready]) or without a place no email that comes gets a yes, and no stranger's where
-// others have all that strangers may have ([filledBy]). WHERE NO DNS SERVER ANSWERS none does from the first
+// others have all that strangers may have ([filledBy]). NONE COMES TO A SERVER THAT THE NAME HAS LEFT, so it
+// takes none for the one that the name leads to now. WHERE NO DNS SERVER ANSWERS none does from the first
 // question on, so that counts before it is a no: of two servers that ask the same ones neither may believe
 // for five minutes that the other takes email.
 func emailKeptOutBy(m *coord.MailStatus) []coord.MailTest {
@@ -258,7 +259,7 @@ func emailKeptOutBy(m *coord.MailStatus) []coord.MailTest {
 	}
 	return slices.DeleteFunc(slices.Clone(m.Tests), func(t coord.MailTest) bool {
 		switch t.Name {
-		case emailModelTest, emailSecondModelTest, emailRoomTest:
+		case emailModelTest, emailSecondModelTest, emailRoomTest, emailAddressTest:
 			return t.Answer != coord.MailNo
 		case emailNamesTest:
 			return t.Answer == coord.MailYes

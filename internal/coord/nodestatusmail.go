@@ -49,8 +49,8 @@ const (
 	MailOff MailState = "off"
 	// MailShut: its tests haven't all said yes, or one that must hold said no since.
 	MailShut MailState = "shut"
-	// MailOpen: its port is open. It takes email while it can tell who wrote it, can check it and has room,
-	// as its tests say.
+	// MailOpen: its port is open. It takes email while the mail server's name leads to it, it can tell who
+	// wrote it, can check it and has room, as its tests say.
 	MailOpen MailState = "open"
 )
 
