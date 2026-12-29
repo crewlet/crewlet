@@ -468,6 +468,9 @@ func TestAStartWhoseRegisterReadsAsksNothingMore(t *testing.T) {
 		t.Helper()
 		register.lists.Store(0)
 		register.rows.Store(0)
+		s.rowsRead.Lock()
+		s.openers = nil // a node that starts remembers none
+		s.rowsRead.Unlock()
 		if _, err := s.replayable(context.WithValue(t.Context(), countedCall{}, true), s.openLogs()); err != nil {
 			t.Fatal(err)
 		}
