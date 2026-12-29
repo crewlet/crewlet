@@ -321,7 +321,7 @@ func TestAColleaguesEmailIsTheirsOnlyAsTheySentIt(t *testing.T) {
 	but := func(line string) []string {
 		return slices.DeleteFunc(slices.Clone(all), func(l string) bool { return l == line })
 	}
-	now, lastYear := time.Now(), time.Now().AddDate(-1, 0, 0)
+	now, days, lastYear := time.Now(), time.Now().AddDate(0, 0, -6), time.Now().AddDate(-1, 0, 0)
 	became := func(from, to string) func(string) string {
 		return func(signed string) string { return strings.Replace(signed, from, to, 1) }
 	}
@@ -342,6 +342,8 @@ func TestAColleaguesEmailIsTheirsOnlyAsTheySentIt(t *testing.T) {
 		{"to a colleague a year ago, sent on", relay, sentOn, omar, lastYear, all, nil, Accepted, email.DoubtReturn, []string{oldDate}},
 		{"to a colleague a year ago, sent on as if by her", relay, dana, omar, lastYear, all, nil, Accepted, email.DoubtReceiver, []string{oldDate}},
 		{"to somebody outside, sent on as if by her", relay, dana, eves, now, all, nil, Accepted, email.DoubtReceiver, []string{notToUs}},
+		{"to somebody outside days ago, with a Cc line on top", relay, dana, eves, days, all, became("", "Cc: "+maya+"\r\n"), Accepted, email.DoubtUnsigned, nil},
+		{"to somebody outside days ago, with a second To line on top", relay, dana, eves, days, all, became("", "To: "+maya+"\r\n"), OwnDomain, "", nil},
 		{"to a colleague a year ago, with another To line", relay, dana, omar, lastYear, but("To"), became("To: "+omar, "To: "+maya), Accepted, email.DoubtDate, []string{oldDate}},
 		{"to a colleague, with another To line, sent on", relay, sentOn, omar, now, but("To"), became("To: "+omar, "To: "+maya), Accepted, email.DoubtReturn, []string{openTo}},
 		{"with another Content-Type, sent on", relay, sentOn, maya, now, but("Content-Type"), became("text/plain", "text/html"), Accepted, email.DoubtReturn, []string{openText}},
@@ -380,6 +382,43 @@ func TestAColleaguesEmailIsTheirsOnlyAsTheySentIt(t *testing.T) {
 		}
 		if !slices.Equal(told, facts) {
 			t.Errorf("%s: the check is told %q, want %q", c.what, told, facts)
+		}
+	}
+}
+
+// TestAColleagueWritesToMoreThanOne: only the agent who is to answer has to be named, so whoever else
+// their server names, as for somebody on Bcc, makes no stranger of them. Where To and Cc can't be read
+// whole nobody says that they don't name the agent.
+func TestAColleagueWritesToMoreThanOne(t *testing.T) {
+	t.Parallel()
+	const maya, ben, dana = "maya@" + domain, "ben@" + domain, "dana@example.com"
+	others := make([]string, 0, mailread.MaxRecipients)
+	for i := range cap(others) {
+		others = append(others, fmt.Sprintf("n%d@example.org", i))
+	}
+	behind := func(n int) string { return strings.Join(append(slices.Clone(others[:n]), maya), ",\r\n ") }
+	for _, c := range []struct {
+		what, to string
+		came     []string
+		doubt    email.Doubt
+	}{
+		{"with Ben on Bcc", maya, []string{ben, maya}, ""},
+		{"behind as many as can be read", behind(len(others) - 1), []string{maya}, ""},
+		{"behind more than can be read", behind(len(others)), []string{maya}, email.DoubtUnread},
+		{"beside an address that is none", "scanner@fileserver, " + maya, []string{maya}, email.DoubtUnread},
+	} {
+		w := realWorld(t)
+		w.txt["example.com."] = "v=spf1 ip4:" + tom.String() + " -all"
+		w.person = email.Party{Who: email.WhoPerson, Address: address(dana), Seat: "dana"}
+		text := w.signsFor("example.com", "From", "To", "Subject", "Date")(strings.Join([]string{"From: " + dana, "To: " + c.to,
+			"Subject: The contract", "Date: " + time.Now().Format(time.RFC1123Z), "", "Yes, please cancel it.", ""}, "\r\n"))
+		w.hears(brings(w.door(), visit{client: tom, helo: "mail.example.com", from: dana, to: c.came, text: strings.NewReader(text)}), Accepted)
+		who := email.WhoPerson
+		if c.doubt != "" {
+			who = email.WhoOutsider
+		}
+		if a := w.taken()[0]; a.Writer.Who != who || a.Writer.Doubt != c.doubt || a.To[0].Agent != "maya" {
+			t.Errorf("%s: for %+v its writer is %+v, want the kind %s and the reason %q", c.what, a.To, a.Writer, who, c.doubt)
 		}
 	}
 }

@@ -25,6 +25,7 @@ var wayCases = []suiteCase{
 	{"AFormerColleagueGoesOnInNoOldThread", aFormerColleagueGoesOnInNoOldThread},
 	{"AColleaguesEmailIsTheirsBesideACopyOfIt", aColleaguesEmailIsTheirsBesideACopy},
 	{"OnlyTheFirstAgentOfAnEmailAnswers", onlyTheFirstAgentAnswers},
+	{"WhatAColleagueWroteToTheFirstAgentWakesNoOther", aColleaguesEmailWakesNoOther},
 	{"WhoeverGetsAnEmailFirstAnswersIt", whoeverGetsItFirstAnswers},
 	{"EveryRowNotAtRestIsDue", everyRowNotAtRestIsDue},
 	{"TheSameWakeIsSentAgainUntilTheSentence", theSameWakeIsSentAgain},
@@ -211,6 +212,25 @@ func onlyTheFirstAgentAnswers(w *world) {
 	d.Agent = "ben"
 	if s := w.write(d); s.State != "" || s.Reason != book.ReasonNotYours {
 		w.Errorf("ben answers maya's email: %s", words(s))
+	}
+}
+
+// A COLLEAGUE'S EMAIL IS THEIRS TO THE FIRST AGENT, since whoever takes it asks for no other one
+// whether they wrote to it. So it wakes nobody else, also where the check stopped it for the first
+// one and nobody remembers why by now. An outsider's then is the next one's to answer.
+func aColleaguesEmailWakesNoOther(w *world) {
+	for _, c := range []struct {
+		from email.Party
+		want email.State
+	}{{person("ada"), email.StateClosed}, {tom, email.StateAccepted}} {
+		letter := w.mail(c.from, "ben")
+		w.take(says(letter, email.WordAttack))
+		w.pass(5*24*time.Hour + time.Minute)
+		both := again(letter)
+		both.To = []email.Target{{Agent: "ben"}, {Agent: "maya"}}
+		if s := w.take(fine(both)); s.State != c.want || w.message(s.ID).Agent != "maya" {
+			w.Errorf("stopped for ben, what %s wrote to him is %s for maya", c.from.Address, words(s))
+		}
 	}
 }
 

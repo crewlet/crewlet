@@ -47,12 +47,12 @@ An email is from the address that SPF or DKIM proves. The name beside it proves 
 
 - SPF and DKIM both prove the address, since others can bring about one of them alone.
 - The return address is theirs too, so no list and no other mailbox sent the email on.
-- `To` or `Cc` names every agent that the email came for.
+- `To` or `Cc` names the agent, or the first of several, who alone is woken. Where a signature covers one of the two lines, the other doesn't count, nor does an unsigned `Cc` without a `To`: anybody could have added it.
 - A signature covers its date, which is at most a week old and at most a day ahead.
 
 They need a [seat](humans-in-the-org.md) in the company too, because a turn works for a seat: an administrator without one is an outsider here. An address with a tag is another one (`dana+news@example.com`), since a whole list can stand behind it. **Everybody else is an outsider**, however well known.
 
-So a colleague's own email counts as an outsider's where the agent is only in `Bcc`, where it came through a forwarding address such as `help@example.com`, and where they wrote under an alias. The agent is told which of the four is missing, and that such a colleague can ask it in chat. Whoever [reads its emails](#who-can-read-it) sees it too. One thing is left: a server that the SPF entry of your people's domain lists could send on, within a week, what one of them wrote. So list none there that you wouldn't trust with that.
+So a colleague's own email counts as an outsider's where the agent is only in `Bcc`, where it came through a forwarding address such as `help@example.com`, and where they wrote under an alias. The agent is told which of the four is missing, and that such a colleague can ask it in chat. Whoever [reads its emails](#who-can-read-it) sees it too. One thing is left: a server that the SPF entry of your people's domain lists could send on, within a week, what one of them wrote to that agent, or to anybody where their mail service signs no `To`, as at Microsoft 365. So list none there that you wouldn't trust with that.
 
 **The company's own domains** are the one you registered that `domain` is at or below, and those of its active people's addresses. A mail service that gives anybody an address, such as Gmail, is never one. Of a domain that a service shares out among its customers, such as `onmicrosoft.com`, only your own name below it is.
 

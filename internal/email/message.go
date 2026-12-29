@@ -209,8 +209,13 @@ const (
 	// DoubtReturn is an email that goes back to another address than its writer's if it can't be
 	// delivered, as one does that somebody sends on.
 	DoubtReturn Doubt = "another_return_address"
-	// DoubtReceiver is one whose To and Cc don't name the agent.
+	// DoubtReceiver is one whose To and Cc don't name the agent, and DoubtUnread one of which
+	// nobody can tell: there are too many on them, or one who can't be read.
 	DoubtReceiver Doubt = "not_to_the_agent"
+	DoubtUnread   Doubt = "receivers_unread"
+	// DoubtUnsigned is one that names the agent only on the one of the two that no signature is
+	// over, though one is over the other. So somebody else can have put it there.
+	DoubtUnsigned Doubt = "receiver_unsigned"
 	// DoubtDate is one of which no signature says that it is from the last week.
 	DoubtDate Doubt = "no_recent_date"
 	// DoubtProof is one that SPF alone proves, or DKIM alone. Others can bring about either.
@@ -218,7 +223,7 @@ const (
 )
 
 // Doubts is every [Doubt].
-var Doubts = []Doubt{DoubtReturn, DoubtReceiver, DoubtDate, DoubtProof}
+var Doubts = []Doubt{DoubtReturn, DoubtReceiver, DoubtUnread, DoubtUnsigned, DoubtDate, DoubtProof}
 
 // Valid reports one of [Doubts].
 func (d Doubt) Valid() bool { return slices.Contains(Doubts, d) }
@@ -231,6 +236,10 @@ func (d Doubt) Because() string {
 		return ", since its return address isn't theirs"
 	case DoubtReceiver:
 		return ", since neither To nor Cc names the agent"
+	case DoubtUnread:
+		return ", since To and Cc can't be read whole, and what can be read doesn't name the agent"
+	case DoubtUnsigned:
+		return ", since no signature covers the line that names the agent"
 	case DoubtDate:
 		return ", since no signature says that it is from the last week"
 	case DoubtProof:

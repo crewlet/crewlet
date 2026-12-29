@@ -226,7 +226,11 @@ func TestTheFirstOneNamedAnswers(t *testing.T) {
 		{"named and not brought", took("ben"), mailread.Header{To: line("maya", "ben")}, []email.Target{agent("ben")}},
 		{"brought twice", took("ben", "ben"), mailread.Header{To: line("ben", "ben")}, []email.Target{agent("ben")}},
 	} {
-		if got := inOrder(c.to, c.h); !slices.Equal(got, c.want) {
+		var got []email.Target
+		for _, r := range inOrder(c.to, c.h) {
+			got = append(got, r.target)
+		}
+		if !slices.Equal(got, c.want) {
 			t.Errorf("%s: %v, want %v", c.what, got, c.want)
 		}
 	}

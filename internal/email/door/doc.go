@@ -98,10 +98,11 @@
 // servers that a domain lists can be sending on too, as where an address leads to another one, and
 // then both hold on an email of last year's, or on one to somebody else.
 //
-// So the door asks besides whether an email goes back to its writer, names whom it came to, and is
-// from the last week by a date that is signed (sent.go). Only then one of the company's people is
-// taken for one. All that is left to somebody who sends on is what they wrote within a week, and
-// only by a server of their own domain's that keeps their return address.
+// So the door asks besides whether an email goes back to its writer, names the agent who is to
+// answer it, and is from the last week by a date that is signed (sent.go). Only then one of the
+// company's people is taken for one. What is left is that a server of their own domain's keeps their
+// return address and sends on, within the week, what they wrote to that agent, or to anybody where
+// no signature is over the lines that say to whom.
 //
 // Of an email that isn't seen to be sent here by its writer the book is told so, and counts it apart
 // from those that are. The check is told what speaks for a copy (facts.go). And where his own server

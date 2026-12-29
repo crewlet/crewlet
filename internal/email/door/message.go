@@ -66,7 +66,10 @@ func (t *Talk) read(ctx context.Context, file *os.File, a *email.Arrival) (mailr
 		}
 		a.Digest = [32]byte(sum.Sum(nil))
 	}
-	a.To = inOrder(t.to, m.Header)
+	t.to = inOrder(t.to, m.Header)
+	for _, r := range t.to {
+		a.To = append(a.To, r.target)
+	}
 	a.MessageID, a.Date, a.Refers, a.Subject, a.Copy = m.Header.MessageID, m.Header.Date, refers(m.Header), m.Header.Subject, m.Text
 	ofItsDay(a)
 	return m, v
@@ -236,7 +239,7 @@ func (t *Talk) letter(ctx context.Context, file *os.File, place *place) verdict 
 		}
 		return d.refuse(ctx, a, verdict{Outcome: o})
 	}
-	sent := doubt(proof, t.from, t.to, m.Header)
+	sent := doubt(proof, t.from, t.to[0].address, m.Header)
 	a.Own = a.SPF && sent == ""
 	if a.Writer, err = d.asks.Company.Writer(ctx, to, proof, sent); err != nil {
 		return d.failed(ctx, LaterDirectory, err)
