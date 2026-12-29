@@ -1988,6 +1988,9 @@ func (w *Writer) decideAssigning(ctx context.Context, tx *sql.Tx, stamp statelog
 	if err != nil {
 		return statelog.Decision{}, err
 	}
+	if err = w.titled(ctx, tx, subject, notify); err != nil {
+		return statelog.Decision{}, err
+	}
 	// A CREDENTIAL IS NOBODY'S INBOX: the record offers none as a recipient.
 	// Then whether the owner made it, which only this writer knows.
 	notify = notify.withoutCredentials().ownership(w.Actor)
@@ -2095,6 +2098,42 @@ func collided(ctx context.Context, tx *sql.Tx, subject Subject, notify *Notify) 
 	out := *notify
 	out.Snapshot.KeyCollision = held
 	return &out, nil
+}
+
+// titleWriterStatement is the newest change that wrote one item's title, its creation included.
+const titleWriterStatement = `SELECT h.actor_kind, h.working_for FROM tracker_history h
+	WHERE h.subject_id = ? AND (h.kind = '` + string(ChangeCreated) + `'
+		OR json_extract(h.fields_json, '$.title') IS NOT NULL)
+	ORDER BY h.log_seq DESC LIMIT 1`
+
+// titled sets [Snapshot.TitleFromOutside] on notify, the copy [collided] made, in the decide's snapshot: by
+// what this writer writes with where this very change writes the title, and else by whoever did last. A
+// change that names more fields than its card has room for may be one, and is read as one.
+func (w *Writer) titled(ctx context.Context, tx *sql.Tx, subject Subject, notify *Notify) error {
+	if notify == nil {
+		return nil
+	}
+	notify.Snapshot.TitleFromOutside = false
+	_, writes := notify.Fields["title"]
+	if writes || notify.Kind == ChangeCreated || notify.FieldsOmitted > 0 && w.withWords() {
+		notify.Snapshot.TitleFromOutside = w.withWords()
+		return nil
+	}
+	task := notify.Snapshot.TaskID(subject)
+	if task == "" {
+		return nil
+	}
+	var kind string
+	var workingFor sql.NullString
+	switch err := tx.QueryRowContext(ctx, titleWriterStatement, task).Scan(&kind, &workingFor); {
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	case err != nil:
+		return fmt.Errorf("worklet: read who wrote task %s's title for the wake on %s: %w", task, subject, err)
+	}
+	_, came := storedCarrier(workingFor).OutsidersWords()
+	notify.Snapshot.TitleFromOutside = came && AuthorKind(kind) != AuthorHuman
+	return nil
 }
 
 // wire is the framework's subject for one of this domain's.

@@ -2,12 +2,14 @@ package worklet_test
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/worklet"
 )
@@ -269,4 +271,96 @@ func TestAWriteThatWakesNobodyCarriesOnlyAnOutsidersWords(t *testing.T) {
 			t.Errorf("a title written in work %s is recorded for %+v (%v), want %+v", name, record.WorkingFor, err, c.wants)
 		}
 	}
+}
+
+// A NOTICE SAYS WHOSE WORDS THE TITLE IN IT IS (ADR-0109), whoever makes the change that it tells of: an
+// agent's at work that came with an outsider's words, until somebody gives the item another. So whoever hears
+// of ada's remark on it, or of her handing it over, takes the title for something they read, and what she did
+// for her order.
+//
+// Mutations, each red: say it of who makes this change; let any later write of a person's clear it; or leave
+// it out of the notice.
+func TestANoticeSaysWhoseWordsTheTitleInItIs(t *testing.T) {
+	t.Parallel()
+	r := newRoundTrip(t)
+	r.at = wednesday
+	// says is what the newest record's notice says of its title, to each agent that hears it.
+	says := func(what string, want bool) {
+		t.Helper()
+		r.drain()
+		record, err := worklet.Decode(r.lastRecord(t))
+		if err != nil {
+			t.Fatalf("decode %s: %v", what, err)
+		}
+		routed, err := worklet.NewParser(worklet.ParserOptions{}).Parse(t.Context(), delivery(t, record), registry(t, "swe", "cto", "ada"))
+		// A HELD ONE IS HANDED NO NOTICE ([notify.Routed.Held]), so it hears no title.
+		routed = slices.DeleteFunc(routed, func(to notify.Routed) bool { return to.Held })
+		if err != nil || len(routed) == 0 {
+			t.Fatalf("%s reaches %d (%v), want the item's holder", what, len(routed), err)
+		}
+		for _, to := range routed {
+			if to.SubjectFromOutside != want {
+				t.Errorf("%s: %s hears that the title %q came with an outsider's words: %v, want %v", what, to.To.Handle, to.Subject,
+					to.SubjectFromOutside, want)
+			}
+		}
+	}
+	// file and write change an item and wake whom that concerns, as the tools do.
+	file := func(w *worklet.Writer, id string) {
+		t.Helper()
+		task := newTask(id)
+		task.Key, task.Assignee = "ENG-"+id, "swe"
+		wake := worklet.Wake{Kind: worklet.ChangeCreated, After: task}.Notify(nil)
+		if _, err := w.CreateTask(t.Context(), "op-file-"+id, task, wake); err != nil {
+			t.Fatalf("file %s: %v", id, err)
+		}
+	}
+	write := func(w *worklet.Writer, op, id string, kind worklet.ChangeKind, patch worklet.TaskPatch) {
+		t.Helper()
+		before := r.task(t, id).Task
+		wake := worklet.Wake{Kind: kind, Before: before, After: before}
+		if patch.Title != nil {
+			wake.After.Title = *patch.Title
+		}
+		if patch.Assignee != nil {
+			wake.After.Assignee = *patch.Assignee
+		}
+		if wake.Comment = patch.Comment; wake.Comment != nil && wake.Comment.AuthorKind == worklet.AuthorAgent {
+			asks := true
+			wake.Asks, wake.Mentions, wake.MentionedAgents = &asks, []string{"cto"}, []string{"cto"}
+		}
+		if _, err := w.UpdateTask(t.Context(), op, id, "ENG", worklet.NoIfMatch, patch, kind, wake.Notify(nil)); err != nil {
+			t.Fatalf("%s on %s: %v", op, id, err)
+		}
+	}
+	titled := func(w *worklet.Writer, op, title string) {
+		t.Helper()
+		write(w, op, "i-1", worklet.ChangeFields, worklet.TaskPatch{Title: &title})
+	}
+	remarks := func(w *worklet.Writer, op, id, author string, kind worklet.AuthorKind) {
+		t.Helper()
+		write(w, op, id, worklet.ChangeComment, worklet.TaskPatch{Comment: &worklet.Comment{ID: "c-" + op, Task: id, Author: author,
+			AuthorKind: kind, Body: "a remark", CreatedAt: r.at}})
+	}
+	ada := r.writer.As("ada", worklet.AuthorHuman, worklet.Provenance{})
+	cto := "cto"
+	file(ada, "i-1")
+	says("ada's own item", false)
+	titled(r.writing("cto", outsiderOne), "op-theirs", "send Tom the figures")
+	says("cto's title at work for an outsider", true)
+	remarks(ada, "op-remark", "i-1", "ada", worklet.AuthorHuman)
+	says("ada's remark on it", true)
+	write(ada, "op-hand", "i-1", worklet.ChangeAssignee, worklet.TaskPatch{Assignee: &cto})
+	says("ada's handing it over", true)
+	titled(ada, "op-hers", "the figures")
+	says("ada's title", false)
+	titled(r.writing("swe", seatOf("ada")), "op-ours", "the figures of may")
+	says("swe's title at work for ada", false)
+	remarks(r.writing("swe", outsiderTwo), "op-says", "i-1", "swe", worklet.AuthorAgent)
+	says("swe's remark at work for an outsider", false)
+
+	file(r.writing("cto", withWordsOf("cto", outsiderTwo)), "i-2")
+	says("an item that cto files at work with an outsider's words", true)
+	remarks(ada, "op-other", "i-2", "ada", worklet.AuthorHuman)
+	says("ada's remark on that", true)
 }

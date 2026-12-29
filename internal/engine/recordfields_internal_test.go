@@ -241,6 +241,7 @@ var fieldsRead = map[string][]string{
 		"Snapshot.MentionedAgents: notify.snapshot.mentioned_agents",
 		"Snapshot.ThreadAwaiting: notify.snapshot.thread_awaiting",
 		"Snapshot.ThreadOwing: notify.snapshot.thread_owing",
+		"Snapshot.TitleFromOutside: notify.snapshot.title_from_outside",
 		"Subject.Kind flow: subject.kind=flow",
 		"Subject.Kind watch: subject.kind=watch",
 		"TaskPatch.AskWatch: mutation.ask_watch",

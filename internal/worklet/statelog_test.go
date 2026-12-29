@@ -330,6 +330,10 @@ func carryingSuiteRecord(field statelog.VersionedField) ([]byte, error) {
 		// from, which only a reply reads and every build must carry.
 		record.Notify = &worklet.Notify{Kind: worklet.ChangeCreated,
 			Snapshot: worklet.Snapshot{ThreadOwing: []string{"ada"}}}
+	case "Snapshot.TitleFromOutside":
+		// A CHANGE TO AN ITEM WHOSE TITLE CAME WITH AN OUTSIDER'S WORDS, which its wake says.
+		record.Notify = &worklet.Notify{Kind: worklet.ChangeCreated,
+			Snapshot: worklet.Snapshot{TitleFromOutside: true}}
 	case "MutationRecord.WorkingFor", "WorkingFor.Grants", "WorkingFor.WordsOf":
 		// AN AGENT'S WRITE THAT WAKES SOMEBODY, made in a turn a person
 		// woke: whom it was written for rides beside the agent, pinned to
