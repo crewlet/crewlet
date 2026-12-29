@@ -27,11 +27,12 @@ func s3Bootstrap(t *testing.T, srv *s3fake.Server) *config.Bootstrap {
 	})
 }
 
-// answeredProbePuts is rec's count of answered PutObject attempts
+// answeredPuts is rec's count of answered PutObject attempts
 // (`crewlet.objects.s3.attempts{operation=PutObject,outcome=answered}`), zero
-// where absent. Opening a node puts no object but the bucket probe's (s3obj's
-// probe.go), so this counts that probe.
-func answeredProbePuts(rec *metrics.Recorder) uint64 {
+// where absent. Opening a bucket puts its probe's object there (s3obj's
+// probe.go), and the first pass of a node's collector its mark (collect's
+// marks.go). Nothing else is put in these cases.
+func answeredPuts(rec *metrics.Recorder) uint64 {
 	for _, s := range rec.Read() {
 		if s.Name == metrics.ObjectsS3Attempts && s.Attrs["operation"] == "PutObject" &&
 			s.Attrs["outcome"] == "answered" {
@@ -60,9 +61,9 @@ func TestTheNodesRecorderReachesItsBucket(t *testing.T) {
 			t.Fatalf("OpenBackends: %v", err)
 		}
 		t.Cleanup(func() { back.Close(context.Background()) })
-		if n := answeredProbePuts(rec); n != 1 {
-			t.Fatalf("the recorder OpenBackends was handed holds %d answered probe puts, want "+
-				"the 1 the object store's opening made: %v", n, rec.Read())
+		if n := answeredPuts(rec); n != 1 {
+			t.Fatalf("the recorder OpenBackends was handed holds %d answered puts, want the 1 "+
+				"of the bucket's probe: %v", n, rec.Read())
 		}
 	})
 	t.Run("through engine.New", func(t *testing.T) {
@@ -80,9 +81,10 @@ func TestTheNodesRecorderReachesItsBucket(t *testing.T) {
 			t.Fatalf("engine.New: %v", err)
 		}
 		t.Cleanup(func() { e.Stop(context.Background()) })
-		if n := answeredProbePuts(rec); n != 1 {
-			t.Fatalf("the engine's recorder holds %d answered probe puts, want the 1 its "+
-				"object store's opening made: %v", n, rec.Read())
+		// The collector runs by now, and may have left its mark already.
+		if n := answeredPuts(rec); n != 1 && n != 2 {
+			t.Fatalf("the engine's recorder holds %d answered puts, want the bucket's probe "+
+				"and at most the collector's mark: %v", n, rec.Read())
 		}
 	})
 }

@@ -55,10 +55,10 @@ func (r itemRanker) Building(_ context.Context) bool {
 	return r.index != nil && !r.index.Ready()
 }
 
-// WorkSearcher is the ranked item search as the tool layer's seam, taken by the
-// seat tools and by surfaces outside this package (the operator's MCP
-// endpoint). It answers through the router on every node, so a node holding no
-// data asks one that does, the same verb over the same fleet-wide index.
+// WorkSearcher is the ranked item search as people's surfaces take it (the
+// operator's MCP endpoint, the API); an agent's tools take the router's own
+// ([Engine.workDeps]). It answers through the router on every node, so a node
+// holding no data asks one that does, over the same fleet-wide index.
 //
 // IT ANSWERS AN UNTYPED NIL, not an interface holding a nil [worklet.Searcher]:
 // a `deps.Search != nil` gate handed the latter registers a tool that can only

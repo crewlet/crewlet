@@ -152,8 +152,8 @@ func TestTheOperatorsSurfacesAreAnsweredThroughTheRouter(t *testing.T) {
 	e := &Engine{backends: &Backends{}, mode: statelog.ModeNormal}
 	// A DATA NODE: its core runs, and the copy it holds is judged.
 	withCore(e)
-	e.native.Store(&native{built: onOurs(true, true, true),
-		trackerReader: &worklet.Reader{}, pageReader: &doclet.Reader{},
+	e.epoch.current.Store(onOurs(true, true, true))
+	e.native.Store(&native{trackerReader: &worklet.Reader{}, pageReader: &doclet.Reader{},
 		writer: &worklet.Writer{}, pages: &doclet.Store{},
 		chatReader: &chatlet.Reader{}, chat: &chatlet.Store{}})
 	e.local = localWith(e, time.Now, func(context.Context, *core) copyVerdict {
