@@ -221,8 +221,10 @@ func (t *scheduleFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	done, err := t.deps.Book.SetFollowUp(ctx, actor.OperationSince(), n)
 	switch {
 	case errors.Is(err, executordomain.ErrFollowUpCap):
-		return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s: %s. %s lists them. Nothing was "+
-			"scheduled.", tool, followUpFaults(err), ListFollowUpsTool)), nil
+		// THE CAP COUNTS WHAT THE LIST LEAVES OUT ([listFollowUps]), said whether there is any or not.
+		return refusedBy(tools.RefusalConflict, err, fmt.Sprintf("%s: %s. %s lists them, except one planned "+
+			"out of an email that this turn may not see: that counts too, and is listed only in a turn that may "+
+			"see the email. Nothing was scheduled.", tool, followUpFaults(err), ListFollowUpsTool)), nil
 	case errors.Is(err, executordomain.ErrInvalid):
 		return refusedBy(tools.RefusalInvalid, err, fmt.Sprintf("%s: %s. Change it and call again. "+
 			"Nothing was scheduled.", tool, followUpFaults(err))), nil

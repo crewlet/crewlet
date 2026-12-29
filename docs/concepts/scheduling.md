@@ -720,7 +720,8 @@ outlives the node and the turn that set it
 - **One planned in a turn that held an email holds it too.** Its task can repeat
   the email, so `list_followups` lists it only for a turn that
   [may see that email](email.md#in-chat), and a person without the right to the
-  agent's email sees when it fires and not its task. The turn it wakes begins
+  agent's email sees when it fires and not its task. It counts towards the ten
+  all the same, and the refusal of an eleventh says so. The turn it wakes begins
   as one that holds the email.
 - **It is on its turn's work item.** A fire's turn is charged to the item the turn
   that set it was on, or to none where that turn was on none
