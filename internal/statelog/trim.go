@@ -253,6 +253,10 @@ type TrimInputs struct {
 	BackupFloorGen uint32
 	HasBackupFloor bool
 
+	// BackupAcked is whether that is what a person acknowledged, so another backup moves
+	// nothing until somebody acknowledges it (`backup_floor: operator`).
+	BackupAcked bool
+
 	// BackupMaxAge is how stale that may be before the term refuses.
 	BackupMaxAge time.Duration
 
@@ -451,8 +455,12 @@ func (in TrimInputs) backup() Term {
 			"no node has applied yet"}
 	}
 	if why := in.unplaced(in.BackupFloorGen, in.BackupFloor); why != "" {
-		return Term{Name: TermBackupFloor, Detail: fmt.Sprintf("the newest backup, taken at %s, %s; take a new backup",
-			in.BackupAt.Shown().UTC().Format(time.RFC3339), why)}
+		newer := "take a new backup"
+		if in.BackupAcked {
+			newer += " and acknowledge it with `crewlet retention ack`"
+		}
+		return Term{Name: TermBackupFloor, Detail: fmt.Sprintf("the newest backup, taken at %s, %s; %s",
+			in.BackupAt.Shown().UTC().Format(time.RFC3339), why, newer)}
 	}
 	// NEVER FRESH LATE: the copy is judged at the latest the fleet's time can
 	// be, against its start at the earliest, so a node behind or a taker

@@ -828,6 +828,44 @@ func TestATickRemovesNothingByWhatStandsPastTheLogsEnd(t *testing.T) {
 	}
 }
 
+// THE TICK HAS EVERY LOG'S END, an identity log's above all, and says of a backup what this deployment has to do about it:
+// under `backup_floor: operator` another copy moves nothing until somebody acknowledges it.
+//
+// Mutations: hand the end to the usage log's trim alone; leave out which policy decides.
+func TestATickHoldsWhatAnIdentityLogsTrimGoesByAgainstItsEnd(t *testing.T) {
+	t.Parallel()
+	e, _ := aRunningNode(t)
+	r := quietRetention(t, e)
+	for _, running := range identityLogs(t, e.core.Load().log) {
+		endsInABarrier(t, running) // a log that holds nothing has nothing to trim, and its end is held against nobody
+		name, at := running.domain.Name(), running.runner.Committed()
+		if err := r.fleet.PutPositions(t.Context(), coord.NodePositions{NodeID: "node-ahead-on-" + name, At: time.Now().UTC(),
+			Domains: map[string]coord.DomainPosition{name: {Seq: 1_000_000, Generation: at.Generation}}}); err != nil {
+			t.Fatal(err)
+		}
+		if term := termAfterTick(t, r, running, statelog.TermApplied); term.Known || !strings.Contains(term.Detail, "past this log's end") {
+			t.Errorf("%s: with a node past the log's end the applied term reads %+v, want it unknown and why", name, term)
+		}
+	}
+	running := identityLogs(t, e.core.Load().log)[0]
+	stream := running.spec.Name
+	for policy, owner := range map[config.BackupFloor]string{
+		config.BackupFloorEngine: e.id, config.BackupFloorOperator: coord.OperatorBackupOwner} {
+		r.cfg.BackupFloor = policy
+		if err := r.fleet.PutBackupPoint(t.Context(), coord.BackupPoint{Owner: owner, At: provedAt(time.Now()), Verified: true,
+			Streams: map[string]coord.Position{stream: {Stream: stream, Seq: 1_000_000,
+				Generation: running.runner.Committed().Generation}}}); err != nil {
+			t.Fatal(err)
+		}
+		term := termAfterTick(t, r, running, statelog.TermBackupFloor)
+		if acks := strings.Contains(term.Detail, "crewlet retention ack"); term.Known || !strings.Contains(term.Detail, "take a new backup") ||
+			acks != (policy == config.BackupFloorOperator) {
+			t.Errorf("under %s a backup past the log's end reads %+v, want it unknown, a new one asked for, and an acknowledgement "+
+				"where one counts", policy, term)
+		}
+	}
+}
+
 // WHAT A TRIM SAYS IT REMOVED LAST is the one record right below where it leaves the log, beside the one it leaves there,
 // and nothing where the broker holds none: the one before it isn't what rows that end there read, and named in its place
 // would stop them. A log that claims no identity keeps the newest there is, whichever sequence it has.
@@ -1752,6 +1790,8 @@ func TestAHoldPutWhileATrimDecidesStillPins(t *testing.T) {
 		"put and released, and its node went back": {was: 5, now: 2, first: 2},
 		"put and released, and its node is new":    {now: 1, first: 1},
 		"its node read on":                         {was: 1, now: 5, first: 4},
+		// IT WENT BACK TO ROWS FROM BEFORE A RESTORE: where they stand says nothing of what they lack.
+		"put and released, and its rows end past the log": {now: 1_000, first: 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

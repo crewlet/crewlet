@@ -358,6 +358,13 @@ func TestATrimGoesByNothingPastTheLogsEnd(t *testing.T) {
 		} else if name == statelog.TermBackupFloor && (!strings.Contains(d.Detail, "take a new backup") ||
 			!strings.Contains(d.Detail, in.BackupAt.Shown().UTC().Format(time.RFC3339))) {
 			t.Errorf("a backup from before the restore is told as %q, want which one and what to do", d.Detail)
+		} else if name == statelog.TermBackupFloor {
+			in.BackupAcked = true
+			if told := statelog.Trim(in.Terms()).Detail; strings.Contains(d.Detail, "retention ack") ||
+				!strings.Contains(told, "crewlet retention ack") {
+				t.Errorf("a copy a person acknowledged is told as %q and one that nobody has to as %q, want the first alone to "+
+					"ask for another acknowledgement", told, d.Detail)
+			}
 		}
 		if in.LogEnd = 0; statelog.Trim(in.Terms()).Blocked() {
 			t.Errorf("%s blocks the trim of a log that holds nothing", name)

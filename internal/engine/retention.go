@@ -949,6 +949,7 @@ func (r *retention) domain(ctx context.Context, running *runningLog, shared flee
 		CountedUnknown:  shared.holdersUnknown,
 		HoldsReadable:   true,
 		BackupMaxAge:    r.cfg.BackupMaxAge(),
+		BackupAcked:     r.cfg.Floor() == config.BackupFloorOperator,
 		HoldStale:       statelog.TrimHoldStale,
 		EachOwn:         !running.domain.ClaimsIdentity(),
 		LogEnd:          stats.LastSeq,
