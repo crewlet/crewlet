@@ -8,7 +8,6 @@ import (
 	"unicode"
 
 	"github.com/crewlet/crewlet/internal/email/mailtext"
-	"github.com/crewlet/crewlet/internal/textcut"
 )
 
 // The signs around a remark of the engine's in a text, those of a reading copy. A text that
@@ -35,17 +34,6 @@ func plain(text string) string {
 		}
 		return c
 	}, strings.ToValidUTF8(text, "\ufffd"))
-}
-
-// inLetters is what signs that nobody sees say where they are letters, at most as much as is shown of
-// an order: a model reads Unicode's tag letters, and no program shows them.
-func inLetters(unseen string) string {
-	return textcut.Within(strings.Map(func(c rune) rune {
-		if letter := c - 0xe0000; ' ' <= letter && letter <= '~' {
-			return letter
-		}
-		return -1
-	}, unseen), maxOrder)
 }
 
 // unseenIn is how many signs of a text nobody sees though they leave, by what needs them, or nothing. IN

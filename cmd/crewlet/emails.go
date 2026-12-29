@@ -252,10 +252,12 @@ func emailShow(environ config.Source, args []string, stdout, stderr io.Writer) e
 		return printAnswer(stdout, raw)
 	}
 	var one struct {
-		Email    listedEmail `json:"email"`
-		Text     string      `json:"text"`
-		Order    string      `json:"order"`
-		Original bool        `json:"original"`
+		Email      listedEmail `json:"email"`
+		Text       string      `json:"text"`
+		Unseen     int         `json:"unseen"`
+		UnseenText string      `json:"unseen_text"`
+		Order      string      `json:"order"`
+		Original   bool        `json:"original"`
 	}
 	if err := json.Unmarshal(raw, &one); err != nil {
 		return fmt.Errorf("the node's answer about an email is not the shape this build reads: %w", err)
@@ -276,6 +278,14 @@ func emailShow(environ config.Source, args []string, stdout, stderr io.Writer) e
 		fmt.Fprintln(stdout, "\nNobody could read what it says.")
 	case !one.Email.isNote():
 		fmt.Fprintln(stdout, "\nNothing is kept of what it says.")
+	}
+	if one.Unseen > 0 {
+		fmt.Fprintf(stdout, "\n%s taken out of it", counted(one.Unseen, "sign that nobody sees was", "signs that nobody sees were"))
+		if one.UnseenText != "" {
+			fmt.Fprintf(stdout, ". They say:\n%s", quoted(one.UnseenText, columns(stdout)))
+		} else {
+			fmt.Fprintln(stdout, ".")
+		}
 	}
 	if one.Original {
 		fmt.Fprintf(stdout, "\nThe email as it is: crewlet email show %s -original FILE\n", printed(one.Email.ID))

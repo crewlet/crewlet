@@ -35,6 +35,17 @@ func UnseenIn(text string) Unseen {
 	return unseen
 }
 
+// Letters is what signs that nobody sees say where they are letters: a model reads Unicode's tag letters,
+// and no program shows them.
+func Letters(unseen string) string {
+	return strings.Map(func(c rune) rune {
+		if letter := c - 0xe0000; ' ' <= letter && letter <= '~' {
+			return letter
+		}
+		return -1
+	}, unseen)
+}
+
 // WithoutUnseen is text without the signs that nobody sees and nothing needs, and with a sign that
 // says so for what is no character in it. They could carry past everybody's eyes what an agent
 // knows.

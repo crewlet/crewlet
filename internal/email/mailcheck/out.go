@@ -208,7 +208,8 @@ func partsOf(b provenance.Boundary, l email.Letter) []string {
 	if chosen(l) {
 		text, theirName = markTo+l.To.Address.String()+"\n"+text, nil
 	}
-	unseen, said := utf8.RuneCountInString(l.Body.Unseen), inLetters(l.Body.Unseen)
+	unseen := utf8.RuneCountInString(l.Body.Unseen)
+	said := textcut.Within(mailtext.Letters(l.Body.Unseen), maxOrder) // as much as is shown of an order
 	var given []answer
 	var more int
 	if l.To.Who != email.WhoPerson {
