@@ -530,12 +530,12 @@ Creating an inbox subscription is idempotent per seat, keyed by the seat's agent
 
 **A removed seat's subscriptions are retired, not kept.** `DeleteSubscription`'s caller is the maintenance duty: once a seat has been absent from the active revision for 24 hours, its executor is ended and its inbox and sandbox control subscription are deleted with their mail. The walk that creates inboxes records each seat in the coordination store first (a removed handle is gone from the org the names derive from), and each sweep also lists the seat mailboxes the broker holds, so one that escaped that record is still found. See [Seat Ownership § The removed seat](seat-ownership.md#the-removed-seat).
 
-**The digest trigger.** `internal/notify`'s coalescer merges a multi-event partition into ONE notification: a chronological digest of the earlier messages, then the **latest** constituent's full enriched body, so per-source scaffolding (triage guidance, what to read before deciding) renders once and points at the latest state. Two noise filters:
+**The digest trigger.** `internal/notify`'s coalescer merges a multi-event partition into ONE notification: a chronological digest of the earlier messages, then the **latest** constituent's full enriched body, so per-source scaffolding (triage guidance, what to read before deciding) renders once and points at the latest state. A text that a later message has too is shown there alone, and its own line says so:
 
-- Per-source supersede rules (`notify.Prompt.DigestBody`): e.g. a stale full description of an issue collapses to its event lead.
-- A source-agnostic **same-sender duplicate dedupe**: a constituent whose effective body is byte-identical to a later message from the same sender collapses to a marker. It is the backstop: a supersede rule fires first where one exists (a code host's lifecycle events collapse to their lead). Two different people each saying "+1" both survive.
+- **A ticket's whole text**, which an app sends again with each event on it ([`whole`](../reference/module-format.md#events) in a module's file), as the last message that has it brings it.
+- **The same words of the same sender**, byte for byte. Two different people each saying "+1" both survive.
 
-Comments and messages always keep their text, each inside the [fence](agent-runtime.md#text-somebody-else-wrote) its own delivery put it in, moved onto the digest's one token.
+Every other text stays, each inside the [fence](agent-runtime.md#text-somebody-else-wrote) its own delivery put it in, moved onto the digest's one token. Where two messages have the same words and only the earlier says that who acted wrote them, the turn is asked by that one, so a ticket that somebody opens and then assigns stays theirs.
 
 The merged event carries:
 

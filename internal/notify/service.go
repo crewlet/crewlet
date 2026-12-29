@@ -387,7 +387,7 @@ func (s *Service) Register(p Parser, prompt Prompt) error {
 // enables, and a caller holding a copy taken at construction would keep
 // rendering (and merging) with the third-party apps the process started
 // with. The second reader is the inbox coalescer, whose per-integration
-// supersede rules are exactly what a stale copy would drop.
+// notes ([Prompt.DigestNote]) are exactly what a stale copy would drop.
 //
 // A VALUE, and [Prompts.With] copies on write, so what the caller gets cannot
 // change underneath it mid-delivery.

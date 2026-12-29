@@ -51,9 +51,6 @@ func (p Prompt) PartitionKey(m map[string]string, subject string) string {
 // ConversationIdentity implements [notify.Prompt]: the thread.
 func (Prompt) ConversationIdentity(m map[string]string, _ string) string { return m[threadField] }
 
-// DigestBody implements [notify.Prompt]: all of it, since each email is a message of its own.
-func (Prompt) DigestBody(_, body string) string { return body }
-
 // DigestNote implements [notify.Prompt]: what the lines of the last email of a thread say of
 // that one alone. An earlier one that waited with it has a proof, a writer who waits and an
 // original of its own.

@@ -161,7 +161,7 @@ func NewModule(o ModuleOptions) (Parser, Prompt, error) {
 	if names(o.Definition.Webhook, func(a module.Audience) bool { return !a.Space.IsZero() }) {
 		p.spaces = p.leads("space", org.SpaceScope)
 	}
-	return p, modulePrompt{source: o.Connection, events: o.Definition.Webhook.Events}, nil
+	return p, modulePrompt{source: o.Connection}, nil
 }
 
 type moduleParser struct {
@@ -617,7 +617,7 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 	in := Inbound{
 		Source: p.Connection,
 		// What happened, in the module's words: it is how a digest and the
-		// feed name the event, and how [modulePrompt.DigestBody] finds it.
+		// feed name the event.
 		EventType: r.Event.Did,
 		Sender:    r.By,
 		Subject:   subject,
@@ -641,6 +641,9 @@ func (p *moduleParser) inbound(r deliver.Reading, wake deliver.Wake) Inbound {
 	}
 	if in.Comment != nil {
 		meta[BodySaidField] = "true"
+	}
+	if r.Event.Whole {
+		meta[BodyWholeField] = "true"
 	}
 	// WHAT IT IS ABOUT IS STATED WITH THE REST, and first: a run at work is told of an
 	// event by what it states alone, and one that says "An issue was closed" and not which
@@ -694,10 +697,7 @@ func oneLine(s string, limit int) string {
 }
 
 // modulePrompt asks an agent what the module's file says to ask.
-type modulePrompt struct {
-	source string
-	events []module.Event
-}
+type modulePrompt struct{ source string }
 
 func (p modulePrompt) Source() string { return p.source }
 
@@ -714,22 +714,6 @@ func (p modulePrompt) PartitionKey(metadata map[string]string, _ string) string 
 
 func (p modulePrompt) ConversationIdentity(metadata map[string]string, _ string) string {
 	return metadata[moduleAboutField]
-}
-
-// DigestBody leaves out a text that is the thing's whole present state, which
-// the latest event of the digest carries in full. A text is kept where the
-// file no longer says, or says both of two events by one name.
-func (p modulePrompt) DigestBody(eventType, body string) string {
-	named, whole := false, true
-	for _, e := range p.events {
-		if e.Did == eventType {
-			named, whole = true, whole && e.Whole
-		}
-	}
-	if named && whole {
-		return ""
-	}
-	return body
 }
 
 // DigestNote implements [Prompt]: nothing, its lead says all there is.

@@ -260,10 +260,9 @@ type Dispatcher struct {
 	// Prompts resolves the third-party app registry a coalesced partition is merged
 	// with — see [Dispatcher.promptRegistry].
 	//
-	// nil is an empty registry, which merges with the generic fallback's
-	// pass-through supersede rule. That is the honest answer for a node with
-	// no integrations, and it is what keeps a bare &Dispatcher{} in a test
-	// coalescing rather than degrading.
+	// nil is an empty registry, which merges with the generic fallback. That is
+	// the honest answer for a node with no integrations, and it is what keeps a
+	// bare &Dispatcher{} in a test coalescing rather than degrading.
 	Prompts func() notify.Prompts
 
 	// Parties resolves who the company's parties are, which a reply offered

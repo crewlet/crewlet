@@ -53,6 +53,11 @@ const (
 	// messages. ABSENT OF A TEXT THAT MAY BE OLDER, such as a ticket's: whoever wrote
 	// that may have been at other work then.
 	BodySaidField = "body_said"
+
+	// BodyWholeField is "true" where the body is the whole text of what the event
+	// is about, as an app sends a ticket's with each of its events: a merge shows
+	// the last of them alone, as the text is by then ([shownBy]).
+	BodyWholeField = "body_whole"
 )
 
 // Commented is a parser's declaration ([Inbound.Comment]) of an event that is a
@@ -210,8 +215,8 @@ func SalientLabels(prompts Prompts, n types.ExternalNotification, parties Partie
 // constituent's writers at the LEAST trust any of them earns — a stranger's
 // line in a burst of colleagues' makes the whole of it `external` — under the
 // surface they share, or an integration's notification where they differ.
-// Every constituent counts, the ones the merge's supersede rule left out of the
-// text included, which can only lower the trust.
+// Every constituent counts, the ones whose words a later one shows included,
+// which can only lower the trust.
 func SalientLabel(prompts Prompts, n types.ExternalNotification, parties Parties,
 	self string) provenance.Label {
 	return provenance.Merge(SalientLabels(prompts, n, parties, self)...)
