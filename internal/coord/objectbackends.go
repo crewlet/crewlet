@@ -186,8 +186,8 @@ type ObjectStores interface {
 	// nothing, where another write moved it first.
 	SetObjectBackends(ctx context.Context, b ObjectBackends) (ObjectBackends, bool, error)
 
-	// WatchObjectBackends streams the record, the marker, then every write of it. The channel closes when ctx ends
-	// or the watch stops hearing the store.
+	// WatchObjectBackends streams the record, the marker, then the writes, of which a reader that is behind may be
+	// handed the last alone. The channel closes when ctx ends or the watch stops hearing the store.
 	WatchObjectBackends(ctx context.Context) (<-chan ObjectBackendsUpdate, error)
 
 	// ObjectBackendsStand reports whether the record is still the one read at version. A node asks it once an

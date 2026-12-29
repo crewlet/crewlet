@@ -99,8 +99,9 @@ var objectBackendsCases = []fleetCase{{
 		}
 	},
 }, {
-	// EVERY NODE HEARS OF EACH STEP: the record as it stands, the marker, then each write. A put that asks whether
-	// it stands is no change of it.
+	// EVERY NODE HEARS OF A STEP: the record as it stands, the marker, then the writes, each taken here before the
+	// next is made, since a reader that is behind may be handed the last alone. A put that asks whether the record
+	// stands is no change of it.
 	name: "every watch sees where the files are and each change of it",
 	fn: func(h *fleetHarness) {
 		ctx, cancel := context.WithCancel(h.ctx)
@@ -112,17 +113,24 @@ var objectBackendsCases = []fleetCase{{
 		if u := next(h, updates, "object backends"); !u.Current || u.Backends != nil {
 			h.t.Fatalf("an empty store's first answer = %+v, want the marker alone", u)
 		}
+		sees := func(want coord.ObjectBackends) {
+			h.t.Helper()
+			u := next(h, updates, "object backends")
+			if u.Current || u.Backends == nil {
+				h.t.Fatalf("the watch saw %+v, want %+v", u, want)
+			}
+			if !reflect.DeepEqual(*u.Backends, want) {
+				h.t.Fatalf("the watch saw %+v, want %+v", *u.Backends, want)
+			}
+		}
 		first := h.filesIn(coord.ObjectBackends{In: inBucket("a")})
+		sees(first)
 		if stands, standErr := h.f.ObjectBackendsStand(h.ctx, first.Version); standErr != nil || !stands {
 			h.t.Fatalf("ObjectBackendsStand = (%v, %v)", stands, standErr)
 		}
 		second := h.filesIn(coord.ObjectBackends{In: inBucket("b"), Also: []coord.ObjectBackend{inBucket("a")},
 			Version: first.Version})
-		for _, want := range []coord.ObjectBackends{first, second} {
-			if u := next(h, updates, "object backends"); u.Current || u.Backends == nil || !reflect.DeepEqual(*u.Backends, want) {
-				h.t.Fatalf("the watch saw %+v, want %+v", u, want)
-			}
-		}
+		sees(second)
 		again, err := h.f.WatchObjectBackends(ctx)
 		if err != nil {
 			h.t.Fatalf("WatchObjectBackends again: %v", err)
