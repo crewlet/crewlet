@@ -37,10 +37,11 @@ type Settings struct {
 //
 // SO NOBODY WRITES BACK WHAT IT READ HERE ([ChangeSettings]).
 func SettingsOf(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string) (Settings, error) {
-	return settings(ctx, t, js, name, wordFor, readSettings)
+	return settings(ctx, t, js, name, wordFor, read[Settings])
 }
 
-func readSettings(ctx context.Context, t jsprovision.Timing, one settingsAsk) (Settings, error) {
+// read asks one as a read is asked ([jsprovision.ReadWith]).
+func read[T any](ctx context.Context, t jsprovision.Timing, one func(context.Context) (T, error)) (T, error) {
 	return jsprovision.ReadWith(ctx, t, one, nil)
 }
 
@@ -50,33 +51,46 @@ func SettledSettings(ctx context.Context, t jsprovision.Timing, js jetstream.Jet
 	return settings(ctx, t, js, name, wordFor, jsprovision.SettleWith[Settings])
 }
 
-// settingsAsk is one question for a stream's settings.
-type settingsAsk = func(context.Context) (Settings, error)
+// asking is a way to put a question for a T, at a timing and again where need be.
+type asking[T any] = func(context.Context, jsprovision.Timing, func(context.Context) (T, error)) (T, error)
 
-// settings has asked put the question, and gives a leader waits's answer to speak in after a member
-// that names none.
-func settings(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string, waits func(took time.Duration) time.Duration,
-	asked func(context.Context, jsprovision.Timing, settingsAsk) (Settings, error)) (Settings, error) {
+// settings asks for the settings as asked does, a leader given waits's answer to speak in after a
+// member that names none.
+func settings(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string,
+	waits func(took time.Duration) time.Duration, asked asking[Settings]) (Settings, error) {
 
 	leader, err := NewLeader(js, name)
 	if err != nil {
 		return Settings{}, err
 	}
-	if nc, ok := leader.conn.(*nats.Conn); ok {
+	s, err := byAnyone(ctx, t, leader, waits, asked, settingsIn)
+	if err != nil {
+		return Settings{}, fmt.Errorf("jsapi: read what %s is set to: %w", name, err)
+	}
+	return s, nil
+}
+
+// byAnyone is what read makes of the stream's info by l's word, or by a member's where there is no
+// leader: read answers [ErrLeaderless] beside what such a one said. A leader has waits's answer to
+// speak in after the first of them.
+func byAnyone[T any](ctx context.Context, t jsprovision.Timing, l *Leader, waits func(took time.Duration) time.Duration,
+	asked asking[T], read func(*nats.Msg) (T, error)) (T, error) {
+
+	if nc, ok := l.conn.(*nats.Conn); ok {
 		t = t.On(Renewing(nc))
 	}
 	asking, stop := context.WithCancel(ctx)
 	defer stop()
-	member := membersWord{stop: stop, waits: waits}
+	member := membersWord[T]{stop: stop, waits: waits}
 	defer member.over()
-	got, err := asked(asking, t, func(ctx context.Context) (Settings, error) {
+	got, err := asked(asking, t, func(ctx context.Context) (T, error) {
 		sent := time.Now()
-		return heard(ctx, leader.conn, leader.info, nil, func(reply *nats.Msg) (Settings, error) {
-			s, why := settingsIn(reply)
+		return heard(ctx, l.conn, l.info, nil, func(reply *nats.Msg) (T, error) {
+			said, why := read(reply)
 			if errors.Is(why, ErrLeaderless) {
-				member.take(s, time.Since(sent))
+				member.take(said, time.Since(sent))
 			}
-			return s, why
+			return said, why
 		})
 	})
 	if err == nil {
@@ -89,7 +103,19 @@ func settings(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream,
 	if said, taken := member.word(); taken && (jsprovision.Leaderless(err) || calledOff) {
 		return said, nil
 	}
-	return Settings{}, fmt.Errorf("jsapi: read what %s is set to: %w", name, err)
+	return got, err
+}
+
+// AnyInfo is [Leader.Info] at t's cadences, or what a member says of its own copy where the stream
+// has no leader, one that led no more as it answered ([led]) among them. FOR A START ALONE, which
+// goes on without one and whose every use of it is put right at the next look: such a copy may
+// lack what was stored last, and hold what was removed since.
+func (l *Leader) AnyInfo(ctx context.Context, t jsprovision.Timing) (*jetstream.StreamInfo, error) {
+	info, err := byAnyone(ctx, t, l, wordFor, read[ledInfo], clientsInfo)
+	if err != nil {
+		return nil, fmt.Errorf("jsapi: read %s's info: %w", l.stream, err)
+	}
+	return info.StreamInfo, nil
 }
 
 // ChangeSettings has write change what the stream named name is set to, within t.Budget and asked
@@ -98,7 +124,7 @@ func settings(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream,
 //
 // AN UPDATE REPLACES THE WHOLE CONFIGURATION, and the broker takes none on a condition. So every
 // request is made of settings read right before it, by the word of a leader that had just heard from
-// a majority ([led]): one sent again as it was first made would take back what others have set
+// a majority ([LookupStream]): one sent again as it was first made would take back what others have set
 // meanwhile, and so would one made by the word of a leader that was replaced and doesn't know it.
 // WHAT IS LEFT is a request that is on its way while another is carried out.
 //
@@ -107,7 +133,7 @@ func settings(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream,
 func ChangeSettings(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string,
 	write func(context.Context, jetstream.StreamConfig) error) error {
 
-	is, err := lookup(ctx, t, js, name, ledInfo)
+	is, err := LookupStreamWith(ctx, t, js, name)
 	if err != nil {
 		return err
 	}
@@ -116,7 +142,7 @@ func ChangeSettings(ctx context.Context, t jsprovision.Timing, js jetstream.JetS
 	fresh := true
 	return t.Place(ctx, func(ctx context.Context) error {
 		if !fresh {
-			if is, err = lookup(ctx, t, js, name, ledInfo); err != nil {
+			if is, err = LookupStreamWith(ctx, t, js, name); err != nil {
 				return err
 			}
 		}
@@ -167,16 +193,16 @@ func wordFor(took time.Duration) time.Duration {
 
 // membersWord is the first word a member gave that names no leader. stop ends the asking once
 // the leader has had its time to answer after it, which is what waits says ([wordFor]).
-type membersWord struct {
+type membersWord[T any] struct {
 	stop  func()
 	waits func(took time.Duration) time.Duration
 
 	mu    sync.Mutex
-	said  *Settings
+	said  *T
 	timer *time.Timer
 }
 
-func (w *membersWord) take(s Settings, took time.Duration) {
+func (w *membersWord[T]) take(s T, took time.Duration) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.said == nil {
@@ -184,17 +210,17 @@ func (w *membersWord) take(s Settings, took time.Duration) {
 	}
 }
 
-func (w *membersWord) word() (Settings, bool) {
+func (w *membersWord[T]) word() (said T, taken bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.said == nil {
-		return Settings{}, false
+		return said, false
 	}
 	return *w.said, true
 }
 
 // over lets go of the timer.
-func (w *membersWord) over() {
+func (w *membersWord[T]) over() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.timer != nil {

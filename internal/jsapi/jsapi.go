@@ -110,6 +110,11 @@
 // A stream's messages from a sequence on ([Leader.Messages]) are a pass held to the same: after
 // an index, and up to that index's end while a member is away.
 //
+// ONE MESSAGE AT A SEQUENCE, or the next from it, is the same on every copy that has it, so
+// [Leader.At] and [Leader.Next] want the word for finding none alone. An info ([Leader.Info]) is
+// taken from a leader that heard from a majority, as the index is, and brings the word along; a
+// start alone goes by any copy's ([Leader.AnyInfo]).
+//
 // WHAT IS LEFT is what [heardWithin] leaves: a leader cut off from its successor alone, or
 // whose machine was paused, is believed for about two seconds.
 //

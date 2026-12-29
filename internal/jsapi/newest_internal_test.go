@@ -267,7 +267,7 @@ func TestALeaderHeardByNobodyIsAskedForAsLongAsItsReaderHas(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				const own = 5 * time.Second
 				asked := 0
-				leader := &Leader{stream: "LOG", info: "info", timeout: own, paged: new(atomic.Int64),
+				leader := &Leader{stream: "LOG", info: "info", timeout: own, paged: new(atomic.Int64), proof: new(Proof),
 					conn: requests(func(context.Context, string) (*nats.Msg, error) {
 						asked++
 						data, err := json.Marshal(server.JSApiStreamInfoResponse{ApiPaged: server.ApiPaged{Total: 1},

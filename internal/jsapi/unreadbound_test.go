@@ -56,7 +56,7 @@ func TestAReadAndItsSecondQuestionShareOneBound(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				leader := &Leader{stream: "LOG", msgGet: "get", info: "info", timeout: bound, paged: new(atomic.Int64),
+				leader := &Leader{stream: "LOG", msgGet: "get", info: "info", timeout: bound, paged: new(atomic.Int64), proof: new(Proof),
 					conn: requests(func(ctx context.Context, subject string) (*nats.Msg, error) {
 						answered := time.NewTimer(slow)
 						defer answered.Stop()
@@ -118,7 +118,7 @@ func TestAnInfoIsAskedAgainWhileItsGroupElects(t *testing.T) {
 				t.Parallel()
 				synctest.Test(t, func(t *testing.T) {
 					start := time.Now()
-					leader := &Leader{stream: "LOG", info: "info", timeout: bound, paged: new(atomic.Int64),
+					leader := &Leader{stream: "LOG", info: "info", timeout: bound, paged: new(atomic.Int64), proof: new(Proof),
 						conn: requests(func(context.Context, string) (*nats.Msg, error) {
 							return infoOf(t, time.Since(start) >= c.elected), nil
 						})}
@@ -175,7 +175,7 @@ func TestAPageThatReachedNoLeaderTeachesNoneItsTerm(t *testing.T) {
 				t.Parallel()
 				synctest.Test(t, func(t *testing.T) {
 					var led, dropped atomic.Bool
-					leader := &Leader{stream: "LOG", info: "info", timeout: 5 * time.Second, paged: new(atomic.Int64),
+					leader := &Leader{stream: "LOG", info: "info", timeout: 5 * time.Second, paged: new(atomic.Int64), proof: new(Proof),
 						conn: requests(func(ctx context.Context, _ string) (*nats.Msg, error) {
 							switch {
 							case !led.Load():

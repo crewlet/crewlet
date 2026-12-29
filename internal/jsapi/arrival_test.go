@@ -76,7 +76,7 @@ func TestAReadOfAMessageAsLargeAsTheTransportOnAMembersOwnConnectionIsAskedOnce(
 					}
 				}}
 				leader := &Leader{conn: conn, stream: "OBJ", msgGet: "$JS.API.STREAM.MSG.GET.OBJ",
-					timeout: 5 * time.Second, paged: new(atomic.Int64)}
+					timeout: 5 * time.Second, paged: new(atomic.Int64), proof: new(Proof)}
 				if tc.carrying {
 					leader = leader.Carrying(transport, 0)
 				}

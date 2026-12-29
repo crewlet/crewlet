@@ -411,7 +411,7 @@ func newLeaderReader(js jetstream.JetStream, kv jetstream.KeyValue) (*leaderRead
 		of = settledBucket{KeyValue: kv, js: js, timing: jsprovision.Clustered(false).Timing(), said: new(said),
 			proof: new(jsapi.Proof)}
 	}
-	return &leaderReader{leader: leader, bucket: kv.Bucket(), pre: bucketSubjects(kv), of: of}, nil
+	return &leaderReader{leader: leader.Sharing(of.proof), bucket: kv.Bucket(), pre: bucketSubjects(kv), of: of}, nil
 }
 
 // leaderFor is the leader a read of key asks: a reply as large as the value
@@ -463,7 +463,7 @@ func (r *leaderReader) since(ctx context.Context, key string, revision uint64) (
 }
 
 func (r *leaderReader) proven(ctx context.Context, key string, how jsapi.Reading) (jetstream.KeyValueEntry, error) {
-	how.Proof, how.Term, how.Quiet = r.of.proof, r.of.timing.OwnTerm, r.of.quiet(key)
+	how.Term, how.Quiet = r.of.timing.OwnTerm, r.of.quiet(key)
 	d, err := r.leaderFor(key).Proven(ctx, r.pre+key, how)
 	if errors.Is(err, jsapi.ErrOtherCopy) && how.From == 0 {
 		// A BROKER OF SOMEBODY ELSE'S has no other word for it ([answerUnder]). After the

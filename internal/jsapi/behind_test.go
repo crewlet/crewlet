@@ -53,7 +53,7 @@ func TestOnlyTheLeadersAnswerPresumesARequestLost(t *testing.T) {
 				start := time.Now()
 				var asked atomic.Int32
 				var again time.Duration
-				l := (&Leader{stream: "LOG", msgGet: "get", info: "info", timeout: time.Minute, paged: new(atomic.Int64),
+				l := (&Leader{stream: "LOG", msgGet: "get", info: "info", timeout: time.Minute, paged: new(atomic.Int64), proof: new(Proof),
 					conn: requests(func(ctx context.Context, subject string) (*nats.Msg, error) {
 						if subject == "info" {
 							if time.Since(start) < elected {

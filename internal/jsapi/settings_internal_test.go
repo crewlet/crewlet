@@ -68,7 +68,7 @@ func TestWhatAStreamIsSetToIsAMembersWordOnlyWhereNobodyLeads(t *testing.T) {
 				// ITS WORD COMES HOWEVER BUSY THIS MACHINE IS: here it counts that it goes first.
 				waits = func(time.Duration) time.Duration { return time.Minute }
 			}
-			got, err := settings(ctx, jsprovision.Clustered(true).Timing(), js, "LOG", waits, readSettings)
+			got, err := settings(ctx, jsprovision.Clustered(true).Timing(), js, "LOG", waits, read[Settings])
 			if !errors.Is(err, tc.err) || got.Leader != tc.leader || got.Config.Replicas != tc.copies ||
 				tc.err == nil && !got.Created.Equal(time.Unix(int64(tc.copies), 0)) {
 				t.Errorf("the stream is set to %+v, %v; want %q's word of %d copies, %v", got, err, tc.leader, tc.copies, tc.err)
@@ -117,7 +117,7 @@ func TestAnAnswerGoesBeforeAMembersWordAlsoAsItsTimeEnds(t *testing.T) {
 		"the client closed":  {nats.ErrConnectionClosed, nats.ErrConnectionClosed},
 	} {
 		got, err := settings(t.Context(), jsprovision.Clustered(true).Timing(), js, "LOG", func(time.Duration) time.Duration { return 0 },
-			func(ctx context.Context, _ jsprovision.Timing, one settingsAsk) (Settings, error) {
+			func(ctx context.Context, _ jsprovision.Timing, one func(context.Context) (Settings, error)) (Settings, error) {
 				if _, err := one(ctx); !errors.Is(err, ErrLeaderless) {
 					t.Errorf("premise: the member answered %v, want that nobody leads", err)
 				}

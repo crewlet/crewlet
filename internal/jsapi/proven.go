@@ -11,11 +11,13 @@ import (
 
 	"github.com/nats-io/nats-server/v2/server"
 	"github.com/nats-io/nats.go"
+
+	"github.com/crewlet/crewlet/internal/jsprovision"
 )
 
 // Proof is a stream leader's word that every other member follows it ([Index.Settled]), kept
-// for [provenFor] and shared by all who read the stream by [Leader.Proven]. The zero value
-// holds none.
+// for [provenFor] from every answer that brings it, and shared by all who read the stream
+// through one ([Leader.Sharing]). The zero value holds none.
 type Proof struct {
 	mu    sync.Mutex
 	asked time.Time     // when the question was sent that it answers
@@ -59,9 +61,7 @@ func (p *Proof) until(arrival time.Duration) (time.Time, bool) {
 
 // Reading is how [Leader.Proven] is to read.
 type Reading struct {
-	// Proof is the stream's own.
-	Proof *Proof
-	// Anew asks the leader for its word whatever Proof holds: for a subject expected to hold
+	// Anew asks the leader for its word whatever its [Proof] holds: for a subject expected to hold
 	// nothing, which the asking alone answers, and a caller whose answer may not be older than
 	// its own start.
 	Anew bool
@@ -69,6 +69,12 @@ type Reading struct {
 	// or 0. AN ANSWER AT IT OR PAST IT NEEDS NOBODY'S WORD: a copy that holds the write holds
 	// all that was stored before it. One from before it is not taken.
 	From uint64
+	// HeadersOnly is a caller that wants none of the message's data. It gets it all the same but
+	// from a pass.
+	HeadersOnly bool
+	// Asking is how the message is asked for, by a caller that times its reads itself
+	// ([Leader.Read]); the zero value is the reader's own way.
+	Asking jsprovision.Timing
 	// Term and Quiet are the [Pass]'s that a read ends in while a member is away.
 	Term, Quiet time.Duration
 }
@@ -95,7 +101,7 @@ func (l *Leader) Proven(ctx context.Context, subject string, r Reading) (Deliver
 	}
 	var unread, lost error
 	for {
-		index, named, err := l.names(ctx, subject, r.Proof)
+		index, named, err := l.holds(ctx, []string{subject})
 		switch {
 		case err != nil && lost != nil:
 			return Delivery{}, fmt.Errorf("%w (before it: %w)", err, lost)
@@ -109,7 +115,7 @@ func (l *Leader) Proven(ctx context.Context, subject string, r Reading) (Deliver
 		case index.Last < r.From:
 			err = fmt.Errorf("%w: the leader's, at %d, before %d", errBehind, index.Last, r.From)
 		case index.Settled:
-			d, err = l.last(ctx, subject)
+			d, err = l.last(ctx, subject, r)
 		default:
 			d, err = l.reaching(ctx, subject, index, r)
 		}
@@ -129,6 +135,50 @@ func (l *Leader) Proven(ctx context.Context, subject string, r Reading) (Deliver
 			}
 		default:
 			return d, err
+		}
+	}
+}
+
+// none is [Leader.Next] once whoever took itself for the leader found nothing, with nobody's
+// word that it still led. THE NOTHING ALONE WANTS ONE: a message is what it was on the copy of
+// a leader that was replaced too, and whatever lies before it had been stored by then; what was
+// stored since is what that copy lacks.
+//
+// While a member is away a pass that shows how far its copy reaches finds the message, by its
+// headers alone ([Leader.Messages]). A broker of somebody else's that makes none has no way to
+// say more than the first answer did.
+func (l *Leader) none(ctx context.Context, subject string, from uint64) (Message, error) {
+	for {
+		index, held, err := l.holds(ctx, []string{subject})
+		switch {
+		case err != nil:
+			return Message{}, err
+		case !held, index.Last < from:
+			return Message{}, ErrNoMessage
+		case index.Settled:
+			return l.next(ctx, subject, from)
+		}
+		var at uint64
+		err = l.over(ctx, Pass{Filters: []string{subject}, HeadersOnly: true, Term: jsprovision.OwnTerm(true),
+			Quiet: PassIdle + l.crossing, UpTo: index.Last, Prove: true, from: max(from, 1), most: 1},
+			func(d Delivery) { at = d.Sequence })
+		switch {
+		case errors.Is(err, ErrOtherCopy), err == nil && at == 0:
+			return Message{}, ErrNoMessage
+		case err != nil && !errors.Is(err, ErrPassLost):
+			return Message{}, err
+		case err == nil:
+			var msg Message
+			if msg, err = l.get(ctx, server.JSApiMsgGetRequest{Seq: at}); err == nil {
+				return l.on(msg, subject)
+			}
+			if !errors.Is(err, ErrNoMessage) {
+				return Message{}, err
+			}
+			err = ErrUnread // or removed since, or the leader before this one was asked
+		}
+		if ended := BetweenPasses(ctx); ended != nil {
+			return Message{}, fmt.Errorf("jsapi: read %s from its leader: %w (before it: %w)", l.stream, ended, err)
 		}
 	}
 }
@@ -156,7 +206,7 @@ func BetweenPasses(ctx context.Context) error {
 // meets as well.
 func (l *Leader) atOnce(ctx context.Context, subject string, r Reading) (Delivery, bool) {
 	if r.From == 0 {
-		until, good := r.Proof.until(l.arrival())
+		until, good := l.proof.until(l.arrival())
 		if !good {
 			return Delivery{}, false
 		}
@@ -164,28 +214,20 @@ func (l *Leader) atOnce(ctx context.Context, subject string, r Reading) (Deliver
 		ctx, cancel = context.WithDeadline(ctx, until)
 		defer cancel()
 	}
-	d, err := l.last(ctx, subject)
+	d, err := l.last(ctx, subject, r)
 	return d, err == nil && d.Sequence >= r.From
-}
-
-// names asks the leader whether it holds a message on subject, and keeps its word in p where
-// every member follows it.
-func (l *Leader) names(ctx context.Context, subject string, p *Proof) (index Index, named bool, err error) {
-	asked := time.Now()
-	index, err = l.Index(ctx, subject, func(held map[string]uint64) error {
-		named = named || len(held) > 0
-		return nil
-	})
-	if err == nil && index.Settled {
-		p.keep(asked, time.Since(asked))
-	}
-	return index, named, err
 }
 
 // last is one question for the newest message on subject, as whoever takes itself for the
 // leader answers it.
-func (l *Leader) last(ctx context.Context, subject string) (Delivery, error) {
-	msg, err := l.get(ctx, server.JSApiMsgGetRequest{LastFor: subject})
+func (l *Leader) last(ctx context.Context, subject string, r Reading) (Delivery, error) {
+	var msg Message
+	var err error
+	if q := (server.JSApiMsgGetRequest{LastFor: subject}); r.Asking.Lookup > 0 {
+		msg, err = l.Read(ctx, q, r.Asking)
+	} else {
+		msg, err = l.get(ctx, q)
+	}
 	if err != nil {
 		return Delivery{}, err
 	}
@@ -195,7 +237,7 @@ func (l *Leader) last(ctx context.Context, subject string) (Delivery, error) {
 	return msg.Delivery()
 }
 
-// Delivery is m with its headers decoded, none for none, or [ErrHeaders].
+// Delivery is m with its headers decoded, none for none, or [ErrHeaders] beside the rest of it.
 func (m Message) Delivery() (Delivery, error) {
 	d := Delivery{Subject: m.Subject, Sequence: m.Sequence, Data: m.Data, Time: m.Time}
 	if len(m.Header) == 0 {
@@ -203,7 +245,8 @@ func (m Message) Delivery() (Delivery, error) {
 	}
 	header, err := nats.DecodeHeadersMsg(m.Header)
 	if err != nil {
-		return Delivery{}, fmt.Errorf("%w: %w", ErrHeaders, err)
+		d.Garbled = true
+		return d, fmt.Errorf("%w: %w", ErrHeaders, err)
 	}
 	d.Header = header
 	return d, nil
@@ -231,7 +274,8 @@ func (l *Leader) reaching(ctx context.Context, subject string, index Index, r Re
 		}
 	}
 	var held Delivery
-	err := l.Newest(ctx, Pass{Filters: []string{subject}, Term: r.Term, Quiet: r.Quiet, UpTo: index.Last, Prove: true},
+	err := l.Newest(ctx, Pass{Filters: []string{subject}, HeadersOnly: r.HeadersOnly, Term: r.Term, Quiet: r.Quiet,
+		UpTo: index.Last, Prove: true},
 		func(d Delivery) { held = d })
 	switch {
 	case err != nil:
@@ -239,7 +283,7 @@ func (l *Leader) reaching(ctx context.Context, subject string, index Index, r Re
 	case held.Sequence == 0:
 		return Delivery{}, ErrNoMessage
 	case held.Garbled:
-		return Delivery{}, ErrHeaders
+		return held, ErrHeaders
 	}
 	return held, nil
 }

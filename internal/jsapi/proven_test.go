@@ -46,6 +46,8 @@ type provenReads struct {
 	js                        jetstream.JetStream
 	leader                    *jsapi.Leader
 	info, get, direct, passes *jsapitest.Held
+	// word is the leader's word that its reads keep together, none for one of its own each.
+	word *jsapi.Proof
 }
 
 // provenBy opens them, the first three each answered as a case says. anyMember is whether the
@@ -89,11 +91,12 @@ func provenBy(t *testing.T, anyMember bool, info, get, direct answer) provenRead
 // read is log.a as r reads it, with waits that no loaded box runs out.
 func (p provenReads) read(t *testing.T, r jsapi.Reading) (jsapi.Delivery, error) {
 	t.Helper()
-	if r.Proof == nil {
-		r.Proof = new(jsapi.Proof)
+	word := p.word
+	if word == nil {
+		word = new(jsapi.Proof)
 	}
 	r.Term, r.Quiet = time.Minute, time.Minute
-	return p.leader.Proven(t.Context(), "log.a", r)
+	return p.leader.Sharing(word).Proven(t.Context(), "log.a", r)
 }
 
 // isNew holds what was read to the newest message.
@@ -164,11 +167,10 @@ func TestAReadIsHeldToTheStreamsEndWhileAMemberIsAway(t *testing.T) {
 func TestALeadersWordServesTheReadsAfterIt(t *testing.T) {
 	t.Parallel()
 	p := provenBy(t, true, truly, truly, truly)
-	word := new(jsapi.Proof)
+	p.word = new(jsapi.Proof)
 	asks := func(what string, r jsapi.Reading) int {
 		t.Helper()
 		before := p.info.Count()
-		r.Proof = word
 		got, err := p.read(t, r)
 		isNew(t, what, got, err)
 		return p.info.Count() - before
@@ -189,7 +191,7 @@ func TestALeadersWordServesTheReadsAfterIt(t *testing.T) {
 	if n := asks("anew, though a word is good", jsapi.Reading{Anew: true}); n != 1 {
 		t.Errorf("a reader that wants the leader's word itself asked for it %d times, want once", n)
 	}
-	word.End()
+	p.word.End()
 	if n := asks("after a caller was told otherwise", jsapi.Reading{}); n != 1 {
 		t.Errorf("asked for the leader's word %d times once a caller was told otherwise, want once", n)
 	}
@@ -267,20 +269,20 @@ func TestNothingFoundIsHeldToWhatTheLeaderNames(t *testing.T) {
 		t.Errorf("it was asked for %d times, want 2", n)
 	}
 
-	word := new(jsapi.Proof)
 	p = provenBy(t, true, truly, func(nc *nats.Conn, asked *jsapitest.Read) error {
 		if asked.N == 2 {
 			return none(nc, asked)
 		}
 		return asked.Pass()
 	}, truly)
+	p.word = new(jsapi.Proof)
 	for _, what := range []string{"which gives the word", "on the word, not found at first"} {
-		got, err := p.read(t, jsapi.Reading{Proof: word})
+		got, err := p.read(t, jsapi.Reading{})
 		isNew(t, what, got, err)
 	}
 
 	before := p.get.Count()
-	if got, err := p.leader.Proven(t.Context(), "log.never", jsapi.Reading{Proof: new(jsapi.Proof)}); !errors.Is(err, jsapi.ErrNoMessage) {
+	if got, err := p.leader.Proven(t.Context(), "log.never", jsapi.Reading{Anew: true}); !errors.Is(err, jsapi.ErrNoMessage) {
 		t.Errorf("a subject nobody wrote = %q, %v; want ErrNoMessage", got.Data, err)
 	}
 	if n := p.get.Count() - before; n != 0 {
