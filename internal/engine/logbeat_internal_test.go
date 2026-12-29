@@ -233,3 +233,33 @@ func TestEveryLogCanStartToAskInOneBeat(t *testing.T) {
 		}
 	}
 }
+
+// WHICH LOGS DIDN'T ANSWER IS SAID AS THE LIST CHANGES, not in every beat: a log is on it for as long as it has no leader,
+// and whoever reads this node's log needs one line as that begins, one for each change, and one once all answer again.
+//
+// Mutations: say it in every beat; only as the first log comes; not that all answer.
+func TestLogsThatDontAnswerAreSaidAsTheListChanges(t *testing.T) {
+	logs := captureLogs(t)
+	s := &stateLog{nodeID: "node-0"}
+	const unanswered, answered = "statelog_heartbeat_unanswered", "statelog_heartbeat_answered"
+	var want []string
+	for i, beat := range []struct{ domains, says string }{
+		{"", ""}, {"tracker", unanswered}, {"tracker", ""}, {"tracker, pages", unanswered}, {"tracker, pages", ""},
+		{"pages", unanswered}, {"", answered}, {"", ""}, {"pages", unanswered}, {"pages", ""},
+	} {
+		s.sayUnanswered(t.Context(), beat.domains)
+		if beat.says != "" {
+			want = append(want, beat.says+" "+beat.domains)
+		}
+		var got []string
+		for _, record := range logs.records(t) {
+			if msg := record["msg"]; msg == unanswered || msg == answered {
+				domains, _ := record["domains"].(string)
+				got = append(got, fmt.Sprintf("%s %s", msg, domains))
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("after beat %d, which got no full answer of %q, the log says %q, want %q", i+1, beat.domains, got, want)
+		}
+	}
+}
