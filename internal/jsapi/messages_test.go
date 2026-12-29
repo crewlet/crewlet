@@ -1,6 +1,7 @@
 package jsapi_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -123,5 +124,73 @@ func TestALostPassLeavesNothingInAReading(t *testing.T) {
 	}
 	if got := <-answered; got.err != nil || !slices.Equal(got.got, []string{"log.a@1=held"}) {
 		t.Errorf("read %q, %v; want what the stream holds, once", got.got, got.err)
+	}
+}
+
+// A READING WITH A LIMIT BRINGS NO MORE THAN THAT, however much waits: the server stops there of
+// itself. What a consumer sends before it first waits is two megabytes, and a seat's mail is looked
+// at every ten seconds, across a slow link too.
+//
+// Mutation: leave the limit to the reader, who stops listening at it.
+func TestAReadingBringsNoMoreThanItsLimit(t *testing.T) {
+	t.Parallel()
+	srv, js := leaderServerFor(t)
+	const most = 3
+	for range 4 * most {
+		if _, err := js.Publish(t.Context(), "log.a", []byte("more")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	creates := jsapitest.Hold(t, srv, jsapitest.ConsumerCreate("LOG"))
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	type reading struct {
+		got []string
+		err error
+	}
+	answered := make(chan reading, 1)
+	go func() {
+		got, err := messagesOf(ctx, t, js, generous("log.a"), 1, most)
+		answered <- reading{got, err}
+	}()
+	pass, err := creates.Next(ctx)
+	if err != nil {
+		t.Fatalf("no pass was made: %v", err)
+	}
+	var create server.CreateConsumerRequest
+	if err := json.Unmarshal(pass.Request(), &create); err != nil {
+		t.Fatal(err)
+	}
+	// A SECOND LISTENER, so that its consumer goes on past the reading's end for as long as it would.
+	words, err := js.Conn().SubscribeSync(create.Config.DeliverSubject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = words.Unsubscribe() }()
+	if err := js.Conn().Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if err := pass.Pass(); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-answered; got.err != nil || len(got.got) != most {
+		t.Fatalf("read %q, %v; want %d messages", got.got, got.err, most)
+	}
+	// IT HAS SENT ALL IT WILL ONCE IT BEATS TWICE FROM THE SAME PLACE: one that is delivering can beat
+	// in between.
+	for stood := ""; ; {
+		msg, err := words.NextMsgWithContext(ctx)
+		if err != nil {
+			t.Fatalf("its consumer never stood still: %v", err)
+		}
+		at := msg.Header.Get(server.JSLastConsumerSeq)
+		if at == "" || at != stood {
+			stood = cmp.Or(at, stood)
+			continue
+		}
+		if stood != fmt.Sprint(most) {
+			t.Errorf("its consumer sent %s messages for a reading of %d", stood, most)
+		}
+		return
 	}
 }

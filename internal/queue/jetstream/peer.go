@@ -237,7 +237,6 @@ func (q *Queue) peek(ctx context.Context, stream string, subjects []string, from
 //
 // It acknowledges nothing, writes nothing to the broker's list of consumers, and holds
 // back what others are done with for no longer than a pass's end ([jsapi.Leader.Messages]).
-// PAST most up to two megabytes more can come, which a slow link still carries.
 func (q *Queue) fromLeader(ctx context.Context, stream string, subjects []string, from uint64, most int,
 	headers bool) ([]jsapi.Delivery, error) {
 

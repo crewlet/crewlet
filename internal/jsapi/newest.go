@@ -51,7 +51,7 @@ type Pass struct {
 	Quiet time.Duration
 
 	// from has the pass deliver every message from that sequence on, and 0 the newest of every
-	// subject. most ends it after that many, whatever its copy may still hold; 0 is no limit.
+	// subject. most ends it after that many, and the server sends no more; 0 is no limit.
 	from uint64
 	most int
 }
@@ -207,6 +207,11 @@ func (l *Leader) pass(ctx context.Context, inbox string, p Pass) (pending uint64
 		MemoryStorage: true}
 	if p.from > 0 {
 		config.DeliverPolicy, config.OptStartSeq = server.DeliverByStartSequence, p.from
+	}
+	if p.most > 0 {
+		// THE SERVER STOPS AT THE LIMIT: it sends no more than it waits to hear of, and nobody
+		// tells it of any. By its flow control alone it sends two megabytes before it waits.
+		config.AckPolicy, config.MaxAckPending = server.AckExplicit, p.most
 	}
 	if len(p.Filters) == 1 {
 		config.FilterSubject = p.Filters[0]
