@@ -260,6 +260,14 @@ func TestTheRecordIsPointedAtAnotherStoreOnlyFromTheOneItNames(t *testing.T) {
 	if again, _, _ := fleet.ObjectBackends(ctx); again.Version != moved.Version {
 		t.Error("the same move again wrote the record again")
 	}
+	// WHERE NEW FILES GO THERE ALREADY, as part way through a move, no other store stays named.
+	recordFiles(t, fleet, inStores(t, b, a))
+	if err := pointObjects(ctx, fleet, a.Identity(), b); err != nil {
+		t.Errorf("a move to where new files go already: %v", err)
+	}
+	if alone, _, _ := fleet.ObjectBackends(ctx); len(alone.Named()) != 1 || recordedStore(t, fleet) != b.Identity() {
+		t.Errorf("after it the record names %d stores, want %s alone", len(alone.Named()), b.Identity())
+	}
 	if err := pointObjects(ctx, &outrun{Fleet: fleet, left: recordTries, by: same}, b.Identity(), a); !errors.Is(err, errRecordContended) {
 		t.Errorf("a move that others came before each time = %v, want it given up", err)
 	}
