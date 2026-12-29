@@ -124,6 +124,8 @@ def gateway():
 
     if os.path.exists(HOME + "/goes-slowly"):
         signal.signal(signal.SIGTERM, goes)
+    if os.path.exists(HOME + "/ends-its-turn"):
+        signal.signal(signal.SIGTERM, lambda *_: open(HOME + "/told-to-go", "w").close())
 
     def fire(name, **kw):
         for hook, fn in hooks:
@@ -168,8 +170,10 @@ def gateway():
         for n in range(step.get("rounds", 0)):
             fire("post_api_request", turn_id="t", usage={"input_tokens": 1, "output_tokens": 1},
                  response={"assistant_message": {"tool_calls": [{"id": "r"}]}})
-        for i, (name, args, result) in enumerate(step.get("calls", [])):
+        for i, (name, args, result, *when) in enumerate(step.get("calls", [])):
             call = "call_%d" % i
+            for name_of in when:
+                awaits(name_of)
             fire("post_tool_call", tool_name=name, args=args, result=result, tool_call_id=call, status="ok")
             out += [{"type": "tool_use", "name": name, "tool_call_id": call, "input": args},
                     {"type": "tool_result", "name": name, "tool_call_id": call, "output": result, "is_error": False}]
@@ -231,8 +235,7 @@ def gateway():
                         open(HOME + "/not-awaited", "w").close()
             if "own" in then:
                 turn(then["own"], then["own"]["message"])
-    while True:
-        time.sleep(60)
+    awaits("told-to-go")
 
 def left():
     for _ in range(3000):
@@ -799,21 +802,105 @@ func TestAHermesWithoutItsRegistrySaysWhatTheRunGoesWithout(t *testing.T) {
 
 // AN END THAT MEETS A TURN OF HERMES'S OWN KEEPS THE ANSWER BEFORE IT, and what
 // the turn had done by then: the engine's word and the turn's start can cross.
+// The word waits until the turn's call is answered, or the gateway, which goes at
+// once here, could go before it was made.
 //
 // Mutation: add its lines only before a note's turn.
 func TestAnEndThatMeetsATurnOfHermessOwnKeepsTheAnswerBeforeIt(t *testing.T) {
 	t.Parallel()
-	_, res, _ := heldHermes(t, sandbox.RunRequest{Brief: "fan out"},
+	runner, box, route := heldHermesBox(t,
 		`[{"shells":{"p1":"make watch"},"say":"it runs","rest":[{"when":"go","own":{"message":"[heartbeat]",
-		"calls":[["terminal",{"command":"cat report"},"{\"output\": \"\", \"exit_code\": 0}"]],"until":"never","say":"unsaid"}}]}]`,
-		func(mark func(string), n int, _ heldReportBody) {
-			if n == 1 {
-				mark("go")
-			}
-		}, holdOn, endRun)
+		"calls":[`+hermesOwnCall("cat report", "")+`],"until":"never","say":"unsaid"}}]}]`, nil, holdOn, endRun)
+	answered := make(chan bool, 1)
+	route.seen = func(n int, _ heldReportBody) {
+		if n == 1 {
+			plantFile(t, filepath.Join(box.Home(), "go"), "")
+			return
+		}
+		select {
+		case answered <- ownCallAnswered(executor.PathsFor(box).HermesOwn()):
+		default: // asked again, the first answer lost
+		}
+	}
+	_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
+	if len(answered) == 0 || !<-answered {
+		t.Fatalf("STAGING: the engine's word was not held until the turn's call was answered; the run's log:\n%s",
+			boxFile(t, box, executor.PathsFor(box).Err()))
+	}
 	if shown := res.Transcript; !res.Success || res.Text != "it runs" ||
 		!strings.Contains(shown, "cat report") || strings.Contains(shown, "unsaid") {
 		t.Errorf("the run collects success %v, %q (%q), its record:\n%s", res.Success, res.Text, res.Error, shown)
+	}
+}
+
+// hermesOwnCall is one call of a step's turn, answered once the file when is
+// there ("" at once).
+func hermesOwnCall(command, when string) string {
+	call := fmt.Sprintf(`["terminal",{"command":%q},"{\"output\": \"\", \"exit_code\": 0}"`, command)
+	if when != "" {
+		call += fmt.Sprintf(",%q", when)
+	}
+	return call + "]"
+}
+
+// ownCallAnswered waits until own, what the plugin wrote of Hermes's own turns,
+// holds a call's answer; false where that never came.
+func ownCallAnswered(own string) bool {
+	deadline := time.Now().Add(time.Minute)
+	for !strings.Contains(boxFileIfAny(own), `"type":"tool_result"`) {
+		if time.Now().After(deadline) { //fixedwait:measure a poll's own deadline, which only ends a hang
+			return false
+		}
+		time.Sleep(20 * time.Millisecond) //fixedwait:liveness
+	}
+	return true
+}
+
+// WHAT A TURN OF HERMES'S OWN DOES UNTIL THE GATEWAY IS GONE IS IN THE RUN'S
+// RECORD, wherever in it the engine's end came: the gateway goes on with it, or cuts
+// it and says what it cut, for seconds after the script tells it to go.
+//
+// Mutations: add its lines, or its waits, for the last time before the gateway is
+// told, and every row, or the last, goes red.
+func TestWhatHermessOwnTurnDoesAsTheRunEndsIsInItsRecord(t *testing.T) {
+	t.Parallel()
+	const told = "told-to-go"
+	early, late := hermesOwnCall("cat early", ""), hermesOwnCall("cat late", told)
+	for name, c := range map[string]struct {
+		when, turn string
+		answers    []string
+		record     []string
+		text       string
+	}{
+		"before its note": {told, `"calls":[` + late + `]`, []string{endRun},
+			[]string{"[heartbeat]", "cat late", "[ok 1]", "ended with no answer"}, "it runs"},
+		"before its call": {"go", `"calls":[` + late + `]`, []string{holdOn, endRun},
+			[]string{"[heartbeat]", "cat late", "[ok 1]", "ended with no answer"}, "it runs"},
+		"between two calls": {"go", `"calls":[` + early + `,` + late + `]`, []string{holdOn, endRun},
+			[]string{"[heartbeat]", "cat early", "[ok 1]", "cat late", "[ok 2]", "ended with no answer"}, "it runs"},
+		"after its call": {"go", `"calls":[` + early + `],"until":"` + told + `","say":"done at last"`, []string{holdOn, endRun},
+			[]string{"[heartbeat]", "cat early", "[ok 1]", "done at last"}, "done at last"},
+		"as it waits for its model": {told, `"offline":["api.example.com",443],"calls":[` + late + `]`, []string{endRun},
+			[]string{"api.example.com:443 takes connections again", "[heartbeat]", "cat late", "[ok 1]"}, "it runs"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			runner, box, route := heldHermesBox(t, `[{"shells":{"p1":"make watch"},"say":"it runs","rest":[{"when":"`+c.when+
+				`","own":{"message":"[heartbeat]",`+c.turn+`}}]}]`,
+				func(mark func(string), _ int, _ heldReportBody) { mark("go") }, c.answers...)
+			plantFile(t, filepath.Join(box.Home(), "ends-its-turn"), "")
+			plantFile(t, filepath.Join(box.Home(), "network"), "")
+			_, res := runToEnd(t, runner, box, sandbox.RunRequest{Brief: "fan out", Hold: route.url})
+			rest, whole := res.Transcript, true
+			for _, words := range c.record {
+				_, after, found := strings.Cut(rest, words)
+				rest, whole = after, whole && found
+			}
+			if !whole || !res.Success || res.Text != c.text {
+				t.Errorf("the run collects success %v, %q (%q), want %q and in its record, in order, %q:\n%s",
+					res.Success, res.Text, res.Error, c.text, c.record, res.Transcript)
+			}
+		})
 	}
 }
 

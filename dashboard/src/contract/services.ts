@@ -18,11 +18,10 @@ type TrackerBackend = "worklet" | "jira" | "vendor" | "none";
 type KnowledgeBackend = "doclet" | "confluence" | "vendor" | "none";
 
 /**
- * The chat a company runs: Chatlet (`chatlet`), a vendor's (`vendor`, through
- * a connection to a module that is a chat), or none. COPIES of
- * `config.ChatBackends`, held by the same gate. A POSTURE rather than a
- * product: which vendor's, a reader holding Chatlet is told on the `viewer`
- * answer (`chat_vendor`).
+ * The chat a company runs: Chatlet (`chatlet`), an app that an installed
+ * module connects (`vendor`), or none. COPIES of `config.ChatBackends` and
+ * `api.VendorService`, held by the same gate. Which app a `vendor` is, a reader
+ * holding Chatlet is told on the `viewer` answer (`chat_vendor`).
  */
 type ChatBackend = "chatlet" | "vendor" | "none";
 
@@ -41,7 +40,7 @@ type CodeBackend = "gitlet" | "none";
  * ENGINE resolved them: `services` on the org projection (`api.OrgServices`
  * in Go), carried by the socket snapshot's `org`, every `org` push and
  * `GET /org`, to every reader. A backend the document leaves empty is
- * resolved there (the vendor whose block is connected, else the engine's own;
+ * resolved there (the connected Jira or Confluence, else the engine's own;
  * none for the git host), so a screen never derives it again.
  *
  * WHICH OF THE DASHBOARD'S OWN SURFACES EXIST: a tracker other than `worklet`

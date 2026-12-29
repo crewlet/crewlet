@@ -144,7 +144,7 @@ func TestAHermesRunsEndStopsItsGateway(t *testing.T) {
 			t.Errorf("the script lacks %q", want)
 		}
 	}
-	quitsInOrder(t, script)
+	quitsInOrder(t, script, "\nwaited\n")
 }
 
 // A HERMES STREAM READS AS ITS ANSWER, ITS CALLS AND ITS SPEND: the result

@@ -33,7 +33,7 @@ import (
 // THE CHAT SURFACE A CHATLET COMPANY'S NODE SERVES, AND NOTHING ELSE:
 // questions to read, act tools to write, and three destroying routes.
 // Every chat seam the API takes is resolved PER QUESTION: a company on
-// `chat.backend: vendor` or `none` answers `unknown_query`, `unknown_tool` and
+// a chat of its connections' or on `none` answers `unknown_query`, `unknown_tool` and
 // `no_route`. A process that never wired the seams serves the same answers to a
 // Chatlet company, indistinguishable from one that opted out, with every unit
 // test green (it shipped once; nil is legal for every seam). So this asserts

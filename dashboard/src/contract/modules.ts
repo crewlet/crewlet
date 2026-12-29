@@ -69,7 +69,7 @@ type ModuleAsking = "" | "some" | "each";
 
 /**
  * A part of the engine a module answers for (`asks.AllJobs`): `chat` is the company's chat,
- * and `chat_thread` what was said in a thread there, as its program tells an agent;
+ * for one that chooses it, and `chat_thread` what was said in a thread there, as its program tells an agent;
  * `code_host` is the company's code, and `code_files` its files that say what runs where, for
  * the atlas; `tracker` is where the company keeps its work, for one that chooses it, and
  * `knowledge` its pages.

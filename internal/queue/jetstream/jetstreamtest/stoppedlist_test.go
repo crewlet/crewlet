@@ -2,13 +2,17 @@ package jetstreamtest
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats-server/v2/server"
+	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/brokerleave"
@@ -86,11 +90,23 @@ func readsPastAStoppedList(t *testing.T, listFirst bool) {
 	if err != nil {
 		t.Fatalf("make the reader: %v", err)
 	}
+	var won atomic.Int64 // How often that member was elected to lead the reader.
+	if _, err := conn.Subscribe(server.JSAdvisoryConsumerLeaderElectedPre+"."+stream+"."+reader, func(m *nats.Msg) {
+		var adv server.JSConsumerLeaderElectedAdvisory
+		if json.Unmarshal(m.Data, &adv) == nil && adv.Leader == name {
+			won.Add(1)
+		}
+	}); err != nil {
+		t.Fatalf("listen for elections: %v", err)
+	}
+	// readsThere has that member lead the reader, or have been elected to since it was asked: once its
+	// copy stands still it gives the lead up at once, and no look at who leads need fall in between.
 	readsThere := func() {
 		t.Helper()
 		var asked time.Time
+		before := won.Load()
 		eventually(t, time.Minute, name+" leading the reader", func() bool {
-			reads := c.Servers[still].LeadsConsumer(stream, reader)
+			reads := c.Servers[still].LeadsConsumer(stream, reader) || won.Load() > before
 			if !reads && time.Since(asked) > time.Second { //fixedwait:measure how often it is asked again
 				asked = time.Now()
 				askConsumerToMove(t, conn, stream, reader, name)

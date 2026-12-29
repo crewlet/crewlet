@@ -152,7 +152,9 @@ type DomainReport struct {
 	// NotReady is why THIS node refuses every read of this domain (the
 	// [Health.Refusal] its readiness reads), nil while it serves them.
 	// WritesRefused is why it refuses the domain's writes while serving its
-	// reads: a peer's rows hold records the log lost ([ErrLogTruncated]).
+	// reads: a peer's rows hold records the log lost ([ErrLogTruncated]) or, on
+	// the log of emails, email isn't stopped yet for what it lost, or this node
+	// can't tell whether it lost any ([ReasonFloorUnknown]).
 	// Both are this node's facts and carry the refusal's own sentence, which
 	// the guide tells an operator the status prints.
 	NotReady      *DomainRefusal `json:"not_ready,omitempty"`
@@ -266,7 +268,8 @@ func (c IdentityCause) Valid() bool { return slices.Contains(IdentityCauses(), c
 // DomainRefusal is why this node is refusing a domain right now.
 type DomainRefusal struct {
 	// Code is the refusal's word: a [ReadRefusal] on a report's NotReady,
-	// and a [Reason] on its WritesRefused (`log_truncated`, today).
+	// and a [Reason] on its WritesRefused: `log_truncated` or, on the log of
+	// emails, `floor_unknown` too.
 	Code string `json:"code"`
 
 	// Causes names each identity finding that holds behind a

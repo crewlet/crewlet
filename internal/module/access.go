@@ -591,7 +591,7 @@ func (a at) level() Level {
 // permissions reads the vendor's own names, each once.
 func (a at) permissions() []string {
 	var out []string
-	a.list(maxPermissions, func(v at) {
+	a.oneOrMore(maxPermissions, func(v at) {
 		name := v.phrase(maxPermission)
 		if slices.Contains(out, name) {
 			v.fail("is %q, which is here already", name)
