@@ -340,6 +340,20 @@ export function refusedScope(lane: Lane, want: AccessDesired, who: string): stri
   return `Choose at least one ${singular} for ${who}: an agent in no ${singular} can reach nothing.`;
 }
 
+/** A choice an agent that is on still needs before its draft can be saved: where it is made, and why. */
+export interface OpenChoice {
+  field: "level" | "scope";
+  words: string;
+}
+
+/** The first choice `who`'s draft still needs, or null. */
+export function openChoice(lane: Lane, want: AccessDesired, who: string): OpenChoice | null {
+  const level = refusedLevel(lane, want);
+  if (level) return { field: "level", words: level };
+  const scope = refusedScope(lane, want, who);
+  return scope ? { field: "scope", words: scope } : null;
+}
+
 /** "Contents: Read and write, Issues: Read-only", for the permissions held, by the vendor's names. */
 export function permissionWords(lane: Lane, p: Permissions | undefined): string {
   const held = (lane.permissions ?? []).filter((x) => p?.[x.key]);

@@ -4,8 +4,7 @@
  *
  * ONE RULE FOR EVERY CODE HOST. All that differs between them is how their
  * pages are addressed and written, which is data ([LinkForm]): the module that
- * connects one says its app's (`link_hosts`). github.com's stand here too, as a
- * host a company links to without connecting it.
+ * connects one says its app's (`link_hosts`).
  *
  * ONLY WHAT THE COMPANY OWNS IS LINKED: a page or a reference opens under an
  * owner its host names (`owners`), and nowhere where the host names none. The
@@ -13,20 +12,20 @@
  * read into them (`attacker/exfil-SECRET#1`).
  */
 
-import type { Vendor } from "@crewlethq/icons";
 import { safeHref } from "@crewlethq/ui";
 import type { LinkForm, LinkHost } from "~/contract/integrations.ts";
 import { addressOf, segments, under } from "./addressPath.ts";
 import { linkSegment } from "./segment.ts";
 
 /**
- * The app something belongs to, as its mark is drawn (`components/AppMark.tsx`)
- * and said before the words to a screen reader ("GitHub", "Jira", "Slack").
+ * The app something belongs to, which a module connects: its name, said before
+ * the words to a screen reader, and the logo its author drew, an SVG file
+ * (`components/AppMark.tsx`).
  */
-export type LinkedApp =
-  | { name: string; vendor: Vendor }
-  /** One that a module connects, with the logo its author drew, an SVG file. */
-  | { name: string; vendor: null; logo: string };
+export interface LinkedApp {
+  name: string;
+  logo: string;
+}
 
 /** One code host, as its links are read and built. */
 export interface CodeHost {
@@ -42,28 +41,6 @@ export interface CodeHost {
 /** What stands between a repository and a number or a commit where people write one. */
 export type ReferenceSign = "#" | "!" | "@";
 
-/** The one everybody can use. A link there is read in a company that did not connect it, and nothing there is the company's. */
-const PUBLIC_GITHUB: CodeHost = {
-  app: { name: "GitHub", vendor: "github" },
-  url: "https://github.com",
-  owners: [],
-  forms: [
-    // ISSUES FIRST: `#14` may be an issue or a pull request, and GitHub leads
-    // from the issue's address to the pull request.
-    ["{owner}/{name}/issues/{number}", "{repository}#{number}"],
-    ["{owner}/{name}/pull/{number}", "{repository}#{number}"],
-    ["{owner}/{name}/commit/{commit}", "{repository}@{commit}"],
-    ["{owner}/{name}", "{repository}"],
-  ].map(([path, shown]) => ({
-    address: `https://github.com/${path}`,
-    shown: shown!,
-    change: path!.includes("/pull/"),
-  })),
-};
-
-/** The hosts anybody may read, which a company need not have connected. */
-export const PUBLIC_HOSTS: readonly CodeHost[] = [PUBLIC_GITHUB];
-
 /** Whether a form is a page of a repository's, as an item or a page of an app's is not (`lib/appRecords.ts`). */
 function ofRepository({ address }: LinkForm): boolean {
   return address.includes("{repository}") || address.includes("{name}");
@@ -74,7 +51,7 @@ export function codeHosts(hosts: readonly LinkHost[]): CodeHost[] {
   return hosts.flatMap(({ url, owners = [], app }) => {
     const forms = app?.forms.filter(ofRepository) ?? [];
     if (app === undefined || forms.length === 0) return [];
-    return [{ app: { name: app.title, vendor: null, logo: app.logo }, url, forms, owners }];
+    return [{ app: { name: app.title, logo: app.logo }, url, forms, owners }];
   });
 }
 
@@ -290,11 +267,10 @@ export interface ReferenceTarget {
  * owners hold the repository, and one that neither or both hold is no reference
  * (null) and stays text.
  *
- * WHERE NONE DOES, `#` reads as GitHub's in a company with no code host at all,
- * drawn with no link. The other signs name no vendor.
+ * WHERE NONE DOES it stays text too: nothing says whose repository it is.
  *
- * A path the host can't have is words: a repository on GitHub is exactly
- * `owner/repo`.
+ * A path the host can't have is words: where a host has no groups, a repository
+ * is exactly `owner/repo`.
  */
 export function referenceTarget(
   path: string,
@@ -308,7 +284,6 @@ export function referenceTarget(
   let host: CodeHost | undefined;
   if (writing.length === 1) host = writing[0];
   else if (writing.length > 1) host = holding.length === 1 ? holding[0] : undefined;
-  else if (sign === "#" && company.length === 0) host = PUBLIC_GITHUB;
   const form = host && formWith(host, sign);
   if (!host || !form) return null;
   if (!form.address.includes("{repository}") && path.split("/").length !== 2) return null;

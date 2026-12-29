@@ -86,6 +86,9 @@ export function InstallDialog({
       }
     >
       <div className="int-dialog">
+        {/* WHAT IT IS FOR comes before what it may do: the question is opened from a
+            page of the store, and an address or a file opens it from nowhere. */}
+        {was === null && <p>{m.summary}</p>}
         {!publisher && !same && <Unlisted unread={publisher === null} />}
         {was !== null && was.source !== m.source && !same && (
           <p>
@@ -218,11 +221,14 @@ export function AddDialog({
 
 export function RemoveDialog({
   module: m,
+  nameOf,
   write,
   onClose,
   onReload,
 }: {
   module: ModuleRow;
+  /** What a connection is called on its own page. */
+  nameOf: (connection: string) => string;
   write: SettingWrite;
   onClose: () => void;
   onReload: () => void;
@@ -241,7 +247,7 @@ export function RemoveDialog({
             <Fragment key={name}>
               {i > 0 && (i === m.connections.length - 1 ? " and " : ", ")}
               <a className="t-link prose-link" href={href(["company", "integrations", name])}>
-                {name}
+                {nameOf(name)}
               </a>
             </Fragment>
           ))}{" "}
