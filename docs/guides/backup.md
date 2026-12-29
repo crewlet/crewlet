@@ -272,10 +272,9 @@ backup on each side of it:
 - **Take a backup before the final pass.** Until the move, the objects ride
   the `OBJ_crewlet_files` stream snapshot, so that backup holds every file.
 - **After the move, the next backup copies the objects into `objects/`**, as
-  every backup on `s3` does; the sealed `OBJ_crewlet_files` snapshot it still
-  takes no longer holds the files. Restoring a pre-move backup restores the
-  fleet onto the NATS bucket, and its nodes must start with the old
-  `store.objects` block.
+  every backup on `s3` does, and leaves `OBJ_crewlet_files` out. Restoring a
+  pre-move backup restores the fleet onto the NATS bucket, and its nodes must
+  start with the old `store.objects` block.
 - **Delete the old bucket only after the first backup on the bucket** has
   finished.
 
