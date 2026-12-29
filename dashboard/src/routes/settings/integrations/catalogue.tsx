@@ -27,6 +27,7 @@ import {
   TableNumberCell,
   TableStatusCell,
   TableTextCell,
+  TableTwoLineCell,
   Tag,
   Tooltip,
   type Tone,
@@ -78,6 +79,7 @@ import { EntryMark } from "./EntryMark.tsx";
 import { useStableValue } from "~/lib/useStableValue.ts";
 import { SUBJECT_NOUN } from "~/lib/listNouns.ts";
 import { marked } from "~/ui/Problems.tsx";
+import { startedBy } from "./passStart.ts";
 
 // THE TONE VOCABULARY IS uilet's NOW. This screen used to declare its own
 // five-value union beside the one the design system publishes, which is the
@@ -1106,11 +1108,9 @@ const EMPTY_RUNS: SetupRun[] = [];
  * ONE pass, read fresh.
  *
  * WHY NOT THE ROW THAT WAS CLICKED: the listing is a snapshot of the moment it
- * answered, and it is capped at ten (`setupapi.MaxRunsListed`) against the
- * runner's own memory of thirty-two. This route answers a single pass —
- * including one the listing has already dropped, and including one that is
- * still going, which is what makes a running pass readable WHILE it runs
- * rather than by fetching every other pass's findings again beside it.
+ * answered. This route answers a single pass, including one that is still going,
+ * which is what makes a running pass readable WHILE it runs rather than by
+ * fetching every other pass's findings again beside it.
  *
  * `missing` is the engine's own 404 ([RestError.unanswered]: a gateway's says
  * nothing of the run) and is NOT an error to draw in red: a run
@@ -1296,6 +1296,16 @@ export function SetupPasses({ entry, kinds }: { entry: Entry; kinds: string[] })
         ]
       : []),
     {
+      key: "by",
+      header: "Started by",
+      shrink: true,
+      sortValue: (run) => startedBy(run).who,
+      cell: (run) => {
+        const { who, act } = startedBy(run);
+        return <TableTwoLineCell value={who || act} detail={who ? act : undefined} />;
+      },
+    },
+    {
       key: "state",
       header: "How it ended",
       shrink: true,
@@ -1385,7 +1395,7 @@ export function SetupPasses({ entry, kinds }: { entry: Entry; kinds: string[] })
             : {
                 title: "No pass has run on this node",
                 icon: "rotate-cw",
-                hint: "Passes run on a schedule and when you connect.",
+                hint: "Passes run on a schedule and after a change. In a fleet, another node may be running them.",
               }
         }
         columns={columns}
@@ -1453,6 +1463,7 @@ function PassDetail({
   if (!run) return null;
 
   const state = passState(run);
+  const start = startedBy(run);
   const findings = run.findings ?? [];
   return (
     <div className="int-row-note">
@@ -1462,6 +1473,7 @@ function PassDetail({
         </p>
         <span className="int-row-note-when">
           started {fmtDateTime(run.started_at)} ({relTime(run.started_at, now)})
+          {start.who ? ` by ${start.who}` : ""}
           {run.ended_at ? `, ended ${fmtDateTime(run.ended_at)}` : ""}
         </span>
         {/* THE FAULT, WHERE THERE IS ONE. A pass that could not run has no

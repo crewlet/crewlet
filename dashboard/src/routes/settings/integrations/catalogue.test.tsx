@@ -886,3 +886,87 @@ test("a pass's read a gateway answered 404 is no pass aged out", async () => {
     vi.unstubAllGlobals();
   }
 });
+
+// WHO STARTED EACH PASS: a person by name, with what they did, and Crewlet for its
+// loop's, so its pass that made the webhook stands apart from the look before it.
+// Mutation: name the cause alone, or read a loop's pass as somebody's.
+test("each pass says who started it", async () => {
+  const run = (run_id: string, at: string, more: Record<string, unknown>) => ({
+    run_id,
+    key: "ssh",
+    state: "done",
+    started_at: `2026-11-30T10:00:0${at}Z`,
+    ended_at: `2026-11-30T10:00:0${at}Z`,
+    ...more,
+  });
+  const listed = [
+    run("6", "6", { cause: "loop" }),
+    run("5", "5", { cause: "save", by: "jane.example" }),
+    run("4", "4", { cause: "check", by: "jane.example" }),
+    run("3", "3", { cause: "access", by: "engine:advisor" }),
+    run("2", "2", { cause: "some_newer_cause", by: "jane.example" }),
+    run("1", "1", {}),
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) =>
+      engineJson(
+        String(input).endsWith("/runs")
+          ? { scope: "this node", runs: listed }
+          : listed.find((one) => String(input).endsWith(`/runs/${one.run_id}`)),
+        200,
+      ),
+    ),
+  );
+  const entry: Entry = {
+    key: "ssh",
+    name: "SSH",
+    description: "Your own servers",
+    vendor: "ssh",
+    surfaces: [{ key: "ssh", name: "SSH" }],
+    doc: "ssh",
+  };
+  render(
+    <Router>
+      <SetupPasses entry={entry} kinds={["ssh"]} />
+    </Router>,
+  );
+  await screen.findByText("By itself");
+  const rows = screen
+    .getAllByRole("row")
+    .slice(1)
+    .map((row) => row.textContent ?? "");
+  expect(rows).toHaveLength(6);
+  for (const [at, said] of [
+    "CrewletBy itself",
+    "jane.exampleAfter a save",
+    "jane.exampleCheck now",
+    "the AdvisorAn agent’s access",
+    "jane.examplesome newer cause",
+  ].entries()) {
+    expect(rows[at]).toContain(said);
+  }
+  expect(rows[5]).not.toMatch(/Crewlet|jane|undefined/);
+
+  fireEvent.keyDown(window, { key: "j" });
+  fireEvent.keyDown(window, { key: "Enter" });
+  expect(await screen.findByText(/^started .* by Crewlet, ended /)).toBeTruthy();
+  vi.unstubAllGlobals();
+});
+
+// NONE HERE IS NOT NONE: on a node that isn't the loop's the list is empty while passes run.
+test("an empty list of passes says that another node may run them", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => engineJson({ scope: "this node", runs: [] }, 200)),
+  );
+  const entry = CATALOG.find((one) => one.key === "ssh")!;
+  render(
+    <Router>
+      <SetupPasses entry={entry} kinds={["ssh"]} />
+    </Router>,
+  );
+  expect(await screen.findByText("No pass has run on this node")).toBeTruthy();
+  expect(document.body.textContent).toContain("another node may be running them");
+  vi.unstubAllGlobals();
+});

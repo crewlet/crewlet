@@ -6467,6 +6467,9 @@ export interface SetupRun {
   findings?: ReconcileFinding[];
   error?: string;
   report?: ReconcileStatus;
+  /** What started it, and the person who did, where one did. */
+  cause?: "provision" | "check" | "save" | "access" | "loop";
+  by?: string;
 }
 
 export interface SetupListing {
