@@ -176,7 +176,7 @@ func (e *Engine) readersOf(ctx context.Context, running *runningLog) (statelog.L
 	if err != nil {
 		return nil, fmt.Errorf("engine: list the live nodes: %w", err)
 	}
-	nodes, err := e.backends.Fleet.NodeRecords(ctx)
+	nodes, err := e.backends.Fleet.NodeRecords(ctx, coord.NodeRecordsRead{Positions: true})
 	if err != nil {
 		return nil, fmt.Errorf("engine: read the position register: %w", err)
 	}

@@ -12,7 +12,7 @@ import (
 )
 
 // A RETENTION GESTURE'S REFUSAL IS TOLD, AND A FAULT UNDER IT IS NOT. Every
-// refusal a reanchor, a retirement or a node gate makes is a
+// refusal a reanchor or a node gate makes is a
 // [statelog.Told] the routes answer, keeping the error for their log, in words
 // that carry neither the package that wrote them nor the broker's own text.
 // Mutation: return any of these as a plain `engine: ...` error and its case

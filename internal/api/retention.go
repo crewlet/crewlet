@@ -328,7 +328,7 @@ func (a *App) gate(evict bool) http.HandlerFunc {
 	}
 }
 
-// stateLogs is the slice of the engine that a reanchor and a node's retirement need.
+// stateLogs is the slice of the engine that a reanchor needs.
 //
 // Declared here, by the consumer: a route that could also reach the seat host
 // or the config surface would eventually be given a reason to.
@@ -336,15 +336,11 @@ type stateLogs interface {
 	Reanchor(ctx context.Context, req engine.ReanchorRequest) (engine.Reanchored, error)
 	ReanchorStatusWithin(ctx context.Context, stream string, within time.Duration) (engine.ReanchorView, error)
 	StreamGeneration(stream string) (uint32, error)
-	RetireNode(ctx context.Context, node string, by iam.Actor) (coord.NodeRetirement, error)
 }
 
 // mountStateLogs registers them, on every node and in every mode: a reanchor is
 // asked of the node whose rows it goes by.
 func (a *App) mountStateLogs(mount func(string, authz.Effect, http.HandlerFunc)) {
-	// A RETIREMENT IS TAKEN BACK by the node itself running again, so it
-	// rewrites the node's standing rather than destroying it.
-	mount("POST /worklet/retention/retire", authz.EffectRewrites, a.serveRetire)
 	mount("GET /worklet/retention/reanchor", "", a.serveReanchorStatus)
 	// A REANCHOR DECLARES EVERY POSITION BELOW ITS NEW GENERATION STALE, and
 	// on a restored log discards what the restore did not hold.
@@ -563,40 +559,4 @@ func givenUpNodes(peers []statelog.GivenUp) []string {
 		out[i] = peer.Node
 	}
 	return out
-}
-
-// serveRetire answers POST /worklet/retention/retire: an operator's assertion
-// that ?node= will never run again, so nothing waits for what its build reads
-// ([engine.Engine.RetireNode]). Fleet-wide, so no log is named; the node id is
-// repeated in ?confirm=.
-func (a *App) serveRetire(w http.ResponseWriter, r *http.Request) {
-	node := r.URL.Query().Get("node")
-	if node == "" || r.URL.Query().Get("confirm") != node {
-		httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeConfirmRequired, map[string]string{
-			"detail": "repeat the node id in ?confirm=. Retiring a node asserts that no process will " +
-				"run under its id again, so nothing waits for what its build reads",
-		})
-		return
-	}
-	caller, ok := auth.Caller(w, r)
-	if !ok {
-		return
-	}
-	by := iam.ActorFor(caller)
-	retired, err := a.stateLogs.RetireNode(r.Context(), node, by)
-	if err != nil {
-		log.WarnContext(r.Context(), "api_node_retire_refused", "node", node, "by", by.Name, "operator", by.OperatorID,
-			"error", err)
-		if said, told := statelog.Tell(err); told {
-			httpjson.FailWith(w, http.StatusConflict, httpjson.CodeRetirementRefused,
-				map[string]string{"detail": said})
-			return
-		}
-		httpjson.FailWith(w, http.StatusInternalServerError, httpjson.CodeRetirementFailed,
-			map[string]string{"detail": fmt.Sprintf("retiring %s stopped on an error, and this node's "+
-				"log says which: ask again", node)})
-		return
-	}
-	log.InfoContext(r.Context(), "node_retire", "node", node, "by", by.Name, "operator", by.OperatorID)
-	writeJSON(w, http.StatusOK, map[string]any{"retired": retired})
 }

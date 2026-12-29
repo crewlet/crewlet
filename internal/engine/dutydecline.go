@@ -49,6 +49,9 @@ var (
 	collectorDecline = declinable{event: "object_collector", duty: "the object collector",
 		hazard: "its passes read the rows that name the files through a read the " +
 			"copy refuses, so it would hold the duty and collect nothing"}
+	nodeRemovalsDecline = declinable{event: "node_removals_duty", duty: "the nodes' removals",
+		hazard: "deciding from it would take a node for one that no log has evicted, or for " +
+			"one that is evicted still"}
 	codeRetentionDecline = declinable{event: "code_retention_duty", duty: "the code-retention duty",
 		hazard: "deciding from it would purge repositories by rows the node has stopped " +
 			"serving, and a purge has no undo",
@@ -99,6 +102,41 @@ func copyDeclineReason(ctx context.Context, of declinable,
 			"once its copy is back in service", domain, of.duty, of.hazard),
 		resumedDetail: fmt.Sprintf("this node's copy of %s is back in service, so it "+
 			"claims %s again", domain, of.duty),
+	}
+}
+
+// unansweredDeclineReason is the reason a duty that goes by everything its domains' logs
+// hold declines while copies ([Engine.copyUnanswered]) finds one of them with some of it
+// still to apply, as each node's are for a while as it starts.
+func unansweredDeclineReason(ctx context.Context, of declinable,
+	copies func(context.Context, ...string) (string, bool), domains []string) declineReason {
+
+	domain, out := copies(ctx, domains...)
+	if !out {
+		return declineReason{}
+	}
+	return declineReason{
+		key: "unanswered:" + domain, attrs: []any{"reason", "unanswered", "domain", domain},
+		level: slog.LevelDebug, resumed: slog.LevelDebug,
+		detail: fmt.Sprintf("this node's copy of %s has some of its log still to apply, so "+
+			"it does not hold %s — %s", domain, of.duty, of.hazard),
+		resumedDetail: fmt.Sprintf("this node's copy of %s has caught up with its log, so it "+
+			"claims %s", domain, of.duty),
+	}
+}
+
+// evictedDeclineReason is the reason a duty that writes to the logs declines on a node that
+// one of them has evicted, whose writes that log drops: logs is how many have.
+func evictedDeclineReason(of declinable, logs int) declineReason {
+	if logs == 0 {
+		return declineReason{}
+	}
+	return declineReason{
+		key: "evicted", attrs: []any{"reason", "evicted", "logs", logs},
+		level: slog.LevelDebug, resumed: slog.LevelDebug,
+		detail: fmt.Sprintf("this node was evicted, and what it writes to the logs is "+
+			"dropped, so it does not hold %s", of.duty),
+		resumedDetail: fmt.Sprintf("no log has this node evicted any more, so it claims %s", of.duty),
 	}
 }
 

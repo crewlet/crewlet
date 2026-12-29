@@ -80,6 +80,11 @@ type NodeOrder struct {
 	// that may be the last whole ones it is a word on those that the answer to it warns of.
 	Force bool
 
+	// Removes is a stop that the node isn't to come back from ([NodeRemovals]). IT GOES ONCE THE OTHERS CAN DO WITHOUT
+	// IT, WHATEVER IT IS TOLD: Now ends the work it runs and nothing else, no such stop is forced, and what the company
+	// does without from then on is on its record ([coord.NodeRemoval.WithoutRoles]).
+	Removes bool
+
 	// By is who asked.
 	By iam.Actor
 }
@@ -91,6 +96,8 @@ func (o NodeOrder) check() error {
 		return fmt.Errorf("%w: %q is not one of %s", ErrInvalidNodeOrder, o.Op, words.Or(NodeOps))
 	case o.Mode != "" && (o.Op == NodeDrain || o.Op == NodeStop):
 		return fmt.Errorf("%w: a mode is what a node starts in, and this is a %s", ErrInvalidNodeOrder, o.Op)
+	case o.Removes && (o.Op != NodeStop || o.Force):
+		return fmt.Errorf("%w: a node goes for good by a stop that isn't forced", ErrInvalidNodeOrder)
 	case o.Op == NodeStart && (o.Now || o.Force):
 		return fmt.Errorf("%w: nothing holds a %s up, so none is hurried or forced", ErrInvalidNodeOrder, o.Op)
 	case o.Mode != "" && !o.Mode.Valid():
@@ -125,7 +132,8 @@ var (
 	ErrNodeStopped = errors.New("engine: the node is stopped already")
 
 	// ErrNodeKeptRunning is a stop ordered of a node whose engine nothing would leave down:
-	// what runs it starts the next one whenever one ends.
+	// what runs it starts the next one whenever one ends. Not of one that is removed, whose
+	// next one ends as it starts.
 	ErrNodeKeptRunning = errors.New("engine: what runs the node starts its engine again whenever it ends")
 
 	// ErrNodeUndecided is an order nobody could judge: whether the rest of the fleet goes
@@ -220,8 +228,10 @@ type nodeOrders struct {
 // is done under the other.
 type goesFor struct {
 	reason coord.AwayReason
-	// forced is to wait for nothing it is judged by, and hurried for no work either.
-	forced, hurried bool
+	// unjudged is to wait for nothing it is judged by, and endsWork for no work.
+	unjudged, endsWork bool
+	// removes is that it goes for good.
+	removes bool
 	// past is what it goes past, by whoever forced it.
 	past pastLast
 	// replaced is closed once another took its place.
@@ -240,7 +250,8 @@ func (o *nodeOrders) carriesOut(next goesFor, again bool) {
 	next.replaced = make(chan struct{})
 	last := o.goes.Load()
 	if again && last != nil {
-		next.forced, next.hurried = next.forced || last.forced, next.hurried || last.hurried
+		next.unjudged, next.endsWork = next.unjudged || last.unjudged, next.endsWork || last.endsWork
+		next.removes = next.removes || last.removes
 		next.past = next.past.and(last.past)
 	}
 	o.goes.Store(&next)
@@ -377,7 +388,7 @@ func (e *Engine) takes(order NodeOrder) (taken, error) {
 		return taken{entry: before, does: true}, nil
 	case !o.started.is():
 		return taken{}, ErrNodeStarting
-	case order.Op == NodeStop && !e.hasParent:
+	case order.Op == NodeStop && !e.hasParent && !order.Removes:
 		return taken{}, ErrNodeKeptRunning
 	case holds && before.Reason == coord.AwayStop:
 		return taken{}, ErrNodeStopping
@@ -433,7 +444,7 @@ func (e *Engine) carryOut(ctx context.Context, t taken, from string, last func()
 		op = nodeChangesSettings
 	}
 	log.WarnContext(ctx, "node_ordered", "node", e.id, "op", string(op), "mode", string(order.Mode),
-		"now", order.Now, "force", order.Force, "settings", t.settings, "by", order.By.Name,
+		"now", order.Now, "force", order.Force, "removes", order.Removes, "settings", t.settings, "by", order.By.Name,
 		"by_kind", string(order.By.Kind), "operator_id", order.By.OperatorID, "asked_by", from)
 	if len(t.lone) > 0 {
 		log.WarnContext(ctx, "node_restart_leaves_one_copy", "node", e.id, "streams", t.lone,
@@ -443,7 +454,8 @@ func (e *Engine) carryOut(ctx context.Context, t taken, from string, last func()
 	if order.Now {
 		o.hurry.say()
 	}
-	o.carriesOut(goesFor{reason: entry.Reason, forced: order.Force, hurried: order.Now, past: t.past}, t.again)
+	o.carriesOut(goesFor{reason: entry.Reason, unjudged: order.Force || order.Now && !order.Removes, endsWork: order.Now,
+		removes: order.Removes, past: t.past}, t.again)
 	if order.Op.goesDown() {
 		e.goDown(entry)
 	} else {
@@ -516,7 +528,7 @@ func (e *Engine) mayGo(ctx context.Context, t *taken, starts func(context.Contex
 	would := make(chan error, 1)
 	// AT THE SAME TIME, so that whoever asked waits for the slower alone.
 	go func() { would <- starts(ctx) }()
-	goes, held := e.spared(ctx, t.entry.Reason, t.holds)
+	goes, held := e.spared(ctx, t.entry.Reason, t.holds, t.order.Removes)
 	t.lone = goes.lone
 	err := <-would
 	// WHAT SOMEBODY HAS TO PUT RIGHT is said before what has only to be waited for, and
@@ -613,8 +625,9 @@ func brokerBack(n coord.NodeAway, process string, now fleettime.Clock) bool {
 
 // spared is how the rest of the fleet goes on without this node, which goes for reason, and an error
 // where it doesn't: no other node that holds is away; for one that goes down, the broker has what it
-// needs ([Engine.brokerSpares]); and for one that stays down, so has the company.
-func (e *Engine) spared(ctx context.Context, reason coord.AwayReason, holds awayHolds) (spare, error) {
+// needs ([Engine.brokerSpares]); and for one that stays down, so has the company, but for what it does without where
+// the node goes for good.
+func (e *Engine) spared(ctx context.Context, reason coord.AwayReason, holds awayHolds, removes bool) (spare, error) {
 	stays := reason == coord.AwayStop
 	// BEFORE ANYTHING IS READ THAT ITS OWN BROKER REFUSES: who else is away, and who does what it does.
 	if stays && e.unwritten().metadata {
@@ -628,7 +641,7 @@ func (e *Engine) spared(ctx context.Context, reason coord.AwayReason, holds away
 		return spare{}, &OthersAway{Nodes: others}
 	}
 	if stays {
-		err = e.rolesSpare(ctx)
+		err = e.rolesSpare(ctx, removes)
 	}
 	if _, needed := whyHeld(err); needed || reason == coord.AwayDrain {
 		return spare{}, undecided(err)
@@ -670,9 +683,12 @@ func whyHeld(err error) (string, bool) {
 	var kept *brokerleave.NotSpared
 	var unwritten *ListUnwritten
 	var last *LastCopies
+	var keeps *stillKeeps
 	switch {
 	case errors.As(err, &last):
 		return last.Why(), true
+	case errors.As(err, &keeps):
+		return keeps.what, true
 	case errors.As(err, &unwritten):
 		return unwritten.Why(), true
 	case errors.As(err, &away):
@@ -702,8 +718,9 @@ func undecided(err error) error {
 
 // AwaitSpared waits, drained, until a node that was told to go down may: a restart or a stop
 // that isn't forced until the fleet can spare it, a restart until it would start again, and a
-// stop, even a forced one, until nothing is left at work in its boxes. It ends at once for any
-// other stop, and for a node whose own broker connection is gone, which nothing here can cure.
+// stop, even a forced one, until nothing is left at work in its boxes. One that goes for good waits for all of
+// that whatever it was told, and until it keeps nothing that the others lack. It ends at once for any other stop,
+// and for a node whose own broker connection is gone, which nothing here can cure.
 //
 // EACH ROUND IS JUDGED BY THE ORDER THAT HOLDS THEN: the node may be told not to wait, or to
 // come back instead of staying down, and goes by the order its last round was judged by.
@@ -735,7 +752,7 @@ func (e *Engine) AwaitSpared(ctx context.Context) {
 		if ctx.Err() != nil || o.goes.Load() != goes {
 			continue
 		}
-		e.saysItWaits(ctx, held)
+		e.saysItWaits(ctx, goes, held)
 		select {
 		case <-ctx.Done():
 		case <-goes.replaced:
@@ -756,12 +773,12 @@ type judgement struct {
 func (e *Engine) held(ctx context.Context, goes *goesFor, boxes *boxWait) (judgement, error) {
 	if goes.reason == coord.AwayStop {
 		// WHOLE, whatever the node is told meanwhile: a job half ended is nobody's.
-		if err := boxes.hold(ctx, goes.hurried); err != nil {
+		if err := boxes.hold(ctx, goes.endsWork); err != nil {
 			return judgement{}, err
 		}
 	}
 	by := judgement{terms: brokerleave.Unasked}
-	if goes.forced || goes.hurried {
+	if goes.unjudged {
 		// NEITHER FORCE NOR NOT TO WAIT IS A WORD ON A COPY that stopped since, or that nobody was told of.
 		if goes.reason == coord.AwayRestart {
 			return by, e.staysForLast(ctx, goes.past)
@@ -774,14 +791,18 @@ func (e *Engine) held(ctx context.Context, goes *goesFor, boxes *boxWait) (judge
 	by.holds = func(n coord.NodeAway, now fleettime.Clock) bool {
 		return n.Reason != coord.AwayDrain && holding(n, now)
 	}
-	fleet, err := e.spared(ctx, goes.reason, by.holds)
+	fleet, err := e.spared(ctx, goes.reason, by.holds, goes.removes)
 	if by.terms = brokerleave.Spared; fleet.mends {
 		by.terms = brokerleave.Alone
 	}
-	if err != nil || goes.reason != coord.AwayRestart {
-		return by, err
+	switch {
+	case err != nil:
+	case goes.reason == coord.AwayRestart:
+		err = e.startsAgain(ctx)
+	case goes.removes:
+		err = e.keepsNothing(ctx)
 	}
-	return by, e.startsAgain(ctx)
+	return by, err
 }
 
 // leavesBroker has the other members of the broker's cluster count this node's as gone, where they
@@ -841,14 +862,20 @@ func (e *Engine) takesTurn(ctx context.Context, goes *goesFor, holds awayHolds, 
 			return err
 		}
 	}
+	// ONE THAT GOES UNJUDGED ISN'T KEPT OUT BY IT: whether anything is lost with it is told once it is down.
+	if goes.removes && !goes.unjudged {
+		if err := e.staysOutFromNow(ctx); err != nil {
+			return err
+		}
+	}
 	if o.going = true; on && changed {
 		e.goDown(entry)
 	}
 	return nil
 }
 
-// saysItWaits has the record say what holds this node, where it doesn't yet.
-func (e *Engine) saysItWaits(ctx context.Context, held error) {
+// saysItWaits has the record say what holds this node, which goes as goes says, where it doesn't yet.
+func (e *Engine) saysItWaits(ctx context.Context, goes *goesFor, held error) {
 	why := waitsFor(held)
 	if says, on := e.away.current(); on && says.State == coord.AwayWaiting && says.Waits == why {
 		return
@@ -858,7 +885,11 @@ func (e *Engine) saysItWaits(ctx context.Context, held error) {
 	if says, on := e.away.current(); on {
 		reason = says.Reason
 	}
-	log.WarnContext(ctx, "node_waits_to_go", "node", e.id, "detail", why, "hint", waitsHint(e.besideItsCopies(ctx, reason, held)))
+	hint := "it goes once that is over" // Not to wait is no way past it for one that is removed.
+	if !goes.removes {
+		hint = waitsHint(e.besideItsCopies(ctx, reason, held))
+	}
+	log.WarnContext(ctx, "node_waits_to_go", "node", e.id, "detail", why, "hint", hint)
 }
 
 // waitsHint is what a node that waits says of not waiting, held as [Engine.besideItsCopies] has it.

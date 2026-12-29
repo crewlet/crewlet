@@ -167,7 +167,7 @@ type Fleet struct {
 
 	pauses      map[uuid.UUID]coord.SeatPause
 	positions   map[string]coord.NodePositions
-	retirements map[string]coord.NodeRetirement
+	removals    map[string]coord.NodeRemoval
 	stamps      map[string]coord.CaptureStampRecord
 	recordReads map[string]coord.RecordReads
 	clocks      map[string]coord.NodeClock
@@ -258,6 +258,9 @@ type Fleet struct {
 	fleetSettings         *coord.FleetSettings
 	fleetSettingsWatchers map[*watcher[coord.FleetSettingsUpdate]]struct{}
 	fleetSettingsState    coord.FleetSettingsState
+
+	// removalWatchers is who hears of each change of removals.
+	removalWatchers map[*watcher[coord.NodeRemovalUpdate]]struct{}
 
 	// usageTotals is the usage totals series by entry, each absent until
 	// minted.

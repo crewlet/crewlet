@@ -328,6 +328,25 @@ func (e *Engine) copyOutOfService(ctx context.Context, domains ...string) (strin
 	return "", false
 }
 
+// copyUnanswered is [Engine.copyOutOfService] for a copy that doesn't answer requests now
+// ([copyVerdict.answers]): one with records of its log still to apply, or that nobody could judge.
+func (e *Engine) copyUnanswered(ctx context.Context, domains ...string) (string, bool) {
+	if e == nil || e.local == nil {
+		return "", false
+	}
+	c := e.core.Load()
+	if c == nil || c.log == nil {
+		return "", false
+	}
+	verdict := e.local.verdict(ctx, c)
+	for _, domain := range domains {
+		if !verdict.answers(domain) {
+			return domain, true
+		}
+	}
+	return "", false
+}
+
 // verdict is the copy's verdict, read again once older than [servingRecheck].
 //
 // NEVER ON A REQUEST'S PATH, NEVER UNDER THE LOCK: a broker read can take its

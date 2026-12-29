@@ -3211,6 +3211,49 @@ func TestTheFleetSaysWhichNodesAreAway(t *testing.T) {
 	}
 }
 
+// removedNodes is every removal of a node, or why nobody can say.
+type removedNodes struct {
+	removals []engine.NodeRemovalView
+	err      error
+}
+
+func (r removedNodes) All(context.Context) ([]engine.NodeRemovalView, error) {
+	return r.removals, r.err
+}
+
+// THE FLEET SAYS WHICH NODES SOMEBODY REMOVED and how far each is, and that nobody did, which is a list with nothing in it. FAILING TO
+// READ THEM FAILS THE ANSWER, or a node that is on its way out reads as one that only stopped.
+//
+// Mutation: drop `removals` where it is empty; answer a record nobody could read as an empty one.
+func TestTheFleetSaysWhichNodesWereRemoved(t *testing.T) {
+	t.Parallel()
+	ask := func(removed removedNodes) (any, error) {
+		r := queries.NewRegistry()
+		queries.Register(r, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: queries.StillLeases(),
+			NodeID: "node-a", Company: companySource(t, company(t)), NodeRemovals: removed})
+		return r.Answer(everyGrant(t), "fleet", nil)
+	}
+	moving := engine.NodeRemovalView{Node: "node-b", Step: coord.RemovalMoves, By: "ada", ByKind: iam.ActorHuman, At: pinned, Copies: 4,
+		Since: pinned, Waits: "node-c has too little room", Unless: coord.LosesRoles}
+	for _, removals := range [][]engine.NodeRemovalView{{}, {moving, {Node: "node-d", Step: coord.RemovalOut, At: pinned, Since: pinned}}} {
+		said, err := ask(removedNodes{removals: removals})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows := rowsOf(t, asMap(t, said)["removals"])
+		if len(rows) != len(removals) {
+			t.Fatalf("the fleet says %v were removed, want %d nodes", rows, len(removals))
+		}
+		if len(rows) > 0 && (rows[0]["node"] != "node-b" || rows[0]["step"] != "moving" || rows[0]["copies"] != 4.0 ||
+			rows[0]["waits"] != "node-c has too little room" || rows[0]["unless"] != "without_roles" || rows[1]["step"] != "out") {
+			t.Errorf("the fleet says %v were removed, want them as the engine says them, in its order", rows)
+		}
+	}
+	if said, err := ask(removedNodes{err: errors.New("the store is down")}); err == nil {
+		t.Errorf("a record nobody could read answered %v", said)
+	}
+}
+
 // THE PAGE SCREEN READS WHAT THESE ANSWERS SEND, in both directions — every
 // member `contract/pages.ts` declares is a key the engine sends, and every key
 // it sends is declared, down to the rows inside the lists. A field renamed

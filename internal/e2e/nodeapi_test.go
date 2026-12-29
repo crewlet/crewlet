@@ -277,6 +277,7 @@ func wireAPI(
 		// as `crewlet run` wires it.
 		FleetBroker:   e.FleetBroker(),
 		FleetNodes:    e.FleetNodes(),
+		NodeRemovals:  e.NodeRemovals(),
 		FleetSettings: e.FleetSettings(),
 		// THE WAKE FEEDS' DEAD LETTERS, through the engine's one ledger, as
 		// cmd/crewlet hands them: api.New requires them.

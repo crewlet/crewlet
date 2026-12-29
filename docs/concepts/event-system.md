@@ -615,9 +615,11 @@ fleet_settings_changed     # a change of what the whole fleet has one value of,
                            # refused ones included: each setting with what it was
                            # and is to be, the outcome and the refusal
 node_ordered               # a node told to restart, to drain, to stop, to start or to
-                           # change its settings, refused orders included: which node
+                           # change its settings, removed from the fleet or had back,
+                           # refused orders included: which node
                            # (ordered_node), the action, the settings by path, its
-                           # mode, now and force, the outcome and the refusal
+                           # mode, now and force, what a removal was to go without,
+                           # the outcome and the refusal
 code_repair_requested      # a POST /gitlet/repair: how many damaged copies
                            # of repositories the Gitlet nodes repair for it
                            # (copies), the outcome and the refusal
