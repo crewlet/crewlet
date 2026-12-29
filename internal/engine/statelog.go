@@ -3668,6 +3668,12 @@ func (s *stateLog) registered() map[string]statelog.Registered {
 		if running == nil {
 			// A log this node does not run is one it cannot vouch for.
 			entry.Health = func() statelog.Health { return statelog.Health{} }
+			entry.Known = func() statelog.Health {
+				unjudged := running.unjudged.Load() // first, for [stateLog.observeWith]'s reason
+				known := running.runner.KnownHealth()
+				known.Unjudged = unjudged
+				return known
+			}
 			out[name] = entry
 			continue
 		}

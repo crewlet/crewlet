@@ -944,6 +944,22 @@ func (r *Runner) Identity() IdentityReading {
 	}
 }
 
+// KnownHealth is what this process found about how the rows stand on their log, the last time
+// anybody looked, and asks nobody: EVERY finding by itself, where [Runner.StreamIdentity] names
+// the first. No verdict at all on rows a swap has just put in place, which only the next
+// heartbeat holds to the log.
+func (r *Runner) KnownHealth() Health {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	h := Health{Position: r.cursor, StreamRecreated: r.foreign != nil, GenerationPassed: r.passed != nil,
+		LogDiverged: r.diverged != nil, ReadBefore: r.lostRead != nil}
+	if r.ahead != nil {
+		last := r.ahead.last
+		h.Position, h.LastSeq, h.OpenerLost = r.ahead.at, &last, r.ahead.opener > r.ahead.at.Seq
+	}
+	return h
+}
+
 // identityOf is [Runner.StreamIdentity]'s order over one reading.
 func identityOf(domain, stream string, foreign *foreignStream, passed *passedGeneration,
 	diverged *divergedLog, lost *LostRead, ahead *aheadOfLog) error {
