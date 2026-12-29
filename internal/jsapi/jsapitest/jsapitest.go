@@ -214,6 +214,46 @@ func (r *Read) OwnCopy() error {
 	return r.h.nc.Publish(r.msg.Reply, body)
 }
 
+// Unled answers a [StreamInfo] read as a member does whose stream's group has no leader and
+// whose copy holds all there is: the true info, naming nobody as the leader.
+func (r *Read) Unled() error {
+	reply, err := r.h.nc.RequestWithContext(r.h.done, r.past, r.msg.Data)
+	if err != nil {
+		return fmt.Errorf("jsapitest: read the true info: %w", err)
+	}
+	var resp server.JSApiStreamInfoResponse
+	if err = json.Unmarshal(reply.Data, &resp); err != nil || resp.StreamInfo == nil {
+		return fmt.Errorf("jsapitest: decode the true info %q: %w", reply.Data, err)
+	}
+	resp.Cluster = &server.ClusterInfo{Name: "jsapitest"}
+	body, err := json.Marshal(resp)
+	if err != nil {
+		return fmt.Errorf("jsapitest: encode the info: %w", err)
+	}
+	return r.h.nc.Publish(r.msg.Reply, body)
+}
+
+// UnledAll has every [StreamInfo] read asked on subject answered by [Read.Unled], until
+// [Held.Release] or the case ends. signIn is [Hold]'s.
+func UnledAll(t testing.TB, srv *server.Server, subject string, signIn ...nats.Option) *Held {
+	t.Helper()
+	var answering sync.WaitGroup
+	t.Cleanup(answering.Wait) // waited for once the interception has ended, as in OwnCopyFirst
+	h := Hold(t, srv, subject, signIn...)
+	answering.Go(func() {
+		for {
+			r, err := h.Next(h.done)
+			if err != nil {
+				return
+			}
+			if err = r.Unled(); err != nil && h.done.Err() == nil {
+				t.Errorf("jsapitest: answer a read on %s: %v", subject, err)
+			}
+		}
+	})
+	return h
+}
+
 // Leaderless answers the read as a member does that knows its stream's group,
 // or the metadata group, has no leader: 503, err_code 10008
 // (server.NewJSClusterNotAvailError).
