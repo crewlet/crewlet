@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 )
 
 // Builder is an [Applier] whose records build on rows that other records created.
@@ -30,13 +31,14 @@ type Builder interface {
 	HoldsRow(ctx context.Context, tx *sql.Tx, row Subject) (bool, error)
 }
 
-// lostTo is whether a record of generation gen was decided from rows that a reanchor went on without.
+// lostTo is whether a record of generation gen, on the log created at live, was decided from rows that a reanchor
+// went on without.
 //
 // BELOW THE GENERATION THAT ONE OPENED ONLY: whoever wrote in it, or in one after it, had the rows the
 // reanchor kept.
-func (rows reanchorRows) lostTo(gen uint32) bool {
+func (rows reanchorRows) lostTo(gen uint32, live time.Time) bool {
 	for i, r := range rows {
-		if gen < r.opened && r.wentWithout(rows[i+1:]) {
+		if gen < r.opened && r.wentWithout(rows[i+1:], live) {
 			return true
 		}
 	}
@@ -57,10 +59,11 @@ func (rows reanchorRows) openedAfter(gen uint32) (opened uint32) {
 // wentWithout is whether the rows r re-anchored went on without records that others were told are applied:
 // those a restored log had and they didn't, those a trim had taken, or what the rows of the generation
 // they went on over had read. OLDER is the reanchors before r, the newest first. Rows that had read none of
-// the newest one's generation are a database that was replaced, or an evicted node's ([Followed]).
-func (r reanchorRow) wentWithout(older reanchorRows) bool {
+// the newest one's generation are a database that was replaced, or an evicted node's ([Followed]): so are rows of
+// another log than the one created at live, whose generation of that number is another one.
+func (r reanchorRow) wentWithout(older reanchorRows, live time.Time) bool {
 	return r.lacked > 0 && r.lacked < r.openerSeq || len(r.missed) > 0 ||
-		len(older) > 0 && r.held.Generation < older[0].opened
+		len(older) > 0 && (r.held.Generation < older[0].opened || !SameRecord(r.held.StreamCreatedAt, live))
 }
 
 // LeftOut is the records that were left out because they build on what a reanchor gave up ([ReasonRowLost]), of
@@ -89,7 +92,7 @@ func (l *LeftOut) add(count uint64, newest TailRecord) {
 // lacks is whether rec builds on a row that these rows went on without, false too where nothing was given up.
 func (r *Runner) lacks(ctx context.Context, tx *sql.Tx, rec Record) (bool, error) {
 	builder, builds := r.applier.(Builder)
-	if !builds || !r.reanchors.lostTo(rec.Gen) {
+	if !builds || !r.reanchors.lostTo(rec.Gen, r.StreamCreatedAt()) {
 		return false, nil
 	}
 	needs, err := builder.BuildsOn(rec)
@@ -126,7 +129,7 @@ func (r *Runner) noteLeftOut(rec Record) {
 func (r *Runner) MayLeaveOut(gen uint32) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.reanchors.lostTo(gen) && r.LeavesOut()
+	return r.reanchors.lostTo(gen, r.created) && r.LeavesOut()
 }
 
 // LeavesOut is whether this log's applier can say what a record builds on ([Builder]), so that one is left

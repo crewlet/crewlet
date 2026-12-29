@@ -295,6 +295,44 @@ func (n *fleetNode) leavesOutALateOne(gen uint32) {
 	}
 }
 
+// A GENERATION'S NUMBER SAYS NOTHING OF ANOTHER LOG: rows put back from a log that was deleted since have read nothing of
+// this one, however high the generation was that they stood in there.
+//
+// Mutation: go by the number alone.
+func TestABackupOfAnEarlierLogGoesOnPastWhatBuildsOnALoss(t *testing.T) {
+	t.Parallel()
+	for _, earlier := range []uint32{0, 1, 2} {
+		t.Run(fmt.Sprintf("from its generation %d", earlier), func(t *testing.T) {
+			t.Parallel()
+			w := newFleetWorld(t, "a")
+			a := w.nodes[0]
+			a.opensRoom(90)
+			a.sync()
+			for i := range int(earlier) {
+				a.lostTo(80 + i)
+			}
+			if at := a.stands(); at.gen != earlier {
+				w.fails("a stands at %+v, want generation %d", at, earlier)
+			}
+			backup := a.copied()
+			w.deleted()
+			a.replaced(nil)
+			a.sync()
+			a.opensRoom(1)
+			a.lostTo(3) // into 1, by its rows alone
+			a.writes(aboutRoom["a post"](3))
+			a.opensRoom(4)
+			a.sync()
+			a.replaced(backup)
+			a.goesOn(true)
+			a.leftOut(1)
+			if rooms := a.rooms(); !slices.Contains(rooms, "room-1") || !slices.Contains(rooms, "room-4") || slices.Contains(rooms, "room-3") {
+				w.fails("a holds %q, want rooms 1 and 4, and 3 gone", rooms)
+			}
+		})
+	}
+}
+
 // ROWS SAY THE SAME OF WHAT WAS LEFT OUT WHEREVER THEY COME FROM: whether they ran through, were put back from a
 // backup of before the loss or of after it, or were taken from a peer. A node that counted for itself would lose
 // its count with its database, count what it reads again twice, or go on naming what a restore has since taken.
