@@ -227,6 +227,57 @@ func TestNoSecretOfTheCompanyLeavesInAnEmail(t *testing.T) {
 	}
 }
 
+// AN AGENT'S PRIVATE ADDRESS IS NOBODY'S TO KNOW, so none that a listed system or a site was given leaves in
+// an email: not one of another agent's, not without its domain or in capitals, and not as a part of the
+// address that somebody is written to at. One that is listed no more is none. Where the key is not to be
+// read nothing is made, and a company that lists nobody has no need of it.
+//
+// Mutation: leave out the systems, the sites or the other agents, or go on without the key.
+func TestNoPrivateAddressLeavesInAnEmail(t *testing.T) {
+	t.Parallel()
+	_, cipher := testKeyring(t)
+	e := emailNode(coordmem.NewFleet(), "node-a", seatedEmailCompany(t, listedDoc))
+	e.cipher = cipher
+	in := emailToSWE(t, 1)
+	answer := email.Message{ID: uuid.New(), Agent: "maya", Out: true, Kind: email.KindAnswer, Party: in.Writer, Subject: "An order", At: time.Now()}
+	first := answer
+	first.Kind = email.KindFirst
+	stops := func(m email.Message, text string) bool {
+		t.Helper()
+		finished, faults, err := e.finishEmail(t.Context(), m, text, []email.Source{{Text: m.Party.Address.String()}})
+		if err != nil || (finished == nil) != (len(faults) > 0) {
+			t.Fatalf("%q is made into %q, with the faults %q, %v", text, finished, faults, err)
+		}
+		return finished == nil
+	}
+	if finished, _, err := e.finishEmail(t.Context(), answer, "Hello", nil); err == nil || finished != nil {
+		t.Errorf("without the key of the addresses an email is made: %q, %v", finished, err)
+	}
+	withEmailKeys(t, e)
+	private := []string{systemsAddress(t, e, "Bills"), systemsAddress(t, e, "Orders"), signUpAt(t, e, "maya", "tool.example.com"),
+		signUpAt(t, e, "ben", "crm.example.net"), signUpAt(t, e, longName+"-two", "tool.example.com")}
+	for _, address := range private {
+		local, _, _ := strings.Cut(address, "@")
+		_, letters, _ := strings.Cut(local, ".")
+		first.Party.Address = mailAddress(t, "ann@"+letters+".evil.example")
+		if !stops(answer, "Write to "+address+".") || !stops(answer, "It is "+strings.ToUpper(local)) || !stops(answer, "Mine ends in "+letters) || !stops(first, "Hello") {
+			t.Errorf("%s leaves", address)
+		}
+	}
+	first.Party.Address = mailAddress(t, "ann@parts.example")
+	if stops(answer, "Write to maya@agents.example.com. The system of bills is no secret.") || stops(first, "Hello") {
+		t.Error("an email with no private address in it doesn't leave")
+	}
+	e.epoch.current.Store(seatedEmailCompany(t, twoAgentsDoc))
+	if stops(answer, "It was "+private[0]) {
+		t.Error("an address that is listed no more is still a secret")
+	}
+	e.emailKeysHeld.Store(nil)
+	if stops(answer, "Hello") {
+		t.Error("a company that lists nobody needs a key of its emails to send one")
+	}
+}
+
 // WHOM AN AGENT WRITES TO IS WHOEVER HAS THAT VERY ADDRESS, on a server that has the accounts and on
 // one that asks another for them. The address with a tag is no colleague's, since a list can stand
 // behind it. AT THE AGENTS' OWN DOMAIN IT IS NOBODY, however that is written. Where the accounts can't
