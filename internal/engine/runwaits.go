@@ -56,7 +56,7 @@ type runWaits struct {
 	deliver func(ctx context.Context, run sandbox.PendingRun) error
 	// logged reads how a turn ended off the executor log; nil is
 	// [Engine.loggedEnd], and a case hands its own.
-	logged func(ctx context.Context, seat, turn string) (executorkeep.Ending, bool)
+	logged func(ctx context.Context, seat, turn string) (executorkeep.Ending, executorkeep.EmailHeld, bool)
 }
 
 // waitWatch is one seat's watch: its cancel, its end and its nudge.
@@ -306,13 +306,13 @@ func (e *Engine) waitedOf(ctx context.Context, run, target sandbox.PendingRun, f
 	wait := run.WaitsFor
 	out := types.RunWaited{Turn: wait.Turn, Seat: wait.Seat, Pushed: types.RunPushedUnknown}
 	if !found {
-		ending, ok := e.endOnLog(ctx, wait.Seat, wait.Turn)
+		ending, held, ok := e.endOnLog(ctx, wait.Seat, wait.Turn)
 		if !ok {
 			out.Left = types.RunLeftGone
 			return out, true
 		}
 		out.Left, out.Outcome = types.RunLeftEnded, string(ending.Outcome)
-		out.Report = waitReport(ending)
+		out.Report = waitReport(ending, held)
 		return out, true
 	}
 	switch {
@@ -327,14 +327,14 @@ func (e *Engine) waitedOf(ctx context.Context, run, target sandbox.PendingRun, f
 			// NOT OWED ON THE ROW, maybe LOGGED: an end the row could not be
 			// owed is logged at once, its run then finishing its passes for
 			// as long as they take. Neither: read again at the next nudge.
-			logged, ok := e.endOnLog(ctx, wait.Seat, wait.Turn)
+			logged, _, ok := e.endOnLog(ctx, wait.Seat, wait.Turn)
 			if !ok {
 				return out, false
 			}
 			ending = logged
 		}
 		out.Left, out.Outcome = types.RunLeftEnded, string(ending.Outcome)
-		out.Report = waitReport(ending)
+		out.Report = waitReport(ending, executorkeep.EmailOf(target.ConversationKey).With(target.Emails))
 	case slices.Contains(sandbox.Holding, target.Status), target.WaitsOnOwnCalls():
 		// A RUN PARKED ON ITS OWN CALLS has not left: the engine answers that
 		// park at once, and the run carries straight on (internal/sandbox's
@@ -349,49 +349,54 @@ func (e *Engine) waitedOf(ctx context.Context, run, target sandbox.PendingRun, f
 }
 
 // endOnLog is [Engine.loggedEnd], or the case's own reader.
-func (e *Engine) endOnLog(ctx context.Context, seat, turn string) (executorkeep.Ending, bool) {
+func (e *Engine) endOnLog(ctx context.Context, seat, turn string) (executorkeep.Ending, executorkeep.EmailHeld, bool) {
 	if logged := e.runWaits.logged; logged != nil {
 		return logged(ctx, seat, turn)
 	}
 	return e.loggedEnd(ctx, seat, turn)
 }
 
-// loggedEnd is how turn of seat ended as the executor log records it, false
-// where it records none this node can read.
-func (e *Engine) loggedEnd(ctx context.Context, seat, turn string) (executorkeep.Ending, bool) {
+// loggedEnd is how turn of seat ended as the executor log records it, and what it
+// held of its agent's emails, false where it records none this node can read.
+func (e *Engine) loggedEnd(ctx context.Context, seat, turn string) (executorkeep.Ending, executorkeep.EmailHeld, bool) {
 	if e.router == nil {
-		return executorkeep.Ending{}, false
+		return executorkeep.Ending{}, executorkeep.EmailNone, false
 	}
-	ending, ended, err := endingRead(e.router.ExecutorReads().Session(ctx, seat, turn, executordomain.RelaunchRead()))
+	ending, held, ended, err := endingRead(e.router.ExecutorReads().Session(ctx, seat, turn, executordomain.RelaunchRead()))
 	if err != nil {
 		log.WarnContext(ctx, "seat_run_wait_end_unread", "seat", seat, "turn_id", turn, "error", err.Error(),
 			"detail", "how the run waited for ended could not be read, so its wait is answered as gone")
 	}
-	return ending, ended
+	return ending, held, ended
 }
 
-// endingRead is how a turn ended as read and err, its row's read, say, false where
+// endingRead is how a turn ended, and what it held, as read and err, its row's read, say, false where
 // the log records no end of it. A LATER TURN'S END MAY HAVE TAKEN ITS ROW: how it
 // ended is kept all the same ([executordomain.TakenError]).
-func endingRead(read executordomain.SessionRead, err error) (executorkeep.Ending, bool, error) {
+func endingRead(read executordomain.SessionRead, err error) (executorkeep.Ending, executorkeep.EmailHeld, bool, error) {
 	var taken *executordomain.TakenError
 	switch {
 	case errors.As(err, &taken):
-		return taken.Ending, true, nil
+		return taken.Ending, taken.Emails, true, nil
 	case errors.Is(err, executordomain.ErrNotFound):
-		return executorkeep.Ending{}, false, nil
+		return executorkeep.Ending{}, executorkeep.EmailNone, false, nil
 	case err != nil || read.Session.Ending == nil:
-		return executorkeep.Ending{}, false, err
+		return executorkeep.Ending{}, executorkeep.EmailNone, false, err
 	}
-	return *read.Session.Ending, true, nil
+	return *read.Session.Ending, read.Session.Emails, true, nil
 }
 
 // waitReport is the first lines of what ending's reviewer said landed, within
 // [runWaitReportBytes] on a line's end. WHOEVER THE RUN WORKED FOR: a run waits on
 // its own seat's, whose work is never withheld from it, or on another seat's that
-// works for its own requester.
-func waitReport(ending executorkeep.Ending) string {
+// works for its own requester. "" OF ONE THAT HOLDS AN EMAIL, which that may tell:
+// the run is told that it ended and how, and `read_session` shows the rest to a turn
+// that may see it.
+func waitReport(ending executorkeep.Ending, held executorkeep.EmailHeld) string {
 	report := strings.TrimSpace(ending.CompletedWork)
+	if held != executorkeep.EmailNone {
+		return ""
+	}
 	if len(report) <= runWaitReportBytes {
 		return report
 	}

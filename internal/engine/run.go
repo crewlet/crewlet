@@ -4126,7 +4126,7 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 	// (conversation.go): how its earlier turns ended, told in every brief as the
 	// runner freezes it, and the head the first launch continues and freezes for
 	// its relaunches. No launch reads it again.
-	conversation := e.readConversation(ctx, company, req, tel.boundary)
+	conversation := e.readConversation(ctx, company, req, turnIdentity.Context, tel.boundary)
 	conversation.emails = conversation.emails.With(tel.emails)
 	// The executor's launcher over the pinned company ([Engine.agentRunFor]) and
 	// the box a person's note reaches the turn through until it launches its

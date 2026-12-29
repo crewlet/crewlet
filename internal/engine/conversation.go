@@ -9,6 +9,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/phase"
 	"github.com/crewlet/crewlet/internal/agent/prompts"
 	"github.com/crewlet/crewlet/internal/agent/runner"
+	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/notify"
@@ -19,7 +20,7 @@ import (
 
 // A CONVERSATION'S NEXT TURN, AS ITS DISPATCH READS IT: the head, read ONCE at
 // dispatch through the estate router at `linearizable`
-// (internal/executordomain's Reader.Head), so an end another node published is
+// (internal/executordomain's Reader.SeenHead), so an end another node published is
 // in the answering copy. The turn renders how earlier turns ended
 // (internal/agent/prompts' BuildConversationEndings), and its first launch
 // freezes the read on the run record (internal/sandbox's conversationbase.go);
@@ -31,10 +32,13 @@ import (
 // conversation (internal/notify's ScheduleConversation).
 
 // headReader is the one read a turn's dispatch makes of its conversation on the
-// executor log ([estate.ExecutorReads.Head]): the router's on every node, a
-// case's own in a test.
+// executor log ([estate.ExecutorReads.SeenHead]), and what a box's keeping
+// weighs its line by (keptboxes.go): the router's on every node, a case's own in
+// a test.
 type headReader interface {
 	Head(ctx context.Context, handle, conversationKey string,
+		fresh statelog.Freshness) (executordomain.Head, error)
+	SeenHead(ctx context.Context, handle, conversationKey string, seen executordomain.HeadSight,
 		fresh statelog.Freshness) (executordomain.Head, error)
 }
 
@@ -238,8 +242,11 @@ func baseBasis(base sandbox.BaseSession, copyContext int64) runner.SessionBasis 
 
 // readConversation reads the conversation req's turn serves, once, under the
 // turn's pinned company, and renders how its earlier turns ended under the
-// turn's token boundary — see the file comment.
-func (e *Engine) readConversation(ctx context.Context, company *Company, req Request,
+// turn's token boundary — see the file comment. A TURN THAT HOLDS AN EMAIL THIS
+// ONE MAY NOT SEE is neither gone on with nor told of ([Engine.goesOnWith]): its
+// session has the email word for word, and in a shared chat the next turn may
+// work for somebody else. What the ones it takes up hold, this turn holds too.
+func (e *Engine) readConversation(ctx context.Context, company *Company, req Request, turn *turnctx.Turn,
 	boundary provenance.Boundary) *conversationRead {
 
 	switch {
@@ -252,7 +259,7 @@ func (e *Engine) readConversation(ctx context.Context, company *Company, req Req
 			lost: executorkeep.Lost(executorkeep.LossLogRefused, executorkeep.InsteadFresh,
 				"this node has no estate router to read the turn's conversation through")}
 	}
-	head, err := e.executorHeads.Head(ctx, req.Handle, req.ConversationKey,
+	head, err := e.executorHeads.SeenHead(ctx, req.Handle, req.ConversationKey, e.goesOnWith(ctx, turn),
 		statelog.Freshness{Level: statelog.ReadLinearizable})
 	if err != nil {
 		log.WarnContext(ctx, "executor_conversation_unread", "seat", req.Handle, "turn_id", req.RunID,
@@ -264,8 +271,23 @@ func (e *Engine) readConversation(ctx context.Context, company *Company, req Req
 			lost: executorkeep.Lost(executorkeep.LossLogRefused, executorkeep.InsteadFresh, why)}
 	}
 	endings, told := conversationEndings(head, req.Handle, notify.Scheduled(req.ConversationKey), boundary)
-	return &conversationRead{endings: endings, told: told,
+	return &conversationRead{endings: endings, told: told, emails: emailsTold(head, told),
 		base: sandbox.NewConversationBase(head.Kept(), told), lost: conversationLoss(head)}
+}
+
+// emailsTold is what the turns of head that a next turn was told hold of their
+// agent's emails, the head it goes on with among them.
+func emailsTold(head executordomain.Head, told []string) executorkeep.EmailHeld {
+	var held executorkeep.EmailHeld
+	if head.Session != nil {
+		held = head.Session.Emails
+	}
+	for _, ended := range head.Endings {
+		if slices.Contains(told, ended.Turn) {
+			held = held.With(ended.Emails)
+		}
+	}
+	return held
 }
 
 // keepsSessions reports whether c keeps executor sessions, the switch that also

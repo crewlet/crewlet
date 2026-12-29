@@ -54,7 +54,8 @@ type RunAround struct {
 	Branch string
 
 	// Title is the first line of what its turn was asked, in the words of
-	// whom it works for, read under Label; "" for a run not shown whole.
+	// whom it works for, read under Label; "" for a run not shown whole, and for
+	// one that holds emails the caller's turn may not see.
 	Title string `untrusted:"fence"`
 	Label provenance.Label
 
@@ -64,7 +65,8 @@ type RunAround struct {
 }
 
 // Whole reports whether the caller is shown r's conversation, branch, start and
-// title: A SEAT'S OWN WORK IS NEVER WITHHELD FROM IT, whoever asked for it.
+// title: A SEAT'S OWN WORK IS NEVER WITHHELD FROM IT, whoever asked for it, but for
+// the words of its emails, which are shown by the rule of emails alone ([RunAround.Title]).
 func (r RunAround) Whole() bool { return r.OwnSeat || r.SameRequester }
 
 // RunRelation is how another seat's run bears on a run's work: the same work
