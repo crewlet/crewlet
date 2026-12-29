@@ -355,6 +355,29 @@ func TestAnEmailKeepsItsTimeAsTheLoopComesAndGoes(t *testing.T) {
 	})
 }
 
+// A SERVER THAT GOES DOWN HOLDS NOTHING UP, however long its drain takes: what waited for it is another one's to
+// take, or its own again after its next start.
+//
+// Mutation: keep what waits as with every loop that ends while email is on.
+func TestAServerThatGoesDownHoldsNoEmailUp(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		w := wayOutOf(t, "node-a")
+		s := w.servers[0]
+		w.judge.goes(errors.New("signed out"))
+		w.toDana("client-1.example")
+		w.sleeps(statelog.EmailLateAlarm + 2*emailEvery)
+		if _, detail := s.reads(); detail == "" || s.waiting()["checks"] != 1 {
+			t.Fatalf("premise: after half an hour without a model an operator hears %q, and the gauge says %v", detail, s.waiting())
+		}
+		s.e.shuttingDown.Store(true)
+		<-s.e.leaveEmail()
+		if _, detail := s.reads(); detail != "" || len(s.waiting()) != 0 {
+			t.Errorf("of a server that goes down an operator hears %q, and the gauge says %v", detail, s.waiting())
+		}
+	})
+}
+
 // rowsRead is a book in which nothing is due, and something else happens while that is read.
 type rowsRead struct {
 	allEmails

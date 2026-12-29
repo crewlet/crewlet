@@ -159,11 +159,12 @@ func (w *emailWalk) run(ctx, work context.Context) error {
 }
 
 // stop comes back once every step that was begun is over. WHERE EMAIL IS STILL ON a test stopped it, and what
-// waits is the idle worker's to say from here on, since when included ([emailBacklog]).
+// waits is the idle worker's to say from here on, since when included ([emailBacklog]). A server that goes down
+// has none any more, and holds nothing up.
 func (w *emailWalk) stop(context.Context) {
 	w.all.Wait()
 	w.walked = nil
-	if w.engine.emailOn() != nil {
+	if w.engine.emailOn() != nil || w.engine.ShuttingDown() {
 		w.engine.noteEmailWaits(nil)
 	}
 }
