@@ -39,7 +39,6 @@ import { EntryMark } from "./EntryMark.tsx";
 import { storeHref } from "./store/modules.ts";
 import {
   BUCKET_WORDS,
-  OWNER_WORDS,
   type About,
   type BuiltInService,
   type DropPlan,
@@ -260,7 +259,7 @@ export function IssueRow({
           <StatusDot
             tone={issue.tone === "danger" ? "danger" : issue.owner === "you" ? "warning" : "info"}
           >
-            {issue.owner === "you" ? "Waiting on you" : `${OWNER_WORDS[issue.owner]} is on it`}
+            {issue.owner === "you" ? "Waiting on you" : "Crewlet is on it"}
           </StatusDot>
           {showTool && (
             <>

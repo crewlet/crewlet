@@ -119,7 +119,7 @@ export interface ReconcileStatus {
    * the stored phase is still whatever the last reconcile concluded.
    */
   disconnecting?: boolean;
-  /** "" | engine | provider | admin | operator — who has to act. */
+  /** "" | engine | admin | operator — who has to act. */
   actor?: string;
   detail?: string;
   action_url?: string;

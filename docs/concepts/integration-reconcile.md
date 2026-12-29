@@ -18,9 +18,7 @@ A pass produces **findings**, each one observation that is not "fine". An app sa
 | `approval_required` | A person must install or approve something at the app. |
 | `ingress_blocked` | Deliveries cannot reach this engine, and it will not fix itself. A `project` of a unit or an agent that the company's tracker does not show is one, on [a tracker from a module](../getting-started/configuration.md#tracker) whose program says which projects there are: work there reaches nobody. So is a page space that the settings name and [a module's wiki](../getting-started/configuration.md#knowledge) lacks. |
 | `ingress_pending` | The delivery path is not established yet; the next pass tries again. |
-| `identity_missing` | A seat has no account at the app yet. |
 | `identity_failed` | A seat's account could not be created or its credential was refused, or a lane's access names more scope entries and grants than its record in the fleet's ledger holds (256 KiB: some 700 entries of 60 bytes on a lane whose vendor names them apart from their ids, 1,400 where it does not): that lane takes no step until its scope or grants are narrowed, while the seat's other lanes, and a lane being turned off, are synced. The record keeps each sentence and name a vendor or a step writes cut to a kilobyte. |
-| `grant_pending` | The app accepted access and has not applied it yet: a wait, not a failure. |
 | `unknown_tier` | The company document names something the app does not have. |
 | `grant_short` | A seat holds less access than its role asks for. |
 | `deliveries_missed` | Events the app may not have sent this engine: it stopped calling the webhook, or switched the app's events off, while the engine could not take them. What an installed module's program or its file says of the app are the cases ([webhook catch-up](webhook-catch-up.md)). Actor: the **admin**, at the app. |
@@ -31,8 +29,8 @@ A pass produces **findings**, each one observation that is not "fine". An app sa
 
 Findings fold into one **report**, which is what an operator reads:
 
-- **`phase`** is where the integration got to: `disconnecting`, `unconfigured`, `awaiting_admin`, `provisioning`, `activating`, `degraded` or `ready`.
-- **`actor`** is who has to act for the phase to end: nobody, the `engine`, the `provider`, an `admin` (a person, at the app), or the `operator` (a person, in this deployment's own config).
+- **`phase`** is where the integration got to: `disconnecting`, `unconfigured`, `awaiting_admin`, `activating`, `degraded` or `ready`.
+- **`actor`** is who has to act for the phase to end: nobody, the `engine`, an `admin` (a person, at the app), or the `operator` (a person, in this deployment's own config).
 - **`detail`** is one sentence naming what is outstanding, and **`action_url`** is where the person named by `actor` goes to do it. Both are filled only when a person owes something.
 
 ### The advisories are always last
@@ -43,7 +41,7 @@ Findings fold into one **report**, which is what an operator reads:
 
 **A finding about many things gives the count and carries the list beside the sentence.** A finding's detail is the card's one-line status, capped at 500 bytes, so the sentence gives the count (a 36-account list once ended `…@agents.cr…`) and the list travels in `subjects`, which the screen folds away, cut only past what the surface's findings record keeps ([below](#what-a-surfaces-records-keep)). A finding about one thing names it and carries no list.
 
-**A seat that needs a person shows action required, never a finished status.** Where an act belongs to somebody at the app and the engine can never perform it (installing an app), the finding is `approval_required`, verdict *awaiting_admin*, owed to an admin. `identity_missing` is the engine's own work and reads *Setting up agents*, which over an act nobody performs waits for a pass that never changes anything. The setup answers it as that agent waiting (`agents_waiting`), never as the connection being unfinished: `satisfied` is the company's own connection alone.
+**A seat that needs a person shows action required, never a finished status.** Where an act belongs to somebody at the app and the engine can never perform it (installing an app), the finding is `approval_required`, verdict *awaiting_admin*, owed to an admin. The setup answers it as that agent waiting (`agents_waiting`), never as the connection being unfinished: `satisfied` is the company's own connection alone.
 
 Six findings have a verdict of **ready**: `credential_expiring`, `deliveries_missed`, `grant_excess`, `level_unavailable`, `registration_orphaned` and `coverage_partial`. `credential_expiring` ranks first among them because it is the only note with a deadline (it becomes `credential_rejected` on its own date), and it is the one advisory the [tool roll-up](#one-state-per-tool) reads as needing attention. Everything below is about `grant_excess`, and applies to the other three.
 
@@ -55,12 +53,12 @@ Its rank is load-bearing: anything the advisory outranks disappears from the rep
 
 ## The cadence follows who has to act
 
-Not what failed. An accepted grant lands in seconds; a person told to install an app is usually installing it as they read; a `${VAR}` nobody set will still be unset in an hour.
+Not what failed. A person told to install an app is usually installing it as they read; a `${VAR}` nobody set will still be unset in an hour.
 
 | The report says | Next pass |
 |---|---|
 | `ready` | 10 minutes, or `integrations.check_interval_seconds` |
-| the `engine` or the `provider` is working | 30 seconds, doubling to 5 minutes |
+| the `engine` is working | 30 seconds, doubling to 5 minutes |
 | an `admin` must act at the third-party app | 15 seconds, doubling to 10 minutes |
 | the `operator` must edit config | 1 hour, flat |
 
@@ -238,8 +236,7 @@ The **findings list travels with the report**: the report says what to do next, 
 | `ready` | Connected |
 | `degraded` | Action required |
 | `awaiting_admin` | Action needed |
-| `provisioning` | Setting up agents |
-| `activating` | Waiting for the provider |
+| `activating` | Trying again |
 | `unconfigured` | Failed |
 | `disconnecting` | Disconnecting |
 

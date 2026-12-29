@@ -110,7 +110,7 @@ export function appHeading(entry: Entry, size: number) {
  * state that RESOLVES ON ITS OWN within seconds and the row is the only place
  * that says how it resolved.
  */
-export const IN_FLIGHT = new Set(["awaiting_admin", "provisioning", "activating", "disconnecting"]);
+export const IN_FLIGHT = new Set(["awaiting_admin", "activating", "disconnecting"]);
 
 /**
  * COLOUR CARRIES STATE, NEVER IDENTITY (see reference/dashboard-design.md), so
@@ -129,13 +129,12 @@ export function phaseTone(phase: string): Tone {
     case "unconfigured":
       return "danger";
     // IN PROGRESS IS NOT NEUTRAL. Every one of these is an integration
-    // that does not work YET — setting up agents, waiting for the provider,
-    // waiting for a person, being taken away — and neutral is the tone this
+    // that does not work YET — the engine trying again, waiting for
+    // a person, being taken away — and neutral is the tone this
     // screen uses for a state nobody needs to come back to. Amber is the
     // word for incomplete: it says look again, without saying broken, which
     // is what critical and caution's red neighbour would say.
     case "awaiting_admin":
-    case "provisioning":
     case "activating":
     case "disconnecting":
       return "warning";

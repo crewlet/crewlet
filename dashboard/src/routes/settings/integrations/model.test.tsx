@@ -218,7 +218,7 @@ test("a finding with an address at the app links there by the app's name", () =>
           actor: "admin",
           findings: [
             {
-              kind: "grant_pending",
+              kind: "approval_required",
               detail: "the app is waiting on a site admin",
               action_url: "https://acme.example.com/admin",
               phase: "awaiting_admin",

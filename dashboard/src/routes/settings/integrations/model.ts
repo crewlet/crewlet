@@ -131,7 +131,7 @@ export interface SeatRow {
 export type Intent = "connect" | "continue" | "rotate" | "settings" | "agents";
 
 /** Who the next move belongs to. */
-export type Owner = "you" | "crewlet" | "vendor";
+export type Owner = "you" | "crewlet";
 
 /** What a finding is about, as the page names it: an issue's and a note's alike. */
 export interface About {
@@ -325,16 +325,8 @@ function seatFindingsOf(issuesSource: ReconcileFinding[]): Map<string, Reconcile
 }
 
 function ownerOf(actor: string | undefined): Owner {
-  if (actor === "engine") return "crewlet";
-  if (actor === "provider") return "vendor";
-  return "you";
+  return actor === "engine" ? "crewlet" : "you";
 }
-
-export const OWNER_WORDS: Record<Owner, string> = {
-  you: "You",
-  crewlet: "Crewlet",
-  vendor: "The app",
-};
 
 /** What a finding kind is called in a sentence, when the engine sends no detail. */
 const KIND_WORDS: Record<string, string> = {
@@ -344,9 +336,7 @@ const KIND_WORDS: Record<string, string> = {
   approval_required: "Something is waiting on a person",
   ingress_blocked: "Deliveries cannot reach this engine",
   ingress_pending: "Deliveries are being set up",
-  identity_missing: "An agent has no account yet",
   identity_failed: "An agent's account could not be made",
-  grant_pending: "A permission is waiting on approval",
   grant_short: "An agent has less access than it needs",
 };
 
