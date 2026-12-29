@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/crewlet/crewlet/internal/email/mailproof"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/email/smtptalk"
 )
@@ -232,7 +233,7 @@ func (r *Relay) reach(ctx context.Context, name string, a Account) (net.Conn, er
 	}
 	conn, err := dial(ctx, net.JoinHostPort(a.Host, strconv.Itoa(a.Port)))
 	if err != nil {
-		if nowhere, is := errors.AsType[*net.DNSError](err); is && nowhere.IsNotFound && !nowhere.Temporary() {
+		if mailproof.IsNone(err) {
 			return nil, &smtptalk.NoLogin{Why: smtptalk.WhyNoHost}
 		}
 		return nil, &smtptalk.NoLogin{Why: smtptalk.WhyAway}

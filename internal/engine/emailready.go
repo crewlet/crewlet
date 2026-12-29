@@ -352,8 +352,7 @@ func (e *Engine) testEmailNames(ctx context.Context) coord.MailTest {
 		defer done()
 		// What it begins with tells whoever reads a DNS server's log which test asks.
 		_, err := names.LookupMX(asking, "dns-answers-"+strings.ToLower(rand.Text())+"."+w.domain+".")
-		none, is := errors.AsType[*net.DNSError](err)
-		return err == nil || is && none.IsNotFound
+		return err == nil || mailproof.IsNone(err)
 	})
 	if !answered && ctx.Err() != nil { // Nobody waited for them to answer.
 		return *emailUnanswered(emailNamesTest)

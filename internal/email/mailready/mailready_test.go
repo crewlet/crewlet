@@ -108,7 +108,7 @@ func (z zone) LookupNetIP(ctx context.Context, network, name string) (out []neti
 
 func (z zone) HasCAA(ctx context.Context, name string) (bool, error) {
 	found, err := z.ask(ctx, "CAA", name)
-	if isNone(err) {
+	if mailproof.IsNone(err) {
 		return false, nil
 	}
 	return len(found) > 0, err

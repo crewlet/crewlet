@@ -2,9 +2,7 @@ package mailready
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"net"
 	"net/netip"
 	"slices"
 	"strings"
@@ -88,18 +86,12 @@ func silent(test, about string) coord.MailTest {
 	return cantTell(test, "No DNS server answered about %s, so nobody can say. Crewlet asks again.", about)
 }
 
-// isNone is whether err says that there is no such record, and not that nobody said.
-func isNone(err error) bool {
-	dns, is := errors.AsType[*net.DNSError](err)
-	return is && dns.IsNotFound && !dns.Temporary()
-}
-
 // mx is whether email to the domain comes here, and nowhere else.
 func (j judge) mx(ctx context.Context) coord.MailTest {
 	ctx, cancel := context.WithTimeout(ctx, aQuestion)
 	defer cancel()
 	records, err := j.dns.LookupMX(ctx, j.Domain+".")
-	if err != nil && !isNone(err) {
+	if err != nil && !mailproof.IsNone(err) {
 		return silent(TestMX, "the MX entry of "+j.Domain)
 	}
 	if len(records) == 0 {
@@ -170,7 +162,7 @@ func (j judge) points(ctx context.Context, name string) ([]netip.Addr, error) {
 	ctx, cancel := context.WithTimeout(ctx, aQuestion)
 	defer cancel()
 	found, err := j.dns.LookupNetIP(ctx, "ip4", strings.TrimSuffix(name, ".")+".")
-	if err != nil && !isNone(err) {
+	if err != nil && !mailproof.IsNone(err) {
 		return nil, err
 	}
 	at := make([]netip.Addr, 0, len(found))
@@ -345,7 +337,7 @@ func (j judge) reverse(ctx context.Context) coord.MailTest {
 	for _, address := range from {
 		names, err := j.names(ctx, address)
 		switch {
-		case err != nil && !isNone(err):
+		case err != nil && !mailproof.IsNone(err):
 			unsaid = address.String()
 		case len(names) == 0:
 			return no(TestReverse, "%s has no reverse name, and large mail servers take no email from such an address. "+where,

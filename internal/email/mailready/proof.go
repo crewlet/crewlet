@@ -214,7 +214,7 @@ func (j judge) meant(ctx context.Context, test, begins string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, aQuestion)
 	defer cancel()
 	texts, err := j.dns.LookupTXT(ctx, j.at(test)+".")
-	if err != nil && !isNone(err) {
+	if err != nil && !mailproof.IsNone(err) {
 		return false, err
 	}
 	return slices.ContainsFunc(texts, func(s string) bool { return strings.Contains(strings.ToLower(s), begins) }), nil
@@ -236,7 +236,7 @@ func (j judge) dkim(ctx context.Context) coord.MailTest {
 	ctx, cancel := context.WithTimeout(ctx, aQuestion)
 	defer cancel()
 	switch _, err := j.dns.LookupTXT(ctx, at+"."); {
-	case isNone(err):
+	case mailproof.IsNone(err):
 		return no(TestDKIM, "%s has no entry, so nobody can check the signature of your agents' email. Enter the TXT entry for "+
 			"that name: `crewlet email status` prints its value, whole and in two pieces.", at)
 	case err != nil:

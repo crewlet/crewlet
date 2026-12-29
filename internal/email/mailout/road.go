@@ -181,7 +181,7 @@ func (t *turns) take(ctx context.Context, of string) (done func(), err error) {
 // where none of them can be reached. A domain without an MX record is its own server.
 func (r *Road) hosts(ctx context.Context, domain string) ([]string, smtptalk.Result) {
 	records, err := r.Names.LookupMX(ctx, domain+".")
-	if !answered(err) {
+	if err != nil && !mailproof.IsNone(err) {
 		return nil, noAnswer
 	}
 	if len(records) == 0 {
@@ -217,19 +217,12 @@ func (r *Road) itself(ctx context.Context, domain string, addresses []netip.Addr
 	return noServer, known
 }
 
-// addresses are what the DNS has for host of that network, "ip4" or "ip6", and whether it is
-// known. For a mail server it is asked for those of IPv4 alone, so one that never answers the
-// other question holds up no email.
+// addresses are what the DNS has for host of that network, "ip4" or "ip6", and whether what it has,
+// which may be nothing, is known. For a mail server it is asked for those of IPv4 alone, so one that
+// never answers the other question holds up no email.
 func (r *Road) addresses(ctx context.Context, network, host string) (all []netip.Addr, known bool) {
 	all, err := r.Names.LookupNetIP(ctx, network, host+".")
-	return all, answered(err)
-}
-
-// answered is whether the DNS said what there is, which may be nothing: every error but that is
-// that nobody said ([mailproof.Resolver]).
-func answered(err error) bool {
-	var said *net.DNSError
-	return err == nil || errors.As(err, &said) && said.IsNotFound && !said.Temporary()
+	return all, err == nil || mailproof.IsNone(err)
 }
 
 // errNoTCP is a [Road.Dial] whose connection can't be handed to another process.
