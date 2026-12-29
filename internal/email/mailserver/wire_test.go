@@ -84,7 +84,7 @@ func TestTheFullestIsNoLie(t *testing.T) {
 	}
 
 	cipher := slices.MaxFunc(slices.Concat(tls.CipherSuites(), tls.InsecureCipherSuites()), func(a, b *tls.CipherSuite) int { return cmp.Compare(len(a.Name), len(b.Name)) })
-	mail := talking{What: askedMail, Helo: strings.Repeat(`"`, smtptalk.MaxHelo), Encryption: "TLS 1.2 " + cipher.Name, Address: longAddress(t, "ada")}
+	mail := talking{What: askedMail, Helo: strings.Repeat(`"`, mailtext.MaxHelo), Encryption: "TLS 1.2 " + cipher.Name, Address: longAddress(t, "ada")}
 
 	for name, c := range map[string]struct {
 		said, to any

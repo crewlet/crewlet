@@ -113,7 +113,7 @@ func (c *course) late() error {
 
 // isHelo is whether name is one that a client can have given itself ([smtptalk.Envelope]).
 func isHelo(name string) bool {
-	return name != "" && len(name) <= smtptalk.MaxHelo && !strings.ContainsFunc(name, func(r rune) bool { return r <= ' ' || r > '~' })
+	return name != "" && len(name) <= mailtext.MaxHelo && !strings.ContainsFunc(name, func(r rune) bool { return r <= ' ' || r > '~' })
 }
 
 // isEncryption is whether what is one that there is, or that there is none.

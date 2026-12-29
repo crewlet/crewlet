@@ -121,7 +121,7 @@ func TestWhatNoTalkAsks(t *testing.T) {
 		"a name of two words":                   {and(mails, func(q *talking) { q.Helo = "out example" })},
 		"a name with a line end":                {and(mails, func(q *talking) { q.Helo = "out\r\nexample" })},
 		"a name that is no ASCII":               {and(mails, func(q *talking) { q.Helo = "\u00f6ut" })},
-		"a name that is too long":               {and(mails, func(q *talking) { q.Helo = strings.Repeat("a", smtptalk.MaxHelo+1) })},
+		"a name that is too long":               {and(mails, func(q *talking) { q.Helo = strings.Repeat("a", mailtext.MaxHelo+1) })},
 		"an encryption that there is not":       {and(mails, func(q *talking) { q.Encryption = "TLS 1.3 " + theirs })},
 		"an old version that nobody has":        {and(mails, func(q *talking) { q.Encryption = "SSLv3 TLS_AES_128_GCM_SHA256" })},
 		"in the clear behind an encryption":     {secret, mails},
@@ -134,7 +134,7 @@ func TestWhatNoTalkAsks(t *testing.T) {
 			t.Errorf("%s: it is %v", name, err)
 		}
 	}
-	if _, err := newCourse().goes(and(mails, func(q *talking) { q.Helo = strings.Repeat("a", smtptalk.MaxHelo) })); err != nil {
+	if _, err := newCourse().goes(and(mails, func(q *talking) { q.Helo = strings.Repeat("a", mailtext.MaxHelo) })); err != nil {
 		t.Errorf("the longest name is %v", err)
 	}
 

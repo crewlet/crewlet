@@ -206,7 +206,7 @@ func (t *talk) reset() {
 // hello answers EHLO and HELO, which forget the message under way too (RFC 5321
 // section 4.1.4). To say it twice brings nothing nearer.
 func (t *talk) hello(word, name string) error {
-	if name == "" || len(name) > MaxHelo || strings.Contains(name, " ") {
+	if name == "" || len(name) > mailtext.MaxHelo || strings.Contains(name, " ") {
 		return t.aside(501, "", word+" takes the name of your server, which is one word")
 	}
 	if t.envelope.Helo != "" {

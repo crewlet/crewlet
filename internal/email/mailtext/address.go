@@ -24,6 +24,10 @@ const (
 // go back to, and whoever refuses that refuses their mail.
 const MaxLocal = 64
 
+// MaxHelo is the longest name a mail server may give itself: no domain is longer (RFC 5321
+// section 4.5.3.1.2). A longer one is none, wherever it is read.
+const MaxHelo = 255
+
 // ErrAddress is a text that is no address, or one the engine does not take.
 var ErrAddress = errors.New("not an email address")
 
