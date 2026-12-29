@@ -55,8 +55,8 @@ func (r *Refusal) Error() string {
 
 func (r *Refusal) Unwrap() error { return r.Why }
 
-// Unfetched is a listed version whose package did not arrive, which says
-// nothing of whether this build could run it.
+// Unfetched is a listed version whose registry did not answer, which says nothing
+// of whether this build could run it, nor of the list.
 type Unfetched struct {
 	Module, Version string
 	Why             error
@@ -164,7 +164,13 @@ func (b *builder) version(ctx context.Context, at registry.Reference, name, vers
 		return pack.Files{}, nil, fmt.Errorf("version %s: %q is no digest; crewlet module push prints it", version, digest)
 	}
 	archive, err := b.fetch(ctx, at, digest)
-	if err != nil {
+	switch {
+	case errors.Is(err, registry.ErrNotFound):
+		return pack.Files{}, nil, fmt.Errorf("version %s: %w with the digest %s: correct the digest (crewlet module push prints it), "+
+			"or make the package public", version, err, digest)
+	case errors.Is(err, registry.ErrOtherBytes):
+		return pack.Files{}, nil, fmt.Errorf("version %s: %w", version, err)
+	case err != nil:
 		return pack.Files{}, nil, &Unfetched{Module: name, Version: version, Why: err}
 	}
 	d, files, err := pack.Open(archive)
@@ -188,12 +194,12 @@ func (b *builder) version(ctx context.Context, at registry.Reference, name, vers
 	return files, d, nil
 }
 
-// fetch asks again while a registry doesn't answer and patience is left. One that
-// says it has no such package has answered.
+// fetch asks again while a registry doesn't answer and patience is left. One that has
+// no such package, or other bytes, has answered, and would answer the same again.
 func (b *builder) fetch(ctx context.Context, at registry.Reference, digest string) ([]byte, error) {
 	for {
 		archive, err := b.from.Fetch(ctx, at, digest)
-		if err == nil || errors.Is(err, registry.ErrNotFound) || len(b.waits) == 0 {
+		if err == nil || errors.Is(err, registry.ErrNotFound) || errors.Is(err, registry.ErrOtherBytes) || len(b.waits) == 0 {
 			return archive, err
 		}
 		wait := time.NewTimer(b.waits[0])

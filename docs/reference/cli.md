@@ -1087,7 +1087,7 @@ versions:
     digest: "sha256:9f2c…"     # as crewlet module push prints it
 ```
 
-The command fetches every version named, reads it as an install does, compiles its program as a node does, and takes its title, logo, README, licence and what it asks for out of the package. It names every version with something wrong, and says whether this engine refuses it or its package could not be fetched. A registry that doesn't answer is asked again for up to a minute. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
+The command fetches every version named, reads it as an install does, compiles its program as a node does, and takes its title, logo, README, licence and what it asks for out of the package. It names every version with something wrong, and says whether this engine refuses it, the registry has no public package with its digest, or the registry didn't answer. One that doesn't is asked again for up to a minute. Without an address it stops there, so a pull request can be checked without the key. With one it signs the list and publishes it, in place of the one before, and reads it back as [`push`](#crewlet-module-push) does. The key is an Ed25519 private key as `openssl genpkey -algorithm ed25519` writes it. An engine takes a list only from a key it ships.
 
 ---
 

@@ -67,8 +67,8 @@ func store(versions ...string) fstest.MapFS {
 	return fstest.MapFS{"tracker.yaml": {Data: []byte(file)}}
 }
 
-// EVERY LISTED VERSION IS HELD TO WHAT A NODE HOLDS IT TO, and one that this engine
-// refuses is told from one that did not arrive: only the first is the engine's fault.
+// EVERY LISTED VERSION IS HELD TO WHAT A NODE HOLDS IT TO, and every one that this
+// engine refuses is named, beside what is wrong with the list itself.
 func TestEveryVersionThisEngineRefusesIsNamed(t *testing.T) {
 	t.Parallel()
 	s := newShelf()
@@ -84,7 +84,7 @@ func TestEveryVersionThisEngineRefusesIsNamed(t *testing.T) {
 	}
 	said := err.Error()
 	for _, want := range []string{"this engine refuses tracker 1.5.0: ", "this engine refuses tracker 1.7.0: ", "flavour",
-		"could not fetch tracker 1.6.0: " + registry.ErrNotFound.Error()} {
+		"version 1.6.0: " + registry.ErrNotFound.Error()} {
 		if !strings.Contains(said, want) {
 			t.Errorf("it does not say %q:\n%s", want, said)
 		}
@@ -125,6 +125,40 @@ func TestAProgramIsCompiledAsTheModules(t *testing.T) {
 	_, err := storeindex.Build(t.Context(), folder, s, programs{says: errors.New("no space left")}, monday)
 	if refused := (*storeindex.Refusal)(nil); err == nil || errors.As(err, &refused) || !strings.Contains(err.Error(), "this machine could not compile") {
 		t.Errorf("a full disk says %v", err)
+	}
+}
+
+// answering is a registry whose answer to every question is err.
+type answering struct {
+	*shelf
+	err   error
+	asked int
+}
+
+func (a *answering) Fetch(context.Context, registry.Reference, string) ([]byte, error) {
+	a.asked++
+	return nil, a.err
+}
+
+// A REGISTRY'S NO IS A FAULT OF THE LIST: it would say the same again, so nobody is told
+// to try again, and the engine has no part in it.
+func TestWhatARegistryDoesNotHaveIsTheListsFault(t *testing.T) {
+	t.Parallel()
+	digest := "sha256:" + strings.Repeat("0", 64)
+	for no, says := range map[error]string{
+		registry.ErrNotFound: "tracker.yaml: version 1.4.0: " + registry.ErrNotFound.Error() + " with the digest " + digest +
+			": correct the digest (crewlet module push prints it), or make the package public",
+		registry.ErrOtherBytes: "tracker.yaml: version 1.4.0: " + registry.ErrOtherBytes.Error(),
+	} {
+		from := &answering{shelf: newShelf(), err: no}
+		_, err := storeindex.Build(t.Context(), store("1.4.0", digest), from, programs{}, monday)
+		if err == nil || err.Error() != says || from.asked != 1 {
+			t.Errorf("asked %d times, it says %v, want %q at once", from.asked, err, says)
+		}
+		away, refused := (*storeindex.Unfetched)(nil), (*storeindex.Refusal)(nil)
+		if errors.As(err, &away) || errors.As(err, &refused) {
+			t.Errorf("%v is taken for a registry that is away, or for the engine's refusal", err)
+		}
 	}
 }
 
@@ -169,15 +203,5 @@ func TestARegistryThatIsAwayIsAskedAgain(t *testing.T) {
 				}
 			})
 		})
-	}
-}
-
-// WHAT A REGISTRY HAS NOT is not asked for again.
-func TestAPackageThatIsNotThereIsAskedForOnce(t *testing.T) {
-	t.Parallel()
-	s := newShelf()
-	_, err := storeindex.Build(t.Context(), store("1.4.0", "sha256:"+strings.Repeat("0", 64)), s, programs{}, monday)
-	if missing := (*storeindex.Unfetched)(nil); !errors.As(err, &missing) || s.fetched != 1 {
-		t.Errorf("asked %d times, it says %v", s.fetched, err)
 	}
 }
