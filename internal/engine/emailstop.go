@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
@@ -84,14 +85,47 @@ func (e *Engine) hearEmailStop(ctx context.Context) bool {
 	return current
 }
 
-// adoptEmailStop takes stop as how it stands, and has everything that runs because of email
-// look again.
+// readEmailStop takes the stop off the store into this node's copy, which every look at the log of emails has it do
+// ([stateLog.lookAt]). What the watch hears between the two is newer than what was read, so then it is read again.
+func (e *Engine) readEmailStop(ctx context.Context) error {
+	for {
+		was, known := e.emailStopped()
+		stop, stands, err := e.backends.Fleet.EmailStop(ctx)
+		if err != nil {
+			return fmt.Errorf("engine: read the stop of email: %w", err)
+		}
+		var read *coord.EmailStop
+		if stands {
+			read = &stop
+		}
+		if known && stands == (was != nil) && (was == nil || *was == stop) || e.swapEmailStop(ctx, was, read) {
+			return nil
+		}
+	}
+}
+
+// adoptEmailStop takes stop as how it stands, whatever the copy says.
 func (e *Engine) adoptEmailStop(ctx context.Context, stop *coord.EmailStop) {
+	for {
+		if was, _ := e.emailStopped(); e.swapEmailStop(ctx, was, stop) {
+			return
+		}
+	}
+}
+
+// swapEmailStop puts stop in the place of was, if that is still what the copy says, and has everything that runs because of
+// email look again. It answers whether it did.
+func (e *Engine) swapEmailStop(ctx context.Context, was, stop *coord.EmailStop) bool {
 	s := &e.email.stop
 	s.mu.Lock()
-	was := s.stop
-	s.stop, s.known = stop, true
+	same := s.stop == was
+	if same {
+		s.stop, s.known = stop, true
+	}
 	s.mu.Unlock()
+	if !same {
+		return false
+	}
 	switch {
 	case stop != nil && (was == nil || was.Version != stop.Version):
 		// A PERSON'S REASON IS THEIR WORDS and stays out of the log; the engine's own,
@@ -107,4 +141,5 @@ func (e *Engine) adoptEmailStop(ctx context.Context, stop *coord.EmailStop) {
 			"detail", "whether the company has email is what its settings say again")
 	}
 	e.kickEmail()
+	return true
 }

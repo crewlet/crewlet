@@ -16,9 +16,21 @@ type moving struct {
 	also []objstore.Backend
 }
 
-func (m *moving) Kept() objstore.Kept { return objstore.Kept{In: m.in, Also: m.also} }
+func (m *moving) Kept() objstore.Kept {
+	kept := objstore.Kept{In: objstore.Place{Backend: m.in}}
+	for _, b := range m.also {
+		kept.Also = append(kept.Also, objstore.Place{Backend: b})
+	}
+	return kept
+}
 
-func (*moving) Landed(context.Context, objstore.Backend) error { return nil }
+func (m *moving) Putting() (objstore.Place, func()) { return m.Kept().In, func() {} }
+
+func (*moving) Signed(string, time.Time) {}
+
+func (*moving) Landed(context.Context, string) error { return nil }
+
+func (*moving) Moved(context.Context, objstore.Kept) (bool, error) { return false, nil }
 
 // move has h's store keep its objects in a second backend as well, into which new ones go, whose clock is at.
 func (h *harness) move(at *clock) (*moving, *backend) {

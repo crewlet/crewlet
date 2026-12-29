@@ -21,14 +21,14 @@ func TestAnAskIsHonouredOnlyOnceTheFloorHasPassed(t *testing.T) {
 	h.source.set(world(t, t0, originA), nil)
 	h.tick(0)
 	ask := collect.Request{RequestedAt: t0.Add(30 * time.Second), By: "ada"}
-	if err := h.store.Ask(t.Context(), integration.KindJira, ask); err != nil {
+	if err := h.store.Ask(t.Context(), "tickets", ask); err != nil {
 		t.Fatal(err)
 	}
 	h.tick(time.Minute)
 	if h.source.reads != 1 {
 		t.Fatalf("an ask a minute after a read was honoured inside the floor: %d reads", h.source.reads)
 	}
-	if asked := h.asks(); !asked[integration.KindJira].RequestedAt.Equal(ask.RequestedAt) {
+	if asked := h.asks(); !asked["tickets"].RequestedAt.Equal(ask.RequestedAt) {
 		t.Fatalf("the ask did not wait for the floor: %+v", asked)
 	}
 	h.tick(collect.RefreshFloor - time.Minute)
@@ -50,7 +50,7 @@ func TestAnAskNothingWaitsOnIsDropped(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.source.set(world(t, t0, originA), nil)
-	for _, kind := range []integration.Kind{integration.KindJira, "cloud"} {
+	for _, kind := range []integration.Kind{"tickets", "cloud"} {
 		if err := h.store.Ask(t.Context(), kind, collect.Request{RequestedAt: t0.Add(-time.Minute)}); err != nil {
 			t.Fatal(err)
 		}
@@ -116,18 +116,17 @@ func TestTheReportDescribesEverySourceTheCompanyConnects(t *testing.T) {
 	t.Parallel()
 	now := t0.Add(2 * time.Minute)
 	standings := map[integration.Kind]collect.Status{
-		integration.KindJira: {LastAttemptAt: t0, Completed: true, LastCompleteAt: t0, Entries: 7, Calls: 4,
+		"tickets": {LastAttemptAt: t0, Completed: true, LastCompleteAt: t0, Entries: 7, Calls: 4,
 			Withheld: 1, Digest: "ab", Missed: 3},
 		"cloud": {LastAttemptAt: t0, Completed: true, LastCompleteAt: t0,
 			Unread: []collect.Finding{{Part: "monitors", Detail: "Grant monitors_read."}}},
-		integration.KindConfluence: {LastAttemptAt: t0, LastCompleteAt: t0.Add(-time.Hour), LastError: "boom"},
+		"wiki": {LastAttemptAt: t0, LastCompleteAt: t0.Add(-time.Hour), LastError: "boom"},
 	}
 	asked := map[integration.Kind]collect.Request{
-		integration.KindJira: {RequestedAt: t0.Add(time.Minute), By: "ada"},
-		"cloud":              {RequestedAt: t0.Add(-time.Minute), By: "ada"},
+		"tickets": {RequestedAt: t0.Add(time.Minute), By: "ada"},
+		"cloud":   {RequestedAt: t0.Add(-time.Minute), By: "ada"},
 	}
-	kinds := []integration.Kind{integration.KindSSH, integration.KindConfluence, "cloud",
-		integration.KindJira}
+	kinds := []integration.Kind{integration.KindSSH, "wiki", "cloud", "tickets"}
 	got := collect.Describe(kinds, standings, asked, time.Hour, now)
 	if got.RefreshIntervalSeconds != 3600 || got.RefreshFloorSeconds != 300 {
 		t.Errorf("cadence = %d and %d, want 3600 and 300", got.RefreshIntervalSeconds, got.RefreshFloorSeconds)
@@ -141,26 +140,26 @@ func TestTheReportDescribesEverySourceTheCompanyConnects(t *testing.T) {
 		}
 	}
 	want := map[integration.Kind]collect.State{
-		integration.KindJira: collect.StateRead, "cloud": collect.StatePartial,
-		integration.KindConfluence: collect.StateFailed, integration.KindSSH: collect.StateNever,
+		"tickets": collect.StateRead, "cloud": collect.StatePartial,
+		"wiki": collect.StateFailed, integration.KindSSH: collect.StateNever,
 	}
 	for kind, state := range want {
 		if states[kind] != state {
 			t.Errorf("%s is %q, want %q", kind, states[kind], state)
 		}
 	}
-	jira := by[integration.KindJira]
-	if jira.Missing != 3 || jira.Withheld != 1 || jira.Calls != 4 {
-		t.Errorf("jira = %+v", jira)
+	tickets := by["tickets"]
+	if tickets.Missing != 3 || tickets.Withheld != 1 || tickets.Calls != 4 {
+		t.Errorf("tickets = %+v", tickets)
 	}
-	if !jira.RefreshRequestedAt.Equal(t0.Add(time.Minute)) || jira.RefreshRequestedBy != "ada" ||
-		!jira.RefreshableAt.Equal(t0.Add(collect.RefreshFloor)) || !jira.NextReadAt.Equal(t0.Add(time.Hour)) {
-		t.Errorf("jira's ask and next read = %+v", jira)
+	if !tickets.RefreshRequestedAt.Equal(t0.Add(time.Minute)) || tickets.RefreshRequestedBy != "ada" ||
+		!tickets.RefreshableAt.Equal(t0.Add(collect.RefreshFloor)) || !tickets.NextReadAt.Equal(t0.Add(time.Hour)) {
+		t.Errorf("the tickets' ask and next read = %+v", tickets)
 	}
 	if cloud := by["cloud"]; !cloud.RefreshRequestedAt.IsZero() {
 		t.Errorf("an ask made before the last read still waits: %+v", cloud)
 	}
-	if wiki := by[integration.KindConfluence]; !wiki.NextReadAt.Equal(t0.Add(collect.RetryAfter)) || wiki.LastError != "boom" {
+	if wiki := by["wiki"]; !wiki.NextReadAt.Equal(t0.Add(collect.RetryAfter)) || wiki.LastError != "boom" {
 		t.Errorf("a failed source is retried at %v with %q", wiki.NextReadAt, wiki.LastError)
 	}
 	if ssh := by[integration.KindSSH]; !ssh.NextReadAt.IsZero() || !ssh.RefreshableAt.IsZero() || ssh.Unread == nil ||

@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/fleettime"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
 	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -32,7 +33,7 @@ func TestAnEpochResolvesItsRosterThroughTheResolverItWasBuiltWith(t *testing.T) 
 	if _, set := os.LookupEnv(variable); set {
 		t.Fatalf("the premise: %s is set in no process", variable)
 	}
-	cfg, err := config.ParseCompany([]byte(`
+	cfg := moduletest.CompanyAtDesk(t, `
 name: Acme
 roles:
   - name: CEO
@@ -42,11 +43,9 @@ roles:
     handle: founder
     kind: human
     contact:
-      atlassian_account_id: ${` + variable + `}
-`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+      accounts:
+        desk: ${`+variable+`}
+`)
 	built, err := NewCompanyWith(cfg, config.NewResolver(config.MapSource{variable: "U0HANDED"}))
 	if err != nil {
 		t.Fatalf("NewCompanyWith: %v", err)
@@ -124,7 +123,7 @@ func TestTheEnginesChartSeamsResolveThroughItsOwnChain(t *testing.T) {
 	if _, set := os.LookupEnv(account); set {
 		t.Fatalf("the premise: %s is set in no process", account)
 	}
-	cfg, err := config.ParseCompany([]byte(`
+	cfg := moduletest.CompanyAtDesk(t, `
 name: Acme
 providers:
   sandbox: {fake: true}
@@ -139,11 +138,9 @@ roles:
     handle: founder
     kind: human
     contact:
-      atlassian_account_id: ${` + account + `}
-`))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
+      accounts:
+        desk: ${`+account+`}
+`)
 	b := testBootstrap(t)
 	b.Store.Path = filepath.Join(t.TempDir(), "crewlet.db")
 	brokertest.StoreIn(&b.Stream, filepath.Join(brokertest.TempDir(t), "stream"))

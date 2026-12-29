@@ -20,6 +20,7 @@ import (
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/knowledge"
 	"github.com/crewlet/crewlet/internal/mcp"
+	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/worklet"
@@ -43,16 +44,12 @@ roles:
   - name: Founder
     kind: human
     contact:
-      atlassian_account_id: acc-founder
+      accounts: {desk: acc-founder}
 `
 
 func organization(t *testing.T) *org.Organization {
 	t.Helper()
-	cfg, err := config.ParseCompany([]byte(companyDoc))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	o, err := cfg.Organization()
+	o, err := moduletest.CompanyAtDesk(t, companyDoc).Organization()
 	if err != nil {
 		t.Fatalf("organization: %v", err)
 	}
@@ -536,7 +533,7 @@ func TestALookupResolvesAContactThroughTheNodesOwnLookup(t *testing.T) {
 	}
 }
 
-// handedFounder is agent-ceo's turn over a chart whose founder's Atlassian account is
+// handedFounder is agent-ceo's turn over a chart whose founder's account at the desk is
 // the `${VAR}` variable — which the premise holds is set in no process — and a
 // lookup that answers it as acc-handed, as a node's own chain would.
 func handedFounder(t *testing.T, variable string) (*turnctx.Turn, org.EnvLookup) {
@@ -544,12 +541,8 @@ func handedFounder(t *testing.T, variable string) (*turnctx.Turn, org.EnvLookup)
 	if _, set := os.LookupEnv(variable); set {
 		t.Fatalf("the premise: %s is set in no process", variable)
 	}
-	cfg, err := config.ParseCompany([]byte(strings.Replace(companyDoc,
-		"atlassian_account_id: acc-founder", "atlassian_account_id: ${"+variable+"}", 1)))
-	if err != nil {
-		t.Fatalf("parse: %v", err)
-	}
-	o, err := cfg.Organization()
+	o, err := moduletest.CompanyAtDesk(t, strings.Replace(companyDoc,
+		"{desk: acc-founder}", `{desk: "${`+variable+`}"}`, 1)).Organization()
 	if err != nil {
 		t.Fatalf("organization: %v", err)
 	}

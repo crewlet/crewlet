@@ -72,12 +72,6 @@ type Reads interface {
 	Brand(ctx context.Context, fresh statelog.Freshness) (artifactsdomain.Adoption, bool, error)
 }
 
-// Presigner signs a put a client makes straight to the bucket: the object
-// store, where its backend proved it enforces what a presigned put relies on.
-type Presigner interface {
-	PresignPut(ctx context.Context, k objstore.Key, r objstore.PresignRequest) (objstore.Presigned, error)
-}
-
 // Releases is the versions of one embedded tree this build serves: the page
 // runtime contracts (the tree the artifact origin answers `/_crewlet/runtime/`
 // from) or the artifact kit's releases ([artifacts.KitPrefix]).
@@ -111,7 +105,9 @@ type Objectives interface {
 
 // Deps is what a [Service] is built from.
 type Deps struct {
-	// Objects is the fleet's object store, the one every byte lands in.
+	// Objects is the fleet's object store, the one every byte lands in: put
+	// there by a client itself while its backend is proven to take that
+	// ([objstore.Store.DirectUpload]), and else streamed through the engine.
 	Objects *objstore.Store
 
 	// Reservations is the fleet's account of reserved bytes.
@@ -132,11 +128,6 @@ type Deps struct {
 	// Writes and Reads are the artifacts domain, local or routed.
 	Writes Writes
 	Reads  Reads
-
-	// Presign is nil unless the object store's backend proved direct
-	// upload (an S3 bucket whose boot probe passed): every transfer is then
-	// streamed through the engine.
-	Presign Presigner
 
 	// Limits are the Tier A quotas in force on this node.
 	Limits func() artifacts.Limits
@@ -189,7 +180,6 @@ type Service struct {
 	holder   string
 	writes   Writes
 	reads    Reads
-	presign  Presigner
 	limits   func() artifacts.Limits
 	vendor   *vendor.Cache
 	hosts    lint.Allowlist
@@ -241,7 +231,7 @@ func New(deps Deps) (*Service, error) {
 	s := &Service{
 		objects: deps.Objects, res: deps.Reservations, leases: deps.Leases, ttl: deps.FinalizeTTL,
 		holder: deps.Holder, writes: deps.Writes, reads: deps.Reads,
-		presign: deps.Presign, limits: deps.Limits, vendor: deps.Vendor, hosts: deps.Hosts,
+		limits: deps.Limits, vendor: deps.Vendor, hosts: deps.Hosts,
 		runtimes: deps.Runtimes, kits: deps.Kits, meter: deps.Meter, judged: deps.Objectives, now: deps.Now,
 		fleet: holdClock(deps.Clock),
 	}

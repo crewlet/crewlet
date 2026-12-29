@@ -138,8 +138,7 @@ var contract = []Entry{
 	// alarms.ts
 	{"NOTICE_AFTER_MINUTES", ReadScalar, "internal/statelog.TestTheDashboardSaysTheAlarmsOwnSpans"},
 	{"CLOSES_AFTER_MINUTES", ReadScalar, "internal/statelog.TestTheDashboardSaysTheAlarmsOwnSpans"},
-	{"NODE_GONE_ALARM", ReadScalar, "internal/statelog.TestTheDashboardKnowsTheAlarmsItActsOn"},
-	{"FLEET_SETTING_NOT_SET_ALARM", ReadScalar, "internal/statelog.TestTheDashboardKnowsTheAlarmsItActsOn"},
+	{"FLEET_SETTING_NOT_SET_ALARM", ReadScalar, "internal/statelog.TestTheDashboardKnowsTheAlarmItActsOn"},
 
 	// engineErrors.ts
 	{"EngineErrorsAnswer", ReadInterface, "internal/api/queries.TestAFindingsPageReadsWhatTheErrorsAnswerSends"},
@@ -254,9 +253,6 @@ var contract = []Entry{
 	{"McpMemberInstanceNodeView", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
 	{"McpInstanceNodeView", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
 	{"McpTimeouts", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
-	{"McpMemberBinding", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
-	{"McpBinding", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
-	{"McpBoundKey", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
 	{"McpBoxSeat", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
 	{"McpPlacementWarning", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
 	{"McpMemberResolved", ReadInterface, "internal/api/queries.TestTheServerPageReadsWhatTheDetailSends"},
@@ -480,7 +476,6 @@ var contract = []Entry{
 	{"LinkApp", ReadInterface, "internal/api/queries.TestAModulesRowSaysHowItsAppsLinksAreDrawn"},
 	{"LinkForm", ReadInterface, "internal/api/queries.TestAModulesRowSaysHowItsAppsLinksAreDrawn"},
 	{"LinkHostsAnswer", ReadInterface, "internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse"},
-	{"LinkHostKind", ReadUnion, "internal/api/queries.TestTheDashboardKnowsExactlyTheLinkHostKinds"},
 	{"OperatorNotice", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
 	{"OperatorNoticesAnswer", ReadInterface, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
 	{"OperatorNoticeKind", ReadUnion, "internal/api/queries.TestTheDashboardReadsTheOperatorNoticesAsSent"},
@@ -494,8 +489,6 @@ var contract = []Entry{
 	// setup.ts
 	{"SetupRequirementKind", ReadUnion, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupStep", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
-	{"SetupTrouble", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
-	{"SetupCaution", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupRequirement", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupToolState", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
 	{"SetupModule", ReadInterface, "internal/api/setupapi.TestTheSetupFormReadsWhatTheSetupWireSends"},
@@ -1104,6 +1097,11 @@ var contract = []Entry{
 	{"AWAY_STATES", ReadLiteral, "internal/api.TestTheDashboardKnowsWhatANodeAwayIsDoing"},
 	{"AwayFailure", ReadInterface, "internal/api/queries.TestTheFleetSaysWhichNodesAreAway"},
 	{"AwayNode", ReadInterface, "internal/api/queries.TestTheFleetSaysWhichNodesAreAway"},
+	{"REMOVAL_STEPS", ReadLiteral, "internal/api.TestTheDashboardKnowsHowFarANodesRemovalIs"},
+	{"REMOVAL_LOSSES", ReadLiteral, "internal/api.TestTheDashboardKnowsHowFarANodesRemovalIs"},
+	{"NodeRemoval", ReadInterface, "internal/api.TestTheDashboardKnowsHowFarANodesRemovalIs"},
+	{"NodeRemovalSaid", ReadInterface, "internal/api.TestTheDashboardKnowsHowFarANodesRemovalIs"},
+	{"NODE_REMOVAL_TIMEOUT_MS", ReadScalar, "internal/api.TestTheDashboardWaitsPastANodesRemoval"},
 	{"OBJECTS_STATES", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryObjectsState"},
 	{"OBJECT_FINDINGS", ReadLiteral, "internal/api.TestTheDashboardKnowsEveryObjectFinding"},
 	{"OBJECT_COLLECT_INTERVAL_SECONDS", ReadScalar, "internal/api.TestTheDashboardStatesTheCollectorsCadence"},
@@ -1353,7 +1351,6 @@ var contract = []Entry{
 	{"AccessOutcome", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
 	{"AccessDisabledBy", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
 	{"AccessCredentialSource", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
-	{"AccessManaged", ReadUnion, "internal/seataccess.TestTheDashboardKnowsExactlyTheAccessValues"},
 	// The company's atlas (contract/atlas.ts, ADR-0126): its closed sets and
 	// the shapes its questions answer.
 	{"AtlasKind", ReadUnion, "internal/api/queries.TestTheDashboardNamesEveryAtlasWord"},

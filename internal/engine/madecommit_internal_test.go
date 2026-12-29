@@ -12,14 +12,11 @@ import (
 	"testing/synctest"
 	"time"
 
-	coordmem "github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/module"
-	"github.com/crewlet/crewlet/internal/module/moduletest"
 	"github.com/crewlet/crewlet/internal/notify"
-	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -269,30 +266,8 @@ func TestAModulesFailedCheckReachesTheRunThatMadeTheCommit(t *testing.T) {
 	r := newChartRig(t)
 	r.startRun(t, "run-2", "chat:C2")
 	r.inBoxes(t, 0, map[string]boxSays{"run-1": saysMade(strings.Repeat("b", 40)), "run-2": saysMade(commit)})
-	forge, err := module.Parse([]byte(moduletest.Forge))
-	if err != nil {
-		t.Fatal(err)
-	}
-	fleet := coordmem.NewFleet()
-	parser, prompt, err := notify.NewModule(notify.ModuleOptions{
-		Connection: "forge", Definition: forge, Follows: fleet, Counter: fleet, Claims: fleet, Org: r.e.Company().Org,
-		Setting: func(context.Context, string) (string, bool, error) { return "", false, nil },
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.e.Registry().SetAccounts(notify.Accounts{"forge": {"swe": {IDs: []string{"u-swe"}, Name: "swe"}}})
-	svc, err := notify.New(notify.Options{Queue: r.q, Registry: r.e.Registry, Parsers: []notify.Parser{parser},
-		Prompts: notify.NewPrompts(prompt)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	delivery := events.New(types.RawWebhook{BodyRaw: []byte(`{"id": "1", "type": "check", "result": "failed", "check": "ci",
-		"pusher": "u-swe", "change": {"id": 41}, "commit": "` + commit + `"}`)}, events.NewTrace())
-	delivery.Source = "forge"
-	if result := svc.Handle(ctx, delivery); result.Outcome != queue.OutcomeAck {
-		t.Fatalf("the delivery is answered %+v", result)
-	}
+	r.atForge(t)(`{"id": "1", "type": "check", "result": "failed", "check": "ci",
+		"pusher": "u-swe", "change": {"id": 41}, "commit": "` + commit + `"}`)
 	route := newSeatRoute()
 	for range 2 {
 		r.e.routeSeat(ctx, "swe", r.subject, r.group, route)

@@ -506,7 +506,7 @@ func TestAConditionThatEndedIsResolvedWithoutAnybodyAsking(t *testing.T) {
 func TestASurfaceTheReadingHoldsInPartKeepsItsFindingsOpen(t *testing.T) {
 	t.Parallel()
 	stored := func(id, surface string) advisor.Stored {
-		f := advisor.Finding{Class: "integration.grant_pending", Severity: advisor.SeverityNote,
+		f := advisor.Finding{Class: "integration.ingress_pending", Severity: advisor.SeverityNote,
 			Actor: advisor.ActorEngine, Source: advisor.SourceReconcile, Area: advisor.AreaIntegrations,
 			Subject: advisor.Subject{Kind: advisor.SubjectIntegration, Name: surface},
 			Path:    "integrations." + surface, Focus: "pm", Fix: advisor.Fix{Kind: advisor.FixNone}}

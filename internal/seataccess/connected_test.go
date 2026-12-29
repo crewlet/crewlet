@@ -53,7 +53,7 @@ func TestAConnectionStandsBesideTheEnginesOwn(t *testing.T) {
 	if got, want := seataccess.LanesIn(c), append(seataccess.Lanes(), desk, deskEU); !slices.Equal(got, want) {
 		t.Errorf("its agents have the lanes %q, want %q", got, want)
 	}
-	for lane, want := range map[seataccess.Lane]string{desk: "Acme Desk", deskEU: "Acme Desk (desk_eu)", seataccess.LaneJira: "Jira"} {
+	for lane, want := range map[seataccess.Lane]string{desk: "Acme Desk", deskEU: "Acme Desk (desk_eu)", seataccess.LaneSSH: "SSH"} {
 		if got := seataccess.LaneNameIn(c, lane); got != want {
 			t.Errorf("%s is called %q, want %q", lane, got, want)
 		}
@@ -72,7 +72,6 @@ func TestAConnectionStandsBesideTheEnginesOwn(t *testing.T) {
 	}
 	for kind, want := range map[integration.Kind]string{
 		"desk": "MODULE_DESK__TOKEN__SRE", "desk_eu": "CONNECTION_DESK_EU__DESK__TOKEN__SRE",
-		integration.KindAtlassian: "ATLASSIAN_TOKEN_SRE",
 	} {
 		v, _ := seataccess.VendorOf(c, kind)
 		if got := v.Catalog(); got.SinkName(got.Credentials[0], "sre") != want {
@@ -180,7 +179,7 @@ func TestTheRecordFollowsWhoAnAgentSignsInAs(t *testing.T) {
 		want    string
 	}{"signed in": {true, "acct-pasted"}, "made": {false, ""}} {
 		h := newHarness()
-		found := integration.Finding{Kind: integration.FindingIdentityMissing, Subject: "sre", Detail: "Its token ends tomorrow."}
+		found := integration.Finding{Kind: integration.FindingCredentialExpiring, Subject: "sre", Detail: "Its token ends tomorrow."}
 		sync := func() seataccess.SyncReport {
 			report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 				Fleet:  fleettime.New(nil, nil),
@@ -334,7 +333,7 @@ func TestAModulesLevelThatAdministersAsksAStepUp(t *testing.T) {
 		return map[seataccess.Lane]seataccess.Options{desk: {Lane: desk, Levels: levels}}
 	}
 	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
-		return seataccess.UnreadOffers(nil, kind, false)
+		return seataccess.UnreadOffers(nil, kind)
 	}
 	for _, c := range []struct {
 		was, is string

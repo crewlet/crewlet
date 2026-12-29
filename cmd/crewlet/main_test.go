@@ -449,7 +449,7 @@ func TestANodeWithoutTheIngressRoleServesOnlyItsProbes(t *testing.T) {
 		{http.MethodGet, "/org"}, {http.MethodGet, "/events"},
 		{http.MethodGet, "/stream/snapshot"}, {http.MethodGet, "/query/agents"},
 		{http.MethodGet, "/ws/stream"}, {http.MethodGet, "/config"},
-		{http.MethodPost, "/webhooks/jira"}, {http.MethodPost, "/config"},
+		{http.MethodPost, "/webhooks/desk"}, {http.MethodPost, "/config"},
 		{http.MethodPost, "/backup"}, {http.MethodPost, "/operator/mcp"},
 	} {
 		if got := statusOf(t, route[0], base+route[1]); got != http.StatusNotFound &&
@@ -2229,7 +2229,7 @@ func TestTheConfigWriterIsInstalledOutsideTheHTTPSurface(t *testing.T) {
 //
 // [api.Options] has fields whose nil is a REAL configuration, not a missing
 // wire: the API serves with "nothing to gate on". `Estate` is one (nil is
-// honest for a Jira and Confluence company). An option the binary forgets to
+// honest for a company on no service of the engine's own). An option the binary forgets to
 // pass compiles, boots and serves with no runtime symptom, because the
 // absence IS the permissive answer.
 //

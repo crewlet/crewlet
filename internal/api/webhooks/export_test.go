@@ -27,9 +27,8 @@ func BodyKeyForTest(raw []byte) string { return bodyKey(raw) }
 // deliveries screen pages the log, and the payload is deliberately not in a
 // listing — so a dimension missing here is one an operator can only get by
 // fetching a payload per row, which is the pattern the tags exist to retire.
-func DeliveryRecordForTest(route, label, handle, key string, raw []byte) types.InboundDelivery {
-	return deliveryRecord(route,
-		delivery{label: label, handle: handle, key: key, raw: raw})
+func DeliveryRecordForTest(source, handle, key string, raw []byte) types.InboundDelivery {
+	return deliveryRecord(filed{verified{source: source, handle: handle}, delivery{key: key, raw: raw}})
 }
 
 // DecoyForTest checks an unsigned delivery with the decoy an unknown agent's

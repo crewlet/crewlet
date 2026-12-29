@@ -692,6 +692,9 @@ func (e *eventReading) feed(br *bufio.Reader, end bool) error {
 			}
 			e.turn.line(line)
 			e.dec.Line(line)
+			if p, ok := e.dec.(endPasser); ok && e.last != nil {
+				e.last.settle(p.atEnd())
+			}
 			return nil
 		},
 		func(n int64, head, tail []byte) error {

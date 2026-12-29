@@ -21,7 +21,7 @@ func init() {
 // nudge must install neither a stale body nor a stale removal. Losing one costs
 // staleness until the periodic walk.
 type ToolSkillPageChanged struct {
-	// Backend is the knowledge backend the page lives in ("confluence").
+	// Backend is the knowledge backend the page lives in: a connection's name.
 	// A node on another backend has nothing to re-read.
 	Backend string `json:"backend"`
 

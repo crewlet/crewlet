@@ -38,7 +38,7 @@ const _ = uint(payloadHeldBytes - textTokenHeldBytes)
 
 // textCopyMaxBytes is the most a [mediaTextScrub] keeps of its runs' text that
 // the shape pass has not handed back: the most text a redact.Stream's stages
-// hold (redact.StreamTextBytes), 22.7 MiB at today's table. A STALLED STAGE
+// hold (redact.StreamTextBytes), 23.4 MiB at today's table. A STALLED STAGE
 // COUNTS A MATCH IT STILL READS RATHER THAN HOLD IT (a GitHub token's run, an
 // `sk-` key's to a run's end), so it hands back nothing of a run it reads as
 // one, and a copy kept until it does would grow with the run. Bounded at what

@@ -89,12 +89,12 @@ func runLLM(environ config.Source, args []string, stdin io.Reader, stdout, stder
 	fs.SetOutput(stderr)
 	companyPath := fs.String("company", defaultCompanyPath,
 		"Tier B config: the company document naming the providers")
-	// -api IS THE SAME FLAG the provisioning commands and `crewlet secrets`
-	// take, and needed here for the node they rarely run on: a seats node
-	// holds no data, its store is scratch, and the logins of the seats it
-	// runs are made on it — so the company's stored values, and the store a
-	// captured token goes to, are reached through a running node that holds
-	// data, which nothing in a seats node's Tier A addresses.
+	// -api IS THE SAME FLAG `crewlet secrets` takes, and needed here for the
+	// node they rarely run on: a seats node holds no data, its store is
+	// scratch, and the logins of the seats it runs are made on it — so the
+	// company's stored values, and the store a captured token goes to, are
+	// reached through a running node that holds data, which nothing in a seats
+	// node's Tier A addresses.
 	storeAt := addStoreFlags(fs)
 	fromHost := fs.Bool("from-host", false,
 		"adopt the login this machine already has (login only)")
@@ -260,8 +260,8 @@ type harnessProvider struct {
 // loadLLMConfig reads the company document, the entries a subcommand addresses
 // ([llmEntries]), and the resolver their references go through.
 //
-// The SAME resolver the provisioning CLIs use (store first, then the environment,
-// through the run's own route, [companyStore]), because a token rotated into the
+// The engine's own order (store first, then the environment, through the run's
+// own route, [companyStore]), because a token rotated into the
 // secret store must win over a stale `.env`, and a command resolving from the
 // environment alone would report no token while the engine used one. Beside a
 // running engine it reads stored values through that engine, under the lock beside
@@ -332,7 +332,8 @@ func llmEntryReads(company *config.Company, keys []string) []string {
 			}
 		}
 	}
-	return unionReads(names)
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // harnessProviders builds these entries' providers, in the order given.

@@ -284,7 +284,7 @@ func TestTheAnswerNeverCarriesTheValue(t *testing.T) {
 		t.Errorf("the answer's keys = %v", got)
 	}
 	values, _ := body["values"].([]any)
-	if len(values) != 1 || !slices.Equal(keysOf(values[0]), []string{"as", "bound_by", "key", "optional", "set",
+	if len(values) != 1 || !slices.Equal(keysOf(values[0]), []string{"as", "key", "optional", "set",
 		"stored_at", "stored_by", "variable"}) {
 		t.Fatalf("values = %v, want one row in exactly the value state's keys", body["values"])
 	}

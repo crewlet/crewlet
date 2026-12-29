@@ -215,11 +215,11 @@ func codexScript(req sandbox.RunRequest, session Session, paths Paths, times cod
 	line(`mkdir -p %s %s && chmod 700 %s || exit 1`, q(paths.CodexHome()), q(paths.CodexSessions()),
 		q(paths.CodexHome()))
 	b.WriteString(codexForget(paths))
+	b.WriteString(launchedStands(paths.codexSettings(), paths))
 	b.WriteString(codexSessionGate(session, paths, req.FreshWiring != nil))
 	if session.Continues && req.FreshWiring != nil {
 		b.WriteString(codexFreshRoutes(req, paths))
 	}
-	line(`chmod 600 %s || exit 1`, q(paths.CodexLiveConfig()))
 	// THE RECORD, before the server and the run: the session continued, else
 	// none, since Codex has not minted the new one yet ([sessionMinter]).
 	line(`printf 'id %%s\ncontinued %%s\nwhy %%s\nrelease %%s\n' "$sid" "$k" "$w" "$v" > %s`, q(paths.SessionRecord()))
@@ -867,17 +867,17 @@ func (Codex) Parse(stdout []byte) sandbox.Result {
 // home's, put back as the run ends), the socket, the thread, the helper, its
 // routes and its renew config, the server's output.
 func (Codex) artifactFiles(p Paths) []string {
-	return []string{p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
+	return append(launchedArtifacts(p), p.CodexConfig(), p.CodexConfigFresh(), p.CodexSocket(),
 		p.CodexCapFired(), p.CodexHelperJoined(), p.CodexHelperLost(), p.CodexHelperEnded(), p.CodexSkillsURL(), p.CodexSkillsURLFresh(),
-		p.CodexThread(), p.CodexThread() + ".next", p.CodexSettled(), p.CodexSettled() + ".next", p.CodexUndelivered(), p.CodexUndelivered() + ".next", p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld() + ".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords() + ".next", p.CodexNoteHelper(), p.CodexNotesURL(),
+		p.CodexThread(), p.CodexThread()+".next", p.CodexSettled(), p.CodexSettled()+".next", p.CodexUndelivered(), p.CodexUndelivered()+".next", p.CodexFollowUp(), p.CodexHeld(), p.CodexHeld()+".next", p.CodexNote(), p.CodexSpawnedRecords(), p.CodexSpawnedRecords()+".next", p.CodexNoteHelper(), p.CodexNotesURL(),
 		p.CodexNotesURLFresh(), p.CodexRenew(), p.CodexRepoAgents(), p.CodexHooksOffBy(), p.CodexMemoryPin(), p.CodexLogHandedBack(),
 		p.CodexServerLog(), p.CodexGuardConfig(), p.CodexGuardSaid(), p.CodexCheckoutLaunch(),
 		p.CodexStartAsked(), p.CodexStartLeased(), p.CodexStartDocs(),
 		// Where the last run began is the next run's to write once it knows its
 		// thread: until then a take of a continued session reads none, never
 		// the earlier run's start ([codexRunFrom]).
-		p.CodexRunStart(), p.CodexRunStart() + ".next",
-		p.CodexMemories(), p.CodexMemoryTurns(), p.CodexMemoryTurns() + ".said"}
+		p.CodexRunStart(), p.CodexRunStart()+".next",
+		p.CodexMemories(), p.CodexMemoryTurns(), p.CodexMemoryTurns()+".said")
 }
 
 // artifactDirs is the directory a Codex run's launch leaves in its box. Never

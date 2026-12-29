@@ -408,7 +408,10 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 				"detail", "refused from the manifest and the logs, before any transfer")
 			continue
 		}
-		release, err := a.adopt(ctx, offer, req, weighed[i].places, began)
+		release, err := a.adopt(ctx, offer, req, weighed[i].places, began,
+			func(ctx context.Context, dest string) (Fetched, error) {
+				return FetchArtefact(ctx, a.deps.Conn, offer, dest, a.log)
+			})
 		if release != nil {
 			// THE ARTEFACT IS THE LIVE DATABASE. Checked before the
 			// cancellation below: a caller that gave up after the rename
@@ -459,12 +462,12 @@ func (a *Adopter) Join(ctx context.Context) (Adoption, error) {
 }
 
 // adopt runs steps 1 and 3 through 10 for one offer, recording each phase
-// under began. A non-nil keep means the rename happened, and is the release of
+// under began, fetch being how the artefact gets to a file. A non-nil keep means the rename happened, and is the release of
 // the pin on its tail, beside any failure; nil means nothing was installed and
 // the pin is released. A failure before the rename that is this node's own is
 // marked [ownFault], which is how [Adopter.Join] tells it from the offer's.
 func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, places map[string]Placement,
-	began time.Time) (keep func(), err error) {
+	began time.Time, fetch func(ctx context.Context, dest string) (Fetched, error)) (keep func(), err error) {
 
 	// 1. THE HOLD, BEFORE THE FETCH ([AdoptDeps.Hold]).
 	release, err := a.deps.Hold(ctx, heldFrom(offer.Manifest.Domains, places))
@@ -491,7 +494,7 @@ func (a *Adopter) adopt(ctx context.Context, offer Offer, req OfferRequest, plac
 
 	// 3. TRANSFER. The fetch marks a failure writing the copy as this node's;
 	// anything else is the donor's or the link's.
-	fetched, err := FetchArtefact(ctx, a.deps.Conn, offer, part, a.log)
+	fetched, err := fetch(ctx, part)
 	if err != nil {
 		return nil, err
 	}

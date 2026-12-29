@@ -302,6 +302,21 @@ describe("a change of one", () => {
     expect(held(confirm())).toBe(true);
   });
 
+  // Mutation: say of a check that nobody answered, which does nothing whatever became of it, what is
+  // true of the change alone.
+  test("may have been made where nobody answered, and never by a check of it", async () => {
+    const maybe = () => within(review()).queryByText(/^The change may have been made/);
+    await open();
+    await type("Copies of every stream", "5");
+    expect(within(review()).getByRole("alert")).toBeDefined();
+    expect(maybe()).toBeNull();
+    cleanup();
+    await open(allNodes(), { replies: [[200, changed()]] });
+    await type("Copies of every stream", "5");
+    await press(confirm());
+    expect(maybe()).not.toBeNull();
+  });
+
   // SOMEBODY ELSE MAY HAVE SET IT since the page was read.
   // Mutation: offer to make what changes nothing.
   test("that comes to nothing isn't made", async () => {

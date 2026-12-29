@@ -170,7 +170,8 @@ func TestTheLastOfTwoHermesRunsOnOneFileLeavesItClean(t *testing.T) {
 
 // EVERY END OF A HERMES RUN'S SCRIPT TIDIES, once its gateway, which may still save, has stopped.
 //
-// Mutation, red: leave it out of any of the three.
+// Mutations, each red: leave it out of any of the three; end a held run on a signal without what a turn of Hermes's
+// own did last.
 func TestEveryEndOfAHermesRunTidiesOnceItsGatewayStopped(t *testing.T) {
 	t.Parallel()
 	script := Hermes{}.Script(sandbox.RunRequest{Brief: "b"}, Session{ID: "s"}, Paths{Home: "/box"}, "")
@@ -182,20 +183,22 @@ func TestEveryEndOfAHermesRunTidiesOnceItsGatewayStopped(t *testing.T) {
 			t.Errorf("a run %s doesn't tidy the home's settings: its script holds no %q", what, line)
 		}
 	}
-	quitsInOrder(t, script)
+	quitsInOrder(t, script, "\nwaited\n")
+	quitsInOrder(t, Hermes{}.Script(sandbox.RunRequest{Brief: "b", Hold: "http://engine/hold"}, Session{ID: "s"},
+		Paths{Home: "/box"}, ""), "\nwaited\nowned\n")
 }
 
 // quitsInOrder holds what script, a Hermes run's, does where a signal ends it to its order: the gateway stopped, then
-// the client, the rest of the run's waits added to its stream, the checkouts' copies removed, the session packed, and
-// the home's settings tidied last.
-func quitsInOrder(t *testing.T, script string) {
+// the client, the rest of the run's waits, and of a held one's own turns, added to its stream (adds), the checkouts'
+// copies removed, the session packed, and the home's settings tidied last.
+func quitsInOrder(t *testing.T, script, adds string) {
 	t.Helper()
 	_, quit, begins := strings.Cut(script, "\nquit() { trap '' USR1; trap - EXIT TERM INT HUP; ")
 	quit, _, ends := strings.Cut(quit, `exit "$1"; }`)
 	if !begins || !ends {
 		t.Fatal("the script has no quit that puts its traps away first and exits last")
 	}
-	steps, rest := []string{"endgw;", `end "$harness";`, "\nwaited\n", "hput;", "finish;", "htidy;"}, quit
+	steps, rest := []string{"endgw;", `end "$harness";`, adds, "hput;", "finish;", "htidy;"}, quit
 	for _, step := range steps {
 		_, after, found := strings.Cut(rest, step)
 		if !found {

@@ -15,10 +15,12 @@ import (
 // 1.5.30): the request at the cap and every one after is answered with the
 // error step and termination 1.5.30 ends a turn on, every one before with
 // nothing, and a firing whose input does not read answers nothing either,
-// since the engine's count is the bound behind it.
+// since the engine's count is the bound behind it. A TURN agy OPENS ITSELF, on a
+// command's end, counts from 0 again (measured on 1.5.30 and 1.6.4), so the requests
+// recorded over the run's turns count too.
 //
 // Mutations, each red: stop past the cap rather than at it; read the input's
-// count from another key.
+// count from another key; go by agy's own count alone.
 func TestTheAgyCapStopsTheTurnAtItsCap(t *testing.T) {
 	t.Parallel()
 	config := filepath.Join(t.TempDir(), "take.json")
@@ -28,21 +30,30 @@ func TestTheAgyCapStopsTheTurnAtItsCap(t *testing.T) {
 	for _, tc := range []struct {
 		input string
 		cap   int
+		sent  int // the requests earlier turns recorded
 		stop  bool
 	}{
-		{`{"hookEventName":"PreInvocation","invocationNum":0}`, 3, false},
-		{`{"hookEventName":"PreInvocation","invocationNum":2}`, 3, false},
-		{`{"hookEventName":"PreInvocation","invocationNum":3}`, 3, true},
-		{`{"hookEventName":"PreInvocation","invocationNum":9}`, 3, true},
-		{`{"hookEventName":"PreInvocation","invocationNum":9}`, 0, false},
-		{`{"hookEventName":"Stop","invocationNum":9}`, 3, false},
-		{`not json`, 3, false},
+		{`{"hookEventName":"PreInvocation","invocationNum":0}`, 3, 0, false},
+		{`{"hookEventName":"PreInvocation","invocationNum":2}`, 3, 2, false},
+		{`{"hookEventName":"PreInvocation","invocationNum":3}`, 3, 3, true},
+		{`{"hookEventName":"PreInvocation","invocationNum":9}`, 3, 0, true},
+		{`{"hookEventName":"PreInvocation","invocationNum":0}`, 3, 2, false},
+		{`{"hookEventName":"PreInvocation","invocationNum":0}`, 3, 3, true},
+		{`{"hookEventName":"PreInvocation","invocationNum":9}`, 0, 9, false},
+		{`{"hookEventName":"Stop","invocationNum":9}`, 3, 9, false},
+		{`not json`, 3, 9, false},
 	} {
+		fired := filepath.Join(t.TempDir(), "fired")
+		for range tc.sent {
+			if err := agyFired(fired); err != nil {
+				t.Fatal(err)
+			}
+		}
 		var out, errs bytes.Buffer
-		code := runAgyHook(context.Background(), flags{config: config, stepCap: tc.cap},
+		code := runAgyHook(context.Background(), flags{config: config, stepCap: tc.cap, fired: fired},
 			strings.NewReader(tc.input), &out, &errs, os.Getenv)
 		if code != exitDone || (out.String() == agyCapAnswer) != tc.stop || !tc.stop && out.Len() > 0 {
-			t.Errorf("%s under cap %d: exit %d, answered %q", tc.input, tc.cap, code, out.String())
+			t.Errorf("%s under cap %d, %d sent: exit %d, answered %q", tc.input, tc.cap, tc.sent, code, out.String())
 		}
 	}
 	var answer struct {

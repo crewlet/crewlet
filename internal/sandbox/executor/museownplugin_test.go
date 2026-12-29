@@ -25,7 +25,7 @@ import (
 const museStoreStandIn = `
 import json, os, sys, time
 home, args = os.environ["HOME"], sys.argv[1:]
-store, settings = home + "/.local/share/muse/plugins/installed.json", home + "/.config/muse/settings.json"
+store, settings = home + "/.local/share/muse/plugins/installed.json", os.environ.get("XDG_CONFIG_HOME", home + "/.config") + "/muse/settings.json"
 def read(at, none):
     try:
         with open(at) as f: return json.load(f)
@@ -215,8 +215,7 @@ func TestAMuseLaunchTakesOutDeadRunsPlugins(t *testing.T) {
 // A PLUGIN ANOTHER BOX'S CHANGE DROPPED IS PUT IN ONCE MORE before Muse starts, the
 // run's servers as it added them; dropped again, the run goes on and says it has none.
 //
-// Mutations, each red: no look before the start; keep the settings the second approval
-// left; say nothing.
+// Mutations, each red: no look before the start; say nothing.
 func TestAMuseRunsDroppedPluginIsPutInOnceMore(t *testing.T) {
 	t.Parallel()
 	const none = "crewlet: the run's notes plugin could not be installed"
@@ -247,15 +246,17 @@ func TestAMuseRunsDroppedPluginIsPutInOnceMore(t *testing.T) {
 // refusal names the one that lasts. One for a plugin of the box's own goes with the run
 // that brought it.
 //
+// One for a plugin that is no longer installed was another run's, and counts no more.
+//
 // Mutations, each red: read the shared id alone; read the held settings alone; leave
-// out what lasts.
+// out what lasts; count one for a plugin that is gone.
 func TestAMuseRunIsRefusedByAnOffForAnotherRunsPlugin(t *testing.T) {
 	t.Parallel()
 	const live = "crewlet-notes-00000000beef"
 	for name, c := range map[string]struct{ installed, settings string }{
 		"disabled":          {`{"version":1,"plugins":{"` + live + `":{"enabled":false}}}`, `{}`},
-		"a hook rejected":   {`{"version":1,"plugins":{}}`, `{"runtime_capabilities":{"plugin:` + live + `:hook:stop":{"enabled":false}}}`},
-		"its activation":    {`{"version":1,"plugins":{}}`, `{"plugins":{"activation":{"` + live + `":"off"}}}`},
+		"a hook rejected":   {`{"version":1,"plugins":{"` + live + `":{"enabled":true}}}`, `{"runtime_capabilities":{"plugin:` + live + `:hook:stop":{"enabled":false}}}`},
+		"its activation":    {`{"version":1,"plugins":{"` + live + `":{"enabled":true}}}`, `{"plugins":{"activation":{"` + live + `":"off"}}}`},
 		"the one that last": {`{"version":1,"plugins":{}}`, `{"plugins":{"activation":{"crewlet-notes":"off"}}}`},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -275,6 +276,13 @@ func TestAMuseRunIsRefusedByAnOffForAnotherRunsPlugin(t *testing.T) {
 			}
 		})
 	}
+	t.Run("for a plugin that is gone", func(t *testing.T) {
+		t.Parallel()
+		runners, boxes, shared := museStoreBoxes(t, 1, false)
+		plantFile(t, shared+"/installed.json", `{"version":1,"plugins":{}}`)
+		plantFile(t, executor.PathsFor(boxes[0]).MuseSettings(), `{"schema_version":1,"plugins":{"activation":{"`+live+`":"off"}}}`)
+		runObserved(t, runners[0], boxes[0], museNotesRun())
+	})
 	// Set while another box's run holds the settings both homes link to, so it stands
 	// in the live ones alone.
 	t.Run("set while a run works", func(t *testing.T) {

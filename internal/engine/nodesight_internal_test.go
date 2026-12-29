@@ -15,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/shortcopy"
 	"github.com/crewlet/crewlet/internal/statelog"
+	"github.com/crewlet/crewlet/internal/words"
 )
 
 // everyRole is what a data node of a removal's cases does.
@@ -46,10 +47,15 @@ type seenFleet struct {
 	evicted map[string]int
 	lacks   map[string][]string // by state log, the nodes that haven't all of it
 	unread  map[string]error    // by state log, why nobody could tell who has
+	more    map[string]readMore // what a node had read that the logs don't hold
+	asks    []string            // the nodes that serve nothing of a log until somebody answers them
+	report  time.Time           // when each wrote its row, where a case goes by that
+	stood   uint64              // how far it had read then
 	needed  []placement.NodeRole
 	streams []jetstream.FleetStream
 	copies  map[string]map[string]shortcopy.Copy // by stream and server, where that isn't known to be whole
 	servers map[string]shortcopy.Member          // what one says of its store, where it has a limit
+	needs   copiesNeeded
 }
 
 // sight is that fleet, read.
@@ -57,7 +63,7 @@ func (f seenFleet) sight() *fleetSight {
 	if f.data == nil {
 		f.data = fleetServers
 	}
-	out := &fleetSight{self: member(f.data[0], everyRole...), streams: f.streams, evicted: map[string]int{},
+	out := &fleetSight{self: member(f.data[0], everyRole...), streams: f.streams, needs: f.needs, evicted: map[string]int{}, more: f.more,
 		known: map[string]bool{}, counted: map[string]int{},
 		needed: func(role placement.NodeRole) bool { return slices.Contains(f.needed, role) },
 		where:  fleetWhere{nodes: map[string]whereabouts{}, stopped: map[string]coord.NodeAway{}, now: clockHere()}}
@@ -113,7 +119,8 @@ func (f seenFleet) sight() *fleetSight {
 		profile.Labels = f.labels[node]
 		stands(profile)
 		if out.evicted[node] = f.evicted[node]; !slices.Contains(f.rowless, node) {
-			out.rows = append(out.rows, coord.NodePositions{NodeID: node})
+			asks := map[string]coord.DomainPosition{"chat": {Asks: new(false)}, "kb": {Asks: new(slices.Contains(f.asks, node))}, "tracker": {Stood: coord.StoodIn{Seq: f.stood}}}
+			out.rows = append(out.rows, coord.NodePositions{NodeID: node, At: f.report, Domains: asks})
 			out.known[node], out.counted[node] = true, len(dataLogs)
 		}
 		if counted, is := f.counted[node]; is {
@@ -172,7 +179,7 @@ func finishes(node, waits string) map[string]coord.NodeAway {
 // not heard, or say nothing of it, or say it of one that is down; leave out the logs; let one that runs again stay, or go as it did before,
 // whatever it has since, or as one that judged that itself; ask what the others need as it is asked for alone; let either loss go past the
 // other, past a role that nobody was told of, or past what one that runs has; have one that is out start again as it is; have one that went by
-// itself wait; take one whose engine can't run for one that runs, or say nothing as that starts once more; know roles only while it takes work.
+// itself wait; pass what it had read that no log holds, or go past that by the word for its roles; take one whose engine can't run for one that runs, or say nothing as that starts once more; know roles only while it takes work.
 func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
@@ -183,8 +190,11 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 		hangs = "node-c says nothing any more, though its broker still runs: if it hangs, end it on its machine"
 		alone = "no other node that runs has all of the company's data yet: another has to be given it first, by one of its own version"
 		start = ": start it, or remove it without that"
+		read  = "it had read CREWLET_KB_LOG up to record 90 of generation 1, which the log doesn't hold"
 		role  = `no other node that takes work has the role "ingress": give another one that first, or remove node-c without it`
 	)
+	readOn := func(logs ...words.Said) map[string]readMore { return map[string]readMore{goes: {logs: logs}} }
+	oneLog := readOn("CREWLET_KB_LOG up to record 90 of generation 1")
 	chosen := keptOn("CHOSEN", 10, goes, "node-a") // Its servers choose a leader now, and it was read before.
 	chosen.Unread = errors.New("no leader")
 	onlyIngress := seenFleet{needed: []placement.NodeRole{placement.RoleIngress}, roles: map[string][]placement.NodeRole{
@@ -371,6 +381,43 @@ func TestWhatComesNextForANodeThatGoes(t *testing.T) {
 				"runs has all of the company's data" + start}},
 		"down by itself, with all of the data": {fleet: seenFleet{stopped: []string{goes}, lacks: map[string][]string{"kb": {"node-a", "node-b"}}},
 			step: coord.RemovalLeaves, want: removalNext{step: coord.RemovalLeaves, deed: removalLeaves}},
+		"it had read more than the logs hold": {fleet: seenFleet{more: oneLog, asks: []string{goes}}, step: coord.RemovalMoves, gives: coord.RemovalLosses,
+			want: removalNext{step: coord.RemovalMoves, waits: read + ": re-anchor that log on it, as `crewlet retention status` there says, or stop it and " +
+				"remove it without that"}},
+		"the same of two logs": {fleet: seenFleet{more: readOn("A up to record 1 of generation 0", "B up to record 2 of generation 0")}, step: coord.RemovalMoves,
+			want: removalNext{step: coord.RemovalMoves, waits: "it had read A up to record 1 of generation 0 and B up to record 2 of generation 0, which those " +
+				"logs don't hold: re-anchor those logs on it, as `crewlet retention status` there says, or stop it and remove it without that"}},
+		"it asks, and names no record": {fleet: seenFleet{more: map[string]readMore{goes: {asks: []words.Said{"A"}}}}, step: coord.RemovalMoves,
+			gives: coord.RemovalLosses, want: removalNext{step: coord.RemovalMoves, waits: "it asks what becomes of what it had read of A: re-anchor that " +
+				"log on it, as `crewlet retention status` there says, or stop it and remove it without that"}},
+		"it names one, and asks about others": {fleet: seenFleet{more: map[string]readMore{goes: {logs: oneLog[goes].logs, asks: []words.Said{"A", "B"}}}},
+			step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, waits: read + ", and it asks what becomes of what it had read of A and B: " +
+				"re-anchor those logs on it, as `crewlet retention status` there says, or stop it and remove it without that"}},
+		"down, and it asked, and named no record": {fleet: seenFleet{silent: []string{goes}, more: map[string]readMore{goes: {asks: []words.Said{"A"}}}},
+			step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, unless: coord.LosesCopies,
+				waits: "node-c is down, and it asks what becomes of what it had read of A" + start}},
+		"nobody can tell whether it had read more": {fleet: seenFleet{more: map[string]readMore{goes: {unread: errors.New("engine: no answer")}}}, step: coord.RemovalMoves,
+			want: removalNext{step: coord.RemovalMoves, waits: "whether it had read more of a log than that holds can't be told: no answer"}},
+		"another had read more than the logs hold": {fleet: seenFleet{more: map[string]readMore{"node-a": oneLog[goes]}}, step: coord.RemovalMoves,
+			want: removalNext{step: coord.RemovalStops, deed: removalStops}},
+		"the others serve nothing until somebody answers them": {fleet: seenFleet{lacks: map[string][]string{"kb": {"node-a", "node-b"}}, asks: []string{"node-a", "node-b"}},
+			step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, waits: "no other node that runs has all of the company's data yet: node-a and " +
+				"node-b had read more of a log than that holds, so re-anchor that log there first, as `crewlet retention status` there says"}},
+		"one of the others does, and one that went before it": {fleet: seenFleet{data: []string{"node-a", "node-b", goes, "node-d"},
+			lacks: map[string][]string{"kb": {"node-a", "node-b", "node-d"}}, asks: []string{"node-a", "node-d"}}, step: coord.RemovalMoves, went: []string{"node-d"},
+			want: removalNext{step: coord.RemovalMoves, waits: "no other node that runs has all of the company's data yet: node-a had read more of a log " +
+				"than that holds, so re-anchor that log there first, as `crewlet retention status` there says"}},
+		"down, and had read more than the logs hold": {fleet: seenFleet{silent: []string{goes}, more: oneLog}, step: coord.RemovalMoves,
+			gives: []coord.RemovalLoss{coord.LosesRoles}, want: removalNext{step: coord.RemovalMoves, unless: coord.LosesCopies, waits: "node-c is down, and " + read + start}},
+		"the same, once the broker counts it no more": {fleet: seenFleet{silent: []string{goes}, left: []string{goes}, more: oneLog}, step: coord.RemovalMoves,
+			want: removalNext{step: coord.RemovalMoves, unless: coord.LosesCopies, waits: "node-c is down, and " + read + start}},
+		"down, and had read more, without that": {fleet: seenFleet{silent: []string{goes}, more: oneLog}, step: coord.RemovalMoves, gives: []coord.RemovalLoss{coord.LosesCopies},
+			want: removalNext{step: coord.RemovalLeaves, deed: removalLeaves}},
+		"down, and nobody can tell whether it had read more": {fleet: seenFleet{silent: []string{goes}, more: map[string]readMore{goes: {unread: errors.New("engine: no answer")}}},
+			step: coord.RemovalMoves, want: removalNext{step: coord.RemovalMoves, unless: coord.LosesCopies,
+				waits: "node-c is down, and whether it had read more of a log than that holds can't be told: no answer" + start}},
+		"down by itself, and had read more": {fleet: seenFleet{stopped: []string{goes}, more: oneLog}, step: coord.RemovalLeaves,
+			want: removalNext{step: coord.RemovalLeaves, deed: removalLeaves}},
 		"down while the others are too few": {fleet: seenFleet{silent: []string{goes, "node-b"}}, step: coord.RemovalMoves,
 			want: removalNext{step: coord.RemovalLeaves, deed: removalLeaves}},
 		"the broker counts it no more": {fleet: seenFleet{stopped: []string{goes}, left: []string{goes}}, step: coord.RemovalLeaves,
@@ -495,7 +542,7 @@ func TestWhatComesNextForANodeThatComesBack(t *testing.T) {
 // Mutations: count the node itself as one that stays; count one that goes before it, or not one that comes back; let a loss go past what
 // nothing could finish or undo, or past the other one; go past one without naming it, or naming only some of it; keep one that there isn't, or
 // forget one that was given up before; refuse one that is down, or can't run its engine, for what it did, or say that it runs; know a role only of
-// one that takes work; leave a warning out; name an agent that another node may run, that none may or that goes with another one, or none that the
+// one that takes work; let one go by whose copies another goes, or keep one for its own sake; leave a warning out; name an agent that another node may run, that none may or that goes with another one, or none that the
 // node's labels alone take; not know one that only a clock tells of.
 func TestWhatRemovingANodeComesTo(t *testing.T) {
 	t.Parallel()
@@ -533,6 +580,7 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 	twoRoles := map[string][]placement.NodeRole{goes: {placement.RoleData, placement.RoleGitlet, placement.RoleMail},
 		"node-a": {placement.RoleData, placement.RoleWorkers}, "node-b": {placement.RoleData}, "node-d": {placement.RoleData}}
 	both := []placement.NodeRole{placement.RoleMail, placement.RoleGitlet}
+	kbRead := map[string]readMore{goes: {logs: []words.Said{"KB up to record 90 of generation 1"}}}
 	drained := seenFleet{data: four, roles: map[string][]placement.NodeRole{goes: {placement.RoleData, placement.RoleGitlet}},
 		needed: []placement.NodeRole{placement.RoleGitlet}, away: map[string]coord.NodeAway{goes: isAway(goes, coord.AwayDrained)}}
 	failing := drained
@@ -557,7 +605,7 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 		"one of four": {fleet: seenFleet{data: four}, warns: []string{steps}},
 		"one of three, with copies": {fleet: seenFleet{streams: []jetstream.FleetStream{keptOn("A", 10, goes), keptOn("B", 30, "node-a", goes),
 			keptOn("ALL", 5, fleetServers...)}}, copies: 2, bytes: 40,
-			warns: []string{"1 stream goes on with one copy less, since every other server has one already.", few, steps}},
+			warns: []string{"1 stream goes on with one copy less until there is another server, since every other one has a copy already.", few, steps}},
 		"one that has to wait first": {fleet: seenFleet{data: four, streams: []jetstream.FleetStream{keptOn("A", 10, goes)},
 			servers: map[string]shortcopy.Member{"node-b": {Limit: 5, Reserved: 9}}}, copies: 1, bytes: 10,
 			warns: []string{"It has to wait for something first: A can't leave it yet: node-b may store 5 B, less than the 9 B that its " +
@@ -584,6 +632,15 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 			whys: []string{`Too few of the broker's servers would run to decide anything without node-c while node-b is down: start it, or remove it first.`}},
 		"one of four while another is down": {fleet: seenFleet{data: four, silent: []string{"node-b"}},
 			whys: []string{`Too few of the broker's servers would run to decide anything without node-c while node-b is down: start it, or remove it first.`}},
+		"one of three, by whose copies the others go": {fleet: seenFleet{needs: copiesNeeded{"node-a": 3, "node-b": 3, goes: 3}}, whys: []string{
+			`Each stream would be kept in 2 copies, and "node-a" and "node-b" acknowledge a write before it is on the disk ` + "(`stream.sync`), which loses " +
+				"nothing only while each stream is kept in at least 3 copies: add another node first, or take `stream.sync` out of their files."}},
+		"one of three, by whose copies it alone goes": {fleet: seenFleet{needs: copiesNeeded{"node-a": 0, "node-b": 0, goes: 3}}, warns: []string{few, steps}},
+		"one of three, where another hasn't said that": {fleet: seenFleet{needs: copiesNeeded{"node-a": 0, "node-b": copiesUnsaid, goes: copiesUnsaid}},
+			warns: []string{few, `"node-b" hasn't said whether a write is on the disk there before it is acknowledged. ` + "Where it isn't (`stream.sync` is a " +
+				"time), fewer than 3 copies of each stream can lose one, so look at that first.", steps}},
+		"one of four, by three of whose copies another goes": {fleet: seenFleet{data: four, needs: copiesNeeded{"node-a": 3, "node-b": copiesUnsaid}},
+			warns: []string{steps}},
 		"the last that keeps data": {fleet: seenFleet{data: []string{"node-a", goes}, left: []string{goes},
 			roles: map[string][]placement.NodeRole{"node-a": {placement.RoleSeats, placement.RoleWorkers}}},
 			whys: []string{"No other node keeps the company's data."}},
@@ -627,6 +684,31 @@ func TestWhatRemovingANodeComesTo(t *testing.T) {
 		"one that the logs alone count":              {fleet: seenFleet{data: four, silent: []string{goes}, left: []string{goes}}, down: true, warns: []string{steps}},
 		"one that the broker alone counts":           {fleet: seenFleet{data: four, silent: []string{goes}, rowless: []string{goes}}, down: true},
 		"one that has written nothing yet":           {fleet: seenFleet{data: four, rowless: []string{goes}}, warns: []string{steps}},
+		"one that had read more than a log holds": {fleet: seenFleet{data: four, more: kbRead}, warns: []string{"It has to wait for something first: it had read " +
+			"KB up to record 90 of generation 1, which the log doesn't hold: re-anchor that log on it, as `crewlet retention status` there says, or stop it " +
+			"and remove it without that.", steps}},
+		"one that is down, and had read more than a log holds": {fleet: seenFleet{data: four, silent: []string{goes}, more: kbRead},
+			whys: []string{`node-c is down, and it had read KB up to record 90 of generation 1, which the log doesn't hold.`}, unless: coord.LosesCopies},
+		"the same, without that": {fleet: seenFleet{data: four, silent: []string{goes}, more: kbRead, stood: 90, report: time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)},
+			gives: []coord.RemovalLoss{coord.LosesCopies}, up: coord.LosesCopies, down: true, warns: []string{
+				"node-c is down, and it had read KB up to record 90 of generation 1, which the log doesn't hold.", "Whatever only node-c has is lost for good then.",
+				"What it had read of the logs is known by its report of 2031-04-02T03:00:00Z: whatever it read after that and they don't hold is lost with it.", steps}},
+		"the same, while it runs and asks": {fleet: seenFleet{data: four, more: kbRead}, gives: []coord.RemovalLoss{coord.LosesCopies}, warns: []string{
+			"It has to wait for something first: it had read KB up to record 90 of generation 1, which the log doesn't hold: re-anchor that log on it, as " +
+				"`crewlet retention status` there says, or stop it and remove it without that.", steps}},
+		"one that is down, and whose row says nothing of what it had read": {fleet: seenFleet{data: four, silent: []string{goes},
+			report: time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)}, down: true, warns: []string{steps}},
+		"one that is down, while whoever sees to it asks": {fleet: seenFleet{data: four, silent: []string{goes}, asks: []string{"node-a", "node-b", "node-d"}},
+			down: true, warns: []string{"Nobody sees to it yet: node-a, node-b and node-d had read more of a log than that holds. Re-anchor what one of them " +
+				"asks about, as `crewlet retention status` there says, and it goes on.", steps}},
+		"the same, where only one could see to it": {fleet: seenFleet{data: four, silent: []string{goes}, asks: []string{"node-a", "node-b"},
+			roles: map[string][]placement.NodeRole{"node-b": {placement.RoleData}, "node-d": {placement.RoleData}}}, down: true,
+			warns: []string{"Nobody sees to it yet: node-a had read more of a log than that holds. Re-anchor what it asks about, as `crewlet retention status` " +
+				"there says, and it goes on.", steps}},
+		"one that is down, while one of the others asks": {fleet: seenFleet{data: four, silent: []string{goes}, asks: []string{"node-a", "node-b"}},
+			down: true, warns: []string{steps}},
+		"one that runs, while the others ask":        {fleet: seenFleet{data: four, asks: []string{"node-a", "node-b", "node-d"}}, warns: []string{steps}},
+		"one that runs says itself what it had read": {fleet: seenFleet{data: four, stood: 90, report: time.Date(2031, 4, 2, 3, 0, 0, 0, time.UTC)}, warns: []string{steps}},
 		"one that is down with the only copy": {fleet: seenFleet{data: four, silent: []string{goes}, streams: []jetstream.FleetStream{keptOn("A", 10, goes)}},
 			whys: []string{`node-c is down, and nothing else has a copy of A.`}, unless: coord.LosesCopies},
 		"one that is down with more than the record names": {fleet: seenFleet{data: four, silent: []string{goes}, streams: only("A", "B", "C", "D", "E")},

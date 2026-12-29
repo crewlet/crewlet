@@ -346,9 +346,9 @@ type HoldReport struct {
 	// FROM REST TO REST, however many requests it makes. An age, so that no
 	// instant of the box's clock is held against the store's.
 	TurnAges map[string]time.Duration
-	// Untold is the ids of what ended before the agent rested and nobody told
-	// it of: its box keeps its harness from telling it, so every note names them
-	// ([HoldAnswer.Untold]). At most [MaxHeldWork], each a [WorkID].
+	// Untold is the ids of what ended and nobody tells the agent of: its box keeps
+	// its harness from it, or its harness opens no turn on it. So every note names
+	// them ([HoldAnswer.Untold]). At most [MaxHeldWork], each a [WorkID].
 	Untold []string
 	// Working is a box whose main agent has a turn: it says only that it is
 	// there, and nothing is decided until the agent rests.

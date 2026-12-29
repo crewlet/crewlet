@@ -23,6 +23,36 @@ func nodeXIsGone(_ context.Context, node string, _ uint32, _ uint64) (bool, erro
 	return node == "node-x", nil
 }
 
+// ROWS GO ON IN AN OPEN GENERATION ONLY WHERE NOTHING THIS NODE HAD READ THERE OR LATER IS GIVEN UP: what it had read in
+// an older one is behind that generation already, and what it had read of another log has no number here.
+//
+// Mutations: open a generation for either of those; leave one of the others in the open one.
+func TestWhatWasReadThereOpensTheNextGeneration(t *testing.T) {
+	t.Parallel()
+	created := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	for name, tc := range map[string]struct {
+		read   *statelog.HeldRecord
+		unread string
+		opens  bool
+	}{
+		"nothing is lost":             {},
+		"read in an older generation": {read: &statelog.HeldRecord{StreamCreatedAt: created, Generation: 3, Seq: 9}},
+		"read there":                  {read: &statelog.HeldRecord{StreamCreatedAt: created, Generation: 4, Seq: 9}, opens: true},
+		"read in a later one":         {read: &statelog.HeldRecord{StreamCreatedAt: created, Generation: 5, Seq: 9}, opens: true},
+		"read of another log":         {read: &statelog.HeldRecord{StreamCreatedAt: created.Add(-time.Hour), Generation: 5, Seq: 9}},
+		"nobody can say how far":      {unread: "no space", opens: true},
+	} {
+		in := statelog.ReanchorInputs{StreamCreatedAt: created, Generation: 1, ReadBefore: tc.read, ReadUnread: tc.unread}
+		if got := in.Register(); got.Passing || got.Over != 0 {
+			t.Errorf("%s: rows that follow nothing ask who is gone as %+v, want past nothing", name, got)
+		}
+		in.Followed = &statelog.Followed{Opener: statelog.Opener{Generation: 4}}
+		if got := in.Register(); got.Passing != tc.opens || got.Over != 4 {
+			t.Errorf("%s: rows that go on in 4 ask who is gone as %+v, want past it %v", name, got, tc.opens)
+		}
+	}
+}
+
 // WHAT A REANCHOR SKIPS IS COUNTED BY WHO LOSES IT: this node's own records and those of any
 // other that counts, and apart from them the evicted ones', which nobody is asked about. A
 // case that skips nothing, or asks by itself, reads none.

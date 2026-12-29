@@ -9,20 +9,19 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
-// THE FLOOR IS WHAT THIS ENGINE ITSELF HANDS OUT. Both mints on these two
-// surfaces are crypto/rand.Text(), so an operator who pressed Generate is
-// above the floor by construction — and if that ever stopped being true, the
-// engine would be refusing its own credential.
-func TestTheMintClearsItsOwnFloor(t *testing.T) {
+// THE FLOOR IS THE LENGTH OF A RANDOM TEXT: 130 bits as crypto/rand.Text()
+// writes them, so a token made that way is never refused. A release of Go that
+// writes more of them moves the floor's reason, which this says.
+func TestARandomTextClearsTheFloor(t *testing.T) {
 	t.Parallel()
-	minted := rand.Text()
-	if len([]rune(minted)) != secrets.MinSharedTokenChars {
+	random := rand.Text()
+	if len([]rune(random)) != secrets.MinSharedTokenChars {
 		t.Fatalf("rand.Text() is %d characters and the floor is %d; one of the "+
-			"two moved without the other", len([]rune(minted)),
+			"two moved without the other", len([]rune(random)),
 			secrets.MinSharedTokenChars)
 	}
-	if err := secrets.CheckSharedToken(minted); err != nil {
-		t.Fatalf("a freshly minted token was refused: %v", err)
+	if err := secrets.CheckSharedToken(random); err != nil {
+		t.Fatalf("a random token was refused: %v", err)
 	}
 }
 
@@ -77,6 +76,10 @@ func TestTheRefusalNamesTheFloorAndNotTheTokensLength(t *testing.T) {
 		}
 		if !strings.Contains(err.Error(), "at least 26 characters") {
 			t.Errorf("the refusal %q does not name the floor", err)
+		}
+		// Nor does it send anybody to a mint: nothing here makes a shared token.
+		if strings.Contains(err.Error(), "dashboard") {
+			t.Errorf("the refusal %q offers a token that nobody makes", err)
 		}
 		length := strconv.Itoa(len([]rune(token)))
 		for _, word := range strings.FieldsFunc(err.Error(), func(r rune) bool {

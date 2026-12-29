@@ -49,8 +49,8 @@ Organization
     │                                       unit an item filed into that project with
     │                                       no unit of its own belongs to.
     │                                       VENDOR-NEUTRAL: it names a Worklet project
-    │                                       or a Jira one, whichever tracker.backend
-    │                                       the company runs)
+    │                                       or one at a connected tracker, whichever
+    │                                       tracker.backend the company runs)
     ├── Space string                       (knowledge identity: where its pages live
     │                                       and where page activity routes. Vendor-
     │                                       neutral likewise. Does NOT scope knowledge
@@ -70,8 +70,7 @@ Role (a SEAT: can live at root level OR inside a unit)
 ├── Title string                       (what the seat does, beside its name;
 │                                       optional, one line, at most 100 chars)
 ├── Responsibilities, BehavioralGuidelines []string
-├── Contact *HumanContact              (human seats, optional:
-│                                       atlassian_account_id, and accounts,
+├── Contact *HumanContact              (human seats, optional: accounts,
 │                                       by the connection to an installed
 │                                       module — where a message can be sent. Who holds the seat
 │                                       on the engine's own surface is the
@@ -126,7 +125,7 @@ Roles live in two places:
 - **Inside a unit** (`units[].roles`): scoped to that unit for MCP env inheritance and lead auto-management. The unit's `project` is the team's tracker home (routing and write target) but does not scope what the role can *read*.
 - **At the root level** (`roles`): org-wide agents in no team. They join the `manages[]` hierarchy and task routing like any role, and may carry their own `project`. Knowledge **read** scope for every agent is only the org-wide `org.Organization.KnowledgeScope`.
 
-> Every one of these identities is consulted. The tracker routes an item that names nobody to the lead of the unit that owns the project, and the knowledge base does the same for a page change nobody was mentioned in, whichever backend serves each (so the keys name neither). Neither narrows what an agent can READ: knowledge scope is only the org-wide `knowledge.scope`, because a unit identity doubling as a read scope leaves an agent unable to read the page it was told to follow. See [Jira](../integrations/jira.md) and [Confluence](../integrations/confluence.md).
+> Every one of these identities is consulted. The tracker routes an item that names nobody to the lead of the unit that owns the project, and the knowledge base does the same for a page change nobody was mentioned in, whichever backend serves each (so the keys name neither). Neither narrows what an agent can READ: knowledge scope is only the org-wide `knowledge.scope`, because a unit identity doubling as a read scope leaves an agent unable to read the page it was told to follow.
 
 > **They also decide who leads what.** On Worklet and Doclet, the unit's effective lead leads the project its `project:` names and the page container its `space:` names; a root seat leads its own. On the engine's own chat the lead is also who wakes on a person's message in the room its `channel:` opens when nobody else was reached. These are what the [authority table](identity-and-access.md#the-authority-table-one-function-decides) asks when a write is a lead's to make: a project's field declarations, re-routing its work, renaming, trashing and restoring a page in the container. The two keys are separate relations: a unit whose project and space are spelled differently has a lead for each. A `space:` is also what lets pages be created at all: a page is created only in a space the company declares: a unit's or a seat's `space:`, `knowledge.root_space`, or the tool-skills container ([Who may write where](knowledge-system.md#who-may-write-where)).
 
@@ -138,14 +137,14 @@ Roles live in two places:
 
 Org-wide leaders sit at the root, outside any unit. They manage unit leads via `manages[]` and take part in task routing.
 
-The root is also where the **founder** belongs, as a [human seat](humans-in-the-org.md#the-founder-seat) above the top agent, so escalations end at a person and agents recognise the founder's activity in the chat, on Jira and at a connected app:
+The root is also where the **founder** belongs, as a [human seat](humans-in-the-org.md#the-founder-seat) above the top agent, so escalations end at a person and agents recognise the founder's activity in the chat and at a connected app:
 
 ```yaml
 roles:
   - name: "Jane Founder"
     kind: human
     manages: [ceo]            # handles, not display names
-    contact: { atlassian_account_id: 5b10ac8d-... }
+    contact: { accounts: { acme_tracker: 5b10ac8d-... } }
   - name: "CEO"
     handle: ceo
     goal: "Set company direction"
@@ -338,7 +337,7 @@ The org chart is a projection every signed-in reader may read with no permission
 - **The company's clock** (`timezone`): the one clock every day, week and month is cut on; an unwritten `timezone` is UTC. Every reader gets it.
 - **Its token budget**: the ceilings the document writes for the seat (and, at the top, the company) per calendar window. Every reader gets them; the meters spending against them are [`GET /budgets`](../reference/api-endpoints.md#get-budgets), also everybody's.
 - **Its model chain** (`llm`): every phase's chain of provider keys as a turn resolves it: the flat `llm_<phase>` fields over the `llm` mapping, the seat's `llm` for a phase naming nothing, then the company's `default` provider or its first. A key is the label `providers.llm` gives an entry; the model and credentials behind it are not shown. **Only a reader holding `admin`** gets it, because it derives from configuration no other reader may read.
-- **Its tool sources** (`tool_sources`): `builtin`, then `mcp:<server>` for each MCP server the seat is granted: by the server's own `access` (every agent seat where it has none; the units it names reach every agent seat beneath them), or, for a server reading each agent's own vendor credential, by the integration lane the seat is on. Never a server the company turned off (`enabled: false`) or a limit on the way down turns off (`mcp_limits`). A seat's or unit's `mcp_env` grants nothing: it holds the values a server the seat already gets is started with ([Choosing which agents get a server](../guides/tools-and-mcp.md#choosing-which-agents-get-a-server)). The engine builds the seat's surface and starts its server instances by the same rule. Credentials are never shown, and the list only to an `admin` reader, for the model chain's reason.
+- **Its tool sources** (`tool_sources`): `builtin`, then `mcp:<server>` for each MCP server the seat is granted: by the server's own `access` (every agent seat where it has none; the units it names reach every agent seat beneath them). Never a server the company turned off (`enabled: false`) or a limit on the way down turns off (`mcp_limits`). A seat's or unit's `mcp_env` grants nothing: it holds the values a server the seat already gets is started with ([Choosing which agents get a server](../guides/tools-and-mcp.md#choosing-which-agents-get-a-server)). The engine builds the seat's surface and starts its server instances by the same rule. Credentials are never shown, and the list only to an `admin` reader, for the model chain's reason.
 
 A human seat carries neither of the last two (no model, no tools). Everything else about a seat (contact identities, email, `mcp_env`, `mcp_limits`, sandbox, placement, integrations, schedules) is read only through the configuration (`GET /config`, `GET /config/roles/{handle}`; `admin`, credentials masked).
 
@@ -354,7 +353,7 @@ Marcus Rivera       marcus-rivera
 Alex Kim            alex-kim
 ```
 
-Handles are the canonical identity inside and outside the document: a unit's `lead:` and every `manages:` entry name a seat by handle, as do notification routing and external mappings (e.g. a Jira assignee, an account at a connected app). Nothing references a seat by its `name`. A seat's `email` is matched too, since inbound payloads (Jira's, a code host's) identify people by address. A plus tag spelling a seat's handle names that seat (`notif+sarah-chen@co.com` is `sarah-chen`, whatever address she declares); otherwise an address matches the seat that declared it, compared lower-cased with any plus tag dropped, so `sarah+jira@co.com` reaches the seat declaring `sarah@co.com`. Two seats whose addresses compare equal that way are refused, and a person's own sub-address tag should not be a seat's handle. Set a custom handle:
+Handles are the canonical identity inside and outside the document: a unit's `lead:` and every `manages:` entry name a seat by handle, as do notification routing and external mappings (an account at a connected app). Nothing references a seat by its `name`. A seat's `email` is matched too, since inbound payloads (a tracker's, a code host's) identify people by address. A plus tag spelling a seat's handle names that seat (`notif+sarah-chen@co.com` is `sarah-chen`, whatever address she declares); otherwise an address matches the seat that declared it, compared lower-cased with any plus tag dropped, so `sarah+work@co.com` reaches the seat declaring `sarah@co.com`. Two seats whose addresses compare equal that way are refused, and a person's own sub-address tag should not be a seat's handle. Set a custom handle:
 
 ```yaml
 roles:
@@ -396,7 +395,7 @@ duplicate unit key "platform": 2 units answer to it (unit "Platform" under unit 
 Handle uniqueness is a **runnable** rule: a document breaking it is refused everywhere it is read. Unit-key uniqueness is an **admission rule**, as is a [`unit:` reference on a seat declared inside another unit](#a-seats-unit-reference): authoring hygiene that a company breaking one still runs under, which a later build may add to or relax. They are enforced where a document is *submitted* and only reported where a revision is *applied*, because in a rolling upgrade a newer peer may activate a revision admitted under rules this build does not share, and refusing it would split the fleet's epoch:
 
 - **Refused on every write.** `PUT /config`, `PATCH /config`, a per-entity write, a `/setup` submission that changes the document, `crewlet config import`, `crewlet validate` and a company file `crewlet run` imports as a new revision (`-company` where no company exists yet, `-import-company` over a different company) all refuse a document that breaks one, naming the rule. This includes a write to a company whose stored revision already breaks it and a write that does not touch what breaks it. The write that corrects it is accepted.
-- **Applied with a warning.** A stored revision that breaks one (activated by a newer peer) is applied by every node: one started with `-import-company` naming a file that is that revision, a node booting on it (with a `-company` file beside it that is that revision, or one the store's own company outranks), and `POST /config/reload`, a `/setup` credential rotation (which reloads) and a revert to it all still work. The vendor commands that act on a company file without storing it (`crewlet jira provision` and its siblings, `crewlet llm status`) read one as it stands. Each node logs `org_admission_warning` once per violation when it applies the epoch, naming the revision and the entities, with each document path under `paths`.
+- **Applied with a warning.** A stored revision that breaks one (activated by a newer peer) is applied by every node: one started with `-import-company` naming a file that is that revision, a node booting on it (with a `-company` file beside it that is that revision, or one the store's own company outranks), and `POST /config/reload`, a `/setup` credential rotation (which reloads) and a revert to it all still work. A command that reads a company file without storing it (`crewlet llm status`) reads one as it stands. Each node logs `org_admission_warning` once per violation when it applies the epoch, naming the revision and the entities, with each document path under `paths`.
 - **Always readable.** `GET /config`, the revision reads, diffs, `crewlet config show` and `crewlet config export` serve the stored document as it is, so a violation can be seen and corrected.
 
 ### A unit's key is its identity
@@ -422,7 +421,7 @@ References *inside the org chart itself* (a unit's `lead`, a `manages` entry, a 
 
 Hierarchy is encoded through `manages` on roles: a Team Lead manages Engineers, a VP manages Team Leads. See [Agent Runtime](agent-runtime.md) for how it drives execution.
 
-- **Authority** flows from hierarchy, beside the [permissions](identity-and-access.md#access-admin-and-one-permission-per-app) a person holds: a lead re-orders their reports' queues, pauses, steers and answers for their agents, reads their trail and edits their own team. The agent's identity prompt names the manager so handoffs (a mention in the chat, a Jira comment, or a [meet](meets.md) during Execute) reach the right person.
+- **Authority** flows from hierarchy, beside the [permissions](identity-and-access.md#access-admin-and-one-permission-per-app) a person holds: a lead re-orders their reports' queues, pauses, steers and answers for their agents, reads their trail and edits their own team. The agent's identity prompt names the manager so handoffs (a mention in the chat, a comment on the work item, or a [meet](meets.md) during Execute) reach the right person.
 - **Task assignment** is the unit lead's job: the lead agent reasons about its members and assigns tasks.
 
 #### Managing by unit key
@@ -538,7 +537,7 @@ units:
 - **Backend** inherits `vp-eng`, who auto-manages `dev-a` and `dev-b`.
 - **Frontend** has an explicit lead (`frontend-lead`), so the parent's is ignored.
 
-Inherited leads work as explicit ones for auto-management, task routing, `org.Unit.IsLedBy`, and the Jira project-key mapping; the lead role just lives in an ancestor. `org.Organization.EffectiveLead` resolves the lead seat in code.
+Inherited leads work as explicit ones for auto-management, task routing, `org.Unit.IsLedBy`, and the project-key mapping; the lead role just lives in an ancestor. `org.Organization.EffectiveLead` resolves the lead seat in code.
 
 ### Roles at Any Level
 

@@ -45,7 +45,7 @@ func (r *Runner) Rewound(now time.Time) (Rewind, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.foreign != nil || r.passed != nil || r.diverged != nil || r.stopped != nil ||
-		r.ahead == nil && r.truncated == nil {
+		r.ahead == nil && (r.truncated == nil || r.lostRead != nil) {
 		return Rewind{}, false
 	}
 	at := r.cursor

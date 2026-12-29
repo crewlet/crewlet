@@ -198,7 +198,7 @@ func everyLandedAnswer(t *testing.T) map[string]tools.Result {
 	out[builtin.CancelFollowUpTool], _ = cancels.Call(cancelAs,
 		map[string]any{"handle": "agent-cto", "followup_id": followUpID})
 	_, refresh := refreshRig(t)
-	out[builtin.AtlasRefreshTool], _ = callRefresh(refreshAs(boundTo("ada", iam.GrantAtlas)), t, refresh, "jira")
+	out[builtin.AtlasRefreshTool], _ = callRefresh(refreshAs(boundTo("ada", iam.GrantAtlas)), t, refresh, "desk")
 	asker := &fleetAsker{replies: []steer.Reply{{Version: 1, TurnID: "run-1",
 		AgentHandle: "swe", Status: steer.StatusAccepted}}}
 	out[builtin.SteerTurnTool], _ = steerCall(t, steerTool(t, asker, requestKey()), "run-1", "use staging")

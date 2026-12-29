@@ -7,26 +7,24 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/clientca"
-	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/es256"
 )
 
 // Shape is what a value has to look like, minted or pasted.
 //
-// A FIELD THE APP TAKES IN EXACTLY ONE FORM NEEDS ONE, and that is why this
-// exists rather than every mint being the same random token. Most mintable
-// fields are a shared token that the third-party app compares verbatim, and
+// A FIELD THAT IS TAKEN IN EXACTLY ONE FORM NEEDS ONE, as every field the engine
+// makes does ([Shape.Mint]). Most pasted ones are a token compared verbatim, and
 // take any string.
 type Shape string
 
 const (
-	// ShapeToken is a shared secret compared verbatim, which is the
-	// default.
+	// ShapeToken is a secret compared verbatim, which is the default. Only ever
+	// pasted, never minted.
 	ShapeToken Shape = ""
 
 	// ShapeES256Key is an ECDSA P-256 private key the engine signs ES256
 	// tokens with, PKCS#8 in PEM, which spans several lines. A vendor is
-	// shown only its public half ([ES256JWKS]). See es256.go.
+	// shown only its public half. See es256.go.
 	ShapeES256Key Shape = "es256_key"
 	// ShapeCertificateAuthority is a certificate authority the engine signs
 	// short-lived client certificates with: a P-256 key, then its
@@ -39,14 +37,6 @@ const (
 	// OpenSSH Ed25519 private key ([GenerateSSHCertificateAuthority]).
 	// Servers are shown only its public line.
 	ShapeSSHCertificateAuthority Shape = "ssh_certificate_authority"
-
-	// ShapeGoogleProject is a Google Cloud project's ID that a service
-	// account's email can name, as the console shows it under the name.
-	ShapeGoogleProject Shape = "google_project"
-
-	// ShapeGoogleProvider is a workload identity provider's full resource
-	// name, as config holds it.
-	ShapeGoogleProvider Shape = "google_workload_provider"
 
 	// ShapeLines is several values, one a line, which the document holds as a
 	// list ([Lines]).
@@ -143,34 +133,13 @@ func (s Shape) Problem(noun, value string) string {
 				"line.", noun)
 		}
 		return ""
-	case ShapeGoogleProject:
-		if config.GoogleCloudIdentityProject(value) {
-			return ""
-		}
-		return fmt.Sprintf("This %s is not a Google Cloud project ID: 6 to 30 lowercase letters, digits and "+
-			"hyphens, starting with a letter and not ending with a hyphen. Google shows it under the project's "+
-			"name, and it can differ from the name.", noun)
-	case ShapeGoogleProvider:
-		if config.GoogleCloudProvider(value) {
-			return ""
-		}
-		return fmt.Sprintf("This %s is not a workload identity provider's full name: it reads "+
-			"projects/<number>/locations/global/workloadIdentityPools/<pool>/providers/<provider>, "+
-			"as the last line the Cloud Shell block prints.", noun)
 	default:
 		return ""
 	}
 }
 
-// Mint produces a value of this shape.
-//
-// `token` is crypto/rand's own text encoding: 26 base32 characters over 128
-// bits of entropy, URL-safe and safe to paste into a third-party app's header
-// field, which is where a shared token ends up.
-//
-// A VENDOR-ISSUED IDENTIFIER IS NEVER MINTED: a value of [ShapeGoogleProject] or
-// [ShapeGoogleProvider] names something the vendor made, and one Crewlet made up would name nothing.
-func (s Shape) Mint(token func() string) (string, error) {
+// Mint makes a value of this shape, or refuses one that only a person has.
+func (s Shape) Mint() (string, error) {
 	switch s {
 	case ShapeCertificateAuthority:
 		return clientca.New(time.Now())
@@ -178,9 +147,7 @@ func (s Shape) Mint(token func() string) (string, error) {
 		return GenerateSSHCertificateAuthority()
 	case ShapeES256Key:
 		return es256.NewKey()
-	case ShapeGoogleProject, ShapeGoogleProvider:
-		return "", fmt.Errorf("setup: a %s value is issued by the vendor and cannot be minted", s)
 	default:
-		return token(), nil
+		return "", fmt.Errorf("the engine makes no value of the shape %q", s)
 	}
 }

@@ -61,6 +61,27 @@ func TestAnUnreachableVendorIsStillAWait(t *testing.T) {
 	}
 }
 
+// WHAT A FAULT COMES TO IS KEPT BESIDE IT, where whoever met it says that, and goes with
+// it. Mutation: leave the sentence of the last fault where the next has none.
+func TestAFaultKeepsWhatItComesTo(t *testing.T) {
+	now := time.Now().UTC()
+	refused := errors.New(`Get "https://desk.example.com/api": dial tcp 192.0.2.1:443: connection refused`)
+	plain := fmt.Errorf("desk: %w", &Plain{Says: "Acme Desk could not be reached.", Err: refused})
+	said, _ := Observe(State{}, "desk", nil, plain, now)
+	if said.LastProblem != "Acme Desk could not be reached." || !strings.Contains(said.LastError, refused.Error()) {
+		t.Errorf("it keeps %q beside %q", said.LastProblem, said.LastError)
+	}
+	leaving, _ := ObserveTeardown(State{}, "desk", plain, now)
+	if leaving.LastProblem != said.LastProblem {
+		t.Errorf("a teardown keeps %q", leaving.LastProblem)
+	}
+	for name, err := range map[string]error{"another fault": refused, "no fault": nil} {
+		if next, _ := Observe(said, "desk", nil, err, now); next.LastProblem != "" || (next.LastError != "") != (err != nil) {
+			t.Errorf("after %s it still says %q beside %q", name, next.LastProblem, next.LastError)
+		}
+	}
+}
+
 // The status rule is one rule, and the statuses that are NOT refusals matter
 // as much as the ones that are: a rate limit and a 5xx both clear on their
 // own, and reporting either as the operator's job sends somebody to rotate a
@@ -150,8 +171,8 @@ func TestTheDisconnectIntentIsVisibleBeforeAPassHasRun(t *testing.T) {
 //
 // The findings on a row are statements about a world the operator is
 // dismantling, and an actor is not owed a step in it. Measured: pressing
-// Disconnect on Confluence left the card carrying that pass's "re-enable it at
-// Confluence: this pass will not" underneath the word Disconnecting — so the one
+// Disconnect on a desk left the card carrying that pass's "re-enable it at
+// the desk: this pass will not" underneath the word Disconnecting — so the one
 // thing on the screen told the operator they had work to do at a third-party
 // app they had just asked to be let go of.
 //
@@ -283,9 +304,9 @@ func TestWhatARowShortensIsLoggedWhole(t *testing.T) {
 			Subjects:  []string{strings.Repeat("s", 600) + "SUBJ-TAIL"},
 			ActionURL: "https://example.com/" + strings.Repeat("u", 3000) + "URL-TAIL"},
 	}
-	// ENOUGH OF THE VENDOR'S OWN, each past the bound, that the record cuts them.
+	// ENOUGH OF THE ENGINE'S OWN, each past the bound, that the record cuts them.
 	for i := range 300 {
-		findings = append(findings, Finding{Kind: FindingGrantPending, Subject: fmt.Sprintf("seat-%03d", i),
+		findings = append(findings, Finding{Kind: FindingIngressPending, Subject: fmt.Sprintf("seat-%03d", i),
 			Remedy: strings.Repeat("v", 600) + fmt.Sprintf("DROPPED-TAIL-%03d", i)})
 	}
 	LogWhole(t.Context(), "desk", findings, fault)

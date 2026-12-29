@@ -26,6 +26,11 @@ const JOBS = {
     label: "Knowledge base",
     hint: "Pages already written stay where they are.",
   },
+  chat: {
+    key: "chat.backend",
+    label: "Company chat",
+    hint: "Conversations stay where they are. A move to or from Chatlet takes effect once each node restarts.",
+  },
 } as const;
 
 type Job = keyof typeof JOBS;

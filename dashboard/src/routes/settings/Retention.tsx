@@ -49,6 +49,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { uiletTone } from "~/ui/primitives.tsx";
 import {
   Button,
+  ButtonLink,
   Callout,
   Card,
   DescriptionList,
@@ -103,6 +104,7 @@ import type {
 import { AwayTag } from "./AwayTag.tsx";
 import { finishable, GateDialog } from "./GateDialog.tsx";
 import type { GateGesture } from "./GateDialog.tsx";
+import { RemovalTag } from "./NodeRemoval.tsx";
 
 /** The alarm list's element, which `at=alarms` brings into view. */
 const ALARMS_ID = "retention-alarms";
@@ -520,15 +522,18 @@ export function RetentionPanels({
                       agrees about. */}
                   <TableKeyCell value={n.node_id} href={href(["settings", "nodes", n.node_id])} />
                   {n.node_id === thisNode && <Tag variant="brand">this one</Tag>}
-                  {n.counted && !n.live && !n.away && data.presence_readable && (
+                  {n.counted && !n.live && !n.away && !n.removal && data.presence_readable && (
                     <Tag variant="warning">counted · not live</Tag>
                   )}
                   {/* THE EVICTION OF ONE THAT IS LIVE, OR AWAY AND NOT STOPPED, IS
                       REFUSED unless forced, and the button alone read as though
                       it would simply work. Said with the node's other states,
                       under the Node head: in the action column it was a fact
-                      under no header. */}
-                  {n.away ? (
+                      under no header. ONE THAT SOMEBODY REMOVED says that alone:
+                      it is stopped and evicted for it. */}
+                  {n.removal ? (
+                    <RemovalTag removal={{ step: n.removal }} />
+                  ) : n.away ? (
                     <AwayTag
                       away={n.away}
                       title={
@@ -545,7 +550,7 @@ export function RetentionPanels({
                       </Tag>
                     )
                   )}
-                  {n.evicted && <Tombstone evicted={n.evicted} now={now} />}
+                  {n.evicted && !n.removal && <Tombstone evicted={n.evicted} now={now} />}
                 </span>
               ),
             },
@@ -604,6 +609,19 @@ export function RetentionPanels({
               action: true,
               shrink: true,
               cell: (n) => {
+                // HAD BACK, OR HURRIED, ON ITS OWN PAGE: its gate goes with the rest of it.
+                if (n.removal) {
+                  return (
+                    <ButtonLink
+                      variant="ghost"
+                      size="small"
+                      href={href(["settings", "nodes", n.node_id])}
+                      aria-label={`Open ${n.node_id}`}
+                    >
+                      Open
+                    </ButtonLink>
+                  );
+                }
                 const action = gateAction(n, gestures);
                 // A FRESH EVICTION ONLY: one already sent is finished or
                 // reopened as itself, wherever it was started.

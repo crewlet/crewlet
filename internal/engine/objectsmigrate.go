@@ -104,7 +104,7 @@ func (e *Engine) MigrateObjects(ctx context.Context, req ObjectMigration) (Objec
 			"backend; the files move to an S3-compatible bucket (backend: s3)",
 			objects.BackendOrDefault())
 	}
-	report := ObjectMigrationReport{From: e.backends.objectsIdentity, To: objects.Identity(), Final: req.Final}
+	report := ObjectMigrationReport{From: e.backends.objectsIn(), To: objects.Identity(), Final: req.Final}
 	if report.From == report.To {
 		return report, migrationRefused("the fleet's files are already in %s", report.To)
 	}
@@ -184,7 +184,7 @@ func (e *Engine) migrateTo(ctx context.Context, final bool, objects config.Store
 			"it could not apply), so an object the pass did not see may be named; upgrade " +
 			"the node that cannot apply it and run this again")
 	}
-	if err := e.backends.Fleet.MoveObjectBackend(ctx, report.From, report.To); err != nil {
+	if err := pointObjects(ctx, e.backends.Fleet, report.From, objects); err != nil {
 		return report, fmt.Errorf("engine: move the fleet's object store record to %s: %w", report.To, err)
 	}
 	report.Moved = true
@@ -211,7 +211,7 @@ func (e *Engine) closeStore(ctx context.Context, report *ObjectMigrationReport) 
 	if err := e.stillStoring(ctx); err != nil {
 		return err
 	}
-	if s, ok := e.backends.Objects.(sealer); ok {
+	if s, ok := e.backends.Objects.Kept().In.Backend.(sealer); ok {
 		if err := s.Seal(ctx); err != nil {
 			return fmt.Errorf("engine: seal the fleet's object bucket before the move: %w", err)
 		}

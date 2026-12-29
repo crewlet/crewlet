@@ -24,6 +24,9 @@ type preparation struct {
 	// whether a worker has loaded it since. That is the host's, under its lock.
 	anew, loads bool
 
+	// wanted is whether a caller waits for it, under the host's lock.
+	wanted bool
+
 	done chan struct{}
 	err  error
 
@@ -41,11 +44,18 @@ func (p *preparation) over(now time.Time) bool {
 	}
 }
 
-// Prepare puts a program on this node and compiles it, which takes some seconds the
-// first run would otherwise wait for. One that can never run here is a [RunError] with
-// [Unloadable], in words for whoever built it. Any other error is this node's, and the
-// next run tries again: the file could not be had or kept, or a process not started.
-func (h *Host) Prepare(ctx context.Context, p Program) error {
+// Prepare puts a program on this node and compiles it, for a caller that waits for it: ahead
+// of all that nobody waits for. One that can never run here is a [RunError] with
+// [Unloadable], in words for whoever built it, and one that is not ready as ctx ends has
+// [NotReady]. Any other error is this node's, and the next run tries again: the file could
+// not be had or kept, or a process not started.
+func (h *Host) Prepare(ctx context.Context, p Program) error { return h.ready(ctx, p, true) }
+
+// PrepareAhead is [Host.Prepare] before anybody waits for p, which takes some seconds that
+// the first run would otherwise wait for. It gives way to all that somebody does wait for.
+func (h *Host) PrepareAhead(ctx context.Context, p Program) error { return h.ready(ctx, p, false) }
+
+func (h *Host) ready(ctx context.Context, p Program, wanted bool) error {
 	if err := p.check(); err != nil {
 		return err
 	}
@@ -61,12 +71,15 @@ func (h *Host) Prepare(ctx context.Context, p Program) error {
 		h.running.Go(func() { h.prepare(p, fresh) }) //nolint:contextcheck // every run of it waits for this, not the first alone
 	}
 	prep := i.prepared
+	if wanted {
+		h.want(prep)
+	}
 	h.mu.Unlock()
 	select {
 	case <-prep.done:
 		return prep.err
 	case <-ctx.Done():
-		return ctx.Err()
+		return notReady(p, ctx.Err(), whyCompiling)
 	}
 }
 
@@ -100,7 +113,7 @@ func (h *Host) prepare(p Program, prep *preparation) {
 		case <-ctx.Done():
 		}
 	}()
-	prep.err = h.bring(ctx, p, prep.anew)
+	prep.err = h.bring(ctx, p, prep)
 	var unloadable *RunError
 	switch {
 	case prep.err == nil:
@@ -117,9 +130,9 @@ func (h *Host) prepare(p Program, prep *preparation) {
 }
 
 // bring has p's file and its compiled form in its folder.
-func (h *Host) bring(ctx context.Context, p Program, anew bool) error {
+func (h *Host) bring(ctx context.Context, p Program, prep *preparation) error {
 	dir := h.folder(p)
-	if anew {
+	if prep.anew {
 		if err := os.RemoveAll(dir); err != nil {
 			return err
 		}
@@ -143,7 +156,7 @@ func (h *Host) bring(ctx context.Context, p Program, anew bool) error {
 	if err := fetch(ctx, p, filepath.Join(dir, programFile)); err != nil {
 		return err
 	}
-	t := &ticket{room: h.limits.compile, turn: make(chan struct{})}
+	t := &ticket{room: h.limits.compile, compiles: prep, turn: make(chan struct{})}
 	if err := h.take(ctx, t); err != nil {
 		return err
 	}
@@ -219,28 +232,39 @@ func fetch(ctx context.Context, p Program, path string) error {
 	return nativelib.Commit(map[string]string{path: staged})
 }
 
-// compile has a process of its own compile the program in dir into it. What a program
-// is made of can make its compiler slow, large or wrong, and all three end there.
+// compile has the program in dir compiled into it. One that takes too much memory on several
+// processors has one, which needs some 130 MiB less: each holds what it works on.
 func (h *Host) compile(ctx context.Context, p Program, dir string) error {
+	cpus := min(h.limits.compilers, runtime.GOMAXPROCS(0))
+	tooMuch, err := h.compileOn(ctx, p, dir, cpus)
+	if tooMuch && cpus > 1 {
+		_, err = h.compileOn(ctx, p, dir, 1)
+	}
+	return err
+}
+
+// compileOn has a process of its own compile the program in dir into it, and says whether it
+// took more memory than there is. What a program is made of can make its compiler slow, large
+// or wrong, and all three end there.
+func (h *Host) compileOn(ctx context.Context, p Program, dir string, cpus int) (tooMuch bool, err error) {
 	unloadable := func(said, format string, args ...any) error {
 		return &RunError{Module: p.Module, Reason: Unloadable, Why: fmt.Sprintf(format, args...), Said: said}
 	}
-	s := settings{version: version.String(), compile: true, dir: dir, digest: p.SHA256, memory: h.limits.memory, room: h.limits.compile,
-		cpus: min(h.limits.compilers, runtime.GOMAXPROCS(0))}
+	s := settings{version: version.String(), compile: true, dir: dir, digest: p.SHA256, memory: h.limits.memory, room: h.limits.compile, cpus: cpus}
 	cmd := h.command(s.args())
 	var said ends
 	cmd.Stderr = &said
 	in, err := cmd.StdinPipe() // held open: the process ends with its engine
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer func() { _ = in.Close() }()
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err = cmd.Start(); err != nil {
-		return fmt.Errorf("starting its compiler: %w", err)
+		return false, fmt.Errorf("starting its compiler: %w", err)
 	}
 	timer := time.AfterFunc(h.limits.compiling, func() { _ = cmd.Process.Kill() })
 	stop := context.AfterFunc(ctx, func() { _ = cmd.Process.Kill() })
@@ -255,17 +279,17 @@ func (h *Host) compile(ctx context.Context, p Program, dir string) error {
 	err = cmd.Wait()
 	switch inTime := timer.Stop(); {
 	case ctx.Err() != nil:
-		return ctx.Err()
+		return false, ctx.Err()
 	case why != "":
-		return unloadable("", "%s", why)
+		return false, unloadable("", "%s", why)
 	case err != nil && !inTime:
-		return unloadable("", "it was not compiled within %s", h.limits.compiling)
+		return false, unloadable("", "it was not compiled within %s", h.limits.compiling)
 	case err != nil && walled.OutOfMemory(said.String()):
-		return unloadable("", "compiling it takes more than the %d MiB a node has for that", h.limits.compile>>20)
+		return true, unloadable("", "compiling it takes more than the %d MiB a node has for that", h.limits.compile>>20)
 	case err != nil:
-		return unloadable(said.String(), "compiling it ended with %v", err)
+		return false, unloadable(said.String(), "compiling it ended with %v", err)
 	}
-	return nil
+	return false, nil
 }
 
 // keep is how long a program nothing starts is kept: longer than a module that is off

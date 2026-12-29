@@ -1512,10 +1512,12 @@ func TestTheViewerNamesAVendorChatToAHolderOfChat(t *testing.T) {
 		{"chatlet, to a holder of chatlet", "", []iam.Grant{iam.GrantChatlet}, nil},
 		{"none, to a holder of chat", "integrations: {lounge: {}}\nchat: {backend: none}\n",
 			[]iam.Grant{iam.GrantChatlet}, nil},
-		{"a vendor, to a holder of chat", "integrations: {lounge: {}}\n",
+		{"a vendor, to a holder of chat", "integrations: {lounge: {}}\nchat: {backend: lounge}\n",
 			[]iam.Grant{iam.GrantChatlet}, map[string]any{"name": "lounge", "title": "Acme Lounge"}},
-		{"a vendor, to a seat without it", "integrations: {lounge: {}}\n",
+		{"a vendor, to a seat without it", "integrations: {lounge: {}}\nchat: {backend: lounge}\n",
 			[]iam.Grant{iam.GrantWorklet}, nil},
+		{"one connected beside chatlet, to a holder of chat", "integrations: {lounge: {}}\n",
+			[]iam.Grant{iam.GrantChatlet}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

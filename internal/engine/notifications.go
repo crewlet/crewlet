@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"sync"
 	"time"
 
-	"github.com/crewlet/crewlet/internal/api/webhooks"
 	"github.com/crewlet/crewlet/internal/artifactsdomain"
-	"github.com/crewlet/crewlet/internal/atlassian"
 	"github.com/crewlet/crewlet/internal/chatlet"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
@@ -94,25 +93,12 @@ type notifications struct {
 	// ([Engine.reconcileModules]).
 	modules map[string]bool
 
-	// chatStatus is the working-indicator driver of the company's chat, and
-	// chatStatusOf what it was built of: the engine's own, over the attached
-	// live hub ([Engine.SetChatLive]), or connectedChat, the connection that
-	// the company talks with people on. Each is nil where the company is on
-	// another chat. See [Engine.applyChatStatus].
-	chatStatus    *notify.StatusDriver
-	chatStatusOf  chatStatusOf
-	connectedChat *connection.Chat
-
-	// confluence is the knowledge base's parser, searcher and skills-space
-	// reader. No lifecycle: it is inbound-only, so an unreachable instance
-	// degrades a turn's enrichment without taking a surface down.
-	confluence confluenceParts
-
-	// jira remembers which account each seat credential authenticates as,
-	// Outside mu (it has its own lock), and it OUTLIVES an epoch: identity is a
-	// function of the credential, so an unrelated revision must not re-spend a
-	// request per seat to re-learn it.
-	jira jiraIdentities
+	// chats are the connections to apps that people talk on, and chatStatuses the
+	// working-indicator drivers, by the source whose messages each shows a seat
+	// at work on: a connection's name, or the engine's own chat's over the
+	// attached live hub ([Engine.SetChatLive]). See [Engine.applyChatStatus].
+	chats        []*connection.Chat
+	chatStatuses map[string]chatStatus
 }
 
 // Registry is the live party registry.
@@ -124,22 +110,6 @@ type notifications struct {
 func (e *Engine) Registry() *notify.Registry {
 	e.notify.mu.Lock()
 	defer e.notify.mu.Unlock()
-	return e.notify.registry
-}
-
-// registryOf is the live registry, but only if it was built from c
-// ([notifications.registryFor]). A caller that resolved against a company an
-// apply has since replaced gets nil and writes nothing.
-//
-// NIL IS NOT A FAILURE, hence one value rather than a three-valued shape: the
-// work was superseded, and the apply that replaced it has already registered
-// its own revision's identities.
-func (e *Engine) registryOf(c *Company) *notify.Registry {
-	e.notify.mu.Lock()
-	defer e.notify.mu.Unlock()
-	if c == nil || e.notify.registryFor != c {
-		return nil
-	}
 	return e.notify.registry
 }
 
@@ -166,8 +136,8 @@ func (e *Engine) RoutedSources() []string {
 // Status is the working-indicator driver set for chat-triggered turns.
 //
 // A SET because a driver refuses a trigger whose transport is not its own:
-// the set hands each turn to the driver of the surface that triggered it, a
-// vendor's or the engine's own chat's, whichever the company runs.
+// the set hands each turn to the driver of the chat that triggered it, the
+// engine's own or a connected app's.
 //
 // NEVER NIL: with no chat backend it is an empty set whose Begin reports no
 // session and whose nil session's methods are no-ops, so a turn never asks
@@ -176,22 +146,24 @@ func (e *Engine) Status() *notify.Statuses {
 	e.notify.mu.Lock()
 	defer e.notify.mu.Unlock()
 	var drivers []*notify.StatusDriver
-	if e.notify.chatStatus != nil {
-		drivers = append(drivers, e.notify.chatStatus)
+	for _, on := range slices.Sorted(maps.Keys(e.notify.chatStatuses)) {
+		drivers = append(drivers, e.notify.chatStatuses[on].driver)
 	}
 	return notify.NewStatuses(drivers...)
 }
 
-// chatStatusOf is what a working-indicator driver is built of. The zero value
-// is none.
+// chatStatus is a working-indicator driver and what it was built of.
+type chatStatus struct {
+	driver *notify.StatusDriver
+	of     chatStatusOf
+}
+
+// chatStatusOf is what a working-indicator driver is built of.
 type chatStatusOf struct {
-	// hub is the engine's own chat's, and app what a connected one shows: the
-	// connection, and the version of its module.
+	// hub is the engine's own chat's, and app the module of a connected one, in the
+	// version that says what it shows.
 	hub *ChatLive
-	app struct {
-		connection string
-		module     *module.Definition
-	}
+	app *module.Definition
 
 	mode    notify.StatusMode
 	phrases config.StatusPhrases
@@ -214,76 +186,77 @@ func statusPhrases(p config.StatusPhrases) notify.Phrases {
 	})
 }
 
-// applyChatStatus brings the working indicator of the company's chat in line
-// with c, as `chat.typing_status` and `chat.status_phrases` have it: a driver
-// over the attached hub wherever the company runs Chatlet — on every node, not
-// only data nodes, since a node holding no data runs Chatlet seats too
-// (remote.go) — or over the connection it is on.
+// applyChatStatus brings the working indicators in line with c: a driver over the
+// attached hub wherever the company runs Chatlet, on a node with no data too (it runs
+// Chatlet seats, remote.go), and one over each connection whose app has an indicator.
+//
+// A SEAT IS SHOWN AT WORK WHERE THE MESSAGE CAME FROM, as a turn is read from the
+// chat that woke it ([Engine.ChatThreads]): somebody waits there, whichever chat
+// is the company's own.
 //
 // Called at boot from [Engine.startNotifications], on every apply, and when a
 // hub is attached ([New] starts notifications before one can be). Replacing
-// a driver takes its running turns' indicators down, so it is rebuilt only
+// a driver takes its running turns' indicators down, so each is rebuilt only
 // when one of what it is built of changed ([chatStatusOf]).
 func (e *Engine) applyChatStatus(ctx context.Context, c *Company) {
-	var (
-		want   chatStatusOf
+	type shown struct {
 		poster notify.StatusPoster
-	)
-	chat := e.chatConnection(ctx, c)
+		of     chatStatusOf
+	}
+	want := map[string]shown{}
+	chats := e.connectedChats(ctx, c)
+	for _, chat := range chats {
+		if chat.Shows() {
+			want[chat.Of().Name] = shown{chat, chatStatusOf{app: chat.Of().Module}}
+		}
+	}
 	e.notify.mu.Lock()
 	// Read under the lock, so of an apply and an attachment racing, the last
 	// to take it decides and sees the latest hub.
 	hub := e.chatLive.Load()
-	switch {
-	case chat != nil && chat.Shows():
-		poster, want.app.connection, want.app.module = chat, chat.Of().Name, chat.Of().Module
-	case hub != nil && *hub != nil && c != nil && c.Config != nil && c.Config.ChatBackendFor() == config.ChatChatlet:
-		poster, want.hub = *hub, hub
+	if hub != nil && *hub != nil && c != nil && c.Config != nil && c.Config.ChatBackendFor() == config.ChatChatlet {
+		want[chatlet.Source] = shown{*hub, chatStatusOf{hub: hub}}
 	}
-	if poster != nil {
-		want.mode, want.phrases = notify.StatusMode(c.Config.Chat.Status()), c.Config.Chat.StatusPhrases
+	old, next := e.notify.chatStatuses, make(map[string]chatStatus, len(want))
+	for on, w := range want {
+		w.of.mode, w.of.phrases = notify.StatusMode(c.Config.Chat.Status()), c.Config.Chat.StatusPhrases
+		if was, up := old[on]; up && w.of.same(was.of) {
+			next[on] = was
+			continue
+		}
+		next[on] = chatStatus{of: w.of, driver: notify.NewStatusDriver(notify.StatusOptions{
+			Poster: w.poster, Mode: w.of.mode, Phrases: statusPhrases(w.of.phrases),
+		})}
 	}
-	e.notify.connectedChat = chat
-	old := e.notify.chatStatus
-	if want.same(e.notify.chatStatusOf) {
-		e.notify.mu.Unlock()
-		return
-	}
-	var next *notify.StatusDriver
-	if poster != nil {
-		next = notify.NewStatusDriver(notify.StatusOptions{
-			Poster: poster, Mode: want.mode, Phrases: statusPhrases(want.phrases),
-		})
-	}
-	e.notify.chatStatus, e.notify.chatStatusOf = next, want
+	e.notify.chats, e.notify.chatStatuses = chats, next
 	e.notify.mu.Unlock()
 	// Outside the lock: a stop is a request per live session, and
 	// [Engine.Status] takes this lock on every turn's raise.
-	if old != nil {
-		old.Stop(ctx)
+	for on, was := range old {
+		if next[on].driver != was.driver {
+			was.driver.Stop(ctx)
+		}
 	}
 }
 
-// chatConnection is the connection that c talks with people on, and nil where c does so
-// elsewhere, or this node cannot reach the app.
-func (e *Engine) chatConnection(ctx context.Context, c *Company) *connection.Chat {
+// connectedChats is c's connections to apps that people talk on, but for one that this
+// node cannot reach.
+func (e *Engine) connectedChats(ctx context.Context, c *Company) []*connection.Chat {
 	if c == nil || c.Config == nil {
 		return nil
 	}
-	on, _ := c.Config.VendorChat()
+	var out []*connection.Chat
 	for _, conn := range connectionsTo(c.Config, func(d *module.Definition) bool { return d.Jobs.Chat != nil }) {
-		if conn.Name != on.Name {
-			continue
-		}
 		by, err := e.moduleSender(conn)
 		if err != nil {
 			log.ErrorContext(ctx, "module_chat_unwired", "connection", conn.Name, "error", err,
 				"detail", "the company is running, and nothing there shows that an agent works")
-			return nil
+			continue
 		}
-		return connection.NewChat(conn, connection.ChatOptions{Sender: by.caller, Asker: by.asker, Agents: e.agentsOn(conn.Name)})
+		out = append(out, connection.NewChat(conn,
+			connection.ChatOptions{Sender: by.caller, Asker: by.asker, Agents: e.agentsOn(conn.Name)}))
 	}
-	return nil
+	return out
 }
 
 // ChatThreads is the read half of every chat surface this node runs, as one.
@@ -304,8 +277,10 @@ func (e *Engine) ChatThreads() *notify.ThreadReaders {
 	if chatletReader != nil {
 		readers = append(readers, chatletReader)
 	}
-	if chat := e.notify.connectedChat; chat != nil && chat.Reads() {
-		readers = append(readers, chat)
+	for _, chat := range e.notify.chats {
+		if chat.Reads() {
+			readers = append(readers, chat)
+		}
 	}
 	return notify.NewThreadReaders(readers...)
 }
@@ -388,14 +363,6 @@ func (e *Engine) rebuildPartiesLocked(c *Company, standing notify.Standing) {
 	reg := partyRegistry(c.Org, lookup)
 	rec := reg.ReconcileHumanContacts(c.Org, lookup, standing)
 
-	// The tracker's seat identities are config-derived, so they are rebuilt here,
-	// before the publish, leaving no window where a webhook resolves to nobody: a
-	// Jira account id is what a webhook names a seat by, derived from the seat's
-	// own credential.
-	if j := c.Config.Integrations.Jira; j != nil {
-		e.notify.jira.register(reg, c, e.resolver())
-	}
-
 	// Who each agent is at the apps the company connected is CARRIED ACROSS, not
 	// rebuilt: it is a fact of the ledger, not of this revision, and losing it
 	// would annotate every agent's own message as a stranger's. BEFORE THE SWAP, so
@@ -449,49 +416,15 @@ func (e *Engine) startNotifications(ctx context.Context, c *Company) error {
 		return fmt.Errorf("engine: %w", err)
 	}
 
-	var (
-		parsers []notify.Parser
-		prompts []notify.Prompt
-	)
-	if j := c.Config.Integrations.Jira; j != nil {
-		parser, err := e.startJira(ctx, c, j)
-		if err != nil {
-			// Same posture: the company runs without its Atlassian tracker.
-			log.ErrorContext(ctx, "jira_unavailable", "error", err.Error(),
-				"detail", "the company is running without its Atlassian tracker")
-		}
-		if parser != nil {
-			parsers = append(parsers, parser)
-			prompts = append(prompts, jiraPrompt())
-		}
-	}
-	if cf := c.Config.Integrations.Confluence; cf != nil {
-		parts, err := e.startConfluence(c, cf)
-		if err != nil {
-			// Same posture: the company runs without its knowledge base.
-			log.ErrorContext(ctx, "confluence_unavailable", "error", err.Error(),
-				"detail", "the company is running without its knowledge base, "+
-					"so no seat can search it")
-		}
-		if parts.parser != nil {
-			e.notify.mu.Lock()
-			e.notify.confluence = parts
-			e.notify.mu.Unlock()
-			parsers = append(parsers, parts.parser)
-			prompts = append(prompts, confluencePrompt())
-		}
-	}
-
 	e.wireModuleCode(ctx, c)
 	e.wireModuleWiki(ctx, c)
-	moduleParsers, modulePrompts := e.moduleParsers(ctx, c)
-	parsers, prompts = append(parsers, moduleParsers...), append(prompts, modulePrompts...)
-	e.routeModules(moduleParsers)
+	parsers, prompts := e.moduleParsers(ctx, c)
+	e.routeModules(parsers)
 
-	// And the working indicator of the company's chat ([Engine.applyChatStatus]).
+	// And the working indicators ([Engine.applyChatStatus]).
 	e.applyChatStatus(ctx, c)
 
-	// The native backends' edge last, so a vendor parser stays first. The order
+	// The native backends' edge last, so an app's parser stays first. The order
 	// is cosmetic (each answers its own source) but stable, so two boots of one
 	// config log the same thing.
 	nativeParsers, nativePrompts := e.nativeParsers(c)
@@ -626,19 +559,6 @@ func (e *Engine) RouteInbound(_ context.Context, parsers []notify.Parser, prompt
 	return nil
 }
 
-// WebhookSecrets is the verification material the inbound edge checks a
-// delivery against, resolved through this node's own chain. Resolving it
-// here, not at the call site, keeps the security property in the engine:
-// passing the config through unresolved verifies against the literal
-// "${JIRA_WEBHOOK_SECRET}".
-func (e *Engine) WebhookSecrets() webhooks.Secrets {
-	company := e.Company()
-	if company == nil {
-		return webhooks.Secrets{}
-	}
-	return webhooks.SecretsOf(company.Config, e.Resolve)
-}
-
 // VerifiableSources lists the integrations whose RESOLVED material can
 // actually verify an inbound delivery on this node, sorted: the companion to
 // [Engine.RoutedSources], which answers whether a verified delivery would
@@ -650,25 +570,10 @@ func (e *Engine) VerifiableSources() []string {
 	}
 	// NEVER NIL from here: collapsing a real empty answer into it would report
 	// the most alarming state as unknown.
-	sources := append([]string{}, e.WebhookSecrets().Verifiable()...)
-	sources = append(sources, e.verifiableConnections(company)...)
+	sources := append([]string{}, e.verifiableConnections(company)...)
 	slices.Sort(sources)
 	return sources
 }
-
-// IngressHolds names, by surface, why a route refuses every delivery of a
-// kind although its material resolved ([webhooks.Secrets.IngressHolds]). Nil
-// when there is no company yet ("cannot say").
-func (e *Engine) IngressHolds() map[string]string {
-	if e.Company() == nil {
-		return nil
-	}
-	return e.WebhookSecrets().IngressHolds()
-}
-
-// AtlassianCloudIDs is the process's one reader of a url-named Cloud site's
-// cloud id, for the Forge route and setup to share with the engine.
-func (e *Engine) AtlassianCloudIDs() *atlassian.CloudIDs { return e.cloudIDs }
 
 // notifyValve is the shared per-seat notification cap, or nil with no
 // coordination store.
@@ -737,9 +642,8 @@ func (e *Engine) resumeInbound(ctx context.Context) {
 func (e *Engine) stopNotifications(ctx context.Context) {
 	e.notify.mu.Lock()
 	service := e.notify.service
-	chatStatus := e.notify.chatStatus
-	e.notify.connectedChat = nil
-	e.notify.chatStatus, e.notify.chatStatusOf = nil, chatStatusOf{}
+	statuses := e.notify.chatStatuses
+	e.notify.chats, e.notify.chatStatuses = nil, nil
 	e.notify.mu.Unlock()
 	if service != nil {
 		// The service's replay goroutine reads the queue this teardown is about
@@ -751,19 +655,9 @@ func (e *Engine) stopNotifications(ctx context.Context) {
 					"still running when the stop's allowance ran out")
 		}
 	}
-	if chatStatus != nil {
+	for _, status := range statuses {
 		// Else the chat would show a seat working on a turn this process is
 		// about to stop running.
-		chatStatus.Stop(ctx)
+		status.driver.Stop(ctx)
 	}
-}
-
-// errorText renders a third-party app reconcile failure for a log line,
-// including "it built but produced nothing", which carries no error. Shared
-// by every integration reconciler so the wording cannot drift.
-func errorText(err error) string {
-	if err == nil {
-		return "the wiring produced no parser"
-	}
-	return err.Error()
 }

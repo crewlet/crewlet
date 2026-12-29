@@ -70,8 +70,21 @@ var errHookUnread = errors.New("what the run leaves running could not be read")
 var errHookUncounted = errors.New("what the run made under its cap could not be counted")
 
 // hookLook is what the run's main agent left running now, from its harness's
-// own record.
+// own record, with what of it ended untold ([heldWork.untold]).
 type hookLook func(ctx context.Context) ([]heldWork, error)
+
+// reported is a look's work as the engine is told of it, said the last note heard.
+func reported(work []heldWork, said int) *holdReport {
+	r := &holdReport{Work: []heldWork{}, Said: said}
+	for _, w := range work {
+		if w.untold {
+			r.Untold = append(r.Untold, w.ID)
+		} else {
+			r.Work = append(r.Work, w)
+		}
+	}
+	return r
+}
 
 // stopAsk is what a Stop hook's ask runs on, a value so its suite can run it on
 // a stand-in engine and process table.
@@ -400,7 +413,7 @@ func watchHook(ctx context.Context, look hookLook, said int, src *holdSource, pa
 			read, failed = true, 0
 			wait = next(wait, pace.waitFirst, pace.waitMost)
 			pause = wait
-			src.set(&holdReport{Work: work, Said: said})
+			src.set(reported(work, said))
 		}
 		if !sleep(ctx, pause) {
 			return
