@@ -271,7 +271,7 @@ export interface EmailMessageAnswer {
   /** Plain text, and empty of one whose words were not kept. */
   text: string;
   /** How many signs that nobody sees were taken out of an email that goes out. */
-  unseen?: number;
+  unseen: number;
   /** What those say where they are letters. */
   unseen_text?: string;
   /** Who asked for an email that goes out, and for what. */

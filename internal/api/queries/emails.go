@@ -117,7 +117,7 @@ type EmailAnswer struct {
 	// Unseen is how many signs that nobody sees were taken out of an email that goes out, and
 	// UnseenText what they say where they are letters. The check judges both, so without them its
 	// word about a harmless text looks like a mistake.
-	Unseen     int    `json:"unseen,omitempty"`
+	Unseen     int    `json:"unseen"`
 	UnseenText string `json:"unseen_text,omitempty" untrusted:"fence"`
 	// Order is who asked for an email that goes out, and for what.
 	Order string `json:"order,omitempty" untrusted:"fence"`
