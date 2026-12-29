@@ -4,10 +4,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // yamlLine is where the YAML library says an error is.
-var yamlLine = regexp.MustCompile(`^line ([0-9]+): `)
+var yamlLine = sync.OnceValue(func() *regexp.Regexp { return regexp.MustCompile(`^line ([0-9]+): `) })
 
 // parserSays are how the library's parser begins what it refuses. IT NAMES THE LINE BEFORE
 // the one it means, and none for the first, while its scanner names the line itself.
@@ -15,13 +16,15 @@ var parserSays = []string{"did not find expected ',' or", "did not find expected
 	"did not find expected '-' indicator", "did not find expected <document start>"}
 
 // lonePlace is a place where YAML would read a mapping, and so one without quotes.
-var lonePlace = regexp.MustCompile(`(?:^|[\s\[,:])(\{[a-z_]+(?:\.[a-z0-9_]+)+\})`)
+var lonePlace = sync.OnceValue(func() *regexp.Regexp {
+	return regexp.MustCompile(`(?:^|[\s\[,:])(\{[a-z_]+(?:\.[a-z0-9_]+)+\})`)
+})
 
 // noYAML is what is wrong with a file that the library can't read as YAML: the line it
 // stands on, and what to do where a module's file has an ordinary way to end up there.
 func noYAML(file []byte, err error) Problem {
 	said, line := strings.TrimPrefix(err.Error(), "yaml: "), 0
-	if m := yamlLine.FindStringSubmatch(said); m != nil {
+	if m := yamlLine().FindStringSubmatch(said); m != nil {
 		line, _ = strconv.Atoi(m[1])
 		said = said[len(m[0]):]
 	}
@@ -45,7 +48,7 @@ func noYAML(file []byte, err error) Problem {
 // remedy is what to do about a line that is no YAML, and empty where nothing is likely.
 func remedy(said, line string, parser bool) string {
 	indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
-	place := lonePlace.FindStringSubmatch(line)
+	place := lonePlace().FindStringSubmatch(line)
 	switch {
 	case strings.Contains(indent, "\t"):
 		return ". It is indented with a tab: write spaces"
