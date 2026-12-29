@@ -380,8 +380,9 @@ func TestAnEvictedPeerThatWentOnStaysAheadOnceItsRowCantBeRead(t *testing.T) {
 	}
 }
 
-// WHAT IS KEPT REFUSES NOTHING BY ITSELF: a row that reads counts alone. One that is gone, as with its node, takes what was kept of
-// it along, so a row under that name that can't be read later is judged by nothing that the one before had said.
+// WHAT IS KEPT REFUSES NOTHING BY ITSELF: a row that reads counts alone. One that is gone, as after a restore of the register,
+// takes what was kept of it along, so a row under that name that can't be read later is judged by nothing that the one before
+// had said.
 //
 // Mutations: go by what is kept where the row reads; go by it where there is none; keep it once the row is gone.
 func TestWhatIsKeptOfAPeersRowRefusesNothingByItself(t *testing.T) {

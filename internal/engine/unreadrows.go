@@ -240,8 +240,8 @@ func (s *stateLog) keep(ctx context.Context, fresh []statelog.PeerShown) {
 // dropShown forgets what is kept of each peer that running's log is refused over no longer, standing being who it is, unless
 // that peer's row is there and can't be read: that says nothing otherwise, so all that is kept of it stays ([stateLog.keepUnread]).
 //
-// NOT OF ONE THAT IS GONE, with its node or with the register's own older copy. Nobody judges by it any more, and a machine that
-// joins under that name later is another, whose row may be the one that can't be read.
+// NOT OF ONE WHOSE ROW IS GONE, which only a restore of the register does ([coord.PositionRegister]): a node's removal leaves its
+// row. What the restored register holds counts then, and nobody judges by the row that it took out.
 //
 // WHICH EVICTION A ROW SPOKE AGAINST GOES WITH IT, and once a row that reads refuses nothing.
 func (s *stateLog) dropShown(ctx context.Context, running *runningLog, register registerRows, standing []string) {

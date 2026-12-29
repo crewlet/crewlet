@@ -13,8 +13,8 @@
 -- One row per log and peer: where the peer stood by its row, whether it said that the log diverged from its rows, the
 -- furthest that it ever read the log (stood_*, all 0 where it doesn't say), and an instant at which it said so. Written
 -- once this node refuses the log over that peer, and for each log as the peer's row stops reading. While that row can't be
--- read all of it stays. It goes once this node refuses the log over it no longer and the row reads again, or is gone: a
--- machine that joins under that name later is another.
+-- read all of it stays. It goes once this node refuses the log over it no longer and the row reads again, or is gone,
+-- as after a restore of the register. A node's removal leaves its row, and so what is kept here.
 --
 -- evicted_at IS THE EVICTION THE ROW SPOKE AGAINST, by the broker's instant, 0 for none: the peer had gone on after it.
 -- Without it a node started again would take that eviction for one that stands, and go past what the peer wrote since.
