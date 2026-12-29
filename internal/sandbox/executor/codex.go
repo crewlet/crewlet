@@ -713,21 +713,22 @@ const codexStep = `s/` + codexRecordOpens + codexStepOpens + `,"turn_id":"\([^" 
 //
 // CODEX WRITES NO LINE AS IT ASKS, so one is out after each line it asks on (a
 // turn's start, where it may ask for a compaction before any other line, its
-// context, a person's message, the last result its open calls waited for)
-// until the response's token_usage_record or the turn's end, a refused one's
-// included. A DROPPED REPLY LEAVES NO RECORD, SO A TURN'S STEPS OUTNUMBER ITS
-// RECORDS, less each compaction's own, the one before its `compacted`, and one
-// whose calls had not ended, of a turn a rollout names alone: the memory's agent
-// keeps none. Counted, never by time. Measured on 0.171.0 and 0.180.0.
-var codexRequests = `awk ` + shellword.Quote(`function over() { if (o) u = 1; if (n > 0 && l != "") r[l]--; n = o = 0; l = "" } `+
+// context, a message within it, the last result its open calls waited for) until
+// the response's token_usage_record or the turn's end, a refused one's included. A
+// message between turns, a sub-agent's end, asks nothing. A DROPPED REPLY LEAVES NO
+// RECORD, SO A TURN'S STEPS OUTNUMBER ITS RECORDS, less each compaction's own, before
+// its `compacted`, and one whose calls had not ended, of a turn a rollout names: the
+// memory's agent keeps none. Counted, never by time. Measured on 0.171.0 and 0.180.0.
+var codexRequests = `awk ` + shellword.Quote(`function over() { if (o) u = 1; if (n > 0 && l != "") r[l]--; n = o = b = 0; l = "" } `+
 	`$1 == "file" { over(); f = 1; next } !f { if ($1 == "step") { s[$2]++; w = 1 } else if ($1 == "log") g = 1; next } `+
 	`/^[{]"timestamp":"[^"]*","ordinal":[0-9][0-9]*,"type":"/ { `+
 	`if (/^[^}]*"type":"response_item","payload":[{]"type":"(function|custom_tool)_call"/) n++; `+
 	`else if (/^[^}]*"type":"response_item","payload":[{]"type":"(function|custom_tool)_call_output"/) { if (n > 0) n--; o = !n } `+
-	`else if (/^[^}]*"type":"turn_context"/ || /^[^}]*"type":"event_msg","payload":[{]"type":"task_started"/) { n = 0; o = 1; own[key("turn_id")] = 1 } `+
-	`else if (/^[^}]*"type":"response_item","payload":[{]"type":"message"/ && /"role":"user"/ && !/<turn_aborted>/) o = !n; `+
+	`else if (/^[^}]*"type":"turn_context"/ || /^[^}]*"type":"event_msg","payload":[{]"type":"task_started"/) { n = 0; o = b = 1; own[key("turn_id")] = 1 } `+
+	`else if (/^[^}]*"type":"response_item","payload":[{]"type":"message"/ && /"role":"user"/ && !/<turn_aborted>/) { if (b) o = !n } `+
 	`else if (/^[^}]*"type":"compacted"/) { if (l != "") r[l]--; l = "" } `+
-	`else if (/^[^}]*"type":"event_msg","payload":[{]"type":"task_complete"/) { o = 0; if (l != "" && (l in own)) e = 1 } `+
+	`else if (/^[^}]*"type":"event_msg","payload":[{]"type":"task_complete"/) { o = b = 0; if (l != "" && (l in own)) e = 1 } `+
+	`else if (/^[^}]*"type":"event_msg","payload":[{]"type":"turn_aborted"/) b = 0; `+
 	`else if (/^[^}]*"type":"token_usage_record"/) { o = 0; l = ""; i = key("response_id"); if (!(i in seen)) { seen[i] = 1; l = key("turn_id"); r[l]++ } } } `+
 	`function key(k) { return match($0, "\"" k "\":\"[^\"]*\"") ? substr($0, RSTART + length(k) + 4, RLENGTH - length(k) - 5) : "" } `+
 	`END { over(); for (t in s) if ((t in own) && s[t] > r[t] + 0) d = 1; `+

@@ -79,6 +79,8 @@ var (
 	codexAnswered  = codexLine(`"token_usage_record","payload":{"turn_id":"t","response_id":"r","session_id":"` + fixtureSession + `","root_turn_id":"t","usage":{"input_tokens":5,"output_tokens":1}}`)
 	codexCompacted = codexLine(`"compacted","payload":{"message":""}`)
 	codexFinished  = codexLine(`"event_msg","payload":{"type":"task_complete","turn_id":"t"}`)
+	codexStopped   = codexLine(`"event_msg","payload":{"type":"turn_aborted","turn_id":"t"}`)
+	codexTold      = codexNotification(codexSubAgent) + "\n"
 )
 
 // qwenLifecycle is Qwen Code's word of one request's start or end in its stream.
@@ -112,6 +114,7 @@ var endedRows = map[string]endedRow{
 	}, open: map[string]string{"asked": codexContext + codexAsked, "asked after a tool": codexContext + codexAsked + codexCalls + codexAnswered + codexOutput,
 		"asked after its last tool": codexContext + codexCalls + codexCalls + codexAnswered + codexOutput + codexOutput,
 		"asked for a message":       codexContext + codexAsked + codexAnswered + codexAsked,
+		"asked for a sub-agent":     codexContext + codexAsked + codexAnswered + codexTold,
 		"asked after a compaction":  codexContext + codexAsked + codexAnswered + codexCompacted + codexContext,
 		// All Codex 0.171.0 recorded of a turn killed as it waited on that request.
 		"in a compaction before its turn": codexStarted + codexContext + codexAsked + codexAnswered + codexFinished + codexStarted},
@@ -120,7 +123,10 @@ var endedRows = map[string]endedRow{
 			"stopped in a tool":         codexContext + codexCalls + codexAnswered + codexAborted,
 			"compacted, then in a tool": codexStarted + codexAnswered + codexCompacted + codexContext + codexAsked + codexCalls + codexAnswered,
 			"stopped once answered":     codexContext + codexAsked + codexAnswered + codexAborted,
-			"refused":                   codexContext + codexAsked + codexFinished, "answered": codexContext + codexAsked + codexAnswered}},
+			// Codex writes a sub-agent's end into its caller's rollout as it comes, a turn of it open or not.
+			"told of a sub-agent past its turn": codexStarted + codexContext + codexAsked + codexAnswered + codexFinished + codexTold,
+			"told of a sub-agent past its stop": codexContext + codexAsked + codexAnswered + codexAborted + codexStopped + codexTold,
+			"refused":                           codexContext + codexAsked + codexFinished, "answered": codexContext + codexAsked + codexAnswered}},
 	executor.KimiName: {in: func(p executor.Paths) []string {
 		agents := p.KimiSessions() + "/wd_1/session_1/agents"
 		return []string{agents + "/main/wire.jsonl", agents + "/agent-0/wire.jsonl"}
