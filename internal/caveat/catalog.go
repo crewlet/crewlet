@@ -110,11 +110,12 @@ func TagNearDuplicate(project, slug string, near []string) Caveat {
 }
 
 // FiledEarlierUnread is a create an earlier attempt of the same operation
-// already filed as task, whose key this writer had no store to read back.
+// already filed as task, whose key can't be read here: the node hasn't applied
+// it yet, or this writer has no store.
 func FiledEarlierUnread(task string) Caveat {
 	return Caveat{code: CodeFiledEarlierUnread,
 		agent: fmt.Sprintf("task %s was filed by an earlier copy of this "+
-			"operation, and this writer has no store to read its key from", task),
+			"operation, and its key can't be read here yet", task),
 		person: "An earlier attempt of this change already filed the item, and " +
 			"this server could not read it back to show it.",
 	}

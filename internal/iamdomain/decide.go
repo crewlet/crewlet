@@ -768,8 +768,7 @@ func (w *Writer) enrol(ctx context.Context, e enrolment) (statelog.Result, Count
 		// A LINK ALREADY USED: the ledger answers before the decide, so its
 		// spent-link refusal is made here. Answered as landed, it would open a
 		// session for whoever holds the link, past any second factor enrolled
-		// since. This call's own ambiguous append is refused too, truly: the
-		// person is enrolled.
+		// since.
 		return statelog.Result{}, Counters{}, e.alreadyEnrolled()
 	}
 	// An enrolment conferring anything is a grant change from nothing,
