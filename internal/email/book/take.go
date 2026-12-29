@@ -851,33 +851,28 @@ func (t *arriving) inThread(agent string) (email.Room, error) {
 // which it was taken or refused, so a day that is full stays full however often one is brought.
 // Asked about under two names it is two.
 //
-// A DAY IS ONE DAY HOWEVER ITS EMAILS ARE PROVEN. But what is less sure to be an outsider's own has a part
-// of it alone, together with all that is no surer ([sureQuarters]). Nobody else can bring anything that
-// counts for one of the company's people or for what it listed, so their day has no parts.
+// HIS OWN DAY COUNTS NOTHING THAT IS LESS SURE TO BE HIS ([arriving.speaks]), so copies that somebody sends
+// on use up nothing of it. HIS DOMAIN'S IS ONE DAY HOWEVER ITS EMAILS ARE PROVEN: what is less sure has a
+// part of it alone, together with all that is no surer ([sureQuarters]).
 func (t *arriving) perDay() (email.Room, error) {
-	midnight, most, least, isOutsider := t.l.Windows[0], fromKnown, himself, t.a.Writer.Who == email.WhoOutsider
+	midnight, most, isOutsider := t.l.Windows[0], fromKnown, t.a.Writer.Who == email.WhoOutsider
 	if isOutsider {
-		most, least = fromOutsider, howSure(t.a.SPF, t.a.Own)
+		most = fromOutsider
 	}
-	full := func(rows []Row, most int) bool {
-		for sure := least; sure <= himself; sure++ {
-			today := map[[2]string]bool{{t.sameKey, t.wordKey}: true}
-			for _, r := range rows {
-				if !r.Out && howSure(r.SPF, r.Own) <= sure && (t.l.today(r.Counted) || r.State != email.StateChecked && t.l.today(r.At)) {
-					today[[2]string{r.Keys.Same, r.Keys.Word}] = true
-				}
-			}
-			if int64(len(today)) > partOf(int64(most), sureQuarters[sure], 4) {
-				return true
+	full := func(rows []Row, most int64, counts func(r Row) bool) bool {
+		today := map[[2]string]bool{{t.sameKey, t.wordKey}: true}
+		for _, r := range rows {
+			if !r.Out && counts(r) && (t.l.today(r.Counted) || r.State != email.StateChecked && t.l.today(r.At)) {
+				today[[2]string{r.Keys.Same, r.Keys.Word}] = true
 			}
 		}
-		return false
+		return int64(len(today)) > most
 	}
 	his, err := t.pick(Pick{Column: ColumnWriter, Key: t.key(ColumnWriter, writer(t.a.Writer)), Since: midnight.Start})
 	if err != nil {
 		return email.Room{}, err
 	}
-	if full(his, most) {
+	if full(his, int64(most), t.speaks) {
 		return later(LimitWriter, midnight.End), nil
 	}
 	domain, together := t.domain()
@@ -897,8 +892,11 @@ func (t *arriving) perDay() (email.Room, error) {
 	}
 	// The new ones and those who were answered count apart, or ten new addresses would use up the day
 	// of everybody there whom an agent works with.
-	if full(slices.DeleteFunc(theirs, func(r Row) bool { return r.New != t.isNew }), most) {
-		return later(LimitDomain, midnight.End), nil
+	theirs = slices.DeleteFunc(theirs, func(r Row) bool { return r.New != t.isNew })
+	for sure := howSure(t.a.SPF, t.a.Own); sure <= himself; sure++ {
+		if full(theirs, partOf(int64(most), sureQuarters[sure], 4), func(r Row) bool { return howSure(r.SPF, r.Own) <= sure }) {
+			return later(LimitDomain, midnight.End), nil
+		}
 	}
 	return roomy, nil
 }
@@ -929,10 +927,10 @@ func howSure(spf, own bool) sureness {
 	return signed
 }
 
-// speaks is whether r counts against the writer of this email for shutting him out. WHAT SOMEBODY CAN HAVE
-// SENT ON SAYS NOTHING AGAINST WHAT IS SURER TO COME FROM HIM, or whoever has three bad ones, such as
-// automatic answers that quote him, would shut out everybody there. Against what is no surer everything
-// counts.
+// speaks is whether r counts against the writer of this email, for his own day and for shutting him out.
+// WHAT SOMEBODY CAN HAVE SENT ON SAYS NOTHING AGAINST WHAT IS SURER TO COME FROM HIM, or whoever has three
+// bad ones, such as automatic answers that quote him, would shut out everybody there. Against what is no
+// surer everything counts.
 func (t *arriving) speaks(r Row) bool { return howSure(r.SPF, r.Own) >= howSure(t.a.SPF, t.a.Own) }
 
 // stop notes on an email that the check stopped whether it shuts its writer out: whether it

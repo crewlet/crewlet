@@ -108,9 +108,9 @@
 // whom an agent has answered and the new ones each their own, new ones are shut out together, and all
 // of them wake an agent three at a time. At a mail service each writer stands for himself.
 //
-// A DAY IS ONE DAY HOWEVER ITS EMAILS ARE PROVEN. Whoever has a signed email can send copies of it on,
-// through a server of its writer's domain too. So what is less sure to come from the writer himself has a
-// part of his day and of his domain's, leaves the rest to what is surer, and shuts out nobody whose emails are.
+// A DOMAIN'S DAY IS ONE HOWEVER ITS EMAILS ARE PROVEN. Whoever has a signed email can send copies of it on,
+// through a server of its writer's domain too. So what is less sure to come from the writer himself has only a
+// part of that day, uses up nothing of his own, and shuts out nobody whose emails are surer.
 //
 // # Threads
 //

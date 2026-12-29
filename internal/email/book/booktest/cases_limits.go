@@ -477,10 +477,11 @@ func theTenantsOfOneDomain(w *world) {
 
 // A SIGNED EMAIL CAN BE SENT ON BY ANYBODY, and is its writer's all the same. A signature holds on
 // every copy, and SPF where a server that his domain lists sends it on. So what somebody can have
-// sent on uses up nothing of what is surer to come from the writer, and shuts nobody out there: a
-// stranger who had the automatic answers of a help desk could shut out its company. That holds for
-// each step, since a help desk's own server writes under a return address of its own for each
-// email, as a server does that sends on. Against what is no surer everything counts.
+// sent on uses up nothing of his own day, leaves room in his domain's ([aDomainsDayIsOne]) to what is
+// surer to come from him, and shuts nobody out there: a stranger who had the automatic answers of a
+// help desk could shut out its company. That holds for each step, since a help desk's own server
+// writes under a return address of its own for each email, as a server does that sends on. Against
+// what is no surer everything counts.
 func aCopySpeaksAgainstNobodysServer(w *world) {
 	brought := func(from string, way proven) email.Arrival { return way.brings(w.mail(outsider(from), "maya")) }
 	asked := func(from string, way proven, word email.Word) email.Arrival {
@@ -512,6 +513,17 @@ func aCopySpeaksAgainstNobodysServer(w *world) {
 					w.Errorf("%s: after %d that %s brought, one that %s brings has the room %+v", c.limit, c.most, before, way, room)
 				}
 			}
+		}
+	}
+
+	// His own five are all there behind five that somebody sent on.
+	for before := range himself {
+		ann := fmt.Sprintf("ann@customer%d.example", before)
+		for i := range 5 {
+			if r := w.look(brought(ann, himself)).Room; r.May != email.MayYes {
+				w.Errorf("behind five that %s brought, his own number %d of the day hears %+v", before, i+1, r)
+			}
+			asked(ann, himself, email.WordFine)
 		}
 	}
 
@@ -724,9 +736,8 @@ func everyLimitHolds(w *world) {
 			one: func(int) { w.taken(person("ada"), "maya") }, most: 2, more: come(person("bob"), "maya"), may: email.MayLater},
 		{limit: book.LimitWriter, one: func(i int) { w.taken(tom, []string{"maya", "ben"}[i%2]) }, most: 5,
 			more: come(outsider("Tom+more@customer.example"), "carl"), may: email.MayLater, opens: true},
-		{limit: book.LimitWriter, one: func(int) { // which its own domain need not list, since nobody else can bring one of its
-			w.accepted(w.take(fine(signed.brings(w.mail(system("bills"), "maya")))))
-		}, most: 100, more: come(system("bills"), "ben"), may: email.MayLater, opens: true},
+		{limit: book.LimitWriter, one: func(int) { w.taken(system("bills"), "maya") }, most: 100,
+			more: come(system("bills"), "ben"), may: email.MayLater, opens: true},
 		{limit: book.LimitWriter, one: func(i int) { w.must(w.book.Close(w.Context(), w.taken(adas[i%2], "maya").ID, false), "close") }, most: 100,
 			more: come(adas[0], "ben"), may: email.MayLater, opens: true},
 		{limit: book.LimitDomain, one: func(i int) { w.taken(outsider(fmt.Sprintf("n%d@unknown.example", i/5)), "maya") }, most: 10,

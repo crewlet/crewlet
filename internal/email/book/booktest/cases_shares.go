@@ -21,7 +21,7 @@ var shareCases = []suiteCase{
 	{"PlacesOfColleaguesAreNoOutsiders", placesOfColleagues},
 	{"ASecondAnswerIsHeldToTheOutsidersPart", aSecondAnswer},
 	{"OneDomainHasAFifthOfTheDay", oneDomainHasAFifthOfTheDay},
-	{"ADayIsOneHoweverItsEmailsAreProven", aDayIsOneHoweverProven},
+	{"ADomainsDayIsOneHoweverItsEmailsAreProven", aDomainsDayIsOne},
 	{"WhatACompanyListedTakesNothingFromItsFirm", listedAtTheFirm},
 	{"AnAnswerMakesKnownWhoeverGotIt", anAnswerMakesKnownWhoeverGotIt},
 	{"OneMailboxAtGmailIsOneWriter", oneMailboxAtGmailIsOneWriter},
@@ -269,34 +269,29 @@ func oneDomainHasAFifthOfTheDay(w *world) {
 	fills(month, month, 5*len(known)) // there is no day to have a fifth of
 }
 
-// A DAY IS ONE DAY HOWEVER ITS EMAILS ARE PROVEN: a writer's own, that of the new ones at his domain, and
-// that of those whom an agent has answered there. What a signature alone proves has half of it, and
-// together with what a server of the domain's brought three quarters. So copies leave the rest to what
-// is surer to come from the writer himself.
-func aDayIsOneHoweverProven(w *world) {
+// THE DAY OF A DOMAIN IS ONE HOWEVER ITS EMAILS ARE PROVEN, that of the new ones there and that of those
+// whom an agent has answered. What a signature alone proves has half of it, and together with what a server
+// of the domain's brought three quarters. So copies leave the rest to what is surer to come from the writer
+// himself.
+func aDomainsDayIsOne(w *world) {
 	at := func(name string, i int) email.Party { return outsider(fmt.Sprintf("%s%d@firm.example", name, i)) }
 	known := []email.Party{at("k", 0), at("k", 1), at("k", 2)} // who have ten together while the company's domain is young
 	w.allAnswered(known...)
-	for _, c := range []struct {
-		limit string
-		from  func(i int) email.Party
-		// parts is what each way of [proven] has of it.
-		parts [3]int
-	}{
-		{book.LimitWriter, func(int) email.Party { return outsider("ann@another-firm.example") }, [3]int{3, 4, 5}},
-		{book.LimitDomain, func(int) email.Party { return at("n", w.next()) }, [3]int{5, 8, 10}},
-		{book.LimitDomain, func(i int) email.Party { return known[i%len(known)] }, [3]int{5, 8, 10}},
+	parts := map[proven]int{signed: 5, listed: 8, himself: 10}
+	for whose, from := range map[string]func(i int) email.Party{
+		"new":      func(int) email.Party { return at("n", w.next()) },
+		"answered": func(i int) email.Party { return known[i%len(known)] },
 	} {
 		for _, order := range [][3]proven{{signed, listed, himself}, {himself, listed, signed}, {listed, signed, himself}, {signed, himself, listed}} {
 			taken := 0
 			for _, how := range order {
-				want := max(taken, c.parts[how]) // of which it has what the ones before it have left
+				want := max(taken, parts[how]) // of which it has what the ones before it have left
 				for i := 0; ; i++ {
-					a := how.brings(w.mail(c.from(i), "maya"))
+					a := how.brings(w.mail(from(i), "maya"))
 					if r := w.look(a).Room; r.May != email.MayYes {
-						if taken != want || r.May != email.MayLater || r.Limit != c.limit {
-							w.Errorf("%s, brought in the order %s: with %d taken, one that %s brings hears %+v, want that once %d are",
-								c.limit, order, taken, how, r, want)
+						if taken != want || r.May != email.MayLater || r.Limit != book.LimitDomain {
+							w.Errorf("the %s ones, brought in the order %s: with %d taken, one that %s brings hears %+v, want that once %d are",
+								whose, order, taken, how, r, want)
 						}
 						break
 					}

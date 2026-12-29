@@ -142,12 +142,11 @@ const (
 	maxLines = 1000
 )
 
-// sureQuarters is how many quarters of a day, of one outsider or of those at one domain, the emails have
-// together that are at most so sure to be their writer's own ([sureness]): half for what a signature alone
-// proves, as strangers have of a limit, and three with what a server of the domain's brought, as all
-// outsiders have ([shares]). So whoever sends copies on leaves the rest to what is surer, and an email that
-// is forwarded, or comes from a program that the domain doesn't list, has its half. Nobody has measured
-// the two.
+// sureQuarters is how many quarters of a domain's day the emails have together that are at most so sure to
+// be their writer's own ([sureness]): half for what a signature alone proves, as strangers have of a limit,
+// and three with what a server of the domain's brought, as all outsiders have ([shares]). So whoever sends
+// copies on leaves the rest to what is surer, and a firm whose emails are forwarded, or come from a program
+// that its domain doesn't list, has its half. Nobody has measured the two.
 var sureQuarters = [...]int64{signed: 2, listed: 3, himself: 4}
 
 // A domain that begins to send is watched by the large mail services, and one that sends
