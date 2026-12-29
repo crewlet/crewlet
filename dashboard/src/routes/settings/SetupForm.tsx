@@ -67,7 +67,7 @@ import {
   type ValueFieldKind,
 } from "@crewlethq/ui";
 import { marked, paths, Problems, withProblems } from "~/ui/Problems.tsx";
-import { VerdictResult } from "./VerdictResult.tsx";
+import { FixAtVendor, VerdictResult } from "./VerdictResult.tsx";
 import { untilReady } from "./untilReady.ts";
 import { pathSegment, rest, RestError } from "~/protocol/index.ts";
 import type { SetupConsentSignIn } from "~/contract/setup.ts";
@@ -774,6 +774,8 @@ export function SetupForm({
     setMoreOpen(e.currentTarget.open);
   };
   const [error, setError] = useState("");
+  // Where at the app the refusal in the banner is put right, "" where it names no page.
+  const [fixAt, setFixAt] = useState("");
   // WHAT THE APP SAID about the value in each credential box, by value key.
   const [verdicts, setVerdicts] = useState<Record<string, SetupVerdict | Testing>>({});
   // THE CHECK EACH ANSWER IS WAITED FOR FROM, by value key: typing over what one was
@@ -1094,6 +1096,7 @@ export function SetupForm({
   async function submit(): Promise<void> {
     setBusy(true);
     setError("");
+    setFixAt("");
     setFieldErrors({});
     setCounting(false);
 
@@ -1263,6 +1266,7 @@ export function SetupForm({
           revealFields(Object.keys(placed.fields));
         }
         setError(placed.rest || (Object.keys(placed.fields).length > 0 ? "" : said));
+        setFixAt(String(err.body.action_url ?? ""));
         revealNamedBy(placed.rest);
       }
     } finally {
@@ -1415,7 +1419,13 @@ export function SetupForm({
           {banner && (
             // The kit's banner around [Problems], which lays a refusal's several
             // problems out one per line rather than as one run.
-            <Callout variant="danger" role="alert">
+            <Callout
+              variant="danger"
+              role="alert"
+              action={
+                error && fixAt && <FixAtVendor app={title} href={fixAt} variant="secondary" />
+              }
+            >
               <Problems detail={banner} />
             </Callout>
           )}

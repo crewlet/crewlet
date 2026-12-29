@@ -739,6 +739,55 @@ test("a save a gateway answered says who answered and places nothing under a fie
   expect(screen.queryByText(detail)).toBeNull();
 });
 
+// A SAVE THAT THE APP REFUSED SAYS WHERE IT IS PUT RIGHT with the button a finding has, and the
+// next refusal, of something else, takes it away. Mutations: leave the address out of the banner;
+// keep it as the next save begins.
+test("a save the app refused has a button to where it is put right", async () => {
+  const keys = "https://pager.example.com/keys";
+  let raced = false;
+  stubFetch(() =>
+    raced
+      ? engineJson({ error: "revision_advanced" }, 409)
+      : engineJson(
+          {
+            error: "invalid_input",
+            field: "token",
+            detail: "Pager does not work with this. It is a person's. Paste a robot's.",
+            action_url: keys,
+          },
+          400,
+        ),
+  );
+  render(
+    <SetupForm
+      sections={[
+        {
+          name: "Pager",
+          tool: {
+            ...tool,
+            requirements: [req({ field: "token", label: "Token", kind: "secret", connect: true })],
+          },
+        },
+      ]}
+      title="Pager"
+      onClose={() => {}}
+      onDone={() => {}}
+    />,
+  );
+  fireEvent.change(screen.getByLabelText(/^Token/), { target: { value: "a-persons-token" } });
+  fireEvent.click(screen.getByRole("button", { name: /Connect|Save/ }));
+  const banner = await screen.findByRole("alert");
+  expect(banner.textContent).toContain("It is a person's. Paste a robot's.");
+  expect(banner.textContent).not.toContain(keys);
+  const link = within(banner).getByRole("link", { name: /^Fix on Pager/ });
+  expect(link.getAttribute("href")).toBe(keys);
+
+  raced = true;
+  fireEvent.click(screen.getByRole("button", { name: /Connect|Save/ }));
+  await screen.findByText(/changed while this was open/);
+  expect(screen.queryByRole("link", { name: /^Fix on Pager/ })).toBeNull();
+});
+
 // THE FORM SAYS WHAT CONNECTING DOES BEFORE IT ASKS FOR ANYTHING.
 //
 // A form that opens with a credential field asks for a secret before saying
