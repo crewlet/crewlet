@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nats-io/nats.go"
 	natsjs "github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
@@ -326,6 +327,58 @@ func TestASnapshotItsLogLeftIsNotReplacedByAnEmptyNodes(t *testing.T) {
 	}
 	if now, have := newestSnapshot(s.snapshotDir); !have || !now.TakenAt.Equal(before.TakenAt) {
 		t.Errorf("the node holds the snapshot of %s, want the one of %s kept", now.TakenAt, before.TakenAt)
+	}
+}
+
+// A DONOR THAT DRAINS STILL COUNTS: it gave up its presence, so no listing shows it, and serves peers until it stops. While
+// its rows cover what this node lacks, its next snapshot is one to take, and going back to the own one instead would leave a
+// log to re-anchor. Once it is gone, nobody else can help.
+//
+// Mutation: go back whatever the join ended as.
+func TestANodeWaitsForADonorThatDrains(t *testing.T) {
+	n := readsPastACopy(t, "beside")
+	e, back, beside := withoutItsRows(t, n, false, true)
+	s, tracker := e.core.Load().log, worklet.Domain{}.Name()
+	beside.stops(t)
+
+	left, _ := newestSnapshot(s.snapshotDir)
+	row := coord.NodePositions{NodeID: "node-draining", At: time.Now().UTC(), SnapshotBytes: left.Bytes, Domains: map[string]coord.DomainPosition{}}
+	for _, running := range s.running() {
+		stats, err := running.log.Stats(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.Domains[running.domain.Name()] = coord.DomainPosition{Seq: stats.LastSeq, Generation: running.runner.Committed().Generation,
+			StreamCreatedAt: stats.CreatedAt}
+	}
+	if err := s.fleet.PutPositions(t.Context(), row); err != nil {
+		t.Fatal(err)
+	}
+	donor, err := statelog.NewDonor(statelog.DonorDeps{NodeID: row.NodeID,
+		Dial: func(context.Context) (*nats.Conn, error) {
+			return back.Queue.(interface{ DialOwned() (*nats.Conn, error) }).DialOwned()
+		},
+		Newest: func() (statelog.Manifest, bool) { return left, true },
+		Left:   func(context.Context, statelog.Manifest) []string { return []string{tracker} },
+		Path:   func(m statelog.Manifest) string { return filepath.Join(s.snapshotDir, m.Artifact) },
+		Holds:  holdsNothing})
+	if err != nil {
+		t.Fatal(err)
+	}
+	serving, stop := context.WithCancel(t.Context())
+	served := make(chan error, 1)
+	go func() { served <- donor.Serve(serving) }()
+	t.Cleanup(stop)
+	waitUntil(t, 20*time.Second, "the draining node's donor to serve", donor.Serving)
+
+	if err := e.rejoin(t.Context(), s); !errors.Is(err, errNoDonor) || adoptions(t, back) != 0 {
+		t.Fatalf("beside a draining donor whose rows cover it, it answers %v and adopted %d, want no donor and nothing", err, adoptions(t, back))
+	}
+
+	stop()
+	<-served
+	if err := e.rejoin(t.Context(), s); err != nil || adoptions(t, back) != 1 {
+		t.Fatalf("with that one gone it answers %v and adopted %d, want its own snapshot", err, adoptions(t, back))
 	}
 }
 
