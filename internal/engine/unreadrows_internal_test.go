@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -353,6 +354,54 @@ func TestASilentLogHoldsUpNoOthersReadmission(t *testing.T) {
 					known.At, newer.At)
 			}
 		})
+	}
+}
+
+// A SILENT LOG IS SAID AS IT FALLS SILENT, not with every beat for as long as it is, and once more as all answer again. An asking
+// that was cut off says nothing of any.
+//
+// Mutations: say it with every beat; only the first time ever; not which logs it is about; take an asking that was cut off for silence.
+func TestALogThatSaysNoReadmissionIsSaidOnceUntilThatChanges(t *testing.T) {
+	logs := captureLogs(t)
+	s, all, at := &stateLog{nodeID: "node-0"}, map[string]*jetstream.DomainLog{}, coord.DomainPosition{Seq: 3}
+	for _, d := range registeredDomains() {
+		all[d.Name()] = nil
+	}
+	tracker, pages := worklet.Domain{}.Name(), doclet.Domain{}.Name()
+	cut, cancel := context.WithCancel(t.Context())
+	cancel()
+	for i, step := range []struct {
+		ctx    context.Context
+		silent []string
+		beats  int
+		says   string
+	}{
+		{t.Context(), []string{tracker}, 3, "statelog_readmission_unread [" + tracker + "]"},
+		{t.Context(), []string{pages, tracker}, 2, "statelog_readmission_unread [" + strings.Join(slices.Sorted(slices.Values([]string{tracker, pages})), " ") + "]"},
+		{cut, []string{tracker}, 1, ""},
+		{t.Context(), []string{pages, tracker}, 1, ""},
+		{t.Context(), nil, 2, "statelog_readmission_readable [" + strings.Join(slices.Sorted(slices.Values([]string{tracker, pages})), " ") + "]"},
+		{t.Context(), []string{tracker}, 2, "statelog_readmission_unread [" + tracker + "]"},
+	} {
+		before := len(logs.records(t))
+		for range step.beats {
+			s.goByReadmissions(step.ctx, all, registerRows{unread: []string{"node-x"}}, func(_ context.Context, d statelog.Domain, _ *jetstream.DomainLog,
+				_ string, _ coord.DomainPosition) (coord.DomainPosition, *statelog.Readmission, error) {
+				if slices.Contains(step.silent, d.Name()) {
+					return at, nil, errors.New("no answer")
+				}
+				return at, nil, nil
+			})
+		}
+		var said []string
+		for _, record := range logs.records(t)[before:] {
+			if msg, _ := record["msg"].(string); strings.HasPrefix(msg, "statelog_readmission_") {
+				said = append(said, fmt.Sprintf("%s %v", msg, record["domains"]))
+			}
+		}
+		if got := strings.Join(said, ", "); got != step.says {
+			t.Errorf("step %d, %d beats with %v silent, says %q, want %q", i, step.beats, step.silent, got, step.says)
+		}
 	}
 }
 
