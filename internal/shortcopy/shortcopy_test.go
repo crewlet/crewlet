@@ -531,7 +531,7 @@ func TestCopiesInReadsTheEnginesReplicatedStreams(t *testing.T) {
 		t.Fatalf("read %d copies, want S alone: %+v", len(got), got)
 	}
 	s := got["S"]
-	if !s.leads || s.leader != idOf("a") || s.group != "S-1" || len(s.members) != 3 || s.msgs != 5 || s.first != 2 || s.last != 9 ||
+	if !s.leads || !s.ledSince.Equal(noon) || s.leader != idOf("a") || s.group != "S-1" || len(s.members) != 3 || s.msgs != 5 || s.first != 2 || s.last != 9 ||
 		!s.firstAt.Equal(noon) || !s.created.Equal(noon.Add(-time.Hour)) || !s.at.Equal(info.Now) || s.server != info.ID || s.keepsFor != time.Minute || !s.dropsOnAcks {
 		t.Errorf("S reads as %+v", s)
 	}

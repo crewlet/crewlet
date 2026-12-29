@@ -390,10 +390,10 @@ type streamCopy struct {
 	// members are the servers this copy's server counts in the group, itself
 	// among them.
 	members []peerID
-	// leads is whether it leads the stream, ledFor for how long, and leader who does by its account.
-	leads  bool
-	ledFor time.Duration
-	leader peerID
+	// leads is whether it leads the stream, ledSince when it was elected by its server's clock, and leader who does by its account.
+	leads    bool
+	ledSince time.Time
+	leader   peerID
 
 	msgs, first, last uint64
 	// firstAt is when the first message was stored; zero on an empty copy.
@@ -462,7 +462,7 @@ func copiesIn(info *server.JSInfo, name string) (map[string]streamCopy, names) {
 				c.firstAt = s.State.FirstTime
 			}
 			if c.leads && s.Cluster.LeaderSince != nil {
-				c.ledFor = info.Now.Sub(*s.Cluster.LeaderSince)
+				c.ledSince = s.Cluster.LeaderSince.Round(0).UTC() // As a note or another member has it.
 			}
 			if leader != "" && leader != member {
 				c.members = append(c.members, leader)

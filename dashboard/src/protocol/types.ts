@@ -2786,7 +2786,7 @@ export interface RetentionReport {
   set_aside?: { stream: string; dir: string; kept_until: string }[];
   /** The copies nobody could tell of for ten minutes whether they are whole. Absent when there is none. */
   uncompared?: { stream: string; beside: string; since: string; why: string }[];
-  /** The blocks the node's broker no longer has of copies that were whole, in one sum. Absent when it keeps none. */
+  /** What the node keeps of copies that were whole beside its broker's own files, in one sum. Absent when it keeps none. */
   last_whole?: {
     streams: number;
     bytes: number;

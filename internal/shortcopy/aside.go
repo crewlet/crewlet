@@ -355,6 +355,25 @@ func setAsideIn(storeDir string, lowered func(stream string) bool, now time.Time
 	return out, errors.Join(errs...)
 }
 
+// untoldIn is what a member keeps set aside of blocks that nobody can tell why its server dropped them. IT CHANGES NOTHING, so
+// whoever only sizes the volume may ask too.
+func untoldIn(storeDir string) ([]*aside, error) {
+	notes, err := filepath.Glob(filepath.Join(storeDir, AsideDir, "*", "*", noteFile))
+	var out []*aside
+	for _, note := range notes {
+		a := &aside{dir: filepath.Dir(note)}
+		body, unread := os.ReadFile(note) //nolint:gosec // the node's own store directory
+		if unread != nil && !errors.Is(unread, fs.ErrNotExist) {
+			err = errors.Join(err, unread)
+		}
+		if unread == nil && json.Unmarshal(body, a) == nil && a.Outcome == outcomeUntold && !strings.HasSuffix(a.dir, unfinished) &&
+			a.Stream == filepath.Base(filepath.Dir(a.dir)) {
+			out = append(out, a)
+		}
+	}
+	return out, err
+}
+
 // discard removes the blocks of a copy that never left, then its mark: the other
 // way round, one stopped in between would pass for a copy that is gone.
 func (a *aside) discard(storeDir string) error {

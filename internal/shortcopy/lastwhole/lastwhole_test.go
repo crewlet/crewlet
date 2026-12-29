@@ -137,10 +137,12 @@ func TestABlockThatWentSinceIsLeftForTheNextLook(t *testing.T) {
 	}
 }
 
-// A SERVER THAT PLAYS ITS LOG AGAIN CUTS A BLOCK IN PLACE, so a start copies those written since the log's last snapshot. One
-// whose log holds nothing since cuts none, and copying would take room for nothing. A second crash takes no more.
+// A SERVER GOES ON WRITING THE LAST BLOCK, and one that plays its log again cuts others in place, so a start copies the last
+// one always, and those written since the log's last snapshot. One whose log holds nothing since cuts none, and copying them
+// would take room for nothing. A second crash takes no more.
 //
-// Mutation: copy nothing; copy where the log holds no entry; copy blocks from before the snapshot; or copy one again.
+// Mutation: copy nothing; copy the last one only where the log holds an entry; copy others where it holds none, or from before
+// the snapshot; or copy one again.
 func TestAStartCopiesWhatItsServerMayCut(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -149,12 +151,12 @@ func TestAStartCopiesWhatItsServerMayCut(t *testing.T) {
 		blocks   int
 		want     map[string]string // After the server cut both blocks in place.
 	}{
-		"entries since the snapshot":       {log: "an entry that is longer than a mark of thirty bytes", snapshot: true, blocks: 1, want: map[string]string{"1.blk": "o", "2.blk": "two"}},
-		"entries, and no snapshot yet":     {log: "an entry that is longer than a mark of thirty bytes", blocks: 2, want: map[string]string{"1.blk": "one", "2.blk": "two"}},
-		"nothing since the snapshot":       {log: "a mark that is of thirty bytes", snapshot: true, want: map[string]string{"1.blk": "o", "2.blk": "t"}},
-		"no log, as of a stream made anew": {snapshot: true, want: map[string]string{"1.blk": "o", "2.blk": "t"}},
+		"entries since the snapshot":       {log: "an entry that is longer than a mark of thirty bytes", snapshot: true, blocks: 2, want: map[string]string{"1.blk": "o", "2.blk": "two", "3.blk": "three"}},
+		"entries, and no snapshot yet":     {log: "an entry that is longer than a mark of thirty bytes", blocks: 3, want: map[string]string{"1.blk": "one", "2.blk": "two", "3.blk": "three"}},
+		"nothing since the snapshot":       {log: "a mark that is of thirty bytes", snapshot: true, blocks: 1, want: map[string]string{"1.blk": "o", "2.blk": "t", "3.blk": "three"}},
+		"no log, as of a stream made anew": {snapshot: true, blocks: 1, want: map[string]string{"1.blk": "o", "2.blk": "t", "3.blk": "three"}},
 	} {
-		s := newStore(t, map[string]string{"1.blk": "one", "2.blk": "two"})
+		s := newStore(t, map[string]string{"1.blk": "one", "2.blk": "two", "3.blk": "three"})
 		s.renew(s.open(), Copy{Group: "G", At: noon})
 		at := func(path string, written time.Time) { s.must(os.Chtimes(path, written, written)) }
 		at(filepath.Join(s.live, "1.blk"), noon.Add(-2*snapshotTakes))
@@ -168,9 +170,9 @@ func TestAStartCopiesWhatItsServerMayCut(t *testing.T) {
 			at(snap, noon)
 		}
 		start := func() int {
-			n, _, err := BeforeStart(s.dir, func(string) string { return s.log }, func(string) string { return s.live })
+			did, err := BeforeStart(s.dir, s.way(1<<40, 0), func(string) string { return s.log })
 			s.must(err)
-			return n
+			return did.Copied
 		}
 		if n := start(); n != c.blocks {
 			t.Errorf("%s: %d blocks are copied, want %d", name, n, c.blocks)
@@ -178,11 +180,77 @@ func TestAStartCopiesWhatItsServerMayCut(t *testing.T) {
 		if n := start(); n != 0 {
 			t.Errorf("%s: a second crash copies %d more", name, n)
 		}
-		for _, block := range []string{"1.blk", "2.blk"} {
+		for _, block := range []string{"1.blk", "2.blk", "3.blk"} {
 			s.must(os.Truncate(filepath.Join(s.live, block), 1))
 		}
 		s.wants(name, c.want)
 	}
+}
+
+// A START GOES BY WHAT ITS SERVER WILL READ: a log it finds under another name than the last look did may hold entries, and the
+// half of a snapshot that it was killed over is none.
+//
+// Mutation: take a log that isn't there for an empty one; or count every file beside the snapshots.
+func TestAStartGoesByWhatItsServerReads(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		change func(s store)
+		blocks int
+	}{
+		"as it was noted":        {change: func(store) {}, blocks: 2},
+		"the log is another one": {change: func(s store) { s.must(os.RemoveAll(s.log)) }, blocks: 3},
+		"killed over a snapshot": {change: func(s store) {
+			s.must(os.WriteFile(filepath.Join(s.log, snapshotsDir, "snap.1.9.tmp"), nil, 0o600)) // Of now.
+		}, blocks: 2},
+	} {
+		s := newStore(t, map[string]string{"1.blk": "one", "2.blk": "two", "3.blk": "three"})
+		s.renew(s.open(), Copy{Group: "G", At: noon})
+		snap := filepath.Join(s.log, snapshotsDir, "snap.1.5")
+		s.must(os.WriteFile(filepath.Join(s.log, BlocksDir, "7.blk"), []byte("an entry that is longer than a mark of thirty bytes"), 0o600),
+			os.WriteFile(snap, nil, 0o600))
+		for path, at := range map[string]time.Time{snap: noon, filepath.Join(s.live, "1.blk"): noon.Add(-2 * snapshotTakes), filepath.Join(s.live, "2.blk"): noon} {
+			s.must(os.Chtimes(path, at, at))
+		}
+		c.change(s)
+		if did, err := BeforeStart(s.dir, s.way(1<<40, 0), func(string) string { return s.log }); err != nil || did.Copied != c.blocks {
+			t.Errorf("%s: %d blocks are copied (%v), want %d", name, did.Copied, err, c.blocks)
+		}
+	}
+}
+
+// A MEMBER THAT STOPPED CLEANLY HAS NOTHING TO SAY AT ITS START, though its server dropped the last block since the last look, as
+// it does all the time where mail is read. What a start that was killed left half copied goes.
+//
+// Mutation: hand on that the server hasn't got a block; or leave the half.
+func TestAStartWithTheLastBlockGoneSaysNothing(t *testing.T) {
+	t.Parallel()
+	s := newStore(t, map[string]string{"1.blk": "one", "2.blk": "two"})
+	s.renew(s.open(), Copy{Group: "G", At: noon})
+	half := filepath.Join(s.open().Blocks("S"), "1.blk"+unfinished)
+	s.must(os.Remove(filepath.Join(s.live, "2.blk")), os.WriteFile(half, []byte("o"), 0o600))
+	if did, err := BeforeStart(s.dir, s.way(1<<40, 0), func(string) string { return s.log }); err != nil || did.Copied != 0 {
+		t.Errorf("a start copies %d blocks and says %v, want neither", did.Copied, err)
+	}
+	s.wants("once started", map[string]string{"1.blk": "one", "2.blk": "two"})
+	if _, err := os.Stat(half); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the half copied block is still there (%v)", err)
+	}
+}
+
+// A COPY STAYS UNTIL THE SERVER'S OWN BLOCK HAS TAKEN ITS NAME: whoever is killed over a renewal, or finds the block dropped just
+// then, still has what it held.
+//
+// Mutation: remove the copy first.
+func TestACopyStaysUntilTheServersBlockHasItsName(t *testing.T) {
+	t.Parallel()
+	s := newStore(t, map[string]string{"1.blk": "one", "2.blk": "two"})
+	sets := s.open()
+	s.renew(sets, Copy{Group: "G", At: noon})
+	_, err := sets.Settle("S", s.live)
+	s.must(err)
+	gone, err := sets.Gone("S", s.live)
+	s.must(err, os.Remove(filepath.Join(s.live, "2.blk")), sets.Renew("S", Copy{Group: "G", At: noon}, s.live, gone))
+	s.wants("renewed as the server drops the block", map[string]string{"1.blk": "one", "2.blk": "two"})
 }
 
 // WHAT A SERVER CUT OFF AND WROTE AGAIN IS NOT GONE, so a crash leaves nothing to judge where nothing was lost.
@@ -213,18 +281,16 @@ func TestABlockWrittenAgainAsItWasIsNotGone(t *testing.T) {
 	}
 }
 
-// WHERE ROOM IS SHORT ONLY WHAT TAKES ANY GOES, and the set says that it lacks blocks until it is renewed.
+// A SET THAT WAS GIVEN UP IS GONE WHOLE, for half a stream's blocks help nobody, and says that it is until it is renewed.
 //
-// Mutation: remove the names that share a block with the server; or forget that some went.
-func TestGivingUpLeavesWhatTakesNoRoom(t *testing.T) {
+// Mutation: leave the names that share a block with the server; or forget that they went.
+func TestASetIsGivenUpWhole(t *testing.T) {
 	t.Parallel()
 	s := newStore(t, map[string]string{"1.blk": "one", "2.blk": "two"})
 	sets := s.open()
 	s.renew(sets, Copy{Group: "G", At: noon})
-	s.must(os.Remove(filepath.Join(s.live, "1.blk")))
-	gone, err := sets.Gone("S", s.live)
-	s.must(err, sets.GiveUp("S", gone), sets.Note())
-	s.wants("given up", map[string]string{"2.blk": "two"})
+	s.must(os.Remove(filepath.Join(s.live, "1.blk")), sets.GiveUp("S", Copy{}), sets.Note())
+	s.wants("given up", nil)
 	if c, _ := s.open().Of("S"); !c.Lacks || c.Group != "G" {
 		t.Errorf("the set says %+v, want that it lacks blocks", c)
 	}

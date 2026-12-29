@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -34,8 +35,8 @@ func (r reads) Jsz(*server.JSzOptions) (*server.JSInfo, error) {
 	return &server.JSInfo{AccountDetails: []*server.AccountDetail{{Id: server.DEFAULT_GLOBAL_ACCOUNT, Streams: []server.StreamDetail{s}}}}, nil
 }
 
-// wholeSince is member a, which keeps two blocks of stream S under storeDir, at a look at noon that found the three
-// copies whole. is changes what a, b and c hold then.
+// wholeSince is member a, which keeps two blocks of stream S under storeDir, at the second look, at noon, that found the
+// three copies whole. is changes what a, b and c hold then.
 func wholeSince(t *testing.T, is func(c *streamCopy)) (m *mender, own map[string]streamCopy, storeDir, msgs string) {
 	t.Helper()
 	storeDir, msgs = blocksOf(t, "S", map[string]string{"1.blk": "one", "2.blk": "two"})
@@ -46,17 +47,43 @@ func wholeSince(t *testing.T, is func(c *streamCopy)) (m *mender, own map[string
 		}
 		return c
 	}
-	b := with(leader(of("b")), func(c *streamCopy) { c.ledFor = time.Hour })
-	r, own := threeCopies(of("a"), b, of("c"), noon)
+	b := with(leader(of("b")), func(c *streamCopy) { c.ledSince = noon.Add(-time.Hour) })
+	first := noon.Add(-lookEvery)
+	r, own := threeCopies(of("a"), b, of("c"), first)
 	m = menderOf(r, storeDir)
 	m.w.ns = reads{leaders: map[string]string{"r": "b"}}
 	m.w.LeaveFree(func() (int64, error) { return 0, nil })
 	m.ends = before(200)
+	hears(m, first, nil)
+	m.renews(t.Context(), own, first)
+	hears(m, noon, nil)
 	m.renews(t.Context(), own, noon)
 	if of, kept := m.w.wholes.sets.Of("S"); !kept || !of.At.Equal(noon) {
 		t.Fatalf("premise: three whole copies leave the set %+v, kept %v", of, kept)
 	}
 	return m, own, storeDir, msgs
+}
+
+// looks has m look at each of ats, the others having answered just then, as change leaves them.
+func looks(t *testing.T, m *mender, own map[string]streamCopy, change func(member string, said *report), ats ...time.Time) {
+	t.Helper()
+	for _, at := range ats {
+		hears(m, at, change)
+		m.ends.next()
+		m.renews(t.Context(), own, at)
+	}
+}
+
+// ledBy is the answers of others once name leads their copies of S, elected at since on the start of its server that has the
+// id server, or on the one it had where that is empty.
+func ledBy(name, server string, since time.Time) func(member string, said *report) {
+	return func(member string, said *report) {
+		said.copies = copies(with(said.copies["S"], func(c *streamCopy) {
+			if c.ledSince = since; member == name && server != "" {
+				c.server = server
+			}
+		}), member == name)
+	}
 }
 
 // hears has every other member of m's report again at now, as change leaves it.
@@ -66,6 +93,9 @@ func hears(m *mender, now time.Time, change func(member string, said *report)) {
 		said.at = now
 		if change != nil {
 			change(name, &said)
+		}
+		if c, holds := said.copies["S"]; holds {
+			said.server = c.server // One answer has both.
 		}
 		m.w.record.said[idOf(name)] = said
 	}
@@ -144,18 +174,17 @@ func TestASetIsRenewedOnlyWhileEveryCopyIsWhole(t *testing.T) {
 // WHAT THE SERVER DROPPED GOES FROM THE SET ONLY WHERE IT IS KNOWN WHY, and else is set aside: a leader whose copy is short makes
 // it drop what no other copy has, and by the next look all are alike.
 //
-// Mutation: go by the leader's name alone, or by the group; take a mailbox for a log; forget what a consumer's leader or
-// a server's start was; or let every block go.
+// NO CLOCK SAYS WHO LED, neither the leader's, which its host may have set on since, nor this member's, which may have been set
+// back: a new lead of the same member would pass for the old one.
+//
+// Mutation: go by the leader's name alone, by its server's start alone, or by how long it has led; go by the group; take a
+// mailbox for a log; forget what a consumer's leader or a server's start was; or let every block go.
 func TestWhatADroppedBlockHeldIsAccountedForOrKept(t *testing.T) {
 	t.Parallel()
-	next := noon.Add(lookEvery)
+	next, led := noon.Add(lookEvery), noon.Add(-time.Hour)
 	mailbox := func(c *streamCopy) { c.dropsOnAcks = true }
-	leads := func(name string, since time.Duration) func(m *mender) {
-		return func(m *mender) {
-			hears(m, next, func(member string, said *report) {
-				said.copies = copies(with(said.copies["S"], func(c *streamCopy) { c.ledFor = since }), member == name)
-			})
-		}
+	leads := func(name, server string, since time.Time) func(m *mender) {
+		return func(m *mender) { hears(m, next, ledBy(name, server, since)) }
 	}
 	for name, c := range map[string]struct {
 		is     func(c *streamCopy)
@@ -163,11 +192,13 @@ func TestWhatADroppedBlockHeldIsAccountedForOrKept(t *testing.T) {
 		kept   bool
 	}{
 		"the same leader ever since":                       {},
-		"another leader since":                             {change: leads("c", time.Second), kept: true},
-		"another leader, by its own word from before then": {change: leads("c", lookEvery+time.Second), kept: true},
-		"the same leader, elected again":                   {change: leads("b", time.Second), kept: true},
+		"another leader since":                             {change: leads("c", "", next.Add(-time.Second)), kept: true},
+		"another leader, by its own word from before then": {change: leads("c", "", led), kept: true},
+		"the same leader, elected again":                   {change: leads("b", "", next.Add(-time.Second)), kept: true},
+		"elected again before the last look, by the clock of this member, which was set back": {change: leads("b", "", noon.Add(-time.Second)), kept: true},
+		"elected again on a new start, whose clock was set back to the old lead":              {change: leads("b", "b2", led), kept: true},
 		"another stream of that name": {change: func(m *mender) {
-			leads("c", time.Second)(m)
+			leads("c", "", next.Add(-time.Second))(m)
 			hears(m, next, func(member string, said *report) {
 				said.copies = copies(with(said.copies["S"], func(c *streamCopy) { c.group, c.created = "S-2", noon }), member == "c")
 			})
@@ -201,8 +232,7 @@ func TestWhatADroppedBlockHeldIsAccountedForOrKept(t *testing.T) {
 		if err := os.Remove(filepath.Join(msgs, "1.blk")); err != nil {
 			t.Fatal(err)
 		}
-		m.ends.next()
-		m.renews(t.Context(), own, next)
+		looks(t, m, own, nil, next, next.Add(lookEvery)) // Two, for a server that started since.
 		aside, err := setAsideIn(storeDir, never, next)
 		if err != nil || len(aside) > 1 || (len(aside) == 1) != c.kept {
 			t.Errorf("%s: set aside are %+v (%v), want some %v", name, aside, err, c.kept)
@@ -222,10 +252,11 @@ func TestWhatADroppedBlockHeldIsAccountedForOrKept(t *testing.T) {
 }
 
 // BLOCKS THAT NOBODY CAN TELL OF GO AS A SHORT COPY'S DO, after three whole days, but count as no try to make a copy anew, raise no
-// alarm, and are told of in one sum. They go first where the volume runs out of room, as what the sets hold beside the server.
+// alarm, and are told of in one sum. They go first where the volume runs out of room, as what the sets hold beside the server, so
+// what a start sizes by the free room has both in it.
 //
-// Mutation: count them among the tries, or the old blocks of copies; keep them for good; keep them on a full volume, or have
-// the sets go whole; or let a refill wait for the room they take.
+// Mutation: count them among the tries, or the old blocks of copies; keep them for good; keep them on a full volume; let a
+// refill wait for the room they take; or leave them out of what a start counts.
 func TestUntoldBlocksTakeNoRoomThatOthersNeed(t *testing.T) {
 	t.Parallel()
 	for name, full := range map[string]func(m *mender){
@@ -239,9 +270,7 @@ func TestUntoldBlocksTakeNoRoomThatOthersNeed(t *testing.T) {
 	} {
 		m, own, storeDir, msgs := wholeSince(t, nil)
 		next := noon.Add(lookEvery)
-		hears(m, next, func(member string, said *report) {
-			said.copies = copies(with(said.copies["S"], func(c *streamCopy) { c.ledFor = time.Second }), member == "c")
-		})
+		hears(m, next, ledBy("c", "", next.Add(-time.Second)))
 		if err := os.Remove(filepath.Join(msgs, "1.blk")); err != nil {
 			t.Fatal(err)
 		}
@@ -267,6 +296,9 @@ func TestUntoldBlocksTakeNoRoomThatOthersNeed(t *testing.T) {
 		}
 		if got := m.w.Kept(); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: kept is %+v, want %+v", name, got, want)
+		}
+		if got, err := KeptBeside(storeDir); err != nil || got != want.Bytes {
+			t.Errorf("%s: a start counts %d bytes that will give way (%v), want %d", name, got, err, want.Bytes)
 		}
 		if got := inside(t, m.w.wholes.sets.Blocks("S")); !slices.Equal(got, left) {
 			t.Errorf("%s: the set holds %q, want %q", name, got, left)
@@ -385,6 +417,7 @@ func TestASetGoesWithTheCopy(t *testing.T) {
 	}
 	m.ends.next()
 	m.renews(t.Context(), own, next)
+	looks(t, m, own, nil, next.Add(lookEvery)) // By others than those of before, so it takes a second one.
 	if aside, err := setAsideIn(storeDir, never, next); err != nil || len(aside) > 0 {
 		t.Errorf("set aside are %+v (%v), want nothing under the leader of then", aside, err)
 	}
@@ -433,11 +466,12 @@ func TestEveryMemberRenewsItsSets(t *testing.T) {
 	}
 }
 
-// A MEMBER THAT RUNS ALONE FROM NOW ON has nobody to be compared with, so its sets go, but not one that holds what its
-// server no longer does: that may be the only copy left of it.
+// A MEMBER THAT RUNS ALONE FROM NOW ON KEEPS NOTHING of whole copies, what its server dropped neither: nobody looks there, so it
+// would grow beside the stream, never give way and never have been kept for long enough. The old blocks of a copy that was
+// taken anew stay, which only a person may remove.
 //
-// Mutation: keep every set, or none.
-func TestAMemberAloneKeepsOnlyWhatItsServerLacks(t *testing.T) {
+// Mutation: keep a set, one whose server dropped a block, or what was set aside of one; or remove all that is set aside.
+func TestAMemberAloneKeepsNoWholeCopies(t *testing.T) {
 	t.Parallel()
 	for name, drops := range map[string]bool{"its server has all": false, "its server dropped a block": true} {
 		_, _, storeDir, msgs := wholeSince(t, nil)
@@ -446,15 +480,170 @@ func TestAMemberAloneKeepsOnlyWhatItsServerLacks(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
+		for stream, became := range map[string]outcome{"S": outcomeUntold, "T": outcomeWhole} {
+			asideAs(t, storeDir, stream, became, map[string]string{"7.blk": "seven"})
+		}
 		if err := Forget(storeDir); err != nil {
 			t.Fatal(err)
 		}
-		sets, err := lastwhole.Open(storeDir)
-		if err != nil {
+		if _, err := os.Stat(filepath.Join(storeDir, lastwhole.Dir)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("%s: its sets are still there (%v)", name, err)
+		}
+		if left, err := setAsideIn(storeDir, never, noon); err != nil || len(left) != 1 || left[0].Stream != "T" {
+			t.Errorf("%s: set aside are still %+v (%v), want the old blocks of T alone", name, left, err)
+		}
+		if got, err := KeptBeside(storeDir); err != nil || got != 0 {
+			t.Errorf("%s: a start counts %d bytes that will give way (%v), want none", name, got, err)
+		}
+	}
+}
+
+// asideAs sets blocks of stream aside that became that.
+func asideAs(t *testing.T, storeDir, stream string, became outcome, blocks map[string]string) {
+	t.Helper()
+	a := known{Stream: stream, Group: "G"}.aside(storeDir, noon)
+	a.Outcome = became
+	err := os.MkdirAll(filepath.Join(a.dir, blocksDir), 0o700)
+	for name, body := range blocks {
+		a.Bytes += int64(len(body))
+		err = errors.Join(err, os.WriteFile(filepath.Join(a.dir, blocksDir, name), []byte(body), 0o600))
+	}
+	if err = errors.Join(err, a.note()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ONE LOOK THAT CALLS A SHORT COPY WHOLE STARTS NOTHING: what a set is renewed as is what the next look judges by, so once the wrong
+// one has the short copy's new start in it, whatever its leader has the server drop later counts as accounted for. That takes two
+// whole looks a minute apart, with nobody started, cut off or found short in between.
+//
+// Mutation: renew at the first whole look; count from one before a member's start, or before it was cut off, or from a wrong one
+// though a copy was found short since; or have a look that can't tell begin anew.
+func TestTwoWholeLooksAMinuteApartRenewASet(t *testing.T) {
+	t.Parallel()
+	const c = "c"
+	started := func(member string, said *report) {
+		if member == c {
+			said.copies = copies(with(said.copies["S"], func(c *streamCopy) { c.server = "c2" }), false)
+		}
+	}
+	cutOff := func(member string, said *report) {
+		if member == c {
+			said.since = noon.Add(lookEvery)
+		}
+	}
+	word := func(is fullness) func(m *mender) {
+		return func(m *mender) { m.w.record.weighed(pair{"S", idOf(c)}, is, lack{}) }
+	}
+	type step struct {
+		after   time.Duration // Of noon, when the set was renewed last.
+		says    func(member string, said *report)
+		change  func(m *mender)
+		renewed bool
+	}
+	for name, steps := range map[string][]step{
+		"nobody started":        {{after: lookEvery, renewed: true}},
+		"a minute isn't over":   {{after: lookEvery - relookEvery}},
+		"one started since":     {{after: lookEvery, says: started}, {after: 2*lookEvery - relookEvery}, {after: 2 * lookEvery, renewed: true}},
+		"one was cut off since": {{after: lookEvery, says: cutOff}, {after: 2*lookEvery - relookEvery}, {after: 2 * lookEvery, renewed: true}},
+		"found short in between": {{after: lookEvery, says: started}, {after: lookEvery + relookEvery, change: word(copyLacking)},
+			{after: 2 * lookEvery, change: word(copyWhole)}, {after: 3*lookEvery - relookEvery}, {after: 3 * lookEvery, renewed: true}},
+		"nobody can tell in between": {{after: lookEvery, says: started}, {after: lookEvery + relookEvery, change: word(copyUnseen)},
+			{after: 2 * lookEvery, change: word(copyWhole), renewed: true}},
+	} {
+		m, own, _, _ := wholeSince(t, func(c *streamCopy) { c.dropsOnAcks = true })
+		for _, s := range steps {
+			if s.change != nil {
+				s.change(m)
+			}
+			at := noon.Add(s.after)
+			looks(t, m, own, s.says, at)
+			if of, _ := m.w.wholes.sets.Of("S"); of.At.Equal(at) != s.renewed {
+				t.Errorf("%s: %s after the last renewal the set is of %s, want it renewed then: %v", name, s.after, of.At.Format(time.TimeOnly), s.renewed)
+			}
+		}
+	}
+}
+
+// A WRONG LOOK LOSES NOTHING: c comes back without half of the letters and is called whole once, then has the others drop them by
+// leading the reader, and by the next look all are alike.
+//
+// Mutation: renew at the first whole look.
+func TestWhatAWrongLookLetPassIsSetAside(t *testing.T) {
+	t.Parallel()
+	for name, reader := range map[string]string{"c leads the reader all along": "c", "b leads it again at the end": "b"} {
+		m, own, storeDir, msgs := wholeSince(t, func(c *streamCopy) { c.dropsOnAcks = true })
+		holds := func(all, itsOwn uint64) func(string, *report) {
+			own["S"] = with(own["S"], func(c *streamCopy) { c.msgs, c.first = all, 201-all })
+			return func(member string, said *report) {
+				said.copies = copies(with(said.copies["S"], func(c *streamCopy) {
+					c.msgs, c.first = all, 201-all
+					if member == "c" {
+						c.server, c.msgs, c.first = "c2", itsOwn, 201-itsOwn
+					}
+				}), member == "b")
+			}
+		}
+		m.w.ns = reads{leaders: map[string]string{"r": reader}}
+		looks(t, m, own, holds(200, 200), noon.Add(lookEvery)) // The wrong one.
+		m.w.ns = reads{leaders: map[string]string{"r": "c"}}
+		looks(t, m, own, holds(200, 100), noon.Add(lookEvery+relookEvery))
+		if err := os.Remove(filepath.Join(msgs, "1.blk")); err != nil {
 			t.Fatal(err)
 		}
-		if got, want := len(inside(t, sets.Blocks("S"))), map[bool]int{true: 2, false: 0}[drops]; got != want {
-			t.Errorf("%s: its set keeps %d blocks, want %d", name, got, want)
+		m.w.ns = reads{leaders: map[string]string{"r": reader}}
+		looks(t, m, own, holds(100, 100), noon.Add(2*lookEvery), noon.Add(3*lookEvery), noon.Add(4*lookEvery))
+		aside, err := setAsideIn(storeDir, never, noon)
+		if err != nil || len(aside) != 1 {
+			t.Fatalf("%s: set aside are %+v (%v), want the block with the letters that c lacked", name, aside, err)
 		}
+		if got := inside(t, filepath.Join(aside[0].dir, blocksDir)); !slices.Equal(got, []string{"1.blk"}) {
+			t.Errorf("%s: set aside are the blocks %q", name, got)
+		}
+	}
+}
+
+// BLOCKS THAT CAN'T BE SET ASIDE STAY IN THE SET, and the look they are of stays its look: the next one tries again.
+//
+// Mutation: renew the set all the same.
+func TestBlocksThatCantBeSetAsideStay(t *testing.T) {
+	t.Parallel()
+	m, own, storeDir, msgs := wholeSince(t, nil)
+	next := noon.Add(lookEvery)
+	inTheWay := filepath.Join(storeDir, AsideDir)
+	if err := errors.Join(os.Remove(filepath.Join(msgs, "1.blk")), os.WriteFile(inTheWay, nil, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	looks(t, m, own, ledBy("c", "", next.Add(-time.Second)), next)
+	if of, _ := m.w.wholes.sets.Of("S"); !of.At.Equal(noon) || !slices.Contains(inside(t, m.w.wholes.sets.Blocks("S")), "1.blk") {
+		t.Errorf("with nowhere to set it aside the set has %q as of %s, want the dropped block still, of noon", inside(t, m.w.wholes.sets.Blocks("S")), of.At)
+	}
+	if err := os.Remove(inTheWay); err != nil {
+		t.Fatal(err)
+	}
+	looks(t, m, own, nil, next.Add(relookEvery))
+	if aside, err := setAsideIn(storeDir, never, next); err != nil || len(aside) != 1 {
+		t.Errorf("once there is a place, set aside are %+v (%v), want the block", aside, err)
+	}
+}
+
+// A STREAM OF ONE COPY GETS NO SET: nobody can cut it down to a shorter one, and the files would only take room.
+//
+// Mutation: make one of every whole copy.
+func TestAStreamOfOneCopyGetsNoSet(t *testing.T) {
+	t.Parallel()
+	storeDir, _ := blocksOf(t, "S", map[string]string{"1.blk": "one"})
+	r := recordOf("a")
+	own := map[string]streamCopy{"S": with(leader(held("a", 200, 1, 200)), func(c *streamCopy) { c.members, c.copies = ids("a"), 1 })}
+	r.look(own, nil, noon)
+	m := menderOf(r, storeDir)
+	m.ends = before(200)
+	m.w.LeaveFree(func() (int64, error) { return 0, nil })
+	looks(t, m, own, nil, noon, noon.Add(lookEvery), noon.Add(2*lookEvery))
+	if m.w.wholes.at["S"].IsZero() {
+		t.Fatal("premise: the stream's one copy isn't seen whole")
+	}
+	if got := m.w.wholes.sets.Streams(); len(got) > 0 {
+		t.Errorf("there are sets of %q, want none", got)
 	}
 }

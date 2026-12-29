@@ -189,6 +189,7 @@ func (m *mender) mend(ctx context.Context, now time.Time) {
 	}
 	if err != nil {
 		m.halts(nil, now) // What the others say of a stream still holds.
+		m.looksAtNone(now)
 		return
 	}
 	m.ends.next()
@@ -223,7 +224,11 @@ func (m *mender) tidies(ctx context.Context, now time.Time) {
 	}
 	now = m.hears(ctx, m.filling() != "", now)
 	own, err := m.w.ownCopies()
-	if err != nil || ctx.Err() != nil {
+	if ctx.Err() != nil {
+		return
+	}
+	if err != nil {
+		m.looksAtNone(now)
 		return
 	}
 	m.ends.next()
@@ -1029,7 +1034,6 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		log.Warn("stream_blocks_unread", "error", err, "detail", "what is set aside on this member can't be read or cleaned up; tried again in a few seconds")
 	}
 	out, untold, filling := map[string][]*aside{}, map[string][]*aside{}, map[string]Short{}
-	gaveUp, bytes := 0, int64(0)
 	for _, a := range all {
 		into := out
 		if a.Outcome == outcomeUntold {
@@ -1053,15 +1057,10 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 		if a.Outcome == outcomeOpen && !a.used {
 			filling[a.Stream] = a.short()
 		}
-		noRoom := a.Outcome == outcomeUntold && m.w.wholes.tight
-		if a.look(state, now) || noRoom {
+		if a.look(state, now) {
 			if removeErr := a.remove(); removeErr != nil {
 				log.Warn("stream_blocks_unread", "error", removeErr)
 				into[a.Stream] = append(into[a.Stream], a)
-				continue
-			}
-			if noRoom {
-				gaveUp, bytes = gaveUp+1, bytes+a.Bytes
 				continue
 			}
 			log.Info("stream_blocks_removed", "stream", a.Stream, "dir", a.dir, "bytes", a.Bytes,
@@ -1086,7 +1085,6 @@ func (m *mender) keep(ctx context.Context, own map[string]streamCopy, now time.T
 	m.w.record.settle(own, now)
 	m.w.mu.Unlock()
 	m.w.remember()
-	m.givenUp(gaveUp, bytes)
 	m.untold, m.keeping = untold, len(out)+len(untold) > 0
 	if len(out) > 0 && now.Sub(m.warned) >= awayFor {
 		if free, freeErr := machine.FreeBytes(m.w.storeDir); freeErr == nil && free < roomLeft {

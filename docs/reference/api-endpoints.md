@@ -6161,9 +6161,9 @@ node's embedded broker keeps, and each is absent when there is nothing to say.
 `set_aside` lists the old blocks of copies that were [made
 anew](../guides/deployment.md#the-old-blocks): `stream`, `dir` and `kept_until`,
 the earliest they are removed. `last_whole` is one sum of what the node keeps of
-[the last whole copies](../guides/deployment.md#the-last-whole-copies) and the
-broker no longer has: of how many `streams`, how many `bytes`, in which `dirs`,
-of how many streams some was `given_up` for want of room, and, where some was set
+[the last whole copies](../guides/deployment.md#the-last-whole-copies) beside the
+broker's own files: of how many `streams`, how many `bytes`, in which `dirs`, how
+many streams' files were `given_up` for want of room, and, where some was set
 aside, `kept_until`, the earliest that the last of it goes. `uncompared` lists, on a node whose broker last
 started after a crash, each stream of which nobody could tell for ten minutes
 whether its copy there is whole: its `stream`, the member it was to be held `beside`, `since` when, and `why`.

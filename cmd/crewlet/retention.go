@@ -108,7 +108,7 @@ type retentionReport struct {
 	SetAside   []statelog.SetAsideReport   `json:"set_aside"`
 	Uncompared []statelog.UncomparedReport `json:"uncompared"`
 
-	// LastWhole is the blocks that the node keeps of copies as they were when all were last whole.
+	// LastWhole is the files that the node keeps of copies as they were when all were last whole.
 	LastWhole *statelog.LastWholeReport `json:"last_whole"`
 }
 

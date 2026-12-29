@@ -14,15 +14,22 @@
 //
 // `last-whole/<stream>/msgs` in the member's store directory has a hard link to every block, made
 // at a look that found all copies whole, and one note says for all streams when that was, who led and
-// what this member's copy held ([Copy]). A link takes no room while the server has the block too: it
-// appends to the last one alone, and what it compacts it writes to a new file. While a copy is short,
-// or a member away, a set stays as it is, and grows to one more copy of the stream at most.
+// what this member's copy held ([Copy]). A link takes no room while the server has the block too, and what
+// the server compacts it writes to a new file. While a copy is short, or a member away, a set stays as
+// it is, and grows to one more copy of the stream at most.
+//
+// A SET HOLDS WHAT THE COPY HELD AT THAT LOOK, and no byte more. The server goes on writing the last
+// block, and not messages alone: what a short leader has it remove it notes there, in 30 bytes each, and
+// whoever reads the block later removes that too. Measured with 300 letters in the kept files: 5 were
+// read once 295 such records stood behind them. So once a set is no longer renewed its last block is no
+// link any more, but a copy that ends where the block ended at the look ([Sets.Settle]).
 //
 // THE SERVER CUTS A BLOCK IN PLACE ONLY BEFORE IT PLAYS ITS RAFT LOG AGAIN, and the name shows the
 // same file. It does so where the log holds entries after its last snapshot (read in nats-server
 // 2.15.4, prepareStreamRecovery). Measured with 8 streams: none of 216 files was cut in seven clean
 // stops, and 8 of 216 after seven kills. So a start replaces the names of what was written since that
-// snapshot by copies, before the server opens the store ([BeforeStart]).
+// snapshot by copies, and that of the last block always, before the server opens the store
+// ([BeforeStart]).
 //
 // # When a name goes
 //
@@ -30,14 +37,23 @@
 // BLOCK HELD MAY BE GONE FROM ALL OF THEM BY THEN, so whoever renews a set asks for the names that this
 // is so for ([Sets.Gone]) and judges why, or keeps them elsewhere first (internal/shortcopy).
 //
-// AND BEFORE THE VOLUME IS FULL: such names are given up first of all that takes room there
-// ([Sets.GiveUp]).
+// # What it costs
+//
+// A NAME COSTS THE SIZE OF ITS BLOCK FROM THE MOMENT IT IS MADE: the server may drop the block at any
+// time and write as much anew, as where a leader sends it a snapshot, and the drop gives no room then.
+// What keeps data may never be why a node stops. So the volume always has to have free what others need
+// there and what all the sets may still take ([Room]), and where it hasn't, whole sets go, the one that
+// names most first ([Sets.GiveWay]): half a stream's blocks help nobody, and what is small and has no
+// backup of its own, the mailboxes and the buckets, stays longest. Calculated, not measured: where a
+// quarter of the volume is others' or has to stay free, every set stays until the streams take 37 % of
+// it, half of what is left to them, and that is so too once a stream was turned over.
 //
 // # What it doesn't cover
 //
 // What was written after the last such look, a volume that is lost whole, and data gone bad inside a
 // file, which both names show. A server that sets a stream up anew while it runs can cut the last
-// block too. A copy of the store made without its hard links has the blocks twice.
+// block too. A copy of the store made without its hard links has the blocks twice. While a backup is
+// written the volume still has to have room for a whole further one, so sets can go sooner than need be.
 package lastwhole
 
 import (
@@ -48,6 +64,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -76,20 +93,30 @@ type Copy struct {
 	// others.
 	Group   string    `json:"group"`
 	Created time.Time `json:"created"`
-	// At is when the look was. Leader led the stream then, by its raft peer id, since Led.
+	// At is when the look was. Leader led the stream then, by its raft peer id, on the start of its server that has the id
+	// Server, and Led is what that one's clock said as it was elected.
 	At     time.Time `json:"at"`
 	Leader string    `json:"leader"`
+	Server string    `json:"server"`
 	Led    time.Time `json:"led"`
 	// Messages is how many it held, from the sequence First to Last.
 	Messages uint64 `json:"messages"`
 	First    uint64 `json:"first"`
 	Last     uint64 `json:"last"`
 	// Block is the last block, the one that the server goes on writing, and Length how long it was: what
-	// lies behind that was written later.
+	// lies behind that was written later. Bytes is the size of all blocks.
 	Block  string `json:"block"`
 	Length int64  `json:"length"`
-	// Lacks is whether blocks of it were given up for want of room ([Sets.GiveUp]).
+	Bytes  int64  `json:"bytes"`
+	// Lacks is whether the blocks were given up for want of room ([Sets.GiveUp]).
 	Lacks bool `json:"lacks,omitempty"`
+}
+
+// SameLead is whether whoever led the stream at c still led it at later, without an end in between. NO CLOCK IS ASKED HOW
+// LONG IT WAS, neither this member's nor the leader's: either may have been set meanwhile. A server notes the moment that it is
+// elected once, so the same start of it naming the same moment is the same lead.
+func (c Copy) SameLead(later Copy) bool {
+	return c.Leader == later.Leader && c.Server == later.Server && !c.Led.IsZero() && c.Led.Equal(later.Led)
 }
 
 // Sets is the sets of one member. It is not safe for concurrent use.
@@ -228,7 +255,8 @@ func sameBytes(a, b io.Reader) (bool, error) {
 }
 
 // Renew makes stream's set that of c, a copy whose blocks the server has in live: each of them gets a
-// name, and those in gone go. A BLOCK THAT WENT SINCE keeps its name until somebody asked for it too.
+// name, and those in gone go. A BLOCK THAT WENT SINCE keeps its name until somebody asked for it too, and A
+// COPY'S NAME IS NEVER MISSING: that of the server's own block is made beside it and renamed over it.
 // [Sets.Note] says all this on the disk.
 func (s *Sets) Renew(stream string, c Copy, live string, gone Gone) error {
 	to, added := s.Blocks(stream), false
@@ -237,16 +265,18 @@ func (s *Sets) Renew(stream string, c Copy, live string, gone Gone) error {
 		err = os.MkdirAll(to, 0o700)
 	}
 	if err == nil {
-		err = removeAll(to, slices.Concat(gone.Names, gone.again))
+		added, err = linkAgain(gone.again, live, to)
 	}
 	if err == nil {
-		added, err = linkAll(names, live, to)
+		err = removeAll(to, gone.Names)
 	}
 	if err == nil {
-		is, unread := os.Stat(filepath.Join(to, last))
-		if unread == nil && last != "" {
-			c.Block, c.Length = last, is.Size()
-		}
+		var more bool
+		more, err = linkAll(names, live, to)
+		added = added || more
+	}
+	if err == nil {
+		c.Block, c.Length, c.Bytes, err = ends(to, last)
 	}
 	if _, kept := s.of[stream]; err == nil && (added || !kept) {
 		err = errors.Join(hostbox.SyncDir(to), hostbox.SyncDir(filepath.Dir(to)), hostbox.SyncDir(s.dir))
@@ -256,6 +286,123 @@ func (s *Sets) Renew(stream string, c Copy, live string, gone Gone) error {
 	}
 	s.of[stream], s.noted = c, false
 	return nil
+}
+
+// ends is how long last is, the last block of dir, and how large all of them are. Of no name where the server removed it.
+func ends(dir, last string) (block string, length, all int64, err error) {
+	sizes, err := sizesIn(dir)
+	for _, size := range sizes {
+		all += size.Size()
+	}
+	if is, has := sizes[last]; has {
+		block, length = last, is.Size()
+	}
+	return block, length, all, err
+}
+
+// sizesIn is the block files of dir by name, none where that isn't there. One that goes meanwhile is left out.
+func sizesIn(dir string) (map[string]fs.FileInfo, error) {
+	names, _, err := BlocksIn(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	out := map[string]fs.FileInfo{}
+	for _, name := range names {
+		is, unread := os.Stat(filepath.Join(dir, name))
+		switch {
+		case unread == nil:
+			out[name] = is
+		case !errors.Is(unread, fs.ErrNotExist):
+			return nil, unread
+		}
+	}
+	return out, err
+}
+
+// Settle ends stream's set at what the copy held at the look that renewed it last: its last block becomes a file of its
+// own, no longer than it was then, and one that the server began later goes. It answers how much it copied, 0 where all
+// that is so already. live is the server's own directory of the blocks.
+//
+// WHERE NOBODY NOTED how long the last block was, it is copied as it is.
+func (s *Sets) Settle(stream, live string) (copied int64, err error) {
+	c, dir := s.of[stream], s.Blocks(stream)
+	names, last, err := BlocksIn(dir)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && last == "" {
+		return 0, nil
+	}
+	if c.Block == "" {
+		c.Block, c.Length = last, math.MaxInt64
+	}
+	var later []string
+	for _, name := range names {
+		if number(name) > number(c.Block) {
+			later = append(later, name)
+		}
+	}
+	if err == nil {
+		err = removeAll(dir, later)
+	}
+	if err == nil && slices.Contains(names, c.Block) {
+		copied, err = ownBlock(filepath.Join(dir, c.Block), filepath.Join(live, c.Block), c.Length)
+	}
+	if err == nil && copied > 0 {
+		err = hostbox.SyncDir(dir)
+	}
+	if err != nil {
+		return copied, fmt.Errorf("lastwhole: copy the last block of stream %s: %w", stream, err)
+	}
+	return copied, nil
+}
+
+// ownBlock replaces the kept name at by a copy that is no longer than length, unless it is no longer and the server
+// writes another file at live, or none.
+func ownBlock(at, live string, length int64) (copied int64, err error) {
+	held, err := os.Stat(at)
+	if err != nil {
+		return 0, err
+	}
+	is, err := os.Stat(live)
+	own := errors.Is(err, fs.ErrNotExist)
+	if err != nil && !own {
+		return 0, err
+	}
+	if held.Size() <= length && (own || !os.SameFile(is, held)) {
+		return 0, nil
+	}
+	length = min(length, held.Size())
+	if err = os.RemoveAll(at + unfinished); err == nil {
+		err = copyBlock(at, at+unfinished, length)
+	}
+	if err == nil {
+		err = os.Rename(at+unfinished, at)
+	}
+	if err != nil {
+		return 0, errors.Join(err, os.RemoveAll(at+unfinished))
+	}
+	return length, nil
+}
+
+// linkAgain gives each of names, which are copies in to, the block of that name in live instead, and is whether any got it. One
+// that the server removes meanwhile stays a copy.
+func linkAgain(names []string, live, to string) (added bool, err error) {
+	for _, name := range names {
+		at := filepath.Join(to, name)
+		if err = os.RemoveAll(at + unfinished); err != nil {
+			return added, err
+		}
+		err = os.Link(filepath.Join(live, name), at+unfinished)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err == nil {
+			err = os.Rename(at+unfinished, at)
+		}
+		if err != nil {
+			return added, err
+		}
+		added = true
+	}
+	return added, nil
 }
 
 // linkAll gives each block of names in live its name in to, but one that has it, and is whether any
@@ -289,14 +436,16 @@ func (s *Sets) Regroup(stream, group string) {
 	}
 }
 
-// GiveUp removes the names in gone from stream's set, which lacks them until it is renewed
-// ([Copy.Lacks]).
-func (s *Sets) GiveUp(stream string, gone Gone) error {
-	if err := removeAll(s.Blocks(stream), gone.Names); err != nil {
-		return fmt.Errorf("lastwhole: give up blocks of stream %s: %w", stream, err)
+// GiveUp removes all blocks of stream's set, which lacks them until it is renewed ([Copy.Lacks]). c is what it is to be of
+// where there is none yet.
+func (s *Sets) GiveUp(stream string, c Copy) error {
+	if err := os.RemoveAll(s.Blocks(stream)); err != nil {
+		return fmt.Errorf("lastwhole: give up the blocks of stream %s: %w", stream, err)
 	}
-	c := s.of[stream]
-	c.Lacks = true
+	if was, kept := s.of[stream]; kept {
+		c = was
+	}
+	c.Lacks, c.Block, c.Length, c.Bytes = true, "", 0, 0
 	s.of[stream], s.noted = c, false
 	return nil
 }
@@ -325,6 +474,9 @@ func (s *Sets) Note() error {
 	}
 	body, err := json.Marshal(s.of)
 	if err == nil {
+		err = os.MkdirAll(s.dir, 0o700) // Every set may have been given up before it had a block.
+	}
+	if err == nil {
 		err = hostbox.ReplaceFile(filepath.Join(s.dir, noteFile), bytes.NewReader(body))
 	}
 	if err != nil {
@@ -343,21 +495,33 @@ func BlocksIn(dir string) (names []string, last string, err error) {
 	}
 	highest := uint64(0)
 	for _, e := range entries {
-		number, isBlock := strings.CutSuffix(e.Name(), blockSuffix)
-		n, err := strconv.ParseUint(number, 10, 64)
-		if !isBlock || err != nil {
+		n := number(e.Name())
+		if n == 0 {
 			continue
 		}
 		names = append(names, e.Name())
-		if last == "" || n > highest {
+		if n > highest {
 			highest, last = n, e.Name()
 		}
 	}
 	return names, last, nil
 }
 
+// number is that of the block called name, 0 where no block is called so.
+func number(name string) uint64 {
+	digits, isBlock := strings.CutSuffix(name, blockSuffix)
+	n, err := strconv.ParseUint(digits, 10, 64)
+	if !isBlock || err != nil {
+		return 0
+	}
+	return n
+}
+
 // CopyBlock makes to a copy of the block from, which has to be new.
-func CopyBlock(from, to string) (err error) {
+func CopyBlock(from, to string) error { return copyBlock(from, to, math.MaxInt64) }
+
+// copyBlock copies no more than the first length bytes.
+func copyBlock(from, to string, length int64) (err error) {
 	in, err := os.Open(from) //nolint:gosec // the node's own store directory
 	if err != nil {
 		return err
@@ -368,7 +532,7 @@ func CopyBlock(from, to string) (err error) {
 		return err
 	}
 	defer func() { err = errors.Join(err, out.Close()) }()
-	if _, err = io.Copy(out, in); err != nil {
+	if _, err = io.Copy(out, io.LimitReader(in, length)); err != nil {
 		return err
 	}
 	return out.Sync()

@@ -79,8 +79,8 @@ func (e *Engine) limitLastWholeCopies() {
 
 // brokerVolumeNeeds is how much of the volume under stream.store_dir has to be free for the others that write there:
 // what `volume_low` ends at or a new box wants, and where this node's scheduled backups go there too, the next one. BY
-// THE FIGURES THOSE GO BY, and by what the last one was refused for, so none of them ever lacks what blocks take that
-// the broker has done with.
+// THE FIGURES THOSE GO BY, and by what the last one was refused for, so none of them ever lacks what is
+// kept of whole copies.
 func (e *Engine) brokerVolumeNeeds() (int64, error) {
 	dir := e.boot.Stream.StoreDir
 	if schedule := e.ownBackups.Load(); schedule != nil {

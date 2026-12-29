@@ -81,14 +81,14 @@ type Report struct {
 	SetAside   []SetAsideReport   `json:"set_aside,omitempty"`
 	Uncompared []UncomparedReport `json:"uncompared,omitempty"`
 
-	// LastWhole is the blocks that broker keeps of copies as they were when all were last whole. Absent
-	// while it has every one of them itself.
+	// LastWhole is the files that broker keeps of copies as they were when all were last whole. Absent
+	// while every one of them is its own.
 	LastWhole *LastWholeReport `json:"last_whole,omitempty"`
 }
 
-// LastWholeReport is blocks that the broker no longer has, all of them in one sum: of how many streams, how much
-// room they take and where they are. KeptUntil is the earliest the last of those set aside is removed, absent where
-// none is, and GivenUp of how many streams some went for want of room.
+// LastWholeReport is files that are kept beside the broker's own, blocks that it dropped and copies, all of them in
+// one sum: of how many streams, how much room they take and where they are. KeptUntil is the earliest the last of
+// those set aside is removed, absent where none is, and GivenUp of how many streams nothing is kept for want of room.
 type LastWholeReport struct {
 	Streams   int        `json:"streams"`
 	Bytes     int64      `json:"bytes"`

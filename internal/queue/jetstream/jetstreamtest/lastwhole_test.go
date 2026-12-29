@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/nats-io/nats.go/jetstream"
 
 	js "github.com/crewlet/crewlet/internal/queue/jetstream"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/brokertest"
@@ -89,9 +92,7 @@ func TestWhatAWholeCopyHeldOutlastsTheShortOnes(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range 100 { // More than 8 MiB, past which their logs no longer hold what the one away missed.
-		body := make([]byte, 100<<10)
-		_, _ = rand.Read(body) // Nothing that a log could keep in less.
-		if _, err := kv.Put(t.Context(), fmt.Sprint("busy", i%30), body); err != nil {
+		if _, err := kv.Put(t.Context(), fmt.Sprint("busy", i%30), incompressible(100<<10)); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -116,19 +117,163 @@ func TestWhatAWholeCopyHeldOutlastsTheShortOnes(t *testing.T) {
 	}
 }
 
-// A START COPIES WHAT ITS SERVER MAY CUT, and only then: a member that stopped with nothing in its raft log goes on with
-// the very files, and one that crashed keeps what the last of them had, also when it crashes again.
+// WHAT WAS KEPT IS READ AS THE GUIDE SAYS, with a server of its own, and that finds every letter the whole copy held as its member
+// went away. The short ones' readers are handed those that they have, and as the member is back its server removes them all: it
+// notes that at the end of the last block, which was kept under a second name, and a server that reads the note removes them too.
 //
 // NOT PARALLEL, as the case above.
 //
-// Mutation: look for the raft log elsewhere, or call one with entries empty; or copy after every stop.
+// Mutation: leave the last block a link to what the server goes on writing; or copy it as long as it got.
+func TestLettersAreReadFromWhatWasKept(t *testing.T) {
+	const mail, whole, letters = "MAIL", 0, 200
+	for name, goes := range map[string]struct {
+		lost int // Which block the short ones lack: the first, or one in the middle.
+		away func(t *testing.T, c *Cluster)
+		back func(t *testing.T, c *Cluster)
+	}{
+		"stopped": {lost: 2, away: func(_ *testing.T, c *Cluster) { c.StopMember(whole) }, back: func(t *testing.T, c *Cluster) { c.restartServer(t, whole) }},
+		"crashed": {lost: 1, away: func(t *testing.T, c *Cluster) { crashes(t, c, whole) }, back: func(t *testing.T, c *Cluster) { c.restartServer(t, whole) }},
+		"cut off": {lost: 1, away: func(t *testing.T, c *Cluster) { c.Partition(t, whole) }, back: func(t *testing.T, c *Cluster) { c.Heal(t, whole) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := StartPartitionableCluster(t, 3, js.Config{SyncAlways: true})
+			_, api := memberAPI(t, c, whole)
+			mailboxOf(t, api, mail, []string{"r1", "r2"}, letters)
+			dir, store := lastWholeOf(t, c, whole, mail), c.Configs[whole].StoreDir
+			for _, short := range []int{2, 1} {
+				restartLosing(t, c, api, short, goes.lost, func(stream string) {
+					brokertest.LoseBlock(t, c.Configs[short].StoreDir, stream, goes.lost)
+				}, mail)
+			}
+			if got := sequencesIn(t, mail, dir); len(got) != letters {
+				t.Fatalf("premise: before anything is lost the set reads as %d letters, want %d", len(got), letters)
+			}
+			goes.away(t, c)
+			_, left := memberAPI(t, c, 1)
+			theirs, gone := 0, c.Configs[whole].ServerName
+			eventually(t, time.Minute, "the short ones to lead the mailbox", func() bool {
+				s, err := left.Stream(t.Context(), mail)
+				if err != nil {
+					return false
+				}
+				theirs = int(s.CachedInfo().State.Msgs)
+				return s.CachedInfo().Cluster.Leader != "" && s.CachedInfo().Cluster.Leader != gone
+			})
+			for _, reader := range []string{"r1", "r2"} {
+				eventually(t, time.Minute, "the short ones to lead reader "+reader, func() bool {
+					r, err := left.Consumer(t.Context(), mail, reader)
+					return err == nil && r.CachedInfo().Cluster.Leader != "" && r.CachedInfo().Cluster.Leader != gone
+				})
+			}
+			if theirs == 0 || theirs == letters {
+				t.Fatalf("premise: the short copies hold %d letters of %d", theirs, letters)
+			}
+			for _, reader := range []string{"r1", "r2"} {
+				lettersFor(t, left, mail, reader, map[uint64]bool{}, theirs)
+			}
+			for range 200 { // More than 8 MiB, past which their logs no longer hold what the one away missed.
+				if _, err := left.Publish(t.Context(), mail+".letter", incompressible(64<<10)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			goes.back(t, c)
+			settle(t, c, left, whole, mail)
+			says := c.Client(t, whole)
+			eventually(t, 5*time.Minute, "every copy to be taken for whole, and the report to tell of what was set aside", func() bool {
+				return !says.LastWholeCopies().Goes.IsZero()
+			})
+			aside, err := filepath.Glob(filepath.Join(store, shortcopy.AsideDir, mail, "*"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			read := map[uint64]bool{}
+			for _, kept := range append([]string{dir}, aside...) {
+				maps.Copy(read, sequencesIn(t, mail, kept))
+			}
+			for seq := range uint64(letters) {
+				if !read[seq+1] {
+					t.Fatalf("of the letters that only this member had, number %d can't be read from %q, which show %d", seq+1, aside, len(read))
+				}
+			}
+		})
+	}
+}
+
+// incompressible is a body that a raft log can't keep in less.
+func incompressible(bytes int) []byte {
+	body := make([]byte, bytes)
+	_, _ = rand.Read(body)
+	return body
+}
+
+// crashes stops a member as a kill does, whose store is what was on the disk just before.
+func crashes(t *testing.T, c *Cluster, member int) {
+	t.Helper()
+	store := c.Configs[member].StoreDir
+	left := store + ".crashed"
+	storeAsItStands(t, store, left)
+	c.StopMember(member)
+	if err := errors.Join(os.RemoveAll(store), os.Rename(left, store)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// sequencesIn is what a server of its own reads from the blocks of stream that dir keeps, by number, as the guide has it done.
+func sequencesIn(t *testing.T, stream, dir string) map[uint64]bool {
+	t.Helper()
+	store := t.TempDir()
+	plain, api := plainServer(t, store)
+	if _, err := api.CreateStream(t.Context(), jetstream.StreamConfig{Name: stream, Subjects: []string{stream + ".>"}}); err != nil {
+		t.Fatal(err)
+	}
+	plain.Shutdown()
+	plain.WaitForShutdown()
+	msgs := filepath.Join(store, "jetstream", "$G", "streams", stream, lastwhole.BlocksDir)
+	if err := os.RemoveAll(msgs); err != nil {
+		t.Fatal(err)
+	}
+	copied(t, filepath.Join(dir, lastwhole.BlocksDir), msgs)
+	_, api = plainServer(t, store)
+	s, err := api.Stream(t.Context(), stream)
+	if err != nil {
+		t.Fatalf("open what %s keeps: %v", dir, err)
+	}
+	out := map[uint64]bool{}
+	for seq := s.CachedInfo().State.FirstSeq; seq <= s.CachedInfo().State.LastSeq; seq++ {
+		if _, err := s.GetMsg(t.Context(), seq); err == nil {
+			out[seq] = true
+		} else if !errors.Is(err, jetstream.ErrMsgNotFound) {
+			t.Fatal(err)
+		}
+	}
+	return out
+}
+
+// A START COPIES WHAT ITS SERVER GOES ON WRITING, the last block, and what it may cut where that is so: of a member that stopped with
+// nothing in its raft log the others stay the very files, and one that crashed keeps what they had, also when it crashes again.
+//
+// NOT PARALLEL, as the case above.
+//
+// Mutation: copy nothing at a start; or copy again what is a copy already.
 func TestAMemberKeepsItsLastWholeCopyThroughACrash(t *testing.T) {
 	const bucket, stream, back = "crashing_claims", "KV_crashing_claims", 1
 	c := StartCluster(t, 3, js.Config{SyncAlways: true})
 	_, api := memberAPI(t, c, 0)
 	kv := bucketOfClaims(t, api, bucket, 50)
 	dir := lastWholeOf(t, c, back, stream)
-	store := c.Configs[back].StoreDir
+	live := filepath.Join(c.Configs[back].StoreDir, "jetstream", "$G", "streams", stream, lastwhole.BlocksDir)
+	// linked is whether every block that is kept is the server's own file.
+	linked := func() bool {
+		held := blocksUnder(t, dir)
+		for name := range held {
+			is, errKept := os.Stat(filepath.Join(dir, lastwhole.BlocksDir, name))
+			own, errOwn := os.Stat(filepath.Join(live, name))
+			if errKept != nil || errOwn != nil || !os.SameFile(is, own) {
+				return false
+			}
+		}
+		return len(held) > 0
+	}
 	// starts starts the member, and is how many names are of another file since.
 	starts := func() (copied int) {
 		t.Helper()
@@ -149,10 +294,11 @@ func TestAMemberKeepsItsLastWholeCopyThroughACrash(t *testing.T) {
 		return copied
 	}
 	stopEmptied(t, c, api, back, stream)
-	if n := starts(); n > 0 {
-		t.Errorf("after a clean stop %d blocks are copied, want none", n)
+	if n := starts(); n > 1 { // None, where the set was renewed since.
+		t.Errorf("after a clean stop %d blocks are copied, want the last one alone", n)
 	}
 	settle(t, c, api, back, stream)
+	eventually(t, 3*time.Minute, "the kept blocks to be names again, as every copy is whole", linked)
 	c.StopMember(0) // From here on no look finds every copy, and none renews the names.
 	held := blocksUnder(t, dir)
 	_, api = memberAPI(t, c, back)
@@ -167,13 +313,9 @@ func TestAMemberKeepsItsLastWholeCopyThroughACrash(t *testing.T) {
 			return err == nil
 		})
 		settle(t, c, api, back, stream)
-		left := store + ".crashed"
-		storeAsItStands(t, store, left)
-		c.StopMember(back)
-		if err := errors.Join(os.RemoveAll(store), os.Rename(left, store)); err != nil {
-			t.Fatal(err)
-		}
-		if n := starts(); (n > 0) != (crash == 0) {
+		names := linked()
+		crashes(t, c, back)
+		if n := starts(); names && n == 0 || crash > 0 && n > 0 {
 			t.Errorf("crash %d has %d blocks copied, want the last ones by the first, and none by the next", crash+1, n)
 		}
 		beginsAlike(t, "after a crash", held, blocksUnder(t, dir))
