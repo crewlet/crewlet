@@ -879,8 +879,9 @@ func (t *arriving) perDay() (email.Room, error) {
 	if !isOutsider || !together {
 		return roomy, nil
 	}
-	most, capped := fromUnknownDomain, true
+	most = fromUnknownDomain
 	if !t.isNew {
+		var capped bool
 		if most, capped, err = t.fromDomain(); err != nil || !capped {
 			return roomy, err
 		}
