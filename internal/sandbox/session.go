@@ -3873,8 +3873,8 @@ func (c *Coordinator) recordCapture(ctx context.Context, run PendingRun, stamp S
 }
 
 // heldNow is what run's turn holds of its agent's emails by its row as it stands NOW, never by the
-// copy that run is: a tool says it there before it hands any over, so a row read after the pack, or
-// after the log of its calls, says of all that is in it. Where the row can't be read, or is gone, it
+// copy that run is: a tool says it there before it hands any over, so a row read after the box, the
+// pack or the log of its calls says of all that is in it. Where the row can't be read, or is gone, it
 // is what the copy says: a row that is gone was ended with the last that it said, and the log takes no
 // capture of a turn past its end.
 func (c *Coordinator) heldNow(ctx context.Context, run PendingRun) (executorkeep.EmailHeld, error) {

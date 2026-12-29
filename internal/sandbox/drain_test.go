@@ -107,13 +107,13 @@ func answersAnEmail(t *testing.T, rig *coordRig, run PendingRun, call BridgeCall
 // settles the turn's outcome by what the call committed — here a work item. The
 // update goes through the store, so nothing of the bridge's own memory is read.
 //
-// AND IT READS THE ROW AGAIN, where the call has said meanwhile that it hands out an
-// email: by the claim's copy, the collected launch and the turn that gets the email's
-// words would say that they hold none.
+// AND THE ROW IS READ AGAIN AFTER IT, where the call has said meanwhile that it hands
+// out an email: by the claim's copy, the collected launch and the turn that gets the
+// email's words would say that they hold none.
 //
 // Mutation: read the log without waiting (collection-reads-without-the-drain),
 // and the resume reads the call as still in flight, its commit in no outcome. Or go
-// by the claim's copy.
+// by the claim's copy, in the launch's record or in the resume.
 func TestEveryCollectionWaitsForACallInFlightBeforeItReadsTheLog(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -182,11 +182,12 @@ func TestEveryCollectionWaitsForACallInFlightBeforeItReadsTheLog(t *testing.T) {
 	}
 }
 
-// A COLLECTION THAT CANNOT READ WHAT ITS RUN HOLDS OF EMAILS IS ASKED AGAIN, and resumes nothing meanwhile: the turn
-// would say that it holds none. The store's silence is no failure of the box's, so it counts towards no giving up.
+// WHERE NOBODY CAN TELL WHAT A RUN HOLDS OF EMAILS, its launch's record, which goes out once, says that it holds
+// some, and its turn waits until somebody can: it would say that it holds none. The store's silence is no failure of
+// the run's, so it counts towards no giving up.
 //
-// Mutation: go on by the claim's copy where the row can't be read.
-func TestACollectionThatCannotReadWhatItsRunHoldsIsAskedAgain(t *testing.T) {
+// Mutation: go by the claim's copy where the row can't be read, in the launch's record or in the resume, or count it.
+func TestARunWhoseRowIsUnreadHoldsSomeAndWaits(t *testing.T) {
 	t.Parallel()
 	for name, over := range map[string]func(t *testing.T, rig *coordRig){
 		"a completion": func(_ *testing.T, rig *coordRig) { rig.runner.Finish(Result{Success: true, Text: "read it"}) },
@@ -202,19 +203,23 @@ func TestACollectionThatCannotReadWhatItsRunHoldsIsAskedAgain(t *testing.T) {
 			rig := newCoordRig(t)
 			rig.launch("t1")
 			rig.coordinator.countRun("swe", StatusRunning)
+			rig.coordinator.nodesFailure = func(_ context.Context, err error) bool { return errors.Is(err, ErrStoreSilent) }
 			over(t, rig)
 			store := &refusingStore{inner: rig.coordinator.pending, refuse: []string{"Get"}}
 			rig.coordinator.pending = store
-			payload, ev := rig.completion("t1")
-			if err := rig.coordinator.OnCompleted(t.Context(), payload, ev); !errors.Is(err, ErrStoreSilent) {
-				t.Errorf("OnCompleted = %v, want the store's silence, for the broker's retry", err)
+			spentByAFailedResume(t, rig.deliver(t))
+			if run := rig.get("t1"); run.Launch.ResumeFailures != 0 || len(rig.resumer.calls()) != 0 {
+				t.Errorf("the run counts %d failed resumes and was resumed %d times, want neither",
+					run.Launch.ResumeFailures, len(rig.resumer.calls()))
 			}
-			if run := rig.get("t1"); run.Launch.CollectFailures != 0 || len(rig.resumer.calls()) != 0 {
-				t.Errorf("the run counts %d failed collections and was resumed %d times, want neither",
-					run.Launch.CollectFailures, len(rig.resumer.calls()))
+			if got := collectedOf(t, rig, "t1").Emails; got != executorkeep.EmailOfMany {
+				t.Errorf("the collected launch says that it holds %q of emails, want %q", got, executorkeep.EmailOfMany)
 			}
 			store.refuses()
-			rig.resumedOnce()
+			rig.pastItsWait()
+			if got := rig.resumedOnce().Run.EmailsHeld(); got != executorkeep.EmailNone {
+				t.Errorf("the turn goes on and says that it holds %q of emails, want what its row says", got)
+			}
 		})
 	}
 }
