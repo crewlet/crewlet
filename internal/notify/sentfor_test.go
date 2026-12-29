@@ -22,10 +22,14 @@ import (
 // THAT NAMES NOBODY is the woken agent's own work with words that can't be told, a name without an account being
 // nobody; an account that nobody here holds is a stranger's, which no carrier may say otherwise.
 //
-// Mutations, each red: ask of the seat that is woken; ask up to the instant the notice arrives, by the two minutes
-// before that, or of a comment from the start; leave a notice unsaid where it can't be told, an own act's or one that
-// names nobody, or an own act's untold where its run is gone; take a stranger's account for nobody; look up the
-// sender alone, or beside an actor that is a person's or that nobody here holds.
+// A COMMENT WAS WRITTEN BY THE APP'S INSTANT, and so was what an agent's own act came to: any other event may have come
+// after it, up to its arrival.
+//
+// Mutations, each red: ask of the seat that is woken; ask of a comment or an own act up to the notice's arrival, of a
+// ticket up to the instant alone, by the two minutes before the arrival, or of a comment from the start; leave a notice
+// unsaid where it can't be told, an own act's or one that names nobody, or an own act's untold where its run is gone;
+// take a stranger's account for nobody; look up the sender alone, or beside an actor that is a person's or that nobody
+// here holds.
 func TestAVendorsNoticeSaysWhoseWordsItsAgentWorkedWith(t *testing.T) {
 	t.Parallel()
 	const theirs, late = "email:7d9f3b52-1111-4222-8333-444455556666", 76 * time.Hour
@@ -38,6 +42,7 @@ func TestAVendorsNoticeSaysWhoseWordsItsAgentWorkedWith(t *testing.T) {
 		actor, calls, to, event string
 		at                      time.Time // the app's instant, wrote where zero
 		undated                 bool      // the app gives none
+		ticket                  bool      // it is no comment
 		answer                  string
 		gone, noOne             bool
 		writer                  *types.NotificationWriter
@@ -68,6 +73,9 @@ func TestAVendorsNoticeSaysWhoseWordsItsAgentWorkedWith(t *testing.T) {
 		"the engine's own, by nobody":                          {actor: "-", calls: "-", answer: types.WordsUntold, writer: notify.FirstPartyWriter(iam.ActorSystem, "", nil, nil)},
 		"where the app gives no instant":                       {undated: true, answer: theirs, want: cto(theirs), asked: []string{"backend-engineer"}},
 		"from before the app delivers by itself":               {at: arrived.Add(-100 * time.Hour), answer: theirs, want: cto(theirs), asked: []string{"backend-engineer"}},
+		"a ticket":                                             {ticket: true, answer: theirs, want: cto(theirs), asked: []string{"backend-engineer"}},
+		"a ticket, dated by a change before":                   {ticket: true, at: arrived.Add(-100 * time.Hour), answer: theirs, want: cto(theirs), asked: []string{"backend-engineer"}},
+		"a ticket, where the app gives no instant":             {ticket: true, undated: true, answer: theirs, want: cto(theirs), asked: []string{"backend-engineer"}},
 		"its own act, where the app gives no instant": {to: "backend-engineer", event: "pipeline_failed", undated: true, answer: theirs,
 			want: cto(theirs), asked: []string{"backend-engineer"}},
 	} {
@@ -76,7 +84,10 @@ func TestAVendorsNoticeSaysWhoseWordsItsAgentWorkedWith(t *testing.T) {
 			at := cmp.Or(tc.at, wrote)
 			since, until := at.Add(-2*time.Minute), at
 			if tc.undated {
-				at, since, until = time.Time{}, arrived.Add(-late), arrived
+				at, since = time.Time{}, arrived.Add(-late-2*time.Minute)
+			}
+			if tc.undated || tc.ticket {
+				until = arrived
 			}
 			if tc.event != "" {
 				since = time.Time{}
@@ -107,6 +118,8 @@ func TestAVendorsNoticeSaysWhoseWordsItsAgentWorkedWith(t *testing.T) {
 			r.Sender, r.Writer, r.Sequenced = said(cmp.Or(tc.calls, actor)), tc.writer, notify.Sequenced{At: at, Late: late}
 			if tc.event != "" {
 				r.EventType = tc.event
+			} else if !tc.ticket {
+				r.Comment = &types.NotificationComment{}
 			}
 			r.Metadata[notify.ActorField], r.Metadata[notify.ActorNameField] = said(actor), "The CTO"
 			h.parser.out = []notify.Routed{r}

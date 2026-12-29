@@ -768,10 +768,12 @@ the colleague wrote or did is still their order.
 **In an app of somebody else's the engine looks it up.** A notice from there names the agent that
 wrote and no work. As it is delivered, the engine asks which runs that agent had when it may have been
 written, begun by then and not stopped before, and the turn takes the words of any of them
-(`notify.Options.WordsBetween`): which of several runs wrote, no app says. It was written shortly before
-the instant that the app gives, and where that gives none, at any time in the days in which it may still
-deliver (`notify.Sequenced.Written`). Who wrote is the one account that the notice names, never the name
-beside it, which anybody gives themselves there (`notify.CausedBy`). Where it cannot be told, because
+(`notify.Options.WordsBetween`): which of several runs wrote, no app says. A comment or a message was
+written shortly before the instant that the app gives. Any other event may have come after it, since an
+app can date one by a change before it, as it does a ticket that is moved, so that one is asked about
+from there to its arrival. Where the app gives no instant, it is any time in the days in which it may
+still deliver (`notify.Sequenced.Written`). Who wrote is the one account that the notice names, never the
+name beside it, which anybody gives themselves there (`notify.CausedBy`). Where it cannot be told, because
 the notice names nobody, no run of then is known, the read failed or two runs had two outsiders' words,
 the turn starts and says so (`types.WordsUntold`), and writes to nobody first.
 

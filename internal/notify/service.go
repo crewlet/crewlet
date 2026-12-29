@@ -965,15 +965,16 @@ func (s *Service) sentFor(ctx context.Context, reg *Registry, r Routed, to Party
 	if wrote == "" && (r.Writer != nil || CausedBy(r.Sender, r.Metadata) != "") {
 		return nil
 	}
-	from, until := r.Sequenced.Written(receipt)
-	if wrote == to.Handle {
+	own := wrote == to.Handle
+	from, until := r.Sequenced.Written(receipt, own || r.Comment != nil)
+	if own {
 		from = time.Time{}
 	}
 	words, kept := types.WordsUntold, true
 	if s.words != nil {
 		words, kept = s.words(ctx, wrote, from, until)
 	}
-	if !kept && wrote == to.Handle {
+	if !kept && own {
 		return nil
 	}
 	return types.WithWords(nil, cmp.Or(wrote, to.Handle), words)

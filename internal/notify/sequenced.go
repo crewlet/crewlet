@@ -46,20 +46,30 @@ func (s Sequenced) Received(receipt time.Time) time.Time {
 const writtenWithin = 2 * time.Minute
 
 // Written is between when what a delivery received at receipt tells of may have been written, for whoever asks what the
-// agent that wrote it was at work with then ([Options.WordsBetween]): up to the app's instant, which is NOT HELD TO
+// agent that caused it was at work with then ([Options.WordsBetween]).
+//
+// THE APP'S INSTANT ENDS IT ONLY WHERE IT WAS DONE BY THEN (done), as a comment is that somebody has just made. An app may
+// date any other event by a change before it, as it does a ticket that is moved, so that one ends at the arrival. NOT HELD TO
 // Late as [Sequenced.Received] holds it, since a wake's place among others can be moved and a run's time can't.
 //
-// AN ARRIVAL IS NO TIME OF WRITING: where the app gives no instant, one that failed may have come again days after it,
-// so it is any time from as far back as this app may deliver late. No further than the runs are kept that would say it.
-func (s Sequenced) Written(receipt time.Time) (from, to time.Time) {
-	within, to := writtenWithin, receipt
-	switch {
-	case s.At.IsZero():
-		within = max(within, min(s.Late, coord.LedgerRetention))
-	case s.At.Before(receipt):
-		to = s.At
+// AN ARRIVAL IS NO TIME OF WRITING: where the app gives no instant, it is any time from as far back as this app may
+// deliver late. No further than the runs are kept that would say it, which no app is late for ([module.MaxHorizon]).
+func (s Sequenced) Written(receipt time.Time, done bool) (from, to time.Time) {
+	at, to := receipt.Add(-s.Late), receipt
+	if !s.At.IsZero() {
+		at = s.At
+		if at.After(receipt) {
+			at = receipt
+		}
+		if done {
+			return at.Add(-writtenWithin).UTC(), at.UTC()
+		}
 	}
-	return to.Add(-within).UTC(), to.UTC()
+	from = at.Add(-writtenWithin)
+	if kept := receipt.Add(-coord.LedgerRetention); from.Before(kept) {
+		from = kept
+	}
+	return from.UTC(), to.UTC()
 }
 
 // Sequence stamps every copy a delivery routed with the app's instant: one
