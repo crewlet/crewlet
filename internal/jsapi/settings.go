@@ -37,33 +37,49 @@ type Settings struct {
 //
 // SO NOBODY WRITES BACK WHAT IT READ HERE ([ChangeSettings]).
 func SettingsOf(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string) (Settings, error) {
-	return settings(ctx, t, js, name, wordFor, read[Settings])
-}
-
-// read asks one as a read is asked ([jsprovision.ReadWith]).
-func read[T any](ctx context.Context, t jsprovision.Timing, one func(context.Context) (T, error)) (T, error) {
-	return jsprovision.ReadWith(ctx, t, one, nil)
+	return settings(ctx, t, js, name, wordFor, existing)
 }
 
 // SettledSettings is [SettingsOf] of a stream that was just made, by this node or a peer, and may
 // not be visible here yet: asked again for t's read-back window ([jsprovision.SettleWith]).
+//
+// A MEMBER THAT HAS IT SHOWS THAT IT WAS MADE, so its word goes before an answer that the stream
+// isn't there: that is only that whoever answered doesn't have it yet.
 func SettledSettings(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string) (Settings, error) {
-	return settings(ctx, t, js, name, wordFor, jsprovision.SettleWith[Settings])
+	return settings(ctx, t, js, name, wordFor, justMade)
 }
 
-// asking is a way to put a question for a T, at a timing and again where need be.
-type asking[T any] = func(context.Context, jsprovision.Timing, func(context.Context) (T, error)) (T, error)
+// reading is how a question for a T is put, at a timing and again where need be, and which answers
+// go after the word of a member that names no leader.
+type reading[T any] struct {
+	ask   func(context.Context, jsprovision.Timing, func(context.Context) (T, error)) (T, error)
+	after func(error) bool
+}
 
-// settings asks for the settings as asked does, a leader given waits's answer to speak in after a
+// asRead is the reading of what is there: every answer but that nobody leads goes first.
+func asRead[T any]() reading[T] {
+	return reading[T]{ask: func(ctx context.Context, t jsprovision.Timing, one func(context.Context) (T, error)) (T, error) {
+		return jsprovision.ReadWith(ctx, t, one, nil)
+	}, after: jsprovision.Leaderless}
+}
+
+var (
+	existing = asRead[Settings]()
+	justMade = reading[Settings]{ask: jsprovision.SettleWith[Settings], after: func(err error) bool {
+		return jsprovision.Leaderless(err) || jsprovision.NotYetVisible(err)
+	}}
+)
+
+// settings puts the question as how says, and gives a leader waits's answer to speak in after a
 // member that names none.
 func settings(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string,
-	waits func(took time.Duration) time.Duration, asked asking[Settings]) (Settings, error) {
+	waits func(took time.Duration) time.Duration, how reading[Settings]) (Settings, error) {
 
 	leader, err := NewLeader(js, name)
 	if err != nil {
 		return Settings{}, err
 	}
-	s, err := byAnyone(ctx, t, leader, waits, asked, settingsIn)
+	s, err := byAnyone(ctx, t, leader, waits, how, settingsIn)
 	if err != nil {
 		return Settings{}, fmt.Errorf("jsapi: read what %s is set to: %w", name, err)
 	}
@@ -74,7 +90,7 @@ func settings(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream,
 // leader: read answers [ErrLeaderless] beside what such a one said. A leader has waits's answer to
 // speak in after the first of them.
 func byAnyone[T any](ctx context.Context, t jsprovision.Timing, l *Leader, waits func(took time.Duration) time.Duration,
-	asked asking[T], read func(*nats.Msg) (T, error)) (T, error) {
+	how reading[T], read func(*nats.Msg) (T, error)) (T, error) {
 
 	if nc, ok := l.conn.(*nats.Conn); ok {
 		t = t.On(Renewing(nc))
@@ -83,7 +99,7 @@ func byAnyone[T any](ctx context.Context, t jsprovision.Timing, l *Leader, waits
 	defer stop()
 	member := membersWord[T]{stop: stop, waits: waits}
 	defer member.over()
-	got, err := asked(asking, t, func(ctx context.Context) (T, error) {
+	got, err := how.ask(asking, t, func(ctx context.Context) (T, error) {
 		sent := time.Now()
 		return heard(ctx, l.conn, l.info, nil, func(reply *nats.Msg) (T, error) {
 			said, why := read(reply)
@@ -96,11 +112,11 @@ func byAnyone[T any](ctx context.Context, t jsprovision.Timing, l *Leader, waits
 	if err == nil {
 		return got, nil
 	}
-	// A leader that says something, a stream that isn't there among it, goes before the member, also
-	// where it says it just as the member's time is over: only an asking that was called off then
-	// ends in [context.Canceled].
+	// A leader that says something, a stream that isn't there among it unless it was just made, goes
+	// before the member, also where it says it just as the member's time is over: only an asking that
+	// was called off then ends in [context.Canceled].
 	calledOff := errors.Is(err, context.Canceled) && asking.Err() != nil && ctx.Err() == nil
-	if said, taken := member.word(); taken && (jsprovision.Leaderless(err) || calledOff) {
+	if said, taken := member.word(); taken && (how.after(err) || calledOff) {
 		return said, nil
 	}
 	return got, err
@@ -111,7 +127,7 @@ func byAnyone[T any](ctx context.Context, t jsprovision.Timing, l *Leader, waits
 // goes on without one and whose every use of it is put right at the next look: such a copy may
 // lack what was stored last, and hold what was removed since.
 func (l *Leader) AnyInfo(ctx context.Context, t jsprovision.Timing) (*jetstream.StreamInfo, error) {
-	info, err := byAnyone(ctx, t, l, wordFor, read[ledInfo], clientsInfo)
+	info, err := byAnyone(ctx, t, l, wordFor, asRead[ledInfo](), clientsInfo)
 	if err != nil {
 		return nil, fmt.Errorf("jsapi: read %s's info: %w", l.stream, err)
 	}

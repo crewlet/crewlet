@@ -64,11 +64,11 @@ func TestWhatAStreamIsSetToIsAMembersWordOnlyWhereNobodyLeads(t *testing.T) {
 			}
 			defer cancel()
 			waits := wordFor
-			if tc.leader != "" {
-				// ITS WORD COMES HOWEVER BUSY THIS MACHINE IS: here it counts that it goes first.
+			if tc.leader != "" || tc.err != nil {
+				// THE ANSWER COMES HOWEVER BUSY THIS MACHINE IS: here it counts that it goes first.
 				waits = func(time.Duration) time.Duration { return time.Minute }
 			}
-			got, err := settings(ctx, jsprovision.Clustered(true).Timing(), js, "LOG", waits, read[Settings])
+			got, err := settings(ctx, jsprovision.Clustered(true).Timing(), js, "LOG", waits, existing)
 			if !errors.Is(err, tc.err) || got.Leader != tc.leader || got.Config.Replicas != tc.copies ||
 				tc.err == nil && !got.Created.Equal(time.Unix(int64(tc.copies), 0)) {
 				t.Errorf("the stream is set to %+v, %v; want %q's word of %d copies, %v", got, err, tc.leader, tc.copies, tc.err)
@@ -96,9 +96,11 @@ func answers(t *testing.T, nc *nats.Conn, subject string, give func() []any) {
 }
 
 // AN ANSWER GOES BEFORE A MEMBER'S WORD, also one that comes just as the member's time is over: that
-// word stands for an asking that was called off then, and for a stream nobody leads.
+// word stands for an asking that was called off then, and for a stream nobody leads. Of a stream that
+// was just made it goes before the answer that it isn't there.
 //
-// Mutation: in [settings] take the member's word whatever the asking ended in once its time is over.
+// Mutations: in [settings] take the member's word whatever the asking ended in once its time is over;
+// have [justMade] take it only where nobody leads.
 func TestAnAnswerGoesBeforeAMembersWordAlsoAsItsTimeEnds(t *testing.T) {
 	t.Parallel()
 	nc := nobodys(t)
@@ -108,16 +110,20 @@ func TestAnAnswerGoesBeforeAMembersWordAlsoAsItsTimeEnds(t *testing.T) {
 	}
 	answers(t, nc, "$JS."+Domain+".API.STREAM.INFO.LOG", func() []any { return []any{setTo("", 0, "a member's")} })
 	for name, tc := range map[string]struct {
+		read  reading[Settings]
 		ended error // what the asking ended in once the member's time was over, nil for being called off
 		err   error
 	}{
-		"called off":         {nil, nil},
-		"nobody leads":       {LeaderlessInfo(), nil},
-		"the stream is gone": {ClientError(server.NewJSStreamNotFoundError()), jetstream.ErrStreamNotFound},
-		"the client closed":  {nats.ErrConnectionClosed, nats.ErrConnectionClosed},
+		"called off":                {existing, nil, nil},
+		"nobody leads":              {existing, LeaderlessInfo(), nil},
+		"the stream is gone":        {existing, ClientError(server.NewJSStreamNotFoundError()), jetstream.ErrStreamNotFound},
+		"the client closed":         {existing, nats.ErrConnectionClosed, nats.ErrConnectionClosed},
+		"just made, and called off": {justMade, nil, nil},
+		"just made, and not there":  {justMade, ClientError(server.NewJSStreamNotFoundError()), nil},
+		"just made, and the client": {justMade, nats.ErrConnectionClosed, nats.ErrConnectionClosed},
 	} {
 		got, err := settings(t.Context(), jsprovision.Clustered(true).Timing(), js, "LOG", func(time.Duration) time.Duration { return 0 },
-			func(ctx context.Context, _ jsprovision.Timing, one func(context.Context) (Settings, error)) (Settings, error) {
+			reading[Settings]{after: tc.read.after, ask: func(ctx context.Context, _ jsprovision.Timing, one func(context.Context) (Settings, error)) (Settings, error) {
 				if _, err := one(ctx); !errors.Is(err, ErrLeaderless) {
 					t.Errorf("premise: the member answered %v, want that nobody leads", err)
 				}
@@ -126,10 +132,65 @@ func TestAnAnswerGoesBeforeAMembersWordAlsoAsItsTimeEnds(t *testing.T) {
 					return Settings{}, ctx.Err()
 				}
 				return Settings{}, tc.ended
-			})
+			}})
 		if !errors.Is(err, tc.err) || err == nil != (got.Config.Metadata["by"] == "a member's") {
 			t.Errorf("%s: what it is set to = %+v, %v; want %v", name, got, err, tc.err)
 		}
+	}
+}
+
+// A STREAM THAT A MEMBER HAS WAS MADE: read back, it is what that member says, though the next answer is
+// that it isn't there. By the same answers a stream that has existed is gone.
+//
+// Mutations: have [justMade] take the member's word only where nobody leads; have [existing] take it as
+// [justMade] does.
+func TestAReadBackTakesTheWordOfAMemberThatHasTheStream(t *testing.T) {
+	t.Parallel()
+	nc := nobodys(t)
+	js, err := Embedded().Client(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	has, absent := setTo("", 0, "a member's"), server.ApiResponse{Error: server.NewJSStreamNotFoundError()}
+	answers(t, nc, "$JS."+Domain+".API.STREAM.INFO.LOG", func() []any { return []any{has} })
+	answers(t, nc, everyAnswer+"STREAM.INFO.LOG", func() []any { return []any{has, absent} })
+	timing := jsprovision.Clustered(true).Timing()
+	if got, err := SettledSettings(t.Context(), timing, js, "LOG"); err != nil || got.Config.Metadata["by"] != "a member's" {
+		t.Errorf("just made, it is set to %+v, %v; want the member's word", got, err)
+	}
+	got, err := settings(t.Context(), timing, js, "LOG", func(time.Duration) time.Duration { return time.Minute }, existing)
+	if !errors.Is(err, jetstream.ErrStreamNotFound) {
+		t.Errorf("one that existed is set to %+v, %v; want that it isn't there", got, err)
+	}
+}
+
+// A STREAM THAT WAS JUST MADE IS WAITED FOR while the read-back's window is open, and isn't there once
+// that is over.
+//
+// Mutation: have [justMade] ask as [existing] does.
+func TestAReadBackWaitsForItsStreamAsLongAsItsWindow(t *testing.T) {
+	t.Parallel()
+	nc := nobodys(t)
+	js, err := Embedded().Client(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	absent, asks := server.ApiResponse{Error: server.NewJSStreamNotFoundError()}, 0
+	answers(t, nc, "$JS."+Domain+".API.STREAM.INFO.LATE", func() []any {
+		if asks++; asks < 3 {
+			return []any{absent}
+		}
+		return []any{setTo("a", 0, "its leader's")}
+	})
+	answers(t, nc, "$JS."+Domain+".API.STREAM.INFO.NEVER", func() []any { return []any{absent} })
+	timing := jsprovision.Clustered(true).Timing()
+	timing.ReadBack = time.Minute
+	if got, err := SettledSettings(t.Context(), timing, js, "LATE"); err != nil || got.Config.Metadata["by"] != "its leader's" {
+		t.Errorf("one that is there at the third ask is set to %+v, %v; want its leader's word", got, err)
+	}
+	timing.ReadBack = 3 * timing.PlacementRetry
+	if got, err := SettledSettings(t.Context(), timing, js, "NEVER"); !errors.Is(err, jetstream.ErrStreamNotFound) {
+		t.Errorf("one that never appears is set to %+v, %v; want that it isn't there", got, err)
 	}
 }
 
