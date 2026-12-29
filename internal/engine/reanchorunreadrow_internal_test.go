@@ -29,7 +29,8 @@ func startsOnARecord(t *testing.T) *besidePeer {
 }
 
 // ONE ROW THAT CAN'T BE READ HIDES ITS NODE ALONE FROM A REANCHOR: a node whose row reads counts as beside a register that reads
-// whole, where it stands further on this log, re-anchored it, or re-anchored another one, which no log shows here.
+// whole, where it stands further on this log, re-anchored it, or re-anchored another one, which no log shows here. Its
+// row comes before theirs by name, where a listing that ends at it has named none of them yet.
 //
 // Mutations: read the register whole or not at all, for the log or for the others.
 func TestAReanchorCountsEveryRowThatReadsBesideOneThatDoesnt(t *testing.T) {
@@ -45,7 +46,7 @@ func TestAReanchorCountsEveryRowThatReadsBesideOneThatDoesnt(t *testing.T) {
 	past.Generation++
 	further.Seq, further.AppliedThrough = further.Seq+10, further.Seq+10
 	elsewhere.Generation++
-	unreadRow(t, p.back, "node-x", false)
+	unreadRow(t, p.back, "node-a", false)
 	for name, tc := range map[string]struct {
 		domains map[string]coord.DomainPosition
 		is      func(in statelog.ReanchorInputs) bool
@@ -68,11 +69,11 @@ func TestAReanchorCountsEveryRowThatReadsBesideOneThatDoesnt(t *testing.T) {
 			in.Elsewhere, err = p.e.reanchoredElsewhere(t.Context(), tracker)
 		}
 		if err != nil || !tc.is(in) {
-			t.Errorf("%s: beside node-x's row that can't be read the reanchor sees node-c as ahead %+v, past %v, elsewhere %+v (%v)",
+			t.Errorf("%s: beside node-a's row that can't be read the reanchor sees node-c as ahead %+v, past %v, elsewhere %+v (%v)",
 				name, in.Ahead, in.ReanchoredPeers, in.Elsewhere, err)
 		}
-		if in.RegisterReadable || !slices.Equal(in.UnreadRows, []string{"node-x"}) {
-			t.Errorf("%s: the register reads whole: %v, but for %v, want node-x's row named", name, in.RegisterReadable, in.UnreadRows)
+		if in.RegisterReadable || !slices.Equal(in.UnreadRows, []string{"node-a"}) {
+			t.Errorf("%s: the register reads whole: %v, but for %v, want node-a's row named", name, in.RegisterReadable, in.UnreadRows)
 		}
 	}
 }
@@ -99,7 +100,7 @@ func TestAReanchorBesideAnUnreadRowSeesWhoServesTheLog(t *testing.T) {
 		lost := running.runner.LostRead()
 		return lost != nil && len(lost.ServedBy) > 0
 	})
-	unreadRow(t, back, "node-x", false)
+	unreadRow(t, back, "node-0", false)
 
 	view, err := b.ReanchorStatus(t.Context(), stream)
 	if err != nil || view.Case != statelog.ReanchorServed {
@@ -107,14 +108,14 @@ func TestAReanchorBesideAnUnreadRowSeesWhoServesTheLog(t *testing.T) {
 	}
 	ask := ReanchorRequest{Stream: stream, By: reanchorOperator, Confirm: statelog.ConfirmationOf(view.CreatedAt), Discard: true}
 	_, err = b.Reanchor(t.Context(), ask)
-	if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, "node-x's row in the positions register can't be read") ||
+	if said, _ := statelog.Tell(err); !errors.Is(err, statelog.ErrReanchorRefused) || !strings.Contains(said, "node-0's row in the positions register can't be read") ||
 		!strings.Contains(said, "serves the log as it is") {
-		t.Fatalf("without the force flag it says %v, want node-x's row and who serves the log", err)
+		t.Fatalf("without the force flag it says %v, want node-0's row and who serves the log", err)
 	}
 	ask.Force = true
 	plan, err := b.Reanchor(t.Context(), ask)
-	if err != nil || plan.Case != statelog.ReanchorServed || plan.Generation != 0 || !slices.Equal(plan.Unread, []string{"node-x"}) {
-		t.Fatalf("forced it answers %+v (%v), want case %s, no new generation and node-x's row named", plan, err, statelog.ReanchorServed)
+	if err != nil || plan.Case != statelog.ReanchorServed || plan.Generation != 0 || !slices.Equal(plan.Unread, []string{"node-0"}) {
+		t.Fatalf("forced it answers %+v (%v), want case %s, no new generation and node-0's row named", plan, err, statelog.ReanchorServed)
 	}
 }
 
