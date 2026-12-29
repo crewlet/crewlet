@@ -2278,7 +2278,7 @@ func serveAPI(ctx context.Context, boot *config.Bootstrap, e *engine.Engine,
 			// domain may be trimmed, what stops it, what replacing this node
 			// costs. Assembled per call, since half is coordination that
 			// changes under the answer.
-			Retention: api.RetentionSource(ctx, e),
+			Retention: api.RetentionSource(e),
 			// What the fleet has backed up: each node's newest announced point
 			// and the operator's newest acknowledgement per log, marked by the
 			// trim's policy (Tier A, fixed for this process).
