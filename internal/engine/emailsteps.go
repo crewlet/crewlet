@@ -159,18 +159,19 @@ func (e *Engine) takeEmail(ctx, work context.Context, emails allEmails, since ti
 // FOR A DAY WAITS AN HOUR MORE AND NO LONGER, whatever fails, since the fixed sentence needs no file and
 // nobody's account. Where that couldn't leave either no such hour begins: one outage can shut the way out
 // and keep an email from being read. What nobody waits for so long has a day from since, or from when it
-// was due, and only a file that is lost ends it. That of an email before the one that m answers never does,
-// since the check goes on without it ([Engine.theirWords]).
+// was due, and only a file that is lost ends it. THE WAIT FOR AN EARLIER EMAIL IS NO FAILURE TO READ m, so no hour
+// of m's own begins with it: the check goes on without that one ([Engine.theirWords]).
 func (e *Engine) unreadForGood(ctx context.Context, emails allEmails, since time.Time, m email.Message, err error) (bool, error) {
 	if m.Due.After(since) {
 		since = m.Due
 	}
-	earlier := errors.Is(err, errEarlierAwaited)
 	switch {
-	case errors.Is(err, emaildomain.ErrUnreadable) && !earlier && e.now().Sub(since) >= emailUnreadFor:
+	case errors.Is(err, errEarlierAwaited):
+		return false, nil
+	case errors.Is(err, emaildomain.ErrUnreadable) && e.now().Sub(since) >= emailUnreadFor:
 		return true, nil
 	case m.Kind == email.KindSentence, errors.Is(err, email.ErrLost), !e.emailMayLeave(),
-		e.email.unread.awaited(m.ID, e.now()), earlier:
+		e.email.unread.awaited(m.ID, e.now()):
 		return false, nil
 	}
 	waiting, _, err := emails.List(ctx, email.Filter{Thread: m.Thread, States: []email.State{email.StateAccepted, email.StateHanded}})

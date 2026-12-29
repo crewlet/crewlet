@@ -1686,11 +1686,13 @@ func TestWhatNobodyCanReadIsGivenUpAfterADay(t *testing.T) {
 
 // AN ANSWER IS NEVER GIVEN UP FOR AN EARLIER EMAIL THAT IS LOST. Its check waits an hour for that and then goes on,
 // and the model is told that one is missing. So it is too where the answer has been due for a day, and where
-// whoever waits for it has waited for one: he gets the answer then, and no fixed sentence. WITHOUT THE EMAIL THAT
+// whoever waits for it has waited for one: he gets the answer then, and no fixed sentence. NOTHING OF THE ANSWER'S
+// OWN HOUR IS OVER BY THEN: here the store goes away right behind that wait, and is back soon. WITHOUT THE EMAIL THAT
 // IT ANSWERS it goes no further, once it has been due for a day, or an hour after the day of whoever waits.
 //
 // Mutation: give it up as where its own file is lost, or as whoever waits has done so for an hour more, though
-// another one may still come back, say nothing to the model, or go on without what is answered.
+// another one may still come back, count that wait as a failure to read the answer itself, say nothing to the
+// model, or go on without what is answered.
 func TestAnAnswerIsNotGivenUpForAnEarlierEmailThatIsLost(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -1756,7 +1758,11 @@ func TestAnAnswerIsNotGivenUpForAnEarlierEmailThatIsLost(t *testing.T) {
 					return
 				}
 				is("within the hour of the second", email.StateChecking, "", 0)
+				w.shared.loses(errors.New("the store is away"))
 				w.bookPasses(30 * time.Minute)
+				is("while the store is away", email.StateChecking, "", 0)
+				w.shared.loses(gone, first, second)
+				w.sleeps(2 * emailEvery)
 				asked := w.judge.since()
 				if len(asked) != 1 || !strings.Contains(asked[0], "An earlier email of theirs can't be read any more") {
 					t.Errorf("after that a model is asked %d times, want once, and told that one is missing: %q", len(asked), asked)
