@@ -4022,7 +4022,7 @@ func turnInputFor(req Request, reply turn.Reply) turn.Input {
 }
 
 // runTurn is the default turn: build the seat's runner and drive the loop.
-func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err error) {
+func (e *Engine) runTurn(ctx context.Context, req Request) (out turn.Result, err error) {
 	defer origin.Stamp(&err)
 	// This execution's own identity, settled first so the span, events and tools
 	// name the same run. Not the work key (ADR-0017): a trigger that fails
@@ -4087,6 +4087,9 @@ func (e *Engine) runTurn(ctx context.Context, req Request) (_ turn.Result, err e
 		// back rather than recording a turn that never ran.
 		return turn.Result{}, err
 	}
+	// What it came to hold of its seat's emails, which its dispatcher records of
+	// its end too, on every path out of this frame.
+	defer func() { out.Emails = tel.emailsHeld() }()
 	// The turn is on the record before anything slow, the prefetch being the
 	// first: it reads a chat thread, and until a phase opened nothing said this
 	// run existed. Every

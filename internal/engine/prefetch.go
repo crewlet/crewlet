@@ -167,7 +167,7 @@ func (e *Engine) prefetchFor(ctx context.Context, company *Company, req Request,
 	blocks := e.prefetcher(company).Fetch(ctx, r)
 	took := time.Since(began)
 	e.countPrefetch(blocks)
-	e.publishPrefetchSummary(ctx, seat, agentID.String(), req.RunID, req.WorkKey, executorkeep.EmailOf(req.ConversationKey), blocks,
+	e.publishPrefetchSummary(ctx, seat, agentID.String(), req.RunID, req.WorkKey, emailsWoken(req.Events), blocks,
 		began.UTC(), took)
 	return blocks
 }

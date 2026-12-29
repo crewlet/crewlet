@@ -97,6 +97,12 @@ func (t toolEvents) EmailsHeld(ctx context.Context, turn *turnctx.Turn) executor
 // errNoRunRows is a node that keeps no runs, and so has none to say anything of.
 var errNoRunRows = errors.New("engine: this node keeps no record of runs, so none can say that it holds emails")
 
+// emailsWoken is what a turn that evs start holds of its agent's emails before it has read any: those of its
+// conversation, and what evs bring. For a record of the turn that is written where nobody has its run's row.
+func emailsWoken(evs []*events.Event) executorkeep.EmailHeld {
+	return executorkeep.EmailOf(conversationIdentityOf(evs)).With(emailsBrought(evs))
+}
+
 // emailsBrought is what a turn holds of its agent's emails by the wakes that started it, beyond the
 // conversation that its key names. WHAT A SITE SENT IS TOLD APART: it is for no other turn at all. And a
 // follow-up brings what the turn that planned it held, whose words its task has.

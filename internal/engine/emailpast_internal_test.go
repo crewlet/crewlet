@@ -10,8 +10,10 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/crewlet/crewlet/internal/agent/turn"
 	"github.com/crewlet/crewlet/internal/agent/turnctx"
 	"github.com/crewlet/crewlet/internal/authz"
+	"github.com/crewlet/crewlet/internal/coord"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events"
@@ -19,6 +21,8 @@ import (
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/org"
+	"github.com/crewlet/crewlet/internal/queue"
+	"github.com/crewlet/crewlet/internal/queue/memory"
 	"github.com/crewlet/crewlet/internal/sandbox"
 )
 
@@ -309,5 +313,89 @@ func TestWhatAToolHoldsIsOnTheRunsRow(t *testing.T) {
 	}
 	if _, err := past.Holds(t.Context(), "gone", hersThread); !errors.Is(err, sandbox.ErrRunGone) {
 		t.Errorf("a run with no row answers %v", err)
+	}
+}
+
+// EVERY RECORD OF HOW A TURN ENDED SAYS WHAT IT HELD OF EMAILS, the ones that no phase of it publishes too: that a
+// person stopped it, that it panicked, that its wake is given up. Why, in any of them, can say an email's words again.
+// WHAT ITS CONVERSATION BROUGHT IT no wake says, so its frame returns that; a panic leaves the wakes' alone, and a run
+// that another frame ends has it on its row.
+//
+// Mutations, each red: leave the mark off any of the three records, go by the wakes alone, or return without it.
+func TestEveryRecordOfHowATurnEndedSaysWhatItHeldOfEmails(t *testing.T) {
+	t.Parallel()
+	fire := events.New(types.TaskAssigned{TaskID: "task-1", FollowUp: &types.FollowUpFire{ID: uuid.NewString(), Seat: "swe",
+		Task: "call back", Emails: hersThread}}, events.NewTrace())
+	chat := events.New(types.TaskAssigned{TaskID: "task-1"}, events.NewTrace())
+	stop, broke := &stopError{pause: janeStops(), handle: "swe"}, errors.New("status 1")
+	for name, tc := range map[string]struct {
+		wake   *events.Event
+		held   executorkeep.EmailHeld
+		err    error
+		panics bool
+		kinds  []string
+		want   executorkeep.EmailHeld
+	}{
+		"stopped, with none":                  {wake: chat, err: stop, kinds: []string{"agent_turn_stopped"}},
+		"stopped, on a follow-up out of one":  {wake: fire, err: stop, kinds: []string{"agent_turn_stopped"}, want: hersThread},
+		"stopped, in a chat that had read it": {wake: chat, held: hisThread, err: stop, kinds: []string{"agent_turn_stopped"}, want: hisThread},
+		"broken, once it had read another":    {wake: fire, held: hisThread, err: broke, kinds: []string{"turn_trigger_skipped"}, want: executorkeep.EmailOfMany},
+		"panicked":                            {wake: fire, panics: true, kinds: []string{"turn.guard_breach", "turn_trigger_skipped"}, want: hersThread},
+	} {
+		var kinds []string
+		d := &Dispatcher{Ledgered: func(string) bool { return true }, Identify: func(string) (string, string) { return "SWE", sweAgent },
+			Turn: func(context.Context, Request) (turn.Result, error) {
+				if tc.panics {
+					panic("boom")
+				}
+				return turn.Result{Acted: true, Emails: tc.held}, tc.err
+			},
+			Observe: func(_ context.Context, ev *events.Event) {
+				if kinds = append(kinds, ev.Type); ev.Emails != tc.want {
+					t.Errorf("%s: a %s says that its turn held %q, want %q", name, ev.Type, ev.Emails, tc.want)
+				}
+			}}
+		if got := d.Dispatch(t.Context(), "swe", []*events.Event{tc.wake}); got.Outcome != queue.OutcomeAck {
+			t.Errorf("%s: the delivery is settled %v", name, got.Outcome)
+		}
+		if !slices.Equal(kinds, tc.kinds) {
+			t.Errorf("%s: %q are on the record, want %q", name, kinds, tc.kinds)
+		}
+	}
+
+	e, p := starting(t, refusingModels(t))
+	if res, err := e.runTurn(t.Context(), Request{RunID: "run-1", Handle: "swe", WorkKey: "wk-1", Depth: 3,
+		Events: []*events.Event{fire}}); err != nil || res.Emails != hersThread {
+		t.Errorf("a turn returns with %q, %v", res.Emails, err)
+	}
+	for _, ev := range p.published() {
+		if ev.Emails != hersThread {
+			t.Errorf("a %s says that its turn held %q", ev.Type, ev.Emails)
+		}
+	}
+
+	e, _ = spendingEngine(t)
+	rigRuns(t, e, halfwayPlay)
+	parkWoken(t, e, fire)
+	pause := janeStops()
+	e.applySeatPause(t.Context(), coord.SeatPauseUpdate{Seat: pause.Seat, Pause: &pause})
+	stopFinished(t, e, "run-1")
+	ended := closedAsStopped(t, e.backends.Queue.(*memory.Queue), "run-1")
+	if len(ended.stops) != 1 {
+		t.Errorf("%d records say that the run's turn was stopped, want one", len(ended.stops))
+	}
+	for _, ev := range slices.Concat(ended.completions, ended.ends, ended.stops, ended.runStops) {
+		if ev.Emails != hersThread {
+			t.Errorf("of the run that was stopped, a %s says that its turn held %q", ev.Type, ev.Emails)
+		}
+	}
+
+	p = &pub{}
+	run := sandbox.PendingRun{TurnID: "t-9", AgentHandle: "swe", Role: "SWE", AgentID: sweAgent, Emails: hisThread}
+	if err := (&Engine{backends: &Backends{Queue: p}}).guardResume(t.Context(), run, func() error { panic("boom") }); err == nil {
+		t.Error("a resume that panicked is no error")
+	}
+	if breaches := p.published(); len(breaches) != 1 || breaches[0].Emails != hisThread {
+		t.Errorf("of the resume that panicked %+v is on the record", breaches)
 	}
 }
