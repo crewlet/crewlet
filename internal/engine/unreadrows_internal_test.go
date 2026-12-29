@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -343,29 +344,92 @@ func TestASilentLogHoldsUpNoOthersReadmission(t *testing.T) {
 	}
 }
 
-// countedRegister counts how often the register is listed and how often one row of it is read.
+// countedRegister counts how often the register is listed and how often one row of it is read, for a caller whose context says so
+// alone: the engine around a case reads it too.
 type countedRegister struct {
 	sharedFleet
 	lists, rows atomic.Int64
 }
 
+type countedCall struct{}
+
+func (c *countedRegister) count(ctx context.Context, of *atomic.Int64) {
+	if ctx.Value(countedCall{}) != nil {
+		of.Add(1)
+	}
+}
+
 func (c *countedRegister) Positions(ctx context.Context) ([]coord.NodePositions, error) {
-	c.lists.Add(1)
+	c.count(ctx, &c.lists)
 	return c.sharedFleet.Positions(ctx)
 }
 
 func (c *countedRegister) ReadablePositions(ctx context.Context) ([]coord.NodePositions, []string, error) {
-	c.lists.Add(1)
+	c.count(ctx, &c.lists)
 	return c.sharedFleet.ReadablePositions(ctx)
 }
 
 func (c *countedRegister) PositionsOf(ctx context.Context, node string) (coord.NodePositions, bool, error) {
-	c.rows.Add(1)
+	c.count(ctx, &c.rows)
 	return c.sharedFleet.PositionsOf(ctx, node)
 }
 
-// A START WHOSE REGISTER READS PAYS NOTHING FOR ROWS THAT MIGHT NOT: the register is listed once, no row is read by itself, and each
-// log is asked one thing, where it ends.
+// watchesOpeners answers which logs were asked who opened their generations since it was asked last, by their stream, with each of
+// those requests: as the broker behind back got them, from whomever.
+func watchesOpeners(t *testing.T, back *Backends) func() map[string][]string {
+	t.Helper()
+	const get = "$JS.API.STREAM.MSG.GET."
+	conn := back.Queue.(interface{ Conn() *nats.Conn }).Conn()
+	sub, err := conn.SubscribeSync(get + "*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Unsubscribe() })
+	openers := map[string]string{}
+	for _, domain := range identityDomains() {
+		enc, err := generationEncoder(domain)
+		if err != nil {
+			t.Fatal(err)
+		}
+		subject, _ := enc.GenerationSubject(1)
+		openers[domain.Stream().Name] = domain.Stream().SubjectPrefix + "." + subject.Kind + ".>"
+	}
+	return func() map[string][]string {
+		t.Helper()
+		if err := conn.Flush(); err != nil { // what was sent before it has come back by its answer
+			t.Fatal(err)
+		}
+		waiting, _, err := sub.Pending()
+		if err != nil {
+			t.Fatal(err)
+		}
+		asked := map[string][]string{}
+		for range waiting {
+			msg, err := sub.NextMsg(time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var next struct {
+				On string `json:"next_by_subj"`
+			}
+			if err := json.Unmarshal(msg.Data, &next); err != nil {
+				t.Fatalf("%s is asked %q: %v", msg.Subject, msg.Data, err)
+			}
+			if stream := strings.TrimPrefix(msg.Subject, get); next.On != "" && next.On == openers[stream] {
+				asked[stream] = append(asked[stream], msg.Subject+" "+string(msg.Data))
+			}
+		}
+		return asked
+	}
+}
+
+// identityDomains is each domain whose log keeps evictions and generations.
+func identityDomains() []statelog.Domain {
+	return slices.DeleteFunc(registeredDomains(), func(d statelog.Domain) bool { return !d.ClaimsIdentity() })
+}
+
+// A START WHOSE REGISTER READS PAYS NOTHING FOR ROWS THAT MIGHT NOT: the register is listed once, no row is read by itself, and no
+// log is asked who opened its generations.
 //
 // Mutations: ask each log who opened its generations though every row reads; list the register again.
 func TestAStartWhoseRegisterReadsAsksNothingMore(t *testing.T) {
@@ -387,28 +451,27 @@ func TestAStartWhoseRegisterReadsAsksNothingMore(t *testing.T) {
 	if err := n.back.Fleet.PutPositions(t.Context(), row); err != nil {
 		t.Fatal(err)
 	}
-	// THE LEAST OF MANY, since the engine around it talks on the same connection.
-	conn := n.back.Queue.(interface{ Conn() *nats.Conn }).Conn()
-	least := func() (sent uint64, lists, rows int64) {
+	asked := watchesOpeners(t, n.back)
+	starts := func() (lists, rows int64) {
 		t.Helper()
-		sent, lists, rows = 1<<62, 1<<62, 1<<62
-		for range 100 {
-			sentBefore, listsBefore, rowsBefore := conn.Stats().OutMsgs, register.lists.Load(), register.rows.Load()
-			if _, err := s.replayable(t.Context(), s.openLogs()); err != nil {
-				t.Fatal(err)
-			}
-			sent = min(sent, conn.Stats().OutMsgs-sentBefore)
-			lists, rows = min(lists, register.lists.Load()-listsBefore), min(rows, register.rows.Load()-rowsBefore)
+		register.lists.Store(0)
+		register.rows.Store(0)
+		if _, err := s.replayable(context.WithValue(t.Context(), countedCall{}, true), s.openLogs()); err != nil {
+			t.Fatal(err)
 		}
-		return sent, lists, rows
+		return register.lists.Load(), register.rows.Load()
 	}
-	if sent, lists, rows := least(); sent != uint64(len(s.openLogs())) || lists != 1 || rows != 0 {
-		t.Errorf("a start asks the logs %d things, lists the register %d times and reads %d rows of it, want one each of the %d logs, once and none",
-			sent, lists, rows, len(s.openLogs()))
+	if lists, rows := starts(); lists != 1 || rows != 0 {
+		t.Errorf("a start lists the register %d times and reads %d rows of it, want once and none", lists, rows)
+	}
+	if opened := asked(); len(opened) != 0 {
+		t.Errorf("with every row read a start asks who opened the generations of %d logs, want of none: %v", len(opened), opened)
 	}
 	unreadRow(t, n.back, "node-x", false)
-	if sent, lists, _ := least(); sent <= uint64(len(s.openLogs())) || lists != 1 {
-		t.Errorf("the premise: beside a row that can't be read a start asks the logs %d things and lists the register %d times", sent, lists)
+	lists, _ := starts()
+	if opened := asked(); lists != 1 || len(opened) != len(identityDomains()) {
+		t.Errorf("the premise: beside a row that can't be read a start lists the register %d times and asks who opened the generations of %d logs, "+
+			"want once and of each: %v", lists, len(opened), opened)
 	}
 }
 
@@ -424,8 +487,8 @@ func (o *openersAsked) Next(ctx context.Context, filter string, from uint64) (ui
 }
 
 // WHO OPENED A LOG'S GENERATIONS IS READ AGAIN WHEN THE LOG CHANGED, AND ONLY THEN: a row can stay unreadable for good, and every
-// heartbeat goes by it. A beat beside such a row asks each log that claims identity where it ends and nothing more, and what a peer
-// opens between two beats counts at the second.
+// heartbeat goes by it. The second beat beside such a row reads none again on a log that ends where it did, and what a peer opens
+// between two beats counts at the second.
 //
 // Mutations: read it on every beat; never again; go by the log's end alone.
 func TestAHeartbeatBesideAnUnreadRowReadsALogsOpenersOnceUntilItChanges(t *testing.T) {
@@ -438,28 +501,36 @@ func TestAHeartbeatBesideAnUnreadRowReadsALogsOpenersOnceUntilItChanges(t *testi
 	quietRetention(t, e)
 	running := s.Domain(worklet.Domain{}.Name())
 	readsOne(t, running)
-	conn := n.back.Queue.(interface{ Conn() *nats.Conn }).Conn()
-	// THE LEAST OF MANY, since the engine around it talks on the same connection.
-	least := func() uint64 {
-		sent := uint64(1 << 62)
-		for range 100 {
-			before := conn.Stats().OutMsgs
-			s.publishPositions(t.Context())
-			sent = min(sent, conn.Stats().OutMsgs-before)
+	asked := watchesOpeners(t, n.back)
+	stand := func() map[string]logStood {
+		t.Helper()
+		all := map[string]logStood{}
+		for _, domain := range identityDomains() {
+			stats, err := s.Domain(domain.Name()).log.Stats(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			all[domain.Stream().Name] = stoodAs(stats)
 		}
-		return sent
+		return all
 	}
-	claim := 0
-	for _, domain := range registeredDomains() {
-		if domain.ClaimsIdentity() {
-			claim++
-		}
-	}
-	reads := least()
 	unreadRow(t, n.back, "node-x", false)
-	if beside := least(); beside != reads+uint64(claim) {
-		t.Errorf("a heartbeat asks %d things where every row reads and %d beside one that doesn't, want one more for each of %d logs",
-			reads, beside, claim)
+	was := stand()
+	s.publishPositions(t.Context())
+	if first := asked(); len(first) != len(was) {
+		t.Fatalf("the premise: the first heartbeat beside a row that can't be read asks who opened the generations of %d logs, want of all %d: %v",
+			len(first), len(was), first)
+	}
+	s.publishPositions(t.Context())
+	again, is := asked(), stand()
+	maps.DeleteFunc(is, func(stream string, stood logStood) bool { return stood != was[stream] }) // the engine around it writes too
+	if len(is) == 0 {
+		t.Fatal("the premise: every log changed between two heartbeats")
+	}
+	for stream := range is {
+		if len(again[stream]) > 0 {
+			t.Errorf("%s stands where it stood, and the second heartbeat asks again who opened its generations: %v", stream, again[stream])
+		}
 	}
 
 	log := &openersAsked{StandingLog: running.standing()}
