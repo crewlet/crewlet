@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/crewlet/crewlet/internal/backup"
 	"github.com/crewlet/crewlet/internal/config"
@@ -33,6 +34,12 @@ func recordedStore(t *testing.T, fleet coord.ObjectStores) string {
 		t.Fatal(err)
 	}
 	return in.Identity()
+}
+
+// bucketOn is srv's bucket, with credentials that it takes.
+func bucketOn(srv *s3fake.Server) config.StoreObjects {
+	return config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{Endpoint: srv.URL, Region: "us-east-1",
+		Bucket: srv.Bucket(), PathStyle: true, AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret"}}
 }
 
 // bucketNamed is an S3 store that nothing opens.
@@ -71,16 +78,73 @@ func filesIn(t *testing.T, fleet coord.ObjectStores, first aStore, others ...aSt
 	return w
 }
 
-// filesMoveTo has fleet's record name to as where new files go, and waits until e goes by that.
-func filesMoveTo(t *testing.T, e *Engine, fleet coord.ObjectStores, to config.StoreObjects) {
+// inStores is the record that new files go into to and that others may be in each of also.
+func inStores(t *testing.T, to config.StoreObjects, also ...config.StoreObjects) (record coord.ObjectBackends) {
 	t.Helper()
-	kept := e.backends.Objects.Kept()
-	if err := pointObjects(t.Context(), fleet, kept.In.Name, to); err != nil {
-		t.Errorf("point the record at %s: %v", to.Identity(), err)
-		return
+	for i, o := range append([]config.StoreObjects{to}, also...) {
+		entry, err := objectBackendOf(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			record.In = entry
+		} else {
+			record.Also = append(record.Also, entry)
+		}
 	}
-	if moved, err := e.backends.Objects.Moved(t.Context(), kept); err != nil || !moved || e.backends.objectsIn() != to.Identity() {
-		t.Errorf("the node goes by %s after the record names %s: (%v, %v)", e.backends.objectsIn(), to.Identity(), moved, err)
+	return record
+}
+
+// recordFiles has the fleet's record say where the files are as record does, and is its version then.
+func recordFiles(t *testing.T, fleet coord.ObjectStores, record coord.ObjectBackends) uint64 {
+	t.Helper()
+	held, _, err := fleet.ObjectBackends(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	record.Version = held.Version
+	held, ok, err := fleet.SetObjectBackends(t.Context(), record)
+	if err != nil || !ok {
+		t.Fatalf("SetObjectBackends = (%v, %v)", ok, err)
+	}
+	return held.Version
+}
+
+// filesMoveTo has the fleet's record say so ([inStores]), and waits until e goes by that and reaches each of them.
+func filesMoveTo(t *testing.T, e *Engine, fleet coord.ObjectStores, to config.StoreObjects, also ...config.StoreObjects) {
+	t.Helper()
+	version := recordFiles(t, fleet, inStores(t, to, also...))
+	waitFor(t, "the node to reach where the files are by now", func() bool {
+		is := e.backends.Objects.State()
+		return is.Version == version && len(is.Unopened) == 0
+	})
+}
+
+// filesNode is a node whose own file is boot, with the object stores open that the fleet's record names: none of the broker's.
+func filesNode(t *testing.T, fleet coord.Fleet, boot *config.Bootstrap) *Engine {
+	t.Helper()
+	e := &Engine{backends: &Backends{Fleet: fleet}}
+	if err := openObjects(t.Context(), boot, e.backends, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.startObjects(t.Context(), filepath.Join(t.TempDir(), "crewlet.db")); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(e.stopFollowingObjects)
+	return e
+}
+
+// servesWhatItHas holds e to reading had, "a file" in the store that its own file names, and to saying of what this hasn't that
+// only the store called other could tell.
+func servesWhatItHas(t *testing.T, e *Engine, had objstore.Object, other string) {
+	t.Helper()
+	if got, err := e.Objects().ReadAt(t.Context(), had, 0, had.Size); err != nil || string(got) != "a file" {
+		t.Errorf("a file that the node's own store has is read as %q, %v", got, err)
+	}
+	var mismatch *ObjectStoreMismatchError
+	_, err := e.Objects().Stat(t.Context(), objstore.KeyAt(time.Now()))
+	if !errors.As(err, &mismatch) || mismatch.Fleet != other || errors.Is(err, objstore.ErrNotFound) {
+		t.Errorf("a file that the node's own store hasn't = %v, want that %s isn't reached", err, other)
 	}
 }
 
@@ -223,48 +287,65 @@ func TestANodeThatCantReadWhereTheFilesAreDoesntStart(t *testing.T) {
 }
 
 // A RUNNING NODE FOLLOWS THE RECORD, as the final pass of a move writes it: it stores nothing more where the files were, which
-// nobody looks through again, and says what it would need to store them where they are. It goes on once they are back.
+// nobody looks through again, and its log says what it would need to store them where they are. Until then it serves what the
+// store before has, and it goes on once they are back.
 //
 // Mutations: read the record as the node starts alone; open what the node's own file names, whatever the record does.
 func TestARunningNodeStoresNothingWhereTheFilesNoLongerAre(t *testing.T) {
 	t.Parallel()
 	srv := s3fake.Start(t, "files")
 	boot, fleet := config.DefaultBootstrap(), coordmemory.NewFleet()
-	boot.Store.Objects = config.StoreObjects{Backend: config.ObjectBackendS3, S3: config.S3Bucket{Endpoint: srv.URL,
-		Region: "us-east-1", Bucket: srv.Bucket(), PathStyle: true, AccessKeyID: "AKIAEXAMPLE", SecretAccessKey: "example-secret"}}
-	e := &Engine{backends: &Backends{Fleet: fleet}}
-	if err := openObjects(t.Context(), &boot, e.backends, nil, nil); err != nil {
-		t.Fatal(err)
+	boot.Store.Objects = bucketOn(srv)
+	e := filesNode(t, fleet, &boot)
+	put := func() (objstore.Object, error) {
+		return e.Objects().Put(t.Context(), strings.NewReader("a file"), 1<<10, objstore.PutMeta{})
 	}
-	if err := e.startObjects(t.Context(), filepath.Join(t.TempDir(), "crewlet.db")); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(e.stopFollowingObjects)
-	put := func() error {
-		_, err := e.Objects().Put(t.Context(), strings.NewReader("a file"), 1<<10, objstore.PutMeta{})
-		return err
-	}
-	if err := put(); err != nil || e.DirectUploadStatus() != "available" {
+	had, err := put()
+	if err != nil || e.DirectUploadStatus() != "available" {
 		t.Fatalf("the premise: a put into the node's own store = %v, and direct uploads are %s", err, e.DirectUploadStatus())
 	}
 	before, next := srv.Keys(), bucketNamed("next")
 
-	filesMoveTo(t, e, fleet, next)
+	if err = pointObjects(t.Context(), fleet, boot.Store.Objects.Identity(), next); err != nil {
+		t.Fatal(err)
+	}
 	var mismatch *ObjectStoreMismatchError
-	if err := put(); !errors.As(err, &mismatch) || mismatch.Fleet != next.Identity() {
+	waitFor(t, "the node to say why it can't reach "+next.Identity(), func() bool {
+		return errors.As(e.backends.Objects.Kept().In.Shut, &mismatch)
+	})
+	if _, err = put(); !errors.As(err, &mismatch) || mismatch.Fleet != next.Identity() {
 		t.Errorf("a put once the files are in %s = %v, want it refused for that", next.Identity(), err)
 	}
 	if after := srv.Keys(); !slices.Equal(after, before) {
 		t.Errorf("the store that the files left holds %v by now, want what it had: %v", after, before)
 	}
-	if is := e.DirectUploadStatus(); !strings.HasPrefix(is, "unavailable") || !strings.Contains(is, next.Identity()) {
-		t.Errorf("the node says of direct uploads that they are %q, want why it can't reach %s", is, next.Identity())
+	servesWhatItHas(t, e, had, next.Identity())
+	if is := e.DirectUploadStatus(); !strings.HasPrefix(is, "unavailable (this node does not reach") || strings.Contains(is, next.Identity()) {
+		t.Errorf("health says of direct uploads that they are %q, want that the node doesn't reach the store, and not which it is", is)
 	}
 
 	filesMoveTo(t, e, fleet, boot.Store.Objects)
-	if err := put(); err != nil {
-		t.Errorf("a put once the files are back: %v", err)
+	if _, err = put(); err != nil || e.DirectUploadStatus() != "available" {
+		t.Errorf("once the files are back a put = %v, and direct uploads are %s", err, e.DirectUploadStatus())
 	}
+}
+
+// A NODE STARTS WHILE SOME FILES ARE STILL IN A STORE THAT ITS OWN FILE DOESN'T NAME: it stores and serves what it can, and says
+// of no file that it is nowhere as long as that one may have it.
+//
+// Mutations: refuse the start; leave that store out.
+func TestANodeStartsWhileFilesAreInAStoreItCantReach(t *testing.T) {
+	t.Parallel()
+	srv := s3fake.Start(t, "files")
+	boot, fleet, other := config.DefaultBootstrap(), coordmemory.NewFleet(), bucketNamed("other")
+	boot.Store.Objects = bucketOn(srv)
+	recordFiles(t, fleet, inStores(t, boot.Store.Objects, other))
+	e := filesNode(t, fleet, &boot)
+	had, err := e.Objects().Put(t.Context(), strings.NewReader("a file"), 1<<10, objstore.PutMeta{})
+	if err != nil {
+		t.Fatalf("a put into the node's own store: %v", err)
+	}
+	servesWhatItHas(t, e, had, other.Identity())
 }
 
 // THE BACKUP TAKES THE BROKER'S SNAPSHOT FOR THE FILES' COPY only where each of them is in the broker's own bucket, and
