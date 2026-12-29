@@ -3,11 +3,14 @@ package setup
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/config"
+	"github.com/crewlet/crewlet/internal/coord/memory"
 	"github.com/crewlet/crewlet/internal/integration"
 )
 
@@ -468,6 +471,79 @@ func TestWhatRestsOnOneConnectionIsHeldTogether(t *testing.T) {
 	} else {
 		t.Error("what was refused once is never held again")
 	}
+}
+
+// visited is a surface as the loop visits it.
+type visited struct {
+	kind integration.Kind
+	pass func(context.Context) error
+}
+
+func (v visited) Kind() integration.Kind { return v.kind }
+
+func (v visited) Reconcile(ctx context.Context) ([]integration.Finding, error) {
+	return nil, v.pass(ctx)
+}
+
+// THE LOOP'S OWN VISITS NEVER TURN EACH OTHER AWAY AT THIS GUARD: what rests on one
+// connection is visited in one place, so one sweep sees to all of it, that connection first,
+// and beside whatever rests on nothing.
+//
+// Mutation: give each connection a place of its own in the loop, and this goes red.
+func TestTheLoopVisitsWhatRestsOnOneConnectionInOneSweep(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		rests := map[integration.Kind]integration.Kind{"ads": "suite", "docs": "suite", "mail": "suite"}
+		r := NewRunner(nil, nil, nil).WithConnections(func(kind integration.Kind) (Pass, bool) {
+			return restingPass{&gatePass{kind: kind}, rests[kind]}, true
+		})
+		store, err := integration.NewCoordStore(memory.NewFleet())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var (
+			mu    sync.Mutex
+			order []integration.Kind
+			met   = make(chan struct{})
+		)
+		pass := func(kind integration.Kind) func(context.Context) error {
+			return func(ctx context.Context) error {
+				switch kind {
+				case "suite":
+					close(met)
+				case "another":
+					select {
+					case <-met:
+					case <-ctx.Done():
+						t.Error("what rests on nothing was not visited beside the rest")
+					}
+					return nil
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				order = append(order, kind)
+				return nil
+			}
+		}
+		w, err := integration.New(integration.Options{
+			Store: store, Guard: r.Hold,
+			Connections: func([]integration.State) (out []integration.Registration) {
+				for _, kind := range []integration.Kind{"ads", "another", "docs", "mail", "suite"} {
+					out = append(out, integration.Registration{
+						Reconciler: visited{kind, pass(kind)}, Module: "app", RestsOn: rests[kind],
+					})
+				}
+				return out
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Tick(t.Context())
+		if want := []integration.Kind{"suite", "ads", "docs", "mail"}; !slices.Equal(order, want) {
+			t.Errorf("one sweep visited %v, want %v", order, want)
+		}
+	})
 }
 
 // THE PASS MUST FINISH INSIDE THE LEASE THAT PROTECTS IT.

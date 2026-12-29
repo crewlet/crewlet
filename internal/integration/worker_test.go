@@ -1023,9 +1023,9 @@ func TestAKindThisBuildDoesNotKnowIsLeftAlone(t *testing.T) {
 // makes none of them.
 func TestTheDutyIsReclaimedBeforeEachSurface(t *testing.T) {
 	now := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
-	// A CONNECTION IS A VISIT OF ITS OWN, and this build's own surfaces are one after another in
-	// one: each is a place the duty is claimed again.
-	for _, after := range []Kind{"desk", KindSSH} {
+	// WITH THE FIRST AND BESIDE IT: what rests on a surface is visited in its place, anything
+	// else in one of its own, and the duty is claimed again before either.
+	for _, base := range []Kind{"", KindAtlassian} {
 		var claims int
 		// Held for the first two asks — the tick's own, and the first
 		// surface's — then lost, as a lapsed TTL looks from here.
@@ -1033,22 +1033,18 @@ func TestTheDutyIsReclaimedBeforeEachSurface(t *testing.T) {
 			claims++
 			return claims <= 2, nil
 		}
-		first, second := &fakeReconciler{kind: KindAtlassian}, &fakeReconciler{kind: after}
-		regs := []Registration{{Reconciler: first}}
-		if after.Valid() {
-			regs = append(regs, Registration{Reconciler: second})
-		}
-		w := at(t, now, newStore(), claim, regs...)
-		if !after.Valid() {
-			w.connections = func([]State) []Registration { return []Registration{{Reconciler: second, Module: "desk"}} }
+		first, second := &fakeReconciler{kind: KindAtlassian}, &fakeReconciler{kind: "desk"}
+		w := at(t, now, newStore(), claim, Registration{Reconciler: first})
+		w.connections = func([]State) []Registration {
+			return []Registration{{Reconciler: second, Module: "desk", RestsOn: base}}
 		}
 		w.Tick(context.Background())
 
 		if first.count() != 1 {
-			t.Errorf("before %s the first surface ran %d times, want 1", after, first.count())
+			t.Errorf("before one that rests on %q the first surface ran %d times, want 1", base, first.count())
 		}
 		if second.count() != 0 {
-			t.Errorf("%s ran after the duty was lost: %d passes", after, second.count())
+			t.Errorf("one that rests on %q ran after the duty was lost: %d passes", base, second.count())
 		}
 	}
 }

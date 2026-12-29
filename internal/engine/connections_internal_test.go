@@ -3,6 +3,7 @@ package engine
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -191,6 +192,28 @@ func TestTheLoopsConnectionsAreTheCompanysAndTheOnesThatLeft(t *testing.T) {
 	}
 	if none := (&Engine{}).connectionPasses([]integration.State{{Kind: "desk", Module: "desk"}}); none != nil {
 		t.Errorf("a node with no company yet says that it has none: %v", none)
+	}
+}
+
+// THE LOOP IS TOLD WHAT RESTS ON WHAT, so it visits that first and none of them beside
+// another: a module's product on the company's connection to the module, and Jira and
+// Confluence on Atlassian.
+func TestTheLoopIsToldWhatRestsOnWhat(t *testing.T) {
+	t.Parallel()
+	e := connectedEngine(t, "")
+	e.epoch.current.Store(revisedWith(t, e, moduletest.InstalledSuite, `integrations:
+  europe: {module: suite, settings: {key: k}}
+  ads_eu: {base: europe, product: suite_ads}
+`, moduletest.Suite()))
+	rests := map[integration.Kind]integration.Kind{}
+	for _, r := range slices.Concat(e.ownSurfaces(), e.connectionPasses(nil)) {
+		rests[r.Reconciler.Kind()] = r.RestsOn
+	}
+	if want := (map[integration.Kind]integration.Kind{
+		integration.KindSSH: "", integration.KindAtlassian: "", integration.KindJira: integration.KindAtlassian,
+		integration.KindConfluence: integration.KindAtlassian, "europe": "", "ads_eu": "europe",
+	}); !maps.Equal(rests, want) {
+		t.Errorf("the loop's surfaces rest on %v, want %v", rests, want)
 	}
 }
 

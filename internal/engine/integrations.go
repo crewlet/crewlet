@@ -57,18 +57,8 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 		return
 	}
 
-	// Each surface's pass, paired with the seam that removes the surface.
-	drop := e.disconnectors()
-	regs := make([]integration.Registration, 0, len(integration.Kinds))
-	for _, pass := range e.setupPasses() {
-		regs = append(regs, integration.Registration{
-			Reconciler:   &passConverger{pass: pass, engine: e},
-			Disconnector: drop[pass.Kind()],
-		})
-	}
-
 	worker, err := integration.New(integration.Options{
-		Registrations: regs,
+		Registrations: e.ownSurfaces(),
 		Connections:   e.connectionPasses,
 		Store:         store,
 		// Endpoint and SettledInterval read the applied revision per pass,
@@ -113,6 +103,25 @@ func (e *Engine) startIntegrations(ctx context.Context) {
 	// Detached like the sweep's loop, so its lifetime matches every other
 	// loop's rather than ending at SIGTERM.
 	worker.Start(context.WithoutCancel(ctx))
+}
+
+// ownSurfaces is what the loop looks at of this build's own: each one's pass, paired with
+// the seam that removes the surface.
+func (e *Engine) ownSurfaces() []integration.Registration {
+	drop := e.disconnectors()
+	out := make([]integration.Registration, 0, len(integration.Kinds))
+	for _, pass := range e.setupPasses() {
+		reg := integration.Registration{
+			Reconciler:   &passConverger{pass: pass, engine: e},
+			Disconnector: drop[pass.Kind()],
+		}
+		switch pass.Kind() {
+		case integration.KindJira, integration.KindConfluence:
+			reg.RestsOn = integration.KindAtlassian // its pass makes the accounts they sign in as
+		}
+		out = append(out, reg)
+	}
+	return out
 }
 
 // Converges reports whether a reconcile pass converges this surface: this
