@@ -10,6 +10,7 @@ import (
 // dashboard say in the same words.
 type Line string
 
+// The kinds, each spelt as the dashboard's own copy has it.
 const (
 	LineHosts      Line = "hosts"
 	LineLinks      Line = "links"
