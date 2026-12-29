@@ -282,6 +282,11 @@ func TestEveryAlarmFiresOnItsConditionAndOnNothingElse(t *testing.T) {
 			statelog.Reading{ObjectsMissing: 2},
 			"2 file(s) are missing from the object store, damaged in it, or not answered for by it",
 		},
+		"another company's collector in the object store": {
+			statelog.KindObjectStoreShared,
+			statelog.Reading{ObjectsBeside: time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)},
+			"another company's collector works in this company's object store, and was last there at 2026-09-01T12:00:00Z",
+		},
 		"repositories a Gitlet node's memory cannot index": {
 			statelog.KindCodeMaintenanceRefused,
 			statelog.Reading{CodeMaintenanceRefused: 2, CodeMaintenanceLargest: 19 << 30,
