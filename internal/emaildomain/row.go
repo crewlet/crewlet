@@ -13,6 +13,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/book"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/objstore"
 	"github.com/crewlet/crewlet/internal/store"
 )
@@ -97,6 +98,11 @@ type Row struct {
 	Object     string `json:"object,omitempty"`
 	ObjectHash string `json:"object_hash,omitempty"`
 	ObjectSize int64  `json:"object_size,omitempty"`
+
+	// WorkingFor is whom an email that answers none was written for ([email.Message.For]). IN THE
+	// CLEAR, as on every log that carries one: a build that doesn't know it keeps the record back,
+	// and among what is sealed it would drop it without a word.
+	WorkingFor *types.WorkingFor `json:"working_for,omitempty"`
 }
 
 // Count is one number of the book ([book.Count]).
@@ -200,7 +206,7 @@ func split(r book.Row) (Row, private) {
 		Who: r.Party.Who, At: micros(r.At), New: r.New, SPF: r.SPF,
 		SameKey: r.Keys.Same, WordKey: r.Keys.Word, MessageKey: r.Keys.Message, ReturnKey: r.Keys.Return,
 		AddressKey: r.Keys.Address, WriterKey: r.Keys.Writer, DomainKey: r.Keys.Domain, Ref: r.Keys.Ref,
-		Size: r.Size,
+		Size: r.Size, WorkingFor: r.For,
 	}, private{Address: r.Party.Address, Name: r.Party.Name, Seat: r.Party.Seat, Proof: r.Party.Proof,
 		Return: r.Return, Subject: r.Subject, MessageID: r.MessageID, Refers: r.Refers,
 		Reason: r.Reason}
@@ -212,6 +218,7 @@ func joined(r Row, p private) (book.Row, error) {
 		Message: email.Message{
 			Agent: r.Agent, Reason: p.Reason, Out: r.Out, Kind: r.Kind, State: r.State,
 			Party:  email.Party{Who: r.Who, Address: p.Address, Name: p.Name, Seat: p.Seat, Proof: p.Proof},
+			For:    r.WorkingFor,
 			SPF:    r.SPF,
 			Return: p.Return, Subject: p.Subject, MessageID: p.MessageID, Refers: p.Refers,
 			Tries: r.Tries, Rewrites: r.Rewrites, Size: r.Size,

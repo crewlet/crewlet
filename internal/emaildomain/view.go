@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"reflect"
 	"slices"
 
 	"github.com/google/uuid"
@@ -229,6 +230,10 @@ func (v *view) change(c book.Change, file *objstore.Object) (Change, error) {
 			if next.Reason, err = v.keys.reason(next.ID, words.Reason); err != nil {
 				return Change{}, err
 			}
+		}
+		// An email that was read twice has two carriers, and rows are compared by which one they have.
+		if reflect.DeepEqual(next.WorkingFor, before.row.WorkingFor) {
+			next.WorkingFor = before.row.WorkingFor
 		}
 		moved := before.row
 		moved.Step = next.Step
