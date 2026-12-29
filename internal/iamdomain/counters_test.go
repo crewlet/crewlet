@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/crewlet/crewlet/internal/api/iamapi"
 	"github.com/crewlet/crewlet/internal/events"
 	"github.com/crewlet/crewlet/internal/fleettime"
@@ -29,7 +31,8 @@ import (
 //
 // Mutations: count up from the row, and no second end is above the first; hold an
 // unmeasured clock to nothing, and that node's isn't; end everybody's sessions with
-// no wait for the measure, and the just started node's isn't.
+// no wait for the measure, and the just started node's isn't. Each end by its own: a
+// suspension or a password change that counts up by one.
 func TestAnEndIsAboveEveryNumberGivenOut(t *testing.T) {
 	t.Parallel()
 	later := brokerAt.Add(time.Minute)
@@ -41,6 +44,21 @@ func TestAnEndIsAboveEveryNumberGivenOut(t *testing.T) {
 		name, sets string
 		end        func(t *testing.T, w *iamdomain.Writer, person, op string) error
 	}{
+		{"a suspension's, taken back", `UPDATE iam_revocation_epochs SET epoch = 0`,
+			func(t *testing.T, w *iamdomain.Writer, person, op string) error {
+				if _, err := w.SetStage(t.Context(), person, iam.StageSuspended, op, "a case"); err != nil {
+					return err
+				}
+				_, err := w.SetStage(t.Context(), person, iam.StageActive, op+"-back", "a case")
+				return err
+			}},
+		{"a password change's", `UPDATE iam_revocation_epochs SET epoch = 0`,
+			func(t *testing.T, w *iamdomain.Writer, person, op string) error {
+				id := uuid.Must(uuid.NewV7()).String()
+				_, err := w.SetPassword(t.Context(), iamdomain.PasswordSet{PersonID: person, CredentialID: id,
+					Verifier: sealedDigest(person, id, "a case"), OpID: op, Reason: "a case"})
+				return err
+			}},
 		{"a person's", `UPDATE iam_revocation_epochs SET epoch = 0`,
 			func(t *testing.T, w *iamdomain.Writer, person, op string) error {
 				_, err := w.Revoke(t.Context(), person, op, "signed out everywhere")
@@ -200,7 +218,9 @@ type numbering struct {
 
 // WHAT A NUMBER ANSWERS NEVER DEPENDS ON ITS SIZE: every node at every position
 // answers every session as it does where each end counts up by one. The clocks run ahead, behind and unmeasured,
-// and a session is opened from rows that are some records behind.
+// ends lie milliseconds or months apart, and a session is opened from rows that are some records behind.
+//
+// Mutation: cut a number to 32 bits, which holds seven weeks of milliseconds.
 func TestTheNumbersAnswerAsACountDoes(t *testing.T) {
 	t.Parallel()
 	const histories, records = 3000, 14
@@ -228,6 +248,9 @@ func TestTheNumbersAnswerAsACountDoes(t *testing.T) {
 		}
 		for position := 1; position <= records; position++ {
 			at = at.Add(time.Duration(r.IntN(3)) * time.Millisecond)
+			if r.IntN(4) == 0 {
+				at = at.AddDate(0, r.IntN(5), 0)
+			}
 			node = r.IntN(len(clocks))
 			kind, behind := r.IntN(4), r.IntN(min(position, 4))
 			for _, n := range rules {

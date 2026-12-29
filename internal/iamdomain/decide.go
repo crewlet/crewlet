@@ -1263,29 +1263,71 @@ func (w *Writer) revoke(ctx context.Context, personID, opID, reason string) (End
 	}
 	result, err := w.publish(ctx,
 		w.request(ctx, &rec, opID, statelog.PatternArbitrated, decide))
-	ended := Ended{Result: result, Epoch: epoch}
-	if result.Collapsed {
-		ended.Epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, personID) })
-	}
-	return ended, err
+	return Ended{Result: result, Epoch: w.standsAt(ctx, result, epochMoved(personID, current, epoch,
+		func(mutation []byte) (uint64, error) {
+			r, decodeErr := DecodeRevocation(mutation)
+			return r.Epoch, decodeErr
+		}))}, err
 }
 
-// standsAt is the counter an end asked for again states: what read finds in these
-// rows NOW. The ledger answers a repeat before its decide ([statelog.Result.Collapsed]),
-// so decided comes from a round nothing published, or from none.
+// moved is the counter an end states, by where its answer came from.
+type moved struct {
+	// before and mine are what this call's own decide read and moved it to, zero where none ran.
+	before, mine uint64
+
+	// now reads it from these rows, and of from the mutation of the record that moved it.
+	now func(context.Context, *sql.Tx) (uint64, error)
+	of  func(mutation []byte) (uint64, error)
+}
+
+// standsAt is the counter the end that result answers moved to. OF ONE ASKED FOR AGAIN
+// ([statelog.Result.Collapsed]) this call decided nothing that landed: it is what these rows hold NOW,
+// and where they may not hold the record yet, what that says.
 //
-// TRUE WHICHEVER RECORD MOVED IT: what was opened below the counter is over, and
-// what was opened since is not below it. Rows that can't be read leave decided,
-// which is at most what the landed record moved to.
-func (w *Writer) standsAt(ctx context.Context, decided uint64, read func(*sql.Tx) (uint64, error)) uint64 {
-	var now uint64
-	if err := w.db.Read(ctx, func(tx *sql.Tx) (err error) {
-		now, err = read(tx)
-		return err
-	}); err != nil {
-		return decided
+// TRUE WHICHEVER RECORD MOVED IT: what was opened below the counter is over, and what was opened since
+// is not below it. Where the rows can't be read it is what the decide read, at most what the landed record
+// moved to; where a pending record can't, what this call would have moved it to, since a number below the
+// record's would leave those it ended signed in on a node that never gets it.
+func (w *Writer) standsAt(ctx context.Context, result statelog.Result, m moved) uint64 {
+	if !result.Collapsed {
+		return m.mine
 	}
-	return max(now, decided)
+	stands := m.before
+	_ = w.db.Read(ctx, func(tx *sql.Tx) error {
+		now, err := m.now(ctx, tx)
+		stands = max(stands, now)
+		return err
+	})
+	if result.Outcome != statelog.OutcomePending {
+		return stands
+	}
+	to, err := w.movedBy(ctx, result.Position, m.of)
+	if err != nil {
+		to = m.mine
+	}
+	return max(stands, to)
+}
+
+// movedBy is the counter that the record at `at` moved to, read by of from its mutation.
+func (w *Writer) movedBy(ctx context.Context, at statelog.Position, of func([]byte) (uint64, error)) (uint64, error) {
+	body, found, err := w.publisher.Written(ctx, at)
+	if err != nil {
+		return 0, err
+	}
+	if !found {
+		return 0, errors.New("iamdomain: the log no longer holds the record")
+	}
+	rec, err := Decode(body)
+	if err != nil {
+		return 0, err
+	}
+	return of(rec.Mutation)
+}
+
+// epochMoved is [moved] of personID's revocation epoch.
+func epochMoved(personID string, before, mine uint64, of func([]byte) (uint64, error)) moved {
+	return moved{before: before, mine: mine, of: of,
+		now: func(ctx context.Context, tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, personID) }}
 }
 
 // InvalidateAll ends every session in the company at once, and every machine
@@ -1335,11 +1377,12 @@ func (w *Writer) InvalidateAll(ctx context.Context, opID, reason string) (Ended,
 		Generation: generation, By: w.Actor, OperatorID: w.OperatorID,
 		Reason: reason,
 	})
-	ended := Ended{Result: result, Generation: generation, Unmeasured: !measured && !result.Collapsed}
-	if result.Collapsed {
-		ended.Generation = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return generationOf(ctx, tx) })
-	}
-	return ended, err
+	return Ended{Result: result, Unmeasured: !measured && !result.Collapsed,
+		Generation: w.standsAt(ctx, result, moved{before: current, mine: generation, now: generationOf,
+			of: func(mutation []byte) (uint64, error) {
+				i, decodeErr := DecodeInvalidation(mutation)
+				return i.Generation, decodeErr
+			}})}, err
 }
 
 // SetStage moves a person between enrolment stages.
@@ -1387,10 +1430,11 @@ func (w *Writer) setStage(ctx context.Context, personID string, stage iam.Stage,
 	}
 	result, err := w.publish(ctx,
 		w.request(ctx, &rec, opID, statelog.PatternArbitrated, decide))
-	if result.Collapsed {
-		epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, personID) })
-	}
-	return Ended{Result: result, Epoch: epoch}, err
+	return Ended{Result: result, Epoch: w.standsAt(ctx, result, epochMoved(personID, current, epoch,
+		func(mutation []byte) (uint64, error) {
+			s, decodeErr := DecodeStatus(mutation)
+			return s.Epoch, decodeErr
+		}))}, err
 }
 
 // Remove is the one operation here with no inverse, and it rides the DIRECTORY
@@ -2938,11 +2982,11 @@ func (w *Writer) setPassword(ctx context.Context, in PasswordSet) (Ended, error)
 	}
 	result, unwritten := w.publish(ctx,
 		w.request(ctx, &rec, in.OpID, statelog.PatternArbitrated, decide))
-	ended := Ended{Result: result, Epoch: epoch}
-	if result.Collapsed {
-		ended.Epoch = w.standsAt(ctx, current, func(tx *sql.Tx) (uint64, error) { return epochOf(ctx, tx, in.PersonID) })
-	}
-	return ended, unwritten
+	return Ended{Result: result, Epoch: w.standsAt(ctx, result, epochMoved(in.PersonID, current, epoch,
+		func(mutation []byte) (uint64, error) {
+			c, err := DecodePasswordChange(mutation)
+			return c.Epoch, err
+		}))}, unwritten
 }
 
 // RevokeResetLinks answers a copy of held with every outstanding reset link
