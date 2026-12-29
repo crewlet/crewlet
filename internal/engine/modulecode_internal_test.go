@@ -208,16 +208,16 @@ func TestLinksToAModulesAppAreDrawnAsItSays(t *testing.T) {
 		at := "https://" + group + ".forge.example.com"
 		return ModuleLinks{Title: "Acme Forge", Logo: logo, Owners: []string{group}, Base: at, Forms: []module.Form{
 			{Address: at + "/{repository}/issues/{number}", Shown: "{repository}#{number}"},
-			{Address: at + "/{repository}/changes/{number}", Shown: "{repository}!{number}"},
+			{Address: at + "/{repository}/changes/{number}", Shown: "{repository}!{number}", Change: true},
 			{Address: at + "/{repository}/commits/{commit}", Shown: "{repository}@{commit}"},
 			{Address: at + "/{repository}", Shown: "{repository}"},
 		}}
 	}
 	if got, want := e.ModuleLinks(t.Context()), []ModuleLinks{of("acme", "<svg/>"), of("acme-labs", "<svg/>")}; !reflect.DeepEqual(got, want) {
-		t.Errorf("links are drawn as\n%q\nwant\n%q", got, want)
+		t.Errorf("links are drawn as\n%+v\nwant\n%+v", got, want)
 	}
 	e.modules = node()
 	if got, want := e.ModuleLinks(t.Context()), []ModuleLinks{of("acme", ""), of("acme-labs", "")}; !reflect.DeepEqual(got, want) {
-		t.Errorf("without the package, links are drawn as\n%q\nwant\n%q", got, want)
+		t.Errorf("without the package, links are drawn as\n%+v\nwant\n%+v", got, want)
 	}
 }

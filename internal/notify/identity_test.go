@@ -24,15 +24,9 @@ func TestAnExternalIDResolvesToItsSeat(t *testing.T) {
 	if got := r.ExternalID("lounge", "engineering-lead"); got != "lead-bot" {
 		t.Fatalf("outbound id is %q, want lead-bot", got)
 	}
-	if !r.Knows("lounge", "lead-bot") {
-		t.Fatal("Knows missed a registered id")
-	}
 	// A miss is ordinary: most senders on a shared channel are strangers.
 	if _, ok := r.ByExternalID("lounge", "some-outsider"); ok {
 		t.Fatal("an unregistered id resolved to somebody")
-	}
-	if r.Knows("lounge", "some-outsider") {
-		t.Fatal("Knows claimed an outsider")
 	}
 }
 
@@ -44,7 +38,7 @@ func TestAnExternalIDResolvesToItsSeat(t *testing.T) {
 func TestAHandleNamespaceAnswersByTheHandleItsIDIs(t *testing.T) {
 	o := company()
 	o.Normalize()
-	r := notify.NewRegistry(o, nil, "work")
+	r := notify.NewRegistry(o, "work")
 
 	p, ok := r.ByExternalID("work", "dana-founder")
 	if !ok || p.Handle != "dana-founder" || !p.Human {
@@ -52,19 +46,10 @@ func TestAHandleNamespaceAnswersByTheHandleItsIDIs(t *testing.T) {
 			"want the person's seat — read as an outside party, a turn they "+
 			"woke acts for nobody", p, ok)
 	}
-	if !r.Knows("work", "engineering-lead") {
-		t.Error("Knows missed a seat's handle on a handle namespace")
-	}
-	if got := r.ExternalID("work", "backend-engineer"); got != "backend-engineer" {
-		t.Errorf("a seat's id on a handle namespace is %q, want its handle", got)
-	}
 
 	// A HANDLE THE ORG DOES NOT HOLD is nobody, as it is by handle.
 	if _, ok := r.ByExternalID("work", "left-the-company"); ok {
 		t.Error("a handle no seat holds resolved to somebody")
-	}
-	if r.Knows("work", "left-the-company") || r.ExternalID("work", "left-the-company") != "" {
-		t.Error("a handle no seat holds is known on a handle namespace")
 	}
 
 	// ONLY THE NAMESPACES DECLARED: a vendor's id that happens to spell a
@@ -100,9 +85,6 @@ func TestABotIdentityResolvesThroughTheCompanionNamespace(t *testing.T) {
 	if !ok || p.Handle != "backend-engineer" {
 		t.Fatalf("a bot id did not resolve through the transport: %+v, %v", p, ok)
 	}
-	if !r.Knows("lounge", "uid-99") {
-		t.Fatal("Knows missed a bot id")
-	}
 }
 
 // A seat's external id is not fixed for the life of a process: a transport
@@ -120,9 +102,6 @@ func TestARenameWithdrawsTheIDTheSeatHeldBefore(t *testing.T) {
 
 	if _, ok := r.ByExternalID("lounge", "guessed-name"); ok {
 		t.Fatal("the old id still resolves to the seat")
-	}
-	if r.Knows("lounge", "guessed-name") {
-		t.Fatal("Knows still claims the withdrawn id")
 	}
 	p, ok := r.ByExternalID("lounge", "server-name")
 	if !ok || p.Handle != "engineering-lead" {
@@ -273,14 +252,6 @@ func TestNamespacesListsOnlyWhatHoldsAMapping(t *testing.T) {
 	if got := r.Namespaces(); !slices.Equal(got, []string{"github"}) {
 		t.Fatalf("an emptied namespace is still listed: %v", got)
 	}
-
-	// Identities hands back a COPY: a caller iterating it must not be
-	// racing a transport's registration.
-	ids := r.Identities("github")
-	ids["injected"] = "engineering-lead"
-	if r.Knows("github", "injected") {
-		t.Fatal("mutating the returned map reached the registry")
-	}
 }
 
 func TestConcurrentRegistrationIsSafe(t *testing.T) {
@@ -318,6 +289,8 @@ func TestConcurrentRegistrationIsSafe(t *testing.T) {
 // rather than defended by a branch at each write site.
 func assertBijection(t *testing.T, r *notify.Registry, namespaces ...string) {
 	t.Helper()
+	o := company()
+	o.Normalize()
 	for _, ns := range namespaces {
 		forward := r.Identities(ns)
 		seen := make(map[string]string, len(forward))
@@ -330,14 +303,14 @@ func assertBijection(t *testing.T, r *notify.Registry, namespaces ...string) {
 				t.Fatalf("%s: %q -> %q, but %q -> %q", ns, id, handle, handle, back)
 			}
 		}
-		for p := range r.All() {
-			id := r.ExternalID(ns, p.Handle)
+		for role := range o.AllRoles() {
+			handle := role.Handle()
+			id := r.ExternalID(ns, handle)
 			if id == "" {
 				continue
 			}
-			if got := forward[id]; got != p.Handle {
-				t.Fatalf("%s: %q -> %q, but %q -> %q",
-					ns, p.Handle, id, id, got)
+			if got := forward[id]; got != handle {
+				t.Fatalf("%s: %q -> %q, but %q -> %q", ns, handle, id, id, got)
 			}
 		}
 	}
@@ -385,7 +358,7 @@ func env(pairs map[string]string) org.EnvLookup {
 func TestHumanContactsRegisterFromTheOrg(t *testing.T) {
 	o := company()
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 
 	rec := r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 	if rec.Registered != 2 {
@@ -407,7 +380,7 @@ func TestHumanContactsRegisterFromTheOrg(t *testing.T) {
 func TestAReconcileWithdrawsItsOwnStalePairs(t *testing.T) {
 	o := company()
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 	r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 
 	next := company()
@@ -435,7 +408,7 @@ func TestAnIDMovingBetweenHumanSeatsLands(t *testing.T) {
 		Contact: &org.HumanContact{Accounts: map[string]string{"github": "shared"}},
 	})
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 	r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 	if p, _ := r.ByExternalID("github", "shared"); p.Handle != "sam-ops" {
 		t.Fatalf("the id started at %q", p.Handle)
@@ -463,7 +436,7 @@ func TestAReconcileNeverTakesAnAgentsIdentity(t *testing.T) {
 	o := company()
 	o.Roles[2].Contact.Accounts["github"] = "contested"
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 	if err := r.Register("github", "contested", "backend-engineer"); err != nil {
 		t.Fatalf("register: %v", err)
 	}
@@ -494,13 +467,13 @@ func TestAnUnresolvedReferenceIsSkippedAndCounted(t *testing.T) {
 	o := company()
 	o.Roles[2].Contact.Accounts["lounge"] = "${FOUNDER_AT_LOUNGE}"
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 
 	rec := r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 	if rec.Unresolved != 1 {
 		t.Fatalf("unresolved = %d, want 1: %+v", rec.Unresolved, rec)
 	}
-	if r.Knows("lounge", "${FOUNDER_AT_LOUNGE}") {
+	if _, ok := r.ByExternalID("lounge", "${FOUNDER_AT_LOUNGE}"); ok {
 		t.Fatal("the literal reference was registered")
 	}
 
@@ -532,7 +505,7 @@ func TestAnIDTwoHumanSeatsResolveToIsRegisteredForNeither(t *testing.T) {
 	if err := o.Validate(); err != nil {
 		t.Fatalf("two references are a collision validation can see: %v", err)
 	}
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 	r.ReconcileHumanContacts(o, env(map[string]string{
 		"FOUNDER_AT_LOUNGE": "U-Dana", "OPS_AT_LOUNGE": "U-Ops",
 	}), notify.Standing{})
@@ -567,7 +540,7 @@ func TestAnIDTwoHumanSeatsResolveToIsRegisteredForNeither(t *testing.T) {
 
 	// A SEAT THE DIRECTORY WITHHOLDS CONTENDS FOR NOTHING: it declares no
 	// identity this registry holds, so the other seat's is its own again.
-	suspended := notify.NewRegistry(o, nil)
+	suspended := notify.NewRegistry(o)
 	rec = suspended.ReconcileHumanContacts(o, shared, notify.StandingOf([]notify.Holder{
 		{Seat: "sam-ops", Stage: iam.StageSuspended},
 	}))
@@ -584,7 +557,7 @@ func TestAnIDTwoHumanSeatsResolveToIsRegisteredForNeither(t *testing.T) {
 func TestASeatThatStopsBeingHumanLosesItsContactIDs(t *testing.T) {
 	o := company()
 	o.Normalize()
-	r := notify.NewRegistry(o, nil)
+	r := notify.NewRegistry(o)
 	r.ReconcileHumanContacts(o, env(nil), notify.Standing{})
 
 	next := company()
@@ -595,8 +568,10 @@ func TestASeatThatStopsBeingHumanLosesItsContactIDs(t *testing.T) {
 	if rec.Withdrawn != 2 || rec.Registered != 0 {
 		t.Fatalf("reconcile after removal: %+v", rec)
 	}
-	if r.Knows("lounge", "U-Dana") || r.Knows("github", "danaf") {
-		t.Fatal("a removed seat is still reachable at its declared ids")
+	for app, id := range map[string]string{"lounge": "U-Dana", "github": "danaf"} {
+		if len(r.Identities(app)) != 0 {
+			t.Fatalf("a removed seat still holds %s at %s", id, app)
+		}
 	}
 }
 

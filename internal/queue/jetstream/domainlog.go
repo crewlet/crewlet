@@ -514,6 +514,10 @@ type LogStats struct {
 	// OldestAge is how old the first record held is by the leader that answered, the
 	// clock that stamped it; zero where the log holds none.
 	OldestAge time.Duration
+
+	// LastStoredAt is when the last record the log took was stored. A log restored from an older
+	// copy keeps its creation instant and can come to the same ends again, but not at this one.
+	LastStoredAt time.Time
 }
 
 // Lost is how many records are gone from between the log's two ends.
@@ -619,6 +623,8 @@ func (l *DomainLog) Stats(ctx context.Context) (LogStats, error) {
 		Messages:  info.State.Msgs,
 		Bytes:     info.State.Bytes,
 		CreatedAt: created,
+
+		LastStoredAt: info.State.LastTime.UTC(),
 	}
 	if info.Config.MaxBytes > 0 {
 		stats.MaxBytes = uint64(info.Config.MaxBytes)
