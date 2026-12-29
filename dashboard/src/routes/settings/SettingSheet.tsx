@@ -36,7 +36,7 @@ export interface SettingWords {
   readonly reread: string;
   /** What saving what already holds comes to: "The rule already says that." */
   readonly unchanged: string;
-  /** What closing it now would lose: "Your changes to rule 3 aren’t saved." */
+  /** What leaving it now would lose: "Your changes to rule 3 aren’t saved." */
   readonly unsaved: string;
 }
 
@@ -106,7 +106,8 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
 }: SettingSheetProps<Was, Draft, Field>) {
   const [filled, setFilled] = useState<Filled<Was, Draft>>({ kind: "reading" });
   const [errors, setErrors] = useState<FieldErrors<Field>>({});
-  const [discarding, setDiscarding] = useState(false);
+  /** What waits for the question whether what was typed may be lost. */
+  const [losing, setLosing] = useState<(() => void) | null>(null);
   const opened = useRef({ fill, words });
 
   useEffect(() => {
@@ -164,10 +165,17 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
     onClose();
   }
 
-  function close() {
+  // THE FIELDS STAY FILLED FROM WHAT WAS, so no save made here gets past a conflict: a reload
+  // leaves for the page, which draws the setting as it is now.
+  function reload() {
+    onReload();
+    leave();
+  }
+
+  function unlessTyped(act: () => void) {
     if (write.busy) return;
-    if (dirty) setDiscarding(true);
-    else leave();
+    if (dirty) setLosing(() => act);
+    else act();
   }
 
   // THE ENGINE'S REFUSAL, each problem under the field it names.
@@ -184,13 +192,18 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
         title={title}
         subtitle={subtitle}
         icon={icon}
-        onClose={close}
+        onClose={() => unlessTyped(leave)}
         onSubmit={save}
         dismissable={!write.busy}
         stackBody
         footer={
           <>
-            <Button type="button" variant="ghost" onClick={close} disabled={write.busy}>
+            <Button
+              type="button"
+              variant="ghost"
+              onClick={() => unlessTyped(leave)}
+              disabled={write.busy}
+            >
               Cancel
             </Button>
             <Button type="submit" variant="primary" loading={write.busy} disabled={ready === null}>
@@ -202,7 +215,7 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
           <SettingWriteStatus
             write={write}
             unchanged={words.unchanged}
-            onReload={onReload}
+            onReload={() => unlessTyped(reload)}
             refused={placed ? (placed.rest ?? "Fix the fields marked above.") : undefined}
           />
         }
@@ -214,14 +227,7 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
             title={words.unopened}
             action={
               filled.reload && (
-                <Button
-                  size="small"
-                  variant="secondary"
-                  onClick={() => {
-                    onReload();
-                    onClose();
-                  }}
-                >
+                <Button size="small" variant="secondary" onClick={reload}>
                   Reload
                 </Button>
               )
@@ -240,16 +246,16 @@ export function SettingSheet<Was, Draft extends object, Field extends string>({
           })}
       </Modal>
       <ConfirmModal
-        open={discarding}
+        open={losing !== null}
         destructive
         title="Discard your changes?"
         message={words.unsaved}
         cancelLabel="Keep editing"
         confirmLabel="Discard changes"
-        onClose={() => setDiscarding(false)}
+        onClose={() => setLosing(null)}
         onConfirm={() => {
-          setDiscarding(false);
-          leave();
+          setLosing(null);
+          losing?.();
         }}
       />
     </>

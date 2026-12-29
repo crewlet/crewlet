@@ -159,3 +159,21 @@ test("closing it asks before what was typed is lost", async () => {
   fireEvent.click(within(asks).getByRole("button", { name: "Discard changes" }));
   expect(onClose).toHaveBeenCalledOnce();
 });
+
+// THE FIELDS STAY FILLED FROM WHAT WAS. Mutation: reload the page alone, and the sheet stands
+// there with the same refusal, which every other save from it meets again.
+test("a conflict's Reload leaves the sheet for the page, asking before it does", async () => {
+  let name = "Example";
+  const calls = open(() => name);
+  const field = await company();
+  name = "Example Ltd.";
+  fireEvent.change(field, { target: { value: "Example Inc." } });
+  save();
+  fireEvent.click(await screen.findByRole("button", { name: "Reload" }));
+  const asks = await screen.findByRole("alertdialog", { name: "Discard your changes?" });
+  expect(onReload).not.toHaveBeenCalled();
+  fireEvent.click(within(asks).getByRole("button", { name: "Discard changes" }));
+  expect(onReload).toHaveBeenCalledOnce();
+  expect(onClose).toHaveBeenCalledOnce();
+  expect(sent(calls)).toEqual([]);
+});
