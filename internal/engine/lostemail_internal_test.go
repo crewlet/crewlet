@@ -137,7 +137,8 @@ type lossBench struct {
 	running *runningLog
 	fleet   coord.Fleet
 	letGo   func()
-	refused error // the last email's, if it was
+	lost    coord.StoodIn // what node-b had read ([lossBench.loses])
+	refused error         // the last email's, if it was
 }
 
 // benchOf holds e's own heartbeat off, so that only [lossBench.beat] looks.
@@ -182,14 +183,15 @@ func (b *lossBench) loses() {
 	b.Helper()
 	lost := b.here()
 	lost.CheckpointStoredAt = time.Now()
+	b.lost = coord.StoodIn{StreamCreatedAt: lost.StreamCreatedAt, Generation: lost.Generation, Seq: lost.Seq, StoredAt: lost.CheckpointStoredAt}
 	b.reads("node-b", lost)
 }
 
-// replaced has node-b go on with this node's rows, and say that it had read such a record before.
+// replaced has node-b go on with this node's rows, and still say that it had read that record.
 func (b *lossBench) replaced() {
 	b.Helper()
 	kept := b.here()
-	kept.Stood = coord.StoodIn{StreamCreatedAt: kept.StreamCreatedAt, Generation: kept.Generation, Seq: kept.Seq, StoredAt: time.Now()}
+	kept.Stood = b.lost
 	b.reads("node-b", kept)
 }
 
@@ -305,8 +307,8 @@ func TestEmailStopsForWhatItsLogLost(t *testing.T) {
 		{"the record that the log holds", func(*coord.DomainPosition, time.Time) {}, 0},
 		{"one past its end", func(p *coord.DomainPosition, now time.Time) { p.Seq, p.CheckpointStoredAt = p.Seq+2, now }, 2},
 		{"another than it holds", func(p *coord.DomainPosition, now time.Time) { p.CheckpointStoredAt = now }, 1},
-		{"one that its node says is another", func(p *coord.DomainPosition, now time.Time) {
-			p.CheckpointStoredAt, p.LogDiverged = now, true
+		{"one past its end, where its node found another", func(p *coord.DomainPosition, now time.Time) {
+			p.Seq, p.CheckpointStoredAt, p.LogDiverged = p.Seq+2, now, true
 		}, 1},
 		{"one past its end, before the node's rows were replaced", func(p *coord.DomainPosition, now time.Time) {
 			p.Stood = coord.StoodIn{StreamCreatedAt: p.StreamCreatedAt, Seq: p.Seq + 2, StoredAt: now}
@@ -374,7 +376,7 @@ func TestEmailStopsForWhatItsLogLost(t *testing.T) {
 // that are replaced, which a node that starts on them finds in its own row all the same. A stop that somebody lifted
 // stays lifted for both, however often they start.
 //
-// Mutations: let go of the refusal as the peer's rows are given up; ask no row what it had read before; write down nothing.
+// Mutations: refuse only as long as the log's own verdict does; write down nothing of what was told.
 func TestAShorterEmailLogStopsEmailWhicheverWayTheFleetGoesOn(t *testing.T) {
 	t.Parallel()
 	base, cfg := brokertest.TempDir(t), parseCompany(t, emailSettingsDoc(50))
@@ -563,7 +565,7 @@ func TestEmailsWaitForTheStopOfWhatTheirLogLost(t *testing.T) {
 		store.fails.Store("nothing")
 		stood := b.stop()
 		b.beat(false)
-		if stop := b.stop(); stop.By != engineActor || stood.By != "" && stop.Version != stood.Version {
+		if stop := b.stop(); stop.By != engineActor || strings.Contains(stop.Reason, lookAnew) || stood.By != "" && stop.Version != stood.Version {
 			t.Fatalf("once somebody can %s, email is stopped by %+v, after %+v", what, stop, stood)
 		}
 		n++
@@ -571,6 +573,24 @@ func TestEmailsWaitForTheStopOfWhatTheirLogLost(t *testing.T) {
 		b.lift()
 		b.leftAlone("once somebody could " + what)
 	}
+
+	// THE LOG ITSELF CAN'T BE READ, and nothing is left of what the look before had said.
+	b.loses()
+	b.replaced()
+	rows, err := b.fleet.Positions(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	stats, err := b.running.log.Stats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.s.lookForLostEmail(cancelled(t), b.running, rows, nil, stats)
+	if n++; b.takes(n) {
+		t.Fatal("an email was written over a look that failed")
+	}
+	b.goesOn(n)
+	b.lift()
 
 	// THIS NODE'S OWN COPY of the stop hasn't got it yet, and an email goes by the copy.
 	copied := b.s.emailStopped
