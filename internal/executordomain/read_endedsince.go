@@ -228,8 +228,8 @@ func takenOf(ctx context.Context, tx *sql.Tx, handle, turn string, sight executo
 	if err != nil || s == nil || !sight.Shows(turn, s.Emails) {
 		return nil, err
 	}
-	out := &TakenError{Handle: handle, Turn: turn, Ending: *s.Ending}
-	head, err := headOf(ctx, tx, handle, s.ConversationKey)
+	out := &TakenError{Handle: handle, Turn: turn, Ending: *s.Ending, Emails: s.Emails}
+	head, err := headOf(ctx, tx, handle, s.ConversationKey, HeadSight{})
 	if err == nil && head != nil && sight.Shows(head.Turn, head.Emails) {
 		out.CarriedIn = head.Turn
 	}

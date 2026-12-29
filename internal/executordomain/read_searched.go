@@ -85,7 +85,7 @@ func (r *Reader) Searched(ctx context.Context, handle, conversationKey, harness 
 				out.CutUnread = len(keys) - i
 				break
 			}
-			head, headErr := headOf(ctx, tx, handle, key)
+			head, headErr := headOf(ctx, tx, handle, key, HeadSight{})
 			if headErr != nil {
 				return headErr
 			}

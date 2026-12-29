@@ -262,6 +262,20 @@ func (l *logbook) wrote(op string, c executordomain.Call) statelog.Result {
 	return statelog.Result{Outcome: statelog.OutcomeApplied, OpID: c.OpID, Position: atLog(10)}
 }
 
+// headSight is a next turn's bound with every field set.
+var headSight = executordomain.HeadSight{Emails: sightOf,
+	WorksFor: executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "dana"}}
+
+func (l *logbook) SeenHead(ctx context.Context, handle, conversationKey string, seen executordomain.HeadSight,
+	fresh statelog.Freshness) (executordomain.Head, error) {
+	if seen != headSight {
+		return executordomain.Head{}, fmt.Errorf("asked by %+v, want %+v", seen, headSight)
+	}
+	head, err := l.Head(ctx, handle, conversationKey, fresh)
+	head.EndingsOmitted = 7
+	return head, err
+}
+
 func (l *logbook) Head(_ context.Context, handle, conversationKey string,
 	fresh statelog.Freshness) (executordomain.Head, error) {
 	l.asked("head", fresh)
@@ -809,6 +823,13 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	whole(t, "an ending", head.Endings[0])
 	hereHead, err := here.Head(ctx, "swe", conversation, linearizable)
 	sameHere(t, "head", head, hereHead, err)
+	whole(t, "the case's next turn", headSight)
+	seenHead, err := reads.SeenHead(ctx, "swe", conversation, headSight, linearizable)
+	if err != nil || seenHead.EndingsOmitted != 7 {
+		t.Errorf("a next turn's read of a head = (%+v, %v), want it answered within its bound", seenHead, err)
+	}
+	hereSeenHead, err := here.SeenHead(ctx, "swe", conversation, headSight, linearizable)
+	sameHere(t, "a next turn's read of a head", seenHead, hereSeenHead, err)
 
 	searched, err := reads.Searched(ctx, "swe", conversation, "hermes", searchedWithin, sightOf,
 		executordomain.SearchedRead())
@@ -867,8 +888,11 @@ func TestEveryExecutorOperationCrossesWhole(t *testing.T) {
 	for _, none := range []executorkeep.EmailSight{{}, {Turn: liveTurn}} {
 		_, one := reads.SeenSession(ctx, "swe", liveTurn, none, sessionLevel)
 		_, many := reads.SeenSessions(ctx, "swe", "c", 5, none, prefix)
-		if !errors.Is(one, executordomain.ErrInvalid) || !errors.Is(many, executordomain.ErrInvalid) {
-			t.Errorf("a turn's read that names no bound (%+v) is answered (%v, %v): on the wire it is a person's", none, one, many)
+		_, line := reads.SeenHead(ctx, "swe", conversation, executordomain.HeadSight{Emails: none}, linearizable)
+		if !errors.Is(one, executordomain.ErrInvalid) || !errors.Is(many, executordomain.ErrInvalid) ||
+			!errors.Is(line, executordomain.ErrInvalid) {
+			t.Errorf("a turn's read that names no bound (%+v) is answered (%v, %v, %v): on the wire it is a person's",
+				none, one, many, line)
 		}
 	}
 

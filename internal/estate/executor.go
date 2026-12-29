@@ -37,6 +37,8 @@ type ExecutorReader interface {
 		fresh statelog.Freshness) (executordomain.Head, error)
 	Searched(ctx context.Context, handle, conversationKey, harness string, kept executorkeep.SearchedKept,
 		sight executorkeep.EmailSight, fresh statelog.Freshness) (executordomain.SearchedHeads, error)
+	SeenHead(ctx context.Context, handle, conversationKey string, seen executordomain.HeadSight,
+		fresh statelog.Freshness) (executordomain.Head, error)
 	EndedSince(ctx context.Context, ask executordomain.EndedSinceAsk,
 		fresh statelog.Freshness) (executordomain.EndedSince, error)
 	Session(ctx context.Context, handle, turn string,
@@ -157,9 +159,12 @@ func (b Backend) executorWriter() (ExecutorWriter, error) {
 
 // ---- the reads ------------------------------------------------------------ //
 
+// Seen is a next turn's bound ([executordomain.Reader.SeenHead]), left off as [executorSessionArgs]' is
+// where the engine weighs the line itself.
 type executorHeadArgs struct {
 	Handle          string
 	ConversationKey string
+	Seen            executordomain.HeadSight `json:",omitzero"`
 	Fresh           statelog.Freshness
 }
 
@@ -170,6 +175,9 @@ var opExecutorHead = define("executor.head", opRead, executorDomain, false,
 		r, err := b.executorReader()
 		if err != nil {
 			return executordomain.Head{}, err
+		}
+		if a.Seen != (executordomain.HeadSight{}) {
+			return r.SeenHead(ctx, a.Handle, a.ConversationKey, a.Seen, a.Fresh)
 		}
 		return r.Head(ctx, a.Handle, a.ConversationKey, a.Fresh)
 	}).oneAnswer()
@@ -936,12 +944,23 @@ func (r *Router) ExecutorEvicted(ctx context.Context) ([]string, error) {
 var _ ExecutorReader = ExecutorReads{}
 
 // Head answers a conversation's head, its other ended turns and its siblings,
-// at the level fresh asks for: a launch's is `linearizable`, because the end
-// it must include may be another node's write.
+// whole, at the level fresh asks for.
 func (x ExecutorReads) Head(ctx context.Context, handle, conversationKey string,
 	fresh statelog.Freshness) (executordomain.Head, error) {
 	return call(ctx, x.r, opExecutorHead, nil,
 		executorHeadArgs{Handle: handle, ConversationKey: conversationKey, Fresh: fresh})
+}
+
+// SeenHead answers what of it the conversation's next turn goes on with and is told of, and is refused
+// without a bound as [ExecutorReads.SeenSession] is. A launch's is `linearizable`, because the end it
+// must include may be another node's write.
+func (x ExecutorReads) SeenHead(ctx context.Context, handle, conversationKey string, seen executordomain.HeadSight,
+	fresh statelog.Freshness) (executordomain.Head, error) {
+	if !seen.Emails.Valid() {
+		return executordomain.Head{}, errNoSight
+	}
+	return call(ctx, x.r, opExecutorHead, nil,
+		executorHeadArgs{Handle: handle, ConversationKey: conversationKey, Seen: seen, Fresh: fresh})
 }
 
 // Searched answers the seat's other sessions a harness searching its own

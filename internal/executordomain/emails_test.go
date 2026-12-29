@@ -191,7 +191,9 @@ func TestATurnsReadOfItsPastNamesWhichEmailsItSees(t *testing.T) {
 		_, search := n.reader().Search(t.Context(), "ana", executordomain.SessionSearch{Query: "zebra", Sight: sight}, stale)
 		_, handed := n.reader().Searched(t.Context(), "ana", "chat:b", "hermes", executorkeep.SearchedKept{}, sight, executordomain.SearchedRead())
 		_, since := n.reader().EndedSince(t.Context(), executordomain.EndedSinceAsk{Handle: "ana", ConversationKey: "chat:a", Sight: sight}, stale)
-		for way, err := range map[string]error{"one": one, "page": page, "search": search, "handed": handed, "since": since} {
+		_, next := n.reader().SeenHead(t.Context(), "ana", "chat:a", executordomain.HeadSight{Emails: sight}, stale)
+		for way, err := range map[string]error{"one": one, "page": page, "search": search, "handed": handed, "since": since,
+			"next": next} {
 			if !errors.Is(err, executordomain.ErrInvalid) {
 				t.Errorf("%s with %+v is answered (%v), want it refused", way, sight, err)
 			}
@@ -200,6 +202,100 @@ func TestATurnsReadOfItsPastNamesWhichEmailsItSees(t *testing.T) {
 	page, err := n.reader().Sessions(t.Context(), "ana", "", 0, stale)
 	if err != nil || len(page.Sessions) != 1 || page.Sessions[0].Emails != executorkeep.EmailOfSite {
 		t.Errorf("a person's list has %+v (%v), want the turn and what it holds", page.Sessions, err)
+	}
+}
+
+// A CONVERSATION'S NEXT TURN GOES ON WITH THE NEWEST TURN THAT IT MAY SEE, and learns nothing of the others: they are
+// neither what it continues, nor told, nor offered, NOR COUNTED, however many there are. One that wrote emails for
+// the very same goes on, or a chat would begin anew after each email it asks for; for another of the same name, or
+// for nobody that has one, it doesn't. What a site sent goes on into no turn at all. A turn of another conversation
+// that answered here is read by the same rule. The engine's own reading, which weighs the whole line, has them all.
+//
+// Mutations, each red: leave the bound out of the head's, the endings', the siblings' or a served statement, or
+// compare the name of who a turn worked for without its kind.
+func TestAConversationGoesOnWithTheTurnsItsNextOneMaySee(t *testing.T) {
+	t.Parallel()
+	n := newWriteNode(t, openExecutorLog(t), "n1")
+	stale := statelog.Freshness{Level: statelog.ReadStale}
+	names := map[string]string{}
+	keep := func(name, conversation string, emails executorkeep.EmailHeld, worked *executorkeep.WorkedFor, session bool,
+		served ...string) {
+		turn := newTurnID()
+		names[turn] = name
+		if session {
+			c := newCaptureOf("ana", conversation, turn, 1, 1<<20, 64<<20)
+			c.Emails = emails
+			n.recorded(c)
+		}
+		if _, err := n.writer.End(t.Context(), engineCall(), executordomain.NewEnd{Handle: "ana", Turn: turn, Emails: emails,
+			ConversationKey: conversation, WorkedFor: worked, Served: served,
+			Ending: executorkeep.Ending{Outcome: executorkeep.OutcomeCompleted}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bob := &executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "bob"}
+	keep("plain", "chat:a", "", bob, true)
+	keep("told", "chat:a", "", bob, false)
+	keep("served", "chat:b", "", bob, true, "chat:a")
+	keep("served, of bob's email", "chat:c", bobsThread, bob, true, "chat:a")
+	keep("wrote for bob", "chat:a", executorkeep.EmailWritten, bob, true)
+	keep("wrote for the login bob", "chat:a", executorkeep.EmailWritten,
+		&executorkeep.WorkedFor{Kind: executorkeep.WorkedForCredential, Name: "bob"}, true)
+	keep("wrote for nobody named", "chat:a", executorkeep.EmailWritten, nil, true)
+	keep("of bob's email", "chat:a", bobsThread, bob, true)
+	for range executordomain.MaxEndings {
+		keep("of both", "chat:a", executorkeep.EmailOfMany, bob, false)
+	}
+	keep("site", "chat:a", executorkeep.EmailOfSite, bob, true)
+
+	both := slices.Repeat([]string{"of both"}, executordomain.MaxEndings)
+	for _, tc := range []struct {
+		name  string
+		seen  executordomain.HeadSight
+		head  string
+		told  []string
+		count int // of the turns beside the head, those told of and those left out
+	}{
+		{"a colleague's turn", executordomain.HeadSight{Emails: noEmail,
+			WorksFor: executorkeep.WorkedFor{Kind: executorkeep.WorkedForSeat, Name: "carol"}}, "served", []string{"plain", "told"}, 2},
+		{"one for nobody named", executordomain.HeadSight{Emails: noEmail, WorksFor: executorkeep.WorkedFor{
+			Kind: executorkeep.WorkedForStranger}}, "served", []string{"plain", "told"}, 2},
+		{"one for bob", executordomain.HeadSight{Emails: noEmail, WorksFor: *bob}, "wrote for bob",
+			[]string{"plain", "told", "served"}, 3},
+		{"one of bob's emails", executordomain.HeadSight{Emails: bobsEmail}, "of bob's email",
+			[]string{"plain", "told", "served", "served, of bob's email"}, 4},
+		{"one of the agent's own", executordomain.HeadSight{Emails: allEmails}, "of bob's email", both, 7 + len(both)},
+	} {
+		got, err := n.reader().SeenHead(t.Context(), "ana", "chat:a", tc.seen, stale)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if got.Session == nil || names[got.Session.Turn] != tc.head {
+			t.Errorf("%s goes on with %+v, want %q", tc.name, got.Session, tc.head)
+		}
+		var told []string
+		for _, s := range got.Endings {
+			told = append(told, names[s.Turn])
+		}
+		if !slices.Equal(told, tc.told) || len(got.Endings)+got.EndingsOmitted != tc.count {
+			t.Errorf("%s is told of %q and that there are %d, want %q and %d", tc.name, told, len(got.Endings)+got.EndingsOmitted,
+				tc.told, tc.count)
+		}
+		kept := 0
+		for _, s := range got.Siblings {
+			if name := names[s.Turn]; tc.name != "one of the agent's own" && !slices.Contains(tc.told, name) {
+				t.Errorf("%s is offered the session of %q", tc.name, name)
+			}
+			kept++
+		}
+		if want := map[string]int{"served": 1, "wrote for bob": 2, "of bob's email": 3}[tc.head]; tc.name != "one of the agent's own" &&
+			kept+got.SiblingsOmitted != want {
+			t.Errorf("%s is told of %d sessions beside its head, want %d", tc.name, kept+got.SiblingsOmitted, want)
+		}
+	}
+	whole, err := n.reader().Head(t.Context(), "ana", "chat:a", stale)
+	if err != nil || whole.Session == nil || names[whole.Session.Turn] != "site" || len(whole.Endings)+whole.EndingsOmitted != len(names)-1 {
+		t.Errorf("the engine weighs the line by %+v and %d more (%v), want all of it", whole.Session, len(whole.Endings)+whole.EndingsOmitted, err)
 	}
 }
 

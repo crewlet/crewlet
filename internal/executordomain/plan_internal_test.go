@@ -164,6 +164,7 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 	const (
 		seat, turn, key = "ana", "turn", "chat:room"
 	)
+	seen := HeadSight{}.args()
 	out := map[string]executorIndexed{
 		// ONE TURN'S ROW, ITS TOMBSTONE AND ITS SEAT'S REMOVAL, by their keys.
 		"a turn's row":               seek(sessionKey, readSessionStatement, seat, turn),
@@ -211,8 +212,8 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 
 		// A LAUNCH'S READ of its conversation: the head, the newest read and
 		// the newest end among equals, and its endings, the newest end first.
-		"a conversation's head":    inOrder(lineIdx, headStatement, seat, key),
-		"a conversation's endings": inOrder(conversationIdx, endingsStatement, seat, key, turn, MaxEndings),
+		"a conversation's head":    inOrder(lineIdx, headStatement, append([]any{seat, key}, seen...)...),
+		"a conversation's endings": inOrder(conversationIdx, endingsStatement, slices.Concat([]any{seat, key, turn}, seen, []any{MaxEndings})...),
 
 		// THE TURNS THAT ENDED WHILE A RUN WAITED, by each way one is its
 		// business: a seek bounded by the end's position, never the seat read.
@@ -241,9 +242,9 @@ func executorReads(t *testing.T) map[string]executorIndexed {
 
 		// THE TURNS A CONVERSATION READS AS SERVED, each joined to its row by
 		// the row's key: the newest that names a session, the newest ends.
-		"a conversation's served head": inOrder(servesLineIdx, servedHeadStatement, seat, key),
-		"a conversation's served endings": inOrder(servesLineIdx, servedEndingsStatement, seat, key, turn,
-			MaxEndings),
+		"a conversation's served head": inOrder(servesLineIdx, servedHeadStatement, append([]any{seat, key}, seen...)...),
+		"a conversation's served endings": inOrder(servesLineIdx, servedEndingsStatement,
+			slices.Concat([]any{seat, key, turn}, seen, []any{MaxEndings})...),
 		"the served turns naming a session": seek(servesLineIdx, servedSessionStatement, seat, key, "s-1"),
 
 		// WHAT ONE TURN SERVES, by its key: whether any or one, and each drop.
@@ -423,14 +424,14 @@ func endRowArgs() []any {
 // and served rows deleted at its removal — held to no heap scan of a covered
 // table.
 func executorCensuses() map[string]executorPlanned {
+	others := append([]any{"ana", "chat:room", "turn"}, HeadSight{}.args()...)
 	return map[string]executorPlanned{
-		"a seat's named bytes":            {seatBytesStatement, []any{"ana", "turn"}},
-		"a conversation's endings":        {endingsCountStatement, []any{"ana", "chat:room", "turn"}},
-		"a conversation's sessions":       {siblingsCountStatement, []any{"ana", "chat:room", "turn"}},
-		"a removed seat's rows deleted":   {seatRowsStatement, []any{"ana"}},
-		"a conversation's served endings": {servedEndingsCountStatement, []any{"ana", "chat:room", "turn"}},
-		"a conversation's served sessions": {servedSiblingsCountStatement,
-			[]any{"ana", "chat:room", "turn"}},
+		"a seat's named bytes":                 {seatBytesStatement, []any{"ana", "turn"}},
+		"a conversation's endings":             {endingsCountStatement, others},
+		"a conversation's sessions":            {siblingsCountStatement, others},
+		"a removed seat's rows deleted":        {seatRowsStatement, []any{"ana"}},
+		"a conversation's served endings":      {servedEndingsCountStatement, others},
+		"a conversation's served sessions":     {servedSiblingsCountStatement, others},
 		"a removed seat's served rows deleted": {seatServedStatement, []any{"ana"}},
 		"a removed seat's taken turns":         {seatEndedStatement, []any{"ana"}},
 		"a removed seat's taken served rows":   {seatEndedServesStatement, []any{"ana"}},
