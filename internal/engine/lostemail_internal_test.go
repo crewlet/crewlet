@@ -232,18 +232,19 @@ func (b *lossBench) leftAlone(when string) {
 // stop is the stop in the store, zero for none.
 func (b *lossBench) stop() coord.EmailStop {
 	b.Helper()
-	stop, _, err := b.fleet.EmailStop(b.Context())
-	if err != nil {
-		b.Fatal(err)
-	}
-	return stop
+	return askStore(b, "read the stop of email", func(ctx context.Context) (coord.EmailStop, error) {
+		stop, _, err := b.fleet.EmailStop(ctx)
+		return stop, err
+	})
 }
 
 // lift lifts the stop that stands, as whoever has looked does.
 func (b *lossBench) lift() {
 	b.Helper()
-	if lifted, err := b.fleet.DeleteEmailStop(b.Context(), b.stop().Version); err != nil || !lifted {
-		b.Fatalf("lift the stop: %v, %v", lifted, err)
+	stood := b.stop().Version
+	askStore(b, "lift the stop of email", func(ctx context.Context) (bool, error) { return b.fleet.DeleteEmailStop(ctx, stood) })
+	if stop := b.stop(); stood == 0 || stop.Version == stood { // by a try that wasn't answered it may be lifted, too
+		b.Fatalf("the stop of version %d isn't lifted: %+v", stood, stop)
 	}
 }
 
