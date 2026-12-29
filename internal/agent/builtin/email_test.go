@@ -33,7 +33,6 @@ import (
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/period"
@@ -86,8 +85,7 @@ func emailDepsOver(b builtin.EmailBook) builtin.EmailDeps {
 			}
 			finished, err := mailout.Compose(house, m, text)
 			return finished, nil, err
-		}, SignUp: signUpsAt("tool.example.com"), Receiver: receiverAt, Clock: fleettime.New(nil, nil),
-		Chart: artifactChart{leads: map[string][]string{"founder": {"agent-cto", "agent-ceo"}}}}
+		}, SignUp: signUpsAt("tool.example.com"), Receiver: receiverAt}
 }
 
 // receiverAt is whom that company knows an address as: the founder and lena are its people, and
@@ -166,7 +164,6 @@ func newMails(t *testing.T) *mails {
 		}
 		return receiverAt(ctx, to)
 	}
-	deps.Email.Chart = mailChart{m, deps.Email.Chart.(artifactChart)}
 	deps.Email.On = func() error {
 		m.mu.Lock()
 		defer m.mu.Unlock()

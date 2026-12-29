@@ -73,7 +73,7 @@ func (s *shelf) puts(m email.Message, text string) email.Message {
 func readsOver(t *testing.T, s *shelf, woke email.Message) (call func(from string) tools.Result, turn *turnctx.Turn) {
 	t.Helper()
 	deps := gated(fullDeps(t))
-	deps.Email = emailDepsOver(s)
+	deps.Email, deps.Emails = emailDepsOver(s), emailPastOver(&heldRows{})
 	tool, turn := registered(t, deps, builtin.ReadEmailTool), (&mails{T: t}).turnOf(woke)
 	return func(from string) tools.Result {
 		args := map[string]any{}

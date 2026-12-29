@@ -104,7 +104,7 @@ func (t *listEmails) CallForTurn(ctx context.Context, turn *turnctx.Turn, args m
 		}
 		newest = newest[i:]
 	}
-	if no := t.deps.past().hold(ctx, turn, heldOf(newest[:min(len(newest), talksShown)]), tool); no != nil {
+	if no := t.deps.Past.hold(ctx, turn, heldOf(newest[:min(len(newest), talksShown)]), tool); no != nil {
 		return *no, nil
 	}
 	build := func(k int) (*foreignRead, any) {
@@ -197,7 +197,7 @@ func (d EmailDeps) maySee(ctx context.Context, turn *turnctx.Turn, tool string) 
 		r := refusedBy(tools.RefusalUnavailable, waitless(), tool+" is unavailable: this node has no book of emails.")
 		return &r
 	}
-	sight, why, err := d.past().sight(ctx, turn)
+	sight, why, err := d.Past.sight(ctx, turn)
 	switch {
 	case err != nil:
 		return unseen(tool, "your emails", err)

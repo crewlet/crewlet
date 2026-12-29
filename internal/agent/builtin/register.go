@@ -180,11 +180,11 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 	// else than the gate did.
 	if deps.Requesters != nil {
 		deps.Artifacts.Requesters, deps.Code.Requesters = deps.Requesters, deps.Requesters
-		deps.Health.Requesters, deps.Email.Requesters = deps.Requesters, deps.Requesters
+		deps.Health.Requesters = deps.Requesters
 	}
 
 	deps.Emails.Requesters = deps.Requesters
-	deps.Email.SaidSince, deps.Email.Holds = deps.SaidSince, deps.Emails.Holds
+	deps.Email.SaidSince, deps.Email.Past = deps.SaidSince, deps.Emails
 	deps.Work.entries = atlasReader{deps: deps.Atlas, code: deps.Code, authorize: deps.Authorize}
 
 	withdraw := deps.Withdraw

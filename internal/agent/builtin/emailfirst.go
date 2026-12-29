@@ -288,7 +288,7 @@ func (d EmailDeps) mayBegin(ctx context.Context, turn *turnctx.Turn) *tools.Resu
 		r := refused(tools.RefusalForbidden, nothing+why)
 		return &r
 	}
-	ceiling, err := ceilingOf(ctx, turn, turn.Handle(), d.Requesters)
+	ceiling, err := ceilingOf(ctx, turn, turn.Handle(), d.Past.Requesters)
 	if err != nil {
 		r := refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, err), nothing+"Whom this turn's work is "+
 			"for can't be told right now, and only work of the company's own writes to somebody first. Try again shortly.")

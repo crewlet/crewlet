@@ -117,7 +117,7 @@ func (t *signUpEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args 
 				listedSites(sites)+" An administrator adds a site with `email.signups`."), nil
 		}
 		if answer.Address == "" { // which is as private as what comes there
-			if no := t.deps.past().hold(ctx, turn, executorkeep.EmailOfSite, tool); no != nil {
+			if no := t.deps.Past.hold(ctx, turn, executorkeep.EmailOfSite, tool); no != nil {
 				return *no, nil
 			}
 		}

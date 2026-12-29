@@ -47,7 +47,7 @@ func listAnswerOf(t *testing.T, res tools.Result) (a listAnswer) {
 func listsOver(t *testing.T, s *shelf) func(from string) tools.Result {
 	t.Helper()
 	deps := gated(fullDeps(t))
-	deps.Email = emailDepsOver(s)
+	deps.Email, deps.Emails = emailDepsOver(s), emailPastOver(&heldRows{})
 	tool, turn := registered(t, deps, builtin.ListEmailsTool), (&mails{T: t}).workOf("Look after your emails.")
 	return func(from string) tools.Result {
 		args := map[string]any{}

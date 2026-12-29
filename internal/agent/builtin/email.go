@@ -22,7 +22,6 @@ import (
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
-	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/statelog"
 	"github.com/crewlet/crewlet/internal/tools"
 	"github.com/crewlet/crewlet/internal/tools/argval"
@@ -74,14 +73,9 @@ type EmailDeps struct {
 	// somebody outside. The zero Party is nobody that an agent writes to.
 	Receiver func(ctx context.Context, to mailtext.Address) (email.Party, error)
 
-	// Requesters, Chart and Clock decide what whoever woke a turn may see of the agent's emails
-	// (emaillist.go), and whether it may write first. [Register] sets the first.
-	Requesters Requesters
-	Chart      authz.Chart
-	Clock      fleettime.Clock
-
-	// Holds is [EmailPast.Holds], which [Register] sets.
-	Holds func(ctx context.Context, run string, held executorkeep.EmailHeld) (executorkeep.EmailHeld, error)
+	// Past is [Deps.Emails], which [Register] sets: what whoever woke a turn may see of these
+	// emails, whom that turn works for, and where its run says that it holds some.
+	Past EmailPast
 
 	// SignUp is the address that agent signs up at site with, and empty where the company's
 	// settings list no such site; sites are those they list. Nil where they list none, and then
@@ -93,12 +87,7 @@ type EmailDeps struct {
 }
 
 func (d EmailDeps) serves() bool {
-	return d.Book != nil && d.On != nil && d.Finish != nil && d.Receiver != nil && d.Chart != nil && d.Holds != nil
-}
-
-// past is what decides who sees these emails, and where a run says that it holds some.
-func (d EmailDeps) past() EmailPast {
-	return EmailPast{EmailRights: EmailRights{Requesters: d.Requesters, Chart: d.Chart, Clock: d.Clock}, Holds: d.Holds}
+	return d.Book != nil && d.On != nil && d.Finish != nil && d.Receiver != nil && d.Past.Chart != nil && d.Past.Holds != nil
 }
 
 // isOff is whether the company has no email now.
@@ -184,7 +173,7 @@ func (d EmailDeps) talk(ctx context.Context, turn *turnctx.Turn, tool string) (m
 			t.woke = append(t.woke, m.ID)
 		}
 	}
-	if refusal := d.past().hold(ctx, turn, heldOf(t.emails), tool); refusal != nil {
+	if refusal := d.Past.hold(ctx, turn, heldOf(t.emails), tool); refusal != nil {
 		return mailTalk{}, refusal
 	}
 	return t, nil
@@ -374,7 +363,7 @@ func (t *sendEmail) CallForTurn(ctx context.Context, turn *turnctx.Turn, args ma
 			Sources: mailcheck.Passages(said, read.sources), Bytes: finished, Turn: turn.RunID}}
 	if m.begins() {
 		draft.To, draft.Subject = m.to, m.subject
-		if no := t.deps.past().hold(ctx, turn, executorkeep.EmailWrittenIn(turn.ConversationKey), tool); no != nil {
+		if no := t.deps.Past.hold(ctx, turn, executorkeep.EmailWrittenIn(turn.ConversationKey), tool); no != nil {
 			return *no, nil
 		}
 	}
