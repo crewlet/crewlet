@@ -121,7 +121,7 @@
 | `routing` | Who a committed record concerns and which of them it wakes: the one rule every native domain routes by (one reason per handle, ordered fallback chain, roster-filtered wake, delivery states). |
 | `pickup` | The WORK PICKUP (ADR-0112): the one wake derived from state rather than from a change, so an item a turn did not act on is handed to its holder again. |
 | `alarmwake` | Turns a node's alarm transitions into wakes (ADR-0095) for every agent seat whose role carries `health_tools`: the notify spine's parser and prompt for the inbound source `alarms`. |
-| `doclet` | Doclet, the engine's own knowledge base (containers, pages, revisions, change record), a `statelog` domain; a drop-in for Confluence through the `knowledge` seam. |
+| `doclet` | Doclet, the engine's own knowledge base (containers, pages, revisions, change record), a `statelog` domain; one searcher of the `knowledge` seam. |
 | `iamdomain` | The company's identity estate: people, their logins and addresses, credentials, invitations and sessions, as a `statelog` domain over the `iam` values leaf. |
 | `iam/credential` | What somebody proves themselves with: argon2id passwords, TOTP second factors, recovery codes, machine tokens, one-time password links, and the sign-in throttle. Stores verifiers, never secrets. |
 | `iam/session` | The signed session cookie a browser holds, and the tables that resolve it to a person and a seat, answering 503 and never 401 on a node that is behind. |
@@ -151,6 +151,7 @@
 | `notehelper` | A `main` package built per box arch with the engine and written into a box: beside a harness with no hook or plugin, hands it the bridge's notes, caps a turn's model responses and reports skill loads, through an adapter (Codex app-server). |
 | `notehelper/helperbuild` | The one recipe that builds the note helper per box arch, for the release, the image, `make notehelper` and the tests (`WithHelpers`). |
 | `notehelper/helpersource` | The stamped digest of the note helper's source, which the helper carries and the engine checks, so a helper from other source is refused. |
+| `homesettings` | What a box home's settings file is to be after a run: the run's own entries out, what somebody changed meanwhile kept, edited into the person's own text; run in the box by `notehelper`. |
 | `hostbox` | The primitives for running somebody else's process on the engine host: one environment allowlist, safe file placement, and journaled shared-login writes, shared by the harness backend, local sandbox and MCP stdio children. |
 | `hostbox/hostboxtest` | The kill matrix every writer of a shared login passes: it SIGKILLs the re-executed writer at each named step of its journaled writes and judges what the kill left. |
 | `shellword` | The one quoting of a value as a word of a POSIX shell, for every command the engine writes for a shell to read. |
@@ -191,7 +192,7 @@
 | Package | What it is for |
 |---|---|
 | `api` | REST, the sockets and the dashboard, served inside the engine's process over its own store, broker and coordination plane; every request is guarded, and each surface states its authority where it mounts. |
-| `api/webhooks` | Inbound vendor webhooks (Jira, Confluence, Forge) and the OAuth landings, each verified before the delivery is recorded |
+| `api/webhooks` | Inbound app webhooks and the OAuth landings, each verified before the delivery is recorded |
 | `redeliver` | Webhook catch-up: has each vendor that can redeliver what failed while the edge was away, and the edge serving record of apps that gave up (ADR-0193) |
 | `redeliver/redelivertest` | TEST-ONLY: what every vendor that keeps missed deliveries is held to, a hook the engine registers and a module's address alike, at a made-up vendor each stands up its own way. |
 | `runtoken` | The signed, self-describing per-run credential (OTLP receiver, tool bridge, Gitlet box git, artifact view ticket) that any node of a fleet can mint and verify; its key derivation also feeds the broker credentials. |
@@ -213,7 +214,6 @@
 | `toolsession` | One phase's tools served to one harness run over MCP, on a unix socket per run: the engine's end of `crewlet mcp-relay`. Transport only; the tool loop decides every call. |
 | `toolsession/toolsessiontest` | The one contract suite every `toolsession.Dispatcher` (the tool loop's, the bridge's) runs, through a real MCP session, so the gates both hold are written once |
 | `whsec` | The Standard Webhooks signing-secret format, decided in one place for minting and verifying. |
-| `atlassianhost` | Decides once whether a Jira or Confluence address is Atlassian Cloud or Data Center (`Of`), and which API gateway a cloud id is read through (`Gateway`), for config validation and both clients |
 | `api/authapi` | `/auth`: how a person becomes a principal (sign-in, second factor, step-up, invitation and reset links, password change, token exchange, sign-out); owns the HTTP shape and the refusals. |
 | `api/iamapi` | `/iam`: the company's identity directory over HTTP: people, service accounts, seats, invitations, tokens and password links, always guarded. |
 | `api/workapi` | The human write surface over Worklet, Doclet and Chatlet: `/worklet/*`, `/doclet/pages`, `/chatlet/channels`, as adapters over the same tools a seat holds. |
@@ -263,7 +263,7 @@
 | `maintenance` | The retention sweep for short-horizon tables, state-log operation ledgers, coordination removal markers, removed seats' chat read state and Home boards, and mailbox retirement; a fleet singleton, never a replicated row |
 | `codehost` | A company's code host in words no host owns: its repositories and changes, the one rule for how a required check stands, and the company's hosts as the engine reads and merges through them. |
 | `codehost/codehosttest` | TEST-ONLY: what every code host is held to, at a made-up host each stands up its own way. |
-| `jira`, `confluence`, `atlassian`, `ssh` | The vendor integrations: each vendor's client, inbound parsing, prompt, seat access and atlas read. |
+| `ssh` | The company's servers: the commands run on them, seat access and atlas read. |
 | `origin` | records where a failure left the engine's own code: a deferred stamp names the function a failure passed through. |
 | `issuereport` | The defects the engine finds in itself, as typed records; a relay files them as GitHub issues for a company that opts in. |
 | `errorcount` | Counts the lines this node logs at error, by name, over the last hour, for the Advisor to find what keeps coming back. |
@@ -293,6 +293,7 @@
 | `module` | The format an integration outside the engine is written in: `module.yaml`, read strictly and checked as a whole, with the small language of its templates, paths and conditions. |
 | `module/call` | Sends the requests a module's definition writes down, and those its program makes, for one connection: fills and signs each, waits and tries again as its vendor asks, and keeps what it signed with out of what comes back. |
 | `module/plan` | A module's call an administrator has to allow, before it is made: what they read of it, the digest of what they allow, and what the access log keeps. |
+| `module/try` | What the engine makes of one call of a module's tool, or of one recorded delivery, from the module's files alone, for `crewlet module try`. |
 | `module/ask` | Asks a module's program a question for one connection: what the program is told, what its run may do, and what its answer may say. |
 | `module/ask/asktest` | TEST-ONLY: a module's program written as Go functions, one for each question. |
 | `module/atlasread` | Reads what a connection has at its vendor for the atlas, a part at a time, by asking the module's program. |
@@ -363,7 +364,6 @@
 | `shortcopy` | Finds an embedded member's copy of a stream that holds fewer messages than another member's, takes every lead off it, and refills and reports it until whole. |
 | `jsinflight` | Waits out a conditional JetStream publish refused as in flight (10164), which decides nothing, so it is never read as a lost compare-and-set race (10071). |
 | `jsapi` | Which JetStream API a connection speaks (embedded fleet domain vs external cluster), decided once; leader reads, hedged listings, pulls and write budgets for the JetStream clients. |
-| `jwks` | The one cached, singleflight reader of a published JSON Web Key Set (RSA keys only): what the Forge relay verifies Atlassian's signed token against, and the one place that decides what a key set is trusted to say. |
 | `logging`, `secrets`, `provision`, `envref`, `envfile`, `redact`, `workkey`, `backoff`, `cron`, `period` | The small shared grammars each package's doc describes, importing only the standard library, `words`, `plainjson` and one another, so any layer, `config` included, may use them. |
 | `gitref` | The grammar of git names the engine and its config share: repository names, refs, branches, protection patterns, path globs, remote URLs, commit text and tag objects, standard library only (ADR-0008). |
 | `regexlit`, `regexlit/regexlittest` | The literal substrings every match of a regular expression contains, derived once from its syntax tree so scans skip non-matching texts, and the generator that certifies it. |
@@ -384,7 +384,7 @@
 | `docsgate` | Test-only gates holding the tree's markdown links, anchors, docs index, coordination-bucket inventories and the always-loaded agent instructions to the files and code they name |
 | `commentgate` | Test-only: holds every comment block outside a package doc to 12 lines and every row of this file to one line, each against an inventory of older code that only shrinks (#1474) |
 | `publishgate` | Test-only: holds the workflows that publish the engine's image, and the scripts they ask the registry with, to a signature, a provenance and tags the registry really shows |
-| `appgate` | Test-only: no file outside an app's own package names a third-party app, against an inventory of today's names that only shrinks (#3722) |
+| `appgate` | Test-only: no file names a third-party app, against an inventory of today's names that only shrinks (#3722) |
 | `devtoolsgate` | Test-only: no Go text but the artifact render's client names a DevTools method either pinned Chromium describes (ADR-0165) |
 | `storegate` | Test-only: one writer and one reader of each database file, one door to the driver, and release targets that are the driver's |
 | `brokergate` | Test-only: every subject and seat mailbox comes from `queue/topics`, every answer counts against the node's budget, and every test's NATS server declares its size and store |

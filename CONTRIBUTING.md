@@ -2190,8 +2190,8 @@ renders, calls, copies, runs or links:
   paths a validation error names, or who may call it.
 - **A table or a function it copies a decision from.** Its
   `internal/render/mirror_test.go` fingerprints engine functions by file and
-  name (the executor's launch, the address checks the boot refuses to start on
-  and the Atlassian host rule among them), and its CRD suite reads the harness
+  name (the executor's launch and the address checks the boot refuses to start
+  on among them), and its CRD suite reads the harness
   profiles (`harnessprofile`: each harness's token and key variables and the
   variables that keep it inside a seat's home) from the engine's own refusals. A
   change, rename or move fails it until read against the files that copy it.
@@ -2377,7 +2377,7 @@ unsignable, and it carries no change to certify.
 
 ```
 feat(sandbox): reuse a paused box when a clarification is answered
-fix(confluence): relax the CQL query when the server returns no hits
+fix(doclet): relax the page search when a query finds no hits
 perf(providers): bench a spent plan rather than relaunch the harness each round
 docs(secret-store): document that the keyring is required
 build: stamp the version into the binary at link time

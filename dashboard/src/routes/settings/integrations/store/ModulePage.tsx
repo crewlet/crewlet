@@ -131,7 +131,7 @@ export function ModulePage({
       </div>
       {version && !asksNothing(version.asks) && (
         <Disclosure title="What it may do">
-          <Asks asks={version.asks} />
+          <Asks asks={version.asks} title={shown.title} />
         </Disclosure>
       )}
     </>

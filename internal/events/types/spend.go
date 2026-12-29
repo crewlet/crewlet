@@ -90,6 +90,7 @@ const (
 	SpendWhyBoxLost            SpendGapWhy = "box lost before it was read"
 	SpendWhyStopUnread         SpendGapWhy = "stopped run's box unread"
 	SpendWhyMemoryUncounted    SpendGapWhy = "memory requests uncounted"
+	SpendWhySearchUncounted    SpendGapWhy = "web search requests uncounted"
 	SpendWhyUsageLineMissing   SpendGapWhy = "usage line missing"
 	SpendWhyUsageTotalUnread   SpendGapWhy = "usage total unread"
 	SpendWhyCompactionUnread   SpendGapWhy = "compaction's usage unread"
@@ -116,7 +117,7 @@ var SpendGapWhys = []SpendGapWhy{SpendWhyNoResult, SpendWhyModelUsageUnread, Spe
 	SpendWhyRecordChanged, SpendWhyRecordRefused, SpendWhyRecordUnreached, SpendWhyRecordLineUnread,
 	SpendWhyRecordTokensUnread,
 	SpendWhyUsageLineUnread, SpendWhyEndedUnsaid, SpendWhyInterrupted, SpendWhyStreamMissing, SpendWhyBoxLost, SpendWhyStopUnread,
-	SpendWhyMemoryUncounted, SpendWhyUsageLineMissing, SpendWhyUsageTotalUnread, SpendWhyCompactionUnread, SpendWhyRequestLogsUnread, SpendWhyRequestLogPartial,
+	SpendWhyMemoryUncounted, SpendWhySearchUncounted, SpendWhyUsageLineMissing, SpendWhyUsageTotalUnread, SpendWhyCompactionUnread, SpendWhyRequestLogsUnread, SpendWhyRequestLogPartial,
 	SpendWhySubagentCut, SpendWhySummaryUnstated, SpendWhyDeliveryFailed, SpendWhyNoteTurnFailed, SpendWhyRequestLost,
 	SpendWhyReplyDropped,
 	SpendWhySideUnanswered, SpendWhyRecallLogMissing, SpendWhyLostUnread, SpendWhyJobKilled}
@@ -127,15 +128,15 @@ func (w SpendGapWhy) Valid() bool { return slices.Contains(SpendGapWhys, w) }
 
 // Expected reports whether a gap for w asks nothing of anybody, so it raises no
 // `spend_unread`: what its run's own end or a message to it makes, every request
-// it finished read, or what its harness's documented memory pass spends where no
-// stream counts it (ADR-0211). A reply dropped for a message, and memory
-// uncounted, always; a request cut off, or a side request given up, where the
+// it finished read, or what its harness's documented memory pass (ADR-0211) or web
+// search spends where nothing counts it. A reply dropped for a message, and memory
+// or a search uncounted, always; a request cut off, or a side request given up, where the
 // run was stopped, by a person or a limit, or finished by itself; and a
 // sub-agent cut off where it was stopped. The same cut by a crash or the
 // kernel's kill is not, nor is any other.
 func (w SpendGapWhy) Expected(stopped, finished bool) bool {
 	switch w {
-	case SpendWhyReplyDropped, SpendWhyMemoryUncounted:
+	case SpendWhyReplyDropped, SpendWhyMemoryUncounted, SpendWhySearchUncounted:
 		return true
 	case SpendWhyInterrupted, SpendWhySideUnanswered:
 		return stopped || finished

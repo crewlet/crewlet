@@ -899,7 +899,7 @@ func (b *binder) Outside(ctx context.Context, open map[string]any) (*wire.OpenOu
 	if err != nil {
 		return nil, err
 	}
-	values := outside.Merged(vendor.Values(nil, nil), b.valuesOf(ctx, vendor.Kind))
+	values := outside.Merged(vendor.Defaults, b.valuesOf(ctx, vendor.Kind))
 	link, fallback, err := catalog.BuildOutside(vendor, target, values, which)
 	switch {
 	case err != nil:

@@ -179,7 +179,7 @@ func TestTheRecordFollowsWhoAnAgentSignsInAs(t *testing.T) {
 		want    string
 	}{"signed in": {true, "acct-pasted"}, "made": {false, ""}} {
 		h := newHarness()
-		found := integration.Finding{Kind: integration.FindingIdentityMissing, Subject: "sre", Detail: "Its token ends tomorrow."}
+		found := integration.Finding{Kind: integration.FindingCredentialExpiring, Subject: "sre", Detail: "Its token ends tomorrow."}
 		sync := func() seataccess.SyncReport {
 			report, err := seataccess.Sync(t.Context(), seataccess.SyncInput{
 				Fleet:  fleettime.New(nil, nil),
@@ -333,7 +333,7 @@ func TestAModulesLevelThatAdministersAsksAStepUp(t *testing.T) {
 		return map[seataccess.Lane]seataccess.Options{desk: {Lane: desk, Levels: levels}}
 	}
 	unread := func(kind integration.Kind) map[seataccess.Lane]seataccess.Options {
-		return seataccess.UnreadOffers(nil, kind, false)
+		return seataccess.UnreadOffers(nil, kind)
 	}
 	for _, c := range []struct {
 		was, is string

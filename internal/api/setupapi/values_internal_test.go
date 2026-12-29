@@ -67,9 +67,9 @@ func TestAnAnswerNobodyAsksForMayBeCleared(t *testing.T) {
 func TestAFieldNamedTwiceForMintingSaysSo(t *testing.T) {
 	t.Parallel()
 	reqs := []setup.Requirement{
-		{Field: "webhook_token", Kind: setup.KindSecret, Mintable: true},
+		{Field: "signing_key", Kind: setup.KindSecret, Mintable: true, Shape: setup.ShapeES256Key},
 	}
-	err := mintInto(map[string]string{}, reqs, []string{"webhook_token", "webhook_token"})
+	err := mintInto(map[string]string{}, reqs, []string{"signing_key", "signing_key"})
 	if err == nil {
 		t.Fatal("a field named twice was accepted")
 	}
@@ -86,10 +86,10 @@ func TestAFieldNamedTwiceForMintingSaysSo(t *testing.T) {
 func TestAFieldBothSuppliedAndGeneratedSaysSo(t *testing.T) {
 	t.Parallel()
 	reqs := []setup.Requirement{
-		{Field: "webhook_token", Kind: setup.KindSecret, Mintable: true},
+		{Field: "signing_key", Kind: setup.KindSecret, Mintable: true, Shape: setup.ShapeES256Key},
 	}
 	err := mintInto(
-		map[string]string{"webhook_token": "mine"}, reqs, []string{"webhook_token"})
+		map[string]string{"signing_key": "mine"}, reqs, []string{"signing_key"})
 	if err == nil || !strings.Contains(err.Error(), "supplied") {
 		t.Errorf("err = %v, want it to name the supplied-and-generated collision", err)
 	}

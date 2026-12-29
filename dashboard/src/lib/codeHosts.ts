@@ -67,8 +67,8 @@ function ofRepository({ address }: LinkForm): boolean {
 
 /** The code hosts among the company's apps, in the answer's order. */
 export function codeHosts(hosts: readonly LinkHost[]): CodeHost[] {
-  return hosts.flatMap(({ kind, url, owners = [], app }) => {
-    const forms = kind === "module" && app !== undefined ? app.forms.filter(ofRepository) : [];
+  return hosts.flatMap(({ url, owners = [], app }) => {
+    const forms = app?.forms.filter(ofRepository) ?? [];
     if (app === undefined || forms.length === 0) return [];
     return [{ app: { name: app.title, vendor: null, logo: app.logo }, url, forms, owners }];
   });

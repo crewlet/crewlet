@@ -6,17 +6,13 @@ import (
 )
 
 // Guide is what a tool's form says around its fields: what connecting does,
-// the steps at the vendor, and the one risk its credential carries.
+// and the steps at the vendor.
 type Guide struct {
 	// Summary is one sentence on what connecting the tool does.
 	Summary string `json:"summary,omitempty"`
 
 	// Prepare is the steps to connect the tool, at the vendor and in Crewlet, in order.
 	Prepare []Step `json:"prepare,omitempty"`
-
-	// Caution is the credential's one risk, nil where it has none worth a
-	// warning; setupapi's copy test lists the tools that carry one.
-	Caution *Caution `json:"caution,omitempty"`
 }
 
 // Step is one thing to do to connect the tool, at the vendor or in Crewlet.
@@ -77,12 +73,6 @@ func MarkDone(steps []Step, reqs []Requirement) {
 			(s.Needs != "" && s.Connected != nil && *s.Connected)
 		later = s.Done
 	}
-}
-
-// Caution is a credential's one risk, said once per form.
-type Caution struct {
-	Title string `json:"title"`
-	Body  string `json:"body"`
 }
 
 // Here is the place a step taken in Crewlet's own form names.

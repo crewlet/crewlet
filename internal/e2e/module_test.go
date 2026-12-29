@@ -31,12 +31,6 @@ import (
 	"github.com/crewlet/crewlet/internal/secrets"
 )
 
-// noSites knows no Atlassian site: the edge asks which one a delivery is of, and
-// no delivery here is one of those.
-type noSites struct{}
-
-func (noSites) Resolve(context.Context, string) (string, error) { return "", nil }
-
 // theTracker is the made-up tracker at an address the company gives, where an
 // agent signs in with its token itself.
 func theTracker(t *testing.T) string {
@@ -116,9 +110,8 @@ roles:
 		return party.Handle == "ceo"
 	})
 	edge, err := webhooks.New(webhooks.Options{
-		Secrets:   func() webhooks.Secrets { return webhooks.Secrets{} },
 		Publisher: n.engine.Backends().Queue, Claims: n.engine.Backends().Fleet,
-		Configured: func() bool { return true }, SettingsAt: n.engine.SettingsAt, CloudIDs: noSites{},
+		Configured: func() bool { return true }, SettingsAt: n.engine.SettingsAt,
 		Modules: n.engine.WebhookModules(),
 	})
 	if err != nil {

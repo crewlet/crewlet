@@ -23,7 +23,7 @@ export interface ReconcileFinding {
   seat?: boolean;
   /**
    * The finding's lead, a few words a list sets in bold ahead of `detail`
-   * ("Jira can't reach this engine"). Every advisory carries one, which is
+   * ("The vendor can't reach this engine"). Every advisory carries one, which is
    * what the integration's notes lead with; a finding without one is read by
    * its sentence alone.
    */
@@ -102,7 +102,7 @@ export interface ReconcileFinding {
  * that the surface is healthy.
  */
 export interface ReconcileStatus {
-  /** unconfigured | awaiting_admin | provisioning | activating | degraded | ready */
+  /** unconfigured | awaiting_admin | activating | degraded | ready */
   phase: string;
   /**
    * The phase in a reader's words, from [integration.Phase.Label] in Go.
@@ -119,7 +119,7 @@ export interface ReconcileStatus {
    * the stored phase is still whatever the last reconcile concluded.
    */
   disconnecting?: boolean;
-  /** "" | engine | provider | admin | operator — who has to act. */
+  /** "" | engine | admin | operator — who has to act. */
   actor?: string;
   detail?: string;
   action_url?: string;
@@ -177,10 +177,8 @@ export interface IntegrationRow {
   configured: boolean;
   /**
    * Deliveries that arrived at this row's own ingress — one delivery presented
-   * to one seat, counted once across the fleet: a verified webhook. Counted
-   * by INGRESS rather than by integration, so a Forge-relayed Jira event
-   * counts once, under `forge`, and a card summing its surfaces counts it
-   * once. Zero when nothing was measured, which `traffic_known` says.
+   * to one seat, counted once across the fleet: a verified webhook. Zero when
+   * nothing was measured, which `traffic_known` says.
    */
   inbound?: number;
   /**
@@ -213,13 +211,6 @@ export interface IntegrationRow {
   endpoint?: string | null;
   endpoint_current?: boolean | null;
   /**
-   * Why the route refuses every delivery to this surface although its
-   * material resolved, in the route's own words, or null: today a Forge
-   * product with no cloud id. The tool's roll-up carries the same sentence
-   * as its reason.
-   */
-  held?: string | null;
-  /**
    * The installed module this is a connection to, the one of its products where it is to one,
    * and the title of either where this node has read it.
    */
@@ -239,7 +230,6 @@ export interface IntegrationRow {
  * its own body cannot account for.
  */
 export const INTEGRATION_TOOLS = {
-  atlassian: ["atlassian", "confluence", "jira", "forge"],
   ssh: ["ssh"],
 } as const;
 
@@ -249,7 +239,6 @@ export const INTEGRATION_TOOLS = {
  * place named off its own page (an Ask Crewlet card) reads its name, not its key.
  */
 export const INTEGRATION_TOOL_NAMES: Record<keyof typeof INTEGRATION_TOOLS, string> = {
-  atlassian: "Atlassian",
   ssh: "SSH",
 };
 
@@ -302,13 +291,6 @@ export interface IntegrationsAnswer {
 }
 
 /**
- * The apps a link can belong to, as `link_hosts` names them
- * (`queries.LinkHostKind`): the ones whose addresses the dashboard knows how to
- * read, and `module`, an app that a module connects, whose row says it.
- */
-export type LinkHostKind = "jira" | "confluence" | "module";
-
-/**
  * One kind of page at an app that a module connects (`queries.LinkForm`).
  *
  * `address` has a name in braces wherever it varies, each alone between two
@@ -334,28 +316,26 @@ interface LinkApp {
 }
 
 /**
- * Where one of the company's apps lives in a browser: its kind and base
- * address, a code host's owners, and what a module says of its app. Every
- * reader may ask for these (`link_hosts`), where the `integrations` answer is
- * an administrator's, so it carries no repository, project, team, credential
- * or health.
+ * Where one of the company's apps lives in a browser: its base address, a code
+ * host's owners, and what a module says of its app. Every reader may ask for
+ * these (`link_hosts`), where the `integrations` answer is an administrator's,
+ * so it carries no repository, project, team, credential or health.
  *
  * Held against what the engine sends by
  * `internal/api/queries.TestTheLinkHostsAnswerCarriesHostsAndNothingElse`.
  */
 export interface LinkHost {
-  kind: LinkHostKind;
   /** Scheme, host, port and path, with no trailing slash: `https://wiki.example.com/confluence`. */
   url: string;
   /**
    * A code host's organizations or groups, lower case and sorted: the owners
    * a bare `owner/repo` in prose is read as a repository under, and the only
    * owners a reference or an address on the host is linked under, so a host
-   * with none links none (`lib/codeHosts.ts`). Absent on every other kind.
+   * with none links none (`lib/codeHosts.ts`). Absent where the app is no code host.
    */
   owners?: string[];
-  /** The app itself, on kind `module` alone. */
-  app?: LinkApp;
+  /** The app itself, as its module says it. */
+  app: LinkApp;
 }
 
 /** The `link_hosts` answer. */

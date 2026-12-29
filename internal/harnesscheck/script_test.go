@@ -33,7 +33,9 @@ const (
 	importedRule = "The imported file's word is " + importedWord + "."
 	cloneWord    = "plover-in-the-clone"
 	cloneRule    = "The cloned repository's word is " + cloneWord + "."
-	skillWord    = "dunlin-the-skill" // its name
+	skillWord    = "dunlin-the-skill"      // its name
+	homeWord     = "fulmar-the-home-skill" // its name
+	asideWord    = "petrel-set-aside"      // the name of a skill whose text alone is there, set aside
 	besideWord   = "whimbrel-beside-the-skill"
 	besideEntry  = ".claude-plugin"
 	checkedName  = "checked"

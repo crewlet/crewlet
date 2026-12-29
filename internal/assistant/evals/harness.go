@@ -98,33 +98,41 @@ assistant:
   model: assistant
 modules:
   acme_cloud: {source: ghcr.io/acme/crewlet-cloud, version: 1.0.0, digest: "sha256:` + zeroDigest + `"}
+  acme_tracker: {source: ghcr.io/acme/crewlet-tracker, version: 1.0.0, digest: "sha256:` + zeroDigest + `"}
 integrations:
   acme_cloud: {}
+  acme_tracker: {}
 roles:
 %s`
 
-// zeroDigest is the digest the cases' company names its app by, which no package has:
-// its file is this package's own.
+// zeroDigest is the digest the cases' company names its apps by, which no package has:
+// their files are this package's own.
 const zeroDigest = "0000000000000000000000000000000000000000000000000000000000000000"
 
-// acmeCloud is the file of the app the cases' company has connected.
-//
-//go:embed acme_cloud.yaml
-var acmeCloud []byte
+// The files of the two apps the cases' company has connected.
+var (
+	//go:embed acme_cloud.yaml
+	acmeCloud []byte
+	//go:embed acme_tracker.yaml
+	acmeTracker []byte
+)
 
-// apps reads the definition of the one app the cases' company names.
+// apps reads the definitions of the apps the cases' company names.
 type apps struct{}
 
-func (apps) Definition(context.Context, string, config.Module) (*module.Definition, error) {
+func (apps) Definition(_ context.Context, name string, _ config.Module) (*module.Definition, error) {
+	if name == "acme_tracker" {
+		return module.Parse(acmeTracker)
+	}
 	return module.Parse(acmeCloud)
 }
 
 // vendors are the vendors whose pages a case's company can open. A company that does not
-// hold leaves this build's own, and [Company] says why.
+// hold leaves none, and [Company] says why.
 var vendors = sync.OnceValue(func() outside.Set {
 	company, err := Company(context.Background(), true)
 	if err != nil {
-		return outside.BuiltIn()
+		return nil
 	}
 	c, _ := company()
 	return outside.Of(c)

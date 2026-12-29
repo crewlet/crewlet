@@ -425,14 +425,6 @@ export const INVITATION_WORDS: Record<string, Words> = {
 };
 
 /**
- * The surface each contact field reaches a person on, in the chart's own
- * field order. A key this build has no word for is drawn as the key itself.
- */
-const CONTACT_SURFACES: Record<string, string> = {
-  atlassian_account_id: "Atlassian",
-};
-
-/**
  * A state in a list's column: QUIET WORDS while it is the resting one, a pill
  * only when it is news. "Active" on every person and every service account,
  * and a binding state on every token, were pills down whole columns that a
@@ -1411,23 +1403,17 @@ function Contacts({
   company: CompanyDocument | null;
   installed: ModuleRow[] | undefined;
 }) {
-  const entries = [
-    ...Object.entries(contact ?? {}).flatMap(([key, value]) =>
-      typeof value === "string" && value !== ""
-        ? [{ key, app: CONTACT_SURFACES[key] ?? key, value }]
-        : [],
-    ),
-    ...heldAccounts(company, installed, contact).map(({ connection, app, value }) => ({
-      key: `accounts.${connection}`,
-      app,
-      value,
-    })),
-  ];
+  const entries = heldAccounts(company, installed, contact);
   if (entries.length === 0) return <EmptyValue label="No surface" />;
   return (
     <Inline as="span" gap={1} wrap>
-      {entries.map(({ key, app, value }) => (
-        <Tag key={key} size="sm" appearance="outline" title={`${key}: ${value}`}>
+      {entries.map(({ connection, app, value }) => (
+        <Tag
+          key={connection}
+          size="sm"
+          appearance="outline"
+          title={`accounts.${connection}: ${value}`}
+        >
           {app}{" "}
           <Text variant="inherit" mono>
             {value}

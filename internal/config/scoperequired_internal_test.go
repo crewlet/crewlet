@@ -12,38 +12,37 @@ import (
 func TestAnAgentOnALaneThatRequiresAScopeMustNameOne(t *testing.T) {
 	t.Parallel()
 	on := true
-	role := func(projects ...string) *Role {
+	role := func(hosts ...string) *Role {
 		return &Role{Name: "SRE", Handle: "sre", Integrations: RoleIntegrations{
-			Jira: &RoleJira{Enabled: &on, Projects: projects}}}
+			SSH: &RoleSSH{Enabled: &on, Hosts: hosts}}}
 	}
-	jira := func(lane string) bool { return lane == "jira" }
 	none := func(string) bool { return false }
-	here := field("roles.integrations.jira")
+	here := field("roles.integrations.ssh")
 
 	var p problems
-	checkScopeChosen(&p, here, role(), "jira", jira)
+	checkScopeChosen(&p, here, role(), "ssh", SeatScopeRequired)
 	err := p.err()
-	if !errors.Is(err, ErrMissing) || !strings.Contains(err.Error(), "projects") ||
+	if !errors.Is(err, ErrMissing) || !strings.Contains(err.Error(), "hosts") ||
 		!strings.Contains(err.Error(), "reach nothing") {
-		t.Fatalf("no projects: %v, want a missing scope at its projects", err)
+		t.Fatalf("no hosts: %v, want a missing scope at its hosts", err)
 	}
 	for name, tc := range map[string]struct {
 		role     *Role
 		required func(string) bool
 	}{
-		"a project chosen":              {role("OPS"), jira},
+		"a host chosen":                 {role("web"), SeatScopeRequired},
 		"a lane that requires no scope": {role(), none},
 	} {
 		var p problems
-		checkScopeChosen(&p, here, tc.role, "jira", tc.required)
+		checkScopeChosen(&p, here, tc.role, "ssh", tc.required)
 		if err := p.err(); err != nil {
 			t.Errorf("%s: refused: %v", name, err)
 		}
 	}
-	if key, entries := role("OPS").SeatScope("jira"); key != "projects" || len(entries) != 1 {
+	if key, entries := role("web").SeatScope("ssh"); key != "hosts" || len(entries) != 1 {
 		t.Errorf("SeatScope = %q %v", key, entries)
 	}
-	if key, entries := role().SeatScope("ssh"); key != "" || entries != nil {
-		t.Errorf("a lane with no scope has %q %v", key, entries)
+	if key, entries := role().SeatScope("desk"); key != "" || entries != nil {
+		t.Errorf("a lane the seat has no block for has %q %v", key, entries)
 	}
 }

@@ -171,8 +171,8 @@ func TestTheDisconnectIntentIsVisibleBeforeAPassHasRun(t *testing.T) {
 //
 // The findings on a row are statements about a world the operator is
 // dismantling, and an actor is not owed a step in it. Measured: pressing
-// Disconnect on Confluence left the card carrying that pass's "re-enable it at
-// Confluence: this pass will not" underneath the word Disconnecting — so the one
+// Disconnect on a desk left the card carrying that pass's "re-enable it at
+// the desk: this pass will not" underneath the word Disconnecting — so the one
 // thing on the screen told the operator they had work to do at a third-party
 // app they had just asked to be let go of.
 //
@@ -304,9 +304,9 @@ func TestWhatARowShortensIsLoggedWhole(t *testing.T) {
 			Subjects:  []string{strings.Repeat("s", 600) + "SUBJ-TAIL"},
 			ActionURL: "https://example.com/" + strings.Repeat("u", 3000) + "URL-TAIL"},
 	}
-	// ENOUGH OF THE VENDOR'S OWN, each past the bound, that the record cuts them.
+	// ENOUGH OF THE ENGINE'S OWN, each past the bound, that the record cuts them.
 	for i := range 300 {
-		findings = append(findings, Finding{Kind: FindingGrantPending, Subject: fmt.Sprintf("seat-%03d", i),
+		findings = append(findings, Finding{Kind: FindingIngressPending, Subject: fmt.Sprintf("seat-%03d", i),
 			Remedy: strings.Repeat("v", 600) + fmt.Sprintf("DROPPED-TAIL-%03d", i)})
 	}
 	LogWhole(t.Context(), "desk", findings, fault)

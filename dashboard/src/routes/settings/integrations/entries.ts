@@ -8,9 +8,7 @@
  * the widget that took these from `catalogue.tsx` fetched the whole catalogue
  * on every visit to Home.
  *
- * An app is the tool, not the engine's plumbing for it. Atlassian is one entry
- * although the engine reaches it over three surfaces (Jira, Confluence and the
- * Forge relay), because that is how the company thinks of it; its state is the
+ * An app is the tool, not the engine's plumbing for it: its state is the
  * ENGINE's roll-up of its surfaces (`integration.Rollup`, sent as the answer's
  * `tools`).
  */
@@ -44,7 +42,7 @@ export interface Entry {
    *
    * A SENTENCE RATHER THAN A CATEGORY. It read "Team communication" and
    * "Code and pull requests", which named a shelf in a shop: every reader
-   * already knows what Jira is, and what they did not know is what the
+   * already knows what GitHub is, and what they did not know is what the
    * engine reaches there.
    *
    * AND NEVER HOW EACH AGENT GETS IN. That is the story's `identity`, which
@@ -84,19 +82,13 @@ export interface Entry {
  *
  * WHICH surfaces make up a tool, and in what order, is the engine's
  * (`INTEGRATION_TOOLS`, held against `integration.Tools`); only the words are
- * this screen's. Atlassian's organization is first because it is where an
- * agent's account is created, and the two products are what that account
- * then works in.
+ * this screen's.
  */
 const SURFACE_NAMES: Record<string, string> = {
-  atlassian: "Organization",
-  confluence: "Confluence",
-  jira: "Jira",
-  forge: "Forge relay",
   ssh: "SSH",
 };
 
-/** The tool an engine surface belongs to (`forge` is Atlassian's). */
+/** The tool an engine surface belongs to. */
 export function entryOfSurface(key: string): Entry | undefined {
   return CATALOG.find((e) => e.surfaces.some((s) => s.key === key));
 }
@@ -112,14 +104,6 @@ function surfacesOf(tool: keyof typeof INTEGRATION_TOOLS): Surface[] {
  * its `tools`, so the three join by name.
  */
 export const CATALOG: Entry[] = [
-  {
-    key: "atlassian",
-    name: "Atlassian",
-    description: "Jira issues and Confluence pages.",
-    vendor: INTEGRATION_VENDORS.atlassian,
-    surfaces: surfacesOf("atlassian"),
-    doc: "jira",
-  },
   {
     key: "ssh",
     name: "SSH",

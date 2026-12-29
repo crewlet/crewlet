@@ -203,8 +203,6 @@ export function InternalTag() {
 
 /** An integration's kind as a reader knows it, where it is not a vendor of its own. */
 const INTEGRATION_NAMES: Readonly<Record<string, string>> = {
-  jira: "Jira",
-  confluence: "Confluence",
   ssh: "SSH",
 };
 

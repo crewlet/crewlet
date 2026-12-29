@@ -60,12 +60,33 @@ type Objects struct {
 	// taken ([Objects.Stream]).
 	Stat func(ctx context.Context, k objstore.Key) (objstore.Info, error)
 
-	// Stream, when set, is the broker stream the objects already live in —
-	// the NATS backend's bucket — which the backup snapshots with every
-	// other stream, so it copies no object beside it: the snapshot is the
-	// copy, restored with the streams it was taken with.
-	Stream string
+	// Stream is which broker stream every object is in — the NATS backend's
+	// bucket — which the backup snapshots with every other stream, so it copies
+	// no object beside it: the snapshot is the copy, restored with the streams it
+	// was taken with. "" where some object is elsewhere, and nil where none ever
+	// is in one.
+	//
+	// ASKED ONCE, AS A BACKUP BEGINS, and still once the snapshot is taken: its
+	// error, as [ErrObjectsMoved], is that the snapshot may lack some.
+	Stream func() (name string, still func(ctx context.Context) error)
 }
+
+// ride is which stream every object is in as a backup begins, "" where it copies
+// each by itself, and whether they all still are.
+func (o *Objects) ride() (stream string, still func(context.Context) error) {
+	if o != nil && o.Stream != nil {
+		if stream, still = o.Stream(); stream != "" {
+			return stream, still
+		}
+	}
+	return "", func(context.Context) error { return nil }
+}
+
+// ErrObjectsMoved is a backup that began while every object was in one stream, and
+// ran on as they began to move elsewhere: one stored since is named by the logs'
+// snapshots, and isn't in the stream's. The next backup copies each by itself.
+var ErrObjectsMoved = errors.New("backup: the company's files began to move to another object store while it was " +
+	"taken, so it may lack some of them: take it again")
 
 // ObjectArtifact describes the objects inside a backup.
 type ObjectArtifact struct {
@@ -173,7 +194,9 @@ type reference = objstore.Reference
 // de-duplicating is a comparison with the previous one, which also catches a
 // key named as two different objects.
 type objectPass struct {
-	objs     *Objects
+	objs *Objects
+	// stream is the one that they all ride, "" where each is copied.
+	stream   string
 	required []objstore.ReferenceTable
 	// copyPath is the replicated copy the references are read from, opened
 	// for each read and quiesced only once every read is done.
@@ -228,13 +251,13 @@ type objectPass struct {
 
 // newObjectPass is the objects of the backup going to dest, read from the
 // replicated copy at copyPath, those the last backup's objects directory at prev
-// holds taken from it.
-func (s *Service) newObjectPass(dest *disk, copyPath, prev string) (*objectPass, error) {
+// holds taken from it, none where they ride stream.
+func (s *Service) newObjectPass(dest *disk, copyPath, prev, stream string) (*objectPass, error) {
 	required, err := s.requiredTables()
 	if err != nil {
 		return nil, err
 	}
-	p := &objectPass{objs: s.objects, required: required, copyPath: copyPath, disk: dest,
+	p := &objectPass{objs: s.objects, stream: stream, required: required, copyPath: copyPath, disk: dest,
 		root: filepath.Join(dest.dir, ObjectsDirName), pageRead: s.pageRead,
 		deferredRead: s.deferredRead, win: newWindow(), unheld: map[objstore.Key]reference{}}
 	// EVERY DECLARING LOG'S VERIFIER BEFORE A BYTE IS READ, for the reason
@@ -280,14 +303,14 @@ func (s *Service) requiredTables() ([]objstore.ReferenceTable, error) {
 }
 
 // inStream reports whether the objects ride a stream the backup snapshots.
-func (p *objectPass) inStream() bool { return p.objs != nil && p.objs.Stream != "" }
+func (p *objectPass) inStream() bool { return p.stream != "" }
 
 // artifact is the pass's artefact, made on the first object owed. The caller
 // holds mu.
 func (p *objectPass) artifact() *ObjectArtifact {
 	if p.art == nil {
 		if p.inStream() {
-			p.art = &ObjectArtifact{Stream: p.objs.Stream}
+			p.art = &ObjectArtifact{Stream: p.stream}
 		} else {
 			p.art = &ObjectArtifact{Dir: ObjectsDirName, ReusedFrom: p.prev}
 		}
@@ -551,7 +574,7 @@ func (p *objectPass) ask(ctx context.Context, ref reference) (bool, error) {
 	if p.objs.Stat == nil {
 		return false, fmt.Errorf("%w: the backup owes objects in %s — %s (%s) the first of "+
 			"them — and this node cannot ask the store about them",
-			ErrObjectsUnreachable, p.objs.Stream, ref.NamedBy, ref.Object.Key)
+			ErrObjectsUnreachable, p.stream, ref.NamedBy, ref.Object.Key)
 	}
 	var info objstore.Info
 	err := p.retrying(ctx, objstore.ReadBase, func(ctx context.Context) error {

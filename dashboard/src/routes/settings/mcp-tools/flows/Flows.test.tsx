@@ -66,7 +66,6 @@ const WITH_VALUE: McpServerAnswer = {
       stored_at: "2026-11-01T11:00:00Z",
       stored_by: "jane.doe",
       optional: false,
-      bound_by: null,
     },
   ],
 };

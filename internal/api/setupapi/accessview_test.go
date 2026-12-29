@@ -35,7 +35,7 @@ func TestOneAgentsLaneIsReadInWords(t *testing.T) {
 	for path, want := range map[string]httpjson.Code{
 		"/setup/integrations/robots/access/seats/nobody/robots": httpjson.CodeNoSuchSeat,
 		"/setup/integrations/robots/access/seats/owner/robots":  httpjson.CodeNoSuchSeat,
-		"/setup/integrations/robots/access/seats/sre-lead/jira": httpjson.CodeNoSeatAccess,
+		"/setup/integrations/robots/access/seats/sre-lead/nope": httpjson.CodeNoSeatAccess,
 	} {
 		res := s.do(t, http.MethodGet, path, "", nil)
 		if res.Code != http.StatusNotFound || decode(t, res)["error"] != string(want) {

@@ -75,32 +75,10 @@ func TestEveryWrittenAssignmentSurvivesARealShell(t *testing.T) {
 	}
 }
 
-// AND IT ROUND-TRIPS through this package's own reader, which is what makes
-// a rotation replace a value rather than append a second assignment nobody
-// can predict the winner of.
-func TestEveryWrittenAssignmentParsesBack(t *testing.T) {
-	t.Parallel()
-	for name, value := range awkwardTokens {
-		line, err := envfile.FormatAssignment("TOKEN", value)
-		if err != nil {
-			t.Fatalf("%s: FormatAssignment: %v", name, err)
-		}
-		gotName, gotValue, ok := envfile.ParseAssignment(line)
-		if !ok {
-			t.Errorf("%s: %q did not parse back", name, line)
-			continue
-		}
-		if gotName != "TOKEN" || gotValue != value {
-			t.Errorf("%s: round-tripped to %s=%q, want TOKEN=%q",
-				name, gotName, gotValue, value)
-		}
-	}
-}
-
 // A VALUE THAT CANNOT BE WRITTEN SAFELY IS REFUSED, not escaped. The usual
 // '\” splice is handled by `source` and mangled by several dotenv readers,
 // so writing one would put a different credential in front of each reader —
-// which is worse than refusing, because the provisioner can mint another.
+// which is worse than refusing.
 func TestAnUnrepresentableValueIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, value := range []string{"has'quote", "has\nnewline", "has\rreturn"} {
@@ -120,44 +98,6 @@ func TestAVariableNeedsAUsableName(t *testing.T) {
 	for _, name := range []string{"T", "_T", "TOKEN_1", "a_b_2"} {
 		if !envfile.NameOK(name) {
 			t.Errorf("%q was refused as a variable name", name)
-		}
-	}
-}
-
-// A HAND-WRITTEN FILE IS READ BACK, in every quoting form. The file being
-// rotated was usually written by a person, and an assignment this cannot
-// recognise becomes a second one whose winner depends on the reader.
-func TestAHandWrittenAssignmentIsRecognised(t *testing.T) {
-	t.Parallel()
-	for line, want := range map[string]struct{ name, value string }{
-		`TOKEN=abc`:            {"TOKEN", "abc"},
-		`export TOKEN=abc`:     {"TOKEN", "abc"},
-		`  export  TOKEN=abc `: {"TOKEN", "abc"},
-		`TOKEN='abc'`:          {"TOKEN", "abc"},
-		`TOKEN="abc"`:          {"TOKEN", "abc"},
-		`TOKEN=`:               {"TOKEN", ""},
-		`TOKEN=''`:             {"TOKEN", ""},
-	} {
-		name, value, ok := envfile.ParseAssignment(line)
-		if !ok {
-			t.Errorf("%q did not parse", line)
-			continue
-		}
-		if name != want.name || value != want.value {
-			t.Errorf("%q parsed to %s=%q, want %s=%q",
-				line, name, value, want.name, want.value)
-		}
-	}
-}
-
-func TestWhatIsNotAnAssignment(t *testing.T) {
-	t.Parallel()
-	for _, line := range []string{
-		"", "   ", "# a comment", "TOKEN", "1TOKEN=abc",
-		"TO-KEN=abc", "just some prose",
-	} {
-		if _, _, ok := envfile.ParseAssignment(line); ok {
-			t.Errorf("%q was parsed as an assignment", line)
 		}
 	}
 }

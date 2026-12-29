@@ -10,7 +10,6 @@ import (
 	"github.com/crewlet/crewlet/internal/authz"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/integration"
-	"github.com/crewlet/crewlet/internal/plainjson"
 	"github.com/crewlet/crewlet/internal/provision"
 	"github.com/crewlet/crewlet/internal/setup"
 
@@ -42,34 +41,6 @@ type Status interface {
 	ForgetIntegration(ctx context.Context, kind integration.Kind) error
 }
 
-// provisionRequest is the body of POST /setup/integrations/{kind}/provision;
-// the check route reads none.
-//
-// It carried `seats` and `dry_run` and neither reached anything: no pass read
-// either field, so a caller asking for a dry run got a real one that created
-// accounts and minted tokens. See [setup.PassInput] for why they are gone
-// rather than stubbed.
-type provisionRequest struct {
-	// Recreate re-registers hooks with a fresh secret. DESTRUCTIVE across
-	// deployments ([setup.PassInput.Recreate]), so a pass takes it only
-	// when the caller sends it — and no dashboard screen does.
-	//
-	// The pass is handed it spelled as this field is ([recreateSwitch]).
-	Recreate bool `json:"recreate_webhooks"`
-	// OperatorCredential is the transient third-party app administrator credential
-	// a pass may need. Never stored, never logged, and zeroed as soon as
-	// the pass returns.
-	OperatorCredential string `json:"operator_credential"`
-}
-
-// recreateSwitch is how this route spells the switch for a fresh webhook
-// secret: the JSON name of [provisionRequest.Recreate], which is what a caller
-// of this route sent. A pass is handed it as the switch itself
-// ([provision.FreshSwitch]), so a refusal of the switch — over a secret the
-// company document holds as a literal — names the field this caller can
-// change rather than the command line's `-recreate-webhooks`.
-const recreateSwitch provision.FreshSwitch = "recreate_webhooks"
-
 // provision serves POST /setup/integrations/{kind}/provision.
 //
 // `secrets.write` ON TOP OF THE ROUTE'S VERB, asked before the body is read:
@@ -94,8 +65,7 @@ func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool)
 	if !s.passes.Serves(kind) {
 		httpjson.FailWith(w, http.StatusConflict, httpjson.CodeNotProvisionable, map[string]string{
 			"detail": "this build runs no provisioning pass for " + string(kind),
-			"hint": "its setup is the values on this surface; anything at the " +
-				"third-party app is done there or with the crewlet command line",
+			"hint":   "its setup is the values on this surface; anything at the third-party app is done there",
 		})
 		return
 	}
@@ -110,23 +80,9 @@ func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool)
 		return
 	}
 
-	var req provisionRequest
 	if !readOnly {
-		body, err := httpjson.ReadBody(w, r, MaxBody)
-		if err != nil {
-			httpjson.Refuse(w, err)
-			return
-		}
-		if len(body) > 0 {
-			if err := decode(body, &req); err != nil {
-				httpjson.FailWith(w, http.StatusBadRequest, httpjson.CodeInvalidBody,
-					map[string]string{"detail": plainjson.Unreadable("the body", err)})
-				return
-			}
-		}
-		// A PASS DOES NOT COLLECT INPUTS. Every value it needs is either
-		// already in the document or asked for here as a transient
-		// credential, so an incomplete configuration is refused with the
+		// A PASS DOES NOT COLLECT INPUTS. Every value it needs is already in
+		// the document, so an incomplete configuration is refused with the
 		// list rather than run half way.
 		if missing := setup.Outstanding(state.Requirements); len(missing) > 0 {
 			names := make([]string, 0, len(missing))
@@ -147,10 +103,6 @@ func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool)
 	}
 
 	in := s.readOnlyInput()
-	in.Operator = req.OperatorCredential
-	if req.Recreate {
-		in.Recreate = recreateSwitch
-	}
 	if !readOnly {
 		if in.WebhookBase == "" {
 			// A WRITING PASS WITH NO ADDRESS IS REFUSED BY NAME, rather
@@ -183,11 +135,6 @@ func (s *Service) runPass(w http.ResponseWriter, r *http.Request, readOnly bool)
 	}
 
 	run, err := s.runHeld(r.Context(), kind, in)
-	// THE TRANSIENT CREDENTIAL IS DROPPED THE MOMENT THE PASS RETURNS.
-	// It can create accounts at the third-party app, and the difference between a
-	// one-time grant and a standing power is exactly how long it is held.
-	in.Operator = ""
-	req.OperatorCredential = ""
 	var unread leaseUnread
 	switch {
 	case errors.As(err, &unread):
@@ -314,7 +261,6 @@ func (s *Service) runHeld(ctx context.Context, kind integration.Kind, in setup.P
 	defer release()
 
 	run, err := s.passes.Execute(bounded, kind, in, uuid.NewString())
-	in.Operator = ""
 	if errors.Is(err, setup.ErrNoPass) {
 		return nil, err
 	}

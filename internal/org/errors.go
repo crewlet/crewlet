@@ -65,18 +65,6 @@ var (
 	// An ADMISSION rule (see [Organization.ValidateAdmission]).
 	ErrDuplicateUnit = errors.New("duplicate unit key")
 
-	// ErrDuplicateIdentity reports two seats claiming one external account.
-	//
-	// Two seats declaring one contact id resolve DIFFERENTLY by asker:
-	// notification registration registers it for NEITHER, every chart walk
-	// answers the FIRST. Both configs look right; the second person loses
-	// their mail.
-	//
-	// A RUNNABLE rule (see the class note above [Organization.Validate]), the
-	// twin of the duplicate handle. Reported as a [DuplicateError] of kind
-	// [DuplicateIdentity], naming every seat that claims the account.
-	ErrDuplicateIdentity = errors.New("duplicate contact identity")
-
 	// ErrMisplacedUnitRef reports a seat declared inside a unit whose `unit:`
 	// reference keys a different unit.
 	//
@@ -178,18 +166,12 @@ const (
 	DuplicateHandle DuplicateKind = "handle"
 	// DuplicateUnitKey is two or more units answering to one key.
 	DuplicateUnitKey DuplicateKind = "unit_key"
-	// DuplicateIdentity is two or more seats claiming one external account:
-	// one value of one contact field. Not named for the field that carried
-	// it — every one of them is the same collision, and a kind per
-	// transport would make a caller enumerate the vendor table to ask "is
-	// this a duplicate identity".
-	DuplicateIdentity DuplicateKind = "identity"
 )
 
 // Valid reports whether k is one of the kinds this build reports.
 func (k DuplicateKind) Valid() bool {
 	switch k {
-	case DuplicateHandle, DuplicateUnitKey, DuplicateIdentity:
+	case DuplicateHandle, DuplicateUnitKey:
 		return true
 	}
 	return false
@@ -200,22 +182,18 @@ func (k DuplicateKind) Valid() bool {
 // used three times is one mistake rather than two pairwise ones.
 //
 // It holds EVERY entity, so a caller placing problems in a document can put
-// one beside each of them. Seats is set for a handle or a contact identity,
-// Units for a unit key.
+// one beside each of them. Seats is set for a handle, Units for a unit key.
 type DuplicateError struct {
 	Kind DuplicateKind
-	// Key is the shared handle, unit key or contact identity, and for a
-	// unit it is the spelling the key was first met in: a unit key is
-	// matched folded ([NormalizeKey]), and an
-	// operator searches their document for what they wrote rather than for
-	// a form nothing in it contains. An identity is the value as it sits
-	// after [Organization.Normalize], which is the text every consumer
-	// routes on.
+	// Key is the shared handle or unit key, and for a unit it is the
+	// spelling the key was first met in: a unit key is matched folded
+	// ([NormalizeKey]), and an operator searches their document for what
+	// they wrote rather than for a form nothing in it contains.
 	Key   string
 	Seats []*Role
 	Units []*Unit
-	// Err is the grouped message, wrapping ErrDuplicateHandle,
-	// ErrDuplicateIdentity or ErrDuplicateUnit.
+	// Err is the grouped message, wrapping ErrDuplicateHandle or
+	// ErrDuplicateUnit.
 	Err error
 }
 

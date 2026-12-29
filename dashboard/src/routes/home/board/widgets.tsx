@@ -122,7 +122,7 @@ function Contributed({ widget }: { widget: ContribWidget }) {
   const name = contribName(widget.widget, widget.params) ?? def.label;
   // A WIDGET READING ONE OF CREWLET'S SERVICES WAITS FOR THE PROJECTION on
   // a cold load: drawn on the guess, a tracker widget on a company running
-  // Jira asked its reads and was refused before the board closed over it.
+  // another tracker asked its reads and was refused before the board closed over it.
   if (!arrived && widgetMissing(def, widget.params, NONE_RUN) !== undefined) {
     return <WidgetSkeleton />;
   }

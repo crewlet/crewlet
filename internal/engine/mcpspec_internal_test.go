@@ -11,7 +11,6 @@ import (
 	"github.com/crewlet/crewlet/internal/api/mcpbridge"
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
-	"github.com/crewlet/crewlet/internal/integration"
 	"github.com/crewlet/crewlet/internal/mcp"
 	"github.com/crewlet/crewlet/internal/org"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -100,126 +99,40 @@ roles:
 	}
 }
 
-// provisioningDoc is a company whose agents are each on at Atlassian under
-// per-seat access, with the organization's block iff provisioned. Off, no
-// integration may create an agent's account, so the accounts are made by hand.
-//
-// Each seat's tool names its own sealed names ([envref.SealedName]): what the
-// engine seals under where it provisions, and what an operator hands an
-// external credential in under where it does not.
-func provisioningDoc(provisioned bool) string {
-	atlassian := ""
-	if provisioned {
-		atlassian = `
-  atlassian:
-    org_id: "${ATLASSIAN_ORG_ID}"
-    api_key: "${ATLASSIAN_ORG_KEY}"`
-	}
-	return `
+// waitingOn is an engine whose one integration issues the seats in ready their token at
+// use, and waits on a person's step for every other seat.
+func waitingOn(ready ...string) *Engine {
+	return &Engine{issuers: []seatIssuer{newFakeIssuer(ready...)}}
+}
+
+// issuedDoc is a company of two agents, each of which names in its block for the server
+// `cloud` the token that [fakeIssuer] issues it.
+const issuedDoc = `
 name: Acme
 providers:
   sandbox: {fake: true}
   llm:
     zulu:
       model: claude-sonnet-5
-integrations:` + atlassian + `
-  jira:
-    url: https://acme.atlassian.net
-    token: "${JIRA_ORG_TOKEN}"
+mcp_servers:
+  - name: cloud
+    shared: false
+    tools: {default: allow}
+    command: "/nonexistent/definitely-not-a-cloud-server"
 roles:
   - name: CEO
     handle: ceo
     llm: zulu
-    integrations:
-      jira: {enabled: true, project_role: "10101"}
-    mcp_env:
-      atlassian:
-        JIRA_USERNAME: "${ATLASSIAN_EMAIL_CEO}"
-        JIRA_API_TOKEN: "${ATLASSIAN_TOKEN_CEO}"
+    mcp_env: {cloud: {CLOUD_TOKEN: "${FAKECLOUD_TOKEN_CEO}"}}
   - name: SWE
     handle: swe
     llm: zulu
-    integrations:
-      jira: {enabled: true, project_role: "10101"}
-    mcp_env:
-      atlassian:
-        JIRA_USERNAME: "${ATLASSIAN_EMAIL_SWE}"
-        JIRA_API_TOKEN: "${ATLASSIAN_TOKEN_SWE}"
+    mcp_env: {cloud: {CLOUD_TOKEN: "${FAKECLOUD_TOKEN_SWE}"}}
 `
-}
 
-// WHAT A PASS WILL MINT IS READ FROM THE PLAN IT MINTS BY, and from a company
-// that gives it the authority to.
-//
-// The access sync seals each seat that is on under the seat's own names
-// ([Engine.seatAccessPlan]), Atlassian's assigned address as well as the
-// token, and a seat's child waits for those. Without the authority to create
-// accounts nothing mints a variable, and a child reading one as on its way
-// would wait forever, reported as waiting instead of as a missing secret.
-func TestWhatAPassMintsIsReadFromItsOwnPlan(t *testing.T) {
-	t.Parallel()
-	e := &Engine{}
-	provisioned := specCompany(t, provisioningDoc(true))
-	want := map[string]map[string]integration.Kind{
-		"ceo": {
-			"ATLASSIAN_EMAIL_CEO": integration.KindAtlassian,
-			"ATLASSIAN_TOKEN_CEO": integration.KindAtlassian,
-		},
-		"swe": {
-			"ATLASSIAN_EMAIL_SWE": integration.KindAtlassian,
-			"ATLASSIAN_TOKEN_SWE": integration.KindAtlassian,
-		},
-	}
-	for handle, minted := range want {
-		if got := e.mintedFor(provisioned, handle); !maps.Equal(got, minted) {
-			t.Errorf("under provisioning, %s's minted variables are %v, want %v", handle, got, minted)
-		}
-	}
-
-	byHand := specCompany(t, provisioningDoc(false))
-	for handle := range want {
-		if got := e.mintedFor(byHand, handle); len(got) != 0 {
-			t.Errorf("with every account made by hand, %s's %v read as minted by a pass "+
-				"that will never run", handle, got)
-		}
-	}
-}
-
-// EVERY PASS THAT MINTS A SEAT'S CREDENTIAL DECLARES THE PLAN IT MINTS BY, or
-// a seat's child would be spawned with that credential empty.
-//
-// The plan is how the engine tells a credential on its way from a forgotten
-// secret, and only a pass can declare it. So every pass is a seatMinter or
-// named here with why it mints none, and a new minting pass that declares
-// nothing fails this.
-func TestEveryPassThatMintsASeatsCredentialDeclaresItsPlan(t *testing.T) {
-	t.Parallel()
-	mintsNoSeatCredential := map[integration.Kind]string{
-		// Both read the agent's Atlassian account.
-		integration.KindJira:       "reads the account the atlassian pass mints",
-		integration.KindConfluence: "reads the account the atlassian pass mints",
-		// Signed at use.
-		integration.KindSSH: "no pass mints a seat's SSH credential",
-		// The system user's tokens stay in the engine, which makes every call (ADR-0170).
-	}
-	e := &Engine{}
-	for _, pass := range e.setupPasses() {
-		_, mints := pass.(seatMinter)
-		why, listed := mintsNoSeatCredential[pass.Kind()]
-		switch {
-		case mints && listed:
-			t.Errorf("%s declares a seat plan and is listed as minting none (%s)", pass.Kind(), why)
-		case !mints && !listed:
-			t.Errorf("%s declares no seat plan and is not listed as minting none: if it "+
-				"mints a seat's credential, a seat's child is spawned without it", pass.Kind())
-		}
-	}
-}
-
-// heldBackCompany provisions its agents' Atlassian accounts, and its per-role
-// servers name missing binaries, so an attempted start comes back failed and
-// an unattempted one leaves nothing. The CEO's Atlassian credentials are the
-// pass's to mint; the CTO's tracker token is a variable nothing mints.
+// heldBackCompany has per-role servers that name missing binaries, so an attempted
+// start comes back failed and an unattempted one leaves nothing. The CEO's token is
+// [fakeIssuer]'s to issue; the CTO's tracker token is a variable nothing sets.
 func heldBackCompany(t *testing.T) *Company {
 	t.Helper()
 	return specCompany(t, `
@@ -229,18 +142,11 @@ providers:
   llm:
     zulu:
       model: claude-sonnet-5
-integrations:
-  atlassian:
-    org_id: "${ATLASSIAN_ORG_ID}"
-    api_key: "${ATLASSIAN_ORG_KEY}"
-  jira:
-    url: https://acme.atlassian.net
-    token: "${JIRA_ORG_TOKEN}"
 mcp_servers:
-  - name: atlassian
+  - name: cloud
     tools: {default: allow}
     shared: false
-    command: "/nonexistent/definitely-not-an-atlassian-server"
+    command: "/nonexistent/definitely-not-a-cloud-server"
     access: {seats: [ceo]}
   - name: tracker
     tools: {default: allow}
@@ -251,12 +157,9 @@ roles:
   - name: CEO
     handle: ceo
     llm: zulu
-    integrations:
-      jira: {enabled: true, project_role: "10101"}
     mcp_env:
-      atlassian:
-        JIRA_USERNAME: "${ATLASSIAN_EMAIL_CEO}"
-        JIRA_API_TOKEN: "${ATLASSIAN_TOKEN_CEO}"
+      cloud:
+        CLOUD_TOKEN: "${FAKECLOUD_TOKEN_CEO}"
   - name: CTO
     handle: cto
     llm: zulu
@@ -267,17 +170,17 @@ roles:
 }
 
 // A SEAT'S CHILD WHOSE CREDENTIAL IS NOT THERE IS NOT STARTED: held back as
-// waiting where a provisioning pass will mint it, failed where nothing will,
-// retried by neither, and started by the first pass after the snapshot holds
-// it.
+// waiting where an integration will issue it, failed where nothing will supply it,
+// retried by neither, and started by the first pass after it is there.
 //
 // A vendor's server refuses an empty credential, so nothing may reach a bridge
-// before the seal. The status counts the CEO's child as waiting (not failed),
+// before that. The status counts the CEO's child as waiting (not failed),
 // naming what it waits for, and the CTO's as failed, naming the variable to
-// set. Neither arms a retry: nothing changes until the snapshot does.
+// set. Neither arms a retry: nothing changes until a person acts.
 func TestASeatChildWithoutItsCredentialIsHeldBackNotStarted(t *testing.T) {
 	t.Parallel()
-	e := &Engine{mcp: mcp.NewBridge(nil, mcp.Supervision{})}
+	issuer := newFakeIssuer()
+	e := &Engine{mcp: mcp.NewBridge(nil, mcp.Supervision{}), issuers: []seatIssuer{issuer}}
 	company := heldBackCompany(t)
 	e.epoch.current.Store(company)
 	always := func() bool { return true }
@@ -295,7 +198,7 @@ func TestASeatChildWithoutItsCredentialIsHeldBackNotStarted(t *testing.T) {
 		s.mu.Unlock()
 		if armed {
 			t.Errorf("%s: a child held back for its credential armed a retry, which can "+
-				"start nothing until the snapshot changes", s.handle)
+				"start nothing until a person acts", s.handle)
 		}
 	}
 
@@ -305,42 +208,45 @@ func TestASeatChildWithoutItsCredentialIsHeldBackNotStarted(t *testing.T) {
 	for _, row := range e.mcpStatus(t.Context()) {
 		rows[row.Server] = row
 	}
-	atlassianRow := rows["atlassian"]
-	if atlassianRow.Waiting != 1 || atlassianRow.Failed != 0 || atlassianRow.Started != 0 ||
-		atlassianRow.WaitSeat != ceoID || atlassianRow.Error != "" {
-		t.Errorf("atlassian row = %+v: want the CEO's child waiting, and not failed", atlassianRow)
+	cloudRow := rows["cloud"]
+	if cloudRow.Waiting != 1 || cloudRow.Failed != 0 || cloudRow.Started != 0 ||
+		cloudRow.WaitSeat != ceoID || cloudRow.Error != "" {
+		t.Errorf("cloud row = %+v: want the CEO's child waiting, and not failed", cloudRow)
 	}
-	for _, said := range []string{"${ATLASSIAN_EMAIL_CEO}", "${ATLASSIAN_TOKEN_CEO}",
-		"atlassian integration", "starts once the seal reaches this node"} {
-		if !strings.Contains(atlassianRow.Wait, said) {
-			t.Errorf("the waiting child's sentence %q does not say %q", atlassianRow.Wait, said)
+	for _, said := range []string{"${FAKECLOUD_TOKEN_CEO}", "fakecloud integration",
+		"starts once the agent's fake cloud account is made"} {
+		if !strings.Contains(cloudRow.Wait, said) {
+			t.Errorf("the waiting child's sentence %q does not say %q", cloudRow.Wait, said)
 		}
 	}
 	trackerRow := rows["tracker"]
 	if trackerRow.Failed != 1 || trackerRow.Waiting != 0 || trackerRow.ErrorSeat != ctoID {
 		t.Errorf("tracker row = %+v: want the CTO's child failed, its credential being "+
-			"one nothing mints", trackerRow)
+			"one no integration issues", trackerRow)
 	}
-	for _, said := range []string{"${CTO_TRACKER_TOKEN} is not set", "nothing this engine runs mints it",
+	for _, said := range []string{"${CTO_TRACKER_TOKEN} is not set", "no integration issues it",
 		"crewlet secrets set", "restart"} {
 		if !strings.Contains(trackerRow.Error, said) {
 			t.Errorf("the unset credential's sentence %q does not say %q", trackerRow.Error, said)
 		}
 	}
 
-	// The seal, as the next apply sees it: the snapshot holds the credentials
-	// and the apply asks the seat's runner for a pass.
+	// The CEO's account is made, and the CTO's token sealed, as the next apply sees
+	// them: the apply asks each seat's runner for a pass.
+	issuer.mu.Lock()
+	issuer.ready["ceo"] = true
+	issuer.mu.Unlock()
 	e.secretsMu.Lock()
-	e.installSecrets(map[string]string{
-		"ATLASSIAN_EMAIL_CEO": "agent-ceo@example.com", "ATLASSIAN_TOKEN_CEO": "ceo-minted",
-	})
+	e.installSecrets(map[string]string{"CTO_TRACKER_TOKEN": "tracker-cto"})
 	e.secretsMu.Unlock()
-	e.convergeSeat(t.Context(), ceo, true)
-	outcomes := seatOutcomes(e, "ceo")
-	var missing *credentialMissing
-	if len(outcomes) != 1 || outcomes[0].err == nil || errors.As(outcomes[0].err, &missing) {
-		t.Fatalf("outcomes once the credentials are sealed = %+v: want the child's start "+
-			"attempted (and failed, its binary being absent)", outcomes)
+	for _, s := range []*seatChildren{ceo, cto} {
+		e.convergeSeat(t.Context(), s, true)
+		outcomes := seatOutcomes(e, s.handle)
+		var missing *credentialMissing
+		if len(outcomes) != 1 || outcomes[0].err == nil || errors.As(outcomes[0].err, &missing) {
+			t.Fatalf("%s: outcomes once the credential is there = %+v: want the child's start "+
+				"attempted (and failed, its binary being absent)", s.handle, outcomes)
+		}
 	}
 }
 
@@ -355,15 +261,17 @@ func TestAHarnessIsNotOfferedAServerWhoseSeatCredentialIsMissing(t *testing.T) {
 	configured(t, company, "tracker").Access = nil
 	seat := company.Org.AgentSeatByHandle("ceo")
 	seat.MCPEnv["tracker"] = map[string]string{"SEAT_TOKEN": "${CEO_TRACKER_TOKEN}"}
-	env := config.NewResolver(config.MapSource{"CEO_TRACKER_TOKEN": "tracker-ceo"})
-	gate := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"atlassian", "tracker"}}}
+	e := waitingOn()
+	e.environ = config.MapSource{"CEO_TRACKER_TOKEN": "tracker-ceo"}
+	env, tokens := e.seatResolver(t.Context(), company, seat, toolTokenLife)
+	gate := &org.RoleSandbox{MCP: org.RoleSandboxMCP{Servers: []string{"cloud", "tracker"}}}
 
-	got, withheld := sandboxMCP(t.Context(), env, company, seat, gate, &seatMint{kinds: (&Engine{}).mintedFor(company, "ceo")})
-	if _, offered := got["atlassian"]; offered {
-		t.Error("the box was offered the atlassian server with the seat's credentials missing")
+	got, withheld := sandboxMCP(t.Context(), env, company, seat, gate, &seatMint{kinds: e.mintedFor(company, "ceo"), token: tokens})
+	if _, offered := got["cloud"]; offered {
+		t.Error("the box was offered the cloud server with the seat's credentials missing")
 	}
-	if len(withheld) != 1 || withheld[0].server != "atlassian" || !withheld[0].waiting() {
-		t.Errorf("withheld = %+v: want the atlassian server, waiting for the pass that mints "+
+	if len(withheld) != 1 || withheld[0].server != "cloud" || !withheld[0].waiting() {
+		t.Errorf("withheld = %+v: want the cloud server, waiting for the integration that issues "+
 			"its credentials, handed back for the launch to say", withheld)
 	}
 	tracker, offered := got["tracker"]

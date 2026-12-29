@@ -9,19 +9,13 @@
  * Crewlet's own services opens its group (Chatlet, Worklet, Doclet, Gitlet), so
  * the built-in answer to a need sits beside the apps that answer it in its
  * place, with In use or Not in use on its line. Each names Crewlet beside
- * it as its maker, the way Jira names Atlassian. ATLASSIAN IS LISTED BY
- * PRODUCT: it is one connection that serves two needs, so Jira sits under work
- * tracking and Confluence under docs, each with its own product's state, and
- * both open the one Atlassian page, since it is one key and one account per
- * agent.
+ * it as its maker.
  *
  * # The address is the route
  *
- * `#/company/integrations/{kind}` selects a line: an app's key, a surface
- * (`jira`, `confluence`, the `forge` relay and `atlassian` select Jira's
- * line, on the Atlassian page), a service (`worklet`, `doclet`, `chat`,
- * `gitlet`) or `email`, the agents' own addresses; an app's tab and form are
- * its query (`address.ts`).
+ * `#/company/integrations/{kind}` selects a line: an app's key, a service
+ * (`worklet`, `doclet`, `chat`, `gitlet`) or `email`, the agents' own
+ * addresses; an app's tab and form are its query (`address.ts`).
  * The bare address shows what the company has active, and `store` everything
  * it can add (`store/Store.tsx`).
  *
@@ -85,7 +79,7 @@ import {
 } from "./model.ts";
 import { NewConnection } from "./Another.tsx";
 import { AppPane } from "./AppPane.tsx";
-import { DIRECTORY, entryOf, type Group, type Line } from "./categories.ts";
+import { DIRECTORY, entryOf, type Group } from "./categories.ts";
 import { active, Landing } from "./Landing.tsx";
 import { ServicePane } from "./ServicePane.tsx";
 import { ServiceDot, ServiceMark, useDisconnect } from "./parts.tsx";
@@ -99,16 +93,9 @@ import { EntryMark } from "./EntryMark.tsx";
 import { Store } from "./store/Store.tsx";
 import type { ModuleRow } from "~/contract/modules.ts";
 
-/** Which line a route segment selects: Atlassian and its relay select Jira's. */
-function selects(line: Line, kind: string | undefined): boolean {
-  if (!kind) return false;
-  if (line.key === kind) return true;
-  return line.key === "jira" && (kind === "atlassian" || kind === "forge");
-}
-
 /**
  * The directory's groups as the list draws them: each line's mark, its name
- * (and its maker's, for a product), its state, and whether it is the one open.
+ * (and its maker's, for a service), its state, and whether it is the one open.
  */
 export function directoryGroups(
   shown: readonly Group[],
@@ -126,7 +113,7 @@ export function directoryGroups(
     key: group.key,
     label: group.label,
     items: group.lines.map((line) => {
-      const selected = selects(line, kind);
+      const selected = line.key === kind;
       const itemHref = href(["company", "integrations", line.key]);
       if (line.kind === "service") {
         const s = services.find((x) => x.key === line.key)!;
@@ -153,21 +140,13 @@ export function directoryGroups(
       }
       const app = entryOf(line)!;
       const appTool = model?.byKey.get(app.key);
-      // A PRODUCT'S STATE IS ITS OWN: Jira says nothing while only
-      // Confluence is connected.
-      const on =
-        appTool &&
-        (line.kind === "product"
-          ? appTool.sections.some((s) => s.tool.key === line.key && s.tool.configured)
-          : appTool.configured);
-      const words = appTool && on ? BUCKET_WORDS[appTool.bucket] : undefined;
+      const words = appTool?.configured ? BUCKET_WORDS[appTool.bucket] : undefined;
       return {
         key: line.key,
         href: itemHref,
         selected,
         mark: <EntryMark entry={app} size="md" />,
-        label: line.kind === "product" ? line.name : app.name,
-        ...(line.kind === "product" ? { hint: app.name } : {}),
+        label: app.name,
         ...(words ? { status: <StatusDot tone={words.tone}>{words.label}</StatusDot> } : {}),
       };
     }),
@@ -309,15 +288,12 @@ function Directory({
   const service = services.find((s) => s.key === kind);
   const tool = model ? toolFor(model, kind) : undefined;
   const entry = CATALOG.find((e) => e.key === kind || e.surfaces.some((s) => s.key === kind));
-  const product = DIRECTORY.flatMap((g) => g.lines).find(
-    (l): l is Extract<Line, { kind: "product" }> => l.kind === "product" && l.key === kind,
-  );
   // THE CRUMB NAMES WHAT THE PAGE IS ABOUT, not the segment.
   const crumb = store
     ? "Store"
     : kind === EMAIL
       ? EMAIL_NAME
-      : (service?.name ?? product?.name ?? entry?.name ?? tool?.entry.name);
+      : (service?.name ?? entry?.name ?? tool?.entry.name);
   const shelf = useShelf(store && model !== null);
   const title = [...(installed ?? []), ...(shelf.data?.modules ?? [])].find(
     (m) => m.name === module,
@@ -359,7 +335,7 @@ function Directory({
       <AdminNote />
     );
   } else if (service) {
-    pane = <ServicePane key={service.key} service={service} model={model} />;
+    pane = <ServicePane key={service.key} service={service} />;
   } else if (kind === EMAIL) {
     pane = model?.email ? <EmailPane reading={model.email} /> : <EmailHeld />;
   } else if (tool && model) {
