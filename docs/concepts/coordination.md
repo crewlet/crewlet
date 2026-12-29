@@ -446,10 +446,14 @@ needed. So:
   `statelog_positions`, `objects`, `sandbox_runs` and `secrets` buckets, and its
   mailbox's consumer. Where one of them has none, the node ends, or for the
   secrets [waits](secret-store.md).
-  A start that has to change a setting (raise how long the `duties` bucket keeps
-  its records, or bound a file bucket that has no ceiling) asks the leader alone,
-  since a change writes all the settings back. It ends without one, and its error
-  names the bucket.
+- **A changed setting is written back with all the others**, since the broker
+  takes no part of them alone. A start changes one where the `duties` bucket
+  keeps its records for a shorter time than the node needs, or the file bucket
+  has no ceiling and the configuration names one. It reads them right before
+  each request, from a leader that had just heard from a majority, so a node
+  that was cut off takes back nothing that others have set since. Only a request
+  that is on its way as they set it can. Where the stream has no leader the
+  start ends, and its error names the bucket.
 
 No other answer a caller gets is a replica's alone, even where a stale one
 looked harmless.

@@ -35,8 +35,7 @@ type Settings struct {
 // nothing; only a member that no longer writes the metadata log either may know what was set
 // before then.
 //
-// SO NOBODY WRITES BACK WHAT IT READ HERE: a stream's update replaces its whole configuration,
-// and an older one would take back what others have set. Whoever changes one asks [LookupStream].
+// SO NOBODY WRITES BACK WHAT IT READ HERE ([ChangeSettings]).
 func SettingsOf(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string) (Settings, error) {
 	return settings(ctx, t, js, name, wordFor, readSettings)
 }
@@ -91,6 +90,39 @@ func settings(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream,
 		return said, nil
 	}
 	return Settings{}, fmt.Errorf("jsapi: read what %s is set to: %w", name, err)
+}
+
+// ChangeSettings has write change what the stream named name is set to, within t.Budget and asked
+// again as a create is ([jsprovision.Timing.Place]). write gets the settings as they are, and
+// answers nil without a request where they need no change.
+//
+// AN UPDATE REPLACES THE WHOLE CONFIGURATION, and the broker takes none on a condition. So every
+// request is made of settings read right before it, by the word of a leader that had just heard from
+// a majority ([led]): one sent again as it was first made would take back what others have set
+// meanwhile, and so would one made by the word of a leader that was replaced and doesn't know it.
+// WHAT IS LEFT is a request that is on its way while another is carried out.
+//
+// A stream without a leader ends it with [jsprovision.Leaderless], after no more than a lookup's
+// time where it had none from the first.
+func ChangeSettings(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string,
+	write func(context.Context, jetstream.StreamConfig) error) error {
+
+	is, err := lookup(ctx, t, js, name, ledInfo)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, t.Budget)
+	defer cancel()
+	fresh := true
+	return t.Place(ctx, func(ctx context.Context) error {
+		if !fresh {
+			if is, err = lookup(ctx, t, js, name, ledInfo); err != nil {
+				return err
+			}
+		}
+		fresh = false
+		return write(ctx, is.Config)
+	}, nil)
 }
 
 // settingsIn is a reply to a request for a stream's info as its settings, with [ErrLeaderless]

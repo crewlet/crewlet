@@ -528,6 +528,14 @@ func clientsInfo(reply *nats.Msg) (*jetstream.StreamInfo, error) {
 	return resp.StreamInfo, nil
 }
 
+// ledInfo is [clientsInfo] by a leader that still led as it answered ([led]).
+func ledInfo(reply *nats.Msg) (*jetstream.StreamInfo, error) {
+	if _, err := led(reply); err != nil {
+		return nil, err
+	}
+	return clientsInfo(reply)
+}
+
 // LookupStream is [LookupStreamWith] at the production cadences, which no topology changes.
 func LookupStream(ctx context.Context, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error) {
 	return LookupStreamWith(ctx, jsprovision.Clustered(false).Timing(), js, name)
@@ -540,6 +548,13 @@ func LookupStream(ctx context.Context, js jetstream.JetStream, name string) (*je
 // client's own Stream, whose handle holds the first answer: a member whose copy stopped while it led
 // gives one that names no leader, or a refusal.
 func LookupStreamWith(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string) (*jetstream.StreamInfo, error) {
+	return lookup(ctx, t, js, name, clientsInfo)
+}
+
+// lookup is [LookupStreamWith], its answers taken by read.
+func lookup(ctx context.Context, t jsprovision.Timing, js jetstream.JetStream, name string,
+	read func(*nats.Msg) (*jetstream.StreamInfo, error)) (*jetstream.StreamInfo, error) {
+
 	leader, err := NewLeader(js, name)
 	if err != nil {
 		return nil, err
@@ -548,7 +563,7 @@ func LookupStreamWith(ctx context.Context, t jsprovision.Timing, js jetstream.Je
 		t = t.On(Renewing(nc))
 	}
 	info, err := jsprovision.ReadWith(ctx, t, func(ctx context.Context) (*jetstream.StreamInfo, error) {
-		return heard(ctx, leader.conn, leader.info, nil, clientsInfo)
+		return heard(ctx, leader.conn, leader.info, nil, read)
 	}, nil)
 	if err != nil {
 		return nil, fmt.Errorf("jsapi: read %s's info from its leader: %w", name, err)

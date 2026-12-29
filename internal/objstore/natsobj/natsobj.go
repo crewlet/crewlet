@@ -692,38 +692,41 @@ func (s ofStream) CreateConsumer(ctx context.Context, cfg jetstream.ConsumerConf
 // in store.objects.nats_max_bytes: a node doesn't start beside one that has
 // none, so nobody could carry out what the whole fleet is set to. It answers the
 // ceiling in force then. Only that changes: everything else the bucket's
-// stream holds is written back as it was read, FROM THE LEADER ALONE: a member's
-// word ([jsapi.SettingsOf]) may be older than what others have set. The broker
-// grants the reservation in full or refuses it, and a refusal stops the boot with
-// the broker's reason, as a create the broker cannot grant does.
+// stream holds is written back as it was READ RIGHT BEFORE THE REQUEST
+// ([jsapi.ChangeSettings]). One on its way as others set something can still take
+// that back. The broker grants the reservation in full or refuses it, and a refusal
+// stops the boot with the broker's reason, as a create the broker cannot grant does.
 func boundBucket(ctx context.Context, js jetstream.JetStream, timing jsprovision.Timing, maxBytes int64) (int64, error) {
-	info, err := jsapi.LookupStreamWith(ctx, timing, js, Stream)
+	ceiling, asked := int64(0), false
+	err := jsapi.ChangeSettings(ctx, timing, js, Stream, func(ctx context.Context, held jetstream.StreamConfig) error {
+		if held.MaxBytes > 0 {
+			ceiling = held.MaxBytes // a peer's start bounded it since, or a request of this one's did
+			return nil
+		}
+		held.MaxBytes, asked = maxBytes, true
+		//metaterm:bound a metadata write's (jsapi.ChangeSettings)
+		stream, err := js.UpdateStream(ctx, held)
+		if err != nil {
+			return err
+		}
+		ceiling = stream.CachedInfo().Config.MaxBytes
+		return nil
+	})
+	bound := fmt.Sprintf("bound the %s bucket at %d bytes (store.objects.nats_max_bytes)", Bucket, maxBytes)
 	if jsprovision.Leaderless(err) {
-		return 0, fmt.Errorf("natsobj: bound the %s bucket at %d bytes (store.objects.nats_max_bytes): the stream "+
-			"%s has no leader at the moment to say what else it is set to, so start this node again once more of "+
-			"its members are up: %w", Bucket, maxBytes, Stream, err)
+		return 0, fmt.Errorf("natsobj: %s: the stream %s has no leader at the moment to say what else it is set to, "+
+			"or nobody leads the brokers' metadata, so start this node again once more of its members are up: %w",
+			bound, Stream, err)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("natsobj: bound the %s bucket at %d bytes "+
-			"(store.objects.nats_max_bytes): %w", Bucket, maxBytes, err)
+		return 0, fmt.Errorf("natsobj: %s: %w", bound, err)
 	}
-	held := info.Config
-	if held.MaxBytes > 0 {
-		return held.MaxBytes, nil // a peer's start bounded it since
+	if asked {
+		log.InfoContext(ctx, "natsobj_bucket_bounded", "bucket", Bucket, "max_bytes", ceiling,
+			"detail", "the bucket held no byte ceiling and store.objects.nats_max_bytes "+
+				"names one, so this node gave it that reservation")
 	}
-	held.MaxBytes = maxBytes
-	var stream jetstream.Stream
-	if err = timing.Write(ctx, func(ctx context.Context) (failed error) {
-		stream, failed = js.UpdateStream(ctx, held)
-		return failed
-	}, nil); err != nil {
-		return 0, fmt.Errorf("natsobj: bound the %s bucket at %d bytes "+
-			"(store.objects.nats_max_bytes): %w", Bucket, maxBytes, err)
-	}
-	log.InfoContext(ctx, "natsobj_bucket_bounded", "bucket", Bucket, "max_bytes", maxBytes,
-		"detail", "the bucket held no byte ceiling and store.objects.nats_max_bytes "+
-			"names one, so this node gave it that reservation")
-	return stream.CachedInfo().Config.MaxBytes, nil
+	return ceiling, nil
 }
 
 // createBucket creates the bucket at replicas copies, or reads back the one a
