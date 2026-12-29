@@ -228,9 +228,10 @@ func (t mailTalk) toAnswer(turn *turnctx.Turn) (email.Message, bool) {
 }
 
 // shownToAgent is whether an agent may see what an email of its own conversations says: of
-// those that came, what the check let through, and of its own what has left. NOTHING of the
-// others is shown, neither the subject nor the name of a file: not of one that was refused, is
-// held, is an automatic reply, or came back, and not that there is one.
+// those that came, what the check let through, and of its own what has left, also where it came
+// back. NOTHING of the others is shown, neither the subject nor the name of a file: not of one
+// that was refused or is held, of an automatic reply or of the notice that an email came back, and
+// not that there is one.
 func shownToAgent(m email.Message) bool {
 	if m.Out {
 		return slices.Contains(shownOut, m.State)

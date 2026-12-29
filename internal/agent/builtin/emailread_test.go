@@ -108,11 +108,11 @@ func readAnswerOf(t *testing.T, res tools.Result) (a readAnswer) {
 }
 
 // AN AGENT READS ONLY WHAT THE CHECK LET THROUGH. Of an email that was refused, that nobody
-// has taken yet, that is held, that a program sent, or that came back, it sees neither the text
-// nor the subject nor the names of its files, and not that there is one. Of its own it sees
-// what has left: one that the check stopped, or that is to be written anew, is no part of the
-// conversation. Another agent's emails are not there at all, though the turn works for the
-// person who wrote them.
+// has taken yet, that is held, that a program sent, or that says that another one came back, it
+// sees neither the text nor the subject nor the names of its files, and not that there is one. Of
+// its own it sees what has left, also where it came back: one that the check stopped, or that is to
+// be written anew, is no part of the conversation. Another agent's emails are not there at all,
+// though the turn works for the person who wrote them.
 //
 // Mutation: show one more state or one more kind, or leave the agent out of the question.
 func TestAnAgentReadsOnlyWhatTheCheckLetThrough(t *testing.T) {
