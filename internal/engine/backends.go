@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/nats-io/nats.go"
@@ -98,6 +99,11 @@ type Backends struct {
 	// on every topology, and closed after the queue and before the
 	// coordination connection ([Backends.Close]).
 	leases *nats.Conn
+
+	// measured holds this node's clock against the fleet's once an engine runs on
+	// these ([New]), which the leases' tokens are made of. A pointer, since a
+	// caller lends a copy of these. Nil on backends a caller put together.
+	measured *atomic.Pointer[fleetClock]
 
 	// carrier starts the probe of this node's data path and answers its
 	// verdict ([jetstream.Queue.ProveDataPath]), which a hold of the KV
@@ -1065,6 +1071,12 @@ func attachCoordination(ctx context.Context, b *config.Bootstrap, out *Backends,
 	}
 	out.Fleet = shared
 
+	// THE CLOCK THE ENGINE'S HEARTBEAT MEASURES, which it does from its third on: until
+	// then a token is held to the broker's ([kv.EpochsConfig.Clock]).
+	measured := &atomic.Pointer[fleetClock]{}
+	out.measured = measured
+	clock := fleettime.New(time.Now, func() (d, within time.Duration, ok bool) { return measured.Load().Offset() })
+	stores.epochs.Clock, stores.leases.Clock = clock, clock
 	var epochs *kv.Epochs
 	if b.Coordination.Type != config.CoordinationEmbeddedKV {
 		epochs, err = kv.OpenEpochs(ctx, leases, js, stores.epochs)

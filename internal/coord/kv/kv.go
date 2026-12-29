@@ -29,9 +29,9 @@
 //     the monotonic counter and the placement hint, for both lease buckets,
 //     save the taker leases and browser controls, which count on ONE record a
 //     class (coord.CounterResource): one per process start or launch would
-//     never be removed. It survives the lease key's expiry, which is the
-//     entire fencing invariant. Gaps in the counter are harmless; resets are
-//     not. A single node's in-process leases mint from it too, because their
+//     never be removed. It survives the lease key's expiry. A token is the
+//     time, or one above the last ([Epochs.advance]); gaps are harmless.
+//     A single node's in-process leases mint from it too, because their
 //     tokens outlive that process ([Epochs], epochs.go).
 //
 // # Per-key TTL cannot be used for this
@@ -82,7 +82,7 @@
 // committed, and after the lease key expires a zombie from that tenure fences
 // straight through the next one. But advancing the counter first also means
 // every LOSER of the ownership CAS has advanced it, so the winner of a
-// fleet-wide stampede holds whatever it happened to reserve rather than 1.
+// fleet-wide stampede holds whatever it happened to reserve.
 //
 // Both are satisfied by winning ownership in a CLAIMING state first (owner
 // set, epoch 0), then advancing the counter, then committing the token into the
@@ -349,6 +349,7 @@ import (
 	"github.com/nats-io/nats.go/jetstream"
 
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/jsprovision"
 	"github.com/crewlet/crewlet/internal/logging"
 )
@@ -442,6 +443,9 @@ type Config struct {
 	// and every read are never refused (package doc, "Two clients"). Nil
 	// gates nothing.
 	Carrier func() error
+
+	// Clock is what the leases' tokens are made of ([EpochsConfig.Clock]).
+	Clock fleettime.Clock
 }
 
 func (c *Config) normalize() error {
@@ -459,7 +463,7 @@ func (c *Config) normalize() error {
 	if err := buckets.normalize(); err != nil {
 		return err
 	}
-	c.BucketPrefix, c.Replicas = buckets.BucketPrefix, buckets.Replicas
+	c.BucketPrefix, c.Replicas, c.Clock = buckets.BucketPrefix, buckets.Replicas, buckets.Clock
 	return nil
 }
 
@@ -468,7 +472,7 @@ func (c *Config) normalize() error {
 // opened from the same deployment name the same bucket (see [OpenEpochs]).
 func (c *Config) buckets() EpochsConfig {
 	return EpochsConfig{Clustered: c.Clustered, Replicas: c.Replicas, BucketPrefix: c.BucketPrefix,
-		Reach: c.Reach}
+		Reach: c.Reach, Clock: c.Clock}
 }
 
 // lane is one lease bucket and the rule its records expire by, over both
@@ -1074,7 +1078,7 @@ func (s *Store) tryAcquire(ctx context.Context, resource string, opts coord.Acqu
 		// On [coord.CounterResource]'s counter: a taker lease names a process and
 		// a browser control a launch, so each shares its class's one rather than
 		// leave a counter record per start or launch.
-		epoch, hint, err := s.counter.advance(ctx, coord.CounterResource(resource), value.Preferred)
+		epoch, hint, err := s.counter.advance(ctx, coord.CounterResource(resource), value.Preferred, acquiredAt)
 		if err != nil {
 			// A counter value taken is a harmless gap; the claiming record left
 			// behind would hold the resource for its TTL.

@@ -669,7 +669,7 @@ generation record it appends to the adopted log — the usage days keep none.
 |---|---|
 | **`crewlet_leases`** | `node:` · `seat:` ownership, and nothing else. The bucket's age **is** the lease TTL |
 | **`crewlet_duties`** | `worker:` ownership, and every other lease, Worklet's `move:` · `merge:` claims among them. Each record is judged by its own deadline; the bucket's age only has to outlive the longest duty |
-| **`crewlet_epochs`** | The monotonic fencing counter, which a single node's in-process leases mint from too, since their tokens are written into records that outlive the process. No age at all (see below) |
+| **`crewlet_epochs`** | The fencing counter, whose number never goes back even where its record was lost, and which a single node's in-process leases mint from too, since their tokens are written into records that outlive the process. No age at all (see below) |
 | **`crewlet_config`** | The activation pointer — its own revision **is** the epoch — and the sealed company document it names, `body.<sha256>` |
 | **`crewlet_status`** | One key per node: the epoch and revision it last attempted, how that went (`error` or `degraded` is a refusal), and the revision it serves. A refused re-activation of the revision a node already runs names one revision in both, so a refusal is read from the status, never from the two differing |
 | `crewlet_node_status` | A node's [status record](coordination.md#its-status-record) as rows, each its own key of at most 16 KiB: `node_status.<node>` (its runners, what it runs on, the runs of its seats waiting for an operator, the waiting harness memory it can open and its backup schedule), one `mcp_status.<node>.<server>` per MCP server, one `model_status.<node>.<entry>` per model entry, `machine_status.<node>`, `box_pods_status.<node>` (on the node that counts the boxes on Kubernetes), `error_status.<node>`, `alarm_status.<node>`, `mail_status.<node>`, `files_status.<node>` and `clock_status.<node>`; beside its presence rather than on it, each row counted only at the epoch of the node's own row and its presence. The bucket's age, the same minute as `crewlet_status`, removes a dead node's |
@@ -758,7 +758,7 @@ why there is a bucket per horizon rather than one with prefixes: three in the le
 store, and every other in the fleet store, each listed in the table above. The lease store is the sharpest illustration: `crewlet_leases` has an age, *and that age is the
 lease TTL* — a renew rewrites the key and restarts the clock, so a node that
 stops renewing stops holding and nothing has to notice it died. `crewlet_epochs`
-sits beside it with no age at all, because a fence that restarts is not a fence.
+sits beside it with no age at all: it holds the last number given out, which the next has to be above.
 And `crewlet_duties` holds the fleet singletons and every other lease apart from
 the seats, because a duty's TTL follows its own tick, up to three hours, and a
 tracker walk's claim its own heartbeat, and a bucket whose age is the 45-second

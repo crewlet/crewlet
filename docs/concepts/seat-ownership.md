@@ -22,11 +22,11 @@ If two nodes both attach, the broker splits the seat's traffic and one conversat
 Ownership is a lease in the fleet's coordination store (`internal/coord`): a record with a TTL and a monotonic `epoch`. On a fleet (`coordination.type: embedded-kv`) the record lives in the `crewlet_leases` KV bucket, whose age limit is the lease TTL, and the epoch counter in the untimed `crewlet_epochs` bucket. A single node runs the in-memory twin of the same contract for its leases, and mints its epochs from the same untimed bucket, because the tokens are written into records that outlive its process (see [Coordination](coordination.md#the-leases-follow-coordinationtype-the-shared-state-does-not)).
 
 ```
-seat:{seat-id}   owner=node-a:9f3c1e70   epoch=7   acquired_at=…   expires_at=…   preferred=node-a
+seat:{seat-id}   owner=node-a:9f3c1e70   epoch=1798534800000   acquired_at=…   expires_at=…   preferred=node-a
 ```
 
 - **The owner is a process incarnation, not a machine.** `{node_id}:{random}`, minted fresh at boot. A live lease is renewable by its own owner string, so two processes sharing an identity would both hold the seat at the same epoch, and the default node id is the shared constant `node-0`. The *stable* node id goes in `preferred`.
-- **The epoch is a fencing token, monotonic for the resource's lifetime.** It is kept apart from the lease record, in a bucket with no age limit: a KV deletes a key on expiry, so a counter on the lease would restart at 1 and give the next owner a token its predecessor still uses.
+- **The epoch is a fencing token, monotonic for the resource's lifetime.** It is the time in milliseconds, or one above the last where that is not later ([the fencing counter](coordination.md#the-leases-follow-coordinationtype-the-shared-state-does-not)), and the last is kept apart from the lease record, in a bucket with no age limit, since a KV deletes a key on expiry.
 - **A lapsed lease cannot be renewed, only re-acquired**, and re-acquiring bumps the epoch even for the same owner, because its in-flight work was unprotected during the gap and must be fenced against its own past self.
 - **A claim that fails part way leaves nothing held.** On a fleet a new tenure is three writes: the lease record in a *claiming* state, the counter, then the token into the record. A claim that fails after the first (counter's bucket between leaders, a lost answer, a caller that gave up) gives its record straight back, so its owner or a peer can claim at once. The give-back takes only the record that call wrote, never a sibling claim's or a committed tenure; a counter the failed claim advanced is a harmless gap. Only a claim that dies, or whose store refuses the give-back too, leaves its record to lapse on the TTL, as a dead owner's lease does.
 
@@ -88,7 +88,7 @@ sequenceDiagram
     A->>A: tear ceo down (voluntary)
     A->>L: name node-b in seat:ceo, then release it
     Note over B: ceo falls to node-b
-    B->>L: acquire seat:ceo → epoch 2
+    B->>L: acquire seat:ceo → a later epoch
     Note over B: spawn, budget, MCP, sandbox recovery,<br/>THEN attach the inbox
 ```
 

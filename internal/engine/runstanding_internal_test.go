@@ -72,9 +72,8 @@ func TestALeafBootsBesideRunsAtTheirBound(t *testing.T) {
 		t.Errorf("the floor carried %d bytes to the leaf: a run's record crossed", carried)
 	}
 	next, err := epochs.Next(t.Context(), coord.SeatResource(seat))
-	if err != nil || next != epoch+1 {
-		t.Errorf("the seat's next epoch = (%d, %v), want %d: the counter stands at its runs' highest", next,
-			err, epoch+1)
+	if err != nil || next <= epoch {
+		t.Errorf("the seat's next epoch = (%d, %v), want one above its runs' highest, %d", next, err, epoch)
 	}
 }
 
