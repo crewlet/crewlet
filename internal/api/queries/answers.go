@@ -108,10 +108,9 @@ type Sources struct {
 	Research ResearchReader
 	Searcher ResearchSearcher
 
-	// AwaitingRestart is which of Crewlet's own services the company it is
-	// handed turns on that this node serves only once restarted, by the org
-	// projection's keys for them (`engine.Engine.AwaitingRestart`); nil names
-	// none. Asked of the company the projection is being built from rather
+	// AwaitingRestart is what the company it is handed turns on that this node
+	// serves only once restarted, by the org projection's key for it: `code`,
+	// or nothing (`engine.Engine.AwaitingRestart`); nil names none. Asked of the company the projection is being built from rather
 	// than read beside it, for Company's reason: two reads can straddle a
 	// publish.
 	AwaitingRestart func(*config.Company) []string

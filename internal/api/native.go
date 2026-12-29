@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/crewlet/crewlet/internal/agent/builtin"
@@ -30,7 +29,7 @@ import (
 // engine per request, as does [NativeOperatorHalves]; the identity estate and
 // org chart are CORE, up from boot, wired once. A half is UP, NOT UP YET (no
 // company met: the engine's 503, a waiting client is served) or NOT THIS
-// COMPANY'S (a vendor's tracker or wiki: question unregistered, route absent,
+// COMPANY'S (it doesn't use it: the question says it is off, the route is absent,
 // since no wait brings it). [engine.Engine.NativeStarted] is read FIRST and the
 // half AFTER: the first is monotonic, so a half absent after "started" is
 // absent by configuration, never merely unpublished.
@@ -112,49 +111,15 @@ func (n NativeReads) Into(s *queries.Sources) {
 	s.CodeChanges = n.CodeChanges
 }
 
-// nativeAbsent is why a half is not here: no company met yet, the half turned
-// on while this runtime ran without it, or the company does not run it
-// (Worklet, Doclet or Chatlet, named by half); the file comment tells the first
-// and last apart. A half turned on live is not one the company does not run:
-// the native runtime is built once per process, so it is served only after a
-// restart ([engine.Engine.AwaitingRestart]). "Does not run it" would not say a
-// restart brings it, so it is `unavailable` under
-// `native_backend_needs_restart` with no wait, as Gitlet's routes answer.
-func nativeAbsent(e *engine.Engine, started bool, half string) error {
-	return halfAbsent(started, started && awaitsRestart(e, half), half)
-}
-
-// halfAbsent is [nativeAbsent] once the node's posture has been read: whether
-// it has met its company, and whether that company turned half on over a
-// runtime built without it.
-func halfAbsent(started, restart bool, half string) error {
+// nativeAbsent is why Worklet, Doclet or Chatlet, named by half, answers nothing here:
+// the node has met no company yet, or its company does not use it, which the answer says
+// in so many words ([queries.Off]), so nobody takes a service that is off for one that is
+// broken. Never a restart: every node holds or reaches all three.
+func nativeAbsent(started bool, half string) error {
 	if !started {
 		return errNoCompanyYet
 	}
-	if restart {
-		return fmt.Errorf("%w: %w", queries.ErrUnavailable, &stream.Unserved{
-			Code:   httpjson.CodeNativeBackendNeedsRestart,
-			Detail: httpjson.NeedsRestart(half),
-		})
-	}
-	return fmt.Errorf("%w: this company does not run %s", queries.ErrUnknown, half)
-}
-
-// halfServices is each native half by the name the org projection's
-// `services` gives its service, which is how the engine names the ones
-// awaiting a restart.
-var halfServices = map[string]string{
-	"Worklet": "tracker", "Doclet": "knowledge", "Chatlet": "chat",
-}
-
-// awaitsRestart reports whether the company this node serves runs half and
-// this node's runtime was built without it.
-func awaitsRestart(e *engine.Engine, half string) bool {
-	c := e.Company()
-	if c == nil {
-		return false
-	}
-	return slices.Contains(e.AwaitingRestart(c.Config), halfServices[half])
+	return &queries.Off{Detail: httpjson.ServiceOff(half)}
 }
 
 // liveWork is the tracker's read side, resolved per question.
@@ -169,7 +134,7 @@ func (l liveWork) reader() (estate.Work, error) {
 	if r, ok := engine.OperatorWork(l.engine); ok {
 		return r, nil
 	}
-	return estate.Work{}, nativeAbsent(l.engine, started, "Worklet")
+	return estate.Work{}, nativeAbsent(started, "Worklet")
 }
 
 // Kept answers whether this node serves the tracker half, by the same
@@ -441,7 +406,7 @@ func (l livePages) reader() (estate.Pages, error) {
 	if r, ok := engine.OperatorPages(l.engine); ok {
 		return r, nil
 	}
-	return estate.Pages{}, nativeAbsent(l.engine, started, "Doclet")
+	return estate.Pages{}, nativeAbsent(started, "Doclet")
 }
 
 // Kept answers whether this node serves the knowledge half, by the same
@@ -518,7 +483,7 @@ func (l liveBacklinks) LinkedFrom(ctx context.Context, pageID string) (
 	started := l.engine.NativeStarted()
 	p, ok := engine.OperatorPages(l.engine)
 	if !ok {
-		return search.Backlinks{}, nativeAbsent(l.engine, started, "Doclet")
+		return search.Backlinks{}, nativeAbsent(started, "Doclet")
 	}
 	return p.LinkedFrom(ctx, pageID)
 }
@@ -538,7 +503,7 @@ func (l liveWorkSearch) Search(ctx context.Context, q worklet.SearchQuery) (
 	started := l.engine.NativeStarted()
 	s := engine.WorkSearcher(l.engine)
 	if s == nil {
-		return worklet.SearchAnswer{}, nativeAbsent(l.engine, started, "Worklet")
+		return worklet.SearchAnswer{}, nativeAbsent(started, "Worklet")
 	}
 	return s.Search(ctx, q)
 }
@@ -552,7 +517,7 @@ func (l liveChat) reader() (estate.Chat, error) {
 	if r, ok := engine.OperatorChat(l.engine); ok {
 		return r, nil
 	}
-	return estate.Chat{}, nativeAbsent(l.engine, started, "Chatlet")
+	return estate.Chat{}, nativeAbsent(started, "Chatlet")
 }
 
 // Kept answers whether this node serves chat, as [liveWork.Kept] answers the
@@ -646,7 +611,7 @@ func (l liveChatSearch) Search(ctx context.Context, q estate.ChatQuery) (
 	started := l.engine.NativeStarted()
 	s, ok := engine.OperatorChatSearch(l.engine)
 	if !ok {
-		return estate.ChatSearchAnswer{}, nativeAbsent(l.engine, started, "Chatlet")
+		return estate.ChatSearchAnswer{}, nativeAbsent(started, "Chatlet")
 	}
 	return s.Search(ctx, q)
 }

@@ -2060,9 +2060,12 @@ func (a *App) Queries() *queries.Registry { return a.queries }
 func (a *App) answer(ctx context.Context, what string, params map[string]any) (any, error) {
 	data, err := a.queries.Answer(ctx, what, params)
 	var refusal *queries.Refusal
+	var off *queries.Off
 	switch {
 	case err == nil:
 		return data, nil
+	case errors.As(err, &off):
+		return nil, &stream.OffError{What: what, Detail: off.Detail}
 	case errors.Is(err, queries.ErrUnknown):
 		return nil, fmt.Errorf("%w: %s", stream.ErrUnknownQuery, what)
 	case errors.As(err, &refusal):
@@ -2142,7 +2145,11 @@ func writeQueryError(w http.ResponseWriter, r *http.Request, what string, err er
 	var revision *stream.RevisionError
 	var unserved *stream.Unserved
 	var withheld *coord.FeatureWithheldError
+	var off *queries.Off
 	switch {
+	case errors.As(err, &off):
+		httpjson.FailWith(w, http.StatusNotFound, httpjson.CodeUnknownQuery,
+			map[string]string{"detail": off.Detail})
 	case errors.Is(err, queries.ErrUnknown):
 		httpjson.Fail(w, http.StatusNotFound, httpjson.CodeUnknownQuery)
 	case errors.As(err, &withheld):

@@ -297,7 +297,7 @@ const (
 // Code is the company's code: which git host it runs (Gitlet or none) and on
 // Gitlet its push limits and declared repositories (docs/concepts/gitlet.md).
 //
-// THE BACKEND IS PART OF A NODE'S NATIVE RUNTIME, like tracker.backend: built
+// THE BACKEND IS PART OF A NODE'S NATIVE RUNTIME, unlike tracker.backend: built
 // once per process from the first company the node runs; a move between gitlet
 // and none takes effect at restart (native_backend_needs_restart) unless the node
 // has run no company. The LIMITS are the epoch's, read at every decision; turning
