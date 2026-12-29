@@ -232,7 +232,7 @@ func withEmail(model *scriptedModel, on bool, never string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	doc := strings.Replace(fleetCompanyDoc(model), model.sandbox(), "  sandbox:\n    fake: true\n", 1)
+	doc := strings.Replace(fleetCompanyDoc(model, false), model.sandbox(), "  sandbox:\n    fake: true\n", 1)
 	// ONE CHECK AT ONCE for each: a harness that nobody has measured is counted as the heaviest there is, and
 	// a member has no room for eight of those.
 	entry := func(key string) string {
@@ -350,7 +350,7 @@ func claimAnEmailToAFleetIsAnsweredOnce(t *testing.T, c *cluster) {
 		}
 	}
 	// AFTER ALL OF THEM HAVE STOPPED, since only then nobody can still be sending it.
-	c.awaitEpoch(t, putCompany(t, member, fleetCompanyDoc(member.model), "turn off the agents' email"))
+	c.awaitEpoch(t, putCompany(t, member, fleetCompanyDoc(member.model, false), "turn off the agents' email"))
 	everyMember("every member to have no email", func(n queries.EmailNode) bool { return n.State == coord.MailOff })
 	got := c.outside.brought()
 	if len(got) != 1 || len(got[0].to) != 1 || got[0].to[0].String() != "ada@client.example" ||
