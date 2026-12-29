@@ -7,6 +7,7 @@ import (
 	"github.com/crewlet/crewlet/internal/agent/builtin"
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 )
 
@@ -36,12 +37,17 @@ func (e *Engine) holdEmails(ctx context.Context, run string, held executorkeep.E
 var errNoRunRows = errors.New("engine: this node keeps no record of runs, so none can say that it holds emails")
 
 // emailsBrought is what a turn holds of its agent's emails by the wakes that started it, beyond the
-// conversation that its key names. WHAT A SITE SENT IS TOLD APART: it is for no other turn at all.
+// conversation that its key names. WHAT A SITE SENT IS TOLD APART: it is for no other turn at all. And a
+// follow-up brings what the turn that planned it held, whose words its task has.
 func emailsBrought(evs []*events.Event) executorkeep.EmailHeld {
+	var held executorkeep.EmailHeld
 	for _, ev := range evs {
 		if about, ok := emailOf(ev); ok && about.Who == email.WhoSite {
-			return executorkeep.EmailOfSite
+			held = held.With(executorkeep.EmailOfSite)
+		}
+		if fire, ok := events.DataAs[*types.TaskAssigned](ev); ok && fire != nil && fire.FollowUp != nil {
+			held = held.With(fire.FollowUp.Emails)
 		}
 	}
-	return executorkeep.EmailNone
+	return held
 }

@@ -113,6 +113,10 @@ func gated(deps builtin.Deps) builtin.Deps {
 	if deps.Work.Fleet.IsZero() {
 		deps.Work.Fleet = fleettime.New(deps.Work.Now, nil)
 	}
+	// A RUN THAT HOLDS NO EMAIL, for a case that is about none.
+	if deps.Emails.Holds == nil {
+		deps.Emails.Holds = new(heldRows).holds
+	}
 	// THE COMPOSER A FAMILY'S CASE WIRED, handed to the registry as a seat's
 	// registry is handed one (internal/engine's equip), so the gate binds the
 	// turn's ceiling from it and the family reads the same composition.

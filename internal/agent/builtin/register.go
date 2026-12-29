@@ -196,11 +196,12 @@ func Register(reg *tools.Registry, deps Deps) ([]string, error) {
 		{&lookupColleague{env: deps.Env}, true},
 		// THE SEAT'S OWN SESSIONS, all three parts or neither: missing any one,
 		// neither tool can answer a call. See sessions.go.
-		{&listSessions{deps: deps.Sessions}, deps.Sessions.serves()},
-		{&readSession{deps: deps.Sessions, within: SessionReadWithin}, deps.Sessions.serves()},
+		{&listSessions{deps: deps.Sessions, past: deps.Emails}, deps.Sessions.serves()},
+		{&readSession{deps: deps.Sessions, past: deps.Emails, within: SessionReadWithin}, deps.Sessions.serves()},
 		// AND ITS OWN FOLLOW-UPS (ADR-0212), the cancel a person's tool too.
-		{&scheduleFollowUp{deps: deps.FollowUps, requesters: deps.Requesters, said: deps.SaidSince}, deps.FollowUps.serves()},
-		{&listFollowUps{deps: deps.FollowUps}, deps.FollowUps.serves()},
+		{&scheduleFollowUp{deps: deps.FollowUps, requesters: deps.Requesters, said: deps.SaidSince, past: deps.Emails},
+			deps.FollowUps.serves()},
+		{&listFollowUps{deps: deps.FollowUps, past: deps.Emails}, deps.FollowUps.serves()},
 		{&cancelFollowUp{deps: deps.FollowUps.cancelDeps(), authorize: deps.Authorize}, deps.FollowUps.serves()},
 		{&loadToolSkill{skills: deps.ToolSkills, events: deps.Events}, deps.ToolSkills != nil},
 		{&searchKnowledge{search: deps.Knowledge, events: deps.Events, granted: deps.GrantHeld},

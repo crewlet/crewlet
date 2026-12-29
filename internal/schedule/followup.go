@@ -107,7 +107,8 @@ func followUpDispatch(f executordomain.FollowUp, seat *org.Role, agentID uuid.UU
 			ScopeType: types.ScheduleScopeFollowUp, ScopeID: id,
 			TimeoutSeconds: int(org.DefaultScheduleTimeout / time.Second),
 			FollowUp: &types.FollowUpFire{ID: id, Seat: f.Handle, Turn: f.Turn, SetAt: f.ScheduledAt,
-				Task: f.Task, Cron: f.Cron, WorkingFor: f.WorkingFor, WorkItem: f.WorkItem, Asked: f.Asked},
+				Task: f.Task, Cron: f.Cron, WorkingFor: f.WorkingFor, WorkItem: f.WorkItem, Asked: f.Asked,
+				Emails: f.Emails},
 		}}
 }
 

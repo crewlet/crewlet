@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/crewlet/crewlet/internal/events"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/named"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/toolname"
@@ -120,6 +121,9 @@ type FollowUpFire struct {
 	// Asked is who asked for the work of the scheduling turn and for what, as
 	// the engine had it then: Task is the seat's word, and nobody's order.
 	Asked Asked `json:"asked,omitzero"`
+	// Emails is what the scheduling turn held of the seat's emails, which Task may
+	// say: the woken turn holds it from its start.
+	Emails executorkeep.EmailHeld `json:"emails,omitempty"`
 }
 
 // Asked is who asked for a turn's work and for what, as the engine wrote it down

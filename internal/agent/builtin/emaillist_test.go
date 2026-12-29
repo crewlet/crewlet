@@ -16,6 +16,7 @@ import (
 	"github.com/crewlet/crewlet/internal/email"
 	"github.com/crewlet/crewlet/internal/email/mailtext"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/iam"
 	"github.com/crewlet/crewlet/internal/provenance"
 	"github.com/crewlet/crewlet/internal/tools"
@@ -63,10 +64,11 @@ func listsOver(t *testing.T, s *shelf) func(from string) tools.Result {
 // people who lead it, also where they asked through another agent, and for nobody else: not for a
 // colleague who doesn't, an agent, somebody the company doesn't know, a credential or whoever has
 // left. In its own work and a schedule's it sees them itself. Work that an email started sees that
-// conversation and hears of no other one, an outsider's and a colleague's.
+// conversation and hears of no other one, an outsider's and a colleague's. AND ITS PAST SHOWS THE SAME TO THE
+// SAME: the session of the turn that the email started, and one in chat that read it, have it word for word.
 //
 // Mutation: ask whether the agent may, and not whoever its turn works for; let an outsider's turn name
-// a conversation; or show them where nobody can tell.
+// a conversation; show them where nobody can tell; or have one of the tools of its past ask nothing.
 func TestAColleagueSeesOnlyEmailTheyMaySee(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -122,6 +124,7 @@ func TestAColleagueSeesOnlyEmailTheyMaySee(t *testing.T) {
 			m.must(err)
 			a.Writer.Address = address
 			theirs := m.takes(a)
+			past := m.keepsOf(theirs)
 			turn := c.turn(m)
 			lists := m.call(turn, builtin.ListEmailsTool, nil)
 			reads := m.call(turn, builtin.ReadEmailTool, map[string]any{"conversation": theirs.Thread.String()})
@@ -133,7 +136,13 @@ func TestAColleagueSeesOnlyEmailTheyMaySee(t *testing.T) {
 				if reads.Failed || !strings.Contains(reads.Output, "The offer of Example Parts.") {
 					t.Errorf("to read the conversation answers %+v", reads)
 				}
+				m.pastShows(turn, theirs, past...)
 				return
+			}
+			if c.want == tools.RefusalUnavailable {
+				m.pastCantTell(turn, past...)
+			} else {
+				m.pastHides(turn, theirs, past...)
 			}
 			for tool, res := range map[string]tools.Result{builtin.ListEmailsTool: lists, builtin.ReadEmailTool: reads} {
 				if tools.RefusalOf(res) != c.want || !strings.Contains(res.Output, c.says) || strings.Contains(res.Output, tom) ||
@@ -198,6 +207,14 @@ func TestWhatASiteSentIsTheAgentsAlone(t *testing.T) {
 	}
 	if res := m.call(m.turnOf(sent), builtin.ReadEmailTool, nil); res.Failed || !strings.Contains(res.Output, "491 022") {
 		t.Errorf("in the turn that it started, what a site sent is read as %+v", res)
+	}
+
+	// NOR DOES ITS PAST SHOW IT, not even to a later turn of the same conversation.
+	past := m.kept.keep(t, "agent-cto", types.EmailConversation(sent.Thread), "Your code is 491 022, "+sent.Subject)
+	past.Emails = executorkeep.EmailOfSite
+	m.kept.replace("agent-cto", past.Turn, &past)
+	for _, turn := range []*turnctx.Turn{m.askedBy("founder", "What came in?"), m.workOf("Look after your emails."), m.turnOf(sent)} {
+		m.pastHides(turn, sent, past)
 	}
 
 	s, deps := &shelf{}, gated(fullDeps(t)) // in one conversation with what somebody else wrote

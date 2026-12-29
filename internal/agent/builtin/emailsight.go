@@ -83,6 +83,15 @@ type EmailPast struct {
 	Holds func(ctx context.Context, run string, held executorkeep.EmailHeld) (executorkeep.EmailHeld, error)
 }
 
+// sees is which of its agent's emails the turn sees in what tool shows of its past, or why tool shows nothing.
+func (p EmailPast) sees(ctx context.Context, turn *turnctx.Turn, tool string) (executorkeep.EmailSight, *tools.Result) {
+	sight, err := EmailSightOf(ctx, turn, p.EmailRights)
+	if err != nil {
+		return executorkeep.EmailSight{}, unseen(tool, "the emails in it", err)
+	}
+	return sight, nil
+}
+
 // unseen is why tool shows nothing now: that whoever the turn works for may see it can't be told.
 func unseen(tool, what string, err error) *tools.Result {
 	r := refusedBy(tools.RefusalUnavailable, fmt.Errorf("%w: %w", ErrUndecidable, err), tool+" shows nothing now: whether "+
@@ -106,6 +115,14 @@ func (p EmailPast) hold(ctx context.Context, turn *turnctx.Turn, held executorke
 	r := refusedBy(tools.RefusalUnavailable, err, tool+" did nothing: that this run holds emails could not be noted just now, "+
 		"and without that it gets none and sends none. Try again shortly.")
 	return &r
+}
+
+// held is all that the turn's run holds now.
+func (p EmailPast) held(ctx context.Context, turn *turnctx.Turn) (executorkeep.EmailHeld, error) {
+	if p.Holds == nil {
+		return "", errNoEmailRow
+	}
+	return p.Holds(ctx, turn.RunID, executorkeep.EmailNone)
 }
 
 // errNoEmailRow is a tool that holds emails, on a surface that was wired with no row to say so on.

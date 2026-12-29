@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/events/types"
 	"github.com/crewlet/crewlet/internal/executordomain"
+	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/notify"
 	"github.com/crewlet/crewlet/internal/period"
 	"github.com/crewlet/crewlet/internal/statelog"
@@ -112,6 +114,7 @@ type scheduleFollowUp struct {
 	deps       FollowUpDeps
 	requesters Requesters
 	said       SaidSince
+	past       EmailPast
 }
 
 var _ tools.SeatCallable = (*scheduleFollowUp)(nil)
@@ -209,6 +212,11 @@ func (t *scheduleFollowUp) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	if faults != nil {
 		return refusedBy(tools.RefusalInvalid, faults, fmt.Sprintf("%s: %s. Change it and call "+
 			"again. Nothing was scheduled.", tool, followUpFaults(faults))), nil
+	}
+	// ITS TASK MAY SAY WHAT AN EMAIL SAID, so it says what this run holds of them.
+	if n.Emails, err = t.past.held(ctx, turn); err != nil {
+		return refusedBy(tools.RefusalUnavailable, err, tool+": what this turn holds of your emails, which the "+
+			"follow-up says too, could not be read just now. Nothing was scheduled. Try again shortly."), nil
 	}
 	done, err := t.deps.Book.SetFollowUp(ctx, actor.OperationSince(), n)
 	switch {
@@ -397,7 +405,13 @@ func followUpFaults(err error) string {
 // --- list_followups -------------------------------------------------------- //
 
 // listFollowUps lists the calling seat's pending follow-ups.
-type listFollowUps struct{ deps FollowUpDeps }
+//
+// ONE THAT A TURN HOLDING EMAILS PLANNED is listed as that turn's session is ([listSessions]): its task may
+// say what an email said, so to a turn that may not see that it is one the seat hasn't.
+type listFollowUps struct {
+	deps FollowUpDeps
+	past EmailPast
+}
 
 var _ tools.SeatCallable = (*listFollowUps)(nil)
 
@@ -428,6 +442,10 @@ func (t *listFollowUps) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 		return refusedBy(tools.RefusalUnavailable, waitless(),
 			ListFollowUpsTool+" is unavailable: this node was built without the executor log's reader."), nil
 	}
+	sight, refusal := t.past.sees(ctx, turn, ListFollowUpsTool)
+	if refusal != nil {
+		return *refusal, nil
+	}
 	pending, err := t.deps.Book.FollowUps(ctx, seat, seatRead)
 	if err != nil {
 		return nodeFailure(ctx, ListFollowUpsTool, err, "Could not read your follow-ups",
@@ -435,6 +453,14 @@ func (t *listFollowUps) CallForTurn(ctx context.Context, turn *turnctx.Turn,
 	}
 	answer := followUpsAnswer{FollowUps: make([]followUpRow, 0, len(pending)),
 		Most: executordomain.MaxPendingFollowUps}
+	pending = slices.DeleteFunc(pending, func(f executordomain.FollowUp) bool { return !sight.Shows(f.Turn, f.Emails) })
+	var held executorkeep.EmailHeld
+	for _, f := range pending {
+		held = held.With(f.Emails)
+	}
+	if refusal = t.past.hold(ctx, turn, held, ListFollowUpsTool); refusal != nil {
+		return *refusal, nil
+	}
 	read := newForeignRead(turn, seat)
 	for i, f := range pending {
 		row := followUpRowOf(f, turn.ConversationKey)

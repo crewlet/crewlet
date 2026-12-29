@@ -31,6 +31,7 @@ import (
 	"github.com/crewlet/crewlet/internal/emailwake"
 	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/events/types"
+	"github.com/crewlet/crewlet/internal/executordomain"
 	"github.com/crewlet/crewlet/internal/executorkeep"
 	"github.com/crewlet/crewlet/internal/fleettime"
 	"github.com/crewlet/crewlet/internal/iam"
@@ -48,6 +49,8 @@ type mails struct {
 	*testing.T
 	booktest.Book
 	tools map[string]tools.Callable
+	// others is where the agent has its other tools, those of its past among them.
+	others tools.Snapshot
 	// delivers says of each tool to whom it is a word, as the registry has it.
 	delivers map[string]string
 
@@ -64,6 +67,9 @@ type mails struct {
 	broken map[uuid.UUID]error       // why what an email says can't be read
 	said   map[string][]builtin.Said // to each run since it began, by its turn
 	rows   heldRows                  // on which a run says what it holds of emails
+
+	kept  *keptSessions   // agent-cto's past, of which its tools read
+	plans *followUpLedger // and its follow-ups
 }
 
 // emailDepsOver are the tools' dependencies over a book, in a company that has email.
@@ -142,6 +148,9 @@ func newMails(t *testing.T) *mails {
 		}
 		return holds(ctx, run, held)
 	}
+	deps.Emails.Chart = mailChart{m, deps.Emails.Chart.(artifactChart)}
+	m.kept, m.plans = newKeptSessions(t), &followUpLedger{pending: map[string][]executordomain.FollowUp{}}
+	deps.Sessions, deps.FollowUps = m.kept.deps(), m.plans.deps()
 	deps.SaidSince = func(_ context.Context, turn string) ([]builtin.Said, error) {
 		if err := m.begin("SaidSince"); err != nil {
 			return nil, err
@@ -190,6 +199,7 @@ func newMails(t *testing.T) *mails {
 		}
 		m.tools[name] = entry.Tool
 	}
+	m.others = reg.Snapshot()
 	m.delivers = reg.Deliveries()
 	return m
 }
@@ -444,7 +454,15 @@ func (m *mails) call(turn *turnctx.Turn, name string, args map[string]any) tools
 	if turn != nil && turn.Asked == (types.TurnAsked{}) { // made when the turn begins (internal/engine/run.go)
 		turn.Asked = builtin.AskedOf(turn, builtin.Woke{Ours: turn.Title}, prefetch.Heard{}, nil)
 	}
-	res := callFor(m.T, m.tools[name], turn, args)
+	tool := m.tools[name]
+	if tool == nil {
+		entry, ok := m.others.Lookup(name)
+		if !ok {
+			m.Fatalf("%s was not registered", name)
+		}
+		tool = entry.Tool
+	}
+	res := callFor(m.T, tool, turn, args)
 	if !res.Failed {
 		turn.Answers().Note(turnctx.Answer{Tool: name, Args: args, Output: res.Output})
 	}
