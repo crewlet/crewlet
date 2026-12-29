@@ -94,16 +94,13 @@ type Result struct {
 	// instrument that says whether an object is contended.
 	Rounds int
 
-	// Collapsed says this call was a RETRY of an operation that had
-	// already landed under the same op id, and THIS call's decision was
-	// never stored: Position is the earlier copy's, found in the ledger
-	// ([Snap.Held]), the broker's duplicate acknowledgement, or the ledger
-	// when the publish is resolved. An ambiguous publish answered from the
-	// ledger is collapsed even when the record is this call's: nothing tells
-	// the two apart. A caller whose ANSWER is computed inside its decision
-	// must not build on it: it describes a decision nothing published (a
-	// counter a create minted from: the earlier copy's number is on the log,
-	// this call's is not). The outcome is still the operation's own.
+	// Collapsed says this call was a RETRY of an operation that had already landed under the same op id, and
+	// THIS call's decision was never stored: Position is the earlier copy's, found in the ledger ([Snap.Held]),
+	// by the broker's duplicate acknowledgement, or once an unanswered publish is resolved. There the record
+	// is this call's own where it says exactly what this call appended, and one that can't be read is taken for
+	// a copy. A PENDING answer can be collapsed as an applied one can. A caller whose ANSWER is computed inside
+	// its decision must not build on it: it describes a decision nothing published (a counter a create minted
+	// from: the earlier copy's number is on the log, this call's is not). The outcome is still the operation's own.
 	Collapsed bool
 
 	// Unvouched says an `unknown` was answered because THIS NODE'S
