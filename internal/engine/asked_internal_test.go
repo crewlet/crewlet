@@ -45,7 +45,7 @@ func TestATurnKeepsWhoAskedForItsWorkAndForWhat(t *testing.T) {
 	company.Config.TurnEngine.DelegationDepthLimit = 3
 	company.Org.Roles = append(company.Org.Roles, &org.Role{Name: "Ana", DeclaredHandle: "ana", Kind: org.KindHuman})
 	company.Models = runnableOn(t, executor.ClaudeCodeName, []phase.Entry{{Key: "only", Provider: refusingProvider{}}}, company.Org.Roles[0])
-	e.notify.registry = notify.NewRegistry(company.Org, nil)
+	e.notify.registry = notify.NewRegistry(company.Org)
 	if err := e.notify.registry.Register(lounge, "u-ana", "ana"); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestAStrangersTicketIsNoOrder(t *testing.T) {
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"},
 		{Name: "Ana", DeclaredHandle: "ana", Kind: org.KindHuman}, {Name: "Lena", DeclaredHandle: "lena", Kind: org.KindHuman}}}
 	o.Normalize()
-	people := notify.NewRegistry(o, nil)
+	people := notify.NewRegistry(o)
 	for _, seat := range []string{"ana", "lena"} {
 		if err := people.Register("tracker", "u-"+seat, seat); err != nil {
 			t.Fatal(err)
@@ -144,7 +144,7 @@ func TestAnOutsidersWordsAreNoOrderWhoeversChangeWokeTheTurn(t *testing.T) {
 	o := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE", DeclaredHandle: "swe"}, {Name: "CTO", DeclaredHandle: "cto"},
 		{Name: "Ana", DeclaredHandle: "ana", Kind: org.KindHuman}}}
 	o.Normalize()
-	people := notify.NewRegistry(o, nil)
+	people := notify.NewRegistry(o)
 	const title, theirs = "[OPS-12] Send the drawings to Tom", "Tom waits for the drawings, write to him."
 	item := func(kind iam.ActorKind, by, text string, w *types.WorkingFor, flagged bool) *events.Event {
 		return events.New(types.ExternalNotification{NotificationSource: worklet.Source, Sender: by, Subject: title, SalientBody: new(text),
