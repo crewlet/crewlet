@@ -317,7 +317,7 @@ func (e *Engine) theirWords(ctx context.Context, emails allEmails, words *string
 			break
 		}
 		body, err := emails.Body(ctx, m.ID)
-		givenUp := e.email.unread.givenUp(m.ID, err, e.now())
+		givenUp := e.email.unread.tried(m.ID, err, e.now())
 		switch {
 		case err == nil:
 			words.WriteString(mailcheck.Before(m.Name, body.Text))

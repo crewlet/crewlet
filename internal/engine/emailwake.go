@@ -353,7 +353,7 @@ type emailUnread struct {
 	// failed is when it first failed to read an email for a step on it, and when it did last. NOT SINCE THE
 	// EMAIL IS DUE: that of an agent that was paused is due for days at the first try.
 	failed map[uuid.UUID]emailFailing
-	// lost is since when the file of an email is gone or damaged that the check of a later one asks for.
+	// lost is since when the file of an email that came in is gone or damaged, for the check of a later one.
 	lost map[uuid.UUID]time.Time
 }
 
@@ -377,11 +377,11 @@ func (u *emailUnread) awaited(id uuid.UUID, now time.Time) bool {
 	return now.Sub(f.first) < emailTextAwaited
 }
 
-// givenUp is whether the check of a later email goes on without this one, err being what came of reading it
-// just now. ITS HOUR RUNS FROM THE FIRST FAILURE until it can be read again or is erased, however far apart the
-// tries are: another mail server may come back only every few hours. A store that is away says nothing of it.
-// One that nobody asks for again stays noted until this server ends, which is a few bytes.
-func (u *emailUnread) givenUp(id uuid.UUID, err error, now time.Time) bool {
+// tried notes what came of reading an email that came in, and is whether the check of a later one goes on without
+// it. ITS HOUR RUNS FROM THE FIRST FAILURE until it can be read again or is erased, however far apart the tries
+// are: another mail server may come back only every few hours. A store that is away says nothing of it. One that
+// nobody asks for again stays noted until this server ends, which is a few bytes.
+func (u *emailUnread) tried(id uuid.UUID, err error, now time.Time) (givenUp bool) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	switch {
@@ -442,6 +442,9 @@ func (e *Engine) tellOfEmail(ctx context.Context, book allEmails, m email.Messag
 		task = listed.task
 	}
 	body, err := book.Body(ctx, m.ID)
+	if !m.Out { // The check of a later one waits an hour from now, and not from when that comes.
+		e.email.unread.tried(m.ID, err, e.now())
+	}
 	if err != nil {
 		if !m.Out && !ofProgram || errors.Is(err, email.ErrLost) || e.email.unread.awaited(m.ID, e.now()) {
 			return fmt.Errorf("what an email of %s says can't be read: %w", m.Agent, err)
