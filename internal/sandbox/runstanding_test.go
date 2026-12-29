@@ -54,31 +54,6 @@ func newStandingRuns(t *testing.T) standingRuns {
 	return s
 }
 
-// THE EPOCH FLOOR READS NO STATED RECORD WHOLE. Every node's boot floors each
-// seat's counter above its runs' epochs; read off the records, a node across a
-// leaf's link moved every record at boot. Off the standing it reads none, but
-// a record an older build wrote, which states none: read whole and floored,
-// since skipped it would let a seat's next holder mint below a parked run's
-// lease while builds are mixed.
-//
-// Mutation: floor off the listing of records (CoordStore.list), and the
-// records are listed; skip a run stating none, and swe floors at 2, qa at 5.
-func TestTheEpochFloorReadsNoStatedRecordWhole(t *testing.T) {
-	t.Parallel()
-	s := newStandingRuns(t)
-	floors, err := s.store.OwnerEpochs(t.Context())
-	if err != nil {
-		t.Fatalf("OwnerEpochs: %v", err)
-	}
-	if len(floors) != 2 || floors[s.swe] != 9 || floors[s.qa] != 7 {
-		t.Errorf("OwnerEpochs = %v, want swe at 9 and qa at 7, the older build's runs", floors)
-	}
-	if listings, reads := s.runs.listings.Load(), s.runs.reads.Load(); listings != 0 || reads != 2 {
-		t.Errorf("the floor listed the records %d times and read %d whole, want none listed and two "+
-			"read, the runs stating no standing", listings, reads)
-	}
-}
-
 // A SEAT'S LISTING READS ONLY ITS OWN RECORDS WHOLE: the busy check, recovery
 // and a retirement ask after one seat, and selecting on the standing reads
 // that seat's stated records and every one stating none, never another seat's

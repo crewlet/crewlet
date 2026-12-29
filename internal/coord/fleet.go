@@ -1100,24 +1100,22 @@ func (c SandboxRunChange) Validate() error {
 }
 
 // RunStanding is what a run's record states of itself beside its value: its
-// seat, its handle's digest and the lease epoch stamped on it, the fields the
-// boot's epoch floor and a seat's listings select on. Written in the SAME
-// message as the value, so the two never disagree, and listed without the
-// value ([SandboxRuns.SandboxRunStandings]): a record is up to [MaxValueBytes],
-// a standing a few hundred bytes. The handle is a digest because a handle has
-// no bound on its length, and a standing's every field has a widest form.
+// seat and its handle's digest, the fields a seat's listings select on. Written
+// in the SAME message as the value, so the two never disagree, and listed
+// without the value ([SandboxRuns.SandboxRunStandings]): a record is up to
+// [MaxValueBytes], a standing a few hundred bytes. The handle is a digest
+// because a handle has no bound on its length, and a standing's every field has
+// a widest form.
 type RunStanding struct {
 	// Seat is the seat the record names; [uuid.Nil] names none.
 	Seat uuid.UUID
 	// Handle is the SHA-256 of the handle the record names ([RunStanding.Names]).
 	Handle [sha256.Size]byte
-	// OwnerEpoch is the lease epoch stamped on the record; 0 is none.
-	OwnerEpoch int64
 }
 
-// StandingOf is the standing of a record naming seat and handle, stamped at epoch.
-func StandingOf(seat uuid.UUID, handle string, epoch int64) RunStanding {
-	return RunStanding{Seat: seat, Handle: sha256.Sum256([]byte(handle)), OwnerEpoch: epoch}
+// StandingOf is the standing of a record naming seat and handle.
+func StandingOf(seat uuid.UUID, handle string) RunStanding {
+	return RunStanding{Seat: seat, Handle: sha256.Sum256([]byte(handle))}
 }
 
 // Names reports whether the standing's record names handle.
@@ -1173,7 +1171,7 @@ type SandboxRuns interface {
 	// the clarification match) filters on fields coordination cannot see,
 	// so there is one read and the caller decodes. The set is bounded by the
 	// number of seats that can be mid-run at once, which is what makes that
-	// affordable. One seat's runs and the epoch floor select on the standing
+	// affordable. One seat's runs are selected on the standing
 	// instead ([SandboxRuns.SandboxRunStandings]).
 	SandboxRuns(ctx context.Context) ([]Record, error)
 

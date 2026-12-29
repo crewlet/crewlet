@@ -548,9 +548,6 @@ type Store struct {
 
 var _ coord.Backend = (*Store)(nil)
 
-// Epochs is the counter this store mints its tokens from.
-func (s *Store) Epochs() *Epochs { return s.counter }
-
 // Open creates or adopts the three buckets over js and returns the backend,
 // its holds over hold (package doc, "Two clients"; one client twice is one
 // connection): idempotent and safe concurrently from every node, since an

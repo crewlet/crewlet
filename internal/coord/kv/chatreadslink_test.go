@@ -75,8 +75,8 @@ func TestEveryChatReadAtItsBoundIsReadAcrossALeafsLinkAtItsFirstAsk(t *testing.T
 			}
 			// THE FIGURES STATED: a pass's idle of 5 s, and the raw crossing
 			// of the record at its bound and the most header a write carries,
-			// 342 bytes, at the floor.
-			want := 5*time.Second + jsapi.Sending(coord.MaxChatReadBytes+342, objstore.MiBPace)
+			// 295 bytes, at the floor.
+			want := 5*time.Second + jsapi.Sending(coord.MaxChatReadBytes+295, objstore.MiBPace)
 			if beat := watchHeartbeat(ctx, t, across); beat != want {
 				t.Errorf("the watch's consumer beats every %v, want the class's quiet %v", beat, want)
 			}

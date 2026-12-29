@@ -30,7 +30,6 @@ import (
 	"github.com/crewlet/crewlet/internal/observe"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream"
-	"github.com/crewlet/crewlet/internal/sandbox"
 	"github.com/crewlet/crewlet/internal/seat"
 	"github.com/crewlet/crewlet/internal/seat/placement"
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
@@ -1077,9 +1076,8 @@ func attachCoordination(ctx context.Context, b *config.Bootstrap, out *Backends,
 	out.measured = measured
 	clock := fleettime.New(time.Now, func() (d, within time.Duration, ok bool) { return measured.Load().Offset() })
 	stores.epochs.Clock, stores.leases.Clock = clock, clock
-	var epochs *kv.Epochs
 	if b.Coordination.Type != config.CoordinationEmbeddedKV {
-		epochs, err = kv.OpenEpochs(ctx, leases, js, stores.epochs)
+		epochs, err := kv.OpenEpochs(ctx, leases, js, stores.epochs)
 		if err != nil {
 			return fmt.Errorf("engine: coordination: %w", err)
 		}
@@ -1094,9 +1092,9 @@ func attachCoordination(ctx context.Context, b *config.Bootstrap, out *Backends,
 		if err != nil {
 			return fmt.Errorf("engine: coordination: %w", err)
 		}
-		out.Coord, epochs = held, held.Epochs()
+		out.Coord = held
 	}
-	return floorSeatEpochs(ctx, epochs, shared, runsBucketHome(b))
+	return nil
 }
 
 // harnessPendingKeeper is a fleet store that makes the queue for harness memory
@@ -1195,49 +1193,6 @@ func harnessPendingReserved(ctx context.Context, host domainHost) int64 {
 				"this boot creates share up to 160 MiB less")
 	}
 	return holds
-}
-
-// floorSeatEpochs raises each seat's fencing counter above every epoch its
-// executors' rows carry, BEFORE this node claims a seat.
-//
-// The counter is the only source of tokens, so no row should carry one above
-// it. A deployment whose epochs bucket was deleted and re-created has rows
-// stamped above an empty counter, and the seat's next holder would be refused
-// as older than its previous self on each: a parked run's answer never
-// recorded, its resume and reap refused. Raising the counter is the whole
-// repair: the next claim mints above the rows and recovery fences them.
-//
-// EVERY BOOT, on every topology: one headers-only pass of the runs' standing,
-// and a floor at or below the counter changes nothing, so concurrent nodes agree.
-func floorSeatEpochs(ctx context.Context, epochs *kv.Epochs, fleet coord.Fleet, home string) error {
-	// AT BOOT no beat has measured the fleet's time, so its reading is this
-	// node's own clock, as [Engine.FleetTime]'s is until one does; and reading
-	// the epochs judges no hold.
-	unmeasured := func() fleettime.Clock { return fleettime.New(time.Now, nil) }
-	// AN ELECTION IS WAITED OUT, in the bring-up's one ceiling: the listing itself gives
-	// one up at its own bound, and a node that ended on it met the next one it brought
-	// about by starting again.
-	floors, err := jsprovision.ThroughElection(ctx, "sandbox runs",
-		sandbox.NewCoordStore(fleet, unmeasured).OwnerEpochs)
-	if err != nil {
-		return fmt.Errorf("engine: coordination: list the sandbox runs to floor each "+
-			"seat's fencing epoch above them (the sandbox runs bucket, %s, must be "+
-			"readable for the node to start): %w", home, err)
-	}
-	for seat, floor := range floors {
-		resource := coord.SeatResource(seat)
-		raised, err := epochs.Floor(ctx, resource, floor)
-		if err != nil {
-			return fmt.Errorf("engine: coordination: raise the fencing epoch of %s to %d: %w",
-				resource, floor, err)
-		}
-		if raised {
-			log.InfoContext(ctx, "seat_epoch_floored", "seat", seat, "epoch", floor,
-				"detail", "a sandbox run carries a fencing epoch the counter had not "+
-					"reached, so the seat's next claim mints above it")
-		}
-	}
-	return nil
 }
 
 // coordinationStores is every configuration a node opens a coordination
@@ -1369,21 +1324,6 @@ func effectiveLeaseTTL(b *config.Bootstrap, backend coord.Backend) time.Duration
 		return got
 	}
 	return configured
-}
-
-// runsBucketHome says where the sandbox runs bucket this node reads lives,
-// for an error an operator acts on: the place to look differs by broker, and
-// naming stream.store_dir to a node whose bucket is on an external cluster
-// sends the operator to a directory that holds none of it.
-func runsBucketHome(b *config.Bootstrap) string {
-	switch b.BrokerKind() {
-	case placement.BrokerClient:
-		return "on the external NATS cluster stream.url dials"
-	case placement.BrokerLeaf:
-		return "on the data members this node joins through stream.leaf.urls"
-	default:
-		return "on this node's embedded broker, kept under stream.store_dir"
-	}
 }
 
 // clusteredStream is whether this node's broker has PEERS.

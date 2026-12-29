@@ -3952,44 +3952,10 @@ func (s *CoordStore) ListActive(ctx context.Context) ([]PendingRun, error) {
 	return s.list(ctx, func(r PendingRun) bool { return slices.Contains(Active, r.Status) })
 }
 
-// OwnerEpochs returns, for each seat, the highest lease epoch any of its run
-// records carries, ended runs included: the floor the seat's fencing counter
-// must stay above so its next holder is never older than a row it must write
-// ([coord/kv.Epochs.Floor] raises it at boot). A row naming no seat or lease
-// carries none. Read off the runs' STANDING, never their records, but for a
-// record stating none (an older build's write), read whole; an undecodable
-// one is skipped ([CoordStore.list]).
-func (s *CoordStore) OwnerEpochs(ctx context.Context) (map[uuid.UUID]int64, error) {
-	stood, err := s.runs.SandboxRunStandings(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("sandbox: list the runs' standing: %w", err)
-	}
-	out := map[uuid.UUID]int64{}
-	for _, r := range stood {
-		standing := r.Standing
-		if standing == nil {
-			run, ok, readErr := s.readStood(ctx, r.TurnID)
-			if readErr != nil {
-				return nil, readErr
-			}
-			if !ok {
-				continue
-			}
-			whole := standingOf(run)
-			standing = &whole
-		}
-		if standing.Seat == uuid.Nil || standing.OwnerEpoch <= 0 {
-			continue
-		}
-		out[standing.Seat] = max(out[standing.Seat], standing.OwnerEpoch)
-	}
-	return out, nil
-}
-
 // standingOf is what run's record states of itself beside its value
 // ([coord.RunStanding]): every write of a record states it.
 func standingOf(run PendingRun) coord.RunStanding {
-	return coord.StandingOf(seatOf(run.AgentID), run.AgentHandle, run.OwnerEpoch)
+	return coord.StandingOf(seatOf(run.AgentID), run.AgentHandle)
 }
 
 // listStood returns the unfinished runs whose standing keep selects, and
@@ -4359,7 +4325,7 @@ func (u *undecodableReport) skipped(ctx context.Context, key string, err error) 
 	}
 	u.log.Log(ctx, level, "sandbox_run_undecodable", "key", key, "error", err,
 		"detail", "this run record cannot be read, so no listing returns it: no recovery, "+
-			"poll, answer, retirement or epoch floor acts on it, and no write can change it",
+			"poll, answer or retirement acts on it, and no write can change it",
 		"remedy", "remove the record from the sandbox runs bucket once you know its run "+
 			"is over (see the deployment guide)")
 }

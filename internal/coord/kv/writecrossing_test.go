@@ -756,14 +756,14 @@ func openedHoldings(t *testing.T, nc *nats.Conn) []holding {
 }
 
 // A SMALL CLASS'S REPLY CROSSES THE FLOOR INSIDE THE READ TERM: at
-// coord.SmallValueBytes it is 23,328 bytes, 0.67 s at the slowest pace a link
+// coord.SmallValueBytes it is 23,264 bytes, 0.67 s at the slowest pace a link
 // is allowed. Held here, since internal/coord cannot import the pace.
 //
 // Mutation: raise coord.SmallValueBytes to 32 KiB (1.32 s), and it is red.
 func TestASmallClassCrossesTheFloorInsideTheReadTerm(t *testing.T) {
 	t.Parallel()
-	if reply := jsapi.ReplyBytes(coord.SmallValueBytes + kvHeaderBytes); reply != 23_328 {
-		t.Errorf("the reply to a read of a small value at its bound is %d bytes, want 23,328", reply)
+	if reply := jsapi.ReplyBytes(coord.SmallValueBytes + kvHeaderBytes); reply != 23_264 {
+		t.Errorf("the reply to a read of a small value at its bound is %d bytes, want 23,264", reply)
 	}
 	if crossing := jsapi.Crossing(coord.SmallValueBytes+kvHeaderBytes, objstore.MiBPace); crossing >= jsprovision.ReadTerm {
 		t.Errorf("a small value's reply crosses a link at the floor in %v, not inside the read term %v",

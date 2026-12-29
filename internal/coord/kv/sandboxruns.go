@@ -1,4 +1,4 @@
-// A run's STANDING rides the message of its record: three headers its writer
+// A run's STANDING rides the message of its record: two headers its writer
 // states ([standingHeader]) in the one conditional publish that writes the
 // value ([settledBucket.update]), so the two land at one revision or not at
 // all. [FleetStore.SandboxRunStandings] lists them over a pass of headers
@@ -18,9 +18,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"math"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -121,12 +119,11 @@ func (f *FleetStore) SandboxRuns(ctx context.Context) ([]coord.Record, error) {
 const (
 	runSeatHeader   = "Crewlet-Run-Seat"
 	runHandleHeader = "Crewlet-Run-Handle-Sha256"
-	runEpochHeader  = "Crewlet-Run-Owner-Epoch"
 )
 
-// widestStanding is a standing at its widest on the wire: a seat and a digest
-// are one width whatever they hold, and an epoch's widest is math.MinInt64.
-var widestStanding = coord.StandingOf(uuid.Max, "", math.MinInt64)
+// widestStanding is a standing at its widest on the wire, as every one is: a
+// seat and a digest are one width whatever they hold.
+var widestStanding = coord.StandingOf(uuid.Max, "")
 
 // standingStated is a run's standing beside its record ([stated]), whose
 // widest [kvHeaderBytes] counts on every write.
@@ -152,11 +149,10 @@ func standingHeader(s *coord.RunStanding) nats.Header {
 	return nats.Header{
 		runSeatHeader:   {s.Seat.String()},
 		runHandleHeader: {hex.EncodeToString(s.Handle[:])},
-		runEpochHeader:  {strconv.FormatInt(s.OwnerEpoch, 10)},
 	}
 }
 
-// standingOf is the standing h states: nil unless all three headers are there
+// standingOf is the standing h states: nil unless both headers are there
 // and parse. A header this build does not know is not read.
 func standingOf(h nats.Header) *coord.RunStanding {
 	seat, err := uuid.Parse(h.Get(runSeatHeader))
@@ -167,11 +163,7 @@ func standingOf(h nats.Header) *coord.RunStanding {
 	if err != nil || len(digest) != len(coord.RunStanding{}.Handle) {
 		return nil
 	}
-	epoch, err := strconv.ParseInt(h.Get(runEpochHeader), 10, 64)
-	if err != nil {
-		return nil
-	}
-	s := coord.RunStanding{Seat: seat, OwnerEpoch: epoch}
+	s := coord.RunStanding{Seat: seat}
 	copy(s.Handle[:], digest)
 	return &s
 }
