@@ -78,6 +78,23 @@ var Forge string
 //go:embed lounge.yaml
 var Lounge string
 
+// LoungeMessages is where [LoungeLinked] has its messages.
+const LoungeMessages = "https://{agent.site.workspace}.lounge.example.com/archives/{channel}/{message}"
+
+// LoungeLinked is the [Lounge] whose program keeps the address of the workspace an agent is in, and whose
+// file says where a message is there.
+func LoungeLinked() string {
+	return strings.NewReplacer("  check: {by: program}\n", "", "agent:\n  settings:\n", `agent:
+  keeps:
+    site: {label: Workspace, by: program, pattern: "https://(?P<workspace>[^/]+)\\.lounge\\.example\\.com/"}
+  access:
+    by: program
+    grants: {whole: the whole workspace, account: the whole account, refusal: "403"}
+    changes: {create: ["Create {account}"]}
+  settings:
+`, "jobs:\n  chat:\n", "jobs:\n  chat:\n    messages: \""+LoungeMessages+"\"\n").Replace(Lounge)
+}
+
 // LoungeOfAcme is a module called acme whose one product is the [Lounge], and which says
 // for it how the vendor knows people.
 func LoungeOfAcme() string {

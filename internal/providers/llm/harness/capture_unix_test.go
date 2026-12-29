@@ -475,8 +475,7 @@ var writtenAt = regexp.MustCompile(`\((\d+) written\)`)
 // cut was measured at most at 33 MiB.
 //
 // Mutation: no bound check in the watcher, and the call runs to its timeout;
-// cancel the call at the bound without killing the group, and Cancel's
-// SIGTERM reaches the handler first.
+// ask the group to go at the bound, and its handler writes the marker.
 func TestAnAnswerPastItsBoundEndsTheRun(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

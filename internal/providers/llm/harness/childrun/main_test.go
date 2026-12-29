@@ -42,6 +42,14 @@ var standInRoles = map[string]func(){
 			fmt.Fprintln(os.Stderr, "asked to stop")
 		}
 	},
+	// leave says that it is up, and on a SIGTERM says so and exits 0.
+	"leave": func() {
+		terminated := make(chan os.Signal, 1)
+		signal.Notify(terminated, syscall.SIGTERM)
+		fmt.Fprintln(os.Stderr, "up")
+		<-terminated
+		fmt.Fprintln(os.Stderr, "asked to stop")
+	},
 }
 
 // TestMain plays the child this binary was re-executed as, else runs the
