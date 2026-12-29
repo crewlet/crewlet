@@ -65,6 +65,7 @@ const numbered = (owners?: string[]): LinkHost => ({
       {
         address: "https://tickets.example.com/{repository}/issues/{number}",
         shown: "{repository}#{number}",
+        change: false,
       },
     ],
   },
@@ -386,7 +387,9 @@ describe.each([
       app: {
         title: "Acme Tracker",
         logo: "<svg/>",
-        forms: [{ address: "https://acme.atlassian.net/browse/{key}", shown: "{key}" }],
+        forms: [
+          { address: "https://acme.atlassian.net/browse/{key}", shown: "{key}", change: false },
+        ],
       },
     },
   ];
@@ -455,6 +458,7 @@ describe.each([
                 {
                   address: "https://acme.atlassian.net/wiki/spaces/{space}/pages/{id}",
                   shown: "{space} page {id}",
+                  change: false,
                 },
               ],
             },
@@ -508,12 +512,18 @@ describe("a code host that a module connects", () => {
           {
             address: "https://forge.example.com/{repository}/changes/{number}",
             shown: "{repository}!{number}",
+            change: true,
           },
           {
             address: "https://forge.example.com/{repository}/commits/{commit}",
             shown: "{repository}@{commit}",
+            change: false,
           },
-          { address: "https://forge.example.com/{repository}", shown: "{repository}" },
+          {
+            address: "https://forge.example.com/{repository}",
+            shown: "{repository}",
+            change: false,
+          },
         ],
       },
     },

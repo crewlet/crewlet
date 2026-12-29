@@ -126,12 +126,9 @@ func TriggerOf(ev *events.Event) string {
 	return token
 }
 
-// RecipientField carries the handle a notification was resolved to.
-//
-// Stamped by the inbound service after the recipient cascade, because it is
-// the one fact about a notification a parser genuinely cannot know: which
-// seat a third-party app's account id or email belongs to is answered by the
-// org, not by the payload.
+// RecipientField carries the handle of the seat a notification is for, which a
+// prompt reads. Stamped by the inbound service, for every source alike, once the
+// company is known to have that seat.
 const RecipientField = "recipient_handle"
 
 // TransportField carries the name of the chat backend a message arrived on.

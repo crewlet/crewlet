@@ -182,7 +182,7 @@ func TestALaterMessageOfAMeetTakesItsRoomAsItIsDecidedOrItsAgentLeaves(t *testin
 			var inTurn sandbox.BoxRoom
 			r = newRoomRigOn(t, 1, func(r *routerRig, opts *sandbox.CoordinatorOptions) {
 				r.e.meets = meet.NewStore(r.e.backends.Fleet)
-				r.e.notify.registry = notify.NewRegistry(r.e.Company().Org, nil)
+				r.e.notify.registry = notify.NewRegistry(r.e.Company().Org)
 				if tc.unread {
 					opts.Pending = uncountedRuns{opts.Pending}
 				}

@@ -61,7 +61,7 @@ func fullMeetRig(t *testing.T, full bool) (*routerRig, meet.Meet, *silentMeets) 
 	chart := &org.Organization{Name: "Acme", Roles: []*org.Role{{Name: "SWE"}, {Name: "Ops"},
 		{Name: "Lead", Kind: org.KindHuman}}}
 	r.e.epoch.current.Store(&Company{Org: chart})
-	r.e.notify.registry = notify.NewRegistry(chart, nil)
+	r.e.notify.registry = notify.NewRegistry(chart)
 	meets := &silentMeets{Meets: r.e.backends.Fleet}
 	r.e.meets = meet.NewStore(meets)
 	m, _, err := meet.Open(uuid.New(), meet.Call{Caller: meet.Caller{Seat: "ops", TurnID: "ops-turn"},

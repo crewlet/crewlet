@@ -853,10 +853,10 @@ func TestAServerRowNamesTheCatalogueEntryItIs(t *testing.T) {
 	cfg, err := config.ParseCompany([]byte(`
 name: Acme
 mcp_servers:
-  - name: code
+  - name: issues
     transport: http
     shared: false
-    url: https://api.githubcopilot.com/mcp/
+    url: https://mcp.linear.app/mcp
   - name: db
     command: uvx
     args: ["postgres-mcp==0.3.0", "--access-mode=restricted"]
@@ -871,7 +871,7 @@ mcp_servers:
 	presentNode(t, backend, "node-a", nil)
 	answer := askMCPStatus(t, queries.Sources{FleetTime: fleettime.New(nil, nil), Coord: backend, NodeStatuses: recordsOf(backend), Company: companySource(t, cfg)})
 	for _, want := range []queries.MCPServerRow{
-		{Name: "code", Title: "GitHub", Catalogue: "github", Vendor: "github"},
+		{Name: "issues", Title: "Linear", Catalogue: "linear", Vendor: "linear"},
 		{Name: "db", Title: "PostgreSQL", Catalogue: "postgres", Vendor: "postgresql"},
 		{Name: "wiki", Title: "wiki"},
 	} {

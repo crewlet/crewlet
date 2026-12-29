@@ -134,7 +134,7 @@ func pairChart(r *routerRig) {
 		{Name: "Lead", Kind: org.KindHuman}, {Name: "Boss", Kind: org.KindHuman, Manages: []string{"swe"}},
 		{Name: "CEO", Kind: org.KindHuman}, {Name: "Peer", Kind: org.KindHuman}}}
 	r.e.epoch.current.Store(&Company{Org: chart, Models: r.e.Company().Models})
-	r.e.notify.registry = notify.NewRegistry(chart, nil)
+	r.e.notify.registry = notify.NewRegistry(chart)
 }
 
 // WHO GETS A MESSAGE THAT TWO OF A SEAT'S RUNS ARE ABOUT, FOR EVERY PAIR OF STATES

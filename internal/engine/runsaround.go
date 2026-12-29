@@ -260,7 +260,7 @@ func (d *runsDesk) linkedTo(ctx context.Context, item types.WorkItem) []string {
 	if item.Backend != types.WorkWorklet || item.ID == "" {
 		return nil
 	}
-	halves, ok := d.engine.trackerHalves()
+	halves, ok := d.engine.trackerUsedOrNot()
 	if !ok {
 		return nil
 	}

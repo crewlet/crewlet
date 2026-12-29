@@ -118,7 +118,7 @@ func TestAnAlarmTransitionWakesEachGrantedSeatOnce(t *testing.T) {
 	if !slices.Equal(granted, []string{"sre", "ops"}) {
 		t.Fatalf("the premise: the granted seats are %v, want sre and ops", granted)
 	}
-	reg := notify.NewRegistry(o, nil)
+	reg := notify.NewRegistry(o)
 	// THE LIST NAMES A SEAT TWICE, and it is still woken once: one reason
 	// a handle, routing's add-once rule.
 	p := alarmwake.NewParser(alarmwake.ParserOptions{Granted: append(granted, "sre")})
@@ -181,7 +181,7 @@ func TestAnAlarmTransitionWakesEachGrantedSeatOnce(t *testing.T) {
 	// A GRANTED SEAT THE COMPANY NO LONGER EMPLOYS: the roster of a later
 	// epoch without `ops`, against a parser still holding the old list.
 	later := notify.NewRegistry(companyOf(t, strings.Replace(grantedCompany,
-		"  - name: Ops\n    handle: ops\n    health_tools: true\n", "", 1)), nil)
+		"  - name: Ops\n    handle: ops\n    health_tools: true\n", "", 1)))
 	if got := handlesOf(parse(t, p, fired, later)); !slices.Equal(got, []string{"sre"}) {
 		t.Errorf("against a roster without ops the fire woke %v, want sre alone", got)
 	}

@@ -156,9 +156,9 @@ func carriedCode(next, prev *Company) *config.Code {
 // it, the router's on every node for [OperatorWork]'s reason; false where this
 // node's RUNNING runtime was not built with `code.backend: gitlet` (no hosted
 // code, turned on but not restarted, or no native runtime yet). Which halves a
-// node runs is [Engine.nativeHalves]' one answer.
+// node runs is [Engine.halvesAtStart]'s one answer.
 func OperatorCode(e *Engine) (estate.CodeSeam, bool) {
-	if e.router == nil || !e.nativeHalves().code {
+	if e.router == nil || !e.halvesAtStart().code {
 		return estate.CodeSeam{}, false
 	}
 	return e.router.Code(), true

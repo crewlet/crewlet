@@ -40,7 +40,7 @@ func withSeats(r *routerRig) {
 	chart := &org.Organization{Name: "Acme", Roles: roles}
 	company.Org = chart
 	r.e.epoch.current.Store(&company)
-	r.e.notify.registry = notify.NewRegistry(chart, nil)
+	r.e.notify.registry = notify.NewRegistry(chart)
 }
 
 // postAs is [routerRig.post] by a writer of kind.
