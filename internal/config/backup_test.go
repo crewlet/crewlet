@@ -70,6 +70,40 @@ func TestTheDefaultBackupIntervalKeepsWithinTheMaxAge(t *testing.T) {
 	}
 }
 
+// ONE PLACE IS ONE HOWEVER ITS ADDRESS IS WRITTEN: in another case, with the scheme's own port or a slash at the end, and by each of Amazon's
+// endpoints. Another host, port or path is another place.
+//
+// Mutations: compare the addresses as they are written; leave the port or the case as it is; tell Amazon's endpoints from one another, or take any
+// host that ends alike for one of them.
+func TestTheCompanysFilesAreKnownByEachWayToWriteTheirAddress(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		files, backups string
+		one            bool
+	}{
+		{"https://minio.example", "HTTPS://Minio.Example:443/", true},
+		{"https://minio.example:0443", "https://minio.example:", true},
+		{"http://minio.example:80/s3", "http://minio.example/s3/", true},
+		{"https://minio.example:9000", "https://MINIO.example:9000", true},
+		{"", "https://s3.eu-central-1.amazonaws.com", true},
+		{"https://s3.amazonaws.com", "https://s3.dualstack.us-east-1.amazonaws.com:443", true},
+		{"", "https://s3.cn-north-1.amazonaws.com.cn", true},
+		{"https://minio.example", "https://minio.example:9000", false},
+		{"https://minio.example:80", "http://minio.example", false},
+		{"https://minio.example/a", "https://minio.example/b", false},
+		{"https://minio.example", "https://minio.example.org", false},
+		{"", "https://s3.amazonaws.com.example.org", false},
+		{"", "https://notamazonaws.com", false},
+	} {
+		for _, at := range [][2]string{{tc.files, tc.backups}, {tc.backups, tc.files}} {
+			files := StoreObjects{Backend: ObjectBackendS3, S3: S3Bucket{Endpoint: at[0], Bucket: "acme", Prefix: "acme/"}}
+			if one := (BackupOffsite{S3: S3Bucket{Endpoint: at[1], Bucket: "acme"}}).Holds(files); one != tc.one {
+				t.Errorf("files at %q and backups at %q are in one place: %v, want %v", at[0], at[1], one, tc.one)
+			}
+		}
+	}
+}
+
 // A BACKUP SETTING THAT CANNOT DO WHAT IT SAYS IS REFUSED, naming the field.
 func TestBackupSettingsAreHeldToWhatTheyCanDo(t *testing.T) {
 	t.Parallel()

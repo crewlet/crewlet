@@ -197,7 +197,7 @@ backup:
 
 Each is a full copy of the databases, so the defaults send their size four times a day and keep about sixteen times it there.
 
-**Each node keeps to its own part of it**, `<prefix><node id>/`, so the nodes may share a bucket and a credential need reach no further than one node's part, with the six permissions [the object store's needs](../concepts/object-store.md#an-s3-bucket--s3). In the bucket `store.objects.s3` names, the files' prefix may not start with this one, which is refused: a node could take the live files for its own copies, and remove them. `backups/` beside the files' `acme/` is fine.
+**Each node keeps to its own part of it**, `<prefix><node id>/`, so the nodes may share a bucket and a credential need reach no further than one node's part, with the six permissions [the object store's needs](../concepts/object-store.md#an-s3-bucket--s3). In the bucket the company's files are in, their prefix may not start with this one: a node could take the live files for its own copies, and remove them. It refuses such a setting, and copies no backup while the files are there. `backups/` beside the files' `acme/` is fine.
 
 **Give it a bucket and a credential of its own, in another account where you can.** What is there holds every sealed credential the company has, so guard it as you do the secret store, and keep the keyring out of it. Whoever takes over a node can delete that node's copies; the bucket's versioning keeps them from being gone.
 
