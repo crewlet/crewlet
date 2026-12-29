@@ -114,21 +114,21 @@ func (e *Engine) countedOn(ctx context.Context, rows []coord.NodePositions,
 	if e.backends != nil {
 		db = e.backends.Store
 	}
-	counted := map[string]bool{}
-	var logs []statelog.LogEvictions
+	var carry []heldLog
 	var none []statelog.Domain
 	for _, domain := range registeredDomains() {
-		if !domain.ClaimsIdentity() {
+		if domain.ClaimsIdentity() {
+			carry = append(carry, heldLog{domain, e.runningOf(domain)})
+		} else {
 			none = append(none, domain)
-			continue
 		}
-		on := statelog.LogEvictions{}
-		on.Tombstones, on.Read = logTombstones(ctx, db, domain, e.runningOf(domain), 0)
-		if len(on.Tombstones) > 0 {
-			on.Clock = clockOf(ctx, domain.Name())
-		}
-		logs = append(logs, on)
-		for _, n := range statelog.CountedSet(on.Clock, reportedPositions(rows, domain.Name()), live, on.Tombstones) {
+	}
+	logs := evictionsOn(ctx, db, carry, func(ctx context.Context, on heldLog) coord.LogReading {
+		return clockOf(ctx, on.domain.Name())
+	})
+	counted := map[string]bool{}
+	for i, on := range logs {
+		for _, n := range statelog.CountedSet(on.Clock, reportedPositions(rows, carry[i].domain.Name()), live, on.Tombstones) {
 			counted[n.NodeID] = true
 		}
 	}

@@ -11,6 +11,7 @@ import (
 
 	"github.com/crewlet/crewlet/internal/config"
 	"github.com/crewlet/crewlet/internal/coord"
+	"github.com/crewlet/crewlet/internal/estate"
 	"github.com/crewlet/crewlet/internal/jsapi/jsapitest"
 	"github.com/crewlet/crewlet/internal/queue"
 	"github.com/crewlet/crewlet/internal/queue/jetstream/externaltest"
@@ -19,18 +20,17 @@ import (
 	"github.com/crewlet/crewlet/internal/statelog/metrics"
 )
 
-// A NODE GOES ON WHILE NONE OF ITS LOGS HAS A LEADER, as can be with two members of five down: its
-// row in the positions register is written within a beat or two, or the fleet takes it for silent,
-// and its alarms are judged as soon, by the report that a person's command waits for too. A log that
-// has a leader is read beside those that have none. Whether the node may claim seats is a no in time,
-// for its own pass over them and for a peer that asks, and nothing stops the appliers for a join that
-// could not begin. An alarm whose figures come from them is left as it stands.
+// A NODE GOES ON WHILE NONE OF ITS LOGS HAS A LEADER, as can be with two members of five down: its row in the
+// positions register is written within a beat or two, or the fleet takes it for silent, and its alarms are judged as
+// soon, by the report that a person's command waits for too. A log that has a leader is read beside those without. What
+// the node says of itself goes out in time, and so does a no to whoever asks whether it may claim seats, whom its logs
+// evicted, or for a join that could not begin. What only an unheard log can tell is left as it stands, or unread.
 //
-// Mutations: read one log after another in a beat, or each to a lookup's end; ask a log again for its
-// gauge, its row in the alarms' report, the fleet's generation or who opened a later one; give what a node
-// says of itself its whole budget to read them; wait for a leader to say whether seats may be claimed,
-// or for all of the time that a peer has; begin a join with the logs unheard; have the report say nothing
-// of the figures it couldn't read.
+// Mutations: read one log after another in a beat, or each to a lookup's end; ask a log again for its gauge, its row in
+// the report, whom it evicted, the fleet's generation or who opened a later one; ask one after another whom they
+// evicted; give what the node says of itself the whole budget to read them; wait for a leader to answer about seats or
+// evictions, or for all of a peer's time; begin a join with the logs unheard; have the report say nothing of the
+// figures it couldn't read.
 func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 	t.Parallel()
 	srv := externaltest.Start(t, queue.MaxPayloadBytes)
@@ -57,6 +57,11 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 	t.Cleanup(func() { e.Stop(context.WithoutCancel(t.Context())) })
+	// A RECORD ON EVERY LOG THAT CAN EVICT, without which nobody has read anything there to be left behind on.
+	if res, err := e.core.Load().gate.Evict(t.Context(), GateRequest{Node: "gone", OpID: statelog.NewOpID(time.Now(), "evict-gone"),
+		By: gateOperator}); err != nil || !res.Complete() {
+		t.Fatalf("evict a node from every log: %+v, %v", res, err)
+	}
 	waitUntil(t, 60*time.Second, "the node to admit seats", hydrated(t, e))
 	s := e.core.Load().log
 	logs := s.running()
@@ -122,6 +127,29 @@ func TestANodeGoesOnWhileItsLogsHaveNoLeader(t *testing.T) {
 		if !slices.Contains(rep.Unjudged, statelog.AlarmRef{Kind: kind}) {
 			t.Errorf("%s is judged by logs that have no leader, want what stood to stand; left alone are %v", kind, rep.Unjudged)
 		}
+	}
+	passed := map[string]bool{} // Of those that can evict.
+	for _, running := range logs[1:] {
+		passed[running.domain.Name()] = running.domain.ClaimsIdentity()
+	}
+	for _, d := range rep.Domains {
+		if d.EvictionsUnreadable != passed[d.Domain] {
+			t.Errorf("whom %s evicted is unread in the report: %v, want %v", d.Domain, d.EvictionsUnreadable, passed[d.Domain])
+		}
+	}
+	asks, cancel := context.WithTimeout(t.Context(), 2*lookTerm)
+	defer cancel()
+	evicted := e.readEvictions(asks)
+	for _, running := range logs {
+		name := running.domain.Name()
+		if _, read := evicted[name]; asks.Err() != nil || read == passed[name] {
+			t.Errorf("asked of all the logs, whom %s evicted is read: %v (%v), want %v within a look", name, read, asks.Err(), !passed[name])
+		}
+	}
+	peer, cancel := context.WithTimeout(t.Context(), estate.EvictedAttempt)
+	defer cancel()
+	if nodes, err := e.answersEvicted(peer); err == nil || peer.Err() != nil {
+		t.Errorf("a peer that asks whom the executor log evicted is told %v, %v (%v); want a refusal in the time it has", nodes, err, peer.Err())
 	}
 	join, cancel := context.WithTimeout(t.Context(), statelog.PositionHeartbeat)
 	defer cancel()

@@ -195,7 +195,7 @@ func (r *retention) Report(ctx context.Context) statelog.Report {
 		// ITS TOMBSTONES ARE AGED ON ITS OWN CLOCK, as the trim ages them;
 		// unread, no eviction there is effective ([statelog.DomainInputs.Clock]).
 		if running.domain.ClaimsIdentity() {
-			tombs, read := r.tombstones(ctx, running, d.Generation)
+			tombs, read := r.tombstones(ctx, running, d.Generation, looks[i].err)
 			perLog = append(perLog, tombs)
 			d.EvictionsUnreadable = !read
 			d.Tombstones = tombs

@@ -151,7 +151,7 @@ func TestAnEvictionStopsEveryIdentityLogCountingTheNode(t *testing.T) {
 	counted := func(running *runningLog, at time.Time) bool {
 		t.Helper()
 		gen := running.runner.Committed().Generation
-		tombs, read := r.tombstones(t.Context(), running, gen)
+		tombs, read := r.tombstones(t.Context(), running, gen, nil)
 		if !read {
 			t.Fatalf("%s's evictions could not be read", running.domain.Name())
 		}
