@@ -118,9 +118,6 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	}
 	vendor, registered := seataccess.VendorOf(q.Company, q.Kind)
 	answer.Options = a.engine.seatOffers(ctx, q.Kind, q.Company, q.Roster, q.Revision)
-	// A PLAN IS DRAWN ONLY WHERE THE SYNC TAKES STEPS: at an integration that is
-	// switched off it would promise steps that never run.
-	planned := registered && q.Company.SeatAccessProvisioned(string(q.Kind))
 	offers := map[seataccess.Lane]seataccess.Options{}
 	for _, o := range answer.Options {
 		offers[o.Lane] = o
@@ -142,7 +139,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		for _, lane := range lanes {
 			want[lane], _ = seataccess.DesiredOf(q.Company, seat.Role, lane)
 		}
-		sa, err := a.seatAnswer(q, vendor, planned, seat.SeatRef, want, rec, held, offers, fleet)
+		sa, err := a.seatAnswer(q, vendor, registered, seat.SeatRef, want, rec, held, offers, fleet)
 		if err != nil {
 			return answer, plan, err
 		}
@@ -165,7 +162,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 		// raise's step-up: the sync applies the saved setting afterwards
 		// without asking anybody again.
 		steps := map[seataccess.Lane][]seataccess.Step{}
-		if planned {
+		if registered {
 			if steps, err = seataccess.Plan(vendor, seatInput(seat.SeatRef, next, rec, held,
 				offers, fleet)); err != nil {
 				return answer, plan, err
@@ -188,7 +185,7 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 			continue
 		}
 		rec := records[handle]
-		sa, err := a.seatAnswer(q, vendor, planned,
+		sa, err := a.seatAnswer(q, vendor, registered,
 			seataccess.SeatRef{Handle: handle, Name: rec.Name},
 			map[seataccess.Lane]seataccess.Desired{}, rec, true, offers, fleet)
 		if err != nil {
@@ -218,17 +215,17 @@ func (a *SeatAccessAPI) compose(ctx context.Context, q setupapi.AccessQuery,
 	return answer, plan, nil
 }
 
-// seatAnswer is one seat on the tab. planned is whether the kind's sync takes
-// steps (see compose), the only case a plan is drawn for.
+// seatAnswer is one seat on the tab. registered is whether the company still has the
+// kind: one it disconnected has no vendor to plan by.
 func (a *SeatAccessAPI) seatAnswer(q setupapi.AccessQuery, vendor seataccess.Vendor,
-	planned bool, ref seataccess.SeatRef, want map[seataccess.Lane]seataccess.Desired,
+	registered bool, ref seataccess.SeatRef, want map[seataccess.Lane]seataccess.Desired,
 	rec seataccess.Record, held bool, offers map[seataccess.Lane]seataccess.Options,
 	fleet fleettime.Clock) (seataccess.SeatAnswer, error) {
 
 	sa := seataccess.SeatAnswer{Handle: ref.Handle, Name: ref.Name,
 		Lanes: map[seataccess.Lane]seataccess.LaneAnswer{}}
 	steps := map[seataccess.Lane][]seataccess.Step{}
-	if planned {
+	if registered {
 		var err error
 		if steps, err = seataccess.Plan(vendor, seatInput(ref, want, rec, held, offers,
 			fleet)); err != nil {

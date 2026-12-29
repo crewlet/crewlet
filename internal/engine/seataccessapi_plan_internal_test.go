@@ -12,9 +12,8 @@ import (
 )
 
 // sshQuery is the access query of ssh over a company with one server and the CTO on
-// none, with the integration on or off. Its authority is named and unset, so its vendor
-// can't be read. Each has a revision of its own: the engine keeps what a connection
-// offers by it, so two on one revision are answered from each other's.
+// none, with the integration on or off. Each has a revision of its own: the engine keeps
+// what a connection offers by it, so two on one revision are answered from each other's.
 func sshQuery(t *testing.T, on bool) setupapi.AccessQuery {
 	t.Helper()
 	cfg, err := config.ParseCompany([]byte(strings.NewReplacer("ON", strconv.FormatBool(on), "HOSTKEY", sshHostKey(t)).Replace(`
@@ -40,43 +39,43 @@ roles:
 	return setupapi.AccessQuery{Kind: integration.KindSSH, Company: cfg, Roster: roster, Revision: "ssh on: " + strconv.FormatBool(on)}
 }
 
-// A PLAN IS DRAWN ONLY WHERE THE SYNC TAKES STEPS: the CTO's turn-on is planned where
-// the integration is on, and not where it is switched off. Mutation: plan regardless of
-// the switch, and a case here fails.
+// A PLAN IS WHAT THE SYNC WOULD DO: an agent's access at a module is set up step by step,
+// so turning it on is planned. Its access to servers is the document alone, so that
+// promises no step.
+//
+// Mutation: draw no plan at a connection, or a step for SSH, and a case here fails.
 func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 	t.Parallel()
-	e, _ := sealingEngine(t, "https://desk.example.com")
-	api := e.SeatAccessAPI(nil)
-	turnOn := seataccess.Draft{Seats: map[string]map[seataccess.Lane]seataccess.Desired{"cto": {
-		seataccess.LaneSSH: {Enabled: true, Scope: []string{"web-1"}}}}}
-	steps := func(p seataccess.PlanAnswer) int {
-		n := 0
-		for _, sp := range p.Plans {
-			n += len(sp.Steps)
-		}
-		return n
-	}
-	for name, on := range map[string]bool{"on": true, "switched off": false} {
-		q := sshQuery(t, on)
-		plan, err := api.Plan(t.Context(), q, turnOn)
+	e := connectedEngine(t, atDesk("https://desk.example.com", "false"))
+	company := e.Company()
+	for lane, c := range map[seataccess.Lane]struct {
+		query   setupapi.AccessQuery
+		handle  string
+		want    seataccess.Desired
+		planned bool
+	}{
+		desk: {setupapi.AccessQuery{Kind: "desk", Company: company.Config, Roster: company.Org, Revision: "rev-1"},
+			"ada", seataccess.Desired{Enabled: true}, true},
+		seataccess.LaneSSH: {sshQuery(t, true), "cto", seataccess.Desired{Enabled: true, Scope: []string{"web-1"}}, false},
+	} {
+		api := e.SeatAccessAPI(nil)
+		plan, err := api.Plan(t.Context(), c.query, seataccess.Draft{
+			Seats: map[string]map[seataccess.Lane]seataccess.Desired{c.handle: {lane: c.want}}})
 		if err != nil {
-			t.Fatalf("%s: plan: %v", name, err)
+			t.Fatalf("%s: plan: %v", lane, err)
 		}
-		if got := steps(plan) > 0; got != on {
-			t.Errorf("%s: the draft's plan lists steps = %v, want %v (%+v)", name, got, on, plan.Plans)
+		if len(plan.Plans) != 1 || (len(plan.Plans[0].Steps) > 0) != c.planned {
+			t.Errorf("%s: turning %s on is planned as %+v, want steps %v", lane, c.handle, plan.Plans, c.planned)
 		}
-		answer, err := api.Answer(t.Context(), q)
+		answer, err := api.Answer(t.Context(), c.query)
 		if err != nil {
-			t.Fatalf("%s: answer: %v", name, err)
+			t.Fatalf("%s: answer: %v", lane, err)
 		}
 		for _, seat := range answer.Seats {
-			la := seat.Lanes[seataccess.LaneSSH]
-			if len(la.Plan) > 0 && !on {
-				t.Errorf("%s: the tab plans %s: %+v", name, seat.Handle, la.Plan)
-			}
+			la := seat.Lanes[lane]
 			// THE STATUS IS THE ENGINE'S, read off the lane as answered.
 			if want := seataccess.StatusOf(la, answer.Syncing, seat.Departed); la.Status != want {
-				t.Errorf("%s: %s reads %q, want %q", name, seat.Handle, la.Status, want)
+				t.Errorf("%s: %s reads %q, want %q", lane, seat.Handle, la.Status, want)
 			}
 		}
 	}
@@ -84,8 +83,8 @@ func TestAPlanIsDrawnOnlyWhereTheSyncTakesSteps(t *testing.T) {
 
 // AN OFFER THAT COULD NOT BE READ VOUCHES FOR NOTHING, AND IS NEVER KEPT.
 //
-// The certificate authority is unset, so the vendor cannot be opened: a turn-on asks a
-// step-up and nothing is cached. One switched off needs no vendor, so its offer is whole
+// The certificate authority is blank, which a document's own check refuses, so the vendor
+// cannot be opened: a turn-on asks a step-up and nothing is cached. One switched off needs no vendor, so its offer is whole
 // and kept. Mutation: cache what failed, and the first case fails.
 func TestAFailedOfferReadIsNeverKept(t *testing.T) {
 	t.Parallel()
@@ -97,6 +96,7 @@ func TestAFailedOfferReadIsNeverKept(t *testing.T) {
 		return ok
 	}
 	q := sshQuery(t, true)
+	q.Company.Integrations.SSH.Provisioning.CertificateAuthority = ""
 	offers := e.seatOffers(t.Context(), q.Kind, q.Company, q.Roster, "rev-failed")
 	if len(offers) != 1 || offers[0].Live || !seataccess.AsksStepUp(offers[0],
 		seataccess.Desired{}, seataccess.Desired{Enabled: true, Scope: []string{"web-1"}}) {
