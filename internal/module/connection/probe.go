@@ -37,7 +37,7 @@ type Stored = func(ctx context.Context, agent, place string) (any, bool, error)
 // named, stored or not, by making the module's check with it.
 func (c *Connection) Probe(agent string, read Lookup, by Means) setup.Probe {
 	return func(ctx context.Context, check setup.Check) (setup.Verdict, error) {
-		if !slices.ContainsFunc(c.tested(agent, c.checked(agent)), func(s *module.Setting) bool { return s.Name == check.Field }) {
+		if !slices.ContainsFunc(c.tested(agent, c.checked(agent)), func(t trial) bool { return t.on.Name == check.Field }) {
 			return setup.Verdict{}, setup.NotCheckable(c.Name, check.Field)
 		}
 		return c.try(ctx, agent, check.Value, read, by)
@@ -301,6 +301,32 @@ func (c *Connection) plainly(err error) error {
 		return &integration.Plain{Says: c.Module.Title + " did not answer in time.", Err: err, Unreached: true}
 	}
 	return &integration.Plain{Says: setup.Silence(c.Module.Title, no.Err), Err: err, Unreached: true}
+}
+
+// told is a fault with what it comes to in a person's words, where the vendor or the module's
+// program is at fault. The engine's own stays as it is.
+func (c *Connection) told(err error) error {
+	err = c.plainly(err)
+	if _, plain := errors.AsType[*integration.Plain](err); plain {
+		return err
+	}
+	if run, ok := errors.AsType[*host.RunError](err); ok {
+		return &integration.Plain{Says: "The " + c.Module.Title + " module failed: " + unstopped(run.Why) + ".", Err: err}
+	}
+	no, ok := errors.AsType[*call.Error](err)
+	if !ok || no.Outcome != module.Busy && no.Outcome != module.Down {
+		return err
+	}
+	says := c.Module.Title
+	if no.OfBase {
+		says = c.Base.Module.Title
+	}
+	if no.Outcome == module.Busy {
+		says += " asks to wait"
+	} else {
+		says += " could not answer"
+	}
+	return &integration.Plain{Says: quoting(says, no.Says) + ".", Err: err}
 }
 
 // why is how a finding tells that a run came to nothing: that the vendor is out of reach, or
